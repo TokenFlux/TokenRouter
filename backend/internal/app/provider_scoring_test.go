@@ -69,8 +69,9 @@ func TestRateLimitServiceAdvancedSchedulerScoreSnapshotUsesSharedRuntimeStats(t 
 		require.InDelta(t, core[index].Score, observed[provider.ID].BaseScore, 0.000001)
 	}
 	// With this fixture's default alpha, the first failure raises error EWMA
-	// from zero to 0.2, reducing its factor to 0.8; the first success retains factor one.
-	require.InDelta(t, 2.6, observed[providers[0].ID].BaseScore, 0.000001)
+	// from zero to 0.2, reducing its factor to 0.8 and applying (1 - 0.2)^2 = 0.64
+	// to the 2.6 raw sum; the first success retains factor one and multiplier one.
+	require.InDelta(t, 1.664, observed[providers[0].ID].BaseScore, 0.000001)
 	require.InDelta(t, 6.0, observed[providers[1].ID].BaseScore, 0.000001)
 	require.Less(t, observed[providers[0].ID].BaseScore, neutral[providers[0].ID].BaseScore)
 	require.Greater(t, observed[providers[1].ID].BaseScore, neutral[providers[1].ID].BaseScore)

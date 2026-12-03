@@ -126,6 +126,7 @@ describe('provider scheduling threshold locale hierarchy', () => {
 })
 describe('advanced scheduler diagnostic locale keys', () => {
   const settingKeys = [
+    'priority_mode',
     'sticky_weighted_enabled',
     'subscription_priority_enabled',
     'ewma_error_rate_alpha',
@@ -165,6 +166,21 @@ describe('advanced scheduler diagnostic locale keys', () => {
       expect(settingNames[key]).not.toBe(
         `admin.providers.advancedSchedulerScore.settingNames.${key}`,
       )
+    }
+
+    const scoreMessages = (
+      messages as unknown as {
+        advancedSchedulerScore: {
+          policyNames: Record<string, unknown>
+          policyStates: Record<string, unknown>
+        }
+      }
+    ).advancedSchedulerScore
+    for (const policyKey of ['health_pool_isolation', 'priority_tier_spillover']) {
+      expect(scoreMessages.policyNames[policyKey]).toEqual(expect.any(String))
+    }
+    for (const stateKey of ['isolated', 'standby_deferred']) {
+      expect(scoreMessages.policyStates[stateKey]).toEqual(expect.any(String))
     }
   })
 })

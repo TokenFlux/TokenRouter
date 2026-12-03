@@ -316,26 +316,73 @@ func (s *StickySession) Delete(ctx context.Context, groupID int64, sessionHash, 
 	return err
 }
 
-// ShouldEscapeSticky compares shared provider feedback with the supplied
-// request policy and returns the observed values and escape reason. Disabled
-// policy, missing stats, or nonpositive IDs produce no escape.
-//
-// A positive TTFT sample is tested first and takes precedence when both
-// thresholds are exceeded. Threshold equality remains accepted because
-// comparisons are strict. Error rate starts from the runtime's unobserved zero
-// baseline, while missing TTFT does not trigger latency escape; the method
-// reports the decision for this request and leaves binding updates to its
-// caller.
+// ShouldEscapeSticky compares shared provider feedback at the runtime's clock
+// with the supplied request policy and returns the observed values and escape
+// reason. Disabled policy, missing stats, or nonpositive IDs produce no escape.
 func ShouldEscapeSticky(stats *RuntimeStats, providerID int64, cfg policy.StickyEscapeConfig) (reason string, errorRate float64, ttft float64, shouldEscape bool) {
 	if !cfg.Enabled || stats == nil || providerID <= 0 {
 		return "", 0, 0, false
 	}
-	errorRate, ttft, hasTTFT := stats.Snapshot(providerID)
-	if hasTTFT && ttft > cfg.TtftMs {
+	return ShouldEscapeStickyAt(stats, providerID, "", cfg, stats.nowTime())
+}
+
+// ShouldEscapeStickyAt compares time-decayed provider and model feedback at
+// now with cfg and returns the escape reason alongside observed error fraction
+// and latency. Disabled policy, missing stats, or nonpositive IDs produce no
+// escape.
+func ShouldEscapeStickyAt(
+	stats *RuntimeStats,
+	providerID int64,
+	model string,
+	cfg policy.StickyEscapeConfig,
+	now time.Time,
+) (reason string, errorRate float64, ttft float64, shouldEscape bool) {
+	return ShouldEscapeStickyModelsAt(stats, providerID, cfg, now, model)
+}
+
+// ShouldEscapeStickyModelsAt compares time-decayed provider and model feedback
+// at now across ordered candidate model aliases and returns the escape reason
+// with observed error fraction and latency. Disabled policy, missing stats, or
+// nonpositive IDs produce no escape.
+//
+// Fresh latency observations (TTFTFreshness at least 0.25) exceeding TtftMs
+// take precedence, followed by strict error-rate threshold comparison and any
+// positive ConsecutiveFailures streak limit. Probing provider-mapped,
+// group-mapped, and client model keys in order preserves model-scoped latency
+// checks across mapping layers while ignoring stale latency outliers.
+func ShouldEscapeStickyModelsAt(
+	stats *RuntimeStats,
+	providerID int64,
+	cfg policy.StickyEscapeConfig,
+	now time.Time,
+	models ...string,
+) (reason string, errorRate float64, ttft float64, shouldEscape bool) {
+	if !cfg.Enabled || stats == nil || providerID <= 0 {
+		return "", 0, 0, false
+	}
+	snapshot := stats.DecayedFeedbackSnapshotForModels(providerID, now, models...)
+	if !snapshot.HasFeedback {
+		return "", 0, 0, false
+	}
+	errorRate = snapshot.ErrorRate
+	ttft = snapshot.TTFT
+	// Require latency observations to retain at least 25% freshness weight so
+	// half-hour-old latency spikes do not break recovered sticky sessions.
+	if snapshot.HasTTFT && snapshot.TTFTFreshness >= 0.25 && ttft > cfg.TtftMs {
 		return "ttft", errorRate, ttft, true
 	}
 	if errorRate > cfg.ErrorRate {
 		return "error_rate", errorRate, ttft, true
 	}
+	if cfg.ConsecutiveFailures > 0 && snapshot.ConsecutiveFailures >= int64(cfg.ConsecutiveFailures) {
+		return "consecutive_failures", errorRate, ttft, true
+	}
 	return "", errorRate, ttft, false
+}
+
+// IsHealthStickyEscapeReason reports whether a sticky escape reason indicates
+// active provider failure warranting session rebinding once a healthy peer
+// serves the escaped request.
+func IsHealthStickyEscapeReason(reason string) bool {
+	return reason == "error_rate" || reason == "consecutive_failures"
 }

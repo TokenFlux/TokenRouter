@@ -58,6 +58,8 @@ func TestResolveAdvancedSchedulerEffectiveSettingsPrefersGroupOverrides(t *testi
 			},
 		},
 		GroupAdvancedSchedulerOverrides{
+			Preset:                      groupAdvancedSchedulerOverrideTestPointer(PresetPrimaryStandby),
+			PriorityMode:                groupAdvancedSchedulerOverrideTestPointer(PriorityModeWeighted),
 			StickyWeightedEnabled:       groupAdvancedSchedulerOverrideTestPointer(false),
 			SubscriptionPriorityEnabled: groupAdvancedSchedulerOverrideTestPointer(true),
 			EWMAErrorRateAlpha:          groupAdvancedSchedulerOverrideTestPointer(0.8),
@@ -72,6 +74,7 @@ func TestResolveAdvancedSchedulerEffectiveSettingsPrefersGroupOverrides(t *testi
 		},
 	)
 
+	require.Equal(t, PriorityModeWeighted, settings.PriorityMode)
 	require.False(t, settings.StickyWeightedEnabled)
 	require.True(t, settings.SubscriptionPriorityEnabled)
 	require.Equal(t, 3, settings.TopK)
@@ -203,6 +206,27 @@ func TestValidateGroupAdvancedSchedulerOverrides(t *testing.T) {
 			wantError: true,
 		},
 		{
+			name: "valid priority mode and preset",
+			overrides: GroupAdvancedSchedulerOverrides{
+				Preset:       groupAdvancedSchedulerOverrideTestPointer(PresetCodingAgentSticky),
+				PriorityMode: groupAdvancedSchedulerOverrideTestPointer(PriorityModeTieredSpillover),
+			},
+		},
+		{
+			name: "invalid priority mode is rejected",
+			overrides: GroupAdvancedSchedulerOverrides{
+				PriorityMode: groupAdvancedSchedulerOverrideTestPointer("round_robin"),
+			},
+			wantError: true,
+		},
+		{
+			name: "invalid preset is rejected",
+			overrides: GroupAdvancedSchedulerOverrides{
+				Preset: groupAdvancedSchedulerOverrideTestPointer("unknown_profile"),
+			},
+			wantError: true,
+		},
+		{
 			name: "all explicit base weights can be zero",
 			overrides: GroupAdvancedSchedulerOverrides{
 				WeightPriority:      groupAdvancedSchedulerOverrideTestPointer(0.0),
@@ -234,6 +258,8 @@ func TestValidateGroupAdvancedSchedulerOverrides(t *testing.T) {
 // weight values.
 func TestCloneGroupAdvancedSchedulerOverridesDeepCopiesPointers(t *testing.T) {
 	overrides := GroupAdvancedSchedulerOverrides{
+		Preset:                      groupAdvancedSchedulerOverrideTestPointer(PresetLowLatencyLB),
+		PriorityMode:                groupAdvancedSchedulerOverrideTestPointer(PriorityModeWeighted),
 		StickyWeightedEnabled:       groupAdvancedSchedulerOverrideTestPointer(false),
 		LBTopK:                      groupAdvancedSchedulerOverrideTestPointer(3),
 		WeightPreviousResponse:      groupAdvancedSchedulerOverrideTestPointer(5.0),
@@ -241,6 +267,8 @@ func TestCloneGroupAdvancedSchedulerOverridesDeepCopiesPointers(t *testing.T) {
 	}
 
 	cloned := CloneGroupAdvancedSchedulerOverrides(overrides)
+	require.NotSame(t, overrides.Preset, cloned.Preset)
+	require.NotSame(t, overrides.PriorityMode, cloned.PriorityMode)
 	require.NotSame(t, overrides.StickyWeightedEnabled, cloned.StickyWeightedEnabled)
 	require.NotSame(t, overrides.LBTopK, cloned.LBTopK)
 	require.NotSame(t, overrides.WeightPreviousResponse, cloned.WeightPreviousResponse)

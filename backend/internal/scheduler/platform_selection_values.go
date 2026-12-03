@@ -42,10 +42,18 @@ func platformScores(values []PlatformCandidateScore) ([]CandidateScore, map[*Sco
 			// Allocate a separate scoring identity for this occurrence. The shared
 			// ranking keeps that pointer, allowing restoration to retain its original
 			// request record even when persisted IDs repeat.
-			a = &ScoreProvider{ID: v.Provider.ID, Name: v.Provider.Name, Platform: v.Provider.Platform, Priority: v.Provider.Priority, SessionWindowEnd: v.Provider.SessionWindowEnd, ProjectionID: v.Provider.ProjectionID}
+			a = &ScoreProvider{
+				ID:               v.Provider.ID,
+				Name:             v.Provider.Name,
+				Platform:         v.Provider.Platform,
+				Priority:         v.Provider.Priority,
+				MaxConcurrency:   v.Provider.Concurrency,
+				SessionWindowEnd: v.Provider.SessionWindowEnd,
+				ProjectionID:     v.Provider.ProjectionID,
+			}
 			source[a] = v.Provider
 		}
-		out[i] = CandidateScore{Provider: a, LoadInfo: v.LoadInfo, LoadKnown: v.LoadKnown, Score: v.Score, BaseScore: v.BaseScore, StickyBonus: v.StickyBonus, PreviousBonus: v.PreviousBonus, SessionStickyBonus: v.SessionStickyBonus, Priority: v.Priority, ErrorRate: v.ErrorRate, TTFT: v.TTFT, HasTTFT: v.HasTTFT, HasFeedback: v.HasFeedback, Feedback: v.Feedback, Factors: v.Factors}
+		out[i] = CandidateScore{Provider: a, LoadInfo: v.LoadInfo, LoadKnown: v.LoadKnown, Score: v.Score, BaseScore: v.BaseScore, StickyBonus: v.StickyBonus, PreviousBonus: v.PreviousBonus, SessionStickyBonus: v.SessionStickyBonus, HealthMultiplier: v.HealthMultiplier, PoolState: v.PoolState, Priority: v.Priority, ErrorRate: v.ErrorRate, TTFT: v.TTFT, HasTTFT: v.HasTTFT, HasFeedback: v.HasFeedback, Feedback: v.Feedback, Factors: v.Factors}
 	}
 	return out, source
 }
@@ -60,23 +68,32 @@ func platformScoresFrom(values []CandidateScore, source map[*ScoreProvider]*Flow
 	}
 	out := make([]PlatformCandidateScore, len(values))
 	for i, v := range values {
-		out[i] = PlatformCandidateScore{Provider: source[v.Provider], LoadInfo: v.LoadInfo, LoadKnown: v.LoadKnown, Score: v.Score, BaseScore: v.BaseScore, StickyBonus: v.StickyBonus, PreviousBonus: v.PreviousBonus, SessionStickyBonus: v.SessionStickyBonus, Priority: v.Priority, ErrorRate: v.ErrorRate, TTFT: v.TTFT, HasTTFT: v.HasTTFT, HasFeedback: v.HasFeedback, Feedback: v.Feedback, Factors: v.Factors}
+		out[i] = PlatformCandidateScore{Provider: source[v.Provider], LoadInfo: v.LoadInfo, LoadKnown: v.LoadKnown, Score: v.Score, BaseScore: v.BaseScore, StickyBonus: v.StickyBonus, PreviousBonus: v.PreviousBonus, SessionStickyBonus: v.SessionStickyBonus, HealthMultiplier: v.HealthMultiplier, PoolState: v.PoolState, Priority: v.Priority, ErrorRate: v.ErrorRate, TTFT: v.TTFT, HasTTFT: v.HasTTFT, HasFeedback: v.HasFeedback, Feedback: v.Feedback, Factors: v.Factors}
 	}
 	return out
 }
 
 // scoreCandidates delegates platform candidate scoring while retaining
-// conversion pointers for restoration. The shared scorer omits nil metadata
-// and supplies known-load deviation; returned platform entries borrow their
-// original flow records and supplied observations.
+// conversion pointers and resolving each provider's canonical model feedback
+// key. The shared scorer omits nil metadata and supplies known-load deviation;
+// returned platform entries borrow their original flow records and observations.
 func (s *PlatformSelector) scoreCandidates(values []*FlowProvider, loads map[int64]*ProviderLoadInfo, stats *RuntimeStats, weights policy.ScoreWeights, input ScoreInput, now time.Time) ([]PlatformCandidateScore, float64) {
 	seed := make([]PlatformCandidateScore, len(values))
 	for i, a := range values {
 		seed[i] = PlatformCandidateScore{Provider: a}
 	}
 	projected, source := platformScores(seed)
+	lookupModel := input.RoutingModel
+	if lookupModel == "" {
+		lookupModel = input.RequestedModel
+	}
 	providers := make([]*ScoreProvider, len(projected))
 	for i, v := range projected {
+		if v.Provider != nil && s.ports.CanonicalModel != nil && lookupModel != "" {
+			if flow := source[v.Provider]; flow != nil {
+				v.Provider.FeedbackModel = s.ports.CanonicalModel(flow, lookupModel)
+			}
+		}
 		providers[i] = v.Provider
 	}
 	scores, skew := ScoreCandidates(providers, loads, stats, weights, input, now)
@@ -92,13 +109,21 @@ func platformTopK(values []PlatformCandidateScore, k int) []PlatformCandidateSco
 	return platformScoresFrom(SelectTopK(scores, k), source)
 }
 
+// platformPoolStateTopK selects up to k ranked platform entries belonging to
+// poolState and restores their flow associations. Empty partitions return nil
+// without copying unrelated candidates.
+func platformPoolStateTopK(values []PlatformCandidateScore, poolState string, k int) []PlatformCandidateScore {
+	scores, source := platformScores(values)
+	return platformScoresFrom(SelectPoolStateTopK(scores, poolState, k), source)
+}
+
 // weightedOrder returns a sampled permutation using this request's affinity,
 // model, group, and selector clock as seed context. It restores original flow
 // associations from the conversion lookup and retains shared observation
 // references.
 func (s *PlatformSelector) weightedOrder(values []PlatformCandidateScore, req PlatformSelectionInput) []PlatformCandidateScore {
 	scores, source := platformScores(values)
-	order := BuildWeightedSelectionOrder(scores, ScoreInput{GroupID: req.GroupID, SessionHash: req.SessionHash, PreviousResponseID: req.PreviousResponseID, RequestedModel: req.RequestedModel, StickyProviderID: req.StickyProviderID, StickyPreviousProviderID: req.StickyPreviousProviderID, StickyWeighted: req.StickyWeighted, Now: s.now})
+	order := BuildWeightedSelectionOrder(scores, ScoreInput{GroupID: req.GroupID, SessionHash: req.SessionHash, PreviousResponseID: req.PreviousResponseID, RequestedModel: req.RequestedModel, RoutingModel: req.routingModel(), StickyProviderID: req.StickyProviderID, StickyPreviousProviderID: req.StickyPreviousProviderID, StickyWeighted: req.StickyWeighted, BaseWeightSum: req.BaseWeightSum, Now: s.now})
 	return platformScoresFrom(order, source)
 }
 
@@ -142,7 +167,17 @@ func (s *PlatformSelector) TryOrderBounded(ctx context.Context, req PlatformSele
 // can finish all adopted attempts. Binding failures are ignored by this
 // adapter callback and do not replace a selected result.
 func (s *PlatformSelector) TryOrder(ctx context.Context, req PlatformSelectionInput, order []PlatformCandidateScore, budget *ProbeBudget) (*FlowSelection, bool, error) {
+	selection, compactBlocked, _, err := s.tryOrderWithStaleRejections(ctx, req, order, budget)
+	return selection, compactBlocked, err
+}
+
+// tryOrderWithStaleRejections executes TryOrder and records persisted provider
+// IDs whose stale snapshot candidates failed Fresh or database Recheck gates.
+// Failed or empty attempts release the nested completion owner before returning
+// the accumulated rejection set to the pool retry loop.
+func (s *PlatformSelector) tryOrderWithStaleRejections(ctx context.Context, req PlatformSelectionInput, order []PlatformCandidateScore, budget *ProbeBudget) (*FlowSelection, bool, map[int64]struct{}, error) {
 	records := map[uint64]*FlowProvider{}
+	staleRejected := map[int64]struct{}{}
 	project := func(a *FlowProvider) SelectionCandidate {
 		if a == nil {
 			return SelectionCandidate{}
@@ -177,6 +212,9 @@ func (s *PlatformSelector) TryOrder(ctx context.Context, req PlatformSelectionIn
 		Fresh: func(ctx context.Context, c SelectionCandidate) (SelectionCandidate, bool) {
 			a := s.ports.Fresh(ctx, records[c.ProjectionID], req.Platform, req.routingModel(), false, req.RequiredCapability)
 			if a == nil || !s.ports.TransportCompatible(a, req.RequiredTransport) || !s.requestCompatible(ctx, a, req) {
+				if c.Snapshot != nil && c.Snapshot.ID > 0 {
+					staleRejected[c.Snapshot.ID] = struct{}{}
+				}
 				return SelectionCandidate{}, false
 			}
 			return project(a), true
@@ -185,6 +223,9 @@ func (s *PlatformSelector) TryOrder(ctx context.Context, req PlatformSelectionIn
 		Recheck: func(ctx context.Context, c SelectionCandidate) (SelectionCandidate, bool) {
 			a := s.ports.Recheck(ctx, records[c.ProjectionID], req.GroupID, req.Platform, req.routingModel(), false, req.RequiredCapability)
 			if a == nil || !s.ports.TransportCompatible(a, req.RequiredTransport) || !s.requestCompatible(ctx, a, req) {
+				if c.Snapshot != nil && c.Snapshot.ID > 0 {
+					staleRejected[c.Snapshot.ID] = struct{}{}
+				}
 				return SelectionCandidate{}, false
 			}
 			return project(a), true
@@ -202,9 +243,9 @@ func (s *PlatformSelector) TryOrder(ctx context.Context, req PlatformSelectionIn
 		// Release the nested owner before returning the error or empty result so
 		// acquired attempts finish cleanup.
 		owner.Release()
-		return nil, output.CompactBlocked, err
+		return nil, output.CompactBlocked, staleRejected, err
 	}
-	return &FlowSelection{Provider: records[output.Candidate.ProjectionID], Acquired: true, ReleaseFunc: owner.Release}, output.CompactBlocked, nil
+	return &FlowSelection{Provider: records[output.Candidate.ProjectionID], Acquired: true, ReleaseFunc: owner.Release}, output.CompactBlocked, staleRejected, nil
 }
 
 // CandidatesSnapshot copies candidate slice entries for diagnostics or tests,

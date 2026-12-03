@@ -36,6 +36,7 @@ import (
 // shared cache, parameters, feedback, and quota precheck to those callbacks.
 func (s *Gemini) geminiSelector() (*scheduler.GeminiSelector, *projectionScope) {
 	scope := &projectionScope{providers: map[uint64]*gatewayadapter.ExecutionProvider{}, groups: map[uint64]*routing.Group{}}
+	preserveSticky := false
 	ports := scheduler.GeminiSelectionPorts{
 		Resolve: func(ctx context.Context, id *int64) (string, bool, bool, *scheduler.FlowGroup, error) {
 			platform, mixed, forced, group, err := s.resolvePlatformAndSchedulingMode(ctx, id)
@@ -46,7 +47,14 @@ func (s *Gemini) geminiSelector() (*scheduler.GeminiSelector, *projectionScope) 
 		},
 		Effective: s.advancedSchedulerEffectiveSettingsForRequest,
 		Sticky: func(ctx context.Context, id *int64, hash, key, model string, excluded map[int64]struct{}, platform string, mixed bool) *scheduler.FlowProvider {
-			return scope.provider(s.tryStickySessionHit(ctx, id, hash, key, model, excluded, platform, mixed))
+			target, escaped := s.tryStickySessionHit(ctx, id, hash, key, model, excluded, platform, mixed)
+			if escaped {
+				preserveSticky = true
+			}
+			return scope.provider(target)
+		},
+		PreserveSticky: func() bool {
+			return preserveSticky
 		},
 		List: func(ctx context.Context, id *int64, platform string, forced bool) ([]scheduler.FlowProvider, error) {
 			values, err := s.listSchedulableProvidersOnce(ctx, id, platform, forced)

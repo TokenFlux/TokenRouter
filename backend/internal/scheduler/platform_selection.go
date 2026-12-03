@@ -99,11 +99,14 @@ type PlatformSelectionInput struct {
 	// selection; the caller keeps the map stable while affinity and pool
 	// callbacks run.
 	ExcludedIDs map[int64]struct{} // provider IDs excluded from this attempt
-	// AdvancedSchedulerFeedbackConfig and StickyEscapeConfig capture effective
-	// request policy. Select replaces both from Effective when Available, while
-	// direct selection helpers consume the supplied values.
+	// AdvancedSchedulerFeedbackConfig, StickyEscapeConfig, PriorityMode, and
+	// BaseWeightSum capture effective request policy. Select replaces them from
+	// Effective when Available, while direct selection helpers consume the
+	// supplied values or resolve them during BuildPlan.
 	AdvancedSchedulerFeedbackConfig policy.FeedbackConfig     // captured request feedback alphas
 	StickyEscapeConfig              policy.StickyEscapeConfig // captured request escape thresholds
+	PriorityMode                    string                    // effective priority partition mode
+	BaseWeightSum                   float64                   // sum of seven base factor weights
 }
 
 // PlatformDecision reports the selected layer and the observations counted for
@@ -196,8 +199,11 @@ type PlatformCandidateScore struct {
 	// load observation is present
 	LoadKnown bool
 	// final weighted score, base weighted sum, combined affinity bonus,
-	// previous-response affinity bonus, and session affinity bonus
-	Score, BaseScore, StickyBonus, PreviousBonus, SessionStickyBonus float64
+	// previous-response affinity bonus, session affinity bonus, and quadratic
+	// health multiplier
+	Score, BaseScore, StickyBonus, PreviousBonus, SessionStickyBonus, HealthMultiplier float64
+	// candidate pool partition state
+	PoolState string
 	// provider global sort priority
 	Priority int
 	// observed error-rate EWMA and first-token latency in milliseconds
@@ -378,6 +384,7 @@ type PlatformLoadPlan struct {
 	selectionOrder []PlatformCandidateScore // ranked and stale retry order
 	candidateCount int                      // currently ranked candidate count
 	topK           int                      // ranked pool Top-K count
+	configuredTopK int                      // effective configured Top-K limit
 	loadSkew       float64                  // known-load pool standard deviation
 }
 
@@ -672,14 +679,23 @@ func (s *PlatformSelector) Select(
 		effective := s.ports.Effective(ctx, req.GroupID)
 		req.AdvancedSchedulerFeedbackConfig = NormalizeFeedbackConfig(effective.Feedback)
 		req.StickyEscapeConfig = policy.NormalizeStickyEscape(effective.StickyEscape)
+		req.PriorityMode = effective.PriorityMode
+		req.BaseWeightSum = effective.Weights.BaseWeightSum()
 	}
 	defer func() {
-		// The request resolved its feedback settings before selection. Attach that
-		// captured value when the result lacks one, so completion cannot read a
-		// later group configuration.
-		if selectionResult != nil && selectionResult.AdvancedSchedulerFeedback == nil && s != nil && s.ports.Available {
-			feedback := NormalizeFeedbackConfig(req.AdvancedSchedulerFeedbackConfig)
-			selectionResult.AdvancedSchedulerFeedback = &feedback
+		// The request resolved its feedback settings and model context before
+		// selection. Attach those captured values when present so wait-slot binding
+		// and completion feedback match this request's selection policy.
+		if selectionResult != nil {
+			selectionResult.RequestedModel = req.RequestedModel
+			selectionResult.RoutingModel = req.routingModel()
+			if req.PreserveStickyBinding {
+				selectionResult.PreserveStickyBinding = true
+			}
+			if selectionResult.AdvancedSchedulerFeedback == nil && s != nil && s.ports.Available {
+				feedback := NormalizeFeedbackConfig(req.AdvancedSchedulerFeedbackConfig)
+				selectionResult.AdvancedSchedulerFeedback = &feedback
+			}
 		}
 	}()
 	if s != nil && s.ports.Available && s.ports.GroupRequiresPrivacy(ctx, req.GroupID) {
@@ -750,6 +766,7 @@ func (s *PlatformSelector) Select(
 			return nil, decision, err
 		}
 		if selection != nil && selection.Provider != nil {
+			selection.PreserveStickyBinding = true
 			decision.Layer = openAIProviderScheduleLayerGuardianParent
 			decision.StickySessionHit = true
 			decision.SelectedProviderID = selection.Provider.ID
@@ -758,8 +775,11 @@ func (s *PlatformSelector) Select(
 		}
 	}
 
+	callerPreservedSticky := req.PreserveStickyBinding
+	var escapedStickyReason string
+	var escapedStickyProviderID int64
 	if !req.StickyWeighted {
-		selection, escapedSticky, err := s.SelectBySessionHash(ctx, req)
+		selection, escapedSticky, escapeReason, resolvedStickyID, err := s.selectBySessionHashWithReason(ctx, req)
 		if err != nil {
 			return nil, decision, err
 		}
@@ -771,10 +791,12 @@ func (s *PlatformSelector) Select(
 			return selection, decision, nil
 		}
 		// Hard-session escape affects this request's later pool choice. Carry
-		// preservation into load balance so successful alternative acquisition does
-		// not rewrite the existing binding.
+		// preservation into load balance so selection alone does not rewrite the
+		// stored binding before forwarding succeeds.
 		if escapedSticky {
 			req.PreserveStickyBinding = true
+			escapedStickyReason = escapeReason
+			escapedStickyProviderID = resolvedStickyID
 		}
 	}
 
@@ -789,6 +811,15 @@ func (s *PlatformSelector) Select(
 	if selection != nil && selection.Provider != nil {
 		decision.SelectedProviderID = selection.Provider.ID
 		decision.SelectedProviderType = selection.Provider.Type
+		if !callerPreservedSticky &&
+			IsHealthStickyEscapeReason(escapedStickyReason) &&
+			escapedStickyProviderID > 0 &&
+			selection.Provider.ID != escapedStickyProviderID {
+			selection.StickyRebindOnSuccess = true
+		}
+		if candidateCount > 1 && s.stats.IsProviderDegradedForFastSwitch(selection.Provider.ID, s.now()) {
+			selection.DegradedFastSwitch = true
+		}
 		if req.StickyWeighted {
 			if req.StickyPreviousProviderID > 0 && selection.Provider.ID == req.StickyPreviousProviderID {
 				decision.StickyPreviousHit = true
@@ -817,9 +848,22 @@ func (s *PlatformSelector) SelectBySessionHash(
 	ctx context.Context,
 	req PlatformSelectionInput,
 ) (*FlowSelection, bool, error) {
+	selection, escaped, _, _, err := s.selectBySessionHashWithReason(ctx, req)
+	return selection, escaped, err
+}
+
+// selectBySessionHashWithReason evaluates hard session affinity and returns
+// the escape reason plus resolved bound provider ID alongside the selection.
+// Empty sessions, unavailable dependencies, and ineligible bindings return nil
+// without forcing a choice, while PreserveStickyBinding suppresses deletion,
+// refresh, and deferred wait-slot rebinding.
+func (s *PlatformSelector) selectBySessionHashWithReason(
+	ctx context.Context,
+	req PlatformSelectionInput,
+) (*FlowSelection, bool, string, int64, error) {
 	sessionHash := strings.TrimSpace(req.SessionHash)
 	if sessionHash == "" || s == nil || !s.ports.Available || !s.ports.CacheAvailable {
-		return nil, false, nil
+		return nil, false, "", 0, nil
 	}
 
 	// Current invalidation can clear session affinity, but parent reuse or
@@ -837,15 +881,15 @@ func (s *PlatformSelector) SelectBySessionHash(
 		// still use weighted or ordinary candidates for this admitted request.
 		providerID, err = s.ports.GetSticky(ctx, req.GroupID, sessionHash)
 		if err != nil || providerID <= 0 {
-			return nil, false, nil
+			return nil, false, "", 0, nil
 		}
 	}
 	if providerID <= 0 {
-		return nil, false, nil
+		return nil, false, "", 0, nil
 	}
 	if req.ExcludedIDs != nil {
 		if _, excluded := req.ExcludedIDs[providerID]; excluded {
-			return nil, false, nil
+			return nil, false, "", providerID, nil
 		}
 	}
 
@@ -855,29 +899,29 @@ func (s *PlatformSelector) SelectBySessionHash(
 	provider, err := s.ports.GetSchedulable(ctx, providerID)
 	if err != nil || provider == nil {
 		clearBinding()
-		return nil, false, nil
+		return nil, false, "", providerID, nil
 	}
 	if !s.ports.MatchesGroup(provider, req.GroupID) || s.ports.ClearSticky(provider, req.routingModel()) || req.Platform != "" && provider.Platform != strings.TrimSpace(req.Platform) || !s.ports.IsCompatible(provider) || !s.ports.IsSchedulable(provider) {
 		clearBinding()
-		return nil, false, nil
+		return nil, false, "", providerID, nil
 	}
 	if !s.requestCompatible(ctx, provider, req) {
-		return nil, false, nil
+		return nil, false, "", providerID, nil
 	}
 	if !s.ports.TransportCompatible(provider, req.RequiredTransport) {
 		clearBinding()
-		return nil, false, nil
+		return nil, false, "", providerID, nil
 	}
 	provider = s.ports.Recheck(ctx, provider, req.GroupID, req.Platform, req.routingModel(), req.RequireCompact, req.RequiredCapability)
 	if provider == nil || !s.ports.MatchesGroup(provider, req.GroupID) || !s.ports.TransportCompatible(provider, req.RequiredTransport) {
 		clearBinding()
-		return nil, false, nil
+		return nil, false, "", providerID, nil
 	}
 	// Hard affinity still obeys the request-time free-quota gate. A provider
 	// rejected here cannot bypass that gate merely by holding a session binding.
 	if provider != nil && len(s.ports.FreeQuota(ctx, []FlowProvider{*provider})) == 0 {
 		clearBinding()
-		return nil, false, nil
+		return nil, false, "", providerID, nil
 	}
 	// Resolve the provider's canonical cooldown model before team and
 	// per-provider quota checks. These shared temporary observations can
@@ -886,21 +930,28 @@ func (s *PlatformSelector) SelectBySessionHash(
 	upstreamModel := s.ports.CanonicalModel(provider, req.RequestedModel)
 	if provider != nil && s.ports.TeamLimited(provider, upstreamModel, now) {
 		clearBinding()
-		return nil, false, nil
+		return nil, false, "", providerID, nil
 	}
 	if provider != nil && s.ports.ModelQuotaBlocked(provider.ID, upstreamModel, now) {
 		clearBinding()
-		return nil, false, nil
+		return nil, false, "", providerID, nil
 	}
-	escapeCfg := policy.NormalizeStickyEscape(req.StickyEscapeConfig)
-	if reason, errorRate, ttft, shouldEscape := ShouldEscapeSticky(s.stats, providerID, escapeCfg); shouldEscape {
+	escapeCfg := req.StickyEscapeConfig
+	if escapeCfg.Enabled && escapeCfg.TtftMs <= 0 && escapeCfg.ErrorRate <= 0 && escapeCfg.ConsecutiveFailures <= 0 {
+		escapeCfg = policy.NormalizeStickyEscape(escapeCfg)
+	}
+	feedbackModel := upstreamModel
+	if s.ports.CanonicalModel != nil && req.routingModel() != "" {
+		feedbackModel = s.ports.CanonicalModel(provider, req.routingModel())
+	}
+	if reason, errorRate, ttft, shouldEscape := ShouldEscapeStickyModelsAt(s.stats, providerID, escapeCfg, now, feedbackModel, req.routingModel(), req.RequestedModel); shouldEscape {
 		s.diagnostics.event("info", "sticky_escape_triggered",
 			"provider_id", providerID,
 			"reason", reason,
 			"error_rate", errorRate,
 			"ttft", ttft,
 		)
-		return nil, true, nil
+		return nil, true, reason, providerID, nil
 	}
 	result, acquireErr := s.ports.Acquire(ctx, providerID, provider.Concurrency)
 	if acquireErr == nil && result != nil && result.Acquired {
@@ -911,14 +962,15 @@ func (s *PlatformSelector) SelectBySessionHash(
 			_ = s.ports.RefreshSticky(ctx, req.GroupID, sessionHash, s.ports.StickyTTL())
 		}
 		return &FlowSelection{
-			Provider:    provider,
-			Acquired:    true,
-			ReleaseFunc: result.ReleaseFunc,
+			Provider:              provider,
+			Acquired:              true,
+			ReleaseFunc:           result.ReleaseFunc,
+			PreserveStickyBinding: req.PreserveStickyBinding,
 			AdvancedSchedulerFeedback: func() *policy.FeedbackConfig {
 				feedback := NormalizeFeedbackConfig(req.AdvancedSchedulerFeedbackConfig)
 				return &feedback
 			}(),
-		}, false, nil
+		}, false, "", providerID, nil
 	}
 
 	cfg := s.ports.Options()
@@ -934,10 +986,11 @@ func (s *PlatformSelector) SelectBySessionHash(
 				"error_rate", errorRate,
 				"ttft", ttft,
 			)
-			return nil, true, nil
+			return nil, true, "concurrency_full", providerID, nil
 		}
 		return &FlowSelection{
-			Provider: provider,
+			Provider:              provider,
+			PreserveStickyBinding: req.PreserveStickyBinding,
 			WaitPlan: &ProviderWaitPlan{
 				ProviderID:     providerID,
 				MaxConcurrency: provider.Concurrency,
@@ -948,9 +1001,9 @@ func (s *PlatformSelector) SelectBySessionHash(
 				feedback := NormalizeFeedbackConfig(req.AdvancedSchedulerFeedbackConfig)
 				return &feedback
 			}(),
-		}, false, nil
+		}, false, "", providerID, nil
 	}
-	return nil, false, nil
+	return nil, false, "", providerID, nil
 }
 
 // BuildPlan combines hard-eligible nonnil provider metadata with observed
@@ -1033,6 +1086,8 @@ func (s *PlatformSelector) BuildPlan(
 		previousStickyProviderID = 0
 	}
 	effectiveSettings := s.ports.Effective(ctx, req.GroupID)
+	req.PriorityMode = effectiveSettings.PriorityMode
+	req.BaseWeightSum = effectiveSettings.Weights.BaseWeightSum()
 	plan.candidates, plan.loadSkew = s.scoreCandidates(
 		providers,
 		loadMap,
@@ -1043,15 +1098,23 @@ func (s *PlatformSelector) BuildPlan(
 			SessionHash:              req.SessionHash,
 			PreviousResponseID:       req.PreviousResponseID,
 			RequestedModel:           req.RequestedModel,
+			RoutingModel:             req.routingModel(),
 			StickyProviderID:         req.StickyProviderID,
 			StickyPreviousProviderID: previousStickyProviderID,
 			StickyWeighted:           req.StickyWeighted,
+			PriorityMode:             effectiveSettings.PriorityMode,
+			BaseWeightSum:            effectiveSettings.Weights.BaseWeightSum(),
 			QuotaHeadroomFactor:      s.ports.QuotaHeadroom,
 		},
 		s.now(),
 	)
 
-	plan.topK = min(effectiveSettings.TopK, len(plan.candidates))
+	activeCount := countActivePlatformCandidates(plan.candidates)
+	if activeCount <= 0 {
+		activeCount = len(plan.candidates)
+	}
+	plan.configuredTopK = max(1, effectiveSettings.TopK)
+	plan.topK = min(effectiveSettings.TopK, activeCount)
 	// A nonempty ranked pool retains at least one attempt.
 	if plan.topK <= 0 {
 		plan.topK = 1
@@ -1059,6 +1122,18 @@ func (s *PlatformSelector) BuildPlan(
 
 	plan.selectionOrder = s.buildOpenAISelectionOrder(req, plan)
 	return plan
+}
+
+// countActivePlatformCandidates counts platform score records eligible for
+// active Top-K sampling before standby or degraded probation partitioning.
+func countActivePlatformCandidates(candidates []PlatformCandidateScore) int {
+	active := 0
+	for i := range candidates {
+		if candidates[i].PoolState == "" || candidates[i].PoolState == CandidatePoolStateActive {
+			active++
+		}
+	}
+	return active
 }
 
 // buildOpenAISelectionOrder samples the ranked Top-K subset using the
@@ -1098,6 +1173,24 @@ func (s *PlatformSelector) buildOpenAISelectionOrder(
 	}
 
 	return buildSelectionOrder(plan.candidates)
+}
+
+// buildStandbySelectionOrder samples up to configuredTopK standby-deferred
+// candidates when at least one active-tier candidate was already tried first.
+// Pools without an active partition return nil so candidates are not retried.
+func (s *PlatformSelector) buildStandbySelectionOrder(
+	req PlatformSelectionInput,
+	plan PlatformLoadPlan,
+) []PlatformCandidateScore {
+	if countActivePlatformCandidates(plan.candidates) <= 0 {
+		return nil
+	}
+	limit := max(1, plan.configuredTopK)
+	ranked := platformPoolStateTopK(plan.candidates, CandidatePoolStateStandbyDeferred, limit)
+	if len(ranked) == 0 {
+		return nil
+	}
+	return s.weightedOrder(ranked, req)
 }
 
 // SelectByLoadBalance returns an acquired choice or a rechecked wait plan with
@@ -1300,7 +1393,7 @@ func (s *PlatformSelector) trySelectByLoadBalancePool(
 		return attempt
 	}
 
-	result, compactBlocked, acquireErr := s.TryOrder(ctx, req, attempt.selectionOrder, budget)
+	result, compactBlocked, staleRejected, acquireErr := s.tryOrderWithStaleRejections(ctx, req, attempt.selectionOrder, budget)
 	attempt.compactBlocked = compactBlocked
 	if acquireErr != nil {
 		attempt.err = acquireErr
@@ -1311,13 +1404,64 @@ func (s *PlatformSelector) trySelectByLoadBalancePool(
 		return attempt
 	}
 
+	// If Fresh or DB Recheck rejected stale snapshot candidates in the active
+	// tier, drop those ineligible IDs and re-evaluate the remaining healthy pool
+	// so standby priority tiers can take over immediately.
+	latestPlan := plan
+	currentFiltered := filtered
+	for len(staleRejected) > 0 && !budget.acquireExhausted() {
+		nextFiltered := make([]*FlowProvider, 0, len(currentFiltered))
+		for _, item := range currentFiltered {
+			if item == nil {
+				continue
+			}
+			if _, rejected := staleRejected[item.ID]; !rejected {
+				nextFiltered = append(nextFiltered, item)
+			}
+		}
+		if len(nextFiltered) == len(currentFiltered) {
+			break
+		}
+		currentFiltered = nextFiltered
+		if len(currentFiltered) == 0 {
+			// Clear confirmed-stale fallback entries so fresh load reads and
+			// wait fallback never re-probe candidates rejected by DB recheck.
+			attempt.selectionOrder = nil
+			attempt.candidateCount = 0
+			attempt.topK = 0
+			attempt.loadSkew = 0
+			break
+		}
+		stalePlan := s.BuildPlan(ctx, req, currentFiltered, loadMap)
+		latestPlan = stalePlan
+		attempt.selectionOrder = stalePlan.selectionOrder
+		attempt.candidateCount = stalePlan.candidateCount
+		attempt.topK = stalePlan.topK
+		attempt.loadSkew = stalePlan.loadSkew
+		if len(stalePlan.selectionOrder) == 0 {
+			break
+		}
+		staleResult, staleCompactBlocked, nextRejected, staleErr := s.tryOrderWithStaleRejections(ctx, req, stalePlan.selectionOrder, budget)
+		attempt.compactBlocked = attempt.compactBlocked || staleCompactBlocked
+		if staleErr != nil {
+			attempt.err = staleErr
+			return attempt
+		}
+		if staleResult != nil {
+			attempt.result = staleResult
+			return attempt
+		}
+		staleRejected = nextRejected
+	}
+
 	// The initial pool had no acquired result. Retry one fresh load sample while
 	// acquisition budget remains; a read failure keeps the initial order
 	// available for waiting.
-	if s.concurrency != nil && !budget.acquireExhausted() {
-		loadReq := buildOpenAIProviderLoadRequest(filtered)
+	if s.concurrency != nil && len(currentFiltered) > 0 && !budget.acquireExhausted() {
+		loadReq := buildOpenAIProviderLoadRequest(currentFiltered)
 		if freshLoadMap, loadErr := s.concurrency.GetProvidersLoadBatchFresh(ctx, loadReq); loadErr == nil {
-			freshPlan := s.BuildPlan(ctx, req, filtered, freshLoadMap)
+			freshPlan := s.BuildPlan(ctx, req, currentFiltered, freshLoadMap)
+			latestPlan = freshPlan
 			if len(freshPlan.selectionOrder) > 0 {
 				freshResult, freshCompactBlocked, freshAcquireErr := s.TryOrder(ctx, req, freshPlan.selectionOrder, budget)
 				if freshAcquireErr != nil {
@@ -1338,6 +1482,25 @@ func (s *PlatformSelector) trySelectByLoadBalancePool(
 				attempt.topK = freshPlan.topK
 				attempt.loadSkew = freshPlan.loadSkew
 			}
+		}
+	}
+
+	// If active primary-tier slots remained unavailable (for example when
+	// concurrency observations are absent or raced between read and acquire),
+	// probe idle standby priority tiers before falling back to wait queues.
+	if len(currentFiltered) > 0 && !budget.acquireExhausted() {
+		if standbyOrder := s.buildStandbySelectionOrder(req, latestPlan); len(standbyOrder) > 0 {
+			standbyResult, standbyCompactBlocked, standbyErr := s.TryOrder(ctx, req, standbyOrder, budget)
+			if standbyErr != nil {
+				attempt.err = standbyErr
+				return attempt
+			}
+			if standbyResult != nil {
+				attempt.result = standbyResult
+				return attempt
+			}
+			attempt.compactBlocked = attempt.compactBlocked || standbyCompactBlocked
+			attempt.selectionOrder = append(attempt.selectionOrder, standbyOrder...)
 		}
 	}
 

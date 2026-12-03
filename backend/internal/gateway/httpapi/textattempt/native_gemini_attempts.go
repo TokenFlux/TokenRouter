@@ -80,6 +80,7 @@ func (b *nativeGeminiAttemptBridge) Select(excluded map[int64]struct{}) (textflo
 		return textflow.Selection{}, err
 	}
 	b.provider = b.selection.Provider
+	b.reportedFailureProviderID = 0
 	gatewayhttp.SetOpsSelectedProvider(b.c, b.provider.Record.RoutingSnapshot())
 	change := b.signatureState.Select(b.provider.Record.ID, b.sessionKey != "", b.body)
 	// Clean retained native signatures before another provider receives the
@@ -93,7 +94,7 @@ func (b *nativeGeminiAttemptBridge) Select(excluded map[int64]struct{}) (textflo
 		}
 		b.body = protocolgemini.CleanNativeThoughtSignatures(b.body, protocolgemini.DummyThoughtSignature)
 	}
-	return gatewaycapture.CaptureTextSelection(b.provider), nil
+	return gatewaycapture.CaptureTextSelectionForResult(b.selection, b.provider), nil
 }
 
 // FirstSelectionFailure presents unsupported group models using a Google
@@ -189,11 +190,13 @@ func (b *nativeGeminiAttemptBridge) Acquire() bool {
 			providerWaitCounted = false
 		}
 		gatewayhttp.MarkOpsProviderSlotAcquired(b.c)
-		// Sticky persistence failure leaves the acquired slot available
-		// to this attempt; keep the warning while returning ownership
-		// with its cancellation-safe release.
-		if err := b.binding().bindSticky(b.c.Request.Context(), b.apiKey.GroupID, b.sessionKey, b.provider.Record.ID); err != nil {
-			b.reqLog.Warn("gemini.bind_sticky_session_failed", zap.Int64("provider_id", b.provider.Record.ID), zap.Error(err))
+		// Sticky persistence failure leaves the acquired slot available to
+		// this attempt, while preserved escaped bindings skip overwriting
+		// the stored session affinity until upstream forwarding succeeds.
+		if b.selection == nil || !b.selection.PreserveStickyBinding {
+			if err := b.binding().bindSticky(b.c.Request.Context(), b.apiKey.GroupID, b.sessionKey, b.provider.Record.ID); err != nil {
+				b.reqLog.Warn("gemini.bind_sticky_session_failed", zap.Int64("provider_id", b.provider.Record.ID), zap.Error(err))
+			}
 		}
 	}
 	// Wrap active provider ownership for cancellation as well as forwarding
@@ -263,13 +266,7 @@ func (b *nativeGeminiAttemptBridge) Forward(state textflow.AttemptState) textflo
 	} else {
 		b.result, err = b.binding().forwardGeminiNative(requestCtx, b.c, b.provider, b.modelName, b.action, b.stream, b.body)
 	}
-	// Skip scheduler failure feedback when the client disconnected so short
-	// client timeouts do not penalize healthy Gemini providers while completed
-	// forwards still report success.
-	clientDisconnected := (b.result != nil && b.result.ClientDisconnect) || (err != nil && b.c != nil && b.c.Request != nil && b.c.Request.Context().Err() != nil)
-	if !clientDisconnected {
-		b.binding().reportSchedule(b.selection, b.provider.Record.ID, err == nil, b.result)
-	}
+	b.reportAttemptSchedule(err)
 	out := textflow.Outcome{Attempt: messageObservedAttempt(b.result, err), Err: err, HasResult: b.result != nil, OutputChanged: gatewayhttp.HeartbeatAdjustedWrittenSize(b.c) != before}
 	out.Attempt.HTTPCommitted = b.c.Writer.Written()
 	out.Attempt.RetryCommitted = out.OutputChanged
@@ -398,9 +395,17 @@ func (b *nativeGeminiAttemptBridge) Intercept() bool { return false }
 // exclusions.
 func (b *nativeGeminiAttemptBridge) Abandon(int64) {}
 
-// Success adds no native-specific effects beyond the shared loop completion
-// path.
-func (b *nativeGeminiAttemptBridge) Success() {}
+// Success rebinds health-escaped sticky affinity after successful native
+// Gemini forwarding. Unflagged selections, anonymous requests, and nil
+// execution state return without cache writes, and store errors are logged.
+func (b *nativeGeminiAttemptBridge) Success() {
+	if b.sessionKey != "" && b.selection != nil && b.selection.StickyRebindOnSuccess &&
+		b.provider != nil && b.apiKey != nil && b.c != nil && b.c.Request != nil {
+		if err := b.binding().bindSticky(b.c.Request.Context(), b.apiKey.GroupID, b.sessionKey, b.provider.Record.ID); err != nil {
+			b.reqLog.Warn("gemini.bind_sticky_session_failed", zap.Int64("provider_id", b.provider.Record.ID), zap.Error(err))
+		}
+	}
+}
 
 // Exhausted extracts typed upstream evidence when present and delegates final
 // Google presentation. Missing or unrecognized causes pass nil to the bound

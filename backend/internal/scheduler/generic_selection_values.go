@@ -195,25 +195,44 @@ func flowShuffleWithinPriority(values []*FlowProvider, now func() time.Time) {
 	}
 }
 
-// flowScoreCandidates scores eligible metadata while retaining each
-// originating flow provider in a local pointer lookup. It returns computed
-// flow scores and known-load deviation, allocating result slice storage and
-// borrowing input observation pointers.
+// flowScoreCandidates scores eligible metadata while retaining each originating
+// flow provider in a local pointer lookup and resolving its optional canonical
+// feedback model key. Nil feedbackModel callbacks leave ScoreProvider.FeedbackModel
+// empty so ScoreCandidates falls back to input.RoutingModel and input.RequestedModel.
 //
 // Each nonnil flow record gets a separate ScoreProvider, so repeated persisted
 // IDs retain their occurrence's association through the scoring result. Nil
-// records are omitted by the shared scorer. An empty scoring result becomes an
-// allocated empty flow slice, and later ordering uses these same
+// records are omitted by the shared scorer, and later ordering uses these same
 // score-provider pointers to restore the corresponding flow values.
-func flowScoreCandidates(values []*FlowProvider, loads map[int64]*ProviderLoadInfo, stats *RuntimeStats, weights policy.ScoreWeights, input ScoreInput, now time.Time) ([]flowScore, float64) {
+func flowScoreCandidates(
+	values []*FlowProvider,
+	loads map[int64]*ProviderLoadInfo,
+	stats *RuntimeStats,
+	weights policy.ScoreWeights,
+	input ScoreInput,
+	now time.Time,
+	feedbackModel func(*FlowProvider) string,
+) ([]flowScore, float64) {
 	projected := make([]*ScoreProvider, len(values))
 	source := map[*ScoreProvider]*FlowProvider{}
 	for i, a := range values {
 		if a != nil {
+			resolvedModel := ""
+			if feedbackModel != nil {
+				resolvedModel = feedbackModel(a)
+			}
 			// Each scored occurrence needs its own pointer association because the
 			// shared scorer returns metadata references. Recovering by persisted ID
 			// alone would merge repeated input records.
-			projected[i] = &ScoreProvider{ID: a.ID, Name: a.Name, Platform: a.Platform, Priority: a.Priority, SessionWindowEnd: a.SessionWindowEnd}
+			projected[i] = &ScoreProvider{
+				ID:               a.ID,
+				Name:             a.Name,
+				Platform:         a.Platform,
+				Priority:         a.Priority,
+				MaxConcurrency:   a.Concurrency,
+				FeedbackModel:    resolvedModel,
+				SessionWindowEnd: a.SessionWindowEnd,
+			}
 			source[projected[i]] = a
 		}
 	}
@@ -244,6 +263,38 @@ func flowBuildSelectionOrder(values []flowScore, input ScoreInput) []flowScore {
 		source[v.score.Provider] = v.Provider
 	}
 	order := BuildSelectionOrder(scores, input)
+	out := make([]flowScore, len(order))
+	for i, c := range order {
+		out[i] = flowScore{Provider: source[c.Provider], score: c}
+	}
+	return out
+}
+
+// flowBuildPoolStateSelectionOrder ranks and samples flow scores belonging to
+// poolState when at least one active-partition peer exists alongside them.
+// Empty partitions or pools without an active partition return nil so callers
+// do not duplicate attempts already included in flowBuildSelectionOrder.
+func flowBuildPoolStateSelectionOrder(values []flowScore, poolState string, input ScoreInput) []flowScore {
+	hasActive := false
+	for i := range values {
+		if candidatePoolStateRank(values[i].score.PoolState) == 0 {
+			hasActive = true
+			break
+		}
+	}
+	if !hasActive {
+		return nil
+	}
+	scores := make([]CandidateScore, len(values))
+	source := map[*ScoreProvider]*FlowProvider{}
+	for i, v := range values {
+		scores[i] = v.score
+		source[v.score.Provider] = v.Provider
+	}
+	order := BuildPoolStateSelectionOrder(scores, poolState, input)
+	if len(order) == 0 {
+		return nil
+	}
 	out := make([]flowScore, len(order))
 	for i, c := range order {
 		out[i] = flowScore{Provider: source[c.Provider], score: c}

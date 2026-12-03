@@ -113,14 +113,45 @@ func (s *Generic) ReportAdvancedProviderScheduleResult(selection *gatewayprovide
 		return
 	}
 	var ttftMs *int
+	primaryModel := ""
+	resultModel := ""
 	if result != nil {
 		ttftMs = result.Timings.TTFTMs()
+		primaryModel = strings.TrimSpace(result.UpstreamModel)
+		resultModel = strings.TrimSpace(result.Model)
+		if primaryModel == "" {
+			primaryModel = resultModel
+		}
 	}
+	if primaryModel == "" {
+		primaryModel = strings.TrimSpace(selection.RoutingModel)
+	}
+	if primaryModel == "" {
+		primaryModel = strings.TrimSpace(selection.RequestedModel)
+	}
+	stats := s.advancedSchedulerStats()
+	var feedback []policy.FeedbackConfig
 	if selection.AdvancedSchedulerFeedback != nil {
-		s.advancedSchedulerStats().Report(providerID, success, ttftMs, *selection.AdvancedSchedulerFeedback)
-		return
+		feedback = []policy.FeedbackConfig{*selection.AdvancedSchedulerFeedback}
 	}
-	s.advancedSchedulerStats().Report(providerID, success, ttftMs)
+	stats.ReportForModel(providerID, primaryModel, success, ttftMs, feedback...)
+	if ttftMs != nil && *ttftMs >= 0 {
+		seen := map[string]struct{}{}
+		if key := strings.ToLower(strings.TrimSpace(primaryModel)); key != "" {
+			seen[key] = struct{}{}
+		}
+		for _, alias := range []string{resultModel, selection.RoutingModel, selection.RequestedModel} {
+			key := strings.ToLower(strings.TrimSpace(alias))
+			if key == "" {
+				continue
+			}
+			if _, exists := seen[key]; exists {
+				continue
+			}
+			seen[key] = struct{}{}
+			stats.RecordModelTTFT(providerID, alias, ttftMs, feedback...)
+		}
+	}
 }
 
 // RecordAdvancedProviderSwitch increments switch feedback for an advanced

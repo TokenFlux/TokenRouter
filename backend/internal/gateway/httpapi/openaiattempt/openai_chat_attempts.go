@@ -73,6 +73,7 @@ func (b *openAIChatAttemptBridge) Select(excluded map[int64]struct{}) (textflow.
 		return textflow.ResponseSelection{}, nil
 	}
 	b.provider = b.selection.Provider
+	b.reportedFailureProviderID = 0
 	b.sessionHash = EnsureOpenAIPoolModeSessionHash(b.sessionHash, b.provider)
 	b.reqLog.Debug("openai_chat_completions.provider_selected", zap.Int64("provider_id", b.provider.Record.ID), zap.String("provider_name", b.provider.Record.Name))
 	_ = scheduleDecision
@@ -266,7 +267,13 @@ func (b *openAIChatAttemptBridge) RetryReady(failure *textflow.AttemptFailure) b
 	// its byte count before accepting replay so the client cannot receive
 	// content from another provider.
 	if gatewayhttp.HeartbeatAdjustedWrittenSize(b.c) != b.writerSizeBeforeForward {
-		b.binding().observeOpenAIProviderHealthFailure(b.c.Request.Context(), b.provider, err)
+		if failoverErr.ShouldReportProviderScheduleFailure() {
+			// Record mid-stream Chat upstream failures in scheduler EWMA health
+			// when partial output already written prevents replaying elsewhere.
+			b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.reqModel, false, nil), false, nil, failoverErr.StatusCode, err)
+		} else if b.binding().observeOpenAIProviderHealthFailure != nil {
+			b.binding().observeOpenAIProviderHealthFailure(b.c.Request.Context(), b.provider, err)
+		}
 		b.binding().handleFailoverExhausted(b.c, failoverErr, true)
 		return false
 	}
@@ -276,7 +283,7 @@ func (b *openAIChatAttemptBridge) RetryReady(failure *textflow.AttemptFailure) b
 		*b.streamStarted = true
 	}
 	if failoverErr.ShouldReportProviderScheduleFailure() {
-		b.binding().reportOpenAIProviderScheduleResult(b.provider, OpenAIProviderScheduleModel(b.c, b.provider, b.reqModel, false, nil), false, nil, err)
+		b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.reqModel, false, nil), false, nil, failoverErr.StatusCode, err)
 	}
 	return true
 }
@@ -343,12 +350,14 @@ func (b *openAIChatAttemptBridge) OtherFailure(err error) {
 	statusCode := 0
 	if v, ok := GetContextInt64(b.c, gatewayhttp.OpsUpstreamStatusCodeKey); ok {
 		statusCode = int(v)
+	} else if b.c != nil && b.c.Writer != nil && b.c.Writer.Written() {
+		statusCode = b.c.Writer.Status()
 	}
 	recordedWarning := b.binding().recordOpenAIForwardErrorCyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, statusCode, err)
 	if !recordedWarning {
 		b.binding().recordOpenAICyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, statusCode, nil, err.Error())
 	}
-	b.binding().reportOpenAIProviderScheduleResult(b.provider, OpenAIProviderScheduleModel(b.c, b.provider, b.reqModel, false, nil), false, nil, err)
+	b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.reqModel, false, nil), false, nil, statusCode, err)
 	upstreamErrorAlreadyCommunicated := gatewayhttp.OpenAIForwardErrorAlreadyCommunicated(b.c, b.writerSizeBeforeForward, err)
 	b.wroteFallback = false
 	// Warning recording may already have supplied terminal output. Combine
@@ -372,15 +381,16 @@ func (b *openAIChatAttemptBridge) OtherFailure(err error) {
 }
 
 // Success reports Chat scheduling success with the final model and optional
-// TTFT latency. A nil result still reports success with absent latency.
-// Completion recording and funding effects are handled separately by the text
-// loop.
+// TTFT latency, then rebinds health-escaped session affinity when flagged. A
+// nil result still reports success with absent latency while completion
+// recording and funding effects remain owned by the outer text loop.
 func (b *openAIChatAttemptBridge) Success() {
 	if b.result != nil {
-		b.binding().reportOpenAIProviderScheduleResult(b.provider, OpenAIProviderScheduleModel(b.c, b.provider, b.reqModel, false, b.result), true, b.result.Timings.TTFTMs())
+		b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.reqModel, false, b.result), true, b.result.Timings.TTFTMs(), 0)
 	} else {
-		b.binding().reportOpenAIProviderScheduleResult(b.provider, OpenAIProviderScheduleModel(b.c, b.provider, b.reqModel, false, b.result), true, nil)
+		b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.reqModel, false, b.result), true, nil, 0)
 	}
+	b.rebindEscapedStickySession()
 }
 
 // Completed records the serving Chat provider and final provider-switch count.

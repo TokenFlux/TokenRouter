@@ -30,6 +30,10 @@ type AdvancedSchedulerScoreDiagnosticRequest struct {
 	// weighting that affinity signal.
 	// simulated previous-response provider identifier
 	PreviousResponseProviderID int64 `json:"previous_response_provider_id,omitempty"`
+	// Overrides supplies optional unsaved group scheduler overrides for what-if
+	// administrative previews without mutating persisted group configuration.
+	// optional simulated group scheduler overrides
+	Overrides *GroupAdvancedSchedulerOverrides `json:"overrides,omitempty"`
 }
 
 // AdvancedSchedulerScoreDiagnosticProvider contains provider identity and
@@ -90,9 +94,13 @@ type AdvancedSchedulerScoreDiagnosticContext struct {
 	StickyProviderID int64 `json:"sticky_provider_id,omitempty"`
 	// simulated previous-response provider identifier
 	PreviousResponseProviderID int64 `json:"previous_response_provider_id,omitempty"`
-	// Baseline is true when model text and both affinity IDs are absent. It
-	// describes the supplied scoring context independently of whether the
-	// provider is eligible.
+	// SimulatedOverrides reports whether unsaved group override values were
+	// supplied by the preview request instead of reading persisted group settings.
+	// simulated group override presence flag
+	SimulatedOverrides bool `json:"simulated_overrides,omitempty"`
+	// Baseline is true when model text, both affinity IDs, and simulated
+	// overrides are absent. It describes the supplied scoring context
+	// independently of whether the provider is eligible.
 	Baseline bool `json:"baseline"` // absent simulation context flag
 }
 
@@ -179,6 +187,18 @@ type AdvancedSchedulerScoreDiagnosticCandidate struct {
 	FinalScore float64 `json:"final_score"` // base score plus affinity
 	Rank       int     `json:"rank"`        // one-based eligible pool rank
 	InTopK     bool    `json:"in_top_k"`    // weighted sample membership flag
+	// PoolState classifies whether the candidate belongs to the active sampling
+	// tier, a deferred standby priority tier, or degraded health probation.
+	// candidate pool partition state
+	PoolState string `json:"pool_state,omitempty"`
+	// DecayedErrorRate reports the time-decayed error fraction observed at
+	// diagnostic evaluation when runtime feedback exists for this candidate.
+	// optional decayed error fraction
+	DecayedErrorRate *float64 `json:"decayed_error_rate,omitempty"`
+	// EffectiveTTFTMs reports the model-aware or provider-level latency sample in
+	// milliseconds when a nonnegative TTFT observation exists.
+	// milliseconds
+	EffectiveTTFTMs *float64 `json:"effective_ttft_ms,omitempty"`
 	// SelectionWeight is present for a provider in the weighted Top-K. A forced
 	// provider outside that pool can have a probability while its weight remains
 	// absent.
@@ -199,6 +219,14 @@ type AdvancedSchedulerScoreDiagnosticScore struct {
 	FinalScore  float64 `json:"final_score"`  // base score plus affinity
 	Rank        int     `json:"rank"`         // one-based eligible pool rank
 	InTopK      bool    `json:"in_top_k"`     // weighted sample membership flag
+	// PoolState classifies whether the target participates in active sampling or
+	// is deferred by standby priority or degraded health probation.
+	// target pool partition state
+	PoolState string `json:"pool_state,omitempty"`
+	// HealthMultiplier reports the quadratic health factor applied to base and
+	// affinity scores from the candidate's decayed error fraction.
+	// optional quadratic health multiplier
+	HealthMultiplier *float64 `json:"health_multiplier,omitempty"`
 	// SelectionWeight is present when the target has a Top-K sampling weight. A
 	// forced affinity target outside the sample keeps this value absent.
 	// optional weighted sample weight

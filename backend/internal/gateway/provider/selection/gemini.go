@@ -70,16 +70,16 @@ func (s *Gemini) resolvePlatformAndSchedulingMode(ctx context.Context, groupID *
 	return "", false, false, group, nil
 }
 
-// tryStickySessionHit returns a usable group member already bound to cacheKey,
-// refreshing its session lifetime. Callers supply the Gemini cache when
-// invoking this sticky path; missing sessions, failed reads, and excluded IDs
-// return nil.
+// tryStickySessionHit returns a usable group member already bound to cacheKey
+// and reports whether an otherwise eligible hard-sticky target was escaped due
+// to runtime feedback. Callers supply the Gemini cache when invoking this
+// sticky path; missing sessions, failed reads, and excluded IDs return nil and
+// false.
 //
 // Unschedulability or model cooldown triggers best-effort binding deletion.
 // Other group, platform, model, or quota failures leave the binding available
-// for another request that can use it. A usable provider remains selectable
-// even if expiration refresh fails, because the cache write is auxiliary to
-// current target eligibility.
+// for another request that can use it, while feedback escape signals the
+// selector to preserve the stored binding across auxiliary ranking.
 func (s *Gemini) tryStickySessionHit(
 	ctx context.Context,
 	groupID *int64,
@@ -87,44 +87,56 @@ func (s *Gemini) tryStickySessionHit(
 	excludedIDs map[int64]struct{},
 	platform string,
 	useMixedScheduling bool,
-) *gatewayprovider.ExecutionProvider {
+) (*gatewayprovider.ExecutionProvider, bool) {
 	if sessionHash == "" {
-		return nil
+		return nil, false
 	}
 
 	// Sticky affinity is optional. Cache lookup failure leaves this request free
 	// to choose another eligible group member through the scheduler's ordinary pool.
 	providerID, err := s.cache.GetSessionProviderID(ctx, derefGroupID(groupID), cacheKey)
 	if err != nil || providerID <= 0 {
-		return nil
+		return nil, false
 	}
 
 	if _, excluded := excludedIDs[providerID]; excluded {
-		return nil
+		return nil, false
 	}
 
 	// A binding alone cannot establish current target eligibility. Failed provider
 	// reads leave the sticky path empty so the core can inspect other candidates.
 	provider, err := s.getSchedulableProvider(ctx, providerID)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 
 	if shouldClearStickySession(ctx, provider, requestedModel) {
 		// An unusable provider or active model cooldown invalidates this affinity.
 		// Delete it best-effort so cache failure does not prevent ordinary pool selection.
 		_ = s.cache.DeleteSessionProviderID(ctx, derefGroupID(groupID), cacheKey)
-		return nil
+		return nil, false
 	}
 
 	if !openAIStickyProviderMatchesGroup(provider, groupID) || !s.isProviderUsableForRequest(ctx, provider, requestedModel, platform, useMixedScheduling) {
-		return nil
+		return nil, false
+	}
+
+	if s.groupUsesAdvancedScheduler(ctx, groupID, false) {
+		settings := s.advancedSchedulerEffectiveSettingsForRequest(ctx, groupID)
+		if !settings.StickyWeightedEnabled {
+			canonicalModel := gatewayprovider.ExecutionModelPolicy(provider).WithContext(ctx).CanonicalSchedulingModel(requestedModel)
+			if _, _, _, shouldEscape := schedulercore.ShouldEscapeStickyModelsAt(s.advancedSchedulerStats(), providerID, settings.StickyEscape, time.Now(), canonicalModel, requestedModel); shouldEscape {
+				// Escape degraded hard-sticky Gemini targets while preserving the
+				// stored session key during auxiliary slot-free selection.
+				return nil, true
+			}
+		}
 	}
 
 	// Refresh is auxiliary after target eligibility passed. A cache failure leaves
 	// the selected provider usable now, with its stored affinity expiring as before.
 	_ = s.cache.RefreshSessionTTL(ctx, derefGroupID(groupID), cacheKey, geminiStickySessionTTL)
-	return provider
+	return provider, false
 }
 
 // isProviderUsableForRequest checks model scheduling, support, platform, and
@@ -313,12 +325,19 @@ func (s *Gemini) selectAdvancedGeminiProvider(
 		// binding value while continuing the request.
 		stickyProviderID, _ = s.cache.GetSessionProviderID(ctx, derefGroupID(groupID), cacheKey)
 	}
+	requestedModel := ""
+	if reqInput, ok := ctx.Value(selectionRequestKey{}).(selectionRequest); ok {
+		requestedModel = reqInput.model
+	}
 	input := schedulercore.ScoreInput{
 		GroupID:          groupID,
 		SessionHash:      cacheKey,
+		RequestedModel:   requestedModel,
 		StickyProviderID: stickyProviderID,
 		StickyWeighted:   settings.StickyWeightedEnabled,
 		TopK:             settings.TopK,
+		PriorityMode:     settings.PriorityMode,
+		BaseWeightSum:    settings.Weights.BaseWeightSum(),
 	}
 	// Scored metadata needs its associated execution target after ordering. Use
 	// each created score object's pointer as the lookup key for this selection.
@@ -328,7 +347,14 @@ func (s *Gemini) selectAdvancedGeminiProvider(
 		if value == nil {
 			continue
 		}
-		values[i] = &schedulercore.ScoreProvider{ID: value.Record.ID, Platform: value.Record.Platform, Priority: value.Record.Priority, SessionWindowEnd: value.Record.SessionWindowEnd}
+		values[i] = &schedulercore.ScoreProvider{
+			ID:               value.Record.ID,
+			Platform:         value.Record.Platform,
+			Priority:         value.Record.Priority,
+			MaxConcurrency:   value.Record.Concurrency,
+			FeedbackModel:    gatewayprovider.ExecutionModelPolicy(value).WithContext(ctx).CanonicalSchedulingModel(requestedModel),
+			SessionWindowEnd: value.Record.SessionWindowEnd,
+		}
 		source[values[i]] = value
 	}
 	candidates, _ := schedulercore.ScoreCandidates(values, nil, s.advancedSchedulerStats(), settings.Weights, input, time.Now())

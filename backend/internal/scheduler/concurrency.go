@@ -249,6 +249,10 @@ type ConcurrencyService struct {
 	// shared read-only provider observations
 	providerLoadCache map[string]cachedProviderLoadBatch
 	providerLoadGroup singleflight.Group // per-batch coalesced fetch group
+	// feedback retains the optional shared RuntimeStats bound during application
+	// wiring so lifecycle hooks can warm-restore and drain checkpoints cleanly.
+	feedbackMu sync.RWMutex  // guards feedback pointer binding
+	feedback   *RuntimeStats // optional shared runtime feedback stats
 }
 
 // cachedProviderLoadBatch contains shared immutable load records and their
@@ -501,6 +505,64 @@ func NewConcurrencyService(cache ConcurrencyCache, options ...Diagnostics) *Conc
 	}
 	svc.SetProviderLoadBatchCacheTTL(defaultProviderLoadBatchCacheTTL)
 	return svc
+}
+
+// FeedbackStore returns the optional runtime feedback checkpoint store exposed
+// by the underlying concurrency cache, or nil when unsupported. Callers bind
+// shared RuntimeStats during wiring and run warm recovery from lifecycle hooks.
+func (s *ConcurrencyService) FeedbackStore() RuntimeFeedbackStore {
+	if s == nil || s.cache == nil {
+		return nil
+	}
+	store, _ := s.cache.(RuntimeFeedbackStore)
+	return store
+}
+
+// BindFeedback attaches shared RuntimeStats to this concurrency service and
+// wires any supported checkpoint store in memory without network I/O. Nil
+// receivers or nil stats are ignored safely.
+func (s *ConcurrencyService) BindFeedback(stats *RuntimeStats) {
+	if s == nil || stats == nil {
+		return
+	}
+	s.feedbackMu.Lock()
+	s.feedback = stats
+	s.feedbackMu.Unlock()
+	if store := s.FeedbackStore(); store != nil {
+		stats.BindPersistence(store)
+	}
+}
+
+// StartFeedbackPersistence loads recent warm-restart checkpoints into the bound
+// RuntimeStats during service startup. Nil receivers or unbound feedback return
+// nil without performing external reads.
+func (s *ConcurrencyService) StartFeedbackPersistence(ctx context.Context) error {
+	if s == nil {
+		return nil
+	}
+	s.feedbackMu.RLock()
+	stats := s.feedback
+	s.feedbackMu.RUnlock()
+	if stats == nil {
+		return nil
+	}
+	return stats.StartPersistence(ctx)
+}
+
+// StopFeedbackPersistence halts background checkpoint coalescing and flushes
+// remaining dirty RuntimeStats entries during graceful shutdown. Nil receivers
+// or unbound feedback return nil immediately.
+func (s *ConcurrencyService) StopFeedbackPersistence(ctx context.Context) error {
+	if s == nil {
+		return nil
+	}
+	s.feedbackMu.RLock()
+	stats := s.feedback
+	s.feedbackMu.RUnlock()
+	if stats == nil {
+		return nil
+	}
+	return stats.StopPersistence(ctx)
 }
 
 // CleanupStaleProcessSlots delegates startup cleanup using this process's

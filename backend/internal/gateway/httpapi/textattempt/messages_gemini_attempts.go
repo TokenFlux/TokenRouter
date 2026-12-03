@@ -59,8 +59,9 @@ func (b *geminiMessageAttemptBridge) Select(excluded map[int64]struct{}) (textfl
 		return textflow.Selection{}, err
 	}
 	b.provider = b.selection.Provider
+	b.reportedFailureProviderID = 0
 	gatewayhttp.SetOpsSelectedProvider(b.c, b.provider.Record.RoutingSnapshot())
-	return gatewaycapture.CaptureTextSelection(b.provider), nil
+	return gatewaycapture.CaptureTextSelectionForResult(b.selection, b.provider), nil
 }
 
 // FirstSelectionFailure presents an initial Gemini routing failure after
@@ -160,11 +161,14 @@ func (b *geminiMessageAttemptBridge) Acquire() bool {
 			b.binding().handleConcurrencyError(b.c, err, "provider", *b.streamStarted)
 			return false
 		}
-		// Stop counting this request as waiting once its slot is acquired.
+		// Stop counting this request as waiting once its slot is acquired,
+		// and preserve escaped session bindings across wait-slot admission.
 		releaseWait()
 		gatewayhttp.MarkOpsProviderSlotAcquired(b.c)
-		if err := b.binding().bindSticky(b.c.Request.Context(), b.apiKey.GroupID, b.sessionKey, b.provider.Record.ID); err != nil {
-			b.reqLog.Warn("gateway.bind_sticky_session_failed", zap.Int64("provider_id", b.provider.Record.ID), zap.Error(err))
+		if b.selection == nil || !b.selection.PreserveStickyBinding {
+			if err := b.binding().bindSticky(b.c.Request.Context(), b.apiKey.GroupID, b.sessionKey, b.provider.Record.ID); err != nil {
+				b.reqLog.Warn("gateway.bind_sticky_session_failed", zap.Int64("provider_id", b.provider.Record.ID), zap.Error(err))
+			}
 		}
 	}
 	// Share explicit forwarding cleanup with request cancellation through the
@@ -181,11 +185,10 @@ func (b *geminiMessageAttemptBridge) Acquire() bool {
 //
 // The byte baseline is captured after acquisition and before output,
 // separating retry commitment from already written HTTP headers. Forward
-// releases the provider lease before schedule reporting, skipping scheduler
-// feedback on local model-attribute rejections, and preserves partial
-// result/error observations. A classified UpstreamFailoverError supplies retry
-// policy to the text loop, which decides later recovery rather than replaying
-// here.
+// releases the provider lease before schedule reporting, skipping negative EWMA
+// feedback on client disconnects, validation errors, or deduplicated pool
+// retries, and preserves partial result/error observations. A classified
+// UpstreamFailoverError supplies retry policy to the text loop.
 func (b *geminiMessageAttemptBridge) Forward(state textflow.AttemptState) textflow.Outcome {
 	var err error
 	// Carry the attempt's provider-switch state into forwarding.
@@ -215,13 +218,7 @@ func (b *geminiMessageAttemptBridge) Forward(state textflow.AttemptState) textfl
 	if b.providerReleaseFunc != nil {
 		b.providerReleaseFunc()
 	}
-	// Skip scheduler score penalties on local model-attribute rejections and
-	// client disconnections so non-provider failures do not degrade healthy Gemini
-	// accounts while successful forwards still report health.
-	clientDisconnected := (b.result != nil && b.result.ClientDisconnect) || (err != nil && b.c != nil && b.c.Request != nil && b.c.Request.Context().Err() != nil)
-	if !routing.IsModelAttributeError(err) && !clientDisconnected {
-		b.binding().reportSchedule(b.selection, b.provider.Record.ID, err == nil, b.result)
-	}
+	b.reportAttemptSchedule(err)
 	out := textflow.Outcome{Attempt: messageObservedAttempt(b.result, err), Err: err, HasResult: b.result != nil, OutputChanged: gatewayhttp.HeartbeatAdjustedWrittenSize(b.c) != b.writerSizeBeforeForward}
 	out.Attempt.HTTPCommitted = b.c.Writer.Written()
 	out.Attempt.RetryCommitted = out.OutputChanged
@@ -232,16 +229,24 @@ func (b *geminiMessageAttemptBridge) Forward(state textflow.AttemptState) textfl
 }
 
 // Success best-effort increments RPM after a successful eligible Anthropic
-// OAuth/setup-token provider attempt. A positive configured base limit is
-// required; selection and increment remain separate, and counter-write failure
-// is logged without replacing served output.
+// OAuth/setup-token provider attempt and rebinds health-escaped sticky affinity
+// when flagged. A positive configured base limit is required for RPM counting,
+// and cache write failures are logged without replacing served output.
 func (b *geminiMessageAttemptBridge) Success() {
 	// Count successful forwarding toward the provider's soft RPM limit.
 	// Selection and increment are separate, so concurrent requests can temporarily exceed the limit.
 	// A counter-write failure is logged after the response has succeeded.
-	if b.provider.View().IsAnthropicOAuthOrSetupToken() && gatewaycapture.ExecutionRuntimeConfig(b.provider).GetBaseRPM() > 0 {
+	if b.provider != nil && b.c != nil && b.c.Request != nil &&
+		b.provider.View().IsAnthropicOAuthOrSetupToken() &&
+		gatewaycapture.ExecutionRuntimeConfig(b.provider).GetBaseRPM() > 0 {
 		if err := b.binding().incrementRPM(b.c.Request.Context(), b.provider.Record.ID); err != nil {
 			b.reqLog.Warn("gateway.rpm_increment_failed", zap.Int64("provider_id", b.provider.Record.ID), zap.Error(err))
+		}
+	}
+	if b.sessionKey != "" && b.selection != nil && b.selection.StickyRebindOnSuccess &&
+		b.provider != nil && b.apiKey != nil && b.c != nil && b.c.Request != nil {
+		if err := b.binding().bindSticky(b.c.Request.Context(), b.apiKey.GroupID, b.sessionKey, b.provider.Record.ID); err != nil {
+			b.reqLog.Warn("gateway.bind_sticky_session_failed", zap.Int64("provider_id", b.provider.Record.ID), zap.Error(err))
 		}
 	}
 }

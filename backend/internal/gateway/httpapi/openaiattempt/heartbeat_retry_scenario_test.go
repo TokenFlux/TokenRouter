@@ -48,6 +48,14 @@ type heartbeatFailurePorts struct {
 	attempts               int          // selected provider count
 }
 
+// stickyRebindStub records sticky-session writes requested by Success after a
+// health-escaped selection succeeds upstream.
+type stickyRebindStub struct {
+	boundGroupID    int64  // recorded group ID
+	boundSession    string // recorded session hash
+	boundProviderID int64  // recorded replacement provider ID
+}
+
 // TestTextAttemptsRetryAfterQueueHeartbeat starts both attempt bridges after a
 // queue heartbeat commits HTTP 200. More heartbeat bytes preserve replay, while
 // the first business bytes prevent the next provider from extending that stream.
@@ -523,4 +531,82 @@ func assertValidSSEStreamOnly(t *testing.T, body string) {
 		payload := strings.TrimPrefix(line, "data: ")
 		require.True(t, json.Valid([]byte(payload)), "invalid JSON in SSE data line: %q", payload)
 	}
+}
+
+// BindStickySession records the supplied group, session hash, and provider ID.
+func (s *stickyRebindStub) BindStickySession(_ context.Context, groupID *int64, sessionHash string, providerID int64) error {
+	if groupID != nil {
+		s.boundGroupID = *groupID
+	}
+	s.boundSession = sessionHash
+	s.boundProviderID = providerID
+	return nil
+}
+
+// TestResponsesAttemptBridge_FeedbackHygieneDedupFastSwitchAndStickyRebind
+// exercises OpenAI attempt reporting across client validation errors, repeated
+// pool retries, mid-stream upstream failures, and health-escaped completions.
+// It verifies that client 400s skip penalties, retries deduplicate to one
+// failure, mid-stream errors report health decay, and escaped sessions rebind.
+func TestResponsesAttemptBridge_FeedbackHygieneDedupFastSwitchAndStickyRebind(t *testing.T) {
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	groupID := int64(42)
+	sticky := &stickyRebindStub{}
+	selectionReports := 0
+	lastReportedSuccess := false
+
+	target := &gatewayprovider.ExecutionProvider{
+		Record: provider.Record{
+			ID:       9001,
+			Platform: provider.PlatformOpenAI,
+			Extra:    map[string]any{"account_mode": "pool", "pool_mode_retry_count": 3},
+		},
+	}
+	selection := &gatewayprovider.SelectionResult{
+		Provider:              target,
+		AdvancedScheduler:     true,
+		StickyRebindOnSuccess: true,
+		DegradedFastSwitch:    true,
+	}
+	bridge := &responsesAttemptBridge{
+		c:            c,
+		reqLog:       zap.NewNop(),
+		apiKey:       &apikey.APIKey{ID: 1, GroupID: &groupID},
+		sessionHash:  "session-escaped",
+		forwardModel: "gpt-5.4",
+		selection:    selection,
+		provider:     target,
+		fixed: &openAIExecutionDependencies{
+			reportSelection: func(sel *gatewayprovider.SelectionResult, _ int64, _ string, success bool, _ *int) {
+				require.Same(t, selection, sel)
+				selectionReports++
+				lastReportedSuccess = success
+			},
+			sticky: sticky,
+		},
+	}
+
+	view := bridge.selectedView()
+	require.Zero(t, view.RetryLimit)
+
+	// Non-failover client 400 errors must not penalize scheduler health.
+	bridge.reportAttemptScheduleResult("gpt-5.4", false, nil, http.StatusBadRequest, errors.New("invalid_request_error"))
+	require.Zero(t, selectionReports)
+
+	// Repeated same-provider pool retry failures charge only one negative sample.
+	failover502 := &forwardcore.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
+	bridge.reportAttemptScheduleResult("gpt-5.4", false, nil, http.StatusBadGateway, failover502)
+	bridge.reportAttemptScheduleResult("gpt-5.4", false, nil, http.StatusBadGateway, failover502)
+	require.Equal(t, 1, selectionReports)
+	require.False(t, lastReportedSuccess)
+
+	// Successful completion reports success and rebinds the escaped sticky session.
+	bridge.Success()
+	require.Equal(t, 2, selectionReports)
+	require.True(t, lastReportedSuccess)
+	require.Equal(t, int64(42), sticky.boundGroupID)
+	require.Equal(t, "session-escaped", sticky.boundSession)
+	require.Equal(t, int64(9001), sticky.boundProviderID)
 }

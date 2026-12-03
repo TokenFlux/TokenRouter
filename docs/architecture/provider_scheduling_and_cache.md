@@ -48,20 +48,20 @@
 
 参数约束和边界规则：
 
-- EWMA 与逃逸配置：错误率和 TTFT 两个 EWMA alpha 范围均为 `0 < alpha <= 1`；sticky escape 的开关、TTFT 阈值和错误率阈值按相同三层优先级合并。
-- 反馈归属稳定：运行时反馈按提供商共享，但请求完成时按该请求最终分组解析出的 alpha 回写，途中修改配置不会导致选择与反馈错配。
-- 全零权重合法：7 项基础权重全为 0 仍合法，粘性加成继续生效；完全并列的候选按 `providers.priority` 和 `provider_id` 稳定决胜后再做 Top-K 抽样（负载和等待已计入评分信号，同分仅此一条规则）。
-- 数值溢出保护：合并后的基础权重之和与完整权重之和均须为有限数，管理端拒绝溢出写入；请求时遇历史异常对象回退至已验证全局值，避免 `NaN` 或 `Inf`。
-- 基础模式隔离：基础分组和无分组路径忽略 `advanced_scheduler_overrides`，残留配置不影响基础调度。
+- 场景预设与优先级模式：`groups.advanced_scheduler_overrides` 支持可选 `preset`（`coding_agent_sticky`、`low_latency_lb`、`primary_standby`、`custom`）和 `priority_mode`（默认 `tiered_spillover`，可选 `weighted`）。
+- EWMA 与逃逸配置：错误率和 TTFT 两个 EWMA alpha 范围均为 `0 < alpha <= 1`。sticky escape 的开关、TTFT 阈值和错误率阈值按三层优先级合并。启用逃逸且错误率阈值在 `(0, 0.5]` 内时，连续 2 次失败即可触发健康逃逸。
+- 时间衰减与反馈清洗：空闲超过 15 秒后错误率按 180 秒半衰期指数衰减，空闲满 5 分钟重置连续失败计数，TTFT 新鲜度则在空闲 30 秒后按 600 秒半衰期回归中性。客户端校验或策略拒绝（如非故障转移 `400`、`413`、`422`）不计入失败样本，同提供商池重试在同一请求内最多记 1 次失败样本。
+- 反馈归属与模型维度延迟：请求完成时按最终分组解析出的 alpha 回写运行时统计，并同时按客户端模型、分组映射模型和提供商映射模型记录有界 TTFT EWMA（最多 4096 项），优先读取同模型延迟并在缺失时回退提供商级延迟。脏提供商统计通过单协程节流管道写入 Redis 散列 `sched:v6:runtime_feedback`（15 分钟 TTL），进程启动时按时间戳合并恢复，停机时排空并执行收尾刷盘。
+- 全零权重与溢出保护：7 项基础权重全为 0 仍合法，粘性加成继续生效，并列候选按 `providers.priority` 和 `provider_id` 稳定排序。管理端保存与实时分流预览均校验合并权重之和有限；基础分组在线上选路时忽略 `advanced_scheduler_overrides`，但可在管理端模拟预览草稿参数。
 
 ### 高级调度流程
 
-基础调度按优先级、最近使用、负载、粘性和等待选择提供商，与高级调度互不影响。高级调度在硬过滤完成后接管排序：
+基础调度按优先级、最近使用、负载、粘性和等待选择提供商，与高级调度互不影响。高级调度（`calculation_version = "v2"`）在硬过滤完成后按四步执行：
 
 1. 硬过滤：检查分组、强制平台、模型、能力、提供商状态、限流、代理、privacy、配额、窗口费用和 RPM。
-2. 评分与抽样：综合优先级、负载、队列、错误率 EWMA、TTFT EWMA、窗口重置和可选会话粘性打分，在 Top-K 内做加权无放回抽样。
-3. 满槽与缺测处理：暂时满槽或负载率 100% 且硬资格合格的提供商照常进入评分，选定前逐个复核并发槽，全部满槽时生成等待计划（无槽探测忽略占用）。无反馈样本时错误率按 0% 计算；负载快照、TTFT、窗口或平台专属额度缺失时使用中性值。
-4. 统计回写与复核：高级调度选出的请求，其结果、失败、TTFT 和切换回写运行时统计；流开始后不切换。补全凭据和数据库复核时重检分组成员、模型和协议，复核得到的完整记录为准，不被旧快照覆盖。
+2. 候选池分层：样本数满 3 且衰减错误率达 `35%`（或连续失败达 3 次）的节点在组内存在健康节点时进入 `degraded_probation` 隔离池，全部节点降级时则全员保持 `active`。当优先级权重为正且 `priority_mode = tiered_spillover` 时，按数值优先级从低到高逐梯队激活，直至纳入存在物理并发余量且负载低于 `85%`（或未知负载）的健康梯队，其余高数值优先级节点标为 `standby_deferred` 热备。
+3. 评分与抽样：综合优先级、负载、队列、衰减错误率、相对死区归一化 TTFT、窗口重置、平台配额余量和可选粘性打分，并乘以健康乘子 `(1 - error_rate)^2`。Top-K 仅从 `active` 池截取，并按尺度无关底垫做加权无放回抽样。
+4. 槽位复核与回写：逐个申请物理并发槽并执行快照或数据库复核。若主力梯队因陈旧快照失格、物理并发满载或会话数触顶而未能取得槽位，立即探测热备梯队，全部满槽时再进入等待计划（并在临时逃逸或待确认健康逃逸时跳过等待获槽后的立即粘性覆盖）。已降级节点存在组内备选时跳过同号池重试（`RetryLimit = 0`），直接换号。
 
 ### 平台差异与粘性加权
 
@@ -75,9 +75,9 @@
 
 粘性与展示规则：
 
-- 硬粘性与逃逸：关闭粘性加权时，已有硬会话粘性照常生效。OpenAI previous response 不能跨提供商时无论开关均硬绑定，可跨提供商时才作加权信号；非 OpenAI 平台无此绑定，诊断标为 `ignored`。共享错误率或 TTFT 超过逃逸阈值时，仅当前请求逃逸，原绑定保留。
-- 粘性加权语义：开启粘性加权时，会话或上一响应所在提供商仅获评分加成，与其余 Top-K 候选一起按权重抽样，不强制排首位，Top-K 全败后无保底尝试。window-cost 和 RPM 的 sticky-only 区间仍允许原绑定提供商进入评分。
-- 管理端评分预览：仅对高级分组显示，与生产使用同一评分函数、运行状态和不含凭据的候选输入；Codex 额度余量的 8 小时有效期和次窗口折扣由 provider 模块计算。预览分仅供参考，实际命中仍取决于请求时硬过滤。
+- 硬粘性与自愈重绑：关闭粘性加权时，已有硬会话粘性优先生效。OpenAI previous response 不能跨提供商时保持硬绑定，可跨提供商时作加权信号；非 OpenAI 平台标为 `ignored`。并发槽满或新鲜 TTFT 超阈值触发的逃逸仅作用于当前请求并保留原绑定；由错误率或连续失败触发的健康逃逸，在替代节点成功服务后自动将会话重绑至健康节点。
+- 粘性加权语义：开启粘性加权时，会话或上一响应所在健康提供商保留在 `active` 抽样池并获得经健康乘子缩放的评分加成，与其余 Top-K 候选共同抽样，不强制排首位，Top-K 全忙时进入等待而不越出 Top-K 兜底。window-cost 和 RPM 的 sticky-only 区间仍允许原绑定提供商参与评分。
+- 管理端评分预览：仅对高级分组显示，列表摘要分直接对齐当前筛选分组（或首个高级分组）的组内得分，与生产选号共用同一评分函数和无凭据输入。预览分仅供参考，实际命中仍取决于请求时硬过滤。
 
 ### Codex 自动审查的父线程
 
@@ -111,7 +111,7 @@ Codex 自动审查请求与父线程的关联，仅在同时满足三项条件�
 | 诊断模式 | 允许输入 | 限制 |
 | --- | --- | --- |
 | 基准诊断 | 分组 | 不指定模型、会话粘性和上一响应粘性 |
-| 模拟诊断 | 分组、模型、两个提供商 ID | 禁止传入 session hash、previous response 内容、凭据或代理认证信息 |
+| 模拟诊断 | 分组、模型、两个提供商 ID、可选分组覆盖草稿 | 禁止传入 session hash、previous response 内容、凭据或代理认证信息 |
 
 诊断范围与只读保证：
 
@@ -120,19 +120,21 @@ Codex 自动审查请求与父线程的关联，仅在同时满足三项条件�
 - 未评估信号：依赖请求输入的门禁（endpoint、transport、Compact、媒体）返回 `not_evaluated`，实际请求在完整上下文中补检。
 - Spark 影子资格：调度、诊断与 WS 复核共用 `ParentHealthyForShadow` 规则，要求母提供商存在、仍为 OpenAI OAuth，且凭据未因状态、到期或临时停调失效；母提供商全局限流、过载和手动调度开关不影响影子。Spark 影子默认模型表由 OpenAI Codex 别名表生成独立恒等映射。
 
-单次候选池的评分公式：
+单次候选池的评分公式（`calculation_version = "v2"`）：
 
-- `base_score = Σ(weight_i × normalized_i)`
-- `final_score = base_score + sticky_bonus`
-- `selection_weight = final_score - top_k_min_score + 1`
+- `health_multiplier = (1 - decayed_error_rate)^2`
+- `base_score = Σ(weight_i × normalized_i) × health_multiplier`
+- `final_score = base_score + sticky_bonus × health_multiplier`
+- `cushion = 0.25 × base_weight_sum`（基础权重和为 0 时取 `1.0`）
+- `selection_weight = final_score - top_k_min_score + cushion`
 - `selection_probability = selection_weight / top_k_weight_sum`
 
 特殊模式与 EWMA 展示规则：
 
-- 订阅优先与硬粘性：开启订阅优先且存在可用 ChatGPT 订阅提供商时，仅按订阅池计算排名、Top-K 和概率，普通提供商标 `deferred`；订阅池无可用时回落普通池。
-- 粘性模式展示：开启粘性加权时诊断概率即含加成的 Top-K 抽样概率；关闭粘性加权且硬粘性可用时，保留原排名和 `in_top_k`，选择模式标 `sticky_forced_first`（命中者概率为 1，其余为 0）。发生粘性逃逸时，原绑定提供商按普通候选执行 window-cost 与 RPM 门禁，逃逸与未评估门禁作为独立策略信号展示。
-- EWMA 基线与缺测：TTFT 实测 `0ms` 参与延迟范围归一化，未观测或全部已知样本相等时使用中性值。错误率初始基线为 0%（无样本健康度为 1），首次失败即从零基线更新 EWMA，健康度立即低于未观测提供商，聚合值保存样本数和最近观测时间。
-- 缺测文案与参数来源：诊断将未观测错误率标为"0%（未观测）"，缺失的负载、TTFT、窗口重置或平台额度标为"未观测，使用中性值"且仍可调度。负载分母取 `EffectiveLoadFactor()`；参数逐字段标明来源（分组覆盖、全局运行时设置或进程默认值）。
+- 池状态与信号：每个候选携带 `pool_state`（`active`、`standby_deferred`、`degraded_probation`）。当存在隔离或热备延迟节点时，策略信号额外输出 `health_pool_isolation` 与 `priority_tier_spillover`。开启订阅优先且存在可用 ChatGPT 订阅提供商时，仅按订阅池计算排名、Top-K 和概率。
+- 粘性模式展示：开启粘性加权时诊断概率即含加成的 Top-K 抽样概率；关闭粘性加权且硬粘性可用时，保留原排名和 `in_top_k`，选择模式标 `sticky_forced_first`（命中者概率为 1，其余为 0）。发生粘性逃逸时，原绑定提供商按普通候选执行 window-cost 与 RPM 门禁。
+- 延迟死区与缺测惩罚：正实测 TTFT 采用相对死区跨度 `max(max_ttft - min_ttft, max(1500ms, 0.40 × min_ttft))` 抑制微小抖动，并按新鲜度向中性值 `0.5` 平滑回归；实测 `0ms` 保持精确极差归一化。样本数满 3 且衰减错误率达 `20%` 但尚无首字延迟样本的节点，TTFT 因子记为 `0.0`；其余未观测节点使用中性值 `0.5`。
+- 缺测文案与参数来源：诊断将未观测错误率标为"0%（未观测）"，存在衰减差异时同时展示衰减后错误率与原始 EWMA；缺失的负载、无失败 TTFT、窗口重置或平台额度标为"未观测，使用中性值"。负载分母取 `EffectiveLoadFactor()`，参数逐字段标明来源。
 - 模型缺失诊断：直接读取持久配置的提供商池（忽略临时限流、过载和停调），复核分组、协议路线和模型范围，不以调度快照为空断定模型不存在。查询限定当前分组，无分组时不读池；未解析模型按 `PricingConfigService.ResolveRoutingModel` 解析。
 - 兼容路由一致性：OpenAI 兼容选择、诊断和 WS 复核共用 `ModelPolicy.SupportsCompatibleRouting`，透传提供商同样遵守白名单、映射（含 `effort_model_mapping`，随精简调度元数据进入快照，规则见[提供商组合映射](../domains/routing_and_billing.md#provider_effort_model_mapping)）和默认模型目录。
 
@@ -143,7 +145,7 @@ Codex 自动审查请求与父线程的关联，仅在同时满足三项条件�
 
 | 缓存对象 | 命名空间 / 版本 | 关键说明 |
 | --- | --- | --- |
-| 调度快照与状态 | `sched:v6:` | 包含 buckets、outbox watermark、provider、meta、last_used、active、ready、ver、epoch、retired、group lifecycle lock |
+| 调度快照与状态 | `sched:v6:` | 包含 buckets、outbox watermark、provider、meta、last_used、active、ready、ver、epoch、retired、group lifecycle lock、runtime_feedback（异步检查点预热） |
 | Bucket 重建锁 | `sched:v4:lock:` | 随机 owner token 校验释放，防止旧持有者误删继任者锁；key、类型和 TTL 跨版本不变 |
 | API Key 认证缓存 | 版本 `48`（`KeyApiKeyAuthSnapshotVersion`） | 含 Key 属性、归属身份、模型映射、分组路由与 Fast 策略（分组价卡独立缓存），见[认证快照](#认证快照) |
 

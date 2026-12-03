@@ -1,6 +1,6 @@
 import type { Proxy, ProxyProtocol } from '@/api/admin/proxies.types'
 import type { PaginatedResponse } from '@/api/common.types'
-import type { Group } from '@/api/groups.types'
+import type { Group, GroupAdvancedSchedulerOverrides } from '@/api/groups.types'
 import type { ProtocolID } from '@/api/protocols.types'
 import type { ModelStat, EndpointStat } from '@/api/usage.types'
 
@@ -1131,6 +1131,7 @@ export interface AdvancedSchedulerScoreDiagnosticContext {
   requested_model?: string // Recorded requested model.
   sticky_provider_id?: number // Sticky provider ID.
   previous_response_provider_id?: number // Previous response provider ID.
+  simulated_overrides?: boolean // Unsaved draft simulation flag.
   baseline: boolean // Baseline calculation flag.
 }
 
@@ -1153,11 +1154,14 @@ export interface AdvancedSchedulerScoreDiagnosticCandidate {
   name: string // Human-readable display name.
   platform: string // Provider platform identifier.
   priority: number // Configured selection priority.
+  pool_state?: 'active' | 'standby_deferred' | 'degraded_probation' | string // Candidate pool partition state.
   final_score: number // Recorded final score.
   rank: number // Position within ranking.
   in_top_k: boolean // In top k.
   selection_weight?: number // Recorded selection weight.
   selection_probability?: number // Recorded selection probability.
+  decayed_error_rate?: number // Time-decayed error rate fraction.
+  effective_ttft_ms?: number // Model or provider TTFT EWMA milliseconds.
 }
 
 // AdvancedSchedulerScoreDiagnosticCandidatePool describes candidate admission,
@@ -1179,7 +1183,9 @@ export interface AdvancedSchedulerScoreDiagnosticCandidatePool {
 export interface AdvancedSchedulerScoreDiagnosticScore {
   base_score: number // Recorded base score.
   sticky_bonus: number // Recorded sticky bonus.
+  health_multiplier?: number // Quadratic health scaling factor.
   final_score: number // Recorded final score.
+  pool_state?: 'active' | 'standby_deferred' | 'degraded_probation' | string // Candidate pool partition state.
   rank: number // Position within ranking.
   in_top_k: boolean // In top k.
   selection_weight?: number // Recorded selection weight.
@@ -1243,13 +1249,14 @@ export interface AdvancedSchedulerScoreDiagnosticResponse {
   detail?: AdvancedSchedulerScoreDiagnosticDetail // Detailed observation data.
 }
 
-// AdvancedSchedulerScorePreviewRequest selects a group, model and
-// sticky-provider context for a score preview request.
+// AdvancedSchedulerScorePreviewRequest selects a group, model, simulated affinity,
+// and optional draft group overrides for a score preview request.
 export interface AdvancedSchedulerScorePreviewRequest {
   group_id: number // Group record identifier.
   requested_model?: string // Requested requested model.
   sticky_provider_id?: number // Sticky provider ID.
   previous_response_provider_id?: number // Previous response provider ID.
+  overrides?: GroupAdvancedSchedulerOverrides // Optional unsaved group scheduler overrides.
 }
 
 // ProviderListFilters selects optional platform, status, group, search, and

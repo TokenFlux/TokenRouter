@@ -32,6 +32,19 @@ type SelectionResult struct {
 	// AdvancedSchedulerFeedback holds the parameters resolved for this selection;
 	// completion uses them so intervening settings changes cannot alter this request's feedback.
 	AdvancedSchedulerFeedback *policy.FeedbackConfig
+	// RequestedModel and RoutingModel preserve client and group-mapped model
+	// identifiers so execution feedback records matching model latency aliases.
+	RequestedModel string
+	RoutingModel   string
+	// PreserveStickyBinding suppresses immediate session-cache writes on deferred
+	// wait-slot acquisition when selection escaped or preserved an older binding.
+	PreserveStickyBinding bool
+	// StickyRebindOnSuccess instructs the forwarding caller to overwrite the
+	// stored session binding after a health-escaped attempt succeeds upstream.
+	StickyRebindOnSuccess bool
+	// DegradedFastSwitch instructs the forwarding caller to suppress same-provider
+	// pool retries when the chosen target is already degraded and peers exist.
+	DegradedFastSwitch bool
 }
 
 // CaptureTextSelection captures candidate routing, pool retry count, and
@@ -41,4 +54,18 @@ type SelectionResult struct {
 func CaptureTextSelection(provider *ExecutionProvider) textflow.Selection {
 	plan, provided := ExecutionCandidatePlan(provider)
 	return textflow.Selection{Provider: ExecutionSnapshot(provider), RetryLimit: provider.View().GetPoolModeRetryCount(), Plan: plan, PlanProvided: provided}
+}
+
+// CaptureTextSelectionForResult captures text loop routing and suppresses
+// same-provider pool retries when selection requested fast degraded failover.
+// Nil selection metadata or healthy targets retain the provider's configured
+// pool retry count.
+func CaptureTextSelectionForResult(selection *SelectionResult, provider *ExecutionProvider) textflow.Selection {
+	captured := CaptureTextSelection(provider)
+	if selection != nil && selection.DegradedFastSwitch {
+		// Suppress same-provider pool retries on already degraded targets so
+		// failover reaches healthy group peers on the first failure.
+		captured.RetryLimit = 0
+	}
+	return captured
 }

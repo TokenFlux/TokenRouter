@@ -33,7 +33,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Module: "providers",
 		Title:  "Preview Advanced Scheduler Score",
 		Description: "PreviewAdvancedSchedulerScore returns an advanced-group explanation using " +
-			"administrator-supplied model and provider IDs. It requires one JSON object containing known " +
+			"administrator-supplied model, provider IDs, and optional group overrides. It requires one JSON object containing known " +
 			"request fields and a positive group ID, then converts input-related diagnostic errors to bad " +
 			"requests. Omitted body fields follow the HTTP handler defaults; explicit null and empty " +
 			"collections retain their documented meanings. This operation is available through " +

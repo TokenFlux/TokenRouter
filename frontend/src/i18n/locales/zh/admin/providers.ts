@@ -244,6 +244,7 @@ export default {
       effectiveSettings: '有效配置',
       policySignals: '策略与硬约束',
       settingNames: {
+        priority_mode: '优先级策略',
         sticky_weighted_enabled: '粘性加权',
         subscription_priority_enabled: '订阅优先',
         ewma_error_rate_alpha: '错误率 EWMA 因子',
@@ -271,6 +272,8 @@ export default {
         previous_response_binding: '上一响应粘性',
         session_sticky: '会话粘性',
         subscription_priority: '订阅优先',
+        health_pool_isolation: '健康隔离池',
+        priority_tier_spillover: '主备梯队溢出',
         request_capabilities: '请求能力门禁',
       },
       policyStates: {
@@ -282,6 +285,8 @@ export default {
         not_reached: '未执行',
         escaped: '已逃逸',
         active_pool: '当前生效池',
+        isolated: '已降级隔离',
+        standby_deferred: '热备待命',
         not_evaluated: '未评估',
       },
       filterReasons: {

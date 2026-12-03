@@ -74,6 +74,14 @@ type pickerEngine interface {
 	// milliseconds. Supplied feedback alphas apply to this observation; callers
 	// pass the settings captured with the selection when available.
 	ReportResult(int64, bool, *int, ...policy.FeedbackConfig)
+	// ReportResultForModel records provider success and optional model-scoped
+	// TTFT latency in milliseconds using optional captured feedback alphas.
+	// Empty model text updates only the provider-wide latency observation.
+	ReportResultForModel(int64, string, bool, *int, ...policy.FeedbackConfig)
+	// RecordModelTTFT records an additional model alias bucket for nonnegative
+	// TTFT observations without incrementing provider-wide outcome counters.
+	// Callers pass distinct mapped or requested model names after ReportResultForModel.
+	RecordModelTTFT(int64, string, *int, ...policy.FeedbackConfig)
 	// ReportSwitch records one provider switch in the compatible scheduler's
 	// metric counters.
 	ReportSwitch()
@@ -251,6 +259,26 @@ func (s *compatiblePicker) ReportResult(providerID int64, success bool, ttftMs *
 		return
 	}
 	s.stats.Report(providerID, success, ttftMs, feedback...)
+}
+
+// ReportResultForModel delegates model-scoped provider feedback using optional
+// captured alphas and TTFT milliseconds. Nil pickers or absent feedback stores
+// return without recording observations.
+func (s *compatiblePicker) ReportResultForModel(providerID int64, model string, success bool, ttftMs *int, feedback ...policy.FeedbackConfig) {
+	if s == nil || s.stats == nil {
+		return
+	}
+	s.stats.ReportForModel(providerID, model, success, ttftMs, feedback...)
+}
+
+// RecordModelTTFT delegates secondary model-alias TTFT updates to the shared
+// feedback store without advancing provider-wide outcome counters. Nil pickers
+// or missing latency samples return without mutating feedback state.
+func (s *compatiblePicker) RecordModelTTFT(providerID int64, model string, ttftMs *int, feedback ...policy.FeedbackConfig) {
+	if s == nil || s.stats == nil {
+		return
+	}
+	s.stats.RecordModelTTFT(providerID, model, ttftMs, feedback...)
 }
 
 // ReportSwitch increments compatible provider-switch metrics for this picker
@@ -888,7 +916,7 @@ func (s *Compatible) isOpenAIProviderTransportCompatible(provider *gatewayprovid
 // health observer exists. Integer-only reporting uses the basic feedback path,
 // which clears successful model state but does not publish advanced statistics.
 func (s *Compatible) ReportOpenAIProviderScheduleResult(providerOrID any, model string, success bool, ttftMs *int, observedErr ...error) bool {
-	if !success && len(observedErr) > 0 && (routing.IsModelAttributeError(observedErr[0]) || errors.Is(observedErr[0], context.Canceled)) {
+	if !success && len(observedErr) > 0 && shouldSkipOpenAIScheduleFailure(observedErr[0]) {
 		return false
 	}
 	var provider *gatewayprovider.ExecutionProvider
@@ -917,7 +945,11 @@ func (s *Compatible) ReportOpenAIProviderScheduleResult(providerOrID any, model 
 	// Successful dispatch provides current evidence that clears earlier retry and
 	// model-failure observations before future eligibility checks reuse this provider.
 	if success {
-		s.runtimeBlockState().ResetRetry(providerID)
+		if s != nil {
+			if blockState := s.runtimeBlockState(); blockState != nil {
+				blockState.ResetRetry(providerID)
+			}
+		}
 		s.clearOpenAIProviderModelTransientState(providerID, providercore.NormalizeTransientModel(model))
 	}
 	if provider == nil {
@@ -931,8 +963,25 @@ func (s *Compatible) ReportOpenAIProviderScheduleResult(providerOrID any, model 
 	if scheduler == nil {
 		return healthTripped
 	}
-	scheduler.ReportResult(providerID, success, ttftMs)
+	scheduler.ReportResultForModel(providerID, model, success, ttftMs)
 	return healthTripped
+}
+
+// shouldSkipOpenAIScheduleFailure reports whether err represents a client,
+// cancellation, or shared-configuration rejection that must not penalize
+// provider health EWMA scores. Nil errors return false so callers without an
+// inspected error continue applying the explicit success flag they supplied.
+func shouldSkipOpenAIScheduleFailure(err error) bool {
+	if err == nil {
+		return false
+	}
+	if routing.IsModelAttributeError(err) || errors.Is(err, context.Canceled) {
+		return true
+	}
+	if _, ok := errors.AsType[*routing.ReasoningEffortOverLimitError](err); ok {
+		return true
+	}
+	return false
 }
 
 // ObserveOpenAIProviderHealthFailure classifies a supplied failure and
@@ -956,11 +1005,44 @@ func (s *Compatible) ObserveOpenAIProviderHealthFailure(ctx context.Context, pro
 // still clear transient model state, while only advanced observations update
 // the picker statistics.
 func (s *Compatible) ReportOpenAIProviderScheduleResultForSelection(selection *gatewayprovider.SelectionResult, providerID int64, model string, success bool, ttftMs *int) {
+	var feedback []policy.FeedbackConfig
 	if selection != nil && selection.AdvancedScheduler && selection.AdvancedSchedulerFeedback != nil {
-		s.reportOpenAIProviderScheduleResult(true, providerID, model, success, ttftMs, *selection.AdvancedSchedulerFeedback)
+		feedback = []policy.FeedbackConfig{*selection.AdvancedSchedulerFeedback}
+	}
+	advanced := selection != nil && selection.AdvancedScheduler
+	s.reportOpenAIProviderScheduleResult(advanced, providerID, model, success, ttftMs, feedback...)
+	if !advanced || ttftMs == nil || *ttftMs < 0 {
 		return
 	}
-	s.reportOpenAIProviderScheduleResult(selection != nil && selection.AdvancedScheduler, providerID, model, success, ttftMs)
+	scheduler := s.ensureOpenAIProviderScheduler()
+	if scheduler == nil {
+		return
+	}
+	canonicalModel := ""
+	if selection.Provider != nil && selection.Provider.Record.ID == providerID {
+		lookupModel := strings.TrimSpace(selection.RoutingModel)
+		if lookupModel == "" {
+			lookupModel = strings.TrimSpace(selection.RequestedModel)
+		}
+		if lookupModel != "" {
+			canonicalModel = gatewayprovider.ExecutionModelPolicy(selection.Provider).CanonicalSchedulingModel(lookupModel)
+		}
+	}
+	seen := map[string]struct{}{}
+	if key := strings.ToLower(strings.TrimSpace(model)); key != "" {
+		seen[key] = struct{}{}
+	}
+	for _, alias := range []string{canonicalModel, selection.RoutingModel, selection.RequestedModel} {
+		key := strings.ToLower(strings.TrimSpace(alias))
+		if key == "" {
+			continue
+		}
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		scheduler.RecordModelTTFT(providerID, alias, ttftMs, feedback...)
+	}
 }
 
 // reportOpenAIProviderScheduleResult clears successful model cooldown state
@@ -969,9 +1051,14 @@ func (s *Compatible) ReportOpenAIProviderScheduleResultForSelection(selection *g
 // coefficients apply to this observation, while absent coefficients use the
 // scheduler defaults and nil TTFT latency skips the TTFT sample.
 func (s *Compatible) reportOpenAIProviderScheduleResult(advanced bool, providerID int64, model string, success bool, ttftMs *int, feedback ...policy.FeedbackConfig) {
-	// Successful basic requests also recover provider-model eligibility, so clear
-	// the cooldown before deciding whether advanced performance statistics apply.
+	// Successful basic and advanced requests both recover provider retry and
+	// model cooldown eligibility before optional advanced statistics update.
 	if success {
+		if s != nil {
+			if blockState := s.runtimeBlockState(); blockState != nil {
+				blockState.ResetRetry(providerID)
+			}
+		}
 		s.clearOpenAIProviderModelTransientState(providerID, providercore.NormalizeTransientModel(model))
 	}
 	if !advanced {
@@ -981,7 +1068,7 @@ func (s *Compatible) reportOpenAIProviderScheduleResult(advanced bool, providerI
 	if scheduler == nil {
 		return
 	}
-	scheduler.ReportResult(providerID, success, ttftMs, feedback...)
+	scheduler.ReportResultForModel(providerID, model, success, ttftMs, feedback...)
 }
 
 // RecordOpenAIProviderSwitch records a picker switch when the compatible health

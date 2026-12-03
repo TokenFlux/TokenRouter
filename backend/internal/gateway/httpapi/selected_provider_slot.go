@@ -31,6 +31,9 @@ type SelectedProviderSlot struct {
 	CompleteBeforeRelease bool
 	ProviderID            int64 // selected provider identity
 	Acquired              bool  // selection already owns capacity
+	// PreserveStickyBinding suppresses immediate sticky-session cache writes
+	// after waiting acquires capacity for an escaped or parent-reused request.
+	PreserveStickyBinding bool
 	// ReleaseFunc belongs to an acquired selection and is adopted with
 	// lease-managed cleanup. Waiting acquisition replaces it with the newly
 	// acquired provider callback.
@@ -109,12 +112,14 @@ func AcquireSelectedProviderSlot(c *gin.Context, groupID *int64, sessionHash str
 		writeError(status, errType, code, message)
 		return nil, false
 	}
-	// Bind stickiness after obtaining usable capacity; a failed affinity write is
-	// logged while this request still retains its acquired slot.
+	// Bind stickiness after obtaining usable capacity unless selection preserved
+	// an existing affinity binding; a failed write logs without dropping capacity.
 	if fastAcquired {
 		hooks.Acquired(c)
-		if err := sticky.BindStickySession(ctx, groupID, sessionHash, providerID); err != nil {
-			reqLog.Warn("openai.bind_sticky_session_failed", zap.Int64("provider_id", providerID), zap.Error(err))
+		if !selection.PreserveStickyBinding && sticky != nil {
+			if err := sticky.BindStickySession(ctx, groupID, sessionHash, providerID); err != nil {
+				reqLog.Warn("openai.bind_sticky_session_failed", zap.Int64("provider_id", providerID), zap.Error(err))
+			}
 		}
 		return scheduler.WrapRelease(ctx, mode, fastReleaseFunc), true
 	}
@@ -164,10 +169,12 @@ func AcquireSelectedProviderSlot(c *gin.Context, groupID *int64, sessionHash str
 	// so subsequent observers no longer count this admitted request as waiting.
 	releaseWait()
 	hooks.Acquired(c)
-	// A failed sticky write after waiting remains diagnostic; the acquired
-	// provider slot remains usable and returns with its normal request cleanup.
-	if err := sticky.BindStickySession(ctx, groupID, sessionHash, providerID); err != nil {
-		reqLog.Warn("openai.bind_sticky_session_failed", zap.Int64("provider_id", providerID), zap.Error(err))
+	// A failed sticky write after waiting remains diagnostic, and preserved
+	// escaped bindings skip overwriting the stored session affinity.
+	if !selection.PreserveStickyBinding && sticky != nil {
+		if err := sticky.BindStickySession(ctx, groupID, sessionHash, providerID); err != nil {
+			reqLog.Warn("openai.bind_sticky_session_failed", zap.Int64("provider_id", providerID), zap.Error(err))
+		}
 	}
 	return scheduler.WrapRelease(ctx, mode, providerReleaseFunc), true
 }

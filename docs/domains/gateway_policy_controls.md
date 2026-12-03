@@ -82,8 +82,8 @@
 
 分组调度器与稀疏覆盖：
 
-- `scheduler_type` 默认为 `basic`；设为 `advanced` 时在硬过滤后启用通用高级评分。Top-K、评分权重、粘性加权和订阅优先是网关通用设置（无全局启用开关），不会将 `basic` 分组切为 `advanced`；OpenAI 和 Grok 专有能力仅作用于具备这些能力的提供商。
-- 高级分组可在 `advanced_scheduler_overrides` 中稀疏覆盖，缺失字段依次继承数据库通用设置和 `scheduling.advanced` 默认值。可覆盖项：Top-K、评分权重、粘性与订阅开关、错误率和 TTFT 的 EWMA alpha（`(0, 1]`）、sticky escape 开关及阈值（TTFT 为正，错误率在 `[0, 1]`）。
+- `scheduler_type` 默认为 `basic`；设为 `advanced` 时在硬过滤后启用候选池分层、健康乘子评分与 Top-K 抽样，详细公式见[调度器模式](../architecture/provider_scheduling_and_cache.md#advanced_scheduler_selection)。Top-K、评分权重、粘性加权和订阅优先属于网关通用设置，不会将 `basic` 分组切为 `advanced`。
+- 高级分组可在 `advanced_scheduler_overrides` 中稀疏覆盖，缺失字段依次继承数据库通用设置和 `scheduling.advanced` 默认值。可覆盖项包括场景预设 `preset`、优先级策略 `priority_mode`（`tiered_spillover` 或 `weighted`）、Top-K、评分权重、粘性与订阅开关、错误率和 TTFT 的 EWMA alpha（`(0, 1]`），以及 sticky escape 开关和阈值（TTFT 为正，错误率在 `[0, 1]`）。
 - 已出现字段（含 `false` 和 `0`）以分组值为准，空对象表示全部恢复继承。`basic` 分组即使留有该对象也不会读取，切为 `advanced` 后重新生效。
 
 ## 认证与隐私
@@ -103,7 +103,7 @@
 
 ## 重试与降级
 
-- 池模式默认同提供商重试状态码为 `401`、`403`、`429`、`502`、`503`。提供商显式配置的列表会替换默认列表，显式空数组关闭按状态码匹配。具体是否重试仍取决于入口的错误分类、输出状态和重试预算。
+- 池模式默认同提供商重试状态码为 `401`、`403`、`429`、`502`、`503`。提供商显式配置的列表会替换默认列表，显式空数组关闭按状态码匹配。当高级调度选出的目标节点已处于运行时降级状态且分组内存在其他候选时，网关自动抑制该次请求的同提供商池重试并立即切换备选节点。
 - 换号取决于平台错误分类、临时不可调度规则、响应是否已开始、attempt 上限和上下文截止时间。
 - 切换限制：同分组内不同平台的提供商可竞争同一模型，但 `previous_response_id`、WS/Live 状态、thinking 签名及已开始的流会限制可切换范围。
 - 阶段边界：重试发生在同分组内 attempt 之间，fallback 是显式跨分组策略，错误响应规则仅改变最终返回内容。修改这些阶段时须确保不重复扣费、不重复写流，且不把本地策略拒绝记为提供商故障。

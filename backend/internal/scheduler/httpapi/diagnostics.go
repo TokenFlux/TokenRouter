@@ -92,9 +92,10 @@ func (h *DiagnosticsHandler) GetAdvancedSchedulerScore(c *gin.Context) {
 }
 
 // PreviewAdvancedSchedulerScore returns an advanced-group explanation using
-// administrator-supplied model and provider IDs. It requires one JSON object
-// containing known request fields and a positive group ID, then converts
-// input-related diagnostic errors to bad requests.
+// administrator-supplied model, provider IDs, and optional draft group
+// overrides. It requires one JSON object containing known request fields and a
+// positive group ID, then converts input-related diagnostic errors to bad
+// requests.
 func (h *DiagnosticsHandler) PreviewAdvancedSchedulerScore(c *gin.Context) {
 	providerID, ok := parseAdvancedSchedulerScoreProviderID(c)
 	if !ok {
@@ -128,7 +129,11 @@ func (h *DiagnosticsHandler) PreviewAdvancedSchedulerScore(c *gin.Context) {
 		// The diagnostic service returns ordinary errors for invalid simulation
 		// inputs. Map the known validation messages to a client error while
 		// retaining standard conversion for other failures.
-		if strings.Contains(err.Error(), "advanced scheduler group") || strings.Contains(err.Error(), "group_id") || strings.Contains(err.Error(), "sticky provider") || strings.Contains(err.Error(), "requested_model") {
+		if strings.Contains(err.Error(), "advanced scheduler group") ||
+			strings.Contains(err.Error(), "group_id") ||
+			strings.Contains(err.Error(), "sticky provider") ||
+			strings.Contains(err.Error(), "requested_model") ||
+			strings.Contains(err.Error(), "invalid overrides") {
 			response.BadRequest(c, err.Error())
 			return
 		}

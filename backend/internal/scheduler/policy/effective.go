@@ -3,6 +3,7 @@ package policy
 import (
 	"fmt"
 	"math"
+	"strings"
 )
 
 // effective.go resolves and validates effective scheduler policy from process
@@ -20,12 +21,25 @@ import (
 // zero escape configuration also differ, so their normalization is described
 // where it is applied.
 
-// EWMA defaults normalize invalid coefficients, while the message-queue
-// strings identify stored serialization and throttling choices read by request
-// adapters.
+// EWMA blending defaults and the consecutive-failure escape streak normalize
+// missing or invalid feedback and sticky-escape thresholds during resolution.
 const (
 	defaultAdvancedSchedulerErrorRateAlpha = 0.2
 	defaultAdvancedSchedulerTTFTAlpha      = 0.2
+	defaultStickyEscapeConsecutiveFailures = 2
+
+	// PriorityModeTieredSpillover and PriorityModeWeighted govern whether numeric
+	// provider priority partitions healthy candidates into primary and overflow
+	// tiers or blends all priority levels into one weighted pool.
+	PriorityModeTieredSpillover = "tiered_spillover" // primary priority tier with high-load spillover
+	PriorityModeWeighted        = "weighted"         // single weighted pool across priorities
+
+	// PresetCodingAgentSticky, PresetLowLatencyLB, PresetPrimaryStandby, and
+	// PresetCustom identify validated administrative configuration profiles.
+	PresetCodingAgentSticky = "coding_agent_sticky" // cache-preserving coding agent profile
+	PresetLowLatencyLB      = "low_latency_lb"      // stateless low-latency balancing profile
+	PresetPrimaryStandby    = "primary_standby"     // primary-to-standby spillover profile
+	PresetCustom            = "custom"              // administrator-defined parameter combination
 
 	// MessageQueueSerialize and MessageQueueThrottle are stored mode names. The
 	// request adapter selects lock-based serialization or delay-based throttling from them.
@@ -36,6 +50,7 @@ const (
 // EffectiveSettings contains request settings after global and group overrides are merged.
 // Group fields take precedence; missing fields inherit runtime settings and process defaults.
 type EffectiveSettings struct {
+	PriorityMode                string             // resolved priority pool strategy
 	StickyWeightedEnabled       bool               // weighted affinity switch
 	SubscriptionPriorityEnabled bool               // subscription pool preference
 	TopK                        int                // sampled candidate count
@@ -65,8 +80,13 @@ type ScoreWeights struct {
 // RuntimeSettings carries parsed dynamic values and presence flags for group
 // resolution and diagnostics.
 type RuntimeSettings struct {
-	StickyWeightedEnabled       bool // weighted affinity switch
-	SubscriptionPriorityEnabled bool // subscription pool preference
+	// PriorityMode and PriorityModeSet pair a dynamic priority-pool strategy
+	// override with its presence flag so ResolveEffective can distinguish
+	// explicit runtime choices from the default tiered spillover behavior.
+	PriorityMode                string // priority pool strategy override
+	PriorityModeSet             bool   // priority strategy presence
+	StickyWeightedEnabled       bool   // weighted affinity switch
+	SubscriptionPriorityEnabled bool   // subscription pool preference
 	// LbTopKOverride supplies a global candidate count when positive.
 	// ResolveEffective inherits the process count for nonpositive values
 	// and gives a positive group override precedence.
@@ -113,6 +133,10 @@ type StickyEscapeConfig struct {
 	// NormalizeStickyEscape replaces invalid fractions and the wholly unset
 	// threshold pair with its default.
 	ErrorRate float64 // error fraction threshold
+	// ConsecutiveFailures escapes a bound provider once consecutive failed
+	// observations reach this positive count. Zero leaves escape governed by
+	// latency and error-rate thresholds alone.
+	ConsecutiveFailures int // consecutive failure count threshold
 }
 
 // FeedbackConfig contains the EWMA coefficients used when a request records feedback.
@@ -130,6 +154,22 @@ type FeedbackConfig struct {
 // check permits a wholly zero base contribution; merged sum validation is
 // performed separately.
 func ValidateGroupOverrides(overrides GroupAdvancedSchedulerOverrides) error {
+	if overrides.Preset != nil {
+		preset := strings.ToLower(strings.TrimSpace(*overrides.Preset))
+		switch preset {
+		case PresetCodingAgentSticky, PresetLowLatencyLB, PresetPrimaryStandby, PresetCustom:
+		default:
+			return fmt.Errorf("preset must be coding_agent_sticky, low_latency_lb, primary_standby, or custom")
+		}
+	}
+	if overrides.PriorityMode != nil {
+		mode := strings.ToLower(strings.TrimSpace(*overrides.PriorityMode))
+		switch mode {
+		case PriorityModeTieredSpillover, PriorityModeWeighted:
+		default:
+			return fmt.Errorf("priority_mode must be tiered_spillover or weighted")
+		}
+	}
 	if overrides.LBTopK != nil && *overrides.LBTopK <= 0 {
 		return fmt.Errorf("lb_top_k must be a positive integer")
 	}
@@ -301,13 +341,21 @@ func ResolveEffective(
 		globalWeights = baseWeights
 	}
 
+	priorityMode := PriorityModeTieredSpillover
+	if global.PriorityModeSet {
+		priorityMode = NormalizePriorityMode(global.PriorityMode)
+	}
 	effective := EffectiveSettings{
+		PriorityMode:                priorityMode,
 		StickyWeightedEnabled:       global.StickyWeightedEnabled,
 		SubscriptionPriorityEnabled: global.SubscriptionPriorityEnabled,
 		TopK:                        globalTopK,
 		Weights:                     globalWeights,
 		Feedback:                    NormalizeFeedback(FeedbackConfig{ErrorRateAlpha: global.EwmaErrorRateAlpha, TtftAlpha: global.EwmaTTFTAlpha}),
-		StickyEscape:                NormalizeStickyEscape(StickyEscapeConfig{Enabled: global.StickyEscapeEnabled, TtftMs: global.StickyEscapeTTFTMs, ErrorRate: global.StickyEscapeErrorRate}),
+		StickyEscape:                NormalizeStickyEscape(StickyEscapeConfig{Enabled: global.StickyEscapeEnabled, TtftMs: global.StickyEscapeTTFTMs, ErrorRate: global.StickyEscapeErrorRate, ConsecutiveFailures: global.StickyEscape.ConsecutiveFailures}),
+	}
+	if overrides.PriorityMode != nil {
+		effective.PriorityMode = NormalizePriorityMode(*overrides.PriorityMode)
 	}
 	if overrides.StickyWeightedEnabled != nil {
 		effective.StickyWeightedEnabled = *overrides.StickyWeightedEnabled
@@ -337,6 +385,13 @@ func ResolveEffective(
 	}
 	effective.Feedback = NormalizeFeedback(effective.Feedback)
 	effective.StickyEscape = NormalizeStickyEscape(effective.StickyEscape)
+	if effective.StickyEscape.Enabled && effective.StickyEscape.ConsecutiveFailures <= 0 &&
+		effective.StickyEscape.ErrorRate > 0 && effective.StickyEscape.ErrorRate <= 0.5 {
+		// Low EWMA alphas take many requests to cross a 50% error threshold.
+		// Arm a two-failure streak escape unless the group opted into a looser
+		// (>0.5) or zero error threshold.
+		effective.StickyEscape.ConsecutiveFailures = defaultStickyEscapeConsecutiveFailures
+	}
 	effective.Weights = ApplyGroupWeightOverrides(effective.Weights, overrides)
 	if validateErr := ValidateEffectiveWeights(effective.Weights); validateErr != nil {
 		// The merged coefficients failed sum or field validation.
@@ -345,6 +400,17 @@ func ResolveEffective(
 		effective.Weights = globalWeights
 	}
 	return effective
+}
+
+// NormalizePriorityMode canonicalizes priority pool strategy strings, returning
+// PriorityModeWeighted for an explicit weighted value and
+// PriorityModeTieredSpillover for empty or unrecognized inputs. Case and
+// surrounding whitespace are ignored so stored overrides resolve consistently.
+func NormalizePriorityMode(raw string) string {
+	if strings.EqualFold(strings.TrimSpace(raw), PriorityModeWeighted) {
+		return PriorityModeWeighted
+	}
+	return PriorityModeTieredSpillover
 }
 
 // NormalizeStickyEscape returns an escape policy with usable threshold values.

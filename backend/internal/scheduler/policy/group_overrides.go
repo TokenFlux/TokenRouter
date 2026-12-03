@@ -12,6 +12,16 @@ package policy
 // allocates each supplied pointer when a caller needs values that can be
 // changed independently.
 type GroupAdvancedSchedulerOverrides struct {
+	// Preset identifies an optional named configuration profile selected in
+	// administration. Nil omits profile metadata while supplied field pointers
+	// still govern runtime resolution.
+	// named profile identifier
+	Preset *string `json:"preset,omitempty"`
+	// PriorityMode selects tiered priority spillover or weighted multi-priority
+	// scoring for this group. Nil inherits the runtime or default tiered
+	// spillover mode.
+	// priority pool strategy
+	PriorityMode *string `json:"priority_mode,omitempty"`
 	// StickyWeightedEnabled and SubscriptionPriorityEnabled override their
 	// inherited switches whenever supplied. Pointer presence retains a
 	// requested false value when ResolveEffective builds the request

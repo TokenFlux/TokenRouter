@@ -48,17 +48,21 @@ func (s *Diagnostics) GetDetail(ctx context.Context, id int64, request policy.Ad
 	return core.GetDetail(ctx, id, request)
 }
 
-// effectiveSettings reads global runtime settings and resolves the group's
-// advanced overrides through Parameters. Missing diagnostics or parameter
-// bindings use Parameters defaults, and basic or absent groups supply empty
-// override values.
-func (s *Diagnostics) effectiveSettings(ctx context.Context, group *routing.Group) (policy.EffectiveSettings, policy.RuntimeSettings) {
+// effectiveSettingsForDiagnosticGroup resolves effective settings directly from
+// a DiagnosticGroup so simulated preview overrides take effect without mutating
+// the persisted routing.Group record. Missing diagnostics or parameter bindings
+// use Parameters defaults, and basic or absent groups supply empty overrides.
+func (s *Diagnostics) effectiveSettingsForDiagnosticGroup(ctx context.Context, group *schedulercore.DiagnosticGroup) (policy.EffectiveSettings, policy.RuntimeSettings) {
 	var parameters *schedulercore.Parameters
 	if s != nil {
 		parameters = s.schedulerParameters
 	}
 	runtime := parameters.Runtime(ctx)
-	return parameters.Effective(ctx, schedulerGroupOverrides(group)), runtime
+	var overrides policy.GroupAdvancedSchedulerOverrides
+	if group != nil && group.UsesAdvancedScheduler() {
+		overrides = group.AdvancedSchedulerOverrides
+	}
+	return parameters.Effective(ctx, overrides), runtime
 }
 
 // prepareEligibilityContext supplies group and batch cost/RPM observations

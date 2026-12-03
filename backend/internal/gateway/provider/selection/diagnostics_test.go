@@ -119,6 +119,12 @@ func advancedSchedulerDiagnosticFloat(value float64) *float64 {
 	return &value
 }
 
+// advancedSchedulerDiagnosticString returns a pointer used to represent a
+// supplied string override.
+func advancedSchedulerDiagnosticString(value string) *string {
+	return &value
+}
+
 // findAdvancedSchedulerDiagnosticMetric returns the first fixture metric
 // matching key. Missing entries return nil, and the result points into the
 // supplied slice so assertions inspect the exact diagnostic metric.
@@ -166,6 +172,7 @@ func TestAdvancedSchedulerScoreDiagnosticService_UsesActualFormulaAndSafeDTO(t *
 
 		SchedulerType: routing.GroupSchedulerTypeAdvanced,
 		AdvancedSchedulerOverrides: routing.GroupAdvancedSchedulerOverrides{
+			PriorityMode:           advancedSchedulerDiagnosticString(policy.PriorityModeWeighted),
 			StickyWeightedEnabled:  advancedSchedulerDiagnosticBool(true),
 			LBTopK:                 advancedSchedulerDiagnosticInt(2),
 			WeightPriority:         advancedSchedulerDiagnosticFloat(2),
@@ -224,11 +231,17 @@ func TestAdvancedSchedulerScoreDiagnosticService_UsesActualFormulaAndSafeDTO(t *
 	require.InDelta(t, 2.5, result.Detail.Score.BaseScore, 0.000001)
 	require.InDelta(t, 3, result.Detail.Score.StickyBonus, 0.000001)
 	require.InDelta(t, 5.5, result.Detail.Score.FinalScore, 0.000001)
+	require.Equal(t, "v2", result.CalculationVersion)
 	require.Equal(t, "top_k_weighted", result.Detail.Score.SelectionMode)
+	require.Equal(t, "active", result.Detail.Score.PoolState)
+	require.NotNil(t, result.Detail.Score.HealthMultiplier)
+	require.InDelta(t, 1.0, *result.Detail.Score.HealthMultiplier, 0.000001)
 	require.NotNil(t, result.Detail.Score.SelectionWeight)
-	require.InDelta(t, 6, *result.Detail.Score.SelectionWeight, 0.000001)
+	// BaseWeightSum = 3.0 yields SamplingCushion = 0.75, so 5.5 - 0.5 + 0.75 = 5.75
+	// against peer weight 0.75 (sum = 6.50).
+	require.InDelta(t, 5.75, *result.Detail.Score.SelectionWeight, 0.000001)
 	require.NotNil(t, result.Detail.Score.SelectionProbability)
-	require.InDelta(t, 6.0/7.0, *result.Detail.Score.SelectionProbability, 0.000001)
+	require.InDelta(t, 5.75/6.50, *result.Detail.Score.SelectionProbability, 0.000001)
 	require.Contains(t, result.Detail.Score.Formula, "2.0000×1.0000")
 
 	loadMetric := findAdvancedSchedulerDiagnosticMetric(result.Detail.Metrics, "load")
@@ -730,4 +743,92 @@ func (diagnosticWindowSource) GetWindow(context.Context, int64, time.Time) (*bil
 // fixture reads.
 func (diagnosticWindowSource) GetWindows(context.Context, []int64, time.Time) (map[int64]*billing.WindowCostStats, error) {
 	return map[int64]*billing.WindowCostStats{}, nil
+}
+
+// TestAdvancedSchedulerScoreDiagnosticService_V2IsolatesDegradedAndDefersStandby
+// constructs a three-tier group whose primary provider has accumulated repeated
+// errors. It verifies that v2 diagnostics isolate the degraded primary into
+// probation, promote the next healthy tier, and defer lower standby tiers.
+func TestAdvancedSchedulerScoreDiagnosticService_V2IsolatesDegradedAndDefersStandby(t *testing.T) {
+	group := &routing.Group{
+		ID:            901,
+		Name:          "v2-tiered",
+		SchedulerType: routing.GroupSchedulerTypeAdvanced,
+		AdvancedSchedulerOverrides: routing.GroupAdvancedSchedulerOverrides{
+			LBTopK: advancedSchedulerDiagnosticInt(3),
+		},
+	}
+	degradedPrimary := gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{
+			Credentials:    map[string]any{"model_whitelist": []string{"*"}},
+			LoadLocation:   time.LoadLocation,
+			ID:             9011,
+			Name:           "degraded-primary",
+			Platform:       capability.PlatformGemini,
+			Type:           capability.ProviderTypeOAuth,
+			Status:         billing.StatusActive,
+			Schedulable:    true,
+			Priority:       1,
+			ProviderGroups: []providercore.GroupMembership{{GroupID: group.ID, Group: (*accessview.GroupConfig)(group)}},
+		},
+	}
+	healthySecondary := gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{
+			Credentials:    map[string]any{"model_whitelist": []string{"*"}},
+			LoadLocation:   time.LoadLocation,
+			ID:             9012,
+			Name:           "healthy-secondary",
+			Platform:       capability.PlatformGemini,
+			Type:           capability.ProviderTypeOAuth,
+			Status:         billing.StatusActive,
+			Schedulable:    true,
+			Priority:       2,
+			ProviderGroups: []providercore.GroupMembership{{GroupID: group.ID, Group: (*accessview.GroupConfig)(group)}},
+		},
+	}
+	standbyTertiary := gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{
+			Credentials:    map[string]any{"model_whitelist": []string{"*"}},
+			LoadLocation:   time.LoadLocation,
+			ID:             9013,
+			Name:           "standby-tertiary",
+			Platform:       capability.PlatformGemini,
+			Type:           capability.ProviderTypeOAuth,
+			Status:         billing.StatusActive,
+			Schedulable:    true,
+			Priority:       5,
+			ProviderGroups: []providercore.GroupMembership{{GroupID: group.ID, Group: (*accessview.GroupConfig)(group)}},
+		},
+	}
+	source := &advancedSchedulerDiagnosticSourceStub{
+		provider:  &degradedPrimary,
+		group:     group,
+		providers: []gatewayprovider.ExecutionProvider{degradedPrimary, healthySecondary, standbyTertiary},
+		pool:      []gatewayprovider.ExecutionProvider{degradedPrimary, healthySecondary, standbyTertiary},
+	}
+	diagnostics := withDiagnosticParameters(newDiagnosticsForTest(source, nil))
+	stats := schedulercore.NewRuntimeStats(time.Now)
+	for range 3 {
+		stats.ReportForModel(9011, "gemini-2.5-pro", false, nil)
+	}
+	fastTTFT := 400
+	stats.ReportForModel(9012, "gemini-2.5-pro", true, &fastTTFT)
+	diagnostics.feedback = stats
+
+	result, err := diagnostics.GetDetail(context.Background(), degradedPrimary.Record.ID, policy.AdvancedSchedulerScoreDiagnosticRequest{
+		GroupID:        group.ID,
+		RequestedModel: "gemini-2.5-pro",
+	})
+	require.NoError(t, err)
+	require.NotNil(t, result.Detail)
+	require.Equal(t, "degraded_probation", result.Detail.Score.PoolState)
+	require.Equal(t, "degraded_probation", result.Detail.Score.SelectionMode)
+	require.False(t, result.Detail.Score.InTopK)
+	require.Equal(t, 1, result.Detail.CandidatePool.TopK)
+	require.Len(t, result.Detail.CandidatePool.Candidates, 3)
+	require.Equal(t, int64(9012), result.Detail.CandidatePool.Candidates[0].ID)
+	require.Equal(t, "active", result.Detail.CandidatePool.Candidates[0].PoolState)
+	require.True(t, result.Detail.CandidatePool.Candidates[0].InTopK)
+	require.Equal(t, "standby_deferred", result.Detail.CandidatePool.Candidates[1].PoolState)
+	require.Equal(t, "degraded_probation", result.Detail.CandidatePool.Candidates[2].PoolState)
 }

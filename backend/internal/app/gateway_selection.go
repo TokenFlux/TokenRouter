@@ -90,8 +90,14 @@ func provideSelectionReads(providers gatewayadapter.ExecutionProviderStore, grou
 }
 
 // provideSelectionShared binds shared selection feedback, parameters, health,
-// and group policy.
+// and group policy, wiring in-memory checkpoint persistence onto concurrency
+// without performing network I/O during dependency construction. Lifecycle
+// startup and shutdown hooks on ConcurrencyService own Redis warm restoration
+// and final checkpoint flushing.
 func provideSelectionShared(cache session.GatewayCache, concurrency *scheduler.ConcurrencyService, health *provideradapter.UpstreamHealth, modelConfigs *routing.PricingConfigService, shared *schedulerSharedState) selection.Shared {
+	if concurrency != nil && shared != nil && shared.Feedback != nil {
+		concurrency.BindFeedback(shared.Feedback)
+	}
 	return selection.Shared{
 		Cache:         cache,
 		Concurrency:   concurrency,

@@ -305,3 +305,66 @@ func genericPoolCalls(id int64, sticky bool) []string {
 		fmt.Sprintf("window:%d:%t", id, sticky), fmt.Sprintf("rpm:%d:%t", id, sticky),
 	}
 }
+
+// TestGenericSelectorTieredSpilloverProbesStandbyBeforeWaiting simulates a
+// tiered-spillover group whose primary tier has saturated slots or session
+// limits while a higher-priority-number standby tier remains idle. It verifies
+// that TryAdvanced acquires the idle standby provider immediately rather than
+// returning a wait plan on the busy primary tier or failing with exhaustion.
+func TestGenericSelectorTieredSpilloverProbesStandbyBeforeWaiting(t *testing.T) {
+	stats := NewRuntimeStats(time.Now)
+	groupID := int64(99)
+	primaryBusy := true
+	sessionBlockedPrimary := false
+
+	selector := NewGenericSelector(GenericSelectionPorts{
+		AdvancedSchedulerEffectiveSettingsForRequest: func(context.Context, *int64) policy.EffectiveSettings {
+			return policy.EffectiveSettings{
+				PriorityMode: policy.PriorityModeTieredSpillover,
+				TopK:         5,
+				Weights:      policy.ScoreWeights{Priority: 1, Load: 1, ErrorRate: 1},
+			}
+		},
+		AdvancedSchedulerStats: func() *RuntimeStats { return stats },
+		SchedulingConfig: func() FlowOptions {
+			return FlowOptions{FallbackWaitTimeout: time.Second, FallbackMaxWaiting: 5}
+		},
+		TryAcquireProviderSlot: func(_ context.Context, providerID int64, _ int) (*AcquireResult, error) {
+			if providerID == 1 && primaryBusy {
+				return &AcquireResult{Acquired: false}, nil
+			}
+			return &AcquireResult{Acquired: true, ReleaseFunc: func() {}}, nil
+		},
+		CheckAndRegisterSession: func(_ context.Context, provider *FlowProvider, _ string) bool {
+			if provider.ID == 1 && sessionBlockedPrimary {
+				return false
+			}
+			return true
+		},
+		NewSelectionResult: func(_ context.Context, provider *FlowProvider, acquired bool, release func(), wait *ProviderWaitPlan) (*FlowSelection, error) {
+			return &FlowSelection{Provider: provider, Acquired: acquired, ReleaseFunc: release, WaitPlan: wait}, nil
+		},
+	}, nil, nil, Diagnostics{}, time.Now)
+
+	available := []FlowLoad{
+		{Provider: &FlowProvider{ID: 1, Priority: 1, Concurrency: 5}, LoadInfo: &ProviderLoadInfo{ProviderID: 1, CurrentConcurrency: 2, LoadRate: 40}},
+		{Provider: &FlowProvider{ID: 2, Priority: 2, Concurrency: 5}, LoadInfo: &ProviderLoadInfo{ProviderID: 2, CurrentConcurrency: 0, LoadRate: 0}},
+	}
+	selection, ok, err := selector.TryAdvanced(WithPreservedSticky(context.Background()), &groupID, "sess-spill", available)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.True(t, selection.Acquired)
+	require.Nil(t, selection.WaitPlan)
+	require.Equal(t, int64(2), selection.Provider.ID)
+	require.True(t, selection.PreserveStickyBinding)
+
+	// Session limit rejection on Tier 1 also spills over to Tier 2 standby.
+	primaryBusy = false
+	sessionBlockedPrimary = true
+	selection, ok, err = selector.TryAdvanced(context.Background(), &groupID, "sess-limit", available)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.True(t, selection.Acquired)
+	require.Equal(t, int64(2), selection.Provider.ID)
+	require.False(t, selection.PreserveStickyBinding)
+}

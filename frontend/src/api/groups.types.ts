@@ -11,9 +11,18 @@ import type { LocalizedUpdate } from '@/i18n/content'
 // GroupSchedulerType selects basic or advanced provider scheduling for a group.
 export type GroupSchedulerType = 'basic' | 'advanced'
 
+// GroupAdvancedSchedulerPreset names built-in scene templates or manual tuning.
+export type GroupAdvancedSchedulerPreset =
+  'coding_agent_sticky' | 'low_latency_lb' | 'primary_standby' | 'custom'
+
+// GroupAdvancedSchedulerPriorityMode selects standby tier spillover or linear priority weighting.
+export type GroupAdvancedSchedulerPriorityMode = 'tiered_spillover' | 'weighted'
+
 // GroupAdvancedSchedulerOverrides holds sparse scheduling overrides; omitted fields
 // inherit shared gateway settings.
 export interface GroupAdvancedSchedulerOverrides {
+  preset?: GroupAdvancedSchedulerPreset // Optional scene template identifier.
+  priority_mode?: GroupAdvancedSchedulerPriorityMode // Priority tier spillover or weighted mode.
   sticky_weighted_enabled?: boolean // Weighted sticky scheduling activation.
   subscription_priority_enabled?: boolean // Subscription priority scheduling switch.
   ewma_error_rate_alpha?: number // Error-rate EWMA smoothing factor.

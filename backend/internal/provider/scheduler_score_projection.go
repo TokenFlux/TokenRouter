@@ -11,19 +11,19 @@ import (
 
 // scheduler_score_projection.go builds administrative provider scores from
 // full candidate pools and shared load observations.
-// An administration page contains only some providers, but their relative
-// scores depend on a larger candidate pool. Base scores use the unpaginated
-// filter pool when available. An empty filter pool, including a missing reader
-// or failed query, uses the current page instead. Advanced group scores use
-// each group's independently read schedulable pool. The view returns group
-// results only for IDs on the requested page.
+// An administration page contains only some providers, while relative scores
+// depend on each group's full candidate pool. Filter-pool records seed initial
+// base calculations when available, using the current page when the reader is
+// absent or fails, and each advanced group's independently read schedulable
+// pool then determines the final per-group and summary display scores for IDs
+// on the requested page.
 //
 // Pools are collected before one deduplicated load read over their union, so
 // each scoring call receives the same load observations while retaining its
 // own group settings. Failed group reads omit that group's scores; failed
-// load reads continue with an empty observation map. Base scores remain
-// visible only for providers with an advanced group result, and the returned
-// group slices are ordered by group ID.
+// load reads continue with an empty observation map. Summary scores remain
+// visible only for providers with an advanced group result, matching the
+// filtered group when present or the lowest-ID scored group otherwise.
 
 // SchedulerScoreProviders reads full candidate pools for page-independent
 // administrative score calculations.
@@ -227,20 +227,22 @@ func (h *SchedulerScoreView) fetchAdvancedSchedulerLoadMap(ctx context.Context, 
 	return loadMap
 }
 
-// buildAdvancedProviderSchedulerScores calculates base and advanced group
+// buildAdvancedProviderSchedulerScores calculates summary and advanced group
 // views for the requested page's provider IDs. An empty page returns nil
-// maps, and an absent filter pool uses the page records as its base pool.
+// maps, and an absent filter pool uses the page records as its initial pool.
 //
 // Advanced group IDs come from page memberships, then full group pools are
 // collected before one load read over all involved records. Each pool is
 // scored with that shared observation map; failed group reads omit their
-// result, and group scores are restricted to page IDs. Base scores without an
-// advanced group result are removed, and remaining group slices are sorted by
-// ID for stable display.
+// result, and group scores are restricted to page IDs. Entries without an
+// advanced group result are removed, remaining group slices are sorted by ID,
+// and each provider's summary score aligns with filteredGroupID when matched
+// or the first sorted group otherwise.
 func (h *SchedulerScoreView) buildAdvancedProviderSchedulerScores(
 	ctx context.Context,
 	providers []Record,
 	filterPool []Record,
+	filteredGroupID int64,
 ) (map[int64]*ProviderSchedulerScore, map[int64][]ProviderSchedulerGroupScore) {
 	if len(providers) == 0 {
 		return nil, nil
@@ -368,6 +370,18 @@ func (h *SchedulerScoreView) buildAdvancedProviderSchedulerScores(
 			right := groupScoresByProvider[providerID][j]
 			return *left.GroupID < *right.GroupID
 		})
+		// Align the summary score with the filtered group or the provider's
+		// primary advanced group so cross-platform page pools never distort it.
+		chosen := groupScoresByProvider[providerID][0].ProviderSchedulerScore
+		if filteredGroupID > 0 {
+			for _, item := range groupScoresByProvider[providerID] {
+				if item.GroupID != nil && *item.GroupID == filteredGroupID {
+					chosen = item.ProviderSchedulerScore
+					break
+				}
+			}
+		}
+		baseScores[providerID] = &chosen
 	}
 	return baseScores, groupScoresByProvider
 }
@@ -401,5 +415,5 @@ func (h *SchedulerScoreView) listProviderSchedulerScoreFilterPool(
 // require stable input data.
 func (h *SchedulerScoreView) Build(ctx context.Context, values []Record, platform, kind, status, search string, groupID int64, privacy string) (map[int64]*ProviderSchedulerScore, map[int64][]ProviderSchedulerGroupScore) {
 	pool := h.listProviderSchedulerScoreFilterPool(ctx, platform, kind, status, search, groupID, privacy)
-	return h.buildAdvancedProviderSchedulerScores(ctx, values, pool)
+	return h.buildAdvancedProviderSchedulerScores(ctx, values, pool, groupID)
 }

@@ -144,6 +144,8 @@ type responsesAttemptBridge struct {
 	hasRequestPayloadHash bool   // whether requestPayloadHash is populated
 	// retained cross-mode reasoning history
 	passthroughFailoverState openAIPassthroughFailoverState
+	// provider ID already charged one negative schedule sample in this request
+	reportedFailureProviderID int64
 	// current terminal-failure diagnostic attributes
 	fields []zap.Field
 }
@@ -215,6 +217,7 @@ func (b *responsesAttemptBridge) Select(excluded map[int64]struct{}) (textflow.R
 		zap.Float64("load_skew", scheduleDecision.LoadSkew),
 	)
 	b.provider = b.selection.Provider
+	b.reportedFailureProviderID = 0
 	if b.previousResponseID != "" && !gatewaycapture.ExecutionProtocolTarget(b.provider).SupportsHTTPResponsesContinuation() {
 		// Continuation references require an eligible native Responses route.
 		// Release the rejected target so failed admission cannot retain provider capacity.
@@ -467,7 +470,13 @@ func (b *responsesAttemptBridge) RetryReady(failure *textflow.AttemptFailure) bo
 	}
 	b.binding().recordOpenAICyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, failoverErr.StatusCode, failoverErr.ResponseBody, err.Error())
 	if !OpenAIForwardMayFailover(b.c, b.writerSizeBeforeForward, failoverErr) {
-		b.binding().observeOpenAIProviderHealthFailure(b.c.Request.Context(), b.provider, err)
+		if failoverErr.ShouldReportProviderScheduleFailure() {
+			// Record mid-stream upstream failures in scheduler EWMA health even
+			// when already emitted output bytes prohibit replaying on another peer.
+			b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.forwardModel, b.requireCompact, nil), false, nil, failoverErr.StatusCode, err)
+		} else if b.binding().observeOpenAIProviderHealthFailure != nil {
+			b.binding().observeOpenAIProviderHealthFailure(b.c.Request.Context(), b.provider, err)
+		}
 		b.binding().handleFailoverExhausted(b.c, failoverErr, true)
 		return false
 	}
@@ -478,7 +487,7 @@ func (b *responsesAttemptBridge) RetryReady(failure *textflow.AttemptFailure) bo
 		*b.streamStarted = true
 	}
 	if failoverErr.ShouldReportProviderScheduleFailure() {
-		b.binding().reportOpenAIProviderScheduleResult(b.provider, OpenAIProviderScheduleModel(b.c, b.provider, b.forwardModel, b.requireCompact, nil), false, nil, err)
+		b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.forwardModel, b.requireCompact, nil), false, nil, failoverErr.StatusCode, err)
 	}
 	return true
 }
@@ -552,12 +561,14 @@ func (b *responsesAttemptBridge) OtherFailure(err error) {
 	statusCode := 0
 	if v, ok := GetContextInt64(b.c, gatewayhttp.OpsUpstreamStatusCodeKey); ok {
 		statusCode = int(v)
+	} else if b.c != nil && b.c.Writer != nil && b.c.Writer.Written() {
+		statusCode = b.c.Writer.Status()
 	}
 	recordedWarning := b.binding().recordOpenAIForwardErrorCyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, statusCode, err)
 	if !recordedWarning {
 		b.binding().recordOpenAICyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, statusCode, nil, err.Error())
 	}
-	b.binding().reportOpenAIProviderScheduleResult(b.provider, OpenAIProviderScheduleModel(b.c, b.provider, b.forwardModel, b.requireCompact, b.result), false, nil, err)
+	b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.forwardModel, b.requireCompact, b.result), false, nil, statusCode, err)
 	upstreamErrorAlreadyCommunicated := gatewayhttp.OpenAIForwardErrorAlreadyCommunicated(b.c, b.writerSizeBeforeForward, err)
 	b.wroteFallback = false
 	// Warning handling can emit terminal JSON or response.failed. Recheck
@@ -589,8 +600,9 @@ func (b *responsesAttemptBridge) Failed() {
 	b.reqLog.Error("openai.forward_failed", b.fields...)
 }
 
-// Success reports the observed scheduling outcome and eligible OAuth quota
-// headers. Nonshadow OpenAI OAuth results update the Codex snapshot; shadow
+// Success reports the observed scheduling outcome, updates eligible OAuth quota
+// headers, and rebinds health-escaped session affinity when upstream forwarding
+// succeeded. Nonshadow OpenAI OAuth results update the Codex snapshot; shadow
 // providers skip that header path. The result's SucceededForScheduling decision
 // and optional TTFT latency drive feedback independently of completion
 // recording.
@@ -602,10 +614,115 @@ func (b *responsesAttemptBridge) Success() {
 		if b.provider.View().IsOpenAI() && b.provider.Record.Type == capability.ProviderTypeOAuth && !b.provider.View().IsShadow() {
 			b.binding().updateCodexUsageSnapshotFromHeaders(b.c.Request.Context(), b.provider.Record.ID, b.result.ResponseHeaders)
 		}
-		b.binding().reportOpenAIProviderScheduleResult(b.provider, OpenAIProviderScheduleModel(b.c, b.provider, b.forwardModel, b.requireCompact, b.result), b.result.SucceededForScheduling(), b.result.Timings.TTFTMs())
+		succeeded := b.result.SucceededForScheduling()
+		b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.forwardModel, b.requireCompact, b.result), succeeded, b.result.Timings.TTFTMs(), 0)
+		if succeeded {
+			b.rebindEscapedStickySession()
+		}
 	} else {
-		b.binding().reportOpenAIProviderScheduleResult(b.provider, OpenAIProviderScheduleModel(b.c, b.provider, b.forwardModel, b.requireCompact, b.result), b.result.SucceededForScheduling(), nil)
+		succeeded := b.result.SucceededForScheduling()
+		b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.forwardModel, b.requireCompact, b.result), succeeded, nil, 0)
+		if succeeded {
+			b.rebindEscapedStickySession()
+		}
 	}
+}
+
+// reportAttemptScheduleResult routes OpenAI attempt outcomes to selection-scoped
+// scheduler feedback while protecting provider health statistics from client
+// and pool-retry distortion. Client-attributable rejections and cancellations
+// skip negative EWMA updates entirely, and repeated pool retries on one
+// provider record at most one negative EWMA sample per request while still
+// updating API-key health counters.
+//
+// When SelectionResult feedback routing is bound, the method applies API-key
+// health observation before forwarding the selection's captured EWMA alphas
+// and model identifier. Unit fixtures without selection bindings fall back to
+// reportOpenAIProviderScheduleResult so isolated bridge tests remain supported.
+func (b *responsesAttemptBridge) reportAttemptScheduleResult(
+	model string,
+	success bool,
+	ttftMs *int,
+	statusCode int,
+	observedErr ...error,
+) {
+	var err error
+	if len(observedErr) > 0 {
+		err = observedErr[0]
+	}
+	if !success {
+		// Suppress negative scheduler samples when the rejection comes from the
+		// caller's payload, cancellation, or shared configuration rather than the
+		// selected upstream provider.
+		if shouldSkipOpenAIAttemptScheduleFailure(err, statusCode) {
+			return
+		}
+		if b.provider != nil && b.reportedFailureProviderID == b.provider.Record.ID {
+			if err != nil && b.binding().observeOpenAIProviderHealthFailure != nil && b.c != nil && b.c.Request != nil {
+				// Keep API-key health counting updated while suppressing
+				// duplicate EWMA penalties across same-provider pool retries.
+				b.binding().observeOpenAIProviderHealthFailure(b.c.Request.Context(), b.provider, err)
+			}
+			return
+		}
+		if b.provider != nil {
+			b.reportedFailureProviderID = b.provider.Record.ID
+		}
+	} else {
+		b.reportedFailureProviderID = 0
+	}
+
+	if b.binding().reportSelection != nil && b.provider != nil {
+		if !success && err != nil && b.binding().observeOpenAIProviderHealthFailure != nil && b.c != nil && b.c.Request != nil {
+			b.binding().observeOpenAIProviderHealthFailure(b.c.Request.Context(), b.provider, err)
+		}
+		b.binding().reportSelection(b.selection, b.provider.Record.ID, model, success, ttftMs)
+		return
+	}
+	if b.binding().reportOpenAIProviderScheduleResult != nil {
+		b.binding().reportOpenAIProviderScheduleResult(b.provider, model, success, ttftMs, observedErr...)
+	}
+}
+
+// rebindEscapedStickySession overwrites the stored session affinity with the
+// serving healthy provider after a health-escaped request succeeds upstream.
+// Unflagged selections, anonymous requests, and missing sticky bindings return
+// without cache writes, and store errors are logged without failing the client
+// response.
+func (b *responsesAttemptBridge) rebindEscapedStickySession() {
+	if b.selection == nil || !b.selection.StickyRebindOnSuccess || b.sessionHash == "" || b.provider == nil || b.binding().sticky == nil {
+		return
+	}
+	if b.c == nil || b.c.Request == nil || b.apiKey == nil {
+		return
+	}
+	if err := b.binding().sticky.BindStickySession(b.c.Request.Context(), b.apiKey.GroupID, b.sessionHash, b.provider.Record.ID); err != nil && b.reqLog != nil {
+		// Log cache write failures best-effort after the replacement provider
+		// has already served the client response.
+		b.reqLog.Warn("openai.rebind_escaped_sticky_session_failed", zap.Int64("provider_id", b.provider.Record.ID), zap.Error(err))
+	}
+}
+
+// shouldSkipOpenAIAttemptScheduleFailure reports whether a failed attempt stems
+// from client validation, cancellation, or shared configuration rather than
+// upstream provider health. Callers skip negative EWMA feedback when this check
+// returns true so malformed payloads or caller disconnects do not degrade
+// healthy providers.
+func shouldSkipOpenAIAttemptScheduleFailure(err error, statusCode int) bool {
+	if routing.IsModelAttributeError(err) || errors.Is(err, context.Canceled) {
+		return true
+	}
+	if _, ok := errors.AsType[*routing.ReasoningEffortOverLimitError](err); ok {
+		return true
+	}
+	if failoverErr, ok := errors.AsType[*forwardcore.UpstreamFailoverError](err); ok {
+		return !failoverErr.ShouldReportProviderScheduleFailure() ||
+			failoverErr.Scope == forwardcore.GatewayFailureScopeRequest ||
+			failoverErr.Scope == forwardcore.GatewayFailureScopeShared
+	}
+	return statusCode == http.StatusBadRequest ||
+		statusCode == http.StatusRequestEntityTooLarge ||
+		statusCode == http.StatusUnprocessableEntity
 }
 
 // Completed logs the serving Responses provider and final switch count.
@@ -631,7 +748,7 @@ func (b *responsesAttemptBridge) CanAttempt() bool { return OpenAIRequestAllowsF
 // marks availability and distinguishes OpenAI OAuth-like from Grok OAuth
 // credentials for retry policy.
 func (b *responsesAttemptBridge) selectedView() textflow.ResponseSelection {
-	return textflow.ResponseSelection{Selection: gatewaycapture.CaptureTextSelection(b.provider), Available: true, OAuth: failover.OAuth429Provider{OpenAI: b.provider.View().IsOpenAIOAuthLike(), Grok: b.provider.Record.Platform == capability.PlatformGrok && b.provider.Record.Type == capability.ProviderTypeOAuth}}
+	return textflow.ResponseSelection{Selection: gatewaycapture.CaptureTextSelectionForResult(b.selection, b.provider), Available: true, OAuth: failover.OAuth429Provider{OpenAI: b.provider.View().IsOpenAIOAuthLike(), Grok: b.provider.Record.Platform == capability.PlatformGrok && b.provider.Record.Type == capability.ProviderTypeOAuth}}
 }
 
 // Exhausted writes terminal Responses recovery output for the last attempt

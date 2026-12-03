@@ -839,6 +839,49 @@ export default {
       stickyWeighted: '粘性加权',
       subscriptionPriority: '订阅优先',
       stickyEscapeEnabled: '强制粘性切换',
+      priorityMode: '优先级策略',
+      priorityModes: {
+        tieredSpillover: '主备梯队溢出（主梯队繁忙或降级时启用热备）',
+        weighted: '线性权重混排（所有优先级按权重共同抽样）',
+      },
+      presetsTitle: '场景预设',
+      presetsHint: '选择贴合当前分组业务的调度模板，也可展开下方高级参数单独微调。',
+      presets: {
+        codingAgentSticky: {
+          title: 'Coding Agent 强粘性自愈',
+          badge: '推荐',
+          description:
+            '适合 Claude Code、Codex CLI 等长会话场景，优先维持缓存命中并在连续报错时快速逃逸重绑。',
+        },
+        lowLatencyLb: {
+          title: '低延迟均衡分发',
+          badge: '流式',
+          description: '适合实时对话与高并发 API，按首字延迟与实时负载在健康节点间平滑分流。',
+        },
+        primaryStandby: {
+          title: '主备梯队溢出',
+          badge: '热备',
+          description: '主力池与订阅号优先承接流量，负载达到 85% 或主池异常时自动溢出至备用梯队。',
+        },
+        custom: {
+          title: '自定义参数',
+          badge: '手动',
+          description: '逐项调整开关、EWMA 衰减灵敏度、Top-K 与候选评分权重。',
+        },
+      },
+      advancedToggleShow: '展开底层权重与阈值微调',
+      advancedToggleHide: '收起底层权重与阈值微调',
+      previewTitle: '当前分组候选分流预览',
+      previewHint:
+        '结合当前未保存的草稿参数与线上实时指标模拟计算，切换预设或调整权重后自动更新预计占比。',
+      previewRefresh: '刷新快照',
+      previewLoading: '正在加载分组候选评分快照...',
+      previewEmpty: '当前分组暂无可参与高级调度的候选账号。',
+      previewPoolStates: {
+        active: '主力抽样池',
+        standby_deferred: '热备待命',
+        degraded_probation: '降级隔离',
+      },
       weightsTitle: '候选评分与 Top-K',
       weightsHint: '权重越大，该信号对候选排序影响越大。留空表示继承。',
       inheritPlaceholder: '继承',

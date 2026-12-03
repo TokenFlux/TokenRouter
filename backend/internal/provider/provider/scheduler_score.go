@@ -59,7 +59,7 @@ func SchedulerScoreOptions(concurrency *scheduler.ConcurrencyService, stats *sch
 		sources := make(map[*scheduler.ScoreProvider]*provider.Record, len(pool))
 		for i, value := range pool {
 			if value != nil {
-				v := &scheduler.ScoreProvider{ID: value.ID, Platform: value.Platform, Priority: value.Priority, SessionWindowEnd: value.SessionWindowEnd}
+				v := &scheduler.ScoreProvider{ID: value.ID, Platform: value.Platform, Priority: value.Priority, MaxConcurrency: value.Concurrency, SessionWindowEnd: value.SessionWindowEnd}
 				projected[i] = v
 				sources[v] = value
 			}
@@ -72,7 +72,7 @@ func SchedulerScoreOptions(concurrency *scheduler.ConcurrencyService, stats *sch
 		}
 		var g *scheduler.ScoreGroup
 		if group != nil {
-			g = &scheduler.ScoreGroup{}
+			g = &scheduler.ScoreGroup{PriorityMode: settings.PriorityMode}
 		}
 		scores := scheduler.BuildScoreSnapshot(projected, loads, stats, g, settings.Weights, settings.StickyWeightedEnabled, func(v *scheduler.ScoreProvider, now time.Time) float64 {
 			return provider.OpenAIQuotaHeadroomFactor(sources[v], now)

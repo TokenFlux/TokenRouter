@@ -187,6 +187,10 @@ type openAIExecutionDependencies struct {
 	replaceModelInBody func(body []byte, newModel string) []byte
 	// model-specific scheduling result observer
 	reportOpenAIProviderScheduleResult func(providerOrID *gatewaycapture.ExecutionProvider, model string, success bool, ttftMs *int, observedErr ...error) bool
+	// selection-aware scheduling feedback observer
+	reportSelection func(selection *gatewaycapture.SelectionResult, providerID int64, model string, success bool, ttftMs *int)
+	// sticky session binder for post-success health-escape rebind
+	sticky gatewayhttp.SlotStickyBinder
 	// requested-model capability selection callback
 	selectProviderWithSchedulerForCapability func(
 		ctx context.Context,
@@ -294,6 +298,8 @@ func New(b Bindings) *Runtime {
 		observeOpenAIProviderHealthFailure:                      b.Selection.ObserveOpenAIProviderHealthFailure,
 		recordOpenAIProviderSwitchForSelection:                  b.Selection.RecordOpenAIProviderSwitchForSelection,
 		reportOpenAIProviderScheduleResult:                      b.Selection.ReportOpenAIProviderScheduleResult,
+		reportSelection:                                         b.Selection.ReportSelection,
+		sticky:                                                  support.Sticky,
 		selectProviderWithSchedulerForCapability:                b.Selection.SelectProviderWithSchedulerForCapability,
 		selectProviderWithSchedulerForCapabilityAndRoutingModel: b.Selection.SelectProviderWithSchedulerForCapabilityAndRoutingModel,
 		updateCodexUsageSnapshotFromHeaders:                     b.Selection.UpdateCodexUsageSnapshotFromHeaders,

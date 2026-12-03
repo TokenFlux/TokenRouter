@@ -155,7 +155,18 @@ func (g *projectionScope) selection(value *gatewayprovider.SelectionResult) *sch
 	if value == nil {
 		return nil
 	}
-	out := &schedulercore.FlowSelection{Provider: g.provider(value.Provider), Acquired: value.Acquired, ReleaseFunc: value.ReleaseFunc, WaitPlan: value.WaitPlan, AdvancedScheduler: value.AdvancedScheduler}
+	out := &schedulercore.FlowSelection{
+		Provider:              g.provider(value.Provider),
+		Acquired:              value.Acquired,
+		ReleaseFunc:           value.ReleaseFunc,
+		WaitPlan:              value.WaitPlan,
+		AdvancedScheduler:     value.AdvancedScheduler,
+		RequestedModel:        value.RequestedModel,
+		RoutingModel:          value.RoutingModel,
+		PreserveStickyBinding: value.PreserveStickyBinding,
+		StickyRebindOnSuccess: value.StickyRebindOnSuccess,
+		DegradedFastSwitch:    value.DegradedFastSwitch,
+	}
 	if v := value.AdvancedSchedulerFeedback; v != nil {
 		out.AdvancedSchedulerFeedback = &policy.FeedbackConfig{ErrorRateAlpha: v.ErrorRateAlpha, TtftAlpha: v.TtftAlpha}
 	}
@@ -169,7 +180,18 @@ func (g *projectionScope) restore(value *schedulercore.FlowSelection) *gatewaypr
 	if value == nil {
 		return nil
 	}
-	out := &gatewayprovider.SelectionResult{Provider: g.oldProvider(value.Provider), Acquired: value.Acquired, ReleaseFunc: value.ReleaseFunc, WaitPlan: value.WaitPlan, AdvancedScheduler: value.AdvancedScheduler}
+	out := &gatewayprovider.SelectionResult{
+		Provider:              g.oldProvider(value.Provider),
+		Acquired:              value.Acquired,
+		ReleaseFunc:           value.ReleaseFunc,
+		WaitPlan:              value.WaitPlan,
+		AdvancedScheduler:     value.AdvancedScheduler,
+		RequestedModel:        value.RequestedModel,
+		RoutingModel:          value.RoutingModel,
+		PreserveStickyBinding: value.PreserveStickyBinding,
+		StickyRebindOnSuccess: value.StickyRebindOnSuccess,
+		DegradedFastSwitch:    value.DegradedFastSwitch,
+	}
 	if v := value.AdvancedSchedulerFeedback; v != nil {
 		out.AdvancedSchedulerFeedback = &policy.FeedbackConfig{ErrorRateAlpha: v.ErrorRateAlpha, TtftAlpha: v.TtftAlpha}
 	}
@@ -233,8 +255,11 @@ func (s *Generic) genericSelector() (*schedulercore.GenericSelector, *projection
 		AdvancedSchedulerEffectiveSettingsForRequest: func(ctx context.Context, id *int64) policy.EffectiveSettings {
 			return s.advancedSchedulerEffectiveSettingsForRequest(ctx, id)
 		},
-		CheckGroupModelRestriction:         s.checkGroupModelRestriction,
-		GroupMappedModelForProviderLayer:   s.groupMappedModelForProviderLayer,
+		CheckGroupModelRestriction:       s.checkGroupModelRestriction,
+		GroupMappedModelForProviderLayer: s.groupMappedModelForProviderLayer,
+		ProviderFeedbackModel: func(ctx context.Context, a *schedulercore.FlowProvider, model string) string {
+			return gatewayprovider.ExecutionModelPolicy(scope.oldProvider(a)).WithContext(ctx).CanonicalSchedulingModel(model)
+		},
 		DebugModelRoutingEnabled:           s.debugModelRoutingEnabled,
 		NeedsUpstreamGroupRestrictionCheck: s.needsUpstreamGroupRestrictionCheck,
 		TryAcquireProviderSlot:             s.tryAcquireProviderSlot,

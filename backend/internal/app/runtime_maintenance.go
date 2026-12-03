@@ -122,6 +122,21 @@ func provideMaintenanceRuntime(
 		return nil
 	}})
 
+	manager.Register(lifecycle.Hook{Name: "SchedulerFeedbackCheckpoint", StartOrder: 975, StopOrder: shutdownStageProducers, Start: func(ctx context.Context) error {
+		if concurrency != nil {
+			// Best-effort warm-restore keeps server startup resilient when Redis
+			// checkpoint state is empty or transiently slow during boot.
+			_ = concurrency.StartFeedbackPersistence(ctx)
+		}
+		return nil
+	}, Stop: func(ctx context.Context) error {
+		if concurrency != nil {
+			// Drain background checkpoint coalescing and write pending dirty
+			// entries before storage shutdown closes the Redis client.
+			_ = concurrency.StopFeedbackPersistence(ctx)
+		}
+		return nil
+	}})
 	manager.Register(lifecycle.Hook{Name: "ConcurrencyService", StartOrder: 980, StopOrder: shutdownStageProducers, Start: func(ctx context.Context) error {
 		if concurrency != nil {
 			concurrency.StartSlotCleanupWorker(time.Duration(cfg.Scheduling.SlotCleanupIntervalSeconds) * time.Second)

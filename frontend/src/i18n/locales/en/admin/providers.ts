@@ -356,6 +356,7 @@ export default {
       effectiveSettings: 'Effective settings',
       policySignals: 'Policies and hard constraints',
       settingNames: {
+        priority_mode: 'Priority mode',
         sticky_weighted_enabled: 'Sticky weighting',
         subscription_priority_enabled: 'Subscription priority',
         ewma_error_rate_alpha: 'Error-rate EWMA factor',
@@ -383,6 +384,8 @@ export default {
         previous_response_binding: 'Previous-response affinity',
         session_sticky: 'Session affinity',
         subscription_priority: 'Subscription priority',
+        health_pool_isolation: 'Health pool isolation',
+        priority_tier_spillover: 'Priority tier spillover',
         request_capabilities: 'Request capabilities',
       },
       policyStates: {
@@ -394,6 +397,8 @@ export default {
         not_reached: 'Not reached',
         escaped: 'Escaped',
         active_pool: 'Active pool',
+        isolated: 'Degraded isolated',
+        standby_deferred: 'Standby deferred',
         not_evaluated: 'Not evaluated',
       },
       filterReasons: {

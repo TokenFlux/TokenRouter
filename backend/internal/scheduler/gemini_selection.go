@@ -50,6 +50,10 @@ type GeminiSelectionPorts struct {
 	// result returns before listing candidates.
 	// hard session reuse lookup
 	Sticky func(context.Context, *int64, string, string, string, map[int64]struct{}, string, bool) *FlowProvider
+	// PreserveSticky reports whether Sticky escaped an otherwise valid session
+	// binding so SelectOnly skips overwriting the stored binding during ranking.
+	// optional sticky preservation query
+	PreserveSticky func() bool
 	// List returns candidate values for the admitted group and platform
 	// restriction. Candidate read failures stop selection; later callbacks use
 	// the same invocation's record associations.
@@ -152,8 +156,11 @@ func (s *GeminiSelector) SelectOnly(ctx context.Context, input SelectionInput) (
 		return nil, errors.New("no available Gemini providers")
 	}
 	// Establish affinity from the ranked candidate before completing its execution
-	// record. A failed cache write leaves selection usable, while a later hydration error can follow this write.
-	if input.SessionHash != "" {
+	// record unless an existing session binding was preserved across escape. A
+	// failed cache write leaves selection usable, while a later hydration error
+	// can follow this write.
+	preserveSticky := PreserveStickyFromContext(ctx) || (s.ports.PreserveSticky != nil && s.ports.PreserveSticky())
+	if input.SessionHash != "" && !preserveSticky {
 		var groupID int64
 		if input.GroupID != nil {
 			groupID = *input.GroupID

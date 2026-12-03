@@ -1,8 +1,10 @@
 package scheduler
 
 import (
+	"context"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"sync"
 	"testing"
@@ -13,6 +15,14 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
 )
+
+// memoryFeedbackStore retains serialized provider checkpoint blobs in memory
+// for warm-restart persistence tests.
+type memoryFeedbackStore struct {
+	mu      sync.Mutex       // guards entries map
+	entries map[int64][]byte // persisted provider checkpoints
+	lastTTL time.Duration    // latest expiration duration
+}
 
 // TestAdvancedSchedulerCoreUsesRuntimeFeedbackAndNeutralOptionalSignals
 // reports repeated failures for one provider and successes for an otherwise
@@ -621,4 +631,282 @@ func TestScoreCandidatesRetainsMeasuredZeroLatency(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestScoreCandidatesIsolatesHighErrorAndUnobservedFailingPeers reproduces
+// production groups where fast-failing or unobserved-TTFT broken providers
+// previously outranked healthy slower peers under TTFT-heavy weights. It
+// verifies that degraded probation and unobserved-latency failure penalties
+// keep Top-K focused on the healthy provider.
+func TestScoreCandidatesIsolatesHighErrorAndUnobservedFailingPeers(t *testing.T) {
+	now := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
+	stats := NewRuntimeStats(func() time.Time { return now })
+	weights := policy.ScoreWeights{
+		Priority:  5,
+		Load:      5,
+		Queue:     3,
+		ErrorRate: 5,
+		TTFT:      10,
+	}
+
+	fastTTFT := 2900
+	slowTTFT := 15200
+	// Provider 101 fails repeatedly after one fast sample; provider 102 fails on
+	// every attempt before first token; provider 103 succeeds reliably with higher latency.
+	stats.Report(101, true, &fastTTFT)
+	for range 8 {
+		stats.Report(101, false, nil)
+		stats.Report(102, false, nil)
+		stats.Report(103, true, &slowTTFT)
+	}
+
+	providers := []*ScoreProvider{
+		{ID: 101, Priority: 1, Platform: capability.PlatformOpenAI},
+		{ID: 102, Priority: 1, Platform: capability.PlatformOpenAI},
+		{ID: 103, Priority: 1, Platform: capability.PlatformOpenAI},
+	}
+	input := ScoreInput{
+		TopK:          7,
+		PriorityMode:  policy.PriorityModeTieredSpillover,
+		BaseWeightSum: weights.BaseWeightSum(),
+	}
+	candidates, _, _ := ScoreCandidatesWithRanges(providers, nil, stats, weights, input, now)
+	require.Len(t, candidates, 3)
+	require.Equal(t, CandidatePoolStateDegradedProbation, candidates[0].PoolState)
+	require.Equal(t, CandidatePoolStateDegradedProbation, candidates[1].PoolState)
+	require.Zero(t, candidates[1].Factors.TTFT)
+	require.Equal(t, CandidatePoolStateActive, candidates[2].PoolState)
+	require.Greater(t, candidates[2].Score, candidates[0].Score)
+	require.Greater(t, candidates[2].Score, candidates[1].Score)
+
+	topK := SelectTopK(candidates, 7)
+	require.Len(t, topK, 1)
+	require.Equal(t, int64(103), topK[0].Provider.ID)
+}
+
+// TestScoreCandidatesDeadbandAndScaleInvariance feeds two relays separated by
+// sub-second TTFT jitter across 0.1x, 1x, and 10x scaled weight vectors. It
+// verifies that deadband normalization avoids a zero-factor cliff and uniform
+// weight scaling leaves Top-K sampling probabilities invariant.
+func TestScoreCandidatesDeadbandAndScaleInvariance(t *testing.T) {
+	now := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
+	stats := NewRuntimeStats(func() time.Time { return now })
+	ttftFast := 4659
+	ttftSlightlySlower := 5102
+	stats.Report(201, true, &ttftFast)
+	stats.Report(202, true, &ttftSlightlySlower)
+
+	providers := []*ScoreProvider{
+		{ID: 201, Priority: 1, Platform: capability.PlatformAnthropic},
+		{ID: 202, Priority: 1, Platform: capability.PlatformAnthropic},
+	}
+	loadMap := map[int64]*ProviderLoadInfo{
+		201: {ProviderID: 201, LoadRate: 10},
+		202: {ProviderID: 202, LoadRate: 10},
+	}
+
+	probForScale := func(scale float64) float64 {
+		weights := policy.ScoreWeights{
+			Priority:  0.5 * scale,
+			Load:      0.5 * scale,
+			Queue:     0.3 * scale,
+			ErrorRate: 0.5 * scale,
+			TTFT:      1.0 * scale,
+		}
+		candidates, _ := ScoreCandidates(providers, loadMap, stats, weights, ScoreInput{
+			PriorityMode:  policy.PriorityModeTieredSpillover,
+			BaseWeightSum: weights.BaseWeightSum(),
+		}, now)
+		require.Len(t, candidates, 2)
+		require.Greater(t, candidates[1].Factors.TTFT, 0.7)
+		topK := SelectTopK(candidates, 2)
+		minScore := min(topK[0].Score, topK[1].Score)
+		cushion := SamplingCushion(weights.BaseWeightSum())
+		w0 := (topK[0].Score - minScore) + cushion
+		w1 := (topK[1].Score - minScore) + cushion
+		return w0 / (w0 + w1)
+	}
+
+	baseProb := probForScale(1.0)
+	scaledUpProb := probForScale(10.0)
+	scaledDownProb := probForScale(0.1)
+	require.InDelta(t, baseProb, scaledUpProb, 1e-9)
+	require.InDelta(t, baseProb, scaledDownProb, 1e-9)
+	require.Less(t, baseProb, 0.65)
+	require.Greater(t, baseProb, 0.50)
+}
+
+// TestRuntimeStatsLazyDecayAndModelScopedTTFT records distinct model latencies
+// and repeated upstream errors before advancing a synthetic clock. It verifies
+// per-model latency isolation, idle consecutive-failure recovery, and stale
+// TTFT freshness regression toward neutral.
+func TestRuntimeStatsLazyDecayAndModelScopedTTFT(t *testing.T) {
+	now := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
+	stats := NewRuntimeStats(func() time.Time { return now })
+
+	haikuTTFT := 800
+	opusTTFT := 8500
+	stats.ReportForModel(301, "claude-haiku-4-5", true, &haikuTTFT)
+	stats.ReportForModel(301, "claude-opus-4-6", true, &opusTTFT)
+	stats.RecordModelTTFT(301, "anthropic/claude-opus-4-6", &opusTTFT)
+
+	haikuSnap := stats.DecayedFeedbackSnapshot(301, "claude-haiku-4-5", now)
+	opusSnap := stats.DecayedFeedbackSnapshotForModels(301, now, "anthropic/claude-opus-4-6", "claude-opus-4-6")
+	require.True(t, haikuSnap.ModelScopedTTFT)
+	require.True(t, opusSnap.ModelScopedTTFT)
+	require.InDelta(t, 800.0, haikuSnap.TTFT, 1e-6)
+	require.InDelta(t, 8500.0, opusSnap.TTFT, 1e-6)
+
+	for range 6 {
+		stats.Report(302, false, nil)
+	}
+	stats.Report(303, true, &haikuTTFT)
+
+	providers := []*ScoreProvider{
+		{ID: 302, Priority: 1, Platform: capability.PlatformAnthropic},
+		{ID: 303, Priority: 1, Platform: capability.PlatformAnthropic},
+	}
+	weights := policy.ScoreWeights{ErrorRate: 1, TTFT: 1}
+	initial, _ := ScoreCandidates(providers, nil, stats, weights, ScoreInput{PriorityMode: policy.PriorityModeTieredSpillover}, now)
+	require.Equal(t, CandidatePoolStateDegradedProbation, initial[0].PoolState)
+
+	// After six idle minutes, 302 clears its consecutive failure streak and its
+	// decayed error rate drops below 0.35 so it re-enters active probation.
+	recoveredNow := now.Add(6 * time.Minute)
+	recovered, _ := ScoreCandidates(providers, nil, stats, weights, ScoreInput{PriorityMode: policy.PriorityModeTieredSpillover}, recoveredNow)
+	require.Equal(t, CandidatePoolStateActive, recovered[0].PoolState)
+	require.Less(t, recovered[0].ErrorRate, degradedErrorRateThreshold)
+
+	// After forty idle minutes, stale TTFT observations regress near neutral 0.5.
+	staleNow := now.Add(40 * time.Minute)
+	staleSnap := stats.DecayedFeedbackSnapshot(301, "claude-opus-4-6", staleNow)
+	require.Less(t, staleSnap.TTFTFreshness, 0.1)
+}
+
+// TestScoreCandidatesTieredSpilloverActivatesStandbyOnHighLoadOrDegradation
+// evaluates primary and standby priority tiers under low load, physical slot
+// saturation with higher LoadFactor, and 90% load. It verifies standby deferral
+// during normal headroom, immediate spillover on physical slot exhaustion, and
+// BuildScoreSnapshot parity under tiered spillover mode.
+func TestScoreCandidatesTieredSpilloverActivatesStandbyOnHighLoadOrDegradation(t *testing.T) {
+	now := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
+	stats := NewRuntimeStats(func() time.Time { return now })
+	fastPrimary := 1000
+	slowStandby := 9000
+	stats.Report(401, true, &fastPrimary)
+	stats.Report(402, true, &slowStandby)
+	providers := []*ScoreProvider{
+		{ID: 401, Priority: 1, MaxConcurrency: 5, Platform: capability.PlatformOpenAI},
+		{ID: 402, Priority: 2, MaxConcurrency: 5, Platform: capability.PlatformOpenAI},
+	}
+	weights := policy.ScoreWeights{Priority: 1, Load: 1, ErrorRate: 1, TTFT: 1}
+
+	lowLoad := map[int64]*ProviderLoadInfo{
+		401: {ProviderID: 401, CurrentConcurrency: 2, LoadRate: 20},
+		402: {ProviderID: 402, CurrentConcurrency: 0, LoadRate: 0},
+	}
+	candidates, _ := ScoreCandidates(providers, lowLoad, stats, weights, ScoreInput{PriorityMode: policy.PriorityModeTieredSpillover}, now)
+	require.Equal(t, CandidatePoolStateActive, candidates[0].PoolState)
+	require.Equal(t, CandidatePoolStateStandbyDeferred, candidates[1].PoolState)
+	require.Len(t, SelectTopK(candidates, 5), 1)
+
+	// BuildScoreSnapshot must apply PriorityMode so active-tier TTFT baselines match ScoreCandidates.
+	snapshot := BuildScoreSnapshot(providers, lowLoad, stats, &ScoreGroup{PriorityMode: policy.PriorityModeTieredSpillover}, weights, false, nil, now)
+	require.InDelta(t, candidates[0].Score, snapshot[401].BaseScore, 1e-9)
+
+	// Physical slot exhaustion (5/5 slots at LoadRate=50 when LoadFactor=10) spills over to Tier 2.
+	physicalFull := map[int64]*ProviderLoadInfo{
+		401: {ProviderID: 401, CurrentConcurrency: 5, LoadRate: 50},
+		402: {ProviderID: 402, CurrentConcurrency: 0, LoadRate: 0},
+	}
+	physicallySpilled, _ := ScoreCandidates(providers, physicalFull, stats, weights, ScoreInput{PriorityMode: policy.PriorityModeTieredSpillover}, now)
+	require.Equal(t, CandidatePoolStateActive, physicallySpilled[0].PoolState)
+	require.Equal(t, CandidatePoolStateActive, physicallySpilled[1].PoolState)
+	require.Len(t, SelectTopK(physicallySpilled, 5), 2)
+
+	highLoad := map[int64]*ProviderLoadInfo{
+		401: {ProviderID: 401, CurrentConcurrency: 4, LoadRate: 90},
+		402: {ProviderID: 402, CurrentConcurrency: 0, LoadRate: 10},
+	}
+	spilled, _ := ScoreCandidates(providers, highLoad, stats, weights, ScoreInput{PriorityMode: policy.PriorityModeTieredSpillover}, now)
+	require.Equal(t, CandidatePoolStateActive, spilled[0].PoolState)
+	require.Equal(t, CandidatePoolStateActive, spilled[1].PoolState)
+	require.Len(t, SelectTopK(spilled, 5), 2)
+}
+
+// TestRuntimeStatsCheckpointPersistenceAndWarmRestore exercises coalesced
+// background flushes, trailing dirty updates, StopPersistence draining, and
+// warm restoration on a restarted RuntimeStats instance. It verifies that
+// persisted health and per-model TTFT buckets recover without overwriting
+// newer local observations.
+func TestRuntimeStatsCheckpointPersistenceAndWarmRestore(t *testing.T) {
+	now := time.Date(2026, 12, 4, 3, 0, 0, 0, time.UTC)
+	store := &memoryFeedbackStore{}
+
+	writer := NewRuntimeStats(func() time.Time { return now })
+	writer.flushMinInterval = 5 * time.Millisecond
+	writer.BindPersistence(store)
+	require.NoError(t, writer.StartPersistence(context.Background()))
+	opusTTFT := 6400
+	writer.ReportForModel(701, "claude-opus-4-6", true, &opusTTFT)
+	now = now.Add(2 * time.Second)
+	writer.ReportForModel(702, "gpt-5.4", false, nil)
+	writer.ReportForModel(702, "gpt-5.4", false, nil)
+	writer.WaitFlush()
+	require.NoError(t, writer.StopPersistence(context.Background()))
+	require.Equal(t, runtimeFeedbackCheckpointTTL, store.lastTTL)
+
+	// Record a newer observation on 703 before StartPersistence so warm restore
+	// never overwrites newer local state.
+	fastTTFT := 300
+	newerNow := now.Add(5 * time.Second)
+	newerWriter := NewRuntimeStats(func() time.Time { return now.Add(-time.Minute) })
+	newerWriter.BindPersistence(store)
+	oldTTFT := 9000
+	newerWriter.ReportForModel(703, "gpt-5.4", true, &oldTTFT)
+	require.NoError(t, newerWriter.StopPersistence(context.Background()))
+
+	restored := NewRuntimeStats(func() time.Time { return newerNow })
+	restored.ReportForModel(703, "gpt-5.4", true, &fastTTFT)
+	restored.BindPersistence(store)
+	require.NoError(t, restored.StartPersistence(context.Background()))
+
+	snap701 := restored.DecayedFeedbackSnapshot(701, "claude-opus-4-6", newerNow)
+	require.True(t, snap701.HasFeedback)
+	require.True(t, snap701.HasTTFT)
+	require.True(t, snap701.ModelScopedTTFT)
+	require.InDelta(t, 6400, snap701.TTFT, 1e-6)
+
+	snap702 := restored.DecayedFeedbackSnapshot(702, "gpt-5.4", newerNow)
+	require.True(t, snap702.HasFeedback)
+	require.Equal(t, int64(2), snap702.ConsecutiveFailures)
+	require.Greater(t, snap702.ErrorRate, 0.3)
+
+	snap703 := restored.DecayedFeedbackSnapshot(703, "gpt-5.4", newerNow)
+	require.InDelta(t, 300, snap703.TTFT, 1e-6)
+}
+
+// LoadRuntimeFeedback returns a cloned copy of stored provider checkpoints.
+func (m *memoryFeedbackStore) LoadRuntimeFeedback(context.Context) (map[int64][]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[int64][]byte, len(m.entries))
+	for id, raw := range m.entries {
+		out[id] = slices.Clone(raw)
+	}
+	return out, nil
+}
+
+// SaveRuntimeFeedback merges supplied provider checkpoints under m.mu.
+func (m *memoryFeedbackStore) SaveRuntimeFeedback(_ context.Context, entries map[int64][]byte, ttl time.Duration) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.entries == nil {
+		m.entries = make(map[int64][]byte, len(entries))
+	}
+	for id, raw := range entries {
+		m.entries[id] = slices.Clone(raw)
+	}
+	m.lastTTL = ttl
+	return nil
 }

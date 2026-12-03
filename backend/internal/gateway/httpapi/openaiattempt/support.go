@@ -220,7 +220,14 @@ func (h *Support) AcquireOpenAIProviderSlot(
 	// completion-release choice to the common slot adapter while other
 	// attempts use cancellation cleanup.
 	if selection != nil && selection.Provider != nil {
-		projected = &gatewayhttp.SelectedProviderSlot{CompleteBeforeRelease: reqStream && selection.Provider.Record.Platform == capability.PlatformQoder, ProviderID: selection.Provider.Record.ID, Acquired: selection.Acquired, ReleaseFunc: selection.ReleaseFunc, WaitPlan: selection.WaitPlan}
+		projected = &gatewayhttp.SelectedProviderSlot{
+			CompleteBeforeRelease: reqStream && selection.Provider.Record.Platform == capability.PlatformQoder,
+			ProviderID:            selection.Provider.Record.ID,
+			Acquired:              selection.Acquired,
+			PreserveStickyBinding: selection.PreserveStickyBinding,
+			ReleaseFunc:           selection.ReleaseFunc,
+			WaitPlan:              selection.WaitPlan,
+		}
 	}
 	release, ok := gatewayhttp.AcquireSelectedProviderSlot(c, groupID, sessionHash, projected, reqStream, streamStarted, reqLog, writeError, h.Concurrency, h.Sticky, gatewayhttp.ProviderSlotHooks{Acquired: gatewayhttp.MarkOpsProviderSlotAcquired, CapacityLimited: gatewayhttp.MarkOpsRoutingCapacityLimited})
 	if !ok {

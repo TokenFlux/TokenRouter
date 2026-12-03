@@ -62,8 +62,7 @@ func (s *Diagnostics) diagnosticCore() (*schedulercore.DiagnosticService, *diagn
 			return s.feedback
 		},
 		Effective: func(ctx context.Context, g *schedulercore.DiagnosticGroup) (policy.EffectiveSettings, policy.RuntimeSettings) {
-			effective, runtime := s.effectiveSettings(ctx, scope.originalGroup(g))
-			return effective, runtime
+			return s.effectiveSettingsForDiagnosticGroup(ctx, g)
 		},
 		Prepare: func(ctx context.Context, g *schedulercore.DiagnosticGroup, providers []schedulercore.DiagnosticProvider) context.Context {
 			var values []gatewayprovider.ExecutionProvider
@@ -77,6 +76,11 @@ func (s *Diagnostics) diagnosticCore() (*schedulercore.DiagnosticService, *diagn
 		},
 		Filter: func(ctx context.Context, a *schedulercore.DiagnosticProvider, g *schedulercore.DiagnosticGroup, request schedulercore.AdvancedSchedulerScoreDiagnosticRequest, now time.Time) string {
 			return s.diagnosticPlatformFilterReason(ctx, scope.providerValues[a.ProjectionID], scope.originalGroup(g), request, now)
+		},
+		FeedbackModel: func(ctx context.Context, a *schedulercore.DiagnosticProvider, g *schedulercore.DiagnosticGroup, requestedModel string) string {
+			provider := scope.providerValues[a.ProjectionID]
+			routingModel := s.resolveDiagnosticRoutingModel(ctx, provider, scope.originalGroup(g), requestedModel)
+			return gatewayprovider.ExecutionModelPolicy(provider).WithContext(ctx).CanonicalSchedulingModel(routingModel)
 		},
 		Quota: func(id uint64, now time.Time) float64 {
 			return openAIQuotaHeadroomFactor(scope.providerValues[id], now)
@@ -134,7 +138,7 @@ func (s *diagnosticScope) provider(v *gatewayprovider.ExecutionProvider) *schedu
 	s.next++
 	id := s.next
 	s.providerValues[id] = v
-	a := &schedulercore.DiagnosticProvider{ProjectionID: id, ID: v.Record.ID, Name: v.Record.Name, Platform: v.Record.Platform, Type: v.Record.Type, Status: v.Record.Status, Priority: v.Record.Priority, LoadFactor: v.View().EffectiveLoadFactor(), Schedulable: v.Record.Schedulable, AutoPauseOnExpired: v.Record.AutoPauseOnExpired, IsOAuth: v.View().IsOAuth(), PrivacySet: v.View().IsPrivacySet(), SubscriptionPriority: v.View().IsOpenAIChatGPTSubscription(), ExpiresAt: v.Record.ExpiresAt, OverloadUntil: v.Record.OverloadUntil, RateLimitResetAt: v.Record.RateLimitResetAt, TempUnschedulableUntil: v.Record.TempUnschedulableUntil, SessionWindowEnd: v.Record.SessionWindowEnd, GroupIDs: slices.Clone(v.Record.GroupIDs)}
+	a := &schedulercore.DiagnosticProvider{ProjectionID: id, ID: v.Record.ID, Name: v.Record.Name, Platform: v.Record.Platform, Type: v.Record.Type, Status: v.Record.Status, Priority: v.Record.Priority, LoadFactor: v.View().EffectiveLoadFactor(), MaxConcurrency: v.Record.Concurrency, Schedulable: v.Record.Schedulable, AutoPauseOnExpired: v.Record.AutoPauseOnExpired, IsOAuth: v.View().IsOAuth(), PrivacySet: v.View().IsPrivacySet(), SubscriptionPriority: v.View().IsOpenAIChatGPTSubscription(), ExpiresAt: v.Record.ExpiresAt, OverloadUntil: v.Record.OverloadUntil, RateLimitResetAt: v.Record.RateLimitResetAt, TempUnschedulableUntil: v.Record.TempUnschedulableUntil, SessionWindowEnd: v.Record.SessionWindowEnd, GroupIDs: slices.Clone(v.Record.GroupIDs)}
 	if v.Record.ProviderGroups != nil {
 		a.ProviderGroups = make([]schedulercore.DiagnosticProviderGroup, len(v.Record.ProviderGroups))
 		for i, g := range v.Record.ProviderGroups {

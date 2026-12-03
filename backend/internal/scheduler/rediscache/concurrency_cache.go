@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 
@@ -13,7 +14,8 @@ import (
 )
 
 // concurrency_cache.go defines shared Redis concurrency state, key builders,
-// pipeline execution checks, active-index discovery, and startup slot cleanup.
+// pipeline execution checks, active-index discovery, startup slot cleanup, and
+// warm-restart runtime feedback checkpoints.
 // Ordinary provider and user slots share capacity with short-lived Live leases
 // across separate sorted sets, while wait counters add queue pressure to load
 // observations. Redis TIME supplies score cutoffs so instances prune members
@@ -24,7 +26,8 @@ import (
 // without rolling back primary admissions, and startup cleanup retains only the
 // supplied process prefix in indexed ordinary sets while resetting wait keys.
 // Pipeline observations inspect every queued command error so an earlier
-// redis.Nil wait lookup cannot hide a later slot-count failure.
+// redis.Nil wait lookup cannot hide a later slot-count failure, while optional
+// hash checkpoints preserve provider EWMA feedback across restarts.
 
 // Concurrency namespaces separate ordinary slots, renewable leases and wait
 // observations; TTLs and index batch limits control expiry pruning and
@@ -87,6 +90,10 @@ const (
 	// legacyWaitSweepMarkerKey persists successful completion of the startup
 	// wait-prefix sweep, allowing a failed or absent-marker sweep to retry.
 	legacyWaitSweepMarkerKey = "concurrency:startup:legacy_wait_sweep:v1"
+
+	// runtimeFeedbackCheckpointKey stores provider-indexed EWMA error and model
+	// latency checkpoints for warm recovery across process restarts.
+	runtimeFeedbackCheckpointKey = "sched:v6:runtime_feedback"
 )
 
 // Maintenance scripts prune ordinary sets during periodic reconciliation and
@@ -761,4 +768,52 @@ func (c *concurrencyCache) cleanupStaleProcessSlotsForIndex(
 	}
 	c.removeActiveIndexMembers(ctx, spec.indexKey, staleMembers)
 	return nil
+}
+
+// LoadRuntimeFeedback reads serialized provider feedback checkpoints from the
+// shared Redis hash for warm-restart recovery. Malformed keys and empty payloads
+// are ignored, while Redis read failures propagate to the caller.
+func (c *concurrencyCache) LoadRuntimeFeedback(ctx context.Context) (map[int64][]byte, error) {
+	if c == nil || c.rdb == nil {
+		return nil, nil
+	}
+	raw, err := c.rdb.HGetAll(ctx, runtimeFeedbackCheckpointKey).Result()
+	if err != nil || len(raw) == 0 {
+		return nil, err
+	}
+	out := make(map[int64][]byte, len(raw))
+	for key, payload := range raw {
+		id, parseErr := strconv.ParseInt(key, 10, 64)
+		if parseErr != nil || id <= 0 || payload == "" {
+			continue
+		}
+		out[id] = []byte(payload)
+	}
+	return out, nil
+}
+
+// SaveRuntimeFeedback updates changed provider feedback hash fields and renews
+// the shared checkpoint TTL in one Redis pipeline. Nonpositive provider IDs and
+// empty payloads are omitted before issuing pipeline commands.
+func (c *concurrencyCache) SaveRuntimeFeedback(ctx context.Context, entries map[int64][]byte, ttl time.Duration) error {
+	if c == nil || c.rdb == nil || len(entries) == 0 {
+		return nil
+	}
+	fields := make([]any, 0, len(entries)*2)
+	for id, payload := range entries {
+		if id <= 0 || len(payload) == 0 {
+			continue
+		}
+		fields = append(fields, strconv.FormatInt(id, 10), string(payload))
+	}
+	if len(fields) == 0 {
+		return nil
+	}
+	pipe := c.rdb.Pipeline()
+	pipe.HSet(ctx, runtimeFeedbackCheckpointKey, fields...)
+	if ttl > 0 {
+		pipe.Expire(ctx, runtimeFeedbackCheckpointKey, ttl)
+	}
+	_, err := pipe.Exec(ctx)
+	return err
 }

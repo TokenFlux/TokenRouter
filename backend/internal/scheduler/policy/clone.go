@@ -34,7 +34,16 @@ func CloneGroupAdvancedSchedulerOverrides(overrides GroupAdvancedSchedulerOverri
 		cloned := *value
 		return &cloned
 	}
+	cloneString := func(value *string) *string {
+		if value == nil {
+			return nil
+		}
+		cloned := *value
+		return &cloned
+	}
 	return GroupAdvancedSchedulerOverrides{
+		Preset:                      cloneString(overrides.Preset),
+		PriorityMode:                cloneString(overrides.PriorityMode),
 		StickyWeightedEnabled:       cloneBool(overrides.StickyWeightedEnabled),
 		SubscriptionPriorityEnabled: cloneBool(overrides.SubscriptionPriorityEnabled),
 		EWMAErrorRateAlpha:          cloneFloat(overrides.EWMAErrorRateAlpha),

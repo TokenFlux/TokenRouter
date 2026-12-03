@@ -44,9 +44,10 @@ import (
 // Output byte changes prevent replay after forwarding. Completion captures
 // current group funding, pricing and cache-billing state before worker
 // submission, allowing group fallback to replace its authorized snapshot
-// without erasing triggered billing policy. Sticky success refreshes an
-// existing provider binding only when selection retained that provider,
-// preserving affinity when another provider temporarily served the request.
+// without erasing triggered billing policy. Sticky success creates or refreshes
+// the session binding on first use, same-provider reuse, or confirmed recovery
+// after a health-triggered sticky escape, while temporary latency or capacity
+// escapes preserve the original binding.
 
 // messageAttemptBridge retains request-local Messages selection, resources and
 // completion state for serial attempts.
@@ -115,6 +116,8 @@ type messageAttemptBridge struct {
 	writerSizeBeforeForward int // forward response byte baseline
 	// last observed forwarding result
 	result *forwardcore.MessagesResult
+	// provider ID already charged one negative schedule sample in this request
+	reportedFailureProviderID int64
 }
 
 // PrepareAttempt rebuilds mapped provider input under the current authorized
@@ -153,6 +156,7 @@ func (b *messageAttemptBridge) Select(excluded map[int64]struct{}) (textflow.Sel
 		return textflow.Selection{}, err
 	}
 	b.provider = b.selection.Provider
+	b.reportedFailureProviderID = 0
 	gatewayhttp.SetOpsSelectedProvider(b.c, b.provider.Record.RoutingSnapshot())
 	if b.sessionKey != "" {
 		b.binding().trackSession(b.sessionAttempts, b.provider, b.sessionKey)
@@ -167,7 +171,7 @@ func (b *messageAttemptBridge) Select(excluded map[int64]struct{}) (textflow.Sel
 		zap.Bool("sticky_honored", b.sessionBoundProviderID > 0 && b.sessionBoundProviderID == b.provider.Record.ID),
 	)
 
-	return gatewaycapture.CaptureTextSelection(b.provider), nil
+	return gatewaycapture.CaptureTextSelectionForResult(b.selection, b.provider), nil
 }
 
 // FirstSelectionFailure presents an initial routing error using current
@@ -299,15 +303,18 @@ func (b *messageAttemptBridge) Acquire() bool {
 			return false
 		}
 		// Stop counting this request as waiting once its slot is
-		// acquired.
+		// acquired, and skip immediate binding when selection preserved
+		// an escaped session binding until upstream forwarding succeeds.
 		releaseWait()
 		gatewayhttp.MarkOpsProviderSlotAcquired(b.c)
-		b.reqLog.Info("sticky.bind_after_wait",
-			zap.String("session_key", b.sessionKey),
-			zap.Int64("provider_id", b.provider.Record.ID),
-		)
-		if err := b.binding().bindSticky(b.c.Request.Context(), b.currentAPIKey.GroupID, b.sessionKey, b.provider.Record.ID); err != nil {
-			b.reqLog.Warn("gateway.bind_sticky_session_failed", zap.Int64("provider_id", b.provider.Record.ID), zap.Error(err))
+		if b.selection == nil || !b.selection.PreserveStickyBinding {
+			b.reqLog.Info("sticky.bind_after_wait",
+				zap.String("session_key", b.sessionKey),
+				zap.Int64("provider_id", b.provider.Record.ID),
+			)
+			if err := b.binding().bindSticky(b.c.Request.Context(), b.currentAPIKey.GroupID, b.sessionKey, b.provider.Record.ID); err != nil {
+				b.reqLog.Warn("gateway.bind_sticky_session_failed", zap.Int64("provider_id", b.provider.Record.ID), zap.Error(err))
+			}
 		}
 	}
 	// Share cancellation cleanup with explicit forwarding release; session
@@ -446,12 +453,6 @@ func (b *messageAttemptBridge) Forward(state textflow.AttemptState) textflow.Out
 	if b.providerReleaseFunc != nil {
 		b.providerReleaseFunc()
 	}
-	// Local capability checks and client cancellations do not represent provider
-	// health outcomes, so skip scheduler feedback when either ended a failed attempt.
-	clientDisconnected := (b.result != nil && b.result.ClientDisconnect) || (err != nil && b.c != nil && b.c.Request != nil && b.c.Request.Context().Err() != nil)
-	if !routing.IsModelAttributeError(err) && !clientDisconnected {
-		b.binding().reportSchedule(b.selection, b.provider.Record.ID, err == nil, b.result)
-	}
 
 	out := textflow.Outcome{Attempt: messageObservedAttempt(b.result, err), Err: err, HasResult: b.result != nil, OutputChanged: gatewayhttp.HeartbeatAdjustedWrittenSize(b.c) != b.writerSizeBeforeForward}
 	out.Attempt.HTTPCommitted = b.c.Writer.Written()
@@ -467,7 +468,82 @@ func (b *messageAttemptBridge) Forward(state textflow.AttemptState) textflow.Out
 	case errors.As(err, &retry):
 		out.Failure = &textflow.AttemptFailure{Cause: retry, Policy: retry.RetryFailure()}
 	}
+	b.reportAttemptSchedule(err)
 	return out
+}
+
+// reportAttemptSchedule submits advanced scheduler feedback while skipping
+// client-attributable rejections and deduplicating same-provider pool retries.
+// Nil providers return immediately, and successful completions reset the
+// per-request failure deduplication marker before recording latency.
+func (b *messageAttemptBridge) reportAttemptSchedule(err error) {
+	if b.provider == nil {
+		return
+	}
+	if err == nil {
+		b.reportedFailureProviderID = 0
+		b.binding().reportSchedule(b.selection, b.provider.Record.ID, true, b.result)
+		return
+	}
+	clientDisconnected := (b.result != nil && b.result.ClientDisconnect) ||
+		(b.c != nil && b.c.Request != nil && b.c.Request.Context().Err() != nil)
+	if clientDisconnected || shouldSkipTextAttemptScheduleFailure(b.c, err) {
+		return
+	}
+	if b.reportedFailureProviderID == b.provider.Record.ID {
+		return
+	}
+	b.reportedFailureProviderID = b.provider.Record.ID
+	b.binding().reportSchedule(b.selection, b.provider.Record.ID, false, b.result)
+}
+
+// shouldSkipTextAttemptScheduleFailure reports whether a failed Messages or
+// Gemini attempt was caused by client validation, policy blocks, or shared
+// configuration rather than upstream provider health. Returning true suppresses
+// negative EWMA samples so caller payload mistakes never degrade healthy nodes.
+func shouldSkipTextAttemptScheduleFailure(c *gin.Context, err error) bool {
+	if routing.IsModelAttributeError(err) || errors.Is(err, context.Canceled) {
+		return true
+	}
+	if _, ok := errors.AsType[*anthropic.BetaBlockedError](err); ok {
+		return true
+	}
+	if _, ok := errors.AsType[*antigravity.PromptTooLongError](err); ok {
+		return true
+	}
+	if _, ok := errors.AsType[*routing.ReasoningEffortOverLimitError](err); ok {
+		return true
+	}
+	if failoverErr, ok := errors.AsType[*forwardcore.UpstreamFailoverError](err); ok {
+		return !failoverErr.ShouldReportProviderScheduleFailure() ||
+			failoverErr.Scope == forwardcore.GatewayFailureScopeRequest ||
+			failoverErr.Scope == forwardcore.GatewayFailureScopeShared
+	}
+	statusCode := observedUpstreamStatusCode(c)
+	return statusCode == http.StatusBadRequest ||
+		statusCode == http.StatusRequestEntityTooLarge ||
+		statusCode == http.StatusUnprocessableEntity
+}
+
+// observedUpstreamStatusCode reads the recorded upstream HTTP status or falls
+// back to the committed response writer status when present. Nil contexts or
+// unwritten responses without recorded upstream status metadata return zero.
+func observedUpstreamStatusCode(c *gin.Context) int {
+	if c == nil {
+		return 0
+	}
+	if raw, ok := c.Get(gatewayhttp.OpsUpstreamStatusCodeKey); ok {
+		switch value := raw.(type) {
+		case int:
+			return value
+		case int64:
+			return int(value)
+		}
+	}
+	if c.Writer != nil && c.Writer.Written() {
+		return c.Writer.Status()
+	}
+	return 0
 }
 
 // Complete captures measured result and current authorized funding for
@@ -609,11 +685,11 @@ func (b *messageAttemptBridge) OtherFailure(err error) {
 // operations, so this soft limit can be exceeded by concurrent requests and
 // write failure is only logged.
 //
-// A nonempty sticky key is bound when no provider was previously bound or the
-// selected provider matches that binding. A different selected provider leaves
-// the existing association intact, letting later requests return to the
-// original provider; sticky persistence failure does not undo the already
-// served response.
+// A nonempty sticky key is bound when no provider was previously bound, when
+// the selected provider matches that binding, or when StickyRebindOnSuccess
+// marks a health-escaped selection that succeeded upstream. Temporary load,
+// latency, or RPM spillover leaves the original binding intact; sticky cache
+// write failure does not undo the already served response.
 func (b *messageAttemptBridge) Success() {
 	// Count successful forwarding toward the provider's soft RPM limit.
 	// Selection and increment are separate, so concurrent requests can
@@ -625,12 +701,10 @@ func (b *messageAttemptBridge) Success() {
 		}
 	}
 
-	// Create or refresh a sticky binding after successful forwarding. A
-	// first request creates the binding. Selecting the bound provider
-	// refreshes its TTL. When load or RPM sends the request elsewhere, keep
-	// the existing binding so later requests can return to that provider
-	// after it recovers.
-	if b.sessionKey != "" && (b.sessionBoundProviderID == 0 || b.sessionBoundProviderID == b.provider.Record.ID) {
+	// Create, refresh, or health-rebind sticky affinity after successful
+	// forwarding while keeping temporary load or latency spillover bindings
+	// anchored to the original provider.
+	if b.sessionKey != "" && (b.sessionBoundProviderID == 0 || b.sessionBoundProviderID == b.provider.Record.ID || (b.selection != nil && b.selection.StickyRebindOnSuccess)) {
 		if err := b.binding().bindSticky(b.c.Request.Context(), b.currentAPIKey.GroupID, b.sessionKey, b.provider.Record.ID); err != nil {
 			b.reqLog.Warn("gateway.bind_sticky_session_failed", zap.Int64("provider_id", b.provider.Record.ID), zap.Error(err))
 		}

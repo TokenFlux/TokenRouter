@@ -688,10 +688,12 @@ const fastOptions = computed(() => [
   },
   { value: 'force_off', label: t('admin.groups.openaiFast.forceOff') },
 ])
-// advancedSummary counts configured scheduler keys so the closed override dialog still exposes
-// whether group-specific values exist.
+// advancedSummary counts configured runtime scheduler override keys while excluding UI preset
+// metadata so closed dialogs accurately reflect how many parameters diverge from inheritance.
 const advancedSummary = computed(() => {
-  const count = Object.keys(props.modelValue.advanced_scheduler_overrides).length
+  const count = Object.keys(props.modelValue.advanced_scheduler_overrides).filter(
+    (key) => key !== 'preset',
+  ).length
   return count
     ? t('admin.groups.advancedSchedulerOverrides.overriddenCount', { count })
     : t('admin.groups.advancedSchedulerOverrides.allInherited')

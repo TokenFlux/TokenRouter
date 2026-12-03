@@ -84,6 +84,7 @@
   <GroupAdvancedSchedulerOverridesModal
     :show="showAdvancedSchedulerOverridesModal"
     :model-value="advancedSchedulerOverridesDraft"
+    :group-id="mode === 'edit' && group ? group.id : undefined"
     @close="closeAdvancedSchedulerOverrides"
     @save="saveAdvancedSchedulerOverrides"
   />

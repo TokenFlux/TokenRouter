@@ -50,3 +50,51 @@ func TestDefaultOpenAIProviderScheduler_ShouldEscapeStickyProvider_ThresholdBoun
 	require.InDelta(t, 0.655936, errorRate, 1e-9)
 	require.InDelta(t, 15000, observedTTFT, 1e-9)
 }
+
+// TestShouldEscapeStickyAt_ConsecutiveFailuresAndStaleTTFT reproduces a bound
+// provider experiencing consecutive upstream errors under low EWMA alpha and a
+// later stale latency spike. It verifies that two consecutive failures trigger
+// immediate health escape while aged TTFT observations stop escaping once
+// freshness decays below 0.25.
+func TestShouldEscapeStickyAt_ConsecutiveFailuresAndStaleTTFT(t *testing.T) {
+	now := time.Date(2026, 12, 4, 2, 0, 0, 0, time.UTC)
+	stats := NewRuntimeStats(func() time.Time { return now })
+	providerID := int64(21502)
+	lowAlpha := policy.FeedbackConfig{ErrorRateAlpha: 0.05, TtftAlpha: 0.2}
+
+	stats.ReportForModel(providerID, "gpt-5.4", false, nil, lowAlpha)
+	stats.ReportForModel(providerID, "gpt-5.4", false, nil, lowAlpha)
+
+	reason, errorRate, _, shouldEscape := ShouldEscapeStickyAt(stats, providerID, "gpt-5.4", policy.StickyEscapeConfig{
+		Enabled:             true,
+		TtftMs:              15000,
+		ErrorRate:           0.25,
+		ConsecutiveFailures: 2,
+	}, now)
+	require.True(t, shouldEscape)
+	require.Equal(t, "consecutive_failures", reason)
+	require.True(t, IsHealthStickyEscapeReason(reason))
+	require.Less(t, errorRate, 0.25)
+
+	slowTTFT := 22000
+	stats.ReportForModel(providerID, "gpt-5.4", true, &slowTTFT, lowAlpha)
+	reason, _, observedTTFT, shouldEscape := ShouldEscapeStickyModelsAt(stats, providerID, policy.StickyEscapeConfig{
+		Enabled:   true,
+		TtftMs:    15000,
+		ErrorRate: 0.5,
+	}, now, "unmapped-alias", "gpt-5.4")
+	require.True(t, shouldEscape)
+	require.Equal(t, "ttft", reason)
+	require.False(t, IsHealthStickyEscapeReason(reason))
+	require.InDelta(t, 22000, observedTTFT, 1e-9)
+
+	// After 25 idle minutes, TTFT freshness drops below 0.25 so stale slowness
+	// no longer forces permanent sticky escape.
+	reason, _, _, shouldEscape = ShouldEscapeStickyAt(stats, providerID, "gpt-5.4", policy.StickyEscapeConfig{
+		Enabled:   true,
+		TtftMs:    15000,
+		ErrorRate: 0.5,
+	}, now.Add(25*time.Minute))
+	require.False(t, shouldEscape)
+	require.Empty(t, reason)
+}
