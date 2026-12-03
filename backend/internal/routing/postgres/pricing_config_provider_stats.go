@@ -11,19 +11,20 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
-// pricing_config_provider_stats.go reads and replaces ordered provider-cost
-// rules with their nested prices and intervals.
+// pricing_config_provider_stats.go reads and writes ordered provider-cost
+// rules with their nested prices, time schedules, and intervals.
 // Provider-cost rules contain their own model-price rows and context intervals,
 // separate from customer price rows. Rule order is retained through sort_order
 // and ID so pricing consumers can choose the first applicable rule. Batch
-// readers join these levels by generated IDs and return configurations without
-// rules as absent map entries.
+// readers join these levels by generated IDs, reject malformed time-pricing
+// JSON, and return configurations without rules as absent map entries.
 //
 // Replacement deletes the old rule parents and lets PostgreSQL cascade their
 // prices and intervals before inserting the new tree. Writers use the caller's
-// transaction and assign returned IDs to nested input values as they go.
-// Database rollback protects the persisted tree after a child failure, while
-// those caller-visible ID and timestamp assignments remain in memory.
+// transaction, encode nil or period-free time schedules as SQL null, and assign
+// returned IDs to nested input values as they go. Database rollback protects
+// the persisted tree after a child failure, while those caller-visible ID and
+// timestamp assignments remain in memory.
 
 // batchLoadProviderStatsPricingRules reads provider-cost rules on exec and
 // attaches their prices for each requested configuration. Rule slices follow
@@ -77,9 +78,10 @@ func (r *PricingConfigStore) batchLoadProviderStatsPricingRules(ctx context.Cont
 	return result, nil
 }
 
-// batchLoadProviderStatsModelPricing reads model prices and their intervals on
-// exec grouped by rule ID. Empty rule IDs return an empty map; malformed model
-// names become an empty match list, and other read failures return no map.
+// batchLoadProviderStatsModelPricing reads model prices, time schedules, and
+// intervals on exec grouped by rule ID. Empty rule IDs return an empty map;
+// malformed model names become an empty match list, while malformed
+// time-pricing JSON or other read failures discard the map.
 func (r *PricingConfigStore) batchLoadProviderStatsModelPricing(ctx context.Context, exec dbExec, ruleIDs []int64) (map[int64][]routing.ModelPricingEntry, error) {
 	if len(ruleIDs) == 0 {
 		return make(map[int64][]routing.ModelPricingEntry), nil
@@ -87,7 +89,7 @@ func (r *PricingConfigStore) batchLoadProviderStatsModelPricing(ctx context.Cont
 
 	rows, err := exec.QueryContext(ctx,
 		`SELECT id, rule_id, models, billing_mode, price_multiplier, input_price, output_price,
-		        cache_write_price, cache_write_5m_price, cache_write_1h_price, cache_write_30m_price, cache_write_12h_price, cache_read_price, image_output_price, per_request_price, created_at, updated_at
+		        cache_write_price, cache_write_5m_price, cache_write_1h_price, cache_write_30m_price, cache_write_12h_price, cache_read_price, image_output_price, per_request_price, time_pricing, created_at, updated_at
 		 FROM pricing_config_provider_stats_model_pricing WHERE rule_id = ANY($1) ORDER BY rule_id, id`,
 		pq.Array(ruleIDs),
 	)
@@ -100,10 +102,11 @@ func (r *PricingConfigStore) batchLoadProviderStatsModelPricing(ctx context.Cont
 		var p routing.ModelPricingEntry
 		var ruleID int64
 		var modelsJSON []byte
+		var timePricingJSON []byte
 		if err := rows.Scan(
 			&p.ID, &ruleID, &modelsJSON, &p.BillingMode, &p.PriceMultiplier,
 			&p.InputPrice, &p.OutputPrice, &p.CacheWritePrice, &p.CacheWrite5mPrice, &p.CacheWrite1hPrice, &p.CacheWrite30mPrice, &p.CacheWrite12hPrice, &p.CacheReadPrice,
-			&p.ImageOutputPrice, &p.PerRequestPrice, &p.CreatedAt, &p.UpdatedAt,
+			&p.ImageOutputPrice, &p.PerRequestPrice, &timePricingJSON, &p.CreatedAt, &p.UpdatedAt,
 		); err != nil {
 			_ = rows.Close()
 			return nil, fmt.Errorf("scan provider stats model pricing: %w", err)
@@ -113,6 +116,12 @@ func (r *PricingConfigStore) batchLoadProviderStatsModelPricing(ctx context.Cont
 		if err := json.Unmarshal(modelsJSON, &p.Models); err != nil {
 			p.Models = []string{}
 		}
+		timePricing, err := unmarshalTimePricingConfig(timePricingJSON)
+		if err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		p.TimePricing = timePricing
 		pricingMap[ruleID] = append(pricingMap[ruleID], p)
 	}
 	// Close model-price rows before loading child intervals on the same
@@ -221,9 +230,9 @@ func createProviderStatsPricingRuleTx(ctx context.Context, tx *sql.Tx, rule *rou
 }
 
 // createProviderStatsModelPricingTx inserts a nonnil provider-cost price for
-// ruleID and its intervals in tx. Empty billing mode stores token, and
-// generated identity and timestamps are assigned into pricing. The caller owns
-// commit and rollback.
+// ruleID and its intervals in tx. Empty billing mode stores token, nil or
+// period-free time pricing stores SQL null, and generated identity and
+// timestamps are assigned into pricing. The caller owns commit and rollback.
 //
 // Each interval receives the newly generated provider-cost price ID before
 // insertion; customer-price IDs belong to a separate table. A child error
@@ -239,12 +248,16 @@ func createProviderStatsModelPricingTx(ctx context.Context, tx *sql.Tx, ruleID i
 	if billingMode == "" {
 		billingMode = routing.BillingModeToken
 	}
+	timePricingJSON, err := marshalTimePricingConfig(pricing.TimePricing)
+	if err != nil {
+		return err
+	}
 	err = tx.QueryRowContext(ctx,
-		`INSERT INTO pricing_config_provider_stats_model_pricing (rule_id, models, billing_mode, price_multiplier, input_price, output_price, cache_write_price, cache_write_5m_price, cache_write_1h_price, cache_write_30m_price, cache_write_12h_price, cache_read_price, image_output_price, per_request_price)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id, created_at, updated_at`,
+		`INSERT INTO pricing_config_provider_stats_model_pricing (rule_id, models, billing_mode, price_multiplier, input_price, output_price, cache_write_price, cache_write_5m_price, cache_write_1h_price, cache_write_30m_price, cache_write_12h_price, cache_read_price, image_output_price, per_request_price, time_pricing)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id, created_at, updated_at`,
 		ruleID, modelsJSON, billingMode,
 		pricing.PriceMultiplier, pricing.InputPrice, pricing.OutputPrice, pricing.CacheWritePrice, pricing.CacheWrite5mPrice, pricing.CacheWrite1hPrice, pricing.CacheWrite30mPrice, pricing.CacheWrite12hPrice, pricing.CacheReadPrice,
-		pricing.ImageOutputPrice, pricing.PerRequestPrice,
+		pricing.ImageOutputPrice, pricing.PerRequestPrice, timePricingJSON,
 	).Scan(&pricing.ID, &pricing.CreatedAt, &pricing.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("insert provider stats model pricing: %w", err)

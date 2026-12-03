@@ -28,6 +28,10 @@ type systemStatsPrices struct {
 // systemMappedPrices supplies a card only for the intermediate group alias.
 type systemMappedPrices struct{}
 
+// systemTimeStatsPrices supplies one provider token card with a daily
+// multiplier schedule to verify SystemRecorder passes row.CreatedAt.
+type systemTimeStatsPrices struct{}
+
 // GetModelPricing returns nil only for missing and an explicit zero-price card
 // for free. Every other fixture name receives the same nonzero input and output
 // rates so tests can distinguish model policy from arithmetic.
@@ -183,4 +187,66 @@ func TestSystemRecorderUsesMappedModelPrice(t *testing.T) {
 	require.NotNil(t, row.ProviderStatsCost)
 	require.InDelta(t, 0.14, *row.ProviderStatsCost, 1e-9)
 	require.Equal(t, "unpriced-upstream", *row.UpstreamModel)
+}
+
+// ProviderStatsGroup returns a provider-one token card with a 0.5x night
+// schedule in Asia/Shanghai.
+func (systemTimeStatsPrices) ProviderStatsGroup(context.Context, int64) (*billing.ProviderStatsPricingConfig, error) {
+	price := 0.01
+	return &billing.ProviderStatsPricingConfig{
+		Rules: []pricing.ProviderStatsPricingRule{{
+			ProviderIDs: []int64{1},
+			Pricing: []pricing.ModelPricingEntry{{
+				Models:      []string{"paid"},
+				BillingMode: pricing.BillingModeToken,
+				InputPrice:  &price,
+				TimePricing: &pricing.TimePricingConfig{
+					Timezone: "Asia/Shanghai",
+					Periods:  []pricing.TimePricingPeriod{{StartTime: "00:00", EndTime: "08:00", Multiplier: 0.5}},
+				},
+			}},
+		}},
+	}, nil
+}
+
+// TestSystemRecorderProviderStatsTimePricing runs a system usage recording
+// inside and outside a provider-cost rule's daily time window. It verifies that
+// SystemRecorder forwards row.CreatedAt as PricingAt so provider stats reflect
+// the active time multiplier.
+func TestSystemRecorderProviderStatsTimePricing(t *testing.T) {
+	shanghai, err := time.LoadLocation("Asia/Shanghai")
+	require.NoError(t, err)
+	calculator := billing.NewCalculator(systemPriceCatalog{}, billing.CalculatorOptions{})
+	resolver := billing.NewPriceResolver(nil, calculator, nil, nil, systemTimeStatsPrices{})
+	recorder := &SystemRecorder{
+		Calculator: calculator,
+		Resolver:   resolver,
+		Save:       func(context.Context, *UsageLog, string) error { return nil },
+	}
+
+	inWindowRow := &UsageLog{
+		RequestID:     "time-in",
+		RequestSource: SourceProviderTest,
+		ProviderID:    1,
+		Model:         "paid",
+		InputTokens:   10,
+		CreatedAt:     time.Date(2026, 8, 17, 2, 0, 0, 0, shanghai),
+		SystemUsage:   &SystemUsage{Outcome: "success", UsageState: "complete"},
+	}
+	require.NoError(t, recorder.Record(t.Context(), inWindowRow, "apikey"))
+	require.NotNil(t, inWindowRow.ProviderStatsCost)
+	require.InDelta(t, 0.05, *inWindowRow.ProviderStatsCost, 1e-9)
+
+	outWindowRow := &UsageLog{
+		RequestID:     "time-out",
+		RequestSource: SourceProviderTest,
+		ProviderID:    1,
+		Model:         "paid",
+		InputTokens:   10,
+		CreatedAt:     time.Date(2026, 8, 17, 12, 0, 0, 0, shanghai),
+		SystemUsage:   &SystemUsage{Outcome: "success", UsageState: "complete"},
+	}
+	require.NoError(t, recorder.Record(t.Context(), outWindowRow, "apikey"))
+	require.NotNil(t, outWindowRow.ProviderStatsCost)
+	require.InDelta(t, 0.10, *outWindowRow.ProviderStatsCost, 1e-9)
 }

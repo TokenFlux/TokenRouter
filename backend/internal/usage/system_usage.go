@@ -173,6 +173,7 @@ func (r *SystemRecorder) price(ctx context.Context, row *UsageLog) {
 			groupID = *row.GroupID
 		}
 		providerCost, providerMode := r.Resolver.ResolveProviderStatsWithMode(ctx, billing.ProviderStatsCostInput{
+			PricingAt:  row.CreatedAt,
 			ProviderID: row.ProviderID, GroupID: groupID,
 			DisableCatalogFallback: r.RequiresExplicitPricing != nil && r.RequiresExplicitPricing(row.Platform, model),
 			UpstreamModel:          model, RequestedModel: row.RequestedModel, MappedModel: row.SystemUsage.MappedModel,

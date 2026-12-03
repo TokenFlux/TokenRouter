@@ -3,11 +3,13 @@ package pricingcontract
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
+	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	routingtestkit "github.com/TokenFlux/TokenRouter/internal/routing/testkit"
@@ -891,4 +893,152 @@ func applyContractProviderStatsCost(
 // defaults through newCalculatorWithPrices.
 func newTestBillingServiceWithPrices(prices map[string]*pricing.ModelPricing) *billing.Calculator {
 	return newCalculatorWithPrices(nil, prices)
+}
+
+// TestResolveProviderStatsCost_TimePricingExplicitCard configures an
+// explicit-price provider-cost rule with a daily schedule and evaluates it at
+// two instants. It verifies that token costs scale inside the configured window
+// and remain at 1x outside it.
+func TestResolveProviderStatsCost_TimePricingExplicitCard(t *testing.T) {
+	shanghai, err := time.LoadLocation("Asia/Shanghai")
+	require.NoError(t, err)
+	inWindow := time.Date(2026, 8, 17, 2, 0, 0, 0, shanghai)
+	outWindow := time.Date(2026, 8, 17, 12, 0, 0, 0, shanghai)
+
+	pricingConfig := &routingtestkit.Configuration{
+		ID:     1,
+		Status: billing.StatusActive,
+		ProviderStatsPricingRules: []routing.ProviderStatsPricingRule{{
+			GroupIDs: []int64{10},
+			Pricing: []routing.ModelPricingEntry{{
+				Models:      []string{"claude-sonnet-4"},
+				BillingMode: routing.BillingModeToken,
+				InputPrice:  testPtrFloat64(0.02),
+				TimePricing: &routing.TimePricingConfig{
+					Timezone: "Asia/Shanghai",
+					Periods:  []routing.TimePricingPeriod{{StartTime: "00:00", EndTime: "08:00", Multiplier: 0.5}},
+				},
+			}},
+		}},
+	}
+	cs := newTestPricingConfigServiceForStats(t, pricingConfig, 10, "anthropic")
+	resolver := billing.NewPriceResolver(nil, nil, nil, nil, gatewayprovider.ProviderStatsSource{Service: cs})
+
+	gotIn := resolver.ResolveProviderStats(context.Background(), billing.ProviderStatsCostInput{
+		PricingAt:     inWindow,
+		ProviderID:    1,
+		GroupID:       10,
+		UpstreamModel: "claude-sonnet-4",
+		Tokens:        pricing.UsageTokens{InputTokens: 100},
+		RequestCount:  1,
+	})
+	require.NotNil(t, gotIn)
+	require.InDelta(t, 1.0, *gotIn, 1e-12)
+
+	gotOut := resolver.ResolveProviderStats(context.Background(), billing.ProviderStatsCostInput{
+		PricingAt:     outWindow,
+		ProviderID:    1,
+		GroupID:       10,
+		UpstreamModel: "claude-sonnet-4",
+		Tokens:        pricing.UsageTokens{InputTokens: 100},
+		RequestCount:  1,
+	})
+	require.NotNil(t, gotOut)
+	require.InDelta(t, 2.0, *gotOut, 1e-12)
+}
+
+// TestResolveProviderStatsCost_TimePricingOnlyInheritsCatalog checks wildcard
+// provider-cost cards that supply only TimePricing without explicit prices. It
+// verifies catalog inheritance with service tier and effort, single-layer
+// replacement of catalog built-in time pricing, and nil return when catalog
+// fallback is unavailable or disabled.
+func TestResolveProviderStatsCost_TimePricingOnlyInheritsCatalog(t *testing.T) {
+	shanghai, err := time.LoadLocation("Asia/Shanghai")
+	require.NoError(t, err)
+	inWindow := time.Date(2026, 8, 17, 2, 0, 0, 0, shanghai)
+	outWindow := time.Date(2026, 8, 17, 12, 0, 0, 0, shanghai)
+
+	pricingConfig := &routingtestkit.Configuration{
+		ID:     1,
+		Status: billing.StatusActive,
+		ProviderStatsPricingRules: []routing.ProviderStatsPricingRule{{
+			GroupIDs: []int64{10},
+			Pricing: []routing.ModelPricingEntry{{
+				Models:      []string{"claude-*"},
+				BillingMode: routing.BillingModeToken,
+				TimePricing: &routing.TimePricingConfig{
+					Timezone: "Asia/Shanghai",
+					Periods:  []routing.TimePricingPeriod{{StartTime: "00:00", EndTime: "08:00", Multiplier: 0.8}},
+				},
+			}},
+		}},
+	}
+	cs := newTestPricingConfigServiceForStats(t, pricingConfig, 10, "anthropic")
+	maxEffort := 2.0
+	calc := newTestBillingServiceWithPrices(map[string]*pricing.ModelPricing{
+		"claude-sonnet-4": {
+			InputPricePerToken:           0.001,
+			InputPricePerTokenPriority:   0.002,
+			PriorityInputPresent:         true,
+			MaxReasoningEffortMultiplier: &maxEffort,
+			// Built-in catalog time schedule must be replaced rather than stacked
+			// when the provider stats card supplies its own time schedule.
+			TimePricing: &pricing.TimePricingConfig{
+				Timezone: "Asia/Shanghai",
+				Periods:  []pricing.TimePricingPeriod{{StartTime: "00:00", EndTime: "08:00", Multiplier: 0.5}},
+			},
+		},
+	})
+	resolver := billing.NewPriceResolver(nil, calc, nil, nil, gatewayprovider.ProviderStatsSource{Service: cs})
+
+	// Priority input (0.002) * 100 tokens * max effort (2.0) = 0.4; card 0.8x -> 0.32 (not 0.16).
+	gotIn := resolver.ResolveProviderStats(context.Background(), billing.ProviderStatsCostInput{
+		PricingAt:       inWindow,
+		ProviderID:      1,
+		GroupID:         10,
+		UpstreamModel:   "claude-sonnet-4",
+		Tokens:          pricing.UsageTokens{InputTokens: 100},
+		RequestCount:    1,
+		ServiceTier:     "priority",
+		ReasoningEffort: "max",
+	})
+	require.NotNil(t, gotIn)
+	require.InDelta(t, 0.32, *gotIn, 1e-12)
+
+	// Outside card schedule, catalog built-in time pricing stays replaced -> 1x of 0.4 = 0.4.
+	gotOut := resolver.ResolveProviderStats(context.Background(), billing.ProviderStatsCostInput{
+		PricingAt:       outWindow,
+		ProviderID:      1,
+		GroupID:         10,
+		UpstreamModel:   "claude-sonnet-4",
+		Tokens:          pricing.UsageTokens{InputTokens: 100},
+		RequestCount:    1,
+		ServiceTier:     "priority",
+		ReasoningEffort: "max",
+	})
+	require.NotNil(t, gotOut)
+	require.InDelta(t, 0.4, *gotOut, 1e-12)
+
+	// Disabled catalog fallback must return nil instead of borrowing catalog prices.
+	gotDisabled := resolver.ResolveProviderStats(context.Background(), billing.ProviderStatsCostInput{
+		PricingAt:              inWindow,
+		DisableCatalogFallback: true,
+		ProviderID:             1,
+		GroupID:                10,
+		UpstreamModel:          "claude-sonnet-4",
+		Tokens:                 pricing.UsageTokens{InputTokens: 100},
+		RequestCount:           1,
+	})
+	require.Nil(t, gotDisabled)
+
+	// Unknown model must return nil instead of fabricating a zero cost.
+	gotUnknown := resolver.ResolveProviderStats(context.Background(), billing.ProviderStatsCostInput{
+		PricingAt:     inWindow,
+		ProviderID:    1,
+		GroupID:       10,
+		UpstreamModel: "claude-unlisted",
+		Tokens:        pricing.UsageTokens{InputTokens: 100},
+		RequestCount:  1,
+	})
+	require.Nil(t, gotUnknown)
 }

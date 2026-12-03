@@ -2,6 +2,7 @@ package pricing
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -564,6 +565,283 @@ func TestTryCustomRules_RuleMatchesButModelNot_ContinuesToNext(t *testing.T) {
 	// The model-matched second card supplies a decimal input rate; permit
 	// multiplication residue in its expected USD total.
 	require.InDelta(t, 5.0, *result, 1e-12) // Uses the second rule.
+}
+
+// TestCalculateStatsCostAt_TimePricing exercises token flat prices, context
+// intervals, price multiplier composition, explicit free overrides, non-token
+// modes, and weekdays-only schedules. It verifies active scaling inside daily
+// windows and 1x degradation for zero instants, missing loaders, or invalid
+// zones.
+func TestCalculateStatsCostAt_TimePricing(t *testing.T) {
+	shanghai, err := time.LoadLocation("Asia/Shanghai")
+	require.NoError(t, err)
+	inWindowWeekday := time.Date(2026, 8, 17, 2, 0, 0, 0, shanghai)   // Monday 02:00
+	inWindowWeekend := time.Date(2026, 8, 16, 2, 0, 0, 0, shanghai)   // Sunday 02:00
+	outWindowWeekday := time.Date(2026, 8, 17, 12, 0, 0, 0, shanghai) // Monday 12:00
+
+	schedule := &TimePricingConfig{
+		Timezone:     "Asia/Shanghai",
+		WeekdaysOnly: true,
+		Periods: []TimePricingPeriod{
+			{StartTime: "00:00", EndTime: "08:00", Multiplier: 0.5},
+		},
+	}
+
+	t.Run("flat token card scales inside window and preserves 1x outside or on weekend", func(t *testing.T) {
+		card := &ModelPricingEntry{
+			BillingMode: BillingModeToken,
+			InputPrice:  contractFloat(0.01),
+			TimePricing: schedule,
+		}
+		tokens := UsageTokens{InputTokens: 100}
+
+		gotIn := CalculateStatsCostAt(card, tokens, 1, inWindowWeekday, time.LoadLocation)
+		require.NotNil(t, gotIn)
+		require.InDelta(t, 0.5, *gotIn, 1e-12)
+
+		gotOut := CalculateStatsCostAt(card, tokens, 1, outWindowWeekday, time.LoadLocation)
+		require.NotNil(t, gotOut)
+		require.InDelta(t, 1.0, *gotOut, 1e-12)
+
+		gotWeekend := CalculateStatsCostAt(card, tokens, 1, inWindowWeekend, time.LoadLocation)
+		require.NotNil(t, gotWeekend)
+		require.InDelta(t, 1.0, *gotWeekend, 1e-12)
+	})
+
+	t.Run("context interval and price multiplier compose with time pricing", func(t *testing.T) {
+		maxTokens := 1000
+		card := &ModelPricingEntry{
+			BillingMode:     BillingModeToken,
+			PriceMultiplier: contractFloat(2.0),
+			Intervals: []PricingInterval{
+				{MinTokens: 0, MaxTokens: &maxTokens, InputPrice: contractFloat(0.02)},
+			},
+			TimePricing: &TimePricingConfig{
+				Timezone: "Asia/Shanghai",
+				Periods:  []TimePricingPeriod{{StartTime: "00:00", EndTime: "08:00", Multiplier: 0.5}},
+			},
+		}
+		got := CalculateStatsCostAt(card, UsageTokens{InputTokens: 100}, 1, inWindowWeekday, time.LoadLocation)
+		require.NotNil(t, got)
+		// 100 * 0.02 = 2.0; * 0.5 (time) * 2.0 (price_multiplier) = 2.0.
+		require.InDelta(t, 2.0, *got, 1e-12)
+	})
+
+	t.Run("explicit zero token card stays zero under time pricing", func(t *testing.T) {
+		card := &ModelPricingEntry{
+			BillingMode: BillingModeToken,
+			InputPrice:  contractFloat(0),
+			TimePricing: schedule,
+		}
+		got := CalculateStatsCostAt(card, UsageTokens{InputTokens: 100}, 1, inWindowWeekday, time.LoadLocation)
+		require.NotNil(t, got)
+		require.Zero(t, *got)
+	})
+
+	t.Run("zero instant, Local zone, and nil loader degrade to 1x", func(t *testing.T) {
+		card := &ModelPricingEntry{
+			BillingMode: BillingModeToken,
+			InputPrice:  contractFloat(0.01),
+			TimePricing: schedule,
+		}
+		tokens := UsageTokens{InputTokens: 100}
+
+		gotZeroAt := CalculateStatsCostAt(card, tokens, 1, time.Time{}, time.LoadLocation)
+		require.NotNil(t, gotZeroAt)
+		require.InDelta(t, 1.0, *gotZeroAt, 1e-12)
+
+		gotNilLoader := CalculateStatsCostAt(card, tokens, 1, inWindowWeekday, nil)
+		require.NotNil(t, gotNilLoader)
+		require.InDelta(t, 1.0, *gotNilLoader, 1e-12)
+
+		localCard := card.Clone()
+		localCard.TimePricing.Timezone = "Local"
+		gotLocal := CalculateStatsCostAt(&localCard, tokens, 1, inWindowWeekday, time.LoadLocation)
+		require.NotNil(t, gotLocal)
+		require.InDelta(t, 1.0, *gotLocal, 1e-12)
+	})
+
+	t.Run("per-request, image, and video cards ignore time pricing", func(t *testing.T) {
+		for _, mode := range []BillingMode{BillingModePerRequest, BillingModeImage} {
+			card := &ModelPricingEntry{
+				BillingMode:     mode,
+				PerRequestPrice: contractFloat(0.05),
+				TimePricing:     schedule,
+			}
+			got := CalculateStatsCostAt(card, UsageTokens{}, 2, inWindowWeekday, time.LoadLocation)
+			require.NotNil(t, got)
+			require.InDelta(t, 0.10, *got, 1e-12)
+		}
+		videoCard := &ModelPricingEntry{
+			BillingMode: BillingModeVideo,
+			InputPrice:  contractFloat(0.01),
+			TimePricing: schedule,
+		}
+		gotVideo := CalculateStatsCostAt(videoCard, UsageTokens{InputTokens: 100}, 1, inWindowWeekday, time.LoadLocation)
+		require.NotNil(t, gotVideo)
+		require.InDelta(t, 1.0, *gotVideo, 1e-12)
+	})
+}
+
+// TestResolveProviderStatsOverrideWithMode_TimePricingOnlyCard configures a
+// wildcard token card with only TimePricing ahead of an explicit fallback rule.
+// It verifies catalog base scaling inside and outside the schedule,
+// fallthrough to later explicit rules or nil when catalog pricing is absent,
+// and explicit stats-price boundaries for image-input and interval cards.
+func TestResolveProviderStatsOverrideWithMode_TimePricingOnlyCard(t *testing.T) {
+	shanghai, err := time.LoadLocation("Asia/Shanghai")
+	require.NoError(t, err)
+	inWindow := time.Date(2026, 8, 17, 2, 0, 0, 0, shanghai)
+	outWindow := time.Date(2026, 8, 17, 12, 0, 0, 0, shanghai)
+
+	rules := []ProviderStatsPricingRule{
+		{
+			GroupIDs: []int64{10},
+			Pricing: []ModelPricingEntry{
+				{
+					Models:      []string{"claude-*"},
+					BillingMode: BillingModeToken,
+					TimePricing: &TimePricingConfig{
+						Timezone: "Asia/Shanghai",
+						Periods:  []TimePricingPeriod{{StartTime: "00:00", EndTime: "08:00", Multiplier: 0.5}},
+					},
+				},
+			},
+		},
+		{
+			GroupIDs: []int64{10},
+			Pricing: []ModelPricingEntry{
+				{
+					Models:      []string{"claude-custom"},
+					BillingMode: BillingModeToken,
+					InputPrice:  contractFloat(0.03),
+				},
+			},
+		},
+	}
+
+	gotIn, mode := ResolveProviderStatsOverrideWithMode(ProviderStatsInput{
+		Rules:        rules,
+		ProviderID:   1,
+		GroupID:      10,
+		Models:       []string{"claude-sonnet-4"},
+		Tokens:       UsageTokens{InputTokens: 100},
+		RequestCount: 1,
+		PricingAt:    inWindow,
+		LoadLocation: time.LoadLocation,
+		CatalogBaseCost: func() *float64 {
+			return contractFloat(4.0)
+		},
+	})
+	require.NotNil(t, gotIn)
+	require.Equal(t, BillingModeToken, mode)
+	require.InDelta(t, 2.0, *gotIn, 1e-12)
+
+	gotOut, mode := ResolveProviderStatsOverrideWithMode(ProviderStatsInput{
+		Rules:        rules,
+		ProviderID:   1,
+		GroupID:      10,
+		Models:       []string{"claude-sonnet-4"},
+		Tokens:       UsageTokens{InputTokens: 100},
+		RequestCount: 1,
+		PricingAt:    outWindow,
+		LoadLocation: time.LoadLocation,
+		CatalogBaseCost: func() *float64 {
+			return contractFloat(4.0)
+		},
+	})
+	require.NotNil(t, gotOut)
+	require.Equal(t, BillingModeToken, mode)
+	require.InDelta(t, 4.0, *gotOut, 1e-12)
+
+	// When catalog pricing is unavailable, the time-pricing-only rule cannot
+	// resolve and falls through to a later explicit rule.
+	gotFallback, mode := ResolveProviderStatsOverrideWithMode(ProviderStatsInput{
+		Rules:           rules,
+		ProviderID:      1,
+		GroupID:         10,
+		Models:          []string{"claude-custom"},
+		Tokens:          UsageTokens{InputTokens: 100},
+		RequestCount:    1,
+		PricingAt:       inWindow,
+		LoadLocation:    time.LoadLocation,
+		CatalogBaseCost: func() *float64 { return nil },
+	})
+	require.NotNil(t, gotFallback)
+	require.Equal(t, BillingModeToken, mode)
+	require.InDelta(t, 3.0, *gotFallback, 1e-12)
+
+	// When both catalog and later rules miss, the result remains nil.
+	gotNil, mode := ResolveProviderStatsOverrideWithMode(ProviderStatsInput{
+		Rules:           rules,
+		ProviderID:      1,
+		GroupID:         10,
+		Models:          []string{"claude-unknown"},
+		Tokens:          UsageTokens{InputTokens: 100},
+		RequestCount:    1,
+		PricingAt:       inWindow,
+		LoadLocation:    time.LoadLocation,
+		CatalogBaseCost: nil,
+	})
+	require.Nil(t, gotNil)
+	require.Empty(t, mode)
+
+	// An unpersisted card carrying only ImageInputPrice (ignored by stats token
+	// pricing) plus TimePricing still qualifies for catalog inheritance.
+	imageInputOnlyRules := []ProviderStatsPricingRule{{
+		GroupIDs: []int64{10},
+		Pricing: []ModelPricingEntry{{
+			Models:          []string{"claude-vision"},
+			BillingMode:     BillingModeToken,
+			ImageInputPrice: contractFloat(0.05),
+			TimePricing: &TimePricingConfig{
+				Timezone: "Asia/Shanghai",
+				Periods:  []TimePricingPeriod{{StartTime: "00:00", EndTime: "08:00", Multiplier: 0.5}},
+			},
+		}},
+	}}
+	gotImageInputOnly, mode := ResolveProviderStatsOverrideWithMode(ProviderStatsInput{
+		Rules:           imageInputOnlyRules,
+		ProviderID:      1,
+		GroupID:         10,
+		Models:          []string{"claude-vision"},
+		Tokens:          UsageTokens{InputTokens: 100},
+		RequestCount:    1,
+		PricingAt:       inWindow,
+		LoadLocation:    time.LoadLocation,
+		CatalogBaseCost: func() *float64 { return contractFloat(4.0) },
+	})
+	require.NotNil(t, gotImageInputOnly)
+	require.Equal(t, BillingModeToken, mode)
+	require.InDelta(t, 2.0, *gotImageInputOnly, 1e-12)
+
+	// A card with explicit interval token prices does not inherit catalog base
+	// when usage falls outside the configured interval range.
+	intervalOnlyRules := []ProviderStatsPricingRule{{
+		GroupIDs: []int64{10},
+		Pricing: []ModelPricingEntry{{
+			Models:      []string{"claude-tiered"},
+			BillingMode: BillingModeToken,
+			Intervals:   []PricingInterval{{MinTokens: 200000, InputPrice: contractFloat(0.02)}},
+			TimePricing: &TimePricingConfig{
+				Timezone: "Asia/Shanghai",
+				Periods:  []TimePricingPeriod{{StartTime: "00:00", EndTime: "08:00", Multiplier: 0.5}},
+			},
+		}},
+	}}
+	gotBelowInterval, mode := ResolveProviderStatsOverrideWithMode(ProviderStatsInput{
+		Rules:           intervalOnlyRules,
+		ProviderID:      1,
+		GroupID:         10,
+		Models:          []string{"claude-tiered"},
+		Tokens:          UsageTokens{InputTokens: 100},
+		RequestCount:    1,
+		PricingAt:       inWindow,
+		LoadLocation:    time.LoadLocation,
+		CatalogBaseCost: func() *float64 { return contractFloat(4.0) },
+	})
+	require.Nil(t, gotBelowInterval)
+	require.Empty(t, mode)
 }
 
 // contractFloat returns separately allocated storage for the supplied test-card

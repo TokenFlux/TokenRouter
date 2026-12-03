@@ -473,3 +473,70 @@ func TestVideoPriceConfigurationCanonicalizesStoredLabels(t *testing.T) {
 	entries[0].Intervals[1].TierLabel = "768p"
 	require.ErrorContains(t, validator.PricingEntries(entries), "duplicate video resolution")
 }
+
+// TestValidateProviderStatsPricingEntries_TimePricing supplies token,
+// time-pricing-only, empty-schedule, invalid-timezone, and media provider-cost
+// cards. It verifies that valid token schedules pass, empty containers are
+// cleared, and non-token or malformed schedules return bad-request errors.
+func TestValidateProviderStatsPricingEntries_TimePricing(t *testing.T) {
+	validator := PricingConfigValidation{LoadLocation: time.LoadLocation}
+	schedule := &TimePricingConfig{
+		Timezone: "Asia/Shanghai",
+		Periods:  []TimePricingPeriod{{StartTime: "00:00", EndTime: "08:00", Multiplier: 0.5}},
+	}
+
+	t.Run("accepts explicit token price with time pricing", func(t *testing.T) {
+		err := validator.ProviderStatsPricing([]ModelPricingEntry{{
+			Models:      []string{"claude-opus-4"},
+			BillingMode: BillingModeToken,
+			InputPrice:  testPtrFloat64(0.01),
+			TimePricing: schedule,
+		}})
+		require.NoError(t, err)
+	})
+
+	t.Run("accepts time-pricing-only token card", func(t *testing.T) {
+		err := validator.ProviderStatsPricing([]ModelPricingEntry{{
+			Models:      []string{"claude-*"},
+			TimePricing: schedule,
+		}})
+		require.NoError(t, err)
+	})
+
+	t.Run("clears empty time pricing periods", func(t *testing.T) {
+		entries := []ModelPricingEntry{{
+			Models:      []string{"claude-opus-4"},
+			BillingMode: BillingModeToken,
+			InputPrice:  testPtrFloat64(0.01),
+			TimePricing: &TimePricingConfig{Timezone: "Asia/Shanghai"},
+		}}
+		require.NoError(t, validator.ProviderStatsPricing(entries))
+		require.Nil(t, entries[0].TimePricing)
+	})
+
+	t.Run("rejects time pricing for non-token modes", func(t *testing.T) {
+		for _, mode := range []BillingMode{BillingModePerRequest, BillingModeImage, BillingModeVideo} {
+			err := validator.ProviderStatsPricing([]ModelPricingEntry{{
+				Models:          []string{"media-model"},
+				BillingMode:     mode,
+				PerRequestPrice: testPtrFloat64(0.05),
+				TimePricing:     schedule,
+			}})
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "TIME_PRICING_UNSUPPORTED_MODE")
+		}
+	})
+
+	t.Run("rejects invalid timezone in provider stats time pricing", func(t *testing.T) {
+		err := validator.ProviderStatsPricing([]ModelPricingEntry{{
+			Models:      []string{"claude-*"},
+			BillingMode: BillingModeToken,
+			TimePricing: &TimePricingConfig{
+				Timezone: "UTC+8",
+				Periods:  []TimePricingPeriod{{StartTime: "00:00", EndTime: "08:00", Multiplier: 0.5}},
+			},
+		}})
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "INVALID_TIME_PRICING")
+	})
+}

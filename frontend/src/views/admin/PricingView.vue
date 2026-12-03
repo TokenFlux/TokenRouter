@@ -516,6 +516,7 @@
                     <template #row="{ item: entry, index: idx }">
                       <PricingEntryCard
                         :entry="entry"
+                        enable-time-pricing
                         @remove="removeRulePricingEntry(sIdx, ruleIndex, idx)"
                         @update="Object.assign(entry, $event)"
                       />
@@ -584,11 +585,7 @@ import {
   pricingEntryToAPI,
   validatePricingForm,
 } from '@/components/admin/pricing/pricingForm'
-import {
-  createDefaultTimePricingForm,
-  hasExplicitPricing,
-  toNullableNumber,
-} from '@/components/admin/pricing/types'
+import { createDefaultTimePricingForm } from '@/components/admin/pricing/types'
 import type { AdminGroup } from '@/api/groups.types'
 import type { Column } from '@/components/common/table/types'
 import { platformTextClass } from '@/utils/platformColors'
@@ -1391,21 +1388,13 @@ async function handleSubmit() {
     }
   }
 
-  // Provider cost cards with a configured price factor need an actual participating amount
-  // before submission can apply that factor.
+  // Validate each provider stats rule independently so model conflicts, amounts,
+  // intervals, price multipliers, and time schedules are checked before saving.
   for (const section of form.sections) {
-    const entries = [...section.provider_stats_pricing_rules.flatMap((rule) => rule.pricing)]
-    for (const entry of entries) {
-      if (entry.models.length === 0 || toNullableNumber(entry.price_multiplier) === null) continue
-      if (!hasExplicitPricing(entry)) {
-        const models = entry.models.join(', ')
-        appStore.showError(
-          t(
-            'admin.pricing.form.priceMultiplierRequiresPrice',
-            { models },
-            `模型 ${models} 配置定价倍率时，必须至少填写一项价格`,
-          ),
-        )
+    for (const rule of section.provider_stats_pricing_rules) {
+      const rulePricingError = validatePricingForm(rule.pricing, t)
+      if (rulePricingError) {
+        appStore.showError(rulePricingError)
         activeTab.value = 'pricing'
         return
       }

@@ -42,9 +42,13 @@ type ProviderStatsSource interface {
 // ProviderStatsCostInput supplies model identity, usage, and forwarded
 // modifiers for provider cost.
 type ProviderStatsCostInput struct {
-	PricingAt time.Time // instant used for catalog calendar rates
+	// PricingAt fixes the observation instant for configured provider-stats time
+	// schedules and catalog calendar rates. A zero instant disables configured
+	// card time pricing while letting catalog lookup use the calculator clock.
+	PricingAt time.Time // instant for card schedules and catalog rates
 	// DisableCatalogFallback preserves unknown expense for cross-vendor aliases.
-	// Configured provider cards still apply, but another vendor's catalog cannot.
+	// Configured provider cards with explicit prices still apply, while catalog
+	// fallback and time-pricing-only catalog inheritance are disabled.
 	DisableCatalogFallback bool
 
 	// PreferRequestedModel enables public request-name preference for
@@ -62,14 +66,14 @@ type ProviderStatsCostInput struct {
 	// receives the upstream model directly.
 	UpstreamModel, RequestedModel, MappedModel string      // UpstreamModel: execution model name; RequestedModel: client model name; MappedModel: group-mapped model name
 	Tokens                                     UsageTokens // observed token category counts
-	// RequestCount is forwarded to custom statistics cards. ModelFileStatsCost
-	// omits both this field and Resolver, so CalculateCostUnified uses catalog
-	// token rates directly and operation count does not affect that path.
+	// RequestCount is forwarded to custom statistics cards. Catalog token
+	// fallback computes token buckets directly through
+	// modelFileStatsCostAtWithCatalogTime, so operation count does not affect it.
 	RequestCount int // observed priced operation count
 	// ServiceTier and ReasoningEffort describe the final forwarded
-	// modifiers used by catalog cost calculation. Configured statistics
-	// overrides receive usage and operation count, with their own
-	// independent cost cards.
+	// modifiers used by catalog cost calculation. Direct custom statistics cards
+	// use their own independent prices, while time-pricing-only cards inherit
+	// catalog base costs computed with these forwarded modifiers.
 	ServiceTier, ReasoningEffort string // ServiceTier: forwarded pricing tier; ReasoningEffort: forwarded effort value
 }
 
@@ -94,10 +98,12 @@ func (r *PriceResolver) ResolveProviderStats(ctx context.Context, input Provider
 // return token mode, and explicit free custom cards preserve their selected mode.
 //
 // The amount and unit come from the same configured rule snapshot and ordered
-// model candidates. System accounting needs both to distinguish partial token
-// costs from an operation charge that requires a completed request. Existing
-// customer callers can continue using ResolveProviderStats without changing the
-// cost precedence, multiplier ownership, or missing-configuration behavior.
+// model candidates. Token cards evaluate TimePricing at input.PricingAt using
+// the calculator's timezone loader; cards with only TimePricing lazily query
+// the catalog base for UpstreamModel with catalog built-in time pricing
+// suppressed so only one time schedule applies. System accounting needs both
+// amount and mode to distinguish partial token costs from an operation charge
+// that requires a completed request.
 func (r *PriceResolver) ResolveProviderStatsWithMode(ctx context.Context, input ProviderStatsCostInput) (*float64, purepricing.BillingMode) {
 	if r == nil || r.providerStats == nil || input.UpstreamModel == "" {
 		return nil, ""
@@ -109,10 +115,41 @@ func (r *PriceResolver) ResolveProviderStatsWithMode(ctx context.Context, input 
 	if err != nil || configPricing == nil {
 		return nil, ""
 	}
+	loadLocation := time.LoadLocation
+	if r.calculator != nil && r.calculator.options.LoadLocation != nil {
+		loadLocation = r.calculator.options.LoadLocation
+	}
+	var catalogBase func() *float64
+	if r.calculator != nil && !input.DisableCatalogFallback {
+		var cachedCost *float64
+		var resolvedCatalog bool
+		// Compute the catalog token base lazily and at most once so
+		// time-pricing-only rules do not repeat lookups across candidate names.
+		catalogBase = func() *float64 {
+			if !resolvedCatalog {
+				cachedCost = r.calculator.modelFileStatsCostAtWithCatalogTime(
+					input.UpstreamModel,
+					input.Tokens,
+					input.ServiceTier,
+					input.ReasoningEffort,
+					input.PricingAt,
+					false,
+				)
+				resolvedCatalog = true
+			}
+			return cachedCost
+		}
+	}
 	if cost, mode := purepricing.ResolveProviderStatsOverrideWithMode(purepricing.ProviderStatsInput{
-		Rules: configPricing.Rules, ProviderID: input.ProviderID, GroupID: input.GroupID,
-		Models: ProviderStatsRuleModels(input.PreferRequestedModel, input.UpstreamModel, input.RequestedModel, input.MappedModel),
-		Tokens: input.Tokens, RequestCount: input.RequestCount,
+		Rules:           configPricing.Rules,
+		ProviderID:      input.ProviderID,
+		GroupID:         input.GroupID,
+		Models:          ProviderStatsRuleModels(input.PreferRequestedModel, input.UpstreamModel, input.RequestedModel, input.MappedModel),
+		Tokens:          input.Tokens,
+		RequestCount:    input.RequestCount,
+		PricingAt:       input.PricingAt,
+		LoadLocation:    loadLocation,
+		CatalogBaseCost: catalogBase,
 	}); cost != nil {
 		return cost, mode
 	}
@@ -122,28 +159,74 @@ func (r *PriceResolver) ResolveProviderStatsWithMode(ctx context.Context, input 
 	// Loaded configuration supplied no custom cost. Catalog calculation
 	// uses the upstream identity and forwarded modifiers as the
 	// remaining source for this provider base.
-	return r.calculator.modelFileStatsCostAt(input.UpstreamModel, input.Tokens, input.ServiceTier, input.ReasoningEffort, input.PricingAt), purepricing.BillingModeToken
+	return r.calculator.modelFileStatsCostAtWithCatalogTime(
+		input.UpstreamModel,
+		input.Tokens,
+		input.ServiceTier,
+		input.ReasoningEffort,
+		input.PricingAt,
+		true,
+	), purepricing.BillingModeToken
 }
 
 // ModelFileStatsCost calculates catalog token cost at unit user rate using
-// normalized service tier and the supplied final effort. Its CostInput omits
-// Resolver, so CalculateCostUnified chooses direct catalog token calculation
-// regardless of operation counts. Errors, absent breakdowns, and totals at or
-// below zero return nil; the custom-rule path can represent explicit zero.
+// normalized service tier and the supplied final effort. Its calculation uses
+// direct catalog token rates regardless of operation counts. Errors, absent
+// breakdowns, and totals at or below zero return nil; the custom-rule path can
+// represent explicit zero.
 func (s *Calculator) ModelFileStatsCost(model string, tokens UsageTokens, serviceTier, effort string) *float64 {
-	return s.modelFileStatsCostAt(model, tokens, serviceTier, effort, time.Time{})
+	return s.modelFileStatsCostAtWithCatalogTime(model, tokens, serviceTier, effort, time.Time{}, true)
 }
 
-// modelFileStatsCostAt computes provider cost at the same instant as user billing.
-// A zero time delegates to the calculator clock. Only usable positive catalog
-// amounts produce a provider cost pointer, matching the established fallback.
-func (s *Calculator) modelFileStatsCostAt(model string, tokens UsageTokens, serviceTier, effort string, at time.Time) *float64 {
-	breakdown, err := s.CalculateCostUnified(CostInput{Model: model, Tokens: tokens, RateMultiplier: 1, ServiceTier: purepricing.NormalizeBillingServiceTier(serviceTier), ReasoningEffort: effort, PricingAt: at})
+// modelFileStatsCostAtWithCatalogTime computes catalog token provider cost at
+// the supplied instant, optionally applying catalog built-in time pricing. A
+// zero instant delegates to the calculator clock for catalog calendar and
+// schedule checks. Only usable positive catalog amounts produce a provider cost
+// pointer, matching the established fallback.
+//
+// Keeping catalog time pricing optional lets ordinary fallback preserve built-in
+// catalog schedules while time-pricing-only provider stats cards suppress them
+// and apply their own schedule as a single layer.
+func (s *Calculator) modelFileStatsCostAtWithCatalogTime(
+	model string,
+	tokens UsageTokens,
+	serviceTier, effort string,
+	at time.Time,
+	applyCatalogTime bool,
+) *float64 {
+	if s == nil {
+		return nil
+	}
+	price, err := s.GetModelPricing(model)
+	if err != nil || price == nil {
+		return nil
+	}
+	catalogAt := at
+	if catalogAt.IsZero() {
+		catalogAt = s.options.Now()
+	}
+	effectivePrice := price
+	if applyCatalogTime {
+		effectivePrice = s.applyCatalogTimePricing(price, catalogAt)
+	}
+	breakdown := purepricing.ComputeTokenBreakdownAtWithFamily(
+		effectivePrice,
+		tokens,
+		1,
+		purepricing.NormalizeBillingServiceTier(serviceTier),
+		true,
+		catalogAt,
+		"",
+	)
+	if breakdown == nil {
+		return nil
+	}
+	applyCostBreakdownMultiplier(breakdown, maxReasoningEffortBillingMultiplier(model, effort, price))
 	// Catalog lookup cannot represent an explicit free-cost override
 	// through this helper. An unavailable or nonpositive result leaves
 	// provider-cost selection to the usage consumer's existing nil
 	// handling.
-	if err != nil || breakdown == nil || breakdown.TotalCost <= 0 {
+	if breakdown.TotalCost <= 0 {
 		return nil
 	}
 	return &breakdown.TotalCost

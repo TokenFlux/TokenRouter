@@ -502,3 +502,47 @@ func TestPricingReferenceWireRoundTrip(t *testing.T) {
 	cards[0].InputPrice = float64Ptr(0)
 	require.Error(t, (routing.PricingConfigValidation{}).PricingEntries(cards))
 }
+
+// TestProviderStatsPricingRuleTimePricingWireRoundTrip converts a provider
+// stats rule carrying a time-pricing-only card through HTTP request and
+// response mappers. It verifies that timezone, weekday restriction, and period
+// multipliers survive both directions unchanged.
+func TestProviderStatsPricingRuleTimePricingWireRoundTrip(t *testing.T) {
+	rule := providerStatsPricingRuleRequestToService(providerStatsPricingRuleRequest{
+		Name:        "Night discount",
+		ProviderIDs: []int64{42},
+		Pricing: []modelPricingRequest{{
+			Models:      []string{"claude-*"},
+			BillingMode: "token",
+			TimePricing: &timePricingRequest{
+				Timezone:     "Asia/Shanghai",
+				WeekdaysOnly: true,
+				Periods: []timePricingPeriodRequest{{
+					StartTime: "00:00", EndTime: "08:00", Multiplier: 0.5,
+				}},
+			},
+		}},
+	})
+	require.Len(t, rule.Pricing, 1)
+	require.NotNil(t, rule.Pricing[0].TimePricing)
+	require.Equal(t, "Asia/Shanghai", rule.Pricing[0].TimePricing.Timezone)
+	require.True(t, rule.Pricing[0].TimePricing.WeekdaysOnly)
+	require.Equal(t, 0.5, rule.Pricing[0].TimePricing.Periods[0].Multiplier)
+
+	resp := pricingConfigToResponse(&routing.PricingConfig{
+		ID:                        1,
+		Name:                      "stats-time",
+		Status:                    "active",
+		ProviderStatsPricingRules: []routing.ProviderStatsPricingRule{rule},
+	})
+	require.Len(t, resp.ProviderStatsPricingRules, 1)
+	require.Len(t, resp.ProviderStatsPricingRules[0].Pricing, 1)
+	gotTime := resp.ProviderStatsPricingRules[0].Pricing[0].TimePricing
+	require.NotNil(t, gotTime)
+	require.Equal(t, "Asia/Shanghai", gotTime.Timezone)
+	require.True(t, gotTime.WeekdaysOnly)
+	require.Len(t, gotTime.Periods, 1)
+	require.Equal(t, "00:00", gotTime.Periods[0].StartTime)
+	require.Equal(t, "08:00", gotTime.Periods[0].EndTime)
+	require.Equal(t, 0.5, gotTime.Periods[0].Multiplier)
+}

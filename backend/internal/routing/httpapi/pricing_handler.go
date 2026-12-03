@@ -142,9 +142,9 @@ type modelPricingRequest struct {
 	// BillingMode; user token resolution can inherit missing buckets while
 	// provider statistics uses its independent card rules.
 	Intervals []pricingIntervalRequest `json:"intervals"` // context or labeled unit tiers
-	// TimePricing supplies a user token-card schedule. Nil leaves it
-	// unspecified, and service writes remove schedules with no periods;
-	// populated schedules are rejected for provider-statistics cards.
+	// TimePricing supplies a token-card daily schedule for user and
+	// provider-statistics cards. Nil leaves it unspecified, service writes clear
+	// schedules with no periods, and non-token modes reject populated schedules.
 	TimePricing *timePricingRequest `json:"time_pricing"` // configured daily token-price schedule
 }
 
@@ -298,9 +298,9 @@ type modelPricingResponse struct {
 	// BillingMode; user token resolution can inherit missing buckets while
 	// provider statistics uses its independent card rules.
 	Intervals []pricingIntervalResponse `json:"intervals"` // context or labeled unit tiers
-	// TimePricing exposes a stored user token-card schedule. Nil carries no
-	// card-level rule; service writes normalize empty period lists to nil and
-	// reject populated schedules in provider-statistics cards.
+	// TimePricing exposes a stored token-card daily schedule for user and
+	// provider-statistics cards. Nil carries no card-level rule, and service
+	// writes clear schedules with no periods before persistence.
 	TimePricing *timePricingResponse `json:"time_pricing"` // configured daily token-price schedule
 }
 

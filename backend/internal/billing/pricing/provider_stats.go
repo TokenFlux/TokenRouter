@@ -3,22 +3,27 @@ package pricing
 import (
 	"slices"
 	"strings"
+	"time"
 )
 
 // provider_stats.go selects provider statistics rules and calculates their
-// independent costs.
-// Provider statistics prices define an independent cost base for provider
-// reporting. Rule selectors match either provider or group, and the supplied
-// rule order determines the first calculable cost for each complete model name,
-// including an explicit zero override.
+// independent or time-scaled costs.
+// Provider statistics prices define a cost base for provider reporting
+// independent of customer charges. Rule selectors match either provider or
+// group, and the supplied rule order determines the first calculable cost for
+// each complete model name, including an explicit zero override.
 //
 // Token statistics count input, output, and aggregate cache usage together for
 // interval selection. A matching interval replaces the flat token buckets;
-// omitted prices cost zero and service-tier, time, effort, and interval-factor
-// rules are not applied here. Output and image-output counts are charged
-// additively as supplied. Request and image modes use the flat unit amount and
-// request count, with a nonpositive count defaulting to one; nil costs let
-// callers continue to another rule or catalog pricing.
+// omitted prices cost zero and card-level service-tier, effort, and
+// interval-factor rules are not applied here. Token cards with time pricing
+// scale their calculated token cost by the active daily multiplier at the
+// supplied observation instant, while token cards with only time pricing and no
+// explicit prices scale the caller's catalog base cost. Output and image-output
+// counts are charged additively as supplied. Request and image modes use the
+// flat unit amount and request count without time multipliers, with a
+// nonpositive count defaulting to one; nil costs let callers continue to
+// another rule or catalog pricing.
 
 // ProviderStatsInput contains loaded rules, ordered model candidates, and
 // custom-cost usage. ProviderID and GroupID are matched independently against
@@ -38,6 +43,16 @@ type ProviderStatsInput struct {
 	// RequestCount supplies flat request or image count. Nonpositive values become
 	// one in custom unit pricing; token statistics uses its token buckets instead.
 	RequestCount int // custom request or image count
+	// PricingAt and LoadLocation evaluate token-card time pricing schedules. A
+	// zero instant, nil loader, or invalid zone degrades the schedule multiplier
+	// to one so corrupt or omitted time settings never fabricate surcharges.
+	PricingAt    time.Time                            // observation instant for card time schedules
+	LoadLocation func(string) (*time.Location, error) // IANA timezone loader for card schedules
+	// CatalogBaseCost resolves an unscaled catalog token cost with catalog
+	// built-in time pricing suppressed when a matched token card supplies only
+	// TimePricing without explicit prices. Nil disables catalog inheritance for
+	// time-pricing-only cards.
+	CatalogBaseCost func() *float64 // lazy catalog base cost without catalog time pricing
 }
 
 // UniqueNonEmptyProviderStatsModels returns trimmed nonempty model names in
@@ -63,19 +78,21 @@ func UniqueNonEmptyProviderStatsModels(models []string) []string {
 }
 
 // TryCustomRules returns the first applicable, calculable cost in supplied rule
-// order. Callers keep rule data stable and supply trimmed model text and
-// validated usage. Matching a selector alone is insufficient: an effective
-// model card and a non-nil calculated amount are required.
+// order without time-schedule evaluation. Callers keep rule data stable and
+// supply trimmed model text and validated usage. Matching a selector alone is
+// insufficient: an effective model card and a non-nil calculated amount are
+// required.
 //
 // A zero calculated amount is usable and ends selection, while missing model
 // cards or nil costs leave later rules eligible. Custom card prices establish
 // their own cost base, so this path does not inherit catalog service tiers,
-// user effort or time factors, or group charging rates.
+// user effort factors, or group charging rates; callers needing time-based
+// multipliers supply PricingAt and LoadLocation via ResolveProviderStatsOverride.
 func TryCustomRules(
 	rules []ProviderStatsPricingRule, providerID, groupID int64,
 	model string, tokens UsageTokens, requestCount int,
 ) *float64 {
-	cost, _ := tryCustomRulesWithMode(rules, providerID, groupID, model, tokens, requestCount)
+	cost, _ := tryCustomRulesWithMode(rules, providerID, groupID, model, tokens, requestCount, time.Time{}, nil, nil)
 	return cost
 }
 
@@ -86,29 +103,101 @@ func TryCustomRules(
 // The card selection uses the same ordered provider and group rules as normal
 // cost reporting. Keeping the selected mode beside its amount lets system
 // callers reject operation prices when only incomplete token evidence survived,
-// without guessing the mode from the model name or a numeric amount.
+// without guessing the mode from the model name or a numeric amount. Token
+// cards with only TimePricing invoke catalogBase when available and scale that
+// base by the card's time schedule; unavailable catalog costs leave later rules
+// eligible.
 func tryCustomRulesWithMode(
 	rules []ProviderStatsPricingRule, providerID, groupID int64,
 	model string, tokens UsageTokens, requestCount int,
+	at time.Time, loadLocation func(string) (*time.Location, error),
+	catalogBase func() *float64,
 ) (*float64, BillingMode) {
 	modelLower := strings.ToLower(model)
 	for _, rule := range rules {
 		if !MatchProviderStatsRule(&rule, providerID, groupID) {
 			continue
 		}
-		pricing := FindEffectivePricingForModel(rule.Pricing, modelLower)
+		card := FindEffectivePricingForModel(rule.Pricing, modelLower)
 		// The selector matches but this complete model has no effective card; later
 		// ordered rules may supply its provider cost.
-		if pricing == nil {
+		if card == nil {
 			continue
 		}
-		// These configured statistics amounts supply a separate provider cost base;
-		// catalog and user-facing modifiers would change that independent amount.
-		if cost := CalculateStatsCost(pricing, tokens, requestCount); cost != nil {
-			return cost, pricing.BillingMode
+		// Direct statistics cards price from their own amounts and optional time
+		// and price multipliers without inheriting catalog or user-facing tiers.
+		if cost := CalculateStatsCostAt(card, tokens, requestCount, at, loadLocation); cost != nil {
+			return cost, card.BillingMode
+		}
+		// A token card with only TimePricing inherits catalog base cost from the
+		// caller while replacing catalog built-in time pricing with one schedule.
+		if isTimePricingOnlyTokenCard(card) && catalogBase != nil {
+			if base := catalogBase(); base != nil {
+				scaled := *base * statsTimeMultiplier(card.TimePricing, at, loadLocation)
+				return &scaled, BillingModeToken
+			}
 		}
 	}
 	return nil, ""
+}
+
+// isTimePricingOnlyTokenCard reports whether pricing is a token-mode card that
+// configures populated TimePricing without any explicit flat or interval token
+// statistics price. Non-token modes, nil cards, and cards with explicit token
+// statistics amounts return false so they follow direct custom calculation
+// instead of catalog inheritance.
+func isTimePricingOnlyTokenCard(pricing *ModelPricingEntry) bool {
+	if pricing == nil {
+		return false
+	}
+	mode := pricing.BillingMode
+	if mode != "" && mode != BillingModeToken {
+		return false
+	}
+	return !hasExplicitTokenStatsPrice(pricing) &&
+		pricing.TimePricing != nil &&
+		len(pricing.TimePricing.Periods) > 0
+}
+
+// hasExplicitTokenStatsPrice reports whether pricing supplies any flat or
+// interval token amount recognized by provider statistics calculation. Nil
+// cards return false, while explicit zero amounts qualify. Image-input amounts
+// and interval multipliers alone return false because statistics token
+// calculation does not read them.
+func hasExplicitTokenStatsPrice(pricing *ModelPricingEntry) bool {
+	if HasAnyTokenStatsPrice(pricing) {
+		return true
+	}
+	if pricing == nil {
+		return false
+	}
+	for _, iv := range pricing.Intervals {
+		if iv.InputPrice != nil ||
+			iv.OutputPrice != nil ||
+			iv.CacheWritePrice != nil ||
+			iv.CacheWrite5mPrice != nil || iv.CacheWrite1hPrice != nil || iv.CacheWrite30mPrice != nil || iv.CacheWrite12hPrice != nil ||
+			iv.CacheReadPrice != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// statsTimeMultiplier evaluates a provider-stats token card's daily schedule at
+// the supplied instant. Nil or empty schedules, zero instants, nil loaders, and
+// invalid or unloadable timezones return one so misconfigured schedules degrade
+// without applying an unintended surcharge.
+func statsTimeMultiplier(tp *TimePricingConfig, at time.Time, loadLocation func(string) (*time.Location, error)) float64 {
+	if tp == nil || len(tp.Periods) == 0 || at.IsZero() || loadLocation == nil {
+		return 1.0
+	}
+	// Reject invalid or Local zone spellings before calling the loader so bare
+	// time.LoadLocation cannot turn a disallowed timezone into host local time.
+	if err := ValidateTimezoneName(tp.Timezone); err != nil {
+		return 1.0
+	}
+	loc, _ := loadLocation(tp.Timezone)
+	return tp.MultiplierAt(at, loc)
 }
 
 // MatchProviderStatsRule reports whether either selector list contains its
@@ -182,16 +271,32 @@ func FindPricingForModelByPredicate(pricingList []ModelPricingEntry, modelLower 
 }
 
 // CalculateStatsCost returns a usable custom-card cost with its optional amount
-// multiplier. Nil cards return nil. Request and image modes use flat unit-count
-// pricing; all other modes dispatch to token statistics. A nil base cost
-// remains unresolved, while a zero result stays present.
-//
-// PriceMultiplier applies after calculation and uses the same negative-to-zero
-// normalization as request billing. Other user-facing service-tier, effort, and
-// time modifiers are not applied on this path. Callers supply validated finite
-// card amounts and usage, since direct calculations reject negative resulting
-// costs but do not independently reject every nonfinite value.
+// multiplier and time pricing inactive. Callers evaluating daily schedules pass
+// an observation instant and timezone loader to CalculateStatsCostAt instead.
 func CalculateStatsCost(pricing *ModelPricingEntry, tokens UsageTokens, requestCount int) *float64 {
+	return CalculateStatsCostAt(pricing, tokens, requestCount, time.Time{}, nil)
+}
+
+// CalculateStatsCostAt returns a usable custom-card cost with its optional
+// token time schedule and amount multiplier. Nil cards return nil. Request and
+// image modes use flat unit-count pricing without time multipliers; all other
+// modes dispatch to token statistics, with time schedules restricted to empty
+// or token mode. A nil base cost remains unresolved, while a zero result stays
+// present.
+//
+// Token cards apply their daily TimePricing schedule to both flat and
+// interval-matched token costs before PriceMultiplier scales the result with
+// negative-to-zero normalization. Other user-facing service-tier and effort
+// modifiers are not applied on this direct path. Callers supply validated
+// finite card amounts and usage, since direct calculations reject negative
+// resulting costs but do not independently reject every nonfinite value.
+func CalculateStatsCostAt(
+	pricing *ModelPricingEntry,
+	tokens UsageTokens,
+	requestCount int,
+	at time.Time,
+	loadLocation func(string) (*time.Location, error),
+) *float64 {
 	if pricing == nil {
 		return nil
 	}
@@ -201,6 +306,14 @@ func CalculateStatsCost(pricing *ModelPricingEntry, tokens UsageTokens, requestC
 		cost = CalculatePerRequestStatsCost(pricing, requestCount)
 	default:
 		cost = CalculateTokenStatsCost(pricing, tokens)
+		if cost != nil && (pricing.BillingMode == "" || pricing.BillingMode == BillingModeToken) {
+			// Apply token-mode time pricing on the original card so both flat
+			// buckets and interval-matched tiers receive the active daily factor.
+			if timeMultiplier := statsTimeMultiplier(pricing.TimePricing, at, loadLocation); timeMultiplier != 1.0 {
+				scaled := *cost * timeMultiplier
+				cost = &scaled
+			}
+		}
 	}
 	if cost == nil {
 		return nil
@@ -335,7 +448,17 @@ func ResolveProviderStatsOverride(input ProviderStatsInput) (*float64, bool) {
 // Customer settlement continues using the same amount through the existing API.
 func ResolveProviderStatsOverrideWithMode(input ProviderStatsInput) (*float64, BillingMode) {
 	for _, model := range input.Models {
-		if cost, mode := tryCustomRulesWithMode(input.Rules, input.ProviderID, input.GroupID, model, input.Tokens, input.RequestCount); cost != nil {
+		if cost, mode := tryCustomRulesWithMode(
+			input.Rules,
+			input.ProviderID,
+			input.GroupID,
+			model,
+			input.Tokens,
+			input.RequestCount,
+			input.PricingAt,
+			input.LoadLocation,
+			input.CatalogBaseCost,
+		); cost != nil {
 			if mode == "" {
 				mode = BillingModeToken
 			}

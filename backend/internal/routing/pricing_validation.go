@@ -232,10 +232,11 @@ func checkPricesNotNegative(p ModelPricingEntry) error {
 	return nil
 }
 
-// ProviderStatsPricing rejects references, user-only tier, reasoning, and populated time
-// modifiers before validating provider-cost cards. Empty time objects can be
-// normalized away by PricingEntries; callers supply separate working cards for
-// their provider statistics rules.
+// ProviderStatsPricing rejects references and user-only tier or reasoning
+// modifiers before validating provider-cost cards. Token cards may configure
+// time pricing with or without explicit prices, while empty time objects are
+// cleared by PricingEntries; callers supply separate working cards for their
+// provider statistics rules.
 func (v PricingConfigValidation) ProviderStatsPricing(pricing []ModelPricingEntry) error {
 	for _, p := range pricing {
 		if p.ReferenceModel != "" {
@@ -257,12 +258,6 @@ func (v PricingConfigValidation) ProviderStatsPricing(pricing []ModelPricingEntr
 			return infraerrors.BadRequest(
 				"PROVIDER_STATS_REASONING_MULTIPLIER_UNSUPPORTED",
 				"max_reasoning_effort_multiplier is not supported for provider stats pricing",
-			)
-		}
-		if p.TimePricing != nil && len(p.TimePricing.Periods) > 0 {
-			return infraerrors.BadRequest(
-				"PROVIDER_STATS_TIME_PRICING_UNSUPPORTED",
-				"provider stats pricing does not support time pricing",
 			)
 		}
 	}

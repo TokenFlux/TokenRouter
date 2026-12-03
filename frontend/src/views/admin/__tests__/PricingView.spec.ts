@@ -4,6 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 
 import PricingView from '../PricingView.vue'
 import { adminAPI } from '@/api/admin'
+import PricingEntryCard from '@/components/admin/pricing/PricingEntryCard.vue'
 import { defaultBillingSettings } from '@/components/admin/pricing/billingSettings'
 
 // PricingView.spec.ts checks billing model selection and shared pricing settings submission.
@@ -11,13 +12,16 @@ import { defaultBillingSettings } from '@/components/admin/pricing/billingSettin
 // controlled API and display dependencies expose the observable updates asserted by each
 // scenario.
 
-// Hoisted pricing, group, and settings mocks supply the page data needed to exercise shared
-// billing configuration through the real editor.
-const { listPricingConfigs, getGroups, getWebSearchEmulationConfig } = vi.hoisted(() => ({
-  listPricingConfigs: vi.fn(),
-  getGroups: vi.fn(),
-  getWebSearchEmulationConfig: vi.fn(),
-}))
+// Hoisted pricing, group, settings, and toast mocks supply the page dependencies needed to
+// exercise shared billing configuration and validation feedback through the real editor.
+const { listPricingConfigs, getGroups, getWebSearchEmulationConfig, showError } = vi.hoisted(
+  () => ({
+    listPricingConfigs: vi.fn(),
+    getGroups: vi.fn(),
+    getWebSearchEmulationConfig: vi.fn(),
+    showError: vi.fn(),
+  }),
+)
 
 vi.mock('@/api/admin', () => ({
   adminAPI: {
@@ -43,7 +47,7 @@ vi.mock('@/api/admin', () => ({
 
 vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
-    showError: vi.fn(),
+    showError,
     showSuccess: vi.fn(),
     showInfo: vi.fn(),
   }),
@@ -267,6 +271,144 @@ describe('PricingView billing settings', () => {
         long_context_pricing_enabled: false,
       }),
     )
+    wrapper.unmount()
+  })
+})
+
+describe('PricingView provider stats time pricing', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    listPricingConfigs.mockResolvedValue({ items: [], total: 0 })
+    getGroups.mockResolvedValue([])
+  })
+
+  // Opening a configuration with a time-pricing-only provider stats rule renders its price card
+  // with time pricing enabled and hydrates the stored schedule. Submitting the form preserves that
+  // schedule on the update payload.
+  it('enables time pricing on provider stats cards and preserves schedules on update', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    await vm.openEditDialog({
+      ...defaultBillingSettings(),
+      id: 12,
+      name: 'Cost time schedule',
+      status: 'active',
+      billing_model_source: 'group_mapped',
+      group_ids: [7],
+      model_pricing: [],
+      provider_stats_pricing_rules: [
+        {
+          name: 'Night discount',
+          group_ids: [7],
+          provider_ids: [],
+          pricing: [
+            {
+              models: ['claude-*'],
+              billing_mode: 'token',
+              input_price: null,
+              output_price: null,
+              cache_write_price: null,
+              cache_read_price: null,
+              image_input_price: null,
+              image_output_price: null,
+              per_request_price: null,
+              intervals: [],
+              time_pricing: {
+                timezone: 'Asia/Shanghai',
+                weekdays_only: true,
+                periods: [{ start_time: '00:00', end_time: '08:00', multiplier: 0.5 }],
+              },
+            },
+          ],
+        },
+      ],
+    })
+    await wrapper.get('#pricing-tab-pricing').trigger('click')
+    await flushPromises()
+
+    const ruleCards = wrapper
+      .get('[data-testid="provider-rule-pricing-0"]')
+      .findAllComponents(PricingEntryCard)
+    expect(ruleCards).toHaveLength(1)
+    expect(ruleCards[0].props('enableTimePricing')).toBe(true)
+
+    await wrapper.get('#pricing-form').trigger('submit')
+    await flushPromises()
+
+    expect(adminAPI.pricing.update).toHaveBeenCalledWith(
+      12,
+      expect.objectContaining({
+        provider_stats_pricing_rules: [
+          expect.objectContaining({
+            name: 'Night discount',
+            group_ids: [7],
+            pricing: [
+              expect.objectContaining({
+                models: ['claude-*'],
+                billing_mode: 'token',
+                time_pricing: {
+                  timezone: 'Asia/Shanghai',
+                  weekdays_only: true,
+                  periods: [{ start_time: '00:00:00', end_time: '08:00:00', multiplier: 0.5 }],
+                },
+              }),
+            ],
+          }),
+        ],
+      }),
+    )
+    wrapper.unmount()
+  })
+
+  // Creating a configuration whose provider stats rule contains overlapping daily periods triggers
+  // client-side schedule validation. It checks that the overlap error toast is displayed and the
+  // create endpoint is not invoked.
+  it('blocks submission when provider stats time pricing has overlapping periods', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    await vm.openCreateDialog()
+    vm.form.name = 'Invalid stats time schedule'
+    vm.form.sections[0].group_ids = [7]
+    vm.form.sections[0].provider_stats_pricing_rules = [
+      {
+        name: 'Broken schedule',
+        group_ids: [7],
+        provider_ids: [],
+        pricing: [
+          {
+            models: ['claude-*'],
+            billing_mode: 'token',
+            price_multiplier: null,
+            fast_mode_multiplier: null,
+            input_price: null,
+            output_price: null,
+            cache_write_price: null,
+            cache_read_price: null,
+            image_input_price: null,
+            image_output_price: null,
+            per_request_price: null,
+            intervals: [],
+            time_pricing: {
+              timezone: 'Asia/Shanghai',
+              weekdays_only: false,
+              periods: [
+                { start_time: '00:00:00', end_time: '08:00:00', multiplier: '0.50' },
+                { start_time: '07:00:00', end_time: '12:00:00', multiplier: '0.80' },
+              ],
+            },
+          },
+        ],
+      },
+    ]
+
+    await flushPromises()
+    await wrapper.get('#pricing-form').trigger('submit')
+    await flushPromises()
+
+    expect(showError).toHaveBeenCalledWith('claude-*: admin.pricing.timePricingValidation.overlap')
+    expect(adminAPI.pricing.create).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })
