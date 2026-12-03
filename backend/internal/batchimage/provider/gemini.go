@@ -8,7 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	core "github.com/TokenFlux/TokenRouter/internal/batchimage"
+	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	gemininative "github.com/TokenFlux/TokenRouter/internal/upstream/gemini"
 )
 
@@ -95,6 +97,9 @@ type GeminiAPIBatchImageProvider struct {
 	// operations. Callers keep an injected client's configuration stable while the
 	// provider is shared across batch work.
 	client GeminiBatchClient // Gemini batch exchange client
+	// identityHashKey supplies the per-deployment HMAC subkey used when rendering
+	// provider-scoped identity digests in outbound batch headers.
+	identityHashKey []byte
 }
 
 // GeminiBatchHTTPClient implements API-key file and batch exchanges through
@@ -113,6 +118,16 @@ func NewGeminiAPIBatchImageProvider(client GeminiBatchClient) *GeminiAPIBatchIma
 		client = NewGeminiBatchHTTPClient("", nil)
 	}
 	return &GeminiAPIBatchImageProvider{client: client}
+}
+
+// SetIdentityHashKey installs a private copy of the HMAC subkey used for
+// provider-scoped user, payer, team, and API-key digests. Callers configure it
+// before concurrent batch operations run.
+func (p *GeminiAPIBatchImageProvider) SetIdentityHashKey(key []byte) {
+	if p == nil {
+		return
+	}
+	p.identityHashKey = bytes.Clone(key)
 }
 
 // Name returns the Gemini API identity used for batch registry lookup.
@@ -174,6 +189,8 @@ func (p *GeminiAPIBatchImageProvider) Submit(ctx context.Context, job *core.Batc
 		displayName = strings.TrimSpace(input.BatchID)
 	}
 
+	ctx = p.withProviderHeaders(ctx, job, provider, input.Model)
+
 	// Upload before creation because the batch API accepts a file resource name.
 	// If later creation fails, this adapter cannot return a successful job binding
 	// and leaves that uploaded file upstream.
@@ -225,6 +242,7 @@ func (p *GeminiAPIBatchImageProvider) Get(ctx context.Context, job *core.BatchIm
 		return nil, core.ErrBatchImageProviderMissingJobName
 	}
 
+	ctx = p.withProviderHeaders(ctx, job, provider, "")
 	batch, err := p.client.GetBatch(ctx, apiKey, jobName)
 	if err != nil {
 		return nil, MapGeminiClientError(err)
@@ -271,6 +289,7 @@ func (p *GeminiAPIBatchImageProvider) Cancel(ctx context.Context, job *core.Batc
 	if jobName == "" {
 		return core.ErrBatchImageProviderMissingJobName
 	}
+	ctx = p.withProviderHeaders(ctx, job, provider, "")
 	return MapGeminiClientError(p.client.CancelBatch(ctx, apiKey, jobName))
 }
 
@@ -290,6 +309,7 @@ func (p *GeminiAPIBatchImageProvider) OpenResult(ctx context.Context, job *core.
 	if outputRef == "" {
 		return nil, "", core.ErrBatchImageProviderMissingResultRef
 	}
+	ctx = p.withProviderHeaders(ctx, job, provider, "")
 	r, contentType, err := p.client.DownloadFile(ctx, apiKey, outputRef)
 	return r, contentType, MapGeminiClientError(err)
 }
@@ -310,6 +330,8 @@ func (p *GeminiAPIBatchImageProvider) Cleanup(ctx context.Context, job *core.Bat
 	if apiKey == "" {
 		return core.ErrBatchImageProviderMissingAPIKey
 	}
+
+	ctx = p.withProviderHeaders(ctx, job, provider, "")
 
 	switch target {
 	case core.CleanupTargetInput:
@@ -486,4 +508,78 @@ func MapGeminiClientError(err error) error { return gemininative.MapClientError(
 // remains borrowed.
 func NewGeminiBatchHTTPClient(baseURL string, client *http.Client) *GeminiBatchHTTPClient {
 	return gemininative.NewGeminiBatchHTTPClient(baseURL, client, core.ErrBatchImageProviderMissingAPIKey)
+}
+
+// withProviderHeaders attaches a header override callback to ctx when provider
+// has overrides enabled. Nil or disabled records return ctx unchanged, while
+// enabled providers receive rendered job and provider placeholders before the
+// upstream client sets final x-goog-api-key authentication.
+func (p *GeminiAPIBatchImageProvider) withProviderHeaders(
+	ctx context.Context,
+	job *core.BatchImageJob,
+	provider *Provider,
+	explicitModel string,
+) context.Context {
+	if provider == nil || !provider.IsHeaderOverrideEnabled() {
+		return ctx
+	}
+	vars := p.buildJobHeaderVars(job, provider.ID, explicitModel)
+	return gemininative.WithBatchRequestHeaders(ctx, func(headers http.Header) {
+		provideradapter.ApplyProviderTaskHeaderOverrides(provider, vars, headers)
+	})
+}
+
+// buildJobHeaderVars assembles typed task attributes and provider-scoped
+// digests from job ownership, funding, team, group, and model metadata. Nil
+// jobs return an empty attribute set so static overrides still apply while
+// user-scoped placeholders are omitted cleanly.
+func (p *GeminiAPIBatchImageProvider) buildJobHeaderVars(
+	job *core.BatchImageJob,
+	providerID int64,
+	explicitModel string,
+) provideradapter.TaskHeaderVars {
+	if job == nil {
+		return provideradapter.TaskHeaderVars{
+			UpstreamModel: strings.TrimSpace(explicitModel),
+		}
+	}
+	var keyID int64
+	if job.APIKeyID != nil && *job.APIKeyID > 0 {
+		keyID = *job.APIKeyID
+	}
+	access := apikey.NewTaskAccessSnapshot(job.UserID, keyID, job.GroupID, p.identityHashKey)
+	payerID := job.BillingUserID
+	if payerID <= 0 {
+		payerID = job.UserID
+	}
+	var teamID int64
+	if job.TeamID != nil && *job.TeamID > 0 {
+		teamID = *job.TeamID
+	}
+	var groupID int64
+	if job.GroupID != nil && *job.GroupID > 0 {
+		groupID = *job.GroupID
+	}
+	requestedModel := strings.TrimSpace(job.RequestedModel)
+	if requestedModel == "" {
+		requestedModel = strings.TrimSpace(job.Model)
+	}
+	upstreamModel := strings.TrimSpace(explicitModel)
+	if upstreamModel == "" {
+		upstreamModel = strings.TrimSpace(job.Model)
+	}
+	return provideradapter.TaskHeaderVars{
+		UserID:         job.UserID,
+		UserHash:       access.ScopedIdentityHash(providerID, "user", job.UserID),
+		PayerID:        payerID,
+		PayerHash:      access.ScopedIdentityHash(providerID, "payer", payerID),
+		TeamID:         teamID,
+		TeamHash:       access.ScopedIdentityHash(providerID, "team", teamID),
+		APIKeyID:       keyID,
+		APIKeyHash:     access.ScopedIdentityHash(providerID, "api_key", keyID),
+		GroupID:        groupID,
+		RequestID:      strings.TrimSpace(job.BatchID),
+		RequestedModel: requestedModel,
+		UpstreamModel:  upstreamModel,
+	}
 }

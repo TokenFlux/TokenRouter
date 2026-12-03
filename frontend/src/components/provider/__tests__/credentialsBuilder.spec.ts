@@ -168,13 +168,47 @@ describe('isHeaderOverrideCapable', () => {
     expect(isHeaderOverrideCapable('grok', 'bedrock')).toBe(false)
   })
 
-  // Platforms outside the header override allowlist are checked alongside an empty
-  // platform name. The helper must reject these inputs rather than expose the unsupported
-  // override editor.
-  it('other platforms are not supported', () => {
-    expect(isHeaderOverrideCapable('gemini', 'apikey')).toBe(false)
+  // Gemini, OpenCode, and Jev credentials are checked across API-key, OAuth, and service
+  // account types, while Antigravity and empty platforms remain unsupported. The helper
+  // must accept API-key overrides on supported platforms and reject non-API-key or unlisted forms.
+  it('supports gemini/opencode/jev apikey and rejects unsupported platforms', () => {
+    expect(isHeaderOverrideCapable('gemini', 'apikey')).toBe(true)
+    expect(isHeaderOverrideCapable('gemini', 'oauth')).toBe(false)
+    expect(isHeaderOverrideCapable('gemini', 'service_account')).toBe(false)
+    expect(isHeaderOverrideCapable('opencode', 'apikey')).toBe(true)
+    expect(isHeaderOverrideCapable('jev', 'apikey')).toBe(true)
     expect(isHeaderOverrideCapable('antigravity', 'apikey')).toBe(false)
     expect(isHeaderOverrideCapable('', 'apikey')).toBe(false)
+  })
+})
+
+describe('header template validation and normalization', () => {
+  // Header rows include padded template placeholders, composite prefixes, and nested JSON
+  // closing braces. Validation must accept them and credential construction must normalize
+  // inner placeholder spacing while preserving JSON literals.
+  it('accepts valid template variables and normalizes inner spacing', () => {
+    const rows = [
+      { name: 'X-End-User-Id', value: ' {{ user.id }} ' },
+      { name: 'X-User-Hash', value: 'tr_{{ user.hash }}' },
+      { name: 'X-Json', value: '{"scope":{"enabled":true}}' },
+    ]
+    expect(validateHeaderOverrideRows(rows)).toBeNull()
+    expect(buildHeaderOverridesObject(rows)).toEqual({
+      'x-end-user-id': '{{user.id}}',
+      'x-user-hash': 'tr_{{user.hash}}',
+      'x-json': '{"scope":{"enabled":true}}',
+    })
+  })
+
+  // Malformed placeholders include unclosed braces, empty braces, nested braces, and
+  // unknown variable names. Validation must return invalidTemplate so the form rejects
+  // typos before submission.
+  it('rejects unclosed, empty, nested, and unknown template placeholders', () => {
+    for (const bad of ['{{user.id', '{{}}', '{{   }}', '{{ {{user.id}} }}', '{{user.unknown}}']) {
+      expect(validateHeaderOverrideRows([{ name: 'X-End-User-Id', value: bad }])).toBe(
+        'invalidTemplate',
+      )
+    }
   })
 })
 

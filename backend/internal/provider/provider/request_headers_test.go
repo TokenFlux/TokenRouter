@@ -67,7 +67,10 @@ func TestIsHeaderOverrideEligible(t *testing.T) {
 		{"deepseek oauth", capability.PlatformDeepseek, capability.ProviderTypeOAuth, false},
 		{"anthropic oauth", capability.PlatformAnthropic, capability.ProviderTypeOAuth, false},
 		{"openai oauth", capability.PlatformOpenAI, capability.ProviderTypeOAuth, false},
-		{"gemini apikey", capability.PlatformGemini, capability.ProviderTypeAPIKey, false},
+		{"gemini apikey", capability.PlatformGemini, capability.ProviderTypeAPIKey, true},
+		{"gemini oauth", capability.PlatformGemini, capability.ProviderTypeOAuth, false},
+		{"gemini service_account", capability.PlatformGemini, capability.ProviderTypeServiceAccount, false},
+		{"opencode apikey", capability.PlatformOpenCode, capability.ProviderTypeAPIKey, true},
 		{"grok apikey", capability.PlatformGrok, capability.ProviderTypeAPIKey, true},
 		{"grok oauth", capability.PlatformGrok, capability.ProviderTypeOAuth, true},
 		{"antigravity apikey", capability.PlatformAntigravity, capability.ProviderTypeAPIKey, false},
@@ -104,11 +107,14 @@ func TestIsHeaderOverrideEnabled(t *testing.T) {
 		"header_override_enabled": false,
 	}).IsHeaderOverrideEnabled())
 
-	// Unsupported platform/type combinations ignore the enabled flag.
+	// Unsupported platform/type combinations ignore the enabled flag, while Gemini API key enables it.
 	require.False(t, headerOverrideTestProvider(capability.PlatformAnthropic, capability.ProviderTypeOAuth, map[string]any{
 		"header_override_enabled": true,
 	}).IsHeaderOverrideEnabled())
-	require.False(t, headerOverrideTestProvider(capability.PlatformGemini, capability.ProviderTypeAPIKey, map[string]any{
+	require.False(t, headerOverrideTestProvider(capability.PlatformGemini, capability.ProviderTypeOAuth, map[string]any{
+		"header_override_enabled": true,
+	}).IsHeaderOverrideEnabled())
+	require.True(t, headerOverrideTestProvider(capability.PlatformGemini, capability.ProviderTypeAPIKey, map[string]any{
 		"header_override_enabled": true,
 	}).IsHeaderOverrideEnabled())
 }
@@ -251,6 +257,38 @@ func TestApplyHeaderOverridesNoOpPaths(t *testing.T) {
 
 	// A nil header map is safe.
 	ApplyProviderHeaderOverrides(blocked, nil)
+}
+
+// TestApplyProviderHeaderOverridesWithVarsRendersGeminiTemplates applies static
+// and dynamic overrides on a Gemini API-key provider. Background probes with
+// nil variables must retain static headers while omitting template entries, and
+// request variables must populate resolved entries while skipping absent ones.
+func TestApplyProviderHeaderOverridesWithVarsRendersGeminiTemplates(t *testing.T) {
+	geminiAcc := headerOverrideTestProvider(capability.PlatformGemini, capability.ProviderTypeAPIKey, map[string]any{
+		"header_override_enabled": true,
+		"header_overrides": map[string]any{
+			"X-End-User-Id": "{{user.id}}",
+			"X-Team-Id":     "{{team.id}}",
+			"X-Static":      "probe-safe",
+		},
+	})
+	probeHeaders := make(http.Header)
+	ApplyProviderHeaderOverrides(geminiAcc, probeHeaders)
+	require.Empty(t, anthropic.GetHeaderRaw(probeHeaders, "x-end-user-id"))
+	require.Equal(t, "probe-safe", anthropic.GetHeaderRaw(probeHeaders, "x-static"))
+
+	gatewayHeaders := make(http.Header)
+	vars := egress.HeaderTemplateVars{egress.HeaderVarUserID: "42"}
+	ApplyProviderHeaderOverridesWithVars(geminiAcc, vars, gatewayHeaders)
+	require.Equal(t, "42", anthropic.GetHeaderRaw(gatewayHeaders, "x-end-user-id"))
+	require.Empty(t, anthropic.GetHeaderRaw(gatewayHeaders, "x-team-id"))
+	require.Equal(t, "probe-safe", anthropic.GetHeaderRaw(gatewayHeaders, "x-static"))
+
+	val, ok := HeaderOverrideValueWithVars(geminiAcc, vars, "x-end-user-id")
+	require.True(t, ok)
+	require.Equal(t, "42", val)
+	_, ok = HeaderOverrideValue(geminiAcc, "x-end-user-id")
+	require.False(t, ok)
 }
 
 // TestNormalizeHeaderOverrideCredentials validates stored override shapes,

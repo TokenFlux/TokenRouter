@@ -1,0 +1,378 @@
+package provider
+
+import (
+	"context"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/modeltrace"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
+	"github.com/TokenFlux/TokenRouter/internal/provider"
+	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
+)
+
+// execution_headers.go extracts per-request template variables from gateway
+// contexts and applies rendered provider header overrides to outbound requests.
+// Outbound adapters run across HTTP text, passthrough, WebSocket handshakes,
+// media endpoints, standalone search, and asynchronous creative tasks, while
+// credential, group, and model state live in separate context snapshots.
+// BuildExecutionHeaderVars assembles one normalized variable table from those
+// in-memory snapshots without querying storage.
+//
+// Provider-scoped digests use the selected target's persistent ID rather than
+// the reduced protocol record, whose ID and Name fields are omitted. Acting
+// member profile fields stay distinct from team-owner payer fields on team
+// credentials, synthetic placeholder OAuth emails are suppressed, and disabled
+// override configurations return before reading request context values.
+
+// WithClientModelIfAbsent records clientModel under telemetry.ClientModel when
+// ctx has no nonblank client model yet. Existing composite-key or redirect
+// client models remain intact so later media or task stages cannot overwrite them.
+func WithClientModelIfAbsent(ctx context.Context, clientModel string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	trimmed := strings.TrimSpace(clientModel)
+	if trimmed == "" {
+		return ctx
+	}
+	if existing, _ := ctx.Value(telemetry.ClientModel).(string); strings.TrimSpace(existing) != "" {
+		return ctx
+	}
+	return context.WithValue(ctx, telemetry.ClientModel, trimmed)
+}
+
+// ApplyExecutionHeaders renders and writes enabled header overrides for value
+// using request attributes from ctx. Nil targets, nil destination maps, and
+// disabled override configurations return immediately without building variables.
+func ApplyExecutionHeaders(ctx context.Context, value *ExecutionProvider, headers http.Header) {
+	ApplyExecutionHeadersWithModel(ctx, value, "", headers)
+}
+
+// ApplyExecutionHeadersWithModel renders and writes enabled header overrides
+// for value using ctx and an optional pre-resolved upstreamModel. Disabled or
+// nil inputs return before building template variables.
+func ApplyExecutionHeadersWithModel(ctx context.Context, value *ExecutionProvider, upstreamModel string, headers http.Header) {
+	if value == nil || headers == nil || !value.View().IsHeaderOverrideEnabled() {
+		return
+	}
+	vars := BuildExecutionHeaderVars(ctx, value, upstreamModel)
+	provideradapter.ApplyProviderHeaderOverridesWithVars(ExecutionProtocolRecord(value), vars, headers)
+}
+
+// ApplyRecordExecutionHeaders renders and writes enabled header overrides for a
+// raw provider record using ctx and an optional upstreamModel. Callers without
+// an ExecutionProvider wrapper use this entry point so provider ID and name
+// remain available for template rendering.
+func ApplyRecordExecutionHeaders(ctx context.Context, record *provider.Record, upstreamModel string, headers http.Header) {
+	if record == nil || headers == nil || !record.IsHeaderOverrideEnabled() {
+		return
+	}
+	vars := buildRecordHeaderVars(ctx, record, requeststate.AttemptRoute{}, upstreamModel)
+	provideradapter.ApplyProviderHeaderOverridesWithVars(record, vars, headers)
+}
+
+// BindExecutionHeaders returns a callback that renders and applies the target's
+// current header overrides using ctx. Each invocation rereads value.Record so
+// credential updates made before header construction remain visible.
+func BindExecutionHeaders(ctx context.Context, value *ExecutionProvider) func(http.Header) {
+	return func(headers http.Header) {
+		ApplyExecutionHeaders(ctx, value, headers)
+	}
+}
+
+// BindExecutionHeadersWithModel returns a callback that renders and applies the
+// target's current header overrides using ctx and upstreamModel. Each call
+// rereads value.Record while keeping upstreamModel as the explicit wire model.
+func BindExecutionHeadersWithModel(ctx context.Context, value *ExecutionProvider, upstreamModel string) func(http.Header) {
+	return func(headers http.Header) {
+		ApplyExecutionHeadersWithModel(ctx, value, upstreamModel, headers)
+	}
+}
+
+// BindExecutionHeaderValue returns a callback that renders and looks up one
+// lowercase header override name in the target's current configuration using
+// ctx. Nil or disabled targets and entries with missing variables return false.
+func BindExecutionHeaderValue(ctx context.Context, value *ExecutionProvider) func(string) (string, bool) {
+	return BindExecutionHeaderValueWithModel(ctx, value, "")
+}
+
+// BindExecutionHeaderValueWithModel returns a callback that renders and looks
+// up one lowercase header override name using ctx and upstreamModel. Nil or
+// disabled targets and entries with unavailable placeholders return false.
+func BindExecutionHeaderValueWithModel(ctx context.Context, value *ExecutionProvider, upstreamModel string) func(string) (string, bool) {
+	return func(name string) (string, bool) {
+		if value == nil || !value.View().IsHeaderOverrideEnabled() {
+			return "", false
+		}
+		vars := BuildExecutionHeaderVars(ctx, value, upstreamModel)
+		return provideradapter.HeaderOverrideValueWithVars(ExecutionProtocolRecord(value), vars, name)
+	}
+}
+
+// BuildExecutionHeaderVars collects available template variables from ctx,
+// value, and explicitUpstreamModel. Absent attributes are omitted from the
+// returned map so templates referencing them are skipped cleanly.
+func BuildExecutionHeaderVars(ctx context.Context, value *ExecutionProvider, explicitUpstreamModel string) egress.HeaderTemplateVars {
+	if value == nil {
+		return buildRecordHeaderVars(ctx, nil, requeststate.AttemptRoute{}, explicitUpstreamModel)
+	}
+	return buildRecordHeaderVars(ctx, &value.Record, value.Route, explicitUpstreamModel)
+}
+
+// buildRecordHeaderVars populates template variables from ctx, record, route,
+// and explicitUpstreamModel without performing external storage reads. Nil
+// contexts or records omit their unavailable attributes rather than failing.
+func buildRecordHeaderVars(
+	ctx context.Context,
+	record *provider.Record,
+	route requeststate.AttemptRoute,
+	explicitUpstreamModel string,
+) egress.HeaderTemplateVars {
+	vars := make(egress.HeaderTemplateVars, 16)
+
+	var providerID int64
+	if record != nil {
+		if record.ID > 0 {
+			providerID = record.ID
+			vars[egress.HeaderVarProviderID] = strconv.FormatInt(record.ID, 10)
+		}
+		if name := strings.TrimSpace(record.Name); name != "" {
+			vars[egress.HeaderVarProviderName] = name
+		}
+	}
+
+	access, hasAccess := apikey.AccessSnapshotFromContext(ctx)
+	var keyView *apikey.APIKey
+	if hasAccess {
+		keyView = access.KeyView()
+		populateIdentityHeaderVars(vars, access, keyView, providerID)
+	}
+
+	populateGroupHeaderVars(ctx, vars, keyView)
+	populateRequestAndModelHeaderVars(ctx, vars, record, route, explicitUpstreamModel)
+	return vars
+}
+
+// populateIdentityHeaderVars extracts acting user, payer, team, credential,
+// client IP, and provider-scoped digests from an authenticated AccessSnapshot.
+// Missing optional views or nonpositive identifiers leave their corresponding
+// placeholder keys unset so templates referencing them are skipped cleanly.
+func populateIdentityHeaderVars(
+	vars egress.HeaderTemplateVars,
+	access apikey.AccessSnapshot,
+	keyView *apikey.APIKey,
+	providerID int64,
+) {
+	actorID := firstPositiveInt64(access.ActorUserID, access.PayerUserID, access.OwnerUserID)
+	if actorID > 0 {
+		vars[egress.HeaderVarUserID] = strconv.FormatInt(actorID, 10)
+		if digest := access.ScopedIdentityHash(providerID, "user", actorID); digest != "" {
+			vars[egress.HeaderVarUserHash] = digest
+		}
+	}
+
+	payerID := firstPositiveInt64(access.PayerUserID, access.OwnerUserID, actorID)
+	if payerID > 0 {
+		vars[egress.HeaderVarPayerID] = strconv.FormatInt(payerID, 10)
+		if digest := access.ScopedIdentityHash(providerID, "payer", payerID); digest != "" {
+			vars[egress.HeaderVarPayerHash] = digest
+		}
+	}
+
+	if keyView != nil {
+		username, email := resolveActingAccountProfile(keyView, actorID)
+		if username != "" {
+			vars[egress.HeaderVarUserUsername] = username
+		}
+		// Omit synthetic placeholder addresses created for OAuth providers lacking
+		// real mailboxes so internal invalid domains never reach external upstreams.
+		if email != "" && !identity.IsReservedEmail(email) {
+			vars[egress.HeaderVarUserEmail] = email
+		}
+		if keyName := strings.TrimSpace(keyView.Name); keyName != "" {
+			vars[egress.HeaderVarAPIKeyName] = keyName
+		}
+		if keyView.Team != nil {
+			if teamName := strings.TrimSpace(keyView.Team.Name); teamName != "" {
+				vars[egress.HeaderVarTeamName] = teamName
+			}
+		}
+	}
+
+	var teamID int64
+	if access.TeamID != nil && *access.TeamID > 0 {
+		teamID = *access.TeamID
+	} else if keyView != nil && keyView.TeamID != nil && *keyView.TeamID > 0 {
+		teamID = *keyView.TeamID
+	}
+	if teamID > 0 {
+		vars[egress.HeaderVarTeamID] = strconv.FormatInt(teamID, 10)
+		if digest := access.ScopedIdentityHash(providerID, "team", teamID); digest != "" {
+			vars[egress.HeaderVarTeamHash] = digest
+		}
+	}
+
+	if access.KeyID > 0 {
+		vars[egress.HeaderVarAPIKeyID] = strconv.FormatInt(access.KeyID, 10)
+		if digest := access.ScopedIdentityHash(providerID, "api_key", access.KeyID); digest != "" {
+			vars[egress.HeaderVarAPIKeyHash] = digest
+		}
+	}
+
+	if clientIP := strings.TrimSpace(access.ClientIP); clientIP != "" {
+		vars[egress.HeaderVarClientIP] = clientIP
+	}
+}
+
+// resolveActingAccountProfile returns trimmed username and email for the acting
+// user. Team credentials without a hydrated ActorUser return empty values when
+// keyView.User belongs to a different owner so payer details never impersonate a member.
+func resolveActingAccountProfile(keyView *apikey.APIKey, actorID int64) (string, string) {
+	if keyView == nil {
+		return "", ""
+	}
+	if keyView.ActorUser != nil {
+		return strings.TrimSpace(keyView.ActorUser.Username), strings.TrimSpace(keyView.ActorUser.Email)
+	}
+	if keyView.User != nil && (keyView.TeamID == nil || keyView.User.ID == actorID) {
+		return strings.TrimSpace(keyView.User.Username), strings.TrimSpace(keyView.User.Email)
+	}
+	return "", ""
+}
+
+// populateGroupHeaderVars resolves the effective group from RoutingState first
+// so composite selection and cross-group fallbacks supersede initial Key
+// bindings. When RoutingState carries no group, hydrated Key group fields fill
+// any missing group ID or name.
+func populateGroupHeaderVars(ctx context.Context, vars egress.HeaderTemplateVars, keyView *apikey.APIKey) {
+	if group, ok := requeststate.GroupFromContext(ctx); ok && group != nil {
+		if group.ID > 0 {
+			vars[egress.HeaderVarGroupID] = strconv.FormatInt(group.ID, 10)
+		}
+		if name := strings.TrimSpace(group.Name); name != "" {
+			vars[egress.HeaderVarGroupName] = name
+		}
+	}
+	if keyView == nil {
+		return
+	}
+	if vars[egress.HeaderVarGroupID] == "" {
+		if keyView.Group != nil && keyView.Group.ID > 0 {
+			vars[egress.HeaderVarGroupID] = strconv.FormatInt(keyView.Group.ID, 10)
+		} else if keyView.GroupID != nil && *keyView.GroupID > 0 {
+			vars[egress.HeaderVarGroupID] = strconv.FormatInt(*keyView.GroupID, 10)
+		}
+	}
+	if vars[egress.HeaderVarGroupName] == "" && keyView.Group != nil {
+		if name := strings.TrimSpace(keyView.Group.Name); name != "" {
+			vars[egress.HeaderVarGroupName] = name
+		}
+	}
+}
+
+// populateRequestAndModelHeaderVars resolves request.id, model.requested, and
+// model.upstream across gateway ingress, redirect traces, route plans, and
+// provider mapping rules.
+//
+// Composite-key prefixes and API-key model redirects rewrite the payload model
+// before RoutePlan construction while recording the caller's original spelling
+// in telemetry.ClientModel and modeltrace. Reading those client-facing sources
+// ahead of RoutePlan preserves the caller's requested name, while keeping the
+// post-redirect plan model as the fallback basis for effort-aware ModelPolicy
+// mapping when explicitUpstreamModel is not supplied by the wire builder.
+func populateRequestAndModelHeaderVars(
+	ctx context.Context,
+	vars egress.HeaderTemplateVars,
+	record *provider.Record,
+	route requeststate.AttemptRoute,
+	explicitUpstreamModel string,
+) {
+	var clientTelemetryModel, traceClientModel, observedTelemetryModel string
+	if ctx != nil {
+		if reqID := strings.TrimSpace(telemetry.RequestIDValue(ctx)); reqID != "" {
+			vars[egress.HeaderVarRequestID] = reqID
+		}
+		if v, _ := ctx.Value(telemetry.ClientModel).(string); strings.TrimSpace(v) != "" {
+			clientTelemetryModel = strings.TrimSpace(v)
+		}
+		if trace, ok := modeltrace.FromContext(ctx); ok && trace != nil {
+			traceClientModel = strings.TrimSpace(trace.ClientModel)
+		}
+		if v, _ := ctx.Value(telemetry.Model).(string); strings.TrimSpace(v) != "" {
+			observedTelemetryModel = strings.TrimSpace(v)
+		}
+	}
+
+	var planRequestedModel, groupMappedModel, planEffort, candRequestedModel, candProviderModel string
+	if plan, ok := requeststate.RoutePlanFromContext(ctx); ok {
+		planRequestedModel = strings.TrimSpace(plan.Models().RequestedModel)
+		groupMappedModel = strings.TrimSpace(plan.Models().GroupMappedModel)
+		planEffort = plan.ReasoningEffort()
+	}
+	if cand, ok := route.Candidate(); ok {
+		candRequestedModel = strings.TrimSpace(cand.Models.RequestedModel)
+		candProviderModel = strings.TrimSpace(cand.Models.ProviderMappedModel)
+		if groupMappedModel == "" {
+			groupMappedModel = strings.TrimSpace(cand.Models.GroupMappedModel)
+		}
+	}
+
+	requestedModel := firstNonBlank(
+		clientTelemetryModel,
+		traceClientModel,
+		planRequestedModel,
+		candRequestedModel,
+		observedTelemetryModel,
+	)
+	if requestedModel != "" {
+		vars[egress.HeaderVarModelRequest] = requestedModel
+	}
+
+	upstreamModel := strings.TrimSpace(explicitUpstreamModel)
+	if upstreamModel == "" && record != nil {
+		basis := firstNonBlank(groupMappedModel, planRequestedModel, candRequestedModel, requestedModel)
+		if basis != "" {
+			policy := ModelPolicy{Record: record, Route: route}
+			if hintEffort, set := requeststate.RoutingReasoningEffortLookupFromContext(ctx); set {
+				policy = policy.WithEffort(hintEffort)
+			} else if planEffort != "" {
+				policy = policy.WithEffort(planEffort)
+			}
+			upstreamModel = strings.TrimSpace(policy.Mapped(basis))
+		}
+	}
+	if upstreamModel == "" {
+		upstreamModel = firstNonBlank(candProviderModel, observedTelemetryModel)
+	}
+	if upstreamModel != "" {
+		vars[egress.HeaderVarModelUpstream] = upstreamModel
+	}
+}
+
+// firstPositiveInt64 returns the first strictly positive value in candidates,
+// or zero when none are positive.
+func firstPositiveInt64(candidates ...int64) int64 {
+	for _, v := range candidates {
+		if v > 0 {
+			return v
+		}
+	}
+	return 0
+}
+
+// firstNonBlank returns the first non-empty trimmed string in candidates, or
+// empty text when every candidate is blank.
+func firstNonBlank(candidates ...string) string {
+	for _, v := range candidates {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}

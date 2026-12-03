@@ -1,6 +1,7 @@
 package apikey
 
 import (
+	"bytes"
 	"context"
 )
 
@@ -20,23 +21,26 @@ import (
 // request contexts.
 type accessSnapshotContextKey struct{}
 
-// WithAccessSnapshot stores an access record with a copied TeamID in ctx. The
-// private key pointer remains shared with the supplied record, so callers keep
-// that request view within its owning request.
+// WithAccessSnapshot stores an access record with copied TeamID and digest-key
+// storage in ctx. The private key pointer remains shared with the supplied
+// record, so callers keep that request view within its owning request.
 func WithAccessSnapshot(ctx context.Context, access AccessSnapshot) context.Context {
 	access.TeamID = clonePointer(access.TeamID)
+	access.identityHashKey = bytes.Clone(access.identityHashKey)
 	return context.WithValue(ctx, accessSnapshotContextKey{}, access)
 }
 
-// AccessSnapshotFromContext reads the access record and copies its TeamID
-// before returning. A nil context, absent value, or different stored type
-// returns the zero record with false; the private key pointer remains shared.
+// AccessSnapshotFromContext reads the access record and copies its TeamID and
+// digest-key storage before returning. A nil context, absent value, or
+// different stored type returns the zero record with false; the private key
+// pointer remains shared.
 func AccessSnapshotFromContext(ctx context.Context) (AccessSnapshot, bool) {
 	if ctx == nil {
 		return AccessSnapshot{}, false
 	}
 	access, ok := ctx.Value(accessSnapshotContextKey{}).(AccessSnapshot)
 	access.TeamID = clonePointer(access.TeamID)
+	access.identityHashKey = bytes.Clone(access.identityHashKey)
 	return access, ok
 }
 

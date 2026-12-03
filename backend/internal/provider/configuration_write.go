@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"maps"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/egress"
 )
 
 // configuration_write.go merges selected administrator configuration fields
@@ -137,8 +139,11 @@ func ApplyConfigurationChange(current, desired *Record, change ConfigurationChan
 		out.Credentials = desired.Credentials
 		if change.CredentialPatch != nil {
 			out.Credentials = MergeCredentials(current.Credentials, CloneValues(change.CredentialPatch))
-			// Normalize patched effort_model_mapping values against the merged map
-			// so direct ConfigurationWriter callers cannot persist uncanonical effort keys.
+			// Normalize patched header overrides and effort_model_mapping values against
+			// the merged map so direct ConfigurationWriter callers cannot persist invalid templates or effort keys.
+			if err := egress.NormalizeHeaderOverrideCredentials(out.Credentials); err != nil {
+				return nil, err
+			}
 			if err := NormalizeEffortModelMappingCredentials(out.Credentials); err != nil {
 				return nil, err
 			}

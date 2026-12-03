@@ -540,9 +540,10 @@ func (s *ModelCatalogue) buildOpenAIOAuthUpstreamModelsRequest(ctx context.Conte
 }
 
 // buildGeminiUpstreamModelsRequest builds a validated Gemini model query with
-// an API key or token-source OAuth bearer. OAuth records carrying project_id
-// are rejected as unsupported Code Assist listings, and other provider types
-// return unsupported errors.
+// an API key or token-source OAuth bearer and applies enabled static header
+// overrides on API-key providers before installing x-goog-api-key. OAuth
+// records carrying project_id are rejected as unsupported Code Assist listings,
+// and other provider types return unsupported errors.
 func (s *ModelCatalogue) buildGeminiUpstreamModelsRequest(ctx context.Context, value *providercore.Record) (*http.Request, error) {
 	baseURL := value.GetGeminiBaseURL(geminicli.AIStudioBaseURL)
 	if strings.TrimSpace(baseURL) == "" {
@@ -565,6 +566,7 @@ func (s *ModelCatalogue) buildGeminiUpstreamModelsRequest(ctx context.Context, v
 		if apiKey == "" {
 			return nil, newUpstreamModelSyncConfigError("No Gemini API key is available", nil)
 		}
+		ApplyProviderHeaderOverrides(value, req.Header)
 		req.Header.Set("x-goog-api-key", apiKey)
 	case capability.ProviderTypeOAuth:
 		if strings.TrimSpace(value.GetCredential("project_id")) != "" {

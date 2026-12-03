@@ -363,13 +363,20 @@ func TestBuildUpstreamModelsRequestsForAPIKeyProviders(t *testing.T) {
 		Platform: capability.PlatformGemini,
 		Type:     capability.ProviderTypeAPIKey,
 		Credentials: map[string]any{
-			"api_key":  "gemini-key",
-			"base_url": "https://generativelanguage.googleapis.com/v1beta",
+			"api_key":                 "gemini-key",
+			"base_url":                "https://generativelanguage.googleapis.com/v1beta",
+			"header_override_enabled": true,
+			"header_overrides": map[string]any{
+				"X-Static-Relay": "relay-v1",
+				"X-End-User-Id":  "{{user.id}}",
+			},
 		},
 	})
 	require.NoError(t, err)
 	require.Equal(t, "https://generativelanguage.googleapis.com/v1beta/models", geminiReq.URL.String())
 	require.Equal(t, "gemini-key", geminiReq.Header.Get("x-goog-api-key"))
+	require.Equal(t, "relay-v1", anthropic.GetHeaderRaw(geminiReq.Header, "x-static-relay"))
+	require.Empty(t, anthropic.GetHeaderRaw(geminiReq.Header, "x-end-user-id"))
 }
 
 // TestBuildUpstreamModelsRequestSupportsGrokOAuth prepares a valid OAuth record

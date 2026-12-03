@@ -121,6 +121,7 @@ func (s *OpenAIAuxiliary) ForwardCountTokensAsAnthropic(
 		return fmt.Errorf("get access token: %w", err)
 	}
 
+	ctx = gatewayprovider.WithClientModelIfAbsent(ctx, prepared.OriginalModel)
 	upstreamReq, err := s.buildInputTokensUpstreamRequest(ctx, c, provider, upstreamBody, token)
 	if err != nil {
 		writeAnthropicCountTokensError(c, http.StatusInternalServerError, "api_error", "Failed to build request")
@@ -263,7 +264,8 @@ func (s *OpenAIAuxiliary) buildInputTokensUpstreamRequest(
 		}
 	}
 
-	options := s.Requests.ResponseOptions(ctx, c, provider, token, targetURL, false)
+	wireModel, _ := readOpenAIRoutingBodyFields(body)
+	options := s.Requests.responseOptions(ctx, c, provider, token, targetURL, wireModel, false, "http")
 	options.ForwardHeaders = func() http.Header {
 		if c == nil || c.Request == nil {
 			return nil

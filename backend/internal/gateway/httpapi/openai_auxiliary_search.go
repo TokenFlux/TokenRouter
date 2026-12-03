@@ -106,6 +106,7 @@ func (s *OpenAIAuxiliary) ForwardAlphaSearch(
 	if modelResult.Type != gjson.String || requestedModel == "" {
 		return nil, fmt.Errorf("model is required")
 	}
+	ctx = gatewayprovider.WithClientModelIfAbsent(ctx, requestedModel)
 
 	upstreamModel := gatewayprovider.ExecutionModelPolicy(provider).NormalizeOpenAI(gatewayprovider.ExecutionModelPolicy(provider).Mapped(requestedModel))
 	if upstreamModel != "" && upstreamModel != requestedModel {
@@ -236,6 +237,7 @@ func (s *OpenAIAuxiliary) forwardDeepSeekAlphaSearch(
 	if modelResult.Type != gjson.String || requestedModel == "" {
 		return nil, fmt.Errorf("model is required")
 	}
+	ctx = gatewayprovider.WithClientModelIfAbsent(ctx, requestedModel)
 	upstreamModel := gatewayprovider.ExecutionModelPolicy(provider).Mapped(requestedModel)
 	if upstreamModel != "" && upstreamModel != requestedModel {
 		body = openaiprotocol.ReplaceModelInBody(body, upstreamModel)
@@ -269,7 +271,7 @@ func (s *OpenAIAuxiliary) forwardDeepSeekAlphaSearch(
 		ReadLimit:  s.Output.Options.ReadLimit,
 		Enter:      s.Enter,
 		ApplyHeaders: func(h http.Header) {
-			gatewayprovider.BindExecutionHeaders(provider)(h)
+			gatewayprovider.ApplyExecutionHeadersWithModel(ctx, provider, upstreamModel, h)
 			gatewayprovider.FinalizeRequestHeaders(provider, targetURL, clientHeaderReader(c), h)
 		},
 		Do: func(req *http.Request) (*http.Response, error) {
@@ -479,7 +481,8 @@ func openAIAlphaSearchSchedulingModel(provider *gatewayprovider.ExecutionProvide
 // metadata and capability filtering to the selected upstream request builder.
 func (s *OpenAIAuxiliary) buildOpenAIAlphaSearchResponsesWebSearchRequest(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, alphaBody []byte, body []byte, token string, tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult) (*http.Request, error) {
 	targetURL := ChatgptCodexURL
-	options := s.Requests.ResponseOptions(ctx, c, provider, token, targetURL, true, tlsRouterMatch...)
+	wireModel, _ := readOpenAIRoutingBodyFields(body)
+	options := s.Requests.responseOptions(ctx, c, provider, token, targetURL, wireModel, true, "http", tlsRouterMatch...)
 	options.ApplyUserAgent = func(req *http.Request) { s.Requests.ApplyUserAgent(ctx, c, provider, req, true, tlsRouterMatch...) }
 	return openai.BuildAlphaSearchResponsesRequest(ctx, alphaBody, body, openai.AlphaSearchRequestOptions{
 		ResponsesRequestOptions: options,
@@ -514,7 +517,8 @@ func (s *OpenAIAuxiliary) buildOpenAIAlphaSearchRequest(
 	if err != nil {
 		return nil, err
 	}
-	options := s.Requests.ResponseOptions(ctx, c, provider, token, targetURL, true, tlsRouterMatch...)
+	wireModel, _ := readOpenAIRoutingBodyFields(body)
+	options := s.Requests.responseOptions(ctx, c, provider, token, targetURL, wireModel, true, "http", tlsRouterMatch...)
 	options.ApplyUserAgent = func(req *http.Request) { s.Requests.ApplyUserAgent(ctx, c, provider, req, true, tlsRouterMatch...) }
 	return openai.BuildAlphaSearchRequest(ctx, body, openai.AlphaSearchRequestOptions{
 		ResponsesRequestOptions: options,

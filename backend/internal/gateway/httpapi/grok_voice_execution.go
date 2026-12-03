@@ -15,7 +15,6 @@ import (
 	mediaprovider "github.com/TokenFlux/TokenRouter/internal/gateway/media/provider"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	upstreamcore "github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
@@ -73,7 +72,7 @@ func (s *GrokExecutor) ForwardGrokVoice(ctx context.Context, c *gin.Context, pro
 		if provider.View().IsGrokOAuth() && isGrokCLIProxyTarget(targetURL) {
 			grok.ApplyCLIHeaders(headers)
 		}
-		provideradapter.ApplyProviderHeaderOverrides(gatewayprovider.ExecutionProtocolRecord(provider), headers)
+		gatewayprovider.ApplyExecutionHeaders(upstreamCtx, provider, headers)
 	})
 	if err != nil {
 		return nil, err
@@ -158,7 +157,7 @@ func (s *GrokExecutor) OpenGrokRealtime(ctx context.Context, provider *gatewaypr
 	if err != nil {
 		return nil, err
 	}
-	return mediaprovider.DialRealtime(ctx, s.grokRealtimeOptions(provider, base, token, model))
+	return mediaprovider.DialRealtime(ctx, s.grokRealtimeOptions(ctx, provider, base, token, model))
 }
 
 // HandleGrokRealtimeUpstreamError observes a failed Realtime handshake before
@@ -191,11 +190,11 @@ func (c grokUpstreamFrames) WriteFrame(ctx context.Context, _ upstreamcore.Frame
 // Close releases the adapted upstream connection through its own close method.
 func (c grokUpstreamFrames) Close() error { return c.conn.Close() }
 
-// grokRealtimeOptions binds provider route, proxy, TLS and headers to the
-// shared WebSocket dialer. OAuth additionally supplies CLI headers; the
-// resulting options preserve selected-provider execution for the platform's
-// Realtime session.
-func (s *GrokExecutor) grokRealtimeOptions(provider *gatewayprovider.ExecutionProvider, base, token, model string) mediaprovider.RealtimeOptions {
+// grokRealtimeOptions binds provider route, proxy, TLS and request-scoped
+// headers to the shared WebSocket dialer. OAuth additionally supplies CLI
+// headers; the resulting options preserve selected-provider execution for the
+// platform's Realtime session.
+func (s *GrokExecutor) grokRealtimeOptions(ctx context.Context, provider *gatewayprovider.ExecutionProvider, base, token, model string) mediaprovider.RealtimeOptions {
 	proxyURL := ""
 	if provider.Record.ProxyID != nil && provider.Record.Proxy != nil {
 		proxyURL = provider.Record.Proxy.URL()
@@ -204,7 +203,7 @@ func (s *GrokExecutor) grokRealtimeOptions(provider *gatewayprovider.ExecutionPr
 		BaseURL:      base,
 		Token:        token,
 		Model:        model,
-		ApplyHeaders: gatewayprovider.BindExecutionHeaders(provider),
+		ApplyHeaders: gatewayprovider.BindExecutionHeadersWithModel(ctx, provider, model),
 		Enter:        s.Enter,
 		Dial: func(ctx context.Context, target string, headers http.Header) (upstreamcore.FrameConn, int, error) {
 			conn, status, _, err := s.Dialer.Dial(ctx, target, headers, proxyURL, s.TLSProfile(provider))

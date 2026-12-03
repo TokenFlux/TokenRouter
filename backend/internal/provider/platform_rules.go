@@ -36,6 +36,9 @@ var platformRuleRegistry = map[string]platformRules{
 		repairToolSchema:      true,
 		apiKeyHeaderOverrides: true,
 	},
+	PlatformGemini: {
+		apiKeyHeaderOverrides: true,
+	},
 	PlatformGrok: {
 		repairToolSchema:      true,
 		apiKeyHeaderOverrides: true,

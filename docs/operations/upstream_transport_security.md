@@ -66,10 +66,11 @@ URL 格式、scheme、allowlist 和字面量地址校验归 `egress`，DNS 查�
 
 ## Header 与凭据
 
-- 生效范围：Header override 仅对两类提供商生效：Anthropic、OpenAI、Kimi、Zhipu、DeepSeek、Jev 的 API Key 提供商，以及 Grok 的 API Key 和 OAuth 提供商。保存时规范化名称与值并拒绝重复或非法项，读取旧数据时再次过滤。
-- 禁改名单：`Authorization`、API Key、`Proxy-Authorization`、`Host`、`Cookie`、会话隔离头、hop-by-hop 头和 transport 控制头均在禁止名单内，无法被覆盖。
+- 生效范围：Header override 对 Anthropic、OpenAI、Gemini、Kimi、Zhipu、DeepSeek、Jev、OpenCode 的 API Key 提供商，以及 Grok 的 API Key 和 OAuth 提供商生效。保存时规范化请求头名与 `{{...}}` 模板占位符，拒绝重复头名、未闭合括号或未知变量，读取历史数据时再次过滤。
+- 动态变量与空值跳过：支持从请求认证、路由与观测快照单遍渲染用户、付款主体、团队、API Key、生效分组、请求 ID、客户端 IP、模型名和提供商标识，并提供基于实例 HKDF 密钥、按提供商隔离的 32 位匿名稳定哈希（`user.hash`、`payer.hash`、`team.hash`、`api_key.hash`）。保留占位邮箱不会输出到 `user.email`。任意引用变量在当前上下文无值（含个人密钥引用团队变量，或测试连接、模型同步、用量查询等无终端用户的后台探测）时，整条请求头跳过不发送。
+- 禁改名单：`Authorization`、API Key（`x-api-key`、`x-goog-api-key`）、`Proxy-Authorization`、`Host`、`Cookie`、会话隔离头、hop-by-hop 头和 transport 控制头均在禁止名单内，无法被覆盖。
 - OpenAI 路由提示头：`x-codex-routing-hint` 由网关独占控制。构包时先清除调用方和提供商覆盖中任意大小写的该头，再仅对 OAuth 请求按最终模型和有效服务层级生成，API Key 路径不透传。
-- 隔离与应用顺序：提供商资格判断归 `provider`，名称与值安全规则归 `egress`；读取覆写表返回独立副本且不改动共享缓存。构建器先写入平台认证、客户端身份与会话头，最后应用允许的 override（可覆盖 `User-Agent` 等内置头而不遮蔽认证或会话身份）。新转发路径须复用同一过滤和应用函数，禁止直接遍历原始 credentials。
+- 隔离与应用顺序：提供商资格判断归 `provider`，名称、模板与渲染后 wire 值校验归 `egress`。读取覆写表返回独立副本且不改动共享缓存。构建器先写入平台认证、客户端身份与会话头，再应用允许的 override，最后收口受控凭据（如 OpenCode Bearer 与 Gemini 批处理 `x-goog-api-key`）。新转发路径须复用同一过滤和应用函数，禁止直接遍历原始 credentials。
 - 日志脱敏：代理 URL、API Key、OAuth token、AWS/Google 凭据和 TLS 采集内容均不出现在普通错误、Ops body 或前端公开设置中；错误日志仅记代理/TLS/profile ID、目标 host、阶段及脱敏分类。
 - OpenAI 代理断流隔离：`egress.ProxyStreamCircuit` 按代理 ID 维护有界隔离状态。同一复用连接短时间并发断流合并计 1 次；默认 1 分钟内 2 次独立失败触发 10 分钟隔离，单次成功即清零。网关仍决定适用提供商及首次无容量时的二次 fail-open；代理隔离与提供商永久禁用相互独立。
 

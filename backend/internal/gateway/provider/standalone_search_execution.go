@@ -106,7 +106,7 @@ func (s *GrokSearchExecutor) Execute(ctx context.Context, value *provider.Record
 	upstreamReq.Header.Set("Accept", "application/json")
 	upstreamReq.Header.Set("User-Agent", xai.DefaultGrokUpstreamUserAgent())
 	xai.ApplyCLIHeaders(upstreamReq.Header)
-	provideradapter.ApplyProviderHeaderOverrides(value, upstreamReq.Header)
+	ApplyRecordExecutionHeaders(ctx, value, gjson.GetBytes(body, "model").String(), upstreamReq.Header)
 	proxyURL := ""
 	if value.ProxyID != nil && value.Proxy != nil {
 		proxyURL = value.Proxy.URL()

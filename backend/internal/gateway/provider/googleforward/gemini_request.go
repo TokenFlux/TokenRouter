@@ -19,12 +19,13 @@ import (
 // and Vertex targets supply their project, model location, and action to a
 // separate URL callback.
 
-// geminiRequestPlan retains provider inputs in build-time credential and
-// endpoint callbacks. Client and upstream stream modes stay separate,
-// forceAIStudio selects its request route, and unavailable token services
-// return a build error. The read callback supplies inbound client headers for
-// provider identity finalization; nil is permitted for callers without an HTTP client.
-func (s *Gemini) geminiRequestPlan(value *gatewayprovider.ExecutionProvider, model, action string, native, clientStream, upstreamStream, forceAIStudio bool, read func(string) string) gemininative.RequestPlan {
+// geminiRequestPlan retains provider and request-context inputs in build-time
+// credential and endpoint callbacks. Client and upstream stream modes stay
+// separate, forceAIStudio selects its request route, and unavailable token
+// services return a build error. The read callback supplies inbound client
+// headers for provider identity finalization; nil is permitted for callers
+// without an HTTP client.
+func (s *Gemini) geminiRequestPlan(ctx context.Context, value *gatewayprovider.ExecutionProvider, model, action string, native, clientStream, upstreamStream, forceAIStudio bool, read func(string) string) gemininative.RequestPlan {
 	plan := gemininative.RequestPlan{
 		Mode:           gemininative.CredentialMode(value.Record.Type),
 		Model:          model,
@@ -53,7 +54,7 @@ func (s *Gemini) geminiRequestPlan(value *gatewayprovider.ExecutionProvider, mod
 		return gemininative.TokenSnapshot{AccessToken: token, ProjectID: value.View().GetCredential("project_id")}, nil
 	}
 	plan.ApplyHeaders = func(h http.Header) {
-		gatewayprovider.BindExecutionHeaders(value)(h)
+		gatewayprovider.ApplyExecutionHeadersWithModel(ctx, value, model, h)
 		gatewayprovider.FinalizeRequestHeaders(value, "", read, h)
 	}
 	return plan

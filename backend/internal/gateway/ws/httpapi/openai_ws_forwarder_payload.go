@@ -176,7 +176,7 @@ func (s *OpenAIWebSocketExecutor) buildOpenAIWSHeaders(
 				return gatewayprovider.CredentialChatGPTHeaders(ctx, s.Requests.Providers, headers, provider)
 			},
 			Originator:      func() string { return gatewayhttp.ResolveOpenAIUpstreamOriginator(c, isCodexCLI, routerMatch...) },
-			OverrideHeaders: gatewayprovider.BindExecutionHeaders(provider),
+			OverrideHeaders: gatewayprovider.BindExecutionHeadersWithModel(ctx, provider, routingModel),
 			BetaFeatures: func(headers http.Header) {
 				gatewayhttp.ApplyOpenAICodexBetaFeatures(c, provider != nil && provider.View().IsOpenAIOAuthLike(), headers)
 			},

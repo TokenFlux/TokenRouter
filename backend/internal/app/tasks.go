@@ -103,7 +103,11 @@ func (keys creativeManagedKeys) CreateManagedKey(ctx context.Context, key *apike
 // Their constructors supply default HTTP and object-store clients for the nil
 // arguments; cfg supplies Vertex options and nil cfg selects their zero values.
 func provideBatchRegistry(cfg *config.Config) *batchimage.Registry[batchimageprovider.BatchImageProvider] {
-	return batchimage.NewRegistry[batchimageprovider.BatchImageProvider](batchimageprovider.NewGeminiAPIBatchImageProvider(nil), batchimageprovider.NewVertexBatchImageProvider(batchVertexOptions(cfg), nil, nil, nil))
+	geminiBatch := batchimageprovider.NewGeminiAPIBatchImageProvider(nil)
+	if cfg != nil {
+		geminiBatch.SetIdentityHashKey(apikey.DeriveHeaderIdentityHashKey(cfg.Auth.JWT.Secret))
+	}
+	return batchimage.NewRegistry[batchimageprovider.BatchImageProvider](geminiBatch, batchimageprovider.NewVertexBatchImageProvider(batchVertexOptions(cfg), nil, nil, nil))
 }
 
 // provideCreativeHTTP constructs the creative handler and binds task admission.

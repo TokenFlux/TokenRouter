@@ -6,11 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/batchimage"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -338,6 +341,68 @@ func TestGeminiProvider_MetadataDoesNotStoreImageBytesOrBase64(t *testing.T) {
 	require.NotContains(t, got.ProviderOutputRef, "base64")
 	require.NotContains(t, got.ProviderJobName+got.ProviderInputRef+got.ProviderOutputRef, "iVBOR")
 	require.NotContains(t, got.ProviderJobName+got.ProviderInputRef+got.ProviderOutputRef, "A clean product hero image")
+}
+
+// TestGeminiProvider_SubmitAppliesJobHeaderOverrides submits a batch job
+// through a local TLS server using enabled provider header templates. Both
+// upload and batch creation requests must carry resolved job/provider headers
+// and final x-goog-api-key authentication while omitting unavailable email headers.
+func TestGeminiProvider_SubmitAppliesJobHeaderOverrides(t *testing.T) {
+	var seenHeaders []http.Header
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenHeaders = append(seenHeaders, r.Header.Clone())
+		switch r.URL.Path {
+		case "/upload/v1beta/files":
+			_, _ = io.WriteString(w, `{"file":{"name":"files/input-jsonl"}}`)
+		case "/v1beta/models/gemini-3.1-flash-image:batchGenerateContent":
+			_, _ = io.WriteString(w, `{"name":"batches/job-123","state":"JOB_STATE_PENDING"}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	platform := NewGeminiAPIBatchImageProvider(NewGeminiBatchHTTPClient(server.URL, server.Client()))
+	platform.SetIdentityHashKey(apikey.DeriveHeaderIdentityHashKey("batch-test-jwt-secret-32-bytes!!"))
+
+	keyID := int64(73)
+	groupID := int64(9)
+	job := &batchimage.BatchImageJob{
+		BatchID:        "imgbatch_123",
+		UserID:         42,
+		BillingUserID:  10,
+		APIKeyID:       &keyID,
+		GroupID:        &groupID,
+		RequestedModel: "vip/gemini-image",
+		Model:          "gemini-3.1-flash-image",
+	}
+	prov := geminiAPIKeyProvider("sk-gemini-batch")
+	prov.ID = 18
+	prov.Name = "gemini-batch-relay"
+	prov.Credentials["header_override_enabled"] = true
+	prov.Credentials["header_overrides"] = map[string]any{
+		"X-End-User-Id":   "{{user.id}}",
+		"X-End-User-Hash": "{{user.hash}}",
+		"X-Payer-Id":      "{{payer.id}}",
+		"X-Provider-Id":   "{{provider.id}}",
+		"X-Model-Req":     "{{model.requested}}",
+		"X-Model-Up":      "{{model.upstream}}",
+		"X-Email":         "{{user.email}}",
+	}
+
+	_, err := platform.Submit(context.Background(), job, prov, validGeminiBatchInput())
+	require.NoError(t, err)
+	require.Len(t, seenHeaders, 2)
+	for _, hdr := range seenHeaders {
+		require.Equal(t, "sk-gemini-batch", hdr.Get("X-Goog-Api-Key"))
+		require.Equal(t, "42", hdr.Get("X-End-User-Id"))
+		require.Len(t, hdr.Get("X-End-User-Hash"), 32)
+		require.Equal(t, "10", hdr.Get("X-Payer-Id"))
+		require.Equal(t, "18", hdr.Get("X-Provider-Id"))
+		require.Equal(t, "vip/gemini-image", hdr.Get("X-Model-Req"))
+		require.Equal(t, "gemini-3.1-flash-image", hdr.Get("X-Model-Up"))
+		require.Empty(t, hdr.Get("X-Email"))
+	}
 }
 
 // requireJSONLLine decodes one Gemini line and checks its key, prompt, and

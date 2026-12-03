@@ -210,8 +210,8 @@ func (s *Gemini) ForwardNative(ctx context.Context, output Output, provider *gat
 	default:
 		return nil, c.GoogleError(http.StatusBadGateway, "Unsupported provider type: "+provider.Record.Type)
 	}
-	plan := s.geminiRequestPlan(provider, mappedModel, upstreamAction, true, stream, useUpstreamStream, forceAIStudio, c.GetHeader)
 	buildReq := func(ctx context.Context) (*http.Request, string, error) {
+		plan := s.geminiRequestPlan(ctx, provider, mappedModel, upstreamAction, true, stream, useUpstreamStream, forceAIStudio, c.GetHeader)
 		return gemininative.BuildRequest(ctx, body, plan)
 	}
 
@@ -526,6 +526,7 @@ func (s *Gemini) ForwardAIStudioGET(ctx context.Context, provider *gatewayprovid
 		FilterHeaders: func(header http.Header) http.Header {
 			return egressadapter.FilterHeaders(header, s.HeaderFilter)
 		},
+		ApplyHeaders: gatewayprovider.BindExecutionHeaders(ctx, provider),
 	}
 	if s.Tokens != nil {
 		options.Token = func(ctx context.Context) (string, error) {

@@ -184,3 +184,48 @@ func BenchmarkGetByKeyL1HitWithIPRules(b *testing.B) {
 		}
 	}
 }
+
+// TestAccessSnapshot_ClientIPAndScopedIdentityHash authenticates a credential
+// with a resolved client IP and a derived instance hash key. It checks that
+// ClientIP is trimmed and ScopedIdentityHash stays stable per provider while
+// isolating digests across providers, entity kinds, and deployment secrets.
+func TestAccessSnapshot_ClientIPAndScopedIdentityHash(t *testing.T) {
+	hashKeyA := DeriveHeaderIdentityHashKey("deployment-secret-alpha-32-bytes!!")
+	hashKeyB := DeriveHeaderIdentityHashKey("deployment-secret-bravo-32-bytes!!")
+	require.Len(t, hashKeyA, 32)
+	require.NotEqual(t, hashKeyA, hashKeyB)
+
+	repo := &authRepoStub{
+		getByKeyForAuth: func(_ context.Context, key string) (*APIKey, error) {
+			return &APIKey{
+				ID:     88,
+				UserID: 42,
+				Key:    key,
+				Status: StatusActive,
+				User:   &User{ID: 42, Status: StatusActive},
+			}, nil
+		},
+	}
+	svc := NewAPIKeyService(repo, nil, nil, nil, nil, nil, &Options{
+		HeaderIdentityHashKey: hashKeyA,
+	})
+	svc.Start()
+	t.Cleanup(svc.Stop)
+
+	access, err := svc.Authenticate(context.Background(), "sk-hash", AuthenticationInput{ClientIP: " 203.0.113.9 "})
+	require.NoError(t, err)
+	require.Equal(t, "203.0.113.9", access.ClientIP)
+
+	digestProvider1 := access.ScopedIdentityHash(10, "user", 42)
+	require.Len(t, digestProvider1, 32)
+	require.Equal(t, digestProvider1, access.ScopedIdentityHash(10, "user", 42))
+	require.NotEqual(t, digestProvider1, access.ScopedIdentityHash(11, "user", 42))
+	require.NotEqual(t, digestProvider1, access.ScopedIdentityHash(10, "payer", 42))
+	require.NotEqual(t, digestProvider1, access.ScopedIdentityHash(10, "user", 43))
+	require.Empty(t, access.ScopedIdentityHash(0, "user", 42))
+	require.Empty(t, access.ScopedIdentityHash(10, "user", 0))
+	require.Empty(t, access.ScopedIdentityHash(10, "", 42))
+
+	otherDeployment := NewTaskAccessSnapshot(42, 88, nil, hashKeyB)
+	require.NotEqual(t, digestProvider1, otherDeployment.ScopedIdentityHash(10, "user", 42))
+}

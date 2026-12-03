@@ -14,6 +14,7 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -43,6 +44,10 @@ func provideCreativeExecutor(cfg *config.Config, groups creativeprovider.Executi
 	timeout := 5 * time.Minute
 	if cfg != nil && cfg.Creative.ExecuteTimeoutSeconds > 0 {
 		timeout = time.Duration(cfg.Creative.ExecuteTimeoutSeconds) * time.Second
+	}
+	var headerHashKey []byte
+	if cfg != nil {
+		headerHashKey = apikey.DeriveHeaderIdentityHashKey(cfg.Auth.JWT.Secret)
 	}
 	out := &creative.Executor{Timeout: timeout, Attributes: attributes}
 	if groups != nil {
@@ -86,7 +91,17 @@ func provideCreativeExecutor(cfg *config.Config, groups creativeprovider.Executi
 					return nil, creative.CreativeNonRetryableError("GIF output is unavailable on the selected provider")
 				}
 			}
-			return targets.ForProvider(value).ExecutePlatform(ctx, value.Record.Platform, run, payload, model)
+			groupID := run.GroupID
+			execCtx := apikey.WithAccessSnapshot(ctx, apikey.NewTaskAccessSnapshot(run.UserID, run.APIKeyID, &groupID, headerHashKey))
+			if run.RunID != "" && telemetry.RequestIDValue(execCtx) == "" {
+				execCtx = context.WithValue(execCtx, telemetry.RequestID, run.RunID)
+			}
+			requestedModel := run.RequestedModel
+			if requestedModel == "" {
+				requestedModel = run.Model
+			}
+			execCtx = gatewayprovider.WithClientModelIfAbsent(execCtx, requestedModel)
+			return targets.ForProviderContext(execCtx, value, model).ExecutePlatform(execCtx, value.Record.Platform, run, payload, model)
 		}
 		selection.Report = func(model string, success bool) {
 			if value.Record.ID <= 0 {

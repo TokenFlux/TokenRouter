@@ -67,7 +67,8 @@ func provideKeys(
 			LookupConcurrency:  cfg.APIKey.LookupConcurrency,
 			InvalidAbuse:       apikey.InvalidAuthAbuseConfig(cfg.APIKey.InvalidKeyAbuse),
 		},
-		GroupFastPolicy: keyGroupFastPolicy,
+		GroupFastPolicy:       keyGroupFastPolicy,
+		HeaderIdentityHashKey: apikey.DeriveHeaderIdentityHashKey(cfg.Auth.JWT.Secret),
 	}
 	options.Default.APIKeyPrefix = cfg.APIKey.Prefix
 	options.Team.Enabled = cfg.Team.Enabled

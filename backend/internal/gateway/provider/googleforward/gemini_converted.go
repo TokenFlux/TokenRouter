@@ -174,9 +174,9 @@ func (s *Gemini) ForwardConverted(
 		proxyURL = targetProvider.Record.Proxy.URL()
 	}
 
-	plan := s.geminiRequestPlan(targetProvider, mappedModel, "", false, clientStream, useUpstreamStream, false, c.GetHeader)
 	exchOpts := s.geminiConvertedExchangeOptions(c, ctx, targetProvider, mappedModel, source, originalModel)
 	exchOpts.Build = func(buildCtx context.Context) (*http.Request, string, error) {
+		plan := s.geminiRequestPlan(buildCtx, targetProvider, mappedModel, "", false, clientStream, useUpstreamStream, false, c.GetHeader)
 		return gemini.BuildRequest(buildCtx, geminiReq, plan)
 	}
 	exchOpts.RequestIDHeader = "x-request-id"

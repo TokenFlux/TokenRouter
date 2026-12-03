@@ -1,8 +1,14 @@
 package apikey
 
 import (
+	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"strconv"
+	"strings"
 )
 
 // authenticate.go validates credential identity and builds the access record
@@ -29,6 +35,10 @@ const (
 	AuthenticationIP           AuthenticationFailureKind = "ip"            // client address rejected
 	AuthenticationUserMissing  AuthenticationFailureKind = "user_missing"  // payer record missing
 	AuthenticationUserInactive AuthenticationFailureKind = "user_inactive" // payer status rejected
+
+	// defaultHeaderIdentityHashKey supplies a deterministic HMAC key when a
+	// standalone test constructs AccessSnapshot without deployment secret material.
+	defaultHeaderIdentityHashKey = "tokenrouter-default-header-identity-v1"
 )
 
 // AccessSnapshot records credential ownership, payer and actor after loading
@@ -45,9 +55,11 @@ type AccessSnapshot struct {
 	PayerUserID int64  // hydrated funding user identifier
 	ActorUserID int64  // acting credential user identifier
 	TeamID      *int64 // copied team scope identifier
+	ClientIP    string // resolved client address text
 	// key remains a shared pointer to this attempt's loaded view. Context
 	// copying retains it; runtime group helpers publish request-local replacements.
 	key                *APIKey
+	identityHashKey    []byte // copied per-instance HMAC key for provider digests
 	fastModePolicy     string // selected request acceleration policy
 	forceClaude1hCache bool   // selected Claude 1h cache override
 }
@@ -75,6 +87,51 @@ type AuthenticationFailure struct {
 
 // ipAccessDenied is the rejected address rendered in a public denial message.
 type ipAccessDenied string
+
+// NewTaskAccessSnapshot constructs an access record for background tasks such
+// as creative runs or batch image jobs that execute on behalf of userID without
+// an inbound HTTP authentication pass. A positive groupID attaches a minimal
+// Key view carrying that group binding, and hashKey is cloned for digest calls.
+func NewTaskAccessSnapshot(userID, keyID int64, groupID *int64, hashKey []byte) AccessSnapshot {
+	out := AccessSnapshot{
+		KeyID:           keyID,
+		OwnerUserID:     userID,
+		PayerUserID:     userID,
+		ActorUserID:     userID,
+		identityHashKey: bytes.Clone(hashKey),
+	}
+	if groupID != nil && *groupID > 0 {
+		out.key = &APIKey{
+			ID:      keyID,
+			UserID:  userID,
+			GroupID: clonePointer(groupID),
+		}
+	}
+	return out
+}
+
+// ScopedIdentityHash returns a 32-character lowercase hex HMAC-SHA256 prefix
+// scoped to providerID, kind, and entityID. Nonpositive identifiers or blank
+// kinds return empty text so callers skip inapplicable identity headers.
+func (a AccessSnapshot) ScopedIdentityHash(providerID int64, kind string, entityID int64) string {
+	kind = strings.TrimSpace(kind)
+	if providerID <= 0 || entityID <= 0 || kind == "" {
+		return ""
+	}
+	key := a.identityHashKey
+	if len(key) == 0 {
+		key = []byte(defaultHeaderIdentityHashKey)
+	}
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte("v1:"))
+	_, _ = mac.Write([]byte(kind))
+	_, _ = mac.Write([]byte(":provider:"))
+	_, _ = mac.Write([]byte(strconv.FormatInt(providerID, 10)))
+	_, _ = mac.Write([]byte(":id:"))
+	_, _ = mac.Write([]byte(strconv.FormatInt(entityID, 10)))
+	sum := mac.Sum(nil)
+	return hex.EncodeToString(sum[:16])
+}
 
 // KeyView returns the Key pointer retained by this authentication attempt. Nil
 // access returns nil; callers treat an access record with an authentication
@@ -127,7 +184,9 @@ func (s *APIKeyService) authenticateKey(key *APIKey, input AuthenticationInput) 
 		OwnerUserID:        key.UserID,
 		ActorUserID:        key.UserID,
 		TeamID:             clonePointer(key.TeamID),
+		ClientIP:           strings.TrimSpace(input.ClientIP),
 		key:                key,
+		identityHashKey:    s.headerIdentityHashKey(),
 		fastModePolicy:     key.FastModePolicy,
 		forceClaude1hCache: key.ForceClaude1hCache,
 	}
@@ -169,6 +228,15 @@ func (s *APIKeyService) authenticateKey(key *APIKey, input AuthenticationInput) 
 		return fail(AuthenticationUserInactive, nil)
 	}
 	return access, nil
+}
+
+// headerIdentityHashKey returns a private copy of the configured HMAC subkey,
+// or nil when the service has no configured header digest key.
+func (s *APIKeyService) headerIdentityHashKey() []byte {
+	if s == nil || s.cfg == nil || len(s.cfg.HeaderIdentityHashKey) == 0 {
+		return nil
+	}
+	return bytes.Clone(s.cfg.HeaderIdentityHashKey)
 }
 
 // Error formats the rejected address into the fixed public denial message.

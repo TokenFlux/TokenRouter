@@ -102,7 +102,7 @@ func (s *DeepSeekToolsExecutor) Forward(ctx context.Context, c *gin.Context, tar
 		ReadLimit:  s.ReadLimit,
 		Enter:      s.Enter,
 		ApplyHeaders: func(h http.Header) {
-			gatewayprovider.BindExecutionHeaders(selected)(h)
+			gatewayprovider.ApplyExecutionHeadersWithModel(ctx, selected, logicalModel, h)
 			gatewayprovider.FinalizeRequestHeaders(selected, endpointURL, clientHeaderReader(c), h)
 		},
 		Do: func(req *http.Request) (*http.Response, error) {

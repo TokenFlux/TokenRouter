@@ -22,7 +22,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
-	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -165,13 +164,14 @@ func (s *GrokExecutor) ForwardGrokMedia(
 
 	// Retain request values and server-abort state while detaching client deadlines,
 	// giving this platform exchange the same context policy as Grok text and Voice.
+	ctx = gatewayprovider.WithClientModelIfAbsent(ctx, requestInfo.Model)
 	upstreamCtx, releaseUpstreamCtx := gatewayprovider.DetachUpstreamContext(ctx)
 	defer releaseUpstreamCtx()
 	var cliHeaders func(http.Header)
 	if provider.View().IsGrokOAuth() && isGrokCLIProxyTarget(targetURL) {
 		cliHeaders = grok.ApplyCLIHeaders
 	}
-	req, err := grok.BuildMediaRequest(upstreamCtx, endpoint, targetURL, token, contentType, body, cliHeaders, gatewayprovider.BindExecutionHeaders(provider))
+	req, err := grok.BuildMediaRequest(upstreamCtx, endpoint, targetURL, token, contentType, body, cliHeaders, gatewayprovider.BindExecutionHeadersWithModel(upstreamCtx, provider, upstreamModel))
 	if err != nil {
 		return nil, err
 	}
@@ -353,7 +353,7 @@ func (s *GrokExecutor) forwardGrokMediaVideoContent(
 			if provider.View().IsGrokOAuth() && isGrokCLIProxyTarget(target) {
 				grok.ApplyCLIHeaders(headers)
 			}
-			provideradapter.ApplyProviderHeaderOverrides(gatewayprovider.ExecutionProtocolRecord(provider), headers)
+			gatewayprovider.ApplyExecutionHeaders(upstreamCtx, provider, headers)
 		},
 		Do: func(req *http.Request) (*http.Response, error) {
 			// A second exchange starts only after status reading and URL validation

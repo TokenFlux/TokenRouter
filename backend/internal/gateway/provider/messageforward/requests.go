@@ -12,7 +12,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
-	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/vertex"
@@ -245,7 +244,7 @@ func (r *Runtime) requestOptions(ctx context.Context, output HTTPBoundary, state
 		APIKeyBearer:     gatewayadapter.ExecutionProtocolRecord(target).GetAnthropicAPIKeyAuthScheme() == provider.AnthropicAPIKeyAuthSchemeAuthorizationBearer,
 		ClientHeaders:    output.RequestHeaders(),
 		ApplyOverrides: func(headers http.Header) {
-			provideradapter.ApplyProviderHeaderOverrides(gatewayadapter.ExecutionProtocolRecord(target), headers)
+			gatewayadapter.ApplyExecutionHeadersWithModel(ctx, target, model, headers)
 		},
 	}
 	if r.dependencies.Fingerprint != nil {
@@ -268,7 +267,7 @@ func (r *Runtime) requestOptions(ctx context.Context, output HTTPBoundary, state
 		return r.betaFilters(ctx, state, target, model)
 	}
 	options.BetaOverride = func() (string, bool) {
-		return provideradapter.HeaderOverrideValue(gatewayadapter.ExecutionProtocolRecord(target), "anthropic-beta")
+		return gatewayadapter.BindExecutionHeaderValue(ctx, target)("anthropic-beta")
 	}
 	options.CheckFastBeta = func(ctx context.Context) error {
 		//nolint:revive // checkBetaTokens returns a concrete pointer; returning a nil pointer directly would produce a non-nil error interface.

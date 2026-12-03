@@ -66,6 +66,23 @@ type GeminiAPIError struct {
 	Message    string // selected upstream diagnostic text
 }
 
+// batchRequestHeadersKey attaches an optional per-request header callback to a
+// batch exchange context before API-key authentication is written.
+type batchRequestHeadersKey struct{}
+
+// WithBatchRequestHeaders stores apply in a derived context for
+// GeminiBatchHTTPClient exchanges. A nil context uses Background, and a nil
+// callback leaves outbound headers unchanged.
+func WithBatchRequestHeaders(ctx context.Context, apply func(http.Header)) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if apply == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, batchRequestHeadersKey{}, apply)
+}
+
 // NewGeminiBatchHTTPClient retains a normalized API base, HTTP client, and
 // missing-key error. Blank base uses AI Studio, nil client uses
 // DefaultBatchHTTPClient, and nil missingAPIKey selects the standard provider
@@ -232,6 +249,7 @@ func (c *GeminiBatchHTTPClient) DownloadFile(ctx context.Context, apiKey string,
 	if err != nil {
 		return nil, "", err
 	}
+	applyBatchContextHeaders(ctx, req.Header)
 	req.Header.Set("x-goog-api-key", apiKey)
 	resp, err := c.client.Do(req)
 	if err != nil {
@@ -318,8 +336,20 @@ func (c *GeminiBatchHTTPClient) newRequest(ctx context.Context, method, path, ap
 	if err != nil {
 		return nil, err
 	}
+	applyBatchContextHeaders(ctx, req.Header)
 	req.Header.Set("x-goog-api-key", apiKey)
 	return req, nil
+}
+
+// applyBatchContextHeaders invokes any header callback stored by
+// WithBatchRequestHeaders before final API-key authentication is installed.
+func applyBatchContextHeaders(ctx context.Context, headers http.Header) {
+	if ctx == nil || headers == nil {
+		return
+	}
+	if apply, _ := ctx.Value(batchRequestHeadersKey{}).(func(http.Header)); apply != nil {
+		apply(headers)
+	}
 }
 
 // validateGeminiDownloadHost checks the initial URI for an HTTPS scheme and

@@ -27,6 +27,7 @@ const mountEditor = (rows: HeaderOverrideRow[]) =>
       stubs: {
         Icon: { props: ['name'], template: '<i :data-icon="name" />' },
         HeaderOverrideJsonTools: { template: '<div data-testid="json-tools" />' },
+        Teleport: true,
         'transition-group': true,
       },
     },
@@ -93,5 +94,57 @@ describe('HeaderOverrideEditor', () => {
     await wrapper.setProps({ rows: [rows[1]] })
 
     expect(wrapper.findAll('input')[0].element).toBe(secondInput)
+  })
+
+  // Opening a row's variable picker and selecting user.id splices {{user.id}} at the
+  // active cursor position inside the row value draft and closes the menu afterward.
+  it('点击插入变量菜单可在当前光标位置插入占位符', async () => {
+    const rows = [{ name: 'X-End-User-Id', value: 'uid_' }]
+    const wrapper = mountEditor(rows)
+
+    const valueInput = wrapper.findAll('input')[1]
+    ;(valueInput.element as HTMLInputElement).setSelectionRange(4, 4)
+
+    await wrapper.find('[data-testid="insert-header-variable"]').trigger('click')
+    expect(wrapper.find('[data-testid="header-variable-menu"]').exists()).toBe(true)
+
+    await wrapper.find('[data-variable-key="user.id"]').trigger('click')
+    expect(rows[0].value).toBe('uid_{{user.id}}')
+    expect(wrapper.find('[data-testid="header-variable-menu"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  // Pressing Escape while IME composition is active must leave the variable menu open,
+  // whereas an ordinary Escape keydown closes the menu in the capture phase.
+  it('变量菜单响应非组词 Esc 收起并忽略输入法组词态 Esc', async () => {
+    const rows = [{ name: 'X-End-User-Id', value: '' }]
+    const wrapper = mountEditor(rows)
+
+    await wrapper.find('[data-testid="insert-header-variable"]').trigger('click')
+    expect(wrapper.find('[data-testid="header-variable-menu"]').exists()).toBe(true)
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true }))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="header-variable-menu"]').exists()).toBe(true)
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="header-variable-menu"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  // Toggling the footer variable reference button expands and hides the grouped variable
+  // cheat sheet without mutating existing header rows.
+  it('可展开并收起底部可用动态变量速查面板', async () => {
+    const rows = [{ name: 'X-End-User-Id', value: '{{user.id}}' }]
+    const wrapper = mountEditor(rows)
+
+    expect(wrapper.find('[data-testid="header-variable-reference"]').exists()).toBe(false)
+    await findButtonByText(
+      wrapper,
+      'admin.providers.headerOverride.variables.referenceToggle',
+    ).trigger('click')
+    expect(wrapper.find('[data-testid="header-variable-reference"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('{{user.hash}}')
   })
 })

@@ -16,18 +16,57 @@
           :placeholder="t('admin.providers.headerOverride.namePlaceholder')"
           :aria-label="t('admin.providers.headerOverride.namePlaceholder')"
         />
-        <input
+        <HeaderOverrideVariablePicker
           v-model="row.value"
-          type="text"
-          class="input min-w-0"
-          :placeholder="t('admin.providers.headerOverride.valuePlaceholder')"
-          :aria-label="t('admin.providers.headerOverride.valuePlaceholder')"
+          :placeholder="
+            t('admin.providers.headerOverride.valuePlaceholder', { example: EXAMPLE_USER_ID_TOKEN })
+          "
         />
       </div>
     </template>
     <template #footer>
       <div class="flex flex-wrap gap-2">
         <HeaderOverrideJsonTools :rows="rows" @update:rows="emit('update:rows', $event)" />
+        <button
+          type="button"
+          class="rounded-control bg-primary-50 px-3 py-1 text-xs text-primary-700 transition-colors hover:bg-primary-100 dark:bg-primary-900/30 dark:text-primary-400 dark:hover:bg-primary-900/50"
+          :aria-expanded="showVariableReference"
+          @click="showVariableReference = !showVariableReference"
+        >
+          {{ t('admin.providers.headerOverride.variables.referenceToggle') }}
+        </button>
+      </div>
+      <div
+        v-if="showVariableReference"
+        class="rounded-surface border border-gray-200 bg-gray-50/70 p-4 text-xs dark:border-dark-600 dark:bg-dark-900/60"
+        data-testid="header-variable-reference"
+      >
+        <p class="mb-3 text-gray-600 dark:text-dark-300">
+          {{
+            t('admin.providers.headerOverride.variables.referenceHint', {
+              example: EXAMPLE_USER_ID_TOKEN,
+            })
+          }}
+        </p>
+        <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <div v-for="group in HEADER_TEMPLATE_VARIABLE_GROUPS" :key="group.id" class="space-y-1.5">
+            <p class="font-medium text-gray-900 dark:text-dark-100">
+              {{ t(`admin.providers.headerOverride.variables.groups.${group.titleKey}`) }}
+            </p>
+            <div
+              v-for="item in group.items"
+              :key="item.key"
+              class="flex items-baseline justify-between gap-2"
+            >
+              <code class="shrink-0 font-mono text-primary-600 dark:text-primary-400">{{
+                item.token
+              }}</code>
+              <span class="truncate text-gray-500 dark:text-dark-400">{{
+                t(`admin.providers.headerOverride.variables.items.${item.labelKey}`)
+              }}</span>
+            </div>
+          </div>
+        </div>
       </div>
       <p class="text-xs text-gray-500 dark:text-gray-400">
         {{ t('admin.providers.headerOverride.emptyValueHint') }}
@@ -37,15 +76,25 @@
 </template>
 
 <script setup lang="ts">
+import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import RuleListEditor from '@/components/common/RuleListEditor.vue'
 import HeaderOverrideJsonTools from './HeaderOverrideJsonTools.vue'
-import type { HeaderOverrideRow } from '@/components/provider/form/headerOverrides'
+import HeaderOverrideVariablePicker from './HeaderOverrideVariablePicker.vue'
+import {
+  HEADER_TEMPLATE_VARIABLE_GROUPS,
+  type HeaderOverrideRow,
+} from '@/components/provider/form/headerOverrides'
 
 // HeaderOverrideEditor.vue edits the ordered header override rows supplied by a provider
-// form. Add and remove operations emit replacement arrays, while field bindings edit the
+// form and exposes per-row variable insertion plus an expandable placeholder reference.
+// Add and remove operations emit replacement arrays, while field bindings edit the
 // existing row objects and leave validation and credential serialization to the owning
 // form.
+
+// EXAMPLE_USER_ID_TOKEN passes literal double braces as a named interpolation value so
+// vue-i18n does not compile braces inside locale message strings.
+const EXAMPLE_USER_ID_TOKEN = '{{user.id}}'
 
 // props exposes caller-owned inputs used by the template and derived state in this
 // component.
@@ -64,6 +113,10 @@ const emit = defineEmits<{
 // t resolves interface labels from the active component locale while reactive consumers
 // update their displayed text.
 const { t } = useI18n()
+
+// showVariableReference toggles the inline reference table listing all supported
+// request placeholders below the toolbar.
+const showVariableReference = ref(false)
 
 // addRow emits a replacement row array ending in an empty header draft. Existing row
 // objects retain their identities for field bindings and the shared list editor keys.

@@ -2,6 +2,9 @@ package apikey
 
 import (
 	"context"
+	"crypto/hkdf"
+	"crypto/sha256"
+	"strings"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
@@ -27,6 +30,10 @@ const (
 
 	TeamStatusActive = team.TeamStatusActive
 	TeamRoleOwner    = team.TeamRoleOwner
+
+	// headerIdentityHashKDFInfo separates per-provider header digest derivation
+	// from JWT signing and other cryptographic subkeys derived from the same secret.
+	headerIdentityHashKDFInfo = "TokenRouter provider header identity hash v1"
 )
 
 // Identity, team and billing errors retain their owning modules' identities
@@ -101,6 +108,10 @@ type Options struct {
 	// GroupFastPolicy normalizes raw and legacy group acceleration inputs when
 	// the service setter is absent. Callers bind it before concurrent snapshot reads.
 	GroupFastPolicy func(string, bool) string
+	// HeaderIdentityHashKey supplies the HMAC key copied into authenticated
+	// AccessSnapshot values for provider-scoped identity digests. Empty input
+	// selects the deterministic fallback domain key during standalone tests.
+	HeaderIdentityHashKey []byte
 }
 
 type (
@@ -199,6 +210,21 @@ func cloneGroupClientProtocols(values []protocol.ProtocolID) []protocol.Protocol
 // the caller.
 func subscriptionPlanIncludesGroup(plan *billing.SubscriptionPlan, id int64) bool {
 	return billing.SubscriptionAllowsGroup(&billing.UserSubscription{Plan: plan}, id)
+}
+
+// DeriveHeaderIdentityHashKey derives a 32-byte HMAC subkey from secret using
+// HKDF-SHA256. Blank secrets or failed derivation return nil so standalone
+// callers fall back to the deterministic test domain key.
+func DeriveHeaderIdentityHashKey(secret string) []byte {
+	trimmed := strings.TrimSpace(secret)
+	if trimmed == "" {
+		return nil
+	}
+	key, err := hkdf.Key(sha256.New, []byte(trimmed), nil, headerIdentityHashKDFInfo, 32)
+	if err != nil {
+		return nil
+	}
+	return key
 }
 
 // SetGroupFastPolicy binds the group acceleration normalizer used during

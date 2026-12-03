@@ -41,11 +41,12 @@ type RequestPolicyInput struct {
 	ValidateResolvedIP, PublicHostsOnly, DisableRedirects bool
 }
 
-// RequestPolicy clones the supplied fingerprint and normalizes permitted header
-// overrides into a request policy. Invalid, blocked, and empty header entries
-// are omitted, while proxy and destination flags retain their supplied values.
+// RequestPolicy clones the supplied fingerprint and normalizes permitted wire
+// header overrides into a request policy. Invalid, blocked, and empty header
+// entries are omitted without re-evaluating template braces, while proxy and
+// destination flags retain their supplied values.
 func RequestPolicy(input RequestPolicyInput) EgressPolicy {
-	return EgressPolicy{ProxyURL: input.ProxyURL, TLSProfile: CloneTLSFingerprintProfile(input.TLSProfile), Headers: ResolveHeaderOverrides(input.Headers), ValidateResolvedIP: input.ValidateResolvedIP, PublicHostsOnly: input.PublicHostsOnly, DisableRedirects: input.DisableRedirects}
+	return EgressPolicy{ProxyURL: input.ProxyURL, TLSProfile: CloneTLSFingerprintProfile(input.TLSProfile), Headers: filterWireHeaderOverrides(input.Headers), ValidateResolvedIP: input.ValidateResolvedIP, PublicHostsOnly: input.PublicHostsOnly, DisableRedirects: input.DisableRedirects}
 }
 
 // RequiresHostValidation reports whether global IP validation or per-request public-host checks apply.

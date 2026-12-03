@@ -61,12 +61,18 @@ type CreativeTargets struct {
 }
 
 // ForProvider builds OpenAI, Grok, and Gemini callbacks for the selected
-// execution target. A nil receiver returns an empty target; other calls
-// require a nonnil provider and dependencies for the invoked platform
-// operations. Callers keep the target stable while callbacks read credentials
-// and transport settings. Public image download uses the provider proxy and
-// isolation parameters separately from generation authentication.
+// execution target without request-scoped identity variables. Creative worker
+// execution calls ForProviderContext so user, group, and model placeholders
+// resolve from the task's execution context.
 func (s *CreativeTargets) ForProvider(provider *ExecutionProvider) *creativeprovider.Target {
+	return s.ForProviderContext(context.Background(), provider, "")
+}
+
+// ForProviderContext builds OpenAI, Grok, and Gemini callbacks for the selected
+// execution target, binding ctx and upstreamModel into provider header
+// override templates. Nil receivers return an empty target; callers keep the
+// target stable while callbacks read credentials and transport settings.
+func (s *CreativeTargets) ForProviderContext(ctx context.Context, provider *ExecutionProvider, upstreamModel string) *creativeprovider.Target {
 	target := &creativeprovider.Target{}
 	if s == nil {
 		return target
@@ -110,7 +116,7 @@ func (s *CreativeTargets) ForProvider(provider *ExecutionProvider) *creativeprov
 		AuthHeaders: func(ctx context.Context, token string) (http.Header, error) {
 			return s.Identity.Headers(ctx, provider, token)
 		},
-		ApplyHeaders: BindExecutionHeaders(provider),
+		ApplyHeaders: BindExecutionHeadersWithModel(ctx, provider, upstreamModel),
 		Do: func(req *http.Request) (*http.Response, error) {
 			return s.Transport.DoWithTLS(req, creativeTargetProxyURL(provider), provider.Record.ID, provider.Record.Concurrency, s.Requests.TLSProfile(provider))
 		},
@@ -124,12 +130,16 @@ func (s *CreativeTargets) ForProvider(provider *ExecutionProvider) *creativeprov
 		Prepare: func(req *http.Request) *http.Request {
 			return req.WithContext(upstream.WithHTTPUpstreamProfile(req.Context(), upstream.HTTPUpstreamProfileGrok))
 		},
-		ApplyHeaders: BindExecutionHeaders(provider),
+		ApplyHeaders: BindExecutionHeadersWithModel(ctx, provider, upstreamModel),
 		Do: func(req *http.Request) (*http.Response, error) {
 			return s.Transport.Do(req, creativeTargetProxyURL(provider), provider.Record.ID, provider.Record.Concurrency)
 		},
 	}
 	target.Gemini = func(model string) gemininative.ImageOptions {
+		resolvedModel := model
+		if strings.TrimSpace(resolvedModel) == "" {
+			resolvedModel = upstreamModel
+		}
 		options := gemininative.ImageOptions{
 			Mode:                  gemininative.CredentialMode(provider.Record.Type),
 			Model:                 model,
@@ -141,7 +151,7 @@ func (s *CreativeTargets) ForProvider(provider *ExecutionProvider) *creativeprov
 			VertexURL: func() (string, error) {
 				return vertex.BuildVertexGeminiURL(ExecutionProtocolRecord(provider).VertexProjectID(vertex.ServiceAccountProjectID), ExecutionProtocolRecord(provider).VertexLocation(model), model, "generateContent", false)
 			},
-			ApplyHeaders: BindExecutionHeaders(provider),
+			ApplyHeaders: BindExecutionHeadersWithModel(ctx, provider, resolvedModel),
 			Do: func(req *http.Request) (*http.Response, error) {
 				return s.Transport.Do(req, creativeTargetProxyURL(provider), provider.Record.ID, provider.Record.Concurrency)
 			},

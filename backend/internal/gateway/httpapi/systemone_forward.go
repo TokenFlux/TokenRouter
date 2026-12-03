@@ -136,7 +136,7 @@ func (s *SystemOneExecutor) Forward(ctx context.Context, c *gin.Context, target 
 		Token: selected.View().GetCredential("api_key"), ReadLimit: s.ReadLimit, Enter: s.Enter,
 		ContentType: contentType, ImagesOptIn: c.GetHeader(systemone.ImagesHeader),
 		ApplyHeaders: func(h http.Header) {
-			gatewayprovider.BindExecutionHeaders(selected)(h)
+			gatewayprovider.ApplyExecutionHeadersWithModel(ctx, selected, mapped, h)
 			gatewayprovider.FinalizeRequestHeaders(selected, jev.EndpointURL(base, "systemone"), clientHeaderReader(c), h)
 		},
 		Do: func(req *http.Request) (*http.Response, error) {

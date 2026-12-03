@@ -163,6 +163,7 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesAPIKey(
 	// Continue the selected exchange after client departure so an image and its
 	// observed tokens can still reach completion. A retained server-abort signal can
 	// stop this work; header waits also use the transport's configured budget.
+	ctx = gatewayprovider.WithClientModelIfAbsent(ctx, requestModel)
 	upstreamCtx, releaseUpstreamCtx := gatewayprovider.DetachUpstreamContext(ctx)
 	defer releaseUpstreamCtx()
 
@@ -170,7 +171,7 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesAPIKey(
 	if err != nil {
 		return nil, err
 	}
-	upstreamReq, err := s.buildOpenAIImagesRequest(upstreamCtx, c, provider, forwardBody, forwardContentType, token, parsed.Endpoint, tlsRouterMatch...)
+	upstreamReq, err := s.buildOpenAIImagesRequest(upstreamCtx, c, provider, forwardBody, forwardContentType, token, parsed.Endpoint, upstreamModel, tlsRouterMatch...)
 	if err != nil {
 		return nil, err
 	}
@@ -334,6 +335,7 @@ func (s *OpenAIImagesExecutor) buildOpenAIImagesRequest(
 	contentType string,
 	token string,
 	endpoint string,
+	upstreamModel string,
 	tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult,
 ) (*http.Request, error) {
 	targetURL, err := s.Requests.ImagesURL(provider, endpoint)
@@ -341,7 +343,7 @@ func (s *OpenAIImagesExecutor) buildOpenAIImagesRequest(
 		return nil, err
 	}
 
-	options := s.Requests.ResponseOptions(ctx, c, provider, token, targetURL, false, tlsRouterMatch...)
+	options := s.Requests.responseOptions(ctx, c, provider, token, targetURL, upstreamModel, false, "http", tlsRouterMatch...)
 	options.AllowHeader = AllowOpenAIPassthroughHeader
 	return upstreamopenai.BuildImagesRequest(ctx, body, contentType, options)
 }
