@@ -5,6 +5,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/ent"
 	"github.com/TokenFlux/TokenRouter/ent/apikey"
+	"github.com/TokenFlux/TokenRouter/ent/predicate"
 	"github.com/TokenFlux/TokenRouter/ent/schema/mixins"
 	"github.com/TokenFlux/TokenRouter/ent/user"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
@@ -49,13 +51,37 @@ func TestUserListSearchAndActivityOrder(t *testing.T) {
 	_, err = db.Exec("UPDATE users SET deleted_at=now() WHERE id=$1", ids[3])
 	require.NoError(t, err)
 	noSubscriptions := false
-	for _, search := range []string{"Mixed", "测试", "%", "_", `\`, "user1", "deleted-Mixed", "absent"} {
+	searches := []string{
+		"Mixed",
+		"测试",
+		"%",
+		"_",
+		`\`,
+		"user1",
+		"deleted-Mixed",
+		"absent",
+		strconv.FormatInt(ids[0], 10),
+		strconv.FormatInt(ids[2], 10),
+		strconv.FormatInt(ids[3], 10),
+		fmt.Sprintf("0%d", ids[2]),
+		fmt.Sprintf("+%d", ids[2]),
+	}
+	for _, search := range searches {
 		for _, deleted := range []bool{false, true} {
 			queryCtx := ctx
 			if deleted {
 				queryCtx = mixins.SkipSoftDelete(ctx)
 			}
-			want, err := client.User.Query().Where(user.Or(user.EmailContainsFold(search), user.UsernameContainsFold(search), user.NotesContainsFold(search), user.HasAPIKeysWith(apikey.KeyContainsFold(search)))).Order(ent.Asc(user.FieldID)).IDs(queryCtx)
+			predicates := []predicate.User{
+				user.EmailContainsFold(search),
+				user.UsernameContainsFold(search),
+				user.NotesContainsFold(search),
+				user.HasAPIKeysWith(apikey.KeyContainsFold(search)),
+			}
+			if id, ok := parseIdentityUserSearchID(search); ok {
+				predicates = append(predicates, user.IDEQ(id))
+			}
+			want, err := client.User.Query().Where(user.Or(predicates...)).Order(ent.Asc(user.FieldID)).IDs(queryCtx)
 			require.NoError(t, err)
 			got, total, err := store.ListWithFilters(ctx, pagination.PaginationParams{Page: 1, PageSize: 100, SortBy: "id", SortOrder: "asc"}, identity.UserListFilters{Search: search, IncludeDeleted: deleted, IncludeSubscriptions: &noSubscriptions})
 			require.NoError(t, err)
@@ -65,6 +91,16 @@ func TestUserListSearchAndActivityOrder(t *testing.T) {
 			}
 			require.EqualValues(t, len(want), total.Total)
 			require.Equal(t, want, actual, search)
+			if search == strconv.FormatInt(ids[2], 10) {
+				require.Contains(t, actual, ids[2])
+			}
+			if search == strconv.FormatInt(ids[3], 10) {
+				if deleted {
+					require.Contains(t, actual, ids[3])
+				} else {
+					require.NotContains(t, actual, ids[3])
+				}
+			}
 		}
 	}
 	// User IDs break activity-time ties; null placement follows the sort direction.

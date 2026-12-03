@@ -46,7 +46,7 @@
 - 角色隔离：`User.role` 中的 `admin` 是全局后台角色，`TeamMember.role` 的 `owner` 和 `member` 仅在单团队内有效。请求授权由用户状态、团队状态、成员关系和资源归属共同决定。
 - MCP 专用令牌：归属签发管理员，保存独立权限、有效期和撤销状态；认证校验摘要，完整令牌加密存储供所属管理员复制。每次调用读取当前用户和令牌，内部请求使用 `mcp_token` 身份，敏感操作默认需所属管理员浏览器会话确认（单令牌可配置跳过，近期 TOTP 要求仍生效）。
 - MCP OAuth 应用授权：维护独立客户端、权限与撤销记录，使用短期访问凭据和轮换刷新凭据，以来源类型加稳定授权 ID 区分归属，刷新不改变确认归属。详见 [MCP 管理接口](../interfaces/mcp_management.md#access_tokens)。
-- 管理用户列表查询：最近使用时间取自事务内维护的[用户活动汇总](../operations/observability_and_data_lifecycle.md#user_activity_summary)。排序在筛选后、分页前执行，升序空值在前、降序空值在后，相同时间按同方向用户 ID 排序。搜索按邮箱、用户名、备注和 API Key 分别查候选用户 ID 后去重合并，计数与分页共用条件。
+- 管理用户列表查询：最近使用时间取自事务内维护的[用户活动汇总](../operations/observability_and_data_lifecycle.md#user_activity_summary)。排序在筛选后、分页前执行，升序空值在前、降序空值在后，相同时间按同方向用户 ID 排序。搜索按邮箱、用户名、备注和 API Key 模糊匹配，输入正整数时同时按用户 ID 精确匹配，各分支结果去重合并，计数与分页共用条件。
 - 语言与属性原文：`User.preferred_locale` 为可空账户语言偏好，选择顺序见[用户侧国际化](../interfaces/user_localization.md#language_selection)。管理员用户属性表单的定义和值按原文保存。
 
 <a id="authentication_boundaries"></a>

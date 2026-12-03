@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1245,9 +1246,10 @@ func (r *UserStore) ListWithFilters(ctx context.Context, params pagination.Pagin
 }
 
 // identityUserSearch builds a UNION of case-insensitive email, username, note,
-// and API Key candidate account IDs. The outer user query controls account
-// soft deletion; key candidate search has no independent deleted-key
-// predicate.
+// API Key, and exact positive decimal user ID candidate account IDs. The outer
+// user query controls account soft deletion; key candidate search has no
+// independent deleted-key predicate, and non-ID text skips the primary-key
+// branch.
 func identityUserSearch(search string) predicate.User {
 	return func(s *entsql.Selector) {
 		builder := entsql.Dialect(s.Dialect())
@@ -1259,10 +1261,35 @@ func identityUserSearch(search string) predicate.User {
 			matches.Union(builder.Select(users.C(dbuser.FieldID)).From(users).
 				Where(entsql.ContainsFold(users.C(field), search)))
 		}
+		if id, ok := parseIdentityUserSearchID(search); ok {
+			matches.Union(builder.Select(users.C(dbuser.FieldID)).From(users).
+				Where(entsql.EQ(users.C(dbuser.FieldID), id)))
+		}
 		keyMatches := builder.Select(keys.C(apikey.FieldUserID)).From(keys).
 			Where(entsql.ContainsFold(keys.C(apikey.FieldKey), search))
 		s.Where(entsql.In(s.C(dbuser.FieldID), matches.Union(keyMatches)))
 	}
+}
+
+// parseIdentityUserSearchID extracts a trimmed canonical positive decimal
+// int64 account ID from search text. Leading zeros, signs, non-ASCII digits,
+// and int64 overflow return zero and false so phone numbers or zero-padded
+// text do not trigger an accidental ID lookup.
+func parseIdentityUserSearchID(search string) (int64, bool) {
+	trimmed := strings.TrimSpace(search)
+	if trimmed == "" || trimmed[0] < '1' || trimmed[0] > '9' {
+		return 0, false
+	}
+	for i := 1; i < len(trimmed); i++ {
+		if trimmed[i] < '0' || trimmed[i] > '9' {
+			return 0, false
+		}
+	}
+	id, err := strconv.ParseInt(trimmed, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return id, true
 }
 
 // IdentityUserListOrder returns the selected field order with an ID tie break

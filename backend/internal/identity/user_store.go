@@ -22,7 +22,7 @@ import (
 type UserListFilters struct {
 	Status    string // matching account status text
 	Role      string // matching global role text
-	Search    string // email, username, notes or Key search
+	Search    string // ID, email, username, notes or Key search
 	GroupName string // partial authorized group-name match
 	// APIKeyGroupID matches undeleted API Keys through api_keys.group_id. Zero
 	// omits this filter, and its membership test is separate from the account's
