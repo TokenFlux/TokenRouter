@@ -52,7 +52,8 @@ func handleGroupSelectionBusinessError(c *gin.Context, err error, started bool, 
 
 // handleGeminiGroupModelUnsupportedError handles a wrapped group-model
 // restriction as Google permission denial. It marks a local feature-gate
-// observation and returns true after output; other causes return false for
+// observation, formats suggestions through the shared group policy and custom
+// display filter, and returns true after output; other causes return false for
 // subsequent selection diagnosis.
 func handleGeminiGroupModelUnsupportedError(c *gin.Context, err error) bool {
 	var model *routing.GroupModelUnsupportedError
@@ -60,7 +61,7 @@ func handleGeminiGroupModelUnsupportedError(c *gin.Context, err error) bool {
 		return false
 	}
 	gatewayhttp.MarkOpsClientBusinessLimited(c, gatewayhttp.OpsClientBusinessLimitedReasonLocalFeatureGate)
-	gatewayhttp.WriteGoogleError(c, http.StatusForbidden, model.Error())
+	gatewayhttp.WriteGoogleError(c, http.StatusForbidden, gatewayhttp.FormatGroupModelUnsupportedError(c, model, keyhttp.GetAPIKeyFromContext))
 	return true
 }
 

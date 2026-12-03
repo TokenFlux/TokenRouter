@@ -364,6 +364,115 @@ func TestOpenAISelectProviderWithScheduler_GroupModelUnsupportedError(t *testing
 	require.Contains(t, err.Error(), "Available models: gpt-5.4, gpt-5.4-mini")
 }
 
+// TestOpenAISelectProviderWithScheduler_EffortAndAllowlistRegression supplies
+// an effort-only provider and a plain-mapped provider under a group request
+// allowlist. Without effort, rejecting the effort-only model lists supported
+// efforts and filters AvailableModels through the group allowlist.
+func TestOpenAISelectProviderWithScheduler_EffortAndAllowlistRegression(t *testing.T) {
+	groupID := int64(59)
+	group := &routing.Group{
+		ID:       groupID,
+		Hydrated: true,
+		Status:   routing.StatusActive,
+		RoutingPolicy: routing.GroupRoutingPolicy{
+			Enabled:                true,
+			RestrictModels:         true,
+			RestrictionModelSource: routing.BillingModelSourceRequested,
+			AllowedModels:          []string{"gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon"},
+		},
+	}
+	ctx := requeststate.WithGroup(context.Background(), group)
+	repo := selectionProviderFixture{
+		providers: []gatewayprovider.ExecutionProvider{
+			{
+				Record: providercore.Record{
+					LoadLocation: time.LoadLocation, ID: 1,
+					Platform:    capability.PlatformGemini,
+					Status:      billing.StatusActive,
+					Schedulable: true,
+					Credentials: map[string]any{
+						"effort_model_mapping": map[string]any{
+							"gemini-4-hydrogen": map[string]any{
+								"low":    "gemini-4-hydrogen-low",
+								"medium": "gemini-4-hydrogen-medium",
+								"high":   "gemini-4-hydrogen-high",
+								"xhigh":  "gemini-4-hydrogen-xhigh",
+							},
+						},
+						"model_whitelist": []any{
+							"gemini-4-hydrogen-low",
+							"gemini-4-hydrogen-medium",
+							"gemini-4-hydrogen-high",
+							"gemini-4-hydrogen-xhigh",
+						},
+					},
+				},
+			},
+			{
+				Record: providercore.Record{
+					LoadLocation: time.LoadLocation, ID: 2,
+					Platform:    capability.PlatformGemini,
+					Status:      billing.StatusActive,
+					Schedulable: true,
+					Credentials: map[string]any{
+						"model_mapping": map[string]any{"gemini-4-neon": "gemini-4-neon"},
+					},
+				},
+			},
+		},
+	}
+	svc := newCompatibleSelectionForTest(CompatibleDependencies{Reads: Reads{
+		Providers: repo,
+	}, Shared: Shared{}}, nil)
+
+	selection, _, err := svc.SelectProviderWithSchedulerForCapability(
+		ctx,
+		&groupID,
+		"",
+		"",
+		"gemini-4-hydrogen",
+		nil, egress.OpenAIUpstreamTransportAny, providercore.OpenAIEndpointCapabilityTextGeneration,
+		false,
+		false,
+	)
+	require.Error(t, err)
+	require.Nil(t, selection)
+	var modelErr *routing.GroupModelUnsupportedError
+	require.ErrorAs(t, err, &modelErr)
+	require.Equal(t, []string{"low", "medium", "high", "xhigh"}, modelErr.SupportedEfforts)
+	require.Equal(t, []string{"gemini-4-neon"}, modelErr.AvailableModels)
+	require.NotContains(t, modelErr.AvailableModels, "gemini-4-hydrogen")
+}
+
+// TestNoAvailableOpenAISelectionError_LazyPolicyLookup verifies that compatible
+// exhaustion paths caused by compact blocking or temporary capacity do not
+// invoke the group-policy lookup callback.
+func TestNoAvailableOpenAISelectionError_LazyPolicyLookup(t *testing.T) {
+	calls := 0
+	resolvePolicy := func() *routing.GroupPolicyView {
+		calls++
+		return nil
+	}
+	provider := gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{
+			LoadLocation: time.LoadLocation,
+			ID:           1,
+			Platform:     capability.PlatformOpenAI,
+			Status:       billing.StatusActive,
+			Schedulable:  true,
+			Credentials:  map[string]any{"model_whitelist": []any{"gpt-5.4"}},
+		},
+	}
+
+	err := noAvailableOpenAISelectionErrorForRoutingWithDetails(context.Background(), resolvePolicy, "gpt-5.4", "gpt-5.4", true, "", []gatewayprovider.ExecutionProvider{provider})
+	require.ErrorIs(t, err, schedulercore.ErrNoAvailableCompactProviders)
+	require.Zero(t, calls)
+
+	err = noAvailableOpenAISelectionErrorForRoutingWithDetails(context.Background(), resolvePolicy, "gpt-5.4", "gpt-5.4", false, "capacity", []gatewayprovider.ExecutionProvider{provider})
+	require.ErrorIs(t, err, schedulercore.ErrNoAvailableProviders)
+	require.Zero(t, calls)
+}
+
 // TestCompactSchedulingRechecksAdministratorSwitchFromDatabase makes cached and
 // database Compact switches disagree. Both fixture parameter variants follow
 // the database switch; the default admitted group remains basic, so these cases

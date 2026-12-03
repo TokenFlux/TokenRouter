@@ -10,6 +10,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/modeltrace"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -511,12 +512,57 @@ func qoderAvailabilityRecord(id int64, site string, models []map[string]any) pro
 	return row
 }
 
+// TestModelRejectionProvider_EffortMappingAndTraceIsolation tests an
+// effort-only provider record under empty effort, supported effort, and an
+// active caller modeltrace. Rejection rules must require matching request effort
+// while exposing supported effort labels without mutating the request trace.
+func TestModelRejectionProvider_EffortMappingAndTraceIsolation(t *testing.T) {
+	record := providercore.Record{
+		LoadLocation: time.LoadLocation,
+		ID:           3762,
+		Platform:     capability.PlatformGemini,
+		Type:         capability.ProviderTypeAPIKey,
+		Status:       providercore.StatusActive,
+		Schedulable:  true,
+		Credentials: map[string]any{
+			"effort_model_mapping": map[string]any{
+				"gemini-4-hydrogen": map[string]any{
+					"low":    "gemini-4-hydrogen-low",
+					"medium": "gemini-4-hydrogen-medium",
+					"high":   "gemini-4-hydrogen-high",
+					"xhigh":  "gemini-4-hydrogen-xhigh",
+				},
+			},
+			"model_whitelist": []any{
+				"gemini-4-hydrogen-low",
+				"gemini-4-hydrogen-medium",
+				"gemini-4-hydrogen-high",
+				"gemini-4-hydrogen-xhigh",
+			},
+		},
+	}
+
+	trace := modeltrace.NewAPIKeyModelRedirectTrace("client-alias", "client-alias", "gemini-4-hydrogen")
+	plainCtx := modeltrace.WithContext(context.Background(), trace)
+	plainSource := ModelRejectionProvider(plainCtx, &record)
+	require.False(t, plainSource.Rules.IsModelSupported("gemini-4-hydrogen"))
+	require.Equal(t, []string{"low", "medium", "high", "xhigh"}, plainSource.Rules.SupportedEfforts("gemini-4-hydrogen", nil))
+	require.Equal(t, "gemini-4-hydrogen", plainSource.Rules.UpstreamModel("gemini-4-hydrogen"))
+	require.Equal(t, []string{"gemini-4-hydrogen"}, mustAPIKeyResponseModels(t, plainCtx))
+
+	highCtx := requeststate.WithRoutingReasoningEffort(plainCtx, "high")
+	highSource := ModelRejectionProvider(highCtx, &record)
+	require.True(t, highSource.Rules.IsModelSupported("gemini-4-hydrogen"))
+	require.Equal(t, "gemini-4-hydrogen-high", highSource.Rules.UpstreamModel("gemini-4-hydrogen"))
+	require.Equal(t, []string{"gemini-4-hydrogen"}, mustAPIKeyResponseModels(t, highCtx))
+}
+
 // rejectedModelsForContract adapts supplied records to routing model-rejection
 // candidate sources.
 func rejectedModelsForContract(values []providercore.Record, platform string) []string {
 	sources := make([]routing.ModelRejectionSource, len(values))
 	for i := range values {
-		sources[i] = ModelRejectionProvider(&values[i])
+		sources[i] = ModelRejectionProvider(context.Background(), &values[i])
 	}
-	return routing.AvailableModelsForRejection(sources, platform)
+	return routing.AvailableModelsForRejection(sources, platform, nil)
 }

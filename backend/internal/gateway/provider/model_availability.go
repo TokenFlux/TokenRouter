@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -28,10 +29,11 @@ type AvailabilityProviders interface {
 	ListModelAvailabilityCandidates(context.Context, *int64, []string, bool) ([]provider.Record, error)
 }
 
-// modelRejectionRules adapts provider model configuration to routing rejection
-// diagnostics.
+// modelRejectionRules adapts provider model configuration and a trace-free
+// diagnostic request context to routing rejection diagnostics.
 type modelRejectionRules struct {
-	*provider.Record /* borrowed provider diagnostic record */
+	*provider.Record                 // borrowed provider diagnostic record
+	ctx              context.Context // trace-free diagnostic request context
 }
 
 // NewModelAvailability binds group model mapping and optional persistent
@@ -104,18 +106,64 @@ func (r modelRejectionRules) GetConfiguredRequestModels() []string {
 	return r.Record.GetConfiguredRequestModels(provideradapter.ModelDefaults())
 }
 
-// IsModelSupported delegates provider support checks using current defaults
-// and platform rules, including aliases exposed via effort_model_mapping so
-// rejection diagnostics advertise all requestable configured models.
+// IsModelSupported delegates provider support checks using the active request
+// effort and thinking state bound at ModelRejectionProvider construction.
 func (r modelRejectionRules) IsModelSupported(model string) bool {
-	return (ModelPolicy{Record: r.Record}).SupportsAnyEffort(context.Background(), model)
+	return (ModelPolicy{Record: r.Record}).Supports(r.ctx, model)
 }
 
-// ModelRejectionProvider binds a nonnil provider's platform and current model
-// rules for routing diagnosis. Its default-model callback closes over that
-// record; callers keep its configuration stable while rejection checks run.
-func ModelRejectionProvider(value *provider.Record) routing.ModelRejectionSource {
-	return routing.ModelRejectionSource{Platform: value.Platform, Rules: modelRejectionRules{value}, Defaults: func(platform string) ([]string, error) {
+// UpstreamModel returns the final outbound model identity for model under the
+// bound trace-free diagnostic context without mutating any request model trace.
+func (r modelRejectionRules) UpstreamModel(model string) string {
+	return (ModelPolicy{Record: r.Record}).UpstreamModel(r.ctx, model)
+}
+
+// SupportedEfforts returns canonical reasoning efforts from effort_model_mapping
+// that pass provider support and the optional upstream allowlist predicate.
+func (r modelRejectionRules) SupportedEfforts(model string, allowUpstream func(string) bool) []string {
+	policy := ModelPolicy{Record: r.Record}
+	matched := policy.matchedEfforts(model)
+	if len(matched) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(matched))
+	for _, effort := range matched {
+		variantCtx := requeststate.WithRoutingReasoningEffort(r.ctx, effort)
+		candidate := policy.WithEffort(effort)
+		if !candidate.Supports(variantCtx, model) {
+			continue
+		}
+		if allowUpstream != nil && !allowUpstream(candidate.UpstreamModel(variantCtx, model)) {
+			continue
+		}
+		out = append(out, effort)
+	}
+	return out
+}
+
+// ModelRejectionProvider binds a nonnil provider's platform, current model
+// rules, and a trace-free diagnostic copy of ctx for routing diagnosis. Callers
+// keep the record configuration stable while rejection checks run.
+func ModelRejectionProvider(ctx context.Context, value *provider.Record) routing.ModelRejectionSource {
+	diagCtx := diagnosticRejectionContext(ctx)
+	return routing.ModelRejectionSource{Platform: value.Platform, Rules: modelRejectionRules{Record: value, ctx: diagCtx}, Defaults: func(platform string) ([]string, error) {
 		return provideradapter.DefaultProviderModels(value), nil
 	}}
+}
+
+// diagnosticRejectionContext copies only routing reasoning effort and thinking
+// state onto context.Background so rejection diagnostics match execution
+// admission without mutating any request modeltrace.
+func diagnosticRejectionContext(ctx context.Context) context.Context {
+	out := context.Background()
+	if ctx == nil {
+		return out
+	}
+	if effort := requeststate.RoutingReasoningEffortFromContext(ctx); effort != "" {
+		out = requeststate.WithRoutingReasoningEffort(out, effort)
+	}
+	if thinking, ok := requeststate.ThinkingEnabledFromContext(ctx); ok {
+		out = requeststate.WithThinkingEnabled(out, thinking)
+	}
+	return out
 }

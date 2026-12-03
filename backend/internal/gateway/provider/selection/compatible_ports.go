@@ -181,7 +181,10 @@ func (s *compatiblePicker) platformSelectorForContext(reqCtx context.Context) (*
 			for i, v := range collections {
 				converted[i] = scope.oldValues(v)
 			}
-			return noAvailableOpenAISelectionErrorForRoutingWithDetails(ctx, requested, model, compact, details, converted...)
+			resolvePolicy := func() *routing.GroupPolicyView {
+				return rejectionPolicy(ctx, s.service.groupPolicies, nil)
+			}
+			return noAvailableOpenAISelectionErrorForRoutingWithDetails(ctx, resolvePolicy, requested, model, compact, details, converted...)
 		},
 	}
 	if available && s.service.providerRepo != nil {

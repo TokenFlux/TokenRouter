@@ -186,7 +186,7 @@ func TestOpenAIHTTPPassthroughKeepsExplicitModelScope(t *testing.T) {
 	req := schedulercore.PlatformSelectionInput{Platform: capability.PlatformOpenAI, RequestedModel: "client-model", RoutingModel: "client-model"}
 	require.False(t, scheduler.isProviderRequestCompatible(plainCtx, &provider, req))
 
-	plainErr := noAvailableOpenAISelectionErrorForRoutingWithDetails(plainCtx, "client-model", "client-model", false, "", []gatewayprovider.ExecutionProvider{provider})
+	plainErr := noAvailableOpenAISelectionErrorForRoutingWithDetails(plainCtx, nil, "client-model", "client-model", false, "", []gatewayprovider.ExecutionProvider{provider})
 	var modelErr *routing.GroupModelUnsupportedError
 	require.True(t, errors.As(plainErr, &modelErr))
 

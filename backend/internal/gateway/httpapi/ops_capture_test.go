@@ -1246,6 +1246,15 @@ func TestClassifyOpsLocalBusinessLimitErrorsExcludedFromSLA(t *testing.T) {
 			wantPhase:   "request",
 		},
 		{
+			name:        "group model effort gate",
+			errType:     "permission_error",
+			message:     `The current group does not support the requested model "gemini-4-hydrogen" without a supported reasoning effort. Supported reasoning efforts: low, medium, high, xhigh`,
+			code:        "",
+			status:      http.StatusForbidden,
+			wantErrType: "api_error",
+			wantPhase:   "request",
+		},
+		{
 			name:        "claude beta policy block",
 			errType:     "invalid_request_error",
 			message:     "beta feature interleaved-thinking-2025-05-14 is not allowed",

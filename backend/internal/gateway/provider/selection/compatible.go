@@ -158,19 +158,29 @@ func (s *Compatible) SelectProviderForTokenCount(
 // noAvailableOpenAISelectionErrorForRoutingWithDetails classifies compatible
 // selection exhaustion for the caller. Compact rejection takes precedence,
 // followed by routing's typed model error when the first supplied provider
-// collection supports that diagnosis.
+// collection supports that diagnosis under the lazily resolved group policy
+// and request effort.
 //
 // Other failures carry the client model and optional details in
 // openAINoAvailableSelectionError. That wrapper keeps ErrNoAvailableProviders
 // available through errors.Is while retaining the human-readable pool
 // diagnostics. Model support uses routingModel, keeping the provider-layer name
 // separate from the client name shown in the error.
-func noAvailableOpenAISelectionErrorForRoutingWithDetails(ctx context.Context, requestedModel string, routingModel string, compactBlocked bool, details string, providers ...[]gatewayprovider.ExecutionProvider) error {
+func noAvailableOpenAISelectionErrorForRoutingWithDetails(ctx context.Context, resolvePolicy func() *routing.GroupPolicyView, requestedModel string, routingModel string, compactBlocked bool, details string, providers ...[]gatewayprovider.ExecutionProvider) error {
 	if compactBlocked {
 		return schedulercore.ErrNoAvailableCompactProviders
 	}
 	if len(providers) > 0 && shouldUseGroupModelUnsupportedError(ctx, providers[0], routingModel) {
-		if err := routing.NewGroupModelRejection("", requestedModel, modelRejectionSources(providers[0])); err != nil {
+		var policy *routing.GroupPolicyView
+		if resolvePolicy != nil {
+			policy = resolvePolicy()
+		}
+		opts := routing.GroupModelRejectionOptions{
+			Policy:          policy,
+			RoutingModel:    routingModel,
+			RequestedEffort: requeststate.RoutingReasoningEffortFromContext(ctx),
+		}
+		if err := routing.NewGroupModelRejection("", requestedModel, modelRejectionSources(ctx, providers[0]), opts); err != nil {
 			return err
 		}
 	}

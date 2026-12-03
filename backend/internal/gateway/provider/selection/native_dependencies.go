@@ -8,6 +8,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -23,14 +24,46 @@ import (
 // response state, parameters, and platform model rules needed at each call
 // site.
 
-// modelRejectionSources converts candidates to model-rejection inputs for routing.
-func modelRejectionSources(providers []gatewayprovider.ExecutionProvider) []routing.ModelRejectionSource {
+// modelRejectionSources converts candidates to model-rejection inputs for
+// routing under the supplied request context.
+func modelRejectionSources(ctx context.Context, providers []gatewayprovider.ExecutionProvider) []routing.ModelRejectionSource {
 	sources := make([]routing.ModelRejectionSource, len(providers))
 	for i := range providers {
 		value := &providers[i]
-		sources[i] = gatewayprovider.ModelRejectionProvider(gatewayprovider.ExecutionRecord(value))
+		sources[i] = gatewayprovider.ModelRejectionProvider(ctx, gatewayprovider.ExecutionRecord(value))
 	}
 	return sources
+}
+
+// rejectionPolicy resolves the effective group policy view for rejection
+// diagnostics from groupID, the request context group, or the pricing policy
+// service. Missing or unreadable policies fall back to the context group view
+// when available.
+func rejectionPolicy(ctx context.Context, policies *routing.PricingConfigService, groupID *int64) *routing.GroupPolicyView {
+	var ctxGroup *routing.Group
+	if g, ok := requeststate.GroupFromContext(ctx); ok && routing.IsGroupContextValid(g) {
+		ctxGroup = g
+	}
+	var resolvedID int64
+	if groupID != nil && *groupID > 0 {
+		resolvedID = *groupID
+	} else if ctxGroup != nil {
+		resolvedID = ctxGroup.ID
+	}
+	if policies != nil && resolvedID > 0 {
+		view, err := policies.GetGroupPolicy(ctx, resolvedID)
+		if err != nil {
+			// Policy read errors must not suppress the original model-rejection error;
+			// fall back to any matching context group snapshot.
+			slog.Warn("failed to load group routing policy for model rejection", "group_id", resolvedID, "error", err)
+		} else if view != nil {
+			return view
+		}
+	}
+	if ctxGroup != nil && (groupID == nil || *groupID <= 0 || ctxGroup.ID == *groupID) {
+		return routing.BuildGroupPolicyView(ctxGroup)
+	}
+	return nil
 }
 
 // readSnapshotProvider decodes one cached provider and wraps its record as an

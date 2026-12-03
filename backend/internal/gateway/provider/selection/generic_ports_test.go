@@ -885,6 +885,91 @@ func TestGatewayService_SelectProviderForModelWithPlatform_NoModelSupport(t *tes
 	require.Contains(t, err.Error(), "Available models: claude-3-5-haiku-20241022")
 }
 
+// TestGatewayService_SelectProviderForModelWithPlatform_EffortAndAllowlistRegression
+// configures an effort-only Gemini provider alongside a plain-mapped provider
+// under a group request allowlist. Without effort, requesting an effort-only
+// model reports valid efforts and omits unwhitelisted suffixed models and the
+// rejected model from AvailableModels.
+func TestGatewayService_SelectProviderForModelWithPlatform_EffortAndAllowlistRegression(t *testing.T) {
+	groupID := int64(59)
+	group := &routing.Group{
+		ID:       groupID,
+		Hydrated: true,
+		Status:   routing.StatusActive,
+		RoutingPolicy: routing.GroupRoutingPolicy{
+			Enabled:                true,
+			RestrictModels:         true,
+			RestrictionModelSource: routing.BillingModelSourceRequested,
+			AllowedModels:          []string{"gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon"},
+		},
+	}
+	ctx := requeststate.WithGroup(context.Background(), group)
+	repo := &mockProviderRepoForPlatform{
+		providers: []gatewayprovider.ExecutionProvider{
+			{
+				Record: providercore.Record{
+					LoadLocation: time.LoadLocation, ID: 1,
+					Platform:    capability.PlatformGemini,
+					Priority:    1,
+					Status:      billing.StatusActive,
+					Schedulable: true,
+					Credentials: map[string]any{
+						"effort_model_mapping": map[string]any{
+							"gemini-4-carbon": map[string]any{
+								"low":    "gemini-4-carbon-low",
+								"medium": "gemini-4-carbon-medium",
+								"high":   "gemini-4-carbon-high",
+							},
+							"gemini-4-hydrogen": map[string]any{
+								"low":    "gemini-4-hydrogen-low",
+								"medium": "gemini-4-hydrogen-medium",
+								"high":   "gemini-4-hydrogen-high",
+								"xhigh":  "gemini-4-hydrogen-xhigh",
+							},
+						},
+						"model_whitelist": []any{
+							"gemini-4-carbon-low",
+							"gemini-4-carbon-medium",
+							"gemini-4-carbon-high",
+							"gemini-4-hydrogen-low",
+							"gemini-4-hydrogen-medium",
+							"gemini-4-hydrogen-high",
+							"gemini-4-hydrogen-xhigh",
+						},
+					},
+				},
+			},
+			{
+				Record: providercore.Record{
+					LoadLocation: time.LoadLocation, ID: 2,
+					Platform:    capability.PlatformGemini,
+					Priority:    2,
+					Status:      billing.StatusActive,
+					Schedulable: true,
+					Credentials: map[string]any{
+						"model_mapping": map[string]any{"gemini-4-neon": "gemini-4-neon"},
+					},
+				},
+			},
+		},
+		providersByID: map[int64]*gatewayprovider.ExecutionProvider{},
+	}
+	for i := range repo.providers {
+		repo.providersByID[repo.providers[i].Record.ID] = &repo.providers[i]
+	}
+
+	svc := newGenericSelectionForTest(GenericDependencies{Reads: Reads{Providers: repo}, Shared: Shared{Cache: &mockGatewayCacheForPlatform{}}}, testConfig())
+
+	acc, err := svc.selectProviderForModelWithPlatform(ctx, &groupID, "", "gemini-4-hydrogen", nil, capability.PlatformGemini)
+	require.Error(t, err)
+	require.Nil(t, acc)
+	var modelErr *routing.GroupModelUnsupportedError
+	require.ErrorAs(t, err, &modelErr)
+	require.Equal(t, []string{"low", "medium", "high", "xhigh"}, modelErr.SupportedEfforts)
+	require.Equal(t, []string{"gemini-4-neon"}, modelErr.AvailableModels)
+	require.NotContains(t, modelErr.AvailableModels, "gemini-4-hydrogen")
+}
+
 // TestGatewayService_SelectProviderForModelWithPlatform_ModelRateLimitedNotGroupUnsupported
 // cools down a supporting provider beside one lacking the model. Exhaustion
 // remains ErrNoAvailableProviders, protecting the distinction between current

@@ -339,8 +339,9 @@ func (s *Gemini) selectAdvancedGeminiProvider(
 	return source[selectionOrder[0].Provider]
 }
 
-// groupModelUnsupportedErrorIfApplicable returns a typed model rejection when
-// the relevant configured pool cannot support the requested name. Empty input,
+// groupModelUnsupportedErrorIfApplicable returns a typed model rejection with
+// context group-policy filtering and request effort diagnostics when the
+// relevant configured pool cannot support the requested name. Empty input,
 // blank models, or any supporting relevant provider produces nil for ordinary
 // capacity handling.
 //
@@ -374,7 +375,12 @@ func (s *Gemini) groupModelUnsupportedErrorIfApplicable(ctx context.Context, pro
 	if !hasRelevantProvider {
 		return nil
 	}
-	return routing.NewGroupModelRejection(platform, requestedModel, modelRejectionSources(providers))
+	opts := routing.GroupModelRejectionOptions{
+		Policy:          rejectionPolicy(ctx, nil, nil),
+		RoutingModel:    requestedModel,
+		RequestedEffort: requeststate.RoutingReasoningEffortFromContext(ctx),
+	}
+	return routing.NewGroupModelRejection(platform, requestedModel, modelRejectionSources(ctx, providers), opts)
 }
 
 // buildPreCheckUsageResultMap delegates batch Gemini quota observation for this
