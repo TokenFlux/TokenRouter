@@ -4,6 +4,7 @@ import { nextTick } from 'vue'
 
 import UsageRankingView from '../UsageRankingView.vue'
 import DateRangePicker from '@/components/common/DateRangePicker.vue'
+import { resolveRollingRange } from '@/utils/dateRange'
 
 // UsageRankingView.spec.ts tests ranking presentation and browser-local day changes.
 // A substituted endpoint records date bounds and controls response ordering, while
@@ -467,5 +468,51 @@ describe('UsageRankingView', () => {
     document.dispatchEvent(new Event('visibilitychange'))
     await flushPromises()
     expect(getRanking).toHaveBeenCalledOnce()
+  })
+
+  // Selecting a rolling preset must display hour-minute endpoints in the header even when
+  // the backend echoes truncated calendar dates, and clicking Refresh must resample the
+  // rolling range to the current clock.
+  it('displays hour-minute range labels and resamples rolling presets on manual refresh', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    vi.setSystemTime(new Date(2026, 11, 3, 19, 30, 0))
+    getRanking.mockResolvedValue({
+      ranking: [
+        {
+          rank: 1,
+          user_id: 7,
+          display_name: 'ranked-user',
+          avatar_url: '',
+          total_tokens: 100,
+        },
+      ],
+      start_date: '2026-12-03',
+      end_date: '2026-12-03',
+      limit: 20,
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const initialRange = resolveRollingRange('last15Minutes')
+    wrapper.findComponent(DateRangePicker).vm.$emit('change', {
+      startDate: initialRange.startDate,
+      endDate: initialRange.endDate,
+      preset: 'last15Minutes',
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('2026-12-03 19:15 - 2026-12-03 19:30')
+
+    vi.setSystemTime(new Date(2026, 11, 3, 19, 35, 0))
+    const refreshedRange = resolveRollingRange('last15Minutes')
+    await wrapper.get('button[title="Refresh"]').trigger('click')
+    await flushPromises()
+
+    expect(getRanking).toHaveBeenLastCalledWith({
+      start_date: refreshedRange.startDate,
+      end_date: refreshedRange.endDate,
+    })
+    expect(wrapper.text()).toContain('2026-12-03 19:20 - 2026-12-03 19:35')
   })
 })

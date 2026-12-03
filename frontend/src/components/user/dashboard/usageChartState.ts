@@ -2,6 +2,11 @@ import { computed, inject, provide, ref, type InjectionKey } from 'vue'
 import { usageAPI } from '@/api/usage'
 import type { ModelStat, TrendDataPoint } from '@/api/usage.types'
 import {
+  isRollingRangePreset,
+  resolveRollingRange,
+  type RollingRangePreset,
+} from '@/utils/dateRange'
+import {
   bucketKeys,
   fillTrendBuckets,
   formatDayKey,
@@ -41,14 +46,21 @@ export const USAGE_RANGE_PRESETS: PresetRange[] = ['today', '24h', '7d', '30d']
 // STORAGE_KEY names the browser preference entry shared by metric selection and the
 // remembered preset range.
 const STORAGE_KEY = 'dashboard-usage-chart'
-// PICKER_PRESET_MAP translates picker shortcuts into aligned ranges because its date-only
-// last24Hours endpoints would otherwise cover two calendar days.
+// PICKER_PRESET_MAP translates picker shortcuts into persisted dashboard presets so
+// last24Hours stays on the hour-aligned 24h chart mode across reloads.
 const PICKER_PRESET_MAP: Record<string, PresetRange> = {
   today: 'today',
   last24Hours: '24h',
   '7days': '7d',
   '30days': '30d',
 }
+
+// isLocalMidnight reports whether date falls exactly on local 00:00:00.000.
+const isLocalMidnight = (date: Date): boolean =>
+  date.getHours() === 0 &&
+  date.getMinutes() === 0 &&
+  date.getSeconds() === 0 &&
+  date.getMilliseconds() === 0
 
 // readSavedState reads validated metric and preset preferences from browser storage.
 // Missing, malformed, or inaccessible storage uses tokens and today, keeping chart
@@ -78,12 +90,16 @@ const readSavedState = (): {
 // and missing model data clears the ranking. Custom dates remain local to this instance,
 // while metric and preset choices are saved for later visits.
 export function createUsageChartState() {
-  // saved initializes metric and rangePreset; customRange and activeRange retain the current
-  // page selection while results and loading flags below describe its latest published batch.
+  // saved initializes metric and rangePreset; customRange, activeRollingPreset, and
+  // activeRange retain the current page selection while results and loading flags below
+  // describe its latest published batch.
   const saved = readSavedState()
   const metric = ref<UsageMetric>(saved.metric)
   const rangePreset = ref<UsageRangePreset>(saved.range)
   const customRange = ref<UsageRange | null>(null)
+  // activeRollingPreset tracks temporary sub-day rolling selections (last15Minutes /
+  // last30Minutes) so manual refresh resamples from now without overwriting saved presets.
+  const activeRollingPreset = ref<RollingRangePreset | null>(null)
   const activeRange = ref<UsageRange>(resolvePresetRange(saved.range))
 
   const loading = ref(false)
@@ -101,10 +117,25 @@ export function createUsageChartState() {
 
   const filterState = useUsageChartFilters()
 
-  // The picker displays inclusive calendar dates, so subtract one millisecond from
-  // the exclusive end before deriving its visible final date.
-  const pickerStart = computed(() => formatDayKey(activeRange.value.startAt))
-  const pickerEnd = computed(() => formatDayKey(new Date(activeRange.value.endAt.getTime() - 1)))
+  // Calendar-aligned intervals (today, 7d, 30d, and midnight-to-midnight custom ranges)
+  // feed inclusive YYYY-MM-DD bounds to the picker. Rolling 24h and sub-day custom ranges
+  // emit local timestamps so DateRangePicker preserves Last 24 Hours and minute labels.
+  const isCalendarAlignedRange = computed(
+    () =>
+      rangePreset.value !== '24h' &&
+      isLocalMidnight(activeRange.value.startAt) &&
+      isLocalMidnight(activeRange.value.endAt),
+  )
+  const pickerStart = computed(() =>
+    isCalendarAlignedRange.value
+      ? formatDayKey(activeRange.value.startAt)
+      : formatQueryTime(activeRange.value.startAt),
+  )
+  const pickerEnd = computed(() =>
+    isCalendarAlignedRange.value
+      ? formatDayKey(new Date(activeRange.value.endAt.getTime() - 1))
+      : formatQueryTime(activeRange.value.endAt),
+  )
 
   // saveState persists the selected metric and last shortcut range for later visits. A
   // custom interval retains the previously saved shortcut, and unavailable storage leaves
@@ -196,13 +227,25 @@ export function createUsageChartState() {
     modelsLoaded.value = true
   }
 
-  // load recomputes the active shortcut interval or uses the retained custom interval, then
-  // loads usage. Active filters additionally trigger an unfiltered model-choice query so
-  // available options cover the selected range.
+  // load recomputes the active shortcut or temporary rolling minute preset, or uses the
+  // retained fixed custom interval, then loads usage. Active filters additionally trigger
+  // an unfiltered model-choice query so available options cover the selected range.
   const load = async () => {
-    // Recompute shortcut dates on refresh so a long-lived page follows the current
-    // hour or day; a user-selected custom interval retains its chosen endpoints.
-    const range = customRange.value ?? resolvePresetRange(rangePreset.value as PresetRange)
+    let range: UsageRange
+    if (activeRollingPreset.value) {
+      // Resample temporary rolling minute presets on refresh so dashboard charts follow
+      // the latest clock without overwriting the persisted browser shortcut preference.
+      const rolling = resolveRollingRange(activeRollingPreset.value)
+      range =
+        resolveCustomRange(rolling.startDate, rolling.endDate) ??
+        customRange.value ??
+        resolvePresetRange(rangePreset.value as PresetRange)
+      customRange.value = range
+    } else {
+      // Recompute shortcut dates on refresh so a long-lived page follows the current
+      // hour or day; a user-selected custom interval retains its chosen endpoints.
+      range = customRange.value ?? resolvePresetRange(rangePreset.value as PresetRange)
+    }
     activeRange.value = range
     const tasks = [loadTrend(range)]
     if (filterState.activeCount.value > 0) tasks.push(filterState.loadModelOptions(range))
@@ -228,22 +271,22 @@ export function createUsageChartState() {
     saveState()
   }
 
-  // selectPreset replaces any custom interval with the selected shortcut and persists that
-  // choice. Loading recalculates its dates using the current clock before requesting
-  // dashboard usage data.
+  // selectPreset replaces any custom or temporary rolling interval with the selected
+  // shortcut and persists that choice. Loading recalculates its dates using the current
+  // clock before requesting dashboard usage data.
   const selectPreset = (value: PresetRange) => {
     rangePreset.value = value
     customRange.value = null
+    activeRollingPreset.value = null
     saveState()
     void load()
   }
 
   // selectCustomRange accepts picker dates and an optional shortcut identity. Known picker
   // shortcuts reuse preset selection so their aligned interval is retained across refreshes.
-  // Other inputs are validated as custom dates; invalid or reversed intervals leave the
-  // existing selection intact. Valid custom intervals stay in this state instance and
-  // trigger loading, while date-only end values include the entire selected day through the
-  // range converter.
+  // Temporary rolling minute presets retain their preset identity for refresh resampling
+  // without changing saved storage, while invalid or reversed intervals leave existing
+  // state intact.
   const selectCustomRange = (range: {
     startDate: string // Inclusive picker start text.
     endDate: string // Picker end date or instant.
@@ -257,6 +300,7 @@ export function createUsageChartState() {
     const resolved = resolveCustomRange(range.startDate, range.endDate)
     if (!resolved) return
     rangePreset.value = 'custom'
+    activeRollingPreset.value = isRollingRangePreset(range.preset) ? range.preset : null
     customRange.value = resolved
     void load()
   }
@@ -268,10 +312,12 @@ export function createUsageChartState() {
     selectCustomRange({ startDate: date, endDate: date, preset: null })
   }
 
-  // selectedDay exposes the date highlighted by the heatmap when a custom range covers
-  // exactly one local day.
+  // selectedDay exposes the date highlighted by the heatmap when a calendar-aligned custom
+  // range covers exactly one local day.
   const selectedDay = computed(() =>
-    rangePreset.value === 'custom' && pickerStart.value === pickerEnd.value
+    rangePreset.value === 'custom' &&
+    isCalendarAlignedRange.value &&
+    pickerStart.value === pickerEnd.value
       ? pickerStart.value
       : null,
   )

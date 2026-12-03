@@ -316,6 +316,13 @@ import type {
 import type { AdminUser } from '@/api/admin/users.types'
 import type { AdminUsageStatsResponse, AdminUsageQueryParams } from '@/api/admin/usage'
 import type { UsageExportFilterLabel } from '@/types/ui'
+import {
+  getGranularityForRange,
+  isRollingRangePreset,
+  rangeEndpointToRFC3339,
+  resolveRollingRange,
+  type RollingRangePreset,
+} from '@/utils/dateRange'
 
 // UsageView.vue loads administrator usage records, summaries, distributions, and error
 // views under shared filters. Request-ID list and summary queries omit date predicates,
@@ -474,54 +481,13 @@ const granularityOptions = computed(() => [
   { value: 'day', label: t('admin.dashboard.day') },
   { value: 'hour', label: t('admin.dashboard.hour') },
 ])
-// formatLD formats browser-local calendar components as a year-month-day date string.
-const formatLD = (d: Date) => {
-  const year = d.getFullYear()
-  const month = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
-// getLast24HoursRangeDates returns local calendar dates around the last twenty-four hours.
-// The resulting day strings describe calendar endpoints, so downstream date queries may
-// cover more than exactly twenty-four hours.
-const getLast24HoursRangeDates = (): {
-  start: string // beginning local calendar date
-  end: string // ending local calendar date
-} => {
-  const end = new Date()
-  // Subtract an elapsed day before formatting local calendar endpoints.
-  const start = new Date(end.getTime() - 24 * 60 * 60 * 1000)
-  return {
-    start: formatLD(start),
-    end: formatLD(end),
-  }
-}
-// getGranularityForRange chooses hourly buckets for ranges no longer than one day.
-// Date-only strings are interpreted at local midnight, invalid endpoints select daily
-// buckets, and longer ranges use daily buckets.
-const getGranularityForRange = (start: string, end: string): 'day' | 'hour' => {
-  // parseRangePoint reads an endpoint timestamp, interpreting date-only input at local
-  // midnight. Invalid dates return null so the enclosing granularity selection can choose
-  // its daily default safely.
-  const parseRangePoint = (value: string) => {
-    const timestamp = new Date(value.length === 10 ? `${value}T00:00:00` : value).getTime()
-    return Number.isFinite(timestamp) ? timestamp : null
-  }
-  const startTime = parseRangePoint(start)
-  const endTime = parseRangePoint(end)
-  if (startTime === null || endTime === null) return 'day'
-  // Round partial elapsed days upward before choosing hourly or daily
-  // buckets.
-  const daysDiff = Math.ceil((endTime - startTime) / (1000 * 60 * 60 * 24))
-  return daysDiff <= 1 ? 'hour' : 'day'
-}
-// defaultRange initializes both calendar endpoints from now and the instant twenty-four
-// hours earlier in browser local time.
-const defaultRange = getLast24HoursRangeDates()
-// Date state supplies the selected calendar range to filters and determines trend
-// granularity when the range changes.
-const startDate = ref(defaultRange.start)
-const endDate = ref(defaultRange.end)
+// defaultRange initializes both endpoints from a trailing 24-hour local timestamp window.
+const defaultRange = resolveRollingRange('last24Hours')
+// Date state supplies the selected range to filters and tracks any active rolling window
+// so manual refreshes advance its endpoints without drifting during paging or sorting.
+const startDate = ref(defaultRange.startDate)
+const endDate = ref(defaultRange.endDate)
+const activeRollingPreset = ref<RollingRangePreset | null>('last24Hours')
 // requestDateParams removes both date predicates when a request ID is selected. Otherwise
 // it returns an empty override object so the existing selected dates remain in the query.
 const requestDateParams = () =>
@@ -571,13 +537,16 @@ const getNumericQueryValue = (
 }
 
 // applyRouteQueryFilters imports initial date and user values from the route. Supplied date
-// endpoints replace the default range individually, then filter dates and trend granularity
-// follow the resulting selection.
+// endpoints replace the default range individually and clear automatic rolling-window
+// resampling so explicit route dates stay fixed across manual refreshes.
 const applyRouteQueryFilters = () => {
   const queryStartDate = getSingleQueryValue(route.query.start_date)
   const queryEndDate = getSingleQueryValue(route.query.end_date)
   const queryUserId = getNumericQueryValue(route.query.user_id)
 
+  if (queryStartDate || queryEndDate) {
+    activeRollingPreset.value = null
+  }
   if (queryStartDate) {
     startDate.value = queryStartDate
   }
@@ -627,14 +596,15 @@ const loadRouteUserFilterLabel = async () => {
   }
 }
 
-// onDateRangeChange synchronizes the displayed dates with query filters and chooses trend
-// granularity. It then applies filters, resetting record pagination before dependent usage
-// requests start using the new range.
+// onDateRangeChange synchronizes the displayed dates with query filters, tracks whether a
+// rolling preset is active, and chooses trend granularity. It then applies filters,
+// resetting record pagination before dependent usage requests start using the new range.
 const onDateRangeChange = (range: {
-  startDate: string // beginning calendar date
-  endDate: string // ending calendar date
+  startDate: string // beginning local date or timestamp
+  endDate: string // ending local date or timestamp
   preset: string | null // optional date preset identifier
 }) => {
+  activeRollingPreset.value = isRollingRangePreset(range.preset) ? range.preset : null
   startDate.value = range.startDate
   endDate.value = range.endDate
   filters.value = {
@@ -941,25 +911,40 @@ const applyFilters = () => {
     errRows.value = []
   }
 }
-// refreshData refreshes usage sections and forces fresh summary and model data. It also
-// reloads active errors and an already mounted ranking, leaving each operation to manage
-// its own completion.
+// refreshData resamples any active rolling range, then refreshes usage sections and forces
+// fresh summary and model data. It also reloads active errors and an already mounted
+// ranking when its props did not change, leaving each operation to manage its own completion.
 const refreshData = () => {
+  let rangeChanged = false
+  if (activeRollingPreset.value) {
+    const refreshed = resolveRollingRange(activeRollingPreset.value)
+    rangeChanged = startDate.value !== refreshed.startDate || endDate.value !== refreshed.endDate
+    startDate.value = refreshed.startDate
+    endDate.value = refreshed.endDate
+    filters.value = {
+      ...filters.value,
+      start_date: refreshed.startDate,
+      end_date: refreshed.endDate,
+    }
+  }
   invalidateModelStatsCache()
   loadLogs()
   loadStats(true)
   loadModelStats(modelDistributionSource.value, true)
   loadChartData()
   if (activeTab.value === 'errors') loadAdminErrors()
-  if (rankingMounted.value) rankingRef.value?.reload()
+  // UserTokenRanking reloads automatically when startDate/endDate props change; invoke
+  // reload explicitly only when endpoints stayed unchanged to avoid duplicate requests.
+  if (rankingMounted.value && !rangeChanged) rankingRef.value?.reload()
 }
-// resetFilters restores the local last-day range and clears query predicates. It
-// recalculates granularity and applies the resulting selection so list, summary, model, and
-// visible error queries use matching filters.
+// resetFilters restores the rolling 24-hour timestamp range and clears query predicates.
+// It recalculates granularity and applies the resulting selection so list, summary, model,
+// and visible error queries use matching filters.
 const resetFilters = () => {
-  const range = getLast24HoursRangeDates()
-  startDate.value = range.start
-  endDate.value = range.end
+  const range = resolveRollingRange('last24Hours')
+  activeRollingPreset.value = 'last24Hours'
+  startDate.value = range.startDate
+  endDate.value = range.endDate
   filters.value = {
     start_date: startDate.value,
     end_date: endDate.value,
@@ -1242,14 +1227,10 @@ const errSortOrder = ref<'asc' | 'desc'>('desc')
 const showErrorModal = ref(false)
 const selectedErrorId = ref<number | null>(null)
 
-// toRFC3339 converts a calendar date into a local day endpoint expressed in UTC. Missing
-// dates return undefined, and the end flag selects the final millisecond of that local day.
-const toRFC3339 = (d: string | undefined, endOfDay = false): string | undefined =>
-  d ? new Date(d + (endOfDay ? 'T23:59:59.999' : 'T00:00:00')).toISOString() : undefined
-
 // loadAdminErrors retrieves administrator error records using supported shared and
-// error-specific predicates. Request-ID searches omit time bounds; failures retain earlier
-// rows and report an error, and loading clears after settlement.
+// error-specific predicates. Request-ID searches omit time bounds, date-only bounds expand
+// to local day boundaries while timestamp bounds convert directly to RFC3339, failures
+// retain earlier rows and report an error, and loading clears after settlement.
 const loadAdminErrors = async () => {
   errLoading.value = true
   try {
@@ -1258,8 +1239,12 @@ const loadAdminErrors = async () => {
       page_size: errPageSize.value,
       view: 'all',
       request_id: filters.value.request_id || undefined,
-      start_time: filters.value.request_id ? undefined : toRFC3339(filters.value.start_date),
-      end_time: filters.value.request_id ? undefined : toRFC3339(filters.value.end_date, true),
+      start_time: filters.value.request_id
+        ? undefined
+        : rangeEndpointToRFC3339(filters.value.start_date),
+      end_time: filters.value.request_id
+        ? undefined
+        : rangeEndpointToRFC3339(filters.value.end_date, { endOfDay: true }),
       user_id: filters.value.user_id ?? undefined,
       api_key_id: filters.value.api_key_id ?? undefined,
       provider_id: filters.value.provider_id ?? undefined,

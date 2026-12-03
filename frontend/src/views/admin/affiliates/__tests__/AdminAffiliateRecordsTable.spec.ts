@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { resolveRollingRange } from '@/utils/dateRange'
 import AdminAffiliateRecordsTable from '../AdminAffiliateRecordsTable.vue'
 
 // AdminAffiliateRecordsTable.spec.ts checks balance-unit and currency rendering across
@@ -77,9 +78,11 @@ const paginated = (items: Record<string, unknown>[]) => ({
 // DataTableStub renders production cell slots for each fixture row, retaining column
 // keys so assertions observe the selected record presentation.
 const DataTableStub = {
+  name: 'DataTable',
   // columns names the production slots and data supplies their rows; the fixture
   // exposes both so assertions exercise the parent cell renderers.
   props: ['columns', 'data'],
+  emits: ['sort'],
   template: `
     <div>
       <div v-for="(row, rowIndex) in data" :key="rowIndex">
@@ -91,6 +94,23 @@ const DataTableStub = {
       </div>
     </div>
   `,
+}
+
+// DateRangePickerStub exposes model props and change events so tests can emit rolling
+// timestamp selections without mounting the full calendar popover.
+const DateRangePickerStub = {
+  name: 'DateRangePicker',
+  props: ['startDate', 'endDate'],
+  emits: ['update:startDate', 'update:endDate', 'change'],
+  template: '<div data-testid="date-range-picker" />',
+}
+
+// PaginationStub exposes page updates so tests can verify paging retains stable bounds.
+const PaginationStub = {
+  name: 'Pagination',
+  props: ['page', 'total', 'pageSize'],
+  emits: ['update:page', 'update:pageSize'],
+  template: '<div data-testid="pagination" />',
 }
 
 // mountTable mounts the selected affiliate record type with slot-rendering table and
@@ -107,7 +127,8 @@ function mountTable(type: 'invites' | 'rebates' | 'transfers') {
             '<div><slot name="filters" /><slot name="table" /><slot name="pagination" /></div>',
         },
         DataTable: DataTableStub,
-        Pagination: true,
+        DateRangePicker: DateRangePickerStub,
+        Pagination: PaginationStub,
         BaseDialog: {
           props: ['show'],
           template: '<div v-if="show" data-testid="overview-dialog"><slot /></div>',
@@ -266,5 +287,96 @@ describe('AdminAffiliateRecordsTable', () => {
     expect(wrapper.get('[data-testid="overview-dialog"]').text()).toContain('积分60.00')
     expect(wrapper.get('[data-testid="overview-dialog"]').text()).toContain('积分360.00')
     expect(wrapper.get('[data-testid="overview-dialog"]').text()).not.toContain('$')
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  // Selecting a rolling preset must send timestamp start_at and end_at parameters. Paging
+  // and sorting must preserve those original bounds to prevent drift, while clicking
+  // manual refresh must resample the rolling window to the latest clock instant.
+  it('passes timestamp bounds, preserves them across paging and sorting, and resamples rolling presets on refresh', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 3, 19, 30, 0))
+    listInviteRecords.mockResolvedValue({
+      items: [
+        {
+          inviter_id: 1,
+          inviter_email: 'inviter@example.com',
+          inviter_username: 'inviter',
+          invitee_id: 2,
+          invitee_email: 'invitee@example.com',
+          invitee_username: 'invitee',
+          aff_code: 'AFF123',
+          total_rebate: 120,
+          created_at: '2026-12-03T11:25:00Z',
+        },
+      ],
+      total: 40,
+      page: 1,
+      page_size: 20,
+    })
+
+    const wrapper = mountTable('invites')
+    await flushPromises()
+
+    const initialRange = resolveRollingRange('last15Minutes')
+    wrapper.findComponent(DateRangePickerStub).vm.$emit('change', {
+      startDate: initialRange.startDate,
+      endDate: initialRange.endDate,
+      preset: 'last15Minutes',
+    })
+    await flushPromises()
+
+    expect(listInviteRecords).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        page: 1,
+        start_at: initialRange.startDate,
+        end_at: initialRange.endDate,
+      }),
+    )
+
+    // Advance the clock and verify pagination and sorting retain the initial timestamp window.
+    vi.setSystemTime(new Date(2026, 11, 3, 19, 36, 0))
+    wrapper.findComponent(PaginationStub).vm.$emit('update:page', 2)
+    await flushPromises()
+
+    expect(listInviteRecords).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        page: 2,
+        start_at: initialRange.startDate,
+        end_at: initialRange.endDate,
+      }),
+    )
+
+    wrapper.findComponent(DataTableStub).vm.$emit('sort', 'total_rebate', 'asc')
+    await flushPromises()
+
+    expect(listInviteRecords).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        page: 1,
+        sort_by: 'total_rebate',
+        sort_order: 'asc',
+        start_at: initialRange.startDate,
+        end_at: initialRange.endDate,
+      }),
+    )
+
+    // Clicking manual refresh must advance start_at and end_at to the new 15-minute window.
+    const refreshedRange = resolveRollingRange('last15Minutes')
+    await wrapper.get('button[title="common.refresh"]').trigger('click')
+    await flushPromises()
+
+    expect(listInviteRecords).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        start_at: refreshedRange.startDate,
+        end_at: refreshedRange.endDate,
+      }),
+    )
+    expect(wrapper.findComponent(DateRangePickerStub).props()).toMatchObject({
+      startDate: refreshedRange.startDate,
+      endDate: refreshedRange.endDate,
+    })
   })
 })

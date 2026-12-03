@@ -418,6 +418,15 @@ import UserErrorRequestsTable from '@/components/user/UserErrorRequestsTable.vue
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
 import { useUsageExportIndicator } from '@/composables/useUsageExportIndicator'
 import { isTeamMissingError } from '@/utils/apiError'
+import {
+  formatLocalDate,
+  getGranularityForRange,
+  isDateOnlyRangeValue,
+  isRollingRangePreset,
+  rangeEndpointToRFC3339,
+  resolveRollingRange,
+  type RollingRangePreset,
+} from '@/utils/dateRange'
 import { requestTypeToLegacyStream } from '@/utils/usageRequestType'
 import type {
   EndpointStat,
@@ -596,28 +605,14 @@ let statsReqSeq = 0
 let modelStatsReqSeq = 0
 let teamStatsReqSeq = 0
 
-// formatLocalDate formats browser-local calendar components for date input fields.
-const formatLocalDate = (date: Date): string =>
-  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-
-// getGranularityForRange uses hourly buckets for local-midnight endpoints at most one day
-// apart. Longer or invalid ranges select daily buckets through the final comparison result
-// used by the chart.
-const getGranularityForRange = (start: string, end: string): 'day' | 'hour' => {
-  const startTime = new Date(`${start}T00:00:00`).getTime()
-  const endTime = new Date(`${end}T00:00:00`).getTime()
-  // Round partial elapsed days upward to choose hourly or daily chart
-  // buckets.
-  return Math.ceil((endTime - startTime) / (1000 * 60 * 60 * 24)) <= 1 ? 'hour' : 'day'
-}
-
 // defaultDate initializes both endpoints to the same browser-local calendar day,
 // so the initial records and charts cover today.
 const defaultDate = formatLocalDate(new Date())
-// Date state supplies the selected calendar range to filters and determines trend
-// granularity when the range changes.
+// Date state supplies the selected range to filters and tracks any active rolling window
+// so manual refreshes resample from now while paging and sorting keep stable bounds.
 const startDate = ref(defaultDate)
 const endDate = ref(defaultDate)
+const activeRollingPreset = ref<RollingRangePreset | null>(null)
 // granularity selects hourly or daily trend buckets, while distribution selectors choose
 // the displayed metric and endpoint source.
 const granularity = ref<'day' | 'hour'>(getGranularityForRange(startDate.value, endDate.value))
@@ -1003,10 +998,17 @@ const resetCurrentFilters = () => {
   applyFilters()
 }
 
-// refreshData reloads usage records and statistics under the current selection. It also
-// requests owner member charts and active error rows; each loader owns its visibility guard
-// and completion state.
+// refreshData resamples an active rolling preset, then reloads usage records and statistics
+// under the current selection. It also requests owner member charts and active error rows;
+// each loader owns its visibility guard and completion state.
 const refreshData = () => {
+  if (activeRollingPreset.value) {
+    const refreshed = resolveRollingRange(activeRollingPreset.value)
+    startDate.value = refreshed.startDate
+    endDate.value = refreshed.endDate
+    filters.value.start_date = refreshed.startDate
+    filters.value.end_date = refreshed.endDate
+  }
   void loadLogs()
   void loadStats()
   void loadModelStats()
@@ -1015,14 +1017,15 @@ const refreshData = () => {
   if (activeTab.value === 'errors') void loadErrors()
 }
 
-// onDateRangeChange synchronizes the displayed dates with query filters and chooses trend
-// granularity. It then applies filters, resetting record pagination before dependent usage
-// requests start using the new range.
+// onDateRangeChange synchronizes the displayed dates with query filters, tracks whether a
+// rolling preset is active, and chooses trend granularity. It then applies filters,
+// resetting record pagination before dependent usage requests start using the new range.
 const onDateRangeChange = (range: {
-  startDate: string // beginning calendar date
-  endDate: string // ending calendar date
+  startDate: string // beginning local date or timestamp
+  endDate: string // ending local date or timestamp
   preset: string | null // optional date preset identifier
 }) => {
+  activeRollingPreset.value = isRollingRangePreset(range.preset) ? range.preset : null
   startDate.value = range.startDate
   endDate.value = range.endDate
   filters.value.start_date = range.startDate
@@ -1476,9 +1479,17 @@ const loadTeamMemberUsage = async () => {
   const seq = ++teamStatsReqSeq
   teamChartsLoading.value = true
   try {
+    // Keep date-only endpoints as calendar dates for the team calendar contract; serialize
+    // timestamp endpoints as explicit-offset RFC3339 so browser and server timezones match.
+    const fromParam = isDateOnlyRangeValue(startDate.value)
+      ? startDate.value
+      : (rangeEndpointToRFC3339(startDate.value) ?? startDate.value)
+    const toParam = isDateOnlyRangeValue(endDate.value)
+      ? endDate.value
+      : (rangeEndpointToRFC3339(endDate.value) ?? endDate.value)
     const series = await teamAPI.memberUsage({
-      from: startDate.value,
-      to: endDate.value,
+      from: fromParam,
+      to: toParam,
     })
     if (seq !== teamStatsReqSeq || ownerScopeKey(teamContext.value) !== targetOwnerKey) return
     teamMemberSeries.value = series.map((member) => ({

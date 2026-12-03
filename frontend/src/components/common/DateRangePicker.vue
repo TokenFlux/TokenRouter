@@ -158,6 +158,13 @@ import MotionTransition from '@/components/common/MotionTransition.vue'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
+import {
+  formatLocalDate,
+  isDateOnlyRangeValue,
+  parseRangeEndpoint,
+  resolveRollingRange,
+  ROLLING_RANGE_DURATION_MS,
+} from '@/utils/dateRange'
 import { getFloatingPanelPosition, type FloatingPanelPosition } from '@/utils/floatingPanel'
 
 // DateRangePicker.vue edits date ranges in a floating calendar with predefined ranges
@@ -167,11 +174,12 @@ import { getFloatingPanelPosition, type FloatingPanelPosition } from '@/utils/fl
 // both endpoints followed by the aggregate change.
 //
 // Two day clicks build a range, with reversed clicks sorted before preset recognition.
-// Date-only presets match exact strings, while minute presets compare elapsed duration
-// and endpoint freshness. Local calendar dates and timestamp strings remain distinct
-// so short presets retain their time components through selection and display. Passing
-// dateOnly hides sub-day and rolling-hour presets, and Escape closes an open calendar
-// during capture so enclosing dialogs stay open.
+// Date-only presets match exact strings, while rolling presets require timestamp
+// endpoints and compare elapsed duration and endpoint freshness. Local calendar dates
+// and timestamp strings remain distinct so rolling presets retain their time components
+// through selection, preset matching, and fallback trigger labels. Passing dateOnly
+// hides sub-day and rolling-hour presets, and Escape closes an open calendar during
+// capture so enclosing dialogs stay open.
 //
 // Calendar highlighting and shortcut bounds follow the browser's current local day.
 // Midnight changes refresh labels without applying a different range; the parent owns
@@ -186,6 +194,9 @@ interface DatePreset {
   labelKey: string // Translated preset label key.
   value: string // Stored option selection value.
   durationMs?: number // Preset elapsed duration milliseconds.
+  // Maximum distance from now allowed for a rolling preset end timestamp to retain its
+  // shortcut label; defaults to DEFAULT_DURATION_END_DRIFT_MS when omitted.
+  maxEndDriftMs?: number
   // Resolves endpoints at invocation; duration presets retain timestamp precision
   // while calendar presets return local date strings.
   getRange: () => {
@@ -294,6 +305,10 @@ const hoverDate = ref<string | null>(null)
 // pixels before the shared floating helper calculates placement.
 const dropdownWidth = 456
 const dropdownMargin = 12
+// DEFAULT_DURATION_END_DRIFT_MS and LAST_24_HOURS_END_DRIFT_MS define how long rolling
+// preset endpoints may age before the trigger falls back to explicit timestamp text.
+const DEFAULT_DURATION_END_DRIFT_MS = 90 * 1000
+const LAST_24_HOURS_END_DRIFT_MS = 60 * 60 * 1000
 
 // dropdownStyle maps the floating helper coordinates to CSS, retaining auto for the
 // unused vertical side and an empty style before measurement.
@@ -317,24 +332,8 @@ const { today, refreshToday } = useLocalDay()
 const tomorrow = computed(() => {
   const d = new Date(`${today.value}T00:00:00`)
   d.setDate(d.getDate() + 1)
-  return formatDateToString(d)
+  return formatLocalDate(d)
 })
-
-// formatDateToString formats a Date using local calendar fields as YYYY-MM-DD.
-const formatDateToString = (date: Date): string => {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
-
-// formatDateTimeToString formats local date and time fields through second precision.
-const formatDateTimeToString = (date: Date): string => {
-  const hours = String(date.getHours()).padStart(2, '0')
-  const minutes = String(date.getMinutes()).padStart(2, '0')
-  const seconds = String(date.getSeconds()).padStart(2, '0')
-  return `${formatDateToString(date)}T${hours}:${minutes}:${seconds}`
-}
 
 // dateInputValue extracts the ten-character calendar prefix for date-only comparisons.
 // Timestamp time components are discarded, while shorter inputs remain unchanged
@@ -344,42 +343,27 @@ const dateInputValue = (value: string): string => {
   return value.slice(0, 10)
 }
 
-// presets defines ordered endpoint resolvers; minute ranges keep timestamp precision,
-// while calendar ranges use inclusive date endpoints and their labels match in this
-// order.
+// presets defines ordered endpoint resolvers; rolling ranges keep second-precision local
+// timestamps, while calendar ranges use inclusive date endpoints and match in this order.
 const presets: DatePreset[] = [
   {
     labelKey: 'dates.last15Minutes',
     value: 'last15Minutes',
-    // The minute preset duration is converted to milliseconds for elapsed-range
-    // matching.
-    durationMs: 15 * 60 * 1000,
+    durationMs: ROLLING_RANGE_DURATION_MS.last15Minutes,
+    maxEndDriftMs: DEFAULT_DURATION_END_DRIFT_MS,
     getRange: () => {
-      const end = new Date()
-      // Resolve both endpoints from one captured instant so the minute preset retains
-      // its intended elapsed duration through local timestamp formatting.
-      const start = new Date(end.getTime() - 15 * 60 * 1000)
-      return {
-        start: formatDateTimeToString(start),
-        end: formatDateTimeToString(end),
-      }
+      const range = resolveRollingRange('last15Minutes')
+      return { start: range.startDate, end: range.endDate }
     },
   },
   {
     labelKey: 'dates.last30Minutes',
     value: 'last30Minutes',
-    // The minute preset duration is converted to milliseconds for elapsed-range
-    // matching.
-    durationMs: 30 * 60 * 1000,
+    durationMs: ROLLING_RANGE_DURATION_MS.last30Minutes,
+    maxEndDriftMs: DEFAULT_DURATION_END_DRIFT_MS,
     getRange: () => {
-      const end = new Date()
-      // Resolve both endpoints from one captured instant so the minute preset retains
-      // its intended elapsed duration through local timestamp formatting.
-      const start = new Date(end.getTime() - 30 * 60 * 1000)
-      return {
-        start: formatDateTimeToString(start),
-        end: formatDateTimeToString(end),
-      }
+      const range = resolveRollingRange('last30Minutes')
+      return { start: range.startDate, end: range.endDate }
     },
   },
   {
@@ -396,23 +380,20 @@ const presets: DatePreset[] = [
     getRange: () => {
       const d = new Date(`${today.value}T00:00:00`)
       d.setDate(d.getDate() - 1)
-      const yesterday = formatDateToString(d)
+      const yesterday = formatLocalDate(d)
       return { start: yesterday, end: yesterday }
     },
   },
   {
     labelKey: 'dates.last24Hours',
     value: 'last24Hours',
+    durationMs: ROLLING_RANGE_DURATION_MS.last24Hours,
+    // Allow up to one hour of endpoint drift so hour-aligned dashboard ranges and pages
+    // open for several minutes continue showing the Last 24 Hours label.
+    maxEndDriftMs: LAST_24_HOURS_END_DRIFT_MS,
     getRange: () => {
-      const end = new Date()
-      // Subtract elapsed milliseconds before date-only formatting; the resulting
-      // calendar endpoints can span browser daylight-saving changes without a fixed
-      // calendar-day count.
-      const start = new Date(end.getTime() - 24 * 60 * 60 * 1000)
-      return {
-        start: formatDateToString(start),
-        end: formatDateToString(end),
-      }
+      const range = resolveRollingRange('last24Hours')
+      return { start: range.startDate, end: range.endDate }
     },
   },
   {
@@ -423,7 +404,7 @@ const presets: DatePreset[] = [
       const d = new Date(`${end}T00:00:00`)
       // Include today as one of the seven calendar days.
       d.setDate(d.getDate() - 6)
-      const start = formatDateToString(d)
+      const start = formatLocalDate(d)
       return { start, end }
     },
   },
@@ -435,7 +416,7 @@ const presets: DatePreset[] = [
       const d = new Date(`${end}T00:00:00`)
       // Include today as one of the fourteen calendar days.
       d.setDate(d.getDate() - 13)
-      const start = formatDateToString(d)
+      const start = formatLocalDate(d)
       return { start, end }
     },
   },
@@ -447,7 +428,7 @@ const presets: DatePreset[] = [
       const d = new Date(`${end}T00:00:00`)
       // Include today as one of the thirty calendar days.
       d.setDate(d.getDate() - 29)
-      const start = formatDateToString(d)
+      const start = formatLocalDate(d)
       return { start, end }
     },
   },
@@ -456,7 +437,7 @@ const presets: DatePreset[] = [
     value: 'thisMonth',
     getRange: () => {
       const now = new Date(`${today.value}T00:00:00`)
-      const start = formatDateToString(new Date(now.getFullYear(), now.getMonth(), 1))
+      const start = formatLocalDate(new Date(now.getFullYear(), now.getMonth(), 1))
       return { start, end: today.value }
     },
   },
@@ -465,8 +446,8 @@ const presets: DatePreset[] = [
     value: 'lastMonth',
     getRange: () => {
       const now = new Date(`${today.value}T00:00:00`)
-      const start = formatDateToString(new Date(now.getFullYear(), now.getMonth() - 1, 1))
-      const end = formatDateToString(new Date(now.getFullYear(), now.getMonth(), 0))
+      const start = formatLocalDate(new Date(now.getFullYear(), now.getMonth() - 1, 1))
+      const end = formatLocalDate(new Date(now.getFullYear(), now.getMonth(), 0))
       return { start, end }
     },
   },
@@ -517,10 +498,7 @@ const displayValue = computed(() => {
   }
 
   if (committed.start && committed.end) {
-    if (committed.start === committed.end) {
-      return formatDate(committed.start)
-    }
-    return `${formatDate(committed.start)} - ${formatDate(committed.end)}`
+    return formatTriggerRange(committed.start, committed.end)
   }
 
   return t('dates.selectDateRange')
@@ -534,12 +512,77 @@ const parseLocalDate = (dateStr: string): Date => {
   return new Date(`${dateInputValue(dateStr)}T00:00:00`)
 }
 
-// formatDate formats the local calendar date with a localized month and day.
-const formatDate = (dateStr: string): string => {
-  return parseLocalDate(dateStr).toLocaleDateString(dateLocale.value, {
+// formatMonthDay formats a Date with a localized browser-local month and day.
+const formatMonthDay = (date: Date): string => {
+  return date.toLocaleDateString(dateLocale.value, {
     month: 'short',
     day: 'numeric',
   })
+}
+
+// formatDate formats the local calendar date with a localized month and day.
+const formatDate = (dateStr: string): string => {
+  return formatMonthDay(parseLocalDate(dateStr))
+}
+
+// formatClockTime formats a Date's browser-local hour and minute as HH:mm.
+const formatClockTime = (date: Date): string => {
+  const hours = String(date.getHours()).padStart(2, '0')
+  const minutes = String(date.getMinutes()).padStart(2, '0')
+  return `${hours}:${minutes}`
+}
+
+// describeTriggerEndpoint derives consistent calendar-day, date-label, and optional clock
+// fields for one trigger bound. Timestamp endpoints format both date and HH:mm from the
+// same parsed local Date so RFC3339 inputs crossing local midnight stay aligned.
+const describeTriggerEndpoint = (
+  value: string,
+): {
+  dayKey: string // Local YYYY-MM-DD key used to detect shared calendar days.
+  dateLabel: string // Localized month-and-day display label.
+  timeLabel: string // Browser-local HH:mm text, or empty for date-only values.
+} => {
+  if (!isDateOnlyRangeValue(value)) {
+    const parsed = parseRangeEndpoint(value)
+    if (parsed) {
+      return {
+        dayKey: formatLocalDate(parsed),
+        dateLabel: formatMonthDay(parsed),
+        timeLabel: formatClockTime(parsed),
+      }
+    }
+  }
+  return {
+    dayKey: dateInputValue(value),
+    dateLabel: formatDate(value),
+    timeLabel: '',
+  }
+}
+
+// formatTriggerRange renders fallback trigger text when no preset matches committed
+// endpoints. Timestamp ranges format date and HH:mm from each parsed local instant and
+// collapse endpoints sharing a local calendar day into one date prefix plus both times.
+const formatTriggerRange = (start: string, end: string): string => {
+  const startInfo = describeTriggerEndpoint(start)
+  const endInfo = describeTriggerEndpoint(end)
+  if (start === end) {
+    return startInfo.timeLabel
+      ? `${startInfo.dateLabel} ${startInfo.timeLabel}`
+      : startInfo.dateLabel
+  }
+  if (!startInfo.timeLabel && !endInfo.timeLabel) {
+    return `${startInfo.dateLabel} - ${endInfo.dateLabel}`
+  }
+  if (startInfo.dayKey === endInfo.dayKey && startInfo.timeLabel && endInfo.timeLabel) {
+    return `${startInfo.dateLabel} ${startInfo.timeLabel} - ${endInfo.timeLabel}`
+  }
+  const startLabel = startInfo.timeLabel
+    ? `${startInfo.dateLabel} ${startInfo.timeLabel}`
+    : startInfo.dateLabel
+  const endLabel = endInfo.timeLabel
+    ? `${endInfo.dateLabel} ${endInfo.timeLabel}`
+    : endInfo.dateLabel
+  return `${startLabel} - ${endLabel}`
 }
 
 // formatSummaryDate formats a summary with year and optional hour-minute text. Empty
@@ -582,7 +625,7 @@ const canGoNextMonth = computed(() => {
   if (!viewMonth.value) return false
   const next = parseLocalDate(viewMonth.value)
   next.setMonth(next.getMonth() + 1)
-  return formatDateToString(next) <= tomorrow.value
+  return formatLocalDate(next) <= tomorrow.value
 })
 
 const highlightRange = computed(() => {
@@ -620,7 +663,7 @@ const calendarCells = computed<CalendarCell[]>(() => {
       }
     }
     const current = new Date(first.getFullYear(), first.getMonth(), day)
-    const date = formatDateToString(current)
+    const date = formatLocalDate(current)
     const hasRange = !!start && !!end
     return {
       key: date,
@@ -641,15 +684,13 @@ const calendarCells = computed<CalendarCell[]>(() => {
 // unset selection.
 const showMonthOf = (value: string) => {
   const base = value ? parseLocalDate(value) : new Date()
-  viewMonth.value = formatDateToString(new Date(base.getFullYear(), base.getMonth(), 1))
+  viewMonth.value = formatLocalDate(new Date(base.getFullYear(), base.getMonth(), 1))
 }
 
 // shiftMonth moves the calendar view by the supplied month offset.
 const shiftMonth = (offset: number) => {
   const current = parseLocalDate(viewMonth.value)
-  viewMonth.value = formatDateToString(
-    new Date(current.getFullYear(), current.getMonth() + offset, 1),
-  )
+  viewMonth.value = formatLocalDate(new Date(current.getFullYear(), current.getMonth() + offset, 1))
 }
 
 // selectDay advances the two-click range draft and recognizes completed ranges. The
@@ -692,11 +733,8 @@ const isPresetActive = (preset: DatePreset): boolean => {
 // comparison. Empty strings and invalid Date results become null, allowing duration
 // matching to reject unusable endpoints safely.
 const parseRangeTime = (value: string): number | null => {
-  if (!value) return null
-  const timestamp = new Date(value.length === 10 ? `${value}T00:00:00` : value).getTime()
-  // Convert an unparseable endpoint to null so duration matching rejects it before
-  // subtracting endpoints or comparing the result with preset tolerances.
-  return Number.isFinite(timestamp) ? timestamp : null
+  const parsed = parseRangeEndpoint(value)
+  return parsed ? parsed.getTime() : null
 }
 
 // selectPreset copies a freshly resolved preset into the local range draft. It clears
@@ -720,17 +758,23 @@ const selectPreset = (preset: DatePreset) => {
 }
 
 // presetMatchesRange checks whether supplied endpoints still represent a particular preset.
-// Date-only presets compare endpoint strings exactly, while duration presets parse
-// both timestamps and reject invalid endpoints.
+// Date-only presets compare endpoint strings exactly, while rolling duration presets reject
+// date-only strings and verify parsed timestamp endpoints.
 //
 // Duration matching combines the elapsed range length with the age of its end: the
-// duration may drift by one second, and the endpoint may be at most ninety seconds
-// from now. Both conditions are needed so an older interval with the same length does
-// not keep a recent-range label.
+// duration may drift by one second, and the endpoint may be at most the preset's freshness
+// window from now. Rejecting date-only strings prevents a manual two-day selection near
+// midnight from matching last24Hours.
 const presetMatchesRange = (preset: DatePreset, start: string, end: string): boolean => {
-  const range = preset.getRange()
   if (!preset.durationMs) {
+    const range = preset.getRange()
     return range.start === start && range.end === end
+  }
+
+  // Rolling presets represent timestamp intervals; reject date-only endpoints so manual
+  // two-day calendar selections never inherit a rolling-hour label near midnight.
+  if (isDateOnlyRangeValue(start) || isDateOnlyRangeValue(end)) {
+    return false
   }
 
   const startMs = parseRangeTime(start)
@@ -739,9 +783,10 @@ const presetMatchesRange = (preset: DatePreset, start: string, end: string): boo
 
   const durationDrift = Math.abs(endMs - startMs - preset.durationMs)
   const endDrift = Math.abs(Date.now() - endMs)
-  // Allow one second of duration drift and ninety seconds of endpoint age, so recent
-  // minute ranges keep their label while stale equal-length ranges do not.
-  return durationDrift <= 1000 && endDrift <= 90 * 1000
+  const maxEndDrift = preset.maxEndDriftMs ?? DEFAULT_DURATION_END_DRIFT_MS
+  // Allow one second of duration drift and the preset's endpoint freshness window so active
+  // rolling ranges keep their label while stale equal-length ranges fall back to timestamps.
+  return durationDrift <= 1000 && endDrift <= maxEndDrift
 }
 
 // findMatchingPreset identifies the first available shortcut matching supplied endpoints.

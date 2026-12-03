@@ -74,6 +74,31 @@ describe('timezone utilities', () => {
     expect(dateRangeToHalfOpenLocalRange('2026-02-30', '2026-03-02')).toBeNull()
   })
 
+  // Inheriting rolling or sub-day timestamp ranges from usage pages must preserve
+  // second-precision half-open bounds instead of falling back to today's full day,
+  // while equal, reversed, or invalid timestamps return null.
+  it('preserves local timestamp ranges and rejects equal or reversed timestamp spans', () => {
+    expect(dateRangeToHalfOpenLocalRange('2026-12-02T19:30:00', '2026-12-03T19:30:00')).toEqual({
+      startLocal: '2026-12-02T19:30:00',
+      endLocal: '2026-12-03T19:30:00',
+    })
+    expect(dateRangeToHalfOpenLocalRange('2026-12-03T18:45', '2026-12-03T19:00')).toEqual({
+      startLocal: '2026-12-03T18:45:00',
+      endLocal: '2026-12-03T19:00:00',
+    })
+    expect(dateRangeToHalfOpenLocalRange('2026-12-03', '2026-12-03T19:00:00')).toEqual({
+      startLocal: '2026-12-03T00:00:00',
+      endLocal: '2026-12-03T19:00:00',
+    })
+    expect(dateRangeToHalfOpenLocalRange('2026-12-03T10:00:00', '2026-12-03')).toEqual({
+      startLocal: '2026-12-03T10:00:00',
+      endLocal: '2026-12-04T00:00:00',
+    })
+    expect(dateRangeToHalfOpenLocalRange('2026-12-03T19:00:00', '2026-12-03T19:00:00')).toBeNull()
+    expect(dateRangeToHalfOpenLocalRange('2026-12-03T19:30:00', '2026-12-03T19:00:00')).toBeNull()
+    expect(dateRangeToHalfOpenLocalRange('2026-02-30T10:00:00', '2026-03-01T10:00:00')).toBeNull()
+  })
+
   // Wall-clock timestamps immediately after a daylight-saving spring-forward transition
   // differ in offset from the naive UTC interpretation of the same numbers. Two-pass
   // convergence must resolve 2026-03-08 03:30:00 in New York to EDT (-04:00) at 07:30Z.

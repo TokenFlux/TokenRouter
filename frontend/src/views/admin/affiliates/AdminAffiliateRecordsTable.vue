@@ -23,7 +23,7 @@
               class="btn btn-secondary shrink-0 btn-icon"
               :disabled="loading"
               :title="t('common.refresh')"
-              @click="loadRecords"
+              @click="refreshRecords"
             >
               <Icon name="refresh" size="sm" :class="loading ? 'animate-spin' : ''" />
             </button>
@@ -219,6 +219,11 @@ import type { PaginatedResponse } from '@/api/common.types'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
 import { formatPaymentAmount } from '@/utils/payment/currency'
 import { extractI18nErrorMessage } from '@/utils/apiError'
+import {
+  isRollingRangePreset,
+  resolveRollingRange,
+  type RollingRangePreset,
+} from '@/utils/dateRange'
 import { formatDateTime as formatDisplayDateTime } from '@/utils/format'
 
 // AdminAffiliateRecordsTable.vue displays invitation, rebate, or transfer records using
@@ -259,6 +264,9 @@ const filters = reactive({
 })
 const dateRangeStart = ref('')
 const dateRangeEnd = ref('')
+// activeRollingPreset tracks whether a rolling shortcut is selected so manual refresh
+// advances its window while paging, sorting, and search retain stable bounds.
+const activeRollingPreset = ref<RollingRangePreset | null>(null)
 const pagination = reactive({
   page: 1, // requested page number
   page_size: 20, // requested row count
@@ -440,15 +448,32 @@ function debounceLoad() {
   debounceTimer = setTimeout(() => reloadFromFirstPage(), 300)
 }
 
-// handleDateRangeChange applies picker dates and reloads records from the first page.
+// handleDateRangeChange applies picker endpoints, updates rolling-preset tracking, and
+// reloads records from the first page.
 function handleDateRangeChange(range: {
-  startDate: string // first selected date
-  endDate: string // last selected date
+  startDate: string // first selected date or timestamp
+  endDate: string // last selected date or timestamp
   preset: string | null // selected date preset
 }) {
+  activeRollingPreset.value = isRollingRangePreset(range.preset) ? range.preset : null
+  dateRangeStart.value = range.startDate
+  dateRangeEnd.value = range.endDate
   filters.start_at = range.startDate
   filters.end_at = range.endDate
   reloadFromFirstPage()
+}
+
+// refreshRecords resamples an active rolling preset before reloading the current page so
+// manual refresh includes recent records while pagination and sorting keep stable bounds.
+function refreshRecords() {
+  if (activeRollingPreset.value) {
+    const refreshed = resolveRollingRange(activeRollingPreset.value)
+    dateRangeStart.value = refreshed.startDate
+    dateRangeEnd.value = refreshed.endDate
+    filters.start_at = refreshed.startDate
+    filters.end_at = refreshed.endDate
+  }
+  void loadRecords()
 }
 
 // reloadFromFirstPage resets pagination before starting a fresh affiliate record

@@ -436,6 +436,12 @@ import {
   Filler,
 } from 'chart.js'
 import { Line } from 'vue-chartjs'
+import {
+  getGranularityForRange,
+  isRollingRangePreset,
+  resolveRollingRange,
+  type RollingRangePreset,
+} from '@/utils/dateRange'
 import { formatTokens } from '@/utils/format'
 import {
   useChartTheme,
@@ -494,34 +500,13 @@ let usersTrendLoadSeq = 0
 let rankingLoadSeq = 0
 const rankingLimit = 12
 
-// formatLocalDate returns a calendar date using the browser's local timezone.
-const formatLocalDate = (date: Date): string => {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-}
-
-// getLast24HoursRangeDates returns local calendar dates spanning the previous 24 hours.
-// The result truncates clock time because the date controls and dashboard endpoints
-// receive date strings for their selected range.
-const getLast24HoursRangeDates = (): {
-  start: string // first local date
-  end: string // last local date
-} => {
-  const end = new Date()
-  // Subtract one fixed 24-hour interval before reducing the endpoints to local
-  // calendar dates for the date picker.
-  const start = new Date(end.getTime() - 24 * 60 * 60 * 1000)
-  return {
-    start: formatLocalDate(start),
-    end: formatLocalDate(end),
-  }
-}
-
-// Date inputs start with the previous 24 hours represented as local calendar dates and
-// hourly chart granularity.
+// Date inputs start with a trailing 24-hour local timestamp window and hourly chart
+// granularity; activeRollingPreset tracks whether manual refreshes resample from now.
 const granularity = ref<'day' | 'hour'>('hour')
-const defaultRange = getLast24HoursRangeDates()
-const startDate = ref(defaultRange.start)
-const endDate = ref(defaultRange.end)
+const defaultRange = resolveRollingRange('last24Hours')
+const startDate = ref(defaultRange.startDate)
+const endDate = ref(defaultRange.endDate)
+const activeRollingPreset = ref<RollingRangePreset | null>('last24Hours')
 
 // The granularity selector maps supported day and hour bucket values to translated
 // labels for chart requests.
@@ -735,26 +720,17 @@ const goToUserUsage = (item: UserSpendingRankingItem) => {
   })
 }
 
-// onDateRangeChange chooses hourly granularity for ranges of at most one day. Longer
-// ranges select daily buckets, and all chart request families reload using the date
-// refs updated by the picker.
+// onDateRangeChange records whether a rolling preset is active, chooses hourly or daily
+// chart granularity from the selected endpoints, and reloads all chart request families.
 const onDateRangeChange = (range: {
-  startDate: string // first selected date
-  endDate: string // last selected date
+  startDate: string // first selected date or timestamp
+  endDate: string // last selected date or timestamp
   preset: string | null // selected date preset
 }) => {
-  const start = new Date(range.startDate)
-  const end = new Date(range.endDate)
-  // Round the selected interval upward to whole days before choosing the hourly or
-  // daily chart bucket size.
-  const daysDiff = Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24))
-
-  if (daysDiff <= 1) {
-    granularity.value = 'hour'
-  } else {
-    granularity.value = 'day'
-  }
-
+  activeRollingPreset.value = isRollingRangePreset(range.preset) ? range.preset : null
+  startDate.value = range.startDate
+  endDate.value = range.endDate
+  granularity.value = getGranularityForRange(range.startDate, range.endDate)
   loadChartData()
 }
 
@@ -886,10 +862,15 @@ const loadUserSpendingRanking = async () => {
   }
 }
 
-// loadDashboardStats starts the snapshot, user trend, and ranking requests together. It
-// includes summary statistics and waits for all three request wrappers, each of which
-// handles its own errors and loading state.
+// loadDashboardStats resamples an active rolling preset, then starts the snapshot, user
+// trend, and ranking requests together. It includes summary statistics and waits for all
+// three request wrappers, each of which handles its own errors and loading state.
 const loadDashboardStats = async () => {
+  if (activeRollingPreset.value) {
+    const refreshed = resolveRollingRange(activeRollingPreset.value)
+    startDate.value = refreshed.startDate
+    endDate.value = refreshed.endDate
+  }
   await Promise.all([loadDashboardSnapshot(true), loadUsersTrend(), loadUserSpendingRanking()])
 }
 

@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { resolveRollingRange } from '@/utils/dateRange'
 import AdminPaymentDashboardView from '../AdminPaymentDashboardView.vue'
 
 // AdminPaymentDashboardView.spec.ts checks the dates sent when payment analytics first
@@ -67,6 +68,7 @@ function mountView() {
         DailyRevenueChart: true,
         PurchaseDistributionChart: true,
         DateRangePicker: {
+          name: 'DateRangePicker',
           props: ['startDate', 'endDate'],
           emits: ['update:startDate', 'update:endDate', 'change'],
           template: `
@@ -129,6 +131,43 @@ describe('AdminPaymentDashboardView', () => {
     expect(mockGetDashboard).toHaveBeenLastCalledWith({
       start_date: '2026-05-01',
       end_date: '2026-05-09',
+    })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  // Selecting a rolling preset and later clicking refresh must advance the queried
+  // timestamp window to the current clock instead of repeating stale timestamps.
+  it('resamples an active rolling preset on manual refresh', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 3, 19, 30, 0))
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const initialRange = resolveRollingRange('last15Minutes')
+    wrapper.findComponent({ name: 'DateRangePicker' }).vm.$emit('change', {
+      startDate: initialRange.startDate,
+      endDate: initialRange.endDate,
+      preset: 'last15Minutes',
+    })
+    await flushPromises()
+
+    expect(mockGetDashboard).toHaveBeenLastCalledWith({
+      start_date: initialRange.startDate,
+      end_date: initialRange.endDate,
+    })
+
+    vi.setSystemTime(new Date(2026, 11, 3, 19, 37, 0))
+    const refreshedRange = resolveRollingRange('last15Minutes')
+    await wrapper.get('button[title="common.refresh"]').trigger('click')
+    await flushPromises()
+
+    expect(mockGetDashboard).toHaveBeenLastCalledWith({
+      start_date: refreshedRange.startDate,
+      end_date: refreshedRange.endDate,
     })
   })
 })

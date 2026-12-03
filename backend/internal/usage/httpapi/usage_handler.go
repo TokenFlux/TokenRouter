@@ -466,8 +466,9 @@ func (h *UsageHandler) List(c *gin.Context) {
 }
 
 // ListErrors returns redacted failed requests after server-side error-view
-// permission is checked. It caps pages at one hundred, accepts date-only
-// ranges and optional error selectors, and requires an available Ops reader.
+// permission is checked. It caps pages at one hundred, accepts date-only or
+// timestamp ranges with calendar expansion for date-only ends, applies optional
+// error selectors, and requires an available Ops reader.
 func (h *UsageHandler) ListErrors(c *gin.Context) {
 	subject, ok := authctx.GetAuthSubjectFromContext(c)
 	if !ok {
@@ -495,23 +496,25 @@ func (h *UsageHandler) ListErrors(c *gin.Context) {
 	filter := &ops.OpsErrorLogFilter{Page: page, PageSize: pageSize, RequestID: strings.TrimSpace(c.Query("request_id"))}
 
 	userTZ := c.Query("timezone")
-	if startDateStr := c.Query("start_date"); startDateStr != "" {
-		t, err := h.calendar.ParseInUserLocation("2006-01-02", startDateStr, userTZ)
+	if startDateStr := strings.TrimSpace(c.Query("start_date")); startDateStr != "" {
+		t, _, err := h.calendar.ParseDateTimeInUserLocation(startDateStr, userTZ)
 		if err != nil {
-			response.BadRequest(c, "Invalid start_date format, use YYYY-MM-DD")
+			response.BadRequest(c, "Invalid start_date format, use YYYY-MM-DD or YYYY-MM-DDTHH:mm:ss")
 			return
 		}
 		filter.StartTime = &t
 	}
-	if endDateStr := c.Query("end_date"); endDateStr != "" {
-		t, err := h.calendar.ParseInUserLocation("2006-01-02", endDateStr, userTZ)
+	if endDateStr := strings.TrimSpace(c.Query("end_date")); endDateStr != "" {
+		t, dateOnly, err := h.calendar.ParseDateTimeInUserLocation(endDateStr, userTZ)
 		if err != nil {
-			response.BadRequest(c, "Invalid end_date format, use YYYY-MM-DD")
+			response.BadRequest(c, "Invalid end_date format, use YYYY-MM-DD or YYYY-MM-DDTHH:mm:ss")
 			return
 		}
-		// Calendar expansion includes the selected error date across DST shifts while
-		// matching the owning Ops reader's exclusive end comparison for these date-only bounds.
-		t = t.AddDate(0, 0, 1)
+		if dateOnly {
+			// Calendar expansion includes the selected error date across DST shifts while
+			// matching the owning Ops reader's exclusive end comparison for date-only bounds.
+			t = t.AddDate(0, 0, 1)
+		}
 		filter.EndTime = &t
 	}
 

@@ -13,6 +13,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
+	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
@@ -92,6 +93,22 @@ type usageRankingRepoCapture struct {
 	usage.UsageLogRepository                          // unused usage repository method slots
 	called                   bool                     // captured query invocation flag
 	sortBy                   usage.UsageRankingSortBy // captured ranking order metric
+}
+
+// userErrorsCapture records failed-request list invocations and filters before
+// returning an empty page.
+type userErrorsCapture struct {
+	ports.UserErrors                        // unused user-error reader method slots
+	called           bool                   // captured query invocation flag
+	userID           int64                  // captured authenticated user identifier
+	filter           *ops.OpsErrorLogFilter // captured failed-request query filter
+}
+
+// userErrorSettingsStub supplies a configurable user error-view permission for
+// ListErrors HTTP tests.
+type userErrorSettingsStub struct {
+	ports.Settings      // unused settings reader method slots
+	allowed        bool // configured error-view visibility flag
 }
 
 // GetUsageTrendWithFilters captures range, granularity and user/key arguments
@@ -856,4 +873,122 @@ func TestRequestIDFiltersKeepScopeAndUseFullHistory(t *testing.T) {
 	require.Nil(t, repo.listFilters.StartTime)
 	require.Nil(t, repo.statsFilters.StartTime)
 	require.Nil(t, repo.statsFilters.EndTime)
+}
+
+// ListUserErrorRequests captures the actor and filter before returning an empty
+// page so ListErrors parsing tests can inspect the parsed time bounds directly.
+func (s *userErrorsCapture) ListUserErrorRequests(_ context.Context, userID int64, filter *ops.OpsErrorLogFilter) (*ops.UserErrorRequestList, error) {
+	s.called = true
+	s.userID = userID
+	s.filter = filter
+	return &ops.UserErrorRequestList{
+		Items:    []*ops.UserErrorRequest{},
+		Total:    0,
+		Page:     filter.Page,
+		PageSize: filter.PageSize,
+	}, nil
+}
+
+// IsUserErrorViewAllowed returns the stub's configured visibility permission.
+func (s *userErrorSettingsStub) IsUserErrorViewAllowed(_ context.Context) bool {
+	return s.allowed
+}
+
+// newUserErrorsTestRouter builds a Gin router wiring UsageHandler.ListErrors
+// with an authenticated user subject and the supplied calendar.
+func newUserErrorsTestRouter(opsCapture *userErrorsCapture, calendar timezone.Calendar) *gin.Engine {
+	handler := NewUsageHandler(nil, nil, opsCapture, &userErrorSettingsStub{allowed: true}, calendar)
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set(string(authctx.ContextKeyUser), authctx.AuthSubject{UserID: 42})
+		c.Next()
+	})
+	router.GET("/usage/errors", handler.ListErrors)
+	return router
+}
+
+// TestListErrorsParsesDateTimeRFC3339AndDateOnlyRanges submits unzoned local
+// datetimes, RFC3339 instants, and a DST-boundary date-only range to ListErrors.
+// It verifies that explicit timestamps stay exact, date-only ends expand by one
+// local calendar day across DST, and malformed values return bad request.
+func TestListErrorsParsesDateTimeRFC3339AndDateOnlyRanges(t *testing.T) {
+	nyLoc, err := time.LoadLocation("America/New_York")
+	require.NoError(t, err)
+	shanghaiLoc, err := time.LoadLocation("Asia/Shanghai")
+	require.NoError(t, err)
+
+	t.Run("unzoned local datetime uses user timezone without end expansion", func(t *testing.T) {
+		capture := &userErrorsCapture{}
+		router := newUserErrorsTestRouter(capture, timezone.NewCalendar(time.UTC))
+
+		req := httptest.NewRequest(
+			http.MethodGet,
+			"/usage/errors?start_date=2026-12-02T19:30:00&end_date=2026-12-03T19:30:00&timezone=Asia/Shanghai",
+			nil,
+		)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.True(t, capture.called)
+		require.Equal(t, int64(42), capture.userID)
+		require.NotNil(t, capture.filter.StartTime)
+		require.NotNil(t, capture.filter.EndTime)
+		require.Equal(t, time.Date(2026, 12, 2, 19, 30, 0, 0, shanghaiLoc), *capture.filter.StartTime)
+		require.Equal(t, time.Date(2026, 12, 3, 19, 30, 0, 0, shanghaiLoc), *capture.filter.EndTime)
+	})
+
+	t.Run("RFC3339 timestamps preserve exact offsets", func(t *testing.T) {
+		capture := &userErrorsCapture{}
+		router := newUserErrorsTestRouter(capture, timezone.NewCalendar(time.UTC))
+
+		req := httptest.NewRequest(
+			http.MethodGet,
+			"/usage/errors?start_date=2026-12-03T10:00:00Z&end_date=2026-12-03T10:15:00Z&timezone=Asia/Shanghai",
+			nil,
+		)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.True(t, capture.called)
+		require.NotNil(t, capture.filter.StartTime)
+		require.NotNil(t, capture.filter.EndTime)
+		require.True(t, capture.filter.StartTime.Equal(time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)))
+		require.True(t, capture.filter.EndTime.Equal(time.Date(2026, 12, 3, 10, 15, 0, 0, time.UTC)))
+	})
+
+	t.Run("date-only range expands end across DST reversal", func(t *testing.T) {
+		capture := &userErrorsCapture{}
+		router := newUserErrorsTestRouter(capture, timezone.NewCalendar(nyLoc))
+
+		req := httptest.NewRequest(
+			http.MethodGet,
+			"/usage/errors?start_date=2026-11-01&end_date=2026-11-01&timezone=invalid-zone",
+			nil,
+		)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.True(t, capture.called)
+		require.NotNil(t, capture.filter.StartTime)
+		require.NotNil(t, capture.filter.EndTime)
+		require.Equal(t, time.Date(2026, 11, 1, 0, 0, 0, 0, nyLoc), *capture.filter.StartTime)
+		require.Equal(t, time.Date(2026, 11, 2, 0, 0, 0, 0, nyLoc), *capture.filter.EndTime)
+		require.Equal(t, 25*time.Hour, capture.filter.EndTime.Sub(*capture.filter.StartTime))
+	})
+
+	t.Run("invalid date returns bad request without querying ops", func(t *testing.T) {
+		capture := &userErrorsCapture{}
+		router := newUserErrorsTestRouter(capture, timezone.NewCalendar(time.UTC))
+
+		req := httptest.NewRequest(http.MethodGet, "/usage/errors?start_date=not-a-date", nil)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+
+		require.Equal(t, http.StatusBadRequest, rec.Code)
+		require.False(t, capture.called)
+		require.Contains(t, rec.Body.String(), "Invalid start_date format, use YYYY-MM-DD or YYYY-MM-DDTHH:mm:ss")
+	})
 }

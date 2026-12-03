@@ -8,7 +8,7 @@
           @change="onDateRangeChange"
         />
         <button
-          @click="loadDashboard"
+          @click="refreshDashboard"
           :disabled="loading"
           class="btn btn-secondary shrink-0 btn-icon"
           :title="t('common.refresh')"
@@ -140,7 +140,7 @@
           </div>
         </div>
       </template>
-      <LoadErrorState v-else class="card" :message="dashboardError" @retry="loadDashboard" />
+      <LoadErrorState v-else class="card" :message="dashboardError" @retry="refreshDashboard" />
     </div>
   </AppLayout>
 </template>
@@ -153,6 +153,12 @@ import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { adminPaymentAPI } from '@/api/admin/payment'
 import { extractI18nErrorMessage } from '@/utils/apiError'
+import {
+  formatLocalDate,
+  isRollingRangePreset,
+  resolveRollingRange,
+  type RollingRangePreset,
+} from '@/utils/dateRange'
 import type { CurrencyAmounts, DashboardStats, TopUserPaymentStats } from '@/api/payment.types'
 import LoadErrorState from '@/components/common/LoadErrorState.vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -185,11 +191,6 @@ let dashboardRequest = 0
 // any response has populated the page.
 const stats = ref<DashboardStats | null>(null)
 
-// formatLocalDate formats local calendar fields as a zero-padded API date string.
-function formatLocalDate(date: Date): string {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-}
-
 // getLast30DaysRange returns local date strings covering today and the preceding twenty-
 // nine days. Calendar subtraction includes today's date in the thirty-day range sent to
 // the dashboard API.
@@ -210,12 +211,11 @@ function getLast30DaysRange(): {
 // defaultRange initializes local date inputs once during setup so the first dashboard
 // request covers the selected default period.
 const defaultRange = getLast30DaysRange()
-// startDate stores the inclusive range start sent to the dashboard API and is updated by
-// date-picker changes.
+// startDate, endDate, and activeRollingPreset store the selected range sent to the
+// dashboard API and track whether manual refreshes resample a rolling preset.
 const startDate = ref(defaultRange.start)
-// endDate stores the range end sent to the dashboard API and is updated together with the
-// start date.
 const endDate = ref(defaultRange.end)
+const activeRollingPreset = ref<RollingRangePreset | null>(null)
 
 // methodColor returns the dashboard color class for a payment method code. Known provider
 // aliases have dedicated colors, while unrecognized methods use a neutral class to remain
@@ -304,14 +304,25 @@ async function loadDashboard() {
   }
 }
 
-// onDateRangeChange adopts the date picker's start and end values before reloading
-// analytics. The preset label is presentation metadata; the API query uses the concrete
-// dates supplied by the picker.
+// refreshDashboard resamples an active rolling preset from now before reloading payment
+// analytics so manual refresh picks up recent orders without drifting fixed date ranges.
+function refreshDashboard() {
+  if (activeRollingPreset.value) {
+    const refreshed = resolveRollingRange(activeRollingPreset.value)
+    startDate.value = refreshed.startDate
+    endDate.value = refreshed.endDate
+  }
+  void loadDashboard()
+}
+
+// onDateRangeChange adopts the date picker's start and end values and tracks rolling
+// presets before reloading analytics.
 function onDateRangeChange(range: {
-  startDate: string // selected range start date
-  endDate: string // selected range end date
+  startDate: string // selected range start date or timestamp
+  endDate: string // selected range end date or timestamp
   preset: string | null // date picker preset identifier
 }) {
+  activeRollingPreset.value = isRollingRangePreset(range.preset) ? range.preset : null
   startDate.value = range.startDate
   endDate.value = range.endDate
   void loadDashboard()

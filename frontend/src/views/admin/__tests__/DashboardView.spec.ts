@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 
 import type { DashboardStats } from '@/api/admin/dashboard.types'
+import { resolveRollingRange } from '@/utils/dateRange'
 import DashboardView from '../DashboardView.vue'
 
 // DashboardView.spec.ts checks administrator dashboard initialization and its
@@ -49,15 +50,6 @@ vi.mock('vue-i18n', async () => {
     }),
   }
 })
-
-// formatLocalDate builds local calendar dates used by expected dashboard query
-// parameters.
-const formatLocalDate = (date: Date): string => {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
 
 // createDashboardStats returns a complete zero-valued summary for dashboard rendering
 // tests.
@@ -167,14 +159,23 @@ describe('admin DashboardView', () => {
     wrapper.unmount()
   })
 
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   // The dashboard mounts without a selected custom date range. Its first snapshot
-  // request must use local dates spanning the previous 24 hours and hourly granularity.
-  it('uses last 24 hours as default dashboard range', async () => {
-    mount(DashboardView, {
+  // request must use exact local timestamps spanning the previous 24 hours, and clicking
+  // refresh after time advances must resample the rolling window to the latest clock.
+  it('uses timestamp last 24 hours by default and resamples on manual refresh', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 3, 19, 30, 0))
+    const initialRange = resolveRollingRange('last24Hours')
+
+    const wrapper = mount(DashboardView, {
       global: {
         plugins: [pinia],
         stubs: {
-          AppLayout: { template: '<div><slot /></div>' },
+          AppLayout: { template: '<div><slot name="page-heading-actions" /><slot /></div>' },
           LoadingSpinner: true,
           Icon: true,
           DateRangePicker: true,
@@ -188,16 +189,27 @@ describe('admin DashboardView', () => {
 
     await flushPromises()
 
-    const now = new Date()
-    const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000)
-
     expect(getSnapshotV2).toHaveBeenCalledTimes(1)
     expect(getSnapshotV2).toHaveBeenCalledWith(
       expect.objectContaining({
-        start_date: formatLocalDate(yesterday),
-        end_date: formatLocalDate(now),
+        start_date: initialRange.startDate,
+        end_date: initialRange.endDate,
         granularity: 'hour',
       }),
     )
+
+    vi.setSystemTime(new Date(2026, 11, 3, 19, 40, 0))
+    const refreshedRange = resolveRollingRange('last24Hours')
+    await wrapper.get('button[title="common.refresh"]').trigger('click')
+    await flushPromises()
+
+    expect(getSnapshotV2).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        start_date: refreshedRange.startDate,
+        end_date: refreshedRange.endDate,
+        granularity: 'hour',
+      }),
+    )
+    wrapper.unmount()
   })
 })

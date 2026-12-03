@@ -3,7 +3,6 @@ package httpapi
 import (
 	"context"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -20,11 +19,12 @@ import (
 // edit; clearing settings removes the rate before generating a replacement
 // code, so a later failure can leave the earlier write applied.
 //
-// Audit lists accept either RFC3339 instants or local calendar dates.
-// Date-only end bounds use the next local midnight minus one nanosecond,
-// retaining an entire requested day across daylight-saving changes. Invalid
-// date text contributes no time predicate, and the injected calendar
-// interprets dates when a requested user timezone cannot be loaded.
+// Audit lists accept RFC3339 instants, unzoned local datetimes, or local
+// calendar dates. Date-only end bounds use the next local midnight minus one
+// nanosecond, retaining an entire requested day across daylight-saving
+// changes, while explicit datetime end bounds remain exact. Invalid date text
+// contributes no time predicate, and the injected calendar interprets unzoned
+// inputs when a requested user timezone cannot be loaded.
 
 // AffiliateHandler serves affiliate administrator edits, recipient lookup,
 // and paged audit records.
@@ -39,9 +39,9 @@ type AffiliateHandler struct {
 	// matching account identities.
 	// recipient selector search callback
 	lookupUsers func(context.Context, string) ([]AffiliateUserSummary, error)
-	// calendar interprets date-only filters when no valid user timezone is
-	// supplied. Its injected location also determines daylight-saving
-	// transitions for inclusive day endings.
+	// calendar interprets unzoned date and datetime filters when no valid user
+	// timezone is supplied. Its injected location also determines
+	// daylight-saving transitions for inclusive day endings.
 	calendar timezone.Calendar // local date interpretation calendar
 }
 
@@ -341,57 +341,44 @@ func parseAffiliateRecordFilter(c *gin.Context, page, pageSize int, calendar tim
 	return filter
 }
 
-// parseAffiliateRecordStartTime returns a trimmed RFC3339 instant or a date's
-// midnight in the selected calendar location.
+// parseAffiliateRecordStartTime returns a trimmed RFC3339 instant, an unzoned
+// local datetime, or a date's midnight in the selected calendar location.
 //
-// Empty or unparseable text returns nil; a valid timestamp's offset takes
-// precedence over userTZ.
+// Empty or unparseable text returns nil; an explicit timestamp offset takes
+// precedence over userTZ and the injected calendar.
 func parseAffiliateRecordStartTime(raw string, userTZ string, calendar timezone.Calendar) *time.Time {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
+	parsed, _, err := calendar.ParseDateTimeInUserLocation(raw, userTZ)
+	if err != nil {
+		// Leave the lower bound unset when parsing fails, keeping the
+		// administrator's remaining search and pagination filters available to
+		// the record query.
 		return nil
 	}
-	if parsed, err := time.Parse(time.RFC3339, raw); err == nil {
-		return &parsed
-	}
-	// Date-only input has no timestamp offset, so let the user location or
-	// injected calendar establish its midnight instant.
-	if parsed, err := calendar.ParseInUserLocation("2006-01-02", raw, userTZ); err == nil {
-		return &parsed
-	}
-	// Leave the lower bound unset when both layouts fail, keeping the
-	// administrator's remaining search and pagination filters available to the
-	// record query.
-	return nil
+	return &parsed
 }
 
 // parseAffiliateRecordEndTime returns the requested inclusive upper time
 // bound.
 //
-// An RFC3339 value keeps its instant and offset, while date-only input uses
-// the selected calendar location. Adding one calendar date before subtracting
-// a nanosecond reaches that local day's final instant even when a
-// daylight-saving transition changes its elapsed duration. Empty or
-// unparseable input returns nil, so the record query receives no upper-time
-// predicate.
+// An RFC3339 value keeps its instant and offset, while unzoned datetimes and
+// dates use userTZ or the selected calendar location. Date-only input advances
+// one calendar date before subtracting a nanosecond so the bound reaches that
+// local day's final instant even across a daylight-saving transition, while
+// explicit datetime bounds are returned unchanged. Empty or unparseable input
+// returns nil, leaving the record query without an upper-time predicate.
 func parseAffiliateRecordEndTime(raw string, userTZ string, calendar timezone.Calendar) *time.Time {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
+	parsed, dateOnly, err := calendar.ParseDateTimeInUserLocation(raw, userTZ)
+	if err != nil {
+		// Leave the upper bound unset when parsing fails, keeping the
+		// administrator's remaining search and pagination filters available to
+		// the record query.
 		return nil
 	}
-	if parsed, err := time.Parse(time.RFC3339, raw); err == nil {
-		return &parsed
-	}
-	// A failed instant parse leaves date-only text to the selected calendar;
-	// a valid supplied timestamp would already have returned with its offset.
-	if parsed, err := calendar.ParseInUserLocation("2006-01-02", raw, userTZ); err == nil {
+	if dateOnly {
 		// Advance to the next local date before subtracting a nanosecond; a fixed
 		// daily duration would miss daylight-saving day-length changes.
 		end := parsed.AddDate(0, 0, 1).Add(-time.Nanosecond)
 		return &end
 	}
-	// Leave the upper bound unset when both layouts fail, keeping the
-	// administrator's remaining search and pagination filters available to the
-	// record query.
-	return nil
+	return &parsed
 }

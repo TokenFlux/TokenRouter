@@ -755,14 +755,20 @@ function setDateRange(key: DateRangeKey) {
 // Custom dates contribute bounds only when both endpoints exist; minute presets use exact
 // UTC timestamps instead of day strings.
 //
-// Today and longer calendar presets use local date formatting, with the longer ranges
-// subtracting fixed elapsed days before formatting. This keeps their wire representation
-// distinct from precise minute windows. Every query also includes days for the history
-// table and timezone for the server's calendar interpretation.
+// Today and longer calendar presets use local calendar arithmetic (subtracting six or
+// twenty-nine calendar days so the range including today covers exactly seven or thirty
+// calendar days across daylight-saving shifts). Every query also includes days for the
+// history table and timezone for the server's calendar interpretation.
 function getDateParams(): string {
   const now = new Date()
   // fmtDateTime serializes an instant as an ISO UTC timestamp.
   const fmtDateTime = (d: Date) => d.toISOString()
+  // calendarDaysAgo shifts today's local calendar date backward without fixed 24h drift.
+  const calendarDaysAgo = (offsetDays: number) => {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+    d.setDate(d.getDate() - offsetDays)
+    return formatDateLocalInput(d)
+  }
   const params = new URLSearchParams()
 
   if (currentRange.value === 'custom') {
@@ -788,15 +794,15 @@ function getDateParams(): string {
         start = end
         break
       case '7d':
-        // Subtract elapsed days before formatting the local calendar endpoint.
-        start = formatDateLocalInput(new Date(now.getTime() - 7 * 86400000))
+        // Include today as one of the seven local calendar days.
+        start = calendarDaysAgo(6)
         break
       case '30d':
-        // The thirty-day preset also uses fixed elapsed-day subtraction.
-        start = formatDateLocalInput(new Date(now.getTime() - 30 * 86400000))
+        // Include today as one of the thirty local calendar days.
+        start = calendarDaysAgo(29)
         break
       default:
-        start = formatDateLocalInput(new Date(now.getTime() - 30 * 86400000))
+        start = calendarDaysAgo(29)
     }
     params.set('start_date', start)
     params.set('end_date', exactEnd)

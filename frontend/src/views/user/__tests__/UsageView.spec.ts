@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 
 import UsageView from '../UsageView.vue'
+import DateRangePicker from '@/components/common/DateRangePicker.vue'
+import { resolveRollingRange } from '@/utils/dateRange'
 
 // UsageView.spec.ts tests user usage filters, error visibility, team scope, and background
 // CSV export panel integration. API substitutes expose the parameters sent by real page
@@ -1124,4 +1126,64 @@ describe('user UsageView', () => {
       }
     },
   )
+
+  // Selecting a sub-day rolling preset must keep hourly trend granularity, serialize
+  // team member usage timestamps as RFC3339, and resample the rolling window when the
+  // user clicks manual refresh.
+  it('keeps hourly granularity, sends RFC3339 team bounds, and resamples rolling presets on refresh', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 3, 19, 30, 0))
+    getCurrentTeam.mockResolvedValue({
+      team: { id: 7, name: 'Team A' },
+      membership: { user_id: 1, role: 'owner' },
+      owner: { user_id: 1, role: 'owner' },
+    })
+    getTeamKeys.mockResolvedValue([])
+    getTeamMembers.mockResolvedValue([{ user_id: 1, username: 'Owner A', role: 'owner' }])
+    getTeamMemberUsage.mockResolvedValue([])
+
+    try {
+      const wrapper = mountUsageView()
+      await flushPromises()
+
+      const initialRange = resolveRollingRange('last15Minutes')
+      wrapper.findComponent(DateRangePicker).vm.$emit('change', {
+        startDate: initialRange.startDate,
+        endDate: initialRange.endDate,
+        preset: 'last15Minutes',
+      })
+      await flushPromises()
+
+      expect(getDashboardSnapshotV2).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          start_date: initialRange.startDate,
+          end_date: initialRange.endDate,
+          granularity: 'hour',
+        }),
+      )
+      expect(getTeamMemberUsage).toHaveBeenLastCalledWith({
+        from: new Date(initialRange.startDate).toISOString(),
+        to: new Date(initialRange.endDate).toISOString(),
+      })
+
+      vi.setSystemTime(new Date(2026, 11, 3, 19, 36, 0))
+      const refreshedRange = resolveRollingRange('last15Minutes')
+      ;(wrapper.vm as any).refreshData()
+      await flushPromises()
+
+      expect(query).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          start_date: refreshedRange.startDate,
+          end_date: refreshedRange.endDate,
+        }),
+        expect.anything(),
+      )
+      expect(getTeamMemberUsage).toHaveBeenLastCalledWith({
+        from: new Date(refreshedRange.startDate).toISOString(),
+        to: new Date(refreshedRange.endDate).toISOString(),
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

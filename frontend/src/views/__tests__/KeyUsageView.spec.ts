@@ -310,4 +310,46 @@ describe('KeyUsageView', () => {
 
     wrapper.unmount()
   })
+
+  // Selecting 7d and 30d shortcuts must include today as the final calendar day so the
+  // inclusive start and end dates cover strictly seven and thirty calendar days.
+  it('queries strictly 7 and 30 inclusive local calendar days for 7d and 30d presets', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 3, 14, 0))
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({ mode: 'unrestricted', isValid: true, remaining: 0 }),
+    })
+
+    const wrapper = await mountView()
+    await wrapper.find('input').setValue('sk-test-key')
+    await wrapper.find('input').trigger('keydown.enter')
+    await flushPromises()
+
+    // Select 7 Days (2026-11-27 through 2026-12-03 = 7 calendar days).
+    const sevenDaysButton = wrapper
+      .findAll('button')
+      .find((button) => button.text().trim() === '7 Days')
+    expect(sevenDaysButton).toBeDefined()
+    await sevenDaysButton!.trigger('click')
+    await flushPromises()
+
+    const sevenDayUrl = String(vi.mocked(fetch).mock.calls.at(-1)?.[0])
+    expect(sevenDayUrl).toContain('start_date=2026-11-27')
+    expect(sevenDayUrl).toContain('end_date=2026-12-03')
+
+    // Select 30 Days (2026-11-04 through 2026-12-03 = 30 calendar days).
+    const thirtyDaysButton = wrapper
+      .findAll('button')
+      .find((button) => button.text().trim() === '30 Days')
+    expect(thirtyDaysButton).toBeDefined()
+    await thirtyDaysButton!.trigger('click')
+    await flushPromises()
+
+    const thirtyDayUrl = String(vi.mocked(fetch).mock.calls.at(-1)?.[0])
+    expect(thirtyDayUrl).toContain('start_date=2026-11-04')
+    expect(thirtyDayUrl).toContain('end_date=2026-12-03')
+
+    wrapper.unmount()
+  })
 })

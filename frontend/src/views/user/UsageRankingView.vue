@@ -20,7 +20,7 @@
             class="btn btn-secondary btn-icon"
             :disabled="loading"
             :title="t('common.refresh')"
-            @click="loadRanking"
+            @click="refreshRanking"
           >
             <Icon name="refresh" size="sm" :class="loading ? 'animate-spin' : ''" />
           </button>
@@ -194,6 +194,12 @@ import DateRangePicker from '@/components/common/DateRangePicker.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
 import { useLocalDay } from '@/composables/useLocalDay'
+import {
+  isDateOnlyRangeValue,
+  isRollingRangePreset,
+  resolveRollingRange,
+  type RollingRangePreset,
+} from '@/utils/dateRange'
 import { formatNumber } from '@/utils/format'
 
 // UsageRankingView.vue renders the public usage ranking for a browser-local date range. The
@@ -224,10 +230,11 @@ const errorMessage = ref('')
 // loading state; unmounting invalidates pending work without changing server requests.
 let requestGeneration = 0
 
-// Local date state follows today until a different preset or fixed range is applied.
-// The shared clock also catches up before manual refreshes after browser suspension.
+// Local date state follows today until a different preset or fixed range is applied, and
+// activeRollingPreset tracks rolling shortcuts for manual refresh resampling.
 const { today, refreshToday } = useLocalDay()
 const followsToday = ref(true)
+const activeRollingPreset = ref<RollingRangePreset | null>(null)
 const startDate = ref(today.value)
 const endDate = ref(today.value)
 const ranking = computed(() => response.value?.ranking || [])
@@ -252,9 +259,25 @@ const primaryMetric = computed<UsageRankingMetric>(() => {
   if (sortBy && visibleMetrics.value.includes(sortBy)) return sortBy
   return visibleMetrics.value[0] || 'total_tokens'
 })
-// dateRangeLabel prefers dates returned by the server and otherwise uses selected dates,
-// collapsing equal endpoints into one label.
+// formatRankingEndpoint formats a timestamp endpoint as YYYY-MM-DD HH:mm while leaving
+// calendar-only YYYY-MM-DD strings unchanged for header display.
+function formatRankingEndpoint(value: string): string {
+  if (isDateOnlyRangeValue(value)) {
+    return value
+  }
+  const normalized = value.trim()
+  const match = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/.exec(normalized)
+  return match ? `${match[1]} ${match[2]}` : normalized
+}
+
+// dateRangeLabel preserves hour-minute text for timestamp ranges because backend responses
+// echo truncated calendar dates, and otherwise prefers dates returned by the server.
 const dateRangeLabel = computed(() => {
+  if (!isDateOnlyRangeValue(startDate.value) || !isDateOnlyRangeValue(endDate.value)) {
+    const start = formatRankingEndpoint(startDate.value)
+    const end = formatRankingEndpoint(endDate.value)
+    return start === end ? start : `${start} - ${end}`
+  }
   const start = response.value?.start_date || startDate.value
   const end = response.value?.end_date || endDate.value
   return start === end ? start : `${start} - ${end}`
@@ -389,17 +412,29 @@ function rankTheme(rank: number): {
 }
 
 // onDateRangeChange stores the applied range and reloads the ranking. Only the
-// today preset follows subsequent calendar changes; historical and other preset
-// endpoints remain fixed until the user applies another selection.
+// today preset follows subsequent calendar changes; rolling presets record their
+// identity for manual refreshes, while fixed dates remain unchanged.
 function onDateRangeChange(range: {
-  startDate: string // beginning calendar date
-  endDate: string // ending calendar date
+  startDate: string // beginning local date or timestamp
+  endDate: string // ending local date or timestamp
   preset: string | null // optional date preset identifier
 }) {
   followsToday.value = range.preset === 'today'
+  activeRollingPreset.value = isRollingRangePreset(range.preset) ? range.preset : null
   startDate.value = range.startDate
   endDate.value = range.endDate
   loadRanking()
+}
+
+// refreshRanking resamples an active rolling preset from now before invoking loadRanking.
+// Today and fixed selections keep loadRanking's existing resampling and preservation rules.
+function refreshRanking() {
+  if (activeRollingPreset.value) {
+    const refreshed = resolveRollingRange(activeRollingPreset.value)
+    startDate.value = refreshed.startDate
+    endDate.value = refreshed.endDate
+  }
+  void loadRanking()
 }
 
 // loadRanking retrieves the selected range and lets the server choose ranking size.
