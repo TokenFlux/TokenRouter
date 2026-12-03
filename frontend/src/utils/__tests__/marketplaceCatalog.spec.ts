@@ -125,4 +125,66 @@ describe('buildModelIndex', () => {
     ])
     expect(index[0].searchTerms).toEqual(['vision', 'fast', 'cheap'])
   })
+
+  // Per-request quotes compare prices within the first group's unit code. Distinct
+  // unit codes or mixed billing modes across groups must mark varies as true.
+  it('summarizes per_request units and marks varies across distinct units or billing modes', () => {
+    const ocrA: MarketplaceModel = {
+      id: 'deepseek-ocr',
+      display_name: 'DeepSeek OCR',
+      pricing: {
+        pricing_mode: 'per_request',
+        price_status: 'priced',
+        request_units: [{ unit: '1k_pages', usd_per_unit: 0.225 }],
+      },
+    }
+    const ocrB: MarketplaceModel = {
+      id: 'deepseek-ocr',
+      display_name: 'DeepSeek OCR',
+      pricing: {
+        pricing_mode: 'per_request',
+        price_status: 'priced',
+        request_units: [{ unit: '1k_pages', usd_per_unit: 0.15 }],
+      },
+    }
+    const sameUnitIndex = buildModelIndex([group(1, [ocrA]), group(2, [ocrB])])
+    expect(sameUnitIndex[0].price).toEqual({
+      kind: 'per_request',
+      amount: 0.15,
+      label: null,
+      unit: '1k_pages',
+      varies: true,
+    })
+
+    const differentUnit: MarketplaceModel = {
+      id: 'custom-tool',
+      display_name: 'Custom Tool',
+      pricing: {
+        pricing_mode: 'per_request',
+        price_status: 'priced',
+        request_units: [{ unit: 'request', usd_per_unit: 0.225 }],
+      },
+    }
+    const mixedUnitIndex = buildModelIndex([
+      group(1, [differentUnit]),
+      group(2, [{ ...ocrA, id: 'custom-tool' }]),
+    ])
+    expect(mixedUnitIndex[0].price).toEqual({
+      kind: 'per_request',
+      amount: 0.225,
+      label: null,
+      unit: 'request',
+      varies: true,
+    })
+
+    const mixedModeIndex = buildModelIndex([
+      group(1, [differentUnit]),
+      group(2, [tokenModel('custom-tool', 0.000001, 0.000002)]),
+    ])
+    expect(mixedModeIndex[0].price).toMatchObject({
+      kind: 'per_request',
+      amount: 0.225,
+      varies: true,
+    })
+  })
 })

@@ -49,9 +49,10 @@ type billingSettingsRequest struct {
 	BatchImageHoldMultiplier     *float64 `json:"batch_image_hold_multiplier"`     // batch reservation amount factor
 	// WebSearchPricePerCall, SearchPricePer1k, AudioRealtimePricePerMin,
 	// AudioTTSPricePerMillionChars, AudioSTTPricePerHour, DeepSeekSearchPricePer1k,
-	// and DeepSeekFetchPricePer1k retain supplied-field presence. Omission keeps
-	// the existing override, null clears it, and numeric zero supplies free
-	// operation pricing.
+	// DeepSeekFetchPricePer1k, DeepSeekOCRPricePer1kPages,
+	// DeepSeekTTSPricePer10kChars, and DeepSeekASRPricePerHour retain
+	// supplied-field presence. Omission keeps the existing override, null clears
+	// it, and numeric zero supplies free operation pricing.
 	WebSearchPricePerCall           optionalBillingPrice `json:"web_search_price_per_call"`           // USD per web-search call
 	SearchPricePer1k                optionalBillingPrice `json:"search_price_per_1k"`                 // USD per thousand search calls
 	AudioRealtimePricePerMin        optionalBillingPrice `json:"audio_realtime_price_per_min"`        // USD per Realtime minute
@@ -59,6 +60,9 @@ type billingSettingsRequest struct {
 	AudioSTTPricePerHour            optionalBillingPrice `json:"audio_stt_price_per_hour"`            // USD per STT hour
 	DeepSeekSearchPricePer1k        optionalBillingPrice `json:"deepseek_search_price_per_1k"`        // USD per thousand DeepSeek search calls
 	DeepSeekFetchPricePer1k         optionalBillingPrice `json:"deepseek_fetch_price_per_1k"`         // USD per thousand DeepSeek fetch calls
+	DeepSeekOCRPricePer1kPages      optionalBillingPrice `json:"deepseek_ocr_price_per_1k_pages"`     // USD per thousand DeepSeek OCR pages
+	DeepSeekTTSPricePer10kChars     optionalBillingPrice `json:"deepseek_tts_price_per_10k_chars"`    // USD per ten thousand DeepSeek TTS characters
+	DeepSeekASRPricePerHour         optionalBillingPrice `json:"deepseek_asr_price_per_hour"`         // USD per DeepSeek ASR audio hour
 	DeepSeekModelToolBillingEnabled *bool                `json:"deepseek_model_tool_billing_enabled"` // charge DeepSeek model server-side tool calls
 }
 
@@ -96,6 +100,9 @@ func (r billingSettingsRequest) patch() routing.BillingSettingsPatch {
 		AudioSTTPricePerHour:            r.AudioSTTPricePerHour.PriceUpdate,
 		DeepSeekSearchPricePer1k:        r.DeepSeekSearchPricePer1k.PriceUpdate,
 		DeepSeekFetchPricePer1k:         r.DeepSeekFetchPricePer1k.PriceUpdate,
+		DeepSeekOCRPricePer1kPages:      r.DeepSeekOCRPricePer1kPages.PriceUpdate,
+		DeepSeekTTSPricePer10kChars:     r.DeepSeekTTSPricePer10kChars.PriceUpdate,
+		DeepSeekASRPricePerHour:         r.DeepSeekASRPricePerHour.PriceUpdate,
 		DeepSeekModelToolBillingEnabled: r.DeepSeekModelToolBillingEnabled,
 	}
 }

@@ -531,7 +531,7 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	modelsHandler := provideModelsHTTP(providerService, requestableCatalogue, googleforwardGemini, appGatewayRequestActivity, gemini, modelAttributeService)
 	messagesHandler := provideMessagesHTTP(appMessageHTTPBindings, textattemptRuntime, appGatewayRequestActivity)
 	systemOneExecutor := provideSystemOneExecutor(cfg, transportClient, compiledHeaderFilter, upstreamHealth, priceResolver, appGatewayRequestActivity)
-	deepSeekToolsExecutor := provideDeepSeekToolsExecutor(cfg, transportClient, compiledHeaderFilter, upstreamHealth, appGatewayRequestActivity)
+	deepSeekToolsExecutor := provideDeepSeekToolsExecutor(cfg, transportClient, tlsProfiles, compiledHeaderFilter, upstreamHealth, appGatewayRequestActivity)
 	videoTasks := provideGrokVideoTasks(gatewayCache, cfg)
 	openAIImagesExecutor := provideOpenAIImages(openAITextExecutor, appGatewayRequestActivity)
 	mediaentryRuntime := provideMediaRuntime(openAIResponsesExecutor, requestCredentialExecutor, apiKeyService, fundingAdmission, systemOneExecutor, deepSeekToolsExecutor, bindings, openAIHTTPResources, grokQuotaService, cfg, grokExecutor, videoTasks, openAIAuxiliary, openAIImagesExecutor, routePlanner, gatewayCache)

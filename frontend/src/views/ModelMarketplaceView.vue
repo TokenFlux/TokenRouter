@@ -375,6 +375,9 @@ import {
   formatPriceNumber,
   getCachedNumberFormat,
   pricingKind,
+  requestPricingEntries,
+  requestUnitRowLabel,
+  requestUnitSuffix,
   videoPricingEntries,
 } from '@/utils/marketplacePricing'
 import { compareMarketplaceGroups, groupBrandSource } from '@/utils/marketplaceCatalog'
@@ -394,9 +397,9 @@ import { useAppStore, useAuthStore } from '@/stores'
 // matching group headers and visible card rows without mutating or cloning the
 // loaded response. Child panels own protocol selection and expanded quote controls.
 //
-// Compact summaries distinguish token context intervals, image resolutions, and
-// named video prices using the server's group-scaled quote. Initialization restores
-// theme and account state, awaits missing public settings, then loads the catalog.
+// Compact summaries distinguish token context intervals, per-request and tool unit
+// prices, image resolutions, and named video prices using the server's group-scaled quote.
+// Initialization restores theme and account state, awaits missing public settings, then loads the catalog.
 // Locale and account changes request another catalog load. Request generations
 // and captured account identity reject stale responses, including errors and
 // loading completion. Account changes clear the previous catalog synchronously,
@@ -408,7 +411,7 @@ import { useAppStore, useAuthStore } from '@/stores'
 const route = useRoute()
 
 // PricingFilter selects the public quote category shown in marketplace results.
-type PricingFilter = 'all' | 'token' | 'image' | 'video' | 'unpriced'
+type PricingFilter = 'all' | 'token' | 'per_request' | 'image' | 'video' | 'unpriced'
 
 // PricingRow pairs a stable summary identity with its translated category and amount.
 interface PricingRow {
@@ -592,13 +595,14 @@ const brandSelectOptions = computed(() => [
   })),
 ])
 
-// pricingSelectOptions includes explicitly unpriced records alongside the three supported
+// pricingSelectOptions includes explicitly unpriced records alongside the four supported
 // billing units so missing quotes remain discoverable through the same filter control.
 const pricingSelectOptions = computed(() =>
   withOptionIcons(
     [
       { value: 'all', label: t('marketplace.allTypes') },
       { value: 'token', label: t('marketplace.tokenPricing') },
+      { value: 'per_request', label: t('marketplace.perRequestPricing') },
       { value: 'image', label: t('marketplace.imagePricing') },
       { value: 'video', label: t('marketplace.videoPricing') },
       { value: 'unpriced', label: t('marketplace.unpriced') },
@@ -1138,7 +1142,7 @@ function compactIntervalTokenPricingRows(pricing: MarketplacePricingInterval): P
 /**
  * compactPricingRows selects summary rows with units matching the public quote.
  * Unpriced models return no rows. Token context ranges use compact summaries,
- * while image and video models expose their available unit prices.
+ * while per-request, image, and video models expose their available unit prices.
  */
 function compactPricingRows(pricing: MarketplaceModelPricing): PricingRow[] {
   const kind = pricingKind(pricing)
@@ -1148,6 +1152,9 @@ function compactPricingRows(pricing: MarketplaceModelPricing): PricingRow[] {
   if (kind === 'token') {
     return compactTokenPricingRows(pricing)
   }
+  if (kind === 'per_request') {
+    return requestPricingRows(pricing)
+  }
   if (kind === 'image') {
     return imagePricingRows(pricing)
   }
@@ -1155,6 +1162,18 @@ function compactPricingRows(pricing: MarketplaceModelPricing): PricingRow[] {
     return videoPricingRows(pricing)
   }
   return []
+}
+
+/**
+ * requestPricingRows formats per-request and standalone-tool unit prices using
+ * the displayed balance unit and localized scale suffix.
+ */
+function requestPricingRows(pricing: MarketplaceModelPricing): PricingRow[] {
+  return requestPricingEntries(pricing).map((item) => ({
+    key: item.key,
+    label: requestUnitRowLabel(item, t),
+    value: `${formatPrice(item.price)} ${requestUnitSuffix(item, t)}`,
+  }))
 }
 
 /**

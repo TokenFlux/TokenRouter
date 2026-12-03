@@ -400,6 +400,9 @@ export default {
       audio_stt_price_per_hour: 'STT (USD/hour)',
       deepseek_search_price_per_1k: 'DeepSeek Search (USD/1K calls)',
       deepseek_fetch_price_per_1k: 'DeepSeek Fetch (USD/1K calls)',
+      deepseek_ocr_price_per_1k_pages: 'DeepSeek OCR (USD/1K pages)',
+      deepseek_tts_price_per_10k_chars: 'DeepSeek TTS (USD/10K characters)',
+      deepseek_asr_price_per_hour: 'DeepSeek ASR (USD/hour)',
       deepseek_model_tool_billing_enabled: 'Charge DeepSeek model server-side web tools',
       platforms: {
         general: 'General',
@@ -430,6 +433,12 @@ export default {
           'Applies to standalone DeepSeek Search (/v1/tools/search) and DeepSeek Codex Alpha Search queries. Prorated per billable call; default is $0.75/1K.',
         deepseek_fetch_price_per_1k:
           'Applies to standalone DeepSeek Fetch (/v1/tools/fetch) and DeepSeek Codex Alpha Search page opens. Prorated per billable call; default is $0.75/1K.',
+        deepseek_ocr_price_per_1k_pages:
+          'Applies to standalone DeepSeek OCR (/v1/tools/ocr), prorated by the reported page count; default is $0.225/1K pages.',
+        deepseek_tts_price_per_10k_chars:
+          'Applies to standalone DeepSeek TTS (/v1/tools/tts), prorated by the submitted text character count; default is $0.45/10K characters.',
+        deepseek_asr_price_per_hour:
+          'Applies to standalone DeepSeek ASR (/v1/tools/asr), prorated by the reported audio duration in hours; default is $0.116/hour.',
         deepseek_model_tool_billing_enabled:
           'Off by default because DeepSeek waives tool fees for model API server-side search and fetch. When enabled, observed server_tool_use calls are billed at the Search and Fetch rates below in addition to model tokens.',
       },

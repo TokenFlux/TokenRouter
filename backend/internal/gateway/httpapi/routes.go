@@ -174,6 +174,9 @@ func RegisterGatewayRoutes(engine *gin.Engine, endpoints RouteEndpoints, options
 		gateway.POST("/alpha/search", textBodyLimit, auxiliaryHTTP.AlphaSearch)
 		gateway.POST("/tools/search", textBodyLimit, auxiliaryHTTP.DeepSeekSearch)
 		gateway.POST("/tools/fetch", textBodyLimit, auxiliaryHTTP.DeepSeekFetch)
+		gateway.POST("/tools/ocr", auxiliaryHTTP.DeepSeekOCR)
+		gateway.POST("/tools/tts", textBodyLimit, auxiliaryHTTP.DeepSeekTTS)
+		gateway.POST("/tools/asr", auxiliaryHTTP.DeepSeekASR)
 		gateway.GET("/responses", responsesWebSocketHandler)
 		// Chat Completions execution uses the selected provider's capabilities.
 		gateway.POST("/chat/completions", chatCompletionsProtocolGate, func(c *gin.Context) { openAITextHTTP.ChatCompletions(c) })
@@ -255,6 +258,9 @@ func RegisterGatewayRoutes(engine *gin.Engine, endpoints RouteEndpoints, options
 	r.POST("/alpha/search", textBodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, auxiliaryHTTP.AlphaSearch)
 	r.POST("/tools/search", textBodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, auxiliaryHTTP.DeepSeekSearch)
 	r.POST("/tools/fetch", textBodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, auxiliaryHTTP.DeepSeekFetch)
+	r.POST("/tools/ocr", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, auxiliaryHTTP.DeepSeekOCR)
+	r.POST("/tools/tts", textBodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, auxiliaryHTTP.DeepSeekTTS)
+	r.POST("/tools/asr", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, auxiliaryHTTP.DeepSeekASR)
 	r.GET("/responses", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, responsesWebSocketHandler)
 	// Codex clients use /models for the same local catalogue served by /v1/models.
 	r.GET("/models", bodyLimit, clientRequestID, opsErrorLogger, endpointNorm, options.APIKeyAuth, requireGroupAnthropic, requireExtendedProtocol, modelsHTTP.Models)

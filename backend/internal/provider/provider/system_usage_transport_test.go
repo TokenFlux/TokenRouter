@@ -232,3 +232,70 @@ func TestNormalizeSystemUsageEndpointModelPathBoundaries(t *testing.T) {
 	require.Equal(t, "/v1beta/models", normalizeSystemUsageEndpoint("/tenant/v1beta/models/local", "gemini"))
 	require.Equal(t, "/tenant/v1beta/models-proxy", normalizeSystemUsageEndpoint("/tenant/v1beta/models-proxy", "openai"))
 }
+
+// TestSystemUsageTransportDeepSeekTools sends standalone DeepSeek Search, Fetch,
+// OCR, TTS, and ASR probes through SystemUsageTransport. It verifies canonical
+// /v1/tools/* endpoint labels, binary WAV TTS observation without truncation,
+// and suppression of OCR's informational token usage counters.
+func TestSystemUsageTransportDeepSeekTools(t *testing.T) {
+	for _, tc := range []struct {
+		name        string  // subtest scenario label
+		path        string  // outbound request path
+		endpoint    string  // expected canonical endpoint
+		reqBody     string  // outbound JSON or multipart placeholder
+		contentType string  // upstream response Content-Type
+		respBody    string  // upstream response payload
+		status      int     // upstream HTTP status code
+		wantTool    string  // expected recorded DeepSeekTool
+		wantUnits   float64 // expected recorded DeepSeekUnits
+		wantOutcome string  // expected recorded Outcome
+	}{
+		{"search", "/tools/search", "/v1/tools/search", `{"query":"DeepSeek"}`, "application/json", `{"results":[{"title":"Docs"}]}`, http.StatusOK, "search", 1, "success"},
+		{"fetch empty", "/v1/tools/fetch", "/v1/tools/fetch", `{"url":"https://api-docs.deepseek.com/"}`, "application/json", `{"content":""}`, http.StatusOK, "fetch", 0, "success"},
+		{"ocr ignores informational tokens", "/v1/tools/ocr", "/v1/tools/ocr", "--boundary--", "application/json", `{"page_count":3,"markdown":"OK","usage":{"input_tokens":500,"output_tokens":40}}`, http.StatusOK, "ocr", 3, "success"},
+		{"tts binary wav", "/v1/tools/tts", "/v1/tools/tts", `{"text":"你好世界","voice_id":"stella"}`, "audio/wav", "RIFF\x24\x00\x00\x00WAVEfmt ", http.StatusOK, "tts", 4, "success"},
+		{"tts empty wav fails", "/v1/tools/tts", "/v1/tools/tts", `{"text":"你好世界","voice_id":"stella"}`, "audio/wav", "", http.StatusOK, "tts", 0, "failed"},
+		{"tts 200 json error fails", "/v1/tools/tts", "/v1/tools/tts", `{"text":"你好世界","voice_id":"stella"}`, "application/json", `{"error":{"message":"bad key"}}`, http.StatusOK, "tts", 0, "failed"},
+		{"asr duration hours", "/tools/asr", "/v1/tools/asr", "--boundary--", "application/json", `{"text":"hello","duration_ms":1800000}`, http.StatusOK, "asr", 0.5, "success"},
+		{"ocr 415 failed", "/v1/tools/ocr", "/v1/tools/ocr", "--boundary--", "application/json", `{"error":{"message":"unsupported media"}}`, http.StatusUnsupportedMediaType, "ocr", 0, "failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", tc.contentType)
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.respBody)
+			}))
+			t.Cleanup(server.Close)
+			var saved []*usage.UsageLog
+			transport := &SystemUsageTransport{
+				Base: systemUsageHTTP{server.Client()},
+				Read: func(context.Context, int64) (*provider.Record, error) {
+					return &provider.Record{ID: 11, Platform: provider.PlatformDeepseek, Type: provider.ProviderTypeAPIKey}, nil
+				},
+				Recorder: &usage.SystemRecorder{
+					Save: func(_ context.Context, row *usage.UsageLog, _ string) error {
+						saved = append(saved, row)
+						return nil
+					},
+				},
+			}
+			ctx := usage.WithSystemRequest(t.Context(), usage.SystemRequest{Source: usage.SourceProviderTest, ParentRequestID: "tool-run"})
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+tc.path, strings.NewReader(tc.reqBody))
+			require.NoError(t, err)
+			resp, err := transport.Do(req, "", 11, 1)
+			require.NoError(t, err)
+			_, _ = io.ReadAll(resp.Body)
+			require.NoError(t, resp.Body.Close())
+			require.Len(t, saved, 1)
+			row := saved[0]
+			require.NotNil(t, row.UpstreamEndpoint)
+			require.Equal(t, tc.endpoint, *row.UpstreamEndpoint)
+			require.Equal(t, "deepseek-"+tc.wantTool, row.Model)
+			require.Equal(t, tc.wantTool, row.SystemUsage.DeepSeekTool)
+			require.Equal(t, tc.wantOutcome, row.SystemUsage.Outcome)
+			require.InDelta(t, tc.wantUnits, row.SystemUsage.DeepSeekUnits, 1e-9)
+			require.Zero(t, row.InputTokens)
+			require.Zero(t, row.OutputTokens)
+		})
+	}
+}

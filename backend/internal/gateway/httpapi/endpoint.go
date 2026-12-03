@@ -36,6 +36,9 @@ const (
 	EndpointAlphaSearch          = "/v1/alpha/search"           // Alpha search endpoint
 	EndpointDeepSeekSearch       = "/v1/tools/search"           // DeepSeek standalone search endpoint
 	EndpointDeepSeekFetch        = "/v1/tools/fetch"            // DeepSeek standalone fetch endpoint
+	EndpointDeepSeekOCR          = "/v1/tools/ocr"              // DeepSeek standalone OCR endpoint
+	EndpointDeepSeekTTS          = "/v1/tools/tts"              // DeepSeek standalone TTS endpoint
+	EndpointDeepSeekASR          = "/v1/tools/asr"              // DeepSeek standalone ASR endpoint
 	EndpointResponses            = "/v1/responses"              // Responses inference endpoint
 	EndpointResponsesInputTokens = "/v1/responses/input_tokens" // Responses token preflight
 	EndpointResponsesCompact     = "/v1/responses/compact"      // legacy compaction endpoint
@@ -100,6 +103,12 @@ func NormalizeInboundEndpoint(path string) string {
 		return EndpointDeepSeekSearch
 	case strings.Contains(path, EndpointDeepSeekFetch) || isBareOrSubpathOf(strings.TrimRight(path, "/"), "/tools/fetch"):
 		return EndpointDeepSeekFetch
+	case strings.Contains(path, EndpointDeepSeekOCR) || isBareOrSubpathOf(strings.TrimRight(path, "/"), "/tools/ocr"):
+		return EndpointDeepSeekOCR
+	case strings.Contains(path, EndpointDeepSeekTTS) || isBareOrSubpathOf(strings.TrimRight(path, "/"), "/tools/tts"):
+		return EndpointDeepSeekTTS
+	case strings.Contains(path, EndpointDeepSeekASR) || isBareOrSubpathOf(strings.TrimRight(path, "/"), "/tools/asr"):
+		return EndpointDeepSeekASR
 	case strings.Contains(path, EndpointChatCompletions):
 		return EndpointChatCompletions
 	case strings.Contains(path, EndpointMessages):
@@ -190,7 +199,7 @@ func DeriveUpstreamEndpoint(inbound, rawRequestPath, platform string) string {
 
 	switch platform {
 	case capability.PlatformOpenAI, capability.PlatformGrok:
-		if inbound == EndpointSystemOne || inbound == EndpointEmbeddings || inbound == EndpointAlphaSearch || inbound == EndpointDeepSeekSearch || inbound == EndpointDeepSeekFetch || inbound == EndpointResponsesInputTokens || inbound == EndpointImagesGenerations || inbound == EndpointImagesEdits || inbound == EndpointVideosGenerations || inbound == EndpointVideosEdits || inbound == EndpointVideosExtensions || inbound == EndpointVideos {
+		if inbound == EndpointSystemOne || inbound == EndpointEmbeddings || inbound == EndpointAlphaSearch || inbound == EndpointDeepSeekSearch || inbound == EndpointDeepSeekFetch || inbound == EndpointDeepSeekOCR || inbound == EndpointDeepSeekTTS || inbound == EndpointDeepSeekASR || inbound == EndpointResponsesInputTokens || inbound == EndpointImagesGenerations || inbound == EndpointImagesEdits || inbound == EndpointVideosGenerations || inbound == EndpointVideosEdits || inbound == EndpointVideosExtensions || inbound == EndpointVideos {
 			return inbound
 		}
 		// Other OpenAI and Grok requests default to the Responses observation.

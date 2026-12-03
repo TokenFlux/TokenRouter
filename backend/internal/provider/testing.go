@@ -57,13 +57,24 @@ type TestEvent struct {
 	Status   string `json:"status,omitempty"`    // platform test status label
 	Code     string `json:"code,omitempty"`      // platform diagnostic code label
 	ImageURL string `json:"image_url,omitempty"` // image URL or data URL
-	MimeType string `json:"mime_type,omitempty"` // image MIME type
+	AudioURL string `json:"audio_url,omitempty"` // audio URL or data URL for TTS playback
+	MimeType string `json:"mime_type,omitempty"` // image or audio MIME type
 	// Data is included in JSON encoding of the whole event. Producers keep its
 	// mutable values stable during synchronous sink use; unsupported values make
 	// the background sink discard even otherwise usable content.
 	Data    any    `json:"data,omitempty"`    // structured event detail payload
 	Success bool   `json:"success,omitempty"` // successful completion event flag
 	Error   string `json:"error,omitempty"`   // emitted test failure text
+}
+
+// DeepSeekToolTestInput carries optional tool-specific fields for standalone
+// DeepSeek OCR, TTS, and ASR connection tests.
+type DeepSeekToolTestInput struct {
+	Purpose    string `json:"purpose,omitempty"`     // optional OCR purpose value
+	VoiceID    string `json:"voice_id,omitempty"`    // optional TTS voice identifier
+	FileBase64 string `json:"file_base64,omitempty"` // optional base64-encoded image, PDF, or audio bytes
+	FileName   string `json:"file_name,omitempty"`   // optional filename for multipart upload framing
+	MimeType   string `json:"mime_type,omitempty"`   // optional uploaded file MIME type
 }
 
 // TestRequest supplies provider selection and caller input for one synchronous
@@ -83,6 +94,9 @@ type TestRequest struct {
 	// SystemOneImages carries the caller's explicit TypeSafe image opt-in header.
 	// Scheduled probes leave it empty and retain their text-only request behavior.
 	SystemOneImages string
+	// DeepSeekTool supplies optional OCR purpose, TTS voice_id, or uploaded media
+	// bytes when Protocol selects a standalone DeepSeek tool endpoint.
+	DeepSeekTool *DeepSeekToolTestInput
 
 	ProviderID int64 // selected provider record identifier
 	// GroupID selects the model attribute profile for this test. Zero uses
@@ -453,6 +467,16 @@ func TestProtocolID(protocol string) capability.ProtocolID {
 		return capability.ProtocolOpenAIResponses
 	case APIProtocolChatCompletions:
 		return capability.ProtocolOpenAIChatCompletions
+	case string(capability.ProtocolDeepSeekSearch):
+		return capability.ProtocolDeepSeekSearch
+	case string(capability.ProtocolDeepSeekFetch):
+		return capability.ProtocolDeepSeekFetch
+	case string(capability.ProtocolDeepSeekOCR):
+		return capability.ProtocolDeepSeekOCR
+	case string(capability.ProtocolDeepSeekTTS):
+		return capability.ProtocolDeepSeekTTS
+	case string(capability.ProtocolDeepSeekASR):
+		return capability.ProtocolDeepSeekASR
 	default:
 		return ""
 	}

@@ -42,6 +42,12 @@ const (
 	OpenAIEndpointCapabilityDeepSeekSearch OpenAIEndpointCapability = "deepseek_search"
 	// OpenAIEndpointCapabilityDeepSeekFetch identifies DeepSeek standalone webpage fetch.
 	OpenAIEndpointCapabilityDeepSeekFetch OpenAIEndpointCapability = "deepseek_fetch"
+	// OpenAIEndpointCapabilityDeepSeekOCR identifies DeepSeek standalone document and image OCR.
+	OpenAIEndpointCapabilityDeepSeekOCR OpenAIEndpointCapability = "deepseek_ocr"
+	// OpenAIEndpointCapabilityDeepSeekTTS identifies DeepSeek standalone speech synthesis.
+	OpenAIEndpointCapabilityDeepSeekTTS OpenAIEndpointCapability = "deepseek_tts"
+	// OpenAIEndpointCapabilityDeepSeekASR identifies DeepSeek standalone speech recognition.
+	OpenAIEndpointCapabilityDeepSeekASR OpenAIEndpointCapability = "deepseek_asr"
 )
 
 // OpenAIEndpointCapability identifies an operation requested during compatible
@@ -106,6 +112,18 @@ func (r *Record) SupportsOpenAIEndpointCapability(requested OpenAIEndpointCapabi
 			if !has(capability.ProtocolDeepSeekFetch) {
 				return false
 			}
+		case OpenAIEndpointCapabilityDeepSeekOCR:
+			if !has(capability.ProtocolDeepSeekOCR) {
+				return false
+			}
+		case OpenAIEndpointCapabilityDeepSeekTTS:
+			if !has(capability.ProtocolDeepSeekTTS) {
+				return false
+			}
+		case OpenAIEndpointCapabilityDeepSeekASR:
+			if !has(capability.ProtocolDeepSeekASR) {
+				return false
+			}
 		}
 	}
 	if r.IsGrok() {
@@ -157,7 +175,11 @@ func (r *Record) SupportsOpenAIEndpointCapability(requested OpenAIEndpointCapabi
 		if r.Type != ProviderTypeOAuth && r.Type != ProviderTypeAPIKey {
 			return false
 		}
-	case OpenAIEndpointCapabilityDeepSeekSearch, OpenAIEndpointCapabilityDeepSeekFetch:
+	case OpenAIEndpointCapabilityDeepSeekSearch,
+		OpenAIEndpointCapabilityDeepSeekFetch,
+		OpenAIEndpointCapabilityDeepSeekOCR,
+		OpenAIEndpointCapabilityDeepSeekTTS,
+		OpenAIEndpointCapabilityDeepSeekASR:
 		return r.Platform == PlatformDeepseek && r.Type == ProviderTypeAPIKey
 	case OpenAIEndpointCapabilityEmbeddings:
 		if r.Type != ProviderTypeAPIKey {

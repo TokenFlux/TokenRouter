@@ -40,6 +40,9 @@ const (
 	ProtocolAlphaSearch           = protocol.ProtocolAlphaSearch           // Alpha search request protocol
 	ProtocolDeepSeekSearch        = protocol.ProtocolDeepSeekSearch        // DeepSeek standalone search protocol
 	ProtocolDeepSeekFetch         = protocol.ProtocolDeepSeekFetch         // DeepSeek standalone fetch protocol
+	ProtocolDeepSeekOCR           = protocol.ProtocolDeepSeekOCR           // DeepSeek standalone OCR protocol
+	ProtocolDeepSeekTTS           = protocol.ProtocolDeepSeekTTS           // DeepSeek standalone TTS protocol
+	ProtocolDeepSeekASR           = protocol.ProtocolDeepSeekASR           // DeepSeek standalone ASR protocol
 	ProtocolWebSearch             = protocol.ProtocolWebSearch             // Web search request protocol
 	ProtocolXSearch               = protocol.ProtocolXSearch               // X search request protocol
 	ProtocolQoderChat             = protocol.ProtocolQoderChat             // Qoder upstream chat protocol
@@ -72,6 +75,9 @@ var protocolEndpoints = []ProtocolEndpoint{
 	httpProtocol(ProtocolAlphaSearch, ProtocolRoute{Method: http.MethodPost, Path: "/alpha/search"}),
 	httpProtocol(ProtocolDeepSeekSearch, ProtocolRoute{Method: http.MethodPost, Path: "/tools/search"}),
 	httpProtocol(ProtocolDeepSeekFetch, ProtocolRoute{Method: http.MethodPost, Path: "/tools/fetch"}),
+	httpProtocol(ProtocolDeepSeekOCR, ProtocolRoute{Method: http.MethodPost, Path: "/tools/ocr"}),
+	httpProtocol(ProtocolDeepSeekTTS, ProtocolRoute{Method: http.MethodPost, Path: "/tools/tts"}),
+	httpProtocol(ProtocolDeepSeekASR, ProtocolRoute{Method: http.MethodPost, Path: "/tools/asr"}),
 	httpProtocol(ProtocolWebSearch, ProtocolRoute{Method: http.MethodPost, Path: "/web_search"}),
 	httpProtocol(ProtocolXSearch, ProtocolRoute{Method: http.MethodPost, Path: "/x_search"}),
 	{ID: ProtocolQoderChat, Endpoint: "agent_chat_generation (SSE)"},

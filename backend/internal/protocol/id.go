@@ -40,6 +40,9 @@ const (
 	ProtocolXSearch               ProtocolID = "grok_x_search"                 // standalone X search
 	ProtocolDeepSeekSearch        ProtocolID = "deepseek_search"               // DeepSeek standalone web search
 	ProtocolDeepSeekFetch         ProtocolID = "deepseek_fetch"                // DeepSeek standalone webpage fetch
+	ProtocolDeepSeekOCR           ProtocolID = "deepseek_ocr"                  // DeepSeek standalone document and image OCR
+	ProtocolDeepSeekTTS           ProtocolID = "deepseek_tts"                  // DeepSeek standalone speech synthesis
+	ProtocolDeepSeekASR           ProtocolID = "deepseek_asr"                  // DeepSeek standalone speech recognition
 	ProtocolQoderChat             ProtocolID = "qoder_chat"                    // provider-native Qoder chat
 	ProtocolGeminiBatch           ProtocolID = "gemini_batch_generate_content" // Gemini batch generation
 	ProtocolVertexBatch           ProtocolID = "vertex_batch_prediction"       // Vertex batch prediction

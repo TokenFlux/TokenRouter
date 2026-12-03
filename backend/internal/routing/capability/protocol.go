@@ -69,6 +69,12 @@ const (
 	ProtocolDeepSeekSearch = protocol.ProtocolDeepSeekSearch
 	// DeepSeek standalone webpage fetch entry identity.
 	ProtocolDeepSeekFetch = protocol.ProtocolDeepSeekFetch
+	// DeepSeek standalone document and image OCR entry identity.
+	ProtocolDeepSeekOCR = protocol.ProtocolDeepSeekOCR
+	// DeepSeek standalone text-to-speech entry identity.
+	ProtocolDeepSeekTTS = protocol.ProtocolDeepSeekTTS
+	// DeepSeek standalone speech-to-text entry identity.
+	ProtocolDeepSeekASR = protocol.ProtocolDeepSeekASR
 	// dedicated Qoder upstream identity.
 	ProtocolQoderChat = protocol.ProtocolQoderChat
 	// dedicated Gemini batch identity.
@@ -129,6 +135,9 @@ func buildProtocolCatalog() []Protocol {
 		{ID: ProtocolAlphaSearch, Name: "Alpha Search", Platforms: []string{PlatformOpenAI, PlatformDeepseek}},
 		{ID: ProtocolDeepSeekSearch, Name: "DeepSeek Search", Platforms: []string{PlatformDeepseek}},
 		{ID: ProtocolDeepSeekFetch, Name: "DeepSeek Fetch", Platforms: []string{PlatformDeepseek}},
+		{ID: ProtocolDeepSeekOCR, Name: "DeepSeek OCR", Platforms: []string{PlatformDeepseek}},
+		{ID: ProtocolDeepSeekTTS, Name: "DeepSeek TTS", Platforms: []string{PlatformDeepseek}},
+		{ID: ProtocolDeepSeekASR, Name: "DeepSeek ASR", Platforms: []string{PlatformDeepseek}},
 		{ID: ProtocolWebSearch, Name: "Web Search", Platforms: grok},
 		{ID: ProtocolXSearch, Name: "X Search", Platforms: grok},
 		{ID: ProtocolQoderChat, Name: "Qoder Chat", Platforms: []string{PlatformQoder}, UpstreamOnly: true},
@@ -175,7 +184,17 @@ func NativeProtocolOptions(platform, providerType, authMode string) []ProtocolID
 		}
 	case PlatformDeepseek:
 		if providerType == ProviderTypeAPIKey {
-			selected = []ProtocolID{ProtocolAnthropicMessages, ProtocolOpenAIChatCompletions, ProtocolOpenAIResponses, ProtocolAlphaSearch, ProtocolDeepSeekSearch, ProtocolDeepSeekFetch}
+			selected = []ProtocolID{
+				ProtocolAnthropicMessages,
+				ProtocolOpenAIChatCompletions,
+				ProtocolOpenAIResponses,
+				ProtocolAlphaSearch,
+				ProtocolDeepSeekSearch,
+				ProtocolDeepSeekFetch,
+				ProtocolDeepSeekOCR,
+				ProtocolDeepSeekTTS,
+				ProtocolDeepSeekASR,
+			}
 		}
 	case PlatformZhipu:
 		if providerType == ProviderTypeAPIKey {

@@ -29,36 +29,37 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream/deepseek"
 )
 
-// deepseek_tools.go adapts DeepSeek standalone Search and Fetch requests to
-// provider selection, slot acquisition, serial failover, and mandatory usage
-// completion. Each request selects only DeepSeek API-key providers advertising
-// the matching Search or Fetch capability without applying model-whitelist
-// filters.
+// deepseek_tools.go adapts DeepSeek standalone Search, Fetch, OCR, TTS, and ASR
+// requests to provider selection, slot acquisition, serial failover, and
+// mandatory usage completion. Each request selects only DeepSeek API-key
+// providers advertising the matching tool capability without applying
+// model-whitelist filters.
 //
 // Same-provider pool retries respect failure delays under context cancellation;
 // provider switches track exclusions up to maxSwitches transitions. Served
 // HTTP 200 exchanges submit mandatory completion records with
-// DeepSeekToolStandalone set so completion applies DeepSeek per-1K tool rates
-// and records zero-cost per-request logs when Search returns empty results or
-// Fetch extracts empty content.
+// DeepSeekToolStandalone set so completion applies DeepSeek operation rates
+// across calls, pages, characters, and audio hours while recording zero-cost
+// per-request logs when Search returns empty results or Fetch extracts empty content.
 
 // deepSeekToolRun retains request identity, validated tool input, and selected
 // provider state across serial failover attempts.
 type deepSeekToolRun struct {
-	h            *Runtime                       // shared media runtime bindings
-	c            *gin.Context                   // active HTTP request context
-	kind         deepseek.ToolKind              // Search or Fetch operation selector
-	input        gatewayhttp.AuxiliaryHTTPInput // validated request body and logical model
-	key          *apikey.APIKey                 // authenticated API key snapshot
-	subscription *billing.UserSubscription      // optional resolved subscription
-	log          *zap.Logger                    // request-scoped diagnostic logger
-	stream       *bool                          // shared admission output-start flag
-	selection    *gatewayprovider.SelectionResult
+	h            *Runtime                         // shared media runtime bindings
+	c            *gin.Context                     // active HTTP request context
+	kind         deepseek.ToolKind                // selected DeepSeek tool operation
+	input        gatewayhttp.AuxiliaryHTTPInput   // validated request body and logical model
+	prepared     deepseek.PreparedToolRequest     // validated headers and precounted TTS runes
+	key          *apikey.APIKey                   // authenticated API key snapshot
+	subscription *billing.UserSubscription        // optional resolved subscription
+	log          *zap.Logger                      // request-scoped diagnostic logger
+	stream       *bool                            // shared admission output-start flag
+	selection    *gatewayprovider.SelectionResult // latest provider selection snapshot
 }
 
-// NewDeepSeekTool constructs a request-scoped DeepSeek Search or Fetch runner
-// carrying the authenticated Key, optional subscription, and validated body.
-func (p mediaHTTPAdapter) NewDeepSeekTool(c *gin.Context, kind deepseek.ToolKind, input gatewayhttp.AuxiliaryHTTPInput, log *zap.Logger, stream *bool) gatewayhttp.DeepSeekToolsHTTPExecution {
+// NewDeepSeekTool constructs a request-scoped DeepSeek standalone tool runner
+// carrying the authenticated Key, optional subscription, and validated payload.
+func (p mediaHTTPAdapter) NewDeepSeekTool(c *gin.Context, kind deepseek.ToolKind, input gatewayhttp.AuxiliaryHTTPInput, prepared deepseek.PreparedToolRequest, log *zap.Logger, stream *bool) gatewayhttp.DeepSeekToolsHTTPExecution {
 	key, _ := keyhttp.GetAPIKeyFromContext(c)
 	subscription, _ := gatewayhttp.SubscriptionFromContext(c)
 	return &deepSeekToolRun{
@@ -66,6 +67,7 @@ func (p mediaHTTPAdapter) NewDeepSeekTool(c *gin.Context, kind deepseek.ToolKind
 		c:            c,
 		kind:         kind,
 		input:        input,
+		prepared:     prepared,
 		key:          key,
 		subscription: subscription,
 		log:          log,
@@ -73,9 +75,9 @@ func (p mediaHTTPAdapter) NewDeepSeekTool(c *gin.Context, kind deepseek.ToolKind
 	}
 }
 
-// ModerateDeepSeekTool evaluates extracted Search query or Fetch URL text using
-// the shared moderation service. A blocked decision writes an OpenAI-shaped
-// error response and returns true to halt admission.
+// ModerateDeepSeekTool evaluates extracted Search query, Fetch URL, or TTS
+// speech text using the shared moderation service. A blocked decision writes an
+// OpenAI-shaped error response and returns true to halt admission.
 func (p mediaHTTPAdapter) ModerateDeepSeekTool(c *gin.Context, log *zap.Logger, model string, text string) bool {
 	key, _ := keyhttp.GetAPIKeyFromContext(c)
 	subject, _ := authctx.GetAuthSubjectFromContext(c)
@@ -97,7 +99,14 @@ func (p mediaHTTPAdapter) ModerateDeepSeekTool(c *gin.Context, log *zap.Logger, 
 
 // Execute runs serial DeepSeek provider selection, slot acquisition, forwarding,
 // scheduling feedback, and mandatory usage completion up to maxSwitches
-// provider transitions.
+// provider transitions. Nonpositive maxSwitches values default to three
+// switches, and served HTTP 200 exchanges record usage before returning nil.
+//
+// Each selected attempt rechecks funding after slot waits so concurrent charges
+// cannot overrun user balances before upstream dispatch. Pool-mode retryable
+// failures wait for Retry-After or backoff on the same provider within its pool
+// limit unless ctx cancels, while non-retryable failover errors exclude the
+// provider and switch to the next eligible DeepSeek candidate.
 func (p *deepSeekToolRun) Execute(ctx context.Context, maxSwitches int) error {
 	if p.h == nil || p.h.bindings.Platform.DeepSeekTools == nil {
 		return errors.New("DeepSeek tools execution is not configured")
@@ -105,10 +114,7 @@ func (p *deepSeekToolRun) Execute(ctx context.Context, maxSwitches int) error {
 	if maxSwitches <= 0 {
 		maxSwitches = 3
 	}
-	requiredCap := provider.OpenAIEndpointCapabilityDeepSeekSearch
-	if p.kind == deepseek.ToolFetch {
-		requiredCap = provider.OpenAIEndpointCapabilityDeepSeekFetch
-	}
+	requiredCap := deepSeekEndpointCapability(p.kind)
 
 	excluded := make(map[int64]struct{})
 	retries := make(map[int64]int)
@@ -166,7 +172,7 @@ func (p *deepSeekToolRun) Execute(ctx context.Context, maxSwitches int) error {
 			attemptCtx := ctx
 			reqProvider := telemetry.RequestProvider(p.c.Request.Context())
 			attemptCtx = telemetry.WithRequestProvider(attemptCtx, reqProvider.ProviderID, reqProvider.Header)
-			return p.h.bindings.Platform.DeepSeekTools(attemptCtx, p.c, selected.Provider, p.kind, p.input.Body)
+			return p.h.bindings.Platform.DeepSeekTools(attemptCtx, p.c, selected.Provider, p.kind, p.prepared)
 		}()
 		gatewayhttp.SetOpsLatencyMs(p.c, gatewayhttp.OpsResponseLatencyMsKey, time.Since(attemptStarted).Milliseconds())
 		outputChanged := gatewayhttp.HeartbeatAdjustedWrittenSize(p.c) != sizeBefore
@@ -222,8 +228,26 @@ func (p *deepSeekToolRun) Execute(ctx context.Context, maxSwitches int) error {
 	}
 }
 
-// complete captures served standalone Search or Fetch observations and submits
-// a mandatory completion task for billing and usage logging.
+// deepSeekEndpointCapability maps a DeepSeek standalone tool kind to the
+// provider endpoint capability required during scheduler selection.
+func deepSeekEndpointCapability(kind deepseek.ToolKind) provider.OpenAIEndpointCapability {
+	switch kind {
+	case deepseek.ToolFetch:
+		return provider.OpenAIEndpointCapabilityDeepSeekFetch
+	case deepseek.ToolOCR:
+		return provider.OpenAIEndpointCapabilityDeepSeekOCR
+	case deepseek.ToolTTS:
+		return provider.OpenAIEndpointCapabilityDeepSeekTTS
+	case deepseek.ToolASR:
+		return provider.OpenAIEndpointCapabilityDeepSeekASR
+	default:
+		return provider.OpenAIEndpointCapabilityDeepSeekSearch
+	}
+}
+
+// complete captures served standalone DeepSeek tool observations and submits a
+// mandatory completion task for billing and usage logging. Request metadata and
+// payload hashes are snapshotted synchronously before asynchronous queueing.
 func (p *deepSeekToolRun) complete(execProvider *gatewayprovider.ExecutionProvider, result deepseek.ToolResult) {
 	openAIResult := &forward.OpenAIResult{
 		RequestAttempt:         result.RequestAttempt,
@@ -235,6 +259,9 @@ func (p *deepSeekToolRun) complete(execProvider *gatewayprovider.ExecutionProvid
 		Duration:               result.Duration,
 		DeepSeekSearchCalls:    result.SearchCount,
 		DeepSeekFetchCalls:     result.FetchCount,
+		DeepSeekOCRPages:       result.OCRPages,
+		DeepSeekTTSChars:       result.TTSChars,
+		DeepSeekASRHours:       result.ASRHours,
 		DeepSeekToolStandalone: true,
 	}
 	userAgent := p.c.GetHeader("User-Agent")

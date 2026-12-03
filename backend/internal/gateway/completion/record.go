@@ -128,25 +128,23 @@ func (s *Recorder) RecordAnthropic(ctx context.Context, input *Input, opts *Pric
 
 	// Provider statistics use their own rule ordering and Qoder requested-alias
 	// preference; user pricing already selected its separate configured billing identity.
-	if apiKey.GroupID != nil {
-		s.applyProviderStatsCost(ctx, usageLog,
-			provider.ID, *apiKey.GroupID, result.UpstreamModel, requestedModel, input.GroupMappedModel,
-			// Native input excludes both cache buckets, so statistics receive those buckets
-			// separately, including cache-write lifetimes for distinct provider statistics
-			// rates; OpenAI recording constructs the analogous disjoint ordinary input.
-			UsageTokens{
-				InputTokens:            result.Usage.InputTokens,
-				OutputTokens:           result.Usage.OutputTokens,
-				CacheCreationTokens:    result.Usage.CacheCreationInputTokens,
-				CacheCreation30mTokens: result.Usage.CacheCreation30mTokens,
-				CacheCreation12hTokens: result.Usage.CacheCreation12hTokens,
-				CacheCreation5mTokens:  result.Usage.CacheCreation5mTokens,
-				CacheCreation1hTokens:  result.Usage.CacheCreation1hTokens,
-				CacheReadTokens:        result.Usage.CacheReadInputTokens,
-				ImageOutputTokens:      result.Usage.ImageOutputTokens,
-			}, opts.PricingAt,
-		)
-	}
+	s.applyProviderStatsForRecord(ctx, usageLog, result,
+		provider.ID, apiKey.GroupID, result.UpstreamModel, requestedModel, input.GroupMappedModel,
+		// Native input excludes both cache buckets, so statistics receive those buckets
+		// separately, including cache-write lifetimes for distinct provider statistics
+		// rates; OpenAI recording constructs the analogous disjoint ordinary input.
+		UsageTokens{
+			InputTokens:            result.Usage.InputTokens,
+			OutputTokens:           result.Usage.OutputTokens,
+			CacheCreationTokens:    result.Usage.CacheCreationInputTokens,
+			CacheCreation30mTokens: result.Usage.CacheCreation30mTokens,
+			CacheCreation12hTokens: result.Usage.CacheCreation12hTokens,
+			CacheCreation5mTokens:  result.Usage.CacheCreation5mTokens,
+			CacheCreation1hTokens:  result.Usage.CacheCreation1hTokens,
+			CacheReadTokens:        result.Usage.CacheReadInputTokens,
+			ImageOutputTokens:      result.Usage.ImageOutputTokens,
+		}, opts.PricingAt,
+	)
 
 	subscriptionMultiplier, balanceMultiplier, subscriptionMultiplierScale := RatesForMode(
 		apiKey, cost, funding.subscriptionMultiplier, funding.balanceMultiplier, rateNow,
@@ -272,7 +270,7 @@ func (s *Recorder) BuildRecordUsageLog(
 		CacheCreation30mTokens: result.Usage.CacheCreation30mTokens,
 		CacheCreation12hTokens: result.Usage.CacheCreation12hTokens,
 	}, cost, defaultCompletionCacheWriteFamily(provider, false))
-	if result.ImageCount > 0 && (cost == nil || cost.BillingMode != string(BillingModeToken)) {
+	if (result.ImageCount > 0 && (cost == nil || cost.BillingMode != string(BillingModeToken))) || result.DeepSeekToolStandalone {
 		usageLog.RateMultiplier = imageMultiplier
 	}
 	if cost != nil {
@@ -543,16 +541,10 @@ func (s *Recorder) RecordOpenAI(ctx context.Context, input *Input) error {
 
 	// Provider statistics use their own rule ordering and Qoder requested-alias
 	// preference; user pricing already selected its separate configured billing identity.
-	if apiKey.GroupID != nil {
-		s.applyProviderStatsCost(ctx, usageLog,
-			provider.ID, *apiKey.GroupID, result.UpstreamModel, requestedModel, input.GroupMappedModel,
-			tokens, rateNow)
-	}
-	// Standalone DeepSeek tool and Alpha Search requests have no token model card;
-	// fall back to catalog per-1K base cost when no custom provider-stats rule matched.
-	if result.DeepSeekToolStandalone && usageLog.ProviderStatsCost == nil && s.billingService != nil {
-		usageLog.ProviderStatsCost = s.billingService.DefaultDeepSeekToolBaseCost(result.DeepSeekSearchCalls, result.DeepSeekFetchCalls)
-	}
+	s.applyProviderStatsForRecord(ctx, usageLog, result,
+		provider.ID, apiKey.GroupID, result.UpstreamModel, requestedModel, input.GroupMappedModel,
+		tokens, rateNow,
+	)
 
 	subscriptionMultiplier, balanceMultiplier, subscriptionMultiplierScale := RatesForMode(
 		apiKey, cost, funding.subscriptionMultiplier, funding.balanceMultiplier, rateNow,
@@ -679,4 +671,74 @@ func applyCacheWriteSettlement(
 		usageLog.CacheCreation12hTokens = new(*settled.Billed12h)
 	}
 	usageLog.CacheWriteAnomaly = usage.CloneCacheWriteAnomaly(settled.Anomaly)
+}
+
+// applyProviderStatsForRecord attaches ProviderStatsCost across Anthropic and
+// OpenAI completions. Standalone DeepSeek tool and Alpha Search responses
+// record explicit zero when no billable tool units occurred, consult custom
+// provider rules only for dedicated deepseek-* tool logical models, and
+// otherwise use catalog DeepSeek operation base costs so chat-model 0-token
+// cards cannot shadow Alpha Search expenses.
+func (s *Recorder) applyProviderStatsForRecord(
+	ctx context.Context,
+	usageLog *UsageLog,
+	result *Result,
+	providerID int64,
+	groupID *int64,
+	upstreamModel, requestedModel, mappedModel string,
+	tokens UsageTokens,
+	at time.Time,
+) {
+	if result != nil && result.DeepSeekToolStandalone {
+		if !hasBillableDeepSeekToolUnits(result) {
+			zero := 0.0
+			usageLog.ProviderStatsCost = &zero
+			return
+		}
+		if groupID != nil && isDeepSeekStandaloneToolModel(upstreamModel, requestedModel) {
+			s.applyProviderStatsCost(ctx, usageLog, providerID, *groupID, upstreamModel, requestedModel, mappedModel, tokens, at)
+		}
+		if usageLog.ProviderStatsCost == nil && s.billingService != nil {
+			usageLog.ProviderStatsCost = s.billingService.DefaultDeepSeekToolBaseCost(billing.DeepSeekToolUsage{
+				SearchCalls: result.DeepSeekSearchCalls,
+				FetchCalls:  result.DeepSeekFetchCalls,
+				OCRPages:    result.DeepSeekOCRPages,
+				TTSChars:    result.DeepSeekTTSChars,
+				ASRHours:    result.DeepSeekASRHours,
+			})
+		}
+		return
+	}
+	if groupID != nil {
+		s.applyProviderStatsCost(ctx, usageLog, providerID, *groupID, upstreamModel, requestedModel, mappedModel, tokens, at)
+	}
+}
+
+// hasBillableDeepSeekToolUnits reports whether a standalone DeepSeek tool or
+// Alpha Search result measured at least one positive billable unit.
+func hasBillableDeepSeekToolUnits(result *Result) bool {
+	if result == nil {
+		return false
+	}
+	return result.DeepSeekSearchCalls > 0 ||
+		result.DeepSeekFetchCalls > 0 ||
+		result.DeepSeekOCRPages > 0 ||
+		result.DeepSeekTTSChars > 0 ||
+		result.DeepSeekASRHours > 0
+}
+
+// isDeepSeekStandaloneToolModel reports whether the outbound or requested model
+// identifies one of the five standalone DeepSeek tool logical models. A blank
+// outbound model falls back to requestedModel, while chat models return false.
+func isDeepSeekStandaloneToolModel(upstreamModel, requestedModel string) bool {
+	model := strings.ToLower(strings.TrimSpace(upstreamModel))
+	if model == "" {
+		model = strings.ToLower(strings.TrimSpace(requestedModel))
+	}
+	switch model {
+	case "deepseek-search", "deepseek-fetch", "deepseek-ocr", "deepseek-tts", "deepseek-asr":
+		return true
+	default:
+		return false
+	}
 }

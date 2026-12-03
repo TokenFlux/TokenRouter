@@ -28,8 +28,15 @@
         :selected="selected"
         @update:selected="selected = $event"
       />
+      <div
+        v-if="standaloneToolEndpoint"
+        data-testid="standalone-tool-endpoint"
+        class="border-t border-white/10 pt-3 font-mono text-xs text-gray-200 dark:border-dark-600 dark:text-dark-100"
+      >
+        {{ standaloneToolEndpoint }}
+      </div>
       <ModelAttributesSummary
-        v-if="activeAttributes"
+        v-else-if="activeAttributes"
         :attributes="activeAttributes"
         :modality-baseline="model.attributes"
         route-differences-key="marketplace.attributeRouteDifferences"
@@ -47,13 +54,25 @@ import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import ModelAttributesSummary from '@/components/common/ModelAttributesSummary.vue'
 import Icon from '@/components/icons/Icon.vue'
 import ModelProtocolChips from './ModelProtocolChips.vue'
+import { marketplaceProtocols } from '@/utils/marketplaceProtocols'
 import type { MarketplaceModel } from '@/api/marketplace.types'
 import type { ProtocolID } from '@/api/protocols.types'
 
 // ModelAttributeDetails.vue owns one marketplace model's protocol selection and
 // attribute panel. Cards retain their overall modality summary while this panel
-// switches every attribute to the selected client protocol. Closing the panel
-// resets selection so another inspection starts with the full available range.
+// switches every attribute to the selected client protocol, or displays the
+// dedicated HTTP endpoint for model-less standalone DeepSeek tool cards. Closing
+// the panel resets selection so another inspection starts with the full range.
+
+// STANDALONE_TOOL_PROTOCOLS identifies model-less DeepSeek tool protocols whose
+// synthesized cards have no LLM token limits or reasoning capabilities.
+const STANDALONE_TOOL_PROTOCOLS = new Set<ProtocolID>([
+  'deepseek_search',
+  'deepseek_fetch',
+  'deepseek_ocr',
+  'deepseek_tts',
+  'deepseek_asr',
+])
 
 // The supplied model and localization service provide content for this panel;
 // selection stays local and does not alter the parent's marketplace record.
@@ -61,11 +80,20 @@ const props = defineProps<{
   model: MarketplaceModel // Public model and protocol display attributes.
 }>()
 const { t } = useI18n()
-// Panel selection is local to this model. Older responses remain static until
-// every advertised protocol has an attribute summary, preventing partial selectors.
+// Panel selection is local to this model. Standalone DeepSeek tool cards resolve
+// their dedicated HTTP endpoint and disable protocol switching, while older LLM
+// responses stay static until every advertised protocol has an attribute summary.
 const selected = ref<ProtocolID | null>(null)
+const standaloneToolEndpoint = computed(() => {
+  const protocols = props.model.protocols ?? []
+  if (!protocols.length || !protocols.every((id) => STANDALONE_TOOL_PROTOCOLS.has(id))) {
+    return null
+  }
+  return marketplaceProtocols(protocols)[0]?.endpoint ?? null
+})
 const selectable = computed(
   () =>
+    !standaloneToolEndpoint.value &&
     !!props.model.attributes &&
     !!props.model.protocols?.length &&
     !!props.model.protocol_attributes &&

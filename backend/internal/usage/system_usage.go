@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	purepricing "github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 )
 
 // system_usage.go prices internal model observations and submits immutable
@@ -91,11 +93,16 @@ func (r *SystemRecorder) Record(ctx context.Context, row *UsageLog, providerType
 //
 // Provider cards use the same model ordering and multiplier as gateway
 // reporting. Base pricing remains available when no separate provider card
-// resolves, including catalog-only requests with no selected group. Partial
-// counters permit only token costs, since failed operation counts do not
-// establish completed image or per-request units.
+// resolves, including catalog-only requests with no selected group. Standalone
+// DeepSeek tool probes delegate to priceDeepSeekTool, while partial counters
+// permit only token costs since failed operation counts do not establish
+// completed image or per-request units.
 func (r *SystemRecorder) price(ctx context.Context, row *UsageLog) {
 	if r.Calculator == nil {
+		return
+	}
+	if strings.TrimSpace(row.SystemUsage.DeepSeekTool) != "" {
+		r.priceDeepSeekTool(ctx, row)
 		return
 	}
 	tokens := billing.UsageTokens{
@@ -202,6 +209,120 @@ func (r *SystemRecorder) price(ctx context.Context, row *UsageLog) {
 	}
 	if row.SystemUsage.CostState == "calculated" && row.SystemUsage.UsageState == "partial" && costMode == "token" {
 		row.SystemUsage.CostState = "partial"
+	}
+}
+
+// priceDeepSeekTool prices a standalone DeepSeek Search, Fetch, OCR, TTS, or
+// ASR probe using group billing settings or catalog operation defaults. Failed,
+// nonfinite, or unpriced attempts remain unknown; zero-unit successes record
+// zero provider expense without consulting per-request rules, while positive
+// successes default ProviderStatsCost to catalog operation base cost unless a
+// custom provider rule matches.
+func (r *SystemRecorder) priceDeepSeekTool(ctx context.Context, row *UsageLog) {
+	units := row.SystemUsage.DeepSeekUnits
+	if row.SystemUsage.Outcome != "success" || math.IsNaN(units) || math.IsInf(units, 0) || units < 0 {
+		return
+	}
+	settings := purepricing.DefaultBillingSettings()
+	if r.Resolver != nil {
+		settings = r.Resolver.BillingSettings(ctx, row.GroupID)
+	}
+	tool := strings.ToLower(strings.TrimSpace(row.SystemUsage.DeepSeekTool))
+	quote := r.Calculator.DeepSeekToolDisplayPricing(tool, settings, 1)
+	var breakdown *billing.CostBreakdown
+	var toolUsage billing.DeepSeekToolUsage
+	switch tool {
+	case "search":
+		if units > float64(math.MaxInt32) {
+			return
+		}
+		calls := int(units)
+		toolUsage.SearchCalls = calls
+		breakdown = r.Calculator.CalculateDeepSeekSearchCost(calls, settings.DeepSeekSearchPricePer1k, 1)
+	case "fetch":
+		if units > float64(math.MaxInt32) {
+			return
+		}
+		calls := int(units)
+		toolUsage.FetchCalls = calls
+		breakdown = r.Calculator.CalculateDeepSeekFetchCost(calls, settings.DeepSeekFetchPricePer1k, 1)
+	case "ocr":
+		if units > float64(math.MaxInt32) {
+			return
+		}
+		pages := int(units)
+		toolUsage.OCRPages = pages
+		breakdown = r.Calculator.CalculateDeepSeekOCRCost(pages, settings.DeepSeekOCRPricePer1kPages, 1)
+	case "tts":
+		if units > float64(math.MaxInt32) {
+			return
+		}
+		chars := int(units)
+		toolUsage.TTSChars = chars
+		breakdown = r.Calculator.CalculateDeepSeekTTSCost(chars, settings.DeepSeekTTSPricePer10kChars, 1)
+	case "asr":
+		// Bound ASR probe duration at 100 hours to match deepseek.MaxToolASRDurationMS.
+		if units > 100.0 {
+			return
+		}
+		toolUsage.ASRHours = units
+		breakdown = r.Calculator.CalculateDeepSeekASRCost(units, settings.DeepSeekASRPricePerHour, 1)
+	default:
+		return
+	}
+	if quote.PriceStatus == "priced" {
+		mode := string(purepricing.BillingModePerRequest)
+		total := 0.0
+		if breakdown != nil && breakdown.BillingMode != "" {
+			mode = breakdown.BillingMode
+			total = breakdown.TotalCost
+		}
+		row.TotalCost = total
+		row.BillingMode = &mode
+		if units == 0 {
+			zero := 0.0
+			row.ProviderStatsCost = &zero
+			row.SystemUsage.PricingSource = "base"
+			row.SystemUsage.CostState = "calculated"
+			return
+		}
+		baseCost := r.Calculator.DefaultDeepSeekToolBaseCost(toolUsage)
+		if baseCost == nil {
+			baseCost = &total
+		}
+		row.ProviderStatsCost = baseCost
+		row.SystemUsage.PricingSource = "base"
+		row.SystemUsage.CostState = "calculated"
+	}
+	// Consult custom provider rules only when positive billable units occurred so
+	// a per-request provider rule cannot bill zero-unit empty search or fetch probes.
+	if units > 0 && r.Resolver != nil {
+		groupID := int64(0)
+		if row.GroupID != nil {
+			groupID = *row.GroupID
+		}
+		model := row.Model
+		if row.UpstreamModel != nil && *row.UpstreamModel != "" {
+			model = *row.UpstreamModel
+		}
+		providerCost, _ := r.Resolver.ResolveProviderStatsWithMode(ctx, billing.ProviderStatsCostInput{
+			PricingAt:      row.CreatedAt,
+			ProviderID:     row.ProviderID,
+			GroupID:        groupID,
+			UpstreamModel:  model,
+			RequestedModel: row.RequestedModel,
+			MappedModel:    row.SystemUsage.MappedModel,
+			RequestCount:   1,
+		})
+		if providerCost != nil {
+			if row.BillingMode == nil {
+				mode := string(purepricing.BillingModePerRequest)
+				row.BillingMode = &mode
+			}
+			row.ProviderStatsCost = providerCost
+			row.SystemUsage.PricingSource = "provider"
+			row.SystemUsage.CostState = "calculated"
+		}
 	}
 }
 

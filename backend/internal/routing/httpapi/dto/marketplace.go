@@ -89,6 +89,17 @@ type ModelMarketplacePricing struct {
 	ImagePrice1K *float64 `json:"image_price_1k,omitempty"` // USD per 1K output image
 	ImagePrice2K *float64 `json:"image_price_2k,omitempty"` // USD per 2K output image
 	ImagePrice4K *float64 `json:"image_price_4k,omitempty"` // USD per 4K output image
+	// RequestUnits exposes per-request and standalone-tool unit prices in card
+	// order, preserving zero values as explicitly free units.
+	RequestUnits []ModelMarketplaceRequestUnit `json:"request_units,omitempty"` // quoted per-request or operation unit rates
+}
+
+// ModelMarketplaceRequestUnit exposes one quoted per-request or standalone-tool
+// unit price with its optional tier label and canonical unit code.
+type ModelMarketplaceRequestUnit struct {
+	Label      string  `json:"label,omitempty"` // configured tier label when non-empty
+	Unit       string  `json:"unit,omitempty"`  // canonical unit code ("request", "1k_calls", "1k_pages", "10k_chars", "hour")
+	USDPerUnit float64 `json:"usd_per_unit"`    // USD per unit including group rate multiplier
 }
 
 // ModelMarketplacePricingInterval exposes quoted token amounts within one
@@ -379,6 +390,18 @@ func modelMarketplacePricingFromRouting(pricing pricing.ModelDisplayPricing) Mod
 		})
 	}
 
+	var requestUnits []ModelMarketplaceRequestUnit
+	if len(pricing.RequestUnits) > 0 {
+		requestUnits = make([]ModelMarketplaceRequestUnit, len(pricing.RequestUnits))
+		for i, u := range pricing.RequestUnits {
+			requestUnits[i] = ModelMarketplaceRequestUnit{
+				Label:      u.Label,
+				Unit:       u.Unit,
+				USDPerUnit: u.USDPerUnit,
+			}
+		}
+	}
+
 	return ModelMarketplacePricing{
 		VideoPrices:                    pricing.VideoPrices,
 		VideoPricePerSecond:            pricing.VideoPricePerSecond,
@@ -412,6 +435,7 @@ func modelMarketplacePricingFromRouting(pricing pricing.ModelDisplayPricing) Mod
 		ImagePrice1K:                   imagePriceValue(pricing, "1K", pricing.ImagePrice1K),
 		ImagePrice2K:                   imagePriceValue(pricing, "2K", pricing.ImagePrice2K),
 		ImagePrice4K:                   imagePriceValue(pricing, "4K", pricing.ImagePrice4K),
+		RequestUnits:                   requestUnits,
 	}
 }
 

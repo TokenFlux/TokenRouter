@@ -25,10 +25,12 @@ import (
 //
 // WebSearchPricePerCall, SearchPricePer1k, AudioRealtimePricePerMin,
 // AudioTTSPricePerMillionChars, AudioSTTPricePerHour, DeepSeekSearchPricePer1k,
-// and DeepSeekFetchPricePer1k retain optional amount presence. Billing consumers
-// resolve nil prices from operation defaults; supplied zero remains free.
-// DeepSeekModelToolBillingEnabled controls whether DeepSeek model server-side
-// search and fetch tool calls incur additional per-call fees.
+// DeepSeekFetchPricePer1k, DeepSeekOCRPricePer1kPages,
+// DeepSeekTTSPricePer10kChars, and DeepSeekASRPricePerHour retain optional
+// amount presence. Billing consumers resolve nil prices from operation
+// defaults; supplied zero remains free. DeepSeekModelToolBillingEnabled
+// controls whether DeepSeek model server-side search and fetch tool calls
+// incur additional per-call fees.
 type BillingSettings struct {
 	// daily peak-window selection flag
 	PeakRateEnabled bool `json:"peak_rate_enabled"`
@@ -63,6 +65,12 @@ type BillingSettings struct {
 	DeepSeekSearchPricePer1k *float64 `json:"deepseek_search_price_per_1k"`
 	// USD per thousand DeepSeek fetch calls
 	DeepSeekFetchPricePer1k *float64 `json:"deepseek_fetch_price_per_1k"`
+	// USD per thousand DeepSeek OCR pages
+	DeepSeekOCRPricePer1kPages *float64 `json:"deepseek_ocr_price_per_1k_pages"`
+	// USD per ten thousand DeepSeek TTS characters
+	DeepSeekTTSPricePer10kChars *float64 `json:"deepseek_tts_price_per_10k_chars"`
+	// USD per DeepSeek ASR audio hour
+	DeepSeekASRPricePerHour *float64 `json:"deepseek_asr_price_per_hour"`
 	// DeepSeekModelToolBillingEnabled activates per-call surcharges on DeepSeek
 	// model server-side web tool calls; default false matches official zero-fee billing.
 	DeepSeekModelToolBillingEnabled bool `json:"deepseek_model_tool_billing_enabled"`
@@ -81,7 +89,7 @@ func DefaultBillingSettings() BillingSettings {
 	}
 }
 
-// Clone returns settings with separate storage for all seven optional prices.
+// Clone returns settings with separate storage for all ten optional prices.
 // Nil and explicit zero amounts retain their meanings, so callers can modify
 // copied amounts without altering the cached settings they read.
 func (s BillingSettings) Clone() BillingSettings {
@@ -112,6 +120,18 @@ func (s BillingSettings) Clone() BillingSettings {
 	if s.DeepSeekFetchPricePer1k != nil {
 		v := *s.DeepSeekFetchPricePer1k
 		s.DeepSeekFetchPricePer1k = &v
+	}
+	if s.DeepSeekOCRPricePer1kPages != nil {
+		v := *s.DeepSeekOCRPricePer1kPages
+		s.DeepSeekOCRPricePer1kPages = &v
+	}
+	if s.DeepSeekTTSPricePer10kChars != nil {
+		v := *s.DeepSeekTTSPricePer10kChars
+		s.DeepSeekTTSPricePer10kChars = &v
+	}
+	if s.DeepSeekASRPricePerHour != nil {
+		v := *s.DeepSeekASRPricePerHour
+		s.DeepSeekASRPricePerHour = &v
 	}
 	return s
 }

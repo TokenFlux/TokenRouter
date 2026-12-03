@@ -165,6 +165,9 @@ import {
   defaultNumberLocale,
   formatPriceNumber,
   pricingKind,
+  requestPricingEntries,
+  requestUnitRowLabel,
+  requestUnitSuffix,
   videoPricingEntries,
 } from '@/utils/marketplacePricing'
 import type {
@@ -177,8 +180,8 @@ import type {
 // ModelPricingPanel.vue presents public model prices inside an expandable
 // marketplace card. Backend quotes already contain the group multiplier; the
 // display adds the selected balance unit and billing unit. Token pricing chooses
-// a context interval, speed tier, reasoning tier, and time period, while image
-// and video rows retain their own units and zero-price handling.
+// a context interval, speed tier, reasoning tier, and time period, while
+// per-request, image, and video rows retain their own units and zero-price handling.
 //
 // Selection state belongs to the mounted panel, defers detail DOM creation until
 // the first expansion, and survives collapsing its content afterward. Available
@@ -425,6 +428,18 @@ function zeroTokenPricingRows(): PricingRow[] {
 }
 
 /**
+ * requestPricingRows formats per-request and standalone-tool unit prices using
+ * the displayed balance unit and localized scale suffix.
+ */
+function requestPricingRows(pricing: MarketplaceModelPricing): PricingRow[] {
+  return requestPricingEntries(pricing).map((item) => ({
+    key: item.key,
+    label: requestUnitRowLabel(item, t),
+    value: `${formatPrice(item.price)} ${requestUnitSuffix(item, t)}`,
+  }))
+}
+
+/**
  * videoPricingRows formats video dimensions using the displayed balance unit.
  * Named dimensions use their supplied labels; the explicit default uses a
  * translated label, and every row retains the per-second billing unit.
@@ -466,13 +481,16 @@ function imagePricingRows(pricing: MarketplaceModelPricing): PricingRow[] {
 // server's ordered context ranges and are clamped again before selecting a source.
 const hasDisplayPricing = computed(() => pricingKind(props.model.pricing) !== 'unpriced')
 
-// Context ranges remain selectable even when zero-valued price fields were
-// omitted from JSON, because those ranges still represent explicit free pricing.
+// Context ranges apply only to token-mode quotes and remain selectable even when
+// zero-valued price fields were omitted from JSON, because those ranges still
+// represent explicit free pricing.
 const selectableIntervals = computed(() =>
-  (props.model.pricing.context_intervals ?? []).map((interval, index) => ({
-    interval,
-    key: `${interval.min_tokens}-${interval.max_tokens ?? 'up'}-${index}`,
-  })),
+  pricingKind(props.model.pricing) === 'token'
+    ? (props.model.pricing.context_intervals ?? []).map((interval, index) => ({
+        interval,
+        key: `${interval.min_tokens}-${interval.max_tokens ?? 'up'}-${index}`,
+      }))
+    : [],
 )
 
 const activeIntervalIndex = computed(() =>
@@ -488,6 +506,9 @@ const activeSource = computed<MarketplaceModelPricing | MarketplacePricingInterv
 // standardRows dispatches to the quote's billing mode before applying token
 // fallback rules; named video dimensions and image resolutions keep separate rows.
 const standardRows = computed<PricingRow[]>(() => {
+  if (pricingKind(props.model.pricing) === 'per_request') {
+    return requestPricingRows(props.model.pricing)
+  }
   if (pricingKind(props.model.pricing) === 'video') {
     return videoPricingRows(props.model.pricing)
   }

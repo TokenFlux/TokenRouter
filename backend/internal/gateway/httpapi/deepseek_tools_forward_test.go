@@ -19,50 +19,70 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream/deepseek"
 )
 
-// deepseek_tools_forward_test.go verifies DeepSeek standalone Search and Fetch route
-// metadata, composite-key rejection, forwarder HTTP status classification, and
-// Grok-only native search counter binding on Responses options.
+// deepseek_tools_forward_test.go verifies DeepSeek standalone Search, Fetch,
+// OCR, TTS, and ASR route metadata, composite-key rejection, and forwarder HTTP
+// status classification. Stubbed transports isolate client passthrough errors
+// from failover-eligible rate limits and Grok-only search counter bindings.
 
 // deepSeekToolStubTransport satisfies httpclient.UpstreamTransport for unit
 // testing DeepSeekToolsExecutor.Forward without real network IO.
 type deepSeekToolStubTransport struct {
-	do func(req *http.Request) (*http.Response, error)
+	do func(req *http.Request) (*http.Response, error) // injected round-trip callback
 }
 
-// Do invokes the configured response stub.
+// Do invokes the configured response stub while ignoring proxy and concurrency arguments.
 func (s deepSeekToolStubTransport) Do(req *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
 	return s.do(req)
 }
 
-// DoWithTLS invokes the configured response stub.
+// DoWithTLS invokes the configured response stub while ignoring TLS fingerprint profiles.
 func (s deepSeekToolStubTransport) DoWithTLS(req *http.Request, _ string, _ int64, _ int, _ *tlsfingerprint.Profile) (*http.Response, error) {
 	return s.do(req)
 }
 
-// TestDeepSeekToolsRouteAndCompositeGuards checks endpoint normalization,
-// extended protocol route lookup, and composite-key rejection for /v1/tools/*.
+// TestDeepSeekToolsRouteAndCompositeGuards exercises inbound path normalization
+// and route-to-protocol lookup for all five standalone DeepSeek tool endpoints.
+// Every /v1/tools/* and /tools/* route must also reject composite API keys.
 func TestDeepSeekToolsRouteAndCompositeGuards(t *testing.T) {
 	require.Equal(t, EndpointDeepSeekSearch, NormalizeInboundEndpoint("/v1/tools/search"))
 	require.Equal(t, EndpointDeepSeekSearch, NormalizeInboundEndpoint("/tools/search"))
 	require.Equal(t, EndpointDeepSeekFetch, NormalizeInboundEndpoint("/v1/tools/fetch"))
 	require.Equal(t, EndpointDeepSeekFetch, NormalizeInboundEndpoint("/tools/fetch"))
+	require.Equal(t, EndpointDeepSeekOCR, NormalizeInboundEndpoint("/v1/tools/ocr"))
+	require.Equal(t, EndpointDeepSeekOCR, NormalizeInboundEndpoint("/tools/ocr"))
+	require.Equal(t, EndpointDeepSeekTTS, NormalizeInboundEndpoint("/v1/tools/tts"))
+	require.Equal(t, EndpointDeepSeekTTS, NormalizeInboundEndpoint("/tools/tts"))
+	require.Equal(t, EndpointDeepSeekASR, NormalizeInboundEndpoint("/v1/tools/asr"))
+	require.Equal(t, EndpointDeepSeekASR, NormalizeInboundEndpoint("/tools/asr"))
 
-	protoID, ok := ProtocolForRoute(http.MethodPost, "/tools/search")
-	require.True(t, ok)
-	require.Equal(t, protocol.ProtocolDeepSeekSearch, protoID)
+	for path, expectedProto := range map[string]protocol.ProtocolID{
+		"/tools/search": protocol.ProtocolDeepSeekSearch,
+		"/tools/fetch":  protocol.ProtocolDeepSeekFetch,
+		"/tools/ocr":    protocol.ProtocolDeepSeekOCR,
+		"/tools/tts":    protocol.ProtocolDeepSeekTTS,
+		"/tools/asr":    protocol.ProtocolDeepSeekASR,
+	} {
+		protoID, ok := ProtocolForRoute(http.MethodPost, path)
+		require.True(t, ok)
+		require.Equal(t, expectedProto, protoID)
+	}
 
-	protoID, ok = ProtocolForRoute(http.MethodPost, "/tools/fetch")
-	require.True(t, ok)
-	require.Equal(t, protocol.ProtocolDeepSeekFetch, protoID)
-
-	for _, path := range []string{"/v1/tools/search", "/tools/search", "/v1/tools/fetch", "/tools/fetch"} {
+	for _, path := range []string{
+		"/v1/tools/search", "/tools/search",
+		"/v1/tools/fetch", "/tools/fetch",
+		"/v1/tools/ocr", "/tools/ocr",
+		"/v1/tools/tts", "/tools/tts",
+		"/v1/tools/asr", "/tools/asr",
+	} {
 		require.True(t, IsCompositeKeyUnsupportedEndpoint(http.MethodPost, path, path))
 		require.True(t, IsOpenAICompositeEndpoint(path))
 	}
 }
 
-// TestDeepSeekToolsExecutorForwardPolicies verifies HTTP 200 delivery, terminal
-// 403/404 client passthrough without failover, and 429/402 failover behavior.
+// TestDeepSeekToolsExecutorForwardPolicies runs DeepSeekToolsExecutor.Forward
+// across HTTP 200 JSON and WAV replies, terminal client/media errors, and
+// failover-eligible 401/429 responses. Client errors pass through directly,
+// whereas 429 and custom stop-scheduling 401 responses return UpstreamFailoverError.
 func TestDeepSeekToolsExecutorForwardPolicies(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	execProvider := &gatewayprovider.ExecutionProvider{
@@ -73,9 +93,12 @@ func TestDeepSeekToolsExecutorForwardPolicies(t *testing.T) {
 			Type:        provider.ProviderTypeAPIKey,
 			Concurrency: 10,
 			Credentials: map[string]any{
-				"api_key":                     "sk-deepseek-key",
-				"base_url":                    "https://api.deepseek.com",
-				provider.UpstreamProtocolsKey: []string{"deepseek_search", "deepseek_fetch"},
+				"api_key":  "sk-deepseek-key",
+				"base_url": "https://api.deepseek.com",
+				provider.UpstreamProtocolsKey: []string{
+					"deepseek_search", "deepseek_fetch",
+					"deepseek_ocr", "deepseek_tts", "deepseek_asr",
+				},
 			},
 		},
 	}
@@ -97,17 +120,75 @@ func TestDeepSeekToolsExecutorForwardPolicies(t *testing.T) {
 				},
 			},
 		}
-		res, err := exec.Forward(context.Background(), c, execProvider, deepseek.ToolSearch, []byte(`{"query":"hello"}`))
+		prepared, err := deepseek.PrepareToolRequest(deepseek.ToolSearch, "application/json", []byte(`{"query":"hello"}`))
+		require.NoError(t, err)
+		res, err := exec.Forward(context.Background(), c, execProvider, deepseek.ToolSearch, prepared)
 		require.NoError(t, err)
 		require.True(t, res.Served)
 		require.Equal(t, 1, res.SearchCount)
 		require.Equal(t, http.StatusOK, rec.Code)
 	})
 
-	t.Run("404 target-site fetch error passes through without failover", func(t *testing.T) {
+	t.Run("200 billable TTS binary audio response", func(t *testing.T) {
 		rec := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(rec)
-		c.Request = httptest.NewRequest(http.MethodPost, "/v1/tools/fetch", nil)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/tools/tts", nil)
+
+		exec := &DeepSeekToolsExecutor{
+			Transport: deepSeekToolStubTransport{
+				do: func(req *http.Request) (*http.Response, error) {
+					require.Equal(t, "https://api.deepseek.com/v1/tools/tts", req.URL.String())
+					require.Equal(t, "*/*", req.Header.Get("Accept"))
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": []string{"audio/wav"}},
+						Body:       io.NopCloser(bytes.NewBufferString("RIFF....WAVE")),
+					}, nil
+				},
+			},
+		}
+		prepared, err := deepseek.PrepareToolRequest(deepseek.ToolTTS, "application/json", []byte(`{"text":"你好世界","voice_id":"stella"}`))
+		require.NoError(t, err)
+		res, err := exec.Forward(context.Background(), c, execProvider, deepseek.ToolTTS, prepared)
+		require.NoError(t, err)
+		require.True(t, res.Served)
+		require.Equal(t, 4, res.TTSChars)
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Equal(t, "audio/wav", rec.Header().Get("Content-Type"))
+	})
+
+	t.Run("404 target-site fetch and 415 media error pass through without failover", func(t *testing.T) {
+		for _, status := range []int{http.StatusNotFound, http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity} {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/tools/fetch", nil)
+
+			exec := &DeepSeekToolsExecutor{
+				Transport: deepSeekToolStubTransport{
+					do: func(_ *http.Request) (*http.Response, error) {
+						return &http.Response{
+							StatusCode: status,
+							Header:     http.Header{"Content-Type": []string{"application/json"}},
+							Body:       io.NopCloser(bytes.NewBufferString(`{"error":{"message":"client input error"}}`)),
+						}, nil
+					},
+				},
+			}
+			prepared, err := deepseek.PrepareToolRequest(deepseek.ToolFetch, "application/json", []byte(`{"url":"https://missing.example"}`))
+			require.NoError(t, err)
+			res, err := exec.Forward(context.Background(), c, execProvider, deepseek.ToolFetch, prepared)
+			require.Error(t, err)
+			require.False(t, res.Served)
+			var failoverErr *forward.UpstreamFailoverError
+			require.False(t, errorAsFailover(err, &failoverErr))
+			require.Equal(t, status, rec.Code)
+		}
+	})
+
+	t.Run("404 on OCR fails over without committing output", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/tools/ocr", nil)
 
 		exec := &DeepSeekToolsExecutor{
 			Transport: deepSeekToolStubTransport{
@@ -115,17 +196,26 @@ func TestDeepSeekToolsExecutorForwardPolicies(t *testing.T) {
 					return &http.Response{
 						StatusCode: http.StatusNotFound,
 						Header:     http.Header{"Content-Type": []string{"application/json"}},
-						Body:       io.NopCloser(bytes.NewBufferString(`{"error":{"message":"page not found"}}`)),
+						Body:       io.NopCloser(bytes.NewBufferString(`{"error":{"message":"not found"}}`)),
 					}, nil
 				},
 			},
 		}
-		res, err := exec.Forward(context.Background(), c, execProvider, deepseek.ToolFetch, []byte(`{"url":"https://missing.example"}`))
+		var buf bytes.Buffer
+		mw := io.MultiWriter(&buf)
+		_ = mw
+		ocrPrepared := deepseek.PreparedToolRequest{
+			Body:        []byte("--b--"),
+			ContentType: "multipart/form-data; boundary=b",
+			Accept:      "application/json",
+		}
+		res, err := exec.Forward(context.Background(), c, execProvider, deepseek.ToolOCR, ocrPrepared)
 		require.Error(t, err)
 		require.False(t, res.Served)
 		var failoverErr *forward.UpstreamFailoverError
-		require.False(t, errorAsFailover(err, &failoverErr))
-		require.Equal(t, http.StatusNotFound, rec.Code)
+		require.True(t, errorAsFailover(err, &failoverErr))
+		require.Equal(t, http.StatusNotFound, failoverErr.StatusCode)
+		require.False(t, c.Writer.Written())
 	})
 
 	t.Run("429 triggers failover without committing output", func(t *testing.T) {
@@ -144,7 +234,9 @@ func TestDeepSeekToolsExecutorForwardPolicies(t *testing.T) {
 				},
 			},
 		}
-		res, err := exec.Forward(context.Background(), c, execProvider, deepseek.ToolSearch, []byte(`{"query":"hello"}`))
+		prepared, err := deepseek.PrepareToolRequest(deepseek.ToolSearch, "application/json", []byte(`{"query":"hello"}`))
+		require.NoError(t, err)
+		res, err := exec.Forward(context.Background(), c, execProvider, deepseek.ToolSearch, prepared)
 		require.Error(t, err)
 		require.False(t, res.Served)
 		var failoverErr *forward.UpstreamFailoverError
@@ -179,7 +271,9 @@ func TestDeepSeekToolsExecutorForwardPolicies(t *testing.T) {
 				},
 			},
 		}
-		res, err := exec.Forward(context.Background(), c, emptyKeyProvider, deepseek.ToolSearch, []byte(`{"query":"hello"}`))
+		prepared, err := deepseek.PrepareToolRequest(deepseek.ToolSearch, "application/json", []byte(`{"query":"hello"}`))
+		require.NoError(t, err)
+		res, err := exec.Forward(context.Background(), c, emptyKeyProvider, deepseek.ToolSearch, prepared)
 		require.Error(t, err)
 		require.False(t, res.Served)
 		require.False(t, called)
@@ -220,7 +314,9 @@ func TestDeepSeekToolsExecutorForwardPolicies(t *testing.T) {
 				},
 			},
 		}
-		res, err := exec.Forward(context.Background(), c, customCodeProvider, deepseek.ToolSearch, []byte(`{"query":"hello"}`))
+		prepared, err := deepseek.PrepareToolRequest(deepseek.ToolSearch, "application/json", []byte(`{"query":"hello"}`))
+		require.NoError(t, err)
+		res, err := exec.Forward(context.Background(), c, customCodeProvider, deepseek.ToolSearch, prepared)
 		require.Error(t, err)
 		require.False(t, res.Served)
 		var failoverErr *forward.UpstreamFailoverError
@@ -229,9 +325,9 @@ func TestDeepSeekToolsExecutorForwardPolicies(t *testing.T) {
 	})
 }
 
-// TestGrokNativeSearchCounterIsolation verifies that Responses stream and
-// non-stream options bind Grok's web_search_call counter exclusively for Grok
-// providers and leave it nil for DeepSeek providers.
+// TestGrokNativeSearchCounterIsolation inspects Responses stream and non-stream
+// option builders across Grok and DeepSeek providers. Only Grok providers bind
+// the xAI web_search_call counter, leaving DeepSeek Responses counters nil.
 func TestGrokNativeSearchCounterIsolation(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	rec := httptest.NewRecorder()
@@ -257,7 +353,8 @@ func TestGrokNativeSearchCounterIsolation(t *testing.T) {
 	require.Nil(t, deepSeekNonStreamOpts.CountSSESearch)
 }
 
-// errorAsFailover extracts an UpstreamFailoverError pointer from err.
+// errorAsFailover extracts an UpstreamFailoverError pointer from err and
+// reports whether the concrete type matched.
 func errorAsFailover(err error, target **forward.UpstreamFailoverError) bool {
 	if fe, ok := err.(*forward.UpstreamFailoverError); ok {
 		*target = fe

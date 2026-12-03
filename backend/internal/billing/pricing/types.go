@@ -230,6 +230,18 @@ type ModelDisplayPricing struct {
 	ImagePrice1K    float64  // USD per 1K output image
 	ImagePrice2K    float64  // USD per 2K output image
 	ImagePrice4K    float64  // USD per 4K output image
+	// RequestUnits carries quoted per-request or operation unit prices in card
+	// order, already scaled by the caller's display rate multiplier; a zero
+	// USDPerUnit represents an explicitly configured free unit.
+	RequestUnits []ModelDisplayRequestUnit // quoted per-request or tool unit prices
+}
+
+// ModelDisplayRequestUnit holds one quoted per-request or standalone-tool unit
+// amount alongside its configured tier label or canonical unit code.
+type ModelDisplayRequestUnit struct {
+	Label      string  // configured tier label, empty for unlabeled default or canonical tool unit
+	Unit       string  // canonical unit code: "", "request", "1k_calls", "1k_pages", "10k_chars", "hour"
+	USDPerUnit float64 // USD per unit including display rate multiplier
 }
 
 // ModelDisplayPricingInterval contains one (MinTokens,MaxTokens] displayed

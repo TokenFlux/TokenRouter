@@ -215,14 +215,20 @@
     "audio_stt_price_per_hour": 0.1,
     "deepseek_search_price_per_1k": 0.75,
     "deepseek_fetch_price_per_1k": 0.75,
+    "deepseek_ocr_price_per_1k_pages": 0.225,
+    "deepseek_tts_price_per_10k_chars": 0.45,
+    "deepseek_asr_price_per_hour": 0.116,
     "sources": {
       "web_search_price_per_call": "https://developers.openai.com/api/docs/pricing",
       "audio_tts_price_per_million_chars": "https://docs.x.ai/developers/pricing",
       "audio_stt_price_per_hour": "https://docs.x.ai/developers/pricing",
       "deepseek_search_price_per_1k": "https://api-docs.deepseek.com/quick_start/pricing/",
-      "deepseek_fetch_price_per_1k": "https://api-docs.deepseek.com/quick_start/pricing/"
+      "deepseek_fetch_price_per_1k": "https://api-docs.deepseek.com/quick_start/pricing/",
+      "deepseek_ocr_price_per_1k_pages": "https://api-docs.deepseek.com/quick_start/pricing/",
+      "deepseek_tts_price_per_10k_chars": "https://api-docs.deepseek.com/quick_start/pricing/",
+      "deepseek_asr_price_per_hour": "https://api-docs.deepseek.com/quick_start/pricing/"
     },
-    "verified_at": "2026-12-02"
+    "verified_at": "2026-12-03"
   },
   "jev-latest": {
     "provider": "typesafe",

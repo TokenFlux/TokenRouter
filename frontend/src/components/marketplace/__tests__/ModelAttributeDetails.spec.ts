@@ -191,4 +191,39 @@ describe('ModelAttributeDetails', () => {
     one.unmount()
     two.unmount()
   })
+
+  // Synthesized standalone DeepSeek tool cards carry no LLM context or reasoning
+  // limits. Opening their details tooltip must render the native protocol chip and
+  // HTTP endpoint without showing six misleading unknown LLM attribute rows.
+  it('renders native protocol and HTTP endpoint without unknown LLM rows for standalone DeepSeek tools', async () => {
+    const toolCard: MarketplaceModel = {
+      id: 'deepseek-ocr',
+      display_name: 'DeepSeek OCR',
+      pricing: {
+        pricing_mode: 'per_request',
+        price_status: 'priced',
+        request_units: [{ unit: '1k_pages', usd_per_unit: 0.225 }],
+      },
+      protocols: ['deepseek_ocr'],
+      native_protocols: ['deepseek_ocr'],
+      attributes: {
+        input_modalities: ['image', 'pdf'],
+        output_modalities: ['text'],
+        attachment: true,
+        search_terms: ['/v1/tools/ocr'],
+      },
+    }
+    const wrapper = mount(ModelAttributeDetails, {
+      props: { model: toolCard },
+      attachTo: document.body,
+    })
+    await wrapper.get('button').trigger('click')
+    const tooltip = document.body.querySelector('[role="tooltip"]')!
+    expect(tooltip.querySelector('[data-protocol="deepseek_ocr"]')).not.toBeNull()
+    expect(
+      tooltip.querySelector('[data-testid="standalone-tool-endpoint"]')?.textContent,
+    ).toContain('POST /v1/tools/ocr')
+    expect(tooltip.textContent).not.toContain('admin.modelAttributes.unknown')
+    wrapper.unmount()
+  })
 })

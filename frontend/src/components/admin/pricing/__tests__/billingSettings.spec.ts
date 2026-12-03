@@ -23,11 +23,17 @@ describe('shared billing settings', () => {
     settings.web_search_price_per_call = '' as unknown as number
     settings.deepseek_search_price_per_1k = 0
     settings.deepseek_fetch_price_per_1k = '' as unknown as number
+    settings.deepseek_ocr_price_per_1k_pages = 0
+    settings.deepseek_tts_price_per_10k_chars = '' as unknown as number
+    settings.deepseek_asr_price_per_hour = 0.116
     expect(billingSettingsToAPI(settings)).toMatchObject({
       search_price_per_1k: 0,
       web_search_price_per_call: null,
       deepseek_search_price_per_1k: 0,
       deepseek_fetch_price_per_1k: null,
+      deepseek_ocr_price_per_1k_pages: 0,
+      deepseek_tts_price_per_10k_chars: null,
+      deepseek_asr_price_per_hour: 0.116,
       deepseek_model_tool_billing_enabled: false,
     })
   })
@@ -56,6 +62,15 @@ describe('shared billing settings', () => {
     settings.deepseek_fetch_price_per_1k = -1
     expect(validateBillingSettings(settings)).toBe('invalidNumber')
     settings.deepseek_fetch_price_per_1k = 0
+    settings.deepseek_ocr_price_per_1k_pages = -0.1
+    expect(validateBillingSettings(settings)).toBe('invalidNumber')
+    settings.deepseek_ocr_price_per_1k_pages = 0.225
+    settings.deepseek_tts_price_per_10k_chars = -1
+    expect(validateBillingSettings(settings)).toBe('invalidNumber')
+    settings.deepseek_tts_price_per_10k_chars = 0.45
+    settings.deepseek_asr_price_per_hour = -0.05
+    expect(validateBillingSettings(settings)).toBe('invalidNumber')
+    settings.deepseek_asr_price_per_hour = 0
     expect(validateBillingSettings(settings)).toBeNull()
   })
 })

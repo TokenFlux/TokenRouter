@@ -92,8 +92,10 @@ func (r *PricingConfigStore) Create(ctx context.Context, pricingConfig *routing.
           batch_image_discount_multiplier, batch_image_hold_multiplier,
           web_search_price_per_call, search_price_per_1k,
           audio_realtime_price_per_min, audio_tts_price_per_million_chars, audio_stt_price_per_hour,
-          deepseek_search_price_per_1k, deepseek_fetch_price_per_1k, deepseek_model_tool_billing_enabled)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+          deepseek_search_price_per_1k, deepseek_fetch_price_per_1k,
+          deepseek_ocr_price_per_1k_pages, deepseek_tts_price_per_10k_chars, deepseek_asr_price_per_hour,
+          deepseek_model_tool_billing_enabled)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
 			 RETURNING id,
           created_at, updated_at`,
 			pricingConfig.Name, pricingConfig.Description, pricingConfig.Status, pricingConfig.BillingModelSource,
@@ -102,7 +104,9 @@ func (r *PricingConfigStore) Create(ctx context.Context, pricingConfig *routing.
 			pricingConfig.BatchImageDiscountMultiplier, pricingConfig.BatchImageHoldMultiplier,
 			pricingConfig.WebSearchPricePerCall, pricingConfig.SearchPricePer1k,
 			pricingConfig.AudioRealtimePricePerMin, pricingConfig.AudioTTSPricePerMillionChars, pricingConfig.AudioSTTPricePerHour,
-			pricingConfig.DeepSeekSearchPricePer1k, pricingConfig.DeepSeekFetchPricePer1k, pricingConfig.DeepSeekModelToolBillingEnabled,
+			pricingConfig.DeepSeekSearchPricePer1k, pricingConfig.DeepSeekFetchPricePer1k,
+			pricingConfig.DeepSeekOCRPricePer1kPages, pricingConfig.DeepSeekTTSPricePer10kChars, pricingConfig.DeepSeekASRPricePerHour,
+			pricingConfig.DeepSeekModelToolBillingEnabled,
 		).Scan(&pricingConfig.ID, &pricingConfig.CreatedAt, &pricingConfig.UpdatedAt)
 		if err != nil {
 			if isUniqueViolation(err) {
@@ -150,7 +154,9 @@ func (r *PricingConfigStore) GetByID(ctx context.Context, id int64) (*routing.Pr
           batch_image_discount_multiplier, batch_image_hold_multiplier,
           web_search_price_per_call, search_price_per_1k,
           audio_realtime_price_per_min, audio_tts_price_per_million_chars, audio_stt_price_per_hour,
-          deepseek_search_price_per_1k, deepseek_fetch_price_per_1k, deepseek_model_tool_billing_enabled,
+          deepseek_search_price_per_1k, deepseek_fetch_price_per_1k,
+          deepseek_ocr_price_per_1k_pages, deepseek_tts_price_per_10k_chars, deepseek_asr_price_per_hour,
+          deepseek_model_tool_billing_enabled,
           created_at, updated_at
 		 FROM pricing_configs WHERE id = $1`, id,
 	).Scan(&ch.ID, &ch.Name, &ch.Description, &ch.Status, &ch.BillingModelSource,
@@ -159,7 +165,9 @@ func (r *PricingConfigStore) GetByID(ctx context.Context, id int64) (*routing.Pr
 		&ch.BatchImageDiscountMultiplier, &ch.BatchImageHoldMultiplier,
 		&ch.WebSearchPricePerCall, &ch.SearchPricePer1k,
 		&ch.AudioRealtimePricePerMin, &ch.AudioTTSPricePerMillionChars, &ch.AudioSTTPricePerHour,
-		&ch.DeepSeekSearchPricePer1k, &ch.DeepSeekFetchPricePer1k, &ch.DeepSeekModelToolBillingEnabled,
+		&ch.DeepSeekSearchPricePer1k, &ch.DeepSeekFetchPricePer1k,
+		&ch.DeepSeekOCRPricePer1kPages, &ch.DeepSeekTTSPricePer10kChars, &ch.DeepSeekASRPricePerHour,
+		&ch.DeepSeekModelToolBillingEnabled,
 		&ch.CreatedAt, &ch.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, routing.ErrPricingConfigNotFound
@@ -209,15 +217,19 @@ func (r *PricingConfigStore) Update(ctx context.Context, pricingConfig *routing.
           batch_image_discount_multiplier = $10, batch_image_hold_multiplier = $11,
           web_search_price_per_call = $12, search_price_per_1k = $13,
           audio_realtime_price_per_min = $14, audio_tts_price_per_million_chars = $15, audio_stt_price_per_hour = $16,
-          deepseek_search_price_per_1k = $17, deepseek_fetch_price_per_1k = $18, deepseek_model_tool_billing_enabled = $19, updated_at = NOW()
-			 WHERE id = $20`,
+          deepseek_search_price_per_1k = $17, deepseek_fetch_price_per_1k = $18,
+          deepseek_ocr_price_per_1k_pages = $19, deepseek_tts_price_per_10k_chars = $20, deepseek_asr_price_per_hour = $21,
+          deepseek_model_tool_billing_enabled = $22, updated_at = NOW()
+			 WHERE id = $23`,
 			pricingConfig.Name, pricingConfig.Description, pricingConfig.Status, pricingConfig.BillingModelSource,
 			pricingConfig.PeakRateEnabled, pricingConfig.PeakStart, pricingConfig.PeakEnd, pricingConfig.PeakRateMultiplier,
 			pricingConfig.LongContextPricingEnabled,
 			pricingConfig.BatchImageDiscountMultiplier, pricingConfig.BatchImageHoldMultiplier,
 			pricingConfig.WebSearchPricePerCall, pricingConfig.SearchPricePer1k,
 			pricingConfig.AudioRealtimePricePerMin, pricingConfig.AudioTTSPricePerMillionChars, pricingConfig.AudioSTTPricePerHour,
-			pricingConfig.DeepSeekSearchPricePer1k, pricingConfig.DeepSeekFetchPricePer1k, pricingConfig.DeepSeekModelToolBillingEnabled, pricingConfig.ID,
+			pricingConfig.DeepSeekSearchPricePer1k, pricingConfig.DeepSeekFetchPricePer1k,
+			pricingConfig.DeepSeekOCRPricePer1kPages, pricingConfig.DeepSeekTTSPricePer10kChars, pricingConfig.DeepSeekASRPricePerHour,
+			pricingConfig.DeepSeekModelToolBillingEnabled, pricingConfig.ID,
 		)
 		if err != nil {
 			if isUniqueViolation(err) {
@@ -317,7 +329,9 @@ func (r *PricingConfigStore) List(ctx context.Context, params pagination.Paginat
           c.batch_image_discount_multiplier, c.batch_image_hold_multiplier,
           c.web_search_price_per_call, c.search_price_per_1k,
           c.audio_realtime_price_per_min, c.audio_tts_price_per_million_chars, c.audio_stt_price_per_hour,
-          c.deepseek_search_price_per_1k, c.deepseek_fetch_price_per_1k, c.deepseek_model_tool_billing_enabled,
+          c.deepseek_search_price_per_1k, c.deepseek_fetch_price_per_1k,
+          c.deepseek_ocr_price_per_1k_pages, c.deepseek_tts_price_per_10k_chars, c.deepseek_asr_price_per_hour,
+          c.deepseek_model_tool_billing_enabled,
           c.created_at, c.updated_at
 		 FROM pricing_configs c WHERE %s ORDER BY %s LIMIT $%d OFFSET $%d`,
 		whereClause, pricingConfigListOrderBy(params), argIdx, argIdx+1,
@@ -341,7 +355,9 @@ func (r *PricingConfigStore) List(ctx context.Context, params pagination.Paginat
 			&ch.BatchImageDiscountMultiplier, &ch.BatchImageHoldMultiplier,
 			&ch.WebSearchPricePerCall, &ch.SearchPricePer1k,
 			&ch.AudioRealtimePricePerMin, &ch.AudioTTSPricePerMillionChars, &ch.AudioSTTPricePerHour,
-			&ch.DeepSeekSearchPricePer1k, &ch.DeepSeekFetchPricePer1k, &ch.DeepSeekModelToolBillingEnabled,
+			&ch.DeepSeekSearchPricePer1k, &ch.DeepSeekFetchPricePer1k,
+			&ch.DeepSeekOCRPricePer1kPages, &ch.DeepSeekTTSPricePer10kChars, &ch.DeepSeekASRPricePerHour,
+			&ch.DeepSeekModelToolBillingEnabled,
 			&ch.CreatedAt, &ch.UpdatedAt); err != nil {
 			return nil, nil, fmt.Errorf("scan price configuration: %w", err)
 		}
@@ -443,7 +459,9 @@ func (r *PricingConfigStore) ListAll(ctx context.Context) ([]routing.PricingConf
           batch_image_discount_multiplier, batch_image_hold_multiplier,
           web_search_price_per_call, search_price_per_1k,
           audio_realtime_price_per_min, audio_tts_price_per_million_chars, audio_stt_price_per_hour,
-          deepseek_search_price_per_1k, deepseek_fetch_price_per_1k, deepseek_model_tool_billing_enabled,
+          deepseek_search_price_per_1k, deepseek_fetch_price_per_1k,
+          deepseek_ocr_price_per_1k_pages, deepseek_tts_price_per_10k_chars, deepseek_asr_price_per_hour,
+          deepseek_model_tool_billing_enabled,
           created_at, updated_at FROM pricing_configs ORDER BY id`,
 	)
 	if err != nil {
@@ -461,7 +479,9 @@ func (r *PricingConfigStore) ListAll(ctx context.Context) ([]routing.PricingConf
 			&ch.BatchImageDiscountMultiplier, &ch.BatchImageHoldMultiplier,
 			&ch.WebSearchPricePerCall, &ch.SearchPricePer1k,
 			&ch.AudioRealtimePricePerMin, &ch.AudioTTSPricePerMillionChars, &ch.AudioSTTPricePerHour,
-			&ch.DeepSeekSearchPricePer1k, &ch.DeepSeekFetchPricePer1k, &ch.DeepSeekModelToolBillingEnabled,
+			&ch.DeepSeekSearchPricePer1k, &ch.DeepSeekFetchPricePer1k,
+			&ch.DeepSeekOCRPricePer1kPages, &ch.DeepSeekTTSPricePer10kChars, &ch.DeepSeekASRPricePerHour,
+			&ch.DeepSeekModelToolBillingEnabled,
 			&ch.CreatedAt, &ch.UpdatedAt); err != nil {
 			_ = rows.Close()
 			return nil, fmt.Errorf("scan price configuration: %w", err)

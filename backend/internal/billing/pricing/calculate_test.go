@@ -3,6 +3,7 @@ package pricing
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -213,20 +214,125 @@ func TestDefaultBillingModeIgnoresModelSpelling(t *testing.T) {
 	}
 }
 
-// TestPerRequestDisplayRequiresDeclaredImageDimensions compares generic
-// per-request prices with an explicitly labeled free image tier. Display keeps
-// unit evidence separate from model spelling and accepts case-insensitive labels.
-func TestPerRequestDisplayRequiresDeclaredImageDimensions(t *testing.T) {
+// TestPerRequestDisplayQuotesLabeledAndDefaultUnits supplies non-image
+// per-request cards with labeled tiers, uniform default request amounts, and
+// isolated 512 labels. Those cards must stay in per_request display mode, while
+// pure 1K/2K/4K dimension cards retain legacy image display mode.
+func TestPerRequestDisplayQuotesLabeledAndDefaultUnits(t *testing.T) {
 	zero := 0.0
 	generic := &ResolvedPricing{Mode: BillingModePerRequest, Source: PricingSourceConfig, DefaultPerRequestPricePresent: true}
-	if _, ok := DisplayPricingFromResolved("gpt-image-unregistered", 1, generic); ok {
-		t.Fatal("a model name converted an unlabeled per-request price into image units")
+	genericDisplay, ok := DisplayPricingFromResolved("gpt-image-unregistered", 1, generic)
+	require.True(t, ok)
+	require.Equal(t, "per_request", genericDisplay.PricingMode)
+	require.Empty(t, genericDisplay.ImagePriceSizes)
+	require.Equal(t, []ModelDisplayRequestUnit{{Unit: "request", USDPerUnit: 0}}, genericDisplay.RequestUnits)
+
+	page := 0.0015
+	call := 0.005
+	labeled := &ResolvedPricing{
+		Mode:   BillingModePerRequest,
+		Source: PricingSourceConfig,
+		RequestTiers: []PricingInterval{
+			{TierLabel: " 页 ", PerRequestPrice: &page},
+			{TierLabel: "次", PerRequestPrice: &call},
+		},
 	}
+	labeledDisplay, ok := DisplayPricingFromResolved("custom-doc-parser", 0.5, labeled)
+	require.True(t, ok)
+	require.Equal(t, "per_request", labeledDisplay.PricingMode)
+	require.Len(t, labeledDisplay.RequestUnits, 2)
+	require.Equal(t, "页", labeledDisplay.RequestUnits[0].Label)
+	require.InDelta(t, page*0.5, labeledDisplay.RequestUnits[0].USDPerUnit, 1e-12)
+
+	halfK := 0.02
+	only512 := &ResolvedPricing{
+		Mode:         BillingModePerRequest,
+		Source:       PricingSourceConfig,
+		RequestTiers: []PricingInterval{{TierLabel: "512", PerRequestPrice: &halfK}},
+	}
+	res512, ok := DisplayPricingFromResolved("custom-512", 1, only512)
+	require.True(t, ok)
+	require.Equal(t, "per_request", res512.PricingMode)
+	require.Equal(t, []ModelDisplayRequestUnit{{Label: "512", USDPerUnit: halfK}}, res512.RequestUnits)
+
 	image := &ResolvedPricing{Mode: BillingModePerRequest, Source: PricingSourceConfig, RequestTiers: []PricingInterval{{TierLabel: "1k", PerRequestPrice: &zero}}}
 	result, ok := DisplayPricingFromResolved("canvas", 1, image)
-	if !ok || result.PriceStatus != "priced" || len(result.ImagePriceSizes) != 1 || result.ImagePriceSizes[0] != "1K" || result.ImagePrice1K != 0 {
+	if !ok || result.PricingMode != "image" || result.PriceStatus != "priced" || len(result.ImagePriceSizes) != 1 || result.ImagePriceSizes[0] != "1K" || result.ImagePrice1K != 0 {
 		t.Fatalf("explicit free image tier lost its dimension or zero price: %+v", result)
 	}
+}
+
+// TestPerRequestDisplayContextVaryingAndScaledOperations supplies context-bound
+// unlabeled intervals alongside scaled, free, missing, and nonfinite operation
+// rates. Context-varying intervals must omit fixed defaults, while operation
+// pricing must preserve explicit zero and reject nil or nonfinite inputs.
+func TestPerRequestDisplayContextVaryingAndScaledOperations(t *testing.T) {
+	base, low, high := 0.05, 0.03, 0.10
+	maxTokens := 128000
+	varying := &ResolvedPricing{
+		Mode:                          BillingModePerRequest,
+		Source:                        PricingSourceConfig,
+		DefaultPerRequestPrice:        base,
+		DefaultPerRequestPricePresent: true,
+		RequestTiers: []PricingInterval{
+			{MinTokens: 0, MaxTokens: &maxTokens, PerRequestPrice: &low},
+			{MinTokens: maxTokens, PerRequestPrice: &high},
+		},
+	}
+	_, ok := DisplayPricingFromResolved("context-unit", 1, varying)
+	require.False(t, ok)
+
+	ocrRate := 0.225
+	ocrCost := CalculateScaledOperationCost(3, 1000, &ocrRate, 1.5)
+	require.Equal(t, string(BillingModePerRequest), ocrCost.BillingMode)
+	require.InDelta(t, 3*(0.225/1000), ocrCost.TotalCost, 1e-12)
+	require.InDelta(t, 3*(0.225/1000)*1.5, ocrCost.ActualCost, 1e-12)
+
+	zero := 0.0
+	freeCost := CalculateScaledOperationCost(120, 10000, &zero, 2.0)
+	require.Equal(t, string(BillingModePerRequest), freeCost.BillingMode)
+	require.Zero(t, freeCost.TotalCost)
+	require.Zero(t, freeCost.ActualCost)
+
+	missingCost := CalculateScaledOperationCost(120, 10000, nil, 1.0)
+	require.Empty(t, missingCost.BillingMode)
+	require.Zero(t, missingCost.TotalCost)
+
+	for _, bad := range []*CostBreakdown{
+		CalculateScaledOperationCost(math.NaN(), 1000, &ocrRate, 1.0),
+		CalculateScaledOperationCost(math.Inf(1), 1000, &ocrRate, 1.0),
+		CalculateScaledOperationCost(10, 1000, &ocrRate, math.NaN()),
+		CalculateScaledOperationCost(10, 1000, &ocrRate, math.Inf(1)),
+	} {
+		require.Empty(t, bad.BillingMode)
+		require.Zero(t, bad.TotalCost)
+	}
+
+	// Mixed 1K + 8K cards and case-folded duplicate labels stay in per_request
+	// display while preserving explicit default request fallback rows.
+	oneK, eightK := 0.04, 0.32
+	mixed := &ResolvedPricing{
+		Mode:                          BillingModePerRequest,
+		Source:                        PricingSourceConfig,
+		DefaultPerRequestPrice:        oneK,
+		DefaultPerRequestPricePresent: true,
+		RequestTiers: []PricingInterval{
+			{TierLabel: "1K", PerRequestPrice: &oneK},
+			{TierLabel: "1k", PerRequestPrice: &eightK},
+			{TierLabel: "8K", PerRequestPrice: &eightK},
+		},
+	}
+	mixedDisplay, ok := DisplayPricingFromResolved("mixed-res", 1.0, mixed)
+	require.True(t, ok)
+	require.Equal(t, "per_request", mixedDisplay.PricingMode)
+	require.Equal(t, []ModelDisplayRequestUnit{
+		{Label: "1K", USDPerUnit: oneK},
+		{Label: "8K", USDPerUnit: eightK},
+		{Unit: "request", USDPerUnit: oneK},
+	}, mixedDisplay.RequestUnits)
+
+	_, ok = BuildPerRequestDisplayPricing(mixed, math.NaN())
+	require.False(t, ok)
 }
 
 // TestComputeTokenBreakdownImageCache prices an explicit image-cache subdivision.

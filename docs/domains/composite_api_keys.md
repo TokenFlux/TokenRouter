@@ -10,7 +10,7 @@
 - [请求选组](#请求选组)：修改前缀解析和请求改写时读取。
 - [支持入口](#支持入口)：新增协议入口时核对。
 - [错误](#错误)：保持协议错误形状时读取。
-- [实时接口限制](#实时接口限制)：修改长连接能力时读取。
+- [实时与无模型入口限制](#实时与无模型入口限制)：修改长连接或无模型独立工具入口时读取。
 
 ## 创建与更新
 
@@ -83,8 +83,8 @@ SystemOne 单独识别入口，使用包含 `error.type`、`error.message`、`er
 - `COMPOSITE_KEY_TOO_MANY_GROUPS`
 - `COMPOSITE_KEY_ENDPOINT_UNSUPPORTED`
 
-## 实时接口限制
+## 实时与无模型入口限制
 
-复合 Key 不支持 `/v1/live`、Codex Realtime、Responses WebSocket 和 Live sideband。这些入口可能在同一个连接里切换模型，服务返回 `COMPOSITE_KEY_ENDPOINT_UNSUPPORTED`，请求在选组之前结束。
+复合 Key 不支持 `/v1/live`、Codex Realtime、Responses WebSocket、Live sideband，以及无 `model` 字段的独立工具入口（`/v1/tools/*` 与 `/tools/*`）。这些入口在单连接内切换模型或不携带模型前缀，服务返回 `COMPOSITE_KEY_ENDPOINT_UNSUPPORTED`，请求在选组之前结束。
 
 相关文档：[API Key 模型重定向](api_key_model_redirects.md)、[路由与结算](routing_and_billing.md)、[网关请求生命周期](../architecture/gateway_request_lifecycle.md)。

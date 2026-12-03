@@ -984,3 +984,26 @@ it('shows and filters custom video prices', async () => {
   expect(wrapper.text()).not.toContain('Text Model')
   wrapper.unmount()
 })
+
+// Public model cards display DeepSeek standalone tool quotes alongside token models.
+// Selecting the per_request pricing filter must retain the DeepSeek OCR card and hide
+// token-priced chat models.
+it('shows and filters per_request and DeepSeek tool prices', async () => {
+  getAvailableMarketplaceModels.mockResolvedValueOnce([
+    marketplaceGroup(1, 'DeepSeek', [
+      marketplaceModel('deepseek-ocr', 'DeepSeek OCR', {
+        pricing_mode: 'per_request',
+        price_status: 'priced',
+        request_units: [{ unit: '1k_pages', usd_per_unit: 0.225 }],
+      }),
+      marketplaceModel('deepseek-chat', 'DeepSeek Chat', tokenPricing),
+    ]),
+  ])
+  const wrapper = await mountMarketplace()
+  expect(wrapper.text()).toContain('marketplace.unitPages')
+  expect(wrapper.text()).toContain('marketplace.per1kPages')
+  await chooseFilterOption(wrapper, 'marketplace.filterPricingMode', 'per_request')
+  expect(wrapper.text()).toContain('DeepSeek OCR')
+  expect(wrapper.text()).not.toContain('DeepSeek Chat')
+  wrapper.unmount()
+})

@@ -14,9 +14,10 @@ import (
 // media, and search usage. Observed media counts do not by themselves select
 // the charge mode. An effective configured token card can charge image or video
 // usage as tokens, while ordinary media cards charge image units or video
-// seconds. The OpenAI path selects dedicated Alpha Search and audio operations
-// before general token-plus-search handling; the native path gives positive
-// image usage its own first decision.
+// seconds. The OpenAI path selects dedicated Alpha Search, standalone DeepSeek
+// tool, and audio operations before general token-plus-search handling; the
+// native path dispatches standalone DeepSeek tools first and gives positive
+// image usage its next decision.
 //
 // OpenAI token pricing tries the supplied candidates in order, then reports the
 // last failure if none produces a cost. The production candidate selector normally
@@ -335,9 +336,9 @@ func (s *Recorder) CalculateOpenAIRecordUsageCostAt(
 		return s.billingService.CalculateWebSearchCost(result.WebSearchCalls, webSearchPricePerCallFromAPIKey(apiKey), webSearchMultiplier), nil
 	}
 	if result != nil && result.DeepSeekToolStandalone {
-		// Standalone DeepSeek Search/Fetch and DeepSeek Alpha Search calls bill
-		// per successful tool operation using the non-peak base multiplier, returning
-		// a zero per-request breakdown when no billable operations occurred.
+		// Standalone DeepSeek Search, Fetch, OCR, TTS, ASR, and DeepSeek Alpha Search
+		// calls bill per successful operation unit using the non-peak base multiplier,
+		// returning a zero per-request breakdown when no billable units occurred.
 		return s.calculateDeepSeekToolCost(result, apiKey, webSearchMultiplier), nil
 	}
 	if IsGrokVideoUsageResult(result, billingModels) {
@@ -443,10 +444,11 @@ func (s *Recorder) CalculateOpenAIRecordUsageCostAt(
 	return tokenCost, nil
 }
 
-// calculateDeepSeekToolCost combines DeepSeek Search and Fetch operation charges
-// using configured per-1K overrides or catalog defaults and the supplied non-peak
-// multiplier. Zero billable calls still return a per-request breakdown with zero
-// cost so model-free empty-result responses never trigger missing-model errors.
+// calculateDeepSeekToolCost combines DeepSeek Search, Fetch, OCR, TTS, and ASR
+// operation charges using configured overrides or catalog defaults and the
+// supplied non-peak multiplier. Zero billable quantities still return a
+// per-request breakdown with zero cost so model-free empty-result responses
+// never trigger missing-model errors.
 func (s *Recorder) calculateDeepSeekToolCost(result *Result, apiKey *KeySnapshot, multiplier float64) *CostBreakdown {
 	out := &CostBreakdown{BillingMode: string(BillingModePerRequest)}
 	if result == nil {
@@ -464,6 +466,27 @@ func (s *Recorder) calculateDeepSeekToolCost(result *Result, apiKey *KeySnapshot
 		if fetchCost != nil {
 			out.TotalCost += fetchCost.TotalCost
 			out.ActualCost += fetchCost.ActualCost
+		}
+	}
+	if result.DeepSeekOCRPages > 0 {
+		ocrCost := s.billingService.CalculateDeepSeekOCRCost(result.DeepSeekOCRPages, groupDeepSeekOCRPricePer1kPagesFromAPIKey(apiKey), multiplier)
+		if ocrCost != nil {
+			out.TotalCost += ocrCost.TotalCost
+			out.ActualCost += ocrCost.ActualCost
+		}
+	}
+	if result.DeepSeekTTSChars > 0 {
+		ttsCost := s.billingService.CalculateDeepSeekTTSCost(result.DeepSeekTTSChars, groupDeepSeekTTSPricePer10kCharsFromAPIKey(apiKey), multiplier)
+		if ttsCost != nil {
+			out.TotalCost += ttsCost.TotalCost
+			out.ActualCost += ttsCost.ActualCost
+		}
+	}
+	if result.DeepSeekASRHours > 0 {
+		asrCost := s.billingService.CalculateDeepSeekASRCost(result.DeepSeekASRHours, groupDeepSeekASRPricePerHourFromAPIKey(apiKey), multiplier)
+		if asrCost != nil {
+			out.TotalCost += asrCost.TotalCost
+			out.ActualCost += asrCost.ActualCost
 		}
 	}
 	return out

@@ -51,6 +51,9 @@ export const MARKETPLACE_PROTOCOLS: readonly MarketplaceProtocol[] = [
   { id: 'openai_alpha_search', brand: 'openai', endpoint: 'POST /v1/alpha/search' },
   { id: 'deepseek_search', brand: 'deepseek', endpoint: 'POST /v1/tools/search' },
   { id: 'deepseek_fetch', brand: 'deepseek', endpoint: 'POST /v1/tools/fetch' },
+  { id: 'deepseek_ocr', brand: 'deepseek', endpoint: 'POST /v1/tools/ocr' },
+  { id: 'deepseek_tts', brand: 'deepseek', endpoint: 'POST /v1/tools/tts' },
+  { id: 'deepseek_asr', brand: 'deepseek', endpoint: 'POST /v1/tools/asr' },
   { id: 'grok_web_search', brand: 'xai', endpoint: 'POST /v1/web_search' },
   { id: 'grok_x_search', brand: 'xai', endpoint: 'POST /v1/x_search' },
 ]

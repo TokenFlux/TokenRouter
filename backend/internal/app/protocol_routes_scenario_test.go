@@ -783,6 +783,9 @@ func outOfScopeClientProtocols() []protocol.ProtocolID {
 		capability.ProtocolAlphaSearch,
 		capability.ProtocolDeepSeekSearch,
 		capability.ProtocolDeepSeekFetch,
+		capability.ProtocolDeepSeekOCR,
+		capability.ProtocolDeepSeekTTS,
+		capability.ProtocolDeepSeekASR,
 		capability.ProtocolWebSearch,
 		capability.ProtocolXSearch,
 	}

@@ -103,8 +103,9 @@ func SnapshotProvider(in *ProviderSnapshot) *ProviderSnapshot {
 }
 
 // SnapshotKey copies key identity and mutable group pricing values for completion.
-// Nil returns nil. Group, optional IDs, search prices, and audio prices are copied;
-// the group's time.Location remains shared as immutable timezone data.
+// Nil returns nil. Group, optional IDs, search prices, DeepSeek tool prices, and
+// audio prices are copied; the group's time.Location remains shared as immutable
+// timezone data.
 func SnapshotKey(in *KeySnapshot) *KeySnapshot {
 	if in == nil {
 		return nil
@@ -119,6 +120,9 @@ func SnapshotKey(in *KeySnapshot) *KeySnapshot {
 		g.SearchPricePer1k = cloneFloat(g.SearchPricePer1k)
 		g.DeepSeekSearchPricePer1k = cloneFloat(g.DeepSeekSearchPricePer1k)
 		g.DeepSeekFetchPricePer1k = cloneFloat(g.DeepSeekFetchPricePer1k)
+		g.DeepSeekOCRPricePer1kPages = cloneFloat(g.DeepSeekOCRPricePer1kPages)
+		g.DeepSeekTTSPricePer10kChars = cloneFloat(g.DeepSeekTTSPricePer10kChars)
+		g.DeepSeekASRPricePerHour = cloneFloat(g.DeepSeekASRPricePerHour)
 		if g.AudioPrice != nil {
 			a := *g.AudioPrice
 			a.RealtimePerMin = cloneFloat(a.RealtimePerMin)

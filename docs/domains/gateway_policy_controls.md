@@ -50,7 +50,7 @@
 
 分组没有平台字段，协议能力按入口和转换目标控制：
 
-- 入口与转换：`allowed_protocols` 控制客户端入口，`protocol_fallbacks` 按入口存有序转换目标（未配置自动匹配，空数组仅原生协议，非空限定目标与顺序）。提供商 `credentials.upstream_protocols` 只勾选原生协议；完整的 24 项协议目录和默认值见[统一协议能力](../interfaces/protocol_capabilities.md)。
+- 入口与转换：`allowed_protocols` 控制客户端入口，`protocol_fallbacks` 按入口存有序转换目标（未配置自动匹配，空数组仅原生协议，非空限定目标与顺序）。提供商 `credentials.upstream_protocols` 只勾选原生协议；完整的 30 项协议目录和默认值见[统一协议能力](../interfaces/protocol_capabilities.md)。
 - 硬资格规则：候选先匹配原生协议，既无原生协议又无允许的单步转换路线时不参与评分；模型、配额、媒体和会话约束照常生效。换号时重新解析，请求失败后不临时换用其他协议。转换目标无需同时作为客户端入口开放。
 - 媒体与已有作业：Images 生成和编辑单独控制。Responses 图片工具使用 `responses_image_policy`，支持继承、开启桥接、关闭桥接、屏蔽四种状态（分组优先，继承时沿用提供商和全局设置）。已有视频和批量作业资源按任务归属授权，新建入口开关不影响它们。
 

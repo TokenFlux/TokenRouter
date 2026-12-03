@@ -925,6 +925,9 @@ describe('EditProviderModal', () => {
                   'openai_alpha_search',
                   'deepseek_search',
                   'deepseek_fetch',
+                  'deepseek_ocr',
+                  'deepseek_tts',
+                  'deepseek_asr',
                 ]
               : ['anthropic_messages', 'openai_responses', 'openai_chat_completions'],
         base_url: testCase.expectedBaseUrl,

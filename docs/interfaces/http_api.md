@@ -164,8 +164,8 @@ RequestLogger
 - `reference_model` 校验：价格条目和属性规则可传 `reference_model` 引用同配置内另一具体模型的生效价格，省略或空串走字段覆盖模式。非空引用与非空覆盖字段并存、目标含通配符或目标命中本档案任一映射来源规则时，返回 `400 INVALID_MODEL_REFERENCE`。价格引用接受默认 `billing_mode=token` 占位，实际计费模式以目标为准；提供商成本条目传非空引用返回 400。属性预览与保存共用校验，预览用 `reference_model` 报告目标，实际路线仍在 `target`。
 - 默认目录查询：只读接口 `/api/v1/admin/pricing/defaults` 和 `/model` 无需平台参数，默认列表可按来源标签筛选（见[管理员默认价格查询](model_catalog_and_marketplace.md#gateway_default_pricing)）。模型链字段用 `group_mapped`，历史用量关联字段用 `pricing_config_id`。
 - 手动更新目录：`POST /api/v1/admin/pricing/defaults/update` 复用服务端已配置目录来源，不接受来源地址或文件路径；普通 GET 不触发更新。
-- 计费设置字段：价格配置支持 `peak_rate_enabled`、`peak_start`、`peak_end`、`peak_rate_multiplier`、`long_context_pricing_enabled`、`batch_image_discount_multiplier`、`batch_image_hold_multiplier`、`deepseek_model_tool_billing_enabled`，以及 7 项可空单价（`web_search_price_per_call`、`search_price_per_1k`、`audio_realtime_price_per_min`、`audio_tts_price_per_million_chars`、`audio_stt_price_per_hour`、`deepseek_search_price_per_1k`、`deepseek_fetch_price_per_1k`）。
-- 计费设置约束：更新省略保留现值，7 项单价传 `null` 清除覆盖、传 `0` 表免费；预扣倍率不得低于折扣倍率，高峰窗口仅限同一天内有效时段。分组不含上述字段与 `model_pricing`，仅保留 `rate_multiplier`（控制台置于分组"基本"页，其余位于价格配置"计费设置"页；旧分组价格不自动复制）。
+- 计费设置字段：价格配置支持 `peak_rate_enabled`、`peak_start`、`peak_end`、`peak_rate_multiplier`、`long_context_pricing_enabled`、`batch_image_discount_multiplier`、`batch_image_hold_multiplier`、`deepseek_model_tool_billing_enabled`，以及 10 项可空单价（`web_search_price_per_call`、`search_price_per_1k`、`audio_realtime_price_per_min`、`audio_tts_price_per_million_chars`、`audio_stt_price_per_hour`、`deepseek_search_price_per_1k`、`deepseek_fetch_price_per_1k`、`deepseek_ocr_price_per_1k_pages`、`deepseek_tts_price_per_10k_chars`、`deepseek_asr_price_per_hour`）。
+- 计费设置约束：更新省略保留现值，10 项单价传 `null` 清除覆盖、传 `0` 表免费；预扣倍率不得低于折扣倍率，高峰窗口仅限同一天内有效时段。分组不含上述字段与 `model_pricing`，仅保留 `rate_multiplier`（控制台置于分组"基本"页，其余位于价格配置"计费设置"页；旧分组价格不自动复制）。
 - 分组用量汇总：`GET /api/v1/admin/groups/usage-summary` 返回 `today_cost`、`yesterday_cost`、`total_cost`；自然日固定采用服务端配置时区，不接受浏览器时区参数。
 
 ### 提供商管理、测试与调度诊断
@@ -174,9 +174,9 @@ RequestLogger
 - 严格 JSON 绑定：提供商写入、备份、Codex 导入及 OAuth/PAT/SSO 创建入口对 `confirm_mixed_channel_risk`、`skip_default_group_bind` 等未知结构字段返回 400 且无确认旁路；`credentials`、`extra` 等动态 map 照常接收并由领域层校验。
 - 批量删除：`POST /api/v1/admin/providers/batch-delete` 接收 `provider_ids`，去除非正数和重复 ID 后最多 5 路并发删除。同批含父提供商及影子时仅删根提供商一次，级联影响映射回各项；响应按固定顺序返回 `success_ids`、`failed_ids` 与错误明细，单项失败不取消其余项。前端"全选筛选结果"按同一筛选快照分页拉取轻量 ID，缺页或重复则保留原选择，完整后才提交。
 - 连接测试（`POST /api/v1/admin/providers/:id/test`，SSE）：
-  - 支持参数：`model_id`、`prompt`、OpenAI 专用 `mode`、`test_type`（`text`/`image`，旧别名 `test_mode`）及文字测试 `protocol`（OpenAI API Key 可选 `responses`/`chat_completions`，OAuth 仅 `responses`；Kimi、Zhipu、DeepSeek 可在已启用的 `chat_completions`/`anthropic`/`responses` 中选；其他平台带此字段被拒）。
-  - 提示词与载荷：管理端均发送 `test_type`（未传时旧调用按模型名兼容判断），`text` 和 `image` 使用自定义提示词；OpenAI `compact`/`legacy_compact` 为固定载荷测试，忽略提示词且不改能力开关。
-  - 结果与事件：测试结果不作为能力探测状态返回或保存，但认证错误、限流和额度观测照常记录。图片走 `image` 事件，文字走 `content` 事件，平台无对应图片端点时返回流式错误事件。
+  - 支持参数：`model_id`、`prompt`、OpenAI 专用 `mode`、`test_type`（`text`/`image`/`decision`，旧别名 `test_mode`）、文字或工具测试 `protocol`（OpenAI API Key 可选 `responses`/`chat_completions`，OAuth 仅 `responses`；Kimi、Zhipu、DeepSeek 可在已启用的 `chat_completions`/`anthropic`/`responses` 中选，DeepSeek 另支持已启用的 `deepseek_{search,fetch,ocr,tts,asr}`；其他平台带此字段被拒），以及 DeepSeek 工具专用 `deepseek_tool`（可选 `purpose`、`voice_id`、`file_base64`、`file_name`、`mime_type`）。
+  - 提示词与载荷：管理端均发送 `test_type`（未传时旧调用按模型名兼容判断），`text` 和 `image` 使用自定义提示词；DeepSeek 独立工具无需 `model_id`，未上传文件时自动发送内置示例 PNG/WAV；OpenAI `compact`/`legacy_compact` 为固定载荷测试，忽略提示词且不改能力开关。
+  - 结果与事件：测试结果不作为能力探测状态返回或保存，但认证错误、限流和额度观测照常记录。图片走 `image` 事件，TTS 音频走 `audio` 事件，文字与工具摘要走 `content` 事件，平台无对应图片端点时返回流式错误事件。
 - 高级调度评分诊断（仅管理员，不占并发槽、不写粘性，不返回凭据、代理认证、session hash 和上游响应）：
   - `GET /api/v1/admin/providers/:id/advanced-scheduler-score`：返回所属高级分组摘要；带 `group_id` 返回完整候选池、硬过滤结果、有效配置、指标原值/归一化值/贡献、Top-K 权重、活动池概率与平台策略提示。
   - 诊断权重口径：开启订阅优先且有合格订阅提供商时，普通提供商标记延后且不参与概率。开启粘性加权时 previous-response 和 session 仅影响 Top-K 权重，关闭时有效硬粘性显示概率 1。

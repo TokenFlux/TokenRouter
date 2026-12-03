@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -144,6 +145,16 @@ type (
 	// modifiers.
 	ModelPricingEntry = purepricing.ModelPricingEntry
 )
+
+// DeepSeekToolUsage aggregates billable standalone DeepSeek tool quantities for
+// catalog base-cost and system-probe accounting.
+type DeepSeekToolUsage struct {
+	SearchCalls int     // billable DeepSeek Search operations
+	FetchCalls  int     // billable DeepSeek Fetch operations
+	OCRPages    int     // billable DeepSeek OCR pages
+	TTSChars    int     // billable DeepSeek TTS characters
+	ASRHours    float64 // billable DeepSeek ASR audio hours
+}
 
 // applyCostBreakdownMultiplier scales component costs and both totals in
 // place. Nil breakdowns and a unit factor remain unchanged; callers supply
@@ -499,40 +510,136 @@ func (s *Calculator) CalculateSearchCost(numCalls int, groupPricePer1k *float64,
 // or catalog USD-per-thousand-call amount. Explicit zero produces a zero-cost
 // breakdown; missing rates log an unavailability warning and return empty.
 func (s *Calculator) CalculateDeepSeekSearchCost(numCalls int, groupPricePer1k *float64, rateMultiplier float64) *CostBreakdown {
-	return purepricing.CalculateSearchCost(numCalls, operationPrice("deepseek_search", groupPricePer1k, s.operationPrices().DeepSeekSearchPricePer1k), rateMultiplier)
+	return purepricing.CalculateScaledOperationCost(float64(numCalls), 1000.0, operationPrice("deepseek_search", groupPricePer1k, s.operationPrices().DeepSeekSearchPricePer1k), rateMultiplier)
 }
 
 // CalculateDeepSeekFetchCost charges DeepSeek fetch calls using a configured
 // or catalog USD-per-thousand-call amount. Explicit zero produces a zero-cost
 // breakdown; missing rates log an unavailability warning and return empty.
 func (s *Calculator) CalculateDeepSeekFetchCost(numCalls int, groupPricePer1k *float64, rateMultiplier float64) *CostBreakdown {
-	return purepricing.CalculateSearchCost(numCalls, operationPrice("deepseek_fetch", groupPricePer1k, s.operationPrices().DeepSeekFetchPricePer1k), rateMultiplier)
+	return purepricing.CalculateScaledOperationCost(float64(numCalls), 1000.0, operationPrice("deepseek_fetch", groupPricePer1k, s.operationPrices().DeepSeekFetchPricePer1k), rateMultiplier)
+}
+
+// CalculateDeepSeekOCRCost charges DeepSeek OCR pages using a configured or
+// catalog USD-per-thousand-page amount. Explicit zero produces a zero-cost
+// per_request breakdown; missing rates log an unavailability warning and return empty.
+func (s *Calculator) CalculateDeepSeekOCRCost(pages int, groupPricePer1kPages *float64, rateMultiplier float64) *CostBreakdown {
+	return purepricing.CalculateScaledOperationCost(float64(pages), 1000.0, operationPrice("deepseek_ocr", groupPricePer1kPages, s.operationPrices().DeepSeekOCRPricePer1kPages), rateMultiplier)
+}
+
+// CalculateDeepSeekTTSCost charges DeepSeek TTS input runes using a configured
+// or catalog USD-per-10k-character amount. Explicit zero produces a zero-cost
+// per_request breakdown; missing rates log an unavailability warning and return empty.
+func (s *Calculator) CalculateDeepSeekTTSCost(chars int, groupPricePer10kChars *float64, rateMultiplier float64) *CostBreakdown {
+	return purepricing.CalculateScaledOperationCost(float64(chars), 10000.0, operationPrice("deepseek_tts", groupPricePer10kChars, s.operationPrices().DeepSeekTTSPricePer10kChars), rateMultiplier)
+}
+
+// CalculateDeepSeekASRCost charges DeepSeek ASR audio hours using a configured
+// or catalog USD-per-hour amount. Explicit zero produces a zero-cost per_request
+// breakdown; missing rates log an unavailability warning and return empty.
+func (s *Calculator) CalculateDeepSeekASRCost(hours float64, groupPricePerHour *float64, rateMultiplier float64) *CostBreakdown {
+	return purepricing.CalculateScaledOperationCost(hours, 1.0, operationPrice("deepseek_asr", groupPricePerHour, s.operationPrices().DeepSeekASRPricePerHour), rateMultiplier)
 }
 
 // DefaultDeepSeekToolBaseCost computes the catalog base USD cost for standalone
-// DeepSeek search and fetch operations without applying group overrides or user
-// multipliers. Returns nil when neither catalog default is available for positive
-// counts, or zero when catalog defaults explicitly declare free usage.
-func (s *Calculator) DefaultDeepSeekToolBaseCost(searchCalls, fetchCalls int) *float64 {
-	if searchCalls <= 0 && fetchCalls <= 0 {
+// DeepSeek Search, Fetch, OCR, TTS, and ASR usage without applying group
+// overrides or user multipliers. Returns zero when no positive quantities are
+// present, or nil when ASRHours is nonfinite or any positive quantity lacks a
+// finite nonnegative catalog default.
+func (s *Calculator) DefaultDeepSeekToolBaseCost(usage DeepSeekToolUsage) *float64 {
+	if math.IsNaN(usage.ASRHours) || math.IsInf(usage.ASRHours, 0) {
+		return nil
+	}
+	if usage.SearchCalls <= 0 && usage.FetchCalls <= 0 && usage.OCRPages <= 0 && usage.TTSChars <= 0 && usage.ASRHours <= 0 {
 		zero := 0.0
 		return &zero
 	}
 	defaults := s.operationPrices()
 	total := 0.0
-	priced := false
-	if searchCalls > 0 && defaults.DeepSeekSearchPricePer1k != nil {
-		total += purepricing.CalculateSearchCost(searchCalls, defaults.DeepSeekSearchPricePer1k, 1).TotalCost
-		priced = true
+	addComponent := func(units, scale float64, unitPrice *float64) bool {
+		if units <= 0 {
+			return true
+		}
+		if unitPrice == nil || math.IsNaN(*unitPrice) || math.IsInf(*unitPrice, 0) || *unitPrice < 0 {
+			return false
+		}
+		cost := purepricing.CalculateScaledOperationCost(units, scale, unitPrice, 1)
+		if cost.BillingMode == "" || math.IsNaN(cost.TotalCost) || math.IsInf(cost.TotalCost, 0) {
+			return false
+		}
+		total += cost.TotalCost
+		return true
 	}
-	if fetchCalls > 0 && defaults.DeepSeekFetchPricePer1k != nil {
-		total += purepricing.CalculateSearchCost(fetchCalls, defaults.DeepSeekFetchPricePer1k, 1).TotalCost
-		priced = true
-	}
-	if !priced {
+	if !addComponent(float64(usage.SearchCalls), 1000.0, defaults.DeepSeekSearchPricePer1k) ||
+		!addComponent(float64(usage.FetchCalls), 1000.0, defaults.DeepSeekFetchPricePer1k) ||
+		!addComponent(float64(usage.OCRPages), 1000.0, defaults.DeepSeekOCRPricePer1kPages) ||
+		!addComponent(float64(usage.TTSChars), 10000.0, defaults.DeepSeekTTSPricePer10kChars) ||
+		!addComponent(usage.ASRHours, 1.0, defaults.DeepSeekASRPricePerHour) ||
+		math.IsNaN(total) || math.IsInf(total, 0) {
 		return nil
 	}
 	return &total
+}
+
+// DeepSeekToolDisplayPricing quotes one standalone DeepSeek tool's effective
+// operation rate for Marketplace display using settings overrides or catalog
+// defaults scaled by rateMultiplier. Explicit zero produces a free per_request
+// quote, while absent, negative, or nonfinite rates return unknownDisplayPricing.
+func (s *Calculator) DeepSeekToolDisplayPricing(tool string, settings purepricing.BillingSettings, rateMultiplier float64) ModelDisplayPricing {
+	if s == nil || math.IsNaN(rateMultiplier) || math.IsInf(rateMultiplier, 0) {
+		return unknownDisplayPricing()
+	}
+	defaults := s.operationPrices()
+	var selected *float64
+	var unitCode string
+	switch strings.ToLower(strings.TrimSpace(tool)) {
+	case "search", "deepseek_search", "deepseek-search":
+		selected = selectSilentOperationPrice(settings.DeepSeekSearchPricePer1k, defaults.DeepSeekSearchPricePer1k)
+		unitCode = "1k_calls"
+	case "fetch", "deepseek_fetch", "deepseek-fetch":
+		selected = selectSilentOperationPrice(settings.DeepSeekFetchPricePer1k, defaults.DeepSeekFetchPricePer1k)
+		unitCode = "1k_calls"
+	case "ocr", "deepseek_ocr", "deepseek-ocr":
+		selected = selectSilentOperationPrice(settings.DeepSeekOCRPricePer1kPages, defaults.DeepSeekOCRPricePer1kPages)
+		unitCode = "1k_pages"
+	case "tts", "deepseek_tts", "deepseek-tts":
+		selected = selectSilentOperationPrice(settings.DeepSeekTTSPricePer10kChars, defaults.DeepSeekTTSPricePer10kChars)
+		unitCode = "10k_chars"
+	case "asr", "deepseek_asr", "deepseek-asr":
+		selected = selectSilentOperationPrice(settings.DeepSeekASRPricePerHour, defaults.DeepSeekASRPricePerHour)
+		unitCode = "hour"
+	default:
+		return unknownDisplayPricing()
+	}
+	if selected == nil || math.IsNaN(*selected) || math.IsInf(*selected, 0) || *selected < 0 {
+		return unknownDisplayPricing()
+	}
+	if rateMultiplier < 0 {
+		rateMultiplier = 0
+	}
+	usdPerUnit := *selected * rateMultiplier
+	if math.IsNaN(usdPerUnit) || math.IsInf(usdPerUnit, 0) {
+		return unknownDisplayPricing()
+	}
+	return ModelDisplayPricing{
+		PricingMode: "per_request",
+		PriceStatus: "priced",
+		RequestUnits: []purepricing.ModelDisplayRequestUnit{
+			{
+				Unit:       unitCode,
+				USDPerUnit: usdPerUnit,
+			},
+		},
+	}
+}
+
+// selectSilentOperationPrice prefers an explicit configured pointer over the
+// catalog default without emitting missing-price log warnings during public quoting.
+func selectSilentOperationPrice(configured, catalog *float64) *float64 {
+	if configured != nil {
+		return configured
+	}
+	return catalog
 }
 
 // CalculateAudioCost charges selected realtime minutes, TTS millions of

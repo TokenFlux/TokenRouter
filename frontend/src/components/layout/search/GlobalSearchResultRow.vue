@@ -89,7 +89,7 @@ import type { RankedItem } from '@/components/layout/search/searchCatalog'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
 import { highlightSegments, type TextSegment } from '@/utils/fuzzyMatch'
 import type { ModelPriceSummary } from '@/utils/marketplaceCatalog'
-import { formatPriceNumber } from '@/utils/marketplacePricing'
+import { formatPriceNumber, requestUnitSuffix } from '@/utils/marketplacePricing'
 import { sanitizeSvg } from '@/utils/sanitize'
 
 // GlobalSearchResultRow.vue renders one result in the global search palette: a model with
@@ -152,13 +152,21 @@ function formatTokenSide(value: number | null): string {
 }
 
 // formatPrice converts a price summary into display text. Token quotes show input and
-// output per million tokens; image and video quotes show their single cheapest unit;
-// unpriced models show the marketplace's unpriced label without a unit line.
+// output per million tokens; per-request, image, and video quotes show their single
+// cheapest unit; unpriced models show the marketplace's unpriced label without a unit line.
 function formatPrice(summary: ModelPriceSummary): PriceDisplay {
   if (summary.kind === 'token') {
     return {
       value: `${formatTokenSide(summary.input)} / ${formatTokenSide(summary.output)}`,
       unit: `${balanceUnitName.value} ${t('usage.perMillionTokens')}`,
+      from: summary.varies,
+    }
+  }
+  if (summary.kind === 'per_request') {
+    const perUnit = requestUnitSuffix({ label: summary.label, unit: summary.unit }, t)
+    return {
+      value: formatPriceNumber(summary.amount),
+      unit: `${balanceUnitName.value} ${perUnit}`,
       from: summary.varies,
     }
   }

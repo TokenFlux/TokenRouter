@@ -230,6 +230,9 @@ func ProjectOpenAICompletionResult(v *forwardcore.OpenAIResult, a *provider.Reco
 		WebSearchCalls:              v.WebSearchCalls,
 		DeepSeekSearchCalls:         v.DeepSeekSearchCalls,
 		DeepSeekFetchCalls:          v.DeepSeekFetchCalls,
+		DeepSeekOCRPages:            v.DeepSeekOCRPages,
+		DeepSeekTTSChars:            v.DeepSeekTTSChars,
+		DeepSeekASRHours:            v.DeepSeekASRHours,
 		DeepSeekToolStandalone:      v.DeepSeekToolStandalone,
 
 		Usage: completion.TokenUsage{

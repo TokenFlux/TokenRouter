@@ -1,8 +1,10 @@
 package deepseek
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"net/http"
 	"net/url"
 	"strings"
 
@@ -28,8 +30,8 @@ import (
 type AlphaSearchExecutor struct{}
 
 // AlphaSearchEndpointURL resolves DeepSeek's Alpha Search endpoint from base.
-// Existing /alpha/search suffixes are preserved, recognized versioned bases
-// (such as /v1) receive /alpha/search under that prefix, and bare roots such as
+// Existing /alpha/search suffixes are preserved, non-empty path prefixes
+// receive /alpha/search under that path, and bare roots such as
 // https://api.deepseek.com receive /alpha/search directly to match Codex.
 func AlphaSearchEndpointURL(base string) string {
 	normalized := strings.TrimSpace(base)
@@ -68,9 +70,10 @@ func CountAlphaSearchOperations(reqBody, respBody []byte) (searchCalls, fetchCal
 	for _, path := range []string{"usage.server_tool_use", "server_tool_use"} {
 		node := gjson.GetBytes(respBody, path)
 		if node.Exists() && node.IsObject() {
-			searchCount := max(int(node.Get("tool_search").Int()), 0) + max(int(node.Get("tool_image_search").Int()), 0)
-			fetchCount := max(int(node.Get("tool_fetch").Int()), 0)
-			return searchCount, fetchCount
+			searchCount, _ := ParsePositiveToolInt(node.Get("tool_search"), MaxToolOCRPages)
+			imageSearchCount, _ := ParsePositiveToolInt(node.Get("tool_image_search"), MaxToolOCRPages)
+			fetchCount, _ := ParsePositiveToolInt(node.Get("tool_fetch"), MaxToolOCRPages)
+			return searchCount + imageSearchCount, fetchCount
 		}
 	}
 
@@ -126,10 +129,30 @@ func (AlphaSearchExecutor) Execute(
 	if target == nil || target.Do == nil || strings.TrimSpace(target.URL) == "" {
 		return result, errors.New("DeepSeek alpha search target is not configured")
 	}
-	result, err := executeBufferedToolRequest(ctx, target, reqBody, sink, requestedModel, func(respBody []byte) (int, int) {
-		return CountAlphaSearchOperations(reqBody, respBody)
-	})
-	if err == nil && result.Served {
+	result, err := executeBufferedToolRequest(
+		ctx,
+		target,
+		reqBody,
+		sink,
+		requestedModel,
+		"application/json",
+		"application/json",
+		func(_ http.Header, respBody []byte) error {
+			trimmed := bytes.TrimSpace(respBody)
+			if len(trimmed) == 0 || !gjson.ValidBytes(trimmed) {
+				return errors.New("DeepSeek alpha search returned invalid JSON")
+			}
+			doc := gjson.ParseBytes(trimmed)
+			if !doc.IsObject() || hasJSONErrorField(doc) {
+				return errors.New("DeepSeek alpha search returned an error payload")
+			}
+			return nil
+		},
+		func(respBody []byte, out *ToolResult) {
+			out.SearchCount, out.FetchCount = CountAlphaSearchOperations(reqBody, respBody)
+		},
+	)
+	if result.Served {
 		result.Model = requestedModel
 		if upstreamModel != "" {
 			result.UpstreamModel = upstreamModel

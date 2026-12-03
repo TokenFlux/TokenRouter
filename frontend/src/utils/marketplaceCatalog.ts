@@ -3,7 +3,7 @@ import type {
   MarketplaceModel,
   MarketplaceModelPricing,
 } from '@/api/marketplace.types'
-import { pricingKind, videoPricingEntries } from '@/utils/marketplacePricing'
+import { pricingKind, requestPricingEntries, videoPricingEntries } from '@/utils/marketplacePricing'
 import { providerBrandDisplayName } from '@/utils/providerBrand'
 
 // marketplaceCatalog.ts derives display order, brand identity, and a model-level search
@@ -41,11 +41,18 @@ export function compareMarketplaceGroups(left: MarketplaceGroup, right: Marketpl
 }
 
 // ModelPriceSummary condenses a model's cheapest public quote for one-line display.
-// Amounts are group-adjusted balance units: token prices per token, image prices per
-// image, and video prices per second. A token side is null when no group quotes it.
-// varies reports that another group quotes a different amount for the same kind.
+// Amounts are group-adjusted balance units: token prices per token, per-request prices
+// per unit, image prices per image, and video prices per second. A token side is null
+// when no group quotes it; varies reports that another group or tier quotes a different amount.
 export type ModelPriceSummary =
   | { kind: 'token'; input: number | null; output: number | null; varies: boolean }
+  | {
+      kind: 'per_request'
+      amount: number
+      label: string | null
+      unit: string | null
+      varies: boolean
+    }
   | { kind: 'image' | 'video'; amount: number; varies: boolean }
   | { kind: 'unpriced' }
 
@@ -62,6 +69,14 @@ export interface ModelSearchEntry {
 // PricedQuote is one group's quote reduced to a comparable primary amount.
 type PricedQuote =
   | { kind: 'token'; input: number | null; output: number | null; primary: number }
+  | {
+      kind: 'per_request'
+      amount: number
+      label: string | null
+      unit: string | null
+      hasMultipleUnits: boolean
+      primary: number
+    }
   | { kind: 'image' | 'video'; amount: number; primary: number }
 
 // isQuoteAmount accepts finite nonnegative amounts, keeping explicit zero as free.
@@ -84,12 +99,24 @@ function tokenQuote(pricing: MarketplaceModelPricing): PricedQuote {
 }
 
 // quoteFor reduces one group's pricing to a comparable quote, or null when the group
-// has no usable public price. Image quotes use the cheapest listed resolution and video
-// quotes the cheapest per-second entry, which is the "from" price a row displays.
+// has no usable public price. Per-request, image, and video quotes select their cheapest
+// listed entry, which is the "from" price a row displays.
 function quoteFor(pricing: MarketplaceModelPricing): PricedQuote | null {
   const kind = pricingKind(pricing)
   if (kind === 'token') {
     return tokenQuote(pricing)
+  }
+  if (kind === 'per_request') {
+    const entries = requestPricingEntries(pricing)
+    const cheapest = entries.reduce((best, entry) => (entry.price < best.price ? entry : best))
+    return {
+      kind,
+      amount: cheapest.price,
+      label: cheapest.label,
+      unit: cheapest.unit,
+      hasMultipleUnits: entries.some((entry) => entry.price !== cheapest.price),
+      primary: cheapest.price,
+    }
   }
   if (kind === 'image') {
     const amounts = [pricing.image_price_1k, pricing.image_price_2k, pricing.image_price_4k].filter(
@@ -106,16 +133,45 @@ function quoteFor(pricing: MarketplaceModelPricing): PricedQuote | null {
 }
 
 // summarizePrices picks the cheapest quote of the first priced kind in group order.
-// Mixed billing kinds across groups are rare; following group order keeps the summary
-// consistent with the first card a user sees in the marketplace.
+// Mixed billing kinds or per-request units across groups follow the first group's
+// unit while marking varies so distinct measurement units are never equated.
 function summarizePrices(quotes: PricedQuote[]): ModelPriceSummary {
   if (quotes.length === 0) {
     return { kind: 'unpriced' }
   }
   const kind = quotes[0].kind
-  const sameKind = quotes.filter((quote) => quote.kind === kind)
-  const cheapest = sameKind.reduce((best, quote) => (quote.primary < best.primary ? quote : best))
-  const varies = sameKind.some((quote) => quote.primary !== cheapest.primary)
+  if (kind === 'per_request') {
+    const perReq = quotes.filter(
+      (quote): quote is Extract<PricedQuote, { kind: 'per_request' }> =>
+        quote.kind === 'per_request',
+    )
+    const first = perReq[0]
+    const sameUnit = perReq.filter(
+      (quote) =>
+        (quote.unit ?? '') === (first.unit ?? '') && (quote.label ?? '') === (first.label ?? ''),
+    )
+    const cheapest = sameUnit.reduce((best, quote) => (quote.primary < best.primary ? quote : best))
+    const varies =
+      perReq.length !== quotes.length ||
+      sameUnit.length !== perReq.length ||
+      sameUnit.some((quote) => quote.primary !== cheapest.primary || quote.hasMultipleUnits)
+    return {
+      kind: 'per_request',
+      amount: cheapest.amount,
+      label: cheapest.label,
+      unit: cheapest.unit,
+      varies,
+    }
+  }
+  const nonRequestQuotes = quotes.filter(
+    (quote): quote is Exclude<PricedQuote, { kind: 'per_request' }> => quote.kind === kind,
+  )
+  const cheapest = nonRequestQuotes.reduce((best, quote) =>
+    quote.primary < best.primary ? quote : best,
+  )
+  const varies =
+    nonRequestQuotes.length !== quotes.length ||
+    nonRequestQuotes.some((quote) => quote.primary !== cheapest.primary)
   if (cheapest.kind === 'token') {
     return { kind: 'token', input: cheapest.input, output: cheapest.output, varies }
   }

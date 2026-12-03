@@ -188,6 +188,27 @@
       "platforms": ["deepseek"]
     },
     {
+      "id": "deepseek_ocr",
+      "name": "DeepSeek OCR",
+      "endpoint": "POST /v1/tools/ocr",
+      "upstream_only": false,
+      "platforms": ["deepseek"]
+    },
+    {
+      "id": "deepseek_tts",
+      "name": "DeepSeek TTS",
+      "endpoint": "POST /v1/tools/tts",
+      "upstream_only": false,
+      "platforms": ["deepseek"]
+    },
+    {
+      "id": "deepseek_asr",
+      "name": "DeepSeek ASR",
+      "endpoint": "POST /v1/tools/asr",
+      "upstream_only": false,
+      "platforms": ["deepseek"]
+    },
+    {
       "id": "grok_web_search",
       "name": "Web Search",
       "endpoint": "POST /v1/web_search",
@@ -602,7 +623,10 @@
         "openai_chat_completions",
         "openai_alpha_search",
         "deepseek_search",
-        "deepseek_fetch"
+        "deepseek_fetch",
+        "deepseek_ocr",
+        "deepseek_tts",
+        "deepseek_asr"
       ]
     },
     {
@@ -753,6 +777,9 @@
         "openai_alpha_search",
         "deepseek_search",
         "deepseek_fetch",
+        "deepseek_ocr",
+        "deepseek_tts",
+        "deepseek_asr",
         "grok_web_search",
         "grok_x_search"
       ],
@@ -764,8 +791,11 @@
           "gemini_generate_content",
           "qoder_chat"
         ],
+        "deepseek_asr": [],
         "deepseek_fetch": [],
+        "deepseek_ocr": [],
         "deepseek_search": [],
+        "deepseek_tts": [],
         "gemini_generate_content": [],
         "grok_custom_voices": [],
         "grok_stt": [],

@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"slices"
 	"strings"
 
 	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -108,7 +109,7 @@ func (a ProtocolTarget) BaseURL() string {
 		if _, unified := a.Credentials[UpstreamProtocolsKey]; a.UsesResponsesEndpointSlots() && (unified || a.ConfiguredAPIProtocol() == APIProtocolAdaptive) {
 			return a.GetTextAPIKeyProtocolBaseURL(APIProtocolResponses)
 		}
-	case protocolcore.ProtocolDeepSeekSearch, protocolcore.ProtocolDeepSeekFetch, protocolcore.ProtocolAlphaSearch:
+	case protocolcore.ProtocolDeepSeekSearch, protocolcore.ProtocolDeepSeekFetch, protocolcore.ProtocolDeepSeekOCR, protocolcore.ProtocolDeepSeekTTS, protocolcore.ProtocolDeepSeekASR, protocolcore.ProtocolAlphaSearch:
 		if a.Platform == PlatformDeepseek {
 			return a.DeepSeekToolsBaseURL()
 		}
@@ -116,23 +117,102 @@ func (a ProtocolTarget) BaseURL() string {
 	return a.GetOpenAIBaseURL()
 }
 
-// DeepSeekToolsBaseURL resolves the root URL for DeepSeek standalone Search,
-// Fetch, and Alpha Search endpoints. Non-DeepSeek or nil records return empty.
-// Configured Responses, Chat, and legacy base_url values take precedence in
-// that order before falling back to DefaultDeepseekBaseURL.
+// DeepSeekToolsBaseURL resolves the root URL for DeepSeek standalone tool and
+// Alpha Search endpoints. Non-DeepSeek or nil records return empty.
+//
+// Provider forms prefill built-in official DeepSeek addresses across all three
+// protocol slots. When any text protocol is enabled, customized non-default
+// addresses on enabled text slots win first, followed by legacy base_url (when
+// no enabled slot carries an explicit api_base_urls entry) and official enabled
+// slots, never consulting disabled slot remnants. Tool-only records with no
+// enabled text slots fall back to customized base_url or saved slot values
+// before DefaultDeepseekBaseURL.
 func (a ProtocolTarget) DeepSeekToolsBaseURL() string {
 	if a.Record == nil || a.Platform != PlatformDeepseek {
 		return ""
 	}
-	for _, slot := range []string{APIProtocolResponses, APIProtocolChatCompletions} {
-		if baseURL := a.protocolSlotBaseURL(slot); baseURL != "" {
+	enabled := a.UpstreamProtocols()
+	textSlots := []struct {
+		slot  string
+		proto protocolcore.ProtocolID
+	}{
+		{APIProtocolResponses, protocolcore.ProtocolOpenAIResponses},
+		{APIProtocolChatCompletions, protocolcore.ProtocolOpenAIChatCompletions},
+		{APIProtocolAnthropic, protocolcore.ProtocolAnthropicMessages},
+	}
+	hasEnabledTextSlot := false
+	hasExplicitEnabledSlotURL := false
+	var firstEnabledSlotURL string
+	for _, entry := range textSlots {
+		if !slices.Contains(enabled, entry.proto) {
+			continue
+		}
+		hasEnabledTextSlot = true
+		slotURL := a.protocolSlotBaseURL(entry.slot)
+		if slotURL == "" {
+			continue
+		}
+		hasExplicitEnabledSlotURL = true
+		normalized := slotURL
+		if entry.slot == APIProtocolAnthropic {
+			normalized = StripAnthropicPathSuffix(slotURL)
+		}
+		if firstEnabledSlotURL == "" {
+			firstEnabledSlotURL = normalized
+		}
+		if !isBuiltInDeepSeekBaseURL(slotURL) {
+			return normalized
+		}
+	}
+	if hasEnabledTextSlot {
+		if !hasExplicitEnabledSlotURL {
+			if baseURL := strings.TrimSpace(a.GetCredential("base_url")); baseURL != "" && !isBuiltInDeepSeekBaseURL(baseURL) {
+				return StripAnthropicPathSuffix(baseURL)
+			}
+		}
+		if firstEnabledSlotURL != "" {
+			return firstEnabledSlotURL
+		}
+		if baseURL := strings.TrimSpace(a.GetCredential("base_url")); baseURL != "" {
+			if IsDefaultTextAPIKeyMessagesBaseURL(baseURL) {
+				return DefaultDeepseekBaseURL
+			}
+			return StripAnthropicPathSuffix(baseURL)
+		}
+		return DefaultDeepseekBaseURL
+	}
+	if baseURL := strings.TrimSpace(a.GetCredential("base_url")); baseURL != "" && !isBuiltInDeepSeekBaseURL(baseURL) {
+		return StripAnthropicPathSuffix(baseURL)
+	}
+	for _, entry := range textSlots {
+		if baseURL := a.protocolSlotBaseURL(entry.slot); baseURL != "" && !isBuiltInDeepSeekBaseURL(baseURL) {
+			if entry.slot == APIProtocolAnthropic {
+				return StripAnthropicPathSuffix(baseURL)
+			}
 			return baseURL
 		}
 	}
 	if baseURL := strings.TrimSpace(a.GetCredential("base_url")); baseURL != "" {
-		return baseURL
+		if IsDefaultTextAPIKeyMessagesBaseURL(baseURL) {
+			return DefaultDeepseekBaseURL
+		}
+		return StripAnthropicPathSuffix(baseURL)
 	}
 	return DefaultDeepseekBaseURL
+}
+
+// isBuiltInDeepSeekBaseURL reports whether raw matches one of DeepSeek's three
+// built-in official protocol root addresses ignoring case and trailing slashes.
+func isBuiltInDeepSeekBaseURL(raw string) bool {
+	trimmed := strings.ToLower(strings.TrimRight(strings.TrimSpace(raw), "/"))
+	switch trimmed {
+	case "https://api.deepseek.com",
+		"https://api.deepseek.com/v1",
+		"https://api.deepseek.com/anthropic":
+		return true
+	default:
+		return false
+	}
 }
 
 // GetOpenAIBaseURL returns the provider's ordinary OpenAI-compatible base. The

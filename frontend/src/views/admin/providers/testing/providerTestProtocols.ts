@@ -17,10 +17,16 @@ import type { ProtocolID } from '@/api/protocols.types'
  */
 
 /**
+ * DeepSeekToolTestProtocol enumerates the five standalone DeepSeek tool endpoint selectors.
+ */
+export type DeepSeekToolTestProtocol =
+  'deepseek_search' | 'deepseek_fetch' | 'deepseek_ocr' | 'deepseek_tts' | 'deepseek_asr'
+
+/**
  * ProviderTestProtocol names explicit endpoint selectors accepted by the provider-test request.
  */
 export type ProviderTestProtocol =
-  'responses' | 'chat_completions' | 'anthropic' | 'systemone' | 'gemini'
+  'responses' | 'chat_completions' | 'anthropic' | 'systemone' | 'gemini' | DeepSeekToolTestProtocol
 
 /**
  * ProviderTestProtocolOption pairs a request selector with its human-readable endpoint display.
@@ -60,6 +66,11 @@ const ENABLED_PROTOCOLS: Array<{
   { id: 'openai_responses', value: 'responses' },
   { id: 'gemini_generate_content', value: 'gemini' },
   { id: 'systemone', value: 'systemone' },
+  { id: 'deepseek_search', value: 'deepseek_search' },
+  { id: 'deepseek_fetch', value: 'deepseek_fetch' },
+  { id: 'deepseek_ocr', value: 'deepseek_ocr' },
+  { id: 'deepseek_tts', value: 'deepseek_tts' },
+  { id: 'deepseek_asr', value: 'deepseek_asr' },
 ]
 
 /**
@@ -84,7 +95,10 @@ const ENABLED_PROTOCOL_PLATFORMS: Partial<Record<string, EnabledProtocolPlatform
   deepseek: { legacy: legacyCNProtocols },
   opencode: {
     auto: option('native', 'Auto', 'OpenCode'),
-    legacy: () => ENABLED_PROTOCOLS.map((item) => item.value),
+    legacy: () =>
+      ENABLED_PROTOCOLS.filter((item) => !isDeepSeekToolTestProtocol(item.value)).map(
+        (item) => item.value,
+      ),
   },
 }
 
@@ -146,9 +160,43 @@ function protocolOption(value: ProviderTestProtocol, platform: string) {
       return option('gemini', 'Gemini', ':generateContent')
     case 'systemone':
       return systemOneOption()
+    case 'deepseek_search':
+      return option('deepseek_search', 'DeepSeek Search', '/v1/tools/search')
+    case 'deepseek_fetch':
+      return option('deepseek_fetch', 'DeepSeek Fetch', '/v1/tools/fetch')
+    case 'deepseek_ocr':
+      return option('deepseek_ocr', 'DeepSeek OCR', '/v1/tools/ocr')
+    case 'deepseek_tts':
+      return option('deepseek_tts', 'DeepSeek TTS', '/v1/tools/tts')
+    case 'deepseek_asr':
+      return option('deepseek_asr', 'DeepSeek ASR', '/v1/tools/asr')
     default:
       return responsesOption(platform)
   }
+}
+
+/**
+ * isDeepSeekToolTestProtocol reports whether value selects one of the five standalone DeepSeek
+ * tool endpoints.
+ */
+export function isDeepSeekToolTestProtocol(
+  value: string | undefined,
+): value is DeepSeekToolTestProtocol {
+  return (
+    value === 'deepseek_search' ||
+    value === 'deepseek_fetch' ||
+    value === 'deepseek_ocr' ||
+    value === 'deepseek_tts' ||
+    value === 'deepseek_asr'
+  )
+}
+
+/**
+ * hasNonToolTestProtocol reports whether plan contains at least one text or decision protocol
+ * option outside the standalone DeepSeek tool set.
+ */
+export function hasNonToolTestProtocol(plan: ProviderTestProtocolPlan): boolean {
+  return plan.options.some((item) => !isDeepSeekToolTestProtocol(item.value))
 }
 
 /**

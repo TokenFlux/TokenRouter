@@ -957,4 +957,269 @@ describe('ProviderTestModal', () => {
     expect(wrapper.getComponent('[data-testid="provider-test-model"]').props('modelValue')).toBe('')
     wrapper.unmount()
   })
+
+  // Selecting standalone DeepSeek OCR or TTS endpoints hides model selection
+  // and submits tool-specific purpose, voice_id, and uploaded file bytes.
+  // Returned audio events must render inside an HTML audio player element.
+  it('supports standalone DeepSeek OCR upload and TTS audio playback without selecting a model', async () => {
+    getAvailableModels.mockResolvedValue([])
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        createStreamResponse([
+          'data: {"type":"test_start","model":"deepseek-ocr"}\n',
+          'data: {"type":"content","text":"{\\"page_count\\":1}"}\n',
+          'data: {"type":"test_complete","success":true}\n',
+        ]),
+      )
+      .mockResolvedValueOnce(
+        createStreamResponse([
+          'data: {"type":"test_start","model":"deepseek-tts"}\n',
+          'data: {"type":"audio","audio_url":"data:audio/wav;base64,UklGRg==","mime_type":"audio/wav"}\n',
+          'data: {"type":"content","text":"TTS audio synthesized"}\n',
+          'data: {"type":"test_complete","success":true}\n',
+        ]),
+      ) as any
+
+    const wrapper = mountModal({
+      id: 77,
+      name: 'DeepSeek Tools',
+      platform: 'deepseek',
+      type: 'apikey',
+      status: 'active',
+      credentials: {
+        upstream_protocols: [
+          'openai_chat_completions',
+          'deepseek_search',
+          'deepseek_fetch',
+          'deepseek_ocr',
+          'deepseek_tts',
+          'deepseek_asr',
+        ],
+      },
+    })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+
+    // Switch to DeepSeek OCR: model selector disappears and Start Test becomes enabled.
+    wrapper
+      .getComponent('[data-testid="provider-test-protocol"]')
+      .vm.$emit('update:modelValue', 'deepseek_ocr')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="provider-test-model"]').exists()).toBe(false)
+    expect(
+      wrapper.get('[data-testid="provider-test-start"]').attributes('disabled'),
+    ).toBeUndefined()
+
+    wrapper
+      .getComponent('[data-testid="provider-test-ocr-purpose"]')
+      .vm.$emit('update:modelValue', 'text_recognition')
+    await wrapper.vm.$nextTick()
+
+    const fileInput = wrapper.get('[data-testid="provider-test-tool-file"]')
+    const sampleFile = new File([new Uint8Array([137, 80, 78, 71])], 'invoice.png', {
+      type: 'image/png',
+    })
+    Object.defineProperty(sampleFile, 'arrayBuffer', {
+      value: async () => new Uint8Array([137, 80, 78, 71]).buffer,
+    })
+    Object.defineProperty(fileInput.element, 'files', {
+      value: [sampleFile],
+      configurable: true,
+    })
+    await fileInput.trigger('change')
+    await flushPromises()
+
+    await wrapper.get('[data-testid="provider-test-start"]').trigger('click')
+    await flushPromises()
+
+    const firstCallBody = JSON.parse((global.fetch as any).mock.calls[0][1].body as string)
+    expect(firstCallBody).toMatchObject({
+      model_id: '',
+      prompt: '',
+      protocol: 'deepseek_ocr',
+      deepseek_tool: {
+        purpose: 'text_recognition',
+        file_name: 'invoice.png',
+        mime_type: 'image/png',
+        file_base64: btoa(String.fromCharCode(137, 80, 78, 71)),
+      },
+    })
+
+    // Switch to DeepSeek TTS: custom Voice ID submits and returned audio renders <audio>.
+    wrapper
+      .getComponent('[data-testid="provider-test-protocol"]')
+      .vm.$emit('update:modelValue', 'deepseek_tts')
+    await wrapper.vm.$nextTick()
+    await wrapper.get('[data-testid="provider-test-tts-voice"]').setValue('luna')
+    await wrapper.get('[data-testid="provider-test-start"]').trigger('click')
+    await flushPromises()
+
+    const secondCallBody = JSON.parse((global.fetch as any).mock.calls[1][1].body as string)
+    expect(secondCallBody).toMatchObject({
+      model_id: '',
+      protocol: 'deepseek_tts',
+      deepseek_tool: {
+        voice_id: 'luna',
+      },
+    })
+    const audioEl = wrapper.get('[data-testid="provider-test-audio"]')
+    expect(audioEl.attributes('src')).toBe('data:audio/wav;base64,UklGRg==')
+    wrapper.unmount()
+  })
+
+  // Tool-only DeepSeek providers expose only their enabled standalone tools and
+  // omit both batch scope and the multi-text all-protocol option. Mixed providers
+  // with two text endpoints still offer "all" and require selecting a chat model.
+  it('omits all-protocol on tool-only DeepSeek providers while keeping model requirement on mixed providers', async () => {
+    getAvailableModels.mockResolvedValue([])
+    const toolOnlyWrapper = mountModal({
+      id: 78,
+      name: 'DeepSeek Tool Only',
+      platform: 'deepseek',
+      type: 'apikey',
+      status: 'active',
+      credentials: {
+        upstream_protocols: ['deepseek_ocr', 'deepseek_asr'],
+      },
+    })
+    await toolOnlyWrapper.setProps({ show: true })
+    await flushPromises()
+    const toolOnlyOptions = (toolOnlyWrapper.vm as any).protocolOptions as Array<{
+      value: string // protocol option identifier
+    }>
+    expect(toolOnlyOptions.map((opt) => opt.value)).toEqual(['deepseek_ocr', 'deepseek_asr'])
+    expect(toolOnlyWrapper.find('[data-testid="provider-test-model"]').exists()).toBe(false)
+    expect(
+      toolOnlyWrapper.get('[data-testid="provider-test-start"]').attributes('disabled'),
+    ).toBeUndefined()
+    toolOnlyWrapper.unmount()
+
+    const mixedWrapper = mountModal({
+      id: 79,
+      name: 'DeepSeek Mixed',
+      platform: 'deepseek',
+      type: 'apikey',
+      status: 'active',
+      credentials: {
+        upstream_protocols: ['openai_chat_completions', 'anthropic_messages', 'deepseek_ocr'],
+      },
+    })
+    await mixedWrapper.setProps({ show: true })
+    await flushPromises()
+    mixedWrapper
+      .getComponent('[data-testid="provider-test-protocol"]')
+      .vm.$emit('update:modelValue', 'all')
+    await mixedWrapper.vm.$nextTick()
+    expect(mixedWrapper.find('[data-testid="provider-test-model"]').exists()).toBe(true)
+    expect(
+      mixedWrapper.get('[data-testid="provider-test-start"]').attributes('disabled'),
+    ).toBeDefined()
+    mixedWrapper.unmount()
+  })
+
+  // Legacy OpenCode records without saved upstream_protocols exclude standalone
+  // DeepSeek tools, and batch scope filters out tool protocols on mixed records.
+  // Empty, oversized, or canceled local file reads keep error recovery intact.
+  it('excludes DeepSeek tools from legacy OpenCode, validates uploads, and isolates batch scope', async () => {
+    getAvailableModels.mockResolvedValue([{ id: 'deepseek-chat', display_name: 'DeepSeek Chat' }])
+
+    const opencodeWrapper = mountModal({
+      id: 80,
+      name: 'Legacy OpenCode',
+      platform: 'opencode',
+      type: 'apikey',
+      status: 'active',
+    })
+    await opencodeWrapper.setProps({ show: true })
+    await flushPromises()
+    const opencodeOptions = (opencodeWrapper.vm as any).protocolOptions as Array<{
+      value: string // protocol option identifier
+    }>
+    expect(opencodeOptions.some((opt) => opt.value.startsWith('deepseek_'))).toBe(false)
+    opencodeWrapper.unmount()
+
+    const mixedWrapper = mountModal({
+      id: 81,
+      name: 'DeepSeek Mixed Batch',
+      platform: 'deepseek',
+      type: 'apikey',
+      status: 'active',
+      credentials: {
+        upstream_protocols: ['openai_chat_completions', 'deepseek_ocr'],
+      },
+    })
+    await mixedWrapper.setProps({ show: true })
+    await flushPromises()
+    mixedWrapper
+      .getComponent('[data-testid="provider-test-protocol"]')
+      .vm.$emit('update:modelValue', 'deepseek_ocr')
+    await mixedWrapper.vm.$nextTick()
+
+    // 0-byte file must display fileEmpty error, disable Start Test, and expose clear button.
+    const fileInput = mixedWrapper.get('[data-testid="provider-test-tool-file"]')
+    const emptyFile = new File([], 'empty.png', { type: 'image/png' })
+    Object.defineProperty(fileInput.element, 'files', {
+      value: [emptyFile],
+      configurable: true,
+    })
+    await fileInput.trigger('change')
+    await flushPromises()
+    expect(mixedWrapper.text()).toContain('admin.providers.deepseekToolTest.fileEmpty')
+    expect(
+      mixedWrapper.get('[data-testid="provider-test-start"]').attributes('disabled'),
+    ).toBeDefined()
+    await mixedWrapper.get('[data-testid="provider-test-tool-file-clear"]').trigger('click')
+    await mixedWrapper.vm.$nextTick()
+    expect(mixedWrapper.text()).not.toContain('admin.providers.deepseekToolTest.fileEmpty')
+    expect(
+      mixedWrapper.get('[data-testid="provider-test-start"]').attributes('disabled'),
+    ).toBeUndefined()
+
+    // >10 MB file must display fileTooLarge error.
+    const largeFile = new File(['x'], 'huge.pdf', { type: 'application/pdf' })
+    Object.defineProperty(largeFile, 'size', { value: 11 * 1024 * 1024 })
+    Object.defineProperty(fileInput.element, 'files', {
+      value: [largeFile],
+      configurable: true,
+    })
+    await fileInput.trigger('change')
+    await flushPromises()
+    expect(mixedWrapper.text()).toContain('admin.providers.deepseekToolTest.fileTooLarge')
+    await mixedWrapper.get('[data-testid="provider-test-tool-file-clear"]').trigger('click')
+
+    // Stale arrayBuffer completion after clearUploadedToolFile must be ignored.
+    let resolveSlowRead!: (buf: ArrayBuffer) => void
+    const slowFile = new File([new Uint8Array([1, 2, 3])], 'slow.png', { type: 'image/png' })
+    Object.defineProperty(slowFile, 'arrayBuffer', {
+      value: () =>
+        new Promise<ArrayBuffer>((resolve) => {
+          resolveSlowRead = resolve
+        }),
+    })
+    Object.defineProperty(fileInput.element, 'files', {
+      value: [slowFile],
+      configurable: true,
+    })
+    const changePromise = fileInput.trigger('change')
+    await mixedWrapper.vm.$nextTick()
+    ;(mixedWrapper.vm as any).clearUploadedToolFile()
+    resolveSlowRead(new Uint8Array([1, 2, 3]).buffer)
+    await changePromise
+    await flushPromises()
+    expect((mixedWrapper.vm as any).uploadedToolFile).toBeNull()
+
+    // Switching to batch scope filters out deepseek_ocr and resets protocol to chat_completions.
+    const batchRadio = mixedWrapper
+      .findAll('[role="radio"]')
+      .find((btn) => btn.text() === 'admin.providers.testDialog.scopeBatch')!
+    await batchRadio.trigger('click')
+    await mixedWrapper.vm.$nextTick()
+    const batchOptions = (mixedWrapper.vm as any).protocolOptions as Array<{
+      value: string // protocol option identifier
+    }>
+    expect(batchOptions.map((opt) => opt.value)).toEqual(['chat_completions'])
+    expect((mixedWrapper.vm as any).testProtocol).toBe('chat_completions')
+    mixedWrapper.unmount()
+  })
 })

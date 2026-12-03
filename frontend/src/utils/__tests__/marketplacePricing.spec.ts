@@ -4,21 +4,55 @@ import {
   formatPriceNumber,
   getCachedNumberFormat,
   pricingKind,
+  requestPricingEntries,
+  requestUnitRowLabel,
+  requestUnitSuffix,
   resolveDefaultNumberLocale,
   videoPricingEntries,
 } from '../marketplacePricing'
 
 /**
- * marketplacePricing.spec.ts tests availability of public video quotes, their row
- * identities, and cached decimal number formatting. Fixtures distinguish free amounts
- * from unavailable or invalid prices, keep named resolution entries separate from the
- * optional default-price row, and verify formatter reuse, plain-decimal isolation, and
- * runtime default-locale invalidation.
+ * marketplacePricing.spec.ts tests availability of public video and per-request quotes,
+ * their row identities, unit label formatting, and cached decimal number formatting.
+ * Fixtures distinguish free amounts from unavailable or invalid prices, keep named
+ * resolution entries separate from the optional default-price row, and verify formatter
+ * reuse, plain-decimal isolation, and runtime default-locale invalidation.
  */
 
 describe('video marketplace prices', () => {
   afterEach(() => {
     vi.restoreAllMocks()
+  })
+
+  /**
+   * Per-request and standalone-tool quotes carry labeled tiers or canonical unit codes,
+   * including explicitly free zero amounts. Empty or negative unit lists must remain
+   * classified as unpriced while valid entries resolve their localized labels and suffixes.
+   */
+  it('classifies per_request unit quotes and maps localized labels and suffixes', () => {
+    const toolQuote = {
+      pricing_mode: 'per_request' as const,
+      price_status: 'priced' as const,
+      request_units: [
+        { unit: '1k_pages', usd_per_unit: 0.225 },
+        { label: '页', usd_per_unit: 0 },
+      ],
+    }
+    expect(pricingKind(toolQuote)).toBe('per_request')
+    const entries = requestPricingEntries(toolQuote)
+    expect(entries).toHaveLength(2)
+    expect(requestUnitRowLabel(entries[0], (k) => k)).toBe('marketplace.unitPages')
+    expect(requestUnitSuffix(entries[0], (k) => k)).toBe('marketplace.per1kPages')
+    expect(requestUnitRowLabel(entries[1], (k) => k)).toBe('页')
+    expect(requestUnitSuffix(entries[1], (k) => k)).toBe('marketplace.perUnit')
+
+    expect(
+      pricingKind({
+        pricing_mode: 'per_request',
+        price_status: 'priced',
+        request_units: [],
+      }),
+    ).toBe('unpriced')
   })
 
   /**

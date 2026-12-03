@@ -149,7 +149,7 @@ database:
   2. 自定义补充文件次之。
   3. 内嵌官方补充兜底，填补有明确来源的缺失模型价格、媒体单价、生图文本输出价和明确商业规则。媒体尺寸表等复合字段整块择源，不跨来源合并。
 - 校验与容错：补充文件须为 JSON 对象，顶层 `null`、非对象条目或非法价格字段会拒绝整次更新并保留已发布目录。自定义文件不存在时跳过该层；修改和删除在下一次周期检查或手动更新生效（含远程 304 或远程地址为空）。首次启动遇到损坏文件时仍发布带内嵌补充的离线目录并记录错误。
-- `_billing_defaults`：保留节点，支持 `web_search_price_per_call`、`search_price_per_1k`、`audio_realtime_price_per_min`、`audio_tts_price_per_million_chars`、`audio_stt_price_per_hour`。自定义按字段叠加到内嵌默认价上，管理员价格配置优先（`0` 表示免费），该节点不出现在模型、价格候选和属性列表中。
+- `_billing_defaults`：保留节点，支持 `web_search_price_per_call`、`search_price_per_1k`、`audio_realtime_price_per_min`、`audio_tts_price_per_million_chars`、`audio_stt_price_per_hour`、`deepseek_search_price_per_1k`、`deepseek_fetch_price_per_1k`、`deepseek_ocr_price_per_1k_pages`、`deepseek_tts_price_per_10k_chars`、`deepseek_asr_price_per_hour`。自定义按字段叠加到内嵌默认价上，管理员价格配置优先（`0` 表示免费），该节点不出现在模型、价格候选和属性列表中。
 - 字段兼容：本地 JSON 使用 `provider` 并兼容读取 `litellm_provider`（并存时以 `provider` 为准，含空值与 `null`）；报价来源由 `source` 和 `price_sources` 区分。
 - 模型属性档案：`rules` JSONB 同时用于展示、客户端导出和请求参数处理，支持可选路线匹配条件，完整解析顺序见[模型属性配置](model_catalog_and_marketplace.md#model_attributes)。
 

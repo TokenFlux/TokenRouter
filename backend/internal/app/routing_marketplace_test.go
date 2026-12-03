@@ -104,6 +104,10 @@ type marketplaceLongContextCatalog struct {
 	entries map[string]*pricing.CatalogModelPricing // catalog entries by normalized ID
 }
 
+// marketplaceDeepSeekToolCatalog supplies token pricing for deepseek-chat and
+// official list operation defaults for standalone DeepSeek tools.
+type marketplaceDeepSeekToolCatalog struct{}
+
 // GetByID returns the current fixture account or its configured read failure.
 func (r *marketplaceUserRepository) GetByID(context.Context, int64) (*identity.User, error) {
 	return r.user, r.err
@@ -648,4 +652,184 @@ func TestMarketplaceGroupQuoterRefreshesAtomicallyWhenPricingVersionChanges(t *t
 	})
 	require.InDelta(t, 5e-6, quoteV2.InputPricePerToken, 1e-12)
 	require.Empty(t, quoteV2.ContextIntervals, "V2 quote must not mix V2 unit prices with V1 LongContextPricingEnabled")
+}
+
+// GetModelPricing returns token rates for deepseek-chat.
+func (marketplaceDeepSeekToolCatalog) GetModelPricing(model string) *pricing.CatalogModelPricing {
+	if model != "deepseek-chat" {
+		return nil
+	}
+	return &pricing.CatalogModelPricing{
+		InputPricePresent:  true,
+		OutputPricePresent: true,
+		InputCostPerToken:  1e-6,
+		OutputCostPerToken: 2e-6,
+	}
+}
+
+// ForceUpdate satisfies billing.PriceCatalog as a no-op.
+func (marketplaceDeepSeekToolCatalog) ForceUpdate() error { return nil }
+
+// BillingDefaults supplies DeepSeek Search, Fetch, OCR, TTS, and ASR list rates.
+func (marketplaceDeepSeekToolCatalog) BillingDefaults() pricing.OperationPrices {
+	searchFetch := 0.75
+	ocr := 0.225
+	tts := 0.45
+	asr := 0.116
+	return pricing.OperationPrices{
+		DeepSeekSearchPricePer1k:    &searchFetch,
+		DeepSeekFetchPricePer1k:     &searchFetch,
+		DeepSeekOCRPricePer1kPages:  &ocr,
+		DeepSeekTTSPricePer10kChars: &tts,
+		DeepSeekASRPricePerHour:     &asr,
+	}
+}
+
+// TestMarketplaceSynthesizesDeepSeekToolsAndQuotesPerRequest exercises mixed
+// DeepSeek chat-and-tool groups alongside tool-only and per-request groups.
+// Standalone tool protocols must be stripped from chat models and rendered as
+// dedicated Marketplace cards with group-scaled operation prices.
+func TestMarketplaceSynthesizesDeepSeekToolsAndQuotesPerRequest(t *testing.T) {
+	customOCR := 0.50
+	perReqDefault := 0.04
+	groups := []routing.Group{
+		{
+			ID:                  1,
+			Name:                "deepseek-mixed",
+			Status:              routing.StatusActive,
+			ActiveProviderCount: 1,
+			RateMultiplier:      2.0,
+			AllowedProtocols: []capability.ProtocolID{
+				capability.ProtocolOpenAIChatCompletions,
+				capability.ProtocolDeepSeekSearch,
+				capability.ProtocolDeepSeekOCR,
+				capability.ProtocolDeepSeekTTS,
+				capability.ProtocolDeepSeekASR,
+			},
+		},
+		{
+			ID:                  2,
+			Name:                "deepseek-tools-only",
+			Status:              routing.StatusActive,
+			ActiveProviderCount: 1,
+			RateMultiplier:      1.0,
+			AllowedProtocols: []capability.ProtocolID{
+				capability.ProtocolDeepSeekOCR,
+			},
+		},
+	}
+	providers := gatewayprovider.CatalogueProviders([]provider.Record{
+		{
+			ID:          101,
+			Name:        "ds-mixed",
+			Platform:    capability.PlatformDeepseek,
+			Type:        capability.ProviderTypeAPIKey,
+			Status:      provider.StatusActive,
+			Schedulable: true,
+			GroupIDs:    []int64{1},
+			Credentials: map[string]any{
+				"model_whitelist": []string{"deepseek-chat", "custom-per-req"},
+				"upstream_protocols": []string{
+					"openai_chat_completions",
+					"deepseek_search",
+					"deepseek_ocr",
+					"deepseek_tts",
+					"deepseek_asr",
+				},
+			},
+		},
+		{
+			ID:          102,
+			Name:        "ds-ocr-only",
+			Platform:    capability.PlatformDeepseek,
+			Type:        capability.ProviderTypeAPIKey,
+			Status:      provider.StatusActive,
+			Schedulable: true,
+			GroupIDs:    []int64{2},
+			Credentials: map[string]any{
+				"upstream_protocols": []string{"deepseek_ocr"},
+			},
+		},
+	})
+	repo := &mutablePricingConfigRepo{
+		configs: []routing.PricingConfig{{
+			ID:       1,
+			Name:     "ds-pricing",
+			Status:   routing.StatusActive,
+			GroupIDs: []int64{1},
+			BillingSettings: pricing.BillingSettings{
+				DeepSeekOCRPricePer1kPages: &customOCR,
+			},
+			ModelPricing: []routing.ModelPricingEntry{{
+				BillingMode:     pricing.BillingModePerRequest,
+				Models:          []string{"custom-per-req"},
+				PerRequestPrice: &perReqDefault,
+			}},
+		}},
+	}
+	pricingSvc := routing.NewPricingConfigService(repo, nil, routing.PricingConfigOptions{
+		ReadGroup: func(_ context.Context, id int64) (*routing.Group, error) {
+			for i := range groups {
+				if groups[i].ID == id {
+					return &groups[i], nil
+				}
+			}
+			return nil, nil
+		},
+	})
+	calc := billing.NewCalculator(marketplaceDeepSeekToolCatalog{}, billing.CalculatorOptions{})
+	runtimeSettings := gateway.NewRuntimeSettings(emptyGatewaySettingsStore{}, nil, func() *gateway.BetaPolicySettings {
+		return &gateway.BetaPolicySettings{}
+	})
+	prices := marketplacePrices{
+		resolver:   billing.NewPriceResolver(pricingSvc, calc, nil, nil),
+		calculator: calc,
+		settings:   runtimeSettings,
+	}
+	attrSvc := &routing.ModelAttributeService{
+		Repo:    &availableGroupsAttrRepo{configs: map[int64]*routing.ModelAttributeConfig{}},
+		Catalog: routing.ModelAttributeCatalog{View: catalogtestkit.OfflineView},
+	}
+	svc := routing.NewMarketplace(
+		availableGroupsRepoStub{groups: groups},
+		nil,
+		marketplacePrefetchStub{providers: providers},
+		routing.RequestableResolver{GroupPolicies: pricingSvc, Attributes: attrSvc},
+		prices,
+		nil,
+		nil,
+		routing.MarketplaceOptions{Attributes: attrSvc.ResolveMarketplaceGroups},
+	)
+
+	visible, err := svc.ListPublic(context.Background(), routing.MarketplaceListOptions{})
+	require.NoError(t, err)
+	require.Len(t, visible, 2)
+
+	dtos := dto.ModelMarketplaceGroupsFromRouting(visible)
+	byModel := make(map[string]dto.ModelMarketplaceModel, len(dtos[0].Models))
+	for _, m := range dtos[0].Models {
+		byModel[m.ID] = m
+	}
+
+	// Chat model must not carry standalone tool protocols.
+	chatModel := byModel["deepseek-chat"]
+	require.Equal(t, []capability.ProtocolID{capability.ProtocolOpenAIChatCompletions}, chatModel.Protocols)
+
+	// Non-image per_request custom card must quote request_units scaled by 2.0.
+	customPerReq := byModel["custom-per-req"]
+	require.Equal(t, "per_request", customPerReq.Pricing.PricingMode)
+	require.Equal(t, []dto.ModelMarketplaceRequestUnit{{Unit: "request", USDPerUnit: 0.08}}, customPerReq.Pricing.RequestUnits)
+
+	// Group 1 overrides OCR ($0.50 * 2 = $1.00/1K pages) and inherits defaults for Search/TTS/ASR (* 2).
+	require.Equal(t, []dto.ModelMarketplaceRequestUnit{{Unit: "1k_pages", USDPerUnit: 1.0}}, byModel["deepseek-ocr"].Pricing.RequestUnits)
+	require.Equal(t, []dto.ModelMarketplaceRequestUnit{{Unit: "1k_calls", USDPerUnit: 1.5}}, byModel["deepseek-search"].Pricing.RequestUnits)
+	require.Equal(t, []dto.ModelMarketplaceRequestUnit{{Unit: "10k_chars", USDPerUnit: 0.9}}, byModel["deepseek-tts"].Pricing.RequestUnits)
+	require.InDelta(t, 0.232, byModel["deepseek-asr"].Pricing.RequestUnits[0].USDPerUnit, 1e-12)
+	_, hasFetch := byModel["deepseek-fetch"]
+	require.False(t, hasFetch, "deepseek_fetch was not enabled on group 1")
+
+	// Group 2 has no chat models at all, yet remains visible with its OCR tool card.
+	require.Len(t, dtos[1].Models, 1)
+	require.Equal(t, "deepseek-ocr", dtos[1].Models[0].ID)
+	require.Equal(t, []dto.ModelMarketplaceRequestUnit{{Unit: "1k_pages", USDPerUnit: 0.225}}, dtos[1].Models[0].Pricing.RequestUnits)
 }

@@ -105,6 +105,17 @@
             ></span>
           </div>
 
+          <div v-if="!decision && run.audios.length > 0" class="mt-3 space-y-2">
+            <audio
+              v-for="(audio, index) in run.audios"
+              :key="`${index}-${audio.url.length}-${audio.url.slice(-24)}`"
+              controls
+              :src="audio.url"
+              class="w-full"
+              data-testid="provider-test-audio"
+            />
+          </div>
+
           <div v-if="!decision && run.images.length > 0" class="mt-3 flex flex-wrap gap-3">
             <button
               v-for="(image, index) in run.images"
@@ -267,7 +278,7 @@ const running = computed(() => props.run.status === 'connecting')
 const hasReply = computed(() =>
   props.decision
     ? !!props.run.decisionResult
-    : !!props.run.replyText || props.run.images.length > 0,
+    : !!props.run.replyText || props.run.images.length > 0 || props.run.audios.length > 0,
 )
 /**
  * Decision display values format the response for copying and require the separate usage-valid

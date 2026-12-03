@@ -89,12 +89,16 @@ type Result struct {
 	// estimate; video duration and dimensions are normalized before cost calculation.
 	ImageFrameCount                                                           int // encoded output frame billing units
 	ImageCount, VideoCount, VideoDurationSeconds, WebSearchCalls, SearchCount int
-	// DeepSeekSearchCalls and DeepSeekFetchCalls record billable DeepSeek Search
-	// and Fetch counts. DeepSeekToolStandalone identifies standalone tool and
-	// DeepSeek Alpha Search calls that bypass model token pricing.
-	DeepSeekSearchCalls    int  // billable DeepSeek search operations
-	DeepSeekFetchCalls     int  // billable DeepSeek fetch operations
-	DeepSeekToolStandalone bool // true for standalone DeepSeek tool or Alpha Search calls
+	// DeepSeekSearchCalls, DeepSeekFetchCalls, DeepSeekOCRPages,
+	// DeepSeekTTSChars, and DeepSeekASRHours record billable DeepSeek tool
+	// quantities. DeepSeekToolStandalone identifies standalone tool and DeepSeek
+	// Alpha Search calls that bypass model token pricing.
+	DeepSeekSearchCalls    int     // billable DeepSeek search operations
+	DeepSeekFetchCalls     int     // billable DeepSeek fetch operations
+	DeepSeekOCRPages       int     // billable DeepSeek OCR pages
+	DeepSeekTTSChars       int     // billable DeepSeek TTS characters
+	DeepSeekASRHours       float64 // billable DeepSeek ASR audio hours
+	DeepSeekToolStandalone bool    // true for standalone DeepSeek tool or Alpha Search calls
 	// ImageSize: current billing tier. ImageInputSize: caller dimension evidence.
 	// ImageOutputSize: selected output dimensions. ImageSizeSource: chosen dimension source.
 	// VideoResolution: producer video resolution. Normalization can replace the image
@@ -211,12 +215,16 @@ type GroupSnapshot struct {
 	Location *time.Location
 	// WebSearchPricePerCall: Alpha search dollars per call.
 	// SearchPricePer1k: search dollars per thousand operations.
-	// DeepSeekSearchPricePer1k and DeepSeekFetchPricePer1k: DeepSeek tool dollars
-	// per thousand operations. These optional prices distinguish inherited defaults
-	// from an explicitly free zero amount; SnapshotKey copies them and settlement
-	// reloads shared settings.
+	// DeepSeekSearchPricePer1k, DeepSeekFetchPricePer1k, DeepSeekOCRPricePer1kPages,
+	// DeepSeekTTSPricePer10kChars, and DeepSeekASRPricePerHour: DeepSeek tool
+	// operation rates. These optional prices distinguish inherited defaults from an
+	// explicitly free zero amount; SnapshotKey copies them and settlement reloads
+	// shared settings.
 	WebSearchPricePerCall, SearchPricePer1k           *float64
 	DeepSeekSearchPricePer1k, DeepSeekFetchPricePer1k *float64
+	DeepSeekOCRPricePer1kPages                        *float64 // DeepSeek OCR USD per 1K pages
+	DeepSeekTTSPricePer10kChars                       *float64 // DeepSeek TTS USD per 10K chars
+	DeepSeekASRPricePerHour                           *float64 // DeepSeek ASR USD per audio hour
 	// DeepSeekModelToolBillingEnabled enables per-call Search/Fetch surcharges for
 	// DeepSeek model API server-side tool usage when true; defaults to false.
 	DeepSeekModelToolBillingEnabled bool

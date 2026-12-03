@@ -15,6 +15,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
+	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
@@ -22,25 +23,27 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream/deepseek"
 )
 
-// deepseek_tools_forward.go executes DeepSeek standalone Search and Fetch
-// exchanges and applies tool-specific error, health, and failover policies.
-// Standalone Search and Fetch requests have no model parameter and bypass model
+// deepseek_tools_forward.go executes DeepSeek standalone Search, Fetch, OCR,
+// TTS, and ASR exchanges and applies tool-specific error, health, and failover
+// policies. Standalone tool requests have no model parameter and bypass model
 // mapping and token-pricing preflight. Successful HTTP 200 responses are
-// delivered directly to the client with billable operation counts computed from
-// the response payload.
+// delivered directly to the client (JSON or audio/wav) with billable quantities
+// computed from the response payload or validated TTS text length.
 //
 // Upstream HTTP failures follow DeepSeek's tool semantics: client validation
-// and target-site Fetch errors (400, 403, 404, 413) pass through without
-// failover or provider health penalties; 402 triggers DeepSeek's balance
-// cooldown and failover; 429 fails over without triggering global model
-// cooldowns because tool QPS and per-domain Fetch limits are separate from
-// model concurrency.
+// and unsupported media format errors (400, 413, 415, 422) pass through without
+// failover or health penalties, and target-site 403/404 responses pass through
+// on Fetch while failing over on Search, OCR, TTS, and ASR. Status 402 triggers
+// DeepSeek's balance cooldown and failover, while 429 and non-Fetch 404 fail
+// over without applying global model cooldowns.
 
-// DeepSeekToolsExecutor runs one standalone DeepSeek Search or Fetch attempt.
+// DeepSeekToolsExecutor runs one standalone DeepSeek tool attempt.
 type DeepSeekToolsExecutor struct {
 	// Transport executes upstream HTTP requests for selected DeepSeek providers.
 	// Forward fails locally with HTTP 503 when Transport is nil.
 	Transport httpclient.UpstreamTransport
+	// Profiles optionally resolves provider TLS fingerprint profiles before dispatch.
+	Profiles *egressprovider.TLSProfiles
 	// URLPolicy validates configured DeepSeek base URLs before sending requests.
 	URLPolicy egress.OperatorURLPolicy
 	// HeaderFilter selects permitted upstream response headers copied to clients.
@@ -56,16 +59,18 @@ type DeepSeekToolsExecutor struct {
 }
 
 // Forward validates the selected DeepSeek API-key provider, executes one
-// standalone Search or Fetch request, and classifies upstream failures for
-// failover or client passthrough. Served responses return their billable counts
-// even if downstream writing fails so completion recording still runs.
+// standalone Search, Fetch, OCR, TTS, or ASR request, and classifies upstream
+// failures for failover or client passthrough. Served responses return their
+// billable quantities even if downstream writing fails so completion recording
+// still runs.
 //
-// Non-2xx upstream responses are classified by deepseek.ClassifyToolHTTPError:
-// client/target errors pass through directly, provider faults update health
-// before returning UpstreamFailoverError, and tool 429 responses fail over
+// Non-200 upstream responses are classified by
+// deepseek.ClassifyToolHTTPErrorForKind: client, media, and Fetch target-site
+// errors pass through directly, provider faults update health before returning
+// UpstreamFailoverError, and tool 429 or non-Fetch 404 responses fail over
 // without applying global model cooldowns. Transport errors on active requests
 // return a 502 UpstreamFailoverError.
-func (s *DeepSeekToolsExecutor) Forward(ctx context.Context, c *gin.Context, target *gatewayprovider.ExecutionProvider, kind deepseek.ToolKind, body []byte) (deepseek.ToolResult, error) {
+func (s *DeepSeekToolsExecutor) Forward(ctx context.Context, c *gin.Context, target *gatewayprovider.ExecutionProvider, kind deepseek.ToolKind, prepared deepseek.PreparedToolRequest) (deepseek.ToolResult, error) {
 	var result deepseek.ToolResult
 	if s == nil || s.Transport == nil {
 		DefaultOpenAIErrorOutput().WriteError(c, http.StatusServiceUnavailable, "api_error", "DeepSeek tools execution is not configured")
@@ -92,28 +97,38 @@ func (s *DeepSeekToolsExecutor) Forward(ctx context.Context, c *gin.Context, tar
 	SetActualUpstreamEndpoint(c, kind.EndpointPath())
 
 	proxy := ""
-	if selected.Record.Proxy != nil {
+	if selected.Record.ProxyID != nil && selected.Record.Proxy != nil {
 		proxy = selected.Record.Proxy.URL()
 	}
+	var tlsProfile *tlsfingerprint.Profile
+	if s.Profiles != nil {
+		tlsProfile = s.Profiles.ResolveRequestTLS(egress.TLSSelection{
+			Enabled:         selected.Record.IsTLSFingerprintEnabled(),
+			DirectProfileID: selected.Record.GetTLSFingerprintProfileID(),
+		})
+	}
 	toolTarget := &deepseek.ToolTarget{
-		ProviderID: selected.Record.ID,
-		URL:        endpointURL,
-		Token:      token,
-		ReadLimit:  s.ReadLimit,
-		Enter:      s.Enter,
+		ProviderID:        selected.Record.ID,
+		URL:               endpointURL,
+		Token:             token,
+		ContentType:       prepared.ContentType,
+		Accept:            prepared.Accept,
+		RequestedTTSChars: prepared.RequestedTTSChars,
+		ReadLimit:         s.ReadLimit,
+		Enter:             s.Enter,
 		ApplyHeaders: func(h http.Header) {
 			gatewayprovider.ApplyExecutionHeadersWithModel(ctx, selected, logicalModel, h)
 			gatewayprovider.FinalizeRequestHeaders(selected, endpointURL, clientHeaderReader(c), h)
 		},
 		Do: func(req *http.Request) (*http.Response, error) {
-			return s.Transport.Do(req, proxy, selected.Record.ID, selected.Record.Concurrency)
+			return s.Transport.DoWithTLS(req, proxy, selected.Record.ID, selected.Record.Concurrency, tlsProfile)
 		},
 		WriteHeaders: func(out, in http.Header) {
 			egressprovider.WriteFilteredHeaders(out, in, s.HeaderFilter)
 		},
 	}
 
-	result, err = (deepseek.ToolExecutor{}).Execute(ctx, kind, toolTarget, body, NewResponseSink(c))
+	result, err = (deepseek.ToolExecutor{}).Execute(ctx, kind, toolTarget, prepared.Body, NewResponseSink(c))
 	// Ops stores whole milliseconds, discarding submillisecond attempt timing.
 	SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, result.Duration.Milliseconds())
 	if result.Served {
@@ -129,10 +144,10 @@ func (s *DeepSeekToolsExecutor) Forward(ctx context.Context, c *gin.Context, tar
 			Kind:               "upstream_error",
 			Message:            failure.Error(),
 		})
-		decision := deepseek.ClassifyToolHTTPError(failure.Status)
+		decision := deepseek.ClassifyToolHTTPErrorForKind(kind, failure.Status)
 		if !decision.Failover && !decision.RecordHealth {
-			// Client validation and target-site Fetch errors (400, 403, 404, 413)
-			// belong to the requested query or URL rather than provider health.
+			// Client validation, unsupported media format, and target-site Fetch errors
+			// (400, 413, 415, 422, plus Fetch 403/404) pass through without failover.
 			s.writeUpstreamError(c, selected.Record.Platform, failure)
 			return result, err
 		}
@@ -186,7 +201,8 @@ func (s *DeepSeekToolsExecutor) Forward(ctx context.Context, c *gin.Context, tar
 }
 
 // writeUpstreamError forwards a buffered DeepSeek tool error response after
-// copying filtered headers and checking administrator passthrough rules.
+// copying filtered headers and checking administrator passthrough rules. Already
+// committed Gin writers return immediately without rewriting response bytes.
 func (s *DeepSeekToolsExecutor) writeUpstreamError(c *gin.Context, platform string, failure *deepseek.HTTPError) {
 	if c.Writer.Written() {
 		return

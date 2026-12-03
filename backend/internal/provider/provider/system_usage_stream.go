@@ -11,6 +11,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/deepseek"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/gemini"
 	upstreamopenai "github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/qoder"
@@ -52,6 +53,17 @@ type systemUsageObserver struct {
 	imageCount    int                 // observed completed image quantity
 	responseTier  string              // observed upstream billing tier
 	responseModel string              // observed upstream model identity
+	// deepSeekTool, contentType, httpStatus, responseBytes, ttsHead,
+	// requestedTTSChars, and deepSeekUnits coordinate standalone DeepSeek tool
+	// observation so verified binary TTS audio and operation-priced JSON replies
+	// record units without copying informational token counters.
+	deepSeekTool      string  // standalone DeepSeek tool kind or empty
+	contentType       string  // observed upstream Content-Type header
+	httpStatus        int     // observed upstream HTTP status code
+	responseBytes     int     // observed response payload byte count
+	ttsHead           []byte  // leading TTS bytes for error-envelope detection
+	requestedTTSChars int     // requested TTS Unicode rune count
+	deepSeekUnits     float64 // verified billable DeepSeek tool units
 }
 
 // consume retains incomplete response frames and parses complete SSE lines.
@@ -62,6 +74,16 @@ type systemUsageObserver struct {
 // to survive while marking the observation partial. Nonstreaming JSON has no
 // recovery boundary and is discarded as a whole if it exceeds the limit.
 func (o *systemUsageObserver) consume(data []byte) {
+	if o.deepSeekTool == "tts" {
+		// Binary WAV audio is never parsed as JSON; retain at most 64 prefix bytes
+		// so finish can reject JSON or HTML error bodies disguised as HTTP 200.
+		if len(o.ttsHead) < 64 {
+			need := min(64-len(o.ttsHead), len(data))
+			o.ttsHead = append(o.ttsHead, data[:need]...)
+		}
+		o.responseBytes += len(data)
+		return
+	}
 	if !o.sse {
 		if o.discarding {
 			return
@@ -114,6 +136,24 @@ func (o *systemUsageObserver) consume(data []byte) {
 // the owner applies the observation to its usage row.
 func (o *systemUsageObserver) finish(err error) {
 	o.ended = true
+	if o.deepSeekTool != "" {
+		if !errors.Is(err, io.EOF) {
+			o.truncated = true
+		} else if o.deepSeekTool == "tts" {
+			if o.httpStatus == 200 && o.responseBytes > 0 && !deepseek.IsNonAudioTTSPayload(o.contentType, o.ttsHead) {
+				o.terminal = true
+				o.seenUsage = true
+				o.deepSeekUnits = float64(o.requestedTTSChars)
+			} else if o.httpStatus == 200 {
+				o.failed = true
+			}
+		} else if !o.discarding && len(bytes.TrimSpace(o.buffer)) > 0 {
+			o.observeDeepSeekToolJSON(o.buffer)
+		}
+		o.ttsHead = nil
+		o.buffer = nil
+		return
+	}
 	if !errors.Is(err, io.EOF) {
 		o.truncated = true
 	}
@@ -311,6 +351,55 @@ func (o *systemUsageObserver) messagesUsage(value gjson.Result) {
 	}
 }
 
+// observeDeepSeekToolJSON extracts operation completion and billable units from
+// a standalone DeepSeek Search, Fetch, OCR, or ASR HTTP 200 JSON response
+// without copying OCR's informational token usage into token billing columns.
+func (o *systemUsageObserver) observeDeepSeekToolJSON(raw []byte) {
+	if !gjson.ValidBytes(raw) {
+		o.truncated = true
+		return
+	}
+	data := gjson.ParseBytes(raw)
+	errField := data.Get("error")
+	if !data.IsObject() || errField.IsObject() || (errField.Type == gjson.String && strings.TrimSpace(errField.String()) != "") {
+		o.failed = true
+		return
+	}
+	if o.httpStatus != 200 {
+		return
+	}
+	switch o.deepSeekTool {
+	case "search":
+		results := data.Get("results")
+		if results.Exists() && results.IsArray() {
+			o.terminal = true
+			o.seenUsage = true
+			if len(results.Array()) > 0 {
+				o.deepSeekUnits = 1
+			}
+		}
+	case "fetch":
+		o.terminal = true
+		o.seenUsage = true
+		if strings.TrimSpace(data.Get("content").String()) != "" {
+			o.deepSeekUnits = 1
+		}
+	case "ocr":
+		if pages, ok := deepseek.ParsePositiveToolInt(data.Get("page_count"), deepseek.MaxToolOCRPages); ok {
+			o.terminal = true
+			o.seenUsage = true
+			o.deepSeekUnits = float64(pages)
+		}
+	case "asr":
+		if durationMS, ok := deepseek.ParseNonNegativeToolFloat(data.Get("duration_ms"), deepseek.MaxToolASRDurationMS); ok {
+			o.terminal = true
+			o.seenUsage = true
+			// Convert observed ASR audio milliseconds into fractional billed hours.
+			o.deepSeekUnits = durationMS / 3_600_000.0
+		}
+	}
+}
+
 // apply transfers measured counters and completeness to the exclusively owned
 // row. OpenAI cache counts are removed from inclusive input once, while the
 // other protocol decoders already supply disjoint input buckets. A valid terminal
@@ -319,6 +408,16 @@ func (o *systemUsageObserver) messagesUsage(value gjson.Result) {
 // usage requires both input and output evidence at a terminal response, whereas
 // interrupted streams preserve partial counters without implying zero expense.
 func (o *systemUsageObserver) apply(row *usage.UsageLog, canceled error) {
+	if o.deepSeekTool != "" {
+		if row.SystemUsage.HTTPStatus >= 200 && row.SystemUsage.HTTPStatus < 300 && o.terminal && !o.failed && !o.truncated {
+			row.SystemUsage.Outcome = "success"
+			row.SystemUsage.UsageState = "complete"
+			row.SystemUsage.DeepSeekUnits = o.deepSeekUnits
+		} else if canceled != nil {
+			row.SystemUsage.Outcome = "canceled"
+		}
+		return
+	}
 	row.InputTokens = max(o.tokens.InputTokens, 0)
 	row.OutputTokens = max(o.tokens.OutputTokens, 0)
 	row.CacheReadTokens = max(o.tokens.CacheReadInputTokens, 0)

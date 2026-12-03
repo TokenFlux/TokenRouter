@@ -3,6 +3,7 @@ package pricing
 import (
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"sort"
@@ -613,10 +614,12 @@ func DisplayPricingFromResolved(model string, rateMultiplier float64, resolved *
 // displayed base copy. Unpriced gaps are omitted, and configured effort and
 // valid time rules are attached separately.
 //
-// Image and per-request displays require configuration-source prices.
-// Per-request mode also needs explicitly labeled image dimensions, then quotes
-// only fixed available 1K, 2K, and 4K amounts. Video mode exposes configured
-// per-second labels and its optional default; unsupported modes return false. Callers supply a finite rate already normalized for display.
+// Image and per-request displays require configuration-source prices. Image
+// mode and per-request cards carrying 1K, 2K, or 4K dimension tiers quote fixed
+// image dimensions; other per-request cards quote labeled units and uniform
+// default request amounts. Video mode exposes configured per-second labels and
+// its optional default; unsupported modes return false. Callers supply a finite
+// rate already normalized for display.
 func DisplayPricingFromResolvedAt(model string, rateMultiplier float64, resolved *ResolvedPricing, at time.Time) (ModelDisplayPricing, bool) {
 	if resolved == nil {
 		return ModelDisplayPricing{}, false
@@ -638,35 +641,165 @@ func DisplayPricingFromResolvedAt(model string, rateMultiplier float64, resolved
 			return withTokenDisplayModifiers(BuildTokenIntervalDisplayPricing(intervals), resolved), true
 		}
 		return ModelDisplayPricing{}, false
-	case BillingModeImage, BillingModePerRequest:
+	case BillingModeImage:
 		if resolved.Source != PricingSourceConfig {
 			return ModelDisplayPricing{}, false
 		}
-		if resolved.Mode == BillingModePerRequest {
-			imageDimensions := false
-			for _, tier := range resolved.RequestTiers {
-				if slices.ContainsFunc([]string{"512", "1K", "2K", "4K"}, func(size string) bool { return strings.EqualFold(strings.TrimSpace(tier.TierLabel), size) }) {
-					imageDimensions = true
-				}
-			}
-			if !imageDimensions {
-				return ModelDisplayPricing{}, false
-			}
+		return buildConfiguredImageDisplayPricing(resolved, rateMultiplier)
+	case BillingModePerRequest:
+		if resolved.Source != PricingSourceConfig {
+			return ModelDisplayPricing{}, false
 		}
-		result := ModelDisplayPricing{PricingMode: "image", PriceStatus: "priced"}
-		prices := []*float64{&result.ImagePrice1K, &result.ImagePrice2K, &result.ImagePrice4K}
-		for i, size := range []string{"1K", "2K", "4K"} {
-			value, found := ConfiguredImageUnitPrice(resolved, size)
-			if !found {
-				continue
-			}
-			*prices[i] = value * rateMultiplier
-			result.ImagePriceSizes = append(result.ImagePriceSizes, size)
+		// Cards whose labeled tiers consist solely of 1K, 2K, or 4K image dimensions
+		// keep quoting image output sizes, while mixed or custom unit cards stay in
+		// per_request display so non-image labels are never dropped.
+		if isImageDimensionRequestCard(resolved.RequestTiers) {
+			return buildConfiguredImageDisplayPricing(resolved, rateMultiplier)
 		}
-		return result, len(result.ImagePriceSizes) > 0
+		return BuildPerRequestDisplayPricing(resolved, rateMultiplier)
 	default:
 		return ModelDisplayPricing{}, false
 	}
+}
+
+// isImageDimensionRequestCard reports whether tiers contain at least one 1K,
+// 2K, or 4K label and no other non-empty tier labels that image display would drop.
+func isImageDimensionRequestCard(tiers []PricingInterval) bool {
+	sizes := []string{"1K", "2K", "4K"}
+	hasImageDimension := false
+	for _, tier := range tiers {
+		label := strings.TrimSpace(tier.TierLabel)
+		if label == "" {
+			continue
+		}
+		if !slices.ContainsFunc(sizes, func(size string) bool { return strings.EqualFold(label, size) }) {
+			return false
+		}
+		hasImageDimension = true
+	}
+	return hasImageDimension
+}
+
+// buildConfiguredImageDisplayPricing quotes configured 1K, 2K, and 4K amounts
+// from an image or dimension-labeled per-request card. Declared zero prices
+// remain visible as free dimensions, while negative or nonfinite prices and
+// rates are rejected.
+func buildConfiguredImageDisplayPricing(resolved *ResolvedPricing, rateMultiplier float64) (ModelDisplayPricing, bool) {
+	if resolved == nil || math.IsNaN(rateMultiplier) || math.IsInf(rateMultiplier, 0) {
+		return ModelDisplayPricing{}, false
+	}
+	if rateMultiplier < 0 {
+		rateMultiplier = 0
+	}
+	result := ModelDisplayPricing{PricingMode: "image", PriceStatus: "priced"}
+	prices := []*float64{&result.ImagePrice1K, &result.ImagePrice2K, &result.ImagePrice4K}
+	for i, size := range []string{"1K", "2K", "4K"} {
+		value, found := ConfiguredImageUnitPrice(resolved, size)
+		if !found {
+			continue
+		}
+		validated, err := ValidateImageUnitPrice(value)
+		if err != nil {
+			continue
+		}
+		scaled := validated * rateMultiplier
+		if math.IsNaN(scaled) || math.IsInf(scaled, 0) {
+			continue
+		}
+		*prices[i] = scaled
+		result.ImagePriceSizes = append(result.ImagePriceSizes, size)
+	}
+	return result, len(result.ImagePriceSizes) > 0
+}
+
+// BuildPerRequestDisplayPricing constructs a per_request display snapshot from
+// configured unit tiers and uniform default request amounts.
+//
+// Labeled tiers appear in card order with the first case-insensitive match of
+// each trimmed label winning so display matches GetRequestTierPriceValue. An
+// explicit default price appears with Unit "request" whenever every unlabeled
+// tier matches that default; context-varying unlabeled intervals omit the
+// default row because no single fixed price holds across unknown contexts.
+func BuildPerRequestDisplayPricing(resolved *ResolvedPricing, rateMultiplier float64) (ModelDisplayPricing, bool) {
+	if resolved == nil || math.IsNaN(rateMultiplier) || math.IsInf(rateMultiplier, 0) {
+		return ModelDisplayPricing{}, false
+	}
+	if rateMultiplier < 0 {
+		rateMultiplier = 0
+	}
+	units := make([]ModelDisplayRequestUnit, 0, len(resolved.RequestTiers)+1)
+	seen := make(map[string]struct{}, len(resolved.RequestTiers)+1)
+	for _, tier := range resolved.RequestTiers {
+		if tier.PerRequestPrice == nil {
+			continue
+		}
+		tierPrice := *tier.PerRequestPrice
+		if math.IsNaN(tierPrice) || math.IsInf(tierPrice, 0) || tierPrice < 0 {
+			continue
+		}
+		label := strings.TrimSpace(tier.TierLabel)
+		if label == "" {
+			continue
+		}
+		// Match GetRequestTierPriceValue's case-insensitive first-match lookup so
+		// shadowed uppercase/lowercase duplicate labels are not displayed.
+		labelKey := strings.ToLower(label)
+		if _, duplicate := seen[labelKey]; duplicate {
+			continue
+		}
+		scaled := tierPrice * rateMultiplier
+		if math.IsNaN(scaled) || math.IsInf(scaled, 0) {
+			continue
+		}
+		seen[labelKey] = struct{}{}
+		units = append(units, ModelDisplayRequestUnit{
+			Label:      label,
+			USDPerUnit: scaled,
+		})
+	}
+	if defaultPrice, present := requestDisplayDefault(resolved); present && !math.IsNaN(defaultPrice) && !math.IsInf(defaultPrice, 0) && defaultPrice >= 0 {
+		contextVarying := false
+		for _, tier := range resolved.RequestTiers {
+			if strings.TrimSpace(tier.TierLabel) != "" || tier.PerRequestPrice == nil {
+				continue
+			}
+			tierPrice := *tier.PerRequestPrice
+			if math.IsNaN(tierPrice) || math.IsInf(tierPrice, 0) || tierPrice < 0 || tierPrice != defaultPrice {
+				contextVarying = true
+			}
+		}
+		scaledDefault := defaultPrice * rateMultiplier
+		if !contextVarying && !math.IsNaN(scaledDefault) && !math.IsInf(scaledDefault, 0) {
+			units = append(units, ModelDisplayRequestUnit{
+				Unit:       "request",
+				USDPerUnit: scaledDefault,
+			})
+		}
+	}
+	if len(units) == 0 {
+		return ModelDisplayPricing{}, false
+	}
+	return ModelDisplayPricing{
+		PricingMode:  "per_request",
+		PriceStatus:  "priced",
+		RequestUnits: units,
+	}, true
+}
+
+// requestDisplayDefault returns a card's explicit default per-request price and
+// whether it was declared. Positive DefaultPerRequestPrice values also qualify
+// alongside DefaultPerRequestPricePresent so display matches ResolveRequestUnitPrice.
+func requestDisplayDefault(resolved *ResolvedPricing) (float64, bool) {
+	if resolved == nil {
+		return 0, false
+	}
+	if resolved.DefaultPerRequestPricePresent || resolved.DefaultPerRequestPrice > 0 {
+		return resolved.DefaultPerRequestPrice, true
+	}
+	if resolved.ConfigPricing != nil && resolved.ConfigPricing.PerRequestPrice != nil {
+		return *resolved.ConfigPricing.PerRequestPrice, true
+	}
+	return 0, false
 }
 
 // withTokenDisplayModifiers adds the base effort factor and card schedules with
@@ -1203,6 +1336,39 @@ func CalculateSearchCost(numCalls int, groupPricePer1k *float64, rateMultiplier 
 	return &CostBreakdown{
 		TotalCost:   total,
 		ActualCost:  total * rateMultiplier,
+		BillingMode: string(BillingModePerRequest),
+	}
+}
+
+// CalculateScaledOperationCost charges positive units divided by scale against
+// unitPrice. Missing, negative, or nonfinite prices, rates, scales, or
+// quantities return an empty breakdown; explicit zero returns a zero-cost
+// per_request breakdown so declared free operations remain distinguishable from
+// missing prices.
+func CalculateScaledOperationCost(units, scale float64, unitPrice *float64, rateMultiplier float64) *CostBreakdown {
+	if math.IsNaN(units) || math.IsInf(units, 0) || units <= 0 ||
+		math.IsNaN(scale) || math.IsInf(scale, 0) || scale <= 0 ||
+		math.IsNaN(rateMultiplier) || math.IsInf(rateMultiplier, 0) ||
+		unitPrice == nil || math.IsNaN(*unitPrice) || math.IsInf(*unitPrice, 0) || *unitPrice < 0 {
+		return &CostBreakdown{}
+	}
+	if *unitPrice == 0 {
+		return &CostBreakdown{BillingMode: string(BillingModePerRequest)}
+	}
+	// Normalize a negative user factor before scaling positive operation costs,
+	// retaining the base operation cost with a zero user charge.
+	if rateMultiplier < 0 {
+		rateMultiplier = 0
+	}
+	// Divide measured units by the quoted scale (such as 1,000 pages or 10,000 chars).
+	total := (units / scale) * (*unitPrice)
+	actual := total * rateMultiplier
+	if math.IsNaN(total) || math.IsInf(total, 0) || math.IsNaN(actual) || math.IsInf(actual, 0) {
+		return &CostBreakdown{}
+	}
+	return &CostBreakdown{
+		TotalCost:   total,
+		ActualCost:  actual,
 		BillingMode: string(BillingModePerRequest),
 	}
 }

@@ -47,6 +47,7 @@ func (t textAPIKeyTestTarget) Execute(ctx context.Context, request provider.Prep
 	run := NewTestRun(ctx, make(http.Header), sink)
 	run.GroupID = request.GroupID
 	run.Automatic = request.Automatic
+	run.DeepSeekTool = request.DeepSeekTool
 	run.Headers.Set("User-Agent", request.UserAgent)
 	defer run.Cancel()
 	var err error
@@ -55,12 +56,18 @@ func (t textAPIKeyTestTarget) Execute(ctx context.Context, request provider.Prep
 		// to that endpoint so the record's other protocols cannot add requests.
 		return run.Result(t.executor.ExecuteAdaptive(run, t.record, request.Model, request.Prompt, t.defaultModel, request.ProtocolRoute.UpstreamProtocol))
 	}
+	selected := provider.TestProtocolID(request.Protocol)
+	if isDeepSeekToolTestProtocol(selected) || (selected == "" && !hasEnabledTextProtocol(t.record.UpstreamProtocols())) {
+		// Standalone DeepSeek tool selections and tool-only providers bypass fixed
+		// text-route inference so ExecuteAdaptive probes the enabled tool endpoint.
+		return run.Result(t.executor.ExecuteAdaptive(run, t.record, request.Model, request.Prompt, t.defaultModel, selected))
+	}
 	switch request.Route {
 	case provider.TestRouteTextAPIKeyAdaptive:
 		// Adaptive preparation distinguishes an omitted protocol from a selected one.
 		// Pass that selection through so the executor can reject disabled protocols
 		// before any upstream request.
-		err = t.executor.ExecuteAdaptive(run, t.record, request.Model, request.Prompt, t.defaultModel, provider.TestProtocolID(request.Protocol))
+		err = t.executor.ExecuteAdaptive(run, t.record, request.Model, request.Prompt, t.defaultModel, selected)
 	case provider.TestRouteTextAPIKeyResponses:
 		err = t.executor.Responses.Execute(run, t.record, request.Model, request.Prompt, request.Mode, request.TestType)
 	default:

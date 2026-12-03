@@ -33,7 +33,7 @@ Jev 的三个官方请求型号在同一条目里声明价格和属性。models.
 
 `fast_multiplier`、`flex_multiplier`、`max_reasoning_effort_multiplier` 描述明确倍率；`cache_write_multiplier` 和 `cache_write_1h_multiplier` 仅在对应缓存单价缺失时由输入价派生，显式零价优先。`time_pricing` 使用现有价格配置的时区、每日时段和倍率结构。未声明规则时不根据型号产生加价或折扣。
 
-`_billing_defaults` 是操作价格保留节点，不是模型。可用字段为 `web_search_price_per_call`、`search_price_per_1k`、`audio_realtime_price_per_min`、`audio_tts_price_per_million_chars`、`audio_stt_price_per_hour`、`deepseek_search_price_per_1k`、`deepseek_fetch_price_per_1k`。单位分别是美元/次、美元/千次、美元/分钟、美元/百万字符、美元/小时、美元/千次、美元/千次。管理员价格配置优先；`sources` 逐字段记录依据，`verified_at` 记录核验日期。
+`_billing_defaults` 是操作价格保留节点，不是模型。可用字段为 `web_search_price_per_call`、`search_price_per_1k`、`audio_realtime_price_per_min`、`audio_tts_price_per_million_chars`、`audio_stt_price_per_hour`、`deepseek_search_price_per_1k`、`deepseek_fetch_price_per_1k`、`deepseek_ocr_price_per_1k_pages`、`deepseek_tts_price_per_10k_chars`、`deepseek_asr_price_per_hour`。单位分别是美元/次、美元/千次、美元/分钟、美元/百万字符、美元/小时、美元/千次、美元/千次、美元/千页、美元/万字符、美元/小时。管理员价格配置优先；`sources` 逐字段记录依据，`verified_at` 记录核验日期。
 
 当前分发数据保留 OpenAI Web Search、xAI TTS 和 REST STT 的操作价。统一搜索次数无法表达 X Search 按帖子和档案的收费方式，通用实时音频时长也不足以覆盖不同语音型号，因此这两类操作不提供统一默认金额。部署者可以明确配置自己的售价。
 

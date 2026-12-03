@@ -42,6 +42,11 @@ type SystemUsage struct {
 	PricingModel    string `json:"pricing_model,omitempty"`    // model identity used for pricing
 	PricingSource   string `json:"pricing_source,omitempty"`   // selected cost pricing origin
 	HTTPStatus      int    `json:"http_status,omitempty"`      // observed upstream HTTP status
+	// DeepSeekTool and DeepSeekUnits record standalone DeepSeek tool probe
+	// quantities so operation-priced endpoints settle without token model cards;
+	// DeepSeekUnits uses the unit defined by DeepSeekTool on successful replies.
+	DeepSeekTool  string  `json:"deepseek_tool,omitempty"`  // standalone DeepSeek tool kind
+	DeepSeekUnits float64 `json:"deepseek_units,omitempty"` // measured billable tool units
 }
 
 // SystemRequest describes one internal run before its individual upstream

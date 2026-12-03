@@ -70,6 +70,9 @@ func TestKimiZhipuDeepSeekProviderProtocolPersistence(t *testing.T) {
 							protocolcore.ProtocolAlphaSearch,
 							protocolcore.ProtocolDeepSeekSearch,
 							protocolcore.ProtocolDeepSeekFetch,
+							protocolcore.ProtocolDeepSeekOCR,
+							protocolcore.ProtocolDeepSeekTTS,
+							protocolcore.ProtocolDeepSeekASR,
 						}
 					}
 				}
@@ -165,4 +168,64 @@ func TestProtocolSaveEntrypointsAndBulkRejectBeforeWrite(t *testing.T) {
 	_, err = svc.BulkUpdateProviders(context.Background(), &provider.BulkUpdateProvidersInput{ProviderIDs: []int64{created.ID, 99}, Credentials: map[string]any{provider.UpstreamProtocolsKey: []string{"openai_responses"}}})
 	require.Equal(t, http.StatusBadRequest, httpx.ErrorCode(err))
 	require.Empty(t, repo.bulkUpdates)
+}
+
+// TestDeepSeekToolsBaseURLSlotPrecedence verifies that DeepSeekToolsBaseURL
+// prefers customized enabled protocol slots over prefilled default slots. It
+// also ensures enabled official slots never leak credentials to disabled relay
+// slots, while tool-only records still fall back to custom base_url or slots.
+func TestDeepSeekToolsBaseURLSlotPrecedence(t *testing.T) {
+	// Responses unchecked + prefilled default, Chat customized to relay -> picks relay.
+	disabledResponses := &provider.Record{
+		Platform: capability.PlatformDeepseek,
+		Type:     capability.ProviderTypeAPIKey,
+		Credentials: map[string]any{
+			provider.UpstreamProtocolsKey: []any{"openai_chat_completions", "deepseek_ocr"},
+			"api_base_urls": map[string]any{
+				"responses":        "https://api.deepseek.com",
+				"chat_completions": "https://relay.example.com/v1",
+				"anthropic":        "https://api.deepseek.com/anthropic",
+			},
+		},
+	}
+	require.Equal(t, "https://relay.example.com/v1", (provider.ProtocolTarget{Record: disabledResponses, Protocol: protocolcore.ProtocolDeepSeekOCR}).BaseURL())
+
+	// Both Responses and Chat enabled, only Chat customized -> picks customized Chat relay.
+	bothEnabledChatCustom := &provider.Record{
+		Platform: capability.PlatformDeepseek,
+		Type:     capability.ProviderTypeAPIKey,
+		Credentials: map[string]any{
+			provider.UpstreamProtocolsKey: []any{"openai_responses", "openai_chat_completions", "deepseek_tts"},
+			"api_base_urls": map[string]any{
+				"responses":        "https://api.deepseek.com",
+				"chat_completions": "https://relay-chat.example.com/v1",
+			},
+		},
+	}
+	require.Equal(t, "https://relay-chat.example.com/v1", (provider.ProtocolTarget{Record: bothEnabledChatCustom, Protocol: protocolcore.ProtocolDeepSeekTTS}).BaseURL())
+
+	// Official enabled Chat slot with a disabled stale Responses relay must stay on api.deepseek.com.
+	officialWithDisabledRelay := &provider.Record{
+		Platform: capability.PlatformDeepseek,
+		Type:     capability.ProviderTypeAPIKey,
+		Credentials: map[string]any{
+			provider.UpstreamProtocolsKey: []any{"openai_chat_completions", "deepseek_ocr"},
+			"api_base_urls": map[string]any{
+				"responses":        "https://stale-relay.example.com/v1",
+				"chat_completions": "https://api.deepseek.com",
+			},
+		},
+	}
+	require.Equal(t, "https://api.deepseek.com", (provider.ProtocolTarget{Record: officialWithDisabledRelay, Protocol: protocolcore.ProtocolDeepSeekOCR}).BaseURL())
+
+	// Tool-only record with custom base_url -> picks custom base_url.
+	toolOnlyCustom := &provider.Record{
+		Platform: capability.PlatformDeepseek,
+		Type:     capability.ProviderTypeAPIKey,
+		Credentials: map[string]any{
+			provider.UpstreamProtocolsKey: []any{"deepseek_ocr"},
+			"base_url":                    "https://tools-relay.example.com/v1",
+		},
+	}
+	require.Equal(t, "https://tools-relay.example.com/v1", (provider.ProtocolTarget{Record: toolOnlyCustom, Protocol: protocolcore.ProtocolDeepSeekOCR}).BaseURL())
 }

@@ -5,7 +5,7 @@
 <a id="protocol_catalog"></a>
 ## 能力目录
 
-25 项能力目录只在后端 `routing/capability.ProtocolCatalog` 维护。管理员接口 `GET /api/v1/admin/protocol-capabilities` 返回 `protocols`、`providers`、`groups` 和 `auxiliary_operations`：
+30 项能力目录只在后端 `routing/capability.ProtocolCatalog` 维护。管理员接口 `GET /api/v1/admin/protocol-capabilities` 返回 `protocols`、`providers`、`groups` 和 `auxiliary_operations`：
 
 - `providers`：按平台、类型和认证方式列出原生协议选项。
 - `groups`：单元素数组，包含一个不带 `platform` 的通用 profile，列出所有分组可用入口、默认集合、转换目标和默认映射。`defaults` 只含 Messages、Responses、Chat 三个文本入口，`default_fallbacks` 为 `{}`。
@@ -18,7 +18,7 @@ Responses WebSocket 的客户端许可在分组协议控制中设置，提供商
 - 路由校验与稳定性：路由层只规范化别名前缀，各文本入口按原生错误格式和动作校验，Compact 在 Responses 子路径校验后检查。内部路由元数据不出现在管理员 API 响应中，协议 ID、JSON 字段和持久化格式保持稳定。
 - 前端加载状态：表单共用目录的加载、错误和重试状态。创建分组时，默认准入集合和转换映射在目录加载完成后一起初始化；编辑时回显值和管理员明确清空的集合在加载完成后保持原样。目录不可用时禁止提交分组，任一协议选择器重试成功后共享状态恢复。目录测试在普通运行中核对前端 JSON 夹具与 `ProtocolID` 联合类型；表单测试按需准备目录，不依赖全局预热。
 
-### 客户端协议控制项（24 项）
+### 客户端协议控制项（27 项）
 
 | ID | 界面名称 | 主要入口 | 候选提供商的适配器范围 |
 | --- | --- | --- | --- |
@@ -44,6 +44,9 @@ Responses WebSocket 的客户端许可在分组协议控制中设置，提供商
 | `openai_alpha_search` | Alpha Search | `POST /v1/alpha/search` | OpenAI、DeepSeek |
 | `deepseek_search` | DeepSeek Search | `POST /v1/tools/search` | DeepSeek |
 | `deepseek_fetch` | DeepSeek Fetch | `POST /v1/tools/fetch` | DeepSeek |
+| `deepseek_ocr` | DeepSeek OCR | `POST /v1/tools/ocr` | DeepSeek |
+| `deepseek_tts` | DeepSeek TTS | `POST /v1/tools/tts` | DeepSeek |
+| `deepseek_asr` | DeepSeek ASR | `POST /v1/tools/asr` | DeepSeek |
 | `grok_web_search` | 网页搜索 | `POST /v1/web_search` | Grok |
 | `grok_x_search` | X 搜索 | `POST /v1/x_search` | Grok |
 
@@ -53,7 +56,7 @@ Responses WebSocket 的客户端许可在分组协议控制中设置，提供商
 
 ### 上游专用协议（3 项）
 
-以下三项仅出现在提供商原生支持集合中，无公共客户端 URL，与上述 24 项合计组成 27 项能力目录：
+以下三项仅出现在提供商原生支持集合中，无公共客户端 URL，与上述 27 项合计组成 30 项能力目录：
 
 | ID | 界面名称 | 实际的上游接口 | 适用的提供商 |
 | --- | --- | --- | --- |
@@ -94,7 +97,7 @@ OpenAI API Key 图片流模式：
 | OpenAI API Key | Responses、Chat、Embeddings、Images 生成与编辑、Responses WebSocket、Compact、Alpha Search（无 Messages 原生项） |
 | OpenAI OAuth | Responses、WebSocket、Compact、Alpha Search、Live（PAT 无 Alpha Search 和 Live；Agent Identity 无 Live；无 Messages 原生项） |
 | Grok | HTTP Responses、Chat、Images、视频和 Voice（WebSocket、搜索和 Compact 为转换入口） |
-| Kimi、Zhipu、DeepSeek API Key | Messages 和 Chat；DeepSeek 和 Kimi 另有 Responses |
+| Kimi、Zhipu、DeepSeek API Key | Messages 和 Chat；Kimi 与 DeepSeek 另有 Responses；DeepSeek 另有 Alpha Search 与 Search / Fetch / OCR / TTS / ASR 五个独立工具端点 |
 | Gemini、Antigravity OAuth | GenerateContent（Antigravity API Key 和历史 `upstream` 类型无可用协议） |
 | Qoder | 专用 Chat（`qoder_chat`） |
 | Gemini API Key / Vertex SA | 各自的 Batch 协议（`gemini_batch_generate_content` / `vertex_batch_prediction`） |

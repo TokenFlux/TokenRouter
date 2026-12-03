@@ -8,14 +8,19 @@ import type { ModelModality } from '@/api/models.types'
 // through each advertised group.
 
 // MarketplacePricingMode identifies the unit selected for a public model quote.
-export type MarketplacePricingMode = 'token' | 'image' | 'video' | 'unknown'
+export type MarketplacePricingMode = 'token' | 'per_request' | 'image' | 'video' | 'unknown'
 
 // MarketplacePriceStatus distinguishes an available public price from an unpriced model.
 export type MarketplacePriceStatus = 'priced' | 'unpriced'
 
-// MarketplacePricingInterval supplies token prices within one context-length pricing
-// interval.
-/** Effective token rates for one directory service tier. */
+// MarketplaceRequestUnit carries one quoted per-request or standalone-tool unit price.
+export interface MarketplaceRequestUnit {
+  label?: string // Configured tier label when non-empty.
+  unit?: string // Canonical unit code ('request', '1k_calls', '1k_pages', '10k_chars', 'hour').
+  usd_per_unit: number // Group-adjusted USD amount per unit.
+}
+
+// MarketplaceServiceTierPricing supplies effective token rates for one directory service tier.
 export interface MarketplaceServiceTierPricing {
   input_price_per_token?: number // USD per ordinary input token.
   output_price_per_token?: number // USD per output token.
@@ -29,6 +34,8 @@ export interface MarketplaceServiceTierPricing {
   image_output_price_per_token?: number // USD per image output token.
 }
 
+// MarketplacePricingInterval supplies token prices within one context-length pricing
+// interval.
 export interface MarketplacePricingInterval {
   min_tokens: number // Minimum context token count.
   max_tokens?: number | null // Maximum context token count.
@@ -110,6 +117,7 @@ export interface MarketplaceModelPricing {
   image_price_1k?: number // Image price 1k.
   image_price_2k?: number // Image price 2k.
   image_price_4k?: number // Image price 4k.
+  request_units?: MarketplaceRequestUnit[] // Per-request or standalone-tool unit prices.
 }
 
 // MarketplaceModel describes a requestable model and its public pricing and capabilities.

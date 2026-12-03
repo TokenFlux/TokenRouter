@@ -234,7 +234,10 @@ func IsCompositeKeyUnsupportedEndpoint(method, path, routePath string) bool {
 	cleanPath := strings.TrimSuffix(path, "/")
 	if cleanPath == "/v1/live" || cleanPath == "/backend-api/codex/realtime/calls" ||
 		cleanPath == "/v1/tools/search" || cleanPath == "/tools/search" ||
-		cleanPath == "/v1/tools/fetch" || cleanPath == "/tools/fetch" {
+		cleanPath == "/v1/tools/fetch" || cleanPath == "/tools/fetch" ||
+		cleanPath == "/v1/tools/ocr" || cleanPath == "/tools/ocr" ||
+		cleanPath == "/v1/tools/tts" || cleanPath == "/tools/tts" ||
+		cleanPath == "/v1/tools/asr" || cleanPath == "/tools/asr" {
 		return true
 	}
 	// Codex Live sideband shares its prefix with ordinary HTTP endpoints. The
@@ -678,6 +681,8 @@ func IsOpenAICompositeEndpoint(path string) bool {
 		strings.Contains(path, "/embeddings") || strings.Contains(path, "/images/") ||
 		strings.Contains(path, "/videos/") || strings.Contains(path, "/alpha/search") ||
 		strings.Contains(path, "/tools/search") || strings.Contains(path, "/tools/fetch") ||
+		strings.Contains(path, "/tools/ocr") || strings.Contains(path, "/tools/tts") ||
+		strings.Contains(path, "/tools/asr") ||
 		strings.Contains(path, "/live") || strings.Contains(path, "/realtime/") ||
 		strings.HasPrefix(path, "/backend-api/codex/")
 }

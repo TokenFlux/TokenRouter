@@ -57,8 +57,10 @@ type BillingSettingsPatch struct {
 	BatchImageHoldMultiplier *float64 // batch image reservation scaling factor
 	// WebSearchPricePerCall, SearchPricePer1k, AudioRealtimePricePerMin,
 	// AudioTTSPricePerMillionChars, AudioSTTPricePerHour, DeepSeekSearchPricePer1k,
-	// and DeepSeekFetchPricePer1k use PriceUpdate presence rules. Explicit zero is
-	// free, explicit nil clears an override, and omitted updates retain it.
+	// DeepSeekFetchPricePer1k, DeepSeekOCRPricePer1kPages,
+	// DeepSeekTTSPricePer10kChars, and DeepSeekASRPricePerHour use PriceUpdate
+	// presence rules. Explicit zero is free, explicit nil clears an override, and
+	// omitted updates retain it.
 	WebSearchPricePerCall           PriceUpdate // USD per web-search call
 	SearchPricePer1k                PriceUpdate // USD per thousand searches
 	AudioRealtimePricePerMin        PriceUpdate // USD per realtime audio minute
@@ -66,6 +68,9 @@ type BillingSettingsPatch struct {
 	AudioSTTPricePerHour            PriceUpdate // USD per transcribed audio hour
 	DeepSeekSearchPricePer1k        PriceUpdate // USD per thousand DeepSeek searches
 	DeepSeekFetchPricePer1k         PriceUpdate // USD per thousand DeepSeek fetches
+	DeepSeekOCRPricePer1kPages      PriceUpdate // USD per thousand DeepSeek OCR pages
+	DeepSeekTTSPricePer10kChars     PriceUpdate // USD per ten thousand DeepSeek TTS characters
+	DeepSeekASRPricePerHour         PriceUpdate // USD per DeepSeek ASR audio hour
 	DeepSeekModelToolBillingEnabled *bool       // charge DeepSeek model server-side tool calls
 }
 
@@ -121,6 +126,15 @@ func (p BillingSettingsPatch) Apply(s *pricing.BillingSettings) error {
 	if p.DeepSeekFetchPricePer1k.Set {
 		s.DeepSeekFetchPricePer1k = p.DeepSeekFetchPricePer1k.Value
 	}
+	if p.DeepSeekOCRPricePer1kPages.Set {
+		s.DeepSeekOCRPricePer1kPages = p.DeepSeekOCRPricePer1kPages.Value
+	}
+	if p.DeepSeekTTSPricePer10kChars.Set {
+		s.DeepSeekTTSPricePer10kChars = p.DeepSeekTTSPricePer10kChars.Value
+	}
+	if p.DeepSeekASRPricePerHour.Set {
+		s.DeepSeekASRPricePerHour = p.DeepSeekASRPricePerHour.Value
+	}
 	if p.DeepSeekModelToolBillingEnabled != nil {
 		s.DeepSeekModelToolBillingEnabled = *p.DeepSeekModelToolBillingEnabled
 	}
@@ -137,6 +151,7 @@ func (p BillingSettingsPatch) Apply(s *pricing.BillingSettings) error {
 		s.WebSearchPricePerCall, s.SearchPricePer1k,
 		s.AudioRealtimePricePerMin, s.AudioTTSPricePerMillionChars, s.AudioSTTPricePerHour,
 		s.DeepSeekSearchPricePer1k, s.DeepSeekFetchPricePer1k,
+		s.DeepSeekOCRPricePer1kPages, s.DeepSeekTTSPricePer10kChars, s.DeepSeekASRPricePerHour,
 	} {
 		if v != nil && (math.IsNaN(*v) || math.IsInf(*v, 0) || *v < 0) {
 			return infraerrors.BadRequest("INVALID_BILLING_SETTINGS", "Prices must be finite nonnegative numbers")
