@@ -87,6 +87,8 @@ describe('upstreamBalanceAlert helpers', () => {
     expect(supportsUpstreamBalanceAlert('apikey', 'deepseek', 'payg')).toBe(true)
     expect(supportsUpstreamBalanceAlert('apikey', 'kimi', 'coding')).toBe(false)
     expect(supportsUpstreamBalanceAlert('apikey', 'zhipu', 'payg')).toBe(false)
+    expect(supportsUpstreamBalanceAlert('apikey', 'minimax', 'payg')).toBe(false)
+    expect(supportsUpstreamBalanceAlert('apikey', 'minimax', 'coding')).toBe(false)
     expect(supportsUpstreamBalanceAlert('oauth', 'openai', 'payg')).toBe(false)
   })
 

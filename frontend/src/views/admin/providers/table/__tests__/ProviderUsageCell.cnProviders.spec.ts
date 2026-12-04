@@ -28,6 +28,7 @@ const cases = [
   { platform: 'kimi', mode: 'payg' },
   { platform: 'kimi', mode: 'coding' },
   { platform: 'zhipu', mode: 'coding' },
+  { platform: 'minimax', mode: 'coding' },
   { platform: 'openai', mode: 'payg' },
 ] as const
 
@@ -191,11 +192,16 @@ describe('国产平台提供商完整用量布局', () => {
     },
   )
 
-  // Zhipu pay-as-you-go or missing mode makes upstream queries unavailable.
+  // Zhipu and MiniMax pay-as-you-go or missing modes make upstream queries unavailable.
   // Local statistics and quota bars remain visible while both usage request
   // paths stay uncalled.
-  it.each(['payg', undefined])('智谱模式 %s 隐藏上游查询区域并展示本地统计和配额', async (mode) => {
-    const provider = makeProvider('zhipu', mode ?? '')
+  it.each([
+    ['zhipu', 'payg'],
+    ['zhipu', undefined],
+    ['minimax', 'payg'],
+    ['minimax', undefined],
+  ] as const)('%s 模式 %s 隐藏上游查询区域并展示本地统计和配额', async (platform, mode) => {
+    const provider = makeProvider(platform, mode ?? '')
     if (mode === undefined && provider.credentials) delete provider.credentials.provider_mode
     const request = vi.fn()
     const wrapper = mountCell(provider, request)

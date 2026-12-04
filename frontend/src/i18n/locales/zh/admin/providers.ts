@@ -562,6 +562,7 @@ export default {
       kimi: 'Kimi',
       zhipu: 'Zhipu GLM',
       deepseek: 'DeepSeek',
+      minimax: 'MiniMax',
       jev: 'Jev',
     },
     cnProviders: {
@@ -571,6 +572,8 @@ export default {
         paygDesc: '使用上游账户余额，按 Token 计费。余额不足自动冷却，充值后恢复。',
         coding: 'Coding Plan',
         codingDesc: '订阅制编程套餐，按 5 小时 / 每周滚动用量窗口限流。',
+        mPlan: 'M Plan',
+        mPlanDesc: '订阅制套餐，按 5 小时 / 每周滚动用量窗口限流。',
       },
       apiProtocol: {
         title: 'API 协议',

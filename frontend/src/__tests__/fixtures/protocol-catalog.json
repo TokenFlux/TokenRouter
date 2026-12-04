@@ -15,6 +15,7 @@
         "kimi",
         "zhipu",
         "deepseek",
+        "minimax",
         "opencode"
       ]
     },
@@ -33,6 +34,7 @@
         "kimi",
         "zhipu",
         "deepseek",
+        "minimax",
         "opencode"
       ]
     },
@@ -51,6 +53,7 @@
         "kimi",
         "zhipu",
         "deepseek",
+        "minimax",
         "opencode"
       ]
     },
@@ -649,6 +652,48 @@
     },
     {
       "platform": "deepseek",
+      "type": "cosy",
+      "auth_mode": "",
+      "protocols": []
+    },
+    {
+      "platform": "minimax",
+      "type": "oauth",
+      "auth_mode": "",
+      "protocols": []
+    },
+    {
+      "platform": "minimax",
+      "type": "setup-token",
+      "auth_mode": "",
+      "protocols": []
+    },
+    {
+      "platform": "minimax",
+      "type": "apikey",
+      "auth_mode": "",
+      "protocols": ["anthropic_messages", "openai_responses", "openai_chat_completions"]
+    },
+    {
+      "platform": "minimax",
+      "type": "upstream",
+      "auth_mode": "",
+      "protocols": []
+    },
+    {
+      "platform": "minimax",
+      "type": "bedrock",
+      "auth_mode": "",
+      "protocols": []
+    },
+    {
+      "platform": "minimax",
+      "type": "service_account",
+      "auth_mode": "",
+      "protocols": []
+    },
+    {
+      "platform": "minimax",
       "type": "cosy",
       "auth_mode": "",
       "protocols": []

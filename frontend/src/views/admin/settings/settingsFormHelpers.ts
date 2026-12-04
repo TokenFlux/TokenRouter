@@ -55,6 +55,7 @@ export const SCHEDULING_THRESHOLD_PLATFORMS: SchedulingThresholdPlatformType[] =
   'grok',
   'kimi',
   'zhipu',
+  'minimax',
 ]
 
 /**

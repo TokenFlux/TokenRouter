@@ -1000,6 +1000,7 @@ export default {
       kimi: 'Kimi',
       zhipu: 'Zhipu GLM',
       deepseek: 'DeepSeek',
+      minimax: 'MiniMax',
       jev: 'Jev',
     },
     deleteConfirm:

@@ -95,6 +95,8 @@ func modelsDevPriceFields(entry modelcatalog.Entry, cost modelcatalog.Cost) map[
 		provider = "moonshot"
 	case "zai", "zhipuai":
 		provider = "zhipu"
+	case "minimax-cn":
+		provider = "minimax"
 	}
 	fields := map[string]any{"source": "models.dev", "provider": provider, "mode": "chat"}
 	if len(entry.ImagePrices) > 0 {

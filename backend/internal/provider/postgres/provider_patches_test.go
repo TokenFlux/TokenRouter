@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	acctcore "github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
 // Usage display observations and route configuration have different
@@ -97,5 +99,19 @@ func TestShouldEnqueueSchedulerOutboxForExtraUpdates_QoderQuotaSnapshotIsNeutral
 
 	if ShouldEnqueueSchedulerOutboxForExtraUpdates(updates) {
 		t.Fatalf("expected qoder quota snapshot updates to skip scheduler outbox")
+	}
+}
+
+// TestUsageMonitorPlatformsSQLPredicateCoversRegisteredPlatforms compares the
+// generated SQL platform predicate against acctcore.UsageMonitorPlatforms.
+// Every monitored API-key platform, including MiniMax, must participate in
+// credential and bulk-patch snapshot invalidation.
+func TestUsageMonitorPlatformsSQLPredicateCoversRegisteredPlatforms(t *testing.T) {
+	t.Parallel()
+
+	predicate := usageMonitorPlatformsSQLPredicate()
+	require.Equal(t, "platform IN ('kimi', 'zhipu', 'deepseek', 'minimax')", predicate)
+	for _, platform := range acctcore.UsageMonitorPlatforms() {
+		require.Contains(t, predicate, "'"+platform+"'")
 	}
 }

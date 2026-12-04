@@ -133,7 +133,7 @@ internal/routing/httpapi/dto internal/routing/modelmap internal/scheduler intern
 internal/server/httpx internal/settings internal/upstream internal/upstream/anthropic
 internal/upstream/anthropic/oauth internal/upstream/antigravity internal/upstream/bedrock
 internal/upstream/deepseek internal/upstream/gemini internal/upstream/gemini/codeassist
-internal/upstream/grok internal/upstream/jev internal/upstream/kimi internal/upstream/ollama internal/upstream/opencode internal/upstream/openai
+internal/upstream/grok internal/upstream/jev internal/upstream/kimi internal/upstream/minimax internal/upstream/ollama internal/upstream/opencode internal/upstream/openai
 internal/upstream/qoder internal/upstream/usagecontract internal/upstream/usageprovider
 internal/upstream/usageview internal/upstream/vertex internal/upstream/zhipu internal/usage`, Tests: `internal/modelcatalog/testkit internal/config internal/gateway internal/gateway/forward internal/gateway/media
 internal/gateway/provider/modelidentity internal/gateway/requeststate internal/gateway/session
@@ -399,6 +399,8 @@ internal/protocol/convert internal/protocol/grok internal/protocol/ir
 internal/protocol/openai internal/protocol/sse internal/protocol/wirejson
 internal/upstream internal/upstream/grok/... internal/upstream/usageview`, Tests: "internal/provider/modelrules internal/modelcatalog/testkit"},
 		"internal/upstream/kimi": {Production: `internal/upstream/internal/usageclient internal/upstream/kimi/... internal/upstream/usagecontract
+internal/upstream/usageview`, Tests: ""},
+		"internal/upstream/minimax": {Production: `internal/upstream/internal/usageclient internal/upstream/minimax/... internal/upstream/usagecontract
 internal/upstream/usageview`, Tests: ""},
 		"internal/upstream/ollama": {Production: "internal/provider/modelrules internal/modelcatalog internal/protocol/openai internal/upstream/ollama/... internal/upstream/usageview", Tests: ""},
 		"internal/upstream/openai": {Production: `internal/provider/modelrules internal/modelcatalog internal/egress/urlpolicy internal/gateway/clientmeta internal/infra/httpclient/...

@@ -63,6 +63,8 @@ func (r *Resolution) applyPlatform() {
 		}
 	case "deepseek":
 		r.Rules.SignatureMode = "passback"
+	case "minimax":
+		r.Rules.SignatureMode = "passback"
 	}
 	r.applyMessagesEncoding(conditions)
 	if len(conditions) > 0 {

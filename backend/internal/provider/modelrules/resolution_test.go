@@ -69,6 +69,18 @@ func TestViewResolvePlatformCapabilities(t *testing.T) {
 			require.Equal(t, 1048576, *result.Attributes.Context)
 			require.Contains(t, *result.Attributes.InputModalities, "video")
 		}},
+		{"minimax cn mplan", Target{Platform: "minimax", ProviderMode: "coding", Model: "MiniMax-M3.1-Flash", UpstreamProtocol: "anthropic_messages"}, func(t *testing.T, result Resolution) {
+			require.Equal(t, "minimax-cn-coding-plan", result.Target.CatalogProvider)
+			require.Equal(t, "cn", result.Target.Site)
+			require.Equal(t, "passback", result.Rules.SignatureMode)
+			require.Equal(t, "adaptive", result.Rules.ThinkingMode)
+		}},
+		{"minimax global compat", Target{Platform: "openai", ProviderType: "apikey", BaseURL: "https://api.minimax.io/v1", Model: "MiniMax-M3"}, func(t *testing.T, result Resolution) {
+			require.Equal(t, "minimax", result.Target.CatalogProvider)
+			require.Equal(t, "global", result.Target.Site)
+			require.Equal(t, "payg", result.Target.ProviderMode)
+			require.Equal(t, "passback", result.Rules.SignatureMode)
+		}},
 		{"bedrock", Target{Platform: "anthropic", ProviderType: "bedrock", Model: "us.anthropic.claude-opus-4-7"}, func(t *testing.T, result Resolution) {
 			require.Equal(t, 1000000, *result.Attributes.Context)
 			require.True(t, result.Attributes.HasReasoningOption("toggle"))

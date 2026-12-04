@@ -26,6 +26,7 @@ var platformRuleRegistry = map[string]platformRules{
 	PlatformKimi:     kimiRules(),
 	PlatformZhipu:    zhipuRules(),
 	PlatformDeepseek: deepseekRules(),
+	PlatformMinimax:  minimaxRules(),
 	PlatformOpenAI: {
 		countForbidden:        true,
 		repairToolSchema:      true,
@@ -202,10 +203,10 @@ func SupportsToolSchemaRepair(platform string) bool {
 	return platformRuleRegistry[platform].repairToolSchema
 }
 
-// usageMonitorPlatforms returns monitored platforms in the supported catalogue order.
+// UsageMonitorPlatforms returns monitored platforms in the supported catalogue order.
 // A fresh slice is returned on every call. Query mode and record-level
 // eligibility are evaluated separately after providers are loaded.
-func usageMonitorPlatforms() []string {
+func UsageMonitorPlatforms() []string {
 	var result []string
 	for _, platform := range capability.ProviderPlatforms() {
 		if platformRuleRegistry[platform].usage.enabled {

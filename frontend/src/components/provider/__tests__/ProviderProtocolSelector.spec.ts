@@ -53,6 +53,13 @@ describe('ProviderProtocolSelector', () => {
       ['openai_responses'],
     ],
     [
+      'minimax',
+      'apikey',
+      '',
+      ['anthropic_messages', 'openai_responses', 'openai_chat_completions'],
+      ['gemini_generate_content'],
+    ],
+    [
       'gemini',
       'service_account',
       '',

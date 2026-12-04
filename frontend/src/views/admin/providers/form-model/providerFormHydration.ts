@@ -24,6 +24,7 @@ import {
 import { readPlanType } from '@/components/provider/form/planType'
 import {
   apiKeyPreset,
+  isCnProviderPlatform,
   isCustomGrokBaseUrl,
   cnSupportsNativeResponses,
   defaultCNAdaptiveBaseUrls,
@@ -705,11 +706,7 @@ export function hydrateProviderFormDraft(
       }
       editAdaptiveBaseUrls.value = nextSlotAddresses
     }
-    if (
-      newProvider.platform === 'kimi' ||
-      newProvider.platform === 'zhipu' ||
-      newProvider.platform === 'deepseek'
-    ) {
+    if (isCnProviderPlatform(newProvider.platform)) {
       const storedProtocol =
         apiCreds.upstream_protocols !== undefined ? 'adaptive' : apiCreds.api_protocol
       editApiProtocol.value =
@@ -770,14 +767,11 @@ export function hydrateProviderFormDraft(
           typeof apiCreds.zhipu_project === 'string' ? apiCreds.zhipu_project : ''
       }
     }
-    const platformDefaultUrl =
-      newProvider.platform === 'kimi' ||
-      newProvider.platform === 'zhipu' ||
-      newProvider.platform === 'deepseek'
-        ? defaultCNBaseUrl(newProvider.platform, editProviderMode.value, editApiProtocol.value)
-        : apiKeyPreset(newProvider.platform).defaultBaseUrl
+    const platformDefaultUrl = isCnProviderPlatform(newProvider.platform)
+      ? defaultCNBaseUrl(newProvider.platform, editProviderMode.value, editApiProtocol.value)
+      : apiKeyPreset(newProvider.platform).defaultBaseUrl
     editBaseUrl.value =
-      ['kimi', 'zhipu', 'deepseek'].includes(newProvider.platform) &&
+      isCnProviderPlatform(newProvider.platform) &&
       newProvider.type === 'apikey' &&
       editApiProtocol.value === 'adaptive'
         ? editAdaptiveBaseUrls.value.chat_completions

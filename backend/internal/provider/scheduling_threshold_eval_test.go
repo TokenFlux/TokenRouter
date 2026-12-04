@@ -96,6 +96,14 @@ func TestEvaluateProviderSchedulingThreshold_CodingPlanWindowResetSkipped(t *tes
 	low := codingPlanTestProvider(capability.PlatformZhipu)
 	attachUsageMonitorLimits(low, now, []UpstreamUsageLimit{{Name: "5h", Used: &lowUsed, ResetAt: &lowReset}})
 	require.False(t, EvaluateProviderSchedulingThreshold(low, map[string]int{capability.PlatformZhipu: 80}, now).ShouldPause)
+
+	highUsed := 85.0
+	highReset := now.Add(4 * time.Hour)
+	minimaxProvider := codingPlanTestProvider(capability.PlatformMinimax)
+	attachUsageMonitorLimits(minimaxProvider, now, []UpstreamUsageLimit{{Name: "5h", Used: &highUsed, ResetAt: &highReset}})
+	minimaxDecision := EvaluateProviderSchedulingThreshold(minimaxProvider, map[string]int{capability.PlatformMinimax: 80}, now)
+	require.True(t, minimaxDecision.ShouldPause)
+	require.Equal(t, capability.PlatformMinimax, minimaxDecision.Platform)
 }
 
 // TestEvaluateProviderSchedulingThreshold_OpenAIChoosesLatestResetWindow

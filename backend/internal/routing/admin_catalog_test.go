@@ -15,7 +15,7 @@ import (
 // across platform labels with OAuth and passthrough input. It checks returned
 // display metadata and scalar-value isolation for those supplied IDs.
 func TestAdminCatalogUsesConfiguredIDs(t *testing.T) {
-	for _, platform := range []string{"anthropic", "openai", "gemini", "antigravity", "qoder", "grok", "kimi", "zhipu", "deepseek"} {
+	for _, platform := range []string{"anthropic", "openai", "gemini", "antigravity", "qoder", "grok", "kimi", "zhipu", "deepseek", "minimax"} {
 		t.Run(platform, func(t *testing.T) {
 			defaults := []AdminCatalogModel{{ID: "catalog-model", DisplayName: "Catalog Model"}, {ID: "blocked", DisplayName: "Blocked"}}
 			catalog := NewAdminCatalog(AdminCatalogOptions{Lookup: func(_ AdminCatalogKind, id string) AdminCatalogModel {

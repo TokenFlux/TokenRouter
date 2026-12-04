@@ -8,6 +8,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/deepseek"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/kimi"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/minimax"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/opencode"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/usagecontract"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/usageprovider"
@@ -64,6 +65,7 @@ func NewUpstreamUsageExecution(options UpstreamUsageExecutionOptions) *UpstreamU
 		provider.UpstreamUsageAdapterKimiCoding:      func() usagecontract.Adapter { return &kimi.KimiCodingUsageAdapter{} },
 		provider.UpstreamUsageAdapterKimiBalance:     func() usagecontract.Adapter { return &kimi.KimiBalanceUsageAdapter{} },
 		provider.UpstreamUsageAdapterZhipuCoding:     func() usagecontract.Adapter { return &zhipu.ZhipuCodingUsageAdapter{} },
+		provider.UpstreamUsageAdapterMinimaxCoding:   func() usagecontract.Adapter { return &minimax.MinimaxCodingUsageAdapter{} },
 		provider.UpstreamUsageAdapterDeepseekBalance: func() usagecontract.Adapter { return &deepseek.DeepseekBalanceUsageAdapter{} },
 	}
 	for _, spec := range provider.UpstreamUsageAdapterCatalog() {

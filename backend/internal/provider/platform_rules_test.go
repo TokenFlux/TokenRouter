@@ -13,10 +13,10 @@ import (
 // stable and callers cannot change later monitoring rounds through the slice.
 func TestUsageMonitorPlatformsReturnsIndependentSelection(t *testing.T) {
 	t.Parallel()
-	platforms := usageMonitorPlatforms()
-	require.Equal(t, []string{PlatformKimi, PlatformZhipu, PlatformDeepseek}, platforms)
+	platforms := UsageMonitorPlatforms()
+	require.Equal(t, []string{PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMinimax}, platforms)
 	platforms[0] = PlatformOpenAI
-	require.Equal(t, []string{PlatformKimi, PlatformZhipu, PlatformDeepseek}, usageMonitorPlatforms())
+	require.Equal(t, []string{PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMinimax}, UsageMonitorPlatforms())
 }
 
 // TestResponsesOperationPathRetainsPlatformSuffixes compares the unversioned
@@ -25,20 +25,22 @@ func TestUsageMonitorPlatformsReturnsIndependentSelection(t *testing.T) {
 func TestResponsesOperationPathRetainsPlatformSuffixes(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, "/responses", ResponsesOperationPath(PlatformDeepseek))
-	for _, platform := range []string{PlatformKimi, PlatformZhipu, PlatformOpenAI, PlatformOpenCode, "unknown"} {
+	for _, platform := range []string{PlatformKimi, PlatformZhipu, PlatformMinimax, PlatformOpenAI, PlatformOpenCode, "unknown"} {
 		require.Equal(t, "/v1/responses", ResponsesOperationPath(platform))
 	}
 }
 
-// TestRequiresStatelessResponses compares DeepSeek, Kimi, Zhipu, and
-// OpenAI platform records, including Kimi coding mode. It checks that native
-// Responses support follows platform identity for those supplied
+// TestRequiresStatelessResponses compares DeepSeek, Kimi, MiniMax, Zhipu, and
+// OpenAI platform records, including Kimi and MiniMax coding modes. It checks
+// that native Responses support follows platform identity for those supplied
 // configurations.
 func TestRequiresStatelessResponses(t *testing.T) {
 	t.Parallel()
 	require.True(t, (ProtocolTarget{Record: &Record{Platform: capability.PlatformDeepseek}}).RequiresStatelessResponses())
 	require.True(t, (ProtocolTarget{Record: &Record{Platform: capability.PlatformKimi}}).RequiresStatelessResponses())
 	require.True(t, (ProtocolTarget{Record: &Record{Platform: capability.PlatformKimi, Credentials: map[string]any{"provider_mode": ProviderModeCoding}}}).RequiresStatelessResponses())
+	require.True(t, (ProtocolTarget{Record: &Record{Platform: capability.PlatformMinimax}}).RequiresStatelessResponses())
+	require.True(t, (ProtocolTarget{Record: &Record{Platform: capability.PlatformMinimax, Credentials: map[string]any{"provider_mode": ProviderModeCoding}}}).RequiresStatelessResponses())
 	require.False(t, (ProtocolTarget{Record: &Record{Platform: capability.PlatformZhipu}}).RequiresStatelessResponses())
 	require.False(t, (ProtocolTarget{Record: &Record{Platform: capability.PlatformOpenAI}}).RequiresStatelessResponses())
 }

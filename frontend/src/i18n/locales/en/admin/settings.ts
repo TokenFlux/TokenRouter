@@ -633,13 +633,13 @@ export default {
       description: 'Control API Key scheduling behavior',
       providerSchedulingThresholdsTitle: 'Platform Provider Auto-Pause Thresholds',
       providerSchedulingThresholdsDescription:
-        "When a provider's current native usage window (OpenAI Codex/Anthropic session, or Grok request/token utilization) reaches this percentage, it is temporarily removed from scheduling until the window resets. Use 100 to disable.",
+        "When a provider's current native usage window (OpenAI Codex, Anthropic session, Grok request or token utilization, or Kimi, Zhipu, and MiniMax plan windows) reaches this percentage, it is temporarily removed from scheduling until the window resets. Use 100 to disable.",
       providerSchedulingThresholdsGlobalHint:
         'System-wide default for every provider on that platform. Individual providers can override this value in the provider editor.',
       providerSchedulingThresholdsDisabledHint:
         '100 disables platform auto-pause. Values 1-99 pause scheduling once utilization reaches that percentage.',
       providerSchedulingThresholdsRangeHint:
-        'Integer 1-100 (percent). OpenAI, Anthropic, and Grok only.',
+        'Integer 1-100 (percent) for the platforms listed above.',
       advancedTitle: 'General Advanced Scheduler',
       advancedDescription:
         'Advanced scheduling is enabled per group. It uses shared candidate scoring, Top-K weighted selection, and runtime error-rate and time-to-first-token feedback. Basic groups keep the existing scheduler.',

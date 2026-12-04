@@ -22,9 +22,9 @@ Responses WebSocket 的客户端许可在分组协议控制中设置，提供商
 
 | ID | 界面名称 | 主要入口 | 候选提供商的适配器范围 |
 | --- | --- | --- | --- |
-| `anthropic_messages` | Anthropic Messages | `POST /v1/messages` | 现有的十个文本平台 |
-| `openai_responses` | OpenAI Responses | `POST /v1/responses` | 现有的十个文本平台 |
-| `openai_chat_completions` | Chat Completions | `POST /v1/chat/completions` | 现有的十个文本平台 |
+| `anthropic_messages` | Anthropic Messages | `POST /v1/messages` | 现有的十一个文本平台 |
+| `openai_responses` | OpenAI Responses | `POST /v1/responses` | 现有的十一个文本平台 |
+| `openai_chat_completions` | Chat Completions | `POST /v1/chat/completions` | 现有的十一个文本平台 |
 | `gemini_generate_content` | Gemini GenerateContent | `POST /v1beta/models/{model}:generateContent`、`:streamGenerateContent` | Gemini、Antigravity、OpenCode |
 | `systemone` | SystemOne | `POST /v1/systemone` | Jev、OpenCode |
 | `openai_embeddings` | Embeddings | `POST /v1/embeddings` | OpenAI |
@@ -79,7 +79,7 @@ Responses WebSocket 的客户端许可在分组协议控制中设置，提供商
 - 模型与协议解析：`RoutePlan` 同时解析提供商一跳模型映射和协议并保存于本次 attempt。按模型声明协议的提供商（目前是 OpenCode）在快照中携带按模型协议表，先按最终模型收窄可用协议再应用转换规则；其他提供商所有模型共用已启用协议。
 - `credentials.upstream_protocols` 校验：原生协议 ID 数组，空数组表示不再承接新调用。创建、编辑、复制、导入和批量编辑共用校验，拒绝重复、未知或认证方式不支持的项，失败返回 HTTP 400 / `UPSTREAM_PROTOCOLS_INVALID`。
 - 批量原子更新与连接方式：批量更新先验证全部提供商，再经单条 SQL 原子写补丁。显式协议集合在旧 WS 桥接配置转换前完成类型、重复项和选项校验；连接方式的完整保存、批量更新和 Extra 按键更新共用枚举校验，非法值写入前报错。
-- 自定义 `api_base_urls`：按协议分键 `chat_completions`、`anthropic`、`responses`，OpenCode 另有 `gemini`、`systemone`。Kimi、Zhipu、DeepSeek 旧配置中的固定协议 `base_url` 迁至对应地址槽，原 `base_url` 继续用于模型同步和用量查询；新表单直接编辑地址和原生集合，互不依赖。
+- 自定义 `api_base_urls`：按协议分键 `chat_completions`、`anthropic`、`responses`，OpenCode 另有 `gemini`、`systemone`。Kimi、Zhipu、DeepSeek、MiniMax 旧配置中的固定协议 `base_url` 迁至对应地址槽，原 `base_url` 继续用于模型同步和用量查询；新表单直接编辑地址和原生集合，互不依赖。
 
 OpenAI API Key 图片流模式：
 
@@ -97,7 +97,7 @@ OpenAI API Key 图片流模式：
 | OpenAI API Key | Responses、Chat、Embeddings、Images 生成与编辑、Responses WebSocket、Compact、Alpha Search（无 Messages 原生项） |
 | OpenAI OAuth | Responses、WebSocket、Compact、Alpha Search、Live（PAT 无 Alpha Search 和 Live；Agent Identity 无 Live；无 Messages 原生项） |
 | Grok | HTTP Responses、Chat、Images、视频和 Voice（WebSocket、搜索和 Compact 为转换入口） |
-| Kimi、Zhipu、DeepSeek API Key | Messages 和 Chat；Kimi 与 DeepSeek 另有 Responses；DeepSeek 另有 Alpha Search 与 Search / Fetch / OCR / TTS / ASR 五个独立工具端点 |
+| Kimi、Zhipu、DeepSeek、MiniMax API Key | Messages 和 Chat；Kimi、DeepSeek 与 MiniMax 另有 Responses；DeepSeek 另有 Alpha Search 与 Search / Fetch / OCR / TTS / ASR 五个独立工具端点 |
 | Gemini、Antigravity OAuth | GenerateContent（Antigravity API Key 和历史 `upstream` 类型无可用协议） |
 | Qoder | 专用 Chat（`qoder_chat`） |
 | Gemini API Key / Vertex SA | 各自的 Batch 协议（`gemini_batch_generate_content` / `vertex_batch_prediction`） |
@@ -172,7 +172,7 @@ Qoder 原始响应解析尚未确认模型声明位置，转换后生成的客�
 
 ## 旧字段输入与升级切换
 
-- 提供商兼容（`provider/protocol_legacy.go`）：历史 `api_protocol`、OpenAI 文本路由和工作负载字段只在接收旧输入时转换，新的保存和导出使用原生集合。历史缺省 `payg + chat_completions` 转为仅 Chat 一项；Kimi、Zhipu、DeepSeek 新表单默认启用全部原生项。
+- 提供商兼容（`provider/protocol_legacy.go`）：历史 `api_protocol`、OpenAI 文本路由和工作负载字段只在接收旧输入时转换，新的保存和导出使用原生集合。历史缺省 `payg + chat_completions` 转为仅 Chat 一项；Kimi、Zhipu、DeepSeek、MiniMax 新表单默认启用全部原生项。
 - 分组兼容输入（`routing/group_protocols.go`）：旧 `allowed_client_protocols` 只修改文本部分，非文本入口保持原样；旧媒体和 Live 开关保留为兼容输入，新响应不返回。数据库内部保留派生布尔镜像供现有任务和计价使用，管理员界面仅展示原生集合。
 - 分组保存校验：保存时先校验原始协议集合（非法返回 HTTP 400 / `INVALID_ALLOWED_CLIENT_PROTOCOLS`，兼容转换不掩盖重复或未知协议），再应用受支持的旧字段补丁并校验转换目标和图片策略；默认准入与转换映射由 `routing/capability` 提供。
 - 废弃字段与同步切换：旧分组 `platform`、`is_default`、按平台嵌套模型策略和标量转换目标明确返回 400。存量入口许可和转换限制由迁移保留，新建默认值不扩大已有分组开放范围；数据库、认证缓存和调度快照需一并切换，步骤见[部署与数据库迁移](../operations/deployment_and_migrations.md)。

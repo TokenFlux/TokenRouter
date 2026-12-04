@@ -234,8 +234,8 @@ func (p ModelPolicy) NormalizeOpenAI(model string) string {
 
 // RawChat chooses Chat forwarding from a resolved attempt protocol before
 // consulting provider defaults. With no route, only API Key targets qualify;
-// Kimi, Zhipu, and DeepSeek adaptive routing uses native Responses capability,
-// while other targets resolve their text-protocol extras.
+// Kimi, Zhipu, DeepSeek, and MiniMax adaptive routing uses native Responses
+// capability, while other targets resolve their text-protocol extras.
 func (p ModelPolicy) RawChat() bool {
 	// A resolved attempt already chose its upstream protocol. Honor it before
 	// reading provider defaults so failover candidates keep their own admitted route.

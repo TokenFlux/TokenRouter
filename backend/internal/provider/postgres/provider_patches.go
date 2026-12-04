@@ -256,12 +256,12 @@ func (r *ProviderStore) UpdateUsageMonitorSnapshotCAS(
 // factor clears its column.
 //
 // Credential and Extra keys merge against current JSONB values. Existing
-// API-key, base-URL, and proxy observations decide which Ollama or Kimi, Zhipu,
-// and DeepSeek snapshots become stale. Protocol patches remove retired
-// credential keys. A protocol-only patch leaves existing Extra route overrides
-// untouched; those overrides are removed when an Extra, identity, or seed
-// update also builds the Extra expression. Codex identity creation reuses a
-// valid stored seed.
+// API-key, base-URL, and proxy observations decide which Ollama or
+// usage-monitored platform snapshots become stale. Protocol patches remove
+// retired credential keys. A protocol-only patch leaves existing Extra route
+// overrides untouched; those overrides are removed when an Extra, identity, or
+// seed update also builds the Extra expression. Codex identity creation reuses
+// a valid stored seed.
 //
 // The update and bulk event share a locally opened or context Ent transaction
 // when available. Immediate synchronization is reserved for disabling changes
@@ -418,7 +418,7 @@ func (r *ProviderStore) BulkUpdate(ctx context.Context, ids []int64, updates acc
 			extraExpression = "CASE WHEN " + snapshotIdentityChanged + " THEN (" + extraExpression + ") - 'ollama_cloud_usage_snapshot' ELSE " + extraExpression + " END"
 		}
 		if usageIdentityChanged {
-			extraExpression = "CASE WHEN platform IN ('kimi', 'zhipu', 'deepseek') AND type = 'apikey'" +
+			extraExpression = "CASE WHEN " + usageMonitorPlatformsSQLPredicate() + " AND type = 'apikey'" +
 				" THEN (" + extraExpression + ") - '" + acctcore.UsageMonitorSnapshotExtraKey + "' ELSE " + extraExpression + " END"
 		}
 		if updates.EnsureCodexFingerprintSeed {
@@ -497,6 +497,19 @@ func (r *ProviderStore) BulkUpdate(ctx context.Context, ids []int64, updates acc
 		}
 	}
 	return rows, nil
+}
+
+// usageMonitorPlatformsSQLPredicate builds the SQL platform IN predicate for
+// usage-monitored API-key platforms from acctcore.UsageMonitorPlatforms.
+// Escaping single quotes keeps the generated literal list safe if a registered
+// platform identifier ever changes.
+func usageMonitorPlatformsSQLPredicate() string {
+	platforms := acctcore.UsageMonitorPlatforms()
+	quoted := make([]string, 0, len(platforms))
+	for _, platform := range platforms {
+		quoted = append(quoted, "'"+strings.ReplaceAll(platform, "'", "''")+"'")
+	}
+	return "platform IN (" + strings.Join(quoted, ", ") + ")"
 }
 
 // codexFingerprintSeedValidSQL returns the canonical nonzero UUID predicate

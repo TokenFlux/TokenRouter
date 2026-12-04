@@ -1111,7 +1111,7 @@ func TestClientLabConfigTemplatesAndGuards(t *testing.T) {
 			key := formatStage7RouteKey(row.ClientProtocol, row.Platform, row.ProviderType, row.UpstreamProtocol)
 			require.True(t, coveredKeys[key], "missing T6 scripted clientlab route for routes.txt row %s", key)
 		}
-		require.Equal(t, 64, checked)
+		require.Equal(t, 70, checked)
 	})
 }
 
@@ -1844,7 +1844,7 @@ func TestClientLabIRStage5ResponsesCustomToolScenarios(t *testing.T) {
 // and pi subprocesses across every remaining non-Antigravity, non-Qoder
 // [route_table] entry in testdata/golden/routes.txt (including Anthropic OAuth,
 // Setup Token, AWS Bedrock EventStream, and Vertex Claude, OpenAI OAuth, Gemini
-// OAuth and Vertex Chat, Grok Chat, Kimi, Zhipu, DeepSeek, and OpenCode) when
+// OAuth and Vertex Chat, Grok Chat, Kimi, Zhipu, DeepSeek, MiniMax, and OpenCode) when
 // TOKENROUTER_CLIENTLAB=1 is set in scripted mode.
 // Every route executes a full two-turn lab_tool exchange and must pass with
 // zero gateway 5xx responses, zero strict request violations, and exact usage parity.
@@ -1863,7 +1863,7 @@ func TestClientLabIRStage7RouteMatrixScenarios(t *testing.T) {
 	verifyInstalledClientBinaries(t, labRoot)
 
 	routes := stage7RemainingClientLabRoutes()
-	require.Len(t, routes, 37)
+	require.Len(t, routes, 43)
 	for _, route := range routes {
 		cellName := route.slug + "/" + clientLabScenarioTool
 		t.Run(cellName, func(t *testing.T) {
@@ -2286,7 +2286,7 @@ func newClientLabScriptedUpstreamServer(
 	}))
 }
 
-// stage7RemainingClientLabRoutes constructs the 37 scripted T6 routes that
+// stage7RemainingClientLabRoutes constructs the 43 scripted T6 routes that
 // complete 100% real-CLI coverage of every non-Antigravity, non-Qoder
 // [route_table] entry in testdata/golden/routes.txt.
 func stage7RemainingClientLabRoutes() []clientLabRoute {
@@ -2433,6 +2433,41 @@ func stage7RemainingClientLabRoutes() []clientLabRoute {
 	deepseekResponses := stage5DeepSeekResponsesLabSpec()
 	deepseekMessages := findLabProviderKind("deepseek_anthropic")
 
+	minimaxResponses := labProviderKindSpec{
+		kind:             "minimax_responses",
+		platform:         capability.PlatformMinimax,
+		providerType:     capability.ProviderTypeAPIKey,
+		upstreamProtocol: protocol.ProtocolOpenAIResponses,
+		upstreamModel:    "MiniMax-M3.1-Flash",
+		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
+		validation: testkit.RequestValidationOptions{
+			DialectRules: []string{"function-only"},
+		},
+		failoverStatus: 529,
+	}
+	minimaxChat := labProviderKindSpec{
+		kind:             "minimax_chat",
+		platform:         capability.PlatformMinimax,
+		providerType:     capability.ProviderTypeAPIKey,
+		upstreamProtocol: protocol.ProtocolOpenAIChatCompletions,
+		upstreamModel:    "MiniMax-M3.1-Flash",
+		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIChatCompletions},
+		failoverStatus:   529,
+	}
+	minimaxMessages := labProviderKindSpec{
+		kind:             "minimax_messages",
+		platform:         capability.PlatformMinimax,
+		providerType:     capability.ProviderTypeAPIKey,
+		upstreamProtocol: protocol.ProtocolAnthropicMessages,
+		upstreamModel:    "MiniMax-M3.1-Flash",
+		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages},
+		validation: testkit.RequestValidationOptions{
+			StrictTopLevel: true,
+			DialectRules:   []string{"passback"},
+		},
+		failoverStatus: 529,
+	}
+
 	openCodeResponses := labProviderKindSpec{
 		kind:             "opencode_responses",
 		platform:         capability.PlatformOpenCode,
@@ -2497,6 +2532,12 @@ func stage7RemainingClientLabRoutes() []clientLabRoute {
 		makeCustomClientLabRoute("pi_messages", deepseekResponses),
 		makeCustomClientLabRoute("pi_chat", deepseekResponses),
 		makeCustomClientLabRoute("pi_chat", deepseekMessages),
+		makeCustomClientLabRoute("pi_messages", minimaxResponses),
+		makeCustomClientLabRoute("pi_chat", minimaxResponses),
+		makeCustomClientLabRoute("pi_messages", minimaxChat),
+		makeCustomClientLabRoute("pi_responses", minimaxChat),
+		makeCustomClientLabRoute("pi_responses", minimaxMessages),
+		makeCustomClientLabRoute("pi_chat", minimaxMessages),
 		makeCustomClientLabRoute("pi_messages", openCodeResponses),
 		makeCustomClientLabRoute("pi_chat", openCodeResponses),
 		makeCustomClientLabRoute("pi_messages", openCodeChat),

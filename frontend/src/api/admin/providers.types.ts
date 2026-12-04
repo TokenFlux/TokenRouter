@@ -20,6 +20,7 @@ export type ProviderPlatform =
   | 'kimi'
   | 'zhipu'
   | 'deepseek'
+  | 'minimax'
   | 'jev'
   | 'opencode'
 
@@ -574,6 +575,7 @@ export type UpstreamUsageAdapter =
   | 'kimi_balance'
   | 'kimi_coding'
   | 'zhipu_coding'
+  | 'minimax_coding'
   | 'deepseek_balance'
   | 'opencode_go'
 

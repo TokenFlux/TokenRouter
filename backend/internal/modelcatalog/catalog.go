@@ -447,7 +447,8 @@ func buildCatalog(body []byte, source sourceCatalog) (*Catalog, error) {
 func retainedServiceProvider(provider string) bool {
 	switch provider {
 	case "amazon-bedrock", "google-vertex", "google-vertex-anthropic", "ollama-cloud",
-		"kimi-code-plan-cn", "kimi-code-plan-global", "zhipuai-coding-plan", "zai-coding-plan":
+		"kimi-code-plan-cn", "kimi-code-plan-global", "zhipuai-coding-plan", "zai-coding-plan",
+		"minimax-coding-plan", "minimax-cn-coding-plan":
 		return true
 	default:
 		return false

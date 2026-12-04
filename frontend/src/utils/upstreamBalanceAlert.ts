@@ -45,16 +45,23 @@ export function readUpstreamBalanceAlert(
 
 /**
  * supportsUpstreamBalanceAlert checks whether the provider category offers
- * wallet-balance reminders. API keys qualify except OpenCode, Zhipu, and Kimi or DeepSeek
- * coding modes; this predicate does not inspect enabled state or recipient
- * validity.
+ * wallet-balance reminders. API keys qualify except OpenCode, Zhipu, MiniMax,
+ * and Kimi or DeepSeek coding modes; this predicate does not inspect enabled
+ * state or recipient validity.
  */
 export function supportsUpstreamBalanceAlert(
   type: string,
   platform: string,
   providerMode: string,
 ): boolean {
-  if (type !== 'apikey' || platform === 'zhipu' || platform === 'opencode') return false
+  if (
+    type !== 'apikey' ||
+    platform === 'zhipu' ||
+    platform === 'minimax' ||
+    platform === 'opencode'
+  ) {
+    return false
+  }
   const isCNPlatform = platform === 'kimi' || platform === 'deepseek'
   return !isCNPlatform || providerMode !== 'coding'
 }

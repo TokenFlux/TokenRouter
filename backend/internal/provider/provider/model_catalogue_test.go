@@ -53,6 +53,8 @@ func TestBuildUpstreamModelsRequest_KimiZhipuDeepSeek(t *testing.T) {
 		{"kimi coding", capability.PlatformKimi, providercore.ProviderModeCoding, "https://api.kimi.com/coding/v1/models"},
 		{"zhipu default", capability.PlatformZhipu, "", "https://open.bigmodel.cn/api/paas/v4/models"},
 		{"zhipu coding", capability.PlatformZhipu, providercore.ProviderModeCoding, "https://open.bigmodel.cn/api/coding/paas/v4/models"},
+		{"minimax default", capability.PlatformMinimax, "", "https://api.minimaxi.com/v1/models"},
+		{"minimax coding", capability.PlatformMinimax, providercore.ProviderModeCoding, "https://api.minimaxi.com/v1/models"},
 		{"deepseek", capability.PlatformDeepseek, "", "https://api.deepseek.com/v1/models"},
 	}
 	for _, tc := range cases {

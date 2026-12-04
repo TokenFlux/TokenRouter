@@ -8,6 +8,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/deepseek"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/kimi"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/minimax"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/zhipu"
 )
 
@@ -77,6 +78,8 @@ func (t *TestTargets) LoadTestTarget(ctx context.Context, request provider.TestR
 		return t.Native.Target(value, deepseek.DefaultTestModel), nil
 	case provider.PlatformZhipu:
 		return t.Native.Target(value, zhipu.DefaultTestModel), nil
+	case provider.PlatformMinimax:
+		return t.Native.Target(value, minimax.DefaultTestModel), nil
 	case provider.PlatformAntigravity:
 		return t.Antigravity.Target(value), nil
 	default:

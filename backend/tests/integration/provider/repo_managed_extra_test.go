@@ -243,7 +243,7 @@ func TestUpdateCredentialsRollsBackWhenOutboxFails(t *testing.T) {
 	t.Cleanup(func() { _ = client.Close() })
 
 	mock.ExpectBegin()
-	mock.ExpectExec(`(?s)UPDATE providers.*credentials IS DISTINCT FROM \$1::jsonb.*- 'upstream_billing_probe'.*- 'ollama_cloud_usage_snapshot'`).
+	mock.ExpectExec(`(?s)UPDATE providers.*credentials IS DISTINCT FROM \$1::jsonb.*- 'upstream_billing_probe'.*- 'ollama_cloud_usage_snapshot'.*platform IN \('kimi', 'zhipu', 'deepseek', 'minimax'\).*- 'cn_usage_monitor_snapshot'`).
 		WithArgs(`{"api_key":"sk-new"}`, int64(27)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO scheduler_outbox")).WillReturnError(errors.New("outbox failed"))
@@ -279,5 +279,33 @@ func TestBulkUpdateRollsBackWhenOutboxFails(t *testing.T) {
 
 	require.EqualError(t, err, "outbox failed")
 	require.Zero(t, rows)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+// TestBulkUpdateInvalidatesMinimaxUsageMonitorSnapshotOnCredentialChange
+// supplies a bulk credential patch and checks the generated Extra cleanup SQL.
+// Monitored API-key platforms, including MiniMax, must clear stored monitor
+// snapshots before committing the update and outbox event.
+func TestBulkUpdateInvalidatesMinimaxUsageMonitorSnapshotOnCredentialChange(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	client := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
+	t.Cleanup(func() { _ = client.Close() })
+
+	mock.ExpectBegin()
+	mock.ExpectExec(`(?s)UPDATE providers SET credentials = .*CASE WHEN platform IN \('kimi', 'zhipu', 'deepseek', 'minimax'\) AND type = 'apikey' THEN .* - 'cn_usage_monitor_snapshot'`).
+		WithArgs([]byte(`{"api_key":"sk-rotated"}`), `{27}`).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO scheduler_outbox")).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
+
+	repo := newProviderStoreContract(client, db, nil)
+	rows, err := repo.BulkUpdate(context.Background(), []int64{27}, providercore.ProviderBulkUpdate{
+		Credentials: map[string]any{"api_key": "sk-rotated"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), rows)
 	require.NoError(t, mock.ExpectationsWereMet())
 }

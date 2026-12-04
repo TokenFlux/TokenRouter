@@ -22,6 +22,7 @@ const (
 	UpstreamUsageAdapterZivv            = "zivv"             // Zivv wallet query adapter
 	UpstreamUsageAdapterKimiCoding      = "kimi_coding"      // Kimi coding percentage adapter
 	UpstreamUsageAdapterZhipuCoding     = "zhipu_coding"     // Zhipu coding percentage adapter
+	UpstreamUsageAdapterMinimaxCoding   = "minimax_coding"   // MiniMax M Plan percentage adapter
 	UpstreamUsageAdapterKimiBalance     = "kimi_balance"     // Kimi wallet balance adapter
 	UpstreamUsageAdapterDeepseekBalance = "deepseek_balance" // DeepSeek multicurrency balance adapter
 )

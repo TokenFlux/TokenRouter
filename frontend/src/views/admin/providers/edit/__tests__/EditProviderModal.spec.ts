@@ -686,9 +686,9 @@ describe('EditProviderModal', () => {
   })
 
   // CN providers store independent custom addresses for their supported protocols. Hydration
-  // and submission retain those addresses for Kimi, Zhipu, and DeepSeek across the mounted
-  // editor.
-  it.each(['kimi', 'zhipu', 'deepseek'])(
+  // and submission retain those addresses for Kimi, Zhipu, DeepSeek, and MiniMax across the
+  // mounted editor.
+  it.each(['kimi', 'zhipu', 'deepseek', 'minimax'])(
     '%s adaptive 提供商回显并保存自定义端点',
     async (platform) => {
       const provider = buildProvider()
@@ -2480,6 +2480,51 @@ describe('EditProviderModal', () => {
         .element.closest('[data-settings-tab]')
         ?.getAttribute('data-settings-tab'),
     ).toBe('request')
+    wrapper.unmount()
+  })
+
+  // Clicking a MiniMax Global preset in the edit dialog's adaptive request tab switches all
+  // built-in official slots to api.minimax.io while preserving the saved M Plan billing mode.
+  it('switches built-in MiniMax M Plan endpoints to Global from adaptive slot presets', async () => {
+    const provider = {
+      ...buildProvider(),
+      platform: 'minimax' as const,
+      type: 'apikey' as const,
+      credentials: {
+        api_key: 'sk-cp-saved',
+        provider_mode: 'coding',
+        upstream_protocols: ['anthropic_messages', 'openai_responses', 'openai_chat_completions'],
+        api_base_urls: {
+          chat_completions: 'https://api.minimaxi.com/v1',
+          anthropic: 'https://api.minimaxi.com/anthropic',
+          responses: 'https://api.minimaxi.com/v1',
+        },
+      },
+    }
+    const wrapper = mountModal(provider)
+    await flushPromises()
+
+    const globalAnthropicPreset = wrapper
+      .findAll('[data-testid="cn-base-url-preset"]')
+      .find((btn) =>
+        btn.text().includes('MiniMax M Plan Global Anthropic (api.minimax.io/anthropic)'),
+      )
+    expect(globalAnthropicPreset).toBeDefined()
+    await globalAnthropicPreset!.trigger('click')
+
+    await wrapper.get('form#edit-provider-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateProviderMock.mock.calls[0]?.[1]?.credentials).toEqual(
+      expect.objectContaining({
+        provider_mode: 'coding',
+        base_url: 'https://api.minimax.io/v1',
+        api_base_urls: {
+          chat_completions: 'https://api.minimax.io/v1',
+          anthropic: 'https://api.minimax.io/anthropic',
+          responses: 'https://api.minimax.io/v1',
+        },
+      }),
+    )
     wrapper.unmount()
   })
 })

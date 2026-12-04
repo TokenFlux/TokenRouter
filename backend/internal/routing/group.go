@@ -45,6 +45,7 @@ const (
 	PlatformKimi        = capability.PlatformKimi
 	PlatformZhipu       = capability.PlatformZhipu
 	PlatformDeepseek    = capability.PlatformDeepseek
+	PlatformMinimax     = capability.PlatformMinimax
 	// Feature keys identify optional compatibility settings in a group's
 	// FeaturesConfig object for their respective policy readers.
 	featureKeyBedrockCCCompat    = "bedrock_cc_compat"

@@ -152,10 +152,10 @@ func TestProtocolConversionRoutesMatchUpstreamFamilies(t *testing.T) {
 	}
 
 	expectedRequestFamilies := map[string]int{
-		requestFamilyResponses:         14,
-		requestFamilyChat:              14,
+		requestFamilyResponses:         16,
+		requestFamilyChat:              16,
 		requestFamilyMessagesAnthropic: 10,
-		requestFamilyMessagesCompat:    8,
+		requestFamilyMessagesCompat:    10,
 		requestFamilyGemini:            12,
 		requestFamilyAntigravity:       3,
 		requestFamilyQoder:             3,
@@ -163,9 +163,9 @@ func TestProtocolConversionRoutesMatchUpstreamFamilies(t *testing.T) {
 	require.Equal(t, expectedRequestFamilies, requestCounts)
 
 	expectedResponseFamilies := map[string]int{
-		responseFamilyResponses:   14,
-		responseFamilyChat:        14,
-		responseFamilyMessages:    18,
+		responseFamilyResponses:   16,
+		responseFamilyChat:        16,
+		responseFamilyMessages:    20,
 		responseFamilyGemini:      12,
 		responseFamilyAntigravity: 3,
 		responseFamilyQoder:       3,
@@ -220,7 +220,7 @@ func TestProtocolConversionRoutesMatchUpstreamFamilies(t *testing.T) {
 		categories[entry.Category]++
 	}
 	expectedCategories := map[string]int{
-		offTableResponsesClientTools:    5,
+		offTableResponsesClientTools:    6,
 		offTableCursorChatInput:         3,
 		offTableMessagesCountTokens:     2,
 		offTableLocalTokenEstimation:    1,
@@ -279,6 +279,10 @@ func collectOffTableConversionRoutes() ([]offTableConversionEntry, error) {
 	if err != nil {
 		return nil, err
 	}
+	minimaxAPIKeyScope, err := resolveNativeProtocolScope([]string{capability.PlatformMinimax}, capability.ProtocolOpenAIResponses, capability.ProviderTypeAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	grokResponsesScope, err := resolveNativeProtocolScope([]string{capability.PlatformGrok}, capability.ProtocolOpenAIResponses)
 	if err != nil {
 		return nil, err
@@ -293,13 +297,14 @@ func collectOffTableConversionRoutes() ([]offTableConversionEntry, error) {
 	}
 
 	// OpenAI-compatible RunConvertedResponses handles Responses-shaped Cursor input directly on
-	// OpenAI, Kimi, DeepSeek, and OpenCode Responses routes, while Grok rejects
+	// OpenAI, Kimi, DeepSeek, MiniMax, and OpenCode Responses routes, while Grok rejects
 	// top-level input in GrokChatResponsesBridgeEligibility and only converts
 	// input on explicit non-Responses routes before platform dispatch.
 	cursorResponsesPlatforms := []string{
 		capability.PlatformOpenAI,
 		capability.PlatformKimi,
 		capability.PlatformDeepseek,
+		capability.PlatformMinimax,
 		capability.PlatformOpenCode,
 	}
 	cursorResponsesScope, err := resolveNativeProtocolScope(cursorResponsesPlatforms, capability.ProtocolOpenAIResponses)
@@ -312,6 +317,7 @@ func collectOffTableConversionRoutes() ([]offTableConversionEntry, error) {
 		capability.PlatformKimi,
 		capability.PlatformZhipu,
 		capability.PlatformDeepseek,
+		capability.PlatformMinimax,
 		capability.PlatformOpenCode,
 	}
 	cursorRawChatScope, err := resolveNativeProtocolScope(openAICompatPlatforms, capability.ProtocolOpenAIChatCompletions)
@@ -341,6 +347,7 @@ func collectOffTableConversionRoutes() ([]offTableConversionEntry, error) {
 		capability.PlatformKimi,
 		capability.PlatformZhipu,
 		capability.PlatformDeepseek,
+		capability.PlatformMinimax,
 		capability.PlatformOpenCode,
 	})
 	if err != nil {
@@ -375,6 +382,14 @@ func collectOffTableConversionRoutes() ([]offTableConversionEntry, error) {
 			Category:           offTableResponsesClientTools,
 			ClientProtocol:     capability.ProtocolOpenAIResponses,
 			Scope:              deepseekAPIKeyScope,
+			TargetProtocol:     capability.ProtocolOpenAIResponses,
+			RequestConversion:  "adapt_responses_tools",
+			ResponseConversion: "restore_responses_tools",
+		},
+		{
+			Category:           offTableResponsesClientTools,
+			ClientProtocol:     capability.ProtocolOpenAIResponses,
+			Scope:              minimaxAPIKeyScope,
 			TargetProtocol:     capability.ProtocolOpenAIResponses,
 			RequestConversion:  "adapt_responses_tools",
 			ResponseConversion: "restore_responses_tools",
@@ -736,6 +751,7 @@ func isOpenAICompatibleTextPlatform(platform string) bool {
 		capability.PlatformKimi,
 		capability.PlatformZhipu,
 		capability.PlatformDeepseek,
+		capability.PlatformMinimax,
 		capability.PlatformOpenCode:
 		return true
 	default:

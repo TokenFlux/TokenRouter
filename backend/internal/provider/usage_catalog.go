@@ -19,6 +19,7 @@ const (
 	UpstreamUsageAdapterZivv            = usageview.UpstreamUsageAdapterZivv            // Zivv wallet usage format
 	UpstreamUsageAdapterKimiCoding      = usageview.UpstreamUsageAdapterKimiCoding      // Kimi coding percentage format
 	UpstreamUsageAdapterZhipuCoding     = usageview.UpstreamUsageAdapterZhipuCoding     // Zhipu coding percentage format
+	UpstreamUsageAdapterMinimaxCoding   = usageview.UpstreamUsageAdapterMinimaxCoding   // MiniMax M Plan percentage format
 	UpstreamUsageAdapterKimiBalance     = usageview.UpstreamUsageAdapterKimiBalance     // Kimi wallet balance format
 	UpstreamUsageAdapterDeepseekBalance = usageview.UpstreamUsageAdapterDeepseekBalance // DeepSeek multicurrency balance format
 	// Wallet credential keys supply optional New API user authentication when
@@ -43,6 +44,7 @@ var usageAdapterCatalog = []UsageAdapterSpec{
 	{Name: UpstreamUsageAdapterDerouter, Label: "derouter.ai (Account Key)", Automatic: false, DefaultBaseURL: DerouterUsageDefaultBaseURL},
 	{Name: UpstreamUsageAdapterKimiCoding, Label: "Kimi Coding Plan", Automatic: true},
 	{Name: UpstreamUsageAdapterZhipuCoding, Label: "Zhipu Coding Plan", Automatic: true},
+	{Name: UpstreamUsageAdapterMinimaxCoding, Label: "MiniMax M Plan", Automatic: true},
 	{Name: UpstreamUsageAdapterKimiBalance, Label: "Kimi Balance", Automatic: true},
 	{Name: UpstreamUsageAdapterDeepseekBalance, Label: "DeepSeek Balance", Automatic: true},
 }

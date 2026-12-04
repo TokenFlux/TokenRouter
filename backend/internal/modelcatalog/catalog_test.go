@@ -471,6 +471,10 @@ func TestCatalogOrdinaryAPIPreference(t *testing.T) {
 		{"single plan remains queryable", "glm-test", `{
 			"zai-coding-plan":{"models":{"glm-test":{"cost":{"input":0,"output":0}}}}
 		}`, "zai-coding-plan", 0},
+		{"minimax ordinary before mplan", "minimax-m3-test", `{
+			"minimax":{"models":{"minimax-m3-test":{"cost":{"input":1.5,"output":6}}}},
+			"minimax-cn-coding-plan":{"models":{"minimax-m3-test":{"cost":{"input":0,"output":0}}}}
+		}`, "minimax", 1.5},
 		{"two plans remain ambiguous", "glm-test", `{
 			"zhipuai-coding-plan":{"models":{"glm-test":{"cost":{"input":0,"output":0}}}},
 			"zai-coding-plan":{"models":{"glm-test":{"cost":{"input":0,"output":0}}}}

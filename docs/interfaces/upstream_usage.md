@@ -22,7 +22,7 @@
 | --- | --- | --- |
 | 普通 API Key 提供商 | `enabled=true`，`adapter=sub2api` | 可选 `sub2api`、`new_api`、`zivv`、`derouter`，可设 `enabled=false` 关闭 |
 | Jev | 默认关闭 | 管理员可配置兼容中继的查询适配器 |
-| Kimi、Zhipu、DeepSeek、OpenCode | 按平台和 `provider_mode` 确定 | 忽略 `adapter` 字段，使用固定内置适配器；当前模式无查询协议时有效 `enabled` 固定为 `false` |
+| Kimi、Zhipu、DeepSeek、MiniMax、OpenCode | 按平台和 `provider_mode` 确定 | 忽略 `adapter` 字段，使用固定内置适配器；当前模式无查询协议时有效 `enabled` 固定为 `false` |
 
 - 查询根地址（`base_url`）：只能覆盖查询根地址，不能带用户信息、查询串或片段；后端照常校验 HTTPS、allowlist、私网地址和 URL 格式。留空时，`derouter` 用 `https://cf-api.derouter.ai`，`opencode_go` 用 `https://opencode.ai`，其他适配器复用转发地址。
 - 凭据隔离：API Key 始终从 `credentials` 读取，不出现在 `extra`、接口响应、审计请求体、浏览器缓存和日志中。用户无法配置任意路径、方法、Header 模板或脚本。
@@ -87,21 +87,22 @@ OpenCode 的 `go` 模式自动选择 `opencode_go`，读取固定 `/zen/go/v1/us
 | Kimi payg | `kimi_balance` | `/v1/users/me/balance` | CNY 的 `balance` |
 | Kimi coding | `kimi_coding` | `/v1/usages` | `PERCENT` 周期限额 |
 | Zhipu coding | `zhipu_coding` | `/api/monitor/usage/quota/limit` | `PERCENT` 周期限额 |
+| MiniMax coding（M Plan） | `minimax_coding` | `/v1/coding_plan/remains` | `PERCENT` 周期限额 |
 | DeepSeek payg | `deepseek_balance` | `/user/balance` | 多币种 `balances[]`、主 `balance` 和 `available` |
 
-- 无协议组合：Zhipu payg 无公开余额协议，DeepSeek coding 非合法组合。两者有效配置保持关闭（保存的开关无法开启），手动查询直接返回不支持，不发请求。
-- 归一化细节：Kimi 和 Zhipu 的 coding 周期归一化为上限 `100`、已用百分比和剩余百分比；DeepSeek 保留全部合法币种余额，只要任一币种高于监控阈值就不会因另一币种余额低而停调。
-- 安全边界：四个适配器只解析固定格式 JSON，不执行脚本，不接受自定义方法或路径，不直接写库。
+- 无协议组合：Zhipu payg 与 MiniMax payg 无推理 Key 余额协议，DeepSeek coding 非合法组合。三者有效配置保持关闭（保存的开关无法开启），手动查询直接返回不支持，不发请求。
+- 归一化细节：Kimi、Zhipu 和 MiniMax 的 coding 周期归一化为上限 `100`、已用百分比和剩余百分比（MiniMax 优先取 `model_name="general"` 的剩余百分比窗口，缺省时兼容旧版次数计费字段，并校验 `base_resp.status_code` 以拦截非套餐 Key）；DeepSeek 保留全部合法币种余额，只要任一币种高于监控阈值就不会因另一币种余额低而停调。
+- 安全边界：五个适配器只解析固定格式 JSON，不执行脚本，不接受自定义方法或路径，不直接写库。
 
 <a id="native_usage_adapters"></a>
 ## 原生查询与提供商编排
 
-- 适配器归属：Sub2API、New API、Zivv、derouter.ai 的固定查询与归一化在 `upstream/usageprovider`，OpenCode、Kimi、Zhipu、DeepSeek 在各自 `upstream` 包。原生包不读取提供商仓储，也不写健康、调度或资金数据。
+- 适配器归属：Sub2API、New API、Zivv、derouter.ai 的固定查询与归一化在 `upstream/usageprovider`，OpenCode、Kimi、Zhipu、DeepSeek、MiniMax 在各自 `upstream` 包。原生包不读取提供商仓储，也不写健康、调度或资金数据。
 - 配置解析：各平台模式声明决定固定用量适配器，`provider.EffectiveUpstreamUsageConfig` 解析有效配置并为独立管理根地址适配器填入默认根地址，确保执行与身份复核访问同一目的地。
 - 公共契约与客户端：`upstream/usageview` 保存归一化值、错误和校验规则；`upstream/usagecontract.Request` 为查询技术快照，敏感字段不出现在 JSON 或普通字符串格式化结果中；`upstream/internal/usageclient` 统一读取上限、请求头覆盖顺序、状态映射和响应体关闭。
 - 服务编排：`provider.UpstreamUsageService` 负责查询编排、身份复核、并发槽和指标；`provider/provider.UpstreamUsageExecution` 持有适配器注册表并构造凭据、代理、TLS 和 Header 快照。
 - Ollama 边界：固定设置页抓取、HTML 解析、Retry-After、Chat 思考字段补齐和输出上限在 `upstream/ollama`；`provider.OllamaCloudUsageService` 负责浏览器会话、分组、加密、singleflight、身份 CAS 和周期维护。
-- 平台定位：用量查询是 OpenAI 兼容提供商的一项能力，不对应独立提供商平台。Kimi、Zhipu、DeepSeek 的通用文本执行复用 Anthropic 和 OpenAI 协议链，平台资格和全局重试与用量适配器无关。
+- 平台定位：用量查询是 OpenAI 兼容提供商的一项能力，不对应独立提供商平台。Kimi、Zhipu、DeepSeek、MiniMax 的通用文本执行复用 Anthropic 和 OpenAI 协议链，平台资格和全局重试与用量适配器无关。
 
 ## 管理员接口
 
@@ -122,7 +123,7 @@ New API 的 `balance` 为钱包余额，`limits` 和 `subscription` 为当前 Ke
 <a id="frontend_lifecycle"></a>
 ## 前端生命周期
 
-API Key 提供商（含 Kimi、Zhipu、DeepSeek）用量栏按固定顺序展示：
+API Key 提供商（含 Kimi、Zhipu、DeepSeek、MiniMax）用量栏按固定顺序展示：
 
 1. 上游余额或周期用量。
 2. 本地今日统计（有数据时显示）。
@@ -131,17 +132,17 @@ API Key 提供商（含 Kimi、Zhipu、DeepSeek）用量栏按固定顺序展示
 
 上游查询失败、关闭或不支持时，本地统计和配额照常显示。
 
-- 统一资格判断：前端的资格、启用状态和有效适配器由同一解析入口提供，展示、按钮、单个和批量查询共用该结果。支持 API Key（Zhipu 非 coding 模式无余额端点）；`extra.upstream_usage_query.enabled=false` 时关闭；缺省时 Jev 默认关闭，其余支持商默认启用。不支持或已关闭时隐藏上游区域，批量选择跳过这些提供商。
+- 统一资格判断：前端的资格、启用状态和有效适配器由同一解析入口提供，展示、按钮、单个和批量查询共用该结果。支持 API Key（Zhipu 与 MiniMax 非 coding 模式无余额端点）；`extra.upstream_usage_query.enabled=false` 时关闭；缺省时 Jev 默认关闭，其余支持商默认启用。不支持或已关闭时隐藏上游区域，批量选择跳过这些提供商。
 - 触发与缓存：列表加载、滚动进入视口和自动刷新均不请求上游，仅行内刷新按钮或批量操作手动触发。成功结果按管理员身份、提供商 ID、`updated_at`、代理、Base URL、服务模式、适配器和规范化配置写入 `sessionStorage` 5 分钟（不含凭据）；失败不缓存；强制刷新绕过缓存；保存提供商或凭据、代理、Base URL、配置变化时缓存立即失效。
 - 防乱序与监控快照：请求完成时复核当前页面提供商及管理员身份，迟到结果不能覆盖已改配置。提供商带有有效 `extra.cn_usage_monitor_snapshot` 时，列表直接展示最近监控结果，不发起请求。
 
 ## 国产供应商周期监控
 
-监控由 `provider.UsageMonitor` 实现，候选平台和官方域名由各平台声明（当前启用：Kimi、Zhipu、DeepSeek），启动配置对应 `GatewayUsageMonitorConfig`。
+监控由 `provider.UsageMonitor` 实现，候选平台和官方域名由各平台声明（当前启用：Kimi、Zhipu、DeepSeek、MiniMax），启动配置对应 `GatewayUsageMonitorConfig`。
 
 部署键 `provider.usage_monitor`、快照键 `extra.cn_usage_monitor_snapshot`、任务锁键和停调原因前缀沿用既有格式。旧的 `upstream_billing_probe` 自动倍率探测功能已移除，用量监控使用独立的快照和余额停调规则。
 
-`provider.usage_monitor.enabled` 默认为 `false`。开启后仅扫描满足以下条件的 Kimi、Zhipu、DeepSeek 提供商：`active`、`type=apikey`、未关闭用量查询、具备固定适配器。
+`provider.usage_monitor.enabled` 默认为 `false`。开启后仅扫描满足以下条件的 Kimi、Zhipu、DeepSeek、MiniMax 提供商：`active`、`type=apikey`、未关闭用量查询、具备固定适配器。
 
 - 调度与锁：首次探测在一个完整周期后执行；每轮先获取任务锁（锁被占用跳过本轮，Redis 不可用时尝试 PostgreSQL advisory lock）；每轮有总预算，单请求有独立超时，并发数受配置限制。
 - 停止语义：服务关闭时取消当前轮并等待退出，`Stop` 后不能再次启动；存储或执行接口不响应取消时报告未完成，共享依赖保持打开。
@@ -157,7 +158,7 @@ API Key 提供商（含 Kimi、Zhipu、DeepSeek）用量栏按固定顺序展示
 
 | 字段 | 默认值与约束 |
 | --- | --- |
-| `enabled` | 默认 `false`；仅支持钱包查询适配器，OAuth、Coding Plan 周期额度和 Zhipu payg 不支持 |
+| `enabled` | 默认 `false`；仅支持钱包查询适配器，OAuth、Coding / M Plan 周期额度和 Zhipu / MiniMax payg 不支持 |
 | `threshold` | 默认 `1000` |
 | `interval_minutes` | 默认 `60`，范围 5 至 1440 |
 | `recipient_email` | 单个收件邮箱 |

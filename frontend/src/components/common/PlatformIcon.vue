@@ -1,6 +1,7 @@
 <template>
   <ProviderIcon v-if="platform === 'opencode'" brand="opencode" :size="pixelSize" />
   <ProviderIcon v-else-if="platform === 'jev'" brand="typesafe" :size="pixelSize" />
+  <ProviderIcon v-else-if="platform === 'minimax'" brand="minimax" :size="pixelSize" />
 
   <svg
     v-else-if="platform === 'anthropic'"
@@ -90,9 +91,10 @@ import ProviderIcon from '@/components/common/ProviderIcon.vue'
 import type { ProviderPlatform } from '@/api/admin/providers.types'
 
 /**
- * PlatformIcon.vue renders provider platform marks at one of four compact sizes. Jev
- * delegates to the Typesafe provider brand, the listed platforms use local SVG paths,
- * and other or absent platforms use the shared globe icon.
+ * PlatformIcon.vue renders provider platform marks at one of four compact sizes.
+ * OpenCode, Jev, and MiniMax delegate to shared provider brand marks, the remaining
+ * listed platforms use local SVG paths, and other or absent platforms use the shared
+ * globe icon.
  */
 
 /**
@@ -112,8 +114,7 @@ const props = withDefaults(defineProps<Props>(), {
 })
 
 /**
- * pixelSize translates the named size to a CSS length for the delegated Typesafe
- * provider icon.
+ * pixelSize translates the named size to a CSS length for delegated provider brand icons.
  */
 const pixelSize = computed(() => ({ xs: '12px', sm: '14px', md: '16px', lg: '20px' })[props.size])
 

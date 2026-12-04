@@ -13,8 +13,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
 
-// Kimi, Zhipu, and DeepSeek legacy input becomes a unified native selection
-// during saving. These scenarios exercise creation, ordinary editing,
+// Kimi, Zhipu, DeepSeek, and MiniMax legacy input becomes a unified native
+// selection during saving. These scenarios exercise creation, ordinary editing,
 // credential replacement, and bulk validation through the administrative
 // service, with stored fields and recorded bulk updates checked for the
 // supplied platform combinations. The save paths exercise create_record.go,
@@ -23,13 +23,15 @@ import (
 // textAPIKeyProtocolCases lists explicit platform/mode/legacy-variant combinations
 // for save scenarios, independently of the validator's own capability lookup.
 var textAPIKeyProtocolCases = []struct {
-	platform  string   // Kimi/Zhipu/DeepSeek provider platform under test
+	platform  string   // Kimi/Zhipu/DeepSeek/MiniMax provider platform under test
 	mode      string   // configured provider billing mode
 	protocols []string // accepted legacy routing variants
 }{
 	{capability.PlatformDeepseek, provider.ProviderModePayG, []string{provider.APIProtocolAdaptive, provider.APIProtocolChatCompletions, provider.APIProtocolAnthropic, provider.APIProtocolResponses}},
 	{capability.PlatformKimi, provider.ProviderModePayG, []string{provider.APIProtocolAdaptive, provider.APIProtocolChatCompletions, provider.APIProtocolAnthropic, provider.APIProtocolResponses}},
 	{capability.PlatformKimi, provider.ProviderModeCoding, []string{provider.APIProtocolAdaptive, provider.APIProtocolChatCompletions, provider.APIProtocolAnthropic, provider.APIProtocolResponses}},
+	{capability.PlatformMinimax, provider.ProviderModePayG, []string{provider.APIProtocolAdaptive, provider.APIProtocolChatCompletions, provider.APIProtocolAnthropic, provider.APIProtocolResponses}},
+	{capability.PlatformMinimax, provider.ProviderModeCoding, []string{provider.APIProtocolAdaptive, provider.APIProtocolChatCompletions, provider.APIProtocolAnthropic, provider.APIProtocolResponses}},
 	{capability.PlatformZhipu, provider.ProviderModePayG, []string{provider.APIProtocolAdaptive, provider.APIProtocolChatCompletions, provider.APIProtocolAnthropic}},
 	{capability.PlatformZhipu, provider.ProviderModeCoding, []string{provider.APIProtocolAdaptive, provider.APIProtocolChatCompletions, provider.APIProtocolAnthropic}},
 }

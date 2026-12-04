@@ -422,7 +422,7 @@ func PrepareNativeReplayWithResolution(
 // OpenAI OAuth-like Responses endpoints and compatible endpoints without
 // client-tool lowering retain full Responses tools; OpenAI API Key and Grok
 // Responses retain hosted web_search alongside functions while lowering custom,
-// namespace, and tool_search items; DeepSeek lowers to functions only.
+// namespace, and tool_search items; DeepSeek and MiniMax lower to functions only.
 func conversionTools(
 	target *ExecutionProvider,
 	serviceID string,
@@ -440,9 +440,9 @@ func conversionTools(
 		}
 		// Official OpenAI API Key, xAI, and generic OpenAI relays accept hosted
 		// {"type":"web_search"} while lowering custom, namespace, and tool_search items;
-		// DeepSeek hosts accept standard function declarations only.
+		// DeepSeek and MiniMax hosts accept standard function declarations only.
 		if platform == "openai" {
-			if serviceID == "deepseek" {
+			if serviceID == "deepseek" || strings.HasPrefix(serviceID, "minimax") {
 				return convert.ToolSupportFunction
 			}
 			return convert.ToolSupportFunction | convert.ToolSupportHostedWebSearch

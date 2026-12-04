@@ -212,6 +212,24 @@ func (t Target) ServiceID() string {
 		if host == "" || host == "api.deepseek.com" {
 			return "deepseek"
 		}
+	case "minimax":
+		service := ""
+		switch host {
+		case "":
+			if t.Site == "global" {
+				service = "minimax"
+			} else {
+				service = "minimax-cn"
+			}
+		case "api.minimaxi.com":
+			service = "minimax-cn"
+		case "api.minimax.io":
+			service = "minimax"
+		}
+		if service != "" && t.ProviderMode == "coding" {
+			service += "-coding-plan"
+		}
+		return service
 	case "jev":
 		if host == "" || host == "api.typesafe.ai" {
 			return "typesafe"
@@ -232,15 +250,15 @@ func (t Target) WithServiceIdentity() Target {
 		t.Endpoint = "compact"
 	}
 	switch t.CatalogProvider {
-	case "kimi-code-plan-cn", "kimi-code-plan-global", "zhipuai-coding-plan", "zai-coding-plan":
+	case "kimi-code-plan-cn", "kimi-code-plan-global", "zhipuai-coding-plan", "zai-coding-plan", "minimax-coding-plan", "minimax-cn-coding-plan":
 		t.ProviderMode = "coding"
-	case "moonshotai", "moonshotai-cn", "zhipuai", "zai":
+	case "moonshotai", "moonshotai-cn", "zhipuai", "zai", "minimax", "minimax-cn":
 		t.ProviderMode = "payg"
 	}
 	switch t.CatalogProvider {
-	case "moonshotai-cn", "kimi-code-plan-cn", "zhipuai", "zhipuai-coding-plan":
+	case "moonshotai-cn", "kimi-code-plan-cn", "zhipuai", "zhipuai-coding-plan", "minimax-cn", "minimax-cn-coding-plan":
 		t.Site = "cn"
-	case "moonshotai", "kimi-code-plan-global", "zai", "zai-coding-plan":
+	case "moonshotai", "kimi-code-plan-global", "zai", "zai-coding-plan", "minimax", "minimax-coding-plan":
 		t.Site = "global"
 	}
 	return t
@@ -255,6 +273,8 @@ func publicLab(service string) string {
 		return "moonshotai"
 	case "zai", "zai-coding-plan", "zhipuai-coding-plan":
 		return "zhipuai"
+	case "minimax-cn", "minimax-coding-plan", "minimax-cn-coding-plan":
+		return "minimax"
 	case "google-vertex":
 		return "google"
 	case "google-vertex-anthropic":
@@ -265,7 +285,7 @@ func publicLab(service string) string {
 
 // compatibleService identifies recognized official services behind OpenAI
 // API-compatible endpoints. Coding mode or a coding path selects the matching
-// Zhipu service variant; unrecognized hosts return an empty identity.
+// Zhipu or MiniMax plan service variant; unrecognized hosts return an empty identity.
 func compatibleService(host, path, mode string) string {
 	switch host {
 	case "api.anthropic.com":
@@ -290,6 +310,15 @@ func compatibleService(host, path, mode string) string {
 			service = "zai"
 		}
 		if mode == "coding" || strings.Contains(path, "/coding/") {
+			service += "-coding-plan"
+		}
+		return service
+	case "api.minimaxi.com", "api.minimax.io":
+		service := "minimax-cn"
+		if host == "api.minimax.io" {
+			service = "minimax"
+		}
+		if mode == "coding" {
 			service += "-coding-plan"
 		}
 		return service
@@ -338,6 +367,8 @@ func serviceRuleFamily(service string) string {
 		return "kimi"
 	case "zhipuai", "zhipuai-coding-plan", "zai", "zai-coding-plan":
 		return "zhipu"
+	case "minimax-cn", "minimax-coding-plan", "minimax-cn-coding-plan":
+		return "minimax"
 	case "typesafe":
 		return "jev"
 	default:

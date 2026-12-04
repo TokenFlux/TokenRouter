@@ -292,6 +292,7 @@ backend/
 │   │   │   └── usageclient/                             供应商用量查询的共享 HTTP 客户端
 │   │   ├── jev/                                          Jev SystemOne 单次上游请求
 │   │   ├── kimi/                                        Kimi 模型、用量及错误识别
+│   │   ├── minimax/                                     MiniMax 模型及 M Plan 用量查询
 │   │   ├── ollama/                                      Ollama Cloud 会话用量与兼容请求
 │   │   ├── opencode/                                    OpenCode 认证、会话头和 Go 用量查询
 │   │   ├── openai/                                      OpenAI/Codex 认证、请求、媒体与连接资源

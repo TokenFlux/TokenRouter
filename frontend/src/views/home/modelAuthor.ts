@@ -11,6 +11,7 @@ const MODEL_AUTHORS = [
   { family: /^grok(?:[-_.]|$)/, name: 'xAI' },
   { family: /^(?:glm|chatglm)(?:\d|[-_.]|$)/, name: 'Z.AI' },
   { family: /^(?:kimi|moonshot)(?:[-_.]|$)/, name: 'Moonshot AI' },
+  { family: /^(?:minimax|abab)(?:\d|[-_.]|$)/, name: 'MiniMax' },
   { family: /^(?:qwen|qwq|qvq)(?:\d|[-_.]|$)/, name: 'Alibaba' },
   { family: /^jev(?:[-_.]|$)/, name: 'TypeSafe AI' },
 ]

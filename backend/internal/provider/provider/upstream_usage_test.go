@@ -16,6 +16,7 @@ import (
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/deepseek"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/kimi"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/minimax"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/usagecontract"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/usageprovider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/zhipu"
@@ -28,7 +29,7 @@ type usageTrackedBody struct {
 	closed        *atomic.Int64 // shared body-close attempt counter
 }
 
-// TestNativeUsageAdaptersLocalTLS queries eight native adapters through local
+// TestNativeUsageAdaptersLocalTLS queries nine native adapters through local
 // TLS endpoints with competing authorization overrides. Requests must select
 // fixed paths and real credentials, close every response body, and return
 // normalized secret-free results.
@@ -47,6 +48,7 @@ func TestNativeUsageAdaptersLocalTLS(t *testing.T) {
 		{"kimi coding", &kimi.KimiCodingUsageAdapter{}, "/coding/v1", []string{"/coding/v1/usages"}, []string{`{"limits":[{"detail":{"limit":100,"remaining":25}}],"usage":{"limit":1000,"remaining":800}}`}, []string{"Bearer key-secret"}, "limits"},
 		{"kimi balance", &kimi.KimiBalanceUsageAdapter{}, "/v1", []string{"/v1/users/me/balance"}, []string{`{"code":0,"data":{"available_balance":"6.25"}}`}, []string{"Bearer key-secret"}, "balance"},
 		{"zhipu coding", &zhipu.ZhipuCodingUsageAdapter{}, "/api/coding/paas/v4", []string{"/api/monitor/usage/quota/limit"}, []string{`{"success":true,"data":{"limits":[{"type":"TOKENS_LIMIT","unit":3,"percentage":32}]}}`}, []string{"key-secret"}, "limits"},
+		{"minimax coding", &minimax.MinimaxCodingUsageAdapter{}, "/anthropic", []string{"/v1/coding_plan/remains"}, []string{`{"model_remains":[{"model_name":"general","current_interval_remaining_percent":82,"current_weekly_remaining_percent":91}],"base_resp":{"status_code":0}}`}, []string{"Bearer key-secret"}, "limits"},
 		{"deepseek", &deepseek.DeepseekBalanceUsageAdapter{}, "/anthropic", []string{"/user/balance"}, []string{`{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"3.5"},{"currency":"USD","total_balance":"1.25"}]}`}, []string{"Bearer key-secret"}, "balance"},
 		{"sub2api", &usageprovider.Sub2APIUsageAdapter{}, "/v1", []string{"/v1/usage"}, []string{`{"isValid":true,"mode":"unrestricted","unit":"USD","planName":"payg","remaining":12.5,"balance":12.5}`}, []string{"Bearer key-secret"}, "balance"},
 		{"derouter", &usageprovider.DerouterUsageAdapter{}, "", []string{"/balance"}, []string{`{"balance":"100.0000","locked_balance":"20.0000","available":"80.0000"}`}, []string{"Bearer key-secret"}, "balance"},

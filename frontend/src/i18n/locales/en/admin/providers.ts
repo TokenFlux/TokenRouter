@@ -163,6 +163,7 @@ export default {
       kimi: 'Kimi',
       zhipu: 'Zhipu GLM',
       deepseek: 'DeepSeek',
+      minimax: 'MiniMax',
       jev: 'Jev',
     },
     cnProviders: {
@@ -174,6 +175,8 @@ export default {
         coding: 'Coding Plan',
         codingDesc:
           'Subscription coding package, rate-limited by 5-hour / weekly rolling usage windows.',
+        mPlan: 'M Plan',
+        mPlanDesc: 'Subscription package billed by 5-hour and weekly rolling usage windows.',
       },
       apiProtocol: {
         title: 'API Protocol',

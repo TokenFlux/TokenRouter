@@ -64,6 +64,7 @@ export const UPSTREAM_USAGE_ADAPTERS: Record<UpstreamUsageAdapter, UpstreamUsage
   kimi_balance: FIXED_VENDOR_ADAPTER,
   kimi_coding: FIXED_VENDOR_ADAPTER,
   zhipu_coding: FIXED_VENDOR_ADAPTER,
+  minimax_coding: FIXED_VENDOR_ADAPTER,
   deepseek_balance: FIXED_VENDOR_ADAPTER,
 }
 
@@ -103,6 +104,8 @@ export function resolveUpstreamUsageConfig(
     adapter = provider.credentials?.provider_mode === 'coding' ? 'kimi_coding' : 'kimi_balance'
   } else if (provider.platform === 'zhipu') {
     adapter = provider.credentials?.provider_mode === 'coding' ? 'zhipu_coding' : null
+  } else if (provider.platform === 'minimax') {
+    adapter = provider.credentials?.provider_mode === 'coding' ? 'minimax_coding' : null
   } else if (provider.platform === 'deepseek') {
     adapter = 'deepseek_balance'
   } else {

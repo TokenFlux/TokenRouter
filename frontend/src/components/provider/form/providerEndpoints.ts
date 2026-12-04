@@ -55,6 +55,17 @@ export const GROK_BASE_URL_PRESETS: GrokBaseUrlPreset[] = [
   { label: 'eu-west-1', url: 'https://eu-west-1.api.x.ai/v1' },
 ]
 
+// CnProviderPlatform enumerates API-key platforms that use CN mode selectors
+// and per-protocol forwarding address presets.
+export type CnProviderPlatform = 'kimi' | 'zhipu' | 'deepseek' | 'minimax'
+
+// isCnProviderPlatform reports whether platform belongs to the CN preset family.
+export function isCnProviderPlatform(platform: string | undefined): platform is CnProviderPlatform {
+  return (
+    platform === 'kimi' || platform === 'zhipu' || platform === 'deepseek' || platform === 'minimax'
+  )
+}
+
 // CnProviderMode identifies the billing mode used to choose provider
 // endpoint defaults.
 export type CnProviderMode = 'payg' | 'coding'
@@ -71,8 +82,8 @@ export interface ProviderModeChoice {
   descriptionKey: string // Translation key of the choice description.
 }
 
-// CN_PAYG_MODE and CN_CODING_MODE present the CN billing modes shared by Kimi,
-// Zhipu, and DeepSeek mode selectors.
+// CN_PAYG_MODE, CN_CODING_MODE, and MINIMAX_M_PLAN_MODE present the CN billing
+// modes shared by Kimi, Zhipu, DeepSeek, and MiniMax mode selectors.
 const CN_PAYG_MODE: ProviderModeChoice = {
   value: 'payg',
   icon: 'creditCard',
@@ -85,6 +96,12 @@ const CN_CODING_MODE: ProviderModeChoice = {
   titleKey: 'admin.providers.cnProviders.providerMode.coding',
   descriptionKey: 'admin.providers.cnProviders.providerMode.codingDesc',
 }
+const MINIMAX_M_PLAN_MODE: ProviderModeChoice = {
+  value: 'coding',
+  icon: 'bolt',
+  titleKey: 'admin.providers.cnProviders.providerMode.mPlan',
+  descriptionKey: 'admin.providers.cnProviders.providerMode.mPlanDesc',
+}
 
 // PROVIDER_MODE_CHOICES lists provider_mode values each API-key platform accepts,
 // in display order. Forms show a mode selector only for listed platforms and use
@@ -93,6 +110,7 @@ const PROVIDER_MODE_CHOICES: Partial<Record<string, ProviderModeChoice[]>> = {
   kimi: [CN_PAYG_MODE, CN_CODING_MODE],
   zhipu: [CN_PAYG_MODE, CN_CODING_MODE],
   deepseek: [CN_PAYG_MODE],
+  minimax: [CN_PAYG_MODE, MINIMAX_M_PLAN_MODE],
   opencode: [
     {
       value: 'payg',
@@ -126,7 +144,13 @@ export type CnNativeApiProtocol = Exclude<CnApiProtocol, 'adaptive'>
 // cnSupportsNativeResponses reports whether the CN platform offers native
 // Responses endpoints.
 export function cnSupportsNativeResponses(platform: string): boolean {
-  return platform === 'deepseek' || platform === 'kimi'
+  return platform === 'deepseek' || platform === 'kimi' || platform === 'minimax'
+}
+
+// isCnNativeApiProtocol reports whether slot identifies one of the three CN
+// native text endpoint slots.
+export function isCnNativeApiProtocol(slot: string): slot is CnNativeApiProtocol {
+  return slot === 'chat_completions' || slot === 'anthropic' || slot === 'responses'
 }
 
 // CnBaseUrlPreset associates a billing mode and protocol with a selectable
@@ -140,7 +164,7 @@ export interface CnBaseUrlPreset {
 
 // CN_BASE_URL_PRESETS groups endpoint shortcuts by platform, billing mode,
 // and native protocol for provider forms.
-export const CN_BASE_URL_PRESETS: Record<'kimi' | 'zhipu' | 'deepseek', CnBaseUrlPreset[]> = {
+export const CN_BASE_URL_PRESETS: Record<CnProviderPlatform, CnBaseUrlPreset[]> = {
   kimi: [
     {
       mode: 'payg',
@@ -225,6 +249,80 @@ export const CN_BASE_URL_PRESETS: Record<'kimi' | 'zhipu' | 'deepseek', CnBaseUr
       url: 'https://api.deepseek.com',
     },
   ],
+  minimax: [
+    {
+      mode: 'payg',
+      protocol: 'chat_completions',
+      label: 'MiniMax CN',
+      url: 'https://api.minimaxi.com/v1',
+    },
+    {
+      mode: 'payg',
+      protocol: 'chat_completions',
+      label: 'MiniMax Global',
+      url: 'https://api.minimax.io/v1',
+    },
+    {
+      mode: 'payg',
+      protocol: 'anthropic',
+      label: 'MiniMax CN Anthropic',
+      url: 'https://api.minimaxi.com/anthropic',
+    },
+    {
+      mode: 'payg',
+      protocol: 'anthropic',
+      label: 'MiniMax Global Anthropic',
+      url: 'https://api.minimax.io/anthropic',
+    },
+    {
+      mode: 'payg',
+      protocol: 'responses',
+      label: 'MiniMax CN Responses',
+      url: 'https://api.minimaxi.com/v1',
+    },
+    {
+      mode: 'payg',
+      protocol: 'responses',
+      label: 'MiniMax Global Responses',
+      url: 'https://api.minimax.io/v1',
+    },
+    {
+      mode: 'coding',
+      protocol: 'chat_completions',
+      label: 'MiniMax M Plan CN',
+      url: 'https://api.minimaxi.com/v1',
+    },
+    {
+      mode: 'coding',
+      protocol: 'chat_completions',
+      label: 'MiniMax M Plan Global',
+      url: 'https://api.minimax.io/v1',
+    },
+    {
+      mode: 'coding',
+      protocol: 'anthropic',
+      label: 'MiniMax M Plan CN Anthropic',
+      url: 'https://api.minimaxi.com/anthropic',
+    },
+    {
+      mode: 'coding',
+      protocol: 'anthropic',
+      label: 'MiniMax M Plan Global Anthropic',
+      url: 'https://api.minimax.io/anthropic',
+    },
+    {
+      mode: 'coding',
+      protocol: 'responses',
+      label: 'MiniMax M Plan CN Responses',
+      url: 'https://api.minimaxi.com/v1',
+    },
+    {
+      mode: 'coding',
+      protocol: 'responses',
+      label: 'MiniMax M Plan Global Responses',
+      url: 'https://api.minimax.io/v1',
+    },
+  ],
 }
 
 // defaultCNBaseUrl returns the endpoint for a platform, billing mode, and
@@ -245,6 +343,8 @@ export function defaultCNBaseUrl(
         return 'https://open.bigmodel.cn/api/anthropic'
       case 'deepseek':
         return 'https://api.deepseek.com/anthropic'
+      case 'minimax':
+        return 'https://api.minimaxi.com/anthropic'
       default:
         return ''
     }
@@ -260,6 +360,8 @@ export function defaultCNBaseUrl(
         : 'https://open.bigmodel.cn/api/paas/v4'
     case 'deepseek':
       return 'https://api.deepseek.com'
+    case 'minimax':
+      return 'https://api.minimaxi.com/v1'
     default:
       return ''
   }
@@ -269,7 +371,7 @@ export function defaultCNBaseUrl(
 // native protocol entry. Responses receives an empty string for platforms
 // that do not support it, allowing forms to retain the full record shape.
 export function defaultCNAdaptiveBaseUrls(
-  platform: 'kimi' | 'zhipu' | 'deepseek',
+  platform: CnProviderPlatform,
   mode: ProviderMode,
 ): Record<CnNativeApiProtocol, string> {
   return {
@@ -279,6 +381,71 @@ export function defaultCNAdaptiveBaseUrls(
       ? defaultCNBaseUrl(platform, mode, 'responses')
       : '',
   }
+}
+
+// trimTrailingSlashes normalizes an endpoint string for preset equality checks
+// by trimming whitespace and terminal path slashes.
+function trimTrailingSlashes(url: string): string {
+  return url.trim().replace(/\/+$/, '')
+}
+
+// presetUrlHostname extracts the lowercase hostname of a preset URL, returning
+// an empty string when parsing fails.
+function presetUrlHostname(url: string): string {
+  try {
+    return new URL(url.trim()).hostname.toLowerCase()
+  } catch {
+    // Malformed URLs cannot participate in regional host matching across
+    // sibling slots, so callers fall back to single-slot preset application.
+    return ''
+  }
+}
+
+// applyCnAdaptiveSlotPreset updates a CN adaptive endpoint map from a selected
+// slot preset while preserving administrator-entered custom relay URLs. The
+// clicked protocol slot always receives preset.url. Sibling protocol slots that
+// are blank or still hold a built-in CN preset synchronize to the matching
+// regional host for preset.mode so switching between MiniMax CN and Global
+// updates every untouched official endpoint in one click.
+export function applyCnAdaptiveSlotPreset(
+  platform: CnProviderPlatform,
+  currentSlots: Record<CnNativeApiProtocol, string>,
+  preset: CnBaseUrlPreset,
+): Record<CnNativeApiProtocol, string> {
+  const nextSlots: Record<CnNativeApiProtocol, string> = { ...currentSlots }
+  if (preset.protocol === 'adaptive') return nextSlots
+
+  nextSlots[preset.protocol] = preset.url
+  const platformPresets = CN_BASE_URL_PRESETS[platform] ?? []
+  const targetHost = presetUrlHostname(preset.url)
+  const slots: CnNativeApiProtocol[] = ['chat_completions', 'anthropic', 'responses']
+
+  for (const slot of slots) {
+    if (slot === preset.protocol) continue
+    if (slot === 'responses' && !cnSupportsNativeResponses(platform)) continue
+
+    const currentNormalized = trimTrailingSlashes(currentSlots[slot] ?? '')
+    const isBuiltInSlotUrl =
+      currentNormalized === '' ||
+      platformPresets.some(
+        (candidate) =>
+          candidate.protocol === slot && trimTrailingSlashes(candidate.url) === currentNormalized,
+      )
+    if (!isBuiltInSlotUrl) continue
+
+    const sameModeSlots = platformPresets.filter(
+      (candidate) => candidate.mode === preset.mode && candidate.protocol === slot,
+    )
+    const sibling =
+      (targetHost
+        ? sameModeSlots.find((candidate) => presetUrlHostname(candidate.url) === targetHost)
+        : undefined) ?? (sameModeSlots.length === 1 ? sameModeSlots[0] : undefined)
+    if (sibling) {
+      nextSlots[slot] = sibling.url
+    }
+  }
+
+  return nextSlots
 }
 
 // EndpointSlot names an api_base_urls key that holds one protocol's complete
@@ -423,6 +590,11 @@ const PLATFORM_APIKEY_PRESETS: Partial<Record<string, PlatformApiKeyPreset>> = {
     apiKeyPlaceholder: 'sk-...',
   },
   grok: { defaultBaseUrl: 'https://api.x.ai/v1', apiKeyPlaceholder: 'xai-...', baseUrlHintKey: '' },
+  minimax: {
+    defaultBaseUrl: 'https://api.minimaxi.com/v1',
+    apiKeyPlaceholder: 'sk-api-...',
+    apiKeyOnly: true,
+  },
   jev: {
     defaultBaseUrl: 'https://api.typesafe.ai',
     apiKeyPlaceholder: 'api-key-...',

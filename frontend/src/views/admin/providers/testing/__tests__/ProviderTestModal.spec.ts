@@ -926,6 +926,7 @@ describe('ProviderTestModal', () => {
     'kimi',
     'zhipu',
     'deepseek',
+    'minimax',
     'qoder',
     'antigravity',
   ])('%s 测试打开后等待管理员选择，不默认选中目录中的 Sonnet', async (platform) => {

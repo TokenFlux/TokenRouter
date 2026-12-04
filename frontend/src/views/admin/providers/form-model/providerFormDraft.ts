@@ -19,6 +19,8 @@ import type {
 } from '@/components/provider/form/providerFormOptions'
 import {
   apiKeyPreset,
+  defaultCNBaseUrl,
+  isCnProviderPlatform,
   type CnApiProtocol,
   type EndpointSlotAddresses,
   type ProviderMode,
@@ -308,7 +310,9 @@ export function resetPlatformScopedDraft(
   draft.editBaseUrl.value =
     newPlatform === 'gemini' && draft.geminiProviderType.value === 'third_party'
       ? ''
-      : apiKeyPreset(newPlatform).defaultBaseUrl
+      : isCnProviderPlatform(newPlatform)
+        ? defaultCNBaseUrl(newPlatform, draft.editProviderMode.value, draft.editApiProtocol.value)
+        : apiKeyPreset(newPlatform).defaultBaseUrl
   draft.allowedModels.value = []
   draft.modelMappings.value = []
   draft.stripEffortOnEffortModelMapping.value = false

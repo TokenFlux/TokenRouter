@@ -311,7 +311,7 @@ func DecodeProviderExtraJSON(raw []byte) (any, bool, error) {
 //
 // SQL compares existing identity before replacement: an Ollama API-key or
 // allowed-host change removes its managed session and observations, while Kimi,
-// Zhipu, and DeepSeek credential changes remove the monitor snapshot.
+// Zhipu, DeepSeek, and MiniMax credential changes remove the monitor snapshot.
 // Deprecated Extra keys are removed on every write. A locally opened
 // transaction commits before immediate synchronization; a context transaction
 // leaves commit and publication to its caller, and a transaction-bound store
@@ -368,7 +368,7 @@ func (r *ProviderStore) UpdateCredentials(ctx context.Context, id int64, credent
 					- 'ollama_cloud_usage_auto_refresh'
 					- 'ollama_cloud_usage_snapshot'
 				ELSE CASE
-					WHEN platform IN ('kimi', 'zhipu', 'deepseek')
+					WHEN `+usageMonitorPlatformsSQLPredicate()+`
 						AND type = 'apikey'
 						AND credentials IS DISTINCT FROM $1::jsonb
 					THEN (COALESCE(extra, '{}'::jsonb)

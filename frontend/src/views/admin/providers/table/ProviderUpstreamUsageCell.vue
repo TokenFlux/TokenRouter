@@ -175,7 +175,7 @@ const queryEnabled = computed(() => isUpstreamUsageQueryEnabled(props.provider))
  * time, then exposes its stored amounts before a manual result exists.
  */
 const monitorResult = computed<UpstreamUsageQueryResult | null>(() => {
-  if (!['kimi', 'zhipu', 'deepseek'].includes(props.provider.platform)) return null
+  if (!['kimi', 'zhipu', 'deepseek', 'minimax'].includes(props.provider.platform)) return null
   const raw = props.provider.extra?.cn_usage_monitor_snapshot
   if (!raw || typeof raw !== 'object') return null
   const snapshot = raw as Record<string, unknown>

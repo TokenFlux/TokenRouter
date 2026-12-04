@@ -129,7 +129,7 @@ v2 目录按提供商和完整型号解析服务记录，通过 `canonical_id` �
 除原厂记录外，运行时默认保留以下托管或套餐服务的完整属性与价格（其原厂身份仍按归属规则判断）：
 
 - `amazon-bedrock`、`google-vertex`、`google-vertex-anthropic`、`ollama-cloud`
-- `kimi-code-plan-cn`、`kimi-code-plan-global`、`zhipuai-coding-plan`、`zai-coding-plan`
+- `kimi-code-plan-cn`、`kimi-code-plan-global`、`zhipuai-coding-plan`、`zai-coding-plan`、`minimax-coding-plan`、`minimax-cn-coding-plan`
 
 筛选与渠道隔离规则：
 
@@ -248,7 +248,7 @@ v2 目录按提供商和完整型号解析服务记录，通过 `canonical_id` �
 | Messages 转 OpenAI 兼容文本上游 | 客户端可通过 Fast 速度请求 Priority，分组或全局规则可以改写最终档位。 |
 | Anthropic API Key、OAuth 或 Setup Token 走 Messages | 最终 beta header 允许 Fast 时展示 Fast 价。默认 beta 策略过滤 Fast；提供商可覆盖 header，全局 block 仍生效。 |
 | OpenCode 走原生 Messages | 可展示 Fast 价，提供商固定的 beta header 须包含 Fast。 |
-| Embeddings、独立搜索、媒体入口、Bedrock、Vertex Claude、Gemini、Antigravity、Qoder、SystemOne、Kimi、智谱、DeepSeek | 这些路线不贡献非标准 token 档位。 |
+| Embeddings、独立搜索、媒体入口、Bedrock、Vertex Claude、Gemini、Antigravity、Qoder、SystemOne、Kimi、智谱、DeepSeek、MiniMax | 这些路线不贡献非标准 token 档位。 |
 
 公开与个人广场均按分组报价。每次列表查询读取一次 OpenAI 档位规则和 Anthropic beta 规则，按目标型号、认证方式和协议求出各路线的出站档位，再取并集。报价使用跟随请求的 Key 策略，仅应用全局规则；个人或 Key 的例外按实际请求结算。[OpenAI 档位策略](openai_upstream.md#openai_fast_policy)
 
@@ -311,7 +311,7 @@ v2 目录按提供商和完整型号解析服务记录，通过 `canonical_id` �
 - `reasoning` 与 `reasoning_options` 分开保存（选项缺失表示未知，空集合表示无可用控制）；`conditions` 表达 `temperature`、`top_p`、`tool_call` 对 effort 或 thinking 的条件。
 - 转换器继续校验编码能力，冲突时预览同时显示配置值与可执行值。`Resolution` 返回字段来源与执行规则供协议适配器使用；属性查询只读内存目录，不发网络请求。
 - 服务身份由平台、认证类型、`provider_mode`、站点及已识别官方地址确定：Bedrock 按出站区域 ID 查 `amazon-bedrock`，Anthropic Vertex 按转换日期 ID 查 `google-vertex-anthropic`，Gemini Vertex 查 `google-vertex`。
-- Kimi 区分国内/国际/PayG/Coding，GLM 区分 `zhipuai`/`zai` 及各自 Coding，自定义中继查完整型号与公共资料。供应商前缀、日期与档位后缀参与匹配，Google 资源路径查询时规范化而出站 ID 保持实际路由。
+- Kimi 区分国内/国际/PayG/Coding，GLM 区分 `zhipuai`/`zai` 及各自 Coding，MiniMax 区分 `minimax-cn`/`minimax` 及各自 M Plan（`-coding-plan`），自定义中继查完整型号与公共资料。供应商前缀、日期与档位后缀参与匹配，Google 资源路径查询时规范化而出站 ID 保持实际路由。
 - HTTP 与媒体执行固定目录版本并将分组配置复制进请求快照，故障转移、协议回退与映射后复用同一快照；同会话内相同完整路线复用解析副本（缓存键含服务、站点、认证、协议、端点和 Ollama 参数上限）。WebSocket 每 turn 创建新快照。配置变更在下一次请求生效，目录更新失败沿用上版，运行时配置读取失败返回不可用错误。
 
 ### 市场汇总、客户端导出与管理接口

@@ -6264,7 +6264,7 @@ func buildProtocolLabProviderRecord(tb testing.TB, index int, groupID int64, spe
 		if spec.BaseURL != "" {
 			if _, hasSlots := creds["api_base_urls"]; !hasSlots {
 				switch spec.Platform {
-				case capability.PlatformKimi, capability.PlatformZhipu, capability.PlatformDeepseek, capability.PlatformOpenCode:
+				case capability.PlatformKimi, capability.PlatformZhipu, capability.PlatformDeepseek, capability.PlatformMinimax, capability.PlatformOpenCode:
 					creds["api_base_urls"] = map[string]any{
 						providercore.APIProtocolChatCompletions: spec.BaseURL,
 						providercore.APIProtocolAnthropic:       spec.BaseURL,
@@ -6320,7 +6320,7 @@ func buildProtocolLabPriceMap(opts labOptions) map[string]*pricing.ModelPricing 
 		"gpt-5", "gpt-5.4", "gpt-5.5", "gpt-4o",
 		"gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-flash", "gemini-3.1-pro-high", "gemini-4-argon",
 		"deepseek-chat", "deepseek-flash", "deepseek-reasoner", "deepseek-v4-pro",
-		"kimi-k2", "k3", "k3-256k", "glm-5", "glm-5.3", "grok-4.5", "grok-4.6",
+		"kimi-k2", "k3", "k3-256k", "glm-5", "glm-5.3", "MiniMax-M3.1-Flash", "minimax-m3.1-flash", "grok-4.5", "grok-4.6",
 		"auto", "ultimate", "qwen3.8-max", "qmodel_38max", "dmodel", "gmodel",
 	}
 	for _, name := range canonicalModels {

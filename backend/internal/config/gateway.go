@@ -531,8 +531,9 @@ type TokenRefreshConfig struct {
 }
 
 // GatewayUsageMonitorConfig configures periodic balance and quota probes for
-// Kimi, Zhipu, and DeepSeek API-key providers. Disabled by default; when
-// enabled it probes active API-key providers. Manual queries run independently.
+// Kimi, Zhipu, DeepSeek, and MiniMax API-key providers. Disabled by default;
+// when enabled it probes active API-key providers. Manual queries run
+// independently.
 type GatewayUsageMonitorConfig struct {
 	// simultaneous supplier probe limit
 	Concurrency int `yaml:"concurrency"`

@@ -108,7 +108,7 @@ type ProtocolID = protocol.ProtocolID
 // adapter ranges. Dedicated Qoder and batch entries are marked upstream-only so
 // they remain outside group client admission choices.
 func buildProtocolCatalog() []Protocol {
-	all := []string{PlatformAnthropic, PlatformOpenAI, PlatformGemini, PlatformAntigravity, PlatformGrok, PlatformQoder, PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformOpenCode}
+	all := []string{PlatformAnthropic, PlatformOpenAI, PlatformGemini, PlatformAntigravity, PlatformGrok, PlatformQoder, PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMinimax, PlatformOpenCode}
 	openai := []string{PlatformOpenAI}
 	grok := []string{PlatformGrok}
 	both := []string{PlatformOpenAI, PlatformGrok}
@@ -178,7 +178,7 @@ func NativeProtocolOptions(platform, providerType, authMode string) []ProtocolID
 				selected = append(selected, ProtocolLive)
 			}
 		}
-	case PlatformKimi:
+	case PlatformKimi, PlatformMinimax:
 		if providerType == ProviderTypeAPIKey {
 			selected = []ProtocolID{ProtocolAnthropicMessages, ProtocolOpenAIChatCompletions, ProtocolOpenAIResponses}
 		}
@@ -248,9 +248,7 @@ func ProtocolFallbackTargets(platform string, source ProtocolID) []ProtocolID {
 			targets = []ProtocolID{ProtocolOpenAIResponses, ProtocolOpenAIChatCompletions}
 		case PlatformOpenCode:
 			targets = []ProtocolID{ProtocolAnthropicMessages, ProtocolOpenAIResponses, ProtocolOpenAIChatCompletions, ProtocolGeminiGenerateContent}
-		case PlatformKimi:
-			targets = []ProtocolID{ProtocolAnthropicMessages, ProtocolOpenAIResponses, ProtocolOpenAIChatCompletions}
-		case PlatformDeepseek:
+		case PlatformKimi, PlatformDeepseek, PlatformMinimax:
 			targets = []ProtocolID{ProtocolAnthropicMessages, ProtocolOpenAIResponses, ProtocolOpenAIChatCompletions}
 		case PlatformZhipu:
 			targets = []ProtocolID{ProtocolAnthropicMessages, ProtocolOpenAIChatCompletions}

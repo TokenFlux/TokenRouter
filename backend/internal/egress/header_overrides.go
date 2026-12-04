@@ -13,9 +13,9 @@ import (
 // Provider header overrides replace outgoing values case-insensitively after
 // platform authentication and client identity are prepared. Provider
 // eligibility allows API keys on Anthropic, OpenAI, Gemini, Kimi, Zhipu,
-// DeepSeek, Jev, and OpenCode, plus API keys or OAuth on Grok. Egress validates
-// header syntax, template placeholders, and blocked credential, session, and
-// framing names.
+// DeepSeek, MiniMax, Jev, and OpenCode, plus API keys or OAuth on Grok. Egress
+// validates header syntax, template placeholders, and blocked credential,
+// session, and framing names.
 //
 // Write validation normalizes names and {{...}} placeholders before duplicate
 // detection so each accepted header retains one value after conversion between

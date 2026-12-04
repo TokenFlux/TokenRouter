@@ -12,11 +12,11 @@ import {
 
 describe('cnSupportsNativeResponses', () => {
   // The capability helper receives supported and unsupported CN platform names. It must
-  // report Responses support only for DeepSeek and Kimi within the platforms exercised by
-  // this test.
-  it('is true for DeepSeek and Kimi only', () => {
+  // report Responses support for DeepSeek, Kimi, and MiniMax while rejecting GLM and OpenAI.
+  it('is true for DeepSeek, Kimi, and MiniMax', () => {
     expect(cnSupportsNativeResponses('deepseek')).toBe(true)
     expect(cnSupportsNativeResponses('kimi')).toBe(true)
+    expect(cnSupportsNativeResponses('minimax')).toBe(true)
     expect(cnSupportsNativeResponses('zhipu')).toBe(false)
     expect(cnSupportsNativeResponses('openai')).toBe(false)
   })
@@ -64,5 +64,17 @@ describe('defaultCNAdaptiveBaseUrls', () => {
       anthropic: 'https://api.deepseek.com/anthropic',
       responses: 'https://api.deepseek.com',
     })
+  })
+
+  // MiniMax pay-as-you-go and M Plan modes share the domestic forwarding roots for all
+  // three native text protocols when prefilling adaptive endpoint slots.
+  it('includes all three native MiniMax endpoints across payg and M Plan modes', () => {
+    for (const mode of ['payg', 'coding'] as const) {
+      expect(defaultCNAdaptiveBaseUrls('minimax', mode)).toEqual({
+        chat_completions: 'https://api.minimaxi.com/v1',
+        anthropic: 'https://api.minimaxi.com/anthropic',
+        responses: 'https://api.minimaxi.com/v1',
+      })
+    }
   })
 })

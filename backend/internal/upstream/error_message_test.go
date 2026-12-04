@@ -14,6 +14,7 @@ func TestResponseIndicatesInsufficientBalance(t *testing.T) {
 	positive := []string{
 		`{"error":{"message":"余额不足"}}`,
 		`{"error":{"message":"Insufficient balance"}}`,
+		`{"error":{"type":"insufficient_balance_error","code":"insufficient_balance"}}`,
 		`{"code":"insufficient_credit"}`,
 		`"balance is not enough"`,
 		`"no enough balance"`,

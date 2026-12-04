@@ -31,6 +31,7 @@ func ResponseIndicatesInsufficientBalance(body []byte) bool {
 	s := strings.ToLower(string(body))
 	return strings.Contains(s, "余额不足") ||
 		strings.Contains(s, "insufficient balance") ||
+		strings.Contains(s, "insufficient_balance") ||
 		strings.Contains(s, "insufficient_credit") ||
 		strings.Contains(s, "balance is not enough") ||
 		strings.Contains(s, "no enough balance")

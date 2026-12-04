@@ -324,26 +324,32 @@ describe('BulkEditProviderModal', () => {
   // All selected accounts use the same Chinese vendor and API Key
   // authentication. The header override apply control is visible for each
   // supported vendor in the parameter table.
-  it.each(['kimi', 'zhipu', 'deepseek'])('全部目标为 %s API Key 时展示请求头覆写', (platform) => {
-    const wrapper = mountModal({
-      selectedPlatforms: [platform],
-      selectedTypes: ['apikey'],
-    })
+  it.each(['kimi', 'zhipu', 'deepseek', 'minimax'])(
+    '全部目标为 %s API Key 时展示请求头覆写',
+    (platform) => {
+      const wrapper = mountModal({
+        selectedPlatforms: [platform],
+        selectedTypes: ['apikey'],
+      })
 
-    expect(wrapper.find('#bulk-edit-header-override-enabled').exists()).toBe(true)
-  })
+      expect(wrapper.find('#bulk-edit-header-override-enabled').exists()).toBe(true)
+    },
+  )
 
   // All selected accounts use a Chinese vendor with OAuth authentication. The
   // header override apply control is absent for each vendor despite matching
   // its supported platform name.
-  it.each(['kimi', 'zhipu', 'deepseek'])('目标为 %s OAuth 时不展示请求头覆写', (platform) => {
-    const wrapper = mountModal({
-      selectedPlatforms: [platform],
-      selectedTypes: ['oauth'],
-    })
+  it.each(['kimi', 'zhipu', 'deepseek', 'minimax'])(
+    '目标为 %s OAuth 时不展示请求头覆写',
+    (platform) => {
+      const wrapper = mountModal({
+        selectedPlatforms: [platform],
+        selectedTypes: ['oauth'],
+      })
 
-    expect(wrapper.find('#bulk-edit-header-override-enabled').exists()).toBe(false)
-  })
+      expect(wrapper.find('#bulk-edit-header-override-enabled').exists()).toBe(false)
+    },
+  )
 
   // Model restriction is selected for editing with an empty whitelist.
   // Submission includes both an empty mapping and an empty whitelist,

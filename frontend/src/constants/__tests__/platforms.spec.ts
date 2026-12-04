@@ -18,6 +18,7 @@ const concretePlatforms = [
   'kimi',
   'zhipu',
   'deepseek',
+  'minimax',
   'jev',
   'opencode',
 ]

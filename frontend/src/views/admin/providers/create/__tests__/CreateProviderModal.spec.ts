@@ -580,6 +580,13 @@ describe('CreateProviderModal OpenAI provider options', () => {
       anthropic: 'https://api.deepseek.com/anthropic',
       responses: 'https://api.deepseek.com',
     },
+    {
+      label: 'MiniMax',
+      platform: 'minimax',
+      base: 'https://api.minimaxi.com/v1',
+      anthropic: 'https://api.minimaxi.com/anthropic',
+      responses: 'https://api.minimaxi.com/v1',
+    },
   ])(
     '$label 默认提交完整 adaptive 端点',
     async ({ label, platform, base, anthropic, responses }) => {
@@ -610,6 +617,35 @@ describe('CreateProviderModal OpenAI provider options', () => {
       })
     },
   )
+
+  // Selecting M Plan on MiniMax stores the coding provider_mode while retaining all three
+  // domestic native protocol endpoints for submission.
+  it('MiniMax 选择 M Plan 后提交 coding 模式与完整原生端点', async () => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'MiniMax')
+    await selectButtonByText(wrapper, 'admin.providers.cnProviders.providerMode.mPlan')
+    await wrapper.get('form#create-provider-form input[type="text"]').setValue('MiniMax M Plan')
+    await wrapper.get('form#create-provider-form input[type="password"]').setValue('sk-cp-test')
+
+    await wrapper.get('form#create-provider-form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(createProviderMock).toHaveBeenCalledTimes(1)
+    expect(createProviderMock.mock.calls[0]?.[0]).toMatchObject({
+      platform: 'minimax',
+      type: 'apikey',
+      credentials: {
+        provider_mode: 'coding',
+        upstream_protocols: ['anthropic_messages', 'openai_responses', 'openai_chat_completions'],
+        base_url: 'https://api.minimaxi.com/v1',
+        api_base_urls: {
+          chat_completions: 'https://api.minimaxi.com/v1',
+          anthropic: 'https://api.minimaxi.com/anthropic',
+          responses: 'https://api.minimaxi.com/v1',
+        },
+      },
+    })
+  })
 
   // Both Kimi billing modes permit native Responses selection. The submitted
   // protocol set and endpoint must follow the selected mode without restoring deselected native protocols.
@@ -1114,6 +1150,38 @@ describe('OpenCode provider creation', () => {
     await wrapper.setProps({ show: true })
     await flushPromises()
     expect(adminAPI.settings.getWebSearchEmulationConfig).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  // Selecting a MiniMax Global preset in the adaptive request tab must synchronize untouched
+  // official slots to api.minimax.io while keeping M Plan billing mode and custom relays intact.
+  it('applies MiniMax Global presets across untouched adaptive slots without changing M Plan mode', async () => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'MiniMax')
+    await wrapper.get('[data-testid="provider-mode-coding"]').trigger('click')
+    await wrapper.get('form#create-provider-form input[type="text"]').setValue('minimax-global')
+    await wrapper.get('form#create-provider-form input[type="password"]').setValue('sk-cp-test')
+    await wrapper
+      .get('[data-testid="provider-endpoint-anthropic"]')
+      .setValue('https://relay.example.com/anthropic')
+
+    const globalChatPreset = wrapper
+      .findAll('[data-testid="cn-base-url-preset"]')
+      .find((btn) => btn.text().includes('MiniMax M Plan Global (api.minimax.io/v1)'))
+    expect(globalChatPreset).toBeDefined()
+    await globalChatPreset!.trigger('click')
+
+    await wrapper.get('form#create-provider-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(createProviderMock.mock.calls[0]?.[0]?.credentials).toMatchObject({
+      provider_mode: 'coding',
+      base_url: 'https://api.minimax.io/v1',
+      api_base_urls: {
+        chat_completions: 'https://api.minimax.io/v1',
+        anthropic: 'https://relay.example.com/anthropic',
+        responses: 'https://api.minimax.io/v1',
+      },
+    })
     wrapper.unmount()
   })
 })

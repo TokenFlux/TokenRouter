@@ -86,11 +86,11 @@ func TestEffectiveUpstreamUsageConfigDerouter(t *testing.T) {
 	}
 }
 
-// TestEffectiveUpstreamUsageConfigPlatformAdapters resolves Kimi, Zhipu, and
-// DeepSeek and OpenCode providers whose saved settings request a generic relay
-// format and enable queries. Platform and mode must select the fixed adapter
-// and management root, and modes without a format must resolve to an empty
-// disabled adapter.
+// TestEffectiveUpstreamUsageConfigPlatformAdapters resolves Kimi, Zhipu,
+// MiniMax, DeepSeek, and OpenCode providers whose saved settings request a
+// generic relay format and enable queries. Platform and mode must select the
+// fixed adapter and management root, and modes without a format must resolve to
+// an empty disabled adapter.
 func TestEffectiveUpstreamUsageConfigPlatformAdapters(t *testing.T) {
 	const override = "https://usage.example.test/prefix"
 	tests := []struct {
@@ -105,6 +105,8 @@ func TestEffectiveUpstreamUsageConfigPlatformAdapters(t *testing.T) {
 		{"kimi payg", PlatformKimi, ProviderModePayG, "", UpstreamUsageQueryConfig{Enabled: true, Adapter: UpstreamUsageAdapterKimiBalance}, true},
 		{"zhipu coding", PlatformZhipu, ProviderModeCoding, "", UpstreamUsageQueryConfig{Enabled: true, Adapter: UpstreamUsageAdapterZhipuCoding}, true},
 		{"zhipu payg", PlatformZhipu, ProviderModePayG, "", UpstreamUsageQueryConfig{}, true},
+		{"minimax coding", PlatformMinimax, ProviderModeCoding, "", UpstreamUsageQueryConfig{Enabled: true, Adapter: UpstreamUsageAdapterMinimaxCoding}, true},
+		{"minimax payg", PlatformMinimax, ProviderModePayG, "", UpstreamUsageQueryConfig{}, true},
 		{"deepseek", PlatformDeepseek, ProviderModePayG, "", UpstreamUsageQueryConfig{Enabled: true, Adapter: UpstreamUsageAdapterDeepseekBalance}, true},
 		{"opencode go default root", PlatformOpenCode, ProviderModeGo, "", UpstreamUsageQueryConfig{Enabled: true, Adapter: UpstreamUsageAdapterOpenCodeGo, BaseURL: OpenCodeGoUsageDefaultBaseURL}, true},
 		{"opencode go override", PlatformOpenCode, ProviderModeGo, override, UpstreamUsageQueryConfig{Enabled: true, Adapter: UpstreamUsageAdapterOpenCodeGo, BaseURL: override}, true},

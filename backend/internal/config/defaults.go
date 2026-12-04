@@ -91,6 +91,7 @@ func defaultConfig() Config {
 		"api.deepseek.com",
 		"api.typesafe.ai",
 		"api.minimaxi.com",
+		"api.minimax.io",
 		"generativelanguage.googleapis.com",
 		"cloudcode-pa.googleapis.com",
 		"*.openai.azure.com",

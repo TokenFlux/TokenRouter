@@ -152,8 +152,8 @@ describe('isHeaderOverrideCapable', () => {
   // CN providers are checked for header override eligibility across API-key and OAuth
   // credential types. Each tested platform must accept API-key overrides and reject the
   // corresponding OAuth combination.
-  it('kimi/zhipu/deepseek only support apikey providers', () => {
-    for (const platform of ['kimi', 'zhipu', 'deepseek']) {
+  it('kimi/zhipu/deepseek/minimax only support apikey providers', () => {
+    for (const platform of ['kimi', 'zhipu', 'deepseek', 'minimax']) {
       expect(isHeaderOverrideCapable(platform, 'apikey')).toBe(true)
       expect(isHeaderOverrideCapable(platform, 'oauth')).toBe(false)
     }

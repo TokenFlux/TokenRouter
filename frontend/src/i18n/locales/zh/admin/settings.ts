@@ -589,13 +589,12 @@ export default {
       description: '控制 API Key 的调度行为',
       providerSchedulingThresholdsTitle: '平台提供商自动停调阈值',
       providerSchedulingThresholdsDescription:
-        '提供商当前原生用量窗口（OpenAI Codex/Anthropic 会话，或 Grok 请求/Token 利用率）达到该百分比时，将临时移出调度，直到窗口重置。填 100 表示禁用。',
+        '提供商当前原生用量窗口（OpenAI Codex、Anthropic 会话、Grok 请求或 Token 利用率，以及 Kimi、智谱、MiniMax 的套餐窗口）达到该百分比时，将临时移出调度，直到窗口重置。填 100 表示禁用。',
       providerSchedulingThresholdsGlobalHint:
         '这是平台全部提供商的系统默认值，可在提供商编辑页为单个提供商覆盖。',
       providerSchedulingThresholdsDisabledHint:
         '100 表示禁用平台自动停调；1-99 表示达到对应利用率后暂停调度。',
-      providerSchedulingThresholdsRangeHint:
-        '整数 1-100（百分比），仅适用于 OpenAI、Anthropic 和 Grok。',
+      providerSchedulingThresholdsRangeHint: '整数 1-100（百分比），适用于上方列出的平台。',
       advancedTitle: '通用高级调度器',
       advancedDescription:
         '高级调度器按分组启用，使用通用候选评分、Top-K 加权和运行时错误率与首 token 延迟反馈。未启用高级调度器的分组继续使用基础调度器。',

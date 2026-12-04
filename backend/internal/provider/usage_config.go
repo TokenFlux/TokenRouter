@@ -243,12 +243,12 @@ func IsKnownUpstreamUsageAdapter(name string) bool {
 }
 
 // PlatformUsageAdapter reports the query format selected by a provider's
-// platform and mode. fixed is true for Kimi, Zhipu, and DeepSeek and OpenCode
-// providers, whose saved generic adapter choice is ignored; other platforms and
-// nil return "", false and use the administrator's choice.
+// platform and mode. fixed is true for Kimi, Zhipu, DeepSeek, MiniMax, and
+// OpenCode providers, whose saved generic adapter choice is ignored; other
+// platforms and nil return "", false and use the administrator's choice.
 //
 // A fixed result with an empty name means the current mode has no registered
-// query format, such as Zhipu or OpenCode pay-as-you-go.
+// query format, such as Zhipu, MiniMax, or OpenCode pay-as-you-go.
 // EffectiveUpstreamUsageConfig resolves that case as disabled, and query
 // execution reports it as unsupported before sending a request.
 func PlatformUsageAdapter(provider *Record) (name string, fixed bool) {

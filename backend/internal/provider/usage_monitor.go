@@ -310,7 +310,7 @@ func (s *UsageMonitor) RunOnce(parents ...context.Context) {
 // listing is logged and other declared platforms are still examined.
 func (s *UsageMonitor) monitorCandidates(ctx context.Context) []Record {
 	result := make([]Record, 0)
-	for _, platform := range usageMonitorPlatforms() {
+	for _, platform := range UsageMonitorPlatforms() {
 		if ctx.Err() != nil {
 			return result
 		}

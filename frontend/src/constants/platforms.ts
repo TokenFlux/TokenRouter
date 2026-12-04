@@ -24,6 +24,7 @@ export const CONCRETE_PLATFORM_OPTIONS = [
   { value: 'kimi', label: 'Kimi' },
   { value: 'zhipu', label: 'Zhipu GLM' },
   { value: 'deepseek', label: 'DeepSeek' },
+  { value: 'minimax', label: 'MiniMax' },
   { value: 'jev', label: 'Jev' },
   { value: 'opencode', label: 'OpenCode' },
 ] as const satisfies readonly PlatformOption<ProviderPlatform>[]

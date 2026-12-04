@@ -19,6 +19,8 @@ describe('modelAuthor', () => {
     ['grok-imagine-image-2.0', 'xAI'],
     ['bailian/GLM-5.3', 'Z.AI'],
     ['self-deployed/kimi-k3', 'Moonshot AI'],
+    ['MiniMax-M2.7', 'MiniMax'],
+    ['openrouter/abab6.5s-chat', 'MiniMax'],
     ['qwen3.8-max', 'Alibaba'],
     ['jev-preview', 'TypeSafe AI'],
   ])('attributes %s to %s', (modelId, author) => {

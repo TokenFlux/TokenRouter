@@ -110,8 +110,8 @@ func UsageMonitorIdentityFingerprint(provider *Record) string {
 	}
 	queryConfig, err := EffectiveUpstreamUsageConfig(provider)
 	// Configuration merging compares this identity to decide whether a Kimi,
-	// Zhipu, or DeepSeek snapshot still belongs to the record. Query-validation
-	// failure therefore supplies the empty identity marker.
+	// Zhipu, DeepSeek, or MiniMax snapshot still belongs to the record.
+	// Query-validation failure therefore supplies the empty identity marker.
 	if err != nil {
 		return ""
 	}

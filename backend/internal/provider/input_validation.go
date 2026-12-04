@@ -54,7 +54,7 @@ func NormalizeTextEndpointCredentials(provider *Record, isCreate bool) error {
 		return nil
 	}
 	if provider.Type != ProviderTypeAPIKey {
-		return infraerrors.BadRequest("CN_PROVIDER_PROVIDER_TYPE_INVALID", "Kimi, Zhipu, and DeepSeek require API Key credentials")
+		return infraerrors.BadRequest("CN_PROVIDER_PROVIDER_TYPE_INVALID", "Kimi, Zhipu, DeepSeek, and MiniMax require API Key credentials")
 	}
 	if provider.Credentials == nil {
 		provider.Credentials = make(map[string]any)
@@ -88,7 +88,7 @@ func NormalizeTextEndpointCredentials(provider *Record, isCreate bool) error {
 		// legacy selection that cannot be served before it is saved as provider
 		// configuration.
 		if !provider.SupportsAPIKeyResponses() {
-			return infraerrors.BadRequest("CN_PROVIDER_PROTOCOL_INVALID", "only DeepSeek and Kimi support Responses protocol")
+			return infraerrors.BadRequest("CN_PROVIDER_PROTOCOL_INVALID", "only DeepSeek, Kimi, and MiniMax support Responses protocol")
 		}
 	default:
 		return infraerrors.BadRequest("CN_PROVIDER_PROTOCOL_INVALID", "api_protocol is unsupported")

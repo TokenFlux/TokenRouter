@@ -22,6 +22,8 @@ describe('effective upstream usage configuration', () => {
     ['kimi', 'payg', 'sub2api', 'kimi_balance'],
     ['zhipu', 'coding', 'sub2api', 'zhipu_coding'],
     ['zhipu', 'payg', 'sub2api', null],
+    ['minimax', 'coding', 'sub2api', 'minimax_coding'],
+    ['minimax', 'payg', 'sub2api', null],
     ['deepseek', 'payg', 'sub2api', 'deepseek_balance'],
     ['openai', undefined, 'derouter', 'derouter'],
     ['openai', undefined, 'new_api', 'new_api'],

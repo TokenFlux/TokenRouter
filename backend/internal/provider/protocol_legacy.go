@@ -10,22 +10,22 @@ import (
 
 // protocol_legacy.go translates legacy protocol settings and preserves endpoint
 // selections during credential updates. Legacy protocol settings express text
-// routing and workloads separately from native selections. Kimi, Zhipu, and
-// DeepSeek adaptive mode enumerates available native protocols, while fixed
-// variants produce one text identifier. OpenAI API-key workload and endpoint
-// settings filter its native options before that selection is saved.
+// routing and workloads separately from native selections. Kimi, Zhipu,
+// DeepSeek, and MiniMax adaptive mode enumerates available native protocols,
+// while fixed variants produce one text identifier. OpenAI API-key workload and
+// endpoint settings filter its native options before that selection is saved.
 //
 // A legacy edit to an already unified provider replaces text protocols and,
 // when workload keys are supplied, embeddings. Independent media selections
 // remain present. A credential replacement with no legacy keys carries forward
 // omitted unified protocols and endpoint slots; supplied values, including nil,
-// express caller intent. Endpoint migration copies fixed Kimi, Zhipu, and
-// DeepSeek base addresses into missing slots before removing old fields, so the
-// saved set and its addresses survive the representation change together.
+// express caller intent. Endpoint migration copies fixed Kimi, Zhipu, DeepSeek,
+// and MiniMax base addresses into missing slots before removing old fields, so
+// the saved set and its addresses survive the representation change together.
 
 // LegacyUpstreamProtocols returns a new selection derived from legacy settings
-// for a nonnil record. Kimi, Zhipu, and DeepSeek modes use exact enum matching:
-// adaptive uses all native options, recognized fixed modes choose one
+// for a nonnil record. Kimi, Zhipu, DeepSeek, and MiniMax modes use exact enum
+// matching: adaptive uses all native options, recognized fixed modes choose one
 // identifier, and other values use Chat. This read helper does not validate
 // platform compatibility of fixed variants.
 //
@@ -36,7 +36,7 @@ import (
 // validation responsible for rejecting any unsupported selected identifier.
 func (r *Record) LegacyUpstreamProtocols(legacyMode string) []capability.ProtocolID {
 	options := r.NativeProtocolOptions()
-	// Fixed Kimi, Zhipu, and DeepSeek legacy variants declare one text
+	// Fixed Kimi, Zhipu, DeepSeek, and MiniMax legacy variants declare one text
 	// protocol, while adaptive variants enumerate platform options. Save
 	// validation separately rejects unsupported fixed choices.
 	if r.HasProtocolEndpointDefaults() {
@@ -177,11 +177,11 @@ func PreserveProtocolCredentials(existing, incoming map[string]any) map[string]a
 	return out
 }
 
-// MigrateLegacyProtocolCredentials transfers fixed Kimi, Zhipu, and DeepSeek
-// endpoints and removes legacy selection fields from a nonnil candidate after
-// its unified set has been validated and assigned. For nonempty legacy modes
-// other than exact adaptive, a trimmed base URL fills a missing slot keyed by
-// the stored legacy spelling.
+// MigrateLegacyProtocolCredentials transfers fixed Kimi, Zhipu, DeepSeek, and
+// MiniMax endpoints and removes legacy selection fields from a nonnil candidate
+// after its unified set has been validated and assigned. For nonempty legacy
+// modes other than exact adaptive, a trimmed base URL fills a missing slot
+// keyed by the stored legacy spelling.
 //
 // Existing slot presence wins, including an empty or nil value. The slot map
 // and Extra are shallow-copied, while credential deletions mutate the
@@ -190,8 +190,8 @@ func PreserveProtocolCredentials(existing, incoming map[string]any) map[string]a
 // no protocol or URL validation; NormalizeProviderProtocols owns the ordered
 // save path.
 func MigrateLegacyProtocolCredentials(provider *Record) {
-	// A fixed Kimi, Zhipu, and DeepSeek base belongs to its stored legacy
-	// variant. Copy it into a missing protocol slot before deleting
+	// A fixed Kimi, Zhipu, DeepSeek, or MiniMax base belongs to its stored
+	// legacy variant. Copy it into a missing protocol slot before deleting
 	// api_protocol, preserving any explicitly present slot value.
 	if provider.HasProtocolEndpointDefaults() {
 		legacy := provider.GetCredential("api_protocol")

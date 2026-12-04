@@ -80,6 +80,8 @@ func TestAdaptiveProtocolBaseURLs(t *testing.T) {
 		{"zhipu payg", capability.PlatformZhipu, ProviderModePayG, DefaultZhipuPayGBaseURL, DefaultZhipuAnthropicBaseURL, DefaultZhipuPayGBaseURL},
 		{"zhipu coding", capability.PlatformZhipu, ProviderModeCoding, DefaultZhipuCodingBaseURL, DefaultZhipuAnthropicBaseURL, DefaultZhipuCodingBaseURL},
 		{"deepseek", capability.PlatformDeepseek, ProviderModePayG, DefaultDeepseekBaseURL, DefaultDeepseekAnthropicBaseURL, DefaultDeepseekBaseURL},
+		{"minimax payg", capability.PlatformMinimax, ProviderModePayG, DefaultMinimaxBaseURL, DefaultMinimaxAnthropicBaseURL, DefaultMinimaxBaseURL},
+		{"minimax coding", capability.PlatformMinimax, ProviderModeCoding, DefaultMinimaxBaseURL, DefaultMinimaxAnthropicBaseURL, DefaultMinimaxBaseURL},
 	}
 
 	for _, tc := range cases {
@@ -292,16 +294,79 @@ func TestSupportsHTTPResponsesContinuation(t *testing.T) {
 // retain separate platform choices and never leak into a selected Chat route.
 func TestResponsesOperationPoliciesResolveSelectedProtocol(t *testing.T) {
 	t.Parallel()
-	for _, platform := range []string{PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformOpenAI, PlatformOpenCode} {
+	for _, platform := range []string{PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMinimax, PlatformOpenAI, PlatformOpenCode} {
 		for _, protocol := range []capability.ProtocolID{capability.ProtocolOpenAIResponses, capability.ProtocolOpenAIChatCompletions} {
 			t.Run(platform+"/"+string(protocol), func(t *testing.T) {
 				target := ProtocolTarget{Record: &Record{Platform: platform, Type: ProviderTypeAPIKey, Credentials: map[string]any{UpstreamProtocolsKey: []string{}}}, Protocol: protocol}
 				responses := protocol == capability.ProtocolOpenAIResponses
-				slots := responses && (platform == PlatformKimi || platform == PlatformDeepseek)
+				slots := responses && (platform == PlatformKimi || platform == PlatformDeepseek || platform == PlatformMinimax)
 				require.Equal(t, slots, target.UsesResponsesEndpointSlots())
 				require.Equal(t, slots, target.UsesStatelessResponses())
-				require.Equal(t, responses && platform == PlatformDeepseek, target.RequiresResponsesClientToolEncoding())
+				require.Equal(t, responses && (platform == PlatformDeepseek || platform == PlatformMinimax), target.RequiresResponsesClientToolEncoding())
 			})
 		}
 	}
+}
+
+// TestMinimaxDisabledChatResolvesEnabledSlotBaseURL configures unified MiniMax
+// records that disable Chat Completions while keeping prefilled Mainland China
+// defaults on disabled slots. Usage and model-catalogue lookups must resolve
+// Global or custom relay roots from enabled Messages or Responses slots, while
+// Chat-enabled records continue reading the Chat slot directly.
+func TestMinimaxDisabledChatResolvesEnabledSlotBaseURL(t *testing.T) {
+	t.Parallel()
+
+	globalAnthropicOnly := &Record{
+		Platform: PlatformMinimax,
+		Type:     ProviderTypeAPIKey,
+		Credentials: map[string]any{
+			"api_key":       "sk-cp-test",
+			"provider_mode": ProviderModeCoding,
+			UpstreamProtocolsKey: []string{
+				string(capability.ProtocolAnthropicMessages),
+			},
+			"api_base_urls": map[string]any{
+				APIProtocolChatCompletions: DefaultMinimaxBaseURL,
+				APIProtocolAnthropic:       "https://api.minimax.io/anthropic",
+				APIProtocolResponses:       DefaultMinimaxBaseURL,
+			},
+		},
+	}
+	require.Equal(t, "https://api.minimax.io", (ProtocolTarget{Record: globalAnthropicOnly}).GetOpenAIBaseURL())
+	require.Equal(t, "https://api.minimax.io", (ProtocolTarget{Record: globalAnthropicOnly}).GetOpenAIFormatBaseURL())
+	require.NotEmpty(t, UsageMonitorIdentityFingerprint(globalAnthropicOnly))
+
+	globalResponsesOnly := &Record{
+		Platform: PlatformMinimax,
+		Type:     ProviderTypeAPIKey,
+		Credentials: map[string]any{
+			"api_key": "sk-api-test",
+			UpstreamProtocolsKey: []string{
+				string(capability.ProtocolOpenAIResponses),
+			},
+			"api_base_urls": map[string]any{
+				APIProtocolChatCompletions: DefaultMinimaxBaseURL,
+				APIProtocolResponses:       "https://api.minimax.io/v1",
+			},
+		},
+	}
+	require.Equal(t, "https://api.minimax.io/v1", (ProtocolTarget{Record: globalResponsesOnly}).GetOpenAIBaseURL())
+	require.Equal(t, "https://api.minimax.io/v1", (ProtocolTarget{Record: globalResponsesOnly}).GetOpenAIFormatBaseURL())
+
+	chatEnabled := &Record{
+		Platform: PlatformMinimax,
+		Type:     ProviderTypeAPIKey,
+		Credentials: map[string]any{
+			"api_key": "sk-api-test",
+			UpstreamProtocolsKey: []string{
+				string(capability.ProtocolOpenAIChatCompletions),
+				string(capability.ProtocolAnthropicMessages),
+			},
+			"api_base_urls": map[string]any{
+				APIProtocolChatCompletions: DefaultMinimaxBaseURL,
+				APIProtocolAnthropic:       "https://api.minimax.io/anthropic",
+			},
+		},
+	}
+	require.Equal(t, DefaultMinimaxBaseURL, (ProtocolTarget{Record: chatEnabled}).GetOpenAIBaseURL())
 }

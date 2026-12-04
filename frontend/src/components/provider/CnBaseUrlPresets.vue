@@ -23,6 +23,8 @@ import { computed } from 'vue'
 import {
   CN_BASE_URL_PRESETS,
   type CnBaseUrlPreset,
+  type CnProviderMode,
+  type CnProviderPlatform,
   type ProviderMode,
 } from '@/components/provider/form/providerEndpoints'
 
@@ -33,7 +35,7 @@ import {
 // props exposes caller-owned inputs used by the template and derived state in this
 // component.
 const props = defineProps<{
-  platform: 'kimi' | 'zhipu' | 'deepseek' // Provider platform identifier.
+  platform: CnProviderPlatform // Provider platform identifier.
 
   // Provider billing mode used for highlighting presets; selecting a preset can change
   // this mode.
@@ -46,6 +48,10 @@ const props = defineProps<{
   // Current address used for exact URL highlighting alongside the selected provider
   // billing mode.
   currentUrl?: string
+
+  // When true, restricts visible presets to the supplied mode and highlights only exact
+  // URL matches so adaptive per-slot controls preserve the selected billing mode.
+  matchMode?: boolean
 }>()
 
 // emit publishes typed draft changes and actions to the parent that owns this component.
@@ -56,20 +62,42 @@ const emit = defineEmits<{
   (e: 'select', preset: CnBaseUrlPreset): void
 }>()
 
-// presets filters the platform address shortcuts by protocol while keeping both
-// pay-as-you-go and coding choices visible.
+// presets filters the platform address shortcuts by protocol and optional billing mode.
 const presets = computed(() => {
-  const all = CN_BASE_URL_PRESETS[props.platform] ?? []
+  let filtered = CN_BASE_URL_PRESETS[props.platform] ?? []
 
-  if (props.protocol == null) return all
-  return all.filter((p) => p.protocol === props.protocol)
+  if (props.protocol != null) {
+    filtered = filtered.filter((p) => p.protocol === props.protocol)
+  }
+  if (props.matchMode && props.mode != null) {
+    filtered = filtered.filter((p) => p.mode === props.mode)
+  }
+  return filtered
 })
 
-// isActive reports whether the preset matches the selected mode or current URL. A mode
-// match highlights every matching preset even when its URL differs from the address
-// input.
-const isActive = (preset: CnBaseUrlPreset) =>
-  (props.mode != null && preset.mode === props.mode) || preset.url === props.currentUrl
+// hasDuplicateModePresets reports whether multiple regional presets share a billing mode
+// within the visible protocol list, requiring URL comparison to disambiguate highlighting.
+const hasDuplicateModePresets = computed(() => {
+  const seen = new Set<CnProviderMode>()
+  for (const item of presets.value) {
+    if (seen.has(item.mode)) return true
+    seen.add(item.mode)
+  }
+  return false
+})
+
+// isActive reports whether the preset matches the selected mode or current URL. Adaptive
+// matchMode controls highlight only exact URL matches, while regional presets sharing a
+// billing mode require both mode and URL to match when currentUrl is nonblank.
+const isActive = (preset: CnBaseUrlPreset) => {
+  if (props.matchMode) {
+    return Boolean(props.currentUrl) && preset.url === props.currentUrl
+  }
+  if (hasDuplicateModePresets.value && props.currentUrl) {
+    return (props.mode == null || preset.mode === props.mode) && preset.url === props.currentUrl
+  }
+  return (props.mode != null && preset.mode === props.mode) || preset.url === props.currentUrl
+}
 
 // displayUrl removes an HTTP or HTTPS scheme for compact preset labels.
 const displayUrl = (url: string) => url.replace(/^https?:\/\//i, '')

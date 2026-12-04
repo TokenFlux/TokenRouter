@@ -95,7 +95,7 @@ func (m *ModelAttributeMatch) Validate() error {
 	if m == nil {
 		return nil
 	}
-	if m.Platform != "" && !slices.Contains([]string{"openai", "anthropic", "gemini", "antigravity", "grok", "qoder", "kimi", "zhipu", "deepseek", "jev"}, m.Platform) {
+	if m.Platform != "" && !slices.Contains([]string{"openai", "anthropic", "gemini", "antigravity", "grok", "qoder", "kimi", "zhipu", "deepseek", "minimax", "jev"}, m.Platform) {
 		return fmt.Errorf("unknown platform %q", m.Platform)
 	}
 	if m.ProviderType != "" && !slices.Contains([]string{"apikey", "oauth", "setup-token", "bedrock", "service_account", "cosy", "upstream"}, m.ProviderType) {

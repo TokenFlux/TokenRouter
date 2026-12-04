@@ -33,6 +33,8 @@ func TestPlatformPolicyModes(t *testing.T) {
 		{PlatformZhipu, ProviderModeCoding, DefaultZhipuCodingBaseURL, DefaultZhipuAnthropicBaseURL, UpstreamUsageAdapterZhipuCoding, PlatformZhipu, false},
 		{PlatformDeepseek, ProviderModePayG, DefaultDeepseekBaseURL, DefaultDeepseekAnthropicBaseURL, UpstreamUsageAdapterDeepseekBalance, "", false},
 		{PlatformDeepseek, ProviderModeCoding, DefaultDeepseekBaseURL, DefaultDeepseekAnthropicBaseURL, "", "", true},
+		{PlatformMinimax, ProviderModePayG, DefaultMinimaxBaseURL, DefaultMinimaxAnthropicBaseURL, "", "", false},
+		{PlatformMinimax, ProviderModeCoding, DefaultMinimaxBaseURL, DefaultMinimaxAnthropicBaseURL, UpstreamUsageAdapterMinimaxCoding, PlatformMinimax, false},
 	}
 	for _, test := range cases {
 		t.Run(test.platform+"/"+test.mode, func(t *testing.T) {
@@ -74,6 +76,7 @@ func TestPlatformPoliciesDoNotInferUnrelatedCapabilities(t *testing.T) {
 		{PlatformKimi, true, true, true, true, true, true},
 		{PlatformDeepseek, true, true, true, true, true, true},
 		{PlatformZhipu, false, false, true, true, true, true},
+		{PlatformMinimax, true, true, true, true, true, true},
 		{PlatformOpenAI, true, false, false, false, true, false},
 		{PlatformOpenCode, true, false, false, false, false, false},
 		{PlatformAnthropic, false, false, false, false, false, false},

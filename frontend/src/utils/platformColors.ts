@@ -21,6 +21,7 @@ export type Platform =
   | 'kimi'
   | 'zhipu'
   | 'deepseek'
+  | 'minimax'
   | 'jev'
   | 'opencode'
 
@@ -42,6 +43,7 @@ const BADGE_LIGHT: Record<Platform, string> = {
   kimi: 'bg-pink-500/10 text-pink-600 dark:bg-pink-500/10 dark:text-pink-300',
   zhipu: 'bg-indigo-500/10 text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-300',
   deepseek: 'bg-teal-500/10 text-teal-600 dark:bg-teal-500/10 dark:text-teal-300',
+  minimax: 'bg-rose-500/10 text-rose-600 dark:bg-rose-500/10 dark:text-rose-300',
 }
 
 /**
@@ -60,6 +62,7 @@ const TEXT: Record<Platform, string> = {
   kimi: 'text-pink-600 dark:text-pink-400',
   zhipu: 'text-indigo-600 dark:text-indigo-400',
   deepseek: 'text-teal-600 dark:text-teal-400',
+  minimax: 'text-rose-600 dark:text-rose-400',
 }
 const TEXT_DEFAULT = 'text-primary-600 dark:text-primary-400'
 
@@ -79,6 +82,7 @@ const ICON: Record<Platform, string> = {
   kimi: 'text-pink-500 dark:text-pink-400',
   zhipu: 'text-indigo-500 dark:text-indigo-400',
   deepseek: 'text-teal-500 dark:text-teal-400',
+  minimax: 'text-rose-500 dark:text-rose-400',
 }
 const ICON_DEFAULT = 'text-primary-500 dark:text-primary-400'
 
@@ -106,6 +110,8 @@ const CHOICE_SELECTED: Record<Platform, string> = {
     'border-indigo-500 bg-indigo-50 ring-1 ring-indigo-500 dark:border-indigo-500/60 dark:bg-indigo-500/10 dark:ring-indigo-500/60',
   deepseek:
     'border-teal-500 bg-teal-50 ring-1 ring-teal-500 dark:border-teal-500/60 dark:bg-teal-500/10 dark:ring-teal-500/60',
+  minimax:
+    'border-rose-500 bg-rose-50 ring-1 ring-rose-500 dark:border-rose-500/60 dark:bg-rose-500/10 dark:ring-rose-500/60',
 }
 const CHOICE_SELECTED_DEFAULT =
   'border-primary-500 bg-primary-50 ring-1 ring-primary-500 dark:border-primary-500/60 dark:bg-primary-500/8 dark:ring-primary-500/60'
@@ -126,6 +132,7 @@ const SOLID: Record<Platform, string> = {
   kimi: 'bg-pink-500 text-white',
   zhipu: 'bg-indigo-500 text-white',
   deepseek: 'bg-teal-500 text-white',
+  minimax: 'bg-rose-500 text-white',
 }
 const SOLID_DEFAULT = 'bg-primary-600 text-white'
 

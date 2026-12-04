@@ -1,19 +1,19 @@
 # 上游提供商能力矩阵
 
-本文汇总 TokenRouter 11 个平台、7 类提供商与公开网关协议的支持等级，作为查找提供商能力的总入口。认证、协议转换、限流和诊断细节见各平台文档；数据导入器能保存的历史组合不代表正式支持。
+本文汇总 TokenRouter 12 个平台、7 类提供商与公开网关协议的支持等级，作为查找提供商能力的总入口。认证、协议转换、限流和诊断细节见各平台文档；数据导入器能保存的历史组合不代表正式支持。
 
 ## 章节导航
 
 - [支持等级](#支持等级)：矩阵中各等级的含义。
-- [提供商支持矩阵](#提供商支持矩阵)：11 个平台与 7 类提供商的对应关系。
-- [Kimi、Zhipu 与 DeepSeek 平台规则](#cn_provider_protocols)：国产平台模式、协议集合与特殊转换。
+- [提供商支持矩阵](#提供商支持矩阵)：12 个平台与 7 类提供商的对应关系。
+- [Kimi、Zhipu、DeepSeek 与 MiniMax 平台规则](#cn_provider_protocols)：国产平台模式、协议集合与特殊转换。
 - [公开网关协议](#public_gateway_protocols)：客户端入口与平台支持范围。
 - [跨层约束](#跨层约束)：提供商已创建却无法被调度的常见原因。
 - [已移除的接入方式](#已移除的接入方式)：历史类型的停用与替代方案。
 
 ## 支持等级
 
-后端常量定义 11 个平台（`anthropic`、`openai`、`gemini`、`antigravity`、`grok`、`qoder`、`kimi`、`zhipu`、`deepseek`、`jev`、`opencode`）与 7 类提供商（`oauth`、`setup-token`、`apikey`、`upstream`、`bedrock`、`service_account`、`cosy`）：
+后端常量定义 12 个平台（`anthropic`、`openai`、`gemini`、`antigravity`、`grok`、`qoder`、`kimi`、`zhipu`、`deepseek`、`minimax`、`jev`、`opencode`）与 7 类提供商（`oauth`、`setup-token`、`apikey`、`upstream`、`bedrock`、`service_account`、`cosy`）：
 
 - 正式支持：管理端提供创建或授权流程，运行时具备完整的凭据、转发与维护实现。
 - 兼容保留：通用创建或导入层可保存，但平台能力不完整，管理端不推荐。
@@ -35,22 +35,24 @@
 | Kimi | 不支持 | 不支持 | 正式支持 | 不支持 | 不支持 | 不支持 | 不支持 |
 | Zhipu | 不支持 | 不支持 | 正式支持 | 不支持 | 不支持 | 不支持 | 不支持 |
 | DeepSeek | 不支持 | 不支持 | 正式支持 | 不支持 | 不支持 | 不支持 | 不支持 |
+| MiniMax | 不支持 | 不支持 | 正式支持 | 不支持 | 不支持 | 不支持 | 不支持 |
 | OpenCode | 不支持 | 不支持 | 正式支持 | 不支持 | 不支持 | 不支持 | 不支持 |
 | Jev | 不支持 | 不支持 | 正式支持 | 不支持 | 不支持 | 不支持 | 不支持 |
 
 API Key 上游用量查询摘要（详情见 [API Key 上游用量查询](upstream_usage.md)）：
 
-- 兼容上游默认使用 Sub2API 适配器，New API、Zivv 与 derouter.ai Account Key 需手动选择；Kimi、Zhipu、DeepSeek 按平台与 `provider_mode` 自动绑定固定只读适配器（Zhipu `payg` 无公开余额协议）。
+- 兼容上游默认使用 Sub2API 适配器，New API、Zivv 与 derouter.ai Account Key 需手动选择；Kimi、Zhipu、DeepSeek、MiniMax 按平台与 `provider_mode` 自动绑定固定只读适配器（Zhipu 与 MiniMax 的 `payg` 无推理 Key 余额协议）。
 - 手动查询错误仅影响展示，不影响转发资格；仅手动开启周期监控时才写入统一快照并触发临时停调。
 
 <a id="cn_provider_protocols"></a>
-## Kimi、Zhipu 与 DeepSeek 平台规则
+## Kimi、Zhipu、DeepSeek 与 MiniMax 平台规则
 
 | 平台 | 允许提供商类型 | 支持模式（`provider_mode`） | 原生协议集合（`credentials.upstream_protocols`） | 特殊规则 |
 | --- | --- | --- | --- | --- |
 | Kimi | `apikey` | `payg`、`coding` | Messages、Responses、Chat | 表单默认全选，可全部关闭 |
 | Zhipu | `apikey` | `payg`、`coding` | Messages、Chat | `payg` 不支持余额查询 |
 | DeepSeek | `apikey` | `payg`（历史 `coding` 仅兼容读取，保存报错） | Messages、Responses、Chat、Alpha Search、DeepSeek Search / Fetch / OCR / TTS / ASR | 原生 Chat 发送前将 `developer` 指令转为 `system`（文本分片用空行拼接，保留位置）；故障转移从原请求重建；独立工具与 Alpha Search 沿用 DeepSeek 根地址并在 `429` 时跳过模型级冷却 |
+| MiniMax | `apikey` | `payg`、`coding`（界面展示为 M Plan） | Messages、Responses、Chat | 国内与国际站点默认使用 `api.minimaxi.com` 并提供 `api.minimax.io` 预设；Responses 无状态执行并对非函数客户端工具执行降级还原；`payg` 不支持余额查询 |
 
 补充约定：
 
@@ -65,8 +67,8 @@ API Key 上游用量查询摘要（详情见 [API Key 上游用量查询](upstre
 | 协议族或入口 | 支持情况 | 参考文档 |
 | --- | --- | --- |
 | Anthropic Messages（`/v1/messages`） | 分组允许后选组内匹配模型的提供商，按实际提供商原生转发或转换 | [网关请求生命周期](../architecture/gateway_request_lifecycle.md) |
-| Anthropic count_tokens（`/v1/messages/count_tokens`） | Anthropic/OpenAI/Gemini 走各自路径；Grok/OpenCode/Kimi/Zhipu/DeepSeek 本地估算；Antigravity/Qoder 返回 404；Bedrock 不支持 | 各平台文档 |
-| OpenAI Responses（`/v1/responses` 及子路径） | 除 Jev 外 10 个平台支持；Kimi/Zhipu 不要求上游原生 Responses；DeepSeek 可选原生 `/responses`；Qoder 不支持子路径与 WS | [OpenAI 上游](openai_upstream.md) |
+| Anthropic count_tokens（`/v1/messages/count_tokens`） | Anthropic/OpenAI/Gemini 走各自路径；Grok/OpenCode/Kimi/Zhipu/DeepSeek/MiniMax 本地估算；Antigravity/Qoder 返回 404；Bedrock 不支持 | 各平台文档 |
+| OpenAI Responses（`/v1/responses` 及子路径） | 除 Jev 外 11 个平台支持；Kimi/Zhipu 不要求上游原生 Responses；DeepSeek 可选原生 `/responses`，MiniMax 支持原生 `/v1/responses`；Qoder 不支持子路径与 WS | [OpenAI 上游](openai_upstream.md) |
 | OpenAI Chat（`/v1/chat/completions`） | 分组允许后按候选原生能力与允许转换路由 | 各平台文档 |
 | 模型与用量（`/v1/models`、`/v1/usage`） | 返回 TokenRouter 本地解析结果，非上游原样转发 | [模型目录与市场](model_catalog_and_marketplace.md) |
 | Embeddings（`/v1/embeddings`） | 仅限启用了 Embeddings 能力的 OpenAI 提供商 | [OpenAI 上游](openai_upstream.md) |

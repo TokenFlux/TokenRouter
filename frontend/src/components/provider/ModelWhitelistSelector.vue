@@ -336,6 +336,7 @@ const upstreamSyncPlatforms = new Set([
   'kimi',
   'zhipu',
   'deepseek',
+  'minimax',
   'jev',
   'opencode',
   'qoder',
