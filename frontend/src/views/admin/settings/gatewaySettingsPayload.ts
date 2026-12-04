@@ -41,6 +41,7 @@ export function buildGatewaySettingsPayload(
     | 'antigravity_user_agent_version'
     | 'openai_codex_user_agent'
     | 'openai_allow_claude_code_codex_plugin'
+    | 'advanced_scheduler_priority_mode'
     | 'advanced_scheduler_sticky_weighted_enabled'
     | 'advanced_scheduler_subscription_priority_enabled'
     | 'advanced_scheduler_ewma_error_rate_alpha'
@@ -91,6 +92,7 @@ export function buildGatewaySettingsPayload(
   | 'openai_codex_user_agent'
   | 'openai_allow_claude_code_codex_plugin'
   | 'user_prompt_replacement_config'
+  | 'advanced_scheduler_priority_mode'
   | 'advanced_scheduler_sticky_weighted_enabled'
   | 'advanced_scheduler_subscription_priority_enabled'
   | 'advanced_scheduler_ewma_error_rate_alpha'
@@ -143,6 +145,7 @@ export function buildGatewaySettingsPayload(
     openai_codex_user_agent: form.openai_codex_user_agent?.trim() || '',
     openai_allow_claude_code_codex_plugin: form.openai_allow_claude_code_codex_plugin,
     user_prompt_replacement_config: normalizeUserPromptReplacementConfigForSave(),
+    advanced_scheduler_priority_mode: form.advanced_scheduler_priority_mode.trim(),
     advanced_scheduler_sticky_weighted_enabled: form.advanced_scheduler_sticky_weighted_enabled,
     advanced_scheduler_subscription_priority_enabled:
       form.advanced_scheduler_subscription_priority_enabled,

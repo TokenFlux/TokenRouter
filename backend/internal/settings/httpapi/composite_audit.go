@@ -645,6 +645,9 @@ func DiffSettings(before *composite.Snapshot, after *composite.Snapshot, beforeA
 	if before.PaymentVisibleMethodWxpayEnabled != after.PaymentVisibleMethodWxpayEnabled {
 		changed = append(changed, "payment_visible_method_wxpay_enabled")
 	}
+	if before.AdvancedSchedulerPriorityMode != after.AdvancedSchedulerPriorityMode {
+		changed = append(changed, "advanced_scheduler_priority_mode")
+	}
 	if before.AdvancedSchedulerStickyWeightedEnabled != after.AdvancedSchedulerStickyWeightedEnabled {
 		changed = append(changed, "advanced_scheduler_sticky_weighted_enabled")
 	}

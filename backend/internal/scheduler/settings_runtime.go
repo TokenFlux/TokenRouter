@@ -20,9 +20,9 @@ import (
 // administrative diagnostics through one short-lived cache. A load reads the
 // complete runtime key set, parses valid overrides, and publishes scalar
 // values with an isolated weight map. Feedback and escape parse failures keep
-// the supplied process values. Invalid sample-size and weight text leaves
-// those overrides absent for later effective-policy resolution, and the two
-// ordinary strategy switches default to false.
+// the supplied process values. Invalid sample-size, weight, and priority-mode
+// text leaves those overrides absent for later effective-policy resolution,
+// and the two ordinary strategy switches default to false.
 //
 // Expired readers coalesce on one singleflight key and wait for the same
 // bounded database operation. That operation survives cancellation of its
@@ -35,6 +35,8 @@ import (
 // The setting keys select persisted scheduler overrides, while the durations
 // bound cache freshness and shared database read work.
 const (
+	// priority pool strategy setting key.
+	SettingKeyAdvancedSchedulerPriorityMode = "advanced_scheduler_priority_mode"
 	// weighted affinity setting key.
 	SettingKeyAdvancedSchedulerStickyWeightedEnabled = "advanced_scheduler_sticky_weighted_enabled"
 	// subscription preference setting key.
@@ -154,6 +156,8 @@ func (s *SettingsRuntime) Load(ctx context.Context, repo RuntimeSettingSource, d
 			}
 		}
 
+		priorityMode := ""
+		priorityModeSet := false
 		stickyWeightedEnabled := false
 		subscriptionPriorityEnabled := false
 		lbTopKOverride := 0
@@ -186,6 +190,7 @@ func (s *SettingsRuntime) Load(ctx context.Context, repo RuntimeSettingSource, d
 					}
 				}
 			}
+			priorityMode, priorityModeSet = ParseAdvancedSchedulerPriorityModeOverride(values[SettingKeyAdvancedSchedulerPriorityMode])
 			stickyWeightedEnabled = strings.EqualFold(strings.TrimSpace(values[SettingKeyAdvancedSchedulerStickyWeightedEnabled]), "true")
 			subscriptionPriorityEnabled = strings.EqualFold(strings.TrimSpace(values[SettingKeyAdvancedSchedulerSubscriptionPriorityEnabled]), "true")
 			lbTopKOverride = ParsePositiveIntOverride(values[SettingKeyAdvancedSchedulerLBTopK])
@@ -198,6 +203,8 @@ func (s *SettingsRuntime) Load(ctx context.Context, repo RuntimeSettingSource, d
 		}
 
 		settings := policy.RuntimeSettings{
+			PriorityMode:                priorityMode,
+			PriorityModeSet:             priorityModeSet,
 			StickyWeightedEnabled:       stickyWeightedEnabled,
 			SubscriptionPriorityEnabled: subscriptionPriorityEnabled,
 			LbTopKOverride:              lbTopKOverride,
@@ -245,6 +252,20 @@ func ParseAdvancedSchedulerAlphaOverride(raw string, fallback float64) (float64,
 		return fallback, false
 	}
 	return value, true
+}
+
+// ParseAdvancedSchedulerPriorityModeOverride returns a canonical priority-pool
+// strategy and its presence flag. Empty text or a value other than
+// tiered_spillover or weighted returns an empty strategy with false presence,
+// so effective resolution keeps the built-in tiered spillover default.
+func ParseAdvancedSchedulerPriorityModeOverride(raw string) (string, bool) {
+	mode := strings.ToLower(strings.TrimSpace(raw))
+	switch mode {
+	case policy.PriorityModeTieredSpillover, policy.PriorityModeWeighted:
+		return mode, true
+	default:
+		return "", false
+	}
 }
 
 // ParseAdvancedSchedulerBoolOverride returns a parsed boolean and
@@ -308,6 +329,7 @@ func ParseAdvancedSchedulerRateOverride(raw string, fallback float64) (float64, 
 // specifications.
 func AdvancedSchedulerRuntimeSettingKeys() []string {
 	keys := []string{
+		SettingKeyAdvancedSchedulerPriorityMode,
 		SettingKeyAdvancedSchedulerStickyWeightedEnabled,
 		SettingKeyAdvancedSchedulerSubscriptionPriorityEnabled,
 		SettingKeyAdvancedSchedulerLBTopK,

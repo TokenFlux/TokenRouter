@@ -643,6 +643,9 @@ export default {
       advancedTitle: 'General Advanced Scheduler',
       advancedDescription:
         'Advanced scheduling is enabled per group. It uses shared candidate scoring, Top-K weighted selection, and runtime error-rate and time-to-first-token feedback. Basic groups keep the existing scheduler.',
+      priorityModeTitle: 'Priority mode',
+      priorityModeHint:
+        'Controls how providers with different numeric priorities share traffic. Tiered spillover uses the healthy tier with the lowest number first and opens the next tier only when that tier is out of concurrency, at 85% load, or degraded; it applies only when the priority weight is above 0. Linear weighted mixing samples all priority tiers together by weight. Groups without their own setting use this default.',
       stickyWeightedTitle: 'Sticky weighting',
       stickyWeightedDescription:
         'When enabled, previous-response and session affinity participate as score signals; when disabled, existing sticky-first behavior is preserved.',
@@ -654,12 +657,20 @@ export default {
         'When a bound provider exceeds the error-rate or TTFT threshold, this request may switch providers while preserving the original sticky binding.',
       stickyEscapeEnabled: 'Enable forced sticky switching',
       stickyEscapeTTFT: 'TTFT switch threshold (ms)',
+      stickyEscapeTTFTHint:
+        "When the bound provider's recent smoothed time to first token exceeds this many milliseconds, this request may pick another provider. Latency samples that have not been refreshed for a long time are ignored. Leave blank to use the config or default value.",
       stickyEscapeErrorRate: 'Error-rate switch threshold (0-1)',
+      stickyEscapeErrorRateHint:
+        "Switch when the bound provider's recent error rate, which decays while the provider is idle, is above this value. 0 switches on any error. With a threshold above 0 and up to 0.5, two consecutive failures also trigger a switch. Leave blank to use the config or default value.",
       ewmaTitle: 'EWMA feedback factors',
       ewmaDescription:
         'Control how strongly runtime error-rate and TTFT feedback respond to the latest sample; higher values react faster.',
       ewmaErrorRateAlpha: 'Error-rate EWMA factor',
+      ewmaErrorRateAlphaHint:
+        'Each request result enters the error rate with this weight: new = factor × latest result (1 for failure, 0 for success) + (1 - factor) × previous. Use a value above 0 and up to 1. Higher values react faster to recent failures; lower values give a smoother curve. Leave blank to use the config or default value.',
       ewmaTTFTAlpha: 'TTFT EWMA factor',
+      ewmaTTFTAlphaHint:
+        'Each time-to-first-token sample enters the smoothed latency with this weight, using the same formula as the error-rate factor. Use a value above 0 and up to 1; higher values follow latency changes faster. Leave blank to use the config or default value.',
       weightsTitle: 'Advanced scheduler weights',
       weightsDescription:
         'Blank values use config or built-in defaults. Non-blank settings take precedence and apply to every advanced group.',

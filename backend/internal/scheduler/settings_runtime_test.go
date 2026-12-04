@@ -122,6 +122,7 @@ func TestSettingsRuntimeLoadsBatchAndFallback(t *testing.T) {
 		StickyEscape:          defaults.StickyEscape,
 	}
 	wantKeys := []string{
+		SettingKeyAdvancedSchedulerPriorityMode,
 		SettingKeyAdvancedSchedulerStickyWeightedEnabled,
 		SettingKeyAdvancedSchedulerSubscriptionPriorityEnabled,
 		SettingKeyAdvancedSchedulerLBTopK,
@@ -150,6 +151,7 @@ func TestSettingsRuntimeLoadsBatchAndFallback(t *testing.T) {
 		{
 			name: "configured values",
 			values: map[string]string{
+				SettingKeyAdvancedSchedulerPriorityMode:                " Weighted ",
 				SettingKeyAdvancedSchedulerStickyWeightedEnabled:       " TrUe ",
 				SettingKeyAdvancedSchedulerSubscriptionPriorityEnabled: " TRUE ",
 				SettingKeyAdvancedSchedulerLBTopK:                      " 3 ",
@@ -169,6 +171,8 @@ func TestSettingsRuntimeLoadsBatchAndFallback(t *testing.T) {
 				SettingKeyAdvancedSchedulerWeightSessionSticky:         "9",
 			},
 			want: policy.RuntimeSettings{
+				PriorityMode:                policy.PriorityModeWeighted,
+				PriorityModeSet:             true,
 				StickyWeightedEnabled:       true,
 				SubscriptionPriorityEnabled: true,
 				LbTopKOverride:              3,
@@ -192,6 +196,7 @@ func TestSettingsRuntimeLoadsBatchAndFallback(t *testing.T) {
 		{
 			name: "partial failures and invalid values",
 			values: map[string]string{
+				SettingKeyAdvancedSchedulerPriorityMode:                "round_robin",
 				SettingKeyAdvancedSchedulerStickyWeightedEnabled:       "true",
 				SettingKeyAdvancedSchedulerSubscriptionPriorityEnabled: "1",
 				SettingKeyAdvancedSchedulerLBTopK:                      "-3",

@@ -745,6 +745,7 @@ const baseSettingsResponse = {
   payment_visible_method_wxpay_source: 'invalid-source',
   payment_visible_method_alipay_enabled: true,
   payment_visible_method_wxpay_enabled: true,
+  advanced_scheduler_priority_mode: '',
   advanced_scheduler_sticky_weighted_enabled: false,
   advanced_scheduler_subscription_priority_enabled: false,
   advanced_scheduler_ewma_error_rate_alpha: '',
@@ -2570,12 +2571,19 @@ describe('admin SettingsView payment visible method controls', () => {
     expect(advancedCard.text()).toContain('EWMA')
     expect(generalCard.text()).toContain('强制粘性切换')
     expect(advancedCard.text()).not.toContain('强制粘性切换')
+    // An empty stored strategy displays the inherited tiered spillover default.
+    expect(
+      advancedCard
+        .getComponent('[data-testid="advanced-scheduler-priority-mode"]')
+        .props('modelValue'),
+    ).toBe('tiered_spillover')
 
     await wrapper.find('form').trigger('submit.prevent')
     await flushPromises()
 
     expect(updateSettings).toHaveBeenCalledWith(
       expect.objectContaining({
+        advanced_scheduler_priority_mode: '',
         advanced_scheduler_sticky_weighted_enabled: false,
         advanced_scheduler_subscription_priority_enabled: false,
         advanced_scheduler_ewma_error_rate_alpha: '',
@@ -2590,6 +2598,31 @@ describe('admin SettingsView payment visible method controls', () => {
     await openGatewaySection(wrapper, 'openai')
     expect(wrapper.get('[data-testid="settings-openai-quota-auto-pause-5h"]').isVisible()).toBe(
       true,
+    )
+  })
+
+  // The global priority strategy loads a stored weighted value and lets the
+  // administrator switch it back to tiered spillover. The bulk request carries
+  // the explicit selection so groups without an override inherit it.
+  it('loads and saves the global advanced scheduler priority mode', async () => {
+    getSettings.mockResolvedValue({
+      ...baseSettingsResponse,
+      advanced_scheduler_priority_mode: 'weighted',
+    })
+    const wrapper = mountView()
+
+    await flushPromises()
+    await openGatewayTab(wrapper)
+
+    const prioritySelect = wrapper.getComponent('[data-testid="advanced-scheduler-priority-mode"]')
+    expect(prioritySelect.props('modelValue')).toBe('weighted')
+
+    await prioritySelect.vm.$emit('update:modelValue', 'tiered_spillover')
+    await wrapper.find('form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ advanced_scheduler_priority_mode: 'tiered_spillover' }),
     )
   })
 

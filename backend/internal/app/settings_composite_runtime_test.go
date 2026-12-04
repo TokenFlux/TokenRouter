@@ -450,7 +450,7 @@ func newCompositeSettingsHTTPFixture(repo settingscore.Repository, cfg *config.C
 }
 
 // TestSettingsFieldOwnership enumerates static participants and the flattened
-// update request type. It checks unique ownership, all 290 request fields are
+// update request type. It checks unique ownership, all 291 request fields are
 // represented, and no participant declares an extra field outside that request.
 func TestSettingsFieldOwnership(t *testing.T) {
 	defaults := scheduler.DefaultAdminSettingsDefaults()
@@ -483,7 +483,7 @@ func TestSettingsFieldOwnership(t *testing.T) {
 		delete(owners, name)
 		count++
 	}
-	require.Equal(t, 290, count, "HTTP 字段变化需要同步字段登记")
+	require.Equal(t, 291, count, "HTTP 字段变化需要同步字段登记")
 	require.Empty(t, owners, "参与者不应声明不存在的输入字段")
 }
 
@@ -786,9 +786,10 @@ func TestSettingHandler_UpdateSettings_RejectsEmptyMarkdownCustomMenuSlug(t *tes
 }
 
 // TestSettingHandler_UpdateSettings_PersistsPaymentVisibleMethodsAndAdvancedScheduler
-// updates visible channels, subscription priority, and quota pause thresholds
-// over existing Ops JSON. It checks canonical storage and response values,
-// retained retention fields, and removed aggregation data.
+// updates visible channels, subscription priority, the priority-pool strategy,
+// and quota pause thresholds over existing Ops JSON. It checks canonical
+// storage and response values, retained retention fields, and removed
+// aggregation data.
 func TestSettingHandler_UpdateSettings_PersistsPaymentVisibleMethodsAndAdvancedScheduler(t *testing.T) {
 	repo := &settingHandlerRepoStub{
 		values: map[string]string{
@@ -808,6 +809,7 @@ func TestSettingHandler_UpdateSettings_PersistsPaymentVisibleMethodsAndAdvancedS
 		"payment_visible_method_alipay_enabled":            true,
 		"payment_visible_method_wxpay_enabled":             false,
 		"advanced_scheduler_subscription_priority_enabled": true,
+		"advanced_scheduler_priority_mode":                 " Weighted ",
 		"openai_provider_quota_auto_pause": map[string]any{
 			"default_threshold_5h": 0.95,
 			"default_threshold_7d": 0.9,
@@ -829,6 +831,7 @@ func TestSettingHandler_UpdateSettings_PersistsPaymentVisibleMethodsAndAdvancedS
 	require.Equal(t, "true", repo.values[paymentcore.SettingPaymentVisibleMethodAlipayEnabled])
 	require.Equal(t, "false", repo.values[paymentcore.SettingPaymentVisibleMethodWxpayEnabled])
 	require.Equal(t, "true", repo.values[scheduler.SettingKeyAdvancedSchedulerSubscriptionPriorityEnabled])
+	require.Equal(t, "weighted", repo.values[scheduler.SettingKeyAdvancedSchedulerPriorityMode])
 	var advanced ops.OpsAdvancedSettings
 	require.NoError(t, json.Unmarshal([]byte(repo.values[ops.SettingKeyOpsAdvancedSettings]), &advanced))
 	require.True(t, advanced.DataRetention.CleanupEnabled)
@@ -846,10 +849,39 @@ func TestSettingHandler_UpdateSettings_PersistsPaymentVisibleMethodsAndAdvancedS
 	require.Equal(t, true, data["payment_visible_method_alipay_enabled"])
 	require.Equal(t, false, data["payment_visible_method_wxpay_enabled"])
 	require.Equal(t, true, data["advanced_scheduler_subscription_priority_enabled"])
+	require.Equal(t, "weighted", data["advanced_scheduler_priority_mode"])
 	quota, ok := data["openai_provider_quota_auto_pause"].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, 0.95, quota["default_threshold_5h"])
 	require.Equal(t, 0.9, quota["default_threshold_7d"])
+}
+
+// TestSettingHandler_UpdateSettings_RejectsUnknownAdvancedSchedulerPriorityMode
+// submits a priority-pool strategy outside tiered_spillover and weighted. It
+// checks that the update fails with 400 and leaves the stored strategy unset.
+func TestSettingHandler_UpdateSettings_RejectsUnknownAdvancedSchedulerPriorityMode(t *testing.T) {
+	repo := &settingHandlerRepoStub{
+		values: map[string]string{
+			promotion.SettingKeyPromoCodeEnabled: "true",
+		},
+	}
+	options, _ := newCompositeSettingsHTTPFixture(repo, &config.Config{UserDefaults: config.UserDefaultsConfig{Concurrency: 5}})
+	handler := settingshttp.NewHandler(options)
+
+	rawBody, err := json.Marshal(map[string]any{
+		"advanced_scheduler_priority_mode": "round_robin",
+	})
+	require.NoError(t, err)
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPut, "/api/v1/admin/settings", bytes.NewReader(rawBody))
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	handler.UpdateSettings(c)
+
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.NotContains(t, repo.values, scheduler.SettingKeyAdvancedSchedulerPriorityMode)
 }
 
 // TestSettingHandler_UpdateSettings_PreservesLegacyBlankPaymentVisibleMethodSource

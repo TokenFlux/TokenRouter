@@ -50,6 +50,7 @@ export type GatewaySettingsForm = Pick<
   | 'advanced_scheduler_ewma_error_rate_alpha'
   | 'advanced_scheduler_ewma_ttft_alpha'
   | 'advanced_scheduler_lb_top_k'
+  | 'advanced_scheduler_priority_mode'
   | 'advanced_scheduler_sticky_escape_enabled'
   | 'advanced_scheduler_sticky_escape_error_rate'
   | 'advanced_scheduler_sticky_escape_ttft_ms'
@@ -499,6 +500,33 @@ export function useGatewaySettings(
       },
     ]
   })
+
+  /**
+   * advancedSchedulerPriorityMode binds the global priority strategy selector to the
+   * shared draft. An empty draft displays tiered_spillover, the strategy the server
+   * applies by default, while the draft itself stays empty until the administrator
+   * picks an option. Saving an untouched selector therefore keeps the default
+   * inherited instead of storing an explicit value.
+   */
+  const advancedSchedulerPriorityMode = computed({
+    get: () => form.advanced_scheduler_priority_mode || 'tiered_spillover',
+    set: (value: string | number | boolean | null) => {
+      form.advanced_scheduler_priority_mode = String(value ?? '')
+    },
+  })
+
+  // The priority strategy selector reuses the group override labels so both editors
+  // describe tiered spillover and weighted mixing with the same wording.
+  const advancedSchedulerPriorityModeOptions = computed(() => [
+    {
+      value: 'tiered_spillover',
+      label: t('admin.groups.advancedSchedulerOverrides.priorityModes.tieredSpillover'),
+    },
+    {
+      value: 'weighted',
+      label: t('admin.groups.advancedSchedulerOverrides.priorityModes.weighted'),
+    },
+  ])
 
   /**
    * normalizeUserPromptReplacementConfigForSave returns normalized replacement rules
@@ -1147,6 +1175,8 @@ export function useGatewaySettings(
     resetUserPromptReplacementRules,
     advancedSchedulerPlaceholder,
     advancedSchedulerWeightFields,
+    advancedSchedulerPriorityMode,
+    advancedSchedulerPriorityModeOptions,
     normalizeUserPromptReplacementConfigForSave,
     loadOllamaCloudUsageSettings,
     saveOllamaCloudUsageSettings,

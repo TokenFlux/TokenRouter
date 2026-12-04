@@ -19,6 +19,7 @@ func (s *Snapshot) SchedulerAdminSettings() scheduler.AdminSettings {
 		AdvancedSchedulerEWMAErrorRateAlpha:          s.AdvancedSchedulerEWMAErrorRateAlpha,
 		AdvancedSchedulerEWMATTFTAlpha:               s.AdvancedSchedulerEWMATTFTAlpha,
 		AdvancedSchedulerLBTopK:                      s.AdvancedSchedulerLBTopK,
+		AdvancedSchedulerPriorityMode:                s.AdvancedSchedulerPriorityMode,
 		AdvancedSchedulerStickyEscapeEnabled:         s.AdvancedSchedulerStickyEscapeEnabled,
 		AdvancedSchedulerStickyEscapeEnabledSet:      s.AdvancedSchedulerStickyEscapeEnabledSet,
 		AdvancedSchedulerStickyEscapeErrorRate:       s.AdvancedSchedulerStickyEscapeErrorRate,
@@ -43,6 +44,7 @@ func (s *Snapshot) ApplySchedulerAdminSettings(value scheduler.AdminSettings) {
 	s.AdvancedSchedulerEWMAErrorRateAlpha = value.AdvancedSchedulerEWMAErrorRateAlpha
 	s.AdvancedSchedulerEWMATTFTAlpha = value.AdvancedSchedulerEWMATTFTAlpha
 	s.AdvancedSchedulerLBTopK = value.AdvancedSchedulerLBTopK
+	s.AdvancedSchedulerPriorityMode = value.AdvancedSchedulerPriorityMode
 	s.AdvancedSchedulerStickyEscapeEnabled = value.AdvancedSchedulerStickyEscapeEnabled
 	s.AdvancedSchedulerStickyEscapeEnabledSet = value.AdvancedSchedulerStickyEscapeEnabledSet
 	s.AdvancedSchedulerStickyEscapeErrorRate = value.AdvancedSchedulerStickyEscapeErrorRate

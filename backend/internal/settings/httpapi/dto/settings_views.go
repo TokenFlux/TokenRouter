@@ -269,6 +269,7 @@ type SystemSettings struct {
 	// AdvancedScheduler fields expose configured text beside the separate
 	// AdvancedSchedulerEffective values returned by the scheduler reader. These
 	// values describe parameter selection; groups choose their own scheduler type.
+	AdvancedSchedulerPriorityMode                    string                                      `json:"advanced_scheduler_priority_mode"`                      // configured priority pool strategy
 	AdvancedSchedulerStickyWeightedEnabled           bool                                        `json:"advanced_scheduler_sticky_weighted_enabled"`            // sticky result weighting switch
 	AdvancedSchedulerSubscriptionPriorityEnabled     bool                                        `json:"advanced_scheduler_subscription_priority_enabled"`      // subscription priority preference switch
 	AdvancedSchedulerEWMAErrorRateAlpha              string                                      `json:"advanced_scheduler_ewma_error_rate_alpha"`              // configured error-rate smoothing coefficient

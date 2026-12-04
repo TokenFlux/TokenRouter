@@ -14,10 +14,12 @@ import (
 // admin_settings.go validates scheduler overrides and prepares their stored
 // text and presence flags.
 // Administrative scheduler input keeps numeric overrides as text so an empty
-// value can inherit a process default. Normalization validates each supplied
-// value, then resolves the weight set to reject combinations whose base or
-// complete sum is unusable. Successful preparation stores the normalized text,
-// preserving the distinction between inheritance and an explicit zero.
+// value can inherit a process default. The priority-pool strategy follows the
+// same rule, with empty text inheriting tiered spillover. Normalization
+// validates each supplied value, then resolves the weight set to reject
+// combinations whose base or complete sum is unusable. Successful preparation
+// stores the normalized text, preserving the distinction between inheritance
+// and an explicit zero.
 //
 // The escape switch has a separate presence flag because false can either be
 // supplied or left unset. The two other switches are ordinary booleans.
@@ -38,6 +40,9 @@ type AdminDefaults struct {
 // inheritance; the escape switch's presence flag distinguishes a supplied
 // false from an omitted switch.
 type AdminSettings struct {
+	// AdvancedSchedulerPriorityMode holds tiered_spillover, weighted, or empty
+	// text. Empty text inherits the built-in tiered spillover strategy.
+	AdvancedSchedulerPriorityMode string `json:"advanced_scheduler_priority_mode"`
 	// error sample blending coefficient
 	AdvancedSchedulerEWMAErrorRateAlpha string `json:"advanced_scheduler_ewma_error_rate_alpha"`
 	// TTFT sample blending coefficient
@@ -109,10 +114,11 @@ func EffectiveAdminTopK(defaults AdminDefaults) string {
 	return "7"
 }
 
-// NormalizeAdminSettings canonicalizes supplied numeric text and validates the
-// resolved global weight set. Callers provide a nonnil settings pointer;
-// normalization mutates earlier fields even when a later field fails
-// validation, so an error does not mean the input object is untouched.
+// NormalizeAdminSettings canonicalizes supplied numeric and priority-mode text
+// and validates the resolved global weight set. Callers provide a nonnil
+// settings pointer; normalization mutates earlier fields even when a later
+// field fails validation, so an error does not mean the input object is
+// untouched.
 //
 // Empty numeric fields inherit validated process values, while an explicit
 // zero remains a weight override. Individual finite, nonnegative weights can
@@ -120,6 +126,11 @@ func EffectiveAdminTopK(defaults AdminDefaults) string {
 // the per-field passes. Global settings require nonzero base and total sums,
 // unlike the separate group override policy that permits a zero base.
 func NormalizeAdminSettings(settings *AdminSettings, defaults AdminDefaults) error {
+	priorityMode, err := NormalizeOptionalPriorityModeString(settings.AdvancedSchedulerPriorityMode)
+	if err != nil {
+		return apperror.BadRequest("INVALID_ADVANCED_SCHEDULER_PRIORITY_MODE", "advanced scheduler priority mode must be tiered_spillover, weighted, or empty")
+	}
+	settings.AdvancedSchedulerPriorityMode = priorityMode
 	lbTopK, err := NormalizeOptionalPositiveIntString(settings.AdvancedSchedulerLBTopK)
 	if err != nil {
 		return apperror.BadRequest("INVALID_ADVANCED_SCHEDULER_LB_TOP_K", "advanced scheduler TopK must be a positive integer or empty")
@@ -206,6 +217,20 @@ func ResolveAdvancedSchedulerWeight(normalized string, fallback float64) float64
 	return value
 }
 
+// NormalizeOptionalPriorityModeString trims and lowercases a priority-pool
+// strategy. Empty input remains empty for inheritance, while text other than
+// tiered_spillover or weighted returns an error.
+func NormalizeOptionalPriorityModeString(raw string) (string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return "", nil
+	}
+	mode, ok := ParseAdvancedSchedulerPriorityModeOverride(raw)
+	if !ok {
+		return "", fmt.Errorf("invalid priority mode")
+	}
+	return mode, nil
+}
+
 // NormalizeOptionalPositiveIntString trims text and canonicalizes a positive
 // decimal integer. Empty input remains empty for inheritance, while a parse
 // failure or nonpositive value returns an error.
@@ -275,6 +300,7 @@ func PrepareAdminSettings(settings *AdminSettings, defaults AdminDefaults) (map[
 		return nil, err
 	}
 	updates := map[string]string{}
+	updates[SettingKeyAdvancedSchedulerPriorityMode] = settings.AdvancedSchedulerPriorityMode
 	updates[SettingKeyAdvancedSchedulerStickyWeightedEnabled] = strconv.FormatBool(settings.AdvancedSchedulerStickyWeightedEnabled)
 	updates[SettingKeyAdvancedSchedulerSubscriptionPriorityEnabled] = strconv.FormatBool(settings.AdvancedSchedulerSubscriptionPriorityEnabled)
 	updates[SettingKeyAdvancedSchedulerEWMAErrorRateAlpha] = settings.AdvancedSchedulerEWMAErrorRateAlpha

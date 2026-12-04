@@ -598,6 +598,9 @@ export default {
       advancedTitle: '通用高级调度器',
       advancedDescription:
         '高级调度器按分组启用，使用通用候选评分、Top-K 加权和运行时错误率与首 token 延迟反馈。未启用高级调度器的分组继续使用基础调度器。',
+      priorityModeTitle: '优先级策略',
+      priorityModeHint:
+        '决定不同数值优先级的提供商如何分流。主备梯队溢出先使用数值最小的健康梯队，该梯队并发已满、负载达到 85% 或降级时才启用下一梯队，仅在优先级权重大于 0 时生效；线性权重混排让所有优先级一起参与加权抽样。未单独设置的分组使用此默认值。',
       stickyWeightedTitle: '粘性加权',
       stickyWeightedDescription:
         '开启后，上一响应和会话粘性作为评分信号参与选择；关闭时保留既有粘性优先行为。',
@@ -609,12 +612,20 @@ export default {
         '绑定提供商的错误率或首 token 延迟超过阈值时，本次请求允许切换到其它提供商，并保留原粘性绑定。',
       stickyEscapeEnabled: '启用强制粘性切换',
       stickyEscapeTTFT: 'TTFT 切换阈值（毫秒）',
+      stickyEscapeTTFTHint:
+        '粘性绑定的提供商近期平滑首 token 延迟超过此毫秒数时，本次请求可改选其它提供商。长时间没有更新的延迟样本不参与判断。留空使用配置或默认值。',
       stickyEscapeErrorRate: '错误率切换阈值（0-1）',
+      stickyEscapeErrorRateHint:
+        '粘性绑定的提供商近期错误率（空闲后逐渐衰减）高于此值时切换，填 0 表示出现任何错误都会切换。阈值大于 0 且不超过 0.5 时，连续 2 次失败也会触发切换。留空使用配置或默认值。',
       ewmaTitle: 'EWMA 反馈因子',
       ewmaDescription:
         '控制运行时错误率和首 token 延迟反馈对最新样本的敏感度；值越大越重视最新观测。',
       ewmaErrorRateAlpha: '错误率 EWMA 因子',
+      ewmaErrorRateAlphaHint:
+        '每次请求结果按此比例计入错误率：新值 = 因子 × 本次结果（失败记 1，成功记 0）+ (1 - 因子) × 旧值。取值大于 0 且不超过 1，越大越快反映最近的失败，越小曲线越平稳。留空使用配置或默认值。',
       ewmaTTFTAlpha: 'TTFT EWMA 因子',
+      ewmaTTFTAlphaHint:
+        '每个首 token 延迟样本按此比例计入平滑延迟，算法与错误率因子相同。取值大于 0 且不超过 1，越大越快跟上延迟变化。留空使用配置或默认值。',
       weightsTitle: '高级调度权重',
       weightsDescription:
         '留空时使用配置或内置默认值；非空设置优先。权重对所有启用高级调度器的分组生效。',

@@ -48,7 +48,7 @@
 
 参数约束和边界规则：
 
-- 场景预设与优先级模式：`groups.advanced_scheduler_overrides` 支持可选 `preset`（`coding_agent_sticky`、`low_latency_lb`、`primary_standby`、`custom`）和 `priority_mode`（默认 `tiered_spillover`，可选 `weighted`）。
+- 场景预设与优先级模式：`groups.advanced_scheduler_overrides` 支持可选 `preset`（`coding_agent_sticky`、`low_latency_lb`、`primary_standby`、`custom`）和 `priority_mode`（`tiered_spillover` 或 `weighted`）。分组未覆盖时继承网关运行时设置 `advanced_scheduler_priority_mode`，两层都未设置时为 `tiered_spillover`；`scheduling.advanced` 不提供该项。
 - EWMA 与逃逸配置：错误率和 TTFT 两个 EWMA alpha 范围均为 `0 < alpha <= 1`。sticky escape 的开关、TTFT 阈值和错误率阈值按三层优先级合并。启用逃逸且错误率阈值在 `(0, 0.5]` 内时，连续 2 次失败即可触发健康逃逸。
 - 时间衰减与反馈清洗：空闲超过 15 秒后错误率按 180 秒半衰期指数衰减，空闲满 5 分钟重置连续失败计数，TTFT 新鲜度则在空闲 30 秒后按 600 秒半衰期回归中性。客户端校验或策略拒绝（如非故障转移 `400`、`413`、`422`）不计入失败样本，同提供商池重试在同一请求内最多记 1 次失败样本。
 - 反馈归属与模型维度延迟：请求完成时按最终分组解析出的 alpha 回写运行时统计，并同时按客户端模型、分组映射模型和提供商映射模型记录有界 TTFT EWMA（最多 4096 项），优先读取同模型延迟并在缺失时回退提供商级延迟。脏提供商统计通过单协程节流管道写入 Redis 散列 `sched:v6:runtime_feedback`（15 分钟 TTL），进程启动时按时间戳合并恢复，停机时排空并执行收尾刷盘。

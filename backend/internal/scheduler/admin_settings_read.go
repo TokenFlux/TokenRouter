@@ -27,6 +27,9 @@ import (
 // overrides, while effective Top-K and weight fields start from validated
 // process defaults.
 type AdminReadSettings struct {
+	// AdvancedSchedulerPriorityMode holds the canonical stored strategy. Missing
+	// or invalid stored text reads as empty, which inherits tiered spillover.
+	AdvancedSchedulerPriorityMode                   string
 	AdvancedSchedulerEWMAErrorRateAlpha             string // stored error blending text
 	AdvancedSchedulerEWMATTFTAlpha                  string // stored TTFT blending text
 	AdvancedSchedulerEffectiveEWMAErrorRateAlpha    string // resolved error blending text
@@ -76,8 +79,9 @@ type AdminReadSettings struct {
 // success flag. This preserves the administrative distinction between supplied
 // values and inherited fields, but an unvalidated nonempty value can therefore
 // carry a presence flag alongside a fallback value. Weight parsing separately
-// skips invalid entries, and the escape switch preserves its explicit
-// input-presence flag.
+// skips invalid entries, the priority mode is present only after it parses as
+// a known strategy, and the escape switch preserves its explicit input-presence
+// flag.
 func RuntimeSettingsFromAdmin(value AdminSettings, defaults AdminDefaults) policy.RuntimeSettings {
 	// Parsing selects process values for malformed or absent numeric input. Presence
 	// is recorded separately below so administrative omission remains distinguishable from supplied text.
@@ -85,7 +89,10 @@ func RuntimeSettingsFromAdmin(value AdminSettings, defaults AdminDefaults) polic
 	ttftAlpha, _ := ParseAdvancedSchedulerAlphaOverride(value.AdvancedSchedulerEWMATTFTAlpha, defaults.Process.EwmaTTFTAlpha)
 	stickyTTFT, _ := ParseAdvancedSchedulerPositiveFloatOverride(value.AdvancedSchedulerStickyEscapeTTFTMs, defaults.Process.StickyEscape.TtftMs)
 	stickyRate, _ := ParseAdvancedSchedulerRateOverride(value.AdvancedSchedulerStickyEscapeErrorRate, defaults.Process.StickyEscape.ErrorRate)
+	priorityMode, priorityModeSet := ParseAdvancedSchedulerPriorityModeOverride(value.AdvancedSchedulerPriorityMode)
 	return policy.RuntimeSettings{
+		PriorityMode:          priorityMode,
+		PriorityModeSet:       priorityModeSet,
 		StickyWeightedEnabled: value.AdvancedSchedulerStickyWeightedEnabled, SubscriptionPriorityEnabled: value.AdvancedSchedulerSubscriptionPriorityEnabled, LbTopKOverride: ParsePositiveIntOverride(value.AdvancedSchedulerLBTopK),
 		EwmaErrorRateAlpha: errorAlpha, EwmaErrorRateAlphaSet: strings.TrimSpace(value.AdvancedSchedulerEWMAErrorRateAlpha) != "", EwmaTTFTAlpha: ttftAlpha, EwmaTTFTAlphaSet: strings.TrimSpace(value.AdvancedSchedulerEWMATTFTAlpha) != "",
 		StickyEscapeEnabled: value.AdvancedSchedulerStickyEscapeEnabled, StickyEscapeEnabledSet: value.AdvancedSchedulerStickyEscapeEnabledSet, StickyEscapeTTFTMs: stickyTTFT, StickyEscapeTTFTMsSet: strings.TrimSpace(value.AdvancedSchedulerStickyEscapeTTFTMs) != "", StickyEscapeErrorRate: stickyRate, StickyEscapeErrorRateSet: strings.TrimSpace(value.AdvancedSchedulerStickyEscapeErrorRate) != "", StickyEscape: policy.StickyEscapeConfig{Enabled: value.AdvancedSchedulerStickyEscapeEnabled, TtftMs: stickyTTFT, ErrorRate: stickyRate},
@@ -104,9 +111,9 @@ func RuntimeSettingsFromAdmin(value AdminSettings, defaults AdminDefaults) polic
 }
 
 // ReadAdminSettings prepares stored overrides and process-derived display
-// values for administrative reads. It trims numeric strings, accepts a
-// parseable escape switch, and substitutes valid feedback and threshold
-// overrides in their effective display fields. The ordinary affinity and
+// values for administrative reads. It trims numeric strings, canonicalizes a
+// known priority mode, accepts a parseable escape switch, and substitutes valid
+// feedback and threshold overrides in their effective display fields. The ordinary affinity and
 // subscription switches require the stored string to equal true exactly.
 //
 // Effective Top-K and weight fields are initialized from the process defaults;
@@ -117,6 +124,7 @@ func RuntimeSettingsFromAdmin(value AdminSettings, defaults AdminDefaults) polic
 // place.
 func ReadAdminSettings(settings map[string]string, defaults AdminDefaults) *AdminReadSettings {
 	result := &AdminReadSettings{}
+	result.AdvancedSchedulerPriorityMode, _ = ParseAdvancedSchedulerPriorityModeOverride(settings[SettingKeyAdvancedSchedulerPriorityMode])
 	result.AdvancedSchedulerStickyWeightedEnabled = settings[SettingKeyAdvancedSchedulerStickyWeightedEnabled] == "true"
 	result.AdvancedSchedulerSubscriptionPriorityEnabled = settings[SettingKeyAdvancedSchedulerSubscriptionPriorityEnabled] == "true"
 	result.AdvancedSchedulerEWMAErrorRateAlpha = strings.TrimSpace(settings[SettingKeyAdvancedSchedulerEWMAErrorRateAlpha])

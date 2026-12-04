@@ -304,9 +304,10 @@ type Snapshot struct {
 	PaymentVisibleMethodAlipayEnabled bool   // Alipay purchase-method visibility switch
 	PaymentVisibleMethodWxpayEnabled  bool   // WeChat Pay purchase-method visibility switch
 
-	// AdvancedScheduler fields keep configured numeric text and switches beside
+	// AdvancedScheduler fields keep configured numeric text, strategy text, and switches beside
 	// the AdvancedSchedulerEffective values filled by the scheduler reader. Empty
 	// overrides can inherit process defaults while their displayed raw strings stay empty.
+	AdvancedSchedulerPriorityMode                string // configured priority pool strategy
 	AdvancedSchedulerStickyWeightedEnabled       bool   // sticky result weighting switch
 	AdvancedSchedulerSubscriptionPriorityEnabled bool   // subscription priority preference switch
 	AdvancedSchedulerEWMAErrorRateAlpha          string // configured error-rate smoothing coefficient

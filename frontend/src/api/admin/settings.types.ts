@@ -524,6 +524,7 @@ export interface SystemSettings extends AuthSourceDefaultFields {
   payment_visible_method_alipay_enabled?: boolean // Payment visible method alipay enabled.
   payment_visible_method_wxpay_enabled?: boolean // Payment visible method wxpay enabled.
   openai_provider_quota_auto_pause?: OpenAIQuotaAutoPauseSettings // Openai provider quota auto pause.
+  advanced_scheduler_priority_mode?: string // Advanced scheduler priority pool strategy; empty inherits tiered_spillover.
   advanced_scheduler_sticky_weighted_enabled?: boolean // Advanced scheduler sticky weighted enabled.
   advanced_scheduler_subscription_priority_enabled?: boolean // Advanced scheduler subscription priority enabled.
   advanced_scheduler_ewma_error_rate_alpha?: string // Advanced scheduler ewma error rate alpha.
@@ -817,6 +818,7 @@ export interface UpdateSettingsRequest extends AuthSourceDefaultFields {
   payment_visible_method_alipay_enabled?: boolean // Payment visible method alipay enabled.
   payment_visible_method_wxpay_enabled?: boolean // Payment visible method wxpay enabled.
   openai_provider_quota_auto_pause?: OpenAIQuotaAutoPauseSettings // Openai provider quota auto pause.
+  advanced_scheduler_priority_mode?: string // Advanced scheduler priority pool strategy; empty inherits tiered_spillover.
   advanced_scheduler_sticky_weighted_enabled?: boolean // Advanced scheduler sticky weighted enabled.
   advanced_scheduler_subscription_priority_enabled?: boolean // Advanced scheduler subscription priority enabled.
   advanced_scheduler_ewma_error_rate_alpha?: string // Advanced scheduler ewma error rate alpha.
