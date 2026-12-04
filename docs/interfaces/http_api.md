@@ -179,6 +179,7 @@ RequestLogger
   - 结果与事件：测试结果不作为能力探测状态返回或保存，但认证错误、限流和额度观测照常记录。图片走 `image` 事件，TTS 音频走 `audio` 事件，文字与工具摘要走 `content` 事件，平台无对应图片端点时返回流式错误事件。
 - 高级调度评分诊断（仅管理员，不占并发槽、不写粘性，不返回凭据、代理认证、session hash 和上游响应）：
   - `GET /api/v1/admin/providers/:id/advanced-scheduler-score`：返回所属高级分组摘要；带 `group_id` 返回完整候选池、硬过滤结果、有效配置、指标原值/归一化值/贡献、Top-K 权重、活动池概率与平台策略提示。
+  - 候选逐项明细：`candidate_pool.candidates[]` 带 `base_score`、`sticky_bonus`、`health_multiplier` 和 7 项 `factors`（原值、归一化值、权重、贡献、中性标记）。`factors[].weighted_contribution` 未乘健康乘子，满足 `Σ贡献 × health_multiplier = base_score`、`base_score + sticky_bonus = final_score`。`candidate_pool.excluded_providers[]` 逐个列出被排除的提供商及原因，按原因分组的数量与 `exclusion_reasons` 一致。
   - 诊断权重口径：开启订阅优先且有合格订阅提供商时，普通提供商标记延后且不参与概率。开启粘性加权时 previous-response 和 session 仅影响 Top-K 权重，关闭时有效硬粘性显示概率 1。
   - `POST /api/v1/admin/providers/:id/advanced-scheduler-score/preview`：接受 `group_id` 及可选 `requested_model`、`sticky_provider_id`、`previous_response_provider_id` 做无状态模拟，拒绝其他字段。不支持 previous-response 的提供商返回 `ignored`；分组摘要无平台字段，未关联目标分组标记 `group_mismatch`。
   - 硬过滤范围：复用仅凭请求信息可判断的硬过滤；endpoint、transport、compact、media 等依赖请求上下文的能力标记 `not_evaluated`。

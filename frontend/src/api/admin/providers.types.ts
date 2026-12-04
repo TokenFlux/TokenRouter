@@ -1164,6 +1164,35 @@ export interface AdvancedSchedulerScoreDiagnosticCandidate {
   selection_probability?: number // Recorded selection probability.
   decayed_error_rate?: number // Time-decayed error rate fraction.
   effective_ttft_ms?: number // Model or provider TTFT EWMA milliseconds.
+  // base_score, sticky_bonus, and health_multiplier decompose final_score as
+  // base_score + sticky_bonus, where base_score is the factor contribution sum
+  // multiplied by health_multiplier. Older servers omit all three with factors.
+  base_score?: number // Health-scaled weighted factor sum.
+  sticky_bonus?: number // Health-scaled affinity bonus.
+  health_multiplier?: number // Quadratic error health factor.
+  factors?: AdvancedSchedulerScoreDiagnosticCandidateFactor[] // Per-factor score breakdown.
+}
+
+// AdvancedSchedulerScoreDiagnosticCandidateFactor is one candidate's compact
+// factor observation, normalized value, weight, and contribution.
+export interface AdvancedSchedulerScoreDiagnosticCandidateFactor {
+  key: string // Scoring factor identifier.
+  raw_value: string // Server-formatted source observation.
+  normalized_value: number // Normalized factor between 0 and 1.
+  weight: number // Resolved factor weight.
+  weighted_contribution: number // Weight times normalized value, before health scaling.
+  available: boolean // Observation availability flag.
+  neutral: boolean // Neutral value substituted flag.
+}
+
+// AdvancedSchedulerScoreDiagnosticExcludedProvider names one provider removed
+// before ranking and the exclusion reason counted for it.
+export interface AdvancedSchedulerScoreDiagnosticExcludedProvider {
+  id: number // Provider record identifier.
+  name: string // Provider display name.
+  platform: string // Provider platform identifier.
+  priority: number // Configured selection priority.
+  reason: string // Exclusion reason identifier.
 }
 
 // AdvancedSchedulerScoreDiagnosticCandidatePool describes candidate admission,
@@ -1178,6 +1207,7 @@ export interface AdvancedSchedulerScoreDiagnosticCandidatePool {
   top_k_weight_sum?: number // Top k weight sum.
   normalization_ranges: AdvancedSchedulerScoreDiagnosticRanges // Recorded normalization ranges.
   candidates: AdvancedSchedulerScoreDiagnosticCandidate[] // Eligible candidate entries.
+  excluded_providers?: AdvancedSchedulerScoreDiagnosticExcludedProvider[] // Excluded providers; omitted by older servers.
 }
 
 // AdvancedSchedulerScoreDiagnosticScore explains the computed score, bonuses,

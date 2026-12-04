@@ -75,6 +75,14 @@ type AdvancedSchedulerScoreDiagnosticRanges = policy.AdvancedSchedulerScoreDiagn
 // rank, score, and optional sampling probability.
 type AdvancedSchedulerScoreDiagnosticCandidate = policy.AdvancedSchedulerScoreDiagnosticCandidate
 
+// AdvancedSchedulerScoreDiagnosticCandidateFactor is one candidate's compact
+// factor observation, normalized value, weight, and contribution.
+type AdvancedSchedulerScoreDiagnosticCandidateFactor = policy.AdvancedSchedulerScoreDiagnosticCandidateFactor
+
+// AdvancedSchedulerScoreDiagnosticExcludedProvider names one provider removed
+// before ranking together with its exclusion reason.
+type AdvancedSchedulerScoreDiagnosticExcludedProvider = policy.AdvancedSchedulerScoreDiagnosticExcludedProvider
+
 // AdvancedSchedulerScoreDiagnosticScore explains the target provider's score,
 // rank, and effective selection mode.
 type AdvancedSchedulerScoreDiagnosticScore = policy.AdvancedSchedulerScoreDiagnosticScore
@@ -269,6 +277,14 @@ type diagnosticTopKSelection struct {
 	weights          map[int64]float64 // provider sampling weight map
 	probabilities    map[int64]float64 // effective provider probability map
 	forcedProviderID int64             // hard-affinity selected provider ID
+}
+
+// diagnosticExclusions accumulates providers removed before ranking. The
+// response reports both per-reason counts and individual providers, and
+// recording them together through add keeps the two views consistent.
+type diagnosticExclusions struct {
+	counts    map[string]int                                     // exclusion count by reason
+	providers []AdvancedSchedulerScoreDiagnosticExcludedProvider // excluded providers in record order
 }
 
 // UsesAdvancedScheduler reports whether a nonnil diagnostic group enables
@@ -691,9 +707,9 @@ func (s *DiagnosticService) buildGroupSummary(
 
 // buildDetail ranks a group's simulated candidate pool and explains the target
 // using current settings and observations. It requires nonnil target and group
-// metadata. The full provider query accounts for exclusions, while only the
-// schedulable query can contribute score candidates; source errors stop either
-// phase.
+// metadata. The full provider query accounts for exclusions, which record each
+// excluded provider with its reason, while only the schedulable query can
+// contribute score candidates; source errors stop either phase.
 //
 // Escaped hard session affinity clears sticky eligibility for cost and RPM
 // checks before filtering. A usable hard affinity can force a provider before
@@ -749,14 +765,14 @@ func (s *DiagnosticService) buildDetail(
 		}
 	}
 
-	exclusions := make(map[string]int)
+	exclusions := newDiagnosticExclusions()
 	filtered := make([]*DiagnosticProvider, 0, len(poolProviders))
 	seenPoolIDs := make(map[int64]struct{}, len(poolProviders))
 	for i := range poolProviders {
 		candidate := poolProviders[i]
 		seenPoolIDs[candidate.ID] = struct{}{}
 		if reason := s.diagnosticHardFilterReason(ctx, &candidate, group, eligibilityRequest, now); reason != "" {
-			exclusions[reason]++
+			exclusions.add(&candidate, reason)
 			continue
 		}
 		filtered = append(filtered, &candidate)
@@ -773,7 +789,7 @@ func (s *DiagnosticService) buildDetail(
 			// another gate failure.
 			reason = "not_in_schedulable_pool"
 		}
-		exclusions[reason]++
+		exclusions.add(provider, reason)
 	}
 
 	policyOutcome := diagnosticHardStickyPolicyOutcomeAt(filtered, group, request, effective, stats, effective.StickyEscape, now, stickyFeedbackModel)
@@ -782,11 +798,14 @@ func (s *DiagnosticService) buildDetail(
 	// unforced choice narrows the ranked pool and counts ordinary candidates as
 	// deferred.
 	if policyOutcome.forcedProviderID == 0 {
+		hardFiltered := filtered
 		var subscriptionPoolActive bool
 		filtered, deferredProviderIDs, subscriptionPoolActive = diagnosticSubscriptionPriorityPool(filtered, group, effective)
 		policyOutcome.subscriptionPoolActive = subscriptionPoolActive
-		if len(deferredProviderIDs) > 0 {
-			exclusions["subscription_priority_deferred"] += len(deferredProviderIDs)
+		for _, provider := range hardFiltered {
+			if _, deferred := deferredProviderIDs[provider.ID]; deferred {
+				exclusions.add(provider, "subscription_priority_deferred")
+			}
 		}
 	}
 
@@ -822,9 +841,12 @@ func (s *DiagnosticService) buildDetail(
 	selection := diagnosticSelectionStats(topKCandidates, effective.Weights.BaseWeightSum(), policyOutcome.forcedProviderID)
 
 	detail := &AdvancedSchedulerScoreDiagnosticDetail{
-		Group:             diagnosticGroupSummary(group),
-		Context:           diagnosticContext(request),
-		CandidatePool:     diagnosticCandidatePool(candidates, topKCandidates, ranges, exclusions, selection),
+		Group:   diagnosticGroupSummary(group),
+		Context: diagnosticContext(request),
+		CandidatePool: diagnosticCandidatePool(candidates, topKCandidates, ranges, exclusions, selection,
+			func(candidate *CandidateScore) []AdvancedSchedulerScoreDiagnosticCandidateFactor {
+				return diagnosticCandidateFactors(s.diagnosticMetrics(candidate, ranges, effective.Weights, now))
+			}),
 		EffectiveSettings: diagnosticEffectiveSettings(group, runtime, effective),
 		PolicySignals:     diagnosticPolicySignals(group, request, effective, policyOutcome),
 		Metrics:           make([]AdvancedSchedulerScoreDiagnosticMetric, 0),
@@ -850,6 +872,28 @@ func (s *DiagnosticService) buildDetail(
 	detail.Score = diagnosticScore(targetCandidate, targetRank, topKCandidates, selection, effective, request)
 	detail.Metrics = s.diagnosticMetrics(targetCandidate, ranges, effective.Weights, now)
 	return detail, nil
+}
+
+// newDiagnosticExclusions returns an empty exclusion record whose count map and
+// provider slice are allocated, so responses encode them as empty JSON values.
+func newDiagnosticExclusions() *diagnosticExclusions {
+	return &diagnosticExclusions{
+		counts:    make(map[string]int),
+		providers: make([]AdvancedSchedulerScoreDiagnosticExcludedProvider, 0),
+	}
+}
+
+// add records one excluded provider under reason and increments that reason's
+// count. Callers record each provider once with the first reason found.
+func (e *diagnosticExclusions) add(provider *DiagnosticProvider, reason string) {
+	e.counts[reason]++
+	e.providers = append(e.providers, AdvancedSchedulerScoreDiagnosticExcludedProvider{
+		ID:       provider.ID,
+		Name:     provider.Name,
+		Platform: provider.Platform,
+		Priority: provider.Priority,
+		Reason:   reason,
+	})
 }
 
 // LoadMap returns observed loads using each provider's LoadFactor denominator,
@@ -1134,10 +1178,12 @@ func diagnosticSelectionStats(topK []CandidateScore, baseWeightSum float64, forc
 	return selection
 }
 
-// diagnosticCandidatePool builds ranked display candidates and aggregates
-// exclusion reason counts. TotalCandidates is ranked candidates plus counted
-// exclusions, rather than a separate database row count. The exclusions map is
-// retained in the returned response.
+// diagnosticCandidatePool builds ranked display candidates and reports
+// exclusions both as reason counts and as individual providers.
+// TotalCandidates is ranked candidates plus counted exclusions, rather than a
+// separate database row count. The exclusion count map and provider slice are
+// retained in the returned response. factorsOf supplies each displayed
+// candidate's factor breakdown so candidates share the target metric builder.
 //
 // Numeric Top-K membership comes from the supplied Top-K records and stays
 // independent of forced affinity. A forced candidate outside Top-K can
@@ -1148,19 +1194,18 @@ func diagnosticCandidatePool(
 	candidates []CandidateScore,
 	topK []CandidateScore,
 	ranges ScoreRanges,
-	exclusions map[string]int,
+	exclusions *diagnosticExclusions,
 	selection diagnosticTopKSelection,
+	factorsOf func(*CandidateScore) []AdvancedSchedulerScoreDiagnosticCandidateFactor,
 ) AdvancedSchedulerScoreDiagnosticCandidatePool {
 	pool := AdvancedSchedulerScoreDiagnosticCandidatePool{
 		EligibleCandidates:  len(candidates),
-		ExcludedCandidates:  0,
-		ExclusionReasons:    exclusions,
+		ExcludedCandidates:  len(exclusions.providers),
+		ExclusionReasons:    exclusions.counts,
 		TopK:                len(topK),
 		NormalizationRanges: diagnosticRanges(ranges),
 		Candidates:          make([]AdvancedSchedulerScoreDiagnosticCandidate, 0, len(candidates)),
-	}
-	for _, count := range exclusions {
-		pool.ExcludedCandidates += count
+		ExcludedProviders:   exclusions.providers,
 	}
 	pool.TotalCandidates = pool.EligibleCandidates + pool.ExcludedCandidates
 	if len(topK) > 0 {
@@ -1181,14 +1226,18 @@ func diagnosticCandidatePool(
 		}
 		_, inTopK := topKIDs[candidate.Provider.ID]
 		item := AdvancedSchedulerScoreDiagnosticCandidate{
-			ID:         candidate.Provider.ID,
-			Name:       candidate.Provider.Name,
-			Platform:   candidate.Provider.Platform,
-			Priority:   candidate.Provider.Priority,
-			PoolState:  candidate.PoolState,
-			FinalScore: candidate.Score,
-			Rank:       index + 1,
-			InTopK:     inTopK,
+			ID:               candidate.Provider.ID,
+			Name:             candidate.Provider.Name,
+			Platform:         candidate.Provider.Platform,
+			Priority:         candidate.Provider.Priority,
+			PoolState:        candidate.PoolState,
+			FinalScore:       candidate.Score,
+			Rank:             index + 1,
+			InTopK:           inTopK,
+			BaseScore:        candidate.BaseScore,
+			StickyBonus:      candidate.StickyBonus,
+			HealthMultiplier: candidate.HealthMultiplier,
+			Factors:          factorsOf(&candidates[index]),
 		}
 		if candidate.Feedback.HasFeedback {
 			decayedError := candidate.ErrorRate
@@ -1388,6 +1437,25 @@ func (s *DiagnosticService) diagnosticMetrics(
 		s.diagnosticQuotaMetric(candidate, weights, now),
 	}
 	return metrics
+}
+
+// diagnosticCandidateFactors projects detailed metrics onto the compact
+// candidate factor shape, dropping formula text, source names, and timestamps
+// that only the target explanation displays.
+func diagnosticCandidateFactors(metrics []AdvancedSchedulerScoreDiagnosticMetric) []AdvancedSchedulerScoreDiagnosticCandidateFactor {
+	factors := make([]AdvancedSchedulerScoreDiagnosticCandidateFactor, 0, len(metrics))
+	for _, metric := range metrics {
+		factors = append(factors, AdvancedSchedulerScoreDiagnosticCandidateFactor{
+			Key:                  metric.Key,
+			RawValue:             metric.RawValue,
+			NormalizedValue:      metric.NormalizedValue,
+			Weight:               metric.Weight,
+			WeightedContribution: metric.WeightedContribution,
+			Available:            metric.Available,
+			Neutral:              metric.Neutral,
+		})
+	}
+	return factors
 }
 
 // diagnosticPriorityNormalization formats the pool-relative priority formula

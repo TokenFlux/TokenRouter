@@ -154,6 +154,21 @@ type AdvancedSchedulerScoreDiagnosticCandidatePool struct {
 	NormalizationRanges AdvancedSchedulerScoreDiagnosticRanges `json:"normalization_ranges"`
 	// ordered eligible provider descriptions
 	Candidates []AdvancedSchedulerScoreDiagnosticCandidate `json:"candidates"`
+	// ExcludedProviders lists every provider counted in ExclusionReasons, so its
+	// length equals ExcludedCandidates and grouping it by Reason reproduces the
+	// per-reason counts. Entries follow source order within each exclusion pass.
+	// individually identified excluded providers
+	ExcludedProviders []AdvancedSchedulerScoreDiagnosticExcludedProvider `json:"excluded_providers"`
+}
+
+// AdvancedSchedulerScoreDiagnosticExcludedProvider identifies one provider
+// removed before ranking and the first exclusion reason found for it.
+type AdvancedSchedulerScoreDiagnosticExcludedProvider struct {
+	ID       int64  `json:"id"`       // persistent provider record identifier
+	Name     string `json:"name"`     // configured provider display name
+	Platform string `json:"platform"` // upstream provider platform identifier
+	Priority int    `json:"priority"` // global numeric provider priority
+	Reason   string `json:"reason"`   // exclusion reason identifier
 }
 
 // AdvancedSchedulerScoreDiagnosticRanges contains available pool extrema used
@@ -209,6 +224,33 @@ type AdvancedSchedulerScoreDiagnosticCandidate struct {
 	// outside Top-K; ordinary candidates outside the sample keep it absent.
 	// optional first-draw selection probability
 	SelectionProbability *float64 `json:"selection_probability,omitempty"`
+	// BaseScore, StickyBonus, and HealthMultiplier decompose FinalScore as
+	// BaseScore + StickyBonus. BaseScore equals the sum of the Factors weighted
+	// contributions multiplied by HealthMultiplier, and StickyBonus is already
+	// scaled by that multiplier, so two candidates can be compared term by term.
+	BaseScore        float64 `json:"base_score"`        // health-scaled weighted factor sum
+	StickyBonus      float64 `json:"sticky_bonus"`      // health-scaled affinity bonus
+	HealthMultiplier float64 `json:"health_multiplier"` // quadratic error health factor
+	// Factors lists the seven base scoring factors in the same order and with
+	// the same values as the target's detailed metrics.
+	// per-factor scoring breakdown
+	Factors []AdvancedSchedulerScoreDiagnosticCandidateFactor `json:"factors"`
+}
+
+// AdvancedSchedulerScoreDiagnosticCandidateFactor is the compact form of one
+// diagnostic metric used to compare candidates without formula text.
+type AdvancedSchedulerScoreDiagnosticCandidateFactor struct {
+	Key      string `json:"key"`       // scoring factor name identifier
+	RawValue string `json:"raw_value"` // formatted source observation text
+	// scoring factor normalized value
+	NormalizedValue float64 `json:"normalized_value"`
+	Weight          float64 `json:"weight"` // resolved factor multiplier value
+	// WeightedContribution is Weight multiplied by NormalizedValue before the
+	// candidate's health multiplier is applied.
+	// unscaled weighted factor contribution
+	WeightedContribution float64 `json:"weighted_contribution"`
+	Available            bool    `json:"available"` // diagnosed observation availability flag
+	Neutral              bool    `json:"neutral"`   // unobserved or neutral factor flag
 }
 
 // AdvancedSchedulerScoreDiagnosticScore contains a target's factor sum,

@@ -182,6 +182,75 @@ func TestDiagnosticServiceGetDetailSimulatesDraftOverridesOnBasicGroup(t *testin
 	require.ErrorContains(t, err, "invalid overrides")
 }
 
+// TestDiagnosticServiceGetDetailExplainsEveryCandidateAndExclusion previews a
+// subscription-preferred pool containing a disabled and a deferred regular
+// provider. It verifies that each ranked candidate's factors reproduce its
+// scores, the target factors match its metrics, and each excluded provider is
+// listed once under the reason counted in ExclusionReasons.
+func TestDiagnosticServiceGetDetailExplainsEveryCandidateAndExclusion(t *testing.T) {
+	now := time.Date(2026, 12, 4, 4, 0, 0, 0, time.UTC)
+	source := simulatedGroupDiagnosticSource{
+		group: &DiagnosticGroup{ID: 89, Name: "compare-group", Advanced: true},
+		providers: []DiagnosticProvider{
+			{ID: 1, Name: "sub-a", Platform: capability.PlatformOpenAI, Status: "active", Schedulable: true, SubscriptionPriority: true, Priority: 1, LoadFactor: 10, GroupIDs: []int64{89}},
+			{ID: 2, Name: "sub-b", Platform: capability.PlatformOpenAI, Status: "active", Schedulable: true, SubscriptionPriority: true, Priority: 5, LoadFactor: 10, GroupIDs: []int64{89}},
+			{ID: 3, Name: "regular", Platform: capability.PlatformOpenAI, Status: "active", Schedulable: true, Priority: 1, LoadFactor: 10, GroupIDs: []int64{89}},
+			{ID: 4, Name: "disabled", Platform: capability.PlatformOpenAI, Status: "active", Schedulable: false, Priority: 1, LoadFactor: 10, GroupIDs: []int64{89}},
+		},
+	}
+	defaults := DefaultParameters()
+	svc := NewDiagnosticService(source, nil, DiagnosticPorts{
+		Now: func() time.Time { return now },
+		Effective: func(_ context.Context, g *DiagnosticGroup) (policy.EffectiveSettings, policy.RuntimeSettings) {
+			return policy.ResolveEffective(defaults.TopK, defaults.Weights, defaults.Runtime, g.AdvancedSchedulerOverrides), defaults.Runtime
+		},
+	})
+
+	subscriptionPriority := true
+	weightedMode := policy.PriorityModeWeighted
+	res, err := svc.GetDetail(context.Background(), 2, AdvancedSchedulerScoreDiagnosticRequest{
+		GroupID: 89,
+		Overrides: &policy.GroupAdvancedSchedulerOverrides{
+			SubscriptionPriorityEnabled: &subscriptionPriority,
+			PriorityMode:                &weightedMode,
+		},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, res.Detail)
+	pool := res.Detail.CandidatePool
+
+	require.Len(t, pool.Candidates, 2)
+	for _, candidate := range pool.Candidates {
+		require.Len(t, candidate.Factors, 7)
+		unscaled := 0.0
+		for _, factor := range candidate.Factors {
+			require.InDelta(t, factor.Weight*factor.NormalizedValue, factor.WeightedContribution, 1e-9)
+			unscaled += factor.WeightedContribution
+		}
+		require.InDelta(t, unscaled*candidate.HealthMultiplier, candidate.BaseScore, 1e-9)
+		require.InDelta(t, candidate.BaseScore+candidate.StickyBonus, candidate.FinalScore, 1e-9)
+	}
+
+	target := pool.Candidates[slices.IndexFunc(pool.Candidates, func(c AdvancedSchedulerScoreDiagnosticCandidate) bool { return c.ID == 2 })]
+	require.Len(t, res.Detail.Metrics, len(target.Factors))
+	for i, metric := range res.Detail.Metrics {
+		require.Equal(t, metric.Key, target.Factors[i].Key)
+		require.Equal(t, metric.RawValue, target.Factors[i].RawValue)
+		require.Equal(t, metric.WeightedContribution, target.Factors[i].WeightedContribution)
+	}
+
+	require.Equal(t, len(pool.ExcludedProviders), pool.ExcludedCandidates)
+	reasonsByID := make(map[int64]string, len(pool.ExcludedProviders))
+	counted := make(map[string]int, len(pool.ExclusionReasons))
+	for _, excluded := range pool.ExcludedProviders {
+		require.NotContains(t, reasonsByID, excluded.ID)
+		reasonsByID[excluded.ID] = excluded.Reason
+		counted[excluded.Reason]++
+	}
+	require.Equal(t, pool.ExclusionReasons, counted)
+	require.Equal(t, map[int64]string{3: "subscription_priority_deferred", 4: "provider_disabled"}, reasonsByID)
+}
+
 // GetProvider returns a shallow copy of the matching provider record by ID.
 func (s simulatedGroupDiagnosticSource) GetProvider(_ context.Context, id int64) (*DiagnosticProvider, error) {
 	for i := range s.providers {
