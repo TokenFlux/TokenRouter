@@ -247,3 +247,77 @@ func TestProbeSelectCachedImageReference(t *testing.T) {
 		}
 	}
 }
+
+// TestProbeSelectAllowsClaudeCodeOnlyGroup configures a Claude Code-only group
+// with an ordinary context lacking HTTP client detection. Availability probes
+// must still select a provider across both selectors and protocol modes while
+// direct gateway selection without that hint continues returning
+// ErrClaudeCodeOnly.
+func TestProbeSelectAllowsClaudeCodeOnlyGroup(t *testing.T) {
+	const (
+		groupID   int64 = 19
+		requested       = "claude-sonnet-4-6"
+	)
+
+	for _, selector := range []string{"compatible", "generic"} {
+		for _, entry := range []capability.ProtocolID{"", capability.ProtocolAnthropicMessages} {
+			mode := "auto"
+			if entry != "" {
+				mode = string(entry)
+			}
+			t.Run(selector+"/"+mode, func(t *testing.T) {
+				group := &routing.Group{
+					ID:               groupID,
+					Hydrated:         true,
+					Status:           routing.StatusActive,
+					ClaudeCodeOnly:   true,
+					AllowedProtocols: []capability.ProtocolID{capability.ProtocolAnthropicMessages},
+				}
+				policies := routing.NewPricingConfigService(probePricingStore{}, nil, routing.PricingConfigOptions{
+					ReadGroup: func(context.Context, int64) (*routing.Group, error) { return group, nil },
+				})
+				reads := Reads{
+					Groups: &mockGroupRepoForGemini{groups: map[int64]*routing.Group{group.ID: group}},
+					Providers: selectionProviderFixture{providers: []gatewayprovider.ExecutionProvider{{Record: providercore.Record{
+						ID:           3678,
+						Platform:     capability.PlatformAnthropic,
+						Type:         capability.ProviderTypeAPIKey,
+						Status:       "active",
+						Schedulable:  true,
+						Concurrency:  10,
+						LoadLocation: time.LoadLocation,
+						Credentials: map[string]any{
+							"model_whitelist": []string{requested},
+						},
+					}}}},
+				}
+
+				probe := Probe{}
+				if selector == "compatible" {
+					probe.openAIGateway = newCompatibleSelectionForTest(CompatibleDependencies{Reads: reads, Shared: Shared{GroupPolicies: policies}}, nil)
+					_, directErr := probe.openAIGateway.SelectProviderForModel(t.Context(), &group.ID, "", requested)
+					require.ErrorIs(t, directErr, routing.ErrClaudeCodeOnly)
+				} else {
+					probe.gatewaySvc = newGenericSelectionForTest(GenericDependencies{Reads: reads, Shared: Shared{GroupPolicies: policies}}, nil)
+					_, directErr := probe.gatewaySvc.SelectProviderForModel(t.Context(), &group.ID, "", requested)
+					require.ErrorIs(t, directErr, routing.ErrClaudeCodeOnly)
+				}
+
+				target, err := probe.Select(t.Context(), routing.GroupAvailabilityProbeDueGroup{
+					GroupID: group.ID,
+					Config:  routing.GroupAvailabilityProbeConfig{Protocol: entry},
+				}, requested)
+				require.NoError(t, err)
+				require.Equal(t, group.ID, target.GroupID)
+				require.Equal(t, int64(3678), target.ProviderID)
+				require.Equal(t, requested, target.ModelID)
+				if entry != "" {
+					require.Equal(t, providercore.TestProtocolRoute{
+						ClientProtocol:   entry,
+						UpstreamProtocol: capability.ProtocolAnthropicMessages,
+					}, target.ProtocolRoute)
+				}
+			})
+		}
+	}
+}
