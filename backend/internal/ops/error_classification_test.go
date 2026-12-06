@@ -67,11 +67,12 @@ func TestNormalizeOpsErrorType(t *testing.T) {
 	}
 }
 
-// TestNativeAccountErrorsKeepTheirClassification passes native account wording
-// to the local recognition helpers. It checks inactive-user text identifies
-// client authentication and insufficient-account-balance text identifies a
-// local business limit.
+// TestNativeAccountErrorsKeepTheirClassification passes native account and
+// group Fast tier rejection wording to the local recognition helpers. It checks
+// inactive-user text identifies client authentication, while insufficient
+// balance and group service-tier rejections identify local business limits.
 func TestNativeAccountErrorsKeepTheirClassification(t *testing.T) {
 	require.True(t, isOpsClientAuthError("", "user account is not active"))
 	require.True(t, isOpsLocalBusinessLimitError("", "insufficient account balance"))
+	require.True(t, isOpsLocalBusinessLimitError("", "openai service_tier=ultrafast is not allowed for this group"))
 }

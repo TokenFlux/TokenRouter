@@ -455,13 +455,62 @@
         :title="t('admin.groups.openaiFast.title')"
         :data-testid="`${mode}-openai-fast`"
       >
-        <Select
-          v-model="form.openai_fast_policy"
-          data-setting="openai_fast_policy"
-          :aria-label="t('admin.groups.openaiFast.policy')"
-          :options="fastOptions"
-        />
-        <p class="input-hint">{{ t('admin.groups.openaiFast.hint') }}</p>
+        <div class="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2">
+          <div>
+            <label :for="`${idPrefix}-openai-fast-policy`" class="input-label">
+              {{ t('admin.groups.openaiFast.policy') }}
+            </label>
+            <Select
+              :id="`${idPrefix}-openai-fast-policy`"
+              :model-value="form.openai_fast_policy"
+              data-setting="openai_fast_policy"
+              :aria-label="t('admin.groups.openaiFast.policy')"
+              :options="fastOptions"
+              @update:model-value="updateOpenAIFastPolicy"
+            />
+            <p class="input-hint">{{ t('admin.groups.openaiFast.hint') }}</p>
+          </div>
+          <div>
+            <label :for="`${idPrefix}-openai-fast-disallowed-action`" class="input-label">
+              {{ t('admin.groups.openaiFast.disallowedAction') }}
+            </label>
+            <Select
+              :id="`${idPrefix}-openai-fast-disallowed-action`"
+              v-model="form.openai_fast_disallowed_action"
+              data-setting="openai_fast_disallowed_action"
+              :aria-label="t('admin.groups.openaiFast.disallowedAction')"
+              :options="fastDisallowedActionOptions"
+              :searchable="false"
+              :disabled="fastDisallowedActionDisabled"
+            />
+            <p class="input-hint">{{ t('admin.groups.openaiFast.disallowedActionHint') }}</p>
+          </div>
+        </div>
+        <div class="border-t border-gray-200 pt-4 dark:border-dark-600">
+          <p class="mb-2 text-sm font-medium text-primary-900 dark:text-dark-50">
+            {{ t('admin.groups.openaiFast.allowedTiers') }}
+          </p>
+          <div class="space-y-3">
+            <SettingToggleRow
+              :id="`${idPrefix}-openai-fast-allow-priority`"
+              :model-value="allowPriorityTier"
+              :disabled="priorityTierToggleDisabled"
+              :label="t('admin.groups.openaiFast.allowPriority')"
+              :hint="t('admin.groups.openaiFast.allowPriorityHint')"
+              setting="openai_fast_allow_priority"
+              @update:model-value="setAllowedFastTier('priority', $event)"
+            />
+            <SettingToggleRow
+              :id="`${idPrefix}-openai-fast-allow-ultrafast`"
+              :model-value="allowUltrafastTier"
+              :disabled="ultrafastTierToggleDisabled"
+              :label="t('admin.groups.openaiFast.allowUltrafast')"
+              :hint="t('admin.groups.openaiFast.allowUltrafastHint')"
+              setting="openai_fast_allow_ultrafast"
+              @update:model-value="setAllowedFastTier('ultrafast', $event)"
+            />
+          </div>
+        </div>
       </SettingsSection>
       <SettingsSection :title="t('admin.groups.settings.reasoning')">
         <ReasoningEffortPolicyFields
@@ -496,6 +545,12 @@ import GroupModelsListFields from './GroupModelsListFields.vue'
 import GroupClientProtocolSelector from './GroupClientProtocolSelector.vue'
 import ReasoningEffortPolicyFields from './ReasoningEffortPolicyFields.vue'
 import GroupRequestCompatibilityFields from './GroupRequestCompatibilityFields.vue'
+import {
+  normalizeGroupOpenAIFastAllowedTiers,
+  normalizeGroupOpenAIFastPolicy,
+  reconcileGroupOpenAIFastAllowedTiers,
+} from '@/components/admin/group/groupsOpenAIFast'
+import type { GroupOpenAIFastTier } from '@/api/groups.types'
 import type { ModelsListState } from '@/components/admin/group/groupsModelsList'
 import type {
   GroupProviderSearchState,
@@ -659,8 +714,9 @@ const showMarketplaceRateMultiplier = computed({
     }
   },
 })
-// providerBrandOptions, statusOptions, schedulerOptions, and fastOptions supply the supported
-// values shown by the general and scheduling controls.
+// providerBrandOptions, statusOptions, schedulerOptions, fastOptions, and
+// fastDisallowedActionOptions supply the supported values shown by the general, scheduling, and
+// request policy controls.
 const providerBrandOptions = defaultProviderBrandOptions
 // statusOptions offers active and inactive values for the existing group editor, using the same
 // translated activation labels as provider controls.
@@ -688,6 +744,67 @@ const fastOptions = computed(() => [
   },
   { value: 'force_off', label: t('admin.groups.openaiFast.forceOff') },
 ])
+const fastDisallowedActionOptions = computed(() => [
+  { value: 'downgrade', label: t('admin.groups.openaiFast.actionDowngrade') },
+  { value: 'block', label: t('admin.groups.openaiFast.actionBlock') },
+  { value: 'filter', label: t('admin.groups.openaiFast.actionFilter') },
+])
+// normalizedAllowedFastTiers, allowPriorityTier, allowUltrafastTier, priorityTierToggleDisabled,
+// ultrafastTierToggleDisabled, and fastDisallowedActionDisabled derive toggle values and disable
+// states so forced or disabled OpenAI Fast policies keep the tier controls and action selector
+// consistent with backend validation.
+const normalizedAllowedFastTiers = computed(() =>
+  normalizeGroupOpenAIFastAllowedTiers(props.modelValue.openai_fast_allowed_tiers),
+)
+const allowPriorityTier = computed(() => normalizedAllowedFastTiers.value.includes('priority'))
+const allowUltrafastTier = computed(() => normalizedAllowedFastTiers.value.includes('ultrafast'))
+const priorityTierToggleDisabled = computed(
+  () =>
+    props.modelValue.openai_fast_policy === 'force_off' ||
+    props.modelValue.openai_fast_policy === 'force_priority',
+)
+const ultrafastTierToggleDisabled = computed(
+  () =>
+    props.modelValue.openai_fast_policy === 'force_off' ||
+    props.modelValue.openai_fast_policy === 'force_ultrafast',
+)
+const fastDisallowedActionDisabled = computed(
+  () =>
+    props.modelValue.openai_fast_policy === 'force_off' ||
+    (allowPriorityTier.value && allowUltrafastTier.value),
+)
+
+// updateOpenAIFastPolicy normalizes a selected group Fast policy and emits both
+// openai_fast_policy and a reconciled openai_fast_allowed_tiers patch. Nullish or unknown
+// selector values resolve to follow_request, while forced modes automatically include their
+// required accelerated tier.
+function updateOpenAIFastPolicy(value: string | number | boolean | null) {
+  const nextPolicy = normalizeGroupOpenAIFastPolicy(String(value ?? ''))
+  const nextAllowedTiers = reconcileGroupOpenAIFastAllowedTiers(
+    nextPolicy,
+    normalizedAllowedFastTiers.value,
+  )
+  emit('patch', {
+    openai_fast_policy: nextPolicy,
+    openai_fast_allowed_tiers: nextAllowedTiers,
+  })
+}
+
+// setAllowedFastTier adds or removes one accelerated tier from openai_fast_allowed_tiers and
+// emits the reconciled canonical array to the page draft. Active forced policies re-include
+// their required tier so programmatic calls cannot produce a conflicting draft state.
+function setAllowedFastTier(tier: GroupOpenAIFastTier, enabled: boolean) {
+  const nextSet = new Set<GroupOpenAIFastTier>(normalizedAllowedFastTiers.value)
+  if (enabled) {
+    nextSet.add(tier)
+  } else {
+    nextSet.delete(tier)
+  }
+  const policy = normalizeGroupOpenAIFastPolicy(props.modelValue.openai_fast_policy)
+  emit('patch', {
+    openai_fast_allowed_tiers: reconcileGroupOpenAIFastAllowedTiers(policy, [...nextSet]),
+  })
+}
 // advancedSummary counts configured runtime scheduler override keys while excluding UI preset
 // metadata so closed dialogs accurately reflect how many parameters diverge from inheritance.
 const advancedSummary = computed(() => {

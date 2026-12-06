@@ -780,6 +780,8 @@ var (
 		{Name: "responses_image_policy", Type: field.TypeString, Default: "inherit"},
 		{Name: "allow_live", Type: field.TypeBool, Default: false},
 		{Name: "openai_fast_policy", Type: field.TypeString, Default: "follow_request"},
+		{Name: "openai_fast_allowed_tiers", Type: field.TypeJSON, SchemaType: map[string]string{"postgres": "jsonb"}},
+		{Name: "openai_fast_disallowed_action", Type: field.TypeString, Size: 20, Default: "downgrade"},
 		{Name: "force_openai_fast", Type: field.TypeBool, Default: false},
 		{Name: "require_oauth_only", Type: field.TypeBool, Default: false},
 		{Name: "require_privacy_set", Type: field.TypeBool, Default: false},
@@ -821,7 +823,7 @@ var (
 			{
 				Name:    "group_session_isolation_enabled",
 				Unique:  false,
-				Columns: []*schema.Column{GroupsColumns[42]},
+				Columns: []*schema.Column{GroupsColumns[44]},
 			},
 			{
 				Name:    "idx_groups_duplicate_operation_id_active",

@@ -31,7 +31,7 @@ import (
 // can also request Flex or Ultrafast. Media and auxiliary entries contribute
 // no accelerated token pricing even when their transport uses Responses.
 func MarketplaceTierPolicy(settings *tierpolicy.OpenAIFastPolicySettings, beta *anthropic.BetaPolicySettings) routing.MarketplaceTierPolicy {
-	return func(target modelrules.Target, groupPolicy string) pricing.ServiceTierSupport {
+	return func(target modelrules.Target, groupSettings routing.GroupOpenAIFastSettings) pricing.ServiceTierSupport {
 		source := capability.ProtocolID(target.ClientProtocol)
 		wire := capability.ProtocolID(target.UpstreamProtocol)
 		if source == "" {
@@ -60,7 +60,7 @@ func MarketplaceTierPolicy(settings *tierpolicy.OpenAIFastPolicySettings, beta *
 		}
 		switch wire {
 		case capability.ProtocolOpenAIResponses, capability.ProtocolOpenAIChatCompletions, capability.ProtocolResponsesWebSocket, capability.ProtocolResponsesCompact:
-			return marketplaceOpenAITiers(settings, target, groupPolicy, source)
+			return marketplaceOpenAITiers(settings, target, groupSettings, source)
 		default:
 			return pricing.ServiceTierSupport{}
 		}
@@ -101,19 +101,19 @@ func marketplaceMessagesFast(target modelrules.Target, beta *anthropic.BetaPolic
 //
 // Keep each accepted output, since a rule for one input tier can force a
 // different one. A blocked or removed field contributes no non-standard rate.
-func marketplaceOpenAITiers(settings *tierpolicy.OpenAIFastPolicySettings, target modelrules.Target, groupPolicy string, source capability.ProtocolID) pricing.ServiceTierSupport {
+func marketplaceOpenAITiers(settings *tierpolicy.OpenAIFastPolicySettings, target modelrules.Target, groupSettings routing.GroupOpenAIFastSettings, source capability.ProtocolID) pricing.ServiceTierSupport {
 	openAI := target.Platform == capability.PlatformOpenAI
 	if !openAI {
 		// The request executor reads the group's acceleration setting only for
 		// OpenAI providers. Compatible targets still participate in the global rules.
-		groupPolicy = routing.GroupOpenAIFastPolicyFollowRequest
+		groupSettings = routing.GroupOpenAIFastSettings{Policy: routing.GroupOpenAIFastPolicyFollowRequest}
 	}
 	oauth := target.ProviderType == capability.ProviderTypeOAuth || target.ProviderType == capability.ProviderTypeSetupToken
 	input := tierpolicy.DecisionInput{
-		Model:       target.Model,
-		GroupPolicy: groupPolicy,
-		OpenAI:      openAI,
-		KeyPolicy:   func() string { return apikey.APIKeyFastModePolicyFollowRequest },
+		Model:     target.Model,
+		Group:     groupSettings,
+		OpenAI:    openAI,
+		KeyPolicy: func() string { return apikey.APIKeyFastModePolicyFollowRequest },
 		Evaluate: func(tier string) (string, string) {
 			return tierpolicy.Evaluate(settings, 0, oauth, false, target.Model, tier)
 		},

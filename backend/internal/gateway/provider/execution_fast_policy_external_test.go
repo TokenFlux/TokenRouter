@@ -276,7 +276,13 @@ func TestGroupOpenAIFastPolicyHTTPAndWS(t *testing.T) {
 			}
 			svc := newFastPolicyContract(t, settings)
 			svc.Prices = fastModeTestResolver()
-			ctx := requeststate.WithGroup(fastModeTestContext(tt.key, model), &routing.Group{ID: 1, Status: billingcore.StatusActive, Hydrated: true, OpenAIFastPolicy: tt.group})
+			ctx := requeststate.WithGroup(fastModeTestContext(tt.key, model), &routing.Group{
+				ID:                     1,
+				Status:                 billingcore.StatusActive,
+				Hydrated:               true,
+				OpenAIFastPolicy:       tt.group,
+				OpenAIFastAllowedTiers: []string{routing.GroupOpenAIFastTierPriority, routing.GroupOpenAIFastTierUltrafast},
+			})
 			payload := map[string]any{"model": model, "type": "response.create"}
 			if tt.tier != "" {
 				payload["service_tier"] = tt.tier
@@ -291,6 +297,76 @@ func TestGroupOpenAIFastPolicyHTTPAndWS(t *testing.T) {
 			if tt.blocked {
 				require.Error(t, httpErr)
 				require.NotNil(t, blocked)
+				return
+			}
+			require.NoError(t, httpErr)
+			require.Nil(t, blocked)
+			for _, out := range [][]byte{httpBody, wsBody} {
+				require.Equal(t, tt.want, gjson.GetBytes(out, "service_tier").String())
+				require.Equal(t, tt.want != "", gjson.GetBytes(out, "service_tier").Exists())
+			}
+		})
+	}
+}
+
+// TestGroupOpenAIFastAllowedTiersHTTPAndWS verifies that group allowed
+// accelerated tiers and disallowed actions produce identical HTTP and
+// Responses WS outcomes while leaving flex and non-OpenAI providers untouched.
+func TestGroupOpenAIFastAllowedTiersHTTPAndWS(t *testing.T) {
+	for _, tt := range []struct {
+		name             string
+		platform         string
+		groupPolicy      string
+		allowedTiers     []string
+		disallowedAction string
+		tier             string
+		keyPolicy        string
+		want             string
+		blocked          bool
+	}{
+		{name: "default_priority_only_downgrades_ultrafast", tier: "ultrafast", want: "priority"},
+		{name: "priority_only_allows_fast", allowedTiers: []string{"priority"}, disallowedAction: "block", tier: "fast", want: "priority"},
+		{name: "priority_only_blocks_ultrafast", allowedTiers: []string{"priority"}, disallowedAction: "block", tier: "ultrafast", blocked: true},
+		{name: "priority_only_downgrades_ultrafast", allowedTiers: []string{"priority"}, disallowedAction: "downgrade", tier: "ultrafast", want: "priority"},
+		{name: "priority_only_filters_ultrafast", allowedTiers: []string{"priority"}, disallowedAction: "filter", tier: "ultrafast"},
+		{name: "priority_only_keeps_flex", allowedTiers: []string{"priority"}, disallowedAction: "block", tier: "flex", want: "flex"},
+		{name: "force_priority_blocks_key_ultrafast", groupPolicy: "force_priority", allowedTiers: []string{"priority"}, disallowedAction: "block", keyPolicy: "force_ultrafast", blocked: true},
+		{name: "force_priority_downgrades_key_ultrafast", groupPolicy: "force_priority", allowedTiers: []string{"priority"}, disallowedAction: "downgrade", keyPolicy: "force_ultrafast", want: "priority"},
+		{name: "non_openai_ignores_group_restriction", platform: capability.PlatformGrok, allowedTiers: []string{}, disallowedAction: "block", tier: "ultrafast", want: "ultrafast"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			svc := newFastPolicyContract(t, tierpolicy.Default())
+			svc.Prices = fastModeTestResolver()
+			group := &routing.Group{
+				ID:                         1,
+				Status:                     billingcore.StatusActive,
+				Hydrated:                   true,
+				OpenAIFastPolicy:           cmp.Or(tt.groupPolicy, routing.GroupOpenAIFastPolicyFollowRequest),
+				OpenAIFastAllowedTiers:     tt.allowedTiers,
+				OpenAIFastDisallowedAction: tt.disallowedAction,
+			}
+			model := "gpt-5.6-sol"
+			ctx := requeststate.WithGroup(fastModeTestContext(tt.keyPolicy, model), group)
+			payload := map[string]any{"model": model, "type": "response.create"}
+			if tt.tier != "" {
+				payload["service_tier"] = tt.tier
+			}
+			body, err := json.Marshal(payload)
+			require.NoError(t, err)
+			provider := &gatewayprovider.ExecutionProvider{
+				Record: providercore.Record{
+					LoadLocation: time.LoadLocation,
+					Platform:     cmp.Or(tt.platform, capability.PlatformOpenAI),
+					Type:         capability.ProviderTypeAPIKey,
+				},
+			}
+			httpBody, httpErr := tierpolicy.ApplyBody(body, svc.Input(ctx, provider, model))
+			wsBody, blocked, wsErr := gatewayws.ApplyServiceTierFrame(body, model, svc.Input(ctx, provider, model))
+			require.NoError(t, wsErr)
+			if tt.blocked {
+				require.Error(t, httpErr)
+				require.NotNil(t, blocked)
+				require.Contains(t, blocked.Message, "is not allowed for this group")
 				return
 			}
 			require.NoError(t, httpErr)

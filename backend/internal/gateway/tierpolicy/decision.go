@@ -13,21 +13,28 @@ import (
 
 // decision.go resolves client, group, system, and API Key service-tier choices
 // for request execution. A system action on the initial tier ends the decision
-// before key policy or pricing eligibility is read, and a group force_off also
-// stops a later key override.
+// before group restrictions, key policy, or pricing eligibility are read, and a
+// group force_off or blocking/filtering restriction also stops a later key
+// override.
 //
-// When the system passes the initial tier, an eligible key may inject priority
-// or ultrafast, or remove an accelerated request. A newly injected tier is
-// checked against system policy again so the same block or filter rules apply
-// to tiers introduced by either key override. The result keeps rejection,
-// field removal, and tier replacement distinct for HTTP and WebSocket callers.
+// When the system passes the initial tier, group allowed-tier restrictions
+// check priority and ultrafast tiers (leaving flex and standard tiers
+// untouched) and apply block, filter, or downgrade. An eligible key may then
+// inject priority or ultrafast, or remove an accelerated request. Any newly
+// introduced tier from a key override is checked against system rules and group
+// restrictions again before being returned, keeping rejection, field removal,
+// and tier replacement distinct for HTTP and WebSocket callers.
 
-// DecisionInput supplies platform and group policy along with lazy rule and
-// pricing callbacks for the shared HTTP and WebSocket decision.
+// DecisionInput supplies platform and group acceleration settings along with
+// lazy rule and pricing callbacks for the shared HTTP and WebSocket decision.
 type DecisionInput struct {
-	Model       string // model used for policy diagnostics
-	GroupPolicy string // selected group Fast policy
-	OpenAI      bool   // provider is an OpenAI target
+	Model string // model used for policy diagnostics
+	// Group holds the normalized group policy, permitted accelerated tiers, and
+	// disallowed-tier action. Zero-valued settings leave all accelerated tiers
+	// allowed under follow_request; non-OpenAI callers supply unrestricted
+	// defaults so group OpenAI acceleration rules do not affect other platforms.
+	Group  routing.GroupOpenAIFastSettings // normalized group acceleration settings
+	OpenAI bool                            // provider is an OpenAI target
 	// Evaluate, KeyPolicy, and CanForceTier are invoked lazily in policy order.
 	// Callers supply each callback that the selected branch can reach. Early system
 	// and group decisions can avoid both the key read and its eligibility check.
@@ -56,13 +63,18 @@ func IsAcceleratedTier(tier string) bool {
 // field to target.
 //
 // Group forcing precedes the first system check. A handled system action ends
-// resolution, while a passing action permits group force_off or key policy to
-// run. Key force_on retains a group-forced ultrafast tier. Key force_ultrafast
-// can replace a passing tier when the target supports it. Any new tier from
-// a key override receives a second system check before being returned.
+// resolution, while a passing action permits group force_off, group
+// allowed-tier restrictions, and key policy to run. Disallowed accelerated tiers
+// are blocked, stripped, or downgraded to priority (rechecking system rules
+// when downgraded) according to the group's disallowed action. Key force_on
+// retains a group-forced ultrafast tier, and key force_ultrafast can replace a
+// passing tier when the target supports it. Any new tier from a key override
+// receives a second system check and group restriction check before being
+// returned.
 func Resolve(input DecisionInput, rawTier string, hasField bool) Decision {
 	normTier := openai.ServiceTierValue(rawTier)
-	groupPolicy := input.GroupPolicy
+	groupSettings := input.Group
+	groupPolicy := groupSettings.Policy
 	switch groupPolicy {
 	case routing.GroupOpenAIFastPolicyForcePriority:
 		normTier, hasField = OpenAIFastTierPriority, true
@@ -87,6 +99,33 @@ func Resolve(input DecisionInput, rawTier string, hasField bool) Decision {
 			return Decision{}, false
 		}
 	}
+	applyGroupRestriction := func(tier string, fieldPresent, recheckSystem bool) (Decision, string, bool) {
+		if !IsAcceleratedTier(tier) || groupSettings.AllowsAcceleratedTier(tier) {
+			return Decision{}, tier, false
+		}
+		switch groupSettings.EffectiveDisallowedAction() {
+		case routing.GroupOpenAIFastDisallowedActionFilter:
+			return Decision{DeleteField: fieldPresent}, "", true
+		case routing.GroupOpenAIFastDisallowedActionDowngrade:
+			if tier == OpenAIFastTierUltrafast && groupSettings.AllowsAcceleratedTier(OpenAIFastTierPriority) {
+				// Re-evaluate system rules when downgrading to priority so global
+				// priority rules keep final precedence over the group rewrite.
+				if recheckSystem {
+					if decision, handled := applySystemAction(OpenAIFastTierPriority); handled {
+						return decision, "", true
+					}
+				}
+				return Decision{}, OpenAIFastTierPriority, false
+			}
+			return Decision{DeleteField: fieldPresent}, "", true
+		default:
+			return Decision{
+				Blocked: &BlockedError{
+					Message: fmt.Sprintf("openai service_tier=%s is not allowed for this group", tier),
+				},
+			}, "", true
+		}
+	}
 
 	// Return a handled system action before reading key settings, so its block or
 	// filter determines this request even when the key would enable acceleration.
@@ -104,6 +143,18 @@ func Resolve(input DecisionInput, rawTier string, hasField bool) Decision {
 		}
 		return Decision{Tier: normTier}
 	}
+
+	// Enforce group allowed-tier limits after system rules pass. Block and filter
+	// finish before reading key overrides, while downgrade to priority lets key
+	// force_off still disable acceleration without letting key force_ultrafast
+	// re-trigger the downgraded ultrafast check.
+	decision, adjustedTier, handled := applyGroupRestriction(normTier, hasField, true)
+	if handled {
+		return decision
+	}
+	downgradedFromUltrafast := normTier == OpenAIFastTierUltrafast && adjustedTier == OpenAIFastTierPriority
+	normTier = adjustedTier
+
 	candidateTier := normTier
 	switch input.KeyPolicy() {
 	case apikey.APIKeyFastModePolicyForceOn:
@@ -113,7 +164,7 @@ func Resolve(input DecisionInput, rawTier string, hasField bool) Decision {
 			candidateTier = OpenAIFastTierPriority
 		}
 	case apikey.APIKeyFastModePolicyForceUltrafast:
-		if input.CanForceTier(OpenAIFastTierUltrafast) {
+		if !downgradedFromUltrafast && input.CanForceTier(OpenAIFastTierUltrafast) {
 			candidateTier = OpenAIFastTierUltrafast
 		}
 	case apikey.APIKeyFastModePolicyForceOff:
@@ -124,12 +175,18 @@ func Resolve(input DecisionInput, rawTier string, hasField bool) Decision {
 		}
 	}
 
-	// Evaluate a newly introduced tier against the same system rules, so
-	// forcing it through a key applies any tier-specific block or filter.
+	// Evaluate a newly introduced tier against system rules and group
+	// restrictions, so forcing it through a key cannot bypass either layer.
 	if candidateTier != normTier {
 		if decision, handled := applySystemAction(candidateTier); handled {
 			return decision
 		}
+		recheckSystem := normTier != OpenAIFastTierPriority
+		decision, adjustedTier, handled := applyGroupRestriction(candidateTier, hasField, recheckSystem)
+		if handled {
+			return decision
+		}
+		candidateTier = adjustedTier
 	}
 	return Decision{Tier: candidateTier}
 }

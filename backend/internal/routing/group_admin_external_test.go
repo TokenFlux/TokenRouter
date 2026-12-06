@@ -644,6 +644,91 @@ func TestAdminGroupOpenAIFastPolicy(t *testing.T) {
 	}
 }
 
+// TestAdminGroupOpenAIFastAllowedTiers validates defaults, creation, update
+// retention, empty-set clearing, alias canonicalization, and conflict checks
+// between forced policies and allowed accelerated tiers.
+func TestAdminGroupOpenAIFastAllowedTiers(t *testing.T) {
+	repo := &groupRepoStubForAdmin{}
+	invalidator := &authCacheInvalidatorStub{}
+	svc := newGroupAdminPortsForTest(repo, nil, nil, nil, nil, invalidator, nil)
+
+	defaultGroup, err := svc.CreateGroup(context.Background(), &routing.CreateGroupInput{
+		Name:           "default-fast",
+		RateMultiplier: 1,
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{routing.GroupOpenAIFastTierPriority}, defaultGroup.OpenAIFastAllowedTiers)
+	require.Equal(t, routing.GroupOpenAIFastDisallowedActionDowngrade, defaultGroup.OpenAIFastDisallowedAction)
+
+	forceUltrafast := routing.GroupOpenAIFastPolicyForceUltrafast
+	ultrafastGroup, err := svc.CreateGroup(context.Background(), &routing.CreateGroupInput{
+		Name:             "forced-ultrafast",
+		RateMultiplier:   1,
+		OpenAIFastPolicy: &forceUltrafast,
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{routing.GroupOpenAIFastTierPriority, routing.GroupOpenAIFastTierUltrafast}, ultrafastGroup.OpenAIFastAllowedTiers)
+	require.Equal(t, routing.GroupOpenAIFastDisallowedActionDowngrade, ultrafastGroup.OpenAIFastDisallowedAction)
+
+	priorityAlias := []string{"fast", "PRIORITY"}
+	group, err := svc.CreateGroup(context.Background(), &routing.CreateGroupInput{
+		Name:                       "fast-only",
+		RateMultiplier:             1,
+		OpenAIFastAllowedTiers:     &priorityAlias,
+		OpenAIFastDisallowedAction: "block",
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{routing.GroupOpenAIFastTierPriority}, group.OpenAIFastAllowedTiers)
+	require.Equal(t, routing.GroupOpenAIFastDisallowedActionBlock, group.OpenAIFastDisallowedAction)
+
+	group.ID = 1
+	repo.getByID = group
+	kept, err := svc.UpdateGroup(context.Background(), 1, &routing.UpdateGroupInput{})
+	require.NoError(t, err)
+	require.Equal(t, []string{routing.GroupOpenAIFastTierPriority}, kept.OpenAIFastAllowedTiers)
+	require.Equal(t, routing.GroupOpenAIFastDisallowedActionBlock, kept.OpenAIFastDisallowedAction)
+
+	_, err = svc.UpdateGroup(context.Background(), 1, &routing.UpdateGroupInput{OpenAIFastPolicy: &forceUltrafast})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "requires ultrafast")
+
+	emptyTiers := []string{}
+	blankAction := ""
+	cleared, err := svc.UpdateGroup(context.Background(), 1, &routing.UpdateGroupInput{
+		OpenAIFastAllowedTiers:     &emptyTiers,
+		OpenAIFastDisallowedAction: &blankAction,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, cleared.OpenAIFastAllowedTiers)
+	require.Empty(t, cleared.OpenAIFastAllowedTiers)
+	require.Equal(t, routing.GroupOpenAIFastDisallowedActionDowngrade, cleared.OpenAIFastDisallowedAction)
+
+	forcePriority := routing.GroupOpenAIFastPolicyForcePriority
+	_, err = svc.CreateGroup(context.Background(), &routing.CreateGroupInput{
+		Name:                   "conflict",
+		RateMultiplier:         1,
+		OpenAIFastPolicy:       &forcePriority,
+		OpenAIFastAllowedTiers: &emptyTiers,
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "requires priority")
+
+	badTier := []string{"flex"}
+	_, err = svc.CreateGroup(context.Background(), &routing.CreateGroupInput{
+		Name:                   "bad-tier",
+		RateMultiplier:         1,
+		OpenAIFastAllowedTiers: &badTier,
+	})
+	require.Error(t, err)
+
+	_, err = svc.CreateGroup(context.Background(), &routing.CreateGroupInput{
+		Name:                       "bad-action",
+		RateMultiplier:             1,
+		OpenAIFastDisallowedAction: "unknown",
+	})
+	require.Error(t, err)
+}
+
 // TestAdminServiceCreateGroupUsesUnifiedClientProtocolDefaults creates a
 // group with no protocol selection. It checks the three default text entries,
 // empty conversion choices, and disabled image, batch-image, and Live flags.

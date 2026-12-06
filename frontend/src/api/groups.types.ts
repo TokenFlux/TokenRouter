@@ -134,6 +134,13 @@ export interface Group {
 export type GroupOpenAIFastPolicy =
   'follow_request' | 'force_priority' | 'force_ultrafast' | 'force_off'
 
+// GroupOpenAIFastTier identifies an OpenAI accelerated service tier controlled at group scope.
+export type GroupOpenAIFastTier = 'priority' | 'ultrafast'
+
+// GroupOpenAIFastDisallowedAction chooses how requests hitting a disallowed accelerated tier are
+// handled on OpenAI routes.
+export type GroupOpenAIFastDisallowedAction = 'block' | 'downgrade' | 'filter'
+
 // GroupRoutingPolicy controls model mapping, restrictions, and feature settings within a
 // group.
 export interface GroupRoutingPolicy {
@@ -160,6 +167,8 @@ export interface AdminGroup extends Group {
   // policy editing.
   force_openai_fast?: boolean // Fast-mode compatibility switch.
   openai_fast_policy?: GroupOpenAIFastPolicy // Group acceleration policy.
+  openai_fast_allowed_tiers?: GroupOpenAIFastTier[] // Permitted OpenAI accelerated tiers.
+  openai_fast_disallowed_action?: GroupOpenAIFastDisallowedAction // Disallowed accelerated tier action.
 
   // Scheduler mode configured by administrators and returned in administrative group
   // responses for editing.
@@ -214,6 +223,8 @@ export interface CreateGroupRequest {
 
   force_openai_fast?: boolean // Fast-mode compatibility switch.
   openai_fast_policy?: GroupOpenAIFastPolicy // Group acceleration policy.
+  openai_fast_allowed_tiers?: GroupOpenAIFastTier[] // Permitted OpenAI accelerated tiers.
+  openai_fast_disallowed_action?: GroupOpenAIFastDisallowedAction // Disallowed accelerated tier action.
 
   routing_policy?: GroupRoutingPolicy // Group model routing policy.
 
@@ -266,6 +277,8 @@ export interface UpdateGroupRequest {
 
   force_openai_fast?: boolean // Fast-mode compatibility switch.
   openai_fast_policy?: GroupOpenAIFastPolicy // Group acceleration policy.
+  openai_fast_allowed_tiers?: GroupOpenAIFastTier[] // Permitted OpenAI accelerated tiers.
+  openai_fast_disallowed_action?: GroupOpenAIFastDisallowedAction // Disallowed accelerated tier action.
 
   routing_policy?: GroupRoutingPolicy // Group model routing policy.
 

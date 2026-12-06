@@ -236,22 +236,37 @@ func TestGroupHandlerEndpoints(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 }
 
-// TestGroupRequestsDecodeOpenAIFast decodes true creation, false update, and
-// omitted update Fast inputs. It checks the update pointer keeps a supplied
-// false distinct from omission.
+// TestGroupRequestsDecodeOpenAIFast decodes creation, update, empty-array, and
+// omitted Fast policy inputs. It checks pointers preserve explicit false,
+// empty tier arrays, and blank actions distinctly from omission.
 func TestGroupRequestsDecodeOpenAIFast(t *testing.T) {
 	var createReq CreateGroupRequest
-	require.NoError(t, json.Unmarshal([]byte(`{"name":"fast","force_openai_fast":true}`), &createReq))
+	require.NoError(t, json.Unmarshal([]byte(`{"name":"fast","force_openai_fast":true,"openai_fast_allowed_tiers":[],"openai_fast_disallowed_action":"block"}`), &createReq))
 	require.True(t, createReq.ForceOpenAIFast)
+	require.NotNil(t, createReq.OpenAIFastAllowedTiers)
+	require.Empty(t, *createReq.OpenAIFastAllowedTiers)
+	require.Equal(t, "block", createReq.OpenAIFastDisallowedAction)
 
 	var updateReq UpdateGroupRequest
-	require.NoError(t, json.Unmarshal([]byte(`{"force_openai_fast":false}`), &updateReq))
+	require.NoError(t, json.Unmarshal([]byte(`{"force_openai_fast":false,"openai_fast_allowed_tiers":["priority"],"openai_fast_disallowed_action":""}`), &updateReq))
 	require.NotNil(t, updateReq.ForceOpenAIFast)
 	require.False(t, *updateReq.ForceOpenAIFast)
+	require.NotNil(t, updateReq.OpenAIFastAllowedTiers)
+	require.Equal(t, []string{"priority"}, *updateReq.OpenAIFastAllowedTiers)
+	require.NotNil(t, updateReq.OpenAIFastDisallowedAction)
+	require.Empty(t, *updateReq.OpenAIFastDisallowedAction)
+
+	var updateEmpty UpdateGroupRequest
+	require.NoError(t, json.Unmarshal([]byte(`{"openai_fast_allowed_tiers":[]}`), &updateEmpty))
+	require.NotNil(t, updateEmpty.OpenAIFastAllowedTiers)
+	require.NotNil(t, *updateEmpty.OpenAIFastAllowedTiers)
+	require.Empty(t, *updateEmpty.OpenAIFastAllowedTiers)
 
 	var omitted UpdateGroupRequest
 	require.NoError(t, json.Unmarshal([]byte(`{}`), &omitted))
 	require.Nil(t, omitted.ForceOpenAIFast)
+	require.Nil(t, omitted.OpenAIFastAllowedTiers)
+	require.Nil(t, omitted.OpenAIFastDisallowedAction)
 }
 
 // TestGroupManagementRejectsRetiredFields binds creation and update requests

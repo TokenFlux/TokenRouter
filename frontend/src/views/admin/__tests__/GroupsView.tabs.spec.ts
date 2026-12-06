@@ -715,3 +715,63 @@ it('preserves saved default_mapped_model when updating an existing group', async
   expect(groups.update).toHaveBeenCalledTimes(1)
   expect(groups.update.mock.calls[0]?.[1]?.default_mapped_model).toBe('gpt-5.4-mini')
 })
+
+// Disabling Ultra Fast in the request policy tab enables the disallowed-action selector,
+// locks the forced tier when switching to force_priority, and submits canonical tier fields.
+it('在请求策略页签支持禁用 Ultra Fast 并提交允许档位与处理方式', async () => {
+  const created = await open('create', 'openai')
+  await tab(created, 'request')
+  const createActionSelect = created
+    .findAllComponents(Select)
+    .find((item) => item.attributes('data-setting') === 'openai_fast_disallowed_action')!
+  expect(createActionSelect.props('modelValue')).toBe('downgrade')
+  expect(createActionSelect.props('disabled')).toBe(false)
+  await created.get('#create-group-form').trigger('submit')
+  await flushPromises()
+  expect(groups.create.mock.lastCall?.[0]).toMatchObject({
+    openai_fast_policy: 'follow_request',
+    openai_fast_allowed_tiers: ['priority'],
+    openai_fast_disallowed_action: 'downgrade',
+  })
+
+  const wrapper = await open('edit', 'openai', {
+    openai_fast_policy: 'follow_request',
+    openai_fast_allowed_tiers: ['priority', 'ultrafast'],
+    openai_fast_disallowed_action: 'block',
+  })
+  await tab(wrapper, 'request')
+
+  const actionSelect = () =>
+    wrapper
+      .findAllComponents(Select)
+      .find((item) => item.attributes('data-setting') === 'openai_fast_disallowed_action')!
+  const policySelect = () =>
+    wrapper
+      .findAllComponents(Select)
+      .find((item) => item.attributes('data-setting') === 'openai_fast_policy')!
+
+  expect(actionSelect().props('disabled')).toBe(true)
+
+  const ultrafastToggle = wrapper.get('[data-setting="openai_fast_allow_ultrafast"]')
+  await ultrafastToggle.trigger('click')
+  await flushPromises()
+
+  expect(actionSelect().props('disabled')).toBe(false)
+  actionSelect().vm.$emit('update:modelValue', 'downgrade')
+  await flushPromises()
+
+  policySelect().vm.$emit('update:modelValue', 'force_priority')
+  await flushPromises()
+
+  const priorityToggle = wrapper.get('[data-setting="openai_fast_allow_priority"]')
+  expect(priorityToggle.attributes('disabled')).toBeDefined()
+
+  await wrapper.get('#edit-group-form').trigger('submit')
+  await flushPromises()
+  expect(groups.update).toHaveBeenCalledTimes(1)
+  expect(groups.update.mock.calls[0]?.[1]).toMatchObject({
+    openai_fast_policy: 'force_priority',
+    openai_fast_allowed_tiers: ['priority'],
+    openai_fast_disallowed_action: 'downgrade',
+  })
+})

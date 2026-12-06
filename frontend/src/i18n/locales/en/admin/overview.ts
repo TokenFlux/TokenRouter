@@ -1132,6 +1132,18 @@ export default {
       forceUltrafast: 'Force Ultra Fast',
       forceOff: 'Force Fast / Ultra Fast off',
       hint: 'Force off removes Fast and Ultra Fast and prevents API keys from re-enabling them. API keys may disable a group-forced tier. Global filter, block, and force rules take precedence.',
+      allowedTiers: 'Allowed accelerated tiers',
+      allowPriority: 'Allow Fast (priority)',
+      allowPriorityHint: 'Allow the OpenAI Fast tier without affecting Flex or standard mode.',
+      allowUltrafast: 'Allow Ultra Fast (ultrafast)',
+      allowUltrafastHint:
+        'Allow the OpenAI Ultra Fast tier; when disabled, neither requests nor API keys in this group can select it.',
+      disallowedAction: 'When a disallowed tier is requested',
+      disallowedActionHint:
+        'Applies when at least one accelerated tier is disabled and policy is not Force off. Downgrade lowers Ultra Fast to Fast, or falls back to standard mode when Fast is also disabled.',
+      actionBlock: 'Reject request (HTTP 403)',
+      actionDowngrade: 'Downgrade to Fast',
+      actionFilter: 'Strip tier (fall back to standard)',
     },
     invalidRequestFallback: {
       title: 'Invalid Request Fallback Group',

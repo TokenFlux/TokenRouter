@@ -44,6 +44,7 @@ func CloneGroupConfig(g *GroupConfig) *GroupConfig {
 	out.SupportedModelScopes = slices.Clone(g.SupportedModelScopes)
 	out.AllowedProtocols = slices.Clone(g.AllowedProtocols)
 	out.ProtocolFallbacks = protocol.CloneFallbacks(g.ProtocolFallbacks)
+	out.OpenAIFastAllowedTiers = slices.Clone(g.OpenAIFastAllowedTiers)
 	out.ReasoningEffortMappings = slices.Clone(g.ReasoningEffortMappings)
 	out.AdvancedSchedulerOverrides = CloneGroupAdvancedSchedulerOverrides(g.AdvancedSchedulerOverrides)
 	out.ModelsListConfig.Models = slices.Clone(g.ModelsListConfig.Models)

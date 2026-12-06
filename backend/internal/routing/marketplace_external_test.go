@@ -1301,6 +1301,7 @@ func TestMarketplaceServiceTiersFollowRouteAndPolicy(t *testing.T) {
 		name          string              // scenario description
 		model         string              // quoted catalog model
 		policy        string              // group OpenAI fast policy
+		allowedTiers  []string            // optional group allowed accelerated tiers
 		targets       []modelrules.Target // resolved group route targets
 		wantFast      bool                // expected Fast display availability
 		wantFlex      bool                // expected Flex display availability
@@ -1402,9 +1403,19 @@ func TestMarketplaceServiceTiersFollowRouteAndPolicy(t *testing.T) {
 			wantFast: true,
 		},
 		{
-			name:          "openai_follow_request_keeps_all_tiers",
+			name:          "openai_follow_request_default_priority_only_hides_ultrafast",
 			model:         "gpt-5.4",
 			policy:        routing.GroupOpenAIFastPolicyFollowRequest,
+			targets:       []modelrules.Target{{Platform: capability.PlatformOpenAI, ProviderType: capability.ProviderTypeAPIKey, UpstreamProtocol: string(capability.ProtocolOpenAIResponses)}},
+			wantFast:      true,
+			wantFlex:      true,
+			wantUltrafast: false,
+		},
+		{
+			name:          "openai_follow_request_with_ultrafast_keeps_all_tiers",
+			model:         "gpt-5.4",
+			policy:        routing.GroupOpenAIFastPolicyFollowRequest,
+			allowedTiers:  []string{routing.GroupOpenAIFastTierPriority, routing.GroupOpenAIFastTierUltrafast},
 			targets:       []modelrules.Target{{Platform: capability.PlatformOpenAI, ProviderType: capability.ProviderTypeAPIKey, UpstreamProtocol: string(capability.ProtocolOpenAIResponses)}},
 			wantFast:      true,
 			wantFlex:      true,
@@ -1435,7 +1446,7 @@ func TestMarketplaceServiceTiersFollowRouteAndPolicy(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			group := &routing.Group{ID: 1, RateMultiplier: 1, OpenAIFastPolicy: tc.policy}
+			group := &routing.Group{ID: 1, RateMultiplier: 1, OpenAIFastPolicy: tc.policy, OpenAIFastAllowedTiers: tc.allowedTiers}
 			models := svc.BuildPublicModels(context.Background(), group, []routing.MarketplaceModelDef{{
 				ID:               tc.model,
 				AttributeTargets: tc.targets,

@@ -13,7 +13,13 @@ import {
   buildModelsListConfig,
   type ModelsListState,
 } from '@/components/admin/group/groupsModelsList'
-import { normalizeGroupOpenAIFastPolicy } from '@/components/admin/group/groupsOpenAIFast'
+import {
+  defaultGroupOpenAIFastAllowedTiers,
+  normalizeGroupOpenAIFastAllowedTiers,
+  normalizeGroupOpenAIFastDisallowedAction,
+  normalizeGroupOpenAIFastPolicy,
+  reconcileGroupOpenAIFastAllowedTiers,
+} from '@/components/admin/group/groupsOpenAIFast'
 import {
   normalizeReasoningEffortForPlatform,
   normalizeReasoningEffortOverLimit,
@@ -110,6 +116,8 @@ export function createGroupFormDraft(): GroupFormDraft {
     unavailable_fallback_group_id: null,
     allow_live: false,
     openai_fast_policy: 'follow_request',
+    openai_fast_allowed_tiers: defaultGroupOpenAIFastAllowedTiers(),
+    openai_fast_disallowed_action: 'downgrade',
     default_mapped_model: '',
     require_oauth_only: false,
     require_privacy_set: false,
@@ -186,8 +194,16 @@ export function hydrateGroupFormDraft(form: GroupFormDraft, group: AdminGroup) {
   form.protocol_fallbacks = sanitizeGroupProtocolFallbacks(group.protocol_fallbacks)
   form.responses_image_policy = group.responses_image_policy ?? 'inherit'
   form.allow_live = group.allowed_protocols?.includes('openai_live') ?? false
-  form.openai_fast_policy = normalizeGroupOpenAIFastPolicy(
+  const fastPolicy = normalizeGroupOpenAIFastPolicy(
     group.openai_fast_policy ?? (group.force_openai_fast ? 'force_priority' : 'follow_request'),
+  )
+  form.openai_fast_policy = fastPolicy
+  form.openai_fast_allowed_tiers = reconcileGroupOpenAIFastAllowedTiers(
+    fastPolicy,
+    normalizeGroupOpenAIFastAllowedTiers(group.openai_fast_allowed_tiers),
+  )
+  form.openai_fast_disallowed_action = normalizeGroupOpenAIFastDisallowedAction(
+    group.openai_fast_disallowed_action,
   )
   form.default_mapped_model = group.default_mapped_model ?? ''
   form.require_oauth_only = group.require_oauth_only ?? false
@@ -401,6 +417,7 @@ export function buildCreateGroupRequest(
   t: GroupTranslationFn,
 ): CreateGroupRequest {
   const availabilityProbeConfig = buildAvailabilityProbeConfig(form, catalog, t)
+  const fastPolicy = normalizeGroupOpenAIFastPolicy(form.openai_fast_policy)
   const requestData = {
     ...form,
     status: undefined,
@@ -415,7 +432,14 @@ export function buildCreateGroupRequest(
     model_routing: serializeRoutingRulesToApi(routingRules),
     models_list_config: buildModelsListConfig(modelsListState),
     availability_probe_config: availabilityProbeConfig,
-    openai_fast_policy: normalizeGroupOpenAIFastPolicy(form.openai_fast_policy),
+    openai_fast_policy: fastPolicy,
+    openai_fast_allowed_tiers: reconcileGroupOpenAIFastAllowedTiers(
+      fastPolicy,
+      normalizeGroupOpenAIFastAllowedTiers(form.openai_fast_allowed_tiers),
+    ),
+    openai_fast_disallowed_action: normalizeGroupOpenAIFastDisallowedAction(
+      form.openai_fast_disallowed_action,
+    ),
     max_reasoning_effort_over_limit: normalizeReasoningEffortOverLimit(
       form.max_reasoning_effort_over_limit,
     ),
@@ -436,6 +460,7 @@ export function buildUpdateGroupRequest(
   t: GroupTranslationFn,
 ): UpdateGroupRequest {
   const availabilityProbeConfig = buildAvailabilityProbeConfig(form, catalog, t)
+  const fastPolicy = normalizeGroupOpenAIFastPolicy(form.openai_fast_policy)
   const payload = {
     ...form,
     allow_image_generation: undefined,
@@ -456,7 +481,14 @@ export function buildUpdateGroupRequest(
     model_routing: serializeRoutingRulesToApi(routingRules),
     models_list_config: buildModelsListConfig(modelsListState),
     availability_probe_config: availabilityProbeConfig,
-    openai_fast_policy: normalizeGroupOpenAIFastPolicy(form.openai_fast_policy),
+    openai_fast_policy: fastPolicy,
+    openai_fast_allowed_tiers: reconcileGroupOpenAIFastAllowedTiers(
+      fastPolicy,
+      normalizeGroupOpenAIFastAllowedTiers(form.openai_fast_allowed_tiers),
+    ),
+    openai_fast_disallowed_action: normalizeGroupOpenAIFastDisallowedAction(
+      form.openai_fast_disallowed_action,
+    ),
     max_reasoning_effort_over_limit: normalizeReasoningEffortOverLimit(
       form.max_reasoning_effort_over_limit,
     ),

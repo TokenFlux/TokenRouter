@@ -277,6 +277,8 @@ func createGroupRecord(ctx context.Context, client *dbent.Client, groupIn *routi
 		SetAllowLive(groupIn.AllowLive).
 		SetForceOpenaiFast(groupIn.ForceOpenAIFast).
 		SetOpenaiFastPolicy(groupIn.EffectiveOpenAIFastPolicy()).
+		SetOpenaiFastAllowedTiers(groupIn.EffectiveOpenAIFastAllowedTiers()).
+		SetOpenaiFastDisallowedAction(groupIn.EffectiveOpenAIFastDisallowedAction()).
 		SetRequireOauthOnly(groupIn.RequireOAuthOnly).
 		SetRequirePrivacySet(groupIn.RequirePrivacySet).
 		SetDefaultMappedModel(groupIn.DefaultMappedModel).
@@ -476,6 +478,8 @@ func (r *GroupStore) Update(ctx context.Context, groupIn *routing.Group) error {
 		SetAllowLive(groupIn.AllowLive).
 		SetForceOpenaiFast(groupIn.ForceOpenAIFast).
 		SetOpenaiFastPolicy(groupIn.EffectiveOpenAIFastPolicy()).
+		SetOpenaiFastAllowedTiers(groupIn.EffectiveOpenAIFastAllowedTiers()).
+		SetOpenaiFastDisallowedAction(groupIn.EffectiveOpenAIFastDisallowedAction()).
 		SetRequireOauthOnly(groupIn.RequireOAuthOnly).
 		SetRequirePrivacySet(groupIn.RequirePrivacySet).
 		SetDefaultMappedModel(groupIn.DefaultMappedModel).

@@ -1102,6 +1102,18 @@ export default {
       forceUltrafast: '强制使用 Ultra Fast',
       forceOff: '强制关闭 Fast / Ultra Fast',
       hint: '强制关闭会移除 Fast 和 Ultra Fast，并禁止 API Key 重新开启。强制开启仍允许 API Key 关闭；全局过滤、拦截和强制规则具有最终优先级。',
+      allowedTiers: '允许的加速档位',
+      allowPriority: '允许 Fast (priority)',
+      allowPriorityHint: '开放 OpenAI Fast 加速档位，不影响 Flex 与普通模式。',
+      allowUltrafast: '允许 Ultra Fast (ultrafast)',
+      allowUltrafastHint:
+        '开放 OpenAI Ultra Fast 加速档位；关闭后组内请求与 API Key 均不能使用该档位。',
+      disallowedAction: '命中禁用档位时',
+      disallowedActionHint:
+        '仅在关闭至少一个加速档位且未选择强制关闭时生效；降级优先转为 Fast，若 Fast 也关闭则回退普通模式。',
+      actionBlock: '拒绝请求（返回 403）',
+      actionDowngrade: '自动降级为 Fast',
+      actionFilter: '移除档位（回退普通模式）',
     },
     invalidRequestFallback: {
       title: '无效请求兜底分组',

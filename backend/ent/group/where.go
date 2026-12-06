@@ -175,6 +175,11 @@ func OpenaiFastPolicy(v string) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldOpenaiFastPolicy, v))
 }
 
+// OpenaiFastDisallowedAction applies equality check predicate on the "openai_fast_disallowed_action" field. It's identical to OpenaiFastDisallowedActionEQ.
+func OpenaiFastDisallowedAction(v string) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldOpenaiFastDisallowedAction, v))
+}
+
 // ForceOpenaiFast applies equality check predicate on the "force_openai_fast" field. It's identical to ForceOpenaiFastEQ.
 func ForceOpenaiFast(v bool) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldForceOpenaiFast, v))
@@ -1223,6 +1228,71 @@ func OpenaiFastPolicyEqualFold(v string) predicate.Group {
 // OpenaiFastPolicyContainsFold applies the ContainsFold predicate on the "openai_fast_policy" field.
 func OpenaiFastPolicyContainsFold(v string) predicate.Group {
 	return predicate.Group(sql.FieldContainsFold(FieldOpenaiFastPolicy, v))
+}
+
+// OpenaiFastDisallowedActionEQ applies the EQ predicate on the "openai_fast_disallowed_action" field.
+func OpenaiFastDisallowedActionEQ(v string) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldOpenaiFastDisallowedAction, v))
+}
+
+// OpenaiFastDisallowedActionNEQ applies the NEQ predicate on the "openai_fast_disallowed_action" field.
+func OpenaiFastDisallowedActionNEQ(v string) predicate.Group {
+	return predicate.Group(sql.FieldNEQ(FieldOpenaiFastDisallowedAction, v))
+}
+
+// OpenaiFastDisallowedActionIn applies the In predicate on the "openai_fast_disallowed_action" field.
+func OpenaiFastDisallowedActionIn(vs ...string) predicate.Group {
+	return predicate.Group(sql.FieldIn(FieldOpenaiFastDisallowedAction, vs...))
+}
+
+// OpenaiFastDisallowedActionNotIn applies the NotIn predicate on the "openai_fast_disallowed_action" field.
+func OpenaiFastDisallowedActionNotIn(vs ...string) predicate.Group {
+	return predicate.Group(sql.FieldNotIn(FieldOpenaiFastDisallowedAction, vs...))
+}
+
+// OpenaiFastDisallowedActionGT applies the GT predicate on the "openai_fast_disallowed_action" field.
+func OpenaiFastDisallowedActionGT(v string) predicate.Group {
+	return predicate.Group(sql.FieldGT(FieldOpenaiFastDisallowedAction, v))
+}
+
+// OpenaiFastDisallowedActionGTE applies the GTE predicate on the "openai_fast_disallowed_action" field.
+func OpenaiFastDisallowedActionGTE(v string) predicate.Group {
+	return predicate.Group(sql.FieldGTE(FieldOpenaiFastDisallowedAction, v))
+}
+
+// OpenaiFastDisallowedActionLT applies the LT predicate on the "openai_fast_disallowed_action" field.
+func OpenaiFastDisallowedActionLT(v string) predicate.Group {
+	return predicate.Group(sql.FieldLT(FieldOpenaiFastDisallowedAction, v))
+}
+
+// OpenaiFastDisallowedActionLTE applies the LTE predicate on the "openai_fast_disallowed_action" field.
+func OpenaiFastDisallowedActionLTE(v string) predicate.Group {
+	return predicate.Group(sql.FieldLTE(FieldOpenaiFastDisallowedAction, v))
+}
+
+// OpenaiFastDisallowedActionContains applies the Contains predicate on the "openai_fast_disallowed_action" field.
+func OpenaiFastDisallowedActionContains(v string) predicate.Group {
+	return predicate.Group(sql.FieldContains(FieldOpenaiFastDisallowedAction, v))
+}
+
+// OpenaiFastDisallowedActionHasPrefix applies the HasPrefix predicate on the "openai_fast_disallowed_action" field.
+func OpenaiFastDisallowedActionHasPrefix(v string) predicate.Group {
+	return predicate.Group(sql.FieldHasPrefix(FieldOpenaiFastDisallowedAction, v))
+}
+
+// OpenaiFastDisallowedActionHasSuffix applies the HasSuffix predicate on the "openai_fast_disallowed_action" field.
+func OpenaiFastDisallowedActionHasSuffix(v string) predicate.Group {
+	return predicate.Group(sql.FieldHasSuffix(FieldOpenaiFastDisallowedAction, v))
+}
+
+// OpenaiFastDisallowedActionEqualFold applies the EqualFold predicate on the "openai_fast_disallowed_action" field.
+func OpenaiFastDisallowedActionEqualFold(v string) predicate.Group {
+	return predicate.Group(sql.FieldEqualFold(FieldOpenaiFastDisallowedAction, v))
+}
+
+// OpenaiFastDisallowedActionContainsFold applies the ContainsFold predicate on the "openai_fast_disallowed_action" field.
+func OpenaiFastDisallowedActionContainsFold(v string) predicate.Group {
+	return predicate.Group(sql.FieldContainsFold(FieldOpenaiFastDisallowedAction, v))
 }
 
 // ForceOpenaiFastEQ applies the EQ predicate on the "force_openai_fast" field.

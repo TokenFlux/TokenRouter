@@ -21020,6 +21020,9 @@ type GroupMutation struct {
 	responses_image_policy                  *string
 	allow_live                              *bool
 	openai_fast_policy                      *string
+	openai_fast_allowed_tiers               *[]string
+	appendopenai_fast_allowed_tiers         []string
+	openai_fast_disallowed_action           *string
 	force_openai_fast                       *bool
 	require_oauth_only                      *bool
 	require_privacy_set                     *bool
@@ -22537,6 +22540,93 @@ func (m *GroupMutation) ResetOpenaiFastPolicy() {
 	m.openai_fast_policy = nil
 }
 
+// SetOpenaiFastAllowedTiers sets the "openai_fast_allowed_tiers" field.
+func (m *GroupMutation) SetOpenaiFastAllowedTiers(s []string) {
+	m.openai_fast_allowed_tiers = &s
+	m.appendopenai_fast_allowed_tiers = nil
+}
+
+// OpenaiFastAllowedTiers returns the value of the "openai_fast_allowed_tiers" field in the mutation.
+func (m *GroupMutation) OpenaiFastAllowedTiers() (r []string, exists bool) {
+	v := m.openai_fast_allowed_tiers
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOpenaiFastAllowedTiers returns the old "openai_fast_allowed_tiers" field's value of the Group entity.
+// If the Group object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GroupMutation) OldOpenaiFastAllowedTiers(ctx context.Context) (v []string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOpenaiFastAllowedTiers is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOpenaiFastAllowedTiers requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOpenaiFastAllowedTiers: %w", err)
+	}
+	return oldValue.OpenaiFastAllowedTiers, nil
+}
+
+// AppendOpenaiFastAllowedTiers adds s to the "openai_fast_allowed_tiers" field.
+func (m *GroupMutation) AppendOpenaiFastAllowedTiers(s []string) {
+	m.appendopenai_fast_allowed_tiers = append(m.appendopenai_fast_allowed_tiers, s...)
+}
+
+// AppendedOpenaiFastAllowedTiers returns the list of values that were appended to the "openai_fast_allowed_tiers" field in this mutation.
+func (m *GroupMutation) AppendedOpenaiFastAllowedTiers() ([]string, bool) {
+	if len(m.appendopenai_fast_allowed_tiers) == 0 {
+		return nil, false
+	}
+	return m.appendopenai_fast_allowed_tiers, true
+}
+
+// ResetOpenaiFastAllowedTiers resets all changes to the "openai_fast_allowed_tiers" field.
+func (m *GroupMutation) ResetOpenaiFastAllowedTiers() {
+	m.openai_fast_allowed_tiers = nil
+	m.appendopenai_fast_allowed_tiers = nil
+}
+
+// SetOpenaiFastDisallowedAction sets the "openai_fast_disallowed_action" field.
+func (m *GroupMutation) SetOpenaiFastDisallowedAction(s string) {
+	m.openai_fast_disallowed_action = &s
+}
+
+// OpenaiFastDisallowedAction returns the value of the "openai_fast_disallowed_action" field in the mutation.
+func (m *GroupMutation) OpenaiFastDisallowedAction() (r string, exists bool) {
+	v := m.openai_fast_disallowed_action
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOpenaiFastDisallowedAction returns the old "openai_fast_disallowed_action" field's value of the Group entity.
+// If the Group object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GroupMutation) OldOpenaiFastDisallowedAction(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOpenaiFastDisallowedAction is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOpenaiFastDisallowedAction requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOpenaiFastDisallowedAction: %w", err)
+	}
+	return oldValue.OpenaiFastDisallowedAction, nil
+}
+
+// ResetOpenaiFastDisallowedAction resets all changes to the "openai_fast_disallowed_action" field.
+func (m *GroupMutation) ResetOpenaiFastDisallowedAction() {
+	m.openai_fast_disallowed_action = nil
+}
+
 // SetForceOpenaiFast sets the "force_openai_fast" field.
 func (m *GroupMutation) SetForceOpenaiFast(b bool) {
 	m.force_openai_fast = &b
@@ -23326,7 +23416,7 @@ func (m *GroupMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *GroupMutation) Fields() []string {
-	fields := make([]string, 0, 42)
+	fields := make([]string, 0, 44)
 	if m.created_at != nil {
 		fields = append(fields, group.FieldCreatedAt)
 	}
@@ -23419,6 +23509,12 @@ func (m *GroupMutation) Fields() []string {
 	}
 	if m.openai_fast_policy != nil {
 		fields = append(fields, group.FieldOpenaiFastPolicy)
+	}
+	if m.openai_fast_allowed_tiers != nil {
+		fields = append(fields, group.FieldOpenaiFastAllowedTiers)
+	}
+	if m.openai_fast_disallowed_action != nil {
+		fields = append(fields, group.FieldOpenaiFastDisallowedAction)
 	}
 	if m.force_openai_fast != nil {
 		fields = append(fields, group.FieldForceOpenaiFast)
@@ -23523,6 +23619,10 @@ func (m *GroupMutation) Field(name string) (ent.Value, bool) {
 		return m.AllowLive()
 	case group.FieldOpenaiFastPolicy:
 		return m.OpenaiFastPolicy()
+	case group.FieldOpenaiFastAllowedTiers:
+		return m.OpenaiFastAllowedTiers()
+	case group.FieldOpenaiFastDisallowedAction:
+		return m.OpenaiFastDisallowedAction()
 	case group.FieldForceOpenaiFast:
 		return m.ForceOpenaiFast()
 	case group.FieldRequireOauthOnly:
@@ -23616,6 +23716,10 @@ func (m *GroupMutation) OldField(ctx context.Context, name string) (ent.Value, e
 		return m.OldAllowLive(ctx)
 	case group.FieldOpenaiFastPolicy:
 		return m.OldOpenaiFastPolicy(ctx)
+	case group.FieldOpenaiFastAllowedTiers:
+		return m.OldOpenaiFastAllowedTiers(ctx)
+	case group.FieldOpenaiFastDisallowedAction:
+		return m.OldOpenaiFastDisallowedAction(ctx)
 	case group.FieldForceOpenaiFast:
 		return m.OldForceOpenaiFast(ctx)
 	case group.FieldRequireOauthOnly:
@@ -23863,6 +23967,20 @@ func (m *GroupMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetOpenaiFastPolicy(v)
+		return nil
+	case group.FieldOpenaiFastAllowedTiers:
+		v, ok := value.([]string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOpenaiFastAllowedTiers(v)
+		return nil
+	case group.FieldOpenaiFastDisallowedAction:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOpenaiFastDisallowedAction(v)
 		return nil
 	case group.FieldForceOpenaiFast:
 		v, ok := value.(bool)
@@ -24214,6 +24332,12 @@ func (m *GroupMutation) ResetField(name string) error {
 		return nil
 	case group.FieldOpenaiFastPolicy:
 		m.ResetOpenaiFastPolicy()
+		return nil
+	case group.FieldOpenaiFastAllowedTiers:
+		m.ResetOpenaiFastAllowedTiers()
+		return nil
+	case group.FieldOpenaiFastDisallowedAction:
+		m.ResetOpenaiFastDisallowedAction()
 		return nil
 	case group.FieldForceOpenaiFast:
 		m.ResetForceOpenaiFast()

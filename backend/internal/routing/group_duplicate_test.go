@@ -220,6 +220,8 @@ func TestDuplicateGroupCopiesConfigurationDeeplyAndResetsRuntimeState(t *testing
 		AllowMessagesDispatch:       true,
 		AllowLive:                   true,
 		ForceOpenAIFast:             true,
+		OpenAIFastAllowedTiers:      []string{routing.GroupOpenAIFastTierPriority},
+		OpenAIFastDisallowedAction:  routing.GroupOpenAIFastDisallowedActionDowngrade,
 		RequireOAuthOnly:            true,
 		RequirePrivacySet:           true,
 		DefaultMappedModel:          "gpt-5.4",
@@ -259,6 +261,8 @@ func TestDuplicateGroupCopiesConfigurationDeeplyAndResetsRuntimeState(t *testing
 	require.Equal(t, source.RateMultiplier, duplicate.RateMultiplier)
 	require.Equal(t, source.RoutingPolicy, duplicate.RoutingPolicy)
 	require.Equal(t, source.ForceOpenAIFast, duplicate.ForceOpenAIFast)
+	require.Equal(t, source.OpenAIFastAllowedTiers, duplicate.OpenAIFastAllowedTiers)
+	require.Equal(t, source.OpenAIFastDisallowedAction, duplicate.OpenAIFastDisallowedAction)
 	require.Equal(t, source.FallbackGroupID, duplicate.FallbackGroupID)
 	require.Equal(t, source.UnavailableFallbackGroupID, duplicate.UnavailableFallbackGroupID)
 	require.Equal(t, source.ModelRouting, duplicate.ModelRouting)

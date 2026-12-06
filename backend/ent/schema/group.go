@@ -230,6 +230,20 @@ func (Group) Fields() []ent.Field {
 		field.String("openai_fast_policy").
 			Default("follow_request").
 			Comment("Group acceleration policy: follow_request/force_priority/force_ultrafast/force_off"),
+		// openai_fast_allowed_tiers and openai_fast_disallowed_action restrict
+		// priority and ultrafast tiers on OpenAI routes without affecting flex or
+		// standard tiers. Stored defaults allow only priority and downgrade
+		// disallowed ultrafast requests to priority.
+		// Permitted accelerated tier set.
+		field.JSON("openai_fast_allowed_tiers", []string{}).
+			Default([]string{"priority"}).
+			SchemaType(map[string]string{dialect.Postgres: "jsonb"}).
+			Comment("Allowed OpenAI accelerated tiers: priority, ultrafast"),
+		// Disallowed accelerated tier action.
+		field.String("openai_fast_disallowed_action").
+			MaxLen(20).
+			Default("downgrade").
+			Comment("Action for disallowed OpenAI accelerated tiers: block/downgrade/filter"),
 		// Legacy Fast forcing flag.
 		field.Bool("force_openai_fast").
 			Default(false).

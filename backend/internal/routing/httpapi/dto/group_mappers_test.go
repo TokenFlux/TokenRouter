@@ -11,23 +11,29 @@ import (
 )
 
 // TestGroupMapperExposesOpenAIFastOnlyToAdmins serializes a group with forced
-// Fast enabled through user and administrator mappers. User JSON omits
-// force/free billing policy fields, and administrator JSON exposes force
-// while still omitting free.
+// Fast and tier restrictions through user and administrator mappers. User JSON
+// omits all administrative Fast policy fields, and administrator JSON exposes
+// them while still omitting removed legacy fields.
 func TestGroupMapperExposesOpenAIFastOnlyToAdmins(t *testing.T) {
 	group := &routing.Group{
 		ID: 7, Name: "fast", Status: billing.StatusActive,
-		ForceOpenAIFast: true,
+		ForceOpenAIFast:            true,
+		OpenAIFastAllowedTiers:     []string{routing.GroupOpenAIFastTierPriority},
+		OpenAIFastDisallowedAction: routing.GroupOpenAIFastDisallowedActionDowngrade,
 	}
 
 	userJSON, err := json.Marshal(GroupFromService(group))
 	require.NoError(t, err)
 	require.NotContains(t, string(userJSON), "force_openai_fast")
+	require.NotContains(t, string(userJSON), "openai_fast_allowed_tiers")
+	require.NotContains(t, string(userJSON), "openai_fast_disallowed_action")
 	require.NotContains(t, string(userJSON), "free_openai_fast")
 
 	adminJSON, err := json.Marshal(GroupFromServiceAdmin(group))
 	require.NoError(t, err)
 	require.Contains(t, string(adminJSON), `"force_openai_fast":true`)
+	require.Contains(t, string(adminJSON), `"openai_fast_allowed_tiers":["priority"]`)
+	require.Contains(t, string(adminJSON), `"openai_fast_disallowed_action":"downgrade"`)
 	require.NotContains(t, string(adminJSON), `"free_openai_fast"`)
 }
 

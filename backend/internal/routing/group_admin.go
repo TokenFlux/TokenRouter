@@ -108,15 +108,17 @@ func (s *GroupAdmin) GetGroupModelsListCandidates(ctx context.Context, id int64,
 }
 
 // SanitizeGroupOpenAIFast updates saved acceleration fields to their effective
-// named policy. Nil groups are ignored; ForceOpenAIFast mirrors force_priority
-// alone, while provider execution determines whether the policy applies to its
-// route.
+// named policy, canonical allowed tiers, and disallowed-tier action. Nil groups
+// are ignored; ForceOpenAIFast mirrors force_priority alone, while provider
+// execution determines whether the policy applies to its route.
 func SanitizeGroupOpenAIFast(group *Group) {
 	if group == nil {
 		return
 	}
 	group.OpenAIFastPolicy = group.EffectiveOpenAIFastPolicy()
 	group.ForceOpenAIFast = group.OpenAIFastPolicy == GroupOpenAIFastPolicyForcePriority
+	group.OpenAIFastAllowedTiers = group.EffectiveOpenAIFastAllowedTiers()
+	group.OpenAIFastDisallowedAction = group.EffectiveOpenAIFastDisallowedAction()
 }
 
 // CreateGroup builds and saves an active group after validating routing,
@@ -137,6 +139,23 @@ func (s *GroupAdmin) CreateGroup(ctx context.Context, input *CreateGroupInput) (
 	fastPolicy, policyErr := ResolveGroupOpenAIFastPolicyInput(input.OpenAIFastPolicy, input.ForceOpenAIFast)
 	if policyErr != nil {
 		return nil, policyErr
+	}
+	var fastAllowedTiers []string
+	if input.OpenAIFastAllowedTiers != nil {
+		var allowedTiersErr error
+		fastAllowedTiers, allowedTiersErr = NormalizeGroupOpenAIFastAllowedTiers(*input.OpenAIFastAllowedTiers)
+		if allowedTiersErr != nil {
+			return nil, allowedTiersErr
+		}
+	} else {
+		fastAllowedTiers = DefaultGroupOpenAIFastAllowedTiersForPolicy(fastPolicy)
+	}
+	fastDisallowedAction, disallowedActionErr := NormalizeGroupOpenAIFastDisallowedAction(input.OpenAIFastDisallowedAction)
+	if disallowedActionErr != nil {
+		return nil, disallowedActionErr
+	}
+	if err := ValidateGroupOpenAIFastCombination(fastPolicy, fastAllowedTiers); err != nil {
+		return nil, err
 	}
 	if input.RateMultiplier <= 0 {
 		return nil, errors.New("rate_multiplier must be > 0")
@@ -244,6 +263,8 @@ func (s *GroupAdmin) CreateGroup(ctx context.Context, input *CreateGroupInput) (
 		AllowLive:                       input.AllowLive,
 		ForceOpenAIFast:                 input.ForceOpenAIFast,
 		OpenAIFastPolicy:                fastPolicy,
+		OpenAIFastAllowedTiers:          fastAllowedTiers,
+		OpenAIFastDisallowedAction:      fastDisallowedAction,
 		RequireOAuthOnly:                input.RequireOAuthOnly,
 		RequirePrivacySet:               input.RequirePrivacySet,
 		DefaultMappedModel:              input.DefaultMappedModel,
@@ -582,6 +603,25 @@ func (s *GroupAdmin) UpdateGroup(ctx context.Context, id int64, input *UpdateGro
 			return nil, err
 		}
 		group.OpenAIFastPolicy = policy
+	}
+	if input.OpenAIFastAllowedTiers != nil {
+		allowedTiers, err := NormalizeGroupOpenAIFastAllowedTiers(*input.OpenAIFastAllowedTiers)
+		if err != nil {
+			return nil, err
+		}
+		group.OpenAIFastAllowedTiers = allowedTiers
+	}
+	if input.OpenAIFastDisallowedAction != nil {
+		action, err := NormalizeGroupOpenAIFastDisallowedAction(*input.OpenAIFastDisallowedAction)
+		if err != nil {
+			return nil, err
+		}
+		group.OpenAIFastDisallowedAction = action
+	}
+	if input.OpenAIFastPolicy != nil || input.ForceOpenAIFast != nil || input.OpenAIFastAllowedTiers != nil {
+		if err := ValidateGroupOpenAIFastCombination(group.EffectiveOpenAIFastPolicy(), group.EffectiveOpenAIFastAllowedTiers()); err != nil {
+			return nil, err
+		}
 	}
 	if input.RequireOAuthOnly != nil {
 		group.RequireOAuthOnly = *input.RequireOAuthOnly

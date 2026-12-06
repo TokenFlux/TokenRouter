@@ -27,15 +27,34 @@ func TestMarketplaceTierPolicyUsesPublicExecutionRules(t *testing.T) {
 		Platform: capability.PlatformOpenAI, ProviderType: capability.ProviderTypeOAuth,
 		Model: "upstream-text", UpstreamProtocol: string(capability.ProtocolOpenAIResponses),
 	}
-	require.Equal(t, pricing.ServiceTierSupport{Fast: true}, policy(target, routing.GroupOpenAIFastPolicyForceOff))
+	forceOff := routing.GroupOpenAIFastSettings{Policy: routing.GroupOpenAIFastPolicyForceOff}
+	followRequest := routing.GroupOpenAIFastSettings{Policy: routing.GroupOpenAIFastPolicyFollowRequest}
+	require.Equal(t, pricing.ServiceTierSupport{Fast: true}, policy(target, forceOff))
 	target.Model = "unmatched"
-	require.Equal(t, pricing.ServiceTierSupport{}, policy(target, routing.GroupOpenAIFastPolicyForceOff))
+	require.Equal(t, pricing.ServiceTierSupport{}, policy(target, forceOff))
 	target.ProviderType = capability.ProviderTypeAPIKey
-	require.Equal(t, pricing.ServiceTierSupport{Fast: true, Ultrafast: true}, policy(target, routing.GroupOpenAIFastPolicyFollowRequest))
+	require.Equal(t, pricing.ServiceTierSupport{Fast: true, Ultrafast: true}, policy(target, followRequest))
+	for _, action := range []string{
+		routing.GroupOpenAIFastDisallowedActionBlock,
+		routing.GroupOpenAIFastDisallowedActionDowngrade,
+		routing.GroupOpenAIFastDisallowedActionFilter,
+	} {
+		priorityOnly := routing.GroupOpenAIFastSettings{
+			Policy:           routing.GroupOpenAIFastPolicyFollowRequest,
+			AllowedTiers:     []string{routing.GroupOpenAIFastTierPriority},
+			DisallowedAction: action,
+		}
+		require.Equal(t, pricing.ServiceTierSupport{Fast: true}, policy(target, priorityOnly), action)
+	}
 	target.Platform = capability.PlatformGrok
-	require.Equal(t, pricing.ServiceTierSupport{Fast: true, Ultrafast: true}, policy(target, routing.GroupOpenAIFastPolicyForceOff))
+	require.Equal(t, pricing.ServiceTierSupport{Fast: true, Ultrafast: true}, policy(target, forceOff))
+	require.Equal(t, pricing.ServiceTierSupport{Fast: true, Ultrafast: true}, policy(target, routing.GroupOpenAIFastSettings{
+		Policy:           routing.GroupOpenAIFastPolicyFollowRequest,
+		AllowedTiers:     []string{},
+		DisallowedAction: routing.GroupOpenAIFastDisallowedActionBlock,
+	}))
 	target.ClientProtocol = string(capability.ProtocolAlphaSearch)
-	require.Equal(t, pricing.ServiceTierSupport{}, policy(target, routing.GroupOpenAIFastPolicyFollowRequest))
+	require.Equal(t, pricing.ServiceTierSupport{}, policy(target, followRequest))
 }
 
 // TestMarketplaceAnthropicFastUsesFinalBeta projects real provider overrides
@@ -53,14 +72,15 @@ func TestMarketplaceAnthropicFastUsesFinalBeta(t *testing.T) {
 	}
 	defaults := anthropic.DefaultBetaPolicySettings()
 	route := makeTarget(anthropic.BetaFastMode)
-	require.True(t, MarketplaceTierPolicy(nil, defaults)(route, "").Fast)
-	require.False(t, MarketplaceTierPolicy(nil, nil)(makeTarget("another-beta"), "").Fast)
+	emptySettings := routing.GroupOpenAIFastSettings{}
+	require.True(t, MarketplaceTierPolicy(nil, defaults)(route, emptySettings).Fast)
+	require.False(t, MarketplaceTierPolicy(nil, nil)(makeTarget("another-beta"), emptySettings).Fast)
 	block := &anthropic.BetaPolicySettings{Rules: []anthropic.BetaPolicyRule{
 		{BetaToken: anthropic.BetaFastMode, Action: anthropic.BetaPolicyActionBlock, Scope: "all"},
 	}}
-	require.False(t, MarketplaceTierPolicy(nil, block)(route, "").Fast)
+	require.False(t, MarketplaceTierPolicy(nil, block)(route, emptySettings).Fast)
 	route = makeTarget("")
 	route.ProviderType = capability.ProviderTypeOAuth
-	require.False(t, MarketplaceTierPolicy(nil, defaults)(route, "").Fast)
-	require.True(t, MarketplaceTierPolicy(nil, nil)(route, "").Fast)
+	require.False(t, MarketplaceTierPolicy(nil, defaults)(route, emptySettings).Fast)
+	require.True(t, MarketplaceTierPolicy(nil, nil)(route, emptySettings).Fast)
 }

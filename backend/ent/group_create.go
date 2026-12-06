@@ -417,6 +417,26 @@ func (_c *GroupCreate) SetNillableOpenaiFastPolicy(v *string) *GroupCreate {
 	return _c
 }
 
+// SetOpenaiFastAllowedTiers sets the "openai_fast_allowed_tiers" field.
+func (_c *GroupCreate) SetOpenaiFastAllowedTiers(v []string) *GroupCreate {
+	_c.mutation.SetOpenaiFastAllowedTiers(v)
+	return _c
+}
+
+// SetOpenaiFastDisallowedAction sets the "openai_fast_disallowed_action" field.
+func (_c *GroupCreate) SetOpenaiFastDisallowedAction(v string) *GroupCreate {
+	_c.mutation.SetOpenaiFastDisallowedAction(v)
+	return _c
+}
+
+// SetNillableOpenaiFastDisallowedAction sets the "openai_fast_disallowed_action" field if the given value is not nil.
+func (_c *GroupCreate) SetNillableOpenaiFastDisallowedAction(v *string) *GroupCreate {
+	if v != nil {
+		_c.SetOpenaiFastDisallowedAction(*v)
+	}
+	return _c
+}
+
 // SetForceOpenaiFast sets the "force_openai_fast" field.
 func (_c *GroupCreate) SetForceOpenaiFast(v bool) *GroupCreate {
 	_c.mutation.SetForceOpenaiFast(v)
@@ -780,6 +800,14 @@ func (_c *GroupCreate) defaults() error {
 		v := group.DefaultOpenaiFastPolicy
 		_c.mutation.SetOpenaiFastPolicy(v)
 	}
+	if _, ok := _c.mutation.OpenaiFastAllowedTiers(); !ok {
+		v := group.DefaultOpenaiFastAllowedTiers
+		_c.mutation.SetOpenaiFastAllowedTiers(v)
+	}
+	if _, ok := _c.mutation.OpenaiFastDisallowedAction(); !ok {
+		v := group.DefaultOpenaiFastDisallowedAction
+		_c.mutation.SetOpenaiFastDisallowedAction(v)
+	}
 	if _, ok := _c.mutation.ForceOpenaiFast(); !ok {
 		v := group.DefaultForceOpenaiFast
 		_c.mutation.SetForceOpenaiFast(v)
@@ -919,6 +947,17 @@ func (_c *GroupCreate) check() error {
 	}
 	if _, ok := _c.mutation.OpenaiFastPolicy(); !ok {
 		return &ValidationError{Name: "openai_fast_policy", err: errors.New(`ent: missing required field "Group.openai_fast_policy"`)}
+	}
+	if _, ok := _c.mutation.OpenaiFastAllowedTiers(); !ok {
+		return &ValidationError{Name: "openai_fast_allowed_tiers", err: errors.New(`ent: missing required field "Group.openai_fast_allowed_tiers"`)}
+	}
+	if _, ok := _c.mutation.OpenaiFastDisallowedAction(); !ok {
+		return &ValidationError{Name: "openai_fast_disallowed_action", err: errors.New(`ent: missing required field "Group.openai_fast_disallowed_action"`)}
+	}
+	if v, ok := _c.mutation.OpenaiFastDisallowedAction(); ok {
+		if err := group.OpenaiFastDisallowedActionValidator(v); err != nil {
+			return &ValidationError{Name: "openai_fast_disallowed_action", err: fmt.Errorf(`ent: validator failed for field "Group.openai_fast_disallowed_action": %w`, err)}
+		}
 	}
 	if _, ok := _c.mutation.ForceOpenaiFast(); !ok {
 		return &ValidationError{Name: "force_openai_fast", err: errors.New(`ent: missing required field "Group.force_openai_fast"`)}
@@ -1118,6 +1157,14 @@ func (_c *GroupCreate) createSpec() (*Group, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.OpenaiFastPolicy(); ok {
 		_spec.SetField(group.FieldOpenaiFastPolicy, field.TypeString, value)
 		_node.OpenaiFastPolicy = value
+	}
+	if value, ok := _c.mutation.OpenaiFastAllowedTiers(); ok {
+		_spec.SetField(group.FieldOpenaiFastAllowedTiers, field.TypeJSON, value)
+		_node.OpenaiFastAllowedTiers = value
+	}
+	if value, ok := _c.mutation.OpenaiFastDisallowedAction(); ok {
+		_spec.SetField(group.FieldOpenaiFastDisallowedAction, field.TypeString, value)
+		_node.OpenaiFastDisallowedAction = value
 	}
 	if value, ok := _c.mutation.ForceOpenaiFast(); ok {
 		_spec.SetField(group.FieldForceOpenaiFast, field.TypeBool, value)
@@ -1746,6 +1793,30 @@ func (u *GroupUpsert) SetOpenaiFastPolicy(v string) *GroupUpsert {
 // UpdateOpenaiFastPolicy sets the "openai_fast_policy" field to the value that was provided on create.
 func (u *GroupUpsert) UpdateOpenaiFastPolicy() *GroupUpsert {
 	u.SetExcluded(group.FieldOpenaiFastPolicy)
+	return u
+}
+
+// SetOpenaiFastAllowedTiers sets the "openai_fast_allowed_tiers" field.
+func (u *GroupUpsert) SetOpenaiFastAllowedTiers(v []string) *GroupUpsert {
+	u.Set(group.FieldOpenaiFastAllowedTiers, v)
+	return u
+}
+
+// UpdateOpenaiFastAllowedTiers sets the "openai_fast_allowed_tiers" field to the value that was provided on create.
+func (u *GroupUpsert) UpdateOpenaiFastAllowedTiers() *GroupUpsert {
+	u.SetExcluded(group.FieldOpenaiFastAllowedTiers)
+	return u
+}
+
+// SetOpenaiFastDisallowedAction sets the "openai_fast_disallowed_action" field.
+func (u *GroupUpsert) SetOpenaiFastDisallowedAction(v string) *GroupUpsert {
+	u.Set(group.FieldOpenaiFastDisallowedAction, v)
+	return u
+}
+
+// UpdateOpenaiFastDisallowedAction sets the "openai_fast_disallowed_action" field to the value that was provided on create.
+func (u *GroupUpsert) UpdateOpenaiFastDisallowedAction() *GroupUpsert {
+	u.SetExcluded(group.FieldOpenaiFastDisallowedAction)
 	return u
 }
 
@@ -2429,6 +2500,34 @@ func (u *GroupUpsertOne) SetOpenaiFastPolicy(v string) *GroupUpsertOne {
 func (u *GroupUpsertOne) UpdateOpenaiFastPolicy() *GroupUpsertOne {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateOpenaiFastPolicy()
+	})
+}
+
+// SetOpenaiFastAllowedTiers sets the "openai_fast_allowed_tiers" field.
+func (u *GroupUpsertOne) SetOpenaiFastAllowedTiers(v []string) *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetOpenaiFastAllowedTiers(v)
+	})
+}
+
+// UpdateOpenaiFastAllowedTiers sets the "openai_fast_allowed_tiers" field to the value that was provided on create.
+func (u *GroupUpsertOne) UpdateOpenaiFastAllowedTiers() *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateOpenaiFastAllowedTiers()
+	})
+}
+
+// SetOpenaiFastDisallowedAction sets the "openai_fast_disallowed_action" field.
+func (u *GroupUpsertOne) SetOpenaiFastDisallowedAction(v string) *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetOpenaiFastDisallowedAction(v)
+	})
+}
+
+// UpdateOpenaiFastDisallowedAction sets the "openai_fast_disallowed_action" field to the value that was provided on create.
+func (u *GroupUpsertOne) UpdateOpenaiFastDisallowedAction() *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateOpenaiFastDisallowedAction()
 	})
 }
 
@@ -3301,6 +3400,34 @@ func (u *GroupUpsertBulk) SetOpenaiFastPolicy(v string) *GroupUpsertBulk {
 func (u *GroupUpsertBulk) UpdateOpenaiFastPolicy() *GroupUpsertBulk {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateOpenaiFastPolicy()
+	})
+}
+
+// SetOpenaiFastAllowedTiers sets the "openai_fast_allowed_tiers" field.
+func (u *GroupUpsertBulk) SetOpenaiFastAllowedTiers(v []string) *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetOpenaiFastAllowedTiers(v)
+	})
+}
+
+// UpdateOpenaiFastAllowedTiers sets the "openai_fast_allowed_tiers" field to the value that was provided on create.
+func (u *GroupUpsertBulk) UpdateOpenaiFastAllowedTiers() *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateOpenaiFastAllowedTiers()
+	})
+}
+
+// SetOpenaiFastDisallowedAction sets the "openai_fast_disallowed_action" field.
+func (u *GroupUpsertBulk) SetOpenaiFastDisallowedAction(v string) *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetOpenaiFastDisallowedAction(v)
+	})
+}
+
+// UpdateOpenaiFastDisallowedAction sets the "openai_fast_disallowed_action" field to the value that was provided on create.
+func (u *GroupUpsertBulk) UpdateOpenaiFastDisallowedAction() *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateOpenaiFastDisallowedAction()
 	})
 }
 

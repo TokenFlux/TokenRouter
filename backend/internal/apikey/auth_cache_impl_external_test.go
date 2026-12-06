@@ -107,11 +107,31 @@ func TestAPIKeyAuthSnapshotGroupForceOpenAIFastRoundtrip(t *testing.T) {
 }
 
 // TestAuthSnapshotGroupOpenAIFastPolicy serializes groups configured for Ultra
-// Fast or forced-off acceleration. It checks current cache reconstruction
-// retains each saved group policy string in the returned Key view.
+// Fast, forced-off, and allowed-tier restrictions including an explicit empty
+// list. It checks current cache reconstruction retains each saved group policy,
+// allowed-tier slice shape, and disallowed action without sharing slice storage.
 func TestAuthSnapshotGroupOpenAIFastPolicy(t *testing.T) {
-	for _, policy := range []string{"force_ultrafast", "force_off"} {
-		key := &apikey.APIKey{ID: 1, UserID: 2, Status: billing.StatusActive, User: &identity.User{ID: 2, Status: billing.StatusActive}, Group: &routing.Group{ID: 3, Status: billing.StatusActive, Hydrated: true, OpenAIFastPolicy: policy}}
+	for _, tc := range []struct {
+		policy           string
+		allowedTiers     []string
+		disallowedAction string
+	}{
+		{policy: "force_ultrafast", allowedTiers: []string{"priority", "ultrafast"}, disallowedAction: "block"},
+		{policy: "force_off", allowedTiers: []string{"priority"}, disallowedAction: "downgrade"},
+		{policy: "follow_request", allowedTiers: []string{}, disallowedAction: "filter"},
+	} {
+		key := &apikey.APIKey{
+			ID: 1, UserID: 2, Status: billing.StatusActive,
+			User: &identity.User{ID: 2, Status: billing.StatusActive},
+			Group: &routing.Group{
+				ID:                         3,
+				Status:                     billing.StatusActive,
+				Hydrated:                   true,
+				OpenAIFastPolicy:           tc.policy,
+				OpenAIFastAllowedTiers:     tc.allowedTiers,
+				OpenAIFastDisallowedAction: tc.disallowedAction,
+			},
+		}
 		svc := newAPIKeyTestService(apiKeyTestDependencies{})
 		payload, err := json.Marshal(&apikey.APIKeyAuthCacheEntry{Snapshot: svc.KeySnapshotFromAPIKey(context.Background(), key)})
 		require.NoError(t, err)
@@ -120,7 +140,14 @@ func TestAuthSnapshotGroupOpenAIFastPolicy(t *testing.T) {
 		result, used, err := svc.KeyApplyAuthCacheEntry("sk-test", &entry)
 		require.NoError(t, err)
 		require.True(t, used)
-		require.Equal(t, policy, result.Group.OpenAIFastPolicy)
+		require.Equal(t, tc.policy, result.Group.OpenAIFastPolicy)
+		require.NotNil(t, result.Group.OpenAIFastAllowedTiers)
+		require.Equal(t, tc.allowedTiers, result.Group.OpenAIFastAllowedTiers)
+		require.Equal(t, tc.disallowedAction, result.Group.OpenAIFastDisallowedAction)
+		if len(result.Group.OpenAIFastAllowedTiers) > 0 {
+			result.Group.OpenAIFastAllowedTiers[0] = "mutated"
+			require.Equal(t, tc.allowedTiers, entry.Snapshot.Group.OpenAIFastAllowedTiers)
+		}
 	}
 }
 

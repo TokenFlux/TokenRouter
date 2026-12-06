@@ -388,6 +388,7 @@ func isOpsLocalBusinessLimitError(code string, msg string) bool {
 		(strings.Contains(msg, "model ") && strings.Contains(msg, " not in whitelist")) ||
 		(strings.Contains(msg, "beta feature ") && strings.Contains(msg, " is not allowed")) ||
 		(strings.Contains(msg, "openai service_tier=") && strings.Contains(msg, " is not allowed for model")) ||
+		(strings.Contains(msg, "openai service_tier=") && strings.Contains(msg, " is not allowed for this group")) ||
 		// These client and session policy phrases select local business limits for
 		// SLA exclusion when ClassifyRequestError has no effective upstream error
 		// context.

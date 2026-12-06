@@ -107,18 +107,19 @@ func FastPolicySettingsFromContext(ctx context.Context) *tierpolicy.OpenAIFastPo
 	return nil
 }
 
-// GroupFastPolicy reads the admitted group's effective Fast policy for OpenAI
-// targets. Missing context or target, another platform, or an invalid group
-// context selects follow_request instead of applying unavailable group data.
-func GroupFastPolicy(ctx context.Context, provider *ExecutionProvider) string {
+// GroupFastSettings reads the admitted group's effective Fast settings for
+// OpenAI targets. Missing context or target, another platform, or an invalid
+// group context selects follow_request with unrestricted accelerated tiers
+// instead of applying unavailable group data.
+func GroupFastSettings(ctx context.Context, provider *ExecutionProvider) routing.GroupOpenAIFastSettings {
 	if ctx == nil || provider == nil || !provider.View().IsOpenAI() {
-		return routing.GroupOpenAIFastPolicyFollowRequest
+		return routing.GroupOpenAIFastSettings{Policy: routing.GroupOpenAIFastPolicyFollowRequest}
 	}
 	group, _ := requeststate.GroupFromContext(ctx)
 	if !routing.IsGroupContextValid(group) {
-		return routing.GroupOpenAIFastPolicyFollowRequest
+		return routing.GroupOpenAIFastSettings{Policy: routing.GroupOpenAIFastPolicyFollowRequest}
 	}
-	return group.EffectiveOpenAIFastPolicy()
+	return group.EffectiveOpenAIFastSettings()
 }
 
 // Input binds group, Key, settings evaluation, and forced-Fast capability
@@ -127,7 +128,7 @@ func GroupFastPolicy(ctx context.Context, provider *ExecutionProvider) string {
 // decision.
 func (s *ExecutionFastPolicy) Input(ctx context.Context, value *ExecutionProvider, model string) tierpolicy.DecisionInput {
 	return tierpolicy.DecisionInput{
-		Model: model, GroupPolicy: GroupFastPolicy(ctx, value), OpenAI: value != nil && value.View().IsOpenAI(),
+		Model: model, Group: GroupFastSettings(ctx, value), OpenAI: value != nil && value.View().IsOpenAI(),
 		Evaluate: func(tier string) (string, string) { return s.Evaluate(ctx, value, model, tier) },
 		KeyPolicy: func() string {
 			return APIKeyFastModePolicy(ctx)

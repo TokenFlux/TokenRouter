@@ -127,6 +127,11 @@ type AdminGroup[A any] struct {
 	// selection.
 	ForceOpenAIFast  bool   `json:"force_openai_fast"`  // legacy forced-priority policy mirror
 	OpenAIFastPolicy string `json:"openai_fast_policy"` // effective OpenAI acceleration policy
+	// OpenAIFastAllowedTiers and OpenAIFastDisallowedAction expose the group's
+	// permitted accelerated tier set and disallowed-tier action to
+	// administrators while staying absent from public Group responses.
+	OpenAIFastAllowedTiers     []string `json:"openai_fast_allowed_tiers"`     // effective permitted accelerated tier set
+	OpenAIFastDisallowedAction string   `json:"openai_fast_disallowed_action"` // effective disallowed accelerated tier action
 
 	SchedulerType string `json:"scheduler_type"` // provider scheduler selection
 	// AdvancedSchedulerOverrides contains optional advanced scheduling values;

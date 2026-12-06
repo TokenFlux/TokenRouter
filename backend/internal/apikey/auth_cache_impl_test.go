@@ -120,6 +120,12 @@ func migrateSnapshotPricingFields(value any) {
 			node["rpm_limit"] = float64(0)
 			node["force_claude_1h_cache"] = false
 		}
+		// Current group snapshots always serialize openai_fast_allowed_tiers so
+		// an explicit empty array stays distinct from nil. Populate absent legacy
+		// fixture group nodes with nil to match round-trip serialization.
+		if _, ok := node["openai_fast_policy"]; ok {
+			node["openai_fast_allowed_tiers"] = nil
+		}
 		for _, child := range node {
 			migrateSnapshotPricingFields(child)
 		}

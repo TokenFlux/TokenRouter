@@ -113,6 +113,15 @@ type CreateGroupInput struct {
 	// ForceOpenAIFast, while an invalid nonblank policy returns a bad-request
 	// error.
 	OpenAIFastPolicy *string // named OpenAI acceleration policy
+	// OpenAIFastAllowedTiers restricts priority and ultrafast tiers on OpenAI
+	// routes. Nil defaults to priority only (or both priority and ultrafast for
+	// force_ultrafast), while a non-nil empty slice disallows both; forced
+	// policies must include their forced tier.
+	OpenAIFastAllowedTiers *[]string // permitted accelerated tier set
+	// OpenAIFastDisallowedAction chooses block, downgrade, or filter when a
+	// request selects a disallowed accelerated tier. Blank input selects
+	// downgrade.
+	OpenAIFastDisallowedAction string // disallowed accelerated tier action
 
 	DefaultMappedModel string // stored default mapped model
 	// RequireOAuthOnly removes API-key records from provider IDs copied during
@@ -267,6 +276,13 @@ type UpdateGroupInput struct {
 	// omitted. A supplied valid name wins over ForceOpenAIFast; blank named input
 	// uses the accompanying legacy value.
 	OpenAIFastPolicy *string // named OpenAI acceleration policy
+	// OpenAIFastAllowedTiers retains the saved allowed-tier set when nil. A
+	// supplied slice replaces it, including an empty slice that disallows both
+	// accelerated tiers, subject to compatibility with the effective policy.
+	OpenAIFastAllowedTiers *[]string // permitted accelerated tier set
+	// OpenAIFastDisallowedAction retains the saved action when nil. A supplied
+	// blank string resets the action to downgrade.
+	OpenAIFastDisallowedAction *string // disallowed accelerated tier action
 
 	// DefaultMappedModel retains the saved default name when nil. A supplied empty
 	// string clears it independently of protocol admission normalization.

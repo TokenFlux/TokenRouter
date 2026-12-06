@@ -108,6 +108,13 @@ type GroupConfig struct {
 	// acceleration policy.
 	ForceOpenAIFast  bool
 	OpenAIFastPolicy string // selected OpenAI acceleration policy
+	// OpenAIFastAllowedTiers and OpenAIFastDisallowedAction restrict priority and
+	// ultrafast tiers on OpenAI routes without affecting flex or standard tiers.
+	// Nil OpenAIFastAllowedTiers resolves to priority only (or both priority and
+	// ultrafast for force_ultrafast), while a non-nil empty slice disallows both;
+	// empty OpenAIFastDisallowedAction resolves to downgrade during normalization.
+	OpenAIFastAllowedTiers     []string // permitted accelerated tier identifiers
+	OpenAIFastDisallowedAction string   // disallowed accelerated tier action
 
 	// RequireOAuthOnly rejects runtime candidates outside the provider's OAuth or
 	// Setup Token classification. Association validation and catalogue filtering

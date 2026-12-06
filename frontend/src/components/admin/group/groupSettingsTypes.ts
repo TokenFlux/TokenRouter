@@ -1,6 +1,8 @@
 import type { LocalizedUpdate } from '@/i18n/content'
 import type {
   GroupAdvancedSchedulerOverrides,
+  GroupOpenAIFastDisallowedAction,
+  GroupOpenAIFastTier,
   GroupRoutingPolicy,
   GroupSchedulerType,
 } from '@/api/groups.types'
@@ -61,6 +63,10 @@ export interface GroupSettingsDraft {
   // and update submission encodes the absent reference as zero.
   fallback_group_id: number | null
   openai_fast_policy: string // group Fast policy
+  // openai_fast_allowed_tiers and openai_fast_disallowed_action restrict Fast and Ultra Fast on
+  // OpenAI routes without affecting Flex; forced policies keep their required tier present.
+  openai_fast_allowed_tiers: GroupOpenAIFastTier[] // permitted OpenAI accelerated tiers
+  openai_fast_disallowed_action: GroupOpenAIFastDisallowedAction // disallowed accelerated tier action
   default_mapped_model: string // preserved default mapped model identifier
   rpm_limit: number // per-user group RPM limit; zero means unlimited
   // max_reasoning_effort and max_reasoning_effort_over_limit configure the ceiling and its

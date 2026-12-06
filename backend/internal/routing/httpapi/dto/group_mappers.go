@@ -69,6 +69,8 @@ func AdminGroupFromRouting[A any](g *routing.Group) *AdminGroup[A] {
 		Group:                      GroupFromRoutingBase(g),
 		ForceOpenAIFast:            g.ForceOpenAIFast,
 		OpenAIFastPolicy:           g.EffectiveOpenAIFastPolicy(),
+		OpenAIFastAllowedTiers:     g.EffectiveOpenAIFastAllowedTiers(),
+		OpenAIFastDisallowedAction: g.EffectiveOpenAIFastDisallowedAction(),
 		SchedulerType:              string(g.SchedulerType),
 		AdvancedSchedulerOverrides: policy.CloneGroupAdvancedSchedulerOverrides(g.AdvancedSchedulerOverrides),
 		RoutingPolicy:              g.RoutingPolicy.Clone(),

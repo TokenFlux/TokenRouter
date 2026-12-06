@@ -507,6 +507,8 @@ func (r *KeyStore) GetByKeyForAuth(ctx context.Context, key string) (*keycore.AP
 				group.FieldAllowLive,
 				group.FieldForceOpenaiFast,
 				group.FieldOpenaiFastPolicy,
+				group.FieldOpenaiFastAllowedTiers,
+				group.FieldOpenaiFastDisallowedAction,
 				group.FieldDefaultMappedModel,
 				group.FieldModelsListConfig,
 				group.FieldRpmLimit,
