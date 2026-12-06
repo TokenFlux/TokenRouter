@@ -3340,6 +3340,32 @@ func (s *mixedHTTPProviders) ListSchedulableByGroupIDAndPlatform(ctx context.Con
 	return s.ListSchedulableByGroupIDAndPlatforms(ctx, id, []string{p})
 }
 
+// ListModelAvailabilityCandidates returns active schedulable ExecutionProvider
+// copies matching the optional group and platform filters for unsupported-model
+// diagnostics. When groupID is nil and includeGrouped is false, grouped records
+// are excluded while transient runtime rate-limit windows are ignored.
+func (s *mixedHTTPProviders) ListModelAvailabilityCandidates(_ context.Context, groupID *int64, platforms []string, includeGrouped bool) ([]gatewayprovider.ExecutionProvider, error) {
+	var out []gatewayprovider.ExecutionProvider
+	for i := range s.values {
+		rec := &s.values[i].Record
+		if rec.Status != billing.StatusActive || !rec.Schedulable {
+			continue
+		}
+		if len(platforms) > 0 && !slices.Contains(platforms, rec.Platform) {
+			continue
+		}
+		if groupID != nil {
+			if !slices.Contains(rec.GroupIDs, *groupID) {
+				continue
+			}
+		} else if !includeGrouped && len(rec.GroupIDs) > 0 {
+			continue
+		}
+		out = append(out, *gatewayprovider.NewExecutionProvider(rec))
+	}
+	return out, nil
+}
+
 // SetError acknowledges marking without changing any stored mixed-platform
 // provider.
 func (s *mixedHTTPProviders) SetError(context.Context, int64, string) error { return nil }

@@ -100,21 +100,6 @@ func (s *Compatible) SelectProviderForModelWithExclusions(ctx context.Context, g
 	return s.selectProviderForModelWithExclusions(ctx, groupID, "", sessionHash, requestedModel, excludedIDs, false, 0, "")
 }
 
-// shouldUseGroupModelUnsupportedError reports whether the nonblank routing
-// model is unsupported by every persistently configured active, schedulable
-// candidate matching the optional platform and static protocol rules. Empty
-// pools, blank models, and inactive records do not establish an unsupported
-// model.
-//
-// Finding any statically supporting candidate (or an unsynced Qoder catalog)
-// returns false even when runtime rate limits, temporary pauses, quotas, or
-// failover exclusions blocked execution, so the caller reports temporary
-// unavailability instead of claiming the group lacks the model.
-func shouldUseGroupModelUnsupportedError(ctx context.Context, providers []gatewayprovider.ExecutionProvider, requestedModel string) bool {
-	_, unsupported := resolveCompatibleModelRejectionPool(ctx, nil, nil, "", providers, requestedModel)
-	return unsupported
-}
-
 // resolveCompatibleModelRejectionPool evaluates static compatible model support
 // across providers and optionally rechecks persistent active, schedulable group
 // members from repo before confirming a group-model rejection.
