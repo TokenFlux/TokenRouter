@@ -355,9 +355,9 @@ make security
 | --- | --- | --- |
 | Vue | `3.5.42` | 修复 `@vue/server-renderer` 属性名 XSS |
 | `source-map-js` | `1.2.2`（`frontend/pnpm-workspace.yaml` 提升） | 修复 Vue 编译器与 i18n 引入的索引偏移 DoS |
-| Vue I18n / `@intlify/message-compiler` | 同固定 `11.4.16` | 修复 [GHSA-83rm-6c8r-g728](https://github.com/advisories/GHSA-83rm-6c8r-g728) `srcdoc` 转义；Composition API + Vite runtime + 默认 JIT，不设 `__INTLIFY_JIT_COMPILATION__`；升级后验证词条、占位符、HTML 转义、语言切换与锁文件清理 |
+| Vue I18n / `@intlify/message-compiler` | 同固定 `11.4.25` | 修复 [GHSA-83rm-6c8r-g728](https://github.com/advisories/GHSA-83rm-6c8r-g728) `srcdoc` 转义、[GHSA-9qc3-h48f-7h96](https://github.com/advisories/GHSA-9qc3-h48f-7h96) 未闭合属性绕过与 [GHSA-786j-gfwp-vhm5](https://github.com/advisories/GHSA-786j-gfwp-vhm5) 未闭合标签转义；Composition API + Vite runtime + 默认 JIT，不设 `__INTLIFY_JIT_COMPILATION__`；升级后验证词条、占位符、HTML 转义、语言切换与锁文件清理 |
 | `follow-redirects` | `1.16.1`（workspace override） | 修复 [GHSA-q3jh-wrc6-jgq8](https://github.com/advisories/GHSA-q3jh-wrc6-jgq8) 与 [GHSA-8r9p-f939-6h3c](https://github.com/advisories/GHSA-8r9p-f939-6h3c) 跨域重定向敏感头剥离 |
-| DOMPurify | `3.4.17`（直接依赖与 workspace override） | 修复 [GHSA-cg2g-xh64-v4q7](https://github.com/advisories/GHSA-cg2g-xh64-v4q7) 与 [GHSA-mrv2-3pqr-j5jr](https://github.com/advisories/GHSA-mrv2-3pqr-j5jr)；用于 Markdown、公告、支付说明和 SVG 清理，升级后验证清理与 SVG 滤镜保留 |
+| DOMPurify | `3.5.1`（直接依赖与 workspace override） | 修复 [GHSA-cg2g-xh64-v4q7](https://github.com/advisories/GHSA-cg2g-xh64-v4q7)、[GHSA-mrv2-3pqr-j5jr](https://github.com/advisories/GHSA-mrv2-3pqr-j5jr)、[GHSA-qm7q-q8h9-jg8q](https://github.com/advisories/GHSA-qm7q-q8h9-jg8q) 与 [GHSA-hrxw-jjj6-2g2j](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j)；用于 Markdown、公告、支付说明和 SVG 清理，升级后验证清理与 SVG 滤镜保留 |
 | `ws` | `8.23.0`（workspace override） | 修复 [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr) 自动 pong 响应队列无界增长导致的内存耗尽 DoS（由 `fabric` 可选依赖 `jsdom` 引入） |
 
 ## 提交与文档
