@@ -52,7 +52,8 @@ func NewProbe(test ProviderTester, generic *Generic, compatible *Compatible, gem
 }
 
 // Select returns the provider and group-mapped model for an availability probe.
-// Provider choice uses the incoming client model, and errors stop preparation
+// Provider choice uses the incoming client model, satisfies Claude Code-only
+// group restrictions within this selection call, and stops preparation on error
 // before a probe target is returned.
 //
 // The testing service applies provider mapping to its model input. This method
@@ -62,6 +63,11 @@ func NewProbe(test ProviderTester, generic *Generic, compatible *Compatible, gem
 // provider testing with its associated GroupID and ProviderID. A specified entry
 // also retains its resolved upstream protocol and attribute session.
 func (s Probe) Select(ctx context.Context, due routing.GroupAvailabilityProbeDueGroup, model string) (routing.GroupProbeTarget, error) {
+	// Internal availability probes run outside gateway HTTP client detection.
+	// Mark the local selection context as a Claude Code client so probes for
+	// Claude Code-only groups pass group admission without affecting provider
+	// testing.
+	ctx = requeststate.SetClaudeCodeClient(ctx, true)
 	if due.Config.Protocol != "" {
 		return s.selectProtocolTarget(ctx, due, model)
 	}
