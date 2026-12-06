@@ -344,6 +344,15 @@ func (r *Record) EffectiveLoadFactor() int {
 	return 1
 }
 
+// IsConfiguredSchedulable reports whether the provider's persisted active
+// status and scheduling switch permit serving requests. It ignores transient
+// runtime windows such as expiration, overload, rate limits, temporary pauses,
+// and quota exhaustion, so callers can separate configured group capability
+// from current execution availability.
+func (r *Record) IsConfiguredSchedulable() bool {
+	return r != nil && r.IsActive() && r.Schedulable
+}
+
 // IsSchedulable combines persisted availability, expiration policy, temporary
 // windows, and applicable quota checks for this record. The receiver is nonnil,
 // and its configured clock supplies the time used for expiration and
@@ -357,7 +366,7 @@ func (r *Record) EffectiveLoadFactor() int {
 // check. Reaching a window's end permits the subsequent checks to decide
 // availability.
 func (r *Record) IsSchedulable() bool {
-	if !r.IsActive() || !r.Schedulable {
+	if !r.IsConfiguredSchedulable() {
 		return false
 	}
 	now := r.now()

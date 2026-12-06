@@ -87,6 +87,9 @@ func RunInputTokens(p InputTokensPorts, maxSwitches int) {
 			p.Exhausted(failure)
 			return
 		}
+		// Retain the classified failure before same-provider retry so a follow-up
+		// selection error preserves the upstream cause even with zero exclusions.
+		last = failure
 		if failure.Policy.RetryableOnSameProvider && same[selected.Provider.ID] < selected.RetryLimit {
 			same[selected.Provider.ID]++
 			// Forward has already released its selected provider resource. When the wait
@@ -97,7 +100,6 @@ func RunInputTokens(p InputTokensPorts, maxSwitches int) {
 			continue
 		}
 		excluded[selected.Provider.ID] = struct{}{}
-		last = failure
 		if switches >= maxSwitches {
 			p.Exhausted(failure)
 			return

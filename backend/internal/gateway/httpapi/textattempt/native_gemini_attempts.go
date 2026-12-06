@@ -98,14 +98,15 @@ func (b *nativeGeminiAttemptBridge) Select(excluded map[int64]struct{}) (textflo
 }
 
 // FirstSelectionFailure presents unsupported group models using a Google
-// permission error. Other failures use Gemini availability diagnosis; non-model
-// failures retain selection details in their message and may record routing
-// capacity limitation before Google error output.
+// permission error. Other failures use group-scoped availability diagnosis
+// respecting any forced platform; non-model failures retain selection details
+// in their message and may record routing capacity limitation before Google
+// error output.
 func (b *nativeGeminiAttemptBridge) FirstSelectionFailure(err error, _ bool) {
 	if handleGeminiGroupModelUnsupportedError(b.c, err) {
 		return
 	}
-	cls := classifyNoProviderErrorFromGin(b.c, b.binding().diagnoser, b.apiKey, b.reqModel, b.reqModel, capability.PlatformGemini)
+	cls := classifyNoProviderErrorFromGin(b.c, b.binding().diagnoser, b.apiKey, b.reqModel, b.reqModel, b.platform)
 	if !cls.ModelNotFound {
 		gatewayhttp.MarkOpsRoutingCapacityLimitedIfNoAvailable(b.c, err)
 	}

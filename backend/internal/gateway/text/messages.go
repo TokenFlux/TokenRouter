@@ -128,8 +128,9 @@ type MessagePorts interface {
 	// prior exclusions.
 	Select(map[int64]struct{}) (Selection, error)
 	// FirstSelectionFailure handles selection failure for the current group before
-	// any excluded provider is present. It receives the group-fallback-used flag
-	// and owns the client response for that request-stage failure.
+	// any provider exclusion or classified failover failure has been recorded. It
+	// receives the group-fallback-used flag and owns the client response for that
+	// initial request-stage failure.
 	FirstSelectionFailure(error, bool)
 	// SingleProviderRetry observes that failover reopened a single-provider
 	// selection opportunity. The loop prepares and selects again afterward, while
@@ -241,7 +242,11 @@ func RunMessages(options MessageOptions, p MessagePorts) {
 			}
 			selected, err := p.Select(state.FailedProviderIDs)
 			if err != nil {
-				if len(state.FailedProviderIDs) == 0 {
+				// Treat selection errors as initial only when neither an excluded
+				// provider nor a prior classified failover error exists. Same-provider
+				// retries and 503 exclusion resets keep FailedProviderIDs empty while
+				// LastFailoverErr still holds the authoritative upstream failure.
+				if len(state.FailedProviderIDs) == 0 && state.LastFailoverErr == nil {
 					p.FirstSelectionFailure(err, fallbackUsed)
 					return
 				}

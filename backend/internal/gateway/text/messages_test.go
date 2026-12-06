@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -24,6 +26,14 @@ type messageFixture struct {
 	// stream argument; the fixture records those separate callback pairs
 	// serially.
 	finished, served, exhausted, forcedStream bool // Finish callback ran, request marked served, terminal exhaustion observed and captured exhaustion stream flag
+	// selectErrAt fails Select starting at the 1-based invocation count when
+	// positive; retryLimit sets Selection.RetryLimit for each selected target.
+	selectErrAt int             // optional 1-based Select invocation where selection fails
+	selectErr   error           // error returned once selectErrAt is reached
+	retryLimit  int             // per-selection same-provider retry limit
+	firstFails  int             // FirstSelectionFailure invocation count
+	singleRetry int             // SingleProviderRetry invocation count
+	lastExhaust *AttemptFailure // failure passed to Exhausted
 }
 
 // Context returns an active background context for Messages fixture retries.
@@ -41,28 +51,31 @@ func (p *messageFixture) Finish(served bool) { p.finished = true; p.served = ser
 func (p *messageFixture) PrepareAttempt() bool { p.prepares++; return true }
 
 // Select returns a newly numbered Anthropic candidate for each fixture
-// invocation.
+// invocation, or returns selectErr once selectErrAt is reached.
 func (p *messageFixture) Select(map[int64]struct{}) (Selection, error) {
 	p.selected++
-	return Selection{Provider: provider.ProviderSnapshot{ID: int64(p.selected), Platform: "anthropic"}}, nil
+	if p.selectErrAt > 0 && p.selected >= p.selectErrAt {
+		return Selection{}, p.selectErr
+	}
+	return Selection{Provider: provider.ProviderSnapshot{ID: int64(p.selected), Platform: "anthropic"}, RetryLimit: p.retryLimit}, nil
 }
 
-// FirstSelectionFailure accepts initial fixture failure without producing
-// client output.
-func (*messageFixture) FirstSelectionFailure(error, bool) {}
+// FirstSelectionFailure counts initial selection failures observed by this
+// fixture.
+func (p *messageFixture) FirstSelectionFailure(error, bool) { p.firstFails++ }
 
-// SingleProviderRetry accepts fixture retry observation without changing
-// supplied outcomes.
-func (*messageFixture) SingleProviderRetry() {}
+// SingleProviderRetry counts reopened single-provider selection opportunities.
+func (p *messageFixture) SingleProviderRetry() { p.singleRetry++ }
 
 // Canceled accepts cancellation observation without altering this fixture's
 // recorded counters.
 func (*messageFixture) Canceled() {}
 
 // Exhausted records terminal classified failure and its changed-output bool.
-func (p *messageFixture) Exhausted(_ *AttemptFailure, _ string, stream bool) {
+func (p *messageFixture) Exhausted(failure *AttemptFailure, _ string, stream bool) {
 	p.exhausted = true
 	p.forcedStream = stream
+	p.lastExhaust = failure
 }
 
 // Intercept leaves this fixture request available for acquisition and
@@ -161,4 +174,68 @@ func TestMessagesWrittenFailureCannotSwitchOrComplete(t *testing.T) {
 	require.True(t, p.exhausted)
 	require.True(t, p.forcedStream)
 	require.True(t, p.finished)
+}
+
+// TestMessagesSameProviderRetrySelectionFailureUsesExhausted reproduces a
+// single provider returning three same-provider-retryable 429 responses before
+// becoming unschedulable on the next Select while FailedProviderIDs is empty.
+// RunMessages must preserve the 429 error through Exhausted and never call
+// FirstSelectionFailure.
+func TestMessagesSameProviderRetrySelectionFailureUsesExhausted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cause := errors.New("upstream 429")
+		rateLimitOutcome := Outcome{
+			Err: cause,
+			Failure: &AttemptFailure{
+				Cause: cause,
+				Policy: &failover.FailureInfo{
+					StatusCode:              429,
+					RetryNext:               true,
+					RetryableOnSameProvider: true,
+					SameProviderRetryDelay:  time.Millisecond,
+				},
+			},
+		}
+		p := &messageFixture{
+			outcomes:    []Outcome{rateLimitOutcome, rateLimitOutcome, rateLimitOutcome},
+			retryLimit:  3,
+			selectErrAt: 4,
+			selectErr:   errors.New("no available providers"),
+		}
+		RunMessages(MessageOptions{MaxSwitches: 3}, p)
+		require.Equal(t, 3, p.forwards)
+		require.Zero(t, p.firstFails)
+		require.True(t, p.exhausted)
+		require.NotNil(t, p.lastExhaust)
+		require.ErrorIs(t, p.lastExhaust.Cause, cause)
+	})
+}
+
+// TestMessagesResetFailedProvidersStillUsesExhaustedWithoutLooping fails a 503
+// attempt, lets HandleSelectionExhausted clear FailedProviderIDs once, and
+// keeps the reopened Select failing. RunMessages must exhaust with the 503
+// failure without calling FirstSelectionFailure or looping indefinitely.
+func TestMessagesResetFailedProvidersStillUsesExhaustedWithoutLooping(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cause := errors.New("upstream 503")
+		p := &messageFixture{
+			outcomes: []Outcome{{
+				Err: cause,
+				Failure: &AttemptFailure{
+					Cause:  cause,
+					Policy: &failover.FailureInfo{StatusCode: 503, RetryNext: true},
+				},
+			}},
+			selectErrAt: 2,
+			selectErr:   errors.New("no available providers"),
+		}
+		RunMessages(MessageOptions{MaxSwitches: 3}, p)
+		require.Equal(t, 1, p.forwards)
+		require.Equal(t, 1, p.singleRetry)
+		require.Equal(t, 3, p.selected)
+		require.Zero(t, p.firstFails)
+		require.True(t, p.exhausted)
+		require.NotNil(t, p.lastExhaust)
+		require.ErrorIs(t, p.lastExhaust.Cause, cause)
+	})
 }

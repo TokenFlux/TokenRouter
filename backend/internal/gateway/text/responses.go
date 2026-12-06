@@ -241,6 +241,10 @@ func RunResponses(options ResponseOptions, p ResponsePorts) {
 						return
 					}
 					retryLimit := failover.EffectiveSameProviderRetryLimit(failure.Policy, selected.RetryLimit)
+					// Retain the classified failure before same-provider retry so a
+					// subsequent selection error with zero exclusions still surfaces the
+					// upstream cause instead of initial no-provider diagnosis.
+					last = failure
 					if failure.Policy.RetryableOnSameProvider && failover.SameProviderRetryAllowed(failure.Policy, sameProvider[selected.Provider.ID], retryLimit) {
 						if observer, ok := p.(interface {
 							// PrepareRetry observes classified recovery before waiting or switching,
@@ -272,7 +276,6 @@ func RunResponses(options ResponseOptions, p ResponsePorts) {
 					}
 					p.Switched()
 					excluded[selected.Provider.ID] = struct{}{}
-					last = failure
 					if switches >= options.MaxSwitches {
 						p.Exhausted(failure)
 						return

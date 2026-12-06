@@ -101,7 +101,7 @@ func (b *openAIChatAttemptBridge) SelectionFailure(err error, excludedCount int,
 		zap.Error(gatewayhttp.OpenAICompatibleSelectionErrorForLog(err, b.requestPlatform)),
 		zap.Int("excluded_provider_count", excludedCount),
 	)
-	if excludedCount == 0 {
+	if excludedCount == 0 && last == nil {
 		if b.binding().handleOpenAISelectionBusinessError(b.c, err, *b.streamStarted) {
 			return
 		}

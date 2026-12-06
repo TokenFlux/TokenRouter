@@ -9,11 +9,15 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
 // A group lacking configured model support needs a different client error from
@@ -367,4 +371,81 @@ func TestClassifySelectionFailureError_StillUpgradesNonModelNotFoundFallback(t *
 	require.Equal(t, http.StatusTooManyRequests, got.Status)
 	require.Equal(t, "rate_limit_error", got.ErrType)
 	require.False(t, got.ModelNotFound)
+}
+
+// TestOpenAIAttemptBridgesSelectionFailureWithPriorFailoverUsesExhausted
+// verifies that Responses, Chat, and OpenAI Messages attempt bridges render the
+// retained upstream 429 failover error instead of initial selection diagnosis
+// when excludedCount is zero after a same-provider retry.
+func TestOpenAIAttemptBridgesSelectionFailureWithPriorFailoverUsesExhausted(t *testing.T) {
+	failoverErr := &forwardcore.UpstreamFailoverError{
+		StatusCode:   http.StatusTooManyRequests,
+		ResponseBody: []byte(`{"error":{"message":"rate limited"}}`),
+	}
+	last := &textflow.AttemptFailure{Cause: failoverErr, Policy: failoverErr.RetryFailure()}
+	selectErr := &routing.GroupModelUnsupportedError{RequestedModel: "gpt-5.4", AvailableModels: []string{"gpt-5.4-mini"}}
+	groupID := ptrInt64(9)
+
+	t.Run("responses bridge", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		streamStarted := false
+		deps := &openAIExecutionDependencies{
+			handleFailoverExhausted: (&Support{}).HandleFailoverExhausted,
+		}
+		bridge := &responsesAttemptBridge{
+			fixed:         deps,
+			c:             c,
+			apiKey:        &apikey.APIKey{GroupID: groupID},
+			reqModel:      "gpt-5.4",
+			streamStarted: &streamStarted,
+			reqLog:        zap.NewNop(),
+		}
+		bridge.SelectionFailure(scheduler.ErrNoAvailableProviders, 0, last)
+		require.Equal(t, http.StatusTooManyRequests, rec.Code)
+		require.False(t, gatewayhttp.HasOpsClientBusinessLimited(c))
+	})
+
+	t.Run("chat bridge", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		streamStarted := false
+		deps := &openAIExecutionDependencies{
+			handleFailoverExhausted: (&Support{}).HandleFailoverExhausted,
+		}
+		bridge := &openAIChatAttemptBridge{
+			fixed:         deps,
+			c:             c,
+			apiKey:        &apikey.APIKey{GroupID: groupID},
+			reqModel:      "gpt-5.4",
+			streamStarted: &streamStarted,
+			reqLog:        zap.NewNop(),
+		}
+		bridge.SelectionFailure(selectErr, 0, last)
+		require.Equal(t, http.StatusTooManyRequests, rec.Code)
+		require.False(t, gatewayhttp.HasOpsClientBusinessLimited(c))
+	})
+
+	t.Run("openai messages bridge", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+		streamStarted := false
+		deps := &openAIExecutionDependencies{
+			handleAnthropicFailoverExhausted: (&Support{}).HandleAnthropicFailoverExhausted,
+		}
+		bridge := &openAIMessageAttemptBridge{
+			fixed:         deps,
+			c:             c,
+			apiKey:        &apikey.APIKey{GroupID: groupID},
+			reqModel:      "gpt-5.4",
+			streamStarted: &streamStarted,
+			reqLog:        zap.NewNop(),
+		}
+		bridge.SelectionFailure(selectErr, 0, last)
+		require.Equal(t, http.StatusTooManyRequests, rec.Code)
+		require.False(t, gatewayhttp.HasOpsClientBusinessLimited(c))
+	})
 }

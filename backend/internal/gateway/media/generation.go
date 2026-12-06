@@ -328,6 +328,10 @@ func RunImages(ctx context.Context, request GenerationRequest, p GenerationPorts
 				return
 			}
 			retryLimit := failover.EffectiveSameProviderRetryLimit(result.Failure, selected.RetryLimit)
+			// Retain the classified failure before same-provider retry so a
+			// subsequent selection error with zero exclusions still surfaces the
+			// upstream cause instead of initial no-provider diagnosis.
+			last = result
 			// Spend this provider's repeat allowance before switching, then wait on
 			// its delay and ctx.Done together; when cancellation wins that select,
 			// return before another selection.
@@ -347,7 +351,6 @@ func RunImages(ctx context.Context, request GenerationRequest, p GenerationPorts
 			// selection cannot choose a candidate.
 			p.SwitchGeneration(selected)
 			excluded[selected.Provider.ID] = struct{}{}
-			last = result
 			if switches >= request.MaxSwitches {
 				p.EndGeneration(GenerationFailure{Stage: "exhausted", Outcome: result})
 				return
@@ -468,6 +471,10 @@ func RunGrokMedia(ctx context.Context, request GenerationRequest, p GenerationPo
 				return
 			}
 			retryLimit := failover.EffectiveSameProviderRetryLimit(result.Failure, selected.RetryLimit)
+			// Retain the classified failure before same-provider retry so a
+			// subsequent selection error with zero exclusions still surfaces the
+			// upstream cause instead of initial no-provider diagnosis.
+			last = result
 			// Spend this provider's repeat allowance before switching, then wait on
 			// its delay and ctx.Done together; when cancellation wins that select,
 			// return before another selection.
@@ -487,7 +494,6 @@ func RunGrokMedia(ctx context.Context, request GenerationRequest, p GenerationPo
 			// selection cannot choose a candidate.
 			p.SwitchGeneration(selected)
 			excluded[selected.Provider.ID] = struct{}{}
-			last = result
 			if switches >= request.MaxSwitches {
 				p.EndGeneration(GenerationFailure{Stage: "exhausted", Outcome: result})
 				return

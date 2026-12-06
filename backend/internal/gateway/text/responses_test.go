@@ -22,10 +22,15 @@ type responseFixture struct {
 	// skipFirst sets Skip on the first captured selection. That fixture path
 	// tests candidate exclusion before forwarding while the ordinary switch
 	// counter stays unchanged.
-	skipFirst                                                            bool    // skip first unsupported continuation candidate
-	selected, forwarded, completed, switched, waited, partial, exhausted int     // selection callback invocations, forwarding callback invocations, completion capture calls, switch observation calls, retry delay observations, partial-image handling calls and exhaustion handling calls
-	providers                                                            []int64 // selected provider identifiers in order
-	failures, failed, successes                                          int     // OtherFailure callback invocations, Failed callback invocations and Success callback invocations
+	skipFirst                                                            bool            // skip first unsupported continuation candidate
+	selected, forwarded, completed, switched, waited, partial, exhausted int             // selection callback invocations, forwarding callback invocations, completion capture calls, switch observation calls, retry delay observations, partial-image handling calls and exhaustion handling calls
+	providers                                                            []int64         // selected provider identifiers in order
+	failures, failed, successes                                          int             // OtherFailure callback invocations, Failed callback invocations and Success callback invocations
+	selectErrAt                                                          int             // optional 1-based Select invocation where selection fails
+	selectErr                                                            error           // error returned once selectErrAt is reached
+	selectionFailureCalls                                                int             // SelectionFailure invocation count
+	selectionFailureExcluded                                             int             // excluded count reported to SelectionFailure
+	selectionFailureLast                                                 *AttemptFailure // prior failure reported to SelectionFailure
 }
 
 // Context returns an active background context for Responses fixture waiting.
@@ -40,6 +45,9 @@ func (*responseFixture) CanAttempt() bool { return true }
 // choices remains outside this fixture.
 func (p *responseFixture) Select(excluded map[int64]struct{}) (ResponseSelection, error) {
 	p.selected++
+	if p.selectErrAt > 0 && p.selected >= p.selectErrAt {
+		return ResponseSelection{}, p.selectErr
+	}
 	id := int64(1)
 	if _, ok := excluded[id]; ok {
 		id = 2
@@ -52,9 +60,13 @@ func (p *responseFixture) Select(excluded map[int64]struct{}) (ResponseSelection
 	return selected, nil
 }
 
-// SelectionFailure accepts fixture selection diagnostics without recording
-// extra callback counters.
-func (*responseFixture) SelectionFailure(error, int, *AttemptFailure) {}
+// SelectionFailure records the exclusion count and prior failure passed when
+// candidate selection terminates the Responses loop.
+func (p *responseFixture) SelectionFailure(_ error, excludedCount int, last *AttemptFailure) {
+	p.selectionFailureCalls++
+	p.selectionFailureExcluded = excludedCount
+	p.selectionFailureLast = last
+}
 
 // Acquire permits fixture forwarding while no external provider resource is
 // owned.
@@ -166,4 +178,39 @@ func TestResponsesFirstOutputRecoveryHasSeparateBudget(t *testing.T) {
 	require.Equal(t, 1, p.switched)
 	require.Equal(t, 1, p.exhausted)
 	require.Zero(t, p.completed)
+}
+
+// TestResponsesSameProviderRetrySelectionFailureRetainsLastFailure triggers a
+// same-provider retryable 429 and then fails the subsequent Select while
+// excluded stays empty. SelectionFailure must receive the prior 429 failure so
+// adapters render exhausted upstream errors instead of initial selection errors.
+func TestResponsesSameProviderRetrySelectionFailureRetainsLastFailure(t *testing.T) {
+	cause := errors.New("upstream 429")
+	failed := ResponseOutcome{
+		Outcome: Outcome{
+			Err: cause,
+			Failure: &AttemptFailure{
+				Cause: cause,
+				Policy: &failover.FailureInfo{
+					StatusCode:              429,
+					RetryNext:               true,
+					RetryableOnSameProvider: true,
+					SameProviderRetryMax:    2,
+					SameProviderRetryDelay:  time.Millisecond,
+				},
+			},
+		},
+	}
+	p := &responseFixture{
+		outcomes:    []ResponseOutcome{failed},
+		selectErrAt: 2,
+		selectErr:   errors.New("no available providers"),
+	}
+	RunResponses(ResponseOptions{MaxSwitches: 3}, p)
+	require.Equal(t, 1, p.forwarded)
+	require.Equal(t, 1, p.waited)
+	require.Equal(t, 1, p.selectionFailureCalls)
+	require.Zero(t, p.selectionFailureExcluded)
+	require.NotNil(t, p.selectionFailureLast)
+	require.ErrorIs(t, p.selectionFailureLast.Cause, cause)
 }

@@ -65,16 +65,17 @@ func (b *geminiMessageAttemptBridge) Select(excluded map[int64]struct{}) (textfl
 }
 
 // FirstSelectionFailure presents an initial Gemini routing failure after
-// checking business errors. Model-not-found retains diagnosis, while other
-// failures record applicable capacity limitation and provider-unavailability
-// details; the unused bool does not alter this path.
+// checking business errors. Model-not-found retains group-scoped diagnosis
+// honoring any forced platform, while other failures record applicable capacity
+// limitation and provider-unavailability details; the unused bool does not
+// alter this path.
 func (b *geminiMessageAttemptBridge) FirstSelectionFailure(err error, _ bool) {
 	if handleGroupSelectionBusinessError(b.c, err, *b.streamStarted, func(status int, errType string, message string, responseStarted bool) {
 		b.binding().handleStreamingAwareError(b.c, status, errType, message, responseStarted)
 	}) {
 		return
 	}
-	cls := classifyNoProviderErrorFromGin(b.c, b.binding().diagnoser, b.apiKey, b.reqModel, b.reqModel, capability.PlatformGemini)
+	cls := classifyNoProviderErrorFromGin(b.c, b.binding().diagnoser, b.apiKey, b.reqModel, b.reqModel, b.platform)
 	if !cls.ModelNotFound {
 		gatewayhttp.MarkOpsRoutingCapacityLimitedIfNoAvailable(b.c, err)
 	}

@@ -1218,6 +1218,9 @@ func (s *PlatformSelector) SelectByLoadBalance(
 	if len(providers) == 0 {
 		return nil, 0, 0, 0, s.ports.Unavailable(ctx, req.RequestedModel, req.routingModel(), false, PlatformFilterStats{}.Summary(""), providers)
 	}
+	// Preserve the pre-quota candidate slice for unsupported-model diagnosis so
+	// runtime Grok quota or team cooldown filters cannot hide a supporting member.
+	allProviders := providers
 	// Request selection applies the local Grok free-quota gate before pool
 	// scoring. An empty filtered result is reported with its gate reason so
 	// normal ranking cannot revive it.
@@ -1290,7 +1293,7 @@ func (s *PlatformSelector) SelectByLoadBalance(
 		})
 	}
 	if len(filtered) == 0 {
-		return nil, 0, 0, 0, s.ports.Unavailable(ctx, req.RequestedModel, req.routingModel(), false, filterStats.Summary(""), providers)
+		return nil, 0, 0, 0, s.ports.Unavailable(ctx, req.RequestedModel, req.routingModel(), false, filterStats.Summary(""), allProviders)
 	}
 
 	loadMap := map[int64]*ProviderLoadInfo{}

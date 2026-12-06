@@ -100,6 +100,14 @@ func (p ModelPolicy) SupportsCompatibleRouting(ctx context.Context, model string
 	return p.Supports(ctx, model)
 }
 
+// IsSchedulable reports persistent provider scheduling eligibility for
+// rejection diagnostics. It delegates to IsConfiguredSchedulable so transient
+// runtime rate limits, overload, temporary pauses, and quota exhaustion do not
+// hide configured model or effort support when formatting group rejections.
+func (r modelRejectionRules) IsSchedulable() bool {
+	return r.IsConfiguredSchedulable()
+}
+
 // GetConfiguredRequestModels returns provider-configured candidates using the
 // shared platform model defaults.
 func (r modelRejectionRules) GetConfiguredRequestModels() []string {

@@ -213,6 +213,9 @@ func RunAlphaSearch(ctx context.Context, body []byte, maxSwitches int, ports Alp
 			ports.ObserveAlpha(AlphaEvent{Kind: "forward_canceled", Provider: selected, Outcome: outcome})
 			return nil
 		}
+		// Retain the classified failure before same-provider retry so a later
+		// selection error with zero exclusions still surfaces the upstream cause.
+		last = outcome
 		// Retryable classification and remaining provider allowance select a wait
 		// on delay and ctx.Done; when cancellation wins that select, return
 		// before the next selection.
@@ -232,7 +235,6 @@ func RunAlphaSearch(ctx context.Context, body []byte, maxSwitches int, ports Alp
 		// failure.
 		ports.SwitchAlpha(selection)
 		excluded[selected.ID] = struct{}{}
-		last = outcome
 		if switches >= maxSwitches {
 			return &AlphaFailure{Stage: "exhausted", Outcome: outcome}
 		}

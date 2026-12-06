@@ -124,9 +124,10 @@ func WriteGenerationFailure(f media.GenerationFailure, state MediaFailureContext
 	}
 	switch f.Stage {
 	case "selection", "empty_selection":
-		// Empty selections and selections with no exclusions use route classification.
-		// This keeps model denial separate from capacity observation and retained errors.
-		if f.Stage == "empty_selection" || f.Excluded == 0 {
+		// Empty selections and selections with neither exclusions nor a prior
+		// classified failure use route classification, keeping model denial
+		// separate from capacity observation and retained upstream errors.
+		if f.Stage == "empty_selection" || (f.Excluded == 0 && f.Outcome.Failure == nil && f.Outcome.Err == nil) {
 			classification := p.MediaClassify()
 			if !classification.ModelNotFound {
 				p.MediaCapacity(f.Err, f.Stage != "empty_selection")
@@ -195,14 +196,15 @@ func writeGrokGenerationFailure(f media.GenerationFailure, state MediaFailureCon
 		state.Log.Warn("grok_media.video_lookup_bound_provider_unavailable", zap.Int64("bound_provider_id", state.BoundProviderID), zap.Int64("selected_provider_id", f.SelectedID))
 		p.MediaError(404, "not_found_error", "Video request not found", false)
 	case "selection", "empty_selection":
-		if state.Generation && (f.Stage == "empty_selection" || (p.MediaNoAvailable(f.Err) && (f.Excluded == 0 || (f.EligibilityRejected && f.Outcome.Err == nil)))) {
+		if state.Generation && (f.Stage == "empty_selection" || (p.MediaNoAvailable(f.Err) && ((f.Excluded == 0 && f.Outcome.Failure == nil && f.Outcome.Err == nil) || (f.EligibilityRejected && f.Outcome.Err == nil)))) {
 			p.MediaCapacity(f.Err, f.Stage != "empty_selection")
 			p.MediaError(503, "grok_media_no_eligible_provider", "No eligible Grok media providers", false)
 			return
 		}
-		// Empty selections and selections with no exclusions use route classification.
-		// This keeps model denial separate from capacity observation and retained errors.
-		if f.Stage == "empty_selection" || f.Excluded == 0 {
+		// Empty selections and selections with neither exclusions nor a prior
+		// classified failure use route classification, keeping model denial
+		// separate from capacity observation and retained upstream errors.
+		if f.Stage == "empty_selection" || (f.Excluded == 0 && f.Outcome.Failure == nil && f.Outcome.Err == nil) {
 			classification := p.MediaClassify()
 			if !classification.ModelNotFound {
 				p.MediaCapacity(f.Err, f.Stage != "empty_selection")

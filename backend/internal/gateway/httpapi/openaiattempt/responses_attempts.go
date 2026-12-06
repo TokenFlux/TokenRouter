@@ -271,7 +271,7 @@ func (b *responsesAttemptBridge) SelectionFailure(err error, excludedCount int, 
 		zap.Error(gatewayhttp.OpenAICompatibleSelectionErrorForLog(err, b.requestPlatform)),
 		zap.Int("excluded_provider_count", excludedCount),
 	)
-	if excludedCount == 0 {
+	if excludedCount == 0 && last == nil {
 		if b.legacyCompact && errors.Is(err, scheduler.ErrNoAvailableCompactProviders) {
 			gatewayhttp.MarkOpsRoutingCapacityLimitedIfNoAvailable(b.c, err)
 			b.binding().handleStreamingAwareError(b.c, http.StatusServiceUnavailable, "compact_not_supported", "No available providers support /responses/compact", *b.streamStarted)

@@ -105,6 +105,10 @@ type FailoverState[E Failure] struct {
 	// so subsequent attempts retain the request's accumulated billing decision.
 	ForceCacheBilling bool // accumulated cache-read billing requirement
 	HasBoundSession   bool // request started with sticky binding
+	// selectionReopened records that HandleSelectionExhausted already reopened
+	// FailedProviderIDs after a 503 wait without an intervening attempt failure,
+	// preventing repeated empty-exclusion loops when no provider becomes ready.
+	selectionReopened bool
 }
 
 // SameProviderRetryDelayFor returns the wait before the numbered same-provider
@@ -220,6 +224,7 @@ func (s *FailoverState[E]) HandleFailoverError(
 		return FailoverCanceled
 	}
 	s.LastFailoverErr = failoverErr
+	s.selectionReopened = false
 	failure := failoverErr.RetryFailure()
 	if failure == nil || !failure.RetryNext {
 		return FailoverExhausted
@@ -292,7 +297,8 @@ func (s *FailoverState[E]) HandleSelectionExhausted(ctx context.Context) Failove
 	}
 
 	failure := s.LastFailoverErr.RetryFailure()
-	if failure != nil &&
+	if !s.selectionReopened &&
+		failure != nil &&
 		failure.StatusCode == 503 &&
 		s.SwitchCount <= s.MaxSwitches {
 		s.emit(ctx, "gateway.failover_single_provider_backoff", map[string]any{"backoff_delay": SingleProviderBackoffDelay, "switch_count": s.SwitchCount, "max_switches": s.MaxSwitches})
@@ -300,9 +306,11 @@ func (s *FailoverState[E]) HandleSelectionExhausted(ctx context.Context) Failove
 			return FailoverCanceled
 		}
 		s.emit(ctx, "gateway.failover_single_provider_retry", map[string]any{"switch_count": s.SwitchCount, "max_switches": s.MaxSwitches})
-		// Reopen the candidate set after the wait succeeds; retained counters still
-		// constrain subsequent failures even though previously excluded IDs can reenter.
+		// Reopen the candidate set once after the wait succeeds and mark the
+		// reopen so an immediate follow-up selection failure exhausts instead of
+		// repeating the 503 wait indefinitely.
 		s.FailedProviderIDs = make(map[int64]struct{})
+		s.selectionReopened = true
 		return FailoverContinue
 	}
 	return FailoverExhausted

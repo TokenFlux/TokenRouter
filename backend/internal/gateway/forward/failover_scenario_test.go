@@ -1097,6 +1097,22 @@ func TestHandleSelectionExhausted(t *testing.T) {
 			require.Equal(t, failover.FailoverContinue, action)
 		})
 	})
+
+	t.Run("503重置失败集合后立即再次选号失败_返回Exhausted避免无限循环", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			fs := failover.NewFailoverState[*UpstreamFailoverError](3, false, gatewaytelemetry.Failover)
+			fs.LastFailoverErr = newTestFailoverErr(503, false, false)
+			fs.FailedProviderIDs[100] = struct{}{}
+			fs.SwitchCount = 1
+
+			first := fs.HandleSelectionExhausted(context.Background())
+			require.Equal(t, failover.FailoverContinue, first)
+			require.Empty(t, fs.FailedProviderIDs)
+
+			second := fs.HandleSelectionExhausted(context.Background())
+			require.Equal(t, failover.FailoverExhausted, second)
+		})
+	})
 }
 
 // TempUnscheduleRetryableError appends the supplied provider and failure

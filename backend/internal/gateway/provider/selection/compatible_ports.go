@@ -3,8 +3,10 @@ package selection
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -51,6 +53,8 @@ func (s *compatiblePicker) platformSelectorForContext(reqCtx context.Context) (*
 	}
 	scope := &projectionScope{providers: map[uint64]*gatewayprovider.ExecutionProvider{}, groups: map[uint64]*routing.Group{}}
 	available := s != nil && s.service != nil
+	var listedGroupID *int64
+	var listedPlatform string
 	diagnostics := schedulercore.Diagnostics{
 		Logf:  logging.LegacyPrintf,
 		Event: logging.Event,
@@ -155,6 +159,8 @@ func (s *compatiblePicker) platformSelectorForContext(reqCtx context.Context) (*
 		},
 		ModelQuotaBlocked: provider.IsGrokModelQuotaBlocked, Acquire: s.service.tryAcquireProviderSlot,
 		ListCandidates: func(ctx context.Context, id *int64, platform string) ([]schedulercore.FlowProvider, error) {
+			listedGroupID = id
+			listedPlatform = strings.TrimSpace(platform)
 			v, err := s.service.listSchedulableProviders(ctx, id, platform)
 			return scope.values(v), err
 		},
@@ -181,10 +187,20 @@ func (s *compatiblePicker) platformSelectorForContext(reqCtx context.Context) (*
 			for i, v := range collections {
 				converted[i] = scope.oldValues(v)
 			}
-			resolvePolicy := func() *routing.GroupPolicyView {
-				return rejectionPolicy(ctx, s.service.groupPolicies, nil)
+			groupID := listedGroupID
+			if groupID == nil {
+				groupID = selectionGroupIDFromContext(ctx)
 			}
-			return noAvailableOpenAISelectionErrorForRoutingWithDetails(ctx, resolvePolicy, requested, model, compact, details, converted...)
+			platform := listedPlatform
+			if platform == "" {
+				if forced, ok := apikey.ForcePlatformFromContext(ctx); ok {
+					platform = strings.TrimSpace(forced)
+				}
+			}
+			resolvePolicy := func() *routing.GroupPolicyView {
+				return rejectionPolicy(ctx, s.service.groupPolicies, groupID)
+			}
+			return noAvailableOpenAISelectionErrorForPool(ctx, s.service.providerRepo, groupID, platform, resolvePolicy, requested, model, compact, details, converted...)
 		},
 	}
 	if available && s.service.providerRepo != nil {

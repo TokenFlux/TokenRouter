@@ -101,32 +101,55 @@ func (s *Compatible) SelectProviderForModelWithExclusions(ctx context.Context, g
 }
 
 // shouldUseGroupModelUnsupportedError reports whether the nonblank routing
-// model is unsupported by every record-schedulable candidate. Empty input pools
-// and blank models return false, and inactive records do not establish a
-// relevant pool.
+// model is unsupported by every persistently configured active, schedulable
+// candidate matching the optional platform and static protocol rules. Empty
+// pools, blank models, and inactive records do not establish an unsupported
+// model.
 //
-// A single supporting candidate is enough to keep this result false. The caller
-// can then report temporary unavailability instead of claiming the group's
-// model configuration is missing. These checks examine record schedulability
-// and compatible model support; other request-specific quota and capacity gates
-// belong to the selection flow.
+// Finding any statically supporting candidate (or an unsynced Qoder catalog)
+// returns false even when runtime rate limits, temporary pauses, quotas, or
+// failover exclusions blocked execution, so the caller reports temporary
+// unavailability instead of claiming the group lacks the model.
 func shouldUseGroupModelUnsupportedError(ctx context.Context, providers []gatewayprovider.ExecutionProvider, requestedModel string) bool {
-	requestedModel = strings.TrimSpace(requestedModel)
-	if requestedModel == "" || len(providers) == 0 {
-		return false
+	_, unsupported := resolveCompatibleModelRejectionPool(ctx, nil, nil, "", providers, requestedModel)
+	return unsupported
+}
+
+// resolveCompatibleModelRejectionPool evaluates static compatible model support
+// across providers and optionally rechecks persistent active, schedulable group
+// members from repo before confirming a group-model rejection.
+func resolveCompatibleModelRejectionPool(
+	ctx context.Context,
+	repo Providers,
+	groupID *int64,
+	platform string,
+	providers []gatewayprovider.ExecutionProvider,
+	routingModel string,
+) ([]gatewayprovider.ExecutionProvider, bool) {
+	routingModel = strings.TrimSpace(routingModel)
+	if routingModel == "" || len(providers) == 0 {
+		return nil, false
 	}
-	hasRelevantProvider := false
-	for i := range providers {
-		acc := &providers[i]
-		if !acc.View().IsSchedulable() {
-			continue
-		}
-		hasRelevantProvider = true
-		if gatewayprovider.ExecutionModelPolicy(acc).SupportsCompatibleRouting(ctx, requestedModel) {
-			return false
-		}
-	}
-	return hasRelevantProvider
+	trimmedPlatform := strings.TrimSpace(platform)
+	return resolveModelRejectionPool(
+		ctx,
+		repo,
+		groupID,
+		trimmedPlatform,
+		providers,
+		func(acc *gatewayprovider.ExecutionProvider) bool {
+			if acc == nil || !acc.View().IsConfiguredSchedulable() {
+				return false
+			}
+			if trimmedPlatform != "" && acc.Record.Platform != trimmedPlatform {
+				return false
+			}
+			return gatewayprovider.ExecutionModelPolicy(acc).AllowsProtocol(ctx, "")
+		},
+		func(acc *gatewayprovider.ExecutionProvider) bool {
+			return providerHasUnsyncedQoderCatalog(acc) || gatewayprovider.ExecutionModelPolicy(acc).SupportsCompatibleRouting(ctx, routingModel)
+		},
+	)
 }
 
 // SelectProviderForTokenCount selects an unbilled target after platform, model,
@@ -167,21 +190,42 @@ func (s *Compatible) SelectProviderForTokenCount(
 // diagnostics. Model support uses routingModel, keeping the provider-layer name
 // separate from the client name shown in the error.
 func noAvailableOpenAISelectionErrorForRoutingWithDetails(ctx context.Context, resolvePolicy func() *routing.GroupPolicyView, requestedModel string, routingModel string, compactBlocked bool, details string, providers ...[]gatewayprovider.ExecutionProvider) error {
+	return noAvailableOpenAISelectionErrorForPool(ctx, nil, selectionGroupIDFromContext(ctx), "", resolvePolicy, requestedModel, routingModel, compactBlocked, details, providers...)
+}
+
+// noAvailableOpenAISelectionErrorForPool classifies compatible selection
+// exhaustion using static model support and optional persistent group-member
+// confirmation. Policy lookup runs lazily only after persistent static checks
+// confirm the requested routing model is unsupported.
+func noAvailableOpenAISelectionErrorForPool(
+	ctx context.Context,
+	repo Providers,
+	groupID *int64,
+	platform string,
+	resolvePolicy func() *routing.GroupPolicyView,
+	requestedModel string,
+	routingModel string,
+	compactBlocked bool,
+	details string,
+	providers ...[]gatewayprovider.ExecutionProvider,
+) error {
 	if compactBlocked {
 		return schedulercore.ErrNoAvailableCompactProviders
 	}
-	if len(providers) > 0 && shouldUseGroupModelUnsupportedError(ctx, providers[0], routingModel) {
-		var policy *routing.GroupPolicyView
-		if resolvePolicy != nil {
-			policy = resolvePolicy()
-		}
-		opts := routing.GroupModelRejectionOptions{
-			Policy:          policy,
-			RoutingModel:    routingModel,
-			RequestedEffort: requeststate.RoutingReasoningEffortFromContext(ctx),
-		}
-		if err := routing.NewGroupModelRejection("", requestedModel, modelRejectionSources(ctx, providers[0]), opts); err != nil {
-			return err
+	if len(providers) > 0 {
+		if rejectionPool, unsupported := resolveCompatibleModelRejectionPool(ctx, repo, groupID, platform, providers[0], routingModel); unsupported {
+			var policy *routing.GroupPolicyView
+			if resolvePolicy != nil {
+				policy = resolvePolicy()
+			}
+			opts := routing.GroupModelRejectionOptions{
+				Policy:          policy,
+				RoutingModel:    routingModel,
+				RequestedEffort: requeststate.RoutingReasoningEffortFromContext(ctx),
+			}
+			if err := routing.NewGroupModelRejection(strings.TrimSpace(platform), requestedModel, modelRejectionSources(ctx, rejectionPool), opts); err != nil {
+				return err
+			}
 		}
 	}
 	message := "no available OpenAI providers"

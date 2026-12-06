@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -19,9 +21,11 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/text"
+	opscore "github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
 // native_gemini_attempts_test.go verifies native Gemini admission observation and
@@ -338,4 +342,157 @@ func newNativeGeminiPricingFixture(t *testing.T, platform, action string, cards 
 		fixture.bridge.provider.Record.Type = "oauth"
 	}
 	return fixture
+}
+
+// TestNativeGeminiConsecutive429SelectionExhaustedReturns429AndUpstreamOpsAttribution
+// reproduces the incident sequence where the sole supporting Antigravity
+// provider returns HTTP 429 three times under same-provider retry and then
+// becomes unschedulable. The client must receive 429 RESOURCE_EXHAUSTED rather
+// than 403 PERMISSION_DENIED, and Ops classification must attribute the failure
+// to upstream provider errors without business-limited exclusion.
+func TestNativeGeminiConsecutive429SelectionExhaustedReturns429AndUpstreamOpsAttribution(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		groupID := int64(59)
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-4-hydrogen:streamGenerateContent", nil)
+		c.Request = c.Request.WithContext(requeststate.WithClientProtocol(c.Request.Context(), protocol.ProtocolGeminiGenerateContent))
+
+		antigravityProvider := gatewayprovider.NewExecutionProvider(&provider.Record{
+			ID:       3752,
+			Platform: provider.PlatformAntigravity,
+			Type:     "oauth",
+			Extra:    map[string]any{"pool_mode": true, "pool_mode_retry_count": 3},
+		})
+		selectCalls := 0
+		forwardCalls := 0
+		runtime := New(Bindings{
+			Selection: SelectionPorts{
+				SelectProvider: func(_ context.Context, _ *int64, _ string, _ string, _ map[int64]struct{}) (*gatewayprovider.SelectionResult, error) {
+					selectCalls++
+					if selectCalls <= 3 {
+						return &gatewayprovider.SelectionResult{Provider: antigravityProvider, Acquired: true, ReleaseFunc: func() {}}, nil
+					}
+					return nil, scheduler.ErrNoAvailableProviders
+				},
+				SingleProviderGroup: func(context.Context, *int64) bool { return false },
+				ReportSchedule:      func(*gatewayprovider.SelectionResult, int64, bool, *forward.MessagesResult) {},
+				ProviderSwitched:    func(*gatewayprovider.SelectionResult) {},
+				TempUnschedule:      func(context.Context, int64, *forward.UpstreamFailoverError) {},
+			},
+			Forward: ForwardPorts{
+				ForwardAntigravityGemini: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, string, string, bool, []byte, bool, ...forward.GeminiSessionOption) (*forward.MessagesResult, error) {
+					forwardCalls++
+					body := []byte(`{"error":{"code":429,"message":"Upstream rate limit exceeded, please retry later","status":"RESOURCE_EXHAUSTED"}}`)
+					gatewayhttp.AppendOpsUpstreamError(c, opscore.OpsUpstreamErrorEvent{
+						Platform:           provider.PlatformAntigravity,
+						ProviderID:         3752,
+						UpstreamStatusCode: http.StatusTooManyRequests,
+						Message:            "Upstream rate limit exceeded, please retry later",
+						Kind:               "failover",
+					})
+					return nil, &forward.UpstreamFailoverError{
+						StatusCode:              http.StatusTooManyRequests,
+						ResponseBody:            body,
+						RetryableOnSameProvider: true,
+						SameProviderRetryDelay:  time.Millisecond,
+						Platform:                provider.PlatformAntigravity,
+					}
+				},
+			},
+		})
+		streamStarted := false
+		bridge := &nativeGeminiAttemptBridge{
+			messageAttemptBridge: messageAttemptBridge{
+				fixed:         runtime.dependencies,
+				c:             c,
+				apiKey:        &apikey.APIKey{GroupID: &groupID},
+				reqModel:      "gemini-4-hydrogen",
+				body:          []byte(`{"contents":[{"parts":[{"text":"hi"}]}]}`),
+				streamStarted: &streamStarted,
+				reqLog:        zap.NewNop(),
+			},
+			modelName: "gemini-4-hydrogen",
+			action:    "streamGenerateContent",
+			stream:    true,
+		}
+
+		text.RunMessages(text.MessageOptions{MaxSwitches: 3}, bridge)
+
+		require.Equal(t, 3, forwardCalls)
+		require.Equal(t, 4, selectCalls)
+		require.Equal(t, http.StatusTooManyRequests, rec.Code)
+		require.Contains(t, rec.Body.String(), `"status":"RESOURCE_EXHAUSTED"`)
+		require.NotContains(t, rec.Body.String(), "does not support the requested model")
+		require.False(t, gatewayhttp.HasOpsClientBusinessLimited(c))
+
+		parsed := opscore.ParseOpsErrorResponse(rec.Body.Bytes())
+		phase, isBusinessLimited, owner, source := opscore.ClassifyRequestError(opscore.ErrorClassificationInput{
+			Type:                  opscore.NormalizeErrorType(parsed.ErrorType, parsed.Code, parsed.Message),
+			Message:               parsed.Message,
+			Code:                  parsed.Code,
+			Status:                rec.Code,
+			ClientBusinessLimited: gatewayhttp.HasOpsClientBusinessLimited(c),
+			UpstreamError:         len(gatewayhttp.GetOpsUpstreamErrors(c)) > 0,
+		})
+		require.Equal(t, "upstream", phase)
+		require.Equal(t, "provider", owner)
+		require.Equal(t, "upstream_http", source)
+		require.False(t, isBusinessLimited)
+	})
+}
+
+// TestNativeGeminiFirstSelectionFailureUsesRequestPlatformScope verifies that
+// initial selection diagnosis on /v1beta forwards the bridge's platform filter
+// (empty for cross-platform groups) instead of hardcoding gemini, while genuine
+// GroupModelUnsupportedError responses still emit 403 PERMISSION_DENIED.
+func TestNativeGeminiFirstSelectionFailureUsesRequestPlatformScope(t *testing.T) {
+	groupID := int64(59)
+	var observedPlatform string
+	runtime := New(Bindings{
+		Diagnoser: routing.ModelAvailabilityDiagnoserFunc(func(_ context.Context, _ *int64, _ string, platform string) routing.ModelAvailabilityDiagnosis {
+			observedPlatform = platform
+			return routing.ModelAvailabilityDiagnosis{HasProvidersInPool: true, HasModelSupport: true}
+		}),
+	})
+
+	t.Run("cross platform group diagnoses with empty platform and returns 503", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-4-hydrogen:generateContent", nil)
+		bridge := &nativeGeminiAttemptBridge{
+			messageAttemptBridge: messageAttemptBridge{
+				fixed:    runtime.dependencies,
+				c:        c,
+				apiKey:   &apikey.APIKey{GroupID: &groupID},
+				reqModel: "gemini-4-hydrogen",
+				reqLog:   zap.NewNop(),
+			},
+		}
+		bridge.FirstSelectionFailure(scheduler.ErrNoAvailableProviders, false)
+		require.Empty(t, observedPlatform)
+		require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	})
+
+	t.Run("genuine unsupported model retains 403 permission denied", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/unknown-model:generateContent", nil)
+		bridge := &nativeGeminiAttemptBridge{
+			messageAttemptBridge: messageAttemptBridge{
+				fixed:    runtime.dependencies,
+				c:        c,
+				apiKey:   &apikey.APIKey{GroupID: &groupID},
+				reqModel: "unknown-model",
+				reqLog:   zap.NewNop(),
+			},
+		}
+		bridge.FirstSelectionFailure(&routing.GroupModelUnsupportedError{
+			RequestedModel:  "unknown-model",
+			AvailableModels: []string{"gemini-4-neon"},
+		}, false)
+		require.Equal(t, http.StatusForbidden, rec.Code)
+		require.Contains(t, rec.Body.String(), `"status":"PERMISSION_DENIED"`)
+		require.True(t, gatewayhttp.HasOpsClientBusinessLimited(c))
+	})
 }

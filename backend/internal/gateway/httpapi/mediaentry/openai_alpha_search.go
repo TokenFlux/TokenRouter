@@ -273,7 +273,7 @@ func (p *alphaRequestAdapter) renderFailure(f *gatewaymedia.AlphaFailure) {
 	}
 	switch f.Stage {
 	case "selection":
-		if f.Excluded == 0 {
+		if f.Excluded == 0 && f.Outcome.Err == nil {
 			if f.Err != nil && p.h.bindings.Common.Support.HandleOpenAISelectionBusinessError(p.c, f.Err, *p.streamStarted) {
 				return
 			}

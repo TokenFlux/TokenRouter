@@ -378,34 +378,24 @@ func (s *Generic) shouldClearStickySessionForProviderLayer(ctx context.Context, 
 	return shouldClearStickySession(ctx, provider, routingModel)
 }
 
-// isProviderEligibleExceptModelSupport reports whether a candidate passes gates
-// used before unsupported-model diagnosis. Protocol, exclusions, status,
-// platform, privacy, quota, window-cost, RPM, and final upstream group
-// restrictions all contribute.
-//
-// Window-cost and RPM use ordinary candidate allowances here, even when the
-// request has a sticky binding. Model support is checked by the caller
-// afterward, letting diagnosis distinguish an otherwise eligible pool that
-// lacks the model from a pool already excluded for another eligibility reason.
-func (s *Generic) isProviderEligibleExceptModelSupport(ctx context.Context, provider *gatewayprovider.ExecutionProvider, requestedModel string, platform string, excludedIDs map[int64]struct{}, useMixed bool, groupID *int64, schedGroup *routing.Group) bool {
-	if !gatewayprovider.ExecutionModelPolicy(provider).AllowsProtocol(ctx, "") {
-		return false
-	}
+// isProviderStaticallyEligibleForModelSupport reports whether a candidate
+// passes static group and protocol gates used before unsupported-model
+// diagnosis. Persisted active/schedulable configuration, platform, protocol,
+// privacy, and final upstream group restrictions contribute, while request
+// exclusions and runtime health, quota, cost-window, and RPM gates are
+// intentionally ignored so temporary unavailability cannot look like an
+// unsupported model.
+func (s *Generic) isProviderStaticallyEligibleForModelSupport(ctx context.Context, provider *gatewayprovider.ExecutionProvider, requestedModel string, platform string, useMixed bool, groupID *int64, schedGroup *routing.Group) bool {
 	if provider == nil {
 		return false
 	}
-	if excludedIDs != nil {
-		if _, excluded := excludedIDs[provider.Record.ID]; excluded {
-			return false
-		}
+	if !provider.View().IsConfiguredSchedulable() || !s.isProviderAllowedForPlatform(provider, platform, useMixed) {
+		return false
 	}
-	if !s.isProviderSchedulableForSelection(provider) || !s.isProviderAllowedForPlatform(provider, platform, useMixed) {
+	if !gatewayprovider.ExecutionModelPolicy(provider).AllowsProtocol(ctx, "") {
 		return false
 	}
 	if schedGroup != nil && schedGroup.RequirePrivacySet && !provider.View().IsPrivacySet() {
-		return false
-	}
-	if !s.isProviderSchedulableForQuota(provider) || !s.isProviderSchedulableForWindowCost(ctx, provider, false) || !s.isProviderSchedulableForRPM(ctx, provider, false) {
 		return false
 	}
 	if groupID != nil && s.needsUpstreamGroupRestrictionCheck(ctx, groupID) &&
@@ -415,56 +405,44 @@ func (s *Generic) isProviderEligibleExceptModelSupport(ctx context.Context, prov
 	return true
 }
 
-// shouldUseGroupModelUnsupportedError reports whether every otherwise eligible
-// candidate rejects a nonblank requested model. Blank requests and empty pools
-// return false, and candidates excluded by other admission gates do not
-// establish model support.
-//
-// At least one relevant candidate must remain before the typed model rejection
-// is appropriate. Finding any supported candidate returns false even if later
-// scheduling cannot select it, allowing the caller to report temporary capacity
-// or runtime unavailability instead of claiming that the group's configured
-// model is absent.
-func (s *Generic) shouldUseGroupModelUnsupportedError(ctx context.Context, providers []gatewayprovider.ExecutionProvider, requestedModel string, platform string, excludedIDs map[int64]struct{}, useMixed bool, groupID *int64, schedGroup *routing.Group) bool {
+// groupModelUnsupportedErrorIfApplicable returns routing's typed rejection with
+// group-policy filtering and request effort context when no statically relevant
+// group member supports the requested model. Runtime state, request exclusions,
+// and missing Qoder catalogs never trigger model rejection; persistent group
+// members are rechecked when available so snapshot or SQL transient filtering
+// cannot produce a false 403.
+func (s *Generic) groupModelUnsupportedErrorIfApplicable(ctx context.Context, providers []gatewayprovider.ExecutionProvider, requestedModel string, platform string, _ map[int64]struct{}, useMixed bool, groupID *int64, schedGroup *routing.Group) error {
 	requestedModel = strings.TrimSpace(requestedModel)
 	if requestedModel == "" || len(providers) == 0 {
-		return false
+		return nil
 	}
-	hasRelevantProvider := false
-	for i := range providers {
-		acc := &providers[i]
-		if !s.isProviderEligibleExceptModelSupport(ctx, acc, requestedModel, platform, excludedIDs, useMixed, groupID, schedGroup) {
-			continue
-		}
-		hasRelevantProvider = true
-		if s.isModelSupportedByProviderWithContext(ctx, acc, requestedModel) {
-			return false
-		}
+	rejectionPool, unsupported := resolveModelRejectionPool(
+		ctx,
+		s.providerRepo,
+		groupID,
+		platform,
+		providers,
+		func(acc *gatewayprovider.ExecutionProvider) bool {
+			return s.isProviderStaticallyEligibleForModelSupport(ctx, acc, requestedModel, platform, useMixed, groupID, schedGroup)
+		},
+		func(acc *gatewayprovider.ExecutionProvider) bool {
+			return providerHasUnsyncedQoderCatalog(acc) || s.isModelSupportedByProviderWithContext(ctx, acc, requestedModel)
+		},
+	)
+	if !unsupported {
+		return nil
 	}
-	return hasRelevantProvider
-}
-
-// groupModelUnsupportedErrorIfApplicable returns routing's typed rejection with
-// group-policy filtering and request effort context when the relevant pool
-// lacks the requested model. Otherwise it returns nil, leaving the caller to
-// produce its ordinary no-provider or capacity error.
-func (s *Generic) groupModelUnsupportedErrorIfApplicable(ctx context.Context, providers []gatewayprovider.ExecutionProvider, requestedModel string, platform string, excludedIDs map[int64]struct{}, useMixed bool, groupID *int64, schedGroup *routing.Group) error {
-	if s.shouldUseGroupModelUnsupportedError(ctx, providers, requestedModel, platform, excludedIDs, useMixed, groupID, schedGroup) {
-		routingModel := s.groupMappedModelForProviderLayer(ctx, requestedModel)
-		policy := rejectionPolicy(ctx, s.groupPolicies, groupID)
-		if policy == nil {
-			policy = routing.BuildGroupPolicyView(schedGroup)
-		}
-		opts := routing.GroupModelRejectionOptions{
-			Policy:          policy,
-			RoutingModel:    routingModel,
-			RequestedEffort: requeststate.RoutingReasoningEffortFromContext(ctx),
-		}
-		if err := routing.NewGroupModelRejection(platform, requestedModel, modelRejectionSources(ctx, providers), opts); err != nil {
-			return err
-		}
+	routingModel := s.groupMappedModelForProviderLayer(ctx, requestedModel)
+	policy := rejectionPolicy(ctx, s.groupPolicies, groupID)
+	if policy == nil {
+		policy = routing.BuildGroupPolicyView(schedGroup)
 	}
-	return nil
+	opts := routing.GroupModelRejectionOptions{
+		Policy:          policy,
+		RoutingModel:    routingModel,
+		RequestedEffort: requeststate.RoutingReasoningEffortFromContext(ctx),
+	}
+	return routing.NewGroupModelRejection(platform, requestedModel, modelRejectionSources(ctx, rejectionPool), opts)
 }
 
 // isProviderInGroup reports membership in the requested positive group using
