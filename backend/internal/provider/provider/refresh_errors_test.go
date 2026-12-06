@@ -2717,10 +2717,10 @@ func backgroundAttemptOptions(repo providercore.CredentialUpdateStore, tuning *p
 	}
 }
 
-// refreshAPIForFixture creates production coordination with supplied
-// repository, cache, and platform refresh policy.
+// refreshAPIForFixture creates production refresh coordination with the
+// supplied repository, cache, and default options.
 func refreshAPIForFixture(repo providercore.RefreshRepository, cache providercore.RefreshCache) *providercore.OAuthRefreshAPI {
-	return providercore.NewOAuthRefreshAPI(repo, cache, providercore.RefreshOptions{Platform: providercore.ProviderRefreshPlatformPolicy()})
+	return providercore.NewOAuthRefreshAPI(repo, cache, providercore.RefreshOptions{})
 }
 
 // Update forwards the record's credentials to the fixture's captured credential

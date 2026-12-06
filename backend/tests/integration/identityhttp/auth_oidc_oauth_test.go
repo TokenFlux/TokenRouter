@@ -108,7 +108,7 @@ func TestOIDCOAuthBindStartRedirectsAndSetsBindCookies(t *testing.T) {
 	c.Request = req
 	c.Set(string(authctx.ContextKeyUser), authctx.AuthSubject{UserID: 84})
 
-	handler.OIDCOAuthStart(c)
+	handler.OIDC.OIDCOAuthStart(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	location := recorder.Header().Get("Location")
@@ -159,7 +159,7 @@ func TestOIDCOAuthStartOmitsPKCEAndNonceWhenDisabled(t *testing.T) {
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/auth/oauth/oidc/start?redirect=/dashboard", nil)
 
-	handler.OIDCOAuthStart(c)
+	handler.OIDC.OIDCOAuthStart(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	location := recorder.Header().Get("Location")
@@ -223,7 +223,7 @@ func TestOIDCOAuthCallbackAllowsOptionalPKCEAndIDTokenValidation(t *testing.T) {
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-123"))
 	c.Request = req
 
-	handler.OIDCOAuthCallback(c)
+	handler.OIDC.OIDCOAuthCallback(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	require.Equal(t, "/auth/oidc/callback", recorder.Header().Get("Location"))
@@ -280,7 +280,7 @@ func TestOIDCOAuthCallbackCreatesLoginPendingSessionForExistingIdentityUser(t *t
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-123"))
 	c.Request = req
 
-	handler.OIDCOAuthCallback(c)
+	handler.OIDC.OIDCOAuthCallback(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	require.Equal(t, "/auth/oidc/callback", recorder.Header().Get("Location"))
@@ -353,7 +353,7 @@ func TestOIDCOAuthCallbackRejectsDisabledExistingIdentityUser(t *testing.T) {
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-disabled"))
 	c.Request = req
 
-	handler.OIDCOAuthCallback(c)
+	handler.OIDC.OIDCOAuthCallback(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	require.Nil(t, findCookie(recorder.Result().Cookies(), identityhttp.OauthPendingSessionCookieName))
@@ -406,7 +406,7 @@ func TestOIDCOAuthCallbackCreatesBindPendingSessionForCompatEmailUser(t *testing
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-compat"))
 	c.Request = req
 
-	handler.OIDCOAuthCallback(c)
+	handler.OIDC.OIDCOAuthCallback(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	require.Equal(t, "/auth/oidc/callback", recorder.Header().Get("Location"))
@@ -479,7 +479,7 @@ func TestOIDCOAuthCallbackAllowsCompatEmailBindWhenUpstreamEmailIsUnverified(t *
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-unverified-compat"))
 	c.Request = req
 
-	handler.OIDCOAuthCallback(c)
+	handler.OIDC.OIDCOAuthCallback(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	require.Equal(t, "/auth/oidc/callback#error=email_not_verified&error_message=email+is+not+verified", recorder.Header().Get("Location"))
@@ -522,7 +522,7 @@ func TestOIDCOAuthCallbackCreatesChoicePendingSessionWhenSignupRequiresInvite(t 
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-456"))
 	c.Request = req
 
-	handler.OIDCOAuthCallback(c)
+	handler.OIDC.OIDCOAuthCallback(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	require.Equal(t, "/auth/oidc/callback", recorder.Header().Get("Location"))
@@ -588,7 +588,7 @@ func TestOIDCOAuthCallbackCreatesBindPendingSessionForCurrentUser(t *testing.T) 
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-bind"))
 	c.Request = req
 
-	handler.OIDCOAuthCallback(c)
+	handler.OIDC.OIDCOAuthCallback(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	require.Equal(t, "/auth/oidc/callback", recorder.Header().Get("Location"))
@@ -658,7 +658,7 @@ func TestCompleteOIDCOAuthRegistrationAppliesPendingAdoptionDecision(t *testing.
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("oidc-browser")})
 	c.Request = req
 
-	handler.CompleteOIDCOAuthRegistration(c)
+	handler.OIDC.CompleteOIDCOAuthRegistration(c)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	responseData := decodeJSONBody(t, recorder)
@@ -746,7 +746,7 @@ func TestCompleteOIDCOAuthRegistrationRejectsAdoptExistingUserSession(t *testing
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("oidc-invalid-browser")})
 	c.Request = req
 
-	handler.CompleteOIDCOAuthRegistration(c)
+	handler.OIDC.CompleteOIDCOAuthRegistration(c)
 
 	require.Equal(t, http.StatusBadRequest, recorder.Code)
 
@@ -797,7 +797,7 @@ func TestCompleteOIDCOAuthRegistrationReturnsPendingSessionWhenChoiceStillRequir
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("oidc-choice-browser")})
 	c.Request = req
 
-	handler.CompleteOIDCOAuthRegistration(c)
+	handler.OIDC.CompleteOIDCOAuthRegistration(c)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	responseData := decodeJSONBody(t, recorder)
@@ -851,7 +851,7 @@ func TestCompleteOIDCOAuthRegistrationBindsIdentityWithoutAdoptionFlags(t *testi
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("oidc-browser-no-adoption")})
 	c.Request = req
 
-	handler.CompleteOIDCOAuthRegistration(c)
+	handler.OIDC.CompleteOIDCOAuthRegistration(c)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	responseData := decodeJSONBody(t, recorder)
@@ -935,7 +935,7 @@ func TestCompleteOIDCOAuthRegistrationRejectsIdentityOwnershipConflictBeforeUser
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("oidc-conflict-browser")})
 	c.Request = req
 
-	handler.CompleteOIDCOAuthRegistration(c)
+	handler.OIDC.CompleteOIDCOAuthRegistration(c)
 
 	require.Equal(t, http.StatusConflict, recorder.Code)
 	payload := decodeJSONBody(t, recorder)
@@ -1046,7 +1046,7 @@ func TestOIDCOAuthCallbackVerifiedEmailFastPathIssuesTokenWithoutPendingSession(
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-fast-callback"))
 	c.Request = req
 
-	handler.OIDCOAuthCallback(c)
+	handler.OIDC.OIDCOAuthCallback(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	location := recorder.Header().Get("Location")
@@ -1115,7 +1115,7 @@ func TestOIDCOAuthCallbackVerifiedEmailFastPathBackendModeBlocksBeforeUserCreati
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-backend-mode"))
 	c.Request = req
 
-	handler.OIDCOAuthCallback(c)
+	handler.OIDC.OIDCOAuthCallback(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	assertOAuthRedirectError(t, recorder.Header().Get("Location"), "login_blocked", "BACKEND_MODE_ADMIN_ONLY")

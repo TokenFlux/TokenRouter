@@ -133,12 +133,11 @@ import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import Select from './Select.vue'
 import { getConfiguredTablePageSizeOptions, normalizeTablePageSize } from '@/utils/tablePreferences'
-import { setPersistedPageSize } from '@/composables/usePersistedPageSize'
 
 // Pagination.vue renders page navigation, record counts, page-size selection, and
 // optional numeric jumping. The parent owns the current page and record total, while
-// valid size selections update the shared persisted preference before publishing the
-// new page size.
+// valid size selections are normalized against configured table options before
+// publishing the new page size.
 //
 // Every control in the bar is 28px tall with 4px of vertical padding, so the bar
 // matches the 36px table header row that sits above it in the shared table frame.
@@ -254,16 +253,13 @@ const goToPage = (newPage: number) => {
 }
 
 // handlePageSizeChange normalizes a string or numeric selection into a supported page
-// size. Null and boolean inputs are ignored; the shared preference is updated before
-// the model event reaches the parent.
+// size before publishing the model event to the parent. Null and boolean inputs are
+// ignored without emitting an update.
 const handlePageSizeChange = (value: string | number | boolean | null) => {
   if (value === null || typeof value === 'boolean') return
   const newPageSize = normalizeTablePageSize(
     typeof value === 'string' ? parseInt(value, 10) : value,
   )
-  // Persist the normalized preference before publishing the model change so subsequent
-  // consumers reading the shared page size observe the selected value.
-  setPersistedPageSize(newPageSize)
   emit('update:pageSize', newPageSize)
 }
 

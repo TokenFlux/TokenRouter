@@ -905,7 +905,7 @@ import {
   isStepUpCancelled,
   stepUpBlockReason,
 } from '@/composables/useStepUp'
-import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
+import { normalizeTablePageSize } from '@/utils/tablePreferences'
 import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue'
 import { formatDateTime } from '@/utils/format'
 import { countryCodeToFlagEmoji } from '@/utils/countryFlag'
@@ -1024,7 +1024,7 @@ const { panelStyle: moreActionsPanelStyle } = useAnchoredPanel(
 // pagination stores the current page, page size, and server totals used by the table controls.
 const pagination = reactive({
   page: 1, // requested page number
-  page_size: getPersistedPageSize(), // requested row count
+  page_size: normalizeTablePageSize(), // requested row count
   total: 0, // matching record count
   pages: 0, // matching page count
 })

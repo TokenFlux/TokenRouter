@@ -608,7 +608,7 @@ import {
 } from '@/components/admin/pricing/billingSettings'
 import DefaultPricingPanel from '@/components/admin/pricing/DefaultPricingPanel.vue'
 import PricingEntryCard from '@/components/admin/pricing/PricingEntryCard.vue'
-import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
+import { normalizeTablePageSize } from '@/utils/tablePreferences'
 import { useKeyedDebouncedSearch } from '@/composables/useKeyedDebouncedSearch'
 
 // PricingView.vue manages shared price configurations, group associations, and provider cost
@@ -707,7 +707,7 @@ const filters = reactive({ status: '' })
 // pagination stores the current page, page size, and server totals used by the table controls.
 const pagination = reactive({
   page: 1,
-  page_size: getPersistedPageSize(),
+  page_size: normalizeTablePageSize(),
   total: 0,
 })
 // sortState stores the selected server ordering so filter and page changes reuse the same sort.

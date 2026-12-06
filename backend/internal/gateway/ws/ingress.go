@@ -32,6 +32,10 @@ import (
 // and lease cleanup marks unfinished relay work broken while retaining
 // independently marked transport failures.
 
+// wsTurnStateHeader names the canonical response header carrying the opaque
+// continuation state read by HTTP bridge turns for subsequent session affinity.
+const wsTurnStateHeader = "X-Codex-Turn-State"
+
 // payloadString returns the trimmed gjson string form at key for ingress
 // decisions. Missing values produce empty; this helper does not validate the
 // complete document, and nonstring values can have nonempty string forms.
@@ -264,16 +268,16 @@ func (s *IngressSession) Run(ctx context.Context, firstMessage []byte) error {
 			// history's stored item references.
 			bridgeReplayInput = turnReplayInput
 			bridgeReplayInputExists = turnReplayInputExists
-			if result.WSReplayInputExists {
-				bridgeReplayInput = codec.Combine(bridgeReplayInput, result.WSReplayInput)
+			if replayInput, replayExists := result.WSReplayInput(); replayExists {
+				bridgeReplayInput = codec.Combine(bridgeReplayInput, replayInput)
 				bridgeReplayInputExists = true
 			}
 			bridgeProviderFailoverInput = turnProviderFailoverInput
 			bridgeProviderFailoverInputExists = turnProviderFailoverInputExists
-			if len(result.WSProviderFailoverReplayInput) > 0 {
+			if failoverReplay := result.WSProviderFailoverReplayInput(); len(failoverReplay) > 0 {
 				bridgeProviderFailoverInput = codec.Combine(
 					bridgeProviderFailoverInput,
-					result.WSProviderFailoverReplayInput,
+					failoverReplay,
 				)
 				bridgeProviderFailoverInputExists = true
 			}
@@ -281,7 +285,7 @@ func (s *IngressSession) Run(ctx context.Context, firstMessage []byte) error {
 			// callback, then write session, response-provider, and owner records
 			// independently; local generate=false warmups omit upstream provider
 			// affinity because no server-stored response exists.
-			if bridgeTurnState := strings.TrimSpace(result.ResponseTurnState); bridgeTurnState != "" {
+			if bridgeTurnState := strings.TrimSpace(responseHeaderValue(result.ResponseHeaders, wsTurnStateHeader)); bridgeTurnState != "" {
 				state.TurnState = bridgeTurnState
 				if stateStore != nil && state.SessionHash != "" {
 					stateStore.BindSessionTurnState(groupID, state.SessionHash, bridgeTurnState, o.SessionStickyTTL)
@@ -967,8 +971,8 @@ func (s *IngressSession) Run(ctx context.Context, firstMessage []byte) error {
 		// Combine allocates a new slice array when adding collected output.
 		lastTurnReplayInput = currentTurnReplayInput
 		lastTurnReplayInputExists = currentTurnReplayInputExists
-		if result.WSReplayInputExists {
-			lastTurnReplayInput = codec.Combine(lastTurnReplayInput, result.WSReplayInput)
+		if replayInput, replayExists := result.WSReplayInput(); replayExists {
+			lastTurnReplayInput = codec.Combine(lastTurnReplayInput, replayInput)
 			lastTurnReplayInputExists = true
 		}
 		nextStrictState, strictStateErr := codec.BuildStrict(currentPayload)
@@ -1097,4 +1101,24 @@ func detachedIngressBindContext(ctx context.Context) context.Context {
 		return context.Background()
 	}
 	return context.WithoutCancel(ctx)
+}
+
+// responseHeaderValue returns the first header value matching name
+// case-insensitively without importing net/http into the core package.
+// It prefers an exact key lookup for canonical HTTP headers before scanning
+// remaining keys, and returns empty when headers is nil or no non-empty value
+// slice matches.
+func responseHeaderValue(headers map[string][]string, name string) string {
+	if len(headers) == 0 {
+		return ""
+	}
+	if values := headers[name]; len(values) > 0 {
+		return values[0]
+	}
+	for key, values := range headers {
+		if strings.EqualFold(key, name) && len(values) > 0 {
+			return values[0]
+		}
+	}
+	return ""
 }

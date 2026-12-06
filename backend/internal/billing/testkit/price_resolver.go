@@ -8,7 +8,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	billingpricing "github.com/TokenFlux/TokenRouter/internal/billing/pricing"
-	pricingprovider "github.com/TokenFlux/TokenRouter/internal/billing/provider"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -70,7 +69,7 @@ func ResolverWithCards(t *testing.T, bs *billing.Calculator, pricing []routing.M
 		Warn: slog.
 			Warn,
 		Now: time.
-			Now, LoadLocation: pricingprovider.
+			Now, LoadLocation: billingpricing.
 			LoadPricingLocation,
 	},
 	)

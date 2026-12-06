@@ -100,7 +100,7 @@ func provideMessagesHTTP(
 	runtime *textattempt.Runtime,
 	activity *gatewayRequestActivity,
 ) *gatewayhttp.MessagesHandler {
-	result := gatewayhttp.NewBoundMessagesHandler(
+	result := gatewayhttp.NewMessagesHandler(
 		shared.options,
 		shared.bindings,
 		shared.prompt,

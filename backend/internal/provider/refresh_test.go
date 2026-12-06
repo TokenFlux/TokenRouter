@@ -1263,11 +1263,11 @@ func TestRefreshResultDoesNotShareExecutorValues(t *testing.T) {
 	require.Equal(t, "initial", returned["cookie"])
 }
 
-// newRefreshAPIForTest binds real clock, logging and platform classification
+// newRefreshAPIForTest binds the wall clock and application logging callbacks
 // with fixture storage. The first optional lease duration is used when supplied;
 // other variadic values are ignored and construction applies its usual defaults.
 func newRefreshAPIForTest(repo RefreshRepository, cache AccessTokenCache, lockTTL ...time.Duration) *OAuthRefreshAPI {
-	options := RefreshOptions{Now: time.Now, Warn: slog.Warn, Info: slog.Info, Error: slog.Error, Platform: ProviderRefreshPlatformPolicy()}
+	options := RefreshOptions{Now: time.Now, Warn: slog.Warn, Info: slog.Info, Error: slog.Error}
 	if len(lockTTL) > 0 {
 		options.LockTTL = lockTTL[0]
 	}

@@ -4011,6 +4011,48 @@ func (r *stubUsageLogRepo) GetAllGroupUsageSummary(ctx context.Context, todaySta
 	return nil, errors.New("not implemented")
 }
 
+// GetDashboardStatsWithRange rejects range dashboard aggregation with the
+// fixture's unimplemented-operation error.
+func (r *stubUsageLogRepo) GetDashboardStatsWithRange(ctx context.Context, start, end time.Time) (*usagecore.DashboardStats, error) {
+	return nil, errors.New("not implemented")
+}
+
+// GetDashboardPublicStats rejects public dashboard aggregation with the
+// fixture's unimplemented-operation error.
+func (r *stubUsageLogRepo) GetDashboardPublicStats(ctx context.Context, start, end time.Time, useAggregates bool) (*usagecore.DashboardPublicStats, error) {
+	return nil, errors.New("not implemented")
+}
+
+// GetUsageTrendWithUsageFilters rejects unified trend aggregation with the
+// fixture's unimplemented-operation error.
+func (r *stubUsageLogRepo) GetUsageTrendWithUsageFilters(ctx context.Context, startTime, endTime time.Time, granularity string, filters usagecore.UsageLogFilters) ([]usagecore.TrendDataPoint, error) {
+	return nil, errors.New("not implemented")
+}
+
+// GetModelStatsWithFiltersBySource rejects source-aware model aggregation with
+// the fixture's unimplemented-operation error.
+func (r *stubUsageLogRepo) GetModelStatsWithFiltersBySource(ctx context.Context, startTime, endTime time.Time, userID, apiKeyID, providerID, groupID int64, requestType *int16, stream *bool, billingType *int8, source string) ([]usagecore.ModelStat, error) {
+	return nil, errors.New("not implemented")
+}
+
+// GetModelStatsWithUsageFiltersBySource rejects unified model aggregation with
+// the fixture's unimplemented-operation error.
+func (r *stubUsageLogRepo) GetModelStatsWithUsageFiltersBySource(ctx context.Context, startTime, endTime time.Time, filters usagecore.UsageLogFilters, source string) ([]usagecore.ModelStat, error) {
+	return nil, errors.New("not implemented")
+}
+
+// GetGroupStatsWithUsageFilters rejects unified group aggregation with the
+// fixture's unimplemented-operation error.
+func (r *stubUsageLogRepo) GetGroupStatsWithUsageFilters(ctx context.Context, startTime, endTime time.Time, filters usagecore.UsageLogFilters) ([]usagecore.GroupStat, error) {
+	return nil, errors.New("not implemented")
+}
+
+// GetUserStatsWithFilters delegates user summary totals to GetStatsWithFilters
+// for the contract fixture's usage-statistics endpoint.
+func (r *stubUsageLogRepo) GetUserStatsWithFilters(ctx context.Context, filters usagecore.UsageLogFilters) (*usagecore.UsageStats, error) {
+	return r.GetStatsWithFilters(ctx, filters)
+}
+
 // newStubSettingRepo constructs one serial raw-settings fixture with an
 // initialized empty map. Callers can seed it before configuration-reader
 // construction, then use its read methods while serving the case.

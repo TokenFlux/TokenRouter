@@ -8,7 +8,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
-	pricingprovider "github.com/TokenFlux/TokenRouter/internal/billing/provider"
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
@@ -135,7 +134,7 @@ func TestPricingIntervalsDistinguishMissingBaseFromExplicitZero(t *testing.T) {
 				if kind == "zero_interval" {
 					card.Intervals[0].InputPrice = testPtrFloat64(0)
 				}
-				err := (routing.PricingConfigValidation{LoadLocation: pricingprovider.LoadPricingLocation}).PricingEntries([]routing.ModelPricingEntry{card})
+				err := (routing.PricingConfigValidation{LoadLocation: pricing.LoadPricingLocation}).PricingEntries([]routing.ModelPricingEntry{card})
 				require.NoError(t, err)
 				group := &routing.Group{
 					ID:             100,

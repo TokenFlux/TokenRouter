@@ -1043,10 +1043,10 @@ func bindGrokRefreshForTest(source *providercore.GrokTokenSource, refresh *provi
 }
 
 // newGrokCredentialRefreshForTest builds production refresh coordination from
-// the fixture repository and cache. It supplies the wall clock, logging
-// callbacks, and provider refresh platform policy for the scenario.
+// the fixture repository and cache. It supplies the wall clock and application
+// logging callbacks for the scenario.
 func newGrokCredentialRefreshForTest(repo gatewayprovider.ExecutionProviderStore, cache providercore.AccessTokenCache) *providercore.OAuthRefreshAPI {
-	return providercore.NewOAuthRefreshAPI(tokenSourceFixtureRepository(repo), cache, providercore.RefreshOptions{Now: time.Now, Warn: slog.Warn, Info: slog.Info, Error: slog.Error, Platform: providercore.ProviderRefreshPlatformPolicy()})
+	return providercore.NewOAuthRefreshAPI(tokenSourceFixtureRepository(repo), cache, providercore.RefreshOptions{Now: time.Now, Warn: slog.Warn, Info: slog.Info, Error: slog.Error})
 }
 
 // SetError rejects cancellation, records the base fixture write, and installs

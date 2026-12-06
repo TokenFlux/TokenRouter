@@ -656,7 +656,7 @@ import { useClipboard } from '@/composables/useClipboard'
 import { COPY_FEEDBACK_MS } from '@/constants/ui'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
 import { useTableSelection } from '@/composables/useTableSelection'
-import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
+import { normalizeTablePageSize } from '@/utils/tablePreferences'
 import { adminAPI } from '@/api/admin'
 import { formatDateTime, formatDateTimeLocalInput, parseDateTimeLocalInput } from '@/utils/format'
 import type { BatchUpdateRedeemCodeFields, RedeemCode, RedeemCodeType } from '@/api/redeem.types'
@@ -864,7 +864,7 @@ const filters = reactive({
 })
 const pagination = reactive({
   page: 1, // requested page number
-  page_size: getPersistedPageSize(), // requested row count
+  page_size: normalizeTablePageSize(), // requested row count
   total: 0, // matching row count
   pages: 0, // matching page count
 })

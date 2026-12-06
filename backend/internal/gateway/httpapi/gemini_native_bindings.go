@@ -8,11 +8,17 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolgemini "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
+	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
 // gemini_native_bindings.go binds Gemini request validation, moderation, and
@@ -35,8 +41,8 @@ type GeminiHTTPBindings struct {
 // geminiNativeHTTPBackend combines shared admission bindings with Gemini
 // session callbacks.
 type geminiNativeHTTPBackend struct {
-	messagesHTTPBackend                    // shared admission operations
-	gemini              GeminiHTTPBindings // native Gemini callbacks
+	bindings MessagesBindings   // shared admission service bindings
+	gemini   GeminiHTTPBindings // native Gemini callbacks
 }
 
 // NewBoundGeminiNativeHandler creates Gemini HTTP admission using the supplied
@@ -44,7 +50,82 @@ type geminiNativeHTTPBackend struct {
 // runtime preparation and provider switching execute through the supplied
 // executor.
 func NewBoundGeminiNativeHandler(options GeminiNativeOptions, bindings MessagesBindings, gemini GeminiHTTPBindings, prompt MessagesPrompt, concurrency *ConcurrencyHelper, newID func() string, executor execution.Executor) *GeminiNativeHandler {
-	return NewGeminiNativeHandler(options, geminiNativeHTTPBackend{messagesHTTPBackend{bindings}, gemini}, prompt, concurrency, newID, executor)
+	return NewGeminiNativeHandler(options, geminiNativeHTTPBackend{bindings: bindings, gemini: gemini}, prompt, concurrency, newID, executor)
+}
+
+// Access prefers the effective request key already installed for routing.
+// Otherwise it copies the middleware authentication key and returns its
+// presence flag so native admission can reject unauthenticated requests.
+func (p geminiNativeHTTPBackend) Access(c *gin.Context) (*apikey.APIKey, bool) {
+	return effectiveOrMiddlewareAPIKey(c)
+}
+
+// ResolveClientGroup delegates client-group fallback resolution to the shared
+// Messages bindings before Gemini route planning runs. An unconfigured
+// fallback callback returns the Claude Code-only policy error.
+func (p geminiNativeHTTPBackend) ResolveClientGroup(ctx context.Context, key *apikey.APIKey, source protocol.ProtocolID) (*apikey.APIKey, *billing.UserSubscription, error) {
+	return p.bindings.ResolveClientGroup(ctx, key, source)
+}
+
+// ObserveRequest stores the client model and stream intent in HTTP Ops state.
+func (p geminiNativeHTTPBackend) ObserveRequest(c *gin.Context, model string, stream bool) {
+	SetOpsRequestContext(c, model, stream)
+}
+
+// ObserveEndpoint stores the normalized endpoint and legacy streaming request
+// category for Ops.
+func (p geminiNativeHTTPBackend) ObserveEndpoint(c *gin.Context, stream bool) {
+	SetOpsEndpointContext(c, "", int16(usage.RequestTypeFromLegacy(stream, false)))
+}
+
+// Plan resolves request routing through the configured planner using a copied
+// Key. The returned plan retains the caller's original model and effective
+// group mapping for downstream execution and completion.
+func (p geminiNativeHTTPBackend) Plan(ctx context.Context, key *apikey.APIKey, model string) routing.RoutePlan {
+	return p.bindings.PlanRoute(ctx, apikey.CopyAPIKey(key), model)
+}
+
+// BindPlan replaces the HTTP request context with the supplied route plan
+// installed. Existing context values remain available, and later execution
+// reads the plan rather than repeating group/model planning in the handler.
+func (p geminiNativeHTTPBackend) BindPlan(c *gin.Context, plan routing.RoutePlan) {
+	c.Request = c.Request.WithContext(requeststate.WithRoutePlan(c.Request.Context(), plan))
+}
+
+// BindErrors installs the shared final-response rule service on the current
+// HTTP request. A nil configured service leaves current binding state
+// unchanged; ordinary defaults apply when the request has no bound service.
+func (p geminiNativeHTTPBackend) BindErrors(c *gin.Context) {
+	if p.bindings.Errors != nil {
+		BindErrorPassthroughService(c, p.bindings.Errors)
+	}
+}
+
+// Eligibility checks funding using a copied Key and optional request
+// subscription. It passes an empty model and skip-RPM=false to the bound
+// funding service, leaving final-model pricing to the execution path.
+func (p geminiNativeHTTPBackend) Eligibility(ctx context.Context, key *apikey.APIKey, sub *billing.UserSubscription) error {
+	return p.bindings.Funding.CheckKey(ctx, apikey.CopyAPIKey(key), sub, "", false)
+}
+
+// CachedSession delegates group-scoped sticky provider lookup to the bound
+// cache reader. It returns that provider identity and error unchanged,
+// allowing the HTTP handler to apply its advisory lookup policy.
+func (p geminiNativeHTTPBackend) CachedSession(ctx context.Context, groupID *int64, hash string) (int64, error) {
+	return p.bindings.CachedSession(ctx, groupID, hash)
+}
+
+// Prefetch stores the sticky provider/group pair on the HTTP request context.
+// Later selection reads these hints for this attempt while existing request
+// values and its previously installed route plan remain available.
+func (p geminiNativeHTTPBackend) Prefetch(c *gin.Context, providerID, groupID int64) {
+	c.Request = c.Request.WithContext(requeststate.WithPrefetchedStickySession(c.Request.Context(), providerID, groupID))
+}
+
+// FailoverObservation forwards supplied provider-switch diagnostic values to
+// request telemetry.
+func (p geminiNativeHTTPBackend) FailoverObservation(ctx context.Context, event string, values map[string]any) {
+	telemetry.Failover(ctx, event, values)
 }
 
 // HasForcedPlatform reports whether API-key middleware installed a forced

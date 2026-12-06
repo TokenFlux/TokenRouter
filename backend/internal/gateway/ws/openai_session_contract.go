@@ -4,17 +4,15 @@ import (
 	"context"
 	"time"
 
-	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
-// openai_session_contract.go defines OpenAI turn hooks and completion captures
-// shared by HTTP execution adapters.
-// HTTP execution adapters retain per-turn request identity while exposing
-// OpenAI-specific completion results to their callers. OpenAIIngressHooks
+// openai_session_contract.go defines OpenAI turn hooks shared by HTTP execution
+// adapters. HTTP execution adapters retain per-turn request identity while
+// exposing TurnCapture outcomes directly to their callers. OpenAIIngressHooks
 // carries the group policy and callback inputs shared by bridge, pooled, and
-// dedicated forwarding; each adapter chooses callback timing and translates its
-// captured result into this OpenAITurnCapture shape.
+// dedicated forwarding; each adapter chooses callback timing and reports its
+// captured TurnCapture directly without copying the underlying result.
 
 // OpenAIIngressHooks carries HTTP-adapter turn policy, logical request context,
 // and lifecycle callbacks.
@@ -60,24 +58,5 @@ type OpenAIIngressHooks struct {
 	// AfterTurn supplies observed result and error with the captured request.
 	// Consumers finish capture before mutating shared input or result references
 	// used by completion processing.
-	AfterTurn func(capture OpenAITurnCapture) // captured turn outcome callback
-}
-
-// OpenAITurnCapture associates an HTTP-adapter completion result with one
-// accepted WebSocket turn.
-type OpenAITurnCapture struct {
-	Turn      int       // attempt-local turn sequence number
-	StartedAt time.Time // turn pricing reference time
-	// RequestBody can share the dedicated relay's queued snapshot. Completion
-	// consumers keep those bytes immutable while capturing or retaining the
-	// request for settlement.
-	RequestBody        []byte // captured accepted request bytes
-	OriginalModel      string // client requested model identifier
-	PreviousResponseID string // captured continuation response identifier
-	// Result and Err describe the observed outcome; a failure can have no result.
-	// HTTP adapters translate from gateway capture without promising independent
-	// copies of every nested reference.
-	Result        *forwardcore.OpenAIResult // available OpenAI execution observations
-	Err           error                     // final turn execution failure
-	PayloadSource string                    // captured request source label
+	AfterTurn func(capture TurnCapture) // captured turn outcome callback
 }

@@ -6,7 +6,7 @@ import (
 	"sort"
 	"time"
 
-	billingadapter "github.com/TokenFlux/TokenRouter/internal/billing/provider"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
@@ -225,7 +225,7 @@ func ModelConfigFromData(fixture *ModelConfigData) *routing.PricingConfigService
 			pricingConfigs = append(pricingConfigs, *ch)
 		}
 	}
-	return NewPricingConfigService(ConfigRows{Values: pricingConfigs, Platforms: fixture.Platforms}, nil, routing.PricingConfigOptions{Now: time.Now, LoadLocation: billingadapter.LoadPricingLocation, ReadGroup: func(_ context.Context, id int64) (*routing.Group, error) {
+	return NewPricingConfigService(ConfigRows{Values: pricingConfigs, Platforms: fixture.Platforms}, nil, routing.PricingConfigOptions{Now: time.Now, LoadLocation: pricing.LoadPricingLocation, ReadGroup: func(_ context.Context, id int64) (*routing.Group, error) {
 		policy, exists := fixture.GroupPolicies[id]
 		// When no captured policy exists, derive it from associated rows; the scan
 		// keeps the last matching row's policy for this group ID.

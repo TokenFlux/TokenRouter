@@ -40,7 +40,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	routebilling "github.com/TokenFlux/TokenRouter/internal/billing/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
-	pricingprovider "github.com/TokenFlux/TokenRouter/internal/billing/provider"
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	routecreative "github.com/TokenFlux/TokenRouter/internal/creative/httpapi"
@@ -702,12 +701,10 @@ type routeTestHandlers struct {
 	Admin *routeTestAdminHandlers
 	// Public announcement route receiver.
 	Announcement *routesite.AnnouncementHandler
-	Auth         interface {
-		// Authentication and session methods.
-		routeidentity.AuthEndpoints
-		// WeChat authentication route methods.
-		paymenthttp.WeChatAuthEndpoints
-	} // Authentication and WeChat endpoints.
+	// Authentication and session route receiver.
+	Auth *routeidentity.AuthenticationHandler
+	// WeChat payment OAuth route receiver.
+	WeChatPayment *paymenthttp.WeChatPaymentHandler
 	// AuxiliaryHTTP overrides the OpenAI auxiliary fixture; a nil receiver
 	// is constructed from the shared media runtime when OpenAIEnabled is
 	// true.
@@ -1552,7 +1549,7 @@ func newGatewayExecutionPricingConfigServiceForTest(groupID int64, platform stri
 	}
 	return routingtestkit.NewPricingConfigService(repo, nil, routing.PricingConfigOptions{
 		Warn: slog.Warn,
-		Now:  time.Now, LoadLocation: pricingprovider.
+		Now:  time.Now, LoadLocation: pricing.
 			LoadPricingLocation,
 	},
 	)
@@ -1620,7 +1617,7 @@ func newMessageEndpointsFixture(source *messageExecutionFixture, messages *gatew
 	}
 	runtime := textattempt.New(b)
 	var prompts *promptpolicy.Service
-	messageHandler := gatewayhttp.NewBoundMessagesHandler(options, bindings, prompts, concurrency, textflow.NewMessagesExecutor(runtime, textflow.MessageOptions{MaxSwitches: options.MaxSwitches, CompletePartialFailure: true, Observe: telemetry.Failover}, textflow.MessageOptions{MaxSwitches: options.MaxGeminiSwitches, Observe: telemetry.Failover}))
+	messageHandler := gatewayhttp.NewMessagesHandler(options, bindings, prompts, concurrency, textflow.NewMessagesExecutor(runtime, textflow.MessageOptions{MaxSwitches: options.MaxSwitches, CompletePartialFailure: true, Observe: telemetry.Failover}, textflow.MessageOptions{MaxSwitches: options.MaxGeminiSwitches, Observe: telemetry.Failover}))
 	return &messageEndpointsFixture{
 		Messages: messageHandler.Messages,
 		prepareGatewayAttemptRequest: func(ctx context.Context, parsed *requeststate.ParsedRequest, body []byte, key *apikey.APIKey, model string) (*requeststate.ParsedRequest, routing.GroupMappingResult, error) {
@@ -2697,7 +2694,7 @@ func newGrokCredentialFailoverHandler(t *testing.T, mode string) (*gatewayHTTPEn
 	}
 	var provider *providercore.GrokTokenSource
 	if mode != "nil_provider" {
-		refresh := providercore.NewOAuthRefreshAPI(grokCredentialTokenReader{repo}, tokenCache, providercore.RefreshOptions{Now: time.Now, Warn: slog.Warn, Info: slog.Info, Error: slog.Error, Platform: providercore.ProviderRefreshPlatformPolicy()})
+		refresh := providercore.NewOAuthRefreshAPI(grokCredentialTokenReader{repo}, tokenCache, providercore.RefreshOptions{Now: time.Now, Warn: slog.Warn, Info: slog.Info, Error: slog.Error})
 		provider = &providercore.GrokTokenSource{
 			Repository: grokCredentialTokenReader{repo}, Cache: tokenCache,
 			Policy: providercore.GrokProviderRefreshPolicy(),
@@ -3428,8 +3425,9 @@ func newAuthRoutesTestRouter(redisClient *redis.Client) *gin.Engine {
 	RegisterAuthRoutes(
 		v1,
 		&routeTestHandlers{
-			Auth:    &identityHTTP{AuthenticationHandler: &routeidentity.AuthenticationHandler{}, WeChatPaymentHandler: &paymenthttp.WeChatPaymentHandler{}},
-			Passkey: &routeidentity.PasskeyHandler{},
+			Auth:          &routeidentity.AuthenticationHandler{},
+			WeChatPayment: &paymenthttp.WeChatPaymentHandler{},
+			Passkey:       &routeidentity.PasskeyHandler{},
 		},
 		routeidentity.JWTAuthMiddleware(func(c *gin.Context) {
 			c.Next()
@@ -3900,7 +3898,7 @@ func registerSettingsRoutes(admin *gin.RouterGroup, h *routeTestHandlers) {
 // RegisterAuthRoutes mounts authentication, sessions, public settings,
 // unsubscribe, and marketplace fixture routes. It combines JWT and audit
 // middleware with backend-mode guards, panel limits, and fail-closed endpoint
-// limits, then adds WeChat authentication through the shared identity receiver.
+// limits, then adds WeChat authentication through the supplied payment receiver.
 // @project-doc docs/domains/identity_and_tenancy.md#authentication_boundaries
 func RegisterAuthRoutes(
 	v1 *gin.RouterGroup,
@@ -3914,7 +3912,7 @@ func RegisterAuthRoutes(
 	guards := routeidentity.AuthRouteMiddleware{JWT: gin.HandlerFunc(jwtAuth), Audit: gin.HandlerFunc(auditLog), BackendAuth: routeidentity.BackendModeAuthGuard(legacyBackendModeReader(settingService)), BackendUser: routeidentity.BackendModeUserGuard(legacyBackendModeReader(settingService)), Panel: panelRateLimiter.Global(), Limit: func(key string, n int, window time.Duration) gin.HandlerFunc {
 		return rateLimiter.LimitWithOptions(key, n, window, servermiddleware.RateLimitOptions{FailureMode: servermiddleware.RateLimitFailClose})
 	}}
-	routeidentity.RegisterAuthenticationRoutes(v1, h.Auth, h.Passkey, guards, func(group *gin.RouterGroup) { paymenthttp.RegisterWeChatAuthRoutes(group, h.Auth) })
+	routeidentity.RegisterAuthenticationRoutes(v1, h.Auth, h.Passkey, guards, func(group *gin.RouterGroup) { paymenthttp.RegisterWeChatAuthRoutes(group, h.WeChatPayment) })
 	public := v1.Group("/settings")
 	public.Use(panelRateLimiter.PublicIP())
 	routesite.RegisterPublicSettingsRoutes(public, h.PublicSettings)
@@ -5560,7 +5558,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		ReadGroup:    groupRepo.GetByID,
 		Warn:         slog.Warn,
 		Now:          time.Now,
-		LoadLocation: pricingprovider.LoadPricingLocation,
+		LoadLocation: pricing.LoadPricingLocation,
 	})
 	calculator := billingtestkit.Calculator(nil, buildProtocolLabPriceMap(opts))
 	prices := billingtestkit.PriceResolver(pricingConfigs, calculator)

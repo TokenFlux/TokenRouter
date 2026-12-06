@@ -95,13 +95,12 @@ func TestOpenAITokenRefreshUsesOriginalCAS(t *testing.T) {
 			target, err := url.Parse(server.URL)
 			require.NoError(t, err)
 			native := openai.NewOAuthClient(openAILocalTransport{client: server.Client(), target: target})
-			oauth := provider.NewOpenAIAuthorization(provider.NewOpenAISessionStore(), provideradapter.OpenAIAuthorizationOptions(&provideradapter.OpenAIAuthorizationDependencies{Client: openAITLSClient{OAuthClient: native}}))
+			oauth := provider.NewOpenAIAuthorization(provideradapter.OpenAIAuthorizationOptions(&provideradapter.OpenAIAuthorizationDependencies{Client: openAITLSClient{OAuthClient: native}}))
 			t.Cleanup(func() { require.NoError(t, oauth.StopContext(context.Background())) })
 			cache := rediscache.NewOAuthTokenCache(rediscontainer.New(t))
 			store := repo
 			refresh := provider.NewOAuthRefreshAPI(store, cache, provider.RefreshOptions{
 				Now: time.Now, Warn: slog.Warn, Info: slog.Info, Error: slog.Error,
-				Platform: provider.ProviderRefreshPlatformPolicy(),
 			})
 			t.Cleanup(func() { require.NoError(t, refresh.StopContext(context.Background())) })
 			executor := &provider.OpenAITokenRefresher{Authorization: oauth}

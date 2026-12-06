@@ -282,7 +282,7 @@ import { useRoute } from 'vue-router'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
 import { useAnchoredPanel } from '@/composables/useAnchoredPanel'
-import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
+import { normalizeTablePageSize } from '@/utils/tablePreferences'
 import { useUsageExportIndicator } from '@/composables/useUsageExportIndicator'
 import { requestTypeToLegacyStream } from '@/utils/usageRequestType'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -504,9 +504,9 @@ const filters = ref<AdminUsageQueryParams>({
   start_date: startDate.value,
   end_date: endDate.value,
 })
-// pagination holds the current one-based page, persisted page size, and most recently
+// pagination holds the current one-based page, configured page size, and most recently
 // returned matching-record total.
-const pagination = reactive({ page: 1, page_size: getPersistedPageSize(), total: 0 })
+const pagination = reactive({ page: 1, page_size: normalizeTablePageSize(), total: 0 })
 // sortState holds the server sort column and direction used by displayed usage pages.
 const sortState = reactive({
   sort_by: 'created_at',

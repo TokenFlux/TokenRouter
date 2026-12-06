@@ -916,7 +916,7 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_KeepLeaseAcrossT
 				return "", fmt.Errorf("unexpected requested model: %s", requestedModel)
 			}
 		},
-		AfterTurn: func(capture ws.OpenAITurnCapture) {
+		AfterTurn: func(capture ws.TurnCapture) {
 			result := capture.Result
 			turnErr := capture.Err
 			if turnErr == nil && result != nil {
@@ -1949,7 +1949,7 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_PassthroughModeR
 			beforeTurnCalls <- turn
 			return nil
 		},
-		AfterTurn: func(capture ws.OpenAITurnCapture) {
+		AfterTurn: func(capture ws.TurnCapture) {
 			result := capture.Result
 			turnErr := capture.Err
 			if turnErr == nil && result != nil {
@@ -2154,7 +2154,7 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_HTTPBridgeModeRe
 			}
 			return "channel-bridge-model", nil
 		},
-		AfterTurn: func(capture ws.OpenAITurnCapture) {
+		AfterTurn: func(capture ws.TurnCapture) {
 			if capture.Err == nil && capture.Result != nil {
 				resultCh <- capture.Result
 			}
@@ -4545,7 +4545,7 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_WriteFailBeforeD
 			hooksMu.Unlock()
 			return nil
 		},
-		AfterTurn: func(capture ws.OpenAITurnCapture) {
+		AfterTurn: func(capture ws.TurnCapture) {
 			hooksMu.Lock()
 			afterTurnCalls[capture.Turn]++
 			afterTurnRequestBodies[capture.Turn] = append([]byte(nil), capture.RequestBody...)
@@ -5417,7 +5417,7 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_ClientDisconnect
 	serverErrCh := make(chan error, 1)
 	resultCh := make(chan *forwardcore.OpenAIResult, 1)
 	hooks := &ws.OpenAIIngressHooks{
-		AfterTurn: func(capture ws.OpenAITurnCapture) {
+		AfterTurn: func(capture ws.TurnCapture) {
 			result := capture.Result
 			turnErr := capture.Err
 			if turnErr == nil && result != nil {
@@ -7349,7 +7349,7 @@ func TestProxyResponsesWebSocketFromClient_MarksCyberPolicyBeforeEarlyReturn(t *
 				recorder := httptest.NewRecorder()
 				ginCtx, _ := gin.CreateTestContext(recorder)
 				ginCtx.Request = r.Clone(r.Context())
-				hooks := &ws.OpenAIIngressHooks{AfterTurn: func(_ ws.OpenAITurnCapture) {
+				hooks := &ws.OpenAIIngressHooks{AfterTurn: func(_ ws.TurnCapture) {
 					markCh <- gatewayhttp.GetOpsCyberPolicy(ginCtx)
 				}}
 				serverErrCh <- svc.ProxyResponsesWebSocketFromClient(r.Context(), ginCtx, conn, provider, "sk-test", firstMessage, hooks)
@@ -8105,7 +8105,7 @@ func TestPassthroughLifecycle_CyberTerminalEventsMarkBeforeAfterTurn(t *testing.
 				newPassthroughLifecycleService(passthroughLifecycleConfig(), upstream),
 				passthroughLifecycleProvider(),
 				func(c *gin.Context) *ws.OpenAIIngressHooks {
-					return &ws.OpenAIIngressHooks{AfterTurn: func(_ ws.OpenAITurnCapture) {
+					return &ws.OpenAIIngressHooks{AfterTurn: func(_ ws.TurnCapture) {
 						afterTurnCalls.Add(1)
 						if mark := gatewayhttp.GetOpsCyberPolicy(c); mark != nil {
 							// Use a nonblocking mark send so an extra callback cannot stall terminal
@@ -8173,7 +8173,7 @@ func TestPassthroughLifecycle_NonCyberFailureKeepsProviderSideEffects(t *testing
 		svc,
 		provider,
 		func(c *gin.Context) *ws.OpenAIIngressHooks {
-			return &ws.OpenAIIngressHooks{AfterTurn: func(_ ws.OpenAITurnCapture) {
+			return &ws.OpenAIIngressHooks{AfterTurn: func(_ ws.TurnCapture) {
 				markSeen <- gatewayhttp.GetOpsCyberPolicy(c)
 			}}
 		},

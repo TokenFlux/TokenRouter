@@ -692,7 +692,7 @@ func (p *openAIWSEntryAdapter) CompletionObserver() func(int64, string, error) {
 // image-aware submission service. A nil result supplies zero images; nonnil
 // results supply ImageCount, while the service owns its background or overflow
 // execution policy.
-func (p *openAIWSEntryAdapter) SubmitCompletion(source context.Context, result *gatewayws.ForwardResult, task func(context.Context)) {
+func (p *openAIWSEntryAdapter) SubmitCompletion(source context.Context, result *forwardcore.OpenAIResult, task func(context.Context)) {
 	images := 0
 	if result != nil {
 		images = result.ImageCount
@@ -805,9 +805,8 @@ func (t *openAIWSEntryTarget) UpdateUsage(ctx context.Context, headers map[strin
 // completion snapshot with client endpoint, upstream endpoint, client session
 // and network metadata; result must be nonnil because mapping reads its
 // UpstreamModel.
-func (t *openAIWSEntryTarget) PrepareCompletion(ctx context.Context, result *gatewayws.ForwardResult, capture gatewayws.TurnCapture, model string, mapping routing.GroupMappingResult, body []byte, cyber bool) *completion.Input {
+func (t *openAIWSEntryTarget) PrepareCompletion(ctx context.Context, result *forwardcore.OpenAIResult, capture gatewayws.TurnCapture, model string, mapping routing.GroupMappingResult, body []byte, cyber bool) *completion.Input {
 	p := t.root
-	legacy := gatewayprovider.ForwardResultFromWS(result)
 	// Restore this child request's identity and record before CaptureOpenAI reads
 	// them; the shared Gin context still carries the connection-level request ID.
 	captureContext := gatewayhttp.PropagateAPIKeyModelRedirectTrace(gatewayhttp.CompletionContext(p.c), ctx)
@@ -816,8 +815,8 @@ func (t *openAIWSEntryTarget) PrepareCompletion(ctx context.Context, result *gat
 	}
 	captureContext = telemetry.CopyRequestCapture(captureContext, ctx)
 	return gatewayprovider.CaptureOpenAI(captureContext, &gatewayprovider.OpenAICapture{
-		Result: legacy, APIKey: p.key, User: p.key.User, Provider: gatewayprovider.ExecutionCompletionRecord(t.provider), Subscription: p.subscription,
-		InboundEndpoint: gatewayhttp.GetInboundEndpoint(p.c), UpstreamEndpoint: openaiattempt.ResolveOpenAIUpstreamEndpoint(p.c, t.provider, legacy), UserAgent: p.call.UserAgent, IPAddress: p.call.ClientIP,
+		Result: result, APIKey: p.key, User: p.key.User, Provider: gatewayprovider.ExecutionCompletionRecord(t.provider), Subscription: p.subscription,
+		InboundEndpoint: gatewayhttp.GetInboundEndpoint(p.c), UpstreamEndpoint: openaiattempt.ResolveOpenAIUpstreamEndpoint(p.c, t.provider, result), UserAgent: p.call.UserAgent, IPAddress: p.call.ClientIP,
 		RequestPayloadHash: billing.HashUsageRequestPayload(body), RequestBody: append([]byte(nil), body...), PricingAt: capture.StartedAt, APIKeyService: p.bindings.Common.Support.Quota,
 		ClientSessionID: gatewayhttp.ExtractClientSessionID(p.c), PricingUsageFields: mapping.ToUsageFields(model, result.UpstreamModel), CyberBlocked: cyber,
 	})
@@ -833,9 +832,8 @@ func (t *openAIWSEntryTarget) BeginPreemption(ctx context.Context, first []byte)
 
 // Run invokes the bound WS relay with this selected provider and resolved
 // token. Client must be the value-form WSClientFrames adapter; an unsupported
-// transport returns an error. Hooks is required, and optional AfterTurn
-// converts each HTTP forward result back into the gateway capture while
-// retaining request, model and replay metadata.
+// transport returns an error. Hooks is required, and its optional AfterTurn
+// callback is forwarded directly without copying turn results.
 func (t *openAIWSEntryTarget) Run(ctx context.Context, client gatewayws.ClientSocket, first []byte, hooks *gatewayws.EntryHooks) error {
 	frames, ok := client.(gatewayhttp.WSClientFrames)
 	if !ok {
@@ -855,11 +853,7 @@ func (t *openAIWSEntryTarget) Run(ctx context.Context, client gatewayws.ClientSo
 		BeforeTurn:                  hooks.BeforeTurn,
 		BeforeRequest:               hooks.BeforeRequest,
 		OnUpstreamError:             hooks.OnUpstreamError,
-	}
-	if hooks.AfterTurn != nil {
-		old.AfterTurn = func(c gatewayws.OpenAITurnCapture) {
-			hooks.AfterTurn(gatewayws.TurnCapture{Turn: c.Turn, StartedAt: c.StartedAt, RequestBody: c.RequestBody, OriginalModel: c.OriginalModel, PreviousResponseID: c.PreviousResponseID, Result: gatewayprovider.ProjectWSResult(c.Result), Err: c.Err, PayloadSource: c.PayloadSource})
-		}
+		AfterTurn:                   hooks.AfterTurn,
 	}
 	return t.root.bindings.Relay(ctx, t.root.c, frames.Conn, t.provider, t.token, first, old)
 }

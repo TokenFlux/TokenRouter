@@ -13,8 +13,10 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
@@ -27,6 +29,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/server/clientip"
+	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
 // messages.go prepares Messages requests for policy checks, user admission,
@@ -102,107 +105,28 @@ type MessagesCall struct {
 	Mapping       routing.GroupMappingResult // group model mapping
 }
 
-// MessagesBackend supplies admission, routing, and observation operations for Messages requests.
-type MessagesBackend interface {
-	// Access returns the effective authenticated key and presence flag. Messages
-	// requires a usable nonnil key when that flag is true because it immediately
-	// reads key identity and group; a type-presence flag alone cannot establish
-	// that requirement for a typed nil pointer.
-	Access(*gin.Context) (*apikey.APIKey, bool)
-	// CompatibilityMetrics records compatibility observations when Messages
-	// returns after authentication created request logging. Admission can fail
-	// after that point, so this observation also covers parse, policy, funding
-	// and isolation rejection paths.
-	CompatibilityMetrics(*zap.Logger)
-	// ObserveRequest records the current client model and streaming intent for
-	// Ops.
-	ObserveRequest(*gin.Context, string, bool)
-	// ObserveEndpoint records the normalized request endpoint and execution
-	// category for Ops.
-	ObserveEndpoint(*gin.Context, bool)
-	// Reasoning applies group reasoning policy and returns body, changed flag and
-	// error. A changed body must replace ParsedRequest state; an error rejects
-	// admission before route execution begins.
-	Reasoning(*gin.Context, *apikey.APIKey, []byte) ([]byte, bool, error)
-	// PolicyDenied records local policy rejection as a client business
-	// limitation.
-	PolicyDenied(*gin.Context)
-	// Plan resolves routing from the current Key and client-requested model. Its
-	// returned plan describes requested and group-mapped identities retained for
-	// selection and completion, without provider-specific mapping at this
-	// admission stage.
-	Plan(context.Context, *apikey.APIKey, string) routing.RoutePlan
-	// BindPlan installs the resolved route plan on the active HTTP request
-	// context. The handler calls it before execution so selection and completion
-	// read the same group/model decision and existing request values remain
-	// available.
-	BindPlan(*gin.Context, routing.RoutePlan)
-	// BindProbe installs the recognized one-token Haiku probe marker before
-	// client detection. The detector receives that true marker to distinguish
-	// already recognized probes from ordinary request validation and associated
-	// client checks.
-	BindProbe(*gin.Context)
-	// Probe returns the one-token Haiku marker installed for this request, or
-	// false when absent. The handler passes this value into client detection so
-	// the marked probe can follow its applicable validation path.
-	Probe(*gin.Context) bool
-	// BindClient stores detected Claude identity and any usable client version.
-	// Version storage is conditional on a nonempty version for a Claude client,
-	// while the client flag is installed for every detection.
-	BindClient(*gin.Context, ClientDetection)
-	// BindThinking stores parsed thinking intent before provider execution reads
-	// the request context. Antigravity model identity and health handling use
-	// that flag to interpret the final target and applicable model-rate
-	// observations.
-	BindThinking(*gin.Context, bool)
-	// ClientVersion returns the client version installed on this request context.
-	// A missing value is empty, leaving version rejection to the configured bound
-	// rules interpreted by the HTTP handler.
-	ClientVersion(*gin.Context) string
-	// ClientVersionBounds returns configured minimum and maximum Claude client
-	// versions. Empty values disable their respective bounds, and both empty let
-	// the HTTP handler skip version rejection for this request.
-	ClientVersionBounds(context.Context) (string, string)
-	// Moderate checks the rewritten Messages body with its authenticated key and
-	// subject. Nil or an unblocked decision permits execution; a blocked decision
-	// supplies the client status/message before provider selection.
-	Moderate(*gin.Context, *zap.Logger, *apikey.APIKey, authctx.AuthSubject, string, []byte) *moderation.Decision
-	// BindErrors binds final response rules when that service is configured. It
-	// can leave request state unchanged when rules are absent, allowing ordinary
-	// protocol error defaults to apply.
-	BindErrors(*gin.Context)
-	// Eligibility checks current funding after the user-slot wait with an
-	// optional subscription. A returned billing error stops execution and can
-	// carry Retry-After guidance for the HTTP response.
-	Eligibility(context.Context, *apikey.APIKey, *billing.UserSubscription) error
-	// ForcedPlatform returns the platform restriction installed by API-key
-	// middleware, if present. An absent restriction permits the ordinary
-	// cross-platform selection route; the handler treats forced Gemini as a
-	// separate preparation kind.
-	ForcedPlatform(*gin.Context) (string, bool)
-	// Isolate checks explicit metadata-session ownership under the current key
-	// and subject. Nil permits admission; conflict and other errors produce
-	// different client responses, and an absent bound isolation callback can
-	// permit requests.
-	Isolate(context.Context, *apikey.APIKey, int64, string) error
-	// CachedSession returns the provider associated with this group and sticky
-	// key. Messages ignores the returned error; the returned positive identity
-	// controls whether provider/group selection hints are installed.
-	CachedSession(context.Context, *int64, string) (int64, error)
-	// Prefetch installs a returned sticky provider/group pair on this request
-	// context before execution starts. Selection reads that pair as request-local
-	// hints while the resolved route and caller identity stay available.
-	Prefetch(*gin.Context, int64, int64)
-	// PrepareGemini builds the separately group-mapped attempt for forced Gemini
-	// Messages. It receives retained client body/model and key, returning parsed
-	// attempt data or an admission error before the shared executor starts.
-	PrepareGemini(context.Context, MessagesCall) (*requeststate.ParsedRequest, error)
-	// MarkStream records protocol-stream error metadata after HTTP output has
-	// begun.
-	MarkStream(*gin.Context, string, string, int)
-	// FailoverObservation records provider-switch diagnostics using request
-	// context and supplied values.
-	FailoverObservation(context.Context, string, map[string]any)
+// MessagesBindings provides routing, funding, isolation, and moderation dependencies.
+type MessagesBindings struct {
+	PlanRoute           func(context.Context, *apikey.APIKey, string) routing.RoutePlan // request route planning callback
+	ClientVersions      func(context.Context) (string, string)                          // runtime client version bounds
+	ClientGroupFallback ClientGroupFallbackResolver                                     // authorized client group resolver
+	Funding             interface {
+		// CheckKey validates the supplied Key and optional subscription for funding
+		// admission. Its final bool selects skipped RPM counting; Messages admission
+		// passes false with an empty model and returns the admission error.
+		CheckKey(context.Context, *apikey.APIKey, *billing.UserSubscription, string, bool) error
+	} // request funding admission service
+	Moderation ModerationPort // content moderation service
+	// Errors is optional; nil retains existing request state so ordinary
+	// protocol defaults apply when no service has been bound by another caller.
+	Errors *errorpolicy.ErrorPassthroughService
+	// IsolateSession is optional; an absent callback permits session admission.
+	// A configured callback receives a copied key and the gateway isolation source.
+	IsolateSession func(context.Context, *apikey.APIKey, int64, string, string) error
+	CachedSession  func(context.Context, *int64, string) (int64, error) // sticky provider lookup callback
+	// ObserveCompatibility runs when Messages returns after authenticated request
+	// logging is created, including later admission errors; that path requires a callback.
+	ObserveCompatibility func(*zap.Logger)
 }
 
 // MessagesHandler uses application-bound dependencies and allocates execution state per request.
@@ -211,17 +135,17 @@ type MessagesHandler struct {
 	RequestLifetime                    // application request barrier
 
 	options     MessagesHTTPOptions // retained HTTP admission settings
-	backend     MessagesBackend     // bound admission and observation
+	bindings    MessagesBindings    // bound admission service callbacks
 	prompt      MessagesPrompt      // request prompt replacement
 	concurrency *ConcurrencyHelper  // shared user concurrency support
 }
 
 // NewMessagesHandler retains HTTP admission and execution dependencies for
-// Messages requests. Callers supply usable backend, prompt, concurrency and
+// Messages requests. Callers supply usable bindings, prompt, concurrency and
 // executor services; the handler allocates request-specific state while
 // retaining the bound shared services.
-func NewMessagesHandler(options MessagesHTTPOptions, backend MessagesBackend, prompt MessagesPrompt, concurrency *ConcurrencyHelper, executor execution.Executor) *MessagesHandler {
-	return &MessagesHandler{options: options, backend: backend, prompt: prompt, concurrency: concurrency, executor: executor}
+func NewMessagesHandler(options MessagesHTTPOptions, bindings MessagesBindings, prompt MessagesPrompt, concurrency *ConcurrencyHelper, executor execution.Executor) *MessagesHandler {
+	return &MessagesHandler{options: options, bindings: bindings, prompt: prompt, concurrency: concurrency, executor: executor}
 }
 
 // Messages prepares a Claude-compatible request after middleware
@@ -242,7 +166,7 @@ func (h *MessagesHandler) Messages(c *gin.Context) {
 	defer done()
 
 	// Authentication middleware supplies the key and user context.
-	apiKey, ok := h.backend.Access(c)
+	apiKey, ok := effectiveOrMiddlewareAPIKey(c)
 	if !ok {
 		h.errorResponse(c, http.StatusUnauthorized, "authentication_error", "Invalid API key")
 		return
@@ -260,7 +184,7 @@ func (h *MessagesHandler) Messages(c *gin.Context) {
 		zap.Int64("api_key_id", apiKey.ID),
 		zap.Any("group_id", apiKey.GroupID),
 	)
-	defer h.backend.CompatibilityMetrics(reqLog)
+	defer h.bindings.ObserveCompatibility(reqLog)
 
 	ensureRequestValidationMemo(c)
 	body, err := ReadLenientJSONRequestBodyWithPrealloc(c.Request, h.options.MaxBodyBytes)
@@ -278,7 +202,7 @@ func (h *MessagesHandler) Messages(c *gin.Context) {
 		return
 	}
 
-	h.backend.ObserveRequest(c, "", false)
+	SetOpsRequestContext(c, "", false)
 	ingressValidateStart := time.Now()
 	recordIngressValidate := func() {
 		timing.ObserveSubstage(c.Request.Context(), "ingress_validate_ms", time.Since(ingressValidateStart))
@@ -313,11 +237,18 @@ func (h *MessagesHandler) Messages(c *gin.Context) {
 	// Mark max_tokens=1 Haiku probes before client detection.
 	// The Claude Code validator uses this marker to skip probe validation.
 	if clientmeta.IsHaikuProbe(reqModel, parsedReq.MaxTokens) {
-		h.backend.BindProbe(c)
+		c.Request = c.Request.WithContext(requeststate.WithIsMaxTokensOneHaikuRequest(c.Request.Context(), true))
 	}
 
-	detection := DetectClaudeCodeRequest(c, body, parsedReq, h.backend.Probe(c))
-	h.backend.BindClient(c, detection)
+	isHaikuProbe, _ := requeststate.IsMaxTokensOneHaikuRequestFromContext(c.Request.Context())
+	detection := DetectClaudeCodeRequest(c, body, parsedReq, isHaikuProbe)
+	ctx := requeststate.SetClaudeCodeClient(c.Request.Context(), detection.ClaudeCode)
+	// Update version state only for a usable Claude detection so an unrelated
+	// client or missing version does not erase an already installed version.
+	if detection.ClaudeCode && detection.Version != "" {
+		ctx = requeststate.SetClaudeCodeVersion(ctx, detection.Version)
+	}
+	c.Request = c.Request.WithContext(ctx)
 	isClaudeCodeClient := detection.ClaudeCode
 
 	// Apply configured version bounds to Claude Code clients.
@@ -326,15 +257,15 @@ func (h *MessagesHandler) Messages(c *gin.Context) {
 		return
 	}
 
-	apiKey, err = resolveClientGroupForRequest(c, h.backend, apiKey, protocol.ProtocolAnthropicMessages)
+	apiKey, err = resolveClientGroupForRequest(c, h.bindings, apiKey, protocol.ProtocolAnthropicMessages)
 	if err != nil {
 		recordIngressValidate()
 		writeClientGroupFallbackError(c, err, h.errorResponse)
 		return
 	}
-	if policyBody, changed, policyErr := h.backend.Reasoning(c, apiKey, body); policyErr != nil {
+	if policyBody, changed, policyErr := ApplyAnthropicReasoningEffortPolicyForRequest(c, apikey.CopyAPIKey(apiKey), body); policyErr != nil {
 		recordIngressValidate()
-		h.backend.PolicyDenied(c)
+		MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
 		h.errorResponse(c, http.StatusForbidden, "permission_error", policyErr.Error())
 		return
 	} else if changed {
@@ -352,15 +283,15 @@ func (h *MessagesHandler) Messages(c *gin.Context) {
 		requeststate.ExtractRoutingReasoningEffort(body, protocol.ProtocolAnthropicMessages),
 	))
 	// Capture the group and model mapping in this request's route plan.
-	groupMappingRoutePlan := h.backend.Plan(c.Request.Context(), apiKey, reqModel)
+	groupMappingRoutePlan := h.bindings.PlanRoute(c.Request.Context(), apikey.CopyAPIKey(apiKey), reqModel)
 	groupMapping := groupMappingRoutePlan.Mapping()
-	h.backend.BindPlan(c, groupMappingRoutePlan)
+	c.Request = c.Request.WithContext(requeststate.WithRoutePlan(c.Request.Context(), groupMappingRoutePlan))
 
 	// Antigravity uses thinking state to derive the final model key and model rate limits.
-	h.backend.BindThinking(c, parsedReq.ThinkingEnabled)
+	c.Request = c.Request.WithContext(requeststate.WithThinkingEnabled(c.Request.Context(), parsedReq.ThinkingEnabled))
 
-	h.backend.ObserveRequest(c, reqModel, reqStream)
-	h.backend.ObserveEndpoint(c, reqStream)
+	SetOpsRequestContext(c, reqModel, reqStream)
+	SetOpsEndpointContext(c, "", int16(usage.RequestTypeFromLegacy(reqStream, false)))
 
 	if reqModel == "" {
 		recordIngressValidate()
@@ -369,7 +300,7 @@ func (h *MessagesHandler) Messages(c *gin.Context) {
 	}
 	recordIngressValidate()
 
-	if decision := h.backend.Moderate(c, reqLog, apiKey, subject, reqModel, body); decision != nil && decision.Blocked {
+	if decision := RunContentModeration(GatewayModerationEndpoints{}, c, reqLog, h.bindings.Moderation, apikey.CopyAPIKey(apiKey), subject, moderation.ContentModerationProtocolAnthropicMessages, reqModel, body); decision != nil && decision.Blocked {
 		h.errorResponse(c, ModerationHTTPStatus(decision), "content_policy_violation", decision.Message)
 		return
 	}
@@ -377,7 +308,9 @@ func (h *MessagesHandler) Messages(c *gin.Context) {
 	streamStarted := false
 
 	// Bind error rules for failures that do not trigger provider failover.
-	h.backend.BindErrors(c)
+	if h.bindings.Errors != nil {
+		BindErrorPassthroughService(c, h.bindings.Errors)
+	}
 
 	// The subscription may be nil for balance-funded requests.
 	subscription, _ := SubscriptionFromContext(c)
@@ -397,7 +330,7 @@ func (h *MessagesHandler) Messages(c *gin.Context) {
 
 	// Check funding after admission to the user slot so a balance or subscription
 	// change during that wait can stop the request before provider execution.
-	if err := h.backend.Eligibility(c.Request.Context(), apiKey, subscription); err != nil {
+	if err := h.bindings.Funding.CheckKey(c.Request.Context(), apikey.CopyAPIKey(apiKey), subscription, "", false); err != nil {
 		reqLog.Info("gateway.billing_eligibility_check_failed", zap.Error(err))
 		status, code, message, retryAfter := BillingErrorDetails(err)
 		if retryAfter > 0 {
@@ -428,7 +361,7 @@ func (h *MessagesHandler) Messages(c *gin.Context) {
 
 	// Dedicated endpoints can force a platform; ordinary requests select across platforms.
 	platform := ""
-	if forcePlatform, ok := h.backend.ForcedPlatform(c); ok {
+	if forcePlatform, ok := keyhttp.GetForcePlatformFromContext(c); ok {
 		platform = forcePlatform
 	} else if apiKey.Group != nil {
 		platform = ""
@@ -439,8 +372,8 @@ func (h *MessagesHandler) Messages(c *gin.Context) {
 	if platform == capability.PlatformGemini && sessionHash != "" {
 		sessionKey = "gemini:" + sessionHash
 	}
-	if isolationSessionID := MetadataSessionID(parsedReq.MetadataUserID); isolationSessionID != "" {
-		if err := h.backend.Isolate(c.Request.Context(), apiKey, subject.UserID, isolationSessionID); h.isolationError(c, err, streamStarted) {
+	if isolationSessionID := MetadataSessionID(parsedReq.MetadataUserID); isolationSessionID != "" && h.bindings.IsolateSession != nil {
+		if err := h.bindings.IsolateSession(c.Request.Context(), apikey.CopyAPIKey(apiKey), subject.UserID, session.SessionIsolationSourceGateway, isolationSessionID); h.isolationError(c, err, streamStarted) {
 			timing.ObserveSubstage(c.Request.Context(), "session_ms", time.Since(sessionStart))
 			return
 		}
@@ -450,7 +383,7 @@ func (h *MessagesHandler) Messages(c *gin.Context) {
 	if sessionKey != "" {
 		// Sticky lookup is advisory: discard its error and use the returned identity
 		// to prefetch a bound provider when one is available for this request.
-		sessionBoundProviderID, _ = h.backend.CachedSession(c.Request.Context(), apiKey.GroupID, sessionKey)
+		sessionBoundProviderID, _ = h.bindings.CachedSession(c.Request.Context(), apiKey.GroupID, sessionKey)
 		reqLog.Info("sticky.cache_lookup",
 			zap.String("session_key", sessionKey),
 			zap.Int64("bound_provider_id", sessionBoundProviderID),
@@ -460,7 +393,7 @@ func (h *MessagesHandler) Messages(c *gin.Context) {
 			if apiKey.GroupID != nil {
 				prefetchedGroupID = *apiKey.GroupID
 			}
-			h.backend.Prefetch(c, sessionBoundProviderID, prefetchedGroupID)
+			c.Request = c.Request.WithContext(requeststate.WithPrefetchedStickySession(c.Request.Context(), sessionBoundProviderID, prefetchedGroupID))
 		}
 	} else {
 		reqLog.Info("sticky.no_session_key", zap.String("session_hash", sessionHash))
@@ -473,7 +406,9 @@ func (h *MessagesHandler) Messages(c *gin.Context) {
 	// Forced Gemini forwards a separately prepared group-mapped representation;
 	// retaining the client body and model lets execution record the original request.
 	if platform == capability.PlatformGemini {
-		attempt, err := h.backend.PrepareGemini(c.Request.Context(), call)
+		// The route plan already captures group mapping for completion; retain only
+		// the prepared request and error from this second representation-building step.
+		attempt, _, err := PrepareGroupAttempt(c.Request.Context(), call.Parsed, call.Body, apikey.CopyAPIKey(call.Key), call.Model, h.bindings.PlanRoute)
 		if err != nil {
 			reqLog.Warn("gateway.prepare_gemini_group_mapping_failed", zap.Error(err))
 			h.streamingError(c, http.StatusBadRequest, "invalid_request_error", "Failed to apply group model mapping", streamStarted)
@@ -507,9 +442,9 @@ func (h *MessagesHandler) errorResponse(c *gin.Context, status int, kind, messag
 
 // streamingError delegates protocol error output using the supplied
 // stream-started flag. The shared writer chooses JSON or route-appropriate SSE
-// and records stream error observation through the bound backend callback.
+// and records stream error observation in request-local Ops state.
 func (h *MessagesHandler) streamingError(c *gin.Context, status int, kind, message string, started bool) {
-	WriteAnthropicStreamError(c, status, kind, "", message, started, h.backend.MarkStream)
+	WriteAnthropicStreamError(c, status, kind, "", message, started, MarkOpsStreamError)
 }
 
 // concurrencyError maps a slot-acquisition failure and delegates
@@ -518,7 +453,7 @@ func (h *MessagesHandler) streamingError(c *gin.Context, status int, kind, messa
 // response format.
 func (h *MessagesHandler) concurrencyError(c *gin.Context, err error, slot string, started bool) {
 	status, kind, code, message := ConcurrencyErrorResponse(err, slot)
-	WriteAnthropicStreamError(c, status, kind, code, message, started, h.backend.MarkStream)
+	WriteAnthropicStreamError(c, status, kind, code, message, started, MarkOpsStreamError)
 }
 
 // isolationError reports whether a supplied isolation failure was presented.
@@ -544,11 +479,11 @@ func (h *MessagesHandler) checkClientVersion(c *gin.Context, detected ClientDete
 	if !detected.ClaudeCode || strings.HasSuffix(c.Request.URL.Path, "/count_tokens") {
 		return true
 	}
-	min, max := h.backend.ClientVersionBounds(c.Request.Context())
+	min, max := h.bindings.ClientVersions(c.Request.Context())
 	if min == "" && max == "" {
 		return true
 	}
-	message := clientmeta.ClaudeVersionRejection(h.backend.ClientVersion(c), min, max)
+	message := clientmeta.ClaudeVersionRejection(requeststate.GetClaudeCodeVersion(c.Request.Context()), min, max)
 	if message == "" {
 		return true
 	}
@@ -592,4 +527,18 @@ func ModerationHTTPStatus(decision *moderation.Decision) int {
 		return http.StatusForbidden
 	}
 	return decision.StatusCode
+}
+
+// effectiveOrMiddlewareAPIKey prefers the effective request Key already
+// installed for routing. Otherwise it reads middleware authentication and
+// returns a Key copy with its presence flag, leaving missing authentication
+// for the handler to reject.
+func effectiveOrMiddlewareAPIKey(c *gin.Context) (*apikey.APIKey, bool) {
+	if key, ok := EffectiveAPIKey(c); ok {
+		return key, true
+	}
+	// Middleware authentication remains the fallback when no effective route key
+	// exists; copy that key before request-specific routing can replace its state.
+	key, ok := keyhttp.GetAPIKeyFromContext(c)
+	return apikey.CopyAPIKey(key), ok
 }

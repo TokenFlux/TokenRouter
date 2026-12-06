@@ -86,7 +86,6 @@ func TestClaudeTokenRefreshUsesOriginalCAS(t *testing.T) {
 			store := repo
 			refresh := provider.NewOAuthRefreshAPI(store, cache, provider.RefreshOptions{
 				Now: time.Now, Warn: slog.Warn, Info: slog.Info, Error: slog.Error,
-				Platform: provider.ProviderRefreshPlatformPolicy(),
 			})
 			t.Cleanup(func() { require.NoError(t, refresh.StopContext(context.Background())) })
 			executor := &provider.ClaudeTokenRefresher{Authorization: oauth}

@@ -33,6 +33,10 @@ import (
 // returning credentials.
 
 const (
+	// GeminiAuthorizationSessionTTL bounds authorization proof reuse while Get
+	// checks age and periodic cleanup removes expired entries.
+	GeminiAuthorizationSessionTTL = 30 * time.Minute
+
 	// defaultGeminiOnboardPollInterval spaces GetOperation polls when
 	// GeminiAuthorizationOptions.OnboardPollInterval is unset.
 	defaultGeminiOnboardPollInterval = 2 * time.Second
@@ -54,6 +58,29 @@ var (
 	// beginning with an ASCII letter.
 	googleProjectIDPattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9._:-]*$`)
 )
+
+// GeminiOAuthSession retains temporary OAuth proof, the selected authorization
+// request context, and any recoverable exchanged token awaiting Project ID input.
+type GeminiOAuthSession struct {
+	State        string `json:"state"`                // generated OAuth state proof
+	CodeVerifier string `json:"code_verifier"`        // stored PKCE verifier text
+	ProxyURL     string `json:"proxy_url,omitempty"`  // selected authorization proxy URL
+	RedirectURI  string `json:"redirect_uri"`         // authorization callback URI text
+	ProjectID    string `json:"project_id,omitempty"` // selected OAuth project identity
+	// TierID records the selected discovery fallback. Code Assist exchange
+	// prefers a detected tier and uses this value when detection leaves tier unresolved.
+	TierID    string `json:"tier_id,omitempty"`
+	OAuthType string `json:"oauth_type"` // code_assist or ai_studio
+	// ExchangedToken, ExchangedCodeHash, and ExchangedAt cache a successfully
+	// exchanged Google token when subsequent project discovery fails recoverably,
+	// letting the operator retry Complete Auth with the same code without re-login.
+	ExchangedToken    *google.TokenResponse `json:"-"` // cached exchanged token response
+	ExchangedCodeHash string                `json:"-"` // hex SHA-256 of trimmed exchanged code
+	ExchangedAt       time.Time             `json:"-"` // timestamp when ExchangedToken was obtained
+	// CreatedAt anchors lookup expiry and periodic removal. Keep it unchanged
+	// while the retained session is stored and read by the cleanup worker.
+	CreatedAt time.Time `json:"created_at"`
+}
 
 // GeminiOAuthClient exchanges authorization codes and renews variant-specific
 // Google credentials.
@@ -127,7 +154,7 @@ type GeminiAuthorization struct {
 	// Store owns temporary proof and cleanup lifecycle. Construction initializes
 	// it; completed exchanges and unrecoverable errors delete the session, while
 	// recoverable missing-project errors retain cached tokens for same-session retry.
-	Store *GeminiAuthorizationSessions
+	Store *AuthorizationSessionStore[GeminiOAuthSession]
 	// Client and CodeAssist borrow shared protocol clients and remain usable
 	// until registered operations return.
 	Client     GeminiOAuthClient      // shared Google token client
@@ -197,7 +224,10 @@ type GeminiTokenInfo struct {
 // completion waiting.
 func NewGeminiAuthorization(client GeminiOAuthClient, codeassist GeminiCodeAssistClient, options GeminiAuthorizationOptions) *GeminiAuthorization {
 	return &GeminiAuthorization{
-		Store:      NewGeminiAuthorizationSessions(),
+		Store: NewAuthorizationSessionStore(
+			GeminiAuthorizationSessionTTL,
+			func(session *GeminiOAuthSession) time.Time { return session.CreatedAt },
+		),
 		Client:     client,
 		CodeAssist: codeassist,
 		Options:    options,

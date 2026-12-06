@@ -35,10 +35,10 @@ func provideOAuthTokenCache(rdb *redis.Client) provider.AccessTokenCache {
 	return rediscache.NewOAuthTokenCache(rdb)
 }
 
-// provideOpenAIAuthorization constructs shared OAuth sessions with proxy, TLS,
+// provideOpenAIAuthorization constructs OpenAI authorization with proxy, TLS,
 // and privacy clients. Runtime settings attach a request-time Codex User-Agent
-// reader when present; the authorization service receives the newly constructed
-// session store.
+// reader when present; the authorization service initializes its own session
+// store.
 func provideOpenAIAuthorization(proxies egress.ProxyRepository, client provideradapter.OpenAIOAuthClient, privacy openai.PrivacyClientFactory, settings *gateway.RuntimeSettings, routers provideradapter.OpenAITokenRouterReader, profiles provideradapter.OpenAITokenProfileResolver) *provider.OpenAIAuthorization {
 	deps := &provideradapter.OpenAIAuthorizationDependencies{
 		Proxies:        proxies,
@@ -50,7 +50,7 @@ func provideOpenAIAuthorization(proxies egress.ProxyRepository, client providera
 	if settings != nil {
 		deps.CodexUserAgent = settings.GetOpenAICodexUserAgent
 	}
-	return provider.NewOpenAIAuthorization(provider.NewOpenAISessionStore(), provideradapter.OpenAIAuthorizationOptions(deps))
+	return provider.NewOpenAIAuthorization(provideradapter.OpenAIAuthorizationOptions(deps))
 }
 
 // provideOpenAIProviderOAuth binds OAuth and quota HTTP with selected proxy

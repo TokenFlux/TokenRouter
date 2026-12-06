@@ -2,7 +2,7 @@ import { ref, reactive, onUnmounted, toRaw } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
 import { SEARCH_DEBOUNCE_MS } from '@/constants/ui'
 import type { BasePaginationResponse, FetchOptions } from '@/api/common.types'
-import { getPersistedPageSize, setPersistedPageSize } from './usePersistedPageSize'
+import { normalizeTablePageSize } from '@/utils/tablePreferences'
 
 // useTableLoader.ts loads paginated table data with reactive filters, debounced reloads,
 // and request cancellation. Each load aborts the previous controller, passes the current
@@ -68,7 +68,7 @@ export function useTableLoader<T, P extends Record<string, any>>(
   const params = reactive<P>({ ...(initialParams || {}) } as P)
   const pagination = reactive<PaginationState>({
     page: 1,
-    page_size: pageSize ?? getPersistedPageSize(),
+    page_size: pageSize ?? normalizeTablePageSize(),
     total: 0,
     pages: 0,
   })
@@ -148,12 +148,11 @@ export function useTableLoader<T, P extends Record<string, any>>(
   }
 
   // handlePageSizeChange applies a new page size, resets to page one, and starts loading.
-  // It invokes the compatibility preference setter before loading and returns before the
-  // fetch promise settles.
+  // It returns immediately rather than exposing the load promise, so callers cannot await
+  // fetch failures through this handler.
   const handlePageSizeChange = (size: number) => {
     pagination.page_size = size
     pagination.page = 1
-    setPersistedPageSize(size)
     load()
   }
 

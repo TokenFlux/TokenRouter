@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	pricingprovider "github.com/TokenFlux/TokenRouter/internal/billing/provider"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -61,7 +61,7 @@ func TestCheckGroupModelRestriction_NilGroupID(t *testing.T) {
 	t.Parallel()
 	svc := newGenericSelectionForTest(GenericDependencies{
 		Reads:  Reads{},
-		Shared: Shared{GroupPolicies: routingtestkit.NewPricingConfigService(nil, nil, routing.PricingConfigOptions{Warn: slog.Warn, Now: time.Now, LoadLocation: pricingprovider.LoadPricingLocation})},
+		Shared: Shared{GroupPolicies: routingtestkit.NewPricingConfigService(nil, nil, routing.PricingConfigOptions{Warn: slog.Warn, Now: time.Now, LoadLocation: pricing.LoadPricingLocation})},
 	}, nil)
 
 	require.False(t, svc.checkGroupModelRestriction(context.Background(), nil, "claude-sonnet-4"))
@@ -85,7 +85,7 @@ func TestCheckGroupModelRestriction_EmptyModel(t *testing.T) {
 	t.Parallel()
 	svc := newGenericSelectionForTest(GenericDependencies{
 		Reads:  Reads{},
-		Shared: Shared{GroupPolicies: routingtestkit.NewPricingConfigService(nil, nil, routing.PricingConfigOptions{Warn: slog.Warn, Now: time.Now, LoadLocation: pricingprovider.LoadPricingLocation})},
+		Shared: Shared{GroupPolicies: routingtestkit.NewPricingConfigService(nil, nil, routing.PricingConfigOptions{Warn: slog.Warn, Now: time.Now, LoadLocation: pricing.LoadPricingLocation})},
 	}, nil)
 
 	gid := int64(10)

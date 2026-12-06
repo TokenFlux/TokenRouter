@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	pricingprovider "github.com/TokenFlux/TokenRouter/internal/billing/provider"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
@@ -61,5 +61,5 @@ func (r ConfigRows) GetByID(_ context.Context, id int64) (*Configuration, error)
 func PricingConfig(groupID int64, platform string, value Configuration) *routing.PricingConfigService {
 	cloned := value.Clone()
 	cloned.GroupIDs = []int64{groupID}
-	return NewPricingConfigService(ConfigRows{Values: []Configuration{*cloned}, Platforms: map[int64]string{groupID: platform}}, nil, routing.PricingConfigOptions{Now: time.Now, LoadLocation: pricingprovider.LoadPricingLocation})
+	return NewPricingConfigService(ConfigRows{Values: []Configuration{*cloned}, Platforms: map[int64]string{groupID: platform}}, nil, routing.PricingConfigOptions{Now: time.Now, LoadLocation: pricing.LoadPricingLocation})
 }

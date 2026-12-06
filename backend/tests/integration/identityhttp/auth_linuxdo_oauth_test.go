@@ -58,7 +58,7 @@ func TestLinuxDoOAuthBindStartRedirectsAndSetsBindCookies(t *testing.T) {
 	c.Request = req
 	c.Set(string(authctx.ContextKeyUser), authctx.AuthSubject{UserID: 42})
 
-	handler.LinuxDoOAuthStart(c)
+	handler.LinuxDo.LinuxDoOAuthStart(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	location := recorder.Header().Get("Location")
@@ -105,7 +105,7 @@ func TestLinuxDoOAuthStartOmitsPKCEWhenDisabled(t *testing.T) {
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/auth/oauth/linuxdo/start?redirect=/dashboard", nil)
 
-	handler.LinuxDoOAuthStart(c)
+	handler.LinuxDo.LinuxDoOAuthStart(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	require.NotContains(t, recorder.Header().Get("Location"), "code_challenge=")
@@ -163,7 +163,7 @@ func TestLinuxDoOAuthCallbackAllowsMissingVerifierWhenPKCEDisabled(t *testing.T)
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-123"))
 	c.Request = req
 
-	handler.LinuxDoOAuthCallback(c)
+	handler.LinuxDo.LinuxDoOAuthCallback(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	location := recorder.Header().Get("Location")
@@ -229,7 +229,7 @@ func TestLinuxDoOAuthBindStartAcceptsAccessTokenCookie(t *testing.T) {
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthBindAccessTokenCookieName, Value: token, Path: identityhttp.OauthBindAccessTokenCookiePath})
 	c.Request = req
 
-	handler.LinuxDoOAuthStart(c)
+	handler.LinuxDo.LinuxDoOAuthStart(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 
@@ -260,7 +260,7 @@ func TestPrepareOAuthBindAccessTokenCookieSetsHttpOnlyCookie(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer access-token-value")
 	c.Request = req
 
-	handler.PrepareOAuthBindAccessTokenCookie(c)
+	handler.Bind.PrepareOAuthBindAccessTokenCookie(c)
 
 	require.Equal(t, http.StatusNoContent, recorder.Code)
 	accessTokenCookie := findCookie(recorder.Result().Cookies(), identityhttp.OauthBindAccessTokenCookieName)
@@ -339,7 +339,7 @@ func TestLinuxDoOAuthCallbackCreatesLoginPendingSessionForExistingIdentityUser(t
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-123"))
 	c.Request = req
 
-	handler.LinuxDoOAuthCallback(c)
+	handler.LinuxDo.LinuxDoOAuthCallback(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	require.Equal(t, "/auth/linuxdo/callback", recorder.Header().Get("Location"))
@@ -434,7 +434,7 @@ func TestLinuxDoOAuthCallbackRejectsDisabledExistingIdentityUser(t *testing.T) {
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-disabled"))
 	c.Request = req
 
-	handler.LinuxDoOAuthCallback(c)
+	handler.LinuxDo.LinuxDoOAuthCallback(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	require.Nil(t, findCookie(recorder.Result().Cookies(), identityhttp.OauthPendingSessionCookieName))
@@ -505,7 +505,7 @@ func TestLinuxDoOAuthCallbackCreatesBindPendingSessionForCompatEmailUser(t *test
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-compat"))
 	c.Request = req
 
-	handler.LinuxDoOAuthCallback(c)
+	handler.LinuxDo.LinuxDoOAuthCallback(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	require.Equal(t, "/auth/linuxdo/callback", recorder.Header().Get("Location"))
@@ -585,7 +585,7 @@ func TestLinuxDoOAuthCallbackCreatesChoicePendingSessionWhenSignupRequiresInvite
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-456"))
 	c.Request = req
 
-	handler.LinuxDoOAuthCallback(c)
+	handler.LinuxDo.LinuxDoOAuthCallback(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	require.Equal(t, "/auth/linuxdo/callback", recorder.Header().Get("Location"))
@@ -658,7 +658,7 @@ func TestLinuxDoOAuthCallbackEmailVerificationCompletesWithBoundEmail(t *testing
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-email"))
 	c.Request = req
 
-	handler.LinuxDoOAuthCallback(c)
+	handler.LinuxDo.LinuxDoOAuthCallback(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	require.Equal(t, "/auth/linuxdo/callback", recorder.Header().Get("Location"))
@@ -693,7 +693,7 @@ func TestLinuxDoOAuthCallbackEmailVerificationCompletesWithBoundEmail(t *testing
 	createReq.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("browser-email")})
 	createCtx.Request = createReq
 
-	handler.CreatePendingOAuthAccount(createCtx)
+	handler.Pending.CreatePendingOAuthAccount(createCtx)
 
 	require.Equal(t, http.StatusOK, createRecorder.Code)
 	responseData := decodeJSONBody(t, createRecorder)
@@ -770,7 +770,7 @@ func TestLinuxDoOAuthCallbackDirectlyLogsInNewUserWhenEmailVerificationDisabled(
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-direct"))
 	c.Request = req
 
-	handler.LinuxDoOAuthCallback(c)
+	handler.LinuxDo.LinuxDoOAuthCallback(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	location := recorder.Header().Get("Location")
@@ -867,7 +867,7 @@ func TestLinuxDoOAuthCallbackCreatesBindPendingSessionForCurrentUser(t *testing.
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-bind"))
 	c.Request = req
 
-	handler.LinuxDoOAuthCallback(c)
+	handler.LinuxDo.LinuxDoOAuthCallback(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	require.Equal(t, "/auth/linuxdo/callback", recorder.Header().Get("Location"))
@@ -936,7 +936,7 @@ func TestCompleteLinuxDoOAuthRegistrationAppliesPendingAdoptionDecision(t *testi
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("linuxdo-browser")})
 	c.Request = req
 
-	handler.CompleteLinuxDoOAuthRegistration(c)
+	handler.LinuxDo.CompleteLinuxDoOAuthRegistration(c)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	responseData := decodeJSONBody(t, recorder)
@@ -1024,7 +1024,7 @@ func TestCompleteLinuxDoOAuthRegistrationRejectsAdoptExistingUserSession(t *test
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("linuxdo-invalid-browser")})
 	c.Request = req
 
-	handler.CompleteLinuxDoOAuthRegistration(c)
+	handler.LinuxDo.CompleteLinuxDoOAuthRegistration(c)
 
 	require.Equal(t, http.StatusBadRequest, recorder.Code)
 
@@ -1075,7 +1075,7 @@ func TestCompleteLinuxDoOAuthRegistrationReturnsPendingSessionWhenChoiceStillReq
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("linuxdo-choice-browser")})
 	c.Request = req
 
-	handler.CompleteLinuxDoOAuthRegistration(c)
+	handler.LinuxDo.CompleteLinuxDoOAuthRegistration(c)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	responseData := decodeJSONBody(t, recorder)
@@ -1128,7 +1128,7 @@ func TestCompleteLinuxDoOAuthRegistrationBindsIdentityWithoutAdoptionFlags(t *te
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("linuxdo-browser-no-adoption")})
 	c.Request = req
 
-	handler.CompleteLinuxDoOAuthRegistration(c)
+	handler.LinuxDo.CompleteLinuxDoOAuthRegistration(c)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	responseData := decodeJSONBody(t, recorder)
@@ -1211,7 +1211,7 @@ func TestCompleteLinuxDoOAuthRegistrationRejectsIdentityOwnershipConflictBeforeU
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("linuxdo-conflict-browser")})
 	c.Request = req
 
-	handler.CompleteLinuxDoOAuthRegistration(c)
+	handler.LinuxDo.CompleteLinuxDoOAuthRegistration(c)
 
 	require.Equal(t, http.StatusConflict, recorder.Code)
 	payload := decodeJSONBody(t, recorder)

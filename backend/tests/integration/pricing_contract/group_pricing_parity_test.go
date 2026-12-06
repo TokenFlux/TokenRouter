@@ -11,7 +11,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
-	pricingprovider "github.com/TokenFlux/TokenRouter/internal/billing/provider"
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
@@ -149,7 +148,7 @@ func TestConfiguredIntervalsPreserveDefaultPrices(t *testing.T) {
 						{MinTokens: 200, InputPrice: testPtrFloat64(0.008)},
 					},
 				}
-				err := (routing.PricingConfigValidation{LoadLocation: pricingprovider.LoadPricingLocation}).PricingEntries([]routing.ModelPricingEntry{card})
+				err := (routing.PricingConfigValidation{LoadLocation: pricing.LoadPricingLocation}).PricingEntries([]routing.ModelPricingEntry{card})
 				require.NoError(t, err)
 				rCalculator := billingtestkit.ResolverCalculator()
 				r := billingtestkit.ResolverWithCards(t, rCalculator, nil)
@@ -205,7 +204,7 @@ func TestIntervalOnlyFastDisplayPreservesSettlementMultiplier(t *testing.T) {
 					Models: []string{"custom-priced"}, BillingMode: routing.BillingModeToken,
 					FastMultiplier: testPtrFloat64(3), Intervals: intervals,
 				}
-				err := (routing.PricingConfigValidation{LoadLocation: pricingprovider.LoadPricingLocation}).PricingEntries([]routing.ModelPricingEntry{card})
+				err := (routing.PricingConfigValidation{LoadLocation: pricing.LoadPricingLocation}).PricingEntries([]routing.ModelPricingEntry{card})
 				require.NoError(t, err)
 				group := &routing.Group{
 					ID:             100,
@@ -257,7 +256,7 @@ func TestTimeOnlyPricingGroupPricingConfigParity(t *testing.T) {
 		Models: []string{"claude-sonnet-4"}, BillingMode: routing.BillingModeToken,
 		TimePricing: &routing.TimePricingConfig{Timezone: "UTC", Periods: []routing.TimePricingPeriod{{StartTime: "09:00", EndTime: "10:00", Multiplier: 2}}},
 	}
-	require.NoError(t, (routing.PricingConfigValidation{LoadLocation: pricingprovider.LoadPricingLocation}).PricingEntries([]routing.ModelPricingEntry{card}))
+	require.NoError(t, (routing.PricingConfigValidation{LoadLocation: pricing.LoadPricingLocation}).PricingEntries([]routing.ModelPricingEntry{card}))
 	var costs []float64
 	for _, source := range []string{"channel"} {
 		group := &routing.Group{ID: 100}

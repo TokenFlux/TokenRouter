@@ -130,12 +130,12 @@ export const getConfiguredTablePageSizeOptions = (): number[] => {
  * obtains the configured default and sanitized options independently.
  *
  * A valid requested number rounds upward to the first sufficient option or
- * clamps to the largest one. Invalid input follows the same mapping using the
- * default, which may not itself appear in the options. This keeps displayed
- * pagination choices consistent without rewriting the independently configured
- * default value.
+ * clamps to the largest one. Omitted or invalid input follows the same mapping
+ * using the default, which may not itself appear in the options. This keeps
+ * displayed pagination choices consistent without rewriting the independently
+ * configured default value.
  */
-export const normalizeTablePageSize = (value: unknown): number => {
+export const normalizeTablePageSize = (value?: unknown): number => {
   const normalized = parsePageSizeForSelection(value)
   const defaultSize = getConfiguredTableDefaultPageSize()
   const options = getConfiguredTablePageSizeOptions()

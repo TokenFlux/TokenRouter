@@ -11,7 +11,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	billingpricing "github.com/TokenFlux/TokenRouter/internal/billing/pricing"
-	"github.com/TokenFlux/TokenRouter/internal/billing/provider"
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	catalogprovider "github.com/TokenFlux/TokenRouter/internal/modelcatalog/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -59,7 +58,7 @@ func TestResolveCatalogAliasesPreserveConfigPricing(t *testing.T) {
 					Models: []string{tc.base}, BillingMode: routing.BillingModeToken, InputPrice: &pricingConfigPrice,
 				}}}
 				repository := &routingtestkit.ConfigRows{Values: []routingtestkit.Configuration{configPricing}, Platforms: map[int64]string{groupID: tc.platform}}
-				pricingConfigs := routingtestkit.NewPricingConfigService(repository, nil, routing.PricingConfigOptions{Now: time.Now, LoadLocation: provider.LoadPricingLocation})
+				pricingConfigs := routingtestkit.NewPricingConfigService(repository, nil, routing.PricingConfigOptions{Now: time.Now, LoadLocation: billingpricing.LoadPricingLocation})
 				var catalog *catalogprovider.Service
 				if hasCatalog {
 					catalog = newCatalogFixture(catalogFixture{pricingData: map[string]*billingpricing.CatalogModelPricing{
@@ -143,7 +142,7 @@ func TestGroupAndPricingCatalogAliasPrecedence(t *testing.T) {
 				group := &routing.Group{ID: 990}
 
 				repository := &routingtestkit.ConfigRows{Platforms: map[int64]string{group.ID: tc.platform}}
-				pricingConfigs := routingtestkit.NewPricingConfigService(repository, nil, routing.PricingConfigOptions{Now: time.Now, LoadLocation: provider.LoadPricingLocation})
+				pricingConfigs := routingtestkit.NewPricingConfigService(repository, nil, routing.PricingConfigOptions{Now: time.Now, LoadLocation: billingpricing.LoadPricingLocation})
 				resolver := billingtestkit.PriceResolver(pricingConfigs, newCalculator(nil))
 				resolve := func(cards []routing.ModelPricingEntry) *billingpricing.ResolvedPricing {
 					configPricing := routingtestkit.Configuration{ID: 990, Status: billing.StatusActive, GroupIDs: []int64{group.ID}}
@@ -180,7 +179,7 @@ func TestResolve_NoGroupID(t *testing.T) {
 		Warn: slog.
 			Warn,
 		Now: time.
-			Now, LoadLocation: provider.
+			Now, LoadLocation: billingpricing.
 			LoadPricingLocation,
 	}),
 
@@ -211,7 +210,7 @@ func TestResolve_UnknownModel(t *testing.T) {
 		Warn: slog.
 			Warn,
 		Now: time.
-			Now, LoadLocation: provider.
+			Now, LoadLocation: billingpricing.
 			LoadPricingLocation,
 	}),
 
@@ -1246,7 +1245,7 @@ func TestResolve_WithPricingConfigOverride_CacheError(t *testing.T) {
 		Warn: slog.
 			Warn,
 		Now: time.
-			Now, LoadLocation: provider.
+			Now, LoadLocation: billingpricing.
 			LoadPricingLocation,
 	},
 	)

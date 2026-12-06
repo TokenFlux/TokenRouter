@@ -53,7 +53,7 @@ func TestLogoutClearsOAuthStateCookiesAndConsumesPendingSession(t *testing.T) {
 	req.AddCookie(&http.Cookie{Name: paymenthttp.WechatPaymentOAuthStateName, Value: identityhttp.EncodeCookieValue("wechat-payment-state")})
 	ginCtx.Request = req
 
-	handler.Logout(ginCtx)
+	handler.Session.Logout(ginCtx)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 

@@ -54,26 +54,6 @@ type ProviderRefreshPolicy struct {
 	FailureTTL time.Duration
 }
 
-// ProviderRefreshPlatformPolicy binds Grok request eligibility and
-// identity-scoped failure classification for the shared refresh coordinator.
-// Missing refresh tokens and configuration or containment errors retain their
-// specific error forms for that coordinator's callers.
-func ProviderRefreshPlatformPolicy() RefreshPlatformPolicy {
-	return RefreshPlatformPolicy{
-		Eligibility: GrokOAuthRequestProviderEligibilityError,
-		MissingRefreshToken: func() error {
-			return ErrGrokOAuthRefreshTokenMissing
-		},
-		SnapshotError: WithGrokCredentialFailureSnapshot,
-		ConfigurationError: func(err error) error {
-			return &ProviderConfigurationRefreshError{Cause: err}
-		},
-		ContainmentError: func(err error) error {
-			return &ProviderCycleContainmentRefreshError{Cause: err}
-		},
-	}
-}
-
 // ClaudeProviderRefreshPolicy returns stored-token recovery, cache polling and
 // a one-minute failure cache lifetime.
 func ClaudeProviderRefreshPolicy() ProviderRefreshPolicy {

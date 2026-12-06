@@ -358,7 +358,7 @@ import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import type { Column } from '@/components/common/table/types'
 import { useStepUp, isStepUpCancelled } from '@/composables/useStepUp'
-import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
+import { normalizeTablePageSize } from '@/utils/tablePreferences'
 import { useAppStore } from '@/stores/app'
 import { formatDateTime } from '@/utils/format'
 import { getFloatingPanelPosition } from '@/utils/floatingPanel'
@@ -389,7 +389,7 @@ const statusUpdatingID = ref<number | null>(null)
 // by the endpoint.
 const searchQuery = ref('')
 const page = ref(1)
-const pageSize = ref(getPersistedPageSize())
+const pageSize = ref(normalizeTablePageSize())
 // Selected teams independently control creation, editing, details, statistics,
 // dissolution, and the floating action menu state.
 const showCreate = ref(false)

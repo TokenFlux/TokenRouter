@@ -193,7 +193,7 @@ func TestRefreshPublicEntryPreservesConcurrentAdminCredentials(t *testing.T) {
 	// the exchange gate is released, even before the test starts receiving.
 	done := make(chan result, 1)
 	go func() {
-		v, e := providercore.NewOAuthRefreshAPI(repo, nil, providercore.RefreshOptions{Platform: providercore.ProviderRefreshPlatformPolicy()}).RefreshIfNeeded(ctx, original, executor, time.Minute)
+		v, e := providercore.NewOAuthRefreshAPI(repo, nil, providercore.RefreshOptions{}).RefreshIfNeeded(ctx, original, executor, time.Minute)
 		done <- result{v, e}
 	}()
 	select {

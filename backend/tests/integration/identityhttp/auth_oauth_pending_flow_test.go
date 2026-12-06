@@ -157,7 +157,7 @@ func TestExchangePendingOAuthCompletionPreviewThenFinalizeAppliesAdoptionDecisio
 	previewReq.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("browser-session-key")})
 	previewCtx.Request = previewReq
 
-	handler.ExchangePendingOAuthCompletion(previewCtx)
+	handler.Pending.ExchangePendingOAuthCompletion(previewCtx)
 
 	require.Equal(t, http.StatusOK, previewRecorder.Code)
 	previewData := decodeJSONResponseData(t, previewRecorder)
@@ -184,7 +184,7 @@ func TestExchangePendingOAuthCompletionPreviewThenFinalizeAppliesAdoptionDecisio
 	finalizeReq.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("browser-session-key")})
 	finalizeCtx.Request = finalizeReq
 
-	handler.ExchangePendingOAuthCompletion(finalizeCtx)
+	handler.Pending.ExchangePendingOAuthCompletion(finalizeCtx)
 
 	require.Equal(t, http.StatusOK, finalizeRecorder.Code)
 
@@ -276,7 +276,7 @@ func TestExchangePendingOAuthCompletionSkipsInvalidAvatarAdoptionWithoutBlocking
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("browser-invalid-avatar-key")})
 	ginCtx.Request = req
 
-	handler.ExchangePendingOAuthCompletion(ginCtx)
+	handler.Pending.ExchangePendingOAuthCompletion(ginCtx)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 
@@ -352,7 +352,7 @@ func TestExchangePendingOAuthCompletionBindCurrentUserPreviewThenFinalizeBindsId
 	previewReq.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("bind-browser-session-key")})
 	previewCtx.Request = previewReq
 
-	handler.ExchangePendingOAuthCompletion(previewCtx)
+	handler.Pending.ExchangePendingOAuthCompletion(previewCtx)
 
 	require.Equal(t, http.StatusOK, previewRecorder.Code)
 	previewData := decodeJSONResponseData(t, previewRecorder)
@@ -385,7 +385,7 @@ func TestExchangePendingOAuthCompletionBindCurrentUserPreviewThenFinalizeBindsId
 	finalizeReq.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("bind-browser-session-key")})
 	finalizeCtx.Request = finalizeReq
 
-	handler.ExchangePendingOAuthCompletion(finalizeCtx)
+	handler.Pending.ExchangePendingOAuthCompletion(finalizeCtx)
 
 	require.Equal(t, http.StatusOK, finalizeRecorder.Code)
 
@@ -492,7 +492,7 @@ func TestExchangePendingOAuthCompletionBindCurrentUserOwnershipConflict(t *testi
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("bind-conflict-browser-session-key")})
 	ginCtx.Request = req
 
-	handler.ExchangePendingOAuthCompletion(ginCtx)
+	handler.Pending.ExchangePendingOAuthCompletion(ginCtx)
 
 	require.Equal(t, http.StatusInternalServerError, recorder.Code)
 	payload := decodeJSONBody(t, recorder)
@@ -566,7 +566,7 @@ func TestExchangePendingOAuthCompletionLoginFalseFalseBindsIdentityWithoutAdopti
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("login-false-browser-session-key")})
 	ginCtx.Request = req
 
-	handler.ExchangePendingOAuthCompletion(ginCtx)
+	handler.Pending.ExchangePendingOAuthCompletion(ginCtx)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 
@@ -688,7 +688,7 @@ func TestExchangePendingOAuthCompletionLoginReassignsExistingDecisionIdentityRef
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("login-reassign-browser-session-key")})
 	ginCtx.Request = req
 
-	handler.ExchangePendingOAuthCompletion(ginCtx)
+	handler.Pending.ExchangePendingOAuthCompletion(ginCtx)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 
@@ -756,7 +756,7 @@ func TestExchangePendingOAuthCompletionLoginWithoutDecisionStillBindsIdentity(t 
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("login-nodecision-browser-session-key")})
 	ginCtx.Request = req
 
-	handler.ExchangePendingOAuthCompletion(ginCtx)
+	handler.Pending.ExchangePendingOAuthCompletion(ginCtx)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 
@@ -840,7 +840,7 @@ func TestExchangePendingOAuthCompletionExistingLoginWithSuggestedProfileSkipsAdo
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("existing-login-browser-session-key")})
 	ginCtx.Request = req
 
-	handler.ExchangePendingOAuthCompletion(ginCtx)
+	handler.Pending.ExchangePendingOAuthCompletion(ginCtx)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 
@@ -930,7 +930,7 @@ func TestExchangePendingOAuthCompletionBlocksBackendModeBeforeReturningTokenPayl
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("blocked-backend-mode-browser-session-key")})
 	ginCtx.Request = req
 
-	handler.ExchangePendingOAuthCompletion(ginCtx)
+	handler.Pending.ExchangePendingOAuthCompletion(ginCtx)
 
 	require.Equal(t, http.StatusForbidden, recorder.Code)
 
@@ -984,7 +984,7 @@ func TestExchangePendingOAuthCompletionRejectsDisabledTargetUser(t *testing.T) {
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("disabled-linked-browser-session-key")})
 	ginCtx.Request = req
 
-	handler.ExchangePendingOAuthCompletion(ginCtx)
+	handler.Pending.ExchangePendingOAuthCompletion(ginCtx)
 
 	require.Equal(t, http.StatusForbidden, recorder.Code)
 
@@ -1053,7 +1053,7 @@ func TestExchangePendingOAuthCompletionChoiceStateDoesNotBindIdentity(t *testing
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("choice-state-attack-browser-session-key")})
 	ginCtx.Request = req
 
-	handler.ExchangePendingOAuthCompletion(ginCtx)
+	handler.Pending.ExchangePendingOAuthCompletion(ginCtx)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	data := decodeJSONResponseData(t, recorder)
@@ -1137,7 +1137,7 @@ func TestExchangePendingOAuthCompletionInvitationRequiredFalseFalsePersistsDecis
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("invitation-required-browser-session-key")})
 	ginCtx.Request = req
 
-	handler.ExchangePendingOAuthCompletion(ginCtx)
+	handler.Pending.ExchangePendingOAuthCompletion(ginCtx)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	data := decodeJSONResponseData(t, recorder)
@@ -1204,7 +1204,7 @@ func TestCreateOIDCOAuthAccountCreatesUserBindsIdentityAndConsumesSession(t *tes
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("create-account-browser-session-key")})
 	ginCtx.Request = req
 
-	handler.CreateOIDCOAuthAccount(ginCtx)
+	handler.Pending.CreateOIDCOAuthAccount(ginCtx)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 
@@ -1277,7 +1277,7 @@ func TestCreateOIDCOAuthAccountExistingEmailReturnsChoicePendingSessionState(t *
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("existing-email-browser-session-key")})
 	ginCtx.Request = req
 
-	handler.CreateOIDCOAuthAccount(ginCtx)
+	handler.Pending.CreateOIDCOAuthAccount(ginCtx)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 
@@ -1356,7 +1356,7 @@ func TestCreateOIDCOAuthAccountExistingEmailNormalizesLegacySpacingAndCase(t *te
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("existing-email-normalized-browser-session-key")})
 	ginCtx.Request = req
 
-	handler.CreateOIDCOAuthAccount(ginCtx)
+	handler.Pending.CreateOIDCOAuthAccount(ginCtx)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 
@@ -1420,7 +1420,7 @@ func TestCreateOIDCOAuthAccountRejectsEmailOutsideRegistrationSuffixWhitelist(t 
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("suffix-whitelist-browser-session-key")})
 	ginCtx.Request = req
 
-	handler.CreateOIDCOAuthAccount(ginCtx)
+	handler.Pending.CreateOIDCOAuthAccount(ginCtx)
 
 	require.Equal(t, http.StatusBadRequest, recorder.Code)
 	payload := decodeJSONBody(t, recorder)
@@ -1475,7 +1475,7 @@ func TestSendPendingOAuthVerifyCodeExistingEmailReturnsBindLoginState(t *testing
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("existing-email-send-code-browser-session-key")})
 	ginCtx.Request = req
 
-	handler.SendPendingOAuthVerifyCode(ginCtx)
+	handler.Pending.SendPendingOAuthVerifyCode(ginCtx)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 
@@ -1541,7 +1541,7 @@ func TestCreateOIDCOAuthAccountBlocksBackendModeBeforeCreatingUser(t *testing.T)
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("create-account-backend-mode-browser-session-key")})
 	ginCtx.Request = req
 
-	handler.CreateOIDCOAuthAccount(ginCtx)
+	handler.Pending.CreateOIDCOAuthAccount(ginCtx)
 
 	require.Equal(t, http.StatusForbidden, recorder.Code)
 
@@ -1569,7 +1569,7 @@ func TestLogoutClearsPendingOAuthAndBindCookies(t *testing.T) {
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthBindAccessTokenCookieName, Value: "bind-token"})
 	ginCtx.Request = req
 
-	handler.Logout(ginCtx)
+	handler.Session.Logout(ginCtx)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	require.Equal(t, -1, findCookie(recorder.Result().Cookies(), identityhttp.OauthPendingSessionCookieName).MaxAge)
@@ -1667,7 +1667,7 @@ func TestCreateOIDCOAuthAccountRollsBackCreatedUserWhenBindingFails(t *testing.T
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("create-account-conflict-browser-session-key")})
 	ginCtx.Request = req
 
-	handler.CreateOIDCOAuthAccount(ginCtx)
+	handler.Pending.CreateOIDCOAuthAccount(ginCtx)
 
 	require.Equal(t, http.StatusConflict, recorder.Code)
 
@@ -1746,7 +1746,7 @@ func TestCreateOIDCOAuthAccountRollsBackPostBindFailureBeforeIdentityCanCommit(t
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("create-account-finalize-failure-browser-session-key")})
 	ginCtx.Request = req
 
-	handler.CreateOIDCOAuthAccount(ginCtx)
+	handler.Pending.CreateOIDCOAuthAccount(ginCtx)
 
 	require.Equal(t, http.StatusInternalServerError, recorder.Code)
 
@@ -1818,7 +1818,7 @@ func TestBindOIDCOAuthLoginBindsExistingUserAndConsumesSession(t *testing.T) {
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("bind-login-browser-session-key")})
 	ginCtx.Request = req
 
-	handler.BindOIDCOAuthLogin(ginCtx)
+	handler.Pending.BindOIDCOAuthLogin(ginCtx)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 
@@ -1892,7 +1892,7 @@ func TestBindOIDCOAuthLoginBlocksBackendModeBeforeTokenIssue(t *testing.T) {
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("bind-login-backend-mode-browser-session-key")})
 	ginCtx.Request = req
 
-	handler.BindOIDCOAuthLogin(ginCtx)
+	handler.Pending.BindOIDCOAuthLogin(ginCtx)
 
 	require.Equal(t, http.StatusForbidden, recorder.Code)
 
@@ -1959,7 +1959,7 @@ func TestBindOIDCOAuthLoginRejectsInvalidPasswordWithoutConsumingSession(t *test
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("bind-login-invalid-password-browser-session-key")})
 	ginCtx.Request = req
 
-	handler.BindOIDCOAuthLogin(ginCtx)
+	handler.Pending.BindOIDCOAuthLogin(ginCtx)
 
 	require.Equal(t, http.StatusUnauthorized, recorder.Code)
 	payload := decodeJSONBody(t, recorder)
@@ -2050,7 +2050,7 @@ func TestBindOIDCOAuthLoginReclaimsIdentityOwnedBySoftDeletedUser(t *testing.T) 
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("bind-login-soft-deleted-owner-browser-session-key")})
 	ginCtx.Request = req
 
-	handler.BindOIDCOAuthLogin(ginCtx)
+	handler.Pending.BindOIDCOAuthLogin(ginCtx)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 
@@ -2118,7 +2118,7 @@ func TestBindOIDCOAuthLoginAppliesFirstBindGrantOnce(t *testing.T) {
 	firstReq.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("first-bind-browser-session-key")})
 	firstGinCtx.Request = firstReq
 
-	handler.BindOIDCOAuthLogin(firstGinCtx)
+	handler.Pending.BindOIDCOAuthLogin(firstGinCtx)
 
 	require.Equal(t, http.StatusOK, firstRecorder.Code)
 
@@ -2160,7 +2160,7 @@ func TestBindOIDCOAuthLoginAppliesFirstBindGrantOnce(t *testing.T) {
 	secondReq.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("second-bind-browser-session-key")})
 	secondGinCtx.Request = secondReq
 
-	handler.BindOIDCOAuthLogin(secondGinCtx)
+	handler.Pending.BindOIDCOAuthLogin(secondGinCtx)
 
 	require.Equal(t, http.StatusOK, secondRecorder.Code)
 
@@ -2269,7 +2269,7 @@ func TestBindOIDCOAuthLoginReturns2FAChallengeWhenUserHasTotp(t *testing.T) {
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("bind-login-2fa-browser-session-key")})
 	ginCtx.Request = req
 
-	handler.BindOIDCOAuthLogin(ginCtx)
+	handler.Pending.BindOIDCOAuthLogin(ginCtx)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	data := decodeJSONResponseData(t, recorder)
@@ -2388,7 +2388,7 @@ func TestLogin2FACompletesPendingOAuthBindAndConsumesSession(t *testing.T) {
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue(session.BrowserSessionKey)})
 	ginCtx.Request = req
 
-	handler.Login2FA(ginCtx)
+	handler.Session.Login2FA(ginCtx)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	payload := decodeJSONResponseData(t, recorder)

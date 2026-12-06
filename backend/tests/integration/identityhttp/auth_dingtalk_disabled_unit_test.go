@@ -23,7 +23,7 @@ func TestDingTalkOAuthStart_Disabled(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/auth/oauth/dingtalk/start", nil)
-	h.DingTalkOAuthStart(c)
+	h.DingTalk.DingTalkOAuthStart(c)
 	require.Equal(t, http.StatusFound, recorder.Code)
 	redirect, err := url.Parse(recorder.Header().Get("Location"))
 	require.NoError(t, err)

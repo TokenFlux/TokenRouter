@@ -128,7 +128,6 @@ func TestAntigravityNativeRefreshUsesOriginalCAS(t *testing.T) {
 			store := repo
 			refresh := providercore.NewOAuthRefreshAPI(store, cache, providercore.RefreshOptions{
 				Now: time.Now, Warn: slog.Warn, Info: slog.Info, Error: slog.Error,
-				Platform: providercore.ProviderRefreshPlatformPolicy(),
 			})
 			t.Cleanup(func() { require.NoError(t, refresh.StopContext(context.Background())) })
 			// Print refresh diagnostics as best effort; the callback discards stdout

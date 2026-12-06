@@ -7,6 +7,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
@@ -75,7 +76,7 @@ func EntryNextAttemptMessage(current, retry []byte, currentTurn bool) ([]byte, b
 // nonblank and differs from requested; an identity mapping leaves the earlier
 // result or upstream choice available. Each comparison uses trimmed strings, so
 // blank metadata cannot erase a usable candidate.
-func EntryBillingModel(result *ForwardResult, mapping routing.GroupMappingResult, requested, upstream string) string {
+func EntryBillingModel(result *forward.OpenAIResult, mapping routing.GroupMappingResult, requested, upstream string) string {
 	model := ""
 	if result != nil {
 		model = strings.TrimSpace(result.BillingModel)
@@ -109,7 +110,7 @@ func EntryBillingModel(result *ForwardResult, mapping routing.GroupMappingResult
 // result metadata. Nil, non-WS, and missing-terminal results default to
 // success; a declared WS terminal succeeds only for response.completed or
 // response.done.
-func entrySucceeded(r *ForwardResult) bool {
+func entrySucceeded(r *forward.OpenAIResult) bool {
 	if r == nil || !r.OpenAIWSMode || r.UpstreamTerminalEvent == "" {
 		return true
 	}

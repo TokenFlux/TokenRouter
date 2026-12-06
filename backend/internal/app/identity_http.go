@@ -38,13 +38,6 @@ type identityVerificationDelivery struct {
 	challenges *identity.EmailChallenges // identity challenge generation
 }
 
-// identityHTTP supplies authentication endpoints and WeChat payment
-// authorization methods.
-type identityHTTP struct {
-	*identityhttp.AuthenticationHandler // identity authentication endpoints
-	*paymenthttp.WeChatPaymentHandler   // WeChat payment authorization
-}
-
 // identityHTTPSettings adapts shared settings for session and OAuth HTTP
 // consumers.
 type identityHTTPSettings struct {
@@ -164,12 +157,11 @@ func (s identityHTTPSettings) WeChatFrontend(ctx context.Context) string {
 	return identityhttp.WechatOAuthDefaultFrontendCB
 }
 
-// provideIdentityHTTP assembles session, pending, binding, and provider
+// provideAuthenticationHTTP assembles session, pending, binding, and provider
 // handlers around the shared graph. cfg, settings, tasks, and g are required;
 // logout captures pending before it is assigned but is invoked after assembly,
-// and DingTalk completion uses tracked profile tasks. WeChat payment callbacks
-// use the same credential reader with payment-only token conversion.
-func provideIdentityHTTP(
+// and DingTalk completion uses tracked profile tasks.
+func provideAuthenticationHTTP(
 	g *identityAuthGraph,
 	users *identity.UserService,
 	cfg *config.Config,
@@ -181,8 +173,7 @@ func provideIdentityHTTP(
 	totp *identity.TotpService,
 	attributes *identity.UserAttributeService,
 	tasks *lifecycle.Tasks,
-	payments *payment.Runtime,
-) *identityHTTP {
+) *identityhttp.AuthenticationHandler {
 	runtime := identityHTTPSettings{identityAuthSettings: settings, BackendMode: backend, public: public}
 	flow := &identity.PendingFlow{Store: identitypostgres.NewPendingRepository(g.Client, time.Now), Database: &identitypostgres.PendingFlowDatabase{Client: g.Client, Auth: g.Core, Profiles: users}, Auth: g.Core, Profiles: users}
 	var pending *identityhttp.PendingHandler
@@ -207,7 +198,7 @@ func provideIdentityHTTP(
 	}, Profiles: &identity.DingTalkProfileSync{Users: users, Attributes: attributes, Observe: identityProfileObserve}, Run: tasks.Go, Observe: identityProfileObserve}
 	pending = identityhttp.NewPendingHandler(session, flow, identityhttp.PendingHTTPOptions{ForceEmailOnSignup: runtime.ForceEmail, AfterLogin: func(ctx context.Context, p *identity.PendingAuthSession, id int64) { syncer.Pending(ctx, p, id, false) }, AfterRegistration: func(ctx context.Context, p *identity.PendingAuthSession, id int64) { syncer.Pending(ctx, p, id, true) }})
 	wechat := identityhttp.NewWeChatHandler(pending, bind, identityadapter.WeChatClient{TokenURL: identityadapter.DefaultWeChatTokenURL, UserInfoURL: identityadapter.DefaultWeChatUserInfoURL}, identityhttp.WeChatHTTPOptions{LoadConfig: runtime.WeChat, FrontendCallback: runtime.WeChatFrontend})
-	auth := &identityhttp.AuthenticationHandler{
+	return &identityhttp.AuthenticationHandler{
 		Session: session, Pending: pending, Bind: bind,
 		LinuxDo: identityhttp.NewLinuxDoHandler(pending, bind, identityadapter.LinuxDoClient{}, runtime.LinuxDo),
 		OIDC:    identityhttp.NewOIDCHandler(pending, bind, identityadapter.OIDCClient{}, runtime.OIDC),
@@ -215,8 +206,16 @@ func provideIdentityHTTP(
 		Google:  identityhttp.NewGoogleOneTapHandler(pending, identityadapter.GoogleAPIIDTokenVerifier{}, identityhttp.GoogleOneTapHTTPOptions{LoadConfig: runtime.GoogleOneTap, RegistrationEnabled: settings.IsRegistrationEnabled}),
 		WeChat:  wechat, DingTalk: identityhttp.NewDingTalkHandler(pending, bind, syncer, identityhttp.DingTalkHTTPOptions{LoadConfig: runtime.DingTalk, RegistrationEnabled: settings.IsRegistrationEnabled}),
 	}
-	pay := paymenthttp.NewWeChatPaymentHandler(paymenthttp.WeChatPaymentHTTPOptions{
-		Config: wechat.GetConfig, CallbackURL: func(_ context.Context, c *gin.Context) string {
+}
+
+// provideWeChatPaymentHTTP builds WeChat payment authorization routes around
+// the shared identity WeChat credential reader and payment resume runtime.
+// Callers supply an initialized auth handler with WeChat configured and a
+// nonnil payments runtime; credential exchange converts tokens into payment
+// token data.
+func provideWeChatPaymentHTTP(auth *identityhttp.AuthenticationHandler, payments *payment.Runtime) *paymenthttp.WeChatPaymentHandler {
+	return paymenthttp.NewWeChatPaymentHandler(paymenthttp.WeChatPaymentHTTPOptions{
+		Config: auth.WeChat.GetConfig, CallbackURL: func(_ context.Context, c *gin.Context) string {
 			return identityhttp.ResolveWeChatOAuthAbsoluteURL(c, "/api/v1/auth/oauth/wechat/payment/callback")
 		}, Exchange: func(ctx context.Context, cfg identity.WeChatOAuthOptions, code string) (paymenthttp.WeChatPaymentToken, error) {
 			token, err := identityadapter.ExchangeWeChatOAuthCode(ctx, identityadapter.WeChatOptions{AppID: cfg.AppID, AppSecret: cfg.AppSecret, TokenURL: identityadapter.DefaultWeChatTokenURL}, code)
@@ -226,7 +225,6 @@ func provideIdentityHTTP(
 			return paymenthttp.WeChatPaymentToken{OpenID: token.OpenID, Scope: token.Scope}, nil
 		}, Resume: func() *payment.PaymentResumeService { return payments.ResumeService() },
 	})
-	return &identityHTTP{auth, pay}
 }
 
 // identityProfileObserve writes profile diagnostics using error, debug, or

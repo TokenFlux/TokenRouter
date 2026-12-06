@@ -52,7 +52,6 @@ func provideManagedRefresh(admin *provider.Admin, privacy *provider.PrivacyServi
 func provideProviderRefresh(store *providerpostgres.ProviderStore, cache provider.AccessTokenCache, manager *lifecycle.Manager) *provider.OAuthRefreshAPI {
 	coordinator := provider.NewOAuthRefreshAPI(store, cache, provider.RefreshOptions{
 		Now: time.Now, Warn: slog.Warn, Info: slog.Info, Error: slog.Error,
-		Platform: provider.ProviderRefreshPlatformPolicy(),
 	})
 	manager.Register(lifecycle.Hook{Name: "ProviderRefreshCoordinator", StopOrder: shutdownStageProbesAndRefresh, Stop: coordinator.StopContext})
 	return coordinator

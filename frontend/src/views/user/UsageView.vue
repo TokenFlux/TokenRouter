@@ -415,7 +415,7 @@ import TeamMemberUsageCharts from '@/components/charts/TeamMemberUsageCharts.vue
 import Icon from '@/components/icons/Icon.vue'
 import UsageExportDialog from '@/components/usage/UsageExportDialog.vue'
 import UserErrorRequestsTable from '@/components/user/UserErrorRequestsTable.vue'
-import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
+import { normalizeTablePageSize } from '@/utils/tablePreferences'
 import { useUsageExportIndicator } from '@/composables/useUsageExportIndicator'
 import { isTeamMissingError } from '@/utils/apiError'
 import {
@@ -664,11 +664,11 @@ const filters = ref<UsageFilterState>({
   native_compaction_v2: null,
 })
 
-// pagination holds the current one-based page, persisted page size, and most recently
+// pagination holds the current one-based page, configured page size, and most recently
 // returned matching-record total.
 const pagination = reactive({
   page: 1,
-  page_size: getPersistedPageSize(),
+  page_size: normalizeTablePageSize(),
   total: 0,
 })
 // sortState holds the server sort column and direction used by displayed usage pages.

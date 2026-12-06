@@ -114,11 +114,11 @@ func writeClientGroupFallbackError(c *gin.Context, err error, write func(*gin.Co
 // ResolveClientGroup invokes the group resolver bound to Messages request preparation.
 // Missing bindings return the Claude Code-only policy error. A configured
 // resolver supplies the target key and subscription that preparation subsequently validates and publishes.
-func (p messagesHTTPBackend) ResolveClientGroup(ctx context.Context, key *apikey.APIKey, source protocol.ProtocolID) (*apikey.APIKey, *billing.UserSubscription, error) {
-	if p.bindings.ClientGroupFallback == nil {
+func (b MessagesBindings) ResolveClientGroup(ctx context.Context, key *apikey.APIKey, source protocol.ProtocolID) (*apikey.APIKey, *billing.UserSubscription, error) {
+	if b.ClientGroupFallback == nil {
 		return nil, nil, routing.ErrClaudeCodeOnly
 	}
-	return p.bindings.ClientGroupFallback(ctx, key, source)
+	return b.ClientGroupFallback(ctx, key, source)
 }
 
 // ResolveClientGroup invokes the resolver used by the unified OpenAI text entry.

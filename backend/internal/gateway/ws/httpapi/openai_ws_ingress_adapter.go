@@ -27,25 +27,25 @@ import (
 // Callers initialize every callback used by their selected bridge or pool path;
 // the methods call those callbacks directly while the core owns recovery order.
 type wsIngressAdapter struct {
-	RecoverAcquireFn func(context.Context) error                                                                                                        // Agent Identity recovery operation
-	ParseFn          func(raw []byte, replace bool, turn int) (gatewayws.ClientPayload, error)                                                          // client turn normalization operation
-	ReadFn           func() ([]byte, error)                                                                                                             // next client frame read operation
-	GenerateHashFn   func(body []byte) string                                                                                                           // session affinity hash operation
-	StoreDisabledFn  func(body []byte) bool                                                                                                             // disabled-store affinity policy operation
-	ShouldBridgeFn   func(payload gatewayws.ClientPayload) bool                                                                                         // HTTP bridge transport selection
-	InvalidFn        func(groupID int64, hash string) map[string]struct{}                                                                               // rejected ciphertext digest lookup
-	StripFn          func(body []byte, digests map[string]struct{}, key string, id int64, turn int) ([]byte, int)                                       // current ciphertext stripping operation
-	BridgeIdentityFn func(body []byte, model string, turn int) (string, error)                                                                          // Grok per-turn cache identity resolver
-	BridgeFn         func(ctx context.Context, input gatewayws.ClientPayload, body []byte, identity string, turn int) (*gatewayws.ForwardResult, error) // one HTTP bridge turn executor
-	SetStateFn       func(state, hash string)                                                                                                           // request turn-state publication operation
-	OpenPoolFn       func(payload gatewayws.ClientPayload) error                                                                                        // initial handshake and pool preparation
-	AcquireFn        func(turn int, preferred string, force bool, forceNew bool, allowRecovery bool) (gatewayws.ConnLease, error)                       // provider pool lease acquisition
-	RelayFn          func(turn int, lease gatewayws.ConnLease, payload gatewayws.ClientPayload) (*gatewayws.ForwardResult, error)                       // one pooled turn frame relay
-	PinFn            func(id int64, conn string) bool                                                                                                   // disabled-store connection reservation operation
-	UnpinFn          func(id int64, conn string)                                                                                                        // connection reservation cleanup operation
-	HeaderFn         func(key string) string                                                                                                            // current handshake diagnostic header reader
-	UpdateHeadersFn  func(payload gatewayws.ClientPayload, state string)                                                                                // next acquisition handshake update
-	BindOwnerFn      func(ctx context.Context, responseID string)                                                                                       // pooled response ownership observation
+	RecoverAcquireFn func(context.Context) error                                                                                                         // Agent Identity recovery operation
+	ParseFn          func(raw []byte, replace bool, turn int) (gatewayws.ClientPayload, error)                                                           // client turn normalization operation
+	ReadFn           func() ([]byte, error)                                                                                                              // next client frame read operation
+	GenerateHashFn   func(body []byte) string                                                                                                            // session affinity hash operation
+	StoreDisabledFn  func(body []byte) bool                                                                                                              // disabled-store affinity policy operation
+	ShouldBridgeFn   func(payload gatewayws.ClientPayload) bool                                                                                          // HTTP bridge transport selection
+	InvalidFn        func(groupID int64, hash string) map[string]struct{}                                                                                // rejected ciphertext digest lookup
+	StripFn          func(body []byte, digests map[string]struct{}, key string, id int64, turn int) ([]byte, int)                                        // current ciphertext stripping operation
+	BridgeIdentityFn func(body []byte, model string, turn int) (string, error)                                                                           // Grok per-turn cache identity resolver
+	BridgeFn         func(ctx context.Context, input gatewayws.ClientPayload, body []byte, identity string, turn int) (*forwardcore.OpenAIResult, error) // one HTTP bridge turn executor
+	SetStateFn       func(state, hash string)                                                                                                            // request turn-state publication operation
+	OpenPoolFn       func(payload gatewayws.ClientPayload) error                                                                                         // initial handshake and pool preparation
+	AcquireFn        func(turn int, preferred string, force bool, forceNew bool, allowRecovery bool) (gatewayws.ConnLease, error)                        // provider pool lease acquisition
+	RelayFn          func(turn int, lease gatewayws.ConnLease, payload gatewayws.ClientPayload) (*forwardcore.OpenAIResult, error)                       // one pooled turn frame relay
+	PinFn            func(id int64, conn string) bool                                                                                                    // disabled-store connection reservation operation
+	UnpinFn          func(id int64, conn string)                                                                                                         // connection reservation cleanup operation
+	HeaderFn         func(key string) string                                                                                                             // current handshake diagnostic header reader
+	UpdateHeadersFn  func(payload gatewayws.ClientPayload, state string)                                                                                 // next acquisition handshake update
+	BindOwnerFn      func(ctx context.Context, responseID string)                                                                                        // pooled response ownership observation
 }
 
 // wsIngressLease exposes pool lease operations to the core while the adapter retains transport access.
@@ -113,7 +113,7 @@ func (p *wsIngressAdapter) BridgeIdentity(body []byte, model string, turn int) (
 // cache identity. The bound operation returns gateway result metadata and any
 // failure; the core attaches current-turn replay when replacement-provider
 // selection is needed.
-func (p *wsIngressAdapter) Bridge(ctx context.Context, input gatewayws.ClientPayload, body []byte, identity string, turn int) (*gatewayws.ForwardResult, error) {
+func (p *wsIngressAdapter) Bridge(ctx context.Context, input gatewayws.ClientPayload, body []byte, identity string, turn int) (*forwardcore.OpenAIResult, error) {
 	return p.BridgeFn(ctx, input, body, identity, turn)
 }
 
@@ -140,7 +140,7 @@ func (p *wsIngressAdapter) Acquire(turn int, preferred string, force bool, force
 // Relay executes this turn's payload over its held lease and returns
 // observations or classified failure. The lease belongs to ingress, which
 // chooses recovery and release after the bound relay completes.
-func (p *wsIngressAdapter) Relay(turn int, lease gatewayws.ConnLease, payload gatewayws.ClientPayload) (*gatewayws.ForwardResult, error) {
+func (p *wsIngressAdapter) Relay(turn int, lease gatewayws.ConnLease, payload gatewayws.ClientPayload) (*forwardcore.OpenAIResult, error) {
 	return p.RelayFn(turn, lease, payload)
 }
 
@@ -399,20 +399,13 @@ func (s wsStrictTurn) Keep(a []byte, b string, c bool) (bool, string, error) {
 }
 
 // wsIngressHooks converts optional HTTP execution hooks into the gateway turn
-// callbacks. Nil hooks return nil. AfterTurn converts result representation
-// while retaining request and replay metadata; payload bytes and hook
-// references keep their existing sharing and lifetime.
+// callbacks. Nil hooks return nil; TurnStarted, BeforeTurn, BeforeRequest, and
+// AfterTurn are forwarded directly without wrapping or copying turn results.
 func wsIngressHooks(h *gatewayws.OpenAIIngressHooks) *gatewayws.IngressHooks {
 	if h == nil {
 		return nil
 	}
-	out := &gatewayws.IngressHooks{TurnStarted: h.TurnStarted, BeforeTurn: h.BeforeTurn, BeforeRequest: h.BeforeRequest}
-	if h.AfterTurn != nil {
-		out.AfterTurn = func(c gatewayws.TurnCapture) {
-			h.AfterTurn(gatewayws.OpenAITurnCapture{Turn: c.Turn, StartedAt: c.StartedAt, RequestBody: c.RequestBody, OriginalModel: c.OriginalModel, PreviousResponseID: c.PreviousResponseID, Result: gatewayprovider.ForwardResultFromWS(c.Result), Err: c.Err, PayloadSource: c.PayloadSource})
-		}
-	}
-	return out
+	return &gatewayws.IngressHooks{TurnStarted: h.TurnStarted, BeforeTurn: h.BeforeTurn, BeforeRequest: h.BeforeRequest, AfterTurn: h.AfterTurn}
 }
 
 // Debug sends detailed ingress diagnostics through the configured WS debug

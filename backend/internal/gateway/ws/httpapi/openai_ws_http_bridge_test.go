@@ -2096,7 +2096,7 @@ func TestOpenAIWSHTTPBridgeAcceptsFirstFrameAboveLegacy16MiB(t *testing.T) {
 	// the main test can inspect the captured turn ID, usage and terminal outcome.
 	turnOutcomeCh := make(chan turnOutcome, 1)
 	hooks := &ws.OpenAIIngressHooks{
-		AfterTurn: func(capture ws.OpenAITurnCapture) {
+		AfterTurn: func(capture ws.TurnCapture) {
 			turnOutcomeCh <- turnOutcome{turn: capture.Turn, result: capture.Result, err: capture.Err}
 		},
 	}
@@ -2493,7 +2493,7 @@ func TestHTTPBridgeWarmupContinuation(t *testing.T) {
 			}}
 			// Buffer both turn captures and final session return so warmup and generating
 			// callbacks can complete while the client reads their corresponding terminal events.
-			captures := make(chan ws.OpenAITurnCapture, 2)
+			captures := make(chan ws.TurnCapture, 2)
 			finished := make(chan error, 1)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				conn, err := coderws.Accept(w, r, nil)
@@ -2511,7 +2511,7 @@ func TestHTTPBridgeWarmupContinuation(t *testing.T) {
 				}
 				c, _ := gin.CreateTestContext(httptest.NewRecorder())
 				c.Request = r
-				finished <- svc.ProxyResponsesWebSocketFromClient(ctx, c, conn, provider, "test", first, &ws.OpenAIIngressHooks{AfterTurn: func(capture ws.OpenAITurnCapture) { captures <- capture }})
+				finished <- svc.ProxyResponsesWebSocketFromClient(ctx, c, conn, provider, "test", first, &ws.OpenAIIngressHooks{AfterTurn: func(capture ws.TurnCapture) { captures <- capture }})
 			}))
 			defer server.Close()
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

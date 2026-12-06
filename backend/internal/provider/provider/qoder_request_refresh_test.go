@@ -470,10 +470,10 @@ func (r qoderRequestProvidersFixture) GetByID(_ context.Context, id int64) (*pro
 	return nil, errors.New("provider not found")
 }
 
-// newQoderRequestCoordinator binds fixture storage, cache and production platform policy.
-// It supplies the real clock and application logging callbacks. The returned
-// coordinator owns refresh locks and rereads while the repository fixture owns
-// its simplified comparison and replacement behavior.
+// newQoderRequestCoordinator binds fixture storage and cache to production
+// refresh coordination. It supplies the real clock and application logging
+// callbacks. The returned coordinator owns refresh locks and rereads while the
+// repository fixture owns its simplified comparison and replacement behavior.
 func newQoderRequestCoordinator(repo providercore.RefreshRepository, cache providercore.AccessTokenCache) *providercore.OAuthRefreshAPI {
-	return providercore.NewOAuthRefreshAPI(repo, cache, providercore.RefreshOptions{Now: time.Now, Warn: slog.Warn, Info: slog.Info, Error: slog.Error, Platform: providercore.ProviderRefreshPlatformPolicy()})
+	return providercore.NewOAuthRefreshAPI(repo, cache, providercore.RefreshOptions{Now: time.Now, Warn: slog.Warn, Info: slog.Info, Error: slog.Error})
 }

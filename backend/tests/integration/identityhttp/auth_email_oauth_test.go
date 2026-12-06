@@ -222,7 +222,7 @@ func TestEmailOAuthStartAcceptsAffCodeQueryAlias(t *testing.T) {
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/auth/oauth/github/start?redirect=/dashboard&aff_code=AFFALIAS", nil)
 
-	handler.GitHubOAuthStart(c)
+	handler.Email.GitHubOAuthStart(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	affCookie := findCookie(recorder.Result().Cookies(), identityhttp.EmailOAuthAffCookie)
@@ -249,7 +249,7 @@ func TestEmailOAuthStartPreservesPromoCodeInPendingSession(t *testing.T) {
 	startCtx, _ := gin.CreateTestContext(startRecorder)
 	startCtx.Request = httptest.NewRequest(http.MethodGet, "/api/v1/auth/oauth/github/start?promo_code=WELCOME2024", nil)
 
-	handler.GitHubOAuthStart(startCtx)
+	handler.Email.GitHubOAuthStart(startCtx)
 
 	require.Equal(t, http.StatusFound, startRecorder.Code)
 	promoCookie := findCookie(startRecorder.Result().Cookies(), identityhttp.OauthPromoCodeCookieName)

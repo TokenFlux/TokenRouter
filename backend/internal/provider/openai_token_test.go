@@ -1093,7 +1093,7 @@ func (r *openAITokenBlockRecorder) record(value *Record, _ time.Time, reason str
 func newOpenAIRefreshSourceFixture(repo *openAIProviderRepoStub, cache *openAITokenCacheStub, authorization *openAIOAuthServiceStub) *OpenAITokenSource {
 	source := &OpenAITokenSource{Repository: repo, Cache: cache, Metrics: &OpenAITokenMetricsStore{}, Policy: OpenAIProviderRefreshPolicy(), Debug: slog.Debug, Warn: slog.Warn}
 	if authorization != nil {
-		api := NewOAuthRefreshAPI(repo, cache, RefreshOptions{Platform: ProviderRefreshPlatformPolicy()})
+		api := NewOAuthRefreshAPI(repo, cache, RefreshOptions{})
 		executor := &OpenAITokenRefresher{Authorization: authorization}
 		source.Refresh = func(ctx context.Context, value *Record, window time.Duration) (*OAuthRefreshResult, error) {
 			return api.RefreshIfNeeded(ctx, value, executor, window)

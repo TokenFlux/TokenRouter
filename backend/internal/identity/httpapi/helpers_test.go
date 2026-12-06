@@ -133,12 +133,12 @@ func newOAuthCaptchaTestHandler(enabled bool) (*AuthenticationHandler, *oauthCap
 // start providers.
 func oauthStartHandlers() map[string]func(*AuthenticationHandler, *gin.Context) {
 	return map[string]func(*AuthenticationHandler, *gin.Context){
-		"github":   func(h *AuthenticationHandler, c *gin.Context) { h.GitHubOAuthStart(c) },
-		"google":   func(h *AuthenticationHandler, c *gin.Context) { h.GoogleOAuthStart(c) },
-		"linuxdo":  func(h *AuthenticationHandler, c *gin.Context) { h.LinuxDoOAuthStart(c) },
-		"dingtalk": func(h *AuthenticationHandler, c *gin.Context) { h.DingTalkOAuthStart(c) },
-		"wechat":   func(h *AuthenticationHandler, c *gin.Context) { h.WeChatOAuthStart(c) },
-		"oidc":     func(h *AuthenticationHandler, c *gin.Context) { h.OIDCOAuthStart(c) },
+		"github":   func(h *AuthenticationHandler, c *gin.Context) { h.Email.GitHubOAuthStart(c) },
+		"google":   func(h *AuthenticationHandler, c *gin.Context) { h.Email.GoogleOAuthStart(c) },
+		"linuxdo":  func(h *AuthenticationHandler, c *gin.Context) { h.LinuxDo.LinuxDoOAuthStart(c) },
+		"dingtalk": func(h *AuthenticationHandler, c *gin.Context) { h.DingTalk.DingTalkOAuthStart(c) },
+		"wechat":   func(h *AuthenticationHandler, c *gin.Context) { h.WeChat.WeChatOAuthStart(c) },
+		"oidc":     func(h *AuthenticationHandler, c *gin.Context) { h.OIDC.OIDCOAuthStart(c) },
 	}
 }
 

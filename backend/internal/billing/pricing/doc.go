@@ -25,8 +25,9 @@
 //   - media.go, image_unit_price.go, image_billing_size.go, and
 //     video_billing_resolution.go select media units, sizes, and fixed
 //     prices. video_quote.go exposes available video dimensions and defaults.
-//   - time.go and settings.go validate daily schedules and evaluate
-//     billing policy using supplied clocks and locations.
+//   - time.go and settings.go validate daily schedules, load cached
+//     pricing timezones, and evaluate billing policy using supplied
+//     clocks and locations.
 //   - provider_stats.go selects independent provider cost rules and
 //     computes their amounts.
 package pricing

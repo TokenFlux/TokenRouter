@@ -298,31 +298,15 @@ func (s *userUsageRepoCapture) ListWithFilters(ctx context.Context, params pagin
 	}, nil
 }
 
-// GetStatsWithFilters captures selectors and returns the configured shared
+// GetUserStatsWithFilters captures selectors and returns the configured shared
 // summary when present. Otherwise it returns an empty allocated summary,
 // allowing HTTP cases to observe filtering and user response selection.
-func (s *userUsageRepoCapture) GetStatsWithFilters(ctx context.Context, filters usage.UsageLogFilters) (*usage.UsageStats, error) {
+func (s *userUsageRepoCapture) GetUserStatsWithFilters(ctx context.Context, filters usage.UsageLogFilters) (*usage.UsageStats, error) {
 	s.statsFilters = filters
 	if s.stats != nil {
 		return s.stats, nil
 	}
 	return &usage.UsageStats{}, nil
-}
-
-// GetUsageTrendWithFilters captures the reduced legacy selector signature and
-// returns an empty trend result.
-func (s *userUsageRepoCapture) GetUsageTrendWithFilters(ctx context.Context, startTime, endTime time.Time, granularity string, userID, apiKeyID, providerID, groupID int64, model string, requestType *int16, stream *bool, billingType *int8) ([]usage.TrendDataPoint, error) {
-	s.trendFilters = usage.UsageLogFilters{
-		UserID:      userID,
-		APIKeyID:    apiKeyID,
-		ProviderID:  providerID,
-		GroupID:     groupID,
-		Model:       model,
-		RequestType: requestType,
-		Stream:      stream,
-		BillingType: billingType,
-	}
-	return []usage.TrendDataPoint{}, nil
 }
 
 // GetUsageTrendWithUsageFilters captures the complete selector set for user
@@ -332,25 +316,10 @@ func (s *userUsageRepoCapture) GetUsageTrendWithUsageFilters(_ context.Context, 
 	return []usage.TrendDataPoint{}, nil
 }
 
-// GetModelStatsWithFilters returns the configured shared model grouping for
-// user response assertions.
-func (s *userUsageRepoCapture) GetModelStatsWithFilters(ctx context.Context, startTime, endTime time.Time, userID, apiKeyID, providerID, groupID int64, requestType *int16, stream *bool, billingType *int8) ([]usage.ModelStat, error) {
+// GetModelStatsWithUsageFiltersBySource returns the configured shared model
+// grouping for user response assertions.
+func (s *userUsageRepoCapture) GetModelStatsWithUsageFiltersBySource(_ context.Context, _, _ time.Time, _ usage.UsageLogFilters, _ string) ([]usage.ModelStat, error) {
 	return s.modelStats, nil
-}
-
-// GetGroupStatsWithFilters captures reduced group selectors before returning
-// the configured grouping slice.
-func (s *userUsageRepoCapture) GetGroupStatsWithFilters(ctx context.Context, startTime, endTime time.Time, userID, apiKeyID, providerID, groupID int64, requestType *int16, stream *bool, billingType *int8) ([]usage.GroupStat, error) {
-	s.groupFilters = usage.UsageLogFilters{
-		UserID:      userID,
-		APIKeyID:    apiKeyID,
-		ProviderID:  providerID,
-		GroupID:     groupID,
-		RequestType: requestType,
-		Stream:      stream,
-		BillingType: billingType,
-	}
-	return s.groupStats, nil
 }
 
 // GetGroupStatsWithUsageFilters captures complete group selectors for user

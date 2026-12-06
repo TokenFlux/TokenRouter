@@ -39,8 +39,8 @@ vi.mock('vue-i18n', async () => {
   }
 })
 
-vi.mock('@/composables/usePersistedPageSize', () => ({
-  getPersistedPageSize: () => 20, // Persisted page-size substitute.
+vi.mock('@/utils/tablePreferences', () => ({
+  normalizeTablePageSize: () => 20, // Default page-size substitute.
 }))
 
 // BaseDialogStub exposes both dialog slots while keeping modal rendering independent of

@@ -75,7 +75,7 @@ func performGoogleOneTapRequest(t *testing.T, handler *authHTTPFixture, body str
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/oauth/google/one-tap", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	c.Request = req
-	handler.GoogleOneTap(c)
+	handler.Google.GoogleOneTap(c)
 	return recorder
 }
 

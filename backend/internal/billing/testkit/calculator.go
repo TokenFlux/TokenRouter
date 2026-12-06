@@ -8,7 +8,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
-	billingadapter "github.com/TokenFlux/TokenRouter/internal/billing/provider"
 	catalogprovider "github.com/TokenFlux/TokenRouter/internal/modelcatalog/provider"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 )
@@ -132,6 +131,6 @@ func Calculator(catalog *catalogprovider.Service, prices map[string]*pricing.Mod
 	}
 	return billing.NewCalculator(source, billing.CalculatorOptions{
 		Now:          timezone.NewCalendar(time.Local).Now,
-		LoadLocation: billingadapter.LoadPricingLocation,
+		LoadLocation: pricing.LoadPricingLocation,
 	})
 }

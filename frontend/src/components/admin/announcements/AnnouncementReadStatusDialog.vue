@@ -90,7 +90,7 @@ import { adminAPI } from '@/api/admin'
 import { formatDateTime } from '@/utils/format'
 import type { AnnouncementUserReadStatus } from '@/api/announcements.types'
 import type { Column } from '@/components/common/table/types'
-import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
+import { normalizeTablePageSize } from '@/utils/tablePreferences'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
 
 import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -136,11 +136,11 @@ const emit = defineEmits<{
 const loading = ref(false)
 const search = ref('')
 
-// pagination stores the server page metadata alongside the persisted initial page size
+// pagination stores the server page metadata alongside the configured initial page size
 // used by the table controls.
 const pagination = reactive({
   page: 1, // One-based result page.
-  page_size: getPersistedPageSize(), // Rows per page.
+  page_size: normalizeTablePageSize(), // Rows per page.
   total: 0, // Matching record count.
   pages: 0, // Available page count.
 })
@@ -192,7 +192,7 @@ let currentController: AbortController | null = null
 let searchDebounceTimer: number | null = null
 
 // resetDialogState clears rows, query text, and page metadata for the next opening. The
-// persisted page size stays available, while the sort returns to ascending email order.
+// active page size stays available, while the sort returns to ascending email order.
 function resetDialogState() {
   loading.value = false
   search.value = ''

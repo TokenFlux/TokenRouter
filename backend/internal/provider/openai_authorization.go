@@ -28,6 +28,29 @@ import (
 // signature authentication; authorization callbacks and the upstream exchange
 // determine accepted credentials.
 
+// OpenAISessionTTL limits PKCE session age for both lookups and periodic
+// eviction from the in-memory authorization store.
+const OpenAISessionTTL = 30 * time.Minute
+
+// OpenAIOAuthSession retains immutable PKCE proof and exchange parameters for
+// one authorization session.
+type OpenAIOAuthSession struct {
+	State        string `json:"state"`         // generated authorization state proof
+	CodeVerifier string `json:"code_verifier"` // stored PKCE verifier secret
+	// ClientID stores the authorization client's identity. Exchange trims it and
+	// uses the configured default when this session value is empty after trimming.
+	ClientID string `json:"client_id,omitempty"`
+	// ProxyURL records the resolved authorization proxy. A found input proxy
+	// overrides it during exchange; an absent lookup retains this stored URL.
+	ProxyURL string `json:"proxy_url,omitempty"`
+	// RedirectURI records the authorization redirect selected at URL generation.
+	// Exchange retains it unless its input supplies a nonempty override value.
+	RedirectURI string `json:"redirect_uri"`
+	// CreatedAt starts the entry's TTL calculation in Get and cleanup. Callers
+	// initialize it before publishing the immutable session pointer through Set.
+	CreatedAt time.Time `json:"created_at"`
+}
+
 // OpenAIAuthOptions supplies authorization defaults and callbacks used by the
 // shared OpenAI service.
 type OpenAIAuthOptions struct {
@@ -95,20 +118,26 @@ type OpenAIAuthorization struct {
 	// activity tracks accepted callbacks through completion and rejects registrations
 	// after stopping. Cancellation alone cannot force a callback to return or undo its effects.
 	activity operationActivity
-	// Sessions is borrowed and initialized for URL generation and exchange.
-	// Authorization owns starting and stopping its cleanup worker after operation tracking drains.
-	Sessions *OpenAISessionStore
+	// Sessions retains PKCE proof for URL generation and code exchange and is
+	// initialized by the constructor. Authorization owns starting and stopping
+	// its cleanup worker after operation tracking drains.
+	Sessions *AuthorizationSessionStore[OpenAIOAuthSession]
 	// Options is configured before concurrent use. Its callbacks and captured
 	// dependencies remain shared and need concurrency handling appropriate to their operations.
 	Options OpenAIAuthOptions
 }
 
-// NewOpenAIAuthorization stores the supplied sessions and callback options for
-// shared authorization work. Configure callbacks before concurrent use;
-// construction leaves session cleanup idle until Start is called and borrows
-// the supplied session store.
-func NewOpenAIAuthorization(sessions *OpenAISessionStore, options OpenAIAuthOptions) *OpenAIAuthorization {
-	return &OpenAIAuthorization{Sessions: sessions, Options: options}
+// NewOpenAIAuthorization retains callback options and creates idle session
+// storage for shared authorization work. Configure callbacks before concurrent
+// use; construction leaves session cleanup idle until Start is called.
+func NewOpenAIAuthorization(options OpenAIAuthOptions) *OpenAIAuthorization {
+	return &OpenAIAuthorization{
+		Sessions: NewAuthorizationSessionStore(
+			OpenAISessionTTL,
+			func(session *OpenAIOAuthSession) time.Time { return session.CreatedAt },
+		),
+		Options: options,
+	}
 }
 
 // openAIInt64Value returns the pointed value or zero when the optional ID is

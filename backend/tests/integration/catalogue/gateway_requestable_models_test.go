@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	pricingprovider "github.com/TokenFlux/TokenRouter/internal/billing/provider"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/qodermodel"
@@ -616,7 +616,7 @@ func TestResolveRequestableModels_PricingConfigQueryFailureKeepsProviderCandidat
 		ReadGroup: func(context.Context, int64) (*routing.Group, error) { return nil, nil },
 		Warn:      slog.Warn,
 		Now: time.
-			Now, LoadLocation: pricingprovider.
+			Now, LoadLocation: pricing.
 			LoadPricingLocation,
 	},
 	), nil)
@@ -637,7 +637,7 @@ func TestResolveRequestableModels_PricingConfigQueryFailureKeepsEmptyProviderPoo
 	}, nil, routing.PricingConfigOptions{
 		Warn: slog.Warn,
 		Now: time.
-			Now, LoadLocation: pricingprovider.
+			Now, LoadLocation: pricing.
 			LoadPricingLocation,
 	},
 	), nil)

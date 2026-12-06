@@ -24,6 +24,22 @@ import (
 // and wait for them; construction creates idle session cleanup, and Start
 // enables periodic expiry removal.
 
+// ClaudeAuthorizationSessionTTL bounds authorization proof reuse while Get
+// checks age and periodic cleanup removes expired entries.
+const ClaudeAuthorizationSessionTTL = 30 * time.Minute
+
+// ClaudeAuthorizationSession retains temporary OAuth proof and the selected
+// authorization request context.
+type ClaudeAuthorizationSession struct {
+	State        string `json:"state"`               // generated OAuth state proof
+	CodeVerifier string `json:"code_verifier"`       // stored PKCE verifier text
+	Scope        string `json:"scope"`               // selected OAuth scope text
+	ProxyURL     string `json:"proxy_url,omitempty"` // selected authorization proxy URL
+	// CreatedAt anchors lookup expiry and periodic removal. Keep it unchanged
+	// while the retained session is stored and read by the cleanup worker.
+	CreatedAt time.Time `json:"created_at"`
+}
+
 // ClaudeAuthorizationOptions supplies scope, PKCE, URL, proxy, and diagnostic
 // callbacks.
 type ClaudeAuthorizationOptions struct {
@@ -59,7 +75,7 @@ type ClaudeAuthorizationOptions struct {
 type ClaudeAuthorization struct {
 	// Store retains browser proof and is initialized by the constructor. Exchange
 	// consumes successful sessions, while Start enables periodic expiry removal.
-	Store  *ClaudeAuthorizationSessions
+	Store  *AuthorizationSessionStore[ClaudeAuthorizationSession]
 	Client ClaudeOAuthClient // configured upstream authorization client
 	// Options copies callback references at construction. Configure the shared
 	// service before operations and keep those callbacks stable during activity.
@@ -143,7 +159,14 @@ type ClaudeCookieAuthInput struct {
 // starts no cleanup, and callers later Start and StopContext its shared
 // lifecycle.
 func NewClaudeAuthorization(client ClaudeOAuthClient, options ClaudeAuthorizationOptions) *ClaudeAuthorization {
-	return &ClaudeAuthorization{Store: NewClaudeAuthorizationSessions(), Client: client, Options: options}
+	return &ClaudeAuthorization{
+		Store: NewAuthorizationSessionStore(
+			ClaudeAuthorizationSessionTTL,
+			func(session *ClaudeAuthorizationSession) time.Time { return session.CreatedAt },
+		),
+		Client:  client,
+		Options: options,
+	}
 }
 
 // Start enables periodic session cleanup for this authorization service.

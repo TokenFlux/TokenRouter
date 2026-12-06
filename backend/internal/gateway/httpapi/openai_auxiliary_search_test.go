@@ -336,7 +336,7 @@ func TestForwardAlphaSearchPATBackfillsMissingChatGPTAccountMetadata(t *testing.
 		Header:     http.Header{"Content-Type": []string{"application/json"}},
 		Body:       io.NopCloser(strings.NewReader(`{"output":"search result"}`)),
 	}}
-	oauthService := providercore.NewOpenAIAuthorization(providercore.NewOpenAISessionStore(), provideradapter.OpenAIAuthorizationOptions(&provideradapter.OpenAIAuthorizationDependencies{WhoamiURL: whoamiServer.URL}))
+	oauthService := providercore.NewOpenAIAuthorization(provideradapter.OpenAIAuthorizationOptions(&provideradapter.OpenAIAuthorizationDependencies{WhoamiURL: whoamiServer.URL}))
 	t.Cleanup(func() { require.NoError(t, oauthService.StopContext(context.Background())) })
 	oauthService.Start()
 	repo := &alphaSearchProviderStateRepo{}

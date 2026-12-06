@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 )
@@ -27,7 +28,7 @@ func TestEntryRequestRecordsTracksRetryAndRejectedTurns(t *testing.T) {
 	first.finish(root, TurnCapture{Turn: 1, Err: errors.New("retry")}, 9, "openai", true)
 	retry := session.attempt()
 	require.Equal(t, firstID, telemetry.RequestIDValue(retry.context(root, 1)))
-	retry.finish(root, TurnCapture{Turn: 1, Result: &ForwardResult{RequestID: "response", OpenAIWSMode: true, UpstreamTerminalEvent: "response.completed"}}, 10, "openai", false)
+	retry.finish(root, TurnCapture{Turn: 1, Result: &forward.OpenAIResult{RequestID: "response", OpenAIWSMode: true, UpstreamTerminalEvent: "response.completed"}}, 10, "openai", false)
 	secondID := telemetry.RequestIDValue(retry.context(root, 2))
 	require.NotEqual(t, firstID, secondID)
 	session.close()
@@ -65,7 +66,7 @@ func TestEntryPerformanceKeepsUsageAttemptOwnership(t *testing.T) {
 	performance := timing.BeginPerformance(secondContext, 20, time.Now())
 	require.Equal(t, int64(2), performance.Values["attempt_number"])
 	require.Equal(t, timing.FirstEvent, performance.Mode)
-	second.finish(root, TurnCapture{Turn: 1, Result: &ForwardResult{OpenAIWSMode: true, UpstreamTerminalEvent: "response.completed", Timings: performance}}, 20, "openai", false)
+	second.finish(root, TurnCapture{Turn: 1, Result: &forward.OpenAIResult{OpenAIWSMode: true, UpstreamTerminalEvent: "response.completed", Timings: performance}}, 20, "openai", false)
 	require.Len(t, saved[requestID].Attempts, 2)
 	require.Equal(t, "failed", saved[requestID].Attempts[0].Outcome)
 	require.Contains(t, saved[requestID].Attempts[0].Reason, "connection failed")
@@ -100,7 +101,7 @@ func TestEntryPerformanceAverageSpeedAcrossRetryAndTurns(t *testing.T) {
 		require.Equal(t, int64(5000), performance.Values["upstream_started_ms"])
 		require.Equal(t, 10.0, *performance.TPS(20))
 		require.Nil(t, failed.TPS(20))
-		second.finish(root, TurnCapture{Turn: 1, Result: &ForwardResult{OpenAIWSMode: true, UpstreamTerminalEvent: "response.completed", Timings: performance}}, 20, "openai", false)
+		second.finish(root, TurnCapture{Turn: 1, Result: &forward.OpenAIResult{OpenAIWSMode: true, UpstreamTerminalEvent: "response.completed", Timings: performance}}, 20, "openai", false)
 		nextContext := second.context(root, 2)
 		next := timing.BeginPerformance(nextContext, 20, time.Now())
 		time.Sleep(500 * time.Millisecond)
@@ -110,7 +111,7 @@ func TestEntryPerformanceAverageSpeedAcrossRetryAndTurns(t *testing.T) {
 		require.Equal(t, int64(0), next.Values["upstream_started_ms"])
 		require.Equal(t, 40.0, *next.TPS(20))
 		require.Equal(t, 10.0, *performance.TPS(20))
-		second.finish(root, TurnCapture{Turn: 2, Result: &ForwardResult{OpenAIWSMode: true, UpstreamTerminalEvent: "response.completed", Timings: next}}, 20, "openai", false)
+		second.finish(root, TurnCapture{Turn: 2, Result: &forward.OpenAIResult{OpenAIWSMode: true, UpstreamTerminalEvent: "response.completed", Timings: next}}, 20, "openai", false)
 		session.close()
 	})
 }
@@ -154,7 +155,7 @@ func TestEntryHTTPAttemptsKeepOneOrdinal(t *testing.T) {
 			status = 503
 		}
 		timing.ObserveResponse(exchange, &http.Response{StatusCode: status, Header: http.Header{"X-Custom": {"upstream"}}})
-		capture := TurnCapture{Turn: 1, Result: &ForwardResult{RequestAttempt: ref, RequestID: "resp_bridge", ResponseID: "resp_bridge", OpenAIWSMode: true, UpstreamTerminalEvent: "response.completed", Timings: performance}}
+		capture := TurnCapture{Turn: 1, Result: &forward.OpenAIResult{RequestAttempt: ref, RequestID: "resp_bridge", ResponseID: "resp_bridge", OpenAIWSMode: true, UpstreamTerminalEvent: "response.completed", Timings: performance}}
 		if failed {
 			capture.Result = nil
 			capture.Err = errors.New("first transport failed")

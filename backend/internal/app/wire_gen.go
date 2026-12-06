@@ -177,6 +177,7 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	userAttributeDefinitionRepository := postgres2.NewUserAttributeDefinitionRepository(client)
 	userAttributeValueRepository := postgres2.NewUserAttributeValueRepository(client)
 	userAttributeService := identity.NewUserAttributeService(userAttributeDefinitionRepository, userAttributeValueRepository)
+	authenticationHandler := provideAuthenticationHTTP(appIdentityAuthGraph, userService, cfg, appIdentityAuthSettings, backendMode, publicService, promoService, redeemService, totpService, userAttributeService, tasks)
 	registry := providePaymentRegistry()
 	encryptionKey, err := providePaymentEncryptionKey(cfg)
 	if err != nil {
@@ -185,8 +186,8 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	defaultLoadBalancer := providePaymentLoadBalancer(instanceStore, encryptionKey)
 	configService := providePaymentConfigCore(instanceStore, store, encryptionKey, plans)
 	runtime := providePaymentRuntime(client, registry, defaultLoadBalancer, redeemService, subscriptionService, affiliateService, notificationEmailService, instanceStore, groupStore, userStore, configService, encryptionKey, oAuthSettings, tasks, calendar, cfg)
-	appIdentityHTTP := provideIdentityHTTP(appIdentityAuthGraph, userService, cfg, appIdentityAuthSettings, backendMode, publicService, promoService, redeemService, totpService, userAttributeService, tasks, runtime)
-	appAuthRouteMount := provideAuthRouteMount(marketplaceHandler, publicHandler, handler, passkeyHandler, appIdentityHTTP)
+	weChatPaymentHandler := provideWeChatPaymentHTTP(authenticationHandler, runtime)
+	appAuthRouteMount := provideAuthRouteMount(marketplaceHandler, publicHandler, handler, passkeyHandler, authenticationHandler, weChatPaymentHandler)
 	userHandler := providePromotionUserHTTP(affiliateService)
 	subscriptionHandler := httpapi.NewSubscriptionHandler(subscriptionService)
 	announcementRepository := postgres5.NewAnnouncementRepository(client)

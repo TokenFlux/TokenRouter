@@ -73,15 +73,37 @@ type UsageLogRepository interface {
 	// GetDashboardStats returns global entity counts, recorded totals, activity,
 	// and recent request rates.
 	GetDashboardStats(ctx context.Context) (*DashboardStats, error)
+	// GetDashboardStatsWithRange restricts the Total usage fields to the supplied
+	// half-open range when aggregation is disabled. Today, current-hour, and
+	// entity counters retain their repository windows.
+	GetDashboardStatsWithRange(ctx context.Context, start, end time.Time) (*DashboardStats, error)
+	// GetDashboardPublicStats returns homepage token and user counters using the
+	// requested data-source choice. Callers supply retention bounds for raw usage
+	// totals; the PostgreSQL reader uses its calendar separately for today's tokens.
+	GetDashboardPublicStats(ctx context.Context, start, end time.Time, useAggregates bool) (*DashboardPublicStats, error)
 	// GetUsageTrendWithFilters returns usage buckets over the supplied half-open
 	// range with the base scalar selectors. Nil request selectors leave them
-	// unrestricted; richer scopes require the unified-filter capability.
+	// unrestricted; richer scopes use GetUsageTrendWithUsageFilters.
 	GetUsageTrendWithFilters(ctx context.Context, startTime, endTime time.Time, granularity string, userID, apiKeyID, providerID, groupID int64, model string, requestType *int16, stream *bool, billingType *int8) ([]TrendDataPoint, error)
+	// GetUsageTrendWithUsageFilters accepts a half-open range and unified
+	// selectors carrying team, personal, owned-team, and request-ID fields beyond
+	// the base signature. Unknown granularities use daily formatting in
+	// PostgreSQL; when other filters allow its legacy dashboard-bucket path,
+	// PostgreSQL can return those buckets before applying RequestID.
+	GetUsageTrendWithUsageFilters(ctx context.Context, startTime, endTime time.Time, granularity string, filters UsageLogFilters) ([]TrendDataPoint, error)
 	// GetModelStatsWithFilters groups matching records by their internal
 	// request-model dimension. It reads the supplied half-open range and base scalar
 	// selectors, with optional request-type filtering taking precedence over
 	// legacy stream filtering.
 	GetModelStatsWithFilters(ctx context.Context, startTime, endTime time.Time, userID, apiKeyID, providerID, groupID int64, requestType *int16, stream *bool, billingType *int8) ([]ModelStat, error)
+	// GetModelStatsWithFiltersBySource groups records by the selected requested,
+	// upstream, or mapping model dimension under the base scalar selectors.
+	// PostgreSQL uses requested-model grouping for an unrecognized source value.
+	GetModelStatsWithFiltersBySource(ctx context.Context, startTime, endTime time.Time, userID, apiKeyID, providerID, groupID int64, requestType *int16, stream *bool, billingType *int8, source string) ([]ModelStat, error)
+	// GetModelStatsWithUsageFiltersBySource returns model totals for a selected
+	// dimension and unified filters carrying scope restrictions beyond the base
+	// scalar method. Callers normalize source before invoking this query.
+	GetModelStatsWithUsageFiltersBySource(ctx context.Context, startTime, endTime time.Time, filters UsageLogFilters, source string) ([]ModelStat, error)
 	// GetEndpointStatsWithFilters groups matching records by the inbound endpoint
 	// in the supplied half-open range. Empty endpoint values group as unknown;
 	// ActualCost continues to mean user charges when provider filtering is
@@ -95,6 +117,11 @@ type UsageLogRepository interface {
 	// and base selectors. PostgreSQL reads current group names for presentation,
 	// with an absent group ID represented by the zero group.
 	GetGroupStatsWithFilters(ctx context.Context, startTime, endTime time.Time, userID, apiKeyID, providerID, groupID int64, requestType *int16, stream *bool, billingType *int8) ([]GroupStat, error)
+	// GetGroupStatsWithUsageFilters returns group totals for a range with unified
+	// selectors carrying team, personal, owned-team, and request-ID restrictions.
+	// PostgreSQL's model text selector uses the request-model dimension regardless
+	// of the supplied ModelFilterSource.
+	GetGroupStatsWithUsageFilters(ctx context.Context, startTime, endTime time.Time, filters UsageLogFilters) ([]GroupStat, error)
 	// GetUserBreakdownStats ranks billing-user totals within the selected model,
 	// group, or endpoint restrictions. A positive limit bounds rows; nonpositive
 	// limits leave the result unlimited, and invalid sort labels select
@@ -162,6 +189,10 @@ type UsageLogRepository interface {
 	// summary failure fails the request; individual endpoint failures can return
 	// empty charts, so their absence does not establish zero endpoint traffic.
 	GetStatsWithFilters(ctx context.Context, filters UsageLogFilters) (*UsageStats, error)
+	// GetUserStatsWithFilters returns the user summary under the supplied unified
+	// scope. Its PostgreSQL implementation skips upstream endpoint and path-detail
+	// queries, and the HTTP caller also removes provider cost from the response.
+	GetUserStatsWithFilters(ctx context.Context, filters UsageLogFilters) (*UsageStats, error)
 
 	// GetProviderUsageStats returns daily provider history, cost summaries, and
 	// model and endpoint totals. Its daily averages divide by populated history

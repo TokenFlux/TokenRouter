@@ -5,7 +5,7 @@ import (
 	"log/slog"
 	"time"
 
-	pricingprovider "github.com/TokenFlux/TokenRouter/internal/billing/provider"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
@@ -255,7 +255,7 @@ func (m *PricingConfigRepositoryStub) ReplaceModelPricing(ctx context.Context, p
 // a production repository because the read adapter's other repository methods
 // reach its nil embedded repository.
 func NewConfigServiceFixture(repo *PricingConfigRepositoryStub) *routing.PricingConfigService {
-	return NewPricingConfigService(repo, nil, routing.PricingConfigOptions{Warn: slog.Warn, Now: time.Now, LoadLocation: pricingprovider.LoadPricingLocation})
+	return NewPricingConfigService(repo, nil, routing.PricingConfigOptions{Warn: slog.Warn, Now: time.Now, LoadLocation: pricing.LoadPricingLocation})
 }
 
 // StandardPricingConfigRepository supplies one configuration and platform map

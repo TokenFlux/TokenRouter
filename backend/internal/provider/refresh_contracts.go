@@ -2,7 +2,6 @@ package provider
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"time"
 )
@@ -11,9 +10,9 @@ import (
 // shared refresh coordinator.
 // OAuth refresh reads the current provider before exchange and checks separate
 // storage capabilities before saving the result. Executors decide platform
-// eligibility and expiry, the optional cache supplies distributed locking, and
-// platform policy attaches Grok-specific failure information. Construction
-// supplies defaults and leaves exchange work to coordinator entry points.
+// eligibility and expiry, while the optional cache supplies distributed
+// locking. Construction supplies default lease, clock, and logging callbacks
+// and leaves exchange work to coordinator entry points.
 
 // RefreshRepository loads persisted provider state for refresh eligibility and
 // identity checks.
@@ -69,25 +68,13 @@ type RefreshCache interface {
 	DeleteAccessToken(context.Context, string) error
 }
 
-// RefreshPlatformPolicy supplies platform-specific eligibility and error
-// classification callbacks.
-type RefreshPlatformPolicy struct {
-	Eligibility         func(*Record) error // request-side Grok eligibility check
-	MissingRefreshToken func() error        // missing Grok credential error
-	// attempted credential error wrapper
-	SnapshotError      func(error, *Record) error
-	ConfigurationError func(error) error // shared configuration error wrapper
-	ContainmentError   func(error) error // uncertain Grok persistence wrapper
-}
-
-// RefreshOptions supplies the clock, lock budget, logging, and platform policy.
+// RefreshOptions supplies the clock, lock budget, and logging callbacks.
 type RefreshOptions struct {
-	LockTTL  time.Duration         // distributed refresh lease duration
-	Now      func() time.Time      // credential version stamp clock
-	Warn     func(string, ...any)  // degraded operation logging callback
-	Info     func(string, ...any)  // recovered race logging callback
-	Error    func(string, ...any)  // failed persistence logging callback
-	Platform RefreshPlatformPolicy // platform eligibility and error callbacks
+	LockTTL time.Duration        // distributed refresh lease duration
+	Now     func() time.Time     // credential version stamp clock
+	Warn    func(string, ...any) // degraded operation logging callback
+	Info    func(string, ...any) // recovered race logging callback
+	Error   func(string, ...any) // failed persistence logging callback
 }
 
 // OAuthRefreshResult reports exchange completion, lock contention and the
@@ -123,9 +110,8 @@ type OAuthRefreshAPI struct {
 
 // NewOAuthRefreshAPI captures the provider reader and optional distributed cache
 // for coordinated exchanges. Nonpositive LockTTL selects sixty seconds, nil Now
-// selects time.Now, and nil logging callbacks become no-ops. Missing platform
-// callbacks become error suppliers or pass-through wrappers, and construction
-// starts no background work.
+// selects time.Now, and nil logging callbacks become no-ops. Construction starts
+// no background work.
 func NewOAuthRefreshAPI(repo RefreshRepository, cache RefreshCache, options RefreshOptions) *OAuthRefreshAPI {
 	if options.LockTTL <= 0 {
 		options.LockTTL = defaultRefreshLockTTL
@@ -142,21 +128,6 @@ func NewOAuthRefreshAPI(repo RefreshRepository, cache RefreshCache, options Refr
 	}
 	if options.Error == nil {
 		options.Error = noop
-	}
-	if options.Platform.Eligibility == nil {
-		options.Platform.Eligibility = func(*Record) error { return errors.New("oauth refresh request eligibility policy is not configured") }
-	}
-	if options.Platform.MissingRefreshToken == nil {
-		options.Platform.MissingRefreshToken = func() error { return errors.New("refresh token is missing") }
-	}
-	if options.Platform.SnapshotError == nil {
-		options.Platform.SnapshotError = func(err error, _ *Record) error { return err }
-	}
-	if options.Platform.ConfigurationError == nil {
-		options.Platform.ConfigurationError = func(err error) error { return err }
-	}
-	if options.Platform.ContainmentError == nil {
-		options.Platform.ContainmentError = func(err error) error { return err }
 	}
 	return &OAuthRefreshAPI{providerRepo: repo, tokenCache: cache, lockTTL: options.LockTTL, options: options}
 }

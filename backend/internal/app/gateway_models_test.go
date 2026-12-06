@@ -16,7 +16,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	pricingprovider "github.com/TokenFlux/TokenRouter/internal/billing/provider"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -341,7 +341,7 @@ func newGatewayModelsPricingConfigServiceForTest(groupID int64, platform string,
 	}
 	return testkit.NewPricingConfigService(repo, nil, routing.PricingConfigOptions{
 		Warn: slog.Warn,
-		Now:  time.Now, LoadLocation: pricingprovider.
+		Now:  time.Now, LoadLocation: pricing.
 			LoadPricingLocation,
 	},
 	)

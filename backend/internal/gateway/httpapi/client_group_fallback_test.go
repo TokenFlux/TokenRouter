@@ -125,7 +125,7 @@ func TestClientGroupFallbackPrecedesPoliciesAndExecution(t *testing.T) {
 			case "chat":
 				NewBoundOpenAITextHandler(OpenAITextOptions{}, openai, prompt, executor).ChatCompletions(c)
 			case "forced_messages":
-				NewBoundMessagesHandler(MessagesHTTPOptions{}, messages, prompt, concurrency, executor).Messages(c)
+				NewMessagesHandler(MessagesHTTPOptions{}, messages, prompt, concurrency, executor).Messages(c)
 			case "gemini":
 				c.Params = gin.Params{{Key: "modelAction", Value: "/client-model:generateContent"}}
 				NewBoundGeminiNativeHandler(GeminiNativeOptions{}, messages, GeminiHTTPBindings{SafeModelSegment: func(string) bool { return true }}, prompt, concurrency, func() string { return "new" }, executor).GeminiV1BetaModels(c)
@@ -266,10 +266,10 @@ func TestClientGroupFallbackKeepsDetectedClaudeInOriginalGroup(t *testing.T) {
 	c, _ := prefaceContext("")
 	key := &apikey.APIKey{Group: &routing.Group{ID: 10, ClaudeCodeOnly: true}}
 	c.Request = c.Request.WithContext(requeststate.SetClaudeCodeClient(c.Request.Context(), true))
-	backend := messagesHTTPBackend{bindings: MessagesBindings{ClientGroupFallback: func(context.Context, *apikey.APIKey, protocol.ProtocolID) (*apikey.APIKey, *billing.UserSubscription, error) {
+	backend := MessagesBindings{ClientGroupFallback: func(context.Context, *apikey.APIKey, protocol.ProtocolID) (*apikey.APIKey, *billing.UserSubscription, error) {
 		t.Fatal("已识别 Claude Code 不应回退")
 		return nil, nil, nil
-	}}}
+	}}
 	resolved, err := resolveClientGroupForRequest(c, backend, key, protocol.ProtocolAnthropicMessages)
 	require.NoError(t, err)
 	require.Same(t, key, resolved)

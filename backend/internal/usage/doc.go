@@ -12,9 +12,9 @@
 // log*.go, request_type.go, request_source.go and views.go define records, query results and
 // loaded display relations. system_usage.go prices internal observations and
 // submits immutable records to provider-only settlement.
-// repository.go, query_readers.go and options.go
-// define storage capabilities and construction inputs. dashboard*.go and
-// query_cache.go own query caches and aggregation work.
+// repository.go and options.go define storage capabilities and construction
+// inputs. dashboard*.go and query_cache.go own query caches and aggregation
+// work.
 // analytics_aggregation.go and aggregation_state.go define rollup storage and
 // field-specific progress updates. cleanup*.go covers task creation,
 // cancellation and execution. export*.go manages persisted CSV export tasks,

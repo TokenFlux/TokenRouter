@@ -976,7 +976,7 @@ func newClaudeTokenSourceContract(cache AccessTokenCache) *ClaudeTokenSource {
 func newClaudeRefreshSourceFixture(repo *claudeProviderRepoStub, cache *claudeTokenCacheStub, authorization *claudeOAuthServiceStub) *ClaudeTokenSource {
 	source := &ClaudeTokenSource{Options: ClaudeTokenOptions{Repository: repo, Cache: cache, Policy: ClaudeProviderRefreshPolicy(), Debug: slog.Debug, Warn: slog.Warn}}
 	if authorization != nil {
-		api := NewOAuthRefreshAPI(repo, cache, RefreshOptions{Platform: ProviderRefreshPlatformPolicy()})
+		api := NewOAuthRefreshAPI(repo, cache, RefreshOptions{})
 		executor := claudeExchangeFixture{authorization}
 		source.Options.Refresh = func(ctx context.Context, value *Record, window time.Duration) (*OAuthRefreshResult, error) {
 			return api.RefreshIfNeeded(ctx, value, executor, window)

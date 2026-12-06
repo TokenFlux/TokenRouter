@@ -103,7 +103,7 @@ func TestWeChatAuthorizationCallbacksPreserveBrowserCookies(t *testing.T) {
 				if flow.mode == "mp" {
 					handler.WeChatPaymentOAuthStart(c)
 				} else {
-					handler.WeChatOAuthStart(c)
+					handler.WeChat.WeChatOAuthStart(c)
 				}
 				authorizeURL := recorder.Header().Get("Location")
 				if flow.method == http.MethodPost {
@@ -137,7 +137,7 @@ func TestWeChatAuthorizationCallbacksPreserveBrowserCookies(t *testing.T) {
 				if flow.mode == "mp" {
 					handler.WeChatPaymentOAuthCallback(callbackContext)
 				} else {
-					handler.WeChatOAuthCallback(callbackContext)
+					handler.WeChat.WeChatOAuthCallback(callbackContext)
 				}
 				require.Equal(t, http.StatusFound, callbackRecorder.Code, callbackRecorder.Body.String())
 				if flow.mode == "mp" {
@@ -183,7 +183,7 @@ func TestWeChatOAuthStartRedirectsAndSetsPendingCookies(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/auth/oauth/wechat/start?mode=open&redirect=/billing", nil)
 	c.Request.Host = "api.example.com"
 
-	handler.WeChatOAuthStart(c)
+	handler.WeChat.WeChatOAuthStart(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	location := recorder.Header().Get("Location")
@@ -223,7 +223,7 @@ func TestWeChatOAuthStart_AllowsOpenModeWhenBothCapabilitiesEnabled(t *testing.T
 	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/auth/oauth/wechat/start?mode=open&redirect=/billing", nil)
 	c.Request.Host = "api.example.com"
 
-	handler.WeChatOAuthStart(c)
+	handler.WeChat.WeChatOAuthStart(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	location := recorder.Header().Get("Location")
@@ -280,7 +280,7 @@ func TestWeChatOAuthCallbackCreatesPendingSessionForUnifiedFlow(t *testing.T) {
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-123"))
 	c.Request = req
 
-	handler.WeChatOAuthCallback(c)
+	handler.WeChat.WeChatOAuthCallback(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	require.Equal(t, "/auth/wechat/callback", recorder.Header().Get("Location"))
@@ -350,7 +350,7 @@ func TestWeChatOAuthCallbackFallsBackToOpenIDWhenUnionIDMissingInSingleChannelMo
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-123"))
 	c.Request = req
 
-	handler.WeChatOAuthCallback(c)
+	handler.WeChat.WeChatOAuthCallback(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	require.Equal(t, "https://app.example.com/auth/wechat/callback", recorder.Header().Get("Location"))
@@ -436,7 +436,7 @@ func TestWeChatOAuthCallbackCreatesLoginPendingSessionForExistingIdentityUserWit
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-123"))
 	c.Request = req
 
-	handler.WeChatOAuthCallback(c)
+	handler.WeChat.WeChatOAuthCallback(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	require.Equal(t, "https://app.example.com/auth/wechat/callback", recorder.Header().Get("Location"))
@@ -524,7 +524,7 @@ func TestWeChatOAuthCallbackRejectsDisabledExistingIdentityUser(t *testing.T) {
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-disabled"))
 	c.Request = req
 
-	handler.WeChatOAuthCallback(c)
+	handler.WeChat.WeChatOAuthCallback(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	require.Nil(t, findCookie(recorder.Result().Cookies(), identityhttp.OauthPendingSessionCookieName))
@@ -765,7 +765,7 @@ func TestWeChatOAuthCallbackBindUsesUnionCanonicalIdentityAcrossChannels(t *test
 			req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-123"))
 			c.Request = req
 
-			handler.WeChatOAuthCallback(c)
+			handler.WeChat.WeChatOAuthCallback(c)
 
 			require.Equal(t, http.StatusFound, recorder.Code)
 			require.Equal(t, "/auth/wechat/callback", recorder.Header().Get("Location"))
@@ -874,7 +874,7 @@ func TestWeChatOAuthCallbackBindRejectsCanonicalOwnershipConflict(t *testing.T) 
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-123"))
 	c.Request = req
 
-	handler.WeChatOAuthCallback(c)
+	handler.WeChat.WeChatOAuthCallback(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	require.Nil(t, findCookie(recorder.Result().Cookies(), identityhttp.OauthPendingSessionCookieName))
@@ -973,7 +973,7 @@ func TestWeChatOAuthCallbackBindRejectsChannelOwnershipConflict(t *testing.T) {
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-123"))
 	c.Request = req
 
-	handler.WeChatOAuthCallback(c)
+	handler.WeChat.WeChatOAuthCallback(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	require.Nil(t, findCookie(recorder.Result().Cookies(), identityhttp.OauthPendingSessionCookieName))
@@ -1061,7 +1061,7 @@ func TestWeChatOAuthCallbackBindRejectsLegacyProviderKeyOwnershipConflict(t *tes
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-123"))
 	c.Request = req
 
-	handler.WeChatOAuthCallback(c)
+	handler.WeChat.WeChatOAuthCallback(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	require.Nil(t, findCookie(recorder.Result().Cookies(), identityhttp.OauthPendingSessionCookieName))
@@ -1127,7 +1127,7 @@ func TestCompleteWeChatOAuthRegistrationAfterInvitationPendingSessionReturnsPend
 	callbackReq.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-123"))
 	callbackCtx.Request = callbackReq
 
-	handler.WeChatOAuthCallback(callbackCtx)
+	handler.WeChat.WeChatOAuthCallback(callbackCtx)
 
 	require.Equal(t, http.StatusFound, callbackRecorder.Code)
 	require.Equal(t, "/auth/wechat/callback", callbackRecorder.Header().Get("Location"))
@@ -1151,7 +1151,7 @@ func TestCompleteWeChatOAuthRegistrationAfterInvitationPendingSessionReturnsPend
 	completeReq.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("browser-123")})
 	completeCtx.Request = completeReq
 
-	handler.CompleteWeChatOAuthRegistration(completeCtx)
+	handler.WeChat.CompleteWeChatOAuthRegistration(completeCtx)
 
 	require.Equal(t, http.StatusOK, completeRecorder.Code)
 	responseData := decodeJSONBody(t, completeRecorder)
@@ -1238,7 +1238,7 @@ func TestCompleteWeChatOAuthRegistrationBindsIdentityWithoutAdoptionFlags(t *tes
 	completeReq.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("wechat-browser-no-adoption")})
 	completeCtx.Request = completeReq
 
-	handler.CompleteWeChatOAuthRegistration(completeCtx)
+	handler.WeChat.CompleteWeChatOAuthRegistration(completeCtx)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	responseData := decodeJSONBody(t, recorder)
@@ -1337,7 +1337,7 @@ func TestWeChatOAuthCallbackRepairsLegacyOpenIDOnlyIdentity(t *testing.T) {
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-123"))
 	c.Request = req
 
-	handler.WeChatOAuthCallback(c)
+	handler.WeChat.WeChatOAuthCallback(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	require.Equal(t, "/auth/wechat/callback", recorder.Header().Get("Location"))
@@ -1438,7 +1438,7 @@ func TestCompleteWeChatOAuthRegistrationRejectsAdoptExistingUserSession(t *testi
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("wechat-invalid-browser")})
 	completeCtx.Request = req
 
-	handler.CompleteWeChatOAuthRegistration(completeCtx)
+	handler.WeChat.CompleteWeChatOAuthRegistration(completeCtx)
 
 	require.Equal(t, http.StatusBadRequest, recorder.Code)
 
@@ -1492,7 +1492,7 @@ func TestCompleteWeChatOAuthRegistrationReturnsPendingSessionWhenChoiceStillRequ
 	req.AddCookie(&http.Cookie{Name: identityhttp.OauthPendingBrowserCookieName, Value: identityhttp.EncodeCookieValue("wechat-choice-browser")})
 	completeCtx.Request = req
 
-	handler.CompleteWeChatOAuthRegistration(completeCtx)
+	handler.WeChat.CompleteWeChatOAuthRegistration(completeCtx)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	responseData := decodeJSONBody(t, recorder)
@@ -1576,7 +1576,7 @@ func TestWeChatOAuthCallbackRepairsLegacyProviderKeyCanonicalIdentity(t *testing
 	req.AddCookie(encodedCookie(identityhttp.OauthPendingBrowserCookieName, "browser-123"))
 	c.Request = req
 
-	handler.WeChatOAuthCallback(c)
+	handler.WeChat.WeChatOAuthCallback(c)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	require.Equal(t, "/auth/wechat/callback", recorder.Header().Get("Location"))

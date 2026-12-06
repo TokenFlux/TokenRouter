@@ -15,6 +15,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -416,11 +417,11 @@ func (s *OpenAIWebSocketExecutor) executeWSIngressAdapter(
 			}
 			return s.resolveGrokWSCacheIdentity(turnContext, c, provider, body, model)
 		},
-		BridgeFn: func(ctx context.Context, input gatewayws.ClientPayload, body []byte, identity string, turn int) (*gatewayws.ForwardResult, error) {
+		BridgeFn: func(ctx context.Context, input gatewayws.ClientPayload, body []byte, identity string, turn int) (*forward.OpenAIResult, error) {
 			if hooks != nil && hooks.ContextForTurn != nil {
 				ctx = hooks.ContextForTurn(turn)
 			}
-			result, err := s.proxyOpenAIWSHTTPBridgeTurn(ctx, c, wsHTTPBridgeTurnInput{
+			return s.proxyOpenAIWSHTTPBridgeTurn(ctx, c, wsHTTPBridgeTurnInput{
 				Provider:          provider,
 				Token:             token,
 				Payload:           body,
@@ -435,7 +436,6 @@ func (s *OpenAIWebSocketExecutor) executeWSIngressAdapter(
 				WriteClient:       writeClientMessage,
 				RouterMatch:       []egress.TLSFingerprintRouterMatchResult{tlsRouterMatch},
 			})
-			return gatewayprovider.ProjectWSResult(result), err
 		},
 		SetStateFn: func(turnState, sessionHash string) {
 			if turnState != "" && c != nil && c.Request != nil {
@@ -456,7 +456,7 @@ func (s *OpenAIWebSocketExecutor) executeWSIngressAdapter(
 			}
 			return &wsIngressLease{lease}, nil
 		},
-		RelayFn: func(turn int, lease gatewayws.ConnLease, input gatewayws.ClientPayload) (*gatewayws.ForwardResult, error) {
+		RelayFn: func(turn int, lease gatewayws.ConnLease, input gatewayws.ClientPayload) (*forward.OpenAIResult, error) {
 			turnCtx := ctx
 			if hooks != nil && hooks.ContextForTurn != nil {
 				if resolved := hooks.ContextForTurn(turn); resolved != nil {

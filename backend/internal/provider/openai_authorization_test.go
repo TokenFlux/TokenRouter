@@ -29,10 +29,8 @@ import (
 // stops cleanup, rejects later work and leaves the failed exchange's session
 // proof available.
 func TestOpenAIAuthorizationStopWaitsForExchange(t *testing.T) {
-	store := NewOpenAISessionStore()
-	require.False(t, store.runtimeStarted)
 	entered := make(chan struct{})
-	service := NewOpenAIAuthorization(store, OpenAIAuthOptions{
+	service := NewOpenAIAuthorization(OpenAIAuthOptions{
 		Exchange: func(ctx context.Context, _ string, _ string, _ string, _ string, _ string, _ int64) (*openai.OAuthTokenResponse, error) {
 			// Signal accepted exchange work before waiting for cancellation, so Stop
 			// must cancel this callback and observe its return before session cleanup ends.
@@ -41,6 +39,8 @@ func TestOpenAIAuthorizationStopWaitsForExchange(t *testing.T) {
 			return nil, ctx.Err()
 		},
 	})
+	store := service.Sessions
+	require.False(t, store.runtimeStarted)
 	store.Set("fixture", &OpenAIOAuthSession{State: "state", ClientID: "client", CreatedAt: time.Now()})
 	service.Start()
 	service.Start()
@@ -69,10 +69,9 @@ func TestOpenAIAuthorizationStopWaitsForExchange(t *testing.T) {
 // prevents cleanup restart and retains that timeout after the callback is
 // released and its caller finishes.
 func TestOpenAIAuthorizationStopReportsUnfinishedExchange(t *testing.T) {
-	store := NewOpenAISessionStore()
 	entered := make(chan struct{})
 	release := make(chan struct{})
-	service := NewOpenAIAuthorization(store, OpenAIAuthOptions{
+	service := NewOpenAIAuthorization(OpenAIAuthOptions{
 		Exchange: func(context.Context, string, string, string, string, string, int64) (*openai.OAuthTokenResponse, error) {
 			// Signal exchange entry but keep the callback blocked on release, making
 			// shutdown expiry observable while cancellation alone cannot finish this fixture.
@@ -81,6 +80,7 @@ func TestOpenAIAuthorizationStopReportsUnfinishedExchange(t *testing.T) {
 			return nil, errors.New("fixture stopped")
 		},
 	})
+	store := service.Sessions
 	store.Set("fixture", &OpenAIOAuthSession{State: "state", ClientID: "client", CreatedAt: time.Now()})
 	// Keep this callback gated beyond shutdown, then observe caller completion
 	// after release so the retained-timeout check is made after the exchange actually returns.

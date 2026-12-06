@@ -19,7 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	pricingprovider "github.com/TokenFlux/TokenRouter/internal/billing/provider"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
@@ -112,7 +112,7 @@ func TestPrepareGatewayAttemptRequestUsesCurrentAPIKeyGroupMapping(t *testing.T)
 			sourceGroupID:   capability.PlatformAnthropic,
 			fallbackGroupID: capability.PlatformAnthropic,
 		},
-	}, nil, routing.PricingConfigOptions{Warn: slog.Warn, Now: time.Now, LoadLocation: pricingprovider.LoadPricingLocation},
+	}, nil, routing.PricingConfigOptions{Warn: slog.Warn, Now: time.Now, LoadLocation: pricing.LoadPricingLocation},
 	)
 	handler := newGatewayExecutionHandlerWithPricingConfigForTest(&gatewayExecutionProviderRows{}, pricingConfigService)
 	body := []byte(`{"model":"client-alias","messages":[{"role":"user","content":"hello"}]}`)
@@ -160,7 +160,7 @@ func TestPrepareGatewayAttemptRequestUsesGeminiGroupMapping(t *testing.T) {
 		}},
 		groupPlatforms: map[int64]string{groupID: capability.PlatformGemini},
 	}, nil, routing.PricingConfigOptions{Warn: slog.Warn, Now: time.
-		Now, LoadLocation: pricingprovider.LoadPricingLocation},
+		Now, LoadLocation: pricing.LoadPricingLocation},
 	)
 	handler := newGatewayExecutionHandlerWithPricingConfigForTest(&gatewayExecutionProviderRows{}, pricingConfigService)
 	body := []byte(`{"model":"client-alias","messages":[{"role":"user","content":"hello"}]}`)
