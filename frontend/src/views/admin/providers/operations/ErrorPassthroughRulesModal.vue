@@ -178,6 +178,17 @@
                       {{ t('admin.errorPassthrough.skipMonitoring') }}
                     </span>
                   </div>
+                  <div v-else-if="rule.skip_sla" class="flex items-center gap-1">
+                    <Icon
+                      name="checkCircle"
+                      size="xs"
+                      class="text-blue-500"
+                      :animate-on-hover="false"
+                    />
+                    <span class="text-gray-600 dark:text-gray-400">
+                      {{ t('admin.errorPassthrough.skipSLA') }}
+                    </span>
+                  </div>
                 </div>
               </td>
               <td class="px-3 py-2">
@@ -407,18 +418,35 @@
         </div>
 
         <!-- Skip Monitoring -->
-        <div class="flex items-center gap-1.5">
+        <label class="flex items-center gap-1.5 cursor-pointer">
           <input
             type="checkbox"
-            v-model="form.skip_monitoring"
+            :checked="form.skip_monitoring"
+            @change="onSkipMonitoringChange(($event.target as HTMLInputElement).checked)"
             class="h-3.5 w-3.5 rounded-compact border-gray-300 text-yellow-600 focus:ring-yellow-500"
           />
           <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
             {{ t('admin.errorPassthrough.form.skipMonitoring') }}
           </span>
-        </div>
+        </label>
         <p class="input-hint text-xs -mt-3">
           {{ t('admin.errorPassthrough.form.skipMonitoringHint') }}
+        </p>
+
+        <!-- Skip SLA Only -->
+        <label class="flex items-center gap-1.5 cursor-pointer">
+          <input
+            type="checkbox"
+            :checked="form.skip_sla"
+            @change="onSkipSLAChange(($event.target as HTMLInputElement).checked)"
+            class="h-3.5 w-3.5 rounded-compact border-gray-300 text-primary-600 focus:ring-primary-500"
+          />
+          <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
+            {{ t('admin.errorPassthrough.form.skipSLA') }}
+          </span>
+        </label>
+        <p class="input-hint text-xs -mt-3">
+          {{ t('admin.errorPassthrough.form.skipSLAHint') }}
         </p>
 
         <!-- Enabled -->
@@ -568,8 +596,38 @@ const form = reactive({
    * error records; access, usage, audit, and security records retain their usual handling.
    */
   skip_monitoring: false,
+  /**
+   * A matching error remains recorded in Ops error logs for troubleshooting while being
+   * excluded from SLA and error-rate counts. Superseded when skip_monitoring is enabled.
+   */
+  skip_sla: false,
   description: null as string | null, // optional rule explanatory text
 })
+
+/**
+ * onSkipMonitoringChange updates form.skip_monitoring from the checkbox state. When checked is
+ * true, it clears form.skip_sla so monitoring suppression and SLA-only exclusion stay mutually
+ * exclusive in the editor; unchecking leaves form.skip_sla untouched.
+ */
+const onSkipMonitoringChange = (checked: boolean) => {
+  form.skip_monitoring = checked
+  if (checked) {
+    form.skip_sla = false
+  }
+}
+
+/**
+ * onSkipSLAChange updates form.skip_sla from the checkbox state. When checked is true, it clears
+ * form.skip_monitoring so an operator can switch an existing rule from full monitoring
+ * suppression to SLA-only exclusion in a single click; unchecking leaves form.skip_monitoring
+ * untouched.
+ */
+const onSkipSLAChange = (checked: boolean) => {
+  form.skip_sla = checked
+  if (checked) {
+    form.skip_monitoring = false
+  }
+}
 
 /**
  * Match-mode and platform options provide the supported condition combination and concrete
@@ -631,6 +689,7 @@ const resetForm = () => {
   form.passthrough_body = true
   form.custom_message = null
   form.skip_monitoring = false
+  form.skip_sla = false
   form.description = null
   errorCodesInput.value = ''
   keywordsInput.value = ''
@@ -663,6 +722,7 @@ const handleEdit = (rule: ErrorPassthroughRule) => {
   form.passthrough_body = rule.passthrough_body
   form.custom_message = rule.custom_message
   form.skip_monitoring = rule.skip_monitoring
+  form.skip_sla = rule.skip_monitoring ? false : Boolean(rule.skip_sla)
   form.description = rule.description
   errorCodesInput.value = rule.error_codes.join(', ')
   keywordsInput.value = rule.keywords.join('\n')
@@ -737,6 +797,7 @@ const handleSubmit = async () => {
       passthrough_body: form.passthrough_body,
       custom_message: form.passthrough_body ? null : form.custom_message,
       skip_monitoring: form.skip_monitoring,
+      skip_sla: form.skip_sla,
       description: form.description?.trim() || null,
     }
 

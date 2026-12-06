@@ -1794,6 +1794,7 @@ export default {
     code: 'Code',
     body: 'Body',
     skipMonitoring: 'Skip Monitoring',
+    skipSLA: 'Skip SLA only',
 
     // Columns
     columns: {
@@ -1841,6 +1842,9 @@ export default {
       skipMonitoring: 'Skip monitoring',
       skipMonitoringHint:
         'When enabled, errors matching this rule will not be recorded in ops monitoring',
+      skipSLA: 'Skip SLA counting only',
+      skipSLAHint:
+        'When enabled, matched errors are still recorded in ops monitoring for troubleshooting, but excluded from SLA and error rate metrics',
       enabled: 'Enable this rule',
     },
 

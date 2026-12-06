@@ -19626,6 +19626,7 @@ type ErrorPassthroughRuleMutation struct {
 	passthrough_body  *bool
 	custom_message    *string
 	skip_monitoring   *bool
+	skip_sla          *bool
 	description       *string
 	clearedFields     map[string]struct{}
 	done              bool
@@ -20389,6 +20390,42 @@ func (m *ErrorPassthroughRuleMutation) ResetSkipMonitoring() {
 	m.skip_monitoring = nil
 }
 
+// SetSkipSLA sets the "skip_sla" field.
+func (m *ErrorPassthroughRuleMutation) SetSkipSLA(b bool) {
+	m.skip_sla = &b
+}
+
+// SkipSLA returns the value of the "skip_sla" field in the mutation.
+func (m *ErrorPassthroughRuleMutation) SkipSLA() (r bool, exists bool) {
+	v := m.skip_sla
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSkipSLA returns the old "skip_sla" field's value of the ErrorPassthroughRule entity.
+// If the ErrorPassthroughRule object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ErrorPassthroughRuleMutation) OldSkipSLA(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSkipSLA is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSkipSLA requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSkipSLA: %w", err)
+	}
+	return oldValue.SkipSLA, nil
+}
+
+// ResetSkipSLA resets all changes to the "skip_sla" field.
+func (m *ErrorPassthroughRuleMutation) ResetSkipSLA() {
+	m.skip_sla = nil
+}
+
 // SetDescription sets the "description" field.
 func (m *ErrorPassthroughRuleMutation) SetDescription(s string) {
 	m.description = &s
@@ -20472,7 +20509,7 @@ func (m *ErrorPassthroughRuleMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *ErrorPassthroughRuleMutation) Fields() []string {
-	fields := make([]string, 0, 15)
+	fields := make([]string, 0, 16)
 	if m.created_at != nil {
 		fields = append(fields, errorpassthroughrule.FieldCreatedAt)
 	}
@@ -20515,6 +20552,9 @@ func (m *ErrorPassthroughRuleMutation) Fields() []string {
 	if m.skip_monitoring != nil {
 		fields = append(fields, errorpassthroughrule.FieldSkipMonitoring)
 	}
+	if m.skip_sla != nil {
+		fields = append(fields, errorpassthroughrule.FieldSkipSLA)
+	}
 	if m.description != nil {
 		fields = append(fields, errorpassthroughrule.FieldDescription)
 	}
@@ -20554,6 +20594,8 @@ func (m *ErrorPassthroughRuleMutation) Field(name string) (ent.Value, bool) {
 		return m.CustomMessage()
 	case errorpassthroughrule.FieldSkipMonitoring:
 		return m.SkipMonitoring()
+	case errorpassthroughrule.FieldSkipSLA:
+		return m.SkipSLA()
 	case errorpassthroughrule.FieldDescription:
 		return m.Description()
 	}
@@ -20593,6 +20635,8 @@ func (m *ErrorPassthroughRuleMutation) OldField(ctx context.Context, name string
 		return m.OldCustomMessage(ctx)
 	case errorpassthroughrule.FieldSkipMonitoring:
 		return m.OldSkipMonitoring(ctx)
+	case errorpassthroughrule.FieldSkipSLA:
+		return m.OldSkipSLA(ctx)
 	case errorpassthroughrule.FieldDescription:
 		return m.OldDescription(ctx)
 	}
@@ -20701,6 +20745,13 @@ func (m *ErrorPassthroughRuleMutation) SetField(name string, value ent.Value) er
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetSkipMonitoring(v)
+		return nil
+	case errorpassthroughrule.FieldSkipSLA:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSkipSLA(v)
 		return nil
 	case errorpassthroughrule.FieldDescription:
 		v, ok := value.(string)
@@ -20865,6 +20916,9 @@ func (m *ErrorPassthroughRuleMutation) ResetField(name string) error {
 		return nil
 	case errorpassthroughrule.FieldSkipMonitoring:
 		m.ResetSkipMonitoring()
+		return nil
+	case errorpassthroughrule.FieldSkipSLA:
+		m.ResetSkipSLA()
 		return nil
 	case errorpassthroughrule.FieldDescription:
 		m.ResetDescription()

@@ -143,9 +143,11 @@ func (e *errorExchange) MatchRule(platform string, status int, body []byte) *err
 	return e.output.MatchRule(platform, status, body)
 }
 
-// SkipMonitoring sets the current request flag suppressing passthrough error
-// observation.
-func (e *errorExchange) SkipMonitoring() { e.output.SkipMonitoring() }
+// ApplyRuleObservation forwards matched passthrough rule monitoring and SLA
+// flags to the current HTTP output boundary.
+func (e *errorExchange) ApplyRuleObservation(rule *errorpolicy.ErrorPassthroughRule) {
+	e.output.ApplyRuleObservation(rule)
+}
 
 // ScopeDiagnostic logs saved mimic evidence for recognized Claude Code
 // authorization errors. Logging requires a present HTTP context and nonblank

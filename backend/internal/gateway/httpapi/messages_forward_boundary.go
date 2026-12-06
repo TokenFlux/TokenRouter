@@ -223,9 +223,10 @@ func (b *MessageForwardBoundary) MatchRule(platform string, status int, body []b
 	return rules.MatchRule(platform, status, body)
 }
 
-// SkipMonitoring marks this request to suppress passthrough error monitoring.
-func (b *MessageForwardBoundary) SkipMonitoring() {
-	MarkOpsSkipMonitoring(b.context)
+// ApplyRuleObservation records matched passthrough monitoring suppression and
+// SLA exclusion flags on this request context.
+func (b *MessageForwardBoundary) ApplyRuleObservation(rule *errorpolicy.ErrorPassthroughRule) {
+	ApplyOpsErrorRuleObservation(b.context, rule)
 }
 
 // WriteHeaders copies upstream response headers under the selected output

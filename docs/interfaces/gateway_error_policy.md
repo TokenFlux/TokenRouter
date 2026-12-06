@@ -52,7 +52,7 @@ OpenAI 的同步错误、SSE 终止帧和写失败时的备用输出，由 `gate
 
 命中的规则可以保留上游的状态码，也可以使用 `response_code`；消息可以用解析出的上游错误消息，也可以用 `custom_message`。`passthrough_body` 返回的是平台错误提取器得到的消息，并不是完整的原始 body；响应仍按当前客户端协议的格式封装。
 
-`skip_monitoring` 在最终错误或中间的上游错误事件命中时，把当前请求标记为跳过通常的 Ops 错误记录，用于管理员确认过的预期业务错误。access 和 usage 记录、审计、内容审核和其他安全记录照常写入，提供商状态的分类也照常执行。这个开关要谨慎使用，否则同一个请求里的真实故障可能从告警里长期消失。
+`skip_monitoring` 在最终错误或中间的上游错误事件命中时，把当前请求标记为跳过通常的 Ops 错误记录，用于管理员确认过的预期业务错误。`skip_sla` 在未开启 `skip_monitoring` 时保留完整的 Ops 错误记录（包含原始阶段、归属方、上游状态、尝试列表与响应体），同时把记录标记为 `is_business_limited = true`，使其不计入 SLA、请求错误率、上游错误率与告警，并在运维错误列表的「排除项」/「全部」视图及请求查询中保留排查依据。两者同时开启时以 `skip_monitoring` 为准。access 和 usage 记录、审计、内容审核和其他安全记录照常写入，提供商状态的分类也照常执行。`skip_monitoring` 要谨慎使用，否则同一个请求里的真实故障可能从排查记录与告警里长期消失。
 
 ## 缓存一致性
 
@@ -68,6 +68,6 @@ OpenAI 的同步错误、SSE 终止帧和写失败时的备用输出，由 `gate
 
 上游的 message 可能包含 URL、内部 ID、请求片段或供应商的调试信息。启用透传之前，要确认平台的提取器已经去掉 token、Authorization、Cookie、代理凭据、service account、内部 project 和完整的用户内容。无法确认时，使用 `custom_message`。
 
-测试覆盖：规则优先级、any 和 all、空平台、大小写、8 KiB 上限、非流式、流式和 WebSocket、Redis 失效通知、`skip_monitoring`，以及没有命中时的默认错误。实现有变化时，还要验证 failover 和结算的行为保持不变。
+测试覆盖：规则优先级、any 和 all、空平台、大小写、8 KiB 上限、非流式、流式和 WebSocket、Redis 失效通知、`skip_monitoring`、`skip_sla`，以及没有命中时的默认错误。实现有变化时，还要验证 failover 和结算的行为保持不变。
 
 相关文档：[网关请求生命周期](../architecture/gateway_request_lifecycle.md)、[内容审核与风险处置](../domains/content_moderation.md)、[运维监控与告警](../operations/ops_monitoring_and_alerting.md)。

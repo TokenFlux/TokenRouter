@@ -8,17 +8,18 @@ import (
 )
 
 // error_rule_binding.go binds administrator error rules to requests and
-// applies matched status, message, and monitoring choices.
+// applies matched status, message, and observation choices.
 // Administrator error rules are resolved through a service bound to the HTTP
 // request. An unmatched request retains its caller's default response tuple;
-// a match chooses upstream or configured values and can mark ordinary Ops
-// observation for suppression while leaving classification to earlier execution stages.
+// a match chooses upstream or configured values and can suppress ordinary Ops
+// logging or exclude the recorded error from SLA while leaving classification
+// to earlier execution stages.
 //
 // Matched rules can retain upstream status or supply a configured code, and
 // choose extracted upstream text or a configured message. Missing replacements
 // leave their upstream source in use. Matching always returns upstream_error,
-// while a skip-monitoring action remains in request context for later ordinary
-// error observation, including other matches that do not clear that marker.
+// while skip-monitoring and skip-SLA flags remain in request context for later
+// ordinary error observation, including other matches that do not clear them.
 
 // errorPassthroughServiceContextKey stores the shared matcher used by output
 // adapters when applying administrator response rules to this HTTP request.
@@ -60,10 +61,11 @@ func BoundErrorPassthroughService(c *gin.Context) *errorpolicy.ErrorPassthroughS
 // upstream data unless the rule supplies a configured replacement.
 //
 // The match decision is separate from provider failure classification. This
-// adapter updates only response selection and the request's skip-monitoring flag;
-// it does not dispatch another provider attempt. An enabled skip flag is set
-// when matched, while a later rule without it leaves any existing flag intact.
-// Callers provide already captured upstream bytes and their chosen safe defaults.
+// adapter updates only response selection and the request's skip-monitoring and
+// skip-SLA flags; it does not dispatch another provider attempt. Enabled skip
+// flags are set when matched, while a later rule without them leaves existing
+// flags intact. Callers provide already captured upstream bytes and their
+// chosen safe defaults.
 func ApplyErrorPassthroughRule(
 	c *gin.Context,
 	platform string,
@@ -97,11 +99,9 @@ func ApplyErrorPassthroughRule(
 		errMsg = *rule.CustomMessage
 	}
 
-	// A matching skip action applies to the whole request's ordinary Ops error
-	// observation. Set it here before returning the selected client response values.
-	if rule.SkipMonitoring {
-		MarkOpsSkipMonitoring(c)
-	}
+	// Matched monitoring and SLA flags apply to the request's ordinary Ops
+	// observation before returning the selected client response values.
+	ApplyOpsErrorRuleObservation(c, rule)
 
 	// Matched rules use the upstream_error type, as in failover error responses.
 	errType = "upstream_error"

@@ -80,10 +80,11 @@ type ErrorPorts interface {
 	// and captured body, or nil. Matching belongs to the configured rule service;
 	// the handler separately applies that rule's display and monitoring fields.
 	MatchRule(string, int, []byte) *errorpolicy.ErrorPassthroughRule
-	// SkipMonitoring marks this request for the matching rule's monitoring
-	// exclusion. It runs during display selection, after provider health decisions,
-	// and leaves final monitoring consumption with the observation adapter.
-	SkipMonitoring()
+	// ApplyRuleObservation records monitoring suppression and SLA exclusion
+	// flags from the matched display rule. It runs during display selection,
+	// after provider health decisions, and leaves final observation consumption
+	// with the HTTP adapter.
+	ApplyRuleObservation(*errorpolicy.ErrorPassthroughRule)
 	// ScopeDiagnostic records caller-format details for a recognized authorization-scope
 	// failure. The adapter chooses when debug state is available, using the
 	// upstream summary, source status, and request identifier supplied here.
@@ -116,9 +117,10 @@ type ErrorPorts interface {
 // and applies nonnil configured overrides when their passthrough flags are false.
 //
 // Code and message overrides are independent, including an explicitly empty
-// custom message. SkipMonitoring marks the request after a match. The caller
-// invokes this display step after deciding health and failover, so its result
-// controls the client envelope rather than reopening provider recovery.
+// custom message. ApplyRuleObservation records the matched rule's monitoring
+// and SLA flags. The caller invokes this display step after deciding health
+// and failover, so its result controls the client envelope rather than
+// reopening provider recovery.
 func applyAnthropicDisplayRule(p ErrorPorts, platform string, upstreamStatus int, body []byte, defaultStatus int, defaultType, defaultMessage string) (int, string, string, bool) {
 	rule := p.MatchRule(platform, upstreamStatus, body)
 	if rule == nil {
@@ -132,8 +134,6 @@ func applyAnthropicDisplayRule(p ErrorPorts, platform string, upstreamStatus int
 	if !rule.PassthroughBody && rule.CustomMessage != nil {
 		message = *rule.CustomMessage
 	}
-	if rule.SkipMonitoring {
-		p.SkipMonitoring()
-	}
+	p.ApplyRuleObservation(rule)
 	return status, "upstream_error", message, true
 }

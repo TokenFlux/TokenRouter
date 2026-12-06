@@ -301,9 +301,9 @@ func (h MessagesErrorOutput) ChatExhausted(c *gin.Context, lastErr *forwardcore.
 }
 
 // GeminiExhausted presents exhaustion using a Google error envelope. A
-// matching configured rule on a nonempty upstream body selects status, message
-// and monitoring behavior before defaults; otherwise it records the upstream
-// failure and maps its status.
+// matching configured rule on a nonempty upstream body selects status, message,
+// and monitoring or SLA behavior before defaults; otherwise it records the
+// upstream failure and maps its status.
 func (h MessagesErrorOutput) GeminiExhausted(c *gin.Context, failoverErr *forwardcore.UpstreamFailoverError) {
 	if failoverErr == nil {
 		WriteGoogleError(c, http.StatusBadGateway, "Upstream request failed")
@@ -328,9 +328,7 @@ func (h MessagesErrorOutput) GeminiExhausted(c *gin.Context, failoverErr *forwar
 				msg = *rule.CustomMessage
 			}
 
-			if rule.SkipMonitoring {
-				MarkOpsSkipMonitoring(c)
-			}
+			ApplyOpsErrorRuleObservation(c, rule)
 
 			WriteGoogleError(c, respCode, msg)
 			return

@@ -45,7 +45,7 @@
 
 - 评估流程：告警规则包含 `enabled`、metric type、operator、threshold、window、sustained minutes、scope/filter 与通知动作。评估器竞争任务锁周期运行，连续超阈值达到持续时间后创建或更新 active 事件，恢复后关闭或标为 resolved。
 - 静默与通知：静默仅在匹配范围与时间窗口内抑制通知与动作，不影响原始指标采集。邮件通知受全局与运行时限流约束，发送失败写入 heartbeat 与日志且不标为已送达。
-- 监控跳过边界：错误规则的 `skip_monitoring` 仅跳过指定客户端错误的常规监控记录，不影响健康、访问、计费与安全审计，详见[网关错误响应策略](../interfaces/gateway_error_policy.md)。
+- 监控跳过边界：错误规则的 `skip_monitoring` 跳过指定客户端错误的常规监控记录，`skip_sla` 保留监控记录但将错误标记为 `is_business_limited` 以跳过 SLA 与错误率统计；两者均不影响健康、访问、计费与安全审计，详见[网关错误响应策略](../interfaces/gateway_error_policy.md)。
 
 ## 计划报告
 

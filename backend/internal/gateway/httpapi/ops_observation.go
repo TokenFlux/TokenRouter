@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
@@ -50,8 +51,9 @@ const (
 	OpsUpstreamLatencyMsKey = "ops_upstream_latency_ms" // upstream exchange duration in ms
 	OpsResponseLatencyMsKey = "ops_response_latency_ms" // response delivery duration in ms
 
-	OpsSkipPassthroughKey = "ops_skip_passthrough" // matched skip_monitoring=true rule flag
-	ResponseCommittedKey  = "response_committed"   // handled error-response presentation latch
+	OpsSkipPassthroughKey    = "ops_skip_passthrough"     // matched skip_monitoring=true rule flag
+	OpsSkipSLAPassthroughKey = "ops_skip_sla_passthrough" // matched skip_sla=true rule flag
+	ResponseCommittedKey     = "response_committed"       // handled error-response presentation latch
 
 	OpsClientBusinessLimitedKey                           = "ops_client_business_limited"        // SLA-excluded client policy marker
 	OpsClientBusinessLimitedReasonKey                     = "ops_client_business_limited_reason" // specific client policy rejection reason
@@ -92,6 +94,9 @@ type OpsStreamError struct {
 	// SkipMonitoring captures the active monitoring suppression decision when this
 	// failure is marked so later WebSocket turns cannot overwrite it.
 	SkipMonitoring bool
+	// SkipSLA captures the active SLA-exclusion decision when this failure is
+	// marked so later WebSocket turns cannot overwrite it.
+	SkipSLA bool
 	// ProviderID, UpstreamModel, UpstreamStatus, UpstreamMessage, and
 	// UpstreamDetail snapshot execution attribution when marking this failure so
 	// later WebSocket turns can reuse context keys without altering prior turns.
@@ -156,6 +161,29 @@ func IsResponseCommitted(c *gin.Context) bool {
 func MarkOpsSkipMonitoring(c *gin.Context) {
 	if c != nil {
 		c.Set(OpsSkipPassthroughKey, true)
+	}
+}
+
+// MarkOpsSkipSLA marks c to keep final Ops error logging while excluding the
+// recorded entry from SLA counts after a skip_sla=true passthrough rule matches.
+func MarkOpsSkipSLA(c *gin.Context) {
+	if c != nil {
+		c.Set(OpsSkipSLAPassthroughKey, true)
+	}
+}
+
+// ApplyOpsErrorRuleObservation records enabled monitoring-suppression and
+// SLA-exclusion flags from a matched passthrough rule on c. Nil contexts or
+// rules are ignored, and false flags leave existing context markers intact.
+func ApplyOpsErrorRuleObservation(c *gin.Context, rule *errorpolicy.ErrorPassthroughRule) {
+	if c == nil || rule == nil {
+		return
+	}
+	if rule.SkipMonitoring {
+		MarkOpsSkipMonitoring(c)
+	}
+	if rule.SkipSLA {
+		MarkOpsSkipSLA(c)
 	}
 }
 
@@ -405,6 +433,7 @@ func BeginOpsStreamTurn(c *gin.Context, turn int) {
 	// Reset live per-turn rule and upstream fields so the next turn starts clean
 	// while prior turn snapshots remain preserved in state.streamErrors.
 	c.Set(OpsSkipPassthroughKey, false)
+	c.Set(OpsSkipSLAPassthroughKey, false)
 	c.Set(OpsUpstreamErrorsKey, []*ops.OpsUpstreamErrorEvent{})
 	c.Set(OpsUpstreamStatusCodeKey, 0)
 	c.Set(OpsUpstreamErrorMessageKey, "")
@@ -457,6 +486,7 @@ func RecordOpsStreamError(c *gin.Context, streamErr OpsStreamError) {
 	streamErr.Code = strings.TrimSpace(streamErr.Code)
 	streamErr.Message = strings.TrimSpace(streamErr.Message)
 	streamErr.SkipMonitoring = shouldSkipFinalOpsFailure(c)
+	streamErr.SkipSLA = shouldSkipFinalOpsSLA(c)
 	snapshotOpsStreamErrorContext(c, &streamErr)
 	if GetOpenAIClientTransport(c) == OpenAIClientTransportWS {
 		streamErr.Turn = state.streamTurn
@@ -527,6 +557,18 @@ func shouldSkipFinalOpsFailure(c *gin.Context) bool {
 	}
 	return ops.ShouldSkipMonitoringFromUpstreamEvents(
 		c.GetBool(OpsSkipPassthroughKey),
+		GetOpsUpstreamErrors(c),
+	)
+}
+
+// shouldSkipFinalOpsSLA reports whether SLA counting is excluded by an explicit
+// request skip_sla flag or by the final non-nil upstream error event.
+func shouldSkipFinalOpsSLA(c *gin.Context) bool {
+	if c == nil {
+		return false
+	}
+	return ops.ShouldSkipSLAFromUpstreamEvents(
+		c.GetBool(OpsSkipSLAPassthroughKey),
 		GetOpsUpstreamErrors(c),
 	)
 }
@@ -652,12 +694,13 @@ func AppendOpsUpstreamError(c *gin.Context, ev ops.OpsUpstreamErrorEvent, dispat
 	evCopy := ev
 	existing = append(existing, &evCopy)
 	c.Set(OpsUpstreamErrorsKey, existing)
-	checkSkipMonitoringForUpstreamEvent(c, &evCopy)
+	applyErrorRuleObservationToUpstreamEvent(c, &evCopy)
 }
 
-// checkSkipMonitoringForUpstreamEvent marks ev.SkipMonitoring when a bound
-// error passthrough rule matches the attempt's platform, status, and body text.
-func checkSkipMonitoringForUpstreamEvent(c *gin.Context, ev *ops.OpsUpstreamErrorEvent) {
+// applyErrorRuleObservationToUpstreamEvent marks ev.SkipMonitoring and
+// ev.SkipSLA when a bound error passthrough rule matches the attempt's
+// platform, status, and body text.
+func applyErrorRuleObservationToUpstreamEvent(c *gin.Context, ev *ops.OpsUpstreamErrorEvent) {
 	if ev.UpstreamStatusCode == 0 {
 		return
 	}
@@ -670,7 +713,13 @@ func checkSkipMonitoringForUpstreamEvent(c *gin.Context, ev *ops.OpsUpstreamErro
 		body = ev.Message
 	}
 	rule := svc.MatchRule(ev.Platform, ev.UpstreamStatusCode, []byte(body))
-	if rule != nil && rule.SkipMonitoring {
+	if rule == nil {
+		return
+	}
+	if rule.SkipMonitoring {
 		ev.SkipMonitoring = true
+	}
+	if rule.SkipSLA {
+		ev.SkipSLA = true
 	}
 }

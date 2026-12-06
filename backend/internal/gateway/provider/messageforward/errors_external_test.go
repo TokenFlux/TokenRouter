@@ -40,23 +40,24 @@ type errorRulesFixtureRepo struct {
 }
 
 // TestAnthropicErrorEntryRuleAndMonitoring compares ordinary and retry error
-// handling with monitoring enabled or skipped by a matching rule. All cases
-// present the configured status and safe message and mark commitment.
+// handling with monitoring suppression, SLA-only exclusion, or neither active
+// on a matching rule. All cases present the configured status and safe message
+// and mark commitment.
 func TestAnthropicErrorEntryRuleAndMonitoring(t *testing.T) {
 	for _, tc := range []struct {
 		name string // table scenario name
-		// retry selects exhausted-retry handling and skip selects
-		// expected monitoring suppression. The table crosses both
-		// choices while using the same matched presentation rule
-		// output.
+		// retry selects exhausted-retry handling while skip and skipSLA select
+		// monitoring suppression and SLA-only exclusion on the matched rule.
 		//
-		// retry: exhausted-error path; skip: monitoring suppression
-		// expectation
-		retry, skip bool
+		// retry: exhausted-error path; skip: monitoring suppression expectation;
+		// skipSLA: SLA exclusion expectation
+		retry, skip, skipSLA bool
 	}{
 		{name: "normal_skip", skip: true},
+		{name: "normal_skip_sla", skipSLA: true},
 		{name: "normal_keep"},
 		{name: "retry_skip", retry: true, skip: true},
+		{name: "retry_skip_sla", retry: true, skipSLA: true},
 		{name: "retry_keep", retry: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -65,6 +66,7 @@ func TestAnthropicErrorEntryRuleAndMonitoring(t *testing.T) {
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
 			rule := newNonFailoverPassthroughRule(http.StatusUnprocessableEntity, "invalid schema", http.StatusTeapot, "规则安全消息")
 			rule.SkipMonitoring = tc.skip
+			rule.SkipSLA = tc.skipSLA
 			gatewayhttp.BindErrorPassthroughService(c, newErrorRulesTestService([]*errorpolicy.ErrorPassthroughRule{rule}))
 			resp := &http.Response{
 				StatusCode: http.StatusUnprocessableEntity,
@@ -98,6 +100,11 @@ func TestAnthropicErrorEntryRuleAndMonitoring(t *testing.T) {
 			require.Equal(t, tc.skip, present)
 			if tc.skip {
 				require.Equal(t, true, flag)
+			}
+			slaFlag, slaPresent := c.Get(gatewayhttp.OpsSkipSLAPassthroughKey)
+			require.Equal(t, tc.skipSLA, slaPresent)
+			if tc.skipSLA {
+				require.Equal(t, true, slaFlag)
 			}
 		})
 	}

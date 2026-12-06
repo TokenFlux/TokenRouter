@@ -10,7 +10,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
@@ -119,4 +121,27 @@ func TestStreamWrittenGuard_NoByteWritten_GuardNotTriggered(t *testing.T) {
 	guardTriggered := c.Writer.Size() != sizeBeforeForward
 	require.False(t, guardTriggered,
 		"未写入任何字节时，守卫条件必须为 false，应允许正常 failover 继续")
+}
+
+// TestWriteAnthropicFailover_SkipSLASetsContextKey exhausts failover against a
+// rule with skip_sla enabled. The terminal writer must mark OpsSkipSLAPassthroughKey
+// while leaving OpsSkipPassthroughKey unset so Ops records the failure.
+func TestWriteAnthropicFailover_SkipSLASetsContextKey(t *testing.T) {
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+	rule := gatewaytestkit.NonFailoverRule(http.StatusBadRequest, "prompt too long", http.StatusBadRequest, "prompt too long")
+	rule.SkipSLA = true
+	rules := gatewaytestkit.ErrorRules([]*errorpolicy.ErrorPassthroughRule{rule})
+	failoverErr := &forwardcore.UpstreamFailoverError{
+		StatusCode:   http.StatusBadRequest,
+		ResponseBody: []byte(`{"error":{"message":"prompt too long"}}`),
+	}
+
+	WriteAnthropicFailover(c, failoverErr, capability.PlatformAnthropic, false, rules, func([]byte) bool { return false }, "")
+
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	require.True(t, c.GetBool(OpsSkipSLAPassthroughKey))
+	require.False(t, c.GetBool(OpsSkipPassthroughKey))
 }

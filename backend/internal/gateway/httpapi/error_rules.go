@@ -63,6 +63,8 @@ type CreateErrorPassthroughRuleRequest struct {
 	CustomMessage *string `json:"custom_message"`
 	// ordinary Ops monitoring suppression
 	SkipMonitoring *bool `json:"skip_monitoring"`
+	// SLA exclusion while retaining Ops error logs
+	SkipSLA *bool `json:"skip_sla"`
 	// optional administrator rule explanation
 	Description *string `json:"description"`
 }
@@ -70,10 +72,10 @@ type CreateErrorPassthroughRuleRequest struct {
 // UpdateErrorPassthroughRuleRequest contains optional fields for a partial rule update.
 type UpdateErrorPassthroughRuleRequest struct {
 	// Name, Enabled, Priority, MatchMode, PassthroughCode, ResponseCode,
-	// PassthroughBody, CustomMessage, SkipMonitoring and Description retain
-	// existing values when their pointers are nil. Supplied pointers can replace
-	// them with zero values. ErrorCodes, Keywords and Platforms retain existing
-	// lists when nil; supplied empty arrays clear those lists.
+	// PassthroughBody, CustomMessage, SkipMonitoring, SkipSLA and Description
+	// retain existing values when their pointers are nil. Supplied pointers can
+	// replace them with zero values. ErrorCodes, Keywords and Platforms retain
+	// existing lists when nil; supplied empty arrays clear those lists.
 	Name       *string  `json:"name"`        // supplied rule display name
 	Enabled    *bool    `json:"enabled"`     // supplied rule enabled state
 	Priority   *int     `json:"priority"`    // supplied rule ordering number
@@ -94,6 +96,7 @@ type UpdateErrorPassthroughRuleRequest struct {
 	// message passthrough is disabled.
 	CustomMessage  *string `json:"custom_message"`
 	SkipMonitoring *bool   `json:"skip_monitoring"` // supplied ordinary Ops suppression
+	SkipSLA        *bool   `json:"skip_sla"`        // supplied SLA-only exclusion flag
 	// supplied administrator rule explanation
 	Description *string `json:"description"`
 }
@@ -181,6 +184,9 @@ func (h *ErrorPassthroughHandler) Create(c *gin.Context) {
 	if req.SkipMonitoring != nil {
 		rule.SkipMonitoring = *req.SkipMonitoring
 	}
+	if req.SkipSLA != nil {
+		rule.SkipSLA = *req.SkipSLA
+	}
 	rule.ResponseCode = req.ResponseCode
 	rule.CustomMessage = req.CustomMessage
 	rule.Description = req.Description
@@ -260,6 +266,7 @@ func (h *ErrorPassthroughHandler) Update(c *gin.Context) {
 		PassthroughBody: existing.PassthroughBody,
 		CustomMessage:   existing.CustomMessage,
 		SkipMonitoring:  existing.SkipMonitoring,
+		SkipSLA:         existing.SkipSLA,
 		Description:     existing.Description,
 	}
 
@@ -301,6 +308,9 @@ func (h *ErrorPassthroughHandler) Update(c *gin.Context) {
 	}
 	if req.SkipMonitoring != nil {
 		rule.SkipMonitoring = *req.SkipMonitoring
+	}
+	if req.SkipSLA != nil {
+		rule.SkipSLA = *req.SkipSLA
 	}
 
 	// Normalize missing condition and platform slices before persistence so saved

@@ -58,3 +58,22 @@ func TestShouldSkipMonitoringAndAdvancedErrorFilters(t *testing.T) {
 	require.True(t, ShouldSkipOpsErrorLog(settings, "", `{"error":"insufficient_quota"}`, "/v1/responses"))
 	require.False(t, ShouldSkipOpsErrorLog(settings, "upstream 502", "bad gateway", "/v1/responses"))
 }
+
+// TestShouldSkipSLAFromUpstreamEvents verifies that explicit request flags
+// always exclude SLA and that attempt lists consult only the last non-nil
+// upstream event so earlier failover attempts cannot hide a later failure.
+func TestShouldSkipSLAFromUpstreamEvents(t *testing.T) {
+	events := []*OpsUpstreamErrorEvent{
+		{ProviderID: 1, SkipSLA: true},
+		{ProviderID: 2, SkipSLA: false},
+	}
+	require.False(t, ShouldSkipSLAFromUpstreamEvents(false, events))
+	require.True(t, ShouldSkipSLAFromUpstreamEvents(true, events))
+	require.True(t, ShouldSkipSLAFromUpstreamEvents(false, events[:1]))
+	require.True(t, ShouldSkipSLAFromUpstreamEvents(false, []*OpsUpstreamErrorEvent{
+		{ProviderID: 1, SkipSLA: false},
+		{ProviderID: 2, SkipSLA: true},
+		nil,
+	}))
+	require.False(t, ShouldSkipSLAFromUpstreamEvents(false, nil))
+}

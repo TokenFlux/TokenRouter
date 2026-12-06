@@ -186,6 +186,20 @@ func (_c *ErrorPassthroughRuleCreate) SetNillableSkipMonitoring(v *bool) *ErrorP
 	return _c
 }
 
+// SetSkipSLA sets the "skip_sla" field.
+func (_c *ErrorPassthroughRuleCreate) SetSkipSLA(v bool) *ErrorPassthroughRuleCreate {
+	_c.mutation.SetSkipSLA(v)
+	return _c
+}
+
+// SetNillableSkipSLA sets the "skip_sla" field if the given value is not nil.
+func (_c *ErrorPassthroughRuleCreate) SetNillableSkipSLA(v *bool) *ErrorPassthroughRuleCreate {
+	if v != nil {
+		_c.SetSkipSLA(*v)
+	}
+	return _c
+}
+
 // SetDescription sets the "description" field.
 func (_c *ErrorPassthroughRuleCreate) SetDescription(v string) *ErrorPassthroughRuleCreate {
 	_c.mutation.SetDescription(v)
@@ -267,6 +281,10 @@ func (_c *ErrorPassthroughRuleCreate) defaults() {
 		v := errorpassthroughrule.DefaultSkipMonitoring
 		_c.mutation.SetSkipMonitoring(v)
 	}
+	if _, ok := _c.mutation.SkipSLA(); !ok {
+		v := errorpassthroughrule.DefaultSkipSLA
+		_c.mutation.SetSkipSLA(v)
+	}
 }
 
 // check runs all checks and user-defined validators on the builder.
@@ -307,6 +325,9 @@ func (_c *ErrorPassthroughRuleCreate) check() error {
 	}
 	if _, ok := _c.mutation.SkipMonitoring(); !ok {
 		return &ValidationError{Name: "skip_monitoring", err: errors.New(`ent: missing required field "ErrorPassthroughRule.skip_monitoring"`)}
+	}
+	if _, ok := _c.mutation.SkipSLA(); !ok {
+		return &ValidationError{Name: "skip_sla", err: errors.New(`ent: missing required field "ErrorPassthroughRule.skip_sla"`)}
 	}
 	return nil
 }
@@ -390,6 +411,10 @@ func (_c *ErrorPassthroughRuleCreate) createSpec() (*ErrorPassthroughRule, *sqlg
 	if value, ok := _c.mutation.SkipMonitoring(); ok {
 		_spec.SetField(errorpassthroughrule.FieldSkipMonitoring, field.TypeBool, value)
 		_node.SkipMonitoring = value
+	}
+	if value, ok := _c.mutation.SkipSLA(); ok {
+		_spec.SetField(errorpassthroughrule.FieldSkipSLA, field.TypeBool, value)
+		_node.SkipSLA = value
 	}
 	if value, ok := _c.mutation.Description(); ok {
 		_spec.SetField(errorpassthroughrule.FieldDescription, field.TypeString, value)
@@ -642,6 +667,18 @@ func (u *ErrorPassthroughRuleUpsert) SetSkipMonitoring(v bool) *ErrorPassthrough
 // UpdateSkipMonitoring sets the "skip_monitoring" field to the value that was provided on create.
 func (u *ErrorPassthroughRuleUpsert) UpdateSkipMonitoring() *ErrorPassthroughRuleUpsert {
 	u.SetExcluded(errorpassthroughrule.FieldSkipMonitoring)
+	return u
+}
+
+// SetSkipSLA sets the "skip_sla" field.
+func (u *ErrorPassthroughRuleUpsert) SetSkipSLA(v bool) *ErrorPassthroughRuleUpsert {
+	u.Set(errorpassthroughrule.FieldSkipSLA, v)
+	return u
+}
+
+// UpdateSkipSLA sets the "skip_sla" field to the value that was provided on create.
+func (u *ErrorPassthroughRuleUpsert) UpdateSkipSLA() *ErrorPassthroughRuleUpsert {
+	u.SetExcluded(errorpassthroughrule.FieldSkipSLA)
 	return u
 }
 
@@ -936,6 +973,20 @@ func (u *ErrorPassthroughRuleUpsertOne) SetSkipMonitoring(v bool) *ErrorPassthro
 func (u *ErrorPassthroughRuleUpsertOne) UpdateSkipMonitoring() *ErrorPassthroughRuleUpsertOne {
 	return u.Update(func(s *ErrorPassthroughRuleUpsert) {
 		s.UpdateSkipMonitoring()
+	})
+}
+
+// SetSkipSLA sets the "skip_sla" field.
+func (u *ErrorPassthroughRuleUpsertOne) SetSkipSLA(v bool) *ErrorPassthroughRuleUpsertOne {
+	return u.Update(func(s *ErrorPassthroughRuleUpsert) {
+		s.SetSkipSLA(v)
+	})
+}
+
+// UpdateSkipSLA sets the "skip_sla" field to the value that was provided on create.
+func (u *ErrorPassthroughRuleUpsertOne) UpdateSkipSLA() *ErrorPassthroughRuleUpsertOne {
+	return u.Update(func(s *ErrorPassthroughRuleUpsert) {
+		s.UpdateSkipSLA()
 	})
 }
 
@@ -1399,6 +1450,20 @@ func (u *ErrorPassthroughRuleUpsertBulk) SetSkipMonitoring(v bool) *ErrorPassthr
 func (u *ErrorPassthroughRuleUpsertBulk) UpdateSkipMonitoring() *ErrorPassthroughRuleUpsertBulk {
 	return u.Update(func(s *ErrorPassthroughRuleUpsert) {
 		s.UpdateSkipMonitoring()
+	})
+}
+
+// SetSkipSLA sets the "skip_sla" field.
+func (u *ErrorPassthroughRuleUpsertBulk) SetSkipSLA(v bool) *ErrorPassthroughRuleUpsertBulk {
+	return u.Update(func(s *ErrorPassthroughRuleUpsert) {
+		s.SetSkipSLA(v)
+	})
+}
+
+// UpdateSkipSLA sets the "skip_sla" field to the value that was provided on create.
+func (u *ErrorPassthroughRuleUpsertBulk) UpdateSkipSLA() *ErrorPassthroughRuleUpsertBulk {
+	return u.Update(func(s *ErrorPassthroughRuleUpsert) {
+		s.UpdateSkipSLA()
 	})
 }
 

@@ -13,8 +13,8 @@ import (
 
 // error_passthrough_rule.go defines stored rules for matching upstream errors
 // by status, body keywords, and provider platform. Stored rules decide which
-// upstream details reach clients and whether a matched response is included in
-// operations error monitoring.
+// upstream details reach clients and whether a matched response is omitted from
+// operations error monitoring or excluded from SLA metrics while still recorded.
 
 // ErrorPassthroughRule stores matching conditions and client-facing error settings.
 //
@@ -114,6 +114,12 @@ func (ErrorPassthroughRule) Fields() []ent.Field {
 		// The default false value lets operations monitoring record matching
 		// errors along with other upstream failures.
 		field.Bool("skip_monitoring").
+			Default(false),
+
+		// skip_sla keeps the matched error in operations monitoring while excluding
+		// it from SLA and error-rate counts. When skip_monitoring is also true,
+		// monitoring suppression takes precedence and skips the log entry entirely.
+		field.Bool("skip_sla").
 			Default(false),
 
 		// Administrator rule description.

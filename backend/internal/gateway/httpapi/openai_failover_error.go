@@ -77,11 +77,12 @@ type ErrorRuleMatcher interface {
 }
 
 // FailoverErrorHooks supplies synchronous upstream observation and
-// monitoring-skip callbacks.
+// matched-rule observation callbacks.
 type FailoverErrorHooks struct {
 	// final upstream error observation
-	Upstream       func(*gin.Context, int, string)
-	SkipMonitoring func(*gin.Context) // matched-rule monitoring skip marker
+	Upstream func(*gin.Context, int, string)
+	// matched-rule monitoring and SLA observation hook
+	ApplyRuleObservation func(*gin.Context, *errorpolicy.ErrorPassthroughRule)
 }
 
 // WriteOpenAIFailoverExhausted selects a final client presentation after
@@ -92,7 +93,7 @@ type FailoverErrorHooks struct {
 // TooLarge and ContinuationUnsupported return before retry-header relay;
 // credential, capacity, silent-refusal and cyber-warning presentation follow
 // it. Rules match platform openai against the original Status and Body and can
-// replace display status, message or monitoring behavior. An unmatched
+// replace display status, message or monitoring and SLA behavior. An unmatched
 // ordinary failure records its upstream message before using the default
 // status mapping.
 func WriteOpenAIFailoverExhausted(c *gin.Context, failure *OpenAIFailoverError, started bool, rules ErrorRuleMatcher, hooks FailoverErrorHooks, write func(*gin.Context, int, string, string, bool)) {
@@ -151,8 +152,8 @@ func WriteOpenAIFailoverExhausted(c *gin.Context, failure *OpenAIFailoverError, 
 			if !rule.PassthroughBody && rule.CustomMessage != nil {
 				message = *rule.CustomMessage
 			}
-			if rule.SkipMonitoring {
-				hooks.SkipMonitoring(c)
+			if hooks.ApplyRuleObservation != nil {
+				hooks.ApplyRuleObservation(c, rule)
 			}
 			write(c, status, "upstream_error", message, started)
 			return

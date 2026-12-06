@@ -241,6 +241,20 @@ func (_u *ErrorPassthroughRuleUpdate) SetNillableSkipMonitoring(v *bool) *ErrorP
 	return _u
 }
 
+// SetSkipSLA sets the "skip_sla" field.
+func (_u *ErrorPassthroughRuleUpdate) SetSkipSLA(v bool) *ErrorPassthroughRuleUpdate {
+	_u.mutation.SetSkipSLA(v)
+	return _u
+}
+
+// SetNillableSkipSLA sets the "skip_sla" field if the given value is not nil.
+func (_u *ErrorPassthroughRuleUpdate) SetNillableSkipSLA(v *bool) *ErrorPassthroughRuleUpdate {
+	if v != nil {
+		_u.SetSkipSLA(*v)
+	}
+	return _u
+}
+
 // SetDescription sets the "description" field.
 func (_u *ErrorPassthroughRuleUpdate) SetDescription(v string) *ErrorPassthroughRuleUpdate {
 	_u.mutation.SetDescription(v)
@@ -403,6 +417,9 @@ func (_u *ErrorPassthroughRuleUpdate) sqlSave(ctx context.Context) (_node int, e
 	}
 	if value, ok := _u.mutation.SkipMonitoring(); ok {
 		_spec.SetField(errorpassthroughrule.FieldSkipMonitoring, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.SkipSLA(); ok {
+		_spec.SetField(errorpassthroughrule.FieldSkipSLA, field.TypeBool, value)
 	}
 	if value, ok := _u.mutation.Description(); ok {
 		_spec.SetField(errorpassthroughrule.FieldDescription, field.TypeString, value)
@@ -642,6 +659,20 @@ func (_u *ErrorPassthroughRuleUpdateOne) SetNillableSkipMonitoring(v *bool) *Err
 	return _u
 }
 
+// SetSkipSLA sets the "skip_sla" field.
+func (_u *ErrorPassthroughRuleUpdateOne) SetSkipSLA(v bool) *ErrorPassthroughRuleUpdateOne {
+	_u.mutation.SetSkipSLA(v)
+	return _u
+}
+
+// SetNillableSkipSLA sets the "skip_sla" field if the given value is not nil.
+func (_u *ErrorPassthroughRuleUpdateOne) SetNillableSkipSLA(v *bool) *ErrorPassthroughRuleUpdateOne {
+	if v != nil {
+		_u.SetSkipSLA(*v)
+	}
+	return _u
+}
+
 // SetDescription sets the "description" field.
 func (_u *ErrorPassthroughRuleUpdateOne) SetDescription(v string) *ErrorPassthroughRuleUpdateOne {
 	_u.mutation.SetDescription(v)
@@ -834,6 +865,9 @@ func (_u *ErrorPassthroughRuleUpdateOne) sqlSave(ctx context.Context) (_node *Er
 	}
 	if value, ok := _u.mutation.SkipMonitoring(); ok {
 		_spec.SetField(errorpassthroughrule.FieldSkipMonitoring, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.SkipSLA(); ok {
+		_spec.SetField(errorpassthroughrule.FieldSkipSLA, field.TypeBool, value)
 	}
 	if value, ok := _u.mutation.Description(); ok {
 		_spec.SetField(errorpassthroughrule.FieldDescription, field.TypeString, value)

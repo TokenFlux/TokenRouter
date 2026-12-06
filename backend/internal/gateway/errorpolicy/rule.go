@@ -57,10 +57,14 @@ type ErrorPassthroughRule struct {
 	// SkipMonitoring instructs final error consumers to suppress ordinary Ops
 	// errors for the request. Provider health classification and other record
 	// paths remain the consumers' separate operations.
-	SkipMonitoring bool      `json:"skip_monitoring"` // suppress ordinary Ops error observation
-	Description    *string   `json:"description"`     // optional administrator rule description text
-	CreatedAt      time.Time `json:"created_at"`      // persisted rule creation wall-clock time
-	UpdatedAt      time.Time `json:"updated_at"`      // persisted rule update wall-clock time
+	SkipMonitoring bool `json:"skip_monitoring"` // suppress ordinary Ops error observation
+	// SkipSLA instructs Ops error consumers to record the matched error while
+	// excluding it from SLA and error-rate counts. When SkipMonitoring is also
+	// true, monitoring suppression takes precedence and skips the log entry.
+	SkipSLA     bool      `json:"skip_sla"`    // exclude recorded Ops error from SLA counts
+	Description *string   `json:"description"` // optional administrator rule description text
+	CreatedAt   time.Time `json:"created_at"`  // persisted rule creation wall-clock time
+	UpdatedAt   time.Time `json:"updated_at"`  // persisted rule update wall-clock time
 }
 
 // ValidationError identifies the rejected field and message using the egress

@@ -98,4 +98,40 @@ func TestApplyErrorPassthroughRule_NoSkipMonitoringDoesNotSetContextKey(t *testi
 	assert.True(t, matched)
 	_, exists := c.Get(OpsSkipPassthroughKey)
 	assert.False(t, exists, "OpsSkipPassthroughKey should NOT be set when skip_monitoring=false")
+	_, skipSLAExists := c.Get(OpsSkipSLAPassthroughKey)
+	assert.False(t, skipSLAExists, "OpsSkipSLAPassthroughKey should NOT be set when skip_sla=false")
+}
+
+// TestApplyErrorPassthroughRule_SkipSLASetsContextKey binds a matching rule
+// with SLA-only exclusion enabled. Matching must set OpsSkipSLAPassthroughKey
+// while leaving OpsSkipPassthroughKey unset so Ops still records the error.
+func TestApplyErrorPassthroughRule_SkipSLASetsContextKey(t *testing.T) {
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+
+	rule := gatewaytestkit.NonFailoverRule(http.StatusBadRequest, "prompt is too long", http.StatusBadRequest, "上下文超限")
+	rule.SkipMonitoring = false
+	rule.SkipSLA = true
+
+	ruleSvc := gatewaytestkit.ErrorRules([]*errorpolicy.ErrorPassthroughRule{rule})
+	BindErrorPassthroughService(c, ruleSvc)
+
+	_, _, _, matched := ApplyErrorPassthroughRule(
+		c,
+		capability.PlatformAnthropic,
+		http.StatusBadRequest,
+		[]byte(`{"error":{"message":"prompt is too long"}}`),
+		http.StatusBadGateway,
+		"upstream_error",
+		"Upstream request failed",
+	)
+
+	assert.True(t, matched)
+	_, skipMonitoringExists := c.Get(OpsSkipPassthroughKey)
+	assert.False(t, skipMonitoringExists, "OpsSkipPassthroughKey should NOT be set when skip_monitoring=false")
+	v, exists := c.Get(OpsSkipSLAPassthroughKey)
+	assert.True(t, exists, "OpsSkipSLAPassthroughKey should be set when skip_sla=true")
+	boolVal, ok := v.(bool)
+	assert.True(t, ok, "value should be bool")
+	assert.True(t, boolVal)
 }

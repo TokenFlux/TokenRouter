@@ -267,16 +267,25 @@ func GetContextInt64(c *gin.Context, key string) (int64, bool) {
 
 // HandleFailoverExhausted writes terminal OpenAI recovery output under
 // configured error rules. Rules are optional. The shared writer updates
-// upstream observations or skip-monitoring state through synchronous hooks,
-// using the supplied stream marker and projected failure.
+// upstream observations and matched-rule monitoring or SLA state through
+// synchronous hooks, using the supplied stream marker and projected failure.
 func (h *Support) HandleFailoverExhausted(c *gin.Context, failoverErr *forwardcore.UpstreamFailoverError, streamStarted bool) {
 	var rules gatewayhttp.ErrorRuleMatcher
 	if h.Rules != nil {
 		rules = h.Rules
 	}
-	gatewayhttp.DefaultOpenAIErrorOutput().WriteFailoverExhausted(c, gatewayhttp.ProjectOpenAIFailoverError(failoverErr), streamStarted, rules, gatewayhttp.FailoverErrorHooks{Upstream: func(c *gin.Context, status int, message string) {
-		gatewayhttp.SetOpsUpstreamError(c, status, message, "")
-	}, SkipMonitoring: gatewayhttp.MarkOpsSkipMonitoring})
+	gatewayhttp.DefaultOpenAIErrorOutput().WriteFailoverExhausted(
+		c,
+		gatewayhttp.ProjectOpenAIFailoverError(failoverErr),
+		streamStarted,
+		rules,
+		gatewayhttp.FailoverErrorHooks{
+			Upstream: func(c *gin.Context, status int, message string) {
+				gatewayhttp.SetOpsUpstreamError(c, status, message, "")
+			},
+			ApplyRuleObservation: gatewayhttp.ApplyOpsErrorRuleObservation,
+		},
+	)
 }
 
 // HandleFailoverExhaustedSimple maps an upstream status to safe terminal OpenAI

@@ -5,8 +5,8 @@ package ops
 // One gateway request can fail several upstream attempts before succeeding or
 // returning its final error. Attempt records keep provider identity, upstream
 // correlation, stage, and response diagnostics separate from the final client
-// status; request-local monitoring suppression is evaluated before the
-// persisted JSON drops that flag.
+// status; request-local monitoring and SLA suppression flags are evaluated
+// before persisted JSON drops them.
 
 // OpsUpstreamErrorEvent carries one observed upstream attempt for diagnostic
 // JSON stored with an Ops error.
@@ -56,4 +56,10 @@ type OpsUpstreamErrorEvent struct {
 	// when no request override wins, and recovered telemetry filters out flagged
 	// attempts.
 	SkipMonitoring bool `json:"-"`
+
+	// SkipSLA carries the attempt-local SLA-exclusion decision and is omitted
+	// from persisted JSON. Final-failure checks consult the latest event when no
+	// request override wins, and recovered telemetry excludes SLA when every
+	// remaining visible attempt carries this flag.
+	SkipSLA bool `json:"-"`
 }

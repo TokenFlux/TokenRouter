@@ -45,7 +45,7 @@ func WriteAnthropicFailover(c *gin.Context, failoverErr *forwardcore.UpstreamFai
 	}
 
 	// Apply the first configured match before default translation; its monitoring
-	// flag belongs to this request even when the rule keeps the upstream status.
+	// and SLA flags belong to this request even when the rule keeps the upstream status.
 	if rules != nil && len(responseBody) > 0 {
 		if rule := rules.MatchRule(platform, statusCode, responseBody); rule != nil {
 			respCode := statusCode
@@ -58,9 +58,7 @@ func WriteAnthropicFailover(c *gin.Context, failoverErr *forwardcore.UpstreamFai
 				msg = *rule.CustomMessage
 			}
 
-			if rule.SkipMonitoring {
-				MarkOpsSkipMonitoring(c)
-			}
+			ApplyOpsErrorRuleObservation(c, rule)
 
 			writeAnthropicFailure(c, respCode, "upstream_error", msg, streamStarted)
 			return

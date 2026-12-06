@@ -912,6 +912,10 @@ func init() {
 	errorpassthroughruleDescSkipMonitoring := errorpassthroughruleFields[11].Descriptor()
 	// errorpassthroughrule.DefaultSkipMonitoring holds the default value on creation for the skip_monitoring field.
 	errorpassthroughrule.DefaultSkipMonitoring = errorpassthroughruleDescSkipMonitoring.Default.(bool)
+	// errorpassthroughruleDescSkipSLA is the schema descriptor for skip_sla field.
+	errorpassthroughruleDescSkipSLA := errorpassthroughruleFields[12].Descriptor()
+	// errorpassthroughrule.DefaultSkipSLA holds the default value on creation for the skip_sla field.
+	errorpassthroughrule.DefaultSkipSLA = errorpassthroughruleDescSkipSLA.Default.(bool)
 	groupMixin := schema.Group{}.Mixin()
 	groupMixinHooks1 := groupMixin[1].Hooks()
 	group.Hooks[0] = groupMixinHooks1[0]

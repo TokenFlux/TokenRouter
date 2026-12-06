@@ -74,7 +74,8 @@ func (r *errorPassthroughRepository) Create(ctx context.Context, rule *errorpoli
 		SetMatchMode(rule.MatchMode).
 		SetPassthroughCode(rule.PassthroughCode).
 		SetPassthroughBody(rule.PassthroughBody).
-		SetSkipMonitoring(rule.SkipMonitoring)
+		SetSkipMonitoring(rule.SkipMonitoring).
+		SetSkipSLA(rule.SkipSLA)
 
 	if len(rule.ErrorCodes) > 0 {
 		builder.SetErrorCodes(rule.ErrorCodes)
@@ -113,7 +114,8 @@ func (r *errorPassthroughRepository) Update(ctx context.Context, rule *errorpoli
 		SetMatchMode(rule.MatchMode).
 		SetPassthroughCode(rule.PassthroughCode).
 		SetPassthroughBody(rule.PassthroughBody).
-		SetSkipMonitoring(rule.SkipMonitoring)
+		SetSkipMonitoring(rule.SkipMonitoring).
+		SetSkipSLA(rule.SkipSLA)
 
 	// Clear omitted optional values in the same update as match and response
 	// fields, so replacement does not keep an earlier rule condition or custom
@@ -179,6 +181,7 @@ func (r *errorPassthroughRepository) toModel(e *ent.ErrorPassthroughRule) *error
 		PassthroughCode: e.PassthroughCode,
 		PassthroughBody: e.PassthroughBody,
 		SkipMonitoring:  e.SkipMonitoring,
+		SkipSLA:         e.SkipSLA,
 		CreatedAt:       e.CreatedAt,
 		UpdatedAt:       e.UpdatedAt,
 	}

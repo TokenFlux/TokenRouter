@@ -160,9 +160,9 @@ type HTTPBoundary interface {
 	// status, and body. An unavailable rule service or unmatched input
 	// returns nil so the caller continues default error presentation.
 	MatchRule(string, int, []byte) *errorpolicy.ErrorPassthroughRule
-	// SkipMonitoring records the request flag suppressing configured
-	// passthrough error monitoring.
-	SkipMonitoring()
+	// ApplyRuleObservation records the matched rule's monitoring suppression and
+	// SLA exclusion flags on the active request context.
+	ApplyRuleObservation(*errorpolicy.ErrorPassthroughRule)
 	// WriteHeaders copies upstream response headers according to
 	// passthrough mode and the adapter filter. Nil filtering uses different
 	// native and converted defaults, so callers supply the actual output

@@ -11,6 +11,10 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
+	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 )
 
 // A forwarding failure can occur before output, after ordinary response bytes,
@@ -185,4 +189,27 @@ func TestGatewayForwardErrorAlreadyCommunicated(t *testing.T) {
 
 		require.False(t, reported)
 	})
+}
+
+// TestMessagesErrorOutput_GeminiExhaustedSkipSLA matches a Gemini failover
+// error against a skip_sla rule. GeminiExhausted must write the rule response
+// and set OpsSkipSLAPassthroughKey while leaving OpsSkipPassthroughKey false.
+func TestMessagesErrorOutput_GeminiExhaustedSkipSLA(t *testing.T) {
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-pro:generateContent", nil)
+
+	rule := gatewaytestkit.NonFailoverRule(http.StatusBadRequest, "invalid argument", http.StatusBadRequest, "invalid argument")
+	rule.SkipSLA = true
+	output := MessagesErrorOutput{Rules: gatewaytestkit.ErrorRules([]*errorpolicy.ErrorPassthroughRule{rule})}
+	failoverErr := &forwardcore.UpstreamFailoverError{
+		StatusCode:   http.StatusBadRequest,
+		ResponseBody: []byte(`{"error":{"message":"invalid argument"}}`),
+	}
+
+	output.GeminiExhausted(c, failoverErr)
+
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	require.True(t, c.GetBool(OpsSkipSLAPassthroughKey))
+	require.False(t, c.GetBool(OpsSkipPassthroughKey))
 }

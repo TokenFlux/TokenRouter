@@ -38,6 +38,9 @@ export interface ErrorPassthroughRule {
   // Suppresses ordinary Ops errors for matched requests; provider-health classification
   // and other record paths continue to use their independent consumer policies.
   skip_monitoring: boolean
+  // Keeps matched errors in Ops logs for troubleshooting while excluding them from
+  // SLA and error-rate counts. Superseded when skip_monitoring is also true.
+  skip_sla: boolean
   description: string | null // Human-readable record description.
   created_at: string // Record creation timestamp.
   updated_at: string // Last modification timestamp.
@@ -73,6 +76,9 @@ export interface CreateRuleRequest {
   // Suppresses ordinary Ops errors for matched requests; provider-health classification
   // and other record paths continue to use their independent consumer policies.
   skip_monitoring?: boolean
+  // Keeps matched errors in Ops logs for troubleshooting while excluding them from
+  // SLA and error-rate counts. Superseded when skip_monitoring is also true.
+  skip_sla?: boolean
   description?: string | null // Human-readable record description.
 }
 
@@ -106,6 +112,9 @@ export interface UpdateRuleRequest {
   // Suppresses ordinary Ops errors for matched requests; provider-health classification
   // and other record paths continue to use their independent consumer policies.
   skip_monitoring?: boolean
+  // Keeps matched errors in Ops logs for troubleshooting while excluding them from
+  // SLA and error-rate counts. Superseded when skip_monitoring is also true.
+  skip_sla?: boolean
   description?: string | null // Human-readable record description.
 }
 

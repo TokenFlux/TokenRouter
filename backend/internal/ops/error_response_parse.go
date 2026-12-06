@@ -12,7 +12,7 @@ import (
 
 // error_response_parse.go parses HTTP and SSE error payloads, sanitizes
 // captured SSE frames, infers logical stream failure statuses, and evaluates
-// monitoring skip rules.
+// monitoring and SLA skip rules.
 // A streaming request can commit HTTP 200 before an upstream failure arrives
 // inside an SSE frame, and captured diagnostic prefixes can truncate multi-line
 // JSON payloads. Terminal SSE frame recognition therefore precedes generic JSON
@@ -20,8 +20,9 @@ import (
 //
 // Sanitization joins multi-line SSE data before credential redaction and
 // replaces truncated JSON fragments with an explicit marker so partial keys
-// cannot reach storage. Monitoring suppression and advanced filter helpers run
-// on extracted text and ordered attempt lists without HTTP framework coupling.
+// cannot reach storage. Monitoring suppression, SLA exclusion, and advanced
+// filter helpers run on extracted text and ordered attempt lists without HTTP
+// framework coupling.
 
 // Lowercased diagnostic substrings select advanced error-log filter categories
 // independently of HTTP wire status.
@@ -440,6 +441,22 @@ func ShouldSkipMonitoringFromUpstreamEvents(requestSkip bool, events []*OpsUpstr
 	for _, event := range slices.Backward(events) {
 		if event != nil {
 			return event.SkipMonitoring
+		}
+	}
+	return false
+}
+
+// ShouldSkipSLAFromUpstreamEvents reports whether SLA counting is suppressed
+// by an explicit request flag or by the last non-nil upstream attempt event.
+// Using the last event prevents an earlier failover attempt's skip_sla rule
+// from excluding a later failure from SLA.
+func ShouldSkipSLAFromUpstreamEvents(requestSkip bool, events []*OpsUpstreamErrorEvent) bool {
+	if requestSkip {
+		return true
+	}
+	for _, event := range slices.Backward(events) {
+		if event != nil {
+			return event.SkipSLA
 		}
 	}
 	return false

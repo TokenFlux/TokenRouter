@@ -767,9 +767,7 @@ func (a *convertedAttempt) classifyStreamFailure(
 			if !rule.PassthroughBody && rule.CustomMessage != nil {
 				cleanMsg = *rule.CustomMessage
 			}
-			if rule.SkipMonitoring {
-				a.c.SkipMonitoring()
-			}
+			a.c.ApplyRuleObservation(rule)
 			if a.c != nil {
 				a.c.Commit()
 			}

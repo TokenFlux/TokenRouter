@@ -109,6 +109,11 @@ func SkipMonitoring(v bool) predicate.ErrorPassthroughRule {
 	return predicate.ErrorPassthroughRule(sql.FieldEQ(FieldSkipMonitoring, v))
 }
 
+// SkipSLA applies equality check predicate on the "skip_sla" field. It's identical to SkipSLAEQ.
+func SkipSLA(v bool) predicate.ErrorPassthroughRule {
+	return predicate.ErrorPassthroughRule(sql.FieldEQ(FieldSkipSLA, v))
+}
+
 // Description applies equality check predicate on the "description" field. It's identical to DescriptionEQ.
 func Description(v string) predicate.ErrorPassthroughRule {
 	return predicate.ErrorPassthroughRule(sql.FieldEQ(FieldDescription, v))
@@ -557,6 +562,16 @@ func SkipMonitoringEQ(v bool) predicate.ErrorPassthroughRule {
 // SkipMonitoringNEQ applies the NEQ predicate on the "skip_monitoring" field.
 func SkipMonitoringNEQ(v bool) predicate.ErrorPassthroughRule {
 	return predicate.ErrorPassthroughRule(sql.FieldNEQ(FieldSkipMonitoring, v))
+}
+
+// SkipSLAEQ applies the EQ predicate on the "skip_sla" field.
+func SkipSLAEQ(v bool) predicate.ErrorPassthroughRule {
+	return predicate.ErrorPassthroughRule(sql.FieldEQ(FieldSkipSLA, v))
+}
+
+// SkipSLANEQ applies the NEQ predicate on the "skip_sla" field.
+func SkipSLANEQ(v bool) predicate.ErrorPassthroughRule {
+	return predicate.ErrorPassthroughRule(sql.FieldNEQ(FieldSkipSLA, v))
 }
 
 // DescriptionEQ applies the EQ predicate on the "description" field.
