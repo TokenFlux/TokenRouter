@@ -44,7 +44,7 @@ var supplementFields = map[string]string{
 	"cache_creation_input_token_cost_12h":       "cache_write_12h",
 	"input_cost_per_image_token":                "image_input", "output_cost_per_image_token": "image_output", "output_cost_per_image": "image",
 	"image_prices": "image_prices", "video_prices": "video_prices",
-	"fast_multiplier": "fast_multiplier", "flex_multiplier": "flex_multiplier",
+	"fast_multiplier": "fast_multiplier", "ultrafast_multiplier": "ultrafast_multiplier",
 	"max_reasoning_effort_multiplier": "max_reasoning_effort_multiplier",
 	"cache_write_multiplier":          "cache_write_multiplier", "cache_write_1h_multiplier": "cache_write_1h_multiplier",
 	"time_pricing": "time_pricing", "source_url": "source_url", "verified_at": "verified_at",

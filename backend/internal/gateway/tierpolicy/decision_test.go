@@ -8,29 +8,27 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
-// TestDecisionPreservesLazyPolicyOrder records policy and price callback order
-// for system blocks, group restrictions, and key overrides. It protects early
-// termination and the second system check after a key or downgrade selects a
-// new tier.
+// TestDecisionPreservesLazyPolicyOrder records key and price callback order
+// for group restrictions and key overrides. It protects early termination when
+// group policy disables or rejects a requested tier before reading key policy.
 func TestDecisionPreservesLazyPolicyOrder(t *testing.T) {
 	for _, tc := range []struct {
 		// name labels the subtest, group supplies its group policy, key its API Key
-		// policy, original its request tier, and action the system callback result.
-		name, group, key, original, action string
-		allowedTiers                       []string // optional group allowed accelerated tiers
-		disallowedAction                   string   // optional group disallowed-tier action
-		want                               []string // expected policy callback sequence
+		// policy, and original its request tier.
+		name, group, key, original string
+		allowedTiers               []string // optional group allowed accelerated tiers
+		disallowedAction           string   // optional group disallowed-tier action
+		want                       []string // expected policy callback sequence
 	}{
-		{name: "系统拒绝", original: "priority", action: "block", want: []string{"system:priority"}},
 		{name: "分组关闭", group: "force_off", key: "force_on", want: nil},
-		{name: "分组拒绝Ultrafast不读Key", original: "ultrafast", allowedTiers: []string{"priority"}, disallowedAction: "block", key: "force_on", want: []string{"system:ultrafast"}},
-		{name: "分组过滤Ultrafast不读Key", original: "ultrafast", allowedTiers: []string{"priority"}, disallowedAction: "filter", key: "force_on", want: []string{"system:ultrafast"}},
-		{name: "分组降级Ultrafast后复核系统再读Key", original: "ultrafast", allowedTiers: []string{"priority"}, disallowedAction: "downgrade", key: "follow_request", want: []string{"system:ultrafast", "system:priority", "key"}},
-		{name: "分组降级Ultrafast后Key强制Ultrafast不重复查价或复核", original: "ultrafast", allowedTiers: []string{"priority"}, disallowedAction: "downgrade", key: "force_ultrafast", want: []string{"system:ultrafast", "system:priority", "key"}},
-		{name: "Key开启Fast后复核系统", key: "force_on", want: []string{"key", "price:priority", "system:priority"}},
-		{name: "Key开启Ultrafast后复核系统", key: "force_ultrafast", want: []string{"key", "price:ultrafast", "system:ultrafast"}},
-		{name: "Key开启Ultrafast被分组降级后复核Priority系统", key: "force_ultrafast", allowedTiers: []string{"priority"}, disallowedAction: "downgrade", want: []string{"key", "price:ultrafast", "system:ultrafast", "system:priority"}},
-		{name: "Key关闭不查价", key: "force_off", original: "priority", want: []string{"system:priority", "key"}},
+		{name: "分组拒绝Ultrafast不读Key", original: "ultrafast", allowedTiers: []string{"priority"}, disallowedAction: "block", key: "force_on", want: nil},
+		{name: "分组过滤Ultrafast不读Key", original: "ultrafast", allowedTiers: []string{"priority"}, disallowedAction: "filter", key: "force_on", want: nil},
+		{name: "分组降级Ultrafast后读Key", original: "ultrafast", allowedTiers: []string{"priority"}, disallowedAction: "downgrade", key: "follow_request", want: []string{"key"}},
+		{name: "分组降级Ultrafast后Key强制Ultrafast不重复查价", original: "ultrafast", allowedTiers: []string{"priority"}, disallowedAction: "downgrade", key: "force_ultrafast", want: []string{"key"}},
+		{name: "Key开启Fast查价", key: "force_on", want: []string{"key", "price:priority"}},
+		{name: "Key开启Ultrafast查价", key: "force_ultrafast", want: []string{"key", "price:ultrafast"}},
+		{name: "Key开启Ultrafast被分组降级", key: "force_ultrafast", allowedTiers: []string{"priority"}, disallowedAction: "downgrade", want: []string{"key", "price:ultrafast"}},
+		{name: "Key关闭不查价", key: "force_off", original: "priority", want: []string{"key"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls []string
@@ -41,11 +39,7 @@ func TestDecisionPreservesLazyPolicyOrder(t *testing.T) {
 					AllowedTiers:     tc.allowedTiers,
 					DisallowedAction: tc.disallowedAction,
 				},
-				OpenAI: true,
-				Evaluate: func(tier string) (string, string) {
-					calls = append(calls, "system:"+tier)
-					return tc.action, ""
-				},
+				OpenAI:    true,
 				KeyPolicy: func() string { calls = append(calls, "key"); return tc.key },
 				CanForceTier: func(tier string) bool {
 					calls = append(calls, "price:"+tier)
@@ -60,15 +54,14 @@ func TestDecisionPreservesLazyPolicyOrder(t *testing.T) {
 
 // TestResolveGroupAllowedTierRestrictions covers priority-only, ultrafast-only,
 // and empty allowed-tier sets across block, downgrade, and filter actions. It
-// protects flex pass-through, alias normalization, key override enforcement,
-// and system-rule precedence over downgraded tiers.
+// protects standard pass-through, alias normalization, and key override
+// enforcement under group-level OpenAI Fast policy.
 func TestResolveGroupAllowedTierRestrictions(t *testing.T) {
 	for _, tc := range []struct {
 		name             string                          // subtest description
 		group            routing.GroupOpenAIFastSettings // configured group Fast settings
 		keyPolicy        string                          // authenticated API Key Fast preference
 		rawTier          string                          // incoming client service_tier value
-		systemActionByT  map[string]string               // system rule action keyed by tier
 		wantTier         string                          // expected selected tier
 		wantDelete       bool                            // expected service_tier removal flag
 		wantBlockedSubst string                          // expected substring in BlockedError
@@ -93,29 +86,22 @@ func TestResolveGroupAllowedTierRestrictions(t *testing.T) {
 			wantDelete: true,
 		},
 		{
-			name:            "priority_only_downgrade_rechecks_system_rule",
-			group:           routing.GroupOpenAIFastSettings{Policy: routing.GroupOpenAIFastPolicyFollowRequest, AllowedTiers: []string{"priority"}, DisallowedAction: "downgrade"},
-			rawTier:         "ultrafast",
-			systemActionByT: map[string]string{"priority": "filter"},
-			wantDelete:      true,
-		},
-		{
 			name:       "priority_only_filters_ultrafast_to_standard",
 			group:      routing.GroupOpenAIFastSettings{Policy: routing.GroupOpenAIFastPolicyFollowRequest, AllowedTiers: []string{"priority"}, DisallowedAction: "filter"},
 			rawTier:    "ultrafast",
 			wantDelete: true,
 		},
 		{
-			name:     "priority_only_allows_fast_alias_and_flex",
+			name:     "priority_only_allows_fast_alias",
 			group:    routing.GroupOpenAIFastSettings{Policy: routing.GroupOpenAIFastPolicyFollowRequest, AllowedTiers: []string{"priority"}, DisallowedAction: "block"},
 			rawTier:  "fast",
 			wantTier: OpenAIFastTierPriority,
 		},
 		{
-			name:     "empty_allowed_tiers_keeps_flex_untouched",
+			name:     "empty_allowed_tiers_keeps_default_untouched",
 			group:    routing.GroupOpenAIFastSettings{Policy: routing.GroupOpenAIFastPolicyFollowRequest, AllowedTiers: []string{}, DisallowedAction: "block"},
-			rawTier:  "flex",
-			wantTier: OpenAIFastTierFlex,
+			rawTier:  "default",
+			wantTier: "default",
 		},
 		{
 			name:             "ultrafast_only_blocks_fast_alias",
@@ -152,9 +138,6 @@ func TestResolveGroupAllowedTierRestrictions(t *testing.T) {
 				Model:  "gpt-5.6-sol",
 				Group:  tc.group,
 				OpenAI: true,
-				Evaluate: func(tier string) (string, string) {
-					return tc.systemActionByT[tier], ""
-				},
 				KeyPolicy: func() string {
 					return tc.keyPolicy
 				},

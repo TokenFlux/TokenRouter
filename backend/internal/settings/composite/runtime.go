@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
@@ -28,12 +26,11 @@ import (
 
 // Runtime binds module settings preparation and readback application to a shared Store.
 type Runtime struct {
-	store          *settings.Store          // shared settings storage and coordinator
-	read           ReadOptions              // module interpretation and startup defaults
-	prepare        PrepareOptions           // module normalization and validation options
-	grants         *identity.GrantSettings  // authentication source grant settings service
-	gateway        *gateway.RuntimeSettings // dedicated gateway policy settings reader
-	totpConfigured bool                     // startup TOTP encryption key presence
+	store          *settings.Store         // shared settings storage and coordinator
+	read           ReadOptions             // module interpretation and startup defaults
+	prepare        PrepareOptions          // module normalization and validation options
+	grants         *identity.GrantSettings // authentication source grant settings service
+	totpConfigured bool                    // startup TOTP encryption key presence
 	// applications copies the constructor's outer slice, while callbacks and
 	// their captured module dependencies remain shared. Assembly keeps those
 	// dependencies stable after requests or startup application can invoke them.
@@ -44,8 +41,8 @@ type Runtime struct {
 // outer application-step slice. Options, callbacks, and pointed services remain
 // shared; assembly completes their configuration before requests can prepare
 // or apply settings through this runtime.
-func NewRuntime(store *settings.Store, read ReadOptions, prepare PrepareOptions, grants *identity.GrantSettings, gateway *gateway.RuntimeSettings, totpConfigured bool, applications []Application) *Runtime {
-	return &Runtime{store: store, read: read, prepare: prepare, grants: grants, gateway: gateway, totpConfigured: totpConfigured, applications: append([]Application(nil), applications...)}
+func NewRuntime(store *settings.Store, read ReadOptions, prepare PrepareOptions, grants *identity.GrantSettings, totpConfigured bool, applications []Application) *Runtime {
+	return &Runtime{store: store, read: read, prepare: prepare, grants: grants, totpConfigured: totpConfigured, applications: append([]Application(nil), applications...)}
 }
 
 // GetAllSettings reads stored administrator configuration values and returns their
@@ -65,13 +62,6 @@ func (s *Runtime) GetAllSettings(ctx context.Context) (*Snapshot, error) {
 // with that result before preparing the fields owned by identity.
 func (s *Runtime) GetAuthSourceDefaultSettings(ctx context.Context) (*identity.AuthSourceDefaultSettings, error) {
 	return s.grants.GetAuthSourceDefaultSettings(ctx)
-}
-
-// GetOpenAIFastPolicySettings delegates the dedicated gateway tier-policy read
-// using the supplied context. The combined HTTP caller logs a read error and
-// leaves that optional policy out of its response.
-func (s *Runtime) GetOpenAIFastPolicySettings(ctx context.Context) (*tierpolicy.OpenAIFastPolicySettings, error) {
-	return s.gateway.GetOpenAIFastPolicySettings(ctx)
 }
 
 // IsTotpEncryptionKeyConfigured reports the startup encryption-key flag retained by this runtime.

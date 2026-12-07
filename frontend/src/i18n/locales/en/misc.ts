@@ -110,7 +110,6 @@ export default {
     cacheWrite: 'Cache Write',
     cacheWrite1h: 'Cache Write (1h)',
     cacheWriteLifetime: 'Cache write ({ttl})',
-    pricingFlex: 'Flex',
     pricingUltrafast: 'Ultrafast',
     cacheRead: 'Cache Read',
     imageOutput: 'Image Output',

@@ -50,7 +50,7 @@ type dbExec interface {
 // no rows, while interval-loading failures discard the assembled prices.
 func (r *PricingConfigStore) ListModelPricing(ctx context.Context, pricingConfigID int64) ([]routing.ModelPricingEntry, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT id, pricing_config_id, models, billing_mode, price_multiplier, fast_mode_multiplier, fast_multiplier, flex_multiplier, max_reasoning_effort_multiplier, input_price, output_price, cache_write_price, cache_write_5m_price, cache_write_1h_price, cache_write_30m_price, cache_write_12h_price, cache_read_price, image_input_price, image_output_price, per_request_price, time_pricing, reference_model, created_at, updated_at
+		`SELECT id, pricing_config_id, models, billing_mode, price_multiplier, fast_mode_multiplier, fast_multiplier, ultrafast_multiplier, max_reasoning_effort_multiplier, input_price, output_price, cache_write_price, cache_write_5m_price, cache_write_1h_price, cache_write_30m_price, cache_write_12h_price, cache_read_price, image_input_price, image_output_price, per_request_price, time_pricing, reference_model, created_at, updated_at
 		 FROM pricing_config_model_pricing WHERE pricing_config_id = $1 ORDER BY id`, pricingConfigID,
 	)
 	if err != nil {
@@ -102,9 +102,9 @@ func (r *PricingConfigStore) UpdateModelPricing(ctx context.Context, pricing *ro
 	}
 	result, err := r.db.ExecContext(ctx,
 		`UPDATE pricing_config_model_pricing
-			 SET models = $1, billing_mode = $2, price_multiplier = $3, fast_mode_multiplier = $4, fast_multiplier = $5, flex_multiplier = $6, max_reasoning_effort_multiplier = $7, input_price = $8, output_price = $9, cache_write_price = $10, cache_write_5m_price = $21, cache_write_1h_price = $11, cache_write_30m_price = $12, cache_write_12h_price = $13, cache_read_price = $14, image_input_price = $15, image_output_price = $16, per_request_price = $17, time_pricing = $18, reference_model = $20, updated_at = NOW()
+			 SET models = $1, billing_mode = $2, price_multiplier = $3, fast_mode_multiplier = $4, fast_multiplier = $5, ultrafast_multiplier = $6, max_reasoning_effort_multiplier = $7, input_price = $8, output_price = $9, cache_write_price = $10, cache_write_5m_price = $21, cache_write_1h_price = $11, cache_write_30m_price = $12, cache_write_12h_price = $13, cache_read_price = $14, image_input_price = $15, image_output_price = $16, per_request_price = $17, time_pricing = $18, reference_model = $20, updated_at = NOW()
 			 WHERE id = $19`,
-		modelsJSON, billingMode, pricing.PriceMultiplier, pricing.FastModeMultiplier, pricing.FastMultiplier, pricing.FlexMultiplier, pricing.MaxReasoningEffortMultiplier,
+		modelsJSON, billingMode, pricing.PriceMultiplier, pricing.FastModeMultiplier, pricing.FastMultiplier, pricing.UltrafastMultiplier, pricing.MaxReasoningEffortMultiplier,
 		pricing.InputPrice, pricing.OutputPrice, pricing.CacheWritePrice, pricing.CacheWrite1hPrice, pricing.CacheWrite30mPrice, pricing.CacheWrite12hPrice, pricing.CacheReadPrice,
 		pricing.ImageInputPrice, pricing.ImageOutputPrice, pricing.PerRequestPrice, timePricingJSON, pricing.ID, pricing.ReferenceModel, pricing.CacheWrite5mPrice,
 	)
@@ -148,7 +148,7 @@ func (r *PricingConfigStore) ReplaceModelPricing(ctx context.Context, pricingCon
 // discards the map.
 func (r *PricingConfigStore) batchLoadModelPricing(ctx context.Context, exec dbExec, pricingConfigIDs []int64) (map[int64][]routing.ModelPricingEntry, error) {
 	rows, err := exec.QueryContext(ctx,
-		`SELECT id, pricing_config_id, models, billing_mode, price_multiplier, fast_mode_multiplier, fast_multiplier, flex_multiplier, max_reasoning_effort_multiplier, input_price, output_price, cache_write_price, cache_write_5m_price, cache_write_1h_price, cache_write_30m_price, cache_write_12h_price, cache_read_price, image_input_price, image_output_price, per_request_price, time_pricing, reference_model, created_at, updated_at
+		`SELECT id, pricing_config_id, models, billing_mode, price_multiplier, fast_mode_multiplier, fast_multiplier, ultrafast_multiplier, max_reasoning_effort_multiplier, input_price, output_price, cache_write_price, cache_write_5m_price, cache_write_1h_price, cache_write_30m_price, cache_write_12h_price, cache_read_price, image_input_price, image_output_price, per_request_price, time_pricing, reference_model, created_at, updated_at
 		 FROM pricing_config_model_pricing WHERE pricing_config_id = ANY($1) ORDER BY pricing_config_id, id`,
 		pq.Array(pricingConfigIDs),
 	)
@@ -241,7 +241,7 @@ func scanModelPricingRows(rows *sql.Rows) ([]routing.ModelPricingEntry, []int64,
 		var modelsJSON []byte
 		var timePricingJSON []byte
 		if err := rows.Scan(
-			&p.ID, &p.PricingConfigID, &modelsJSON, &p.BillingMode, &p.PriceMultiplier, &p.FastModeMultiplier, &p.FastMultiplier, &p.FlexMultiplier, &p.MaxReasoningEffortMultiplier,
+			&p.ID, &p.PricingConfigID, &modelsJSON, &p.BillingMode, &p.PriceMultiplier, &p.FastModeMultiplier, &p.FastMultiplier, &p.UltrafastMultiplier, &p.MaxReasoningEffortMultiplier,
 			&p.InputPrice, &p.OutputPrice, &p.CacheWritePrice, &p.CacheWrite5mPrice, &p.CacheWrite1hPrice, &p.CacheWrite30mPrice, &p.CacheWrite12hPrice, &p.CacheReadPrice,
 			&p.ImageInputPrice, &p.ImageOutputPrice, &p.PerRequestPrice, &timePricingJSON, &p.ReferenceModel, &p.CreatedAt, &p.UpdatedAt,
 		); err != nil {
@@ -326,10 +326,10 @@ func createModelPricingExec(ctx context.Context, exec dbExec, pricing *routing.M
 		return err
 	}
 	err = exec.QueryRowContext(ctx,
-		`INSERT INTO pricing_config_model_pricing (pricing_config_id, models, billing_mode, price_multiplier, fast_mode_multiplier, fast_multiplier, flex_multiplier, max_reasoning_effort_multiplier, input_price, output_price, cache_write_price, cache_write_5m_price, cache_write_1h_price, cache_write_30m_price, cache_write_12h_price, cache_read_price, image_input_price, image_output_price, per_request_price, time_pricing, reference_model)
+		`INSERT INTO pricing_config_model_pricing (pricing_config_id, models, billing_mode, price_multiplier, fast_mode_multiplier, fast_multiplier, ultrafast_multiplier, max_reasoning_effort_multiplier, input_price, output_price, cache_write_price, cache_write_5m_price, cache_write_1h_price, cache_write_30m_price, cache_write_12h_price, cache_read_price, image_input_price, image_output_price, per_request_price, time_pricing, reference_model)
 			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21) RETURNING id, created_at, updated_at`,
 		pricing.PricingConfigID, modelsJSON, billingMode,
-		pricing.PriceMultiplier, pricing.FastModeMultiplier, pricing.FastMultiplier, pricing.FlexMultiplier, pricing.MaxReasoningEffortMultiplier,
+		pricing.PriceMultiplier, pricing.FastModeMultiplier, pricing.FastMultiplier, pricing.UltrafastMultiplier, pricing.MaxReasoningEffortMultiplier,
 		pricing.InputPrice, pricing.OutputPrice, pricing.CacheWritePrice, pricing.CacheWrite5mPrice, pricing.CacheWrite1hPrice, pricing.CacheWrite30mPrice, pricing.CacheWrite12hPrice, pricing.CacheReadPrice,
 		pricing.ImageInputPrice, pricing.ImageOutputPrice, pricing.PerRequestPrice, timePricingJSON, pricing.ReferenceModel,
 	).Scan(&pricing.ID, &pricing.CreatedAt, &pricing.UpdatedAt)

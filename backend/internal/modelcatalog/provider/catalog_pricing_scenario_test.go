@@ -21,23 +21,23 @@ import (
 // zero prices so display and charge calculations retain the same known values.
 
 // gpt56LadderCatalogJSON supplies concrete GPT-5.6 standard, priority, cache,
-// Flex, and long-context rates for billing fixtures.
+// Ultrafast, and long-context rates for billing fixtures.
 const gpt56LadderCatalogJSON = `{
-	"gpt-5.6-sol": {"provider": "openai", "mode": "chat", "cache_write_multiplier": 1.25, "flex_multiplier": 0.5,
+	"gpt-5.6-sol": {"provider": "openai", "mode": "chat", "cache_write_multiplier": 1.25, "ultrafast_multiplier": 4,
 		"input_cost_per_token": 5e-06, "input_cost_per_token_priority": 1e-05,
 		"output_cost_per_token": 3e-05, "output_cost_per_token_priority": 6e-05,
 		"cache_read_input_token_cost": 5e-07, "cache_read_input_token_cost_priority": 1e-06,
 		"input_cost_per_token_above_272k_tokens": 1e-05,
 		"output_cost_per_token_above_272k_tokens": 4.5e-05,
 		"cache_read_input_token_cost_above_272k_tokens": 1e-06},
-	"gpt-5.6-terra": {"provider": "openai", "mode": "chat", "cache_write_multiplier": 1.25, "flex_multiplier": 0.5,
+	"gpt-5.6-terra": {"provider": "openai", "mode": "chat", "cache_write_multiplier": 1.25, "ultrafast_multiplier": 4,
 		"input_cost_per_token": 2e-06, "input_cost_per_token_priority": 4e-06,
 		"output_cost_per_token": 1.2e-05, "output_cost_per_token_priority": 2.4e-05,
 		"cache_read_input_token_cost": 2e-07, "cache_read_input_token_cost_priority": 4e-07,
 		"input_cost_per_token_above_272k_tokens": 4e-06,
 		"output_cost_per_token_above_272k_tokens": 1.8e-05,
 		"cache_read_input_token_cost_above_272k_tokens": 4e-07},
-	"gpt-5.6-luna": {"provider": "openai", "mode": "chat", "cache_write_multiplier": 1.25, "flex_multiplier": 0.5,
+	"gpt-5.6-luna": {"provider": "openai", "mode": "chat", "cache_write_multiplier": 1.25, "ultrafast_multiplier": 4,
 		"input_cost_per_token": 2e-07, "input_cost_per_token_priority": 4e-07,
 		"output_cost_per_token": 1.2e-06, "output_cost_per_token_priority": 2.4e-06,
 		"cache_read_input_token_cost": 2e-08, "cache_read_input_token_cost_priority": 4e-08,
@@ -285,7 +285,7 @@ func TestBillingService_GPT56UsesLongContextPricingAcrossModelsAndTiers(t *testi
 	}{
 		{name: "standard", priceScale: 1},
 		{name: "priority", priceScale: 2},
-		{name: "flex", priceScale: 0.5},
+		{name: "ultrafast", priceScale: 4},
 	}
 	// Ordinary input, cache creation, and cache read together cross the threshold
 	// even though InputTokens alone is below it, selecting the context rates in
@@ -1088,7 +1088,6 @@ func TestV2StandaloneCalendarPricesComposeWithServiceTier(t *testing.T) {
 	}
 	require.InDelta(t, 12, charge(price, "", before), 1e-12)
 	require.InDelta(t, 24, charge(price, "", after), 1e-12)
-	require.InDelta(t, 12, charge(price, "flex", after), 1e-12)
 	require.InDelta(t, 43.2, charge(price, "priority", after), 1e-12)
 
 	fixed := billingpricing.ApplyConfigPrice(price, &billingpricing.ModelPricingEntry{InputPrice: new(3e-6), OutputPrice: new(9e-6)})
@@ -1101,8 +1100,8 @@ func TestV2StandaloneCalendarPricesComposeWithServiceTier(t *testing.T) {
 		&billingpricing.PricingInterval{InputPrice: new(5e-6)}, false, nil, price,
 	)
 	require.InDelta(t, 25, charge(interval, "", after), 1e-12)
-	modified := billingpricing.ApplyConfigPrice(price, &billingpricing.ModelPricingEntry{FlexMultiplier: new(0.25)})
-	require.InDelta(t, 6, charge(modified, "flex", after), 1e-12)
+	modified := billingpricing.ApplyConfigPrice(price, &billingpricing.ModelPricingEntry{UltrafastMultiplier: new(4.0)})
+	require.InDelta(t, 96, charge(modified, "ultrafast", after), 1e-12)
 }
 
 // TestV2ScalarServiceTierPricesScaleImages verifies the Vertex catalog model's
@@ -1113,9 +1112,12 @@ func TestV2ScalarServiceTierPricesScaleImages(t *testing.T) {
 	price := catalogPriceForTest(t, service, "google-vertex/gemini-3.1-flash-lite-image")
 	tokens := billingpricing.UsageTokens{OutputTokens: 1000000, ImageOutputTokens: 1000000}
 	require.InDelta(t, 54, billingpricing.ComputeTokenBreakdown(price, tokens, 1, "priority", true).ImageOutputCost, 1e-12)
-	require.InDelta(t, 15, billingpricing.ComputeTokenBreakdown(price, tokens, 1, "flex", true).ImageOutputCost, 1e-12)
 	quote := billingpricing.BuildTokenDisplayPricing(price, 1)
 	require.InDelta(t, 54e-6, quote.FastImageOutputPricePerToken, 1e-12)
-	require.NotNil(t, quote.Flex)
-	require.InDelta(t, 15e-6, quote.Flex.ImageOutput, 1e-12)
+	ultrafast := *price
+	ultrafast.UltrafastMultiplier = new(4.0)
+	require.InDelta(t, 120, billingpricing.ComputeTokenBreakdown(&ultrafast, tokens, 1, "ultrafast", true).ImageOutputCost, 1e-12)
+	ultrafastQuote := billingpricing.BuildTokenDisplayPricing(&ultrafast, 1)
+	require.NotNil(t, ultrafastQuote.Ultrafast)
+	require.InDelta(t, 120e-6, ultrafastQuote.Ultrafast.ImageOutput, 1e-12)
 }

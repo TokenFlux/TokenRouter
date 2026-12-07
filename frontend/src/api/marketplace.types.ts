@@ -50,7 +50,6 @@ export interface MarketplacePricingInterval {
   fast_cache_write_5m_price_per_token?: number // Fast USD per five-minute cache write.
   fast_cache_write_30m_price_per_token?: number // Fast USD per thirty-minute cache write.
   fast_cache_write_12h_price_per_token?: number // Fast USD per twelve-hour cache write.
-  flex?: MarketplaceServiceTierPricing // Effective Flex token rates.
   ultrafast?: MarketplaceServiceTierPricing // Effective Ultrafast token rates.
   cache_read_price_per_token?: number // Cache read price per token.
   image_output_price_per_token?: number // Image output price per token.
@@ -97,7 +96,6 @@ export interface MarketplaceModelPricing {
   fast_cache_write_5m_price_per_token?: number // Fast USD per five-minute cache write.
   fast_cache_write_30m_price_per_token?: number // Fast USD per thirty-minute cache write.
   fast_cache_write_12h_price_per_token?: number // Fast USD per twelve-hour cache write.
-  flex?: MarketplaceServiceTierPricing // Effective Flex token rates.
   ultrafast?: MarketplaceServiceTierPricing // Effective Ultrafast token rates.
   cache_read_price_per_token?: number // Cache read price per token.
   image_output_price_per_token?: number // Image output price per token.

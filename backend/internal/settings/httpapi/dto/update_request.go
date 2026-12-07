@@ -5,7 +5,6 @@ import (
 
 	billinghttp "github.com/TokenFlux/TokenRouter/internal/billing/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
-	gatewaydto "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/dto"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	identitydto "github.com/TokenFlux/TokenRouter/internal/identity/httpapi/dto"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
@@ -410,8 +409,6 @@ type UpdateSettingsRequest struct {
 	// CyberSessionBlockTTLSeconds retains prior lifetime when nil. A supplied
 	// nonpositive value is rejected before moderation can prepare a persistent TTL.
 	CyberSessionBlockTTLSeconds *int `json:"cyber_session_block_ttl_seconds"` // seconds
-
-	OpenAIFastPolicySettings *gatewaydto.OpenAIFastPolicySettings `json:"openai_fast_policy_settings,omitempty"` // OpenAI service-tier matching rule object
 
 	// ProviderSchedulingThresholds retains saved state when nil. A supplied
 	// map replaces supported platform percentages after provider validation; 100

@@ -162,7 +162,7 @@ func NewComposite(repo settings.Repository, cfg *config.Config) *Composite {
 		}},
 	}
 	result.Applications = steps
-	result.Runtime = composite.NewRuntime(store, result.Read, result.Prepare, grants, result.Gateway, cfg.Security.SecretEncryptionKeyConfigured, steps)
+	result.Runtime = composite.NewRuntime(store, result.Read, result.Prepare, grants, cfg.Security.SecretEncryptionKeyConfigured, steps)
 	result.Public = site.NewPublicService(site.NewInputSource(store, site.PublicInputOptions{Auth: func(raw map[string]string) site.PublicAuth {
 		value := oauth.PublicSettingsFromValues(raw)
 		enabled, selfService := team.PublicSettings(raw, cfg.Team.Enabled, cfg.Team.SelfServiceEnabled)

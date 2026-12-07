@@ -99,10 +99,10 @@ export interface ModelPricingEntry {
   fast_mode_multiplier?: number | null // Legacy Fast multiplier.
   fast_multiplier?: number | null // Preferred Fast multiplier.
   /**
-   * Null or omission retains the inherited Flex factor; a supplied positive
+   * Null or omission retains the inherited Ultrafast factor; a supplied positive
    * value overrides that factor for user token pricing.
    */
-  flex_multiplier?: number | null // Configured Flex multiplier.
+  ultrafast_multiplier?: number | null // Configured Ultrafast multiplier.
   /**
    * Null or omission retains the inherited reasoning factor; a supplied value
    * applies when the final forwarded reasoning effort is max.

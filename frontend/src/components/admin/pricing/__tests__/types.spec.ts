@@ -48,7 +48,7 @@ function makePricingEntry(over: Partial<PricingFormEntry>): PricingFormEntry {
     price_multiplier: null,
     fast_mode_multiplier: null,
     fast_multiplier: null,
-    flex_multiplier: null,
+    ultrafast_multiplier: null,
     input_price: null,
     output_price: null,
     cache_write_price: null,

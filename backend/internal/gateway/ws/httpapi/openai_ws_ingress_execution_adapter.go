@@ -98,15 +98,6 @@ func (s *OpenAIWebSocketExecutor) executeWSIngressAdapter(
 
 	tlsRouterMatch := s.Requests.MatchTLS(c, provider)
 
-	// Bind a usable global Fast snapshot for the session before frame processing.
-	// Failed or empty reads keep the existing context, leaving the shared evaluator
-	// to resolve its own settings when no snapshot is bound.
-	if s.Requests.Readers != nil {
-		if settings, err := s.Requests.Readers.Gateway.GetOpenAIFastPolicySettings(ctx); err == nil && settings != nil {
-			ctx = gatewayprovider.WithFastPolicyContext(ctx, settings)
-		}
-	}
-
 	// Entry-owned registrations are reused across provider attempts; direct calls
 	// obtain cleanup here, with the deferred cause check reporting confirmed session
 	// replacement after transport cleanup has run.

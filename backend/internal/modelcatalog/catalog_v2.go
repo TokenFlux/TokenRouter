@@ -537,7 +537,7 @@ func projectV2Context(raw catalogCostV2) ([]CostTier, error) {
 // evaluation, and date-only comparisons are retained in their source timezone.
 func projectV2ServicePrices(raw catalogModelV2, service string) ([]ServicePrice, error) {
 	var rows []ServicePrice
-	for _, name := range []string{"fast", "priority", "flex", "ultrafast"} {
+	for _, name := range []string{"fast", "priority", "ultrafast"} {
 		mode := raw.Experimental.Modes[name]
 		if mode.Cost == nil {
 			continue
@@ -716,7 +716,7 @@ func normalizeV2Tier(tier string) string {
 	switch tier {
 	case "fast", "priority":
 		return "priority"
-	case "flex", "ultrafast":
+	case "ultrafast":
 		return tier
 	default:
 		return ""

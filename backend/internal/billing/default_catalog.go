@@ -41,7 +41,7 @@ func (s *Calculator) WithPriceCatalog(catalog PriceCatalog) *Calculator {
 // quotes. Source maps and displayed amount storage are built for this
 // response.
 //
-// Token display uses the calculation rules for standard, Fast, Flex and
+// Token display uses the calculation rules for standard, Fast, Ultrafast, and
 // long-context amounts, preserving missing optional buckets as absent values
 // and known zero amounts as priced. Context intervals combine their absolute amounts with
 // the root multipliers used by settlement. Valid video tables expose all their dimensions, while
@@ -128,8 +128,8 @@ func (s *Calculator) DefaultModelPrice(model, platform, mode string) pricing.Def
 	if tiers.Fast {
 		result.Prices = append(result.Prices, defaultTokenPrices(base, raw, "fast_", "priority", false, at)...)
 	}
-	if tiers.Flex {
-		result.Prices = append(result.Prices, defaultTokenPrices(base, raw, "flex_", "flex", false, at)...)
+	if tiers.Ultrafast {
+		result.Prices = append(result.Prices, defaultTokenPrices(base, raw, "ultrafast_", "ultrafast", false, at)...)
 	}
 	if base.MaxReasoningEffortMultiplier != nil {
 		add("max_reasoning", *base.MaxReasoningEffortMultiplier, "multiplier")
@@ -144,8 +144,8 @@ func (s *Calculator) DefaultModelPrice(model, platform, mode string) pricing.Def
 		if tiers.Fast {
 			result.Prices = append(result.Prices, defaultTokenPrices(base, raw, "long_fast_", "priority", true, at)...)
 		}
-		if tiers.Flex {
-			result.Prices = append(result.Prices, defaultTokenPrices(base, raw, "long_flex_", "flex", true, at)...)
+		if tiers.Ultrafast {
+			result.Prices = append(result.Prices, defaultTokenPrices(base, raw, "long_ultrafast_", "ultrafast", true, at)...)
 		}
 	}
 
@@ -166,8 +166,8 @@ func (s *Calculator) DefaultModelPrice(model, platform, mode string) pricing.Def
 			if bandTiers.Fast {
 				prices = append(prices, defaultTokenPrices(intervalPricing, raw, "fast_", "priority", false, at)...)
 			}
-			if bandTiers.Flex {
-				prices = append(prices, defaultTokenPrices(intervalPricing, raw, "flex_", "flex", false, at)...)
+			if bandTiers.Ultrafast {
+				prices = append(prices, defaultTokenPrices(intervalPricing, raw, "ultrafast_", "ultrafast", false, at)...)
 			}
 			result.ContextIntervals = append(result.ContextIntervals, pricing.DefaultPriceInterval{MinTokens: start, MaxTokens: end, Prices: prices})
 			if end != nil {

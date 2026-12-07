@@ -1011,7 +1011,7 @@ export default {
     modelPricing: {
       title: '分组逐模型定价',
       description:
-        '配置基础单价或上下文区间后覆盖共享价格配置价格；仅设置 Fast/Flex、Max 或分时倍率时继承共享价格配置价格，无共享价格配置价格则使用内置价格。同名倍率由分组覆盖。音频可用按次层级配置 realtime、tts、stt。',
+        '配置基础单价或上下文区间后覆盖共享价格配置价格；仅设置 Fast/Ultrafast、Max 或分时倍率时继承共享价格配置价格，无共享价格配置价格则使用内置价格。同名倍率由分组覆盖。音频可用按次层级配置 realtime、tts、stt。',
       longContext: '启用长上下文阶梯定价',
       longContextHint:
         '仅控制模型默认长上下文阶梯；分组或共享价格配置手动配置的上下文区间始终生效，不重复叠加默认阶梯。',
@@ -1101,10 +1101,10 @@ export default {
       force: '强制使用 Fast',
       forceUltrafast: '强制使用 Ultra Fast',
       forceOff: '强制关闭 Fast / Ultra Fast',
-      hint: '强制关闭会移除 Fast 和 Ultra Fast，并禁止 API Key 重新开启。强制开启仍允许 API Key 关闭；全局过滤、拦截和强制规则具有最终优先级。',
+      hint: '强制关闭会移除 Fast 和 Ultra Fast，并禁止 API Key 重新开启。强制开启仍允许 API Key 关闭。',
       allowedTiers: '允许的加速档位',
       allowPriority: '允许 Fast (priority)',
-      allowPriorityHint: '开放 OpenAI Fast 加速档位，不影响 Flex 与普通模式。',
+      allowPriorityHint: '开放 OpenAI Fast 加速档位，不影响普通模式。',
       allowUltrafast: '允许 Ultra Fast (ultrafast)',
       allowUltrafastHint:
         '开放 OpenAI Ultra Fast 加速档位；关闭后组内请求与 API Key 均不能使用该档位。',
@@ -1114,6 +1114,22 @@ export default {
       actionBlock: '拒绝请求（返回 403）',
       actionDowngrade: '自动降级为 Fast',
       actionFilter: '移除档位（回退普通模式）',
+    },
+    anthropicPolicy: {
+      title: 'Anthropic 特性策略',
+      fastPolicy: 'Fast Mode 策略',
+      fastPolicyHint:
+        '控制分组内的 Claude Fast Mode 请求。默认过滤会移除 Fast 参数并按普通模式转发；强制开启会自动附加 Fast Mode（API Key 强制关闭时仍可关闭）。',
+      fastFollowRequest: '跟随请求',
+      fastForceFast: '强制开启 Fast',
+      fastFilter: '过滤（默认）',
+      fastBlock: '拦截（返回 400）',
+      context1mPolicy: '1M 上下文策略',
+      context1mPolicyHint:
+        '控制分组内的 Anthropic 1M 上下文（context-1m）Beta 特性。默认透传会保留客户端请求的 1M 上下文 Beta。',
+      context1mPass: '透传（默认）',
+      context1mFilter: '过滤（移除）',
+      context1mBlock: '拦截（返回 400）',
     },
     invalidRequestFallback: {
       title: '无效请求兜底分组',

@@ -32,6 +32,7 @@ import (
 	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 	claude "github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
@@ -1106,12 +1107,10 @@ func (r *gatewayTTLSettingRepo) GetMultiple(_ context.Context, keys []string) (m
 }
 
 // newRuntimeSettingsFixture constructs runtime settings through a settings
-// service wrapper with Anthropic beta defaults. The caller retains repository
-// fixture state and invalidates readers after changing their values.
+// service wrapper. The caller retains repository fixture state and invalidates
+// readers after changing their values.
 func newRuntimeSettingsFixture(repo settings.Repository) *gateway.RuntimeSettings {
-	return gateway.NewRuntimeSettings(settings.New(repo), settings.ErrSettingNotFound, func() *gateway.BetaPolicySettings {
-		return gatewayprovider.GatewayBetaPolicy(claude.DefaultBetaPolicySettings())
-	})
+	return gateway.NewRuntimeSettings(settings.New(repo), settings.ErrSettingNotFound)
 }
 
 // strconvQuote escapes backslashes and quotes for fixture JSON string literals.
@@ -1332,6 +1331,12 @@ func TestGatewayService_Forward_StreamMissingTerminalPreservesPartialUsage(t *te
 	svc := newForwardPartialUsageServiceForTest(upstream)
 
 	ctx := requeststate.SetClaudeCodeClient(context.Background(), true)
+	ctx = requeststate.WithGroup(ctx, &routing.Group{
+		ID:                  501,
+		Status:              billing.StatusActive,
+		Hydrated:            true,
+		AnthropicFastPolicy: routing.GroupAnthropicFastPolicyFollowRequest,
+	})
 	result, err := svc.Execute(ctx, gatewayhttp.NewMessageForwardBoundary(c, nil), newAnthropicOAuthProviderForPartialUsageTest(), parsed)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "missing terminal event")

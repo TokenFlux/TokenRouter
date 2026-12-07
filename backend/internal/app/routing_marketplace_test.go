@@ -14,7 +14,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
-	"github.com/TokenFlux/TokenRouter/internal/gateway"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
@@ -84,11 +83,6 @@ type countedSnapshotPrices struct {
 // marketplacePrefetchStub supplies prefetched providers for marketplace tests.
 type marketplacePrefetchStub struct {
 	providers []routing.CatalogueProvider // prefetched provider pool across groups
-}
-
-// emptyGatewaySettingsStore returns empty text for every runtime setting lookup.
-type emptyGatewaySettingsStore struct {
-	gateway.RuntimeSettingsStore // unused runtime settings store methods
 }
 
 // mutablePricingConfigRepo serves an updatable slice of PricingConfig records
@@ -452,11 +446,6 @@ func (marketplacePrefetchStub) ResolveRequestableModels(context.Context, *int64,
 	panic("unexpected per-group ResolveRequestableModels call")
 }
 
-// GetValue returns empty text and nil error so default policies apply.
-func (emptyGatewaySettingsStore) GetValue(context.Context, string) (string, error) {
-	return "", nil
-}
-
 // TestMarketplaceListVisibleReusesLoadedGroupPolicies runs ListVisible across
 // two prefetched groups with versioned and unversioned pricing fixtures.
 // Loaded Group views avoid ReadGroup queries, versioned sources capture one
@@ -481,13 +470,9 @@ func TestMarketplaceListVisibleReusesLoadedGroupPolicies(t *testing.T) {
 	})
 	versionedSource := &countedSnapshotPrices{snapshotID: 1}
 	calc := billing.NewCalculator(nil, billing.CalculatorOptions{})
-	runtimeSettings := gateway.NewRuntimeSettings(emptyGatewaySettingsStore{}, nil, func() *gateway.BetaPolicySettings {
-		return &gateway.BetaPolicySettings{}
-	})
 	versionedPrices := marketplacePrices{
 		resolver:   billing.NewPriceResolver(versionedSource, calc, nil, nil),
 		calculator: calc,
-		settings:   runtimeSettings,
 	}
 	attrRepo := &availableGroupsAttrRepo{configs: map[int64]*routing.ModelAttributeConfig{}}
 	attrSvc := &routing.ModelAttributeService{Repo: attrRepo, Catalog: routing.ModelAttributeCatalog{View: catalogtestkit.OfflineView}}
@@ -517,7 +502,6 @@ func TestMarketplaceListVisibleReusesLoadedGroupPolicies(t *testing.T) {
 	unversionedPrices := marketplacePrices{
 		resolver:   billing.NewPriceResolver(unversionedSource, calc, nil, nil),
 		calculator: calc,
-		settings:   runtimeSettings,
 	}
 	unversionedMarketplace := routing.NewMarketplace(
 		availableGroupsRepoStub{groups: groups},
@@ -778,13 +762,9 @@ func TestMarketplaceSynthesizesDeepSeekToolsAndQuotesPerRequest(t *testing.T) {
 		},
 	})
 	calc := billing.NewCalculator(marketplaceDeepSeekToolCatalog{}, billing.CalculatorOptions{})
-	runtimeSettings := gateway.NewRuntimeSettings(emptyGatewaySettingsStore{}, nil, func() *gateway.BetaPolicySettings {
-		return &gateway.BetaPolicySettings{}
-	})
 	prices := marketplacePrices{
 		resolver:   billing.NewPriceResolver(pricingSvc, calc, nil, nil),
 		calculator: calc,
-		settings:   runtimeSettings,
 	}
 	attrSvc := &routing.ModelAttributeService{
 		Repo:    &availableGroupsAttrRepo{configs: map[int64]*routing.ModelAttributeConfig{}},

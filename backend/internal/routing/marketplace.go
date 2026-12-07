@@ -279,9 +279,9 @@ type MarketplaceQuoteRequest struct {
 }
 
 // MarketplaceTierPolicy returns the non-standard token tiers reachable on one
-// resolved target under the group's acceleration settings. The policy captures
-// one listing's global settings and does not require an authenticated API key.
-type MarketplaceTierPolicy func(modelrules.Target, GroupOpenAIFastSettings) pricing.ServiceTierSupport
+// resolved target under the group's OpenAI and Anthropic policies without
+// requiring an authenticated API key.
+type MarketplaceTierPolicy func(modelrules.Target, GroupOpenAIFastSettings, GroupAnthropicPolicySettings) pricing.ServiceTierSupport
 
 // MarketplacePrices supplies model quotes and optional legacy modality
 // metadata.
@@ -915,13 +915,15 @@ func (s *Marketplace) buildPublicModelsWithQuoter(
 ) []ModelMarketplaceModel {
 	models := make([]ModelMarketplaceModel, 0, len(modelDefs))
 	var openAISettings GroupOpenAIFastSettings
+	var anthropicSettings GroupAnthropicPolicySettings
 	if group != nil && len(modelDefs) > 0 {
 		openAISettings = group.EffectiveOpenAIFastSettings()
+		anthropicSettings = group.EffectiveAnthropicPolicySettings()
 	}
 	for _, modelDef := range modelDefs {
 		pricing := pricing.UnknownDisplayPricing()
 		if quoteFn != nil && !modelDef.PricingAmbiguous {
-			pricing = s.requestableModelPricingWithGroupState(ctx, group, openAISettings, modelDef, tierPolicy, quoteFn)
+			pricing = s.requestableModelPricingWithGroupState(ctx, group, openAISettings, anthropicSettings, modelDef, tierPolicy, quoteFn)
 		}
 		var inputModalities, outputModalities []string
 		var presentation *EffectiveModelAttributes
@@ -1006,17 +1008,18 @@ func (s *Marketplace) requestableModelPricing(ctx context.Context, group *Group,
 	if s.prices == nil {
 		return pricing.UnknownDisplayPricing()
 	}
-	return s.requestableModelPricingWithGroupState(ctx, group, group.EffectiveOpenAIFastSettings(), model, policy, s.prices.Quote)
+	return s.requestableModelPricingWithGroupState(ctx, group, group.EffectiveOpenAIFastSettings(), group.EffectiveAnthropicPolicySettings(), model, policy, s.prices.Quote)
 }
 
 // requestableModelPricingWithGroupState quotes one definition using the group's
-// precomputed OpenAI fast-mode settings and per-group billing quote function. A
-// blank PricingModel falls back to the public ID, and route targets restrict
-// non-standard service tiers when present.
+// precomputed OpenAI and Anthropic policies and per-group billing quote
+// function. A blank PricingModel falls back to the public ID, and route targets
+// restrict non-standard service tiers when present.
 func (s *Marketplace) requestableModelPricingWithGroupState(
 	ctx context.Context,
 	group *Group,
 	openAISettings GroupOpenAIFastSettings,
+	anthropicSettings GroupAnthropicPolicySettings,
 	model MarketplaceModelDef,
 	policy MarketplaceTierPolicy,
 	quoteFn func(context.Context, MarketplaceQuoteRequest) pricing.ModelDisplayPricing,
@@ -1027,7 +1030,7 @@ func (s *Marketplace) requestableModelPricingWithGroupState(
 	}
 	var serviceTiers *pricing.ServiceTierSupport
 	if len(model.AttributeTargets) > 0 {
-		supported := marketplaceRouteServiceTiers(openAISettings, model.AttributeTargets, policy)
+		supported := marketplaceRouteServiceTiers(openAISettings, anthropicSettings, model.AttributeTargets, policy)
 		serviceTiers = &supported
 	}
 	return quoteFn(ctx, MarketplaceQuoteRequest{
@@ -1040,17 +1043,14 @@ func (s *Marketplace) requestableModelPricingWithGroupState(
 
 // marketplaceRouteServiceTiers computes the union of non-standard token service
 // tiers that at least one resolved group route can execute and settle using the
-// group's precomputed OpenAI fast-mode settings. The caller supplies the same
-// non-nil policy snapshot for every target so settings changes cannot split
-// advertised prices within one listing.
-func marketplaceRouteServiceTiers(openAISettings GroupOpenAIFastSettings, targets []modelrules.Target, policy MarketplaceTierPolicy) pricing.ServiceTierSupport {
+// group's precomputed OpenAI and Anthropic policies.
+func marketplaceRouteServiceTiers(openAISettings GroupOpenAIFastSettings, anthropicSettings GroupAnthropicPolicySettings, targets []modelrules.Target, policy MarketplaceTierPolicy) pricing.ServiceTierSupport {
 	var out pricing.ServiceTierSupport
 	for _, target := range targets {
-		tier := policy(target, openAISettings)
+		tier := policy(target, openAISettings, anthropicSettings)
 		out.Fast = out.Fast || tier.Fast
-		out.Flex = out.Flex || tier.Flex
 		out.Ultrafast = out.Ultrafast || tier.Ultrafast
-		if out.Fast && out.Flex && out.Ultrafast {
+		if out.Fast && out.Ultrafast {
 			return out
 		}
 	}

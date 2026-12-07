@@ -2,6 +2,8 @@ import type {
   AdminGroup,
   CreateGroupRequest,
   GroupAdvancedSchedulerOverrides,
+  GroupAnthropicContext1MPolicy,
+  GroupAnthropicFastPolicy,
   GroupAvailabilityProbeConfig,
   GroupSchedulerType,
   UpdateGroupRequest,
@@ -90,6 +92,35 @@ export function resetAvailabilityProbeFormState(
   form.availability_probe_user_agent = config?.user_agent ?? ''
 }
 
+// normalizeGroupAnthropicFastPolicy canonicalizes a group's Anthropic Fast Mode policy,
+// falling back to filter when input is missing or unrecognized.
+export function normalizeGroupAnthropicFastPolicy(
+  policy?: string | null,
+): GroupAnthropicFastPolicy {
+  const normalized = (policy ?? '').trim().toLowerCase()
+  if (
+    normalized === 'follow_request' ||
+    normalized === 'force_fast' ||
+    normalized === 'filter' ||
+    normalized === 'block'
+  ) {
+    return normalized
+  }
+  return 'filter'
+}
+
+// normalizeGroupAnthropicContext1MPolicy canonicalizes a group's Anthropic 1M context policy,
+// falling back to pass when input is missing or unrecognized.
+export function normalizeGroupAnthropicContext1MPolicy(
+  policy?: string | null,
+): GroupAnthropicContext1MPolicy {
+  const normalized = (policy ?? '').trim().toLowerCase()
+  if (normalized === 'pass' || normalized === 'filter' || normalized === 'block') {
+    return normalized
+  }
+  return 'pass'
+}
+
 // createGroupFormDraft returns a fresh plain draft object initialized with
 // creation defaults and no platform or legacy default-group fields.
 export function createGroupFormDraft(): GroupFormDraft {
@@ -118,6 +149,8 @@ export function createGroupFormDraft(): GroupFormDraft {
     openai_fast_policy: 'follow_request',
     openai_fast_allowed_tiers: defaultGroupOpenAIFastAllowedTiers(),
     openai_fast_disallowed_action: 'downgrade',
+    anthropic_fast_policy: 'filter',
+    anthropic_context_1m_policy: 'pass',
     default_mapped_model: '',
     require_oauth_only: false,
     require_privacy_set: false,
@@ -204,6 +237,10 @@ export function hydrateGroupFormDraft(form: GroupFormDraft, group: AdminGroup) {
   )
   form.openai_fast_disallowed_action = normalizeGroupOpenAIFastDisallowedAction(
     group.openai_fast_disallowed_action,
+  )
+  form.anthropic_fast_policy = normalizeGroupAnthropicFastPolicy(group.anthropic_fast_policy)
+  form.anthropic_context_1m_policy = normalizeGroupAnthropicContext1MPolicy(
+    group.anthropic_context_1m_policy,
   )
   form.default_mapped_model = group.default_mapped_model ?? ''
   form.require_oauth_only = group.require_oauth_only ?? false
@@ -440,6 +477,10 @@ export function buildCreateGroupRequest(
     openai_fast_disallowed_action: normalizeGroupOpenAIFastDisallowedAction(
       form.openai_fast_disallowed_action,
     ),
+    anthropic_fast_policy: normalizeGroupAnthropicFastPolicy(form.anthropic_fast_policy),
+    anthropic_context_1m_policy: normalizeGroupAnthropicContext1MPolicy(
+      form.anthropic_context_1m_policy,
+    ),
     max_reasoning_effort_over_limit: normalizeReasoningEffortOverLimit(
       form.max_reasoning_effort_over_limit,
     ),
@@ -488,6 +529,10 @@ export function buildUpdateGroupRequest(
     ),
     openai_fast_disallowed_action: normalizeGroupOpenAIFastDisallowedAction(
       form.openai_fast_disallowed_action,
+    ),
+    anthropic_fast_policy: normalizeGroupAnthropicFastPolicy(form.anthropic_fast_policy),
+    anthropic_context_1m_policy: normalizeGroupAnthropicContext1MPolicy(
+      form.anthropic_context_1m_policy,
     ),
     max_reasoning_effort_over_limit: normalizeReasoningEffortOverLimit(
       form.max_reasoning_effort_over_limit,

@@ -775,3 +775,51 @@ it('在请求策略页签支持禁用 Ultra Fast 并提交允许档位与处理�
     openai_fast_disallowed_action: 'downgrade',
   })
 })
+
+// Creating a group defaults Anthropic Fast Mode to filter and 1M context to pass, while editing
+// hydrates saved Anthropic policies and submits updated selections from the request tab.
+it('在请求策略页签支持配置 Anthropic Fast Mode 与 1M 上下文策略', async () => {
+  const created = await open('create', 'anthropic')
+  await tab(created, 'request')
+  const createFastSelect = created
+    .findAllComponents(Select)
+    .find((item) => item.attributes('data-setting') === 'anthropic_fast_policy')!
+  const createContext1mSelect = created
+    .findAllComponents(Select)
+    .find((item) => item.attributes('data-setting') === 'anthropic_context_1m_policy')!
+  expect(createFastSelect.props('modelValue')).toBe('filter')
+  expect(createContext1mSelect.props('modelValue')).toBe('pass')
+
+  await created.get('#create-group-form').trigger('submit')
+  await flushPromises()
+  expect(groups.create.mock.lastCall?.[0]).toMatchObject({
+    anthropic_fast_policy: 'filter',
+    anthropic_context_1m_policy: 'pass',
+  })
+
+  const wrapper = await open('edit', 'anthropic', {
+    anthropic_fast_policy: 'follow_request',
+    anthropic_context_1m_policy: 'filter',
+  })
+  await tab(wrapper, 'request')
+
+  const fastSelect = wrapper
+    .findAllComponents(Select)
+    .find((item) => item.attributes('data-setting') === 'anthropic_fast_policy')!
+  const context1mSelect = wrapper
+    .findAllComponents(Select)
+    .find((item) => item.attributes('data-setting') === 'anthropic_context_1m_policy')!
+  expect(fastSelect.props('modelValue')).toBe('follow_request')
+  expect(context1mSelect.props('modelValue')).toBe('filter')
+
+  fastSelect.vm.$emit('update:modelValue', 'force_fast')
+  context1mSelect.vm.$emit('update:modelValue', 'block')
+  await flushPromises()
+
+  await wrapper.get('#edit-group-form').trigger('submit')
+  await flushPromises()
+  expect(groups.update.mock.lastCall?.[1]).toMatchObject({
+    anthropic_fast_policy: 'force_fast',
+    anthropic_context_1m_policy: 'block',
+  })
+})

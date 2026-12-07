@@ -9,11 +9,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
 // privateHTTPBoundary provides recording HTTP output for internal runtime
@@ -225,13 +223,10 @@ func (s betaSettingsFixture) GetValue(_ context.Context, key string) (string, er
 	return "", settings.ErrSettingNotFound
 }
 
-// newBetaRuntime constructs gateway settings with the mutable fixture map and
-// Anthropic beta defaults. Tests retain the map and invalidate the appropriate
-// reader after modifying values between policy assertions.
+// newBetaRuntime constructs gateway settings with the mutable fixture map.
+// Tests retain the map and invalidate readers after modifying values.
 func newBetaRuntime(values map[string]string) *gateway.RuntimeSettings {
-	return gateway.NewRuntimeSettings(betaSettingsFixture{values: values}, settings.ErrSettingNotFound, func() *gateway.BetaPolicySettings {
-		return gatewayprovider.GatewayBetaPolicy(anthropic.DefaultBetaPolicySettings())
-	})
+	return gateway.NewRuntimeSettings(betaSettingsFixture{values: values}, settings.ErrSettingNotFound)
 }
 
 // GetMultiple returns a fresh map containing configured values for requested

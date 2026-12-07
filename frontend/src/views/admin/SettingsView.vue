@@ -310,7 +310,7 @@ import { useSettingsPersistence } from './settings/settingsPersistence'
  *
  * All tab containers remain mounted while hidden, preserving editor drafts and
  * child save registrations. The bulk target includes search and registers before
- * the eight dedicated targets and mounted child targets. Payment dialogs stay
+ * the seven dedicated targets and mounted child targets. Payment dialogs stay
  * outside the root form because their submissions belong to immediate provider
  * operations. The page delegates bulk persistence ordering to settingsPersistence.ts.
  */
@@ -373,9 +373,6 @@ const {
   rateLimit429CooldownForm,
   streamTimeoutForm,
   rectifierForm,
-  betaPolicyForm,
-  openaiFastPolicyForm,
-  openaiFastPolicyLoaded,
   loadOllamaCloudUsageSettings,
   saveOllamaCloudUsageSettings,
   loadOverloadCooldownSettings,
@@ -388,8 +385,6 @@ const {
   saveStreamTimeoutSettings,
   loadRectifierSettings,
   saveRectifierSettings,
-  loadBetaPolicySettings,
-  saveBetaPolicySettings,
 } = gateway
 
 const email = useEmailSettings(form)
@@ -414,7 +409,7 @@ const buildPayload = createSettingsPayload(form, {
   features,
   gateway,
 })
-const hydration = createSettingsHydration(form, { general, security, users, gateway, email })
+const hydration = createSettingsHydration(form, { general, security, users, email })
 const { loading, loadFailed, settingsStepUp, loadSettings, saveSettings } = useSettingsPersistence({
   buildPayload,
   ...hydration,
@@ -463,7 +458,6 @@ const { isDirty: isSettingsDirty, markClean: markSettingsClean } = useDirtyTrack
     authSourceDefaults,
     registrationEmailSuffixWhitelist: registrationEmailSuffixWhitelistTags.value,
     tablePageSizeOptions: tablePageSizeOptionsInput.value,
-    openaiFastPolicyRules: openaiFastPolicyLoaded.value ? openaiFastPolicyForm.rules : null,
   }),
   webSearch: () => ({
     enabled: webSearchConfig.enabled,
@@ -474,7 +468,6 @@ const { isDirty: isSettingsDirty, markClean: markSettingsClean } = useDirtyTrack
   rateLimit429Cooldown: () => rateLimit429CooldownForm,
   streamTimeout: () => streamTimeoutForm,
   rectifier: () => rectifierForm,
-  betaPolicy: () => betaPolicyForm,
   ollamaCloudUsage: () => ollamaCloudUsageForm,
   panelRateLimit: () => panelRateLimitForm,
 })
@@ -533,14 +526,6 @@ const settingsSaveTargets: Array<[string, SettingsSaveTarget]> = [
       dirty: computed(() => isSettingsDirty('rectifier')),
       save: saveRectifierSettings,
       discard: loadRectifierSettings,
-    },
-  ],
-  [
-    'betaPolicy',
-    {
-      dirty: computed(() => isSettingsDirty('betaPolicy')),
-      save: saveBetaPolicySettings,
-      discard: loadBetaPolicySettings,
     },
   ],
   [
@@ -625,7 +610,6 @@ onMounted(() => {
   loadPanelRateLimitSettings()
   loadStreamTimeoutSettings()
   loadRectifierSettings()
-  loadBetaPolicySettings()
   loadProviders()
 })
 </script>

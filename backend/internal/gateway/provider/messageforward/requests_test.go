@@ -2,7 +2,6 @@ package messageforward
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -161,37 +160,30 @@ func TestVertexBetaFilter_BodySanitizeKeysOnFinalBeta(t *testing.T) {
 	require.Empty(t, anthropic.GetHeaderRaw(req.Header, "anthropic-beta"))
 }
 
-// TestVertexBetaFilter_BlocksViaBetaPolicy constructs a Vertex request with a
-// feature blocked by current settings. Construction returns BetaBlockedError
-// and the configured message for the selected feature token.
-func TestVertexBetaFilter_BlocksViaBetaPolicy(t *testing.T) {
-	settings := &anthropic.BetaPolicySettings{
-		Rules: []anthropic.BetaPolicyRule{
-			{
-				BetaToken:    "context-management-2025-06-27",
-				Action:       anthropic.BetaPolicyActionBlock,
-				Scope:        anthropic.BetaPolicyScopeAll,
-				ErrorMessage: "context management is blocked",
-			},
-		},
-	}
-	raw, err := json.Marshal(settings)
-	require.NoError(t, err)
-
-	svc := NewRuntime(Dependencies{Settings: newBetaRuntime(map[string]string{gateway.SettingKeyBetaPolicySettings: string(raw)})}, Options{})
+// TestVertexBetaFilter_BlocksViaGroupBetaPolicy constructs a Vertex request
+// with the 1M context beta under a group that blocks 1M context. Construction
+// returns BetaBlockedError for BetaContext1M.
+func TestVertexBetaFilter_BlocksViaGroupBetaPolicy(t *testing.T) {
+	svc := NewRuntime(Dependencies{}, Options{})
+	ctx := requeststate.WithGroup(context.Background(), &routing.Group{
+		ID:                       9,
+		Status:                   billing.StatusActive,
+		Hydrated:                 true,
+		AnthropicContext1MPolicy: routing.GroupAnthropicContext1MPolicyBlock,
+	})
 
 	c := newVertexBetaTestContext(t,
-		"interleaved-thinking-2025-05-14,context-management-2025-06-27")
+		"interleaved-thinking-2025-05-14,"+anthropic.BetaContext1M)
 	body := []byte(`{"model":"claude-opus-4-7","max_tokens":32,"messages":[{"role":"user","content":"hi"}]}`)
 
-	_, _, err = svc.buildRequest(
-		context.Background(), c, &AttemptState{}, newVertexServiceAccount(404), body,
+	_, _, err := svc.buildRequest(
+		ctx, c, &AttemptState{}, newVertexServiceAccount(404), body,
 		"vertex-token", "service_account", "claude-opus-4-7@20260417", false, false,
 	)
 	require.Error(t, err)
 	var blocked *anthropic.BetaBlockedError
 	require.True(t, errors.As(err, &blocked), "expected *BetaBlockedError, got %T", err)
-	require.Equal(t, "context management is blocked", err.Error())
+	require.Contains(t, blocked.Message, anthropic.BetaContext1M)
 }
 
 // TestFilterVertexBetaTokens compares Vertex allowlist filtering, an additional

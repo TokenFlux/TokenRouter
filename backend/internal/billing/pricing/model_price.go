@@ -74,7 +74,7 @@ func ResolveModelPricing(model string, catalogPrice *CatalogModelPricing) (*Mode
 		ServiceTierPrices:                  rules.ServiceTierPrices,
 		CacheCreation30mPrice:              copyOptional(catalogPricing.CacheCreation30mPrice),
 		CacheCreation12hPrice:              copyOptional(catalogPricing.CacheCreation12hPrice),
-		FlexMultiplier:                     rules.FlexMultiplier,
+		UltrafastMultiplier:                rules.UltrafastMultiplier,
 		TimePricing:                        rules.TimePricing,
 		CatalogSource:                      catalogPricing.Source,
 		CacheCreationPriceExplicit:         catalogPricing.Source != "" && (catalogPricing.CacheCreationPricePresent && catalogPricing.CacheCreationInputTokenCost == 0 || explicit5m && price5m == 0),

@@ -29,7 +29,7 @@ import (
 const BillingDefaultsKey = "_billing_defaults"
 
 // CatalogRules contains verified supplemental media prices and token pricing
-// factors. FastMultiplier, FlexMultiplier, MaxReasoningEffortMultiplier,
+// factors. FastMultiplier, UltrafastMultiplier, MaxReasoningEffortMultiplier,
 // CacheWriteMultiplier, and CacheWrite1hMultiplier retain optional rule
 // presence. Nil supplies no additional rule; catalog validation requires a
 // finite positive value for each supplied factor.
@@ -46,8 +46,8 @@ type CatalogRules struct {
 	VideoPrices MediaPrices `json:"video_prices,omitempty"`
 	// optional catalog Fast scaling factor
 	FastMultiplier *float64 `json:"fast_multiplier,omitempty"`
-	// optional catalog Flex scaling factor
-	FlexMultiplier *float64 `json:"flex_multiplier,omitempty"`
+	// optional catalog Ultrafast scaling factor
+	UltrafastMultiplier *float64 `json:"ultrafast_multiplier,omitempty"`
 	// optional max-effort token scaling factor
 	MaxReasoningEffortMultiplier *float64 `json:"max_reasoning_effort_multiplier,omitempty"`
 	// CacheWriteMultiplier derives missing standard and priority cache-write
@@ -134,7 +134,7 @@ func (r CatalogRules) Clone() CatalogRules {
 		r.ServiceTierPrices[i].Factors = maps.Clone(r.ServiceTierPrices[i].Factors)
 	}
 	r.FastMultiplier = copyOptional(r.FastMultiplier)
-	r.FlexMultiplier = copyOptional(r.FlexMultiplier)
+	r.UltrafastMultiplier = copyOptional(r.UltrafastMultiplier)
 	r.MaxReasoningEffortMultiplier = copyOptional(r.MaxReasoningEffortMultiplier)
 	r.CacheWriteMultiplier = copyOptional(r.CacheWriteMultiplier)
 	r.CacheWrite1hMultiplier = copyOptional(r.CacheWrite1hMultiplier)
@@ -160,7 +160,7 @@ func (r CatalogRules) Validate() error {
 			return fmt.Errorf("invalid image_prices.%s", key)
 		}
 	}
-	for name, value := range map[string]*float64{"fast_multiplier": r.FastMultiplier, "flex_multiplier": r.FlexMultiplier, "max_reasoning_effort_multiplier": r.MaxReasoningEffortMultiplier, "cache_write_multiplier": r.CacheWriteMultiplier, "cache_write_1h_multiplier": r.CacheWrite1hMultiplier} {
+	for name, value := range map[string]*float64{"fast_multiplier": r.FastMultiplier, "ultrafast_multiplier": r.UltrafastMultiplier, "max_reasoning_effort_multiplier": r.MaxReasoningEffortMultiplier, "cache_write_multiplier": r.CacheWriteMultiplier, "cache_write_1h_multiplier": r.CacheWrite1hMultiplier} {
 		if value != nil && (!validAmount(*value) || *value == 0) {
 			return fmt.Errorf("invalid %s", name)
 		}

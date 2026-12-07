@@ -13,7 +13,7 @@
 //     runtime_readers.go, and selection.go: targets, credentials, and selection results.
 //   - model_*.go, compact_models.go, and compatible_eligibility.go: mapping, catalog display, and request eligibility.
 //   - completion_*.go: completion snapshots and usage capture.
-//   - grok_*.go, qoder_*.go, ollama_wire_policy.go, and anthropic_settings.go: platform settings, encoding, and error policy.
+//   - grok_*.go, qoder_*.go, and ollama_wire_policy.go: platform settings, encoding, and error policy.
 //   - openai_*.go, responses_*.go, and codex_request.go: request normalization and failures.
 //   - health_observation.go, proxy_response_feedback.go, failure_scope.go, and
 //     invalid_json.go: provider health, proxy stream feedback, and failure classification.

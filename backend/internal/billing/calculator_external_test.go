@@ -1540,24 +1540,23 @@ func TestCalculateCost_LargeTokenCount(t *testing.T) {
 	require.False(t, math.IsInf(cost.TotalCost, 0))
 }
 
-// TestCalculateCostWithServiceTier_PricingConfigFlexMultiplier calculates
-// identical usage with a configured quarter-price Flex factor. Flex total must
-// equal one quarter of the standard total selected after those manual token
-// rates.
-func TestCalculateCostWithServiceTier_PricingConfigFlexMultiplier(t *testing.T) {
+// TestCalculateCostWithServiceTier_PricingConfigUltrafastMultiplier calculates
+// identical usage with a configured 4x Ultrafast factor. Ultrafast total must
+// equal four times the standard total selected after those manual token rates.
+func TestCalculateCostWithServiceTier_PricingConfigUltrafastMultiplier(t *testing.T) {
 	svc := newTestCalculator()
 	configPricing := &routing.ModelPricingEntry{
-		FlexMultiplier: testPtrFloat64(0.25),
-		InputPrice:     testPtrFloat64(10e-6),
-		OutputPrice:    testPtrFloat64(20e-6),
+		UltrafastMultiplier: testPtrFloat64(4),
+		InputPrice:          testPtrFloat64(10e-6),
+		OutputPrice:         testPtrFloat64(20e-6),
 	}
 	tokens := billingpricing.UsageTokens{InputTokens: 100, OutputTokens: 50}
 	standard, err := svc.CalculateCostInternal("claude-sonnet-4", tokens, 1, "", configPricing)
 	require.NoError(t, err)
-	flex, err := svc.CalculateCostInternal("claude-sonnet-4", tokens, 1, "flex", configPricing)
+	ultrafast, err := svc.CalculateCostInternal("claude-sonnet-4", tokens, 1, "ultrafast", configPricing)
 	require.NoError(t, err)
 	// Allow float multiplication residue in these scaled component comparisons.
-	require.InDelta(t, standard.TotalCost*0.25, flex.TotalCost, 1e-12)
+	require.InDelta(t, standard.TotalCost*4, ultrafast.TotalCost, 1e-12)
 }
 
 // TestCalculateCostWithServiceTier_OpenAIPriorityUsesPriorityPricing compares
@@ -1581,10 +1580,10 @@ func TestCalculateCostWithServiceTier_OpenAIPriorityUsesPriorityPricing(t *testi
 	require.InDelta(t, baseCost.TotalCost*2, priorityCost.TotalCost, 1e-10)
 }
 
-// TestCalculateCostWithServiceTier_FlexAppliesHalfMultiplier compares standard
-// and Flex usage for GPT-5.4 fixture pricing. All checked text/cache
-// components and total must halve under the fixture's declared factor.
-func TestCalculateCostWithServiceTier_FlexAppliesHalfMultiplier(t *testing.T) {
+// TestCalculateCostWithServiceTier_FlexUsesStandardPricing confirms that the
+// removed flex service tier no longer applies any discount multiplier and
+// settles at the standard rate.
+func TestCalculateCostWithServiceTier_FlexUsesStandardPricing(t *testing.T) {
 	svc := newTestCalculator()
 	tokens := billingpricing.UsageTokens{InputTokens: 100, OutputTokens: 50, CacheCreationTokens: 40, CacheReadTokens: 20}
 
@@ -1594,12 +1593,11 @@ func TestCalculateCostWithServiceTier_FlexAppliesHalfMultiplier(t *testing.T) {
 	flexCost, err := svc.CalculateCostWithServiceTier("gpt-5.4", tokens, 1.0, "flex")
 	require.NoError(t, err)
 
-	// Allow float multiplication residue in these scaled component comparisons.
-	require.InDelta(t, baseCost.InputCost*0.5, flexCost.InputCost, 1e-10)
-	require.InDelta(t, baseCost.OutputCost*0.5, flexCost.OutputCost, 1e-10)
-	require.InDelta(t, baseCost.CacheCreationCost*0.5, flexCost.CacheCreationCost, 1e-10)
-	require.InDelta(t, baseCost.CacheReadCost*0.5, flexCost.CacheReadCost, 1e-10)
-	require.InDelta(t, baseCost.TotalCost*0.5, flexCost.TotalCost, 1e-10)
+	require.InDelta(t, baseCost.InputCost, flexCost.InputCost, 1e-10)
+	require.InDelta(t, baseCost.OutputCost, flexCost.OutputCost, 1e-10)
+	require.InDelta(t, baseCost.CacheCreationCost, flexCost.CacheCreationCost, 1e-10)
+	require.InDelta(t, baseCost.CacheReadCost, flexCost.CacheReadCost, 1e-10)
+	require.InDelta(t, baseCost.TotalCost, flexCost.TotalCost, 1e-10)
 }
 
 // TestCalculateCostWithServiceTier_Gpt54MiniPriorityFallsBackToTierMultiplier
@@ -1624,10 +1622,10 @@ func TestCalculateCostWithServiceTier_Gpt54MiniPriorityFallsBackToTierMultiplier
 	require.InDelta(t, baseCost.TotalCost*2, priorityCost.TotalCost, 1e-10)
 }
 
-// TestCalculateCostWithServiceTier_Gpt54NanoFlexAppliesHalfMultiplier compares
-// standard and Flex charges for the nano fixture. Each text/cache component
-// and total must receive the supplied half-price factor.
-func TestCalculateCostWithServiceTier_Gpt54NanoFlexAppliesHalfMultiplier(t *testing.T) {
+// TestCalculateCostWithServiceTier_Gpt54NanoFlexUsesStandardPricing confirms
+// that the nano fixture bills the removed flex tier at standard rates rather
+// than applying a discount factor.
+func TestCalculateCostWithServiceTier_Gpt54NanoFlexUsesStandardPricing(t *testing.T) {
 	svc := newTestCalculator()
 	tokens := billingpricing.UsageTokens{InputTokens: 100, OutputTokens: 50, CacheCreationTokens: 40, CacheReadTokens: 20}
 
@@ -1637,12 +1635,11 @@ func TestCalculateCostWithServiceTier_Gpt54NanoFlexAppliesHalfMultiplier(t *test
 	flexCost, err := svc.CalculateCostWithServiceTier("gpt-5.4-nano", tokens, 1.0, "flex")
 	require.NoError(t, err)
 
-	// Allow float multiplication residue in these scaled component comparisons.
-	require.InDelta(t, baseCost.InputCost*0.5, flexCost.InputCost, 1e-10)
-	require.InDelta(t, baseCost.OutputCost*0.5, flexCost.OutputCost, 1e-10)
-	require.InDelta(t, baseCost.CacheCreationCost*0.5, flexCost.CacheCreationCost, 1e-10)
-	require.InDelta(t, baseCost.CacheReadCost*0.5, flexCost.CacheReadCost, 1e-10)
-	require.InDelta(t, baseCost.TotalCost*0.5, flexCost.TotalCost, 1e-10)
+	require.InDelta(t, baseCost.InputCost, flexCost.InputCost, 1e-10)
+	require.InDelta(t, baseCost.OutputCost, flexCost.OutputCost, 1e-10)
+	require.InDelta(t, baseCost.CacheCreationCost, flexCost.CacheCreationCost, 1e-10)
+	require.InDelta(t, baseCost.CacheReadCost, flexCost.CacheReadCost, 1e-10)
+	require.InDelta(t, baseCost.TotalCost, flexCost.TotalCost, 1e-10)
 }
 
 // TestCalculateCostWithServiceTier_PriorityFallsBackToTierMultiplierWithoutExplicitPriorityPrice

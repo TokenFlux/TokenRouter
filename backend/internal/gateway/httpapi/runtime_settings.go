@@ -12,11 +12,10 @@ import (
 )
 
 // runtime_settings.go exposes admin reads and replacements for request
-// correction settings and beta policy rules.
-// Gateway correction switches and beta rules are runtime settings stored
+// correction settings. Gateway correction switches are runtime settings stored
 // through one shared service. Admin updates validate their supplied shape, save
 // the complete configuration and read it back for response DTOs; empty pattern
-// or rule lists are presented as JSON arrays.
+// lists are presented as JSON arrays.
 
 // GatewaySettingsEndpoints declares HTTP operations for the gateway settings service.
 type GatewaySettingsEndpoints interface {
@@ -28,14 +27,6 @@ type GatewaySettingsEndpoints interface {
 	// patterns from JSON input. Implementations save before readback, so a later
 	// read error can be reported after the configuration has persisted.
 	UpdateRectifierSettings(*gin.Context)
-	// GetBetaPolicySettings presents ordered beta rules from the shared runtime
-	// service. Implementations map those rules to HTTP DTO values and report
-	// service read errors using the normal response envelope.
-	GetBetaPolicySettings(*gin.Context)
-	// UpdateBetaPolicySettings validates and replaces ordered beta rules supplied
-	// in JSON. Implementations persist before reading the response state again; a
-	// failed readback cannot imply that the preceding save was rolled back.
-	UpdateBetaPolicySettings(*gin.Context)
 }
 
 // RuntimeSettingsHandler reads and replaces gateway policy settings through the
@@ -60,20 +51,13 @@ type UpdateRectifierSettingsRequest struct {
 	APIKeySignaturePatterns []string `json:"apikey_signature_patterns"`
 }
 
-// UpdateBetaPolicySettingsRequest contains the beta policy rules to save.
-type UpdateBetaPolicySettingsRequest struct {
-	Rules []gatewaydto.BetaPolicyRule `json:"rules"` // ordered replacement beta rules
-}
-
-// RegisterGatewaySettingsRoutes binds rectifier and beta policy reads and
-// updates below adminSettings. Assembly installs authentication and auditing on
-// that parent group before registration; these routes reuse the supplied
-// settings endpoint implementation.
+// RegisterGatewaySettingsRoutes binds rectifier reads and updates below
+// adminSettings. Assembly installs authentication and auditing on that parent
+// group before registration; these routes reuse the supplied settings endpoint
+// implementation.
 func RegisterGatewaySettingsRoutes(adminSettings *gin.RouterGroup, endpoint GatewaySettingsEndpoints) {
 	adminapi.Register(adminSettings, ManagementOperations["settings.rectifier.list"], endpoint.GetRectifierSettings)
 	adminapi.Register(adminSettings, ManagementOperations["settings.rectifier.update"], endpoint.UpdateRectifierSettings)
-	adminapi.Register(adminSettings, ManagementOperations["settings.beta_policy.list"], endpoint.GetBetaPolicySettings)
-	adminapi.Register(adminSettings, ManagementOperations["settings.beta_policy.update"], endpoint.UpdateBetaPolicySettings)
 }
 
 // NewRuntimeSettingsHandler binds the shared service used for gateway settings.
@@ -174,59 +158,4 @@ func (h *RuntimeSettingsHandler) UpdateRectifierSettings(c *gin.Context) {
 		APIKeySignatureEnabled:   updatedSettings.APIKeySignatureEnabled,
 		APIKeySignaturePatterns:  updatedPatterns,
 	})
-}
-
-// GetBetaPolicySettings returns the shared service's ordered beta rules as HTTP
-// DTO values. A zero-length list is encoded as an array; service errors are
-// presented using the request context and shared response helper.
-func (h *RuntimeSettingsHandler) GetBetaPolicySettings(c *gin.Context) {
-	settings, err := h.settingService.GetBetaPolicySettings(c.Request.Context())
-	if err != nil {
-		httpx.ErrorFrom(c, err)
-		return
-	}
-
-	rules := make([]gatewaydto.BetaPolicyRule, len(settings.Rules))
-	for i, r := range settings.Rules {
-		rules[i] = gatewaydto.BetaPolicyRule(r)
-	}
-	httpx.Success(c, gatewaydto.BetaPolicySettings{Rules: rules})
-}
-
-// UpdateBetaPolicySettings replaces the supplied ordered beta rules after
-// service validation. The service can normalize whitelist strings in those
-// rules, and the response reads settings again after saving; readback failure
-// does not roll back persisted configuration.
-func (h *RuntimeSettingsHandler) UpdateBetaPolicySettings(c *gin.Context) {
-	var req UpdateBetaPolicySettingsRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		httpx.BadRequest(c, "Invalid request: "+err.Error())
-		return
-	}
-
-	rules := make([]gateway.BetaPolicyRule, len(req.Rules))
-	for i, r := range req.Rules {
-		rules[i] = gateway.BetaPolicyRule(r)
-	}
-
-	settings := &gateway.BetaPolicySettings{Rules: rules}
-	if err := h.settingService.SetBetaPolicySettings(c.Request.Context(), settings); err != nil {
-		httpx.BadRequest(c, err.Error())
-		return
-	}
-
-	// Read the validated stored rules after saving so the response includes
-	// service normalization; later read failure leaves the persisted replacement
-	// in place.
-	updated, err := h.settingService.GetBetaPolicySettings(c.Request.Context())
-	if err != nil {
-		httpx.ErrorFrom(c, err)
-		return
-	}
-
-	outRules := make([]gatewaydto.BetaPolicyRule, len(updated.Rules))
-	for i, r := range updated.Rules {
-		outRules[i] = gatewaydto.BetaPolicyRule(r)
-	}
-	httpx.Success(c, gatewaydto.BetaPolicySettings{Rules: outRules})
 }

@@ -84,6 +84,10 @@ const (
 	FieldOpenaiFastAllowedTiers = "openai_fast_allowed_tiers"
 	// FieldOpenaiFastDisallowedAction holds the string denoting the openai_fast_disallowed_action field in the database.
 	FieldOpenaiFastDisallowedAction = "openai_fast_disallowed_action"
+	// FieldAnthropicFastPolicy holds the string denoting the anthropic_fast_policy field in the database.
+	FieldAnthropicFastPolicy = "anthropic_fast_policy"
+	// FieldAnthropicContext1mPolicy holds the string denoting the anthropic_context_1m_policy field in the database.
+	FieldAnthropicContext1mPolicy = "anthropic_context_1m_policy"
 	// FieldForceOpenaiFast holds the string denoting the force_openai_fast field in the database.
 	FieldForceOpenaiFast = "force_openai_fast"
 	// FieldRequireOauthOnly holds the string denoting the require_oauth_only field in the database.
@@ -221,6 +225,8 @@ var Columns = []string{
 	FieldOpenaiFastPolicy,
 	FieldOpenaiFastAllowedTiers,
 	FieldOpenaiFastDisallowedAction,
+	FieldAnthropicFastPolicy,
+	FieldAnthropicContext1mPolicy,
 	FieldForceOpenaiFast,
 	FieldRequireOauthOnly,
 	FieldRequirePrivacySet,
@@ -324,6 +330,14 @@ var (
 	DefaultOpenaiFastDisallowedAction string
 	// OpenaiFastDisallowedActionValidator is a validator for the "openai_fast_disallowed_action" field. It is called by the builders before save.
 	OpenaiFastDisallowedActionValidator func(string) error
+	// DefaultAnthropicFastPolicy holds the default value on creation for the "anthropic_fast_policy" field.
+	DefaultAnthropicFastPolicy string
+	// AnthropicFastPolicyValidator is a validator for the "anthropic_fast_policy" field. It is called by the builders before save.
+	AnthropicFastPolicyValidator func(string) error
+	// DefaultAnthropicContext1mPolicy holds the default value on creation for the "anthropic_context_1m_policy" field.
+	DefaultAnthropicContext1mPolicy string
+	// AnthropicContext1mPolicyValidator is a validator for the "anthropic_context_1m_policy" field. It is called by the builders before save.
+	AnthropicContext1mPolicyValidator func(string) error
 	// DefaultForceOpenaiFast holds the default value on creation for the "force_openai_fast" field.
 	DefaultForceOpenaiFast bool
 	// DefaultRequireOauthOnly holds the default value on creation for the "require_oauth_only" field.
@@ -485,6 +499,16 @@ func ByOpenaiFastPolicy(opts ...sql.OrderTermOption) OrderOption {
 // ByOpenaiFastDisallowedAction orders the results by the openai_fast_disallowed_action field.
 func ByOpenaiFastDisallowedAction(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldOpenaiFastDisallowedAction, opts...).ToFunc()
+}
+
+// ByAnthropicFastPolicy orders the results by the anthropic_fast_policy field.
+func ByAnthropicFastPolicy(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldAnthropicFastPolicy, opts...).ToFunc()
+}
+
+// ByAnthropicContext1mPolicy orders the results by the anthropic_context_1m_policy field.
+func ByAnthropicContext1mPolicy(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldAnthropicContext1mPolicy, opts...).ToFunc()
 }
 
 // ByForceOpenaiFast orders the results by the force_openai_fast field.

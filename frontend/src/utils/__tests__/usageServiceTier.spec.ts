@@ -26,9 +26,8 @@ describe('usageServiceTier utils', () => {
   })
 
   /**
-   * The priority, flex, and ultrafast service tiers are already recognized.
-   * Normalization retains each value so known provider categories keep their intended
-   * display identity.
+   * The priority and ultrafast service tiers are recognized, while historical flex
+   * records pass through unchanged for raw display fallback.
    */
   it('preserves supported tiers', () => {
     expect(normalizeUsageServiceTier('priority')).toBe('priority')
@@ -70,13 +69,12 @@ describe('usageServiceTier utils', () => {
       ({
         'usage.serviceTierPriority': 'Fast',
         'usage.serviceTierUltrafast': 'Ultrafast',
-        'usage.serviceTierFlex': 'Flex',
         'usage.serviceTierStandard': 'Standard',
       })[key] ?? key
 
     expect(getUsageServiceTierLabel('fast', translate)).toBe('Fast')
     expect(getUsageServiceTierLabel('ultrafast', translate)).toBe('Ultrafast')
-    expect(getUsageServiceTierLabel('flex', translate)).toBe('Flex')
+    expect(getUsageServiceTierLabel('flex', translate)).toBe('flex')
     expect(getUsageServiceTierLabel(undefined, translate)).toBe('Standard')
     expect(getUsageServiceTierLabel('custom-tier', translate)).toBe('custom-tier')
   })

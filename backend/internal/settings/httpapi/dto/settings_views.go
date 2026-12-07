@@ -5,7 +5,6 @@ import (
 
 	billinghttp "github.com/TokenFlux/TokenRouter/internal/billing/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
-	gatewaydto "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/dto"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	identitydto "github.com/TokenFlux/TokenRouter/internal/identity/httpapi/dto"
@@ -339,8 +338,6 @@ type SystemSettings struct {
 	SubscriptionExpiryNotifyEnabled bool                           `json:"subscription_expiry_notify_enabled"` // subscription expiry mail notification switch
 	ProviderQuotaNotifyEnabled      bool                           `json:"provider_quota_notify_enabled"`      // provider quota mail notification switch
 	ProviderQuotaNotifyEmails       []identitydto.NotifyEmailEntry `json:"provider_quota_notify_emails"`       // provider quota mail recipient records
-
-	OpenAIFastPolicySettings *gatewaydto.OpenAIFastPolicySettings `json:"openai_fast_policy_settings,omitempty"` // OpenAI service-tier matching rule object
 
 	// ProviderSchedulingThresholds is filled by GetSettings from the Snapshot
 	// map and omitted when nil. The shared response builder leaves it unset,

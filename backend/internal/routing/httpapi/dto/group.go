@@ -132,6 +132,11 @@ type AdminGroup[A any] struct {
 	// administrators while staying absent from public Group responses.
 	OpenAIFastAllowedTiers     []string `json:"openai_fast_allowed_tiers"`     // effective permitted accelerated tier set
 	OpenAIFastDisallowedAction string   `json:"openai_fast_disallowed_action"` // effective disallowed accelerated tier action
+	// AnthropicFastPolicy and AnthropicContext1MPolicy expose the group's
+	// Anthropic Fast Mode and 1M Context policies to administrators while
+	// staying absent from public Group responses.
+	AnthropicFastPolicy      string `json:"anthropic_fast_policy"`       // effective Anthropic Fast Mode policy
+	AnthropicContext1MPolicy string `json:"anthropic_context_1m_policy"` // effective Anthropic 1M Context policy
 
 	SchedulerType string `json:"scheduler_type"` // provider scheduler selection
 	// AdvancedSchedulerOverrides contains optional advanced scheduling values;

@@ -64,12 +64,10 @@ func ResolveBillingServiceTier(requested, observed string) ServiceTierBillingRes
 }
 
 // ServiceTierCostRank reports the normalized tier's relative billing category.
-// Flex ranks below standard aliases, then Priority and Ultrafast rank higher.
+// Standard aliases rank lowest, then Priority and Ultrafast rank higher.
 // Unknown names return the standard rank with known=false for caller selection rules.
 func ServiceTierCostRank(tier string) (rank int, known bool) {
 	switch normalizeBillingServiceTier(tier) {
-	case "flex":
-		return 0, true
 	case "", "default", "standard", "auto", "scale":
 		return 1, true
 	case "priority", "fast":
@@ -155,7 +153,7 @@ func (s *Recorder) normalizeResult(r *Result, a *ProviderSnapshot, openAI bool, 
 // all other observations use the generic known-downward-tier selection rule.
 func ResolveOpenAIServiceTierBilling(oauthLike bool, requested, observed string) ServiceTierBillingResolution {
 	// OAuth default echoes do not establish a cheaper served tier; retain outbound
-	// evidence while still allowing explicit flex or standard observations below.
+	// evidence while still allowing explicit standard or priority downgrades below.
 	if oauthLike && CodexOAuthResponseTierIsNonAuthoritative(observed) {
 		return ServiceTierBillingResolution{Requested: normalizeBillingServiceTier(requested), Observed: normalizeBillingServiceTier(observed), Billing: normalizeBillingServiceTier(requested)}
 	}

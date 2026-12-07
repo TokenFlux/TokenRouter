@@ -119,6 +119,8 @@ func SanitizeGroupOpenAIFast(group *Group) {
 	group.ForceOpenAIFast = group.OpenAIFastPolicy == GroupOpenAIFastPolicyForcePriority
 	group.OpenAIFastAllowedTiers = group.EffectiveOpenAIFastAllowedTiers()
 	group.OpenAIFastDisallowedAction = group.EffectiveOpenAIFastDisallowedAction()
+	group.AnthropicFastPolicy = group.EffectiveAnthropicFastPolicy()
+	group.AnthropicContext1MPolicy = group.EffectiveAnthropicContext1MPolicy()
 }
 
 // CreateGroup builds and saves an active group after validating routing,
@@ -156,6 +158,14 @@ func (s *GroupAdmin) CreateGroup(ctx context.Context, input *CreateGroupInput) (
 	}
 	if err := ValidateGroupOpenAIFastCombination(fastPolicy, fastAllowedTiers); err != nil {
 		return nil, err
+	}
+	anthropicFastPolicy, anthropicFastErr := NormalizeGroupAnthropicFastPolicy(input.AnthropicFastPolicy)
+	if anthropicFastErr != nil {
+		return nil, anthropicFastErr
+	}
+	anthropicContext1MPolicy, anthropicContext1MErr := NormalizeGroupAnthropicContext1MPolicy(input.AnthropicContext1MPolicy)
+	if anthropicContext1MErr != nil {
+		return nil, anthropicContext1MErr
 	}
 	if input.RateMultiplier <= 0 {
 		return nil, errors.New("rate_multiplier must be > 0")
@@ -265,6 +275,8 @@ func (s *GroupAdmin) CreateGroup(ctx context.Context, input *CreateGroupInput) (
 		OpenAIFastPolicy:                fastPolicy,
 		OpenAIFastAllowedTiers:          fastAllowedTiers,
 		OpenAIFastDisallowedAction:      fastDisallowedAction,
+		AnthropicFastPolicy:             anthropicFastPolicy,
+		AnthropicContext1MPolicy:        anthropicContext1MPolicy,
 		RequireOAuthOnly:                input.RequireOAuthOnly,
 		RequirePrivacySet:               input.RequirePrivacySet,
 		DefaultMappedModel:              input.DefaultMappedModel,
@@ -622,6 +634,20 @@ func (s *GroupAdmin) UpdateGroup(ctx context.Context, id int64, input *UpdateGro
 		if err := ValidateGroupOpenAIFastCombination(group.EffectiveOpenAIFastPolicy(), group.EffectiveOpenAIFastAllowedTiers()); err != nil {
 			return nil, err
 		}
+	}
+	if input.AnthropicFastPolicy != nil {
+		policy, err := NormalizeGroupAnthropicFastPolicy(*input.AnthropicFastPolicy)
+		if err != nil {
+			return nil, err
+		}
+		group.AnthropicFastPolicy = policy
+	}
+	if input.AnthropicContext1MPolicy != nil {
+		policy, err := NormalizeGroupAnthropicContext1MPolicy(*input.AnthropicContext1MPolicy)
+		if err != nil {
+			return nil, err
+		}
+		group.AnthropicContext1MPolicy = policy
 	}
 	if input.RequireOAuthOnly != nil {
 		group.RequireOAuthOnly = *input.RequireOAuthOnly

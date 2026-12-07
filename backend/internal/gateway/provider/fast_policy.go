@@ -6,31 +6,31 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
+	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	claude "github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
-// fast_policy.go applies API Key Fast policy to Anthropic speed and beta
-// signaling.
-// Forced Fast mode depends on trusted Key policy and the selected group's
-// effective price capability. The shared lookup also supplies OpenAI tier
-// eligibility. Anthropic rewriting treats body speed and beta headers as one
-// requested mode. Force-off removes Fast signaling, while eligible direct API
-// Key traffic can gain speed and its beta token together.
+// fast_policy.go applies group and API Key Fast policies to Anthropic speed
+// and beta signaling.
+// Forced Fast mode depends on group Anthropic policy, trusted Key policy, and
+// the selected group's effective price capability. The shared lookup also
+// supplies OpenAI tier eligibility. Anthropic rewriting treats body speed and
+// beta headers as one requested mode: group block rejects fast requests, group
+// filter or key force-off strips Fast signaling, and eligible direct API Key
+// traffic can gain speed and its beta token together.
 //
 // The ingress model retained in telemetry supplies pricing identity before a
 // fallback model is considered, keeping capability checks tied to the group's
 // price lookup. Rewritten header maps are cloned, and body mutation errors
-// return the supplied body with the current header value. System beta policy
-// remains a later decision, so Key force-on cannot by itself bypass beta
-// filtering or blocking.
+// return the supplied body with the current header value. Downstream group
+// beta checks still run afterward so synthesized headers cannot bypass a block.
 
 // APIKeyFastModePolicy reads and normalizes the authenticated access
 // snapshot's Fast policy. Nil context or unrecognized stored policy selects
@@ -134,16 +134,16 @@ func addAnthropicBetaToken(header, token string) string {
 	return header + "," + token
 }
 
-// ApplyAnthropicFastMode resolves Key Fast policy and returns request bytes
-// plus the header map used for forwarding. Force-off applies to Anthropic
-// targets; other rewriting requires a direct Anthropic API Key target with
-// group pricing support.
+// ApplyAnthropicFastMode resolves group and Key Fast policies and returns
+// request bytes plus the header map used for forwarding. Group block rejects
+// client fast requests or Key force-on with BetaBlockedError; group filter or
+// Key force-off removes fast speed and its beta token on Anthropic targets.
 //
-// Body speed and Fast beta token both count as client Fast requests when Key
-// policy follows input or selects OpenAI-only Ultrafast. Force-on enables both
-// signals, while force-off removes fast speed and its beta token. Other beta
-// values survive. Header changes use a clone, body-update errors return the
-// supplied bytes, and system beta filtering or blocking still runs afterward.
+// Enabling Fast Mode requires a direct Anthropic API Key target with group
+// pricing support. Body speed and Fast beta token both count as client Fast
+// requests, while group force_fast or Key force_on enables both signals unless
+// overridden by Key force_off. Other beta values survive, header changes use a
+// clone, and body-update errors return the supplied bytes.
 func ApplyAnthropicFastMode(
 	ctx context.Context, resolver *billing.PriceResolver,
 
@@ -152,17 +152,27 @@ func ApplyAnthropicFastMode(
 	body []byte,
 	headers http.Header,
 ) ([]byte, http.Header, error) {
-	policy := APIKeyFastModePolicy(ctx)
+	if provider == nil || !provider.View().IsAnthropic() {
+		return body, headers, nil
+	}
+	groupPolicy := GroupAnthropicSettings(ctx).FastPolicy
+	keyPolicy := APIKeyFastModePolicy(ctx)
+	fastRequested := claude.HasFastSpeed(body) ||
+		claude.ContainsBetaToken(claude.GetHeaderRaw(headers, "anthropic-beta"), claude.BetaFastMode)
 
-	if policy == apikey.APIKeyFastModePolicyForceOff {
-		if provider == nil || !provider.View().IsAnthropic() {
-			return body, headers, nil
+	if groupPolicy == routing.GroupAnthropicFastPolicyBlock {
+		if fastRequested || keyPolicy == apikey.APIKeyFastModePolicyForceOn {
+			return body, headers, &claude.BetaBlockedError{Message: "beta feature " + claude.BetaFastMode + " is not allowed"}
 		}
+		return body, headers, nil
+	}
+
+	if groupPolicy == routing.GroupAnthropicFastPolicyFilter || keyPolicy == apikey.APIKeyFastModePolicyForceOff {
 		if headers == nil {
 			headers = make(http.Header)
 		}
 		updated := body
-		if strings.EqualFold(strings.TrimSpace(gjson.GetBytes(body, "speed").String()), "fast") {
+		if claude.HasFastSpeed(body) {
 			var err error
 			updated, err = sjson.DeleteBytes(body, "speed")
 			if err != nil {
@@ -170,7 +180,7 @@ func ApplyAnthropicFastMode(
 			}
 		}
 		// Keep the caller's header map intact while removing Fast beta signaling;
-		// the returned body and cloned headers carry the force-off decision together.
+		// the returned body and cloned headers carry the strip decision together.
 		cloned := headers.Clone()
 		fastOnly := map[string]struct{}{claude.BetaFastMode: {}}
 		claude.SetHeaderRaw(cloned, "anthropic-beta", claude.StripBetaTokensWithSet(claude.GetHeaderRaw(cloned, "anthropic-beta"), fastOnly))
@@ -184,12 +194,9 @@ func ApplyAnthropicFastMode(
 		headers = make(http.Header)
 	}
 
-	fastRequested := strings.EqualFold(strings.TrimSpace(gjson.GetBytes(body, "speed").String()), "fast") ||
-		claude.ContainsBetaToken(claude.GetHeaderRaw(headers, "anthropic-beta"), claude.BetaFastMode)
-	shouldFast := fastRequested
-	if policy == apikey.APIKeyFastModePolicyForceOn {
-		shouldFast = true
-	}
+	shouldFast := fastRequested ||
+		groupPolicy == routing.GroupAnthropicFastPolicyForceFast ||
+		keyPolicy == apikey.APIKeyFastModePolicyForceOn
 
 	if shouldFast {
 		updated, err := sjson.SetBytes(body, "speed", "fast")

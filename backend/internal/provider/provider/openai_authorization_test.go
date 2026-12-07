@@ -223,7 +223,7 @@ func TestOpenAIOAuthService_RefreshTokenWithClientIDAndRouter_UsesCodexUAFallbac
 	svc.Start()
 	settingService := gateway.NewRuntimeSettings(&openAIOAuthSettingRepoStub{values: map[string]string{
 		gateway.SettingKeyOpenAICodexUserAgent: " codex-custom ",
-	}}, settings.ErrSettingNotFound, nil)
+	}}, settings.ErrSettingNotFound, gateway.ClientSettingsOptions{})
 	deps.Routers = &openAIOAuthTokenRouterReaderStub{routers: map[int64]*egress.TLSFingerprintRouter{
 		10: {
 			ID:                                       10,

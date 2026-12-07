@@ -162,17 +162,17 @@ func TestOpenAIFastBilling_FastMultiplierOverridesCatalogRates(t *testing.T) {
 // TestModelNameDoesNotCreateCommercialRules resolves four named catalog
 // entries containing ordinary input and output prices. It checks absent
 // commercial multipliers, absent cache-write pricing, and unchanged input cost
-// for priority and flex tiers.
+// for priority and ultrafast tiers.
 func TestModelNameDoesNotCreateCommercialRules(t *testing.T) {
 	for _, model := range []string{"gpt-5.5", "gpt-5.6-sol", "claude-fable-5-1", "deepseek-v4-pro"} {
 		raw := &billingpricing.CatalogModelPricing{InputCostPerToken: 1e-6, OutputCostPerToken: 2e-6}
 		price, err := billingpricing.ResolveModelPricing(model, raw)
 		require.NoError(t, err)
 		require.Nil(t, price.FastMultiplier)
-		require.Nil(t, price.FlexMultiplier)
+		require.Nil(t, price.UltrafastMultiplier)
 		require.Nil(t, price.MaxReasoningEffortMultiplier)
 		require.Zero(t, price.CacheCreationPricePerToken)
-		for _, tier := range []string{"priority", "flex"} {
+		for _, tier := range []string{"priority", "ultrafast"} {
 			cost := billingpricing.ComputeTokenBreakdown(price, billingpricing.UsageTokens{InputTokens: 100}, 1, tier, false)
 			// The USD bucket and total comparisons allow
 			// token-rate multiplication rounding.

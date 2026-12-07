@@ -5,7 +5,7 @@ import zh from '../locales/zh'
 
 // usageServiceTierLocales.spec.ts checks bilingual service-tier labels used in
 // usage tooltips. The translated heading and shared tier names remain available
-// under the usage namespace, letting requests display priority, ultrafast, flex,
+// under the usage namespace, letting requests display priority, ultrafast,
 // and standard tiers consistently.
 
 describe('usage service tier locale keys', () => {
@@ -16,7 +16,6 @@ describe('usage service tier locale keys', () => {
     expect(zh.usage.serviceTier).toBe('服务档位')
     expect(zh.usage.serviceTierPriority).toBe('Fast')
     expect(zh.usage.serviceTierUltrafast).toBe('Ultrafast')
-    expect(zh.usage.serviceTierFlex).toBe('Flex')
     expect(zh.usage.serviceTierStandard).toBe('Standard')
   })
 
@@ -27,7 +26,6 @@ describe('usage service tier locale keys', () => {
     expect(en.usage.serviceTier).toBe('Service tier')
     expect(en.usage.serviceTierPriority).toBe('Fast')
     expect(en.usage.serviceTierUltrafast).toBe('Ultrafast')
-    expect(en.usage.serviceTierFlex).toBe('Flex')
     expect(en.usage.serviceTierStandard).toBe('Standard')
   })
 })

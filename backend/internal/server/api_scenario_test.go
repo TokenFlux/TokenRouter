@@ -1410,9 +1410,6 @@ func TestAPIContracts(t *testing.T) {
 								"default_threshold_7d": 0
 							},
 								"openai_allow_claude_code_codex_plugin": false,
-								"openai_fast_policy_settings": {
-									"rules": []
-								},
 								"ttft_mode": "first_output",
 								"responses_ws": {},
 								"responses_ws_effective": {
@@ -1787,9 +1784,6 @@ func TestAPIContracts(t *testing.T) {
 								"default_threshold_7d": 0
 							},
 								"openai_allow_claude_code_codex_plugin": false,
-								"openai_fast_policy_settings": {
-									"rules": []
-								},
 								"ttft_mode": "first_output",
 								"responses_ws": {},
 								"responses_ws_effective": {

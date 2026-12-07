@@ -530,14 +530,9 @@ const fastRows = computed(() => fastTokenPricingRows(activeSource.value))
 // Only tiers with a price for the selected context receive a control.
 const availableServiceTiers = computed(() => {
   if (pricingKind(props.model.pricing) !== 'token') return []
-  const { flex, ultrafast } = activeSource.value
+  const { ultrafast } = activeSource.value
   return [
     { key: 'fast', label: t('marketplace.pricingFast'), rows: fastRows.value },
-    {
-      key: 'flex',
-      label: t('marketplace.pricingFlex'),
-      rows: flex ? tokenPricingRowsFromValues(flex) : [],
-    },
     {
       key: 'ultrafast',
       label: t('marketplace.pricingUltrafast'),

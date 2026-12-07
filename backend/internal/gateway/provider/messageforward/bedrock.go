@@ -272,7 +272,7 @@ func (r *Runtime) bedrockOptions(ctx context.Context, output HTTPBoundary, state
 // a body-implied feature receives the same policy check as a header feature and
 // the final removal set applies to platform spelling.
 func (r *Runtime) bedrockBetaTokens(ctx context.Context, target *gatewayprovider.ExecutionProvider, header string, body []byte, model string, rules ...modelrules.ExecutionRules) ([]string, error) {
-	policy := r.evaluateBeta(ctx, target, header, model)
+	policy := r.evaluateBeta(ctx, header, anthropic.HasFastSpeed(body))
 	if policy.BlockErr != nil {
 		return nil, policy.BlockErr
 	}
@@ -280,7 +280,7 @@ func (r *Runtime) bedrockBetaTokens(ctx context.Context, target *gatewayprovider
 	// checking injected features, so body-implied beta requirements also
 	// receive block policy evaluation.
 	tokens := bedrock.ResolveBedrockBetaTokens(header, body, model, rules...)
-	if err := r.checkBetaTokens(ctx, tokens, target, model); err != nil {
+	if err := r.checkBetaTokens(ctx, tokens); err != nil {
 		return nil, err
 	}
 	return anthropic.FilterBetaTokens(tokens, policy.FilterSet), nil

@@ -2,7 +2,6 @@ package messageforward
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,12 +12,13 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
@@ -49,202 +49,108 @@ func (t *bedrockCaptureTransport) DoWithTLS(req *http.Request, _ string, _ int64
 	}, nil
 }
 
-// TestResolveBedrockBetaTokensForRequest_BlocksOnOriginalAnthropicToken
-// supplies an Anthropic beta that policy blocks before Bedrock conversion.
-// Request preparation returns the configured block message even though the
-// platform later translates tokens.
-func TestResolveBedrockBetaTokensForRequest_BlocksOnOriginalAnthropicToken(t *testing.T) {
-	settings := &anthropic.BetaPolicySettings{
-		Rules: []anthropic.BetaPolicyRule{
-			{
-				BetaToken:    "advanced-tool-use-2025-11-20",
-				Action:       anthropic.BetaPolicyActionBlock,
-				Scope:        anthropic.BetaPolicyScopeAll,
-				ErrorMessage: "advanced tool use is blocked",
-			},
-		},
-	}
-	raw, err := json.Marshal(settings)
-	if err != nil {
-		t.Fatalf("marshal settings: %v", err)
-	}
-
-	svc := NewRuntime(Dependencies{Settings: newBetaRuntime(map[string]string{gateway.SettingKeyBetaPolicySettings: string(raw)})}, Options{})
+// TestResolveBedrockBetaTokensForRequest_BlocksGroupContext1M supplies the 1M
+// context beta under a group with anthropic_context_1m_policy=block. Request
+// preparation returns a BetaBlockedError before Bedrock conversion.
+func TestResolveBedrockBetaTokensForRequest_BlocksGroupContext1M(t *testing.T) {
+	svc := NewRuntime(Dependencies{}, Options{})
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeBedrock}}
+	ctx := requeststate.WithGroup(context.Background(), &routing.Group{
+		ID:                       1,
+		Status:                   billing.StatusActive,
+		Hydrated:                 true,
+		AnthropicContext1MPolicy: routing.GroupAnthropicContext1MPolicyBlock,
+	})
 
-	_, err = svc.bedrockBetaTokens(
-		context.Background(),
+	_, err := svc.bedrockBetaTokens(
+		ctx,
 		provider,
-		"advanced-tool-use-2025-11-20",
+		anthropic.BetaContext1M,
 		[]byte(`{"messages":[{"role":"user","content":"hi"}]}`),
 		"us.anthropic.claude-opus-4-6-v1",
 	)
-	if err == nil {
-		t.Fatal("expected raw advanced-tool-use token to be blocked before Bedrock transform")
-	}
-	if err.Error() != "advanced tool use is blocked" {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	require.Error(t, err)
+	var blocked *anthropic.BetaBlockedError
+	require.ErrorAs(t, err, &blocked)
+	require.Contains(t, blocked.Message, anthropic.BetaContext1M)
 }
 
-// TestResolveBedrockBetaTokensForRequest_FiltersAfterBedrockTransform filters
-// the Bedrock tool-search token produced from an Anthropic beta. The translated
-// removal target disappears from the result while request preparation completes
-// successfully.
-func TestResolveBedrockBetaTokensForRequest_FiltersAfterBedrockTransform(t *testing.T) {
-	settings := &anthropic.BetaPolicySettings{
-		Rules: []anthropic.BetaPolicyRule{
-			{
-				BetaToken: "tool-search-tool-2025-10-19",
-				Action:    anthropic.BetaPolicyActionFilter,
-				Scope:     anthropic.BetaPolicyScopeAll,
-			},
-		},
-	}
-	raw, err := json.Marshal(settings)
-	if err != nil {
-		t.Fatalf("marshal settings: %v", err)
-	}
-
-	svc := NewRuntime(Dependencies{Settings: newBetaRuntime(map[string]string{gateway.SettingKeyBetaPolicySettings: string(raw)})}, Options{})
+// TestResolveBedrockBetaTokensForRequest_FiltersGroupContext1M supplies the 1M
+// context beta under a group with anthropic_context_1m_policy=filter. The
+// context-1m token disappears while other supported tokens remain.
+func TestResolveBedrockBetaTokensForRequest_FiltersGroupContext1M(t *testing.T) {
+	svc := NewRuntime(Dependencies{}, Options{})
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeBedrock}}
+	ctx := requeststate.WithGroup(context.Background(), &routing.Group{
+		ID:                       2,
+		Status:                   billing.StatusActive,
+		Hydrated:                 true,
+		AnthropicContext1MPolicy: routing.GroupAnthropicContext1MPolicyFilter,
+	})
 
 	betaTokens, err := svc.bedrockBetaTokens(
-		context.Background(),
+		ctx,
 		provider,
-		"advanced-tool-use-2025-11-20",
+		anthropic.BetaContext1M+",computer-use-2025-11-24",
 		[]byte(`{"messages":[{"role":"user","content":"hi"}]}`),
 		"us.anthropic.claude-opus-4-6-v1",
 	)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	for _, token := range betaTokens {
-		if token == "tool-search-tool-2025-10-19" {
-			t.Fatalf("expected transformed Bedrock token to be filtered")
-		}
-	}
+	require.NoError(t, err)
+	require.NotContains(t, betaTokens, anthropic.BetaContext1M)
+	require.Contains(t, betaTokens, "computer-use-2025-11-24")
 }
 
-// TestResolveBedrockBetaTokensForRequest_BlocksBodyAutoInjectedComputerUse
-// supplies a computer-use tool with an empty beta header. Preparation returns
-// the policy block message for the beta inferred from the body tool.
-func TestResolveBedrockBetaTokensForRequest_BlocksBodyAutoInjectedComputerUse(t *testing.T) {
-	settings := &anthropic.BetaPolicySettings{
-		Rules: []anthropic.BetaPolicyRule{
-			{
-				BetaToken:    "computer-use-2025-11-24",
-				Action:       anthropic.BetaPolicyActionBlock,
-				Scope:        anthropic.BetaPolicyScopeAll,
-				ErrorMessage: "computer use is blocked",
-			},
-		},
-	}
-	raw, err := json.Marshal(settings)
-	if err != nil {
-		t.Fatalf("marshal settings: %v", err)
-	}
-
-	svc := NewRuntime(Dependencies{Settings: newBetaRuntime(map[string]string{gateway.SettingKeyBetaPolicySettings: string(raw)})}, Options{})
+// TestResolveBedrockBetaTokensForRequest_BlocksGroupFastSpeedInBody supplies
+// speed="fast" in the body without a fast beta header under a group with
+// anthropic_fast_policy=block. Preparation blocks the request with a
+// BetaBlockedError targeting BetaFastMode.
+func TestResolveBedrockBetaTokensForRequest_BlocksGroupFastSpeedInBody(t *testing.T) {
+	svc := NewRuntime(Dependencies{}, Options{})
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeBedrock}}
+	ctx := requeststate.WithGroup(context.Background(), &routing.Group{
+		ID:                  3,
+		Status:              billing.StatusActive,
+		Hydrated:            true,
+		AnthropicFastPolicy: routing.GroupAnthropicFastPolicyBlock,
+	})
 
-	// The body supplies the tool while the header omits its beta.
-	_, err = svc.bedrockBetaTokens(
-		context.Background(),
-		provider,
-		"", // Empty beta header.
-		[]byte(`{"tools":[{"type":"computer_20250124","name":"computer"}],"messages":[{"role":"user","content":"hi"}]}`),
-		"us.anthropic.claude-opus-4-6-v1",
-	)
-	if err == nil {
-		t.Fatal("expected body-injected computer-use to be blocked")
-	}
-	if err.Error() != "computer use is blocked" {
-		t.Fatalf("unexpected error: %v", err)
-	}
-}
-
-// TestResolveBedrockBetaTokensForRequest_BlocksBodyAutoInjectedToolSearch
-// supplies a tool-search body tool with an empty beta header. The configured
-// block message is returned for the platform token inferred during preparation.
-func TestResolveBedrockBetaTokensForRequest_BlocksBodyAutoInjectedToolSearch(t *testing.T) {
-	settings := &anthropic.BetaPolicySettings{
-		Rules: []anthropic.BetaPolicyRule{
-			{
-				BetaToken:    "tool-search-tool-2025-10-19",
-				Action:       anthropic.BetaPolicyActionBlock,
-				Scope:        anthropic.BetaPolicyScopeAll,
-				ErrorMessage: "tool search is blocked",
-			},
-		},
-	}
-	raw, err := json.Marshal(settings)
-	if err != nil {
-		t.Fatalf("marshal settings: %v", err)
-	}
-
-	svc := NewRuntime(Dependencies{Settings: newBetaRuntime(map[string]string{gateway.SettingKeyBetaPolicySettings: string(raw)})}, Options{})
-	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeBedrock}}
-
-	// The body supplies tool search while the header omits its beta.
-	_, err = svc.bedrockBetaTokens(
-		context.Background(),
+	_, err := svc.bedrockBetaTokens(
+		ctx,
 		provider,
 		"",
-		[]byte(`{"tools":[{"type":"tool_search_tool_regex_20251119","name":"search"}],"messages":[{"role":"user","content":"hi"}]}`),
-		"us.anthropic.claude-sonnet-4-6",
+		[]byte(`{"speed":"fast","messages":[{"role":"user","content":"hi"}]}`),
+		"us.anthropic.claude-opus-4-6-v1",
 	)
-	if err == nil {
-		t.Fatal("expected body-injected tool-search-tool to be blocked")
-	}
-	if err.Error() != "tool search is blocked" {
-		t.Fatalf("unexpected error: %v", err)
-	}
+	require.Error(t, err)
+	var blocked *anthropic.BetaBlockedError
+	require.ErrorAs(t, err, &blocked)
+	require.Contains(t, blocked.Message, anthropic.BetaFastMode)
 }
 
-// TestResolveBedrockBetaTokensForRequest_PassesWhenNoBlockRuleMatches blocks
+// TestResolveBedrockBetaTokensForRequest_PassesUnrelatedBetas blocks
 // context-1m while the body requests a computer-use tool. The resolved
-// computer-use beta remains in the result because its token has no matching
-// block rule.
-func TestResolveBedrockBetaTokensForRequest_PassesWhenNoBlockRuleMatches(t *testing.T) {
-	settings := &anthropic.BetaPolicySettings{
-		Rules: []anthropic.BetaPolicyRule{
-			{
-				BetaToken:    "context-1m-2025-08-07",
-				Action:       anthropic.BetaPolicyActionBlock,
-				Scope:        anthropic.BetaPolicyScopeAll,
-				ErrorMessage: "context is blocked",
-			},
-		},
-	}
-	raw, err := json.Marshal(settings)
-	if err != nil {
-		t.Fatalf("marshal settings: %v", err)
-	}
-
-	svc := NewRuntime(Dependencies{Settings: newBetaRuntime(map[string]string{gateway.SettingKeyBetaPolicySettings: string(raw)})}, Options{})
+// computer-use beta remains in the result because group policy only governs
+// fast mode and 1M context.
+func TestResolveBedrockBetaTokensForRequest_PassesUnrelatedBetas(t *testing.T) {
+	svc := NewRuntime(Dependencies{}, Options{})
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeBedrock}}
+	ctx := requeststate.WithGroup(context.Background(), &routing.Group{
+		ID:                       4,
+		Status:                   billing.StatusActive,
+		Hydrated:                 true,
+		AnthropicContext1MPolicy: routing.GroupAnthropicContext1MPolicyBlock,
+	})
 
-	// The body injects computer-use, but the block rule targets context-1m.
+	// The body injects computer-use, while the group blocks context-1m only.
 	tokens, err := svc.bedrockBetaTokens(
-		context.Background(),
+		ctx,
 		provider,
 		"",
 		[]byte(`{"tools":[{"type":"computer_20250124","name":"computer"}],"messages":[{"role":"user","content":"hi"}]}`),
 		"us.anthropic.claude-opus-4-6-v1",
 	)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	found := false
-	for _, token := range tokens {
-		if token == "computer-use-2025-11-24" {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatal("expected computer-use token to be present")
-	}
+	require.NoError(t, err)
+	require.Contains(t, tokens, "computer-use-2025-11-24")
 }
 
 // TestBedrockAttempt_ForceClaude1hCacheByModelCapability runs Bedrock request

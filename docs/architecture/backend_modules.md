@@ -127,7 +127,7 @@ backend/
 │   │   ├── testkit/                                     该模块测试所需的替身与夹具
 │   │   ├── systemone/                                    SystemOne 决策请求的提供商尝试与完成判断
 │   │   ├── text/                                        文本提供商循环、计数和输入 token 预检
-│   │   ├── tierpolicy/                                  Fast/Flex 服务档位准入、设置与价格规则
+│   │   ├── tierpolicy/                                  Fast/Ultrafast 服务档位准入与分组/Key 策略解析
 │   │   ├── tokenestimate/                               本地 token 数估算
 │   │   └── ws/                                          Responses WS 会话、恢复与在线参数
 │   │       └── httpapi/                                 WS 升级、逐轮执行与 HTTP 转换

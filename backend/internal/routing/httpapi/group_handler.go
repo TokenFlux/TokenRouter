@@ -129,6 +129,10 @@ type CreateGroupRequest struct {
 	// OpenAIFastDisallowedAction selects block, downgrade, or filter for
 	// disallowed accelerated tiers; an empty string defaults to downgrade.
 	OpenAIFastDisallowedAction string `json:"openai_fast_disallowed_action"` // disallowed accelerated tier action
+	// AnthropicFastPolicy and AnthropicContext1MPolicy configure Anthropic Fast
+	// Mode and 1M Context handling; empty strings default to filter and pass.
+	AnthropicFastPolicy      string `json:"anthropic_fast_policy"`       // group Anthropic Fast Mode policy
+	AnthropicContext1MPolicy string `json:"anthropic_context_1m_policy"` // group Anthropic 1M Context policy
 
 	// RequireOAuthOnly requests runtime candidates with OAuth or Setup Token
 	// credentials. Provider-copy filtering excludes API Key records; runtime
@@ -260,6 +264,10 @@ type UpdateGroupRequest struct {
 	// OpenAIFastDisallowedAction retains the stored action when nil; a supplied
 	// blank string resets the action to GroupAdmin's default downgrade action.
 	OpenAIFastDisallowedAction *string `json:"openai_fast_disallowed_action"` // disallowed accelerated tier action
+	// AnthropicFastPolicy and AnthropicContext1MPolicy retain stored policies
+	// when nil; blank strings reset Fast Mode to filter and 1M Context to pass.
+	AnthropicFastPolicy      *string `json:"anthropic_fast_policy"`       // group Anthropic Fast Mode policy
+	AnthropicContext1MPolicy *string `json:"anthropic_context_1m_policy"` // group Anthropic 1M Context policy
 
 	// RequireOAuthOnly retains the stored restriction when nil; a supplied true
 	// limits runtime candidates to OAuth or Setup Token credentials.
@@ -553,6 +561,8 @@ func (h *GroupHandler) Create(c *gin.Context) {
 		OpenAIFastPolicy:                req.OpenAIFastPolicy,
 		OpenAIFastAllowedTiers:          req.OpenAIFastAllowedTiers,
 		OpenAIFastDisallowedAction:      req.OpenAIFastDisallowedAction,
+		AnthropicFastPolicy:             req.AnthropicFastPolicy,
+		AnthropicContext1MPolicy:        req.AnthropicContext1MPolicy,
 		RequireOAuthOnly:                req.RequireOAuthOnly,
 		RequirePrivacySet:               req.RequirePrivacySet,
 		DefaultMappedModel:              req.DefaultMappedModel,
@@ -693,6 +703,8 @@ func (h *GroupHandler) Update(c *gin.Context) {
 		OpenAIFastPolicy:                req.OpenAIFastPolicy,
 		OpenAIFastAllowedTiers:          req.OpenAIFastAllowedTiers,
 		OpenAIFastDisallowedAction:      req.OpenAIFastDisallowedAction,
+		AnthropicFastPolicy:             req.AnthropicFastPolicy,
+		AnthropicContext1MPolicy:        req.AnthropicContext1MPolicy,
 		RequireOAuthOnly:                req.RequireOAuthOnly,
 		RequirePrivacySet:               req.RequirePrivacySet,
 		DefaultMappedModel:              req.DefaultMappedModel,

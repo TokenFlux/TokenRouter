@@ -16,6 +16,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -24,6 +25,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	claude "github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -98,7 +100,7 @@ type openAIWSPassthroughTurnLifecycle struct {
 // survives, aliases become priority, and the first request retains its type,
 // model and input text.
 func TestWSResponseCreate_DefaultPassesPriorityAndNormalizesFast(t *testing.T) {
-	svc := newWSFastPolicy(t, tierpolicy.Default())
+	svc := newWSFastPolicy(t)
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}
 
 	frame := []byte(`{"type":"response.create","model":"gpt-5.5","service_tier":"priority","input":[{"type":"input_text","text":"hi"}]}`)
@@ -132,7 +134,7 @@ func TestWSResponseCreate_DefaultPassesPriorityAndNormalizesFast(t *testing.T) {
 // not-supported error with unchanged bytes and no service-tier block result
 // for both inputs.
 func TestWSResponseCreate_RejectsUltraBeforeUpstream(t *testing.T) {
-	svc := newWSFastPolicy(t, tierpolicy.Default())
+	svc := newWSFastPolicy(t)
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}
 
 	frames := [][]byte{
@@ -147,80 +149,48 @@ func TestWSResponseCreate_RejectsUltraBeforeUpstream(t *testing.T) {
 	}
 }
 
-// TestWSResponseCreate_ExplicitFilterStripsServiceTier supplies priority and
-// fast frames to an explicit priority filter. Both return no error or block
-// and remove service_tier from the resulting frame.
-func TestWSResponseCreate_ExplicitFilterStripsServiceTier(t *testing.T) {
-	svc := newWSFastPolicy(t, openAIFastFilterPriorityPolicy())
+// TestWSResponseCreate_GroupForceOffStripsServiceTier supplies priority and
+// fast frames under group OpenAI fast policy force_off. Both return no error or
+// block and remove service_tier from the resulting frame.
+func TestWSResponseCreate_GroupForceOffStripsServiceTier(t *testing.T) {
+	svc := newWSFastPolicy(t)
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}
+	ctx := requeststate.WithGroup(context.Background(), &routing.Group{
+		ID:               1,
+		Status:           billing.StatusActive,
+		Hydrated:         true,
+		OpenAIFastPolicy: routing.GroupOpenAIFastPolicyForceOff,
+	})
 
 	frame := []byte(`{"type":"response.create","model":"gpt-5.5","service_tier":"priority","input":[{"type":"input_text","text":"hi"}]}`)
-	updated, blocked, err := gatewayws.ApplyServiceTierFrame(frame, "gpt-5.5", svc.Input(context.Background(), provider, "gpt-5.5"))
+	updated, blocked, err := gatewayws.ApplyServiceTierFrame(frame, "gpt-5.5", svc.Input(ctx, provider, "gpt-5.5"))
 	require.NoError(t, err)
 	require.Nil(t, blocked)
-	require.NotContains(t, string(updated), `"service_tier"`, "filter action should strip service_tier")
+	require.NotContains(t, string(updated), `"service_tier"`, "force_off should strip service_tier")
 
 	frame = []byte(`{"type":"response.create","model":"gpt-5.5","service_tier":"fast"}`)
-	updated, blocked, err = gatewayws.ApplyServiceTierFrame(frame, "gpt-5.5", svc.Input(context.Background(), provider, "gpt-5.5"))
+	updated, blocked, err = gatewayws.ApplyServiceTierFrame(frame, "gpt-5.5", svc.Input(ctx, provider, "gpt-5.5"))
 	require.NoError(t, err)
 	require.Nil(t, blocked)
 	require.NotContains(t, string(updated), `"service_tier"`)
 }
 
-// TestWSResponseCreate_UserScopedRuleOverridesGlobalRule combines a global
-// priority filter with a pass rule for payer 42. That user retains priority
-// while payer 43 receives a frame with no service_tier.
-func TestWSResponseCreate_UserScopedRuleOverridesGlobalRule(t *testing.T) {
-	settings := &tierpolicy.OpenAIFastPolicySettings{
-		Rules: []tierpolicy.OpenAIFastPolicyRule{
-			{
-				ServiceTier: tierpolicy.OpenAIFastTierPriority,
-				Action:      claude.BetaPolicyActionFilter,
-				Scope:       claude.BetaPolicyScopeAll,
-			},
-			{
-				ServiceTier: tierpolicy.OpenAIFastTierPriority,
-				Action:      claude.BetaPolicyActionPass,
-				Scope:       claude.BetaPolicyScopeAll,
-				UserIDs:     []int64{42},
-			},
-		},
-	}
-	svc := newWSFastPolicy(t, settings)
+// TestWSResponseCreate_GroupForcePriorityRewritesKnownTier applies group
+// force_priority to recognized tier spellings. Each successful response.create
+// returns priority with no blocked result.
+func TestWSResponseCreate_GroupForcePriorityRewritesKnownTier(t *testing.T) {
+	svc := newWSFastPolicy(t)
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}
-	frame := []byte(`{"type":"response.create","model":"gpt-5.5","service_tier":"priority"}`)
+	ctx := requeststate.WithGroup(context.Background(), &routing.Group{
+		ID:               2,
+		Status:           billing.StatusActive,
+		Hydrated:         true,
+		OpenAIFastPolicy: routing.GroupOpenAIFastPolicyForcePriority,
+	})
 
-	allowedUserCtx := apikey.WithAccessSnapshot(context.Background(), apikey.AccessSnapshot{PayerUserID: int64(42)})
-	updated, blocked, err := gatewayws.ApplyServiceTierFrame(frame, "gpt-5.5", svc.Input(allowedUserCtx, provider, "gpt-5.5"))
-	require.NoError(t, err)
-	require.Nil(t, blocked)
-	require.Equal(t, "priority", gjson.GetBytes(updated, "service_tier").String())
-
-	otherUserCtx := apikey.WithAccessSnapshot(context.Background(), apikey.AccessSnapshot{PayerUserID: int64(43)})
-	updated, blocked, err = gatewayws.ApplyServiceTierFrame(frame, "gpt-5.5", svc.Input(otherUserCtx, provider, "gpt-5.5"))
-	require.NoError(t, err)
-	require.Nil(t, blocked)
-	require.NotContains(t, string(updated), `"service_tier"`)
-}
-
-// TestWSResponseCreate_ForcePriorityRewritesKnownTier applies an any-tier
-// force action to seven recognized tier spellings. Each successful
-// response.create returns priority with no blocked result, including flex,
-// default, fast and ultrafast inputs.
-func TestWSResponseCreate_ForcePriorityRewritesKnownTier(t *testing.T) {
-	settings := &tierpolicy.OpenAIFastPolicySettings{
-		Rules: []tierpolicy.OpenAIFastPolicyRule{{
-			ServiceTier: tierpolicy.OpenAIFastTierAny,
-			Action:      tierpolicy.OpenAIFastPolicyActionForcePriority,
-			Scope:       claude.BetaPolicyScopeAll,
-		}},
-	}
-	svc := newWSFastPolicy(t, settings)
-	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}
-
-	for _, tier := range []string{"flex", "auto", "default", "scale", "fast", "priority", "ultrafast"} {
+	for _, tier := range []string{"auto", "default", "scale", "fast", "priority", "ultrafast"} {
 		frame := []byte(`{"type":"response.create","model":"gpt-5.5","service_tier":"` + tier + `"}`)
-		updated, blocked, err := gatewayws.ApplyServiceTierFrame(frame, "gpt-5.5", svc.Input(context.Background(), provider, "gpt-5.5"))
+		updated, blocked, err := gatewayws.ApplyServiceTierFrame(frame, "gpt-5.5", svc.Input(ctx, provider, "gpt-5.5"))
 		require.NoError(t, err)
 		require.Nil(t, blocked)
 		require.Equal(t, tierpolicy.OpenAIFastTierPriority, gjson.GetBytes(updated, "service_tier").String(),
@@ -228,46 +198,41 @@ func TestWSResponseCreate_ForcePriorityRewritesKnownTier(t *testing.T) {
 	}
 }
 
-// TestWSResponseCreate_FlexPassThrough submits flex to the empty default
-// policy. The helper returns no error or blocked result and retains flex in
-// the outbound WS frame.
-func TestWSResponseCreate_FlexPassThrough(t *testing.T) {
-	svc := newWSFastPolicy(t, tierpolicy.Default())
+// TestWSResponseCreate_DefaultPassThrough submits default to the default
+// group policy. The helper returns no error or blocked result and retains
+// default in the outbound WS frame.
+func TestWSResponseCreate_DefaultPassThrough(t *testing.T) {
+	svc := newWSFastPolicy(t)
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}
 
-	// The default policy has no rules, so flex passes through.
-	frame := []byte(`{"type":"response.create","model":"gpt-5.5","service_tier":"flex"}`)
+	frame := []byte(`{"type":"response.create","model":"gpt-5.5","service_tier":"default"}`)
 	updated, blocked, err := gatewayws.ApplyServiceTierFrame(frame, "gpt-5.5", svc.Input(context.Background(), provider, "gpt-5.5"))
 	require.NoError(t, err)
 	require.Nil(t, blocked)
-	require.Equal(t, "flex", gjson.GetBytes(updated, "service_tier").String(), "flex frames must reach upstream untouched under default policy")
+	require.Equal(t, "default", gjson.GetBytes(updated, "service_tier").String(), "default frames must reach upstream untouched under default policy")
 }
 
-// TestWSResponseCreate_BlockReturnsTypedError supplies a whitelisted priority
-// frame to a block action. The separate typed block carries the configured
-// message, while the ordinary error stays nil and returned payload bytes
-// remain equal to input.
+// TestWSResponseCreate_BlockReturnsTypedError supplies a priority frame to a
+// group that blocks accelerated tiers. The separate typed block carries the
+// group denial message, while the ordinary error stays nil and returned
+// payload bytes remain equal to input.
 func TestWSResponseCreate_BlockReturnsTypedError(t *testing.T) {
-	settings := &tierpolicy.OpenAIFastPolicySettings{
-		Rules: []tierpolicy.OpenAIFastPolicyRule{{
-			ServiceTier:    tierpolicy.OpenAIFastTierPriority,
-			Action:         claude.BetaPolicyActionBlock,
-			Scope:          claude.BetaPolicyScopeAll,
-			ErrorMessage:   "ws fast blocked",
-			ModelWhitelist: []string{"gpt-5.5"},
-			FallbackAction: claude.BetaPolicyActionPass,
-		}},
-	}
-	svc := newWSFastPolicy(t, settings)
+	svc := newWSFastPolicy(t)
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}
+	ctx := requeststate.WithGroup(context.Background(), &routing.Group{
+		ID:                         3,
+		Status:                     billing.StatusActive,
+		Hydrated:                   true,
+		OpenAIFastPolicy:           routing.GroupOpenAIFastPolicyFollowRequest,
+		OpenAIFastAllowedTiers:     []string{},
+		OpenAIFastDisallowedAction: routing.GroupOpenAIFastDisallowedActionBlock,
+	})
 
 	frame := []byte(`{"type":"response.create","model":"gpt-5.5","service_tier":"priority"}`)
-	updated, blocked, err := gatewayws.ApplyServiceTierFrame(frame, "gpt-5.5", svc.Input(context.Background(), provider, "gpt-5.5"))
+	updated, blocked, err := gatewayws.ApplyServiceTierFrame(frame, "gpt-5.5", svc.Input(ctx, provider, "gpt-5.5"))
 	require.NoError(t, err)
 	require.NotNil(t, blocked)
-	require.Equal(t, "ws fast blocked", blocked.Message)
-	// Keep the input request available for rejection diagnostics when a block
-	// supplies its separate typed result rather than accepted upstream payload.
+	require.Contains(t, blocked.Message, "openai service_tier=priority is not allowed for this group")
 	require.Equal(t, string(frame), string(updated))
 }
 
@@ -275,7 +240,7 @@ func TestWSResponseCreate_BlockReturnsTypedError(t *testing.T) {
 // no requested tier under default policy. The helper returns byte-equal
 // payload with no error or blocked result.
 func TestWSResponseCreate_NoServiceTierUntouched(t *testing.T) {
-	svc := newWSFastPolicy(t, tierpolicy.Default())
+	svc := newWSFastPolicy(t)
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}
 
 	frame := []byte(`{"type":"response.create","model":"gpt-5.5","input":[]}`)
@@ -286,57 +251,49 @@ func TestWSResponseCreate_NoServiceTierUntouched(t *testing.T) {
 }
 
 // TestWSResponseCreate_NonResponseCreateFrameUntouched supplies
-// response.cancel with a tier-shaped field under a broad filter rule. The
-// frame is returned byte-equal with no policy error or block because this
-// event is outside tier rewriting.
+// response.cancel with a tier-shaped field under group force_off. The frame is
+// returned byte-equal with no policy error or block because this event is
+// outside tier rewriting.
 func TestWSResponseCreate_NonResponseCreateFrameUntouched(t *testing.T) {
-	settings := &tierpolicy.OpenAIFastPolicySettings{
-		Rules: []tierpolicy.OpenAIFastPolicyRule{{
-			ServiceTier:    tierpolicy.OpenAIFastTierPriority,
-			Action:         claude.BetaPolicyActionFilter,
-			Scope:          claude.BetaPolicyScopeAll,
-			ModelWhitelist: []string{"*"},
-			FallbackAction: claude.BetaPolicyActionFilter,
-		}},
-	}
-	svc := newWSFastPolicy(t, settings)
+	svc := newWSFastPolicy(t)
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}
+	ctx := requeststate.WithGroup(context.Background(), &routing.Group{
+		ID:               4,
+		Status:           billing.StatusActive,
+		Hydrated:         true,
+		OpenAIFastPolicy: routing.GroupOpenAIFastPolicyForceOff,
+	})
 
 	// response.cancel leaves its service_tier field unchanged.
 	frame := []byte(`{"type":"response.cancel","service_tier":"priority"}`)
-	updated, blocked, err := gatewayws.ApplyServiceTierFrame(frame, "gpt-5.5", svc.Input(context.Background(), provider, "gpt-5.5"))
+	updated, blocked, err := gatewayws.ApplyServiceTierFrame(frame, "gpt-5.5", svc.Input(ctx, provider, "gpt-5.5"))
 	require.NoError(t, err)
 	require.Nil(t, blocked)
 	require.Equal(t, string(frame), string(updated))
 }
 
 // TestWSResponseCreate_EmptyTypeFrameUntouched supplies absent and empty event
-// types with priority fields under a filter. Both bodies remain byte-equal and
-// produce no error or block in this direct frame-helper scenario.
+// types with priority fields under group force_off. Both bodies remain
+// byte-equal and produce no error or block in this direct frame-helper
+// scenario.
 func TestWSResponseCreate_EmptyTypeFrameUntouched(t *testing.T) {
-	settings := &tierpolicy.OpenAIFastPolicySettings{
-		Rules: []tierpolicy.OpenAIFastPolicyRule{{
-			ServiceTier:    tierpolicy.OpenAIFastTierPriority,
-			Action:         claude.BetaPolicyActionFilter,
-			Scope:          claude.BetaPolicyScopeAll,
-			ModelWhitelist: []string{"*"},
-			FallbackAction: claude.BetaPolicyActionFilter,
-		}},
-	}
-	svc := newWSFastPolicy(t, settings)
+	svc := newWSFastPolicy(t)
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}
+	ctx := requeststate.WithGroup(context.Background(), &routing.Group{
+		ID:               5,
+		Status:           billing.StatusActive,
+		Hydrated:         true,
+		OpenAIFastPolicy: routing.GroupOpenAIFastPolicyForceOff,
+	})
 
-	// Direct frame policy requires a recognized event label; the missing-type
-	// input remains byte-equal even with a field shaped like a requested tier.
 	frame := []byte(`{"service_tier":"priority","model":"gpt-5.5"}`)
-	updated, blocked, err := gatewayws.ApplyServiceTierFrame(frame, "gpt-5.5", svc.Input(context.Background(), provider, "gpt-5.5"))
+	updated, blocked, err := gatewayws.ApplyServiceTierFrame(frame, "gpt-5.5", svc.Input(ctx, provider, "gpt-5.5"))
 	require.NoError(t, err)
 	require.Nil(t, blocked)
-	require.Equal(t, string(frame), string(updated), "empty type must NOT be policy-checked — Realtime spec requires type, malformed frames are passed through")
+	require.Equal(t, string(frame), string(updated), "empty type must NOT be policy-checked")
 
-	// Explicit empty string also passes through.
 	frame = []byte(`{"type":"","service_tier":"priority","model":"gpt-5.5"}`)
-	updated, blocked, err = gatewayws.ApplyServiceTierFrame(frame, "gpt-5.5", svc.Input(context.Background(), provider, "gpt-5.5"))
+	updated, blocked, err = gatewayws.ApplyServiceTierFrame(frame, "gpt-5.5", svc.Input(ctx, provider, "gpt-5.5"))
 	require.NoError(t, err)
 	require.Nil(t, blocked)
 	require.Equal(t, string(frame), string(updated))
@@ -371,39 +328,23 @@ func (f *fakePassthroughFrameConn) Close() error {
 	return nil
 }
 
-// gpt55WhitelistFastPolicy returns a priority filter whose whitelist names
-// gpt-5.5 and its suffix forms. Other models select pass, making the retained
-// model visible in output where an empty default rule set would yield
-// identical frames.
-func gpt55WhitelistFastPolicy() *tierpolicy.OpenAIFastPolicySettings {
-	return &tierpolicy.OpenAIFastPolicySettings{
-		Rules: []tierpolicy.OpenAIFastPolicyRule{{
-			ServiceTier:    tierpolicy.OpenAIFastTierPriority,
-			Action:         claude.BetaPolicyActionFilter,
-			Scope:          claude.BetaPolicyScopeAll,
-			ModelWhitelist: []string{"gpt-5.5", "gpt-5.5*"},
-			FallbackAction: claude.BetaPolicyActionPass,
-		}},
-	}
-}
-
 // TestPolicyEnforcingFrameConn_FollowupFrameWithoutModelUsesCapturedModel
-// retains gpt-5.5 from the first frame and filters a model-omitting followup.
-// The wrapper removes service_tier while retaining response.create, making
-// model reuse observable through the whitelist rule.
+// retains gpt-5.5 from the first frame and injects priority via Key force_on
+// on a model-omitting followup. The wrapper resolves the priced model from the
+// captured session model and sets service_tier=priority.
 func TestPolicyEnforcingFrameConn_FollowupFrameWithoutModelUsesCapturedModel(t *testing.T) {
-	// A whitelist produces different output for a missing retained model: its pass
-	// fallback leaves priority present while an inherited gpt-5.5 selects filtering.
-	svc := newWSFastPolicy(t, gpt55WhitelistFastPolicy())
+	svc := newWSFastPolicy(t)
+	svc.Prices = fastModeTestResolver()
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}
+	ctx := fastModeTestContext(apikey.APIKeyFastModePolicyForceOn, "gpt-5.5")
 
 	// Simulate the passthrough adapter capturing model from the first frame.
-	firstFrame := []byte(`{"type":"response.create","model":"gpt-5.5","service_tier":"priority"}`)
+	firstFrame := []byte(`{"type":"response.create","model":"gpt-5.5"}`)
 	capturedSessionModel := openAIWSPassthroughPolicyModelForFrame(provider, firstFrame)
 	require.Equal(t, "gpt-5.5", capturedSessionModel)
 
 	// Later frames can omit model and use the captured session model.
-	followupFrame := []byte(`{"type":"response.create","service_tier":"priority"}`)
+	followupFrame := []byte(`{"type":"response.create"}`)
 
 	inner := &fakePassthroughFrameConn{ // wrapped fixture frame transport
 		reads: [][]byte{followupFrame},
@@ -415,21 +356,16 @@ func TestPolicyEnforcingFrameConn_FollowupFrameWithoutModelUsesCapturedModel(t *
 				return payload, nil, nil
 			}
 			model := openAIWSPassthroughPolicyModelForFrame(provider, payload)
-			// An omitted model uses the captured session choice so this frame's whitelist
-			// decision follows the same conversation as the earlier model-bearing frame.
 			if model == "" {
 				model = capturedSessionModel
 			}
-			return gatewayws.ApplyServiceTierFrame(payload, model, svc.Input(context.Background(), provider, model))
+			return gatewayws.ApplyServiceTierFrame(payload, model, svc.Input(ctx, provider, model))
 		},
 	}
 
-	// Read through the production wrapper to observe the whitelist filter selected
-	// from retained gpt-5.5, with the resulting response.create still identifiable.
 	_, payload, err := wrapper.ReadFrame(context.Background())
 	require.NoError(t, err)
-	require.NotContains(t, string(payload), `"service_tier"`,
-		"D5 regression: empty model on follow-up frame must fall back to capturedSessionModel; whitelist policy filters service_tier=priority for gpt-5.5")
+	require.Equal(t, "priority", gjson.GetBytes(payload, "service_tier").String())
 	require.Equal(t, "response.create", gjson.GetBytes(payload, "type").String())
 }
 
@@ -456,57 +392,52 @@ func TestOpenAIWSPassthroughPolicyModelDoesNotApplyProviderMapping(t *testing.T)
 	require.Equal(t, "public-model", openAIWSPassthroughPolicyModelFromSessionFrame(provider, sessionUpdate))
 }
 
-// TestPolicyEnforcingFrameConn_WithoutCapturedFallbackPolicyMisses filters a
-// model-omitting frame while intentionally supplying no retained model. The
-// whitelist misses and its pass fallback leaves service_tier present,
-// contrasting the captured-model fixture's observable result.
+// TestPolicyEnforcingFrameConn_WithoutCapturedFallbackPolicyMisses runs Key
+// force_on on a model-omitting frame without a captured session model. Without
+// a resolved priced model, service_tier is not injected.
 func TestPolicyEnforcingFrameConn_WithoutCapturedFallbackPolicyMisses(t *testing.T) {
-	// Use a whitelist to expose the missing captured model.
-	svc := newWSFastPolicy(t, gpt55WhitelistFastPolicy())
+	svc := newWSFastPolicy(t)
+	svc.Prices = fastModeTestResolver()
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}
+	ctx := fastModeTestContext(apikey.APIKeyFastModePolicyForceOn, "")
 
-	followupFrame := []byte(`{"type":"response.create","service_tier":"priority"}`)
-	inner := &fakePassthroughFrameConn{reads: [][]byte{followupFrame}} // wrapped fixture frame transport
+	followupFrame := []byte(`{"type":"response.create"}`)
+	inner := &fakePassthroughFrameConn{reads: [][]byte{followupFrame}}
 	wrapper := &openAIWSPolicyEnforcingFrameConn{
 		inner: inner,
 		filter: func(msgType coderws.MessageType, payload []byte) ([]byte, *tierpolicy.BlockedError, error) {
-			// Omit the captured model to exercise matching with an empty model.
 			model := openAIWSPassthroughPolicyModelForFrame(provider, payload)
-			return gatewayws.ApplyServiceTierFrame(payload, model, svc.Input(context.Background(), provider, model))
+			return gatewayws.ApplyServiceTierFrame(payload, model, svc.Input(ctx, provider, model))
 		},
 	}
 
 	_, payload, err := wrapper.ReadFrame(context.Background())
 	require.NoError(t, err)
-	// The empty model misses the whitelist, so fallback=pass retains service_tier.
-	require.Contains(t, string(payload), `"service_tier"`,
-		"sanity: without capturedSessionModel fallback the leak (D5) reproduces — confirms the fix is load-bearing")
+	require.NotContains(t, string(payload), `"service_tier"`)
 }
 
-// TestApplyOpenAIFastPolicyToBody_BlockShortCircuitsUpstream applies a
-// model-scoped priority block to an HTTP body. ApplyBody returns the
-// configured typed BlockedError and byte-equal body, allowing its caller to
-// stop before exchange.
+// TestApplyOpenAIFastPolicyToBody_BlockShortCircuitsUpstream applies a group
+// disallowed-tier block to an HTTP body. ApplyBody returns a typed
+// BlockedError and byte-equal body, allowing its caller to stop before
+// exchange.
 func TestApplyOpenAIFastPolicyToBody_BlockShortCircuitsUpstream(t *testing.T) {
-	settings := &tierpolicy.OpenAIFastPolicySettings{
-		Rules: []tierpolicy.OpenAIFastPolicyRule{{
-			ServiceTier:    tierpolicy.OpenAIFastTierPriority,
-			Action:         claude.BetaPolicyActionBlock,
-			Scope:          claude.BetaPolicyScopeAll,
-			ErrorMessage:   "priority blocked",
-			ModelWhitelist: []string{"gpt-5.5"},
-			FallbackAction: claude.BetaPolicyActionPass,
-		}},
-	}
-	svc := newWSFastPolicy(t, settings)
+	svc := newWSFastPolicy(t)
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}
+	ctx := requeststate.WithGroup(context.Background(), &routing.Group{
+		ID:                         6,
+		Status:                     billing.StatusActive,
+		Hydrated:                   true,
+		OpenAIFastPolicy:           routing.GroupOpenAIFastPolicyFollowRequest,
+		OpenAIFastAllowedTiers:     []string{},
+		OpenAIFastDisallowedAction: routing.GroupOpenAIFastDisallowedActionBlock,
+	})
 
 	body := []byte(`{"model":"gpt-5.5","service_tier":"priority","input":[]}`)
-	updated, err := tierpolicy.ApplyBody(body, svc.Input(context.Background(), provider, "gpt-5.5"))
+	updated, err := tierpolicy.ApplyBody(body, svc.Input(ctx, provider, "gpt-5.5"))
 	require.Error(t, err)
 	var blocked *tierpolicy.BlockedError
 	require.True(t, errors.As(err, &blocked), "block must surface as typed error so caller can skip upstream HTTP request")
-	require.Equal(t, "priority blocked", blocked.Message)
+	require.Contains(t, blocked.Message, "openai service_tier=priority is not allowed for this group")
 	require.Equal(t, string(body), string(updated), "block must not mutate body")
 }
 
@@ -515,7 +446,7 @@ func TestApplyOpenAIFastPolicyToBody_BlockShortCircuitsUpstream(t *testing.T) {
 // tested Fast beta token. Applying default policy to the converted Responses
 // body retains that priority tier without error.
 func TestForwardAsAnthropicMessages_BetaFastModePassesOpenAIFastPolicyByDefault(t *testing.T) {
-	svc := newWSFastPolicy(t, tierpolicy.Default())
+	svc := newWSFastPolicy(t)
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}
 
 	// Convert the Anthropic request via convert.NewExchange before applying the beta-header tier.
@@ -555,23 +486,22 @@ func TestForwardAsAnthropicMessages_BetaFastModePassesOpenAIFastPolicyByDefault(
 }
 
 // TestPolicyEnforcingFrameConn_SessionUpdateRotatesCapturedModel starts with
-// gpt-4o, forwards a session.update to gpt-5.5 and reads a model-omitting
-// followup. The initial priority survives, session bytes remain equal, and the
-// followup matches the filter and loses service_tier.
+// unpriced gpt-4o, forwards a session.update to priced gpt-5.5, and reads a
+// model-omitting followup under Key force_on. The initial frame stays untiered,
+// session bytes remain equal, and the followup injects priority using the
+// rotated model.
 func TestPolicyEnforcingFrameConn_SessionUpdateRotatesCapturedModel(t *testing.T) {
-	svc := newWSFastPolicy(t, gpt55WhitelistFastPolicy())
+	svc := newWSFastPolicy(t)
+	svc.Prices = fastModeTestResolver()
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}
+	ctx := fastModeTestContext(apikey.APIKeyFastModePolicyForceOn, "")
 
-	// gpt-4o misses the whitelist, so fallback=pass retains service_tier.
-	first := []byte(`{"type":"response.create","model":"gpt-4o","service_tier":"priority"}`)
-	// Frame 2: session.update rotates the session model to gpt-5.5.
+	first := []byte(`{"type":"response.create","model":"gpt-4o"}`)
 	rotate := []byte(`{"type":"session.update","session":{"model":"gpt-5.5"}}`)
-	// The third frame omits model and inherits gpt-5.5.
-	followup := []byte(`{"type":"response.create","service_tier":"priority"}`)
+	followup := []byte(`{"type":"response.create"}`)
 
-	inner := &fakePassthroughFrameConn{reads: [][]byte{first, rotate, followup}} // wrapped fixture frame transport
+	inner := &fakePassthroughFrameConn{reads: [][]byte{first, rotate, followup}}
 
-	// Share capturedSessionModel across frames as the passthrough session does.
 	capturedSessionModel := openAIWSPassthroughPolicyModelForFrame(provider, first)
 	require.Equal(t, "gpt-4o", capturedSessionModel)
 	wrapper := &openAIWSPolicyEnforcingFrameConn{
@@ -584,31 +514,25 @@ func TestPolicyEnforcingFrameConn_SessionUpdateRotatesCapturedModel(t *testing.T
 				capturedSessionModel = updated
 			}
 			model := openAIWSPassthroughPolicyModelForFrame(provider, payload)
-			// An omitted model uses the captured session choice so this frame's whitelist
-			// decision follows the same conversation as the earlier model-bearing frame.
 			if model == "" {
 				model = capturedSessionModel
 			}
-			return gatewayws.ApplyServiceTierFrame(payload, model, svc.Input(context.Background(), provider, model))
+			return gatewayws.ApplyServiceTierFrame(payload, model, svc.Input(ctx, provider, model))
 		},
 	}
 
-	// Frame 1: gpt-4o miss whitelist → pass (service_tier preserved).
 	_, payload1, err := wrapper.ReadFrame(context.Background())
 	require.NoError(t, err)
-	require.Contains(t, string(payload1), `"service_tier"`, "frame1: gpt-4o miss whitelist → pass keeps service_tier")
+	require.NotContains(t, string(payload1), `"service_tier"`)
 
-	// session.update passes through and changes the captured model to gpt-5.5.
 	_, payload2, err := wrapper.ReadFrame(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, string(rotate), string(payload2), "session.update frame is forwarded verbatim")
-	require.Equal(t, "gpt-5.5", capturedSessionModel, "fix1: session.update must rotate capturedSessionModel")
+	require.Equal(t, "gpt-5.5", capturedSessionModel, "session.update must rotate capturedSessionModel")
 
-	// Frame 3: empty model + new captured gpt-5.5 → matches whitelist → filter.
 	_, payload3, err := wrapper.ReadFrame(context.Background())
 	require.NoError(t, err)
-	require.NotContains(t, string(payload3), `"service_tier"`,
-		"fix1: post-rotate response.create without model must use refreshed capturedSessionModel and trigger filter")
+	require.Equal(t, "priority", gjson.GetBytes(payload3, "service_tier").String())
 }
 
 // TestPolicyModelFromSessionFrame_OnlySessionUpdate supplies a server
@@ -631,44 +555,29 @@ func TestPolicyModelFromSessionFrame_OnlySessionUpdate(t *testing.T) {
 	require.Empty(t, openAIWSPassthroughPolicyModelFromSessionFrame(provider, noModel))
 }
 
-// TestApplyOpenAIFastPolicyToBody_PassNormalizesFastAlias uses a whitelist
-// miss that selects pass. Fast and padded mixed-case aliases become priority,
-// canonical priority stays byte-equal, and unknown turbo also stays
-// byte-equal.
+// TestApplyOpenAIFastPolicyToBody_PassNormalizesFastAlias runs under default
+// follow_request policy. Fast and padded mixed-case aliases become priority,
+// canonical priority stays byte-equal, and unknown turbo also stays byte-equal.
 func TestApplyOpenAIFastPolicyToBody_PassNormalizesFastAlias(t *testing.T) {
-	// Use a policy that deliberately misses gpt-4 so the action is pass.
-	settings := &tierpolicy.OpenAIFastPolicySettings{
-		Rules: []tierpolicy.OpenAIFastPolicyRule{{
-			ServiceTier:    tierpolicy.OpenAIFastTierPriority,
-			Action:         claude.BetaPolicyActionFilter,
-			Scope:          claude.BetaPolicyScopeAll,
-			ModelWhitelist: []string{"gpt-5.5"},
-			FallbackAction: claude.BetaPolicyActionPass,
-		}},
-	}
-	svc := newWSFastPolicy(t, settings)
+	svc := newWSFastPolicy(t)
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}
 
-	// gpt-4 + "fast" → fallback pass. Body must be rewritten to "priority".
 	body := []byte(`{"model":"gpt-4","service_tier":"fast"}`)
 	updated, err := tierpolicy.ApplyBody(body, svc.Input(context.Background(), provider, "gpt-4"))
 	require.NoError(t, err)
 	require.Equal(t, "priority", gjson.GetBytes(updated, "service_tier").String(),
-		"fix2: pass action must still normalize 'fast' → 'priority' so upstream OpenAI accepts the slug")
+		"pass action must normalize 'fast' -> 'priority' so upstream OpenAI accepts the slug")
 
-	// Already-canonical "priority" on pass: zero mutation (byte-equal).
 	body = []byte(`{"model":"gpt-4","service_tier":"priority"}`)
 	updated, err = tierpolicy.ApplyBody(body, svc.Input(context.Background(), provider, "gpt-4"))
 	require.NoError(t, err)
 	require.Equal(t, string(body), string(updated))
 
-	// Mixed-case alias → normalized.
 	body = []byte(`{"model":"gpt-4","service_tier":"  Fast  "}`)
 	updated, err = tierpolicy.ApplyBody(body, svc.Input(context.Background(), provider, "gpt-4"))
 	require.NoError(t, err)
 	require.Equal(t, "priority", gjson.GetBytes(updated, "service_tier").String())
 
-	// Unrecognized tier → still no-op (not normalized, since normTier == "").
 	body = []byte(`{"model":"gpt-4","service_tier":"turbo"}`)
 	updated, err = tierpolicy.ApplyBody(body, svc.Input(context.Background(), provider, "gpt-4"))
 	require.NoError(t, err)
@@ -676,38 +585,34 @@ func TestApplyOpenAIFastPolicyToBody_PassNormalizesFastAlias(t *testing.T) {
 }
 
 // TestPassthroughBilling_PostFilterServiceTier compares request metadata
-// before and after an explicit priority filter. Outbound tier extraction
-// becomes nil, and applying the filter again leaves the already filtered frame
+// before and after group force_off filtering. Outbound tier extraction becomes
+// nil, and applying the filter again leaves the already filtered frame
 // byte-equal.
 func TestPassthroughBilling_PostFilterServiceTier(t *testing.T) {
-	svc := newWSFastPolicy(t, openAIFastFilterPriorityPolicy())
+	svc := newWSFastPolicy(t)
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}
+	ctx := requeststate.WithGroup(context.Background(), &routing.Group{
+		ID:               7,
+		Status:           billing.StatusActive,
+		Hydrated:         true,
+		OpenAIFastPolicy: routing.GroupOpenAIFastPolicyForceOff,
+	})
 
 	raw := []byte(`{"type":"response.create","model":"gpt-5.5","service_tier":"priority"}`)
 
-	// Read the pre-policy tier as a control; the later extraction uses the filtered
-	// frame to observe the actual outbound billing metadata after policy removal.
 	pre := requeststate.ExtractOpenAIServiceTierFromBody(raw)
 	require.NotNil(t, pre)
-	require.Equal(t, "priority", *pre,
-		"sanity: raw first frame carries priority that pre-fix billing would have reported")
+	require.Equal(t, "priority", *pre)
 
-	// Filtering changes the accepted request before billing metadata is extracted,
-	// so the next assertion reads the outbound frame rather than pre-policy intent.
-	filtered, blocked, err := gatewayws.ApplyServiceTierFrame(raw, "gpt-5.5", svc.Input(context.Background(), provider, "gpt-5.5"))
+	filtered, blocked, err := gatewayws.ApplyServiceTierFrame(raw, "gpt-5.5", svc.Input(ctx, provider, "gpt-5.5"))
 	require.NoError(t, err)
 	require.Nil(t, blocked)
 	require.NotContains(t, string(filtered), `"service_tier"`)
 
-	// Post-filter extraction supplies the outbound tier stored in forwarding
-	// results. Observed response tier is recorded separately and does not replace
-	// this extraction result before completion receives those values.
 	post := requeststate.ExtractOpenAIServiceTierFromBody(filtered)
-	require.Nil(t, post, "fix3: post-filter extraction must preserve a nil outbound tier")
+	require.Nil(t, post, "post-filter extraction must preserve a nil outbound tier")
 
-	// Apply policy again after removal to check byte equality; repeated filtering
-	// cannot create a tier value absent from the already accepted outbound request.
-	again, blocked2, err := gatewayws.ApplyServiceTierFrame(filtered, "gpt-5.5", svc.Input(context.Background(), provider, "gpt-5.5"))
+	again, blocked2, err := gatewayws.ApplyServiceTierFrame(filtered, "gpt-5.5", svc.Input(ctx, provider, "gpt-5.5"))
 	require.NoError(t, err)
 	require.Nil(t, blocked2)
 	require.Equal(t, string(filtered), string(again),
@@ -719,7 +624,7 @@ func TestPassthroughBilling_PostFilterServiceTier(t *testing.T) {
 // input without error. The WS inputs omit type, so their byte equality and
 // absent blocked result exercise the helper's missing-event pass-through path.
 func TestApplyOpenAIFastPolicyToBody_NonStringServiceTier(t *testing.T) {
-	svc := newWSFastPolicy(t, tierpolicy.Default())
+	svc := newWSFastPolicy(t)
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}
 
 	// Numeric, null, composite, and boolean values do not identify a recognized tier.
@@ -749,15 +654,20 @@ func TestApplyOpenAIFastPolicyToBody_NonStringServiceTier(t *testing.T) {
 }
 
 // TestPassthroughBilling_MultiTurnServiceTierFollowsFilteredFrames simulates
-// accepted-frame tier publication across priority, flex and omitted-tier
-// requests. Filtering priority clears the atom, flex becomes current,
-// response.cancel leaves flex intact, and a later omitted tier clears it
-// again.
+// accepted-frame tier publication across priority, default, and omitted-tier
+// requests under group force_off. Filtering priority clears the atom, default
+// becomes current, response.cancel leaves default intact, and a later omitted
+// tier clears it again.
 func TestPassthroughBilling_MultiTurnServiceTierFollowsFilteredFrames(t *testing.T) {
-	svc := newWSFastPolicy(t, openAIFastFilterPriorityPolicy())
+	svc := newWSFastPolicy(t)
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}
+	ctx := requeststate.WithGroup(context.Background(), &routing.Group{
+		ID:               8,
+		Status:           billing.StatusActive,
+		Hydrated:         true,
+		OpenAIFastPolicy: routing.GroupOpenAIFastPolicyForceOff,
+	})
 
-	// Mirror per-frame atomic storage to check billing metadata across turns.
 	var requestServiceTierPtr atomic.Pointer[string]
 	capturedSessionModel := ""
 	filter := func(msgType coderws.MessageType, payload []byte) ([]byte, *tierpolicy.BlockedError, error) { // optional inbound frame policy callback
@@ -768,55 +678,44 @@ func TestPassthroughBilling_MultiTurnServiceTierFollowsFilteredFrames(t *testing
 			capturedSessionModel = updated
 		}
 		model := openAIWSPassthroughPolicyModelForFrame(provider, payload)
-		// An omitted model uses the captured session choice so this frame's whitelist
-		// decision follows the same conversation as the earlier model-bearing frame.
 		if model == "" {
 			model = capturedSessionModel
 		}
-		out, blocked, policyErr := gatewayws.ApplyServiceTierFrame(payload, model, svc.Input(context.Background(), provider, model))
+		out, blocked, policyErr := gatewayws.ApplyServiceTierFrame(payload, model, svc.Input(ctx, provider, model))
 		if policyErr == nil && blocked == nil &&
 			strings.TrimSpace(gjson.GetBytes(payload, "type").String()) == "response.create" {
-			// Publish the accepted post-policy tier only after both ordinary error and
-			// block checks pass, leaving previous metadata intact for rejected frames.
 			requestServiceTierPtr.Store(requeststate.ExtractOpenAIServiceTierFromBody(out))
 		}
 		return out, blocked, policyErr
 	}
 
-	// First-frame initialization mirrors the adapter: extract from the
-	// post-filter payload so a filter-on-first-frame clears the outbound tier.
 	firstFrame := []byte(`{"type":"response.create","model":"gpt-5.5","service_tier":"priority"}`)
-	firstOut, firstBlocked, firstErr := gatewayws.ApplyServiceTierFrame(firstFrame, "gpt-5.5", svc.Input(context.Background(), provider, "gpt-5.5"))
+	firstOut, firstBlocked, firstErr := gatewayws.ApplyServiceTierFrame(firstFrame, "gpt-5.5", svc.Input(ctx, provider, "gpt-5.5"))
 	require.NoError(t, firstErr)
 	require.Nil(t, firstBlocked)
 	requestServiceTierPtr.Store(requeststate.ExtractOpenAIServiceTierFromBody(firstOut))
 	capturedSessionModel = openAIWSPassthroughPolicyModelForFrame(provider, firstFrame)
 	require.Nil(t, requestServiceTierPtr.Load(),
-		"turn 1: filter strips service_tier=priority, leaving a nil outbound tier")
+		"turn 1: force_off strips service_tier=priority, leaving a nil outbound tier")
 
-	// Turn 2: client switches to flex, should pass and update billing.
-	turn2 := []byte(`{"type":"response.create","model":"gpt-5.5","service_tier":"flex"}`)
+	turn2 := []byte(`{"type":"response.create","model":"gpt-5.5","service_tier":"default"}`)
 	out2, blocked2, err2 := filter(coderws.MessageText, turn2)
 	require.NoError(t, err2)
 	require.Nil(t, blocked2)
-	require.Equal(t, "flex", gjson.GetBytes(out2, "service_tier").String(), "turn 2: flex must pass to upstream untouched")
+	require.Equal(t, "default", gjson.GetBytes(out2, "service_tier").String(), "turn 2: default must pass to upstream untouched")
 	tier2 := requestServiceTierPtr.Load()
-	require.NotNil(t, tier2, "turn 2: billing must update to reflect flex")
-	require.Equal(t, "flex", *tier2)
+	require.NotNil(t, tier2, "turn 2: billing must update to reflect default")
+	require.Equal(t, "default", *tier2)
 
-	// The simulated publisher updates tier only for accepted response.create;
-	// exercise cancel with a tier-shaped field so prior flex remains the current atom.
 	cancelFrame := []byte(`{"type":"response.cancel","service_tier":"priority"}`)
 	_, blockedCancel, errCancel := filter(coderws.MessageText, cancelFrame)
 	require.NoError(t, errCancel)
 	require.Nil(t, blockedCancel)
 	tierAfterCancel := requestServiceTierPtr.Load()
 	require.NotNil(t, tierAfterCancel, "response.cancel must not clobber billing tier to nil")
-	require.Equal(t, "flex", *tierAfterCancel,
+	require.Equal(t, "default", *tierAfterCancel,
 		"non-response.create frames must not update billing tier even if they carry a service_tier-shaped field")
 
-	// An accepted request with no tier publishes absence for its own turn;
-	// retaining the earlier flex value here would misidentify this outbound request.
 	turn3 := []byte(`{"type":"response.create","model":"gpt-5.5"}`)
 	out3, blocked3, err3 := filter(coderws.MessageText, turn3)
 	require.NoError(t, err3)
@@ -831,7 +730,7 @@ func TestPassthroughBilling_MultiTurnServiceTierFollowsFilteredFrames(t *testing
 // current medium intact, accepted requests publish xhigh and max, and a later
 // request without usable effort clears the atom.
 func TestPassthroughUsageMeta_TracksReasoningEffortAcrossTurns(t *testing.T) {
-	svc := newWSFastPolicy(t, tierpolicy.Default())
+	svc := newWSFastPolicy(t)
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}
 
 	firstFrame := []byte(`{"type":"response.create","model":"gpt-5.5","reasoning":{"effort":"medium"},"service_tier":"priority"}`)
@@ -897,36 +796,32 @@ func TestPassthroughUsageMeta_TracksReasoningEffortAcrossTurns(t *testing.T) {
 }
 
 // TestPassthroughBilling_BlockedFrameDoesNotMutateServiceTier initializes
-// prior accepted tier flex, then submits a blocked priority request to its
+// prior accepted tier default, then submits a blocked priority request to its
 // simulated filter. The blocked result is present and the tier atom still
-// holds flex.
+// holds default.
 func TestPassthroughBilling_BlockedFrameDoesNotMutateServiceTier(t *testing.T) {
-	blockSettings := &tierpolicy.OpenAIFastPolicySettings{
-		Rules: []tierpolicy.OpenAIFastPolicyRule{{
-			ServiceTier:    tierpolicy.OpenAIFastTierPriority,
-			Action:         claude.BetaPolicyActionBlock,
-			Scope:          claude.BetaPolicyScopeAll,
-			ErrorMessage:   "blocked",
-			ModelWhitelist: []string{"gpt-5.5"},
-			FallbackAction: claude.BetaPolicyActionPass,
-		}},
-	}
-	svc := newWSFastPolicy(t, blockSettings)
+	svc := newWSFastPolicy(t)
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}
+	ctx := requeststate.WithGroup(context.Background(), &routing.Group{
+		ID:                         9,
+		Status:                     billing.StatusActive,
+		Hydrated:                   true,
+		OpenAIFastPolicy:           routing.GroupOpenAIFastPolicyFollowRequest,
+		OpenAIFastAllowedTiers:     []string{},
+		OpenAIFastDisallowedAction: routing.GroupOpenAIFastDisallowedActionBlock,
+	})
 
 	var requestServiceTierPtr atomic.Pointer[string]
-	flexValue := "flex"
-	requestServiceTierPtr.Store(&flexValue) // simulate prior accepted turn's flex tier
+	defaultValue := "default"
+	requestServiceTierPtr.Store(&defaultValue)
 
 	filter := func(msgType coderws.MessageType, payload []byte) ([]byte, *tierpolicy.BlockedError, error) { // optional inbound frame policy callback
 		if msgType != coderws.MessageText {
 			return payload, nil, nil
 		}
-		out, blocked, policyErr := gatewayws.ApplyServiceTierFrame(payload, "gpt-5.5", svc.Input(context.Background(), provider, "gpt-5.5"))
+		out, blocked, policyErr := gatewayws.ApplyServiceTierFrame(payload, "gpt-5.5", svc.Input(ctx, provider, "gpt-5.5"))
 		if policyErr == nil && blocked == nil &&
 			strings.TrimSpace(gjson.GetBytes(payload, "type").String()) == "response.create" {
-			// Publish the accepted post-policy tier only after both ordinary error and
-			// block checks pass, leaving previous metadata intact for rejected frames.
 			requestServiceTierPtr.Store(requeststate.ExtractOpenAIServiceTierFromBody(out))
 		}
 		return out, blocked, policyErr
@@ -939,7 +834,7 @@ func TestPassthroughBilling_BlockedFrameDoesNotMutateServiceTier(t *testing.T) {
 
 	tier := requestServiceTierPtr.Load()
 	require.NotNil(t, tier, "blocked frame must not clobber prior billing tier to nil")
-	require.Equal(t, "flex", *tier,
+	require.Equal(t, "default", *tier,
 		"blocked frame is never sent upstream; billing must retain the previous turn's tier")
 }
 

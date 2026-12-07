@@ -15,16 +15,17 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	billingcore "github.com/TokenFlux/TokenRouter/internal/billing"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	openaicore "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 	upstreamcore "github.com/TokenFlux/TokenRouter/internal/upstream"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/ollama"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
@@ -845,12 +846,11 @@ func TestForwardAsRawChatCompletions_UsesFilteredServiceTierForBilling(t *testin
 		Body:       io.NopCloser(strings.NewReader(`{"id":"chatcmpl_1","object":"chat.completion","model":"gpt-5.4","choices":[],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}`)),
 	}}
 	svc := newResponsesFixture(responsesFixtureInputs{options: protocolHTTPOptions(), transport: upstream, readers: newExecutionReadersFixture(nil, nil)})
-	ctx := gatewayprovider.WithFastPolicyContext(context.Background(), &tierpolicy.OpenAIFastPolicySettings{
-		Rules: []tierpolicy.OpenAIFastPolicyRule{{
-			ServiceTier: tierpolicy.OpenAIFastTierPriority,
-			Action:      anthropic.BetaPolicyActionFilter,
-			Scope:       anthropic.BetaPolicyScopeAPIKey,
-		}},
+	ctx := requeststate.WithGroup(context.Background(), &routing.Group{
+		ID:               1,
+		Status:           billingcore.StatusActive,
+		Hydrated:         true,
+		OpenAIFastPolicy: routing.GroupOpenAIFastPolicyForceOff,
 	})
 
 	result, err := svc.Text.RawChat(ctx, c, rawChatCompletionsTestProvider(), body, "")

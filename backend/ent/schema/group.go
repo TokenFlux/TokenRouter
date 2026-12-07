@@ -231,7 +231,7 @@ func (Group) Fields() []ent.Field {
 			Default("follow_request").
 			Comment("Group acceleration policy: follow_request/force_priority/force_ultrafast/force_off"),
 		// openai_fast_allowed_tiers and openai_fast_disallowed_action restrict
-		// priority and ultrafast tiers on OpenAI routes without affecting flex or
+		// priority and ultrafast tiers on OpenAI routes without affecting
 		// standard tiers. Stored defaults allow only priority and downgrade
 		// disallowed ultrafast requests to priority.
 		// Permitted accelerated tier set.
@@ -244,6 +244,19 @@ func (Group) Fields() []ent.Field {
 			MaxLen(20).
 			Default("downgrade").
 			Comment("Action for disallowed OpenAI accelerated tiers: block/downgrade/filter"),
+		// anthropic_fast_policy and anthropic_context_1m_policy control group-level
+		// Anthropic Fast Mode and 1M Context beta handling on Messages routes.
+		// Stored defaults filter Fast Mode and pass through 1M Context headers.
+		// Group Anthropic Fast Mode policy.
+		field.String("anthropic_fast_policy").
+			MaxLen(20).
+			Default("filter").
+			Comment("Group Anthropic Fast Mode policy: follow_request/force_fast/filter/block"),
+		// Group Anthropic 1M Context policy.
+		field.String("anthropic_context_1m_policy").
+			MaxLen(20).
+			Default("pass").
+			Comment("Group Anthropic 1M Context beta policy: pass/filter/block"),
 		// Legacy Fast forcing flag.
 		field.Bool("force_openai_fast").
 			Default(false).

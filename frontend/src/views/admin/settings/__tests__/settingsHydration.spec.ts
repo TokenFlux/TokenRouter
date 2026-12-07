@@ -26,8 +26,6 @@ describe('createSettingsHydration', () => {
     const registrationEmailSuffixWhitelistDraft = ref('pending.example.com')
     const forwardedClientIpHeaderDraft = ref('X-Pending-Ip')
     const authSourceDefaults = reactive(buildAuthSourceDefaultsState({}))
-    const openaiFastPolicyForm = reactive({ rules: [] })
-    const openaiFastPolicyLoaded = ref(false)
     const smtpPasswordManuallyEdited = ref(true)
 
     const { applyUpdatedSettings } = createSettingsHydration(form, {
@@ -43,7 +41,6 @@ describe('createSettingsHydration', () => {
         normalizeForwardedClientIpHeaders: (headers?: string[]) => headers ?? [],
       },
       users: { authSourceDefaults },
-      gateway: { openaiFastPolicyForm, openaiFastPolicyLoaded },
       email: { smtpPasswordManuallyEdited },
     })
 

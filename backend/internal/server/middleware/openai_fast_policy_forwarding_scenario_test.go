@@ -3,7 +3,6 @@ package middleware
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -33,16 +32,15 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
-// User-scoped Fast policy needs the authenticated key owner to reach outbound
-// request preparation. The scenario crosses gateway/httpapi/authorization.go,
-// gateway/httpapi/openai_responses_execution.go, and
-// gateway/provider/execution_fast_policy.go, then inspects two captured
-// upstream JSON bodies for the allowed user's tier and the other user's
-// filtered request.
+// Group-scoped Fast policy needs the authenticated key's hydrated group to
+// reach outbound request preparation. The scenario crosses
+// gateway/httpapi/authorization.go, gateway/httpapi/openai_responses_execution.go,
+// and gateway/provider/execution_fast_policy.go, then inspects two captured
+// upstream JSON bodies for the allowed group's tier and the force-off group's
+// stripped request.
 
 // openAIFastPolicyForwardingAPIKeyRepo serves exact credential lookup and
 // accepts diagnostic touches for the forwarding scenario.
@@ -57,17 +55,11 @@ type openAIFastPolicyForwardingAPIKeyRepo struct {
 	apiKeys map[string]*apikey.APIKey
 }
 
-// openAIFastPolicyForwardingSettingRepo returns one serialized policy string
-// for runtime reader lookups.
+// openAIFastPolicyForwardingSettingRepo returns empty defaults for runtime
+// reader lookups.
 type openAIFastPolicyForwardingSettingRepo struct {
 	// Repository supplies unoverridden operations through its embedded interface.
-	// This fixture leaves it nil and configures GetValue alone for runtime policy
-	// reads.
 	settingscore.Repository
-	// value is returned for every settings key requested by the runtime readers.
-	// Tests set the serialized policy before forwarding begins and keep it
-	// unchanged.
-	value string
 }
 
 // openAIFastPolicyForwardingHTTPUpstream delegates forwarding to the local test
@@ -79,14 +71,11 @@ type openAIFastPolicyForwardingHTTPUpstream struct {
 	client *http.Client
 }
 
-// TestAPIKeyAuthForwardsUserScopedOpenAIFastPolicyToUpstream authenticates two
-// key owners under one priority-tier filter with a user-specific pass rule.
-// Captured outbound JSON retains priority for user 42 and removes that field
-// for user 43 after forwarding.
-func TestAPIKeyAuthForwardsUserScopedOpenAIFastPolicyToUpstream(t *testing.T) {
-	// Buffer the two expected upstream bodies because the test reads them after
-	// both HTTP requests return. Server handlers can then enqueue captured bytes
-	// before writing their responses.
+// TestAPIKeyAuthForwardsGroupScopedOpenAIFastPolicyToUpstream authenticates
+// two keys bound to groups with follow_request and force_off OpenAI Fast
+// policies. Captured outbound JSON retains priority for the allowed group and
+// strips service_tier for the force-off group.
+func TestAPIKeyAuthForwardsGroupScopedOpenAIFastPolicyToUpstream(t *testing.T) {
 	upstreamBodies := make(chan []byte, 2)
 	upstreamServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
@@ -98,40 +87,14 @@ func TestAPIKeyAuthForwardsUserScopedOpenAIFastPolicyToUpstream(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"id":"resp_test","object":"response","model":"gpt-5","status":"completed","usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`))
 	}))
-	// Keep the upstream server available throughout both forwarded requests and
-	// body assertions. Closing it on return releases its listener and waits for
-	// outstanding requests to finish.
 	defer upstreamServer.Close()
-
-	settings := &tierpolicy.OpenAIFastPolicySettings{
-		Rules: []tierpolicy.OpenAIFastPolicyRule{
-			{
-				ServiceTier: tierpolicy.OpenAIFastTierPriority,
-				Action:      anthropic.BetaPolicyActionFilter,
-				Scope:       anthropic.BetaPolicyScopeAll,
-			},
-			{
-				ServiceTier: tierpolicy.OpenAIFastTierPriority,
-				Action:      anthropic.BetaPolicyActionPass,
-				Scope:       anthropic.BetaPolicyScopeAll,
-				UserIDs:     []int64{42},
-			},
-		},
-	}
-	settingsJSON, err := json.Marshal(settings)
-	require.NoError(t, err)
 
 	cfg := &config.Config{}
 	cfg.Security.URLAllowlist.Enabled = false
 	cfg.Security.URLAllowlist.AllowInsecureHTTP = true
 
-	settingService := gatewaytestkit.RuntimeReaders(&openAIFastPolicyForwardingSettingRepo{
-		value: string(settingsJSON),
-	})
+	settingService := gatewaytestkit.RuntimeReaders(&openAIFastPolicyForwardingSettingRepo{})
 
-	// Obtain HTTP and lineage lifetimes from compatible selection options and
-	// reuse the response, block, and circuit instances when wiring output. This
-	// fixture forwards its predefined provider over HTTP.
 	responses := session.NewOpenAIWSStateStore(nil, gatewayprovider.LogOpenAIWSModeInfo)
 	transient := providercore.NewModelTransientState(0)
 	circuit := egress.NewProxyStreamCircuit(egress.DefaultProxyStreamCircuitSettings())
@@ -140,20 +103,28 @@ func TestAPIKeyAuthForwardsUserScopedOpenAIFastPolicyToUpstream(t *testing.T) {
 	output := &gatewayhttp.OpenAIResponseOutput{Options: gatewayhttp.OpenAIResponseOptions{Configured: true, ReadLimit: config.DefaultUpstreamResponseReadMaxBytes}, Health: &provideradapter.OpenAIResponseHealth{Runtime: blocks, ModelTransient: transient}, Corrector: openai.NewCodexToolCorrector(), ProxyCircuit: circuit, Responses: responses, ResponseTTL: choices.OpenAIHTTPResponseStickyTTL, Headers: responseHeaderFilterForTest(cfg)}
 	transport := &openAIFastPolicyForwardingHTTPUpstream{client: upstreamServer.Client()}
 	requests := &gatewayhttp.OpenAIRequests{Options: gatewayhttp.OpenAIRequestOptions{URLPolicy: egress.OperatorURLPolicy{AllowInsecureHTTP: true}}, Transport: transport, Readers: settingService, Credentials: &providercore.OpenAIExecutionCredentials{}, Identity: gatewayprovider.NewExecutionAgentIdentity(&providercore.OpenAITaskCoordinator{}, nil, nil, nil), ClientPolicy: &provideradapter.OpenAIProbePolicy{Available: true, DefaultBrowserUserAgent: gateway.DefaultOpenAICodexUserAgent}}
-	text := &gatewayhttp.OpenAITextExecutor{Requests: requests, Output: output, FastPolicy: &gatewayprovider.ExecutionFastPolicy{Readers: settingService}, CodexUsage: &provideradapter.CodexUsageObserver{}, ResponseTTL: choices.OpenAIHTTPResponseStickyTTL, Compact: &gatewayhttp.CompactExecutor{}}
+	text := &gatewayhttp.OpenAITextExecutor{Requests: requests, Output: output, FastPolicy: &gatewayprovider.ExecutionFastPolicy{}, CodexUsage: &provideradapter.CodexUsageObserver{}, ResponseTTL: choices.OpenAIHTTPResponseStickyTTL, Compact: &gatewayhttp.CompactExecutor{}}
 	executor := &gatewayhttp.OpenAIResponsesExecutor{Requests: requests, Output: output, Text: text, Lineage: &gatewayhttp.OpenAIEncryptedLineage{Store: responses, TTL: choices.SessionStickyTTL}, ImageBridge: &gatewayprovider.ResponseImagePolicy{}}
 
-	groupID := int64(101)
-	group := &routing.Group{
-		ID:     groupID,
-		Name:   "openai",
-		Status: billing.StatusActive,
-
-		Hydrated: true,
+	allowedGroupID := int64(101)
+	allowedGroup := &routing.Group{
+		ID:               allowedGroupID,
+		Name:             "openai-allowed",
+		Status:           billing.StatusActive,
+		Hydrated:         true,
+		OpenAIFastPolicy: routing.GroupOpenAIFastPolicyFollowRequest,
+	}
+	forceOffGroupID := int64(102)
+	forceOffGroup := &routing.Group{
+		ID:               forceOffGroupID,
+		Name:             "openai-force-off",
+		Status:           billing.StatusActive,
+		Hydrated:         true,
+		OpenAIFastPolicy: routing.GroupOpenAIFastPolicyForceOff,
 	}
 	apiKeys := map[string]*apikey.APIKey{
-		"key-user-42": newOpenAIFastPolicyForwardingAPIKey(1, "key-user-42", 42, groupID, group),
-		"key-user-43": newOpenAIFastPolicyForwardingAPIKey(2, "key-user-43", 43, groupID, group),
+		"key-user-42": newOpenAIFastPolicyForwardingAPIKey(1, "key-user-42", 42, allowedGroupID, allowedGroup),
+		"key-user-43": newOpenAIFastPolicyForwardingAPIKey(2, "key-user-43", 43, forceOffGroupID, forceOffGroup),
 	}
 	apiKeyService := testkit.NewService(&openAIFastPolicyForwardingAPIKeyRepo{apiKeys: apiKeys}, nil, nil, nil, nil, nil, cfg)
 	apiKeyService.Start()
@@ -206,16 +177,15 @@ func TestAPIKeyAuthForwardsUserScopedOpenAIFastPolicyToUpstream(t *testing.T) {
 	send("key-user-42")
 	send("key-user-43")
 
-	allowedUserBody := <-upstreamBodies
-	otherUserBody := <-upstreamBodies
-	require.Equal(t, tierpolicy.OpenAIFastTierPriority, gjson.GetBytes(allowedUserBody, "service_tier").String())
-	require.False(t, gjson.GetBytes(otherUserBody, "service_tier").Exists())
+	allowedGroupBody := <-upstreamBodies
+	forceOffGroupBody := <-upstreamBodies
+	require.Equal(t, tierpolicy.OpenAIFastTierPriority, gjson.GetBytes(allowedGroupBody, "service_tier").String())
+	require.False(t, gjson.GetBytes(forceOffGroupBody, "service_tier").Exists())
 }
 
 // newOpenAIFastPolicyForwardingAPIKey returns an active key and active user
-// with positive fixture funding. It retains the supplied group pointer, so both
-// users can share the read-only group configuration while exercising their
-// distinct policy identities.
+// with positive fixture funding. It retains the supplied group pointer for
+// read-only group policy evaluation during forwarding.
 func newOpenAIFastPolicyForwardingAPIKey(id int64, key string, userID, groupID int64, group *routing.Group) *apikey.APIKey {
 	return &apikey.APIKey{
 		ID:      id,
@@ -252,11 +222,9 @@ func (r *openAIFastPolicyForwardingAPIKeyRepo) UpdateLastUsed(context.Context, i
 	return nil
 }
 
-// GetValue returns the fixture's serialized policy string for every requested
-// key. The context and key are ignored; configure this string before runtime
-// readers begin forwarding so they observe stable fixture data.
+// GetValue reports every key absent so runtime readers fall back to defaults.
 func (r *openAIFastPolicyForwardingSettingRepo) GetValue(context.Context, string) (string, error) {
-	return r.value, nil
+	return "", settingscore.ErrSettingNotFound
 }
 
 // Do performs the request through the configured local HTTP client and returns

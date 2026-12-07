@@ -2,14 +2,11 @@ package httpapi
 
 import (
 	"encoding/json"
-	"log/slog"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 
 	billinghttp "github.com/TokenFlux/TokenRouter/internal/billing/httpapi"
-	gatewaydto "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/dto"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
 	response "github.com/TokenFlux/TokenRouter/internal/server/httpx"
@@ -21,25 +18,22 @@ import (
 // composite_get.go builds administrator settings responses from module reads
 // and authentication grants.
 // Administrator settings GET loads system fields and authentication grants before
-// adding deployment-aware monitoring, optional payment configuration, and a
-// separately stored tier policy. Required system/grant read failures stop response
-// construction. Payment failures can still contribute an available result, while
-// a nil payment result becomes empty configuration for the response mapper.
+// adding deployment-aware monitoring and optional payment configuration. Required
+// system/grant read failures stop response construction. Payment failures can
+// still contribute an available result, while a nil payment result becomes empty
+// configuration for the response mapper.
 //
 // The response converts selected collections and then flattens its JSON fields
 // with authentication-source defaults. Conversion helpers allocate outer lists
-// but retain nested references where assigned directly. Optional policy reads
-// are logged on failure, and missing rule tiers normalize to the shared all value
-// when the inverse DTO helper prepares an administrator request.
+// but retain nested references where assigned directly.
 
 // GetSettings returns parsed administrator settings with grants, effective
-// monitoring, payment data, and optional tier policy. System and grant read errors
-// stop the response; payment read errors are discarded while a returned config
-// can still be used, or nil becomes an empty config.
+// monitoring, and payment data. System and grant read errors stop the response;
+// payment read errors are discarded while a returned config can still be used,
+// or nil becomes an empty config.
 //
 // Monitoring is intersected with the installed service's effective availability,
-// and this GET fills provider thresholds from the Snapshot. A fast-policy read
-// error is logged and its optional field remains absent. The final flattener
+// and this GET fills provider thresholds from the Snapshot. The final flattener
 // appends authentication-source fields and follows its JSON-conversion error rule
 // before the success response is emitted.
 func (h *Handler) GetSettings(c *gin.Context) {
@@ -78,56 +72,7 @@ func (h *Handler) GetSettings(c *gin.Context) {
 	payload.OpsMonitoringEnabled = opsEnabled && settings.OpsMonitoringEnabled
 	payload.ProviderSchedulingThresholds = settings.ProviderSchedulingThresholds
 
-	// Read the separately stored tier policy after the broad response exists;
-	// its failure is logged and leaves this optional field absent from a successful GET.
-	if fastPolicy, err := h.settingService.GetOpenAIFastPolicySettings(c.Request.Context()); err != nil {
-		slog.Error("openai_fast_policy_settings_get_failed", "error", err)
-	} else if fastPolicy != nil {
-		payload.OpenAIFastPolicySettings = openaiFastPolicySettingsToDTO(fastPolicy)
-	}
-
 	response.Success(c, systemSettingsResponseData(payload, authSourceDefaults))
-}
-
-// openaiFastPolicySettingsToDTO converts the tier-policy value for an HTTP
-// response, returning nil for nil input. It allocates the Rules slice, while
-// nested UserIDs and ModelWhitelist slices stay shared with their source rule values.
-func openaiFastPolicySettingsToDTO(s *tierpolicy.OpenAIFastPolicySettings) *gatewaydto.OpenAIFastPolicySettings {
-	if s == nil {
-		return nil
-	}
-	rules := make([]gatewaydto.OpenAIFastPolicyRule, len(s.Rules))
-	for i, r := range s.Rules {
-		rules[i] = gatewaydto.OpenAIFastPolicyRule(r)
-	}
-	return &gatewaydto.OpenAIFastPolicySettings{Rules: rules}
-}
-
-// OpenaiFastPolicySettingsFromDTO converts the HTTP policy and normalizes rule
-// tiers before gateway preparation. Nil input returns nil; empty or whitespace
-// tiers become all, and other tier text is trimmed and lowercased. The shared
-// tierpolicy.Prepare validates nonempty choices.
-//
-// The outer Rules slice is newly allocated, while nested UserIDs and ModelWhitelist
-// slices retain the DTO's storage. Tier normalization changes the new scalar rule
-// values, and later tierpolicy.Prepare clones those nested collections before its
-// own normalization and validation.
-func OpenaiFastPolicySettingsFromDTO(s *gatewaydto.OpenAIFastPolicySettings) *tierpolicy.OpenAIFastPolicySettings {
-	if s == nil {
-		return nil
-	}
-	rules := make([]tierpolicy.OpenAIFastPolicyRule, len(s.Rules))
-	for i, r := range s.Rules {
-		rules[i] = tierpolicy.OpenAIFastPolicyRule(r)
-		tier := strings.ToLower(strings.TrimSpace(rules[i].ServiceTier))
-		// Normalize an omitted matching tier to all before preparation so rules
-		// use the same match-any value when later encoded by the gateway policy module.
-		if tier == "" {
-			tier = tierpolicy.OpenAIFastTierAny
-		}
-		rules[i].ServiceTier = tier
-	}
-	return &tierpolicy.OpenAIFastPolicySettings{Rules: rules}
 }
 
 // loginAgreementDocumentsToDTO allocates an outer legal-document slice for the

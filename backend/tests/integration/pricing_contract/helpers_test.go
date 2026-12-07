@@ -200,7 +200,7 @@ func (g marketplaceFixtureGroups) ListActive(ctx context.Context) ([]routing.Gro
 
 // ServiceTierPolicy uses the gateway's default public rules for offline quotes.
 func (p marketplaceFixturePrices) ServiceTierPolicy(context.Context) routing.MarketplaceTierPolicy {
-	return gatewayprovider.MarketplaceTierPolicy(nil, nil)
+	return gatewayprovider.MarketplaceTierPolicy()
 }
 
 // Quote resolves a marketplace model quote using the fixture's resolver and

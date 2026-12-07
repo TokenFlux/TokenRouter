@@ -232,30 +232,6 @@ export type ResponsesWSOverrides = {
 }
 
 /**
- * OpenAIFastPolicyRule matches service tier and provider scope to a pass,
- * filter, block or forced-tier action. Model and user restrictions can narrow a
- * rule, with separate fallback action and error text fields.
- */
-export interface OpenAIFastPolicyRule {
-  service_tier: 'all' | 'priority' | 'flex' | 'ultrafast' // Recorded service tier.
-  action: 'pass' | 'filter' | 'block' | 'force_priority' | 'force_ultrafast' // Selected outcome action.
-  scope: 'all' | 'oauth' | 'apikey' | 'bedrock' // Requested access scope.
-  user_ids?: number[] // Recorded user ids.
-  error_message?: string // Recorded error message.
-  model_whitelist?: string[] // Recorded model whitelist.
-  fallback_action?: 'pass' | 'filter' | 'block' | 'force_priority' | 'force_ultrafast' // Recorded fallback action.
-  fallback_error_message?: string // Fallback error message.
-}
-
-/**
- * OpenAIFastPolicySettings retains the ordered service-tier policy rules
- * configured by administrators.
- */
-export interface OpenAIFastPolicySettings {
-  rules: OpenAIFastPolicyRule[] // Configured matching rules.
-}
-
-/**
  * OpenAIQuotaAutoPauseSettings sets default pause thresholds for the five-hour
  * and seven-day OpenAI quota windows.
  */
@@ -566,7 +542,6 @@ export interface SystemSettings extends AuthSourceDefaultFields {
   subscription_expiry_notify_enabled: boolean // Subscription expiry notify enabled.
   provider_quota_notify_enabled: boolean // Provider quota notify enabled.
   provider_quota_notify_emails: NotifyEmailEntry[] // Provider quota notify emails.
-  openai_fast_policy_settings?: OpenAIFastPolicySettings // OpenAI Fast and Flex policy.
   allow_user_view_error_requests: boolean // Allow user view error requests.
 }
 
@@ -845,7 +820,6 @@ export interface UpdateSettingsRequest extends AuthSourceDefaultFields {
   subscription_expiry_notify_enabled?: boolean // Subscription expiry notify enabled.
   provider_quota_notify_enabled?: boolean // Provider quota notify enabled.
   provider_quota_notify_emails?: NotifyEmailEntry[] // Provider quota notify emails.
-  openai_fast_policy_settings?: OpenAIFastPolicySettings // OpenAI Fast and Flex policy.
   allow_user_view_error_requests?: boolean // Allow user view error requests.
 }
 
@@ -1033,28 +1007,6 @@ export interface RectifierSettings {
   thinking_budget_enabled: boolean // Thinking budget enabled.
   apikey_signature_enabled: boolean // Apikey signature enabled.
   apikey_signature_patterns: string[] // Apikey signature patterns.
-}
-
-/**
- * BetaPolicyRule matches a beta token and provider scope to a pass, filter or
- * block action.
- */
-export interface BetaPolicyRule {
-  beta_token: string // Recorded beta token.
-  action: 'pass' | 'filter' | 'block' // Selected outcome action.
-  scope: 'all' | 'oauth' | 'apikey' | 'bedrock' // Requested access scope.
-  error_message?: string // Recorded error message.
-  model_whitelist?: string[] // Recorded model whitelist.
-  fallback_action?: 'pass' | 'filter' | 'block' // Recorded fallback action.
-  fallback_error_message?: string // Fallback error message.
-}
-
-/**
- * BetaPolicySettings retains the ordered beta-header policy rules configured by
- * administrators.
- */
-export interface BetaPolicySettings {
-  rules: BetaPolicyRule[] // Configured matching rules.
 }
 
 /**

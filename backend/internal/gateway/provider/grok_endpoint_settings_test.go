@@ -93,7 +93,7 @@ func (r *grokBaseURLSettingRepoStub) Delete(context.Context, string) error { ret
 // stays selected.
 func TestSettingServiceResolveGrokBaseURLHonorsModeAndExplicitPins(t *testing.T) {
 	repo := &grokBaseURLSettingRepoStub{values: map[string]string{gateway.SettingKeyGrokDefaultBaseURLMode: "us-west-2"}}
-	svc := gateway.NewRuntimeSettings(repo, settings.ErrSettingNotFound, nil)
+	svc := gateway.NewRuntimeSettings(repo, settings.ErrSettingNotFound)
 	provider := &providercore.Record{Platform: capability.PlatformGrok, Type: capability.ProviderTypeOAuth, Credentials: map[string]any{}}
 	require.Equal(t, xai.DefaultUSWest2BaseURL, provideradapter.GrokProviderBaseURLOr(provider, GrokBaseURLForMode(svc.GetGrokDefaultBaseURLMode(context.Background()))))
 

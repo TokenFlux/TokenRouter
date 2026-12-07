@@ -72,7 +72,7 @@ type ModelPricing struct {
 	// including zero, or legacy positive hourly catalog pricing.
 	SupportsCacheBreakdown bool // hourly cache-write pricing presence
 	// SupportsServiceTier records service-tier support for resolved metadata.
-	// Token calculation and Flex display select configured factors, priority
+	// Token calculation and Ultrafast display select configured factors, priority
 	// amounts, and compiled directory rules independently of this flag.
 	SupportsServiceTier bool // catalog service-tier support flag
 	// FastModeMultiplier takes precedence over FastMultiplier during calculation
@@ -83,9 +83,10 @@ type ModelPricing struct {
 	// absent. A supplied zero remains a configured factor rather than selecting
 	// priority amounts.
 	FastMultiplier *float64 // catalog or configured Fast factor
-	// FlexMultiplier scales token amounts for the normalized flex service tier
-	// when supplied. An absent pointer leaves that tier at unit scaling.
-	FlexMultiplier *float64 // configured Flex scaling factor
+	// UltrafastMultiplier scales token amounts for the normalized ultrafast
+	// service tier when supplied, taking precedence over catalog ultrafast rules.
+	// An absent pointer lets catalog rules or unit scaling apply.
+	UltrafastMultiplier *float64 // configured Ultrafast scaling factor
 	// MaxReasoningEffortMultiplier scales token costs when the final effort
 	// normalizes to max and the stored amount is positive. An absent value leaves
 	// costs unchanged.
@@ -188,7 +189,6 @@ type ModelDisplayPricing struct {
 	FastCacheWrite1hPricePerToken  *float64               // Fast USD per hourly cache-write token
 	FastCacheWrite30mPricePerToken *float64               // Fast USD per thirty-minute write token
 	FastCacheWrite12hPricePerToken *float64               // Fast USD per twelve-hour write token
-	Flex                           *ServiceTierTokenQuote // effective Flex token prices
 	Ultrafast                      *ServiceTierTokenQuote // effective Ultrafast token prices
 	PricingMode                    string                 // display classification: token, image, video, or unknown
 	PriceStatus                    string                 // priced or unpriced display state
@@ -257,7 +257,6 @@ type ModelDisplayPricingInterval struct {
 	FastCacheWrite1hPricePerToken  *float64               // Fast USD per hourly cache-write token
 	FastCacheWrite30mPricePerToken *float64               // Fast USD per thirty-minute write token
 	FastCacheWrite12hPricePerToken *float64               // Fast USD per twelve-hour write token
-	Flex                           *ServiceTierTokenQuote // effective Flex token prices
 	Ultrafast                      *ServiceTierTokenQuote // effective Ultrafast token prices
 	MinTokens                      int                    // excluded lower context-token endpoint
 	// MaxTokens is the included upper context endpoint; nil leaves the range
@@ -334,6 +333,5 @@ type CostInput struct {
 // set can execute and settle.
 type ServiceTierSupport struct {
 	Fast      bool // priority or Anthropic fast speed supported
-	Flex      bool // flex service tier supported
 	Ultrafast bool // ultrafast service tier supported
 }

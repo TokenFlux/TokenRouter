@@ -43,17 +43,17 @@ func TestPricingConfigToResponse_FullPricingConfig(t *testing.T) {
 			{
 				ID: 10,
 
-				Models:             []string{"gpt-4"},
-				BillingMode:        routing.BillingModeToken,
-				PriceMultiplier:    float64Ptr(1.5),
-				FastModeMultiplier: float64Ptr(2),
-				FastMultiplier:     float64Ptr(2.5),
-				FlexMultiplier:     float64Ptr(0.5),
-				InputPrice:         float64Ptr(0.01),
-				OutputPrice:        float64Ptr(0.03),
-				CacheWritePrice:    float64Ptr(0.005),
-				CacheReadPrice:     float64Ptr(0.002),
-				PerRequestPrice:    float64Ptr(0.5),
+				Models:              []string{"gpt-4"},
+				BillingMode:         routing.BillingModeToken,
+				PriceMultiplier:     float64Ptr(1.5),
+				FastModeMultiplier:  float64Ptr(2),
+				FastMultiplier:      float64Ptr(2.5),
+				UltrafastMultiplier: float64Ptr(4),
+				InputPrice:          float64Ptr(0.01),
+				OutputPrice:         float64Ptr(0.03),
+				CacheWritePrice:     float64Ptr(0.005),
+				CacheReadPrice:      float64Ptr(0.002),
+				PerRequestPrice:     float64Ptr(0.5),
 				TimePricing: &routing.TimePricingConfig{
 					Timezone:     "Asia/Shanghai",
 					WeekdaysOnly: true,
@@ -84,7 +84,7 @@ func TestPricingConfigToResponse_FullPricingConfig(t *testing.T) {
 	require.Equal(t, float64Ptr(1.5), p.PriceMultiplier)
 	require.Equal(t, float64Ptr(2), p.FastModeMultiplier)
 	require.Equal(t, float64Ptr(2.5), p.FastMultiplier)
-	require.Equal(t, float64Ptr(0.5), p.FlexMultiplier)
+	require.Equal(t, float64Ptr(4), p.UltrafastMultiplier)
 	require.Equal(t, float64Ptr(0.01), p.InputPrice)
 	require.Equal(t, float64Ptr(0.03), p.OutputPrice)
 	require.Equal(t, float64Ptr(0.005), p.CacheWritePrice)
@@ -378,15 +378,16 @@ func TestPricingRequestToService_WithFastModeMultiplier(t *testing.T) {
 	require.Equal(t, float64Ptr(2), result[0].FastModeMultiplier)
 }
 
-// TestPricingRequestToService_WithTierMultipliers converts Fast/Flex factors
-// and an interval with per-bucket scaling. It checks the outer factors and
-// the interval's input and cache-read multiplier pointers survive conversion.
+// TestPricingRequestToService_WithTierMultipliers converts Fast and Ultrafast
+// factors and an interval with per-bucket scaling. It checks the outer factors
+// and the interval's input and cache-read multiplier pointers survive
+// conversion.
 func TestPricingRequestToService_WithTierMultipliers(t *testing.T) {
 	result := pricingRequestToService([]modelPricingRequest{{
-		Models:         []string{"claude-opus-4-8"},
-		BillingMode:    string(routing.BillingModeToken),
-		FastMultiplier: float64Ptr(2),
-		FlexMultiplier: float64Ptr(0.5),
+		Models:              []string{"claude-opus-4-8"},
+		BillingMode:         string(routing.BillingModeToken),
+		FastMultiplier:      float64Ptr(2),
+		UltrafastMultiplier: float64Ptr(4),
 		Intervals: []pricingIntervalRequest{{
 			InputMultiplier:      float64Ptr(1.1),
 			OutputMultiplier:     float64Ptr(1.2),
@@ -397,7 +398,7 @@ func TestPricingRequestToService_WithTierMultipliers(t *testing.T) {
 
 	require.Len(t, result, 1)
 	require.Equal(t, float64Ptr(2), result[0].FastMultiplier)
-	require.Equal(t, float64Ptr(0.5), result[0].FlexMultiplier)
+	require.Equal(t, float64Ptr(4), result[0].UltrafastMultiplier)
 	require.Len(t, result[0].Intervals, 1)
 	require.Equal(t, float64Ptr(1.1), result[0].Intervals[0].InputMultiplier)
 	require.Equal(t, float64Ptr(1.4), result[0].Intervals[0].CacheReadMultiplier)

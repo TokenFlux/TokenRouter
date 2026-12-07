@@ -61,6 +61,8 @@ func GroupFromEnt(g *dbent.Group) *routing.Group {
 		OpenAIFastPolicy:                g.OpenaiFastPolicy,
 		OpenAIFastAllowedTiers:          g.OpenaiFastAllowedTiers,
 		OpenAIFastDisallowedAction:      g.OpenaiFastDisallowedAction,
+		AnthropicFastPolicy:             g.AnthropicFastPolicy,
+		AnthropicContext1MPolicy:        g.AnthropicContext1mPolicy,
 		RequireOAuthOnly:                g.RequireOauthOnly,
 		RequirePrivacySet:               g.RequirePrivacySet,
 		DefaultMappedModel:              g.DefaultMappedModel,

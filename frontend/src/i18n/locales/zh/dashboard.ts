@@ -195,12 +195,11 @@ export default {
     fastModePolicyLabel: 'Fast 模式策略',
     fastModePolicy: {
       followRequest: '跟随请求',
-      followRequestHint: '按客户端的请求选择档位，仍受分组和系统策略约束。',
+      followRequestHint: '按客户端的请求选择档位，仍受分组策略约束。',
       forceOn: '强制开启 Fast',
-      forceOnHint: '为支持 Fast 的 OpenAI 或 Claude 请求开启 Fast，仍受系统策略约束。',
+      forceOnHint: '为支持 Fast 的 OpenAI 或 Claude 请求开启 Fast，仍受分组策略约束。',
       forceUltrafast: '强制开启 Ultrafast',
-      forceUltrafastHint:
-        '为有 Ultrafast 定价的 OpenAI 模型请求该档位，仍受系统策略和分组关闭设置约束。',
+      forceUltrafastHint: '为有 Ultrafast 定价的 OpenAI 模型请求该档位，仍受分组策略约束。',
       forceOff: '强制关闭 Fast',
       forceOffHint: '关闭 OpenAI 的 Fast 和 Ultrafast，以及 Claude 的 Fast。',
     },
@@ -558,7 +557,6 @@ export default {
     serviceTier: '服务档位',
     serviceTierPriority: 'Fast',
     serviceTierUltrafast: 'Ultrafast',
-    serviceTierFlex: 'Flex',
     serviceTierStandard: 'Standard',
     rate: '倍率',
     original: '原始',

@@ -106,7 +106,6 @@ export default {
     cacheWrite: '缓存写入',
     cacheWrite1h: '缓存写入（1h）',
     cacheWriteLifetime: '缓存写入（{ttl}）',
-    pricingFlex: 'Flex',
     pricingUltrafast: 'Ultrafast',
     cacheRead: '缓存读取',
     imageOutput: '图片输出',

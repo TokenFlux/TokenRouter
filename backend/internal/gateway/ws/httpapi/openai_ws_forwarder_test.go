@@ -280,7 +280,7 @@ func fastModeTestResolver() *billingcore.PriceResolver {
 // frame receives priority, and the second frame loses its supplied
 // service_tier.
 func TestOpenAIWSFastModePolicyContextRefreshesEachTurn(t *testing.T) {
-	svc := newWSFastPolicy(t, tierpolicy.Default())
+	svc := newWSFastPolicy(t)
 	svc.Prices = fastModeTestResolver()
 	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}
 	baseCtx := fastModeTestContext(apikey.APIKeyFastModePolicyForceOn, "gpt-5.5")

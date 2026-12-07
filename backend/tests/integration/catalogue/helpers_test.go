@@ -180,7 +180,7 @@ func cataloguePriceResolver(pricingConfigs *routing.PricingConfigService, calcul
 
 // ServiceTierPolicy uses the gateway's default public rules for offline quotes.
 func (p cataloguePrices) ServiceTierPolicy(context.Context) routing.MarketplaceTierPolicy {
-	return gatewayprovider.MarketplaceTierPolicy(nil, nil)
+	return gatewayprovider.MarketplaceTierPolicy()
 }
 
 // Quote requests the public billing price for the marketplace's resolved model

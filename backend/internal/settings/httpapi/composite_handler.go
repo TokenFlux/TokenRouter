@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/TokenFlux/TokenRouter/internal/creative"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	identityhttp "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
@@ -34,10 +33,6 @@ type CompositeSettings interface {
 	// grants. The update caller uses that result to retain omitted values, then
 	// supplies merged fields to the identity preparer before commit.
 	GetAuthSourceDefaultSettings(context.Context) (*identity.AuthSourceDefaultSettings, error)
-	// GetOpenAIFastPolicySettings reads the dedicated service-tier policy. HTTP
-	// response callers log a returned failure and leave the optional policy absent;
-	// the error does not undo a completed settings update.
-	GetOpenAIFastPolicySettings(context.Context) (*tierpolicy.OpenAIFastPolicySettings, error)
 	// IsTotpEncryptionKeyConfigured reports whether startup supplied a configured TOTP encryption key.
 	IsTotpEncryptionKeyConfigured() bool
 	// OIDCSecurityWriteDefaults returns presence-aware PKCE and ID-token validation

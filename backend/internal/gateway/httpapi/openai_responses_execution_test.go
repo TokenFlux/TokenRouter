@@ -35,7 +35,6 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
@@ -44,7 +43,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	upstreamcore "github.com/TokenFlux/TokenRouter/internal/upstream"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 	openaicore "github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
@@ -449,15 +447,13 @@ func TestForward_ServiceTierFilteredByPolicyBillsStandard(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body))
 	c.Request.Header.Set("Content-Type", "application/json")
 
-	// The administrator priority-to-filter rule removes the outbound field.
-	settings := &tierpolicy.OpenAIFastPolicySettings{Rules: []tierpolicy.OpenAIFastPolicyRule{{
-		ServiceTier: tierpolicy.OpenAIFastTierPriority,
-		Action:      anthropic.BetaPolicyActionFilter,
-		Scope:       anthropic.BetaPolicyScopeAll,
-	}}}
-	raw, err := json.Marshal(settings)
-	require.NoError(t, err)
-	repo := &gatewaytestkit.FastPolicySettingsRepo{Values: map[string]string{gateway.SettingKeyOpenAIFastPolicySettings: string(raw)}}
+	// Group force-off removes the outbound priority service_tier field.
+	group := &routing.Group{
+		ID:               1,
+		Status:           billingcore.StatusActive,
+		Hydrated:         true,
+		OpenAIFastPolicy: routing.GroupOpenAIFastPolicyForceOff,
+	}
 
 	upstream := &auxiliaryHTTPRecorder{resp: &http.Response{
 		StatusCode: http.StatusOK,
@@ -467,7 +463,7 @@ func TestForward_ServiceTierFilteredByPolicyBillsStandard(t *testing.T) {
 		)),
 	}}
 
-	svc := newResponsesFixture(responsesFixtureInputs{options: &responsesFixtureOptions{Request: OpenAIRequestOptions{URLPolicy: egress.OperatorURLPolicy{Enabled: false}}}, transport: upstream, readers: newHTTPReadersFixture(repo, nil)})
+	svc := newResponsesFixture(responsesFixtureInputs{options: &responsesFixtureOptions{Request: OpenAIRequestOptions{URLPolicy: egress.OperatorURLPolicy{Enabled: false}}}, transport: upstream, readers: newHTTPReadersFixture(nil, nil)})
 	provider := &gatewayprovider.ExecutionProvider{
 		Record: providercore.Record{
 			LoadLocation: time.LoadLocation, ID: 7,
@@ -482,7 +478,7 @@ func TestForward_ServiceTierFilteredByPolicyBillsStandard(t *testing.T) {
 		},
 	}
 
-	result, err := svc.Forward(context.Background(), c, provider, body)
+	result, err := svc.Forward(requeststate.WithGroup(context.Background(), group), c, provider, body)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	// The filtered body and result leave requested-tier attribution absent. This
@@ -6128,8 +6124,8 @@ func TestOpenAIGatewayService_OAuthPassthrough_StreamClientDisconnectStillCollec
 }
 
 // TestOpenAIGatewayService_APIKeyPassthrough_PreservesBodyAndUsesResponsesEndpoint
-// passes an API-key body with flex tier and output limit through Responses. It
-// checks identical captured bytes, endpoint/authentication/header selection
+// passes an API-key body with priority tier and output limit through Responses.
+// It checks identical captured bytes, endpoint/authentication/header selection,
 // and returned requested-tier attribution.
 func TestOpenAIGatewayService_APIKeyPassthrough_PreservesBodyAndUsesResponsesEndpoint(t *testing.T) {
 	rec := httptest.NewRecorder()
@@ -6139,7 +6135,7 @@ func TestOpenAIGatewayService_APIKeyPassthrough_PreservesBodyAndUsesResponsesEnd
 	c.Request.Header.Set("X-Test", "keep")
 	c.Request.Header.Set("x-codex-beta-features", "remote_compaction_v2")
 
-	originalBody := []byte(`{"model":"gpt-5.2","stream":false,"service_tier":"flex","max_output_tokens":128,"input":[{"type":"text","text":"hi"}]}`)
+	originalBody := []byte(`{"model":"gpt-5.2","stream":false,"service_tier":"priority","max_output_tokens":128,"input":[{"type":"text","text":"hi"}]}`)
 	resp := &http.Response{
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": []string{"application/json"}, "x-request-id": []string{"rid"}},
@@ -6168,7 +6164,7 @@ func TestOpenAIGatewayService_APIKeyPassthrough_PreservesBodyAndUsesResponsesEnd
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.NotNil(t, result.ServiceTier)
-	require.Equal(t, "flex", *result.ServiceTier)
+	require.Equal(t, "priority", *result.ServiceTier)
 	require.NotNil(t, upstream.lastReq)
 	require.Equal(t, originalBody, upstream.lastBody)
 	require.False(t, gjson.GetBytes(upstream.lastBody, "instructions").Exists())

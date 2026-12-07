@@ -25,8 +25,9 @@ import (
 // administrator-provided zero price.
 
 // TestOpenAIMediaPricingUsesModifierOnlyCards combines media catalog token
-// prices with Fast, Flex, Max, and time modifiers. It checks inherited catalog
-// source, token mode, combined base cost, and the supplied token user rate.
+// prices with Fast, Ultrafast, Max, and time modifiers. It checks inherited
+// catalog source, token mode, combined base cost, and the supplied token user
+// rate.
 func TestOpenAIMediaPricingUsesModifierOnlyCards(t *testing.T) {
 	for _, media := range []string{"image", "video"} {
 		model := "gpt-image-1"
@@ -34,7 +35,7 @@ func TestOpenAIMediaPricingUsesModifierOnlyCards(t *testing.T) {
 			model = "grok-imagine-video"
 		}
 		for _, scope := range []string{"channel"} {
-			for _, kind := range []string{"fast", "flex", "max", "time", "combined"} {
+			for _, kind := range []string{"fast", "ultrafast", "max", "time", "combined"} {
 				t.Run(media+"/"+scope+"/"+kind, func(t *testing.T) {
 					card := routing.ModelPricingEntry{Models: []string{model}, BillingMode: routing.BillingModeToken}
 					factor, tier, effort := 1.0, "", ""
@@ -42,9 +43,9 @@ func TestOpenAIMediaPricingUsesModifierOnlyCards(t *testing.T) {
 						card.FastMultiplier, tier = testPtrFloat64(2), "priority"
 						factor *= 2
 					}
-					if kind == "flex" {
-						card.FlexMultiplier, tier = testPtrFloat64(0.4), "flex"
-						factor *= 0.4
+					if kind == "ultrafast" {
+						card.UltrafastMultiplier, tier = testPtrFloat64(4), "ultrafast"
+						factor *= 4
 					}
 					if kind == "max" || kind == "combined" {
 						card.MaxReasoningEffortMultiplier, effort = testPtrFloat64(3), "max"

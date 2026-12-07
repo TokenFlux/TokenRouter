@@ -1,7 +1,6 @@
 import { apiClient } from '../client'
 import type {
   AdminApiKeyStatus,
-  BetaPolicySettings,
   CreativeModelCandidate,
   CreativeWorkerStatus,
   EmailTemplateDetail,
@@ -342,26 +341,6 @@ export async function updateRectifierSettings(
 }
 
 /**
- * getBetaPolicySettings retrieves beta policy settings and returns the server
- * result.
- */
-export async function getBetaPolicySettings(): Promise<BetaPolicySettings> {
-  const { data } = await apiClient.get<BetaPolicySettings>('/admin/settings/beta-policy')
-  return data
-}
-
-/**
- * updateBetaPolicySettings updates beta policy settings and returns the server
- * result.
- */
-export async function updateBetaPolicySettings(
-  settings: BetaPolicySettings,
-): Promise<BetaPolicySettings> {
-  const { data } = await apiClient.put<BetaPolicySettings>('/admin/settings/beta-policy', settings)
-  return data
-}
-
-/**
  * getWebSearchEmulationConfig retrieves web search emulation config and returns
  * the server response data.
  */
@@ -479,8 +458,6 @@ export const settingsAPI = {
   updateStreamTimeoutSettings,
   getRectifierSettings,
   updateRectifierSettings,
-  getBetaPolicySettings,
-  updateBetaPolicySettings,
   getWebSearchEmulationConfig,
   updateWebSearchEmulationConfig,
   testWebSearchEmulation,

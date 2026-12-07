@@ -34,11 +34,21 @@ func TestValidateOpenAIServiceTierField(t *testing.T) {
 	})
 
 	t.Run("official tiers pass through", func(t *testing.T) {
-		for _, tier := range []string{"flex", "auto", "default", "scale", "ultrafast"} {
+		for _, tier := range []string{"auto", "default", "scale", "ultrafast"} {
 			norm, err := ValidateServiceTierField([]byte(`{"model":"gpt-5.5","service_tier":"` + tier + `"}`))
 			require.NoError(t, err, "tier %q must be accepted", tier)
 			require.Equal(t, tier, norm)
 		}
+	})
+
+	t.Run("removed flex tier rejected", func(t *testing.T) {
+		_, err := ValidateServiceTierField([]byte(`{"model":"gpt-5.5","service_tier":"flex"}`))
+		require.Error(t, err)
+		var invalid *InvalidServiceTierError
+		require.True(t, errors.As(err, &invalid))
+		require.Equal(t, "flex", invalid.Value)
+		require.Contains(t, err.Error(), "invalid service_tier")
+		require.NotContains(t, err.Error(), "default, fast, flex")
 	})
 
 	t.Run("invalid tier rejected", func(t *testing.T) {
@@ -129,8 +139,8 @@ func TestNormalizeOpenAIServiceTier(t *testing.T) {
 	})
 
 	t.Run("openai official tiers preserved", func(t *testing.T) {
-		// The local label vocabulary includes priority, flex, and ultrafast.
-		for _, tier := range []string{"priority", "flex", "auto", "default", "scale", "ultrafast"} {
+		// The local label vocabulary includes priority and ultrafast.
+		for _, tier := range []string{"priority", "auto", "default", "scale", "ultrafast"} {
 			got := NormalizeServiceTier(tier)
 			require.NotNil(t, got, "tier %q should not be normalized to nil", tier)
 			require.Equal(t, tier, *got)
@@ -138,6 +148,7 @@ func TestNormalizeOpenAIServiceTier(t *testing.T) {
 	})
 
 	t.Run("invalid ignored", func(t *testing.T) {
+		require.Nil(t, NormalizeServiceTier("flex"))
 		require.Nil(t, NormalizeServiceTier("turbo"))
 		require.Nil(t, NormalizeServiceTier("xxx"))
 	})

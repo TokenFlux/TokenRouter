@@ -418,7 +418,7 @@ func TestCanonicalRequestedReasoningEffortFromReqBodyPreservesNone(t *testing.T)
 // supported labels, and return nil for unsupported input types.
 func TestExtractOpenAIServiceTier(t *testing.T) {
 	require.Equal(t, "priority", *ExtractOpenAIServiceTier(map[string]any{"service_tier": "fast"}))
-	require.Equal(t, "flex", *ExtractOpenAIServiceTier(map[string]any{"service_tier": "flex"}))
+	require.Nil(t, ExtractOpenAIServiceTier(map[string]any{"service_tier": "flex"}))
 	require.Equal(t, "auto", *ExtractOpenAIServiceTier(map[string]any{"service_tier": "auto"}))
 	require.Equal(t, "default", *ExtractOpenAIServiceTier(map[string]any{"service_tier": "default"}))
 	require.Equal(t, "scale", *ExtractOpenAIServiceTier(map[string]any{"service_tier": "scale"}))
@@ -432,7 +432,7 @@ func TestExtractOpenAIServiceTier(t *testing.T) {
 // labels, and return nil when no usable body evidence exists.
 func TestExtractOpenAIServiceTierFromBody(t *testing.T) {
 	require.Equal(t, "priority", *ExtractOpenAIServiceTierFromBody([]byte(`{"service_tier":"fast"}`)))
-	require.Equal(t, "flex", *ExtractOpenAIServiceTierFromBody([]byte(`{"service_tier":"flex"}`)))
+	require.Nil(t, ExtractOpenAIServiceTierFromBody([]byte(`{"service_tier":"flex"}`)))
 	require.Equal(t, "auto", *ExtractOpenAIServiceTierFromBody([]byte(`{"service_tier":"auto"}`)))
 	require.Equal(t, "default", *ExtractOpenAIServiceTierFromBody([]byte(`{"service_tier":"default"}`)))
 	require.Equal(t, "scale", *ExtractOpenAIServiceTierFromBody([]byte(`{"service_tier":"scale"}`)))

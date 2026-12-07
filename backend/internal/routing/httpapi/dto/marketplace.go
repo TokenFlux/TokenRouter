@@ -65,7 +65,6 @@ type ModelMarketplacePricing struct {
 	FastCacheWrite1hPricePerToken  *float64                          `json:"fast_cache_write_1h_price_per_token,omitempty"`  // Fast USD per hourly cache-write token
 	FastCacheWrite30mPricePerToken *float64                          `json:"fast_cache_write_30m_price_per_token,omitempty"` // Fast USD per thirty-minute write token
 	FastCacheWrite12hPricePerToken *float64                          `json:"fast_cache_write_12h_price_per_token,omitempty"` // Fast USD per twelve-hour write token
-	Flex                           *pricing.ServiceTierTokenQuote    `json:"flex,omitempty"`                                 // effective Flex quote
 	Ultrafast                      *pricing.ServiceTierTokenQuote    `json:"ultrafast,omitempty"`                            // effective Ultrafast quote
 	CacheReadPricePerToken         float64                           `json:"cache_read_price_per_token,omitempty"`           // USD per cache-read token
 	ImageOutputPricePerToken       float64                           `json:"image_output_price_per_token,omitempty"`         // USD per image-output token
@@ -124,7 +123,6 @@ type ModelMarketplacePricingInterval struct {
 	FastCacheWrite1hPricePerToken  *float64                       `json:"fast_cache_write_1h_price_per_token,omitempty"`  // Fast USD per hourly cache-write token
 	FastCacheWrite30mPricePerToken *float64                       `json:"fast_cache_write_30m_price_per_token,omitempty"` // Fast USD per thirty-minute write token
 	FastCacheWrite12hPricePerToken *float64                       `json:"fast_cache_write_12h_price_per_token,omitempty"` // Fast USD per twelve-hour write token
-	Flex                           *pricing.ServiceTierTokenQuote `json:"flex,omitempty"`                                 // effective Flex quote
 	Ultrafast                      *pricing.ServiceTierTokenQuote `json:"ultrafast,omitempty"`                            // effective Ultrafast quote
 	CacheReadPricePerToken         float64                        `json:"cache_read_price_per_token,omitempty"`           // USD per cache-read token
 	ImageOutputPricePerToken       float64                        `json:"image_output_price_per_token,omitempty"`         // USD per image-output token
@@ -377,7 +375,6 @@ func modelMarketplacePricingFromRouting(pricing pricing.ModelDisplayPricing) Mod
 			FastCacheWrite1hPricePerToken:  interval.FastCacheWrite1hPricePerToken,
 			FastCacheWrite30mPricePerToken: interval.FastCacheWrite30mPricePerToken,
 			FastCacheWrite12hPricePerToken: interval.FastCacheWrite12hPricePerToken,
-			Flex:                           interval.Flex,
 			Ultrafast:                      interval.Ultrafast,
 			CacheReadPricePerToken:         interval.CacheReadPricePerToken,
 			ImageOutputPricePerToken:       interval.ImageOutputPricePerToken,
@@ -419,7 +416,6 @@ func modelMarketplacePricingFromRouting(pricing pricing.ModelDisplayPricing) Mod
 		FastCacheWrite1hPricePerToken:  pricing.FastCacheWrite1hPricePerToken,
 		FastCacheWrite30mPricePerToken: pricing.FastCacheWrite30mPricePerToken,
 		FastCacheWrite12hPricePerToken: pricing.FastCacheWrite12hPricePerToken,
-		Flex:                           pricing.Flex,
 		Ultrafast:                      pricing.Ultrafast,
 		CacheReadPricePerToken:         pricing.CacheReadPricePerToken,
 		ImageOutputPricePerToken:       pricing.ImageOutputPricePerToken,

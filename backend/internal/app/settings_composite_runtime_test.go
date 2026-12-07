@@ -25,7 +25,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	creativehttp "github.com/TokenFlux/TokenRouter/internal/creative/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
@@ -92,12 +91,10 @@ type creativeModelCandidateReaderStub struct {
 // response-stage snapshot.
 type settingsResponseSource struct {
 	*composite.Runtime // actual preparation and reads
-	// snapshot replaces Runtime reads when reads reaches responseRead, while
-	// fastPolicy supplies response-only policy data. Both returned pointers remain owned by the scenario for its assertions.
-	snapshot     *composite.Snapshot                  // configured response settings
-	fastPolicy   *tierpolicy.OpenAIFastPolicySettings // configured Fast response
-	responseRead int                                  // first fixture snapshot read
-	reads        int                                  // attempted settings reads
+	// snapshot replaces Runtime reads when reads reaches responseRead.
+	snapshot     *composite.Snapshot // configured response settings
+	responseRead int                 // first fixture snapshot read
+	reads        int                 // attempted settings reads
 	// calls is shared with payment and monitoring fixtures and appended before
 	// every selected read. Tests keep the pointer initialized while synchronous response assembly records its order.
 	calls *[]string
@@ -172,9 +169,6 @@ func TestSettingsResponseFieldsAndPaymentErrors(t *testing.T) {
 					}
 					var calls []string
 					source := &settingsResponseSource{Runtime: base, snapshot: snapshot, responseRead: 1, calls: &calls}
-					if paymentCase == "configured" {
-						source.fastPolicy = &tierpolicy.OpenAIFastPolicySettings{Rules: []tierpolicy.OpenAIFastPolicyRule{{ServiceTier: "priority", Action: "filter", Scope: "all", UserIDs: []int64{42}}}}
-					}
 					if method == http.MethodPut {
 						source.responseRead = 2
 					}
@@ -218,7 +212,7 @@ func TestSettingsResponseFieldsAndPaymentErrors(t *testing.T) {
 						return
 					}
 					require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-					require.Equal(t, append(wantCalls, "totp", "fast"), calls)
+					require.Equal(t, append(wantCalls, "totp"), calls)
 					var response struct {
 						Data map[string]json.RawMessage `json:"data"` // decoded combined response values
 					}
@@ -276,14 +270,12 @@ func assertSettingsResponseFields(t *testing.T, data map[string]json.RawMessage,
 	responseType := reflect.TypeFor[settingsdto.SystemSettings]()
 	for field := range responseType.Fields() {
 		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
-		if (field.Name == "OpenAIFastPolicySettings" && source.fastPolicy == nil) || (field.Name == "ProviderSchedulingThresholds" && method == http.MethodPut) {
+		if field.Name == "ProviderSchedulingThresholds" && method == http.MethodPut {
 			require.NotContains(t, data, name)
 			continue
 		}
 		var expected any
 		switch field.Name {
-		case "OpenAIFastPolicySettings":
-			expected = source.fastPolicy
 		case "TotpEncryptionKeyConfigured":
 			expected = true
 		case "OpsMonitoringEnabled":
@@ -380,14 +372,6 @@ func (s *settingsResponseSource) IsTotpEncryptionKeyConfigured() bool {
 	return true
 }
 
-// GetOpenAIFastPolicySettings records the read and returns the configured
-// shared policy pointer. Nil policy remains nil, letting response tests check
-// optional omission rather than constructing another policy snapshot.
-func (s *settingsResponseSource) GetOpenAIFastPolicySettings(context.Context) (*tierpolicy.OpenAIFastPolicySettings, error) {
-	*s.calls = append(*s.calls, "fast")
-	return s.fastPolicy, nil
-}
-
 // GetPaymentConfig records the payment read and returns config with err
 // unchanged. Both may be nonnil, allowing GET and PUT response assembly to
 // exercise their different payment failure handling.
@@ -416,7 +400,6 @@ func newCompositeSettingsHTTPFixture(repo settingscore.Repository, cfg *config.C
 	store := settingscore.New(repo)
 	oauth := provideOAuthSettings(store, cfg)
 	grants := identity.NewGrantSettings(store, identity.GrantSettingsOptions{DefaultBalance: cfg.UserDefaults.Balance, DefaultConcurrency: cfg.UserDefaults.Concurrency})
-	gatewayRuntime := provideGatewaySettings(store)
 	rules := provideGatewayAdminRules()
 	defaults := provideSchedulerAdminDefaults(cfg)
 	forwarded := provideForwardedSettings(store, cfg)
@@ -440,7 +423,7 @@ func newCompositeSettingsHTTPFixture(repo settingscore.Repository, cfg *config.C
 		}},
 		{Module: "site", Apply: func(context.Context, *composite.Snapshot) error { store.NotifyUpdated(); return nil }},
 	}
-	source := composite.NewRuntime(store, read, prepare, grants, gatewayRuntime, cfg.Security.SecretEncryptionKeyConfigured, applications)
+	source := composite.NewRuntime(store, read, prepare, grants, cfg.Security.SecretEncryptionKeyConfigured, applications)
 	participants := staticSettingsParticipants(&paymentcore.Runtime{}, grants, nil, defaults, rules)
 	// Retain payment field preparation while disabling provider refresh for the
 	// fixture, so combined persistence and response tests do not need configured payment-channel instances.
@@ -483,18 +466,8 @@ func TestSettingsFieldOwnership(t *testing.T) {
 		delete(owners, name)
 		count++
 	}
-	require.Equal(t, 291, count, "HTTP 字段变化需要同步字段登记")
+	require.Equal(t, 290, count, "HTTP 字段变化需要同步字段登记")
 	require.Empty(t, owners, "参与者不应声明不存在的输入字段")
-}
-
-// TestSettingsRejectedFastPolicyHasNoWrites combines a site-name change with
-// invalid Fast policy. It checks BadRequest and that the site name remains its
-// previously stored value after the rejected patch.
-func TestSettingsRejectedFastPolicyHasNoWrites(t *testing.T) {
-	h, repo := newStepUpSwitchTestHandler(t, map[string]string{site.SettingKeySiteName: "before"})
-	rec := doUpdateSettings(t, h, map[string]any{"site_name": "after", "openai_fast_policy_settings": map[string]any{"rules": []map[string]any{{"service_tier": "priority", "action": "bogus", "scope": "all"}}}}, nil)
-	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-	require.Equal(t, "before", repo.values[site.SettingKeySiteName], "后段校验拒绝后不应保存站点名称")
 }
 
 // SetMultiple counts the attempt before optionally returning an injected write
@@ -518,21 +491,20 @@ func (r *settingAtomicRepo) GetAll(ctx context.Context) (map[string]string, erro
 	return r.settingHandlerRepoStub.GetAll(ctx)
 }
 
-// TestSettingsCombinedUpdateCommitsOnce updates site, payment, and Fast policy
+// TestSettingsCombinedUpdateCommitsOnce updates site and payment settings
 // through combined HTTP. It checks successful response, one fixture batch
-// write, and all three stored values from that accepted update.
+// write, and both stored values from that accepted update.
 func TestSettingsCombinedUpdateCommitsOnce(t *testing.T) {
 	repo := &settingAtomicRepo{settingHandlerRepoStub: &settingHandlerRepoStub{values: map[string]string{site.SettingKeySiteName: "before"}}}
 	options, _ := newCompositeSettingsHTTPFixture(repo, &config.Config{UserDefaults: config.UserDefaultsConfig{Concurrency: 5}})
 	payment := paymentcore.NewConfigService(nil, repo, nil, nil, paymentcore.ConfigurationRuntime{})
 	options.Payment = payment
 	h := settingshttp.NewHandler(options)
-	rec := doUpdateSettings(t, h, map[string]any{"site_name": "after", "payment_enabled": true, "openai_fast_policy_settings": map[string]any{"rules": []any{}}}, nil)
+	rec := doUpdateSettings(t, h, map[string]any{"site_name": "after", "payment_enabled": true}, nil)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Equal(t, 1, repo.writes)
 	require.Equal(t, "after", repo.values[site.SettingKeySiteName])
 	require.Equal(t, "true", repo.values[paymentcore.SettingPaymentEnabled])
-	require.Equal(t, `{"rules":[]}`, repo.values[gateway.SettingKeyOpenAIFastPolicySettings])
 }
 
 // TestSettingsCombinedWriteAndApplyErrors injects failure before the batch

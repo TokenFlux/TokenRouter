@@ -77,13 +77,13 @@ func TestOpenAIHTTPRoutingHeadersAndDiagnostics_SingleScanStaleCleanupAndDetachm
 		require.Equal(t, "gpt-5.6-sol", entries[0].ContextMap()["final_model"])
 
 		// Supplying a distinct replacement slice refreshes the memoized fields.
-		rewrittenBody := []byte("\xef\xbb\xbf" + `{"model":"gpt-5.6-mini","service_tier":"flex"}`)
+		rewrittenBody := []byte("\xef\xbb\xbf" + `{"model":"gpt-5.6-mini","service_tier":"ultrafast"}`)
 		routingHint(headers, rewrittenBody)
 		diagnostics(headers, rewrittenBody)
-		require.Equal(t, "model=gpt-5.6-mini;tier=flex", headers.Get(OpenAICodexRoutingHintHeader))
+		require.Equal(t, "model=gpt-5.6-mini;tier=ultrafast", headers.Get(OpenAICodexRoutingHintHeader))
 		require.Len(t, logs.All(), 2)
 		require.Equal(t, "gpt-5.6-mini", logs.All()[1].ContextMap()["final_model"])
-		require.Equal(t, "flex", logs.All()[1].ContextMap()["final_service_tier"])
+		require.Equal(t, "ultrafast", logs.All()[1].ContextMap()["final_service_tier"])
 	})
 
 	t.Run("api key strips stale hints with zero body scan allocations and logs final body", func(t *testing.T) {

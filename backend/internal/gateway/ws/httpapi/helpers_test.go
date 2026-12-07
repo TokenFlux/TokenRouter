@@ -29,7 +29,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
@@ -41,7 +40,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 	upstreamcore "github.com/TokenFlux/TokenRouter/internal/upstream"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 	openaiws "github.com/TokenFlux/TokenRouter/internal/upstream/openai/ws"
@@ -470,24 +468,10 @@ func setWSFixtureHealth(s *wsExecutionFixture, observer *provideradapter.Upstrea
 	s.Output.Observer = observer
 }
 
-// newWSFastPolicy builds a settings-backed Fast evaluator from the supplied
-// policy. Nil leaves the settings key absent; nonnil policy is JSON encoded
-// with a test assertion before constructing the shared runtime readers.
-func newWSFastPolicy(t *testing.T, values *tierpolicy.OpenAIFastPolicySettings) *gatewayadapter.ExecutionFastPolicy {
+// newWSFastPolicy builds a Fast evaluator for group and key tier fixtures.
+func newWSFastPolicy(t *testing.T) *gatewayadapter.ExecutionFastPolicy {
 	t.Helper()
-	repo := &gatewaytestkit.FastPolicySettingsRepo{Values: map[string]string{}}
-	if values != nil {
-		raw, err := json.Marshal(values)
-		require.NoError(t, err)
-		repo.Values[gateway.SettingKeyOpenAIFastPolicySettings] = string(raw)
-	}
-	return &gatewayadapter.ExecutionFastPolicy{Readers: newExecutionReadersFixture(repo, nil)}
-}
-
-// openAIFastFilterPriorityPolicy returns an all-model priority filter with
-// pass fallback for policy fixtures.
-func openAIFastFilterPriorityPolicy() *tierpolicy.OpenAIFastPolicySettings {
-	return &tierpolicy.OpenAIFastPolicySettings{Rules: []tierpolicy.OpenAIFastPolicyRule{{ServiceTier: tierpolicy.OpenAIFastTierPriority, Action: anthropic.BetaPolicyActionFilter, Scope: anthropic.BetaPolicyScopeAll, ModelWhitelist: []string{}, FallbackAction: anthropic.BetaPolicyActionPass}}}
+	return &gatewayadapter.ExecutionFastPolicy{}
 }
 
 // wsFixtureModelBlocked checks the shared transient state using this

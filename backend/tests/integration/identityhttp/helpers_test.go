@@ -2426,7 +2426,7 @@ func newAuthSettingsFixture(repo settings.Repository, cfg *config.Config) *authS
 		return runtimeconfig.ForwardedInput{APIKeyACLTrustForwardedIP: v.TrustForwardedIP, ForwardedClientIPHeaders: v.Headers}
 	}, PublishModel: func(model string) {
 	}}
-	value.composite = composite.NewRuntime(store, read, composite.PrepareOptions{}, grants, nil, cfg.Security.SecretEncryptionKeyConfigured, nil)
+	value.composite = composite.NewRuntime(store, read, composite.PrepareOptions{}, grants, cfg.Security.SecretEncryptionKeyConfigured, nil)
 	return value
 }
 

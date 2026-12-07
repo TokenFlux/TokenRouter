@@ -1568,7 +1568,7 @@ func TestIntervalToModelPricingWithBaseClearsUnsetPricingConfigImageInputPrice(t
 // TestIntervalToModelPricingWithBaseAppliesMultipliersAndPreservesTierRatio
 // applies separate text and cache factors to base rates with doubled priority
 // buckets. Standard and priority results must retain each bucket's factor,
-// with supplied Fast/Flex metadata present.
+// with supplied Fast/Ultrafast metadata present.
 func TestIntervalToModelPricingWithBaseAppliesMultipliersAndPreservesTierRatio(t *testing.T) {
 	base := &billingpricing.ModelPricing{
 		InputPricePerToken:                 2e-6,
@@ -1588,7 +1588,7 @@ func TestIntervalToModelPricingWithBaseAppliesMultipliersAndPreservesTierRatio(t
 			CacheReadMultiplier:  testPtrFloat64(0.25),
 		},
 		false,
-		&routing.ModelPricingEntry{BillingMode: routing.BillingModeToken, FastMultiplier: testPtrFloat64(2), FlexMultiplier: testPtrFloat64(0.25)},
+		&routing.ModelPricingEntry{BillingMode: routing.BillingModeToken, FastMultiplier: testPtrFloat64(2), UltrafastMultiplier: testPtrFloat64(4)},
 		base,
 	)
 
@@ -1603,9 +1603,9 @@ func TestIntervalToModelPricingWithBaseAppliesMultipliersAndPreservesTierRatio(t
 	require.InDelta(t, 0.125e-6, pricing.CacheReadPricePerToken, 1e-12)
 	require.InDelta(t, 0.25e-6, pricing.CacheReadPricePerTokenPriority, 1e-12)
 	require.NotNil(t, pricing.FastMultiplier)
-	require.NotNil(t, pricing.FlexMultiplier)
+	require.NotNil(t, pricing.UltrafastMultiplier)
 	require.InDelta(t, 2, *pricing.FastMultiplier, 1e-12)
-	require.InDelta(t, 0.25, *pricing.FlexMultiplier, 1e-12)
+	require.InDelta(t, 4, *pricing.UltrafastMultiplier, 1e-12)
 }
 
 // TestApplyTokenOverrides_IntervalSetsImageOutputPriceExplicit configures text

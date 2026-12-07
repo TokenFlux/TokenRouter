@@ -12,7 +12,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/search"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/antigravity"
 )
 
@@ -94,14 +93,12 @@ func (s *FastPolicySettingsRepo) Delete(ctx context.Context, key string) error {
 
 // RuntimeReaders constructs production gateway, provider, quota, routing,
 // moderation, search, and scheduler readers over the supplied repository.
-// Gateway defaults use production Beta and User-Agent rules; the fixture
-// returns shared readers for later request tests.
+// Gateway defaults use production User-Agent rules; the fixture returns shared
+// readers for later request tests.
 func RuntimeReaders(repo settings.Repository) *gatewayprovider.RuntimeReaders {
 	if repo == nil {
 		repo = &FastPolicySettingsRepo{}
 	}
-	runtime := gateway.NewRuntimeSettings(repo, settings.ErrSettingNotFound, func() *gateway.BetaPolicySettings {
-		return gatewayprovider.GatewayBetaPolicy(anthropic.DefaultBetaPolicySettings())
-	}, gateway.ClientSettingsOptions{NormalizeUserAgentVersion: antigravity.NormalizeUserAgentVersion, DefaultUserAgentVersion: antigravity.GetDefaultUserAgentVersion})
+	runtime := gateway.NewRuntimeSettings(repo, settings.ErrSettingNotFound, gateway.ClientSettingsOptions{NormalizeUserAgentVersion: antigravity.NormalizeUserAgentVersion, DefaultUserAgentVersion: antigravity.GetDefaultUserAgentVersion})
 	return &gatewayprovider.RuntimeReaders{Attributes: &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: catalogtestkit.OfflineView}}, Gateway: runtime, Provider: provider.NewRuntimeSettings(repo, settings.ErrSettingNotFound), Quota: provider.NewQuotaSettingsCache(repo, settings.ErrSettingNotFound, ops.ParseRuntimeQuotaAutoPauseSettings), Routing: routing.NewRuntimeSettings(repo), Moderation: moderation.NewRuntimeSettings(repo, settings.ErrSettingNotFound), Search: search.NewConfigService(repo, nil, nil, search.NewRegistry()), Scheduler: repo}
 }

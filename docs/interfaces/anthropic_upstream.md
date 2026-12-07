@@ -71,7 +71,7 @@ Responses 或 Chat 转换为 Anthropic Messages 以及原生 Messages 重放遵�
 
 通用请求策略（开关来自全局运行设置、分组或提供商 extra，分层分工见[网关策略控制](../domains/gateway_policy_controls.md)）：
 
-- Beta 控制：过滤、补充或阻断 beta header，避免向不允许实验能力的提供商透传实验头。
+- Beta 控制与分组特性策略：分组通过 `anthropic_fast_policy`（`follow_request`、`force_fast`、`filter` 默认、`block`）与 `anthropic_context_1m_policy`（`pass` 默认、`filter`、`block`）控制 Claude Fast Mode（`fast-mode-2026-02-01` 与请求体 `speed: "fast"`）与 1M 上下文（`context-1m-2025-08-07`）行为，按常规、直通、Bedrock 与 Vertex 各自的能力生效。`filter` 移除对应 beta 头与 `speed` 字段，`block` 返回本地 `400` 拒绝，`force_fast` 在 API Key 未设为 `force_off` 时强制启用 Fast Mode（API Key `force_off` 优先关闭，API Key `force_on` 仍受分组 `filter`/`block` 约束）。
 - 推理与内容：保持 thinking、tool use、图片和长上下文在协议转换中的完整性。三个入口均对客户端推理档位执行分组映射、上限或拒绝；`xhigh` 与 `max` 转换后保持独立，原始档位和实际转发档位分别记入用量，计价规则见[路由与结算](../domains/routing_and_billing.md)。
 - 缓存与附加策略：支持 prompt caching、cache TTL 注入和消息缓存改写（缓存读写 token 计入用量和定价），以及可选 web search 模拟、Claude Code 客户端约束、metadata/header 策略和长上下文计价。
 

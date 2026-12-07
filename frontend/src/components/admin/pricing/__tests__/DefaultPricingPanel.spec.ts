@@ -93,10 +93,14 @@ describe('默认价格查询', () => {
             { key: 'output', value: 8, unit: 'USD/MTok' },
             { key: 'fast_input', value: 4, unit: 'USD/MTok' },
             { key: 'fast_output', value: 16, unit: 'USD/MTok' },
+            { key: 'ultrafast_input', value: 12, unit: 'USD/MTok' },
+            { key: 'ultrafast_output', value: 48, unit: 'USD/MTok' },
             { key: 'long_input', value: 4, unit: 'USD/MTok' },
             { key: 'long_output', value: 12, unit: 'USD/MTok' },
             { key: 'long_fast_input', value: 8, unit: 'USD/MTok' },
             { key: 'long_fast_output', value: 24, unit: 'USD/MTok' },
+            { key: 'long_ultrafast_input', value: 24, unit: 'USD/MTok' },
+            { key: 'long_ultrafast_output', value: 72, unit: 'USD/MTok' },
           ],
         },
       ],
@@ -130,6 +134,13 @@ describe('默认价格查询', () => {
       .trigger('click')
     expect(dialog.text()).toContain('8 USD/MTok')
     expect(dialog.text()).toContain('24 USD/MTok')
+    // Selecting Ultrafast combines with long context to show long_ultrafast prices.
+    await tierSwitch
+      .findAll('button')
+      .find((item) => item.text() === 'admin.pricing.defaults.tiers.ultrafast')!
+      .trigger('click')
+    expect(dialog.text()).toContain('24 USD/MTok')
+    expect(dialog.text()).toContain('72 USD/MTok')
     // Returning to the standard tier retains the selected long-context dimension.
     await tierSwitch
       .findAll('button')

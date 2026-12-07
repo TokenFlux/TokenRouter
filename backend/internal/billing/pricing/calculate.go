@@ -109,10 +109,10 @@ func NormalizedFastModeMultiplier(pricing *ModelPricing) (float64, bool) {
 	return *configured, true
 }
 
-// ConfiguredServiceTierMultiplier returns the configured Fast or Flex factor
-// for serviceTier. Priority and fast use NormalizedFastModeMultiplier; flex
-// reads FlexMultiplier directly. Absent settings and other tiers return one,
-// and callers validate supplied factors.
+// ConfiguredServiceTierMultiplier returns the configured Fast or Ultrafast
+// factor for serviceTier. Priority and fast use NormalizedFastModeMultiplier;
+// ultrafast reads UltrafastMultiplier directly. Absent settings and other tiers
+// return one, and callers validate supplied factors.
 func ConfiguredServiceTierMultiplier(serviceTier string, pricing *ModelPricing) float64 {
 	if pricing != nil {
 		switch NormalizeBillingServiceTier(serviceTier) {
@@ -120,9 +120,9 @@ func ConfiguredServiceTierMultiplier(serviceTier string, pricing *ModelPricing) 
 			if multiplier, configured := NormalizedFastModeMultiplier(pricing); configured {
 				return multiplier
 			}
-		case "flex":
-			if pricing.FlexMultiplier != nil {
-				return *pricing.FlexMultiplier
+		case "ultrafast":
+			if pricing.UltrafastMultiplier != nil {
+				return *pricing.UltrafastMultiplier
 			}
 		}
 	}
@@ -154,20 +154,20 @@ func ApplyConfigFastModeMultiplier(pricing *ModelPricing, configPricing *ModelPr
 	pricing.FastMultiplier = &multiplier
 }
 
-// ApplyConfigFlexMultiplier copies a supplied card Flex factor into pricing.
-// Nil inputs or an omitted factor leave pricing unchanged; a negative factor
-// becomes zero. The resolved field receives separate value storage.
-func ApplyConfigFlexMultiplier(pricing *ModelPricing, configPricing *ModelPricingEntry) {
-	if pricing == nil || configPricing == nil || configPricing.FlexMultiplier == nil {
+// ApplyConfigUltrafastMultiplier copies a supplied card Ultrafast factor into
+// pricing. Nil inputs or an omitted factor leave pricing unchanged; a negative
+// factor becomes zero. The resolved field receives separate value storage.
+func ApplyConfigUltrafastMultiplier(pricing *ModelPricing, configPricing *ModelPricingEntry) {
+	if pricing == nil || configPricing == nil || configPricing.UltrafastMultiplier == nil {
 		return
 	}
-	multiplier := *configPricing.FlexMultiplier
-	// Keep the supplied Flex factor present while clamping so later flex
-	// calculation remains a configured free path.
+	multiplier := *configPricing.UltrafastMultiplier
+	// Keep the supplied Ultrafast factor present while clamping so later
+	// ultrafast calculation remains a configured free path.
 	if multiplier < 0 {
 		multiplier = 0
 	}
-	pricing.FlexMultiplier = &multiplier
+	pricing.UltrafastMultiplier = &multiplier
 }
 
 // ApplyCostBreakdownMultiplier scales all six component costs and both totals
@@ -365,8 +365,8 @@ func ComputeTokenBreakdownAtWithFamily(
 			}
 		}
 		// The absolute tier supplies bucket amounts, while the base keeps current
-		// Fast, Flex and effort choices. Copy that selected tier before recursive
-		// calculation and comparison with the base charge.
+		// Fast, Ultrafast, and effort choices. Copy that selected tier before
+		// recursive calculation and comparison with the base charge.
 		if selected != pricing {
 			value := pricing.ContextTierPricing(selected)
 			cost := ComputeTokenBreakdownAtWithFamily(value, tokens, rateMultiplier, serviceTier, false, at, defaultFamily)
@@ -979,7 +979,6 @@ func BuildTokenDisplayPricingAt(pricing *ModelPricing, rateMultiplier float64, a
 	}
 	displayPricing.CacheWrite5mPricePerToken, displayPricing.CacheWrite1hPricePerToken = displayClaudeWriteRates(standard, rateMultiplier)
 	displayPricing.CacheWrite30mPricePerToken, displayPricing.CacheWrite12hPricePerToken = displayOpenAIWriteRates(standard, rateMultiplier)
-	displayPricing.Flex = displayServiceTierQuote(pricing, "flex", rateMultiplier, at)
 	displayPricing.Ultrafast = displayServiceTierQuote(pricing, "ultrafast", rateMultiplier, at)
 	if fastPricing, ok := selectFastModeDisplayPricing(pricing, at); ok {
 		fastPricing = applyCatalogCalendarPricing(fastPricing, at)
@@ -1074,7 +1073,7 @@ func (root *ModelPricing) ContextTierPricing(band *ModelPricing) *ModelPricing {
 	out := *band
 	out.FastModeMultiplier = root.FastModeMultiplier
 	out.FastMultiplier = root.FastMultiplier
-	out.FlexMultiplier = root.FlexMultiplier
+	out.UltrafastMultiplier = root.UltrafastMultiplier
 	out.MaxReasoningEffortMultiplier = root.MaxReasoningEffortMultiplier
 	return &out
 }
@@ -1138,7 +1137,6 @@ func ModelPricingDisplayInterval(minTokens int, maxTokens *int, pricing *ModelPr
 	}
 	interval.CacheWrite5mPricePerToken, interval.CacheWrite1hPricePerToken = displayClaudeWriteRates(standard, rateMultiplier)
 	interval.CacheWrite30mPricePerToken, interval.CacheWrite12hPricePerToken = displayOpenAIWriteRates(standard, rateMultiplier)
-	interval.Flex = displayServiceTierQuote(pricing, "flex", rateMultiplier, at)
 	interval.Ultrafast = displayServiceTierQuote(pricing, "ultrafast", rateMultiplier, at)
 	if fastPricing, ok := selectFastModeDisplayPricing(pricing, at); ok {
 		fastPricing = applyCatalogCalendarPricing(fastPricing, at)

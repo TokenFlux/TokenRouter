@@ -159,6 +159,8 @@ func CloneGroupForDuplicate(source *Group, operationID string) *Group {
 		OpenAIFastPolicy:                source.EffectiveOpenAIFastPolicy(),
 		OpenAIFastAllowedTiers:          source.EffectiveOpenAIFastAllowedTiers(),
 		OpenAIFastDisallowedAction:      source.EffectiveOpenAIFastDisallowedAction(),
+		AnthropicFastPolicy:             source.EffectiveAnthropicFastPolicy(),
+		AnthropicContext1MPolicy:        source.EffectiveAnthropicContext1MPolicy(),
 		RequireOAuthOnly:                source.RequireOAuthOnly,
 		RequirePrivacySet:               source.RequirePrivacySet,
 		DefaultMappedModel:              source.DefaultMappedModel,

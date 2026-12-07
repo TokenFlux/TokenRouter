@@ -47,7 +47,7 @@ export function pricingEntryFromAPI(entry: ModelPricingEntry): PricingFormEntry 
     fast_mode_multiplier:
       entry.fast_multiplier == null ? (entry.fast_mode_multiplier ?? null) : null,
     fast_multiplier: entry.fast_multiplier ?? null,
-    flex_multiplier: entry.flex_multiplier ?? null,
+    ultrafast_multiplier: entry.ultrafast_multiplier ?? null,
     max_reasoning_effort_multiplier: entry.max_reasoning_effort_multiplier ?? null,
     input_price: perTokenToMTok(entry.input_price),
     output_price: perTokenToMTok(entry.output_price),
@@ -96,7 +96,7 @@ export function pricingEntryToAPI(entry: PricingFormEntry): ModelPricingEntry {
     price_multiplier: toNullableNumber(entry.price_multiplier),
     fast_mode_multiplier: toNullableNumber(entry.fast_mode_multiplier),
     fast_multiplier: toNullableNumber(entry.fast_multiplier),
-    flex_multiplier: toNullableNumber(entry.flex_multiplier),
+    ultrafast_multiplier: toNullableNumber(entry.ultrafast_multiplier),
     max_reasoning_effort_multiplier: toNullableNumber(entry.max_reasoning_effort_multiplier),
     input_price: mTokToPerToken(entry.input_price),
     output_price: mTokToPerToken(entry.output_price),
@@ -196,9 +196,11 @@ function validatePricingEntry(entry: PricingFormEntry, t: TranslateFn): string |
     return t('admin.pricing.form.fastModeMultiplierRequiresPrice', { models })
   }
   if (
-    ![entry.fast_multiplier, entry.flex_multiplier, entry.max_reasoning_effort_multiplier].every(
-      isValidPositiveMultiplier,
-    )
+    ![
+      entry.fast_multiplier,
+      entry.ultrafast_multiplier,
+      entry.max_reasoning_effort_multiplier,
+    ].every(isValidPositiveMultiplier)
   ) {
     return t('admin.pricing.form.tierMultiplierMustBePositive', { models })
   }

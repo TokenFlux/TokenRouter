@@ -2,7 +2,7 @@ import { ref, reactive, computed, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api'
 import { SCHEDULING_THRESHOLD_PLATFORMS } from './settingsFormHelpers'
-import type { OpenAIFastPolicyRule, UserPromptReplacementConfig } from '@/api/admin/settings.types'
+import type { UserPromptReplacementConfig } from '@/api/admin/settings.types'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import { useAppStore } from '@/stores'
 import type { SettingsForm } from './settingsState'
@@ -19,14 +19,11 @@ import {
  * actions for the administrator settings page. The root page schedules loads and
  * saves, keeps this state alive across category navigation, and supplies the
  * snapshot callback. Bulk settings consume the shared form, while cooldown,
- * rectifier, beta policy, and Ollama controls maintain separate reactive drafts.
+ * rectifier, and Ollama controls maintain separate reactive drafts.
  *
  * A dedicated save applies the server response before waiting for field components
  * to settle and recording a clean snapshot. Initial read failures retain the current
- * local values and still establish a snapshot. Fast policy state additionally
- * distinguishes an unavailable initial response from a loaded empty rules array,
- * because the bulk serializer omits unavailable rules to retain the server
- * configuration.
+ * local values and still establish a snapshot.
  */
 
 /** GatewaySettingsForm selects the bulk draft fields read or edited by gateway controls. */
@@ -221,40 +218,6 @@ export function useGatewaySettings(
     apikey_signature_enabled: false, // Enables API Key signature matching.
     apikey_signature_patterns: [] as string[], // Custom API Key signature patterns.
   })
-
-  // Beta rules load through their own endpoint; the draft preserves the server token
-  // ordering used by the rule editor.
-  const betaPolicyLoading = ref(true)
-
-  const betaPolicyForm = reactive({
-    // Ordered policy rule drafts.
-    rules: [] as Array<{
-      beta_token: string // Exact upstream beta token.
-      action: 'pass' | 'filter' | 'block' // Selected provider or request action.
-      scope: 'all' | 'oauth' | 'apikey' | 'bedrock' // Authentication types targeted by rule.
-      // The beta rule editor shows this message for block actions; its dedicated
-      // serializer sends the stored text for every action, leaving interpretation to the server.
-      error_message?: string // Client message for blocked requests.
-      // Empty patterns are removed on save; when no patterns remain, the request omits
-      // both the whitelist and its unmatched-model fallback fields for this rule.
-      model_whitelist?: string[] // Optional target model match patterns.
-      // A populated whitelist enables this action for unmatched models; omission then uses
-      // pass in the outgoing payload, regardless of the main beta-token action.
-      fallback_action?: 'pass' | 'filter' | 'block' // Action for unmatched model names.
-      // This text is sent when a usable whitelist remains and its fallback action
-      // blocks; other fallback actions omit the message from the outgoing request.
-      fallback_error_message?: string // Client message for fallback blocks.
-    }>,
-  })
-
-  // Fast rules belong to the bulk save and retain draft rows even when their policy card is hidden.
-  const openaiFastPolicyForm = reactive({
-    rules: [] as OpenAIFastPolicyRule[], // Ordered policy rule drafts.
-  })
-
-  // The hydration owner sets this flag only after receiving the Fast policy field; until then
-  // the payload builder omits the draft so a failed initial read cannot erase saved rules.
-  const openaiFastPolicyLoaded = ref(false)
 
   // These API-owned platform names determine which provider pause thresholds the
   // settings page renders in its shared form.
@@ -886,263 +849,6 @@ export function useGatewaySettings(
     }
   }
 
-  // Beta policy action and scope choices use server values while computed labels follow
-  // changes to the application locale.
-  const betaPolicyActionOptions = computed(() => [
-    { value: 'pass', label: t('admin.settings.betaPolicy.actionPass') },
-    { value: 'filter', label: t('admin.settings.betaPolicy.actionFilter') },
-    { value: 'block', label: t('admin.settings.betaPolicy.actionBlock') },
-  ])
-
-  const betaPolicyScopeOptions = computed(() => [
-    { value: 'all', label: t('admin.settings.betaPolicy.scopeAll') },
-    { value: 'oauth', label: t('admin.settings.betaPolicy.scopeOAuth') },
-    { value: 'apikey', label: t('admin.settings.betaPolicy.scopeAPIKey') },
-    { value: 'bedrock', label: t('admin.settings.betaPolicy.scopeBedrock') },
-  ])
-
-  // Known beta tokens receive short labels, while getBetaDisplayName displays unknown tokens
-  // literally so server-provided rules remain identifiable in the policy editor.
-  const betaDisplayNames: Record<string, string> = {
-    'fast-mode-2026-02-01': 'Fast Mode',
-    'context-1m-2025-08-07': 'Context 1M',
-  }
-
-  // betaPresets groups action and model suggestions by beta token; applyBetaPreset copies
-  // model_whitelist into the selected rule so later edits leave the suggestion reusable.
-  const betaPresets: Record<
-    string,
-    Array<{
-      label: string // Translated control display label.
-      description: string // Translated preset behavior explanation.
-      action: 'pass' | 'filter' | 'block' // Preset beta token action.
-      model_whitelist: string[] // Preset target model patterns.
-      fallback_action: 'pass' | 'filter' | 'block' // Preset unmatched model action.
-    }>
-  > = {
-    'context-1m-2025-08-07': [
-      {
-        label: t('admin.settings.betaPolicy.presetOpusOnly'),
-        description: t('admin.settings.betaPolicy.presetOpusOnlyDesc'),
-        action: 'pass',
-        model_whitelist: ['claude-opus-4-6'],
-        fallback_action: 'filter',
-      },
-    ],
-  }
-
-  // These suggested Claude patterns are appended through addQuickPattern, which prevents
-  // duplicate entries within the target rule whitelist.
-  const commonModelPatterns = [
-    'claude-opus-4-6',
-    'claude-sonnet-4-6',
-    'claude-opus-*',
-    'claude-sonnet-*',
-  ]
-
-  /**
-   * getBetaDisplayName returns a known beta label or the token itself. Unknown server
-   * tokens remain editable because their literal identifier supplies a display name
-   * when no friendly label exists.
-   */
-  function getBetaDisplayName(token: string): string {
-    return betaDisplayNames[token] || token
-  }
-
-  /**
-   * applyBetaPreset assigns a preset action and fallback to an existing beta rule. Its
-   * whitelist is copied so later edits affect that rule and cannot change the reusable
-   * preset array.
-   */
-  function applyBetaPreset(
-    rule: (typeof betaPolicyForm.rules)[number],
-    preset: {
-      action: 'pass' | 'filter' | 'block' // Preset beta token action.
-      // applyBetaPreset copies these patterns before assigning the rule so subsequent
-      // editor changes cannot mutate the source preset's reusable model list.
-      model_whitelist: string[] // Preset target model patterns.
-      fallback_action: 'pass' | 'filter' | 'block' // Preset unmatched model action.
-    },
-  ) {
-    rule.action = preset.action
-    rule.model_whitelist = [...preset.model_whitelist]
-    rule.fallback_action = preset.fallback_action
-  }
-
-  /**
-   * addQuickPattern appends a suggested model pattern when the rule lacks it. A
-   * missing whitelist is initialized before insertion, and existing exact pattern
-   * matches keep their current position in the list.
-   */
-  function addQuickPattern(rule: (typeof betaPolicyForm.rules)[number], pattern: string) {
-    if (!rule.model_whitelist) rule.model_whitelist = []
-    if (!rule.model_whitelist.includes(pattern)) {
-      rule.model_whitelist.push(pattern)
-    }
-  }
-
-  /**
-   * loadBetaPolicySettings reads Anthropic beta policy settings into the existing
-   * draft. Read failure retains the current local values and is silent. After
-   * releasing the loading indicator, it waits for field normalization before recording
-   * the betaPolicy snapshot used by the page dirty tracker.
-   */
-  async function loadBetaPolicySettings() {
-    betaPolicyLoading.value = true
-    try {
-      const settings = await adminAPI.settings.getBetaPolicySettings()
-      betaPolicyForm.rules = settings.rules
-    } catch (_error: unknown) {
-      // This optional read leaves the current draft available on failure; initial calls
-      // retain local defaults and later calls retain the values already being edited.
-    } finally {
-      betaPolicyLoading.value = false
-    }
-    // Controls can normalize values after the response assignment; defer the baseline until
-    // Vue applies those changes so initial loading does not appear as an unsaved edit.
-    await nextTick()
-    markSettingsClean('betaPolicy')
-  }
-
-  // Fast policy tier and action menus use stable API values with translated labels for
-  // the editable rule rows.
-  const openaiFastPolicyTierOptions = computed(() => [
-    { value: 'all', label: t('admin.settings.openaiFastPolicy.tierAll') },
-    {
-      value: 'priority',
-      label: t('admin.settings.openaiFastPolicy.tierPriority'),
-    },
-    {
-      value: 'ultrafast',
-      label: t('admin.settings.openaiFastPolicy.tierUltrafast'),
-    },
-    { value: 'flex', label: t('admin.settings.openaiFastPolicy.tierFlex') },
-  ])
-
-  const openaiFastPolicyActionOptions = computed(() => [
-    { value: 'pass', label: t('admin.settings.openaiFastPolicy.actionPass') },
-    { value: 'filter', label: t('admin.settings.openaiFastPolicy.actionFilter') },
-    {
-      value: 'force_priority',
-      label: t('admin.settings.openaiFastPolicy.actionForcePriority'),
-    },
-    { value: 'force_ultrafast', label: t('admin.settings.openaiFastPolicy.actionForceUltrafast') },
-    { value: 'block', label: t('admin.settings.openaiFastPolicy.actionBlock') },
-  ])
-
-  /**
-   * openaiFastPolicyActionSummary translates the selected action for a collapsed rule
-   * summary.
-   */
-  function openaiFastPolicyActionSummary(action: OpenAIFastPolicyRule['action']) {
-    return t(`admin.settings.openaiFastPolicy.summaryAction.${action}`)
-  }
-
-  /**
-   * hasOpenAIFastPolicyTargetModels reports whether any model pattern contains
-   * non-whitespace text.
-   */
-  function hasOpenAIFastPolicyTargetModels(rule: OpenAIFastPolicyRule) {
-    return Boolean(rule.model_whitelist?.some((pattern) => pattern.trim() !== ''))
-  }
-
-  // Authentication scope choices apply to each Fast rule and keep the saved values
-  // independent of translated dropdown labels.
-  const openaiFastPolicyScopeOptions = computed(() => [
-    { value: 'all', label: t('admin.settings.openaiFastPolicy.scopeAll') },
-    { value: 'oauth', label: t('admin.settings.openaiFastPolicy.scopeOAuth') },
-    { value: 'apikey', label: t('admin.settings.openaiFastPolicy.scopeAPIKey') },
-    {
-      value: 'bedrock',
-      label: t('admin.settings.openaiFastPolicy.scopeBedrock'),
-    },
-  ])
-
-  /**
-   * addOpenAIFastPolicyRule appends a priority-tier filter rule with unrestricted
-   * scope. User and model lists begin empty, and fallback behavior starts as pass for
-   * later whitelist editing in the policy panel.
-   */
-  function addOpenAIFastPolicyRule() {
-    openaiFastPolicyForm.rules.push({
-      service_tier: 'priority',
-      action: 'filter',
-      scope: 'all',
-      user_ids: [],
-      error_message: '',
-      model_whitelist: [],
-      fallback_action: 'pass',
-      fallback_error_message: '',
-    })
-  }
-
-  /**
-   * removeOpenAIFastPolicyRule removes the indexed rule from the editable policy list.
-   */
-  function removeOpenAIFastPolicyRule(index: number) {
-    openaiFastPolicyForm.rules.splice(index, 1)
-  }
-
-  /**
-   * addOpenAIFastPolicyModelPattern appends an empty editable whitelist row to a rule.
-   * A missing whitelist becomes an array, and the payload builder later omits rows
-   * left empty by the administrator.
-   */
-  function addOpenAIFastPolicyModelPattern(rule: OpenAIFastPolicyRule) {
-    if (!rule.model_whitelist) rule.model_whitelist = []
-    rule.model_whitelist.push('')
-  }
-
-  /**
-   * removeOpenAIFastPolicyModelPattern removes an indexed pattern when the rule has a
-   * whitelist.
-   */
-  function removeOpenAIFastPolicyModelPattern(rule: OpenAIFastPolicyRule, idx: number) {
-    rule.model_whitelist?.splice(idx, 1)
-  }
-
-  /**
-   * saveBetaPolicySettings serializes beta rules and updates their dedicated settings
-   * endpoint. Empty model patterns are removed, and fallback fields appear only when
-   * usable whitelist entries remain. A fallback block message additionally requires
-   * the block action. On success, the server rules replace the draft before field
-   * normalization and snapshot marking; on failure, the current rules stay editable
-   * and false lets the coordinator report this target unsuccessful.
-   */
-  async function saveBetaPolicySettings(): Promise<boolean> {
-    try {
-      // Empty patterns leave no target model set; omit whitelist-dependent fields in that
-      // case so the server does not retain a fallback action detached from its condition.
-      const cleanedRules = betaPolicyForm.rules.map((rule) => {
-        const whitelist = rule.model_whitelist?.filter((p) => p.trim() !== '')
-        const hasWhitelist = whitelist && whitelist.length > 0
-        return {
-          beta_token: rule.beta_token,
-          action: rule.action,
-          scope: rule.scope,
-          error_message: rule.error_message,
-          model_whitelist: hasWhitelist ? whitelist : undefined,
-          fallback_action: hasWhitelist ? rule.fallback_action || 'pass' : undefined,
-          fallback_error_message:
-            hasWhitelist && rule.fallback_action === 'block'
-              ? rule.fallback_error_message
-              : undefined,
-        }
-      })
-      // Persist before adopting the response and marking the snapshot; waiting for Vue
-      // normalization makes the clean baseline describe the confirmed values displayed by controls.
-      const updated = await adminAPI.settings.updateBetaPolicySettings({
-        rules: cleanedRules,
-      })
-      betaPolicyForm.rules = updated.rules
-      await nextTick()
-      markSettingsClean('betaPolicy')
-      return true
-    } catch (error: unknown) {
-      appStore.showError(extractApiErrorMessage(error, t('admin.settings.betaPolicy.saveFailed')))
-      return false
-    }
-  }
   return {
     ttftModeOptions,
     ollamaCloudUsageLoading,
@@ -1158,10 +864,6 @@ export function useGatewaySettings(
     streamTimeoutActionOptions,
     rectifierLoading,
     rectifierForm,
-    betaPolicyLoading,
-    betaPolicyForm,
-    openaiFastPolicyForm,
-    openaiFastPolicyLoaded,
     schedulingThresholdPlatforms,
     quotaThresholdToPercent,
     percentToQuotaThreshold,
@@ -1190,24 +892,5 @@ export function useGatewaySettings(
     saveStreamTimeoutSettings,
     loadRectifierSettings,
     saveRectifierSettings,
-    betaPolicyActionOptions,
-    betaPolicyScopeOptions,
-    betaDisplayNames,
-    betaPresets,
-    commonModelPatterns,
-    getBetaDisplayName,
-    applyBetaPreset,
-    addQuickPattern,
-    loadBetaPolicySettings,
-    openaiFastPolicyTierOptions,
-    openaiFastPolicyActionOptions,
-    openaiFastPolicyActionSummary,
-    hasOpenAIFastPolicyTargetModels,
-    openaiFastPolicyScopeOptions,
-    addOpenAIFastPolicyRule,
-    removeOpenAIFastPolicyRule,
-    addOpenAIFastPolicyModelPattern,
-    removeOpenAIFastPolicyModelPattern,
-    saveBetaPolicySettings,
   }
 }

@@ -32,7 +32,7 @@ type identityPatchStore struct {
 // retain their exact contents.
 func TestSettingService_GetClaudeOAuthSystemPromptInjectionSettings(t *testing.T) {
 	t.Run("defaults to enabled with empty prompt", func(t *testing.T) {
-		svc := NewRuntimeSettings(&promptSettingsFixture{data: map[string]string{}}, nil, nil)
+		svc := NewRuntimeSettings(&promptSettingsFixture{data: map[string]string{}}, nil)
 
 		enabled, prompt, blocks := svc.GetClaudeOAuthSystemPromptInjectionSettings(context.Background())
 
@@ -48,7 +48,7 @@ func TestSettingService_GetClaudeOAuthSystemPromptInjectionSettings(t *testing.T
 			SettingKeyEnableClaudeOAuthSystemPromptInjection: "false",
 			SettingKeyClaudeOAuthSystemPrompt:                customPrompt,
 			SettingKeyClaudeOAuthSystemPromptBlocks:          customBlocks,
-		}}, nil, nil)
+		}}, nil)
 
 		enabled, prompt, blocks := svc.GetClaudeOAuthSystemPromptInjectionSettings(context.Background())
 
@@ -76,7 +76,7 @@ func TestIdentityPatchSettingsOriginalReadSemantics(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &identityPatchStore{values: map[string]string{SettingKeyEnableIdentityPatch: tc.value, SettingKeyIdentityPatchPrompt: "原提示词"}, err: tc.err}
-			runtime := NewRuntimeSettings(store, nil, nil)
+			runtime := NewRuntimeSettings(store, nil)
 			require.Empty(t, store.reads)
 			require.Equal(t, tc.enabled, runtime.IsIdentityPatchEnabled(context.Background()))
 			expected := "原提示词"

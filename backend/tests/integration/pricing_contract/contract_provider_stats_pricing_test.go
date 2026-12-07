@@ -65,13 +65,13 @@ func TestTryModelFilePricing_AppliesLongContextPricing(t *testing.T) {
 }
 
 // TestTryModelFilePricing_AppliesServiceTierPricing gives the catalog explicit
-// priority rates and a Flex factor. It checks standard, priority, and Flex
-// totals across input, output, cache-write, and cache-read buckets.
+// priority rates and an Ultrafast factor. It checks standard, priority, and
+// Ultrafast totals across input, output, cache-write, and cache-read buckets.
 func TestTryModelFilePricing_AppliesServiceTierPricing(t *testing.T) {
-	flex := 0.5
+	ultrafast := 4.0
 	bs := newTestBillingServiceWithPrices(map[string]*pricing.ModelPricing{
 		"gpt-5.6-sol": {
-			FlexMultiplier:                     &flex,
+			UltrafastMultiplier:                &ultrafast,
 			InputPricePerToken:                 0.001,
 			InputPricePerTokenPriority:         0.002,
 			OutputPricePerToken:                0.002,
@@ -96,7 +96,7 @@ func TestTryModelFilePricing_AppliesServiceTierPricing(t *testing.T) {
 	}{
 		{name: "standard", serviceTier: "", want: 0.265},
 		{name: "priority", serviceTier: "priority", want: 0.53},
-		{name: "flex", serviceTier: "flex", want: 0.1325},
+		{name: "ultrafast", serviceTier: "ultrafast", want: 1.06},
 	}
 
 	for _, tt := range tests {

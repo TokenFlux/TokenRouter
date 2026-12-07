@@ -88,6 +88,10 @@ type Group struct {
 	OpenaiFastAllowedTiers []string `json:"openai_fast_allowed_tiers,omitempty"`
 	// Action for disallowed OpenAI accelerated tiers: block/downgrade/filter
 	OpenaiFastDisallowedAction string `json:"openai_fast_disallowed_action,omitempty"`
+	// Group Anthropic Fast Mode policy: follow_request/force_fast/filter/block
+	AnthropicFastPolicy string `json:"anthropic_fast_policy,omitempty"`
+	// Group Anthropic 1M Context beta policy: pass/filter/block
+	AnthropicContext1mPolicy string `json:"anthropic_context_1m_policy,omitempty"`
 	// Forces service_tier=priority on requests through this OpenAI group
 	ForceOpenaiFast bool `json:"force_openai_fast,omitempty"`
 	// Restricts group membership to providers whose type is not apikey
@@ -235,7 +239,7 @@ func (*Group) scanValues(columns []string) ([]any, error) {
 			values[i] = new(sql.NullFloat64)
 		case group.FieldID, group.FieldFallbackGroupID, group.FieldFallbackGroupIDOnInvalidRequest, group.FieldUnavailableFallbackGroupID, group.FieldSortOrder, group.FieldRpmLimit:
 			values[i] = new(sql.NullInt64)
-		case group.FieldName, group.FieldDescription, group.FieldStatus, group.FieldDuplicateOperationID, group.FieldSchedulerType, group.FieldDisplayBrand, group.FieldResponsesImagePolicy, group.FieldOpenaiFastPolicy, group.FieldOpenaiFastDisallowedAction, group.FieldDefaultMappedModel, group.FieldMaxReasoningEffort, group.FieldMaxReasoningEffortOverLimit:
+		case group.FieldName, group.FieldDescription, group.FieldStatus, group.FieldDuplicateOperationID, group.FieldSchedulerType, group.FieldDisplayBrand, group.FieldResponsesImagePolicy, group.FieldOpenaiFastPolicy, group.FieldOpenaiFastDisallowedAction, group.FieldAnthropicFastPolicy, group.FieldAnthropicContext1mPolicy, group.FieldDefaultMappedModel, group.FieldMaxReasoningEffort, group.FieldMaxReasoningEffortOverLimit:
 			values[i] = new(sql.NullString)
 		case group.FieldCreatedAt, group.FieldUpdatedAt, group.FieldDeletedAt:
 			values[i] = new(sql.NullTime)
@@ -479,6 +483,18 @@ func (_m *Group) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field openai_fast_disallowed_action", values[i])
 			} else if value.Valid {
 				_m.OpenaiFastDisallowedAction = value.String
+			}
+		case group.FieldAnthropicFastPolicy:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field anthropic_fast_policy", values[i])
+			} else if value.Valid {
+				_m.AnthropicFastPolicy = value.String
+			}
+		case group.FieldAnthropicContext1mPolicy:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field anthropic_context_1m_policy", values[i])
+			} else if value.Valid {
+				_m.AnthropicContext1mPolicy = value.String
 			}
 		case group.FieldForceOpenaiFast:
 			if value, ok := values[i].(*sql.NullBool); !ok {
@@ -743,6 +759,12 @@ func (_m *Group) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("openai_fast_disallowed_action=")
 	builder.WriteString(_m.OpenaiFastDisallowedAction)
+	builder.WriteString(", ")
+	builder.WriteString("anthropic_fast_policy=")
+	builder.WriteString(_m.AnthropicFastPolicy)
+	builder.WriteString(", ")
+	builder.WriteString("anthropic_context_1m_policy=")
+	builder.WriteString(_m.AnthropicContext1mPolicy)
 	builder.WriteString(", ")
 	builder.WriteString("force_openai_fast=")
 	builder.WriteString(fmt.Sprintf("%v", _m.ForceOpenaiFast))

@@ -36,7 +36,7 @@ const gatewayCards: Record<GatewaySection, { title: string; description: string;
     description: 'openAI403Cooldown.description',
     rows: 3,
   },
-  anthropic: { title: 'betaPolicy.title', description: 'betaPolicy.description', rows: 5 },
+  anthropic: { title: 'claudeCode.title', description: 'claudeCode.description', rows: 2 },
   grok: {
     title: 'gatewayForwarding.grokTitle',
     description: 'gatewayForwarding.grokDescription',

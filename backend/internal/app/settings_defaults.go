@@ -6,7 +6,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/gateway"
-	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	identityprovider "github.com/TokenFlux/TokenRouter/internal/identity/provider"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
@@ -91,9 +90,7 @@ func provideGatewayAdminRules() *gateway.AdminSettingsRules {
 // provideGatewaySettings constructs runtime forwarding policy with
 // missing-setting and platform defaults.
 func provideGatewaySettings(store *settings.Store) *gateway.RuntimeSettings {
-	return gateway.NewRuntimeSettings(store, settings.ErrSettingNotFound, func() *gateway.BetaPolicySettings {
-		return gatewayprovider.GatewayBetaPolicy(anthropic.DefaultBetaPolicySettings())
-	}, gateway.ClientSettingsOptions{NormalizeUserAgentVersion: antigravity.NormalizeUserAgentVersion, DefaultUserAgentVersion: antigravity.GetDefaultUserAgentVersion})
+	return gateway.NewRuntimeSettings(store, settings.ErrSettingNotFound, gateway.ClientSettingsOptions{NormalizeUserAgentVersion: antigravity.NormalizeUserAgentVersion, DefaultUserAgentVersion: antigravity.GetDefaultUserAgentVersion})
 }
 
 // provideQuotaSettings binds shared quota JSON reads to the Ops runtime parser.

@@ -22,10 +22,9 @@ const (
 
 	// These canonical labels let request preparation and tier policy compare
 	// recognized values after normalization. The fast alias produces
-	// ServiceTierPriority; flex and ultrafast retain their respective labels.
+	// ServiceTierPriority; ultrafast retains its canonical label.
 	ServiceTierPriority  = "priority"  // priority wire value
 	ServiceTierUltrafast = "ultrafast" // ultrafast wire value
-	ServiceTierFlex      = "flex"      // flex wire value
 )
 
 // InvalidServiceTierError reports an invalid service_tier that request
@@ -53,7 +52,7 @@ func NormalizeServiceTier(raw string) *string {
 		value = "priority"
 	}
 	switch value {
-	case "priority", "flex", "auto", "default", "scale", ServiceTierUltrafast:
+	case "priority", "auto", "default", "scale", ServiceTierUltrafast:
 		return &value
 	default:
 		return nil
@@ -63,7 +62,7 @@ func NormalizeServiceTier(raw string) *string {
 // Error formats the invalid-value description and accepted-label hint for
 // request handlers.
 func (e *InvalidServiceTierError) Error() string {
-	return fmt.Sprintf("invalid service_tier %q: must be one of auto, default, fast, flex, priority, scale, ultrafast", e.Value)
+	return fmt.Sprintf("invalid service_tier %q: must be one of auto, default, fast, priority, scale, ultrafast", e.Value)
 }
 
 // boundInvalidOpenAIServiceTierValue caps raw at 64 bytes and appends an ellipsis

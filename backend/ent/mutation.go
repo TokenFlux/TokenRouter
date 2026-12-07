@@ -21023,6 +21023,8 @@ type GroupMutation struct {
 	openai_fast_allowed_tiers               *[]string
 	appendopenai_fast_allowed_tiers         []string
 	openai_fast_disallowed_action           *string
+	anthropic_fast_policy                   *string
+	anthropic_context_1m_policy             *string
 	force_openai_fast                       *bool
 	require_oauth_only                      *bool
 	require_privacy_set                     *bool
@@ -22627,6 +22629,78 @@ func (m *GroupMutation) ResetOpenaiFastDisallowedAction() {
 	m.openai_fast_disallowed_action = nil
 }
 
+// SetAnthropicFastPolicy sets the "anthropic_fast_policy" field.
+func (m *GroupMutation) SetAnthropicFastPolicy(s string) {
+	m.anthropic_fast_policy = &s
+}
+
+// AnthropicFastPolicy returns the value of the "anthropic_fast_policy" field in the mutation.
+func (m *GroupMutation) AnthropicFastPolicy() (r string, exists bool) {
+	v := m.anthropic_fast_policy
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAnthropicFastPolicy returns the old "anthropic_fast_policy" field's value of the Group entity.
+// If the Group object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GroupMutation) OldAnthropicFastPolicy(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAnthropicFastPolicy is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAnthropicFastPolicy requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAnthropicFastPolicy: %w", err)
+	}
+	return oldValue.AnthropicFastPolicy, nil
+}
+
+// ResetAnthropicFastPolicy resets all changes to the "anthropic_fast_policy" field.
+func (m *GroupMutation) ResetAnthropicFastPolicy() {
+	m.anthropic_fast_policy = nil
+}
+
+// SetAnthropicContext1mPolicy sets the "anthropic_context_1m_policy" field.
+func (m *GroupMutation) SetAnthropicContext1mPolicy(s string) {
+	m.anthropic_context_1m_policy = &s
+}
+
+// AnthropicContext1mPolicy returns the value of the "anthropic_context_1m_policy" field in the mutation.
+func (m *GroupMutation) AnthropicContext1mPolicy() (r string, exists bool) {
+	v := m.anthropic_context_1m_policy
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAnthropicContext1mPolicy returns the old "anthropic_context_1m_policy" field's value of the Group entity.
+// If the Group object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GroupMutation) OldAnthropicContext1mPolicy(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAnthropicContext1mPolicy is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAnthropicContext1mPolicy requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAnthropicContext1mPolicy: %w", err)
+	}
+	return oldValue.AnthropicContext1mPolicy, nil
+}
+
+// ResetAnthropicContext1mPolicy resets all changes to the "anthropic_context_1m_policy" field.
+func (m *GroupMutation) ResetAnthropicContext1mPolicy() {
+	m.anthropic_context_1m_policy = nil
+}
+
 // SetForceOpenaiFast sets the "force_openai_fast" field.
 func (m *GroupMutation) SetForceOpenaiFast(b bool) {
 	m.force_openai_fast = &b
@@ -23416,7 +23490,7 @@ func (m *GroupMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *GroupMutation) Fields() []string {
-	fields := make([]string, 0, 44)
+	fields := make([]string, 0, 46)
 	if m.created_at != nil {
 		fields = append(fields, group.FieldCreatedAt)
 	}
@@ -23515,6 +23589,12 @@ func (m *GroupMutation) Fields() []string {
 	}
 	if m.openai_fast_disallowed_action != nil {
 		fields = append(fields, group.FieldOpenaiFastDisallowedAction)
+	}
+	if m.anthropic_fast_policy != nil {
+		fields = append(fields, group.FieldAnthropicFastPolicy)
+	}
+	if m.anthropic_context_1m_policy != nil {
+		fields = append(fields, group.FieldAnthropicContext1mPolicy)
 	}
 	if m.force_openai_fast != nil {
 		fields = append(fields, group.FieldForceOpenaiFast)
@@ -23623,6 +23703,10 @@ func (m *GroupMutation) Field(name string) (ent.Value, bool) {
 		return m.OpenaiFastAllowedTiers()
 	case group.FieldOpenaiFastDisallowedAction:
 		return m.OpenaiFastDisallowedAction()
+	case group.FieldAnthropicFastPolicy:
+		return m.AnthropicFastPolicy()
+	case group.FieldAnthropicContext1mPolicy:
+		return m.AnthropicContext1mPolicy()
 	case group.FieldForceOpenaiFast:
 		return m.ForceOpenaiFast()
 	case group.FieldRequireOauthOnly:
@@ -23720,6 +23804,10 @@ func (m *GroupMutation) OldField(ctx context.Context, name string) (ent.Value, e
 		return m.OldOpenaiFastAllowedTiers(ctx)
 	case group.FieldOpenaiFastDisallowedAction:
 		return m.OldOpenaiFastDisallowedAction(ctx)
+	case group.FieldAnthropicFastPolicy:
+		return m.OldAnthropicFastPolicy(ctx)
+	case group.FieldAnthropicContext1mPolicy:
+		return m.OldAnthropicContext1mPolicy(ctx)
 	case group.FieldForceOpenaiFast:
 		return m.OldForceOpenaiFast(ctx)
 	case group.FieldRequireOauthOnly:
@@ -23981,6 +24069,20 @@ func (m *GroupMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetOpenaiFastDisallowedAction(v)
+		return nil
+	case group.FieldAnthropicFastPolicy:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAnthropicFastPolicy(v)
+		return nil
+	case group.FieldAnthropicContext1mPolicy:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAnthropicContext1mPolicy(v)
 		return nil
 	case group.FieldForceOpenaiFast:
 		v, ok := value.(bool)
@@ -24338,6 +24440,12 @@ func (m *GroupMutation) ResetField(name string) error {
 		return nil
 	case group.FieldOpenaiFastDisallowedAction:
 		m.ResetOpenaiFastDisallowedAction()
+		return nil
+	case group.FieldAnthropicFastPolicy:
+		m.ResetAnthropicFastPolicy()
+		return nil
+	case group.FieldAnthropicContext1mPolicy:
+		m.ResetAnthropicContext1mPolicy()
 		return nil
 	case group.FieldForceOpenaiFast:
 		m.ResetForceOpenaiFast()

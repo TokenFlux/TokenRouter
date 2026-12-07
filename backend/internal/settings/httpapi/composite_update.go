@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"maps"
 	"net/http"
 	"reflect"
@@ -1974,13 +1973,6 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 
 	payload := buildSystemSettingsResponse(updatedSettings, updatedPaymentCfg, updatedDefaultSubscriptions, h.settingService.IsTotpEncryptionKeyConfigured())
 	payload.OpsMonitoringEnabled = updatedSettings.OpsMonitoringEnabled
-	// Log optional policy read failures after commit and keep the response's
-	// policy field absent; this read cannot undo the already persisted settings batch.
-	if fastPolicy, err := h.settingService.GetOpenAIFastPolicySettings(c.Request.Context()); err != nil {
-		slog.Error("openai_fast_policy_settings_get_failed", "error", err)
-	} else if fastPolicy != nil {
-		payload.OpenAIFastPolicySettings = openaiFastPolicySettingsToDTO(fastPolicy)
-	}
 
 	httpx.Success(c, systemSettingsResponseData(payload, updatedAuthSourceDefaults))
 }

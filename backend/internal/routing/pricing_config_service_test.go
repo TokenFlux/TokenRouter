@@ -705,7 +705,7 @@ func TestGetConfigModelPricing_EntryPointNestedCopies(t *testing.T) {
 		PriceMultiplier:              testPtrFloat64(1.2),
 		FastModeMultiplier:           testPtrFloat64(3),
 		FastMultiplier:               testPtrFloat64(4),
-		FlexMultiplier:               testPtrFloat64(0.5),
+		UltrafastMultiplier:          testPtrFloat64(6),
 		MaxReasoningEffortMultiplier: testPtrFloat64(2),
 		InputPrice:                   testPtrFloat64(1),
 		OutputPrice:                  testPtrFloat64(2),
@@ -756,7 +756,7 @@ func TestGetConfigModelPricing_EntryPointNestedCopies(t *testing.T) {
 			result.Models[0] = "edited"
 			for _, amount := range []*float64{
 				result.PriceMultiplier, result.FastModeMultiplier, result.FastMultiplier,
-				result.FlexMultiplier, result.MaxReasoningEffortMultiplier,
+				result.UltrafastMultiplier, result.MaxReasoningEffortMultiplier,
 				result.InputPrice, result.OutputPrice, result.CacheWritePrice,
 				result.CacheWrite1hPrice, result.ImageInputPrice, result.ImageOutputPrice,
 				result.PerRequestPrice, result.Intervals[0].InputPrice, result.Intervals[0].OutputPrice,

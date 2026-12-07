@@ -92,7 +92,7 @@ func (r *Runtime) buildVertexRequest(ctx context.Context, output HTTPBoundary, t
 			return gatewayadapter.ExecutionProtocolRecord(target).VertexLocation(model)
 		},
 		Policy: func(ctx context.Context, header string) (map[string]struct{}, error) {
-			policy := r.evaluateBeta(ctx, target, header, model)
+			policy := r.evaluateBeta(ctx, header, anthropic.HasFastSpeed(body))
 			if policy.BlockErr != nil {
 				return nil, policy.BlockErr
 			}
@@ -154,7 +154,7 @@ func (r *Runtime) buildPassthroughRequest(ctx context.Context, output HTTPBounda
 		return anthropic.ClaudeAPIURL, nil
 	}
 	options.OriginalPolicy = func(ctx context.Context, header, model string) (map[string]struct{}, error) {
-		policy := r.evaluateBeta(ctx, target, header, model)
+		policy := r.evaluateBeta(ctx, header, anthropic.HasFastSpeed(body))
 		if policy.BlockErr != nil {
 			return nil, policy.BlockErr
 		}
@@ -264,14 +264,14 @@ func (r *Runtime) requestOptions(ctx context.Context, output HTTPBoundary, state
 		return fingerprint, mimic
 	}
 	options.FilterSet = func(ctx context.Context) map[string]struct{} {
-		return r.betaFilters(ctx, state, target, model)
+		return r.betaFilters(ctx, state)
 	}
 	options.BetaOverride = func() (string, bool) {
 		return gatewayadapter.BindExecutionHeaderValue(ctx, target)("anthropic-beta")
 	}
 	options.CheckFastBeta = func(ctx context.Context) error {
 		//nolint:revive // checkBetaTokens returns a concrete pointer; returning a nil pointer directly would produce a non-nil error interface.
-		if err := r.checkBetaTokens(ctx, []string{anthropic.BetaFastMode}, target, model); err != nil {
+		if err := r.checkBetaTokens(ctx, []string{anthropic.BetaFastMode}); err != nil {
 			return err
 		}
 		return nil
@@ -347,19 +347,16 @@ func (r *Runtime) countOptions(ctx context.Context, output HTTPBoundary, state *
 	return options
 }
 
-// checkBetaTokens returns the block error for resolved tokens under current
-// provider policy. Missing settings, empty token input, and failed settings
-// reads return nil while construction continues its remaining beta rules.
-func (r *Runtime) checkBetaTokens(ctx context.Context, tokens []string, target *gatewayadapter.ExecutionProvider, model string) *anthropic.BetaBlockedError {
-	if r.dependencies.Settings == nil || len(tokens) == 0 {
+// checkBetaTokens returns the block error for resolved tokens under the
+// admitted group's Anthropic beta policy. Empty token input returns nil while
+// construction continues its remaining beta rules.
+func (r *Runtime) checkBetaTokens(ctx context.Context, tokens []string) *anthropic.BetaBlockedError {
+	if len(tokens) == 0 {
 		return nil
 	}
-	settings, err := r.dependencies.Settings.GetBetaPolicySettings(ctx)
-	// An unavailable beta settings read supplies no block result here,
-	// letting the upstream builder continue with its platform token
-	// preparation rules.
-	if err != nil || settings == nil {
-		return nil
-	}
-	return anthropic.CheckBetaPolicyBlockForTokens(gatewayadapter.AnthropicBetaPolicy(settings), tokens, target.View().IsOAuth(), target.View().IsBedrock(), model)
+	settings := gatewayadapter.GroupAnthropicSettings(ctx)
+	return anthropic.CheckGroupBetaPolicyBlockForTokens(anthropic.GroupBetaPolicy{
+		FastPolicy:      settings.FastPolicy,
+		Context1MPolicy: settings.Context1MPolicy,
+	}, tokens)
 }

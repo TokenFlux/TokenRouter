@@ -204,13 +204,12 @@ export default {
     fastModePolicyLabel: 'Fast mode policy',
     fastModePolicy: {
       followRequest: 'Follow request',
-      followRequestHint:
-        'Use the tier requested by the client, subject to group and system policies.',
+      followRequestHint: 'Use the tier requested by the client, subject to group policies.',
       forceOn: 'Force Fast on',
-      forceOnHint: 'Request Fast on supported OpenAI or Claude requests, subject to system policy.',
+      forceOnHint: 'Request Fast on supported OpenAI or Claude requests, subject to group policy.',
       forceUltrafast: 'Force Ultrafast on',
       forceUltrafastHint:
-        'Request Ultrafast for OpenAI models with Ultrafast pricing, subject to system policy and group settings that turn acceleration off.',
+        'Request Ultrafast for OpenAI models with Ultrafast pricing, subject to group policy.',
       forceOff: 'Force Fast off',
       forceOffHint: 'Turn off Fast and Ultrafast for OpenAI requests and Fast for Claude requests.',
     },
@@ -581,7 +580,6 @@ export default {
     serviceTier: 'Service tier',
     serviceTierPriority: 'Fast',
     serviceTierUltrafast: 'Ultrafast',
-    serviceTierFlex: 'Flex',
     serviceTierStandard: 'Standard',
     rate: 'Rate',
     original: 'Original',

@@ -90,9 +90,9 @@ func ResolveOpenAIUpstreamOriginatorForClient(read func() string, official bool,
 // validating the new hint.
 //
 // Only nonblank models without hint delimiters can be encoded. Recognized
-// priority, flex, and ultrafast tiers are included after normalization; other
-// values produce a model-only hint. Invalid HTTP header values leave the old
-// hint cleared rather than advertising stale routing data.
+// priority and ultrafast tiers are included after normalization; other values
+// produce a model-only hint. Invalid HTTP header values leave the old hint
+// cleared rather than advertising stale routing data.
 func SetOpenAICodexRoutingHint(headers http.Header, provider *gatewayprovider.ExecutionProvider, model string, serviceTier string) {
 	if headers == nil {
 		return
@@ -119,7 +119,7 @@ func SetOpenAICodexRoutingHint(headers http.Header, provider *gatewayprovider.Ex
 	// and other compatibility values omit tier metadata while retaining the
 	// final model.
 	switch canonicalTier {
-	case tierpolicy.OpenAIFastTierPriority, tierpolicy.OpenAIFastTierFlex, tierpolicy.OpenAIFastTierUltrafast:
+	case tierpolicy.OpenAIFastTierPriority, tierpolicy.OpenAIFastTierUltrafast:
 	default:
 		canonicalTier = ""
 	}

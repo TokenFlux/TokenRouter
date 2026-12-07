@@ -512,6 +512,41 @@
           </div>
         </div>
       </SettingsSection>
+      <SettingsSection
+        :title="t('admin.groups.anthropicPolicy.title')"
+        :data-testid="`${mode}-anthropic-policy`"
+      >
+        <div class="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2">
+          <div>
+            <label :for="`${idPrefix}-anthropic-fast-policy`" class="input-label">
+              {{ t('admin.groups.anthropicPolicy.fastPolicy') }}
+            </label>
+            <Select
+              :id="`${idPrefix}-anthropic-fast-policy`"
+              v-model="form.anthropic_fast_policy"
+              data-setting="anthropic_fast_policy"
+              :aria-label="t('admin.groups.anthropicPolicy.fastPolicy')"
+              :options="anthropicFastPolicyOptions"
+              :searchable="false"
+            />
+            <p class="input-hint">{{ t('admin.groups.anthropicPolicy.fastPolicyHint') }}</p>
+          </div>
+          <div>
+            <label :for="`${idPrefix}-anthropic-context-1m-policy`" class="input-label">
+              {{ t('admin.groups.anthropicPolicy.context1mPolicy') }}
+            </label>
+            <Select
+              :id="`${idPrefix}-anthropic-context-1m-policy`"
+              v-model="form.anthropic_context_1m_policy"
+              data-setting="anthropic_context_1m_policy"
+              :aria-label="t('admin.groups.anthropicPolicy.context1mPolicy')"
+              :options="anthropicContext1MPolicyOptions"
+              :searchable="false"
+            />
+            <p class="input-hint">{{ t('admin.groups.anthropicPolicy.context1mPolicyHint') }}</p>
+          </div>
+        </div>
+      </SettingsSection>
       <SettingsSection :title="t('admin.groups.settings.reasoning')">
         <ReasoningEffortPolicyFields
           ref="reasoningRef"
@@ -748,6 +783,19 @@ const fastDisallowedActionOptions = computed(() => [
   { value: 'downgrade', label: t('admin.groups.openaiFast.actionDowngrade') },
   { value: 'block', label: t('admin.groups.openaiFast.actionBlock') },
   { value: 'filter', label: t('admin.groups.openaiFast.actionFilter') },
+])
+// anthropicFastPolicyOptions and anthropicContext1MPolicyOptions provide localized choices for
+// group-scoped Anthropic Fast Mode and 1M context handling.
+const anthropicFastPolicyOptions = computed(() => [
+  { value: 'follow_request', label: t('admin.groups.anthropicPolicy.fastFollowRequest') },
+  { value: 'force_fast', label: t('admin.groups.anthropicPolicy.fastForceFast') },
+  { value: 'filter', label: t('admin.groups.anthropicPolicy.fastFilter') },
+  { value: 'block', label: t('admin.groups.anthropicPolicy.fastBlock') },
+])
+const anthropicContext1MPolicyOptions = computed(() => [
+  { value: 'pass', label: t('admin.groups.anthropicPolicy.context1mPass') },
+  { value: 'filter', label: t('admin.groups.anthropicPolicy.context1mFilter') },
+  { value: 'block', label: t('admin.groups.anthropicPolicy.context1mBlock') },
 ])
 // normalizedAllowedFastTiers, allowPriorityTier, allowUltrafastTier, priorityTierToggleDisabled,
 // ultrafastTierToggleDisabled, and fastDisallowedActionDisabled derive toggle values and disable

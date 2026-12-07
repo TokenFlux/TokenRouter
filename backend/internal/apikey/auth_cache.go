@@ -222,6 +222,10 @@ type APIKeyAuthGroupSnapshot struct {
 	// disallowed accelerated tiers.
 	OpenAIFastAllowedTiers     []string `json:"openai_fast_allowed_tiers"`               // copied permitted accelerated tier set
 	OpenAIFastDisallowedAction string   `json:"openai_fast_disallowed_action,omitempty"` // disallowed accelerated tier action
+	// AnthropicFastPolicy and AnthropicContext1MPolicy carry the group's
+	// Anthropic Fast Mode and 1M Context policies into request admission.
+	AnthropicFastPolicy      string `json:"anthropic_fast_policy,omitempty"`       // configured Anthropic Fast Mode policy
+	AnthropicContext1MPolicy string `json:"anthropic_context_1m_policy,omitempty"` // configured Anthropic 1M Context policy
 	// configured default mapped model.
 	DefaultMappedModel string `json:"default_mapped_model,omitempty"`
 	// copied model-list display configuration.
