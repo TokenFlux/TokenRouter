@@ -136,8 +136,9 @@ func addAnthropicBetaToken(header, token string) string {
 
 // ApplyAnthropicFastMode resolves group and Key Fast policies and returns
 // request bytes plus the header map used for forwarding. Group block rejects
-// client fast requests or Key force-on with BetaBlockedError; group filter or
-// Key force-off removes fast speed and its beta token on Anthropic targets.
+// client fast requests, or Key force-on when the target supports Fast Mode,
+// with BetaBlockedError; group filter or Key force-off removes fast speed and
+// its beta token on Anthropic targets.
 //
 // Enabling Fast Mode requires a direct Anthropic API Key target with group
 // pricing support. Body speed and Fast beta token both count as client Fast
@@ -161,7 +162,8 @@ func ApplyAnthropicFastMode(
 		claude.ContainsBetaToken(claude.GetHeaderRaw(headers, "anthropic-beta"), claude.BetaFastMode)
 
 	if groupPolicy == routing.GroupAnthropicFastPolicyBlock {
-		if fastRequested || keyPolicy == apikey.APIKeyFastModePolicyForceOn {
+		if fastRequested ||
+			(keyPolicy == apikey.APIKeyFastModePolicyForceOn && SupportsAnthropicFastMode(ctx, resolver, provider, model)) {
 			return body, headers, &claude.BetaBlockedError{Message: "beta feature " + claude.BetaFastMode + " is not allowed"}
 		}
 		return body, headers, nil

@@ -79,6 +79,42 @@ func TestClaudeGroupAnthropicFastPolicies(t *testing.T) {
 	require.True(t, claude.ContainsBetaToken(claude.GetHeaderRaw(outHeaders, "anthropic-beta"), claude.BetaFastMode))
 }
 
+// TestClaudeGroupBlockWithAPIKeyForceOnRespectsTargetCapability combines a
+// group block policy with an API Key force-on policy on a non-fast request.
+// Supported direct Anthropic API Key targets reject with BetaBlockedError,
+// while OAuth, setup-token, and non-fast models pass through unaffected.
+func TestClaudeGroupBlockWithAPIKeyForceOnRespectsTargetCapability(t *testing.T) {
+	resolver := fastModeTestResolver()
+	baseCtx := fastModeTestContext(apikey.APIKeyFastModePolicyForceOn, "claude-opus-4-8")
+	blockCtx := requeststate.WithGroup(baseCtx, &routing.Group{
+		ID:                  15,
+		Status:              billingcore.StatusActive,
+		Hydrated:            true,
+		AnthropicFastPolicy: routing.GroupAnthropicFastPolicyBlock,
+	})
+
+	apiKeyProvider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeAPIKey}}
+	_, _, err := gatewayprovider.ApplyAnthropicFastMode(blockCtx, resolver, apiKeyProvider, "claude-opus-4-8", []byte(`{"model":"claude-opus-4-8"}`), http.Header{})
+	require.Error(t, err)
+	var blocked *claude.BetaBlockedError
+	require.ErrorAs(t, err, &blocked)
+
+	oauthProvider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeOAuth}}
+	body, _, err := gatewayprovider.ApplyAnthropicFastMode(blockCtx, resolver, oauthProvider, "claude-opus-4-8", []byte(`{"model":"claude-opus-4-8"}`), http.Header{})
+	require.NoError(t, err)
+	require.False(t, gjson.GetBytes(body, "speed").Exists())
+
+	nonFastCtx := requeststate.WithGroup(fastModeTestContext(apikey.APIKeyFastModePolicyForceOn, "claude-haiku-4-5"), &routing.Group{
+		ID:                  16,
+		Status:              billingcore.StatusActive,
+		Hydrated:            true,
+		AnthropicFastPolicy: routing.GroupAnthropicFastPolicyBlock,
+	})
+	body, _, err = gatewayprovider.ApplyAnthropicFastMode(nonFastCtx, resolver, apiKeyProvider, "claude-haiku-4-5", []byte(`{"model":"claude-haiku-4-5"}`), http.Header{})
+	require.NoError(t, err)
+	require.False(t, gjson.GetBytes(body, "speed").Exists())
+}
+
 // TestClaudeAPIKeyFastModeForceOffIgnoresCapabilityAndCredentialType uses
 // force-off with no price resolver on Anthropic API Key, OAuth, and
 // setup-token targets. Every tested type loses Fast signaling while an

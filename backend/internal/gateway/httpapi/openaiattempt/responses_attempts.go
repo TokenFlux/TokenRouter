@@ -130,13 +130,15 @@ type responsesAttemptBridge struct {
 	// exchange. Heartbeat subtraction makes RetryReady compare
 	// meaningful bytes rather than committed keepalive traffic.
 	writerSizeBeforeForward int
-	// cyberPolicyHandled, wroteFallback, and clientDisconnected retain terminal
-	// effects for this request. Cyber handling is passed to completion capture,
-	// wroteFallback guides failure log severity, and clientDisconnected suppresses
-	// Failed's forward_failed log after client cancellation.
+	// cyberPolicyHandled, wroteFallback, clientDisconnected, and localPolicyDenied
+	// retain terminal effects for this request. Cyber handling is passed to
+	// completion capture, wroteFallback guides failure log severity, and
+	// clientDisconnected or localPolicyDenied suppresses Failed's forward_failed
+	// error log after client cancellation or local policy refusal.
 	// cyberPolicyHandled: current Cyber mark handled. wroteFallback:
 	// missing terminal error supplied. clientDisconnected: client closed request.
-	cyberPolicyHandled, wroteFallback, clientDisconnected bool
+	// localPolicyDenied: local beta policy rejected request.
+	cyberPolicyHandled, wroteFallback, clientDisconnected, localPolicyDenied bool
 	// requestPayloadHash and hasRequestPayloadHash memoize the SHA-256
 	// digest of the immutable admitted body across Cyber policy recording
 	// and synchronous completion capture.
@@ -525,11 +527,11 @@ func (b *responsesAttemptBridge) Switching(failure *textflow.AttemptFailure, swi
 	b.reqLog.Warn("openai.upstream_failover_switching", failoverSwitchFields...)
 }
 
-// OtherFailure presents local capability errors and stops on client
-// disconnections before recording any upstream failure feedback. Disconnected
-// clients retain committed headers or select 499 without degrading provider
-// health scores, and clientDisconnected suppresses Failed's error log while
-// leaving outer partial-usage completion intact.
+// OtherFailure presents local capability or group beta policy errors and stops
+// on client disconnections before recording any upstream failure feedback.
+// Disconnected clients retain committed headers or select 499 without degrading
+// provider health scores, and clientDisconnected or localPolicyDenied suppresses
+// Failed's error log while leaving outer partial-usage completion intact.
 //
 // For remaining errors it records Cyber warnings and scheduling failure, then
 // supplies missing Responses error output. It prefers warning evidence carried
@@ -541,9 +543,12 @@ func (b *responsesAttemptBridge) Switching(failure *textflow.AttemptFailure, swi
 // retained for Failed to choose log severity.
 func (b *responsesAttemptBridge) OtherFailure(err error) {
 	b.clientDisconnected = false
-	// Attribute admission can fail before transport. Present it once and stop
-	// here so a local configuration rejection cannot reduce provider health scores.
-	if routing.IsModelAttributeError(err) {
+	b.localPolicyDenied = false
+	// Attribute admission or group Anthropic beta blocks can fail before
+	// transport. Present the local rejection once and stop here so a policy
+	// refusal cannot record Cyber warnings or reduce provider health scores.
+	if routing.IsModelAttributeError(err) || gatewayhttp.IsAnthropicBetaBlockedError(err) {
+		b.localPolicyDenied = gatewayhttp.IsAnthropicBetaBlockedError(err)
 		b.wroteFallback = b.binding().ensureOpenAIForwardErrorResponse(b.c, *b.streamStarted, err)
 		return
 	}
@@ -587,10 +592,10 @@ func (b *responsesAttemptBridge) OtherFailure(err error) {
 
 // Failed logs the stored Responses forwarding failure at the severity chosen by
 // ShouldLogOpenAIForwardFailureAsWarn. It returns immediately when OtherFailure
-// already logged a client disconnection, preventing duplicate error logs after
-// cancellation.
+// already handled a client disconnection or local beta policy denial, preventing
+// error logs after cancellation or group policy rejection.
 func (b *responsesAttemptBridge) Failed() {
-	if b.clientDisconnected {
+	if b.clientDisconnected || b.localPolicyDenied {
 		return
 	}
 	if gatewayhttp.ShouldLogOpenAIForwardFailureAsWarn(b.c, b.wroteFallback) {
@@ -709,7 +714,7 @@ func (b *responsesAttemptBridge) rebindEscapedStickySession() {
 // returns true so malformed payloads or caller disconnects do not degrade
 // healthy providers.
 func shouldSkipOpenAIAttemptScheduleFailure(err error, statusCode int) bool {
-	if routing.IsModelAttributeError(err) || errors.Is(err, context.Canceled) {
+	if routing.IsModelAttributeError(err) || gatewayhttp.IsAnthropicBetaBlockedError(err) || errors.Is(err, context.Canceled) {
 		return true
 	}
 	if _, ok := errors.AsType[*routing.ReasoningEffortOverLimitError](err); ok {

@@ -17,22 +17,24 @@ import (
 // passthrough preparation can change the returned wire bytes.
 //
 // OriginalPolicy evaluates the supplied model and client beta before FastMode
-// can revise the body or headers. The filtered or overridden beta then gates
-// the body, and fast-mode eligibility is checked when that token remains.
+// can revise the body or headers. The filtered or overridden beta is checked by
+// CheckFinalBeta against group block policies and then gates body sanitization.
 // Authentication replacement follows allowed-header copying, required protocol
-// headers receive defaults, and provider overrides take final precedence. The
-// returned body lets the exchange synchronize parsed input before dispatch.
+// headers receive defaults, and provider overrides apply before filtered group
+// beta tokens are re-stripped from anthropic-beta. The returned body lets the
+// exchange synchronize parsed input before dispatch.
 
 // BuildRequestPassthrough returns an API-key Messages request and its sanitized
 // wire body. Callers provide URL, OriginalPolicy, FastMode, BetaOverride,
-// CheckFastBeta, and ApplyOverrides; policy and fast-mode errors stop
+// CheckFinalBeta, and ApplyOverrides; policy and fast-mode errors stop
 // construction before dispatch.
 //
 // The initial beta-policy evaluation uses the client's model and header, while
-// body sanitization uses the value selected after fast-mode processing and any
-// provider beta override. Allowed headers are copied with wire casing, client
-// credentials are replaced by token, and provider overrides run last. The
-// returned bytes may differ from body and remain available to parsed-input
+// CheckFinalBeta and body sanitization use the value selected after fast-mode
+// processing and any provider beta override. Allowed headers are copied with
+// wire casing, client credentials are replaced by token, and provider overrides
+// apply before filtered group beta tokens are re-stripped from anthropic-beta.
+// The returned bytes may differ from body and remain available to parsed-input
 // synchronization.
 //
 // The request reader and its GetBody snapshots can share prepared input
@@ -55,16 +57,19 @@ func BuildRequestPassthrough(ctx context.Context, body []byte, token string, opt
 		return nil, nil, err
 	}
 	clientBeta := StripBetaTokensWithSet(GetHeaderRaw(clientHeaders, "anthropic-beta"), filterSet)
-	// The provider beta override will replace the forwarded value at final
-	// header application. Use it now so optional body fields match the selected
-	// outbound header.
+	// The provider beta override replaces the forwarded value at final header
+	// application. Re-check group block and filter rules against that override
+	// so optional body fields and headers stay aligned with group policy.
 	if beta, ok := options.BetaOverride(); ok {
 		clientBeta = beta
 	}
-	if ContainsBetaToken(clientBeta, BetaFastMode) {
-		if blockErr := options.CheckFastBeta(ctx); blockErr != nil {
+	if options.CheckFinalBeta != nil && clientBeta != "" {
+		if blockErr := options.CheckFinalBeta(ctx, clientBeta); blockErr != nil {
 			return nil, nil, blockErr
 		}
+	}
+	if len(filterSet) > 0 && clientBeta != "" {
+		clientBeta = StripBetaTokensWithSet(clientBeta, filterSet)
 	}
 	if sanitized, changed := SanitizeAnthropicBodyForBetaTokens(body, clientBeta); changed {
 		body = sanitized
@@ -110,9 +115,17 @@ func BuildRequestPassthrough(ctx context.Context, body []byte, token string, opt
 	}
 
 	// Provider overrides run after forwarded values, policy-selected beta,
-	// credentials, and defaults. Enabled values therefore define the final
-	// header choices retained in this request.
+	// credentials, and defaults. Re-apply group beta drop rules afterward so a
+	// provider anthropic-beta override cannot restore filtered tokens.
 	options.ApplyOverrides(req.Header)
+	if len(filterSet) > 0 {
+		if stripped := StripBetaTokensWithSet(GetHeaderRaw(req.Header, "anthropic-beta"), filterSet); stripped != "" {
+			DeleteHeaderAllForms(req.Header, "anthropic-beta")
+			SetHeaderRaw(req.Header, "anthropic-beta", stripped)
+		} else {
+			DeleteHeaderAllForms(req.Header, "anthropic-beta")
+		}
+	}
 
 	return req, body, nil
 }

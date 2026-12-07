@@ -353,9 +353,9 @@ func (b *openAIMessageAttemptBridge) Switching(failure *textflow.AttemptFailure,
 }
 
 // OtherFailure supplies missing Messages failure output after warning and
-// scheduling observations. A result reporting client disconnection returns
-// after its disconnect log, keeping that path separate from warning handling
-// and fallback output.
+// scheduling observations. Local capability rejections, group Anthropic beta
+// policy denials, and client disconnections stop before Cyber warning recording
+// or provider health feedback so healthy providers are not penalized.
 //
 // Other failures prefer warning evidence from the error chain before recording
 // error text. After those callbacks, communicated-error evidence and the raw
@@ -367,6 +367,16 @@ func (b *openAIMessageAttemptBridge) OtherFailure(err error) {
 	// A mixed-platform native executor can already have delivered a local
 	// capability error. No provider failure or upstream warning follows that refusal.
 	if gatewayhttp.IsResponseCommitted(b.c) && routing.IsModelAttributeError(err) {
+		return
+	}
+	// Group Anthropic beta blocks on mixed-platform Messages routes are local
+	// policy denials; write HTTP 400 once without penalizing healthy providers.
+	if message, ok := gatewayhttp.AnthropicBetaBlockedMessage(err); ok {
+		gatewayhttp.MarkOpsClientBusinessLimited(b.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)
+		if !gatewayhttp.IsResponseCommitted(b.c) && !gatewayhttp.TerminalSSEDelivered(b.c) {
+			b.binding().anthropicStreamingAwareError(b.c, http.StatusBadRequest, "invalid_request_error", message, *b.streamStarted)
+			b.wroteFallback = true
+		}
 		return
 	}
 

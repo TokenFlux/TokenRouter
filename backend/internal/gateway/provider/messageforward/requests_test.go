@@ -1239,3 +1239,198 @@ func TestGatewayService_BuildMessagesAndCountRequests_PrepareNativeReplay(t *tes
 	require.Equal(t, "text", gjson.GetBytes(gotCountPass, "messages.1.content.1.type").String())
 	require.Equal(t, "9007199254740993", gjson.GetBytes(gotCountPass, "nonce").Raw)
 }
+
+// TestBuildCountTokensRequest_EnforcesGroupBetaPolicies exercises ordinary and
+// passthrough counting requests against group block and filter policies.
+// Blocked 1M context tokens return BetaBlockedError (classified for HTTP 400
+// by countAttempt), and passthrough filter removes disallowed beta headers.
+func TestBuildCountTokensRequest_EnforcesGroupBetaPolicies(t *testing.T) {
+	svc := NewRuntime(Dependencies{}, Options{Configured: true})
+	body := []byte(`{"model":"claude-opus-4-6","messages":[{"role":"user","content":"hi"}]}`)
+	apiKeyTarget := newAnthropicAPIKeyPassthroughProviderForBetaTest()
+
+	cBlock := &requestBoundaryFixture{}
+	cBlock.Request = httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", nil)
+	cBlock.Request.Header.Set("Anthropic-Beta", anthropic.BetaContext1M)
+	blockCtx := requeststate.WithGroup(context.Background(), &routing.Group{
+		ID:                       901,
+		Status:                   billing.StatusActive,
+		Hydrated:                 true,
+		AnthropicContext1MPolicy: routing.GroupAnthropicContext1MPolicyBlock,
+	})
+
+	_, _, err := svc.buildCountRequest(blockCtx, cBlock, &AttemptState{}, apiKeyTarget, body, "sk-ant", "apikey", "claude-opus-4-6", false, false)
+	require.Error(t, err)
+	var blocked *anthropic.BetaBlockedError
+	require.ErrorAs(t, err, &blocked)
+	msg, isBlocked := (&countAttempt{}).CountPolicyBlocked(err)
+	require.True(t, isBlocked)
+	require.Contains(t, msg, anthropic.BetaContext1M)
+
+	_, _, err = svc.buildCountRequest(blockCtx, cBlock, &AttemptState{}, apiKeyTarget, body, "sk-ant", "apikey", "", false, true)
+	require.Error(t, err)
+	require.ErrorAs(t, err, &blocked)
+
+	filterCtx := requeststate.WithGroup(context.Background(), &routing.Group{
+		ID:                       902,
+		Status:                   billing.StatusActive,
+		Hydrated:                 true,
+		AnthropicContext1MPolicy: routing.GroupAnthropicContext1MPolicyFilter,
+	})
+	cFilter := &requestBoundaryFixture{}
+	cFilter.Request = httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", nil)
+	cFilter.Request.Header.Set("Anthropic-Beta", anthropic.BetaContext1M+",interleaved-thinking-2025-05-14")
+	req, _, err := svc.buildCountRequest(filterCtx, cFilter, &AttemptState{}, apiKeyTarget, body, "sk-ant", "apikey", "", false, true)
+	require.NoError(t, err)
+	require.False(t, anthropic.ContainsBetaToken(anthropic.GetHeaderRaw(req.Header, "anthropic-beta"), anthropic.BetaContext1M))
+	require.True(t, anthropic.ContainsBetaToken(anthropic.GetHeaderRaw(req.Header, "anthropic-beta"), "interleaved-thinking-2025-05-14"))
+}
+
+// TestBuildRequest_VertexStripsSpeedFromReturnedWireBody builds a native Vertex
+// Messages request containing speed="fast" under default filter policy. The
+// returned wire body must strip speed so partial usage is never billed as Fast.
+func TestBuildRequest_VertexStripsSpeedFromReturnedWireBody(t *testing.T) {
+	svc := NewRuntime(Dependencies{}, Options{Configured: true})
+	c := newVertexBetaTestContext(t, "")
+	ctx := requeststate.WithGroup(context.Background(), &routing.Group{
+		ID:                  903,
+		Status:              billing.StatusActive,
+		Hydrated:            true,
+		AnthropicFastPolicy: routing.GroupAnthropicFastPolicyFilter,
+	})
+	body := []byte(`{"model":"claude-opus-4-6","speed":"fast","max_tokens":32,"messages":[{"role":"user","content":"hi"}]}`)
+	_, wireBody, err := svc.buildRequest(ctx, c, &AttemptState{}, newVertexServiceAccount(405), body, "vertex-tok", "service_account", "claude-opus-4-6@20260218", false, false)
+	require.NoError(t, err)
+	require.False(t, gjson.GetBytes(wireBody, "speed").Exists())
+}
+
+// TestBuildRequest_ProviderBetaOverrideCannotBypassGroupPolicies sets provider
+// header_overrides containing context-1m and fast-mode tokens under groups with
+// block and filter policies. Both ordinary and passthrough builders must reject
+// blocked overrides and strip filtered tokens from the final outbound header.
+func TestBuildRequest_ProviderBetaOverrideCannotBypassGroupPolicies(t *testing.T) {
+	svc := NewRuntime(Dependencies{}, Options{Configured: true})
+	body := []byte(`{"model":"claude-opus-4-6","max_tokens":32,"messages":[{"role":"user","content":"hi"}]}`)
+	overrideProvider := func(beta string, passthrough bool) *gatewayprovider.ExecutionProvider {
+		extra := map[string]any{}
+		if passthrough {
+			extra["anthropic_passthrough"] = true
+		}
+		return &gatewayprovider.ExecutionProvider{
+			Record: providercore.Record{
+				LoadLocation: time.LoadLocation,
+				ID:           910,
+				Platform:     capability.PlatformAnthropic,
+				Type:         capability.ProviderTypeAPIKey,
+				Credentials: map[string]any{
+					"api_key":                 "sk-ant",
+					"header_override_enabled": true,
+					"header_overrides":        map[string]any{"anthropic-beta": beta},
+				},
+				Extra:       extra,
+				Status:      billing.StatusActive,
+				Schedulable: true,
+			},
+		}
+	}
+
+	c := &requestBoundaryFixture{}
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+	blockCtx := requeststate.WithGroup(context.Background(), &routing.Group{
+		ID:                       904,
+		Status:                   billing.StatusActive,
+		Hydrated:                 true,
+		AnthropicContext1MPolicy: routing.GroupAnthropicContext1MPolicyBlock,
+	})
+	_, _, err := svc.buildRequest(blockCtx, c, &AttemptState{}, overrideProvider(anthropic.BetaContext1M, false), body, "sk-ant", "apikey", "claude-opus-4-6", false, false)
+	var blocked *anthropic.BetaBlockedError
+	require.ErrorAs(t, err, &blocked)
+	require.Contains(t, blocked.Message, anthropic.BetaContext1M)
+
+	_, _, err = svc.buildPassthroughRequest(blockCtx, c, &AttemptState{}, overrideProvider(anthropic.BetaContext1M, true), body, "sk-ant")
+	require.ErrorAs(t, err, &blocked)
+
+	filterCtx := requeststate.WithGroup(context.Background(), &routing.Group{
+		ID:                       905,
+		Status:                   billing.StatusActive,
+		Hydrated:                 true,
+		AnthropicFastPolicy:      routing.GroupAnthropicFastPolicyFilter,
+		AnthropicContext1MPolicy: routing.GroupAnthropicContext1MPolicyFilter,
+	})
+	req, _, err := svc.buildRequest(filterCtx, c, &AttemptState{}, overrideProvider(anthropic.BetaFastMode+","+anthropic.BetaContext1M+",interleaved-thinking-2025-05-14", false), body, "sk-ant", "apikey", "claude-opus-4-6", false, false)
+	require.NoError(t, err)
+	finalBeta := anthropic.GetHeaderRaw(req.Header, "anthropic-beta")
+	require.False(t, anthropic.ContainsBetaToken(finalBeta, anthropic.BetaFastMode))
+	require.False(t, anthropic.ContainsBetaToken(finalBeta, anthropic.BetaContext1M))
+	require.True(t, anthropic.ContainsBetaToken(finalBeta, "interleaved-thinking-2025-05-14"))
+
+	reqPass, _, err := svc.buildPassthroughRequest(filterCtx, c, &AttemptState{}, overrideProvider(anthropic.BetaFastMode+","+anthropic.BetaContext1M+",interleaved-thinking-2025-05-14", true), body, "sk-ant")
+	require.NoError(t, err)
+	finalPassBeta := anthropic.GetHeaderRaw(reqPass.Header, "anthropic-beta")
+	require.False(t, anthropic.ContainsBetaToken(finalPassBeta, anthropic.BetaFastMode))
+	require.False(t, anthropic.ContainsBetaToken(finalPassBeta, anthropic.BetaContext1M))
+	require.True(t, anthropic.ContainsBetaToken(finalPassBeta, "interleaved-thinking-2025-05-14"))
+}
+
+// TestConvertedAttemptBuild_EnforcesGroupBetaPoliciesOnBedrockVertexAndDirect
+// exercises convertedAttempt.Build for Bedrock, Vertex, and direct Anthropic
+// targets under group block policies. Fast speed on Bedrock/Vertex and 1M
+// context on direct Anthropic must all return BetaBlockedError before dispatch.
+func TestConvertedAttemptBuild_EnforcesGroupBetaPoliciesOnBedrockVertexAndDirect(t *testing.T) {
+	svc := NewRuntime(Dependencies{}, Options{Configured: true})
+	fastBody := []byte(`{"model":"claude-opus-4-6","speed":"fast","max_tokens":32,"messages":[{"role":"user","content":"hi"}]}`)
+	blockFastCtx := requeststate.WithGroup(context.Background(), &routing.Group{
+		ID:                  906,
+		Status:              billing.StatusActive,
+		Hydrated:            true,
+		AnthropicFastPolicy: routing.GroupAnthropicFastPolicyBlock,
+	})
+
+	bedrockAttempt := &convertedAttempt{
+		s:             svc,
+		c:             &requestBoundaryFixture{Request: httptest.NewRequest(http.MethodPost, "/v1/responses", nil)},
+		state:         &AttemptState{},
+		provider:      &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformAnthropic, Type: capability.ProviderTypeBedrock}},
+		originalModel: "claude-opus-4-6",
+		bedrockRegion: "us-east-1",
+	}
+	_, err := bedrockAttempt.Build(blockFastCtx, fastBody, "us.anthropic.claude-opus-4-6-v1", true, false)
+	var blocked *anthropic.BetaBlockedError
+	require.ErrorAs(t, err, &blocked)
+	require.Contains(t, blocked.Message, anthropic.BetaFastMode)
+
+	vertexAttempt := &convertedAttempt{
+		s:             svc,
+		c:             newVertexBetaTestContext(t, ""),
+		state:         &AttemptState{},
+		provider:      newVertexServiceAccount(406),
+		originalModel: "claude-opus-4-6",
+		token:         "vertex-tok",
+		tokenType:     "service_account",
+	}
+	_, err = vertexAttempt.Build(blockFastCtx, fastBody, "claude-opus-4-6@20260218", true, false)
+	require.ErrorAs(t, err, &blocked)
+	require.Contains(t, blocked.Message, anthropic.BetaFastMode)
+
+	block1MCtx := requeststate.WithGroup(context.Background(), &routing.Group{
+		ID:                       907,
+		Status:                   billing.StatusActive,
+		Hydrated:                 true,
+		AnthropicContext1MPolicy: routing.GroupAnthropicContext1MPolicyBlock,
+	})
+	directReq := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	directReq.Header.Set("Anthropic-Beta", anthropic.BetaContext1M)
+	directAttempt := &convertedAttempt{
+		s:             svc,
+		c:             &requestBoundaryFixture{Request: directReq},
+		state:         &AttemptState{},
+		provider:      newAnthropicAPIKeyPassthroughProviderForBetaTest(),
+		originalModel: "claude-opus-4-6",
+		token:         "sk-ant",
+		tokenType:     "apikey",
+	}
+	_, err = directAttempt.Build(block1MCtx, []byte(`{"model":"claude-opus-4-6","max_tokens":32,"messages":[{"role":"user","content":"hi"}]}`), "claude-opus-4-6", true, false)
+	require.ErrorAs(t, err, &blocked)
+	require.Contains(t, blocked.Message, anthropic.BetaContext1M)
+}

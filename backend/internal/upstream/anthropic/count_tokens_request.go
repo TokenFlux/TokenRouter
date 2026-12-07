@@ -26,14 +26,16 @@ import (
 
 // BuildCountTokensRequestPassthrough prepares an API-key counting request using
 // the endpoint supplied by options.URL. Its body removes deferred-tool cache
-// markers and generation fields, then applies the beta-dependent field rules
-// selected from client headers and the provider override.
+// markers and generation fields, then applies group beta policy and
+// beta-dependent field rules selected from client headers and the provider
+// override.
 //
 // Allowed client headers keep their wire casing and authentication uses token.
 // Canonical Header.Get checks select content-type and protocol-version defaults
-// after raw header forwarding. Provider overrides run last. Callers supply URL,
-// BetaOverride, and ApplyOverrides; the request retains its prepared body under
-// ctx.
+// after raw header forwarding. Provider overrides apply before filtered group
+// beta tokens are re-stripped from anthropic-beta. Callers supply URL,
+// OriginalPolicy, BetaOverride, CheckFinalBeta, and ApplyOverrides; the request
+// retains its prepared body under ctx.
 //
 // The request reader and its GetBody snapshots can share prepared input
 // storage. Callers keep those bytes unchanged while the transport can still
@@ -44,20 +46,35 @@ func BuildCountTokensRequestPassthrough(ctx context.Context, body []byte, token 
 	if err != nil {
 		return nil, err
 	}
-	body = SanitizeCountTokensRequestBody(body)
-
-	// Count-token bodies still contain optional beta-gated inputs. Use the
-	// selected header before request construction so those fields follow
-	// outbound feature eligibility.
 	clientBeta := ""
 	if options.ClientHeaders != nil {
 		clientBeta = GetHeaderRaw(options.ClientHeaders, "anthropic-beta")
 	}
-	// An enabled provider beta override becomes the final header during
-	// override application. Sanitize against that value to align optional
-	// fields with the sent request.
+	// Evaluate group beta policy before sanitizing generation fields so blocked
+	// client headers or fast speed fail early and filtered tokens are dropped.
+	var filterSet map[string]struct{}
+	if options.OriginalPolicy != nil {
+		model := strings.TrimSpace(gjson.GetBytes(body, "model").String())
+		filterSet, err = options.OriginalPolicy(ctx, clientBeta, model)
+		if err != nil {
+			return nil, err
+		}
+		clientBeta = StripBetaTokensWithSet(clientBeta, filterSet)
+	}
+	body = SanitizeCountTokensRequestBody(body)
+
+	// An enabled provider beta override replaces the forwarded header; check
+	// group block and filter rules against that override before body cleanup.
 	if beta, ok := options.BetaOverride(); ok {
 		clientBeta = beta
+	}
+	if options.CheckFinalBeta != nil && clientBeta != "" {
+		if blockErr := options.CheckFinalBeta(ctx, clientBeta); blockErr != nil {
+			return nil, blockErr
+		}
+	}
+	if len(filterSet) > 0 && clientBeta != "" {
+		clientBeta = StripBetaTokensWithSet(clientBeta, filterSet)
 	}
 	if sanitized, changed := SanitizeAnthropicBodyForBetaTokens(body, clientBeta); changed {
 		body = sanitized
@@ -80,6 +97,12 @@ func BuildCountTokensRequestPassthrough(ctx context.Context, body []byte, token 
 			}
 		}
 	}
+	if len(filterSet) > 0 {
+		DeleteHeaderAllForms(req.Header, "anthropic-beta")
+		if clientBeta != "" {
+			SetHeaderRaw(req.Header, "anthropic-beta", clientBeta)
+		}
+	}
 
 	req.Header.Del("authorization")
 	req.Header.Del("x-api-key")
@@ -98,9 +121,17 @@ func BuildCountTokensRequestPassthrough(ctx context.Context, body []byte, token 
 	}
 
 	// Provider values apply after forwarded headers, replacement credentials,
-	// and protocol defaults, so the configured header choices are the ones sent
-	// by the caller.
+	// and protocol defaults. Re-apply group beta drop rules afterward so a
+	// provider anthropic-beta override cannot restore filtered tokens.
 	options.ApplyOverrides(req.Header)
+	if len(filterSet) > 0 {
+		if stripped := StripBetaTokensWithSet(GetHeaderRaw(req.Header, "anthropic-beta"), filterSet); stripped != "" {
+			DeleteHeaderAllForms(req.Header, "anthropic-beta")
+			SetHeaderRaw(req.Header, "anthropic-beta", stripped)
+		} else {
+			DeleteHeaderAllForms(req.Header, "anthropic-beta")
+		}
+	}
 
 	return req, nil
 }
@@ -176,11 +207,19 @@ func BuildCountTokensRequest(ctx context.Context, body []byte, token, tokenType,
 		tokenType, mimicClaudeCode, modelID, clientHeaders, body, ctEffectiveDropSet, options.InjectAPIKeyBeta,
 	)
 
-	// An enabled provider beta override becomes the final header during
-	// override application. Sanitize against that value to align optional
-	// fields with the sent request.
+	// An enabled provider beta override replaces the forwarded header; check
+	// group block and filter rules against that override before body cleanup.
 	if beta, ok := options.BetaOverride(); ok {
 		finalBetaHeader, finalBetaShouldSet = beta, true
+	}
+	if options.CheckFinalBeta != nil && finalBetaHeader != "" {
+		if blockErr := options.CheckFinalBeta(ctx, finalBetaHeader); blockErr != nil {
+			return nil, nil, blockErr
+		}
+	}
+	if len(ctEffectiveDropSet) > 0 && finalBetaHeader != "" {
+		finalBetaHeader = StripBetaTokensWithSet(finalBetaHeader, ctEffectiveDropSet)
+		finalBetaShouldSet = finalBetaHeader != ""
 	}
 
 	if sanitized, changed := SanitizeAnthropicBodyForBetaTokens(body, finalBetaHeader); changed {
@@ -259,9 +298,18 @@ func BuildCountTokensRequest(ctx context.Context, body []byte, token, tokenType,
 	}
 
 	// Enabled provider values receive precedence after client forwarding,
-	// cached fingerprint headers, protocol defaults, and mimic selection,
-	// completing the headers seen by Capture.
+	// cached fingerprint headers, protocol defaults, and mimic selection.
+	// Re-apply group beta drop rules afterward so provider overrides cannot
+	// restore filtered tokens before Capture.
 	options.ApplyOverrides(req.Header)
+	if len(ctEffectiveDropSet) > 0 {
+		if stripped := StripBetaTokensWithSet(GetHeaderRaw(req.Header, "anthropic-beta"), ctEffectiveDropSet); stripped != "" {
+			DeleteHeaderAllForms(req.Header, "anthropic-beta")
+			SetHeaderRaw(req.Header, "anthropic-beta", stripped)
+		} else {
+			DeleteHeaderAllForms(req.Header, "anthropic-beta")
+		}
+	}
 
 	if options.Capture != nil {
 		options.Capture(req, body)

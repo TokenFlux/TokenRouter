@@ -70,20 +70,21 @@ type RequestOptions struct {
 	// passthrough is disabled for ordinary OAuth builders.
 	Forwarding func(context.Context) (bool, bool)
 	// FilterSet supplies the current beta drop set for ordinary Messages and
-	// counting. Those builders require the callback. Messages passthrough uses
-	// OriginalPolicy; passthrough counting does not invoke a policy callback.
+	// counting. Those builders require the callback; passthrough paths use
+	// OriginalPolicy.
 	FilterSet func(context.Context) map[string]struct{}
 	// BetaOverride returns the provider's beta value and presence flag before
 	// body sanitization. Callers keep it consistent with the beta value later
 	// applied by ApplyOverrides so optional fields follow the final header.
 	BetaOverride func() (string, bool)
-	// CheckFastBeta checks eligibility when the selected Messages beta contains
-	// fast mode. Its error ends request preparation; counting paths do not run
-	// this check.
-	CheckFastBeta func(context.Context) error
+	// CheckFinalBeta validates the resolved outbound beta header against group
+	// block policies before body sanitization and dispatch. Returning an error
+	// ends request preparation on both Messages and counting paths.
+	CheckFinalBeta func(context.Context, string) error
 	// ApplyOverrides applies enabled provider headers after authentication and
 	// platform defaults. Every builder requires this callback; configured
-	// values receive final header precedence.
+	// values receive final header precedence except for filtered group beta
+	// tokens, which builders re-strip from anthropic-beta afterward.
 	ApplyOverrides func(http.Header)
 	// Debug receives the completed ordinary Messages request, body, and
 	// diagnostic fields when configured. Its inputs remain borrowed during this
@@ -109,17 +110,18 @@ func SetAPIKeyAuthHeader(header http.Header, bearer bool, token string) {
 
 // BuildRequest returns a Messages request and the exact prepared body backing
 // its HTTP reader. Callers provide URL, FastMode, FilterSet, BetaOverride,
-// CheckFastBeta, and ApplyOverrides for the paths that invoke them. Model and
+// CheckFinalBeta, and ApplyOverrides for the paths that invoke them. Model and
 // stream values select beta and mimic behavior; ctx is attached to the request.
 //
 // Cache read failure during OAuth fingerprint selection creates an identity
 // from client headers and defaults; cache write failures remain diagnostic.
 // Metadata rewriting stays independent of fingerprint header forwarding.
 // Billing version and session alignment use the rewritten identity before
-// capture. The selected provider beta override governs body sanitization, while
-// later provider overrides take precedence over the assembled headers. Debug
-// and Capture run after these preparation steps and before the caller
-// dispatches the request.
+// capture. The selected provider beta override governs body sanitization after
+// group block and filter checks, while later provider overrides take precedence
+// over assembled headers except for filtered group beta tokens re-stripped from
+// anthropic-beta. Debug and Capture run after these preparation steps and
+// before the caller dispatches the request.
 //
 // The request reader and its GetBody snapshots can share prepared input
 // storage. Callers keep those bytes unchanged while the transport can still
@@ -191,15 +193,20 @@ func BuildRequest(ctx context.Context, body []byte, token, tokenType, modelID st
 	)
 
 	// Sanitize against the provider override because it becomes the outbound
-	// beta header; using another value can leave fields the upstream schema
-	// rejects.
+	// beta header; group block and filter policies still govern overridden tokens
+	// so provider overrides cannot bypass group restrictions.
 	if beta, ok := options.BetaOverride(); ok {
-		finalBetaHeader, finalBetaShouldSet = beta, true
+		finalBetaHeader = beta
+		finalBetaShouldSet = true
 	}
-	if ContainsBetaToken(finalBetaHeader, BetaFastMode) {
-		if blockErr := options.CheckFastBeta(ctx); blockErr != nil {
+	if options.CheckFinalBeta != nil && finalBetaHeader != "" {
+		if blockErr := options.CheckFinalBeta(ctx, finalBetaHeader); blockErr != nil {
 			return nil, nil, blockErr
 		}
+	}
+	if len(effectiveDropSet) > 0 && finalBetaHeader != "" {
+		finalBetaHeader = StripBetaTokensWithSet(finalBetaHeader, effectiveDropSet)
+		finalBetaShouldSet = finalBetaHeader != ""
 	}
 
 	if sanitized, changed := SanitizeAnthropicBodyForBetaTokens(body, finalBetaHeader); changed {
@@ -281,9 +288,17 @@ func BuildRequest(ctx context.Context, body []byte, token, tokenType, modelID st
 	}
 
 	// Provider header values are applied after forwarding, cached identity, and
-	// platform defaults, giving enabled overrides the final values captured for
-	// dispatch.
+	// platform defaults. Re-apply group beta drop rules afterward so a provider
+	// anthropic-beta override cannot restore filtered tokens.
 	options.ApplyOverrides(req.Header)
+	if len(effectiveDropSet) > 0 {
+		if stripped := StripBetaTokensWithSet(GetHeaderRaw(req.Header, "anthropic-beta"), effectiveDropSet); stripped != "" {
+			DeleteHeaderAllForms(req.Header, "anthropic-beta")
+			SetHeaderRaw(req.Header, "anthropic-beta", stripped)
+		} else {
+			DeleteHeaderAllForms(req.Header, "anthropic-beta")
+		}
+	}
 
 	if options.Debug != nil {
 		options.Debug(req, body, map[string]string{"url": req.URL.String(), "token_type": tokenType, "mimic_claude_code": strconv.FormatBool(mimicClaudeCode), "fingerprint_applied": strconv.FormatBool(fingerprint != nil), "enable_fp": strconv.FormatBool(enableFP), "enable_mpt": strconv.FormatBool(enableMPT)})

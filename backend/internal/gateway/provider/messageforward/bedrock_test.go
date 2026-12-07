@@ -29,6 +29,12 @@ type bedrockCaptureTransport struct {
 	bodies [][]byte // captured outbound Bedrock request bodies
 }
 
+// stubBedrockGroupPolicies serves one static group policy view for Bedrock
+// compatibility unit tests.
+type stubBedrockGroupPolicies struct {
+	view *routing.GroupPolicyView // returned policy snapshot for every group ID
+}
+
 // Do delegates to DoWithTLS with a nil TLS fingerprint profile.
 func (t *bedrockCaptureTransport) Do(req *http.Request, proxyURL string, providerID int64, providerConcurrency int) (*http.Response, error) {
 	return t.DoWithTLS(req, proxyURL, providerID, providerConcurrency, nil)
@@ -268,4 +274,110 @@ func TestBedrockAttempt_PrepareNativeReplay(t *testing.T) {
 	require.Equal(t, "Bedrock canonical thought.", gjson.GetBytes(transportOn.bodies[0], "messages.1.content.0.thinking").String())
 	require.Equal(t, "text", gjson.GetBytes(transportOn.bodies[0], "messages.1.content.1.type").String())
 	require.Contains(t, gjson.GetBytes(transportOn.bodies[0], "messages.0.content").String(), "trc1:plain:literal")
+}
+
+// GetGroupPolicy returns the configured policy snapshot without lookup errors.
+func (s stubBedrockGroupPolicies) GetGroupPolicy(context.Context, int64) (*routing.GroupPolicyView, error) {
+	return s.view, nil
+}
+
+// TestBedrockAttempt_StripsFastSpeedOnNativeMessages forwards a native Bedrock
+// Messages request containing speed="fast" under the default filter policy. The
+// outbound Bedrock payload omits the unsupported speed field so AWS does not
+// reject the request body.
+func TestBedrockAttempt_StripsFastSpeedOnNativeMessages(t *testing.T) {
+	transport := &bedrockCaptureTransport{}
+	svc := NewRuntime(Dependencies{Transport: transport}, Options{ResponseReadLimit: 1 << 20})
+	provider := &gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{
+			LoadLocation: time.LoadLocation,
+			ID:           710,
+			Name:         "bedrock-speed-strip",
+			Platform:     capability.PlatformAnthropic,
+			Type:         capability.ProviderTypeBedrock,
+			Credentials: map[string]any{
+				"auth_mode":  "apikey",
+				"api_key":    "bedrock-key",
+				"aws_region": "us-east-1",
+			},
+		},
+	}
+
+	boundary, err := newPrivateHTTPFixture(httptest.NewRecorder())
+	require.NoError(t, err)
+	boundary.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	boundary.Request.Header.Set("anthropic-beta", anthropic.BetaFastMode)
+
+	fastBody := []byte(`{"model":"claude-opus-4-6","max_tokens":64,"speed":"fast","messages":[{"role":"user","content":"hi"}]}`)
+	_, err = svc.bedrock(context.Background(), boundary, &AttemptState{}, provider, &requeststate.ParsedRequest{
+		Body:  requeststate.NewRequestBodyRef(fastBody),
+		Model: "claude-opus-4-6",
+	}, time.Now())
+	require.NoError(t, err)
+	require.Len(t, transport.bodies, 1)
+	require.False(t, gjson.GetBytes(transport.bodies[0], "speed").Exists())
+}
+
+// TestPrepareBedrockCompatibility_PreservesBlockedBetaTokens enables Bedrock CC
+// compatibility alongside group block policies for Fast Mode and 1M Context.
+// Header preparation retains blocked tokens so downstream bedrockBetaTokens
+// rejects the request with BetaBlockedError instead of silently stripping them.
+func TestPrepareBedrockCompatibility_PreservesBlockedBetaTokens(t *testing.T) {
+	groupID := int64(42)
+	svc := NewRuntime(Dependencies{
+		GroupPolicies: stubBedrockGroupPolicies{
+			view: &routing.GroupPolicyView{
+				GroupRoutingPolicy: routing.GroupRoutingPolicy{
+					FeaturesConfig: map[string]any{"bedrock_cc_compat": true},
+				},
+			},
+		},
+	}, Options{})
+	provider := &gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{
+			LoadLocation: time.LoadLocation,
+			Platform:     capability.PlatformAnthropic,
+			Type:         capability.ProviderTypeBedrock,
+		},
+	}
+
+	t.Run("preserves blocked fast-mode header token", func(t *testing.T) {
+		ctx := requeststate.WithGroup(context.Background(), &routing.Group{
+			ID:                  groupID,
+			Status:              billing.StatusActive,
+			Hydrated:            true,
+			AnthropicFastPolicy: routing.GroupAnthropicFastPolicyBlock,
+		})
+		headers := http.Header{"Anthropic-Beta": []string{anthropic.BetaFastMode}}
+		body := []byte(`{"messages":[{"role":"user","content":"hi"}]}`)
+
+		prepared := svc.PrepareBedrockCompatibility(ctx, headers, body, "claude-opus-4-6", provider, &groupID)
+		require.True(t, anthropic.ContainsBetaToken(headers.Get("anthropic-beta"), anthropic.BetaFastMode))
+
+		_, err := svc.bedrockBetaTokens(ctx, provider, headers.Get("anthropic-beta"), prepared, "us.anthropic.claude-opus-4-6-v1")
+		require.Error(t, err)
+		var blocked *anthropic.BetaBlockedError
+		require.ErrorAs(t, err, &blocked)
+		require.Contains(t, blocked.Message, anthropic.BetaFastMode)
+	})
+
+	t.Run("preserves blocked context-1m header token on non-1m model", func(t *testing.T) {
+		ctx := requeststate.WithGroup(context.Background(), &routing.Group{
+			ID:                       groupID,
+			Status:                   billing.StatusActive,
+			Hydrated:                 true,
+			AnthropicContext1MPolicy: routing.GroupAnthropicContext1MPolicyBlock,
+		})
+		headers := http.Header{"Anthropic-Beta": []string{anthropic.BetaContext1M}}
+		body := []byte(`{"messages":[{"role":"user","content":"hi"}]}`)
+
+		prepared := svc.PrepareBedrockCompatibility(ctx, headers, body, "anthropic.claude-3-5-sonnet-20241022-v2:0", provider, &groupID)
+		require.True(t, anthropic.ContainsBetaToken(headers.Get("anthropic-beta"), anthropic.BetaContext1M))
+
+		_, err := svc.bedrockBetaTokens(ctx, provider, headers.Get("anthropic-beta"), prepared, "anthropic.claude-3-5-sonnet-20241022-v2:0")
+		require.Error(t, err)
+		var blocked *anthropic.BetaBlockedError
+		require.ErrorAs(t, err, &blocked)
+		require.Contains(t, blocked.Message, anthropic.BetaContext1M)
+	})
 }

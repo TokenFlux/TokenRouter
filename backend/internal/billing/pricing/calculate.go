@@ -981,7 +981,6 @@ func BuildTokenDisplayPricingAt(pricing *ModelPricing, rateMultiplier float64, a
 	displayPricing.CacheWrite30mPricePerToken, displayPricing.CacheWrite12hPricePerToken = displayOpenAIWriteRates(standard, rateMultiplier)
 	displayPricing.Ultrafast = displayServiceTierQuote(pricing, "ultrafast", rateMultiplier, at)
 	if fastPricing, ok := selectFastModeDisplayPricing(pricing, at); ok {
-		fastPricing = applyCatalogCalendarPricing(fastPricing, at)
 		displayPricing.FastCacheWrite5mPricePerToken, displayPricing.FastCacheWrite1hPricePerToken = displayClaudeWriteRates(fastPricing, rateMultiplier)
 		displayPricing.FastCacheWrite30mPricePerToken, displayPricing.FastCacheWrite12hPricePerToken = displayOpenAIWriteRates(fastPricing, rateMultiplier)
 		displayPricing.FastInputPricePerToken = fastPricing.InputPricePerToken * rateMultiplier
@@ -1139,7 +1138,6 @@ func ModelPricingDisplayInterval(minTokens int, maxTokens *int, pricing *ModelPr
 	interval.CacheWrite30mPricePerToken, interval.CacheWrite12hPricePerToken = displayOpenAIWriteRates(standard, rateMultiplier)
 	interval.Ultrafast = displayServiceTierQuote(pricing, "ultrafast", rateMultiplier, at)
 	if fastPricing, ok := selectFastModeDisplayPricing(pricing, at); ok {
-		fastPricing = applyCatalogCalendarPricing(fastPricing, at)
 		interval.FastCacheWrite5mPricePerToken, interval.FastCacheWrite1hPricePerToken = displayClaudeWriteRates(fastPricing, rateMultiplier)
 		interval.FastCacheWrite30mPricePerToken, interval.FastCacheWrite12hPricePerToken = displayOpenAIWriteRates(fastPricing, rateMultiplier)
 		interval.FastInputPricePerToken = fastPricing.InputPricePerToken * rateMultiplier
@@ -1165,57 +1163,54 @@ func ModelPricingDisplayInterval(minTokens int, maxTokens *int, pricing *ModelPr
 // pointers remain shared. The original scalar prices are left available for
 // standard display.
 func FastModeDisplayPricing(pricing *ModelPricing) (*ModelPricing, bool) {
-	at := time.Now()
-	selected, ok := selectFastModeDisplayPricing(pricing, at)
-	if !ok {
-		return nil, false
-	}
-	return applyCatalogCalendarPricing(selected, at), true
+	return selectFastModeDisplayPricing(pricing, time.Now())
 }
 
-// selectFastModeDisplayPricing chooses the Fast rates at a fixed instant.
-// The caller applies the independent date-only change after choosing these
-// amounts so calendar prices are shared with other service tier quotes.
+// selectFastModeDisplayPricing chooses the calendar-adjusted Fast rates at a
+// fixed instant. Catalog tier rules compose with date-only calendar adjustments
+// afterward, while manual Fast multipliers and legacy priority overrides apply
+// on top of calendar-adjusted base prices to match ComputeTokenBreakdownAtWithFamily.
 func selectFastModeDisplayPricing(pricing *ModelPricing, at time.Time) (*ModelPricing, bool) {
 	if selected, ok := catalogServiceTierPricing(pricing, OpenAIFastTierPriority, at); ok {
-		return selected, true
+		return applyCatalogCalendarPricing(selected, at), true
 	}
 	if !hasLegacyFastDisplayPricing(pricing) {
 		return nil, false
 	}
-	if multiplier, configured := NormalizedFastModeMultiplier(pricing); configured {
-		fastPricing := MultiplyModelPricing(pricing, multiplier)
+	base := applyCatalogCalendarPricing(pricing, at)
+	if multiplier, configured := NormalizedFastModeMultiplier(base); configured {
+		fastPricing := MultiplyModelPricing(base, multiplier)
 		fastPricing.FastModeMultiplier = nil
 		return fastPricing, true
 	}
 
-	fastPricing := *pricing
-	if UsePriorityServiceTierPricing(OpenAIFastTierPriority, pricing) {
-		if pricing.InputPricePerTokenPriority > 0 || pricing.PriorityInputPresent {
-			fastPricing.InputPricePerToken = pricing.InputPricePerTokenPriority
+	fastPricing := *base
+	if UsePriorityServiceTierPricing(OpenAIFastTierPriority, base) {
+		if base.InputPricePerTokenPriority > 0 || base.PriorityInputPresent {
+			fastPricing.InputPricePerToken = base.InputPricePerTokenPriority
 		}
-		if pricing.OutputPricePerTokenPriority > 0 || pricing.PriorityOutputPresent {
-			fastPricing.OutputPricePerToken = pricing.OutputPricePerTokenPriority
+		if base.OutputPricePerTokenPriority > 0 || base.PriorityOutputPresent {
+			fastPricing.OutputPricePerToken = base.OutputPricePerTokenPriority
 		}
-		if pricing.CacheCreationPricePerTokenPriority > 0 || pricing.PriorityCacheWritePresent {
-			fastPricing.CacheCreationPricePerToken = pricing.CacheCreationPricePerTokenPriority
-			if (pricing.SupportsCacheBreakdown || pricing.CacheCreation5mPriceExplicit || pricing.CacheCreation30mPrice != nil || pricing.CacheCreation12hPrice != nil) && pricing.CacheCreationPricePerToken > 0 {
+		if base.CacheCreationPricePerTokenPriority > 0 || base.PriorityCacheWritePresent {
+			fastPricing.CacheCreationPricePerToken = base.CacheCreationPricePerTokenPriority
+			if (base.SupportsCacheBreakdown || base.CacheCreation5mPriceExplicit || base.CacheCreation30mPrice != nil || base.CacheCreation12hPrice != nil) && base.CacheCreationPricePerToken > 0 {
 				// Use the priority amount divided by the standard amount to scale both TTL
 				// display rates, retaining explicit free priority cache pricing.
-				ratio := pricing.CacheCreationPricePerTokenPriority / pricing.CacheCreationPricePerToken
+				ratio := base.CacheCreationPricePerTokenPriority / base.CacheCreationPricePerToken
 				fastPricing.CacheCreation5mPrice *= ratio
 				fastPricing.CacheCreation1hPrice *= ratio
 				fastPricing.CacheCreation30mPrice = MultiplyPricePointer(fastPricing.CacheCreation30mPrice, ratio)
 				fastPricing.CacheCreation12hPrice = MultiplyPricePointer(fastPricing.CacheCreation12hPrice, ratio)
 			}
 		}
-		if pricing.CacheReadPricePerTokenPriority > 0 || pricing.PriorityCacheReadPresent {
-			fastPricing.CacheReadPricePerToken = pricing.CacheReadPricePerTokenPriority
+		if base.CacheReadPricePerTokenPriority > 0 || base.PriorityCacheReadPresent {
+			fastPricing.CacheReadPricePerToken = base.CacheReadPricePerTokenPriority
 		}
 		return &fastPricing, true
 	}
 
-	multiplier := ConfiguredServiceTierMultiplier(OpenAIFastTierPriority, pricing)
+	multiplier := ConfiguredServiceTierMultiplier(OpenAIFastTierPriority, base)
 	fastPricing.InputPricePerToken *= multiplier
 	fastPricing.ImageInputPricePerToken *= multiplier
 	fastPricing.ImageCacheReadPricePerToken *= multiplier

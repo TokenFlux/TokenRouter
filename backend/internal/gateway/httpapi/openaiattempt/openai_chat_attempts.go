@@ -319,9 +319,10 @@ func (b *openAIChatAttemptBridge) Switching(failure *textflow.AttemptFailure, sw
 }
 
 // OtherFailure records Chat warnings and scheduling failure before supplying
-// missing output. Local capability rejections and client disconnections stop
-// before provider health feedback or fallback synthesis so disconnected clients
-// never generate synthetic 502 errors or degrade scheduler health scores.
+// missing output. Local capability rejections, group Anthropic beta policy
+// denials, and client disconnections stop before provider health feedback or
+// generic fallback synthesis so local refusals and disconnected clients never
+// generate synthetic 502 errors or degrade scheduler health scores.
 //
 // Remaining failures prefer warning evidence carried by the error chain, then
 // pass error text to the recorder when that evidence is absent.
@@ -334,6 +335,12 @@ func (b *openAIChatAttemptBridge) OtherFailure(err error) {
 	// A mixed-platform native executor can already have delivered a local
 	// capability error. No provider failure or upstream warning follows that refusal.
 	if gatewayhttp.IsResponseCommitted(b.c) && routing.IsModelAttributeError(err) {
+		return
+	}
+	// Group Anthropic beta blocks on converted Chat requests are local policy
+	// rejections; present HTTP 400 once without penalizing healthy providers.
+	if gatewayhttp.IsAnthropicBetaBlockedError(err) {
+		b.wroteFallback = b.binding().ensureOpenAIForwardErrorResponse(b.c, *b.streamStarted, err)
 		return
 	}
 	// Stop before provider penalties or fallback synthesis when the client

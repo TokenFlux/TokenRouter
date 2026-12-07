@@ -13,6 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
 // count.go binds token-counting requests to Messages preparation, transport,
@@ -119,6 +120,15 @@ func (a *countAttempt) FilterCountRetry(body, errBody []byte, model string) ([]b
 	return repaired, func() {
 		a.s.rejectedSignatures.Record(providerID, apiKeyID, model, removed...)
 	}
+}
+
+// CountPolicyBlocked reports whether err represents a group Anthropic beta
+// block rejection that should return HTTP 400 invalid_request_error.
+func (a *countAttempt) CountPolicyBlocked(err error) (string, bool) {
+	if blocked, ok := errors.AsType[*anthropic.BetaBlockedError](err); ok {
+		return blocked.Message, true
+	}
+	return "", false
 }
 
 // CountError delegates the supplied counting failure to the current HTTP

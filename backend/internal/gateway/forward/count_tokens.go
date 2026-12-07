@@ -27,6 +27,26 @@ import (
 // publication. This keeps later request processing tied to accepted input rather
 // than an unaccepted repair proposal.
 
+// countPolicyBlockedClassifier lets count adapters recognize local policy
+// rejections returned by BuildCount without coupling forward to platform types.
+type countPolicyBlockedClassifier interface {
+	// CountPolicyBlocked returns the client error message and true when err
+	// represents a local beta policy rejection that should return HTTP 400.
+	CountPolicyBlocked(error) (string, bool)
+}
+
+// writeCountBuildError reports a local policy rejection as HTTP 400 or falls
+// back to HTTP 500 when count request construction fails for another reason.
+func writeCountBuildError(p CountPorts, err error) {
+	if classifier, ok := p.(countPolicyBlockedClassifier); ok {
+		if msg, blocked := classifier.CountPolicyBlocked(err); blocked {
+			p.CountError(400, "invalid_request_error", msg)
+			return
+		}
+	}
+	p.CountError(500, "api_error", "Failed to build request")
+}
+
 // CountTokens prepares a count request, writes its protocol result, or returns
 // a retry/error signal. Nil parsed input writes 400 and returns an error; handled
 // unsupported-platform or endpoint outcomes write 404 and return nil. A successful
@@ -164,7 +184,7 @@ func CountTokens(ctx context.Context, p CountPorts, in MessageInput, parsed *req
 
 	wireBody, err := p.BuildCount(ctx, body, reqModel, shouldMimicClaudeCode, false)
 	if err != nil {
-		p.CountError(500, "api_error", "Failed to build request")
+		writeCountBuildError(p, err)
 		return err
 	}
 	// Keep the serialized first request separate from logical input. A repair
@@ -320,7 +340,7 @@ func CountPassthrough(ctx context.Context, p CountPorts, in MessageInput, body [
 
 	_, err = p.BuildCount(ctx, body, mappedModel, false, true)
 	if err != nil {
-		p.CountError(500, "api_error", "Failed to build request")
+		writeCountBuildError(p, err)
 		return err
 	}
 

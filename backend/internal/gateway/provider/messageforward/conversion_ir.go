@@ -301,9 +301,6 @@ func (a *convertedAttempt) Build(ctx context.Context, body []byte, model string,
 			return nil, err
 		}
 		body = stripAnthropicWireEffortIfMatched(ctx, a.provider, body, a.originalModel)
-		// Strip top-level speed hints via jsontext before Bedrock preparation so
-		// Invoke payloads avoid ValidationException and billing omits fast-mode rates.
-		body = stripTopLevelMessagesMemberBytes(body, "speed")
 		// Apply 1h cache lifetimes before Bedrock capability sanitization so Claude
 		// 4.5+ routes retain 1h while older Bedrock models strip unsupported TTLs.
 		if a.s.injectTTL(ctx, a.provider, model, a.originalModel) {
@@ -314,10 +311,15 @@ func (a *convertedAttempt) Build(ctx context.Context, body []byte, model string,
 		if a.c != nil && a.c.RequestPresent() {
 			betaHeader = a.c.RequestHeaders().Get("anthropic-beta")
 		}
+		// Evaluate Bedrock beta policy before stripping top-level speed so
+		// group anthropic_fast_policy="block" still catches converted Fast requests.
 		betaTokens, err := a.s.bedrockBetaTokens(ctx, a.provider, betaHeader, body, model, attributes.Rules)
 		if err != nil {
 			return nil, err
 		}
+		// Strip top-level speed hints via jsontext before Bedrock preparation so
+		// Invoke payloads avoid ValidationException and billing omits fast-mode rates.
+		body = stripTopLevelMessagesMemberBytes(body, "speed")
 		bedrockBody, err := bedrock.PrepareBedrockRequestBodyWithTokens(body, model, betaTokens, false, attributes.Rules)
 		if err != nil {
 			return nil, fmt.Errorf("prepare bedrock request body: %w", err)
@@ -341,16 +343,19 @@ func (a *convertedAttempt) Build(ctx context.Context, body []byte, model string,
 	isVertex := a.provider != nil &&
 		a.provider.Record.Platform == capability.PlatformAnthropic &&
 		a.provider.Record.Type == capability.ProviderTypeServiceAccount
-	if isVertex {
-		// Remove converted fast-tier speed hints on Vertex service accounts so
-		// returned wire bytes match Vertex's sanitized non-fast billing behavior.
-		body = stripTopLevelMessagesMemberBytes(body, "speed")
+	if !isVertex && a.c != nil && a.c.RequestPresent() {
+		// Check incoming client beta headers against group block/filter policies
+		// before building direct Anthropic converted requests so blocked betas
+		// (such as context-1m) cannot bypass group policy via OpenAI endpoints.
+		if err := a.s.checkBeta(ctx, a.state, a.provider, a.c.RequestHeaders().Get("anthropic-beta"), model); err != nil {
+			return nil, err
+		}
 	}
 
 	upstreamCtx, release := detachedStreamContext(ctx, stream)
 	request, wire, err := a.s.buildRequest(upstreamCtx, a.c, a.state, a.provider, body, a.token, a.tokenType, model, stream, mimic)
 	release()
-	if isVertex {
+	if isVertex && err == nil {
 		wire = stripTopLevelMessagesMemberBytes(wire, "speed")
 	}
 	a.request = request

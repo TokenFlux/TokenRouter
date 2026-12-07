@@ -22,6 +22,7 @@ import (
 	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
 // heartbeat_retry_scenario_test.go covers openai_chat_attempts.go,
@@ -609,4 +610,98 @@ func TestResponsesAttemptBridge_FeedbackHygieneDedupFastSwitchAndStickyRebind(t 
 	require.Equal(t, int64(42), sticky.boundGroupID)
 	require.Equal(t, "session-escaped", sticky.boundSession)
 	require.Equal(t, int64(9001), sticky.boundProviderID)
+}
+
+// TestOpenAIAttemptBridges_HandleAnthropicBetaBlockedErrorLocally exercises
+// Responses, Chat Completions, and mixed-platform Messages attempt bridges when
+// forwarding returns a local Anthropic BetaBlockedError. Each bridge writes
+// HTTP 400 invalid_request_error, marks Ops client business limitation, and
+// skips Cyber warnings and negative scheduler feedback.
+func TestOpenAIAttemptBridges_HandleAnthropicBetaBlockedErrorLocally(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	blockedErr := &anthropic.BetaBlockedError{
+		Message: "beta feature fast-mode-2026-02-01 is not allowed",
+	}
+	require.True(t, shouldSkipOpenAIAttemptScheduleFailure(blockedErr, 0))
+
+	target := &gatewayprovider.ExecutionProvider{
+		Record: provider.Record{ID: 777, Platform: "anthropic", Type: "apikey"},
+	}
+	output := gatewayhttp.DefaultOpenAIErrorOutput()
+
+	cases := []struct {
+		name string
+		path string
+		run  func(*gin.Context, *openAIExecutionDependencies, *bool)
+	}{
+		{
+			name: "responses",
+			path: "/v1/responses",
+			run: func(c *gin.Context, deps *openAIExecutionDependencies, started *bool) {
+				b := &responsesAttemptBridge{
+					fixed: deps, c: c, reqLog: zap.NewNop(), provider: target, reqModel: "claude-opus-4-6", streamStarted: started,
+				}
+				b.OtherFailure(blockedErr)
+				require.True(t, b.localPolicyDenied)
+			},
+		},
+		{
+			name: "chat",
+			path: "/v1/chat/completions",
+			run: func(c *gin.Context, deps *openAIExecutionDependencies, started *bool) {
+				b := &openAIChatAttemptBridge{
+					fixed: deps, c: c, reqLog: zap.NewNop(), provider: target, reqModel: "claude-opus-4-6", streamStarted: started,
+				}
+				b.OtherFailure(blockedErr)
+			},
+		},
+		{
+			name: "messages",
+			path: "/v1/messages",
+			run: func(c *gin.Context, deps *openAIExecutionDependencies, started *bool) {
+				b := &openAIMessageAttemptBridge{
+					fixed: deps, c: c, reqLog: zap.NewNop(), provider: target, reqModel: "claude-opus-4-6", currentRoutingModel: "claude-opus-4-6", streamStarted: started,
+				}
+				b.OtherFailure(blockedErr)
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, tc.path, nil)
+
+			cyberCalls := 0
+			scheduleReports := 0
+			deps := &openAIExecutionDependencies{
+				recordOpenAIForwardErrorCyberWarning: func(*gin.Context, *zap.Logger, *apikey.APIKey, *gatewayprovider.ExecutionProvider, string, int, error) bool {
+					cyberCalls++
+					return false
+				},
+				recordOpenAICyberWarning: func(*gin.Context, *zap.Logger, *apikey.APIKey, *gatewayprovider.ExecutionProvider, string, int, []byte, string) {
+					cyberCalls++
+				},
+				reportOpenAIProviderScheduleResult: func(*gatewayprovider.ExecutionProvider, string, bool, *int, ...error) bool {
+					scheduleReports++
+					return false
+				},
+				ensureOpenAIForwardErrorResponse: output.EnsureResponse,
+				anthropicStreamingAwareError:     output.WriteAnthropicStreamingError,
+			}
+
+			started := false
+			tc.run(c, deps, &started)
+
+			require.Zero(t, cyberCalls)
+			require.Zero(t, scheduleReports)
+			require.Equal(t, http.StatusBadRequest, rec.Code)
+			require.Contains(t, rec.Body.String(), "invalid_request_error")
+			require.Contains(t, rec.Body.String(), blockedErr.Message)
+			limited, ok := c.Get(gatewayhttp.OpsClientBusinessLimitedKey)
+			require.True(t, ok)
+			require.Equal(t, true, limited)
+		})
+	}
 }

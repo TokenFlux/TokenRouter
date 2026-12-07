@@ -356,13 +356,16 @@ func hasCatalogServiceTier(pricing *ModelPricing, tier string) bool {
 // An unavailable tier is omitted from display instead of copying baseline rates.
 func displayServiceTierQuote(pricing *ModelPricing, tier string, multiplier float64, at time.Time) *ServiceTierTokenQuote {
 	selected, ok := catalogServiceTierPricing(pricing, tier, at)
-	if !ok {
+	if ok {
+		selected = applyCatalogCalendarPricing(selected, at)
+	} else {
 		if tier != "ultrafast" || pricing.UltrafastMultiplier == nil {
 			return nil
 		}
-		selected = MultiplyModelPricing(pricing, *pricing.UltrafastMultiplier)
+		// Apply calendar adjustments before scaling by UltrafastMultiplier so
+		// fixed-amount calendar rules match settlement order in ComputeTokenBreakdownAtWithFamily.
+		selected = MultiplyModelPricing(applyCatalogCalendarPricing(pricing, at), *pricing.UltrafastMultiplier)
 	}
-	selected = applyCatalogCalendarPricing(selected, at)
 	short5m, long1h := displayClaudeWriteRates(selected, multiplier)
 	short30m, long12h := displayOpenAIWriteRates(selected, multiplier)
 	cacheWrite, _ := CacheCreationDisplayPrices(selected)

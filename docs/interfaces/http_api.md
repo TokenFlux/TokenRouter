@@ -395,6 +395,9 @@ POST /api/v1/creative/runs/{id}/outputs/{index}/ack
 | Key 的 `fallback_to_default_group_when_unavailable`（含 `false` 和 `null`） | `400` | `fallback_when_group_unavailable` |
 | 分组的 `platform`、`is_default` | `400` | `allowed_protocols` 等协议字段 |
 | `messages_dispatch_model_config` | `400` | `routing_policy.model_mapping` |
+| `GET`、`PUT /api/v1/admin/settings/beta-policy` | `404` | 分组 `anthropic_fast_policy` 与 `anthropic_context_1m_policy` |
+| 综合设置 `openai_fast_policy_settings` | 忽略（不保存、不返回） | 分组 `openai_fast_policy`、`openai_fast_allowed_tiers` 与 `openai_fast_disallowed_action` |
+| 价格配置 `flex_multiplier` | `400` | `ultrafast_multiplier` |
 | 综合设置 `grok_cross_client_model_map_enabled` | `400` | 分组或提供商手动配置的模型映射 |
 
 <a id="product_name_compatibility"></a>

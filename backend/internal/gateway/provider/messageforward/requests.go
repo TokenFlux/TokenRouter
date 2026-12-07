@@ -68,7 +68,12 @@ func (r *Runtime) buildRequest(ctx context.Context, output HTTPBoundary, state *
 		// platform variant.
 		body = anthropic.StripDeferredToolCacheControl(body)
 		request, err := r.buildVertexRequest(ctx, output, target, body, token, model, stream)
-		return request, body, err
+		if err != nil {
+			return nil, nil, err
+		}
+		// Vertex never forwards Fast Mode; strip speed from the returned wire
+		// copy so partial stream usage cannot be billed at Fast rates.
+		return request, stripTopLevelMessagesMemberBytes(body, "speed"), nil
 	}
 	return anthropic.BuildRequest(ctx, body, token, tokenType, model, stream, mimic, r.requestOptions(ctx, output, state, target, model, tokenType, mimic))
 }
@@ -201,8 +206,30 @@ func (r *Runtime) buildCountRequest(ctx context.Context, output HTTPBoundary, st
 	}
 	if passthrough {
 		options := r.countOptions(ctx, output, state, target, "", "apikey", false, true)
+		options.OriginalPolicy = func(ctx context.Context, header, model string) (map[string]struct{}, error) {
+			policy := r.evaluateBeta(ctx, header, anthropic.HasFastSpeed(body))
+			if policy.BlockErr != nil {
+				return nil, policy.BlockErr
+			}
+			return policy.FilterSet, nil
+		}
 		request, err := anthropic.BuildCountTokensRequestPassthrough(ctx, body, token, options)
 		return request, nil, err
+	}
+	clientBeta := ""
+	if output.RequestPresent() {
+		clientBeta = output.RequestHeaders().Get("anthropic-beta")
+	}
+	policy := r.evaluateBeta(ctx, clientBeta, anthropic.HasFastSpeed(body))
+	if policy.BlockErr != nil {
+		return nil, nil, policy.BlockErr
+	}
+	if state != nil {
+		state.BetaEvaluated = true
+		state.BetaFilters = policy.FilterSet
+		if state.BetaFilters == nil {
+			state.BetaFilters = map[string]struct{}{}
+		}
 	}
 	options := r.countOptions(ctx, output, state, target, model, tokenType, mimic, false)
 	return anthropic.BuildCountTokensRequest(ctx, body, token, tokenType, model, mimic, options)
@@ -267,11 +294,17 @@ func (r *Runtime) requestOptions(ctx context.Context, output HTTPBoundary, state
 		return r.betaFilters(ctx, state)
 	}
 	options.BetaOverride = func() (string, bool) {
-		return gatewayadapter.BindExecutionHeaderValue(ctx, target)("anthropic-beta")
+		return gatewayadapter.BindExecutionHeaderValueWithModel(ctx, target, model)("anthropic-beta")
 	}
-	options.CheckFastBeta = func(ctx context.Context) error {
+	options.CheckFinalBeta = func(ctx context.Context, betaHeader string) error {
+		var tokens []string
+		for token := range strings.SplitSeq(betaHeader, ",") {
+			if trimmed := strings.TrimSpace(token); trimmed != "" {
+				tokens = append(tokens, trimmed)
+			}
+		}
 		//nolint:revive // checkBetaTokens returns a concrete pointer; returning a nil pointer directly would produce a non-nil error interface.
-		if err := r.checkBetaTokens(ctx, []string{anthropic.BetaFastMode}); err != nil {
+		if err := r.checkBetaTokens(ctx, tokens); err != nil {
 			return err
 		}
 		return nil

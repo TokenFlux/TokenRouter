@@ -90,13 +90,18 @@ func (p *openAICountAttempt) Forward() error {
 
 // ForwardFailed logs the selected provider's returned counting error for
 // diagnostics. When the client disconnected mid-request, it marks unwritten
-// responses with 499 via FailoverClientGone and downgrades logging to info
-// instead of emitting an error-level forward failure.
+// responses with 499 via FailoverClientGone and downgrades logging to info;
+// local Anthropic beta policy blocks mark Ops client business limitation and
+// return without emitting an error-level forward failure.
 func (p *openAICountAttempt) ForwardFailed(err error) {
 	// Mark canceled unwritten count requests with 499 and avoid error-level logs
-	// when the client disconnected mid-request.
+	// when the client disconnected mid-request or hit a local beta policy block.
 	if FailoverClientGone(p.c) {
 		p.call.Log.Info("openai_count_tokens.client_disconnected", zap.Int64("provider_id", p.provider.Snapshot().ID), zap.Error(err))
+		return
+	}
+	if IsAnthropicBetaBlockedError(err) {
+		MarkOpsClientBusinessLimited(p.c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
 		return
 	}
 	p.call.Log.Error("openai_count_tokens.forward_failed", zap.Int64("provider_id", p.provider.Snapshot().ID), zap.Error(err))

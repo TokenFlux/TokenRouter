@@ -17,6 +17,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/bedrock"
@@ -293,8 +294,11 @@ func (r *Runtime) bedrockBetaTokens(ctx context.Context, target *gatewayprovider
 // Body preparation removes unsupported Claude Code fields, adjusts
 // model-specific thinking, applies matching character replacement to tool calls
 // and results, and resolves body beta tokens. The existing nonempty header is
-// then resolved against that prepared body and replaced or removed. Callers
-// supply writable headers and retain the returned bytes for the same request.
+// then resolved against that prepared body and replaced or removed, while
+// retaining client-requested Fast Mode or 1M Context tokens when the group
+// blocks them so downstream bedrockBetaTokens still rejects those requests.
+// Callers supply writable headers and retain the returned bytes for the same
+// request.
 func (r *Runtime) PrepareBedrockCompatibility(ctx context.Context, headers http.Header, body []byte, model string, target *gatewayprovider.ExecutionProvider, groupID *int64) []byte {
 	if groupID == nil || r.dependencies.GroupPolicies == nil {
 		return body
@@ -314,7 +318,21 @@ func (r *Runtime) PrepareBedrockCompatibility(ctx context.Context, headers http.
 	body = bedrock.SanitizeBedrockToolUseIDs(body)
 	body = bedrock.SanitizeBedrockCCBetaTokens(body, model)
 	if beta := headers.Get("anthropic-beta"); beta != "" {
-		if filtered := bedrock.ResolveBedrockBetaTokens(beta, body, model); len(filtered) > 0 {
+		filtered := bedrock.ResolveBedrockBetaTokens(beta, body, model)
+		// Preserve blocked group beta tokens so downstream bedrockBetaTokens
+		// still rejects client requests that explicitly asked for them.
+		groupSettings := gatewayprovider.GroupAnthropicSettings(ctx)
+		if groupSettings.FastPolicy == routing.GroupAnthropicFastPolicyBlock &&
+			anthropic.ContainsBetaToken(beta, anthropic.BetaFastMode) &&
+			!bedrock.ContainsBedrockBetaToken(filtered, anthropic.BetaFastMode) {
+			filtered = append(filtered, anthropic.BetaFastMode)
+		}
+		if groupSettings.Context1MPolicy == routing.GroupAnthropicContext1MPolicyBlock &&
+			anthropic.ContainsBetaToken(beta, anthropic.BetaContext1M) &&
+			!bedrock.ContainsBedrockBetaToken(filtered, anthropic.BetaContext1M) {
+			filtered = append(filtered, anthropic.BetaContext1M)
+		}
+		if len(filtered) > 0 {
 			headers.Set("anthropic-beta", strings.Join(filtered, ", "))
 		} else {
 			headers.Del("anthropic-beta")

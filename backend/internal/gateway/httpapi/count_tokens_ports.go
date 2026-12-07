@@ -326,13 +326,18 @@ func (b *countAttempt) Forward(_ textflow.Selection) *textflow.AttemptFailure {
 
 // ForwardFailed logs a terminal count error with the selected provider
 // identifier. When the client disconnected mid-request, it marks unwritten
-// responses with 499 via FailoverClientGone and downgrades logging to info
-// instead of emitting an error-level forward failure.
+// responses with 499 via FailoverClientGone and downgrades logging to info;
+// local Anthropic beta policy blocks mark Ops client business limitation and
+// return without emitting an error-level forward failure.
 func (b *countAttempt) ForwardFailed(selected textflow.Selection, err error) {
 	// Mark canceled unwritten count requests with 499 and avoid error-level logs
-	// when the client disconnected mid-request.
+	// when the client disconnected mid-request or hit a local beta policy block.
 	if FailoverClientGone(b.c) {
 		b.log.Info("gateway.count_tokens_client_disconnected", zap.Int64("provider_id", selected.Provider.ID), zap.Error(err))
+		return
+	}
+	if IsAnthropicBetaBlockedError(err) {
+		MarkOpsClientBusinessLimited(b.c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
 		return
 	}
 	b.log.Error("gateway.count_tokens_forward_failed", zap.Int64("provider_id", selected.Provider.ID), zap.Error(err))

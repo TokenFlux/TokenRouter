@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
 // unavailableAttributeRepo injects group lookup failure into attribute resolution.
@@ -53,4 +55,24 @@ func TestModelAttributeFailureHTTPProtocols(t *testing.T) {
 			require.NotContains(t, recorder.Body.String(), "database offline")
 		})
 	}
+}
+
+// TestOpenAIErrorOutput_EnsureResponse_HandlesAnthropicBetaBlockedError wraps
+// an Anthropic BetaBlockedError as returned by converted forwarding and checks
+// that OpenAIErrorOutput returns HTTP 400 invalid_request_error with local
+// business-limited ops attribution instead of HTTP 502 upstream_error.
+func TestOpenAIErrorOutput_EnsureResponse_HandlesAnthropicBetaBlockedError(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+
+	wrapped := fmt.Errorf("build upstream request: %w", &anthropic.BetaBlockedError{Message: "beta feature " + anthropic.BetaFastMode + " is not allowed"})
+	require.True(t, IsAnthropicBetaBlockedError(wrapped))
+	require.True(t, DefaultOpenAIErrorOutput().EnsureResponse(c, false, wrapped))
+	require.Equal(t, http.StatusBadRequest, recorder.Code)
+	require.Equal(t, "invalid_request_error", gjson.GetBytes(recorder.Body.Bytes(), "error.type").String())
+	require.Contains(t, gjson.GetBytes(recorder.Body.Bytes(), "error.message").String(), anthropic.BetaFastMode)
+	reason, ok := c.Get(OpsClientBusinessLimitedReasonKey)
+	require.True(t, ok)
+	require.Equal(t, OpsClientBusinessLimitedReasonLocalPolicyDenied, reason)
 }

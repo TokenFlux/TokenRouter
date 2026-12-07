@@ -630,16 +630,19 @@ func FilterBedrockBetaTokens(tokens []string) []string {
 	return result
 }
 
-// SanitizeBedrockFieldsForBetaTokens removes context-management and fallback
-// fields when their required tokens are absent. Callers supply the final
-// filtered list; byte deletion errors are discarded, so this helper returns
-// the resulting cleanup bytes.
+// SanitizeBedrockFieldsForBetaTokens removes context-management, speed, and
+// fallback fields when their required tokens are absent. Callers supply the
+// final filtered list; byte deletion errors are discarded, so this helper
+// returns the resulting cleanup bytes.
 func SanitizeBedrockFieldsForBetaTokens(body []byte, betaTokens []string) []byte {
 	// Remove beta-dependent body fields against the same final token list used
 	// for Invoke encoding, so filtered capabilities cannot leave their associated
 	// direct-API options active.
 	if !ContainsBedrockBetaToken(betaTokens, BedrockContextManagementBetaToken) && gjson.GetBytes(body, "context_management").Exists() {
 		body, _ = sjson.DeleteBytes(body, "context_management")
+	}
+	if !ContainsBedrockBetaToken(betaTokens, claude.BetaFastMode) && gjson.GetBytes(body, "speed").Exists() {
+		body, _ = sjson.DeleteBytes(body, "speed")
 	}
 	if !ContainsBedrockBetaToken(betaTokens, claude.BetaServerSideFallback) && gjson.GetBytes(body, "fallbacks").Exists() {
 		body, _ = sjson.DeleteBytes(body, "fallbacks")
