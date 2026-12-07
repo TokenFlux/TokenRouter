@@ -17,14 +17,13 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		ID:     "settings.list",
 		Module: "settings",
 		Title:  "Get Settings",
-		Description: "GetSettings returns parsed administrator settings with grants, effective monitoring, payment " +
-			"data, and optional tier policy. System and grant read errors stop the response; payment read " +
-			"errors are discarded while a returned config can still be used, or nil becomes an empty " +
-			"config.  Monitoring is intersected with the installed service's effective availability, and " +
-			"this GET fills provider thresholds from the Snapshot. A fast-policy read error is logged and " +
-			"its optional field remains absent. The final flattener appends authentication-source fields " +
-			"and follows its JSON-conversion error rule before the success response is emitted. This " +
-			"operation is available through read_operation.",
+		Description: "GetSettings returns parsed administrator settings with grants, effective monitoring, and " +
+			"payment data. System and grant read errors stop the response; payment read errors are " +
+			"discarded while a returned config can still be used, or nil becomes an empty config. " +
+			"Monitoring is intersected with the installed service's effective availability, and this GET " +
+			"fills provider thresholds from the Snapshot. The final flattener appends authentication-source " +
+			"fields and follows its JSON-conversion error rule before the success response is emitted. " +
+			"This operation is available through read_operation.",
 		Method:      "GET",
 		Path:        "/api/v1/admin/settings",
 		ReadOnly:    true,
@@ -91,17 +90,16 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Description: "UpdateSettings validates a partial administrator request, commits one combined batch, and " +
 			"returns its saved readback. It decodes raw presence before typed values, rejects retired " +
 			"fields before service access, and holds an update session from current-value reads through " +
-			"response construction.  Pointer fields use specific prior-value/default selection, while " +
+			"response construction. Pointer fields use specific prior-value/default selection, while " +
 			"omitted non-pointer keys are removed after normalization. The handler prepares every " +
 			"registered owner before Commit and replaces broad-map keys with those results. Changed " +
-			"credential probes and step-up transitions occur before persistence.  Commit success precedes " +
+			"credential probes and step-up transitions occur before persistence. Commit success precedes " +
 			"audit and final reads. Runtime application errors carry persisted=true from the session; " +
-			"response read failures can also follow saved settings and completed audit logging. Optional " +
-			"fast-policy read failures are logged, while payment readback failure stops PUT response " +
-			"construction. The caller supplies complete module dependencies before reaching their " +
-			"branches. Omitted body fields follow the HTTP handler defaults; explicit null and empty " +
-			"collections retain their documented meanings. Browser confirmation by the token owner is " +
-			"required.",
+			"response read failures can also follow saved settings and completed audit logging, while " +
+			"payment readback failure stops PUT response construction. The caller supplies complete " +
+			"module dependencies before reaching their branches. Omitted body fields follow the HTTP " +
+			"handler defaults; explicit null and empty collections retain their documented meanings. " +
+			"Browser confirmation by the token owner is required.",
 		Method:      "PUT",
 		Path:        "/api/v1/admin/settings",
 		Sensitive:   true,

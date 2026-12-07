@@ -130,3 +130,13 @@ func (f *NullableTimeField) UnmarshalJSON(data []byte) error {
 	f.Value = &value
 	return nil
 }
+
+// JSONSchemaDefinition returns the nullable RFC3339 timestamp schema consumed
+// by management API schema generation for batch redeem-code expiry updates.
+func (NullableTimeField) JSONSchemaDefinition() map[string]any {
+	return map[string]any{
+		"type":        []string{"string", "null"},
+		"format":      "date-time",
+		"description": "RFC3339 expiry timestamp to set, null to clear expiration, or omit to retain stored expiration.",
+	}
+}

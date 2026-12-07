@@ -36,11 +36,12 @@ type UpdateSettingsRequest struct {
 	// ResponsesWS retains submitted JSON bytes, including null, while omission
 	// leaves a nil value. The registered WebSocket participant validates supplied
 	// objects and combines them with its deployment defaults.
-	ResponsesWS                      json.RawMessage `json:"responses_ws,omitempty"`              // raw Responses WebSocket override JSON
-	RegistrationEnabled              bool            `json:"registration_enabled"`                // new account registration switch
-	EmailVerifyEnabled               bool            `json:"email_verify_enabled"`                // registration email verification switch
-	RegistrationEmailSuffixWhitelist []string        `json:"registration_email_suffix_whitelist"` // allowed registration email domain suffixes
-	RegistrationEmailNormalization   bool            `json:"registration_email_normalization"`    // registration mailbox normalization switch
+	ResponsesWS json.RawMessage `json:"responses_ws,omitempty" jsonschema:"Optional Responses WebSocket runtime parameter overrides JSON object (merged with deployment defaults; pass null to reset)."` // raw Responses WebSocket override JSON
+
+	RegistrationEnabled              bool     `json:"registration_enabled"`                // new account registration switch
+	EmailVerifyEnabled               bool     `json:"email_verify_enabled"`                // registration email verification switch
+	RegistrationEmailSuffixWhitelist []string `json:"registration_email_suffix_whitelist"` // allowed registration email domain suffixes
+	RegistrationEmailNormalization   bool     `json:"registration_email_normalization"`    // registration mailbox normalization switch
 	// RegistrationEmailDomainQuotaEnabled and UserEmailChangeEnabled merge with
 	// the prior Snapshot when nil. A nonnil false is a supplied switch value,
 	// while non-pointer fields use the handler's raw-presence filtering.

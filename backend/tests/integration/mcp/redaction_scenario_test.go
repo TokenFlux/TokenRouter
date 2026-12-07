@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -20,14 +21,28 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	identityhttp "github.com/TokenFlux/TokenRouter/internal/identity/httpapi"
 	mcphttp "github.com/TokenFlux/TokenRouter/internal/mcp/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/moderation"
+	moderationhttp "github.com/TokenFlux/TokenRouter/internal/moderation/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/payment"
+	paymenthttp "github.com/TokenFlux/TokenRouter/internal/payment/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/plugin"
+	pluginhttp "github.com/TokenFlux/TokenRouter/internal/plugin/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	providerhttp "github.com/TokenFlux/TokenRouter/internal/provider/httpapi"
 	providerdto "github.com/TokenFlux/TokenRouter/internal/provider/httpapi/dto"
+	"github.com/TokenFlux/TokenRouter/internal/provider/qodermodel"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	routinghttp "github.com/TokenFlux/TokenRouter/internal/routing/httpapi"
+	routingdto "github.com/TokenFlux/TokenRouter/internal/routing/httpapi/dto"
+	schedulerhttp "github.com/TokenFlux/TokenRouter/internal/scheduler/httpapi"
+	schedulerpolicy "github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
 	"github.com/TokenFlux/TokenRouter/internal/server/adminapi"
 	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
+	settingshttp "github.com/TokenFlux/TokenRouter/internal/settings/httpapi"
+	settingsdto "github.com/TokenFlux/TokenRouter/internal/settings/httpapi/dto"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/usageview"
+	usageadmin "github.com/TokenFlux/TokenRouter/internal/usage/httpapi/admin"
+	usagedto "github.com/TokenFlux/TokenRouter/internal/usage/httpapi/dto"
 )
 
 // redaction_scenario_test.go joins MCP transport, routing and audit handlers,
@@ -265,6 +280,265 @@ func TestMCPMetadataAcrossHandlers(t *testing.T) {
 			require.Equal(t, false, valueAt(t, data, "data", "data", "extra", provider.AntigravityForceTokenRefreshExtraKey))
 			require.Equal(t, "***", valueAt(t, data, "data", "data", "extra", "refresh_token"))
 			require.Equal(t, true, valueAt(t, data, "data", "data", "credentials_status", "has_refresh_token"))
+		}
+	}
+}
+
+// TestMCPResponseDTOSensitiveKeysClassified executes populated management DTOs
+// through the real MCP redaction pipeline with redact_tool_results enabled.
+// Every masked field must appear in the explicit secret allowlist, ensuring
+// newly added public fields (such as diagnostic keys, token counters, and
+// plugin public keys) cannot silently become "***" without review.
+func TestMCPResponseDTOSensitiveKeysClassified(t *testing.T) {
+	credential := "tr_mcp_" + strings.Repeat("b", 43)
+	// dtoCase pairs one mounted management operation with a populated response
+	// payload and the exact paths expected to remain redacted as secrets.
+	type dtoCase struct {
+		op               *adminapi.Operation // target management operation under test
+		path             map[string]string   // concrete route path arguments
+		payload          any                 // populated HTTP response data payload
+		expectedRedacted map[string]bool     // normalized secret paths expected to become "***"
+	}
+
+	providerFixture, ok := reflect.TypeAssert[providerhttp.ProviderWithConcurrency](populateFixtureValue(reflect.TypeFor[providerhttp.ProviderWithConcurrency](), 0))
+	require.True(t, ok)
+	providerFixture.Credentials = map[string]any{"api_key": "secret-key"}
+	providerFixture.Extra = map[string]any{
+		"anthropic_apikey_auth_scheme":                  "x-api-key",
+		"openai_apikey_responses_websockets_v2_enabled": true,
+		"antigravity_force_token_refresh_at":            "2026-12-08T00:00:00Z",
+		"antigravity_force_token_refresh_reason":        "manual",
+		"ollama_max_tokens_cap":                         8192,
+		"grok_usage_snapshot":                           map[string]any{"tokens": map[string]any{"remaining": 100, "limit": 200}},
+		"cn_usage_monitor_snapshot":                     map[string]any{"last_error": map[string]any{"code": "RATE_LIMITED"}},
+	}
+	providerFixture.QoderModelCatalogStatus = map[string]any{
+		"model_details": []qodermodel.Model{{Key: "qoder-pro", Name: "Qoder Pro"}},
+	}
+
+	paymentInstance := payment.ProviderInstanceResponse{
+		ID:          7,
+		ProviderKey: "infini",
+		Name:        "Infini Prod",
+		Config:      map[string]string{"apiBase": "https://openapi.infini.money", "currency": "USD"},
+	}
+
+	cases := []dtoCase{
+		{
+			op:      schedulerhttp.ManagementOperations["providers.advanced_scheduler_score.list"],
+			path:    map[string]string{"id": "1"},
+			payload: populateFixtureValue(reflect.TypeFor[schedulerpolicy.AdvancedSchedulerScoreDiagnosticResponse](), 0).Interface(),
+		},
+		{
+			op:      pluginhttp.ManagementOperations["plugins.indexes.list"],
+			payload: populateFixtureValue(reflect.TypeFor[[]pluginhttp.IndexDTO](), 0).Interface(),
+		},
+		{
+			op:      pluginhttp.ManagementOperations["plugins.catalog.list"],
+			payload: populateFixtureValue(reflect.TypeFor[[]plugin.CatalogEntry](), 0).Interface(),
+		},
+		{
+			op:      providerhttp.ManagementOperations["providers.get"],
+			path:    map[string]string{"id": "1"},
+			payload: providerFixture,
+			expectedRedacted: map[string]bool{
+				"credentials/api_key": true,
+			},
+		},
+		{
+			op:      providerhttp.ManagementOperations["providers.duplicate.create"],
+			path:    map[string]string{"id": "1"},
+			payload: providerFixture,
+			expectedRedacted: map[string]bool{
+				"credentials/api_key": true,
+			},
+		},
+		{
+			op:      providerhttp.ManagementOperations["grok.providers.quota.list"],
+			path:    map[string]string{"id": "1"},
+			payload: gin.H{"snapshot": populateFixtureValue(reflect.TypeFor[usageview.QuotaSnapshot](), 0).Interface()},
+		},
+		{
+			op:      usageadmin.ManagementOperations["usage.list"],
+			payload: gin.H{"items": []any{populateFixtureValue(reflect.TypeFor[usagedto.AdminUsageLog](), 0).Interface()}},
+			expectedRedacted: map[string]bool{
+				"items/*/api_key/key":   true,
+				"items/*/user/api_keys": true,
+			},
+		},
+		{
+			op:      moderationhttp.ManagementOperations["risk_control.cyber_summary.list"],
+			payload: populateFixtureValue(reflect.TypeFor[moderation.ContentModerationCyberSummary](), 0).Interface(),
+		},
+		{
+			op:      paymenthttp.ManagementOperations["payment.providers.list"],
+			payload: []payment.ProviderInstanceResponse{paymentInstance},
+		},
+		{
+			op:      settingshttp.ManagementOperations["settings.list"],
+			payload: populateFixtureValue(reflect.TypeFor[settingsdto.SystemSettings](), 0).Interface(),
+		},
+		{
+			op:      routinghttp.ManagementOperations["groups.get"],
+			path:    map[string]string{"id": "1"},
+			payload: populateFixtureValue(reflect.TypeFor[routingdto.AdminGroup[struct{}]](), 0).Interface(),
+		},
+	}
+
+	var perms []string
+	for _, tc := range cases {
+		perms = append(perms, tc.op.ID)
+	}
+	repository := tokenRepository{
+		token:  identity.MCPToken{ID: 2, UserID: 1, Enabled: true, RedactToolResults: true, Permissions: perms},
+		digest: identity.MCPTokenDigest(credential),
+	}
+	tokens := identity.NewMCPTokenService(repository, userReader{}, nil)
+	handler := mcphttp.NewHandler(tokens, nil, nil, userReader{}, nil, mcphttp.Options{})
+	router := gin.New()
+	admin := identityhttp.MCPAdminAuth(tokens, func(c *gin.Context) { c.AbortWithStatus(http.StatusUnauthorized) })
+	group := router.Group("/api/v1/admin", admin)
+	for _, tc := range cases {
+		payload := tc.payload
+		adminapi.Register(group, tc.op, func(c *gin.Context) {
+			httpx.Success(c, payload)
+		})
+	}
+	require.NoError(t, handler.Mount(router, admin, func(c *gin.Context) { c.Next() }))
+	server := httptest.NewServer(router)
+	t.Cleanup(server.Close)
+
+	for _, tc := range cases {
+		args := map[string]any{"operation_id": tc.op.ID}
+		if len(tc.path) > 0 {
+			args["path"] = tc.path
+		}
+		toolName := "execute_operation"
+		if tc.op.ReadOnly {
+			toolName = "read_operation"
+		}
+		wireReq, err := json.Marshal(map[string]any{
+			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{"name": toolName, "arguments": args},
+		})
+		require.NoError(t, err)
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/mcp", bytes.NewReader(wireReq))
+		require.NoError(t, err)
+		request.Header.Set("Authorization", "Bearer "+credential)
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Accept", "application/json, text/event-stream")
+		response, err := http.DefaultClient.Do(request)
+		require.NoError(t, err)
+		decoder := json.NewDecoder(response.Body)
+		decoder.UseNumber()
+		var wire map[string]any
+		decodeErr := decoder.Decode(&wire)
+		require.NoError(t, response.Body.Close())
+		require.NoError(t, decodeErr)
+		require.Equal(t, http.StatusOK, response.StatusCode, tc.op.ID)
+		result, ok := wire["result"].(map[string]any)
+		require.True(t, ok, tc.op.ID)
+		require.NotEqual(t, true, result["isError"], tc.op.ID)
+		data := valueAt(t, result["structuredContent"], "data", "data")
+
+		redacted := map[string]bool{}
+		collectRedactedPaths(data, "", redacted)
+		for path := range redacted {
+			require.Truef(t, tc.expectedRedacted[path], "operation %s unexpectedly redacted public DTO field %q to \"***\"; allowlist it in mcp/httpapi/redaction.go or classify it as an expected secret", tc.op.ID, path)
+		}
+		for path, mustRedact := range tc.expectedRedacted {
+			if mustRedact {
+				require.Truef(t, redacted[path], "operation %s expected secret field %q to be redacted", tc.op.ID, path)
+			}
+		}
+	}
+}
+
+// populateFixtureValue constructs a non-zero synthetic value for a DTO type so
+// JSON serialization exercises every exported struct field during redaction checks.
+func populateFixtureValue(t reflect.Type, depth int) reflect.Value {
+	if depth > 6 {
+		return reflect.Zero(t)
+	}
+	switch t.Kind() {
+	case reflect.Pointer:
+		elem := populateFixtureValue(t.Elem(), depth+1)
+		ptr := reflect.New(t.Elem())
+		ptr.Elem().Set(elem)
+		return ptr
+	case reflect.Struct:
+		if t == reflect.TypeFor[time.Time]() {
+			return reflect.ValueOf(time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC))
+		}
+		out := reflect.New(t).Elem()
+		for i := range t.NumField() {
+			field := t.Field(i)
+			if field.PkgPath != "" || field.Tag.Get("json") == "-" {
+				continue
+			}
+			out.Field(i).Set(populateFixtureValue(field.Type, depth+1))
+		}
+		return out
+	case reflect.Slice:
+		if t == reflect.TypeFor[json.RawMessage]() {
+			return reflect.ValueOf(json.RawMessage(`{}`))
+		}
+		if t.Elem().Kind() == reflect.Uint8 {
+			return reflect.ValueOf([]byte("fixture")).Convert(t)
+		}
+		slice := reflect.MakeSlice(t, 1, 1)
+		slice.Index(0).Set(populateFixtureValue(t.Elem(), depth+1))
+		return slice
+	case reflect.Map:
+		if t.Key().Kind() != reflect.String {
+			return reflect.MakeMap(t)
+		}
+		m := reflect.MakeMapWithSize(t, 1)
+		key := reflect.ValueOf("sample").Convert(t.Key())
+		if t.Elem().Kind() == reflect.Interface {
+			m.SetMapIndex(key, reflect.ValueOf("fixture"))
+		} else {
+			m.SetMapIndex(key, populateFixtureValue(t.Elem(), depth+1))
+		}
+		return m
+	case reflect.String:
+		return reflect.ValueOf("fixture").Convert(t)
+	case reflect.Bool:
+		return reflect.ValueOf(true).Convert(t)
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return reflect.ValueOf(int64(42)).Convert(t)
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return reflect.ValueOf(uint64(42)).Convert(t)
+	case reflect.Float32, reflect.Float64:
+		return reflect.ValueOf(float64(1.5)).Convert(t)
+	default:
+		return reflect.Zero(t)
+	}
+}
+
+// collectRedactedPaths walks decoded MCP JSON data and records normalized paths
+// whose value was replaced with the redaction sentinel "***".
+func collectRedactedPaths(value any, prefix string, out map[string]bool) {
+	switch current := value.(type) {
+	case map[string]any:
+		for key, child := range current {
+			next := key
+			if prefix != "" {
+				next = prefix + "/" + key
+			}
+			if str, ok := child.(string); ok && str == "***" {
+				out[next] = true
+				continue
+			}
+			collectRedactedPaths(child, next, out)
+		}
+	case []any:
+		for _, item := range current {
+			next := "*"
+			if prefix != "" {
+				next = prefix + "/*"
+			}
+			collectRedactedPaths(item, next, out)
 		}
 	}
 }

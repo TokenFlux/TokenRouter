@@ -80,6 +80,15 @@ func (p *optionalBillingPrice) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, &p.Value)
 }
 
+// JSONSchemaDefinition returns the nullable numeric wire schema consumed by
+// management API schema generation for operation-price overrides.
+func (optionalBillingPrice) JSONSchemaDefinition() map[string]any {
+	return map[string]any{
+		"type":        []string{"number", "null"},
+		"description": "Optional non-negative USD price override; omit to keep the existing value, pass null to clear the override, or pass 0 for free pricing.",
+	}
+}
+
 // patch returns the supplied billing settings for application by
 // BillingSettingsPatch.Apply. It retains decoded pointers and operation-price
 // presence, so the consumer can distinguish an unchanged value from a cleared

@@ -15,7 +15,7 @@ import (
 // AdvancedSchedulerScoreDiagnosticRequest supplies one group, optional model,
 // and simulated affinity provider IDs.
 type AdvancedSchedulerScoreDiagnosticRequest struct {
-	GroupID int64 `json:"group_id"` // positive diagnostic group identifier
+	GroupID int64 `json:"group_id" binding:"required"` // positive diagnostic group identifier
 	// RequestedModel is trimmed by GetDetail and limited to 512 bytes. Empty text
 	// omits model-specific eligibility context from the baseline calculation.
 	// optional requested model text

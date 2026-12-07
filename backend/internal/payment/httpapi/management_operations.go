@@ -25,7 +25,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/payment/config",
 		ReadOnly:    true,
 		Response:    "json",
-		BrowserPath: "/admin/payment",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/payment/config", []string{}, nil),
 	}),
 	"payment.config.update": adminapi.Define(adminapi.Operation{
@@ -41,7 +41,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/payment/config",
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/payment",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/payment/config", []string{}, (*payment.UpdatePaymentConfigRequest)(nil)),
 	}),
 	"payment.dashboard.list": adminapi.Define(adminapi.Operation{
@@ -56,7 +56,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/payment/dashboard",
 		ReadOnly:    true,
 		Response:    "json",
-		BrowserPath: "/admin/payment",
+		BrowserPath: "/admin/orders/dashboard",
 		Input:       adminapi.Arguments("/api/v1/admin/payment/dashboard", []string{"days", "end_date", "start_date", "timezone"}, nil),
 	}),
 	"payment.orders.cancel.create": adminapi.Define(adminapi.Operation{
@@ -70,7 +70,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/payment/orders/:id/cancel",
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/payment",
+		BrowserPath: "/admin/orders",
 		Input:       adminapi.Arguments("/api/v1/admin/payment/orders/:id/cancel", []string{}, nil),
 	}),
 	"payment.orders.force_expire.create": adminapi.Define(adminapi.Operation{
@@ -86,7 +86,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/payment/orders/:id/force-expire",
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/payment",
+		BrowserPath: "/admin/orders",
 		Input:       adminapi.Arguments("/api/v1/admin/payment/orders/:id/force-expire", []string{}, (*ForceExpireOrderRequest)(nil)),
 	}),
 	"payment.orders.get": adminapi.Define(adminapi.Operation{
@@ -101,7 +101,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/payment/orders/:id",
 		ReadOnly:    true,
 		Response:    "json",
-		BrowserPath: "/admin/payment",
+		BrowserPath: "/admin/orders",
 		Input:       adminapi.Arguments("/api/v1/admin/payment/orders/:id", []string{}, nil),
 	}),
 	"payment.orders.invoice.list": adminapi.Define(adminapi.Operation{
@@ -116,7 +116,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/payment/orders/:id/invoice",
 		ReadOnly:    true,
 		Response:    "file",
-		BrowserPath: "/admin/payment",
+		BrowserPath: "/admin/orders",
 		Input:       adminapi.Arguments("/api/v1/admin/payment/orders/:id/invoice", []string{}, nil),
 	}),
 	"payment.orders.list": adminapi.Define(adminapi.Operation{
@@ -131,7 +131,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/payment/orders",
 		ReadOnly:    true,
 		Response:    "json",
-		BrowserPath: "/admin/payment",
+		BrowserPath: "/admin/orders",
 		Input:       adminapi.Arguments("/api/v1/admin/payment/orders", []string{"keyword", "order_type", "page", "page_size", "payment_type", "status", "user_id"}, nil),
 	}),
 	"payment.orders.refund.create": adminapi.Define(adminapi.Operation{
@@ -152,7 +152,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/payment/orders/:id/refund",
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/payment",
+		BrowserPath: "/admin/orders",
 		Input:       adminapi.Arguments("/api/v1/admin/payment/orders/:id/refund", []string{}, (*AdminProcessRefundRequest)(nil)),
 	}),
 	"payment.orders.refund.query.create": adminapi.Define(adminapi.Operation{
@@ -167,7 +167,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/payment/orders/:id/refund/query",
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/payment",
+		BrowserPath: "/admin/orders",
 		Input:       adminapi.Arguments("/api/v1/admin/payment/orders/:id/refund/query", []string{}, (*AdminQueryRefundRequest)(nil)),
 	}),
 	"payment.orders.retry.create": adminapi.Define(adminapi.Operation{
@@ -182,7 +182,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/payment/orders/:id/retry",
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/payment",
+		BrowserPath: "/admin/orders",
 		Input:       adminapi.Arguments("/api/v1/admin/payment/orders/:id/retry", []string{}, nil),
 	}),
 	"payment.providers.create": adminapi.Define(adminapi.Operation{
@@ -199,7 +199,8 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/payment/providers",
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/payment",
+		BrowserPath: "/admin/settings",
+		Output:      adminapi.JSONResponse((*payment.ProviderInstanceResponse)(nil)),
 		Input:       adminapi.Arguments("/api/v1/admin/payment/providers", []string{}, (*payment.CreateProviderInstanceRequest)(nil)),
 	}),
 	"payment.providers.delete": adminapi.Define(adminapi.Operation{
@@ -214,7 +215,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/payment/providers/:id",
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/payment",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/payment/providers/:id", []string{}, nil),
 	}),
 	"payment.providers.list": adminapi.Define(adminapi.Operation{
@@ -229,7 +230,8 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/payment/providers",
 		ReadOnly:    true,
 		Response:    "json",
-		BrowserPath: "/admin/payment",
+		BrowserPath: "/admin/settings",
+		Output:      adminapi.JSONResponse(([]payment.ProviderInstanceResponse)(nil)),
 		Input:       adminapi.Arguments("/api/v1/admin/payment/providers", []string{}, nil),
 	}),
 	"payment.providers.test.create": adminapi.Define(adminapi.Operation{
@@ -245,7 +247,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/payment/providers/test",
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/payment",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/payment/providers/test", []string{}, (*payment.TestProviderDraftRequest)(nil)),
 	}),
 	"payment.providers.update": adminapi.Define(adminapi.Operation{
@@ -261,7 +263,8 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/payment/providers/:id",
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/payment",
+		BrowserPath: "/admin/settings",
+		Output:      adminapi.JSONResponse((*payment.ProviderInstanceResponse)(nil)),
 		Input:       adminapi.Arguments("/api/v1/admin/payment/providers/:id", []string{}, (*payment.UpdateProviderInstanceRequest)(nil)),
 	}),
 }

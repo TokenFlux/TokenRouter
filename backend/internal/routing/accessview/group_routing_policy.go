@@ -18,6 +18,10 @@ import (
 // through unchanged, so a caller supplying a pointer or another collection type
 // retains responsibility for its mutation and sharing.
 
+// GroupFeaturesConfig holds group feature switches read by gateway and
+// marketplace consumers while keeping unknown compatibility keys open.
+type GroupFeaturesConfig map[string]any
+
 // GroupRoutingPolicy contains group model rewrites, restrictions, and feature
 // settings independent of prices.
 // @project-doc docs/domains/gateway_policy_controls.md#group_routing_policy
@@ -41,7 +45,53 @@ type GroupRoutingPolicy struct {
 	// FeaturesConfig stores feature options read by gateway and marketplace consumers.
 	// Snapshot copies isolate the map and recognized nested value shapes through
 	// DeepCopyFeaturesConfig.
-	FeaturesConfig map[string]any `json:"features_config"`
+	FeaturesConfig GroupFeaturesConfig `json:"features_config"`
+}
+
+// JSONSchemaDefinition describes recognized group feature keys for management
+// schema generation while permitting additional legacy or custom keys.
+func (GroupFeaturesConfig) JSONSchemaDefinition() map[string]any {
+	return map[string]any{
+		"type":        []string{"object", "null"},
+		"description": "Group feature toggles consumed by gateway compatibility handlers and the model marketplace. Unknown keys are preserved.",
+		"properties": map[string]any{
+			"marketplace_runtime_metrics": map[string]any{
+				"type":        []string{"object", "null"},
+				"description": "Opt-in model runtime performance curves shown on the model marketplace; all metrics default to false.",
+				"properties": map[string]any{
+					"ttft":           map[string]any{"type": "boolean", "description": "Show streaming time-to-first-token curve and weighted average."},
+					"tps":            map[string]any{"type": "boolean", "description": "Show streaming output tokens-per-second curve and weighted average."},
+					"cache_hit_rate": map[string]any{"type": "boolean", "description": "Show input cache-hit-rate curve and weighted average."},
+					"avg_duration":   map[string]any{"type": "boolean", "description": "Show end-to-end average request duration curve."},
+				},
+				"additionalProperties": false,
+			},
+			"hide_marketplace_max_discount": map[string]any{
+				"type":        "boolean",
+				"description": "When true, hides the maximum discount badge on the model marketplace group header (default false).",
+			},
+			"hide_marketplace_rate_multiplier": map[string]any{
+				"type":        "boolean",
+				"description": "When true, hides the group rate multiplier badge on the model marketplace group header (default false).",
+			},
+			"web_search_emulation": map[string]any{
+				"type":        []string{"object", "null"},
+				"description": "Per-platform web search emulation switches, such as {\"anthropic\": true}.",
+				"additionalProperties": map[string]any{
+					"type": "boolean",
+				},
+			},
+			"bedrock_cc_compat": map[string]any{
+				"description": "Enables Bedrock Claude Code compatibility globally (boolean) or per platform (boolean map).",
+				"anyOf": []map[string]any{
+					{"type": "boolean"},
+					{"type": "object", "additionalProperties": map[string]any{"type": "boolean"}},
+					{"type": "null"},
+				},
+			},
+		},
+		"additionalProperties": true,
+	}
 }
 
 // Clone copies model mappings, allowed model names, and supported nested

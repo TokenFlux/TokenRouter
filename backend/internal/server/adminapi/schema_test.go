@@ -25,8 +25,49 @@ type schemaFixtureInput struct {
 
 // enumBindingInput mirrors optional HTTP string enums used by partial updates.
 type enumBindingInput struct {
-	Mode    string `json:"mode" binding:"omitempty,oneof=none direct"`    // optional fallback selection
-	Ordered string `json:"ordered" binding:"oneof=none direct,omitempty"` // validation before empty omission
+	Mode        string  `json:"mode" binding:"omitempty,oneof=none direct"`         // optional fallback selection
+	Ordered     string  `json:"ordered" binding:"oneof=none direct,omitempty"`      // validation before empty omission
+	PointerMode *string `json:"pointer_mode" binding:"omitempty,oneof=none direct"` // nullable patch selection
+}
+
+// customPatchFixture simulates a custom JSON unmarshaler supplying its own wire schema.
+type customPatchFixture struct {
+	Set   bool     // tracks explicit JSON presence
+	Value *float64 // parsed optional numeric value
+}
+
+// knownMapFixture simulates a named map type with documented keys and open extensions.
+type knownMapFixture map[string]any
+
+// customSchemaContainer exercises both custom unmarshaler and known-key map schemas.
+type customSchemaContainer struct {
+	Patch  customPatchFixture `json:"patch"`  // nullable numeric custom unmarshaler
+	Config knownMapFixture    `json:"config"` // map with known keys and open extensions
+}
+
+// UnmarshalJSON satisfies json.Unmarshaler for schema-fallback verification.
+func (f *customPatchFixture) UnmarshalJSON(data []byte) error {
+	f.Set = true
+	return json.Unmarshal(data, &f.Value)
+}
+
+// JSONSchemaDefinition returns the nullable numeric wire schema consumed by adminapi.
+func (customPatchFixture) JSONSchemaDefinition() map[string]any {
+	return map[string]any{
+		"type":        []string{"number", "null"},
+		"description": "Optional numeric patch value.",
+	}
+}
+
+// JSONSchemaDefinition describes known keys while permitting arbitrary compatibility keys.
+func (knownMapFixture) JSONSchemaDefinition() map[string]any {
+	return map[string]any{
+		"type": []string{"object", "null"},
+		"properties": map[string]any{
+			"enabled": map[string]any{"type": "boolean"},
+		},
+		"additionalProperties": true,
+	}
 }
 
 // TestArgumentsRetainHTTPBindingRules checks omission, null, scalar types, and extra
@@ -82,9 +123,49 @@ func TestOptionalEnumsMatchHTTPBinding(t *testing.T) {
 		httpErr := binding.Validator.ValidateStruct(input)
 		mcpErr := op.Validate(map[string]any{"body": map[string]any{"mode": value, "ordered": "none"}})
 		require.Equal(t, httpErr == nil, mcpErr == nil, value)
+		ptrValue := value
+		ptrInput := enumBindingInput{Ordered: "none", PointerMode: &ptrValue}
+		ptrHTTPErr := binding.Validator.ValidateStruct(ptrInput)
+		ptrMCPErr := op.Validate(map[string]any{"body": map[string]any{"ordered": "none", "pointer_mode": value}})
+		require.Equal(t, ptrHTTPErr == nil, ptrMCPErr == nil, "pointer:"+value)
 	}
+	require.NoError(t, op.Validate(map[string]any{"body": map[string]any{"ordered": "none", "pointer_mode": nil}}))
 	require.Error(t, op.Validate(map[string]any{"body": map[string]any{"mode": "none", "ordered": ""}}))
 	require.NoError(t, op.Validate(map[string]any{"body": map[string]any{"ordered": "direct"}}))
+}
+
+// TestCustomSchemaDescriberAndQueryPatterns verifies that custom wire schemas
+// override the generic unmarshaler fallback and query pattern properties accept
+// matching dynamic parameter names while rejecting unrelated keys.
+func TestCustomSchemaDescriberAndQueryPatterns(t *testing.T) {
+	op := &Operation{
+		ID: "fixture.custom",
+		Input: ArgumentsWithQueryPatterns(
+			"/api/v1/admin/fixture",
+			[]string{"search"},
+			map[string]*jsonschema.Schema{`^attr\[[1-9][0-9]*\]$`: {Type: "string"}},
+			(*customSchemaContainer)(nil),
+		),
+	}
+	require.NoError(t, op.Validate(map[string]any{
+		"query": map[string]any{"search": "alice", "attr[12]": "vip"},
+		"body":  map[string]any{"patch": float64(1.5), "config": map[string]any{"enabled": true, "extra_key": "ok"}},
+	}))
+	require.NoError(t, op.Validate(map[string]any{
+		"body": map[string]any{"patch": nil, "config": nil},
+	}))
+	require.Error(t, op.Validate(map[string]any{
+		"query": map[string]any{"attr[0]": "zero-not-allowed"},
+	}))
+	require.Error(t, op.Validate(map[string]any{
+		"query": map[string]any{"unexpected": "1"},
+	}))
+	require.Error(t, op.Validate(map[string]any{
+		"body": map[string]any{"patch": "not-a-number"},
+	}))
+	require.Error(t, op.Validate(map[string]any{
+		"body": map[string]any{"config": map[string]any{"enabled": "not-a-bool"}},
+	}))
 }
 
 // TestConditionalStepUpAndUpgradeDescription verifies input-sensitive requirements and original HTTP upgrade documentation.

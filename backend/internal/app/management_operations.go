@@ -53,7 +53,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/protocol-capabilities",
 		ReadOnly:    true,
 		Response:    "json",
-		BrowserPath: "/admin/protocol-capabilities",
+		BrowserPath: "/admin/providers",
 		Input:       adminapi.Arguments("/api/v1/admin/protocol-capabilities", []string{}, nil),
 	}),
 }

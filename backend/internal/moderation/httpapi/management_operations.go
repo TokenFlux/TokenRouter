@@ -69,7 +69,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		ReadOnly:    true,
 		Response:    "json",
 		BrowserPath: "/admin/risk-control",
-		Input:       adminapi.Arguments("/api/v1/admin/risk-control/cyber-summary", []string{"from", "page", "page_size", "provider_id", "request_id", "search", "to", "user_id"}, nil),
+		Input:       adminapi.Arguments("/api/v1/admin/risk-control/cyber-summary", []string{"from", "provider_id", "request_id", "search", "to", "user_id"}, nil),
 	}),
 	"risk_control.cyber_warnings.get": adminapi.Define(adminapi.Operation{
 		ID:     "risk_control.cyber_warnings.get",
@@ -168,7 +168,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Method:      "GET",
 		Path:        "/api/v1/admin/risk-control/media/:id/content",
 		ReadOnly:    true,
-		Response:    "json",
+		Response:    adminapi.ResponseFile,
 		BrowserPath: "/admin/risk-control",
 		Input:       adminapi.Arguments("/api/v1/admin/risk-control/media/:id/content", []string{}, nil),
 	}),

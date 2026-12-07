@@ -69,7 +69,7 @@ func buildMCPMetadataFields() map[string]mcpMetadataKind {
 			prompt_tokens completion_tokens cached_tokens cache_tokens cache_read_tokens cache_write_tokens
 			cache_creation_tokens cache_creation_5m_tokens cache_creation_1h_tokens cache_creation_30m_tokens cache_creation_12h_tokens cache_creation_input_tokens
 			cache_read_input_tokens cache_write_input_tokens prompt_cache_hit_tokens prompt_cache_miss_tokens
-			image_input_tokens image_output_tokens image_tokens text_tokens audio_tokens
+			image_input_tokens image_output_tokens image_tokens image_cache_read_tokens text_tokens audio_tokens
 			accepted_prediction_tokens rejected_prediction_tokens
 			tokenCount promptTokenCount candidatesTokenCount totalTokenCount thoughtsTokenCount cachedContentTokenCount
 			today_tokens today_input_tokens today_output_tokens today_cache_creation_tokens today_cache_read_tokens
@@ -84,14 +84,14 @@ func buildMCPMetadataFields() map[string]mcpMetadataKind {
 			fast_cache_write_30m_price_per_token fast_cache_write_12h_price_per_token
 			fast_image_input_price_per_token fast_image_output_price_per_token
 			input_cost_per_token output_cost_per_token input_cost_per_token_priority output_cost_per_token_priority
-			input_cost_per_image_token output_cost_per_image_token
+			input_cost_per_image_token output_cost_per_image_token cache_read_input_image_token_cost
 			cache_creation_input_token_cost cache_creation_input_token_cost_5m cache_creation_input_token_cost_above_1hr
 			cache_creation_input_token_cost_30m cache_creation_input_token_cost_12h cache_creation_input_token_cost_priority
 			cache_read_input_token_cost cache_read_input_token_cost_priority
-			api_key_id api_key_count api_key_limit default_user_api_key_limit active_api_keys total_api_keys
+			api_key_id api_key_group_id api_key_count api_key_limit default_user_api_key_limit active_api_keys total_api_keys
 			pre_block_api_key_active pre_block_api_key_available_count pre_block_api_key_total_calls rebound_api_key_count
 			token_id mcp_token_id token_version chatgpt_oauth_token_tls_fingerprint_profile_id refresh_token_expire_time
-			apikey_max_conns_factor max_ingress_connections_per_api_key replay_token_dropped`,
+			apikey_max_conns_factor max_ingress_connections_per_api_key replay_token_dropped ollama_max_tokens_cap`,
 		metadataBoolean: `has_api_key has_access_token has_refresh_token has_id_token has_password
 			has_agent_private_key has_security_oauth_token has_machine_token has_session_key
 			has_new_api_user_access_token has_clearTextPassword has_aws_secret_access_key has_aws_session_token
@@ -107,10 +107,12 @@ func buildMCPMetadataFields() map[string]mcpMetadataKind {
 			oidc_connect_client_secret_configured oidc_connect_validate_id_token
 			github_oauth_client_secret_configured google_oauth_client_secret_configured
 			show_total_tokens usage_ranking_show_total_tokens display_openai_token_stats
-			ignore_count_tokens_errors ignore_invalid_api_key_errors apikey_signature_enabled`,
+			ignore_count_tokens_errors ignore_invalid_api_key_errors apikey_signature_enabled
+			openai_apikey_responses_websockets_v2_enabled`,
 		metadataString: `api_key_name api_key_prefix api_key_masked api_keys_mode
 			oidc_connect_token_url oidc_connect_token_auth_method chatgpt_oauth_token_user_agent
-			token_endpoint token_endpoint_auth_method token_type token_uri beta_token`,
+			token_endpoint token_endpoint_auth_method token_type token_uri beta_token
+			anthropic_apikey_auth_scheme antigravity_force_token_refresh_at antigravity_force_token_refresh_reason`,
 		metadataObject:  `grok_token_quota completion_tokens_details input_tokens_details output_tokens_details`,
 		metadataNumbers: `api_key_ids`,
 		metadataStrings: `api_key_masks delete_api_key_hashes token_endpoint_auth_methods_supported apikey_signature_patterns`,
@@ -224,6 +226,22 @@ func publicMCPField(operation, path, key string, value any) bool {
 	if metadataObject.accepts(value) && operation == "usage.list" && path == "response/data/items/*/api_key" {
 		return true
 	}
+	if metadataObject.accepts(value) {
+		switch {
+		case operation == "grok.providers.quota.list":
+			if path == "response/data/snapshot/tokens" {
+				return true
+			}
+		case isSingleProviderViewOperation(operation):
+			if path == "response/data/extra/grok_usage_snapshot/tokens" {
+				return true
+			}
+		case operation == "providers.list":
+			if path == "response/data/items/*/extra/grok_usage_snapshot/tokens" {
+				return true
+			}
+		}
+	}
 	if metadataObjects.accepts(value) {
 		switch operation {
 		case "users.get", "users.create", "users.update":
@@ -235,7 +253,16 @@ func publicMCPField(operation, path, key string, value any) bool {
 	if !metadataString.accepts(value) {
 		return false
 	}
+	if isSingleProviderViewOperation(operation) {
+		return path == "response/data/qoder_model_catalog_status/model_details/*/key" ||
+			path == "response/data/extra/cn_usage_monitor_snapshot/last_error/code"
+	}
 	switch operation {
+	case "settings.list":
+		return path == "response/data/aliyun_captcha_access_key_id"
+	case "settings.update":
+		return path == "arguments/body/aliyun_captcha_access_key_id" ||
+			path == "response/data/aliyun_captcha_access_key_id"
 	case "pricing.defaults.list":
 		return path == "response/data/items/*/prices/*/key" ||
 			path == "response/data/items/*/context_intervals/*/prices/*/key"
@@ -249,8 +276,48 @@ func publicMCPField(operation, path, key string, value any) bool {
 		return path == "response/data/distributed_lock/key" || path == "arguments/body/distributed_lock/key"
 	case "protocol_capabilities.list":
 		return path == "response/data/auxiliary_operations/*/authorization"
+	case "providers.advanced_scheduler_score.list", "providers.advanced_scheduler_score.preview.create":
+		return path == "response/data/detail/candidate_pool/candidates/*/factors/*/key" ||
+			path == "response/data/detail/metrics/*/key" ||
+			path == "response/data/detail/effective_settings/*/key" ||
+			path == "response/data/detail/policy_signals/*/key"
+	case "plugins.indexes.list", "plugins.catalog.refresh":
+		return path == "response/data/*/public_key"
+	case "plugins.indexes.create", "plugins.indexes.update":
+		return path == "arguments/body/public_key" || path == "response/data/public_key"
+	case "plugins.catalog.list":
+		return path == "response/data/*/versions/*/incompatibilities/*/code"
+	case "plugins.catalog.get":
+		return path == "response/data/versions/*/incompatibilities/*/code"
+	case "providers.list":
+		return path == "response/data/items/*/qoder_model_catalog_status/model_details/*/key" ||
+			path == "response/data/items/*/extra/cn_usage_monitor_snapshot/last_error/code"
+	case "providers.models.sync_upstream.create":
+		return path == "response/data/sync_status/model_details/*/key"
+	case "providers.upstream_usage.query.batch.create":
+		return path == "response/data/errors/*/code"
+	case "openai.providers.reset_quota.create", "grok.providers.reset_quota.create", "providers.codex.invite_reset.consume.create":
+		return path == "response/data/code"
+	case "risk_control.cyber_summary.list":
+		return path == "response/data/by_user/*/api_keys"
 	}
 	return false
+}
+
+// isSingleProviderViewOperation reports whether operation returns a single
+// redacted Provider or ProviderWithConcurrency object at response/data.
+func isSingleProviderViewOperation(operation string) bool {
+	switch operation {
+	case "providers.get", "providers.create", "providers.duplicate.create", "providers.update",
+		"providers.recover_state.create", "providers.clear_rate_limit.create", "providers.set_privacy.create",
+		"providers.refresh.create", "providers.apply_oauth_credentials.create", "providers.schedulable.create",
+		"providers.reset_quota.create", "providers.clear_error.create", "providers.shadow.create",
+		"grok.oauth.create_from_oauth.create", "grok.providers.refresh.create",
+		"openai.providers.refresh.create", "openai.create_from_oauth.create", "openai.create_from_codex_pat.create":
+		return true
+	default:
+		return false
+	}
 }
 
 // toolResultData applies the calling credential's masking preference to decoded

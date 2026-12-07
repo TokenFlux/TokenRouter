@@ -18,14 +18,15 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Module: "settings",
 		Title:  "Preview Email Template",
 		Description: "PreviewEmailTemplate renders unsaved subject/HTML content with request-supplied sample " +
-			"replacements. Missing service and malformed JSON are rejected before rendering. The service " +
-			"fills blank companion fields from the selected template and escapes body substitutions while " +
-			"retaining literal template markup. Validation failures become bad requests. Omitted body " +
-			"fields follow the HTTP handler defaults; explicit null and empty collections retain their " +
-			"documented meanings. Browser confirmation by the token owner is required.",
+			"replacements without sending mail or modifying stored templates. Missing service and " +
+			"malformed JSON are rejected before rendering. The service fills blank companion fields from " +
+			"the selected template and escapes body substitutions while retaining literal template " +
+			"markup. Validation failures become bad requests. Omitted body fields follow the HTTP " +
+			"handler defaults; explicit null and empty collections retain their documented meanings. " +
+			"This operation is available through read_operation.",
 		Method:      "POST",
 		Path:        "/api/v1/admin/settings/email-template-preview",
-		Sensitive:   true,
+		ReadOnly:    true,
 		Response:    "json",
 		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/settings/email-template-preview", []string{}, (*dto.PreviewEmailTemplateRequest)(nil)),

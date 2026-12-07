@@ -45,7 +45,7 @@ type TestProviderRequest struct {
 	GroupID int64 `json:"group_id" binding:"gte=0"`
 	// SystemOne retains the supplied JSON bytes for decision preparation.
 	// TestService restricts any nonempty value to providers with native SystemOne support.
-	SystemOne json.RawMessage `json:"systemone"` // structured decision test input
+	SystemOne json.RawMessage `json:"systemone" jsonschema:"Optional raw SystemOne decision request JSON payload (accepted only for providers with native SystemOne support)."` // structured decision test input
 	// ModelID is forwarded to the selected target for mapping and default model
 	// selection. Blank input therefore follows that platform's test-model rule.
 	ModelID string `json:"model_id"` // requested test model identifier
@@ -56,15 +56,15 @@ type TestProviderRequest struct {
 	// Mode recognizes default, compact and legacy_compact after normalization.
 	// Legacy text/image values can select kind, while an explicit image kind
 	// forces the normalized mode to default before dispatch.
-	Mode string `json:"mode"` // OpenAI connection test mode
+	Mode string `json:"mode" jsonschema:"OpenAI connection test mode: default, compact, or legacy_compact."` // OpenAI connection test mode
 	// Protocol selects a supported text or standalone DeepSeek tool endpoint for
 	// the current provider. TestService validates platform and enabled-protocol
 	// eligibility before an upstream test is dispatched.
-	Protocol string `json:"protocol"` // requested text or tool endpoint selector
+	Protocol string `json:"protocol" jsonschema:"Optional protocol selector: responses, chat_completions, anthropic, gemini, systemone, deepseek_search, deepseek_fetch, deepseek_ocr, deepseek_tts, or deepseek_asr."` // requested text or tool endpoint selector
 	// TestType takes precedence over TestMode when its raw string is nonempty.
 	// TestService trims and normalizes the selection: unknown nonblank kinds
 	// become explicit text tests, while blank kinds permit compatibility selection.
-	TestType string `json:"test_type"` // selected test operation kind
+	TestType string `json:"test_type" jsonschema:"Test operation kind: text, image, or decision."` // selected test operation kind
 	// TestMode supplies the older kind spelling when TestType is exactly empty.
 	// It follows the same trimming and normalization rules, including unknown
 	// nonblank values selecting an explicit text test.

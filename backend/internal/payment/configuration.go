@@ -342,13 +342,13 @@ type MethodLimitsResponse struct {
 // CreateProviderInstanceRequest carries administrator instance creation fields
 // and caller-owned configuration input.
 type CreateProviderInstanceRequest struct {
-	ProviderKey string `json:"provider_key"` // requested exact adapter key.
+	ProviderKey string `json:"provider_key" binding:"required,oneof=easypay alipay wxpay stripe airwallex epusdt infini" jsonschema:"Payment provider adapter key: easypay, alipay, wxpay, stripe, airwallex, epusdt, or infini."` // requested exact adapter key.
 	// requested instance display name.
-	Name string `json:"name"`
+	Name string `json:"name" binding:"required"`
 	// Config is supplied to validation and plaintext serialization. EasyPay
 	// display-name preparation can mutate this map before a later validation
 	// error returns to its caller.
-	Config map[string]string `json:"config"`
+	Config map[string]string `json:"config" jsonschema:"Adapter-specific string key/value configuration. easypay: apiBase, pid, pkey, notifyUrl, returnUrl, paymentMode, cid*, customMethods; epusdt: apiBase, pid, secretKey, currency (CNY/USD), notifyUrl; infini: apiBase, keyId, privateKey, webhookSecret, currency, payMethods (1,2,3,5,6), merchantAlias, acceptLatePayment; alipay: appId, privateKey, publicKey/alipayPublicKey, notifyUrl, returnUrl, paymentMode; wxpay: appId, mchId, privateKey, apiV3Key, certSerial, publicKey, publicKeyId, notifyUrl; stripe: secretKey, publishableKey, webhookSecret, currency; airwallex: clientId, apiKey, webhookSecret, apiBase, countryCode, currency, accountId, descriptor."`
 	// requested method support labels.
 	SupportedTypes []string `json:"supported_types"`
 	// requested checkout eligibility flag.
@@ -358,7 +358,7 @@ type CreateProviderInstanceRequest struct {
 	// requested instance display order.
 	SortOrder int `json:"sort_order"`
 	// requested channel limit JSON.
-	Limits string `json:"limits"`
+	Limits string `json:"limits" jsonschema:"Optional JSON-encoded channel limits object (per-method min/max amount and daily cap)."`
 	// requested administrator refund flag.
 	RefundEnabled bool `json:"refund_enabled"`
 	// AllowUserRefund requests buyer refund eligibility on creation.
@@ -377,7 +377,7 @@ type UpdateProviderInstanceRequest struct {
 	// Config is omitted when nil; supplied input merges current config and adds
 	// an expected stored-text comparison. Blank recognized secrets retain their
 	// existing credential values.
-	Config map[string]string `json:"config"`
+	Config map[string]string `json:"config" jsonschema:"Optional adapter-specific config patch merged with stored values; omit or leave blank known secret keys to preserve existing secrets. See payment.providers.create for per-provider keys."`
 	// SupportedTypes is omitted when nil and joined when supplied. In-progress
 	// orders block removal of any prior exact trimmed label, including alias
 	// changes that are not exact matches.
@@ -397,7 +397,7 @@ type UpdateProviderInstanceRequest struct {
 	// Limits writes supplied channel-limit text including empty, while nil
 	// retains it. This update path performs no JSON validation of the field
 	// before persistence; display/selection consumers parse it separately.
-	Limits *string `json:"limits"`
+	Limits *string `json:"limits" jsonschema:"Optional JSON-encoded channel limits object string; pass empty string to clear, omit to keep."`
 	// RefundEnabled retains the stored flag when nil. A supplied false also
 	// stages buyer-refund false, coordinating both permission fields in the same
 	// instance patch.
@@ -411,7 +411,7 @@ type UpdateProviderInstanceRequest struct {
 // TestProviderDraftRequest supplies unsaved EasyPay configuration and optional
 // historical secret reuse for a query probe.
 type TestProviderDraftRequest struct {
-	ProviderKey string `json:"provider_key"` // requested draft adapter key.
+	ProviderKey string `json:"provider_key" binding:"required" jsonschema:"Supported draft connectivity test adapter key: easypay or infini."` // requested draft adapter key.
 	// InstanceID selects an existing same-provider row when supplied, so draft
 	// testing can merge omitted/blank known secrets. Nil keeps unsaved
 	// configuration without that persisted merge.
@@ -419,7 +419,7 @@ type TestProviderDraftRequest struct {
 	// Config supplies the unsaved query probe input. Existing-instance testing
 	// merges it into newly decoded config; the probe constructs an adapter
 	// without saving this map as an instance.
-	Config map[string]string `json:"config"`
+	Config map[string]string `json:"config" jsonschema:"Draft EasyPay (apiBase, pid, pkey) or Infini (apiBase, keyId, privateKey, webhookSecret) configuration merged with instance_id secrets when supplied."`
 }
 
 // ProviderDraftTestResult reports completion of the unsaved provider's

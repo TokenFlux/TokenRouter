@@ -75,7 +75,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/user-attributes/batch",
 		ReadOnly:    true,
 		Response:    "json",
-		BrowserPath: "/admin/user-attributes",
+		BrowserPath: "/admin/users",
 		Input:       adminapi.Arguments("/api/v1/admin/user-attributes/batch", []string{}, (*BatchGetUserAttributesRequest)(nil)),
 	}),
 	"user_attributes.create": adminapi.Define(adminapi.Operation{
@@ -89,7 +89,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Method:      "POST",
 		Path:        "/api/v1/admin/user-attributes",
 		Response:    "json",
-		BrowserPath: "/admin/user-attributes",
+		BrowserPath: "/admin/users",
 		Input:       adminapi.Arguments("/api/v1/admin/user-attributes", []string{}, (*CreateAttributeDefinitionRequest)(nil)),
 	}),
 	"user_attributes.delete": adminapi.Define(adminapi.Operation{
@@ -102,7 +102,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Method:      "DELETE",
 		Path:        "/api/v1/admin/user-attributes/:id",
 		Response:    "json",
-		BrowserPath: "/admin/user-attributes",
+		BrowserPath: "/admin/users",
 		Input:       adminapi.Arguments("/api/v1/admin/user-attributes/:id", []string{}, nil),
 	}),
 	"user_attributes.list": adminapi.Define(adminapi.Operation{
@@ -116,7 +116,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/user-attributes",
 		ReadOnly:    true,
 		Response:    "json",
-		BrowserPath: "/admin/user-attributes",
+		BrowserPath: "/admin/users",
 		Input:       adminapi.Arguments("/api/v1/admin/user-attributes", []string{"enabled"}, nil),
 	}),
 	"user_attributes.reorder.update": adminapi.Define(adminapi.Operation{
@@ -130,7 +130,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Method:      "PUT",
 		Path:        "/api/v1/admin/user-attributes/reorder",
 		Response:    "json",
-		BrowserPath: "/admin/user-attributes",
+		BrowserPath: "/admin/users",
 		Input:       adminapi.Arguments("/api/v1/admin/user-attributes/reorder", []string{}, (*ReorderRequest)(nil)),
 	}),
 	"user_attributes.update": adminapi.Define(adminapi.Operation{
@@ -144,7 +144,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Method:      "PUT",
 		Path:        "/api/v1/admin/user-attributes/:id",
 		Response:    "json",
-		BrowserPath: "/admin/user-attributes",
+		BrowserPath: "/admin/users",
 		Input:       adminapi.Arguments("/api/v1/admin/user-attributes/:id", []string{}, (*UpdateAttributeDefinitionRequest)(nil)),
 	}),
 	"users.api_keys.list": adminapi.Define(adminapi.Operation{
@@ -325,15 +325,22 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Title:   "List user records",
 		TitleZH: "查询用户",
 		Description: "List writes a filtered administrator account page with optional live concurrency " +
-			"observations. Search is trimmed and capped at one hundred runes; unsupported API-key group " +
-			"IDs are ignored, and failed concurrency reads leave the account page available. This " +
-			"operation is available through read_operation.",
+			"observations. Search is trimmed and capped at one hundred runes, supporting email, username, " +
+			"notes, API key, and exact positive decimal user ID lookup. Supports dynamic custom attribute " +
+			"filters via attr[<positive_id>] query parameters and sorting by balance_recharge_multiplier. " +
+			"Unsupported API-key group IDs are ignored, and failed concurrency reads leave the account " +
+			"page available. This operation is available through read_operation.",
 		Method:      "GET",
 		Path:        "/api/v1/admin/users",
 		ReadOnly:    true,
 		Response:    "json",
 		BrowserPath: "/admin/users",
-		Input:       adminapi.Arguments("/api/v1/admin/users", []string{"api_key_group_id", "group_name", "include_subscriptions", "page", "page_size", "role", "search", "sort_by", "sort_order", "status"}, nil),
+		Input: adminapi.ArgumentsWithQueryPatterns(
+			"/api/v1/admin/users",
+			[]string{"api_key_group_id", "group_name", "include_subscriptions", "page", "page_size", "role", "search", "sort_by", "sort_order", "status"},
+			map[string]*jsonschema.Schema{`^attr\[[1-9][0-9]*\]$`: {Type: "string", Description: "Filter accounts matching custom user attribute definition ID."}},
+			nil,
+		),
 	}),
 	"users.replace_group.create": adminapi.Define(adminapi.Operation{
 		ID:     "users.replace_group.create",
@@ -372,13 +379,14 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		TitleZH: "修改用户",
 		Description: "Update validates account edits and rejects the authenticated administrator own demotion. Any " +
 			"submitted administrator role invokes step-up before the mutation, including when the current " +
-			"account already has that role.  The handler preserves pointer fields so an omitted edit " +
-			"remains distinct from an explicit zero or empty collection. It bases role step-up on the " +
-			"requested role instead of a preliminary current-role read, keeping a concurrent demotion " +
-			"from turning a later promotion into an unchecked write. Service errors remain panel " +
-			"failures. Omitted body fields follow the HTTP handler defaults; explicit null and empty " +
-			"collections retain their documented meanings. Browser confirmation by the token owner is " +
-			"required.",
+			"account already has that role. The handler preserves pointer fields so an omitted edit " +
+			"remains distinct from an explicit zero or empty collection; balance_recharge_multiplier " +
+			"omits to retain, accepts null to clear back to global default, or accepts a finite positive " +
+			"number. It bases role step-up on the requested role instead of a preliminary current-role " +
+			"read, keeping a concurrent demotion from turning a later promotion into an unchecked write. " +
+			"Service errors remain panel failures. Omitted body fields follow the HTTP handler defaults; " +
+			"explicit null and empty collections retain their documented meanings. Browser confirmation " +
+			"by the token owner is required.",
 		Method:      "PUT",
 		Path:        "/api/v1/admin/users/:id",
 		Sensitive:   true,

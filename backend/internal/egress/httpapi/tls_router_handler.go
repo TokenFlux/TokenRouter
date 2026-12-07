@@ -149,6 +149,15 @@ func (p *nullableInt64Patch) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// JSONSchemaDefinition returns the nullable integer wire schema consumed by
+// management API schema generation for dedicated TLS profile selection patches.
+func (nullableInt64Patch) JSONSchemaDefinition() map[string]any {
+	return map[string]any{
+		"type":        []string{"integer", "null"},
+		"description": "Positive profile ID selects a stored profile, 0 selects the built-in profile, -1 selects a random profile, null clears the override, and omission retains the current setting.",
+	}
+}
+
 // List returns persisted router configuration through the common administrator
 // success envelope. The service forwards repository errors to shared response
 // handling, and repository mapping supplies a present Rules array when stored

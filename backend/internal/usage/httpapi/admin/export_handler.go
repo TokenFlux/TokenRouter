@@ -34,11 +34,11 @@ import (
 type CreateAdminUsageExportTaskRequest struct {
 	// StartTime and EndTime accept RFC3339 timestamps or offset-free
 	// YYYY-MM-DDTHH:mm:ss text interpreted in Timezone as [StartTime, EndTime).
-	StartTime     string `json:"start_time"`               // required inclusive start timestamp
-	EndTime       string `json:"end_time"`                 // required exclusive end timestamp
-	Timezone      string `json:"timezone"`                 // required IANA timezone identifier
-	Locale        string `json:"locale,omitempty"`         // optional zh or en CSV header locale
-	RequestSource string `json:"request_source,omitempty"` // optional customer or system source selector
+	StartTime     string `json:"start_time" binding:"required"` // required inclusive start timestamp
+	EndTime       string `json:"end_time" binding:"required"`   // required exclusive end timestamp
+	Timezone      string `json:"timezone" binding:"required"`   // required IANA timezone identifier
+	Locale        string `json:"locale,omitempty"`              // optional zh or en CSV header locale
+	RequestSource string `json:"request_source,omitempty"`      // optional customer or system source selector
 
 	UserID       *int64  `json:"user_id,omitempty"`       // optional acting user selector
 	APIKeyID     *int64  `json:"api_key_id,omitempty"`    // optional API key selector

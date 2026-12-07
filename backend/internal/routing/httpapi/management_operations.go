@@ -28,7 +28,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		ReadOnly:    true,
 		Response:    "json",
 		BrowserPath: "/admin/groups",
-		Input:       adminapi.Arguments("/api/v1/admin/groups/all", []string{"include_inactive", "platform"}, nil),
+		Input:       adminapi.Arguments("/api/v1/admin/groups/all", []string{"include_inactive"}, nil),
 	}),
 	"groups.api_keys.list": adminapi.Define(adminapi.Operation{
 		ID:      "groups.api_keys.list",
@@ -70,11 +70,13 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Description: "Create strictly decodes a group creation request and returns its administrator DTO after " +
 			"administration succeeds. Product defaults, validation, provider associations, and " +
 			"persistence belong to GroupAdmin before the normalized settings are mapped for the response. " +
-			"If AllowedProtocols is absent and a legacy text selection is present, the handler passes " +
-			"that selection with LegacyProtocolInput so GroupAdmin can apply compatibility rules. A " +
-			"supplied complete selection, including an empty array, takes precedence. Omitted body fields " +
-			"follow the HTTP handler defaults; explicit null and empty collections retain their " +
-			"documented meanings.",
+			"routing_policy.features_config configures marketplace_runtime_metrics (ttft, tps, " +
+			"cache_hit_rate, avg_duration), hide_marketplace_max_discount, hide_marketplace_rate_multiplier, " +
+			"web_search_emulation, and bedrock_cc_compat. If AllowedProtocols is absent and a legacy text " +
+			"selection is present, the handler passes that selection with LegacyProtocolInput so GroupAdmin " +
+			"can apply compatibility rules. A supplied complete selection, including an empty array, takes " +
+			"precedence. Omitted body fields follow the HTTP handler defaults; explicit null and empty " +
+			"collections retain their documented meanings.",
 		Method:      "POST",
 		Path:        "/api/v1/admin/groups",
 		Response:    "json",
@@ -147,7 +149,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		ReadOnly:    true,
 		Response:    "json",
 		BrowserPath: "/admin/groups",
-		Input:       adminapi.Arguments("/api/v1/admin/groups", []string{"is_exclusive", "page", "page_size", "platform", "search", "sort_by", "sort_order", "status"}, nil),
+		Input:       adminapi.Arguments("/api/v1/admin/groups", []string{"is_exclusive", "page", "page_size", "search", "sort_by", "sort_order", "status"}, nil),
 	}),
 	"groups.live_capability.list": adminapi.Define(adminapi.Operation{
 		ID:      "groups.live_capability.list",
@@ -179,7 +181,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		ReadOnly:    true,
 		Response:    "json",
 		BrowserPath: "/admin/groups",
-		Input:       adminapi.Arguments("/api/v1/admin/groups/:id/models-list-candidates", []string{"platform"}, nil),
+		Input:       adminapi.Arguments("/api/v1/admin/groups/:id/models-list-candidates", []string{}, nil),
 	}),
 	"groups.rate_multipliers.delete": adminapi.Define(adminapi.Operation{
 		ID:      "groups.rate_multipliers.delete",
@@ -277,11 +279,14 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		TitleZH:  "修改分组",
 		Description: "Update strictly decodes supplied changes for the route's numeric group ID and returns its " +
 			"administrator DTO. Optional request values preserve unchanged settings, false values, and " +
-			"empty collections for GroupAdmin to interpret.  A legacy text protocol selection is used " +
-			"when the complete protocol field is absent, and the compatibility marker lets GroupAdmin " +
-			"retain non-text entry permissions. Supplied complete protocol input takes precedence over " +
-			"the legacy selection. Omitted body fields follow the HTTP handler defaults; explicit null " +
-			"and empty collections retain their documented meanings.",
+			"empty collections for GroupAdmin to interpret. routing_policy.features_config configures " +
+			"marketplace_runtime_metrics (ttft, tps, cache_hit_rate, avg_duration), " +
+			"hide_marketplace_max_discount, hide_marketplace_rate_multiplier, web_search_emulation, and " +
+			"bedrock_cc_compat. A legacy text protocol selection is used when the complete protocol field " +
+			"is absent, and the compatibility marker lets GroupAdmin retain non-text entry permissions. " +
+			"Supplied complete protocol input takes precedence over the legacy selection. Omitted body " +
+			"fields follow the HTTP handler defaults; explicit null and empty collections retain their " +
+			"documented meanings.",
 		Method:      "PUT",
 		Path:        "/api/v1/admin/groups/:id",
 		Response:    "json",
@@ -435,8 +440,8 @@ var ManagementOperations = map[string]*adminapi.Operation{
 	"model_attributes.defaults.update.create": adminapi.Define(adminapi.Operation{
 		ID:      "model_attributes.defaults.update.create",
 		Module:  "model-attributes",
-		Title:   "Update model attribute profile",
-		TitleZH: "修改模型属性配置",
+		Title:   "Refresh default model attributes catalogue",
+		TitleZH: "刷新默认模型属性目录",
 		Description: "Update invokes the configured catalog refresh callback for an administrator request. It " +
 			"returns updated=true on success and a generic HTTP 502 catalog-update error when the " +
 			"callback reports failure.",
@@ -584,8 +589,8 @@ var ManagementOperations = map[string]*adminapi.Operation{
 
 // ModelAttributePreviewRequest carries the administrative request decoded by its existing HTTP handler.
 type ModelAttributePreviewRequest struct {
-	GroupID int64  `json:"group_id"` // positive preview group identifier
-	Model   string `json:"model"`    // requested preview model ID
+	GroupID int64  `json:"group_id" binding:"required"` // positive preview group identifier
+	Model   string `json:"model" binding:"required"`    // requested preview model ID
 	// ClientProtocol restricts preview results to one entry when nonempty; an
 	// empty value keeps every matching route returned by the service.
 	ClientProtocol string `json:"client_protocol"` // optional preview client entry

@@ -25,7 +25,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/backups/content-config",
 		ReadOnly:    true,
 		Response:    "json",
-		BrowserPath: "/admin/backups",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/backups/content-config", []string{}, nil),
 	}),
 	"backups.content_config.update": adminapi.Define(adminapi.Operation{
@@ -41,7 +41,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/backups/content-config",
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/backups",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/backups/content-config", []string{}, (*backup.BackupContentConfig)(nil)),
 	}),
 	"backups.create": adminapi.Define(adminapi.Operation{
@@ -59,7 +59,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Sensitive:   true,
 		StepUp:      true,
 		Response:    "json",
-		BrowserPath: "/admin/backups",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/backups", []string{}, (*CreateBackupRequest)(nil)),
 	}),
 	"backups.delete": adminapi.Define(adminapi.Operation{
@@ -74,7 +74,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/backups/:id",
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/backups",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/backups/:id", []string{}, nil),
 	}),
 	"backups.download.list": adminapi.Define(adminapi.Operation{
@@ -91,7 +91,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Sensitive:   true,
 		StepUp:      true,
 		Response:    "file",
-		BrowserPath: "/admin/backups",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/backups/:id/download", []string{}, nil),
 	}),
 	"backups.download_url.list": adminapi.Define(adminapi.Operation{
@@ -109,7 +109,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Sensitive:   true,
 		StepUp:      true,
 		Response:    "file",
-		BrowserPath: "/admin/backups",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/backups/:id/download-url", []string{}, nil),
 	}),
 	"backups.get": adminapi.Define(adminapi.Operation{
@@ -124,7 +124,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/backups/:id",
 		ReadOnly:    true,
 		Response:    "json",
-		BrowserPath: "/admin/backups",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/backups/:id", []string{}, nil),
 	}),
 	"backups.list": adminapi.Define(adminapi.Operation{
@@ -139,7 +139,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/backups",
 		ReadOnly:    true,
 		Response:    "json",
-		BrowserPath: "/admin/backups",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/backups", []string{}, nil),
 	}),
 	"backups.restore.create": adminapi.Define(adminapi.Operation{
@@ -158,7 +158,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Sensitive:   true,
 		StepUp:      true,
 		Response:    "json",
-		BrowserPath: "/admin/backups",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/backups/:id/restore", []string{}, (*RestoreBackupRequest)(nil)),
 	}),
 	"backups.s3_config.list": adminapi.Define(adminapi.Operation{
@@ -173,7 +173,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/backups/s3-config",
 		ReadOnly:    true,
 		Response:    "json",
-		BrowserPath: "/admin/backups",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/backups/s3-config", []string{}, nil),
 	}),
 	"backups.s3_config.test.create": adminapi.Define(adminapi.Operation{
@@ -189,7 +189,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/backups/s3-config/test",
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/backups",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/backups/s3-config/test", []string{}, (*backup.BackupS3Config)(nil)),
 	}),
 	"backups.s3_config.update": adminapi.Define(adminapi.Operation{
@@ -206,7 +206,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Sensitive:   true,
 		StepUp:      true,
 		Response:    "json",
-		BrowserPath: "/admin/backups",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/backups/s3-config", []string{}, (*backup.BackupS3Config)(nil)),
 	}),
 	"backups.schedule.list": adminapi.Define(adminapi.Operation{
@@ -220,7 +220,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/backups/schedule",
 		ReadOnly:    true,
 		Response:    "json",
-		BrowserPath: "/admin/backups",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/backups/schedule", []string{}, nil),
 	}),
 	"backups.schedule.update": adminapi.Define(adminapi.Operation{
@@ -237,7 +237,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/backups/schedule",
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/backups",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/backups/schedule", []string{}, (*backup.BackupScheduleConfig)(nil)),
 	}),
 	"backups.storage_config.list": adminapi.Define(adminapi.Operation{
@@ -252,7 +252,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/backups/storage-config",
 		ReadOnly:    true,
 		Response:    "json",
-		BrowserPath: "/admin/backups",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/backups/storage-config", []string{}, nil),
 	}),
 	"backups.storage_config.test.create": adminapi.Define(adminapi.Operation{
@@ -268,7 +268,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/backups/storage-config/test",
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/backups",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/backups/storage-config/test", []string{}, (*backup.BackupStorageConfig)(nil)),
 	}),
 	"backups.storage_config.update": adminapi.Define(adminapi.Operation{
@@ -285,7 +285,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Sensitive:   true,
 		StepUp:      true,
 		Response:    "json",
-		BrowserPath: "/admin/backups",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/backups/storage-config", []string{}, (*backup.BackupStorageConfig)(nil)),
 	}),
 	"data_management.agent.health.list": adminapi.Define(adminapi.Operation{
@@ -301,7 +301,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		ReadOnly:    true,
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/data-management",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/data-management/agent/health", []string{}, nil),
 	}),
 	"data_management.backups.create": adminapi.Define(adminapi.Operation{
@@ -318,7 +318,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Sensitive:   true,
 		StepUp:      true,
 		Response:    "json",
-		BrowserPath: "/admin/data-management",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/data-management/backups", []string{}, (*CreateBackupJobRequest)(nil)),
 	}),
 	"data_management.backups.get": adminapi.Define(adminapi.Operation{
@@ -334,7 +334,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		ReadOnly:    true,
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/data-management",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/data-management/backups/:job_id", []string{}, nil),
 	}),
 	"data_management.backups.list": adminapi.Define(adminapi.Operation{
@@ -350,7 +350,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		ReadOnly:    true,
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/data-management",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/data-management/backups", []string{}, nil),
 	}),
 	"data_management.config.list": adminapi.Define(adminapi.Operation{
@@ -366,7 +366,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		ReadOnly:    true,
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/data-management",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/data-management/config", []string{}, nil),
 	}),
 	"data_management.config.update": adminapi.Define(adminapi.Operation{
@@ -382,7 +382,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/data-management/config",
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/data-management",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/data-management/config", []string{}, (*backup.DataManagementConfig)(nil)),
 	}),
 	"data_management.s3.profiles.activate.create": adminapi.Define(adminapi.Operation{
@@ -398,7 +398,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Sensitive:   true,
 		StepUp:      true,
 		Response:    "json",
-		BrowserPath: "/admin/data-management",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/data-management/s3/profiles/:profile_id/activate", []string{}, nil),
 	}),
 	"data_management.s3.profiles.create": adminapi.Define(adminapi.Operation{
@@ -415,7 +415,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Sensitive:   true,
 		StepUp:      true,
 		Response:    "json",
-		BrowserPath: "/admin/data-management",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/data-management/s3/profiles", []string{}, (*CreateS3ProfileRequest)(nil)),
 	}),
 	"data_management.s3.profiles.delete": adminapi.Define(adminapi.Operation{
@@ -430,7 +430,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/data-management/s3/profiles/:profile_id",
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/data-management",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/data-management/s3/profiles/:profile_id", []string{}, nil),
 	}),
 	"data_management.s3.profiles.list": adminapi.Define(adminapi.Operation{
@@ -446,7 +446,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		ReadOnly:    true,
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/data-management",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/data-management/s3/profiles", []string{}, nil),
 	}),
 	"data_management.s3.profiles.update": adminapi.Define(adminapi.Operation{
@@ -463,7 +463,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Sensitive:   true,
 		StepUp:      true,
 		Response:    "json",
-		BrowserPath: "/admin/data-management",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/data-management/s3/profiles/:profile_id", []string{}, (*UpdateS3ProfileRequest)(nil)),
 	}),
 	"data_management.s3.test.create": adminapi.Define(adminapi.Operation{
@@ -479,7 +479,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/data-management/s3/test",
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/data-management",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/data-management/s3/test", []string{}, (*TestS3ConnectionRequest)(nil)),
 	}),
 	"data_management.sources.profiles.activate.create": adminapi.Define(adminapi.Operation{
@@ -494,7 +494,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/data-management/sources/:source_type/profiles/:profile_id/activate",
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/data-management",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/data-management/sources/:source_type/profiles/:profile_id/activate", []string{}, nil),
 	}),
 	"data_management.sources.profiles.create": adminapi.Define(adminapi.Operation{
@@ -510,7 +510,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/data-management/sources/:source_type/profiles",
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/data-management",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/data-management/sources/:source_type/profiles", []string{}, (*CreateSourceProfileRequest)(nil)),
 	}),
 	"data_management.sources.profiles.delete": adminapi.Define(adminapi.Operation{
@@ -525,7 +525,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/data-management/sources/:source_type/profiles/:profile_id",
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/data-management",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/data-management/sources/:source_type/profiles/:profile_id", []string{}, nil),
 	}),
 	"data_management.sources.profiles.list": adminapi.Define(adminapi.Operation{
@@ -541,7 +541,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		ReadOnly:    true,
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/data-management",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/data-management/sources/:source_type/profiles", []string{}, nil),
 	}),
 	"data_management.sources.profiles.update": adminapi.Define(adminapi.Operation{
@@ -557,7 +557,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/data-management/sources/:source_type/profiles/:profile_id",
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/data-management",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/data-management/sources/:source_type/profiles/:profile_id", []string{}, (*UpdateSourceProfileRequest)(nil)),
 	}),
 }

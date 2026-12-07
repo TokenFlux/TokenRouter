@@ -249,7 +249,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		ReadOnly:    true,
 		Sensitive:   true,
 		Response:    "file",
-		BrowserPath: "/admin/tls-fingerprint-profiles",
+		BrowserPath: "/admin/providers",
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-profiles/collector/sessions/:token/captures", []string{}, nil),
 	}),
 	"tls_fingerprint_profiles.collector.sessions.create": adminapi.Define(adminapi.Operation{
@@ -264,7 +264,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/tls-fingerprint-profiles/collector/sessions",
 		Sensitive:   true,
 		Response:    "file",
-		BrowserPath: "/admin/tls-fingerprint-profiles",
+		BrowserPath: "/admin/providers",
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-profiles/collector/sessions", []string{}, nil),
 	}),
 	"tls_fingerprint_profiles.collector.sessions.delete": adminapi.Define(adminapi.Operation{
@@ -278,7 +278,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/tls-fingerprint-profiles/collector/sessions/:token",
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/tls-fingerprint-profiles",
+		BrowserPath: "/admin/providers",
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-profiles/collector/sessions/:token", []string{}, nil),
 	}),
 	"tls_fingerprint_profiles.collector.start.create": adminapi.Define(adminapi.Operation{
@@ -291,7 +291,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Method:      "POST",
 		Path:        "/api/v1/admin/tls-fingerprint-profiles/collector/start",
 		Response:    "json",
-		BrowserPath: "/admin/tls-fingerprint-profiles",
+		BrowserPath: "/admin/providers",
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-profiles/collector/start", []string{}, nil),
 	}),
 	"tls_fingerprint_profiles.collector.status.list": adminapi.Define(adminapi.Operation{
@@ -305,7 +305,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/tls-fingerprint-profiles/collector/status",
 		ReadOnly:    true,
 		Response:    "json",
-		BrowserPath: "/admin/tls-fingerprint-profiles",
+		BrowserPath: "/admin/providers",
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-profiles/collector/status", []string{}, nil),
 	}),
 	"tls_fingerprint_profiles.collector.stop.create": adminapi.Define(adminapi.Operation{
@@ -318,7 +318,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Method:      "POST",
 		Path:        "/api/v1/admin/tls-fingerprint-profiles/collector/stop",
 		Response:    "json",
-		BrowserPath: "/admin/tls-fingerprint-profiles",
+		BrowserPath: "/admin/providers",
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-profiles/collector/stop", []string{}, nil),
 	}),
 	"tls_fingerprint_profiles.create": adminapi.Define(adminapi.Operation{
@@ -334,7 +334,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Method:      "POST",
 		Path:        "/api/v1/admin/tls-fingerprint-profiles",
 		Response:    "json",
-		BrowserPath: "/admin/tls-fingerprint-profiles",
+		BrowserPath: "/admin/providers",
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-profiles", []string{}, (*CreateTLSFingerprintProfileRequest)(nil)),
 	}),
 	"tls_fingerprint_profiles.delete": adminapi.Define(adminapi.Operation{
@@ -348,7 +348,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Method:      "DELETE",
 		Path:        "/api/v1/admin/tls-fingerprint-profiles/:id",
 		Response:    "json",
-		BrowserPath: "/admin/tls-fingerprint-profiles",
+		BrowserPath: "/admin/providers",
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-profiles/:id", []string{}, nil),
 	}),
 	"tls_fingerprint_profiles.get": adminapi.Define(adminapi.Operation{
@@ -363,7 +363,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/tls-fingerprint-profiles/:id",
 		ReadOnly:    true,
 		Response:    "json",
-		BrowserPath: "/admin/tls-fingerprint-profiles",
+		BrowserPath: "/admin/providers",
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-profiles/:id", []string{}, nil),
 	}),
 	"tls_fingerprint_profiles.list": adminapi.Define(adminapi.Operation{
@@ -379,7 +379,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/tls-fingerprint-profiles",
 		ReadOnly:    true,
 		Response:    "json",
-		BrowserPath: "/admin/tls-fingerprint-profiles",
+		BrowserPath: "/admin/providers",
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-profiles", []string{}, nil),
 	}),
 	"tls_fingerprint_profiles.update": adminapi.Define(adminapi.Operation{
@@ -399,7 +399,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Method:      "PUT",
 		Path:        "/api/v1/admin/tls-fingerprint-profiles/:id",
 		Response:    "json",
-		BrowserPath: "/admin/tls-fingerprint-profiles",
+		BrowserPath: "/admin/providers",
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-profiles/:id", []string{}, (*UpdateTLSFingerprintProfileRequest)(nil)),
 	}),
 	"tls_fingerprint_routers.create": adminapi.Define(adminapi.Operation{
@@ -415,7 +415,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Method:      "POST",
 		Path:        "/api/v1/admin/tls-fingerprint-routers",
 		Response:    "json",
-		BrowserPath: "/admin/tls-fingerprint-routers",
+		BrowserPath: "/admin/providers",
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-routers", []string{}, (*CreateTLSFingerprintRouterRequest)(nil)),
 	}),
 	"tls_fingerprint_routers.delete": adminapi.Define(adminapi.Operation{
@@ -429,7 +429,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Method:      "DELETE",
 		Path:        "/api/v1/admin/tls-fingerprint-routers/:id",
 		Response:    "json",
-		BrowserPath: "/admin/tls-fingerprint-routers",
+		BrowserPath: "/admin/providers",
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-routers/:id", []string{}, nil),
 	}),
 	"tls_fingerprint_routers.get": adminapi.Define(adminapi.Operation{
@@ -444,7 +444,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/tls-fingerprint-routers/:id",
 		ReadOnly:    true,
 		Response:    "json",
-		BrowserPath: "/admin/tls-fingerprint-routers",
+		BrowserPath: "/admin/providers",
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-routers/:id", []string{}, nil),
 	}),
 	"tls_fingerprint_routers.list": adminapi.Define(adminapi.Operation{
@@ -460,7 +460,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/tls-fingerprint-routers",
 		ReadOnly:    true,
 		Response:    "json",
-		BrowserPath: "/admin/tls-fingerprint-routers",
+		BrowserPath: "/admin/providers",
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-routers", []string{}, nil),
 	}),
 	"tls_fingerprint_routers.update": adminapi.Define(adminapi.Operation{
@@ -479,7 +479,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Method:      "PUT",
 		Path:        "/api/v1/admin/tls-fingerprint-routers/:id",
 		Response:    "json",
-		BrowserPath: "/admin/tls-fingerprint-routers",
+		BrowserPath: "/admin/providers",
 		Input:       adminapi.Arguments("/api/v1/admin/tls-fingerprint-routers/:id", []string{}, (*UpdateTLSFingerprintRouterRequest)(nil)),
 	}),
 }

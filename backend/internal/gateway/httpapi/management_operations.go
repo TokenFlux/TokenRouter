@@ -25,7 +25,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Method:      "POST",
 		Path:        "/api/v1/admin/error-passthrough-rules",
 		Response:    "json",
-		BrowserPath: "/admin/error-passthrough-rules",
+		BrowserPath: "/admin/providers",
 		Input:       adminapi.Arguments("/api/v1/admin/error-passthrough-rules", []string{}, (*CreateErrorPassthroughRuleRequest)(nil)),
 	}),
 	"error_passthrough_rules.delete": adminapi.Define(adminapi.Operation{
@@ -39,7 +39,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Method:      "DELETE",
 		Path:        "/api/v1/admin/error-passthrough-rules/:id",
 		Response:    "json",
-		BrowserPath: "/admin/error-passthrough-rules",
+		BrowserPath: "/admin/providers",
 		Input:       adminapi.Arguments("/api/v1/admin/error-passthrough-rules/:id", []string{}, nil),
 	}),
 	"error_passthrough_rules.get": adminapi.Define(adminapi.Operation{
@@ -54,7 +54,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/error-passthrough-rules/:id",
 		ReadOnly:    true,
 		Response:    "json",
-		BrowserPath: "/admin/error-passthrough-rules",
+		BrowserPath: "/admin/providers",
 		Input:       adminapi.Arguments("/api/v1/admin/error-passthrough-rules/:id", []string{}, nil),
 	}),
 	"error_passthrough_rules.list": adminapi.Define(adminapi.Operation{
@@ -69,7 +69,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/error-passthrough-rules",
 		ReadOnly:    true,
 		Response:    "json",
-		BrowserPath: "/admin/error-passthrough-rules",
+		BrowserPath: "/admin/providers",
 		Input:       adminapi.Arguments("/api/v1/admin/error-passthrough-rules", []string{}, nil),
 	}),
 	"error_passthrough_rules.update": adminapi.Define(adminapi.Operation{
@@ -89,7 +89,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Method:      "PUT",
 		Path:        "/api/v1/admin/error-passthrough-rules/:id",
 		Response:    "json",
-		BrowserPath: "/admin/error-passthrough-rules",
+		BrowserPath: "/admin/providers",
 		Input:       adminapi.Arguments("/api/v1/admin/error-passthrough-rules/:id", []string{}, (*UpdateErrorPassthroughRuleRequest)(nil)),
 	}),
 	"settings.rectifier.list": adminapi.Define(adminapi.Operation{

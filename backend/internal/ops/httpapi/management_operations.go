@@ -433,7 +433,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		ReadOnly:    true,
 		Response:    "json",
 		BrowserPath: "/admin/ops",
-		Input:       adminapi.Arguments("/api/v1/admin/ops/ingress-rejections", []string{"client_ip", "end_time", "page", "page_size", "request_id", "start_time", "time_range"}, nil),
+		Input:       adminapi.Arguments("/api/v1/admin/ops/ingress-rejections", []string{"api_key_id", "client_ip", "end_time", "page", "page_size", "protocol", "reason", "request_id", "route_family", "start_time", "time_range", "user_id"}, nil),
 	}),
 	"ops.provider_availability.list": adminapi.Define(adminapi.Operation{
 		ID:     "ops.provider_availability.list",
@@ -493,7 +493,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		ReadOnly:    true,
 		Response:    "json",
 		BrowserPath: "/admin/ops",
-		Input:       adminapi.Arguments("/api/v1/admin/ops/request-errors", []string{"api_key_id", "category", "end_time", "error_owner", "error_source", "group_id", "model", "page", "page_size", "phase", "platform", "provider_id", "q", "request_id", "resolved", "sort_by", "sort_order", "start_time", "status_codes", "status_codes_other", "time_range", "upstream_status_codes", "upstream_status_codes_other", "user_id", "user_query", "view"}, nil),
+		Input:       adminapi.Arguments("/api/v1/admin/ops/request-errors", []string{"category", "end_time", "error_owner", "error_source", "group_id", "model", "page", "page_size", "phase", "platform", "provider_id", "q", "request_id", "resolved", "sort_by", "sort_order", "start_time", "status_codes", "status_codes_other", "time_range", "upstream_status_codes", "upstream_status_codes_other", "user_query", "view"}, nil),
 	}),
 	"ops.request_errors.resolve.update": adminapi.Define(adminapi.Operation{
 		ID:     "ops.request_errors.resolve.update",
@@ -531,7 +531,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		ReadOnly:    true,
 		Response:    "json",
 		BrowserPath: "/admin/ops",
-		Input:       adminapi.Arguments("/api/v1/admin/ops/request-errors/:id/upstream-errors", []string{"api_key_id", "category", "end_time", "error_owner", "error_source", "group_id", "include_detail", "model", "page", "page_size", "phase", "platform", "provider_id", "q", "request_id", "resolved", "sort_by", "sort_order", "start_time", "status_codes", "status_codes_other", "time_range", "upstream_status_codes", "upstream_status_codes_other", "user_id", "user_query", "view"}, nil),
+		Input:       adminapi.Arguments("/api/v1/admin/ops/request-errors/:id/upstream-errors", []string{"end_time", "error_source", "include_detail", "page", "page_size", "platform", "q", "request_id", "sort_by", "sort_order", "start_time", "status_codes", "status_codes_other", "time_range", "upstream_status_codes", "upstream_status_codes_other"}, nil),
 	}),
 	"ops.requests.list": adminapi.Define(adminapi.Operation{
 		ID:     "ops.requests.list",
@@ -719,15 +719,15 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Title:  "List Upstream Errors",
 		Description: "ListUpstreamErrors queries provider-owned upstream/provider_auth observations and opts into " +
 			"recovered attempts after service/monitoring checks. It parses a one-hour default range, caps " +
-			"five hundred rows, and validates group/provider, resolved, and status selectors. Its " +
-			"selected SLA view remains an additional condition despite recovered-row inclusion. This " +
-			"operation is available through read_operation.",
+			"five hundred rows, and validates group, provider, user, API key, model, platform, resolved, " +
+			"and client/upstream status selectors. Its selected SLA view remains an additional condition " +
+			"despite recovered-row inclusion. This operation is available through read_operation.",
 		Method:      "GET",
 		Path:        "/api/v1/admin/ops/upstream-errors",
 		ReadOnly:    true,
 		Response:    "json",
 		BrowserPath: "/admin/ops",
-		Input:       adminapi.Arguments("/api/v1/admin/ops/upstream-errors", []string{"api_key_id", "category", "end_time", "error_owner", "error_source", "group_id", "model", "page", "page_size", "phase", "platform", "provider_id", "q", "request_id", "resolved", "sort_by", "sort_order", "start_time", "status_codes", "status_codes_other", "time_range", "upstream_status_codes", "upstream_status_codes_other", "user_id", "user_query", "view"}, nil),
+		Input:       adminapi.Arguments("/api/v1/admin/ops/upstream-errors", []string{"api_key_id", "end_time", "error_source", "group_id", "model", "page", "page_size", "platform", "provider_id", "q", "request_id", "resolved", "sort_by", "sort_order", "start_time", "status_codes", "status_codes_other", "time_range", "upstream_status_codes", "upstream_status_codes_other", "user_id", "user_query", "view"}, nil),
 	}),
 	"ops.upstream_errors.resolve.update": adminapi.Define(adminapi.Operation{
 		ID:     "ops.upstream_errors.resolve.update",
@@ -795,7 +795,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/system/check-updates",
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/system",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/system/check-updates", []string{"force"}, nil),
 	}),
 	"system.restart.create": adminapi.Define(adminapi.Operation{
@@ -810,7 +810,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/system/restart",
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/system",
+		BrowserPath: "/admin/settings",
 		Idempotent:  true,
 		Input:       adminapi.Arguments("/api/v1/admin/system/restart", []string{}, nil),
 	}),
@@ -831,7 +831,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/system/rollback",
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/system",
+		BrowserPath: "/admin/settings",
 		Idempotent:  true,
 		Input:       adminapi.Arguments("/api/v1/admin/system/rollback", []string{}, (*SystemRollbackRequest)(nil)),
 	}),
@@ -847,7 +847,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/system/rollback-versions",
 		ReadOnly:    true,
 		Response:    "json",
-		BrowserPath: "/admin/system",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/system/rollback-versions", []string{}, nil),
 	}),
 	"system.update.create": adminapi.Define(adminapi.Operation{
@@ -862,7 +862,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/system/update",
 		Sensitive:   true,
 		Response:    "json",
-		BrowserPath: "/admin/system",
+		BrowserPath: "/admin/settings",
 		Idempotent:  true,
 		Input:       adminapi.Arguments("/api/v1/admin/system/update", []string{}, nil),
 	}),
@@ -878,7 +878,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Path:        "/api/v1/admin/system/version",
 		ReadOnly:    true,
 		Response:    "json",
-		BrowserPath: "/admin/system",
+		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/system/version", []string{}, nil),
 	}),
 }

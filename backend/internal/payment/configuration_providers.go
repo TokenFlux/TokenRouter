@@ -163,16 +163,27 @@ func (s *ConfigService) ListProviderInstancesWithConfig(ctx context.Context) ([]
 	}
 	result := make([]ProviderInstanceResponse, 0, len(instances))
 	for _, inst := range instances {
-		resp := ProviderInstanceResponse{
-			ID: inst.ID, ProviderKey: inst.ProviderKey, Name: inst.Name,
-			SupportedTypes: ConfigSplitTypes(inst.SupportedTypes), Limits: inst.Limits,
-			Enabled: inst.Enabled, RefundEnabled: inst.RefundEnabled, AllowUserRefund: inst.AllowUserRefund,
-			SortOrder: inst.SortOrder, PaymentMode: inst.PaymentMode,
-		}
-		resp.Config = s.ConfigDecryptAndMaskConfig(inst.ProviderKey, inst.Config)
-		result = append(result, resp)
+		result = append(result, s.ProviderInstanceResponseFrom(inst))
 	}
 	return result, nil
+}
+
+// ProviderInstanceResponseFrom converts a stored provider instance into its
+// administrator response shape with split payment types and sensitive config
+// keys omitted. Recoverable config decode failures leave Config nil while
+// retaining all non-secret metadata fields.
+func (s *ConfigService) ProviderInstanceResponseFrom(inst *ProviderInstance) ProviderInstanceResponse {
+	if inst == nil {
+		return ProviderInstanceResponse{}
+	}
+	resp := ProviderInstanceResponse{
+		ID: inst.ID, ProviderKey: inst.ProviderKey, Name: inst.Name,
+		SupportedTypes: ConfigSplitTypes(inst.SupportedTypes), Limits: inst.Limits,
+		Enabled: inst.Enabled, RefundEnabled: inst.RefundEnabled, AllowUserRefund: inst.AllowUserRefund,
+		SortOrder: inst.SortOrder, PaymentMode: inst.PaymentMode,
+	}
+	resp.Config = s.ConfigDecryptAndMaskConfig(inst.ProviderKey, inst.Config)
+	return resp
 }
 
 // ConfigDecryptAndMaskConfig decodes stored configuration and returns a new

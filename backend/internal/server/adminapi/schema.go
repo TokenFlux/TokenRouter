@@ -2,6 +2,7 @@ package adminapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -19,11 +20,22 @@ import (
 // handler's existing partial-update behavior.
 //
 // Path and query arguments remain separate string-valued objects because Gin
-// reads both from URL text. Body values retain their JSON types. Dynamic maps
-// accept their declared value type and keep validation of platform-specific
-// keys with the existing handler. Recursive types stop at an unconstrained
-// schema rather than recursing indefinitely, while surrounding object fields
-// and binding requirements remain available to the client and validator.
+// reads both from URL text. Endpoints that accept validated dynamic query keys
+// attach pattern properties to the query object while still rejecting unknown
+// parameter names. Body values retain their JSON types. Wire types with custom
+// JSON decoders or known-key dynamic maps can supply explicit schema fragments
+// through jsonSchemaDescriber without importing external schema packages.
+// Recursive types stop at an unconstrained schema rather than recursing
+// indefinitely, while surrounding object fields and binding requirements remain
+// available to the client and validator.
+
+// jsonSchemaDescriber supplies a JSON Schema fragment for types whose wire
+// representation cannot be inferred from Go struct tags alone.
+type jsonSchemaDescriber interface {
+	// JSONSchemaDefinition returns a standard JSON Schema object using plain
+	// Go maps, slices, and scalars so domain packages need no schema imports.
+	JSONSchemaDefinition() map[string]any
+}
 
 // Arguments describes the path, query, and optional JSON body accepted by one
 // operation. Nil body metadata declares a bodyless request; typed nil pointers
@@ -35,6 +47,14 @@ import (
 // omitted fields and allows explicit null only where the reflected request
 // shape supports it. The existing handler still owns domain validation.
 func Arguments(route string, query []string, body any) *jsonschema.Schema {
+	return ArgumentsWithQueryPatterns(route, query, nil, body)
+}
+
+// ArgumentsWithQueryPatterns builds operation arguments like Arguments and
+// attaches regex-keyed query schemas for endpoints that validate dynamic URL
+// parameter names such as attr[<id>]. Unknown query names that match neither a
+// declared key nor a pattern remain rejected.
+func ArgumentsWithQueryPatterns(route string, query []string, queryPatterns map[string]*jsonschema.Schema, body any) *jsonschema.Schema {
 	root := objectSchema()
 	parameters := objectSchema()
 	for segment := range strings.SplitSeq(route, "/") {
@@ -52,6 +72,9 @@ func Arguments(route string, query []string, body any) *jsonschema.Schema {
 	queries.Properties["timezone"] = &jsonschema.Schema{Type: "string", Description: "Optional IANA timezone for endpoints that consume time-based query filters; fixed-timezone endpoints retain their configured calendar."}
 	for _, name := range query {
 		queries.Properties[name] = &jsonschema.Schema{Type: "string"}
+	}
+	if len(queryPatterns) > 0 {
+		queries.PatternProperties = maps.Clone(queryPatterns)
 	}
 	root.Properties["query"] = queries
 	if body != nil {
@@ -98,13 +121,16 @@ func requestSchema(t reflect.Type, visited map[reflect.Type]bool) *jsonschema.Sc
 	if t == reflect.TypeFor[time.Time]() {
 		return &jsonschema.Schema{Type: "string", Format: "date-time"}
 	}
+	if t.Kind() == reflect.Pointer {
+		return &jsonschema.Schema{AnyOf: []*jsonschema.Schema{requestSchema(t.Elem(), visited), {Type: "null"}}}
+	}
+	if schema, ok := customSchema(t); ok {
+		return schema
+	}
 	if t.Kind() == reflect.Struct && reflect.PointerTo(t).Implements(reflect.TypeFor[json.Unmarshaler]()) {
 		// Custom decoders can accept scalars or preserve field presence in private
 		// fields; their Go struct layout cannot describe the accepted wire representation.
 		return &jsonschema.Schema{Description: "Custom JSON value interpreted and validated by the HTTP handler."}
-	}
-	if t.Kind() == reflect.Pointer {
-		return &jsonschema.Schema{AnyOf: []*jsonschema.Schema{requestSchema(t.Elem(), visited), {Type: "null"}}}
 	}
 	visited[t] = true
 	defer delete(visited, t)
@@ -118,8 +144,12 @@ func requestSchema(t reflect.Type, visited map[reflect.Type]bool) *jsonschema.Sc
 			name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
 			property := requestSchema(field.Type, visited)
 			if field.Anonymous && name == "" {
-				maps.Copy(schema.Properties, property.Properties)
-				schema.Required = append(schema.Required, property.Required...)
+				embedded := property
+				if field.Type.Kind() == reflect.Pointer && len(property.AnyOf) > 0 {
+					embedded = property.AnyOf[0]
+				}
+				maps.Copy(schema.Properties, embedded.Properties)
+				schema.Required = append(schema.Required, embedded.Required...)
 				continue
 			}
 			if name == "" {
@@ -136,14 +166,17 @@ func requestSchema(t reflect.Type, visited map[reflect.Type]bool) *jsonschema.Sc
 				if rule == "required" {
 					schema.Required = append(schema.Required, name)
 				}
-				if values, ok := strings.CutPrefix(rule, "oneof="); ok && field.Type.Kind() == reflect.String {
-					// Gin skips subsequent rules for a zero value only after omitempty;
-					// retaining that empty string keeps partial-update defaults reachable through MCP.
-					if omitEmpty {
-						property.Enum = append(property.Enum, "")
-					}
-					for value := range strings.FieldsSeq(values) {
-						property.Enum = append(property.Enum, value)
+				if values, ok := strings.CutPrefix(rule, "oneof="); ok {
+					target := stringEnumTarget(field.Type, property)
+					if target != nil {
+						// Gin skips subsequent rules for a zero value only after omitempty;
+						// retaining that empty string keeps partial-update defaults reachable through MCP.
+						if omitEmpty && field.Type.Kind() == reflect.String {
+							target.Enum = append(target.Enum, "")
+						}
+						for value := range strings.FieldsSeq(values) {
+							target.Enum = append(target.Enum, value)
+						}
 					}
 				}
 			}
@@ -170,6 +203,53 @@ func requestSchema(t reflect.Type, visited map[reflect.Type]bool) *jsonschema.Sc
 	default:
 		return &jsonschema.Schema{}
 	}
+}
+
+// customSchema decodes an explicit JSON Schema map supplied by a non-pointer
+// type implementing jsonSchemaDescriber. Invalid schema maps panic during
+// startup so malformed wire descriptions cannot publish silent unconstrained inputs.
+func customSchema(t reflect.Type) (*jsonschema.Schema, bool) {
+	describerType := reflect.TypeFor[jsonSchemaDescriber]()
+	var (
+		describer jsonSchemaDescriber
+		ok        bool
+	)
+	switch {
+	case t.Implements(describerType):
+		describer, ok = reflect.TypeAssert[jsonSchemaDescriber](reflect.Zero(t))
+	case reflect.PointerTo(t).Implements(describerType):
+		describer, ok = reflect.TypeAssert[jsonSchemaDescriber](reflect.New(t))
+	default:
+		return nil, false
+	}
+	if !ok {
+		return nil, false
+	}
+	raw := describer.JSONSchemaDefinition()
+	if raw == nil {
+		return nil, false
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		panic(fmt.Sprintf("encode custom JSON schema for %s: %v", t, err))
+	}
+	var out jsonschema.Schema
+	if err := json.Unmarshal(encoded, &out); err != nil {
+		panic(fmt.Sprintf("decode custom JSON schema for %s: %v", t, err))
+	}
+	return &out, true
+}
+
+// stringEnumTarget returns the string schema branch that receives binding oneof
+// values for direct string fields and nullable *string patch fields.
+func stringEnumTarget(fieldType reflect.Type, property *jsonschema.Schema) *jsonschema.Schema {
+	if fieldType.Kind() == reflect.String {
+		return property
+	}
+	if fieldType.Kind() == reflect.Pointer && fieldType.Elem().Kind() == reflect.String && len(property.AnyOf) > 0 && property.AnyOf[0].Type == "string" {
+		return property.AnyOf[0]
+	}
+	return nil
 }
 
 // JSONResponse describes the shared HTTP envelope and an optional concrete data type.

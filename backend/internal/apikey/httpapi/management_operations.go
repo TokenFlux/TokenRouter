@@ -25,7 +25,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Method:      "PUT",
 		Path:        "/api/v1/admin/api-keys/:id",
 		Response:    "json",
-		BrowserPath: "/admin/api-keys",
+		BrowserPath: "/admin/users",
 		Input:       adminapi.Arguments("/api/v1/admin/api-keys/:id", []string{}, (*AdminUpdateAPIKeyGroupRequest)(nil)),
 	}),
 }

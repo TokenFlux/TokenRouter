@@ -51,7 +51,7 @@ type preAggregationSettingsResponse struct {
 type preAggregationBackfillRequest struct {
 	// Days selects the UTC recent-day range. BackfillPreAggregation accepts one
 	// through the deployment maximum before asking the usage task to persist work.
-	Days int `json:"days"` // recent calendar days requested
+	Days int `json:"days" binding:"required"` // recent calendar days requested
 }
 
 // AggregationStatus supplies observed aggregation state for the administrator settings response.

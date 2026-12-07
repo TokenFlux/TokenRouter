@@ -58,9 +58,9 @@ type BulkUpdateProvidersRequest struct {
 	// maps count as supplied updates, and administration sanitizes and validates
 	// them before applying per-provider write outcomes.
 	// selected authorization field changes
-	Credentials map[string]any `json:"credentials"`
+	Credentials map[string]any `json:"credentials" jsonschema:"Credential fields merged onto selected providers (such as base_url, upstream_protocols, provider_mode, model_mapping, effort_model_mapping, model_whitelist, header_overrides, temp_unschedulable_*, custom_error_codes_*)."`
 	// selected provider configuration changes
-	Extra map[string]any `json:"extra"`
+	Extra map[string]any `json:"extra" jsonschema:"Provider extra fields merged onto selected providers (such as upstream_usage_query, upstream_balance_alert, responses_ws_connection_mode, max_sessions, base_rpm, enable_tls_fingerprint, tls_fingerprint_profile_id, tls_fingerprint_router_id, images_gif_enabled)."`
 }
 
 // BulkUpdateProviderFilters describes the administrator list predicates used to

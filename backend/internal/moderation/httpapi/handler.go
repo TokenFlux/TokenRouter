@@ -168,7 +168,7 @@ type contentModerationAPIKeyTestRequest struct {
 // contentModerationHashRequest identifies the flagged-input member requested
 // for deletion by an administrator.
 type contentModerationHashRequest struct {
-	InputHash string `json:"input_hash"` // requested flagged input hash
+	InputHash string `json:"input_hash" binding:"required"` // requested flagged input hash
 }
 
 // NewContentModerationHandler binds the required service instance for

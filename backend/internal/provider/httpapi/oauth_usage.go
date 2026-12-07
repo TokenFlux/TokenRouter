@@ -91,12 +91,11 @@ func (h *OAuthUsageHandler) getUsage(c *gin.Context, passive bool) {
 		return
 	}
 
-	force := c.Query("force") == "true"
-
 	var usage *provider.UsageInfo
 	if passive {
 		usage, err = h.core.GetPassiveUsage(c.Request.Context(), providerID)
 	} else {
+		force := c.Query("force") == "true"
 		usage, err = h.core.GetUsage(c.Request.Context(), providerID, force)
 	}
 	if err != nil {

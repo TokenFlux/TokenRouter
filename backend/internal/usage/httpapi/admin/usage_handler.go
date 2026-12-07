@@ -61,14 +61,14 @@ type CreateUsageCleanupTaskRequest struct {
 	// StartDate and EndDate are required date-only text parsed in Timezone or
 	// the server calendar. Creation expands EndDate by fixed elapsed-day
 	// arithmetic to an inclusive instant.
-	StartDate  string  `json:"start_date"`  // required cleanup start date
-	EndDate    string  `json:"end_date"`    // required cleanup end date
-	UserID     *int64  `json:"user_id"`     // optional actor user selector
-	APIKeyID   *int64  `json:"api_key_id"`  // optional key equality selector
-	ProviderID *int64  `json:"provider_id"` // optional provider equality selector
-	GroupID    *int64  `json:"group_id"`    // optional group equality selector
-	TeamID     *int64  `json:"team_id"`     // optional team equality selector
-	Model      *string `json:"model"`       // optional stored model selector
+	StartDate  string  `json:"start_date" binding:"required"` // required cleanup start date
+	EndDate    string  `json:"end_date" binding:"required"`   // required cleanup end date
+	UserID     *int64  `json:"user_id"`                       // optional actor user selector
+	APIKeyID   *int64  `json:"api_key_id"`                    // optional key equality selector
+	ProviderID *int64  `json:"provider_id"`                   // optional provider equality selector
+	GroupID    *int64  `json:"group_id"`                      // optional group equality selector
+	TeamID     *int64  `json:"team_id"`                       // optional team equality selector
+	Model      *string `json:"model"`                         // optional stored model selector
 	// RequestType takes precedence when its pointer is supplied. Creation parses
 	// the label and clears Stream before forwarding filters, returning a
 	// bad-request response for invalid category text.

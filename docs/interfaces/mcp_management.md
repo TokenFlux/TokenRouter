@@ -18,11 +18,11 @@ TokenRouter 在主 HTTP 服务的 `/mcp` 提供 Streamable HTTP MCP，支持专�
 各模块的 `management_operations.go` 声明稳定的操作 ID、说明、HTTP 方法、路径、输入 schema、读写属性和交互要求；包初始化时经 `server/adminapi.Define` 注册，HTTP 经 `adminapi.Register` 挂载同一描述及原 handler。
 
 - 按实际路由装配：路由装配完成后按实际存在的路由构造目录，`/api/v1/admin/*` 缺少描述时启动失败，管理用 `/api/v1/pages` 显式登记。未挂载的接口不会暴露；操作 ID 独立于 handler 名称，改名保持已有权限含义。
-- 请求结构体与参数：复用 HTTP handler 解码的 Go 类型，`binding:"required"` 决定必填，指针允许显式 `null`，动态 map 保持开放键空间，业务校验仍由原 handler 和服务执行。查询参数单独声明为字符串，路径参数按名称提交；新增结构体字段自动进入 schema，手工读取的查询参数须同步登记。
-- 枚举与显式 null 约定：`omitempty` 位于 `oneof` 前时，字符串枚举保留空串；依赖原始 JSON 成员存在性区分默认值的接口需补充声明（例如告警规则允许 `enabled:null` 表示 `false`，省略则由 handler 默认启用）。
+- 请求结构体与参数：复用 HTTP handler 解码的 Go 类型，`binding:"required"` 决定必填，指针允许显式 `null`，动态 map 保持开放键空间，业务校验仍由原 handler 和服务执行。查询参数单独声明为字符串（带正则校验的动态参数如 `attr[<id>]` 通过 `ArgumentsWithQueryPatterns` 声明 `patternProperties`），路径参数按名称提交；新增结构体字段自动进入 schema，手工读取的查询参数须同步登记。
+- 枚举、自定义解码与显式 null 约定：`string` 与 `*string` 字段上的 `oneof=` 都会生成枚举（`string` 上 `omitempty` 位于 `oneof` 前时保留空串，`*string` 由 `null` 或省略表示缺省）。实现自定义 `UnmarshalJSON` 或承载已知键的动态 map（如 `GroupFeaturesConfig`、`optionalBillingPrice`、`NullableFloat64Patch`、`NullableTimeField`、`nullableInt64Patch`、`DataPayload`、`Interleaved`）通过 `JSONSchemaDefinition() map[string]any` 直接提供标准 JSON Schema，避免退化为无类型占位符；依赖原始 JSON 成员存在性区分默认值的接口需补充声明（例如告警规则允许 `enabled:null` 表示 `false`，省略则由 handler 默认启用）。
 - `request_source` 筛选：使用记录列表、统计、清理、后台导出及用量趋势、模型、分组、组合快照支持与 HTTP 相同的 `request_source`（`system` 汇总全部系统模型调用，或选 `group_probe`、`provider_test`、`scheduled_test`、`quota_probe`）。
 - `request_source` 默认口径：使用记录列表和统计默认包含全部来源；仪表盘图表默认统计用户流量，显式传 `all` 才合并系统请求。
-- 新增接口规范：在所属模块补充描述并使用共享注册函数。读写属性按业务填写（POST 查询可声明为只读，连接测试等触发真实上游动作的归执行工具），有限 SSE 声明终态事件，特殊交互填写浏览器入口。覆盖测试检查实际路由、目录、重复 ID 和查询别名，禁止未知接口自动获得通用调用入口。
+- 新增接口规范：在所属模块补充描述并使用共享注册函数。读写属性按业务填写（POST 查询可声明为只读，连接测试等触发真实上游动作的归执行工具），有限 SSE 声明终态事件，特殊交互填写浏览器入口。契约测试（`internal/app/mcp_catalog_scenario_test.go` 与 `tests/integration/mcp/redaction_scenario_test.go`）自动校验路由覆盖、重复 ID、查询参数 AST 对账、无占位符自定义 schema、前端 `BrowserPath` 和模块译名，以及管理 DTO 脱敏分类，禁止未知接口自动获得通用调用入口。
 - 导出与升级标记：目录同时供 MCP 发现、管理页权限选择和 OpenAPI 导出（前端模块译名为展示文本，权限仍用后端 ID）。WebSocket 原路由以 `http_upgrade` 声明升级要求，OpenAPI 输出 101 响应；`x-tokenrouter-mcp-alias` 标明 MCP 等效查询操作。
 - 响应 schema：JSON 响应提供共享 HTTP envelope schema 并展开具体 DTO 字段（动态 map 保持开放，由操作说明解释）；`response_schema` 描述原 HTTP 结果，MCP 外层补充执行状态和关联 ID，并按凭据设置决定是否遮蔽响应字段。
 
@@ -131,8 +131,8 @@ OAuth 直接复用站点的 `frontend_url`（后台非空值优先，未填用�
 
 - 明确保留字段：已登记的 token 数量、限制、价格、配置开关、凭据存在标记及 API Key 管理元数据按明确字段名和 JSON 类型保留；`null` 保留为空值（如定价区间 `max_tokens:null` 表无上限）。元数据对象和数组继续递归检查内部凭据，异常类型不放行。
 - 跨协议归一化：字段归一化兼容大小写和分隔符，多协议同名时分别登记允许结构（如 OpenAI `prompt_tokens_details` 对象与 Gemini `promptTokensDetails` 数组均保持可读，内部凭据仍遮蔽）。
-- 特定保留类型：审计 `extra.mcp_token_id` 与协议转换损失计数 `replay_token_dropped` 保留数字类型，提供商 `session_token_present` 和 `antigravity_force_token_refresh` 保留布尔类型。
-- 歧义名称路径约束：`key`、`code`、`authorization` 另须匹配操作和字段路径，默认价格项标识、用户属性键、运维锁名、协议授权类别、HTTP 错误码和 SSE 错误事件码可读，凭据或其他嵌套位置继续遮蔽。真实凭据不因值为数字或布尔放行；处理不改原响应或确认参数，不将数字字符串转数值。
+- 特定保留类型：审计 `extra.mcp_token_id`、协议转换损失计数 `replay_token_dropped`、`image_cache_read_tokens`、`cache_read_input_image_token_cost`、`ollama_max_tokens_cap` 和 `api_key_group_id` 保留数字类型；提供商 `session_token_present`、`antigravity_force_token_refresh` 和 `openai_apikey_responses_websockets_v2_enabled` 保留布尔类型；`anthropic_apikey_auth_scheme`、`antigravity_force_token_refresh_{at,reason}` 保留字符串类型；Grok 配额快照 `tokens` 在指定路径保留对象类型并继续递归检查内部凭据。
+- 歧义名称路径约束：`key`、`code`、`public_key`、`api_keys`、`aliyun_captcha_access_key_id`、`authorization` 另须匹配操作和字段路径，默认价格项标识、用户属性键、运维锁名、协议授权类别、高级调度评分诊断项键、插件索引 Ed25519 公钥钉扎与目录不兼容码、Qoder 模型目录键、上游用量批量错误码、配额重置状态码、风控用户关联密钥展示名、阿里云验证码 AccessKey ID 配置、HTTP 错误码和 SSE 错误事件码可读，凭据或其他嵌套位置继续遮蔽。真实凭据不因值为数字或布尔放行；处理不改原响应或确认参数，不将数字字符串转数值。
 
 ### 受保护文件与上传
 

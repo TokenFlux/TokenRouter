@@ -417,5 +417,6 @@ POST /api/v1/creative/runs/{id}/outputs/{index}/ack
 4. 确认响应格式为面板 envelope 还是 OpenAI、Anthropic、Google 协议格式，并验证流式开始后的错误路径。
 5. 同步更新后端路由接口测试、HTTP 与用例测试，以及前端 API 模块。
 6. 检查是否存在动态路由冲突，避免 wildcard 或子路径吞掉已移除或专用固定端点。
+7. 涉及 `/api/v1/admin/*` 接口、自定义 JSON 解码类型、动态配置 map 或管理响应 DTO 时，同步维护 `management_operations.go`、`JSONSchemaDefinition()`、`mcp/httpapi/redaction.go` 与前端 MCP 模块译名，并运行 `TestMCPCatalog*` 和 `TestMCPResponseDTOSensitiveKeysClassified`。
 
 相关文档：[上游提供商能力矩阵](upstream_provider_matrix.md)、[网关错误响应策略](gateway_error_policy.md)、[身份与租户](../domains/identity_and_tenancy.md)、[网关请求生命周期](../architecture/gateway_request_lifecycle.md)、[支付与权益](../domains/payments_and_entitlements.md)、[接口目录](index.md)。

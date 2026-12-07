@@ -137,3 +137,12 @@ func (p *NullableFloat64Patch) UnmarshalJSON(data []byte) error {
 	p.Value = &value
 	return nil
 }
+
+// JSONSchemaDefinition returns the nullable numeric wire schema consumed by
+// management API schema generation for partial plan quota and price patches.
+func (NullableFloat64Patch) JSONSchemaDefinition() map[string]any {
+	return map[string]any{
+		"type":        []string{"number", "null"},
+		"description": "Omit to keep the stored value, pass null to clear the field, or pass a number to replace it.",
+	}
+}

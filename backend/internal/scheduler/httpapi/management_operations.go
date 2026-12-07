@@ -26,6 +26,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		ReadOnly:    true,
 		Response:    "json",
 		BrowserPath: "/admin/providers",
+		Output:      adminapi.JSONResponse((*policy.AdvancedSchedulerScoreDiagnosticResponse)(nil)),
 		Input:       adminapi.Arguments("/api/v1/admin/providers/:id/advanced-scheduler-score", []string{"group_id"}, nil),
 	}),
 	"providers.advanced_scheduler_score.preview.create": adminapi.Define(adminapi.Operation{
@@ -43,6 +44,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		ReadOnly:    true,
 		Response:    "json",
 		BrowserPath: "/admin/providers",
+		Output:      adminapi.JSONResponse((*policy.AdvancedSchedulerScoreDiagnosticResponse)(nil)),
 		Input:       adminapi.Arguments("/api/v1/admin/providers/:id/advanced-scheduler-score/preview", []string{}, (*policy.AdvancedSchedulerScoreDiagnosticRequest)(nil)),
 	}),
 }

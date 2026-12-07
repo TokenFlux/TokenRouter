@@ -47,7 +47,7 @@ type ForceExpireOrderRequest struct {
 	// Reason is supplied to ForceExpireOrder for validation and mandatory audit
 	// persistence. Blank or otherwise invalid reasons are rejected by lifecycle
 	// before the owned expiration transaction.
-	Reason string `json:"reason"`
+	Reason string `json:"reason" binding:"required"`
 }
 
 // AdminPaymentOrderResult selects administrator order fields while omitting
@@ -618,7 +618,7 @@ func (h *AdminHandler) CreateProvider(c *gin.Context) {
 	// publish current enabled rows. Its wrapper discards load errors, so Created
 	// can coexist with the previous registry table.
 	h.paymentService.RefreshProviders(c.Request.Context())
-	response.Created(c, inst)
+	response.Created(c, h.configService.ProviderInstanceResponseFrom(inst))
 }
 
 // TestProvider binds an unsaved EasyPay or Infini draft and delegates its
@@ -661,7 +661,7 @@ func (h *AdminHandler) UpdateProvider(c *gin.Context) {
 	// current configuration. Load errors are discarded by the wrapper and do not
 	// undo the persisted administrator changes.
 	h.paymentService.RefreshProviders(c.Request.Context())
-	response.Success(c, inst)
+	response.Success(c, h.configService.ProviderInstanceResponseFrom(inst))
 }
 
 // DeleteProvider delegates protected-order-aware instance deletion before

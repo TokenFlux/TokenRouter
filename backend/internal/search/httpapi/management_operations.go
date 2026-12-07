@@ -18,13 +18,14 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Module: "settings",
 		Title:  "Get Web Search Emulation Config",
 		Description: "GetWebSearchEmulationConfig returns a configuration copy decorated with current Manager " +
-			"usage and key-presence flags. Configured API keys remain in the response, and service read " +
-			"failures map through the common HTTP error responder. This operation is available through " +
-			"read_operation.",
+			"usage and key-presence flags. Configured API keys remain in the response, so MCP delivers " +
+			"the payload as a protected file artifact after browser confirmation. This operation is " +
+			"available through read_operation.",
 		Method:      "GET",
 		Path:        "/api/v1/admin/settings/web-search-emulation",
 		ReadOnly:    true,
-		Response:    "json",
+		Sensitive:   true,
+		Response:    adminapi.ResponseFile,
 		BrowserPath: "/admin/settings",
 		Input:       adminapi.Arguments("/api/v1/admin/settings/web-search-emulation", []string{}, nil),
 	}),
@@ -92,5 +93,5 @@ type WebSearchUsageResetRequest struct {
 	// ProviderType selects a literal Redis counter suffix. The handler rejects
 	// the empty string and passes other values through without trimming or
 	// supplier validation.
-	ProviderType string `json:"provider_type"`
+	ProviderType string `json:"provider_type" binding:"required"`
 }

@@ -146,6 +146,28 @@ func (v *Interleaved) UnmarshalJSON(body []byte) error {
 	return nil
 }
 
+// JSONSchemaDefinition describes the boolean-or-field wire format accepted by
+// Interleaved.UnmarshalJSON for management API schema generation.
+func (Interleaved) JSONSchemaDefinition() map[string]any {
+	return map[string]any{
+		"description": "Either boolean true or an object naming the interleaved reasoning field (reasoning_content or reasoning_details).",
+		"anyOf": []map[string]any{
+			{"const": true},
+			{
+				"type":                 "object",
+				"required":             []string{"field"},
+				"additionalProperties": false,
+				"properties": map[string]any{
+					"field": map[string]any{
+						"type": "string",
+						"enum": []string{"reasoning_content", "reasoning_details"},
+					},
+				},
+			},
+		},
+	}
+}
+
 // OutputSupport reports declared support for one output modality. Nil means
 // the catalog and overrides supplied no output declaration; an explicit empty
 // list rejects every modality and remains distinct from missing information.
