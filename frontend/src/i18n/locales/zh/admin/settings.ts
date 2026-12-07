@@ -719,12 +719,6 @@ export default {
       claudeOAuthSystemPromptBlocksPlaceholder: `{'{"blocks":[{"type":"text","text":"{billing_header}"},{"type":"text","text":"{claude_code_system_prompt}"},{"type":"text","text":"{claude_code_expansion_prompt}","cache_control":true}]}'}`,
       claudeOAuthSystemPromptBlocksHint:
         "支持变量 {'{'}billing_header{'}'}、{'{'}cc_version{'}'}、{'{'}fp{'}'}、{'{'}claude_code_system_prompt{'}'}、{'{'}claude_code_expansion_prompt{'}'}；留空使用内置三段 blocks。",
-      anthropicCacheTTL1hInjection: 'Anthropic 缓存 TTL 注入',
-      anthropicCacheTTL1hInjectionHint:
-        '开启后，对 Anthropic OAuth/Setup Token 请求体中已有的 ephemeral 缓存块强制写入 1h；响应 usage 默认按 5m 回写计费，提供商级 TTL 计费设置优先。',
-      rewriteMessageCacheControl: '改写消息缓存断点',
-      rewriteMessageCacheControlHint:
-        '默认关闭，保留客户端在 messages 内容块中的 cache_control。开启后会清除客户端断点并注入代理断点，适合不自行管理缓存策略的客户端。',
       clientDatelineNormalization: '客户端 dateline 归一化',
       clientDatelineNormalizationHint:
         '默认开启。将 Anthropic OAuth/Setup Token 请求体中 "Today\'s date is …" 语句里的撇号与日期分隔符还原为 ASCII 撇号 + 短横线 (2026-07-01) 的规范形态，抹除某些客户端在检测到非官方 base URL 时注入的隐写指纹位。仅作用于 system prompt 与 <system-reminder> 块内，API Key 提供商不受影响。',

@@ -20,7 +20,6 @@ func (s *Snapshot) GatewayAdminSettings() gateway.AdminSettings {
 		BackendModeEnabled:                     s.BackendModeEnabled,
 		ClaudeOAuthSystemPrompt:                s.ClaudeOAuthSystemPrompt,
 		ClaudeOAuthSystemPromptBlocks:          s.ClaudeOAuthSystemPromptBlocks,
-		EnableAnthropicCacheTTL1hInjection:     s.EnableAnthropicCacheTTL1hInjection,
 		EnableCCHSigning:                       s.EnableCCHSigning,
 		EnableClaudeOAuthSystemPromptInjection: s.EnableClaudeOAuthSystemPromptInjection,
 		EnableClientDatelineNormalization:      s.EnableClientDatelineNormalization,
@@ -35,7 +34,6 @@ func (s *Snapshot) GatewayAdminSettings() gateway.AdminSettings {
 		OpenAIAllowClaudeCodeCodexPlugin:       s.OpenAIAllowClaudeCodeCodexPlugin,
 		OpenAICodexUserAgent:                   s.OpenAICodexUserAgent,
 		TTFTMode:                               s.TTFTMode,
-		RewriteMessageCacheControl:             s.RewriteMessageCacheControl,
 		UserPromptReplacementConfig:            s.UserPromptReplacementConfig,
 	}
 }
@@ -49,7 +47,6 @@ func (s *Snapshot) ApplyGatewayAdminReadSettings(value *gateway.AdminReadSetting
 	s.BackendModeEnabled = value.BackendModeEnabled
 	s.ClaudeOAuthSystemPrompt = value.ClaudeOAuthSystemPrompt
 	s.ClaudeOAuthSystemPromptBlocks = value.ClaudeOAuthSystemPromptBlocks
-	s.EnableAnthropicCacheTTL1hInjection = value.EnableAnthropicCacheTTL1hInjection
 	s.EnableCCHSigning = value.EnableCCHSigning
 	s.EnableClaudeOAuthSystemPromptInjection = value.EnableClaudeOAuthSystemPromptInjection
 	s.EnableClientDatelineNormalization = value.EnableClientDatelineNormalization
@@ -64,6 +61,5 @@ func (s *Snapshot) ApplyGatewayAdminReadSettings(value *gateway.AdminReadSetting
 	s.OpenAIAllowClaudeCodeCodexPlugin = value.OpenAIAllowClaudeCodeCodexPlugin
 	s.OpenAICodexUserAgent = value.OpenAICodexUserAgent
 	s.TTFTMode = value.TTFTMode
-	s.RewriteMessageCacheControl = value.RewriteMessageCacheControl
 	s.UserPromptReplacementConfig = value.UserPromptReplacementConfig
 }

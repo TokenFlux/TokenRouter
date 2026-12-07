@@ -445,8 +445,6 @@ export interface SystemSettings extends AuthSourceDefaultFields {
   enable_claude_oauth_system_prompt_injection: boolean // Enable claude OAuth system prompt injection.
   claude_oauth_system_prompt: string // Claude OAuth system prompt.
   claude_oauth_system_prompt_blocks: string // Claude OAuth system prompt blocks.
-  enable_anthropic_cache_ttl_1h_injection: boolean // Enable anthropic cache ttl 1h injection.
-  rewrite_message_cache_control: boolean // Rewrite message cache control.
   enable_client_dateline_normalization: boolean // Enable client dateline normalization.
   antigravity_user_agent_version: string // Antigravity user agent version.
   openai_codex_user_agent: string // Openai codex user agent.
@@ -740,8 +738,6 @@ export interface UpdateSettingsRequest extends AuthSourceDefaultFields {
   enable_claude_oauth_system_prompt_injection?: boolean // Enable claude OAuth system prompt injection.
   claude_oauth_system_prompt?: string // Claude OAuth system prompt.
   claude_oauth_system_prompt_blocks?: string // Claude OAuth system prompt blocks.
-  enable_anthropic_cache_ttl_1h_injection?: boolean // Enable anthropic cache ttl 1h injection.
-  rewrite_message_cache_control?: boolean // Rewrite message cache control.
   enable_client_dateline_normalization?: boolean // Enable client dateline normalization.
   antigravity_user_agent_version?: string // Antigravity user agent version.
   openai_codex_user_agent?: string // Openai codex user agent.

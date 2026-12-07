@@ -219,8 +219,6 @@ func buildSystemSettingsResponse(
 		EnableClaudeOAuthSystemPromptInjection:           settings.EnableClaudeOAuthSystemPromptInjection,
 		ClaudeOAuthSystemPrompt:                          settings.ClaudeOAuthSystemPrompt,
 		ClaudeOAuthSystemPromptBlocks:                    settings.ClaudeOAuthSystemPromptBlocks,
-		EnableAnthropicCacheTTL1hInjection:               settings.EnableAnthropicCacheTTL1hInjection,
-		RewriteMessageCacheControl:                       settings.RewriteMessageCacheControl,
 		EnableClientDatelineNormalization:                settings.EnableClientDatelineNormalization,
 		AntigravityUserAgentVersion:                      settings.AntigravityUserAgentVersion,
 		OpenAICodexUserAgent:                             settings.OpenAICodexUserAgent,

@@ -999,7 +999,9 @@ func CollectCacheControlPaths(body []byte) (invalidThinking []CacheControlPath, 
 
 // EnforceCacheControlLimit removes collected thinking markers and reduces other
 // collected block markers toward MaxCacheControlBlocks. It counts message,
-// tool, and system paths, with top-level cache_control outside the count.
+// tool, and system paths alongside any present top-level cache_control marker,
+// because Anthropic counts automatic top-level caching as one of the four
+// allowed breakpoint slots.
 //
 // Excess deletion prefers tools from the end, then messages from the start,
 // then system blocks from the end. This order retains message anchors ahead of
@@ -1031,10 +1033,12 @@ func EnforceCacheControlLimit(body []byte) []byte {
 		logger.LegacyPrintf("service.gateway", "%s", item.Log)
 	}
 
-	// Count collected nonthinking block markers after attempted cleanup. The
-	// collected paths exclude top-level cache_control, so that separate marker
-	// does not affect this reduction.
+	// Count collected nonthinking block markers together with any top-level
+	// cache_control marker, which occupies one slot of the four-breakpoint limit.
 	count := len(messagePaths) + len(toolPaths) + len(systemPaths)
+	if mayContainCacheControlToken(out) && parseAnthropicBodyView(out).Get("cache_control").Exists() {
+		count++
+	}
 	if count <= MaxCacheControlBlocks {
 		if modified {
 			return out
@@ -1102,6 +1106,81 @@ func EnforceCacheControlLimit(body []byte) []byte {
 // successful edits.
 func InjectAnthropicCacheControlTTL1h(body []byte) []byte {
 	return ForceEphemeralCacheControlTTL(body, CacheTTLTarget1h)
+}
+
+// StripEphemeralCacheControlTTL removes explicit ttl fields from existing
+// ephemeral cache_control markers at top level and in system, message, and
+// tool arrays so every ephemeral marker uses Anthropic's universal five-minute
+// default without emitting explicit ttl strings that older Bedrock models or
+// compatible relays may reject. Non-ephemeral markers and markers without ttl
+// remain untouched.
+func StripEphemeralCacheControlTTL(body []byte) []byte {
+	if len(body) == 0 || !mayContainCacheControlToken(body) {
+		return body
+	}
+	root := parseAnthropicBodyView(body)
+	var paths []string
+	addPath := func(path string, value gjson.Result) {
+		cc := value.Get("cache_control")
+		if !cc.Exists() || cc.Get("type").String() != "ephemeral" || !cc.Get("ttl").Exists() {
+			return
+		}
+		paths = append(paths, path+".cache_control.ttl")
+	}
+
+	if topCC := root.Get("cache_control"); topCC.Exists() && topCC.Get("type").String() == "ephemeral" && topCC.Get("ttl").Exists() {
+		paths = append(paths, "cache_control.ttl")
+	}
+
+	system := root.Get("system")
+	if system.IsArray() {
+		idx := -1
+		system.ForEach(func(_, block gjson.Result) bool {
+			idx++
+			addPath(fmt.Sprintf("system.%d", idx), block)
+			return true
+		})
+	}
+
+	messages := root.Get("messages")
+	if messages.IsArray() {
+		msgIdx := -1
+		messages.ForEach(func(_, msg gjson.Result) bool {
+			msgIdx++
+			content := msg.Get("content")
+			if !content.IsArray() {
+				return true
+			}
+			contentIdx := -1
+			content.ForEach(func(_, block gjson.Result) bool {
+				contentIdx++
+				addPath(fmt.Sprintf("messages.%d.content.%d", msgIdx, contentIdx), block)
+				return true
+			})
+			return true
+		})
+	}
+
+	tools := root.Get("tools")
+	if tools.IsArray() {
+		idx := -1
+		tools.ForEach(func(_, tool gjson.Result) bool {
+			idx++
+			addPath(fmt.Sprintf("tools.%d", idx), tool)
+			return true
+		})
+	}
+
+	if len(paths) == 0 {
+		return body
+	}
+	out := body
+	for _, path := range paths {
+		if next, err := sjson.DeleteBytes(out, path); err == nil {
+			out = next
+		}
+	}
+	return out
 }
 
 // ForceEphemeralCacheControlTTL sets ttl on existing ephemeral markers at top

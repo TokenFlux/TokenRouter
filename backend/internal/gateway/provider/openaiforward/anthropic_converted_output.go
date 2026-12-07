@@ -61,13 +61,12 @@ type ConvertedAnthropicOutputOptions struct {
 	MaxFrameBytes    int    // per-frame SSE accumulation byte limit; <=0 uses default
 	DefaultErrorType string // fallback client error type when classification omits one
 
-	StreamInterval   func() time.Duration                 // upstream idle interval getter; <=0 disables timeout
-	UpdateWindow     func(context.Context, http.Header)   // optional passive session-window header observer
-	CopyHeaders      func(http.Header, http.Header)       // copies approved upstream headers onto pending output
-	RestoreToolNames func([]byte) []byte                  // restores OAuth-rewritten tool names before IR decoding
-	OverrideCache    func(context.Context) (string, bool) // optional 5m/1h billing cache bucket reclassification
-	Observe          func(protocolanthropic.Observation)  // optional pre-conversion raw event observer
-	CommittedSSE     func() bool                          // reports whether HTTP 200 SSE headers are already committed
+	StreamInterval   func() time.Duration                // upstream idle interval getter; <=0 disables timeout
+	UpdateWindow     func(context.Context, http.Header)  // optional passive session-window header observer
+	CopyHeaders      func(http.Header, http.Header)      // copies approved upstream headers onto pending output
+	RestoreToolNames func([]byte) []byte                 // restores OAuth-rewritten tool names before IR decoding
+	Observe          func(protocolanthropic.Observation) // optional pre-conversion raw event observer
+	CommittedSSE     func() bool                         // reports whether HTTP 200 SSE headers are already committed
 
 	// WriteError writes an uncommitted HTTP JSON error or promotes to an untimed
 	// terminal SSE error when header-wait heartbeats already committed 200 SSE.
@@ -191,7 +190,7 @@ func ReadConvertedAnthropicBuffered(
 			restoredPayload = options.RestoreToolNames(restoredPayload)
 		}
 
-		collector.Observe(ctx, frame.Event, restoredPayload, options.OverrideCache)
+		collector.Observe(frame.Event, restoredPayload)
 
 		if info.eventType == "error" {
 			msg := strings.TrimSpace(info.errorMessage)
@@ -613,7 +612,7 @@ func ReadConvertedAnthropicStreaming(
 			restoredPayload = options.RestoreToolNames(restoredPayload)
 		}
 
-		collector.Observe(ctx, frame.Event, restoredPayload, options.OverrideCache)
+		collector.Observe(frame.Event, restoredPayload)
 
 		if info.eventType == "error" {
 			if clientDisconnected {
@@ -892,13 +891,11 @@ func newConvertedAnthropicUsageCollector(
 }
 
 // Observe validates payload with wirejson.ValidateUsageEnvelope and merges
-// normalized Anthropic token buckets into c.usage, applying overrideCache when
-// present. Invalid JSON or ambiguous duplicate usage keys leave c.usage unchanged.
+// normalized Anthropic token buckets into c.usage. Invalid JSON or ambiguous
+// duplicate usage keys leave c.usage unchanged.
 func (c *convertedAnthropicUsageCollector) Observe(
-	ctx context.Context,
 	eventHeader string,
 	payload []byte,
-	overrideCache func(context.Context) (string, bool),
 ) {
 	if len(payload) == 0 || wirejson.ValidateUsageEnvelope(payload) != nil {
 		return
@@ -910,11 +907,7 @@ func (c *convertedAnthropicUsageCollector) Observe(
 	if event.Type == "" {
 		event.Type = strings.TrimSpace(eventHeader)
 	}
-	if protocolanthropic.NormalizeStreamUsage(payload, &event, &c.usage) && overrideCache != nil {
-		if target, ok := overrideCache(ctx); ok {
-			protocol.ApplyCacheTTLOverride(&c.usage, target)
-		}
-	}
+	protocolanthropic.NormalizeStreamUsage(payload, &event, &c.usage)
 }
 
 // Result builds a detached Result snapshot carrying inclusive OpenAI Usage, a

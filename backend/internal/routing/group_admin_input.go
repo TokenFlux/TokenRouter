@@ -122,11 +122,16 @@ type CreateGroupInput struct {
 	// request selects a disallowed accelerated tier. Blank input selects
 	// downgrade.
 	OpenAIFastDisallowedAction string // disallowed accelerated tier action
-	// AnthropicFastPolicy and AnthropicContext1MPolicy configure group-level
-	// Anthropic Fast Mode and 1M Context handling. Blank inputs default to filter
-	// for Fast Mode and pass for 1M Context.
-	AnthropicFastPolicy      string // group Anthropic Fast Mode policy
-	AnthropicContext1MPolicy string // group Anthropic 1M Context policy
+	// AnthropicFastPolicy, AnthropicContext1MPolicy, and the Anthropic cache
+	// fields configure group-level Anthropic feature and prompt-cache handling.
+	// Blank inputs default to filter for Fast Mode, pass for 1M Context,
+	// passthrough for cache breakpoints, explicit for breakpoint mode, and
+	// follow_request for cache TTL.
+	AnthropicFastPolicy            string // group Anthropic Fast Mode policy
+	AnthropicContext1MPolicy       string // group Anthropic 1M Context policy
+	AnthropicCacheBreakpointPolicy string // group Anthropic cache breakpoint policy
+	AnthropicCacheBreakpointMode   string // group Anthropic cache breakpoint mode
+	AnthropicCacheTTLPolicy        string // group Anthropic cache TTL policy
 
 	DefaultMappedModel string // stored default mapped model
 	// RequireOAuthOnly removes API-key records from provider IDs copied during
@@ -288,11 +293,15 @@ type UpdateGroupInput struct {
 	// OpenAIFastDisallowedAction retains the saved action when nil. A supplied
 	// blank string resets the action to downgrade.
 	OpenAIFastDisallowedAction *string // disallowed accelerated tier action
-	// AnthropicFastPolicy and AnthropicContext1MPolicy retain stored policies
-	// when nil. Supplied blank strings reset Fast Mode to filter and 1M Context
-	// to pass.
-	AnthropicFastPolicy      *string // group Anthropic Fast Mode policy
-	AnthropicContext1MPolicy *string // group Anthropic 1M Context policy
+	// AnthropicFastPolicy, AnthropicContext1MPolicy, and the Anthropic cache
+	// fields retain stored policies when nil. Supplied blank strings reset Fast
+	// Mode to filter, 1M Context to pass, cache breakpoints to passthrough,
+	// breakpoint mode to explicit, and cache TTL to follow_request.
+	AnthropicFastPolicy            *string // group Anthropic Fast Mode policy
+	AnthropicContext1MPolicy       *string // group Anthropic 1M Context policy
+	AnthropicCacheBreakpointPolicy *string // group Anthropic cache breakpoint policy
+	AnthropicCacheBreakpointMode   *string // group Anthropic cache breakpoint mode
+	AnthropicCacheTTLPolicy        *string // group Anthropic cache TTL policy
 
 	// DefaultMappedModel retains the saved default name when nil. A supplied empty
 	// string clears it independently of protocol admission normalization.

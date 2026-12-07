@@ -88,6 +88,12 @@ const (
 	FieldAnthropicFastPolicy = "anthropic_fast_policy"
 	// FieldAnthropicContext1mPolicy holds the string denoting the anthropic_context_1m_policy field in the database.
 	FieldAnthropicContext1mPolicy = "anthropic_context_1m_policy"
+	// FieldAnthropicCacheBreakpointPolicy holds the string denoting the anthropic_cache_breakpoint_policy field in the database.
+	FieldAnthropicCacheBreakpointPolicy = "anthropic_cache_breakpoint_policy"
+	// FieldAnthropicCacheBreakpointMode holds the string denoting the anthropic_cache_breakpoint_mode field in the database.
+	FieldAnthropicCacheBreakpointMode = "anthropic_cache_breakpoint_mode"
+	// FieldAnthropicCacheTTLPolicy holds the string denoting the anthropic_cache_ttl_policy field in the database.
+	FieldAnthropicCacheTTLPolicy = "anthropic_cache_ttl_policy"
 	// FieldForceOpenaiFast holds the string denoting the force_openai_fast field in the database.
 	FieldForceOpenaiFast = "force_openai_fast"
 	// FieldRequireOauthOnly holds the string denoting the require_oauth_only field in the database.
@@ -227,6 +233,9 @@ var Columns = []string{
 	FieldOpenaiFastDisallowedAction,
 	FieldAnthropicFastPolicy,
 	FieldAnthropicContext1mPolicy,
+	FieldAnthropicCacheBreakpointPolicy,
+	FieldAnthropicCacheBreakpointMode,
+	FieldAnthropicCacheTTLPolicy,
 	FieldForceOpenaiFast,
 	FieldRequireOauthOnly,
 	FieldRequirePrivacySet,
@@ -338,6 +347,18 @@ var (
 	DefaultAnthropicContext1mPolicy string
 	// AnthropicContext1mPolicyValidator is a validator for the "anthropic_context_1m_policy" field. It is called by the builders before save.
 	AnthropicContext1mPolicyValidator func(string) error
+	// DefaultAnthropicCacheBreakpointPolicy holds the default value on creation for the "anthropic_cache_breakpoint_policy" field.
+	DefaultAnthropicCacheBreakpointPolicy string
+	// AnthropicCacheBreakpointPolicyValidator is a validator for the "anthropic_cache_breakpoint_policy" field. It is called by the builders before save.
+	AnthropicCacheBreakpointPolicyValidator func(string) error
+	// DefaultAnthropicCacheBreakpointMode holds the default value on creation for the "anthropic_cache_breakpoint_mode" field.
+	DefaultAnthropicCacheBreakpointMode string
+	// AnthropicCacheBreakpointModeValidator is a validator for the "anthropic_cache_breakpoint_mode" field. It is called by the builders before save.
+	AnthropicCacheBreakpointModeValidator func(string) error
+	// DefaultAnthropicCacheTTLPolicy holds the default value on creation for the "anthropic_cache_ttl_policy" field.
+	DefaultAnthropicCacheTTLPolicy string
+	// AnthropicCacheTTLPolicyValidator is a validator for the "anthropic_cache_ttl_policy" field. It is called by the builders before save.
+	AnthropicCacheTTLPolicyValidator func(string) error
 	// DefaultForceOpenaiFast holds the default value on creation for the "force_openai_fast" field.
 	DefaultForceOpenaiFast bool
 	// DefaultRequireOauthOnly holds the default value on creation for the "require_oauth_only" field.
@@ -509,6 +530,21 @@ func ByAnthropicFastPolicy(opts ...sql.OrderTermOption) OrderOption {
 // ByAnthropicContext1mPolicy orders the results by the anthropic_context_1m_policy field.
 func ByAnthropicContext1mPolicy(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldAnthropicContext1mPolicy, opts...).ToFunc()
+}
+
+// ByAnthropicCacheBreakpointPolicy orders the results by the anthropic_cache_breakpoint_policy field.
+func ByAnthropicCacheBreakpointPolicy(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldAnthropicCacheBreakpointPolicy, opts...).ToFunc()
+}
+
+// ByAnthropicCacheBreakpointMode orders the results by the anthropic_cache_breakpoint_mode field.
+func ByAnthropicCacheBreakpointMode(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldAnthropicCacheBreakpointMode, opts...).ToFunc()
+}
+
+// ByAnthropicCacheTTLPolicy orders the results by the anthropic_cache_ttl_policy field.
+func ByAnthropicCacheTTLPolicy(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldAnthropicCacheTTLPolicy, opts...).ToFunc()
 }
 
 // ByForceOpenaiFast orders the results by the force_openai_fast field.

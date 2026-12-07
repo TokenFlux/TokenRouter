@@ -104,22 +104,24 @@ func (p *openAINativeAnthropicAdapter) FilterSearch(body []byte, model string) [
 	return searchtools.FilterWebSearchHistoryBlocks(body, modelidentity.ResolveThinkingProtocol(model) == modelidentity.ThinkingProtocolPassbackRequired)
 }
 
-// CacheLimit delegates Anthropic cache-control cleanup and breakpoint limiting
-// for the body. The upstream helper removes invalid thinking breakpoints and
-// excess tool, message and system anchors in its defined order before native
-// execution.
-func (p *openAINativeAnthropicAdapter) CacheLimit(body []byte) []byte {
-	return anthropic.EnforceCacheControlLimit(body)
-}
-
-// CacheTTL rewrites existing ephemeral cache markers to a 1h lifetime when the
-// authenticated API Key enables forced Claude 1h caching for the selected
-// upstream model. Ineligible platforms and passback models keep their input bytes.
-func (p *openAINativeAnthropicAdapter) CacheTTL(ctx context.Context, body []byte, model string) []byte {
-	if !gatewayprovider.ShouldForceClaude1hCache(ctx, p.provider, model) {
-		return body
+// CachePolicy applies group Anthropic prompt-cache breakpoint placement,
+// four-breakpoint limit enforcement, and ephemeral TTL rewriting for the
+// selected compatible Anthropic provider and resolved upstream model.
+// Converted Responses and Chat attempts use AnthropicCacheOriginConverted with
+// four-breakpoint enforcement enabled, while native Messages attempts use
+// AnthropicCacheOriginNative so untouched passthrough requests remain unchanged.
+func (p *openAINativeAnthropicAdapter) CachePolicy(ctx context.Context, body []byte, model string) []byte {
+	origin := gatewayprovider.AnthropicCacheOriginNative
+	enforceLimit := false
+	if p.kind != forward.NativeMessages {
+		origin = gatewayprovider.AnthropicCacheOriginConverted
+		enforceLimit = true
 	}
-	return anthropic.InjectAnthropicCacheControlTTL1h(body)
+	return gatewayprovider.ApplyAnthropicCachePolicy(ctx, p.provider, body, gatewayprovider.AnthropicCachePolicyOptions{
+		Origin:       origin,
+		Models:       []string{model},
+		EnforceLimit: enforceLimit,
+	})
 }
 
 // Log writes native forwarding diagnostics under the gateway logging
@@ -282,7 +284,7 @@ func (p *openAINativeAnthropicAdapter) SourceError(source protocol.ProtocolID, s
 
 // Mimic returns body unchanged on OpenAI-compatible Anthropic endpoints because
 // compatible targets authenticate via protocol API keys rather than Claude Code
-// OAuth sessions. Callers still pass the returned slice into CacheLimit.
+// OAuth sessions. Callers still pass the returned slice into CachePolicy.
 func (*openAINativeAnthropicAdapter) Mimic(_ context.Context, body []byte, _ json.RawMessage, _ string) []byte {
 	return body
 }

@@ -31,10 +31,9 @@ import (
 //
 // Pre-conversion continuation guards trim latest-turn Responses histories and
 // preserve Claude Code todo guards on raw bytes before IR decoding. Post-encoding
-// preparation runs PrepareModelAttributeParameters alongside Mimic ->
-// EnforceCacheControlLimit -> InjectAnthropicCacheControlTTL1h in strict order,
-// while cross-model thinking signature HTTP 400 rejections trigger one lossless
-// jsontext stripping retry before provider health and failover evaluation run.
+// preparation runs Mimic -> FilterSearch -> PrepareModel -> CachePolicy in strict
+// order, while cross-model thinking signature HTTP 400 rejections trigger one
+// lossless jsontext stripping retry before provider health and failover evaluation run.
 
 // ConvertedAnthropicPorts supplies dialect resolution, lossless preparation,
 // signature recovery, and merged reader bindings for ForwardConvertedAnthropic.
@@ -68,18 +67,14 @@ type ConvertedAnthropicPorts interface {
 	// model before cache-control limiting runs. Models supporting web-search
 	// history return the supplied body slice unchanged.
 	FilterSearch(body []byte, model string) []byte
-	// CacheLimit enforces Anthropic cache-control structural validity and total
-	// breakpoint limits after Mimic and FilterSearch run. Payloads already within
-	// the breakpoint cap return unchanged before PrepareModel executes.
-	CacheLimit(body []byte) []byte
 	// PrepareModel applies selected-model attribute parameters to prepared
-	// Anthropic Messages request bytes before 1h cache TTL injection. Returned
-	// errors abort the attempt before building or dispatching the HTTP request.
+	// Anthropic Messages request bytes before group cache policy executes.
+	// Returned errors abort the attempt before building or dispatching the HTTP request.
 	PrepareModel(ctx context.Context, body []byte, model string) ([]byte, error)
-	// CacheTTL rewrites existing ephemeral cache_control markers to a 1h lifetime
-	// when the API Key and target Claude model qualify for forced 1h caching.
-	// Ineligible targets return body unchanged.
-	CacheTTL(ctx context.Context, body []byte, model string) []byte
+	// CachePolicy applies group Anthropic prompt-cache breakpoint placement,
+	// four-breakpoint limit enforcement, and ephemeral TTL rewriting for the
+	// resolved upstream model.
+	CachePolicy(ctx context.Context, body []byte, model string) []byte
 	// ProtocolAPIKey returns the configured Anthropic-compatible API credential
 	// for this attempt. Blank credentials abort ForwardConvertedAnthropic before
 	// TargetURL validation or outbound network dispatch begins.
@@ -148,11 +143,11 @@ type ConvertedAnthropicPorts interface {
 // active ConvertedAnthropicPorts implementation, and ForwardConvertedAnthropic
 // closes the retained upstream response body when reading or error handling ends.
 //
-// Outgoing preparation preserves Mimic -> CacheLimit -> PrepareModel -> CacheTTL
-// ordering across both initial sends and signature retries. When an upstream
-// rejects replayed cross-model thinking signatures with HTTP 400, the first
-// response body is closed and one lossless jsontext signature-stripping retry
-// runs on the same provider before FailoverHTTP evaluates health policy.
+// Outgoing preparation preserves Mimic -> FilterSearch -> PrepareModel ->
+// CachePolicy ordering across both initial sends and signature retries. When an
+// upstream rejects replayed cross-model thinking signatures with HTTP 400, the
+// first response body is closed and one lossless jsontext signature-stripping
+// retry runs on the same provider before FailoverHTTP evaluates health policy.
 func ForwardConvertedAnthropic(
 	ctx context.Context,
 	source protocol.ProtocolID,
@@ -259,13 +254,12 @@ func ForwardConvertedAnthropic(
 			prepared = p.Mimic(ctx, prepared, extractConvertedAnthropicSystemBytes(candidateBase), upstreamModel)
 		}
 		prepared = p.FilterSearch(prepared, upstreamModel)
-		prepared = p.CacheLimit(prepared)
 		var prepErr error
 		prepared, prepErr = p.PrepareModel(ctx, prepared, upstreamModel)
 		if prepErr != nil {
 			return nil, nil, prepErr
 		}
-		prepared = p.CacheTTL(ctx, prepared, upstreamModel)
+		prepared = p.CachePolicy(ctx, prepared, upstreamModel)
 
 		upstreamCtx, releaseUpstreamCtx := p.StreamContext(ctx, true)
 		upstreamReq, wireBody, buildErr := p.BuildConvertedNative(upstreamCtx, prepared, apiKey, targetURL)

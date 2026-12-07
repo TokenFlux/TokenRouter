@@ -335,9 +335,6 @@ func TestReadConvertedAnthropic_DisconnectDrainUsageValidationAndOAuthToolRestor
 				RestoreToolNames: func(b []byte) []byte {
 					return bytes.ReplaceAll(b, []byte("oauth_prefixed_apply_patch"), []byte("apply_patch"))
 				},
-				OverrideCache: func(context.Context) (string, bool) {
-					return "5m", true
-				},
 			},
 			"gpt-5",
 			"claude-sonnet-4-5",
@@ -352,8 +349,8 @@ func TestReadConvertedAnthropic_DisconnectDrainUsageValidationAndOAuthToolRestor
 		require.Equal(t, "custom_tool_call", gjson.GetBytes(sink.buf.Bytes(), "output.0.type").String())
 		require.Equal(t, "apply_patch", gjson.GetBytes(sink.buf.Bytes(), "output.0.name").String())
 		require.Equal(t, "*** Begin Patch", gjson.GetBytes(sink.buf.Bytes(), "output.0.input").String())
-		require.Equal(t, 20, res.NativeUsage.CacheCreation5mTokens, "OverrideCache 5m must reclassify 1h billing buckets")
-		require.Zero(t, res.NativeUsage.CacheCreation1hTokens)
+		require.Equal(t, 20, res.NativeUsage.CacheCreation1hTokens, "upstream 1h cache-creation bucket must remain intact for billing")
+		require.Zero(t, res.NativeUsage.CacheCreation5mTokens)
 	})
 
 	t.Run("trailing_reset_after_message_stop_or_stop_reason_omits_duplicate_error_frame", func(t *testing.T) {

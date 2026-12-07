@@ -784,6 +784,9 @@ var (
 		{Name: "openai_fast_disallowed_action", Type: field.TypeString, Size: 20, Default: "downgrade"},
 		{Name: "anthropic_fast_policy", Type: field.TypeString, Size: 20, Default: "filter"},
 		{Name: "anthropic_context_1m_policy", Type: field.TypeString, Size: 20, Default: "pass"},
+		{Name: "anthropic_cache_breakpoint_policy", Type: field.TypeString, Size: 24, Default: "passthrough"},
+		{Name: "anthropic_cache_breakpoint_mode", Type: field.TypeString, Size: 16, Default: "explicit"},
+		{Name: "anthropic_cache_ttl_policy", Type: field.TypeString, Size: 20, Default: "follow_request"},
 		{Name: "force_openai_fast", Type: field.TypeBool, Default: false},
 		{Name: "require_oauth_only", Type: field.TypeBool, Default: false},
 		{Name: "require_privacy_set", Type: field.TypeBool, Default: false},
@@ -825,7 +828,7 @@ var (
 			{
 				Name:    "group_session_isolation_enabled",
 				Unique:  false,
-				Columns: []*schema.Column{GroupsColumns[46]},
+				Columns: []*schema.Column{GroupsColumns[49]},
 			},
 			{
 				Name:    "idx_groups_duplicate_operation_id_active",

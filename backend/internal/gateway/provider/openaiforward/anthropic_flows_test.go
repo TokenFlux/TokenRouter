@@ -21,7 +21,6 @@ import (
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
 // anthropic_flows_test.go verifies native Anthropic Messages and OpenAI
@@ -135,19 +134,15 @@ func (*nativeFlowTestPorts) StripEmpty(body []byte) []byte {
 // FilterSearch returns the supplied request bytes unchanged in cache-policy tests.
 func (*nativeFlowTestPorts) FilterSearch(body []byte, _ string) []byte { return body }
 
-// CacheLimit delegates production Anthropic cache-control validation and breakpoint limiting.
-func (*nativeFlowTestPorts) CacheLimit(body []byte) []byte {
-	return anthropic.EnforceCacheControlLimit(body)
-}
-
-// CacheTTL records model and delegates production per-Key Claude 1h cache
-// eligibility and TTL rewriting. Ineligible platforms or passback models keep body unchanged.
-func (p *nativeFlowTestPorts) CacheTTL(ctx context.Context, body []byte, model string) []byte {
+// CachePolicy records model and delegates production group and per-Key Claude
+// prompt-cache breakpoint and TTL rewriting. Ineligible platforms or passback
+// models keep body unchanged.
+func (p *nativeFlowTestPorts) CachePolicy(ctx context.Context, body []byte, model string) []byte {
 	p.cacheModels = append(p.cacheModels, model)
-	if !gatewayprovider.ShouldForceClaude1hCache(ctx, p.provider, model) {
-		return body
-	}
-	return anthropic.InjectAnthropicCacheControlTTL1h(body)
+	return gatewayprovider.ApplyAnthropicCachePolicy(ctx, p.provider, body, gatewayprovider.AnthropicCachePolicyOptions{
+		Origin: gatewayprovider.AnthropicCacheOriginNative,
+		Models: []string{model},
+	})
 }
 
 // Log discards formatted diagnostic messages during native flow unit tests.

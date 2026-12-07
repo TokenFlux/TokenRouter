@@ -35,8 +35,6 @@ export function buildGatewaySettingsPayload(
     | 'enable_claude_oauth_system_prompt_injection'
     | 'claude_oauth_system_prompt'
     | 'claude_oauth_system_prompt_blocks'
-    | 'enable_anthropic_cache_ttl_1h_injection'
-    | 'rewrite_message_cache_control'
     | 'enable_client_dateline_normalization'
     | 'antigravity_user_agent_version'
     | 'openai_codex_user_agent'
@@ -85,8 +83,6 @@ export function buildGatewaySettingsPayload(
   | 'enable_claude_oauth_system_prompt_injection'
   | 'claude_oauth_system_prompt'
   | 'claude_oauth_system_prompt_blocks'
-  | 'enable_anthropic_cache_ttl_1h_injection'
-  | 'rewrite_message_cache_control'
   | 'enable_client_dateline_normalization'
   | 'antigravity_user_agent_version'
   | 'openai_codex_user_agent'
@@ -138,8 +134,6 @@ export function buildGatewaySettingsPayload(
     enable_claude_oauth_system_prompt_injection: form.enable_claude_oauth_system_prompt_injection,
     claude_oauth_system_prompt: form.claude_oauth_system_prompt?.trim() || '',
     claude_oauth_system_prompt_blocks: form.claude_oauth_system_prompt_blocks?.trim() || '',
-    enable_anthropic_cache_ttl_1h_injection: form.enable_anthropic_cache_ttl_1h_injection,
-    rewrite_message_cache_control: form.rewrite_message_cache_control,
     enable_client_dateline_normalization: form.enable_client_dateline_normalization,
     antigravity_user_agent_version: form.antigravity_user_agent_version?.trim() || '',
     openai_codex_user_agent: form.openai_codex_user_agent?.trim() || '',

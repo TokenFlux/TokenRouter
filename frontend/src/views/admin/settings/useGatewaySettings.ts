@@ -66,7 +66,6 @@ export type GatewaySettingsForm = Pick<
   | 'antigravity_user_agent_version'
   | 'claude_oauth_system_prompt'
   | 'claude_oauth_system_prompt_blocks'
-  | 'enable_anthropic_cache_ttl_1h_injection'
   | 'enable_claude_oauth_system_prompt_injection'
   | 'enable_client_dateline_normalization'
   | 'enable_fingerprint_unification'
@@ -79,7 +78,6 @@ export type GatewaySettingsForm = Pick<
   | 'openai_codex_user_agent'
   | 'openai_provider_quota_auto_pause'
   | 'provider_scheduling_thresholds'
-  | 'rewrite_message_cache_control'
   | 'ttft_mode'
   | 'user_prompt_replacement_config'
 >

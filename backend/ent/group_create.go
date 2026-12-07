@@ -465,6 +465,48 @@ func (_c *GroupCreate) SetNillableAnthropicContext1mPolicy(v *string) *GroupCrea
 	return _c
 }
 
+// SetAnthropicCacheBreakpointPolicy sets the "anthropic_cache_breakpoint_policy" field.
+func (_c *GroupCreate) SetAnthropicCacheBreakpointPolicy(v string) *GroupCreate {
+	_c.mutation.SetAnthropicCacheBreakpointPolicy(v)
+	return _c
+}
+
+// SetNillableAnthropicCacheBreakpointPolicy sets the "anthropic_cache_breakpoint_policy" field if the given value is not nil.
+func (_c *GroupCreate) SetNillableAnthropicCacheBreakpointPolicy(v *string) *GroupCreate {
+	if v != nil {
+		_c.SetAnthropicCacheBreakpointPolicy(*v)
+	}
+	return _c
+}
+
+// SetAnthropicCacheBreakpointMode sets the "anthropic_cache_breakpoint_mode" field.
+func (_c *GroupCreate) SetAnthropicCacheBreakpointMode(v string) *GroupCreate {
+	_c.mutation.SetAnthropicCacheBreakpointMode(v)
+	return _c
+}
+
+// SetNillableAnthropicCacheBreakpointMode sets the "anthropic_cache_breakpoint_mode" field if the given value is not nil.
+func (_c *GroupCreate) SetNillableAnthropicCacheBreakpointMode(v *string) *GroupCreate {
+	if v != nil {
+		_c.SetAnthropicCacheBreakpointMode(*v)
+	}
+	return _c
+}
+
+// SetAnthropicCacheTTLPolicy sets the "anthropic_cache_ttl_policy" field.
+func (_c *GroupCreate) SetAnthropicCacheTTLPolicy(v string) *GroupCreate {
+	_c.mutation.SetAnthropicCacheTTLPolicy(v)
+	return _c
+}
+
+// SetNillableAnthropicCacheTTLPolicy sets the "anthropic_cache_ttl_policy" field if the given value is not nil.
+func (_c *GroupCreate) SetNillableAnthropicCacheTTLPolicy(v *string) *GroupCreate {
+	if v != nil {
+		_c.SetAnthropicCacheTTLPolicy(*v)
+	}
+	return _c
+}
+
 // SetForceOpenaiFast sets the "force_openai_fast" field.
 func (_c *GroupCreate) SetForceOpenaiFast(v bool) *GroupCreate {
 	_c.mutation.SetForceOpenaiFast(v)
@@ -844,6 +886,18 @@ func (_c *GroupCreate) defaults() error {
 		v := group.DefaultAnthropicContext1mPolicy
 		_c.mutation.SetAnthropicContext1mPolicy(v)
 	}
+	if _, ok := _c.mutation.AnthropicCacheBreakpointPolicy(); !ok {
+		v := group.DefaultAnthropicCacheBreakpointPolicy
+		_c.mutation.SetAnthropicCacheBreakpointPolicy(v)
+	}
+	if _, ok := _c.mutation.AnthropicCacheBreakpointMode(); !ok {
+		v := group.DefaultAnthropicCacheBreakpointMode
+		_c.mutation.SetAnthropicCacheBreakpointMode(v)
+	}
+	if _, ok := _c.mutation.AnthropicCacheTTLPolicy(); !ok {
+		v := group.DefaultAnthropicCacheTTLPolicy
+		_c.mutation.SetAnthropicCacheTTLPolicy(v)
+	}
 	if _, ok := _c.mutation.ForceOpenaiFast(); !ok {
 		v := group.DefaultForceOpenaiFast
 		_c.mutation.SetForceOpenaiFast(v)
@@ -1009,6 +1063,30 @@ func (_c *GroupCreate) check() error {
 	if v, ok := _c.mutation.AnthropicContext1mPolicy(); ok {
 		if err := group.AnthropicContext1mPolicyValidator(v); err != nil {
 			return &ValidationError{Name: "anthropic_context_1m_policy", err: fmt.Errorf(`ent: validator failed for field "Group.anthropic_context_1m_policy": %w`, err)}
+		}
+	}
+	if _, ok := _c.mutation.AnthropicCacheBreakpointPolicy(); !ok {
+		return &ValidationError{Name: "anthropic_cache_breakpoint_policy", err: errors.New(`ent: missing required field "Group.anthropic_cache_breakpoint_policy"`)}
+	}
+	if v, ok := _c.mutation.AnthropicCacheBreakpointPolicy(); ok {
+		if err := group.AnthropicCacheBreakpointPolicyValidator(v); err != nil {
+			return &ValidationError{Name: "anthropic_cache_breakpoint_policy", err: fmt.Errorf(`ent: validator failed for field "Group.anthropic_cache_breakpoint_policy": %w`, err)}
+		}
+	}
+	if _, ok := _c.mutation.AnthropicCacheBreakpointMode(); !ok {
+		return &ValidationError{Name: "anthropic_cache_breakpoint_mode", err: errors.New(`ent: missing required field "Group.anthropic_cache_breakpoint_mode"`)}
+	}
+	if v, ok := _c.mutation.AnthropicCacheBreakpointMode(); ok {
+		if err := group.AnthropicCacheBreakpointModeValidator(v); err != nil {
+			return &ValidationError{Name: "anthropic_cache_breakpoint_mode", err: fmt.Errorf(`ent: validator failed for field "Group.anthropic_cache_breakpoint_mode": %w`, err)}
+		}
+	}
+	if _, ok := _c.mutation.AnthropicCacheTTLPolicy(); !ok {
+		return &ValidationError{Name: "anthropic_cache_ttl_policy", err: errors.New(`ent: missing required field "Group.anthropic_cache_ttl_policy"`)}
+	}
+	if v, ok := _c.mutation.AnthropicCacheTTLPolicy(); ok {
+		if err := group.AnthropicCacheTTLPolicyValidator(v); err != nil {
+			return &ValidationError{Name: "anthropic_cache_ttl_policy", err: fmt.Errorf(`ent: validator failed for field "Group.anthropic_cache_ttl_policy": %w`, err)}
 		}
 	}
 	if _, ok := _c.mutation.ForceOpenaiFast(); !ok {
@@ -1225,6 +1303,18 @@ func (_c *GroupCreate) createSpec() (*Group, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.AnthropicContext1mPolicy(); ok {
 		_spec.SetField(group.FieldAnthropicContext1mPolicy, field.TypeString, value)
 		_node.AnthropicContext1mPolicy = value
+	}
+	if value, ok := _c.mutation.AnthropicCacheBreakpointPolicy(); ok {
+		_spec.SetField(group.FieldAnthropicCacheBreakpointPolicy, field.TypeString, value)
+		_node.AnthropicCacheBreakpointPolicy = value
+	}
+	if value, ok := _c.mutation.AnthropicCacheBreakpointMode(); ok {
+		_spec.SetField(group.FieldAnthropicCacheBreakpointMode, field.TypeString, value)
+		_node.AnthropicCacheBreakpointMode = value
+	}
+	if value, ok := _c.mutation.AnthropicCacheTTLPolicy(); ok {
+		_spec.SetField(group.FieldAnthropicCacheTTLPolicy, field.TypeString, value)
+		_node.AnthropicCacheTTLPolicy = value
 	}
 	if value, ok := _c.mutation.ForceOpenaiFast(); ok {
 		_spec.SetField(group.FieldForceOpenaiFast, field.TypeBool, value)
@@ -1901,6 +1991,42 @@ func (u *GroupUpsert) SetAnthropicContext1mPolicy(v string) *GroupUpsert {
 // UpdateAnthropicContext1mPolicy sets the "anthropic_context_1m_policy" field to the value that was provided on create.
 func (u *GroupUpsert) UpdateAnthropicContext1mPolicy() *GroupUpsert {
 	u.SetExcluded(group.FieldAnthropicContext1mPolicy)
+	return u
+}
+
+// SetAnthropicCacheBreakpointPolicy sets the "anthropic_cache_breakpoint_policy" field.
+func (u *GroupUpsert) SetAnthropicCacheBreakpointPolicy(v string) *GroupUpsert {
+	u.Set(group.FieldAnthropicCacheBreakpointPolicy, v)
+	return u
+}
+
+// UpdateAnthropicCacheBreakpointPolicy sets the "anthropic_cache_breakpoint_policy" field to the value that was provided on create.
+func (u *GroupUpsert) UpdateAnthropicCacheBreakpointPolicy() *GroupUpsert {
+	u.SetExcluded(group.FieldAnthropicCacheBreakpointPolicy)
+	return u
+}
+
+// SetAnthropicCacheBreakpointMode sets the "anthropic_cache_breakpoint_mode" field.
+func (u *GroupUpsert) SetAnthropicCacheBreakpointMode(v string) *GroupUpsert {
+	u.Set(group.FieldAnthropicCacheBreakpointMode, v)
+	return u
+}
+
+// UpdateAnthropicCacheBreakpointMode sets the "anthropic_cache_breakpoint_mode" field to the value that was provided on create.
+func (u *GroupUpsert) UpdateAnthropicCacheBreakpointMode() *GroupUpsert {
+	u.SetExcluded(group.FieldAnthropicCacheBreakpointMode)
+	return u
+}
+
+// SetAnthropicCacheTTLPolicy sets the "anthropic_cache_ttl_policy" field.
+func (u *GroupUpsert) SetAnthropicCacheTTLPolicy(v string) *GroupUpsert {
+	u.Set(group.FieldAnthropicCacheTTLPolicy, v)
+	return u
+}
+
+// UpdateAnthropicCacheTTLPolicy sets the "anthropic_cache_ttl_policy" field to the value that was provided on create.
+func (u *GroupUpsert) UpdateAnthropicCacheTTLPolicy() *GroupUpsert {
+	u.SetExcluded(group.FieldAnthropicCacheTTLPolicy)
 	return u
 }
 
@@ -2640,6 +2766,48 @@ func (u *GroupUpsertOne) SetAnthropicContext1mPolicy(v string) *GroupUpsertOne {
 func (u *GroupUpsertOne) UpdateAnthropicContext1mPolicy() *GroupUpsertOne {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateAnthropicContext1mPolicy()
+	})
+}
+
+// SetAnthropicCacheBreakpointPolicy sets the "anthropic_cache_breakpoint_policy" field.
+func (u *GroupUpsertOne) SetAnthropicCacheBreakpointPolicy(v string) *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetAnthropicCacheBreakpointPolicy(v)
+	})
+}
+
+// UpdateAnthropicCacheBreakpointPolicy sets the "anthropic_cache_breakpoint_policy" field to the value that was provided on create.
+func (u *GroupUpsertOne) UpdateAnthropicCacheBreakpointPolicy() *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateAnthropicCacheBreakpointPolicy()
+	})
+}
+
+// SetAnthropicCacheBreakpointMode sets the "anthropic_cache_breakpoint_mode" field.
+func (u *GroupUpsertOne) SetAnthropicCacheBreakpointMode(v string) *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetAnthropicCacheBreakpointMode(v)
+	})
+}
+
+// UpdateAnthropicCacheBreakpointMode sets the "anthropic_cache_breakpoint_mode" field to the value that was provided on create.
+func (u *GroupUpsertOne) UpdateAnthropicCacheBreakpointMode() *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateAnthropicCacheBreakpointMode()
+	})
+}
+
+// SetAnthropicCacheTTLPolicy sets the "anthropic_cache_ttl_policy" field.
+func (u *GroupUpsertOne) SetAnthropicCacheTTLPolicy(v string) *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetAnthropicCacheTTLPolicy(v)
+	})
+}
+
+// UpdateAnthropicCacheTTLPolicy sets the "anthropic_cache_ttl_policy" field to the value that was provided on create.
+func (u *GroupUpsertOne) UpdateAnthropicCacheTTLPolicy() *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateAnthropicCacheTTLPolicy()
 	})
 }
 
@@ -3568,6 +3736,48 @@ func (u *GroupUpsertBulk) SetAnthropicContext1mPolicy(v string) *GroupUpsertBulk
 func (u *GroupUpsertBulk) UpdateAnthropicContext1mPolicy() *GroupUpsertBulk {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateAnthropicContext1mPolicy()
+	})
+}
+
+// SetAnthropicCacheBreakpointPolicy sets the "anthropic_cache_breakpoint_policy" field.
+func (u *GroupUpsertBulk) SetAnthropicCacheBreakpointPolicy(v string) *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetAnthropicCacheBreakpointPolicy(v)
+	})
+}
+
+// UpdateAnthropicCacheBreakpointPolicy sets the "anthropic_cache_breakpoint_policy" field to the value that was provided on create.
+func (u *GroupUpsertBulk) UpdateAnthropicCacheBreakpointPolicy() *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateAnthropicCacheBreakpointPolicy()
+	})
+}
+
+// SetAnthropicCacheBreakpointMode sets the "anthropic_cache_breakpoint_mode" field.
+func (u *GroupUpsertBulk) SetAnthropicCacheBreakpointMode(v string) *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetAnthropicCacheBreakpointMode(v)
+	})
+}
+
+// UpdateAnthropicCacheBreakpointMode sets the "anthropic_cache_breakpoint_mode" field to the value that was provided on create.
+func (u *GroupUpsertBulk) UpdateAnthropicCacheBreakpointMode() *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateAnthropicCacheBreakpointMode()
+	})
+}
+
+// SetAnthropicCacheTTLPolicy sets the "anthropic_cache_ttl_policy" field.
+func (u *GroupUpsertBulk) SetAnthropicCacheTTLPolicy(v string) *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetAnthropicCacheTTLPolicy(v)
+	})
+}
+
+// UpdateAnthropicCacheTTLPolicy sets the "anthropic_cache_ttl_policy" field to the value that was provided on create.
+func (u *GroupUpsertBulk) UpdateAnthropicCacheTTLPolicy() *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateAnthropicCacheTTLPolicy()
 	})
 }
 

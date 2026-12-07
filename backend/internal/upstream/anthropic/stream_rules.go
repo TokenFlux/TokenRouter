@@ -5,24 +5,21 @@ import (
 	"fmt"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
-	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	wire "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 )
 
-// stream_rules.go builds Claude Code keepalives and reconciles cache usage
-// fields for streamed responses.
+// stream_rules.go builds Claude Code keepalives and reconciles cache-read
+// usage fields for streamed responses.
 // Claude Code keepalives need a delta shape matching the active content block,
-// and cache-creation usage needs numeric TTL buckets for billing. The block and
-// delta mappings provide the field used by empty keepalive frames, with version
-// selection performed against the repository's configured minimum.
+// and compatible upstream usage payloads can report cache reads under an alias
+// field. The block and delta mappings provide the field used by empty keepalive
+// frames, with version selection performed against the repository's configured
+// minimum.
 //
-// Cache reclassification adapts between protocol usage and decoded JSON maps.
-// Nested five-minute and one-hour details supply the moved total, while
-// aggregate and unknown fields retain their own values. ReconcileCachedTokens
-// gives a positive canonical float64 counter precedence over the compatible
-// cached_tokens alias. Numeric event indexes accept the representations handled
-// here, including float conversion to int; consumers remain responsible for
-// usable indexes and serialized mutation of shared event maps.
+// ReconcileCachedTokens gives a positive canonical float64 counter precedence
+// over the compatible cached_tokens alias while keeping the source field intact.
+// Numeric event indexes accept the representations handled here, including
+// float conversion to int; consumers remain responsible for usable indexes and
+// serialized mutation of shared event maps.
 
 // ClaudeCodeNoopDeltaKeepaliveMinVersion selects the earliest parsed CLI
 // version that uses supported empty content-block deltas in place of idle ping
@@ -110,46 +107,6 @@ func SseEventIndex(event map[string]any) (int, bool) {
 	default:
 		return 0, false
 	}
-}
-
-// ApplyCacheTTLOverride delegates in-place cache-detail classification for
-// nonnil usage. Exact target 1h selects one hour; other targets select five
-// minutes. The result reports movement between buckets, so filling missing
-// five-minute detail from the aggregate can change usage while returning false.
-func ApplyCacheTTLOverride(usage *protocol.TokenUsage, target string) bool {
-	return protocol.ApplyCacheTTLOverride(usage, target)
-}
-
-// RewriteCacheCreationJSON moves the nested cache-detail total into the
-// selected TTL bucket and reports that reclassification. It requires a
-// cache_creation map, uses the protocol rule's exact 1h selection, and retains
-// aggregate and unknown fields.
-//
-// Supported numeric detail values are read through ParseSSEUsageInt before the
-// temporary usage is classified. A change writes both nested buckets as
-// float64, matching decoded JSON numbers; a no-op leaves their existing wire
-// representations in place. Callers serialize access to the supplied mutable
-// map.
-func RewriteCacheCreationJSON(usageObj map[string]any, target string) bool {
-	ccObj, ok := usageObj["cache_creation"].(map[string]any)
-	if !ok {
-		return false
-	}
-	// Cache detail can arrive in several numeric representations. Read both
-	// buckets through the protocol parser before selecting their summed TTL
-	// classification for this event map.
-	v5m, _ := wire.ParseSSEUsageInt(ccObj["ephemeral_5m_input_tokens"])
-	v1h, _ := wire.ParseSSEUsageInt(ccObj["ephemeral_1h_input_tokens"])
-	projected := protocol.TokenUsage{CacheCreation5mTokens: v5m, CacheCreation1hTokens: v1h}
-	if !protocol.ApplyCacheTTLOverride(&projected, target) {
-		return false
-	}
-	// A changed JSON category writes both detail buckets as decoded-number
-	// values. Keep the surrounding usage map and aggregate untouched so
-	// unrelated response fields remain available.
-	ccObj["ephemeral_5m_input_tokens"] = float64(projected.CacheCreation5mTokens)
-	ccObj["ephemeral_1h_input_tokens"] = float64(projected.CacheCreation1hTokens)
-	return true
 }
 
 // ReconcileCachedTokens selects a canonical cache-read count in decoded usage

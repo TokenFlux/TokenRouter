@@ -1141,6 +1141,24 @@ export default {
       context1mPass: '透传（默认）',
       context1mFilter: '过滤（移除）',
       context1mBlock: '拦截（返回 400）',
+      cacheBreakpointPolicy: '提示词缓存断点策略',
+      cacheBreakpointPolicyHint:
+        '控制网关是否为 Claude 请求补充或改写 cache_control 缓存断点。仅转换请求生效会为 OpenAI 转 Anthropic（含 Responses 与 Chat Completions）自动补全缓存断点。',
+      cacheBreakpointPassthrough: '透传（默认）',
+      cacheBreakpointConvertedOnly: '仅转换请求生效',
+      cacheBreakpointInjectIfMissing: '缺失时补充',
+      cacheBreakpointRewrite: '改写全部断点',
+      cacheBreakpointMode: '断点写入方式',
+      cacheBreakpointModeHint:
+        '显式块级断点会在 tools、system 和 messages 上写入断点（兼容性最好，支持 Bedrock 及兼容中继）。顶层自动缓存使用 Anthropic 顶层 cache_control，并占用 4 个断点配额中的 1 个。',
+      cacheBreakpointModeExplicit: '显式块级断点（默认）',
+      cacheBreakpointModeTopLevel: '顶层自动缓存',
+      cacheTTLPolicy: '缓存 TTL 覆写',
+      cacheTTLPolicyHint:
+        '覆写 Claude 临时缓存块的生命周期（优先于 API 密钥的强制 1h 缓存开关）。计费按上游实际返回的 5m/1h 用量执行；如需将 1h 写入按 5m 计费，请为模型配置价格配置。',
+      cacheTTLFollowRequest: '跟随请求（默认）',
+      cacheTTL5m: '强制 5m',
+      cacheTTL1h: '强制 1h',
     },
     invalidRequestFallback: {
       title: '无效请求兜底分组',

@@ -113,7 +113,7 @@ func (r *ProviderStore) updateExtra(ctx context.Context, id int64, updates map[s
 			client = tx.Client()
 		}
 	}
-	extraExpression := "(COALESCE(extra, '{}'::jsonb) - 'upstream_billing_probe' - 'upstream_billing_probe_enabled' - 'openai_long_context_billing_enabled') || $1::jsonb"
+	extraExpression := "(COALESCE(extra, '{}'::jsonb) - 'upstream_billing_probe' - 'upstream_billing_probe_enabled' - 'openai_long_context_billing_enabled' - 'cache_ttl_override_enabled' - 'cache_ttl_override_target') || $1::jsonb"
 	if usageMonitorIdentityExtraPatch(updates) {
 		extraExpression = "(" + extraExpression + ") - '" + acctcore.UsageMonitorSnapshotExtraKey + "'"
 	}
@@ -382,7 +382,7 @@ func (r *ProviderStore) BulkUpdate(ctx context.Context, ids []int64, updates acc
 	// those fields invalidates the snapshot even when the supplied value is unchanged.
 	usageIdentityChanged := len(updates.Credentials) > 0 || updates.ProxyID != nil || usageMonitorIdentityExtraPatch(updates.Extra)
 	if len(updates.Extra) > 0 || len(ollamaGroupIdentityChanges) > 0 || ollamaProxyIdentityChanged != "" || usageIdentityChanged || updates.EnsureCodexFingerprintSeed {
-		extraExpression := "COALESCE(extra, '{}'::jsonb) - 'upstream_billing_probe' - 'upstream_billing_probe_enabled' - 'openai_long_context_billing_enabled'"
+		extraExpression := "COALESCE(extra, '{}'::jsonb) - 'upstream_billing_probe' - 'upstream_billing_probe_enabled' - 'openai_long_context_billing_enabled' - 'cache_ttl_override_enabled' - 'cache_ttl_override_target'"
 		if len(updates.Extra) > 0 {
 			payload, err := json.Marshal(updates.Extra)
 			if err != nil {

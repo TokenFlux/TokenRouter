@@ -57,13 +57,15 @@ func NormalizeDeprecatedProviderExtraUpdate(extra map[string]any) (map[string]an
 	return normalized, true
 }
 
-// DiscardDeprecatedExtra deletes retired billing-probe and long-context keys
-// from Extra in place. Nil succeeds through ordinary map deletion, and
-// unrelated entries remain on the same map.
+// DiscardDeprecatedExtra deletes retired billing-probe, long-context, and
+// cache-TTL override keys from Extra in place. Nil succeeds through ordinary
+// map deletion, and unrelated entries remain on the same map.
 func DiscardDeprecatedExtra(extra map[string]any) {
 	delete(extra, "upstream_billing_probe")
 	delete(extra, "upstream_billing_probe_enabled")
 	delete(extra, "openai_long_context_billing_enabled")
+	delete(extra, "cache_ttl_override_enabled")
+	delete(extra, "cache_ttl_override_target")
 }
 
 // NormalizeLegacyOpenAIProviderExtra removes retired probe fields and

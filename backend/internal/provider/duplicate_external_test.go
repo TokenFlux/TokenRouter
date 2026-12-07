@@ -191,6 +191,8 @@ func TestDuplicateProviderCopiesConfigurationAndResetsRuntimeState(t *testing.T)
 	source.Extra[providercore.UpstreamBalanceAlertExtraKey] = map[string]any{"enabled": true, "threshold": 1000, "interval_minutes": 60, "recipient_email": "alerts@example.com"}
 	source.Extra["upstream_billing_probe_enabled"] = true
 	source.Extra["upstream_billing_probe"] = map[string]any{"status": "ok"}
+	source.Extra["cache_ttl_override_enabled"] = true
+	source.Extra["cache_ttl_override_target"] = "5m"
 	require.NoError(t, repo.Create(ctx, source))
 
 	duplicate, err := svc.DuplicateProvider(ctx, source.ID, "admin:1", "")

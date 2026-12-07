@@ -42,9 +42,10 @@ import (
 // identically across transports.
 //
 // Bedrock conversion resolves regional inference IDs via BedrockRoute, applies
-// model attributes and 1h cache TTL rules before PrepareBedrockRequestBodyWithTokens,
-// signs each HTTP dispatch with SigV4 or bearer credentials, and bridges binary
-// AWS EventStream chunks into normalized Anthropic SSE frames for the shared reader.
+// model attributes and group prompt-cache policy before
+// PrepareBedrockRequestBodyWithTokens, signs each HTTP dispatch with SigV4 or
+// bearer credentials, and bridges binary AWS EventStream chunks into normalized
+// Anthropic SSE frames for the shared reader.
 
 // ConvertedHTTPBoundary optionally extends HTTPBoundary with CommittedSSE state
 // and untimed terminal SSE error writers for IR-converted responses.
@@ -248,9 +249,24 @@ func (a *convertedAttempt) Mimic(ctx context.Context, body []byte, system json.R
 	return a.s.mimic(ctx, a.c, a.state, a.provider, body, system, model)
 }
 
-// CacheLimit enforces Anthropic cache-control validity and breakpoint limits.
-func (*convertedAttempt) CacheLimit(body []byte) []byte {
-	return anthropic.EnforceCacheControlLimit(body)
+// CachePolicy applies group Anthropic prompt-cache breakpoint placement,
+// four-breakpoint limit enforcement, and ephemeral TTL rewriting for this
+// converted attempt and marks a.state so Build skips redundant cache passes.
+func (a *convertedAttempt) CachePolicy(ctx context.Context, body []byte, model string) []byte {
+	var clientHadCache *bool
+	preserveMimic := false
+	if a.state != nil {
+		a.state.CachePolicyApplied = true
+		clientHadCache = a.state.ClientHadCacheControl
+		preserveMimic = a.state.MimicApplied
+	}
+	return gatewayprovider.ApplyAnthropicCachePolicy(ctx, a.provider, body, gatewayprovider.AnthropicCachePolicyOptions{
+		Origin:                gatewayprovider.AnthropicCacheOriginConverted,
+		Models:                []string{model, a.originalModel},
+		ClientHadCacheControl: clientHadCache,
+		PreserveMimicBlocks:   preserveMimic,
+		EnforceLimit:          true,
+	})
 }
 
 // Credential resolves Bedrock API-key or SigV4 credentials on Bedrock targets
@@ -281,11 +297,12 @@ func (a *convertedAttempt) Credential(ctx context.Context) error {
 	return err
 }
 
-// Build prepares model attributes, wire effort stripping, and 1h cache TTL
-// injection before constructing an Anthropic, Vertex, or signed Bedrock HTTP
-// request. Bedrock and Vertex targets strip unsupported top-level speed hints
-// from both outbound payloads and returned wire bytes, and Bedrock Invoke
-// requests re-sign on every Build call so signature retries carry valid hashes.
+// Build prepares model attributes, wire effort stripping, and fallback group
+// prompt-cache policy before constructing an Anthropic, Vertex, or signed
+// Bedrock HTTP request. Bedrock and Vertex targets strip unsupported top-level
+// speed hints from both outbound payloads and returned wire bytes, and Bedrock
+// Invoke requests re-sign on every Build call so signature retries carry valid
+// hashes.
 func (a *convertedAttempt) Build(ctx context.Context, body []byte, model string, stream, mimic bool) ([]byte, error) {
 	if a.provider != nil && a.provider.Record.ProxyID != nil && a.provider.Record.Proxy != nil {
 		a.proxyURL = a.provider.Record.Proxy.URL()
@@ -301,10 +318,15 @@ func (a *convertedAttempt) Build(ctx context.Context, body []byte, model string,
 			return nil, err
 		}
 		body = stripAnthropicWireEffortIfMatched(ctx, a.provider, body, a.originalModel)
-		// Apply 1h cache lifetimes before Bedrock capability sanitization so Claude
-		// 4.5+ routes retain 1h while older Bedrock models strip unsupported TTLs.
-		if a.s.injectTTL(ctx, a.provider, model, a.originalModel) {
-			body = anthropic.InjectAnthropicCacheControlTTL1h(body)
+		// Apply group prompt-cache policy before Bedrock capability sanitization
+		// when CachePolicy did not already run on this attempt, so Claude 4.5+
+		// routes retain 1h while older Bedrock models strip unsupported TTLs.
+		if a.state == nil || !a.state.CachePolicyApplied {
+			body = gatewayprovider.ApplyAnthropicCachePolicy(ctx, a.provider, body, gatewayprovider.AnthropicCachePolicyOptions{
+				Origin:       gatewayprovider.AnthropicCacheOriginConverted,
+				Models:       []string{model, a.originalModel},
+				EnforceLimit: true,
+			})
 		}
 
 		betaHeader := ""
@@ -592,9 +614,9 @@ func (a *convertedAttempt) ReadConverted(
 
 // convertedOutputOptions builds openaiforward.ConvertedAnthropicOutputOptions
 // with single-pass stream failure classification, OAuth tool-name restoration,
-// cache TTL bucket overrides, and untimed terminal SSE writers. Non-positive
-// MaxLineSize settings default to 500 MiB, and boundaries lacking
-// ConvertedHTTPBoundary fall back to MessageError.
+// and untimed terminal SSE writers. Non-positive MaxLineSize settings default
+// to 500 MiB, and boundaries lacking ConvertedHTTPBoundary fall back to
+// MessageError.
 func (a *convertedAttempt) convertedOutputOptions(originalModel, mappedModel string) openaiforward.ConvertedAnthropicOutputOptions {
 	maxFrameBytes := 500 * 1024 * 1024
 	if a.s.options.MaxLineSize > 0 {
@@ -628,9 +650,6 @@ func (a *convertedAttempt) convertedOutputOptions(originalModel, mappedModel str
 				rw = a.state.ToolNames
 			}
 			return anthropic.RestoreToolNamesInMessagesPayload(body, rw)
-		},
-		OverrideCache: func(ctx context.Context) (string, bool) {
-			return a.s.cacheUsageOverride(ctx, a.provider)
 		},
 		CommittedSSE: func() bool {
 			if hasConvBoundary {

@@ -56,10 +56,14 @@ func (r *Runtime) buildRequest(ctx context.Context, output HTTPBoundary, state *
 		return nil, nil, err
 	}
 	body = stripAnthropicWireEffortIfMatched(ctx, target, body, model)
-	// Apply one-hour ephemeral cache lifetimes after model attribute rules so
-	// existing markers, including those added by OAuth conversion mimicry, use 1h.
-	if r.injectTTL(ctx, target, model) {
-		body = anthropic.InjectAnthropicCacheControlTTL1h(body)
+	// Apply group prompt-cache breakpoint and TTL policy after model attribute
+	// rules when outer forwarding has not already executed this attempt's cache
+	// pass.
+	if state == nil || !state.CachePolicyApplied {
+		body = gatewayadapter.ApplyAnthropicCachePolicy(ctx, target, body, gatewayadapter.AnthropicCachePolicyOptions{
+			Origin: gatewayadapter.AnthropicCacheOriginNative,
+			Models: []string{model},
+		})
 	}
 	if target.Record.Platform == capability.PlatformAnthropic && target.Record.Type == capability.ProviderTypeServiceAccount {
 		// Vertex preparation removes deferred-tool cache controls
@@ -142,10 +146,13 @@ func (r *Runtime) buildPassthroughRequest(ctx context.Context, output HTTPBounda
 		return nil, nil, err
 	}
 	body = stripAnthropicWireEffortIfMatched(ctx, target, body, model)
-	// Enforce the API Key's forced Claude 1h cache policy for direct passthrough
-	// builders when not already applied by the outer passthrough flow.
-	if (state == nil || !state.CacheTTL1hApplied) && gatewayadapter.ShouldForceClaude1hCache(ctx, target, model) {
-		body = anthropic.InjectAnthropicCacheControlTTL1h(body)
+	// Enforce group prompt-cache breakpoint and TTL policy for direct
+	// passthrough builders when not already applied by the outer passthrough flow.
+	if state == nil || !state.CachePolicyApplied {
+		body = gatewayadapter.ApplyAnthropicCachePolicy(ctx, target, body, gatewayadapter.AnthropicCachePolicyOptions{
+			Origin: gatewayadapter.AnthropicCacheOriginNative,
+			Models: []string{model},
+		})
 	}
 	options := r.requestOptions(ctx, output, state, target, model, "apikey", false)
 	options.URL = func() (string, error) {
@@ -191,9 +198,11 @@ func stripAnthropicWireEffortIfMatched(ctx context.Context, target *gatewayadapt
 
 // buildCountRequest builds counting with shared request options and the
 // selected passthrough mode. Token-path trc1 continuity envelopes are unpacked
-// or stripped before building the counting request; passthrough returns nil
-// wire bytes beside its request while ordinary counting returns the upstream
-// builder wire bytes.
+// or stripped and group prompt-cache policy is applied when outer counting
+// forwarding has not already run it; passthrough leaves EnforceLimit disabled
+// so passive passthrough payloads stay unchanged and returns nil wire bytes
+// beside its request while ordinary counting returns the upstream builder wire
+// bytes.
 func (r *Runtime) buildCountRequest(ctx context.Context, output HTTPBoundary, state *AttemptState, target *gatewayadapter.ExecutionProvider, body []byte, token, tokenType, model string, mimic, passthrough bool) (*http.Request, []byte, error) {
 	countModel := strings.TrimSpace(model)
 	if countModel == "" {
@@ -203,6 +212,19 @@ func (r *Runtime) buildCountRequest(ctx context.Context, output HTTPBoundary, st
 	body, err = r.prepareNativeMessagesReplay(ctx, target, countModel, body)
 	if err != nil {
 		return nil, nil, err
+	}
+	// Apply group prompt-cache policy for API-key passthrough counting and
+	// direct builder callers without re-running it on ordinary CountTokens calls
+	// or signature retries where CachePolicy already ran.
+	if state == nil || !state.CachePolicyApplied {
+		if state != nil {
+			state.CachePolicyApplied = true
+		}
+		body = gatewayadapter.ApplyAnthropicCachePolicy(ctx, target, body, gatewayadapter.AnthropicCachePolicyOptions{
+			Origin:       gatewayadapter.AnthropicCacheOriginNative,
+			Models:       []string{countModel},
+			EnforceLimit: !passthrough,
+		})
 	}
 	if passthrough {
 		options := r.countOptions(ctx, output, state, target, "", "apikey", false, true)

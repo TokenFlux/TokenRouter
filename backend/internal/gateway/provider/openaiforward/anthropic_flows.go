@@ -41,7 +41,7 @@ type NativeAnthropicKind uint8
 // Anthropic-compatible endpoint. Nonblank model and protocol credentials are
 // required; PrepareNativeMessagesReplay carrier rewriting runs ahead of
 // model-attribute preparation, empty-text stripping, search-history cleanup,
-// and 1h cache TTL injection, and the client stream flag selects native reading.
+// and group prompt-cache policy, and the client stream flag selects native reading.
 //
 // The runner closes the upstream response body after output or error handling.
 // Output effort observed after model preparation is recorded on
@@ -95,11 +95,12 @@ func ForwardNativeMessages(ctx context.Context, body []byte, defaultMappedModel 
 		billingModel,
 	)
 
-	// Apply the Messages passthrough filters: empty text and unsupported search history
-	// can cause compatible upstreams to reject the request.
+	// Apply the Messages passthrough filters and group cache policy: empty text
+	// and unsupported search history can cause compatible upstreams to reject
+	// the request, while eligible Claude targets apply breakpoint and TTL rules.
 	body = p.StripEmpty(body)
 	body = p.FilterSearch(body, upstreamModel)
-	body = p.CacheTTL(ctx, body, upstreamModel)
+	body = p.CachePolicy(ctx, body, upstreamModel)
 
 	p.Log("[Messages passthrough] provider=%d(%s) platform=%s model=%s upstream=%s stream=%v",
 		profile.ID, profile.Name, profile.Platform, originalModel, upstreamModel, clientStream)

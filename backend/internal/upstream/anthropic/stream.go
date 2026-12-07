@@ -29,7 +29,7 @@ import (
 //
 // A scanner goroutine sends complete lines while the main loop handles event
 // framing and upstream timeout checks. Blank lines trigger processing of
-// the first nonempty data payload in the pending frame; cache categories,
+// the first nonempty data payload in the pending frame; cache-read aliases,
 // matching model names, and tool aliases are adjusted for output. Raw
 // observations precede those edits. Terminal evidence controls whether EOF or a
 // later read error completes successfully, while pre-commitment read failures
@@ -83,10 +83,6 @@ type StreamOptions struct {
 	ToolNames    *ToolNameRewrite                   // request-local tool restoration mapping
 	UpdateWindow func(context.Context, http.Header) // optional response-header quota observation
 	WriteHeaders func(http.Header, http.Header)     // optional client header preparation
-	// OverrideCache resolves current TTL classification when the standard
-	// reader processes usage events. Absent callbacks retain observed
-	// categories; passthrough usage parsing does not consult this override.
-	OverrideCache func(context.Context) (string, bool)
 	// OnTimeout observes an idle failure while the client is still connected.
 	// After a write disconnect, timeout returns partial state without invoking
 	// this provider-update callback.
@@ -107,16 +103,6 @@ type StreamReadFailure struct {
 // its raw data payload for the caller's error handling.
 type StreamErrorEventError struct {
 	RawData string // raw upstream SSE payload
-}
-
-// override queries the optional cache-TTL classification callback for this
-// context. An absent callback returns an empty target and false, leaving
-// response usage under its observed categories.
-func (o StreamOptions) override(ctx context.Context) (string, bool) {
-	if o.OverrideCache == nil {
-		return "", false
-	}
-	return o.OverrideCache(ctx)
 }
 
 // failover constructs the configured pre-output read failure from body. When no
@@ -342,9 +328,8 @@ func StreamResponse(ctx context.Context, resp *http.Response, c *upstream.Output
 		eventChanged := false
 
 		// Compatible message_start and message_delta usage can report
-		// cached_tokens. Normalize those selected usage maps before TTL
-		// classification and patch extraction so the canonical cache-read
-		// observation is available.
+		// cached_tokens. Normalize those selected usage maps before patch
+		// extraction so the canonical cache-read observation is available.
 		if eventType == "message_start" {
 			if msg, ok := event["message"].(map[string]any); ok {
 				if u, ok := msg["usage"].(map[string]any); ok {
@@ -355,24 +340,6 @@ func StreamResponse(ctx context.Context, resp *http.Response, c *upstream.Output
 		if eventType == "message_delta" {
 			if u, ok := event["usage"].(map[string]any); ok {
 				eventChanged = ReconcileCachedTokens(u) || eventChanged
-			}
-		}
-
-		// Resolve current TTL classification while processing each event.
-		// Rewriting the selected usage map precedes patch extraction so output
-		// and local billing counts use the same classified detail buckets.
-		if overrideTarget, ok := options.override(ctx); ok {
-			if eventType == "message_start" {
-				if msg, ok := event["message"].(map[string]any); ok {
-					if u, ok := msg["usage"].(map[string]any); ok {
-						eventChanged = RewriteCacheCreationJSON(u, overrideTarget) || eventChanged
-					}
-				}
-			}
-			if eventType == "message_delta" {
-				if u, ok := event["usage"].(map[string]any); ok {
-					eventChanged = RewriteCacheCreationJSON(u, overrideTarget) || eventChanged
-				}
 			}
 		}
 

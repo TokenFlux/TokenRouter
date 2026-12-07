@@ -29,14 +29,13 @@ type CountPorts interface {
 	IsCountClaudeCode(context.Context, string) bool
 	// NormalizeOAuth applies the supplied system-cache and metadata
 	// normalization choices to count input. Its returned bytes are reparsed
-	// before cache and tool policy; byte-slice ownership remains with the
-	// platform implementation.
+	// before tool policy; byte-slice ownership remains with the platform
+	// implementation.
 	NormalizeOAuth([]byte, NormalizeOptions) []byte
-	// RewriteCache applies configured cache-control rules to the normalized
-	// count request. Counting consumes the returned body before tool
-	// processing, using the same platform policy reader as ordinary Messages
-	// forwarding.
-	RewriteCache(context.Context, []byte) []byte
+	// CachePolicy applies group Anthropic prompt-cache breakpoint placement,
+	// four-breakpoint limit enforcement, and TTL rewriting for the resolved
+	// counting model so token counts match ordinary Messages preparation.
+	CachePolicy(context.Context, []byte, string) []byte
 	// RewriteTools returns a renamed-tool body and whether a mapping was
 	// produced. Counting retains a true result or uses ToolsLast for false; it
 	// does not bind response-restoration state for the count response.

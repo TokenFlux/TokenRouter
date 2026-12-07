@@ -143,9 +143,6 @@ func CountTokens(ctx context.Context, p CountPorts, in MessageInput, parsed *req
 			return err
 		}
 
-		if err := replaceBody(p.RewriteCache(ctx, body)); err != nil {
-			return err
-		}
 		if next, found := p.RewriteTools(body); found {
 			if err := replaceBody(next); err != nil {
 				return err
@@ -173,6 +170,12 @@ func CountTokens(ctx context.Context, p CountPorts, in MessageInput, parsed *req
 	// Pre-filter unsigned or previously rejected session signatures before the
 	// first count dispatch so remembered bad blocks do not trigger per-turn 400s.
 	if err := replaceBody(p.FilterThinking(body, reqModel)); err != nil {
+		return err
+	}
+
+	// Align counting payloads with group prompt-cache breakpoints and TTLs so
+	// count_tokens reflects the actual outbound Messages request shape.
+	if err := replaceBody(p.CachePolicy(ctx, body, reqModel)); err != nil {
 		return err
 	}
 

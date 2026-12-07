@@ -2,13 +2,12 @@ package forward
 
 import "context"
 
-// mimic.go applies Anthropic OAuth system, metadata, cache, and tool-name
-// preparation in order. Anthropic OAuth requests can carry a rewritten system
-// prefix and provider-specific metadata in the same body. The following
-// normalizer needs to know whether the system rewrite path ran so it can retain
-// that path's system cache annotations while still applying metadata and other
-// OAuth normalization. The body passes through cache policy after those
-// identity choices have been made.
+// mimic.go applies Anthropic OAuth system, metadata, and tool-name preparation
+// in order. Anthropic OAuth requests can carry a rewritten system prefix and
+// provider-specific metadata in the same body. The following normalizer needs
+// to know whether the system rewrite path ran so it can retain that path's
+// system cache annotations while still applying metadata and other OAuth
+// normalization.
 //
 // Tool-name rewriting can also require request-local state to reverse names in
 // the response. A successful rewrite is bound to that state; when no rewrite
@@ -31,13 +30,9 @@ type MimicPorts interface {
 	// fingerprint lookup and metadata-passthrough policy belong to the adapter.
 	MimicMetadata(context.Context, []byte) string
 	// NormalizeOAuth applies system-cache and metadata choices from NormalizeOptions
-	// to the current body. Callers consume the returned bytes before applying
-	// cache and tool policy, with storage ownership determined by the callback.
+	// to the current body. Callers consume the returned bytes before tool-name
+	// handling, with storage ownership determined by the callback.
 	NormalizeOAuth([]byte, NormalizeOptions) []byte
-	// RewriteCache applies the current request's cache-control policy after OAuth
-	// identity normalization. The returned body feeds tool-name handling; the
-	// platform adapter owns feature defaults and actual cache annotations.
-	RewriteCache(context.Context, []byte) []byte
 	// RewriteTools returns a rewritten body and reports whether tool-name
 	// restoration state was created. True makes Mimic retain those bytes and call
 	// BindTools; false selects the tools-last cache-breakpoint path.
@@ -52,14 +47,14 @@ type MimicPorts interface {
 	ToolsLast([]byte) []byte
 }
 
-// Mimic applies identity, OAuth, cache, and tool policy to an eligible request
-// body. Ineligible or empty bodies return the supplied slice with no port calls;
+// Mimic applies identity, OAuth, and tool policy to an eligible request body.
+// Ineligible or empty bodies return the supplied slice with no port calls;
 // eligible bodies require usable ports and retain each callback's returned
 // bytes for the next step.
 //
 // System injection records that its rewrite path ran, which disables subsequent
 // system-cache stripping even when the returned body is unchanged. Nonempty
-// metadata enables identity injection before cache policy. A reported tool
+// metadata enables identity injection before tool rewriting. A reported tool
 // rewrite binds its response restoration state; otherwise tools-last policy
 // supplies the final body. Slice ownership remains with the individual callback
 // implementations rather than being guaranteed by this orchestration.
@@ -82,7 +77,6 @@ func Mimic(ctx context.Context, p MimicPorts, eligible bool, body []byte, model 
 		options.MetadataUserID = metadata
 	}
 	body = p.NormalizeOAuth(body, options)
-	body = p.RewriteCache(ctx, body)
 	// A tool rewrite creates a response-restoration map that needs binding to
 	// this request. Without such a map, apply the separate tools-last breakpoint
 	// rule to the normalized body.

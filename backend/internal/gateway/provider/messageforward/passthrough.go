@@ -46,6 +46,19 @@ func (a *anthropicPassthroughAdapter) MarkPassthrough() {
 	a.c.MarkPassthrough()
 }
 
+// CachePolicy applies group Anthropic prompt-cache breakpoint placement and
+// ephemeral TTL rewriting on API-key passthrough requests while leaving
+// untouched passthrough payloads byte-for-byte unchanged when policy is passive.
+func (a *anthropicPassthroughAdapter) CachePolicy(ctx context.Context, body []byte, model string) []byte {
+	if a.state != nil {
+		a.state.CachePolicyApplied = true
+	}
+	return gatewayprovider.ApplyAnthropicCachePolicy(ctx, a.provider, body, gatewayprovider.AnthropicCachePolicyOptions{
+		Origin: gatewayprovider.AnthropicCacheOriginNative,
+		Models: []string{model},
+	})
+}
+
 // ExecutePassthrough runs the Anthropic executor using passthrough request and
 // response options. The hooks observe this attempt synchronously, and the
 // executor closes the successful exchange response before returning.

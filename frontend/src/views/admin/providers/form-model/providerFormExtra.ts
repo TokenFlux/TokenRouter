@@ -273,14 +273,12 @@ export interface AnthropicOAuthExtraControls {
   tlsFingerprintEnabled: boolean // TLS fingerprint toggle
   tlsFingerprintProfileId: number | null // TLS fingerprint profile ID
   sessionIdMaskingEnabled: boolean // session ID masking toggle
-  cacheTTLOverrideEnabled: boolean // cache TTL override toggle
-  cacheTTLOverrideTarget: string // cache TTL override target
   customBaseUrlEnabled: boolean // custom base URL toggle
   customBaseUrl: string // custom base URL value
 }
 
 // applyAnthropicOAuthExtraControls merges Anthropic OAuth or setup-token quota,
-// TLS, masking, cache-TTL, and custom relay controls into a mutable Extra object.
+// TLS, masking, and custom relay controls into a mutable Extra object.
 export function applyAnthropicOAuthExtraControls(
   controls: AnthropicOAuthExtraControls,
   target: Record<string, unknown>,
@@ -348,14 +346,6 @@ export function applyAnthropicOAuthExtraControls(
     delete target.session_id_masking_enabled
   }
 
-  if (controls.cacheTTLOverrideEnabled) {
-    target.cache_ttl_override_enabled = true
-    target.cache_ttl_override_target = controls.cacheTTLOverrideTarget
-  } else {
-    delete target.cache_ttl_override_enabled
-    delete target.cache_ttl_override_target
-  }
-
   if (controls.customBaseUrlEnabled && controls.customBaseUrl.trim()) {
     target.custom_base_url_enabled = true
     target.custom_base_url = controls.customBaseUrl.trim()
@@ -388,8 +378,6 @@ export function buildAnthropicOAuthCreateExtra(
       tlsFingerprintEnabled: draft.tlsFingerprintEnabled.value,
       tlsFingerprintProfileId: draft.tlsFingerprintProfileId.value,
       sessionIdMaskingEnabled: draft.sessionIdMaskingEnabled.value,
-      cacheTTLOverrideEnabled: draft.cacheTTLOverrideEnabled.value,
-      cacheTTLOverrideTarget: draft.cacheTTLOverrideTarget.value,
       customBaseUrlEnabled: draft.customBaseUrlEnabled.value,
       customBaseUrl: draft.customBaseUrl.value,
     },
@@ -566,8 +554,6 @@ export function applyProviderExtraPatch(
         tlsFingerprintEnabled: draft.tlsFingerprintEnabled.value,
         tlsFingerprintProfileId: draft.tlsFingerprintProfileId.value,
         sessionIdMaskingEnabled: draft.sessionIdMaskingEnabled.value,
-        cacheTTLOverrideEnabled: draft.cacheTTLOverrideEnabled.value,
-        cacheTTLOverrideTarget: draft.cacheTTLOverrideTarget.value,
         customBaseUrlEnabled: draft.customBaseUrlEnabled.value,
         customBaseUrl: draft.customBaseUrl.value,
       },

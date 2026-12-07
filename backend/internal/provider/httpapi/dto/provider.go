@@ -159,14 +159,6 @@ type Provider struct {
 	// configured session identifier masking
 	EnableSessionIDMasking *bool `json:"session_id_masking_enabled,omitempty"`
 
-	// CacheTTLOverrideEnabled and CacheTTLOverrideTarget appear together when the
-	// eligible Anthropic provider enables its cache billing override. The target
-	// comes from the effective record getter, including its default.
-	// configured cache billing override
-	CacheTTLOverrideEnabled *bool `json:"cache_ttl_override_enabled,omitempty"`
-	// selected cache billing TTL category
-	CacheTTLOverrideTarget *string `json:"cache_ttl_override_target,omitempty"`
-
 	// CustomBaseURLEnabled appears when an eligible Anthropic provider enables
 	// relay configuration. CustomBaseURL is additionally populated only when the
 	// effective URL getter returns nonempty text.

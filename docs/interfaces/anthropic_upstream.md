@@ -7,7 +7,7 @@
 - [提供商与认证](#anthropic_account_and_transport)：OAuth、Setup Token、API Key、Bedrock 与 Vertex 凭据及授权端点。
 - [协议分派与流解析](#协议分派与流解析)：原生与 OpenAI 兼容转换、SSE 帧限制、用量归一化与内容过滤。
 - [模型与请求策略](#模型与请求策略)：模型链、推理档位与通用请求策略。
-- [Claude 缓存 TTL 策略](#claude_cache_ttl_policy)：全局与 API Key 级 1 小时缓存改写及计费归属。
+- [Claude 提示词缓存策略](#claude_cache_ttl_policy)：分组级缓存断点策略、写入模式、TTL 覆写优先级与计费归属。
 - [Bedrock 模型与来源区域](#bedrock_region_routing)：区域推理 ID 解析、强制全局、GovCloud 与诊断边界。
 - [Claude 请求指纹](#claude_billing_fingerprint)：CLI UA 校验、Auto mode 分类与 `cc_version` 同步。
 - [配额、调度与错误处理](#配额调度与错误处理)：筛选、粘性、等待队列、错误分类与排查线索。
@@ -73,23 +73,27 @@ Responses 或 Chat 转换为 Anthropic Messages 以及原生 Messages 重放遵�
 
 - Beta 控制与分组特性策略：分组通过 `anthropic_fast_policy`（`follow_request`、`force_fast`、`filter` 默认、`block`）与 `anthropic_context_1m_policy`（`pass` 默认、`filter`、`block`）控制 Claude Fast Mode（`fast-mode-2026-02-01` 与请求体 `speed: "fast"`）与 1M 上下文（`context-1m-2025-08-07`）行为，按常规、直通、Bedrock 与 Vertex 各自的能力生效。`filter` 移除对应 beta 头与 `speed` 字段，`block` 返回本地 `400` 拒绝，`force_fast` 在 API Key 未设为 `force_off` 时强制启用 Fast Mode（API Key `force_off` 优先关闭，API Key `force_on` 仍受分组 `filter`/`block` 约束）。
 - 推理与内容：保持 thinking、tool use、图片和长上下文在协议转换中的完整性。三个入口均对客户端推理档位执行分组映射、上限或拒绝；`xhigh` 与 `max` 转换后保持独立，原始档位和实际转发档位分别记入用量，计价规则见[路由与结算](../domains/routing_and_billing.md)。
-- 缓存与附加策略：支持 prompt caching、cache TTL 注入和消息缓存改写（缓存读写 token 计入用量和定价），以及可选 web search 模拟、Claude Code 客户端约束、metadata/header 策略和长上下文计价。
+- 缓存与附加策略：支持分组级 prompt caching 断点管理、写入模式切换与 TTL 覆写（见 [Claude 提示词缓存策略](#claude_cache_ttl_policy)），以及可选 web search 模拟、Claude Code 客户端约束、metadata/header 策略和长上下文计价。
 
 <a id="claude_cache_ttl_policy"></a>
-### Claude 缓存 TTL 策略
+### Claude 提示词缓存策略
 
-网关的 1 小时缓存改写（`InjectAnthropicCacheControlTTL1h`）仅把请求中已有的 `ephemeral` `cache_control`（覆盖顶层 `cache_control`、`system`、`tools` 与 `messages` 内容块）设为 `"ttl": "1h"`；原本无缓存断点的块保持无缓存。
+网关在统一策略入口（`ApplyAnthropicCachePolicy`）处理 Claude 提示词缓存断点与生命周期，覆盖 Anthropic 原生 Messages、直通、Bedrock、Vertex、OpenAI Responses/Chat 转 Anthropic、兼容平台托管 Claude（OpenCode、OpenAI 兼容原生/转换）以及 `/v1/messages/count_tokens`。
 
-| 触发入口 | 适用范围 | 计费分档处理 |
+| 配置项 | 可选值与默认值 | 作用与优先级 |
 | --- | --- | --- |
-| 全局 `enable_anthropic_cache_ttl_1h_injection` | 仅 Anthropic 平台的 `oauth` 与 `setup-token` | 提供商 `Extra` 未启用 `cache_ttl_override_enabled` 时，响应默认将缓存写入归入 `5m` 分档 |
-| API Key `force_claude_1h_cache`（默认 `false`，迁移 `313_api_key_force_claude_1h_cache.sql`） | 原生 `/v1/messages` 覆盖 Anthropic 全类型（含直通、Vertex、Bedrock）及 OpenCode、OpenAI 兼容原生 Messages；Responses/Chat 转 Anthropic 仅在 Anthropic `oauth` 伪装（`Mimic`）注入断点后生效 | 仅由 Key 触发时不覆盖响应分档，按上游实际返回的 1 小时缓存写入单价结算 |
+| 分组 `anthropic_cache_breakpoint_policy` | `passthrough`（默认）、`converted_only`、`inject_if_missing`、`rewrite` | 控制断点管理范围：`converted_only` 仅对跨协议转换请求（Responses/Chat 转 Anthropic）补全缓存断点；`inject_if_missing` 仅在客户端原本未携带 `cache_control` 时补充；`rewrite` 重写消息或全部断点 |
+| 分组 `anthropic_cache_breakpoint_mode` | `explicit`（默认）、`top_level` | 断点写入方式（`passthrough` 时不生效）：`explicit` 在 `tools`、`system` 与 `messages` 上写入块级断点（兼容性最好，支持 Bedrock 及兼容中继）；`top_level` 写入顶层自动缓存 `cache_control` 并占用 4 个断点配额中的 1 槽 |
+| 分组 `anthropic_cache_ttl_policy` | `follow_request`（默认）、`5m`、`1h` | 控制已有及新写入 `ephemeral` 断点的生命周期。设为 `5m` 或 `1h` 时优先于 API Key 级 `force_claude_1h_cache`；设为 `follow_request` 时沿用 API Key `force_claude_1h_cache` |
+| API Key `force_claude_1h_cache` | `false`（默认）、`true` | 仅当分组 `anthropic_cache_ttl_policy = follow_request` 时生效，将请求中已有的 `ephemeral` 断点改写为 `"ttl": "1h"`，不额外合成断点 |
 
-补充规则：
+执行顺序与边界规则：
 
-- 缓存分发：`force_claude_1h_cache` 随认证快照下发，快照版本与失效机制见[提供商调度与缓存一致性](../architecture/provider_scheduling_and_cache.md)。
-- 模型资格：`ShouldForceClaude1hCache` 按最终映射后的上游模型判断；GLM、Kimi、DeepSeek、MiniMax、Qwen Thinking 等原样回传家族，以及 Kimi、Zhipu、DeepSeek 等非 Claude 平台保持原有 `cache_control` 不变。
-- Bedrock 清理：注入后继续执行 Bedrock 型号能力清理，Claude 4.5 及以上保留 `1h`，不支持 TTL 的旧型号剥离 `ttl` 字段。
+- 断点线格式：新写入的断点默认使用省略 `ttl` 的 `{"type":"ephemeral"}`。有效 TTL 动作为 `5m` 时删除 `ephemeral` 断点上的 `ttl` 字段（匹配 Anthropic、Vertex、各版本 Bedrock 与兼容中继的通用 5m 默认值）；有效动作为 `1h` 时写入 `"ttl": "1h"`。
+- 显式与顶层配额：`explicit` 模式依次在 `tools`、`system` 与末尾可缓存 `messages` 块放置断点，跳过 `thinking`、`redacted_thinking` 与空白文本块，并遵守 4 断点上限与混合 1h/5m 前缀排序规则；`top_level` 模式在根对象写入 `cache_control`，`EnforceCacheControlLimit` 将其计入 4 槽上限。
+- OAuth 伪装协同：Anthropic OAuth 伪装（`Mimic`）在策略执行前注入系统与工具断点，策略层依据伪装前客户端是否自带 `cache_control` 判定 `inject_if_missing` 与 `rewrite`。
+- 模型与平台资格：按最终映射后的上游模型判断资格；GLM、Kimi、DeepSeek、MiniMax、Qwen Thinking 等原样回传家族及 Kimi、Zhipu、DeepSeek 等非 Claude 平台保持原有 `cache_control` 不变。Bedrock 在策略之后继续按型号能力剥离旧型号不支持的 `ttl` 字段。
+- 快照与计费：分组缓存策略与 Key 级 `force_claude_1h_cache` 均随认证快照下发（见[提供商调度与缓存一致性](../architecture/provider_scheduling_and_cache.md#认证快照)）。计费严格按上游实际返回的 `5m` / `1h` 缓存写入用量分档结算，不改写响应或内部计费桶；如需将 `1h` 写入按 `5m` 费率计费，在关联的共享价格配置中配置对应单价（见[缓存写入分档](../domains/routing_and_billing.md#cache_write_pricing)）。历史 `usage_logs.cache_ttl_overridden` 列保留用于只读展示，新请求固定为 `false`。
 
 <a id="bedrock_region_routing"></a>
 ### Bedrock 模型与来源区域
@@ -140,7 +144,7 @@ Bedrock 先执行提供商模型映射，再解析区域。已登记的 Claude �
 - 平台与凭据归属：`provider.anthropic.claude_cli_version` 覆盖（进程初始化解析一次）、默认 Header、指纹常量、Beta 白名单与 Messages/CountTokens 构造归 `upstream/anthropic`。Bedrock 签名、区域与 AWS EventStream 隔离在 `upstream/bedrock`（两者互不引用）；Claude 令牌读写、版本比较、刷新资格与合并归 `provider`。
 - 直通与标准恢复分离：API Key 直通路径与标准路径的恢复策略独立，API Key 直通不做 400 请求体降级，也不触发上游接受回调。
 - 指纹存储兼容：Redis 的 `fingerprint:` 与 `masked_session:` 键格式、TTL、UA 升级与遮罩规则保持向后兼容。
-- 流缓冲与关停排空：流处理按事件位置读取缓存分类并池化复用 64 KiB Scanner 缓冲；输出层分别记录 HTTP 提交与正文交付，仅发心跳时保留重试窗口（见[SSE 保活](../architecture/gateway_request_lifecycle.md#sse_keepalive)）。进程停止时等待在途同步尝试释放响应体，超时时不报告已排空。
+- 流缓冲与关停排空：流处理池化复用 64 KiB Scanner 缓冲，并在提取 usage 前归一化兼容 `cached_tokens` 别名；输出层分别记录 HTTP 提交与正文交付，仅发心跳时保留重试窗口（见[SSE 保活](../architecture/gateway_request_lifecycle.md#sse_keepalive)）。进程停止时等待在途同步尝试释放响应体，超时时不报告已排空。
 - Thinking 协议族与工具名还原：`gateway/provider/modelidentity` 将模型归为官方严格校验、第三方原样回传与未知模型保守处理三条独立分支（严格校验预过滤时 `thinking` 校验非空 `signature`、`redacted_thinking` 校验非空 `data`）；OAuth 工具名混淆在响应与 SSE 侧仅针对非空映射的 `tool_use.name` 还原，保持 `thinking` 与 `signature` 字节原样不变。
 - Vertex 与执行回报：Vertex 交换使用 `upstream/vertex` 与 `upstream/internal/googleauth`，缓存协调见[Vertex 服务账号与对象流](gemini_upstream.md#vertex_service_account_execution)。
 - 执行结果语义：单次执行独立上报已观测用量（含明确零值）、语义输出、终态与旧版 TTFT，结算资格由完成器按入口规则判断。

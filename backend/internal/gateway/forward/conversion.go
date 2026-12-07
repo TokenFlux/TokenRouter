@@ -48,10 +48,12 @@ type rawForwardJSONMember struct {
 // on Responses input, and ResolveModel errors (such as Bedrock regional routing
 // rejections) stop execution before credentials or upstream exchanges run.
 //
-// Post-encoding preparation preserves Mimic -> CacheLimit -> Build ordering,
-// where Build applies model attributes and 1h cache TTL injection. Rejected
-// cross-model thinking signatures on HTTP 400 trigger one lossless jsontext
-// stripping retry on the same provider before health policy and failover run.
+// Post-encoding preparation preserves Mimic -> CachePolicy -> Build ordering,
+// where CachePolicy applies group breakpoint placement, four-breakpoint quota
+// enforcement, and ephemeral TTL rewriting before Build constructs the target
+// request. Rejected cross-model thinking signatures on HTTP 400 trigger one
+// lossless jsontext stripping retry on the same provider before health policy
+// and failover run.
 func AsConverted(
 	ctx context.Context,
 	source protocolcore.ProtocolID,
@@ -145,7 +147,7 @@ func AsConverted(
 			systemRaw := extractConvertedMessagesSystemBytes(candidateBase)
 			prepared = p.Mimic(ctx, prepared, systemRaw, mappedModel)
 		}
-		prepared = p.CacheLimit(prepared)
+		prepared = p.CachePolicy(ctx, prepared, mappedModel)
 		wire, buildErr := p.Build(ctx, prepared, mappedModel, true, shouldMimicClaudeCode)
 		if buildErr != nil {
 			return Response{}, nil, fmt.Errorf("build upstream request: %w", buildErr)

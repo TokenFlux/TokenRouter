@@ -15,8 +15,9 @@ import (
 // Group OpenAI acceleration settings apply only to OpenAI targets and fall
 // back to unrestricted follow_request defaults when the context carries no
 // valid group or selects another platform. Group Anthropic settings read the
-// admitted group directly and fall back to filter for Fast Mode and pass for
-// 1M Context when no valid group context is available.
+// admitted group directly and fall back to safe defaults (filter Fast Mode,
+// pass 1M Context, passthrough cache breakpoints, explicit breakpoint mode,
+// and follow_request cache TTL) when no valid group context is available.
 
 // ExecutionFastPolicy supplies model-price capability checks to OpenAI tier
 // decisions.
@@ -41,21 +42,24 @@ func GroupFastSettings(ctx context.Context, provider *ExecutionProvider) routing
 }
 
 // GroupAnthropicSettings reads the admitted group's effective Anthropic Fast
-// Mode and 1M Context policies. Missing context or an invalid group context
-// returns the schema defaults (filter for Fast Mode and pass for 1M Context).
+// Mode, 1M Context, and prompt-cache policies. Missing context or an invalid
+// group context returns the schema defaults (filter for Fast Mode, pass for
+// 1M Context, passthrough for cache breakpoints, explicit for breakpoint mode,
+// and follow_request for cache TTL).
 func GroupAnthropicSettings(ctx context.Context) routing.GroupAnthropicPolicySettings {
+	defaults := routing.GroupAnthropicPolicySettings{
+		FastPolicy:            routing.GroupAnthropicFastPolicyFilter,
+		Context1MPolicy:       routing.GroupAnthropicContext1MPolicyPass,
+		CacheBreakpointPolicy: routing.GroupAnthropicCacheBreakpointPolicyPassthrough,
+		CacheBreakpointMode:   routing.GroupAnthropicCacheBreakpointModeExplicit,
+		CacheTTLPolicy:        routing.GroupAnthropicCacheTTLPolicyFollowRequest,
+	}
 	if ctx == nil {
-		return routing.GroupAnthropicPolicySettings{
-			FastPolicy:      routing.GroupAnthropicFastPolicyFilter,
-			Context1MPolicy: routing.GroupAnthropicContext1MPolicyPass,
-		}
+		return defaults
 	}
 	group, _ := requeststate.GroupFromContext(ctx)
 	if !routing.IsGroupContextValid(group) {
-		return routing.GroupAnthropicPolicySettings{
-			FastPolicy:      routing.GroupAnthropicFastPolicyFilter,
-			Context1MPolicy: routing.GroupAnthropicContext1MPolicyPass,
-		}
+		return defaults
 	}
 	return group.EffectiveAnthropicPolicySettings()
 }

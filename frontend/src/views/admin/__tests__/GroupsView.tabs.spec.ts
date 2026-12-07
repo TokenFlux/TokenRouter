@@ -807,9 +807,11 @@ it('在请求策略页签支持禁用 Ultra Fast 并提交允许档位与处理�
   })
 })
 
-// Creating a group defaults Anthropic Fast Mode to filter and 1M context to pass, while editing
-// hydrates saved Anthropic policies and submits updated selections from the request tab.
-it('在请求策略页签支持配置 Anthropic Fast Mode 与 1M 上下文策略', async () => {
+// Creating a group defaults Anthropic Fast Mode to filter, 1M context to pass, and prompt cache
+// controls to passthrough/explicit/follow_request with the breakpoint mode subpanel hidden until
+// enabled. Editing hydrates saved Anthropic policies and submits updated selections from the
+// request tab.
+it('在请求策略页签支持配置 Anthropic Fast Mode、1M 上下文与提示词缓存策略', async () => {
   const created = await open('create', 'anthropic')
   await tab(created, 'request')
   const createFastSelect = created
@@ -818,19 +820,37 @@ it('在请求策略页签支持配置 Anthropic Fast Mode 与 1M 上下文策略
   const createContext1mSelect = created
     .findAllComponents(Select)
     .find((item) => item.attributes('data-setting') === 'anthropic_context_1m_policy')!
+  const createCacheBreakpointSelect = created
+    .findAllComponents(Select)
+    .find((item) => item.attributes('data-setting') === 'anthropic_cache_breakpoint_policy')!
+  const createCacheTTLSelect = created
+    .findAllComponents(Select)
+    .find((item) => item.attributes('data-setting') === 'anthropic_cache_ttl_policy')!
+  const createCacheModeBefore = created
+    .findAllComponents(Select)
+    .find((item) => item.attributes('data-setting') === 'anthropic_cache_breakpoint_mode')
   expect(createFastSelect.props('modelValue')).toBe('filter')
   expect(createContext1mSelect.props('modelValue')).toBe('pass')
+  expect(createCacheBreakpointSelect.props('modelValue')).toBe('passthrough')
+  expect(createCacheTTLSelect.props('modelValue')).toBe('follow_request')
+  expect(createCacheModeBefore).toBeUndefined()
 
   await created.get('#create-group-form').trigger('submit')
   await flushPromises()
   expect(groups.create.mock.lastCall?.[0]).toMatchObject({
     anthropic_fast_policy: 'filter',
     anthropic_context_1m_policy: 'pass',
+    anthropic_cache_breakpoint_policy: 'passthrough',
+    anthropic_cache_breakpoint_mode: 'explicit',
+    anthropic_cache_ttl_policy: 'follow_request',
   })
 
   const wrapper = await open('edit', 'anthropic', {
     anthropic_fast_policy: 'follow_request',
     anthropic_context_1m_policy: 'filter',
+    anthropic_cache_breakpoint_policy: 'converted_only',
+    anthropic_cache_breakpoint_mode: 'top_level',
+    anthropic_cache_ttl_policy: '1h',
   })
   await tab(wrapper, 'request')
 
@@ -840,11 +860,26 @@ it('在请求策略页签支持配置 Anthropic Fast Mode 与 1M 上下文策略
   const context1mSelect = wrapper
     .findAllComponents(Select)
     .find((item) => item.attributes('data-setting') === 'anthropic_context_1m_policy')!
+  const cacheBreakpointSelect = wrapper
+    .findAllComponents(Select)
+    .find((item) => item.attributes('data-setting') === 'anthropic_cache_breakpoint_policy')!
+  const cacheModeSelect = wrapper
+    .findAllComponents(Select)
+    .find((item) => item.attributes('data-setting') === 'anthropic_cache_breakpoint_mode')!
+  const cacheTTLSelect = wrapper
+    .findAllComponents(Select)
+    .find((item) => item.attributes('data-setting') === 'anthropic_cache_ttl_policy')!
   expect(fastSelect.props('modelValue')).toBe('follow_request')
   expect(context1mSelect.props('modelValue')).toBe('filter')
+  expect(cacheBreakpointSelect.props('modelValue')).toBe('converted_only')
+  expect(cacheModeSelect.props('modelValue')).toBe('top_level')
+  expect(cacheTTLSelect.props('modelValue')).toBe('1h')
 
   fastSelect.vm.$emit('update:modelValue', 'force_fast')
   context1mSelect.vm.$emit('update:modelValue', 'block')
+  cacheBreakpointSelect.vm.$emit('update:modelValue', 'rewrite')
+  cacheModeSelect.vm.$emit('update:modelValue', 'explicit')
+  cacheTTLSelect.vm.$emit('update:modelValue', '5m')
   await flushPromises()
 
   await wrapper.get('#edit-group-form').trigger('submit')
@@ -852,5 +887,8 @@ it('在请求策略页签支持配置 Anthropic Fast Mode 与 1M 上下文策略
   expect(groups.update.mock.lastCall?.[1]).toMatchObject({
     anthropic_fast_policy: 'force_fast',
     anthropic_context_1m_policy: 'block',
+    anthropic_cache_breakpoint_policy: 'rewrite',
+    anthropic_cache_breakpoint_mode: 'explicit',
+    anthropic_cache_ttl_policy: '5m',
   })
 })

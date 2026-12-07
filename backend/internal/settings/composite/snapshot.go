@@ -271,8 +271,8 @@ type Snapshot struct {
 	TTFTMode string // global upstream latency selection
 	// EnableFingerprintUnification, EnableClaudeOAuthSystemPromptInjection, and
 	// EnableClientDatelineNormalization use true after missing or empty stored values
-	// in the gateway reader. EnableMetadataPassthrough, EnableAnthropicCacheTTL1hInjection,
-	// RewriteMessageCacheControl, and OpenAIAllowClaudeCodeCodexPlugin default false there.
+	// in the gateway reader. EnableMetadataPassthrough and
+	// OpenAIAllowClaudeCodeCodexPlugin default false there.
 	EnableFingerprintUnification bool // OAuth fingerprint header normalization switch
 	EnableMetadataPassthrough    bool // client metadata forwarding switch
 	// EnableCCHSigning retains a deprecated setting in administrator readback.
@@ -284,10 +284,8 @@ type Snapshot struct {
 	ClaudeOAuthSystemPrompt string // source Claude OAuth extension prompt
 	// ClaudeOAuthSystemPromptBlocks retains configured system-block JSON for the
 	// Claude OAuth mimic path. Empty text lets its execution reader select built-in blocks.
-	ClaudeOAuthSystemPromptBlocks      string // configured Claude OAuth system-block JSON
-	EnableAnthropicCacheTTL1hInjection bool   // Anthropic one-hour cache TTL switch
-	EnableClientDatelineNormalization  bool   // Anthropic dateline normalization switch
-	RewriteMessageCacheControl         bool   // message cache-control rewriting switch
+	ClaudeOAuthSystemPromptBlocks     string // configured Claude OAuth system-block JSON
+	EnableClientDatelineNormalization bool   // Anthropic dateline normalization switch
 	// AntigravityUserAgentVersion is normalized by the platform version reader.
 	// Empty overrides allow that consumer to use its deployment/default version choice.
 	AntigravityUserAgentVersion string // configured Antigravity user-agent version

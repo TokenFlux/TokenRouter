@@ -17,7 +17,7 @@
 
 | 层级 | 管理的策略 | 职责范围之外 |
 | --- | --- | --- |
-| API Key | 分组选择、复合前缀、Key 级模型重定向、Key 限额、Fast 偏好、强制 Claude 1 小时缓存 | 上游提供商凭据和平台 |
+| API Key | 分组选择、复合前缀、Key 级模型重定向、Key 限额、Fast 偏好、强制 Claude 1 小时缓存（分组 TTL 为 `follow_request` 时生效） | 上游提供商凭据和平台 |
 | Group | 组内提供商关联、基础或高级调度器选择、高级调度稀疏覆盖、客户端协议与媒体准入、fallback、OAuth 与 privacy、推理上限、模型可见性、OpenAI 加速策略、Anthropic 特性策略和 RPM | 上游 token |
 | PricingConfig | 可被多分组复用的价卡、价格引用、计费设置、计费模型来源和提供商成本配置 | 模型权限、请求模型改写和功能开关 |
 | Provider | 凭据、代理、模型映射与白名单、重试状态码、临时不可调度、Header override 和 capability | 超出分组对用户公开的能力范围 |
@@ -98,9 +98,9 @@
 - Reasoning effort：分组可设置最大 reasoning effort 和 effort 映射，由平台适配器转为 Anthropic thinking、OpenAI reasoning 或 Qoder、Gemini 原生字段。手动关闭、平台不支持和管理员上限三者优先级固定；无效字符串保持默认值或被拒绝，不会静默提高推理强度。
 - 档位快照：HTTP 在策略改写点记录客户端档位并固化请求策略快照；WS 共用报文规则和用量解码器，每轮区分客户端原始档位与最终发给上游的档位。桥接补出的默认档位不算客户端请求；任何阶段不从模型名后缀推断档位；提供商组合映射消费策略后的有效档位，见[提供商组合映射](routing_and_billing.md#provider_effort_model_mapping)；异步完成只读取固化值。
 - Fast / Ultra Fast 判定：分组和 Key 两层规则统一由 `gateway/tierpolicy.Resolve` 执行，HTTP 报文、WS 帧和模型广场报价共用结果。分组 `force_off` 或分组禁用档位的 `block` / `filter` 立即结束（不执行后续 Key 开启时的查价）；分组 `downgrade` 降级为 `priority` 或 Key 强制开启产生的新档位均须经过分组允许档位检查，详见 [Fast 与 Ultra Fast 策略](../interfaces/openai_upstream.md#openai_fast_policy)。协议拒绝、HTTP/SSE 错误和 WS 错误帧由各协议适配层输出。
-- Anthropic 分组特性策略：分组通过 `anthropic_fast_policy` 与 `anthropic_context_1m_policy` 独立控制 Claude Fast Mode 与 1M 上下文 Beta，常规、直通、Bedrock 与 Vertex 均在出站准备前执行，详见[Anthropic 上游](../interfaces/anthropic_upstream.md#模型与请求策略)。
+- Anthropic 分组特性策略：分组通过 `anthropic_fast_policy` 与 `anthropic_context_1m_policy` 独立控制 Claude Fast Mode 与 1M 上下文 Beta，并通过 `anthropic_cache_breakpoint_policy`、`anthropic_cache_breakpoint_mode` 与 `anthropic_cache_ttl_policy` 控制提示词缓存断点、写入模式与 TTL 覆写，常规、直通、Bedrock、Vertex 与兼容平台 Claude 均在出站准备前执行，详见[Anthropic 上游](../interfaces/anthropic_upstream.md#模型与请求策略)。
 - Header 策略：由平台默认值、全局设置和允许的提供商 override 组合，认证头、hop-by-hop 头、Host 和长度等受保护头不可随意覆盖。
-- 平台兼容与缓存：Anthropic beta/cache、OpenAI UA/客户端元数据、Claude Code 模拟、dateline 和 metadata 兼容在平台适配层处理并经出站安全校验。Key 级 `force_claude_1h_cache` 与全局 OAuth 1 小时缓存注入差异见 [Claude 缓存 TTL 策略](../interfaces/anthropic_upstream.md#claude_cache_ttl_policy)。
+- 平台兼容与缓存：Anthropic beta/cache、OpenAI UA/客户端元数据、Claude Code 模拟、dateline 和 metadata 兼容在平台适配层处理并经出站安全校验。分组缓存策略与 Key 级 `force_claude_1h_cache` 优先级及计费口径见 [Claude 提示词缓存策略](../interfaces/anthropic_upstream.md#claude_cache_ttl_policy)。
 
 ## 重试与降级
 

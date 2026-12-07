@@ -37,9 +37,6 @@ func (r *Runtime) streamOptions(output HTTPBoundary, state *AttemptState, target
 		UpdateWindow: func(ctx context.Context, headers http.Header) {
 			gatewayadapter.ObserveExecutionSessionWindow(ctx, r.dependencies.Health, target, headers)
 		},
-		OverrideCache: func(ctx context.Context) (string, bool) {
-			return r.cacheUsageOverride(ctx, target)
-		},
 		Failover: func(body []byte) error {
 			return &forward.UpstreamFailoverError{StatusCode: 502, ResponseBody: body, RetryableOnSameProvider: true}
 		},

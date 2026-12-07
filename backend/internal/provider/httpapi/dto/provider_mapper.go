@@ -124,13 +124,6 @@ func ProviderFromRecordShallow(a *provider.Record) *Provider {
 			out.EnableSessionIDMasking = &enabled
 		}
 
-		if a.IsCacheTTLOverrideEnabled() {
-			enabled := true
-			out.CacheTTLOverrideEnabled = &enabled
-			target := a.GetCacheTTLOverrideTarget()
-			out.CacheTTLOverrideTarget = &target
-		}
-
 		if a.IsCustomBaseURLEnabled() {
 			enabled := true
 			out.CustomBaseURLEnabled = &enabled

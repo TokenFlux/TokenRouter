@@ -1479,8 +1479,6 @@
           <AnthropicOAuthRequestFields
             v-if="isAnthropicOAuthCategory"
             v-model:session-id-masking-enabled="sessionIdMaskingEnabled"
-            v-model:cache-ttl-enabled="cacheTTLOverrideEnabled"
-            v-model:cache-ttl-target="cacheTTLOverrideTarget"
             v-model:custom-base-url-enabled="customBaseUrlEnabled"
             v-model:custom-base-url="customBaseUrl"
           />
@@ -2029,8 +2027,6 @@ const {
   tlsFingerprintProfileId,
   tlsFingerprintRouterId,
   sessionIdMaskingEnabled,
-  cacheTTLOverrideEnabled,
-  cacheTTLOverrideTarget,
   customBaseUrlEnabled,
   customBaseUrl,
   openaiPassthroughEnabled,

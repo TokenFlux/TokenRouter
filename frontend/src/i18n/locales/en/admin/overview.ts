@@ -1173,6 +1173,24 @@ export default {
       context1mPass: 'Pass (default)',
       context1mFilter: 'Filter (remove)',
       context1mBlock: 'Block (HTTP 400)',
+      cacheBreakpointPolicy: 'Prompt cache breakpoints',
+      cacheBreakpointPolicyHint:
+        'Controls whether the gateway adds or rewrites Claude cache_control breakpoints. Converted requests only adds caching for OpenAI-to-Anthropic requests (including Responses and Chat Completions).',
+      cacheBreakpointPassthrough: 'Passthrough (default)',
+      cacheBreakpointConvertedOnly: 'Converted requests only',
+      cacheBreakpointInjectIfMissing: 'Inject if missing',
+      cacheBreakpointRewrite: 'Rewrite all breakpoints',
+      cacheBreakpointMode: 'Breakpoint placement mode',
+      cacheBreakpointModeHint:
+        'Explicit adds block-level breakpoints on tools, system, and messages (widest compatibility, including Bedrock and compatible relays). Top-level uses Anthropic automatic prompt caching and consumes 1 of the 4 breakpoint slots.',
+      cacheBreakpointModeExplicit: 'Explicit breakpoints (default)',
+      cacheBreakpointModeTopLevel: 'Top-level automatic cache',
+      cacheTTLPolicy: 'Cache TTL override',
+      cacheTTLPolicyHint:
+        'Overrides the lifetime of ephemeral Claude cache blocks and takes precedence over API key forced 1h cache. Billing follows the actual 5m/1h usage returned by upstream; add a pricing config if you want 1h writes billed at 5m rates.',
+      cacheTTLFollowRequest: 'Follow request (default)',
+      cacheTTL5m: 'Force 5m',
+      cacheTTL1h: 'Force 1h',
     },
     invalidRequestFallback: {
       title: 'Invalid Request Fallback Group',

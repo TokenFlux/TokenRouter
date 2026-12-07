@@ -247,7 +247,7 @@ export default {
       'If the current group is unavailable, try the fallback group configured by an administrator.',
     forceClaude1hCache: 'Force Claude 1h cache',
     forceClaude1hCacheHint:
-      'Rewrites existing Claude ephemeral prompt cache lifetimes on requests from this key to 1h.',
+      'Rewrites existing Claude ephemeral prompt cache lifetimes on requests from this key to 1h when the group cache TTL policy is set to Follow request. Group 5m or 1h overrides take precedence.',
     statusLabel: 'Status',
     statusHint: 'Disabling this key stops clients from making requests with it.',
     selectStatus: 'Select status',

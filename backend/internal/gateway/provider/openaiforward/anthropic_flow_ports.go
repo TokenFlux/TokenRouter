@@ -67,13 +67,11 @@ type NativeAnthropicPorts interface {
 	// FilterSearch removes search-history blocks incompatible with the mapped
 	// model's thinking policy.
 	FilterSearch(body []byte, model string) []byte
-	// CacheLimit applies the Anthropic cache-control validity and breakpoint
-	// limiting rules.
-	CacheLimit(body []byte) []byte
-	// CacheTTL rewrites existing ephemeral cache-control markers to one hour when
-	// the authenticated API Key and target upstream model qualify for Claude 1h
-	// caching. Ineligible targets or passback models return the supplied body unchanged.
-	CacheTTL(ctx context.Context, body []byte, model string) []byte
+	// CachePolicy applies group Anthropic prompt-cache breakpoint placement,
+	// four-breakpoint limit enforcement when active, and ephemeral TTL rewriting
+	// for the resolved upstream model. Ineligible targets or passback models keep
+	// their incoming cache markers unchanged.
+	CachePolicy(ctx context.Context, body []byte, model string) []byte
 	// Log writes the supplied formatting message through the bound gateway logger.
 	Log(format string, args ...any)
 	// ProtocolAPIKey reads the configured Anthropic-compatible credential for the

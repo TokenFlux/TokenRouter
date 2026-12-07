@@ -462,33 +462,6 @@ func NormalizeVideoBillingDurationSecondsOrDefault(v int) int {
 // pricing before charge selection compares category names.
 func normalizeBillingServiceTier(v string) string { return pricing.NormalizeBillingServiceTier(v) }
 
-// cacheOverrideTarget selects the captured cache-write category before provider
-// policy and global injection. Callers supply a nonnil Input, and a missing provider
-// with no captured override returns empty.
-//
-// An enabled provider override wins even when its target is blank, preventing
-// later global lookup. Otherwise eligible Anthropic OAuth/setup-token providers
-// use five-minute billing when the global one-hour injection setting is enabled.
-// The captured target and provider-enabled values are used as supplied; protocol
-// cache reclassification decides how any nonempty target names a TTL bucket.
-func (s *Recorder) cacheOverrideTarget(ctx context.Context, input *Input) string {
-	if input.CacheOverrideTarget != "" {
-		return input.CacheOverrideTarget
-	}
-	if input.Provider == nil {
-		return ""
-	}
-	if input.Provider.CacheTTLOverrideEnabled {
-		return input.Provider.CacheTTLOverrideTarget
-	}
-	// This injection setting affects eligible Anthropic credential types after all
-	// earlier overrides decline; the selected billing category is then five minutes.
-	if input.Provider.AnthropicOAuthOrSetupToken && s.cacheInjection != nil && s.cacheInjection.IsAnthropicCacheTTL1hInjectionEnabled(ctx) {
-		return "5m"
-	}
-	return ""
-}
-
 // observeEvent emits a structured billing observation through the optional
 // callback. A nil binding skips the diagnostic. Configured callbacks run synchronously
 // with the supplied event, so callers keep referenced data stable during emission.

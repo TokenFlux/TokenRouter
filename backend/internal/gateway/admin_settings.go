@@ -47,8 +47,6 @@ type AdminSettings struct {
 	ClaudeOAuthSystemPrompt string `json:"claude_oauth_system_prompt"`
 	// JSON system content blocks
 	ClaudeOAuthSystemPromptBlocks string `json:"claude_oauth_system_prompt_blocks"`
-	// one-hour Anthropic cache injection
-	EnableAnthropicCacheTTL1hInjection bool `json:"enable_anthropic_cache_ttl_1h_injection"`
 	// Claude billing attribution signing
 	EnableCCHSigning bool `json:"enable_cch_signing"`
 	// Anthropic system injection toggle
@@ -77,8 +75,6 @@ type AdminSettings struct {
 	OpenAICodexUserAgent string `json:"openai_codex_user_agent"`
 	// global upstream TTFT selection
 	TTFTMode string `json:"ttft_mode"`
-	// message cache-control rewrite toggle
-	RewriteMessageCacheControl bool `json:"rewrite_message_cache_control"`
 	// configured user-prompt replacement rules
 	UserPromptReplacementConfig *promptpolicy.UserPromptReplacementConfig `json:"user_prompt_replacement_config"`
 }
@@ -131,8 +127,6 @@ func PrepareAdminSettings(settings *AdminSettings, rules AdminSettingsRules) (ma
 	updates[SettingKeyEnableClaudeOAuthSystemPromptInjection] = strconv.FormatBool(settings.EnableClaudeOAuthSystemPromptInjection)
 	updates[SettingKeyClaudeOAuthSystemPrompt] = settings.ClaudeOAuthSystemPrompt
 	updates[SettingKeyClaudeOAuthSystemPromptBlocks] = settings.ClaudeOAuthSystemPromptBlocks
-	updates[SettingKeyEnableAnthropicCacheTTL1hInjection] = strconv.FormatBool(settings.EnableAnthropicCacheTTL1hInjection)
-	updates[SettingKeyRewriteMessageCacheControl] = strconv.FormatBool(settings.RewriteMessageCacheControl)
 	updates[SettingKeyEnableClientDatelineNormalization] = strconv.FormatBool(settings.EnableClientDatelineNormalization)
 	updates[SettingKeyAntigravityUserAgentVersion] = rules.NormalizeUserAgentVersion(settings.AntigravityUserAgentVersion)
 	updates[SettingKeyOpenAICodexUserAgent] = strings.TrimSpace(settings.OpenAICodexUserAgent)
@@ -176,7 +170,7 @@ func NormalizeGrokDefaultBaseURLMode(mode string) string {
 // string-valued storage update. For example, a supplied backend-mode false
 // persists as "false" while another omitted toggle produces no update.
 func AdminSettingsParticipant(rules AdminSettingsRules) settings.Participant {
-	keys := []string{SettingKeyAntigravityUserAgentVersion, SettingKeyBackendModeEnabled, SettingKeyClaudeOAuthSystemPrompt, SettingKeyClaudeOAuthSystemPromptBlocks, SettingKeyEnableAnthropicCacheTTL1hInjection, SettingKeyEnableCCHSigning, SettingKeyEnableClaudeOAuthSystemPromptInjection, SettingKeyEnableClientDatelineNormalization, SettingKeyEnableFingerprintUnification, SettingKeyEnableIdentityPatch, SettingKeyEnableMetadataPassthrough, SettingKeyGrokDefaultBaseURLMode, SettingKeyGrokDefaultTextModel, SettingKeyIdentityPatchPrompt, SettingKeyMaxClaudeCodeVersion, SettingKeyMinClaudeCodeVersion, SettingKeyOpenAIAllowClaudeCodeCodexPlugin, SettingKeyOpenAICodexUserAgent, SettingKeyTTFTMode, SettingKeyRewriteMessageCacheControl, SettingKeyUserPromptReplacementConfig}
+	keys := []string{SettingKeyAntigravityUserAgentVersion, SettingKeyBackendModeEnabled, SettingKeyClaudeOAuthSystemPrompt, SettingKeyClaudeOAuthSystemPromptBlocks, SettingKeyEnableCCHSigning, SettingKeyEnableClaudeOAuthSystemPromptInjection, SettingKeyEnableClientDatelineNormalization, SettingKeyEnableFingerprintUnification, SettingKeyEnableIdentityPatch, SettingKeyEnableMetadataPassthrough, SettingKeyGrokDefaultBaseURLMode, SettingKeyGrokDefaultTextModel, SettingKeyIdentityPatchPrompt, SettingKeyMaxClaudeCodeVersion, SettingKeyMinClaudeCodeVersion, SettingKeyOpenAIAllowClaudeCodeCodexPlugin, SettingKeyOpenAICodexUserAgent, SettingKeyTTFTMode, SettingKeyUserPromptReplacementConfig}
 	return settings.Participant{Module: "gateway-forwarding", Fields: keys, Keys: keys, Prepare: func(_ context.Context, input settings.Fields, _ map[string]string) (settings.PreparedChange, error) {
 		if len(input) == 0 {
 			return settings.PreparedChange{}, nil

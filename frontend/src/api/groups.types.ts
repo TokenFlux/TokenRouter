@@ -147,6 +147,16 @@ export type GroupAnthropicFastPolicy = 'follow_request' | 'force_fast' | 'filter
 // GroupAnthropicContext1MPolicy controls how a group handles Anthropic 1M context requests.
 export type GroupAnthropicContext1MPolicy = 'pass' | 'filter' | 'block'
 
+// GroupAnthropicCacheBreakpointPolicy controls when the gateway adds or rewrites Claude prompt cache breakpoints.
+export type GroupAnthropicCacheBreakpointPolicy =
+  'passthrough' | 'converted_only' | 'inject_if_missing' | 'rewrite'
+
+// GroupAnthropicCacheBreakpointMode selects block-level explicit breakpoints or top-level automatic caching.
+export type GroupAnthropicCacheBreakpointMode = 'explicit' | 'top_level'
+
+// GroupAnthropicCacheTTLPolicy controls whether a group overrides Claude ephemeral cache lifetimes.
+export type GroupAnthropicCacheTTLPolicy = 'follow_request' | '5m' | '1h'
+
 // GroupRoutingPolicy controls model mapping, restrictions, and feature settings within a
 // group.
 export interface GroupRoutingPolicy {
@@ -177,6 +187,9 @@ export interface AdminGroup extends Group {
   openai_fast_disallowed_action?: GroupOpenAIFastDisallowedAction // Disallowed accelerated tier action.
   anthropic_fast_policy?: GroupAnthropicFastPolicy // Group Anthropic Fast Mode policy.
   anthropic_context_1m_policy?: GroupAnthropicContext1MPolicy // Group Anthropic 1M context policy.
+  anthropic_cache_breakpoint_policy?: GroupAnthropicCacheBreakpointPolicy // Group Anthropic cache breakpoint policy.
+  anthropic_cache_breakpoint_mode?: GroupAnthropicCacheBreakpointMode // Group Anthropic cache breakpoint mode.
+  anthropic_cache_ttl_policy?: GroupAnthropicCacheTTLPolicy // Group Anthropic cache TTL policy.
 
   // Scheduler mode configured by administrators and returned in administrative group
   // responses for editing.
@@ -235,6 +248,9 @@ export interface CreateGroupRequest {
   openai_fast_disallowed_action?: GroupOpenAIFastDisallowedAction // Disallowed accelerated tier action.
   anthropic_fast_policy?: GroupAnthropicFastPolicy // Group Anthropic Fast Mode policy.
   anthropic_context_1m_policy?: GroupAnthropicContext1MPolicy // Group Anthropic 1M context policy.
+  anthropic_cache_breakpoint_policy?: GroupAnthropicCacheBreakpointPolicy // Group Anthropic cache breakpoint policy.
+  anthropic_cache_breakpoint_mode?: GroupAnthropicCacheBreakpointMode // Group Anthropic cache breakpoint mode.
+  anthropic_cache_ttl_policy?: GroupAnthropicCacheTTLPolicy // Group Anthropic cache TTL policy.
 
   routing_policy?: GroupRoutingPolicy // Group model routing policy.
 
@@ -291,6 +307,9 @@ export interface UpdateGroupRequest {
   openai_fast_disallowed_action?: GroupOpenAIFastDisallowedAction // Disallowed accelerated tier action.
   anthropic_fast_policy?: GroupAnthropicFastPolicy // Group Anthropic Fast Mode policy.
   anthropic_context_1m_policy?: GroupAnthropicContext1MPolicy // Group Anthropic 1M context policy.
+  anthropic_cache_breakpoint_policy?: GroupAnthropicCacheBreakpointPolicy // Group Anthropic cache breakpoint policy.
+  anthropic_cache_breakpoint_mode?: GroupAnthropicCacheBreakpointMode // Group Anthropic cache breakpoint mode.
+  anthropic_cache_ttl_policy?: GroupAnthropicCacheTTLPolicy // Group Anthropic cache TTL policy.
 
   routing_policy?: GroupRoutingPolicy // Group model routing policy.
 

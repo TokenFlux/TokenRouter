@@ -240,8 +240,6 @@ export function hydrateProviderFormDraft(
     tlsFingerprintProfileId,
     tlsFingerprintRouterId,
     sessionIdMaskingEnabled,
-    cacheTTLOverrideEnabled,
-    cacheTTLOverrideTarget,
     customBaseUrlEnabled,
     customBaseUrl,
     openaiPassthroughEnabled,
@@ -342,8 +340,6 @@ export function hydrateProviderFormDraft(
     tlsFingerprintProfileId.value = null
     tlsFingerprintRouterId.value = null
     sessionIdMaskingEnabled.value = false
-    cacheTTLOverrideEnabled.value = false
-    cacheTTLOverrideTarget.value = '5m'
     customBaseUrlEnabled.value = false
     customBaseUrl.value = ''
     if (supportsTLSFingerprint(provider)) {
@@ -383,10 +379,6 @@ export function hydrateProviderFormDraft(
     userMsgQueueMode.value = provider.user_msg_queue_mode ?? ''
     if (provider.session_id_masking_enabled === true) {
       sessionIdMaskingEnabled.value = true
-    }
-    if (provider.cache_ttl_override_enabled === true) {
-      cacheTTLOverrideEnabled.value = true
-      cacheTTLOverrideTarget.value = provider.cache_ttl_override_target || '5m'
     }
     if (provider.custom_base_url_enabled === true) {
       customBaseUrlEnabled.value = true

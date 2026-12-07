@@ -70,9 +70,15 @@ type AttemptState struct {
 	// it when the upstream error contains both recognized Claude Code
 	// authorization phrases.
 	MimicDebug string // OAuth mimic diagnostic text
-	// CacheTTL1hApplied records that outer API key passthrough already applied
-	// one-hour ephemeral cache lifetimes so buildPassthroughRequest skips rescanning.
-	CacheTTL1hApplied bool // passthrough 1h cache TTL already applied
+	// CachePolicyApplied records that outer preparation already applied group
+	// prompt-cache breakpoint and TTL rules so buildRequest and
+	// buildPassthroughRequest skip duplicate rewrites.
+	CachePolicyApplied bool // prompt-cache policy already applied
+	// MimicApplied and ClientHadCacheControl capture pre-mimic cache marker
+	// presence whenever OAuth mimicry runs so inject_if_missing and top_level
+	// rewrite preserve OAuth mimicry semantics accurately.
+	MimicApplied          bool  // OAuth mimicry applied on this attempt
+	ClientHadCacheControl *bool // inbound cache_control presence before OAuth mimicry
 	// PrepareStartedAt and PrepareRecorded measure post-slot provider preparation
 	// once before the attempt's first transport exchange begins.
 	PrepareStartedAt time.Time // attempt preparation start timestamp

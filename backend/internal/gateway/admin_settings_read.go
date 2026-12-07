@@ -20,8 +20,6 @@ type AdminReadSettings struct {
 	ClaudeOAuthSystemPrompt     string // configured Anthropic system text
 	// JSON system content blocks
 	ClaudeOAuthSystemPromptBlocks string
-	// one-hour Anthropic cache injection
-	EnableAnthropicCacheTTL1hInjection bool
 	// Claude billing attribution signing
 	EnableCCHSigning bool
 	// Anthropic system injection toggle
@@ -43,8 +41,6 @@ type AdminReadSettings struct {
 	// outbound Codex User-Agent override
 	OpenAICodexUserAgent string
 	TTFTMode             string // global upstream TTFT selection
-	// message cache-control rewrite toggle
-	RewriteMessageCacheControl bool
 	// configured user-prompt replacement rules
 	UserPromptReplacementConfig *promptpolicy.UserPromptReplacementConfig
 }
@@ -89,12 +85,6 @@ func ReadAdminSettings(settings map[string]string, rules AdminSettingsRules) *Ad
 	}
 	result.ClaudeOAuthSystemPrompt = settings[SettingKeyClaudeOAuthSystemPrompt]
 	result.ClaudeOAuthSystemPromptBlocks = settings[SettingKeyClaudeOAuthSystemPromptBlocks]
-	result.EnableAnthropicCacheTTL1hInjection = settings[SettingKeyEnableAnthropicCacheTTL1hInjection] == "true"
-	if v, ok := settings[SettingKeyRewriteMessageCacheControl]; ok && v != "" {
-		result.RewriteMessageCacheControl = v == "true"
-	} else {
-		result.RewriteMessageCacheControl = false
-	}
 	if v, ok := settings[SettingKeyEnableClientDatelineNormalization]; ok && v != "" {
 		result.EnableClientDatelineNormalization = v == "true"
 	} else {

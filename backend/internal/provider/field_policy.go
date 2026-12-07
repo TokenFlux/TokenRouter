@@ -269,6 +269,8 @@ func buildExtraFieldPolicyEntries() []extraFieldPolicyEntry {
 		// Retired keys dropped during duplication alongside deprecated-extra cleanup.
 		{key: "upstream_billing_probe", policy: ExtraFieldPolicy{DiscardOnDuplicate: true}},
 		{key: "upstream_billing_probe_enabled", policy: ExtraFieldPolicy{DiscardOnDuplicate: true}},
+		{key: "cache_ttl_override_enabled", policy: ExtraFieldPolicy{DiscardOnDuplicate: true}},
+		{key: "cache_ttl_override_target", policy: ExtraFieldPolicy{DiscardOnDuplicate: true}},
 	}
 }
 

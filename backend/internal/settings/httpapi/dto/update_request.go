@@ -317,8 +317,6 @@ type UpdateSettingsRequest struct {
 	EnableClaudeOAuthSystemPromptInjection *bool   `json:"enable_claude_oauth_system_prompt_injection"` // Claude OAuth system-block injection switch
 	ClaudeOAuthSystemPrompt                *string `json:"claude_oauth_system_prompt"`                  // source Claude OAuth extension prompt
 	ClaudeOAuthSystemPromptBlocks          *string `json:"claude_oauth_system_prompt_blocks"`           // configured Claude OAuth system-block JSON
-	EnableAnthropicCacheTTL1hInjection     *bool   `json:"enable_anthropic_cache_ttl_1h_injection"`     // Anthropic one-hour cache TTL switch
-	RewriteMessageCacheControl             *bool   `json:"rewrite_message_cache_control"`               // message cache-control rewriting switch
 	EnableClientDatelineNormalization      *bool   `json:"enable_client_dateline_normalization"`        // Anthropic dateline normalization switch
 	AntigravityUserAgentVersion            *string `json:"antigravity_user_agent_version"`              // configured Antigravity user-agent version
 	OpenAICodexUserAgent                   *string `json:"openai_codex_user_agent"`                     // configured full Codex user-agent text

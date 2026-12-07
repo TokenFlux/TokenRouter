@@ -19,8 +19,8 @@ import (
 // models, tools, and cache usage.
 // Buffered Messages responses carry cache counts used both for billing and
 // client-visible usage. Ordinary processing resolves compatible cached_tokens
-// aliases and cache TTL classification, then restores a matching mapped model
-// and tool aliases before sending the body.
+// aliases, then restores a matching mapped model and tool aliases before
+// sending the body.
 //
 // Passthrough uses the compatible usage parser and can present ordinary input
 // as cache-read tokens in the downstream JSON. Its returned usage keeps the
@@ -111,23 +111,6 @@ func NonStreamResponse(ctx context.Context, resp *http.Response, c *upstream.Out
 			// fails. Successful editing exposes the same selected cache-read
 			// count to the downstream consumer.
 			if newBody, err := sjson.SetBytes(body, "usage.cache_read_input_tokens", cachedTokens); err == nil {
-				body = newBody
-			}
-		}
-	}
-
-	// The callback resolves current TTL classification. Apply that category to
-	// local usage first, then write changed detail buckets so client
-	// presentation can follow the selected billing counts.
-	if overrideTarget, ok := options.override(ctx); ok {
-		if ApplyCacheTTLOverride(&response.Usage, overrideTarget) {
-			// Each TTL path edit is best effort after local reclassification. A
-			// failed edit retains its prior client bytes while later successful
-			// edits can still reflect available categories.
-			if newBody, err := sjson.SetBytes(body, "usage.cache_creation.ephemeral_5m_input_tokens", response.Usage.CacheCreation5mTokens); err == nil {
-				body = newBody
-			}
-			if newBody, err := sjson.SetBytes(body, "usage.cache_creation.ephemeral_1h_input_tokens", response.Usage.CacheCreation1hTokens); err == nil {
 				body = newBody
 			}
 		}

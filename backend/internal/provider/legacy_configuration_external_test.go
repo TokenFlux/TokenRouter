@@ -21,6 +21,8 @@ func TestDiscardDeprecatedProviderExtra(t *testing.T) {
 		"openai_long_context_billing_enabled": "malformed",
 		"upstream_billing_probe":              map[string]any{"status": "ok"},
 		"upstream_billing_probe_enabled":      true,
+		"cache_ttl_override_enabled":          true,
+		"cache_ttl_override_target":           "5m",
 		"preserved":                           "value",
 	}
 

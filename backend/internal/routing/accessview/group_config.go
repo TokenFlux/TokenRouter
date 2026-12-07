@@ -115,11 +115,17 @@ type GroupConfig struct {
 	// empty OpenAIFastDisallowedAction resolves to downgrade during normalization.
 	OpenAIFastAllowedTiers     []string // permitted accelerated tier identifiers
 	OpenAIFastDisallowedAction string   // disallowed accelerated tier action
-	// AnthropicFastPolicy and AnthropicContext1MPolicy control Anthropic Fast
-	// Mode and 1M Context beta headers on Messages routes. Empty values resolve
-	// to filter for Fast Mode and pass for 1M Context during normalization.
-	AnthropicFastPolicy      string // selected Anthropic Fast Mode policy
-	AnthropicContext1MPolicy string // selected Anthropic 1M Context policy
+	// AnthropicFastPolicy, AnthropicContext1MPolicy, and the Anthropic cache
+	// fields control Anthropic Fast Mode, 1M Context beta headers, prompt-cache
+	// breakpoint injection, and cache TTL rewrites on Messages routes. Empty
+	// values resolve to filter for Fast Mode, pass for 1M Context, passthrough
+	// for cache breakpoints, explicit for breakpoint mode, and follow_request
+	// for cache TTL during normalization.
+	AnthropicFastPolicy            string // selected Anthropic Fast Mode policy
+	AnthropicContext1MPolicy       string // selected Anthropic 1M Context policy
+	AnthropicCacheBreakpointPolicy string // selected Anthropic cache breakpoint policy
+	AnthropicCacheBreakpointMode   string // selected Anthropic cache breakpoint mode
+	AnthropicCacheTTLPolicy        string // selected Anthropic cache TTL policy
 
 	// RequireOAuthOnly rejects runtime candidates outside the provider's OAuth or
 	// Setup Token classification. Association validation and catalogue filtering

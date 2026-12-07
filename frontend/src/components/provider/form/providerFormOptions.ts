@@ -5,8 +5,8 @@ import { RESPONSES_WS_POOLED, RESPONSES_WS_PER_SESSION } from '@/utils/responses
 
 // providerFormOptions.ts provides shared option values and localized labels for provider
 // configuration controls. Composable factories run in component setup so labels follow
-// the active locale, while cache duration choices use fixed wire values shared by create,
-// edit, and bulk forms.
+// the active locale across create, edit, and bulk provider forms while sharing one set of
+// typed option values.
 
 // CodexFingerprintMode selects disabled, device, session, or combined fingerprint fields.
 export type CodexFingerprintMode = 'off' | 'device' | 'session' | 'full'
@@ -109,10 +109,3 @@ export function useAnthropicAPIKeyAuthSchemeOptions() {
     },
   ])
 }
-
-// CACHE_TTL_OVERRIDE_TARGET_OPTIONS supplies the five-minute and one-hour wire durations
-// supported by the shared cache override selector.
-export const CACHE_TTL_OVERRIDE_TARGET_OPTIONS = [
-  { value: '5m', label: '5m' },
-  { value: '1h', label: '1h' },
-]

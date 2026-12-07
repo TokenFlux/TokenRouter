@@ -374,8 +374,6 @@ export function createSettingsForm() {
     enable_claude_oauth_system_prompt_injection: true,
     claude_oauth_system_prompt: '',
     claude_oauth_system_prompt_blocks: '',
-    enable_anthropic_cache_ttl_1h_injection: false,
-    rewrite_message_cache_control: false,
     enable_client_dateline_normalization: true,
     bstats_enabled: true,
     bstats_log_errors: false,

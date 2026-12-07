@@ -9,7 +9,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/app/lifecycle"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
-	"github.com/TokenFlux/TokenRouter/internal/gateway"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaytelemetry "github.com/TokenFlux/TokenRouter/internal/gateway/telemetry"
@@ -58,9 +57,8 @@ type completionHealth struct {
 
 // ProvideGatewayCompletionRecorders constructs Messages and OpenAI recorders
 // around shared billing dependencies. rates, health, and tasks are required by
-// assembly; nil cfg selects multiplier one, optional settings enable Forward
-// cache injection, and subscriptions are available when funds implements their
-// read interface.
+// assembly; nil cfg selects multiplier one, and subscriptions are available
+// when funds implements their read interface.
 func ProvideGatewayCompletionRecorders(
 	requests *requestlog.Service,
 	rates *gatewayBillingRates,
@@ -75,7 +73,6 @@ func ProvideGatewayCompletionRecorders(
 	keys *apikey.APIKeyService,
 	providers *providerpostgres.ProviderStore,
 	health *providerHealthRuntime,
-	settings *gateway.RuntimeSettings,
 	tasks *lifecycle.Tasks,
 	cfg *config.Config,
 ) GatewayCompletionRecorders {
@@ -111,9 +108,6 @@ func ProvideGatewayCompletionRecorders(
 		}
 	}
 	forward := common(rates.Forward)
-	if settings != nil {
-		forward.CacheInjection = settings
-	}
 	openai := common(rates.OpenAI)
 	openai.Providers = completionProviders{store: providers}
 	openai.Health = completionHealth{core: health.Health}

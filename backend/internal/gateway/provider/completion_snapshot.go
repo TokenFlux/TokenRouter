@@ -64,9 +64,6 @@ func ProjectCompletionProvider(v *provider.Record) *completion.ProviderSnapshot 
 	}
 	out := &completion.ProviderSnapshot{
 		ID:                             v.ID,
-		CacheTTLOverrideEnabled:        v.IsCacheTTLOverrideEnabled(),
-		CacheTTLOverrideTarget:         v.GetCacheTTLOverrideTarget(),
-		AnthropicOAuthOrSetupToken:     v.IsAnthropicOAuthOrSetupToken(),
 		Type:                           v.Type,
 		Platform:                       v.Platform,
 		RateMultiplier:                 v.BillingRateMultiplier(),

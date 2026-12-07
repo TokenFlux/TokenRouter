@@ -51,8 +51,8 @@ type preliminaryFunding struct {
 // and pricing dependencies and own result mutation for normalization.
 //
 // Nil options are created locally; supplied options have PricingAt replaced by
-// the recorder's current clock. Cache switching and TTL overrides precede pricing,
-// then captured funding policy selects subscription or balance factors. Configured
+// the recorder's current clock. Cache switching precedes pricing, then captured
+// funding policy selects subscription or balance factors. Configured
 // model source chooses one price identity while row metadata retains the request
 // and outbound models. Funds are applied before analysis writes; settlement errors
 // return after an unsettled zero-ActualCost row is attempted, and log errors are
@@ -75,14 +75,6 @@ func (s *Recorder) RecordAnthropic(ctx context.Context, input *Input, opts *Pric
 			result.Usage.InputTokens, provider.ID)
 		result.Usage.CacheReadInputTokens += result.Usage.InputTokens
 		result.Usage.InputTokens = 0
-	}
-
-	// The selected override redistributes cache-write TTL detail before cost lookup;
-	// its logged marker reflects positive classified detail rather than the helper's change flag.
-	cacheTTLOverridden := false
-	if overrideTarget := s.cacheOverrideTarget(ctx, input); overrideTarget != "" {
-		applyCacheOverride(&result.Usage, overrideTarget)
-		cacheTTLOverridden = (result.Usage.CacheCreation5mTokens + result.Usage.CacheCreation1hTokens) > 0
 	}
 
 	funding := s.resolvePreliminaryFunding(ctx, apiKey, subscription, user.ID)
@@ -124,7 +116,7 @@ func (s *Recorder) RecordAnthropic(ctx context.Context, input *Input, opts *Pric
 
 	providerRateMultiplier := provider.RateMultiplier
 	usageLog := s.BuildRecordUsageLog(ctx, input, result, apiKey, user, provider, subscription,
-		requestedModel, multiplier, imageMultiplier, providerRateMultiplier, billingType, cacheTTLOverridden, cost, opts)
+		requestedModel, multiplier, imageMultiplier, providerRateMultiplier, billingType, cost, opts)
 
 	// Provider statistics use their own rule ordering and Qoder requested-alias
 	// preference; user pricing already selected its separate configured billing identity.
@@ -200,7 +192,6 @@ func (s *Recorder) BuildRecordUsageLog(
 	imageMultiplier float64,
 	providerRateMultiplier float64,
 	billingType int8,
-	cacheTTLOverridden bool,
 	cost *CostBreakdown,
 	opts *PricingOptions,
 ) *UsageLog {
@@ -253,7 +244,6 @@ func (s *Recorder) BuildRecordUsageLog(
 		ImageOutputSize:    OptionalTrimmedStringPtr(result.ImageOutputSize),
 		ImageSizeSource:    OptionalTrimmedStringPtr(result.ImageSizeSource),
 		ImageSizeBreakdown: result.ImageSizeBreakdown,
-		CacheTTLOverridden: cacheTTLOverridden,
 		PricingConfigID:    OptionalInt64Ptr(input.PricingConfigID),
 		ModelMappingChain:  OptionalTrimmedStringPtr(input.ModelMappingChain),
 		UserAgent:          OptionalTrimmedStringPtr(input.UserAgent),

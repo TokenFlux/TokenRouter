@@ -505,18 +505,6 @@
         :hint="t('admin.settings.gatewayForwarding.metadataPassthroughHint')"
       />
       <SettingToggleRow
-        id="enable-anthropic-cache-ttl-1h-injection"
-        v-model="form.enable_anthropic_cache_ttl_1h_injection"
-        :label="t('admin.settings.gatewayForwarding.anthropicCacheTTL1hInjection')"
-        :hint="t('admin.settings.gatewayForwarding.anthropicCacheTTL1hInjectionHint')"
-      />
-      <SettingToggleRow
-        id="rewrite-message-cache-control"
-        v-model="form.rewrite_message_cache_control"
-        :label="t('admin.settings.gatewayForwarding.rewriteMessageCacheControl')"
-        :hint="t('admin.settings.gatewayForwarding.rewriteMessageCacheControlHint')"
-      />
-      <SettingToggleRow
         id="enable-client-dateline-normalization"
         v-model="form.enable_client_dateline_normalization"
         :label="t('admin.settings.gatewayForwarding.clientDatelineNormalization')"

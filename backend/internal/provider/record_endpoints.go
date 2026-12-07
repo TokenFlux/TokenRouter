@@ -13,10 +13,10 @@ import (
 // take precedence over compatibility aliases so explicit false or unrestricted
 // policy values cannot be overridden by stale legacy flags.
 //
-// TLS emulation, custom relay roots, session masking, and cache TTL overrides
-// each check provider type eligibility before reading stored booleans or IDs.
-// URL helpers normalize suffixes without performing outbound policy validation,
-// leaving egress checks to request senders.
+// TLS emulation, custom relay roots, and session masking each check provider
+// type eligibility before reading stored booleans or IDs. URL helpers normalize
+// suffixes without performing outbound policy validation, leaving egress checks
+// to request senders.
 
 const (
 	// DefaultJevBaseURL supplies the SystemOne service root when a provider has
@@ -405,38 +405,4 @@ func (r *Record) IsCustomBaseURLEnabled() bool {
 // Extra.
 func (r *Record) GetCustomBaseURL() string {
 	return r.GetExtraString("custom_base_url")
-}
-
-// IsCacheTTLOverrideEnabled reads the cache-creation TTL opt-in for Anthropic
-// OAuth or Setup Token. Other provider kinds, missing configuration, and
-// nonboolean values return false; the selected category comes from
-// GetCacheTTLOverrideTarget.
-func (r *Record) IsCacheTTLOverrideEnabled() bool {
-	if !r.IsAnthropicOAuthOrSetupToken() {
-		return false
-	}
-	if r.Extra == nil {
-		return false
-	}
-	if v, ok := r.Extra["cache_ttl_override_enabled"]; ok {
-		if enabled, ok := v.(bool); ok {
-			return enabled
-		}
-	}
-	return false
-}
-
-// GetCacheTTLOverrideTarget returns the configured cache TTL category when it
-// is exactly 5m or 1h. Missing or unsupported values return 5m; enablement is
-// checked separately by the caller using the category.
-func (r *Record) GetCacheTTLOverrideTarget() string {
-	if r.Extra == nil {
-		return "5m"
-	}
-	if v, ok := r.Extra["cache_ttl_override_target"]; ok {
-		if target, ok := v.(string); ok && (target == "5m" || target == "1h") {
-			return target
-		}
-	}
-	return "5m"
 }

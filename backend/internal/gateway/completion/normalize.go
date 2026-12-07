@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
-	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 // normalize.go reconciles requested and observed service tiers and normalizes
@@ -77,19 +76,6 @@ func ServiceTierCostRank(tier string) (rank int, known bool) {
 	default:
 		return 1, false
 	}
-}
-
-// applyCacheOverride reclassifies cache-write detail on a nonnil usage value.
-// The exact target "1h" selects that bucket; other targets select five minutes.
-// Aggregate counts stay unchanged, and initializing missing detail alone returns false.
-func applyCacheOverride(usage *TokenUsage, target string) bool {
-	projected := protocol.TokenUsage{CacheCreationInputTokens: usage.CacheCreationInputTokens, CacheCreation5mTokens: usage.CacheCreation5mTokens, CacheCreation1hTokens: usage.CacheCreation1hTokens}
-	// Protocol usage owns aggregate-versus-detail handling; copy back only TTL detail
-	// so this billing adjustment leaves input, output, and aggregate observations intact.
-	changed := protocol.ApplyCacheTTLOverride(&projected, target)
-	usage.CacheCreation5mTokens = projected.CacheCreation5mTokens
-	usage.CacheCreation1hTokens = projected.CacheCreation1hTokens
-	return changed
 }
 
 // normalizeResult prepares captured image dimensions and the charge tier before

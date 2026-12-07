@@ -1,6 +1,9 @@
 import type { LocalizedUpdate } from '@/i18n/content'
 import type {
   GroupAdvancedSchedulerOverrides,
+  GroupAnthropicCacheBreakpointMode,
+  GroupAnthropicCacheBreakpointPolicy,
+  GroupAnthropicCacheTTLPolicy,
   GroupAnthropicContext1MPolicy,
   GroupAnthropicFastPolicy,
   GroupOpenAIFastDisallowedAction,
@@ -71,6 +74,13 @@ export interface GroupSettingsDraft {
   openai_fast_disallowed_action: GroupOpenAIFastDisallowedAction // disallowed accelerated tier action
   anthropic_fast_policy: GroupAnthropicFastPolicy // group Anthropic Fast Mode policy
   anthropic_context_1m_policy: GroupAnthropicContext1MPolicy // group Anthropic 1M context policy
+  // anthropic_cache_breakpoint_policy, anthropic_cache_breakpoint_mode, and
+  // anthropic_cache_ttl_policy configure group-scoped Claude prompt caching. Breakpoint mode
+  // applies when breakpoint policy is not passthrough, and explicit 5m or 1h TTL values take
+  // precedence over per-key forced 1h caching.
+  anthropic_cache_breakpoint_policy: GroupAnthropicCacheBreakpointPolicy // cache breakpoint insertion policy
+  anthropic_cache_breakpoint_mode: GroupAnthropicCacheBreakpointMode // cache breakpoint placement mode
+  anthropic_cache_ttl_policy: GroupAnthropicCacheTTLPolicy // cache lifetime override policy
   default_mapped_model: string // preserved default mapped model identifier
   rpm_limit: number // per-user group RPM limit; zero means unlimited
   // max_reasoning_effort and max_reasoning_effort_over_limit configure the ceiling and its

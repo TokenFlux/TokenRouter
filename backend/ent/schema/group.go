@@ -244,9 +244,11 @@ func (Group) Fields() []ent.Field {
 			MaxLen(20).
 			Default("downgrade").
 			Comment("Action for disallowed OpenAI accelerated tiers: block/downgrade/filter"),
-		// anthropic_fast_policy and anthropic_context_1m_policy control group-level
-		// Anthropic Fast Mode and 1M Context beta handling on Messages routes.
-		// Stored defaults filter Fast Mode and pass through 1M Context headers.
+		// anthropic_fast_policy, anthropic_context_1m_policy, and the Anthropic
+		// cache fields control group-level Anthropic feature and prompt-cache
+		// handling on Messages routes. Stored defaults filter Fast Mode, pass
+		// through 1M Context headers and client cache breakpoints, use explicit
+		// block breakpoints when enabled, and follow request cache TTLs.
 		// Group Anthropic Fast Mode policy.
 		field.String("anthropic_fast_policy").
 			MaxLen(20).
@@ -257,6 +259,21 @@ func (Group) Fields() []ent.Field {
 			MaxLen(20).
 			Default("pass").
 			Comment("Group Anthropic 1M Context beta policy: pass/filter/block"),
+		// Group Anthropic prompt cache breakpoint policy.
+		field.String("anthropic_cache_breakpoint_policy").
+			MaxLen(24).
+			Default("passthrough").
+			Comment("Group Anthropic cache breakpoint policy: passthrough/converted_only/inject_if_missing/rewrite"),
+		// Group Anthropic prompt cache breakpoint injection mode.
+		field.String("anthropic_cache_breakpoint_mode").
+			MaxLen(16).
+			Default("explicit").
+			Comment("Group Anthropic cache breakpoint mode: explicit/top_level"),
+		// Group Anthropic prompt cache TTL override policy.
+		field.String("anthropic_cache_ttl_policy").
+			MaxLen(20).
+			Default("follow_request").
+			Comment("Group Anthropic cache TTL policy: follow_request/5m/1h"),
 		// Legacy Fast forcing flag.
 		field.Bool("force_openai_fast").
 			Default(false).

@@ -9,21 +9,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
-// TestCacheOverrideProjection starts with aggregate cache writes and then
-// selects each TTL bucket. It checks the initialization return value, subsequent
-// reclassification, and retained aggregate, ordinary-input, and image-input counts.
-func TestCacheOverrideProjection(t *testing.T) {
-	value := TokenUsage{InputTokens: 2, ImageInputTokens: 8, CacheCreationInputTokens: 12}
-	require.False(t, applyCacheOverride(&value, "5m"))
-	require.Equal(t, 12, value.CacheCreation5mTokens)
-	require.True(t, applyCacheOverride(&value, "1h"))
-	require.Zero(t, value.CacheCreation5mTokens)
-	require.Equal(t, 12, value.CacheCreation1hTokens)
-	require.Equal(t, 12, value.CacheCreationInputTokens)
-	require.Equal(t, 8, value.ImageInputTokens)
-	require.Equal(t, 2, value.InputTokens)
-}
-
 // TestNormalizeResultUsesDecodedImageDimensions supplies a large input hint
 // and smaller decoded output dimensions. It checks that output evidence determines
 // the stored billing tier, dimensions, and source classification.

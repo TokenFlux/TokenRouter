@@ -137,7 +137,7 @@ func Messages(ctx context.Context, p MessagePorts, in MessageInput, parsed *requ
 		}
 
 		// Retain system markers after the enabled rewrite path; otherwise remove
-		// incoming system markers during OAuth normalization. CacheLimit later
+		// incoming system markers during OAuth normalization. CachePolicy later
 		// constrains the combined markers independently of this phase flag.
 		normalizeOpts := NormalizeOptions{StripSystemCacheControl: !systemRewritten}
 		if metadata := p.Metadata(ctx, parsed); metadata != "" {
@@ -150,9 +150,6 @@ func Messages(ctx context.Context, p MessagePorts, in MessageInput, parsed *requ
 			return nil, err
 		}
 
-		if err := replaceBody(p.RewriteCache(ctx, body)); err != nil {
-			return nil, err
-		}
 		// Publish adapted tool names before binding their response restoration
 		// state. When no rewrite is found, the alternate tool-side breakpoint
 		// operates on the normalized body without binding a new name mapping.
@@ -190,10 +187,6 @@ func Messages(ctx context.Context, p MessagePorts, in MessageInput, parsed *requ
 		}
 	}
 
-	if err := replaceBody(p.CacheLimit(body)); err != nil {
-		return nil, err
-	}
-
 	// Resolve the platform wire name after provider-specific preparation. The
 	// parsed model and outgoing JSON move together while originalModel remains
 	// available for the result's logical client identity.
@@ -207,23 +200,14 @@ func Messages(ctx context.Context, p MessagePorts, in MessageInput, parsed *requ
 		p.Log(fmt.Sprintf("Platform model normalization applied: %s -> %s (provider: %s)", providerMappedModel, mappedModel, in.ProviderName))
 	}
 
-	// TTL eligibility is resolved for this provider/request after model selection.
-	// Its rewrite follows total marker enforcement and is republished before
-	// credentials and exchange preparation read the selected body.
-	if p.InjectTTL(ctx, reqModel) {
-		if err := replaceBody(p.CacheTTL(body)); err != nil {
-			return nil, err
-		}
-	}
-
 	if err := p.Credential(ctx); err != nil {
 		return nil, err
 	}
 	p.Transport()
 
 	// Apply model-compatible empty-text, search-history, and thinking filters
-	// before exchange. Reparse each selected body so later filters and optional
-	// passback-mode normalization use the preceding transformation's request state.
+	// before group cache policy and exchange. Reparse each selected body so
+	// later filters and breakpoint placement operate on the surviving content blocks.
 	if err := replaceBody(protocolanthropic.StripEmptyTextBlocks(body)); err != nil {
 		return nil, err
 	}
@@ -245,6 +229,13 @@ func Messages(ctx context.Context, p MessagePorts, in MessageInput, parsed *requ
 			}
 			p.Log(fmt.Sprintf("Provider %d: rewrote thinking.type for %s", in.ProviderID, reqModel))
 		}
+	}
+
+	// Apply group cache breakpoint placement, four-breakpoint quota enforcement,
+	// and TTL rewriting against the resolved upstream model after content
+	// filtering so injected breakpoints never land on blocks removed by filters.
+	if err := replaceBody(p.CachePolicy(ctx, body, reqModel)); err != nil {
+		return nil, err
 	}
 
 	var resp *ExchangeResponse

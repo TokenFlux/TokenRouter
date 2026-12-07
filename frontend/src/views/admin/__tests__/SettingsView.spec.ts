@@ -702,8 +702,6 @@ const baseSettingsResponse = {
   enable_claude_oauth_system_prompt_injection: true,
   claude_oauth_system_prompt: '',
   claude_oauth_system_prompt_blocks: '',
-  enable_anthropic_cache_ttl_1h_injection: false,
-  rewrite_message_cache_control: false,
   enable_client_dateline_normalization: true,
   antigravity_user_agent_version: '',
   openai_codex_user_agent: '',
@@ -1872,52 +1870,6 @@ describe('admin SettingsView payment visible method controls', () => {
     expect(updateSettings).toHaveBeenCalledWith(
       expect.objectContaining({
         affiliate_admin_recharge_enabled: true,
-      }),
-    )
-  })
-
-  // Anthropic one-hour cache TTL injection loads as enabled from the server. A
-  // form submission retains that enabled value in the outgoing gateway settings
-  // payload.
-  it('submits Anthropic cache TTL injection gateway setting', async () => {
-    getSettings.mockResolvedValueOnce({
-      ...baseSettingsResponse,
-      enable_anthropic_cache_ttl_1h_injection: true,
-    })
-
-    const wrapper = mountView()
-
-    await flushPromises()
-    await wrapper.find('form').trigger('submit.prevent')
-    await flushPromises()
-
-    expect(updateSettings).toHaveBeenCalledTimes(1)
-    expect(updateSettings).toHaveBeenCalledWith(
-      expect.objectContaining({
-        enable_anthropic_cache_ttl_1h_injection: true,
-      }),
-    )
-  })
-
-  // Message cache-control rewriting loads as enabled in the persisted settings
-  // response. Submitting the loaded form includes that switch in the bulk
-  // gateway settings payload.
-  it('submits message cache_control rewrite gateway setting', async () => {
-    getSettings.mockResolvedValueOnce({
-      ...baseSettingsResponse,
-      rewrite_message_cache_control: true,
-    })
-
-    const wrapper = mountView()
-
-    await flushPromises()
-    await wrapper.find('form').trigger('submit.prevent')
-    await flushPromises()
-
-    expect(updateSettings).toHaveBeenCalledTimes(1)
-    expect(updateSettings).toHaveBeenCalledWith(
-      expect.objectContaining({
-        rewrite_message_cache_control: true,
       }),
     )
   })

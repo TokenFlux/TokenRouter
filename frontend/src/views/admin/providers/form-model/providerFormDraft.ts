@@ -178,8 +178,6 @@ export function createProviderFormDraft(mode: ProviderFormMode = 'edit') {
     tlsFingerprintProfileId: ref<number | null>(null), // Selected TLS fingerprint profile.
     tlsFingerprintRouterId: ref<number | null>(null), // Selected TLS fingerprint router.
     sessionIdMaskingEnabled: ref(false), // Anthropic session masking switch.
-    cacheTTLOverrideEnabled: ref(false), // Anthropic cache duration override.
-    cacheTTLOverrideTarget: ref<string>('5m'), // Requested cache lifetime label.
     customBaseUrlEnabled: ref(false), // Anthropic relay address switch.
     customBaseUrl: ref(''), // Anthropic custom relay address.
     openaiPassthroughEnabled: ref(false), // OpenAI direct forwarding switch.
@@ -272,8 +270,6 @@ export function resetAnthropicOAuthControlDraft(draft: ProviderFormDraft) {
   draft.rpmStickyBuffer.value = null
   draft.userMsgQueueMode.value = ''
   draft.sessionIdMaskingEnabled.value = false
-  draft.cacheTTLOverrideEnabled.value = false
-  draft.cacheTTLOverrideTarget.value = '5m'
   draft.customBaseUrlEnabled.value = false
   draft.customBaseUrl.value = ''
 }

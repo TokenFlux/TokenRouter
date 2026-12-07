@@ -151,16 +151,10 @@ type PayerSnapshot struct {
 
 // ProviderSnapshot captures provider classification, billing policy, and quota-notification data.
 type ProviderSnapshot struct {
-	// CacheTTLOverrideEnabled and CacheTTLOverrideTarget describe provider cache
-	// category policy read after Input.CacheOverrideTarget. An enabled provider
-	// policy wins even with a blank target, suppressing global injection lookup.
-	CacheTTLOverrideEnabled    bool    // provider TTL override enabled
-	CacheTTLOverrideTarget     string  // selected cache TTL bucket
-	AnthropicOAuthOrSetupToken bool    // Anthropic injection eligibility
-	Platform                   string  // executing provider platform
-	ID                         int64   // executing provider identifier
-	Type                       string  // captured provider category
-	RateMultiplier             float64 // provider cost multiplier
+	Platform       string  // executing provider platform
+	ID             int64   // executing provider identifier
+	Type           string  // captured provider category
+	RateMultiplier float64 // provider cost multiplier
 	// OpenAI, OAuthLike, QuotaEligible, and HasQuotaLimit retain independent
 	// classification and quota inputs for tier exceptions and provider usage updates.
 	// OpenAI identifies the platform; OAuthLike identifies its credential lifecycle.
@@ -250,9 +244,8 @@ type Input struct {
 	// ClientSessionID: explicit client session identifier.
 	InboundEndpoint, UpstreamEndpoint, UserAgent, IPAddress, ClientSessionID string
 	// RequestID: diagnostic request identifier. RequestPayloadHash: settlement fingerprint evidence.
-	// CacheOverrideTarget: captured cache category override.
-	RequestID, RequestPayloadHash, CacheOverrideTarget string
-	RequestedReasoningEffort                           *string // captured original request effort
+	RequestID, RequestPayloadHash string
+	RequestedReasoningEffort      *string // captured original request effort
 	// ForceCacheBilling: sticky-switch cache adjustment. QuotaUpdates: caller quota capability.
 	// CyberBlocked: Cyber usage classification. NativeCompactionV2: native compaction observation.
 	// These four flags remain in the same captured Input so protocol recording and
@@ -394,14 +387,6 @@ type Effects interface {
 	Settled(SettlementInput, *billing.UsageBillingApplyResult)
 }
 
-// CacheInjectionPolicy reads the Anthropic one-hour cache TTL injection setting.
-type CacheInjectionPolicy interface {
-	// IsAnthropicCacheTTL1hInjectionEnabled reports whether the global injection
-	// setting applies. Recorder reads it only after captured and provider-specific
-	// overrides are absent and Anthropic OAuth/setup-token eligibility is present.
-	IsAnthropicCacheTTL1hInjectionEnabled(context.Context) bool
-}
-
 // BillingEvent contains fields for the billing log adapter.
 type BillingEvent struct {
 	// Kind: billing diagnostic category. Component: emitting service component.
@@ -431,9 +416,6 @@ type Dependencies struct {
 	// Emit receives structured missing-price and tier observations synchronously; nil
 	// skips these diagnostic events while the recorder continues its completion work.
 	Emit func(BillingEvent) // structured billing diagnostic observer
-	// CacheInjection is consulted only after captured and provider overrides are
-	// absent; nil leaves eligible Anthropic providers without this global TTL adjustment.
-	CacheInjection CacheInjectionPolicy // global cache injection reader
 	// Calculator supplies the required pricing implementation for recording calls;
 	// NewRecorder stores it directly, so callers bind it before calculating usage costs.
 	Calculator *billing.Calculator // shared billing cost calculator
@@ -490,7 +472,6 @@ type RecorderOptions struct {
 type Recorder struct {
 	requestRecords    func(telemetry.RequestRecord) // related request record observer
 	emit              func(BillingEvent)            // structured billing event observer
-	cacheInjection    CacheInjectionPolicy          // global cache injection reader
 	billingService    *billing.Calculator           // shared billing cost calculator
 	resolver          *billing.PriceResolver        // shared effective price resolver
 	stats             ProviderStats                 // alternate provider cost resolver
@@ -528,7 +509,6 @@ func NewRecorder(d Dependencies, o RecorderOptions) *Recorder {
 	return &Recorder{
 		requestRecords:    d.RequestRecords,
 		emit:              d.Emit,
-		cacheInjection:    d.CacheInjection,
 		billingService:    d.Calculator,
 		resolver:          d.Prices,
 		stats:             d.ProviderStats,

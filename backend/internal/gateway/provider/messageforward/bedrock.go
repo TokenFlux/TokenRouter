@@ -81,11 +81,13 @@ func (r *Runtime) bedrock(
 		return nil, err
 	}
 	body = stripAnthropicWireEffortIfMatched(ctx, provider, body, reqModel)
-	// Rewrite ephemeral cache lifetimes before Bedrock sanitization so Claude 4.5+
-	// routes retain 1h while older non-TTL Bedrock models strip unsupported TTL fields.
-	if gatewayprovider.ShouldForceClaude1hCache(ctx, provider, mappedModel, reqModel) {
-		body = anthropic.InjectAnthropicCacheControlTTL1h(body)
-	}
+	// Apply group prompt-cache breakpoint and TTL rules before Bedrock
+	// sanitization so Claude 4.5+ routes retain 1h while older non-TTL Bedrock
+	// models strip unsupported TTL fields.
+	body = gatewayprovider.ApplyAnthropicCachePolicy(ctx, provider, body, gatewayprovider.AnthropicCachePolicyOptions{
+		Origin: gatewayprovider.AnthropicCacheOriginNative,
+		Models: []string{mappedModel, reqModel},
+	})
 	if mappedModel != reqModel {
 		logging.LegacyPrintf("service.gateway", "[Bedrock] Model mapping: %s -> %s (provider: %s)", reqModel, mappedModel, provider.Record.Name)
 	}

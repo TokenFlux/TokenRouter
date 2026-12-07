@@ -505,7 +505,7 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	antigravity := provideAntigravityForward(providerExecutionProviderStore, antigravityTokenSource, antigravityRetry, antigravityErrorObserver, transportClient, runtimeReaders, gatewayCache, cfg, appGatewayRequestActivity, geminiToolCalls)
 	antigravityExecutor := provideAntigravityExecutor(antigravity)
 	appGatewayBillingRates := provideGatewayBillingRates(groupRateStore, cfg)
-	gatewayCompletionRecorders := ProvideGatewayCompletionRecorders(service, appGatewayBillingRates, calculator, priceResolver, settlementStore, usageLogRepository, pricingConfigService, eligibility, deferredService, balanceNotifyService, apiKeyService, providerStore, appProviderHealthRuntime, gatewayRuntimeSettings, tasks, cfg)
+	gatewayCompletionRecorders := ProvideGatewayCompletionRecorders(service, appGatewayBillingRates, calculator, priceResolver, settlementStore, usageLogRepository, pricingConfigService, eligibility, deferredService, balanceNotifyService, apiKeyService, providerStore, appProviderHealthRuntime, tasks, cfg)
 	usageRecordWorkerPool := provideUsageRecordWorkerPool(cfg)
 	userMsgQueueCache := rediscache3.NewUserMsgQueueCache(redisClient)
 	userMessageQueueService := provideMessageQueue(userMsgQueueCache, rpmCache, cfg)

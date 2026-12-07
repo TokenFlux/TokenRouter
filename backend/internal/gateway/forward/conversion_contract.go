@@ -75,18 +75,18 @@ type ConvertedMessagesPorts interface {
 	// preparation to converted Messages bytes when OAuth mimicry is enabled.
 	// Implementations retain tool-name restoration state for ReadConverted.
 	Mimic(context.Context, []byte, json.RawMessage, string) []byte
-	// CacheLimit enforces Anthropic total cache-control breakpoint limits after
-	// optional OAuth mimicry and before Build injects one-hour cache lifetimes.
-	// In-limit payloads return unchanged, and returned bytes feed Build directly.
-	CacheLimit([]byte) []byte
+	// CachePolicy applies group Anthropic prompt-cache breakpoint placement,
+	// four-breakpoint limit enforcement, and ephemeral TTL rewriting after
+	// optional OAuth mimicry and before Build constructs the upstream request.
+	CachePolicy(context.Context, []byte, string) []byte
 	// Credential resolves and stores provider authentication (OAuth, Setup Token,
 	// API Key, Vertex token, or Bedrock SigV4/API-key credentials) before Build.
 	// Resolution errors stop conversion before building or sending the request.
 	Credential(context.Context) error
 	// Build applies final model-attribute parameters, wire effort stripping, and
-	// 1h cache TTL injection before constructing the Anthropic, Vertex, or Bedrock
-	// HTTP request. Returned wire bytes supply fast-tier speed attribution only
-	// when the target platform supports Anthropic fast mode.
+	// fallback group prompt-cache policy before constructing the Anthropic,
+	// Vertex, or Bedrock HTTP request. Returned wire bytes supply fast-tier speed
+	// attribution only when the target platform supports Anthropic fast mode.
 	Build(context.Context, []byte, string, bool, bool) ([]byte, error)
 	// Send dispatches the request retained by Build and returns response status
 	// and cleanup handles. Transport errors close any returned body before

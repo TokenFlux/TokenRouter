@@ -291,12 +291,6 @@ export interface Provider {
   // fifteen-minute interval.
   session_id_masking_enabled?: boolean | null // Session identifier masking switch.
 
-  // cache_ttl_override_enabled and cache_ttl_override_target select forced cache
-  // lifetimes for Anthropic OAuth and Setup Token providers; the switch activates
-  // substitution with the configured target lifetime.
-  cache_ttl_override_enabled?: boolean | null // Forced cache TTL switch.
-  cache_ttl_override_target?: string | null // Forced cache TTL value.
-
   // custom_base_url_enabled and custom_base_url select a relay destination for Anthropic
   // OAuth and Setup Token providers; the switch controls whether the configured relay URL
   // applies.

@@ -1754,9 +1754,7 @@ func TestGatewayService_ForceClaude1hCache_ConversionRewritesOAuthMimicOnly(t *t
 					Header:     http.Header{"Content-Type": {"text/event-stream"}},
 					Body:       io.NopCloser(strings.NewReader(upstreamSSE)),
 				}}
-				settingService := newRuntimeSettingsFixture(&gatewayTTLSettingRepo{data: map[string]string{
-					gateway.SettingKeyEnableAnthropicCacheTTL1hInjection: "false",
-				}})
+				settingService := newRuntimeSettingsFixture(&gatewayTTLSettingRepo{data: map[string]string{}})
 				executor := newHTTPRuntimeFixture(&messageforward.Options{
 					Configured: true, PreserveContentType: true, ResponseReadLimit: 134217728, MaxLineSize: defaultMaxLineSize,
 				}, messageforward.Dependencies{
@@ -1819,6 +1817,82 @@ func TestGatewayService_ForceClaude1hCache_ConversionRewritesOAuthMimicOnly(t *t
 
 			apiKeyForcedBody := runConversion(apiKeyTarget, true)
 			require.NotContains(t, string(apiKeyForcedBody), "cache_control")
+
+			runGroupConversion := func(target *gatewayprovider.ExecutionProvider, group *routing.Group, force1h bool) ([]byte, http.Header) {
+				transport := &anthropicHTTPUpstreamRecorder{resp: &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": {"text/event-stream"}},
+					Body:       io.NopCloser(strings.NewReader(upstreamSSE)),
+				}}
+				settingService := newRuntimeSettingsFixture(&gatewayTTLSettingRepo{data: map[string]string{}})
+				executor := newHTTPRuntimeFixture(&messageforward.Options{
+					Configured: true, PreserveContentType: true, ResponseReadLimit: 134217728, MaxLineSize: defaultMaxLineSize,
+				}, messageforward.Dependencies{
+					Transport: transport,
+					Settings:  settingService,
+					Deferred:  &providercore.DeferredService{},
+				}, nil)
+
+				ctx := gatewayprovider.WithAPIKeyForceClaude1hCache(context.Background(), force1h)
+				ctx = requeststate.WithGroup(ctx, group)
+				recorder := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(recorder)
+				c.Request = httptest.NewRequestWithContext(ctx, http.MethodPost, proto.path, nil)
+				c.Request.Header.Set("User-Agent", "openai-node/4.0.0")
+
+				var err error
+				if proto.name == "responses" {
+					_, err = executor.ForwardConverted(ctx, c, target, protocolcore.ProtocolOpenAIResponses, proto.body)
+				} else {
+					_, err = executor.ForwardConverted(ctx, c, target, protocolcore.ProtocolOpenAIChatCompletions, proto.body)
+				}
+				require.NoError(t, err)
+				return transport.lastBody, transport.lastReq.Header
+			}
+
+			explicitGroup := &routing.Group{
+				ID:                             11,
+				Name:                           "claude-converted-explicit",
+				Status:                         billing.StatusActive,
+				Hydrated:                       true,
+				AnthropicCacheBreakpointPolicy: routing.GroupAnthropicCacheBreakpointPolicyConvertedOnly,
+				AnthropicCacheBreakpointMode:   routing.GroupAnthropicCacheBreakpointModeExplicit,
+				AnthropicCacheTTLPolicy:        routing.GroupAnthropicCacheTTLPolicyFollowRequest,
+			}
+			explicitBody, _ := runGroupConversion(apiKeyTarget, explicitGroup, false)
+			require.Equal(t, "ephemeral", gjson.GetBytes(explicitBody, "tools.0.cache_control.type").String())
+			require.False(t, gjson.GetBytes(explicitBody, "tools.0.cache_control.ttl").Exists())
+			require.Equal(t, "ephemeral", gjson.GetBytes(explicitBody, "system.0.cache_control.type").String())
+			require.Equal(t, "ephemeral", gjson.GetBytes(explicitBody, "messages.0.content.0.cache_control.type").String())
+
+			topLevel1hGroup := &routing.Group{
+				ID:                             12,
+				Name:                           "claude-converted-top-level-1h",
+				Status:                         billing.StatusActive,
+				Hydrated:                       true,
+				AnthropicCacheBreakpointPolicy: routing.GroupAnthropicCacheBreakpointPolicyConvertedOnly,
+				AnthropicCacheBreakpointMode:   routing.GroupAnthropicCacheBreakpointModeTopLevel,
+				AnthropicCacheTTLPolicy:        routing.GroupAnthropicCacheTTLPolicy1h,
+			}
+			topLevelBody, _ := runGroupConversion(apiKeyTarget, topLevel1hGroup, false)
+			require.Equal(t, "ephemeral", gjson.GetBytes(topLevelBody, "cache_control.type").String())
+			require.Equal(t, "1h", gjson.GetBytes(topLevelBody, "cache_control.ttl").String())
+			require.False(t, gjson.GetBytes(topLevelBody, "tools.0.cache_control").Exists())
+
+			force5mGroup := &routing.Group{
+				ID:                             13,
+				Name:                           "claude-converted-force-5m",
+				Status:                         billing.StatusActive,
+				Hydrated:                       true,
+				AnthropicCacheBreakpointPolicy: routing.GroupAnthropicCacheBreakpointPolicyConvertedOnly,
+				AnthropicCacheBreakpointMode:   routing.GroupAnthropicCacheBreakpointModeExplicit,
+				AnthropicCacheTTLPolicy:        routing.GroupAnthropicCacheTTLPolicy5m,
+			}
+			force5mBody, _ := runGroupConversion(apiKeyTarget, force5mGroup, true)
+			require.Equal(t, "ephemeral", gjson.GetBytes(force5mBody, "tools.0.cache_control.type").String())
+			require.False(t, gjson.GetBytes(force5mBody, "tools.0.cache_control.ttl").Exists())
+			require.Equal(t, "ephemeral", gjson.GetBytes(force5mBody, "messages.0.content.0.cache_control.type").String())
+			require.False(t, gjson.GetBytes(force5mBody, "messages.0.content.0.cache_control.ttl").Exists())
 		})
 	}
 }
@@ -1912,8 +1986,7 @@ func TestRuntime_SignatureRectifierRemembersRejectedSignaturesAndPreservesPrefix
 	}
 
 	settingsSvc := newRuntimeSettingsFixture(&gatewayTTLSettingRepo{data: map[string]string{
-		gateway.SettingKeyRectifierSettings:                  rectifierJSON,
-		gateway.SettingKeyEnableAnthropicCacheTTL1hInjection: "false",
+		gateway.SettingKeyRectifierSettings: rectifierJSON,
 	}})
 	cfg := &messageforward.Options{Configured: true, PreserveContentType: true, ResponseReadLimit: 134217728, MaxLineSize: defaultMaxLineSize}
 	svc := newHTTPRuntimeFixture(cfg, messageforward.Dependencies{
@@ -2070,8 +2143,7 @@ func TestRuntime_SlowSignatureErrorAfterKeepaliveCommitRecoversOnRetry(t *testin
 			},
 		}
 		settingsSvc := newRuntimeSettingsFixture(&gatewayTTLSettingRepo{data: map[string]string{
-			gateway.SettingKeyRectifierSettings:                  rectifierJSON,
-			gateway.SettingKeyEnableAnthropicCacheTTL1hInjection: "false",
+			gateway.SettingKeyRectifierSettings: rectifierJSON,
 		}})
 		cfg := &messageforward.Options{Configured: true, PreserveContentType: true, ResponseReadLimit: 134217728, MaxLineSize: defaultMaxLineSize}
 		svc := newHTTPRuntimeFixture(cfg, messageforward.Dependencies{
@@ -2117,4 +2189,120 @@ func TestRuntime_SlowSignatureErrorAfterKeepaliveCommitRecoversOnRetry(t *testin
 		require.Contains(t, rec.Body.String(), "event: message_stop")
 		require.NotContains(t, rec.Body.String(), `"type":"error"`)
 	})
+}
+
+// TestGatewayService_AnthropicAPIKeyPassthrough_ForwardCountTokensAppliesGroupCachePolicy
+// forwards count_tokens through an Anthropic API Key passthrough provider under
+// an active group cache policy. Passthrough counting must apply group breakpoint
+// injection and 1h TTL rewriting so count payloads match /v1/messages.
+func TestGatewayService_AnthropicAPIKeyPassthrough_ForwardCountTokensAppliesGroupCachePolicy(t *testing.T) {
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", nil)
+
+	body := []byte(`{"model":"claude-sonnet-4-6","system":[{"type":"text","text":"sys"}],"messages":[{"role":"user","content":[{"type":"text","text":"hello"}]}]}`)
+	parsed := &requeststate.ParsedRequest{
+		Body:  requeststate.NewRequestBodyRef(body),
+		Model: "claude-sonnet-4-6",
+	}
+
+	upstream := &anthropicHTTPUpstreamRecorder{
+		resp: &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"input_tokens":55}`)),
+		},
+	}
+
+	cfg := &messageforward.Options{Configured: true, PreserveContentType: true, ResponseReadLimit: 134217728, MaxLineSize: defaultMaxLineSize}
+	svc := newHTTPRuntimeFixture(
+		cfg, messageforward.Dependencies{Transport: upstream, Health: newPartialHealthFixture()}, compileResponseHeaderFilter(cfg),
+	)
+
+	provider := &gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{
+			LoadLocation: time.LoadLocation,
+			ID:           103,
+			Name:         "anthropic-apikey-pass-count-cache",
+			Platform:     capability.PlatformAnthropic,
+			Type:         capability.ProviderTypeAPIKey,
+			Concurrency:  1,
+			Credentials:  map[string]any{"api_key": "upstream-anthropic-key", "base_url": "https://api.anthropic.com"},
+			Extra:        map[string]any{"anthropic_passthrough": true},
+			Status:       billing.StatusActive,
+			Schedulable:  true,
+		},
+	}
+
+	ctx := requeststate.WithGroup(context.Background(), &routing.Group{
+		ID:                             21,
+		Status:                         billing.StatusActive,
+		Hydrated:                       true,
+		AnthropicCacheBreakpointPolicy: routing.GroupAnthropicCacheBreakpointPolicyInjectIfMissing,
+		AnthropicCacheBreakpointMode:   routing.GroupAnthropicCacheBreakpointModeExplicit,
+		AnthropicCacheTTLPolicy:        routing.GroupAnthropicCacheTTLPolicy1h,
+	})
+	err := svc.ForwardCountTokens(ctx, c, provider, parsed)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "1h", gjson.GetBytes(upstream.lastBody, "system.0.cache_control.ttl").String())
+	require.Equal(t, "1h", gjson.GetBytes(upstream.lastBody, "messages.0.content.0.cache_control.ttl").String())
+}
+
+// TestGatewayService_Forward_AppliesCachePolicyAfterSearchHistoryFilter sends a
+// Messages request whose final message ends with a synthetic web-search result
+// stripped by FilterSearchHistory. CachePolicy must run after search filtering
+// so the surviving text block receives the explicit message breakpoint.
+func TestGatewayService_Forward_AppliesCachePolicyAfterSearchHistoryFilter(t *testing.T) {
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+	body := []byte(`{"model":"claude-sonnet-4-6","max_tokens":128,"stream":false,"messages":[{"role":"assistant","content":[{"type":"text","text":"summary"},{"type":"web_search_tool_result","tool_use_id":"srvtoolu_ws_deadbeef","content":[]}]}]}`)
+	parsed := &requeststate.ParsedRequest{
+		Body:   requeststate.NewRequestBodyRef(body),
+		Model:  "claude-sonnet-4-6",
+		Stream: false,
+	}
+
+	upstream := &anthropicHTTPUpstreamRecorder{
+		resp: &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}, "x-request-id": []string{"rid-search-order"}},
+			Body:       io.NopCloser(strings.NewReader(`{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":10,"output_tokens":2}}`)),
+		},
+	}
+
+	cfg := &messageforward.Options{Configured: true, ResponseReadLimit: 134217728, MaxLineSize: defaultMaxLineSize}
+	svc := newHTTPRuntimeFixture(
+		cfg, messageforward.Dependencies{Transport: upstream, Health: newPartialHealthFixture()}, compileResponseHeaderFilter(cfg),
+	)
+
+	provider := &gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{
+			LoadLocation: time.LoadLocation,
+			ID:           104,
+			Name:         "anthropic-apikey-search-order",
+			Platform:     capability.PlatformAnthropic,
+			Type:         capability.ProviderTypeAPIKey,
+			Concurrency:  1,
+			Credentials:  map[string]any{"api_key": "upstream-anthropic-key", "base_url": "https://api.anthropic.com"},
+			Status:       billing.StatusActive,
+			Schedulable:  true,
+		},
+	}
+
+	ctx := requeststate.WithGroup(context.Background(), &routing.Group{
+		ID:                             22,
+		Status:                         billing.StatusActive,
+		Hydrated:                       true,
+		AnthropicCacheBreakpointPolicy: routing.GroupAnthropicCacheBreakpointPolicyInjectIfMissing,
+		AnthropicCacheBreakpointMode:   routing.GroupAnthropicCacheBreakpointModeExplicit,
+		AnthropicCacheTTLPolicy:        routing.GroupAnthropicCacheTTLPolicyFollowRequest,
+	})
+	_, err := svc.Forward(ctx, c, provider, parsed)
+	require.NoError(t, err)
+	require.Equal(t, 1, len(gjson.GetBytes(upstream.lastBody, "messages.0.content").Array()))
+	require.Equal(t, "summary", gjson.GetBytes(upstream.lastBody, "messages.0.content.0.text").String())
+	require.Equal(t, "ephemeral", gjson.GetBytes(upstream.lastBody, "messages.0.content.0.cache_control.type").String())
 }

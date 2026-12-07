@@ -90,21 +90,17 @@ func (f *fakeConvertedAnthropicPorts) FilterSearch(body []byte, _ string) []byte
 	return body
 }
 
-// CacheLimit records Anthropic cache breakpoint enforcement and runs EnforceCacheControlLimit.
-func (f *fakeConvertedAnthropicPorts) CacheLimit(body []byte) []byte {
-	f.phases = append(f.phases, "cache_limit")
-	return anthropicupstream.EnforceCacheControlLimit(body)
-}
-
 // PrepareModel records model-attribute preparation in f.phases and returns body unchanged.
 func (f *fakeConvertedAnthropicPorts) PrepareModel(_ context.Context, body []byte, _ string) ([]byte, error) {
 	f.phases = append(f.phases, "prepare_model")
 	return body, nil
 }
 
-// CacheTTL records 1h cache TTL evaluation and injects 1h when f.force1h is set.
-func (f *fakeConvertedAnthropicPorts) CacheTTL(_ context.Context, body []byte, _ string) []byte {
-	f.phases = append(f.phases, "cache_ttl")
+// CachePolicy records Anthropic cache policy execution, enforces the four-slot
+// limit, and injects 1h TTLs when f.force1h is set.
+func (f *fakeConvertedAnthropicPorts) CachePolicy(_ context.Context, body []byte, _ string) []byte {
+	f.phases = append(f.phases, "cache_policy")
+	body = anthropicupstream.EnforceCacheControlLimit(body)
 	if f.force1h {
 		return anthropicupstream.InjectAnthropicCacheControlTTL1h(body)
 	}
@@ -215,9 +211,10 @@ func (*fakeConvertedAnthropicPorts) ConvertedOutputOptions(*http.Response, proto
 
 // TestForwardConvertedAnthropic_OrderCacheTTLSigRetryAndCarrierDispatch
 // exercises ForwardConvertedAnthropic across Responses and Chat inputs
-// alongside strict Mimic -> CacheLimit -> PrepareModel -> CacheTTL ordering.
-// It also confirms cross-Claude-model signature 400 lossless stripping retries
-// and DropTemperature dialect rules on compatible passback endpoints.
+// alongside strict Mimic -> FilterSearch -> PrepareModel -> CachePolicy
+// ordering. It also confirms cross-Claude-model signature 400 lossless
+// stripping retries and DropTemperature dialect rules on compatible passback
+// endpoints.
 func TestForwardConvertedAnthropic_OrderCacheTTLSigRetryAndCarrierDispatch(t *testing.T) {
 	t.Run("oauth_mimic_cache_limit_prepare_model_1h_ttl_and_signature_400_retry", func(t *testing.T) {
 		carrier, err := ir.FormatCarrier(ir.Carrier{
@@ -254,11 +251,11 @@ func TestForwardConvertedAnthropic_OrderCacheTTLSigRetryAndCarrierDispatch(t *te
 		require.Equal(t, 1, ports.sigRetries)
 		require.Len(t, ports.sentBodies, 2)
 
-		// Verify strict Mimic -> CacheLimit -> PrepareModel -> CacheTTL order on both dispatches.
+		// Verify strict Mimic -> FilterSearch -> PrepareModel -> CachePolicy order on both dispatches.
 		require.Equal(t, []string{
-			"mimic", "filter_search", "cache_limit", "prepare_model", "cache_ttl", "send",
+			"mimic", "filter_search", "prepare_model", "cache_policy", "send",
 			"observe_sig_retry",
-			"mimic", "filter_search", "cache_limit", "prepare_model", "cache_ttl", "send",
+			"mimic", "filter_search", "prepare_model", "cache_policy", "send",
 		}, ports.phases)
 
 		// Both dispatches carry the 1h TTL injected onto Mimic's tools breakpoint;
