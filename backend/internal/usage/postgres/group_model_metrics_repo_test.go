@@ -2,19 +2,73 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/lib/pq"
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
+	"github.com/TokenFlux/TokenRouter/internal/settings/preaggregation"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
 // group_model_metrics_repo_test.go checks accumulator weighted averages,
-// nil handling for zero-sample metrics, and SQL expectations for group-model
-// rollup rebuilding and raw fallback queries.
+// nil handling for zero-sample metrics, SQL expectations for group-model
+// rollup rebuilding, raw head span caps, independent raw-edge timeouts, and
+// raw fallback queries.
+
+// groupModelMetricsInterceptExecutor intercepts selected QueryContext calls
+// while forwarding other SQL operations to an underlying sqlExecutor. Tests use
+// it to simulate lib/pq statement-cancellation errors after a child context
+// deadline expires without altering production store code.
+type groupModelMetricsInterceptExecutor struct {
+	base    sqlExecutor                                                                   // fallback SQL executor
+	onQuery func(ctx context.Context, query string, args ...any) (*sql.Rows, error, bool) // optional query hook
+}
+
+// ExecContext forwards write statements directly to the underlying executor.
+func (e *groupModelMetricsInterceptExecutor) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	return e.base.ExecContext(ctx, query, args...)
+}
+
+// QueryContext invokes onQuery when configured and delegates unhandled queries
+// to the underlying executor.
+func (e *groupModelMetricsInterceptExecutor) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if e.onQuery != nil {
+		if rows, err, handled := e.onQuery(ctx, query, args...); handled {
+			return rows, err
+		}
+	}
+	return e.base.QueryContext(ctx, query, args...)
+}
+
+// groupModelMetricsTestColumns returns the eleven result columns shared by
+// group-model rollup and raw queries in test fixtures.
+func groupModelMetricsTestColumns() []string {
+	return []string{
+		"bucket_key", "sample_count", "input_tokens", "cache_creation_tokens",
+		"cache_read_tokens", "ttft_sum_ms", "ttft_sample_count",
+		"tps_sum", "tps_sample_count", "duration_sum_ms", "duration_sample_count",
+	}
+}
+
+// newEnabledGroupModelMetricsStore builds a Store with usage pre-aggregation
+// enabled for hybrid rollup-and-edge unit tests.
+func newEnabledGroupModelMetricsStore(exec sqlExecutor) *Store {
+	return &Store{
+		sql: exec,
+		preAggregation: preaggregation.NewPreAggregationSettingsService(nil, &preaggregation.Options{
+			Usage: preaggregation.UsageOptions{Enabled: true, IntervalSeconds: 60},
+		}),
+		calendar: timezone.NewCalendar(time.UTC),
+	}
+}
 
 // TestBuildGroupModelMetricsResultComputesWeightedAverages merges two buckets
 // with different token and request weights and checks that period averages are
@@ -144,4 +198,202 @@ func TestGetGroupModelMetricsFallsBackToRawWithoutPreAggregation(t *testing.T) {
 	require.InDelta(t, 65.0, *result.Points[0].AvgTPS, 0.01)
 	require.InDelta(t, 40.0, *result.Points[0].AvgCacheHitRate, 0.01)
 	require.InDelta(t, 2000.0, *result.Points[0].AvgDurationMs, 0.01)
+}
+
+// TestGetGroupModelMetricsSkipsOversizedRawHeadAndKeepsTail queries a thirty-day
+// window when model-metrics backfill covers only the recent seven days. It
+// verifies that the multi-day uncovered head is skipped while the rollup and
+// active-hour raw tail merge cleanly.
+func TestGetGroupModelMetricsSkipsOversizedRawHeadAndKeepsTail(t *testing.T) {
+	db, mock := newSQLMock(t)
+	store := newEnabledGroupModelMetricsStore(db)
+	start := time.Date(2026, 11, 8, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+	coverage := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	watermark := time.Date(2026, 12, 7, 20, 30, 0, 0, time.UTC)
+	rollupEnd := time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)
+
+	mock.ExpectQuery("(?s)SELECT live_watermark, model_metrics_coverage_start").
+		WillReturnRows(sqlmock.NewRows([]string{"live_watermark", "model_metrics_coverage_start"}).
+			AddRow(watermark, coverage))
+	mock.ExpectQuery("(?s)FROM usage_group_model_metrics_hourly").
+		WithArgs(int64(60), sqlmock.AnyArg(), coverage, rollupEnd, "UTC").
+		WillReturnRows(sqlmock.NewRows(groupModelMetricsTestColumns()).AddRow(
+			"2026-12-06", int64(10), int64(200), int64(0),
+			int64(800), int64(5000), int64(10),
+			600.0, int64(10), int64(20000), int64(10),
+		))
+	mock.ExpectQuery("(?s)FROM usage_logs ul").
+		WithArgs(int64(60), sqlmock.AnyArg(), rollupEnd, end, "UTC").
+		WillReturnRows(sqlmock.NewRows(groupModelMetricsTestColumns()).AddRow(
+			"2026-12-07", int64(2), int64(100), int64(0),
+			int64(100), int64(600), int64(2),
+			140.0, int64(2), int64(2000), int64(2),
+		))
+
+	result, err := store.GetGroupModelMetrics(context.Background(), usage.GroupModelMetricsQuery{
+		GroupID:     60,
+		Models:      []string{"gpt-6.2-sol"},
+		StartTime:   start,
+		EndTime:     end,
+		Granularity: "day",
+		Timezone:    "UTC",
+	})
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+	require.Equal(t, int64(12), result.Summary.SampleCount)
+	require.Len(t, result.Points, 2)
+	require.Equal(t, "2026-12-06", result.Points[0].Bucket)
+	require.Equal(t, "2026-12-07", result.Points[1].Bucket)
+}
+
+// TestGetGroupModelMetricsDegradesOnLibPQTimeoutAndRunsTailIndependently models
+// a raw head query canceled by lib/pq with SQLSTATE 57014 after hitting its
+// local timeout. It verifies that rollup metrics still return and that the raw
+// tail runs under a fresh, non-expired context.
+func TestGetGroupModelMetricsDegradesOnLibPQTimeoutAndRunsTailIndependently(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		db, mock := newSQLMock(t)
+		start := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
+		coverage := time.Date(2026, 12, 7, 4, 0, 0, 0, time.UTC)
+		watermark := time.Date(2026, 12, 7, 20, 30, 0, 0, time.UTC)
+		rollupEnd := time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)
+		end := time.Date(2026, 12, 7, 21, 0, 0, 0, time.UTC)
+
+		mock.ExpectQuery("(?s)SELECT live_watermark, model_metrics_coverage_start").
+			WillReturnRows(sqlmock.NewRows([]string{"live_watermark", "model_metrics_coverage_start"}).
+				AddRow(watermark, coverage))
+		mock.ExpectQuery("(?s)FROM usage_group_model_metrics_hourly").
+			WithArgs(int64(43), sqlmock.AnyArg(), coverage, rollupEnd, "UTC").
+			WillReturnRows(sqlmock.NewRows(groupModelMetricsTestColumns()).AddRow(
+				"2026-12-07 10:00", int64(8), int64(200), int64(0),
+				int64(600), int64(4000), int64(8),
+				400.0, int64(8), int64(16000), int64(8),
+			))
+		mock.ExpectQuery("(?s)FROM usage_logs ul").
+			WithArgs(int64(43), sqlmock.AnyArg(), rollupEnd, end, "UTC").
+			WillReturnRows(sqlmock.NewRows(groupModelMetricsTestColumns()).AddRow(
+				"2026-12-07 20:00", int64(2), int64(50), int64(0),
+				int64(150), int64(1000), int64(2),
+				120.0, int64(2), int64(4000), int64(2),
+			))
+
+		rawCalls := 0
+		var tailCtxErr error
+		exec := &groupModelMetricsInterceptExecutor{
+			base: db,
+			onQuery: func(ctx context.Context, query string, _ ...any) (*sql.Rows, error, bool) {
+				if !strings.Contains(query, "FROM usage_logs ul") {
+					return nil, nil, false
+				}
+				rawCalls++
+				if rawCalls == 1 {
+					// Block until the head edge timeout expires, then return the
+					// lib/pq statement-cancellation error that does not wrap DeadlineExceeded.
+					<-ctx.Done()
+					return nil, &pq.Error{Code: "57014", Message: "canceling statement due to user request"}, true
+				}
+				tailCtxErr = ctx.Err()
+				return nil, nil, false
+			},
+		}
+		store := newEnabledGroupModelMetricsStore(exec)
+
+		result, err := store.GetGroupModelMetrics(context.Background(), usage.GroupModelMetricsQuery{
+			GroupID:     43,
+			Models:      []string{"claude-opus-4-6"},
+			StartTime:   start,
+			EndTime:     end,
+			Granularity: "hour",
+			Timezone:    "UTC",
+		})
+		require.NoError(t, err)
+		require.NoError(t, tailCtxErr)
+		require.Equal(t, 2, rawCalls)
+		require.NoError(t, mock.ExpectationsWereMet())
+		require.Equal(t, int64(10), result.Summary.SampleCount)
+		require.Len(t, result.Points, 2)
+		require.Equal(t, "2026-12-07 10:00", result.Points[0].Bucket)
+		require.Equal(t, "2026-12-07 20:00", result.Points[1].Bucket)
+	})
+}
+
+// TestGetGroupModelMetricsPropagatesParentCancelAndDatabaseErrors checks that
+// caller cancellation and non-timeout database errors on raw edges still fail
+// the query instead of degrading silently to partial rollup data.
+func TestGetGroupModelMetricsPropagatesParentCancelAndDatabaseErrors(t *testing.T) {
+	start := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
+	coverage := time.Date(2026, 12, 7, 4, 0, 0, 0, time.UTC)
+	watermark := time.Date(2026, 12, 7, 20, 30, 0, 0, time.UTC)
+	rollupEnd := time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 12, 7, 21, 0, 0, 0, time.UTC)
+
+	t.Run("parent cancel propagates", func(t *testing.T) {
+		db, mock := newSQLMock(t)
+		parentCtx, cancelParent := context.WithCancel(context.Background())
+		defer cancelParent()
+
+		mock.ExpectQuery("(?s)SELECT live_watermark, model_metrics_coverage_start").
+			WillReturnRows(sqlmock.NewRows([]string{"live_watermark", "model_metrics_coverage_start"}).
+				AddRow(watermark, coverage))
+		mock.ExpectQuery("(?s)FROM usage_group_model_metrics_hourly").
+			WithArgs(int64(43), sqlmock.AnyArg(), coverage, rollupEnd, "UTC").
+			WillReturnRows(sqlmock.NewRows(groupModelMetricsTestColumns()).AddRow(
+				"2026-12-07 10:00", int64(4), int64(100), int64(0),
+				int64(100), int64(2000), int64(4),
+				200.0, int64(4), int64(8000), int64(4),
+			))
+
+		exec := &groupModelMetricsInterceptExecutor{
+			base: db,
+			onQuery: func(_ context.Context, query string, _ ...any) (*sql.Rows, error, bool) {
+				if !strings.Contains(query, "FROM usage_logs ul") {
+					return nil, nil, false
+				}
+				cancelParent()
+				return nil, &pq.Error{Code: "57014", Message: "canceling statement due to user request"}, true
+			},
+		}
+		store := newEnabledGroupModelMetricsStore(exec)
+
+		_, err := store.GetGroupModelMetrics(parentCtx, usage.GroupModelMetricsQuery{
+			GroupID:     43,
+			Models:      []string{"claude-opus-4-6"},
+			StartTime:   start,
+			EndTime:     end,
+			Granularity: "hour",
+			Timezone:    "UTC",
+		})
+		require.Error(t, err)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("non-timeout database error propagates", func(t *testing.T) {
+		db, mock := newSQLMock(t)
+		mock.ExpectQuery("(?s)SELECT live_watermark, model_metrics_coverage_start").
+			WillReturnRows(sqlmock.NewRows([]string{"live_watermark", "model_metrics_coverage_start"}).
+				AddRow(watermark, coverage))
+		mock.ExpectQuery("(?s)FROM usage_group_model_metrics_hourly").
+			WithArgs(int64(43), sqlmock.AnyArg(), coverage, rollupEnd, "UTC").
+			WillReturnRows(sqlmock.NewRows(groupModelMetricsTestColumns()).AddRow(
+				"2026-12-07 10:00", int64(4), int64(100), int64(0),
+				int64(100), int64(2000), int64(4),
+				200.0, int64(4), int64(8000), int64(4),
+			))
+		mock.ExpectQuery("(?s)FROM usage_logs ul").
+			WithArgs(int64(43), sqlmock.AnyArg(), start, coverage, "UTC").
+			WillReturnError(errors.New("pq: relation missing"))
+
+		store := newEnabledGroupModelMetricsStore(db)
+		_, err := store.GetGroupModelMetrics(context.Background(), usage.GroupModelMetricsQuery{
+			GroupID:     43,
+			Models:      []string{"claude-opus-4-6"},
+			StartTime:   start,
+			EndTime:     end,
+			Granularity: "hour",
+			Timezone:    "UTC",
+		})
+		require.ErrorContains(t, err, "relation missing")
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
 }

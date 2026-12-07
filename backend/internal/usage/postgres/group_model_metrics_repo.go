@@ -26,13 +26,21 @@ import (
 // Live refreshes and deletion repairs replace affected UTC hours inside the
 // analytics transaction, while independent reverse backfill populates older
 // history on upgraded installations. Reads combine covered rollup hours with
-// uncovered raw edges under a two-second raw-edge timeout, degrading to rollup
-// data when a slow raw edge times out after rollups have already succeeded.
+// bounded raw edges, giving each edge its own two-second timeout and skipping
+// multi-day uncovered heads while backfill catches up. When a local edge budget
+// expires after rollups succeed, including lib/pq statement-cancellation errors
+// that do not wrap context.DeadlineExceeded, the read degrades to rollup data
+// while still propagating caller cancellation.
 
 const (
-	// groupModelMetricsRawEdgeTimeout bounds unaggregated raw usage_logs edge
-	// queries so public marketplace browsing cannot wedge database connections.
+	// groupModelMetricsRawEdgeTimeout bounds each unaggregated raw usage_logs
+	// edge query so public marketplace browsing cannot wedge database connections.
 	groupModelMetricsRawEdgeTimeout = 2 * time.Second
+	// groupModelMetricsMaxRawHeadSpan caps how much uncovered history before
+	// model_metrics_coverage_start a hybrid read scans from raw usage_logs.
+	// Multi-day backfill gaps skip raw head scans rather than stalling each
+	// uncached marketplace request.
+	groupModelMetricsMaxRawHeadSpan = 24 * time.Hour
 )
 
 // groupModelMetricAccumulator sums additive quantities for one bucket or an
@@ -197,12 +205,15 @@ func (r *AggregationStore) replaceGroupModelMetricsHourlyInTx(ctx context.Contex
 // GetGroupModelMetrics returns local-timezone hourly or daily runtime averages
 // for one group and candidate model list across [query.StartTime, query.EndTime).
 // Completed UTC hours covered by usage_group_model_metrics_hourly are read from
-// the rollup table, while uncovered head or active-hour tails scan raw
-// usage_logs under a bounded timeout.
+// the rollup table, while short uncovered heads (at most twenty-four hours) and
+// active-hour tails scan raw usage_logs under independent two-second timeouts.
 //
-// When rollups succeed and a raw edge hits its timeout, the method returns the
-// rollup contribution rather than failing the request. Full raw fallback runs
-// when usage pre-aggregation is disabled or has no covered hours in the window.
+// When rollups succeed and a raw edge exceeds its local timeout while the
+// caller context remains active, the method logs a rate-limited fallback and
+// returns the rollup contribution rather than failing the request. Uncovered
+// heads wider than twenty-four hours are skipped while background backfill
+// catches up. Full raw fallback runs when usage pre-aggregation is disabled or
+// has no covered hours in the window.
 func (r *Store) GetGroupModelMetrics(ctx context.Context, query usage.GroupModelMetricsQuery) (*usage.GroupModelMetricsResult, error) {
 	if r == nil || r.sql == nil || query.GroupID <= 0 || len(query.Models) == 0 || !query.EndTime.After(query.StartTime) {
 		return &usage.GroupModelMetricsResult{Points: []usage.GroupModelMetricsPoint{}}, nil
@@ -224,36 +235,26 @@ func (r *Store) GetGroupModelMetrics(ctx context.Context, query usage.GroupModel
 		useRollup = false
 	}
 
-	rollupSucceeded := false
 	if useRollup {
 		if err := r.queryGroupModelMetricsRollup(ctx, query.GroupID, query.Models, window.aggregateStart, window.aggregateEnd, format, tzName, buckets); err != nil {
 			r.logUsageAnalyticsFallback("group_model_metrics_rollup", err)
 			clear(buckets)
 			useRollup = false
-		} else {
-			rollupSucceeded = true
 		}
 	}
 
 	if useRollup {
-		// Bound raw edge scans so an unaggregated head or busy active hour cannot
-		// stall marketplace requests after rollup data has already loaded.
-		rawCtx, cancel := context.WithTimeout(ctx, groupModelMetricsRawEdgeTimeout)
-		defer cancel()
-		if window.aggregateStart.After(startUTC) {
-			if err := r.queryGroupModelMetricsRaw(rawCtx, query.GroupID, query.Models, startUTC, window.aggregateStart, format, tzName, buckets); err != nil {
-				if !rollupSucceeded || !errors.Is(err, context.DeadlineExceeded) {
-					return nil, err
-				}
-				r.logUsageAnalyticsFallback("group_model_metrics_raw_head_timeout", err)
+		// Skip multi-day uncovered heads while model-metrics backfill catches up;
+		// short partial-hour or recent head gaps still scan raw usage_logs under
+		// their own timeout budget.
+		if headSpan := window.aggregateStart.Sub(startUTC); headSpan > 0 && headSpan <= groupModelMetricsMaxRawHeadSpan {
+			if err := r.queryGroupModelMetricsRawEdge(ctx, query.GroupID, query.Models, startUTC, window.aggregateStart, format, tzName, buckets, "group_model_metrics_raw_head_timeout"); err != nil {
+				return nil, err
 			}
 		}
 		if endUTC.After(window.rawTailStart) {
-			if err := r.queryGroupModelMetricsRaw(rawCtx, query.GroupID, query.Models, window.rawTailStart, endUTC, format, tzName, buckets); err != nil {
-				if !rollupSucceeded || !errors.Is(err, context.DeadlineExceeded) {
-					return nil, err
-				}
-				r.logUsageAnalyticsFallback("group_model_metrics_raw_tail_timeout", err)
+			if err := r.queryGroupModelMetricsRawEdge(ctx, query.GroupID, query.Models, window.rawTailStart, endUTC, format, tzName, buckets, "group_model_metrics_raw_tail_timeout"); err != nil {
+				return nil, err
 			}
 		}
 	} else {
@@ -263,6 +264,49 @@ func (r *Store) GetGroupModelMetrics(ctx context.Context, query usage.GroupModel
 	}
 
 	return buildGroupModelMetricsResult(buckets), nil
+}
+
+// queryGroupModelMetricsRawEdge scans one uncovered raw edge under its own
+// bounded timeout after rollup data has already loaded. When the local edge
+// budget expires while ctx remains active, including lib/pq statement
+// cancellations that do not wrap context.DeadlineExceeded, the edge degrades
+// with a rate-limited warning so callers still receive rollup metrics. Caller
+// cancellation and other database errors propagate unchanged.
+func (r *Store) queryGroupModelMetricsRawEdge(
+	ctx context.Context,
+	groupID int64,
+	models []string,
+	start, end time.Time,
+	dateFormat, tzName string,
+	dst map[string]groupModelMetricAccumulator,
+	fallbackOp string,
+) error {
+	edgeCtx, cancel := context.WithTimeout(ctx, groupModelMetricsRawEdgeTimeout)
+	defer cancel()
+	err := r.queryGroupModelMetricsRaw(edgeCtx, groupID, models, start, end, dateFormat, tzName, dst)
+	if err == nil {
+		return nil
+	}
+	if !isLocalRawEdgeTimeout(ctx, edgeCtx, err) {
+		return err
+	}
+	// Retain loaded rollup buckets when only this edge's two-second budget
+	// expired, including lib/pq SQLSTATE 57014 cancellations that do not wrap
+	// context.DeadlineExceeded.
+	r.logUsageAnalyticsFallback(fallbackOp, err)
+	return nil
+}
+
+// isLocalRawEdgeTimeout reports whether err resulted from edgeCtx hitting its
+// local timeout while parentCtx remained active. PostgreSQL drivers such as
+// lib/pq return a statement-cancellation error on timeout instead of wrapping
+// context.DeadlineExceeded, so checking edgeCtx.Err separates local edge
+// timeouts from caller cancellation and unrelated query errors.
+func isLocalRawEdgeTimeout(parentCtx, edgeCtx context.Context, err error) bool {
+	if err == nil || parentCtx.Err() != nil {
+		return false
+	}
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(edgeCtx.Err(), context.DeadlineExceeded)
 }
 
 // resolveGroupModelMetricsWindow computes the covered UTC rollup span and

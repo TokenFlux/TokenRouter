@@ -1022,7 +1022,9 @@ func (s *DashboardAggregationService) runHistoricalBackfill(ctx context.Context,
 // Each completed chunk publishes ModelMetricsCoverageStart and
 // ModelMetricsBackfillCursor before starting the next hour, respecting the same
 // ten-second budget and twenty-four-hour cap used by analytics backfill. A
-// timeout or transient error pauses without altering the main analytics phase.
+// timeout after completing at least one hour pauses quietly; first-hour budget
+// timeouts and query errors log a warning without altering the main analytics
+// phase so operators can spot stalled backfill.
 func (s *DashboardAggregationService) runModelMetricsHistoricalBackfill(ctx context.Context, state *UsageAnalyticsAggregationState, now, oldestHour time.Time) {
 	metricsRepo, ok := s.analyticsRepo.(GroupModelMetricsAggregationRepository)
 	if !ok || state == nil {
@@ -1066,10 +1068,30 @@ func (s *DashboardAggregationService) runModelMetricsHistoricalBackfill(ctx cont
 		// hour cannot overrun the shared ten-second background slice.
 		chunkCtx, cancel := context.WithTimeout(ctx, remaining)
 		chunkErr := metricsRepo.AggregateGroupModelMetricsHourlyRange(chunkCtx, chunkStart, cursor)
+		chunkContextErr := chunkCtx.Err()
 		cancel()
 		if chunkErr != nil {
-			// Leave the prior cursor intact on timeout or query error so the next
-			// scheduled round resumes from this hour without failing main analytics.
+			// Leave the prior cursor intact so the next scheduled round resumes from
+			// this hour without failing main analytics. Log first-hour timeouts and
+			// query errors so stalled backfill stays visible, while staying quiet on
+			// shutdown cancellation or normal multi-hour budget pauses.
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return
+			}
+			if errors.Is(chunkContextErr, context.DeadlineExceeded) && ctx.Err() == nil {
+				if processed == 0 {
+					s.logMessage("service.dashboard_aggregation", "[WARN] [DashboardAggregation] Model metrics backfill for hour %s exceeded the %s work budget: %v",
+						chunkStart.Format(time.RFC3339),
+						budget,
+						chunkErr,
+					)
+				}
+				return
+			}
+			s.logMessage("service.dashboard_aggregation", "[WARN] [DashboardAggregation] Model metrics backfill failed for hour %s: %v",
+				chunkStart.Format(time.RFC3339),
+				chunkErr,
+			)
 			return
 		}
 		cursor = chunkStart

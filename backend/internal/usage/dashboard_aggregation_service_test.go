@@ -3,6 +3,7 @@ package usage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -121,6 +122,13 @@ type (
 		values map[string]string // configured persisted setting text map
 	}
 )
+
+// modelMetricsAggregationRepoTestStub extends usageAnalyticsAggregationRepoTestStub
+// with configurable hourly group-model metrics backfill behavior.
+type modelMetricsAggregationRepoTestStub struct {
+	*usageAnalyticsAggregationRepoTestStub
+	modelMetricsCallback func(ctx context.Context, start, end time.Time) error // optional hourly metrics backfill hook
+}
 
 // RecomputeRange announces one repair query and blocks until its selected
 // release or context-cancellation case. The fixture is configured before its
@@ -918,6 +926,143 @@ func TestDashboardAggregationServiceRecomputeUsesCompleteAnalyticsBuckets(t *tes
 
 	require.Empty(t, analyticsRepo.aggregateCalls)
 	require.Equal(t, []aggregationRangeCall{{start: start, end: end}}, analyticsRepo.recomputeCalls)
+}
+
+// AggregateGroupModelMetricsHourlyRange invokes modelMetricsCallback when set
+// so tests can simulate slow hours, timeouts, and database failures.
+func (s *modelMetricsAggregationRepoTestStub) AggregateGroupModelMetricsHourlyRange(ctx context.Context, start, end time.Time) error {
+	if s.modelMetricsCallback != nil {
+		return s.modelMetricsCallback(ctx, start, end)
+	}
+	return nil
+}
+
+// TestRunModelMetricsHistoricalBackfillLogging checks that first-hour budget
+// timeouts and query failures emit warnings while multi-hour budget pauses and
+// parent shutdown cancellations remain quiet without corrupting saved cursors.
+func TestRunModelMetricsHistoricalBackfillLogging(t *testing.T) {
+	cursor := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	oldest := cursor.Add(-4 * time.Hour)
+
+	t.Run("logs first-hour budget timeout", func(t *testing.T) {
+		repo := &modelMetricsAggregationRepoTestStub{
+			usageAnalyticsAggregationRepoTestStub: &usageAnalyticsAggregationRepoTestStub{
+				state: UsageAnalyticsAggregationState{
+					ModelMetricsCoverageStart:  timePointer(cursor),
+					ModelMetricsBackfillCursor: timePointer(cursor),
+				},
+			},
+			modelMetricsCallback: func(ctx context.Context, _, _ time.Time) error {
+				<-ctx.Done()
+				return errors.New("pq: canceling statement due to user request")
+			},
+		}
+		var logs []string
+		svc := &DashboardAggregationService{
+			repo:           &dashboardAggregationRepoTestStub{},
+			analyticsRepo:  repo,
+			backfillBudget: 20 * time.Millisecond,
+			reporter: func(_ string, format string, args ...any) {
+				logs = append(logs, fmt.Sprintf(format, args...))
+			},
+		}
+		state := repo.state
+		svc.runModelMetricsHistoricalBackfill(context.Background(), &state, cursor, oldest)
+		require.Len(t, logs, 1)
+		require.Contains(t, logs[0], "exceeded the 20ms work budget")
+		require.Equal(t, cursor, *repo.state.ModelMetricsBackfillCursor)
+	})
+
+	t.Run("pauses quietly after completing one hour", func(t *testing.T) {
+		calls := 0
+		repo := &modelMetricsAggregationRepoTestStub{
+			usageAnalyticsAggregationRepoTestStub: &usageAnalyticsAggregationRepoTestStub{
+				state: UsageAnalyticsAggregationState{
+					ModelMetricsCoverageStart:  timePointer(cursor),
+					ModelMetricsBackfillCursor: timePointer(cursor),
+				},
+			},
+			modelMetricsCallback: func(ctx context.Context, _, _ time.Time) error {
+				calls++
+				if calls == 1 {
+					// Finish one chunk quickly so a later budget expiration models a normal pause.
+					time.Sleep(5 * time.Millisecond)
+					return nil
+				}
+				<-ctx.Done()
+				return errors.New("pq: canceling statement due to user request")
+			},
+		}
+		var logs []string
+		svc := &DashboardAggregationService{
+			repo:           &dashboardAggregationRepoTestStub{},
+			analyticsRepo:  repo,
+			backfillBudget: 30 * time.Millisecond,
+			reporter: func(_ string, format string, args ...any) {
+				logs = append(logs, fmt.Sprintf(format, args...))
+			},
+		}
+		state := repo.state
+		svc.runModelMetricsHistoricalBackfill(context.Background(), &state, cursor, oldest)
+		require.Empty(t, logs)
+		require.Equal(t, cursor.Add(-time.Hour), *repo.state.ModelMetricsBackfillCursor)
+	})
+
+	t.Run("logs non-timeout query error", func(t *testing.T) {
+		repo := &modelMetricsAggregationRepoTestStub{
+			usageAnalyticsAggregationRepoTestStub: &usageAnalyticsAggregationRepoTestStub{
+				state: UsageAnalyticsAggregationState{
+					ModelMetricsCoverageStart:  timePointer(cursor),
+					ModelMetricsBackfillCursor: timePointer(cursor),
+				},
+			},
+			modelMetricsCallback: func(_ context.Context, _, _ time.Time) error {
+				return errors.New("pq: relation missing")
+			},
+		}
+		var logs []string
+		svc := &DashboardAggregationService{
+			repo:           &dashboardAggregationRepoTestStub{},
+			analyticsRepo:  repo,
+			backfillBudget: time.Second,
+			reporter: func(_ string, format string, args ...any) {
+				logs = append(logs, fmt.Sprintf(format, args...))
+			},
+		}
+		state := repo.state
+		svc.runModelMetricsHistoricalBackfill(context.Background(), &state, cursor, oldest)
+		require.Len(t, logs, 1)
+		require.Contains(t, logs[0], "Model metrics backfill failed")
+		require.Contains(t, logs[0], "relation missing")
+	})
+
+	t.Run("stays quiet on parent cancellation", func(t *testing.T) {
+		parentCtx, cancel := context.WithCancel(context.Background())
+		repo := &modelMetricsAggregationRepoTestStub{
+			usageAnalyticsAggregationRepoTestStub: &usageAnalyticsAggregationRepoTestStub{
+				state: UsageAnalyticsAggregationState{
+					ModelMetricsCoverageStart:  timePointer(cursor),
+					ModelMetricsBackfillCursor: timePointer(cursor),
+				},
+			},
+			modelMetricsCallback: func(_ context.Context, _, _ time.Time) error {
+				cancel()
+				return context.Canceled
+			},
+		}
+		var logs []string
+		svc := &DashboardAggregationService{
+			repo:           &dashboardAggregationRepoTestStub{},
+			analyticsRepo:  repo,
+			backfillBudget: time.Second,
+			reporter: func(_ string, format string, args ...any) {
+				logs = append(logs, fmt.Sprintf(format, args...))
+			},
+		}
+		state := repo.state
+		svc.runModelMetricsHistoricalBackfill(parentCtx, &state, cursor, oldest)
+		require.Empty(t, logs)
+	})
 }
 
 // ApplyUsageAnalyticsState merges a field-specific change into the serial
