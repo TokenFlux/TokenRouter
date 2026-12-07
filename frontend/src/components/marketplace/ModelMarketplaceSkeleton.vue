@@ -38,18 +38,13 @@ const { t } = useI18n()
             </div>
           </div>
         </div>
+        <!-- Reserve the availability bar track with one continuous strip so loading stays independent of configured bucket density. -->
         <div class="flex w-full min-w-0 items-center gap-2 xl:ml-6 xl:w-[560px] xl:shrink-0">
-          <div class="grid h-8 min-w-0 flex-1 grid-cols-7 items-center gap-0.5">
-            <Skeleton
-              v-for="bucket in 7"
-              :key="bucket"
-              :width="8"
-              :height="24"
-              class="max-w-full justify-self-center"
-            />
+          <div class="flex h-8 min-w-0 flex-1 items-center">
+            <Skeleton width="100%" :height="24" />
           </div>
           <div class="w-24 shrink-0">
-            <Skeleton :width="64" :height="16" />
+            <Skeleton :width="64" :height="20" />
           </div>
         </div>
       </div>
