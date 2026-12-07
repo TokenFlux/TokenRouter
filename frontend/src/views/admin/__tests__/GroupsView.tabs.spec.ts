@@ -343,6 +343,37 @@ describe.each(['create', 'edit'] as const)('GroupsView %s tabs', (mode) => {
     }
   })
 
+  // Runtime metrics default to all disabled and let administrators enable the master
+  // toggle then turn off individual metrics before saving routing_policy.features_config.
+  it('模型广场运行数据默认全部关闭并支持按指标独立开关', async () => {
+    const wrapper = await open(mode, 'mixed')
+    const master = wrapper.get('[data-setting="show_marketplace_runtime_metrics"]')
+    expect(master.attributes('aria-checked')).toBe('false')
+
+    await master.trigger('click')
+    await flushPromises()
+    expect(master.attributes('aria-checked')).toBe('true')
+
+    await wrapper.get('[data-setting="marketplace_runtime_metric_tps"]').trigger('click')
+    await wrapper.get('[data-setting="marketplace_runtime_metric_avg_duration"]').trigger('click')
+    await flushPromises()
+
+    if (mode === 'create') {
+      await wrapper.get(`#${mode}-group-name`).setValue('Metrics Group')
+    }
+    await wrapper.get(`#${mode}-group-form`).trigger('submit')
+    await flushPromises()
+
+    const payload =
+      mode === 'create' ? groups.create.mock.calls[0][0] : groups.update.mock.calls[0][1]
+    expect(payload.routing_policy.features_config.marketplace_runtime_metrics).toEqual({
+      ttft: true,
+      tps: false,
+      cache_hit_rate: true,
+      avg_duration: false,
+    })
+  })
+
   // Advanced scheduler overrides are edited in their nested dialog. Saving that dialog updates
   // the main draft first, and the later group submission includes those values in its complete
   // payload.

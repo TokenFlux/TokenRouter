@@ -96,6 +96,7 @@ type dashboardQueryCaches struct {
 	dashboardGroupStatsCache       *querycache.Cache // group grouping result cache
 	dashboardUsersTrendCache       *querycache.Cache // user trend result cache
 	dashboardAPIKeysTrendCache     *querycache.Cache // key trend result cache
+	groupModelMetrics              *querycache.Cache // marketplace group-model metrics cache
 	ranking, batchUsers, batchKeys *querycache.Cache // ranking: spending rows; batchUsers: user summaries; batchKeys: key summaries
 }
 
@@ -326,9 +327,9 @@ func (h *DashboardService) GetUserUsageTrendCached(ctx context.Context, startTim
 }
 
 // newDashboardQueryCaches creates separate dashboard chart and batch result
-// caches. Ranking entries last five minutes; chart and batch entries last
-// thirty seconds, with expiration and supported payload copying handled by
-// querycache.
+// caches. Ranking entries last five minutes, marketplace group-model metrics
+// last sixty seconds, and dashboard chart and batch entries last thirty seconds,
+// with expiration and supported payload copying handled by querycache.
 func newDashboardQueryCaches() *dashboardQueryCaches {
-	return &dashboardQueryCaches{dashboardTrendCache: querycache.NewCache(30 * time.Second), dashboardModelStatsCache: querycache.NewCache(30 * time.Second), dashboardGroupStatsCache: querycache.NewCache(30 * time.Second), dashboardUsersTrendCache: querycache.NewCache(30 * time.Second), dashboardAPIKeysTrendCache: querycache.NewCache(30 * time.Second), ranking: querycache.NewCache(5 * time.Minute), batchUsers: querycache.NewCache(30 * time.Second), batchKeys: querycache.NewCache(30 * time.Second)}
+	return &dashboardQueryCaches{dashboardTrendCache: querycache.NewCache(30 * time.Second), dashboardModelStatsCache: querycache.NewCache(30 * time.Second), dashboardGroupStatsCache: querycache.NewCache(30 * time.Second), dashboardUsersTrendCache: querycache.NewCache(30 * time.Second), dashboardAPIKeysTrendCache: querycache.NewCache(30 * time.Second), groupModelMetrics: querycache.NewCache(groupModelMetricsCacheTTL), ranking: querycache.NewCache(5 * time.Minute), batchUsers: querycache.NewCache(30 * time.Second), batchKeys: querycache.NewCache(30 * time.Second)}
 }

@@ -30,9 +30,14 @@
                 <h3 :id="dialogId" class="modal-title min-w-0 break-words">
                   {{ title }}
                 </h3>
-                <p v-if="subtitle" class="mt-0.5 truncate text-xs text-gray-500 dark:text-dark-400">
-                  {{ subtitle }}
-                </p>
+                <slot name="subtitle">
+                  <p
+                    v-if="subtitle"
+                    class="mt-0.5 truncate text-xs text-gray-500 dark:text-dark-400"
+                  >
+                    {{ subtitle }}
+                  </p>
+                </slot>
               </div>
             </div>
             <slot name="header-actions"></slot>

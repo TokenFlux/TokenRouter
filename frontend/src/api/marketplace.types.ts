@@ -172,6 +172,10 @@ export interface MarketplaceGroupAvailability {
   days: MarketplaceGroupAvailabilityDay[] // Daily probe outcome buckets.
 }
 
+// MarketplaceRuntimeMetricKey identifies one per-group opt-in runtime quality
+// metric exposed on marketplace model cards and detail dialogs.
+export type MarketplaceRuntimeMetricKey = 'ttft' | 'tps' | 'cache_hit_rate' | 'avg_duration'
+
 // MarketplaceGroup describes a visible routing group and its requestable model catalog.
 export interface MarketplaceGroup {
   search_terms?: string[] // Additional searchable text.
@@ -187,12 +191,59 @@ export interface MarketplaceGroup {
   // Absent flags keep both tags eligible for display when reading older server responses.
   hide_max_discount?: boolean // Hide discount header tag.
   hide_rate_multiplier?: boolean // Hide multiplier header tag.
+  // runtime_metrics lists enabled quality metric keys for this group in canonical display order.
+  // Omission or an empty list hides the runtime-metrics trigger on every card in this group.
+  runtime_metrics?: MarketplaceRuntimeMetricKey[] // Enabled per-group runtime metric keys.
   official_price_ratio?: number // Official price ratio.
   official_price_rmb_equivalent?: number // Official price rmb equivalent.
   capacity?: MarketplaceGroupCapacity // Aggregated group load.
   availability?: MarketplaceGroupAvailability // Recent availability observations.
   model_count: number // Requestable model count.
   models: MarketplaceModel[] // Requestable model catalog entries.
+}
+
+// MarketplaceModelRuntimeMetricsParams specifies query filters for an on-demand
+// model runtime metrics fetch.
+export interface MarketplaceModelRuntimeMetricsParams {
+  model: string // Public marketplace model ID.
+  start_time?: string // Inclusive local or RFC3339 range start.
+  end_time?: string // Exclusive local or RFC3339 range end.
+  granularity?: 'hour' | 'day' // Optional bucket precision override.
+  timezone?: string // Reporting IANA timezone name.
+}
+
+// MarketplaceModelRuntimeMetricsSummary carries period-wide weighted averages
+// for metrics enabled on the queried group.
+export interface MarketplaceModelRuntimeMetricsSummary {
+  avg_ttft_ms?: number | null // Weighted TTFT average in ms.
+  avg_tps?: number | null // Weighted TPS average.
+  avg_cache_hit_rate?: number | null // Token-weighted cache hit percentage.
+  avg_duration_ms?: number | null // Weighted total duration in ms.
+}
+
+// MarketplaceModelRuntimeMetricsPoint carries one local-timezone bucket's
+// weighted runtime averages.
+export interface MarketplaceModelRuntimeMetricsPoint {
+  bucket: string // Formatted local bucket label (YYYY-MM-DD HH:00 or YYYY-MM-DD).
+  avg_ttft_ms?: number | null // Bucket TTFT average in ms.
+  avg_tps?: number | null // Bucket TPS average.
+  avg_cache_hit_rate?: number | null // Bucket cache hit percentage.
+  avg_duration_ms?: number | null // Bucket total duration in ms.
+}
+
+// MarketplaceModelRuntimeMetrics carries masked on-demand runtime metric trends
+// for one visible group and model without exposing exact request volumes.
+export interface MarketplaceModelRuntimeMetrics {
+  group_id: number // Visible group identifier.
+  model: string // Public marketplace model ID.
+  start_time: string // Applied inclusive UTC start timestamp.
+  end_time: string // Applied exclusive UTC end timestamp.
+  granularity: 'hour' | 'day' // Applied bucket precision.
+  timezone: string // Applied IANA timezone name.
+  enabled_metrics: MarketplaceRuntimeMetricKey[] // Enabled metrics for this group.
+  low_sample: boolean // True when non-empty window has fewer than 10 samples.
+  summary: MarketplaceModelRuntimeMetricsSummary // Weighted averages across the full range.
+  points: MarketplaceModelRuntimeMetricsPoint[] // Ordered observed bucket points.
 }
 
 // MarketplaceStats reports public token usage totals and the registered user count.

@@ -1,6 +1,7 @@
 import { defineComponent, nextTick, reactive, ref } from 'vue'
 import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextMotionFrame } from '@/__tests__/helpers/motion'
 import ModelMarketplaceView from '../ModelMarketplaceView.vue'
 import * as marketplaceCatalog from '@/utils/marketplaceCatalog'
 import { modelIconData } from '@/utils/modelIconData'
@@ -15,6 +16,8 @@ import type { MarketplaceGroup, MarketplaceModelPricing } from '@/api/marketplac
 // settings access, and clipboard writes so page effects remain directly observable.
 const getAvailableMarketplaceModels = vi.hoisted(() => vi.fn())
 const getMarketplaceModels = vi.hoisted(() => vi.fn())
+const getMarketplaceModelMetrics = vi.hoisted(() => vi.fn())
+const getAvailableMarketplaceModelMetrics = vi.hoisted(() => vi.fn())
 const checkAuth = vi.hoisted(() => vi.fn())
 const fetchPublicSettings = vi.hoisted(() => vi.fn())
 const copyToClipboard = vi.hoisted(() => vi.fn())
@@ -22,6 +25,8 @@ const copyToClipboard = vi.hoisted(() => vi.fn())
 vi.mock('@/api/marketplace', () => ({
   getAvailableMarketplaceModels,
   getMarketplaceModels,
+  getMarketplaceModelMetrics,
+  getAvailableMarketplaceModelMetrics,
 }))
 
 // routeState is the current route; tests set its `q` query before mounting the page.
@@ -554,6 +559,45 @@ describe('ModelMarketplaceView', () => {
     for (const section of sections) {
       expect(section.text()).toContain('GPT 5.5')
     }
+    wrapper.unmount()
+  })
+
+  // Runtime metrics triggers stay hidden when groups omit runtime_metrics and appear
+  // only for opted-in groups with a hover tooltip that closes on click, without
+  // triggering any upfront metrics API requests.
+  it('运行数据图标按分组显式开启显示，默认隐藏且悬停显示浮窗提示', async () => {
+    getAvailableMarketplaceModelMetrics.mockReset()
+    const fixture = marketplaceFixture()
+    fixture[0] = { ...fixture[0], runtime_metrics: ['ttft', 'tps'] }
+    fixture[1] = { ...fixture[1], runtime_metrics: [] }
+    getAvailableMarketplaceModels.mockResolvedValue(fixture)
+
+    const wrapper = await mountMarketplace()
+    const sections = wrapper.findAll('[data-testid="marketplace-group-section"]')
+    const triggerButton = sections[0].find('[data-testid="model-runtime-metrics-trigger"]')
+    expect(triggerButton.exists()).toBe(true)
+    expect(triggerButton.attributes('title')).toBeUndefined()
+    expect(sections[1].findAll('[data-testid="model-runtime-metrics-trigger"]').length).toBe(0)
+    expect(sections[2].findAll('[data-testid="model-runtime-metrics-trigger"]').length).toBe(0)
+    expect(getAvailableMarketplaceModelMetrics).not.toHaveBeenCalled()
+    expect(getMarketplaceModelMetrics).not.toHaveBeenCalled()
+
+    await triggerButton.element.parentElement?.dispatchEvent(new MouseEvent('mouseenter'))
+    await nextTick()
+    expect(
+      visibleTooltips().some((el) =>
+        el.textContent?.includes('marketplace.runtimeMetrics.triggerTitle'),
+      ),
+    ).toBe(true)
+
+    await triggerButton.trigger('click')
+    await nextTick()
+    await nextMotionFrame()
+    expect(
+      visibleTooltips().some((el) =>
+        el.textContent?.includes('marketplace.runtimeMetrics.triggerTitle'),
+      ),
+    ).toBe(false)
     wrapper.unmount()
   })
 

@@ -51,8 +51,8 @@ RequestLogger
 | `/api/event_logging/batch` | 无 | 兼容 Claude Code 遥测的空接收端，固定返回成功 |
 | `/api/v1/auth/*` | 大多公开；账户管理子流程按路由要求 JWT 或短期状态 | `identity`：注册、登录、刷新、找回密码、OAuth、Passkey 登录和身份补全 |
 | `/api/v1/user/*`、`/keys`、`/team`、`/groups`、`/subscriptions`、`/redeem` 等 | 用户 JWT | `identity`、`team`、`apikey`、`billing`、`usage`：用户面板资源、团队、Key、用量和权益 |
-| `/api/v1/marketplace/models`、`/api/v1/marketplace/stats` | 无 | `routing`：公开模型分组和首页汇总 |
-| `/api/v1/marketplace/models/available` | 用户 JWT | `routing`：当前用户可用的公开分组（排除 `DisabledPublicGroups`）与获授权的专属分组，返回私有、不缓存响应 |
+| `/api/v1/marketplace/models`、`/api/v1/marketplace/stats`、`/api/v1/marketplace/groups/:group_id/models/metrics` | 无（运行指标附公开 IP 限流） | `routing`：公开模型分组、首页汇总与按需模型运行指标 |
+| `/api/v1/marketplace/models/available`、`/api/v1/marketplace/available/groups/:group_id/models/metrics` | 用户 JWT | `routing`：当前用户可用的公开分组（排除 `DisabledPublicGroups`）与获授权的专属分组目录及按需运行指标，返回私有、不缓存响应 |
 | `/api/v1/admin/plugins*`、`/api/v1/admin/plugin-catalog*`、`/api/v1/admin/plugin-indexes*` | 管理员（执行代码与来源变更另需 step-up） | `plugin`：安装、更新回滚、市场与索引来源，见[安装管理](plugin_contracts.md#administration) |
 | `/api/v1/plugins/*` | UI 描述需用户 JWT；静态资源公开；API 按 manifest 决定 | `plugin`：插件页面描述、版本化静态资源和非流式 HTTP 代理，见[插件契约](plugin_contracts.md#http_contributions) |
 | `/api/v1/admin/*` | 管理员 JWT 或受限管理密钥（部分操作另需 step-up） | 各领域管理入口：用户、分组、提供商、价格配置、设置、运维、备份、支付和安全管理 |

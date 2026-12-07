@@ -89,6 +89,8 @@
 - 展示品牌优先取 `display_brand`，为空时取分组名。公开分组返回描述、品牌、倍率和模型数，不暴露单一上游平台；模型保留自身厂商与能力信息，与展示品牌无关。
 - 分组「基本信息」提供「显示最高优惠标签」和「显示倍率标签」（默认开启），存在 `routing_policy.features_config` 的 `hide_marketplace_max_discount` 和 `hide_marketplace_rate_multiplier`（`true` 隐藏，随创建、编辑、复制保存）。
 - 市场接口将上述开关下发为 `hide_max_discount` 和 `hide_rate_multiplier` 供前端隐藏标题徽章，不影响计价与兑换计算；最高优惠标签仍要求存在有效折扣。
+- 分组「基本信息」的「模型广场展示」区另提供按需运行数据开关，存在 `routing_policy.features_config.marketplace_runtime_metrics`（含 `ttft`、`tps`、`cache_hit_rate`、`avg_duration` 四项布尔值，默认全部关闭）。市场接口将已开启项按固定顺序下发为 `runtime_metrics`；为空时前端隐藏卡片标题旁的图表入口，服务端拒绝对应查询。
+- 按需运行数据通过 `GET /api/v1/marketplace/groups/:group_id/models/metrics`（公开非专属分组）与 `GET /api/v1/marketplace/available/groups/:group_id/models/metrics`（已登录个人可见分组，`Cache-Control: private, no-store`）按 `(group_id, model)` 查询，最长 90 天（`hour` 粒度限 7 天，默认 48 小时内按小时、超出按天）。响应仅返回该分组已启用的质量指标加权均值与时间桶曲线，不暴露绝对请求数，样本少于 10 条时以 `low_sample=true` 提示。
 
 模型属性与协议展示：
 

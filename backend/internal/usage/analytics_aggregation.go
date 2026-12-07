@@ -35,6 +35,12 @@ type UsageAnalyticsAggregationState struct {
 	// SourceOldestAt remains nil until a retained raw timestamp is found;
 	// automatic backfill skips work when the raw source is empty.
 	SourceOldestAt *time.Time // oldest recorded source instant
+	// ModelMetricsCoverageStart and ModelMetricsBackfillCursor track coverage
+	// and reverse backfill progress for usage_group_model_metrics_hourly
+	// independently so existing deployments catch up without rebuilding
+	// usage_analytics_hourly.
+	ModelMetricsCoverageStart  *time.Time // continuous model-metrics coverage start
+	ModelMetricsBackfillCursor *time.Time // next model-metrics reverse-scan endpoint
 	// ManualBackfillStart and ManualBackfillCursor form a persisted administrator
 	// request. Workers retain their observed pair so a later request can supersede
 	// an in-flight progress update instead of being cleared by it.

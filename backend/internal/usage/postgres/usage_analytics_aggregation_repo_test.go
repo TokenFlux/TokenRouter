@@ -49,6 +49,12 @@ func expectUsageAnalyticsRangeRebuild(mock sqlmock.Sqlmock, hourStart, hourEnd, 
 	mock.ExpectExec("(?s)INSERT INTO usage_analytics_hourly.*"+modelExpr).
 		WithArgs(hourStart, scanEnd).
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("DELETE FROM usage_group_model_metrics_hourly").
+		WithArgs(hourStart, hourEnd).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("(?s)INSERT INTO usage_group_model_metrics_hourly").
+		WithArgs(hourStart, scanEnd).
+		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("DELETE FROM usage_analytics_daily").
 		WithArgs(dayStart, dayEnd).
 		WillReturnResult(sqlmock.NewResult(0, 1))
@@ -94,6 +100,12 @@ func TestAggregateUsageAnalyticsHourlyRangeSkipsDailyRebuild(t *testing.T) {
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	modelExpr := regexp.QuoteMeta("COALESCE(NULLIF(TRIM(ul.model), ''), NULLIF(TRIM(ul.requested_model), ''), '')")
 	mock.ExpectExec("(?s)INSERT INTO usage_analytics_hourly.*"+modelExpr).
+		WithArgs(hourStart, end).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("DELETE FROM usage_group_model_metrics_hourly").
+		WithArgs(hourStart, hourEnd).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("(?s)INSERT INTO usage_group_model_metrics_hourly").
 		WithArgs(hourStart, end).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
@@ -182,10 +194,11 @@ func TestUsageAnalyticsAggregationStatePersistsManualCursor(t *testing.T) {
 	mock.ExpectQuery("SELECT live_watermark, coverage_start, backfill_cursor, source_oldest_at").
 		WillReturnRows(sqlmock.NewRows([]string{
 			"live_watermark", "coverage_start", "backfill_cursor", "source_oldest_at",
+			"model_metrics_coverage_start", "model_metrics_backfill_cursor",
 			"manual_backfill_start", "manual_backfill_cursor", "phase", "last_run_at",
 			"last_success_at", "last_error_at", "last_error", "last_duration_ms",
 		}).AddRow(
-			live, coverage, automaticCursor, oldest, manualStart, manualCursor,
+			live, coverage, automaticCursor, oldest, coverage, automaticCursor, manualStart, manualCursor,
 			"backfill", lastRun, lastSuccess, nil, "", int64(25),
 		))
 
@@ -196,7 +209,7 @@ func TestUsageAnalyticsAggregationStatePersistsManualCursor(t *testing.T) {
 
 	mock.ExpectExec("INSERT INTO usage_analytics_aggregation_state").
 		WithArgs(
-			live, coverage, automaticCursor, oldest, manualStart, manualCursor,
+			live, coverage, automaticCursor, oldest, coverage, automaticCursor, manualStart, manualCursor,
 			"backfill", lastRun, lastSuccess, nil, "", int64(25),
 		).
 		WillReturnResult(sqlmock.NewResult(0, 1))

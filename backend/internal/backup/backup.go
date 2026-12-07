@@ -105,6 +105,7 @@ var (
 			"public.usage_dashboard_aggregation_watermark",
 			"public.usage_analytics_hourly",
 			"public.usage_analytics_daily",
+			"public.usage_group_model_metrics_hourly",
 			"public.usage_analytics_aggregation_state",
 		},
 		"ops_logs": {

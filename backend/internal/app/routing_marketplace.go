@@ -43,6 +43,12 @@ type marketplaceStats struct {
 	source *usage.DashboardService // public dashboard totals
 }
 
+// marketplaceRuntimeMetrics adapts cached usage group-model performance reads
+// for on-demand marketplace metric endpoints.
+type marketplaceRuntimeMetrics struct {
+	source *usage.DashboardService // cached usage metrics reader
+}
+
 // marketplaceGroupAccess narrows current user storage to marketplace group
 // visibility lists.
 type marketplaceGroupAccess struct {
@@ -68,12 +74,51 @@ func (a marketplaceGroupAccess) GroupAccess(ctx context.Context, userID int64) (
 }
 
 // provideMarketplace binds groups, settings, requestable models, and
-// price/capacity presentation. cfg, catalogue, and attributes are required by
-// construction; the marketplace retains the supplied timezone and current
-// model-attribute resolver for later queries.
-func provideMarketplace(groups *routingpostgres.GroupStore, store *settings.Store, catalogue *routing.RequestableCatalogue, prices *billing.PriceResolver, calculator *billing.Calculator, capacity *routing.CapacityService, availability routing.GroupAvailabilityProbeRepository, cfg *config.Config, attributes *routing.ModelAttributeService) *routing.Marketplace {
-	options := routing.MarketplaceOptions{Attributes: attributes.ResolveMarketplaceGroups, Timezone: cfg.Timezone, Now: time.Now, Warn: slog.Warn}
+// price/capacity/runtime-metric presentation. cfg, catalogue, and attributes
+// are required by construction; the marketplace retains the supplied timezone,
+// runtime-metrics reader, and current model-attribute resolver for later queries.
+func provideMarketplace(groups *routingpostgres.GroupStore, store *settings.Store, catalogue *routing.RequestableCatalogue, prices *billing.PriceResolver, calculator *billing.Calculator, capacity *routing.CapacityService, availability routing.GroupAvailabilityProbeRepository, cfg *config.Config, attributes *routing.ModelAttributeService, dashboard *usage.DashboardService) *routing.Marketplace {
+	options := routing.MarketplaceOptions{Attributes: attributes.ResolveMarketplaceGroups, Timezone: cfg.Timezone, Now: time.Now, Warn: slog.Warn, RuntimeMetrics: marketplaceRuntimeMetrics{source: dashboard}}
 	return routing.NewMarketplace(groups, store, catalogue, catalogue.Resolver, marketplacePrices{resolver: prices, calculator: calculator}, capacity, availability, options)
+}
+
+// GetGroupModelMetrics loads shared-cached runtime metrics for one group and
+// candidate model set and maps them into routing snapshot values.
+func (m marketplaceRuntimeMetrics) GetGroupModelMetrics(ctx context.Context, query routing.MarketplaceRuntimeMetricsQuery) (*routing.MarketplaceRuntimeMetricsSnapshot, error) {
+	if m.source == nil {
+		return nil, nil
+	}
+	res, _, err := m.source.GetGroupModelMetricsCached(ctx, usage.GroupModelMetricsQuery{
+		GroupID:     query.GroupID,
+		Models:      query.Models,
+		StartTime:   query.StartTime,
+		EndTime:     query.EndTime,
+		Granularity: query.Granularity,
+		Timezone:    query.Timezone,
+	})
+	if err != nil || res == nil {
+		return nil, err
+	}
+	points := make([]routing.MarketplaceRuntimeMetricsPoint, 0, len(res.Points))
+	for _, point := range res.Points {
+		points = append(points, routing.MarketplaceRuntimeMetricsPoint{
+			Bucket:          point.Bucket,
+			AvgTTFTMs:       point.AvgTTFTMs,
+			AvgTPS:          point.AvgTPS,
+			AvgCacheHitRate: point.AvgCacheHitRate,
+			AvgDurationMs:   point.AvgDurationMs,
+		})
+	}
+	return &routing.MarketplaceRuntimeMetricsSnapshot{
+		Summary: routing.MarketplaceRuntimeMetricsSummary{
+			SampleCount:     res.Summary.SampleCount,
+			AvgTTFTMs:       res.Summary.AvgTTFTMs,
+			AvgTPS:          res.Summary.AvgTPS,
+			AvgCacheHitRate: res.Summary.AvgCacheHitRate,
+			AvgDurationMs:   res.Summary.AvgDurationMs,
+		},
+		Points: points,
+	}, nil
 }
 
 // PublicStats returns dashboard token and user counts for public marketplace

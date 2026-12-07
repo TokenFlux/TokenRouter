@@ -285,7 +285,7 @@
                 class="group min-w-0 max-w-full rounded-surface border border-gray-100 bg-gray-50/80 p-4 transition-colors hover:border-black/20 dark:border-dark-700 dark:bg-dark-950/80 dark:hover:border-primary-500/50"
               >
                 <div class="flex min-w-0 flex-wrap items-start justify-between gap-2">
-                  <div class="flex min-w-0 flex-1 basis-32 items-center">
+                  <div class="flex min-w-0 flex-1 basis-32 items-center gap-0.5">
                     <h3
                       class="min-w-0 truncate text-base font-semibold text-gray-950 dark:text-white"
                     >
@@ -297,6 +297,32 @@
                       :model="card.model"
                       class="shrink-0"
                     />
+                    <!-- Show the on-demand runtime metrics trigger only when the group opts into at least one metric. -->
+                    <HelpTooltip
+                      v-if="entry.group.runtime_metrics?.length"
+                      trigger="hover"
+                      width-class="w-max"
+                      :closable="false"
+                      :content="t('marketplace.runtimeMetrics.triggerTitle')"
+                      class="shrink-0"
+                    >
+                      <template #trigger="{ close }">
+                        <button
+                          type="button"
+                          data-testid="model-runtime-metrics-trigger"
+                          class="inline-flex h-5 w-5 items-center justify-center rounded-full text-gray-400 transition-colors hover:text-primary-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-dark-500 dark:hover:text-primary-400"
+                          :aria-label="t('marketplace.runtimeMetrics.triggerTitle')"
+                          @click="
+                            () => {
+                              close()
+                              openRuntimeMetrics(entry.group, card.model)
+                            }
+                          "
+                        >
+                          <Icon name="chart" size="sm" class="h-4 w-4" />
+                        </button>
+                      </template>
+                    </HelpTooltip>
                   </div>
                   <ModelCapabilityTags :model="card.model" />
                 </div>
@@ -334,6 +360,16 @@
         </div>
       </div>
     </section>
+
+    <ModelRuntimeMetricsDialog
+      :show="runtimeMetricsOpen"
+      :is-authenticated="isAuthenticated"
+      :group="runtimeMetricsTarget?.group ?? null"
+      :model="runtimeMetricsTarget?.model ?? null"
+      :sibling-groups="runtimeMetricsSiblingGroups"
+      @close="closeRuntimeMetrics"
+      @select-group="switchRuntimeMetricsGroup"
+    />
   </component>
 </template>
 
@@ -352,6 +388,10 @@ import GroupAvailabilityBar from '@/components/marketplace/GroupAvailabilityBar.
 import ModelCapabilityTags from '@/components/marketplace/ModelCapabilityTags.vue'
 import ModelAttributeDetails from '@/components/marketplace/ModelAttributeDetails.vue'
 import ModelPricingPanel from '@/components/marketplace/ModelPricingPanel.vue'
+import ModelRuntimeMetricsDialog, {
+  type RuntimeMetricsGroupChoice,
+} from '@/components/marketplace/ModelRuntimeMetricsDialog.vue'
+import { clearRuntimeMetricsCache } from '@/components/marketplace/modelRuntimeMetrics'
 import ProviderIcon from '@/components/common/ProviderIcon.vue'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
@@ -490,6 +530,47 @@ const search = ref('')
 const selectedBrand = ref<string | 'all'>('all')
 const selectedPricingMode = ref<PricingFilter>('all')
 const selectedGroupId = ref<number | 'all'>('all')
+const runtimeMetricsOpen = ref(false)
+const runtimeMetricsTarget = shallowRef<RuntimeMetricsGroupChoice | null>(null)
+
+// runtimeMetricsSiblingGroups collects every visible group with enabled runtime
+// metrics that offers the active model ID so users can compare across groups in place.
+const runtimeMetricsSiblingGroups = computed<RuntimeMetricsGroupChoice[]>(() => {
+  const targetModelId = runtimeMetricsTarget.value?.model.id
+  if (!targetModelId) return []
+  const choices: RuntimeMetricsGroupChoice[] = []
+  for (const group of groups.value) {
+    if (!group.runtime_metrics?.length) continue
+    const match = group.models.find((m) => m.id === targetModelId)
+    if (match) {
+      choices.push({ group, model: match })
+    }
+  }
+  return choices
+})
+
+// openRuntimeMetrics selects one group model card and opens the shared metrics dialog.
+function openRuntimeMetrics(
+  group: MarketplaceGroup,
+  model: MarketplaceGroup['models'][number],
+): void {
+  runtimeMetricsTarget.value = { group, model }
+  runtimeMetricsOpen.value = true
+}
+
+// closeRuntimeMetrics dismisses the shared metrics dialog.
+function closeRuntimeMetrics(): void {
+  runtimeMetricsOpen.value = false
+}
+
+// switchRuntimeMetricsGroup switches the open dialog to another visible group
+// offering the same model ID.
+function switchRuntimeMetricsGroup(groupId: number): void {
+  const next = runtimeMetricsSiblingGroups.value.find((item) => item.group.id === groupId)
+  if (next) {
+    runtimeMetricsTarget.value = next
+  }
+}
 
 // Request lifecycle state belongs to this mounted page; generation invalidation
 // prevents previous identities or locales from publishing late catalog responses.
@@ -1267,6 +1348,9 @@ watch(
   () => {
     requestGeneration++
     groups.value = []
+    runtimeMetricsOpen.value = false
+    runtimeMetricsTarget.value = null
+    clearRuntimeMetricsCache()
     errorMessage.value = ''
     loading.value = true
     if (catalogReady) void fetchMarketplace()

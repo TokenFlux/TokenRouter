@@ -278,6 +278,8 @@
   "GET /api/v1/keys",
   "GET /api/v1/keys/:id",
   "GET /api/v1/keys/billing-options",
+  "GET /api/v1/marketplace/available/groups/:group_id/models/metrics",
+  "GET /api/v1/marketplace/groups/:group_id/models/metrics",
   "GET /api/v1/marketplace/models",
   "GET /api/v1/marketplace/models/available",
   "GET /api/v1/marketplace/stats",

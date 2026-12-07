@@ -117,6 +117,10 @@ type ModelMarketplaceGroup struct {
 	// the corresponding tag visible.
 	HideMaxDiscount    bool // hide discount header tag
 	HideRateMultiplier bool // hide multiplier header tag
+	// RuntimeMetrics lists per-group explicitly enabled runtime metrics in
+	// canonical display order. Absent configuration keeps this slice empty so
+	// runtime metrics stay opt-in per group.
+	RuntimeMetrics []MarketplaceRuntimeMetric // enabled group runtime metric keys
 	// OfficialPriceRatio and OfficialPriceRMBEquivalent are emitted only when both
 	// currency settings are valid. They derive from the group factor, with nil
 	// representing unavailable conversion metadata.
@@ -317,6 +321,9 @@ type MarketplaceOptions struct {
 	// NewMarketplace retains it as supplied, so callers configure it before using
 	// paths that can report those diagnostics.
 	Warn func(string, ...any) // synchronous marketplace diagnostic callback
+	// RuntimeMetrics reads on-demand per-group model performance trends when
+	// wired by app. Nil leaves runtime metric endpoints returning empty windows.
+	RuntimeMetrics MarketplaceRuntimeMetricsReader // optional runtime metrics reader
 }
 
 // Marketplace assembles eligible visible models with shared quotes and optional
@@ -492,6 +499,7 @@ func (s *Marketplace) ListVisible(ctx context.Context, access MarketplaceAccess,
 		// feature maps continue to produce the default marketplace header.
 		hideMaxDiscount, _ := group.RoutingPolicy.FeaturesConfig["hide_marketplace_max_discount"].(bool)
 		hideRateMultiplier, _ := group.RoutingPolicy.FeaturesConfig["hide_marketplace_rate_multiplier"].(bool)
+		runtimeMetrics := EnabledMarketplaceRuntimeMetrics(group.RoutingPolicy.FeaturesConfig)
 		out = append(out, ModelMarketplaceGroup{
 			SearchTerms: GroupSearchTexts(group), Resolution: resolution,
 			ID:          group.ID,
@@ -504,6 +512,7 @@ func (s *Marketplace) ListVisible(ctx context.Context, access MarketplaceAccess,
 			RateMultiplier:             group.RateMultiplier,
 			HideMaxDiscount:            hideMaxDiscount,
 			HideRateMultiplier:         hideRateMultiplier,
+			RuntimeMetrics:             runtimeMetrics,
 			OfficialPriceRatio:         officialPriceRatio,
 			OfficialPriceRMBEquivalent: officialPriceRMBEquivalent,
 			Capacity:                   marketplaceGroupCapacity(capacityMap, group.ID),

@@ -101,7 +101,7 @@ func provideAuthRouteMount(eModelMarketplace *routinghttp.MarketplaceHandler,
 		public.Use(security.Panel.PublicIP())
 		sitehttp.RegisterPublicSettingsRoutes(public, ePublicSettings)
 		notificationhttp.RegisterUnsubscribeRoute(public, eNotification)
-		routinghttp.RegisterPublicMarketplaceRoutes(v1, eModelMarketplace)
+		routinghttp.RegisterPublicMarketplaceRoutes(v1, eModelMarketplace, security.Panel.PublicIP())
 		identityhttp.RegisterSessionRoutes(v1, eAuth, guards)
 	}
 }

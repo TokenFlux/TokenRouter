@@ -665,6 +665,19 @@ export default {
         'Show the maximum discount in the marketplace group header when a discount is available.',
       showRateMultiplier: 'Show multiplier tag',
       showRateMultiplierHint: 'Show the group multiplier in the marketplace group header.',
+      showRuntimeMetrics: 'Show model runtime metrics',
+      showRuntimeMetricsHint:
+        'Let visitors load on-demand performance charts for models in this group. Disabled by default; hides request counts.',
+      runtimeMetricTtft: 'Time to first token (TTFT)',
+      runtimeMetricTtftHint: 'Show streaming first-token latency trends and weighted average.',
+      runtimeMetricTps: 'Output speed (TPS)',
+      runtimeMetricTpsHint: 'Show streaming output token speed trends and average.',
+      runtimeMetricCacheHitRate: 'Cache hit rate',
+      runtimeMetricCacheHitRateHint:
+        'Show input-side cache hit percentage trends and token-weighted average.',
+      runtimeMetricAvgDuration: 'Average duration',
+      runtimeMetricAvgDurationHint:
+        'Show end-to-end average request duration for streaming, non-streaming, and media models.',
       providerSelection: 'Provider sources & filters',
       scheduling: 'Scheduling & sessions',
       fallbacks: 'Group fallbacks',

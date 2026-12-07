@@ -38,7 +38,8 @@
 | --- | --- |
 | `usage_analytics_hourly` | UTC 小时粒度的多维汇总明细 |
 | `usage_analytics_daily` | 从小时表滚动重建的 UTC 日桶 |
-| `usage_analytics_aggregation_state` | 单行状态：实时水位、连续覆盖起点、原始数据起点、自动/手工回填游标及最近结果 |
+| `usage_group_model_metrics_hourly` | 按 `(bucket_start, group_id, model)` 汇总的模型广场运行指标小时表（仅统计已完成用户请求的 Token、TTFT、TPS 与总耗时加权中间量） |
+| `usage_analytics_aggregation_state` | 单行状态：实时水位、连续覆盖起点、原始数据起点、模型运行指标覆盖与回填游标、自动/手工回填游标及最近结果 |
 
 维度与口径约定：
 

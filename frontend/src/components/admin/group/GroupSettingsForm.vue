@@ -115,6 +115,29 @@
           :hint="t('admin.groups.settings.showRateMultiplierHint')"
           setting="show_marketplace_rate_multiplier"
         />
+        <SettingToggleRow
+          :id="`${idPrefix}-marketplace-runtime-metrics`"
+          v-model="showMarketplaceRuntimeMetrics"
+          :label="t('admin.groups.settings.showRuntimeMetrics')"
+          :hint="t('admin.groups.settings.showRuntimeMetricsHint')"
+          setting="show_marketplace_runtime_metrics"
+        />
+        <Collapse :open="showMarketplaceRuntimeMetrics">
+          <SettingsSubpanel>
+            <div class="space-y-4">
+              <SettingToggleRow
+                v-for="item in runtimeMetricOptions"
+                :key="item.key"
+                :id="`${idPrefix}-marketplace-runtime-metric-${item.key}`"
+                :model-value="isRuntimeMetricEnabled(item.key)"
+                :label="t(item.labelKey)"
+                :hint="t(item.hintKey)"
+                :setting="`marketplace_runtime_metric_${item.key}`"
+                @update:model-value="setRuntimeMetricEnabled(item.key, $event)"
+              />
+            </div>
+          </SettingsSubpanel>
+        </Collapse>
       </SettingsSection>
     </template>
 
@@ -568,12 +591,15 @@ import LocalizedFieldsEditor from '@/components/common/LocalizedFieldsEditor.vue
 import { computed, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Select from '@/components/common/Select.vue'
+import Collapse from '@/components/common/Collapse.vue'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { defaultProviderBrandOptions } from '@/utils/providerBrand'
 import SettingsTabs from '@/components/common/settings/SettingsTabs.vue'
 import SettingsSection from '@/components/common/settings/SettingsSection.vue'
+import SettingsSubpanel from '@/components/common/settings/SettingsSubpanel.vue'
 import SettingToggleRow from '@/components/common/settings/SettingToggleRow.vue'
+import type { MarketplaceRuntimeMetricKey } from '@/api/marketplace.types'
 import GroupRoutingPolicyFields from './GroupRoutingPolicyFields.vue'
 import GroupModelRoutingFields from './GroupModelRoutingFields.vue'
 import GroupModelsListFields from './GroupModelsListFields.vue'
@@ -749,6 +775,92 @@ const showMarketplaceRateMultiplier = computed({
     }
   },
 })
+
+// runtimeMetricOptions lists the four opt-in quality metrics configurable per
+// group under routing_policy.features_config.marketplace_runtime_metrics.
+const runtimeMetricOptions: Array<{
+  key: MarketplaceRuntimeMetricKey
+  labelKey: string
+  hintKey: string
+}> = [
+  {
+    key: 'ttft',
+    labelKey: 'admin.groups.settings.runtimeMetricTtft',
+    hintKey: 'admin.groups.settings.runtimeMetricTtftHint',
+  },
+  {
+    key: 'tps',
+    labelKey: 'admin.groups.settings.runtimeMetricTps',
+    hintKey: 'admin.groups.settings.runtimeMetricTpsHint',
+  },
+  {
+    key: 'cache_hit_rate',
+    labelKey: 'admin.groups.settings.runtimeMetricCacheHitRate',
+    hintKey: 'admin.groups.settings.runtimeMetricCacheHitRateHint',
+  },
+  {
+    key: 'avg_duration',
+    labelKey: 'admin.groups.settings.runtimeMetricAvgDuration',
+    hintKey: 'admin.groups.settings.runtimeMetricAvgDurationHint',
+  },
+]
+
+// marketplaceRuntimeMetricsMap extracts a normalized boolean record from the
+// group's feature config. Unset or malformed values remain false by default so
+// runtime metrics stay opt-in per group.
+const marketplaceRuntimeMetricsMap = computed<Record<MarketplaceRuntimeMetricKey, boolean>>(() => {
+  const raw = form.value.routing_policy.features_config.marketplace_runtime_metrics
+  const record =
+    raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+  return {
+    ttft: record.ttft === true,
+    tps: record.tps === true,
+    cache_hit_rate: record.cache_hit_rate === true,
+    avg_duration: record.avg_duration === true,
+  }
+})
+
+// writeMarketplaceRuntimeMetrics replaces the nested runtime-metrics map
+// immutably through the parent draft proxy.
+function writeMarketplaceRuntimeMetrics(next: Record<MarketplaceRuntimeMetricKey, boolean>) {
+  form.value.routing_policy = {
+    ...form.value.routing_policy,
+    features_config: {
+      ...form.value.routing_policy.features_config,
+      marketplace_runtime_metrics: next,
+    },
+  }
+}
+
+// showMarketplaceRuntimeMetrics reflects whether at least one runtime metric is
+// enabled for the group. Turning the master switch on enables all four metrics;
+// turning it off disables all four.
+const showMarketplaceRuntimeMetrics = computed({
+  get: () => Object.values(marketplaceRuntimeMetricsMap.value).some(Boolean),
+  set: (enabled: boolean) => {
+    writeMarketplaceRuntimeMetrics({
+      ttft: enabled,
+      tps: enabled,
+      cache_hit_rate: enabled,
+      avg_duration: enabled,
+    })
+  },
+})
+
+// isRuntimeMetricEnabled reports whether one metric key is currently enabled in
+// the group draft.
+function isRuntimeMetricEnabled(key: MarketplaceRuntimeMetricKey): boolean {
+  return marketplaceRuntimeMetricsMap.value[key]
+}
+
+// setRuntimeMetricEnabled updates one metric toggle while preserving the other
+// three choices in the group draft.
+function setRuntimeMetricEnabled(key: MarketplaceRuntimeMetricKey, enabled: boolean) {
+  writeMarketplaceRuntimeMetrics({
+    ...marketplaceRuntimeMetricsMap.value,
+    [key]: enabled,
+  })
+}
 // providerBrandOptions, statusOptions, schedulerOptions, fastOptions, and
 // fastDisallowedActionOptions supply the supported values shown by the general, scheduling, and
 // request policy controls.

@@ -23,12 +23,13 @@ import (
 // Analytics change kinds select owned fields in the singleton progress row,
 // preventing unrelated live, automatic, and manual updates from replacing each other.
 const (
-	AnalyticsManualRequest     AnalyticsChangeKind = iota + 1 // replace the administrator target and cursor
-	AnalyticsRunStarted                                       // record live-run phase and start time
-	AnalyticsLiveSuccess                                      // advance live watermark and run outcome
-	AnalyticsRunFailed                                        // record failed-run phase and diagnostics
-	AnalyticsAutomaticProgress                                // advance automatic coverage and cursor
-	AnalyticsManualProgress                                   // conditionally advance the observed manual request
+	AnalyticsManualRequest        AnalyticsChangeKind = iota + 1 // replace the administrator target and cursor
+	AnalyticsRunStarted                                          // record live-run phase and start time
+	AnalyticsLiveSuccess                                         // advance live watermark and run outcome
+	AnalyticsRunFailed                                           // record failed-run phase and diagnostics
+	AnalyticsAutomaticProgress                                   // advance automatic coverage and cursor
+	AnalyticsManualProgress                                      // conditionally advance the observed manual request
+	AnalyticsModelMetricsProgress                                // advance group-model metrics coverage and cursor
 )
 
 // ErrAnalyticsRequestSuperseded tells a backfill worker that the administrator
@@ -86,6 +87,10 @@ func ApplyAnalyticsStateChange(current UsageAnalyticsAggregationState, change An
 			next.CoverageStart = desired.CoverageStart
 			next.BackfillCursor = desired.BackfillCursor
 		}
+		if next.ModelMetricsCoverageStart == nil {
+			next.ModelMetricsCoverageStart = desired.ModelMetricsCoverageStart
+			next.ModelMetricsBackfillCursor = desired.ModelMetricsBackfillCursor
+		}
 		setOutcome()
 	case AnalyticsRunFailed:
 		next.Phase = desired.Phase
@@ -108,6 +113,10 @@ func ApplyAnalyticsStateChange(current UsageAnalyticsAggregationState, change An
 		next.CoverageStart = desired.CoverageStart
 		next.BackfillCursor = desired.BackfillCursor
 		setOutcome()
+	case AnalyticsModelMetricsProgress:
+		next.ModelMetricsCoverageStart = desired.ModelMetricsCoverageStart
+		next.ModelMetricsBackfillCursor = desired.ModelMetricsBackfillCursor
+		next.SourceOldestAt = desired.SourceOldestAt
 	default:
 		return current, errors.New("unknown analytics state change")
 	}

@@ -77,7 +77,7 @@ func TestNativeRouteInventory(t *testing.T) {
 			}
 			return -1
 		}
-		if route.Path == "/api/v1/marketplace/models/available" {
+		if route.Path == "/api/v1/marketplace/models/available" || route.Path == "/api/v1/marketplace/available/groups/:group_id/models/metrics" {
 			require.GreaterOrEqual(t, position("inventoryJWT"), 0)
 			require.Greater(t, position("inventoryAudit"), position("inventoryJWT"))
 		}

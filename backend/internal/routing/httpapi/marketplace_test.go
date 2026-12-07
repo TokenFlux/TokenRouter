@@ -39,6 +39,13 @@ type marketplaceHTTPModels struct{}
 // marketplacePersonalGroups provides public and exclusive groups in repository order.
 type marketplacePersonalGroups struct{}
 
+// marketplaceMetricsHTTPGroups supplies public enabled, public disabled, and
+// exclusive enabled groups for runtime metrics HTTP tests.
+type marketplaceMetricsHTTPGroups struct{}
+
+// marketplaceMetricsHTTPReader returns a fixed unmasked snapshot for HTTP tests.
+type marketplaceMetricsHTTPReader struct{}
+
 // marketplaceHTTPAccess supplies mutable group permissions and records
 // authenticated account reads.
 type marketplaceHTTPAccess struct {
@@ -198,4 +205,143 @@ func TestMarketplacePersonalAuthorization(t *testing.T) {
 		})
 	}
 	require.Zero(t, capacity.calls)
+}
+
+// ListActive returns fixture groups with distinct runtime metric opt-in flags.
+func (marketplaceMetricsHTTPGroups) ListActive(context.Context) ([]routing.Group, error) {
+	return []routing.Group{
+		{
+			ID:                  1,
+			ActiveProviderCount: 1,
+			RoutingPolicy: routing.GroupRoutingPolicy{
+				FeaturesConfig: map[string]any{
+					routing.FeatureKeyMarketplaceRuntimeMetrics: map[string]any{
+						"ttft": true,
+						"tps":  true,
+					},
+				},
+			},
+		},
+		{
+			ID:                  2,
+			ActiveProviderCount: 1,
+			IsExclusive:         true,
+			RoutingPolicy: routing.GroupRoutingPolicy{
+				FeaturesConfig: map[string]any{
+					routing.FeatureKeyMarketplaceRuntimeMetrics: map[string]any{
+						"cache_hit_rate": true,
+					},
+				},
+			},
+		},
+		{ID: 3, ActiveProviderCount: 1},
+	}, nil
+}
+
+// GetGroupModelMetrics supplies one unmasked snapshot with low sample count.
+func (marketplaceMetricsHTTPReader) GetGroupModelMetrics(context.Context, routing.MarketplaceRuntimeMetricsQuery) (*routing.MarketplaceRuntimeMetricsSnapshot, error) {
+	ttft := 420.5
+	tps := 66.2
+	hit := 75.0
+	dur := 2100.0
+	return &routing.MarketplaceRuntimeMetricsSnapshot{
+		Summary: routing.MarketplaceRuntimeMetricsSummary{
+			SampleCount:     4,
+			AvgTTFTMs:       &ttft,
+			AvgTPS:          &tps,
+			AvgCacheHitRate: &hit,
+			AvgDurationMs:   &dur,
+		},
+		Points: []routing.MarketplaceRuntimeMetricsPoint{
+			{
+				Bucket:          "2026-12-07 10:00",
+				AvgTTFTMs:       &ttft,
+				AvgTPS:          &tps,
+				AvgCacheHitRate: &hit,
+				AvgDurationMs:   &dur,
+			},
+		},
+	}, nil
+}
+
+// TestMarketplaceRuntimeMetricsHTTP verifies public and personal runtime metrics
+// endpoints across invalid parameters, disabled groups, exclusive authorization,
+// cache headers, and masked DTO fields.
+func TestMarketplaceRuntimeMetricsHTTP(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	access := &marketplaceHTTPAccess{access: routing.MarketplaceAccess{AllowedGroups: []int64{2}}}
+	core := routing.NewMarketplace(
+		marketplaceMetricsHTTPGroups{},
+		nil,
+		marketplaceHTTPModels{},
+		routing.RequestableResolver{},
+		nil,
+		nil,
+		nil,
+		routing.MarketplaceOptions{
+			Timezone:       "UTC",
+			RuntimeMetrics: marketplaceMetricsHTTPReader{},
+		},
+	)
+	handler := NewMarketplaceHandler(core, nil, access)
+	router := gin.New()
+	v1 := router.Group("/api/v1")
+	RegisterPublicMarketplaceRoutes(v1, handler)
+	personal := v1.Group("")
+	personal.Use(func(c *gin.Context) {
+		if c.GetHeader("X-Test-Authenticated") == "yes" {
+			c.Set(authctx.ContextKeyUser, authctx.AuthSubject{UserID: 7})
+		}
+	})
+	RegisterUserMarketplaceRoutes(personal, handler)
+
+	for _, tc := range []struct {
+		name          string // test case label
+		path          string // request URL under /api/v1/marketplace
+		authenticated bool   // sets auth subject when true
+		status        int    // expected HTTP status code
+	}{
+		{"invalid group id", "/groups/abc/models/metrics?model=model", false, 400},
+		{"missing model", "/groups/1/models/metrics", false, 400},
+		{"invalid timezone", "/groups/1/models/metrics?model=model&timezone=Mars/Olympus", false, 400},
+		{"range exceeds 90 days", "/groups/1/models/metrics?model=model&start_time=2026-01-01T00:00:00Z&end_time=2026-06-01T00:00:00Z", false, 400},
+		{"hour granularity exceeds 7 days", "/groups/1/models/metrics?model=model&start_time=2026-12-01T00:00:00Z&end_time=2026-12-15T00:00:00Z&granularity=hour", false, 400},
+		{"default disabled group", "/groups/3/models/metrics?model=model", false, 404},
+		{"exclusive denied on public", "/groups/2/models/metrics?model=model", false, 404},
+		{"public enabled group", "/groups/1/models/metrics?model=model&start_time=2026-12-06T10:00:00Z&end_time=2026-12-07T10:00:00Z", false, 200},
+		{"personal unauthorized anonymous", "/available/groups/2/models/metrics?model=model", false, 401},
+		{"personal authorized exclusive", "/available/groups/2/models/metrics?model=model&start_time=2026-12-06T10:00:00Z&end_time=2026-12-07T10:00:00Z", true, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/marketplace"+tc.path, nil)
+			if tc.authenticated {
+				req.Header.Set("X-Test-Authenticated", "yes")
+			}
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			require.Equal(t, tc.status, rec.Code)
+			if tc.status != 200 {
+				return
+			}
+			var body struct {
+				Data dto.ModelMarketplaceRuntimeMetrics `json:"data"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+			require.True(t, body.Data.LowSample)
+			require.NotContains(t, rec.Body.String(), `"sample_count"`)
+			if tc.name == "public enabled group" {
+				require.Equal(t, []string{"ttft", "tps"}, body.Data.EnabledMetrics)
+				require.NotNil(t, body.Data.Summary.AvgTTFTMs)
+				require.NotNil(t, body.Data.Summary.AvgTPS)
+				require.Nil(t, body.Data.Summary.AvgCacheHitRate)
+				require.Nil(t, body.Data.Summary.AvgDurationMs)
+			}
+			if tc.name == "personal authorized exclusive" {
+				require.Equal(t, "private, no-store", rec.Header().Get("Cache-Control"))
+				require.Equal(t, []string{"cache_hit_rate"}, body.Data.EnabledMetrics)
+				require.NotNil(t, body.Data.Summary.AvgCacheHitRate)
+				require.Nil(t, body.Data.Summary.AvgTTFTMs)
+			}
+		})
+	}
 }

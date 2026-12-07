@@ -14,8 +14,9 @@
 // File groups:
 //   - usage_log_repo*.go covers writes, listings, statistics, trends, dashboards,
 //     and multidimensional analytics queries with raw source recovery.
-//   - dashboard_aggregation_repo.go and usage_analytics_aggregation_repo.go
-//     aggregate, backfill, and clean reconstructible report data.
+//   - dashboard_aggregation_repo.go, usage_analytics_aggregation_repo.go, and
+//     group_model_metrics_repo.go aggregate, backfill, query, and clean
+//     reconstructible report data.
 //   - provider_report.go and team_reports.go read provider and team reports.
 //   - api_key_dashboard_analytics.go and key_totals.go read key dashboard metrics
 //     and retained usage totals.

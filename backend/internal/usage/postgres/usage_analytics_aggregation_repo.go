@@ -196,6 +196,12 @@ func (r *AggregationStore) aggregateUsageAnalyticsRangeInTx(ctx context.Context,
 		return err
 	}
 
+	// Keep the low-cardinality group-model runtime metrics rollup synchronized
+	// inside the same transaction as multidimensional hourly analytics.
+	if err := r.replaceGroupModelMetricsHourlyInTx(ctx, hourStart, hourEnd, scanEnd); err != nil {
+		return err
+	}
+
 	if !rebuildDaily {
 		return nil
 	}
@@ -305,14 +311,16 @@ func truncateUsageAnalyticsDay(value time.Time) time.Time {
 // to UTC, SQL NULL becomes nil, and a missing singleton remains a query error.
 func (r *AggregationStore) GetUsageAnalyticsAggregationState(ctx context.Context) (*usage.UsageAnalyticsAggregationState, error) {
 	state := &usage.UsageAnalyticsAggregationState{}
-	var coverageStart, backfillCursor, sourceOldest, manualStart, manualCursor sql.NullTime
+	var coverageStart, backfillCursor, sourceOldest, modelMetricsCoverage, modelMetricsCursor, manualStart, manualCursor sql.NullTime
 	var lastRun, lastSuccess, lastErrorAt sql.NullTime
 	err := scanSingleRow(ctx, r.sql, `
 		SELECT live_watermark, coverage_start, backfill_cursor, source_oldest_at,
+		       model_metrics_coverage_start, model_metrics_backfill_cursor,
 		       manual_backfill_start, manual_backfill_cursor,
 		       phase, last_run_at, last_success_at, last_error_at, last_error, last_duration_ms
 		FROM usage_analytics_aggregation_state WHERE id = 1
 	`, nil, &state.LiveWatermark, &coverageStart, &backfillCursor, &sourceOldest,
+		&modelMetricsCoverage, &modelMetricsCursor,
 		&manualStart, &manualCursor, &state.Phase, &lastRun, &lastSuccess, &lastErrorAt,
 		&state.LastError, &state.LastDurationMS)
 	if err != nil {
@@ -321,6 +329,8 @@ func (r *AggregationStore) GetUsageAnalyticsAggregationState(ctx context.Context
 	state.CoverageStart = nullableTimePointer(coverageStart)
 	state.BackfillCursor = nullableTimePointer(backfillCursor)
 	state.SourceOldestAt = nullableTimePointer(sourceOldest)
+	state.ModelMetricsCoverageStart = nullableTimePointer(modelMetricsCoverage)
+	state.ModelMetricsBackfillCursor = nullableTimePointer(modelMetricsCursor)
 	state.ManualBackfillStart = nullableTimePointer(manualStart)
 	state.ManualBackfillCursor = nullableTimePointer(manualCursor)
 	state.LastRunAt = nullableTimePointer(lastRun)
@@ -341,14 +351,17 @@ func (r *AggregationStore) SaveUsageAnalyticsAggregationState(ctx context.Contex
 	_, err := r.sql.ExecContext(ctx, `
 		INSERT INTO usage_analytics_aggregation_state (
 			id, live_watermark, coverage_start, backfill_cursor, source_oldest_at,
+			model_metrics_coverage_start, model_metrics_backfill_cursor,
 			manual_backfill_start, manual_backfill_cursor, phase, last_run_at,
 			last_success_at, last_error_at, last_error, last_duration_ms, updated_at
-		) VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW())
+		) VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW())
 		ON CONFLICT (id) DO UPDATE SET
 			live_watermark = EXCLUDED.live_watermark,
 			coverage_start = EXCLUDED.coverage_start,
 			backfill_cursor = EXCLUDED.backfill_cursor,
 			source_oldest_at = EXCLUDED.source_oldest_at,
+			model_metrics_coverage_start = EXCLUDED.model_metrics_coverage_start,
+			model_metrics_backfill_cursor = EXCLUDED.model_metrics_backfill_cursor,
 			manual_backfill_start = EXCLUDED.manual_backfill_start,
 			manual_backfill_cursor = EXCLUDED.manual_backfill_cursor,
 			phase = EXCLUDED.phase,
@@ -359,6 +372,7 @@ func (r *AggregationStore) SaveUsageAnalyticsAggregationState(ctx context.Contex
 			last_duration_ms = EXCLUDED.last_duration_ms,
 			updated_at = NOW()
 	`, state.LiveWatermark.UTC(), state.CoverageStart, state.BackfillCursor, state.SourceOldestAt,
+		state.ModelMetricsCoverageStart, state.ModelMetricsBackfillCursor,
 		state.ManualBackfillStart, state.ManualBackfillCursor, state.Phase, state.LastRunAt,
 		state.LastSuccessAt, state.LastErrorAt, state.LastError, state.LastDurationMS)
 	return err
@@ -391,6 +405,9 @@ func (r *AggregationStore) CleanupUsageAnalytics(ctx context.Context, hourlyCuto
 	// Apply their independent cutoffs on the supplied executor, stopping the
 	// sequence if hourly cleanup fails.
 	if _, err := r.sql.ExecContext(ctx, `DELETE FROM usage_analytics_hourly WHERE bucket_start < $1`, hourlyCutoff.UTC()); err != nil {
+		return err
+	}
+	if _, err := r.sql.ExecContext(ctx, `DELETE FROM usage_group_model_metrics_hourly WHERE bucket_start < $1`, hourlyCutoff.UTC()); err != nil {
 		return err
 	}
 	_, err := r.sql.ExecContext(ctx, `DELETE FROM usage_analytics_daily WHERE bucket_date < $1::date`, dailyCutoff.UTC())
