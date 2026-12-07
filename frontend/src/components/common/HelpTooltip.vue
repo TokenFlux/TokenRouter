@@ -80,13 +80,15 @@ let globalListenersAttached = false
 const internalShow = ref(false)
 const requestedShow = computed(() => props.open ?? internalShow.value)
 const clickPinned = ref(false)
-// resolvedPlacement, tooltipStyle, and caretLeft hold measured panel geometry;
-// triggerRef and tooltipRef identify the two owned interaction and measurement
-// regions.
+// resolvedPlacement, tooltipStyle, contentMaxHeight, and caretLeft hold measured panel
+// geometry; triggerRef, tooltipRef, and contentRef identify the owned interaction,
+// positioning, and scrollable measurement regions.
 const resolvedPlacement = ref<'top' | 'bottom'>(props.placement)
 const triggerRef = useTemplateRef<HTMLElement>('trigger')
 const tooltipRef = useTemplateRef<HTMLElement>('tooltip')
+const contentRef = useTemplateRef<HTMLElement>('content')
 const tooltipStyle = ref({ top: '0px', left: '0px' })
+const contentMaxHeight = ref<string | undefined>(undefined)
 const caretLeft = ref('50%')
 // ancestorBlocked delegates anchor visibility tracking to useFloatingMotion; show
 // suppresses requested visibility while that ancestor state prevents interaction.
@@ -191,11 +193,11 @@ function onLeave(event?: MouseEvent) {
   closeTooltip()
 }
 
-// onTooltipLeave closes a hover-only panel after leaving its owned trigger and panel.
-// Movement back to the trigger is retained, while combined and click modes follow
-// their separate dismissal paths.
+// onTooltipLeave closes an unpinned hover-enabled panel after leaving its owned
+// trigger and panel. Movement back to the trigger stays open, while click-pinned,
+// click-only, and manual panels keep their explicit dismissal paths.
 function onTooltipLeave(event: MouseEvent) {
-  if (props.trigger !== 'hover') return
+  if (!hoverEnabled() || clickPinned.value) return
   if (isInside(triggerRef.value, event.relatedTarget)) return
   closeTooltip()
 }
@@ -288,8 +290,8 @@ function onViewportChange() {
 
 // updatePosition combines trigger geometry, panel dimensions, and viewport space into
 // anchored coordinates. It prefers the requested vertical side, flips when the
-// opposite side fits, and clamps a panel that fits neither side against viewport
-// padding.
+// opposite side fits, and caps the scroll region height on the roomier side when
+// neither side fits the full panel so the popover never covers its trigger.
 //
 // Horizontal positioning starts at the trigger center and uses half the measured panel
 // width to keep its edges inside the viewport. The caret offset then follows the
@@ -303,43 +305,47 @@ function updatePosition() {
   const tooltipWidth = tooltipRect?.width ?? 0
   const tooltipHeight = tooltipRect?.height ?? 0
   const centeredLeft = rect.left + rect.width / 2
-  // Reserve a viewport inset around the measured tooltip panel.
+  // Reserve a viewport inset around the measured tooltip panel and an 8px gap off the trigger.
   const viewportPadding = 12
+  const gap = 8
   const halfTooltipWidth = tooltipWidth / 2
   const minLeft = halfTooltipWidth + viewportPadding
   const maxLeft = Math.max(minLeft, window.innerWidth - halfTooltipWidth - viewportPadding)
   const left = tooltipWidth > 0 ? Math.min(maxLeft, Math.max(minLeft, centeredLeft)) : centeredLeft
+  const spaceAbove = Math.max(0, rect.top - gap - viewportPadding)
+  const spaceBelow = Math.max(0, window.innerHeight - viewportPadding - (rect.bottom + gap))
+  // Compare against unclamped scrollHeight so a previously applied max-height cap
+  // cannot trick the next scroll or resize pass into thinking the full panel now fits.
+  const naturalHeight = Math.max(tooltipHeight, contentRef.value?.scrollHeight ?? 0)
   let placement = props.placement
-  let tooltipTop = rect.bottom + 8
-  // Measured height allows side selection to consider both available spaces; before
-  // measurement, the requested side supplies an initial anchor coordinate.
-  if (tooltipHeight > 0) {
-    const topPosition = rect.top - 8 - tooltipHeight
-    const bottomPosition = rect.bottom + 8
-    const fitsAbove = topPosition >= viewportPadding
-    const fitsBelow = bottomPosition + tooltipHeight <= window.innerHeight - viewportPadding
+  let panelMaxHeight: number | null = null
+  // Measured height allows side selection to consider both available spaces; when
+  // neither side fits, anchor to the roomier side and cap the inner scroll area.
+  if (naturalHeight > 0) {
+    const fitsAbove = naturalHeight <= spaceAbove
+    const fitsBelow = naturalHeight <= spaceBelow
 
     if (placement === 'bottom' && !fitsBelow && fitsAbove) {
       placement = 'top'
-      tooltipTop = topPosition
     } else if (placement === 'top' && !fitsAbove && fitsBelow) {
       placement = 'bottom'
-      tooltipTop = bottomPosition
     } else if (!fitsAbove && !fitsBelow) {
-      tooltipTop = Math.max(viewportPadding, window.innerHeight - tooltipHeight - viewportPadding)
-    } else if (placement === 'top') {
-      tooltipTop = topPosition
+      if (placement === 'top' && spaceBelow > spaceAbove) {
+        placement = 'bottom'
+      } else if (placement === 'bottom' && spaceAbove > spaceBelow) {
+        placement = 'top'
+      }
+      panelMaxHeight = placement === 'top' ? spaceAbove : spaceBelow
     }
-  } else if (placement === 'top') {
-    tooltipTop = rect.top - 8
   }
   resolvedPlacement.value = placement
+  contentMaxHeight.value = panelMaxHeight !== null ? `${Math.floor(panelMaxHeight)}px` : undefined
 
   // After horizontal clamping shifts the panel, offset the caret back toward the
   // trigger center and keep it inside the panel edges.
   caretLeft.value = `${Math.max(8, Math.min(tooltipWidth - 8, centeredLeft - left + halfTooltipWidth))}px`
   tooltipStyle.value = {
-    top: `${placement === 'top' ? tooltipTop + tooltipHeight + 8 : tooltipTop}px`,
+    top: `${placement === 'top' ? rect.top : rect.bottom + gap}px`,
     left: `${left}px`,
   }
 }
@@ -380,7 +386,7 @@ onBeforeUnmount(() => {
     @focusout="onInteractiveFocusout"
   >
     <!-- Tooltip trigger -->
-    <slot name="trigger" :open="show" :panel-id="panelId">
+    <slot name="trigger" :open="show" :panel-id="panelId" :close="closeTooltip">
       <Icon
         name="infoCircle"
         size="sm"
@@ -405,8 +411,10 @@ onBeforeUnmount(() => {
           @keydown="onPanelKeydown"
           @focusout="onInteractiveFocusout"
           :class="[
-            'fixed z-help-tooltip max-w-[calc(100vw-1.5rem)] -translate-x-1/2 tooltip-panel rounded-control shadow-xl',
-            resolvedPlacement === 'top' ? '-translate-y-full' : 'translate-y-0',
+            'fixed z-help-tooltip max-w-[calc(100vw-1.5rem)] -translate-x-1/2 tooltip-panel rounded-control shadow-xl before:absolute before:inset-x-0 before:h-2 before:content-[\'\']',
+            resolvedPlacement === 'top'
+              ? '-translate-y-full before:top-full'
+              : 'translate-y-0 before:bottom-full',
             props.widthClass,
           ]"
           :style="{
@@ -420,7 +428,9 @@ onBeforeUnmount(() => {
             the scrolling surface.
           -->
           <div
+            ref="content"
             class="relative max-h-[calc(100vh-1.5rem)] overflow-y-auto p-3 text-xs leading-relaxed"
+            :style="contentMaxHeight ? { maxHeight: contentMaxHeight } : undefined"
           >
             <button
               v-if="clickEnabled() && closable"

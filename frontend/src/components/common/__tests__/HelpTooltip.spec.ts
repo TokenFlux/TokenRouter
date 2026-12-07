@@ -243,6 +243,128 @@ describe('HelpTooltip', () => {
     wrapper.unmount()
   })
 
+  // In combined trigger mode, hovering into the tooltip and then leaving it must dismiss
+  // an unpinned panel, while clicking the trigger pins it across panel mouseleave events.
+  it('closes an unpinned combined-mode tooltip on panel leave but preserves click pinning', async () => {
+    const wrapper = mount(HelpTooltip, {
+      attachTo: document.body,
+      props: {
+        content: 'combined hover details',
+        trigger: 'both',
+      },
+    })
+
+    const trigger = wrapper.get('.group')
+    const tooltip = getTooltipElement()
+
+    await trigger.trigger('mouseenter')
+    await nextTick()
+    expect(tooltip.style.display).not.toBe('none')
+
+    await trigger.trigger('mouseleave', { relatedTarget: tooltip })
+    await nextTick()
+    expect(tooltip.style.display).not.toBe('none')
+
+    tooltip.dispatchEvent(new MouseEvent('mouseleave', { relatedTarget: null }))
+    await nextTick()
+    await nextMotionFrame()
+    expect(tooltip.style.display).toBe('none')
+
+    await trigger.trigger('click')
+    await nextTick()
+    expect(tooltip.style.display).not.toBe('none')
+
+    tooltip.dispatchEvent(new MouseEvent('mouseleave', { relatedTarget: null }))
+    await nextTick()
+    expect(tooltip.style.display).not.toBe('none')
+
+    wrapper.unmount()
+  })
+
+  // When a tall panel fits neither above nor below a mid-viewport trigger, it anchors
+  // to the roomier side with a capped scroll height instead of overlapping the trigger.
+  // Scrolling to a position with enough space releases the cap using unclamped scrollHeight.
+  it('anchors to the roomier side and caps scroll height when neither side fits the full panel', async () => {
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(800)
+
+    const wrapper = mount(HelpTooltip, {
+      attachTo: document.body,
+      props: {
+        content: 'tall details',
+        trigger: 'both',
+      },
+    })
+
+    const trigger = wrapper.get('.group')
+    let triggerRect = {
+      top: 360,
+      left: 300,
+      width: 20,
+      height: 20,
+      right: 320,
+      bottom: 380,
+      x: 300,
+      y: 360,
+      toJSON: () => ({}),
+    }
+    trigger.element.getBoundingClientRect = vi.fn(() => triggerRect)
+
+    const tooltip = getTooltipElement()
+    const scrollContent = tooltip.firstElementChild as HTMLElement
+    let measuredHeight = 500
+    tooltip.getBoundingClientRect = vi.fn(() => ({
+      top: 0,
+      left: 0,
+      width: 288,
+      height: measuredHeight,
+      right: 288,
+      bottom: measuredHeight,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    }))
+    Object.defineProperty(scrollContent, 'scrollHeight', {
+      configurable: true,
+      get: () => 500,
+    })
+
+    await trigger.trigger('mouseenter')
+    await nextTick()
+    await nextTick()
+
+    // spaceAbove = 360 - 8 - 12 = 340, spaceBelow = 800 - 12 - 388 = 400 -> anchors below.
+    expect(tooltip.style.top).toBe('388px')
+    expect(tooltip.classList).toContain('translate-y-0')
+    expect(scrollContent.style.maxHeight).toBe('400px')
+
+    // Simulate a clamped bounding rect on the next scroll pass where spaceBelow is 420
+    // (larger than clamped 400, still smaller than natural 500): cap must stay active.
+    measuredHeight = 400
+    triggerRect = { ...triggerRect, top: 340, bottom: 360, y: 340 }
+    window.dispatchEvent(new Event('scroll'))
+    await nextTick()
+    expect(tooltip.style.top).toBe('368px')
+    expect(scrollContent.style.maxHeight).toBe('420px')
+
+    // Scroll higher so spaceBelow = 800 - 12 - 228 = 560 >= 500 -> cap is cleared.
+    triggerRect = { ...triggerRect, top: 200, bottom: 220, y: 200 }
+    window.dispatchEvent(new Event('scroll'))
+    await nextTick()
+    expect(tooltip.style.top).toBe('228px')
+    expect(scrollContent.style.maxHeight).toBe('')
+
+    // Scroll near the lower half where spaceAbove (440) > spaceBelow (300) -> anchors above.
+    measuredHeight = 500
+    triggerRect = { ...triggerRect, top: 460, bottom: 480, y: 460 }
+    window.dispatchEvent(new Event('scroll'))
+    await nextTick()
+    expect(tooltip.style.top).toBe('calc(452px)')
+    expect(tooltip.classList).toContain('-translate-y-full')
+    expect(scrollContent.style.maxHeight).toBe('440px')
+
+    wrapper.unmount()
+  })
+
   // A bottom-preferred tooltip has insufficient space below its measured trigger and
   // enough space above. The resulting top coordinate and translation class must
   // position the panel above the trigger.
