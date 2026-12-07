@@ -59,6 +59,7 @@ const (
 	infiniMinExpiresInSecs     = 60                                     // minimum upstream checkout lifetime in seconds
 	infiniMaxOrderRefLength    = 64                                     // maximum accepted order reference length
 	infiniMaxMerchantAliasLen  = 128                                    // maximum optional merchant alias length
+	infiniMaxReturnURLLength   = 256                                    // maximum Binance Pay redirect URL length
 
 	infiniEventOrderCreated     = "order.created"      // non-actionable order creation webhook
 	infiniEventOrderCreateAlias = "order.create"       // compatibility order creation webhook alias
@@ -238,8 +239,9 @@ func (p *Infini) MerchantIdentityMetadata() map[string]string {
 
 // CreatePayment submits a signed Hosted Checkout creation request to Infini
 // Acquiring v2 and returns the upstream order_id and HTTPS checkout URL.
-// Synthetic OAuth placeholder buyer emails and non-HTTPS return URLs are
-// omitted before marshaling.
+// Synthetic OAuth placeholder buyer emails are omitted, and HTTPS return URLs
+// are reduced to at most one compact identifier parameter within Binance Pay's
+// 256-byte limit (omitting non-HTTPS or oversized URLs) before marshaling.
 //
 // When the first attempt fails due to a transport error or HTTP 5xx while the
 // caller context remains active, CreatePayment retries once with the same
@@ -269,6 +271,7 @@ func (p *Infini) CreatePayment(ctx context.Context, req payment.CreatePaymentReq
 		subject = "Order " + orderRef
 	}
 
+	returnURL := normalizeInfiniReturnURL(req.ReturnURL)
 	createBody := infiniCreateOrderRequest{
 		RequestID:       infiniCreateRequestID(p.instanceID, p.keyID, orderRef, amountText, p.currency),
 		Amount:          amountText,
@@ -279,8 +282,8 @@ func (p *Infini) CreatePayment(ctx context.Context, req payment.CreatePaymentReq
 		PayMethods:      p.payMethods,
 		MerchantAlias:   p.merchantAlias,
 		Email:           sanitizeInfiniBuyerEmail(req.UserEmail),
-		SuccessURL:      decorateInfiniReturnURL(req.ReturnURL, "success"),
-		FailureURL:      decorateInfiniReturnURL(req.ReturnURL, "cancel"),
+		SuccessURL:      returnURL,
+		FailureURL:      returnURL,
 	}
 	rawReq, err := json.Marshal(createBody)
 	if err != nil {
@@ -842,10 +845,19 @@ func infiniCreateRequestID(instanceID, keyID, orderRef, amount, currency string)
 	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(seed)).String()
 }
 
-// decorateInfiniReturnURL sets the status query parameter on a clean HTTPS
-// return URL for hosted checkout redirects. Plain HTTP origins, credentials,
-// fragments, or malformed URLs return empty text so creation omits them.
-func decorateInfiniReturnURL(rawURL, status string) string {
+// normalizeInfiniReturnURL builds a clean HTTPS redirect URL for Infini's
+// success_url and failure_url fields that satisfies downstream Binance Pay
+// validation. Plain HTTP origins, embedded credentials, fragments, malformed
+// URLs, and base URLs longer than 256 bytes return empty text so order creation
+// omits them.
+//
+// Binance Pay rejects returnUrl and cancelUrl values longer than 256 characters
+// or containing multiple query parameters with code 400101. This helper retains
+// at most one order-lookup parameter (preferring order_id, then out_trade_no)
+// when the resulting URL fits within 256 bytes, drops resume_token and status,
+// and falls back to the query-free HTTPS URL when adding that parameter would
+// exceed the limit.
+func normalizeInfiniReturnURL(rawURL string) string {
 	trimmed := strings.TrimSpace(rawURL)
 	if trimmed == "" {
 		return ""
@@ -856,10 +868,38 @@ func decorateInfiniReturnURL(rawURL, status string) string {
 	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" {
 		return ""
 	}
-	query := parsed.Query()
-	query.Set("status", status)
-	parsed.RawQuery = query.Encode()
-	return parsed.String()
+	origQuery := parsed.Query()
+	parsed.RawQuery = ""
+	parsed.ForceQuery = false
+	bare := parsed.String()
+	// Omit redirect URLs whose base already exceeds Binance Pay's 256-byte limit
+	// so hosted checkout does not fail when buyers choose Binance Pay.
+	if len(bare) > infiniMaxReturnURLLength {
+		return ""
+	}
+	// Binance Pay rejects multi-parameter and >256-byte redirect URLs with code
+	// 400101, so keep only one compact identifier parameter for PaymentResultView.
+	var paramKey, paramVal string
+	if orderID := strings.TrimSpace(origQuery.Get("order_id")); orderID != "" {
+		paramKey = "order_id"
+		paramVal = orderID
+	} else if outTradeNo := strings.TrimSpace(origQuery.Get("out_trade_no")); outTradeNo != "" {
+		paramKey = "out_trade_no"
+		paramVal = outTradeNo
+	}
+	if paramKey == "" {
+		return bare
+	}
+	singleQuery := url.Values{}
+	singleQuery.Set(paramKey, paramVal)
+	parsed.RawQuery = singleQuery.Encode()
+	candidate := parsed.String()
+	// Drop the single query parameter when adding it exceeds the 256-byte cap,
+	// preserving the bare HTTPS return destination instead of triggering 400101.
+	if len(candidate) > infiniMaxReturnURLLength {
+		return bare
+	}
+	return candidate
 }
 
 // inspectInfiniCreateResponse classifies an upstream order-creation reply into

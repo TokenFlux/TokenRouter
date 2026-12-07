@@ -221,7 +221,7 @@ Webhook 路由不使用用户 JWT，依靠提供商验签、订单绑定和金�
 | 阶段 | 协议与核验约束 |
 | --- | --- |
 | 出站签名 | 每次请求（含空 body 的 `GET`）携带 `X-API-Key-ID`、`X-API-Timestamp`、16 字节随机 `X-API-Nonce`、`Digest`（`SHA-256=<base64>`）和 `Authorization: Ed25519 signature="<base64>"`，对带末尾换行的 7 行规范串直接执行 Ed25519 PKCS#8 签名。 |
-| 创建订单 | `POST /v2/acquiring/order` 发送确定性 UUID `request_id`、`client_reference`（`out_trade_no`）、币种（默认 `USD`，支持 `USD`、`EUR`、`GBP`、`CAD`、`SGD`、`AUD`、`HKD`、`JPY`、`KRW`）及可选 `pay_methods`（`1`、`2`、`3`、`5`、`6`）和 `merchant_alias`。无效或 OAuth 占位邮箱（如 `.invalid` 域名）自动省略可选 `email`。首次传输失败或 5xx 且上下文未取消时，使用同一 `request_id` 与新随机串立即重试一次。 |
+| 创建订单 | `POST /v2/acquiring/order` 发送确定性 UUID `request_id`、`client_reference`（`out_trade_no`）、币种（默认 `USD`，支持 `USD`、`EUR`、`GBP`、`CAD`、`SGD`、`AUD`、`HKD`、`JPY`、`KRW`）及可选 `pay_methods`（`1`、`2`、`3`、`5`、`6`）和 `merchant_alias`。无效或 OAuth 占位邮箱（如 `.invalid` 域名）自动省略可选 `email`。回跳 `success_url` 与 `failure_url` 仅保留单个订单标识参数（优先 `order_id`，否则 `out_trade_no`）并限制在 256 字节内（超长时退化为无 query 地址或省略），避免触发下游 Binance Pay 的 `returnUrl`/`cancelUrl` 校验拒绝。首次传输失败或 5xx 且上下文未取消时，使用同一 `request_id` 与新随机串立即重试一次。 |
 | 主动查单 | `GET /v2/acquiring/order?order_id=...` 仅接受上游 `order_id`，拒绝 `tr_` 或 `sub2_` 商户号。HTTP 404 或不存在错误码返回 `ErrProviderOrderNotFound`，用于草稿连接测试可达性判断；普通取消仍保持 fail-closed。后台待付款对账仅扫描已保存上游 `order_id` 的未过期 Infini 订单。 |
 | Webhook 验签 | `POST /api/v1/payment/webhook/infini` 校验 `|now - X-Webhook-Timestamp| <= 300s`，并对 `{timestamp}.{eventId}.{rawBody}` 计算 HMAC-SHA256。未命中精确绑定订单时遍历启用的 Infini 商户实例逐一验签，非订单账户事件及无 `client_reference` 的后台直建订单均返回 HTTP 200 `{"status":"ok"}`。 |
 

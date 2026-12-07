@@ -213,8 +213,8 @@ func TestInfiniCreatePaymentAndRetry(t *testing.T) {
 		require.Equal(t, []int{1, 2}, parsed.PayMethods)
 		require.Equal(t, "TokenRouter Store", parsed.MerchantAlias)
 		require.Equal(t, "buyer@example.com", parsed.Email)
-		require.Equal(t, "https://app.example.com/payment/result?order_id=5&status=success", parsed.SuccessURL)
-		require.Equal(t, "https://app.example.com/payment/result?order_id=5&status=cancel", parsed.FailureURL)
+		require.Equal(t, "https://app.example.com/payment/result?order_id=5", parsed.SuccessURL)
+		require.Equal(t, "https://app.example.com/payment/result?order_id=5", parsed.FailureURL)
 
 		call := attempts.Add(1)
 		if call == 1 {
@@ -249,11 +249,12 @@ func TestInfiniCreatePaymentAndRetry(t *testing.T) {
 		Transport: &infiniRewriteTransport{target: targetURL, base: srv.Client().Transport},
 	}
 
+	longResumeToken := strings.Repeat("a", 240) + "." + strings.Repeat("b", 43)
 	resp, err := adapter.CreatePayment(context.Background(), payment.CreatePaymentRequest{
 		OrderID:   "tr_20261201ABCD1234",
 		Amount:    "25.00",
 		Subject:   "Recharge\n25 USD",
-		ReturnURL: "https://app.example.com/payment/result?order_id=5",
+		ReturnURL: "https://app.example.com/payment/result?order_id=5&out_trade_no=tr_20261201ABCD1234&resume_token=" + longResumeToken + "&status=success",
 		ExpiresAt: fixedNow.Add(15 * time.Second),
 		UserEmail: "buyer@example.com",
 	})
@@ -511,4 +512,79 @@ func TestInfiniVerifyNotificationAndRefund(t *testing.T) {
 
 	_, err = adapter.Refund(context.Background(), payment.RefundRequest{TradeNo: "ord_wh_1", Amount: "50.00"})
 	require.Equal(t, "REFUND_UNSUPPORTED", apperror.Reason(err))
+}
+
+// TestNormalizeInfiniReturnURL checks that Infini success_url and failure_url
+// normalization respects Binance Pay's 256-byte limit and single-parameter
+// restriction across resume-token, fallback, boundary, and rejected URLs.
+// Oversized or non-HTTPS URLs degrade cleanly without leaving multi-parameter
+// queries that trigger Binance Pay error 400101.
+func TestNormalizeInfiniReturnURL(t *testing.T) {
+	longResumeToken := strings.Repeat("r", 235) + "." + strings.Repeat("s", 43)
+	basePrefix := "https://app.example.com/payment/result"
+	exactFitPath := "/p/" + strings.Repeat("x", infiniMaxReturnURLLength-len("https://app.example.com/p/")-len("?order_id=42"))
+	exactFitBase := "https://app.example.com" + exactFitPath
+	overByOneBase := exactFitBase + "y"
+	tooLongBase := "https://app.example.com/" + strings.Repeat("z", infiniMaxReturnURLLength)
+
+	cases := []struct {
+		name string // return URL normalization scenario
+		raw  string // raw return URL from checkout orchestration
+		want string // expected Binance-Pay-safe redirect URL
+	}{
+		{
+			name: "prefers_order_id_and_drops_resume_token_and_status",
+			raw:  basePrefix + "?order_id=12841&out_trade_no=tr_20261208Q8qntOLp&resume_token=" + longResumeToken + "&status=success",
+			want: basePrefix + "?order_id=12841",
+		},
+		{
+			name: "falls_back_to_out_trade_no_without_order_id",
+			raw:  basePrefix + "?out_trade_no=tr_20261208Q8qntOLp&resume_token=" + longResumeToken + "&status=success",
+			want: basePrefix + "?out_trade_no=tr_20261208Q8qntOLp",
+		},
+		{
+			name: "strips_unrecognized_query_params_to_bare_url",
+			raw:  basePrefix + "?status=success&foo=bar",
+			want: basePrefix,
+		},
+		{
+			name: "keeps_query_at_exact_256_byte_limit",
+			raw:  exactFitBase + "?order_id=42&status=success",
+			want: exactFitBase + "?order_id=42",
+		},
+		{
+			name: "falls_back_to_bare_url_when_query_exceeds_256_bytes",
+			raw:  overByOneBase + "?order_id=42&status=success",
+			want: overByOneBase,
+		},
+		{
+			name: "omits_url_when_bare_base_exceeds_256_bytes",
+			raw:  tooLongBase + "?order_id=42",
+			want: "",
+		},
+		{
+			name: "omits_non_https_and_malformed_urls",
+			raw:  "http://localhost:5173/payment/result?order_id=42",
+			want: "",
+		},
+		{
+			name: "omits_userinfo_url",
+			raw:  "https://user:pass@app.example.com/payment/result?order_id=42",
+			want: "",
+		},
+		{
+			name: "omits_fragment_url",
+			raw:  basePrefix + "?order_id=42#done",
+			want: "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := normalizeInfiniReturnURL(tc.raw)
+			require.Equal(t, tc.want, got)
+			require.LessOrEqual(t, len(got), infiniMaxReturnURLLength)
+			require.NotContains(t, got, "&")
+		})
+	}
 }
