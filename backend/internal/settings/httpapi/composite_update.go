@@ -1743,6 +1743,22 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 			return previousSettings.ProviderQuotaNotifyEmails
 		}(),
 	}
+	if req.ChatCostGuardMaxRequestCost != nil || req.ChatCostGuardOverdraftTolerance != nil || req.ChatCostGuardEstimateMultiplier != nil {
+		toValidate := billing.DefaultChatCostGuardSettings()
+		if req.ChatCostGuardMaxRequestCost != nil {
+			toValidate.MaxRequestCost = *req.ChatCostGuardMaxRequestCost
+		}
+		if req.ChatCostGuardOverdraftTolerance != nil {
+			toValidate.OverdraftTolerance = *req.ChatCostGuardOverdraftTolerance
+		}
+		if req.ChatCostGuardEstimateMultiplier != nil {
+			toValidate.EstimateMultiplier = *req.ChatCostGuardEstimateMultiplier
+		}
+		if err := billing.ValidateChatCostGuardSettings(toValidate); err != nil {
+			httpx.ErrorFrom(c, err)
+			return
+		}
+	}
 
 	authSourceDefaults := &identity.AuthSourceDefaultSettings{
 		Email: identity.ProviderDefaultGrantSettings{

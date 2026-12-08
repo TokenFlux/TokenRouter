@@ -67,6 +67,16 @@ func SettingsParticipant(validatePlans ...func(context.Context, []DefaultSubscri
 		if err = json.Unmarshal(raw, &value); err != nil {
 			return settings.PreparedChange{}, err
 		}
+		// Validate explicit chat cost guard bounds before PrepareAdminSettings
+		// normalizes a Go zero-value multiplier so explicit 0 still returns 400.
+		if err = ValidateChatCostGuardSettings(ChatCostGuardSettings{
+			Enabled:            value.ChatCostGuardEnabled,
+			MaxRequestCost:     value.ChatCostGuardMaxRequestCost,
+			OverdraftTolerance: value.ChatCostGuardOverdraftTolerance,
+			EstimateMultiplier: value.ChatCostGuardEstimateMultiplier,
+		}); err != nil {
+			return settings.PreparedChange{}, err
+		}
 		// Validate default subscription plans only when the caller submitted
 		// default_subscriptions so unrelated partial billing saves avoid plan lookups.
 		if _, ok := input["default_subscriptions"]; ok && planValidator != nil {

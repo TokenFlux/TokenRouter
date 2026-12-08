@@ -55,9 +55,10 @@ type AdminSettings struct {
 
 // PrepareAdminSettings normalizes the supplied non-nil settings in place and
 // returns values for persistence. Empty unit text selects USD and $, negative
-// conversion rates become zero, and the caller validates default subscription
-// plan references. Amounts are encoded to eight decimal places; notification
-// text is retained as supplied.
+// conversion rates become zero, a zero estimate multiplier defaults to 1.0 for
+// Go struct literals, and the caller validates default subscription plan
+// references. Amounts are encoded to eight decimal places; notification text is
+// retained as supplied.
 func PrepareAdminSettings(settings *AdminSettings) (map[string]string, error) {
 	updates := map[string]string{}
 	settings.BalanceUnitName = strings.TrimSpace(settings.BalanceUnitName)
@@ -74,6 +75,9 @@ func PrepareAdminSettings(settings *AdminSettings) (map[string]string, error) {
 	}
 	if settings.USDExchangeRate < 0 {
 		settings.USDExchangeRate = 0
+	}
+	if settings.ChatCostGuardEstimateMultiplier == 0 {
+		settings.ChatCostGuardEstimateMultiplier = DefaultChatCostGuardEstimateMultiplier
 	}
 	costGuard := ChatCostGuardSettings{
 		Enabled:            settings.ChatCostGuardEnabled,
