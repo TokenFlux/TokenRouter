@@ -1639,4 +1639,29 @@ describe('user KeysView column settings', () => {
       }),
     )
   })
+
+  // Keys with positive lifetime quotas render progress bars across healthy, warning,
+  // and exhausted usage levels. The test protects green styling below eighty percent
+  // capacity while retaining yellow and red thresholds at eighty and one hundred percent.
+  it('uses emerald for quota progress bars with sufficient remaining capacity', async () => {
+    listKeys.mockResolvedValueOnce({
+      items: [
+        { ...createApiKey(), id: 1, name: 'healthy-quota-key', quota: 100, quota_used: 30 },
+        { ...createApiKey(), id: 2, name: 'warning-quota-key', quota: 100, quota_used: 80 },
+        { ...createApiKey(), id: 3, name: 'exhausted-quota-key', quota: 100, quota_used: 100 },
+      ],
+      total: 3,
+      page: 1,
+      page_size: 20,
+      pages: 1,
+    })
+    const wrapper = await mountView()
+
+    const bars = wrapper.findAll('[data-test="key-quota-progress-fill"]')
+    expect(bars).toHaveLength(3)
+    expect(bars[0].classes()).toContain('bg-emerald-500')
+    expect(bars[0].classes()).not.toContain('bg-primary-500')
+    expect(bars[1].classes()).toContain('bg-yellow-500')
+    expect(bars[2].classes()).toContain('bg-red-500')
+  })
 })

@@ -554,3 +554,37 @@ it('repositions interactive content and supports keyboard return to its trigger'
   vi.restoreAllMocks()
   document.body.innerHTML = ''
 })
+
+// A hover-only tooltip updates its text width while open and receives a ResizeObserver
+// callback. The test protects recalculating the caret offset so the arrow remains centered
+// under the trigger after dynamic content changes.
+it('recenters the caret when a hover tooltip resizes while visible', async () => {
+  let notify: ResizeObserverCallback | undefined
+  const disconnect = vi.fn()
+  vi.spyOn(globalThis, 'ResizeObserver').mockImplementation(function (callback) {
+    notify = callback
+    return { observe: vi.fn(), unobserve: vi.fn(), disconnect }
+  })
+  const wrapper = mount(HelpTooltip, {
+    attachTo: document.body,
+    props: { trigger: 'hover', closable: false, content: 'Click to copy' },
+  })
+  const panel = getTooltipElement()
+  wrapper.get('.group').element.getBoundingClientRect = vi.fn(
+    () => ({ left: 200, right: 240, top: 300, bottom: 320, width: 40, height: 20 }) as DOMRect,
+  )
+  let width = 120
+  panel.getBoundingClientRect = vi.fn(() => ({ width, height: 40 }) as DOMRect)
+  await wrapper.get('.group').trigger('mouseenter')
+  await nextTick()
+  const caret = panel.lastElementChild as HTMLElement
+  expect(caret.style.left).toBe('60px')
+  width = 160
+  notify!([], {} as ResizeObserver)
+  await nextTick()
+  expect(caret.style.left).toBe('80px')
+  wrapper.unmount()
+  expect(disconnect).toHaveBeenCalledOnce()
+  vi.restoreAllMocks()
+  document.body.innerHTML = ''
+})

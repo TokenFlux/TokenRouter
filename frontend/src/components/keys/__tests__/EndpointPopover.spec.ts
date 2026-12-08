@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { nextTick } from 'vue'
 
 // The clipboard mock reports success while localized fixture messages let assertions
 // distinguish the normal hint from copied feedback.
@@ -29,19 +30,37 @@ vi.mock('@/composables/useClipboard', () => ({
 import EndpointPopover from '../EndpointPopover.vue'
 
 // EndpointPopover.spec.ts mounts the endpoint popover with deterministic translations and
-// clipboard feedback. The cases inspect where endpoint descriptions appear and how a
-// successful URL copy changes the visible hint and accessible copy action.
+// clipboard feedback. The cases verify that endpoint URLs use shared clickable-link
+// styling, show descriptions through the shared HelpTooltip panel, and update hover and
+// accessible copy hints after a successful clipboard write.
+
+// visibleTooltips returns currently displayed HelpTooltip panels teleported to document.body.
+function visibleTooltips(): HTMLElement[] {
+  return Array.from(document.body.querySelectorAll<HTMLElement>('[role="tooltip"]')).filter(
+    (el) => el.style.display !== 'none',
+  )
+}
 
 describe('EndpointPopover', () => {
+  // Retain the mounted wrapper so afterEach can release teleported tooltips and listeners.
+  let wrapper: VueWrapper | null = null
+
   beforeEach(() => {
     vi.clearAllMocks()
   })
 
-  // A configured alternate endpoint includes descriptive text and a copy hint. The test
-  // protects their visible placement and rejects the obsolete title-only tooltip
-  // presentation.
-  it('将说明提示渲染到 URL 上方而不是旧的 title 图标上', () => {
-    const wrapper = mount(EndpointPopover, {
+  afterEach(() => {
+    wrapper?.unmount()
+    wrapper = null
+    document.body.innerHTML = ''
+  })
+
+  // A configured alternate endpoint includes descriptive text and a copy hint behind the
+  // shared HelpTooltip trigger. The test protects displaying both lines in the shared
+  // tooltip panel on hover while rejecting obsolete native title tooltips.
+  it('将说明提示通过共享 HelpTooltip 渲染到 URL 上方而不是旧的 title 图标上', async () => {
+    wrapper = mount(EndpointPopover, {
+      attachTo: document.body,
       props: {
         apiBaseUrl: 'https://default.example.com/v1',
         customEndpoints: [
@@ -54,27 +73,53 @@ describe('EndpointPopover', () => {
       },
     })
 
-    expect(wrapper.text()).toContain('自定义说明')
-    expect(wrapper.text()).toContain('点击可复制此端点')
-    expect(wrapper.find('[role="button"]').attributes('title')).toBeUndefined()
+    const endpointButtons = wrapper.findAll('code[role="button"]')
+    expect(endpointButtons).toHaveLength(2)
+    expect(endpointButtons[0].classes()).toEqual(
+      expect.arrayContaining([
+        'text-link',
+        'no-underline',
+        'hover:underline',
+        'focus-visible:underline',
+      ]),
+    )
+    expect(endpointButtons[0].classes()).not.toContain('decoration-dashed')
+    expect(endpointButtons[1].attributes('title')).toBeUndefined()
     expect(wrapper.find('[title="自定义说明"]').exists()).toBe(false)
+
+    await wrapper.findAll('.group')[1].trigger('mouseenter')
+    await nextTick()
+
+    const tooltips = visibleTooltips()
+    expect(tooltips).toHaveLength(1)
+    expect(tooltips[0].classList.contains('tooltip-panel')).toBe(true)
+    expect(tooltips[0].querySelector('.tooltip-caret')).not.toBeNull()
+    expect(tooltips[0].textContent).toContain('自定义说明')
+    expect(tooltips[0].textContent).toContain('点击可复制此端点')
   })
 
-  // A successful clipboard operation follows a URL click in the default endpoint row. The
-  // test checks the copied payload and the resulting visible and accessible confirmation.
-  it('点击 URL 后会复制并切换为已复制提示', async () => {
-    const wrapper = mount(EndpointPopover, {
+  // A successful clipboard operation follows a URL click while the default endpoint tooltip
+  // is hovered. The test checks the copied payload and verifies that both the visible shared
+  // tooltip and the copy button aria-label switch to the copied confirmation.
+  it('点击 URL 后会复制并切换共享提示与按钮标签为已复制提示', async () => {
+    wrapper = mount(EndpointPopover, {
+      attachTo: document.body,
       props: {
         apiBaseUrl: 'https://default.example.com/v1',
         customEndpoints: [],
       },
     })
 
-    await wrapper.find('[role="button"]').trigger('click')
+    await wrapper.get('.group').trigger('mouseenter')
+    await nextTick()
+    expect(visibleTooltips()[0]?.textContent).toContain('点击可复制此端点')
+
+    await wrapper.get('code[role="button"]').trigger('click')
     await flushPromises()
+    await nextTick()
 
     expect(copyToClipboard).toHaveBeenCalledWith('https://default.example.com/v1', '已复制')
-    expect(wrapper.text()).toContain('已复制到剪贴板')
+    expect(visibleTooltips()[0]?.textContent).toContain('已复制到剪贴板')
     expect(wrapper.find('button[aria-label="已复制到剪贴板"]').exists()).toBe(true)
   })
 })

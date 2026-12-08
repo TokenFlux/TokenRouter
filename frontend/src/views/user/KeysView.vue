@@ -278,7 +278,7 @@
                   </span>
                 </div>
               </div>
-              <!-- Quota progress (if quota is set) -->
+              <!-- Quota progress switches from emerald to yellow at eighty percent and red at full usage. -->
               <div v-if="row.quota > 0" class="mt-1.5">
                 <div class="flex items-center justify-end gap-1.5 lg:justify-start">
                   <span class="text-gray-500 dark:text-gray-400">{{ t('keys.quota') }}:</span>
@@ -297,13 +297,14 @@
                 </div>
                 <div class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-surface-strong">
                   <div
+                    data-test="key-quota-progress-fill"
                     :class="[
                       'h-full rounded-full transition-[width,background-color]',
                       row.quota_used >= row.quota
                         ? 'bg-red-500'
                         : row.quota_used >= row.quota * 0.8
                           ? 'bg-yellow-500'
-                          : 'bg-primary-500',
+                          : 'bg-emerald-500',
                     ]"
                     :style="{ width: Math.min((row.quota_used / row.quota) * 100, 100) + '%' }"
                   />
