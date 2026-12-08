@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 )
@@ -76,4 +77,53 @@ func TestSubmitTaskTerminalDiagnostics(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestSubmitTaskCostHoldHandoffAndDrop covers cost-hold ownership transfer for
+// inline completion execution and full-queue rejection. Handoff keeps the hold
+// active until completion finishes, prevents duplicate release from the request
+// handle, and releases immediately when the pool drops the task.
+func TestSubmitTaskCostHoldHandoffAndDrop(t *testing.T) {
+	t.Run("inline_execution_releases_after_task", func(t *testing.T) {
+		ctx, handle := requeststate.WithCostHoldHandle(t.Context())
+		released := 0
+		handle.SetHolds(t.Context(), map[string]func(context.Context){
+			"u:1": func(context.Context) { released++ },
+		})
+
+		sawUnreleasedDuringTask := false
+		SubmitTask(nil, ctx, func(context.Context) {
+			// Request exit release must be a no-op once ownership transferred.
+			handle.Release(t.Context())
+			sawUnreleasedDuringTask = released == 0
+		}, false, SubmissionOptions{})
+
+		require.True(t, sawUnreleasedDuringTask)
+		require.Equal(t, 1, released)
+	})
+
+	t.Run("dropped_task_releases_immediately", func(t *testing.T) {
+		pool := NewUsageRecordWorkerPoolWithOptions(UsageRecordWorkerPoolOptions{WorkerCount: 1, QueueSize: 1, OverflowPolicy: "drop"})
+		entered, release := make(chan struct{}), make(chan struct{})
+		require.Equal(t, UsageRecordSubmitModeEnqueued, pool.Submit(func(context.Context) {
+			close(entered)
+			<-release
+		}))
+		<-entered
+		require.Equal(t, UsageRecordSubmitModeEnqueued, pool.Submit(func(context.Context) { <-release }))
+
+		ctx, handle := requeststate.WithCostHoldHandle(t.Context())
+		released := 0
+		handle.SetHolds(t.Context(), map[string]func(context.Context){
+			"u:1": func(context.Context) { released++ },
+		})
+
+		SubmitTask(pool, ctx, func(context.Context) { t.Error("dropped completion executed") }, false, SubmissionOptions{})
+		require.Equal(t, 1, released)
+
+		close(release)
+		stop, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		require.NoError(t, pool.StopContext(stop))
+	})
 }

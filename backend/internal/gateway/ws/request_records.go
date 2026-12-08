@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
@@ -83,6 +84,7 @@ func newEntryRequestRecords(ctx context.Context) *entryRequestRecords {
 func (r *entryRequestRecords) newTurn(at time.Time) context.Context {
 	ctx := telemetry.WithChildRequest(r.root, telemetry.RequestRecord{RequestID: telemetry.NewRequestID(), State: "running", StartedAt: at.UTC()})
 	ctx = routing.RenewModelAttributes(ctx)
+	ctx, _ = requeststate.WithCostHoldHandle(ctx)
 	ctx = context.WithValue(ctx, telemetry.RequestStartedAt, at)
 	mode := timing.ModeFromContext(r.root)
 	ctx = timing.WithModeReader(ctx, func(context.Context) string { return mode })
@@ -159,6 +161,7 @@ func (a *entryAttemptRecords) context(base context.Context, turn int) context.Co
 	mode := timing.ModeFromContext(ctx)
 	base = timing.WithModeReader(base, func(context.Context) string { return mode })
 	base = telemetry.CopyRequestCapture(base, ctx)
+	base = requeststate.CopyCostHoldHandle(base, ctx)
 	return telemetry.CopyProtocolConversionScope(base, ctx)
 }
 
@@ -297,6 +300,9 @@ func (r *entryRequestRecords) close() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, ctx := range r.pending {
+		if handle, ok := requeststate.CostHoldHandleFromContext(ctx); ok {
+			handle.Release(ctx)
+		}
 		telemetry.UpdateRequest(ctx, func(record *telemetry.RequestRecord) {
 			now := time.Now()
 			if record.ClientDisconnectedAt != nil && record.ClientDisconnectedAt.Before(now) {

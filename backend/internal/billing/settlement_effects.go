@@ -8,7 +8,8 @@ import (
 // post-settlement callbacks.
 // Committed funding results determine which cache entries need reconciliation
 // after billing. A known balance below admission thresholds is invalidated for
-// a later reload; other positive balance deductions are queued. Key-window
+// a later reload; other positive balance deductions decrement the cache
+// synchronously so released cost holds see the updated balance. Key-window
 // increments use the applied subscription-plus-balance total when a result is
 // supplied, with ActualCost available for callers without that result.
 //
@@ -136,11 +137,10 @@ func (e SettlementEffects) launch(name string, fn func()) bool {
 // reserve, invalidates rather than decrements its cache entry.
 //
 // Invalidation uses the supplied context and reports failure through the
-// optional warning callback, then returns without queueing deduction.
-// Otherwise the deduction enters Eligibility's queue, including results with
-// no new-balance observation. Queue admission and stopped-pool behavior remain
-// Eligibility's responsibility; this method performs no durable transaction or
-// returned-error handling.
+// optional warning callback, then returns without deducting. Otherwise the
+// balance cache is decremented synchronously under a bounded timeout (falling
+// back to invalidation on error) so any in-flight cost hold released right
+// after Finalize observes the updated balance immediately.
 func (e SettlementEffects) SyncBalance(ctx context.Context, id int64, result *UsageBillingApplyResult) {
 	if e.Cache == nil || result == nil || result.BalanceAmountUSD <= 0 {
 		return
@@ -157,7 +157,20 @@ func (e SettlementEffects) SyncBalance(ctx context.Context, id int64, result *Us
 		}
 		return
 	}
-	e.Cache.QueueDeductBalance(id, result.BalanceAmountUSD)
+	// Apply the deduction synchronously in the completion worker so releasing
+	// the request's Redis cost hold immediately afterward cannot expose a stale
+	// pre-deduction balance cache to subsequent concurrent requests.
+	deductCtx, cancel := context.WithTimeout(ctx, cacheWriteTimeout)
+	defer cancel()
+	if err := e.Cache.DeductBalanceCache(deductCtx, id, result.BalanceAmountUSD); err != nil {
+		if invErr := e.Cache.InvalidateUserBalance(deductCtx, id); invErr != nil && e.BalanceWarning != nil {
+			var newBal float64
+			if result.NewBalance != nil {
+				newBal = *result.NewBalance
+			}
+			e.BalanceWarning(id, newBal, invErr)
+		}
+	}
 }
 
 // BalanceBeforeSettlement reconstructs an arithmetic pre-deduction balance

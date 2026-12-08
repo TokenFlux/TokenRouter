@@ -27,6 +27,10 @@ func (s *Snapshot) BillingAdminSettings() billing.AdminSettings {
 		ReasoningPointRMBUnitPrice:      s.ReasoningPointRMBUnitPrice,
 		SubscriptionExpiryNotifyEnabled: s.SubscriptionExpiryNotifyEnabled,
 		USDExchangeRate:                 s.USDExchangeRate,
+		ChatCostGuardEnabled:            s.ChatCostGuardEnabled,
+		ChatCostGuardMaxRequestCost:     s.ChatCostGuardMaxRequestCost,
+		ChatCostGuardOverdraftTolerance: s.ChatCostGuardOverdraftTolerance,
+		ChatCostGuardEstimateMultiplier: s.ChatCostGuardEstimateMultiplier,
 	}
 }
 
@@ -45,6 +49,10 @@ func (s *Snapshot) ApplyBillingAdminSettings(value billing.AdminSettings) {
 	s.ReasoningPointRMBUnitPrice = value.ReasoningPointRMBUnitPrice
 	s.SubscriptionExpiryNotifyEnabled = value.SubscriptionExpiryNotifyEnabled
 	s.USDExchangeRate = value.USDExchangeRate
+	s.ChatCostGuardEnabled = value.ChatCostGuardEnabled
+	s.ChatCostGuardMaxRequestCost = value.ChatCostGuardMaxRequestCost
+	s.ChatCostGuardOverdraftTolerance = value.ChatCostGuardOverdraftTolerance
+	s.ChatCostGuardEstimateMultiplier = value.ChatCostGuardEstimateMultiplier
 }
 
 // ApplyBillingAdminReadSettings transfers the billing reader's selected balance
@@ -63,4 +71,8 @@ func (s *Snapshot) ApplyBillingAdminReadSettings(value *billing.AdminReadSetting
 	s.ReasoningPointRMBUnitPrice = value.ReasoningPointRMBUnitPrice
 	s.SubscriptionExpiryNotifyEnabled = value.SubscriptionExpiryNotifyEnabled
 	s.USDExchangeRate = value.USDExchangeRate
+	s.ChatCostGuardEnabled = value.ChatCostGuardEnabled
+	s.ChatCostGuardMaxRequestCost = value.ChatCostGuardMaxRequestCost
+	s.ChatCostGuardOverdraftTolerance = value.ChatCostGuardOverdraftTolerance
+	s.ChatCostGuardEstimateMultiplier = value.ChatCostGuardEstimateMultiplier
 }

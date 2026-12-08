@@ -1,0 +1,114 @@
+package rediscache
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/alicebob/miniredis/v2"
+	"github.com/redis/go-redis/v9"
+	"github.com/stretchr/testify/require"
+)
+
+// TestCostHoldStoreReserveAndRelease verifies full-bucket reservation,
+// concurrent accumulation, rejection with HeldBefore reporting, failover
+// same-request replacement, expiration pruning, and idempotent release.
+func TestCostHoldStoreReserveAndRelease(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+
+	now := time.Unix(1_700_000_000, 0)
+	store := NewCostHoldStore(rdb)
+	store.now = func() time.Time { return now }
+
+	ctx := context.Background()
+	bucket := "u:42"
+
+	// First request reserves 6.0 under a 10.0 ceiling.
+	res, err := store.Reserve(ctx, bucket, "req-1", 6.0, 10.0, 5*time.Minute, false)
+	require.NoError(t, err)
+	require.True(t, res.Allowed)
+	require.InDelta(t, 6.0, res.Reserved, 1e-8)
+	require.InDelta(t, 0.0, res.HeldBefore, 1e-8)
+
+	// Second concurrent request asking for 5.0 exceeds 10.0 and reports HeldBefore=6.0.
+	res, err = store.Reserve(ctx, bucket, "req-2", 5.0, 10.0, 5*time.Minute, false)
+	require.NoError(t, err)
+	require.False(t, res.Allowed)
+	require.InDelta(t, 0.0, res.Reserved, 1e-8)
+	require.InDelta(t, 6.0, res.HeldBefore, 1e-8)
+
+	// Failover re-estimation for req-1 replaces 6.0 with 8.0 instead of summing to 14.0.
+	res, err = store.Reserve(ctx, bucket, "req-1", 8.0, 10.0, 5*time.Minute, false)
+	require.NoError(t, err)
+	require.True(t, res.Allowed)
+	require.InDelta(t, 8.0, res.Reserved, 1e-8)
+	require.InDelta(t, 0.0, res.HeldBefore, 1e-8)
+
+	// Second request fits within the remaining 2.0 headroom.
+	res, err = store.Reserve(ctx, bucket, "req-2", 2.0, 10.0, 5*time.Minute, false)
+	require.NoError(t, err)
+	require.True(t, res.Allowed)
+	require.InDelta(t, 2.0, res.Reserved, 1e-8)
+	require.InDelta(t, 8.0, res.HeldBefore, 1e-8)
+
+	// Releasing req-1 frees 8.0 immediately and is idempotent on repeat calls.
+	require.NoError(t, store.Release(ctx, bucket, "req-1"))
+	require.NoError(t, store.Release(ctx, bucket, "req-1"))
+
+	res, err = store.Reserve(ctx, bucket, "req-3", 8.0, 10.0, 5*time.Minute, false)
+	require.NoError(t, err)
+	require.True(t, res.Allowed)
+	require.InDelta(t, 2.0, res.HeldBefore, 1e-8)
+
+	// Advancing the clock past TTL prunes stale entries inside the next Reserve call.
+	now = now.Add(6 * time.Minute)
+	res, err = store.Reserve(ctx, bucket, "req-4", 10.0, 10.0, 5*time.Minute, false)
+	require.NoError(t, err)
+	require.True(t, res.Allowed)
+	require.InDelta(t, 0.0, res.HeldBefore, 1e-8)
+}
+
+// TestCostHoldStorePartialReserveAndStaleCleanup exercises partial subscription
+// reservation for auto-mode spillover, verifying that remaining headroom is
+// captured and a saturated bucket deletes any stale hold for the same request.
+func TestCostHoldStorePartialReserveAndStaleCleanup(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+
+	now := time.Unix(1_700_000_000, 0)
+	store := NewCostHoldStore(rdb)
+	store.now = func() time.Time { return now }
+	ctx := context.Background()
+	bucket := "s:7"
+
+	// Request 1 takes 3.0 out of a 5.0 subscription limit.
+	res, err := store.Reserve(ctx, bucket, "req-1", 3.0, 5.0, 5*time.Minute, true)
+	require.NoError(t, err)
+	require.True(t, res.Allowed)
+	require.InDelta(t, 3.0, res.Reserved, 1e-8)
+
+	// Request 2 wants 8.0 and receives the remaining 2.0 partially.
+	res, err = store.Reserve(ctx, bucket, "req-2", 8.0, 5.0, 5*time.Minute, true)
+	require.NoError(t, err)
+	require.True(t, res.Allowed)
+	require.InDelta(t, 2.0, res.Reserved, 1e-8)
+	require.InDelta(t, 3.0, res.HeldBefore, 1e-8)
+
+	// Request 3 sees zero remaining headroom and receives Allowed=false.
+	res, err = store.Reserve(ctx, bucket, "req-3", 4.0, 5.0, 5*time.Minute, true)
+	require.NoError(t, err)
+	require.False(t, res.Allowed)
+	require.InDelta(t, 0.0, res.Reserved, 1e-8)
+	require.InDelta(t, 5.0, res.HeldBefore, 1e-8)
+
+	// If req-1 retries when limit dropped below req-2's hold, req-1's stale entry is removed.
+	res, err = store.Reserve(ctx, bucket, "req-1", 3.0, 1.0, 5*time.Minute, true)
+	require.NoError(t, err)
+	require.False(t, res.Allowed)
+	exists, err := rdb.HExists(ctx, costHoldKey(bucket), "req-1").Result()
+	require.NoError(t, err)
+	require.False(t, exists)
+}

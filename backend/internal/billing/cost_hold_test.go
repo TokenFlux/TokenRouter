@@ -1,0 +1,368 @@
+package billing
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+// memoryCostHoldStore is an in-memory CostHoldStore test double that enforces
+// full and partial reservations and optional injected errors.
+type memoryCostHoldStore struct {
+	mu      sync.Mutex                    // guards entries and error injection
+	entries map[string]map[string]float64 // bucket -> requestID -> held amount
+	failErr error                         // optional error returned by Reserve
+	failFor map[string]error              // per-bucket error override
+}
+
+// newMemoryCostHoldStore constructs an initialized in-memory CostHoldStore for tests.
+func newMemoryCostHoldStore() *memoryCostHoldStore {
+	return &memoryCostHoldStore{
+		entries: make(map[string]map[string]float64),
+		failFor: make(map[string]error),
+	}
+}
+
+// Reserve simulates atomic full and partial bucket reservations in memory.
+func (s *memoryCostHoldStore) Reserve(_ context.Context, bucket, requestID string, amount, limit float64, _ time.Duration, allowPartial bool) (CostHoldReserveResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.failFor[bucket]; err != nil {
+		return CostHoldReserveResult{}, err
+	}
+	if s.failErr != nil {
+		return CostHoldReserveResult{}, s.failErr
+	}
+	b := s.entries[bucket]
+	if b == nil {
+		b = make(map[string]float64)
+		s.entries[bucket] = b
+	}
+	var held float64
+	for id, v := range b {
+		if id != requestID {
+			held += v
+		}
+	}
+	remaining := max(limit-held, 0)
+	if allowPartial {
+		reserved := min(amount, remaining)
+		if reserved <= costHoldEpsilon {
+			delete(b, requestID)
+			return CostHoldReserveResult{Allowed: false, Reserved: 0, HeldBefore: held}, nil
+		}
+		b[requestID] = reserved
+		return CostHoldReserveResult{Allowed: true, Reserved: reserved, HeldBefore: held}, nil
+	}
+	if held+amount > limit+costHoldEpsilon {
+		return CostHoldReserveResult{Allowed: false, Reserved: 0, HeldBefore: held}, nil
+	}
+	b[requestID] = amount
+	return CostHoldReserveResult{Allowed: true, Reserved: amount, HeldBefore: held}, nil
+}
+
+// Release removes requestID from bucket in memory.
+func (s *memoryCostHoldStore) Release(_ context.Context, bucket, requestID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if b := s.entries[bucket]; b != nil {
+		delete(b, requestID)
+	}
+	return nil
+}
+
+// totalHeld returns the current sum held in bucket for test assertions.
+func (s *memoryCostHoldStore) totalHeld(bucket string) float64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var sum float64
+	for _, v := range s.entries[bucket] {
+		sum += v
+	}
+	return sum
+}
+
+// TestCostHoldManagerBalanceDistinguishesSingleVsConcurrentRejection tests
+// single-request balance exhaustion (ErrInsufficientBalance), overdraft
+// tolerance allowance, and concurrent saturation (ErrConcurrentCostLimitExceeded).
+func TestCostHoldManagerBalanceDistinguishesSingleVsConcurrentRejection(t *testing.T) {
+	cache := &balanceEligibilityCacheStub{balance: 10.0}
+	cfg := &EligibilityOptions{}
+	cfg.Billing.MinimumBalanceReserve = 0.01
+	elig := newEligibilityForTest(cache, nil, nil, cfg)
+
+	store := newMemoryCostHoldStore()
+	mgr := NewCostHoldManager(store, elig, 5*time.Minute, nil)
+	ctx := context.Background()
+
+	// Single request exceeding balance (12 > 9.99) returns ErrInsufficientBalance.
+	lease, err := mgr.Acquire(ctx, CostHoldRequest{
+		RequestID:     "req-big",
+		PayerID:       1,
+		BillingMode:   APIKeyBillingModeBalance,
+		EstimatedCost: 12.0,
+	})
+	require.Nil(t, lease)
+	require.ErrorIs(t, err, ErrInsufficientBalance)
+
+	// With overdraft tolerance 5.0, one 8.0 request succeeds (8 <= 9.99 + 5).
+	lease1, err := mgr.Acquire(ctx, CostHoldRequest{
+		RequestID:          "req-1",
+		PayerID:            1,
+		BillingMode:        APIKeyBillingModeBalance,
+		EstimatedCost:      8.0,
+		OverdraftTolerance: 5.0,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, lease1)
+
+	// A second concurrent 8.0 request fits alone (8 <= 14.99) but fails due to req-1 -> 429.
+	lease2, err := mgr.Acquire(ctx, CostHoldRequest{
+		RequestID:          "req-2",
+		PayerID:            1,
+		BillingMode:        APIKeyBillingModeBalance,
+		EstimatedCost:      8.0,
+		OverdraftTolerance: 5.0,
+	})
+	require.Nil(t, lease2)
+	require.ErrorIs(t, err, ErrConcurrentCostLimitExceeded)
+
+	// Releasing req-1 allows req-2 to acquire.
+	lease1.Release(ctx)
+	lease2, err = mgr.Acquire(ctx, CostHoldRequest{
+		RequestID:          "req-2",
+		PayerID:            1,
+		BillingMode:        APIKeyBillingModeBalance,
+		EstimatedCost:      8.0,
+		OverdraftTolerance: 5.0,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, lease2)
+	lease2.Release(ctx)
+	require.InDelta(t, 0.0, store.totalHeld("u:1"), 1e-8)
+}
+
+// TestCostHoldManagerAutoModeSpilloverAndRollback verifies that auto mode splits
+// an estimate across subscription headroom and wallet balance, rolls back the
+// partial subscription hold when balance fails, and releases both buckets on finish.
+func TestCostHoldManagerAutoModeSpilloverAndRollback(t *testing.T) {
+	cache := &balanceEligibilityCacheStub{balance: 6.0}
+	elig := newEligibilityForTest(cache, nil, nil, &EligibilityOptions{})
+	store := newMemoryCostHoldStore()
+	mgr := NewCostHoldManager(store, elig, 5*time.Minute, nil)
+	ctx := context.Background()
+
+	dailyLimit := 10.0
+	now := time.Now()
+	sub := &UserSubscription{
+		ID:            99,
+		UserID:        7,
+		Status:        SubscriptionStatusActive,
+		StartsAt:      now.Add(-time.Hour),
+		ExpiresAt:     now.Add(24 * time.Hour),
+		DailyLimitUSD: &dailyLimit,
+		DailyUsageUSD: 7.0, // 3.0 remaining
+		Plan:          &SubscriptionPlan{ID: 1, GroupIDs: []int64{5}},
+	}
+
+	// Estimate 10.0 > 3.0 sub + 6.0 balance -> rejected and partial sub hold rolled back.
+	lease, err := mgr.Acquire(ctx, CostHoldRequest{
+		RequestID:     "req-fail",
+		PayerID:       7,
+		GroupID:       5,
+		BillingMode:   APIKeyBillingModeAuto,
+		Subscription:  sub,
+		EstimatedCost: 10.0,
+	})
+	require.Nil(t, lease)
+	require.ErrorIs(t, err, ErrInsufficientBalance)
+	require.InDelta(t, 0.0, store.totalHeld("s:99"), 1e-8)
+	require.InDelta(t, 0.0, store.totalHeld("u:7"), 1e-8)
+
+	// Estimate 8.0 splits 3.0 onto s:99 and 5.0 onto u:7.
+	lease, err = mgr.Acquire(ctx, CostHoldRequest{
+		RequestID:     "req-ok",
+		PayerID:       7,
+		GroupID:       5,
+		BillingMode:   APIKeyBillingModeAuto,
+		Subscription:  sub,
+		EstimatedCost: 8.0,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, lease)
+	require.InDelta(t, 3.0, store.totalHeld("s:99"), 1e-8)
+	require.InDelta(t, 5.0, store.totalHeld("u:7"), 1e-8)
+
+	// Concurrent 4.0 request sees 0 sub left and 1.0 balance left -> 429.
+	lease2, err := mgr.Acquire(ctx, CostHoldRequest{
+		RequestID:     "req-burst",
+		PayerID:       7,
+		GroupID:       5,
+		BillingMode:   APIKeyBillingModeAuto,
+		Subscription:  sub,
+		EstimatedCost: 4.0,
+	})
+	require.Nil(t, lease2)
+	require.ErrorIs(t, err, ErrConcurrentCostLimitExceeded)
+
+	lease.Release(ctx)
+	require.InDelta(t, 0.0, store.totalHeld("s:99"), 1e-8)
+	require.InDelta(t, 0.0, store.totalHeld("u:7"), 1e-8)
+}
+
+// TestCostHoldManagerLockedSubscriptionAndStoreDegradation verifies that locked
+// subscription mode never spills onto balance, unlimited grants skip holds, and
+// Redis store failures degrade to stateless affordability checks.
+func TestCostHoldManagerLockedSubscriptionAndStoreDegradation(t *testing.T) {
+	cache := &balanceEligibilityCacheStub{balance: 100.0}
+	elig := newEligibilityForTest(cache, nil, nil, &EligibilityOptions{})
+	store := newMemoryCostHoldStore()
+	mgr := NewCostHoldManager(store, elig, 5*time.Minute, nil)
+	ctx := context.Background()
+
+	dailyLimit := 5.0
+	now := time.Now()
+	boundedSub := &UserSubscription{
+		ID:            11,
+		UserID:        2,
+		Status:        SubscriptionStatusActive,
+		StartsAt:      now.Add(-time.Hour),
+		ExpiresAt:     now.Add(24 * time.Hour),
+		DailyLimitUSD: &dailyLimit,
+		DailyUsageUSD: 3.0, // 2.0 remaining
+		Plan:          &SubscriptionPlan{ID: 1, GroupIDs: []int64{3}},
+	}
+
+	// Locked subscription mode rejects 4.0 even though balance is 100.0.
+	lease, err := mgr.Acquire(ctx, CostHoldRequest{
+		RequestID:     "req-locked",
+		PayerID:       2,
+		GroupID:       3,
+		BillingMode:   APIKeyBillingModeSubscription,
+		Subscription:  boundedSub,
+		EstimatedCost: 4.0,
+	})
+	require.Nil(t, lease)
+	require.ErrorIs(t, err, ErrPreferredSubscriptionInsufficient)
+
+	// Unlimited subscription skips holds entirely.
+	unlimitedSub := &UserSubscription{
+		ID:        12,
+		UserID:    2,
+		Status:    SubscriptionStatusActive,
+		StartsAt:  now.Add(-time.Hour),
+		ExpiresAt: now.Add(24 * time.Hour),
+		Plan:      &SubscriptionPlan{ID: 2},
+	}
+	lease, err = mgr.Acquire(ctx, CostHoldRequest{
+		RequestID:     "req-unlimited",
+		PayerID:       2,
+		GroupID:       3,
+		BillingMode:   APIKeyBillingModeSubscription,
+		Subscription:  unlimitedSub,
+		EstimatedCost: 999.0,
+	})
+	require.NoError(t, err)
+	require.Nil(t, lease)
+
+	// Redis store failure degrades to stateless balance check (50 <= 100 passes, 150 > 100 fails).
+	store.failErr = errors.New("redis down")
+	lease, err = mgr.Acquire(ctx, CostHoldRequest{
+		RequestID:     "req-degraded-ok",
+		PayerID:       2,
+		BillingMode:   APIKeyBillingModeBalance,
+		EstimatedCost: 50.0,
+	})
+	require.NoError(t, err)
+	require.Nil(t, lease)
+
+	lease, err = mgr.Acquire(ctx, CostHoldRequest{
+		RequestID:     "req-degraded-fail",
+		PayerID:       2,
+		BillingMode:   APIKeyBillingModeBalance,
+		EstimatedCost: 150.0,
+	})
+	require.Nil(t, lease)
+	require.ErrorIs(t, err, ErrInsufficientBalance)
+}
+
+// TestCostHoldManagerRejectsNonPositiveBalanceAndSubscriptionTolerance verifies
+// that overdraft tolerance applies only to strictly positive wallet balances
+// and never expands zero/negative balances or locked subscription quotas.
+func TestCostHoldManagerRejectsNonPositiveBalanceAndSubscriptionTolerance(t *testing.T) {
+	ctx := context.Background()
+
+	// Negative balance must not receive overdraft tolerance.
+	negElig := newEligibilityForTest(&balanceEligibilityCacheStub{balance: -5.0}, nil, nil, &EligibilityOptions{})
+	store := newMemoryCostHoldStore()
+	negMgr := NewCostHoldManager(store, negElig, 5*time.Minute, nil)
+
+	lease, err := negMgr.Acquire(ctx, CostHoldRequest{
+		RequestID:          "req-neg",
+		PayerID:            9,
+		BillingMode:        APIKeyBillingModeBalance,
+		EstimatedCost:      1.0,
+		OverdraftTolerance: 10.0,
+	})
+	require.Nil(t, lease)
+	require.ErrorIs(t, err, ErrInsufficientBalance)
+	require.InDelta(t, 0.0, store.totalHeld("u:9"), 1e-8)
+
+	// Zero balance in auto mode with concurrent subscription saturation returns 429,
+	// whereas a single request exceeding total subscription headroom returns 403.
+	zeroElig := newEligibilityForTest(&balanceEligibilityCacheStub{balance: 0.0}, nil, nil, &EligibilityOptions{})
+	zeroMgr := NewCostHoldManager(store, zeroElig, 5*time.Minute, nil)
+	dailyLimit := 5.0
+	now := time.Now()
+	sub := &UserSubscription{
+		ID:            21,
+		UserID:        9,
+		Status:        SubscriptionStatusActive,
+		StartsAt:      now.Add(-time.Hour),
+		ExpiresAt:     now.Add(24 * time.Hour),
+		DailyLimitUSD: &dailyLimit,
+		DailyUsageUSD: 0,
+		Plan:          &SubscriptionPlan{ID: 1, GroupIDs: []int64{4}},
+	}
+	lease1, err := zeroMgr.Acquire(ctx, CostHoldRequest{
+		RequestID:          "req-sub-1",
+		PayerID:            9,
+		GroupID:            4,
+		BillingMode:        APIKeyBillingModeAuto,
+		Subscription:       sub,
+		EstimatedCost:      4.0,
+		OverdraftTolerance: 10.0,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, lease1)
+
+	lease2, err := zeroMgr.Acquire(ctx, CostHoldRequest{
+		RequestID:          "req-sub-2",
+		PayerID:            9,
+		GroupID:            4,
+		BillingMode:        APIKeyBillingModeAuto,
+		Subscription:       sub,
+		EstimatedCost:      2.0,
+		OverdraftTolerance: 10.0,
+	})
+	require.Nil(t, lease2)
+	require.ErrorIs(t, err, ErrConcurrentCostLimitExceeded)
+	lease1.Release(ctx)
+
+	// Locked subscription mode ignores wallet OverdraftTolerance.
+	leaseLocked, err := zeroMgr.Acquire(ctx, CostHoldRequest{
+		RequestID:          "req-sub-locked",
+		PayerID:            9,
+		GroupID:            4,
+		BillingMode:        APIKeyBillingModeSubscription,
+		Subscription:       sub,
+		EstimatedCost:      6.0,
+		OverdraftTolerance: 10.0,
+	})
+	require.Nil(t, leaseLocked)
+	require.ErrorIs(t, err, ErrPreferredSubscriptionInsufficient)
+}

@@ -713,6 +713,18 @@ func DiffSettings(before *composite.Snapshot, after *composite.Snapshot, beforeA
 	if before.SubscriptionExpiryNotifyEnabled != after.SubscriptionExpiryNotifyEnabled {
 		changed = append(changed, "subscription_expiry_notify_enabled")
 	}
+	if before.ChatCostGuardEnabled != after.ChatCostGuardEnabled {
+		changed = append(changed, "chat_cost_guard_enabled")
+	}
+	if before.ChatCostGuardMaxRequestCost != after.ChatCostGuardMaxRequestCost {
+		changed = append(changed, "chat_cost_guard_max_request_cost")
+	}
+	if before.ChatCostGuardOverdraftTolerance != after.ChatCostGuardOverdraftTolerance {
+		changed = append(changed, "chat_cost_guard_overdraft_tolerance")
+	}
+	if before.ChatCostGuardEstimateMultiplier != after.ChatCostGuardEstimateMultiplier {
+		changed = append(changed, "chat_cost_guard_estimate_multiplier")
+	}
 	if before.ProviderQuotaNotifyEnabled != after.ProviderQuotaNotifyEnabled {
 		changed = append(changed, "provider_quota_notify_enabled")
 	}

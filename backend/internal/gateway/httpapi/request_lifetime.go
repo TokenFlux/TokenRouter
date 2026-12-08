@@ -1,9 +1,12 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 )
 
 // request_lifetime.go admits HTTP handlers through the application activity
@@ -25,29 +28,48 @@ type RequestLifetime struct {
 // directly and do not coordinate concurrent replacement.
 func (r *RequestLifetime) BindRequestActivity(enter func() (func(), error)) { r.enter = enter }
 
-// BeginRequest enters the shared activity barrier and returns its accepted
-// release callback. Callers release accepted activity after request cleanup and
-// completion capture. An absent binding accepts with an empty callback; an
-// entry error writes a protocol-specific 503 and returns false before the
-// handler reads its body.
+// BeginRequest enters the shared activity barrier, attaches a request-scoped
+// CostHoldHandle to the Gin request context, and returns a cleanup callback.
+// Callers invoke the returned callback via defer so un-handed-off cost holds
+// release before leaving the application activity barrier. An absent binding
+// still attaches the cost-hold handle; an entry error writes a protocol-specific
+// 503 and returns false before the handler reads its body.
 func (r *RequestLifetime) BeginRequest(c *gin.Context, format string) (func(), bool) {
-	if r.enter == nil {
-		return func() {}, true
+	var releaseActivity func()
+	if r.enter != nil {
+		var err error
+		releaseActivity, err = r.enter()
+		if err != nil {
+			const message = "Service is shutting down"
+			switch format {
+			case "systemone":
+				WriteSystemOneError(c, http.StatusServiceUnavailable, "api_error", "", "", message)
+			case "google":
+				WriteGoogleError(c, http.StatusServiceUnavailable, message)
+			case "anthropic":
+				WriteAnthropicError(c, http.StatusServiceUnavailable, "api_error", "", message)
+			default:
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"type": "api_error", "message": message}})
+			}
+			return nil, false
+		}
 	}
-	release, err := r.enter()
-	if err == nil {
-		return release, true
+	var handle *requeststate.CostHoldHandle
+	if c != nil && c.Request != nil {
+		var ctxWithHandle context.Context
+		ctxWithHandle, handle = requeststate.WithCostHoldHandle(c.Request.Context())
+		c.Request = c.Request.WithContext(ctxWithHandle)
 	}
-	const message = "Service is shutting down"
-	switch format {
-	case "systemone":
-		WriteSystemOneError(c, http.StatusServiceUnavailable, "api_error", "", "", message)
-	case "google":
-		WriteGoogleError(c, http.StatusServiceUnavailable, message)
-	case "anthropic":
-		WriteAnthropicError(c, http.StatusServiceUnavailable, "api_error", "", message)
-	default:
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{"type": "api_error", "message": message}})
-	}
-	return nil, false
+	return func() {
+		if handle != nil {
+			var releaseCtx context.Context
+			if c != nil && c.Request != nil {
+				releaseCtx = c.Request.Context()
+			}
+			handle.Release(releaseCtx)
+		}
+		if releaseActivity != nil {
+			releaseActivity()
+		}
+	}, true
 }

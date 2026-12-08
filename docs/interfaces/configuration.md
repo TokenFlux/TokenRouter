@@ -353,6 +353,10 @@ Turnstile、腾讯天御和阿里云验证码 2.0 三者互斥，同时只能启
 
 客户端 WS 准入由分组协议统一控制，连接池自身的预热与逐轮恢复继续按在线参数执行。
 
+### 对话费用保护参数
+
+"网关设置 -> 通用 -> 对话费用保护"通过 `settings` 表提供四个全局运行时键：`chat_cost_guard_enabled`、`chat_cost_guard_max_request_cost`、`chat_cost_guard_overdraft_tolerance` 与 `chat_cost_guard_estimate_multiplier`。由 `billing.CostGuardSettingsRuntime` 以 60 秒 TTL、5 秒错误缓存 TTL 和 singleflight 读取，保存成功后按代次发布到进程缓存；无需数据库迁移，更新省略保留原值。默认值、估算与预占规则见[对话费用保护与并发软预占](../domains/routing_and_billing.md#chat_cost_guard)。
+
 ### 平台相关设置
 
 - Grok 运行时设置：`grok_default_text_model` 仅用于允许省略模型的请求，不改写已有模型名；`grok_default_base_url_mode`（可选 CLI 代理、公共 API、`us-east-1`、`us-west-2`、`eu-west-1`）仅在提供商未配手动端点时生效，支持热更新，手动 URL 优先，媒体和 Voice 使用各自官方端点。

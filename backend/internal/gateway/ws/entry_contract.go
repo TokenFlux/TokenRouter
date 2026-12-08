@@ -219,11 +219,11 @@ type EntryTarget interface {
 	// policy against the first request. A failure prevents running that provider
 	// and becomes a local client close response.
 	EnforceClient(context.Context, []byte) error
-	// ResolveRouting validates model eligibility and pricing for this provider and
-	// turn. The context carries the current route plan and image intent;
-	// successful output supplies the group/provider routing model used by
-	// execution.
-	ResolveRouting(context.Context, string, bool) (string, error)
+	// ResolveRouting validates provider eligibility, model pricing, and optional
+	// cost-guard holds for the current turn's payload and mapped model. The
+	// context carries the current route plan and image intent; successful output
+	// supplies the group/provider routing model used by execution.
+	ResolveRouting(context.Context, string, bool, []byte) (string, error)
 	// Warning records upstream risk evidence with the captured prompt and
 	// moderation input for its turn.
 	Warning(context.Context, string, int, []byte, string, EntryCyberSnapshot)

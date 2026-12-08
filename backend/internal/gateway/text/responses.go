@@ -190,9 +190,9 @@ func RunResponses(options ResponseOptions, p ResponsePorts) {
 			return
 		}
 		outcome := p.Forward()
-		// Preparation can return a pricing rejection after writing its local client
-		// error. Stop here before retry, provider-success feedback or completion capture.
-		if outcome.Stop || errors.Is(outcome.Err, admission.ErrModelPricingRejected) {
+		// Preparation can return a pricing or cost-guard rejection after writing its
+		// local client error. Stop here before retry, provider-success feedback or completion capture.
+		if outcome.Stop || errors.Is(outcome.Err, admission.ErrModelPricingRejected) || admission.IsChatCostRejected(outcome.Err) {
 			return
 		}
 		if outcome.Err != nil {

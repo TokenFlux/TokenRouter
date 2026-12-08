@@ -603,7 +603,7 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 					turnCtx = p.ImageContext(turnCtx)
 				}
 				turnCapability := turnImageIntent && requestPlatform == "openai"
-				routingModel, resolveErr := selection.Target.ResolveRouting(turnCtx, redirectedModel, turnCapability)
+				routingModel, resolveErr := selection.Target.ResolveRouting(turnCtx, redirectedModel, turnCapability, mappedPayload)
 				if resolveErr != nil {
 					return "", p.CloseError(1008, EntryLocalRoutingErrorReason(redirectedModel, resolveErr), EntryLocalRoutingCause(resolveErr))
 				}
@@ -743,6 +743,13 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 				requestCtx := attemptRecords.finish(contextForAttempt(), capture, provider.ID, provider.Platform, turnErr != nil && requestRetry)
 				if turnErr == nil || !requestRetry {
 					releaseKey()
+					// Release this turn's cost hold on any non-retry exit that does not
+					// hand ownership over to asynchronous completion submission below.
+					defer func() {
+						if handle, ok := requeststate.CostHoldHandleFromContext(requestCtx); ok {
+							handle.Release(requestCtx)
+						}
+					}()
 				}
 				turnClientModel := strings.TrimSpace(capture.OriginalModel)
 				if turnClientModel == "" {

@@ -1706,6 +1706,30 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 			}
 			return previousSettings.SubscriptionExpiryNotifyEnabled
 		}(),
+		ChatCostGuardEnabled: func() bool {
+			if req.ChatCostGuardEnabled != nil {
+				return *req.ChatCostGuardEnabled
+			}
+			return previousSettings.ChatCostGuardEnabled
+		}(),
+		ChatCostGuardMaxRequestCost: func() float64 {
+			if req.ChatCostGuardMaxRequestCost != nil {
+				return *req.ChatCostGuardMaxRequestCost
+			}
+			return previousSettings.ChatCostGuardMaxRequestCost
+		}(),
+		ChatCostGuardOverdraftTolerance: func() float64 {
+			if req.ChatCostGuardOverdraftTolerance != nil {
+				return *req.ChatCostGuardOverdraftTolerance
+			}
+			return previousSettings.ChatCostGuardOverdraftTolerance
+		}(),
+		ChatCostGuardEstimateMultiplier: func() float64 {
+			if req.ChatCostGuardEstimateMultiplier != nil {
+				return *req.ChatCostGuardEstimateMultiplier
+			}
+			return previousSettings.ChatCostGuardEstimateMultiplier
+		}(),
 		ProviderQuotaNotifyEnabled: func() bool {
 			if req.ProviderQuotaNotifyEnabled != nil {
 				return *req.ProviderQuotaNotifyEnabled

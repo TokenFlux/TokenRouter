@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"time"
 
@@ -58,6 +59,7 @@ import (
 type Bindings struct {
 	BindSticky   func(context.Context, *int64, string, int64) error // optional session provider binder
 	Pricing      *admission.ModelPricing                            // selected model price admission
+	CostGuard    *admission.ChatCostGuard                           // optional per-turn cost guard and hold
 	Common       openaiattempt.Bindings                             // shared attempt support services
 	Dependencies gatewayhttp.OpenAIDependencies                     // entry service availability checks
 	Prompt       gatewayhttp.MessagesPrompt                         // user prompt replacement dependency
@@ -747,12 +749,9 @@ func (t *openAIWSEntryTarget) EnforceClient(ctx context.Context, first []byte) e
 	return t.root.bindings.Common.Forward.EnforceOpenAIClientPolicyForRequest(ctx, t.root.c, t.provider, first, router)
 }
 
-// ResolveRouting rechecks the selected provider's model capability and then
-// verifies pricing for WS ingress. The responses flag chooses the applicable
-// endpoint capability. Routing errors return immediately; missing price
-// admission marks local policy denial and returns its error before the turn
-// can be forwarded.
-func (t *openAIWSEntryTarget) ResolveRouting(ctx context.Context, model string, responses bool) (string, error) {
+// ResolveRouting rechecks the selected provider's model capability, verifies
+// pricing, and enforces per-turn chat cost guard admission for WS ingress.
+func (t *openAIWSEntryTarget) ResolveRouting(ctx context.Context, model string, responses bool, payload []byte) (string, error) {
 	capability := provider.OpenAIEndpointCapabilityTextGeneration
 	if responses {
 		capability = provider.OpenAIEndpointCapabilityResponses
@@ -761,10 +760,18 @@ func (t *openAIWSEntryTarget) ResolveRouting(ctx context.Context, model string, 
 	if err != nil {
 		return "", err
 	}
-	err = gatewayhttp.CheckTextModelPricing(ctx, t.root.bindings.Pricing, t.root.key, t.provider, model, mapped, nil, protocol.ProtocolResponsesWebSocket)
+	billingModel, resolved, err := gatewayhttp.ResolveTextModelPricing(ctx, t.root.bindings.Pricing, t.root.key, t.provider, model, mapped, nil, protocol.ProtocolResponsesWebSocket)
 	if err != nil {
 		gatewayhttp.MarkOpsClientBusinessLimited(t.root.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)
 		return "", err
+	}
+	if t.root.bindings.CostGuard != nil && resolved != nil {
+		if err = gatewayhttp.CheckChatCostGuard(ctx, t.root.bindings.CostGuard, telemetry.RequestIDValue(ctx), t.root.key, t.root.subscription, resolved, billingModel, payload); err != nil {
+			if status, _, _, _ := gatewayhttp.BillingErrorDetails(err); status < http.StatusInternalServerError {
+				gatewayhttp.MarkOpsClientBusinessLimited(t.root.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)
+			}
+			return "", err
+		}
 	}
 	return mapped, nil
 }

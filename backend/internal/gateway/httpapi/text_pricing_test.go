@@ -20,6 +20,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -170,4 +171,63 @@ func TestAutoReviewConfiguredPriceForwardsAndBills(t *testing.T) {
 	cost, err := calculator.CalculateCostUnified(billing.CostInput{Ctx: context.Background(), GroupID: testkit.GroupID(), Model: "codex-auto-review", Resolver: prices.Resolver, RateMultiplier: 1, Tokens: billing.UsageTokens{InputTokens: result.Usage.InputTokens - result.Usage.CacheReadInputTokens, OutputTokens: result.Usage.OutputTokens, CacheReadTokens: result.Usage.CacheReadInputTokens}})
 	require.NoError(t, err)
 	require.InDelta(t, 0.00238536, cost.TotalCost, 1e-12)
+}
+
+// TestChatCostGuardRejectsBeforeForward exercises the chat cost guard wired into
+// UnifiedTextExecutor across Responses, Chat Completions, and Messages routes.
+// Single-request cap rejections must stop before provider forwarding with 400
+// request_cost_limit_exceeded without invoking any platform executor.
+func TestChatCostGuardRejectsBeforeForward(t *testing.T) {
+	input, output := 1e-3, 1e-3
+	prices := textPricingFixture(t, routing.ModelPricingEntry{
+		Models:      []string{"expensive-model"},
+		InputPrice:  &input,
+		OutputPrice: &output,
+	})
+	settingsRuntime := billing.NewCostGuardSettingsRuntime(nil, nil)
+	settingsRuntime.Publish(billing.ChatCostGuardSettings{
+		Enabled:            true,
+		MaxRequestCost:     0.5,
+		OverdraftTolerance: 10,
+		EstimateMultiplier: 1.0,
+	})
+	holdMgr := billing.NewCostHoldManager(nil, nil, 0, nil)
+	guard := admission.NewChatCostGuard(holdMgr, settingsRuntime)
+
+	executor := &UnifiedTextExecutor{Pricing: prices, CostGuard: guard}
+	target := gatewayprovider.NewExecutionProvider(&provider.Record{ID: 1, Platform: "openai", Type: "apikey"})
+	body := []byte(`{"model":"expensive-model","max_tokens":1000,"input":"` + strings.Repeat("a", 4000) + `"}`)
+
+	for _, path := range []string{"/v1/responses", "/v1/chat/completions", "/v1/messages"} {
+		t.Run(path, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, path, strings.NewReader(string(body)))
+			c.Set("gateway_effective_key", &apikey.APIKey{
+				ID:      1,
+				UserID:  7,
+				GroupID: testkit.GroupID(),
+				User:    &identity.User{ID: 7, Balance: 100},
+			})
+
+			var result *forward.OpenAIResult
+			var err error
+			switch path {
+			case "/v1/messages":
+				result, err = executor.Messages(c.Request.Context(), c, target, body, "", "expensive-model")
+			case "/v1/chat/completions":
+				result, err = executor.Chat(c.Request.Context(), c, target, body, "", "expensive-model")
+			default:
+				result, err = executor.Responses(c.Request.Context(), c, target, body)
+			}
+			require.True(t, admission.IsChatCostRejected(err))
+			require.ErrorIs(t, err, billing.ErrRequestCostLimitExceeded)
+			require.Nil(t, result)
+			require.Equal(t, http.StatusBadRequest, recorder.Code)
+			require.Contains(t, recorder.Body.String(), "estimated request cost exceeds")
+			if path != "/v1/messages" {
+				require.Contains(t, recorder.Body.String(), "request_cost_limit_exceeded")
+			}
+		})
+	}
 }

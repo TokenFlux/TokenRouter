@@ -99,6 +99,20 @@ func BillingErrorDetails(err error) (status int, code, message string, retryAfte
 		}
 		return http.StatusServiceUnavailable, "billing_service_error", msg, 0
 	}
+	if errors.Is(err, billing.ErrRequestCostLimitExceeded) {
+		msg := apperror.Message(err)
+		if msg == "" {
+			msg = "Estimated request cost exceeds the configured single-request limit."
+		}
+		return http.StatusBadRequest, "request_cost_limit_exceeded", msg, 0
+	}
+	if errors.Is(err, billing.ErrConcurrentCostLimitExceeded) {
+		msg := apperror.Message(err)
+		if msg == "" {
+			msg = "Insufficient available balance for concurrent in-flight requests. Please retry shortly."
+		}
+		return http.StatusTooManyRequests, "rate_limit_exceeded", msg, 0
+	}
 	if errors.Is(err, billing.ErrAPIKeyRateLimit5hExceeded) {
 		msg := apperror.Message(err)
 		return http.StatusTooManyRequests, "rate_limit_exceeded", msg, 0

@@ -181,7 +181,7 @@ func TestOpenCodePublicNativeHTTP(t *testing.T) {
 					shared := provideMessageHTTPBindings(planner, nil, nil, funding, nil, nil, nil, nil, concurrency, cfg, choices, keys, nil)
 					digest := session.NewDigestSessionStore()
 					gemini := provideGeminiExecutor(provideGeminiForward(providers, nil, nil, nil, transport, nil, cfg, activity, nil, provideGeminiToolCalls()))
-					runtime := provideMessageAttemptRuntime(nil, digest, nil, nil, gemini, funding, keys, recorders, shared, nil, nil, nil, cfg, nil, choices, nil, nil, prices)
+					runtime := provideMessageAttemptRuntime(nil, digest, nil, nil, gemini, funding, keys, recorders, shared, nil, nil, nil, cfg, nil, choices, nil, nil, prices, nil)
 					handler := provideGeminiNativeHTTP(shared, digest, runtime, activity, choices)
 					router.POST("/v1beta/models/*modelAction",
 						middleware.GoogleAPIKeyAuth, middleware.RequireGroupGoogle,

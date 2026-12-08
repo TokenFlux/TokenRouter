@@ -15,11 +15,12 @@
 //   - system_usage.go: defines provider-only expense commands and committed quota results.
 //   - settlement*.go, funds.go, allocation.go: allocate subscription and balance charges, settle usage, and update
 //     caches.
-//   - eligibility*.go, cache.go, key_rate_limits.go, member_quota.go: check balances, API Key limits, and member
-//     quotas.
+//   - eligibility*.go, cache.go, cost_hold.go, key_rate_limits.go, member_quota.go: check balances, soft holds, API
+//     Key limits, and member quotas.
 //   - subscription*.go, plan*.go, clock.go: manage plans, subscription states, and date windows.
 //   - redeem_*.go, balance.go, user_summary.go: manage redemption codes and user data for balance adjustments.
 //   - group_rate_*.go, provider_*.go, window_cost_*.go: manage user group multipliers and provider cost windows.
 //   - balance_notifications.go, notification_thresholds.go: determine balance and quota alert conditions.
-//   - admin_settings*.go, default_settings.go, settings_participant.go: read and validate billing settings.
+//   - admin_settings*.go, cost_guard_settings.go, default_settings.go, settings_participant.go: read and validate
+//     billing settings.
 package billing

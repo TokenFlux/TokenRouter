@@ -68,7 +68,7 @@ func TestSettingUpdateLateBackendModeLoad(t *testing.T) {
 	rules := provideGatewayAdminRules()
 	gatewaySettings := provideGatewaySettings(store)
 	shared := &schedulerSharedState{Settings: scheduler.NewSettingsRuntime(scheduler.Diagnostics{})}
-	source := provideCompositeRuntime(store, cfg, provideCompositeReadOptions(cfg, provideOAuthSettings(store, cfg), rules, defaults, nil), grants, nil, gatewaySettings, rules, defaults, backend, provideProviderSettings(store), provideQuotaSettings(store), provideForwardedSettings(store, cfg), shared, nil, nil, bstats.New(store, nil, nil))
+	source := provideCompositeRuntime(store, cfg, provideCompositeReadOptions(cfg, provideOAuthSettings(store, cfg), rules, defaults, nil), grants, nil, gatewaySettings, rules, defaults, backend, provideCostGuardSettingsRuntime(store), provideProviderSettings(store), provideQuotaSettings(store), provideForwardedSettings(store, cfg), shared, nil, nil, bstats.New(store, nil, nil))
 	participants := staticSettingsParticipants(&payment.Runtime{}, grants, nil, defaults, rules)
 	participants[len(participants)-1] = payment.SettingsParticipant(nil)
 	registry, err := settings.NewRegistry(participants...)

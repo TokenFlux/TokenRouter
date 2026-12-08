@@ -772,6 +772,77 @@
       />
     </SettingsSection>
   </SettingsCard>
+
+  <!-- Pre-flight chat cost estimation and concurrent soft-hold controls. -->
+  <SettingsCard
+    v-show="activeGatewaySection === 'general'"
+    v-content-reveal="activeGatewaySection === 'general'"
+    data-testid="gateway-card-chat-cost-guard"
+    :title="t('admin.settings.chatCostGuard.title')"
+    :description="t('admin.settings.chatCostGuard.description')"
+  >
+    <SettingsSection>
+      <SettingToggleRow
+        id="chat-cost-guard-enabled"
+        v-model="form.chat_cost_guard_enabled"
+        :label="t('admin.settings.chatCostGuard.enabled')"
+        :hint="t('admin.settings.chatCostGuard.enabledHint')"
+        testid="chat-cost-guard-enabled"
+      />
+      <SettingRow
+        id="chat-cost-guard-max-request-cost"
+        field
+        label-for="chat-cost-guard-max-request-cost"
+        :label="t('admin.settings.chatCostGuard.maxRequestCost')"
+        :hint="t('admin.settings.chatCostGuard.maxRequestCostHint')"
+      >
+        <input
+          id="chat-cost-guard-max-request-cost"
+          v-model.number="form.chat_cost_guard_max_request_cost"
+          type="number"
+          min="0"
+          step="any"
+          class="input"
+          data-testid="chat-cost-guard-max-request-cost"
+        />
+      </SettingRow>
+      <SettingRow
+        id="chat-cost-guard-overdraft-tolerance"
+        field
+        label-for="chat-cost-guard-overdraft-tolerance"
+        :label="t('admin.settings.chatCostGuard.overdraftTolerance')"
+        :hint="t('admin.settings.chatCostGuard.overdraftToleranceHint')"
+      >
+        <input
+          id="chat-cost-guard-overdraft-tolerance"
+          v-model.number="form.chat_cost_guard_overdraft_tolerance"
+          type="number"
+          min="0"
+          step="any"
+          class="input"
+          data-testid="chat-cost-guard-overdraft-tolerance"
+        />
+      </SettingRow>
+      <SettingRow
+        id="chat-cost-guard-estimate-multiplier"
+        field
+        label-for="chat-cost-guard-estimate-multiplier"
+        :label="t('admin.settings.chatCostGuard.estimateMultiplier')"
+        :hint="t('admin.settings.chatCostGuard.estimateMultiplierHint')"
+      >
+        <input
+          id="chat-cost-guard-estimate-multiplier"
+          v-model.number="form.chat_cost_guard_estimate_multiplier"
+          type="number"
+          min="0.1"
+          max="5"
+          step="0.1"
+          class="input"
+          data-testid="chat-cost-guard-estimate-multiplier"
+        />
+      </SettingRow>
+    </SettingsSection>
+  </SettingsCard>
 </template>
 
 <script setup lang="ts">

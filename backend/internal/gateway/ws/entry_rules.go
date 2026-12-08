@@ -130,6 +130,12 @@ func EntryLocalRoutingErrorReason(model string, err error) string {
 	if errors.Is(err, pricing.ErrModelPricingUnavailable) {
 		return admission.ModelPricingUnavailableMessage
 	}
+	if admission.IsChatCostRejected(err) {
+		if msg := apperror.Message(err); msg != "" {
+			return msg
+		}
+		return "request rejected by cost guard"
+	}
 	return EntryLocalRoutingReason(model)
 }
 

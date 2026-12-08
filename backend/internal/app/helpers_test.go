@@ -4016,7 +4016,7 @@ func RegisterGatewayRoutes(
 	}
 	responsesWSHTTP := h.ResponsesWSHTTP
 	if responsesWSHTTP == nil && h.OpenAIEnabled {
-		responsesWSHTTP = provideResponsesWSHTTP(nil, nil, nil, nil, commonOpenAI, nil, nil, nil, activity, nil, nil, nil, nil)
+		responsesWSHTTP = provideResponsesWSHTTP(nil, nil, nil, nil, commonOpenAI, nil, nil, nil, activity, nil, nil, nil, nil, nil)
 	}
 	modelsHTTP := h.ModelsHTTP
 	if modelsHTTP == nil && h.TextEnabled {
@@ -5755,7 +5755,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 
 	unified := provideUnifiedTextExecutor(
 		source.Responses, messagesExec, geminiExec, antigravityExec,
-		qoderRuntime, nil, nil, nil, cfg, prices,
+		qoderRuntime, nil, nil, nil, cfg, prices, nil,
 	)
 	lab.unified = unified
 	lab.wsExecutor = sockets
@@ -5801,7 +5801,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	msgRuntime := provideMessageAttemptRuntime(
 		retryCooldown, digest, messagesExec, antigravityExec, geminiExec,
 		funding, keys, recorders, msgBindings, errorRules, nil, nil, cfg,
-		availability, genericChoices, nil, cache, prices,
+		availability, genericChoices, nil, cache, prices, nil,
 	)
 	messagesHTTP := provideMessagesHTTP(msgBindings, msgRuntime, activity)
 	geminiNativeHTTP := provideGeminiNativeHTTP(msgBindings, digest, msgRuntime, activity, genericChoices)

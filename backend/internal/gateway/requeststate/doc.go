@@ -19,7 +19,8 @@
 //   - body.go, openai_view.go, user_message.go: body views and user-message extraction.
 //   - routing.go, attempt_route.go, model_body.go: plans, candidate resolution, and model replacement.
 //   - reasoning_effort*.go, thinking.go: effort levels, request policies, and thinking state.
-//   - execution_hints.go, health.go, credential_budget.go: hints, health observations, and credential deadlines.
+//   - execution_hints.go, health.go, credential_budget.go, cost_hold.go: hints, health observations, credential
+//     deadlines, and cost-hold release ownership.
 //   - guardian_affinity.go, gemini_signature.go: parent-session affinity and provider-signature cleanup.
 //   - codex_bootstrap.go, response_tools.go: Codex bootstrap inputs and tool declarations.
 package requeststate

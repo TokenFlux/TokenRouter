@@ -538,6 +538,10 @@ export interface SystemSettings extends AuthSourceDefaultFields {
   balance_low_notify_threshold: number // Balance low notify threshold.
   balance_low_notify_recharge_url: string // Balance low notify recharge URL.
   subscription_expiry_notify_enabled: boolean // Subscription expiry notify enabled.
+  chat_cost_guard_enabled: boolean // Enables pre-flight chat cost checks and holds.
+  chat_cost_guard_max_request_cost: number // Global single-request estimated cost cap, 0 disables.
+  chat_cost_guard_overdraft_tolerance: number // Allowed overdraft buffer for positive accounts.
+  chat_cost_guard_estimate_multiplier: number // Safety multiplier applied to estimated request cost.
   provider_quota_notify_enabled: boolean // Provider quota notify enabled.
   provider_quota_notify_emails: NotifyEmailEntry[] // Provider quota notify emails.
   allow_user_view_error_requests: boolean // Allow user view error requests.
@@ -814,6 +818,10 @@ export interface UpdateSettingsRequest extends AuthSourceDefaultFields {
   balance_low_notify_threshold?: number // Balance low notify threshold.
   balance_low_notify_recharge_url?: string // Balance low notify recharge URL.
   subscription_expiry_notify_enabled?: boolean // Subscription expiry notify enabled.
+  chat_cost_guard_enabled?: boolean // Enables pre-flight chat cost checks and holds.
+  chat_cost_guard_max_request_cost?: number // Global single-request estimated cost cap, 0 disables.
+  chat_cost_guard_overdraft_tolerance?: number // Allowed overdraft buffer for positive accounts.
+  chat_cost_guard_estimate_multiplier?: number // Safety multiplier applied to estimated request cost.
   provider_quota_notify_enabled?: boolean // Provider quota notify enabled.
   provider_quota_notify_emails?: NotifyEmailEntry[] // Provider quota notify emails.
   allow_user_view_error_requests?: boolean // Allow user view error requests.

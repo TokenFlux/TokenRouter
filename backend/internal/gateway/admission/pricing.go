@@ -33,9 +33,17 @@ type ModelPricing struct {
 // group. Manual zero prices and valid tiered prices pass; missing base prices
 // return an error wrapping ErrModelPricingRejected and identifying the billing model.
 func (p *ModelPricing) Check(ctx context.Context, groupID *int64, model string) error {
+	_, err := p.ResolveAndCheck(ctx, groupID, model)
+	return err
+}
+
+// ResolveAndCheck resolves pricing for model in groupID and rejects unpriced
+// models with ErrModelPricingRejected. Returning the resolved record lets
+// downstream cost estimation reuse the same lookup without querying pricing twice.
+func (p *ModelPricing) ResolveAndCheck(ctx context.Context, groupID *int64, model string) (*pricing.ResolvedPricing, error) {
 	resolved := p.Resolver.Resolve(ctx, billing.PricingInput{Model: model, GroupID: groupID})
 	if resolved == nil || resolved.IsUnpriced() {
-		return fmt.Errorf("%w: %s", ErrModelPricingRejected, model)
+		return nil, fmt.Errorf("%w: %s", ErrModelPricingRejected, model)
 	}
-	return nil
+	return resolved, nil
 }

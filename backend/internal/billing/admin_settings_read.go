@@ -29,6 +29,13 @@ type AdminReadSettings struct {
 	ReasoningPointRMBUnitPrice      float64                      // RMB per reasoning point
 	SubscriptionExpiryNotifyEnabled bool                         // subscription expiry reminder switch
 	USDExchangeRate                 float64                      // RMB per USD
+	// ChatCostGuardEnabled, ChatCostGuardMaxRequestCost,
+	// ChatCostGuardOverdraftTolerance, and ChatCostGuardEstimateMultiplier carry
+	// the decoded global chat cost guard controls for administrator reads.
+	ChatCostGuardEnabled            bool    // enables chat cost precheck and holds
+	ChatCostGuardMaxRequestCost     float64 // global single-request cap, 0 disables
+	ChatCostGuardOverdraftTolerance float64 // allowed overdraft buffer for positive accounts
+	ChatCostGuardEstimateMultiplier float64 // safety multiplier applied to base estimate
 }
 
 // ReadAdminSettings parses a stored settings snapshot into an administrator
@@ -74,6 +81,11 @@ func ReadAdminSettings(settings map[string]string, defaultBalance func() float64
 	}
 	result.BalanceLowNotifyRechargeURL = settings[SettingKeyBalanceLowNotifyRechargeURL]
 	result.SubscriptionExpiryNotifyEnabled = !settingvalues.IsExplicitFalse(settings[SettingKeySubscriptionExpiryNotifyEnabled])
+	costGuard := ParseChatCostGuardSettings(settings)
+	result.ChatCostGuardEnabled = costGuard.Enabled
+	result.ChatCostGuardMaxRequestCost = costGuard.MaxRequestCost
+	result.ChatCostGuardOverdraftTolerance = costGuard.OverdraftTolerance
+	result.ChatCostGuardEstimateMultiplier = costGuard.EstimateMultiplier
 	return result
 }
 

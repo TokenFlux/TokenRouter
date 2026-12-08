@@ -87,7 +87,10 @@ type Bindings struct {
 	// Pricing optionally checks attempt billing models before generation.
 	// Nil keeps this admission check disabled while the selected platform
 	// execution path remains available.
-	Pricing     *admission.ModelPricing
+	Pricing *admission.ModelPricing
+	// CostGuard optionally enforces single-request caps and concurrent soft holds
+	// after Pricing resolves the model price card on Gemini generation attempts.
+	CostGuard   *admission.ChatCostGuard
 	Concurrency *gatewayhttp.ConcurrencyHelper  // shared HTTP slot management
 	Queue       *gatewayhttp.UserMsgQueueHelper // shared serial message queue
 	QueueWait   time.Duration                   // queue acquisition timeout duration
@@ -159,6 +162,9 @@ type messageExecutionDependencies struct {
 	// nonnil. A nil service leaves preflight disabled; the platform still
 	// handles its selected action.
 	pricing *admission.ModelPricing
+	// costGuard enforces single-request caps and concurrent soft holds after
+	// pricing resolution on Gemini generation attempts.
+	costGuard *admission.ChatCostGuard
 	// shared HTTP slot management
 	concurrencyHelper *gatewayhttp.ConcurrencyHelper
 	// shared serial message queue
@@ -216,6 +222,7 @@ func New(b Bindings) *Runtime {
 		apiKeyService:                     b.Quota,
 		recorder:                          b.Recorder,
 		pricing:                           b.Pricing,
+		costGuard:                         b.CostGuard,
 		concurrencyHelper:                 b.Concurrency,
 		userMsgQueueHelper:                b.Queue,
 		messageWaitTimeout:                b.QueueWait,

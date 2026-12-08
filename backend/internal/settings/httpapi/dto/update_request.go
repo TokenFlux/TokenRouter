@@ -354,12 +354,16 @@ type UpdateSettingsRequest struct {
 	// flag used for the wider Ops JSON merge.
 	OpenAIQuotaAutoPauseSettings *provider.QuotaAutoPauseSettings `json:"openai_provider_quota_auto_pause"` // global OpenAI quota pause thresholds
 
-	BalanceLowNotifyEnabled         *bool                           `json:"balance_low_notify_enabled"`         // low-balance mail notification switch
-	BalanceLowNotifyThreshold       *float64                        `json:"balance_low_notify_threshold"`       // low-balance mail trigger amount
-	BalanceLowNotifyRechargeURL     *string                         `json:"balance_low_notify_recharge_url"`    // source low-balance recharge destination
-	SubscriptionExpiryNotifyEnabled *bool                           `json:"subscription_expiry_notify_enabled"` // subscription expiry mail notification switch
-	ProviderQuotaNotifyEnabled      *bool                           `json:"provider_quota_notify_enabled"`      // provider quota mail notification switch
-	ProviderQuotaNotifyEmails       *[]identitydto.NotifyEmailEntry `json:"provider_quota_notify_emails"`       // provider quota mail recipient records
+	BalanceLowNotifyEnabled         *bool                           `json:"balance_low_notify_enabled"`          // low-balance mail notification switch
+	BalanceLowNotifyThreshold       *float64                        `json:"balance_low_notify_threshold"`        // low-balance mail trigger amount
+	BalanceLowNotifyRechargeURL     *string                         `json:"balance_low_notify_recharge_url"`     // source low-balance recharge destination
+	SubscriptionExpiryNotifyEnabled *bool                           `json:"subscription_expiry_notify_enabled"`  // subscription expiry mail notification switch
+	ChatCostGuardEnabled            *bool                           `json:"chat_cost_guard_enabled"`             // enables chat cost precheck and holds
+	ChatCostGuardMaxRequestCost     *float64                        `json:"chat_cost_guard_max_request_cost"`    // global single-request cap, 0 disables
+	ChatCostGuardOverdraftTolerance *float64                        `json:"chat_cost_guard_overdraft_tolerance"` // allowed overdraft buffer for positive accounts
+	ChatCostGuardEstimateMultiplier *float64                        `json:"chat_cost_guard_estimate_multiplier"` // safety multiplier applied to base estimate
+	ProviderQuotaNotifyEnabled      *bool                           `json:"provider_quota_notify_enabled"`       // provider quota mail notification switch
+	ProviderQuotaNotifyEmails       *[]identitydto.NotifyEmailEntry `json:"provider_quota_notify_emails"`        // provider quota mail recipient records
 
 	// Payment pointer fields use nil for omitted or null input. The payment
 	// participant skips literal null before preparing its partial configuration;

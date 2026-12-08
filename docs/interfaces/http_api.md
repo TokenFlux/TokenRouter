@@ -344,6 +344,7 @@ POST /api/v1/creative/runs/{id}/outputs/{index}/ack
 | Gemini / Google | HTTP code、message、status | `PERMISSION_DENIED` |
 
 - 分组禁用客户端协议时，在提供商选择、计费、重试和 fallback 之前返回 403 并记录 `LocalPolicyDenied`。模型列表 GET 不受生成协议开关限制。
+- 对话费用保护拒绝按当前协议返回：`400`（`request_cost_limit_exceeded`）表示单次预估超过上限，`429`（`rate_limit_exceeded`）表示并发软预占耗尽额度，`403` 表示无在途预占时余额或订阅不足，见[对话费用保护与并发软预占](../domains/routing_and_billing.md#chat_cost_guard)。
 - 错误响应隐去上游凭据、代理 URL、原始 service account、数据库错误和未脱敏请求正文。流式响应一旦开始，无法再写普通 JSON 错误，只能按流协议结束或发送协议允许的错误事件。
 
 ### 使用记录性能观测与计时

@@ -46,6 +46,9 @@ type UnifiedTextExecutor struct {
 	// text attempt. Nil skips this preflight, allowing execution to use the
 	// configured platform binding directly.
 	Pricing *admission.ModelPricing
+	// CostGuard optionally enforces global single-request cost caps and acquires
+	// per-request soft holds right after Pricing resolves the model price card.
+	CostGuard *admission.ChatCostGuard
 	// OpenAI-compatible single exchange executor
 	OpenAI      *OpenAIResponsesExecutor
 	Anthropic   *MessagesExecutor            // native Messages and conversion executor

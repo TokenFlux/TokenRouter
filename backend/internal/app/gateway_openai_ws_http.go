@@ -41,6 +41,7 @@ func provideResponsesWSHTTP(
 	choices *selection.Compatible, planner *gatewayprovider.RoutePlanner,
 	subscriptions *billing.SubscriptionService,
 	prices *billing.PriceResolver,
+	costGuard *admission.ChatCostGuard,
 ) *wshttp.ResponsesWSHandler {
 	options := responsesWSOptions(cfg)
 	if source != nil {
@@ -48,6 +49,7 @@ func provideResponsesWSHTTP(
 	}
 	b := responsesWSBindings(source, credentials, funding, keys, common, prompt, blocks, choices, planner, subscriptions)
 	b.Pricing = &admission.ModelPricing{Resolver: prices}
+	b.CostGuard = costGuard
 	result := wshttp.New(options, b)
 	result.BindRequestActivity(activity.Enter)
 	return result

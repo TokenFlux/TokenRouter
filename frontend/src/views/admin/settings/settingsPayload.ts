@@ -121,6 +121,7 @@ export function createSettingsPayload(form: SettingsForm, controllers: SettingsP
     const normalizedCreativeModelSettings = featuresValidation.normalizeModelSettings()
     if (normalizedCreativeModelSettings === null) return null
     if (!gatewayValidation.validateQuotaThresholds()) return null
+    if (!gatewayValidation.validateChatCostGuard()) return null
     if (!agreementValidation.normalizeDocuments()) return null
     form.forwarded_client_ip_headers = normalizeForwardedClientIpHeaders(
       form.forwarded_client_ip_headers,

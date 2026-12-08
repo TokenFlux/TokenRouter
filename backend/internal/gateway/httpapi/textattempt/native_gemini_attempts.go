@@ -230,9 +230,9 @@ func (b *nativeGeminiAttemptBridge) Forward(state textflow.AttemptState) textflo
 		requestCtx = requeststate.WithProviderSwitchCount(requestCtx, state.SwitchCount)
 	}
 	// Token counting is handled by the platform executor; each generation
-	// attempt checks pricing again.
+	// attempt checks pricing and cost-guard admission again.
 	if b.action == "generateContent" || b.action == "streamGenerateContent" {
-		err := gatewayhttp.CheckTextModelPricing(
+		billingModel, resolved, err := gatewayhttp.ResolveTextModelPricing(
 			requestCtx, b.binding().pricing, b.apiKey, b.provider,
 			b.reqModel, b.modelName, nil, protocol.ProtocolGeminiGenerateContent,
 		)
@@ -245,6 +245,22 @@ func (b *nativeGeminiAttemptBridge) Forward(state textflow.AttemptState) textflo
 				gatewayhttp.WriteGoogleError(b.c, http.StatusInternalServerError, "Failed to check model pricing")
 			}
 			return textflow.Outcome{Err: err, Stop: true}
+		}
+		if b.binding().costGuard != nil && resolved != nil {
+			sub, _ := gatewayhttp.SubscriptionFromContext(b.c)
+			if err = gatewayhttp.CheckChatCostGuard(requestCtx, b.binding().costGuard, gatewayhttp.ErrorRequestID(b.c), b.apiKey, sub, resolved, billingModel, b.body); err != nil {
+				if admission.IsChatCostRejected(err) {
+					status, _, msg, _ := gatewayhttp.BillingErrorDetails(err)
+					if status < http.StatusInternalServerError {
+						gatewayhttp.MarkOpsClientBusinessLimited(b.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)
+					}
+					gatewayhttp.WriteGoogleError(b.c, status, msg)
+				} else {
+					b.reqLog.Error("gemini.cost_guard_check_failed", zap.Error(err))
+					gatewayhttp.WriteGoogleError(b.c, http.StatusInternalServerError, "Failed to evaluate request cost guard")
+				}
+				return textflow.Outcome{Err: err, Stop: true}
+			}
 		}
 	}
 	// Capture after admission and pricing so queue heartbeats cannot become real

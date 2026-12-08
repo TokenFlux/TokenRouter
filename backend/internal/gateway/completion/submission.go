@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 )
@@ -57,10 +58,20 @@ func SubmitTask(pool *UsageRecordWorkerPool, source context.Context, task UsageR
 	if task == nil {
 		return
 	}
+	// Transfer any active cost-hold ownership to this completion task so the
+	// Redis hold stays active until settlement and balance cache synchronization
+	// finish, and releases immediately if the pool drops the task.
+	var releaseHold func(context.Context)
+	if handle, ok := requeststate.CostHoldHandleFromContext(source); ok {
+		releaseHold = handle.Handoff()
+	}
 	original := task
 	observeUsageWrite(source, "pending", "", nil)
 	task = WrapTaskContext(source, func(ctx context.Context) {
 		defer func() {
+			if releaseHold != nil {
+				releaseHold(ctx)
+			}
 			if value := recover(); value != nil {
 				p := timing.PerformanceFromContext(ctx)
 				// A later task panic cannot invalidate a database acknowledgement.
@@ -94,6 +105,9 @@ func SubmitTask(pool *UsageRecordWorkerPool, source context.Context, task UsageR
 		fallback := mandatory && mode.Dropped() || options.FallbackWhenStopped && mode == UsageRecordSubmitModeDroppedStopped
 		if !fallback {
 			if mode.Dropped() {
+				if releaseHold != nil {
+					releaseHold(source)
+				}
 				observeUsageWrite(source, "not_persisted", "completion queue rejected task: "+mode.String(), nil)
 			}
 			return

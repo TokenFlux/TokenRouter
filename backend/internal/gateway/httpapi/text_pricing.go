@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -49,11 +52,19 @@ import (
 // keeping that chosen source authoritative even when another name has a known
 // price.
 func CheckTextModelPricing(ctx context.Context, prices *admission.ModelPricing, key *apikey.APIKey, target *gatewayprovider.ExecutionProvider, requested, mapped string, compact *CompactExecutor, source protocol.ProtocolID) error {
+	_, _, err := ResolveTextModelPricing(ctx, prices, key, target, requested, mapped, compact, source)
+	return err
+}
+
+// ResolveTextModelPricing resolves the attempt's billing model and pricing
+// record after protocol and model resolution, rejecting unpriced models or
+// image-only routes before upstream forwarding.
+func ResolveTextModelPricing(ctx context.Context, prices *admission.ModelPricing, key *apikey.APIKey, target *gatewayprovider.ExecutionProvider, requested, mapped string, compact *CompactExecutor, source protocol.ProtocolID) (string, *pricing.ResolvedPricing, error) {
 	// Resolve the same candidate protocol used by execution before model policy
 	// lookup, so conversion-specific mappings cannot price a different forwarding route.
 	target, err := gatewayprovider.ProviderForProtocolAttempt(ctx, target)
 	if err != nil {
-		return err
+		return "", nil, err
 	}
 	mapping := routing.GroupMappingResult{MappedModel: mapped}
 	if plan, ok := requeststate.RoutePlanFromContext(ctx); ok {
@@ -89,14 +100,14 @@ func CheckTextModelPricing(ctx context.Context, prices *admission.ModelPricing, 
 	}
 	attributes, err := gatewayprovider.ResolveModelAttributes(ctx, target, result.UpstreamModel, nil)
 	if err != nil {
-		return err
+		return "", nil, err
 	}
 	target.Capabilities = &attributes
 	if attributes.Attributes.OutputOnly("image") {
 		if compact != nil || source == protocol.ProtocolResponsesCompact || source == protocol.ProtocolOpenAIChatCompletions || source == protocol.ProtocolAnthropicMessages {
-			return apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "the selected model route produces only images")
+			return "", nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "the selected model route produces only images")
 		}
-		return nil
+		return "", nil, nil
 	}
 	model := completion.OpenAIUsageBillingModel(result, mapping.ToUsageFields(requested, result.UpstreamModel))
 	var groupID *int64
@@ -104,16 +115,37 @@ func CheckTextModelPricing(ctx context.Context, prices *admission.ModelPricing, 
 		groupID = key.GroupID
 	}
 	if prices == nil {
-		return nil
+		return model, nil, nil
 	}
-	return prices.Check(ctx, groupID, model)
+	resolved, err := prices.ResolveAndCheck(ctx, groupID, model)
+	if err != nil {
+		return model, nil, err
+	}
+	return model, resolved, nil
 }
 
-// checkPricing validates selected-model output and pricing before execution.
-// Capability and missing-price failures receive their local protocol errors. Compact paths use the bound CompactExecutor
-// when available, otherwise its default instance. Other errors retain their
-// cause; only price rejection records local policy limitation and writes the
-// inbound protocol error.
+// CheckChatCostGuard evaluates single-request cost caps and acquires a
+// per-request soft hold using the already-resolved pricing record and request body.
+func CheckChatCostGuard(ctx context.Context, guard *admission.ChatCostGuard, requestID string, key *apikey.APIKey, subscription *billing.UserSubscription, resolved *pricing.ResolvedPricing, billingModel string, body []byte) error {
+	if guard == nil || resolved == nil || key == nil {
+		return nil
+	}
+	return guard.CheckAndHold(ctx, admission.ChatCostGuardInput{
+		RequestID:       requestID,
+		Key:             key,
+		Subscription:    subscription,
+		ResolvedPricing: resolved,
+		BillingModel:    billingModel,
+		Body:            body,
+		ServiceTier:     extractEstimatedServiceTier(body),
+		ReasoningEffort: requeststate.RoutingReasoningEffortFromContext(ctx),
+		RateMultiplier:  effectiveEstimatedRateMultiplier(key, subscription),
+	})
+}
+
+// checkPricing validates selected-model output, pricing, and chat cost guard
+// admission before execution. Capability, missing-price, and cost-guard
+// rejections write local protocol errors and mark the request locally limited.
 func (e *UnifiedTextExecutor) checkPricing(c *gin.Context, target *gatewayprovider.ExecutionProvider, body []byte, source protocol.ProtocolID) error {
 	model := gjson.GetBytes(body, "model").String()
 	key, _ := EffectiveAPIKey(c)
@@ -124,21 +156,92 @@ func (e *UnifiedTextExecutor) checkPricing(c *gin.Context, target *gatewayprovid
 			compact = e.OpenAI.Text.Compact
 		}
 	}
-	err := CheckTextModelPricing(c.Request.Context(), e.Pricing, key, target, model, model, compact, source)
+	billingModel, resolved, err := ResolveTextModelPricing(c.Request.Context(), e.Pricing, key, target, model, model, compact, source)
 	if reason := apperror.Reason(err); reason == "MODEL_CAPABILITY_UNKNOWN" || reason == "MODEL_CAPABILITY_UNSUPPORTED" || reason == "MODEL_ATTRIBUTES_UNAVAILABLE" {
 		writeLocalTextError(c, source, apperror.FromError(err), reason)
 		return err
 	}
-	if !errors.Is(err, admission.ErrModelPricingRejected) {
+	if errors.Is(err, admission.ErrModelPricingRejected) {
+		MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
+		if source == protocol.ProtocolAnthropicMessages {
+			DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, http.StatusBadRequest, "invalid_request_error", admission.ModelPricingUnavailableMessage, c.Writer.Written())
+		} else {
+			DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, http.StatusBadRequest, "invalid_request_error", "model_pricing_unavailable", admission.ModelPricingUnavailableMessage, c.Writer.Written(), false)
+		}
 		return err
 	}
-	MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
-	if source == protocol.ProtocolAnthropicMessages {
-		DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, http.StatusBadRequest, "invalid_request_error", admission.ModelPricingUnavailableMessage, c.Writer.Written())
-	} else {
-		DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, http.StatusBadRequest, "invalid_request_error", "model_pricing_unavailable", admission.ModelPricingUnavailableMessage, c.Writer.Written(), false)
+	if err != nil {
+		return err
 	}
-	return err
+	if e.CostGuard != nil && resolved != nil {
+		sub, _ := SubscriptionFromContext(c)
+		if err = CheckChatCostGuard(c.Request.Context(), e.CostGuard, ErrorRequestID(c), key, sub, resolved, billingModel, body); err != nil {
+			if admission.IsChatCostRejected(err) {
+				WriteChatCostRejectedError(c, source, err)
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+// WriteChatCostRejectedError renders a ChatCostGuard rejection in the inbound
+// client protocol and marks the request locally limited so failover terminates.
+func WriteChatCostRejectedError(c *gin.Context, source protocol.ProtocolID, err error) {
+	if IsResponseCommitted(c) {
+		return
+	}
+	status, code, msg, _ := BillingErrorDetails(err)
+	if status < http.StatusInternalServerError {
+		MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
+	}
+	errType := "invalid_request_error"
+	switch status {
+	case http.StatusTooManyRequests:
+		errType = "rate_limit_error"
+	case http.StatusForbidden:
+		errType = "billing_error"
+	case http.StatusServiceUnavailable:
+		errType = "api_error"
+	}
+	if source == protocol.ProtocolAnthropicMessages {
+		DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, status, errType, msg, c.Writer.Written())
+	} else {
+		DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, status, errType, code, msg, c.Writer.Written(), false)
+	}
+	MarkResponseCommitted(c)
+}
+
+// extractEstimatedServiceTier reads an optional Fast/Ultrafast service-tier
+// hint from raw OpenAI or Anthropic chat request JSON.
+func extractEstimatedServiceTier(body []byte) string {
+	if tier := strings.TrimSpace(gjson.GetBytes(body, "service_tier").String()); tier != "" {
+		return tier
+	}
+	if strings.EqualFold(strings.TrimSpace(gjson.GetBytes(body, "speed").String()), "fast") {
+		return "fast"
+	}
+	return ""
+}
+
+// effectiveEstimatedRateMultiplier selects the subscription plan's group rate
+// when an active subscription covers the group, otherwise the group's base rate.
+func effectiveEstimatedRateMultiplier(key *apikey.APIKey, sub *billing.UserSubscription) float64 {
+	if key == nil {
+		return 1.0
+	}
+	if sub != nil && sub.Plan != nil && key.GroupID != nil && *key.GroupID > 0 {
+		mode, ok := billing.NormalizeAPIKeyBillingMode(key.BillingMode)
+		if !ok || mode != billing.APIKeyBillingModeBalance {
+			if rate, exists := sub.Plan.GroupRateMultipliers[*key.GroupID]; exists && rate >= 0 {
+				return rate
+			}
+		}
+	}
+	if key.Group != nil {
+		return key.Group.RateMultiplier
+	}
+	return 1.0
 }
 
 // writeLocalTextError reports pre-dispatch validation once in the client protocol.

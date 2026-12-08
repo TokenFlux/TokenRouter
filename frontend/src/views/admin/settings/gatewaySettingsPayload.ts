@@ -59,6 +59,10 @@ export function buildGatewaySettingsPayload(
     | 'advanced_scheduler_weight_session_sticky'
     | 'openai_provider_quota_auto_pause'
     | 'allow_user_view_error_requests'
+    | 'chat_cost_guard_enabled'
+    | 'chat_cost_guard_max_request_cost'
+    | 'chat_cost_guard_overdraft_tolerance'
+    | 'chat_cost_guard_estimate_multiplier'
   >,
   actions: Pick<
     ReturnType<typeof useGatewaySettings>,
@@ -108,6 +112,10 @@ export function buildGatewaySettingsPayload(
   | 'advanced_scheduler_weight_session_sticky'
   | 'openai_provider_quota_auto_pause'
   | 'allow_user_view_error_requests'
+  | 'chat_cost_guard_enabled'
+  | 'chat_cost_guard_max_request_cost'
+  | 'chat_cost_guard_overdraft_tolerance'
+  | 'chat_cost_guard_estimate_multiplier'
 > {
   const { normalizeUserPromptReplacementConfigForSave } = actions
   return {
@@ -165,5 +173,9 @@ export function buildGatewaySettingsPayload(
       default_threshold_7d: form.openai_provider_quota_auto_pause.default_threshold_7d,
     },
     allow_user_view_error_requests: form.allow_user_view_error_requests,
+    chat_cost_guard_enabled: form.chat_cost_guard_enabled,
+    chat_cost_guard_max_request_cost: Number(form.chat_cost_guard_max_request_cost) || 0,
+    chat_cost_guard_overdraft_tolerance: Number(form.chat_cost_guard_overdraft_tolerance) || 0,
+    chat_cost_guard_estimate_multiplier: Number(form.chat_cost_guard_estimate_multiplier),
   }
 }

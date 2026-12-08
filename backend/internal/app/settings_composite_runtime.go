@@ -64,7 +64,7 @@ func provideCompositeReadOptions(cfg *config.Config, oauth *identity.OAuthSettin
 // and client settings, then notify site, adjust creative workers plus Ops
 // monitoring, and reconcile DingTalk sync attribute definitions. Persistence
 // and application-error handling remain owned by composite.Runtime.
-func provideCompositeRuntime(store *settings.Store, cfg *config.Config, read *composite.ReadOptions, grants *identity.GrantSettings, attributes *identity.UserAttributeService, gatewayRuntime *gateway.RuntimeSettings, gatewayRules *gateway.AdminSettingsRules, defaults *scheduler.AdminDefaults, backendMode *admission.BackendMode, providerRuntime *provider.RuntimeSettings, quota *provider.QuotaSettingsCache, forwarded *runtimeconfig.ForwardedSettings, shared *schedulerSharedState, worker *creative.CreativeWorkerRuntime, monitor *ops.OpsService, metrics *bstats.Service) *composite.Runtime {
+func provideCompositeRuntime(store *settings.Store, cfg *config.Config, read *composite.ReadOptions, grants *identity.GrantSettings, attributes *identity.UserAttributeService, gatewayRuntime *gateway.RuntimeSettings, gatewayRules *gateway.AdminSettingsRules, defaults *scheduler.AdminDefaults, backendMode *admission.BackendMode, costGuardSettings *billing.CostGuardSettingsRuntime, providerRuntime *provider.RuntimeSettings, quota *provider.QuotaSettingsCache, forwarded *runtimeconfig.ForwardedSettings, shared *schedulerSharedState, worker *creative.CreativeWorkerRuntime, monitor *ops.OpsService, metrics *bstats.Service) *composite.Runtime {
 	prepare := composite.PrepareOptions{Gateway: *gatewayRules, Scheduler: *defaults}
 	steps := []composite.Application{
 		{Module: "bstats", Apply: func(ctx context.Context, s *composite.Snapshot) error {
@@ -78,6 +78,12 @@ func provideCompositeRuntime(store *settings.Store, cfg *config.Config, read *co
 		}},
 		{Module: "gateway", Apply: func(_ context.Context, s *composite.Snapshot) error {
 			backendMode.Publish(s.BackendModeEnabled)
+			costGuardSettings.Publish(billing.ChatCostGuardSettings{
+				Enabled:            s.ChatCostGuardEnabled,
+				MaxRequestCost:     s.ChatCostGuardMaxRequestCost,
+				OverdraftTolerance: s.ChatCostGuardOverdraftTolerance,
+				EstimateMultiplier: s.ChatCostGuardEstimateMultiplier,
+			})
 			gatewayRuntime.PublishForwarding(s.MinClaudeCodeVersion, s.MaxClaudeCodeVersion, gateway.ForwardingSnapshot{TTFTMode: gateway.NormalizeTTFTMode(s.TTFTMode), FingerprintUnification: s.EnableFingerprintUnification, MetadataPassthrough: s.EnableMetadataPassthrough, CCHSigning: s.EnableCCHSigning, ClaudeOAuthSystemPromptInjection: s.EnableClaudeOAuthSystemPromptInjection, ClaudeOAuthSystemPrompt: s.ClaudeOAuthSystemPrompt, ClaudeOAuthSystemPromptBlocks: s.ClaudeOAuthSystemPromptBlocks, ClientDatelineNormalization: s.EnableClientDatelineNormalization})
 			gatewayRuntime.PublishClientUserAgents(s.AntigravityUserAgentVersion, s.OpenAICodexUserAgent)
 			// Gateway settings have been published for later requests. Invalidate the

@@ -1555,6 +1555,23 @@ export default {
       title: '使用记录',
       description: '与终端用户可见的用量及失败请求记录相关的设置。',
     },
+    chatCostGuard: {
+      title: '对话费用保护',
+      description: '在转发对话请求前估算预期费用，并在请求执行期间通过 Redis 软预占控制并发透支。',
+      enabled: '启用对话费用保护',
+      enabledHint:
+        '开启后，文本和 Gemini 生成请求会在转发前校验单次费用上限，并在请求运行期间预占估算费用。',
+      maxRequestCost: '单次请求费用上限',
+      maxRequestCostHint: '拒绝预估费用超过该上限的请求。设为 0 表示不限制单次请求费用。',
+      overdraftTolerance: '小额透支容忍度',
+      overdraftToleranceHint: '并发预占时允许的额外余额缓冲额度，超过后拒绝新请求。默认为 10。',
+      estimateMultiplier: '估算倍率系数',
+      estimateMultiplierHint:
+        '应用于转发前费用估算的缩放系数（范围 0.1 至 5.0，默认 1.0）。数值越大预占越保守。',
+      maxRequestCostError: '单次请求费用上限必须为非负数',
+      overdraftToleranceError: '小额透支容忍度必须为非负数',
+      estimateMultiplierError: '估算倍率系数必须在 0.1 至 5.0 之间',
+    },
     user_error_view: {
       label: '允许用户查看自己的错误请求',
       description:

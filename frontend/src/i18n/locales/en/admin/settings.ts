@@ -1668,6 +1668,26 @@ export default {
       title: 'Usage Records',
       description: 'Settings for usage and failed-request records visible to end users.',
     },
+    chatCostGuard: {
+      title: 'Chat Cost Guard',
+      description:
+        'Estimate chat request cost before forwarding and hold the estimate in Redis while requests run to limit balance overdraft.',
+      enabled: 'Enable Chat Cost Guard',
+      enabledHint:
+        'When enabled, text and Gemini generation requests check single-request cost caps and reserve an estimated hold while in flight.',
+      maxRequestCost: 'Max Single-Request Cost',
+      maxRequestCostHint:
+        'Reject requests whose estimated cost exceeds this cap. Set to 0 to disable the per-request cap.',
+      overdraftTolerance: 'Overdraft Tolerance',
+      overdraftToleranceHint:
+        'Extra balance headroom allowed for concurrent holds before rejecting new requests. Default is 10.',
+      estimateMultiplier: 'Estimate Multiplier',
+      estimateMultiplierHint:
+        'Scale factor applied to the pre-flight cost estimate (range 0.1 to 5.0, default 1.0). Higher values reserve more headroom.',
+      maxRequestCostError: 'Max single-request cost must be a non-negative number',
+      overdraftToleranceError: 'Overdraft tolerance must be a non-negative number',
+      estimateMultiplierError: 'Estimate multiplier must be between 0.1 and 5.0',
+    },
     user_error_view: {
       label: 'Allow users to view their own error requests',
       description:

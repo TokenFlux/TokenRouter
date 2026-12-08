@@ -356,6 +356,14 @@ type Snapshot struct {
 
 	SubscriptionExpiryNotifyEnabled bool // subscription expiry mail notification switch
 
+	// ChatCostGuardEnabled, ChatCostGuardMaxRequestCost,
+	// ChatCostGuardOverdraftTolerance, and ChatCostGuardEstimateMultiplier configure
+	// global chat request cost estimation and concurrent in-flight holds.
+	ChatCostGuardEnabled            bool    // enables chat cost precheck and holds
+	ChatCostGuardMaxRequestCost     float64 // global single-request cap, 0 disables
+	ChatCostGuardOverdraftTolerance float64 // allowed overdraft buffer for positive accounts
+	ChatCostGuardEstimateMultiplier float64 // safety multiplier applied to base estimate
+
 	ProviderQuotaNotifyEnabled bool            // provider quota mail notification switch
 	ProviderQuotaNotifyEmails  []contact.Entry // provider quota mail recipient records
 

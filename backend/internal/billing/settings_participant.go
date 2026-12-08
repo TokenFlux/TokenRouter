@@ -35,8 +35,18 @@ func SettingsParticipant(validatePlans ...func(context.Context, []DefaultSubscri
 	if len(validatePlans) > 0 {
 		planValidator = validatePlans[0]
 	}
-	fields := []string{"balance_icon_svg", "balance_low_notify_enabled", "balance_low_notify_recharge_url", "balance_low_notify_threshold", "balance_unit_name", "balance_unit_symbol", "default_balance", "default_subscriptions", "reasoning_point_rmb_unit_price", "subscription_expiry_notify_enabled", "usd_exchange_rate"}
-	keys := []string{SettingKeyBalanceIconSVG, SettingKeyBalanceLowNotifyEnabled, SettingKeyBalanceLowNotifyRechargeURL, SettingKeyBalanceLowNotifyThreshold, SettingKeyBalanceUnitName, SettingKeyBalanceUnitSymbol, SettingKeyDefaultBalance, SettingKeyDefaultSubscriptions, SettingKeyReasoningPointRMBUnitPrice, SettingKeySubscriptionExpiryNotifyEnabled, SettingKeyUSDExchangeRate}
+	fields := []string{
+		"balance_icon_svg", "balance_low_notify_enabled", "balance_low_notify_recharge_url", "balance_low_notify_threshold",
+		"balance_unit_name", "balance_unit_symbol", "default_balance", "default_subscriptions",
+		"reasoning_point_rmb_unit_price", "subscription_expiry_notify_enabled", "usd_exchange_rate",
+		"chat_cost_guard_enabled", "chat_cost_guard_max_request_cost", "chat_cost_guard_overdraft_tolerance", "chat_cost_guard_estimate_multiplier",
+	}
+	keys := []string{
+		SettingKeyBalanceIconSVG, SettingKeyBalanceLowNotifyEnabled, SettingKeyBalanceLowNotifyRechargeURL, SettingKeyBalanceLowNotifyThreshold,
+		SettingKeyBalanceUnitName, SettingKeyBalanceUnitSymbol, SettingKeyDefaultBalance, SettingKeyDefaultSubscriptions,
+		SettingKeyReasoningPointRMBUnitPrice, SettingKeySubscriptionExpiryNotifyEnabled, SettingKeyUSDExchangeRate,
+		SettingKeyChatCostGuardEnabled, SettingKeyChatCostGuardMaxRequestCost, SettingKeyChatCostGuardOverdraftTolerance, SettingKeyChatCostGuardEstimateMultiplier,
+	}
 	return settings.Participant{Module: "billing", Fields: fields, Keys: keys, Prepare: func(ctx context.Context, input settings.Fields, _ map[string]string) (settings.PreparedChange, error) {
 		if len(input) == 0 {
 			return settings.PreparedChange{}, nil
@@ -45,7 +55,15 @@ func SettingsParticipant(validatePlans ...func(context.Context, []DefaultSubscri
 		if err != nil {
 			return settings.PreparedChange{}, err
 		}
-		var value AdminSettings
+		// Seed valid cost guard defaults before decoding partial updates so
+		// omitting chat_cost_guard_estimate_multiplier does not trip bounds validation.
+		defaults := DefaultChatCostGuardSettings()
+		value := AdminSettings{
+			ChatCostGuardEnabled:            defaults.Enabled,
+			ChatCostGuardMaxRequestCost:     defaults.MaxRequestCost,
+			ChatCostGuardOverdraftTolerance: defaults.OverdraftTolerance,
+			ChatCostGuardEstimateMultiplier: defaults.EstimateMultiplier,
+		}
 		if err = json.Unmarshal(raw, &value); err != nil {
 			return settings.PreparedChange{}, err
 		}

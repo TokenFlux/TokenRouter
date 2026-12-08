@@ -275,7 +275,7 @@ func TestWSTurnPricing(t *testing.T) {
 	for _, model := range []string{"priced-review", "codex-auto-review", "priced-review"} {
 		plan := routing.Plan(routing.PlanInput{GroupID: testkit.GroupID(), RequestedModel: model, GroupMapping: routing.GroupMappingResult{MappedModel: model}})
 		ctx := requeststate.WithRoutePlan(context.Background(), plan)
-		_, err := target.ResolveRouting(ctx, model, false)
+		_, err := target.ResolveRouting(ctx, model, false, nil)
 		if model == "codex-auto-review" {
 			require.ErrorIs(t, err, pricing.ErrModelPricingUnavailable)
 			require.Equal(t, admission.ModelPricingUnavailableMessage, gatewayws.EntryLocalRoutingErrorReason(model, err))
@@ -286,7 +286,7 @@ func TestWSTurnPricing(t *testing.T) {
 	}
 	otherGroup := int64(101)
 	target.root.key.GroupID = &otherGroup
-	_, err := target.ResolveRouting(context.Background(), "priced-review", false)
+	_, err := target.ResolveRouting(context.Background(), "priced-review", false, nil)
 	require.ErrorIs(t, err, pricing.ErrModelPricingUnavailable)
 }
 
