@@ -1035,7 +1035,8 @@
   /* Dropdown surfaces provide a shared floating menu appearance. */
   /*
    * Dropdown callers supply stacking, offsets, and motion for their placement while
-   * the shared class provides the panel surface and default padding.
+   * the shared class provides the rounded-control panel and 6px inset padding so
+   * rounded-compact menu items align cleanly beneath 8px control triggers.
    */
   .dropdown {
     @apply absolute;
@@ -1043,7 +1044,7 @@
     @apply rounded-control;
     @apply border border-black/8 dark:border-dark-600;
     @apply shadow-lg;
-    @apply py-1;
+    @apply p-1.5;
   }
 
   /* Tooltip surfaces and carets share theme-aware fills. */
@@ -1066,23 +1067,23 @@
   }
 
   /*
-   * Regular and compact menu items share neutral colors and interactions; horizontal
-   * padding alone selects the appropriate density for the containing menu.
+   * Regular and compact menu items share concentric rounded-compact inset geometry,
+   * neutral ink, and hover fill; vertical padding selects density inside the menu.
    */
   .dropdown-item,
   .dropdown-item-sm {
-    @apply flex w-full items-center gap-2 py-2 text-sm;
+    @apply flex w-full items-center gap-2 rounded-compact px-2.5 text-sm;
     @apply text-ink-ui;
     @apply hover:bg-surface-hover;
     @apply cursor-pointer transition-colors;
   }
 
   .dropdown-item {
-    @apply px-4;
+    @apply py-2;
   }
 
   .dropdown-item-sm {
-    @apply px-3;
+    @apply py-1.5;
   }
 
   /*
@@ -1123,9 +1124,9 @@
   }
 
   /*
-   * Inset menus combine dropdown with py-0 and menu-section groups. Section padding
-   * keeps rounded item hover backgrounds inside the panel, while adjacent groups
-   * receive separators.
+   * Multi-section inset menus combine dropdown with p-0 and menu-section groups.
+   * Section padding keeps rounded-compact item hover fills inset inside the
+   * rounded-control panel, while adjacent groups receive separators.
    */
   .menu-section {
     @apply p-1.5;
@@ -1144,7 +1145,7 @@
    * sidebar links so their labels and inherited icons respond together.
    */
   .menu-item {
-    @apply flex w-full items-center gap-3 rounded-control px-2.5 py-2 text-left text-sm font-medium;
+    @apply flex w-full items-center gap-3 rounded-compact px-2.5 py-2 text-left text-sm font-medium;
     @apply text-ink-ui;
     @apply transition duration-fast;
     @apply hover:bg-surface-hover;
@@ -1195,12 +1196,12 @@
   }
 
   /*
-   * Teleported row action menus use a fixed shared surface; callers supply width and
-   * scrolling. The action-menu-content hook identifies their content for outside-
-   * click handling.
+   * Teleported row action menus use a fixed shared rounded-control shell with 6px
+   * inset padding; callers supply width and scrolling. The action-menu-content hook
+   * identifies their content for outside-click handling.
    */
   .action-menu {
-    @apply fixed z-action-menu rounded-control;
+    @apply fixed z-action-menu rounded-control p-1.5;
     @apply bg-surface shadow-lg ring-1 ring-black/8;
     @apply dark:ring-dark-600;
   }

@@ -38,13 +38,13 @@
               <div
                 v-if="showDropdown && searchResults.length > 0"
                 :inert="!(showDropdown && searchResults.length > 0) || undefined"
-                class="dropdown left-0 right-0 top-full z-10 mt-1 max-h-48 overflow-y-auto py-0"
+                class="dropdown left-0 right-0 top-full z-10 mt-1 max-h-48 overflow-y-auto"
               >
                 <button
                   v-for="user in searchResults"
                   :key="user.id"
                   type="button"
-                  class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-surface-hover"
+                  class="flex w-full items-center gap-2 rounded-compact px-2.5 py-1.5 text-left text-sm hover:bg-surface-hover"
                   @click="selectUser(user)"
                 >
                   <span class="text-gray-400">#{{ user.id }}</span>

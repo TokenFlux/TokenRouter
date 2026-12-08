@@ -20,6 +20,7 @@
       ]"
       @keydown.down.prevent="onTriggerKeyDown"
       @keydown.up.prevent="onTriggerKeyDown"
+      @keydown.esc="isOpen && onDropdownKeyDown($event)"
     >
       <span class="select-value">
         <slot name="selected" :option="selectedOption">
@@ -93,7 +94,10 @@
                 isOptionDisabled(option) &&
                   !isGroupHeaderOption(option) &&
                   'select-option-disabled',
-                focusedIndex === index && !isGroupHeaderOption(option) && 'select-option-focused',
+                isKeyboardNav &&
+                  focusedIndex === index &&
+                  !isGroupHeaderOption(option) &&
+                  'select-option-focused',
               ]"
             >
               <slot name="option" :option="option" :selected="isSelected(option)">
@@ -112,7 +116,7 @@
                   v-if="isSelected(option)"
                   name="check"
                   size="sm"
-                  class="text-primary-500"
+                  class="shrink-0"
                   :stroke-width="2"
                   :animate-on-hover="false"
                 />
@@ -216,12 +220,15 @@ const props = withDefaults(defineProps<Props>(), {
 // owned state.
 const emit = defineEmits<Emits>()
 
-// isOpen, searchQuery, and focusedIndex own transient menu interaction. Element refs
+// isOpen, searchQuery, focusedIndex, and isKeyboardNav own transient menu interaction.
+// isKeyboardNav limits the visible focus background to keyboard traversal so click-open
+// menus rely on native pointer hover without showing a resting gray fill. Element refs
 // identify click regions, focus destinations, and scroll content; dropdownPosition,
 // triggerRect, and dropdownLeft hold viewport measurements for the teleported panel.
 const isOpen = ref(false)
 const searchQuery = ref('')
 const focusedIndex = ref(-1)
+const isKeyboardNav = ref(false)
 const containerRef = ref<HTMLElement | null>(null)
 const triggerRef = ref<HTMLButtonElement | null>(null)
 const searchInputRef = ref<HTMLInputElement | null>(null)
@@ -402,11 +409,12 @@ const findPrevEnabledIndex = (startIndex: number): number => {
   return -1
 }
 
-// handleOptionMouseEnter moves the keyboard highlight to a hovered selectable row.
-// Disabled options and group headers are skipped, allowing their pointer movement to
-// leave the current focus index intact.
+// handleOptionMouseEnter syncs the starting index for subsequent keyboard navigation
+// while turning off the keyboard focus highlight so native hover remains authoritative.
+// Disabled options and group headers are skipped, leaving the current index intact.
 const handleOptionMouseEnter = (option: any, index: number) => {
   if (isOptionDisabled(option) || isGroupHeaderOption(option)) return
+  isKeyboardNav.value = false
   focusedIndex.value = index
 }
 
@@ -463,11 +471,14 @@ const calculateDropdownPosition = () => {
   })
 }
 
-// toggle changes menu visibility unless the control is disabled. The visibility
-// watcher performs measurement, focus initialization, and listener cleanup, keeping
-// those operations attached to every open-state change.
+// toggle changes menu visibility unless the control is disabled. Pointer toggling
+// clears keyboard highlight mode so click-opened menus never paint a resting gray row;
+// the visibility watcher performs measurement, focus initialization, and cleanup.
 const toggle = () => {
   if (props.disabled) return
+  if (!isOpen.value) {
+    isKeyboardNav.value = false
+  }
   isOpen.value = !isOpen.value
 }
 
@@ -498,6 +509,7 @@ watch(isOpen, (open) => {
   } else {
     searchQuery.value = ''
     focusedIndex.value = -1
+    isKeyboardNav.value = false
     dropdownLeft.value = null
     window.removeEventListener('scroll', updateTriggerRect, { capture: true })
     window.removeEventListener('resize', calculateDropdownPosition)
@@ -535,26 +547,48 @@ const clearSelection = () => {
   emit('change', null, null)
 }
 
-// onTriggerKeyDown opens the menu when a trigger keyboard action requests it.
-const onTriggerKeyDown = () => {
+// onTriggerKeyDown opens the menu in keyboard highlight mode or forwards arrow keys
+// to option navigation when focus remains on a non-searchable trigger button.
+const onTriggerKeyDown = (e: KeyboardEvent) => {
+  if (props.disabled) return
+  isKeyboardNav.value = true
   if (!isOpen.value) {
     isOpen.value = true
+    return
   }
+  onDropdownKeyDown(e)
 }
 
-// onDropdownKeyDown handles option navigation, selection, and menu dismissal. Arrow
-// keys wrap through enabled options, Enter selects the highlighted row, Escape
-// restores trigger focus, and Tab closes without preventing traversal.
+// onDropdownKeyDown handles option navigation, selection, and menu dismissal. Arrow,
+// Home, and End keys activate keyboard highlighting across enabled options, Enter
+// selects the focused row, Escape restores trigger focus, and Tab closes cleanly.
 const onDropdownKeyDown = (e: KeyboardEvent) => {
   switch (e.key) {
     case 'ArrowDown':
       e.preventDefault()
+      isKeyboardNav.value = true
       focusedIndex.value = findNextEnabledIndex(focusedIndex.value + 1)
       if (focusedIndex.value >= 0) scrollToFocused()
       break
-    case 'ArrowUp':
+    case 'ArrowUp': {
       e.preventDefault()
-      focusedIndex.value = findPrevEnabledIndex(focusedIndex.value - 1)
+      isKeyboardNav.value = true
+      const prevStart =
+        focusedIndex.value <= 0 ? filteredOptions.value.length - 1 : focusedIndex.value - 1
+      focusedIndex.value = findPrevEnabledIndex(prevStart)
+      if (focusedIndex.value >= 0) scrollToFocused()
+      break
+    }
+    case 'Home':
+      e.preventDefault()
+      isKeyboardNav.value = true
+      focusedIndex.value = findNextEnabledIndex(0)
+      if (focusedIndex.value >= 0) scrollToFocused()
+      break
+    case 'End':
+      e.preventDefault()
+      isKeyboardNav.value = true
+      focusedIndex.value = findPrevEnabledIndex(filteredOptions.value.length - 1)
       if (focusedIndex.value >= 0) scrollToFocused()
       break
     case 'Enter':
@@ -679,31 +713,31 @@ onUnmounted(() => {
 }
 
 .select-dropdown-portal .select-options {
-  @apply max-h-80 overflow-y-auto py-1 outline-none;
+  @apply max-h-80 overflow-y-auto p-1.5 outline-none;
 }
 
 .select-dropdown-portal .select-option {
   @apply flex items-center justify-between gap-2;
-  @apply px-4 py-2.5 text-sm;
-  @apply text-gray-700 dark:text-gray-300;
+  @apply rounded-compact px-2.5 py-2 text-sm;
+  @apply text-ink-ui;
   @apply cursor-pointer transition-colors duration-fast;
-  @apply hover:bg-surface-hover dark:hover:text-white;
+  @apply hover:bg-surface-hover hover:text-ink;
   pointer-events: auto !important;
 }
 
 .select-dropdown-portal .select-option-selected {
-  /* Selected options use a tinted brand surface with brand-colored labels and check marks in both themes. */
-  @apply bg-primary-100 hover:bg-primary-100 dark:bg-primary-500/8 dark:hover:bg-primary-500/8;
-  @apply text-primary-700 dark:text-primary-500;
+  /* Selected options use brand text and a trailing check without a resting fill, matching LocaleSwitcher. */
+  @apply font-medium text-primary-700 hover:bg-surface-hover hover:text-primary-700;
+  @apply dark:text-primary-500 dark:hover:text-primary-500;
 }
 
 .select-dropdown-portal .select-option-focused {
-  /* Keyboard focus uses the unified neutral hover fill; selected options retain their brand selection surface. */
-  @apply bg-surface-hover dark:text-white;
+  /* Keyboard focus uses the unified neutral hover fill; selected options retain brand text. */
+  @apply bg-surface-hover text-ink;
 }
 
 .select-dropdown-portal .select-option-selected.select-option-focused {
-  @apply bg-primary-100 dark:bg-primary-500/8;
+  @apply bg-surface-hover text-primary-700 dark:text-primary-500;
 }
 
 .select-dropdown-portal .select-option-disabled {
@@ -718,7 +752,7 @@ onUnmounted(() => {
 }
 
 .select-dropdown-portal .select-option-group:hover {
-  @apply bg-surface;
+  @apply bg-surface text-ink-secondary;
 }
 
 .select-dropdown-portal .select-option-label {

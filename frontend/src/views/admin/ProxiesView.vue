@@ -59,13 +59,13 @@
                 <div
                   v-if="showMoreActionsDropdown"
                   :inert="!showMoreActionsDropdown || undefined"
-                  class="absolute top-full z-modal-nested mt-2 rounded-control border border-gray-200 bg-surface p-1 shadow-xl dark:border-dark-600"
+                  class="dropdown top-full z-modal-nested mt-2"
                   :style="moreActionsPanelStyle"
                   @click.stop
                 >
                   <button
                     type="button"
-                    class="dropdown-item-sm rounded-control disabled:cursor-not-allowed disabled:opacity-50"
+                    class="dropdown-item-sm disabled:cursor-not-allowed disabled:opacity-50"
                     :disabled="batchTesting || loading"
                     @click="
                       showMoreActionsDropdown = false;
@@ -77,7 +77,7 @@
                   </button>
                   <button
                     type="button"
-                    class="dropdown-item-sm rounded-control disabled:cursor-not-allowed disabled:opacity-50"
+                    class="dropdown-item-sm disabled:cursor-not-allowed disabled:opacity-50"
                     :disabled="batchQualityChecking || loading"
                     @click="
                       showMoreActionsDropdown = false;
@@ -93,7 +93,7 @@
                   </button>
                   <button
                     type="button"
-                    class="dropdown-item-sm rounded-control"
+                    class="dropdown-item-sm"
                     @click="
                       showMoreActionsDropdown = false;
                       showImportData = true;
@@ -104,7 +104,7 @@
                   </button>
                   <button
                     type="button"
-                    class="dropdown-item-sm rounded-control"
+                    class="dropdown-item-sm"
                     @click="
                       showMoreActionsDropdown = false;
                       showExportDataDialog = true;
@@ -214,7 +214,7 @@
                       <button
                         v-for="fmt in getCopyFormats(row)"
                         :key="fmt.label"
-                        class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-surface-hover"
+                        class="flex w-full items-center gap-2 rounded-compact px-2.5 py-1.5 text-left text-xs hover:bg-surface-hover"
                         @click.stop="copyFormat(fmt.value)"
                       >
                         <span class="truncate font-mono text-gray-600 dark:text-gray-300">{{

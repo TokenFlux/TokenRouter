@@ -16,50 +16,48 @@
         :aria-label="t('common.actions')"
         @click.stop
       >
-        <div class="py-1">
-          <button type="button" class="dropdown-item" role="menuitem" @click="emitAction('use')">
-            <Icon name="terminal" size="sm" class="text-emerald-500" :stroke-width="2" />
-            {{ t('keys.useKey') }}
-          </button>
-          <button
-            type="button"
-            class="dropdown-item"
-            role="menuitem"
-            @click="emitAction('import-tf')"
-          >
-            <Icon name="upload" size="sm" class="text-blue-500" :stroke-width="2" />
-            {{ t('keys.importToTf') }}
-          </button>
-          <button
-            v-if="allowImport"
-            type="button"
-            class="dropdown-item"
-            role="menuitem"
-            @click="emitAction('import')"
-          >
-            <Icon name="upload" size="sm" class="text-violet-500" :stroke-width="2" />
-            {{ t('keys.importToCcSwitch') }}
-          </button>
-          <div class="my-1 border-t border-gray-100 dark:border-dark-700"></div>
-          <button type="button" class="dropdown-item" role="menuitem" @click="emitAction('rotate')">
-            <Icon
-              name="refresh"
-              size="sm"
-              class="text-gray-500 dark:text-dark-400"
-              :stroke-width="2"
-            />
-            {{ t('keys.rotateKey') }}
-          </button>
-          <button
-            type="button"
-            class="dropdown-item text-red-600 dark:text-red-400"
-            role="menuitem"
-            @click="emitAction('delete')"
-          >
-            <Icon name="trash" size="sm" class="text-red-500 dark:text-red-400" :stroke-width="2" />
-            {{ t('common.delete') }}
-          </button>
-        </div>
+        <button type="button" class="dropdown-item" role="menuitem" @click="emitAction('use')">
+          <Icon name="terminal" size="sm" class="text-emerald-500" :stroke-width="2" />
+          {{ t('keys.useKey') }}
+        </button>
+        <button
+          type="button"
+          class="dropdown-item"
+          role="menuitem"
+          @click="emitAction('import-tf')"
+        >
+          <Icon name="upload" size="sm" class="text-blue-500" :stroke-width="2" />
+          {{ t('keys.importToTf') }}
+        </button>
+        <button
+          v-if="allowImport"
+          type="button"
+          class="dropdown-item"
+          role="menuitem"
+          @click="emitAction('import')"
+        >
+          <Icon name="upload" size="sm" class="text-violet-500" :stroke-width="2" />
+          {{ t('keys.importToCcSwitch') }}
+        </button>
+        <div class="my-1 border-t border-gray-100 dark:border-dark-700"></div>
+        <button type="button" class="dropdown-item" role="menuitem" @click="emitAction('rotate')">
+          <Icon
+            name="refresh"
+            size="sm"
+            class="text-gray-500 dark:text-dark-400"
+            :stroke-width="2"
+          />
+          {{ t('keys.rotateKey') }}
+        </button>
+        <button
+          type="button"
+          class="dropdown-item text-red-600 dark:text-red-400"
+          role="menuitem"
+          @click="emitAction('delete')"
+        >
+          <Icon name="trash" size="sm" class="text-red-500 dark:text-red-400" :stroke-width="2" />
+          {{ t('common.delete') }}
+        </button>
       </div>
     </MotionTransition>
   </Teleport>

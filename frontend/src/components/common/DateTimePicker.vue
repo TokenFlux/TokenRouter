@@ -761,9 +761,10 @@ onUnmounted(() => {
   @apply max-sm:border max-sm:border-black/8 max-sm:dark:border-dark-600;
 }
 
-/* Selected shortcuts share the DateRangePicker selection palette. */
+/* Selected shortcuts share the DateRangePicker soft-neutral selection palette. */
 .date-time-picker-preset-active {
-  @apply bg-primary-100 font-medium text-primary-700 hover:bg-primary-100 dark:bg-primary-500/8 dark:text-primary-500 dark:hover:bg-primary-500/8;
+  @apply bg-surface-hover font-medium text-ink ring-1 ring-inset ring-black/15 hover:bg-surface-hover max-sm:border-transparent;
+  @apply dark:bg-surface-strong dark:text-white dark:ring-dark-500 dark:hover:bg-surface-strong;
 }
 
 .date-time-picker-preset-check {
@@ -814,16 +815,16 @@ onUnmounted(() => {
 /* Today uses a bottom dot independent of the filled selected-day surface. */
 .date-time-picker-day-today::after {
   content: '';
-  @apply absolute bottom-1 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full bg-primary-500;
+  @apply absolute bottom-1 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full bg-ink-secondary;
 }
 
 .date-time-picker-day.date-time-picker-day-selected {
-  @apply bg-primary-600 font-semibold text-white hover:bg-primary-700;
-  @apply dark:text-white dark:hover:bg-primary-700;
+  @apply bg-surface-strong font-semibold text-ink ring-1 ring-inset ring-black/20 hover:bg-surface-strong;
+  @apply dark:text-white dark:ring-white/25;
 }
 
 .date-time-picker-day-selected.date-time-picker-day-today::after {
-  @apply bg-white;
+  @apply bg-ink dark:bg-white;
 }
 
 /* Time columns sit below the calendar on narrow screens and beside it with a divider from sm. */
@@ -875,8 +876,8 @@ onUnmounted(() => {
 }
 
 .date-time-picker-option.date-time-picker-option-selected {
-  @apply bg-primary-600 font-semibold text-white hover:bg-primary-700;
-  @apply dark:text-white dark:hover:bg-primary-700;
+  @apply bg-surface-hover font-semibold text-ink ring-1 ring-inset ring-black/15 hover:bg-surface-hover;
+  @apply dark:bg-surface-strong dark:text-white dark:ring-dark-500 dark:hover:bg-surface-strong;
 }
 
 .date-time-picker-actions {

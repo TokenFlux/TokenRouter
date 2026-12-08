@@ -38,7 +38,7 @@
                       (filterUserResults.length > 0 || filterUserKeyword)
                     ) || undefined
                   "
-                  class="dropdown z-50 mt-1 max-h-menu-sm w-full overflow-auto py-0"
+                  class="dropdown z-50 mt-1 max-h-menu-sm w-full overflow-auto"
                 >
                   <div
                     v-if="filterUserLoading"
@@ -108,58 +108,56 @@
                 <div
                   v-if="showColumnDropdown"
                   :inert="!showColumnDropdown || undefined"
-                  class="dropdown z-50 mt-2 origin-top-right py-0"
+                  class="dropdown z-50 mt-2 origin-top-right"
                   :style="columnPanelStyle"
                 >
-                  <div class="p-2">
-                    <div class="mb-2 border-b border-gray-200 pb-2 dark:border-dark-600">
-                      <div class="px-3 py-1 text-xs font-medium text-gray-500 dark:text-gray-400">
-                        {{ t('admin.subscriptions.columns.user') }}
-                      </div>
-                      <button
-                        @click="setUserColumnMode('email')"
-                        class="dropdown-item-sm justify-between rounded-control"
-                      >
-                        <span>{{ t('admin.users.columns.email') }}</span>
-                        <Icon
-                          v-if="userColumnMode === 'email'"
-                          name="check"
-                          size="sm"
-                          class="text-primary-500"
-                          :animate-on-hover="false"
-                        />
-                      </button>
-                      <button
-                        @click="setUserColumnMode('username')"
-                        class="dropdown-item-sm justify-between rounded-control"
-                      >
-                        <span>{{ t('admin.users.columns.username') }}</span>
-                        <Icon
-                          v-if="userColumnMode === 'username'"
-                          name="check"
-                          size="sm"
-                          class="text-primary-500"
-                          :animate-on-hover="false"
-                        />
-                      </button>
+                  <div class="mb-1.5 border-b border-gray-200 pb-1.5 dark:border-dark-600">
+                    <div class="px-2.5 py-1 text-xs font-medium text-gray-500 dark:text-gray-400">
+                      {{ t('admin.subscriptions.columns.user') }}
                     </div>
-
                     <button
-                      v-for="col in toggleableColumns"
-                      :key="col.key"
-                      @click="toggleColumn(col.key)"
-                      class="dropdown-item-sm justify-between rounded-control"
+                      @click="setUserColumnMode('email')"
+                      class="dropdown-item-sm justify-between"
                     >
-                      <span>{{ col.label }}</span>
+                      <span>{{ t('admin.users.columns.email') }}</span>
                       <Icon
-                        v-if="isColumnVisible(col.key)"
+                        v-if="userColumnMode === 'email'"
                         name="check"
                         size="sm"
-                        class="text-primary-500"
+                        class="text-primary-700 dark:text-primary-500"
+                        :animate-on-hover="false"
+                      />
+                    </button>
+                    <button
+                      @click="setUserColumnMode('username')"
+                      class="dropdown-item-sm justify-between"
+                    >
+                      <span>{{ t('admin.users.columns.username') }}</span>
+                      <Icon
+                        v-if="userColumnMode === 'username'"
+                        name="check"
+                        size="sm"
+                        class="text-primary-700 dark:text-primary-500"
                         :animate-on-hover="false"
                       />
                     </button>
                   </div>
+
+                  <button
+                    v-for="col in toggleableColumns"
+                    :key="col.key"
+                    @click="toggleColumn(col.key)"
+                    class="dropdown-item-sm justify-between"
+                  >
+                    <span>{{ col.label }}</span>
+                    <Icon
+                      v-if="isColumnVisible(col.key)"
+                      name="check"
+                      size="sm"
+                      class="text-primary-700 dark:text-primary-500"
+                      :animate-on-hover="false"
+                    />
+                  </button>
                 </div>
               </MotionTransition>
             </div>
@@ -449,7 +447,7 @@
                   !(showUserDropdown && (userSearchResults.length > 0 || userSearchKeyword)) ||
                   undefined
                 "
-                class="dropdown z-50 mt-1 max-h-menu-sm w-full overflow-auto py-0"
+                class="dropdown z-50 mt-1 max-h-menu-sm w-full overflow-auto"
               >
                 <div
                   v-if="userSearchLoading"

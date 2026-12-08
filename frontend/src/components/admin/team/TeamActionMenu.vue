@@ -7,24 +7,22 @@
         :style="{ top: `${position.top}px`, left: `${position.left}px` }"
         @click.stop
       >
-        <div class="py-1">
-          <button class="dropdown-item" @click="emitAction('details')">
-            <Icon name="eye" size="sm" class="text-gray-400" :stroke-width="2" />
-            {{ t('team.viewDetails') }}
-          </button>
-          <button class="dropdown-item" @click="emitAction('statistics')">
-            <Icon name="chart" size="sm" class="text-indigo-500" :stroke-width="2" />
-            {{ t('team.viewStatistics') }}
-          </button>
-          <div class="my-1 border-t border-gray-100 dark:border-dark-700"></div>
-          <button
-            class="dropdown-item text-red-600 dark:text-red-400"
-            @click="emitAction('dissolve')"
-          >
-            <Icon name="trash" size="sm" :stroke-width="2" />
-            {{ t('team.dissolve') }}
-          </button>
-        </div>
+        <button class="dropdown-item" @click="emitAction('details')">
+          <Icon name="eye" size="sm" class="text-gray-400" :stroke-width="2" />
+          {{ t('team.viewDetails') }}
+        </button>
+        <button class="dropdown-item" @click="emitAction('statistics')">
+          <Icon name="chart" size="sm" class="text-indigo-500" :stroke-width="2" />
+          {{ t('team.viewStatistics') }}
+        </button>
+        <div class="my-1 border-t border-gray-100 dark:border-dark-700"></div>
+        <button
+          class="dropdown-item text-red-600 dark:text-red-400"
+          @click="emitAction('dissolve')"
+        >
+          <Icon name="trash" size="sm" :stroke-width="2" />
+          {{ t('team.dissolve') }}
+        </button>
       </div>
     </div>
   </Teleport>

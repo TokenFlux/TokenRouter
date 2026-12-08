@@ -72,7 +72,7 @@
         </button>
         <MotionTransition name="pop-float">
           <div v-if="openPanel === 'model'" class="chip-popover" :style="popoverStyle">
-            <div class="max-h-menu overflow-y-auto p-1.5">
+            <div class="max-h-menu overflow-y-auto">
               <div
                 v-if="showModelsEmptyHint"
                 class="flex flex-col items-center justify-center gap-2 px-4 py-6 text-center text-sm text-gray-500 dark:text-dark-400"
@@ -133,7 +133,7 @@
         </button>
         <MotionTransition name="pop-float">
           <div v-if="openPanel === 'params'" class="chip-popover" :style="popoverStyle">
-            <div class="max-h-[min(70vh,32rem)] space-y-4 overflow-y-auto p-3">
+            <div class="max-h-[min(70vh,32rem)] space-y-4 overflow-y-auto p-1.5">
               <div
                 v-if="!studio.selectedOption.value"
                 class="text-xs text-gray-500 dark:text-dark-400"
@@ -277,39 +277,37 @@
         </button>
         <MotionTransition name="pop-float">
           <div v-if="openPanel === 'operation'" class="chip-popover" :style="popoverStyle">
-            <div class="p-1.5">
-              <p
-                v-if="!studio.operationOptions.value.length"
-                class="px-2.5 py-2 text-xs text-gray-500 dark:text-dark-400"
-              >
-                {{ t('creative.composer.selectModelFirst') }}
-              </p>
-              <button
-                v-for="op in studio.operationOptions.value"
-                :key="op"
-                type="button"
-                class="composer-option"
-                :class="studio.operation.value === op && 'composer-option-active'"
-                @click="selectOperation(op)"
-              >
-                <Icon :name="OPERATION_ICONS[op]" size="sm" class="flex-shrink-0" />
-                <span class="min-w-0 flex-1">
-                  <span class="block text-sm font-medium">{{
-                    t(`creative.operations.${op}`, op)
-                  }}</span>
-                  <span class="block text-xs font-normal text-gray-400 dark:text-dark-400">{{
-                    t(`creative.operationsDesc.${op}`)
-                  }}</span>
-                </span>
-                <Icon
-                  v-if="studio.operation.value === op"
-                  name="check"
-                  size="sm"
-                  class="flex-shrink-0"
-                  :animate-on-hover="false"
-                />
-              </button>
-            </div>
+            <p
+              v-if="!studio.operationOptions.value.length"
+              class="px-2.5 py-2 text-xs text-gray-500 dark:text-dark-400"
+            >
+              {{ t('creative.composer.selectModelFirst') }}
+            </p>
+            <button
+              v-for="op in studio.operationOptions.value"
+              :key="op"
+              type="button"
+              class="composer-option"
+              :class="studio.operation.value === op && 'composer-option-active'"
+              @click="selectOperation(op)"
+            >
+              <Icon :name="OPERATION_ICONS[op]" size="sm" class="flex-shrink-0" />
+              <span class="min-w-0 flex-1">
+                <span class="block text-sm font-medium">{{
+                  t(`creative.operations.${op}`, op)
+                }}</span>
+                <span class="block text-xs font-normal text-gray-400 dark:text-dark-400">{{
+                  t(`creative.operationsDesc.${op}`)
+                }}</span>
+              </span>
+              <Icon
+                v-if="studio.operation.value === op"
+                name="check"
+                size="sm"
+                class="flex-shrink-0"
+                :animate-on-hover="false"
+              />
+            </button>
           </div>
         </MotionTransition>
       </span>
@@ -962,18 +960,18 @@ defineExpose({ sendButtonRef, fillPrompt })
 
 /* These initial dimensions are replaced by layoutPopover when opened. Position remains relative to the chip wrapper while the computed bounds keep content inside the composer. */
 .chip-popover {
-  @apply absolute bottom-full left-0 z-30 mb-2 w-[min(320px,calc(100vw-3.5rem))] overflow-hidden rounded-surface border border-black/8 bg-surface shadow-lg;
+  @apply absolute bottom-full left-0 z-30 mb-2 w-[min(320px,calc(100vw-3.5rem))] overflow-hidden rounded-control border border-black/8 bg-surface p-1.5 shadow-lg;
   @apply dark:border-dark-600;
 }
 
 .composer-option {
-  @apply flex w-full items-center gap-2.5 rounded-control px-2.5 py-2 text-left text-ink-ui transition-colors duration-fast;
+  @apply flex w-full items-center gap-2.5 rounded-compact px-2.5 py-2 text-left text-ink-ui transition-colors duration-fast;
   @apply hover:bg-surface-hover hover:text-ink;
 }
 
 .composer-option-active {
-  @apply bg-primary-100 text-primary-700 hover:bg-primary-100 hover:text-primary-700;
-  @apply dark:bg-primary-500/8 dark:text-primary-500 dark:hover:bg-primary-500/8 dark:hover:text-primary-500;
+  @apply font-medium text-primary-700 hover:bg-surface-hover hover:text-primary-700;
+  @apply dark:text-primary-500 dark:hover:text-primary-500;
 }
 
 .param-label {

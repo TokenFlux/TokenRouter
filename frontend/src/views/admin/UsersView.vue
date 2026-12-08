@@ -43,7 +43,7 @@
                       v-if="visibleFilters.has(filter.key)"
                       name="check"
                       size="sm"
-                      class="text-primary-500"
+                      class="text-primary-700 dark:text-primary-500"
                       :stroke-width="2"
                       :animate-on-hover="false"
                     />
@@ -63,7 +63,7 @@
                       v-if="visibleFilters.has(`attr_${attr.id}`)"
                       name="check"
                       size="sm"
-                      class="text-primary-500"
+                      class="text-primary-700 dark:text-primary-500"
                       :stroke-width="2"
                       :animate-on-hover="false"
                     />
@@ -239,7 +239,7 @@
                         :class="
                           isForcedVisibleColumn(col.key)
                             ? 'text-gray-400 dark:text-gray-500'
-                            : 'text-primary-500'
+                            : 'text-primary-700 dark:text-primary-500'
                         "
                         :stroke-width="2"
                         :animate-on-hover="false"
@@ -397,7 +397,7 @@
                   class="dropdown left-0 top-full z-50 mt-1.5 min-w-[160px] overflow-hidden text-xs"
                 >
                   <div
-                    class="border-b border-gray-100 px-3 py-1.5 text-xs font-medium uppercase tracking-wider text-gray-400 dark:border-dark-600 dark:text-dark-400"
+                    class="mb-1 border-b border-gray-100 px-2.5 py-1.5 text-xs font-medium uppercase tracking-wider text-gray-400 dark:border-dark-600 dark:text-dark-400"
                   >
                     {{ t('admin.users.clickToReplace') }}
                   </div>
@@ -551,10 +551,10 @@
                       v-for="metric in ['today', 'total'] as const"
                       :key="metric"
                       type="button"
-                      class="flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-xs normal-case tracking-normal hover:bg-surface-hover"
+                      class="flex w-full items-center justify-between gap-3 rounded-compact px-2.5 py-1.5 text-left text-xs normal-case tracking-normal hover:bg-surface-hover"
                       :class="
                         isUsageSortActive(usageKey, metric)
-                          ? 'font-medium text-primary-600 dark:text-primary-400'
+                          ? 'font-medium text-primary-700 dark:text-primary-500'
                           : 'text-gray-700 dark:text-gray-300'
                       "
                       :data-test="`usage-sort-${usageKey}-${metric}`"
@@ -573,7 +573,7 @@
                       />
                     </button>
                     <div
-                      class="mt-1 border-t border-gray-100 px-3 py-1 text-xs normal-case tracking-normal text-gray-400 dark:border-dark-700 dark:text-dark-500"
+                      class="mt-1 border-t border-gray-100 px-2.5 py-1 text-xs normal-case tracking-normal text-gray-400 dark:border-dark-700 dark:text-dark-500"
                     >
                       {{ t('admin.users.sortCurrentPageOnly') }}
                     </div>
@@ -725,82 +725,80 @@
           class="action-menu action-menu-content w-48 overflow-hidden"
           :style="{ top: menuPosition.top + 'px', left: menuPosition.left + 'px' }"
         >
-          <div class="py-1">
-            <template v-for="user in users" :key="user.id">
-              <template v-if="user.id === activeMenuId">
-                <button
-                  @click="
-                    handleViewApiKeys(user);
-                    closeActionMenu();
-                  "
-                  class="dropdown-item"
-                >
-                  <Icon name="key" size="sm" class="text-gray-400" :stroke-width="2" />
-                  {{ t('admin.users.apiKeys') }}
-                </button>
+          <template v-for="user in users" :key="user.id">
+            <template v-if="user.id === activeMenuId">
+              <button
+                @click="
+                  handleViewApiKeys(user);
+                  closeActionMenu();
+                "
+                class="dropdown-item"
+              >
+                <Icon name="key" size="sm" class="text-gray-400" :stroke-width="2" />
+                {{ t('admin.users.apiKeys') }}
+              </button>
 
-                <button
-                  @click="
-                    handleAllowedGroups(user);
-                    closeActionMenu();
-                  "
-                  class="dropdown-item"
-                >
-                  <Icon name="users" size="sm" class="text-gray-400" :stroke-width="2" />
-                  {{ t('admin.users.groups') }}
-                </button>
+              <button
+                @click="
+                  handleAllowedGroups(user);
+                  closeActionMenu();
+                "
+                class="dropdown-item"
+              >
+                <Icon name="users" size="sm" class="text-gray-400" :stroke-width="2" />
+                {{ t('admin.users.groups') }}
+              </button>
 
-                <div class="my-1 border-t border-gray-100 dark:border-dark-700"></div>
+              <div class="my-1 border-t border-gray-100 dark:border-dark-700"></div>
 
-                <button
-                  @click="
-                    handleDeposit(user);
-                    closeActionMenu();
-                  "
-                  class="dropdown-item"
-                >
-                  <Icon name="plus" size="sm" class="text-emerald-500" :stroke-width="2" />
-                  {{ t('admin.users.deposit') }}
-                </button>
+              <button
+                @click="
+                  handleDeposit(user);
+                  closeActionMenu();
+                "
+                class="dropdown-item"
+              >
+                <Icon name="plus" size="sm" class="text-emerald-500" :stroke-width="2" />
+                {{ t('admin.users.deposit') }}
+              </button>
 
-                <button
-                  @click="
-                    handleWithdraw(user);
-                    closeActionMenu();
-                  "
-                  class="dropdown-item"
-                >
-                  <Icon name="minus" size="sm" class="h-4 w-4 text-amber-500" />
-                  {{ t('admin.users.withdraw') }}
-                </button>
+              <button
+                @click="
+                  handleWithdraw(user);
+                  closeActionMenu();
+                "
+                class="dropdown-item"
+              >
+                <Icon name="minus" size="sm" class="h-4 w-4 text-amber-500" />
+                {{ t('admin.users.withdraw') }}
+              </button>
 
-                <button
-                  @click="
-                    handleBalanceHistory(user);
-                    closeActionMenu();
-                  "
-                  class="dropdown-item"
-                >
-                  <BalanceIcon size="sm" class="text-gray-400" />
-                  {{ t('admin.users.balanceHistory') }}
-                </button>
+              <button
+                @click="
+                  handleBalanceHistory(user);
+                  closeActionMenu();
+                "
+                class="dropdown-item"
+              >
+                <BalanceIcon size="sm" class="text-gray-400" />
+                {{ t('admin.users.balanceHistory') }}
+              </button>
 
-                <div class="my-1 border-t border-gray-100 dark:border-dark-700"></div>
+              <div class="my-1 border-t border-gray-100 dark:border-dark-700"></div>
 
-                <button
-                  v-if="user.role !== 'admin'"
-                  @click="
-                    handleDelete(user);
-                    closeActionMenu();
-                  "
-                  class="dropdown-item text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20"
-                >
-                  <Icon name="trash" size="sm" :stroke-width="2" />
-                  {{ t('common.delete') }}
-                </button>
-              </template>
+              <button
+                v-if="user.role !== 'admin'"
+                @click="
+                  handleDelete(user);
+                  closeActionMenu();
+                "
+                class="dropdown-item text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20"
+              >
+                <Icon name="trash" size="sm" :stroke-width="2" />
+                {{ t('common.delete') }}
+              </button>
             </template>
-          </div>
+          </template>
         </div>
       </MotionTransition>
     </Teleport>

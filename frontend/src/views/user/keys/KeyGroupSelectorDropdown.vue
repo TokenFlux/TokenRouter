@@ -5,7 +5,7 @@
         v-if="open && position"
         :inert="!(open && position) || undefined"
         ref="panelRef"
-        class="dropdown animate-in fade-in slide-in-from-top-2 fixed z-teleport-dropdown w-max max-w-[calc(100vw-16px)] overflow-hidden py-0 duration-normal sm:min-w-[380px]"
+        class="dropdown animate-in fade-in slide-in-from-top-2 fixed z-teleport-dropdown w-max max-w-[calc(100vw-16px)] overflow-hidden duration-normal sm:min-w-[380px]"
         style="pointer-events: auto !important"
         :style="{
           top: position.top !== undefined ? position.top + 'px' : undefined,
@@ -13,21 +13,20 @@
           left: position.left + 'px',
         }"
       >
-        <div class="border-b border-gray-100 p-2 dark:border-dark-700">
+        <div class="mb-1.5 border-b border-gray-100 pb-1.5 dark:border-dark-700">
           <SearchInput v-model="searchQuery" :placeholder="t('keys.searchGroup')" @click.stop />
         </div>
-        <div class="max-h-80 overflow-y-auto p-1.5">
+        <div class="max-h-80 overflow-y-auto">
           <button
             v-for="option in filteredOptions"
             :key="option.value ?? 'null'"
             type="button"
             @click="selectedKey && emit('select', selectedKey, option.value)"
             :class="[
-              'flex w-full items-center justify-between rounded-control px-3 py-2.5 text-sm transition-colors',
-              'border-b border-gray-100 last:border-0 dark:border-dark-700',
+              'flex w-full items-center justify-between rounded-compact px-2.5 py-2 text-sm transition-colors hover:bg-surface-hover',
               isSelectedGroup(option.value)
-                ? 'bg-primary-100 dark:bg-primary-500/8 dark:text-primary-500'
-                : 'hover:bg-surface-hover',
+                ? 'font-medium text-primary-700 dark:text-primary-500'
+                : 'text-ink-ui',
             ]"
             :title="option.description || undefined"
           >

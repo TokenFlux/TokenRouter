@@ -19,9 +19,9 @@
 
 | token | 值 | 用途 |
 | --- | --- | --- |
-| `rounded-compact` | 6px | 徽章、chip、tab 项、骨架屏、行内代码、小图标块 |
-| `rounded-control` | 8px | 按钮、输入框、下拉框、侧栏链接、浮层面板 |
-| `rounded-surface` | 12px | 卡片、表格容器、toast、代码块 |
+| `rounded-compact` | 6px | 徽章、chip、tab 项、下拉菜单与选项行、骨架屏、行内代码、小图标块 |
+| `rounded-control` | 8px | 按钮、输入框、下拉触发器、侧栏链接、紧凑下拉与操作菜单（`.dropdown`/`.action-menu`/`Select`） |
+| `rounded-surface` | 12px | 卡片、表格容器、筛选与日期浮层、toast、代码块 |
 | `rounded-dialog` | 16px | 桌面端弹窗（移动端弹窗用 `rounded-surface`） |
 | `rounded-full` / `rounded-none` | 无 | 胶囊、进度条、开关；需要直角时覆盖 |
 
@@ -129,8 +129,8 @@
 
 ### 通用菜单、提示与画布浮层
 
-- 下拉容器：菜单和搜索建议列表用 `.dropdown`（含圆角、边框、阴影、深色背景，默认绝对定位与 `py-1`；需固定定位补 `fixed`，自带留白补 `py-0`）。行内 4 个 `*ActionMenu` 用 `.action-menu`（fixed 定位与面板样式），宽度类（`w-48`/`w-52`）与 `action-menu-content` 写在调用处。
-- 菜单项与导航浮层：常规项分 `.dropdown-item`（`px-4`）和 `.dropdown-item-sm`（`px-3`）。用户菜单、联系我们、语言切换等导航浮层用内缩结构：`.dropdown py-0`、`.menu-section`（`p-1.5` 带自动分隔线）、`.menu-heading`、`.menu-item`（`rounded-control` 悬停色同 `.sidebar-link`）与 `.menu-item-danger`。
+- 下拉容器与内缩几何：紧凑菜单、选项列表和搜索建议统一用 `rounded-control`（8px）外壳配 `p-1.5`（6px）内边距（与上方 8px 触发器对齐），内部选项行用 `rounded-compact`（6px）。`.dropdown` 默认自带 `absolute`、`rounded-control` 与 `p-1.5`（需固定定位补 `fixed`，含 `.menu-section` 或自定义头部/底部的多分组面板补 `p-0`）；行内 `*ActionMenu` 用 `.action-menu`（`fixed`、`rounded-control`、`p-1.5`），宽度类（`w-48`/`w-52`）与 `action-menu-content` 写在调用处。
+- 菜单项与选中态：常规项分 `.dropdown-item`（`rounded-compact px-2.5 py-2`）和 `.dropdown-item-sm`（`rounded-compact px-2.5 py-1.5`）。用户菜单、联系我们、语言切换等多分组浮层用 `.dropdown p-0` + `.menu-section`（`p-1.5` 带自动分隔线）+ `.menu-heading` + `.menu-item`（`rounded-compact px-2.5 py-2`）与 `.menu-item-danger`。单选下拉项（`Select`、`FilterOptions`、`LocaleSwitcher`、分组/代理选择器等）遵循 `LocaleSwitcher` 样式：常态无浅蓝底块，选中项用 `font-medium text-primary-700 dark:text-primary-500` 配尾部对勾（继承 `currentColor`），悬停统一 `hover:bg-surface-hover`。
 - 顶栏导航按钮：文字入口用 `.header-nav-link`（`md` 起显文字，常态字重与配色同 `.menu-item`（`font-medium`，`text-ink-ui` 浅色 `#2D4F68` / 深色 `#DEE0E2`，与顶栏图标和余额同色），悬停/聚焦/展开变品牌色且无底色；`md` 以下收为 36px 图标按钮）。侧栏开关 `lg` 以下保持 36px 方形点击区；纯图标按钮用 `.header-status-icon-button`。
 - 信息提示浮层：深底提示（`HelpTooltip`、表格悬停明细等）统一用 `.tooltip-panel`（浅色 `gray-900` 白字；深色 `dark-900` 底、`dark-100` 字、`dark-600` 描边），内部分隔线用 `dark-600`。
 - 提示箭头：箭头用 `.tooltip-caret` 旋转方块，调用处补定位与朝外两边（向下 `border-b border-r`、向上 `border-l border-t`、向左 `border-b border-l`、向右 `border-r border-t`）。
@@ -150,10 +150,10 @@
 
 原生 `type="date"` 和 `type="datetime-local"` 配色与深色主题不匹配，统一用自绘组件：
 
-- `DateRangePicker`：左侧分组快捷范围，右侧单月日历。两次点击定起止（反向自动对调），起止同主按钮色，中间连淡品牌青色带，今日圆点标记，最晚可选明天；`dateOnly` 可隐藏子日快捷项。
+- `DateRangePicker`：左侧分组快捷范围，右侧单月日历。两次点击定起止（反向自动对调），最晚可选明天；`dateOnly` 可隐藏子日快捷项。仅「应用」主按钮（`.btn-primary`）使用品牌色；快捷项激活态、日历起止锚点（`bg-surface-strong` 配细环）、区间色带（`bg-surface-hover`）与今日圆点（`bg-ink-secondary`）均使用中性色阶。
 - `DateRangePicker` 关闭与定位：未应用直接取消、点外部或按 Esc 丢弃草稿，弹层打开时 Esc 只关弹层不关外层弹窗；定位由 `getFloatingPanelPosition` 按触发器所在视口左右半边对齐。
 - 本地“今天”与跨日更新：使用记录页与无已存范围的仪表盘默认本地“今天”（选“今天”后刷新重算当天边界）。用量排行与 `DateRangePicker` 共用 `useLocalDay`（按下一本地零点调度，兼容夏令时），零点、回焦、后台返回或手动刷新跨日重查；未编辑选区跟随更新，已编辑草稿保留，早发迟到请求不覆盖新请求。
-- `DateTimePicker`：值格式为 `YYYY-MM-DDTHH:mm`（空串未设）。左侧单月日历（可选未来、`min` 前置灰），右侧与日历等高时分双列滚动；`placeholder` 说明空值含义，有值右侧显 `×` 清空。
+- `DateTimePicker`：值格式为 `YYYY-MM-DDTHH:mm`（空串未设）。左侧单月日历（可选未来、`min` 前置灰），右侧与日历等高时分双列滚动；`placeholder` 说明空值含义，有值右侧显 `×` 清空。仅「确定」主按钮（`.btn-primary`）使用品牌色；快捷项、选中日期、今日圆点与时分选中项均使用中性色阶。
 - `DateTimePicker` 写回与快捷项：点确定才写回，“此刻”直写当前时间；`presets` 增左侧快捷列点击直写（公告结束时间为 1、3、7、30 天，从开始时间或现在起算）。Esc 与定位规则同 `DateRangePicker`。
 
 <a id="filter_panel"></a>
@@ -163,7 +163,7 @@
 
 - 面板外壳：宽 `18rem`，样式同 `DateRangePicker`（`rounded-surface`、淡描边、柔和阴影、6px 内边距），由 `getFloatingPanelPosition` 左对齐并防右侧溢出。激活态按钮显高对比中性描边与品牌色数量角标（`.filter-trigger-count`：`bg-primary-600 text-white`），底部追加「重置筛选」（分隔线同 `.menu-section`）；支持 `keep-mounted` 与 `trigger-class`。
 - 字段行（`FilterField`）：传 `label` 与 `icon`，标题行高 36px（悬停中性灰）。收起且有值时箭头左侧显示品牌色摘要，展开后隐藏。打开面板时有值字段自动展开，总数不超过 3 个时全展开，支持多字段同时展开。
-- 选项行（`FilterOptions`）：props/事件同 `Select`，行高 32px，`.check-mark` 与标题图标同列；选中淡品牌青底与字，悬停中性灰。
+- 选项行（`FilterOptions`）：props/事件同 `Select`，行高 32px，`.check-mark` 与标题图标同列；选中项无浅蓝底块，用品牌文字（`font-medium text-primary-700 dark:text-primary-500`）配勾选标记，悬停中性灰（`hover:bg-surface-hover`）。
 - 选项品牌图标：`icon` 插槽渲染 16px 图标（平台用 `PlatformIcon` + `platformIconClass`，品牌/厂商/分组用 `ProviderIcon` 取 `display_brand`/`brand`，模型用 `ModelIcon`），均传 `hide-fallback` 保留列宽对齐。
 - 单选语义：后端筛选均为单选，点另项替换、再点已选项取消。首项值为空或 `'all'` 作“全部”不渲染；具体默认值（如运维看板 `1h`）传 `empty-value`，取消选择回到默认值。
 - 列表与远程形态：超 6 项静态列表默认显前 5 项加「更多/收起」（选中在后自动展开）；动态列表传 `searchable`（顶部搜索框、`max-h-menu-sm` 滚动）及可选 `creatable`；远程搜索传 `remote` 发 `search`，当前值不在结果中时顶部补 `selected-label` 行。
@@ -294,8 +294,8 @@
 表面与配色约束：
 
 - 卡片内嵌套子卡：位于 `.card` 内的嵌套子卡（模型广场模型卡、运维看板健康/KPI/系统状态子卡）统一用 `bg-surface-subtle`（浅色 `#FAFAFA`、深色 `#131315`）配细边框（`border-gray-200/70 dark:border-dark-700`），与父级 `bg-surface` 保持克制的明度区分。
-- 品牌色保留与克制：`primary-*`（主按钮 `primary-600` `#12A7E8`、深色强调 `primary-500` `#00D2FF`、悬停/复选框 `primary-700` `#0B8FD8`）与 `accent-*` 色值固定，用于主操作按钮、侧栏当前导航、路由进度条、链接与顶栏导航激活态、页面/视图切换页签栏（`border-b-2` 下划线页签用 `border-primary-500 text-primary-700 dark:text-primary-400`，`SettingsView` 吸顶页面胶囊用品牌浅底与文字）、按钮右上角数量角标（如 `.filter-trigger-count`：`bg-primary-600 text-white`）、开关/复选框/焦点轮廓、单选弹层选中项、行内代码（`.code`：浅色 `bg-primary-100 text-primary-700`、深色 `dark:bg-surface-subtle dark:text-primary-300`）与图表主线。分页当前页、紧凑分段/胶囊选择器（`.tabs`/`.segmented`、时间窗与预设胶囊）、多选卡片、次级操作文字与装饰图标使用中性灰阶。插件变量 `--tr-color-surface` / `--tr-color-surface-muted` 指向 `var(--surface-base)` / `var(--surface-subtle)`，`--tr-color-text` / `--tr-color-text-muted` 指向 `var(--ink-primary)` / `var(--ink-secondary)`。
-- 中性悬停与选中分离：未选中项的悬停底色双主题统一用 `hover:bg-surface-hover`；页面/视图下划线页签激活态用 `border-primary-500 text-primary-700 dark:text-primary-400`；单选弹层选中项（`Select`/`FilterOptions`/日期选择器）与 `.sidebar-link-active` 用 `bg-primary-100 dark:bg-primary-500/8` 配品牌文字；分页当前页以及行内时间窗、预设胶囊选择器（如运维实时窗口、预设胶囊）统一用柔和中性激活态（浅色 `bg-surface-hover text-ink` 配细边框或细环，深色 `dark:bg-surface-strong dark:text-white`），不用实心黑白反色块。禁用输入框用 `disabled:bg-surface-subtle disabled:opacity-60`。
+- 品牌色保留与克制：`primary-*`（主按钮 `primary-600` `#12A7E8`、深色强调 `primary-500` `#00D2FF`、悬停/复选框 `primary-700` `#0B8FD8`）与 `accent-*` 色值固定，用于主操作按钮（含日期选择器「应用/确定」主按钮）、侧栏当前导航、路由进度条、链接与顶栏导航激活态、页面/视图切换页签栏（`border-b-2` 下划线页签用 `border-primary-500 text-primary-700 dark:text-primary-400`，`SettingsView` 吸顶页面胶囊用品牌浅底与文字）、按钮右上角数量角标（如 `.filter-trigger-count`：`bg-primary-600 text-white`）、开关/复选框/焦点轮廓、单选下拉项选中文字与对勾、行内代码（`.code`：浅色 `bg-primary-100 text-primary-700`、深色 `dark:bg-surface-subtle dark:text-primary-300`）与图表主线。分页当前页、紧凑分段/胶囊选择器（`.tabs`/`.segmented`、时间窗与预设胶囊）、日期选择器内部的快捷项/日历区间/时分选中项、多选卡片、次级操作文字与装饰图标使用中性灰阶。插件变量 `--tr-color-surface` / `--tr-color-surface-muted` 指向 `var(--surface-base)` / `var(--surface-subtle)`，`--tr-color-text` / `--tr-color-text-muted` 指向 `var(--ink-primary)` / `var(--ink-secondary)`。
+- 中性悬停与选中分离：未选中项的悬停底色双主题统一用 `hover:bg-surface-hover`；页面/视图下划线页签激活态用 `border-primary-500 text-primary-700 dark:text-primary-400`；`.sidebar-link-active` 保持 `bg-primary-100 dark:bg-primary-500/8` 配品牌文字；单选下拉与选项菜单（`Select`/`LocaleSwitcher`/分组与代理选择器用 `rounded-control`，`FilterDropdown` 多字段大面板用 `rounded-surface`）统一 `p-1.5` + `rounded-compact` 内缩行，选中项不铺浅蓝底块，仅用 `font-medium text-primary-700 dark:text-primary-500` 配对勾图标并保留 `hover:bg-surface-hover`；分页当前页以及行内时间窗、预设胶囊选择器（如运维实时窗口、预设胶囊、日期快捷项）统一用柔和中性激活态（浅色 `bg-surface-hover text-ink` 配细边框或细环，深色 `dark:bg-surface-strong dark:text-white`），不用实心黑白反色块。禁用输入框用 `disabled:bg-surface-subtle disabled:opacity-60`。
 - 禁用离散中性底色与文字色：禁止新增 `dark-950`、深色 `gray`/`slate`/`zinc`/`neutral`/`stone`/`black` 中性背景、浅色 `slate`/`zinc`/`neutral`/`stone` 低阶背景、`bg-gray-50/*` 或 `dark:bg-dark-700|800|900/*` 零散透明背景、`<style>` 中的硬编码中性背景色、`text-primary-900/\d+` 透明文字变体及 `text-slate/zinc/neutral/stone-*` 文字色。第三方品牌色板（如 `providerBrand.ts`、`platformColors.ts`）通过 `check-ui-allow` 豁免。
 - 透明度叠加与中性边框：浅色模式默认容器与控件边框用 `border-black/8`，顶栏、侧栏和内部分隔线用 `border-black/6`。深色中性边框统一用 `dark-*`（修饰符与档位透明度相乘，如 `dark:border-dark-600/70` 为 3.15%；裸 CSS 用 `theme('borderColor.dark.600')` 引用），禁用 `gray`/`slate` 实色描边。
 - 页面与导航底色：`html`/`body`/主题壳/滚动条轨道均用 `var(--page-bg)`（无渐变）。`.site-header` 与 `.sidebar` 均用不透明导航底色 `bg-surface dark:bg-surface-canvas`；顶栏与侧栏深色边线用 `dark-800`，控件与卡片用 `dark-600`。

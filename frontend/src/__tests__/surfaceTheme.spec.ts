@@ -229,6 +229,33 @@ describe('surface theme', () => {
     ).toBe(false)
   })
 
+  // Floating dropdown and action menus must use rounded-control shells with 6px
+  // inset padding so rounded-compact menu items align cleanly beneath 8px triggers.
+  it('enforces rounded-control shells and rounded-compact inset items on menus', () => {
+    for (const shell of ['.dropdown', '.action-menu']) {
+      const tokens = cssRules(parsedStyle, shell).flatMap(applyTokens)
+      expect(tokens).toEqual(expect.arrayContaining(['rounded-control', 'p-1.5']))
+      expect(tokens).not.toContain('rounded-surface')
+      expect(tokens).not.toContain('py-1')
+    }
+
+    const dropdownItemTokens = cssRules(parsedStyle, '.dropdown-item').flatMap(applyTokens)
+    expect(dropdownItemTokens).toEqual(
+      expect.arrayContaining(['rounded-compact', 'px-2.5', 'py-2', 'text-ink-ui']),
+    )
+    expect(dropdownItemTokens).not.toContain('px-4')
+
+    const dropdownItemSmTokens = cssRules(parsedStyle, '.dropdown-item-sm').flatMap(applyTokens)
+    expect(dropdownItemSmTokens).toEqual(
+      expect.arrayContaining(['rounded-compact', 'px-2.5', 'py-1.5', 'text-ink-ui']),
+    )
+    expect(dropdownItemSmTokens).not.toContain('px-3')
+
+    const menuItemTokens = cssRules(parsedStyle, '.menu-item').flatMap(applyTokens)
+    expect(menuItemTokens).toEqual(expect.arrayContaining(['rounded-compact', 'px-2.5', 'py-2']))
+    expect(menuItemTokens).not.toContain('rounded-control')
+  })
+
   // Semantic ink utilities must resolve through root RGB channel variables and
   // define each dual-theme tier once so content, chrome, helper, and muted copy align.
   it.each(INK_TIERS)(

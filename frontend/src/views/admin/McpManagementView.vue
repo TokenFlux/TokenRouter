@@ -263,39 +263,37 @@
           :aria-label="t('common.actions')"
           @click.stop
         >
-          <div class="py-1">
-            <RouterLink
-              :to="{
-                path: '/admin/audit-logs',
-                query: { q: actionToken.prefix, auth_method: 'mcp_token' },
-              }"
-              class="dropdown-item"
+          <RouterLink
+            :to="{
+              path: '/admin/audit-logs',
+              query: { q: actionToken.prefix, auth_method: 'mcp_token' },
+            }"
+            class="dropdown-item"
+            role="menuitem"
+            @click="closeActionMenu"
+            ><Icon
+              name="shieldCheck"
+              size="sm"
+              class="text-gray-500 dark:text-dark-400"
+              :stroke-width="2"
+            />{{ t('admin.mcp.audit') }}</RouterLink
+          >
+          <template v-if="!actionToken.revoked_at">
+            <div class="my-1 border-t border-gray-100 dark:border-dark-700"></div>
+            <button
+              type="button"
+              class="dropdown-item text-red-600 dark:text-red-400"
               role="menuitem"
-              @click="closeActionMenu"
-              ><Icon
-                name="shieldCheck"
-                size="sm"
-                class="text-gray-500 dark:text-dark-400"
-                :stroke-width="2"
-              />{{ t('admin.mcp.audit') }}</RouterLink
+              @click="requestRevoke"
             >
-            <template v-if="!actionToken.revoked_at">
-              <div class="my-1 border-t border-gray-100 dark:border-dark-700"></div>
-              <button
-                type="button"
-                class="dropdown-item text-red-600 dark:text-red-400"
-                role="menuitem"
-                @click="requestRevoke"
-              >
-                <Icon
-                  name="trash"
-                  size="sm"
-                  class="text-red-500 dark:text-red-400"
-                  :stroke-width="2"
-                />{{ t('admin.mcp.revoke') }}
-              </button>
-            </template>
-          </div>
+              <Icon
+                name="trash"
+                size="sm"
+                class="text-red-500 dark:text-red-400"
+                :stroke-width="2"
+              />{{ t('admin.mcp.revoke') }}
+            </button>
+          </template>
         </div>
       </MotionTransition>
     </Teleport>

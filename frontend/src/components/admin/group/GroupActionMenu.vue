@@ -20,48 +20,46 @@
         :aria-label="t('common.actions')"
         @click.stop
       >
-        <div class="py-1">
-          <button
-            type="button"
-            data-testid="group-duplicate"
-            class="dropdown-item min-h-9 disabled:cursor-not-allowed disabled:opacity-50"
-            role="menuitem"
-            :title="duplicating ? t('admin.groups.duplicating') : t('admin.groups.duplicate')"
-            :disabled="duplicating"
-            @click="emitAction('duplicate')"
-          >
-            <Icon name="copy" size="sm" class="text-blue-500" />
-            {{ duplicating ? t('admin.groups.duplicating') : t('admin.groups.duplicate') }}
-          </button>
-          <button
-            type="button"
-            class="dropdown-item min-h-9"
-            role="menuitem"
-            @click="emitAction('rate-multipliers')"
-          >
-            <Icon name="dollar" size="sm" class="text-violet-500" />
-            {{ t('admin.groups.rateMultipliers') }}
-          </button>
-          <button
-            type="button"
-            class="dropdown-item min-h-9"
-            role="menuitem"
-            @click="emitAction('rpm-overrides')"
-          >
-            <Icon name="bolt" size="sm" class="text-amber-500" />
-            {{ t('admin.groups.rpmOverrides') }}
-          </button>
-          <div class="my-1 border-t border-gray-100 dark:border-dark-700"></div>
-          <button
-            type="button"
-            class="dropdown-item min-h-9 text-red-600 dark:text-red-400"
-            role="menuitem"
-            @click="emitAction('delete')"
-          >
-            <Icon name="trash" size="sm" />
-            {{ t('common.delete') }}
-          </button>
-        </div>
+        <button
+          type="button"
+          data-testid="group-duplicate"
+          class="dropdown-item min-h-9 disabled:cursor-not-allowed disabled:opacity-50"
+          role="menuitem"
+          :title="duplicating ? t('admin.groups.duplicating') : t('admin.groups.duplicate')"
+          :disabled="duplicating"
+          @click="emitAction('duplicate')"
+        >
+          <Icon name="copy" size="sm" class="text-blue-500" />
+          {{ duplicating ? t('admin.groups.duplicating') : t('admin.groups.duplicate') }}
+        </button>
+        <button
+          type="button"
+          class="dropdown-item min-h-9"
+          role="menuitem"
+          @click="emitAction('rate-multipliers')"
+        >
+          <Icon name="dollar" size="sm" class="text-violet-500" />
+          {{ t('admin.groups.rateMultipliers') }}
+        </button>
+        <button
+          type="button"
+          class="dropdown-item min-h-9"
+          role="menuitem"
+          @click="emitAction('rpm-overrides')"
+        >
+          <Icon name="bolt" size="sm" class="text-amber-500" />
+          {{ t('admin.groups.rpmOverrides') }}
+        </button>
+        <div class="my-1 border-t border-gray-100 dark:border-dark-700"></div>
+        <button
+          type="button"
+          class="dropdown-item min-h-9 text-red-600 dark:text-red-400"
+          role="menuitem"
+          @click="emitAction('delete')"
+        >
+          <Icon name="trash" size="sm" />
+          {{ t('common.delete') }}
+        </button>
       </div>
     </MotionTransition>
   </Teleport>

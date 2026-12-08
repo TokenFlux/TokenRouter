@@ -74,7 +74,7 @@
       <template v-if="moreMenuOpen && menuPosition">
         <div class="fixed inset-0 z-menu-overlay" @click="closeMoreMenu"></div>
         <div
-          class="dropdown fixed z-action-menu py-0"
+          class="dropdown fixed z-action-menu p-0"
           role="menu"
           :style="{
             top: `${menuPosition.top}px`,

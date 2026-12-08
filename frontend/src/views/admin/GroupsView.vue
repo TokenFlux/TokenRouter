@@ -63,7 +63,7 @@
                       v-if="isColumnVisible(col.key)"
                       name="check"
                       size="sm"
-                      class="text-primary-500"
+                      class="text-primary-700 dark:text-primary-500"
                       :stroke-width="2"
                       :animate-on-hover="false"
                     />

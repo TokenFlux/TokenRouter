@@ -160,7 +160,7 @@
           <MotionTransition name="dropdown-fade">
             <div
               v-if="dropdownOpen"
-              class="dropdown user-menu-panel right-0 z-50 mt-2 w-72 origin-top-right py-0"
+              class="dropdown user-menu-panel right-0 z-50 mt-2 w-72 origin-top-right p-0"
             >
               <div class="menu-section">
                 <!--

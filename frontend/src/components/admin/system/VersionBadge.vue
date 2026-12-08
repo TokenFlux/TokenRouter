@@ -29,7 +29,7 @@
         <div
           v-if="dropdownOpen"
           ref="dropdownRef"
-          class="dropdown left-0 z-50 mt-2 max-w-[calc(100vw-2rem)] overflow-hidden whitespace-normal py-0 transition duration-normal"
+          class="dropdown left-0 z-50 mt-2 max-w-[calc(100vw-2rem)] overflow-hidden whitespace-normal p-0 transition duration-normal"
           :class="rollbackPanelOpen && isReleaseBuild ? 'w-80' : 'w-64'"
         >
           <!-- Header with refresh button -->

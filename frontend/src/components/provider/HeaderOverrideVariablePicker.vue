@@ -27,7 +27,7 @@
         <div
           v-if="open"
           ref="menuRef"
-          class="dropdown fixed z-teleport-dropdown overflow-y-auto py-0"
+          class="dropdown fixed z-teleport-dropdown overflow-y-auto p-0"
           :style="panelStyle"
           role="menu"
           data-testid="header-variable-menu"

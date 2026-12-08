@@ -19,7 +19,7 @@
       <div
         v-if="open"
         :inert="!open || undefined"
-        class="dropdown top-full z-50 mt-2 p-2"
+        class="dropdown top-full z-50 mt-2"
         :style="panelStyle"
         role="menu"
         data-test="scope-dropdown-menu"
@@ -30,7 +30,8 @@
           type="button"
           role="menuitemradio"
           :aria-checked="scope === option.value"
-          class="dropdown-item-sm rounded-control"
+          class="dropdown-item-sm"
+          :class="scope === option.value && 'font-medium text-primary-700 dark:text-primary-500'"
           :data-test="`scope-option-${option.value}`"
           @click="select(option.value)"
         >
@@ -40,7 +41,7 @@
             v-if="scope === option.value"
             name="check"
             size="sm"
-            class="text-primary-500"
+            class="shrink-0"
             :stroke-width="2"
             :animate-on-hover="false"
           />

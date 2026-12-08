@@ -71,7 +71,7 @@
               v-if="modelValue === null"
               name="check"
               size="sm"
-              class="text-primary-500"
+              class="flex-shrink-0"
               :animate-on-hover="false"
             />
           </div>
@@ -142,7 +142,7 @@
               v-if="modelValue === proxy.id"
               name="check"
               size="sm"
-              class="flex-shrink-0 text-primary-500"
+              class="flex-shrink-0"
               :animate-on-hover="false"
             />
           </div>
@@ -412,21 +412,20 @@ onUnmounted(() => {
 }
 
 .select-options {
-  @apply max-h-60 overflow-y-auto py-1;
+  @apply max-h-60 overflow-y-auto p-1.5;
 }
 
 .select-option {
   @apply flex items-center justify-between gap-2;
-  @apply px-4 py-2.5 text-sm;
-  @apply text-gray-700 dark:text-gray-300;
+  @apply rounded-compact px-2.5 py-2 text-sm;
+  @apply text-ink-ui;
   @apply cursor-pointer transition-colors duration-fast;
-  @apply hover:bg-surface-hover;
+  @apply hover:bg-surface-hover hover:text-ink;
 }
 
 .select-option-selected {
-  /* Selected options use the shared brand selection tint with brand text and a checkmark. */
-  @apply bg-primary-100 hover:bg-primary-100 dark:bg-primary-500/8 dark:hover:bg-primary-500/8;
-  @apply text-primary-700 dark:text-primary-500;
+  /* Selected options emphasize brand ink and a trailing checkmark without a resting background fill. */
+  @apply font-medium text-primary-700 hover:bg-surface-hover hover:text-primary-700 dark:text-primary-500 dark:hover:text-primary-500;
 }
 
 .select-option-label {

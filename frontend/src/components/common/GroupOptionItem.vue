@@ -35,7 +35,7 @@
         size="sm"
         :animate-on-hover="false"
         v-if="showCheckmark && selected"
-        class="h-4 w-4 shrink-0 self-center text-primary-600 dark:text-primary-400"
+        class="h-4 w-4 shrink-0 self-center text-primary-700 dark:text-primary-500"
       />
 
       <span

@@ -15,7 +15,7 @@
 
     <!-- Each contact occupies one row; links open a new tab and text values can be copied. -->
     <MotionTransition name="dropdown-fade">
-      <div v-if="isOpen" class="dropdown z-50 mt-2 origin-top-right py-0" :style="panelStyle">
+      <div v-if="isOpen" class="dropdown z-50 mt-2 origin-top-right p-0" :style="panelStyle">
         <div class="menu-section">
           <div class="menu-heading">{{ t('common.contactSupport') }}</div>
           <template v-for="(entry, idx) in contactEntries" :key="idx">

@@ -164,7 +164,7 @@ onBeforeUnmount(stopPositioning)
         v-if="open"
         ref="menu"
         role="menu"
-        class="action-menu overflow-y-auto py-1"
+        class="action-menu overflow-y-auto"
         :style="style"
         :aria-label="t('admin.plugins.actions')"
         @keydown="navigate"

@@ -29,7 +29,7 @@
     </button>
 
     <MotionTransition name="dropdown-fade">
-      <div v-if="isOpen" class="dropdown right-0 z-50 mt-2 w-44 origin-top-right py-0">
+      <div v-if="isOpen" class="dropdown right-0 z-50 mt-2 w-44 origin-top-right p-0">
         <div class="menu-section">
           <button
             v-for="locale in availableLocales"

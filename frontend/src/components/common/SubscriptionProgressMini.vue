@@ -35,7 +35,7 @@
     <MotionTransition name="dropdown-fade">
       <div
         v-if="tooltipOpen"
-        class="dropdown subscription-progress-popover right-0 z-50 mt-2 w-[340px] overflow-hidden py-0"
+        class="dropdown subscription-progress-popover right-0 z-50 mt-2 w-[340px] overflow-hidden p-0"
       >
         <div class="border-b border-gray-100 p-3 dark:border-dark-700">
           <h3 class="text-sm font-semibold text-gray-900 dark:text-white">

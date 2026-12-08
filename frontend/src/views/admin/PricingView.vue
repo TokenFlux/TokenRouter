@@ -480,7 +480,7 @@
                                 0) > 0
                             ) || undefined
                           "
-                          class="dropdown z-50 mt-1 max-h-48 w-full overflow-auto py-0"
+                          class="dropdown z-50 mt-1 max-h-48 w-full overflow-auto"
                         >
                           <button
                             v-for="provider in ruleProviderSearchResults[

@@ -63,21 +63,21 @@
                   <div
                     v-if="showColumnDropdown"
                     :inert="!showColumnDropdown || undefined"
-                    class="dropdown top-full z-50 mt-2 max-h-menu overflow-y-auto p-2"
+                    class="dropdown top-full z-50 mt-2 max-h-menu overflow-y-auto"
                     :style="columnPanelStyle"
                   >
                     <button
                       v-for="column in toggleableColumns"
                       :key="column.key"
                       @click="toggleColumn(column.key)"
-                      class="dropdown-item-sm justify-between rounded-control"
+                      class="dropdown-item-sm justify-between"
                     >
                       <span>{{ column.label }}</span>
                       <Icon
                         v-if="isColumnVisible(column.key)"
                         name="check"
                         size="sm"
-                        class="text-primary-500"
+                        class="text-primary-700 dark:text-primary-500"
                         :stroke-width="2"
                         :animate-on-hover="false"
                       />

@@ -120,7 +120,7 @@
         v-if="groupSelectorKeyId !== null && dropdownPosition"
         :inert="!(groupSelectorKeyId !== null && dropdownPosition) || undefined"
         ref="dropdownRef"
-        class="dropdown animate-in fade-in slide-in-from-top-2 fixed z-teleport-dropdown w-64 overflow-hidden duration-normal py-0"
+        class="dropdown animate-in fade-in slide-in-from-top-2 fixed z-teleport-dropdown w-64 overflow-hidden duration-normal"
         :style="{
           top: dropdownPosition.top !== undefined ? dropdownPosition.top + 'px' : undefined,
           bottom:
@@ -128,15 +128,15 @@
           left: dropdownPosition.left + 'px',
         }"
       >
-        <div class="max-h-64 overflow-y-auto p-1.5">
+        <div class="max-h-64 overflow-y-auto">
           <!-- Unbind option -->
           <button
             @click="changeGroup(selectedKeyForGroup!, null)"
             :class="[
-              'flex w-full items-center rounded-control px-3 py-2 text-sm transition-colors',
+              'flex w-full items-center rounded-compact px-2.5 py-2 text-sm transition-colors hover:bg-surface-hover',
               !selectedKeyForGroup?.group_id
-                ? 'bg-primary-100 text-primary-700 dark:bg-primary-500/8 dark:text-primary-500'
-                : 'hover:bg-surface-hover',
+                ? 'font-medium text-primary-700 dark:text-primary-500'
+                : 'text-ink-ui',
             ]"
           >
             <span
@@ -152,7 +152,7 @@
               size="sm"
               :animate-on-hover="false"
               v-if="!selectedKeyForGroup?.group_id"
-              class="ml-auto h-4 w-4 shrink-0 text-primary-600 dark:text-primary-400"
+              class="ml-auto h-4 w-4 shrink-0 text-primary-700 dark:text-primary-500"
             />
           </button>
           <!-- Group options -->
@@ -161,10 +161,10 @@
             :key="group.id"
             @click="changeGroup(selectedKeyForGroup!, group.id)"
             :class="[
-              'flex w-full items-center justify-between rounded-control px-3 py-2 text-sm transition-colors',
+              'flex w-full items-center justify-between rounded-compact px-2.5 py-2 text-sm transition-colors hover:bg-surface-hover',
               selectedKeyForGroup?.group_id === group.id
-                ? 'bg-primary-100 text-primary-700 dark:bg-primary-500/8 dark:text-primary-500'
-                : 'hover:bg-surface-hover',
+                ? 'font-medium text-primary-700 dark:text-primary-500'
+                : 'text-ink-ui',
             ]"
           >
             <GroupOptionItem

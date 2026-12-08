@@ -993,8 +993,8 @@ onUnmounted(() => {
 <style scoped>
 /*
   The template combines input and input-trigger for baseline control styling.
-  The open state keeps the hover border like Select, while selected dates and
-  presets use the brand color.
+  The open state keeps the hover border like Select; presets, range bands, and
+  selected days stay neutral so only the primary Apply action carries brand color.
 */
 .date-picker-trigger-open {
   @apply border-black/20 dark:border-dark-500;
@@ -1052,9 +1052,9 @@ onUnmounted(() => {
 }
 
 .date-picker-preset-active {
-  /* Selected presets share the unified tinted brand selection surface across both themes. */
-  @apply bg-primary-100 text-primary-700 hover:bg-primary-100 dark:bg-primary-500/8 dark:text-primary-500 dark:hover:bg-primary-500/8;
-  @apply font-medium;
+  /* Selected presets use a soft-bordered neutral fill so only Apply carries brand color. */
+  @apply bg-surface-hover font-medium text-ink ring-1 ring-inset ring-black/15 hover:bg-surface-hover max-sm:border-transparent;
+  @apply dark:bg-surface-strong dark:text-white dark:ring-dark-500 dark:hover:bg-surface-strong;
 }
 
 .date-picker-preset-check {
@@ -1097,7 +1097,7 @@ onUnmounted(() => {
 
 .date-picker-day-cell::before {
   content: '';
-  @apply absolute inset-y-0 hidden bg-primary-100/70 dark:bg-primary-500/10;
+  @apply absolute inset-y-0 hidden bg-surface-hover;
 }
 
 .date-picker-day-in-range::before {
@@ -1121,23 +1121,23 @@ onUnmounted(() => {
 }
 
 .date-picker-day-in-range .date-picker-day {
-  @apply text-primary-800 hover:bg-primary-200/70 dark:text-primary-400 dark:hover:bg-primary-500/15;
+  @apply text-ink hover:bg-surface-strong/70 dark:text-dark-100;
 }
 
 /* A bottom dot identifies today independently of the filled selection surface. */
 .date-picker-day-today::after {
   content: '';
-  @apply absolute bottom-1 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full bg-primary-500;
+  @apply absolute bottom-1 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full bg-ink-secondary;
 }
 
 .date-picker-day.date-picker-day-selected {
-  /* Range endpoints use the primary action color. */
-  @apply bg-primary-600 font-semibold text-white hover:bg-primary-700;
-  @apply dark:text-white dark:hover:bg-primary-700;
+  /* Range endpoints use a soft-bordered monochrome anchor so only Apply carries brand color. */
+  @apply bg-surface-strong font-semibold text-ink ring-1 ring-inset ring-black/20 hover:bg-surface-strong;
+  @apply dark:text-white dark:ring-white/25;
 }
 
 .date-picker-day-selected.date-picker-day-today::after {
-  @apply bg-white;
+  @apply bg-ink dark:bg-white;
 }
 
 .date-picker-actions {

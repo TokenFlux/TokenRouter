@@ -4,9 +4,10 @@ import { nextTick } from 'vue'
 
 import Select from '../Select.vue'
 
-// Select.spec.ts tests horizontal placement of a teleported selection menu in a narrow
-// viewport. A mocked trigger rectangle near the right edge and a long option label
-// exercise viewport clamping while assertions inspect the resulting menu dimensions.
+// Select.spec.ts tests horizontal placement, creatable search keys, and pointer versus
+// keyboard highlight behavior of the teleported selection menu. Mocked viewport bounds
+// and simulated pointer and keyboard events verify clamping, option rendering, and
+// focus-class visibility without leaking DOM state across cases.
 
 vi.mock('vue-i18n', async () => {
   const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
@@ -104,5 +105,42 @@ it('keeps creation and existing options distinct for an exact query', async () =
   options[1]!.click()
   await nextTick()
   expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual(['target'])
+  wrapper.unmount()
+})
+
+// Opening a select menu by click leaves the selected option free of the keyboard focus
+// fill. Pressing ArrowDown activates keyboard highlighting, and mouseenter clears it.
+it('omits keyboard focus highlight on click open and restores it on keyboard navigation', async () => {
+  const wrapper = mount(Select, {
+    props: {
+      modelValue: 'hour',
+      options: [
+        { value: 'day', label: '按天' },
+        { value: 'hour', label: '按小时' },
+      ],
+    },
+  })
+
+  await wrapper.get('button').trigger('click')
+  await nextTick()
+
+  const options = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')]
+  expect(options).toHaveLength(2)
+  expect(options[1]!.classList.contains('select-option-selected')).toBe(true)
+  expect(options.some((opt) => opt.classList.contains('select-option-focused'))).toBe(false)
+
+  await wrapper.get('button').trigger('keydown', { key: 'ArrowDown' })
+  await nextTick()
+  expect(options[0]!.classList.contains('select-option-focused')).toBe(true)
+  expect(options[1]!.classList.contains('select-option-focused')).toBe(false)
+
+  options[1]!.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }))
+  await nextTick()
+  expect(options.some((opt) => opt.classList.contains('select-option-focused'))).toBe(false)
+
+  await wrapper.get('button').trigger('keydown', { key: 'ArrowUp' })
+  await nextTick()
+  expect(options[0]!.classList.contains('select-option-focused')).toBe(true)
+
   wrapper.unmount()
 })

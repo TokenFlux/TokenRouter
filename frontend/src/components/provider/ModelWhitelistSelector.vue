@@ -51,7 +51,7 @@
         <div
           v-if="showDropdown"
           :inert="!showDropdown || undefined"
-          class="dropdown left-0 right-0 top-full z-50 mt-1 py-0"
+          class="dropdown left-0 right-0 top-full z-50 mt-1 p-0"
         >
           <div class="sticky top-0 border-b border-gray-200 bg-surface p-2 dark:border-dark-600">
             <input
@@ -62,17 +62,17 @@
               @click.stop
             />
           </div>
-          <div class="max-h-52 overflow-auto">
+          <div class="max-h-52 overflow-auto p-1.5">
             <div
               v-for="model in filteredModels"
               :key="model.value"
               data-testid="model-option"
-              class="group flex items-center hover:bg-surface-hover"
+              class="group flex items-center rounded-compact transition-colors hover:bg-surface-hover"
             >
               <button
                 type="button"
                 data-testid="select-model"
-                class="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left text-sm"
+                class="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-left text-sm"
                 @click="toggleModel(model.value)"
               >
                 <span
@@ -97,7 +97,7 @@
               <button
                 type="button"
                 data-testid="copy-model-id"
-                class="mr-2 shrink-0 rounded-compact p-1.5 text-gray-400 opacity-70 transition-colors hover:bg-surface-strong hover:text-gray-900 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/10 group-hover:opacity-100 dark:text-gray-500 dark:hover:text-white dark:focus-visible:ring-primary-500"
+                class="mr-1.5 shrink-0 rounded-compact p-1.5 text-gray-400 opacity-70 transition-colors hover:bg-surface-strong hover:text-gray-900 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/10 group-hover:opacity-100 dark:text-gray-500 dark:hover:text-white dark:focus-visible:ring-primary-500"
                 :title="`${t('common.copy')} ${model.value}`"
                 :aria-label="`${t('common.copy')} ${model.value}`"
                 @click="copyModelId(model.value)"
