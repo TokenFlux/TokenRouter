@@ -11,7 +11,7 @@
     />
     <button
       type="button"
-      class="input-icon input-icon-right input-icon-action flex h-6 w-6 items-center justify-center rounded-compact text-gray-400 transition-colors hover:bg-gray-100 hover:text-primary-600 dark:text-dark-400 dark:hover:bg-dark-700 dark:hover:text-primary-400"
+      class="input-icon input-icon-right input-icon-action flex h-6 w-6 items-center justify-center rounded-compact text-gray-400 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:text-dark-400 dark:hover:text-white"
       :aria-label="t('admin.providers.headerOverride.insertVariable')"
       :aria-expanded="open"
       aria-haspopup="menu"
@@ -50,9 +50,10 @@
               :data-variable-key="item.key"
               @click="selectVariable(item.token)"
             >
-              <code class="shrink-0 font-mono text-primary-600 dark:text-primary-400">{{
-                item.token
-              }}</code>
+              <code
+                class="shrink-0 rounded-compact bg-surface-strong px-1.5 py-0.5 font-mono text-gray-800 dark:text-dark-100"
+                >{{ item.token }}</code
+              >
               <span class="truncate text-gray-500 dark:text-dark-400">{{
                 t(`admin.providers.headerOverride.variables.items.${item.labelKey}`)
               }}</span>

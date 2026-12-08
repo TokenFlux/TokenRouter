@@ -244,7 +244,7 @@ export function getAntigravityTierLabelKey(tierId: string | null): string | null
 export function getAntigravityTierBadgeClass(tierId: string | null): string {
   switch (tierId) {
     case 'free-tier':
-      return 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-dark-200'
+      return 'bg-surface-strong text-gray-600 dark:text-dark-200'
     case 'g1-pro-tier':
       return 'bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-300'
     case 'g1-ultra-tier':

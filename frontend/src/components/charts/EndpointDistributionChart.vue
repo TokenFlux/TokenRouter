@@ -82,23 +82,16 @@
           <template v-for="item in displayEndpointStats" :key="item.endpoint">
             <tr
               data-icon-trigger
-              class="group/breakdown border-t border-gray-100 transition-colors dark:border-dark-600"
-              :class="
-                enableBreakdown ? 'cursor-pointer hover:bg-gray-50 dark:hover:bg-dark-700/40' : ''
-              "
+              class="border-t border-gray-100 transition-colors dark:border-dark-600"
+              :class="enableBreakdown ? 'cursor-pointer hover:bg-surface-hover' : ''"
               @click="enableBreakdown && toggleBreakdown(item.endpoint)"
             >
               <!--
-                  Endpoint names use ordinary text colors and show interactive
-                  emphasis when an expandable row is hovered.
+                  Keep expandable endpoint names neutral on row hover so the row hover surface
+                  provides the visual cue without brand-color clutter.
                 -->
               <td
                 class="max-w-[180px] truncate py-1.5 font-medium text-gray-900 dark:text-white"
-                :class="
-                  enableBreakdown
-                    ? 'group-hover/breakdown:text-primary-600 dark:group-hover/breakdown:text-primary-500'
-                    : ''
-                "
                 :title="item.endpoint"
               >
                 <span class="inline-flex items-center gap-1">
@@ -139,18 +132,20 @@
         </tbody>
       </table>
     </DistributionChartLayout>
-    <div
+    <EmptyState
       v-else
-      class="flex h-48 items-center justify-center text-sm text-gray-500 dark:text-gray-400"
-    >
-      {{ t('admin.dashboard.noDataAvailable') }}
-    </div>
+      compact
+      icon-name="chart"
+      :title="t('admin.dashboard.noDataAvailable')"
+      class="h-48 py-0"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { getLocale } from '@/i18n'
 import { vSegmented } from '@/directives/segmented'
+import EmptyState from '@/components/common/EmptyState.vue'
 import ExpandableTableRow from '@/components/common/ExpandableTableRow.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { computed, onBeforeUnmount, ref } from 'vue'

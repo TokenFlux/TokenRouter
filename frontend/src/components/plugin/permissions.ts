@@ -29,7 +29,7 @@ export const PERMISSION_TONE_TEXT: Record<PluginPermissionTone, string> = {
 export const PERMISSION_TONE_TILE: Record<PluginPermissionTone, string> = {
   grant: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400',
   charge: 'bg-red-50 text-red-600 dark:bg-red-500/10 dark:text-red-400',
-  neutral: 'bg-gray-100 text-gray-500 dark:bg-dark-800 dark:text-dark-300',
+  neutral: 'bg-surface-subtle text-gray-500 dark:text-dark-300',
   unknown: 'bg-amber-50 text-amber-600 dark:bg-amber-500/10 dark:text-amber-400',
 }
 

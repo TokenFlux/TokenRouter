@@ -7,7 +7,7 @@
     @close="$emit('close')"
   >
     <form v-if="user" id="balance-form" @submit.prevent="handleBalanceSubmit" class="space-y-5">
-      <div class="flex items-center gap-3 rounded-surface bg-gray-50 p-4 dark:bg-dark-700">
+      <div class="flex items-center gap-3 rounded-surface bg-surface-subtle p-4">
         <UserAvatar
           :avatar-url="user.avatar_url || ''"
           :user-id="user.id"

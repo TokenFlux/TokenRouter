@@ -7,7 +7,7 @@
     >
       <!-- The dialog radius and two unit padding surround control radius buttons, keeping the inner action corners concentric with the outer bar. -->
       <div
-        class="pointer-events-auto flex max-w-full flex-wrap items-center gap-x-6 gap-y-2 rounded-dialog bg-gray-900 p-2 pl-5 text-white shadow-2xl ring-1 ring-black/10 dark:bg-dark-900 dark:text-dark-50 dark:ring-dark-500"
+        class="pointer-events-auto flex max-w-full flex-wrap items-center gap-x-6 gap-y-2 rounded-dialog bg-surface-inverse p-2 pl-5 text-white shadow-2xl ring-1 ring-black/10 dark:text-dark-50 dark:ring-dark-500"
         role="status"
       >
         <p class="text-sm font-medium">{{ message }}</p>

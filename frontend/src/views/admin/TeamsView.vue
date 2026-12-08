@@ -53,9 +53,9 @@
           <template #cell-owner_email="{ value }">
             <div class="flex items-center gap-2">
               <div
-                class="flex h-8 w-8 flex-none items-center justify-center rounded-full bg-primary-100 dark:bg-primary-900/30"
+                class="flex h-8 w-8 flex-none items-center justify-center rounded-full bg-surface-subtle"
               >
-                <span class="text-sm font-medium text-primary-700 dark:text-primary-300">
+                <span class="text-sm font-medium text-gray-600 dark:text-dark-300">
                   {{
                     String(value || '?')
                       .charAt(0)
@@ -98,7 +98,7 @@
           <template #cell-actions="{ row }">
             <div class="flex items-center gap-1">
               <button
-                class="row-action hover:text-primary-600 dark:hover:text-primary-400"
+                class="row-action hover:text-gray-900 dark:hover:text-white"
                 @click="openEdit(row)"
               >
                 <Icon name="edit" size="sm" />
@@ -124,8 +124,7 @@
               <button
                 class="team-action-menu-trigger row-action hover:text-gray-900 dark:hover:text-white"
                 :class="{
-                  'bg-gray-100 text-gray-900 dark:bg-dark-700 dark:text-white':
-                    menuTeam?.id === row.id,
+                  'bg-surface-hover text-gray-900 dark:text-white': menuTeam?.id === row.id,
                 }"
                 @click="openActionMenu(row, $event)"
               >
@@ -246,7 +245,7 @@
       <ContentSkeleton v-if="detailsLoading" variant="detail" :rows="6" class="py-4" />
       <div v-else-if="detailsTeam" class="space-y-6">
         <div
-          class="flex flex-wrap items-center justify-between gap-3 rounded-control border border-gray-200 bg-gray-50 px-4 py-3 dark:border-dark-700 dark:bg-dark-800"
+          class="flex flex-wrap items-center justify-between gap-3 rounded-control border border-gray-200 bg-surface-subtle px-4 py-3 dark:border-dark-700"
         >
           <div>
             <p class="font-semibold text-gray-900 dark:text-white">{{ detailsTeam.name }}</p>
@@ -284,7 +283,14 @@
                   {{ member.email }}
                 </p>
               </div>
-              <span class="badge" :class="member.role === 'owner' ? 'badge-primary' : 'badge-gray'">
+              <span
+                class="badge"
+                :class="
+                  member.role === 'owner'
+                    ? 'border border-black/8 bg-surface-strong text-gray-800 dark:border-dark-600 dark:text-dark-100'
+                    : 'badge-gray'
+                "
+              >
                 {{ member.role === 'owner' ? t('team.owner') : t('team.member') }}
               </span>
             </div>
@@ -685,6 +691,6 @@ onMounted(loadTeams)
 
 <style scoped>
 .row-action {
-  @apply flex flex-col items-center gap-0.5 rounded-control p-1.5 text-xs text-gray-500 transition-colors hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-dark-700;
+  @apply flex flex-col items-center gap-0.5 rounded-control p-1.5 text-xs text-gray-500 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50;
 }
 </style>

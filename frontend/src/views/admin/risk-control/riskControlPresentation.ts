@@ -91,7 +91,7 @@ export function workerSlotClass(state: WorkerSlotState): string {
   if (state === 'idle') {
     return 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-900/20 dark:text-emerald-300'
   }
-  return 'border-gray-100 bg-white text-gray-400 dark:border-dark-700 dark:bg-dark-800 dark:text-gray-500'
+  return 'border-gray-100 bg-surface text-gray-400 dark:border-dark-700 dark:text-gray-500'
 }
 
 /**
@@ -161,7 +161,7 @@ export function apiKeyStatusBadgeClass(
     ok: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-300',
     error: 'bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-300',
     frozen: 'bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-300',
-    unknown: 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300',
+    unknown: 'bg-surface-subtle text-gray-600 dark:text-gray-300',
   }
   return classes[statusValue] ?? classes.unknown
 }

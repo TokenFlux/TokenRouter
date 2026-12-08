@@ -70,7 +70,7 @@
           <template #cell-actions="{ row }">
             <div class="flex items-center gap-2">
               <button
-                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-primary-50 hover:text-primary-600 dark:hover:bg-primary-500/8 dark:hover:text-primary-500"
+                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
                 @click="openPlanEdit(row)"
               >
                 <Icon name="edit" size="sm" />

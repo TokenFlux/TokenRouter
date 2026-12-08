@@ -10,11 +10,11 @@
     />
     <div
       v-if="state.enabled"
-      class="overflow-hidden rounded-surface border border-gray-200 dark:border-dark-600"
+      class="overflow-hidden rounded-surface border border-gray-200 bg-surface dark:border-dark-600"
     >
       <div
         v-if="!loading && state.items.length"
-        class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 bg-gray-50 p-4 dark:border-dark-600 dark:bg-dark-800"
+        class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 bg-surface-subtle p-4 dark:border-dark-600"
       >
         <span class="text-xs text-gray-500 dark:text-gray-400">{{
           t('admin.groups.settings.selectedModels', {
@@ -35,17 +35,18 @@
         <p v-if="loading" class="input-hint p-4">
           {{ t('admin.groups.modelsList.loading') }}
         </p>
-        <p v-else-if="!state.items.length" class="input-hint p-4">
-          {{ t('admin.groups.modelsList.empty') }}
-        </p>
+        <EmptyState
+          v-else-if="!state.items.length"
+          compact
+          icon-name="inbox"
+          :title="t('admin.groups.modelsList.empty')"
+        />
         <div
           v-for="(item, index) in state.items"
           :key="item.id"
           class="flex items-center gap-2 px-4 py-3"
         >
-          <span class="min-w-0 flex-1 break-all text-sm text-primary-900 dark:text-dark-50">{{
-            item.id
-          }}</span>
+          <span class="min-w-0 flex-1 break-all text-sm text-ink">{{ item.id }}</span>
           <Toggle
             :model-value="item.selected"
             :aria-label="item.id"
@@ -83,6 +84,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import EmptyState from '@/components/common/EmptyState.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import Icon from '@/components/icons/Icon.vue'
 import SettingToggleRow from '@/components/common/settings/SettingToggleRow.vue'

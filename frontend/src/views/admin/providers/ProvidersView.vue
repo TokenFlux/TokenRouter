@@ -120,7 +120,7 @@
                           @click="openBulkEditFilteredFromMenu"
                         >
                           <span
-                            class="provider-tools-menu-icon bg-primary-50 text-primary-600 dark:bg-primary-900/30 dark:text-primary-300"
+                            class="provider-tools-menu-icon bg-surface-strong text-gray-600 dark:text-dark-200"
                           >
                             <Icon name="edit" size="sm" />
                           </span>
@@ -172,7 +172,7 @@
                           </span>
                           <span
                             v-if="selIds.length"
-                            class="rounded-full bg-primary-100 px-2 py-0.5 text-xs font-medium text-primary-700 dark:bg-primary-900/40 dark:text-primary-300"
+                            class="rounded-full border border-black/10 bg-surface-hover px-2 py-0.5 text-xs font-medium text-ink dark:border-dark-500 dark:bg-surface-strong dark:text-white"
                           >
                             {{ t('admin.providers.selectedCount', { count: selIds.length }) }}
                           </span>
@@ -204,7 +204,7 @@
                           @click="openTLSFingerprintProfiles"
                         >
                           <span
-                            class="provider-tools-menu-icon bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-200"
+                            class="provider-tools-menu-icon bg-surface-strong text-gray-600 dark:text-dark-200"
                           >
                             <Icon name="lock" size="sm" />
                           </span>
@@ -312,7 +312,7 @@
             <template #header-select>
               <input
                 type="checkbox"
-                class="h-4 w-4 cursor-pointer rounded-compact border-gray-300 text-primary-600 focus:ring-primary-500"
+                class="h-4 w-4 cursor-pointer rounded-compact border-gray-300"
                 :checked="allVisibleSelected"
                 @click.stop
                 @change="toggleSelectAllVisible($event)"
@@ -323,7 +323,7 @@
                 type="checkbox"
                 :checked="isSelected(row.id)"
                 @change="toggleSel(row.id)"
-                class="h-4 w-4 cursor-pointer rounded-compact border-gray-300 text-primary-600 focus:ring-primary-500"
+                class="h-4 w-4 cursor-pointer rounded-compact border-gray-300"
               />
             </template>
             <template #cell-id="{ value }">
@@ -479,7 +479,7 @@
                     {{ t('admin.providers.fallbackActive') }}
                   </span>
                   <button
-                    class="text-xs px-1.5 py-0.5 rounded-compact border border-gray-300 dark:border-dark-500 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
+                    class="text-xs px-1.5 py-0.5 rounded-compact border border-gray-300 dark:border-dark-500 text-gray-600 dark:text-gray-300 hover:bg-surface-strong"
                     @click="onRevertFallback(row)"
                   >
                     {{ t('admin.providers.revertProxy') }}
@@ -521,7 +521,7 @@
                   <span class="text-gray-300 dark:text-gray-600">/</span>
                   <span>{{ formatSchedulerScore(score.base_score) }}</span>
                   <span class="text-gray-300 dark:text-gray-600">/</span>
-                  <span class="text-primary-700 dark:text-primary-300">{{
+                  <span class="text-gray-900 dark:text-white">{{
                     formatStickySchedulerScore(score)
                   }}</span>
                 </div>
@@ -566,14 +566,14 @@
               <div class="flex items-center gap-1">
                 <button
                   @click="handleEdit(row)"
-                  class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-dark-700 dark:hover:text-primary-400"
+                  class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-strong hover:text-gray-900 dark:hover:text-white"
                 >
                   <Icon name="edit" size="sm" class="h-4 w-4" />
                   <span class="text-xs">{{ t('common.edit') }}</span>
                 </button>
                 <button
                   @click="openMenu(row, $event)"
-                  class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-dark-700 dark:hover:text-white"
+                  class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-strong hover:text-gray-900 dark:hover:text-white"
                 >
                   <Icon name="more" size="sm" class="h-4 w-4" />
                   <span class="text-xs">{{ t('common.more') }}</span>
@@ -727,7 +727,7 @@
       <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
         <input
           type="checkbox"
-          class="h-4 w-4 rounded-compact border-gray-300 text-primary-600 focus:ring-primary-500"
+          class="h-4 w-4 rounded-compact border-gray-300"
           v-model="includeProxyOnExport"
         />
         <span>{{ t('admin.providers.dataExportIncludeProxies') }}</span>

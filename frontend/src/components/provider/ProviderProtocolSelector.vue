@@ -27,11 +27,7 @@
           <div class="flex min-w-0 flex-1 items-baseline gap-x-2">
             <span
               class="shrink-0 text-sm font-medium"
-              :class="
-                modelValue?.includes(id)
-                  ? 'text-primary-900 dark:text-dark-50'
-                  : 'text-gray-400 dark:text-dark-400'
-              "
+              :class="modelValue?.includes(id) ? 'text-ink-ui' : 'text-gray-400 dark:text-dark-400'"
               >{{ protocolName(id) }}</span
             >
             <code

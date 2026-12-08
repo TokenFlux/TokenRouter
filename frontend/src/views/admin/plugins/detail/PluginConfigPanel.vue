@@ -229,7 +229,7 @@ onBeforeUnmount(() => {
       <button
         type="button"
         :disabled="saving"
-        class="btn bg-transparent text-white/70 hover:bg-white/10 hover:text-white dark:text-dark-200 dark:hover:bg-dark-800"
+        class="btn bg-transparent text-white/70 hover:bg-white/10 hover:text-white dark:text-dark-200 dark:hover:bg-surface-hover"
         @click="discard"
         >{{ t('admin.settings.discardChanges') }}</button
       >

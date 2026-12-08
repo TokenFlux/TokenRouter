@@ -27,12 +27,11 @@
         </div>
       </div>
 
-      <div v-else-if="timelineItems.length === 0" class="py-8">
-        <EmptyState
-          :title="t('announcements.empty')"
-          :description="t('announcements.emptyDescription')"
-        />
-      </div>
+      <EmptyState
+        v-else-if="timelineItems.length === 0"
+        :title="t('announcements.empty')"
+        :description="t('announcements.emptyDescription')"
+      />
 
       <ol v-else data-testid="announcement-timeline" class="space-y-1">
         <li
@@ -44,7 +43,7 @@
             v-if="index < timelineItems.length - 1"
             data-testid="announcement-timeline-connector"
             aria-hidden="true"
-            class="absolute bottom-[-1.625rem] left-[5px] top-[1.375rem] w-px bg-gray-200 dark:bg-dark-600"
+            class="absolute bottom-[-1.625rem] left-[5px] top-[1.375rem] w-px bg-surface-strong"
           ></span>
           <span
             v-if="!item.announcement.read_at"
@@ -68,12 +67,12 @@
             type="button"
             data-testid="announcement-timeline-item"
             :data-announcement-id="item.announcement.id"
-            class="group flex min-h-[88px] w-full items-start gap-3 rounded-control px-3 py-3 text-left transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/10 dark:hover:bg-dark-800/60 dark:focus-visible:ring-primary-400/70"
+            class="group flex min-h-[88px] w-full items-start gap-3 rounded-control px-3 py-3 text-left transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/10 dark:focus-visible:ring-primary-400/70"
             @click="openAnnouncement(item.announcement)"
           >
             <div class="min-w-0 flex-1">
               <h3
-                class="line-clamp-2 break-words text-sm font-semibold leading-5 text-gray-900 group-hover:text-primary-700 dark:text-white dark:group-hover:text-primary-300"
+                class="line-clamp-2 break-words text-sm font-semibold leading-5 text-gray-900 dark:text-white"
               >
                 {{ item.announcement.title }}
               </h3>
@@ -93,7 +92,7 @@
             <Icon
               name="chevronRight"
               size="sm"
-              class="mt-1 shrink-0 text-gray-400 transition-transform group-hover:translate-x-0.5 group-hover:text-primary-500 dark:text-dark-500 dark:group-hover:text-primary-400"
+              class="mt-1 shrink-0 text-gray-400 transition-transform group-hover:translate-x-0.5 group-hover:text-gray-900 dark:text-dark-500 dark:group-hover:text-white"
               :animate-on-hover="false"
             />
           </button>

@@ -59,7 +59,7 @@
                 <div
                   v-if="showMoreActionsDropdown"
                   :inert="!showMoreActionsDropdown || undefined"
-                  class="absolute top-full z-modal-nested mt-2 rounded-control border border-gray-200 bg-white p-1 shadow-xl dark:border-dark-600 dark:bg-dark-900"
+                  class="absolute top-full z-modal-nested mt-2 rounded-control border border-gray-200 bg-surface p-1 shadow-xl dark:border-dark-600"
                   :style="moreActionsPanelStyle"
                   @click.stop
                 >
@@ -155,7 +155,7 @@
             <template #header-select>
               <input
                 type="checkbox"
-                class="h-4 w-4 cursor-pointer rounded-compact border-gray-300 text-primary-600 focus:ring-primary-500"
+                class="h-4 w-4 cursor-pointer rounded-compact border-gray-300"
                 :checked="allVisibleSelected"
                 @click.stop
                 @change="toggleSelectAllVisible($event)"
@@ -165,7 +165,7 @@
             <template #cell-select="{ row }">
               <input
                 type="checkbox"
-                class="h-4 w-4 cursor-pointer rounded-compact border-gray-300 text-primary-600 focus:ring-primary-500"
+                class="h-4 w-4 cursor-pointer rounded-compact border-gray-300"
                 :checked="selectedProxyIds.has(row.id)"
                 @click.stop
                 @change="toggleSelectRow(row.id, $event)"
@@ -179,7 +179,12 @@
             <template #cell-protocol="{ value }">
               <span
                 v-if="value"
-                :class="['badge', value.startsWith('socks5') ? 'badge-primary' : 'badge-gray']"
+                :class="[
+                  'badge',
+                  value.startsWith('socks5')
+                    ? 'border border-black/8 bg-surface-strong text-gray-800 dark:border-dark-600 dark:text-dark-100'
+                    : 'badge-gray',
+                ]"
               >
                 {{ value.toUpperCase() }}
               </span>
@@ -192,7 +197,7 @@
                 <div class="relative">
                   <button
                     type="button"
-                    class="rounded-compact p-0.5 text-gray-400 hover:text-primary-600 dark:hover:text-primary-400"
+                    class="rounded-compact p-0.5 text-gray-400 transition-colors hover:text-gray-900 dark:hover:text-white"
                     :title="t('admin.proxies.copyProxyUrl')"
                     @click.stop="copyProxyUrl(row)"
                     @contextmenu.prevent="toggleCopyMenu(row.id)"
@@ -209,7 +214,7 @@
                       <button
                         v-for="fmt in getCopyFormats(row)"
                         :key="fmt.label"
-                        class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-gray-100 dark:hover:bg-dark-800"
+                        class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-surface-hover"
                         @click.stop="copyFormat(fmt.value)"
                       >
                         <span class="truncate font-mono text-gray-600 dark:text-gray-300">{{
@@ -273,14 +278,14 @@
               <button
                 v-if="(value || 0) > 0"
                 type="button"
-                class="inline-flex items-center rounded-compact bg-gray-100 px-2 py-0.5 text-xs font-medium text-primary-700 hover:bg-gray-200 dark:bg-dark-700 dark:text-primary-300 dark:hover:bg-dark-600"
+                class="inline-flex items-center rounded-compact bg-surface-subtle px-2 py-0.5 text-xs font-medium text-gray-700 transition-colors hover:bg-surface-strong hover:text-gray-900 dark:text-dark-200 dark:hover:text-white"
                 @click="openProvidersModal(row)"
               >
                 {{ t('admin.groups.providersCount', { count: value || 0 }) }}
               </button>
               <span
                 v-else
-                class="inline-flex items-center rounded-compact bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-800 dark:bg-dark-600 dark:text-gray-300"
+                class="inline-flex items-center rounded-compact bg-surface-strong px-2 py-0.5 text-xs font-medium text-gray-800 dark:text-gray-300"
               >
                 {{ t('admin.groups.providersCount', { count: 0 }) }}
               </span>
@@ -373,7 +378,7 @@
                 <button
                   @click="handleQualityCheck(row)"
                   :disabled="qualityCheckingProxyIds.has(row.id)"
-                  class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-primary-50 hover:text-primary-600 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-primary-500/8 dark:hover:text-primary-500"
+                  class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:text-white"
                 >
                   <Icon
                     name="loader"
@@ -387,7 +392,7 @@
                 </button>
                 <button
                   @click="handleEdit(row)"
-                  class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-dark-700 dark:hover:text-primary-400"
+                  class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
                 >
                   <Icon name="edit" size="sm" />
                   <span class="text-xs">{{ t('common.edit') }}</span>
@@ -441,7 +446,7 @@
           :class="[
             '-mb-px border-b-2 px-4 py-2 text-sm font-medium transition-colors',
             createMode === 'standard'
-              ? 'border-primary-500 text-primary-600 dark:text-primary-400'
+              ? 'border-primary-500 text-primary-700 dark:text-primary-400'
               : 'border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300',
           ]"
         >
@@ -454,7 +459,7 @@
           :class="[
             '-mb-px border-b-2 px-4 py-2 text-sm font-medium transition-colors',
             createMode === 'batch'
-              ? 'border-primary-500 text-primary-600 dark:text-primary-400'
+              ? 'border-primary-500 text-primary-700 dark:text-primary-400'
               : 'border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300',
           ]"
         >
@@ -594,17 +599,14 @@
         </div>
 
         <!-- Parse Result -->
-        <div
-          v-if="batchParseResult.total > 0"
-          class="rounded-control bg-gray-50 p-4 dark:bg-dark-700"
-        >
+        <div v-if="batchParseResult.total > 0" class="rounded-control bg-surface-subtle p-4">
           <div class="flex items-center gap-4 text-sm">
             <div class="flex items-center gap-1.5">
               <Icon
                 name="checkCircle"
                 size="sm"
                 :stroke-width="2"
-                class="text-primary-500"
+                class="text-emerald-500"
                 :animate-on-hover="false"
               />
               <span class="text-gray-700 dark:text-gray-300">

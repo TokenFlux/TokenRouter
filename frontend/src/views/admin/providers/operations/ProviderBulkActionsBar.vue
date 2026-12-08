@@ -2,7 +2,7 @@
   <!-- The selection toolbar occupies the final filter row and appears when provider identifiers are selected. -->
   <div
     v-if="hasSelection"
-    class="flex flex-wrap items-center justify-between gap-2 rounded-surface border border-gray-200 bg-white px-4 py-2 dark:border-dark-600 dark:bg-dark-900"
+    class="flex flex-wrap items-center justify-between gap-2 rounded-surface border border-gray-200 bg-surface px-4 py-2 dark:border-dark-600"
   >
     <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
       <span class="font-medium text-gray-900 dark:text-gray-100">
@@ -271,8 +271,8 @@ onUnmounted(() => window.removeEventListener('keydown', handleEscape))
 </script>
 
 <style scoped>
-/* Toolbar text actions use the brand color, underline on hover, and reduced opacity when disabled to match their interaction state. */
+/* Toolbar text actions use neutral ink, darken with an underline on hover, and reduce opacity when disabled. */
 .bulk-bar-link {
-  @apply text-primary-600 underline-offset-4 transition-colors duration-fast hover:text-primary-700 hover:underline disabled:cursor-not-allowed disabled:no-underline disabled:opacity-60 dark:text-primary-400 dark:hover:text-primary-300;
+  @apply text-gray-600 underline-offset-4 transition-colors duration-fast hover:text-gray-900 hover:underline disabled:cursor-not-allowed disabled:no-underline disabled:opacity-60 dark:text-dark-300 dark:hover:text-white;
 }
 </style>

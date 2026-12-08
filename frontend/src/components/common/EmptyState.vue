@@ -1,15 +1,13 @@
 <template>
-  <div class="empty-state">
-    <div
-      class="mb-5 flex h-20 w-20 items-center justify-center rounded-surface bg-gray-100 dark:bg-dark-800"
-    >
+  <div class="empty-state" :class="{ 'empty-state-compact': compact }">
+    <div class="empty-state-media">
       <slot name="icon">
-        <component v-if="icon" :is="icon" class="empty-state-icon h-10 w-10" aria-hidden="true" />
-        <Icon name="inbox" size="md" v-else class="empty-state-icon h-10 w-10" />
+        <component v-if="icon" :is="icon" class="empty-state-icon" aria-hidden="true" />
+        <Icon v-else :name="iconName" size="lg" class="empty-state-icon" />
       </slot>
     </div>
 
-    <h3 class="empty-state-title">
+    <h3 class="empty-state-title" :class="{ 'empty-state-title-strong': Boolean(description) }">
       {{ displayTitle }}
     </h3>
 
@@ -17,7 +15,7 @@
       {{ description }}
     </p>
 
-    <div v-if="actionText || $slots.action" class="mt-6">
+    <div v-if="actionText || $slots.action" class="mt-3">
       <slot name="action">
         <component
           :is="actionTo ? 'RouterLink' : 'button'"
@@ -39,11 +37,13 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Component } from 'vue'
 import Icon from '@/components/icons/Icon.vue'
+import type { IconName } from '@/components/icons/registry'
 
 /**
- * EmptyState.vue renders an empty result message with an optional action and icon.
- * Named slots replace the default icon or action, the title defaults to the translated
- * empty label, and action links use RouterLink while buttons emit an action event.
+ * EmptyState.vue renders a minimalist empty result message with a bare icon, title,
+ * optional description, and optional action. Named slots replace the default icon or
+ * action, title falls back through message to the translated empty label, and action
+ * links use RouterLink while buttons emit an action event.
  */
 
 /**
@@ -56,29 +56,33 @@ const { t } = useI18n()
  * Props describes the caller supplied values consumed by EmptyState.
  */
 interface Props {
-  icon?: Component | string /* custom heading icon */
+  icon?: Component | string /* custom heading icon component */
+  iconName?: IconName /* registered bare icon name */
+  compact?: boolean /* reduced vertical padding flag */
   title?: string /* displayed heading text */
   description?: string /* optional explanatory text */
   actionText?: string /* default action label */
   actionTo?: string | object /* action navigation destination */
   actionIcon?: boolean /* action plus icon visibility */
-  message?: string /* unused message prop */
+  message?: string /* fallback heading text when title is omitted */
 }
 
 /**
- * props supplies empty state content and the default action; named slots can replace
- * the icon and action presentation.
+ * props supplies empty state content, icon choice, density, and the default action;
+ * named slots can replace the icon and action presentation.
  */
 const props = withDefaults(defineProps<Props>(), {
+  iconName: 'inbox',
+  compact: false,
   description: '',
   actionIcon: true,
 })
 
 /**
- * displayTitle prefers a supplied title and otherwise uses the translated empty result
- * heading.
+ * displayTitle prefers a supplied title, falls back to message, and otherwise uses
+ * the translated empty result heading.
  */
-const displayTitle = computed(() => props.title || t('common.noData'))
+const displayTitle = computed(() => props.title || props.message || t('common.noData'))
 
 /**
  * The action event asks the parent to handle the default button when no navigation

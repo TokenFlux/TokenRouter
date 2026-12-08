@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmptyState from '@/components/common/EmptyState.vue'
 import RequestIdLink from '@/components/common/RequestIdLink.vue'
 import RequestIdSearch from '@/components/common/RequestIdSearch.vue'
 import TableSkeletonBody from '@/components/common/TableSkeletonBody.vue'
@@ -290,14 +291,13 @@ const kindBadgeClass = (kind: string) => {
         <div class="flex min-h-0 flex-1 flex-col">
           <div
             v-if="!loading && items.length === 0"
-            class="rounded-surface border border-dashed border-gray-200 p-10 text-center dark:border-dark-700"
+            class="rounded-surface border border-dashed border-gray-200 dark:border-dark-700"
           >
-            <div class="text-sm font-medium text-gray-600 dark:text-gray-300">
-              {{ t('admin.ops.requestDetails.empty') }}
-            </div>
-            <div class="mt-1 text-xs text-gray-400">
-              {{ t('admin.ops.requestDetails.emptyHint') }}
-            </div>
+            <EmptyState
+              compact
+              :title="t('admin.ops.requestDetails.empty')"
+              :description="t('admin.ops.requestDetails.emptyHint')"
+            />
           </div>
 
           <div
@@ -352,7 +352,7 @@ const kindBadgeClass = (kind: string) => {
                 :aria-busy="loading"
                 class="min-w-full divide-y divide-gray-200 dark:divide-dark-700"
               >
-                <thead class="sticky top-0 z-10 bg-gray-50 dark:bg-dark-950">
+                <thead class="sticky top-0 z-10 bg-surface">
                   <tr>
                     <th
                       class="px-4 py-3 text-left text-xs font-bold tracking-wider text-gray-500 dark:text-gray-400"
@@ -397,15 +397,8 @@ const kindBadgeClass = (kind: string) => {
                   </tr>
                 </thead>
                 <TableSkeletonBody v-if="loading" :columns="8" />
-                <tbody
-                  v-else
-                  class="divide-y divide-gray-200 bg-white dark:divide-dark-700 dark:bg-dark-900"
-                >
-                  <tr
-                    v-for="(row, idx) in items"
-                    :key="idx"
-                    class="hover:bg-gray-50 dark:hover:bg-dark-700/50"
-                  >
+                <tbody v-else class="divide-y divide-gray-200 bg-surface dark:divide-dark-700">
+                  <tr v-for="(row, idx) in items" :key="idx" class="hover:bg-surface-hover">
                     <td
                       class="whitespace-nowrap px-4 py-3 text-xs text-gray-600 dark:text-gray-300"
                     >

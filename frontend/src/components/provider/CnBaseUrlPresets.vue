@@ -6,10 +6,10 @@
       type="button"
       data-testid="cn-base-url-preset"
       :class="[
-        'rounded-control px-3 py-1 text-xs transition-colors',
+        'rounded-control border px-3 py-1 text-xs transition-colors',
         isActive(preset)
-          ? 'bg-primary-100 text-primary-700 dark:bg-primary-500/8 dark:text-primary-500'
-          : 'bg-gray-100 text-gray-700 hover:bg-primary-50 hover:text-primary-700 dark:bg-dark-600 dark:text-gray-300 dark:hover:bg-primary-900/30 dark:hover:text-primary-400',
+          ? 'border-black/15 bg-surface-hover font-semibold text-ink dark:border-dark-500 dark:bg-surface-strong dark:text-white'
+          : 'border-black/8 bg-surface text-ink-secondary hover:bg-surface-hover hover:text-ink dark:border-dark-600 dark:hover:text-white',
       ]"
       @click="emit('select', preset)"
     >

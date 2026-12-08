@@ -19,7 +19,7 @@
         <div
           ref="dialogRef"
           tabindex="-1"
-          class="auth-dialog-content relative w-full max-w-md transform rounded-surface bg-white p-6 shadow-xl dark:bg-dark-900 sm:rounded-dialog"
+          class="auth-dialog-content relative w-full max-w-md transform rounded-surface bg-surface p-6 shadow-xl sm:rounded-dialog"
         >
           <slot />
         </div>

@@ -51,7 +51,7 @@
               <span
                 v-for="provider in rule.providers"
                 :key="provider.id"
-                class="inline-flex max-w-full items-center gap-2 rounded-compact bg-primary-100 px-2 py-1 text-xs text-primary-700 dark:bg-primary-900/30 dark:text-primary-300"
+                class="inline-flex max-w-full items-center gap-2 rounded-compact border border-black/6 bg-surface-subtle px-2 py-1 text-xs text-gray-700 dark:border-dark-700 dark:text-dark-200"
               >
                 <span class="min-w-0 break-all">{{ provider.name }}</span>
                 <button

@@ -54,7 +54,7 @@ const { t } = useI18n()
         <div
           v-for="model in 3"
           :key="model"
-          class="min-w-0 rounded-surface border border-gray-100 bg-gray-50/80 p-4 dark:border-dark-700 dark:bg-dark-950/80"
+          class="min-w-0 rounded-surface border border-gray-200/70 bg-surface-subtle p-4 dark:border-dark-700"
         >
           <div class="flex items-center justify-between gap-2">
             <Skeleton width="45%" :height="20" />

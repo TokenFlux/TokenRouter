@@ -6,7 +6,7 @@
       <!-- The provider row shows reset-credit availability and its explicit refresh action. -->
       <button
         type="button"
-        class="inline-flex min-w-[54px] items-center justify-center gap-0.5 rounded-compact px-1.5 py-0.5 text-xs font-medium text-primary-600 transition-colors hover:bg-primary-50 disabled:cursor-not-allowed disabled:opacity-50 dark:text-primary-500 dark:hover:bg-primary-500/8"
+        class="inline-flex min-w-[54px] items-center justify-center gap-0.5 rounded-compact px-1.5 py-0.5 text-xs font-medium text-gray-600 transition-colors hover:bg-surface-hover hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-dark-300 dark:hover:text-white"
         :disabled="loading"
         :title="countButtonTitle"
         @click="handleQuery"
@@ -22,7 +22,7 @@
     <div v-if="primaryResetCreditExpiry" class="space-y-1">
       <div class="flex flex-wrap items-center gap-1">
         <span
-          class="inline-flex max-w-full items-center rounded-compact bg-gray-100 px-1.5 py-0.5 text-xs leading-4 text-gray-600 tabular-nums dark:bg-dark-800 dark:text-gray-300"
+          class="inline-flex max-w-full items-center rounded-compact bg-surface-strong px-1.5 py-0.5 text-xs leading-4 text-gray-600 tabular-nums dark:text-gray-300"
           :title="
             t('admin.providers.openaiQuotaReset.expiresAtFull', {
               time: formatResetCreditExpiry(primaryResetCreditExpiry, 'full'),
@@ -39,7 +39,7 @@
           v-if="hiddenResetCreditCount > 0"
           type="button"
           data-testid="reset-credit-expiry-toggle"
-          class="inline-flex items-center rounded-compact bg-gray-100 px-1.5 py-0.5 text-xs font-medium leading-4 text-gray-600 transition-colors hover:bg-gray-200 dark:bg-dark-800 dark:text-gray-300 dark:hover:bg-dark-700"
+          class="inline-flex items-center rounded-compact bg-surface-subtle px-1.5 py-0.5 text-xs font-medium leading-4 text-gray-600 transition-colors hover:bg-surface-strong dark:text-gray-300"
           :aria-expanded="showResetCreditDetails"
           :aria-label="resetCreditDetailsToggleLabel"
           :title="resetCreditDetailsTitle"
@@ -52,7 +52,7 @@
       <div
         v-if="showResetCreditDetails && resetCreditExpirations.length > 1"
         data-testid="reset-credit-expiry-details"
-        class="inline-grid max-w-full gap-0.5 rounded-compact border border-gray-200 bg-white px-1.5 py-1 text-xs leading-4 text-gray-600 shadow-sm dark:border-dark-700 dark:bg-dark-900 dark:text-gray-300"
+        class="inline-grid max-w-full gap-0.5 rounded-compact border border-gray-200 bg-surface px-1.5 py-1 text-xs leading-4 text-gray-600 shadow-sm dark:border-dark-700 dark:text-gray-300"
       >
         <span class="sr-only">{{ t('admin.providers.openaiQuotaReset.expirationDetails') }}</span>
         <span

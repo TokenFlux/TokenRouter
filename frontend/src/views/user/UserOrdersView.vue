@@ -49,7 +49,7 @@
               <button
                 v-if="canOpenInvoice(row)"
                 @click="openInvoice(row)"
-                class="inline-flex items-center gap-1 rounded-compact px-2 py-1 text-xs font-medium text-primary-600 hover:bg-primary-50 dark:text-primary-500 dark:hover:bg-primary-500/8"
+                class="inline-flex items-center gap-1 rounded-compact px-2 py-1 text-xs font-medium text-gray-600 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:text-dark-300 dark:hover:text-white"
               >
                 <Icon name="document" size="sm" />
                 <span>{{ t('payment.orders.invoice') }}</span>
@@ -98,7 +98,7 @@
       @close="refundTarget = null"
     >
       <div v-if="refundTarget" class="space-y-4">
-        <div class="rounded-surface bg-gray-50 p-4 dark:bg-dark-800">
+        <div class="rounded-surface bg-surface-subtle p-4">
           <div class="flex justify-between text-sm">
             <span class="text-gray-500 dark:text-gray-400">{{ t('payment.orders.orderId') }}</span>
             <span class="font-mono text-gray-900 dark:text-white">#{{ refundTarget.id }}</span>

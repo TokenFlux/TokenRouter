@@ -123,7 +123,7 @@ const view = computed(() => {
          post-slot attempt preparation before upstream dispatch. -->
     <div
       v-if="view.hasPreUpstreamStages"
-      class="divide-y divide-gray-200 rounded-control border border-gray-200 bg-gray-50/70 dark:divide-dark-600 dark:border-dark-600 dark:bg-dark-800"
+      class="divide-y divide-gray-200 rounded-control border border-gray-200 bg-surface-subtle dark:divide-dark-600 dark:border-dark-600"
     >
       <div v-if="view.hasBeforeSlotStage" class="space-y-1.5 px-3 py-2.5">
         <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -227,7 +227,7 @@ const view = computed(() => {
             :title="t(`requests.timingNames.${row.key}`)"
             >{{ t(`requests.timingNames.${row.key}`) }}</span
           >
-          <span class="relative h-1.5 overflow-hidden rounded-full bg-gray-100 dark:bg-dark-800">
+          <span class="relative h-1.5 overflow-hidden rounded-full bg-surface-strong">
             <span
               class="absolute inset-y-0 left-0 rounded-full bg-primary-500/70"
               :style="{ width: `${row.percent}%` }"
@@ -244,7 +244,7 @@ const view = computed(() => {
           <span class="font-medium text-gray-900 dark:text-dark-50">{{
             t('requests.totalDuration')
           }}</span>
-          <span class="relative h-1.5 overflow-hidden rounded-full bg-gray-100 dark:bg-dark-800">
+          <span class="relative h-1.5 overflow-hidden rounded-full bg-surface-strong">
             <span
               class="absolute inset-y-0 left-0 rounded-full bg-primary-600 dark:bg-primary-500"
               :style="{ width: `${(duration / view.scale) * 100}%` }"

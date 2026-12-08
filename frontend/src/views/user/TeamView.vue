@@ -91,12 +91,8 @@
 
       <div v-else-if="!teamContext" class="mx-auto max-w-xl py-10">
         <div class="mb-8 text-center">
-          <div
-            class="mx-auto flex h-14 w-14 items-center justify-center rounded-control bg-primary-50 text-primary-600 dark:bg-primary-900/20 dark:text-primary-400"
-          >
-            <Icon name="users" size="xl" />
-          </div>
-          <h1 class="mt-5 page-title">{{ t('team.createTitle') }}</h1>
+          <Icon name="users" size="lg" class="mx-auto empty-state-icon" />
+          <h1 class="mt-3 page-title">{{ t('team.createTitle') }}</h1>
           <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">
             {{ t('team.createDescription') }}
           </p>
@@ -162,7 +158,7 @@
               class="inline-flex h-9 shrink-0 items-center border-b-2 px-4 py-1.5 text-sm font-medium transition-colors"
               :class="
                 activeTab === tab.value
-                  ? 'border-primary-500 text-primary-600 dark:text-primary-400'
+                  ? 'border-primary-500 text-primary-700 dark:text-primary-400'
                   : 'border-transparent text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'
               "
               :data-tour="tab.value === 'settings' ? 'team-settings-tab' : undefined"
@@ -190,7 +186,7 @@
                     <template v-else>{{ t('team.unlimited') }}</template>
                   </span>
                 </div>
-                <div class="mt-2 h-2 overflow-hidden rounded-full bg-gray-100 dark:bg-dark-700">
+                <div class="mt-2 h-2 overflow-hidden rounded-full bg-surface-strong">
                   <div
                     class="h-full rounded-full"
                     :class="
@@ -218,8 +214,9 @@
                 t('team.memberCount', { count: members.length })
               }}</span>
             </div>
-            <div v-if="members.length === 0" class="py-12 text-center text-sm text-gray-500">
-              {{ t('team.noMembers') }}
+            <div v-if="members.length === 0" class="empty-state">
+              <Icon name="users" size="lg" class="empty-state-icon" />
+              <p class="empty-state-title">{{ t('team.noMembers') }}</p>
             </div>
             <div v-else class="divide-y divide-gray-100 dark:divide-dark-700">
               <div
@@ -232,11 +229,9 @@
                     <p class="truncate font-medium text-gray-900 dark:text-white">
                       {{ member.username || member.email }}
                     </p>
-                    <span
-                      class="badge"
-                      :class="member.role === 'owner' ? 'badge-primary' : 'badge-gray'"
-                      >{{ member.role === 'owner' ? t('team.owner') : t('team.member') }}</span
-                    >
+                    <span class="badge badge-gray">{{
+                      member.role === 'owner' ? t('team.owner') : t('team.member')
+                    }}</span>
                   </div>
                   <p class="mt-1 truncate text-sm text-gray-500">{{ member.email }}</p>
                   <p
@@ -308,8 +303,9 @@
               </form>
             </div>
             <div class="card divide-y divide-gray-100 dark:divide-dark-700">
-              <div v-if="invitations.length === 0" class="py-12 text-center text-sm text-gray-500">
-                {{ t('team.noInvitations') }}
+              <div v-if="invitations.length === 0" class="empty-state">
+                <Icon name="mail" size="lg" class="empty-state-icon" />
+                <p class="empty-state-title">{{ t('team.noInvitations') }}</p>
               </div>
               <div
                 v-for="invitation in invitations"
@@ -348,8 +344,9 @@
               </h2>
               <span class="text-sm text-gray-500 dark:text-gray-400">{{ teamKeys.length }}</span>
             </div>
-            <div v-if="teamKeys.length === 0" class="py-12 text-center text-sm text-gray-500">
-              {{ t('team.noKeys') }}
+            <div v-if="teamKeys.length === 0" class="empty-state">
+              <Icon name="key" size="lg" class="empty-state-icon" />
+              <p class="empty-state-title">{{ t('team.noKeys') }}</p>
             </div>
             <div v-else class="divide-y divide-gray-100 dark:divide-dark-700">
               <div
@@ -503,7 +500,7 @@
               </button>
             </div>
             <div
-              class="flex flex-col gap-4 bg-gray-50/70 px-5 py-5 dark:bg-dark-800/40 sm:flex-row sm:items-end sm:justify-between"
+              class="flex flex-col gap-4 bg-surface-subtle px-5 py-5 sm:flex-row sm:items-end sm:justify-between"
               :class="isOwner ? 'border-t border-gray-200 dark:border-dark-700' : ''"
             >
               <div class="flex min-w-0 items-start gap-3">

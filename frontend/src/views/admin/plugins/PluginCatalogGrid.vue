@@ -46,7 +46,7 @@ function badge(entry: PluginCatalogEntry): CardBadge | null {
     return { text: t('admin.plugins.market.otherSource'), tone: 'badge-gray' }
   if (entry.delisted) return { text: t('admin.plugins.market.delisted'), tone: 'badge-warning' }
   if (entry.update_version)
-    return { text: t('admin.plugins.directory.updatable'), tone: 'badge-primary' }
+    return { text: t('admin.plugins.directory.updatable'), tone: 'badge-gray' }
   if (entry.installed_version)
     return { text: t('admin.plugins.directory.installed'), tone: 'badge-gray' }
   if (entry.recommended_version) return null
@@ -89,7 +89,7 @@ const CATEGORY_TAGS: Record<string, { icon: IconName; tone: string }> = {
   },
   other: {
     icon: 'cube',
-    tone: 'bg-gray-100 text-gray-600 dark:bg-dark-800 dark:text-dark-300',
+    tone: 'bg-surface-subtle text-gray-600 dark:text-dark-300',
   },
 }
 
@@ -170,7 +170,7 @@ function categoryTags(entry: PluginCatalogEntry) {
       >
         <span class="flex min-w-0 flex-wrap items-center gap-1.5">
           <span
-            class="inline-flex items-center gap-1 rounded-compact bg-gray-100 px-1.5 py-0.5 font-mono text-gray-600 dark:bg-dark-800 dark:text-dark-300"
+            class="inline-flex items-center gap-1 rounded-compact bg-surface-subtle px-1.5 py-0.5 font-mono text-gray-600 dark:text-dark-300"
             ><Icon name="tag" size="xs" :animate-on-hover="false" />v{{
               displayedVersion(entry)
             }}</span

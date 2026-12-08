@@ -699,7 +699,7 @@ export function getPlatformTagClass(platform: string): string {
     case 'antigravity':
       return 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400'
     case 'grok':
-      return 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+      return 'bg-surface-strong text-gray-700 dark:text-dark-300'
     case 'kimi':
       return 'bg-pink-100 text-pink-700 dark:bg-pink-900/30 dark:text-pink-400'
     case 'zhipu':
@@ -709,6 +709,6 @@ export function getPlatformTagClass(platform: string): string {
     case 'minimax':
       return 'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-400'
     default:
-      return 'bg-gray-200/80 text-gray-800 dark:bg-dark-700 dark:text-dark-100'
+      return 'bg-surface-strong text-gray-800 dark:text-dark-100'
   }
 }

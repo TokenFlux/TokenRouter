@@ -16,7 +16,7 @@
         v-if="hiddenCount > 0"
         ref="moreButtonRef"
         @click.stop="togglePopover"
-        class="inline-flex items-center gap-0.5 rounded-compact px-1.5 py-0.5 text-xs font-medium bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-dark-700 dark:text-gray-300 dark:hover:bg-dark-600 transition-colors cursor-pointer whitespace-nowrap"
+        class="inline-flex items-center gap-0.5 rounded-compact px-1.5 py-0.5 text-xs font-medium bg-surface-subtle text-gray-600 hover:bg-surface-strong dark:text-gray-300 transition-colors cursor-pointer whitespace-nowrap"
       >
         <span>+{{ hiddenCount }}</span>
       </button>
@@ -27,7 +27,7 @@
       <MotionTransition name="dropdown-fade">
         <div
           v-if="showPopover"
-          class="fixed z-50 min-w-48 rounded-surface border border-gray-200 bg-white p-3 shadow-lg dark:border-dark-600 dark:bg-dark-900"
+          class="fixed z-50 min-w-48 rounded-surface border border-gray-200 bg-surface p-3 shadow-lg dark:border-dark-600"
           :style="popoverStyle"
         >
           <div class="mb-2 flex items-center justify-between">
@@ -36,7 +36,7 @@
             </span>
             <button
               @click="showPopover = false"
-              class="rounded-compact p-0.5 text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-dark-700 dark:hover:text-gray-300"
+              class="rounded-compact p-0.5 text-gray-400 hover:bg-surface-hover hover:text-gray-600 dark:hover:text-gray-300"
             >
               <Icon name="x" size="xs" class="h-3.5 w-3.5" />
             </button>

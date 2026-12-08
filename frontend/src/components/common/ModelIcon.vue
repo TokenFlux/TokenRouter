@@ -213,7 +213,7 @@ const iconInfo = computed(() => (iconKey.value ? modelIconData[iconKey.value] : 
   align-items: center;
   justify-content: center;
   border-radius: var(--radius-compact);
-  @apply bg-gray-100 text-gray-600 dark:bg-dark-800 dark:text-dark-300;
+  @apply bg-surface-subtle text-gray-600 dark:text-dark-300;
   font-weight: 600;
   flex-shrink: 0;
 }

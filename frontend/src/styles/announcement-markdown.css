@@ -73,7 +73,7 @@
 }
 
 .markdown-body blockquote {
-  @apply my-4 border-l-2 border-primary-500 bg-gray-50 py-2 pl-4 pr-3 text-gray-600 dark:border-primary-400 dark:bg-dark-800 dark:text-dark-300;
+  @apply my-4 border-l-2 border-gray-300 bg-surface-subtle py-2 pl-4 pr-3 text-gray-600 dark:border-dark-500 dark:text-dark-300;
 }
 
 .markdown-body blockquote > :last-child {
@@ -81,11 +81,11 @@
 }
 
 .markdown-body code {
-  @apply rounded-compact bg-gray-100 px-1.5 py-0.5 font-mono text-[13px] text-gray-800 dark:bg-dark-950 dark:text-dark-100;
+  @apply rounded-compact bg-surface-subtle px-1.5 py-0.5 font-mono text-[13px] text-gray-800 dark:text-dark-100;
 }
 
 .markdown-body pre {
-  @apply my-4 overflow-x-auto rounded-surface border border-gray-200 bg-gray-50 p-4 dark:border-dark-600 dark:bg-dark-950;
+  @apply my-4 overflow-x-auto rounded-surface border border-gray-200 bg-surface-subtle p-4 dark:border-dark-600;
 }
 
 /*
@@ -125,7 +125,7 @@
 }
 
 .markdown-body th {
-  @apply bg-gray-50 font-semibold text-gray-900 dark:bg-dark-800 dark:text-white;
+  @apply bg-surface font-semibold text-gray-900 dark:text-white;
 }
 
 .markdown-body img {

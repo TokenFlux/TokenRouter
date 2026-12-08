@@ -199,7 +199,7 @@
             <span
               v-for="groupId in form.copy_providers_from_group_ids"
               :key="groupId"
-              class="inline-flex max-w-full items-center gap-2 rounded-compact bg-primary-100 px-2 py-1 text-xs text-primary-700 dark:bg-primary-900/30 dark:text-primary-300"
+              class="inline-flex max-w-full items-center gap-2 rounded-compact border border-black/6 bg-surface-subtle px-2 py-1 text-xs text-gray-700 dark:border-dark-700 dark:text-dark-200"
             >
               <span class="min-w-0 break-all">{{ copyGroupLabel(groupId) }}</span>
               <button
@@ -259,10 +259,10 @@
           <p class="input-hint">{{ t('admin.groups.scheduler.hint') }}</p>
           <div
             v-if="form.scheduler_type === 'advanced'"
-            class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-surface border border-gray-200 bg-gray-50/50 p-4 dark:border-dark-600 dark:bg-dark-800/40"
+            class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-surface border border-gray-200 bg-surface-subtle p-4 dark:border-dark-600"
           >
             <div class="min-w-0">
-              <span class="text-sm font-medium text-primary-900 dark:text-dark-50">{{
+              <span class="text-sm font-medium text-ink-ui">{{
                 t('admin.groups.advancedSchedulerOverrides.label')
               }}</span>
               <p class="input-hint">{{ advancedSummary }}</p>
@@ -326,7 +326,7 @@
         />
         <div
           v-if="form.availability_probe_enabled"
-          class="grid gap-4 rounded-surface border border-gray-200 bg-gray-50/50 p-4 dark:border-dark-600 dark:bg-dark-800/40 md:grid-cols-2"
+          class="grid gap-4 rounded-surface border border-gray-200 bg-surface-subtle p-4 dark:border-dark-600 md:grid-cols-2"
         >
           <div data-group-field="probe-protocol">
             <label :for="`${idPrefix}-probe-protocol`" class="input-label">{{
@@ -510,7 +510,7 @@
           </div>
         </div>
         <div class="border-t border-gray-200 pt-4 dark:border-dark-600">
-          <p class="mb-2 text-sm font-medium text-primary-900 dark:text-dark-50">
+          <p class="mb-2 text-sm font-medium text-ink-ui">
             {{ t('admin.groups.openaiFast.allowedTiers') }}
           </p>
           <div class="space-y-3">

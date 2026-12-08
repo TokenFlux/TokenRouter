@@ -208,6 +208,6 @@ const badgeClass = computed(() => {
    * An absent brand uses the same neutral group treatment with an inset ring, keeping
    * its edge visible against nearby surfaces.
    */
-  return 'ring-1 ring-inset bg-gray-100 text-gray-900 ring-gray-200 dark:bg-dark-800 dark:text-dark-50 dark:ring-dark-600'
+  return 'ring-1 ring-inset bg-surface-subtle text-gray-900 ring-black/8 dark:text-dark-50 dark:ring-dark-600'
 })
 </script>

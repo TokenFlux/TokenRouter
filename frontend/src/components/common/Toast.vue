@@ -16,7 +16,7 @@
           :role="toast.type === 'error' ? 'alert' : 'status'"
           data-testid="toast"
           :data-toast-type="toast.type"
-          class="pointer-events-auto flex w-full items-start gap-3 rounded-surface border border-gray-200 bg-white py-3 pl-4 pr-3 shadow-lg shadow-black/[0.06] dark:border-dark-600 dark:bg-dark-900 dark:shadow-black/40"
+          class="pointer-events-auto flex w-full items-start gap-3 rounded-surface border border-black/8 bg-surface py-3 pl-4 pr-3 shadow-lg shadow-black/[0.06] dark:border-dark-600 dark:shadow-black/40"
         >
           <Icon
             :name="getToastIconName(toast.type)"
@@ -48,7 +48,7 @@
 
           <button
             type="button"
-            class="-my-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-compact text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/10 dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-dark-100 dark:focus-visible:ring-primary-500/50"
+            class="-my-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-compact text-gray-400 transition-colors hover:bg-surface-hover hover:text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/10 dark:text-dark-400 dark:hover:text-dark-100 dark:focus-visible:ring-primary-500/50"
             :aria-label="t('common.close')"
             @click="removeToast(toast.id)"
           >

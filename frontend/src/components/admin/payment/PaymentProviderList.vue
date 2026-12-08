@@ -64,29 +64,26 @@
         </div>
       </VueDraggable>
 
-      <div v-else-if="!loading" class="py-6 text-center">
-        <p class="text-sm text-gray-500 dark:text-gray-400">
-          {{
-            canCreate
-              ? t('admin.settings.payment.noProviders')
-              : t('admin.settings.payment.enableTypesFirst')
-          }}
-        </p>
-        <button
-          type="button"
-          v-if="canCreate"
-          @click="emit('create')"
-          class="btn btn-primary btn-sm h-9 mt-2"
-        >
-          {{ t('admin.settings.payment.createProvider') }}
-        </button>
-      </div>
+      <EmptyState
+        v-else-if="!loading"
+        compact
+        icon-name="server"
+        :title="
+          canCreate
+            ? t('admin.settings.payment.noProviders')
+            : t('admin.settings.payment.enableTypesFirst')
+        "
+        :action-text="canCreate ? t('admin.settings.payment.createProvider') : undefined"
+        :action-icon="false"
+        @action="emit('create')"
+      />
     </div>
   </SettingsCard>
 </template>
 
 <script setup lang="ts">
 import ContentSkeleton from '@/components/common/ContentSkeleton.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { VueDraggable } from 'vue-draggable-plus'

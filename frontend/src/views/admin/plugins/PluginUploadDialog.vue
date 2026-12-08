@@ -253,7 +253,7 @@ onBeforeUnmount(() => {
         class="rounded-surface border-2 border-dashed px-6 py-10 text-center transition-colors duration-fast"
         :class="
           dragging
-            ? 'border-primary-600 bg-primary-50/40 dark:bg-primary-500/8'
+            ? 'border-black/30 bg-surface-subtle dark:border-dark-400'
             : 'border-gray-200 dark:border-dark-600'
         "
         @dragenter.prevent="dragging = true"
@@ -262,14 +262,14 @@ onBeforeUnmount(() => {
         @drop.prevent="drop"
       >
         <span
-          class="mx-auto flex h-12 w-12 items-center justify-center rounded-control bg-gray-100 text-gray-500 dark:bg-dark-800 dark:text-dark-300"
+          class="mx-auto flex h-12 w-12 items-center justify-center rounded-control bg-surface-subtle text-gray-500 dark:text-dark-300"
           ><Icon name="upload" size="lg" :animate-on-hover="false"
         /></span>
         <p class="mt-4 text-sm text-gray-700 dark:text-dark-200"
           >{{ t('admin.plugins.review.dropHint') }}
           <button
             type="button"
-            class="font-medium text-primary-600 hover:underline"
+            class="text-link font-medium"
             :disabled="reading || installing"
             @click="input?.click()"
             >{{ t('admin.plugins.review.chooseFile') }}</button
@@ -280,7 +280,7 @@ onBeforeUnmount(() => {
         }}</p>
         <p
           v-if="file"
-          class="mx-auto mt-4 inline-flex max-w-full items-center gap-2 rounded-control bg-gray-100 px-3 py-1.5 text-sm text-gray-900 dark:bg-dark-800 dark:text-dark-50"
+          class="mx-auto mt-4 inline-flex max-w-full items-center gap-2 rounded-control bg-surface-subtle px-3 py-1.5 text-sm text-gray-900 dark:text-dark-50"
           ><Icon name="archive" size="sm" class="shrink-0" :animate-on-hover="false" /><span
             class="truncate"
             >{{ file.name }}</span

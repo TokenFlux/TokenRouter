@@ -3,7 +3,7 @@
     :class="[
       'card flex flex-col transition-colors',
       isRenewal
-        ? 'border-primary-500/60 dark:border-primary-500/50'
+        ? 'border-black/30 dark:border-dark-400'
         : 'hover:border-black/20 dark:hover:border-dark-500',
     ]"
   >
@@ -20,7 +20,7 @@
         </div>
         <span
           v-if="isRenewal"
-          class="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary-500/10 px-2 py-0.5 text-xs font-medium text-primary-600 dark:text-primary-400"
+          class="inline-flex shrink-0 items-center gap-1 rounded-full border border-black/10 bg-surface-hover px-2 py-0.5 text-xs font-medium text-ink dark:border-dark-500 dark:bg-surface-strong dark:text-white"
         >
           <Icon name="badge" size="xs" :animate-on-hover="false" />
           {{ t('payment.planCard.current') }}
@@ -66,7 +66,7 @@
         <div
           v-for="item in quotaItems"
           :key="item.key"
-          class="min-w-0 rounded-control bg-gray-50 px-3 py-2.5 dark:bg-dark-950"
+          class="min-w-0 rounded-control bg-surface-subtle px-3 py-2.5"
         >
           <dt class="truncate text-xs text-gray-500 dark:text-dark-400">{{ item.label }}</dt>
           <dd
@@ -78,9 +78,9 @@
       </dl>
       <div
         v-else
-        class="mt-5 flex items-center gap-3 rounded-control bg-gray-50 px-3 py-2.5 dark:bg-dark-950"
+        class="mt-5 flex items-center gap-3 rounded-control bg-surface-subtle px-3 py-2.5"
       >
-        <span class="text-xl leading-none text-primary-500" aria-hidden="true">∞</span>
+        <span class="text-xl leading-none text-gray-900 dark:text-white" aria-hidden="true">∞</span>
         <div class="min-w-0">
           <p class="text-xs text-gray-500 dark:text-dark-400">{{ t('payment.planCard.quota') }}</p>
           <p class="text-sm font-semibold text-gray-900 dark:text-dark-50">
@@ -110,7 +110,7 @@
       >
         <li v-for="feature in plan.features" :key="feature" class="flex items-start gap-2.5">
           <span
-            class="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-primary-500/10 text-primary-600 dark:text-primary-400"
+            class="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-surface-subtle text-gray-700 dark:text-dark-200"
           >
             <Icon name="check" size="xs" :stroke-width="3" :animate-on-hover="false" />
           </span>

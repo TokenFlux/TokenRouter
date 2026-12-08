@@ -8,7 +8,7 @@
     <div class="space-y-4">
       <p class="text-sm text-gray-600 dark:text-gray-400">{{ t('keys.rotatedKeyHint') }}</p>
       <code
-        class="block break-all rounded-surface bg-gray-50 p-4 text-sm text-gray-900 dark:bg-dark-800 dark:text-gray-100"
+        class="block break-all rounded-surface bg-surface-subtle p-4 text-sm text-gray-900 dark:text-gray-100"
       >
         {{ rotatedKey?.key }}
       </code>

@@ -17,7 +17,7 @@
     <div class="space-y-4">
       <!-- Top section: configure calendar bounds, IANA timezone, narrowing filters, and submit. -->
       <div
-        class="space-y-4 rounded-surface border border-gray-200 bg-gray-50/60 p-4 dark:border-dark-600 dark:bg-dark-950/60"
+        class="space-y-4 rounded-surface border border-gray-200 bg-surface-subtle p-4 dark:border-dark-600"
       >
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h4 class="text-sm font-semibold text-gray-900 dark:text-dark-50">
@@ -89,7 +89,7 @@
               ? 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300'
               : exceedsDefaultRangeLimit
                 ? 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200'
-                : 'border-gray-200 bg-white text-gray-600 dark:border-dark-600 dark:bg-dark-900 dark:text-dark-200',
+                : 'border-gray-200 bg-surface text-gray-600 dark:border-dark-600 dark:text-dark-200',
           ]"
           data-testid="cleanup-window-preview"
         >
@@ -110,7 +110,7 @@
                   'rounded-compact px-2 py-0.5 font-medium tabular-nums',
                   exceedsDefaultRangeLimit
                     ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200'
-                    : 'bg-gray-100 text-gray-700 dark:bg-dark-700 dark:text-dark-100',
+                    : 'bg-surface-strong text-gray-700 dark:text-dark-100',
                 ]"
               >
                 {{ t('admin.usage.cleanup.daySpanBadge', { days: selectedDayCount }) }}
@@ -163,7 +163,7 @@
             </span>
             <span
               v-if="effectiveFilterChips.length > 0"
-              class="text-xs tabular-nums text-primary-700 dark:text-primary-400"
+              class="text-xs tabular-nums text-gray-600 dark:text-dark-300"
             >
               {{
                 t('admin.usage.cleanup.activeFilterCountLabel', {
@@ -196,13 +196,13 @@
             <span
               v-for="chip in effectiveFilterChips"
               :key="chip.key"
-              class="inline-flex items-center gap-1 rounded-compact border border-primary-500/20 bg-primary-500/8 py-0.5 pl-2 pr-1 text-xs text-primary-700 dark:border-primary-500/25 dark:bg-primary-500/10 dark:text-primary-400"
+              class="inline-flex items-center gap-1 rounded-compact border border-black/8 bg-surface py-0.5 pl-2 pr-1 text-xs text-gray-700 dark:border-dark-600 dark:text-dark-200"
             >
               <span class="font-medium">{{ chip.label }}:</span>
               <span>{{ chip.value }}</span>
               <button
                 type="button"
-                class="inline-flex h-4 w-4 items-center justify-center rounded-compact text-primary-700/70 transition-colors hover:bg-primary-500/15 hover:text-primary-800 dark:text-primary-300 dark:hover:text-primary-200"
+                class="inline-flex h-4 w-4 items-center justify-center rounded-compact text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:text-dark-400 dark:hover:text-white"
                 :aria-label="t('admin.usage.cleanup.removeFilterAria', { label: chip.label })"
                 :data-testid="`cleanup-remove-chip-${chip.key}`"
                 @click="removeFilterChip(chip.key)"
@@ -212,9 +212,7 @@
             </span>
           </div>
 
-          <div
-            class="rounded-surface border border-gray-200 bg-white p-1.5 dark:border-dark-600 dark:bg-dark-900"
-          >
+          <div class="rounded-surface border border-gray-200 bg-surface p-1.5 dark:border-dark-600">
             <UsageFilters
               ref="cleanupFiltersRef"
               v-model="localFilters"
@@ -268,7 +266,7 @@
 
       <!-- Bottom section: paginated cleanup task history with skeleton loading and live polling. -->
       <div
-        class="overflow-hidden rounded-surface border border-gray-200 bg-white dark:border-dark-600 dark:bg-dark-900"
+        class="overflow-hidden rounded-surface border border-gray-200 bg-surface dark:border-dark-600"
       >
         <div
           class="flex items-center justify-between border-b border-gray-100 px-4 py-3 dark:border-dark-700"
@@ -279,7 +277,7 @@
             </h4>
             <span
               v-if="tasksTotal > 0"
-              class="rounded-compact bg-gray-100 px-2 py-0.5 text-xs font-medium tabular-nums text-gray-600 dark:bg-dark-700 dark:text-dark-200"
+              class="rounded-compact bg-surface-strong px-2 py-0.5 text-xs font-medium tabular-nums text-gray-600 dark:text-dark-200"
             >
               {{ tasksTotal }}
             </span>
@@ -311,13 +309,12 @@
             <Skeleton v-for="idx in 3" :key="idx" :height="68" />
           </div>
 
-          <div
+          <EmptyState
             v-else-if="tasks.length === 0"
-            class="py-6 text-center text-sm text-gray-500 dark:text-dark-400"
+            compact
             data-testid="cleanup-tasks-empty"
-          >
-            {{ t('admin.usage.cleanup.noTasks') }}
-          </div>
+            :title="t('admin.usage.cleanup.noTasks')"
+          />
 
           <div v-else class="space-y-2.5" data-testid="cleanup-tasks-list">
             <div
@@ -348,7 +345,7 @@
                   </span>
                   <span
                     v-if="taskFilterChips(task.filters).length === 0"
-                    class="rounded-compact bg-gray-100 px-1.5 py-0.5 text-xs text-gray-600 dark:bg-dark-700 dark:text-dark-300"
+                    class="rounded-compact bg-surface-strong px-1.5 py-0.5 text-xs text-gray-600 dark:text-dark-300"
                   >
                     {{ t('admin.usage.cleanup.scopeAllRecords') }}
                   </span>
@@ -356,7 +353,7 @@
                     <span
                       v-for="chip in taskFilterChips(task.filters)"
                       :key="`${task.id}-${chip.key}`"
-                      class="rounded-compact bg-gray-100 px-1.5 py-0.5 text-xs text-gray-600 dark:bg-dark-700 dark:text-dark-200"
+                      class="rounded-compact bg-surface-strong px-1.5 py-0.5 text-xs text-gray-600 dark:text-dark-200"
                     >
                       {{ chip.label }}: {{ chip.value }}
                     </span>
@@ -441,7 +438,7 @@
   >
     <div class="space-y-3">
       <div
-        class="space-y-2 rounded-control border border-gray-200 bg-gray-50/80 p-3 text-xs dark:border-dark-600 dark:bg-dark-950/60"
+        class="space-y-2 rounded-control border border-gray-200 bg-surface-subtle p-3 text-xs dark:border-dark-600"
       >
         <div class="flex flex-wrap items-center justify-between gap-2">
           <span class="font-medium text-gray-700 dark:text-dark-200">
@@ -460,7 +457,7 @@
             <span
               v-for="chip in effectiveFilterChips"
               :key="`confirm-${chip.key}`"
-              class="inline-flex items-center gap-1 rounded-compact border border-primary-500/20 bg-primary-500/8 px-2 py-0.5 text-xs text-primary-700 dark:border-primary-500/25 dark:bg-primary-500/10 dark:text-primary-400"
+              class="inline-flex items-center gap-1 rounded-compact border border-black/8 bg-surface px-2 py-0.5 text-xs text-gray-700 dark:border-dark-600 dark:text-dark-200"
             >
               <span class="font-medium">{{ chip.label }}:</span>
               <span>{{ chip.value }}</span>
@@ -491,7 +488,7 @@
   >
     <div
       v-if="cancelTarget"
-      class="space-y-1 rounded-control border border-gray-200 bg-gray-50/80 p-3 text-xs dark:border-dark-600 dark:bg-dark-950/60"
+      class="space-y-1 rounded-control border border-gray-200 bg-surface-subtle p-3 text-xs dark:border-dark-600"
     >
       <div class="font-mono font-medium text-gray-900 dark:text-dark-50">
         #{{ cancelTarget.id }}
@@ -510,6 +507,7 @@ import { useAppStore } from '@/stores/app'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import DateRangePicker from '@/components/common/DateRangePicker.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import Select from '@/components/common/Select.vue'
 import Skeleton from '@/components/common/Skeleton.vue'
@@ -902,9 +900,9 @@ function statusClass(status: string): string {
     running: 'bg-primary-500/10 text-primary-700 dark:bg-primary-500/15 dark:text-primary-400',
     succeeded: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300',
     failed: 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300',
-    canceled: 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-dark-300',
+    canceled: 'bg-surface-strong text-gray-600 dark:text-dark-300',
   }
-  return map[status] || 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-dark-300'
+  return map[status] || 'bg-surface-strong text-gray-600 dark:text-dark-300'
 }
 
 // formatInstantDisplay formats a server RFC3339 timestamp in selectedTimezone for task

@@ -21,13 +21,10 @@
 
       <EmptyState
         v-if="!loading && rules.length === 0"
+        icon-name="shield"
         :title="t('admin.errorPassthrough.noRules')"
         :description="t('admin.errorPassthrough.createFirstRule')"
-      >
-        <template #icon>
-          <Icon name="shield" class="empty-state-icon h-10 w-10" />
-        </template>
-      </EmptyState>
+      />
 
       <div
         v-else
@@ -37,7 +34,7 @@
           :aria-busy="loading"
           class="min-w-full divide-y divide-gray-200 dark:divide-dark-700"
         >
-          <thead class="sticky top-0 bg-gray-50 dark:bg-dark-700">
+          <thead class="sticky top-0 bg-surface">
             <tr>
               <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400">
                 {{ t('admin.errorPassthrough.columns.priority') }}
@@ -63,18 +60,11 @@
             </tr>
           </thead>
           <TableSkeletonBody v-if="loading" :columns="7" cell-class="px-3 py-2" />
-          <tbody
-            v-else
-            class="divide-y divide-gray-200 bg-white dark:divide-dark-700 dark:bg-dark-800"
-          >
-            <tr
-              v-for="rule in rules"
-              :key="rule.id"
-              class="hover:bg-gray-50 dark:hover:bg-dark-700"
-            >
+          <tbody v-else class="divide-y divide-gray-200 bg-surface dark:divide-dark-700">
+            <tr v-for="rule in rules" :key="rule.id" class="hover:bg-surface-hover">
               <td class="whitespace-nowrap px-3 py-2">
                 <span
-                  class="inline-flex h-5 w-5 items-center justify-center rounded-compact bg-gray-100 text-xs font-medium text-gray-700 dark:bg-dark-600 dark:text-gray-300"
+                  class="inline-flex h-5 w-5 items-center justify-center rounded-compact bg-surface-strong text-xs font-medium text-gray-700 dark:text-gray-300"
                 >
                   {{ rule.priority }}
                 </span>
@@ -126,7 +116,7 @@
                   <span
                     v-for="platform in rule.platforms.slice(0, 2)"
                     :key="platform"
-                    class="badge badge-primary text-xs"
+                    class="badge badge-gray text-xs"
                   >
                     {{ platform }}
                   </span>
@@ -204,7 +194,7 @@
                 <div class="flex items-center gap-1">
                   <button
                     @click="handleEdit(rule)"
-                    class="p-1 text-gray-500 hover:text-primary-600 dark:hover:text-primary-400"
+                    class="rounded-compact p-1 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
                     :title="t('common.edit')"
                   >
                     <Icon name="edit" size="sm" />
@@ -322,7 +312,7 @@
                   type="radio"
                   :value="option.value"
                   v-model="form.match_mode"
-                  class="mt-0.5 h-3.5 w-3.5 border-gray-300 text-primary-600 focus:ring-primary-500"
+                  class="mt-0.5 h-3.5 w-3.5 border-gray-300"
                 />
                 <div class="flex-1">
                   <span class="text-xs font-medium text-gray-700 dark:text-gray-300">{{
@@ -348,7 +338,7 @@
                   type="checkbox"
                   :value="platform.value"
                   v-model="form.platforms"
-                  class="h-3.5 w-3.5 rounded-compact border-gray-300 text-primary-600 focus:ring-primary-500"
+                  class="h-3.5 w-3.5 rounded-compact border-gray-300"
                 />
                 <span class="text-xs text-gray-700 dark:text-gray-300">{{ platform.label }}</span>
               </label>
@@ -371,7 +361,7 @@
                 <input
                   type="checkbox"
                   v-model="form.passthrough_code"
-                  class="h-3.5 w-3.5 rounded-compact border-gray-300 text-primary-600 focus:ring-primary-500"
+                  class="h-3.5 w-3.5 rounded-compact border-gray-300"
                 />
                 <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
                   {{ t('admin.errorPassthrough.form.passthroughCode') }}
@@ -396,7 +386,7 @@
                 <input
                   type="checkbox"
                   v-model="form.passthrough_body"
-                  class="h-3.5 w-3.5 rounded-compact border-gray-300 text-primary-600 focus:ring-primary-500"
+                  class="h-3.5 w-3.5 rounded-compact border-gray-300"
                 />
                 <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
                   {{ t('admin.errorPassthrough.form.passthroughBody') }}
@@ -439,7 +429,7 @@
             type="checkbox"
             :checked="form.skip_sla"
             @change="onSkipSLAChange(($event.target as HTMLInputElement).checked)"
-            class="h-3.5 w-3.5 rounded-compact border-gray-300 text-primary-600 focus:ring-primary-500"
+            class="h-3.5 w-3.5 rounded-compact border-gray-300"
           />
           <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
             {{ t('admin.errorPassthrough.form.skipSLA') }}
@@ -454,7 +444,7 @@
           <input
             type="checkbox"
             v-model="form.enabled"
-            class="h-3.5 w-3.5 rounded-compact border-gray-300 text-primary-600 focus:ring-primary-500"
+            class="h-3.5 w-3.5 rounded-compact border-gray-300"
           />
           <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
             {{ t('admin.errorPassthrough.form.enabled') }}

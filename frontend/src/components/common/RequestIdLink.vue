@@ -145,7 +145,7 @@ onBeforeUnmount(() => clearTimeout(copiedTimer))
     >
     <button
       type="button"
-      class="shrink-0 rounded-compact p-0.5 transition-colors hover:bg-gray-200 dark:hover:bg-dark-700"
+      class="shrink-0 rounded-compact p-0.5 transition-colors hover:bg-surface-hover"
       :class="
         showCopied
           ? 'text-emerald-500'

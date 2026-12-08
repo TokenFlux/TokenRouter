@@ -7,9 +7,9 @@
   >
     <div class="min-h-[320px] space-y-5">
       <div v-if="loadingOverview && !response" class="space-y-4" aria-busy="true">
-        <div class="h-14 animate-pulse rounded-control bg-gray-100 dark:bg-dark-700"></div>
-        <div class="h-16 animate-pulse rounded-control bg-gray-100 dark:bg-dark-700"></div>
-        <div class="h-56 animate-pulse rounded-control bg-gray-100 dark:bg-dark-700"></div>
+        <div class="h-14 animate-pulse rounded-control bg-surface-strong"></div>
+        <div class="h-16 animate-pulse rounded-control bg-surface-strong"></div>
+        <div class="h-56 animate-pulse rounded-control bg-surface-strong"></div>
       </div>
 
       <div
@@ -71,7 +71,7 @@
             </div>
             <button
               type="button"
-              class="btn-icon-sm flex shrink-0 rounded-control border border-gray-200 text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 dark:border-dark-600 dark:text-dark-300 dark:hover:bg-dark-700 dark:hover:text-white"
+              class="btn-icon-sm flex shrink-0 rounded-control border border-gray-200 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 dark:border-dark-600 dark:text-dark-300 dark:hover:text-white"
               :title="t('admin.providers.advancedSchedulerScore.refresh')"
               :aria-label="t('admin.providers.advancedSchedulerScore.refresh')"
               :disabled="loadingOverview || loadingDetail"
@@ -86,15 +86,12 @@
           </div>
         </header>
 
-        <div
+        <EmptyState
           v-if="groups.length === 0"
-          class="flex min-h-[220px] flex-col items-center justify-center gap-2 text-center"
-        >
-          <Icon name="calculator" size="xl" class="text-gray-400 dark:text-dark-500" />
-          <p class="text-sm text-gray-600 dark:text-dark-300">
-            {{ t('admin.providers.advancedSchedulerScore.empty') }}
-          </p>
-        </div>
+          class="min-h-[220px]"
+          icon-name="calculator"
+          :title="t('admin.providers.advancedSchedulerScore.empty')"
+        />
 
         <template v-else>
           <div v-if="!useGroupSelect" class="-mx-1 overflow-x-auto px-1 pb-1">
@@ -112,8 +109,8 @@
                 :class="[
                   'flex min-h-10 items-center gap-2 rounded-control border px-3 text-left text-sm transition-colors',
                   activeGroupID === group.id
-                    ? 'border-primary-500 bg-primary-50 text-primary-800 dark:border-primary-500/15 dark:bg-primary-500/8 dark:text-primary-500'
-                    : 'border-gray-200 bg-white text-gray-700 hover:border-gray-300 dark:border-dark-600 dark:bg-dark-800 dark:text-dark-300 dark:hover:border-dark-500',
+                    ? 'border-black/30 bg-surface-subtle text-gray-900 dark:border-dark-400 dark:bg-surface-strong dark:text-white'
+                    : 'border-gray-200 bg-surface text-gray-700 hover:border-gray-300 hover:bg-surface-hover dark:border-dark-600 dark:text-dark-300 dark:hover:border-dark-500',
                 ]"
                 @click="selectGroup(group.id)"
               >
@@ -124,8 +121,8 @@
           </div>
 
           <div v-if="loadingDetail && !detail" class="space-y-4" aria-busy="true">
-            <div class="h-16 animate-pulse rounded-control bg-gray-100 dark:bg-dark-700"></div>
-            <div class="h-56 animate-pulse rounded-control bg-gray-100 dark:bg-dark-700"></div>
+            <div class="h-16 animate-pulse rounded-control bg-surface-strong"></div>
+            <div class="h-56 animate-pulse rounded-control bg-surface-strong"></div>
           </div>
 
           <div
@@ -170,6 +167,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
 import Select, { type SelectOption } from '@/components/common/Select.vue'
 import { Icon } from '@/components/icons'
 import { adminAPI } from '@/api/admin'

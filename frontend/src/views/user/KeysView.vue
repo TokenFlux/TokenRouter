@@ -126,7 +126,7 @@
               </code>
               <button
                 @click="copyToClipboard(value, row.id)"
-                class="rounded-control p-1 transition-colors hover:bg-gray-100 dark:hover:bg-dark-700"
+                class="rounded-control p-1 transition-colors hover:bg-surface-hover"
                 :class="
                   copiedKeyId === row.id
                     ? 'text-green-500'
@@ -188,7 +188,7 @@
               v-if="row.is_composite"
               type="button"
               data-test="composite-group-summary"
-              class="-mx-1 -my-1 flex max-w-[22rem] flex-wrap items-center gap-1.5 rounded-control p-1 text-left transition duration-normal hover:bg-gray-100 dark:hover:bg-dark-700"
+              class="-mx-1 -my-1 flex max-w-[22rem] flex-wrap items-center gap-1.5 rounded-control p-1 text-left transition duration-normal hover:bg-surface-hover"
               :title="t('keys.composite.editMappings')"
               @click="editKey(row)"
             >
@@ -209,7 +209,7 @@
               </span>
               <span
                 v-if="hiddenCompositeGroupCount(row) > 0"
-                class="inline-flex items-center rounded-compact bg-gray-100 px-2 py-0.5 text-xs leading-5 text-gray-500 dark:bg-dark-800 dark:text-dark-400"
+                class="inline-flex items-center rounded-compact bg-surface-subtle px-2 py-0.5 text-xs leading-5 text-gray-500 dark:text-dark-400"
               >
                 {{ t('keys.composite.moreMappings', { count: hiddenCompositeGroupCount(row) }) }}
               </span>
@@ -218,7 +218,7 @@
               <button
                 :ref="(el) => setGroupButtonRef(row.id, el)"
                 @click="openGroupSelector(row)"
-                class="-mx-2 -my-1 flex cursor-pointer items-center gap-2 rounded-control px-2 py-1 transition duration-normal hover:bg-gray-100 dark:hover:bg-dark-700"
+                class="-mx-2 -my-1 flex cursor-pointer items-center gap-2 rounded-control px-2 py-1 transition duration-normal hover:bg-surface-hover"
                 :title="t('keys.clickToChangeGroup')"
               >
                 <GroupBadge
@@ -295,9 +295,7 @@
                     {{ formatBalancePair(row.quota_used, row.quota, 2, 2) }}
                   </span>
                 </div>
-                <div
-                  class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-dark-600"
-                >
+                <div class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-surface-strong">
                   <div
                     :class="[
                       'h-full rounded-full transition-[width,background-color]',
@@ -336,7 +334,7 @@
                     {{ formatBalancePair(row.usage_5h, row.rate_limit_5h, 2, 2, false) }}
                   </span>
                 </div>
-                <div class="h-1 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-dark-600">
+                <div class="h-1 w-full overflow-hidden rounded-full bg-surface-strong">
                   <div
                     :class="[
                       'h-full rounded-full transition-[width,background-color]',
@@ -375,7 +373,7 @@
                     {{ formatBalancePair(row.usage_1d, row.rate_limit_1d, 2, 2, false) }}
                   </span>
                 </div>
-                <div class="h-1 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-dark-600">
+                <div class="h-1 w-full overflow-hidden rounded-full bg-surface-strong">
                   <div
                     :class="[
                       'h-full rounded-full transition-[width,background-color]',
@@ -414,7 +412,7 @@
                     {{ formatBalancePair(row.usage_7d, row.rate_limit_7d, 2, 2, false) }}
                   </span>
                 </div>
-                <div class="h-1 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-dark-600">
+                <div class="h-1 w-full overflow-hidden rounded-full bg-surface-strong">
                   <div
                     :class="[
                       'h-full rounded-full transition-[width,background-color]',
@@ -440,7 +438,7 @@
               <button
                 v-if="row.usage_5h > 0 || row.usage_1d > 0 || row.usage_7d > 0"
                 @click.stop="confirmResetRateLimitFromTable(row)"
-                class="mt-0.5 inline-flex items-center gap-1 rounded-compact px-1.5 py-0.5 text-xs text-gray-500 transition-colors hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-dark-700 dark:hover:text-primary-400"
+                class="mt-0.5 inline-flex items-center gap-1 rounded-compact px-1.5 py-0.5 text-xs text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
                 :title="t('keys.resetRateLimitUsage')"
               >
                 <Icon name="refresh" size="xs" />
@@ -517,7 +515,7 @@
               <!-- Keep frequent actions visible and collect less frequent or destructive actions in the overflow menu. -->
               <button
                 @click="editKey(row)"
-                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-dark-700 dark:hover:text-primary-400"
+                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
               >
                 <Icon name="edit" size="sm" />
                 <span class="text-xs">{{ t('common.edit') }}</span>
@@ -549,10 +547,9 @@
                 }}</span>
               </button>
               <button
-                class="key-action-menu-trigger flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-dark-700 dark:hover:text-white"
+                class="key-action-menu-trigger flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
                 :class="{
-                  'bg-gray-100 text-gray-900 dark:bg-dark-700 dark:text-white':
-                    actionMenuKey?.id === row.id,
+                  'bg-surface-hover text-gray-900 dark:text-white': actionMenuKey?.id === row.id,
                 }"
                 aria-haspopup="menu"
                 :aria-expanded="actionMenuKey?.id === row.id"
@@ -951,7 +948,7 @@
             <div v-if="showEditModal && selectedKey && selectedKey.quota > 0">
               <label class="input-label">{{ t('keys.quotaUsed') }}</label>
               <div class="flex items-center gap-2">
-                <div class="flex-1 h-9 rounded-control bg-gray-100 px-3 py-1.5 dark:bg-dark-700">
+                <div class="flex-1 h-9 rounded-control bg-surface-subtle px-3 py-1.5">
                   <span class="font-medium text-gray-900 dark:text-white">
                     {{ formatBalanceAmount(selectedKey.quota_used, { fractionDigits: 4 }) }}
                   </span>
@@ -1047,9 +1044,7 @@
                 class="mt-2"
               >
                 <div class="flex items-center gap-2">
-                  <div
-                    class="flex-1 h-9 rounded-control bg-gray-100 px-3 py-1.5 text-sm dark:bg-dark-700"
-                  >
+                  <div class="flex-1 h-9 rounded-control bg-surface-subtle px-3 py-1.5 text-sm">
                     <span
                       :class="[
                         'font-medium',
@@ -1068,9 +1063,7 @@
                     </span>
                   </div>
                 </div>
-                <div
-                  class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-dark-600"
-                >
+                <div class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-surface-strong">
                   <div
                     :class="[
                       'h-full rounded-full transition-[width,background-color]',
@@ -1110,9 +1103,7 @@
                 class="mt-2"
               >
                 <div class="flex items-center gap-2">
-                  <div
-                    class="flex-1 h-9 rounded-control bg-gray-100 px-3 py-1.5 text-sm dark:bg-dark-700"
-                  >
+                  <div class="flex-1 h-9 rounded-control bg-surface-subtle px-3 py-1.5 text-sm">
                     <span
                       :class="[
                         'font-medium',
@@ -1131,9 +1122,7 @@
                     </span>
                   </div>
                 </div>
-                <div
-                  class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-dark-600"
-                >
+                <div class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-surface-strong">
                   <div
                     :class="[
                       'h-full rounded-full transition-[width,background-color]',
@@ -1173,9 +1162,7 @@
                 class="mt-2"
               >
                 <div class="flex items-center gap-2">
-                  <div
-                    class="flex-1 h-9 rounded-control bg-gray-100 px-3 py-1.5 text-sm dark:bg-dark-700"
-                  >
+                  <div class="flex-1 h-9 rounded-control bg-surface-subtle px-3 py-1.5 text-sm">
                     <span
                       :class="[
                         'font-medium',
@@ -1194,9 +1181,7 @@
                     </span>
                   </div>
                 </div>
-                <div
-                  class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-dark-600"
-                >
+                <div class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-surface-strong">
                   <div
                     :class="[
                       'h-full rounded-full transition-[width,background-color]',
@@ -1268,7 +1253,7 @@
                   'rounded-control px-3 py-1.5 text-sm transition-colors',
                   formData.expiration_preset === days
                     ? 'bg-primary-100 text-primary-700 dark:bg-primary-500/8 dark:text-primary-500'
-                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-dark-700 dark:text-gray-400 dark:hover:bg-dark-600',
+                    : 'bg-surface-subtle text-gray-600 hover:bg-surface-strong dark:text-gray-400',
                 ]"
               >
                 {{
@@ -1282,7 +1267,7 @@
                   'rounded-control px-3 py-1.5 text-sm transition-colors',
                   formData.expiration_preset === 'custom'
                     ? 'bg-primary-100 text-primary-700 dark:bg-primary-500/8 dark:text-primary-500'
-                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-dark-700 dark:text-gray-400 dark:hover:bg-dark-600',
+                    : 'bg-surface-subtle text-gray-600 hover:bg-surface-strong dark:text-gray-400',
                 ]"
               >
                 {{ t('keys.customDate') }}

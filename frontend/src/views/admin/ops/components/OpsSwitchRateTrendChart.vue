@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import Icon from '@/components/icons/Icon.vue'
 import { computed, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -169,11 +168,10 @@ const options = computed(() => {
 
 <template>
   <div
-    class="flex h-full flex-col rounded-surface bg-white p-6 shadow-sm ring-1 ring-gray-900/5 dark:bg-dark-900 dark:ring-dark-700"
+    class="flex h-full flex-col rounded-surface bg-surface p-6 shadow-sm ring-1 ring-gray-900/5 dark:ring-dark-700"
   >
     <div class="mb-4 flex shrink-0 items-center justify-between">
       <h3 class="flex items-center gap-2 text-sm font-bold text-gray-900 dark:text-white">
-        <Icon name="filter" size="sm" class="h-4 w-4 text-primary-500" />
         {{ t('admin.ops.switchRateTrend') }}
         <HelpTooltip v-if="!props.fullscreen" :content="t('admin.ops.tooltips.switchRateTrend')" />
       </h3>
@@ -183,7 +181,12 @@ const options = computed(() => {
       <Line v-if="state === 'ready' && chartData" :data="chartData" :options="options" />
       <ChartSkeleton v-else-if="state === 'loading'" height="100%" />
       <div v-else class="flex h-full items-center justify-center">
-        <EmptyState :title="t('common.noData')" :description="t('admin.ops.charts.emptyRequest')" />
+        <EmptyState
+          compact
+          icon-name="chart"
+          :title="t('common.noData')"
+          :description="t('admin.ops.charts.emptyRequest')"
+        />
       </div>
     </div>
   </div>

@@ -1,6 +1,6 @@
 <template>
   <div
-    class="space-y-4 rounded-surface border border-gray-200 bg-gray-50/50 p-4 dark:border-dark-600 dark:bg-dark-800/40"
+    class="space-y-4 rounded-surface border border-black/8 bg-surface-subtle p-4 dark:border-dark-600"
   >
     <slot />
   </div>

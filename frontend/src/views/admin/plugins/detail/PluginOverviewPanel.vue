@@ -256,7 +256,7 @@ function shortDigest(value: string): string {
           <li
             v-for="host in manifest.network"
             :key="host"
-            class="rounded-compact bg-gray-100 px-2 py-1 font-mono text-xs text-gray-700 dark:bg-dark-800 dark:text-dark-200"
+            class="rounded-compact bg-surface-subtle px-2 py-1 font-mono text-xs text-gray-700 dark:text-dark-200"
             >{{ host }}</li
           >
         </ul>
@@ -286,7 +286,7 @@ function shortDigest(value: string): string {
               }}</span>
               <button
                 type="button"
-                class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-compact text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-dark-100"
+                class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-compact text-gray-400 transition-colors hover:bg-surface-hover hover:text-gray-700 dark:text-dark-400 dark:hover:text-dark-100"
                 :aria-label="t('common.copy')"
                 :title="t('common.copy')"
                 @click="copyToClipboard(manifest.id)"
@@ -350,7 +350,7 @@ function shortDigest(value: string): string {
                 >
                 <button
                   type="button"
-                  class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-compact text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-dark-100"
+                  class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-compact text-gray-400 transition-colors hover:bg-surface-hover hover:text-gray-700 dark:text-dark-400 dark:hover:text-dark-100"
                   :aria-label="t('common.copy')"
                   :title="t('common.copy')"
                   @click="copyToClipboard(installation.manifest_sha256)"

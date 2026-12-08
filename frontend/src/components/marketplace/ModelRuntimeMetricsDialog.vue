@@ -8,7 +8,7 @@
   >
     <template v-if="model" #header-icon>
       <span
-        class="flex h-10 w-10 shrink-0 items-center justify-center rounded-surface border border-gray-200 bg-white dark:border-dark-600 dark:bg-dark-950"
+        class="flex h-10 w-10 shrink-0 items-center justify-center rounded-surface border border-gray-200 bg-surface-subtle dark:border-dark-600"
       >
         <ModelIcon :model="model.id" size="22px" />
       </span>
@@ -19,7 +19,7 @@
         <ModelIdLabel :model-id="model.id" />
         <span
           v-if="group && siblingGroups.length <= 1"
-          class="inline-flex items-center gap-1 rounded-compact bg-gray-100 px-1.5 py-0.5 text-xs font-medium text-gray-600 dark:bg-dark-800 dark:text-dark-300"
+          class="inline-flex items-center gap-1 rounded-compact bg-surface-subtle px-1.5 py-0.5 text-xs font-medium text-gray-600 dark:text-dark-300"
         >
           <ProviderIcon :brand="groupBrandSource(group)" size="12px" hide-fallback />
           {{ group.name }}
@@ -87,8 +87,8 @@
           class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors duration-fast"
           :class="
             item.group.id === activeGroupId
-              ? 'border-primary-500/40 bg-primary-500/10 text-primary-600 dark:text-primary-400'
-              : 'border-gray-200 bg-white text-gray-600 hover:border-black/20 hover:text-gray-900 dark:border-dark-600 dark:bg-dark-950 dark:text-dark-300 dark:hover:border-dark-500 dark:hover:text-dark-100'
+              ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:text-white'
+              : 'border-gray-200 bg-surface text-gray-600 hover:border-black/20 hover:text-gray-900 dark:border-dark-600 dark:text-dark-300 dark:hover:border-dark-500 dark:hover:text-dark-100'
           "
           :aria-pressed="item.group.id === activeGroupId"
           :data-testid="`runtime-metrics-group-${item.group.id}`"
@@ -114,10 +114,10 @@
           role="tab"
           :aria-selected="selectedMetric === metricKey"
           :data-testid="`runtime-metric-card-${metricKey}`"
-          class="flex min-w-0 flex-col gap-2 rounded-surface border bg-white p-3.5 text-left transition-colors duration-fast dark:bg-dark-950"
+          class="flex min-w-0 flex-col gap-2 rounded-surface border bg-surface p-3.5 text-left transition-colors duration-fast"
           :class="
             selectedMetric === metricKey
-              ? 'border-primary-600 dark:border-primary-500/70'
+              ? 'border-black/30 dark:border-dark-400'
               : 'border-gray-200 hover:border-black/20 dark:border-dark-600 dark:hover:border-dark-500'
           "
           @click="selectedMetric = metricKey"
@@ -138,7 +138,7 @@
               class="h-7 w-16 shrink-0"
               :class="
                 selectedMetric === metricKey
-                  ? 'text-primary-600 dark:text-primary-500'
+                  ? 'text-gray-900 dark:text-dark-100'
                   : 'text-gray-400 dark:text-dark-500'
               "
               :values="metricSeries(metricKey)"
@@ -148,9 +148,7 @@
       </div>
 
       <!-- Main chart surface with legend, loading skeleton, empty state, and error recovery. -->
-      <div
-        class="rounded-surface border border-gray-200 bg-white p-4 dark:border-dark-600 dark:bg-dark-900"
-      >
+      <div class="rounded-surface border border-gray-200 bg-surface p-4 dark:border-dark-600">
         <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-baseline gap-2">
             <h4 class="text-sm font-semibold text-gray-900 dark:text-dark-50">
@@ -201,13 +199,11 @@
         <div
           v-else-if="!hasSelectedMetricData"
           data-testid="runtime-metrics-empty"
-          class="flex h-64 flex-col items-center justify-center gap-3 text-center"
+          class="flex h-64 flex-col items-center justify-center gap-2 text-center text-sm text-gray-500 dark:text-dark-400"
         >
           <Icon name="chart" size="lg" class="text-gray-300 dark:text-dark-600" />
-          <p class="text-sm text-gray-500 dark:text-dark-400">
-            {{ t('marketplace.runtimeMetrics.noData') }}
-          </p>
-          <div v-if="preset !== '30d'" class="flex items-center gap-2">
+          <span>{{ t('marketplace.runtimeMetrics.noData') }}</span>
+          <div v-if="preset !== '30d'" class="mt-2 flex items-center gap-2">
             <button
               v-if="preset === '24h'"
               type="button"

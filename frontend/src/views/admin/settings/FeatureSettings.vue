@@ -49,7 +49,7 @@
       <div>
         <p class="input-label">{{ t('admin.settings.features.creative.workerUsage') }}</p>
         <div class="flex items-center gap-3">
-          <div class="h-2.5 flex-1 overflow-hidden rounded-full bg-gray-100 dark:bg-dark-700">
+          <div class="h-2.5 flex-1 overflow-hidden rounded-full bg-surface-strong">
             <div
               class="h-full rounded-full bg-emerald-500 transition-[width,background-color] duration-layout"
               :style="{ width: `${creativeWorkerUsagePercent}%` }"
@@ -134,7 +134,7 @@
                 class="inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors"
                 :class="[
                   item.operations.includes(operation)
-                    ? 'border-primary-500/60 bg-primary-50 text-primary-700 dark:border-primary-500/15 dark:bg-primary-500/8 dark:text-primary-500'
+                    ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
                     : 'border-gray-200 text-gray-600 hover:border-gray-300 hover:text-gray-900 dark:border-dark-600 dark:text-dark-300 dark:hover:border-dark-400 dark:hover:text-dark-100',
                   creativeOperationCheckboxDisabled(index, operation) &&
                     'cursor-not-allowed opacity-50',

@@ -82,6 +82,7 @@ export interface ProviderBrandOption {
  * providerBrands owns shared brand presentation objects; currentColor marks inherit
  * their consumer text color for light and dark themes.
  */
+// check-ui-allow: third-party monochrome provider brand swatches use neutral palettes
 const providerBrands: Record<ProviderBrandKey, ProviderBrand> = {
   anthropic: {
     key: 'anthropic',

@@ -36,9 +36,10 @@
       <div
         v-else-if="!clients.length"
         data-testid="no-text-protocols"
-        class="text-sm text-gray-600 dark:text-gray-400"
+        class="flex flex-col items-center justify-center gap-2 px-4 py-6 text-center text-sm text-ink-secondary"
       >
-        {{ t('keys.useKeyModal.noTextProtocolsDescription') }}
+        <Icon name="inbox" size="lg" class="text-gray-300 dark:text-dark-600" />
+        <span>{{ t('keys.useKeyModal.noTextProtocolsDescription') }}</span>
       </div>
       <template v-else>
         <div class="flex flex-wrap gap-2" role="tablist">
@@ -49,7 +50,10 @@
             role="tab"
             :aria-selected="activeClient === client"
             class="btn btn-secondary btn-sm"
-            :class="{ 'text-primary-600': activeClient === client }"
+            :class="{
+              'border-black/30 bg-surface text-ink dark:border-dark-400 dark:text-white':
+                activeClient === client,
+            }"
             @click="activeClient = client"
           >
             <Icon v-if="client === 'opencode'" name="terminal" size="sm" />
@@ -115,9 +119,7 @@
           :key="file.path"
           class="overflow-hidden rounded-control border border-gray-200 dark:border-dark-700"
         >
-          <div
-            class="flex items-center justify-between gap-3 bg-gray-50 px-4 py-2 dark:bg-dark-800"
-          >
+          <div class="flex items-center justify-between gap-3 bg-surface-subtle px-4 py-2">
             <code class="text-xs">{{ file.path }}</code>
             <button
               type="button"

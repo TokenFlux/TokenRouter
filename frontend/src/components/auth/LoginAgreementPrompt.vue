@@ -23,7 +23,7 @@
             :checked="accepted"
             :aria-describedby="hintVisible && !accepted ? 'login-agreement-hint' : undefined"
             :aria-invalid="hintVisible && !accepted ? true : undefined"
-            class="h-4 w-4 flex-shrink-0 rounded-compact border-gray-300 text-primary-600 focus:ring-primary-500 dark:border-dark-600 dark:bg-dark-900"
+            class="h-4 w-4 flex-shrink-0 rounded-compact border-gray-300 bg-surface dark:border-dark-600"
             @change="handleCheckboxChange"
           />
         </template>
@@ -54,17 +54,13 @@
 
   <div
     v-else-if="!accepted && documents.length > 0"
-    class="rounded-surface border border-primary-100 bg-primary-50/70 p-3 text-sm text-primary-900 dark:border-primary-500/20 dark:bg-primary-500/10 dark:text-primary-100"
+    class="rounded-surface border border-black/8 bg-surface-subtle p-3 text-sm text-ink-ui dark:border-dark-600"
   >
     <div class="flex items-start gap-3">
-      <Icon
-        name="shield"
-        size="sm"
-        class="mt-0.5 flex-shrink-0 text-primary-600 dark:text-primary-300"
-      />
+      <Icon name="shield" size="sm" class="mt-0.5 flex-shrink-0 text-gray-500 dark:text-dark-400" />
       <div class="min-w-0 flex-1">
         <p class="font-medium">{{ t('legal.consentRequired') }}</p>
-        <p class="mt-1 text-primary-700 dark:text-primary-200/80">
+        <p class="mt-1 text-ink-secondary">
           {{ t('legal.disabledUntilAccepted') }}
         </p>
       </div>
@@ -78,28 +74,26 @@
     <MotionTransition name="agreement-fade">
       <div
         v-if="dialogVisible"
-        class="fixed inset-0 z-announcement-top flex items-center justify-center overflow-y-auto bg-gray-950/60 p-4 backdrop-blur-sm"
+        class="fixed inset-0 z-announcement-top flex items-center justify-center overflow-y-auto bg-[var(--overlay-bg)] p-4 backdrop-blur-sm"
       >
         <div
-          class="w-full max-w-[600px] overflow-hidden rounded-surface bg-white shadow-2xl ring-1 ring-black/10 dark:bg-dark-900 dark:ring-white/10 sm:rounded-dialog"
+          class="w-full max-w-[600px] overflow-hidden rounded-surface bg-surface shadow-2xl ring-1 ring-black/10 dark:ring-white/10 sm:rounded-dialog"
         >
-          <div
-            class="border-b border-gray-100 bg-white px-6 py-6 dark:border-dark-800 dark:bg-dark-900"
-          >
+          <div class="border-b border-gray-100 bg-surface px-6 py-6 dark:border-dark-800">
             <div class="flex items-start gap-4">
               <span
-                class="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-control bg-primary-50 text-primary-700 ring-1 ring-primary-100 dark:bg-primary-500/10 dark:text-primary-300 dark:ring-primary-500/20"
+                class="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-control bg-surface-subtle text-gray-600 ring-1 ring-black/8 dark:text-dark-300 dark:ring-dark-600"
               >
                 <Icon name="shield" size="md" />
               </span>
               <div class="min-w-0 flex-1">
                 <div class="flex flex-wrap items-center gap-2">
-                  <h2 class="text-xl font-bold tracking-normal text-gray-950 dark:text-white">
+                  <h2 class="text-xl font-bold tracking-normal text-ink">
                     {{ t('legal.updateNotice') }}
                   </h2>
                   <span
                     v-if="updatedAt"
-                    class="rounded-full bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-600 dark:bg-dark-800 dark:text-dark-300"
+                    class="rounded-full bg-surface-subtle px-2.5 py-1 text-xs font-medium text-gray-600 dark:text-dark-300"
                   >
                     {{ updatedAt }}
                   </span>
@@ -124,10 +118,10 @@
                 :to="documentRoute(doc)"
                 target="_blank"
                 rel="noopener noreferrer"
-                class="group text-link-area flex min-h-[72px] w-full items-center gap-3 rounded-surface border border-gray-200 bg-gray-50/70 px-4 py-3 text-left transition hover:-translate-y-0.5 hover:border-black/20 hover:bg-white hover:shadow-sm dark:border-dark-700 dark:bg-dark-800/70 dark:hover:border-primary-500/30 dark:hover:bg-dark-800"
+                class="group text-link-area flex min-h-[72px] w-full items-center gap-3 rounded-surface border border-gray-200 bg-surface-subtle px-4 py-3 text-left transition hover:-translate-y-0.5 hover:border-black/20 hover:bg-surface hover:shadow-sm dark:border-dark-700 dark:hover:border-dark-500"
               >
                 <span
-                  class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-control bg-white text-gray-700 ring-1 ring-gray-200 transition group-hover:bg-primary-50 group-hover:text-primary-700 group-hover:ring-primary-100 dark:bg-dark-900 dark:text-dark-200 dark:ring-dark-700 dark:group-hover:bg-primary-500/10 dark:group-hover:text-primary-200 dark:group-hover:ring-primary-500/20"
+                  class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-control bg-surface text-gray-700 ring-1 ring-gray-200 transition group-hover:bg-surface-hover group-hover:text-gray-900 dark:text-dark-200 dark:ring-dark-700 dark:group-hover:text-white"
                 >
                   <Icon :name="documentIcon(index, doc.title)" size="sm" />
                 </span>
@@ -137,7 +131,7 @@
                   }}</span>
                 </span>
                 <span
-                  class="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-gray-400 transition group-hover:bg-primary-50 group-hover:text-primary-600 dark:group-hover:bg-primary-500/10 dark:group-hover:text-primary-300"
+                  class="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-gray-400 transition group-hover:bg-surface-hover group-hover:text-gray-900 dark:group-hover:text-white"
                 >
                   <Icon name="externalLink" size="sm" />
                 </span>
@@ -145,9 +139,7 @@
             </div>
           </div>
 
-          <div
-            class="border-t border-gray-100 bg-gray-50/80 px-6 py-4 dark:border-dark-800 dark:bg-dark-950/60"
-          >
+          <div class="border-t border-gray-100 bg-surface-subtle px-6 py-4 dark:border-dark-800">
             <div class="grid grid-cols-2 gap-3">
               <button type="button" class="btn btn-secondary" @click="emit('reject')">
                 {{ t('legal.reject') }}

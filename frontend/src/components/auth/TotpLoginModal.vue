@@ -7,9 +7,9 @@
   >
     <div class="mb-6 text-center">
       <div
-        class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-primary-100 dark:bg-primary-900/30"
+        class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-surface-subtle"
       >
-        <Icon name="shield" size="lg" class="h-6 w-6 text-primary-600 dark:text-primary-400" />
+        <Icon name="shield" size="lg" class="h-6 w-6 text-gray-600 dark:text-dark-300" />
       </div>
       <h3 class="mt-4 text-xl font-semibold text-gray-900 dark:text-white">
         {{ t('profile.totp.loginTitle') }}
@@ -52,7 +52,7 @@
           :pattern="index === 0 ? '[0-9]{1,6}' : '[0-9]'"
           :autocomplete="index === 0 ? 'one-time-code' : 'off'"
           :name="index === 0 ? 'totp_login_code' : undefined"
-          class="h-12 w-10 rounded-control border border-gray-300 text-center text-lg font-semibold focus:border-primary-500 focus:ring-primary-500 dark:border-dark-600 dark:bg-dark-700"
+          class="h-12 w-10 rounded-control border border-gray-300 bg-surface text-center text-lg font-semibold outline-none focus:border-black/30 dark:border-dark-600 dark:focus:border-dark-400"
           :disabled="verifying"
           @input="handleCodeInput($event, index)"
           @change="handleCodeInput($event, index)"

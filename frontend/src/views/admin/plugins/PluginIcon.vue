@@ -48,7 +48,7 @@ watch(
 
 <template>
   <span
-    class="flex shrink-0 items-center justify-center overflow-hidden border border-gray-200 bg-white dark:border-dark-600 dark:bg-dark-950"
+    class="flex shrink-0 items-center justify-center overflow-hidden border border-gray-200 bg-surface dark:border-dark-600"
     :class="tileClass"
     aria-hidden="true"
   >

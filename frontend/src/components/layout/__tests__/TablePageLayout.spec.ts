@@ -59,7 +59,7 @@ describe('TablePageLayout responsive table scrolling', () => {
   // uses opaque light and dark backgrounds and does not introduce backdrop blur.
   it('keeps shared sticky table headers opaque', () => {
     expect(cssRules(styles, '.table-scroll-container :deep(thead)').flatMap(applyTokens)).toEqual(
-      expect.arrayContaining(['bg-gray-50', 'dark:bg-dark-900']),
+      expect.arrayContaining(['bg-surface']),
     )
     styles.walkAtRules('apply', (rule) => {
       expect(rule.params.split(/\s+/)).not.toContain('backdrop-blur-sm')

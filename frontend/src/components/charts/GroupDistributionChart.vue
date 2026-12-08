@@ -56,27 +56,20 @@
           <template v-for="group in displayGroupStats" :key="group.group_id">
             <tr
               data-icon-trigger
-              class="group/breakdown border-t border-gray-100 transition-colors dark:border-dark-600"
+              class="border-t border-gray-100 transition-colors dark:border-dark-600"
               :class="
-                enableBreakdown && group.group_id > 0
-                  ? 'cursor-pointer hover:bg-gray-50 dark:hover:bg-dark-700/40'
-                  : ''
+                enableBreakdown && group.group_id > 0 ? 'cursor-pointer hover:bg-surface-hover' : ''
               "
               @click="
                 enableBreakdown && group.group_id > 0 && toggleBreakdown('group', group.group_id)
               "
             >
               <!--
-                  Color expandable group names on row hover; ungrouped rows keep
-                  ordinary text colors.
+                  Keep expandable group names neutral on row hover so the row hover surface
+                  provides the visual cue without brand-color clutter.
                 -->
               <td
                 class="max-w-[100px] truncate py-1.5 font-medium text-gray-900 dark:text-white"
-                :class="
-                  enableBreakdown && group.group_id > 0
-                    ? 'group-hover/breakdown:text-primary-600 dark:group-hover/breakdown:text-primary-500'
-                    : ''
-                "
                 :title="group.group_name || String(group.group_id)"
               >
                 <span class="inline-flex items-center gap-1">
@@ -129,18 +122,20 @@
         </tbody>
       </table>
     </DistributionChartLayout>
-    <div
+    <EmptyState
       v-else
-      class="flex h-48 items-center justify-center text-sm text-gray-500 dark:text-gray-400"
-    >
-      {{ t('admin.dashboard.noDataAvailable') }}
-    </div>
+      compact
+      icon-name="chart"
+      :title="t('admin.dashboard.noDataAvailable')"
+      class="h-48 py-0"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { getLocale } from '@/i18n'
 import { vSegmented } from '@/directives/segmented'
+import EmptyState from '@/components/common/EmptyState.vue'
 import ExpandableTableRow from '@/components/common/ExpandableTableRow.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { computed, onBeforeUnmount, ref } from 'vue'

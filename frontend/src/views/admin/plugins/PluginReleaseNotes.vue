@@ -23,7 +23,7 @@ const html = computed(() =>
 
 <template>
   <div
-    class="release-notes text-link-content rounded-surface border border-gray-100 bg-gray-50/70 px-4 py-3 text-sm leading-6 text-gray-700 dark:border-dark-700 dark:bg-dark-950 dark:text-dark-200"
+    class="release-notes text-link-content rounded-surface border border-gray-100 bg-surface-subtle px-4 py-3 text-sm leading-6 text-gray-700 dark:border-dark-700 dark:text-dark-200"
     v-html="html"
   />
 </template>
@@ -61,11 +61,11 @@ const html = computed(() =>
 }
 
 .release-notes :deep(code) {
-  @apply rounded-compact bg-gray-100 px-1 py-0.5 font-mono text-xs dark:bg-dark-800;
+  @apply rounded-compact bg-surface-strong px-1 py-0.5 font-mono text-xs;
 }
 
 .release-notes :deep(pre) {
-  @apply overflow-x-auto rounded-control bg-gray-100 p-3 dark:bg-dark-800;
+  @apply overflow-x-auto rounded-control bg-surface-strong p-3;
 }
 
 .release-notes :deep(pre code) {

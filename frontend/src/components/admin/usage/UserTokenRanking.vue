@@ -24,7 +24,7 @@
         :aria-busy="loading"
         class="w-full min-w-max divide-y divide-gray-200 dark:divide-dark-700"
       >
-        <thead class="bg-gray-50 dark:bg-dark-800">
+        <thead class="bg-surface">
           <tr>
             <th
               class="w-16 px-4 py-3 text-left text-xs font-medium tracking-wider text-gray-500 dark:text-dark-400 sm:px-6"
@@ -38,7 +38,7 @@
             <th
               v-for="col in sortableColumns"
               :key="col.key"
-              class="cursor-pointer select-none whitespace-nowrap px-4 py-3 text-right text-xs font-medium uppercase tracking-wider transition-colors hover:bg-gray-100 dark:hover:bg-dark-700"
+              class="cursor-pointer select-none whitespace-nowrap px-4 py-3 text-right text-xs font-medium uppercase tracking-wider transition-colors hover:bg-surface-hover"
               :class="
                 sortBy === col.key
                   ? 'text-primary-600 dark:text-primary-400'
@@ -52,23 +52,17 @@
           </tr>
         </thead>
         <TableSkeletonBody v-if="loading" :columns="sortableColumns.length + 2" />
-        <tbody
-          v-else
-          class="divide-y divide-gray-200 bg-white dark:divide-dark-700 dark:bg-dark-900"
-        >
+        <tbody v-else class="divide-y divide-gray-200 bg-surface dark:divide-dark-700">
           <tr v-if="items.length === 0">
-            <td
-              :colspan="sortableColumns.length + 2"
-              class="py-12 text-center text-sm text-gray-400"
-            >
-              {{ t('admin.dashboard.noDataAvailable') }}
+            <td :colspan="sortableColumns.length + 2">
+              <EmptyState compact :title="t('admin.dashboard.noDataAvailable')" />
             </td>
           </tr>
           <tr
             v-for="(item, index) in items"
             v-else
             :key="item.user_id"
-            class="cursor-pointer transition-colors hover:bg-gray-50 dark:hover:bg-dark-700/40"
+            class="cursor-pointer transition-colors hover:bg-surface-hover"
             :title="t('admin.usage.tokenRanking.rowHint')"
             @click="$emit('select-user', item.user_id, item.email)"
           >
@@ -133,6 +127,7 @@ import { getUserBreakdown, type UserBreakdownParams } from '@/api/admin/dashboar
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
 import { formatCompactNumber } from '@/utils/format'
 import type { UserBreakdownItem } from '@/api/admin/dashboard.types'
+import EmptyState from '@/components/common/EmptyState.vue'
 import Select from '@/components/common/Select.vue'
 
 // UserTokenRanking.vue loads administrator user rankings for shared usage filters and a
@@ -195,7 +190,7 @@ const limitOptions = [
 // rank positions.
 const RANK_BADGE_CLASSES = [
   'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-400',
-  'bg-gray-200 text-gray-600 dark:bg-gray-500/20 dark:text-gray-300',
+  'bg-surface-strong text-gray-600 dark:text-gray-300',
   'bg-orange-100 text-orange-700 dark:bg-orange-500/20 dark:text-orange-400',
 ]
 

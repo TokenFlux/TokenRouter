@@ -62,7 +62,7 @@
             <div class="flex items-center gap-1">
               <button
                 @click="showOrderDetail(row)"
-                class="inline-flex items-center gap-1 rounded-compact px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-dark-700"
+                class="inline-flex items-center gap-1 rounded-compact px-2 py-1 text-xs font-medium text-gray-600 hover:bg-surface-hover dark:text-gray-400"
               >
                 <Icon name="eye" size="sm" />
                 {{ t('common.view') }}
@@ -70,7 +70,7 @@
               <button
                 v-if="canOpenInvoice(row)"
                 @click="openInvoice(row)"
-                class="inline-flex items-center gap-1 rounded-compact px-2 py-1 text-xs font-medium text-primary-600 hover:bg-primary-50 dark:text-primary-500 dark:hover:bg-primary-500/8"
+                class="inline-flex items-center gap-1 rounded-compact px-2 py-1 text-xs font-medium text-gray-600 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:text-dark-300 dark:hover:text-white"
               >
                 <Icon name="document" size="sm" />
                 {{ t('payment.orders.invoice') }}
@@ -94,7 +94,7 @@
               <button
                 v-if="row.status === 'FAILED'"
                 @click="handleRetryOrder(row)"
-                class="inline-flex items-center gap-1 rounded-compact px-2 py-1 text-xs font-medium text-primary-600 hover:bg-primary-50 dark:text-primary-500 dark:hover:bg-primary-500/8"
+                class="inline-flex items-center gap-1 rounded-compact px-2 py-1 text-xs font-medium text-gray-600 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:text-dark-300 dark:hover:text-white"
               >
                 <Icon name="refresh" size="sm" />
                 {{ t('payment.admin.retry') }}
@@ -318,7 +318,7 @@
             <div
               v-for="log in orderAuditLogs"
               :key="log.id"
-              class="rounded-control border border-gray-100 bg-gray-50 p-2.5 dark:border-dark-600 dark:bg-dark-800"
+              class="rounded-control border border-gray-100 bg-surface-subtle p-2.5 dark:border-dark-600"
             >
               <div class="flex items-center justify-between">
                 <span class="text-xs font-medium text-gray-700 dark:text-gray-300">{{
@@ -352,10 +352,7 @@
         >
           {{ t('payment.admin.forceExpireWarning') }}
         </div>
-        <div
-          v-if="forceExpireTarget"
-          class="rounded-control bg-gray-50 p-3 text-sm dark:bg-dark-700"
-        >
+        <div v-if="forceExpireTarget" class="rounded-control bg-surface-subtle p-3 text-sm">
           <div class="flex justify-between gap-3">
             <span class="text-gray-500 dark:text-gray-400">{{ t('payment.orders.orderId') }}</span>
             <span class="font-mono text-gray-900 dark:text-white">#{{ forceExpireTarget.id }}</span>

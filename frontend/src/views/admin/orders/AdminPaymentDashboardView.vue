@@ -66,9 +66,10 @@
             </h3>
             <div
               v-if="!stats.payment_methods?.length"
-              class="flex h-32 items-center justify-center text-sm text-gray-500 dark:text-gray-400"
+              class="flex h-32 flex-col items-center justify-center gap-2 text-sm text-gray-500 dark:text-dark-400"
             >
-              {{ t('payment.admin.noData') }}
+              <Icon name="chart" size="lg" class="text-gray-300 dark:text-dark-600" />
+              <span>{{ t('payment.admin.noData') }}</span>
             </div>
             <div v-else class="space-y-3">
               <div
@@ -105,9 +106,10 @@
             </h3>
             <div
               v-if="!hasTopUsers(stats.top_users)"
-              class="flex h-32 items-center justify-center text-sm text-gray-500 dark:text-gray-400"
+              class="flex h-32 flex-col items-center justify-center gap-2 text-sm text-gray-500 dark:text-dark-400"
             >
-              {{ t('payment.admin.noData') }}
+              <Icon name="users" size="lg" class="text-gray-300 dark:text-dark-600" />
+              <span>{{ t('payment.admin.noData') }}</span>
             </div>
             <div v-else class="space-y-2">
               <div
@@ -119,7 +121,7 @@
                 <div
                   v-for="(user, idx) in users"
                   :key="user.user_id"
-                  class="flex items-center justify-between rounded-control px-3 py-2 hover:bg-gray-50 dark:hover:bg-dark-700"
+                  class="flex items-center justify-between rounded-control px-3 py-2 hover:bg-surface-hover"
                 >
                   <div class="flex items-center gap-3">
                     <span
@@ -238,9 +240,9 @@ function methodColor(type: string): string {
 // neutral style.
 function rankClass(idx: number): string {
   if (idx === 0) return 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400'
-  if (idx === 1) return 'bg-gray-200 text-gray-600 dark:bg-gray-700 dark:text-gray-300'
+  if (idx === 1) return 'bg-surface-strong text-gray-600 dark:text-gray-300'
   if (idx === 2) return 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400'
-  return 'bg-gray-100 text-gray-500 dark:bg-dark-700 dark:text-gray-400'
+  return 'bg-surface-subtle text-gray-500 dark:text-gray-400'
 }
 
 // sortedAmounts sorts separate currency totals alphabetically for consistent dashboard

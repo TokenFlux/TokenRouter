@@ -11,7 +11,7 @@
         class="px-4 py-3 text-sm font-medium border-b-2"
         :class="
           pageTab === tab
-            ? 'border-primary-500 text-primary-700 dark:text-primary-300'
+            ? 'border-primary-500 text-primary-700 dark:text-primary-400'
             : 'border-transparent text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white'
         "
         role="tab"
@@ -98,7 +98,7 @@
 
           <template #cell-group_count="{ row }">
             <span
-              class="inline-flex items-center rounded-compact bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-800 dark:bg-dark-600 dark:text-gray-300"
+              class="inline-flex items-center rounded-compact bg-surface-strong px-2 py-0.5 text-xs font-medium text-gray-800 dark:text-gray-300"
             >
               {{ (row.group_ids || []).length }}
               {{ t('admin.pricing.groupsUnit', 'groups') }}
@@ -107,7 +107,7 @@
 
           <template #cell-pricing_count="{ row }">
             <span
-              class="inline-flex items-center rounded-compact bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-800 dark:bg-dark-600 dark:text-gray-300"
+              class="inline-flex items-center rounded-compact bg-surface-strong px-2 py-0.5 text-xs font-medium text-gray-800 dark:text-gray-300"
             >
               {{ (row.model_pricing || []).length }}
               {{ t('admin.pricing.pricingUnit', 'pricing rules') }}
@@ -124,7 +124,7 @@
             <div class="flex items-center gap-1">
               <button
                 @click="openEditDialog(row)"
-                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-dark-700 dark:hover:text-primary-400"
+                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
               >
                 <Icon name="edit" size="sm" />
                 <span class="text-xs">{{ t('common.edit', 'Edit') }}</span>
@@ -324,11 +324,11 @@
                   <label
                     v-for="group in allGroups"
                     :key="group.id"
-                    class="inline-flex max-w-full cursor-pointer items-center gap-2 rounded-control p-1.5 transition-colors hover:bg-gray-50 dark:hover:bg-dark-700"
+                    class="inline-flex max-w-full cursor-pointer items-center gap-2 rounded-control border p-1.5 transition-colors hover:bg-surface-hover"
                     :class="[
                       section.group_ids.includes(group.id)
-                        ? 'bg-primary-50 dark:bg-primary-500/8 dark:text-primary-500'
-                        : '',
+                        ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
+                        : 'border-transparent',
                       isGroupInOtherPricingConfig(group.id) ? 'cursor-not-allowed opacity-40' : '',
                     ]"
                   >
@@ -336,7 +336,7 @@
                       type="checkbox"
                       :checked="section.group_ids.includes(group.id)"
                       :disabled="isGroupInOtherPricingConfig(group.id)"
-                      class="h-4 w-4 shrink-0 rounded-compact border-gray-300 text-primary-600 focus:ring-primary-500"
+                      class="h-4 w-4 shrink-0 rounded-compact border-gray-300"
                       @change="toggleGroupInSection(sIdx, group.id)"
                     />
                     <GroupBadge
@@ -409,14 +409,14 @@
                         class="inline-flex cursor-pointer items-center gap-1 rounded-compact border px-2 py-1 text-xs transition-colors"
                         :class="
                           rule.group_ids.includes(gid)
-                            ? 'border-primary-300 bg-primary-50 dark:border-primary-500/15 dark:bg-primary-500/8 dark:text-primary-500'
-                            : 'border-gray-200 hover:bg-gray-50 dark:border-dark-600 dark:hover:bg-dark-700'
+                            ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
+                            : 'border-gray-200 hover:bg-surface-strong dark:border-dark-600'
                         "
                       >
                         <input
                           type="checkbox"
                           :checked="rule.group_ids.includes(gid)"
-                          class="h-3 w-3 rounded-compact border-gray-300 text-primary-600 focus:ring-primary-500"
+                          class="h-3 w-3 rounded-compact border-gray-300"
                           @change="
                             rule.group_ids.includes(gid)
                               ? rule.group_ids.splice(rule.group_ids.indexOf(gid), 1)
@@ -441,7 +441,7 @@
                       <span
                         v-for="providerId in rule.provider_ids"
                         :key="providerId"
-                        class="inline-flex items-center gap-1 rounded-compact border border-primary-300 bg-primary-50 px-2 py-0.5 text-xs dark:border-primary-700 dark:bg-primary-900/20"
+                        class="inline-flex items-center gap-1 rounded-compact border border-black/8 bg-surface px-2 py-0.5 text-xs dark:border-dark-600"
                       >
                         <span :class="['font-medium', 'text-gray-900 dark:text-gray-100']">{{
                           getRuleProviderLabel(providerId)
@@ -1532,7 +1532,7 @@ onUnmounted(() => {
 }
 
 .pricing-tab-active {
-  @apply border-primary-600 text-primary-600 dark:border-primary-400 dark:text-primary-400;
+  @apply border-primary-500 text-primary-700 dark:text-primary-400;
 }
 
 .pricing-tab-inactive {

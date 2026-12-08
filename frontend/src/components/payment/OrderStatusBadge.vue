@@ -56,11 +56,11 @@ const statusMap: Record<
   },
   EXPIRED: {
     key: 'payment.status.expired',
-    class: 'bg-gray-100 text-gray-800 dark:bg-gray-900/30 dark:text-gray-400',
+    class: 'bg-surface-subtle text-gray-800 dark:text-gray-400',
   },
   CANCELLED: {
     key: 'payment.status.cancelled',
-    class: 'bg-gray-100 text-gray-800 dark:bg-gray-900/30 dark:text-gray-400',
+    class: 'bg-surface-subtle text-gray-800 dark:text-gray-400',
   },
   FAILED: {
     key: 'payment.status.failed',
@@ -99,6 +99,6 @@ const statusLabel = computed(() => {
 
 const statusClass = computed(() => {
   const entry = statusMap[props.status]
-  return entry?.class ?? 'bg-gray-100 text-gray-800 dark:bg-gray-900/30 dark:text-gray-400'
+  return entry?.class ?? 'bg-surface-subtle text-gray-800 dark:text-gray-400'
 })
 </script>

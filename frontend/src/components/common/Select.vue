@@ -637,7 +637,7 @@ onUnmounted(() => {
 }
 
 .select-trigger-disabled {
-  @apply cursor-not-allowed bg-gray-100 opacity-60 dark:bg-dark-950;
+  @apply cursor-not-allowed bg-surface-subtle opacity-60;
 }
 
 .select-value {
@@ -658,9 +658,9 @@ onUnmounted(() => {
 <style>
 .select-dropdown-portal {
   @apply w-max min-w-[200px];
-  @apply bg-white dark:bg-dark-900;
+  @apply bg-surface;
   @apply rounded-control;
-  @apply border border-primary-900/10 dark:border-dark-600;
+  @apply border border-black/8 dark:border-dark-600;
   @apply shadow-lg shadow-black/10 dark:shadow-black/30;
   @apply overflow-hidden;
   pointer-events: auto !important;
@@ -668,13 +668,13 @@ onUnmounted(() => {
 
 .select-dropdown-portal .select-search {
   @apply flex items-center gap-2 px-3 py-2;
-  @apply border-b border-primary-900/10 dark:border-dark-600;
+  @apply border-b border-black/6 dark:border-dark-700;
 }
 
 .select-dropdown-portal .select-search-input {
   @apply flex-1 bg-transparent text-sm;
   @apply text-gray-900 dark:text-gray-100;
-  @apply placeholder:text-gray-400 dark:placeholder:text-dark-400;
+  @apply placeholder:text-ink-muted;
   @apply focus:outline-none;
 }
 
@@ -687,23 +687,23 @@ onUnmounted(() => {
   @apply px-4 py-2.5 text-sm;
   @apply text-gray-700 dark:text-gray-300;
   @apply cursor-pointer transition-colors duration-fast;
-  @apply hover:bg-gray-50 dark:hover:bg-dark-800 dark:hover:text-primary-500;
+  @apply hover:bg-surface-hover dark:hover:text-white;
   pointer-events: auto !important;
 }
 
 .select-dropdown-portal .select-option-selected {
-  /* Dark selected options use a tinted brand surface with brand-colored labels and check marks. */
-  @apply bg-gray-100 dark:bg-primary-500/8 dark:hover:bg-primary-500/8;
+  /* Selected options use a tinted brand surface with brand-colored labels and check marks in both themes. */
+  @apply bg-primary-100 hover:bg-primary-100 dark:bg-primary-500/8 dark:hover:bg-primary-500/8;
   @apply text-primary-700 dark:text-primary-500;
 }
 
 .select-dropdown-portal .select-option-focused {
-  /* Keyboard focus uses a subtle fill; selected options retain their own dark selection surface. */
-  @apply bg-gray-100 dark:bg-dark-800 dark:text-primary-500;
+  /* Keyboard focus uses the unified neutral hover fill; selected options retain their brand selection surface. */
+  @apply bg-surface-hover dark:text-white;
 }
 
 .select-dropdown-portal .select-option-selected.select-option-focused {
-  @apply dark:bg-primary-500/8;
+  @apply bg-primary-100 dark:bg-primary-500/8;
 }
 
 .select-dropdown-portal .select-option-disabled {
@@ -712,13 +712,13 @@ onUnmounted(() => {
 
 .select-dropdown-portal .select-option-group {
   @apply cursor-default select-none;
-  @apply bg-gray-50 dark:bg-dark-900;
+  @apply bg-surface;
   @apply text-xs font-bold uppercase tracking-wider;
-  @apply text-primary-900/90 dark:text-gray-400;
+  @apply text-ink-secondary;
 }
 
 .select-dropdown-portal .select-option-group:hover {
-  @apply bg-gray-50 dark:bg-dark-900;
+  @apply bg-surface;
 }
 
 .select-dropdown-portal .select-option-label {
@@ -727,6 +727,6 @@ onUnmounted(() => {
 
 .select-dropdown-portal .select-empty {
   @apply px-4 py-8 text-center text-sm;
-  @apply text-primary-900/90 dark:text-dark-400;
+  @apply text-ink-secondary;
 }
 </style>

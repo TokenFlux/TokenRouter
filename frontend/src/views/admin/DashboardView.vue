@@ -382,9 +382,10 @@
               />
               <div
                 v-else
-                class="flex h-full items-center justify-center text-sm text-gray-500 dark:text-gray-400"
+                class="flex h-full flex-col items-center justify-center gap-2 text-sm text-gray-500 dark:text-dark-400"
               >
-                {{ t('admin.dashboard.noDataAvailable') }}
+                <Icon name="chart" size="lg" class="text-gray-300 dark:text-dark-600" />
+                <span>{{ t('admin.dashboard.noDataAvailable') }}</span>
               </div>
             </div>
           </div>

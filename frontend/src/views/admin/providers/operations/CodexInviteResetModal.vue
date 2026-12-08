@@ -7,7 +7,7 @@
   >
     <div v-if="provider" class="space-y-5">
       <div
-        class="flex flex-col gap-3 rounded-surface border border-gray-200 bg-gray-50 p-4 dark:border-dark-600 dark:bg-dark-800 sm:flex-row sm:items-center sm:justify-between"
+        class="flex flex-col gap-3 rounded-surface border border-gray-200 bg-surface-subtle p-4 dark:border-dark-600 sm:flex-row sm:items-center sm:justify-between"
       >
         <div class="flex items-center gap-3">
           <div
@@ -81,9 +81,7 @@
               </div>
             </div>
 
-            <div
-              class="grid grid-cols-1 gap-2 rounded-control bg-gray-50 p-3 text-sm dark:bg-dark-800"
-            >
+            <div class="grid grid-cols-1 gap-2 rounded-control bg-surface-subtle p-3 text-sm">
               <div class="flex items-center justify-between gap-3">
                 <span class="text-gray-500 dark:text-gray-400">{{
                   t('admin.providers.inviteResetRewardType')
@@ -131,7 +129,7 @@
               />
               <div
                 v-if="selectedCredit"
-                class="rounded-control bg-gray-50 p-3 text-sm text-gray-600 dark:bg-dark-800 dark:text-gray-300"
+                class="rounded-control bg-surface-subtle p-3 text-sm text-gray-600 dark:text-gray-300"
               >
                 <div class="font-medium text-gray-900 dark:text-white">
                   {{ creditTitle(selectedCredit) }}
@@ -159,7 +157,7 @@
                   <span
                     v-for="(expiresAt, index) in creditExpirations"
                     :key="`${expiresAt}-${index}`"
-                    class="inline-flex max-w-full items-center rounded-compact bg-gray-100 px-2 py-1 tabular-nums dark:bg-dark-700"
+                    class="inline-flex max-w-full items-center rounded-compact bg-surface-strong px-2 py-1 tabular-nums"
                     :title="
                       t('admin.providers.inviteResetCreditExpiresAtFull', {
                         time: formatCreditExpiry(expiresAt, 'full'),
@@ -201,7 +199,7 @@
 
             <button
               type="button"
-              class="flex w-full items-center justify-between rounded-control border border-gray-200 px-3 py-2 text-left text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-dark-600 dark:text-gray-200 dark:hover:bg-dark-700"
+              class="flex w-full items-center justify-between rounded-control border border-gray-200 px-3 py-2 text-left text-sm font-medium text-gray-700 hover:bg-surface-hover dark:border-dark-600 dark:text-gray-200"
               @click="showRules = !showRules"
             >
               <span>{{ t('admin.providers.inviteResetRules') }}</span>
@@ -214,7 +212,7 @@
             </button>
             <div
               v-if="showRules"
-              class="rounded-control bg-gray-50 p-3 text-sm text-gray-600 dark:bg-dark-800 dark:text-gray-300"
+              class="rounded-control bg-surface-subtle p-3 text-sm text-gray-600 dark:text-gray-300"
             >
               <ul v-if="rules.length > 0" class="list-disc space-y-1 pl-5">
                 <li v-for="rule in rules" :key="rule">{{ rule }}</li>
@@ -248,7 +246,7 @@
               <input
                 v-model="consentConfirmed"
                 type="checkbox"
-                class="mt-0.5 h-4 w-4 rounded-compact border-gray-300 text-primary-600 focus:ring-primary-500"
+                class="mt-0.5 h-4 w-4 rounded-compact border-gray-300"
               />
               <span>{{ t('admin.providers.inviteResetConsent') }}</span>
             </label>
@@ -430,7 +428,7 @@ const shouldShowClass = computed(() => {
   if (status.value?.should_show === false) {
     return 'bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300'
   }
-  return 'bg-gray-200 text-gray-600 dark:bg-dark-600 dark:text-gray-300'
+  return 'bg-surface-strong text-gray-600 dark:text-gray-300'
 })
 
 const showGrantAction = computed(
@@ -520,7 +518,7 @@ const messageClass = computed(() => {
   if (messageType.value === 'error') {
     return 'bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-300'
   }
-  return 'bg-gray-50 text-gray-600 dark:bg-dark-700 dark:text-gray-300'
+  return 'bg-surface-subtle text-gray-600 dark:text-gray-300'
 })
 
 /**

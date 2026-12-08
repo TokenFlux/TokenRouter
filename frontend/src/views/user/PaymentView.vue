@@ -77,12 +77,8 @@
             <!-- Subscription plans available for selection. -->
             <template v-else-if="activeTab === 'subscription' && !selectedPlan">
               <div v-if="checkout.plans.length === 0" class="card empty-state">
-                <div
-                  class="mb-4 flex h-12 w-12 items-center justify-center rounded-surface bg-gray-100 dark:bg-dark-800"
-                >
-                  <Icon name="gift" size="lg" class="text-gray-400 dark:text-dark-500" />
-                </div>
-                <p class="text-sm text-gray-500 dark:text-dark-400">{{ t('payment.noPlans') }}</p>
+                <Icon name="gift" size="lg" class="empty-state-icon" />
+                <p class="empty-state-title">{{ t('payment.noPlans') }}</p>
               </div>
               <section v-else :aria-label="t('payment.selectPlan')">
                 <!-- The sidebar still occupies width at lg, so three plan columns begin at xl to retain readable cards. -->
@@ -132,14 +128,8 @@
               v-else-if="activeTab === 'recharge' && enabledMethods.length === 0"
               class="card empty-state"
             >
-              <div
-                class="mb-4 flex h-12 w-12 items-center justify-center rounded-surface bg-gray-100 dark:bg-dark-800"
-              >
-                <Icon name="creditCard" size="lg" class="text-gray-400 dark:text-dark-500" />
-              </div>
-              <p class="text-sm text-gray-500 dark:text-dark-400">{{
-                t('payment.notAvailable')
-              }}</p>
+              <Icon name="creditCard" size="lg" class="empty-state-icon" />
+              <p class="empty-state-title">{{ t('payment.notAvailable') }}</p>
             </div>
 
             <!-- Recharge and subscription confirmation share checkout. Selection and summary stack below xl because the sidebar reduces available width; the summary becomes sticky at xl. -->
@@ -270,13 +260,13 @@
                   />
                   <div
                     v-if="isEPUSDTSelected"
-                    class="mt-4 rounded-control border border-gray-200 bg-gray-50 p-4 dark:border-dark-600 dark:bg-dark-950"
+                    class="mt-4 rounded-control border border-gray-200 bg-surface-subtle p-4 dark:border-dark-600"
                   >
                     <div class="flex items-center gap-2">
                       <Icon
                         name="recharge"
                         size="sm"
-                        class="text-primary-600"
+                        class="text-gray-600 dark:text-dark-300"
                         :animate-on-hover="false"
                       />
                       <h3 class="text-sm font-medium text-gray-900 dark:text-white">{{
@@ -557,7 +547,7 @@
       v-if="
         isEPUSDTSelected && paymentPhase === 'select' && (activeTab === 'recharge' || selectedPlan)
       "
-      class="fixed inset-x-0 bottom-0 z-header flex items-center justify-between gap-4 border-t border-gray-200 bg-white px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] dark:border-dark-600 dark:bg-dark-900 md:hidden"
+      class="fixed inset-x-0 bottom-0 z-header flex items-center justify-between gap-4 border-t border-gray-200 bg-surface px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] dark:border-dark-600 md:hidden"
     >
       <div>
         <p class="text-xs text-gray-500 dark:text-dark-300">{{ t('payment.actualPay') }}</p>

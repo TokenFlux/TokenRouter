@@ -15,7 +15,7 @@
     >
       <aside
         :aria-label="t('localization.languages')"
-        class="flex shrink-0 flex-col gap-4 border-b border-gray-200 bg-gray-50/70 p-3 dark:border-dark-600 dark:bg-dark-950 sm:p-4 md:w-60 md:overflow-y-auto md:border-b-0 md:border-r"
+        class="flex shrink-0 flex-col gap-4 border-b border-black/6 bg-surface-subtle p-3 dark:border-dark-700 sm:p-4 md:w-60 md:overflow-y-auto md:border-b-0 md:border-r"
       >
         <div class="space-y-1">
           <p class="px-3 text-xs font-medium text-gray-500 dark:text-dark-400">
@@ -73,7 +73,7 @@
       >
         <template v-if="selected === 'source'">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h4 class="text-sm font-semibold text-primary-900 dark:text-dark-50">
+            <h4 class="text-sm font-semibold text-ink">
               {{ t('localization.original') }}
             </h4>
             <Select
@@ -127,7 +127,7 @@
         <template v-else-if="current">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex min-w-0 items-center gap-2">
-              <h4 class="text-sm font-semibold text-primary-900 dark:text-dark-50">
+              <h4 class="text-sm font-semibold text-ink">
                 {{ current.name }}
               </h4>
               <span
@@ -159,7 +159,7 @@
           </div>
 
           <div
-            class="rounded-control border border-primary-900/10 bg-gray-50/70 px-4 py-3 dark:border-dark-600 dark:bg-dark-800/60"
+            class="rounded-control border border-black/8 bg-surface-subtle px-4 py-3 dark:border-dark-600"
           >
             <p class="mb-2 text-xs font-medium text-gray-500 dark:text-dark-400">
               {{
@@ -178,11 +178,7 @@
                 <dd
                   dir="auto"
                   class="whitespace-pre-wrap break-words"
-                  :class="
-                    entry.value
-                      ? 'text-primary-900 dark:text-dark-100'
-                      : 'text-gray-400 dark:text-dark-500'
-                  "
+                  :class="entry.value ? 'text-ink' : 'text-gray-400 dark:text-dark-500'"
                 >
                   {{ entry.value || t('localization.emptyValue') }}
                 </dd>
@@ -192,7 +188,7 @@
 
           <div
             v-if="current.status === 'missing'"
-            class="flex flex-col items-center gap-3 rounded-control border border-dashed border-primary-900/15 px-4 py-8 text-center dark:border-dark-600"
+            class="flex flex-col items-center gap-3 rounded-control border border-dashed border-black/8 px-4 py-8 text-center dark:border-dark-600"
           >
             <p class="text-sm text-gray-500 dark:text-dark-400">
               {{ t('localization.missingHint', { language: current.name }) }}
@@ -229,7 +225,7 @@
     </div>
 
     <footer
-      class="flex shrink-0 items-center justify-end gap-2 rounded-b-surface border-t border-gray-200 bg-gray-50/70 px-4 py-3 dark:border-dark-600 dark:bg-dark-950 sm:rounded-b-dialog sm:px-6"
+      class="flex shrink-0 items-center justify-end gap-2 rounded-b-surface border-t border-black/6 bg-surface-subtle px-4 py-3 dark:border-dark-700 sm:rounded-b-dialog sm:px-6"
     >
       <button type="button" class="btn btn-secondary" @click="emit('close')">
         {{ t('common.cancel') }}
@@ -479,7 +475,7 @@ function languageName(code: string): string {
 function itemClass(key: string): string {
   return selected.value === key
     ? 'bg-primary-100 text-primary-700 dark:bg-primary-500/8 dark:text-primary-500'
-    : 'text-gray-700 hover:bg-gray-100 dark:text-dark-100 dark:hover:bg-dark-800'
+    : 'text-gray-700 hover:bg-surface-strong dark:text-dark-100'
 }
 /**
  * apply replaces the dialog draft with the supplied localized content.

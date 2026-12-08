@@ -90,7 +90,7 @@
                 <!-- Provider count badge -->
                 <span
                   v-if="proxy.provider_count !== undefined"
-                  class="inline-flex flex-shrink-0 items-center rounded-compact bg-gray-100 px-1.5 py-0.5 text-xs text-gray-600 dark:bg-dark-600 dark:text-gray-400"
+                  class="inline-flex flex-shrink-0 items-center rounded-compact bg-surface-strong px-1.5 py-0.5 text-xs text-gray-600 dark:text-gray-400"
                 >
                   {{ proxy.provider_count }}
                 </span>
@@ -149,7 +149,8 @@
 
           <!-- Empty state -->
           <div v-if="filteredProxies.length === 0 && searchQuery" class="select-empty">
-            {{ t('common.noOptionsFound') }}
+            <Icon name="search" size="lg" class="text-gray-300 dark:text-dark-600" />
+            <span>{{ t('common.noOptionsFound') }}</span>
           </div>
         </div>
       </div>
@@ -367,7 +368,7 @@ onUnmounted(() => {
 }
 
 .select-trigger-disabled {
-  @apply cursor-not-allowed bg-gray-100 opacity-60 dark:bg-dark-950;
+  @apply cursor-not-allowed bg-surface-subtle opacity-60;
 }
 
 .select-value {
@@ -380,16 +381,16 @@ onUnmounted(() => {
 
 .select-dropdown {
   @apply absolute z-tooltip mt-2 w-full;
-  @apply bg-white dark:bg-dark-900;
+  @apply bg-surface;
   @apply rounded-control;
-  @apply border border-primary-900/10 dark:border-dark-600;
+  @apply border border-black/8 dark:border-dark-600;
   @apply shadow-lg shadow-black/10 dark:shadow-black/30;
   @apply overflow-hidden;
 }
 
 .select-header {
   @apply flex items-center gap-2 px-3 py-2;
-  @apply border-b border-primary-900/10 dark:border-dark-600;
+  @apply border-b border-black/8 dark:border-dark-600;
 }
 
 .select-search {
@@ -399,13 +400,13 @@ onUnmounted(() => {
 .select-search-input {
   @apply flex-1 bg-transparent text-sm;
   @apply text-gray-900 dark:text-gray-100;
-  @apply placeholder:text-gray-400 dark:placeholder:text-dark-400;
+  @apply placeholder:text-ink-muted;
   @apply focus:outline-none;
 }
 
 .batch-test-btn {
   @apply flex-shrink-0 rounded-control p-1.5;
-  @apply text-primary-900/90 hover:text-emerald-600 dark:hover:text-emerald-400;
+  @apply text-ink-ui hover:text-emerald-600 dark:hover:text-emerald-400;
   @apply hover:bg-emerald-50 dark:hover:bg-emerald-900/20;
   @apply transition-colors disabled:cursor-not-allowed disabled:opacity-50;
 }
@@ -419,13 +420,13 @@ onUnmounted(() => {
   @apply px-4 py-2.5 text-sm;
   @apply text-gray-700 dark:text-gray-300;
   @apply cursor-pointer transition-colors duration-fast;
-  @apply hover:bg-gray-50 dark:hover:bg-dark-800;
+  @apply hover:bg-surface-hover;
 }
 
 .select-option-selected {
-  /* Selected options combine a neutral background with brand text and a checkmark. */
-  @apply bg-gray-100 dark:bg-dark-700;
-  @apply text-primary-700 dark:text-primary-300;
+  /* Selected options use the shared brand selection tint with brand text and a checkmark. */
+  @apply bg-primary-100 hover:bg-primary-100 dark:bg-primary-500/8 dark:hover:bg-primary-500/8;
+  @apply text-primary-700 dark:text-primary-500;
 }
 
 .select-option-label {
@@ -433,8 +434,8 @@ onUnmounted(() => {
 }
 
 .select-empty {
-  @apply px-4 py-8 text-center text-sm;
-  @apply text-primary-900/90 dark:text-dark-400;
+  @apply flex flex-col items-center justify-center gap-2 px-4 py-6 text-center text-sm;
+  @apply text-gray-500 dark:text-dark-400;
 }
 
 .test-btn {

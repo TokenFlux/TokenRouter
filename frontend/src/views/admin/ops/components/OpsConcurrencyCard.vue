@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmptyState from '@/components/common/EmptyState.vue'
 import Skeleton from '@/components/common/Skeleton.vue'
 
 import { computed, ref, watch } from 'vue'
@@ -465,7 +466,7 @@ watch(
 
 <template>
   <div
-    class="flex h-full flex-col rounded-surface bg-white p-6 shadow-sm ring-1 ring-gray-900/5 dark:bg-dark-900 dark:ring-dark-700"
+    class="flex h-full flex-col rounded-surface bg-surface p-6 shadow-sm ring-1 ring-gray-900/5 dark:ring-dark-700"
   >
     <!-- Card heading -->
     <div class="mb-3 flex shrink-0 flex-col gap-2">
@@ -473,12 +474,11 @@ watch(
         <h3
           class="flex items-center gap-2 whitespace-nowrap text-sm font-bold text-gray-900 dark:text-white"
         >
-          <Icon name="bolt" size="sm" class="h-4 w-4 text-blue-500" />
           {{ t('admin.ops.concurrency.title') }}
         </h3>
         <!-- Manual refresh action -->
         <button
-          class="flex h-7 w-7 shrink-0 items-center justify-center rounded-control bg-gray-100 p-0 text-xs font-semibold text-gray-700 transition-colors hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-dark-950 dark:text-gray-300 dark:hover:bg-dark-800"
+          class="flex h-7 w-7 shrink-0 items-center justify-center rounded-control border border-gray-200 bg-surface p-0 text-xs font-semibold text-gray-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50 dark:border-dark-600 dark:text-gray-300"
           :disabled="loading"
           :title="t('common.refresh')"
           data-test="concurrency-refresh"
@@ -540,7 +540,7 @@ watch(
     >
       <!-- Selected dimension heading -->
       <div
-        class="flex shrink-0 items-center justify-between border-b border-gray-200 bg-gray-50 px-3 py-2 dark:border-dark-700 dark:bg-dark-950"
+        class="flex shrink-0 items-center justify-between border-b border-gray-200 bg-surface px-3 py-2 dark:border-dark-700"
       >
         <span class="text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">
           {{ displayTitle }}
@@ -562,7 +562,7 @@ watch(
         <div
           v-for="row in 4"
           :key="row"
-          class="space-y-1.5 rounded-control bg-gray-50 p-2.5 dark:bg-dark-950"
+          class="space-y-1.5 rounded-control bg-surface-subtle p-2.5"
           aria-hidden="true"
         >
           <div class="flex items-center justify-between gap-2">
@@ -574,11 +574,8 @@ watch(
       </div>
 
       <!-- No matching observations -->
-      <div
-        v-else-if="displayRows.length === 0"
-        class="flex flex-1 items-center justify-center text-sm text-gray-500 dark:text-gray-400"
-      >
-        {{ t('admin.ops.concurrency.empty') }}
+      <div v-else-if="displayRows.length === 0" class="flex flex-1 items-center justify-center">
+        <EmptyState compact :title="t('admin.ops.concurrency.empty')" />
       </div>
 
       <!-- User concurrency rows -->
@@ -589,7 +586,7 @@ watch(
         <div
           v-for="row in displayRows as UserRow[]"
           :key="row.key"
-          class="rounded-control bg-gray-50 p-2.5 dark:bg-dark-950"
+          class="rounded-control bg-surface-subtle p-2.5"
         >
           <!-- User identity and active slots -->
           <div class="mb-1.5 flex items-center justify-between gap-2">
@@ -619,7 +616,7 @@ watch(
           </div>
 
           <!-- Capacity utilization bar -->
-          <div class="h-1.5 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-dark-700">
+          <div class="h-1.5 w-full overflow-hidden rounded-full bg-surface-strong">
             <div
               class="h-full rounded-full transition-[width,background-color] duration-layout"
               :class="getLoadBarClass(row.load_percentage)"
@@ -646,7 +643,7 @@ watch(
         <div
           v-for="row in displayRows as SummaryRow[]"
           :key="row.key"
-          class="rounded-control bg-gray-50 p-3 dark:bg-dark-950"
+          class="rounded-control bg-surface-subtle p-3"
         >
           <!-- Summary row heading -->
           <div class="mb-2 flex items-center justify-between gap-2">
@@ -669,7 +666,7 @@ watch(
           </div>
 
           <!-- Capacity utilization bar -->
-          <div class="mb-2 h-1.5 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-dark-700">
+          <div class="mb-2 h-1.5 w-full overflow-hidden rounded-full bg-surface-strong">
             <div
               class="h-full rounded-full transition-[width,background-color] duration-layout"
               :class="getLoadBarClass(row.concurrency_percentage)"
@@ -725,7 +722,7 @@ watch(
         <div
           v-for="row in displayRows as ProviderRow[]"
           :key="row.key"
-          class="rounded-control bg-gray-50 p-2.5 dark:bg-dark-950"
+          class="rounded-control bg-surface-subtle p-2.5"
         >
           <!-- Provider identity and active slots -->
           <div class="mb-1.5 flex items-center justify-between gap-2">
@@ -776,7 +773,7 @@ watch(
               </span>
               <span
                 v-else
-                class="inline-flex items-center gap-1 rounded-compact bg-gray-100 px-1.5 py-0.5 text-xs font-medium text-gray-700 dark:bg-dark-700 dark:text-dark-300"
+                class="inline-flex items-center gap-1 rounded-compact bg-surface-strong px-1.5 py-0.5 text-xs font-medium text-gray-700 dark:text-dark-300"
               >
                 {{ t('admin.ops.providerAvailability.unavailable') }}
               </span>
@@ -784,7 +781,7 @@ watch(
           </div>
 
           <!-- Capacity utilization bar -->
-          <div class="h-1.5 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-dark-700">
+          <div class="h-1.5 w-full overflow-hidden rounded-full bg-surface-strong">
             <div
               class="h-full rounded-full transition-[width,background-color] duration-layout"
               :class="getLoadBarClass(row.load_percentage)"
@@ -810,7 +807,7 @@ watch(
 /* Keep the bounded concurrency list scrollable with a thin track in both standard and WebKit scrollbar implementations. */
 .custom-scrollbar {
   scrollbar-width: thin;
-  scrollbar-color: rgba(156, 163, 175, 0.3) transparent;
+  scrollbar-color: var(--surface-strong) transparent;
 }
 
 .custom-scrollbar::-webkit-scrollbar {
@@ -822,11 +819,11 @@ watch(
 }
 
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  background-color: rgba(156, 163, 175, 0.3);
+  background-color: var(--surface-strong);
   border-radius: 9999px;
 }
 
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(156, 163, 175, 0.5);
+  background-color: theme('colors.gray.400 / 50%');
 }
 </style>

@@ -8,7 +8,7 @@
     <div v-if="group" class="space-y-4">
       <!-- Group information. -->
       <div
-        class="flex flex-wrap items-center gap-3 rounded-control bg-gray-50 px-4 py-2.5 text-sm dark:bg-dark-700"
+        class="flex flex-wrap items-center gap-3 rounded-control bg-surface-subtle px-4 py-2.5 text-sm"
       >
         <span class="font-medium text-gray-900 dark:text-white">{{ group.name }}</span>
         <span class="text-gray-400">|</span>
@@ -43,7 +43,7 @@
                   v-for="user in searchResults"
                   :key="user.id"
                   type="button"
-                  class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-gray-50 dark:hover:bg-dark-800"
+                  class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-surface-hover"
                   @click="selectUser(user)"
                 >
                   <span class="text-gray-400">#{{ user.id }}</span>
@@ -105,25 +105,22 @@
           <span v-if="!loading">({{ localEntries.length }})</span>
         </h4>
 
-        <div
+        <EmptyState
           v-if="!loading && localEntries.length === 0"
-          class="py-6 text-center text-sm text-gray-400 dark:text-gray-500"
-        >
-          {{ t('admin.groups.noRpmOverrides') }}
-        </div>
+          compact
+          :title="t('admin.groups.noRpmOverrides')"
+        />
 
         <!-- The scrollable table body and pagination share a frame so navigation remains visible while administrators inspect longer override lists. -->
         <div
           v-else
-          class="overflow-hidden rounded-surface border border-gray-200 dark:border-dark-600"
+          class="overflow-hidden rounded-surface border border-gray-200 bg-surface dark:border-dark-600"
         >
           <div class="max-h-panel overflow-auto">
             <table :aria-busy="loading" class="w-full min-w-max text-sm">
-              <thead class="sticky top-0 z-[1]">
+              <thead class="sticky top-0 z-[1] bg-surface">
                 <!-- check-ui-allow: local sticky header stacking inside the modal -->
-                <tr
-                  class="border-b border-gray-200 bg-gray-50 dark:border-dark-600 dark:bg-dark-700"
-                >
+                <tr class="border-b border-gray-200 bg-surface dark:border-dark-600">
                   <th
                     class="px-3 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400"
                     >{{ t('admin.groups.columns.userEmail') }}</th
@@ -153,11 +150,11 @@
                 </tr>
               </thead>
               <TableSkeletonBody v-if="loading" :columns="7" cell-class="px-3 py-2" />
-              <tbody v-else class="divide-y divide-gray-100 dark:divide-dark-600">
+              <tbody v-else class="divide-y divide-gray-100 bg-surface dark:divide-dark-600">
                 <tr
                   v-for="entry in paginatedLocalEntries"
                   :key="entry.user_id"
-                  class="hover:bg-gray-50 dark:hover:bg-dark-700/50"
+                  class="hover:bg-surface-hover"
                 >
                   <td class="px-3 py-2 text-gray-600 dark:text-gray-400">{{ entry.user_email }}</td>
                   <td class="whitespace-nowrap px-3 py-2 text-gray-400 dark:text-gray-500">{{
@@ -177,7 +174,7 @@
                         'inline-flex rounded-full px-2 py-0.5 text-xs font-medium',
                         entry.user_status === 'active'
                           ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400'
-                          : 'bg-gray-100 text-gray-600 dark:bg-dark-600 dark:text-gray-400',
+                          : 'bg-surface-strong text-gray-600 dark:text-gray-400',
                       ]"
                     >
                       {{ entry.user_status }}
@@ -228,7 +225,7 @@
           }}</span>
           <button
             type="button"
-            class="text-xs font-medium text-primary-600 hover:text-primary-700 dark:text-primary-400 dark:hover:text-primary-300"
+            class="text-xs font-medium text-gray-600 transition-colors hover:text-gray-900 hover:underline dark:text-dark-300 dark:hover:text-white"
             @click="handleCancel"
           >
             {{ t('admin.groups.revertChanges') }}
@@ -271,6 +268,7 @@ import type { GroupRPMOverrideEntry } from '@/api/admin/groups'
 import type { AdminGroup } from '@/api/groups.types'
 import type { AdminUser } from '@/api/admin/users.types'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import Icon from '@/components/icons/Icon.vue'
 

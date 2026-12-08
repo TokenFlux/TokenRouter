@@ -22,7 +22,7 @@
       <span v-if="loading" class="sr-only" role="status">{{ t('common.loading') }}</span>
       <div class="pb-5 text-center">
         <div
-          class="mx-auto flex h-12 w-12 items-center justify-center rounded-control bg-primary-50 text-primary-600 dark:bg-primary-900/30 dark:text-primary-400"
+          class="mx-auto flex h-12 w-12 items-center justify-center rounded-control bg-surface-subtle text-gray-600 dark:text-dark-300"
         >
           <Icon name="users" size="lg" />
         </div>

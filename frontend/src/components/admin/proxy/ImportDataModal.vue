@@ -19,7 +19,7 @@
       <div>
         <label class="input-label">{{ t('admin.proxies.dataImportFile') }}</label>
         <div
-          class="flex items-center justify-between gap-3 rounded-control border border-dashed border-gray-300 bg-gray-50 px-4 py-3 dark:border-dark-600 dark:bg-dark-800"
+          class="flex items-center justify-between gap-3 rounded-control border border-dashed border-gray-300 bg-surface-subtle px-4 py-3 dark:border-dark-600"
         >
           <div class="min-w-0">
             <div class="truncate text-sm text-gray-700 dark:text-dark-200">
@@ -56,7 +56,7 @@
             {{ t('admin.proxies.dataImportErrors') }}
           </div>
           <div
-            class="mt-2 max-h-48 overflow-auto rounded-control bg-gray-50 p-3 font-mono text-xs dark:bg-dark-800"
+            class="mt-2 max-h-48 overflow-auto rounded-control bg-surface-subtle p-3 font-mono text-xs"
           >
             <div v-for="(item, idx) in errorItems" :key="idx" class="whitespace-pre-wrap">
               {{ item.kind }} {{ item.name || item.proxy_key || '-' }} — {{ item.message }}

@@ -135,7 +135,7 @@ const ariaLabel = computed(
 // Numeric rates otherwise use the existing inclusive threshold comparisons.
 function bucketClass(rate?: number | null, totalCount?: number): string {
   if (!totalCount || typeof rate !== 'number') {
-    return 'bg-gray-200 dark:bg-dark-700'
+    return 'bg-surface-strong'
   }
   if (rate >= 0.995) {
     return 'bg-emerald-500'

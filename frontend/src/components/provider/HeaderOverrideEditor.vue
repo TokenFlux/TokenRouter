@@ -29,7 +29,7 @@
         <HeaderOverrideJsonTools :rows="rows" @update:rows="emit('update:rows', $event)" />
         <button
           type="button"
-          class="rounded-control bg-primary-50 px-3 py-1 text-xs text-primary-700 transition-colors hover:bg-primary-100 dark:bg-primary-900/30 dark:text-primary-400 dark:hover:bg-primary-900/50"
+          class="rounded-control border border-black/8 bg-surface px-3 py-1 text-xs text-gray-700 transition-colors hover:bg-surface-hover dark:border-dark-600 dark:text-dark-200"
           :aria-expanded="showVariableReference"
           @click="showVariableReference = !showVariableReference"
         >
@@ -38,7 +38,7 @@
       </div>
       <div
         v-if="showVariableReference"
-        class="rounded-surface border border-gray-200 bg-gray-50/70 p-4 text-xs dark:border-dark-600 dark:bg-dark-900/60"
+        class="rounded-surface border border-gray-200 bg-surface-subtle p-4 text-xs dark:border-dark-600"
         data-testid="header-variable-reference"
       >
         <p class="mb-3 text-gray-600 dark:text-dark-300">
@@ -58,9 +58,10 @@
               :key="item.key"
               class="flex items-baseline justify-between gap-2"
             >
-              <code class="shrink-0 font-mono text-primary-600 dark:text-primary-400">{{
-                item.token
-              }}</code>
+              <code
+                class="shrink-0 rounded-compact border border-black/8 bg-surface px-1.5 py-0.5 font-mono text-gray-800 dark:border-dark-600 dark:text-dark-100"
+                >{{ item.token }}</code
+              >
               <span class="truncate text-gray-500 dark:text-dark-400">{{
                 t(`admin.providers.headerOverride.variables.items.${item.labelKey}`)
               }}</span>

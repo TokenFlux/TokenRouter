@@ -11,10 +11,10 @@
       :class="[
         'flex min-h-14 min-w-0 items-center gap-3 rounded-control border px-3 py-2 text-left',
         !method.available
-          ? 'cursor-not-allowed border-gray-200 bg-gray-50 opacity-50 dark:border-dark-700 dark:bg-dark-900'
+          ? 'cursor-not-allowed border-gray-200 bg-surface-subtle opacity-50 dark:border-dark-700'
           : selected === method.type
-            ? 'border-gray-300 bg-gray-50 text-gray-900 dark:border-dark-500 dark:bg-dark-700 dark:text-white'
-            : 'border-gray-200 bg-white text-gray-700 hover:border-gray-300 dark:border-dark-600 dark:bg-dark-950 dark:text-dark-100 dark:hover:border-dark-500',
+            ? 'border-gray-300 bg-surface-subtle text-gray-900 dark:border-dark-500 dark:text-white'
+            : 'border-gray-200 bg-surface text-gray-700 hover:border-gray-300 hover:bg-surface-hover dark:border-dark-600 dark:text-dark-100 dark:hover:border-dark-500',
       ]"
       @click="method.available && emit('select', selected === method.type ? '' : method.type)"
     >
@@ -22,7 +22,7 @@
         v-if="method.type === 'epusdt'"
         name="recharge"
         size="lg"
-        class="h-6 w-6 shrink-0 text-primary-600"
+        class="h-6 w-6 shrink-0 text-gray-600 dark:text-dark-300"
         :animate-on-hover="false"
       />
       <img

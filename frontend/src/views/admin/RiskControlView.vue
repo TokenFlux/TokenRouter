@@ -42,7 +42,7 @@
           <div
             v-for="card in 4"
             :key="card"
-            class="flex min-w-0 items-center gap-3 rounded-control border border-gray-100 bg-white px-4 py-3 shadow-sm dark:border-dark-700 dark:bg-dark-800"
+            class="flex min-w-0 items-center gap-3 rounded-control border border-gray-100 bg-surface px-4 py-3 shadow-sm dark:border-dark-700"
           >
             <Skeleton :width="36" :height="36" class="shrink-0 rounded-control" />
             <div class="min-w-0 flex-1 space-y-2">
@@ -82,7 +82,7 @@
           <div
             v-for="item in overviewItems"
             :key="item.key"
-            class="rounded-control border border-gray-100 bg-white px-4 py-3 shadow-sm dark:border-dark-700 dark:bg-dark-800"
+            class="rounded-control border border-gray-100 bg-surface px-4 py-3 shadow-sm dark:border-dark-700"
           >
             <div class="flex min-w-0 items-center gap-3">
               <div
@@ -148,7 +148,7 @@
                 }}</p>
               </div>
               <span
-                class="inline-flex w-fit items-center rounded-full bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-600 dark:bg-dark-700 dark:text-gray-300"
+                class="inline-flex w-fit items-center rounded-full bg-surface-subtle px-2.5 py-1 text-xs font-medium text-gray-600 dark:text-gray-300"
               >
                 {{ modeLabel(status?.mode ?? configForm.mode) }}
               </span>
@@ -191,7 +191,7 @@
                 </p>
               </div>
               <span
-                class="inline-flex w-fit items-center rounded-full bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-600 dark:bg-dark-700 dark:text-gray-300"
+                class="inline-flex w-fit items-center rounded-full bg-surface-subtle px-2.5 py-1 text-xs font-medium text-gray-600 dark:text-gray-300"
               >
                 {{ preBlockAPIKeyLoadSummaryText }}
               </span>
@@ -206,7 +206,7 @@
                 <div
                   v-for="item in preBlockAPIKeyLoads"
                   :key="item.key_hash || item.index"
-                  class="rounded-control bg-gray-50 p-3 dark:bg-dark-700/50"
+                  class="rounded-control bg-surface-subtle p-3"
                 >
                   <div
                     class="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"
@@ -271,7 +271,7 @@
                       </div>
                     </div>
                   </div>
-                  <div class="mt-3 h-1.5 overflow-hidden rounded-full bg-white dark:bg-dark-900">
+                  <div class="mt-3 h-1.5 overflow-hidden rounded-full bg-surface-strong">
                     <div
                       class="h-full rounded-full bg-sky-500"
                       :style="{ width: preBlockAPIKeyLoadWidth(item.total) }"
@@ -279,12 +279,7 @@
                   </div>
                 </div>
               </div>
-              <p
-                v-else
-                class="rounded-control bg-gray-50 p-4 text-sm text-gray-500 dark:bg-dark-700/50 dark:text-gray-400"
-              >
-                {{ t('admin.riskControl.preBlockAPIKeyLoadEmpty') }}
-              </p>
+              <EmptyState v-else compact :title="t('admin.riskControl.preBlockAPIKeyLoadEmpty')" />
             </div>
           </div>
         </div>
@@ -330,16 +325,16 @@
                     queueUsagePercent
                   }}</span>
                 </div>
-                <div class="mt-4 h-2 overflow-hidden rounded-full bg-gray-100 dark:bg-dark-700">
+                <div class="mt-4 h-2 overflow-hidden rounded-full bg-surface-strong">
                   <div
-                    class="h-full rounded-full bg-primary-500 transition-[width,background-color] duration-layout"
+                    class="h-full rounded-full bg-gray-900 transition-[width,background-color] duration-layout dark:bg-dark-200"
                     :style="queueUsageStyle"
                   ></div>
                 </div>
               </div>
 
               <div class="grid grid-cols-2 gap-3">
-                <div class="rounded-control bg-gray-50 p-4 dark:bg-dark-700/50">
+                <div class="rounded-control bg-surface-subtle p-4">
                   <p class="text-xs text-gray-500 dark:text-gray-400">{{
                     t('admin.riskControl.activeWorkers')
                   }}</p>
@@ -355,7 +350,7 @@
                     status?.idle_workers ?? configForm.worker_count
                   }}</p>
                 </div>
-                <div class="rounded-control bg-gray-50 p-4 dark:bg-dark-700/50">
+                <div class="rounded-control bg-surface-subtle p-4">
                   <p class="text-xs text-gray-500 dark:text-gray-400">{{
                     t('admin.riskControl.processed')
                   }}</p>
@@ -363,7 +358,7 @@
                     formatNumber(status?.processed ?? 0)
                   }}</p>
                 </div>
-                <div class="rounded-control bg-gray-50 p-4 dark:bg-dark-700/50">
+                <div class="rounded-control bg-surface-subtle p-4">
                   <p class="text-xs text-gray-500 dark:text-gray-400">{{
                     t('admin.riskControl.droppedErrors')
                   }}</p>
@@ -391,7 +386,7 @@
                   </p>
                 </div>
                 <span
-                  class="inline-flex items-center rounded-full bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-600 dark:bg-dark-700 dark:text-gray-300"
+                  class="inline-flex items-center rounded-full bg-surface-subtle px-2.5 py-1 text-xs font-medium text-gray-600 dark:text-gray-300"
                 >
                   {{ modeLabel(status?.mode ?? configForm.mode) }}
                 </span>
@@ -453,7 +448,7 @@
             </div>
 
             <div
-              class="flex flex-col gap-2 rounded-control border border-gray-100 bg-gray-50 px-3 py-2 dark:border-dark-700 dark:bg-dark-900/30 sm:flex-row sm:items-center sm:justify-between"
+              class="flex flex-col gap-2 rounded-control border border-gray-100 bg-surface-subtle px-3 py-2 dark:border-dark-700 sm:flex-row sm:items-center sm:justify-between"
             >
               <div class="flex min-w-0 items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
                 <Icon name="filter" size="sm" class="flex-shrink-0 text-gray-400" />
@@ -466,13 +461,13 @@
                 <span
                   v-for="model in modelFilterPreviewModels"
                   :key="model"
-                  class="inline-flex max-w-[180px] items-center truncate rounded-compact bg-white px-2 py-1 font-mono text-xs text-gray-600 shadow-sm dark:bg-dark-800 dark:text-gray-300"
+                  class="inline-flex max-w-[180px] items-center truncate rounded-compact bg-surface px-2 py-1 font-mono text-xs text-gray-600 shadow-sm dark:text-gray-300"
                 >
                   {{ model }}
                 </span>
                 <span
                   v-if="hiddenModelFilterModelCount > 0"
-                  class="inline-flex rounded-compact bg-white px-2 py-1 text-xs text-gray-500 shadow-sm dark:bg-dark-800 dark:text-gray-400"
+                  class="inline-flex rounded-compact bg-surface px-2 py-1 text-xs text-gray-500 shadow-sm dark:text-gray-400"
                 >
                   +{{ hiddenModelFilterModelCount }}
                 </span>
@@ -532,7 +527,7 @@
             </div>
             <div v-if="activeRecordTab === 'cyber'" class="grid grid-cols-2 gap-3 md:grid-cols-4">
               <div
-                class="rounded-control border border-gray-100 bg-gray-50 px-3 py-2 dark:border-dark-700 dark:bg-dark-900/30"
+                class="rounded-control border border-gray-100 bg-surface-subtle px-3 py-2 dark:border-dark-700"
               >
                 <p class="text-xs text-gray-500 dark:text-gray-400">{{
                   t('admin.riskControl.cyberEvents')
@@ -548,7 +543,7 @@
                 </p>
               </div>
               <div
-                class="rounded-control border border-gray-100 bg-gray-50 px-3 py-2 dark:border-dark-700 dark:bg-dark-900/30"
+                class="rounded-control border border-gray-100 bg-surface-subtle px-3 py-2 dark:border-dark-700"
               >
                 <p class="text-xs text-gray-500 dark:text-gray-400">{{
                   t('admin.riskControl.cyberRequests')
@@ -564,7 +559,7 @@
                 </p>
               </div>
               <div
-                class="rounded-control border border-gray-100 bg-gray-50 px-3 py-2 dark:border-dark-700 dark:bg-dark-900/30"
+                class="rounded-control border border-gray-100 bg-surface-subtle px-3 py-2 dark:border-dark-700"
               >
                 <p class="text-xs text-gray-500 dark:text-gray-400">{{
                   t('admin.riskControl.cyberUsers')
@@ -580,7 +575,7 @@
                 </p>
               </div>
               <div
-                class="rounded-control border border-gray-100 bg-gray-50 px-3 py-2 dark:border-dark-700 dark:bg-dark-900/30"
+                class="rounded-control border border-gray-100 bg-surface-subtle px-3 py-2 dark:border-dark-700"
               >
                 <p class="text-xs text-gray-500 dark:text-gray-400">{{
                   t('admin.riskControl.cyberProviders')
@@ -611,7 +606,7 @@
 
           <div v-if="activeRecordTab === 'moderation'" class="overflow-x-auto">
             <table class="min-w-full divide-y divide-gray-200 dark:divide-dark-700">
-              <thead class="bg-gray-50 dark:bg-dark-800">
+              <thead class="bg-surface">
                 <tr>
                   <th
                     class="px-5 py-3 text-left text-xs font-medium tracking-wider text-gray-500 dark:text-gray-400"
@@ -660,23 +655,14 @@
                 :columns="10"
                 cell-class="px-5 py-3"
               />
-              <tbody
-                v-else
-                class="divide-y divide-gray-100 bg-white dark:divide-dark-800 dark:bg-dark-800"
-              >
+              <tbody v-else class="divide-y divide-gray-100 bg-surface dark:divide-dark-800">
                 <tr v-if="logs.length === 0 && !recordsError">
-                  <td
-                    colspan="10"
-                    class="px-5 py-12 text-center text-sm text-gray-500 dark:text-gray-400"
-                    >{{ t('admin.riskControl.emptyLogs') }}</td
-                  >
+                  <td colspan="10">
+                    <EmptyState compact :title="t('admin.riskControl.emptyLogs')" />
+                  </td>
                 </tr>
                 <template v-else>
-                  <tr
-                    v-for="row in logs"
-                    :key="row.id"
-                    class="hover:bg-gray-50 dark:hover:bg-dark-700/60"
-                  >
+                  <tr v-for="row in logs" :key="row.id" class="hover:bg-surface-hover">
                     <td
                       class="whitespace-nowrap px-5 py-4 text-sm text-gray-700 dark:text-gray-300"
                       >{{ formatDateTime(row.created_at) }}</td
@@ -789,7 +775,7 @@
                       <button
                         type="button"
                         data-test="moderation-detail-button"
-                        class="group flex w-full min-w-0 items-center gap-2 rounded-control px-2 py-1.5 text-left transition-colors hover:bg-gray-100 dark:hover:bg-dark-700"
+                        class="group flex w-full min-w-0 items-center gap-2 rounded-control px-2 py-1.5 text-left transition-colors hover:bg-surface-hover"
                         :title="inputSummaryText(row)"
                         @click="openInputDetail(row)"
                       >
@@ -797,7 +783,7 @@
                         <Icon
                           name="eye"
                           size="xs"
-                          class="flex-shrink-0 text-gray-300 transition-colors group-hover:text-primary-500 dark:text-gray-500"
+                          class="flex-shrink-0 text-gray-300 transition-colors group-hover:text-gray-900 dark:text-gray-500 dark:group-hover:text-white"
                         />
                       </button>
                     </td>
@@ -809,7 +795,7 @@
 
           <div v-else class="overflow-x-auto">
             <table class="min-w-full divide-y divide-gray-200 dark:divide-dark-700">
-              <thead class="bg-gray-50 dark:bg-dark-800">
+              <thead class="bg-surface">
                 <tr>
                   <th
                     class="px-5 py-3 text-left text-xs font-medium tracking-wider text-gray-500 dark:text-gray-400"
@@ -850,23 +836,14 @@
                 :columns="8"
                 cell-class="px-5 py-3"
               />
-              <tbody
-                v-else
-                class="divide-y divide-gray-100 bg-white dark:divide-dark-800 dark:bg-dark-800"
-              >
+              <tbody v-else class="divide-y divide-gray-100 bg-surface dark:divide-dark-800">
                 <tr v-if="cyberWarnings.length === 0 && !recordsError">
-                  <td
-                    colspan="8"
-                    class="px-5 py-12 text-center text-sm text-gray-500 dark:text-gray-400"
-                    >{{ t('admin.riskControl.emptyCyberWarnings') }}</td
-                  >
+                  <td colspan="8">
+                    <EmptyState compact :title="t('admin.riskControl.emptyCyberWarnings')" />
+                  </td>
                 </tr>
                 <template v-else>
-                  <tr
-                    v-for="row in cyberWarnings"
-                    :key="row.id"
-                    class="hover:bg-gray-50 dark:hover:bg-dark-700/60"
-                  >
+                  <tr v-for="row in cyberWarnings" :key="row.id" class="hover:bg-surface-hover">
                     <td
                       class="whitespace-nowrap px-5 py-4 text-sm text-gray-700 dark:text-gray-300"
                       >{{ formatDateTime(row.created_at) }}</td
@@ -954,7 +931,7 @@
                       <button
                         type="button"
                         data-test="cyber-detail-button"
-                        class="group flex w-full min-w-0 items-center gap-2 rounded-control px-2 py-1.5 text-left transition-colors hover:bg-gray-100 dark:hover:bg-dark-700"
+                        class="group flex w-full min-w-0 items-center gap-2 rounded-control px-2 py-1.5 text-left transition-colors hover:bg-surface-hover"
                         :title="cyberSummaryText(row)"
                         @click="openCyberDetail(row)"
                       >
@@ -962,7 +939,7 @@
                         <Icon
                           name="eye"
                           size="xs"
-                          class="flex-shrink-0 text-gray-300 transition-colors group-hover:text-primary-500 dark:text-gray-500"
+                          class="flex-shrink-0 text-gray-300 transition-colors group-hover:text-gray-900 dark:text-gray-500 dark:group-hover:text-white"
                         />
                       </button>
                     </td>
@@ -1000,8 +977,8 @@
               class="inline-flex h-9 items-center whitespace-nowrap rounded-control px-3 py-1.5 text-sm font-medium transition-colors"
               :class="
                 activeSettingsTab === tab.id
-                  ? 'bg-primary-50 text-primary-700 dark:bg-primary-500/8 dark:text-primary-500'
-                  : 'text-gray-500 hover:bg-gray-50 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-dark-700 dark:hover:text-white'
+                  ? 'bg-surface-subtle text-gray-900 dark:bg-surface-strong dark:text-white'
+                  : 'text-gray-500 hover:bg-surface-hover hover:text-gray-900 dark:text-gray-400 dark:hover:text-white'
               "
               @click="activeSettingsTab = tab.id"
             >
@@ -1096,14 +1073,14 @@
             </div>
 
             <div
-              class="overflow-hidden rounded-surface border border-gray-100 bg-white shadow-sm dark:border-dark-700 dark:bg-dark-800"
+              class="overflow-hidden rounded-surface border border-gray-100 bg-surface shadow-sm dark:border-dark-700"
             >
               <div
-                class="flex flex-col gap-4 border-b border-gray-100 bg-gray-50 px-4 py-4 dark:border-dark-700 dark:bg-dark-800/60 lg:flex-row lg:items-center lg:justify-between"
+                class="flex flex-col gap-4 border-b border-gray-100 bg-surface-subtle px-4 py-4 dark:border-dark-700 lg:flex-row lg:items-center lg:justify-between"
               >
                 <div class="flex items-start gap-3">
                   <span
-                    class="mt-0.5 flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-control bg-primary-50 text-primary-600 dark:bg-primary-900/30 dark:text-primary-300"
+                    class="mt-0.5 flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-control border border-black/6 bg-surface text-gray-600 dark:border-dark-600 dark:text-dark-300"
                   >
                     <Icon name="key" size="md" />
                   </span>
@@ -1166,7 +1143,7 @@
               >
                 <div class="space-y-3">
                   <div
-                    class="flex flex-col gap-2 rounded-control border border-gray-100 bg-gray-50 p-2 dark:border-dark-700 dark:bg-dark-900/30 sm:flex-row sm:items-center sm:justify-between"
+                    class="flex flex-col gap-2 rounded-control border border-gray-100 bg-surface-subtle p-2 dark:border-dark-700 sm:flex-row sm:items-center sm:justify-between"
                   >
                     <div class="text-xs leading-5 text-gray-500 dark:text-gray-400">
                       <span class="font-medium text-gray-700 dark:text-gray-200">{{
@@ -1205,14 +1182,12 @@
                   <div
                     class="flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400"
                   >
-                    <span
-                      class="inline-flex rounded-compact bg-gray-100 px-2 py-1 dark:bg-dark-700"
-                    >
+                    <span class="inline-flex rounded-compact bg-surface-subtle px-2 py-1">
                       {{ t('admin.riskControl.inputApiKeyCount', { count: inputApiKeyCount }) }}
                     </span>
                     <span
                       v-if="configForm.api_key_configured"
-                      class="inline-flex rounded-compact bg-gray-100 px-2 py-1 dark:bg-dark-700"
+                      class="inline-flex rounded-compact bg-surface-subtle px-2 py-1"
                     >
                       {{
                         t('admin.riskControl.storedApiKeyCount', {
@@ -1245,7 +1220,7 @@
                   </div>
 
                   <div
-                    class="rounded-surface border border-gray-100 bg-gray-50 p-3 dark:border-dark-700 dark:bg-dark-900/30"
+                    class="rounded-surface border border-gray-100 bg-surface-subtle p-3 dark:border-dark-700"
                     @paste="handleModerationImagePaste"
                   >
                     <div class="mb-3 flex items-center justify-between gap-3">
@@ -1264,7 +1239,7 @@
                           moderationTestResult
                         "
                         type="button"
-                        class="inline-flex items-center gap-1 rounded-compact px-2 py-1 text-xs font-medium text-gray-500 hover:bg-white hover:text-gray-900 dark:text-gray-400 dark:hover:bg-dark-800 dark:hover:text-white"
+                        class="inline-flex items-center gap-1 rounded-compact px-2 py-1 text-xs font-medium text-gray-500 hover:bg-surface-strong hover:text-gray-900 dark:text-gray-400 dark:hover:text-white"
                         @click="clearModerationTestInput"
                       >
                         <Icon name="x" size="xs" />
@@ -1277,7 +1252,7 @@
                       :placeholder="t('admin.riskControl.auditTestPromptPlaceholder')"
                     ></textarea>
                     <div
-                      class="mt-3 rounded-surface border border-dashed border-gray-200 bg-white p-3 dark:border-dark-700 dark:bg-dark-800"
+                      class="mt-3 rounded-surface border border-dashed border-gray-200 bg-surface p-3 dark:border-dark-700"
                       @dragover.prevent
                       @drop.prevent="handleModerationImageDrop"
                     >
@@ -1316,7 +1291,7 @@
                         <div
                           v-for="(image, index) in moderationTestImages"
                           :key="image.slice(0, 64) + index"
-                          class="group relative aspect-square overflow-hidden rounded-control border border-gray-100 bg-gray-100 dark:border-dark-700 dark:bg-dark-700"
+                          class="group relative aspect-square overflow-hidden rounded-control border border-gray-100 bg-surface-subtle dark:border-dark-700"
                         >
                           <img :src="image" alt="" class="h-full w-full object-cover" />
                           <button
@@ -1333,7 +1308,7 @@
                 </div>
 
                 <div
-                  class="rounded-surface border border-gray-100 bg-gray-50 p-3 dark:border-dark-700 dark:bg-dark-900/30"
+                  class="rounded-surface border border-gray-100 bg-surface-subtle p-3 dark:border-dark-700"
                 >
                   <div class="mb-3 flex items-start justify-between gap-3">
                     <div class="min-w-0">
@@ -1345,7 +1320,7 @@
                       }}</p>
                     </div>
                     <span
-                      class="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-white px-2 py-0.5 text-xs font-medium leading-5 text-gray-600 shadow-sm dark:bg-dark-800 dark:text-gray-300"
+                      class="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-surface px-2 py-0.5 text-xs font-medium leading-5 text-gray-600 shadow-sm dark:text-gray-300"
                     >
                       {{ t('admin.riskControl.apiKeyRows', { count: apiKeyRows.length }) }}
                     </span>
@@ -1353,22 +1328,21 @@
 
                   <div
                     v-if="apiKeyRows.length === 0"
-                    class="flex min-h-32 flex-col items-center justify-center rounded-control border border-dashed border-gray-200 bg-white px-4 py-6 text-center dark:border-dark-700 dark:bg-dark-800"
+                    class="rounded-control border border-dashed border-gray-200 bg-surface dark:border-dark-700"
                   >
-                    <Icon name="infoCircle" size="lg" class="text-gray-300 dark:text-dark-500" />
-                    <p class="mt-2 text-sm font-medium text-gray-700 dark:text-gray-200">{{
-                      t('admin.riskControl.apiKeyHealthEmpty')
-                    }}</p>
-                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{
-                      t('admin.riskControl.apiKeyHealthEmptyHint')
-                    }}</p>
+                    <EmptyState
+                      compact
+                      icon-name="infoCircle"
+                      :title="t('admin.riskControl.apiKeyHealthEmpty')"
+                      :description="t('admin.riskControl.apiKeyHealthEmptyHint')"
+                    />
                   </div>
                   <div v-else class="space-y-2">
                     <div class="space-y-2" :class="apiKeyRowsExpanded ? 'overflow-visible' : ''">
                       <div
                         v-for="(row, index) in visibleApiKeyRows"
                         :key="apiKeyRowKey(row, index)"
-                        class="rounded-control border bg-white p-2.5 shadow-sm dark:bg-dark-800"
+                        class="rounded-control border bg-surface p-2.5 shadow-sm"
                         :class="
                           isStoredApiKeyPendingDelete(row)
                             ? 'border-amber-200 opacity-70 dark:border-amber-800/60'
@@ -1386,7 +1360,7 @@
                                 class="inline-flex rounded-compact px-1.5 py-0.5 text-xs font-medium"
                                 :class="
                                   row.configured
-                                    ? 'bg-primary-50 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300'
+                                    ? 'border border-black/6 bg-surface-subtle text-gray-700 dark:border-dark-700 dark:text-dark-200'
                                     : 'bg-purple-50 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300'
                                 "
                               >
@@ -1417,7 +1391,7 @@
                             <button
                               v-if="row.configured && !configForm.clear_api_key"
                               type="button"
-                              class="inline-flex h-7 w-7 items-center justify-center rounded-control text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-dark-700 dark:hover:text-gray-200"
+                              class="inline-flex h-7 w-7 items-center justify-center rounded-control text-gray-400 transition-colors hover:bg-surface-hover hover:text-gray-700 dark:hover:text-gray-200"
                               :title="
                                 isStoredApiKeyPendingDelete(row)
                                   ? t('admin.riskControl.undoDeleteApiKey')
@@ -1480,7 +1454,7 @@
 
                     <div
                       v-if="canToggleApiKeyRows"
-                      class="flex items-center justify-between gap-3 rounded-control border border-dashed border-gray-200 bg-white px-3 py-2 text-xs text-gray-500 dark:border-dark-700 dark:bg-dark-800 dark:text-gray-400"
+                      class="flex items-center justify-between gap-3 rounded-control border border-dashed border-gray-200 bg-surface px-3 py-2 text-xs text-gray-500 dark:border-dark-700 dark:text-gray-400"
                     >
                       <span class="min-w-0 truncate">
                         {{
@@ -1495,7 +1469,7 @@
                       </span>
                       <button
                         type="button"
-                        class="inline-flex shrink-0 items-center gap-1 rounded-compact px-2 py-1 font-medium text-primary-600 transition-colors hover:bg-primary-50 hover:text-primary-700 dark:text-primary-300 dark:hover:bg-primary-900/20"
+                        class="inline-flex shrink-0 items-center gap-1 rounded-compact px-2 py-1 font-medium text-gray-600 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:text-dark-300 dark:hover:text-white"
                         @click="apiKeyRowsExpanded = !apiKeyRowsExpanded"
                       >
                         <Icon
@@ -1516,7 +1490,7 @@
 
                   <div
                     v-if="moderationTestResult"
-                    class="mt-4 rounded-surface border border-gray-100 bg-white p-3 dark:border-dark-700 dark:bg-dark-800"
+                    class="mt-4 rounded-surface border border-gray-100 bg-surface p-3 dark:border-dark-700"
                   >
                     <div class="flex items-start justify-between gap-3">
                       <div>
@@ -1556,7 +1530,7 @@
                           percent(moderationTestResult.composite_score)
                         }}</span>
                       </div>
-                      <div class="h-2 overflow-hidden rounded-full bg-gray-100 dark:bg-dark-700">
+                      <div class="h-2 overflow-hidden rounded-full bg-surface-strong">
                         <div
                           class="h-full rounded-full"
                           :class="moderationTestResult.flagged ? 'bg-red-500' : 'bg-emerald-500'"
@@ -1574,12 +1548,10 @@
                             >{{ percent(score.score) }} / {{ percent(score.threshold) }}</span
                           >
                         </div>
-                        <div
-                          class="h-1.5 overflow-hidden rounded-full bg-gray-100 dark:bg-dark-700"
-                        >
+                        <div class="h-1.5 overflow-hidden rounded-full bg-surface-strong">
                           <div
                             class="h-full rounded-full"
-                            :class="score.hit ? 'bg-red-500' : 'bg-primary-500'"
+                            :class="score.hit ? 'bg-red-500' : 'bg-gray-900 dark:bg-dark-200'"
                             :style="{ width: percentWidth(score.score) }"
                           ></div>
                         </div>
@@ -1641,8 +1613,8 @@
                   class="flex min-h-20 items-center justify-between rounded-control border p-4 text-left transition-colors"
                   :class="
                     isGroupSelected(group.id)
-                      ? 'border-primary-300 bg-primary-50 dark:border-primary-500/15 dark:bg-primary-500/8 dark:text-primary-500'
-                      : 'border-gray-100 hover:bg-gray-50 dark:border-dark-700 dark:hover:bg-dark-700/60'
+                      ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
+                      : 'border-gray-100 hover:bg-surface-hover dark:border-dark-700'
                   "
                   @click="toggleGroup(group.id)"
                 >
@@ -1656,7 +1628,7 @@
                     class="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full border"
                     :class="
                       isGroupSelected(group.id)
-                        ? 'border-primary-700 bg-primary-700 text-white dark:border-primary-600 dark:bg-primary-600'
+                        ? 'border-gray-900 bg-gray-900 text-white dark:border-dark-50 dark:bg-dark-50 dark:text-dark-900'
                         : 'border-gray-300 text-transparent dark:border-dark-500'
                     "
                   >
@@ -1682,7 +1654,7 @@
                   }}</p>
                 </div>
                 <span
-                  class="inline-flex w-fit rounded-compact bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-600 dark:bg-dark-700 dark:text-gray-300"
+                  class="inline-flex w-fit rounded-compact bg-surface-subtle px-2.5 py-1 text-xs font-medium text-gray-600 dark:text-gray-300"
                 >
                   {{ modelFilterSummary }}
                 </span>
@@ -1696,8 +1668,8 @@
                   class="rounded-control border p-3 text-left transition-colors"
                   :class="
                     configForm.model_filter_type === option.value
-                      ? 'border-primary-300 bg-primary-50 text-primary-900 shadow-sm dark:border-primary-500/15 dark:bg-primary-500/8 dark:text-primary-500'
-                      : 'border-gray-100 hover:bg-gray-50 dark:border-dark-700 dark:hover:bg-dark-700/60'
+                      ? 'border-black/30 bg-surface text-gray-900 shadow-sm dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
+                      : 'border-gray-100 hover:bg-surface-hover dark:border-dark-700'
                   "
                   @click="setModelFilterType(option.value)"
                 >
@@ -1707,7 +1679,7 @@
                       class="flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-full border"
                       :class="
                         configForm.model_filter_type === option.value
-                          ? 'border-primary-700 bg-primary-700 text-white dark:border-primary-600 dark:bg-primary-600'
+                          ? 'border-gray-900 bg-gray-900 text-white dark:border-dark-50 dark:bg-dark-50 dark:text-dark-900'
                           : 'border-gray-300 text-transparent dark:border-dark-500'
                       "
                     >
@@ -1858,7 +1830,7 @@
                 </div>
                 <Toggle v-model="configForm.pre_hash_check_enabled" />
               </div>
-              <div class="rounded-control bg-gray-50 p-3 dark:bg-dark-900/30">
+              <div class="rounded-control bg-surface-subtle p-3">
                 <div class="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
                   <div>
                     <p class="text-sm font-medium text-gray-900 dark:text-white">
@@ -2056,7 +2028,7 @@
               <div
                 v-for="row in riskThresholdRows"
                 :key="row.category"
-                class="rounded-surface border border-gray-100 bg-gray-50 p-4 dark:border-dark-700 dark:bg-dark-900/30"
+                class="rounded-surface border border-gray-100 bg-surface-subtle p-4 dark:border-dark-700"
               >
                 <div class="flex items-start justify-between gap-3">
                   <div class="min-w-0">
@@ -2075,7 +2047,7 @@
                     </p>
                   </div>
                   <span
-                    class="inline-flex shrink-0 rounded-compact bg-white px-2 py-1 font-mono text-xs font-medium text-gray-600 shadow-sm dark:bg-dark-800 dark:text-gray-300"
+                    class="inline-flex shrink-0 rounded-compact bg-surface px-2 py-1 font-mono text-xs font-medium text-gray-600 shadow-sm dark:text-gray-300"
                   >
                     {{ formatThresholdPercent(row.value) }}
                   </span>
@@ -2131,8 +2103,8 @@
                   class="rounded-control border p-3 text-left transition-colors"
                   :class="
                     configForm.keyword_blocking_mode === option.value
-                      ? 'border-primary-300 bg-primary-50 text-primary-900 shadow-sm dark:border-primary-500/15 dark:bg-primary-500/8 dark:text-primary-500'
-                      : 'border-gray-100 hover:bg-gray-50 dark:border-dark-700 dark:hover:bg-dark-700/60'
+                      ? 'border-black/30 bg-surface text-gray-900 shadow-sm dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
+                      : 'border-gray-100 hover:bg-surface-hover dark:border-dark-700'
                   "
                   @click="configForm.keyword_blocking_mode = option.value"
                 >
@@ -2142,7 +2114,7 @@
                       class="flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-full border"
                       :class="
                         configForm.keyword_blocking_mode === option.value
-                          ? 'border-primary-700 bg-primary-700 text-white dark:border-primary-600 dark:bg-primary-600'
+                          ? 'border-gray-900 bg-gray-900 text-white dark:border-dark-50 dark:bg-dark-50 dark:text-dark-900'
                           : 'border-gray-300 text-transparent dark:border-dark-500'
                       "
                     >
@@ -2160,7 +2132,7 @@
               <div class="mb-2 flex items-center justify-between">
                 <label class="input-label mb-0">{{ t('admin.riskControl.blockedKeywords') }}</label>
                 <span
-                  class="inline-flex rounded-compact bg-gray-100 px-2 py-1 text-xs text-gray-500 dark:bg-dark-700 dark:text-gray-300"
+                  class="inline-flex rounded-compact bg-surface-subtle px-2 py-1 text-xs text-gray-500 dark:text-gray-300"
                 >
                   {{ t('admin.riskControl.blockedKeywordCount', { count: blockedKeywordCount }) }}
                 </span>
@@ -2302,6 +2274,7 @@ import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
 import Icon from '@/components/icons/Icon.vue'
 import Select from '@/components/common/Select.vue'
 import Toggle from '@/components/common/Toggle.vue'
@@ -2565,10 +2538,9 @@ const modelFilterOptions = computed<
 const keywordNoticeTones = {
   info: {
     icon: 'infoCircle' as const,
-    toneClass:
-      'border-primary-100 bg-primary-50/60 dark:border-primary-900/40 dark:bg-primary-900/10',
-    iconClass: 'mt-0.5 flex-shrink-0 text-primary-500 dark:text-primary-300',
-    titleClass: 'text-primary-700 dark:text-primary-200',
+    toneClass: 'border-black/8 bg-surface-subtle dark:border-dark-600',
+    iconClass: 'mt-0.5 flex-shrink-0 text-gray-600 dark:text-dark-300',
+    titleClass: 'text-gray-900 dark:text-white',
   },
   warning: {
     icon: 'exclamationTriangle' as const,
@@ -2804,7 +2776,7 @@ const overviewItems = computed<OverviewItem[]>(() => [
     icon: 'shield',
     iconClass: configForm.enabled
       ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-900/20 dark:text-emerald-300'
-      : 'bg-gray-100 text-gray-500 dark:bg-dark-700 dark:text-gray-400',
+      : 'bg-surface-subtle text-gray-500 dark:text-gray-400',
     badge: runtimeBadgeText.value,
     badgeClass: runtimeBadgeClass.value,
   },
@@ -2910,7 +2882,7 @@ const preBlockMetricItems = computed(() => [
     label: t('admin.riskControl.preBlockChecked'),
     value: formatNumber(status.value?.pre_block_checked ?? 0),
     meta: t('admin.riskControl.preBlockCheckedHint'),
-    class: 'bg-gray-50 dark:bg-dark-700/50',
+    class: 'bg-surface-subtle',
     valueClass: 'text-gray-900 dark:text-white',
   },
   {
@@ -3002,7 +2974,7 @@ const runtimeBadgeText = computed(() => {
 
 const runtimeBadgeClass = computed(() => {
   if (!status.value?.risk_control_enabled || !configForm.enabled || configForm.mode === 'off') {
-    return 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300'
+    return 'bg-surface-subtle text-gray-600 dark:text-gray-300'
   }
   return 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-300'
 })

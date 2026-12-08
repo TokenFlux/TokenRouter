@@ -34,7 +34,7 @@
         </div>
       </div>
 
-      <div class="rounded-control bg-gray-50 p-3 dark:bg-dark-700">
+      <div class="rounded-control bg-surface-subtle p-3">
         <div class="flex justify-between text-sm">
           <span class="text-gray-500 dark:text-gray-400">{{ t('payment.orders.orderId') }}</span>
           <span class="font-mono text-gray-900 dark:text-white">#{{ order?.id }}</span>
@@ -69,7 +69,7 @@
             id="deduct-balance"
             v-model="form.deduct_balance"
             type="checkbox"
-            class="h-4 w-4 rounded-compact border-gray-300 text-primary-600 focus:ring-primary-500"
+            class="h-4 w-4 rounded-compact border-gray-300"
           />
           <label for="deduct-balance" class="text-sm text-gray-700 dark:text-gray-300">
             {{
@@ -93,13 +93,13 @@
           v-if="!isSubscription && form.deduct_balance && userBalance != null"
           class="mt-3 grid grid-cols-2 gap-3"
         >
-          <div class="rounded-control bg-gray-50 p-3 text-sm dark:bg-dark-700">
+          <div class="rounded-control bg-surface-subtle p-3 text-sm">
             <div class="text-gray-500 dark:text-gray-400">{{ t('payment.admin.userBalance') }}</div>
             <div class="mt-1 font-semibold text-gray-900 dark:text-white">
               {{ formatBalanceAmount(userBalance, { fractionDigits: 2 }) }}
             </div>
           </div>
-          <div class="rounded-control bg-gray-50 p-3 text-sm dark:bg-dark-700">
+          <div class="rounded-control bg-surface-subtle p-3 text-sm">
             <div class="text-gray-500 dark:text-gray-400">{{ t('payment.admin.orderAmount') }}</div>
             <div class="mt-1 font-semibold text-gray-900 dark:text-white">
               {{ order ? formatOrderAmount(order.amount, order) : '-' }}

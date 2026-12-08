@@ -10,7 +10,7 @@
           <PlatformIcon :platform="platform" size="md" />
         </span>
         <div class="min-w-0">
-          <h4 class="text-sm font-semibold text-primary-900 dark:text-dark-50">{{ oauthTitle }}</h4>
+          <h4 class="text-sm font-semibold text-ink">{{ oauthTitle }}</h4>
           <p v-if="inputMethod === 'manual'" class="input-hint">{{ oauthFollowSteps }}</p>
         </div>
       </div>
@@ -177,7 +177,7 @@
       <template v-if="showHelp" #label-extra>
         <button
           type="button"
-          class="inline-flex rounded-compact text-gray-400 hover:text-primary-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+          class="inline-flex rounded-compact p-0.5 text-gray-400 transition-colors hover:bg-surface-hover hover:text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:hover:text-white"
           :aria-label="t('admin.providers.oauth.howToGetSessionKey')"
           :aria-expanded="showHelpDialog"
           @click="showHelpDialog = !showHelpDialog"
@@ -369,7 +369,7 @@
           <button
             type="button"
             :disabled="loading"
-            class="inline-flex items-center gap-1 text-xs text-primary-600 hover:text-primary-700 disabled:cursor-not-allowed disabled:opacity-50 dark:text-primary-500"
+            class="inline-flex items-center gap-1 text-xs text-gray-600 transition-colors hover:text-gray-900 hover:underline disabled:cursor-not-allowed disabled:opacity-50 dark:text-dark-300 dark:hover:text-white"
             @click="handleRegenerate"
           >
             <Icon name="refresh" size="xs" />
@@ -405,7 +405,7 @@
             <label :for="`${uid}-auth-code`" class="input-label mb-0">{{ oauthAuthCode }}</label>
             <span
               v-if="isOpenAI && parsedAuthCodeLineCount > 1"
-              class="rounded-full bg-primary-50 px-2 py-0.5 text-xs font-medium text-primary-700 dark:bg-primary-500/10 dark:text-primary-300"
+              class="rounded-full border border-black/6 bg-surface-subtle px-2 py-0.5 text-xs font-medium text-gray-700 dark:border-dark-700 dark:text-dark-200"
             >
               {{ t('admin.providers.oauth.keysCount', { count: parsedAuthCodeLineCount }) }}
             </span>

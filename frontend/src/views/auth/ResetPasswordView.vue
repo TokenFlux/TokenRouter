@@ -90,7 +90,7 @@
               type="email"
               readonly
               disabled
-              class="input input-has-icon bg-gray-50 dark:bg-dark-700"
+              class="input input-has-icon bg-surface-subtle"
             />
           </div>
         </div>

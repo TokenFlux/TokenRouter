@@ -291,8 +291,8 @@ const compact = computed(() => props.compact)
 const rowClass = computed(() =>
   props.embedded
     ? compact.value
-      ? 'rounded-surface border border-gray-100 bg-white p-4 shadow-sm dark:border-dark-700 dark:bg-dark-900/40'
-      : 'rounded-surface border border-gray-100 bg-gray-50/70 p-4 dark:border-dark-700 dark:bg-dark-900/30'
+      ? 'rounded-surface border border-gray-100 bg-surface p-4 shadow-sm dark:border-dark-700'
+      : 'rounded-surface border border-gray-100 bg-surface-subtle p-4 dark:border-dark-700'
     : 'px-6 py-5',
 )
 const emailBound = computed(() => getBindingStatus('email'))
@@ -583,7 +583,7 @@ function providerIconClass(provider: UserAuthProvider): string {
   if (provider === 'oidc') {
     return 'bg-sky-100 text-sky-600 dark:bg-sky-900/20 dark:text-sky-300'
   }
-  return 'bg-primary-100 text-primary-600 dark:bg-primary-900/20 dark:text-primary-300'
+  return 'bg-surface-subtle text-gray-600 dark:text-dark-300'
 }
 
 // providerSummary returns the displayable account email or empty text for external

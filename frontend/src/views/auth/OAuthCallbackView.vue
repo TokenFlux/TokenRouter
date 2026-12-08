@@ -1,5 +1,5 @@
 <template>
-  <div class="min-h-screen bg-gray-50 px-4 py-10 dark:bg-dark-900">
+  <div class="min-h-screen bg-surface-canvas px-4 py-10">
     <div v-content-reveal="route.path" class="mx-auto max-w-2xl">
       <div v-if="isProcessing" class="card p-6 text-center">
         <div class="spinner mx-auto h-8 w-8 text-primary-500"></div>

@@ -13,7 +13,7 @@
         <!-- Custom Logo or Default Logo -->
         <template v-if="brandReady">
           <div
-            class="mb-4 inline-flex h-16 w-16 items-center justify-center overflow-hidden rounded-surface shadow-lg shadow-primary-500/30"
+            class="mb-4 inline-flex h-16 w-16 items-center justify-center overflow-hidden rounded-surface shadow-sm"
           >
             <img
               :src="siteLogo || '/logo.svg'"

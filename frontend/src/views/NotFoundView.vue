@@ -1,6 +1,6 @@
 <template>
   <div
-    class="relative flex min-h-screen items-center justify-center overflow-hidden bg-[var(--page-bg)] px-4"
+    class="relative flex min-h-screen items-center justify-center overflow-hidden bg-surface-canvas px-4"
   >
     <div v-content-reveal="motionRoute?.path" class="relative z-10 w-full max-w-md text-center">
       <div class="mb-8">
@@ -10,9 +10,9 @@
           >
           <div class="absolute inset-0 flex items-center justify-center">
             <div
-              class="flex h-24 w-24 items-center justify-center rounded-surface bg-gradient-to-br from-primary-500 to-primary-600 shadow-lg shadow-primary-500/30"
+              class="flex h-24 w-24 items-center justify-center rounded-surface border border-gray-200 bg-surface-subtle text-gray-600 dark:border-dark-700 dark:text-dark-300"
             >
-              <Icon name="exclamationTriangle" size="md" class="h-12 w-12 text-white" />
+              <Icon name="exclamationTriangle" size="md" class="h-12 w-12" />
             </div>
           </div>
         </div>

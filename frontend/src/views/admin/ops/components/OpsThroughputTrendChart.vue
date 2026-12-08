@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import Icon from '@/components/icons/Icon.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -243,14 +242,13 @@ function downloadChart() {
 
 <template>
   <div
-    class="flex h-full min-w-0 flex-col rounded-surface bg-white p-6 shadow-sm ring-1 ring-gray-900/5 dark:bg-dark-900 dark:ring-dark-700"
+    class="flex h-full min-w-0 flex-col rounded-surface bg-surface p-6 shadow-sm ring-1 ring-gray-900/5 dark:ring-dark-700"
   >
     <div
       data-testid="throughput-chart-header"
       class="mb-4 flex shrink-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
     >
       <h3 class="flex min-w-0 items-center gap-2 text-sm font-bold text-gray-900 dark:text-white">
-        <Icon name="trendingUp" size="sm" class="h-4 w-4 text-blue-500" />
         {{ t('admin.ops.throughputTrend') }}
         <HelpTooltip v-if="!props.fullscreen" :content="t('admin.ops.tooltips.throughputTrend')" />
       </h3>
@@ -267,7 +265,7 @@ function downloadChart() {
         <template v-if="!props.fullscreen">
           <button
             type="button"
-            class="inline-flex shrink-0 items-center rounded-compact border border-gray-200 bg-white px-2 py-1 text-xs font-semibold text-gray-600 hover:bg-gray-50 disabled:opacity-50 dark:border-dark-700 dark:bg-dark-950 dark:text-gray-300 dark:hover:bg-dark-800"
+            class="inline-flex shrink-0 items-center rounded-compact border border-gray-200 bg-surface px-2 py-1 text-xs font-semibold text-gray-600 hover:bg-surface-hover disabled:opacity-50 dark:border-dark-700 dark:text-gray-300"
             :disabled="state !== 'ready'"
             :title="t('admin.ops.requestDetails.title')"
             @click="emit('openDetails')"
@@ -276,7 +274,7 @@ function downloadChart() {
           </button>
           <button
             type="button"
-            class="inline-flex shrink-0 items-center rounded-compact border border-gray-200 bg-white px-2 py-1 text-xs font-semibold text-gray-600 hover:bg-gray-50 disabled:opacity-50 dark:border-dark-700 dark:bg-dark-950 dark:text-gray-300 dark:hover:bg-dark-800"
+            class="inline-flex shrink-0 items-center rounded-compact border border-gray-200 bg-surface px-2 py-1 text-xs font-semibold text-gray-600 hover:bg-surface-hover disabled:opacity-50 dark:border-dark-700 dark:text-gray-300"
             :disabled="state !== 'ready'"
             :title="t('admin.ops.charts.resetZoomHint')"
             @click="resetZoom"
@@ -285,7 +283,7 @@ function downloadChart() {
           </button>
           <button
             type="button"
-            class="inline-flex shrink-0 items-center rounded-compact border border-gray-200 bg-white px-2 py-1 text-xs font-semibold text-gray-600 hover:bg-gray-50 disabled:opacity-50 dark:border-dark-700 dark:bg-dark-950 dark:text-gray-300 dark:hover:bg-dark-800"
+            class="inline-flex shrink-0 items-center rounded-compact border border-gray-200 bg-surface px-2 py-1 text-xs font-semibold text-gray-600 hover:bg-surface-hover disabled:opacity-50 dark:border-dark-700 dark:text-gray-300"
             :disabled="state !== 'ready'"
             :title="t('admin.ops.charts.downloadChartHint')"
             @click="downloadChart"
@@ -302,7 +300,7 @@ function downloadChart() {
         v-for="g in props.topGroups"
         :key="g.group_id"
         type="button"
-        class="inline-flex items-center gap-2 rounded-full border border-gray-200 bg-white px-3 py-1 text-xs font-semibold text-gray-700 hover:bg-gray-50 dark:border-dark-700 dark:bg-dark-950 dark:text-gray-200 dark:hover:bg-dark-800"
+        class="inline-flex items-center gap-2 rounded-full border border-gray-200 bg-surface px-3 py-1 text-xs font-semibold text-gray-700 hover:bg-surface-hover dark:border-dark-700 dark:text-gray-200"
         @click="emit('selectGroup', g.group_id)"
       >
         <span class="max-w-[180px] truncate">{{ g.group_name || `#${g.group_id}` }}</span>
@@ -315,7 +313,7 @@ function downloadChart() {
         v-for="p in props.byPlatform"
         :key="p.platform"
         type="button"
-        class="inline-flex items-center gap-2 rounded-full border border-gray-200 bg-white px-3 py-1 text-xs font-semibold text-gray-700 hover:bg-gray-50 dark:border-dark-700 dark:bg-dark-950 dark:text-gray-200 dark:hover:bg-dark-800"
+        class="inline-flex items-center gap-2 rounded-full border border-gray-200 bg-surface px-3 py-1 text-xs font-semibold text-gray-700 hover:bg-surface-hover dark:border-dark-700 dark:text-gray-200"
         @click="emit('selectPlatform', p.platform)"
       >
         <span class="uppercase">{{ p.platform }}</span>
@@ -332,7 +330,12 @@ function downloadChart() {
       />
       <ChartSkeleton v-else-if="state === 'loading'" height="100%" />
       <div v-else class="flex h-full items-center justify-center">
-        <EmptyState :title="t('common.noData')" :description="t('admin.ops.charts.emptyRequest')" />
+        <EmptyState
+          compact
+          icon-name="chart"
+          :title="t('common.noData')"
+          :description="t('admin.ops.charts.emptyRequest')"
+        />
       </div>
     </div>
   </div>

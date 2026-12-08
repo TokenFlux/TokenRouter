@@ -225,7 +225,7 @@
                         'dropdown-item justify-between',
                         isForcedVisibleColumn(col.key)
                           ? 'cursor-not-allowed text-gray-400 hover:bg-transparent dark:text-gray-500 dark:hover:bg-transparent'
-                          : 'text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-dark-700',
+                          : 'text-gray-700 hover:bg-surface-hover dark:text-gray-300',
                       ]"
                       :title="
                         isForcedVisibleColumn(col.key) ? t('admin.users.columnAlwaysVisible') : ''
@@ -405,7 +405,7 @@
                     data-icon-trigger
                     v-for="g in getUserGroups(row).exclusive"
                     :key="g.id"
-                    class="dropdown-item-sm hover:bg-primary-50 hover:text-primary-600 dark:text-dark-200 dark:hover:bg-primary-900/30 dark:hover:text-primary-400"
+                    class="dropdown-item-sm hover:bg-surface-hover hover:text-gray-900 dark:text-dark-200 dark:hover:text-white"
                     @click.stop="openGroupReplace(row, g)"
                   >
                     <Icon name="swap" size="xs" class="h-3.5 w-3.5 flex-shrink-0 opacity-50" />
@@ -465,7 +465,7 @@
             </div>
             <span
               v-else
-              class="inline-flex items-center gap-1.5 rounded-compact bg-gray-50 px-2 py-1 text-xs text-gray-400 dark:bg-dark-700/50 dark:text-dark-500"
+              class="inline-flex items-center gap-1.5 rounded-compact bg-surface-subtle px-2 py-1 text-xs text-gray-400 dark:text-dark-500"
             >
               <Icon name="ban" size="xs" class="h-3.5 w-3.5" />
               <span>{{ t('admin.users.noSubscription') }}</span>
@@ -475,10 +475,7 @@
           <template #cell-balance="{ value, row }">
             <div class="flex items-center gap-2">
               <div class="group relative">
-                <button
-                  class="font-medium text-gray-900 underline decoration-dashed decoration-gray-300 underline-offset-4 transition-colors hover:text-primary-600 dark:text-white dark:decoration-dark-500 dark:hover:text-primary-400"
-                  @click="handleBalanceHistory(row)"
-                >
+                <button class="font-medium text-link" @click="handleBalanceHistory(row)">
                   {{ formatBalanceAmount(value) }}
                 </button>
 
@@ -516,7 +513,7 @@
               <div class="usage-sort-trigger relative">
                 <button
                   type="button"
-                  class="flex items-center gap-1 rounded-compact px-1 py-0.5 transition-colors hover:bg-gray-200 dark:hover:bg-dark-700"
+                  class="flex items-center gap-1 rounded-compact px-1 py-0.5 transition-colors hover:bg-surface-hover"
                   :class="
                     usageSort && usageSort.key === usageKey
                       ? 'text-primary-600 dark:text-primary-400'
@@ -554,7 +551,7 @@
                       v-for="metric in ['today', 'total'] as const"
                       :key="metric"
                       type="button"
-                      class="flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-xs normal-case tracking-normal hover:bg-gray-100 dark:hover:bg-dark-700"
+                      class="flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-xs normal-case tracking-normal hover:bg-surface-hover"
                       :class="
                         isUsageSortActive(usageKey, metric)
                           ? 'font-medium text-primary-600 dark:text-primary-400'
@@ -660,7 +657,7 @@
             <div class="flex items-center gap-1">
               <button
                 @click="handleEdit(row)"
-                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-dark-700 dark:hover:text-primary-400"
+                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
               >
                 <Icon name="edit" size="sm" />
                 <span class="text-xs">{{ t('common.edit') }}</span>
@@ -685,10 +682,9 @@
 
               <button
                 @click="openActionMenu(row, $event)"
-                class="action-menu-trigger flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-dark-700 dark:hover:text-white"
+                class="action-menu-trigger flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
                 :class="{
-                  'bg-gray-100 text-gray-900 dark:bg-dark-700 dark:text-white':
-                    activeMenuId === row.id,
+                  'bg-surface-hover text-gray-900 dark:text-white': activeMenuId === row.id,
                 }"
               >
                 <Icon name="more" size="sm" />

@@ -1,9 +1,6 @@
 <template>
   <div class="space-y-4">
-    <section
-      data-testid="profile-overview-hero"
-      class="card overflow-hidden border border-primary-100/80 bg-gradient-to-br from-primary-50 via-white to-amber-50/70 dark:border-primary-900/40 dark:from-primary-950/40 dark:via-dark-900 dark:to-dark-950"
-    >
+    <section data-testid="profile-overview-hero" class="card overflow-hidden">
       <div class="px-6 py-6 md:px-8">
         <div class="flex flex-col gap-6 lg:flex-row lg:items-start">
           <UserAvatar
@@ -19,7 +16,7 @@
                 <h2 class="truncate text-2xl font-semibold text-gray-900 dark:text-white">
                   {{ displayName }}
                 </h2>
-                <span :class="['badge', user?.role === 'admin' ? 'badge-primary' : 'badge-gray']">
+                <span class="badge badge-gray">
                   {{ user?.role === 'admin' ? t('profile.administrator') : t('profile.user') }}
                 </span>
                 <span
@@ -40,7 +37,7 @@
                   <span
                     v-for="hint in sourceHints"
                     :key="hint.key"
-                    class="inline-flex items-center gap-1 rounded-full bg-white/80 px-3 py-1 ring-1 ring-primary-100 dark:bg-dark-900/70 dark:ring-primary-900/40"
+                    class="inline-flex items-center gap-1 rounded-full border border-black/6 bg-surface-subtle px-3 py-1 dark:border-dark-700"
                   >
                     <Icon name="link" size="sm" />
                     {{ hint.text }}
@@ -98,7 +95,7 @@
 
             <!-- The separator follows the layout, becoming horizontal for stacked controls and vertical for adjacent controls. -->
             <div
-              class="h-px w-full bg-gray-100 dark:bg-dark-700 md:h-auto md:w-px md:self-stretch xl:h-px xl:w-full xl:self-auto"
+              class="h-px w-full bg-surface-strong md:h-auto md:w-px md:self-stretch xl:h-px xl:w-full xl:self-auto"
             />
 
             <ProfileEditForm
@@ -133,7 +130,7 @@
             <div
               v-for="hint in sourceHints"
               :key="hint.key"
-              class="flex items-start gap-3 rounded-surface border border-gray-100 bg-gray-50/80 px-4 py-3 text-sm text-gray-600 dark:border-dark-700 dark:bg-dark-900/30 dark:text-gray-300"
+              class="flex items-start gap-3 rounded-surface border border-gray-100 bg-surface-subtle px-4 py-3 text-sm text-gray-600 dark:border-dark-700 dark:text-gray-300"
             >
               <Icon name="link" size="sm" class="mt-0.5 text-gray-400 dark:text-gray-500" />
               <span>{{ hint.text }}</span>

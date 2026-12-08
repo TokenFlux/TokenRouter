@@ -25,7 +25,7 @@
               'rounded-control px-3 py-1.5 text-sm font-medium transition-colors',
               codes.includes(code.value)
                 ? 'bg-red-100 text-red-700 ring-1 ring-red-500 dark:bg-red-900/30 dark:text-red-400'
-                : 'bg-white text-gray-600 ring-1 ring-gray-200 hover:bg-gray-100 dark:bg-dark-700 dark:text-gray-400 dark:ring-dark-600 dark:hover:bg-dark-600',
+                : 'bg-surface text-gray-600 ring-1 ring-gray-200 hover:bg-surface-hover dark:text-gray-400 dark:ring-dark-600',
             ]"
             @click="toggleCode(code.value)"
           >

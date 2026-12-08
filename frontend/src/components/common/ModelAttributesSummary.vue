@@ -272,7 +272,7 @@ const dividerClass = computed(() =>
  * surface variant.
  */
 const chipClass = computed(() =>
-  isTooltip.value ? 'bg-white/5 dark:bg-dark-800' : 'bg-gray-50 dark:bg-dark-800',
+  isTooltip.value ? 'bg-white/5 dark:bg-surface-subtle' : 'bg-surface-subtle',
 )
 /**
  * checkClass selects the green supported state color for the current summary surface

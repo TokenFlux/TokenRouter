@@ -1014,9 +1014,9 @@ onUnmounted(() => {
 
 .date-picker-dropdown {
   @apply fixed z-tooltip flex flex-col;
-  @apply bg-white dark:bg-dark-900;
+  @apply bg-surface;
   @apply rounded-surface;
-  @apply border border-primary-900/10 dark:border-dark-600;
+  @apply border border-black/8 dark:border-dark-600;
   @apply shadow-lg shadow-black/10 dark:shadow-black/30;
   @apply overflow-y-auto;
 }
@@ -1031,7 +1031,7 @@ onUnmounted(() => {
 */
 .date-picker-presets {
   @apply flex flex-wrap gap-1 p-2;
-  @apply border-b border-primary-900/10 dark:border-dark-600;
+  @apply border-b border-black/6 dark:border-dark-700;
   @apply sm:w-36 sm:shrink-0 sm:flex-col sm:flex-nowrap sm:gap-0 sm:border-b-0 sm:border-r;
 }
 
@@ -1040,23 +1040,20 @@ onUnmounted(() => {
 }
 
 .date-picker-preset-group + .date-picker-preset-group {
-  @apply sm:mt-1 sm:border-t sm:border-primary-900/10 sm:pt-1 sm:dark:border-dark-700;
+  @apply sm:mt-1 sm:border-t sm:border-black/6 sm:pt-1 sm:dark:border-dark-700;
 }
 
 .date-picker-preset {
   @apply flex items-center justify-between gap-2 rounded-control px-2.5 py-1.5 text-left text-sm;
   @apply text-gray-700 dark:text-gray-300;
-  @apply hover:bg-gray-100 dark:hover:bg-dark-800 dark:hover:text-primary-500;
+  @apply hover:bg-surface-hover dark:hover:text-white;
   @apply transition-colors duration-fast;
-  @apply max-sm:border max-sm:border-primary-900/10 max-sm:dark:border-dark-600;
+  @apply max-sm:border max-sm:border-black/8 max-sm:dark:border-dark-600;
 }
 
 .date-picker-preset-active {
-  /*
-    Selected presets share Select colors: a pale gray surface in light mode and a
-    tinted brand surface in dark mode.
-  */
-  @apply bg-gray-100 text-primary-700 dark:bg-primary-500/8 dark:text-primary-500 dark:hover:bg-primary-500/8;
+  /* Selected presets share the unified tinted brand selection surface across both themes. */
+  @apply bg-primary-100 text-primary-700 hover:bg-primary-100 dark:bg-primary-500/8 dark:text-primary-500 dark:hover:bg-primary-500/8;
   @apply font-medium;
 }
 
@@ -1077,7 +1074,7 @@ onUnmounted(() => {
 }
 
 .date-picker-nav {
-  @apply text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:text-dark-300 dark:hover:bg-dark-800 dark:hover:text-dark-50;
+  @apply text-gray-500 hover:bg-surface-hover hover:text-gray-900 dark:text-dark-300 dark:hover:text-dark-50;
   @apply transition-colors duration-fast;
   @apply disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent;
 }
@@ -1118,7 +1115,7 @@ onUnmounted(() => {
 .date-picker-day {
   @apply relative flex h-9 w-9 items-center justify-center rounded-control text-sm tabular-nums;
   @apply text-gray-700 dark:text-gray-300;
-  @apply hover:bg-gray-100 dark:hover:bg-dark-800;
+  @apply hover:bg-surface-hover;
   @apply transition-colors duration-fast;
   @apply disabled:cursor-not-allowed disabled:text-gray-300 disabled:hover:bg-transparent dark:disabled:text-dark-600;
 }
@@ -1145,7 +1142,7 @@ onUnmounted(() => {
 
 .date-picker-actions {
   @apply flex flex-wrap items-center justify-between gap-2 px-3 py-2.5;
-  @apply border-t border-primary-900/10 dark:border-dark-600;
+  @apply border-t border-black/6 dark:border-dark-700;
 }
 
 .date-picker-summary {

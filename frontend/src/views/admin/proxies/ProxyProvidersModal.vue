@@ -5,15 +5,18 @@
     width="normal"
     @close="emit('close')"
   >
-    <div v-if="!loading && providers.length === 0" class="py-6 text-center text-sm text-gray-500">
-      {{ t('admin.proxies.providersEmpty') }}
-    </div>
+    <EmptyState
+      v-if="!loading && providers.length === 0"
+      compact
+      icon-name="server"
+      :title="t('admin.proxies.providersEmpty')"
+    />
     <div v-else class="max-h-80 overflow-auto">
       <table
         :aria-busy="loading"
         class="min-w-full divide-y divide-gray-200 text-sm dark:divide-dark-700"
       >
-        <thead class="bg-gray-50 text-xs text-gray-500 dark:bg-dark-800 dark:text-dark-400">
+        <thead class="bg-surface text-xs text-gray-500 dark:text-dark-400">
           <tr>
             <th class="px-4 py-2 text-left">{{ t('admin.proxies.providerName') }}</th>
             <th class="px-4 py-2 text-left">{{ t('admin.providers.columns.platformType') }}</th>
@@ -21,11 +24,8 @@
           </tr>
         </thead>
         <TableSkeletonBody v-if="loading" :columns="3" cell-class="px-3 py-2" />
-        <tbody
-          v-else
-          class="divide-y divide-gray-200 bg-white dark:divide-dark-700 dark:bg-dark-900"
-        >
-          <tr v-for="provider in providers" :key="provider.id">
+        <tbody v-else class="divide-y divide-gray-200 bg-surface dark:divide-dark-700">
+          <tr v-for="provider in providers" :key="provider.id" class="hover:bg-surface-hover">
             <td class="px-4 py-2 font-medium text-gray-900 dark:text-white">
               {{ provider.name }}
             </td>
@@ -52,6 +52,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
 import PlatformTypeBadge from '@/components/common/PlatformTypeBadge.vue'
 import TableSkeletonBody from '@/components/common/TableSkeletonBody.vue'
 import type { ProxyProviderSummary } from '@/api/admin/proxies.types'

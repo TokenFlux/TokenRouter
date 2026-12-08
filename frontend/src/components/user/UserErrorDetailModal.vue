@@ -102,7 +102,7 @@
           t('usage.errors.detail.responseBody')
         }}</span>
         <pre
-          class="mt-1 overflow-auto max-h-[40vh] whitespace-pre-wrap break-all rounded-surface bg-gray-50 dark:bg-dark-900 border border-gray-200 dark:border-dark-700 p-3 text-xs text-gray-800 dark:text-dark-200"
+          class="mt-1 overflow-auto max-h-[40vh] whitespace-pre-wrap break-all rounded-surface bg-surface-subtle border border-gray-200 dark:border-dark-700 p-3 text-xs text-gray-800 dark:text-dark-200"
           >{{ detail.error_body }}</pre>
       </div>
     </div>

@@ -241,14 +241,80 @@ test('UI rules exclude documentation and enforce radius values', () => {
   )
   assert.deepEqual(
     checkTailwindConfig(
-      "export default {borderRadius: {control: 'var(--radius-control)'}, maxHeight: {menu: 'var(--max-h-menu)'}}",
+      "export default {borderRadius: {control: 'var(--radius-control)'}, maxHeight: {menu: 'var(--max-h-menu)'}, colors: {ink: {DEFAULT: 'rgb(var(--ink-primary-rgb) / <alpha-value>)'}, surface: {DEFAULT: 'rgb(var(--surface-base-rgb) / <alpha-value>)'}, dark: {900: '#0F0F10'}}}",
     ),
     [],
   )
-  assert.equal(
-    checkTailwindConfig("export default {borderRadius: {sm:'2px'}, maxHeight: {menu:'20rem'}}")
-      .length,
-    2,
+  assert.deepEqual(
+    checkTailwindConfig(
+      "export default {borderRadius: {sm:'2px'}, maxHeight: {menu:'20rem'}, colors: {ink: {DEFAULT: '#18181B'}, surface: {DEFAULT: '#ffffff'}, dark: {900: '#0F0F10', 950: '#141416'}}}",
+    ).map((issue) => issue.ruleId),
+    [
+      'legacy-radius-key',
+      'literal-max-height-key',
+      'literal-surface-color-key',
+      'literal-ink-color-key',
+      'legacy-dark-950-key',
+    ],
+  )
+})
+
+// Ink token checks reject fractional text-primary-900 opacities and off-token
+// neutral text ramps while accepting semantic ink utilities and exempted brand swatches.
+test('UI rules enforce semantic ink tokens and reject legacy primary-900 opacity variants', () => {
+  const vueSource = `<template>
+  <p class="text-ink text-ink-ui text-ink-secondary text-ink-muted placeholder:text-ink-muted"></p>
+  <p class="text-primary-900/80 placeholder:text-primary-900/45"></p>
+  <p class="text-slate-600 dark:text-zinc-400"></p>
+  <p class="text-zinc-800"><!-- check-ui-allow: intentional third-party brand swatch --></p>
+</template>`
+  assert.deepEqual(
+    checkUI(vueSource, 'InkFixture.vue').map((issue) => issue.ruleId),
+    [
+      'legacy-primary-900-opacity',
+      'legacy-primary-900-opacity',
+      'off-token-neutral-text',
+      'off-token-neutral-text',
+    ],
+  )
+})
+
+// Surface token checks reject retired dark-950 spellings, off-token neutral ramps,
+// fragmented neutral opacities, and raw neutral CSS surface backgrounds while
+// allowing semantic surface utilities, brand hues, and explicitly exempted lines.
+test('UI rules enforce unified surface tokens and allow semantic or chromatic backgrounds', () => {
+  const vueSource = `<template>
+  <div class="bg-surface hover:bg-surface-hover bg-surface/85 dark:bg-primary-500/8"></div>
+  <div class="dark:bg-dark-950"></div>
+  <div class="dark:bg-slate-900 dark:hover:bg-gray-700 dark:bg-black/50"></div>
+  <div class="bg-slate-50 hover:bg-zinc-100"></div>
+  <div class="bg-gray-50/70 dark:bg-dark-800/40"></div>
+  <div class="bg-zinc-100"><!-- check-ui-allow: intentional third-party brand swatch --></div>
+</template>
+<style scoped>
+.semantic { background-color: var(--surface-base); }
+.brand { background-color: #12a7e8; }
+.scrollbar { background-color: rgba(161, 161, 170, 0.45); }
+.raw-hex { background-color: #0f0f10; }
+.raw-rgb { background-color: rgb(249 250 251); }
+.raw-white { background-color: white; }
+.raw-allowed { background-color: white; /* check-ui-allow: masked checkmark icon */ }
+</style>`
+  assert.deepEqual(
+    checkUI(vueSource, 'SurfaceFixture.vue').map((issue) => issue.ruleId),
+    [
+      'legacy-dark-950',
+      'off-token-dark-neutral-bg',
+      'off-token-dark-neutral-bg',
+      'off-token-dark-neutral-bg',
+      'off-token-light-neutral-bg',
+      'off-token-light-neutral-bg',
+      'fragmented-neutral-opacity',
+      'fragmented-neutral-opacity',
+      'raw-surface-bg-color',
+      'raw-surface-bg-color',
+      'raw-surface-bg-color',
+    ],
   )
 })
 

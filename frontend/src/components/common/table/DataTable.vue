@@ -15,7 +15,7 @@
       <div
         v-for="i in 5"
         :key="i"
-        class="rounded-surface border border-gray-200 bg-white p-4 dark:border-dark-700 dark:bg-dark-900"
+        class="rounded-surface border border-black/8 bg-surface p-4 dark:border-dark-600"
         data-loading-skeleton
         aria-hidden="true"
       >
@@ -42,7 +42,7 @@
           </div>
           <div
             v-if="hasActionsColumn"
-            class="flex items-center gap-1 border-t border-gray-200 pt-3 dark:border-dark-700"
+            class="flex items-center gap-1 border-t border-black/6 pt-3 dark:border-dark-700"
           >
             <Skeleton v-for="action in loadingActionCount" :key="action" :width="36" :height="36" />
           </div>
@@ -52,15 +52,10 @@
 
     <template v-else-if="!data || data.length === 0">
       <div
-        class="rounded-surface border border-gray-200 bg-white p-12 text-center dark:border-dark-700 dark:bg-dark-900"
+        class="rounded-surface border border-black/8 bg-surface p-10 text-center dark:border-dark-600"
       >
         <slot name="empty">
-          <div class="flex flex-col items-center">
-            <Icon name="inbox" size="xl" class="mb-4 h-12 w-12 text-gray-400 dark:text-dark-500" />
-            <p class="text-lg font-medium text-gray-900 dark:text-gray-100">
-              {{ t('empty.noData') }}
-            </p>
-          </div>
+          <EmptyState compact :title="t('empty.noData')" class="py-0" />
         </slot>
       </div>
     </template>
@@ -82,10 +77,10 @@
       <div
         v-for="(row, index) in sortedData"
         :key="resolveRowKey(row, index)"
-        class="rounded-surface border border-gray-200 bg-white p-4 dark:border-dark-700 dark:bg-dark-900"
+        class="rounded-surface border border-black/8 bg-surface p-4 dark:border-dark-600"
         :class="{
           'cursor-pointer': clickableRows,
-          'border-primary-300 bg-primary-50/40 dark:border-primary-700 dark:bg-primary-900/10':
+          'border-primary-300 bg-surface-selected dark:border-primary-700':
             selectable && isRowSelected(row, index),
         }"
         @click="clickableRows && emit('rowClick', row)"
@@ -123,7 +118,7 @@
               </slot>
             </div>
           </div>
-          <div v-if="hasActionsColumn" class="border-t border-gray-200 pt-3 dark:border-dark-700">
+          <div v-if="hasActionsColumn" class="border-t border-black/6 pt-3 dark:border-dark-700">
             <slot
               name="cell-actions"
               :row="row"
@@ -150,8 +145,8 @@
     @dragenter="handleTableDragOver"
     @dragleave="handleTableDragLeave"
   >
-    <table class="w-full min-w-max divide-y divide-gray-200 dark:divide-dark-700">
-      <thead class="table-header bg-gray-50 dark:bg-dark-900">
+    <table class="w-full min-w-max divide-y divide-black/6 dark:divide-dark-700">
+      <thead class="table-header bg-surface">
         <tr>
           <th v-if="selectable" scope="col" class="sticky-header-cell table-selection-cell py-2">
             <input
@@ -174,9 +169,9 @@
             :style="{ width: column.width }"
             :aria-sort="column.sortable ? getColumnAriaSort(column.key) : undefined"
             :class="[
-              'sticky-header-cell py-2 text-left text-xs font-medium tracking-wider text-gray-500 dark:text-dark-300',
+              'sticky-header-cell py-2 text-left text-xs font-medium tracking-wider text-ink-secondary',
               getColumnLayoutClass(column),
-              { 'cursor-pointer hover:bg-gray-100 dark:hover:bg-dark-700': column.sortable },
+              { 'cursor-pointer hover:bg-surface-hover': column.sortable },
               {
                 'opacity-50': draggingColumn === column.key,
                 'column-drop-before':
@@ -240,9 +235,7 @@
           </th>
         </tr>
       </thead>
-      <tbody
-        class="table-body divide-y divide-gray-200 bg-white dark:divide-dark-700 dark:bg-dark-900"
-      >
+      <tbody class="table-body divide-y divide-black/6 bg-surface dark:divide-dark-700">
         <!-- Loading cells retain the same column order, sticky positions, and padding as data cells. -->
         <tr v-if="loading" v-for="i in 5" :key="i" aria-hidden="true" data-loading-skeleton>
           <td v-if="selectable" class="table-selection-cell py-3">
@@ -286,19 +279,10 @@
         <tr v-else-if="!data || data.length === 0">
           <td
             :colspan="tableColumnCount"
-            :class="['py-12 text-center text-gray-500 dark:text-dark-400', getColumnLayoutClass()]"
+            :class="['py-10 text-center text-gray-500 dark:text-dark-400', getColumnLayoutClass()]"
           >
             <slot name="empty">
-              <div class="flex flex-col items-center">
-                <Icon
-                  name="inbox"
-                  size="xl"
-                  class="mb-4 h-12 w-12 text-gray-400 dark:text-dark-500"
-                />
-                <p class="text-lg font-medium text-gray-900 dark:text-gray-100">
-                  {{ t('empty.noData') }}
-                </p>
-              </div>
+              <EmptyState compact :title="t('empty.noData')" class="py-0" />
             </slot>
           </td>
         </tr>
@@ -317,10 +301,10 @@
             :data-row-id="resolveRowKey(item.row, item.index)"
             :data-index="item.index"
             :ref="item.measure ? measureElement : undefined"
-            class="hover:bg-gray-50 dark:hover:bg-dark-800"
+            class="hover:bg-surface-hover"
             :class="{
               'cursor-pointer': clickableRows,
-              'bg-primary-50/40 dark:bg-primary-900/10':
+              'table-row-selected bg-surface-selected':
                 selectable && isRowSelected(item.row, item.index),
             }"
             @click="clickableRows && emit('rowClick', item.row)"
@@ -388,6 +372,7 @@ import {
 import { useI18n } from 'vue-i18n'
 import type { Column } from './types'
 import Icon from '@/components/icons/Icon.vue'
+import EmptyState from '../EmptyState.vue'
 import Skeleton from '../Skeleton.vue'
 import { TABLE_DESKTOP_MEDIA_QUERY } from '@/constants/layout'
 import { useTableColumnOrder } from '@/components/common/table/useTableColumnOrder'
@@ -1397,7 +1382,7 @@ defineExpose({
 
 /* Drag handles match the sort indicator height. */
 .column-drag-handle {
-  @apply inline-flex h-5 w-4 shrink-0 cursor-grab items-center justify-center rounded-compact text-gray-400 hover:text-primary-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 active:cursor-grabbing dark:text-dark-400 dark:hover:text-primary-400;
+  @apply inline-flex h-5 w-4 shrink-0 cursor-grab items-center justify-center rounded-compact text-gray-400 hover:text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 active:cursor-grabbing dark:text-dark-400 dark:hover:text-white;
 }
 
 .column-drop-before {
@@ -1408,16 +1393,12 @@ defineExpose({
   box-shadow: inset -3px 0 0 theme('colors.primary.500');
 }
 
-/* Sticky headers cover scrolling body rows. */
+/* Sticky headers cover scrolling body rows using the shared primary surface token. */
 .table-wrapper .table-header {
   position: sticky;
   top: 0;
   z-index: 200; /* check-ui-allow: Table-local header and sticky-column stacking. */
-  background-color: rgb(249 250 251);
-}
-
-.dark .table-wrapper .table-header {
-  background-color: rgb(15 15 16);
+  background-color: var(--surface-base);
 }
 
 /* Body rows remain below the sticky header. */
@@ -1426,16 +1407,16 @@ defineExpose({
   z-index: 0; /* check-ui-allow: Table-local stacking. */
 }
 
-/* Header cells remain at the wrapper top. */
+/* Header cells remain at the wrapper top and follow the unified hover surface when sortable. */
 .sticky-header-cell {
   position: sticky;
   top: 0;
   z-index: 210; /* Above table body content. */ /* check-ui-allow: Table-local stacking. */
-  background-color: rgb(249 250 251);
+  background-color: var(--surface-base);
 }
 
-.dark .sticky-header-cell {
-  background-color: rgb(15 15 16);
+.sticky-header-cell.cursor-pointer:hover {
+  background-color: var(--surface-hover);
 }
 
 /* Shared sticky column positioning. */
@@ -1459,22 +1440,17 @@ defineExpose({
   z-index: 220; /* Above ordinary headers and sticky body columns. */ /* check-ui-allow: Table-local stacking. */
 }
 
-/* Sticky body cells use an opaque background. */
+/* Sticky body cells use opaque surface tokens so scrolled cells stay covered across normal, selected, and hover states. */
 tbody .sticky-col {
-  background-color: white;
+  background-color: var(--surface-base);
 }
 
-.dark tbody .sticky-col {
-  background-color: rgb(15 15 16);
+tbody tr.table-row-selected .sticky-col {
+  background-color: var(--surface-selected);
 }
 
-/* Sticky cells follow the containing row hover state. */
 tbody tr:hover .sticky-col {
-  background-color: rgb(249 250 251);
-}
-
-.dark tbody tr:hover .sticky-col {
-  background-color: rgb(23 23 26);
+  background-color: var(--surface-hover);
 }
 
 /* Thin separators mark the edges of sticky columns. */

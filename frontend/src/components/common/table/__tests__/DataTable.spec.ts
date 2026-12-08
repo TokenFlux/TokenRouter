@@ -521,4 +521,39 @@ describe('DataTable', () => {
 
     expect(wrapper.emitted('update:selectedKeys')?.at(-1)?.[0]).toEqual([99, 1, 2])
   })
+
+  // A desktop table renders with one selected row and one unselected row. Header and body
+  // sections must share the primary surface class, while the selected row marks itself for
+  // sticky-column selected-surface styling.
+  it('applies unified primary and selected surface classes to desktop table rows', () => {
+    stubDesktopMatchMedia()
+    const wrapper = mount(DataTable, {
+      props: {
+        columns: [
+          { key: 'name', label: 'Name', sortable: true },
+          { key: 'actions', label: 'Actions' },
+        ],
+        data: [
+          { id: 1, name: 'Selected Row' },
+          { id: 2, name: 'Default Row' },
+        ],
+        rowKey: 'id',
+        selectable: true,
+        selectedKeys: [1],
+      },
+    })
+
+    expect(wrapper.get('thead').classes()).toContain('bg-surface')
+    expect(wrapper.get('tbody').classes()).toContain('bg-surface')
+    const rows = wrapper.findAll('tbody tr')
+    expect(rows[0].classes()).toEqual(
+      expect.arrayContaining([
+        'hover:bg-surface-hover',
+        'table-row-selected',
+        'bg-surface-selected',
+      ]),
+    )
+    expect(rows[1].classes()).not.toContain('table-row-selected')
+    expect(rows[1].classes()).not.toContain('bg-surface-selected')
+  })
 })

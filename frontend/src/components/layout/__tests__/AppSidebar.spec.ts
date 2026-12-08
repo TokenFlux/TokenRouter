@@ -138,7 +138,7 @@ describe('AppSidebar layout controls', () => {
         'inset-x-0',
         'bottom-0',
         'top-[var(--header-h)]',
-        'bg-black/50',
+        'bg-[var(--overlay-bg)]',
         'lg:hidden',
       ]),
     )
@@ -197,24 +197,20 @@ describe('AppSidebar layout controls', () => {
 })
 
 describe('AppSidebar styling', () => {
-  // Navigation labels need opaque foreground colors in both themes. The stronger
-  // muted text override applies specifically to the light document root selector.
-  it('uses opaque labels and a light-only muted text override', () => {
+  // Navigation labels use the semantic UI-chrome ink token in both themes. The light-only
+  // compatibility bridge maps muted gray-500 text onto the secondary ink variable.
+  it('uses semantic chrome ink labels and the light-only secondary ink bridge', () => {
     const tokens = cssRules(styles, '.sidebar-link').flatMap(applyTokens)
-    expect(tokens).toEqual(expect.arrayContaining(['text-primary-900', 'dark:text-dark-100']))
+    expect(tokens).toEqual(expect.arrayContaining(['text-ink-ui']))
+    // check-ui-allow: negative regression assertion checks retired token absence
     expect(tokens).not.toContain('text-primary-900/75')
-    const lightRules: postcss.Rule[] = []
+    const lightBridgeColors: string[] = []
     styles.walkRules((rule) => {
-      if (/^html:not\(\.dark\)\s+:is\(/.test(rule.selector)) lightRules.push(rule)
+      if (rule.selector.trim() === ':where(html:not(.dark)) .text-gray-500') {
+        lightBridgeColors.push(...declarations(rule, 'color'))
+      }
     })
-    expect(
-      lightRules.some(
-        (rule) =>
-          rule.selector.includes('.text-gray-500') &&
-          rule.selector.includes('.text-primary-900\\/65') &&
-          declarations(rule, 'color').includes('#426177'),
-      ),
-    ).toBe(true)
+    expect(lightBridgeColors).toContain('var(--ink-secondary)')
   })
 
   // Uploaded SVG icons may carry their own fills and strokes. Their wrapper

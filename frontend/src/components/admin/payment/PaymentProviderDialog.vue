@@ -83,8 +83,8 @@
               :class="[
                 'rounded-control border px-2.5 py-1 text-xs font-medium transition',
                 isTypeSelected(pt.value)
-                  ? 'border-primary-500/60 bg-primary-50 text-primary-700 dark:border-primary-500/15 dark:bg-primary-500/8 dark:text-primary-500'
-                  : 'border-gray-300 bg-white text-gray-600 hover:border-gray-400 hover:bg-gray-50 dark:border-dark-600 dark:bg-dark-950 dark:text-gray-300 dark:hover:border-dark-500',
+                  ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
+                  : 'border-gray-300 bg-surface text-gray-600 hover:border-gray-400 hover:bg-surface-hover dark:border-dark-600 dark:text-gray-300 dark:hover:border-dark-500',
               ]"
             >
               {{ pt.label }}
@@ -155,7 +155,7 @@
             <template #trigger>
               <button
                 type="button"
-                class="inline-flex rounded-compact text-gray-400 transition-colors hover:text-primary-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-gray-500 dark:hover:text-primary-400"
+                class="inline-flex rounded-compact text-gray-400 transition-colors hover:text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-gray-500 dark:hover:text-white"
                 :aria-label="t('admin.settings.payment.paymentGuideTrigger')"
                 :title="t('admin.settings.payment.paymentGuideTrigger')"
               >
@@ -279,8 +279,8 @@
                 :class="[
                   'rounded-control border px-2.5 py-1 text-xs font-medium transition',
                   isInfiniPayMethodSelected(method.value)
-                    ? 'border-primary-500/60 bg-primary-50 text-primary-700 dark:border-primary-500/15 dark:bg-primary-500/8 dark:text-primary-500'
-                    : 'border-gray-300 bg-white text-gray-600 hover:border-gray-400 hover:bg-gray-50 dark:border-dark-600 dark:bg-dark-950 dark:text-gray-300 dark:hover:border-dark-500',
+                    ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
+                    : 'border-gray-300 bg-surface text-gray-600 hover:border-gray-400 hover:bg-surface-hover dark:border-dark-600 dark:text-gray-300 dark:hover:border-dark-500',
                 ]"
               >
                 {{ t(method.labelKey) }}
@@ -306,7 +306,7 @@
                 :placeholder="defaultBaseUrl"
               />
               <span
-                class="inline-flex items-center whitespace-nowrap rounded-r-control border border-gray-300 bg-gray-50 px-3 text-xs text-gray-500 dark:border-dark-600 dark:bg-dark-700 dark:text-gray-400"
+                class="inline-flex items-center whitespace-nowrap rounded-r-control border border-gray-300 bg-surface-subtle px-3 text-xs text-gray-500 dark:border-dark-600 dark:text-gray-400"
                 >{{ callbackPaths.notifyUrl }}</span
               >
             </div>
@@ -324,7 +324,7 @@
                 :placeholder="defaultBaseUrl"
               />
               <span
-                class="inline-flex items-center whitespace-nowrap rounded-r-control border border-gray-300 bg-gray-50 px-3 text-xs text-gray-500 dark:border-dark-600 dark:bg-dark-700 dark:text-gray-400"
+                class="inline-flex items-center whitespace-nowrap rounded-r-control border border-gray-300 bg-surface-subtle px-3 text-xs text-gray-500 dark:border-dark-600 dark:text-gray-400"
                 >{{ callbackPaths.returnUrl }}</span
               >
             </div>

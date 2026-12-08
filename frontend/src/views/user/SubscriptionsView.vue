@@ -60,7 +60,7 @@
       <div v-else-if="planChains.length === 0" class="card">
         <EmptyState :title="t('userSubscriptions.noActiveSubscriptions')">
           <template #icon>
-            <Icon name="creditCard" class="empty-state-icon h-10 w-10" />
+            <Icon name="creditCard" size="lg" class="empty-state-icon" />
           </template>
         </EmptyState>
       </div>
@@ -179,7 +179,7 @@
                 <span
                   v-for="group in chain.plan.applicable_groups"
                   :key="group.id"
-                  class="rounded-compact bg-gray-100 px-2 py-0.5 text-xs text-gray-700 dark:bg-dark-700 dark:text-dark-200"
+                  class="rounded-compact bg-surface-strong px-2 py-0.5 text-xs text-gray-700 dark:text-dark-200"
                 >
                   {{ group.name || `#${group.id}` }}
                 </span>
@@ -218,9 +218,7 @@
                     </span>
                   </span>
                 </div>
-                <div
-                  class="relative mt-2 h-1.5 overflow-hidden rounded-full bg-gray-100 dark:bg-dark-700"
-                >
+                <div class="relative mt-2 h-1.5 overflow-hidden rounded-full bg-surface-strong">
                   <div
                     class="absolute inset-y-0 left-0 rounded-full transition-[width,background-color] duration-layout"
                     :class="getProgressBarClass(window.used, window.limit)"

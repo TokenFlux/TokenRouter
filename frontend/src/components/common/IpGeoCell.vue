@@ -1,10 +1,6 @@
 <template>
   <div v-if="entry.status === 'idle'" class="mt-0.5 text-xs">
-    <button
-      type="button"
-      class="text-primary-600 underline decoration-dashed underline-offset-2 hover:text-primary-700 dark:text-primary-400 dark:hover:text-primary-300"
-      @click="handleFetch"
-    >
+    <button type="button" class="text-link decoration-dashed" @click="handleFetch">
       {{ t('usage.ipGeo.fetch') }}
     </button>
   </div>
@@ -26,7 +22,7 @@
     </button>
     <button
       type="button"
-      class="text-gray-400 hover:text-primary-600 dark:hover:text-primary-400"
+      class="text-gray-400 hover:text-gray-700 dark:hover:text-dark-200"
       :title="t('usage.ipGeo.refreshTitle')"
       @click="handleRefresh"
     >

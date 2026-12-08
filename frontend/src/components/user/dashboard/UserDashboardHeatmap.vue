@@ -46,7 +46,7 @@
         <template v-if="loading && days.length === 0">
           <div
             aria-hidden="true"
-            class="h-4 w-8 animate-pulse rounded-compact bg-gray-200 dark:bg-dark-700 motion-reduce:animate-none"
+            class="h-4 w-8 animate-pulse rounded-compact bg-surface-strong motion-reduce:animate-none"
             :style="{ gridColumn: 2, gridRow: 1 }"
           ></div>
           <div
@@ -54,7 +54,7 @@
             :key="`loading-${cell}`"
             data-testid="heatmap-skeleton-cell"
             aria-hidden="true"
-            class="heatmap-cell h-3 w-3 animate-pulse bg-gray-200 dark:bg-dark-700 motion-reduce:animate-none"
+            class="heatmap-cell h-3 w-3 animate-pulse bg-surface-strong motion-reduce:animate-none"
             :style="{ gridColumn: Math.floor((cell - 1) / 7) + 2, gridRow: ((cell - 1) % 7) + 2 }"
           ></div>
         </template>
@@ -175,7 +175,7 @@ const FALLBACK_WEEKS = 53
 // LEVEL_CLASSES maps zero usage and four increasing token-volume bands to matching light and
 // dark cell colors.
 const LEVEL_CLASSES = [
-  'bg-gray-100 dark:bg-dark-700',
+  'bg-surface-hover dark:bg-surface-strong',
   'bg-green-200 dark:bg-green-800',
   'bg-green-300 dark:bg-green-600',
   'bg-green-500 dark:bg-green-400',
@@ -438,7 +438,7 @@ const waveDelay = (weekIndex: number): string => {
 // the initial entrance animation.
 const cellClasses = (day: HeatmapDay) => {
   if (day.future) return 'invisible'
-  if (loading.value) return 'animate-pulse bg-gray-200 dark:bg-dark-700 motion-reduce:animate-none'
+  if (loading.value) return 'animate-pulse bg-surface-strong motion-reduce:animate-none'
   return [
     levelClass(day.level),
     'heatmap-cell-interactive',

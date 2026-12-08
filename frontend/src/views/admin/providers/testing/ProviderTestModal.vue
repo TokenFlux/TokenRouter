@@ -11,7 +11,7 @@
       <!-- The provider brand icon follows the shared model-brand display, with monochrome artwork inheriting the current text color. -->
       <span
         v-if="provider"
-        class="flex h-10 w-10 shrink-0 items-center justify-center rounded-control border border-gray-200 bg-gray-50 text-gray-900 dark:border-dark-600 dark:bg-dark-950 dark:text-white"
+        class="flex h-10 w-10 shrink-0 items-center justify-center rounded-control border border-gray-200 bg-surface-subtle text-gray-900 dark:border-dark-600 dark:text-white"
       >
         <ProviderIcon v-if="hasProviderBrandIcon" :brand="provider.platform" size="22px" />
         <PlatformIcon
@@ -40,7 +40,7 @@
       <!-- The left panel edits parameters for the current test request. -->
       <aside
         :aria-label="t('admin.providers.testDialog.settings')"
-        class="flex shrink-0 flex-col gap-5 border-b border-gray-200 bg-gray-50/70 px-4 py-5 dark:border-dark-600 dark:bg-dark-950 sm:px-6 md:w-72 md:overflow-y-auto md:border-b-0 md:border-r"
+        class="flex shrink-0 flex-col gap-5 border-b border-gray-200 bg-surface-subtle px-4 py-5 dark:border-dark-600 sm:px-6 md:w-72 md:overflow-y-auto md:border-b-0 md:border-r"
       >
         <SettingsSegmented
           v-if="!isToolOnlyPlan"
@@ -208,7 +208,7 @@
             <button
               v-if="uploadedToolFile || toolUploadError"
               type="button"
-              class="btn-icon-sm text-gray-500 hover:bg-gray-100 hover:text-gray-700 dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-dark-100"
+              class="btn-icon-sm text-gray-500 hover:bg-surface-strong hover:text-gray-700 dark:text-dark-400 dark:hover:text-dark-100"
               :disabled="busy"
               :title="t('admin.providers.deepseekToolTest.clearFile')"
               :aria-label="t('admin.providers.deepseekToolTest.clearFile')"
@@ -262,7 +262,7 @@
     </div>
 
     <footer
-      class="flex shrink-0 items-center justify-end gap-3 rounded-b-surface border-t border-gray-200 bg-gray-50/70 px-4 py-3 dark:border-dark-600 dark:bg-dark-950 sm:rounded-b-dialog sm:px-6"
+      class="flex shrink-0 items-center justify-end gap-3 rounded-b-surface border-t border-gray-200 bg-surface-subtle px-4 py-3 dark:border-dark-600 sm:rounded-b-dialog sm:px-6"
     >
       <button type="button" class="btn btn-secondary" @click="handleClose">
         {{ t('common.close') }}

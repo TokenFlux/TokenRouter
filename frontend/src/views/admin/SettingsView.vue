@@ -205,7 +205,7 @@
             <button
               type="button"
               :disabled="saving || discarding"
-              class="btn bg-transparent text-white/70 hover:bg-white/10 hover:text-white dark:text-dark-200 dark:hover:bg-dark-800"
+              class="btn bg-transparent text-white/70 hover:bg-white/10 hover:text-white dark:text-dark-200 dark:hover:bg-surface-hover"
               data-testid="settings-save-bar-discard"
               @click="discardAllSettings"
             >
@@ -625,7 +625,7 @@ onMounted(() => {
 }
 
 .settings-tabs-shell {
-  @apply -mx-1 rounded-full border border-gray-200 bg-white p-1.5 dark:border-dark-600/70 dark:bg-dark-900;
+  @apply -mx-1 rounded-full border border-gray-200 bg-surface p-1.5 dark:border-dark-600/70;
   /* The inset edge and lower shadow separate the floating tab shell from scrolling cards. */
   box-shadow:
     0 1px 0 rgb(255 255 255 / 0.9) inset,
@@ -673,7 +673,7 @@ onMounted(() => {
 .settings-tab::before {
   @apply absolute inset-0 -z-10 rounded-full opacity-0 transition-opacity duration-normal;
   content: '';
-  background: linear-gradient(135deg, rgb(248 250 252 / 0.95), rgb(241 245 249 / 0.8));
+  background: var(--surface-hover);
 }
 
 .settings-tab:hover::before,
@@ -686,7 +686,7 @@ onMounted(() => {
 }
 
 .settings-tab-active {
-  @apply border-primary-200/80 bg-white text-primary-700 shadow-sm dark:border-primary-500/15 dark:bg-primary-500/8 dark:text-primary-500;
+  @apply border-primary-200/80 bg-surface text-primary-700 shadow-sm dark:border-primary-500/15 dark:bg-primary-500/8 dark:text-primary-500;
   box-shadow: 0 1px 0 rgb(255 255 255 / 0.92) inset;
 }
 
@@ -733,7 +733,7 @@ onMounted(() => {
 
 .gateway-section-tab:hover,
 .gateway-section-tab:focus-visible {
-  @apply bg-gray-50 text-gray-900 dark:bg-dark-700 dark:text-white;
+  @apply bg-surface-hover text-gray-900 dark:text-white;
 }
 
 .gateway-section-tab:focus-visible {
@@ -741,7 +741,7 @@ onMounted(() => {
 }
 
 .gateway-section-tab-active {
-  @apply border-primary-200 bg-primary-50 text-primary-700 dark:border-primary-400/30 dark:bg-primary-400/10 dark:text-primary-200;
+  @apply border-primary-200 bg-primary-100 text-primary-700 dark:border-primary-500/20 dark:bg-primary-500/8 dark:text-primary-500;
 }
 
 .gateway-section-tab-icon {
@@ -774,14 +774,9 @@ onMounted(() => {
 .dark .settings-tabs-shell {
   /* A brighter border separates the dark sticky shell from the cards beneath its shadow. */
   border-color: theme('borderColor.dark.500');
-  background: theme('colors.dark.900');
   box-shadow:
     0 1px 0 rgb(255 255 255 / 0.06) inset,
     0 12px 28px -14px rgb(0 0 0 / 0.8);
-}
-
-.dark .settings-tab::before {
-  background: linear-gradient(135deg, rgb(39 39 42 / 0.9), rgb(63 63 70 / 0.62));
 }
 
 .dark .settings-tab-active {

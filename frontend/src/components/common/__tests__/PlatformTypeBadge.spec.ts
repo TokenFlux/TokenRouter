@@ -35,6 +35,7 @@ describe('PlatformTypeBadge', () => {
     expect(wrapper.text()).toBe('OpenCodeKey')
     expect(wrapper.findComponent(PlatformIcon).props('platform')).toBe('opencode')
     expect(wrapper.findAll('span.bg-zinc-800\\/10')).toHaveLength(2)
+    // check-ui-allow: verifies monochrome third-party brand badge text swatch
     expect(wrapper.findAll('span.dark\\:text-zinc-200')).toHaveLength(2)
     expect(wrapper.html()).not.toContain('bg-blue-100')
 

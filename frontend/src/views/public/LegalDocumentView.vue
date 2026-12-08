@@ -1,11 +1,11 @@
 <template>
-  <div class="min-h-screen bg-gray-50 text-gray-900 dark:bg-dark-950 dark:text-white">
-    <header class="border-b border-gray-200 bg-white/95 dark:border-dark-800 dark:bg-dark-900/95">
+  <div class="min-h-screen bg-surface-canvas text-gray-900 dark:text-white">
+    <header class="border-b border-black/6 bg-surface dark:border-dark-800 dark:bg-surface-canvas">
       <div class="mx-auto flex max-w-5xl items-center justify-between gap-4 px-4 py-4 sm:px-6">
         <RouterLink to="/home" class="flex min-w-0 items-center gap-3">
           <template v-if="settings">
             <span
-              class="flex h-10 w-10 flex-shrink-0 items-center justify-center overflow-hidden rounded-surface bg-white shadow-sm ring-1 ring-gray-200 dark:bg-dark-800 dark:ring-dark-700"
+              class="flex h-10 w-10 flex-shrink-0 items-center justify-center overflow-hidden rounded-surface bg-surface shadow-sm ring-1 ring-gray-200 dark:ring-dark-700"
             >
               <img :src="siteLogo || '/logo.svg'" alt="Logo" class="h-full w-full object-contain" />
             </span>
@@ -15,11 +15,11 @@
           </template>
           <template v-else>
             <span
-              class="h-10 w-10 flex-shrink-0 animate-pulse rounded-surface bg-gray-200 dark:bg-dark-700"
+              class="h-10 w-10 flex-shrink-0 animate-pulse rounded-surface bg-surface-strong"
               aria-hidden="true"
             ></span>
             <span
-              class="h-5 w-28 animate-pulse rounded-compact bg-gray-200 dark:bg-dark-700"
+              class="h-5 w-28 animate-pulse rounded-compact bg-surface-strong"
               aria-hidden="true"
             ></span>
           </template>
@@ -43,11 +43,11 @@
 
       <section
         v-else-if="!currentDocument"
-        class="rounded-surface border border-gray-200 bg-white p-6 dark:border-dark-700 dark:bg-dark-900"
+        class="rounded-surface border border-gray-200 bg-surface p-6 dark:border-dark-700"
       >
         <div class="flex items-start gap-3">
           <span
-            class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-control bg-gray-100 text-gray-600 dark:bg-dark-800 dark:text-dark-300"
+            class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-control bg-surface-subtle text-gray-600 dark:text-dark-300"
           >
             <Icon name="document" size="sm" />
           </span>
@@ -66,12 +66,12 @@
         <div class="mb-8 border-b border-gray-200 pb-6 dark:border-dark-700">
           <div class="flex items-start gap-4">
             <span
-              class="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-control bg-primary-50 text-primary-700 dark:bg-primary-500/10 dark:text-primary-300"
+              class="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-control bg-surface-subtle text-gray-600 dark:text-dark-300"
             >
               <Icon :name="documentIcon" size="md" />
             </span>
             <div class="min-w-0">
-              <p class="text-sm font-medium text-primary-700 dark:text-primary-300">{{
+              <p class="text-sm font-medium text-gray-500 dark:text-dark-400">{{
                 t('legal.title')
               }}</p>
               <h1
@@ -93,9 +93,10 @@
         ></div>
         <div
           v-else
-          class="rounded-control border border-dashed border-gray-300 bg-white px-6 py-14 text-center text-sm text-gray-500 dark:border-dark-700 dark:bg-dark-900 dark:text-dark-400"
+          class="flex flex-col items-center justify-center gap-2 rounded-surface border border-dashed border-gray-300 bg-surface px-4 py-10 text-center text-sm text-gray-500 dark:border-dark-700 dark:text-dark-400"
         >
-          {{ t('legal.empty') }}
+          <Icon name="document" size="lg" class="text-gray-300 dark:text-dark-600" />
+          <span>{{ t('legal.empty') }}</span>
         </div>
       </article>
     </main>
@@ -266,11 +267,11 @@ const documentIcon = computed<LegalDocumentIcon>(() => {
 }
 
 .legal-document-content :deep(code) {
-  @apply rounded-surface bg-gray-100 px-1.5 py-0.5 font-mono text-sm dark:bg-dark-800;
+  @apply rounded-surface bg-surface-subtle px-1.5 py-0.5 font-mono text-sm;
 }
 
 .legal-document-content :deep(pre) {
-  @apply my-5 overflow-x-auto rounded-surface bg-gray-950 p-4 text-gray-100;
+  @apply my-5 overflow-x-auto rounded-surface bg-surface-inverse p-4 text-gray-100;
 }
 
 .legal-document-content :deep(pre code) {
@@ -282,7 +283,7 @@ const documentIcon = computed<LegalDocumentIcon>(() => {
 }
 
 .legal-document-content :deep(th) {
-  @apply border border-gray-300 bg-gray-50 px-3 py-2 text-left font-semibold dark:border-dark-600 dark:bg-dark-800;
+  @apply border border-gray-300 bg-surface px-3 py-2 text-left font-semibold dark:border-dark-600;
 }
 
 .legal-document-content :deep(td) {

@@ -380,12 +380,12 @@ onUnmounted(() => {
   justify-content: center;
   gap: 0.5rem;
   border-radius: var(--radius-control);
-  border: 1px solid rgb(209 213 219);
-  background-color: rgb(249 250 251);
+  border: 1px solid theme('colors.gray.300');
+  background-color: var(--surface-base);
   padding: 0.5rem 0.75rem;
   font-size: 0.875rem;
   font-weight: 500;
-  color: rgb(55 65 81);
+  color: theme('colors.gray.700');
   transition:
     border-color var(--motion-fast) var(--motion-ease),
     background-color var(--motion-fast) var(--motion-ease),
@@ -393,34 +393,32 @@ onUnmounted(() => {
 }
 
 .aliyun-captcha-button:hover:not(:disabled) {
-  border-color: rgb(156 163 175);
-  background-color: rgb(243 244 246);
+  border-color: theme('colors.gray.400');
+  background-color: var(--surface-hover);
 }
 
 .aliyun-captcha-button--verified {
-  border-color: rgb(34 197 94);
-  background-color: rgb(240 253 244);
-  color: rgb(21 128 61);
+  border-color: theme('colors.green.500');
+  background-color: theme('colors.green.50');
+  color: theme('colors.green.700');
 }
 
 :root.dark .aliyun-captcha-button,
 .dark .aliyun-captcha-button {
   border-color: theme('borderColor.dark.600');
-  background-color: rgb(20 20 22);
-  color: rgb(212 212 216);
+  color: theme('colors.dark.200');
 }
 
 :root.dark .aliyun-captcha-button:hover:not(:disabled),
 .dark .aliyun-captcha-button:hover:not(:disabled) {
   border-color: theme('borderColor.dark.500');
-  background-color: rgb(39 39 42);
 }
 
 :root.dark .aliyun-captcha-button--verified,
 .dark .aliyun-captcha-button--verified {
-  border-color: rgb(34 197 94);
-  background-color: rgb(20 83 45 / 0.3);
-  color: rgb(134 239 172);
+  border-color: theme('colors.green.500');
+  background-color: theme('colors.green.900 / 30%');
+  color: theme('colors.green.300');
 }
 
 .aliyun-captcha-icon {

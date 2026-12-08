@@ -6,7 +6,7 @@ varying lengths.
 -->
 <template>
   <span
-    class="shrink-0 select-none rounded-compact border border-gray-200 bg-gray-100 px-1 py-px font-mono text-xs font-semibold uppercase tracking-wide text-gray-500 dark:border-dark-700 dark:bg-dark-800 dark:text-dark-400"
+    class="shrink-0 select-none rounded-compact border border-black/6 bg-surface-subtle px-1 py-px font-mono text-xs font-semibold uppercase tracking-wide text-gray-500 dark:border-dark-700 dark:text-dark-400"
   >
     ID
   </span>

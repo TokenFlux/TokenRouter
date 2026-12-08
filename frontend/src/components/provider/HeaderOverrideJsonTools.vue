@@ -1,14 +1,14 @@
 <template>
   <button
     type="button"
-    class="rounded-control bg-primary-50 px-3 py-1 text-xs text-primary-700 transition-colors hover:bg-primary-100 dark:bg-primary-900/30 dark:text-primary-400 dark:hover:bg-primary-900/50"
+    class="rounded-control border border-black/8 bg-surface px-3 py-1 text-xs text-gray-700 transition-colors hover:bg-surface-hover dark:border-dark-600 dark:text-dark-200"
     @click="toggleImportPanel"
   >
     {{ t('admin.providers.headerOverride.importJson') }}
   </button>
   <button
     type="button"
-    class="rounded-control bg-primary-50 px-3 py-1 text-xs text-primary-700 transition-colors hover:bg-primary-100 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-primary-900/30 dark:text-primary-400 dark:hover:bg-primary-900/50"
+    class="rounded-control border border-black/8 bg-surface px-3 py-1 text-xs text-gray-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50 dark:border-dark-600 dark:text-dark-200"
     :disabled="!hasNamedRows"
     @click="copyAsJson"
   >

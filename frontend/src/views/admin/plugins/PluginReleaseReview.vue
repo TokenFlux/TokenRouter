@@ -72,7 +72,7 @@ const isUpdate = computed(() => props.newPermissions !== undefined)
 
     <dl
       v-if="platform || digest"
-      class="grid gap-3 rounded-surface border border-gray-100 bg-gray-50/70 p-4 text-sm dark:border-dark-700 dark:bg-dark-950 sm:grid-cols-2"
+      class="grid gap-3 rounded-surface border border-gray-100 bg-surface-subtle p-4 text-sm dark:border-dark-700 sm:grid-cols-2"
     >
       <div v-if="platform">
         <dt class="text-xs text-gray-500 dark:text-dark-400">{{
@@ -157,7 +157,7 @@ const isUpdate = computed(() => props.newPermissions !== undefined)
         <li
           v-for="host in manifest.network"
           :key="host"
-          class="rounded-compact bg-gray-100 px-2 py-1 font-mono text-xs text-gray-700 dark:bg-dark-800 dark:text-dark-200"
+          class="rounded-compact bg-surface-subtle px-2 py-1 font-mono text-xs text-gray-700 dark:text-dark-200"
           >{{ host }}</li
         >
       </ul>

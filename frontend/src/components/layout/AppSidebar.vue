@@ -49,7 +49,7 @@
                 :open="!sidebarCollapsed && isGroupExpanded(item)"
                 unmount-on-hide
               >
-                <div class="mb-1 ml-4 border-l border-primary-900/10 pl-2 dark:border-dark-600">
+                <div class="mb-1 ml-4 border-l border-black/6 pl-2 dark:border-dark-700">
                   <router-link
                     v-for="child in item.children"
                     :key="child.path"
@@ -195,7 +195,7 @@
   <MotionTransition name="fade">
     <div
       v-if="mobileOpen"
-      class="mobile-overlay fixed inset-x-0 bottom-0 top-[var(--header-h)] z-sidebar-overlay bg-black/50 lg:hidden"
+      class="mobile-overlay fixed inset-x-0 bottom-0 top-[var(--header-h)] z-sidebar-overlay bg-[var(--overlay-bg)] lg:hidden"
       @click="closeMobile"
     ></div>
   </MotionTransition>
@@ -406,7 +406,7 @@ onBeforeUnmount(() => {
   right: 0.75rem;
   top: 50%;
   height: 1px;
-  background: rgb(229 231 235);
+  background: theme('colors.gray.200');
   opacity: 0;
   transform: translateY(-50%);
   transition: opacity var(--motion-fast) var(--motion-ease);

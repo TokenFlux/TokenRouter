@@ -268,7 +268,7 @@ defineExpose({ validate, revealField, selectTab, activeTab })
 }
 
 .settings-tab-list {
-  @apply flex shrink-0 overflow-x-auto border-b border-gray-200 dark:border-dark-700;
+  @apply flex shrink-0 overflow-x-auto border-b border-black/6 dark:border-dark-700;
 }
 
 .settings-tab {
@@ -276,7 +276,7 @@ defineExpose({ validate, revealField, selectTab, activeTab })
 }
 
 .settings-tab-active {
-  @apply border-primary-500 text-primary-700 dark:text-primary-300;
+  @apply border-primary-500 text-primary-700 dark:text-primary-400;
 }
 
 .settings-tab-content {

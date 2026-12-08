@@ -3,7 +3,7 @@
     <div class="space-y-4">
       <div
         ref="containerRef"
-        class="creative-cropper-container overflow-hidden rounded-control bg-black/5 dark:bg-dark-950"
+        class="creative-cropper-container overflow-hidden rounded-control bg-surface-subtle"
       ></div>
       <p class="text-xs text-gray-500 dark:text-dark-400">{{ t('creative.cropper.hint') }}</p>
     </div>

@@ -240,7 +240,7 @@
             <template #trigger>
               <button
                 type="button"
-                class="inline-flex h-7 w-7 items-center justify-center rounded-control text-gray-400 transition-colors hover:bg-gray-100 hover:text-primary-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 dark:text-gray-500 dark:hover:bg-dark-800 dark:hover:text-primary-400"
+                class="inline-flex h-7 w-7 items-center justify-center rounded-control text-gray-400 transition-colors hover:bg-surface-hover hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 dark:text-gray-500 dark:hover:text-white"
                 :aria-label="t('admin.settings.scheduling.advancedHelp.trigger')"
                 :title="t('admin.settings.scheduling.advancedHelp.trigger')"
               >

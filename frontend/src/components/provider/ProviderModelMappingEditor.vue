@@ -39,7 +39,7 @@
           class="btn btn-secondary shrink-0"
           :class="
             batchPanelOpen &&
-            'border-primary-500/60 bg-primary-50 text-primary-700 hover:bg-primary-50 dark:border-primary-500/15 dark:bg-primary-500/8 dark:text-primary-500 dark:hover:bg-primary-500/8'
+            'border-black/30 bg-surface text-gray-900 hover:bg-surface-hover dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
           "
           :aria-expanded="batchPanelOpen"
           :data-testid="testId ? `${testId}-batch-toggle` : 'effort-mapping-batch-toggle'"
@@ -102,7 +102,7 @@
                   </span>
                   <button
                     type="button"
-                    class="font-medium text-primary-600 transition-colors hover:text-primary-700 dark:text-primary-500 dark:hover:text-primary-400"
+                    class="font-medium text-gray-600 transition-colors hover:text-gray-900 hover:underline dark:text-dark-300 dark:hover:text-white"
                     :data-testid="
                       testId
                         ? `${testId}-batch-preset-common`
@@ -114,7 +114,7 @@
                   </button>
                   <button
                     type="button"
-                    class="font-medium text-primary-600 transition-colors hover:text-primary-700 dark:text-primary-500 dark:hover:text-primary-400"
+                    class="font-medium text-gray-600 transition-colors hover:text-gray-900 hover:underline dark:text-dark-300 dark:hover:text-white"
                     :data-testid="
                       testId ? `${testId}-batch-preset-all` : 'effort-mapping-batch-preset-all'
                     "
@@ -133,8 +133,8 @@
                   :class="[
                     'inline-flex h-8 items-center gap-1.5 rounded-compact border px-2.5 font-mono text-xs font-medium transition-colors',
                     batchSelectedEfforts.includes(level)
-                      ? 'border-primary-500/60 bg-primary-50 text-primary-700 dark:border-primary-500/15 dark:bg-primary-500/8 dark:text-primary-500'
-                      : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300 hover:bg-gray-50 dark:border-dark-600 dark:bg-dark-950 dark:text-dark-300 dark:hover:border-dark-500 dark:hover:bg-dark-800 dark:hover:text-primary-500',
+                      ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
+                      : 'border-gray-200 bg-surface text-gray-600 hover:border-gray-300 hover:bg-surface-hover hover:text-gray-900 dark:border-dark-600 dark:text-dark-300 dark:hover:border-dark-500 dark:hover:text-white',
                   ]"
                   :data-testid="
                     testId ? `${testId}-batch-effort-${level}` : `effort-mapping-batch-${level}`
@@ -170,7 +170,7 @@
                     })
                   }}
                   <code
-                    class="ml-1 rounded-compact border border-gray-200 bg-white px-1.5 py-0.5 font-mono text-gray-700 dark:border-dark-600 dark:bg-dark-950 dark:text-dark-200"
+                    class="ml-1 rounded-compact border border-gray-200 bg-surface px-1.5 py-0.5 font-mono text-gray-700 dark:border-dark-600 dark:text-dark-200"
                     >{{ batchPendingRows[0]?.to }}</code
                   >
                 </template>

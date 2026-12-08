@@ -39,7 +39,7 @@
           <div
             v-for="rank in 3"
             :key="rank"
-            class="rounded-control border border-gray-200 bg-white p-5 shadow-sm dark:border-dark-700 dark:bg-dark-800"
+            class="overflow-hidden rounded-surface border border-black/8 bg-surface p-5 shadow-sm dark:border-dark-600"
             :class="[topCardOrderClass(rank), rank === 1 ? 'md:p-6' : '']"
           >
             <Skeleton :width="72" :height="24" class="rounded-full" />
@@ -58,11 +58,11 @@
           </div>
         </div>
         <section
-          class="rounded-control border border-gray-200 bg-white dark:border-dark-700 dark:bg-dark-800"
+          class="overflow-hidden rounded-surface border border-black/8 bg-surface dark:border-dark-600"
           aria-hidden="true"
         >
           <div
-            class="flex flex-col gap-2 border-b border-gray-100 px-5 py-4 dark:border-dark-700 sm:flex-row sm:items-center sm:justify-between"
+            class="flex flex-col gap-2 border-b border-black/6 px-5 py-4 dark:border-dark-700 sm:flex-row sm:items-center sm:justify-between"
           >
             <div class="space-y-1.5">
               <Skeleton :width="124" :height="18" />
@@ -70,7 +70,7 @@
             </div>
             <Skeleton :width="136" :height="12" />
           </div>
-          <div class="divide-y divide-gray-100 dark:divide-dark-700">
+          <div class="divide-y divide-black/6 dark:divide-dark-700">
             <div
               v-for="rank in 5"
               :key="rank"
@@ -120,10 +120,10 @@
 
         <section
           v-if="ranking.length > 0"
-          class="rounded-control border border-gray-200 bg-white dark:border-dark-700 dark:bg-dark-800"
+          class="overflow-hidden rounded-surface border border-black/8 bg-surface dark:border-dark-600"
         >
           <div
-            class="flex flex-col gap-2 border-b border-gray-100 px-5 py-4 dark:border-dark-700 sm:flex-row sm:items-center sm:justify-between"
+            class="flex flex-col gap-2 border-b border-black/6 px-5 py-4 dark:border-dark-700 sm:flex-row sm:items-center sm:justify-between"
           >
             <div>
               <h2 class="text-base font-semibold text-gray-900 dark:text-white">
@@ -135,7 +135,7 @@
             </div>
             <span class="text-xs text-gray-500 dark:text-gray-400">{{ dateRangeLabel }}</span>
           </div>
-          <div class="divide-y divide-gray-100 dark:divide-dark-700">
+          <div class="divide-y divide-black/6 dark:divide-dark-700">
             <RankingRow
               v-for="item in ranking"
               :key="item.rank"
@@ -146,23 +146,14 @@
           </div>
         </section>
 
-        <section
-          v-else
-          class="flex min-h-[360px] items-center justify-center rounded-surface border border-dashed border-gray-300 bg-white p-8 text-center dark:border-dark-600 dark:bg-dark-900"
-        >
-          <div>
-            <div
-              class="mx-auto flex h-12 w-12 items-center justify-center rounded-control bg-gray-100 text-gray-400 dark:bg-dark-700 dark:text-dark-300"
-            >
-              <Icon name="chart" size="lg" />
-            </div>
-            <h2 class="mt-4 text-base font-semibold text-gray-900 dark:text-white">
-              {{ t('usageRanking.emptyTitle') }}
-            </h2>
-            <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">
-              {{ t('usageRanking.emptyDescription') }}
-            </p>
-          </div>
+        <section v-else class="card empty-state min-h-[320px]">
+          <Icon name="chart" size="lg" class="empty-state-icon" />
+          <h2 class="empty-state-title empty-state-title-strong">
+            {{ t('usageRanking.emptyTitle') }}
+          </h2>
+          <p class="empty-state-description">
+            {{ t('usageRanking.emptyDescription') }}
+          </p>
         </section>
       </template>
     </div>
@@ -403,9 +394,8 @@ function rankTheme(rank: number): {
     }
   }
   return {
-    badge:
-      'bg-gray-100 text-gray-600 ring-gray-200 dark:bg-dark-700 dark:text-gray-300 dark:ring-dark-600',
-    card: 'border-gray-200 bg-white dark:border-dark-700 dark:bg-dark-800',
+    badge: 'bg-surface-subtle text-gray-600 ring-gray-200 dark:text-gray-300 dark:ring-dark-600',
+    card: 'border-black/8 bg-surface dark:border-dark-600',
     glow: 'bg-transparent',
     icon: 'badge',
   }
@@ -504,7 +494,7 @@ const TopRankCard = defineComponent({
         'article',
         {
           class: [
-            'relative overflow-hidden rounded-control border p-5 shadow-sm',
+            'relative overflow-hidden rounded-surface border p-5 shadow-sm',
             theme.card,
             props.featured ? 'md:min-h-[260px] md:p-6' : 'md:min-h-[220px]',
           ].join(' '),

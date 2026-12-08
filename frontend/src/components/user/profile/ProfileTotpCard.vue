@@ -57,7 +57,7 @@
       <!-- 2FA Not Enabled -->
       <div v-else-if="status" class="flex items-center justify-between">
         <div class="flex items-center gap-4">
-          <div class="flex-shrink-0 rounded-full bg-gray-100 p-3 dark:bg-dark-700">
+          <div class="flex-shrink-0 rounded-full bg-surface-subtle p-3">
             <Icon name="shield" size="lg" class="h-6 w-6 text-gray-400" />
           </div>
           <div>

@@ -19,7 +19,7 @@
       <li v-if="selectable">
         <button
           type="button"
-          class="inline-flex items-center gap-1 rounded-compact bg-white/5 px-1.5 py-0.5 text-white transition-colors duration-fast hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-400 dark:bg-dark-800"
+          class="inline-flex items-center gap-1 rounded-compact bg-white/5 px-1.5 py-0.5 text-white transition-colors duration-fast hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-400 dark:bg-surface-subtle"
           :aria-pressed="selected === null"
           data-protocol="all"
           @click="emit('update:selected', null)"
@@ -36,7 +36,7 @@
         :class="
           protocol.native
             ? 'bg-emerald-500/15 ring-1 ring-inset ring-emerald-400/60'
-            : 'bg-white/5 dark:bg-dark-800'
+            : 'bg-white/5 dark:bg-surface-subtle'
         "
         :data-protocol="protocol.id"
         :data-native="protocol.native"

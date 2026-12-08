@@ -25,11 +25,7 @@
           <div class="flex min-w-0 flex-1 items-baseline gap-x-2">
             <span
               class="shrink-0 text-sm font-medium"
-              :class="
-                isEnabled(protocol.id)
-                  ? 'text-primary-900 dark:text-dark-50'
-                  : 'text-gray-400 dark:text-dark-400'
-              "
+              :class="isEnabled(protocol.id) ? 'text-ink-ui' : 'text-gray-400 dark:text-dark-400'"
               >{{ protocol.name }}</span
             ><code
               class="hidden min-w-0 truncate text-xs text-gray-400 dark:text-dark-500 sm:inline"
@@ -75,7 +71,7 @@
             fallbackMode(protocol.id) === 'restricted' &&
             hasFallbackTargets(protocol.id)
           "
-          class="mt-2 rounded-compact border border-gray-100 bg-gray-50/50 p-3 dark:border-dark-700 dark:bg-dark-800/40"
+          class="mt-2 rounded-compact border border-gray-100 bg-surface-subtle p-3 dark:border-dark-700"
           :items="fallbacks?.[protocol.id] ?? []"
           :animated="false"
           add-placement="footer"

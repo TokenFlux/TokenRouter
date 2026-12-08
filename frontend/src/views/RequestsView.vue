@@ -183,7 +183,7 @@ onBeforeUnmount(() => controller?.abort())
       <div v-else-if="error" class="card" role="alert">
         <EmptyState :title="t('requests.loadFailed')" :description="error">
           <template #icon>
-            <Icon name="exclamationTriangle" class="empty-state-icon h-10 w-10" />
+            <Icon name="exclamationTriangle" size="lg" class="empty-state-icon" />
           </template>
           <template #action>
             <button type="button" class="btn btn-secondary" @click="load">
@@ -197,7 +197,7 @@ onBeforeUnmount(() => controller?.abort())
       <div v-else-if="!searched" class="card">
         <EmptyState :title="t('requests.emptyTitle')" :description="t('requests.emptyDescription')">
           <template #icon>
-            <Icon name="search" class="empty-state-icon h-10 w-10" />
+            <Icon name="search" size="lg" class="empty-state-icon" />
           </template>
         </EmptyState>
       </div>

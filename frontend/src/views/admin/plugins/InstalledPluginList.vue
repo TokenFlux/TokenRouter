@@ -71,7 +71,7 @@ function detailRoute(item: PluginInstallation, tab?: string) {
     <li
       v-for="item in installations"
       :key="item.plugin_id"
-      class="relative flex items-center gap-4 px-4 py-3.5 transition-colors duration-fast hover:bg-gray-50 dark:hover:bg-dark-800"
+      class="relative flex items-center gap-4 px-4 py-3.5 transition-colors duration-fast hover:bg-surface-hover"
     >
       <PluginIcon :src="installationIconURL(item)" :size="40" />
       <div class="min-w-0 flex-1">
@@ -85,7 +85,7 @@ function detailRoute(item: PluginInstallation, tab?: string) {
             >v{{ item.version }}</span
           >
           <PluginTrustMark :trust="installationTrust(item)" :detail="item.index_name" />
-          <span v-if="item.update_version && !updates" class="badge badge-primary">{{
+          <span v-if="item.update_version && !updates" class="badge badge-gray">{{
             t('admin.plugins.market.updateAvailable', { version: item.update_version })
           }}</span>
           <span

@@ -34,7 +34,7 @@
         <div
           v-for="type in questionTypes"
           :key="type"
-          class="space-y-2 rounded-control border border-gray-200 bg-gray-50/70 p-3 dark:border-dark-600 dark:bg-dark-950"
+          class="space-y-2 rounded-control border border-gray-200 bg-surface-subtle p-3 dark:border-dark-600"
         >
           <div class="text-sm font-semibold text-gray-900 dark:text-dark-50">
             {{ typeNames[type] }}
@@ -65,7 +65,7 @@
               row.id
             }}</span>
             <span
-              class="shrink-0 rounded-compact bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600 dark:bg-dark-800 dark:text-dark-300"
+              class="shrink-0 rounded-compact bg-surface-strong px-2 py-0.5 text-xs font-medium text-gray-600 dark:text-dark-300"
               >{{ typeNames[row.answer.type] }}</span
             >
           </div>
@@ -86,9 +86,7 @@
           <div class="min-w-0">
             <dt class="text-xs text-gray-500 dark:text-dark-400">{{ row.primaryLabel }}</dt>
             <dd class="mt-1">
-              <div
-                class="break-all font-mono text-2xl font-semibold tabular-nums text-primary-600 dark:text-primary-400"
-              >
+              <div class="break-all font-mono text-2xl font-semibold tabular-nums text-ink">
                 {{ row.primaryValue }}
               </div>
               <p
@@ -118,7 +116,7 @@
         </dl>
         <div v-if="row.answer.type === 'noul'" class="space-y-2">
           <div
-            class="h-2 overflow-hidden rounded-full bg-gray-200 dark:bg-dark-700"
+            class="h-2 overflow-hidden rounded-full bg-surface-strong"
             role="meter"
             :aria-label="`${row.id}: ${t('admin.providers.decisionTest.probabilityTrue')}`"
             aria-valuemin="0"
@@ -160,7 +158,7 @@
                 </span>
                 <span
                   v-if="option.selected"
-                  class="shrink-0 rounded-compact bg-primary-50 px-1.5 py-0.5 text-primary-600 dark:bg-primary-500/10 dark:text-primary-400"
+                  class="shrink-0 rounded-compact border border-black/15 bg-surface-subtle px-1.5 py-0.5 font-medium text-ink dark:border-dark-500"
                   >{{ t('admin.providers.decisionTest.selectedOption') }}</span
                 >
               </div>
@@ -168,7 +166,7 @@
                 percent(option.probability)
               }}</span>
             </div>
-            <div class="h-1.5 overflow-hidden rounded-full bg-gray-100 dark:bg-dark-800">
+            <div class="h-1.5 overflow-hidden rounded-full bg-surface-strong">
               <div
                 class="h-full rounded-full"
                 :class="

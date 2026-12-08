@@ -126,7 +126,7 @@ onUnmounted(() => {
  * clipped frame on desktop.
  */
 .table-scroll-container {
-  @apply flex flex-col overflow-hidden h-full bg-white dark:bg-dark-900 rounded-surface border border-gray-200 dark:border-dark-600 shadow-none;
+  @apply flex flex-col overflow-hidden h-full bg-surface rounded-surface border border-black/8 dark:border-dark-600 shadow-none;
 }
 
 .table-scroll-container :deep(.table-wrapper) {
@@ -146,10 +146,10 @@ onUnmounted(() => {
 
 .table-scroll-container :deep(thead) {
   /*
-   * An opaque header background covers scrolled rows and keeps sticky header text
-   * readable against the moving table body.
+   * An opaque primary surface header covers scrolled rows and keeps sticky header text
+   * readable against the moving table body without introducing an extra background shade.
    */
-  @apply bg-gray-50 dark:bg-dark-900;
+  @apply bg-surface;
 }
 
 .table-scroll-container :deep(tbody) {
@@ -161,11 +161,11 @@ onUnmounted(() => {
    * Header density matches DataTable and the shared table class, leaving more
    * vertical room for data rows in the card.
    */
-  @apply px-4 py-2 text-left text-xs font-medium tracking-wider text-gray-500 dark:text-dark-300 border-b border-gray-200 dark:border-dark-700;
+  @apply px-4 py-2 text-left text-xs font-medium tracking-wider text-ink-secondary border-b border-black/6 dark:border-dark-700;
 }
 
 .table-scroll-container :deep(td) {
-  @apply px-4 py-3 text-sm text-gray-700 dark:text-dark-100 border-b border-gray-100 dark:border-dark-700;
+  @apply px-4 py-3 text-sm text-gray-700 dark:text-dark-100 border-b border-black/6 dark:border-dark-700;
 }
 
 /*
@@ -181,7 +181,7 @@ onUnmounted(() => {
 }
 
 .table-page-layout:not(.mobile-mode) .table-pagination-footer {
-  @apply border-t border-gray-200 bg-gray-50/80 dark:border-dark-700 dark:bg-dark-900;
+  @apply border-t border-black/6 bg-surface dark:border-dark-700;
 }
 
 /*

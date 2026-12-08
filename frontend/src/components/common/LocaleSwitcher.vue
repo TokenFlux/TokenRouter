@@ -128,7 +128,7 @@ const triggerClass = computed(() => {
   if (variant.value === 'text') {
     return 'header-nav-link'
   }
-  return 'flex items-center gap-1.5 rounded-control px-2 py-1.5 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-60 dark:text-gray-300 dark:hover:bg-dark-700'
+  return 'flex items-center gap-1.5 rounded-control px-2 py-1.5 text-sm font-medium text-gray-600 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60 dark:text-gray-300'
 })
 
 /**

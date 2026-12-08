@@ -31,7 +31,7 @@
             >
               <p class="text-sm font-medium text-gray-700 dark:text-gray-300">{{ title }}</p>
               <div
-                class="flex min-w-0 flex-col gap-2 rounded-surface border border-gray-200 bg-gray-50 px-3 py-2 dark:border-dark-700 dark:bg-dark-900 sm:flex-row sm:items-center"
+                class="flex min-w-0 flex-col gap-2 rounded-surface border border-gray-200 bg-surface-subtle px-3 py-2 dark:border-dark-700 sm:flex-row sm:items-center"
               >
                 <Skeleton :width="120" :height="16" class="min-w-0 sm:mr-auto" />
                 <Skeleton :width="0" :height="28" class="w-full shrink-0 sm:w-24" />
@@ -65,10 +65,10 @@
         <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div class="card p-4">
             <p class="flex items-center gap-1.5 text-sm text-gray-500 dark:text-dark-400">
-              <Icon name="gift" size="sm" class="text-primary-500" />
+              <Icon name="gift" size="sm" class="text-gray-500 dark:text-dark-400" />
               {{ t('affiliate.stats.rebateRate') }}
             </p>
-            <p class="mt-2 text-2xl font-semibold text-primary-600 dark:text-primary-400">
+            <p class="mt-2 text-2xl font-semibold text-gray-900 dark:text-white">
               {{ formattedRebateRate }}<span class="ml-0.5 text-base font-medium">%</span>
             </p>
             <p class="mt-1 text-xs text-gray-400 dark:text-dark-500">
@@ -124,7 +124,7 @@
               </p>
               <div
                 data-testid="affiliate-code-row"
-                class="flex min-w-0 flex-col items-stretch gap-2 rounded-surface border border-gray-200 bg-gray-50 px-3 py-2 dark:border-dark-700 dark:bg-dark-900 sm:flex-row sm:items-center"
+                class="flex min-w-0 flex-col items-stretch gap-2 rounded-surface border border-gray-200 bg-surface-subtle px-3 py-2 dark:border-dark-700 sm:flex-row sm:items-center"
               >
                 <code
                   data-testid="affiliate-code"
@@ -148,7 +148,7 @@
               </p>
               <div
                 data-testid="affiliate-link-row"
-                class="flex min-w-0 flex-col items-stretch gap-2 rounded-surface border border-gray-200 bg-gray-50 px-3 py-2 dark:border-dark-700 dark:bg-dark-900 sm:flex-row sm:items-center"
+                class="flex min-w-0 flex-col items-stretch gap-2 rounded-surface border border-gray-200 bg-surface-subtle px-3 py-2 dark:border-dark-700 sm:flex-row sm:items-center"
               >
                 <code
                   data-testid="affiliate-link"
@@ -168,12 +168,12 @@
           </div>
 
           <div
-            class="mt-5 rounded-surface border border-primary-200 bg-primary-50 p-4 dark:border-primary-900/40 dark:bg-primary-900/20"
+            class="mt-5 rounded-surface border border-black/8 bg-surface-subtle p-4 dark:border-dark-600"
           >
-            <p class="text-sm font-medium text-primary-800 dark:text-primary-200">
+            <p class="text-sm font-medium text-gray-900 dark:text-white">
               {{ t('affiliate.tips.title') }}
             </p>
-            <ul class="mt-2 space-y-1 text-sm text-primary-700 dark:text-primary-300">
+            <ul class="mt-2 space-y-1 text-sm text-gray-600 dark:text-dark-300">
               <li>1. {{ t('affiliate.tips.line1') }}</li>
               <li>2. {{ t('affiliate.tips.line2', { rate: `${formattedRebateRate}%` }) }}</li>
               <li>3. {{ t('affiliate.tips.line3') }}</li>
@@ -219,11 +219,9 @@
           <h3 class="text-base font-semibold text-gray-900 dark:text-white">
             {{ t('affiliate.invitees.title') }}
           </h3>
-          <div
-            v-if="detail.invitees.length === 0"
-            class="mt-4 rounded-surface border border-dashed border-gray-300 p-6 text-center text-sm text-gray-500 dark:border-dark-700 dark:text-dark-400"
-          >
-            {{ t('affiliate.invitees.empty') }}
+          <div v-if="detail.invitees.length === 0" class="empty-state empty-state-compact mt-4">
+            <Icon name="users" size="lg" class="empty-state-icon" />
+            <p class="empty-state-title">{{ t('affiliate.invitees.empty') }}</p>
           </div>
           <div v-else class="mt-4 overflow-x-auto">
             <table class="w-full min-w-[560px] text-left text-sm">

@@ -5,7 +5,7 @@
       <div
         data-icon-trigger
         @click="toggleDropdown"
-        class="cursor-pointer rounded-control border border-gray-300 bg-white px-3 py-2 dark:border-dark-500 dark:bg-dark-700"
+        class="cursor-pointer rounded-control border border-gray-300 bg-surface px-3 py-2 dark:border-dark-500"
       >
         <TransitionGroup
           name="motion-list"
@@ -17,7 +17,7 @@
           <span
             v-for="model in modelValue"
             :key="model"
-            class="inline-flex items-center justify-between gap-1 rounded-compact bg-gray-100 px-2 py-1 text-xs text-gray-700 dark:bg-dark-600 dark:text-gray-300"
+            class="inline-flex items-center justify-between gap-1 rounded-compact bg-surface-subtle px-2 py-1 text-xs text-gray-700 dark:text-gray-300"
           >
             <span class="flex items-center gap-1 truncate">
               <ModelIcon :model="model" size="14px" />
@@ -26,7 +26,7 @@
             <button
               type="button"
               @click.stop="removeModel(model)"
-              class="shrink-0 rounded-full hover:bg-gray-200 dark:hover:bg-dark-700"
+              class="shrink-0 rounded-full hover:bg-surface-strong"
             >
               <Icon name="x" size="xs" class="h-3.5 w-3.5" :stroke-width="2" />
             </button>
@@ -53,9 +53,7 @@
           :inert="!showDropdown || undefined"
           class="dropdown left-0 right-0 top-full z-50 mt-1 py-0"
         >
-          <div
-            class="sticky top-0 border-b border-gray-200 bg-white p-2 dark:border-dark-600 dark:bg-dark-900"
-          >
+          <div class="sticky top-0 border-b border-gray-200 bg-surface p-2 dark:border-dark-600">
             <input
               v-model="searchQuery"
               type="text"
@@ -69,7 +67,7 @@
               v-for="model in filteredModels"
               :key="model.value"
               data-testid="model-option"
-              class="group flex items-center hover:bg-gray-100 dark:hover:bg-dark-800"
+              class="group flex items-center hover:bg-surface-hover"
             >
               <button
                 type="button"
@@ -99,7 +97,7 @@
               <button
                 type="button"
                 data-testid="copy-model-id"
-                class="mr-2 shrink-0 rounded-compact p-1.5 text-gray-400 opacity-70 transition-colors hover:bg-gray-200 hover:text-primary-600 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/10 group-hover:opacity-100 dark:text-gray-500 dark:hover:bg-dark-700 dark:hover:text-primary-400 dark:focus-visible:ring-primary-500"
+                class="mr-2 shrink-0 rounded-compact p-1.5 text-gray-400 opacity-70 transition-colors hover:bg-surface-strong hover:text-gray-900 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/10 group-hover:opacity-100 dark:text-gray-500 dark:hover:text-white dark:focus-visible:ring-primary-500"
                 :title="`${t('common.copy')} ${model.value}`"
                 :aria-label="`${t('common.copy')} ${model.value}`"
                 @click="copyModelId(model.value)"
@@ -133,9 +131,10 @@
             </button>
             <div
               v-if="!loadingCatalog && !catalogFailed && filteredModels.length === 0"
-              class="px-3 py-4 text-center text-sm text-gray-500"
+              class="flex flex-col items-center justify-center gap-2 px-3 py-6 text-center text-sm text-gray-500 dark:text-dark-400"
             >
-              {{ t('admin.providers.noMatchingModels') }}
+              <Icon name="search" size="lg" class="text-gray-300 dark:text-dark-600" />
+              <span>{{ t('admin.providers.noMatchingModels') }}</span>
             </div>
           </div>
         </div>
@@ -194,7 +193,7 @@
         <button
           type="button"
           @click="addCustom"
-          class="rounded-control bg-primary-50 px-4 py-2 text-sm font-medium text-primary-600 hover:bg-primary-100 dark:bg-primary-900/30 dark:text-primary-400 dark:hover:bg-primary-900/50"
+          class="rounded-control border border-black/8 bg-surface px-4 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-surface-hover dark:border-dark-600 dark:text-dark-200"
         >
           {{ t('admin.providers.addModel') }}
         </button>

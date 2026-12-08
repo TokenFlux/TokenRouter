@@ -6,7 +6,7 @@
   >
     <div class="flex items-start justify-between gap-4">
       <div class="min-w-0">
-        <h4 class="text-sm font-semibold text-primary-900 dark:text-dark-50">
+        <h4 class="text-sm font-semibold text-ink">
           {{ t('admin.providers.ollamaCloud.title') }}
         </h4>
         <p class="input-hint">
@@ -18,7 +18,7 @@
         :class="
           state.configured
             ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
-            : 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300'
+            : 'bg-surface-strong text-gray-600 dark:text-gray-300'
         "
       >
         {{

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import EmptyState from './EmptyState.vue'
-import Icon from '@/components/icons/Icon.vue'
 
 // LoadErrorState.vue presents a failed initial read in the space reserved for
 // page or table content. The surrounding view owns the request and repeats it
@@ -20,12 +19,9 @@ const { t } = useI18n()
 <template>
   <EmptyState
     role="alert"
+    icon-name="exclamationTriangle"
     :title="message"
     :action-text="t('common.retry')"
     @action="emit('retry')"
-  >
-    <template #icon>
-      <Icon name="exclamationTriangle" class="empty-state-icon h-10 w-10" />
-    </template>
-  </EmptyState>
+  />
 </template>

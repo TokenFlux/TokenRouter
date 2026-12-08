@@ -8,7 +8,7 @@
     <div v-if="row" class="space-y-5">
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div
-          class="rounded-surface border border-gray-100 bg-gray-50 p-4 dark:border-dark-700 dark:bg-dark-800/70"
+          class="rounded-surface border border-gray-100 bg-surface-subtle p-4 dark:border-dark-700"
         >
           <p class="text-xs font-medium text-gray-500 dark:text-gray-400">{{
             t('admin.riskControl.table.time')
@@ -18,7 +18,7 @@
           }}</p>
         </div>
         <div
-          class="rounded-surface border border-gray-100 bg-gray-50 p-4 dark:border-dark-700 dark:bg-dark-800/70"
+          class="rounded-surface border border-gray-100 bg-surface-subtle p-4 dark:border-dark-700"
         >
           <p class="text-xs font-medium text-gray-500 dark:text-gray-400">{{
             t('admin.riskControl.table.user')
@@ -40,7 +40,7 @@
           </p>
         </div>
         <div
-          class="rounded-surface border border-gray-100 bg-gray-50 p-4 dark:border-dark-700 dark:bg-dark-800/70"
+          class="rounded-surface border border-gray-100 bg-surface-subtle p-4 dark:border-dark-700"
         >
           <p class="text-xs font-medium text-gray-500 dark:text-gray-400">{{
             t('admin.riskControl.cyberProvider')
@@ -50,7 +50,7 @@
           }}</p>
         </div>
         <div
-          class="rounded-surface border border-gray-100 bg-gray-50 p-4 dark:border-dark-700 dark:bg-dark-800/70"
+          class="rounded-surface border border-gray-100 bg-surface-subtle p-4 dark:border-dark-700"
         >
           <p class="text-xs font-medium text-gray-500 dark:text-gray-400">{{
             t('admin.riskControl.cyberStatus')
@@ -100,13 +100,13 @@
               <span>{{ detailTypeLabel(item.type, t) }}</span>
             </div>
             <pre
-              class="max-h-panel overflow-auto whitespace-pre-wrap break-words bg-gray-950 p-4 text-sm leading-6 text-gray-100"
+              class="max-h-panel overflow-auto whitespace-pre-wrap break-words rounded-control border border-gray-200 bg-surface-subtle p-4 text-sm leading-6 text-gray-800 dark:border-dark-600 dark:text-dark-100"
               >{{ detailItemContent(item) }}</pre>
           </section>
         </div>
         <pre
           v-else
-          class="max-h-menu overflow-auto whitespace-pre-wrap break-words bg-gray-950 p-4 text-sm leading-6 text-gray-100"
+          class="max-h-menu overflow-auto whitespace-pre-wrap break-words rounded-control border border-gray-200 bg-surface-subtle p-4 text-sm leading-6 text-gray-800 dark:border-dark-600 dark:text-dark-100"
           >{{ cyberPromptText }}</pre>
 
         <div v-if="row.media?.length" class="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -119,11 +119,11 @@
               v-if="mediaObjectURLs[media.id]"
               :src="mediaObjectURLs[media.id]"
               :alt="t('admin.riskControl.reviewImage')"
-              class="aspect-video w-full bg-gray-100 object-contain dark:bg-dark-900"
+              class="aspect-video w-full bg-surface-subtle object-contain"
             />
             <div
               v-else
-              class="flex aspect-video items-center justify-center bg-gray-100 px-4 text-center text-xs text-gray-500 dark:bg-dark-900 dark:text-gray-400"
+              class="flex aspect-video items-center justify-center bg-surface-subtle px-4 text-center text-xs text-gray-500 dark:text-gray-400"
             >
               {{ media.snapshot_error || t('admin.riskControl.mediaUnavailable') }}
             </div>
@@ -154,7 +154,7 @@
           </span>
         </div>
         <pre
-          class="mt-4 max-h-panel overflow-auto whitespace-pre-wrap break-words rounded-control bg-gray-950 p-4 text-sm leading-6 text-gray-100 shadow-inner dark:bg-black/50"
+          class="mt-4 max-h-panel overflow-auto whitespace-pre-wrap break-words rounded-control border border-gray-200 bg-surface-subtle p-4 text-sm leading-6 text-gray-800 dark:border-dark-600 dark:text-dark-100"
           >{{ cyberDetailText }}</pre>
       </div>
     </div>

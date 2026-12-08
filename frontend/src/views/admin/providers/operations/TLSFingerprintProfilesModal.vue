@@ -19,12 +19,12 @@
 
       <!-- Collector session and captured profile observations. -->
       <div
-        class="rounded-surface border border-gray-200 bg-gray-50 p-4 dark:border-dark-600 dark:bg-dark-800/60"
+        class="rounded-surface border border-gray-200 bg-surface-subtle p-4 dark:border-dark-600"
       >
         <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <div class="flex items-center gap-2">
-              <Icon name="beaker" size="sm" class="text-primary-600 dark:text-primary-400" />
+              <Icon name="beaker" size="sm" class="text-gray-600 dark:text-dark-300" />
               <h4 class="text-sm font-medium text-gray-900 dark:text-white">
                 {{ t('admin.tlsFingerprintProfiles.collector.title') }}
               </h4>
@@ -33,7 +33,7 @@
                   'rounded-full px-2 py-0.5 text-xs font-medium',
                   isCollectorRunning
                     ? 'bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300'
-                    : 'bg-gray-200 text-gray-600 dark:bg-dark-600 dark:text-gray-300',
+                    : 'bg-surface-strong text-gray-600 dark:text-gray-300',
                 ]"
               >
                 {{
@@ -145,7 +145,7 @@
 
           <div
             v-if="collectorSession"
-            class="space-y-3 rounded-surface border border-gray-200 bg-white p-3 dark:border-dark-600 dark:bg-dark-900/60"
+            class="space-y-3 rounded-surface border border-gray-200 bg-surface p-3 dark:border-dark-600"
           >
             <div class="grid gap-3 text-xs sm:grid-cols-2">
               <div>
@@ -182,7 +182,7 @@
                   </button>
                 </div>
                 <pre
-                  class="max-h-32 overflow-y-auto whitespace-pre-wrap break-all rounded-compact bg-gray-900 p-2 text-xs leading-relaxed text-gray-100"
+                  class="max-h-32 overflow-y-auto whitespace-pre-wrap break-all rounded-compact border border-transparent bg-surface-inverse p-2 text-xs leading-relaxed text-gray-100 dark:border-dark-600"
                   >{{ claudeCommand }}</pre>
               </div>
               <div class="min-w-0">
@@ -200,7 +200,7 @@
                   </button>
                 </div>
                 <pre
-                  class="max-h-32 overflow-y-auto whitespace-pre-wrap break-all rounded-compact bg-gray-900 p-2 text-xs leading-relaxed text-gray-100"
+                  class="max-h-32 overflow-y-auto whitespace-pre-wrap break-all rounded-compact border border-transparent bg-surface-inverse p-2 text-xs leading-relaxed text-gray-100 dark:border-dark-600"
                   >{{ codexCommand }}</pre>
               </div>
               <div class="min-w-0">
@@ -218,7 +218,7 @@
                   </button>
                 </div>
                 <pre
-                  class="max-h-32 overflow-y-auto whitespace-pre-wrap break-all rounded-compact bg-gray-900 p-2 text-xs leading-relaxed text-gray-100"
+                  class="max-h-32 overflow-y-auto whitespace-pre-wrap break-all rounded-compact border border-transparent bg-surface-inverse p-2 text-xs leading-relaxed text-gray-100 dark:border-dark-600"
                   >{{ codexConfigSnippet }}</pre>
               </div>
             </div>
@@ -248,16 +248,16 @@
                 }}
               </span>
             </div>
-            <div
+            <EmptyState
               v-if="collectorCaptures.length === 0"
-              class="rounded-control border border-dashed border-gray-300 px-3 py-4 text-center text-xs text-gray-500 dark:border-dark-600 dark:text-gray-400"
-            >
-              {{ t('admin.tlsFingerprintProfiles.collector.noCaptures') }}
-            </div>
+              compact
+              icon-name="inbox"
+              :title="t('admin.tlsFingerprintProfiles.collector.noCaptures')"
+            />
             <div
               v-for="record in collectorCaptures"
               :key="record.id"
-              class="rounded-surface border border-gray-200 bg-white p-3 dark:border-dark-600 dark:bg-dark-900/60"
+              class="rounded-surface border border-gray-200 bg-surface p-3 dark:border-dark-600"
             >
               <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <div class="min-w-0 text-xs">
@@ -305,13 +305,10 @@
 
       <EmptyState
         v-if="!loading && profiles.length === 0"
+        icon-name="shield"
         :title="t('admin.tlsFingerprintProfiles.noProfiles')"
         :description="t('admin.tlsFingerprintProfiles.createFirstProfile')"
-      >
-        <template #icon>
-          <Icon name="shield" class="empty-state-icon h-10 w-10" />
-        </template>
-      </EmptyState>
+      />
 
       <div
         v-else
@@ -321,7 +318,7 @@
           :aria-busy="loading"
           class="min-w-full divide-y divide-gray-200 dark:divide-dark-700"
         >
-          <thead class="sticky top-0 bg-gray-50 dark:bg-dark-700">
+          <thead class="sticky top-0 bg-surface">
             <tr>
               <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400">
                 {{ t('admin.tlsFingerprintProfiles.columns.name') }}
@@ -341,15 +338,8 @@
             </tr>
           </thead>
           <TableSkeletonBody v-if="loading" :columns="5" cell-class="px-3 py-2" />
-          <tbody
-            v-else
-            class="divide-y divide-gray-200 bg-white dark:divide-dark-700 dark:bg-dark-800"
-          >
-            <tr
-              v-for="profile in profiles"
-              :key="profile.id"
-              class="hover:bg-gray-50 dark:hover:bg-dark-700"
-            >
+          <tbody v-else class="divide-y divide-gray-200 bg-surface dark:divide-dark-700">
+            <tr v-for="profile in profiles" :key="profile.id" class="hover:bg-surface-hover">
               <td class="px-3 py-2">
                 <div class="font-medium text-gray-900 dark:text-white text-sm">
                   {{ profile.name }}
@@ -376,7 +366,7 @@
                   <span
                     v-for="proto in profile.alpn_protocols.slice(0, 3)"
                     :key="proto"
-                    class="badge badge-primary text-xs"
+                    class="badge badge-gray text-xs"
                   >
                     {{ proto }}
                   </span>
@@ -390,7 +380,7 @@
                 <div class="flex items-center gap-1">
                   <button
                     @click="handleEdit(profile)"
-                    class="p-1 text-gray-500 hover:text-primary-600 dark:hover:text-primary-400"
+                    class="rounded-compact p-1 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
                     :title="t('common.edit')"
                   >
                     <Icon name="edit" size="sm" />
@@ -398,7 +388,7 @@
                   <button
                     type="button"
                     @click="handleCopyYaml(profile)"
-                    class="p-1 text-gray-500 hover:text-primary-600 dark:hover:text-primary-400"
+                    class="rounded-compact p-1 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
                     :title="t('admin.tlsFingerprintProfiles.copyYaml')"
                     :aria-label="t('admin.tlsFingerprintProfiles.copyYaml')"
                   >

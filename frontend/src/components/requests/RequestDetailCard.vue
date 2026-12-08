@@ -64,7 +64,7 @@ const STATE_STYLES: Record<
 > = {
   completed: { badge: 'badge-success', icon: 'checkCircle' },
   usage_unknown: { badge: 'badge-warning', icon: 'questionCircle' },
-  usage_recorded: { badge: 'badge-primary', icon: 'checkCircle' },
+  usage_recorded: { badge: 'badge-gray', icon: 'checkCircle' },
   failed: { badge: 'badge-danger', icon: 'xCircle' },
   canceled: { badge: 'badge-gray', icon: 'ban' },
   running: { badge: 'badge-warning', icon: 'clock' },
@@ -273,7 +273,7 @@ function shouldShowUsageConversion(usage: UsageEntry): boolean {
           </span>
           <span
             v-if="item.method"
-            class="rounded-compact bg-gray-100 px-1.5 py-0.5 font-mono text-xs font-medium text-gray-600 dark:bg-dark-700 dark:text-dark-200"
+            class="rounded-compact bg-surface-strong px-1.5 py-0.5 font-mono text-xs font-medium text-gray-600 dark:text-dark-200"
             >{{ item.method }}</span
           >
           <span class="min-w-0 break-all font-mono text-sm text-gray-900 dark:text-dark-50">{{
@@ -655,7 +655,7 @@ function shouldShowUsageConversion(usage: UsageEntry): boolean {
           <li v-for="failure in errorRows" :key="failure.id">
             <button
               type="button"
-              class="flex w-full items-center gap-4 px-4 py-3 text-left text-sm transition-colors hover:bg-gray-50 dark:hover:bg-dark-800"
+              class="flex w-full items-center gap-4 px-4 py-3 text-left text-sm transition-colors hover:bg-surface-hover"
               @click="emit('openError', failure.id)"
             >
               <span

@@ -106,7 +106,7 @@
             >
             <button
               type="button"
-              class="btn-icon-sm shrink-0 text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:cursor-not-allowed disabled:opacity-40 dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-dark-100"
+              class="btn-icon-sm shrink-0 text-gray-500 transition-colors hover:bg-surface-strong hover:text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:cursor-not-allowed disabled:opacity-40 dark:text-dark-400 dark:hover:text-dark-100"
               :disabled="disabled"
               :title="
                 t(

@@ -37,12 +37,10 @@
       class="mt-3 max-h-[28rem] overflow-auto rounded-surface border border-gray-200 dark:border-dark-600"
     >
       <table class="w-full min-w-max border-collapse text-left text-xs">
-        <thead
-          class="sticky top-0 z-10 bg-gray-50 text-gray-500 dark:bg-dark-800 dark:text-dark-400"
-        >
+        <thead class="sticky top-0 z-10 bg-surface text-gray-500 dark:text-dark-400">
           <tr>
             <th scope="col" class="w-8 px-2 py-2 font-medium">{{ t(`${prefix}.rank`) }}</th>
-            <th scope="col" class="sticky left-0 bg-gray-50 px-2 py-2 font-medium dark:bg-dark-800">
+            <th scope="col" class="sticky left-0 bg-surface px-2 py-2 font-medium">
               {{ t(`${prefix}.provider`) }}
             </th>
             <th
@@ -72,7 +70,7 @@
             </th>
           </tr>
         </thead>
-        <tbody>
+        <tbody class="bg-surface">
           <tr
             v-for="row in visible.rows"
             :key="row.id"
@@ -108,7 +106,7 @@
                 >
                 <span
                   v-if="row.id === targetId"
-                  class="shrink-0 rounded-compact border border-primary-500 px-1 text-primary-800 dark:border-primary-500/15 dark:text-primary-500"
+                  class="shrink-0 rounded-compact border border-black/20 bg-surface px-1 font-medium text-gray-900 dark:border-dark-500 dark:text-white"
                 >
                   {{ t(`${prefix}.target`) }}
                 </span>
@@ -144,7 +142,7 @@
                   {{ formatScoreValue(factorOf(row, key)?.weighted_contribution) }}
                 </span>
                 <span
-                  class="ml-auto mt-1 block h-1 w-14 overflow-hidden rounded-full bg-gray-100 dark:bg-dark-700"
+                  class="ml-auto mt-1 block h-1 w-14 overflow-hidden rounded-full bg-surface-strong"
                   aria-hidden="true"
                 >
                   <span
@@ -351,26 +349,23 @@ function barWidth(normalized: number | undefined): string {
 }
 
 /**
- * rowSurfaceClass highlights the target with the selected-item brand surface and the
- * peer with a neutral surface; other rows only react to hover.
+ * rowSurfaceClass highlights the target with the opaque selected row surface and the
+ * peer with a subtle neutral surface; other rows only react to hover.
  */
 function rowSurfaceClass(providerId: number): string {
-  if (providerId === props.targetId) return 'bg-primary-50 dark:bg-primary-500/8'
-  if (providerId === props.peerId) return 'bg-gray-50 dark:bg-dark-800'
-  return 'hover:bg-gray-50 dark:hover:bg-dark-800'
+  if (providerId === props.targetId) return 'bg-surface-selected'
+  if (providerId === props.peerId) return 'bg-surface-subtle'
+  return 'hover:bg-surface-hover'
 }
 
 /**
- * stickyCellClass gives the pinned provider cell an opaque background matching its row.
- * The dark target tint is translucent, so it is layered over the dialog color to keep
- * horizontally scrolled cells from showing through.
+ * stickyCellClass gives the pinned provider cell an opaque background matching its row
+ * so horizontally scrolled cells cannot show through target, peer, or hovered rows.
  */
 function stickyCellClass(providerId: number): string {
-  if (providerId === props.targetId) {
-    return 'bg-primary-50 dark:bg-dark-900 dark:bg-gradient-to-r dark:from-primary-500/8 dark:to-primary-500/8'
-  }
-  if (providerId === props.peerId) return 'bg-gray-50 dark:bg-dark-800'
-  return 'bg-white group-hover:bg-gray-50 dark:bg-dark-900 dark:group-hover:bg-dark-800'
+  if (providerId === props.targetId) return 'bg-surface-selected'
+  if (providerId === props.peerId) return 'bg-surface-subtle'
+  return 'bg-surface group-hover:bg-surface-hover'
 }
 
 /**

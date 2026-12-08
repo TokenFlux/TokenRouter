@@ -183,17 +183,17 @@ defineExpose({
 
 <style scoped>
 /*
-  Active filters use a brand-colored trigger outline and icon with a count badge at
-  the upper right.
+  Active filters use a high-contrast neutral trigger border and icon with a
+  brand-colored count badge at the upper right.
 */
 .filter-trigger-active {
-  @apply border-primary-300 text-primary-700 dark:border-primary-500/40 dark:text-primary-400;
+  @apply border-black/30 text-gray-900 dark:border-dark-400 dark:text-dark-50;
 }
 
 .filter-trigger-count {
   @apply pointer-events-none absolute -right-1.5 -top-1.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1;
   @apply bg-primary-600 text-xs font-semibold leading-none text-white;
-  @apply ring-2 ring-white dark:ring-dark-950;
+  @apply ring-2 ring-surface-canvas;
 }
 
 /*
@@ -203,8 +203,8 @@ defineExpose({
 .filter-panel {
   @apply absolute top-full z-modal-nested mt-2 flex flex-col overflow-hidden;
   @apply max-h-[min(70vh,42rem)];
-  @apply bg-white dark:bg-dark-900;
-  @apply rounded-surface border border-primary-900/10 dark:border-dark-600;
+  @apply bg-surface;
+  @apply rounded-surface border border-black/8 dark:border-dark-600;
   @apply shadow-lg shadow-black/10 dark:shadow-black/30;
 }
 
@@ -214,12 +214,12 @@ defineExpose({
 
 /* The reset row appears only with active conditions, separated like inset menu sections. */
 .filter-panel-footer {
-  @apply shrink-0 border-t border-primary-900/10 p-1.5 dark:border-dark-700;
+  @apply shrink-0 border-t border-black/6 p-1.5 dark:border-dark-700;
 }
 
 .filter-panel-reset {
   @apply flex h-9 w-full items-center gap-2.5 rounded-compact px-2.5 text-left text-sm font-medium;
-  @apply text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-dark-300 dark:hover:bg-dark-800 dark:hover:text-dark-50;
+  @apply text-gray-600 hover:bg-surface-hover hover:text-gray-900 dark:text-dark-300 dark:hover:text-dark-50;
   @apply transition-colors duration-fast;
   @apply outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500/50;
 }

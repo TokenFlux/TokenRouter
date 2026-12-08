@@ -3,10 +3,7 @@
     <div v-if="hasHeader" class="space-y-2">
       <div class="flex items-center justify-between gap-2">
         <div class="flex min-w-0 items-center">
-          <h4
-            v-if="title && titleStyle === 'section'"
-            class="text-sm font-semibold text-primary-900 dark:text-dark-50"
-          >
+          <h4 v-if="title && titleStyle === 'section'" class="text-sm font-semibold text-ink">
             {{ title }}
           </h4>
           <p v-else-if="title" class="input-label mb-0">{{ title }}</p>
@@ -34,7 +31,7 @@
 
     <p
       v-if="items.length === 0 && leavingCount === 0 && emptyText"
-      class="rounded-control border border-dashed border-gray-200 px-3 py-4 text-center text-sm text-gray-500 dark:border-dark-600 dark:text-dark-400"
+      class="rounded-control border border-dashed border-black/8 px-3 py-4 text-center text-sm text-gray-500 dark:border-dark-600 dark:text-dark-400"
     >
       {{ emptyText }}
     </p>
@@ -255,15 +252,19 @@ const addBlocked = computed(
 // feedback respectively.
 const rowClass = computed(() =>
   props.variant === 'card'
-    ? 'rounded-surface border border-gray-200 bg-gray-50/50 p-4 dark:border-dark-600 dark:bg-dark-800/40'
-    : 'border-b border-gray-200 pb-3 last:border-b-0 last:pb-0 dark:border-dark-600',
+    ? 'rounded-surface border border-black/8 bg-surface-subtle p-4 dark:border-dark-600'
+    : 'border-b border-black/6 pb-3 last:border-b-0 last:pb-0 dark:border-dark-700',
 )
 
 const actionSizeClass = computed(() =>
   props.variant === 'card' && props.itemLabel ? 'btn-icon-sm' : 'btn-icon',
 )
-const moveButtonClass =
-  'text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-gray-400 dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-dark-100'
+const moveButtonClass = computed(() =>
+  [
+    'text-gray-400 transition-colors hover:text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-gray-400 dark:text-dark-400 dark:hover:text-dark-100',
+    props.variant === 'card' ? 'hover:bg-surface-strong' : 'hover:bg-surface-hover',
+  ].join(' '),
+)
 const removeButtonClass =
   'text-gray-400 transition-colors hover:bg-red-50 hover:text-red-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-gray-400 dark:text-dark-400 dark:hover:bg-red-900/20 dark:hover:text-red-400'
 

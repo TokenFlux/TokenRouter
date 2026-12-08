@@ -33,7 +33,7 @@
               :class="[
                 'rounded-compact border px-1.5 py-0.5 text-xs',
                 provider.id === targetId
-                  ? 'border-primary-500 bg-primary-50 text-primary-800 dark:border-primary-500/15 dark:bg-primary-500/8 dark:text-primary-500'
+                  ? 'border-black/30 bg-surface-subtle font-medium text-gray-900 dark:border-dark-400 dark:text-white'
                   : 'border-gray-200 text-gray-600 dark:border-dark-600 dark:text-dark-300',
               ]"
             >

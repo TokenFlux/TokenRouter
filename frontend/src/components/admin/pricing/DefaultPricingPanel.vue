@@ -102,18 +102,16 @@
         <template #cell-actions="{ row }">
           <button
             type="button"
-            class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-dark-700 dark:hover:text-primary-400"
+            class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
             @click="selected = row"
           >
             <Icon name="eye" size="sm" />
             <span class="text-xs">{{ t('admin.pricing.defaults.details') }}</span>
           </button>
         </template>
-        <template #empty
-          ><p class="p-6 text-center text-sm text-gray-500">
-            {{ t('admin.pricing.defaults.empty') }}
-          </p></template
-        >
+        <template #empty>
+          <EmptyState compact :title="t('admin.pricing.defaults.empty')" />
+        </template>
       </DataTable>
     </template>
     <template #pagination>
@@ -233,6 +231,7 @@ import { platformIconClass } from '@/utils/platformColors'
 import type { ProviderPlatform } from '@/api/admin/providers.types'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
 import PlatformBadge from '@/components/common/PlatformBadge.vue'
 import BillingModeBadge from '@/components/common/BillingModeBadge.vue'
 import ModelCatalogInfo from '@/components/admin/model-attributes/ModelCatalogInfo.vue'

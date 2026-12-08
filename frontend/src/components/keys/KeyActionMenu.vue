@@ -42,7 +42,12 @@
           </button>
           <div class="my-1 border-t border-gray-100 dark:border-dark-700"></div>
           <button type="button" class="dropdown-item" role="menuitem" @click="emitAction('rotate')">
-            <Icon name="refresh" size="sm" class="text-primary-500" :stroke-width="2" />
+            <Icon
+              name="refresh"
+              size="sm"
+              class="text-gray-500 dark:text-dark-400"
+              :stroke-width="2"
+            />
             {{ t('keys.rotateKey') }}
           </button>
           <button

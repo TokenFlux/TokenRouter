@@ -64,7 +64,7 @@ const groups = computed(() =>
               <span class="text-sm font-medium text-gray-900 dark:text-dark-50">{{
                 t(`admin.plugins.permissions.${pluginPermissionInfo(permission).key}.name`)
               }}</span>
-              <span v-if="newPermissions.includes(permission)" class="badge badge-primary">{{
+              <span v-if="newPermissions.includes(permission)" class="badge badge-gray">{{
                 t('admin.plugins.newPermission')
               }}</span>
             </div>
@@ -73,7 +73,7 @@ const groups = computed(() =>
             }}</p>
           </div>
           <code
-            class="hidden shrink-0 rounded-compact bg-gray-100 px-1.5 py-0.5 font-mono text-xs text-gray-500 dark:bg-dark-800 dark:text-dark-400 sm:inline"
+            class="hidden shrink-0 rounded-compact bg-surface-subtle px-1.5 py-0.5 font-mono text-xs text-gray-500 dark:text-dark-400 sm:inline"
             >{{ permission }}</code
           >
         </li>

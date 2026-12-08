@@ -29,7 +29,7 @@
           <span class="whitespace-nowrap text-xs text-gray-500">
             {{ window.label }}
           </span>
-          <div class="h-1.5 rounded-full bg-gray-200 dark:bg-dark-600">
+          <div class="h-1.5 rounded-full bg-surface-strong">
             <div
               class="h-1.5 rounded-full transition-[width,background-color]"
               :class="getProgressBarClass(window.used, window.limit)"

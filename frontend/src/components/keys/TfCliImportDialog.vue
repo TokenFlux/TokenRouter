@@ -6,7 +6,7 @@
         class="flex min-w-0 items-center gap-3 border-b border-gray-100 pb-4 dark:border-dark-700"
       >
         <div
-          class="flex h-9 w-9 shrink-0 items-center justify-center rounded-control bg-gray-100 text-gray-700 dark:bg-dark-700 dark:text-dark-200"
+          class="flex h-9 w-9 shrink-0 items-center justify-center rounded-control bg-surface-subtle text-gray-700 dark:text-dark-200"
         >
           <Icon name="terminal" size="md" />
         </div>
@@ -122,7 +122,7 @@
 
       <div
         v-else-if="phase === 'notFound'"
-        class="flex gap-3 rounded-control border border-gray-200 bg-gray-50 p-4 text-gray-700 dark:border-dark-700 dark:bg-dark-800 dark:text-dark-200"
+        class="flex gap-3 rounded-control border border-gray-200 bg-surface-subtle p-4 text-gray-700 dark:border-dark-700 dark:text-dark-200"
         data-test="tf-cli-not-found"
         role="alert"
       >

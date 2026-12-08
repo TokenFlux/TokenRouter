@@ -22,7 +22,7 @@
               <button
                 type="button"
                 data-testid="announcement-popup-close"
-                class="btn-icon-sm -mr-2 -mt-0.5 shrink-0 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/10 dark:text-dark-400 dark:hover:bg-dark-700 dark:hover:text-dark-100 dark:focus-visible:ring-primary-500/50"
+                class="btn-icon-sm -mr-2 -mt-0.5 shrink-0 text-gray-400 transition-colors hover:bg-surface-hover hover:text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/10 dark:text-dark-400 dark:hover:text-dark-100 dark:focus-visible:ring-primary-500/50"
                 :aria-label="t('common.close')"
                 @click="handleDismiss"
               >

@@ -8,12 +8,12 @@
     <div class="space-y-4">
       <ContentSkeleton v-if="loading" variant="detail" :rows="4" class="py-4" />
 
-      <div
+      <EmptyState
         v-else-if="!isActive"
-        class="rounded-control border border-gray-200 p-4 text-sm text-gray-500 dark:border-dark-600 dark:text-gray-400"
-      >
-        {{ t('admin.providers.tempUnschedulable.notActive') }}
-      </div>
+        compact
+        icon-name="checkCircle"
+        :title="t('admin.providers.tempUnschedulable.notActive')"
+      />
 
       <div v-else class="space-y-4">
         <div
@@ -87,7 +87,7 @@
             {{ t('admin.providers.tempUnschedulable.errorMessage') }}
           </p>
           <div
-            class="mt-2 rounded-compact bg-gray-50 p-2 text-xs text-gray-700 dark:bg-dark-700 dark:text-gray-300"
+            class="mt-2 rounded-compact bg-surface-subtle p-2 text-xs text-gray-700 dark:text-gray-300"
           >
             {{ state?.error_message || '-' }}
           </div>
@@ -137,6 +137,7 @@ import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
 import type { Provider, TempUnschedulableStatus } from '@/api/admin/providers.types'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
 import { formatDateTime } from '@/utils/format'
 
 /**

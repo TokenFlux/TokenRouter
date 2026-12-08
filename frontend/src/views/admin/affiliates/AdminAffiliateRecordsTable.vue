@@ -149,7 +149,7 @@
       <ContentSkeleton v-if="overviewLoading" variant="detail" :rows="6" class="py-4" />
       <div v-else-if="selectedOverview" class="space-y-4">
         <div
-          class="rounded-surface border border-gray-100 bg-gray-50 p-4 dark:border-dark-700 dark:bg-dark-800"
+          class="rounded-surface border border-gray-100 bg-surface-subtle p-4 dark:border-dark-700"
         >
           <div class="font-mono text-sm text-gray-900 dark:text-white"
             >#{{ selectedOverview.user_id }}</div
@@ -579,7 +579,7 @@ const UserCell = defineComponent({
           cellProps.clickable ? 'button' : 'div',
           {
             class: cellProps.clickable
-              ? 'max-w-56 truncate text-left text-sm font-medium text-primary-600 hover:text-primary-700 hover:underline dark:text-primary-400 dark:hover:text-primary-300'
+              ? 'max-w-56 truncate text-left text-sm font-medium text-link'
               : 'max-w-56 truncate text-sm text-gray-700 dark:text-gray-300',
             type: cellProps.clickable ? 'button' : undefined,
             onClick: cellProps.clickable ? () => emit('open', cellProps.id) : undefined,
@@ -655,8 +655,7 @@ const OverviewStat = defineComponent({
       h(
         'div',
         {
-          class:
-            'rounded-surface border border-gray-100 bg-white p-3 dark:border-dark-700 dark:bg-dark-900',
+          class: 'rounded-surface border border-gray-100 bg-surface p-3 dark:border-dark-700',
         },
         [
           h('div', { class: 'text-sm text-gray-500 dark:text-dark-400' }, statProps.label),

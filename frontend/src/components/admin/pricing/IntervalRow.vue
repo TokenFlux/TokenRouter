@@ -4,7 +4,7 @@
     :class="
       isEmpty
         ? 'border-red-400 bg-red-50 dark:border-red-500 dark:bg-red-950/20'
-        : 'border-gray-200 bg-white dark:border-dark-500 dark:bg-dark-700'
+        : 'border-gray-200 bg-surface dark:border-dark-500'
     "
   >
     <!-- Token bounds and unit prices. -->

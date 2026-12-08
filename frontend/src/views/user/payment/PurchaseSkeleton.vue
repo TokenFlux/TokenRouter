@@ -34,7 +34,7 @@ const { t } = useI18n()
           <div
             v-for="quota in 2"
             :key="quota"
-            class="space-y-2 rounded-control bg-gray-50 px-3 py-2.5 dark:bg-dark-950"
+            class="space-y-2 rounded-control bg-surface-subtle px-3 py-2.5"
           >
             <Skeleton width="62%" :height="12" />
             <Skeleton width="80%" :height="14" />

@@ -1,8 +1,11 @@
 <template>
-  <div class="bg-gray-50/50 dark:bg-dark-700/30">
-    <div v-if="!loading && items.length === 0" class="py-2 text-center text-xs text-gray-400">
-      {{ t('admin.dashboard.noDataAvailable') }}
-    </div>
+  <div class="bg-surface-subtle">
+    <EmptyState
+      v-if="!loading && items.length === 0"
+      compact
+      :title="t('admin.dashboard.noDataAvailable')"
+      class="py-4"
+    />
     <table v-else :aria-busy="loading" class="w-full text-xs">
       <TableSkeletonBody
         v-if="loading"
@@ -45,6 +48,7 @@
 
 <script setup lang="ts">
 import { getLocale } from '@/i18n'
+import EmptyState from '@/components/common/EmptyState.vue'
 import TableSkeletonBody from '@/components/common/TableSkeletonBody.vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'

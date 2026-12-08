@@ -118,7 +118,7 @@ describe('OllamaCloudUsageCell', () => {
     expect(wrapper.find('[data-testid="ollama-cloud-usage-details"]').exists()).toBe(false)
     const query = wrapper.get('[data-testid="ollama-cloud-usage-query"]')
     expect(query.classes()).toEqual(
-      expect.arrayContaining(['text-primary-600', 'hover:bg-primary-50']),
+      expect.arrayContaining(['text-gray-600', 'hover:bg-surface-hover']),
     )
     expect(query.text()).toContain('admin.providers.usageWindow.activeQuery')
     expect(wrapper.text()).not.toContain('max')

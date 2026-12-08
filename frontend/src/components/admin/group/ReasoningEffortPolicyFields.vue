@@ -115,7 +115,7 @@
             <template #header-extra>
               <!-- Shared column headings replace per-row labels so remove buttons remain horizontally aligned with their mapping selectors. -->
               <div
-                class="hidden gap-2 pr-11 text-sm font-medium text-primary-900 md:grid md:grid-cols-[minmax(0,1fr)_1.25rem_minmax(0,1fr)] dark:text-dark-50"
+                class="hidden gap-2 pr-11 text-sm font-medium text-ink-ui md:grid md:grid-cols-[minmax(0,1fr)_1.25rem_minmax(0,1fr)]"
               >
                 <span>{{ t('admin.groups.form.reasoningEffortFrom') }}</span>
                 <span />

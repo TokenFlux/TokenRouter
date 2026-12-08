@@ -5,7 +5,7 @@
     :class="
       summary.stale || summary.sourceLocaleMissing
         ? 'text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300'
-        : 'text-gray-500 hover:text-primary-600 dark:text-dark-400 dark:hover:text-primary-500'
+        : 'text-gray-500 hover:text-gray-900 dark:text-dark-400 dark:hover:text-white'
     "
     :aria-label="t('localization.dialogTitle', { field: title })"
     @click="open = true"

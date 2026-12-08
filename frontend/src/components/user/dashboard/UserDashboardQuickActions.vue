@@ -11,12 +11,12 @@
     <div class="space-y-2 p-4">
       <button
         @click="router.push('/keys')"
-        class="group flex w-full items-center gap-3 rounded-control bg-gray-50 p-3 text-left transition duration-normal hover:bg-gray-100 dark:bg-dark-800/50 dark:hover:bg-dark-800"
+        class="group flex w-full items-center gap-3 rounded-control bg-surface-subtle p-3 text-left transition duration-normal hover:bg-surface-hover"
       >
         <div
-          class="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-control bg-primary-100 transition-transform group-hover:scale-105 dark:bg-primary-900/30"
+          class="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-control bg-surface-strong text-gray-600 transition-transform group-hover:scale-105 dark:text-dark-300"
         >
-          <Icon name="key" size="md" class="text-primary-600 dark:text-primary-400" />
+          <Icon name="key" size="md" />
         </div>
         <div class="min-w-0 flex-1">
           <p class="text-sm font-medium text-gray-900 dark:text-dark-50">
@@ -29,14 +29,14 @@
         <Icon
           name="chevronRight"
           size="sm"
-          class="text-gray-400 transition duration-fast group-hover:translate-x-0.5 group-hover:text-primary-500 dark:text-dark-500"
+          class="text-gray-400 transition duration-fast group-hover:translate-x-0.5 group-hover:text-gray-900 dark:text-dark-500 dark:group-hover:text-white"
           :animate-on-hover="false"
         />
       </button>
 
       <button
         @click="router.push('/usage')"
-        class="group flex w-full items-center gap-3 rounded-control bg-gray-50 p-3 text-left transition duration-normal hover:bg-gray-100 dark:bg-dark-800/50 dark:hover:bg-dark-800"
+        class="group flex w-full items-center gap-3 rounded-control bg-surface-subtle p-3 text-left transition duration-normal hover:bg-surface-hover"
       >
         <div
           class="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-control bg-emerald-100 transition-transform group-hover:scale-105 dark:bg-emerald-900/30"
@@ -63,7 +63,7 @@
         v-if="paymentEnabled"
         data-testid="purchase-quick-action"
         @click="router.push('/purchase')"
-        class="group flex w-full items-center gap-3 rounded-control bg-gray-50 p-3 text-left transition duration-normal hover:bg-gray-100 dark:bg-dark-800/50 dark:hover:bg-dark-800"
+        class="group flex w-full items-center gap-3 rounded-control bg-surface-subtle p-3 text-left transition duration-normal hover:bg-surface-hover"
       >
         <div
           class="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-control bg-rose-100 transition-transform group-hover:scale-105 dark:bg-rose-900/30"
@@ -88,7 +88,7 @@
 
       <button
         @click="router.push('/redeem')"
-        class="group flex w-full items-center gap-3 rounded-control bg-gray-50 p-3 text-left transition duration-normal hover:bg-gray-100 dark:bg-dark-800/50 dark:hover:bg-dark-800"
+        class="group flex w-full items-center gap-3 rounded-control bg-surface-subtle p-3 text-left transition duration-normal hover:bg-surface-hover"
       >
         <div
           class="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-control bg-amber-100 transition-transform group-hover:scale-105 dark:bg-amber-900/30"

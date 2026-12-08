@@ -1,17 +1,17 @@
 <template>
   <div
-    class="flex min-h-9 flex-wrap items-center gap-2 rounded-control border border-primary-900/10 bg-white p-2 transition duration-fast focus-within:border-black/30 dark:border-dark-600 dark:bg-dark-950 dark:focus-within:border-dark-400"
+    class="flex min-h-9 flex-wrap items-center gap-2 rounded-control border border-black/8 bg-surface p-2 transition duration-fast focus-within:border-black/30 dark:border-dark-600 dark:focus-within:border-dark-400"
   >
     <span
       v-for="tag in tags"
       :key="tag"
       :data-testid="tagTestid"
-      class="inline-flex items-center gap-1 rounded-compact bg-gray-100 px-2 py-1 font-mono text-xs text-gray-700 dark:bg-dark-700 dark:text-dark-100"
+      class="inline-flex items-center gap-1 rounded-compact bg-surface-subtle px-2 py-1 font-mono text-xs text-gray-700 dark:text-dark-100"
     >
       <span>{{ tag }}</span>
       <button
         type="button"
-        class="rounded-full text-gray-500 hover:bg-gray-200 hover:text-gray-700 dark:text-dark-300 dark:hover:bg-dark-700 dark:hover:text-white"
+        class="rounded-full text-gray-500 hover:bg-surface-strong hover:text-gray-700 dark:text-dark-300 dark:hover:text-white"
         :aria-label="removeLabel?.(tag)"
         @click="emit('remove', tag)"
       >
@@ -22,7 +22,7 @@
       :id="id"
       v-model="draft"
       type="text"
-      class="min-w-0 flex-1 basis-48 bg-transparent px-1 font-mono text-sm text-gray-900 outline-none placeholder:text-primary-900/45 dark:text-dark-50 dark:placeholder:text-dark-400"
+      class="min-w-0 flex-1 basis-48 bg-transparent px-1 font-mono text-sm text-ink outline-none placeholder:text-ink-muted"
       :placeholder="placeholder"
       :data-testid="inputTestid"
       @input="emit('input', $event)"

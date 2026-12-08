@@ -36,13 +36,13 @@
   <MotionTransition name="history-drawer">
     <aside
       v-if="open"
-      class="canvas-island absolute bottom-3 right-3 top-3 z-40 flex w-[calc(100%-3.75rem)] max-w-md flex-col overflow-hidden rounded-surface max-md:bg-white max-md:dark:bg-dark-900 md:w-[var(--creative-history-w,20rem)] md:max-w-none"
+      class="canvas-island absolute bottom-3 right-3 top-3 z-40 flex w-[calc(100%-3.75rem)] max-w-md flex-col overflow-hidden rounded-surface max-md:bg-surface md:w-[var(--creative-history-w,20rem)] md:max-w-none"
       :aria-label="t('creative.history.title')"
     >
-      <div class="flex items-center gap-1 border-b border-primary-900/8 p-1 dark:border-dark-600">
+      <div class="flex items-center gap-1 border-b border-black/6 p-1 dark:border-dark-600">
         <span
           ref="headerIconRef"
-          class="inline-flex h-8 w-8 flex-shrink-0 items-center justify-center text-primary-600 dark:text-primary-500"
+          class="inline-flex h-8 w-8 flex-shrink-0 items-center justify-center text-gray-600 dark:text-dark-300"
           :class="bumping && 'history-bump'"
           @animationend="onBumpEnd"
         >
@@ -85,7 +85,7 @@
             :class="
               studio.currentRun.value?.id === run.id || expandedRunId === run.id
                 ? 'bg-primary-500/8'
-                : 'hover:bg-gray-50 dark:hover:bg-dark-800'
+                : 'hover:bg-surface-hover'
             "
           >
             <button type="button" class="w-full px-2.5 py-2 text-left" @click="toggleRun(run.id)">
@@ -149,7 +149,7 @@
               <div v-if="expandedRunId === run.id" class="history-details-grid">
                 <div class="min-h-0 overflow-hidden">
                   <div class="space-y-2 px-2.5 pb-2.5">
-                    <div class="space-y-2 rounded-control bg-white p-2 dark:bg-dark-950">
+                    <div class="space-y-2 rounded-control bg-surface p-2">
                       <div v-if="paramsFor(run.id)" class="flex items-start gap-1">
                         <p
                           class="max-h-40 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-gray-800 dark:text-dark-100"
@@ -201,7 +201,7 @@
                       class="flex items-center gap-3 text-xs text-gray-500 dark:text-dark-300"
                     >
                       <div
-                        class="flex h-16 w-16 flex-shrink-0 items-center justify-center rounded-control bg-white dark:bg-dark-950"
+                        class="flex h-16 w-16 flex-shrink-0 items-center justify-center rounded-control bg-surface"
                       >
                         <Icon
                           name="loader"
@@ -230,7 +230,7 @@
                       <div
                         v-for="output in run.outputs"
                         :key="output.output_index"
-                        class="history-output group relative flex w-full items-center justify-center overflow-hidden rounded-control bg-white dark:bg-dark-950"
+                        class="history-output group relative flex w-full items-center justify-center overflow-hidden rounded-control bg-surface"
                       >
                         <img
                           v-if="assetFor(run.id, output.output_index)"
@@ -304,9 +304,13 @@
             <Skeleton :width="76" :height="12" />
           </div>
         </div>
-        <p v-else class="py-8 text-center text-xs text-gray-400 dark:text-dark-400">
-          {{ t('creative.history.empty') }}
-        </p>
+        <div
+          v-else
+          class="flex flex-col items-center justify-center gap-2 px-4 py-10 text-center text-sm text-gray-500 dark:text-dark-400"
+        >
+          <Icon name="history" size="lg" class="text-gray-300 dark:text-dark-600" />
+          <span>{{ t('creative.history.empty') }}</span>
+        </div>
       </div>
     </aside>
   </MotionTransition>
@@ -819,11 +823,11 @@ async function refresh(): Promise<void> {
 }
 
 .history-param-btn {
-  @apply inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-control text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-dark-100;
+  @apply inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-control text-gray-400 transition-colors hover:bg-surface-hover hover:text-gray-700 dark:text-dark-400 dark:hover:text-dark-100;
 }
 
 .history-param-tag {
-  @apply inline-flex items-center gap-1 rounded-control bg-gray-100 px-1.5 py-0.5 text-xs text-gray-700 dark:bg-dark-800 dark:text-dark-200;
+  @apply inline-flex items-center gap-1 rounded-control bg-surface-subtle px-1.5 py-0.5 text-xs text-gray-700 dark:text-dark-200;
 }
 
 /* Hover-capable devices reveal actions on hover or keyboard focus. The hover-none override keeps those controls visible for touch interaction. */

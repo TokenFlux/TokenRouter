@@ -30,13 +30,10 @@
 
       <EmptyState
         v-if="!loading && routers.length === 0"
+        icon-name="swap"
         :title="t('admin.tlsFingerprintRouters.noRouters')"
         :description="t('admin.tlsFingerprintRouters.createFirstRouter')"
-      >
-        <template #icon>
-          <Icon name="swap" class="empty-state-icon h-10 w-10" />
-        </template>
-      </EmptyState>
+      />
 
       <div
         v-else
@@ -46,7 +43,7 @@
           :aria-busy="loading"
           class="min-w-full divide-y divide-gray-200 dark:divide-dark-700"
         >
-          <thead class="sticky top-0 bg-gray-50 dark:bg-dark-700">
+          <thead class="sticky top-0 bg-surface">
             <tr>
               <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400">
                 {{ t('admin.tlsFingerprintRouters.columns.name') }}
@@ -66,15 +63,8 @@
             </tr>
           </thead>
           <TableSkeletonBody v-if="loading" :columns="5" cell-class="px-3 py-2" />
-          <tbody
-            v-else
-            class="divide-y divide-gray-200 bg-white dark:divide-dark-700 dark:bg-dark-800"
-          >
-            <tr
-              v-for="router in routers"
-              :key="router.id"
-              class="hover:bg-gray-50 dark:hover:bg-dark-700"
-            >
+          <tbody v-else class="divide-y divide-gray-200 bg-surface dark:divide-dark-700">
+            <tr v-for="router in routers" :key="router.id" class="hover:bg-surface-hover">
               <td class="px-3 py-2">
                 <div class="font-medium text-gray-900 dark:text-white text-sm">
                   {{ router.name }}
@@ -99,7 +89,7 @@
                     'rounded-full px-2 py-0.5 text-xs font-medium',
                     router.enabled
                       ? 'bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300'
-                      : 'bg-gray-200 text-gray-600 dark:bg-dark-600 dark:text-gray-300',
+                      : 'bg-surface-strong text-gray-600 dark:text-gray-300',
                   ]"
                   @click="toggleRouter(router)"
                 >
@@ -110,7 +100,7 @@
                 <div class="flex items-center gap-1">
                   <button
                     type="button"
-                    class="p-1 text-gray-500 hover:text-primary-600 dark:hover:text-primary-400"
+                    class="rounded-compact p-1 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
                     :title="t('common.edit')"
                     @click="handleEdit(router)"
                   >
@@ -118,7 +108,7 @@
                   </button>
                   <button
                     type="button"
-                    class="p-1 text-gray-500 hover:text-primary-600 dark:hover:text-primary-400"
+                    class="rounded-compact p-1 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
                     :title="t('admin.tlsFingerprintRouters.copyYaml')"
                     :aria-label="t('admin.tlsFingerprintRouters.copyYaml')"
                     @click="handleCopyYaml(router)"
@@ -380,7 +370,7 @@
                   <input
                     v-model="rule.enabled"
                     type="checkbox"
-                    class="rounded-compact border-gray-300 text-primary-600 focus:ring-primary-500"
+                    class="rounded-compact border-gray-300"
                   />
                   <span>{{ t('admin.tlsFingerprintRouters.form.ruleEnabled') }}</span>
                 </label>
@@ -388,7 +378,7 @@
                   <input
                     v-model="rule.case_sensitive"
                     type="checkbox"
-                    class="rounded-compact border-gray-300 text-primary-600 focus:ring-primary-500"
+                    class="rounded-compact border-gray-300"
                   />
                   <span>{{ t('admin.tlsFingerprintRouters.form.caseSensitive') }}</span>
                 </label>

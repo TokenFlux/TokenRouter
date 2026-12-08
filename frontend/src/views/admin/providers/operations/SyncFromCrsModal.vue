@@ -17,9 +17,7 @@
       <div class="text-sm text-gray-600 dark:text-dark-300">
         {{ t('admin.providers.syncFromCrsDesc') }}
       </div>
-      <div
-        class="rounded-control bg-gray-50 p-3 text-xs text-gray-500 dark:bg-dark-700/60 dark:text-dark-400"
-      >
+      <div class="rounded-control bg-surface-subtle p-3 text-xs text-gray-500 dark:text-dark-400">
         {{ t('admin.providers.crsUpdateBehaviorNote') }}
       </div>
       <div
@@ -88,7 +86,7 @@
       <!-- Existing providers (read-only info) -->
       <div
         v-if="previewResult.existing_providers.length"
-        class="rounded-control bg-gray-50 p-3 dark:bg-dark-700/60"
+        class="rounded-control bg-surface-subtle p-3"
       >
         <div class="mb-2 text-sm font-medium text-gray-700 dark:text-dark-300">
           {{ t('admin.providers.crsExistingProviders') }}
@@ -123,7 +121,7 @@
           <div class="flex gap-2">
             <button
               type="button"
-              class="text-xs text-primary-600 hover:text-primary-700 dark:text-primary-500"
+              class="text-xs text-gray-600 transition-colors hover:text-gray-900 hover:underline dark:text-dark-300 dark:hover:text-white"
               @click="selectAll"
             >
               {{ t('admin.providers.crsSelectAll') }}
@@ -143,7 +141,7 @@
           <label
             v-for="acc in previewResult.new_providers"
             :key="acc.crs_account_id"
-            class="flex cursor-pointer items-center gap-2 rounded-compact px-2 py-1.5 hover:bg-gray-50 dark:hover:bg-dark-700/40"
+            class="flex cursor-pointer items-center gap-2 rounded-compact px-2 py-1.5 hover:bg-surface-hover"
           >
             <input
               type="checkbox"
@@ -178,17 +176,17 @@
       </div>
 
       <!-- No new providers -->
-      <div
+      <EmptyState
         v-if="!previewResult.new_providers.length"
-        class="rounded-control bg-gray-50 p-4 text-center text-sm text-gray-500 dark:bg-dark-700/60 dark:text-dark-400"
-      >
-        {{ t('admin.providers.crsNoNewProviders') }}
-        <span v-if="previewResult.existing_providers.length">
-          {{
-            t('admin.providers.crsWillUpdate', { count: previewResult.existing_providers.length })
-          }}
-        </span>
-      </div>
+        compact
+        icon-name="inbox"
+        :title="t('admin.providers.crsNoNewProviders')"
+        :description="
+          previewResult.existing_providers.length
+            ? t('admin.providers.crsWillUpdate', { count: previewResult.existing_providers.length })
+            : ''
+        "
+      />
     </div>
 
     <!-- Step 3: Result -->
@@ -206,7 +204,7 @@
             {{ t('admin.providers.syncErrors') }}
           </div>
           <div
-            class="mt-2 max-h-48 overflow-auto rounded-control bg-gray-50 p-3 font-mono text-xs dark:bg-dark-800"
+            class="mt-2 max-h-48 overflow-auto rounded-control bg-surface-subtle p-3 font-mono text-xs"
           >
             <div v-for="(item, idx) in errorItems" :key="idx" class="whitespace-pre-wrap">
               {{ item.kind }} {{ item.crs_account_id }} — {{ item.action
@@ -271,6 +269,7 @@ import { vContentReveal } from '@/directives/contentReveal'
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
 import type { PreviewFromCRSResult } from '@/api/admin/providers'

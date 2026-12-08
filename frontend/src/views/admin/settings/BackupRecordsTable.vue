@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import TableSkeletonBody from '@/components/common/TableSkeletonBody.vue'
+import Icon from '@/components/icons/Icon.vue'
 
 // BackupRecordsTable.vue keeps backup history headers in place before records
 // are available. Its owner renders record actions through the default slot.
@@ -44,10 +45,20 @@ const { t } = useI18n()
       <tbody v-else>
         <slot v-if="state === 'ready'" />
         <tr v-else>
-          <td colspan="10" class="py-6 text-center text-sm text-gray-500 dark:text-dark-400">
-            <span role="status">{{
-              t(state === 'failed' ? 'admin.backup.recordsUnavailable' : 'admin.backup.empty')
-            }}</span>
+          <td colspan="10" class="py-6 text-center">
+            <div
+              class="flex flex-col items-center justify-center gap-2 text-sm text-gray-500 dark:text-dark-400"
+              role="status"
+            >
+              <Icon
+                :name="state === 'failed' ? 'exclamationCircle' : 'inbox'"
+                size="lg"
+                class="empty-state-icon"
+              />
+              <span>{{
+                t(state === 'failed' ? 'admin.backup.recordsUnavailable' : 'admin.backup.empty')
+              }}</span>
+            </div>
           </td>
         </tr>
       </tbody>

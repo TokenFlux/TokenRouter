@@ -1,7 +1,7 @@
 <template>
   <component
     :is="isPopup ? 'div' : AppLayout"
-    :class="isPopup ? 'min-h-screen bg-gray-50 dark:bg-dark-900' : ''"
+    :class="isPopup ? 'min-h-screen bg-surface-canvas' : ''"
   >
     <div
       v-content-reveal="isPopup && route.path"

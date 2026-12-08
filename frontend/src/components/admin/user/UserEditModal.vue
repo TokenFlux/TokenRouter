@@ -24,7 +24,7 @@
               v-if="form.password"
               type="button"
               @click="copyPassword"
-              class="absolute right-2 top-1/2 -translate-y-1/2 rounded-control p-1 transition-colors hover:bg-gray-100 dark:hover:bg-dark-700"
+              class="absolute right-2 top-1/2 -translate-y-1/2 rounded-control p-1 transition-colors hover:bg-surface-hover"
               :class="passwordCopied ? 'text-green-500' : 'text-gray-400'"
             >
               <Icon

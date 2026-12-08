@@ -337,7 +337,7 @@
             </Collapse>
             <div class="space-y-2">
               <div>
-                <span class="text-sm font-medium text-primary-900 dark:text-dark-50">{{
+                <span class="text-sm font-medium text-ink-ui">{{
                   t('admin.providers.quotaControl.rpmLimit.userMsgQueue')
                 }}</span>
                 <p class="input-hint">

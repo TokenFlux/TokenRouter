@@ -9,7 +9,7 @@
       <template #leading>
         <button
           type="button"
-          class="btn-icon-sm text-gray-500 hover:bg-gray-100 hover:text-gray-700 dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-dark-100"
+          class="btn-icon-sm text-gray-500 hover:bg-surface-hover hover:text-gray-700 dark:text-dark-400 dark:hover:text-dark-100"
           :title="t('admin.providers.testDialog.batch.back')"
           :aria-label="t('admin.providers.testDialog.batch.back')"
           @click="batch.showDetail(null)"
@@ -91,7 +91,7 @@
           </span>
         </div>
         <div
-          class="h-1 overflow-hidden rounded-full bg-gray-200 dark:bg-dark-700"
+          class="h-1 overflow-hidden rounded-full bg-surface-strong"
           role="progressbar"
           :aria-valuenow="Math.round(batch.progress)"
           aria-valuemin="0"
@@ -116,7 +116,7 @@
             class="w-full text-left"
             :aria-label="t('admin.providers.testDialog.batch.models')"
           >
-            <thead class="sticky top-0 z-[1] bg-white dark:bg-dark-900">
+            <thead class="sticky top-0 z-[1] bg-surface">
               <!-- check-ui-allow: Sticky column header inside the batch dialog. -->
               <tr
                 class="border-b border-gray-200 text-xs font-medium tracking-wider text-gray-500 dark:border-dark-600 dark:text-dark-400"
@@ -143,11 +143,11 @@
                 <th class="w-20 px-4 py-2"></th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-gray-100 dark:divide-dark-700">
+            <tbody class="divide-y divide-gray-100 bg-surface dark:divide-dark-700">
               <tr
                 v-for="model in visibleModels"
                 :key="model"
-                class="hover:bg-gray-50 dark:hover:bg-dark-800"
+                class="hover:bg-surface-hover"
                 :data-testid="`provider-batch-row-${model}`"
               >
                 <td class="w-11 min-w-11 px-3 py-3 text-center">
@@ -215,18 +215,13 @@
             </tbody>
           </table>
         </div>
-        <div
+        <EmptyState
           v-else
-          class="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-10 text-center"
-        >
-          <Icon name="search" size="xl" class="mb-2 text-gray-400 dark:text-dark-500" />
-          <div class="text-sm font-medium text-gray-900 dark:text-dark-50">
-            {{ t('admin.providers.testDialog.batch.emptyTitle') }}
-          </div>
-          <p class="max-w-sm text-xs leading-relaxed text-gray-500 dark:text-dark-400">
-            {{ t('admin.providers.testDialog.batch.emptyDescription') }}
-          </p>
-        </div>
+          class="flex-1"
+          icon-name="search"
+          :title="t('admin.providers.testDialog.batch.emptyTitle')"
+          :description="t('admin.providers.testDialog.batch.emptyDescription')"
+        />
       </div>
     </template>
   </div>
@@ -236,6 +231,7 @@
 import { computed, ref } from 'vue'
 import type { UnwrapNestedRefs } from 'vue'
 import { useI18n } from 'vue-i18n'
+import EmptyState from '@/components/common/EmptyState.vue'
 import ModelIcon from '@/components/common/ModelIcon.vue'
 import { Icon } from '@/components/icons'
 import ProviderTestResultView from './ProviderTestResultView.vue'
@@ -349,7 +345,7 @@ const stateToneClass = (state: ProviderBatchRowState | undefined) => {
     case 'queued':
       return 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
     default:
-      return 'bg-gray-100 text-gray-600 dark:bg-dark-800 dark:text-dark-300'
+      return 'bg-surface-strong text-gray-600 dark:text-dark-300'
   }
 }
 

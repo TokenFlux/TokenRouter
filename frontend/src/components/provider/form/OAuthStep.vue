@@ -10,8 +10,8 @@
       class="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold transition-colors"
       :class="
         done
-          ? 'bg-primary-600 text-white'
-          : 'border border-gray-300 bg-white text-gray-600 dark:border-dark-500 dark:bg-dark-900 dark:text-gray-300'
+          ? 'bg-gray-900 text-white dark:bg-dark-50 dark:text-dark-900'
+          : 'border border-gray-300 bg-surface text-gray-600 dark:border-dark-500 dark:text-gray-300'
       "
     >
       <Icon v-if="done" name="check" size="xs" :stroke-width="2.5" :animate-on-hover="false" />
@@ -19,7 +19,7 @@
     </span>
     <div class="min-w-0 flex-1 space-y-3 pt-1">
       <div>
-        <p class="text-sm font-medium text-primary-900 dark:text-dark-50">{{ title }}</p>
+        <p class="text-sm font-medium text-ink-ui">{{ title }}</p>
         <p v-if="description" class="input-hint">{{ description }}</p>
       </div>
       <slot />

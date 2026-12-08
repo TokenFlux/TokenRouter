@@ -54,19 +54,19 @@
         }}</label
       >
       <div
-        class="max-h-80 overflow-y-auto rounded-surface border border-gray-200 dark:border-dark-700"
+        class="max-h-80 overflow-y-auto rounded-surface border border-gray-200 bg-surface dark:border-dark-700"
       >
         <section
           v-for="group in permissionGroups"
           :key="group.name"
-          class="border-b border-gray-100 last:border-0 dark:border-dark-800"
+          class="border-b border-gray-100 last:border-0 dark:border-dark-700"
         >
           <div
-            class="sticky top-0 z-10 flex items-center justify-between gap-3 bg-gray-50 px-4 py-2 dark:bg-dark-800"
+            class="sticky top-0 z-10 flex items-center justify-between gap-3 bg-surface-subtle px-4 py-2"
           >
             <h4 class="input-label mb-0">{{ moduleLabel(group.name) }}</h4>
             <button
-              class="text-xs text-primary-800 hover:text-primary-900 dark:text-primary-400 dark:hover:text-primary-300"
+              class="text-xs text-gray-600 transition-colors hover:text-gray-900 hover:underline dark:text-dark-300 dark:hover:text-white"
               type="button"
               @click="selectGroup(group.items)"
               >{{
@@ -80,7 +80,7 @@
           </div>
           <div v-for="operation in group.items" :key="operation.operation_id">
             <label
-              class="flex cursor-pointer items-start gap-3 px-4 py-3 transition-colors duration-fast hover:bg-gray-50 dark:hover:bg-dark-800/50"
+              class="flex cursor-pointer items-start gap-3 px-4 py-3 transition-colors duration-fast hover:bg-surface-hover"
             >
               <input
                 :checked="selected.has(operation.operation_id)"
@@ -126,9 +126,12 @@
             </details>
           </div>
         </section>
-        <p v-if="!permissionGroups.length" class="p-6 text-center text-sm text-gray-500">{{
-          t('admin.mcp.noResults')
-        }}</p>
+        <EmptyState
+          v-if="!permissionGroups.length"
+          compact
+          icon-name="search"
+          :title="t('admin.mcp.noResults')"
+        />
       </div>
       <p v-if="!skipBrowserConfirmation" class="input-hint">{{ t('admin.mcp.sensitiveHint') }}</p>
     </div>
@@ -137,6 +140,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import EmptyState from '@/components/common/EmptyState.vue'
 import Select from '@/components/common/Select.vue'
 import Icon from '@/components/icons/Icon.vue'
 import type { MCPOperation } from '@/api/admin/mcp'

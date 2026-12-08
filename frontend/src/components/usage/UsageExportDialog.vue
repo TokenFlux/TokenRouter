@@ -8,7 +8,7 @@
   >
     <template #header-icon>
       <div
-        class="flex h-9 w-9 shrink-0 items-center justify-center rounded-control bg-primary-500/10 text-primary-600 dark:bg-primary-500/15 dark:text-primary-500"
+        class="flex h-9 w-9 shrink-0 items-center justify-center rounded-control bg-surface-subtle text-gray-600 dark:text-dark-300"
       >
         <Icon name="download" size="sm" :animate-on-hover="false" />
       </div>
@@ -17,7 +17,7 @@
     <div class="space-y-4">
       <!-- Top section: configure second-precision bounds, IANA timezone, and filter inheritance. -->
       <div
-        class="space-y-4 rounded-surface border border-gray-200 bg-gray-50/60 p-4 dark:border-dark-600 dark:bg-dark-950/60"
+        class="space-y-4 rounded-surface border border-gray-200 bg-surface-subtle p-4 dark:border-dark-600"
       >
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h4 class="text-sm font-semibold text-gray-900 dark:text-dark-50">
@@ -131,7 +131,7 @@
         <div>
           <button
             type="button"
-            class="inline-flex items-center gap-1.5 text-xs font-medium text-primary-600 transition-colors duration-fast hover:text-primary-700 dark:text-primary-500 dark:hover:text-primary-400"
+            class="inline-flex items-center gap-1.5 text-xs font-medium text-gray-600 transition-colors duration-fast hover:text-gray-900 hover:underline dark:text-dark-300 dark:hover:text-white"
             data-testid="export-toggle-paste"
             @click="toggleQuickPaste"
           >
@@ -147,7 +147,7 @@
 
           <Collapse :open="showQuickPaste">
             <div
-              class="mt-2 space-y-2 rounded-control border border-gray-200 bg-white p-3 dark:border-dark-600 dark:bg-dark-900"
+              class="mt-2 space-y-2 rounded-control border border-gray-200 bg-surface p-3 dark:border-dark-600"
             >
               <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <div class="flex items-center gap-2">
@@ -206,7 +206,7 @@
           :class="[
             'rounded-control border px-3 py-2 text-xs',
             isRangeValid
-              ? 'border-gray-200 bg-white text-gray-600 dark:border-dark-600 dark:bg-dark-900 dark:text-dark-200'
+              ? 'border-gray-200 bg-surface text-gray-600 dark:border-dark-600 dark:text-dark-200'
               : 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300',
           ]"
           data-testid="export-boundary-preview"
@@ -259,7 +259,7 @@
             <span
               v-for="chip in effectiveFilterChips"
               :key="chip.key"
-              class="inline-flex items-center gap-1 rounded-compact border border-primary-500/20 bg-primary-500/8 px-2 py-0.5 text-xs text-primary-700 dark:border-primary-500/25 dark:bg-primary-500/10 dark:text-primary-400"
+              class="inline-flex items-center gap-1 rounded-compact border border-black/8 bg-surface px-2 py-0.5 text-xs text-gray-700 dark:border-dark-600 dark:text-dark-200"
             >
               <span class="font-medium">{{ chip.label }}:</span>
               <span>{{ chip.value }}</span>
@@ -300,7 +300,7 @@
 
       <!-- Bottom section: paginated export tasks with live progress polling and signed downloads. -->
       <div
-        class="overflow-hidden rounded-surface border border-gray-200 bg-white dark:border-dark-600 dark:bg-dark-900"
+        class="overflow-hidden rounded-surface border border-gray-200 bg-surface dark:border-dark-600"
       >
         <div
           class="flex items-center justify-between border-b border-gray-100 px-4 py-3 dark:border-dark-700"
@@ -311,7 +311,7 @@
             </h4>
             <span
               v-if="tasksTotal > 0"
-              class="rounded-compact bg-gray-100 px-2 py-0.5 text-xs font-medium tabular-nums text-gray-600 dark:bg-dark-700 dark:text-dark-200"
+              class="rounded-compact bg-surface-strong px-2 py-0.5 text-xs font-medium tabular-nums text-gray-600 dark:text-dark-200"
             >
               {{ tasksTotal }}
             </span>
@@ -345,10 +345,11 @@
 
           <div
             v-else-if="tasks.length === 0"
-            class="py-6 text-center text-sm text-gray-500 dark:text-dark-400"
+            class="empty-state empty-state-compact"
             data-testid="export-tasks-empty"
           >
-            {{ t('usage.exportPanel.emptyTasks') }}
+            <Icon name="inbox" size="lg" class="empty-state-icon" />
+            <p class="empty-state-title">{{ t('usage.exportPanel.emptyTasks') }}</p>
           </div>
 
           <div v-else class="space-y-2.5" data-testid="export-tasks-list">
@@ -379,12 +380,12 @@
                     #{{ task.id }}
                   </span>
                   <span
-                    class="rounded-compact bg-gray-100 px-1.5 py-0.5 font-mono text-xs text-gray-600 dark:bg-dark-700 dark:text-dark-200"
+                    class="rounded-compact bg-surface-strong px-1.5 py-0.5 font-mono text-xs text-gray-600 dark:text-dark-200"
                   >
                     {{ task.filters.timezone }}
                   </span>
                   <span
-                    class="rounded-compact bg-gray-100 px-1.5 py-0.5 text-xs text-gray-600 dark:bg-dark-700 dark:text-dark-300"
+                    class="rounded-compact bg-surface-strong px-1.5 py-0.5 text-xs text-gray-600 dark:text-dark-300"
                   >
                     {{ taskFilterSummaryLabel(task.filters) }}
                   </span>
@@ -444,7 +445,7 @@
 
               <!-- Active progress bar and row counter while pending or running. -->
               <div v-if="isTaskActive(task.status)" class="space-y-1">
-                <div class="h-1.5 w-full overflow-hidden rounded-full bg-gray-100 dark:bg-dark-700">
+                <div class="h-1.5 w-full overflow-hidden rounded-full bg-surface-strong">
                   <div
                     class="h-full rounded-full bg-primary-600 transition-all duration-normal"
                     :style="{ width: `${taskProgressPercent(task)}%` }"
@@ -969,7 +970,7 @@ function statusBadgeClass(status: UsageExportTaskStatus): string {
     case 'failed':
       return 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300'
     default:
-      return 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-dark-300'
+      return 'bg-surface-strong text-gray-600 dark:text-dark-300'
   }
 }
 

@@ -57,7 +57,7 @@
         v-if="active"
         type="button"
         tabindex="-1"
-        class="btn-icon-sm shrink-0 text-primary-900/50 hover:bg-white hover:text-primary-700 dark:text-dark-400 dark:hover:bg-dark-700 dark:hover:text-primary-500"
+        class="btn-icon-sm shrink-0 text-ink-muted hover:bg-surface-strong hover:text-ink"
         data-testid="global-search-copy"
         :aria-label="t('globalSearch.copyModelId')"
         :title="t('globalSearch.copyModelId')"
@@ -190,33 +190,21 @@ const price = computed<PriceDisplay | null>(() =>
 
 <style scoped>
 /*
- * Rows share the inset menu geometry and colors: the current row uses the .menu-item
- * hover fill and brand text, so keyboard and pointer selection look the same.
+ * Rows share the inset menu geometry and neutral hover fill, keeping keyboard and
+ * pointer selection consistent while matched characters carry the brand highlight.
  */
 .search-row {
   @apply flex min-h-11 w-full cursor-pointer select-none items-center gap-3 rounded-control px-2.5 py-1.5 text-left;
-  @apply text-primary-900 transition-colors duration-fast;
-}
-
-.dark .search-row {
-  @apply text-dark-100;
+  @apply text-ink-ui transition-colors duration-fast;
 }
 
 .search-row-active {
-  @apply bg-primary-100 text-primary-700;
-}
-
-.dark .search-row-active {
-  @apply bg-dark-800 text-primary-500;
+  @apply bg-surface-hover text-ink;
 }
 
 /* Secondary text (IDs, units, section labels) stays muted on the current row too. */
 .search-row-secondary {
-  @apply text-xs text-primary-900/50;
-}
-
-.dark .search-row-secondary {
-  @apply text-dark-400;
+  @apply text-xs text-ink-muted;
 }
 
 /* Matched characters use the link hover brand color and a heavier weight. */

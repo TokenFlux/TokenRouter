@@ -591,11 +591,11 @@ const validationError = computed(() => {
 </script>
 
 <style scoped>
-/* Plan chips support multiple selections, with a tinted background and brand-colored border marking selected plans. */
+/* Plan chips support multiple selections, with a higher-contrast neutral border and text marking selected plans. */
 .plan-chip {
   @apply inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm;
-  @apply border-primary-900/10 bg-white text-gray-700 hover:border-black/20;
-  @apply dark:border-dark-600 dark:bg-dark-950 dark:text-dark-100 dark:hover:border-dark-500;
+  @apply border-black/10 bg-surface text-gray-700 hover:border-black/20;
+  @apply dark:border-dark-600 dark:text-dark-100 dark:hover:border-dark-500;
   @apply transition-colors duration-fast;
 }
 
@@ -604,11 +604,11 @@ const validationError = computed(() => {
 }
 
 .plan-chip.plan-chip-active {
-  @apply border-primary-500 bg-primary-500/8 text-primary-700;
-  @apply dark:border-primary-500 dark:bg-primary-500/15 dark:text-primary-400;
+  @apply border-black/30 bg-surface text-gray-900;
+  @apply dark:border-dark-400 dark:bg-surface-subtle dark:text-white;
 }
 
 .plan-chip-active .plan-chip-meta {
-  @apply text-primary-600/70 dark:text-primary-400/70;
+  @apply text-gray-600 dark:text-dark-300;
 }
 </style>

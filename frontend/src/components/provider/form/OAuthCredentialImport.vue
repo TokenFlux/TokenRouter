@@ -7,7 +7,7 @@
         <label :for="uid" class="input-label mb-0">{{ label }}</label>
         <span
           v-if="count > 1"
-          class="rounded-full bg-primary-50 px-2 py-0.5 text-xs font-medium text-primary-700 dark:bg-primary-500/10 dark:text-primary-300"
+          class="rounded-full border border-black/6 bg-surface-subtle px-2 py-0.5 text-xs font-medium text-gray-700 dark:border-dark-700 dark:text-dark-200"
         >
           {{ t('admin.providers.oauth.keysCount', { count }) }}
         </span>

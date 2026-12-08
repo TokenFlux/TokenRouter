@@ -224,7 +224,7 @@
               <div v-if="row.daily_limit_usd" class="usage-row">
                 <div class="flex items-center gap-2">
                   <span class="usage-label">{{ t('admin.subscriptions.daily') }}</span>
-                  <div class="h-1.5 flex-1 rounded-full bg-gray-200 dark:bg-dark-600">
+                  <div class="h-1.5 flex-1 rounded-full bg-surface-strong">
                     <div
                       class="h-1.5 rounded-full transition-[width,background-color]"
                       :class="getProgressClass(row.daily_usage_usd, row.daily_limit_usd)"
@@ -248,7 +248,7 @@
               <div v-if="row.weekly_limit_usd" class="usage-row">
                 <div class="flex items-center gap-2">
                   <span class="usage-label">{{ t('admin.subscriptions.weekly') }}</span>
-                  <div class="h-1.5 flex-1 rounded-full bg-gray-200 dark:bg-dark-600">
+                  <div class="h-1.5 flex-1 rounded-full bg-surface-strong">
                     <div
                       class="h-1.5 rounded-full transition-[width,background-color]"
                       :class="getProgressClass(row.weekly_usage_usd, row.weekly_limit_usd)"
@@ -272,7 +272,7 @@
               <div v-if="row.monthly_limit_usd" class="usage-row">
                 <div class="flex items-center gap-2">
                   <span class="usage-label">{{ t('admin.subscriptions.monthly') }}</span>
-                  <div class="h-1.5 flex-1 rounded-full bg-gray-200 dark:bg-dark-600">
+                  <div class="h-1.5 flex-1 rounded-full bg-surface-strong">
                     <div
                       class="h-1.5 rounded-full transition-[width,background-color]"
                       :class="getProgressClass(row.monthly_usage_usd, row.monthly_limit_usd)"
@@ -355,7 +355,7 @@
               <button
                 v-if="row.status === 'active' || row.status === 'expired'"
                 @click="handleExtend(row)"
-                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-primary-50 hover:text-primary-600 dark:hover:bg-primary-500/8 dark:hover:text-primary-500"
+                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
               >
                 <Icon name="calendar" size="sm" />
                 <span class="text-xs">{{ t('admin.subscriptions.adjust') }}</span>
@@ -528,7 +528,7 @@
         @submit.prevent="handleExtendSubscription"
         class="space-y-5"
       >
-        <div class="rounded-control bg-gray-50 p-4 dark:bg-dark-700">
+        <div class="rounded-control bg-surface-subtle p-4">
           <p class="text-sm text-gray-600 dark:text-gray-400">
             {{ t('admin.subscriptions.adjustingFor') }}
             <span class="font-medium text-gray-900 dark:text-white">{{
@@ -631,7 +631,7 @@
         >
           <div class="fixed inset-0 bg-[var(--overlay-bg)]" @click="showGuideModal = false"></div>
           <div
-            class="relative max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-surface bg-white p-6 shadow-2xl dark:bg-dark-900 sm:rounded-dialog"
+            class="relative max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-surface bg-surface p-6 shadow-2xl sm:rounded-dialog"
           >
             <button
               type="button"
@@ -653,7 +653,7 @@
                 class="mb-2 flex items-center gap-2 text-sm font-semibold text-gray-900 dark:text-white"
               >
                 <span
-                  class="flex h-6 w-6 items-center justify-center rounded-full bg-primary-100 text-xs font-bold text-primary-700 dark:bg-primary-900/40 dark:text-primary-300"
+                  class="flex h-6 w-6 items-center justify-center rounded-full bg-surface-subtle text-xs font-bold text-gray-600 dark:text-dark-300"
                   >1</span
                 >
                 {{ t('admin.subscriptions.guide.step1.title') }}
@@ -680,7 +680,7 @@
                 class="mb-2 flex items-center gap-2 text-sm font-semibold text-gray-900 dark:text-white"
               >
                 <span
-                  class="flex h-6 w-6 items-center justify-center rounded-full bg-primary-100 text-xs font-bold text-primary-700 dark:bg-primary-900/40 dark:text-primary-300"
+                  class="flex h-6 w-6 items-center justify-center rounded-full bg-surface-subtle text-xs font-bold text-gray-600 dark:text-dark-300"
                   >2</span
                 >
                 {{ t('admin.subscriptions.guide.step2.title') }}
@@ -697,7 +697,7 @@
                 class="mb-2 flex items-center gap-2 text-sm font-semibold text-gray-900 dark:text-white"
               >
                 <span
-                  class="flex h-6 w-6 items-center justify-center rounded-full bg-primary-100 text-xs font-bold text-primary-700 dark:bg-primary-900/40 dark:text-primary-300"
+                  class="flex h-6 w-6 items-center justify-center rounded-full bg-surface-subtle text-xs font-bold text-gray-600 dark:text-dark-300"
                   >3</span
                 >
                 {{ t('admin.subscriptions.guide.step3.title') }}
@@ -713,7 +713,7 @@
                       class="border-b border-gray-100 dark:border-dark-700 last:border-0"
                     >
                       <td
-                        class="whitespace-nowrap bg-gray-50 px-3 py-2 font-medium text-gray-700 dark:bg-dark-700 dark:text-gray-300"
+                        class="whitespace-nowrap bg-surface-subtle px-3 py-2 font-medium text-gray-700 dark:text-gray-300"
                       >
                         {{ row.action }}
                       </td>

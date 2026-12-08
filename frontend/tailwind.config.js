@@ -13,11 +13,11 @@ const darkEdgeColor =
 
 // darkEdges supplies shared border, divide, and ring opacities while text and surface utilities use separate color ramps.
 const darkEdges = {
-  400: darkEdgeColor(0.3),
-  500: darkEdgeColor(0.125),
-  600: darkEdgeColor(0.078),
-  700: darkEdgeColor(0.04),
-  800: darkEdgeColor(0.031),
+  400: darkEdgeColor(0.18),
+  500: darkEdgeColor(0.085),
+  600: darkEdgeColor(0.045),
+  700: darkEdgeColor(0.035),
+  800: darkEdgeColor(0.03),
   900: darkEdgeColor(0.02),
 }
 
@@ -129,19 +129,41 @@ export default {
           950: '#09090B',
         },
         // @project-doc docs/architecture/frontend_ui_conventions.md#dark_colors
+        // Semantic ink utilities compose root RGB channel variables with Tailwind
+        // alpha modifiers so content, chrome, helper, and muted text stay separated
+        // across light and dark themes.
+        ink: {
+          DEFAULT: 'rgb(var(--ink-primary-rgb) / <alpha-value>)',
+          ui: 'rgb(var(--ink-ui-rgb) / <alpha-value>)',
+          secondary: 'rgb(var(--ink-secondary-rgb) / <alpha-value>)',
+          muted: 'rgb(var(--ink-muted-rgb) / <alpha-value>)',
+        },
+        // @project-doc docs/architecture/frontend_ui_conventions.md#dark_colors
+        // Semantic surface utilities compose the root RGB channel variables with
+        // Tailwind alpha modifiers so components adapt across light and dark themes
+        // without duplicating per-theme neutral background classes.
+        surface: {
+          DEFAULT: 'rgb(var(--surface-base-rgb) / <alpha-value>)',
+          canvas: 'rgb(var(--surface-canvas-rgb) / <alpha-value>)',
+          subtle: 'rgb(var(--surface-subtle-rgb) / <alpha-value>)',
+          hover: 'rgb(var(--surface-hover-rgb) / <alpha-value>)',
+          strong: 'rgb(var(--surface-strong-rgb) / <alpha-value>)',
+          inverse: 'rgb(var(--surface-inverse-rgb) / <alpha-value>)',
+          selected: 'rgb(var(--surface-selected-rgb) / <alpha-value>)',
+        },
+        // @project-doc docs/architecture/frontend_ui_conventions.md#dark_colors
         // Dark text and surface colors use this ramp; border, divide, and ring intensity comes from darkEdges.
         dark: {
           50: '#FAFAFA', // Heading and emphasis text.
           100: '#DEE0E2', // Body, navigation, and header foreground.
           200: '#D4D4D8', // Secondary strong foreground.
           300: '#A1A1AA', // Secondary text foreground.
-          400: '#8B8B94', // Hints and table headings.
+          400: '#8B8B94', // Muted ink: placeholders, .kbd, and .menu-heading.
           500: '#5F5F67', // Icons and disabled foreground.
-          600: '#3D3D42', // Strong neutral fill.
-          700: '#27272A', // Chips and disabled fills.
-          800: '#17171A', // Row hover and nested surfaces.
-          900: '#0F0F10', // Cards, dialogs, and dropdowns.
-          950: '#141416', // Input, secondary-control, tab-track, and code surfaces.
+          600: '#3D3D42', // Strong neutral fill and track divider.
+          700: '#27272A', // Strong fill: skeletons, tracks, and dark active thumbs.
+          800: '#17171A', // Hover surface fill (--surface-hover).
+          900: '#0F0F10', // Primary surface: cards, tables, controls, dialogs, and dropdowns.
         },
       },
       fontFamily: {

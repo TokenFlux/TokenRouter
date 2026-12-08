@@ -1,5 +1,5 @@
 <template>
-  <div class="flex min-h-screen items-center justify-center bg-gray-50 px-4 dark:bg-dark-900">
+  <div class="flex min-h-screen items-center justify-center bg-surface-canvas px-4">
     <div v-content-reveal="route.path" class="w-full max-w-md space-y-6">
       <!-- Loading -->
       <div
@@ -50,7 +50,7 @@
           </p>
         </div>
         <!-- Order Info -->
-        <div v-if="order" class="rounded-surface bg-white p-5 shadow-sm dark:bg-dark-900">
+        <div v-if="order" class="rounded-surface bg-surface p-5 shadow-sm">
           <div class="space-y-3 text-sm">
             <div v-if="hasOrderId(order)" class="flex justify-between">
               <span class="text-gray-500 dark:text-gray-400">{{
@@ -101,7 +101,7 @@
               <span class="text-gray-500 dark:text-gray-400">{{
                 t('payment.orders.payAmount')
               }}</span>
-              <span class="font-bold text-primary-600 dark:text-primary-400">{{
+              <span class="font-bold text-gray-900 dark:text-white">{{
                 formatGatewayAmount(order.pay_amount)
               }}</span>
             </div>
@@ -142,7 +142,7 @@
           </div>
         </div>
         <!-- EasyPay return info (when no order loaded) -->
-        <div v-else-if="returnInfo" class="rounded-surface bg-white p-5 shadow-sm dark:bg-dark-900">
+        <div v-else-if="returnInfo" class="rounded-surface bg-surface p-5 shadow-sm">
           <div class="space-y-3 text-sm">
             <div v-if="returnInfo.outTradeNo" class="flex justify-between">
               <span class="text-gray-500 dark:text-gray-400">{{

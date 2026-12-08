@@ -32,7 +32,7 @@
       </span>
       <span
         v-if="simulated"
-        class="rounded-compact bg-gray-100 px-1.5 py-0.5 text-gray-700 dark:bg-dark-700 dark:text-dark-200"
+        class="rounded-compact bg-surface-strong px-1.5 py-0.5 text-gray-700 dark:text-dark-200"
       >
         {{ t(`${prefix}.simulated`) }}
       </span>

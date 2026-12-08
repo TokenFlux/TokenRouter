@@ -162,12 +162,8 @@
           </ul>
 
           <div v-else class="empty-state lg:h-full">
-            <div
-              class="mb-4 flex h-12 w-12 items-center justify-center rounded-surface bg-gray-100 dark:bg-dark-800"
-            >
-              <Icon name="clock" size="lg" class="text-gray-400 dark:text-dark-500" />
-            </div>
-            <p class="text-sm text-gray-500 dark:text-dark-400">
+            <Icon name="clock" size="lg" class="empty-state-icon" />
+            <p class="empty-state-title">
               {{ t('redeem.historyWillAppear') }}
             </p>
           </div>
@@ -206,12 +202,12 @@
           :subscriptions="activeSubscriptions"
           item-class="border-b border-gray-100 px-4 py-3 last:border-b-0 dark:border-dark-700 sm:px-6"
         />
-        <p
-          v-else
-          class="flex items-center justify-center px-4 py-8 text-sm text-gray-500 dark:text-dark-400 lg:flex-1"
-        >
-          {{ t('subscriptionProgress.noSubscriptions') }}
-        </p>
+        <div v-else class="empty-state empty-state-compact lg:flex-1">
+          <Icon name="creditCard" size="lg" class="empty-state-icon" />
+          <p class="empty-state-title">
+            {{ t('subscriptionProgress.noSubscriptions') }}
+          </p>
+        </div>
       </section>
     </div>
   </AppLayout>

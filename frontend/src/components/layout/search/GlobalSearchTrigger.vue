@@ -82,20 +82,20 @@ onBeforeUnmount(() => {
 
 <style scoped>
 /*
- * The trigger follows the 36px control baseline and the input border tokens, with a
- * slightly tinted fill so it reads as a field on the translucent header. The shortcut
+ * The trigger follows the 36px control baseline and shared primary surface tokens so it
+ * matches peer inputs and toolbar triggers across light and dark themes. The shortcut
  * hint appears from lg upward, where the field is wide enough to keep the placeholder.
  */
 .global-search-trigger {
   @apply h-9 min-w-0 items-center gap-2 rounded-control border px-3 text-sm;
-  @apply border-primary-900/10 bg-gray-100/70 text-primary-900/45;
+  @apply border-black/8 bg-surface text-ink-muted;
   @apply transition-colors duration-fast;
-  @apply hover:border-primary-900/20 hover:bg-gray-100;
+  @apply hover:border-black/20 hover:bg-surface-hover;
   @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/10;
 }
 
 .dark .global-search-trigger {
-  @apply border-dark-600 bg-dark-950 text-dark-400;
-  @apply hover:border-dark-500 hover:bg-dark-950 focus-visible:ring-white/6;
+  @apply border-dark-600;
+  @apply hover:border-dark-500 focus-visible:ring-white/6;
 }
 </style>

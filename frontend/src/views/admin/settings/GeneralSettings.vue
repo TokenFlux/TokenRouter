@@ -173,12 +173,10 @@
           <p class="input-label mb-0">
             {{ t('admin.settings.balanceDisplay.previewLabel') }}
           </p>
-          <div
-            class="rounded-surface border border-gray-200 bg-white p-4 dark:border-dark-600 dark:bg-dark-900"
-          >
+          <div class="rounded-surface border border-gray-200 bg-surface p-4 dark:border-dark-600">
             <div class="flex items-center gap-3">
               <div
-                class="flex h-11 w-11 items-center justify-center rounded-surface bg-primary-100 text-primary-600 dark:bg-primary-900/30 dark:text-primary-300"
+                class="flex h-11 w-11 items-center justify-center rounded-surface bg-surface-subtle text-gray-600 dark:text-dark-300"
               >
                 <BalanceIcon
                   :svg="form.balance_icon_svg"

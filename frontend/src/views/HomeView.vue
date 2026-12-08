@@ -48,7 +48,7 @@
           </router-link>
           <router-link
             to="/models"
-            class="inline-flex min-h-11 min-w-[180px] items-center justify-center gap-2 rounded-control border border-gray-200 bg-white px-6 py-2 text-sm font-semibold text-gray-900 shadow-sm transition hover:border-black/20 hover:text-primary-600 dark:border-dark-700 dark:bg-dark-900 dark:text-dark-100 dark:hover:border-primary-500"
+            class="inline-flex min-h-11 min-w-[180px] items-center justify-center gap-2 rounded-control border border-gray-200 bg-surface px-6 py-2 text-sm font-semibold text-gray-900 shadow-sm transition hover:border-black/20 hover:bg-surface-hover dark:border-dark-700 dark:text-dark-100 dark:hover:border-dark-500"
           >
             {{ t('home.exploreMarketplace') }}
             <span class="relative flex h-5 w-5 items-center justify-center overflow-hidden">
@@ -64,7 +64,7 @@
                   key="marketplace-fallback"
                   name="sparkles"
                   size="sm"
-                  class="text-primary-500"
+                  class="text-gray-500 dark:text-dark-400"
                 />
               </MotionTransition>
             </span>
@@ -94,10 +94,10 @@
       <!-- Each link covers its card, and flexible text panels align the links along the bottom when descriptions wrap. -->
       <section class="mx-auto mt-20 grid max-w-7xl gap-5 sm:grid-cols-2 xl:grid-cols-4">
         <article
-          class="group relative isolate flex flex-col overflow-hidden rounded-surface border border-gray-200 bg-white transition-colors duration-fast hover:border-black/20 focus-within:border-black/20 dark:border-dark-800 dark:bg-dark-900 dark:hover:border-dark-600"
+          class="group relative isolate flex flex-col overflow-hidden rounded-surface border border-gray-200 bg-surface transition-colors duration-fast hover:border-black/20 focus-within:border-black/20 dark:border-dark-800 dark:hover:border-dark-600"
         >
           <div
-            class="relative h-44 shrink-0 overflow-hidden border-b border-gray-200 bg-[var(--page-bg)] dark:border-dark-800"
+            class="relative h-44 shrink-0 overflow-hidden border-b border-gray-200 bg-surface-canvas dark:border-dark-800"
           >
             <div
               class="absolute inset-0 grid grid-rows-5 p-2 transition-transform duration-normal motion-safe:group-hover:scale-105"
@@ -110,7 +110,7 @@
                 <span
                   v-for="brand in row"
                   :key="brand"
-                  class="flex h-7 w-7 items-center justify-center rounded-full border border-gray-100 bg-white/95 text-gray-700 dark:border-dark-700 dark:bg-dark-900 dark:text-dark-100"
+                  class="flex h-7 w-7 items-center justify-center rounded-full border border-gray-100 bg-surface/95 text-gray-700 dark:border-dark-700 dark:text-dark-100"
                 >
                   <ProviderIcon :brand="brand" size="18px" />
                 </span>
@@ -135,16 +135,16 @@
         </article>
 
         <article
-          class="group relative isolate flex flex-col overflow-hidden rounded-surface border border-gray-200 bg-white transition-colors duration-fast hover:border-black/20 focus-within:border-black/20 dark:border-dark-800 dark:bg-dark-900 dark:hover:border-dark-600"
+          class="group relative isolate flex flex-col overflow-hidden rounded-surface border border-gray-200 bg-surface transition-colors duration-fast hover:border-black/20 focus-within:border-black/20 dark:border-dark-800 dark:hover:border-dark-600"
         >
           <div
-            class="relative flex h-44 shrink-0 items-center justify-center overflow-hidden border-b border-gray-200 bg-[var(--page-bg)] dark:border-dark-800"
+            class="relative flex h-44 shrink-0 items-center justify-center overflow-hidden border-b border-gray-200 bg-surface-canvas dark:border-dark-800"
           >
             <div
               class="relative h-full w-full transition-transform duration-normal motion-safe:group-hover:scale-105"
             >
               <div
-                class="absolute left-1/2 top-7 z-10 max-w-[82%] -translate-x-1/2 truncate rounded-control bg-gray-100 px-3.5 py-1.5 text-xs font-medium text-gray-800 dark:bg-dark-900 dark:text-dark-100"
+                class="absolute left-1/2 top-7 z-10 max-w-[82%] -translate-x-1/2 truncate rounded-control bg-surface-subtle px-3.5 py-1.5 text-xs font-medium text-gray-800 dark:text-dark-100"
               >
                 {{ homeRouteLabel }}
               </div>
@@ -173,7 +173,7 @@
                 <span
                   v-for="brand in homeRouteProviderBrands"
                   :key="brand"
-                  class="flex h-9 w-9 items-center justify-center rounded-control border border-gray-100 bg-white text-gray-700 dark:border-dark-700 dark:bg-dark-900 dark:text-dark-100"
+                  class="flex h-9 w-9 items-center justify-center rounded-control border border-gray-100 bg-surface text-gray-700 dark:border-dark-700 dark:text-dark-100"
                 >
                   <ProviderIcon :brand="brand" size="20px" />
                 </span>
@@ -198,13 +198,13 @@
         </article>
 
         <article
-          class="group relative isolate flex flex-col overflow-hidden rounded-surface border border-gray-200 bg-white transition-colors duration-fast hover:border-black/20 focus-within:border-black/20 dark:border-dark-800 dark:bg-dark-900 dark:hover:border-dark-600"
+          class="group relative isolate flex flex-col overflow-hidden rounded-surface border border-gray-200 bg-surface transition-colors duration-fast hover:border-black/20 focus-within:border-black/20 dark:border-dark-800 dark:hover:border-dark-600"
         >
           <div
-            class="flex h-44 shrink-0 items-center justify-center overflow-hidden border-b border-gray-200 bg-[var(--page-bg)] p-6 dark:border-dark-800"
+            class="flex h-44 shrink-0 items-center justify-center overflow-hidden border-b border-gray-200 bg-surface-canvas p-6 dark:border-dark-800"
           >
             <div
-              class="w-full max-w-[200px] rounded-surface border border-gray-200 bg-white p-4 shadow-sm transition-transform duration-normal motion-safe:group-hover:scale-105 dark:border-dark-700 dark:bg-dark-900"
+              class="w-full max-w-[200px] rounded-surface border border-gray-200 bg-surface p-4 shadow-sm transition-transform duration-normal motion-safe:group-hover:scale-105 dark:border-dark-700"
             >
               <div
                 class="mb-4 flex items-center justify-between text-xs text-gray-500 dark:text-dark-400"
@@ -238,13 +238,13 @@
         </article>
 
         <article
-          class="group relative isolate flex flex-col overflow-hidden rounded-surface border border-gray-200 bg-white transition-colors duration-fast hover:border-black/20 focus-within:border-black/20 dark:border-dark-800 dark:bg-dark-900 dark:hover:border-dark-600"
+          class="group relative isolate flex flex-col overflow-hidden rounded-surface border border-gray-200 bg-surface transition-colors duration-fast hover:border-black/20 focus-within:border-black/20 dark:border-dark-800 dark:hover:border-dark-600"
         >
           <div
-            class="flex h-44 shrink-0 items-center justify-center overflow-hidden border-b border-gray-200 bg-[var(--page-bg)] dark:border-dark-800"
+            class="flex h-44 shrink-0 items-center justify-center overflow-hidden border-b border-gray-200 bg-surface-canvas dark:border-dark-800"
           >
             <div
-              class="relative flex h-24 w-24 items-center justify-center rounded-full border border-gray-200 bg-white shadow-sm transition-transform duration-normal motion-safe:group-hover:scale-105 dark:border-dark-700 dark:bg-dark-900"
+              class="relative flex h-24 w-24 items-center justify-center rounded-full border border-gray-200 bg-surface shadow-sm transition-transform duration-normal motion-safe:group-hover:scale-105 dark:border-dark-700"
             >
               <Icon name="shield" size="xl" class="text-gray-400 dark:text-dark-300" />
               <span
@@ -303,7 +303,7 @@
             <article
               v-for="card in 3"
               :key="card"
-              class="rounded-surface border border-gray-200 bg-white p-6 dark:border-dark-800 dark:bg-dark-900"
+              class="rounded-surface border border-gray-200 bg-surface p-6 dark:border-dark-800"
               aria-hidden="true"
               aria-busy="true"
               data-loading-skeleton
@@ -329,9 +329,12 @@
 
           <div
             v-else-if="supportedProviders.length === 0"
-            class="rounded-surface border border-gray-200 bg-white px-5 py-4 text-center text-sm text-gray-500 dark:border-dark-800 dark:bg-dark-900 dark:text-dark-400 sm:col-span-2 lg:col-span-3"
+            class="flex flex-col items-center justify-center gap-2 rounded-surface border border-gray-200 bg-surface px-4 py-10 text-center text-sm text-gray-500 dark:border-dark-800 dark:text-dark-400 sm:col-span-2 lg:col-span-3"
           >
-            {{ homeMarketplaceError ? t('home.providers.unavailable') : t('home.providers.empty') }}
+            <Icon name="inbox" size="lg" class="text-gray-300 dark:text-dark-600" />
+            <span>{{
+              homeMarketplaceError ? t('home.providers.unavailable') : t('home.providers.empty')
+            }}</span>
           </div>
 
           <!-- Resolved featured-model configuration replaces the fallback provider-category cards in its configured order. -->
@@ -339,12 +342,12 @@
             <article
               v-for="featured in featuredModels"
               :key="featured.model.id"
-              class="rounded-surface border border-gray-200 bg-white p-6 transition-colors duration-fast hover:border-black/20 focus-within:border-black/20 dark:border-dark-800 dark:bg-dark-900 dark:hover:border-dark-600"
+              class="rounded-surface border border-gray-200 bg-surface p-6 transition-colors duration-fast hover:border-black/20 focus-within:border-black/20 dark:border-dark-800 dark:hover:border-dark-600"
             >
               <div class="flex items-start gap-4">
                 <!-- Use the same model artwork and framed icon treatment as the marketplace cards. -->
                 <span
-                  class="flex h-12 w-12 shrink-0 items-center justify-center rounded-surface border border-gray-200 bg-white shadow-sm dark:border-dark-700 dark:bg-dark-950"
+                  class="flex h-12 w-12 shrink-0 items-center justify-center rounded-surface border border-gray-200 bg-surface-subtle shadow-sm dark:border-dark-700"
                 >
                   <ModelIcon :model="featured.model.id" size="28px" />
                 </span>
@@ -394,11 +397,11 @@
             <article
               v-for="provider in supportedProviders.slice(0, 6)"
               :key="provider.key"
-              class="rounded-surface border border-gray-200 bg-white p-6 transition-colors duration-fast hover:border-black/20 focus-within:border-black/20 dark:border-dark-800 dark:bg-dark-900 dark:hover:border-dark-600"
+              class="rounded-surface border border-gray-200 bg-surface p-6 transition-colors duration-fast hover:border-black/20 focus-within:border-black/20 dark:border-dark-800 dark:hover:border-dark-600"
             >
               <div class="flex items-start gap-4">
                 <span
-                  class="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-gray-200 bg-gray-50 dark:border-dark-700 dark:bg-dark-950"
+                  class="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-gray-200 bg-surface-subtle dark:border-dark-700"
                   :class="providerIconWrapClass(provider)"
                 >
                   <ProviderIcon :brand="provider.iconBrand" size="22px" />
@@ -428,7 +431,7 @@
                   >
                     {{ formatOfficialPriceRatio(provider.officialPriceRatio) }}
                   </p>
-                  <p v-else class="text-sm font-medium text-primary-600 dark:text-primary-300">
+                  <p v-else class="text-sm font-medium text-gray-600 dark:text-dark-300">
                     {{ t('home.providers.supported') }}
                   </p>
                 </div>
@@ -513,7 +516,7 @@
                   <LinuxDoMark class="h-5 w-5" />
                 </span>
                 <span
-                  class="flex h-10 w-10 items-center justify-center rounded-control bg-gray-950/[0.03] text-primary-600 dark:bg-dark-50/[0.03] dark:text-primary-500"
+                  class="flex h-10 w-10 items-center justify-center rounded-control bg-gray-950/[0.03] text-gray-600 dark:bg-dark-50/[0.03] dark:text-dark-300"
                 >
                   <svg
                     class="h-5 w-5"
@@ -1050,8 +1053,8 @@ const homeStatsCards = computed<HomeStatsCard[]>(() => [
       'number',
     ),
     icon: 'grid',
-    iconWrapClass: 'bg-primary-100 dark:bg-primary-500/15',
-    iconClass: 'text-primary-600 dark:text-primary-300',
+    iconWrapClass: 'bg-surface-subtle',
+    iconClass: 'text-gray-600 dark:text-dark-300',
   },
 ])
 

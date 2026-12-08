@@ -41,7 +41,7 @@
               v-if="query"
               type="button"
               tabindex="-1"
-              class="btn-icon-sm global-search-muted shrink-0 hover:bg-primary-100 dark:hover:bg-dark-800"
+              class="btn-icon-sm global-search-muted shrink-0 hover:bg-surface-hover"
               :aria-label="t('globalSearch.clear')"
               @click="clearQuery"
             >
@@ -50,7 +50,7 @@
             <kbd class="kbd hidden sm:inline-flex">Esc</kbd>
             <button
               type="button"
-              class="shrink-0 text-sm font-medium text-primary-600 dark:text-primary-500 sm:hidden"
+              class="shrink-0 text-sm font-medium text-gray-600 transition-colors hover:text-gray-900 dark:text-dark-300 dark:hover:text-white sm:hidden"
               @click="closeGlobalSearch"
             >
               {{ t('common.cancel') }}
@@ -98,9 +98,12 @@
             class="global-search-results"
             @mousedown.prevent
           >
-            <p v-if="noResults" class="global-search-muted px-4 pb-1 pt-6 text-center text-sm">
-              {{ t('globalSearch.noResults', { query: trimmedQuery }) }}
-            </p>
+            <EmptyState
+              v-if="noResults"
+              compact
+              icon-name="search"
+              :title="t('globalSearch.noResults', { query: trimmedQuery })"
+            />
 
             <section
               v-for="section in sectionLayout"
@@ -217,6 +220,7 @@ import {
   isToggleShortcut,
   modifierLabel,
 } from '@/components/layout/search/searchShortcuts'
+import EmptyState from '@/components/common/EmptyState.vue'
 import { useClipboard } from '@/composables/useClipboard'
 import { useDialogLifecycle } from '@/composables/useDialogLifecycle'
 import { useMarketplaceModelIndex } from '@/composables/useMarketplaceModelIndex'
@@ -687,21 +691,17 @@ watch(activeIndex, async (index) => {
 }
 
 .global-search-input-row {
-  @apply flex h-14 shrink-0 items-center gap-3 border-b border-primary-900/10 px-4;
+  @apply flex h-14 shrink-0 items-center gap-3 border-b border-black/6 px-4;
 }
 
 .dark .global-search-input-row {
-  @apply border-dark-600;
+  @apply border-dark-700;
 }
 
 /* The input is borderless inside its row; 16px text avoids zoom on mobile Safari. */
 .global-search-input {
-  @apply h-full min-w-0 flex-1 bg-transparent text-base text-primary-900 outline-none;
-  @apply placeholder:text-primary-900/45;
-}
-
-.dark .global-search-input {
-  @apply text-dark-50 placeholder:text-dark-400;
+  @apply h-full min-w-0 flex-1 bg-transparent text-base text-ink outline-none;
+  @apply placeholder:text-ink-muted;
 }
 
 .global-search-results {
@@ -709,20 +709,16 @@ watch(activeIndex, async (index) => {
 }
 
 .global-search-footer {
-  @apply hidden shrink-0 items-center gap-4 border-t border-primary-900/10 bg-gray-50/80 px-4 py-2 text-xs sm:flex;
-  @apply text-primary-900/50;
+  @apply hidden shrink-0 items-center gap-4 border-t border-black/6 bg-surface-subtle px-4 py-2 text-xs sm:flex;
+  @apply text-ink-muted;
 }
 
 .dark .global-search-footer {
-  @apply border-dark-600 bg-dark-950 text-dark-400;
+  @apply border-dark-700;
 }
 
-/* Muted text and icons inside the palette share one secondary color per theme. */
+/* Muted text and icons inside the palette share one muted ink token per theme. */
 .global-search-muted {
-  @apply text-primary-900/50;
-}
-
-.dark .global-search-muted {
-  @apply text-dark-400;
+  @apply text-ink-muted;
 }
 </style>

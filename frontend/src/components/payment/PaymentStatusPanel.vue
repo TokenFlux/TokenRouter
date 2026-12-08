@@ -288,7 +288,7 @@
         <Icon
           name="recharge"
           size="xl"
-          class="mx-auto text-primary-600"
+          class="mx-auto text-gray-600 dark:text-dark-300"
           :animate-on-hover="false"
         />
         <h2 class="mt-4 text-lg font-semibold text-gray-900 dark:text-white">{{
@@ -327,7 +327,7 @@
         >
       </dl>
       <p
-        class="mt-4 rounded-control bg-gray-50 p-4 text-xs leading-6 text-gray-500 dark:bg-dark-950 dark:text-dark-300"
+        class="mt-4 rounded-control bg-surface-subtle p-4 text-xs leading-6 text-gray-500 dark:text-dark-300"
         >{{ t('payment.crypto.confirmationHint') }}</p
       >
       <button class="btn btn-secondary mt-4 w-full" :disabled="cancelling" @click="handleCancel">{{

@@ -8,7 +8,7 @@
     :class="
       selected
         ? platformChoiceSelectedClass(accent ?? '')
-        : 'border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50 dark:border-dark-600 dark:bg-dark-900 dark:hover:border-dark-500 dark:hover:bg-dark-800'
+        : 'border-gray-200 bg-surface hover:border-gray-300 hover:bg-surface-hover dark:border-dark-600 dark:hover:border-dark-500'
     "
   >
     <span
@@ -16,14 +16,14 @@
       :class="
         selected
           ? platformSolidClass(accent ?? '')
-          : 'bg-gray-100 text-gray-500 dark:bg-dark-700 dark:text-gray-400'
+          : 'bg-surface-strong text-gray-500 dark:text-gray-400'
       "
     >
       <PlatformIcon v-if="platform" :platform="platform" size="sm" />
       <Icon v-else-if="icon" :name="icon" size="sm" :animate-on-hover="false" />
     </span>
     <span class="min-w-0 flex-1">
-      <span class="block text-sm font-medium text-primary-900 dark:text-dark-50">{{ title }}</span>
+      <span class="block text-sm font-medium text-ink-ui">{{ title }}</span>
       <span v-if="description" class="block text-xs text-gray-500 dark:text-gray-400">{{
         description
       }}</span>

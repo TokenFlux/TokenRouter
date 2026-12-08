@@ -8,7 +8,7 @@
     <div v-if="provider" class="space-y-4">
       <!-- Provider Info -->
       <div
-        class="rounded-surface border border-gray-200 bg-gray-50 p-4 dark:border-dark-600 dark:bg-dark-800"
+        class="rounded-surface border border-gray-200 bg-surface-subtle p-4 dark:border-dark-600"
       >
         <div class="flex items-center gap-3">
           <div class="flex h-10 w-10 shrink-0 items-center justify-center">
@@ -48,23 +48,13 @@
         <legend class="input-label">{{ t('admin.providers.oauth.authMethod') }}</legend>
         <div class="mt-2 flex gap-4">
           <label class="flex cursor-pointer items-center">
-            <input
-              v-model="addMethod"
-              type="radio"
-              value="oauth"
-              class="mr-2 text-primary-600 focus:ring-primary-500"
-            />
+            <input v-model="addMethod" type="radio" value="oauth" class="mr-2" />
             <span class="text-sm text-gray-700 dark:text-gray-300">{{
               t('admin.providers.types.oauth')
             }}</span>
           </label>
           <label class="flex cursor-pointer items-center">
-            <input
-              v-model="addMethod"
-              type="radio"
-              value="setup-token"
-              class="mr-2 text-primary-600 focus:ring-primary-500"
-            />
+            <input v-model="addMethod" type="radio" value="setup-token" class="mr-2" />
             <span class="text-sm text-gray-700 dark:text-gray-300">{{
               t('admin.providers.setupTokenLongLived')
             }}</span>
@@ -75,7 +65,7 @@
       <!-- Gemini OAuth Type Display (read-only) -->
       <div
         v-if="isGemini"
-        class="rounded-surface border border-gray-200 bg-gray-50 p-4 dark:border-dark-600 dark:bg-dark-800"
+        class="rounded-surface border border-gray-200 bg-surface-subtle p-4 dark:border-dark-600"
       >
         <div class="mb-2 text-sm font-medium text-gray-700 dark:text-gray-300">
           {{ t('admin.providers.oauth.gemini.oauthTypeLabel') }}

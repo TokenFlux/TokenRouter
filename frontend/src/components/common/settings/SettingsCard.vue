@@ -2,10 +2,10 @@
   <section class="card">
     <header class="card-header flex flex-wrap items-start justify-between gap-3">
       <div class="min-w-0 flex-1">
-        <h2 class="text-lg font-semibold text-primary-900 dark:text-dark-50">
+        <h2 class="text-lg font-semibold text-ink">
           {{ title }}
         </h2>
-        <p v-if="description" class="mt-1 text-sm text-primary-900/80 dark:text-dark-300">
+        <p v-if="description" class="mt-1 text-sm text-ink-secondary">
           {{ description }}
         </p>
         <slot name="description" />

@@ -720,20 +720,20 @@ onUnmounted(() => {
 }
 
 .date-time-picker-placeholder {
-  @apply text-primary-900/45 dark:text-dark-400;
+  @apply text-ink-muted;
 }
 
 .date-time-picker-clear {
   @apply absolute right-0.5 top-1/2 -translate-y-1/2;
-  @apply text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-dark-100;
+  @apply text-gray-400 hover:bg-surface-hover hover:text-gray-700 dark:text-dark-400 dark:hover:text-dark-100;
   @apply transition-colors duration-fast;
 }
 
 .date-time-picker-dropdown {
   @apply fixed z-tooltip flex flex-col;
-  @apply bg-white dark:bg-dark-900;
+  @apply bg-surface;
   @apply rounded-surface;
-  @apply border border-primary-900/10 dark:border-dark-600;
+  @apply border border-black/8 dark:border-dark-600;
   @apply shadow-lg shadow-black/10 dark:shadow-black/30;
   @apply overflow-y-auto;
 }
@@ -745,7 +745,7 @@ onUnmounted(() => {
 /* Shortcuts wrap on narrow screens and form a vertical sidebar from the sm breakpoint. */
 .date-time-picker-presets {
   @apply flex flex-wrap items-center gap-1 p-2;
-  @apply border-b border-primary-900/10 dark:border-dark-600;
+  @apply border-b border-black/6 dark:border-dark-700;
   @apply sm:w-28 sm:shrink-0 sm:flex-col sm:flex-nowrap sm:items-stretch sm:gap-0.5 sm:border-b-0 sm:border-r;
 }
 
@@ -756,14 +756,14 @@ onUnmounted(() => {
 .date-time-picker-preset {
   @apply flex items-center justify-between gap-2 rounded-control px-2.5 py-1.5 text-left text-sm;
   @apply text-gray-700 dark:text-gray-300;
-  @apply hover:bg-gray-100 dark:hover:bg-dark-800 dark:hover:text-primary-500;
+  @apply hover:bg-surface-hover dark:hover:text-white;
   @apply transition-colors duration-fast;
-  @apply max-sm:border max-sm:border-primary-900/10 max-sm:dark:border-dark-600;
+  @apply max-sm:border max-sm:border-black/8 max-sm:dark:border-dark-600;
 }
 
 /* Selected shortcuts share the DateRangePicker selection palette. */
 .date-time-picker-preset-active {
-  @apply bg-gray-100 font-medium text-primary-700 dark:bg-primary-500/8 dark:text-primary-500 dark:hover:bg-primary-500/8;
+  @apply bg-primary-100 font-medium text-primary-700 hover:bg-primary-100 dark:bg-primary-500/8 dark:text-primary-500 dark:hover:bg-primary-500/8;
 }
 
 .date-time-picker-preset-check {
@@ -787,7 +787,7 @@ onUnmounted(() => {
 }
 
 .date-time-picker-nav {
-  @apply text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:text-dark-300 dark:hover:bg-dark-800 dark:hover:text-dark-50;
+  @apply text-gray-500 hover:bg-surface-hover hover:text-gray-900 dark:text-dark-300 dark:hover:text-dark-50;
   @apply transition-colors duration-fast;
 }
 
@@ -806,7 +806,7 @@ onUnmounted(() => {
 .date-time-picker-day {
   @apply relative flex h-9 w-9 items-center justify-center rounded-control text-sm tabular-nums;
   @apply text-gray-700 dark:text-gray-300;
-  @apply hover:bg-gray-100 dark:hover:bg-dark-800;
+  @apply hover:bg-surface-hover;
   @apply transition-colors duration-fast;
   @apply disabled:cursor-not-allowed disabled:text-gray-300 disabled:hover:bg-transparent dark:disabled:text-dark-600;
 }
@@ -829,7 +829,7 @@ onUnmounted(() => {
 /* Time columns sit below the calendar on narrow screens and beside it with a divider from sm. */
 .date-time-picker-time {
   @apply flex flex-col p-3;
-  @apply border-t border-primary-900/10 dark:border-dark-600;
+  @apply border-t border-black/6 dark:border-dark-700;
   @apply sm:w-32 sm:shrink-0 sm:border-l sm:border-t-0;
 }
 
@@ -870,7 +870,7 @@ onUnmounted(() => {
 .date-time-picker-option {
   @apply flex h-8 shrink-0 items-center justify-center rounded-control text-sm tabular-nums;
   @apply text-gray-700 dark:text-gray-300;
-  @apply hover:bg-gray-100 dark:hover:bg-dark-800;
+  @apply hover:bg-surface-hover;
   @apply transition-colors duration-fast;
 }
 
@@ -881,11 +881,11 @@ onUnmounted(() => {
 
 .date-time-picker-actions {
   @apply flex items-center justify-between gap-2 px-3 py-2.5;
-  @apply border-t border-primary-900/10 dark:border-dark-600;
+  @apply border-t border-black/6 dark:border-dark-700;
 }
 
 .date-time-picker-now {
-  @apply rounded-compact px-1 text-sm font-medium text-primary-600 hover:text-primary-700 dark:text-primary-500 dark:hover:text-primary-400;
+  @apply rounded-compact px-1 text-sm font-medium text-gray-600 hover:text-gray-900 dark:text-dark-300 dark:hover:text-white;
   @apply transition-colors duration-fast;
 }
 </style>

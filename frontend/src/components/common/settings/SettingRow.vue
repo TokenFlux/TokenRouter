@@ -2,15 +2,10 @@
   <div class="flex justify-between gap-4" :class="layoutClass" :data-setting-row="setting">
     <div class="min-w-0">
       <div class="flex items-center gap-2">
-        <label
-          v-if="labelFor"
-          :for="labelFor"
-          class="text-sm font-medium text-primary-900 dark:text-dark-50"
-          >{{ label }}</label
-        >
-        <span v-else class="text-sm font-medium text-primary-900 dark:text-dark-50">{{
+        <label v-if="labelFor" :for="labelFor" class="text-sm font-medium text-ink-ui">{{
           label
-        }}</span>
+        }}</label>
+        <span v-else class="text-sm font-medium text-ink-ui">{{ label }}</span>
         <HelpTooltip
           v-if="help"
           :content="help"

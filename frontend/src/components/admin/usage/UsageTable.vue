@@ -9,7 +9,7 @@
       </span>
       <button
         type="button"
-        class="inline-flex items-center gap-1 rounded-compact px-2 py-1 text-xs font-medium text-primary-600 transition-colors hover:bg-primary-50 disabled:cursor-not-allowed disabled:opacity-50 dark:text-primary-400 dark:hover:bg-primary-900/30"
+        class="inline-flex items-center gap-1 rounded-compact px-2 py-1 text-xs font-medium text-gray-600 transition-colors hover:bg-surface-hover hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-dark-300 dark:hover:text-white"
         :disabled="ipGeoBatchLoading || pendingIpCount === 0"
         @click="handleBatchFetchIpGeo"
       >
@@ -39,7 +39,7 @@
             </span>
             <button
               v-else-if="usageUserDisplayName(row) && userClickable && row.user_id"
-              class="font-medium text-primary-600 underline decoration-dashed underline-offset-2 transition-colors hover:text-primary-700 dark:text-primary-400 dark:hover:text-primary-300"
+              class="font-medium text-link"
               :class="compactUserColumn ? 'min-w-0 truncate' : ''"
               @click="$emit('userClick', row.user_id, row.user?.email)"
               :title="compactUserColumn ? usageUserTitle(row) : t('admin.usage.clickToViewBalance')"
@@ -162,7 +162,7 @@
               v-if="showProtocolConversion && row.protocol_conversion"
               type="button"
               data-testid="protocol-conversion-info-button"
-              class="group relative flex h-4 w-4 shrink-0 cursor-help items-center justify-center rounded-full bg-gray-100 text-gray-400 transition-colors hover:bg-primary-100 hover:text-primary-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 dark:bg-dark-700 dark:text-gray-500 dark:hover:bg-primary-500/8 dark:hover:text-primary-500"
+              class="group relative flex h-4 w-4 shrink-0 cursor-help items-center justify-center rounded-full bg-surface-hover text-gray-400 transition-colors hover:bg-surface-strong hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 dark:text-gray-500 dark:hover:text-white"
               :aria-label="t('requests.protocolConversion.title')"
               :title="t('requests.protocolConversion.title')"
               @mouseenter="showConversionTooltip($event, row)"
@@ -311,12 +311,12 @@
               @mouseleave="hideTokenTooltip"
             >
               <div
-                class="flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-100 transition-colors group-hover:bg-primary-100 dark:bg-gray-700 dark:group-hover:bg-primary-500/8"
+                class="flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-surface-hover transition-colors group-hover:bg-surface-strong"
               >
                 <Icon
                   name="infoCircle"
                   size="xs"
-                  class="text-gray-400 group-hover:text-primary-500 dark:text-gray-500 dark:group-hover:text-primary-500"
+                  class="text-gray-400 group-hover:text-gray-900 dark:text-gray-500 dark:group-hover:text-white"
                 />
               </div>
             </div>
@@ -358,12 +358,12 @@
                 @mouseleave="hideTooltip"
               >
                 <div
-                  class="flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-100 transition-colors group-hover:bg-primary-100 dark:bg-gray-700 dark:group-hover:bg-primary-500/8"
+                  class="flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-surface-hover transition-colors group-hover:bg-surface-strong"
                 >
                   <Icon
                     name="infoCircle"
                     size="xs"
-                    class="text-gray-400 group-hover:text-primary-500 dark:text-gray-500 dark:group-hover:text-primary-500"
+                    class="text-gray-400 group-hover:text-gray-900 dark:text-gray-500 dark:group-hover:text-white"
                   />
                 </div>
               </div>
@@ -429,7 +429,7 @@
             <button
               v-if="row.detailed_timing"
               type="button"
-              class="group relative flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-gray-100 text-gray-400 transition-colors hover:bg-primary-100 hover:text-primary-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 dark:bg-dark-700 dark:text-gray-500 dark:hover:bg-primary-500/8 dark:hover:text-primary-500"
+              class="group relative flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-surface-hover text-gray-400 transition-colors hover:bg-surface-strong hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 dark:text-gray-500 dark:hover:text-white"
               :aria-label="t('usage.detailedTiming')"
               :title="t('usage.detailedTiming')"
               @mouseenter="showTimingTooltip($event, row)"
@@ -468,7 +468,7 @@
             </span>
             <button
               type="button"
-              class="shrink-0 rounded-compact p-0.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-dark-700 dark:hover:text-gray-300"
+              class="shrink-0 rounded-compact p-0.5 text-gray-400 transition-colors hover:bg-surface-hover hover:text-gray-600 dark:hover:text-gray-300"
               :class="
                 copiedRequestId === row.upstream_request_id
                   ? 'text-green-500 hover:text-green-500'
@@ -1755,7 +1755,7 @@ const getRequestTypeBadgeClass = (row: AdminUsageLog): string => {
     return 'bg-violet-100 text-violet-800 dark:bg-violet-900 dark:text-violet-200'
   if (requestType === 'stream')
     return 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200'
-  if (requestType === 'sync') return 'bg-gray-100 text-gray-800 dark:bg-dark-700 dark:text-dark-100'
+  if (requestType === 'sync') return 'bg-surface-strong text-gray-800 dark:text-dark-100'
   return 'bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200'
 }
 

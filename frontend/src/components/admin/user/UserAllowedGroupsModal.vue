@@ -7,9 +7,7 @@
   >
     <div v-if="user" class="space-y-6">
       <!-- Selected user identity. -->
-      <div
-        class="flex items-center gap-4 rounded-surface bg-gradient-to-r from-primary-50 to-primary-100 p-5 dark:from-primary-900/30 dark:to-primary-800/20"
-      >
+      <div class="flex items-center gap-4 rounded-surface bg-surface-subtle p-5">
         <UserAvatar
           :avatar-url="user.avatar_url || ''"
           :user-id="user.id"
@@ -48,8 +46,8 @@
               class="group relative overflow-hidden rounded-surface border-2 p-4 transition duration-normal"
               :class="
                 config.isSelected
-                  ? 'border-primary-400 bg-primary-50/50 shadow-sm dark:border-primary-500/15 dark:bg-primary-500/8 dark:text-primary-500'
-                  : 'border-gray-200 bg-white hover:border-gray-300 dark:border-dark-600 dark:bg-dark-800 dark:hover:border-dark-500'
+                  ? 'border-black/30 bg-surface text-gray-900 shadow-sm dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
+                  : 'border-gray-200 bg-surface hover:border-gray-300 dark:border-dark-600 dark:hover:border-dark-500'
               "
             >
               <div class="flex items-center gap-4">
@@ -63,14 +61,14 @@
                       class="peer sr-only"
                     />
                     <div
-                      class="h-5 w-5 rounded-control border-2 border-gray-300 transition peer-checked:border-primary-500 peer-checked:bg-primary-500 dark:border-dark-500 peer-checked:dark:border-primary-500"
+                      class="h-5 w-5 rounded-control border-2 border-gray-300 transition peer-checked:border-gray-900 peer-checked:bg-gray-900 dark:border-dark-500 peer-checked:dark:border-dark-50 peer-checked:dark:bg-dark-50"
                     >
                       <Icon
                         name="check"
                         size="md"
                         :animate-on-hover="false"
                         v-if="config.isSelected"
-                        class="h-full w-full text-white"
+                        class="h-full w-full text-white dark:text-dark-900"
                       />
                     </div>
                   </label>
@@ -144,7 +142,7 @@
               :class="
                 config.isSelected
                   ? 'border-green-300 bg-green-50/50 shadow-sm dark:border-green-700/60 dark:bg-green-900/10'
-                  : 'border-gray-200 bg-white hover:border-gray-300 dark:border-dark-600 dark:bg-dark-800 dark:hover:border-dark-500'
+                  : 'border-gray-200 bg-surface hover:border-gray-300 dark:border-dark-600 dark:hover:border-dark-500'
               "
             >
               <div class="flex items-center gap-4">
@@ -179,7 +177,7 @@
                     }}</span>
                     <span
                       v-if="!config.isSelected"
-                      class="inline-flex items-center rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600 dark:bg-dark-700 dark:text-gray-300"
+                      class="inline-flex items-center rounded-full bg-surface-strong px-2 py-0.5 text-xs font-medium text-gray-600 dark:text-gray-300"
                     >
                       {{ t('admin.users.publicGroupDisabled') }}
                     </span>
@@ -220,17 +218,12 @@
         </div>
 
         <!-- Empty group catalog. -->
-        <div
+        <EmptyState
           v-if="groups.length === 0"
-          class="flex flex-col items-center justify-center py-12 text-center"
-        >
-          <div
-            class="mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-gray-100 dark:bg-dark-700"
-          >
-            <Icon name="layers" size="xl" class="h-8 w-8 text-gray-400" />
-          </div>
-          <p class="text-gray-500 dark:text-gray-400">{{ t('common.noGroupsAvailable') }}</p>
-        </div>
+          compact
+          icon-name="layers"
+          :title="t('common.noGroupsAvailable')"
+        />
       </div>
     </div>
 
@@ -264,6 +257,7 @@ import { adminAPI } from '@/api/admin'
 import type { AdminUser } from '@/api/admin/users.types'
 import type { Group } from '@/api/groups.types'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 
 // UserAllowedGroupsModal.vue edits per-user group access and custom rate overrides.

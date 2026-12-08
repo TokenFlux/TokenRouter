@@ -252,7 +252,7 @@ defineExpose({ create: () => edit(null) })
               >
               <button
                 type="button"
-                class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-compact text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-dark-100"
+                class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-compact text-gray-400 transition-colors hover:bg-surface-hover hover:text-gray-700 dark:text-dark-400 dark:hover:text-dark-100"
                 :title="t('common.copy')"
                 :aria-label="t('common.copy')"
                 @click="copyToClipboard(row.url)"

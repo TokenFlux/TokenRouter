@@ -45,7 +45,7 @@ const targetModel = 'gpt-6-luna'
     <template #trigger>
       <button
         type="button"
-        class="inline-flex rounded-compact p-1 text-gray-400 transition-colors hover:text-primary-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-dark-400 dark:hover:text-primary-400"
+        class="inline-flex rounded-compact p-1 text-gray-400 transition-colors hover:text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-dark-400 dark:hover:text-white"
         :aria-label="t('keys.modelRedirect.help.title')"
         :aria-expanded="open"
         :aria-controls="tooltipId"
@@ -72,7 +72,7 @@ const targetModel = 'gpt-6-luna'
         </div>
         <button
           type="button"
-          class="inline-flex items-center gap-1 rounded-compact px-2 py-1 text-primary-300 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400"
+          class="inline-flex items-center gap-1 rounded-compact px-2 py-1 text-gray-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400"
           @click="replay += 1"
         >
           <Icon name="refresh" size="xs" />
@@ -106,7 +106,7 @@ const targetModel = 'gpt-6-luna'
               class="flex min-w-0 flex-col items-center gap-2 px-1 text-center"
             >
               <span
-                class="redirect-node relative flex h-10 w-10 items-center justify-center rounded-control border border-white/20 bg-gray-900 text-gray-400 dark:border-dark-600 dark:bg-dark-900 dark:text-dark-400"
+                class="redirect-node relative flex h-10 w-10 items-center justify-center rounded-control border border-white/20 bg-surface-inverse text-gray-400 dark:border-dark-600 dark:text-dark-400"
                 :style="{ '--node-arrival': stage.arrival }"
                 @animationstart="animateArrival($event, stage.label)"
               >
@@ -117,7 +117,7 @@ const targetModel = 'gpt-6-luna'
                   :animation-active="arrivedNodes.has(stage.label)"
                 />
                 <span
-                  class="redirect-node-check absolute -bottom-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-gray-900 text-emerald-400 dark:bg-dark-900"
+                  class="redirect-node-check absolute -bottom-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-surface-inverse text-emerald-400"
                 >
                   <Icon name="check" size="xs" :animate-on-hover="false" />
                 </span>
@@ -129,10 +129,10 @@ const targetModel = 'gpt-6-luna'
           </ol>
           <div class="redirect-packet mt-4 w-1/3 px-1">
             <div
-              class="redirect-payload relative rounded-control border border-white/20 bg-gray-900 p-2 shadow-sm dark:border-dark-600 dark:bg-dark-900"
+              class="redirect-payload relative rounded-control border border-white/20 bg-surface-inverse p-2 shadow-sm dark:border-dark-600"
             >
               <span
-                class="absolute -top-1 left-1/2 h-2 w-2 -translate-x-1/2 rotate-45 border-l border-t border-white/20 bg-gray-900 dark:border-dark-600 dark:bg-dark-900"
+                class="absolute -top-1 left-1/2 h-2 w-2 -translate-x-1/2 rotate-45 border-l border-t border-white/20 bg-surface-inverse dark:border-dark-600"
               />
               <p class="text-xs text-gray-400 dark:text-dark-400">model</p>
               <p

@@ -80,7 +80,7 @@ export function visibleCompositeGroups(row: ApiKey) {
 export function compositeGroupChipClass(displayBrand?: string | null): string {
   const brand = displayBrand?.trim()
   if (!brand) {
-    return 'ring-1 ring-inset bg-gray-100 text-gray-900 ring-gray-200 dark:bg-dark-800 dark:text-dark-50 dark:ring-dark-600'
+    return 'ring-1 ring-inset bg-surface-subtle text-gray-900 ring-gray-200 dark:text-dark-50 dark:ring-dark-600'
   }
   return `ring-1 ring-inset ${resolveProviderBrand(brand).badgeClass}`
 }

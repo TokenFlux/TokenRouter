@@ -441,7 +441,7 @@ function moveFocus(event: KeyboardEvent) {
   @apply flex h-8 w-full items-center gap-2.5 rounded-compact px-2.5 text-left text-sm;
   @apply text-gray-700 dark:text-dark-200;
   @apply transition-colors duration-fast;
-  @apply hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-dark-800 dark:hover:text-dark-50;
+  @apply hover:bg-surface-hover hover:text-gray-900 dark:hover:text-dark-50;
   @apply outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500/50;
   @apply disabled:cursor-not-allowed disabled:opacity-40;
 }
@@ -470,7 +470,7 @@ function moveFocus(event: KeyboardEvent) {
 
 .filter-options-more {
   @apply inline-flex h-8 items-center gap-1 rounded-compact px-2.5 text-sm;
-  @apply text-gray-500 hover:text-primary-600 dark:text-dark-400 dark:hover:text-primary-500;
+  @apply text-gray-500 hover:text-gray-900 dark:text-dark-400 dark:hover:text-white;
   @apply transition-colors duration-fast;
   @apply outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500/50;
 }

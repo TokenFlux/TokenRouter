@@ -37,7 +37,7 @@
           />
           <p
             v-if="subscriptionCnyPreview"
-            class="mt-1 text-xs font-medium text-primary-600 dark:text-primary-400"
+            class="mt-1 text-xs font-medium text-gray-600 dark:text-dark-300"
           >
             {{
               t('payment.admin.subscriptionCnyPayPreview', {
@@ -56,7 +56,7 @@
           <p
             v-if="subscriptionSettlementPreviews"
             data-testid="plan-settlement-preview"
-            class="mt-1 text-xs font-medium text-primary-600 dark:text-primary-400"
+            class="mt-1 text-xs font-medium text-gray-600 dark:text-dark-300"
           >
             {{
               t('payment.admin.subscriptionSettlementPreview', {
@@ -171,7 +171,7 @@
           {{ t('payment.admin.planGroupsGlobalHint') }}
         </p>
         <div
-          class="max-h-40 overflow-y-auto rounded-control border border-gray-200 bg-white p-2 dark:border-dark-600 dark:bg-dark-800"
+          class="max-h-40 overflow-y-auto rounded-control border border-gray-200 bg-surface p-2 dark:border-dark-600"
         >
           <div class="mb-1 flex items-center px-2 text-xs text-gray-400">
             <span class="flex-1">{{ t('payment.admin.planGroups') }}</span>
@@ -180,14 +180,14 @@
           <div
             v-for="group in groups"
             :key="group.id"
-            class="flex items-center gap-2 rounded-compact px-2 py-1.5 text-sm text-gray-700 hover:bg-gray-50 dark:text-gray-300 dark:hover:bg-dark-700"
+            class="flex items-center gap-2 rounded-compact px-2 py-1.5 text-sm text-gray-700 hover:bg-surface-hover dark:text-gray-300"
           >
             <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
               <input
                 v-model="planForm.group_ids"
                 type="checkbox"
                 :value="group.id"
-                class="h-4 w-4 rounded-compact border-gray-300 text-primary-600 focus:ring-primary-500"
+                class="h-4 w-4 rounded-compact border-gray-300"
                 @change="ensureGroupRate(group.id)"
               />
               <span class="flex-1 truncate">{{ group.name }}</span>

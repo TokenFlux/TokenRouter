@@ -30,8 +30,8 @@
             :class="[
               'flex flex-col justify-between rounded-control border p-3.5 text-left transition-colors',
               draft.preset === card.key
-                ? 'border-primary-500 bg-primary-50 text-primary-800 dark:border-primary-500/15 dark:bg-primary-500/8 dark:text-primary-500'
-                : 'border-gray-200 bg-white text-gray-700 hover:border-gray-300 dark:border-dark-600 dark:bg-dark-800 dark:text-dark-300 dark:hover:border-dark-500',
+                ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
+                : 'border-gray-200 bg-surface text-gray-700 hover:border-gray-300 dark:border-dark-600 dark:text-dark-300 dark:hover:border-dark-500',
             ]"
             @click="applyPreset(card.key)"
           >
@@ -162,9 +162,9 @@
                 </span>
               </div>
             </div>
-            <div class="mt-1.5 h-1.5 overflow-hidden rounded-full bg-gray-100 dark:bg-dark-700">
+            <div class="mt-1.5 h-1.5 overflow-hidden rounded-full bg-surface-strong">
               <div
-                class="h-full rounded-full bg-primary-500 transition-all"
+                class="h-full rounded-full bg-gray-900 transition-all dark:bg-dark-200"
                 :style="{ width: probabilityWidth(candidate.selection_probability) }"
               ></div>
             </div>

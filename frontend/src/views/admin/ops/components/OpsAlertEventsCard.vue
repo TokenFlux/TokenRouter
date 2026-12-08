@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmptyState from '@/components/common/EmptyState.vue'
 import Skeleton from '@/components/common/Skeleton.vue'
 import TableSkeletonBody from '@/components/common/TableSkeletonBody.vue'
 import ContentSkeleton from '@/components/common/ContentSkeleton.vue'
@@ -466,8 +467,8 @@ function severityBadgeClass(severity: string | undefined): string {
     return 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'
   if (s === 'p2' || s === 'info')
     return 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
-  if (s === 'p3') return 'bg-gray-100 text-gray-700 dark:bg-dark-950 dark:text-gray-300'
-  return 'bg-gray-100 text-gray-700 dark:bg-dark-950 dark:text-gray-300'
+  if (s === 'p3') return 'bg-surface-subtle text-gray-700 dark:text-gray-300'
+  return 'bg-surface-subtle text-gray-700 dark:text-gray-300'
 }
 
 // statusBadgeClass selects a badge palette for firing or resolved events. Manual
@@ -482,8 +483,8 @@ function statusBadgeClass(status: string | undefined): string {
   if (s === 'resolved')
     return 'bg-green-50 text-green-700 ring-green-600/20 dark:bg-green-900/30 dark:text-green-300 dark:ring-green-500/30'
   if (s === 'manual_resolved')
-    return 'bg-slate-50 text-slate-700 ring-slate-600/20 dark:bg-slate-900/30 dark:text-slate-300 dark:ring-slate-500/30'
-  return 'bg-gray-50 text-gray-700 ring-gray-600/20 dark:bg-gray-900/30 dark:text-gray-300 dark:ring-gray-500/30'
+    return 'bg-surface-subtle text-gray-700 ring-gray-600/20 dark:text-dark-300 dark:ring-dark-500/30'
+  return 'bg-surface-subtle text-gray-700 ring-gray-600/20 dark:text-dark-300 dark:ring-dark-500/30'
 }
 
 // formatStatusLabel translates known event states and uppercases unknown state
@@ -506,9 +507,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
 </script>
 
 <template>
-  <div
-    class="rounded-surface bg-white p-6 shadow-sm ring-1 ring-gray-900/5 dark:bg-dark-900 dark:ring-dark-700"
-  >
+  <div class="rounded-surface bg-surface p-6 shadow-sm ring-1 ring-gray-900/5 dark:ring-dark-700">
     <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between sm:gap-4">
       <div>
         <h3 class="text-sm font-bold text-gray-900 dark:text-white">{{
@@ -545,7 +544,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
           @change="emailSent = String($event || '')"
         />
         <button
-          class="flex items-center gap-1.5 rounded-control bg-gray-100 px-3 py-1.5 text-xs font-bold text-gray-700 transition-colors hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-dark-950 dark:text-gray-300 dark:hover:bg-dark-800"
+          class="flex items-center gap-1.5 rounded-control border border-gray-200 bg-surface px-3 py-1.5 text-xs font-bold text-gray-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50 dark:border-dark-600 dark:text-gray-300"
           :disabled="loading"
           @click="loadFirstPage"
         >
@@ -563,9 +562,9 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
 
     <div
       v-if="!loading && empty"
-      class="rounded-surface border border-dashed border-gray-200 p-8 text-center text-sm text-gray-500 dark:border-dark-700 dark:text-gray-400"
+      class="rounded-surface border border-dashed border-gray-200 dark:border-dark-700"
     >
-      {{ t('admin.ops.alertEvents.empty') }}
+      <EmptyState compact :title="t('admin.ops.alertEvents.empty')" />
     </div>
 
     <div v-else class="overflow-hidden rounded-surface border border-gray-200 dark:border-dark-700">
@@ -582,7 +581,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
             data-icon-trigger
             v-for="row in events"
             :key="row.id"
-            class="cursor-pointer space-y-2 p-4 hover:bg-gray-50 dark:hover:bg-dark-700/50"
+            class="cursor-pointer space-y-2 p-4 hover:bg-surface-hover"
             @click="openDetail(row)"
           >
             <div class="flex flex-wrap items-center gap-2">
@@ -645,7 +644,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
           :aria-busy="loading || loadingMore"
           class="min-w-full divide-y divide-gray-200 dark:divide-dark-700"
         >
-          <thead class="sticky top-0 z-10 bg-gray-50 dark:bg-dark-950">
+          <thead class="sticky top-0 z-10 bg-surface">
             <tr>
               <th
                 class="px-4 py-3 text-left text-xs font-bold tracking-wider text-gray-500 dark:text-gray-400"
@@ -690,15 +689,12 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
             </tr>
           </thead>
           <TableSkeletonBody v-if="loading" :columns="8" />
-          <tbody
-            v-else
-            class="divide-y divide-gray-200 bg-white dark:divide-dark-700 dark:bg-dark-900"
-          >
+          <tbody v-else class="divide-y divide-gray-200 bg-surface dark:divide-dark-700">
             <tr
               data-icon-trigger
               v-for="row in events"
               :key="row.id"
-              class="cursor-pointer hover:bg-gray-50 dark:hover:bg-dark-700/50"
+              class="cursor-pointer hover:bg-surface-hover"
               @click="openDetail(row)"
               :title="row.title || ''"
             >
@@ -797,7 +793,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
         data-loading-skeleton
       >
         <div
-          class="flex flex-col gap-2 rounded-surface bg-gray-50 p-4 sm:flex-row sm:justify-between dark:bg-dark-950"
+          class="flex flex-col gap-2 rounded-surface bg-surface-subtle p-4 sm:flex-row sm:justify-between"
           aria-hidden="true"
         >
           <div class="min-w-0 space-y-2">
@@ -817,7 +813,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
           <div
             v-for="item in 4"
             :key="item"
-            class="space-y-2 rounded-surface bg-gray-50 p-4 dark:bg-dark-950"
+            class="space-y-2 rounded-surface bg-surface-subtle p-4"
           >
             <Skeleton :width="72" :height="12" />
             <Skeleton :width="122" :height="16" class="max-w-full" />
@@ -825,12 +821,10 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
         </div>
       </div>
 
-      <div v-else-if="!selected" class="py-10 text-center text-sm text-gray-500 dark:text-gray-400">
-        {{ t('admin.ops.alertEvents.detail.empty') }}
-      </div>
+      <EmptyState v-else-if="!selected" compact :title="t('admin.ops.alertEvents.detail.empty')" />
 
       <div v-else class="space-y-5">
-        <div class="rounded-surface bg-gray-50 p-4 dark:bg-dark-950">
+        <div class="rounded-surface bg-surface-subtle p-4">
           <div class="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
             <div>
               <div class="flex flex-wrap items-center gap-2">
@@ -860,7 +854,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
 
             <div class="flex flex-wrap gap-2">
               <div
-                class="flex items-center gap-2 rounded-control bg-white px-2 py-1 ring-1 ring-gray-200 dark:bg-dark-900 dark:ring-dark-700"
+                class="flex items-center gap-2 rounded-control bg-surface px-2 py-1 ring-1 ring-gray-200 dark:ring-dark-700"
               >
                 <span class="text-xs font-bold text-gray-600 dark:text-gray-300">{{
                   t('admin.ops.alertEvents.detail.silence')
@@ -896,7 +890,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
         </div>
 
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div class="rounded-surface bg-gray-50 p-4 dark:bg-dark-950">
+          <div class="rounded-surface bg-surface-subtle p-4">
             <div class="text-xs font-bold uppercase tracking-wider text-gray-400">{{
               t('admin.ops.alertEvents.detail.firedAt')
             }}</div>
@@ -904,7 +898,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
               formatDateTime(selected.fired_at || selected.created_at)
             }}</div>
           </div>
-          <div class="rounded-surface bg-gray-50 p-4 dark:bg-dark-950">
+          <div class="rounded-surface bg-surface-subtle p-4">
             <div class="text-xs font-bold uppercase tracking-wider text-gray-400">{{
               t('admin.ops.alertEvents.detail.resolvedAt')
             }}</div>
@@ -912,7 +906,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
               selected.resolved_at ? formatDateTime(selected.resolved_at) : '-'
             }}</div>
           </div>
-          <div class="rounded-surface bg-gray-50 p-4 dark:bg-dark-950">
+          <div class="rounded-surface bg-surface-subtle p-4">
             <div class="text-xs font-bold uppercase tracking-wider text-gray-400">{{
               t('admin.ops.alertEvents.detail.ruleId')
             }}</div>
@@ -921,14 +915,14 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
                 >#{{ selected.rule_id }}</div
               >
               <a
-                class="inline-flex items-center gap-1 rounded-compact bg-white px-2 py-1 text-xs font-bold text-gray-700 ring-1 ring-gray-200 hover:bg-gray-50 dark:bg-dark-900 dark:text-gray-200 dark:ring-dark-700 dark:hover:bg-dark-700"
+                class="inline-flex items-center gap-1 rounded-compact bg-surface px-2 py-1 text-xs font-bold text-gray-700 ring-1 ring-gray-200 hover:bg-surface-hover dark:text-gray-200 dark:ring-dark-700"
                 :href="`/admin/ops?open_alert_rules=1&alert_rule_id=${selected.rule_id}`"
               >
                 <Icon name="externalLink" size="xs" />
                 {{ t('admin.ops.alertEvents.detail.viewRule') }}
               </a>
               <a
-                class="inline-flex items-center gap-1 rounded-compact bg-white px-2 py-1 text-xs font-bold text-gray-700 ring-1 ring-gray-200 hover:bg-gray-50 dark:bg-dark-900 dark:text-gray-200 dark:ring-dark-700 dark:hover:bg-dark-700"
+                class="inline-flex items-center gap-1 rounded-compact bg-surface px-2 py-1 text-xs font-bold text-gray-700 ring-1 ring-gray-200 hover:bg-surface-hover dark:text-gray-200 dark:ring-dark-700"
                 :href="`/admin/ops?platform=${encodeURIComponent(getDimensionString(selected, 'platform') || '')}&group_id=${selected.dimensions?.group_id || ''}&error_type=request&open_error_details=1`"
               >
                 <Icon name="externalLink" size="xs" />
@@ -936,7 +930,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
               </a>
             </div>
           </div>
-          <div class="rounded-surface bg-gray-50 p-4 dark:bg-dark-950">
+          <div class="rounded-surface bg-surface-subtle p-4">
             <div class="text-xs font-bold uppercase tracking-wider text-gray-400">{{
               t('admin.ops.alertEvents.detail.dimensions')
             }}</div>
@@ -954,9 +948,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
           </div>
         </div>
 
-        <div
-          class="rounded-surface border border-gray-200 bg-white p-4 dark:border-dark-700 dark:bg-dark-900"
-        >
+        <div class="rounded-surface border border-gray-200 bg-surface p-4 dark:border-dark-700">
           <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
             <div>
               <div class="text-sm font-bold text-gray-900 dark:text-white">{{
@@ -986,18 +978,17 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
               t('common.retry')
             }}</button>
           </div>
-          <div
+          <EmptyState
             v-else-if="!historyLoading && history.length === 0"
-            class="py-6 text-center text-xs text-gray-500 dark:text-gray-400"
-          >
-            {{ t('admin.ops.alertEvents.detail.historyEmpty') }}
-          </div>
+            compact
+            :title="t('admin.ops.alertEvents.detail.historyEmpty')"
+          />
           <div
             v-else
             class="overflow-hidden rounded-control border border-gray-100 dark:border-dark-700"
           >
             <table class="min-w-full divide-y divide-gray-100 dark:divide-dark-700">
-              <thead class="bg-gray-50 dark:bg-dark-950">
+              <thead class="bg-surface">
                 <tr>
                   <th
                     class="px-3 py-2 text-left text-xs font-bold tracking-wider text-gray-500 dark:text-gray-400"
@@ -1019,12 +1010,8 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
                 :rows="4"
                 cell-class="px-3 py-2"
               />
-              <tbody v-else class="divide-y divide-gray-100 dark:divide-dark-700">
-                <tr
-                  v-for="it in history"
-                  :key="it.id"
-                  class="hover:bg-gray-50 dark:hover:bg-dark-700/50"
-                >
+              <tbody v-else class="divide-y divide-gray-100 bg-surface dark:divide-dark-700">
+                <tr v-for="it in history" :key="it.id" class="hover:bg-surface-hover">
                   <td class="px-3 py-2 text-xs text-gray-600 dark:text-gray-300">{{
                     formatDateTime(it.fired_at || it.created_at)
                   }}</td>

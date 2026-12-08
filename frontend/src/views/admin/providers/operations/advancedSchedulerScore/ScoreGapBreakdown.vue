@@ -99,7 +99,7 @@
           </div>
           <div
             v-if="expandedKey === item.key"
-            class="mt-2 rounded-control bg-gray-50 px-3 py-2 text-xs leading-5 text-gray-600 dark:bg-dark-800 dark:text-dark-300"
+            class="mt-2 rounded-control bg-surface-subtle px-3 py-2 text-xs leading-5 text-gray-600 dark:text-dark-300"
           >
             <template v-if="item.kind === 'factor'">
               <p class="break-words font-mono">{{ metricFor(item.key)?.normalization }}</p>

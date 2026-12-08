@@ -164,17 +164,16 @@ const options = computed(() => ({
 
 <template>
   <div
-    class="flex h-full flex-col rounded-surface bg-white p-6 shadow-sm ring-1 ring-gray-900/5 dark:bg-dark-900 dark:ring-dark-700"
+    class="flex h-full flex-col rounded-surface bg-surface p-6 shadow-sm ring-1 ring-gray-900/5 dark:ring-dark-700"
   >
     <div class="mb-4 flex items-center justify-between gap-3">
       <h3 class="flex items-center gap-2 text-sm font-bold text-gray-900 dark:text-white">
-        <Icon name="clock" size="sm" class="h-4 w-4 text-purple-500" />
         {{ t('admin.ops.latencyHistogram') }}
         <HelpTooltip :content="t('admin.ops.tooltips.latencyHistogram')" />
       </h3>
       <button
         type="button"
-        class="flex shrink-0 rounded-control text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-dark-800 dark:hover:text-gray-100 btn-icon-sm"
+        class="flex shrink-0 rounded-control text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-100 btn-icon-sm"
         :title="t('admin.ops.latencyBuckets.settings')"
         :aria-label="t('admin.ops.latencyBuckets.settings')"
         data-test="latency-bucket-settings"
@@ -188,7 +187,12 @@ const options = computed(() => ({
       <Doughnut v-if="state === 'ready' && chartData" :data="chartData" :options="options" />
       <ChartSkeleton v-else-if="state === 'loading'" variant="donut" height="100%" />
       <div v-else class="flex h-full items-center justify-center">
-        <EmptyState :title="t('common.noData')" :description="t('admin.ops.charts.emptyRequest')" />
+        <EmptyState
+          compact
+          icon-name="chart"
+          :title="t('common.noData')"
+          :description="t('admin.ops.charts.emptyRequest')"
+        />
       </div>
     </div>
 

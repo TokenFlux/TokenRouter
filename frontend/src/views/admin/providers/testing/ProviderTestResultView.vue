@@ -33,7 +33,7 @@
         <div class="flex items-center gap-1">
           <button
             type="button"
-            class="btn-icon-sm text-gray-500 hover:bg-gray-100 hover:text-gray-700 disabled:cursor-not-allowed disabled:opacity-40 dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-dark-100"
+            class="btn-icon-sm text-gray-500 hover:bg-surface-hover hover:text-gray-700 disabled:cursor-not-allowed disabled:opacity-40 dark:text-dark-400 dark:hover:text-dark-100"
             :disabled="!copyText"
             :title="t('admin.providers.testDialog.copy')"
             :aria-label="t('admin.providers.testDialog.copy')"
@@ -121,7 +121,7 @@
               v-for="(image, index) in run.images"
               :key="`${image.url}-${index}`"
               type="button"
-              class="group/img relative overflow-hidden rounded-surface border border-gray-200 bg-white transition hover:border-black/20 dark:border-dark-600 dark:bg-dark-900 dark:hover:border-dark-500"
+              class="group/img relative overflow-hidden rounded-surface border border-gray-200 bg-surface transition hover:border-black/20 dark:border-dark-600 dark:hover:border-dark-500"
               @click="previewImageUrl = image.url"
             >
               <img
@@ -148,13 +148,13 @@
             <Icon
               v-if="running"
               name="loader"
-              size="xl"
-              class="mb-2 animate-spin text-primary-500"
+              size="lg"
+              class="animate-spin text-primary-500"
               :animate-on-hover="false"
             />
-            <Icon v-else name="beaker" size="xl" class="mb-2 text-gray-400 dark:text-dark-500" />
-            <div class="text-sm font-medium text-gray-900 dark:text-dark-50">{{ emptyTitle }}</div>
-            <p class="max-w-sm text-xs leading-relaxed text-gray-500 dark:text-dark-400">
+            <Icon v-else name="beaker" size="lg" class="text-gray-300 dark:text-dark-600" />
+            <div class="text-sm font-medium text-gray-700 dark:text-dark-200">{{ emptyTitle }}</div>
+            <p class="max-w-sm text-xs text-gray-500 dark:text-dark-400">
               {{ emptyDescription }}
             </p>
           </div>
@@ -165,9 +165,13 @@
             v-if="decisionJSON"
             class="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-gray-800 dark:text-dark-100"
             >{{ decisionJSON }}</pre>
-          <p v-else-if="run.status !== 'error'" class="text-xs text-gray-500 dark:text-dark-400">
-            {{ emptyDescription }}
-          </p>
+          <div
+            v-else-if="run.status !== 'error'"
+            class="flex h-full min-h-40 flex-col items-center justify-center gap-2 text-center text-sm text-gray-500 dark:text-dark-400"
+          >
+            <Icon name="document" size="lg" class="text-gray-300 dark:text-dark-600" />
+            <span>{{ emptyDescription }}</span>
+          </div>
         </template>
 
         <template v-else>
@@ -180,9 +184,13 @@
               {{ line.text }}
             </div>
           </div>
-          <p v-else class="text-xs text-gray-500 dark:text-dark-400">
-            {{ t('admin.providers.testDialog.logEmpty') }}
-          </p>
+          <div
+            v-else
+            class="flex h-full min-h-40 flex-col items-center justify-center gap-2 text-center text-sm text-gray-500 dark:text-dark-400"
+          >
+            <Icon name="terminal" size="lg" class="text-gray-300 dark:text-dark-600" />
+            <span>{{ t('admin.providers.testDialog.logEmpty') }}</span>
+          </div>
         </template>
       </div>
     </div>

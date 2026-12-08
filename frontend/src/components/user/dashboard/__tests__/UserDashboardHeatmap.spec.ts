@@ -177,9 +177,13 @@ describe('UserDashboardHeatmap', () => {
     const greenCells = cells.filter((c) => c.classes().includes('bg-green-700'))
     expect(greenCells.length).toBe(1)
     const futureCount = cells.filter((c) => c.classes().includes('invisible')).length
-    expect(cells.filter((c) => c.classes().includes('bg-gray-100')).length).toBe(
-      cells.length - futureCount - 1,
-    )
+    expect(
+      cells.filter(
+        (c) =>
+          c.classes().includes('bg-surface-hover') &&
+          c.classes().includes('dark:bg-surface-strong'),
+      ).length,
+    ).toBe(cells.length - futureCount - 1)
   })
 
   // The pointer visits a used date, leaves the grid, and then visits an unused date. The

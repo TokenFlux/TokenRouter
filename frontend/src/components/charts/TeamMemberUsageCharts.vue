@@ -8,12 +8,13 @@
       <div v-else-if="lineData" class="h-48">
         <Line :data="lineData" :options="lineOptions" />
       </div>
-      <div
+      <EmptyState
         v-else
-        class="flex h-48 items-center justify-center text-sm text-gray-500 dark:text-gray-400"
-      >
-        {{ t('admin.dashboard.noDataAvailable') }}
-      </div>
+        compact
+        icon-name="chart"
+        :title="t('admin.dashboard.noDataAvailable')"
+        class="h-48 py-0"
+      />
     </div>
 
     <div class="card p-4">
@@ -24,12 +25,13 @@
       <div v-else-if="comparisonData" class="h-48">
         <Doughnut :data="comparisonData" :options="comparisonOptions" />
       </div>
-      <div
+      <EmptyState
         v-else
-        class="flex h-48 items-center justify-center text-sm text-gray-500 dark:text-gray-400"
-      >
-        {{ t('admin.dashboard.noDataAvailable') }}
-      </div>
+        compact
+        icon-name="chart"
+        :title="t('admin.dashboard.noDataAvailable')"
+        class="h-48 py-0"
+      />
     </div>
   </div>
 </template>
@@ -49,6 +51,7 @@ import {
 } from 'chart.js'
 import { Doughnut, Line } from 'vue-chartjs'
 import ChartSkeleton from '@/components/common/ChartSkeleton.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
 import {
   useChartTheme,

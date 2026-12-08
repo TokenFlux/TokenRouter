@@ -14,7 +14,7 @@
         class="border-b-2 px-4 py-3 text-sm font-medium"
         :class="
           activeTab === tab
-            ? 'border-primary-500 text-primary-700 dark:text-primary-300'
+            ? 'border-primary-500 text-primary-700 dark:text-primary-400'
             : 'border-transparent text-gray-500 dark:text-dark-400'
         "
         @click="activeTab = tab"
@@ -115,7 +115,7 @@
             <div class="flex items-center gap-1">
               <button
                 type="button"
-                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-dark-700 dark:hover:text-primary-400"
+                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
                 :aria-label="t('common.edit')"
                 @click="edit(row)"
               >
@@ -153,7 +153,7 @@
           <template #cell-actions="{ row }">
             <button
               type="button"
-              class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-dark-700 dark:hover:text-primary-400"
+              class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
               :title="t('admin.modelAttributes.details')"
               :aria-label="t('admin.modelAttributes.details')"
               @click="detail = row"
@@ -248,18 +248,18 @@
                     <label
                       v-for="group in groups"
                       :key="group.id"
-                      class="inline-flex max-w-full cursor-pointer items-center gap-2 rounded-control p-1.5 transition-colors hover:bg-gray-50 dark:hover:bg-dark-700"
+                      class="inline-flex max-w-full cursor-pointer items-center gap-2 rounded-control border p-1.5 transition-colors hover:bg-surface-hover"
                       :class="
                         form.group_ids.includes(group.id)
-                          ? 'bg-primary-50 dark:bg-primary-500/8 dark:text-primary-500'
-                          : ''
+                          ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
+                          : 'border-transparent'
                       "
                     >
                       <input
                         v-model="form.group_ids"
                         type="checkbox"
                         :value="group.id"
-                        class="h-4 w-4 shrink-0 rounded-compact border-gray-300 text-primary-600 focus:ring-primary-500"
+                        class="h-4 w-4 shrink-0 rounded-compact border-gray-300"
                       />
                       <GroupBadge
                         :name="group.name"
@@ -358,16 +358,16 @@
               <p v-if="previewError" role="alert" class="text-sm text-red-600 dark:text-red-400">
                 {{ previewError }}
               </p>
-              <p
+              <EmptyState
                 v-else-if="previewRoutes?.length === 0"
-                class="rounded-control border border-dashed border-gray-200 px-3 py-4 text-center text-sm text-gray-500 dark:border-dark-600 dark:text-dark-400"
-              >
-                {{ t('admin.modelAttributes.previewEmpty') }}
-              </p>
+                compact
+                icon-name="search"
+                :title="t('admin.modelAttributes.previewEmpty')"
+              />
               <div
                 v-for="(route, index) in previewRoutes ?? []"
                 :key="index"
-                class="space-y-4 rounded-surface border border-gray-200 p-4 dark:border-dark-600"
+                class="space-y-4 rounded-surface border border-gray-200 bg-surface p-4 dark:border-dark-600"
               >
                 <div class="flex flex-wrap items-center gap-2">
                   <span
@@ -377,7 +377,7 @@
                   <span
                     v-for="tag in routeTags(route)"
                     :key="tag"
-                    class="rounded-compact bg-gray-100 px-2 py-0.5 text-xs text-gray-600 dark:bg-dark-700 dark:text-dark-200"
+                    class="rounded-compact bg-surface-strong px-2 py-0.5 text-xs text-gray-600 dark:text-dark-200"
                     >{{ tag }}</span
                   >
                 </div>
@@ -458,6 +458,7 @@ import DataTable from '@/components/common/table/DataTable.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
 import RuleListEditor from '@/components/common/RuleListEditor.vue'
 import Select from '@/components/common/Select.vue'
 import FilterDropdown from '@/components/common/FilterDropdown.vue'

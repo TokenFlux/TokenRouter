@@ -183,7 +183,7 @@
                 class="space-y-2"
               >
                 <div class="flex items-center gap-1">
-                  <span class="text-sm font-medium text-primary-900 dark:text-dark-50">{{
+                  <span class="text-sm font-medium text-ink-ui">{{
                     t('admin.providers.cnProviders.zhipuTeam.title')
                   }}</span>
                   <HelpTooltip trigger="click" width-class="w-80">

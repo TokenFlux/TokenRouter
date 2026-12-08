@@ -7,7 +7,7 @@
   >
     <div v-if="report" class="space-y-4">
       <div
-        class="rounded-surface border border-gray-200 bg-gray-50 p-4 dark:border-dark-600 dark:bg-dark-800"
+        class="rounded-surface border border-gray-200 bg-surface-subtle p-4 dark:border-dark-600"
       >
         <div class="flex items-center justify-between gap-4">
           <div>
@@ -46,7 +46,7 @@
         class="max-h-80 overflow-auto rounded-control border border-gray-200 dark:border-dark-600"
       >
         <table class="min-w-full divide-y divide-gray-200 text-sm dark:divide-dark-700">
-          <thead class="bg-gray-50 text-xs text-gray-500 dark:bg-dark-800 dark:text-dark-400">
+          <thead class="bg-surface text-xs text-gray-500 dark:text-dark-400">
             <tr>
               <th class="whitespace-nowrap px-3 py-2 text-left">
                 {{ t('admin.proxies.qualityTableTarget') }}
@@ -61,8 +61,8 @@
               <th class="px-3 py-2 text-left">{{ t('admin.proxies.qualityTableMessage') }}</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-gray-200 bg-white dark:divide-dark-700 dark:bg-dark-900">
-            <tr v-for="item in report.items" :key="item.target">
+          <tbody class="divide-y divide-gray-200 bg-surface dark:divide-dark-700">
+            <tr v-for="item in report.items" :key="item.target" class="hover:bg-surface-hover">
               <td class="whitespace-nowrap px-3 py-2 text-gray-900 dark:text-white">
                 {{ qualityTargetLabel(item.target) }}
               </td>

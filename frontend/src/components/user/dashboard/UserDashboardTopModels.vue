@@ -48,8 +48,8 @@
           class="group w-full rounded-control px-2 py-2 text-left transition-colors duration-fast"
           :class="
             row.active
-              ? 'bg-primary-500/8 ring-1 ring-primary-500/15'
-              : 'hover:bg-gray-50 dark:hover:bg-dark-800'
+              ? 'bg-surface-subtle ring-1 ring-black/8 dark:ring-dark-600'
+              : 'hover:bg-surface-hover'
           "
           :aria-pressed="row.active"
           :title="
@@ -62,9 +62,7 @@
             <span
               class="w-4 shrink-0 text-center text-xs font-semibold tabular-nums"
               :class="
-                index === 0
-                  ? 'text-primary-600 dark:text-primary-500'
-                  : 'text-gray-400 dark:text-dark-500'
+                index === 0 ? 'text-gray-900 dark:text-white' : 'text-gray-400 dark:text-dark-500'
               "
               >{{ index + 1 }}</span
             >
@@ -73,7 +71,7 @@
               class="min-w-0 flex-1 truncate text-sm"
               :class="
                 row.active
-                  ? 'font-medium text-primary-700 dark:text-primary-400'
+                  ? 'font-medium text-gray-900 dark:text-white'
                   : 'text-gray-800 dark:text-dark-100'
               "
               >{{ row.model }}</span
@@ -84,7 +82,7 @@
             >
           </div>
           <div class="mt-2 flex items-center gap-2 pl-6">
-            <div class="h-1 flex-1 overflow-hidden rounded-full bg-gray-100 dark:bg-dark-800">
+            <div class="h-1 flex-1 overflow-hidden rounded-full bg-surface-strong">
               <div
                 class="top-model-bar h-full rounded-full"
                 :style="{

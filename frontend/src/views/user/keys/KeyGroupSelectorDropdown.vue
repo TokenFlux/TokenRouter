@@ -26,8 +26,8 @@
               'flex w-full items-center justify-between rounded-control px-3 py-2.5 text-sm transition-colors',
               'border-b border-gray-100 last:border-0 dark:border-dark-700',
               isSelectedGroup(option.value)
-                ? 'bg-primary-50 dark:bg-primary-500/8 dark:text-primary-500'
-                : 'hover:bg-gray-100 dark:hover:bg-dark-700',
+                ? 'bg-primary-100 dark:bg-primary-500/8 dark:text-primary-500'
+                : 'hover:bg-surface-hover',
             ]"
             :title="option.description || undefined"
           >
@@ -42,9 +42,10 @@
           </button>
           <div
             v-if="filteredOptions.length === 0"
-            class="py-4 text-center text-sm text-gray-400 dark:text-gray-500"
+            class="flex flex-col items-center justify-center gap-2 px-4 py-6 text-center text-sm text-ink-secondary"
           >
-            {{ t('keys.noGroupFound') }}
+            <Icon name="inbox" size="lg" class="text-gray-300 dark:text-dark-600" />
+            <span>{{ t('keys.noGroupFound') }}</span>
           </div>
         </div>
       </div>
@@ -56,6 +57,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import GroupOptionItem from '@/components/common/GroupOptionItem.vue'
+import Icon from '@/components/icons/Icon.vue'
 import MotionTransition from '@/components/common/MotionTransition.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
 import type { ApiKey } from '@/api/keys.types'

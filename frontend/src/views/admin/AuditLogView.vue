@@ -185,7 +185,7 @@
           <template #cell-actions="{ row }">
             <button
               type="button"
-              class="inline-flex items-center gap-1 font-medium text-primary-600 transition-colors hover:text-primary-700 dark:text-primary-400 dark:hover:text-primary-300"
+              class="inline-flex items-center gap-1 font-medium text-gray-600 transition-colors hover:text-gray-900 hover:underline dark:text-dark-300 dark:hover:text-white"
               @click="openDetail(row.id)"
             >
               <Icon name="eye" size="sm" />
@@ -194,16 +194,7 @@
           </template>
 
           <template #empty>
-            <div class="flex flex-col items-center py-8">
-              <Icon
-                name="shield"
-                size="xl"
-                class="mb-4 h-12 w-12 text-gray-300 dark:text-dark-600"
-              />
-              <p class="text-sm font-medium text-gray-500 dark:text-gray-400">
-                {{ t('admin.audit.empty') }}
-              </p>
-            </div>
+            <EmptyState compact icon-name="shield" :title="t('admin.audit.empty')" />
           </template>
         </DataTable>
       </template>
@@ -231,7 +222,7 @@
 
       <div v-else-if="detail" class="space-y-5 py-2">
         <div
-          class="rounded-surface border border-gray-200 bg-gray-50/60 p-5 dark:border-dark-700 dark:bg-dark-900/60"
+          class="rounded-surface border border-gray-200 bg-surface-subtle p-5 dark:border-dark-700"
         >
           <div class="flex flex-wrap items-center gap-3">
             <span :class="statusBadgeClass(detail.status_code)">
@@ -247,10 +238,10 @@
           </div>
 
           <div
-            class="mt-3 flex items-center gap-2 rounded-control bg-white px-3 py-2 ring-1 ring-gray-200 dark:bg-dark-800 dark:ring-dark-600"
+            class="mt-3 flex items-center gap-2 rounded-control bg-surface px-3 py-2 ring-1 ring-gray-200 dark:ring-dark-600"
           >
             <span
-              class="rounded-compact bg-gray-100 px-1.5 py-0.5 font-mono text-xs font-bold text-gray-700 dark:bg-dark-700 dark:text-gray-200"
+              class="rounded-compact bg-surface-strong px-1.5 py-0.5 font-mono text-xs font-bold text-gray-700 dark:text-gray-200"
             >
               {{ detail.method }}
             </span>
@@ -272,7 +263,7 @@
         </div>
 
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div class="rounded-control bg-gray-50 p-4 dark:bg-dark-900">
+          <div class="rounded-control bg-surface-subtle p-4">
             <div class="text-xs font-bold uppercase tracking-wider text-gray-400">
               {{ t('admin.audit.columns.actor') }}
             </div>
@@ -282,7 +273,7 @@
             <div class="mt-0.5 text-xs text-gray-400">{{ detail.actor_role }}</div>
           </div>
 
-          <div class="rounded-control bg-gray-50 p-4 dark:bg-dark-900">
+          <div class="rounded-control bg-surface-subtle p-4">
             <div class="text-xs font-bold uppercase tracking-wider text-gray-400">
               {{ t('admin.audit.filters.authMethod') }}
             </div>
@@ -297,7 +288,7 @@
             </div>
           </div>
 
-          <div class="rounded-control bg-gray-50 p-4 dark:bg-dark-900">
+          <div class="rounded-control bg-surface-subtle p-4">
             <div class="text-xs font-bold uppercase tracking-wider text-gray-400">
               {{ t('admin.audit.columns.clientIp') }}
             </div>
@@ -312,7 +303,7 @@
             {{ t('admin.audit.detail.userAgent') }}
           </h4>
           <div
-            class="break-all rounded-control bg-gray-50 p-3 font-mono text-xs leading-relaxed text-gray-600 dark:bg-dark-900 dark:text-gray-400"
+            class="break-all rounded-control bg-surface-subtle p-3 font-mono text-xs leading-relaxed text-gray-600 dark:text-gray-400"
           >
             {{ detail.user_agent || '—' }}
           </div>
@@ -323,7 +314,7 @@
             {{ t('admin.audit.detail.requestBody') }}
           </h4>
           <pre
-            class="max-h-72 overflow-auto rounded-control bg-gray-50 p-4 font-mono text-xs leading-relaxed text-gray-600 dark:bg-dark-900 dark:text-gray-400"
+            class="max-h-72 overflow-auto rounded-control bg-surface-subtle p-4 font-mono text-xs leading-relaxed text-gray-600 dark:text-gray-400"
             >{{ prettyBody(detail.request_body) }}</pre>
         </section>
 
@@ -332,7 +323,7 @@
             {{ t('admin.audit.detail.extra') }}
           </h4>
           <pre
-            class="max-h-48 overflow-auto rounded-control bg-gray-50 p-4 font-mono text-xs leading-relaxed text-gray-600 dark:bg-dark-900 dark:text-gray-400"
+            class="max-h-48 overflow-auto rounded-control bg-surface-subtle p-4 font-mono text-xs leading-relaxed text-gray-600 dark:text-gray-400"
             >{{ JSON.stringify(detail.extra, null, 2) }}</pre>
         </section>
       </div>
@@ -436,6 +427,7 @@ import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import DataTable from '@/components/common/table/DataTable.vue'
 import type { Column } from '@/components/common/table/types'
 import Pagination from '@/components/common/Pagination.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
 import FilterDropdown from '@/components/common/FilterDropdown.vue'
 import FilterField from '@/components/common/FilterField.vue'
 import FilterOptions from '@/components/common/FilterOptions.vue'

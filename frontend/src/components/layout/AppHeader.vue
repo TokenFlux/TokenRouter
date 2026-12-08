@@ -1,5 +1,5 @@
 <template>
-  <header class="site-header fixed inset-x-0 top-0 z-header border-b border-primary-900/10">
+  <header class="site-header fixed inset-x-0 top-0 z-header border-b border-black/6">
     <!--
       Header padding follows the same breakpoint sequence as the main content so their
       left and right edges stay aligned.
@@ -22,7 +22,7 @@
         <div class="header-brand group/brand flex min-w-0 items-center gap-2.5 px-1.5 py-1">
           <router-link
             :to="homePath"
-            class="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-control bg-primary-100 dark:bg-dark-800"
+            class="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-control bg-surface-subtle"
             :aria-label="siteName"
           >
             <img
@@ -35,7 +35,7 @@
           <span class="hidden min-w-0 sm:block">
             <router-link
               :to="homePath"
-              class="block max-w-44 truncate text-base font-bold leading-tight text-gray-900 transition-colors duration-fast focus-visible:text-primary-600 group-hover/brand:text-primary-600 dark:text-white dark:focus-visible:text-primary-500 dark:group-hover/brand:text-primary-500"
+              class="block max-w-44 truncate text-base font-bold leading-tight text-ink transition-colors duration-fast focus-visible:text-primary-600 group-hover/brand:text-primary-600 dark:focus-visible:text-primary-500 dark:group-hover/brand:text-primary-500"
               >{{ siteName }}</router-link
             >
             <VersionBadge :version="siteVersion" />
@@ -124,8 +124,8 @@
             balance inside the account menu.
           -->
           <SubscriptionProgressMini variant="status" class="hidden sm:block">
-            <span class="text-primary-900/60 dark:text-dark-400">{{ balanceUnitSymbol }}</span>
-            <span class="font-semibold tabular-nums text-primary-900 dark:text-dark-100">
+            <span class="text-ink-secondary">{{ balanceUnitSymbol }}</span>
+            <span class="font-semibold tabular-nums text-ink-ui">
               {{ formatHeaderMoney(availableBalance, false) }}
             </span>
             <span
@@ -175,31 +175,21 @@
                     size-class="h-9 w-9 shrink-0"
                   />
                   <span class="min-w-0 flex-1">
-                    <span
-                      class="block truncate text-sm font-medium text-primary-900 dark:text-dark-50"
-                    >
+                    <span class="block truncate text-sm font-medium text-ink-ui">
                       {{ displayName }}
                     </span>
-                    <span class="block truncate text-xs text-primary-900/60 dark:text-dark-400">
+                    <span class="block truncate text-xs text-ink-secondary">
                       {{ user.email }}
                     </span>
                   </span>
-                  <Icon
-                    name="cog"
-                    size="sm"
-                    class="shrink-0 text-primary-900/45 dark:text-dark-400"
-                  />
+                  <Icon name="cog" size="sm" class="shrink-0 text-ink-muted" />
                 </router-link>
 
                 <!-- Below sm, show the balance beneath the account card. -->
                 <div class="flex items-baseline justify-between gap-3 px-2.5 pb-1 pt-2 sm:hidden">
-                  <span class="text-xs text-primary-900/60 dark:text-dark-400">{{
-                    t('common.balance')
-                  }}</span>
+                  <span class="text-xs text-ink-secondary">{{ t('common.balance') }}</span>
                   <span class="text-right">
-                    <span
-                      class="block text-sm font-semibold tabular-nums text-primary-900 dark:text-dark-50"
-                    >
+                    <span class="block text-sm font-semibold tabular-nums text-ink-ui">
                       {{ formatHeaderMoney(availableBalance) }}
                     </span>
                     <span
@@ -542,7 +532,7 @@ onBeforeUnmount(() => {
 }
 
 .header-status-divider {
-  @apply h-5 w-px shrink-0 bg-primary-900/10 dark:bg-dark-600;
+  @apply h-5 w-px shrink-0 bg-black/8 dark:bg-dark-600;
 }
 
 .header-status-user-button {
@@ -550,7 +540,7 @@ onBeforeUnmount(() => {
    * The avatar uses a neutral ring and follows shared control hover colors, keeping
    * account identity separate from action emphasis.
    */
-  @apply flex h-9 w-9 items-center justify-center rounded-full ring-1 ring-gray-200 transition-shadow hover:ring-black/20 dark:ring-dark-600 dark:hover:ring-dark-500;
+  @apply flex h-9 w-9 items-center justify-center rounded-full ring-1 ring-black/8 transition-shadow hover:ring-black/20 dark:ring-dark-600 dark:hover:ring-dark-500;
 }
 
 /*
@@ -563,11 +553,10 @@ onBeforeUnmount(() => {
 }
 
 /*
- * The account card keeps a gray background matching the theme track, distinguishing
- * the profile entry from ordinary menu links.
+ * The account card uses the subtle inset surface matching the theme track,
+ * distinguishing the profile entry from ordinary menu links.
  */
 .user-menu-card {
-  @apply flex items-center gap-3 rounded-control bg-gray-50 px-2.5 py-2 transition-colors hover:bg-gray-100;
-  @apply dark:bg-dark-800 dark:hover:bg-dark-700;
+  @apply flex items-center gap-3 rounded-control bg-surface-subtle px-2.5 py-2 transition-colors hover:bg-surface-strong;
 }
 </style>

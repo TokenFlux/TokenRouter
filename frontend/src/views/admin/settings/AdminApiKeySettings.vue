@@ -11,7 +11,7 @@
       <ContentSkeleton v-if="adminApiKeyLoading" variant="form" :rows="1" />
 
       <div v-else-if="!adminApiKeyExists" class="flex items-center justify-between gap-4">
-        <span class="text-sm text-primary-900/80 dark:text-dark-300">
+        <span class="text-sm text-ink-secondary">
           {{ t('admin.settings.adminApiKey.notConfigured') }}
         </span>
         <button
@@ -42,7 +42,7 @@
               {{ t('admin.settings.adminApiKey.currentKey') }}
             </p>
             <code
-              class="rounded-compact bg-gray-100 px-2 py-1 font-mono text-sm text-gray-900 dark:bg-dark-700 dark:text-dark-50"
+              class="rounded-compact bg-surface-subtle px-2 py-1 font-mono text-sm text-gray-900 dark:text-dark-50"
             >
               {{ adminApiKeyMasked }}
             </code>
@@ -81,7 +81,7 @@
           </p>
           <div class="flex items-center gap-2">
             <code
-              class="flex-1 select-all break-all rounded-compact border border-green-300 bg-white px-3 py-2 font-mono text-sm dark:border-green-700 dark:bg-dark-800"
+              class="flex-1 select-all break-all rounded-compact border border-green-300 bg-surface px-3 py-2 font-mono text-sm dark:border-green-700"
             >
               {{ newAdminApiKey }}
             </code>

@@ -13,10 +13,11 @@ import {
 } from './source-analysis.mjs'
 
 // check-ui-tokens.mjs checks frontend utility classes and style declarations
-// against the shared UI tokens. Existing rules cover radii, font sizes, control
-// dimensions, panel heights, layering, theme access, and viewport breakpoints.
-// Tailwind configuration is checked separately because its values define which
-// classes are available to every component in the application.
+// against the shared UI tokens. Rules cover radii, surface tokens, neutral
+// color discipline, font sizes, control dimensions, panel heights, layering,
+// theme access, and viewport breakpoints. Tailwind configuration is checked
+// separately because its values define which classes are available to every
+// component in the application.
 //
 // A check-ui-allow comment exempts one parsed element opening tag, CSS declaration,
 // or JavaScript statement. The source parser supplies ranges that remain stable
@@ -41,6 +42,43 @@ const RULES = [
     id: 'arbitrary-radius',
     pattern: /(?<![\w-])rounded(?:-(?:t|b|l|r|tl|tr|bl|br|ss|se|es|ee))?-\[/g,
     message: 'Use a semantic radius token, rounded-full, or rounded-none.',
+  },
+  {
+    id: 'legacy-dark-950',
+    pattern: /(?<![a-zA-Z0-9])dark-950(?![\w-])|\bcolors\.dark\.950\b/g,
+    message: 'dark-950 is retired; use bg-surface or bg-surface-subtle.',
+  },
+  {
+    id: 'off-token-dark-neutral-bg',
+    pattern:
+      /(?<![\w-])dark:(?:(?:hover|focus|focus-visible|active|disabled|group-hover):)*bg-(?:(?:gray|slate|zinc|neutral|stone)-\d+(?:\/\d+)?|black(?:\/\d+)?)(?![\w-])/g,
+    message: 'Use semantic bg-surface* tokens instead of off-token dark neutral backgrounds.',
+  },
+  {
+    id: 'off-token-light-neutral-bg',
+    pattern:
+      /(?<![\w:-])(?:(?:hover|focus|focus-visible|active|disabled|group-hover):)*bg-(?:slate|zinc|neutral|stone)-(?:50|100|200)(?:\/\d+)?(?![\w-])/g,
+    message: 'Use semantic bg-surface* tokens instead of slate/zinc/neutral/stone light surfaces.',
+  },
+  {
+    id: 'fragmented-neutral-opacity',
+    pattern:
+      /(?<![\w-])(?:(?:hover|focus|focus-visible|active|disabled|group-hover):)*bg-gray-(?:50|100)\/\d+(?![\w-])|(?<![\w-])dark:(?:(?:hover|focus|focus-visible|active|disabled|group-hover):)*bg-dark-(?:700|800|900)\/\d+(?![\w-])/g,
+    message: 'Use semantic bg-surface* tokens instead of fragmented neutral background opacities.',
+  },
+  {
+    id: 'legacy-primary-900-opacity',
+    pattern:
+      /(?<![\w-])(?:(?:placeholder|hover|focus|focus-visible|active|disabled|group-hover):)*text-primary-900\/\d+(?![\w-])/g,
+    message:
+      'Use opaque semantic text-ink-ui/secondary/muted (or placeholder:text-ink-muted) instead of text-primary-900 opacity variants.',
+  },
+  {
+    id: 'off-token-neutral-text',
+    pattern:
+      /(?<![\w-])(?:(?:dark|placeholder|hover|focus|focus-visible|active|disabled|group-hover):)*text-(?:slate|zinc|neutral|stone)-\d+(?:\/\d+)?(?![\w-])/g,
+    message:
+      'Use semantic text-ink* or gray/dark text utilities instead of slate/zinc/neutral/stone text colors.',
   },
   {
     id: 'tiny-text',
@@ -98,6 +136,60 @@ const RULES = [
 const BORDER_RADIUS_DECL = /border-radius\s*:\s*([^;]+);/g
 const ALLOWED_RADIUS_VALUE = /^([\s/]|0|9999px|inherit|initial|unset|revert|!important)*$/
 
+// Surface background declarations inspect CSS background and background-color rules
+// for hardcoded neutral hex, rgb, or white/black literals instead of surface variables.
+const BG_SURFACE_DECL = /^\s*(background(?:-color)?)\s*:\s*([^;]+)/i
+const HEX_COLOR = /#([0-9a-f]{3}|[0-9a-f]{6})\b/gi
+const RGB_COLOR =
+  /\brgba?\(\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})(?:\s*[,/]\s*([\d.]+%?))?\s*\)/gi
+const NEUTRAL_KEYWORD = /\b(?:white|black)\b/i
+// A channel spread of 16 or less distinguishes neutral grays from chromatic brand or status fills.
+const MAX_NEUTRAL_CHANNEL_SPREAD = 16
+
+/**
+ * isNeutralRgb reports whether three RGB channels represent an achromatic neutral gray
+ * rather than a brand or semantic hue.
+ */
+function isNeutralRgb(red, green, blue) {
+  return Math.max(red, green, blue) - Math.min(red, green, blue) <= MAX_NEUTRAL_CHANNEL_SPREAD
+}
+
+/**
+ * parseAlpha converts a CSS numeric or percentage alpha token into a unit-interval
+ * fraction so translucent scrollbar and shadow tints remain distinct from opaque surfaces.
+ */
+function parseAlpha(raw) {
+  if (raw === undefined) return 1
+  if (raw.endsWith('%')) return Number.parseFloat(raw) / 100
+  return Number.parseFloat(raw)
+}
+
+/**
+ * hasRawNeutralSurfaceColor reports whether a CSS background declaration value embeds
+ * an opaque neutral literal (white, black, neutral hex, or high-opacity neutral rgb)
+ * outside CSS custom-property references.
+ */
+function hasRawNeutralSurfaceColor(rawValue) {
+  const value = rawValue.replace(/var\([^)]*\)/g, '')
+  if (NEUTRAL_KEYWORD.test(value)) return true
+  for (const match of value.matchAll(HEX_COLOR)) {
+    const hex = match[1]
+    const channels =
+      hex.length === 3
+        ? [hex[0] + hex[0], hex[1] + hex[1], hex[2] + hex[2]]
+        : [hex.slice(0, 2), hex.slice(2, 4), hex.slice(4, 6)]
+    const [red, green, blue] = channels.map((part) => Number.parseInt(part, 16))
+    if (isNeutralRgb(red, green, blue)) return true
+  }
+  for (const match of value.matchAll(RGB_COLOR)) {
+    const red = Number.parseInt(match[1], 10)
+    const green = Number.parseInt(match[2], 10)
+    const blue = Number.parseInt(match[3], 10)
+    if (parseAlpha(match[4]) >= 0.85 && isNeutralRgb(red, green, blue)) return true
+  }
+  return false
+}
+
 /**
  * checkUI reports UI token violations within one parsed source file.
  * Comment text is excluded from matches, and each exception covers its selected
@@ -128,13 +220,27 @@ export function checkUI(text, filename) {
       message: 'Use a radius variable, 0, 9999px, or a CSS global value.',
     })
   }
+  for (const unit of parsed.units) {
+    if (unit.kind !== 'style') continue
+    const [start, end] = unit.range
+    if (allowed.some(([allowStart, allowEnd]) => start >= allowStart && start < allowEnd)) continue
+    const decl = source.slice(start, end)
+    const match = decl.match(BG_SURFACE_DECL)
+    if (!match || !hasRawNeutralSurfaceColor(match[2])) continue
+    violations.push({
+      ruleId: 'raw-surface-bg-color',
+      ...sourceLocation(text, start),
+      message: 'Use var(--surface-*) tokens instead of hardcoded neutral background colors.',
+    })
+  }
   return violations
 }
 
 /**
- * checkTailwindConfig checks the radius and panel-height token definitions.
- * Missing blocks create no diagnostics because Tailwind may inherit defaults;
- * present maxHeight entries must reference the shared CSS variable values.
+ * checkTailwindConfig checks radius, panel-height, dark-ramp, surface-color, and
+ * ink-color token definitions. Missing blocks create no diagnostics because Tailwind
+ * may inherit defaults; present surface, ink, and maxHeight entries must reference
+ * CSS variables, and the dark color ramp must not reintroduce the retired 950 shade.
  */
 export function checkTailwindConfig(text) {
   const source = maskComments(text, parseSource(text, 'tailwind.config.js').comments)
@@ -162,6 +268,40 @@ export function checkTailwindConfig(text) {
         message: 'Tailwind maxHeight entries must reference shared CSS variables.',
       })
     }
+  }
+  const surface = source.match(/\bsurface\s*:\s*\{([\s\S]*?)\}/)
+  if (surface) {
+    for (const pair of surface[1].matchAll(/(['"]?[\w-]+['"]?)\s*:\s*([^,\n}]+)/g)) {
+      const value = pair[2].trim().replace(/^['"]|['"]$/g, '')
+      if (/var\(--surface-/.test(value)) continue
+      violations.push({
+        ruleId: 'literal-surface-color-key',
+        ...sourceLocation(text, surface.index),
+        message: 'Tailwind surface entries must reference shared --surface-* CSS variables.',
+      })
+    }
+  }
+  const ink = source.match(/\bink\s*:\s*\{([\s\S]*?)\}/)
+  if (ink) {
+    for (const pair of ink[1].matchAll(/(['"]?[\w-]+['"]?)\s*:\s*([^,\n}]+)/g)) {
+      const value = pair[2].trim().replace(/^['"]|['"]$/g, '')
+      if (/var\(--ink-/.test(value)) continue
+      violations.push({
+        ruleId: 'literal-ink-color-key',
+        ...sourceLocation(text, ink.index),
+        message: 'Tailwind ink entries must reference shared --ink-* CSS variables.',
+      })
+    }
+  }
+  const darkBlock = source.match(/\bcolors\s*:\s*\{[\s\S]*?\bdark\s*:\s*\{([\s\S]*?)\}/)
+  if (darkBlock) {
+    const retired = darkBlock[1].match(/(?:^|[\s,])['"]?950['"]?\s*:/)
+    if (retired)
+      violations.push({
+        ruleId: 'legacy-dark-950-key',
+        ...sourceLocation(text, darkBlock.index),
+        message: 'Tailwind colors.dark must omit the retired 950 shade.',
+      })
   }
   return violations
 }

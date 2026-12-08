@@ -17,7 +17,7 @@
         />
       </template>
       <div v-else class="flex items-center gap-2">
-        <Icon name="creditCard" size="sm" class="text-primary-600 dark:text-primary-400" />
+        <Icon name="creditCard" size="sm" class="text-gray-600 dark:text-dark-300" />
         <div class="flex items-center gap-0.5">
           <div
             v-for="(dotClass, index) in displayDots"
@@ -26,7 +26,7 @@
             :class="['h-2 w-2', dotClass]"
           />
         </div>
-        <span class="text-xs font-medium text-primary-700 dark:text-primary-300">
+        <span class="text-xs font-medium text-gray-700 dark:text-dark-200">
           {{ statusCount }}
         </span>
       </div>
@@ -148,9 +148,9 @@ const statusCount = computed(() => activeSubscriptions.value.length)
  */
 const triggerClass = computed(() => {
   if (variant.value === 'status') {
-    return 'flex h-9 items-center gap-1 rounded-control px-3 text-sm transition-colors hover:bg-primary-100 disabled:cursor-default disabled:hover:bg-transparent dark:hover:bg-dark-700 dark:disabled:hover:bg-transparent'
+    return 'flex h-9 items-center gap-1 rounded-control px-3 text-sm transition-colors hover:bg-surface-hover disabled:cursor-default disabled:hover:bg-transparent'
   }
-  return 'flex cursor-pointer items-center gap-2 rounded-control bg-primary-50 px-3 py-1.5 transition-colors hover:bg-primary-100 dark:bg-primary-900/20 dark:hover:bg-primary-900/30'
+  return 'flex cursor-pointer items-center gap-2 rounded-control bg-surface-subtle px-3 py-1.5 text-gray-700 transition-colors hover:bg-surface-hover dark:text-dark-200'
 })
 
 /**

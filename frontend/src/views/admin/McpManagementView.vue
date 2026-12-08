@@ -4,10 +4,10 @@
       <template v-if="fileID || (error && !confirmationOpen)" #actions>
         <div
           v-if="fileID"
-          class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-surface border border-gray-200 p-4 dark:border-dark-700"
+          class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-surface border border-gray-200 bg-surface p-4 dark:border-dark-700"
         >
           <div>
-            <h2 class="font-medium">{{ t('admin.mcp.fileTitle') }}</h2>
+            <h2 class="font-medium text-ink">{{ t('admin.mcp.fileTitle') }}</h2>
             <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{
               t('admin.mcp.downloadHint')
             }}</p>
@@ -177,7 +177,7 @@
                 v-if="!row.revoked_at"
                 type="button"
                 :disabled="busyTokens.has(tokenKey(row))"
-                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 dark:text-dark-300 transition-colors hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-dark-700 dark:hover:text-primary-400"
+                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 dark:text-dark-300 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
                 @click="openEditor(row)"
                 ><Icon name="edit" size="sm" /><span class="text-xs">{{
                   t('common.edit')
@@ -203,9 +203,9 @@
               </button>
               <button
                 type="button"
-                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 dark:text-dark-300 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-dark-700 dark:hover:text-white"
+                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 dark:text-dark-300 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
                 :class="{
-                  'bg-gray-100 text-gray-900 dark:bg-dark-700 dark:text-white':
+                  'bg-surface-hover text-gray-900 dark:text-white':
                     !!actionToken && tokenKey(actionToken) === tokenKey(row),
                 }"
                 aria-haspopup="menu"
@@ -224,21 +224,23 @@
             </div>
           </template>
           <template #empty>
-            <div class="flex flex-col items-center gap-2 p-8 text-center">
-              <Icon name="key" size="xl" class="text-gray-400" />
-              <p class="font-medium text-gray-900 dark:text-gray-100">{{
+            <EmptyState
+              icon-name="key"
+              :title="
                 search
                   ? t('admin.mcp.noResults')
                   : t(activeTab === 'applications' ? 'admin.mcp.oauth.empty' : 'admin.mcp.empty')
-              }}</p>
-              <p v-if="!search" class="max-w-sm text-sm text-gray-500 dark:text-gray-400">{{
-                t(
-                  activeTab === 'applications'
-                    ? 'admin.mcp.oauth.connectionHint'
-                    : 'admin.mcp.emptyHint',
-                )
-              }}</p>
-            </div>
+              "
+              :description="
+                search
+                  ? ''
+                  : t(
+                      activeTab === 'applications'
+                        ? 'admin.mcp.oauth.connectionHint'
+                        : 'admin.mcp.emptyHint',
+                    )
+              "
+            />
           </template>
         </DataTable>
       </template>
@@ -270,9 +272,12 @@
               class="dropdown-item"
               role="menuitem"
               @click="closeActionMenu"
-              ><Icon name="shieldCheck" size="sm" class="text-primary-500" :stroke-width="2" />{{
-                t('admin.mcp.audit')
-              }}</RouterLink
+              ><Icon
+                name="shieldCheck"
+                size="sm"
+                class="text-gray-500 dark:text-dark-400"
+                :stroke-width="2"
+              />{{ t('admin.mcp.audit') }}</RouterLink
             >
             <template v-if="!actionToken.revoked_at">
               <div class="my-1 border-t border-gray-100 dark:border-dark-700"></div>
@@ -321,7 +326,7 @@
             <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">{{
               t('admin.mcp.preview')
             }}</h4>
-            <div class="mt-2 space-y-2 rounded-control bg-gray-50 p-3 dark:bg-dark-900">
+            <div class="mt-2 space-y-2 rounded-control bg-surface-subtle p-3">
               <Skeleton width="42%" :height="12" />
               <Skeleton width="64%" :height="12" />
               <Skeleton width="24%" :height="12" />
@@ -351,12 +356,12 @@
               t('admin.mcp.preview')
             }}</h4>
             <pre
-              class="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-control bg-gray-50 p-3 text-xs dark:bg-dark-900"
+              class="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-control bg-surface-subtle p-3 text-xs"
               >{{ formattedPreview }}</pre>
           </div>
           <p
             v-if="confirmation.state !== 'pending'"
-            class="text-sm text-primary-700 dark:text-primary-300"
+            class="text-sm text-gray-700 dark:text-dark-200"
             role="status"
             >{{
               t(confirmation.state === 'approved' ? 'admin.mcp.approved' : 'admin.mcp.consumed')
@@ -498,7 +503,7 @@
         t('admin.mcp.credentialHint')
       }}</p>
       <pre
-        class="whitespace-pre-wrap break-all rounded-surface bg-gray-100 p-4 font-mono text-sm dark:bg-dark-800"
+        class="whitespace-pre-wrap break-all rounded-surface bg-surface-subtle p-4 font-mono text-sm"
         >{{ credential }}</pre>
       <div class="mt-4 flex flex-wrap gap-2"
         ><button class="btn btn-primary" type="button" @click="copyToClipboard(credential)">{{
@@ -518,11 +523,11 @@
       @close="connectionOpen = false"
     >
       <div class="mb-5 space-y-3">
-        <h3 class="font-medium">{{ t('admin.mcp.oauth.connectionTitle') }}</h3>
+        <h3 class="font-medium text-ink">{{ t('admin.mcp.oauth.connectionTitle') }}</h3>
         <p class="text-sm text-gray-600 dark:text-gray-400">{{ oauthConnectionHint }}</p>
         <code
           v-if="oauthStatus?.enabled"
-          class="block break-all rounded-control bg-gray-100 p-3 text-sm dark:bg-dark-800"
+          class="block break-all rounded-control bg-surface-subtle p-3 text-sm"
           >{{ oauthStatus.resource }}</code
         >
         <RouterLink
@@ -535,9 +540,9 @@
           >{{ t('admin.mcp.oauth.siteSettings') }}</RouterLink
         >
       </div>
-      <h3 class="mb-2 font-medium">{{ t('admin.mcp.oauth.tokens') }}</h3>
+      <h3 class="mb-2 font-medium text-ink">{{ t('admin.mcp.oauth.tokens') }}</h3>
       <pre
-        class="overflow-auto whitespace-pre-wrap break-all rounded-surface bg-gray-100 p-4 text-sm dark:bg-dark-800"
+        class="overflow-auto whitespace-pre-wrap break-all rounded-surface bg-surface-subtle p-4 text-sm"
         >{{ connectionText() }}</pre>
       <button
         class="btn btn-secondary mt-4"
@@ -593,6 +598,7 @@ import type { Column } from '@/components/common/table/types'
 import MotionTransition from '@/components/common/MotionTransition.vue'
 import Skeleton from '@/components/common/Skeleton.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
 import ScopeSelector from '@/components/common/ScopeSelector.vue'
 import McpAuthorizeDialog from './mcp/McpAuthorizeDialog.vue'
 import { useLeavingPresence } from '@/composables/useLeavingPresence'

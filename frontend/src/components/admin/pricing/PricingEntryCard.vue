@@ -1,7 +1,7 @@
 <template>
   <!-- Reveal the card before field validation requests focus so the targeted price input and its error can be displayed. -->
   <div
-    class="rounded-surface border border-gray-200 bg-gray-50 p-3 dark:border-dark-600 dark:bg-dark-800"
+    class="rounded-surface border border-gray-200 bg-surface-subtle p-3 dark:border-dark-600"
     @form-field-reveal="collapsed = false"
   >
     <!-- Collapsed summary header (clickable) -->
@@ -47,7 +47,7 @@
         <template v-else>
           <!-- Billing mode badge -->
           <span
-            class="flex-shrink-0 rounded-full bg-primary-100 px-2 py-0.5 text-xs font-medium text-primary-700 dark:bg-primary-900/30 dark:text-primary-300"
+            class="flex-shrink-0 rounded-full border border-black/6 bg-surface px-2 py-0.5 text-xs font-medium text-gray-700 dark:border-dark-700 dark:text-dark-200"
           >
             {{ billingModeLabel }}
           </span>
@@ -57,7 +57,7 @@
               entry.price_multiplier !== undefined &&
               entry.price_multiplier !== ''
             "
-            class="flex-shrink-0 rounded-compact bg-gray-200 px-2 py-0.5 text-xs font-medium text-gray-600 dark:bg-dark-600 dark:text-gray-300"
+            class="flex-shrink-0 rounded-compact bg-surface-strong px-2 py-0.5 text-xs font-medium text-gray-600 dark:text-gray-300"
           >
             {{ entry.price_multiplier }}x
           </span>

@@ -6,7 +6,7 @@
     </p>
     <button
       type="button"
-      class="shrink-0 rounded-compact p-0.5 text-gray-400 transition hover:bg-gray-200 hover:text-gray-600 dark:hover:bg-dark-700 dark:hover:text-dark-200"
+      class="shrink-0 rounded-compact p-0.5 text-gray-400 transition hover:bg-surface-hover hover:text-gray-600 dark:hover:text-dark-200"
       :aria-label="t('common.copy')"
       :title="t('common.copy')"
       data-testid="model-id-copy"

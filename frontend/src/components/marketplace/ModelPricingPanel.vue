@@ -3,7 +3,7 @@
     <!-- The toggle exposes expansion state while its trailing arrow follows the same state visually. -->
     <button
       type="button"
-      class="mt-3 flex w-full items-center justify-between gap-2 border-t border-gray-100 pt-3 text-sm font-medium text-primary-600 transition hover:text-primary-700 dark:border-dark-700 dark:text-primary-300 dark:hover:text-primary-200"
+      class="mt-3 flex w-full items-center justify-between gap-2 border-t border-gray-100 pt-3 text-sm font-medium text-gray-900 transition-colors hover:text-primary-600 focus-visible:text-primary-600 dark:border-dark-700 dark:text-white dark:hover:text-primary-500 dark:focus-visible:text-primary-500"
       data-testid="model-pricing-toggle"
       :aria-expanded="expanded"
       @click="expanded = !expanded"

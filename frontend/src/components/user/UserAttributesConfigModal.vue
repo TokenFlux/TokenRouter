@@ -21,12 +21,12 @@
       <ContentSkeleton v-if="loading" variant="list" :rows="3" class="py-4" />
 
       <!-- Empty State -->
-      <div v-else-if="attributes.length === 0" class="py-12 text-center">
-        <Icon name="tag" size="md" class="mx-auto h-12 w-12 text-gray-400" />
-        <p class="mt-2 text-sm text-gray-500 dark:text-dark-400">
+      <div v-else-if="attributes.length === 0" class="empty-state">
+        <Icon name="tag" size="lg" class="empty-state-icon" />
+        <p class="empty-state-title empty-state-title-strong">
           {{ t('admin.users.attributes.noAttributes') }}
         </p>
-        <p class="text-xs text-gray-400 dark:text-dark-500">
+        <p class="empty-state-description">
           {{ t('admin.users.attributes.noAttributesHint') }}
         </p>
       </div>
@@ -36,7 +36,7 @@
         <div
           v-for="attr in attributes"
           :key="attr.id"
-          class="flex items-center gap-3 rounded-surface border border-gray-200 bg-white p-3 dark:border-dark-600 dark:bg-dark-800"
+          class="flex items-center gap-3 rounded-surface border border-gray-200 bg-surface p-3 dark:border-dark-600"
         >
           <!-- Reorder handle appearance; this template registers no drag handlers. -->
           <div
@@ -51,7 +51,7 @@
             <div class="flex items-center gap-2">
               <span class="font-medium text-gray-900 dark:text-white">{{ attr.name }}</span>
               <span
-                class="rounded-compact bg-gray-100 px-1.5 py-0.5 font-mono text-xs text-gray-500 dark:bg-dark-700 dark:text-dark-400"
+                class="rounded-compact bg-surface-subtle px-1.5 py-0.5 font-mono text-xs text-gray-500 dark:text-dark-400"
               >
                 {{ attr.key }}
               </span>
@@ -74,7 +74,7 @@
           <div class="flex items-center gap-1">
             <button
               @click="openEditModal(attr)"
-              class="rounded-control p-1.5 text-gray-500 hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-dark-700 dark:hover:text-primary-400"
+              class="rounded-control p-1.5 text-gray-500 hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
               :title="t('common.edit')"
             >
               <Icon name="edit" size="sm" />

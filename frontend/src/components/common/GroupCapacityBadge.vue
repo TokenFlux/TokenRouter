@@ -110,6 +110,6 @@ function capacityClass(used: number, max: number): string {
   if (used > 0) {
     return 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400'
   }
-  return 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-dark-300'
+  return 'bg-surface-strong text-gray-600 dark:text-dark-300'
 }
 </script>

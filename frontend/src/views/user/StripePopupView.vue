@@ -1,13 +1,13 @@
 <template>
-  <div class="flex min-h-screen items-center justify-center bg-slate-50 p-4 dark:bg-slate-950">
+  <div class="flex min-h-screen items-center justify-center bg-surface-canvas p-4">
     <div
       v-content-reveal="route.path"
-      class="w-full max-w-md space-y-4 rounded-surface border border-slate-200 bg-white p-6 shadow-lg dark:border-dark-600 dark:bg-slate-900"
+      class="w-full max-w-md space-y-4 rounded-surface border border-gray-200 bg-surface p-6 shadow-lg dark:border-dark-600"
     >
       <!-- Amount + Order ID -->
       <div v-if="amount" class="text-center">
         <p class="text-3xl font-bold" :style="{ color: methodColor }">¥{{ amount }}</p>
-        <p v-if="orderId" class="mt-1 text-sm text-gray-500 dark:text-slate-400">
+        <p v-if="orderId" class="mt-1 text-sm text-ink-secondary">
           {{ t('payment.orders.orderId') }}: {{ orderId }}
         </p>
       </div>
@@ -20,7 +20,7 @@
           {{ error }}
         </div>
         <button
-          class="w-full text-sm underline dark:text-blue-400 dark:hover:text-blue-300"
+          class="w-full text-sm underline-offset-2 hover:underline focus-visible:underline"
           :style="{ color: methodColor }"
           @click="closeWindow"
         >
@@ -36,9 +36,9 @@
           :animate-on-hover="false"
           class="mx-auto h-12 w-12 text-green-600 dark:text-green-400"
         />
-        <p class="text-sm text-gray-500 dark:text-dark-300">{{ t('payment.result.success') }}</p>
+        <p class="text-sm text-ink-secondary">{{ t('payment.result.success') }}</p>
         <button
-          class="text-sm underline dark:text-blue-400 dark:hover:text-blue-300"
+          class="text-sm underline-offset-2 hover:underline focus-visible:underline"
           :style="{ color: methodColor }"
           @click="closeWindow"
         >
@@ -49,7 +49,7 @@
       <!-- Loading / Redirecting -->
       <div v-else class="flex items-center justify-center py-8">
         <div class="spinner h-8 w-8" :style="{ color: methodColor }" />
-        <span class="ml-3 text-sm text-gray-500 dark:text-dark-300">{{ hint }}</span>
+        <span class="ml-3 text-sm text-ink-secondary">{{ hint }}</span>
       </div>
     </div>
   </div>

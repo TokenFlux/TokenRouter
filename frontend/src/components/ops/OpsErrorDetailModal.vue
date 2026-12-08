@@ -16,9 +16,7 @@
         {{ t('common.retry') }}
       </button>
     </div>
-    <p v-else-if="!detail" class="py-10 text-center text-sm text-gray-500 dark:text-dark-300">
-      {{ t('admin.ops.errorDetail.noErrorSelected') }}
-    </p>
+    <EmptyState v-else-if="!detail" compact :title="t('admin.ops.errorDetail.noErrorSelected')" />
 
     <div v-else class="error-detail min-w-0 space-y-6">
       <section :aria-labelledby="`${panelId}-summary`" class="min-w-0" data-testid="error-summary">
@@ -85,7 +83,7 @@
           {{ t('usage.errors.detail.historicalClientStatusFallback') }}
         </p>
         <dl
-          class="mt-4 grid min-w-0 grid-cols-1 gap-4 rounded-surface bg-gray-50 p-4 dark:bg-dark-950 sm:grid-cols-2"
+          class="mt-4 grid min-w-0 grid-cols-1 gap-4 rounded-surface bg-surface-subtle p-4 sm:grid-cols-2"
         >
           <div class="min-w-0">
             <dt class="detail-label">{{ t('admin.ops.errorDetail.provider') }}</dt>
@@ -253,7 +251,7 @@
         </ol>
         <div
           v-if="upstreamFailed"
-          class="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-control bg-gray-50 p-3 dark:bg-dark-950"
+          class="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-control bg-surface-subtle p-3"
           role="alert"
         >
           <p class="text-sm text-gray-600 dark:text-dark-300">
@@ -364,6 +362,7 @@
 import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
 import ContentSkeleton from '@/components/common/ContentSkeleton.vue'
 import Collapse from '@/components/common/Collapse.vue'
 import RequestIdLink from '@/components/common/RequestIdLink.vue'
@@ -530,7 +529,7 @@ function statusBadgeClass(code: number | null | undefined): string {
   if (code === 429) return 'bg-purple-50 text-purple-700 dark:bg-purple-500/10 dark:text-purple-300'
   if (code && code >= 400)
     return 'bg-amber-50 text-amber-800 dark:bg-amber-500/10 dark:text-amber-200'
-  return 'bg-gray-100 text-gray-600 dark:bg-dark-950 dark:text-dark-300'
+  return 'bg-surface-subtle text-gray-600 dark:text-dark-300'
 }
 
 /** toggleAttempt expands or collapses one attempt's retained response preview. */
@@ -697,10 +696,10 @@ onBeforeUnmount(() => {
   @apply w-20 shrink-0;
 }
 .detail-action {
-  @apply inline-flex min-h-11 items-center gap-2 rounded-control px-2 text-sm font-medium text-primary-600 transition-colors hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:opacity-50 dark:text-primary-400 dark:hover:bg-dark-800 sm:min-h-9;
+  @apply inline-flex min-h-11 items-center gap-2 rounded-control px-2 text-sm font-medium text-gray-600 transition-colors hover:bg-surface-hover hover:text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:opacity-50 dark:text-dark-300 dark:hover:text-white sm:min-h-9;
 }
 /* Payloads keep whitespace for diagnostic inspection and scroll within the panel limit so long stored bodies cannot expand the whole dialog. */
 .detail-payload {
-  @apply max-h-panel min-w-0 overflow-auto whitespace-pre-wrap break-all bg-gray-50 p-4 font-mono text-sm leading-6 text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:bg-dark-950 dark:text-dark-200;
+  @apply max-h-panel min-w-0 overflow-auto whitespace-pre-wrap break-all bg-surface-subtle p-4 font-mono text-sm leading-6 text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-dark-200;
 }
 </style>

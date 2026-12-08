@@ -32,7 +32,7 @@ const { t } = useI18n()
       <!-- Header (matches OpsDashboardHeader + overview blocks) -->
       <div
         :class="[
-          'rounded-surface bg-white shadow-sm ring-1 ring-gray-900/5 dark:bg-dark-900 dark:ring-dark-700',
+          'rounded-surface bg-surface shadow-sm ring-1 ring-gray-900/5 dark:ring-dark-700',
           props.fullscreen ? 'p-8' : 'p-6',
         ]"
       >
@@ -55,7 +55,9 @@ const { t } = useI18n()
         </div>
 
         <div class="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-12">
-          <div class="rounded-surface bg-gray-50 p-4 dark:bg-dark-950/30 lg:col-span-5">
+          <div
+            class="rounded-surface border border-gray-200/70 bg-surface-subtle p-4 dark:border-dark-700 lg:col-span-5"
+          >
             <div class="grid h-full grid-cols-1 gap-4 md:grid-cols-[200px_1fr] md:items-center">
               <div class="h-28 skeleton rounded-surface"></div>
               <div class="space-y-4">
@@ -79,7 +81,7 @@ const { t } = useI18n()
       <div class="grid grid-cols-1 gap-4 lg:grid-cols-4">
         <div
           :class="[
-            'min-h-[360px] rounded-surface bg-white shadow-sm ring-1 ring-gray-900/5 dark:bg-dark-900 dark:ring-dark-700 lg:col-span-1',
+            'min-h-[360px] rounded-surface bg-surface shadow-sm ring-1 ring-gray-900/5 dark:ring-dark-700 lg:col-span-1',
             props.fullscreen ? 'p-8' : 'p-6',
           ]"
         >
@@ -88,7 +90,7 @@ const { t } = useI18n()
         </div>
         <div
           :class="[
-            'min-h-[360px] rounded-surface bg-white shadow-sm ring-1 ring-gray-900/5 dark:bg-dark-900 dark:ring-dark-700 lg:col-span-1',
+            'min-h-[360px] rounded-surface bg-surface shadow-sm ring-1 ring-gray-900/5 dark:ring-dark-700 lg:col-span-1',
             props.fullscreen ? 'p-8' : 'p-6',
           ]"
         >
@@ -97,7 +99,7 @@ const { t } = useI18n()
         </div>
         <div
           :class="[
-            'min-h-[360px] rounded-surface bg-white shadow-sm ring-1 ring-gray-900/5 dark:bg-dark-900 dark:ring-dark-700 lg:col-span-2',
+            'min-h-[360px] rounded-surface bg-surface shadow-sm ring-1 ring-gray-900/5 dark:ring-dark-700 lg:col-span-2',
             props.fullscreen ? 'p-8' : 'p-6',
           ]"
         >
@@ -112,7 +114,7 @@ const { t } = useI18n()
           v-for="i in 3"
           :key="i"
           :class="[
-            'rounded-surface bg-white shadow-sm ring-1 ring-gray-900/5 dark:bg-dark-900 dark:ring-dark-700',
+            'rounded-surface bg-surface shadow-sm ring-1 ring-gray-900/5 dark:ring-dark-700',
             props.fullscreen ? 'p-8' : 'p-6',
           ]"
         >
@@ -124,7 +126,7 @@ const { t } = useI18n()
       <!-- Alert Events -->
       <div
         :class="[
-          'rounded-surface bg-white shadow-sm ring-1 ring-gray-900/5 dark:bg-dark-900 dark:ring-dark-700',
+          'rounded-surface bg-surface shadow-sm ring-1 ring-gray-900/5 dark:ring-dark-700',
           props.fullscreen ? 'p-8' : 'p-6',
         ]"
       >
@@ -141,7 +143,7 @@ const { t } = useI18n()
           <div
             v-for="i in 6"
             :key="i"
-            class="flex items-center justify-between gap-4 rounded-surface bg-gray-50 p-4 dark:bg-dark-950/30"
+            class="flex items-center justify-between gap-4 rounded-surface border border-gray-200/70 bg-surface-subtle p-4 dark:border-dark-700"
           >
             <div class="min-w-0 flex-1 space-y-2">
               <div class="h-3 w-56 max-w-full skeleton rounded-compact"></div>

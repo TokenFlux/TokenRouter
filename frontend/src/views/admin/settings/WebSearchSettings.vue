@@ -156,7 +156,7 @@
                   >
                   <div
                     v-if="provider.quota_limit != null && provider.quota_limit > 0"
-                    class="h-1.5 flex-1 rounded-full bg-gray-200 dark:bg-dark-600"
+                    class="h-1.5 flex-1 rounded-full bg-surface-strong"
                   >
                     <!-- Warning colors begin above 70% and 90%; cap only bar width at 100%, while neighboring values retain actual usage. -->
                     <div
@@ -183,7 +183,7 @@
                   <button
                     v-if="(provider.quota_used ?? 0) > 0"
                     type="button"
-                    class="text-xs text-primary-600 hover:text-primary-700 dark:text-primary-500"
+                    class="text-xs font-medium text-gray-600 transition-colors hover:text-gray-900 hover:underline dark:text-dark-300 dark:hover:text-white"
                     @click="resetWebSearchUsage(pIdx)"
                   >
                     {{ t('admin.settings.webSearchEmulation.resetUsage') }}
@@ -243,7 +243,7 @@
     </div>
     <div
       v-if="wsTestResult"
-      class="mt-4 max-h-80 overflow-y-auto rounded-control bg-gray-50 p-4 dark:bg-dark-700"
+      class="mt-4 max-h-80 overflow-y-auto rounded-control bg-surface-subtle p-4"
     >
       <p class="mb-2 text-sm font-medium text-gray-700 dark:text-gray-300">
         {{ t('admin.settings.webSearchEmulation.testResultProvider') }}:

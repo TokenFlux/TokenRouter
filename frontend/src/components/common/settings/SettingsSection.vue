@@ -2,7 +2,7 @@
   <section class="settings-section space-y-4">
     <div v-if="title" class="flex flex-wrap items-end justify-between gap-3">
       <div class="min-w-0 flex-1">
-        <h4 class="text-sm font-semibold text-primary-900 dark:text-dark-50">
+        <h4 class="text-sm font-semibold text-ink">
           {{ title }}
         </h4>
         <p v-if="hint" class="input-hint">{{ hint }}</p>
@@ -36,6 +36,6 @@ defineProps<{
  * participate in the adjacent section spacing and divider pattern.
  */
 .settings-section + .settings-section {
-  @apply border-t border-gray-200 pt-6 dark:border-dark-600;
+  @apply border-t border-black/6 pt-6 dark:border-dark-700;
 }
 </style>

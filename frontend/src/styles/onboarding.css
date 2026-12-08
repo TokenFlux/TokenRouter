@@ -51,7 +51,7 @@
   --tour-warning-bg: theme('colors.amber.100');
   --tour-danger-bg: theme('colors.red.100');
   --tour-action-color: theme('colors.primary.700');
-  --tour-muted-color: theme('colors.gray.500');
+  --tour-muted-color: var(--ink-secondary);
   position: fixed !important;
   z-index: 100000000 !important; /* check-ui-allow: driver.js external stacking requirement */
   box-sizing: border-box !important;
@@ -61,14 +61,14 @@
   min-width: 0 !important;
   max-width: calc(100vw - 24px) !important;
   max-height: calc(100dvh - 24px) !important;
-  background-color: #ffffff !important;
-  border: 1px solid #cdeffd !important;
+  background-color: var(--surface-base) !important;
+  border: 1px solid rgb(0 0 0 / 0.08) !important;
   box-shadow:
     0 20px 25px -5px rgba(0, 0, 0, 0.1),
     0 10px 10px -5px rgba(0, 0, 0, 0.04) !important;
   border-radius: var(--radius-dialog) !important;
   padding: 0 !important;
-  color: #2d4f68 !important;
+  color: var(--ink-ui) !important;
   font-family: inherit !important;
   overflow: hidden !important;
 }
@@ -79,10 +79,7 @@
   --tour-warning-bg: theme('colors.amber.500 / 12%');
   --tour-danger-bg: theme('colors.red.500 / 12%');
   --tour-action-color: theme('colors.primary.500');
-  --tour-muted-color: theme('colors.dark.300');
-  background-color: #0f0f10 !important;
   border-color: theme('borderColor.dark.600') !important;
-  color: #dee0e2 !important;
 }
 
 /* 3. Header Area */
@@ -99,12 +96,9 @@
 .driver-popover-title-text {
   font-size: 18px !important;
   font-weight: 700 !important;
-  color: #071a2a !important;
+  color: var(--ink-primary) !important;
   line-height: 1.3 !important;
   padding-right: 40px !important;
-}
-.dark .driver-popover-title-text {
-  color: #ffffff !important;
 }
 
 /* Close Button */
@@ -115,7 +109,7 @@
   width: 28px !important;
   height: 28px !important;
   padding: 0 !important;
-  color: #9ca3af !important;
+  color: var(--ink-muted) !important;
   background-color: transparent !important;
   border: none !important;
   z-index: 20 !important; /* check-ui-allow: driver.js external stacking requirement */
@@ -125,11 +119,8 @@
   justify-content: center !important;
 }
 .theme-tour-popover .driver-popover-close-btn:hover {
-  background-color: #f3f4f6 !important;
-  color: #4b5563 !important;
-}
-.dark .theme-tour-popover .driver-popover-close-btn:hover {
-  background-color: #27272a !important;
+  background-color: var(--surface-hover) !important;
+  color: var(--ink-ui) !important;
 }
 
 /* 4. Body Content */
@@ -140,14 +131,11 @@
   overflow-y: auto !important;
   font-size: 14px !important;
   font-weight: 400 !important;
-  color: #2d4f68 !important;
+  color: var(--ink-ui) !important;
   padding: 0 24px 24px 24px !important;
   margin: 0 !important;
   line-height: 1.6 !important;
   background-color: transparent !important;
-}
-.dark .theme-tour-popover .driver-popover-description {
-  color: #dee0e2 !important;
 }
 
 .theme-tour-popover .driver-popover-description-hint {
@@ -166,12 +154,11 @@
   justify-content: space-between !important;
   gap: 8px !important;
   padding: 16px 24px !important;
-  background-color: #f6fcff !important;
-  border-top: 1px solid #ddf4fc !important;
+  background-color: var(--surface-subtle) !important;
+  border-top: 1px solid rgb(0 0 0 / 0.06) !important;
   margin: 0 !important;
 }
 .dark .theme-tour-popover .driver-popover-footer {
-  background-color: #141416 !important;
   border-top-color: theme('borderColor.dark.700') !important;
 }
 
@@ -179,13 +166,10 @@
   display: block !important;
   flex: 0 0 auto !important;
   margin: 0 !important;
-  color: #2d4f68 !important;
+  color: var(--ink-ui) !important;
   font-size: 13px !important;
   font-weight: 500 !important;
   white-space: nowrap !important;
-}
-.dark .theme-tour-popover .driver-popover-progress-text {
-  color: #dee0e2 !important;
 }
 
 .theme-tour-popover .driver-popover-navigation-btns {
@@ -237,19 +221,17 @@
 }
 
 .theme-tour-popover .driver-popover-prev-btn {
-  background-color: white !important;
-  color: #6b7280 !important;
-  border: 1px solid #e5e7eb !important;
+  background-color: var(--surface-base) !important;
+  color: var(--ink-ui) !important;
+  border: 1px solid rgb(0 0 0 / 0.08) !important;
   box-shadow: none !important;
 }
 .theme-tour-popover .driver-popover-prev-btn:hover {
-  background-color: #f6fcff !important;
-  color: #2d4f68 !important;
+  background-color: var(--surface-hover) !important;
+  color: var(--ink-primary) !important;
 }
 .dark .theme-tour-popover .driver-popover-prev-btn {
-  background-color: #0f0f10 !important;
   border-color: theme('borderColor.dark.600') !important;
-  color: #dee0e2 !important;
 }
 
 /*
@@ -280,32 +262,19 @@
   }
 }
 
-/* Arrows */
+/* Arrows share the primary popover surface variable across light and dark themes. */
 .driver-popover-arrow {
   z-index: 100000001 !important;
 } /* check-ui-allow: driver.js external stacking requirement */
 .driver-popover-arrow-side-left.driver-popover-arrow {
-  border-left-color: #ffffff !important;
+  border-left-color: var(--surface-base) !important;
 }
 .driver-popover-arrow-side-right.driver-popover-arrow {
-  border-right-color: #ffffff !important;
+  border-right-color: var(--surface-base) !important;
 }
 .driver-popover-arrow-side-top.driver-popover-arrow {
-  border-top-color: #ffffff !important;
+  border-top-color: var(--surface-base) !important;
 }
 .driver-popover-arrow-side-bottom.driver-popover-arrow {
-  border-bottom-color: #ffffff !important;
-}
-
-.dark .driver-popover-arrow-side-left.driver-popover-arrow {
-  border-left-color: #0f0f10 !important;
-}
-.dark .driver-popover-arrow-side-right.driver-popover-arrow {
-  border-right-color: #0f0f10 !important;
-}
-.dark .driver-popover-arrow-side-top.driver-popover-arrow {
-  border-top-color: #0f0f10 !important;
-}
-.dark .driver-popover-arrow-side-bottom.driver-popover-arrow {
-  border-bottom-color: #0f0f10 !important;
+  border-bottom-color: var(--surface-base) !important;
 }

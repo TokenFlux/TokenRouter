@@ -390,7 +390,7 @@ onBeforeUnmount(() => {
       <Icon
         name="infoCircle"
         size="sm"
-        class="h-4 w-4 cursor-help text-gray-400 transition-colors hover:text-primary-600 dark:text-gray-500 dark:hover:text-primary-400"
+        class="h-4 w-4 cursor-help text-gray-400 transition-colors hover:text-gray-700 dark:text-gray-500 dark:hover:text-dark-200"
       />
     </slot>
 

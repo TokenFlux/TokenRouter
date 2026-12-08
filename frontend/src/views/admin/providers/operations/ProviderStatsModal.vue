@@ -9,13 +9,13 @@
       <!-- Provider Info Header -->
       <div
         v-if="provider"
-        class="flex items-center justify-between rounded-surface border border-primary-200 bg-gradient-to-r from-primary-50 to-primary-100 p-3 dark:border-primary-700/50 dark:from-primary-900/20 dark:to-primary-800/20"
+        class="flex items-center justify-between rounded-surface border border-black/8 bg-surface-subtle p-3 dark:border-dark-600"
       >
         <div class="flex items-center gap-3">
           <div
-            class="flex h-10 w-10 items-center justify-center rounded-control bg-gradient-to-br from-primary-500 to-primary-600"
+            class="flex h-10 w-10 items-center justify-center rounded-control border border-black/8 bg-surface text-gray-600 dark:border-dark-600 dark:text-dark-300"
           >
-            <Icon name="chartBar" size="md" class="text-white" />
+            <Icon name="chartBar" size="md" />
           </div>
           <div>
             <div class="font-semibold text-gray-900 dark:text-gray-100">{{ provider.name }}</div>
@@ -29,7 +29,7 @@
             'rounded-full px-2.5 py-1 text-xs font-semibold',
             provider.status === 'active'
               ? 'bg-green-100 text-green-700 dark:bg-green-500/20 dark:text-green-400'
-              : 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-dark-300',
+              : 'bg-surface-strong text-gray-600 dark:text-dark-300',
           ]"
         >
           {{ provider.status }}
@@ -70,7 +70,7 @@
         <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
           <!-- 30-Day Total Cost -->
           <div
-            class="card border-emerald-200 bg-gradient-to-br from-emerald-50 to-white p-4 dark:border-emerald-800/30 dark:from-emerald-900/10 dark:to-dark-700"
+            class="card border-emerald-200 bg-gradient-to-br from-emerald-50 to-surface p-4 dark:border-emerald-800/30 dark:from-emerald-900/10"
           >
             <div class="mb-2 flex items-center justify-between">
               <span class="text-xs font-medium text-gray-500 dark:text-gray-400">{{
@@ -99,7 +99,7 @@
 
           <!-- 30-Day Total Requests -->
           <div
-            class="card border-blue-200 bg-gradient-to-br from-blue-50 to-white p-4 dark:border-blue-800/30 dark:from-blue-900/10 dark:to-dark-700"
+            class="card border-blue-200 bg-gradient-to-br from-blue-50 to-surface p-4 dark:border-blue-800/30 dark:from-blue-900/10"
           >
             <div class="mb-2 flex items-center justify-between">
               <span class="text-xs font-medium text-gray-500 dark:text-gray-400">{{
@@ -119,7 +119,7 @@
 
           <!-- Daily Average Cost -->
           <div
-            class="card border-amber-200 bg-gradient-to-br from-amber-50 to-white p-4 dark:border-amber-800/30 dark:from-amber-900/10 dark:to-dark-700"
+            class="card border-amber-200 bg-gradient-to-br from-amber-50 to-surface p-4 dark:border-amber-800/30 dark:from-amber-900/10"
           >
             <div class="mb-2 flex items-center justify-between">
               <span class="text-xs font-medium text-gray-500 dark:text-gray-400">{{
@@ -147,7 +147,7 @@
 
           <!-- Daily Average Requests -->
           <div
-            class="card border-purple-200 bg-gradient-to-br from-purple-50 to-white p-4 dark:border-purple-800/30 dark:from-purple-900/10 dark:to-dark-700"
+            class="card border-purple-200 bg-gradient-to-br from-purple-50 to-surface p-4 dark:border-purple-800/30 dark:from-purple-900/10"
           >
             <div class="mb-2 flex items-center justify-between">
               <span class="text-xs font-medium text-gray-500 dark:text-gray-400">{{
@@ -425,9 +425,10 @@
             <Line v-if="trendChartData" :data="trendChartData" :options="lineChartOptions" />
             <div
               v-else
-              class="flex h-full items-center justify-center text-sm text-gray-500 dark:text-gray-400"
+              class="flex h-full flex-col items-center justify-center gap-2 text-sm text-gray-500 dark:text-dark-400"
             >
-              {{ t('admin.dashboard.noDataAvailable') }}
+              <Icon name="chart" size="lg" class="text-gray-300 dark:text-dark-600" />
+              <span>{{ t('admin.dashboard.noDataAvailable') }}</span>
             </div>
           </div>
         </div>
@@ -449,13 +450,11 @@
       </template>
 
       <!-- No Data State -->
-      <div
+      <EmptyState
         v-else-if="!loading"
-        class="flex flex-col items-center justify-center py-12 text-gray-500 dark:text-gray-400"
-      >
-        <Icon name="chartBar" size="xl" class="mb-4 h-12 w-12" />
-        <p class="text-sm">{{ t('admin.providers.stats.noData') }}</p>
-      </div>
+        icon-name="chartBar"
+        :title="t('admin.providers.stats.noData')"
+      />
     </div>
 
     <template #footer>
@@ -486,6 +485,7 @@ import {
 } from 'chart.js'
 import { Line } from 'vue-chartjs'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
 import ModelDistributionChart from '@/components/charts/ModelDistributionChart.vue'
 import EndpointDistributionChart from '@/components/charts/EndpointDistributionChart.vue'
 import BalanceIcon from '@/components/common/BalanceIcon.vue'

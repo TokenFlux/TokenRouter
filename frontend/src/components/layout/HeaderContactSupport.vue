@@ -28,11 +28,9 @@
               :title="entry.value"
               @click="closeDropdown"
             >
-              <span
-                v-if="entry.label"
-                class="shrink-0 font-normal text-primary-900/60 dark:text-dark-400"
-                >{{ entry.label }}</span
-              >
+              <span v-if="entry.label" class="shrink-0 font-normal text-ink-secondary">{{
+                entry.label
+              }}</span>
               <span class="ml-auto min-w-0 truncate">{{ formatContactUrl(entry.url) }}</span>
               <Icon name="externalLink" size="sm" class="shrink-0" />
             </a>
@@ -43,11 +41,9 @@
               :title="t('common.copy')"
               @click="copyContact(entry.value)"
             >
-              <span
-                v-if="entry.label"
-                class="shrink-0 font-normal text-primary-900/60 dark:text-dark-400"
-                >{{ entry.label }}</span
-              >
+              <span v-if="entry.label" class="shrink-0 font-normal text-ink-secondary">{{
+                entry.label
+              }}</span>
               <span class="ml-auto min-w-0 truncate tabular-nums">{{ entry.value }}</span>
               <Icon name="copy" size="sm" class="shrink-0" />
             </button>
