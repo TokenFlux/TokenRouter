@@ -487,7 +487,7 @@ func (r *SettlementStore) Reserve(ctx context.Context, cmd *billing.TaskFundsCom
 // delegates retries and transaction completion.
 func (r *SettlementStore) Capture(ctx context.Context, cmd *billing.TaskFundsCommand) (*billing.TaskFundsResult, error) {
 	return r.applyTaskBalanceHold(ctx, cmd, taskAllowanceCapture, func(ctx context.Context, tx *sql.Tx, cmd *billing.TaskFundsCommand, projection TaskProjection) (*billing.TaskFundsResult, error) {
-		return captureUsageBillingTaskBilling(ctx, tx, cmd)
+		return captureUsageBillingTaskBilling(ctx, tx, cmd, r.providerOutbox)
 	})
 }
 
@@ -667,7 +667,7 @@ func taskAllowanceOperationName(operation taskAllowanceOperation) string {
 // then clear that flag; successful savepoint recovery can retain conservative
 // counts even while the flag and funding commit.
 func (r *SettlementStore) applyTaskAllowance(ctx context.Context, tx *sql.Tx, cmd *billing.TaskFundsCommand, operation taskAllowanceOperation, projection TaskProjection) error {
-	if cmd == nil || (cmd.HoldAmount <= 0 && cmd.BaseAmountUSD <= 0) {
+	if cmd == nil || (cmd.HoldAmount <= 0 && cmd.BaseAmountUSD <= 0 && cmd.ActualBaseAmountUSD <= 0 && cmd.ActualAmount <= 0) {
 		return nil
 	}
 	switch operation {
@@ -1697,7 +1697,7 @@ func reserveUsageBillingTaskBilling(ctx context.Context, tx *sql.Tx, projection 
 // retained allocations with wallet observations. A later wallet or refund
 // error can follow earlier subscription writes, so the transaction owner
 // recovers the whole attempt before publishing success.
-func captureUsageBillingTaskBilling(ctx context.Context, tx *sql.Tx, cmd *billing.TaskFundsCommand) (*billing.TaskFundsResult, error) {
+func captureUsageBillingTaskBilling(ctx context.Context, tx *sql.Tx, cmd *billing.TaskFundsCommand, providerOutbox ...ProviderQuotaOutbox) (*billing.TaskFundsResult, error) {
 	// Recorded source or allowance metadata makes capture depend on the supplied
 	// reserve-key/API-Key pair being visible. Legacy frozen-only snapshots bypass
 	// this identity check, leaving the owner responsible for their held wallet
@@ -1739,6 +1739,25 @@ func captureUsageBillingTaskBilling(ctx context.Context, tx *sql.Tx, cmd *billin
 	balanceResult.EstimatedAmountUSD = plan.ActualAmountUSD
 	balanceResult.ActualAmountUSD = plan.ActualAmountUSD
 	balanceResult.BillingAllocations = plan.BillingAllocations
+	// Apply optional API-key or Bedrock provider spending quota increments inside
+	// the same capture transaction so deduplicated replays never double-count
+	// provider usage, while tolerating a deleted provider during delayed recovery.
+	if cmd != nil && cmd.ProviderID > 0 && cmd.ProviderQuotaCost > 0 &&
+		(strings.EqualFold(strings.TrimSpace(cmd.ProviderType), capability.ProviderTypeAPIKey) ||
+			strings.EqualFold(strings.TrimSpace(cmd.ProviderType), capability.ProviderTypeBedrock)) {
+		quotaAmount := billing.QuantizeUsageBillingAmount(cmd.ProviderQuotaCost)
+		if quotaAmount > 0 {
+			var outbox ProviderQuotaOutbox
+			if len(providerOutbox) > 0 {
+				outbox = providerOutbox[0]
+			}
+			quotaState, quotaErr := incrementUsageBillingProviderQuota(ctx, tx, cmd.ProviderID, quotaAmount, outbox)
+			if quotaErr != nil && !errors.Is(quotaErr, billing.ErrProviderNotFound) {
+				return nil, quotaErr
+			}
+			balanceResult.QuotaState = quotaState
+		}
+	}
 	return balanceResult, nil
 }
 

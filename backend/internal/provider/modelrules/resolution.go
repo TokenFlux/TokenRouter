@@ -173,11 +173,26 @@ func (v View) resolve(route Target, override modelcatalog.Attributes, reference 
 		model = "claude-sonnet-4-5"
 	}
 	entry := v.lookup(target, model)
+	if reference != "" && entry.Attributes == (modelcatalog.Attributes{}) && v.lookupModel == nil {
+		// Profile references explicitly name their source model and may cross
+		// first-party service boundaries even when the route itself identifies a
+		// known service endpoint.
+		entry = v.catalog.LookupRoute("", "", model)
+	}
 	result.Attributes = entry.Attributes.Clone()
 	for _, field := range result.Attributes.FieldNames() {
 		result.Sources[field] = "models.dev"
 	}
 	maps.Copy(result.Sources, entry.AttributeSources)
+	if result.Attributes.Media != nil {
+		mediaSource := result.Sources["media"]
+		if mediaSource == "" {
+			mediaSource = "models.dev"
+		}
+		for _, field := range result.Attributes.Media.FieldNames() {
+			result.Sources["media."+field] = mediaSource
+		}
+	}
 	result.applyPlatform()
 	if target.ProviderModels != nil {
 		result.patch(providerAttrs, "provider")
@@ -188,6 +203,8 @@ func (v View) resolve(route Target, override modelcatalog.Attributes, reference 
 		// controls. Record the same source on the empty choices so request
 		// consumers see their origin.
 		result.Attributes.ReasoningOptions = new([]modelcatalog.ReasoningOption{})
+		result.Attributes.DefaultReasoningEffort = nil
+		delete(result.Sources, "default_reasoning_effort")
 		result.Sources["reasoning_options"] = result.Sources["reasoning"]
 	}
 	configured := result.Attributes

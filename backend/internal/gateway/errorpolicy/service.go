@@ -515,6 +515,45 @@ func (s *ErrorPassthroughService) MatchRule(platform string, statusCode int, bod
 	return nil
 }
 
+// ResolveResponse matches one administrator rule without HTTP-framework state
+// and computes the selected response status, error type, and message. Nil
+// services or unmatched responses return the supplied defaults with a nil rule
+// and false; a match returns "upstream_error" plus the cloned rule so callers
+// can inspect monitoring and SLA flags separately.
+func (s *ErrorPassthroughService) ResolveResponse(
+	platform string,
+	upstreamStatus int,
+	responseBody []byte,
+	defaultStatus int,
+	defaultErrType string,
+	defaultErrMsg string,
+	extractMessage func([]byte) string,
+) (status int, errType string, errMsg string, rule *ErrorPassthroughRule, matched bool) {
+	status = defaultStatus
+	errType = defaultErrType
+	errMsg = defaultErrMsg
+	if s == nil {
+		return status, errType, errMsg, nil, false
+	}
+	rule = s.MatchRule(platform, upstreamStatus, responseBody)
+	if rule == nil {
+		return status, errType, errMsg, nil, false
+	}
+	status = upstreamStatus
+	if !rule.PassthroughCode && rule.ResponseCode != nil {
+		status = *rule.ResponseCode
+	}
+	errMsg = ""
+	if extractMessage != nil {
+		errMsg = extractMessage(responseBody)
+	}
+	if !rule.PassthroughBody && rule.CustomMessage != nil {
+		errMsg = *rule.CustomMessage
+	}
+	errType = "upstream_error"
+	return status, errType, errMsg, rule, true
+}
+
 // getCachedRules returns the immutable local slice captured under its read
 // lock, refreshing nil state first. Refresh failure is observed and returns
 // nil; allocated empty snapshots are reused and callers leave returned

@@ -51,3 +51,89 @@ func TestGenerateImagesLocalWireAndLastOutput(t *testing.T) {
 	require.EqualValues(t, 1, closes.Load())
 	require.EqualValues(t, 1, releases.Load())
 }
+
+// TestParseImageOutputsClassifiesSemanticHTTP200Failures feeds safety,
+// recitation, NO_IMAGE, text-only refusal, and IMAGE_OTHER HTTP 200 payloads to
+// ParseImageOutputs. Nonretryable policy/no-image outcomes must return typed
+// ImageSemanticError values without invoking the 502 fallback mapper, while
+// bare IMAGE_OTHER remains retryable across providers.
+func TestParseImageOutputsClassifiesSemanticHTTP200Failures(t *testing.T) {
+	httpCalled := false
+	httpErr := func(status int, message string) error {
+		httpCalled = true
+		return fmt.Errorf("http %d: %s", status, message)
+	}
+
+	cases := []struct {
+		name      string
+		payload   string
+		category  string
+		reason    string
+		message   string
+		retryable bool
+	}{
+		{
+			name:      "prompt feedback prohibited content",
+			payload:   `{"promptFeedback":{"blockReason":"PROHIBITED_CONTENT","blockReasonMessage":"Prompt violates safety policy"}}`,
+			category:  ImageSemanticContentPolicy,
+			reason:    "PROHIBITED_CONTENT",
+			message:   "Prompt violates safety policy",
+			retryable: false,
+		},
+		{
+			name:      "candidate image safety",
+			payload:   `{"candidates":[{"finishReason":"IMAGE_SAFETY","finishMessage":"Generated image filtered by safety check"}]}`,
+			category:  ImageSemanticContentPolicy,
+			reason:    "IMAGE_SAFETY",
+			message:   "Generated image filtered by safety check",
+			retryable: false,
+		},
+		{
+			name:      "candidate recitation",
+			payload:   `{"candidates":[{"finishReason":"IMAGE_RECITATION","finishMessage":"Protected brand likeness detected"}]}`,
+			category:  ImageSemanticRecitation,
+			reason:    "IMAGE_RECITATION",
+			message:   "Protected brand likeness detected",
+			retryable: false,
+		},
+		{
+			name:      "candidate no image",
+			payload:   `{"candidates":[{"finishReason":"NO_IMAGE","finishMessage":"Model produced no image candidate"}]}`,
+			category:  ImageSemanticNoImage,
+			reason:    "NO_IMAGE",
+			message:   "Model produced no image candidate",
+			retryable: false,
+		},
+		{
+			name:      "text only refusal under stop",
+			payload:   `{"candidates":[{"finishReason":"STOP","content":{"parts":[{"thought":true,"text":"internal"},{"text":"I cannot generate an image from this ambiguous request; please describe the visual scene."}]}}]}`,
+			category:  ImageSemanticNoImage,
+			reason:    "STOP",
+			message:   "I cannot generate an image from this ambiguous request; please describe the visual scene.",
+			retryable: false,
+		},
+		{
+			name:      "transient image other",
+			payload:   `{"candidates":[{"finishReason":"IMAGE_OTHER"}]}`,
+			category:  ImageSemanticTransient,
+			reason:    "IMAGE_OTHER",
+			message:   "",
+			retryable: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			httpCalled = false
+			outputs, err := ParseImageOutputs([]byte(tc.payload), httpErr)
+			require.Nil(t, outputs)
+			require.False(t, httpCalled)
+			var semErr *ImageSemanticError
+			require.ErrorAs(t, err, &semErr)
+			require.Equal(t, tc.category, semErr.Category)
+			require.Equal(t, tc.reason, semErr.Reason)
+			require.Equal(t, tc.message, semErr.Message)
+			require.Equal(t, tc.retryable, semErr.Retryable)
+		})
+	}
+}

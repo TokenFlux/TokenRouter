@@ -672,10 +672,10 @@ func cloneCreativeParallelValue[T any](v T) T {
 // provider-fact mutations. An error can leave earlier fake mutations present;
 // this mutex wrapper supplies no rollback equivalent to the SQL outcome
 // transaction.
-func (r *parallelCreativeRunRepo) RecordProviderOutcome(ctx context.Context, id string, providerID int64, outputs []creative.CreativeRunOutput, now time.Time) error {
+func (r *parallelCreativeRunRepo) RecordProviderOutcome(ctx context.Context, id string, providerID int64, outputs []creative.CreativeRunOutput, now time.Time, outcome ...creative.CreativeOutcomeMetadata) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.creativeFakeRunRepo.RecordProviderOutcome(ctx, id, providerID, outputs, now)
+	return r.creativeFakeRunRepo.RecordProviderOutcome(ctx, id, providerID, outputs, now, outcome...)
 }
 
 // CompleteProviderOutcome serializes the base fake success check, completion

@@ -75,35 +75,23 @@ func ApplyErrorPassthroughRule(
 	defaultErrType string,
 	defaultErrMsg string,
 ) (status int, errType string, errMsg string, matched bool) {
-	status = defaultStatus
-	errType = defaultErrType
-	errMsg = defaultErrMsg
-
 	svc := BoundErrorPassthroughService(c)
-	if svc == nil {
+	var rule *errorpolicy.ErrorPassthroughRule
+	status, errType, errMsg, rule, matched = svc.ResolveResponse(
+		platform,
+		upstreamStatus,
+		responseBody,
+		defaultStatus,
+		defaultErrType,
+		defaultErrMsg,
+		upstream.ExtractErrorMessage,
+	)
+	if !matched {
 		return status, errType, errMsg, false
-	}
-
-	rule := svc.MatchRule(platform, upstreamStatus, responseBody)
-	if rule == nil {
-		return status, errType, errMsg, false
-	}
-
-	status = upstreamStatus
-	if !rule.PassthroughCode && rule.ResponseCode != nil {
-		status = *rule.ResponseCode
-	}
-
-	errMsg = upstream.ExtractErrorMessage(responseBody)
-	if !rule.PassthroughBody && rule.CustomMessage != nil {
-		errMsg = *rule.CustomMessage
 	}
 
 	// Matched monitoring and SLA flags apply to the request's ordinary Ops
 	// observation before returning the selected client response values.
 	ApplyOpsErrorRuleObservation(c, rule)
-
-	// Matched rules use the upstream_error type, as in failover error responses.
-	errType = "upstream_error"
 	return status, errType, errMsg, true
 }

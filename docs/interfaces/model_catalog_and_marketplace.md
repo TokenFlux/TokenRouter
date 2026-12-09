@@ -261,9 +261,9 @@ v2 目录按提供商和完整型号解析服务记录，通过 `canonical_id` �
 
 ### 图片、视频、按次与缺价展示
 
-- 用户售价由价格配置覆盖目录（手动零价优先），无全局默认价卡且不读取 `pricing.override_file`。图片报价、普通图片结算、创作台与批量图片预占均逐尺寸查价（价卡优先，未配尺寸查目录）。
-- 按次模式（`pricing_mode=per_request`）独立于图片尺寸模式，通过 `request_units` 下发已乘分组倍率的显式默认单次价、标签档位或 DeepSeek 工具操作单位（`1k_calls`、`1k_pages`、`10k_chars`、`hour`），供模型卡片、详情面板、计费模式筛选与全局搜索统一展示（无标签区间按上下文变化时省略默认单次行）。按次模式不借目录图片价；实时请求按总输入匹配上下文区间，固定单张预占仅在命中明确标签或全区间与默认价一致时返回固定价。
-- 公开图片报价独立检查完整型号的按张价，token 缺价不隐藏有效图片价。`image_price_1k/2k/4k` 对有价尺寸返回数值（含 0），缺价尺寸省略。缺价时不套用通用按张价或把图片价当视频每秒价；固定按张预留不接受 token 单价，但上游生图返回 token 用量且同型号有 token 报价时结算可按 token 计费。
+- 用户售价由价格配置覆盖目录（手动零价优先），无全局默认价卡且不读取 `pricing.override_file`。图片报价、普通图片结算、创作台按张模式与批量图片预占均逐尺寸（`512`/`1K`/`2K`/`4K`）查价，价卡优先，未配尺寸查目录。
+- 按次模式（`pricing_mode=per_request`）独立于图片尺寸模式，通过 `request_units` 下发已乘分组倍率的显式默认单次价、标签档位或 DeepSeek 工具操作单位（`1k_calls`、`1k_pages`、`10k_chars`、`hour`），供模型卡片、详情面板、计费模式筛选与全局搜索统一展示（无标签区间按上下文变化时省略默认单次行）。按次模式不借目录图片价；实时请求按总输入匹配上下文区间，固定单次预占仅在命中明确标签或全区间与默认价一致时返回固定价。
+- 公开图片报价独立检查完整型号的按张价，token 缺价不隐藏有效图片价。`image_price_1k/2k/4k` 对有价尺寸返回数值（含 0），缺价尺寸省略。缺价时不套用通用按张价或把图片价当视频每秒价；批量图片的固定按张预占不接受 token 单价，网关实时生图与创作台 `token` 模式则按上游实测多模态 token 用量结算。
 - 视频报价使用 `pricing_mode=video`，`video_prices` 返回各分辨率每秒售价，`video_price_per_second` 返回显式默认每秒价（含分组倍率，0 为免费，缺价省略）。价卡先匹配分辨率再取显式默认价（命中后缺失档位保持缺价），无有效价卡时查目录视频价。
 - 视频分辨率标签去空白、忽略大小写，保留 SD/HD/FHD 别名，`2k` 与 `1440p` 独立；自定义标签最长 50 字符且不含控制字符，规范化重复项在保存和发布时拒绝，价格档位不代表上游生成能力。
 - 未知或歧义价格使用 `unpriced` 或 unknown，不填 0；仅指针明确为 0 表示免费。Qoder 公开别名和路由键同样按完整身份查目录，见 [Qoder 原生上游](qoder_upstream.md)。
@@ -304,9 +304,11 @@ v2 目录按提供商和完整型号解析服务记录，通过 `canonical_id` �
 
 `modelrules.View.Resolve` 按以下顺序合并单条路线属性（省略字段继承下层，显式 `false` 与空数组保留）：
 
-1. 实际服务的目录数据及本地补充。
-2. 提供商声明的字段。
-3. 分组属性配置的显式覆盖（匹配最终上游模型，可限定平台、认证类型、服务模式、站点、入口协议和上游协议；精确优先于通配，同类按配置顺序取首条）。
+1. 实际服务的目录数据及本地补充（含 `modalities.output` 图片格式子类型、`default_reasoning_effort` 及 `media` 尺寸模式与参数集合；未识别第三方 OpenAI 兼容中继在无官方服务身份时可匹配裸型号的原厂公共媒体属性，已识别官方服务入口保持各自服务隔离）。
+2. `provider/modelrules` 模型家族缺省补齐（`FillMissingMedia` 仅填充目录缺失的媒体能力字段，不覆盖目录已声明的非空属性）。
+3. 提供商声明的字段。
+4. 分组属性配置的显式覆盖（匹配最终上游模型，支持 `reference_model` 跨协议引用目标模型属性；可限定平台、认证类型、服务模式、站点、入口协议和上游协议，精确优先于通配，同类按配置顺序取首条）。
+5. 协议与认证线路能力裁剪（如 OAuth 图片端点移除 `input_fidelity`，非 OpenAI Images 路线移除 `inpaint` 与 GIF）。
 
 解析与快照规则：
 
@@ -326,11 +328,11 @@ v2 目录按提供商和完整型号解析服务记录，通过 `canonical_id` �
 - 规则编辑器默认继承且仅保存修改字段，显示名留空时省略名称及译文以恢复继承（草稿保留译文供重输）；每条规则以首个非通配模型查询目录默认属性作为参考。
 - OpenCode 导出显示名、附件、推理、温度、工具调用、模态和长度；`limit.context` 与 `limit.output` 缺一则省略 `limit`，条件温度与工具调用按 `false` 导出。Grok 模型列表的可调推理档位同样读取分组解析结果。
 
-### GPT Image 2.6 补充
+### 生图模型官方补充
 
-内嵌补充登记 `gpt-image-2.6-sunburst` 和 `gpt-image-2.6-flare` 的文字/图片输入与图片输出，以及官方每百万 token 美元单价：文字输入 5、文字缓存输入 1.25、图片输入 8、图片缓存输入 2、图片输出 30。图片缓存单价存于 `cache_read_input_image_token_cost` 并在默认价格页单独展示，未报告用量不推算。
+内嵌补充为 OpenAI（`gpt-image-2`、`gpt-image-2.5`、`gpt-image-2.6`、`gpt-image-2.5/2.6-sunburst/flare`、`gpt-image-1/1-mini/1.5`、`chatgpt-image-latest`、`dall-e-2`、`dall-e-3`）、Gemini（`gemini-3.1-flash-image*`、`gemini-nano-banana-*`）与 xAI（`grok-imagine-image*`）登记已核实的 `media` 属性（`image_size_mode`、`custom_size`、`image_operations`、`styles`、`input_fidelities`、`output_compression` 等）与官方多模态 token 或按张单价。其中 `gpt-image-2.6-sunburst` 和 `gpt-image-2.6-flare` 登记每百万 token 美元单价（文字输入 5、文字缓存输入 1.25、图片输入 8、图片缓存输入 2、图片输出 30），图片缓存单价存于 `cache_read_input_image_token_cost` 并在默认价格页单独展示，未报告用量不推算。
 
-两型号遵循缺项补充与管理员覆盖规则，不为裸 `gpt-image-2.6` 创建隐式别名，也不从 token 费率推导固定按张售价（创作台仍需按张价卡）。媒体参数支持 `xhigh`、`max` 和 GIF，提供商关闭 GIF 后不参与该格式选路。
+各补充条目遵循缺项补齐与管理员覆盖规则，不为裸 `gpt-image-2.6` 创建隐式别名，也不从 token 费率推导固定按张售价；创作台可直接按 `token`、`image` 或 `per_request` 模式使用对应模型。`gpt-image-2.6-sunburst/flare` 媒体参数支持 `xhigh`、`max` 和 GIF，提供商关闭 GIF 后不参与该格式选路。
 
 ### 平台执行规则
 

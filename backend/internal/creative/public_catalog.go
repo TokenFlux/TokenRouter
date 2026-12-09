@@ -28,20 +28,24 @@ import (
 // CreativeModelCapabilities exposes parameter choices and counts resolved for
 // a creative image model route.
 type CreativeModelCapabilities struct {
-	AspectRatios  []string // supported image shape options
-	Qualities     []string // supported image quality options
-	OutputFormats []string // exposed output format options
-	// optional compression range metadata
-	// OutputCompression remains nil in CreativeCapabilitiesForModel. The
-	// multipart parser rejects client compression fields even though this
-	// capability representation retains a place for range metadata.
-	OutputCompression *CreativeNumericRange
-	BackgroundOptions []string // supported image background options
-	ThinkingLevels    []string // supported image reasoning options
-	MaxOutputCount    int      // maximum admitted output count
+	DisplayName               string                                    // catalog human-readable display name
+	SizeMode                  string                                    // resolution_and_aspect, pixel_presets, or custom_dimensions
+	PixelSizes                []string                                  // discrete pixel presets or custom quick picks
+	CustomSize                *modelcatalog.CustomImageSizeCapabilities // free-dimension bounds when custom_dimensions
+	AspectRatios              []string                                  // supported image shape options
+	Qualities                 []string                                  // supported image quality options
+	Styles                    []string                                  // supported image style options
+	InputFidelities           []string                                  // supported edit/inpaint fidelity options
+	OutputFormats             []string                                  // exposed output format options
+	SupportsOutputCompression bool                                      // true when JPEG/WebP compression 0..100 is supported
+	OutputCompression         *CreativeNumericRange                     // optional compression range metadata
+	BackgroundOptions         []string                                  // supported image background options
+	ThinkingLevels            []string                                  // supported image reasoning options
+	DefaultThinkingLevel      string                                    // catalog default reasoning effort
+	MaxOutputCount            int                                       // maximum admitted output count
 	// MaxReferenceImages constrains submitted sources only when positive in
-	// ValidateCreateParams. A supplied zero limit bypasses that reference-count
-	// comparison rather than rejecting every source.
+	// ValidateCreateParams; explicit zero rejects reference images on pure
+	// text-to-image models when ImageOperations excludes edit and inpaint.
 	MaxReferenceImages int // maximum admitted source count
 }
 
@@ -180,12 +184,13 @@ func (s *Public) ListModels(ctx context.Context, userID int64) (*CreativeModelsR
 			}
 			capabilities := CreativeCapabilitiesForModel(routes[model].Platform, finalModel, routes[model].Attributes)
 			pricingModel := s.BillingModel(ctx, group, model, finalModel)
-			if _, ok := s.ImageUnitPrice(ctx, group, pricingModel, imageSizes[0]); !ok {
+			quote, ok := s.ResolveModelPricingQuote(ctx, group, pricingModel, imageSizes)
+			if !ok {
 				continue
 			}
 			// Format eligibility follows the same operation attributes as submission.
-			// Restrict the legacy union too, so disabled generation cannot expose GIF
-			// when the only admitted operation has no usable animation route.
+			// Restrict the union to admitted operations so disabled generation cannot
+			// expose GIF when the only admitted operation has no usable animation route.
 			outputFormats := []string{}
 			formatsByOperation := make(map[string][]string, len(operations))
 			for _, operation := range operations {
@@ -193,34 +198,63 @@ func (s *Public) ListModels(ctx context.Context, userID int64) (*CreativeModelsR
 				if specific, ok := routes[model].OperationAttributes[operation]; ok {
 					attrs = specific
 				}
-				formats := []string{"png"}
-				if operation != CreativeOperationInpaint && attrs.Media != nil && slices.Contains(attrs.Media.OutputFormats, "gif") {
-					formats = append(formats, "gif")
-					outputFormats = []string{"png", "gif"}
+				var rawFormats []string
+				if attrs.Media != nil {
+					rawFormats = attrs.Media.OutputFormats
 				}
+				formats := normalizeRouteOutputFormats(rawFormats, operation != CreativeOperationInpaint)
 				formatsByOperation[operation] = formats
+				for _, format := range formats {
+					if !slices.Contains(outputFormats, format) {
+						outputFormats = append(outputFormats, format)
+					}
+				}
+			}
+			displayName := capabilities.DisplayName
+			if displayName == "" && s.ModelDisplayName != nil {
+				displayName = s.ModelDisplayName(finalModel)
+			}
+			price512, price1K, price2K, price4K := 0.0, 0.0, 0.0, 0.0
+			if quote.Mode != CreativePricingModeToken {
+				price512 = s.quoteTierDisplayPrice(ctx, group, pricingModel, quote, "512")
+				price1K = s.quoteTierDisplayPrice(ctx, group, pricingModel, quote, "1K")
+				price2K = s.quoteTierDisplayPrice(ctx, group, pricingModel, quote, "2K")
+				price4K = s.quoteTierDisplayPrice(ctx, group, pricingModel, quote, "4K")
+			}
+			resolutionTiers := []string{}
+			if capabilities.SizeMode == modelcatalog.ImageSizeModeResolutionAndAspect {
+				resolutionTiers = imageSizes
 			}
 			out.Data = append(out.Data, CreativeModelPublic{
-				GroupID:                  group.ID,
-				GroupName:                group.Name,
-				Model:                    model,
-				Operations:               operations,
-				ImageSizes:               imageSizes,
-				AspectRatios:             capabilities.AspectRatios,
-				Qualities:                capabilities.Qualities,
-				OutputFormats:            outputFormats,
-				OutputFormatsByOperation: formatsByOperation,
-				GIFFrameCount:            creativeGIFRange(outputFormats, false),
-				GIFFrameDurationMS:       creativeGIFRange(outputFormats, true),
-				OutputCompression:        capabilities.OutputCompression,
-				BackgroundOptions:        capabilities.BackgroundOptions,
-				ThinkingLevels:           capabilities.ThinkingLevels,
-				MaxOutputCount:           capabilities.MaxOutputCount,
-				MaxReferenceImages:       capabilities.MaxReferenceImages,
-				Price512:                 s.CreativePrice(ctx, group, pricingModel, "512"),
-				Price1K:                  s.CreativePrice(ctx, group, pricingModel, "1K"),
-				Price2K:                  s.CreativePrice(ctx, group, pricingModel, "2K"),
-				Price4K:                  s.CreativePrice(ctx, group, pricingModel, "4K"),
+				GroupID:                   group.ID,
+				GroupName:                 group.Name,
+				Model:                     model,
+				DisplayName:               displayName,
+				Operations:                operations,
+				SizeMode:                  capabilities.SizeMode,
+				PixelSizes:                capabilities.PixelSizes,
+				CustomSize:                capabilities.CustomSize,
+				ImageSizes:                resolutionTiers,
+				AspectRatios:              capabilities.AspectRatios,
+				Qualities:                 capabilities.Qualities,
+				OutputFormats:             outputFormats,
+				OutputFormatsByOperation:  formatsByOperation,
+				GIFFrameCount:             creativeGIFRange(outputFormats, false),
+				GIFFrameDurationMS:        creativeGIFRange(outputFormats, true),
+				SupportsOutputCompression: capabilities.SupportsOutputCompression,
+				OutputCompression:         capabilities.OutputCompression,
+				BackgroundOptions:         capabilities.BackgroundOptions,
+				Styles:                    capabilities.Styles,
+				InputFidelities:           capabilities.InputFidelities,
+				ThinkingLevels:            capabilities.ThinkingLevels,
+				DefaultThinkingLevel:      capabilities.DefaultThinkingLevel,
+				MaxOutputCount:            capabilities.MaxOutputCount,
+				MaxReferenceImages:        capabilities.MaxReferenceImages,
+				Pricing:                   quote.ToPublic(group.RateMultiplier),
+				Price512:                  price512,
+				Price1K:                   price1K,
+				Price2K:                   price2K,
+				Price4K:                   price4K,
 			})
 		}
 	}
@@ -332,7 +366,18 @@ func CreativeOperationsForPlatform(platform string) []string {
 // are copied and present count pointers replace defaults, keeping explicit
 // route observations separate from convenience lookups by platform and model.
 func CreativeCapabilitiesForModel(platform, model string, attributes ...modelcatalog.Attributes) CreativeModelCapabilities {
-	result := CreativeModelCapabilities{AspectRatios: []string{}, Qualities: []string{}, OutputFormats: []string{}, BackgroundOptions: []string{}, ThinkingLevels: []string{}, MaxOutputCount: 1, MaxReferenceImages: 1}
+	result := CreativeModelCapabilities{
+		SizeMode:           modelcatalog.ImageSizeModeResolutionAndAspect,
+		AspectRatios:       []string{},
+		Qualities:          []string{},
+		Styles:             []string{},
+		InputFidelities:    []string{},
+		OutputFormats:      []string{},
+		BackgroundOptions:  []string{},
+		ThinkingLevels:     []string{},
+		MaxOutputCount:     1,
+		MaxReferenceImages: 1,
+	}
 	var media *modelcatalog.MediaCapabilities
 	// A supplied attribute result controls this conversion even when its media
 	// is unknown. Catalogue media is consulted only when no attribute argument
@@ -340,15 +385,42 @@ func CreativeCapabilitiesForModel(platform, model string, attributes ...modelcat
 	if len(attributes) > 0 {
 		media = attributes[0].Media
 		result.ThinkingLevels = attributes[0].Efforts()
+		if attributes[0].DisplayName != nil {
+			result.DisplayName = strings.TrimSpace(*attributes[0].DisplayName)
+		}
+		if attributes[0].DefaultReasoningEffort != nil {
+			result.DefaultThinkingLevel = strings.ToLower(strings.TrimSpace(*attributes[0].DefaultReasoningEffort))
+		}
+		if len(result.ThinkingLevels) > 0 && result.DefaultThinkingLevel == "" {
+			result.DefaultThinkingLevel = CreativeDefaultOption(result.ThinkingLevels, "minimal")
+		}
 	} else {
 		media = modelrules.MediaForModel(platform, model)
 	}
 	if media == nil {
 		return result
 	}
-	result.AspectRatios = append(result.AspectRatios, media.AspectRatios...)
+	result.SizeMode = EffectiveMediaSizeMode(media)
+	if result.SizeMode != modelcatalog.ImageSizeModeResolutionAndAspect {
+		result.PixelSizes = append([]string(nil), media.ImageSizes...)
+	}
+	if result.SizeMode == modelcatalog.ImageSizeModeCustomDimensions && media.CustomSize != nil {
+		copied := *media.CustomSize
+		result.CustomSize = &copied
+	}
+	if result.SizeMode == modelcatalog.ImageSizeModeResolutionAndAspect {
+		result.AspectRatios = append(result.AspectRatios, media.AspectRatios...)
+	}
 	result.Qualities = append(result.Qualities, media.Qualities...)
+	result.Styles = append(result.Styles, media.Styles...)
+	if media.InputFidelity == nil || *media.InputFidelity {
+		result.InputFidelities = append(result.InputFidelities, media.InputFidelities...)
+	}
 	result.OutputFormats = append(result.OutputFormats, media.OutputFormats...)
+	if media.OutputCompression != nil && *media.OutputCompression {
+		result.SupportsOutputCompression = true
+		result.OutputCompression = &CreativeNumericRange{Min: 0, Max: 100, Step: 1}
+	}
 	result.BackgroundOptions = append(result.BackgroundOptions, media.BackgroundOptions...)
 	if media.MaxOutputCount != nil {
 		result.MaxOutputCount = *media.MaxOutputCount
@@ -359,12 +431,27 @@ func CreativeCapabilitiesForModel(platform, model string, attributes ...modelcat
 	return result
 }
 
-// creativeRouteImageSizes copies the resolved route's declared size choices.
-// Unknown media and explicit empty choices both offer no selectable sizes;
-// discovery and submission therefore cannot widen a route using platform defaults.
+// creativeRouteImageSizes copies the resolved route's declared size choices,
+// synthesizing quick-pick presets when custom_dimensions defines CustomSize
+// bounds without an explicit preset list.
 func creativeRouteImageSizes(route creativeModelRoute) []string {
-	if route.Attributes.Media != nil && route.Attributes.Media.ImageSizes != nil {
-		return append([]string(nil), route.Attributes.Media.ImageSizes...)
+	if route.Attributes.Media == nil {
+		return nil
+	}
+	media := route.Attributes.Media
+	if media.ImageSizes != nil {
+		if len(media.ImageSizes) > 0 {
+			return append([]string(nil), media.ImageSizes...)
+		}
+		if EffectiveMediaSizeMode(media) != modelcatalog.ImageSizeModeCustomDimensions || media.CustomSize == nil {
+			return []string{}
+		}
+	}
+	if EffectiveMediaSizeMode(media) == modelcatalog.ImageSizeModeCustomDimensions && media.CustomSize != nil {
+		if media.CustomSize.AllowAuto {
+			return []string{"auto", "1024x1024", "1536x1024", "1024x1536"}
+		}
+		return []string{"1024x1024", "1536x1024", "1024x1536"}
 	}
 	return nil
 }
@@ -464,14 +551,32 @@ func intersectCreativeOperations(left, right []string) []string {
 	return result
 }
 
-// creativeRequestedMIME records the requested animation format without changing
-// static defaults. Actual output MIME remains attached to each provider result
-// and is checked before generated GIF work is settled.
+// creativeRequestedMIME maps the validated output format token to its canonical
+// response MIME type. Actual output MIME remains attached to each provider
+// result and is checked before generated GIF work is settled.
 func creativeRequestedMIME(format string) string {
-	if format == "gif" {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "gif":
 		return "image/gif"
+	case "jpeg", "jpg":
+		return "image/jpeg"
+	case "webp":
+		return "image/webp"
+	default:
+		return DefaultCreativeResponseMime
 	}
-	return DefaultCreativeResponseMime
+}
+
+// quoteTierDisplayPrice resolves the group-scaled USD per-image display price
+// for tier using quote's preloaded map or ImageUnitPrice fallback.
+func (s *Public) quoteTierDisplayPrice(ctx context.Context, group *GroupView, model string, quote CreativeModelPricingQuote, tier string) float64 {
+	if quote.Mode == CreativePricingModePerRequest {
+		return quote.UnitPrice * group.RateMultiplier
+	}
+	if price, ok := quote.ImagePrices[tier]; ok {
+		return price * group.RateMultiplier
+	}
+	return s.CreativePrice(ctx, group, model, tier)
 }
 
 // creativeGIFRange exposes shared animation bounds only for GIF-capable routes.

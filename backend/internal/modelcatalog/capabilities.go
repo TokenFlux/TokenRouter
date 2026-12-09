@@ -10,7 +10,7 @@ import (
 )
 
 // capabilities.go encodes optional capabilities and intersects reasoning
-// controls and request conditions.
+// controls, media geometry descriptions, and request conditions.
 // Capability lists can be unknown or explicitly empty, and JSON must retain
 // that difference when administrator rules are stored and returned. Media list
 // encoding restores empty arrays omitted by ordinary omitempty serialization;
@@ -19,9 +19,18 @@ import (
 //
 // Shared route capabilities depend on both control choices and their request
 // conditions. Effort choices are intersected, budget ranges use the largest
-// minimum and smallest maximum, and incompatible ranges disappear. Conditions
-// combine thinking state and effort restrictions; contradictory states mark
-// the affected parameter unavailable so Common can disable its capability.
+// minimum and smallest maximum, custom image bounds narrow to their shared
+// envelope, and incompatible ranges disappear. Conditions combine thinking
+// state and effort restrictions; contradictory states mark the affected
+// parameter unavailable so Common can disable its capability.
+
+// Image geometry mode labels distinguish tier-plus-aspect selection from fixed
+// pixel presets and bounded custom dimensions across model families.
+const (
+	ImageSizeModeResolutionAndAspect = "resolution_and_aspect" // tier label with separate aspect ratio
+	ImageSizeModePixelPresets        = "pixel_presets"         // discrete pixel or auto size presets
+	ImageSizeModeCustomDimensions    = "custom_dimensions"     // bounded WIDTHxHEIGHT multiples and optional auto
+)
 
 // ReasoningOption describes a configurable toggle, effort choice, or token budget.
 type ReasoningOption struct {
@@ -57,26 +66,47 @@ type ParameterCondition struct {
 // request restrictions.
 type ParameterConditions map[string]ParameterCondition
 
+// CustomImageSizeCapabilities bounds arbitrary WIDTHxHEIGHT pixel dimensions
+// accepted by image models with flexible geometry.
+type CustomImageSizeCapabilities struct {
+	AllowAuto      bool    `json:"allow_auto,omitempty"`       // accepts the "auto" size keyword
+	Step           int     `json:"step,omitempty"`             // required pixel multiple per axis
+	MinWidth       int     `json:"min_width,omitempty"`        // minimum width in pixels
+	MaxWidth       int     `json:"max_width,omitempty"`        // maximum width in pixels
+	MinHeight      int     `json:"min_height,omitempty"`       // minimum height in pixels
+	MaxHeight      int     `json:"max_height,omitempty"`       // maximum height in pixels
+	MinPixels      int     `json:"min_pixels,omitempty"`       // minimum width*height pixel area
+	MaxPixels      int     `json:"max_pixels,omitempty"`       // maximum width*height pixel area
+	MaxAspectRatio float64 `json:"max_aspect_ratio,omitempty"` // maximum major-to-minor edge ratio
+}
+
 // MediaCapabilities contains media operations and parameters implemented by
 // the adapters.
 type MediaCapabilities struct {
-	// VideoOperations, VideoParameters, ImageSizes, AspectRatios, Qualities,
-	// BackgroundOptions, and OutputFormats inherit when nil. Populated empty lists
-	// clear the corresponding choices during Merge, and MarshalJSON retains those
-	// clears as empty arrays for administrator rule round trips.
-	VideoOperations    []string `json:"video_operations,omitempty"`     // supported video operation names
-	VideoParameters    []string `json:"video_parameters,omitempty"`     // supported video parameter names
-	ImageSizes         []string `json:"image_sizes,omitempty"`          // supported image size labels
-	AspectRatios       []string `json:"aspect_ratios,omitempty"`        // supported image aspect ratios
-	Qualities          []string `json:"qualities,omitempty"`            // supported image quality names
-	BackgroundOptions  []string `json:"background_options,omitempty"`   // supported image background choices
-	OutputFormats      []string `json:"output_formats,omitempty"`       // supported media output formats
-	MaxReferenceImages *int     `json:"max_reference_images,omitempty"` // maximum input image count
-	MaxOutputCount     *int     `json:"max_output_count,omitempty"`     // maximum output item count
+	// VideoOperations, VideoParameters, ImageOperations, ImageSizes, AspectRatios,
+	// Qualities, Styles, BackgroundOptions, OutputFormats, and InputFidelities
+	// inherit when nil. Populated empty lists clear the corresponding choices
+	// during Merge, and MarshalJSON retains those clears as empty arrays for
+	// administrator rule round trips.
+	VideoOperations    []string                     `json:"video_operations,omitempty"`     // supported video operation names
+	VideoParameters    []string                     `json:"video_parameters,omitempty"`     // supported video parameter names
+	ImageOperations    []string                     `json:"image_operations,omitempty"`     // supported image operation names
+	ImageSizeMode      *string                      `json:"image_size_mode,omitempty"`      // image geometry selection mode
+	ImageSizes         []string                     `json:"image_sizes,omitempty"`          // supported size tiers or pixel presets
+	CustomSize         *CustomImageSizeCapabilities `json:"custom_size,omitempty"`          // custom pixel dimension bounds
+	AspectRatios       []string                     `json:"aspect_ratios,omitempty"`        // supported image aspect ratios
+	Qualities          []string                     `json:"qualities,omitempty"`            // supported image quality names
+	Styles             []string                     `json:"styles,omitempty"`               // supported image style names
+	BackgroundOptions  []string                     `json:"background_options,omitempty"`   // supported image background choices
+	OutputFormats      []string                     `json:"output_formats,omitempty"`       // supported selectable output formats
+	OutputCompression  *bool                        `json:"output_compression,omitempty"`   // lossy output compression percentage support
+	MaxReferenceImages *int                         `json:"max_reference_images,omitempty"` // maximum input image count
+	MaxOutputCount     *int                         `json:"max_output_count,omitempty"`     // maximum output item count
 	// InputFidelity declares whether the image parameter is supported. A false
 	// value makes PrepareModelAttributeParameters remove input_fidelity from
 	// OpenAI image tools.
-	InputFidelity *bool `json:"input_fidelity,omitempty"`
+	InputFidelity   *bool    `json:"input_fidelity,omitempty"`   // input_fidelity parameter support flag
+	InputFidelities []string `json:"input_fidelities,omitempty"` // selectable input_fidelity level names
 }
 
 // MarshalJSON encodes media capabilities while retaining populated empty
@@ -103,8 +133,10 @@ func (m MediaCapabilities) MarshalJSON() ([]byte, error) {
 	// Restore lists deliberately cleared by the administrator after omitempty
 	// encoding, so their next merge replaces inherited choices with an empty set.
 	for name, values := range map[string][]string{
-		"image_sizes": m.ImageSizes, "aspect_ratios": m.AspectRatios,
-		"qualities": m.Qualities, "background_options": m.BackgroundOptions, "output_formats": m.OutputFormats, "video_operations": m.VideoOperations, "video_parameters": m.VideoParameters,
+		"image_operations": m.ImageOperations, "image_sizes": m.ImageSizes, "aspect_ratios": m.AspectRatios,
+		"qualities": m.Qualities, "styles": m.Styles, "background_options": m.BackgroundOptions,
+		"output_formats": m.OutputFormats, "input_fidelities": m.InputFidelities,
+		"video_operations": m.VideoOperations, "video_parameters": m.VideoParameters,
 	} {
 		if values != nil && len(values) == 0 {
 			fields[name] = json.RawMessage(`[]`)
@@ -250,6 +282,27 @@ func (a Attributes) ReasoningBudget() (minimum, maximum *int) {
 	return nil, nil
 }
 
+// DefaultEffort returns the declared default reasoning effort when reasoning
+// remains enabled and the default is compatible with configured effort options.
+// Disabled reasoning or an effort excluded by a narrowed ReasoningOptions list
+// returns an empty string so callers fall back to available choices.
+func (a Attributes) DefaultEffort() string {
+	if a.Reasoning != nil && !*a.Reasoning {
+		return ""
+	}
+	if a.DefaultReasoningEffort == nil || *a.DefaultReasoningEffort == "" {
+		return ""
+	}
+	effort := *a.DefaultReasoningEffort
+	if a.ReasoningOptions != nil {
+		supported := a.Efforts()
+		if len(supported) > 0 && !slices.Contains(supported, effort) {
+			return ""
+		}
+	}
+	return effort
+}
+
 // HasReasoningOption reports whether the configured controls include the
 // requested kind.
 func (a Attributes) HasReasoningOption(kind string) bool {
@@ -297,6 +350,11 @@ func validateCapabilities(a Attributes) error {
 			}
 		}
 	}
+	if a.DefaultReasoningEffort != nil && *a.DefaultReasoningEffort != "" {
+		if !slices.Contains([]string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}, *a.DefaultReasoningEffort) {
+			return fmt.Errorf("invalid default reasoning effort %q", *a.DefaultReasoningEffort)
+		}
+	}
 	if a.Conditions != nil {
 		for key, condition := range *a.Conditions {
 			if !slices.Contains([]string{"temperature", "top_p", "tool_call"}, key) {
@@ -315,6 +373,43 @@ func validateCapabilities(a Attributes) error {
 				return fmt.Errorf("media limits must be nonnegative")
 			}
 		}
+		if a.Media.ImageSizeMode != nil && *a.Media.ImageSizeMode != "" &&
+			!slices.Contains([]string{ImageSizeModeResolutionAndAspect, ImageSizeModePixelPresets, ImageSizeModeCustomDimensions}, *a.Media.ImageSizeMode) {
+			return fmt.Errorf("invalid image size mode %q", *a.Media.ImageSizeMode)
+		}
+		if a.Media.ImageOperations != nil {
+			seen := map[string]bool{}
+			for _, op := range a.Media.ImageOperations {
+				if !slices.Contains([]string{"generate", "edit", "inpaint"}, op) || seen[op] {
+					return fmt.Errorf("invalid or duplicate image operation %q", op)
+				}
+				seen[op] = true
+			}
+		}
+		if err := validateCustomImageSize(a.Media.CustomSize); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateCustomImageSize checks custom dimension bounds for negative values or
+// inverted minimum-maximum intervals. Zero bounds remain unset and valid.
+func validateCustomImageSize(spec *CustomImageSizeCapabilities) error {
+	if spec == nil {
+		return nil
+	}
+	if spec.Step < 0 || spec.MinWidth < 0 || spec.MaxWidth < 0 || spec.MinHeight < 0 || spec.MaxHeight < 0 || spec.MinPixels < 0 || spec.MaxPixels < 0 || spec.MaxAspectRatio < 0 {
+		return fmt.Errorf("custom image size bounds must be nonnegative")
+	}
+	if spec.MinWidth > 0 && spec.MaxWidth > 0 && spec.MinWidth > spec.MaxWidth {
+		return fmt.Errorf("custom image min_width exceeds max_width")
+	}
+	if spec.MinHeight > 0 && spec.MaxHeight > 0 && spec.MinHeight > spec.MaxHeight {
+		return fmt.Errorf("custom image min_height exceeds max_height")
+	}
+	if spec.MinPixels > 0 && spec.MaxPixels > 0 && spec.MinPixels > spec.MaxPixels {
+		return fmt.Errorf("custom image min_pixels exceeds max_pixels")
 	}
 	return nil
 }
@@ -427,13 +522,67 @@ func commonMedia(a, b *MediaCapabilities) *MediaCapabilities {
 	if a == nil || b == nil {
 		return nil
 	}
+	var sizeMode *string
+	if a.ImageSizeMode != nil && b.ImageSizeMode != nil && *a.ImageSizeMode == *b.ImageSizeMode {
+		sizeMode = a.ImageSizeMode
+	}
 	return &MediaCapabilities{
 		VideoOperations: commonStrings(a.VideoOperations, b.VideoOperations), VideoParameters: commonStrings(a.VideoParameters, b.VideoParameters),
-		ImageSizes: commonStrings(a.ImageSizes, b.ImageSizes), AspectRatios: commonStrings(a.AspectRatios, b.AspectRatios),
-		Qualities: commonStrings(a.Qualities, b.Qualities), BackgroundOptions: commonStrings(a.BackgroundOptions, b.BackgroundOptions),
-		OutputFormats: commonStrings(a.OutputFormats, b.OutputFormats), MaxReferenceImages: MinimumLimit(a.MaxReferenceImages, b.MaxReferenceImages),
-		MaxOutputCount: MinimumLimit(a.MaxOutputCount, b.MaxOutputCount), InputFidelity: commonBool(a.InputFidelity, b.InputFidelity),
+		ImageOperations: commonStrings(a.ImageOperations, b.ImageOperations), ImageSizeMode: sizeMode,
+		ImageSizes: commonStrings(a.ImageSizes, b.ImageSizes), CustomSize: commonCustomImageSize(a.CustomSize, b.CustomSize),
+		AspectRatios: commonStrings(a.AspectRatios, b.AspectRatios), Qualities: commonStrings(a.Qualities, b.Qualities),
+		Styles: commonStrings(a.Styles, b.Styles), BackgroundOptions: commonStrings(a.BackgroundOptions, b.BackgroundOptions),
+		OutputFormats: commonStrings(a.OutputFormats, b.OutputFormats), OutputCompression: commonBool(a.OutputCompression, b.OutputCompression),
+		MaxReferenceImages: MinimumLimit(a.MaxReferenceImages, b.MaxReferenceImages), MaxOutputCount: MinimumLimit(a.MaxOutputCount, b.MaxOutputCount),
+		InputFidelity: commonBool(a.InputFidelity, b.InputFidelity), InputFidelities: commonStrings(a.InputFidelities, b.InputFidelities),
 	}
+}
+
+// commonCustomImageSize narrows two custom dimension envelopes to bounds
+// valid on both routes. Missing specs or disjoint intervals return nil.
+func commonCustomImageSize(a, b *CustomImageSizeCapabilities) *CustomImageSizeCapabilities {
+	if a == nil || b == nil {
+		return nil
+	}
+	result := CustomImageSizeCapabilities{
+		AllowAuto:      a.AllowAuto && b.AllowAuto,
+		Step:           max(a.Step, b.Step),
+		MinWidth:       max(a.MinWidth, b.MinWidth),
+		MaxWidth:       minPositiveInt(a.MaxWidth, b.MaxWidth),
+		MinHeight:      max(a.MinHeight, b.MinHeight),
+		MaxHeight:      minPositiveInt(a.MaxHeight, b.MaxHeight),
+		MinPixels:      max(a.MinPixels, b.MinPixels),
+		MaxPixels:      minPositiveInt(a.MaxPixels, b.MaxPixels),
+		MaxAspectRatio: minPositiveFloat(a.MaxAspectRatio, b.MaxAspectRatio),
+	}
+	if err := validateCustomImageSize(&result); err != nil {
+		// Disjoint width, height, or area bounds leave no custom size executable on
+		// both routes, so omit custom_size from the shared intersection.
+		return nil
+	}
+	return &result
+}
+
+// minPositiveInt returns the smaller positive bound, treating zero as unset.
+func minPositiveInt(a, b int) int {
+	if a <= 0 {
+		return b
+	}
+	if b <= 0 || a < b {
+		return a
+	}
+	return b
+}
+
+// minPositiveFloat returns the smaller positive ratio, treating zero as unset.
+func minPositiveFloat(a, b float64) float64 {
+	if a <= 0 {
+		return b
+	}
+	if b <= 0 || a < b {
+		return a
+	}
+	return b
 }
 
 // commonStrings intersects known lists in the left input's order using new

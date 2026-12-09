@@ -23,6 +23,7 @@ func TestClassifyImageBillingTier(t *testing.T) {
 		{name: "long edge 1k", size: "1024X768", wantTier: "1K", wantOK: true},
 		{name: "long edge 2k", size: "1280x768", wantTier: "2K", wantOK: true},
 		{name: "long edge 4k", size: "2560x1600", wantTier: "4K", wantOK: true},
+		{name: "tier string 512", size: "512", wantTier: "512", wantOK: true},
 		{name: "tier string 1k", size: "1k", wantTier: "1K", wantOK: true},
 		{name: "empty", size: "", wantOK: false},
 		{name: "auto", size: "auto", wantOK: false},
@@ -113,4 +114,35 @@ func TestResolveImageBillingSize(t *testing.T) {
 			require.Equal(t, tt.wantBreakdown, got.Breakdown)
 		})
 	}
+}
+
+// TestDefaultImagePrice_512TierAnd1KFallback evaluates explicit 512 catalog
+// and configured image-card entries alongside entries that list only 1K and 2K.
+// Explicit 512 amounts must win first, and omitted 512 amounts must fall back to
+// 1K rather than borrowing the 2K default.
+func TestDefaultImagePrice_512TierAnd1KFallback(t *testing.T) {
+	price, ok := DefaultImagePrice(&CatalogModelPricing{
+		ImagePrices: MediaPrices{"512": 0.045, "1K": 0.067, "2K": 0.101},
+	}, "512")
+	require.True(t, ok)
+	require.InDelta(t, 0.045, price, 1e-12)
+
+	fallback, ok := DefaultImagePrice(&CatalogModelPricing{
+		ImagePrices: MediaPrices{"1K": 0.067, "2K": 0.101},
+	}, "512")
+	require.True(t, ok)
+	require.InDelta(t, 0.067, fallback, 1e-12)
+
+	oneK := 0.04
+	twoK := 0.08
+	cardResolved := &ResolvedPricing{
+		Mode: BillingModeImage,
+		RequestTiers: []PricingInterval{
+			{TierLabel: "1K", PerRequestPrice: &oneK},
+			{TierLabel: "2K", PerRequestPrice: &twoK},
+		},
+	}
+	cardPrice, ok := ConfiguredImageUnitPrice(cardResolved, "512")
+	require.True(t, ok)
+	require.InDelta(t, 0.04, cardPrice, 1e-12)
 }

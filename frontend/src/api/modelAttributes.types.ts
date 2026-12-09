@@ -23,19 +23,39 @@ export interface ParameterCondition {
   thinking?: boolean // Required thinking mode.
 }
 
+// CustomImageSizeCapabilities bounds arbitrary pixel dimensions accepted by models whose size
+// parameter takes WIDTHxHEIGHT strings.
+export interface CustomImageSizeCapabilities {
+  allow_auto?: boolean // Accepts the "auto" size keyword.
+  step?: number // Required pixel divisor per axis.
+  min_width?: number // Minimum width in pixels.
+  max_width?: number // Maximum width in pixels.
+  min_height?: number // Minimum height in pixels.
+  max_height?: number // Maximum height in pixels.
+  min_pixels?: number // Minimum width*height pixel area.
+  max_pixels?: number // Maximum width*height pixel area.
+  max_aspect_ratio?: number // Maximum major-to-minor edge ratio.
+}
+
 // MediaCapabilities describes supported media operations, output formats, and generation
 // limits.
 export interface MediaCapabilities {
   video_operations?: string[] // Supported video operations.
   video_parameters?: string[] // Supported video parameters.
-  image_sizes?: string[] // Supported image resolutions.
+  image_operations?: string[] // Supported image operations.
+  image_size_mode?: 'resolution_and_aspect' | 'pixel_presets' | 'custom_dimensions' // Image geometry mode.
+  image_sizes?: string[] // Supported image resolutions or pixel presets.
+  custom_size?: CustomImageSizeCapabilities // Custom pixel dimension bounds.
   aspect_ratios?: string[] // Supported aspect ratios.
   qualities?: string[] // Supported quality levels.
+  styles?: string[] // Supported style choices.
   background_options?: string[] // Supported background modes.
   output_formats?: string[] // Supported output formats.
+  output_compression?: boolean // Lossy output compression percentage support.
   max_reference_images?: number // Maximum reference images.
   max_output_count?: number // Maximum output count.
   input_fidelity?: boolean // Input fidelity support.
+  input_fidelities?: string[] // Selectable input fidelity levels.
 }
 
 // ModelAttributes describes known model capabilities, context limits, and conditional
@@ -54,6 +74,7 @@ export interface ModelAttributes {
   structured_output?: boolean // Structured output support.
   temperature?: boolean // Temperature parameter support.
   top_p?: boolean // Top-p parameter support.
+  default_reasoning_effort?: string // Declared default reasoning effort.
   reasoning_options?: ReasoningOption[] // Available reasoning controls.
   interleaved?:
     | true

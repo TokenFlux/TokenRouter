@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -30,6 +31,42 @@ import (
 // candidate and keeps the last decodable inline part as one zero-indexed
 // result; earlier decoded images and other candidates are omitted by this
 // creative-result selection rule.
+
+// These semantic failure categories classify HTTP 200 Gemini image responses
+// that return no decodable inline image due to safety blocks, recitation
+// blocks, text-only replies, or transient empty generation outcomes.
+const (
+	ImageSemanticContentPolicy  = "CONTENT_POLICY_BLOCKED"          // safety, prohibited content, blocklist, or SPII rejection
+	ImageSemanticRecitation     = "COPYRIGHT_OR_RECITATION_BLOCKED" // recitation or copyright/likeness restriction
+	ImageSemanticNoImage        = "MODEL_NO_IMAGE_RETURNED"         // NO_IMAGE finish reason or text-only model reply
+	ImageSemanticInvalidRequest = "INVALID_REQUEST_PARAMS"          // MAX_TOKENS, LANGUAGE, or malformed invocation finish reason
+	ImageSemanticTransient      = "UPSTREAM_UNAVAILABLE"            // transient IMAGE_OTHER failure eligible for provider failover
+)
+
+// ImageSemanticError describes a structured HTTP 200 Gemini generation outcome
+// that produced no decodable image.
+type ImageSemanticError struct {
+	// Category selects the normalized failure taxonomy; Reason preserves the raw
+	// upstream blockReason or finishReason token; Message holds any upstream
+	// explanation or text-only model response.
+	Category, Reason, Message string
+	// Retryable reports whether another provider or attempt should retry this
+	// outcome; safety, recitation, and no-image classifications remain false.
+	Retryable bool
+}
+
+// ImageExchangeResult pairs decoded image outputs with observed token usage and
+// upstream response metadata from one Gemini image attempt.
+type ImageExchangeResult struct {
+	Outputs      []upstream.ImageOutput // selected zero-indexed decoded image result
+	Usage        *upstream.TokenUsage   // extracted six-bucket Gemini usageMetadata counters
+	ModelVersion string                 // upstream modelVersion string when present
+	RequestID    string                 // upstream correlation header value when present
+	TargetURL    string                 // resolved outbound generation endpoint URL
+	StatusCode   int                    // observed HTTP response status code
+	Headers      http.Header            // cloned upstream HTTP response headers
+	ErrorBody    []byte                 // bounded response body retained on HTTP status >= 400
+}
 
 // ImageRequestInput supplies prompt text, generation controls, and decoded
 // reference-image bytes.
@@ -83,6 +120,23 @@ type ImageOptions struct {
 	Enter func() (func(), error) // optional image attempt registration
 }
 
+// Error formats the semantic failure category, raw reason, and message.
+func (e *ImageSemanticError) Error() string {
+	if e == nil {
+		return "gemini image semantic failure"
+	}
+	if e.Reason != "" && e.Message != "" {
+		return fmt.Sprintf("gemini image %s (%s): %s", strings.ToLower(e.Category), e.Reason, e.Message)
+	}
+	if e.Message != "" {
+		return fmt.Sprintf("gemini image %s: %s", strings.ToLower(e.Category), e.Message)
+	}
+	if e.Reason != "" {
+		return fmt.Sprintf("gemini image %s (%s)", strings.ToLower(e.Category), e.Reason)
+	}
+	return fmt.Sprintf("gemini image %s", strings.ToLower(e.Category))
+}
+
 // BuildImageRequest returns image generation parts with trimmed prompt/control
 // text and base64 reference data. Blank source MIME uses image/png, output
 // requests TEXT and IMAGE, and a nonblank thinking level adds controls with
@@ -123,8 +177,9 @@ func BuildImageRequest(input ImageRequestInput) wire.ImageGenerateRequest {
 }
 
 // ParseImageOutputs returns the last decodable inline part from the first
-// response candidate as one zero-indexed image. Callers supply a nonnil
-// httpError mapper for absent content or image results.
+// response candidate as one zero-indexed image. When no decodable image is
+// present, structured safety/recitation/no-image signals or text-only replies
+// return an *ImageSemanticError; unrecognized empty responses invoke httpError.
 //
 // Existing inlineData takes precedence over inline_data, while a blank MIME
 // spelling permits its alternate spelling or decoded MIME. Invalid or empty
@@ -134,38 +189,50 @@ func BuildImageRequest(input ImageRequestInput) wire.ImageGenerateRequest {
 // inline image observations.
 func ParseImageOutputs(body []byte, httpError func(int, string) error) ([]upstream.ImageOutput, error) {
 	parts := gjson.GetBytes(body, "candidates.0.content.parts")
-	if !parts.IsArray() || len(parts.Array()) == 0 {
-		return nil, httpError(http.StatusBadGateway, "gemini upstream returned no content parts")
-	}
-	outputs := make([]upstream.ImageOutput, 0, len(parts.Array()))
-	for _, part := range parts.Array() {
-		inline := part.Get("inlineData")
-		if !inline.Exists() {
-			inline = part.Get("inline_data")
+	var textParts []string
+	var outputs []upstream.ImageOutput
+	if parts.IsArray() && len(parts.Array()) > 0 {
+		outputs = make([]upstream.ImageOutput, 0, len(parts.Array()))
+		for _, part := range parts.Array() {
+			if !part.Get("thought").Bool() {
+				if txt := strings.TrimSpace(part.Get("text").String()); txt != "" {
+					textParts = append(textParts, txt)
+				}
+			}
+			inline := part.Get("inlineData")
+			if !inline.Exists() {
+				inline = part.Get("inline_data")
+			}
+			if !inline.Exists() {
+				continue
+			}
+			raw := strings.TrimSpace(inline.Get("data").String())
+			if raw == "" {
+				continue
+			}
+			// Skip an undecodable or empty inline source so a malformed later part
+			// cannot displace the last usable image already accepted from earlier parts.
+			decoded, err := upstream.DecodeBase64Image(raw)
+			if err != nil || len(decoded.Bytes) == 0 {
+				continue
+			}
+			mime := strings.TrimSpace(inline.Get("mimeType").String())
+			if mime == "" {
+				mime = strings.TrimSpace(inline.Get("mime_type").String())
+			}
+			if mime == "" {
+				mime = decoded.Mime
+			}
+			outputs = append(outputs, upstream.ImageOutput{Index: len(outputs), Bytes: decoded.Bytes, Mime: mime})
 		}
-		if !inline.Exists() {
-			continue
-		}
-		raw := strings.TrimSpace(inline.Get("data").String())
-		if raw == "" {
-			continue
-		}
-		// Skip an undecodable or empty inline source so a malformed later part
-		// cannot displace the last usable image already accepted from earlier parts.
-		decoded, err := upstream.DecodeBase64Image(raw)
-		if err != nil || len(decoded.Bytes) == 0 {
-			continue
-		}
-		mime := strings.TrimSpace(inline.Get("mimeType").String())
-		if mime == "" {
-			mime = strings.TrimSpace(inline.Get("mime_type").String())
-		}
-		if mime == "" {
-			mime = decoded.Mime
-		}
-		outputs = append(outputs, upstream.ImageOutput{Index: len(outputs), Bytes: decoded.Bytes, Mime: mime})
 	}
 	if len(outputs) == 0 {
+		if semanticErr := classifyMissingImageSemanticError(body, textParts); semanticErr != nil {
+			return nil, semanticErr
+		}
+		if !parts.IsArray() || len(parts.Array()) == 0 {
+			return nil, httpError(http.StatusBadGateway, "gemini upstream returned no content parts")
+		}
 		return nil, httpError(http.StatusBadGateway, "gemini upstream returned no image output")
 	}
 	// Select one creative result from the decoded part sequence and reset its
@@ -176,6 +243,102 @@ func ParseImageOutputs(body []byte, httpError func(int, string) error) ([]upstre
 		outputs[index].Index = index
 	}
 	return outputs, nil
+}
+
+// classifyMissingImageSemanticError inspects promptFeedback, candidate finish
+// reasons, and non-thought text parts when an HTTP 200 Gemini response contains
+// no decodable image. Nil is returned when no semantic signal is present so the
+// caller can treat the empty payload as an ordinary upstream 502 error.
+func classifyMissingImageSemanticError(body []byte, textParts []string) *ImageSemanticError {
+	joinedText := strings.TrimSpace(strings.Join(textParts, " "))
+	blockReason := strings.ToUpper(strings.TrimSpace(gjson.GetBytes(body, "promptFeedback.blockReason").String()))
+	blockMessage := strings.TrimSpace(gjson.GetBytes(body, "promptFeedback.blockReasonMessage").String())
+	if blockReason != "" && blockReason != "BLOCK_REASON_UNSPECIFIED" {
+		msg := blockMessage
+		if msg == "" {
+			msg = joinedText
+		}
+		return semanticErrorForReason(blockReason, msg)
+	}
+
+	finishReason := strings.ToUpper(strings.TrimSpace(gjson.GetBytes(body, "candidates.0.finishReason").String()))
+	finishMessage := strings.TrimSpace(gjson.GetBytes(body, "candidates.0.finishMessage").String())
+	msg := finishMessage
+	if msg == "" {
+		msg = joinedText
+	}
+	if finishReason != "" && finishReason != "FINISH_REASON_UNSPECIFIED" && finishReason != "STOP" {
+		return semanticErrorForReason(finishReason, msg)
+	}
+	if joinedText != "" {
+		return &ImageSemanticError{
+			Category:  ImageSemanticNoImage,
+			Reason:    finishReason,
+			Message:   joinedText,
+			Retryable: false,
+		}
+	}
+	return nil
+}
+
+// semanticErrorForReason maps an uppercase Gemini blockReason or finishReason
+// token and optional upstream detail text to an *ImageSemanticError.
+func semanticErrorForReason(reason, message string) *ImageSemanticError {
+	switch reason {
+	case "SAFETY", "IMAGE_SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "IMAGE_PROHIBITED_CONTENT":
+		return &ImageSemanticError{
+			Category:  ImageSemanticContentPolicy,
+			Reason:    reason,
+			Message:   message,
+			Retryable: false,
+		}
+	case "RECITATION", "IMAGE_RECITATION":
+		return &ImageSemanticError{
+			Category:  ImageSemanticRecitation,
+			Reason:    reason,
+			Message:   message,
+			Retryable: false,
+		}
+	case "NO_IMAGE":
+		return &ImageSemanticError{
+			Category:  ImageSemanticNoImage,
+			Reason:    reason,
+			Message:   message,
+			Retryable: false,
+		}
+	case "MAX_TOKENS", "LANGUAGE", "MALFORMED_FUNCTION_CALL":
+		return &ImageSemanticError{
+			Category:  ImageSemanticInvalidRequest,
+			Reason:    reason,
+			Message:   message,
+			Retryable: false,
+		}
+	case "IMAGE_OTHER", "OTHER":
+		// When the model returned explanatory refusal text under OTHER, keep it
+		// nonretryable as a no-image explanation; bare IMAGE_OTHER/OTHER without
+		// text remains retryable across sibling providers.
+		if message != "" && reason == "OTHER" {
+			return &ImageSemanticError{
+				Category:  ImageSemanticNoImage,
+				Reason:    reason,
+				Message:   message,
+				Retryable: false,
+			}
+		}
+		return &ImageSemanticError{
+			Category:  ImageSemanticTransient,
+			Reason:    reason,
+			Message:   message,
+			Retryable: true,
+		}
+	default:
+		return &ImageSemanticError{
+			Category:  ImageSemanticContentPolicy,
+			Reason:    reason,
+			Message:   message,
+			Retryable: false,
+		}
+	}
 }
 
 // GenerateImages selects an endpoint, authenticates the image request, and
@@ -190,16 +353,25 @@ func ParseImageOutputs(body []byte, httpError func(int, string) error) ([]upstre
 // response read precedes error-status mapping and optional OAuth unwrapping;
 // decoding then returns the final decodable image of the first candidate.
 func GenerateImages(ctx context.Context, request wire.ImageGenerateRequest, options ImageOptions) ([]upstream.ImageOutput, error) {
+	result, err := GenerateImagesDetailed(ctx, request, options)
+	return result.Outputs, err
+}
+
+// GenerateImagesDetailed executes one authenticated Gemini image exchange and
+// returns decoded image bytes alongside observed usageMetadata, modelVersion,
+// HTTP response headers, and any status >= 400 response body bytes.
+func GenerateImagesDetailed(ctx context.Context, request wire.ImageGenerateRequest, options ImageOptions) (ImageExchangeResult, error) {
+	var result ImageExchangeResult
 	if options.Enter != nil {
 		done, err := options.Enter()
 		if err != nil {
-			return nil, err
+			return result, err
 		}
 		defer done()
 	}
 	body, err := json.Marshal(request)
 	if err != nil {
-		return nil, err
+		return result, err
 	}
 
 	var targetURL string
@@ -211,7 +383,7 @@ func GenerateImages(ctx context.Context, request wire.ImageGenerateRequest, opti
 		// selected endpoint policy.
 		targetURL, err = options.VertexURL()
 		if err != nil {
-			return nil, options.Invalid("build vertex gemini url: %s", err.Error())
+			return result, options.Invalid("build vertex gemini url: %s", err.Error())
 		}
 	case options.Mode == OAuthCredential && projectID != "":
 		// Include the caller project and model alongside generation data for the
@@ -219,31 +391,31 @@ func GenerateImages(ctx context.Context, request wire.ImageGenerateRequest, opti
 		// request shape.
 		baseURL, validateErr := options.ValidateURL(codeassist.GeminiCliBaseURL)
 		if validateErr != nil {
-			return nil, options.HTTPError(0, validateErr.Error())
+			return result, options.HTTPError(0, validateErr.Error())
 		}
 		targetURL = strings.TrimRight(baseURL, "/") + "/v1internal:generateContent"
 		wrapped := map[string]any{"model": options.Model, "project": projectID}
 		var inner any
 		if err := json.Unmarshal(body, &inner); err != nil {
-			return nil, err
+			return result, err
 		}
 		wrapped["request"] = inner
 		body, err = json.Marshal(wrapped)
 		if err != nil {
-			return nil, err
+			return result, err
 		}
 	case options.Mode == APIKeyCredential:
 		apiKey := strings.TrimSpace(options.APIKey())
 		if apiKey == "" {
-			return nil, options.Invalid("gemini api_key not configured")
+			return result, options.Invalid("gemini api_key not configured")
 		}
 		baseURL, validateErr := options.ValidateGeminiBaseURL(options.BaseURL())
 		if validateErr != nil {
-			return nil, options.Invalid("gemini base url invalid: %s", validateErr.Error())
+			return result, options.Invalid("gemini base url invalid: %s", validateErr.Error())
 		}
 		targetURL, err = BuildGeminiAIStudioModelActionURL(baseURL, options.Model, "generateContent", false)
 		if err != nil {
-			return nil, options.Invalid("build gemini url: %s", err.Error())
+			return result, options.Invalid("build gemini url: %s", err.Error())
 		}
 	default:
 		// A remaining mode uses the REST endpoint builder and bearer authentication;
@@ -251,21 +423,22 @@ func GenerateImages(ctx context.Context, request wire.ImageGenerateRequest, opti
 		// to this technical operation.
 		baseURL, validateErr := options.ValidateGeminiBaseURL(options.BaseURL())
 		if validateErr != nil {
-			return nil, options.Invalid("gemini base url invalid: %s", validateErr.Error())
+			return result, options.Invalid("gemini base url invalid: %s", validateErr.Error())
 		}
 		targetURL, err = BuildGeminiAIStudioModelActionURL(baseURL, options.Model, "generateContent", false)
 		if err != nil {
-			return nil, options.Invalid("build gemini url: %s", err.Error())
+			return result, options.Invalid("build gemini url: %s", err.Error())
 		}
 	}
+	result.TargetURL = targetURL
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return result, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if err := applyImageAuth(ctx, req, options); err != nil {
-		return nil, err
+		return result, err
 	}
 	// Apply caller header handling after authentication so its allowed overrides
 	// can replace built-in values before the selected transport sends this
@@ -274,15 +447,28 @@ func GenerateImages(ctx context.Context, request wire.ImageGenerateRequest, opti
 
 	resp, err := options.Do(req)
 	if err != nil {
-		return nil, options.HTTPError(0, err.Error())
+		return result, options.HTTPError(0, err.Error())
 	}
 	defer func() { _ = resp.Body.Close() }()
+	result.StatusCode = resp.StatusCode
+	if resp.Header != nil {
+		result.Headers = resp.Header.Clone()
+		result.RequestID = strings.TrimSpace(resp.Header.Get("x-goog-request-id"))
+		if result.RequestID == "" {
+			result.RequestID = strings.TrimSpace(resp.Header.Get("x-request-id"))
+		}
+	}
 	respBody, err := upstream.ReadLimitedBody(resp.Body, 64<<20)
 	if err != nil {
-		return nil, options.HTTPError(0, err.Error())
+		return result, options.HTTPError(0, err.Error())
 	}
 	if resp.StatusCode >= 400 {
-		return nil, options.HTTPError(resp.StatusCode, options.ErrorMessage(respBody))
+		result.ErrorBody = respBody
+		msg := ""
+		if options.ErrorMessage != nil {
+			msg = options.ErrorMessage(respBody)
+		}
+		return result, options.HTTPError(resp.StatusCode, msg)
 	}
 	// Unwrap only the project-bearing OAuth response because that route used the
 	// internal envelope; REST and service-account responses already carry the
@@ -290,10 +476,14 @@ func GenerateImages(ctx context.Context, request wire.ImageGenerateRequest, opti
 	if options.Mode == OAuthCredential && projectID != "" {
 		respBody, err = UnwrapGeminiResponse(respBody)
 		if err != nil {
-			return nil, options.HTTPError(http.StatusBadGateway, err.Error())
+			return result, options.HTTPError(http.StatusBadGateway, err.Error())
 		}
 	}
-	return ParseImageOutputs(respBody, options.HTTPError)
+	result.Usage = ExtractGeminiUsage(respBody)
+	result.ModelVersion = strings.TrimSpace(gjson.GetBytes(respBody, "modelVersion").String())
+	outputs, parseErr := ParseImageOutputs(respBody, options.HTTPError)
+	result.Outputs = outputs
+	return result, parseErr
 }
 
 // applyImageAuth sets an API-key header or acquires a bearer token from the

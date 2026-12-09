@@ -22,6 +22,62 @@ import { apiClient } from './client'
 export type CreativeOperation = 'generate' | 'edit' | 'inpaint' | (string & {})
 
 /**
+ * CreativeSizeMode selects how geometry controls are presented and validated for
+ * one model route.
+ */
+export type CreativeSizeMode =
+  'resolution_and_aspect' | 'pixel_presets' | 'custom_dimensions' | (string & {})
+
+/**
+ * CreativePricingMode identifies whether a model route settles per image, per
+ * completed request, or from observed multimodal token counts.
+ */
+export type CreativePricingMode = 'image' | 'per_request' | 'token' | (string & {})
+
+/**
+ * CreativeCustomSizeSpec describes free-form pixel width and height limits for
+ * custom_dimensions models such as the GPT Image 2 family.
+ */
+export interface CreativeCustomSizeSpec {
+  allow_auto?: boolean // Permits the literal auto size selection.
+  step?: number // Required width and height pixel multiple.
+  min_width?: number // Minimum permitted width in pixels.
+  max_width?: number // Maximum permitted width in pixels.
+  min_height?: number // Minimum permitted height in pixels.
+  max_height?: number // Maximum permitted height in pixels.
+  min_pixels?: number // Minimum permitted width*height area.
+  max_pixels?: number // Maximum permitted width*height area.
+  max_aspect_ratio?: number // Maximum ratio between longer and shorter edges.
+}
+
+/**
+ * CreativeModelPricing summarizes user-effective group rates for fixed unit
+ * charges or per-million multimodal token rates.
+ */
+export interface CreativeModelPricing {
+  pricing_mode: CreativePricingMode // Active billing unit mode for this route.
+  unit_price?: number // Default USD price per image or per request.
+  image_prices?: Record<string, number> // Tier-keyed USD per-image rates.
+  input_price_per_1m?: number // USD per 1M text input tokens.
+  output_price_per_1m?: number // USD per 1M text or thinking output tokens.
+  image_input_price_per_1m?: number // USD per 1M reference/mask input tokens.
+  image_output_price_per_1m?: number // USD per 1M generated image output tokens.
+}
+
+/**
+ * CreativeRunTokenUsage reports observed or fallback six-bucket multimodal token
+ * counts on completed token-priced tasks.
+ */
+export interface CreativeRunTokenUsage {
+  input_tokens: number // Aggregate uncached prompt tokens.
+  output_tokens: number // Aggregate output tokens.
+  cache_read_tokens?: number // Aggregate cached prompt tokens.
+  image_input_tokens?: number // Image-modality subset of input tokens.
+  image_output_tokens?: number // Image-modality subset of output tokens.
+  image_cache_read_tokens?: number // Image-modality subset of cached tokens.
+}
+
+/**
  * CreativeNumericRange defines a server-advertised numeric capability's minimum,
  * maximum and allowed increment.
  */
@@ -33,16 +89,21 @@ export interface CreativeNumericRange {
 
 /**
  * CreativeModelOption combines a group-model identity with the server-advertised
- * generation choices. operations, image_sizes, aspect_ratios, qualities and
- * output_formats govern separate controls. Operation-specific output formats
- * override the legacy combined list; optional compression, background and thinking
- * fields extend those choices when available.
+ * generation choices. operations, size_mode, image_sizes, pixel_sizes,
+ * custom_size, aspect_ratios, qualities and output_formats govern separate
+ * controls. Operation-specific output formats override the legacy combined list;
+ * optional compression, style, input fidelity, background and thinking fields
+ * extend those choices when available.
  */
 export interface CreativeModelOption {
   group_id: string // Group record identifier.
   group_name: string // Recorded group name.
   model: string // Model identifier value.
+  display_name?: string // Human-readable catalog model title.
   operations: CreativeOperation[] // Supported image operations.
+  size_mode?: CreativeSizeMode // Geometry selection mode for this model.
+  pixel_sizes?: string[] // Discrete WxH presets or quick-pick options.
+  custom_size?: CreativeCustomSizeSpec | null // Free-dimension constraints when custom_dimensions.
   image_sizes: string[] // Supported image sizes.
   aspect_ratios: string[] // Supported aspect ratios.
   qualities: string[] // Supported quality options.
@@ -54,19 +115,24 @@ export interface CreativeModelOption {
    * older servers to retain their combined output_formats behavior.
    */
   output_formats_by_operation?: Record<string, string[]> // Formats per admitted operation.
+  supports_output_compression?: boolean // JPEG and WebP compression supported flag.
   /**
    * Compression bounds are optional capability metadata; callers offer
    * compression controls only when the model advertises usable bounds.
    */
   output_compression?: CreativeNumericRange | null // Advertised compression bounds.
   background_options?: string[] // Supported background options.
+  styles?: string[] // Supported image style choices (for example DALL-E 3).
+  input_fidelities?: string[] // Supported reference image fidelity levels.
   thinking_levels?: string[] // Supported thinking levels.
+  default_thinking_level?: string // Catalog default reasoning effort level.
   max_output_count?: number // Max output count.
   /**
    * The optional model-specific input count limits reference selection when
    * supplied; callers also enforce upload-size capability limits.
    */
   max_reference_images?: number // Max reference images.
+  pricing?: CreativeModelPricing | null // Unified image, per_request, or token quote.
 
   /**
    * The 512 display price applies when the model advertises that image size; it
@@ -156,6 +222,7 @@ export interface CreativeRun {
    */
   requested_model?: string // Recorded requested model.
   group_id: string // Group record identifier.
+  pricing_mode?: CreativePricingMode // Selected run billing mode.
   requested_output_count: number // Requested output count.
   image_size?: string // Recorded image size.
   aspect_ratio?: string // Recorded aspect ratio.
@@ -163,6 +230,7 @@ export interface CreativeRun {
   estimated_cost?: number // Estimated task cost.
   hold_amount?: number // Reserved task credit.
   actual_cost?: number | null // Actual deducted cost.
+  usage?: CreativeRunTokenUsage | null // Observed or fallback multimodal token counts.
   error_code?: string // Recorded error code.
   error_message?: string // Recorded error message.
   created_at?: number // Creation time, Unix seconds.

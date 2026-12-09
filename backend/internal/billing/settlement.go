@@ -273,6 +273,13 @@ type TaskFundsCommand struct {
 	// release. Fingerprinting uses its UTC RFC3339Nano representation; the
 	// reservation path can substitute current time for its Key write when zero.
 	ReservedAt time.Time // original reservation window instant
+	// ProviderID, ProviderType, and ProviderQuotaCost optionally attribute
+	// upstream provider quota consumption during task capture. They are excluded
+	// from task fingerprints so existing reservation, capture, and release replay
+	// digests remain stable across recovery attempts.
+	ProviderID        int64   // optional captured executing provider identifier
+	ProviderType      string  // optional captured executing provider type
+	ProviderQuotaCost float64 // optional USD provider quota increment
 }
 
 // TaskOveragePolicy determines how capture handles completed usage above reserved funds.
@@ -288,8 +295,9 @@ type TaskFundsResult struct {
 	// NewBalance and FrozenBalance are wallet observations returned by balance
 	// SQL. Empty or reconstructed replay results may omit both; consumers retain
 	// their prior wallet state when these pointers are nil.
-	NewBalance    *float64 // optional resulting wallet balance
-	FrozenBalance *float64 // optional resulting frozen balance
+	NewBalance    *float64            // optional resulting wallet balance
+	FrozenBalance *float64            // optional resulting frozen balance
+	QuotaState    *ProviderQuotaState // optional updated provider quota state
 	// HoldAmountUSD reports the summed source reservation for reserve and capture
 	// results. Empty release results can omit this amount even when wallet funds
 	// were returned.
@@ -667,8 +675,9 @@ func TotalTaskHoldAmount(cmd *TaskFundsCommand) float64 {
 
 // PlanTaskCapture builds retained task charges and subscription releases
 // without writing storage. Nil input returns an empty plan. Snapshot version
-// at least two with positive BaseAmountUSD delegates to per-source base
-// capture; other inputs use nonnegative ActualAmount as the monetary target.
+// at least two with positive BaseAmountUSD or ActualBaseAmountUSD delegates to
+// per-source base capture; other inputs use nonnegative ActualAmount as the
+// monetary target.
 //
 // Legacy capture visits positive subscription entries with IDs in supplied
 // order, keeping each amount up to the remaining charge and recording its
@@ -683,7 +692,7 @@ func PlanTaskCapture(cmd *TaskFundsCommand) (*TaskCapturePlan, error) {
 	if cmd == nil {
 		return plan, nil
 	}
-	if cmd.PricingSnapshotVersion >= 2 && cmd.BaseAmountUSD > 0 {
+	if cmd.PricingSnapshotVersion >= 2 && (cmd.BaseAmountUSD > 0 || cmd.ActualBaseAmountUSD > 0) {
 		return planTaskBaseAmountCapture(cmd)
 	}
 	// Negative completed costs retain no charge from the recorded monetary holds.

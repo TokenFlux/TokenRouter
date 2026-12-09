@@ -1,0 +1,163 @@
+package imageforward
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"io"
+	"mime"
+	"mime/multipart"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
+
+	"github.com/TokenFlux/TokenRouter/internal/creative"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
+)
+
+// request_builders_test.go verifies vendor-native image payload serialization
+// for OpenAI, Gemini, and Grok image protocols alongside URL-fallback output
+// decoding. Offline request assertions protect pixel geometry, output format,
+// compression, style, fidelity, and reasoning fields across protocol boundaries.
+
+// TestBuildOpenAIRequestPreservesNativeDimensionsCompressionStyleAndFidelity
+// constructs JSON generation and multipart edit/inpaint payloads across GPT
+// Image and DALL-E families. It verifies that custom pixel dimensions, auto
+// sizing, output formats, compression, style, input fidelity, and legacy
+// response_format fields serialize without lossy aspect-ratio remapping.
+func TestBuildOpenAIRequestPreservesNativeDimensionsCompressionStyleAndFidelity(t *testing.T) {
+	compression := 82
+	genRun := creative.CreativeRun{
+		Operation:        creative.CreativeOperationGenerate,
+		ImageSize:        "1920x1088",
+		ResponseMIMEType: "image/webp",
+	}
+	genPayload := creative.CreativeRunPayload{
+		Prompt:            "studio product render",
+		ImageSize:         "1920x1088",
+		OutputFormat:      "webp",
+		OutputCompression: &compression,
+		Quality:           "high",
+		Background:        "opaque",
+	}
+	body, contentType, err := BuildOpenAIRequest(genRun, genPayload, "gpt-image-2.5-flare")
+	require.NoError(t, err)
+	require.Equal(t, "application/json", contentType)
+	require.Equal(t, "1920x1088", gjson.GetBytes(body, "size").String())
+	require.Equal(t, "webp", gjson.GetBytes(body, "output_format").String())
+	require.EqualValues(t, 82, gjson.GetBytes(body, "output_compression").Int())
+	require.Equal(t, "high", gjson.GetBytes(body, "quality").String())
+	require.Equal(t, "opaque", gjson.GetBytes(body, "background").String())
+	require.False(t, gjson.GetBytes(body, "response_format").Exists())
+
+	dalleRun := creative.CreativeRun{
+		Operation: creative.CreativeOperationGenerate,
+		ImageSize: "1792x1024",
+	}
+	dallePayload := creative.CreativeRunPayload{
+		Prompt:  "watercolor mountains",
+		Quality: "hd",
+		Style:   "vivid",
+	}
+	dalleBody, _, err := BuildOpenAIRequest(dalleRun, dallePayload, "dall-e-3")
+	require.NoError(t, err)
+	require.Equal(t, "1792x1024", gjson.GetBytes(dalleBody, "size").String())
+	require.Equal(t, "b64_json", gjson.GetBytes(dalleBody, "response_format").String())
+	require.Equal(t, "vivid", gjson.GetBytes(dalleBody, "style").String())
+	require.False(t, gjson.GetBytes(dalleBody, "output_format").Exists())
+
+	editRun := creative.CreativeRun{
+		Operation:        creative.CreativeOperationInpaint,
+		ImageSize:        "auto",
+		ResponseMIMEType: "image/jpeg",
+	}
+	jpegComp := 90
+	editPayload := creative.CreativeRunPayload{
+		Prompt:            "replace background sky",
+		ImageSize:         "auto",
+		OutputFormat:      "jpeg",
+		OutputCompression: &jpegComp,
+		InputFidelity:     "high",
+		Sources:           []creative.CreativeInputImage{{Bytes: []byte("src"), Mime: "image/png"}},
+		Mask:              &creative.CreativeInputImage{Bytes: []byte("msk"), Mime: "image/png"},
+	}
+	mpBody, mpType, err := BuildOpenAIRequest(editRun, editPayload, "gpt-image-1.5")
+	require.NoError(t, err)
+	mediaType, params, err := mime.ParseMediaType(mpType)
+	require.NoError(t, err)
+	require.Equal(t, "multipart/form-data", mediaType)
+
+	fields := map[string]string{}
+	files := map[string]int{}
+	mr := multipart.NewReader(bytes.NewReader(mpBody), params["boundary"])
+	for {
+		part, nextErr := mr.NextPart()
+		if nextErr == io.EOF {
+			break
+		}
+		require.NoError(t, nextErr)
+		data, readErr := io.ReadAll(part)
+		require.NoError(t, readErr)
+		if part.FileName() != "" {
+			files[part.FormName()]++
+		} else {
+			fields[part.FormName()] = string(data)
+		}
+	}
+	require.Equal(t, 1, files["image"])
+	require.Equal(t, 1, files["mask"])
+	require.Equal(t, "auto", fields["size"])
+	require.Equal(t, "jpeg", fields["output_format"])
+	require.Equal(t, "90", fields["output_compression"])
+	require.Equal(t, "high", fields["input_fidelity"])
+}
+
+// TestBuildGeminiGrokAndOutputDecoding exercises Gemini cross-protocol pixel
+// geometry conversion, Grok multi-source edit payload construction, and OpenAI
+// temporary URL download backfilling. It protects cross-vendor fallback requests
+// and URL-only image responses from losing dimensions, reasoning levels, or
+// decoded image bytes.
+func TestBuildGeminiGrokAndOutputDecoding(t *testing.T) {
+	geminiReq := BuildGeminiRequest(
+		creative.CreativeRun{Operation: creative.CreativeOperationGenerate, ImageSize: "1536x1024"},
+		creative.CreativeRunPayload{Prompt: "sunset over lake", ThinkingLevel: "medium"},
+	)
+	require.NotNil(t, geminiReq.GenerationConfig.ImageConfig)
+	require.Equal(t, "1K", geminiReq.GenerationConfig.ImageConfig.ImageSize)
+	require.Equal(t, "3:2", geminiReq.GenerationConfig.ImageConfig.AspectRatio)
+	require.NotNil(t, geminiReq.GenerationConfig.ThinkingConfig)
+	require.Equal(t, "medium", geminiReq.GenerationConfig.ThinkingConfig.ThinkingLevel)
+
+	grokBody, endpoint, err := BuildGrokRequest(
+		creative.CreativeRun{Operation: creative.CreativeOperationEdit, ImageSize: "2K", AspectRatio: "16:9"},
+		creative.CreativeRunPayload{
+			Prompt:  "stylize",
+			Quality: "medium",
+			Sources: []creative.CreativeInputImage{
+				{Bytes: []byte("a"), Mime: "image/png"},
+				{Bytes: []byte("b"), Mime: "image/jpeg"},
+			},
+		},
+		"grok-imagine-image-2.0",
+	)
+	require.NoError(t, err)
+	require.Equal(t, grok.GrokMediaEndpointImagesEdits, endpoint)
+	require.Equal(t, "2k", gjson.GetBytes(grokBody, "resolution").String())
+	require.Equal(t, "16:9", gjson.GetBytes(grokBody, "aspect_ratio").String())
+	require.Equal(t, 2, len(gjson.GetBytes(grokBody, "images").Array()))
+
+	pngBytes := []byte("\x89PNG\r\n\x1a\ncontent")
+	outputs, err := ParseOpenAIShapedImageOutputs(
+		context.Background(),
+		[]byte(`{"data":[{"url":"https://cdn.example.com/result.png"}]}`),
+		func(_ context.Context, rawURL string) (string, error) {
+			require.True(t, strings.HasPrefix(rawURL, "https://cdn.example.com/"))
+			return base64.StdEncoding.EncodeToString(pngBytes), nil
+		},
+	)
+	require.NoError(t, err)
+	require.Len(t, outputs, 1)
+	require.Equal(t, pngBytes, outputs[0].Bytes)
+}

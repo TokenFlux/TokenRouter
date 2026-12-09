@@ -90,7 +90,7 @@ docker compose -f deploy/docker-compose.dev.yml up --build
 | 模块 | 核心边界与专项约束 |
 | --- | --- |
 | `plugin` | 核心可引用独立 SDK 的 manifest、索引与生成 proto 类型；go-plugin、gRPC、进程、包文件与测试宿主归适配或测试层；禁止核心引用 SDK 运行时与文件实现 |
-| `creative`、`batchimage` | 核心、HTTP、PostgreSQL、Redis 与平台适配层分角色门禁；`creative/provider/openai.go` 按单文件许可读取 `upstream/openai` 共享 Images 解析器；任务资金存储参与者不自启也不提交事务 |
+| `creative`、`batchimage` | 核心、HTTP、PostgreSQL、Redis 与平台适配层分角色门禁；创作台生图执行经 `app` 装配复用 `gateway/media` 与 `gateway/provider/imageforward`；任务资金存储参与者不自启也不提交事务 |
 | `billing` | PostgreSQL 与 Redis 适配层不互继承存储客户端权限；同连接资金参与和跨存储读取限定至具体文件与目标包；公告与用户读取直接使用 `identity` 数据 |
 | `identity`、`team`、`apikey` | 仅测试使用的私有转接放进匹配标签的 `_test.go`，生产代码不保留算法副本 |
 | `usage`、`audit`、`ops` | 用户、Key、团队用量 SQL 参与函数复用调用方连接（禁逐条查或分页后排序）；核心不依赖旧实体、Gin 或具体存储；`querycache` 与 `logevent` 按纯包约束；历史许可精确到文件与 import |

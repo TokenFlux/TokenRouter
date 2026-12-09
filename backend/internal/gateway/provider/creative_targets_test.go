@@ -95,7 +95,7 @@ func TestCreativeImageDownloadBinding(t *testing.T) {
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(image))}, nil
 		}},
 	}
-	encoded, err := targets.ForProvider(value).OpenAI.FetchImage(context.Background(), rawURL)
+	encoded, err := targets.ImageDownloader(value).FetchBase64(context.Background(), rawURL)
 	require.NoError(t, err)
 	require.Equal(t, base64.StdEncoding.EncodeToString(image), encoded)
 	require.Equal(t, 1, calls)
@@ -114,7 +114,7 @@ func TestCreativeImageDownloadRejectsUnsafeResults(t *testing.T) {
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("<html>not an image</html>"))}, nil
 		}},
 	}
-	fetch := targets.ForProvider(value).OpenAI.FetchImage
+	fetch := targets.ImageDownloader(value).FetchBase64
 	for _, raw := range []string{"https://127.0.0.1/image.png", "https://10.0.0.1/image.png", "https://[::1]/image.png", "file:///etc/passwd"} {
 		_, err := fetch(context.Background(), raw)
 		require.Error(t, err)

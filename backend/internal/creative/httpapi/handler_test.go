@@ -13,6 +13,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 )
 
+// handler_test.go verifies creative multipart upload limits, model-native
+// form-field parsing, and browser workspace header normalization.
 // Multipart limits are checked while file parts are consumed, before creative
 // submission begins. Handler scope tests separately exercise missing and
 // malformed workspace headers and confirm that an accepted UUID is normalized
@@ -74,4 +76,65 @@ func TestCreativeRunScopeFromRequest(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, creative.CreativeRunScope{UserID: 7, WorkspaceID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}, scope)
 	})
+}
+
+// TestParseCreativeCreateRunMultipartNativeControls submits custom dimensions,
+// JPEG compression, style, and reference fidelity fields in a multipart request.
+// It verifies normalized field decoding and confirms non-numeric integer fields
+// and raw response_mime_type overrides return CREATIVE_INVALID_PARAMS.
+func TestParseCreativeCreateRunMultipartNativeControls(t *testing.T) {
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	require.NoError(t, writer.WriteField("group_id", "88"))
+	require.NoError(t, writer.WriteField("model", "gpt-image-2.5"))
+	require.NoError(t, writer.WriteField("operation", "EDIT"))
+	require.NoError(t, writer.WriteField("prompt", "studio product shot"))
+	require.NoError(t, writer.WriteField("width", "1536"))
+	require.NoError(t, writer.WriteField("height", "1024"))
+	require.NoError(t, writer.WriteField("output_format", "WEBP"))
+	require.NoError(t, writer.WriteField("output_compression", "85"))
+	require.NoError(t, writer.WriteField("style", "NATURAL"))
+	require.NoError(t, writer.WriteField("input_fidelity", "HIGH"))
+	require.NoError(t, writer.Close())
+
+	req := httptest.NewRequest(http.MethodPost, "/creative/runs", &body)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = req
+
+	parsed, err := parseCreativeCreateRunMultipart(ctx, 1024, 2048)
+	require.NoError(t, err)
+	require.NotNil(t, parsed)
+	require.Equal(t, int64(88), parsed.GroupID)
+	require.Equal(t, "edit", parsed.Operation)
+	require.NotNil(t, parsed.Width)
+	require.Equal(t, 1536, *parsed.Width)
+	require.NotNil(t, parsed.Height)
+	require.Equal(t, 1024, *parsed.Height)
+	require.Equal(t, "webp", parsed.OutputFormat)
+	require.NotNil(t, parsed.OutputCompression)
+	require.Equal(t, 85, *parsed.OutputCompression)
+	require.Equal(t, "natural", parsed.Style)
+	require.Equal(t, "high", parsed.InputFidelity)
+
+	for _, invalidField := range [][2]string{
+		{"width", "wide"},
+		{"output_compression", "high"},
+		{"response_mime_type", "image/webp"},
+	} {
+		var badBody bytes.Buffer
+		badWriter := multipart.NewWriter(&badBody)
+		require.NoError(t, badWriter.WriteField("group_id", "88"))
+		require.NoError(t, badWriter.WriteField(invalidField[0], invalidField[1]))
+		require.NoError(t, badWriter.Close())
+
+		badReq := httptest.NewRequest(http.MethodPost, "/creative/runs", &badBody)
+		badReq.Header.Set("Content-Type", badWriter.FormDataContentType())
+		badCtx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		badCtx.Request = badReq
+
+		badParsed, badErr := parseCreativeCreateRunMultipart(badCtx, 1024, 2048)
+		require.Nil(t, badParsed)
+		require.ErrorIs(t, badErr, creative.ErrCreativeInvalidParams)
+	}
 }

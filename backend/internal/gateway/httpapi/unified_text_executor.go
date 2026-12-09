@@ -433,7 +433,7 @@ func nativeTextResult(value *forward.MessagesResult, endpoint string) *forward.O
 		RequestID: value.RequestID, UpstreamHeaders: value.UpstreamHeaders,
 		Model: value.Model, UpstreamModel: value.UpstreamModel, UpstreamEndpoint: endpoint,
 		NativeUsage:        &usage,
-		Usage:              openaiwire.ForwardUsage{InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CacheCreationInputTokens: usage.CacheCreationInputTokens, CacheReadInputTokens: usage.CacheReadInputTokens, ImageOutputTokens: usage.ImageOutputTokens},
+		Usage:              openaiwire.ForwardUsage{InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CacheCreationInputTokens: usage.CacheCreationInputTokens, CacheReadInputTokens: usage.CacheReadInputTokens, ImageInputTokens: usage.ImageInputTokens, ImageCacheReadTokens: usage.ImageCacheReadTokens, ImageOutputTokens: usage.ImageOutputTokens},
 		Stream:             value.Stream,
 		Duration:           value.Duration,
 		Timings:            value.Timings,

@@ -457,14 +457,10 @@ internal/upstream/zhipu/...`, Tests: ""},
 		{Scope: "internal/identity/provider", Imports: "golang.org/x/crypto/bcrypt", Files: "mcp_oauth_clients.go mcp_oauth_test.go"},
 		// Protocol acceptance uses migrated PostgreSQL and the production account reader on one connection pool.
 		{Scope: "internal/mcp/httpapi", Imports: "database/sql ent ent/runtime entgo.io/ent/dialect entgo.io/ent/dialect/sql github.com/modelcontextprotocol/go-sdk/auth github.com/modelcontextprotocol/go-sdk/oauthex internal/identity/postgres golang.org/x/oauth2", Files: "oauth_integration_test.go"},
-		// Creative's OpenAI adapter uses the shared native Images reader for mode
-		// conversion; adjacent creative files retain their existing dependency limits.
-		{Scope: "internal/creative", Imports: "internal/upstream/openai", Files: "provider/openai.go"},
-		{Scope: "internal/gateway", Imports: "internal/modelcatalog/testkit", Files: "httpapi/grok_media_execution_test.go httpapi/helpers_test.go provider/creative_catalog_test.go provider/googleforward/gemini_attempts_external_test.go provider/googleforward/helpers_external_test.go provider/grok_codec_test.go provider/model_attributes_test.go provider/model_qualification_test.go provider/selection/candidate_policy_test.go provider/selection/probes_test.go testkit/runtime_settings.go ws/httpapi/openai_ws_http_bridge_test.go"},
+		{Scope: "internal/gateway", Imports: "internal/modelcatalog/testkit", Files: "httpapi/grok_media_execution_test.go httpapi/helpers_test.go provider/creative_catalog_test.go provider/googleforward/gemini_attempts_external_test.go provider/googleforward/helpers_external_test.go provider/grok_codec_test.go provider/imageforward/runner_test.go provider/model_attributes_test.go provider/model_qualification_test.go provider/selection/candidate_policy_test.go provider/selection/probes_test.go testkit/runtime_settings.go ws/httpapi/openai_ws_http_bridge_test.go"},
 		// Timing observers and reviewed streaming/probe files inspect raw protocol JSON without authorizing ordinary domain packages.
 		{Scope: "internal/infra", Imports: "github.com/tidwall/gjson", Files: "telemetry/timing/events.go telemetry/timing/performance.go httpclient/response_body_test.go"},
 		{Scope: "internal/moderation", Imports: "github.com/tidwall/gjson", Files: "cyber.go input.go"},
-		{Scope: "internal/creative/provider", Imports: "github.com/tidwall/gjson", Files: "openai.go openai_test.go"},
 		{Scope: "internal/provider/provider", Imports: "github.com/tidwall/gjson", Files: "system_usage_stream.go system_usage_transport.go upstream_health.go codex_identity_test.go grok_quota_factory_test.go openai_test_execution_test.go"},
 		{Scope: "internal/provider/httpapi", Imports: "github.com/tidwall/gjson", Files: "provider_probe_scenario_test.go"},
 		{Scope: "internal/routing/httpapi", Imports: "github.com/tidwall/gjson", Files: "default_pricing_test.go"},
@@ -479,7 +475,7 @@ internal/upstream/zhipu/...`, Tests: ""},
 		// in the production or test files that consume them.
 		{Scope: "internal/modelcatalog", Imports: "internal/provider/modelrules", Files: "testkit/catalog.go"},
 		{Scope: "internal/gateway/provider", Imports: "internal/modelcatalog", Files: "selection/candidate_policy_test.go model_qualification_test.go model_display.go model_attributes.go responses_effort.go grok_codec_test.go model_attributes_test.go googleforward/gemini_attempts_external_test.go grokforward/contracts.go grokforward/responses.go modelidentity/thinking.go"},
-		{Scope: "internal/gateway/provider", Imports: "internal/modelcatalog/testkit", Files: "grok_codec_test.go model_attributes_test.go creative_catalog_test.go model_qualification_test.go selection/candidate_policy_test.go selection/probes_test.go googleforward/gemini_attempts_external_test.go googleforward/helpers_external_test.go"},
+		{Scope: "internal/gateway/provider", Imports: "internal/modelcatalog/testkit", Files: "grok_codec_test.go model_attributes_test.go creative_catalog_test.go imageforward/runner_test.go model_qualification_test.go selection/candidate_policy_test.go selection/probes_test.go googleforward/gemini_attempts_external_test.go googleforward/helpers_external_test.go"},
 		{Scope: "internal/provider/httpapi", Imports: "internal/modelcatalog/testkit", Files: "management_catalog_test.go provider_probe_scenario_test.go"},
 		// Token persistence tests round-trip real ciphertext through the migrated store and identity service.
 		{Scope: "internal/identity/postgres", Imports: "internal/infra/crypto", Files: "mcp_tokens_integration_test.go"},

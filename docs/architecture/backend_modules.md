@@ -112,6 +112,7 @@ backend/
 │   │   ├── provider/                                    组合提供商、路由、传输与平台执行的具体适配
 │   │   │   ├── googleforward/                           Gemini 与 Antigravity 请求准备和协议执行适配
 │   │   │   ├── grokforward/                             Grok 请求组合及 Responses 转换适配
+│   │   │   ├── imageforward/                            OpenAI、Gemini、Grok 生图请求构造、健康回写与错误诊断适配
 │   │   │   ├── messageforward/                          Anthropic Messages、计数和兼容协议执行适配
 │   │   │   ├── modelidentity/                           平台模型别名、推理身份和定价身份
 │   │   │   ├── openaiforward/                           OpenAI 兼容文本、透传及各协议单次执行适配

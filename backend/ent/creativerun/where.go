@@ -119,6 +119,26 @@ func RequestedModel(v string) predicate.CreativeRun {
 	return predicate.CreativeRun(sql.FieldEQ(FieldRequestedModel, v))
 }
 
+// PricingMode applies equality check predicate on the "pricing_mode" field. It's identical to PricingModeEQ.
+func PricingMode(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldPricingMode, v))
+}
+
+// BillingModel applies equality check predicate on the "billing_model" field. It's identical to BillingModelEQ.
+func BillingModel(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldBillingModel, v))
+}
+
+// UpstreamModel applies equality check predicate on the "upstream_model" field. It's identical to UpstreamModelEQ.
+func UpstreamModel(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldUpstreamModel, v))
+}
+
+// ServiceTier applies equality check predicate on the "service_tier" field. It's identical to ServiceTierEQ.
+func ServiceTier(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldServiceTier, v))
+}
+
 // Operation applies equality check predicate on the "operation" field. It's identical to OperationEQ.
 func Operation(v string) predicate.CreativeRun {
 	return predicate.CreativeRun(sql.FieldEQ(FieldOperation, v))
@@ -202,6 +222,41 @@ func BalanceRateMultiplier(v float64) predicate.CreativeRun {
 // PlanGroupRateMultiplierEnabled applies equality check predicate on the "plan_group_rate_multiplier_enabled" field. It's identical to PlanGroupRateMultiplierEnabledEQ.
 func PlanGroupRateMultiplierEnabled(v bool) predicate.CreativeRun {
 	return predicate.CreativeRun(sql.FieldEQ(FieldPlanGroupRateMultiplierEnabled, v))
+}
+
+// InputTokens applies equality check predicate on the "input_tokens" field. It's identical to InputTokensEQ.
+func InputTokens(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldInputTokens, v))
+}
+
+// OutputTokens applies equality check predicate on the "output_tokens" field. It's identical to OutputTokensEQ.
+func OutputTokens(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldOutputTokens, v))
+}
+
+// CacheReadTokens applies equality check predicate on the "cache_read_tokens" field. It's identical to CacheReadTokensEQ.
+func CacheReadTokens(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldCacheReadTokens, v))
+}
+
+// ImageInputTokens applies equality check predicate on the "image_input_tokens" field. It's identical to ImageInputTokensEQ.
+func ImageInputTokens(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldImageInputTokens, v))
+}
+
+// ImageOutputTokens applies equality check predicate on the "image_output_tokens" field. It's identical to ImageOutputTokensEQ.
+func ImageOutputTokens(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldImageOutputTokens, v))
+}
+
+// ImageCacheReadTokens applies equality check predicate on the "image_cache_read_tokens" field. It's identical to ImageCacheReadTokensEQ.
+func ImageCacheReadTokens(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldImageCacheReadTokens, v))
+}
+
+// ActualBaseAmountUsd applies equality check predicate on the "actual_base_amount_usd" field. It's identical to ActualBaseAmountUsdEQ.
+func ActualBaseAmountUsd(v float64) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldActualBaseAmountUsd, v))
 }
 
 // ErrorCode applies equality check predicate on the "error_code" field. It's identical to ErrorCodeEQ.
@@ -942,6 +997,266 @@ func RequestedModelEqualFold(v string) predicate.CreativeRun {
 // RequestedModelContainsFold applies the ContainsFold predicate on the "requested_model" field.
 func RequestedModelContainsFold(v string) predicate.CreativeRun {
 	return predicate.CreativeRun(sql.FieldContainsFold(FieldRequestedModel, v))
+}
+
+// PricingModeEQ applies the EQ predicate on the "pricing_mode" field.
+func PricingModeEQ(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldPricingMode, v))
+}
+
+// PricingModeNEQ applies the NEQ predicate on the "pricing_mode" field.
+func PricingModeNEQ(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNEQ(FieldPricingMode, v))
+}
+
+// PricingModeIn applies the In predicate on the "pricing_mode" field.
+func PricingModeIn(vs ...string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldIn(FieldPricingMode, vs...))
+}
+
+// PricingModeNotIn applies the NotIn predicate on the "pricing_mode" field.
+func PricingModeNotIn(vs ...string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNotIn(FieldPricingMode, vs...))
+}
+
+// PricingModeGT applies the GT predicate on the "pricing_mode" field.
+func PricingModeGT(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGT(FieldPricingMode, v))
+}
+
+// PricingModeGTE applies the GTE predicate on the "pricing_mode" field.
+func PricingModeGTE(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGTE(FieldPricingMode, v))
+}
+
+// PricingModeLT applies the LT predicate on the "pricing_mode" field.
+func PricingModeLT(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLT(FieldPricingMode, v))
+}
+
+// PricingModeLTE applies the LTE predicate on the "pricing_mode" field.
+func PricingModeLTE(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLTE(FieldPricingMode, v))
+}
+
+// PricingModeContains applies the Contains predicate on the "pricing_mode" field.
+func PricingModeContains(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldContains(FieldPricingMode, v))
+}
+
+// PricingModeHasPrefix applies the HasPrefix predicate on the "pricing_mode" field.
+func PricingModeHasPrefix(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldHasPrefix(FieldPricingMode, v))
+}
+
+// PricingModeHasSuffix applies the HasSuffix predicate on the "pricing_mode" field.
+func PricingModeHasSuffix(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldHasSuffix(FieldPricingMode, v))
+}
+
+// PricingModeEqualFold applies the EqualFold predicate on the "pricing_mode" field.
+func PricingModeEqualFold(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEqualFold(FieldPricingMode, v))
+}
+
+// PricingModeContainsFold applies the ContainsFold predicate on the "pricing_mode" field.
+func PricingModeContainsFold(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldContainsFold(FieldPricingMode, v))
+}
+
+// BillingModelEQ applies the EQ predicate on the "billing_model" field.
+func BillingModelEQ(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldBillingModel, v))
+}
+
+// BillingModelNEQ applies the NEQ predicate on the "billing_model" field.
+func BillingModelNEQ(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNEQ(FieldBillingModel, v))
+}
+
+// BillingModelIn applies the In predicate on the "billing_model" field.
+func BillingModelIn(vs ...string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldIn(FieldBillingModel, vs...))
+}
+
+// BillingModelNotIn applies the NotIn predicate on the "billing_model" field.
+func BillingModelNotIn(vs ...string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNotIn(FieldBillingModel, vs...))
+}
+
+// BillingModelGT applies the GT predicate on the "billing_model" field.
+func BillingModelGT(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGT(FieldBillingModel, v))
+}
+
+// BillingModelGTE applies the GTE predicate on the "billing_model" field.
+func BillingModelGTE(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGTE(FieldBillingModel, v))
+}
+
+// BillingModelLT applies the LT predicate on the "billing_model" field.
+func BillingModelLT(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLT(FieldBillingModel, v))
+}
+
+// BillingModelLTE applies the LTE predicate on the "billing_model" field.
+func BillingModelLTE(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLTE(FieldBillingModel, v))
+}
+
+// BillingModelContains applies the Contains predicate on the "billing_model" field.
+func BillingModelContains(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldContains(FieldBillingModel, v))
+}
+
+// BillingModelHasPrefix applies the HasPrefix predicate on the "billing_model" field.
+func BillingModelHasPrefix(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldHasPrefix(FieldBillingModel, v))
+}
+
+// BillingModelHasSuffix applies the HasSuffix predicate on the "billing_model" field.
+func BillingModelHasSuffix(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldHasSuffix(FieldBillingModel, v))
+}
+
+// BillingModelEqualFold applies the EqualFold predicate on the "billing_model" field.
+func BillingModelEqualFold(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEqualFold(FieldBillingModel, v))
+}
+
+// BillingModelContainsFold applies the ContainsFold predicate on the "billing_model" field.
+func BillingModelContainsFold(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldContainsFold(FieldBillingModel, v))
+}
+
+// UpstreamModelEQ applies the EQ predicate on the "upstream_model" field.
+func UpstreamModelEQ(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldUpstreamModel, v))
+}
+
+// UpstreamModelNEQ applies the NEQ predicate on the "upstream_model" field.
+func UpstreamModelNEQ(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNEQ(FieldUpstreamModel, v))
+}
+
+// UpstreamModelIn applies the In predicate on the "upstream_model" field.
+func UpstreamModelIn(vs ...string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldIn(FieldUpstreamModel, vs...))
+}
+
+// UpstreamModelNotIn applies the NotIn predicate on the "upstream_model" field.
+func UpstreamModelNotIn(vs ...string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNotIn(FieldUpstreamModel, vs...))
+}
+
+// UpstreamModelGT applies the GT predicate on the "upstream_model" field.
+func UpstreamModelGT(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGT(FieldUpstreamModel, v))
+}
+
+// UpstreamModelGTE applies the GTE predicate on the "upstream_model" field.
+func UpstreamModelGTE(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGTE(FieldUpstreamModel, v))
+}
+
+// UpstreamModelLT applies the LT predicate on the "upstream_model" field.
+func UpstreamModelLT(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLT(FieldUpstreamModel, v))
+}
+
+// UpstreamModelLTE applies the LTE predicate on the "upstream_model" field.
+func UpstreamModelLTE(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLTE(FieldUpstreamModel, v))
+}
+
+// UpstreamModelContains applies the Contains predicate on the "upstream_model" field.
+func UpstreamModelContains(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldContains(FieldUpstreamModel, v))
+}
+
+// UpstreamModelHasPrefix applies the HasPrefix predicate on the "upstream_model" field.
+func UpstreamModelHasPrefix(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldHasPrefix(FieldUpstreamModel, v))
+}
+
+// UpstreamModelHasSuffix applies the HasSuffix predicate on the "upstream_model" field.
+func UpstreamModelHasSuffix(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldHasSuffix(FieldUpstreamModel, v))
+}
+
+// UpstreamModelEqualFold applies the EqualFold predicate on the "upstream_model" field.
+func UpstreamModelEqualFold(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEqualFold(FieldUpstreamModel, v))
+}
+
+// UpstreamModelContainsFold applies the ContainsFold predicate on the "upstream_model" field.
+func UpstreamModelContainsFold(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldContainsFold(FieldUpstreamModel, v))
+}
+
+// ServiceTierEQ applies the EQ predicate on the "service_tier" field.
+func ServiceTierEQ(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldServiceTier, v))
+}
+
+// ServiceTierNEQ applies the NEQ predicate on the "service_tier" field.
+func ServiceTierNEQ(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNEQ(FieldServiceTier, v))
+}
+
+// ServiceTierIn applies the In predicate on the "service_tier" field.
+func ServiceTierIn(vs ...string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldIn(FieldServiceTier, vs...))
+}
+
+// ServiceTierNotIn applies the NotIn predicate on the "service_tier" field.
+func ServiceTierNotIn(vs ...string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNotIn(FieldServiceTier, vs...))
+}
+
+// ServiceTierGT applies the GT predicate on the "service_tier" field.
+func ServiceTierGT(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGT(FieldServiceTier, v))
+}
+
+// ServiceTierGTE applies the GTE predicate on the "service_tier" field.
+func ServiceTierGTE(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGTE(FieldServiceTier, v))
+}
+
+// ServiceTierLT applies the LT predicate on the "service_tier" field.
+func ServiceTierLT(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLT(FieldServiceTier, v))
+}
+
+// ServiceTierLTE applies the LTE predicate on the "service_tier" field.
+func ServiceTierLTE(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLTE(FieldServiceTier, v))
+}
+
+// ServiceTierContains applies the Contains predicate on the "service_tier" field.
+func ServiceTierContains(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldContains(FieldServiceTier, v))
+}
+
+// ServiceTierHasPrefix applies the HasPrefix predicate on the "service_tier" field.
+func ServiceTierHasPrefix(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldHasPrefix(FieldServiceTier, v))
+}
+
+// ServiceTierHasSuffix applies the HasSuffix predicate on the "service_tier" field.
+func ServiceTierHasSuffix(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldHasSuffix(FieldServiceTier, v))
+}
+
+// ServiceTierEqualFold applies the EqualFold predicate on the "service_tier" field.
+func ServiceTierEqualFold(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEqualFold(FieldServiceTier, v))
+}
+
+// ServiceTierContainsFold applies the ContainsFold predicate on the "service_tier" field.
+func ServiceTierContainsFold(v string) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldContainsFold(FieldServiceTier, v))
 }
 
 // OperationEQ applies the EQ predicate on the "operation" field.
@@ -1822,6 +2137,296 @@ func PlanGroupRateMultiplierEnabledEQ(v bool) predicate.CreativeRun {
 // PlanGroupRateMultiplierEnabledNEQ applies the NEQ predicate on the "plan_group_rate_multiplier_enabled" field.
 func PlanGroupRateMultiplierEnabledNEQ(v bool) predicate.CreativeRun {
 	return predicate.CreativeRun(sql.FieldNEQ(FieldPlanGroupRateMultiplierEnabled, v))
+}
+
+// InputTokensEQ applies the EQ predicate on the "input_tokens" field.
+func InputTokensEQ(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldInputTokens, v))
+}
+
+// InputTokensNEQ applies the NEQ predicate on the "input_tokens" field.
+func InputTokensNEQ(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNEQ(FieldInputTokens, v))
+}
+
+// InputTokensIn applies the In predicate on the "input_tokens" field.
+func InputTokensIn(vs ...int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldIn(FieldInputTokens, vs...))
+}
+
+// InputTokensNotIn applies the NotIn predicate on the "input_tokens" field.
+func InputTokensNotIn(vs ...int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNotIn(FieldInputTokens, vs...))
+}
+
+// InputTokensGT applies the GT predicate on the "input_tokens" field.
+func InputTokensGT(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGT(FieldInputTokens, v))
+}
+
+// InputTokensGTE applies the GTE predicate on the "input_tokens" field.
+func InputTokensGTE(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGTE(FieldInputTokens, v))
+}
+
+// InputTokensLT applies the LT predicate on the "input_tokens" field.
+func InputTokensLT(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLT(FieldInputTokens, v))
+}
+
+// InputTokensLTE applies the LTE predicate on the "input_tokens" field.
+func InputTokensLTE(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLTE(FieldInputTokens, v))
+}
+
+// OutputTokensEQ applies the EQ predicate on the "output_tokens" field.
+func OutputTokensEQ(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldOutputTokens, v))
+}
+
+// OutputTokensNEQ applies the NEQ predicate on the "output_tokens" field.
+func OutputTokensNEQ(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNEQ(FieldOutputTokens, v))
+}
+
+// OutputTokensIn applies the In predicate on the "output_tokens" field.
+func OutputTokensIn(vs ...int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldIn(FieldOutputTokens, vs...))
+}
+
+// OutputTokensNotIn applies the NotIn predicate on the "output_tokens" field.
+func OutputTokensNotIn(vs ...int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNotIn(FieldOutputTokens, vs...))
+}
+
+// OutputTokensGT applies the GT predicate on the "output_tokens" field.
+func OutputTokensGT(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGT(FieldOutputTokens, v))
+}
+
+// OutputTokensGTE applies the GTE predicate on the "output_tokens" field.
+func OutputTokensGTE(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGTE(FieldOutputTokens, v))
+}
+
+// OutputTokensLT applies the LT predicate on the "output_tokens" field.
+func OutputTokensLT(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLT(FieldOutputTokens, v))
+}
+
+// OutputTokensLTE applies the LTE predicate on the "output_tokens" field.
+func OutputTokensLTE(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLTE(FieldOutputTokens, v))
+}
+
+// CacheReadTokensEQ applies the EQ predicate on the "cache_read_tokens" field.
+func CacheReadTokensEQ(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldCacheReadTokens, v))
+}
+
+// CacheReadTokensNEQ applies the NEQ predicate on the "cache_read_tokens" field.
+func CacheReadTokensNEQ(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNEQ(FieldCacheReadTokens, v))
+}
+
+// CacheReadTokensIn applies the In predicate on the "cache_read_tokens" field.
+func CacheReadTokensIn(vs ...int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldIn(FieldCacheReadTokens, vs...))
+}
+
+// CacheReadTokensNotIn applies the NotIn predicate on the "cache_read_tokens" field.
+func CacheReadTokensNotIn(vs ...int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNotIn(FieldCacheReadTokens, vs...))
+}
+
+// CacheReadTokensGT applies the GT predicate on the "cache_read_tokens" field.
+func CacheReadTokensGT(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGT(FieldCacheReadTokens, v))
+}
+
+// CacheReadTokensGTE applies the GTE predicate on the "cache_read_tokens" field.
+func CacheReadTokensGTE(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGTE(FieldCacheReadTokens, v))
+}
+
+// CacheReadTokensLT applies the LT predicate on the "cache_read_tokens" field.
+func CacheReadTokensLT(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLT(FieldCacheReadTokens, v))
+}
+
+// CacheReadTokensLTE applies the LTE predicate on the "cache_read_tokens" field.
+func CacheReadTokensLTE(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLTE(FieldCacheReadTokens, v))
+}
+
+// ImageInputTokensEQ applies the EQ predicate on the "image_input_tokens" field.
+func ImageInputTokensEQ(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldImageInputTokens, v))
+}
+
+// ImageInputTokensNEQ applies the NEQ predicate on the "image_input_tokens" field.
+func ImageInputTokensNEQ(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNEQ(FieldImageInputTokens, v))
+}
+
+// ImageInputTokensIn applies the In predicate on the "image_input_tokens" field.
+func ImageInputTokensIn(vs ...int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldIn(FieldImageInputTokens, vs...))
+}
+
+// ImageInputTokensNotIn applies the NotIn predicate on the "image_input_tokens" field.
+func ImageInputTokensNotIn(vs ...int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNotIn(FieldImageInputTokens, vs...))
+}
+
+// ImageInputTokensGT applies the GT predicate on the "image_input_tokens" field.
+func ImageInputTokensGT(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGT(FieldImageInputTokens, v))
+}
+
+// ImageInputTokensGTE applies the GTE predicate on the "image_input_tokens" field.
+func ImageInputTokensGTE(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGTE(FieldImageInputTokens, v))
+}
+
+// ImageInputTokensLT applies the LT predicate on the "image_input_tokens" field.
+func ImageInputTokensLT(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLT(FieldImageInputTokens, v))
+}
+
+// ImageInputTokensLTE applies the LTE predicate on the "image_input_tokens" field.
+func ImageInputTokensLTE(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLTE(FieldImageInputTokens, v))
+}
+
+// ImageOutputTokensEQ applies the EQ predicate on the "image_output_tokens" field.
+func ImageOutputTokensEQ(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldImageOutputTokens, v))
+}
+
+// ImageOutputTokensNEQ applies the NEQ predicate on the "image_output_tokens" field.
+func ImageOutputTokensNEQ(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNEQ(FieldImageOutputTokens, v))
+}
+
+// ImageOutputTokensIn applies the In predicate on the "image_output_tokens" field.
+func ImageOutputTokensIn(vs ...int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldIn(FieldImageOutputTokens, vs...))
+}
+
+// ImageOutputTokensNotIn applies the NotIn predicate on the "image_output_tokens" field.
+func ImageOutputTokensNotIn(vs ...int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNotIn(FieldImageOutputTokens, vs...))
+}
+
+// ImageOutputTokensGT applies the GT predicate on the "image_output_tokens" field.
+func ImageOutputTokensGT(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGT(FieldImageOutputTokens, v))
+}
+
+// ImageOutputTokensGTE applies the GTE predicate on the "image_output_tokens" field.
+func ImageOutputTokensGTE(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGTE(FieldImageOutputTokens, v))
+}
+
+// ImageOutputTokensLT applies the LT predicate on the "image_output_tokens" field.
+func ImageOutputTokensLT(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLT(FieldImageOutputTokens, v))
+}
+
+// ImageOutputTokensLTE applies the LTE predicate on the "image_output_tokens" field.
+func ImageOutputTokensLTE(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLTE(FieldImageOutputTokens, v))
+}
+
+// ImageCacheReadTokensEQ applies the EQ predicate on the "image_cache_read_tokens" field.
+func ImageCacheReadTokensEQ(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldImageCacheReadTokens, v))
+}
+
+// ImageCacheReadTokensNEQ applies the NEQ predicate on the "image_cache_read_tokens" field.
+func ImageCacheReadTokensNEQ(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNEQ(FieldImageCacheReadTokens, v))
+}
+
+// ImageCacheReadTokensIn applies the In predicate on the "image_cache_read_tokens" field.
+func ImageCacheReadTokensIn(vs ...int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldIn(FieldImageCacheReadTokens, vs...))
+}
+
+// ImageCacheReadTokensNotIn applies the NotIn predicate on the "image_cache_read_tokens" field.
+func ImageCacheReadTokensNotIn(vs ...int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNotIn(FieldImageCacheReadTokens, vs...))
+}
+
+// ImageCacheReadTokensGT applies the GT predicate on the "image_cache_read_tokens" field.
+func ImageCacheReadTokensGT(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGT(FieldImageCacheReadTokens, v))
+}
+
+// ImageCacheReadTokensGTE applies the GTE predicate on the "image_cache_read_tokens" field.
+func ImageCacheReadTokensGTE(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGTE(FieldImageCacheReadTokens, v))
+}
+
+// ImageCacheReadTokensLT applies the LT predicate on the "image_cache_read_tokens" field.
+func ImageCacheReadTokensLT(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLT(FieldImageCacheReadTokens, v))
+}
+
+// ImageCacheReadTokensLTE applies the LTE predicate on the "image_cache_read_tokens" field.
+func ImageCacheReadTokensLTE(v int) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLTE(FieldImageCacheReadTokens, v))
+}
+
+// ActualBaseAmountUsdEQ applies the EQ predicate on the "actual_base_amount_usd" field.
+func ActualBaseAmountUsdEQ(v float64) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldEQ(FieldActualBaseAmountUsd, v))
+}
+
+// ActualBaseAmountUsdNEQ applies the NEQ predicate on the "actual_base_amount_usd" field.
+func ActualBaseAmountUsdNEQ(v float64) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNEQ(FieldActualBaseAmountUsd, v))
+}
+
+// ActualBaseAmountUsdIn applies the In predicate on the "actual_base_amount_usd" field.
+func ActualBaseAmountUsdIn(vs ...float64) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldIn(FieldActualBaseAmountUsd, vs...))
+}
+
+// ActualBaseAmountUsdNotIn applies the NotIn predicate on the "actual_base_amount_usd" field.
+func ActualBaseAmountUsdNotIn(vs ...float64) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNotIn(FieldActualBaseAmountUsd, vs...))
+}
+
+// ActualBaseAmountUsdGT applies the GT predicate on the "actual_base_amount_usd" field.
+func ActualBaseAmountUsdGT(v float64) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGT(FieldActualBaseAmountUsd, v))
+}
+
+// ActualBaseAmountUsdGTE applies the GTE predicate on the "actual_base_amount_usd" field.
+func ActualBaseAmountUsdGTE(v float64) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldGTE(FieldActualBaseAmountUsd, v))
+}
+
+// ActualBaseAmountUsdLT applies the LT predicate on the "actual_base_amount_usd" field.
+func ActualBaseAmountUsdLT(v float64) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLT(FieldActualBaseAmountUsd, v))
+}
+
+// ActualBaseAmountUsdLTE applies the LTE predicate on the "actual_base_amount_usd" field.
+func ActualBaseAmountUsdLTE(v float64) predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldLTE(FieldActualBaseAmountUsd, v))
+}
+
+// ActualBaseAmountUsdIsNil applies the IsNil predicate on the "actual_base_amount_usd" field.
+func ActualBaseAmountUsdIsNil() predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldIsNull(FieldActualBaseAmountUsd))
+}
+
+// ActualBaseAmountUsdNotNil applies the NotNil predicate on the "actual_base_amount_usd" field.
+func ActualBaseAmountUsdNotNil() predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNotNull(FieldActualBaseAmountUsd))
 }
 
 // ErrorCodeEQ applies the EQ predicate on the "error_code" field.

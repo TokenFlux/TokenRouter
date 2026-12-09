@@ -90,8 +90,13 @@ export interface LocalSettingRecord {
  */
 export interface LocalRunParams {
   outputFormat?: string // Submitted output format name.
+  outputCompression?: number | null // Submitted JPEG or WebP compression 0..100.
   frameCount?: number // Submitted animation frame count.
   frameDurationMS?: number // Submitted frame delay, milliseconds.
+  customWidth?: number | null // Submitted custom pixel width.
+  customHeight?: number | null // Submitted custom pixel height.
+  style?: string // Submitted image style option.
+  inputFidelity?: string // Submitted reference image fidelity level.
   runId: string // server run identifier
   optionKey: string // group_id::model selector key
   groupName: string // submitted group label

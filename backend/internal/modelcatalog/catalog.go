@@ -158,16 +158,19 @@ type sourceModel struct {
 	Provider      json.RawMessage    `json:"provider"`           // optional model-specific SDK declaration
 	Name          string             `json:"name"`               // catalog model display name
 	Canonical     string             `json:"canonical_model_id"` // declared public author identity
-	// Reasoning, ReasoningOptions, Interleaved, ToolCall, StructuredOutput,
-	// Temperature, and Attachment retain supplied false values and empty choices.
-	// Nil means the catalog has no declaration for that capability.
-	Reasoning        *bool              `json:"reasoning"`         // model reasoning capability flag
-	ReasoningOptions *[]ReasoningOption `json:"reasoning_options"` // configurable reasoning control declarations
-	Interleaved      *Interleaved       `json:"interleaved"`       // reasoning output format declaration
-	ToolCall         *bool              `json:"tool_call"`         // tool call capability flag
-	StructuredOutput *bool              `json:"structured_output"` // structured output capability flag
-	Temperature      *bool              `json:"temperature"`       // temperature parameter capability flag
-	Attachment       *bool              `json:"attachment"`        // attachment input capability flag
+	// Reasoning, DefaultReasoningEffort, ReasoningOptions, Interleaved, ToolCall,
+	// StructuredOutput, Temperature, Attachment, and Media retain supplied false
+	// values and empty choices. Nil means the catalog has no declaration for that
+	// capability.
+	Reasoning              *bool              `json:"reasoning"`                          // model reasoning capability flag
+	DefaultReasoningEffort *string            `json:"default_reasoning_effort,omitempty"` // default reasoning effort level
+	ReasoningOptions       *[]ReasoningOption `json:"reasoning_options"`                  // configurable reasoning control declarations
+	Interleaved            *Interleaved       `json:"interleaved"`                        // reasoning output format declaration
+	ToolCall               *bool              `json:"tool_call"`                          // tool call capability flag
+	StructuredOutput       *bool              `json:"structured_output"`                  // structured output capability flag
+	Temperature            *bool              `json:"temperature"`                        // temperature parameter capability flag
+	Attachment             *bool              `json:"attachment"`                         // attachment input capability flag
+	Media                  *MediaCapabilities `json:"media,omitempty"`                    // media generation parameter declarations
 	// Limit contains source token counts. entry converts zero limits to unknown
 	// attribute values and rejects negative limits before validating the record.
 	Limit struct {
@@ -499,18 +502,20 @@ func (m sourceModel) entry(id, provider string) (Entry, error) {
 		return &value
 	}
 	attrs := Attributes{
-		Context:          positive(m.Limit.Context),
-		InputLimit:       positive(m.Limit.Input),
-		OutputLimit:      positive(m.Limit.Output),
-		InputModalities:  m.Modalities.Input,
-		OutputModalities: m.Modalities.Output,
-		Reasoning:        m.Reasoning,
-		ReasoningOptions: m.ReasoningOptions,
-		Interleaved:      m.Interleaved,
-		ToolCall:         m.ToolCall,
-		StructuredOutput: m.StructuredOutput,
-		Temperature:      m.Temperature,
-		Attachment:       m.Attachment,
+		Context:                positive(m.Limit.Context),
+		InputLimit:             positive(m.Limit.Input),
+		OutputLimit:            positive(m.Limit.Output),
+		InputModalities:        m.Modalities.Input,
+		OutputModalities:       m.Modalities.Output,
+		Reasoning:              m.Reasoning,
+		DefaultReasoningEffort: m.DefaultReasoningEffort,
+		ReasoningOptions:       m.ReasoningOptions,
+		Interleaved:            m.Interleaved,
+		ToolCall:               m.ToolCall,
+		StructuredOutput:       m.StructuredOutput,
+		Temperature:            m.Temperature,
+		Attachment:             m.Attachment,
+		Media:                  m.Media,
 	}
 	if m.Name != "" {
 		attrs.DisplayName = &m.Name
@@ -736,6 +741,9 @@ func (v Publication) LookupRoute(service, author, model string) Entry {
 	if entry, exists := c.Lookup([]string{service + "/" + model}); exists && entry.Provider == service {
 		return entry
 	}
+	if entry, exists := c.Lookup([]string{model}); exists && entry.Provider == service {
+		return entry
+	}
 	// This service has no exact record for the model. Read public author
 	// metadata so limits from another provider's service cannot become this
 	// route's capabilities.
@@ -743,9 +751,6 @@ func (v Publication) LookupRoute(service, author, model string) Entry {
 		if entry, found := c.publicEntries[identity]; found {
 			return entry
 		}
-	}
-	if entry, found := c.Lookup([]string{model}); found && entry.Provider == service {
-		return entry
 	}
 	return Entry{}
 }

@@ -94,6 +94,7 @@
           :studio="studio"
           :guide="canvasRef?.guideKey ?? null"
           @generate="onGenerate"
+          @inspect-run="onInspectRun"
         />
       </div>
 
@@ -226,6 +227,15 @@ onClickOutside(settingsRef, () => {
  */
 function useExamplePrompt(key: (typeof EXAMPLE_PROMPT_KEYS)[number]): void {
   composerRef.value?.fillPrompt(t(`creative.empty.examples.${key}.prompt`))
+}
+
+/**
+ * onInspectRun opens the history sidebar directly to the requested failed or
+ * expired run from the composer status banner.
+ */
+function onInspectRun(runId: string): void {
+  historyOpen.value = true
+  historyRef.value?.openRun(runId)
 }
 
 /**

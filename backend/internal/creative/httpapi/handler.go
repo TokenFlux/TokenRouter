@@ -57,22 +57,27 @@ type CreativeHandler struct {
 // creativeCreateRunRequest retains parsed creative fields and uploaded image
 // buffers for submission.
 type creativeCreateRunRequest struct {
-	OutputFormat    string // requested output format name
-	FrameCount      *int   // requested animation frame count
-	FrameDurationMS *int   // requested frame delay milliseconds
-	GroupID         int64  // requested target group identifier
-	Model           string // requested public model name
-	Operation       string // normalized creative operation name
-	Prompt          string // trimmed multipart prompt text
+	OutputFormat      string // requested output format name
+	OutputCompression *int   // requested JPEG or WebP compression 0..100
+	FrameCount        *int   // requested animation frame count
+	FrameDurationMS   *int   // requested frame delay milliseconds
+	Width             *int   // requested custom pixel width
+	Height            *int   // requested custom pixel height
+	GroupID           int64  // requested target group identifier
+	Model             string // requested public model name
+	Operation         string // normalized creative operation name
+	Prompt            string // trimmed multipart prompt text
 	// source uploads in arrival order
 	SourceImages []creative.CreativeInputImage
 	// Mask keeps the last nonempty mask upload, while later empty parts leave
 	// that value present. Submission validation checks its operation and size.
 	Mask          *creative.CreativeInputImage // last nonempty mask upload
-	ImageSize     string                       // requested image size tier
+	ImageSize     string                       // requested image size tier or WxH token
 	AspectRatio   string                       // requested image aspect ratio
 	Quality       string                       // requested image quality option
 	Background    string                       // normalized background option name
+	Style         string                       // normalized style option name
+	InputFidelity string                       // normalized reference image fidelity name
 	ThinkingLevel string                       // normalized thinking level name
 }
 
@@ -226,18 +231,25 @@ func (h *CreativeHandler) CreateRun(c *gin.Context) {
 		return
 	}
 	got, err := h.service.CreateRun(c.Request.Context(), scope, creative.CreateCreativeRunParamsPublic{
-		OutputFormat: req.OutputFormat, FrameCount: req.FrameCount, FrameDurationMS: req.FrameDurationMS,
-		GroupID:       req.GroupID,
-		Model:         req.Model,
-		Operation:     req.Operation,
-		Prompt:        req.Prompt,
-		SourceImages:  req.SourceImages,
-		Mask:          req.Mask,
-		ImageSize:     req.ImageSize,
-		AspectRatio:   req.AspectRatio,
-		Quality:       req.Quality,
-		Background:    req.Background,
-		ThinkingLevel: req.ThinkingLevel,
+		OutputFormat:      req.OutputFormat,
+		OutputCompression: req.OutputCompression,
+		FrameCount:        req.FrameCount,
+		FrameDurationMS:   req.FrameDurationMS,
+		Width:             req.Width,
+		Height:            req.Height,
+		GroupID:           req.GroupID,
+		Model:             req.Model,
+		Operation:         req.Operation,
+		Prompt:            req.Prompt,
+		SourceImages:      req.SourceImages,
+		Mask:              req.Mask,
+		ImageSize:         req.ImageSize,
+		AspectRatio:       req.AspectRatio,
+		Quality:           req.Quality,
+		Background:        req.Background,
+		Style:             req.Style,
+		InputFidelity:     req.InputFidelity,
+		ThinkingLevel:     req.ThinkingLevel,
 	}, c.GetHeader("Idempotency-Key"))
 	if err != nil {
 		response.ErrorFrom(c, err)
@@ -368,22 +380,33 @@ func parseCreativeCreateRunMultipart(c *gin.Context, partLimit, totalInputLimit 
 			req.Quality = value
 		case "output_format":
 			req.OutputFormat = strings.ToLower(value)
-		case "frame_count", "frame_duration_ms":
+		case "frame_count", "frame_duration_ms", "output_compression", "width", "height":
 			number, err := strconv.Atoi(value)
 			if err != nil {
 				return nil, creative.ErrCreativeInvalidParams
 			}
-			if name == "frame_count" {
+			switch name {
+			case "frame_count":
 				req.FrameCount = &number
-			} else {
+			case "frame_duration_ms":
 				req.FrameDurationMS = &number
+			case "output_compression":
+				req.OutputCompression = &number
+			case "width":
+				req.Width = &number
+			case "height":
+				req.Height = &number
 			}
-		case "output_compression", "response_mime_type":
-			// Output MIME comes from verified provider bytes. Compression and
-			// response MIME overrides are not exposed by the creative input contract.
+		case "response_mime_type":
+			// Output MIME comes from verified provider bytes or normalized output_format.
+			// Raw response MIME overrides are rejected at the HTTP input boundary.
 			return nil, creative.ErrCreativeInvalidParams
 		case "background":
 			req.Background = strings.ToLower(value)
+		case "style":
+			req.Style = strings.ToLower(value)
+		case "input_fidelity":
+			req.InputFidelity = strings.ToLower(value)
 		case "thinking_level":
 			req.ThinkingLevel = strings.ToLower(value)
 		}

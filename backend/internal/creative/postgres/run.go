@@ -100,6 +100,8 @@ func (r *creativeRunRepository) CreateCreativeRun(ctx context.Context, params cr
 		SetPlatform(params.Platform).
 		SetModel(params.Model).
 		SetRequestedModel(params.RequestedModel).
+		SetPricingMode(creative.NormalizeCreativePricingMode(params.PricingMode)).
+		SetBillingModel(params.BillingModel).
 		SetOperation(params.Operation).
 		SetRequestedOutputCount(params.RequestedOutputCount).
 		SetImageSize(params.ImageSize).
@@ -844,6 +846,10 @@ func creativeRunEntityToService(entity *dbent.CreativeRun) *creative.CreativeRun
 		Platform:                    entity.Platform,
 		Model:                       entity.Model,
 		RequestedModel:              requestedModel,
+		PricingMode:                 creative.NormalizeCreativePricingMode(entity.PricingMode),
+		BillingModel:                entity.BillingModel,
+		UpstreamModel:               entity.UpstreamModel,
+		ServiceTier:                 entity.ServiceTier,
 		Operation:                   entity.Operation,
 		RequestedOutputCount:        entity.RequestedOutputCount,
 		ImageSize:                   entity.ImageSize,
@@ -865,6 +871,13 @@ func creativeRunEntityToService(entity *dbent.CreativeRun) *creative.CreativeRun
 		SubscriptionRateMultiplier:  entity.SubscriptionRateMultiplier,
 		BalanceRateMultiplier:       entity.BalanceRateMultiplier,
 		PlanGroupRateEnabled:        entity.PlanGroupRateMultiplierEnabled,
+		InputTokens:                 entity.InputTokens,
+		OutputTokens:                entity.OutputTokens,
+		CacheReadTokens:             entity.CacheReadTokens,
+		ImageInputTokens:            entity.ImageInputTokens,
+		ImageOutputTokens:           entity.ImageOutputTokens,
+		ImageCacheReadTokens:        entity.ImageCacheReadTokens,
+		ActualBaseAmountUSD:         entity.ActualBaseAmountUsd,
 		ErrorCode:                   entity.ErrorCode,
 		ErrorMessage:                entity.ErrorMessage,
 		ReleaseTargetStatus:         entity.ReleaseTargetStatus,

@@ -13956,6 +13956,10 @@ type CreativeRunMutation struct {
 	platform                            *string
 	model                               *string
 	requested_model                     *string
+	pricing_mode                        *string
+	billing_model                       *string
+	upstream_model                      *string
+	service_tier                        *string
 	operation                           *string
 	requested_output_count              *int
 	addrequested_output_count           *int
@@ -13983,6 +13987,20 @@ type CreativeRunMutation struct {
 	balance_rate_multiplier             *float64
 	addbalance_rate_multiplier          *float64
 	plan_group_rate_multiplier_enabled  *bool
+	input_tokens                        *int
+	addinput_tokens                     *int
+	output_tokens                       *int
+	addoutput_tokens                    *int
+	cache_read_tokens                   *int
+	addcache_read_tokens                *int
+	image_input_tokens                  *int
+	addimage_input_tokens               *int
+	image_output_tokens                 *int
+	addimage_output_tokens              *int
+	image_cache_read_tokens             *int
+	addimage_cache_read_tokens          *int
+	actual_base_amount_usd              *float64
+	addactual_base_amount_usd           *float64
 	error_code                          *string
 	error_message                       *string
 	release_target_status               *string
@@ -14719,6 +14737,150 @@ func (m *CreativeRunMutation) OldRequestedModel(ctx context.Context) (v string, 
 // ResetRequestedModel resets all changes to the "requested_model" field.
 func (m *CreativeRunMutation) ResetRequestedModel() {
 	m.requested_model = nil
+}
+
+// SetPricingMode sets the "pricing_mode" field.
+func (m *CreativeRunMutation) SetPricingMode(s string) {
+	m.pricing_mode = &s
+}
+
+// PricingMode returns the value of the "pricing_mode" field in the mutation.
+func (m *CreativeRunMutation) PricingMode() (r string, exists bool) {
+	v := m.pricing_mode
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPricingMode returns the old "pricing_mode" field's value of the CreativeRun entity.
+// If the CreativeRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreativeRunMutation) OldPricingMode(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPricingMode is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPricingMode requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPricingMode: %w", err)
+	}
+	return oldValue.PricingMode, nil
+}
+
+// ResetPricingMode resets all changes to the "pricing_mode" field.
+func (m *CreativeRunMutation) ResetPricingMode() {
+	m.pricing_mode = nil
+}
+
+// SetBillingModel sets the "billing_model" field.
+func (m *CreativeRunMutation) SetBillingModel(s string) {
+	m.billing_model = &s
+}
+
+// BillingModel returns the value of the "billing_model" field in the mutation.
+func (m *CreativeRunMutation) BillingModel() (r string, exists bool) {
+	v := m.billing_model
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldBillingModel returns the old "billing_model" field's value of the CreativeRun entity.
+// If the CreativeRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreativeRunMutation) OldBillingModel(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldBillingModel is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldBillingModel requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldBillingModel: %w", err)
+	}
+	return oldValue.BillingModel, nil
+}
+
+// ResetBillingModel resets all changes to the "billing_model" field.
+func (m *CreativeRunMutation) ResetBillingModel() {
+	m.billing_model = nil
+}
+
+// SetUpstreamModel sets the "upstream_model" field.
+func (m *CreativeRunMutation) SetUpstreamModel(s string) {
+	m.upstream_model = &s
+}
+
+// UpstreamModel returns the value of the "upstream_model" field in the mutation.
+func (m *CreativeRunMutation) UpstreamModel() (r string, exists bool) {
+	v := m.upstream_model
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUpstreamModel returns the old "upstream_model" field's value of the CreativeRun entity.
+// If the CreativeRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreativeRunMutation) OldUpstreamModel(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUpstreamModel is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUpstreamModel requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUpstreamModel: %w", err)
+	}
+	return oldValue.UpstreamModel, nil
+}
+
+// ResetUpstreamModel resets all changes to the "upstream_model" field.
+func (m *CreativeRunMutation) ResetUpstreamModel() {
+	m.upstream_model = nil
+}
+
+// SetServiceTier sets the "service_tier" field.
+func (m *CreativeRunMutation) SetServiceTier(s string) {
+	m.service_tier = &s
+}
+
+// ServiceTier returns the value of the "service_tier" field in the mutation.
+func (m *CreativeRunMutation) ServiceTier() (r string, exists bool) {
+	v := m.service_tier
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldServiceTier returns the old "service_tier" field's value of the CreativeRun entity.
+// If the CreativeRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreativeRunMutation) OldServiceTier(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldServiceTier is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldServiceTier requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldServiceTier: %w", err)
+	}
+	return oldValue.ServiceTier, nil
+}
+
+// ResetServiceTier resets all changes to the "service_tier" field.
+func (m *CreativeRunMutation) ResetServiceTier() {
+	m.service_tier = nil
 }
 
 // SetOperation sets the "operation" field.
@@ -15585,6 +15747,412 @@ func (m *CreativeRunMutation) ResetPlanGroupRateMultiplierEnabled() {
 	m.plan_group_rate_multiplier_enabled = nil
 }
 
+// SetInputTokens sets the "input_tokens" field.
+func (m *CreativeRunMutation) SetInputTokens(i int) {
+	m.input_tokens = &i
+	m.addinput_tokens = nil
+}
+
+// InputTokens returns the value of the "input_tokens" field in the mutation.
+func (m *CreativeRunMutation) InputTokens() (r int, exists bool) {
+	v := m.input_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldInputTokens returns the old "input_tokens" field's value of the CreativeRun entity.
+// If the CreativeRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreativeRunMutation) OldInputTokens(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldInputTokens is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldInputTokens requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldInputTokens: %w", err)
+	}
+	return oldValue.InputTokens, nil
+}
+
+// AddInputTokens adds i to the "input_tokens" field.
+func (m *CreativeRunMutation) AddInputTokens(i int) {
+	if m.addinput_tokens != nil {
+		*m.addinput_tokens += i
+	} else {
+		m.addinput_tokens = &i
+	}
+}
+
+// AddedInputTokens returns the value that was added to the "input_tokens" field in this mutation.
+func (m *CreativeRunMutation) AddedInputTokens() (r int, exists bool) {
+	v := m.addinput_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetInputTokens resets all changes to the "input_tokens" field.
+func (m *CreativeRunMutation) ResetInputTokens() {
+	m.input_tokens = nil
+	m.addinput_tokens = nil
+}
+
+// SetOutputTokens sets the "output_tokens" field.
+func (m *CreativeRunMutation) SetOutputTokens(i int) {
+	m.output_tokens = &i
+	m.addoutput_tokens = nil
+}
+
+// OutputTokens returns the value of the "output_tokens" field in the mutation.
+func (m *CreativeRunMutation) OutputTokens() (r int, exists bool) {
+	v := m.output_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOutputTokens returns the old "output_tokens" field's value of the CreativeRun entity.
+// If the CreativeRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreativeRunMutation) OldOutputTokens(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOutputTokens is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOutputTokens requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOutputTokens: %w", err)
+	}
+	return oldValue.OutputTokens, nil
+}
+
+// AddOutputTokens adds i to the "output_tokens" field.
+func (m *CreativeRunMutation) AddOutputTokens(i int) {
+	if m.addoutput_tokens != nil {
+		*m.addoutput_tokens += i
+	} else {
+		m.addoutput_tokens = &i
+	}
+}
+
+// AddedOutputTokens returns the value that was added to the "output_tokens" field in this mutation.
+func (m *CreativeRunMutation) AddedOutputTokens() (r int, exists bool) {
+	v := m.addoutput_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetOutputTokens resets all changes to the "output_tokens" field.
+func (m *CreativeRunMutation) ResetOutputTokens() {
+	m.output_tokens = nil
+	m.addoutput_tokens = nil
+}
+
+// SetCacheReadTokens sets the "cache_read_tokens" field.
+func (m *CreativeRunMutation) SetCacheReadTokens(i int) {
+	m.cache_read_tokens = &i
+	m.addcache_read_tokens = nil
+}
+
+// CacheReadTokens returns the value of the "cache_read_tokens" field in the mutation.
+func (m *CreativeRunMutation) CacheReadTokens() (r int, exists bool) {
+	v := m.cache_read_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCacheReadTokens returns the old "cache_read_tokens" field's value of the CreativeRun entity.
+// If the CreativeRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreativeRunMutation) OldCacheReadTokens(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCacheReadTokens is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCacheReadTokens requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCacheReadTokens: %w", err)
+	}
+	return oldValue.CacheReadTokens, nil
+}
+
+// AddCacheReadTokens adds i to the "cache_read_tokens" field.
+func (m *CreativeRunMutation) AddCacheReadTokens(i int) {
+	if m.addcache_read_tokens != nil {
+		*m.addcache_read_tokens += i
+	} else {
+		m.addcache_read_tokens = &i
+	}
+}
+
+// AddedCacheReadTokens returns the value that was added to the "cache_read_tokens" field in this mutation.
+func (m *CreativeRunMutation) AddedCacheReadTokens() (r int, exists bool) {
+	v := m.addcache_read_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetCacheReadTokens resets all changes to the "cache_read_tokens" field.
+func (m *CreativeRunMutation) ResetCacheReadTokens() {
+	m.cache_read_tokens = nil
+	m.addcache_read_tokens = nil
+}
+
+// SetImageInputTokens sets the "image_input_tokens" field.
+func (m *CreativeRunMutation) SetImageInputTokens(i int) {
+	m.image_input_tokens = &i
+	m.addimage_input_tokens = nil
+}
+
+// ImageInputTokens returns the value of the "image_input_tokens" field in the mutation.
+func (m *CreativeRunMutation) ImageInputTokens() (r int, exists bool) {
+	v := m.image_input_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldImageInputTokens returns the old "image_input_tokens" field's value of the CreativeRun entity.
+// If the CreativeRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreativeRunMutation) OldImageInputTokens(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldImageInputTokens is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldImageInputTokens requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldImageInputTokens: %w", err)
+	}
+	return oldValue.ImageInputTokens, nil
+}
+
+// AddImageInputTokens adds i to the "image_input_tokens" field.
+func (m *CreativeRunMutation) AddImageInputTokens(i int) {
+	if m.addimage_input_tokens != nil {
+		*m.addimage_input_tokens += i
+	} else {
+		m.addimage_input_tokens = &i
+	}
+}
+
+// AddedImageInputTokens returns the value that was added to the "image_input_tokens" field in this mutation.
+func (m *CreativeRunMutation) AddedImageInputTokens() (r int, exists bool) {
+	v := m.addimage_input_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetImageInputTokens resets all changes to the "image_input_tokens" field.
+func (m *CreativeRunMutation) ResetImageInputTokens() {
+	m.image_input_tokens = nil
+	m.addimage_input_tokens = nil
+}
+
+// SetImageOutputTokens sets the "image_output_tokens" field.
+func (m *CreativeRunMutation) SetImageOutputTokens(i int) {
+	m.image_output_tokens = &i
+	m.addimage_output_tokens = nil
+}
+
+// ImageOutputTokens returns the value of the "image_output_tokens" field in the mutation.
+func (m *CreativeRunMutation) ImageOutputTokens() (r int, exists bool) {
+	v := m.image_output_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldImageOutputTokens returns the old "image_output_tokens" field's value of the CreativeRun entity.
+// If the CreativeRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreativeRunMutation) OldImageOutputTokens(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldImageOutputTokens is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldImageOutputTokens requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldImageOutputTokens: %w", err)
+	}
+	return oldValue.ImageOutputTokens, nil
+}
+
+// AddImageOutputTokens adds i to the "image_output_tokens" field.
+func (m *CreativeRunMutation) AddImageOutputTokens(i int) {
+	if m.addimage_output_tokens != nil {
+		*m.addimage_output_tokens += i
+	} else {
+		m.addimage_output_tokens = &i
+	}
+}
+
+// AddedImageOutputTokens returns the value that was added to the "image_output_tokens" field in this mutation.
+func (m *CreativeRunMutation) AddedImageOutputTokens() (r int, exists bool) {
+	v := m.addimage_output_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetImageOutputTokens resets all changes to the "image_output_tokens" field.
+func (m *CreativeRunMutation) ResetImageOutputTokens() {
+	m.image_output_tokens = nil
+	m.addimage_output_tokens = nil
+}
+
+// SetImageCacheReadTokens sets the "image_cache_read_tokens" field.
+func (m *CreativeRunMutation) SetImageCacheReadTokens(i int) {
+	m.image_cache_read_tokens = &i
+	m.addimage_cache_read_tokens = nil
+}
+
+// ImageCacheReadTokens returns the value of the "image_cache_read_tokens" field in the mutation.
+func (m *CreativeRunMutation) ImageCacheReadTokens() (r int, exists bool) {
+	v := m.image_cache_read_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldImageCacheReadTokens returns the old "image_cache_read_tokens" field's value of the CreativeRun entity.
+// If the CreativeRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreativeRunMutation) OldImageCacheReadTokens(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldImageCacheReadTokens is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldImageCacheReadTokens requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldImageCacheReadTokens: %w", err)
+	}
+	return oldValue.ImageCacheReadTokens, nil
+}
+
+// AddImageCacheReadTokens adds i to the "image_cache_read_tokens" field.
+func (m *CreativeRunMutation) AddImageCacheReadTokens(i int) {
+	if m.addimage_cache_read_tokens != nil {
+		*m.addimage_cache_read_tokens += i
+	} else {
+		m.addimage_cache_read_tokens = &i
+	}
+}
+
+// AddedImageCacheReadTokens returns the value that was added to the "image_cache_read_tokens" field in this mutation.
+func (m *CreativeRunMutation) AddedImageCacheReadTokens() (r int, exists bool) {
+	v := m.addimage_cache_read_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetImageCacheReadTokens resets all changes to the "image_cache_read_tokens" field.
+func (m *CreativeRunMutation) ResetImageCacheReadTokens() {
+	m.image_cache_read_tokens = nil
+	m.addimage_cache_read_tokens = nil
+}
+
+// SetActualBaseAmountUsd sets the "actual_base_amount_usd" field.
+func (m *CreativeRunMutation) SetActualBaseAmountUsd(f float64) {
+	m.actual_base_amount_usd = &f
+	m.addactual_base_amount_usd = nil
+}
+
+// ActualBaseAmountUsd returns the value of the "actual_base_amount_usd" field in the mutation.
+func (m *CreativeRunMutation) ActualBaseAmountUsd() (r float64, exists bool) {
+	v := m.actual_base_amount_usd
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldActualBaseAmountUsd returns the old "actual_base_amount_usd" field's value of the CreativeRun entity.
+// If the CreativeRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreativeRunMutation) OldActualBaseAmountUsd(ctx context.Context) (v *float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldActualBaseAmountUsd is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldActualBaseAmountUsd requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldActualBaseAmountUsd: %w", err)
+	}
+	return oldValue.ActualBaseAmountUsd, nil
+}
+
+// AddActualBaseAmountUsd adds f to the "actual_base_amount_usd" field.
+func (m *CreativeRunMutation) AddActualBaseAmountUsd(f float64) {
+	if m.addactual_base_amount_usd != nil {
+		*m.addactual_base_amount_usd += f
+	} else {
+		m.addactual_base_amount_usd = &f
+	}
+}
+
+// AddedActualBaseAmountUsd returns the value that was added to the "actual_base_amount_usd" field in this mutation.
+func (m *CreativeRunMutation) AddedActualBaseAmountUsd() (r float64, exists bool) {
+	v := m.addactual_base_amount_usd
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearActualBaseAmountUsd clears the value of the "actual_base_amount_usd" field.
+func (m *CreativeRunMutation) ClearActualBaseAmountUsd() {
+	m.actual_base_amount_usd = nil
+	m.addactual_base_amount_usd = nil
+	m.clearedFields[creativerun.FieldActualBaseAmountUsd] = struct{}{}
+}
+
+// ActualBaseAmountUsdCleared returns if the "actual_base_amount_usd" field was cleared in this mutation.
+func (m *CreativeRunMutation) ActualBaseAmountUsdCleared() bool {
+	_, ok := m.clearedFields[creativerun.FieldActualBaseAmountUsd]
+	return ok
+}
+
+// ResetActualBaseAmountUsd resets all changes to the "actual_base_amount_usd" field.
+func (m *CreativeRunMutation) ResetActualBaseAmountUsd() {
+	m.actual_base_amount_usd = nil
+	m.addactual_base_amount_usd = nil
+	delete(m.clearedFields, creativerun.FieldActualBaseAmountUsd)
+}
+
 // SetErrorCode sets the "error_code" field.
 func (m *CreativeRunMutation) SetErrorCode(s string) {
 	m.error_code = &s
@@ -16343,7 +16911,7 @@ func (m *CreativeRunMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *CreativeRunMutation) Fields() []string {
-	fields := make([]string, 0, 46)
+	fields := make([]string, 0, 57)
 	if m.created_at != nil {
 		fields = append(fields, creativerun.FieldCreatedAt)
 	}
@@ -16382,6 +16950,18 @@ func (m *CreativeRunMutation) Fields() []string {
 	}
 	if m.requested_model != nil {
 		fields = append(fields, creativerun.FieldRequestedModel)
+	}
+	if m.pricing_mode != nil {
+		fields = append(fields, creativerun.FieldPricingMode)
+	}
+	if m.billing_model != nil {
+		fields = append(fields, creativerun.FieldBillingModel)
+	}
+	if m.upstream_model != nil {
+		fields = append(fields, creativerun.FieldUpstreamModel)
+	}
+	if m.service_tier != nil {
+		fields = append(fields, creativerun.FieldServiceTier)
 	}
 	if m.operation != nil {
 		fields = append(fields, creativerun.FieldOperation)
@@ -16436,6 +17016,27 @@ func (m *CreativeRunMutation) Fields() []string {
 	}
 	if m.plan_group_rate_multiplier_enabled != nil {
 		fields = append(fields, creativerun.FieldPlanGroupRateMultiplierEnabled)
+	}
+	if m.input_tokens != nil {
+		fields = append(fields, creativerun.FieldInputTokens)
+	}
+	if m.output_tokens != nil {
+		fields = append(fields, creativerun.FieldOutputTokens)
+	}
+	if m.cache_read_tokens != nil {
+		fields = append(fields, creativerun.FieldCacheReadTokens)
+	}
+	if m.image_input_tokens != nil {
+		fields = append(fields, creativerun.FieldImageInputTokens)
+	}
+	if m.image_output_tokens != nil {
+		fields = append(fields, creativerun.FieldImageOutputTokens)
+	}
+	if m.image_cache_read_tokens != nil {
+		fields = append(fields, creativerun.FieldImageCacheReadTokens)
+	}
+	if m.actual_base_amount_usd != nil {
+		fields = append(fields, creativerun.FieldActualBaseAmountUsd)
 	}
 	if m.error_code != nil {
 		fields = append(fields, creativerun.FieldErrorCode)
@@ -16516,6 +17117,14 @@ func (m *CreativeRunMutation) Field(name string) (ent.Value, bool) {
 		return m.Model()
 	case creativerun.FieldRequestedModel:
 		return m.RequestedModel()
+	case creativerun.FieldPricingMode:
+		return m.PricingMode()
+	case creativerun.FieldBillingModel:
+		return m.BillingModel()
+	case creativerun.FieldUpstreamModel:
+		return m.UpstreamModel()
+	case creativerun.FieldServiceTier:
+		return m.ServiceTier()
 	case creativerun.FieldOperation:
 		return m.Operation()
 	case creativerun.FieldRequestedOutputCount:
@@ -16552,6 +17161,20 @@ func (m *CreativeRunMutation) Field(name string) (ent.Value, bool) {
 		return m.BalanceRateMultiplier()
 	case creativerun.FieldPlanGroupRateMultiplierEnabled:
 		return m.PlanGroupRateMultiplierEnabled()
+	case creativerun.FieldInputTokens:
+		return m.InputTokens()
+	case creativerun.FieldOutputTokens:
+		return m.OutputTokens()
+	case creativerun.FieldCacheReadTokens:
+		return m.CacheReadTokens()
+	case creativerun.FieldImageInputTokens:
+		return m.ImageInputTokens()
+	case creativerun.FieldImageOutputTokens:
+		return m.ImageOutputTokens()
+	case creativerun.FieldImageCacheReadTokens:
+		return m.ImageCacheReadTokens()
+	case creativerun.FieldActualBaseAmountUsd:
+		return m.ActualBaseAmountUsd()
 	case creativerun.FieldErrorCode:
 		return m.ErrorCode()
 	case creativerun.FieldErrorMessage:
@@ -16617,6 +17240,14 @@ func (m *CreativeRunMutation) OldField(ctx context.Context, name string) (ent.Va
 		return m.OldModel(ctx)
 	case creativerun.FieldRequestedModel:
 		return m.OldRequestedModel(ctx)
+	case creativerun.FieldPricingMode:
+		return m.OldPricingMode(ctx)
+	case creativerun.FieldBillingModel:
+		return m.OldBillingModel(ctx)
+	case creativerun.FieldUpstreamModel:
+		return m.OldUpstreamModel(ctx)
+	case creativerun.FieldServiceTier:
+		return m.OldServiceTier(ctx)
 	case creativerun.FieldOperation:
 		return m.OldOperation(ctx)
 	case creativerun.FieldRequestedOutputCount:
@@ -16653,6 +17284,20 @@ func (m *CreativeRunMutation) OldField(ctx context.Context, name string) (ent.Va
 		return m.OldBalanceRateMultiplier(ctx)
 	case creativerun.FieldPlanGroupRateMultiplierEnabled:
 		return m.OldPlanGroupRateMultiplierEnabled(ctx)
+	case creativerun.FieldInputTokens:
+		return m.OldInputTokens(ctx)
+	case creativerun.FieldOutputTokens:
+		return m.OldOutputTokens(ctx)
+	case creativerun.FieldCacheReadTokens:
+		return m.OldCacheReadTokens(ctx)
+	case creativerun.FieldImageInputTokens:
+		return m.OldImageInputTokens(ctx)
+	case creativerun.FieldImageOutputTokens:
+		return m.OldImageOutputTokens(ctx)
+	case creativerun.FieldImageCacheReadTokens:
+		return m.OldImageCacheReadTokens(ctx)
+	case creativerun.FieldActualBaseAmountUsd:
+		return m.OldActualBaseAmountUsd(ctx)
 	case creativerun.FieldErrorCode:
 		return m.OldErrorCode(ctx)
 	case creativerun.FieldErrorMessage:
@@ -16783,6 +17428,34 @@ func (m *CreativeRunMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetRequestedModel(v)
 		return nil
+	case creativerun.FieldPricingMode:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPricingMode(v)
+		return nil
+	case creativerun.FieldBillingModel:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetBillingModel(v)
+		return nil
+	case creativerun.FieldUpstreamModel:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUpstreamModel(v)
+		return nil
+	case creativerun.FieldServiceTier:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetServiceTier(v)
+		return nil
 	case creativerun.FieldOperation:
 		v, ok := value.(string)
 		if !ok {
@@ -16908,6 +17581,55 @@ func (m *CreativeRunMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetPlanGroupRateMultiplierEnabled(v)
+		return nil
+	case creativerun.FieldInputTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetInputTokens(v)
+		return nil
+	case creativerun.FieldOutputTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOutputTokens(v)
+		return nil
+	case creativerun.FieldCacheReadTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCacheReadTokens(v)
+		return nil
+	case creativerun.FieldImageInputTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetImageInputTokens(v)
+		return nil
+	case creativerun.FieldImageOutputTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetImageOutputTokens(v)
+		return nil
+	case creativerun.FieldImageCacheReadTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetImageCacheReadTokens(v)
+		return nil
+	case creativerun.FieldActualBaseAmountUsd:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetActualBaseAmountUsd(v)
 		return nil
 	case creativerun.FieldErrorCode:
 		v, ok := value.(string)
@@ -17064,6 +17786,27 @@ func (m *CreativeRunMutation) AddedFields() []string {
 	if m.addbalance_rate_multiplier != nil {
 		fields = append(fields, creativerun.FieldBalanceRateMultiplier)
 	}
+	if m.addinput_tokens != nil {
+		fields = append(fields, creativerun.FieldInputTokens)
+	}
+	if m.addoutput_tokens != nil {
+		fields = append(fields, creativerun.FieldOutputTokens)
+	}
+	if m.addcache_read_tokens != nil {
+		fields = append(fields, creativerun.FieldCacheReadTokens)
+	}
+	if m.addimage_input_tokens != nil {
+		fields = append(fields, creativerun.FieldImageInputTokens)
+	}
+	if m.addimage_output_tokens != nil {
+		fields = append(fields, creativerun.FieldImageOutputTokens)
+	}
+	if m.addimage_cache_read_tokens != nil {
+		fields = append(fields, creativerun.FieldImageCacheReadTokens)
+	}
+	if m.addactual_base_amount_usd != nil {
+		fields = append(fields, creativerun.FieldActualBaseAmountUsd)
+	}
 	if m.addattempt_count != nil {
 		fields = append(fields, creativerun.FieldAttemptCount)
 	}
@@ -17112,6 +17855,20 @@ func (m *CreativeRunMutation) AddedField(name string) (ent.Value, bool) {
 		return m.AddedSubscriptionRateMultiplier()
 	case creativerun.FieldBalanceRateMultiplier:
 		return m.AddedBalanceRateMultiplier()
+	case creativerun.FieldInputTokens:
+		return m.AddedInputTokens()
+	case creativerun.FieldOutputTokens:
+		return m.AddedOutputTokens()
+	case creativerun.FieldCacheReadTokens:
+		return m.AddedCacheReadTokens()
+	case creativerun.FieldImageInputTokens:
+		return m.AddedImageInputTokens()
+	case creativerun.FieldImageOutputTokens:
+		return m.AddedImageOutputTokens()
+	case creativerun.FieldImageCacheReadTokens:
+		return m.AddedImageCacheReadTokens()
+	case creativerun.FieldActualBaseAmountUsd:
+		return m.AddedActualBaseAmountUsd()
 	case creativerun.FieldAttemptCount:
 		return m.AddedAttemptCount()
 	case creativerun.FieldSettlementAttemptCount:
@@ -17227,6 +17984,55 @@ func (m *CreativeRunMutation) AddField(name string, value ent.Value) error {
 		}
 		m.AddBalanceRateMultiplier(v)
 		return nil
+	case creativerun.FieldInputTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddInputTokens(v)
+		return nil
+	case creativerun.FieldOutputTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddOutputTokens(v)
+		return nil
+	case creativerun.FieldCacheReadTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddCacheReadTokens(v)
+		return nil
+	case creativerun.FieldImageInputTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddImageInputTokens(v)
+		return nil
+	case creativerun.FieldImageOutputTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddImageOutputTokens(v)
+		return nil
+	case creativerun.FieldImageCacheReadTokens:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddImageCacheReadTokens(v)
+		return nil
+	case creativerun.FieldActualBaseAmountUsd:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddActualBaseAmountUsd(v)
+		return nil
 	case creativerun.FieldAttemptCount:
 		v, ok := value.(int)
 		if !ok {
@@ -17277,6 +18083,9 @@ func (m *CreativeRunMutation) ClearedFields() []string {
 	}
 	if m.FieldCleared(creativerun.FieldActualCost) {
 		fields = append(fields, creativerun.FieldActualCost)
+	}
+	if m.FieldCleared(creativerun.FieldActualBaseAmountUsd) {
+		fields = append(fields, creativerun.FieldActualBaseAmountUsd)
 	}
 	if m.FieldCleared(creativerun.FieldErrorCode) {
 		fields = append(fields, creativerun.FieldErrorCode)
@@ -17330,6 +18139,9 @@ func (m *CreativeRunMutation) ClearField(name string) error {
 		return nil
 	case creativerun.FieldActualCost:
 		m.ClearActualCost()
+		return nil
+	case creativerun.FieldActualBaseAmountUsd:
+		m.ClearActualBaseAmountUsd()
 		return nil
 	case creativerun.FieldErrorCode:
 		m.ClearErrorCode()
@@ -17402,6 +18214,18 @@ func (m *CreativeRunMutation) ResetField(name string) error {
 	case creativerun.FieldRequestedModel:
 		m.ResetRequestedModel()
 		return nil
+	case creativerun.FieldPricingMode:
+		m.ResetPricingMode()
+		return nil
+	case creativerun.FieldBillingModel:
+		m.ResetBillingModel()
+		return nil
+	case creativerun.FieldUpstreamModel:
+		m.ResetUpstreamModel()
+		return nil
+	case creativerun.FieldServiceTier:
+		m.ResetServiceTier()
+		return nil
 	case creativerun.FieldOperation:
 		m.ResetOperation()
 		return nil
@@ -17455,6 +18279,27 @@ func (m *CreativeRunMutation) ResetField(name string) error {
 		return nil
 	case creativerun.FieldPlanGroupRateMultiplierEnabled:
 		m.ResetPlanGroupRateMultiplierEnabled()
+		return nil
+	case creativerun.FieldInputTokens:
+		m.ResetInputTokens()
+		return nil
+	case creativerun.FieldOutputTokens:
+		m.ResetOutputTokens()
+		return nil
+	case creativerun.FieldCacheReadTokens:
+		m.ResetCacheReadTokens()
+		return nil
+	case creativerun.FieldImageInputTokens:
+		m.ResetImageInputTokens()
+		return nil
+	case creativerun.FieldImageOutputTokens:
+		m.ResetImageOutputTokens()
+		return nil
+	case creativerun.FieldImageCacheReadTokens:
+		m.ResetImageCacheReadTokens()
+		return nil
+	case creativerun.FieldActualBaseAmountUsd:
+		m.ResetActualBaseAmountUsd()
 		return nil
 	case creativerun.FieldErrorCode:
 		m.ResetErrorCode()

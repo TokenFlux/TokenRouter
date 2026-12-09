@@ -220,12 +220,14 @@ type creativeFakeBillingRepo struct {
 	// every received call. No deduplication or wallet update is simulated, so
 	// service state determines which repeated operations reach these
 	// observations.
-	reserveN   int      // observed funds reservation call count
-	captureN   int      // observed funds capture call count
-	releaseN   int      // observed funds release call count
-	reserveIDs []string // observed reservation request identifiers
-	captureIDs []string // observed capture request identifiers
-	releaseIDs []string // observed release request identifiers
+	reserveN       int                       // observed funds reservation call count
+	captureN       int                       // observed funds capture call count
+	releaseN       int                       // observed funds release call count
+	reserveIDs     []string                  // observed reservation request identifiers
+	captureIDs     []string                  // observed capture request identifiers
+	releaseIDs     []string                  // observed release request identifiers
+	lastReserveCmd *billing.TaskFundsCommand // last observed reservation command
+	lastCaptureCmd *billing.TaskFundsCommand // last observed capture command
 }
 
 // creativeFakeQueue observes enqueue, reserve, acknowledgment, and requeue
@@ -618,23 +620,186 @@ func newCreativePublicFixture(repo creative.CreativeRunRepository, keys creative
 	return core
 }
 
-// setCreativeConfigPricing replaces image quoting for one group with retained
-// fixture price cards. Calls for other groups use the prior callback; supply a
-// configured service and nonnil group views during quotes.
+// setCreativeConfigPricing replaces pricing resolution for one group with
+// retained fixture price cards across image, per_request, and token modes.
+// Calls for other groups use the prior callbacks; supply a configured service
+// and nonnil group views during quotes.
 func setCreativeConfigPricing(svc *creative.Public, groupID int64, cards []routing.ModelPricingEntry) {
-	previous := svc.ImageUnitPrice
+	previousUnit := svc.ImageUnitPrice
+	previousModelPricing := svc.ModelPricing
+	var previousResolveActual func(context.Context, *creative.CreativeRun, string, string, string, creative.CreativeTokenUsage, int) (float64, bool)
+	if svc.Results != nil {
+		previousResolveActual = svc.Results.ResolveActualBaseCost
+	}
 	config := routing.PricingConfig{ID: groupID, Status: routing.StatusActive, GroupIDs: []int64{groupID}, ModelPricing: cards}
 	source := routing.NewPricingConfigService(&creativeConfigPrices{config: config}, nil)
-	resolver := billingtestkit.PriceResolver(source, newCreativeMediaCalculator())
+	calc := newCreativeMediaCalculator()
+	resolver := billingtestkit.PriceResolver(source, calc)
 	svc.ImageUnitPrice = func(ctx context.Context, group *creative.GroupView, model, size string) (float64, bool) {
 		// The replacement configuration belongs to this group. Delegate other
 		// quotes to the captured reader so each group keeps its pricing source.
 		if group.ID != groupID {
-			return previous(ctx, group, model, size)
+			return previousUnit(ctx, group, model, size)
 		}
 		price, err := resolver.ResolveImageUnitPrice(ctx, billing.PricingInput{Model: model, GroupID: &groupID}, size)
 		return price, err == nil
 	}
+	hasNonImageCard := false
+	for _, card := range cards {
+		if card.BillingMode == routing.BillingModeToken || card.BillingMode == routing.BillingModePerRequest {
+			hasNonImageCard = true
+			break
+		}
+	}
+	if !hasNonImageCard {
+		return
+	}
+	svc.ModelPricing = func(ctx context.Context, group *creative.GroupView, model string, sizes []string) (creative.CreativeModelPricingQuote, bool) {
+		if group == nil {
+			return creative.CreativeModelPricingQuote{}, false
+		}
+		if group.ID != groupID {
+			if previousModelPricing != nil {
+				return previousModelPricing(ctx, group, model, sizes)
+			}
+			return creativeFixtureModelPricingFromUnit(ctx, previousUnit, group, model, sizes)
+		}
+		input := billing.PricingInput{Model: model, GroupID: &groupID}
+		settings := resolver.BillingSettings(ctx, &groupID)
+		resolved := resolver.ResolveWithBillingSettings(ctx, input, settings)
+		if resolved != nil && (resolved.ConfigPricing != nil || resolved.ConfiguredReference) {
+			switch resolved.Mode {
+			case pricing.BillingModeToken:
+				if resolved.IsUnpriced() {
+					return creative.CreativeModelPricingQuote{}, false
+				}
+				mp := pricing.GetIntervalPricing(resolved, 1)
+				if mp == nil {
+					return creative.CreativeModelPricingQuote{}, false
+				}
+				peak := settings.PeakMultiplierAt(time.Now())
+				if peak <= 0 {
+					peak = 1
+				}
+				return creative.CreativeModelPricingQuote{
+					Mode:         creative.CreativePricingModeToken,
+					BillingModel: model,
+					TokenRates: &creative.CreativeTokenPricingRates{
+						InputPerToken:          mp.InputPricePerToken,
+						OutputPerToken:         mp.OutputPricePerToken,
+						CacheReadPerToken:      mp.CacheReadPricePerToken,
+						ImageInputPerToken:     mp.ImageInputPricePerToken,
+						ImageOutputPerToken:    mp.ImageOutputPricePerToken,
+						ImageOutputExplicit:    mp.ImageOutputPriceExplicit,
+						ImageCacheReadPerToken: mp.ImageCacheReadPricePerToken,
+						ImageCacheReadExplicit: mp.ImageCacheReadPriceExplicit,
+						PeakMultiplier:         peak,
+					},
+				}, true
+			case pricing.BillingModePerRequest:
+				firstSize := "1K"
+				if len(sizes) > 0 && sizes[0] != "" {
+					firstSize = sizes[0]
+				}
+				unit, err := resolver.ResolveImageUnitPrice(ctx, input, firstSize)
+				if err != nil {
+					return creative.CreativeModelPricingQuote{}, false
+				}
+				return creative.CreativeModelPricingQuote{
+					Mode:         creative.CreativePricingModePerRequest,
+					BillingModel: model,
+					UnitPrice:    unit,
+				}, true
+			}
+		}
+		return creativeFixtureModelPricingFromUnit(ctx, svc.ImageUnitPrice, group, model, sizes)
+	}
+	if svc.Results != nil {
+		svc.Results.ResolveActualBaseCost = func(ctx context.Context, run *creative.CreativeRun, upstreamModel, serviceTier, thinkingLevel string, tokenUsage creative.CreativeTokenUsage, outputCount int) (float64, bool) {
+			if run == nil {
+				return 0, false
+			}
+			if run.GroupID != groupID {
+				if previousResolveActual != nil {
+					return previousResolveActual(ctx, run, upstreamModel, serviceTier, thinkingLevel, tokenUsage, outputCount)
+				}
+				return 0, false
+			}
+			billingModel := run.BillingModel
+			if billingModel == "" {
+				billingModel = run.Model
+			}
+			cost, err := calc.CalculateCostUnified(billing.CostInput{
+				Ctx:     ctx,
+				Model:   billingModel,
+				GroupID: &groupID,
+				Tokens: billing.UsageTokens{
+					InputTokens:          tokenUsage.InputTokens,
+					OutputTokens:         tokenUsage.OutputTokens,
+					CacheReadTokens:      tokenUsage.CacheReadTokens,
+					ImageInputTokens:     tokenUsage.ImageInputTokens,
+					ImageOutputTokens:    tokenUsage.ImageOutputTokens,
+					ImageCacheReadTokens: tokenUsage.ImageCacheReadTokens,
+				},
+				RequestCount:            max(1, outputCount),
+				RateMultiplier:          1,
+				PricingAt:               run.CreatedAt,
+				ServiceTier:             serviceTier,
+				ReasoningEffort:         thinkingLevel,
+				DefaultCacheWriteFamily: pricing.CacheWriteFamilyOpenAI,
+				Resolver:                resolver,
+			})
+			if err != nil || cost == nil {
+				return 0, false
+			}
+			return cost.TotalCost, true
+		}
+	}
+}
+
+// creativeFixtureModelPricingFromUnit adapts a legacy unit-price callback into
+// an image-mode CreativeModelPricingQuote across declared and canonical tiers.
+func creativeFixtureModelPricingFromUnit(
+	ctx context.Context,
+	unitFn func(context.Context, *creative.GroupView, string, string) (float64, bool),
+	group *creative.GroupView,
+	model string,
+	sizes []string,
+) (creative.CreativeModelPricingQuote, bool) {
+	if unitFn == nil || group == nil {
+		return creative.CreativeModelPricingQuote{}, false
+	}
+	probes := append([]string(nil), sizes...)
+	probes = append(probes, "512", "1K", "2K", "4K")
+	imagePrices := make(map[string]float64, len(probes))
+	var defaultUnit float64
+	hasDefault := false
+	for _, sz := range probes {
+		if sz == "" {
+			continue
+		}
+		if _, exists := imagePrices[sz]; exists {
+			continue
+		}
+		price, ok := unitFn(ctx, group, model, sz)
+		if !ok {
+			continue
+		}
+		imagePrices[sz] = price
+		if !hasDefault || sz == "1K" {
+			defaultUnit = price
+			hasDefault = true
+		}
+	}
+	if !hasDefault {
+		return creative.CreativeModelPricingQuote{}, false
+	}
+	return creative.CreativeModelPricingQuote{
+		Mode:         creative.CreativePricingModeImage,
+		BillingModel: model,
+		UnitPrice:    defaultUnit,
+		ImagePrices:  imagePrices,
+	}, true
 }
 
 // ListAll returns one value copy of the supplied fixture pricing configuration.
@@ -678,6 +843,8 @@ func (r *creativeFakeRunRepo) CreateCreativeRun(ctx context.Context, params crea
 		Model:                      params.Model,
 		Platform:                   params.Platform,
 		RequestedModel:             params.RequestedModel,
+		PricingMode:                params.PricingMode,
+		BillingModel:               params.BillingModel,
 		Operation:                  params.Operation,
 		RequestedOutputCount:       params.RequestedOutputCount,
 		ImageSize:                  params.ImageSize,
@@ -1074,6 +1241,7 @@ func (r *creativeFakeRateRepo) GetByUserAndGroup(ctx context.Context, userID, gr
 func (r *creativeFakeBillingRepo) Reserve(ctx context.Context, cmd *billing.TaskFundsCommand) (*billing.TaskFundsResult, error) {
 	r.reserveN++
 	r.reserveIDs = append(r.reserveIDs, cmd.RequestID)
+	r.lastReserveCmd = cmd
 	return &billing.TaskFundsResult{
 		Applied:            true,
 		HoldAmountUSD:      cmd.HoldAmount,
@@ -1088,6 +1256,7 @@ func (r *creativeFakeBillingRepo) Reserve(ctx context.Context, cmd *billing.Task
 func (r *creativeFakeBillingRepo) Capture(ctx context.Context, cmd *billing.TaskFundsCommand) (*billing.TaskFundsResult, error) {
 	r.captureN++
 	r.captureIDs = append(r.captureIDs, cmd.RequestID)
+	r.lastCaptureCmd = cmd
 	return &billing.TaskFundsResult{
 		Applied:         true,
 		ActualAmountUSD: cmd.ActualBaseAmountUSD,
@@ -1394,7 +1563,7 @@ func (f *creativeFakeSettingReader) GetCreativeModelSettings(ctx context.Context
 // equivalent to the PostgreSQL outcome transaction. The final provider-fact
 // method retains cancelled status and changes running rows to
 // provider-succeeded.
-func (r *creativeFakeRunRepo) RecordProviderOutcome(ctx context.Context, id string, providerID int64, outputs []creative.CreativeRunOutput, now time.Time) error {
+func (r *creativeFakeRunRepo) RecordProviderOutcome(ctx context.Context, id string, providerID int64, outputs []creative.CreativeRunOutput, now time.Time, outcome ...creative.CreativeOutcomeMetadata) error {
 	run, err := r.GetCreativeRunByRunID(ctx, id)
 	if err != nil {
 		return err
@@ -1402,11 +1571,33 @@ func (r *creativeFakeRunRepo) RecordProviderOutcome(ctx context.Context, id stri
 	if run.ProviderResultRecordedAt != nil {
 		return nil
 	}
+	if len(outcome) > 0 {
+		meta := outcome[0]
+		if meta.UpstreamModel != "" {
+			run.UpstreamModel = meta.UpstreamModel
+		}
+		if meta.ServiceTier != "" {
+			run.ServiceTier = meta.ServiceTier
+		}
+		run.InputTokens = meta.InputTokens
+		run.OutputTokens = meta.OutputTokens
+		run.CacheReadTokens = meta.CacheReadTokens
+		run.ImageInputTokens = meta.ImageInputTokens
+		run.ImageOutputTokens = meta.ImageOutputTokens
+		run.ImageCacheReadTokens = meta.ImageCacheReadTokens
+		if meta.ActualBaseAmountUSD != nil {
+			actualBase := *meta.ActualBaseAmountUSD
+			run.ActualBaseAmountUSD = &actualBase
+		}
+	}
 	// Output changes precede the provider-work timestamp. A later failure can
 	// leave earlier changes visible, so the fixture does not model SQL rollback.
 	for _, output := range outputs {
 		if err := r.UpdateCreativeRunOutput(ctx, id, output.OutputIndex, output.Status, creative.CreativeDerefString(output.MimeType), creative.CreativeDerefInt64(output.ByteSize), output.TransientExpiresAt, creative.CreativeDerefString(output.ErrorCode), creative.CreativeDerefString(output.ErrorMessage)); err != nil {
 			return err
+		}
+		if output.FrameCount > 0 && output.OutputIndex >= 0 && output.OutputIndex < len(r.outputs[id]) && r.outputs[id][output.OutputIndex] != nil {
+			r.outputs[id][output.OutputIndex].FrameCount = output.FrameCount
 		}
 	}
 	return r.MarkCreativeRunProviderSucceeded(ctx, id, providerID, now)
@@ -1442,11 +1633,17 @@ func (r *creativeFakeRunRepo) CompleteProviderOutcome(ctx context.Context, id st
 // transfers its cleanup to worker execution, and missing or failed user reads
 // remain admission errors.
 func newCreativeWorkerFixtureForSources(queue creative.CreativeRunQueue, repo creative.CreativeRunRepository, store creative.CreativeTransientStore, executor creative.CreativeRunExecutor, public *creative.Public, options creative.CreativeWorkerOptions, limits ...*scheduler.ConcurrencyService) *creative.CreativeRunWorker {
-	ports := creative.WorkerPorts{Observe: creativeLegacyObserve}
 	var results *creative.Results
 	if public != nil {
 		results = public.Results
 	}
+	ports := creative.WorkerPorts{Observe: func(event string, values ...any) {
+		if results != nil && results.Observe != nil {
+			results.Observe(event, values...)
+			return
+		}
+		creativeLegacyObserve(event, values...)
+	}}
 	if len(limits) > 0 && limits[0] != nil && public != nil && public.UserRepo != nil {
 		users := testassert.MustType[creativeUserReader](public.UserRepo).source
 		ports.UserMissing = func(err error) bool { return errors.Is(err, identity.ErrUserNotFound) }

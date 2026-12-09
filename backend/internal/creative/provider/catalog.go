@@ -4,6 +4,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
@@ -80,4 +81,10 @@ func (a catalogProvider) PlatformID() string { return a.Platform }
 func (a catalogProvider) AllowsProtocol(source protocol.ProtocolID, fallbacks map[protocol.ProtocolID][]protocol.ProtocolID) bool {
 	_, ok := capability.ResolveRoute(a.protocols, source, fallbacks)
 	return ok
+}
+
+// AttributeTarget builds the provider-specific modelrules target including base
+// URL, authentication type, and mode metadata for catalog lookup.
+func (a catalogProvider) AttributeTarget(model string) modelrules.Target {
+	return a.ModelAttributeTarget(model, "")
 }

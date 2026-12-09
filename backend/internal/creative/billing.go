@@ -72,6 +72,10 @@ type Funding struct {
 	// Observe optionally records release fingerprint conflicts treated as completed;
 	// leave it nil when this funding adapter needs no diagnostic callback.
 	Observe func(string, ...any) // optional funding diagnostic callback
+	// ResolveProviderQuota optionally returns the executing provider's billing
+	// type and upstream USD quota charge so Capture increments API-key and
+	// Bedrock provider spending limits in the same SQL transaction.
+	ResolveProviderQuota func(ctx context.Context, run *CreativeRun, actualBaseUSD float64) (string, float64) // optional provider quota resolver
 }
 
 // CreativeHoldRequestID returns the stable reservation identifier for runID
@@ -133,6 +137,15 @@ func BuildHoldCommand(run *CreativeRun, requestID string, actualBaseAmount float
 	if actualBaseAmount < 0 {
 		actualBaseAmount = 0
 	}
+	var baseAmount float64
+	switch NormalizeCreativePricingMode(run.PricingMode) {
+	case CreativePricingModeToken, CreativePricingModePerRequest:
+		// Token and per-request snapshots store the run's full unmultiplied base
+		// hold in BaseUnitPrice, independent of output or GIF frame counts.
+		baseAmount = math.Max(run.BaseUnitPrice, 0)
+	default:
+		baseAmount = math.Max(run.BaseUnitPrice, 0) * float64(max(run.RequestedOutputCount, 0)) * float64(max(1, run.FrameCount))
+	}
 	groupID := run.GroupID
 	cmd := &billing.TaskFundsCommand{
 		RequestID:                       requestID,
@@ -145,7 +158,7 @@ func BuildHoldCommand(run *CreativeRun, requestID string, actualBaseAmount float
 		HoldAmount:                      holdAmount,
 		ActualAmount:                    0,
 		PricingSnapshotVersion:          creativePricingSnapshotVersion,
-		BaseAmountUSD:                   math.Max(run.BaseUnitPrice, 0) * float64(max(run.RequestedOutputCount, 0)) * float64(max(1, run.FrameCount)),
+		BaseAmountUSD:                   baseAmount,
 		ActualBaseAmountUSD:             actualBaseAmount,
 		SubscriptionRateMultiplier:      math.Max(run.SubscriptionRateMultiplier, 0),
 		SubscriptionRateMultiplierScale: 1,
@@ -231,21 +244,46 @@ func (funding Funding) Capture(ctx context.Context, run *CreativeRun, successCou
 	if funding.Store == nil {
 		return nil, ErrCreativeSettlementBillingFail.WithCause(errors.New("creative billing repository is not configured"))
 	}
-	units := successCount
-	if run.FrameCount > 0 || run.ActualFrameCount > 0 {
-		units = run.ActualFrameCount
+	var actualBase float64
+	allowOverage := false
+	switch NormalizeCreativePricingMode(run.PricingMode) {
+	case CreativePricingModeToken:
+		if successCount > 0 {
+			if run.ActualBaseAmountUSD != nil {
+				actualBase = math.Max(*run.ActualBaseAmountUSD, 0)
+			} else {
+				actualBase = math.Max(run.BaseUnitPrice, 0)
+			}
+			allowOverage = actualBase > 0
+		}
+	case CreativePricingModePerRequest:
+		if successCount > 0 {
+			actualBase = math.Max(run.BaseUnitPrice, 0)
+		}
+	default:
+		units := successCount
+		if run.FrameCount > 0 || run.ActualFrameCount > 0 {
+			units = run.ActualFrameCount
+		}
+		actualBase = math.Max(run.BaseUnitPrice, 0) * float64(max(units, 0))
+		allowOverage = run.ActualFrameCount > 0
 	}
-	actualBase := math.Max(run.BaseUnitPrice, 0) * float64(max(units, 0))
 	cmd, err := BuildHoldCommand(run, CreativeCaptureRequestID(run.RunID), actualBase)
 	if err != nil {
 		return nil, err
 	}
-	if run.ActualFrameCount > 0 && actualBase > cmd.BaseAmountUSD {
+	if allowOverage && actualBase > cmd.BaseAmountUSD {
 		// Check the original plan first: zero-rate and sub-tolerance captures may
 		// already have committed under the historical fingerprint before recovery.
 		if _, planErr := billing.PlanTaskCapture(cmd); errors.Is(planErr, billing.ErrTaskSettlementCostExceedsHold) {
 			cmd.OveragePolicy = billing.TaskOverageChargeBalance
 		}
+	}
+	if funding.ResolveProviderQuota != nil && run.ProviderID != nil && *run.ProviderID > 0 {
+		providerType, quotaCost := funding.ResolveProviderQuota(ctx, run, actualBase)
+		cmd.ProviderID = *run.ProviderID
+		cmd.ProviderType = providerType
+		cmd.ProviderQuotaCost = quotaCost
 	}
 	result, err := funding.Store.Capture(ctx, cmd)
 	if err != nil {

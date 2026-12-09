@@ -10,8 +10,8 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
-	creativeprovider "github.com/TokenFlux/TokenRouter/internal/creative/provider"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/imageforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -134,7 +134,7 @@ func TestCreativeExecutorForwardsModelAllowedByGroupScheduler(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(prepared.ReleaseFunc)
 	require.Equal(t, "gpt-image-2", prepared.UpstreamModel)
-	body, _, err := creativeprovider.BuildCreativeOpenAIRequestBody(run, creative.CreativeRunPayload{Prompt: "cat"}, prepared.UpstreamModel)
+	body, _, err := imageforward.BuildOpenAIRequest(run, creative.CreativeRunPayload{Prompt: "cat"}, prepared.UpstreamModel)
 	require.NoError(t, err)
 	require.Equal(t, "gpt-image-2", gjson.GetBytes(body, "model").String())
 

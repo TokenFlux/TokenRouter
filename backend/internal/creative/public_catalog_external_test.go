@@ -13,6 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	creativeprovider "github.com/TokenFlux/TokenRouter/internal/creative/provider"
+	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -171,6 +172,9 @@ func TestCreativeDirectoryAndCreateUseGroupPolicy(t *testing.T) {
 				}}
 				params := validCreateParams()
 				params.Model = "draw-cat"
+				if platform == creative.PlatformOpenAI {
+					params.ImageSize = "1024x1024"
+				}
 				models, err := svc.ListModels(context.Background(), 7)
 				require.NoError(t, err)
 				require.Len(t, models.Data, 1)
@@ -354,25 +358,35 @@ func TestCreativeListModelsFallbacks(t *testing.T) {
 		byGroup[item.GroupID] = append(byGroup[item.GroupID], item)
 	}
 
-	// Both allowlisted OpenAI models have default prices; GPT Image 2 also
-	// exposes 4K.
+	// Both allowlisted OpenAI models have default prices and vendor-native size modes.
 	require.Len(t, byGroup[21], 2)
 	for _, item := range byGroup[21] {
-		require.Equal(t, []string{"low", "medium", "high", "auto"}, item.Qualities)
-		require.Empty(t, item.OutputFormats)
-		require.Nil(t, item.OutputCompression)
-		if item.Model == "gpt-image-2" {
-			require.Equal(t, []string{"auto", "opaque", "transparent"}, item.BackgroundOptions)
-		} else {
-			require.Equal(t, []string{"auto", "opaque"}, item.BackgroundOptions)
-		}
+		require.Equal(t, []string{"auto", "low", "medium", "high"}, item.Qualities)
+		require.Equal(t, []string{"png", "jpeg", "webp"}, item.OutputFormats)
+		require.True(t, item.SupportsOutputCompression)
+		require.Equal(t, []string{"auto", "transparent", "opaque"}, item.BackgroundOptions)
 		require.Equal(t, 1, item.MaxOutputCount)
 		require.Equal(t, 16, item.MaxReferenceImages)
 		require.Greater(t, item.Price1K, 0.0)
 		require.Equal(t, []string{"generate", "edit", "inpaint"}, item.Operations)
+		require.NotNil(t, item.Pricing)
+		require.Equal(t, creative.CreativePricingModeImage, item.Pricing.PricingMode)
 	}
-	require.Equal(t, []string{"1K", "2K"}, byModel(byGroup[21], "gpt-image-1").ImageSizes)
-	require.Equal(t, []string{"1K", "2K", "4K"}, byModel(byGroup[21], "gpt-image-2").ImageSizes)
+	gpt1 := byModel(byGroup[21], "gpt-image-1")
+	require.Equal(t, modelcatalog.ImageSizeModePixelPresets, gpt1.SizeMode)
+	require.Equal(t, []string{"auto", "1024x1024", "1536x1024", "1024x1536"}, gpt1.PixelSizes)
+	require.Equal(t, []string{"low", "high"}, gpt1.InputFidelities)
+	require.Empty(t, gpt1.ImageSizes)
+	require.Empty(t, gpt1.AspectRatios)
+
+	gpt2 := byModel(byGroup[21], "gpt-image-2")
+	require.Equal(t, modelcatalog.ImageSizeModeCustomDimensions, gpt2.SizeMode)
+	require.Empty(t, gpt2.InputFidelities)
+	require.NotNil(t, gpt2.CustomSize)
+	require.Equal(t, 16, gpt2.CustomSize.Step)
+	require.Equal(t, 3840, gpt2.CustomSize.MaxWidth)
+	require.Empty(t, gpt2.ImageSizes)
+	require.Empty(t, gpt2.AspectRatios)
 	require.ElementsMatch(t, []string{"gpt-image-1", "gpt-image-2"},
 		[]string{byGroup[21][0].Model, byGroup[21][1].Model})
 
@@ -381,8 +395,10 @@ func TestCreativeListModelsFallbacks(t *testing.T) {
 	require.Equal(t, []string{"1K"}, byModel(byGroup[22], "gemini-2.5-flash-image").ImageSizes)
 	require.Equal(t, []string{"1K", "2K", "4K"}, byModel(byGroup[22], "gemini-3-pro-image").ImageSizes)
 	flash31 := byModel(byGroup[22], "gemini-3.1-flash-image")
+	require.Equal(t, modelcatalog.ImageSizeModeResolutionAndAspect, flash31.SizeMode)
 	require.Equal(t, []string{"512", "1K", "2K", "4K"}, flash31.ImageSizes)
 	require.Equal(t, []string{"minimal", "high"}, flash31.ThinkingLevels)
+	require.Equal(t, "minimal", flash31.DefaultThinkingLevel)
 	require.Equal(t, 14, flash31.MaxReferenceImages)
 	require.ElementsMatch(t, []string{"gemini-2.5-flash-image", "gemini-3-pro-image", "gemini-3.1-flash-image"},
 		[]string{byGroup[22][0].Model, byGroup[22][1].Model, byGroup[22][2].Model})
@@ -397,10 +413,12 @@ func TestCreativeListModelsFallbacks(t *testing.T) {
 	require.Equal(t, 1, grok2.MaxOutputCount)
 	require.Equal(t, 3, grok2.MaxReferenceImages)
 
-	// A missing 4K price override does not remove GPT Image 2's 4K capability.
+	// A 1K price override does not restrict GPT Image 2 custom dimension limits.
 	require.Len(t, byGroup[24], 1)
 	require.Equal(t, "gpt-image-2", byGroup[24][0].Model)
-	require.Equal(t, []string{"1K", "2K", "4K"}, byGroup[24][0].ImageSizes)
+	require.Equal(t, modelcatalog.ImageSizeModeCustomDimensions, byGroup[24][0].SizeMode)
+	require.NotNil(t, byGroup[24][0].CustomSize)
+	require.Equal(t, 3840, byGroup[24][0].CustomSize.MaxWidth)
 	// Permit floating-point rounding for the configured one-K dollar price.
 	require.InDelta(t, 0.02, byGroup[24][0].Price1K, 1e-9)
 }
@@ -456,6 +474,9 @@ func TestCreativeMixedGroupCatalog(t *testing.T) {
 	for platform, model := range models {
 		params := validCreateParams()
 		params.Model = model
+		if platform == creative.PlatformOpenAI {
+			params.ImageSize = "1024x1024"
+		}
 		validated, err := svc.ValidateCreateParams(context.Background(), 7, &params)
 		require.NoError(t, err)
 		require.Equal(t, platform, validated.Platform)
@@ -504,7 +525,7 @@ func TestCreativeGIFQuotesAndProviderSwitch(t *testing.T) {
 	testassert.MustType[*creativeFakeSettingReader](svc.Settings).models = []creative.CreativeModelSetting{{GroupID: 12, Model: model, Operations: []string{creative.CreativeOperationGenerate, creative.CreativeOperationEdit, creative.CreativeOperationInpaint}}}
 	svc.ImageUnitPrice = func(context.Context, *creative.GroupView, string, string) (float64, bool) { return 0.25, true }
 	params := validCreateParams()
-	params.Model, params.OutputFormat = model, "gif"
+	params.Model, params.ImageSize, params.OutputFormat = model, "1024x1024", "gif"
 	frames, delay := 4, 255
 	params.FrameCount, params.FrameDurationMS = &frames, &delay
 	run, err := svc.CreateRun(context.Background(), testCreativeScope(7), params, "gif-four")
@@ -567,7 +588,7 @@ func TestCreativeGIFFormatsByOperation(t *testing.T) {
 				supportsGIF := slices.Contains(test.gifOps, operation)
 				require.Equal(t, supportsGIF, slices.Contains(formats, "gif"))
 				params := validCreateParams()
-				params.Model, params.Operation, params.OutputFormat = model, operation, "gif"
+				params.Model, params.ImageSize, params.Operation, params.OutputFormat = model, "1024x1024", operation, "gif"
 				if operation == creative.CreativeOperationEdit {
 					params.SourceImages = []creative.CreativeInputImage{{Mime: "image/png", Bytes: reference.Bytes()}}
 				}
@@ -588,4 +609,90 @@ func TestCreativeGIFFormatsByOperation(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestCreativeMixedPlatformGroup67Union combines a native Gemini provider and a
+// third-party OpenAI-protocol relay serving gemini-3.1-flash-image in one group
+// without manual model_attribute_configs overrides. Discovery exposes catalog
+// 512/1K/2K/4K tiers and extended aspect ratios across both platforms while
+// generate and edit validation leave Platform empty so worker failover spans
+// both pools.
+func TestCreativeMixedPlatformGroup67Union(t *testing.T) {
+	svc := newCreativeTestService()
+	groups := testassert.MustType[*creativeFakeGroupRepo](testassert.MustType[creativeGroupReader](svc.GroupRepo).source)
+	providers := testassert.MustType[*creativeFakeProviderRepo](testassert.MustType[creativeProviderReader](svc.ProviderRepo).source)
+	settings := testassert.MustType[*creativeFakeSettingReader](svc.Settings)
+
+	mixed := newCreativeTestGroup()
+	mixed.ID = 67
+	mixed.Name = "Google Image"
+	groups.byID[67] = mixed
+	groups.active = []routing.Group{*mixed}
+
+	providers.byGroup[67] = []providercore.Record{
+		{
+			ID:          671,
+			Platform:    capability.PlatformGemini,
+			Type:        providercore.ProviderTypeAPIKey,
+			Status:      billing.StatusActive,
+			Schedulable: true,
+			Credentials: map[string]any{
+				"model_whitelist": []string{"gemini-3.1-flash-image"},
+			},
+		},
+		{
+			ID:          672,
+			Platform:    capability.PlatformOpenAI,
+			Type:        providercore.ProviderTypeAPIKey,
+			Status:      billing.StatusActive,
+			Schedulable: true,
+			Credentials: map[string]any{
+				"base_url":        "https://relay.example/v1",
+				"model_whitelist": []string{"gemini-3.1-flash-image"},
+			},
+		},
+	}
+	settings.models = []creative.CreativeModelSetting{{
+		GroupID:    67,
+		Model:      "gemini-3.1-flash-image",
+		Operations: []string{creative.CreativeOperationGenerate, creative.CreativeOperationEdit, creative.CreativeOperationInpaint},
+	}}
+	price1k := 0.04
+	setCreativeConfigPricing(svc, 67, testImageModelPricing(map[string]*float64{"1K": &price1k}))
+
+	listed, err := svc.ListModels(context.Background(), 7)
+	require.NoError(t, err)
+	require.Len(t, listed.Data, 1)
+	entry := listed.Data[0]
+	require.Equal(t, []string{"generate", "edit"}, entry.Operations)
+	require.Equal(t, modelcatalog.ImageSizeModeResolutionAndAspect, entry.SizeMode)
+	require.Equal(t, []string{"512", "1K", "2K", "4K"}, entry.ImageSizes)
+	require.Contains(t, entry.AspectRatios, "1:4")
+	require.Equal(t, []string{"minimal", "high"}, entry.ThinkingLevels)
+
+	genParams := creative.CreateCreativeRunParamsPublic{
+		GroupID:     67,
+		Model:       "gemini-3.1-flash-image",
+		Operation:   creative.CreativeOperationGenerate,
+		Prompt:      "mountain lake at dawn",
+		ImageSize:   "2K",
+		AspectRatio: "16:9",
+	}
+	validatedGen, err := svc.ValidateCreateParams(context.Background(), 7, &genParams)
+	require.NoError(t, err)
+	require.Empty(t, validatedGen.Platform)
+
+	src := makeTestPNG(t, 8, 8)
+	editParams := creative.CreateCreativeRunParamsPublic{
+		GroupID:      67,
+		Model:        "gemini-3.1-flash-image",
+		Operation:    creative.CreativeOperationEdit,
+		Prompt:       "replace sky with aurora",
+		ImageSize:    "1K",
+		AspectRatio:  "1:1",
+		SourceImages: []creative.CreativeInputImage{{Bytes: src, Mime: "image/png"}},
+	}
+	validatedEdit, err := svc.ValidateCreateParams(context.Background(), 7, &editParams)
+	require.NoError(t, err)
+	require.Empty(t, validatedEdit.Platform)
 }

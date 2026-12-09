@@ -230,6 +230,62 @@ func (_u *CreativeRunUpdate) SetNillableRequestedModel(v *string) *CreativeRunUp
 	return _u
 }
 
+// SetPricingMode sets the "pricing_mode" field.
+func (_u *CreativeRunUpdate) SetPricingMode(v string) *CreativeRunUpdate {
+	_u.mutation.SetPricingMode(v)
+	return _u
+}
+
+// SetNillablePricingMode sets the "pricing_mode" field if the given value is not nil.
+func (_u *CreativeRunUpdate) SetNillablePricingMode(v *string) *CreativeRunUpdate {
+	if v != nil {
+		_u.SetPricingMode(*v)
+	}
+	return _u
+}
+
+// SetBillingModel sets the "billing_model" field.
+func (_u *CreativeRunUpdate) SetBillingModel(v string) *CreativeRunUpdate {
+	_u.mutation.SetBillingModel(v)
+	return _u
+}
+
+// SetNillableBillingModel sets the "billing_model" field if the given value is not nil.
+func (_u *CreativeRunUpdate) SetNillableBillingModel(v *string) *CreativeRunUpdate {
+	if v != nil {
+		_u.SetBillingModel(*v)
+	}
+	return _u
+}
+
+// SetUpstreamModel sets the "upstream_model" field.
+func (_u *CreativeRunUpdate) SetUpstreamModel(v string) *CreativeRunUpdate {
+	_u.mutation.SetUpstreamModel(v)
+	return _u
+}
+
+// SetNillableUpstreamModel sets the "upstream_model" field if the given value is not nil.
+func (_u *CreativeRunUpdate) SetNillableUpstreamModel(v *string) *CreativeRunUpdate {
+	if v != nil {
+		_u.SetUpstreamModel(*v)
+	}
+	return _u
+}
+
+// SetServiceTier sets the "service_tier" field.
+func (_u *CreativeRunUpdate) SetServiceTier(v string) *CreativeRunUpdate {
+	_u.mutation.SetServiceTier(v)
+	return _u
+}
+
+// SetNillableServiceTier sets the "service_tier" field if the given value is not nil.
+func (_u *CreativeRunUpdate) SetNillableServiceTier(v *string) *CreativeRunUpdate {
+	if v != nil {
+		_u.SetServiceTier(*v)
+	}
+	return _u
+}
+
 // SetOperation sets the "operation" field.
 func (_u *CreativeRunUpdate) SetOperation(v string) *CreativeRunUpdate {
 	_u.mutation.SetOperation(v)
@@ -551,6 +607,159 @@ func (_u *CreativeRunUpdate) SetNillablePlanGroupRateMultiplierEnabled(v *bool) 
 	if v != nil {
 		_u.SetPlanGroupRateMultiplierEnabled(*v)
 	}
+	return _u
+}
+
+// SetInputTokens sets the "input_tokens" field.
+func (_u *CreativeRunUpdate) SetInputTokens(v int) *CreativeRunUpdate {
+	_u.mutation.ResetInputTokens()
+	_u.mutation.SetInputTokens(v)
+	return _u
+}
+
+// SetNillableInputTokens sets the "input_tokens" field if the given value is not nil.
+func (_u *CreativeRunUpdate) SetNillableInputTokens(v *int) *CreativeRunUpdate {
+	if v != nil {
+		_u.SetInputTokens(*v)
+	}
+	return _u
+}
+
+// AddInputTokens adds value to the "input_tokens" field.
+func (_u *CreativeRunUpdate) AddInputTokens(v int) *CreativeRunUpdate {
+	_u.mutation.AddInputTokens(v)
+	return _u
+}
+
+// SetOutputTokens sets the "output_tokens" field.
+func (_u *CreativeRunUpdate) SetOutputTokens(v int) *CreativeRunUpdate {
+	_u.mutation.ResetOutputTokens()
+	_u.mutation.SetOutputTokens(v)
+	return _u
+}
+
+// SetNillableOutputTokens sets the "output_tokens" field if the given value is not nil.
+func (_u *CreativeRunUpdate) SetNillableOutputTokens(v *int) *CreativeRunUpdate {
+	if v != nil {
+		_u.SetOutputTokens(*v)
+	}
+	return _u
+}
+
+// AddOutputTokens adds value to the "output_tokens" field.
+func (_u *CreativeRunUpdate) AddOutputTokens(v int) *CreativeRunUpdate {
+	_u.mutation.AddOutputTokens(v)
+	return _u
+}
+
+// SetCacheReadTokens sets the "cache_read_tokens" field.
+func (_u *CreativeRunUpdate) SetCacheReadTokens(v int) *CreativeRunUpdate {
+	_u.mutation.ResetCacheReadTokens()
+	_u.mutation.SetCacheReadTokens(v)
+	return _u
+}
+
+// SetNillableCacheReadTokens sets the "cache_read_tokens" field if the given value is not nil.
+func (_u *CreativeRunUpdate) SetNillableCacheReadTokens(v *int) *CreativeRunUpdate {
+	if v != nil {
+		_u.SetCacheReadTokens(*v)
+	}
+	return _u
+}
+
+// AddCacheReadTokens adds value to the "cache_read_tokens" field.
+func (_u *CreativeRunUpdate) AddCacheReadTokens(v int) *CreativeRunUpdate {
+	_u.mutation.AddCacheReadTokens(v)
+	return _u
+}
+
+// SetImageInputTokens sets the "image_input_tokens" field.
+func (_u *CreativeRunUpdate) SetImageInputTokens(v int) *CreativeRunUpdate {
+	_u.mutation.ResetImageInputTokens()
+	_u.mutation.SetImageInputTokens(v)
+	return _u
+}
+
+// SetNillableImageInputTokens sets the "image_input_tokens" field if the given value is not nil.
+func (_u *CreativeRunUpdate) SetNillableImageInputTokens(v *int) *CreativeRunUpdate {
+	if v != nil {
+		_u.SetImageInputTokens(*v)
+	}
+	return _u
+}
+
+// AddImageInputTokens adds value to the "image_input_tokens" field.
+func (_u *CreativeRunUpdate) AddImageInputTokens(v int) *CreativeRunUpdate {
+	_u.mutation.AddImageInputTokens(v)
+	return _u
+}
+
+// SetImageOutputTokens sets the "image_output_tokens" field.
+func (_u *CreativeRunUpdate) SetImageOutputTokens(v int) *CreativeRunUpdate {
+	_u.mutation.ResetImageOutputTokens()
+	_u.mutation.SetImageOutputTokens(v)
+	return _u
+}
+
+// SetNillableImageOutputTokens sets the "image_output_tokens" field if the given value is not nil.
+func (_u *CreativeRunUpdate) SetNillableImageOutputTokens(v *int) *CreativeRunUpdate {
+	if v != nil {
+		_u.SetImageOutputTokens(*v)
+	}
+	return _u
+}
+
+// AddImageOutputTokens adds value to the "image_output_tokens" field.
+func (_u *CreativeRunUpdate) AddImageOutputTokens(v int) *CreativeRunUpdate {
+	_u.mutation.AddImageOutputTokens(v)
+	return _u
+}
+
+// SetImageCacheReadTokens sets the "image_cache_read_tokens" field.
+func (_u *CreativeRunUpdate) SetImageCacheReadTokens(v int) *CreativeRunUpdate {
+	_u.mutation.ResetImageCacheReadTokens()
+	_u.mutation.SetImageCacheReadTokens(v)
+	return _u
+}
+
+// SetNillableImageCacheReadTokens sets the "image_cache_read_tokens" field if the given value is not nil.
+func (_u *CreativeRunUpdate) SetNillableImageCacheReadTokens(v *int) *CreativeRunUpdate {
+	if v != nil {
+		_u.SetImageCacheReadTokens(*v)
+	}
+	return _u
+}
+
+// AddImageCacheReadTokens adds value to the "image_cache_read_tokens" field.
+func (_u *CreativeRunUpdate) AddImageCacheReadTokens(v int) *CreativeRunUpdate {
+	_u.mutation.AddImageCacheReadTokens(v)
+	return _u
+}
+
+// SetActualBaseAmountUsd sets the "actual_base_amount_usd" field.
+func (_u *CreativeRunUpdate) SetActualBaseAmountUsd(v float64) *CreativeRunUpdate {
+	_u.mutation.ResetActualBaseAmountUsd()
+	_u.mutation.SetActualBaseAmountUsd(v)
+	return _u
+}
+
+// SetNillableActualBaseAmountUsd sets the "actual_base_amount_usd" field if the given value is not nil.
+func (_u *CreativeRunUpdate) SetNillableActualBaseAmountUsd(v *float64) *CreativeRunUpdate {
+	if v != nil {
+		_u.SetActualBaseAmountUsd(*v)
+	}
+	return _u
+}
+
+// AddActualBaseAmountUsd adds value to the "actual_base_amount_usd" field.
+func (_u *CreativeRunUpdate) AddActualBaseAmountUsd(v float64) *CreativeRunUpdate {
+	_u.mutation.AddActualBaseAmountUsd(v)
+	return _u
+}
+
+// ClearActualBaseAmountUsd clears the value of the "actual_base_amount_usd" field.
+func (_u *CreativeRunUpdate) ClearActualBaseAmountUsd() *CreativeRunUpdate {
+	_u.mutation.ClearActualBaseAmountUsd()
 	return _u
 }
 
@@ -903,6 +1112,26 @@ func (_u *CreativeRunUpdate) check() error {
 			return &ValidationError{Name: "requested_model", err: fmt.Errorf(`ent: validator failed for field "CreativeRun.requested_model": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.PricingMode(); ok {
+		if err := creativerun.PricingModeValidator(v); err != nil {
+			return &ValidationError{Name: "pricing_mode", err: fmt.Errorf(`ent: validator failed for field "CreativeRun.pricing_mode": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.BillingModel(); ok {
+		if err := creativerun.BillingModelValidator(v); err != nil {
+			return &ValidationError{Name: "billing_model", err: fmt.Errorf(`ent: validator failed for field "CreativeRun.billing_model": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.UpstreamModel(); ok {
+		if err := creativerun.UpstreamModelValidator(v); err != nil {
+			return &ValidationError{Name: "upstream_model", err: fmt.Errorf(`ent: validator failed for field "CreativeRun.upstream_model": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.ServiceTier(); ok {
+		if err := creativerun.ServiceTierValidator(v); err != nil {
+			return &ValidationError{Name: "service_tier", err: fmt.Errorf(`ent: validator failed for field "CreativeRun.service_tier": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.Operation(); ok {
 		if err := creativerun.OperationValidator(v); err != nil {
 			return &ValidationError{Name: "operation", err: fmt.Errorf(`ent: validator failed for field "CreativeRun.operation": %w`, err)}
@@ -1030,6 +1259,18 @@ func (_u *CreativeRunUpdate) sqlSave(ctx context.Context) (_node int, err error)
 	if value, ok := _u.mutation.RequestedModel(); ok {
 		_spec.SetField(creativerun.FieldRequestedModel, field.TypeString, value)
 	}
+	if value, ok := _u.mutation.PricingMode(); ok {
+		_spec.SetField(creativerun.FieldPricingMode, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.BillingModel(); ok {
+		_spec.SetField(creativerun.FieldBillingModel, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.UpstreamModel(); ok {
+		_spec.SetField(creativerun.FieldUpstreamModel, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.ServiceTier(); ok {
+		_spec.SetField(creativerun.FieldServiceTier, field.TypeString, value)
+	}
 	if value, ok := _u.mutation.Operation(); ok {
 		_spec.SetField(creativerun.FieldOperation, field.TypeString, value)
 	}
@@ -1121,6 +1362,51 @@ func (_u *CreativeRunUpdate) sqlSave(ctx context.Context) (_node int, err error)
 	}
 	if value, ok := _u.mutation.PlanGroupRateMultiplierEnabled(); ok {
 		_spec.SetField(creativerun.FieldPlanGroupRateMultiplierEnabled, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.InputTokens(); ok {
+		_spec.SetField(creativerun.FieldInputTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedInputTokens(); ok {
+		_spec.AddField(creativerun.FieldInputTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.OutputTokens(); ok {
+		_spec.SetField(creativerun.FieldOutputTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedOutputTokens(); ok {
+		_spec.AddField(creativerun.FieldOutputTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.CacheReadTokens(); ok {
+		_spec.SetField(creativerun.FieldCacheReadTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedCacheReadTokens(); ok {
+		_spec.AddField(creativerun.FieldCacheReadTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.ImageInputTokens(); ok {
+		_spec.SetField(creativerun.FieldImageInputTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedImageInputTokens(); ok {
+		_spec.AddField(creativerun.FieldImageInputTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.ImageOutputTokens(); ok {
+		_spec.SetField(creativerun.FieldImageOutputTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedImageOutputTokens(); ok {
+		_spec.AddField(creativerun.FieldImageOutputTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.ImageCacheReadTokens(); ok {
+		_spec.SetField(creativerun.FieldImageCacheReadTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedImageCacheReadTokens(); ok {
+		_spec.AddField(creativerun.FieldImageCacheReadTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.ActualBaseAmountUsd(); ok {
+		_spec.SetField(creativerun.FieldActualBaseAmountUsd, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedActualBaseAmountUsd(); ok {
+		_spec.AddField(creativerun.FieldActualBaseAmountUsd, field.TypeFloat64, value)
+	}
+	if _u.mutation.ActualBaseAmountUsdCleared() {
+		_spec.ClearField(creativerun.FieldActualBaseAmountUsd, field.TypeFloat64)
 	}
 	if value, ok := _u.mutation.ErrorCode(); ok {
 		_spec.SetField(creativerun.FieldErrorCode, field.TypeString, value)
@@ -1419,6 +1705,62 @@ func (_u *CreativeRunUpdateOne) SetRequestedModel(v string) *CreativeRunUpdateOn
 func (_u *CreativeRunUpdateOne) SetNillableRequestedModel(v *string) *CreativeRunUpdateOne {
 	if v != nil {
 		_u.SetRequestedModel(*v)
+	}
+	return _u
+}
+
+// SetPricingMode sets the "pricing_mode" field.
+func (_u *CreativeRunUpdateOne) SetPricingMode(v string) *CreativeRunUpdateOne {
+	_u.mutation.SetPricingMode(v)
+	return _u
+}
+
+// SetNillablePricingMode sets the "pricing_mode" field if the given value is not nil.
+func (_u *CreativeRunUpdateOne) SetNillablePricingMode(v *string) *CreativeRunUpdateOne {
+	if v != nil {
+		_u.SetPricingMode(*v)
+	}
+	return _u
+}
+
+// SetBillingModel sets the "billing_model" field.
+func (_u *CreativeRunUpdateOne) SetBillingModel(v string) *CreativeRunUpdateOne {
+	_u.mutation.SetBillingModel(v)
+	return _u
+}
+
+// SetNillableBillingModel sets the "billing_model" field if the given value is not nil.
+func (_u *CreativeRunUpdateOne) SetNillableBillingModel(v *string) *CreativeRunUpdateOne {
+	if v != nil {
+		_u.SetBillingModel(*v)
+	}
+	return _u
+}
+
+// SetUpstreamModel sets the "upstream_model" field.
+func (_u *CreativeRunUpdateOne) SetUpstreamModel(v string) *CreativeRunUpdateOne {
+	_u.mutation.SetUpstreamModel(v)
+	return _u
+}
+
+// SetNillableUpstreamModel sets the "upstream_model" field if the given value is not nil.
+func (_u *CreativeRunUpdateOne) SetNillableUpstreamModel(v *string) *CreativeRunUpdateOne {
+	if v != nil {
+		_u.SetUpstreamModel(*v)
+	}
+	return _u
+}
+
+// SetServiceTier sets the "service_tier" field.
+func (_u *CreativeRunUpdateOne) SetServiceTier(v string) *CreativeRunUpdateOne {
+	_u.mutation.SetServiceTier(v)
+	return _u
+}
+
+// SetNillableServiceTier sets the "service_tier" field if the given value is not nil.
+func (_u *CreativeRunUpdateOne) SetNillableServiceTier(v *string) *CreativeRunUpdateOne {
+	if v != nil {
+		_u.SetServiceTier(*v)
 	}
 	return _u
 }
@@ -1744,6 +2086,159 @@ func (_u *CreativeRunUpdateOne) SetNillablePlanGroupRateMultiplierEnabled(v *boo
 	if v != nil {
 		_u.SetPlanGroupRateMultiplierEnabled(*v)
 	}
+	return _u
+}
+
+// SetInputTokens sets the "input_tokens" field.
+func (_u *CreativeRunUpdateOne) SetInputTokens(v int) *CreativeRunUpdateOne {
+	_u.mutation.ResetInputTokens()
+	_u.mutation.SetInputTokens(v)
+	return _u
+}
+
+// SetNillableInputTokens sets the "input_tokens" field if the given value is not nil.
+func (_u *CreativeRunUpdateOne) SetNillableInputTokens(v *int) *CreativeRunUpdateOne {
+	if v != nil {
+		_u.SetInputTokens(*v)
+	}
+	return _u
+}
+
+// AddInputTokens adds value to the "input_tokens" field.
+func (_u *CreativeRunUpdateOne) AddInputTokens(v int) *CreativeRunUpdateOne {
+	_u.mutation.AddInputTokens(v)
+	return _u
+}
+
+// SetOutputTokens sets the "output_tokens" field.
+func (_u *CreativeRunUpdateOne) SetOutputTokens(v int) *CreativeRunUpdateOne {
+	_u.mutation.ResetOutputTokens()
+	_u.mutation.SetOutputTokens(v)
+	return _u
+}
+
+// SetNillableOutputTokens sets the "output_tokens" field if the given value is not nil.
+func (_u *CreativeRunUpdateOne) SetNillableOutputTokens(v *int) *CreativeRunUpdateOne {
+	if v != nil {
+		_u.SetOutputTokens(*v)
+	}
+	return _u
+}
+
+// AddOutputTokens adds value to the "output_tokens" field.
+func (_u *CreativeRunUpdateOne) AddOutputTokens(v int) *CreativeRunUpdateOne {
+	_u.mutation.AddOutputTokens(v)
+	return _u
+}
+
+// SetCacheReadTokens sets the "cache_read_tokens" field.
+func (_u *CreativeRunUpdateOne) SetCacheReadTokens(v int) *CreativeRunUpdateOne {
+	_u.mutation.ResetCacheReadTokens()
+	_u.mutation.SetCacheReadTokens(v)
+	return _u
+}
+
+// SetNillableCacheReadTokens sets the "cache_read_tokens" field if the given value is not nil.
+func (_u *CreativeRunUpdateOne) SetNillableCacheReadTokens(v *int) *CreativeRunUpdateOne {
+	if v != nil {
+		_u.SetCacheReadTokens(*v)
+	}
+	return _u
+}
+
+// AddCacheReadTokens adds value to the "cache_read_tokens" field.
+func (_u *CreativeRunUpdateOne) AddCacheReadTokens(v int) *CreativeRunUpdateOne {
+	_u.mutation.AddCacheReadTokens(v)
+	return _u
+}
+
+// SetImageInputTokens sets the "image_input_tokens" field.
+func (_u *CreativeRunUpdateOne) SetImageInputTokens(v int) *CreativeRunUpdateOne {
+	_u.mutation.ResetImageInputTokens()
+	_u.mutation.SetImageInputTokens(v)
+	return _u
+}
+
+// SetNillableImageInputTokens sets the "image_input_tokens" field if the given value is not nil.
+func (_u *CreativeRunUpdateOne) SetNillableImageInputTokens(v *int) *CreativeRunUpdateOne {
+	if v != nil {
+		_u.SetImageInputTokens(*v)
+	}
+	return _u
+}
+
+// AddImageInputTokens adds value to the "image_input_tokens" field.
+func (_u *CreativeRunUpdateOne) AddImageInputTokens(v int) *CreativeRunUpdateOne {
+	_u.mutation.AddImageInputTokens(v)
+	return _u
+}
+
+// SetImageOutputTokens sets the "image_output_tokens" field.
+func (_u *CreativeRunUpdateOne) SetImageOutputTokens(v int) *CreativeRunUpdateOne {
+	_u.mutation.ResetImageOutputTokens()
+	_u.mutation.SetImageOutputTokens(v)
+	return _u
+}
+
+// SetNillableImageOutputTokens sets the "image_output_tokens" field if the given value is not nil.
+func (_u *CreativeRunUpdateOne) SetNillableImageOutputTokens(v *int) *CreativeRunUpdateOne {
+	if v != nil {
+		_u.SetImageOutputTokens(*v)
+	}
+	return _u
+}
+
+// AddImageOutputTokens adds value to the "image_output_tokens" field.
+func (_u *CreativeRunUpdateOne) AddImageOutputTokens(v int) *CreativeRunUpdateOne {
+	_u.mutation.AddImageOutputTokens(v)
+	return _u
+}
+
+// SetImageCacheReadTokens sets the "image_cache_read_tokens" field.
+func (_u *CreativeRunUpdateOne) SetImageCacheReadTokens(v int) *CreativeRunUpdateOne {
+	_u.mutation.ResetImageCacheReadTokens()
+	_u.mutation.SetImageCacheReadTokens(v)
+	return _u
+}
+
+// SetNillableImageCacheReadTokens sets the "image_cache_read_tokens" field if the given value is not nil.
+func (_u *CreativeRunUpdateOne) SetNillableImageCacheReadTokens(v *int) *CreativeRunUpdateOne {
+	if v != nil {
+		_u.SetImageCacheReadTokens(*v)
+	}
+	return _u
+}
+
+// AddImageCacheReadTokens adds value to the "image_cache_read_tokens" field.
+func (_u *CreativeRunUpdateOne) AddImageCacheReadTokens(v int) *CreativeRunUpdateOne {
+	_u.mutation.AddImageCacheReadTokens(v)
+	return _u
+}
+
+// SetActualBaseAmountUsd sets the "actual_base_amount_usd" field.
+func (_u *CreativeRunUpdateOne) SetActualBaseAmountUsd(v float64) *CreativeRunUpdateOne {
+	_u.mutation.ResetActualBaseAmountUsd()
+	_u.mutation.SetActualBaseAmountUsd(v)
+	return _u
+}
+
+// SetNillableActualBaseAmountUsd sets the "actual_base_amount_usd" field if the given value is not nil.
+func (_u *CreativeRunUpdateOne) SetNillableActualBaseAmountUsd(v *float64) *CreativeRunUpdateOne {
+	if v != nil {
+		_u.SetActualBaseAmountUsd(*v)
+	}
+	return _u
+}
+
+// AddActualBaseAmountUsd adds value to the "actual_base_amount_usd" field.
+func (_u *CreativeRunUpdateOne) AddActualBaseAmountUsd(v float64) *CreativeRunUpdateOne {
+	_u.mutation.AddActualBaseAmountUsd(v)
+	return _u
+}
+
+// ClearActualBaseAmountUsd clears the value of the "actual_base_amount_usd" field.
+func (_u *CreativeRunUpdateOne) ClearActualBaseAmountUsd() *CreativeRunUpdateOne {
+	_u.mutation.ClearActualBaseAmountUsd()
 	return _u
 }
 
@@ -2109,6 +2604,26 @@ func (_u *CreativeRunUpdateOne) check() error {
 			return &ValidationError{Name: "requested_model", err: fmt.Errorf(`ent: validator failed for field "CreativeRun.requested_model": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.PricingMode(); ok {
+		if err := creativerun.PricingModeValidator(v); err != nil {
+			return &ValidationError{Name: "pricing_mode", err: fmt.Errorf(`ent: validator failed for field "CreativeRun.pricing_mode": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.BillingModel(); ok {
+		if err := creativerun.BillingModelValidator(v); err != nil {
+			return &ValidationError{Name: "billing_model", err: fmt.Errorf(`ent: validator failed for field "CreativeRun.billing_model": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.UpstreamModel(); ok {
+		if err := creativerun.UpstreamModelValidator(v); err != nil {
+			return &ValidationError{Name: "upstream_model", err: fmt.Errorf(`ent: validator failed for field "CreativeRun.upstream_model": %w`, err)}
+		}
+	}
+	if v, ok := _u.mutation.ServiceTier(); ok {
+		if err := creativerun.ServiceTierValidator(v); err != nil {
+			return &ValidationError{Name: "service_tier", err: fmt.Errorf(`ent: validator failed for field "CreativeRun.service_tier": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.Operation(); ok {
 		if err := creativerun.OperationValidator(v); err != nil {
 			return &ValidationError{Name: "operation", err: fmt.Errorf(`ent: validator failed for field "CreativeRun.operation": %w`, err)}
@@ -2253,6 +2768,18 @@ func (_u *CreativeRunUpdateOne) sqlSave(ctx context.Context) (_node *CreativeRun
 	if value, ok := _u.mutation.RequestedModel(); ok {
 		_spec.SetField(creativerun.FieldRequestedModel, field.TypeString, value)
 	}
+	if value, ok := _u.mutation.PricingMode(); ok {
+		_spec.SetField(creativerun.FieldPricingMode, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.BillingModel(); ok {
+		_spec.SetField(creativerun.FieldBillingModel, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.UpstreamModel(); ok {
+		_spec.SetField(creativerun.FieldUpstreamModel, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.ServiceTier(); ok {
+		_spec.SetField(creativerun.FieldServiceTier, field.TypeString, value)
+	}
 	if value, ok := _u.mutation.Operation(); ok {
 		_spec.SetField(creativerun.FieldOperation, field.TypeString, value)
 	}
@@ -2344,6 +2871,51 @@ func (_u *CreativeRunUpdateOne) sqlSave(ctx context.Context) (_node *CreativeRun
 	}
 	if value, ok := _u.mutation.PlanGroupRateMultiplierEnabled(); ok {
 		_spec.SetField(creativerun.FieldPlanGroupRateMultiplierEnabled, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.InputTokens(); ok {
+		_spec.SetField(creativerun.FieldInputTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedInputTokens(); ok {
+		_spec.AddField(creativerun.FieldInputTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.OutputTokens(); ok {
+		_spec.SetField(creativerun.FieldOutputTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedOutputTokens(); ok {
+		_spec.AddField(creativerun.FieldOutputTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.CacheReadTokens(); ok {
+		_spec.SetField(creativerun.FieldCacheReadTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedCacheReadTokens(); ok {
+		_spec.AddField(creativerun.FieldCacheReadTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.ImageInputTokens(); ok {
+		_spec.SetField(creativerun.FieldImageInputTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedImageInputTokens(); ok {
+		_spec.AddField(creativerun.FieldImageInputTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.ImageOutputTokens(); ok {
+		_spec.SetField(creativerun.FieldImageOutputTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedImageOutputTokens(); ok {
+		_spec.AddField(creativerun.FieldImageOutputTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.ImageCacheReadTokens(); ok {
+		_spec.SetField(creativerun.FieldImageCacheReadTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedImageCacheReadTokens(); ok {
+		_spec.AddField(creativerun.FieldImageCacheReadTokens, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.ActualBaseAmountUsd(); ok {
+		_spec.SetField(creativerun.FieldActualBaseAmountUsd, field.TypeFloat64, value)
+	}
+	if value, ok := _u.mutation.AddedActualBaseAmountUsd(); ok {
+		_spec.AddField(creativerun.FieldActualBaseAmountUsd, field.TypeFloat64, value)
+	}
+	if _u.mutation.ActualBaseAmountUsdCleared() {
+		_spec.ClearField(creativerun.FieldActualBaseAmountUsd, field.TypeFloat64)
 	}
 	if value, ok := _u.mutation.ErrorCode(); ok {
 		_spec.SetField(creativerun.FieldErrorCode, field.TypeString, value)

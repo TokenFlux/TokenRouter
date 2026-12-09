@@ -12,12 +12,15 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"golang.org/x/image/webp"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
+	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
+	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -38,15 +41,20 @@ import (
 // ValidatedCreativeParams retains normalized creation controls, source bytes,
 // and distinct public/upstream model identities.
 type ValidatedCreativeParams struct {
-	OutputFormat    string `json:"output_format,omitempty"`     // explicit animation format selection
-	FrameCount      int    `json:"frame_count,omitempty"`       // normalized animation frame count
-	FrameDurationMS int    `json:"frame_duration_ms,omitempty"` // milliseconds per animation frame
+	OutputFormat      string `json:"output_format,omitempty"`      // explicit non-PNG output format selection
+	OutputCompression *int   `json:"output_compression,omitempty"` // optional JPEG/WebP compression percentage 0..100
+	FrameCount        int    `json:"frame_count,omitempty"`        // normalized animation frame count
+	FrameDurationMS   int    `json:"frame_duration_ms,omitempty"`  // milliseconds per animation frame
+	Style             string `json:"style,omitempty"`              // normalized image style option
+	InputFidelity     string `json:"input_fidelity,omitempty"`     // normalized reference fidelity option
+	Width             int    `json:"width,omitempty"`              // validated pixel width when specified
+	Height            int    `json:"height,omitempty"`             // validated pixel height when specified
 
 	// Model, FinalModel, and Platform retain public identity, resolved upstream
 	// identity, and route selection separately. Sources and Mask retain caller
 	// bytes with normalized MIME labels and hashes; callers keep them stable
 	// until saved.
-	Platform string // selected image route platform
+	Platform string // selected image route platform (empty when mixed-platform)
 	// Group retains the validated reader view. Pricing and creation read its
 	// identifier and rate afterward, so callers keep it stable until provisioning
 	// finishes.
@@ -76,13 +84,16 @@ type ValidatedCreativeParams struct {
 // CreativeFingerprintPayload fixes normalized request JSON field order and
 // carries ordered media content digests.
 type CreativeFingerprintPayload struct {
-	// OutputFormat, FrameCount, and FrameDurationMS carry animation controls only.
-	// Static requests retain omitted fields so their existing idempotency fingerprints
-	// remain compatible with tasks accepted before animation support.
+	// OutputFormat, OutputCompression, FrameCount, FrameDurationMS, Style, and
+	// InputFidelity omit zero/PNG defaults so historical static PNG request
+	// fingerprints remain unchanged.
 
-	OutputFormat    string `json:"output_format,omitempty"`     // explicit animation format selection
-	FrameCount      int    `json:"frame_count,omitempty"`       // normalized animation frame count
-	FrameDurationMS int    `json:"frame_duration_ms,omitempty"` // milliseconds per animation frame
+	OutputFormat      string `json:"output_format,omitempty"`      // explicit non-PNG output format selection
+	OutputCompression *int   `json:"output_compression,omitempty"` // optional JPEG/WebP compression 0..100
+	FrameCount        int    `json:"frame_count,omitempty"`        // normalized animation frame count
+	FrameDurationMS   int    `json:"frame_duration_ms,omitempty"`  // milliseconds per animation frame
+	Style             string `json:"style,omitempty"`              // normalized image style option
+	InputFidelity     string `json:"input_fidelity,omitempty"`     // normalized reference fidelity option
 
 	GroupID int64  `json:"group_id"` // target request group identifier
 	Model   string `json:"model"`    // public request model name
@@ -186,20 +197,50 @@ func (s *Public) ValidateCreateParams(ctx context.Context, userID int64, params 
 	if capabilities.MaxReferenceImages > 0 && len(params.SourceImages) > capabilities.MaxReferenceImages {
 		return nil, ErrCreativeInvalidParams
 	}
-
-	format := strings.ToLower(strings.TrimSpace(params.OutputFormat))
-	if format == "png" {
-		format = ""
-	}
-	if format != "" && format != "gif" {
+	if route.Attributes.Media != nil && route.Attributes.Media.MaxReferenceImages != nil && *route.Attributes.Media.MaxReferenceImages == 0 && len(params.SourceImages) > 0 {
 		return nil, ErrCreativeInvalidParams
 	}
-	frames, duration, gifErr := protocol.NormalizeGIFOptions(format, params.FrameCount, params.FrameDurationMS)
+
+	var allowedFormats []string
+	if route.Attributes.Media != nil {
+		allowedFormats = normalizeRouteOutputFormats(route.Attributes.Media.OutputFormats, operation != CreativeOperationInpaint)
+	} else {
+		allowedFormats = []string{"png"}
+	}
+	format := strings.ToLower(strings.TrimSpace(params.OutputFormat))
+	if format == "jpg" {
+		format = "jpeg"
+	}
+	if format == "" {
+		if slices.Contains(allowedFormats, "png") {
+			format = "png"
+		} else if len(allowedFormats) > 0 {
+			format = allowedFormats[0]
+		}
+	}
+	if format == "gif" && (operation == CreativeOperationInpaint || !slices.Contains(allowedFormats, "gif")) {
+		return nil, ErrCreativeOperationUnsupported
+	}
+	if format != "" && !slices.Contains(allowedFormats, format) {
+		return nil, ErrCreativeInvalidParams
+	}
+	// Preserve omitted OutputFormat for PNG so historical PNG request
+	// fingerprints remain stable while JPEG, WebP, and GIF participate explicitly.
+	storedFormat := format
+	if storedFormat == "png" {
+		storedFormat = ""
+	}
+	frames, duration, gifErr := protocol.NormalizeGIFOptions(storedFormat, params.FrameCount, params.FrameDurationMS)
 	if gifErr != nil {
 		return nil, ErrCreativeInvalidParams.WithCause(gifErr)
 	}
-	if format == "gif" && (operation == CreativeOperationInpaint || !slices.Contains(capabilities.OutputFormats, "gif")) {
-		return nil, ErrCreativeOperationUnsupported
+	var outputCompression *int
+	if params.OutputCompression != nil {
+		comp := *params.OutputCompression
+		if !capabilities.SupportsOutputCompression || (format != "jpeg" && format != "webp") || comp < 0 || comp > 100 {
+			return nil, infraerrors.BadRequest("CREATIVE_INVALID_PARAMS", "output_compression requires jpeg or webp output_format and must be between 0 and 100")
+		}
+		outputCompression = &comp
 	}
 	prompt := strings.TrimSpace(params.Prompt)
 	if prompt == "" {
@@ -217,28 +258,17 @@ func (s *Public) ValidateCreateParams(ctx context.Context, userID int64, params 
 		return nil, ErrCreativeInvalidParams
 	}
 
-	imageSize := strings.TrimSpace(params.ImageSize)
-	if imageSize == "" {
-		imageSize = s.DefaultImageSize()
-	}
-	imageSize, supported := CreativeCanonicalOption(imageSize, creativeRouteImageSizes(route))
-	if !supported {
-		return nil, ErrCreativeInvalidParams
-	}
-	aspectRatio := strings.TrimSpace(params.AspectRatio)
-	if aspectRatio == "" {
-		aspectRatio = CreativeDefaultOption(capabilities.AspectRatios, "auto")
-	} else {
-		aspectRatio, supported = CreativeCanonicalOption(aspectRatio, capabilities.AspectRatios)
-		if !supported {
-			return nil, ErrCreativeInvalidParams
-		}
+	imageSize, aspectRatio, pixelWidth, pixelHeight, sizeErr := s.validateCreativeGeometry(params, route, capabilities)
+	if sizeErr != nil {
+		return nil, sizeErr
 	}
 	quality := strings.ToLower(strings.TrimSpace(params.Quality))
 	if len(capabilities.Qualities) > 0 {
 		if quality == "" {
 			quality = CreativeDefaultOption(capabilities.Qualities, "medium")
-		} else if !CreativeContainsOption(capabilities.Qualities, quality) {
+		} else if canonicalQuality, ok := CreativeCanonicalOption(quality, capabilities.Qualities); ok {
+			quality = canonicalQuality
+		} else {
 			return nil, ErrCreativeInvalidParams
 		}
 	} else if quality != "" {
@@ -248,17 +278,51 @@ func (s *Public) ValidateCreateParams(ctx context.Context, userID int64, params 
 	if len(capabilities.BackgroundOptions) > 0 {
 		if background == "" {
 			background = CreativeDefaultOption(capabilities.BackgroundOptions, "auto")
-		} else if !CreativeContainsOption(capabilities.BackgroundOptions, background) {
+		} else if canonicalBg, ok := CreativeCanonicalOption(background, capabilities.BackgroundOptions); ok {
+			background = canonicalBg
+		} else {
 			return nil, ErrCreativeInvalidParams
 		}
 	} else if background != "" {
 		return nil, ErrCreativeInvalidParams
 	}
+	if background == "transparent" && format == "jpeg" {
+		return nil, infraerrors.BadRequest("CREATIVE_INVALID_PARAMS", "transparent background is not supported with jpeg output_format")
+	}
+	style := strings.ToLower(strings.TrimSpace(params.Style))
+	if len(capabilities.Styles) > 0 {
+		if style != "" {
+			canonicalStyle, ok := CreativeCanonicalOption(style, capabilities.Styles)
+			if !ok {
+				return nil, ErrCreativeInvalidParams
+			}
+			style = canonicalStyle
+		}
+	} else if style != "" {
+		return nil, ErrCreativeInvalidParams
+	}
+	inputFidelity := strings.ToLower(strings.TrimSpace(params.InputFidelity))
+	if inputFidelity != "" {
+		if (operation != CreativeOperationEdit && operation != CreativeOperationInpaint) || len(capabilities.InputFidelities) == 0 {
+			return nil, ErrCreativeInvalidParams
+		}
+		canonicalFidelity, ok := CreativeCanonicalOption(inputFidelity, capabilities.InputFidelities)
+		if !ok {
+			return nil, ErrCreativeInvalidParams
+		}
+		inputFidelity = canonicalFidelity
+	}
 	thinkingLevel := strings.ToLower(strings.TrimSpace(params.ThinkingLevel))
 	if len(capabilities.ThinkingLevels) > 0 {
 		if thinkingLevel == "" {
-			thinkingLevel = CreativeDefaultOption(capabilities.ThinkingLevels, "minimal")
-		} else if !CreativeContainsOption(capabilities.ThinkingLevels, thinkingLevel) {
+			preferredEffort := capabilities.DefaultThinkingLevel
+			if preferredEffort == "" {
+				preferredEffort = "minimal"
+			}
+			thinkingLevel = CreativeDefaultOption(capabilities.ThinkingLevels, preferredEffort)
+		} else if canonicalEffort, ok := CreativeCanonicalOption(thinkingLevel, capabilities.ThinkingLevels); ok {
+			thinkingLevel = canonicalEffort
+		} else {
 			return nil, ErrCreativeInvalidParams
 		}
 	} else if thinkingLevel != "" {
@@ -337,39 +401,160 @@ func (s *Public) ValidateCreateParams(ctx context.Context, userID int64, params 
 
 	promptHash := Sha256Hex([]byte(prompt))
 	fingerprint := BuildCreativeRequestFingerprint(CreativeFingerprintPayload{
-		OutputFormat: format, FrameCount: frames, FrameDurationMS: duration,
-		GroupID:       group.ID,
-		Model:         model,
-		Operation:     operation,
-		PromptSHA256:  promptHash,
-		ImageSHA256:   CreativeImageHashes(sources),
-		MaskSHA256:    CreativeImageHash(mask),
-		ImageSize:     imageSize,
-		AspectRatio:   aspectRatio,
-		Quality:       quality,
-		Background:    background,
-		ThinkingLevel: thinkingLevel,
-		OutputCount:   outputCount,
+		OutputFormat:      storedFormat,
+		OutputCompression: outputCompression,
+		FrameCount:        frames,
+		FrameDurationMS:   duration,
+		Style:             style,
+		InputFidelity:     inputFidelity,
+		GroupID:           group.ID,
+		Model:             model,
+		Operation:         operation,
+		PromptSHA256:      promptHash,
+		ImageSHA256:       CreativeImageHashes(sources),
+		MaskSHA256:        CreativeImageHash(mask),
+		ImageSize:         imageSize,
+		AspectRatio:       aspectRatio,
+		Quality:           quality,
+		Background:        background,
+		ThinkingLevel:     thinkingLevel,
+		OutputCount:       outputCount,
 	})
 	return &ValidatedCreativeParams{
-		OutputFormat: format, FrameCount: frames, FrameDurationMS: duration,
-		Group:         group,
-		Platform:      route.Platform,
-		Model:         model,
-		FinalModel:    finalModel,
-		Operation:     operation,
-		Prompt:        prompt,
-		PromptHash:    promptHash,
-		ImageSize:     imageSize,
-		AspectRatio:   aspectRatio,
-		Quality:       quality,
-		Background:    background,
-		ThinkingLevel: thinkingLevel,
-		OutputCount:   outputCount,
-		Sources:       sources,
-		Mask:          mask,
-		Fingerprint:   fingerprint,
+		OutputFormat:      storedFormat,
+		OutputCompression: outputCompression,
+		FrameCount:        frames,
+		FrameDurationMS:   duration,
+		Style:             style,
+		InputFidelity:     inputFidelity,
+		Width:             pixelWidth,
+		Height:            pixelHeight,
+		Group:             group,
+		Platform:          route.Platform,
+		Model:             model,
+		FinalModel:        finalModel,
+		Operation:         operation,
+		Prompt:            prompt,
+		PromptHash:        promptHash,
+		ImageSize:         imageSize,
+		AspectRatio:       aspectRatio,
+		Quality:           quality,
+		Background:        background,
+		ThinkingLevel:     thinkingLevel,
+		OutputCount:       outputCount,
+		Sources:           sources,
+		Mask:              mask,
+		Fingerprint:       fingerprint,
 	}, nil
+}
+
+// validateCreativeGeometry normalizes size, aspect ratio, and pixel width/height
+// according to the resolved model's size_mode.
+func (s *Public) validateCreativeGeometry(
+	params *CreateCreativeRunParamsPublic,
+	route creativeModelRoute,
+	capabilities CreativeModelCapabilities,
+) (string, string, int, int, error) {
+	routeSizes := creativeRouteImageSizes(route)
+	rawSize := strings.TrimSpace(params.ImageSize)
+	rawAspect := strings.TrimSpace(params.AspectRatio)
+	hasExplicitWH := params.Width != nil || params.Height != nil
+	if (params.Width == nil) != (params.Height == nil) {
+		return "", "", 0, 0, ErrCreativeInvalidParams
+	}
+
+	switch capabilities.SizeMode {
+	case modelcatalog.ImageSizeModeCustomDimensions:
+		if rawAspect != "" {
+			return "", "", 0, 0, ErrCreativeInvalidParams
+		}
+		if hasExplicitWH {
+			w, h := *params.Width, *params.Height
+			if rawSize != "" && !strings.EqualFold(rawSize, strconv.Itoa(w)+"x"+strconv.Itoa(h)) {
+				return "", "", 0, 0, ErrCreativeInvalidParams
+			}
+			if err := ValidateCustomDimensions(w, h, capabilities.CustomSize); err != nil {
+				return "", "", 0, 0, infraerrors.BadRequest("CREATIVE_INVALID_PARAMS", err.Error()).WithCause(err)
+			}
+			return strconv.Itoa(w) + "x" + strconv.Itoa(h), "", w, h, nil
+		}
+		if rawSize == "" {
+			if capabilities.CustomSize != nil && capabilities.CustomSize.AllowAuto {
+				return "auto", "", 0, 0, nil
+			}
+			if len(routeSizes) > 0 && !strings.EqualFold(routeSizes[0], "auto") {
+				if w, h, ok := ParsePixelDimensions(routeSizes[0]); ok {
+					return strconv.Itoa(w) + "x" + strconv.Itoa(h), "", w, h, nil
+				}
+			}
+			return "1024x1024", "", 1024, 1024, nil
+		}
+		if strings.EqualFold(rawSize, "auto") {
+			if capabilities.CustomSize == nil || !capabilities.CustomSize.AllowAuto {
+				return "", "", 0, 0, ErrCreativeInvalidParams
+			}
+			return "auto", "", 0, 0, nil
+		}
+		w, h, ok := ParsePixelDimensions(rawSize)
+		if !ok {
+			return "", "", 0, 0, ErrCreativeInvalidParams
+		}
+		if err := ValidateCustomDimensions(w, h, capabilities.CustomSize); err != nil {
+			return "", "", 0, 0, infraerrors.BadRequest("CREATIVE_INVALID_PARAMS", err.Error()).WithCause(err)
+		}
+		return strconv.Itoa(w) + "x" + strconv.Itoa(h), "", w, h, nil
+
+	case modelcatalog.ImageSizeModePixelPresets:
+		if rawAspect != "" {
+			return "", "", 0, 0, ErrCreativeInvalidParams
+		}
+		if hasExplicitWH {
+			candidate := strconv.Itoa(*params.Width) + "x" + strconv.Itoa(*params.Height)
+			if rawSize != "" && !strings.EqualFold(rawSize, candidate) {
+				return "", "", 0, 0, ErrCreativeInvalidParams
+			}
+			rawSize = candidate
+		}
+		presets := capabilities.PixelSizes
+		if len(presets) == 0 {
+			presets = routeSizes
+		}
+		if rawSize == "" {
+			rawSize = CreativeDefaultOption(presets, "auto")
+			if rawSize == "" {
+				rawSize = CreativeDefaultOption(presets, "1024x1024")
+			}
+		}
+		canonical, supported := CreativeCanonicalOption(rawSize, presets)
+		if !supported {
+			return "", "", 0, 0, ErrCreativeInvalidParams
+		}
+		w, h, _ := ParsePixelDimensions(canonical)
+		return canonical, "", w, h, nil
+
+	default:
+		if hasExplicitWH {
+			return "", "", 0, 0, ErrCreativeInvalidParams
+		}
+		if rawSize == "" {
+			rawSize = CreativeDefaultOption(routeSizes, s.DefaultImageSize())
+		}
+		canonicalSize, supported := CreativeCanonicalOption(rawSize, routeSizes)
+		if !supported {
+			return "", "", 0, 0, ErrCreativeInvalidParams
+		}
+		aspectRatio := rawAspect
+		if aspectRatio == "" {
+			aspectRatio = CreativeDefaultOption(capabilities.AspectRatios, "auto")
+		} else {
+			var ratioOK bool
+			aspectRatio, ratioOK = CreativeCanonicalOption(aspectRatio, capabilities.AspectRatios)
+			if !ratioOK {
+				return "", "", 0, 0, ErrCreativeInvalidParams
+			}
+		}
+		return canonicalSize, aspectRatio, 0, 0, nil
+	}
 }
 
 // NormalizeCreativeImageInput checks nonempty bytes, the supplied cap, and

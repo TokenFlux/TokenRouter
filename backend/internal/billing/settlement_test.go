@@ -214,3 +214,22 @@ func TestQuantizeUsageBillingAmountHandlesNegativeAmounts(t *testing.T) {
 func decimalPlaces(v float64) int32 {
 	return -decimal.NewFromFloat(v).Exponent()
 }
+
+// TestPlanTaskCapture_ZeroBaseWithPositiveActualBase captures positive completed
+// base usage when initial reservation BaseAmountUSD was zero under version two.
+// PlanTaskCapture must enter per-source base allocation and authorize wallet
+// overage instead of falling back to zero-cost monetary capture.
+func TestPlanTaskCapture_ZeroBaseWithPositiveActualBase(t *testing.T) {
+	cmd := &TaskFundsCommand{
+		PricingSnapshotVersion: 2,
+		BaseAmountUSD:          0,
+		ActualBaseAmountUSD:    0.12,
+		BalanceRateMultiplier:  1.5,
+		SettlementRateScale:    1,
+		OveragePolicy:          TaskOverageChargeBalance,
+	}
+	plan, err := PlanTaskCapture(cmd)
+	require.NoError(t, err)
+	require.InDelta(t, 0.18, plan.BalanceAmountUSD, 1e-12)
+	require.InDelta(t, 0.18, plan.ActualAmountUSD, 1e-12)
+}

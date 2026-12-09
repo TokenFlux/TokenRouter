@@ -6,10 +6,14 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
+	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	testassert "github.com/TokenFlux/TokenRouter/internal/testutil/assertion"
+	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
 // TestCreativeCreateRunPersistsOnlyMetadata submits a prompt and source through
@@ -144,6 +148,7 @@ func TestCreativePricingIgnoresQuality(t *testing.T) {
 	configureOpenAICreativeTestService(svc)
 	high := validCreateParams()
 	high.Model = "gpt-image-2"
+	high.ImageSize = "1024x1024"
 	high.Quality = "high"
 	highRun, err := svc.CreateRun(context.Background(), testCreativeScope(7), high, "quality-high")
 	require.NoError(t, err)
@@ -237,4 +242,142 @@ func TestCreativeRejectsClientOnlyGroupBeforeFunding(t *testing.T) {
 	_, err = svc.CreateRun(context.Background(), testCreativeScope(7), validCreateParams(), "client-only")
 	require.ErrorIs(t, err, creative.ErrCreativeGroupForbidden)
 	require.Zero(t, testassert.MustType[*creativeFakeBillingRepo](creativeFixtureBilling(svc)).reserveN)
+}
+
+// TestCreativeTokenBillingGroup88LifecycleAndFallback configures a token-priced
+// GPT Image 2.5 group matching online Group 88 and runs two tasks through
+// creation, provider execution, and settlement. It verifies upper-bound hold
+// reservation, observed six-bucket token capture, and deterministic benchmark
+// fallback when an upstream relay returns zero token counters.
+func TestCreativeTokenBillingGroup88LifecycleAndFallback(t *testing.T) {
+	fx := newCreativeWorkerFixture()
+	svc := fx.service
+	groups := testassert.MustType[*creativeFakeGroupRepo](testassert.MustType[creativeGroupReader](svc.GroupRepo).source)
+	providers := testassert.MustType[*creativeFakeProviderRepo](testassert.MustType[creativeProviderReader](svc.ProviderRepo).source)
+	settings := testassert.MustType[*creativeFakeSettingReader](svc.Settings)
+
+	var observedWarnings []string
+	svc.Results.Observe = func(event string, _ ...any) {
+		observedWarnings = append(observedWarnings, event)
+	}
+	var recordedLogs []*usage.UsageLog
+	svc.Results.RecordUsage = func(_ context.Context, row *usage.UsageLog) {
+		recordedLogs = append(recordedLogs, row)
+	}
+
+	group88 := &routing.Group{
+		ID:                   88,
+		Name:                 "ChatGPT Image (Azure)",
+		Status:               billing.StatusActive,
+		AllowImageGeneration: true,
+		RateMultiplier:       1.5,
+	}
+	groups.byID[88] = group88
+	groups.active = []routing.Group{*group88}
+	providers.byGroup[88] = []providercore.Record{{
+		ID:          881,
+		Platform:    capability.PlatformOpenAI,
+		Type:        providercore.ProviderTypeAPIKey,
+		Status:      billing.StatusActive,
+		Schedulable: true,
+		Credentials: map[string]any{
+			"model_whitelist": []string{"gpt-image-2.5"},
+		},
+	}}
+	settings.models = []creative.CreativeModelSetting{{
+		GroupID:    88,
+		Model:      "gpt-image-2.5",
+		Operations: []string{creative.CreativeOperationGenerate, creative.CreativeOperationEdit, creative.CreativeOperationInpaint},
+	}}
+
+	inRate, outRate, imgInRate, imgOutRate := 5e-6, 40e-6, 8e-6, 30e-6
+	setCreativeConfigPricing(svc, 88, []routing.ModelPricingEntry{{
+		Models:           []string{"gpt-image-2.5"},
+		BillingMode:      routing.BillingModeToken,
+		InputPrice:       &inRate,
+		OutputPrice:      &outRate,
+		ImageInputPrice:  &imgInRate,
+		ImageOutputPrice: &imgOutRate,
+	}})
+
+	listed, err := svc.ListModels(context.Background(), 7)
+	require.NoError(t, err)
+	require.Len(t, listed.Data, 1)
+	require.NotNil(t, listed.Data[0].Pricing)
+	require.Equal(t, creative.CreativePricingModeToken, listed.Data[0].Pricing.PricingMode)
+	require.InDelta(t, 7.5, *listed.Data[0].Pricing.InputPricePer1M, 1e-9)
+	require.InDelta(t, 12.0, *listed.Data[0].Pricing.ImageInputPricePer1M, 1e-9)
+	require.InDelta(t, 45.0, *listed.Data[0].Pricing.ImageOutputPricePer1M, 1e-9)
+
+	width, height := 1024, 1024
+	createParams := creative.CreateCreativeRunParamsPublic{
+		GroupID:   88,
+		Model:     "gpt-image-2.5",
+		Operation: creative.CreativeOperationGenerate,
+		Prompt:    "minimalist ceramic mug on oak table",
+		Width:     &width,
+		Height:    &height,
+		Quality:   "auto",
+	}
+	created, err := svc.CreateRun(context.Background(), testCreativeScope(7), createParams, "token-observed")
+	require.NoError(t, err)
+	require.Equal(t, creative.CreativePricingModeToken, created.PricingMode)
+	require.NotNil(t, fx.billing.lastReserveCmd)
+	// Upper-bound hold uses high quality (7024 output tokens at 1024x1024) + 32 text tokens.
+	expectedHoldBase := 32*inRate + 7024*imgOutRate
+	require.InDelta(t, expectedHoldBase, fx.billing.lastReserveCmd.BaseAmountUSD, 1e-9)
+	require.InDelta(t, expectedHoldBase*1.5, fx.billing.lastReserveCmd.HoldAmount, 1e-9)
+
+	// Simulate provider completion with observed medium-quality token usage.
+	fx.exec.result = &creative.CreativeExecuteResult{
+		UpstreamModel: "gpt-image-2.5",
+		Outputs: []creative.CreativeOutput{{
+			Index: 0,
+			Bytes: makeTestPNG(t, 16, 16),
+			Mime:  "image/png",
+		}},
+		Usage: creative.CreativeTokenUsage{
+			InputTokens:       120,
+			OutputTokens:      1756,
+			ImageOutputTokens: 1756,
+			HasUsage:          true,
+		},
+	}
+	fx.queue.reserveBatch = []string{created.ID}
+	require.NoError(t, fx.worker.RunOnce(context.Background()))
+
+	require.NotNil(t, fx.billing.lastCaptureCmd)
+	expectedObservedBase := 120*inRate + 1756*imgOutRate
+	require.InDelta(t, expectedObservedBase, fx.billing.lastCaptureCmd.ActualBaseAmountUSD, 1e-9)
+	require.Less(t, fx.billing.lastCaptureCmd.ActualBaseAmountUSD, fx.billing.lastReserveCmd.BaseAmountUSD)
+
+	settledRun, err := svc.GetRun(context.Background(), testCreativeScope(7), created.ID)
+	require.NoError(t, err)
+	require.Equal(t, creative.CreativeRunStatusSucceeded, settledRun.Status)
+	require.NotNil(t, settledRun.Usage)
+	require.Equal(t, 120, settledRun.Usage.InputTokens)
+	require.Equal(t, 1756, settledRun.Usage.ImageOutputTokens)
+	require.Len(t, recordedLogs, 1)
+	require.NotNil(t, recordedLogs[0].BillingMode)
+	require.Equal(t, creative.CreativePricingModeToken, *recordedLogs[0].BillingMode)
+	require.Equal(t, 1756, recordedLogs[0].ImageOutputTokens)
+
+	// Second run: upstream relay strips usage (all token counts zero) despite returning an image.
+	fallbackCreated, err := svc.CreateRun(context.Background(), testCreativeScope(7), createParams, "token-fallback")
+	require.NoError(t, err)
+	fx.exec.result = &creative.CreativeExecuteResult{
+		UpstreamModel: "gpt-image-2.5",
+		Outputs: []creative.CreativeOutput{{
+			Index: 0,
+			Bytes: makeTestPNG(t, 16, 16),
+			Mime:  "image/png",
+		}},
+		Usage: creative.CreativeTokenUsage{},
+	}
+	fx.queue.reserveBatch = []string{fallbackCreated.ID}
+	require.NoError(t, fx.worker.RunOnce(context.Background()))
+
+	require.Contains(t, observedWarnings, "creative.token_usage_missing_fallback_applied")
+	expectedFallbackBase := 32*inRate + 1756*imgOutRate
+	require.InDelta(t, expectedFallbackBase, fx.billing.lastCaptureCmd.ActualBaseAmountUSD, 1e-9)
 }

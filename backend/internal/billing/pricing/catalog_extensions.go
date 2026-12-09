@@ -35,7 +35,7 @@ const BillingDefaultsKey = "_billing_defaults"
 // finite positive value for each supplied factor.
 type CatalogRules struct {
 	ServiceTierPrices []CatalogServicePrice `json:"service_tier_prices,omitempty"` // directory tier adjustments
-	// ImagePrices holds USD-per-image amounts under exact 1K, 2K, and 4K keys.
+	// ImagePrices holds USD-per-image amounts under exact 512, 1K, 2K, and 4K keys.
 	// Present zero is free; absent dimensions stay unpriced during catalog lookup.
 	// USD per image-size map
 	ImagePrices MediaPrices `json:"image_prices,omitempty"`
@@ -155,7 +155,7 @@ func (r CatalogRules) Validate() error {
 		return err
 	}
 	for key, price := range r.ImagePrices {
-		valid := key == "1K" || key == "2K" || key == "4K"
+		valid := key == "512" || key == "1K" || key == "2K" || key == "4K"
 		if !valid || !validAmount(price) {
 			return fmt.Errorf("invalid image_prices.%s", key)
 		}

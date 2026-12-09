@@ -266,9 +266,16 @@ type Public struct {
 	// callback leaves the resolved upstream name as the quote identity.
 	GroupMapping func(context.Context, int64, string) routing.GroupMappingResult
 	// ImageUnitPrice returns a unit amount and independent quote availability.
-	// Configure it before discovery or creation so a valid zero quote remains
-	// distinct from missing pricing.
+	// Configure it or ModelPricing before discovery or creation so a valid zero
+	// quote remains distinct from missing pricing.
 	ImageUnitPrice func(context.Context, *GroupView, string, string) (float64, bool)
+	// ModelPricing optionally resolves the unified image, per_request, or token
+	// pricing mode and unmultiplied base rates for a group and billing model.
+	// When nil, Public falls back to ImageUnitPrice in image mode.
+	ModelPricing func(context.Context, *GroupView, string, []string) (CreativeModelPricingQuote, bool)
+	// ModelDisplayName optionally returns the catalog display title for a
+	// resolved model identity when route attributes omit DisplayName.
+	ModelDisplayName func(string) string
 	// SubscriptionMultiplier optionally supplies the effective reservation rate.
 	// A nil callback or false result keeps the selected balance rate as the
 	// estimate multiplier while both source rates remain saved.
@@ -285,14 +292,12 @@ type Public struct {
 	Observe func(string, ...any)
 }
 
-// CreativePricingSnapshot records image base price, source multipliers, and
-// estimated amount at task creation.
+// CreativePricingSnapshot records selected pricing mode, base unit/estimated
+// hold amount, source multipliers, and estimated user cost at task creation.
 type CreativePricingSnapshot struct {
-	// BaseUnitPrice, SubscriptionRateMultiplier, BalanceRateMultiplier, and
-	// EstimatedCost retain the quote selected at creation. An effective
-	// subscription quote can change the estimate while later funds commands
-	// retain both separate source rates.
-	BaseUnitPrice              float64 // USD per image
+	PricingMode                string  // image, per_request, or token
+	BillingModel               string  // resolved pricing model identity
+	BaseUnitPrice              float64 // USD per image/request, or estimated token base USD
 	SubscriptionRateMultiplier float64 // saved subscription price multiplier
 	BalanceRateMultiplier      float64 // saved balance price multiplier
 	PlanGroupRateEnabled       bool    // plan group multiplier enabled flag
@@ -424,6 +429,8 @@ func (s *Public) CreateRun(ctx context.Context, scope CreativeRunScope, params C
 		APIKeyID:                   managedKey,
 		Model:                      validated.Model,
 		RequestedModel:             params.Model,
+		PricingMode:                pricing.PricingMode,
+		BillingModel:               pricing.BillingModel,
 		Operation:                  validated.Operation,
 		Platform:                   validated.Platform,
 		RequestedOutputCount:       validated.OutputCount,
@@ -560,6 +567,10 @@ func (s *Public) SaveRunTransient(ctx context.Context, run *CreativeRun, validat
 		Background:         validated.Background,
 		ThinkingLevel:      validated.ThinkingLevel,
 		Quality:            validated.Quality,
+		OutputFormat:       validated.OutputFormat,
+		OutputCompression:  validated.OutputCompression,
+		Style:              validated.Style,
+		InputFidelity:      validated.InputFidelity,
 		SourceCount:        len(validated.Sources),
 		HasMask:            validated.Mask != nil,
 		RequestFingerprint: run.RequestFingerprint,
@@ -584,16 +595,61 @@ func (s *Public) SaveRunTransient(ctx context.Context, run *CreativeRun, validat
 	return nil
 }
 
-// ResolveCreativePricing returns image base price, separate funding-source
-// rates, and estimated task amount. Missing unit quotes fail before
-// reservation, while an explicit zero quote remains valid.
+// ResolveModelPricingQuote resolves the group/model pricing mode and base rates
+// through ModelPricing when configured, or falls back to ImageUnitPrice across
+// declared imageSizes for legacy fixtures.
+func (s *Public) ResolveModelPricingQuote(ctx context.Context, group *GroupView, billingModel string, imageSizes []string) (CreativeModelPricingQuote, bool) {
+	if s == nil || group == nil {
+		return CreativeModelPricingQuote{}, false
+	}
+	if s.ModelPricing != nil {
+		quote, ok := s.ModelPricing(ctx, group, billingModel, imageSizes)
+		if ok && quote.BillingModel == "" {
+			quote.BillingModel = billingModel
+		}
+		return quote, ok
+	}
+	if s.ImageUnitPrice == nil {
+		return CreativeModelPricingQuote{}, false
+	}
+	firstSize := "1K"
+	if len(imageSizes) > 0 && strings.TrimSpace(imageSizes[0]) != "" {
+		firstSize = imageSizes[0]
+	}
+	unit, ok := s.ImageUnitPrice(ctx, group, billingModel, firstSize)
+	if !ok {
+		return CreativeModelPricingQuote{}, false
+	}
+	prices := make(map[string]float64, len(imageSizes)+4)
+	for _, tier := range []string{"512", "1K", "2K", "4K"} {
+		if p, tierOK := s.ImageUnitPrice(ctx, group, billingModel, tier); tierOK {
+			prices[tier] = p
+		}
+	}
+	for _, size := range imageSizes {
+		if _, exists := prices[size]; !exists {
+			if p, sizeOK := s.ImageUnitPrice(ctx, group, billingModel, size); sizeOK {
+				prices[size] = p
+			}
+		}
+	}
+	return CreativeModelPricingQuote{
+		Mode:         CreativePricingModeImage,
+		BillingModel: billingModel,
+		UnitPrice:    unit,
+		ImagePrices:  prices,
+	}, true
+}
+
+// ResolveCreativePricing returns pricing mode, base unit or upper-bound token
+// hold amount, separate funding-source rates, and estimated user task cost.
+// Missing quotes fail before reservation, while an explicit zero quote remains
+// valid.
 //
-// The nonnegative group rate supplies subscription and default balance rates.
-// A successful user override replaces balance rate, while read failure keeps
-// the group default. A subscription quote can change the effective estimate
-// multiplier while both source rates stay saved for later allocation.
-// BillingModel selects quote identity separately from admission, and count
-// scales the unit quote for the selected image size.
+// In token mode, active group peak-hour multipliers scale both subscription and
+// balance rates (matching gateway completion.RatesForMode), and PlanGroupRateEnabled
+// is cleared when peak scaling already folded a resolved subscription plan rate
+// into SubscriptionRateMultiplier.
 func (s *Public) ResolveCreativePricing(ctx context.Context, userID int64, validated *ValidatedCreativeParams) (*CreativePricingSnapshot, error) {
 	group := validated.Group
 	groupDefault := group.RateMultiplier
@@ -603,31 +659,83 @@ func (s *Public) ResolveCreativePricing(ctx context.Context, userID int64, valid
 	subscriptionRate := groupDefault
 	balanceRate := groupDefault
 	if s.UserGroupRateRepo != nil {
-		// An override read failure keeps the group balance rate for this quote.
-		// The source-specific snapshot below still records subscription
-		// and balance
-		// rates separately from the effective amount estimated for reservation.
 		if userRate, err := s.UserGroupRateRepo.GetByUserAndGroup(ctx, userID, group.ID); err == nil && userRate != nil {
 			balanceRate = *userRate
 		}
 	}
 	effective := balanceRate
 	planGroupRateEnabled := true
+	hasSubscriptionOverride := false
+	var subscriptionOverrideValue float64
 	if s.SubscriptionMultiplier != nil {
 		if value, ok := s.SubscriptionMultiplier(ctx, userID, group, groupDefault); ok {
 			effective = value
+			hasSubscriptionOverride = true
+			subscriptionOverrideValue = value
 		}
 	}
-	baseUnitPrice := 0.0
-	estimatedCost := 0.0
+
 	pricingModel := s.BillingModel(ctx, group, validated.Model, validated.FinalModel)
-	if resolvedUnitPrice, ok := s.ImageUnitPrice(ctx, group, pricingModel, validated.ImageSize); ok {
-		baseUnitPrice = resolvedUnitPrice
-		estimatedCost = resolvedUnitPrice * float64(validated.OutputCount) * float64(max(1, validated.FrameCount)) * effective
-	} else {
+	quote, ok := s.ResolveModelPricingQuote(ctx, group, pricingModel, []string{validated.ImageSize})
+	if !ok {
 		return nil, billing.ErrImageTaskPricingMissing
 	}
+	mode := NormalizeCreativePricingMode(quote.Mode)
+	baseUnitPrice := 0.0
+	estimatedCost := 0.0
+
+	switch mode {
+	case CreativePricingModeToken:
+		peak := 1.0
+		if quote.TokenRates != nil && quote.TokenRates.PeakMultiplier > 0 {
+			peak = quote.TokenRates.PeakMultiplier
+		}
+		if peak != 1.0 {
+			balanceRate *= peak
+			effective *= peak
+			if hasSubscriptionOverride {
+				subscriptionRate = subscriptionOverrideValue * peak
+				planGroupRateEnabled = false
+			} else {
+				subscriptionRate *= peak
+			}
+		}
+		reserveTokens := EstimateCreativeTokens(CreativeTokenEstimateInput{
+			Model:         validated.FinalModel,
+			Prompt:        validated.Prompt,
+			ImageSize:     validated.ImageSize,
+			Width:         validated.Width,
+			Height:        validated.Height,
+			Quality:       validated.Quality,
+			ThinkingLevel: validated.ThinkingLevel,
+			SourceCount:   len(validated.Sources),
+			HasMask:       validated.Mask != nil,
+			OutputCount:   validated.OutputCount,
+			FrameCount:    validated.FrameCount,
+		}, true)
+		baseUnitPrice = EstimateCreativeTokenBaseCostUSD(quote.TokenRates, reserveTokens)
+		estimatedCost = baseUnitPrice * effective
+
+	case CreativePricingModePerRequest:
+		baseUnitPrice = quote.UnitPrice
+		estimatedCost = baseUnitPrice * effective
+
+	default:
+		resolvedUnitPrice := quote.UnitPrice
+		if sizePrice, exists := quote.ImagePrices[validated.ImageSize]; exists {
+			resolvedUnitPrice = sizePrice
+		} else if s.ImageUnitPrice != nil {
+			if direct, directOK := s.ImageUnitPrice(ctx, group, pricingModel, validated.ImageSize); directOK {
+				resolvedUnitPrice = direct
+			}
+		}
+		baseUnitPrice = resolvedUnitPrice
+		estimatedCost = resolvedUnitPrice * float64(validated.OutputCount) * float64(max(1, validated.FrameCount)) * effective
+	}
+
 	return &CreativePricingSnapshot{
+		PricingMode:                mode,
+		BillingModel:               pricingModel,
 		BaseUnitPrice:              baseUnitPrice,
 		SubscriptionRateMultiplier: subscriptionRate,
 		BalanceRateMultiplier:      balanceRate,

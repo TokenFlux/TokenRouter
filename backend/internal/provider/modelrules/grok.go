@@ -33,7 +33,8 @@ func (r *Resolution) applyGrokEncoding(model string, patch *modelcatalog.Attribu
 	}
 }
 
-// grokMedia returns supported media parameters for the exact provider model.
+// grokMedia returns fallback media parameters for registered Grok image and
+// video models when catalog or supplement data omits those fields.
 func grokMedia(model string) *modelcatalog.MediaCapabilities {
 	result := &modelcatalog.MediaCapabilities{}
 	if slices.Contains([]string{"grok-imagine-video", "grok-imagine-video-1.5", "grok-imagine-video-1.5-preview", "grok-imagine-video-2"}, model) {
@@ -41,9 +42,11 @@ func grokMedia(model string) *modelcatalog.MediaCapabilities {
 		result.VideoParameters = []string{"resolution", "duration", "aspect_ratio"}
 		return result
 	}
-	if !slices.Contains([]string{"grok-imagine", "grok-imagine-edit", "grok-imagine-image", "grok-imagine-image-quality", "grok-imagine-image-2.0"}, model) {
+	if !slices.Contains([]string{"grok-imagine", "grok-imagine-edit", "grok-imagine-image", "grok-imagine-image-pro", "grok-imagine-image-quality", "grok-imagine-image-2.0"}, model) {
 		return nil
 	}
+	result.ImageOperations = []string{"generate", "edit"}
+	result.ImageSizeMode = new(modelcatalog.ImageSizeModeResolutionAndAspect)
 	result.ImageSizes = []string{"1K", "2K"}
 	result.AspectRatios = []string{"1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "2:1", "1:2", "19.5:9", "9:19.5", "20:9", "9:20", "21:9", "5:2", "auto"}
 	result.MaxReferenceImages = new(3)

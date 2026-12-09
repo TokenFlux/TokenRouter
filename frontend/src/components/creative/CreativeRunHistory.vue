@@ -122,6 +122,13 @@
               >
                 {{ paramsFor(run.id)!.prompt }}
               </p>
+              <p
+                v-if="collapsedDiagnosticText(run) && expandedRunId !== run.id"
+                class="mt-1 truncate text-xs text-red-600 dark:text-red-400"
+                data-testid="creative-run-error-summary"
+              >
+                {{ collapsedDiagnosticText(run) }}
+              </p>
               <div
                 class="mt-1 flex items-center gap-2 text-xs tabular-nums text-gray-400 dark:text-dark-400"
               >
@@ -195,6 +202,18 @@
                           {{ tag.value }}
                         </span>
                       </div>
+                      <p
+                        v-if="hasTokenUsage(run)"
+                        class="text-xs tabular-nums text-gray-400 dark:text-dark-400"
+                        data-testid="creative-run-token-usage"
+                      >
+                        {{
+                          t('creative.result.tokenUsage', {
+                            input: formatTokens(run.usage?.input_tokens ?? 0),
+                            output: formatTokens(run.usage?.output_tokens ?? 0),
+                          })
+                        }}
+                      </p>
                     </div>
                     <div
                       v-if="isActive(run)"
@@ -226,7 +245,7 @@
                         </span>
                       </div>
                     </div>
-                    <template v-else-if="run.outputs?.length">
+                    <template v-else-if="hasDeliverableOutputs(run)">
                       <div
                         v-for="output in run.outputs"
                         :key="output.output_index"
@@ -277,6 +296,44 @@
                         </div>
                       </div>
                     </template>
+                    <div
+                      v-else-if="shouldShowDiagnosticCard(run)"
+                      class="space-y-1.5 rounded-control border border-red-500/20 bg-red-500/6 p-2.5 text-xs"
+                      data-testid="creative-run-diagnostic"
+                    >
+                      <div
+                        class="flex items-start gap-1.5 font-medium text-red-700 dark:text-red-300"
+                      >
+                        <Icon
+                          name="exclamationCircle"
+                          size="xs"
+                          class="mt-0.5 flex-shrink-0"
+                          :animate-on-hover="false"
+                        />
+                        <span>{{ diagnosticTitle(run) }}</span>
+                      </div>
+                      <p
+                        v-if="diagnosticDetail(run)"
+                        class="break-words leading-relaxed text-red-600/90 dark:text-red-300/90"
+                        data-testid="creative-run-diagnostic-message"
+                      >
+                        {{ diagnosticDetail(run) }}
+                      </p>
+                      <p class="leading-relaxed text-gray-600 dark:text-dark-300">
+                        {{ diagnosticHint(run) }}
+                      </p>
+                      <div v-if="paramsFor(run.id)" class="pt-1">
+                        <button
+                          type="button"
+                          class="inline-flex items-center gap-1 rounded-compact border border-black/12 bg-surface px-2 py-1 text-xs font-medium text-ink transition-colors hover:bg-surface-hover dark:border-dark-500"
+                          data-testid="creative-diagnostic-reuse"
+                          @click="reuseParams(run.id)"
+                        >
+                          <Icon name="edit" size="xs" />
+                          <span>{{ t('creative.diagnostics.editInComposer') }}</span>
+                        </button>
+                      </div>
+                    </div>
                     <p v-else class="text-xs text-gray-400 dark:text-dark-400">
                       {{ t('creative.history.noOutputs') }}
                     </p>
@@ -325,7 +382,8 @@ import { onKeyStroke, useMediaQuery } from '@vueuse/core'
 import { saveAs } from 'file-saver'
 import Icon from '@/components/icons/Icon.vue'
 import { CREATIVE_RUN_TERMINAL_STATUSES, type CreativeRun } from '@/api/creative'
-import { formatDateTime, formatRelativeTime } from '@/utils/format'
+import { formatDateTime, formatRelativeTime, formatTokens } from '@/utils/format'
+import { KNOWN_CREATIVE_DIAGNOSTIC_CODES } from '@/utils/creativePricingAndGeometry'
 import { creativeTimestampToMs, formatCreativeRunElapsed } from '@/utils/creativeRunTime'
 import { outputAssetKey, type LocalAsset, type LocalRunParams } from '@/utils/creativeLocalStore'
 import { CREATIVE_OUTPUT_DRAG_MIME, serializeCreativeOutputDrag } from '@/utils/creativeDrag'
@@ -447,7 +505,17 @@ function onBumpEnd(event: AnimationEvent): void {
   if (event.animationName === 'history-bump') bumping.value = false
 }
 
-defineExpose({ historyButtonRef, bump })
+/**
+ * openRun opens the history sidebar and expands the requested run row so the
+ * composer status banner can jump directly to a failed task's diagnostic card.
+ */
+function openRun(runId: string): void {
+  if (!runId) return
+  open.value = true
+  expandedRunId.value = runId
+}
+
+defineExpose({ historyButtonRef, bump, openRun })
 /**
  * elapsedNow and elapsedTimer advance task duration labels only while the
  * shared history includes active work.
@@ -520,7 +588,8 @@ function paramTags(run: CreativeRun): ParamTag[] {
   push('operation', t(`creative.operations.${run.operation}`, run.operation))
   push('group', params?.groupName, t('creative.history.params.group'))
   push('size', params?.imageSize || run.image_size, t('creative.history.params.size'))
-  if (run.output_format === 'gif' || params?.outputFormat === 'gif') {
+  const activeFormat = (run.output_format || params?.outputFormat || '').toLowerCase()
+  if (activeFormat === 'gif') {
     push('format', 'GIF', t('creative.panel.outputFormat'))
     push(
       'frames',
@@ -532,6 +601,11 @@ function paramTags(run: CreativeRun): ParamTag[] {
       String(run.frame_duration_ms ?? params?.frameDurationMS ?? 200),
       t('creative.panel.frameDuration'),
     )
+  } else if (activeFormat && activeFormat !== 'png') {
+    push('format', activeFormat.toUpperCase(), t('creative.panel.outputFormat'))
+  }
+  if (params?.outputCompression != null && (activeFormat === 'jpeg' || activeFormat === 'webp')) {
+    push('compression', `${params.outputCompression}%`, t('creative.history.params.compression'))
   }
   const ratio = params?.aspectRatio || run.aspect_ratio
   push(
@@ -550,6 +624,18 @@ function paramTags(run: CreativeRun): ParamTag[] {
       'background',
       t(`creative.backgrounds.${params.background}`, params.background),
       t('creative.panel.background'),
+    )
+  if (params?.style)
+    push(
+      'style',
+      t(`creative.styles.${params.style}`, params.style),
+      t('creative.history.params.style'),
+    )
+  if (params?.inputFidelity)
+    push(
+      'fidelity',
+      t(`creative.inputFidelities.${params.inputFidelity}`, params.inputFidelity),
+      t('creative.history.params.fidelity'),
     )
   if (params?.thinkingLevel)
     push(
@@ -693,6 +779,90 @@ function downloadOutput(runId: string, outputIndex: number, mimeType?: string): 
    * Keep the filename compact with a twelve-character run prefix.
    */
   saveAs(asset.blob, `creative-${runId.slice(0, 12)}-${outputIndex}.${extension}`)
+}
+
+/**
+ * hasDeliverableOutputs reports whether a run has output records that should
+ * render as image tiles rather than a failure diagnostic card.
+ */
+function hasDeliverableOutputs(run: CreativeRun): boolean {
+  const outputs = run.outputs
+  if (!Array.isArray(outputs) || outputs.length === 0) return false
+  if (run.status !== 'failed' && run.status !== 'result_lost') return true
+  return outputs.some((output) => output.status === 'succeeded' || output.status === 'acked')
+}
+
+/**
+ * hasTokenUsage reports whether a run carries observed or fallback token counts.
+ */
+function hasTokenUsage(run: CreativeRun): boolean {
+  return Boolean(
+    run.usage && ((run.usage.input_tokens ?? 0) > 0 || (run.usage.output_tokens ?? 0) > 0),
+  )
+}
+
+/**
+ * effectiveErrorCode extracts the run-level or first output-level diagnostic code.
+ */
+function effectiveErrorCode(run: CreativeRun): string {
+  const direct = run.error_code?.trim()
+  if (direct) return direct
+  const outputCode = run.outputs?.find((o) => o.error_code?.trim())?.error_code?.trim()
+  if (outputCode) return outputCode
+  return run.status === 'result_lost' ? 'RESULT_EXPIRED' : ''
+}
+
+/**
+ * diagnosticDetail returns the sanitized server failure message for display.
+ */
+function diagnosticDetail(run: CreativeRun): string {
+  const direct = run.error_message?.trim()
+  if (direct) return direct
+  return run.outputs?.find((o) => o.error_message?.trim())?.error_message?.trim() ?? ''
+}
+
+/**
+ * diagnosticTitle maps the run's diagnostic code to a localized category heading.
+ */
+function diagnosticTitle(run: CreativeRun): string {
+  const code = effectiveErrorCode(run)
+  if (code && KNOWN_CREATIVE_DIAGNOSTIC_CODES.has(code)) {
+    return t(`creative.diagnostics.codes.${code}.title`)
+  }
+  return t('creative.diagnostics.defaultTitle')
+}
+
+/**
+ * diagnosticHint maps the run's diagnostic code to actionable user guidance.
+ */
+function diagnosticHint(run: CreativeRun): string {
+  const code = effectiveErrorCode(run)
+  if (code && KNOWN_CREATIVE_DIAGNOSTIC_CODES.has(code)) {
+    return t(`creative.diagnostics.codes.${code}.hint`)
+  }
+  return t('creative.diagnostics.defaultHint')
+}
+
+/**
+ * shouldShowDiagnosticCard reports whether an expanded row should present the
+ * failure diagnostic card instead of the generic empty-outputs label.
+ */
+function shouldShowDiagnosticCard(run: CreativeRun): boolean {
+  if (run.status !== 'failed' && run.status !== 'result_lost') return false
+  return Boolean(effectiveErrorCode(run) || diagnosticDetail(run))
+}
+
+/**
+ * collapsedDiagnosticText formats a single-line summary for collapsed failed rows
+ * when server diagnostic evidence is present.
+ */
+function collapsedDiagnosticText(run: CreativeRun): string {
+  if (run.status !== 'failed' && run.status !== 'result_lost') return ''
+  const detail = diagnosticDetail(run)
+  const code = effectiveErrorCode(run)
+  if (!detail && !code) return ''
+  const title = diagnosticTitle(run)
+  return detail ? `${title} · ${detail}` : title
 }
 
 /**

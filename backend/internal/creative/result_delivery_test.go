@@ -9,6 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// result_delivery_test.go verifies transient output saving, loss recovery, and
+// cancellation ordering around provider outcome persistence.
 // Delivery fixtures represent a provider fact with a shared boolean and
 // retained metadata before SaveOutput can accept calls. The store checks that
 // ordering, counts attempts, and injects the first configured failures,
@@ -87,7 +89,7 @@ func (s *deliveryContractStore) SaveOutput(context.Context, string, int, []byte,
 // metadata before optional cancellation. The callback runs synchronously
 // before success returns, letting cancellation tests inspect the recorded
 // values while saves are skipped.
-func (s *deliveryContractOutcomes) RecordProviderOutcome(_ context.Context, _ string, _ int64, metadata []CreativeRunOutput, _ time.Time) error {
+func (s *deliveryContractOutcomes) RecordProviderOutcome(_ context.Context, _ string, _ int64, metadata []CreativeRunOutput, _ time.Time, _ ...CreativeOutcomeMetadata) error {
 	s.recorded = true
 	s.metadata = metadata
 	// The cancellation hook runs after assigning the flag and metadata, making

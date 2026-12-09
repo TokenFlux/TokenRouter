@@ -184,7 +184,7 @@ func allowsGJSON(l location) bool {
 	}
 	switch l.dir {
 	case "internal/infra/telemetry/timing", "internal/infra/httpclient",
-		"internal/moderation", "internal/creative/provider",
+		"internal/moderation",
 		"internal/provider/provider", "internal/provider/httpapi",
 		"internal/routing/httpapi", "internal/server/middleware":
 		return true

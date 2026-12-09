@@ -41,9 +41,14 @@ type TokenUsage struct {
 	// CacheCreation5mTokens and CacheCreation1hTokens hold upstream-reported
 	// TTL detail counts beneath CacheCreationInputTokens for separate
 	// five-minute and one-hour cache-write billing.
-	CacheCreation5mTokens int // five-minute cache-write tokens
-	CacheCreation1hTokens int // one-hour cache-write tokens
-	ImageOutputTokens     int `json:"image_output_tokens,omitempty"` // generated image tokens
+	CacheCreation5mTokens int `json:"cache_creation_input_5m_tokens,omitempty"` // five-minute cache-write tokens
+	CacheCreation1hTokens int `json:"cache_creation_input_1h_tokens,omitempty"` // one-hour cache-write tokens
+	// ImageInputTokens and ImageCacheReadTokens retain the image-modality
+	// subsets of input and cached input tokens so multimodal calculators can
+	// price image inputs without double-counting aggregate prompt counters.
+	ImageInputTokens     int `json:"image_input_tokens,omitempty"`      // image subset of input tokens
+	ImageCacheReadTokens int `json:"image_cache_read_tokens,omitempty"` // cached image subset of cache-read tokens
+	ImageOutputTokens    int `json:"image_output_tokens,omitempty"`     // generated image tokens
 	// Speed records Claude's processing mode. Completion's ClaudeServiceTier
 	// maps a trimmed, case-insensitive "fast" value to the internal priority billing tier.
 	Speed string `json:"speed,omitempty"`
@@ -94,5 +99,6 @@ func (u *TokenUsage) HasObservedTokens() bool {
 	return u.InputTokens > 0 || u.OutputTokens > 0 ||
 		u.CacheCreationInputTokens > 0 || u.CacheReadInputTokens > 0 ||
 		u.CacheCreation5mTokens > 0 || u.CacheCreation1hTokens > 0 ||
+		u.ImageInputTokens > 0 || u.ImageCacheReadTokens > 0 ||
 		u.ImageOutputTokens > 0
 }

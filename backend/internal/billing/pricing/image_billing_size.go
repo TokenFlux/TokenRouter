@@ -15,16 +15,17 @@ import (
 // ResolveImageBillingSize counts recognized outputs by tier, then selects
 // output evidence before a recognized input hint and finally the 2K default.
 // Unrecognized output text can remain visible even when input or default
-// supplies the billing tier. Dimension classification uses the longest pixel
-// edge, retains separate 1K, 2K, and 4K labels, and treats empty or auto input
-// as unresolved.
+// supplies the billing tier. Explicit named tiers retain 512, 1K, 2K, and 4K
+// labels, pixel dimension classification uses the longest pixel edge across 1K,
+// 2K, and 4K ranges, and empty or auto input stays unresolved.
 
 const (
 	// These normalized image tier labels are shared by dimension classification,
 	// catalog size lookup, and recorded billing size evidence.
-	ImageBillingSize1K = "1K" // longest edge at most 1024 pixels
-	ImageBillingSize2K = "2K" // longest edge above 1024 through 2048 pixels
-	ImageBillingSize4K = "4K" // longest edge above 2048 pixels
+	ImageBillingSize512 = "512" // explicit 512-tier media resolution label
+	ImageBillingSize1K  = "1K"  // longest edge at most 1024 pixels
+	ImageBillingSize2K  = "2K"  // longest edge above 1024 through 2048 pixels
+	ImageBillingSize4K  = "4K"  // longest edge above 2048 pixels
 
 	// These evidence labels identify output selection, input selection, the
 	// synthesized default, and a reserved legacy-source spelling for size records.
@@ -67,6 +68,8 @@ func ClassifyImageBillingTier(size string) (string, bool) {
 	switch normalized {
 	case "", "auto":
 		return "", false
+	case "512":
+		return ImageBillingSize512, true
 	case "1k":
 		return ImageBillingSize1K, true
 	case "2k":
@@ -223,31 +226,33 @@ func FirstDisplayImageOutputSize(outputSizes []string) string {
 	return ""
 }
 
-// ImageTierRank returns the ordered 1K, 2K, or 4K tier rank. Case and
+// ImageTierRank returns the ordered 512, 1K, 2K, or 4K tier rank. Case and
 // surrounding whitespace are ignored. Unknown values return zero, allowing
 // recognized output tiers to outrank unresolved size evidence.
 func ImageTierRank(tier string) int {
 	switch strings.ToUpper(strings.TrimSpace(tier)) {
-	case ImageBillingSize1K:
+	case ImageBillingSize512:
 		return 1
-	case ImageBillingSize2K:
+	case ImageBillingSize1K:
 		return 2
-	case ImageBillingSize4K:
+	case ImageBillingSize2K:
 		return 3
+	case ImageBillingSize4K:
+		return 4
 	default:
 		return 0
 	}
 }
 
-// NormalizeImageSizeBreakdown copies positive counts under exact 1K, 2K, and 4K
-// keys. Unknown keys and nonpositive counts are omitted. Nil, empty, or
+// NormalizeImageSizeBreakdown copies positive counts under exact 512, 1K, 2K,
+// and 4K keys. Unknown keys and nonpositive counts are omitted. Nil, empty, or
 // entirely omitted input returns nil; retained counts occupy a new map.
 func NormalizeImageSizeBreakdown(in map[string]int) map[string]int {
 	if len(in) == 0 {
 		return nil
 	}
 	out := make(map[string]int, len(in))
-	for _, tier := range []string{ImageBillingSize1K, ImageBillingSize2K, ImageBillingSize4K} {
+	for _, tier := range []string{ImageBillingSize512, ImageBillingSize1K, ImageBillingSize2K, ImageBillingSize4K} {
 		if count := in[tier]; count > 0 {
 			out[tier] = count
 		}

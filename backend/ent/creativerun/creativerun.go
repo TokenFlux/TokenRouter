@@ -40,6 +40,14 @@ const (
 	FieldModel = "model"
 	// FieldRequestedModel holds the string denoting the requested_model field in the database.
 	FieldRequestedModel = "requested_model"
+	// FieldPricingMode holds the string denoting the pricing_mode field in the database.
+	FieldPricingMode = "pricing_mode"
+	// FieldBillingModel holds the string denoting the billing_model field in the database.
+	FieldBillingModel = "billing_model"
+	// FieldUpstreamModel holds the string denoting the upstream_model field in the database.
+	FieldUpstreamModel = "upstream_model"
+	// FieldServiceTier holds the string denoting the service_tier field in the database.
+	FieldServiceTier = "service_tier"
 	// FieldOperation holds the string denoting the operation field in the database.
 	FieldOperation = "operation"
 	// FieldRequestedOutputCount holds the string denoting the requested_output_count field in the database.
@@ -76,6 +84,20 @@ const (
 	FieldBalanceRateMultiplier = "balance_rate_multiplier"
 	// FieldPlanGroupRateMultiplierEnabled holds the string denoting the plan_group_rate_multiplier_enabled field in the database.
 	FieldPlanGroupRateMultiplierEnabled = "plan_group_rate_multiplier_enabled"
+	// FieldInputTokens holds the string denoting the input_tokens field in the database.
+	FieldInputTokens = "input_tokens"
+	// FieldOutputTokens holds the string denoting the output_tokens field in the database.
+	FieldOutputTokens = "output_tokens"
+	// FieldCacheReadTokens holds the string denoting the cache_read_tokens field in the database.
+	FieldCacheReadTokens = "cache_read_tokens"
+	// FieldImageInputTokens holds the string denoting the image_input_tokens field in the database.
+	FieldImageInputTokens = "image_input_tokens"
+	// FieldImageOutputTokens holds the string denoting the image_output_tokens field in the database.
+	FieldImageOutputTokens = "image_output_tokens"
+	// FieldImageCacheReadTokens holds the string denoting the image_cache_read_tokens field in the database.
+	FieldImageCacheReadTokens = "image_cache_read_tokens"
+	// FieldActualBaseAmountUsd holds the string denoting the actual_base_amount_usd field in the database.
+	FieldActualBaseAmountUsd = "actual_base_amount_usd"
 	// FieldErrorCode holds the string denoting the error_code field in the database.
 	FieldErrorCode = "error_code"
 	// FieldErrorMessage holds the string denoting the error_message field in the database.
@@ -126,6 +148,10 @@ var Columns = []string{
 	FieldPlatform,
 	FieldModel,
 	FieldRequestedModel,
+	FieldPricingMode,
+	FieldBillingModel,
+	FieldUpstreamModel,
+	FieldServiceTier,
 	FieldOperation,
 	FieldRequestedOutputCount,
 	FieldImageSize,
@@ -144,6 +170,13 @@ var Columns = []string{
 	FieldSubscriptionRateMultiplier,
 	FieldBalanceRateMultiplier,
 	FieldPlanGroupRateMultiplierEnabled,
+	FieldInputTokens,
+	FieldOutputTokens,
+	FieldCacheReadTokens,
+	FieldImageInputTokens,
+	FieldImageOutputTokens,
+	FieldImageCacheReadTokens,
+	FieldActualBaseAmountUsd,
 	FieldErrorCode,
 	FieldErrorMessage,
 	FieldReleaseTargetStatus,
@@ -196,6 +229,22 @@ var (
 	DefaultRequestedModel string
 	// RequestedModelValidator is a validator for the "requested_model" field. It is called by the builders before save.
 	RequestedModelValidator func(string) error
+	// DefaultPricingMode holds the default value on creation for the "pricing_mode" field.
+	DefaultPricingMode string
+	// PricingModeValidator is a validator for the "pricing_mode" field. It is called by the builders before save.
+	PricingModeValidator func(string) error
+	// DefaultBillingModel holds the default value on creation for the "billing_model" field.
+	DefaultBillingModel string
+	// BillingModelValidator is a validator for the "billing_model" field. It is called by the builders before save.
+	BillingModelValidator func(string) error
+	// DefaultUpstreamModel holds the default value on creation for the "upstream_model" field.
+	DefaultUpstreamModel string
+	// UpstreamModelValidator is a validator for the "upstream_model" field. It is called by the builders before save.
+	UpstreamModelValidator func(string) error
+	// DefaultServiceTier holds the default value on creation for the "service_tier" field.
+	DefaultServiceTier string
+	// ServiceTierValidator is a validator for the "service_tier" field. It is called by the builders before save.
+	ServiceTierValidator func(string) error
 	// OperationValidator is a validator for the "operation" field. It is called by the builders before save.
 	OperationValidator func(string) error
 	// DefaultRequestedOutputCount holds the default value on creation for the "requested_output_count" field.
@@ -236,6 +285,18 @@ var (
 	DefaultBalanceRateMultiplier float64
 	// DefaultPlanGroupRateMultiplierEnabled holds the default value on creation for the "plan_group_rate_multiplier_enabled" field.
 	DefaultPlanGroupRateMultiplierEnabled bool
+	// DefaultInputTokens holds the default value on creation for the "input_tokens" field.
+	DefaultInputTokens int
+	// DefaultOutputTokens holds the default value on creation for the "output_tokens" field.
+	DefaultOutputTokens int
+	// DefaultCacheReadTokens holds the default value on creation for the "cache_read_tokens" field.
+	DefaultCacheReadTokens int
+	// DefaultImageInputTokens holds the default value on creation for the "image_input_tokens" field.
+	DefaultImageInputTokens int
+	// DefaultImageOutputTokens holds the default value on creation for the "image_output_tokens" field.
+	DefaultImageOutputTokens int
+	// DefaultImageCacheReadTokens holds the default value on creation for the "image_cache_read_tokens" field.
+	DefaultImageCacheReadTokens int
 	// ErrorCodeValidator is a validator for the "error_code" field. It is called by the builders before save.
 	ErrorCodeValidator func(string) error
 	// DefaultReleaseTargetStatus holds the default value on creation for the "release_target_status" field.
@@ -331,6 +392,26 @@ func ByRequestedModel(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldRequestedModel, opts...).ToFunc()
 }
 
+// ByPricingMode orders the results by the pricing_mode field.
+func ByPricingMode(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldPricingMode, opts...).ToFunc()
+}
+
+// ByBillingModel orders the results by the billing_model field.
+func ByBillingModel(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldBillingModel, opts...).ToFunc()
+}
+
+// ByUpstreamModel orders the results by the upstream_model field.
+func ByUpstreamModel(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldUpstreamModel, opts...).ToFunc()
+}
+
+// ByServiceTier orders the results by the service_tier field.
+func ByServiceTier(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldServiceTier, opts...).ToFunc()
+}
+
 // ByOperation orders the results by the operation field.
 func ByOperation(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldOperation, opts...).ToFunc()
@@ -414,6 +495,41 @@ func ByBalanceRateMultiplier(opts ...sql.OrderTermOption) OrderOption {
 // ByPlanGroupRateMultiplierEnabled orders the results by the plan_group_rate_multiplier_enabled field.
 func ByPlanGroupRateMultiplierEnabled(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldPlanGroupRateMultiplierEnabled, opts...).ToFunc()
+}
+
+// ByInputTokens orders the results by the input_tokens field.
+func ByInputTokens(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldInputTokens, opts...).ToFunc()
+}
+
+// ByOutputTokens orders the results by the output_tokens field.
+func ByOutputTokens(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldOutputTokens, opts...).ToFunc()
+}
+
+// ByCacheReadTokens orders the results by the cache_read_tokens field.
+func ByCacheReadTokens(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldCacheReadTokens, opts...).ToFunc()
+}
+
+// ByImageInputTokens orders the results by the image_input_tokens field.
+func ByImageInputTokens(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldImageInputTokens, opts...).ToFunc()
+}
+
+// ByImageOutputTokens orders the results by the image_output_tokens field.
+func ByImageOutputTokens(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldImageOutputTokens, opts...).ToFunc()
+}
+
+// ByImageCacheReadTokens orders the results by the image_cache_read_tokens field.
+func ByImageCacheReadTokens(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldImageCacheReadTokens, opts...).ToFunc()
+}
+
+// ByActualBaseAmountUsd orders the results by the actual_base_amount_usd field.
+func ByActualBaseAmountUsd(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldActualBaseAmountUsd, opts...).ToFunc()
 }
 
 // ByErrorCode orders the results by the error_code field.

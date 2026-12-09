@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
 
@@ -200,6 +201,10 @@ type CreativeRun struct {
 	Platform             string // saved execution route platform
 	Model                string // normalized public request model
 	RequestedModel       string // supplied request model spelling
+	PricingMode          string // selected creative billing mode
+	BillingModel         string // resolved pricing model identity
+	UpstreamModel        string // observed upstream execution model
+	ServiceTier          string // observed billing service tier
 	Operation            string // creative image operation name
 	RequestedOutputCount int    // saved requested output count
 	ImageSize            string // selected image size tier
@@ -230,11 +235,18 @@ type CreativeRun struct {
 	// AllowanceReserved records whether reservation pre-counted task allowances.
 	// Capture and release pass it to billing and clear the stored marker after
 	// completing the corresponding funds action.
-	AllowanceReserved          bool    // funding allowance reservation marker
-	BaseUnitPrice              float64 // USD per image
-	SubscriptionRateMultiplier float64 // saved subscription price multiplier
-	BalanceRateMultiplier      float64 // saved balance price multiplier
-	PlanGroupRateEnabled       bool    // plan group multiplier enabled flag
+	AllowanceReserved          bool     // funding allowance reservation marker
+	BaseUnitPrice              float64  // USD per unit or estimated base hold
+	SubscriptionRateMultiplier float64  // saved subscription price multiplier
+	BalanceRateMultiplier      float64  // saved balance price multiplier
+	PlanGroupRateEnabled       bool     // plan group multiplier enabled flag
+	InputTokens                int      // observed uncached aggregate prompt tokens
+	OutputTokens               int      // observed aggregate output tokens
+	CacheReadTokens            int      // observed aggregate cache-read tokens
+	ImageInputTokens           int      // observed image-modality input subset
+	ImageOutputTokens          int      // observed image-modality output subset
+	ImageCacheReadTokens       int      // observed image-modality cached subset
+	ActualBaseAmountUSD        *float64 // persisted completed unmultiplied base USD
 
 	ErrorCode           *string // optional public failure classification
 	ErrorMessage        *string // optional formatted public failure text
@@ -290,28 +302,37 @@ type CreateCreativeRunParams struct {
 	FrameCount      int `json:"frame_count,omitempty"`       // requested animation frame count
 	FrameDurationMS int `json:"frame_duration_ms,omitempty"` // milliseconds per animation frame
 
-	Platform                   string  // saved execution route platform
-	RunID                      string  // public creative task identifier
-	UserID                     int64   // authenticated task owner identifier
-	WorkspaceID                string  // browser workspace UUID
-	GroupID                    int64   // saved target group identifier
-	APIKeyID                   int64   // managed execution Key identifier
-	Model                      string  // normalized public request model
-	RequestedModel             string  // supplied request model spelling
-	Operation                  string  // creative image operation name
-	RequestedOutputCount       int     // saved requested output count
-	ImageSize                  string  // selected image size tier
-	AspectRatio                string  // selected image aspect ratio
-	ResponseMIMEType           string  // saved default response MIME
-	PromptHash                 string  // SHA-256 prompt digest
-	RequestFingerprint         string  // SHA-256 normalized request digest
-	IdempotencyKey             *string // optional client replay key
-	EstimatedCost              float64 // USD
-	HoldAmount                 float64 // USD
-	BaseUnitPrice              float64 // USD per image
-	SubscriptionRateMultiplier float64 // saved subscription price multiplier
-	BalanceRateMultiplier      float64 // saved balance price multiplier
-	PlanGroupRateEnabled       bool    // plan group multiplier enabled flag
+	Platform                   string   // saved execution route platform
+	RunID                      string   // public creative task identifier
+	UserID                     int64    // authenticated task owner identifier
+	WorkspaceID                string   // browser workspace UUID
+	GroupID                    int64    // saved target group identifier
+	APIKeyID                   int64    // managed execution Key identifier
+	Model                      string   // normalized public request model
+	RequestedModel             string   // supplied request model spelling
+	PricingMode                string   // selected creative billing mode
+	BillingModel               string   // resolved pricing model identity
+	Operation                  string   // creative image operation name
+	RequestedOutputCount       int      // saved requested output count
+	ImageSize                  string   // selected image size tier
+	AspectRatio                string   // selected image aspect ratio
+	ResponseMIMEType           string   // saved default response MIME
+	PromptHash                 string   // SHA-256 prompt digest
+	RequestFingerprint         string   // SHA-256 normalized request digest
+	IdempotencyKey             *string  // optional client replay key
+	EstimatedCost              float64  // USD
+	HoldAmount                 float64  // USD
+	BaseUnitPrice              float64  // USD per unit or estimated base hold
+	SubscriptionRateMultiplier float64  // saved subscription price multiplier
+	BalanceRateMultiplier      float64  // saved balance price multiplier
+	PlanGroupRateEnabled       bool     // plan group multiplier enabled flag
+	InputTokens                int      // observed uncached aggregate prompt tokens
+	OutputTokens               int      // observed aggregate output tokens
+	CacheReadTokens            int      // observed aggregate cache-read tokens
+	ImageInputTokens           int      // observed image-modality input subset
+	ImageOutputTokens          int      // observed image-modality output subset
+	ImageCacheReadTokens       int      // observed image-modality cached subset
+	ActualBaseAmountUSD        *float64 // persisted completed unmultiplied base USD
 }
 
 // CreativeRunTransitionOptions supplies error details, a release target, and
@@ -531,6 +552,12 @@ type CreativeRunPayload struct {
 	ThinkingLevel string `json:"thinking_level,omitempty"`
 	// selected image quality option
 	Quality string `json:"quality,omitempty"`
+	// OutputFormat, OutputCompression, Style, and InputFidelity carry model-native
+	// protocol controls validated at submission time; omitted fields stay unset.
+	OutputFormat      string `json:"output_format,omitempty"`      // requested output format token
+	OutputCompression *int   `json:"output_compression,omitempty"` // JPEG or WebP compression 0..100
+	Style             string `json:"style,omitempty"`              // requested image style option
+	InputFidelity     string `json:"input_fidelity,omitempty"`     // reference image fidelity level
 	// separately stored input image count
 	SourceCount int  `json:"source_count"`
 	HasMask     bool `json:"has_mask"` // separately stored mask presence flag
@@ -558,9 +585,12 @@ type CreativeInputImage struct {
 // CreateCreativeRunParamsPublic supplies user-submitted fields and uploaded
 // media for creative task validation.
 type CreateCreativeRunParamsPublic struct {
-	OutputFormat    string // requested output format name
-	FrameCount      *int   // optional animation frame count
-	FrameDurationMS *int   // optional frame delay milliseconds
+	OutputFormat      string // requested output format name
+	OutputCompression *int   // optional JPEG or WebP compression 0..100
+	FrameCount        *int   // optional animation frame count
+	FrameDurationMS   *int   // optional frame delay milliseconds
+	Width             *int   // optional custom pixel width
+	Height            *int   // optional custom pixel height
 
 	GroupID   int64  // submitted target group identifier
 	Model     string // submitted public model spelling
@@ -571,10 +601,12 @@ type CreateCreativeRunParamsPublic struct {
 	// until creation finishes its separate transient storage writes.
 	SourceImages  []CreativeInputImage // submitted image reference values
 	Mask          *CreativeInputImage  // submitted optional mask image
-	ImageSize     string               // submitted image size tier
+	ImageSize     string               // submitted image size tier or WxH token
 	AspectRatio   string               // submitted image shape option
 	Quality       string               // submitted image quality option
 	Background    string               // submitted image background option
+	Style         string               // submitted image style option
+	InputFidelity string               // submitted reference image fidelity option
 	ThinkingLevel string               // submitted image reasoning option
 	// OutputCount requests the image count; zero selects one before validation
 	// checks the chosen operation route maximum and rejects unsupported counts.
@@ -600,11 +632,13 @@ type CreativeRunPublic struct {
 	// format from task default MIME
 	OutputFormat  string  `json:"output_format"`
 	GroupID       int64   `json:"group_id"`       // saved target group identifier
+	PricingMode   string  `json:"pricing_mode"`   // image, per_request, or token
 	EstimatedCost float64 `json:"estimated_cost"` // USD
 	HoldAmount    float64 `json:"hold_amount"`    // USD
 	// ActualCost retains the task cost pointer during conversion. Callers keep
 	// that amount immutable while sharing this response with the task record.
-	ActualCost *float64 `json:"actual_cost,omitempty"` // USD
+	ActualCost *float64                     `json:"actual_cost,omitempty"` // USD
+	Usage      *CreativeRunTokenUsagePublic `json:"usage,omitempty"`       // optional observed token counts
 	// optional public failure classification
 	ErrorCode string `json:"error_code,omitempty"`
 	// optional formatted public failure text
@@ -646,13 +680,18 @@ type CreativeRunOutputPublic struct {
 }
 
 // CreativeModelPublic exposes one admitted group/model route, supported
-// parameters, and size-specific display prices.
+// parameters, and user-effective display pricing metadata.
 type CreativeModelPublic struct {
-	GroupID   int64  `json:"group_id"`   // saved target group identifier
-	GroupName string `json:"group_name"` // current group display name
-	Model     string `json:"model"`      // normalized public request model
+	GroupID     int64  `json:"group_id"`               // saved target group identifier
+	GroupName   string `json:"group_name"`             // current group display name
+	Model       string `json:"model"`                  // normalized public request model
+	DisplayName string `json:"display_name,omitempty"` // catalog human-readable model title
 	// admitted model operation names
 	Operations []string `json:"operations"`
+	// SizeMode identifies resolution_and_aspect, pixel_presets, or custom_dimensions.
+	SizeMode   string                                    `json:"size_mode,omitempty"`   // geometry selection mode
+	PixelSizes []string                                  `json:"pixel_sizes,omitempty"` // discrete WxH presets or quick picks
+	CustomSize *modelcatalog.CustomImageSizeCapabilities `json:"custom_size,omitempty"` // free-dimension bounds when custom_dimensions
 	// supported image size tier names
 	ImageSizes []string `json:"image_sizes"`
 	// supported image shape option names
@@ -662,23 +701,28 @@ type CreativeModelPublic struct {
 	OutputFormats []string `json:"output_formats"`
 	// OutputFormatsByOperation limits each admitted operation to its available
 	// routes. Clients use this map before the combined legacy OutputFormats list.
-	OutputFormatsByOperation map[string][]string   `json:"output_formats_by_operation"`
-	GIFFrameCount            *CreativeNumericRange `json:"gif_frame_count,omitempty"`       // supported frame count range
-	GIFFrameDurationMS       *CreativeNumericRange `json:"gif_frame_duration_ms,omitempty"` // supported frame delay range
+	OutputFormatsByOperation  map[string][]string   `json:"output_formats_by_operation"`
+	GIFFrameCount             *CreativeNumericRange `json:"gif_frame_count,omitempty"`             // supported frame count range
+	GIFFrameDurationMS        *CreativeNumericRange `json:"gif_frame_duration_ms,omitempty"`       // supported frame delay range
+	SupportsOutputCompression bool                  `json:"supports_output_compression,omitempty"` // JPEG/WebP compression supported flag
 	// optional compression option numeric range
 	OutputCompression *CreativeNumericRange `json:"output_compression"`
 	// supported background option names
 	BackgroundOptions []string `json:"background_options"`
+	Styles            []string `json:"styles,omitempty"`           // supported image style choices
+	InputFidelities   []string `json:"input_fidelities,omitempty"` // supported edit/inpaint fidelity choices
 	// supported reasoning option names
-	ThinkingLevels []string `json:"thinking_levels"`
+	ThinkingLevels       []string `json:"thinking_levels"`
+	DefaultThinkingLevel string   `json:"default_thinking_level,omitempty"` // catalog default reasoning effort
 	// maximum admitted image output count
 	MaxOutputCount int `json:"max_output_count"`
 	// maximum admitted source reference count
-	MaxReferenceImages int     `json:"max_reference_images"`
-	Price512           float64 `json:"price_512"` // USD per image
-	Price1K            float64 `json:"price_1k"`  // USD per image
-	Price2K            float64 `json:"price_2k"`  // USD per image
-	Price4K            float64 `json:"price_4k"`  // USD per image
+	MaxReferenceImages int                         `json:"max_reference_images"`
+	Pricing            *CreativeModelPricingPublic `json:"pricing,omitempty"` // unified image/per_request/token pricing summary
+	Price512           float64                     `json:"price_512"`         // USD per image
+	Price1K            float64                     `json:"price_1k"`          // USD per image
+	Price2K            float64                     `json:"price_2k"`          // USD per image
+	Price4K            float64                     `json:"price_4k"`          // USD per image
 }
 
 // CreativeNumericRange represents inclusive minimum and maximum values with a
@@ -851,6 +895,7 @@ func CreativeRunToPublic(run *CreativeRun, outputs []*CreativeRunOutput) *Creati
 		AspectRatio:          run.AspectRatio,
 		OutputFormat:         OutputFormatFromMIME(run.ResponseMIMEType),
 		GroupID:              run.GroupID,
+		PricingMode:          NormalizeCreativePricingMode(run.PricingMode),
 		EstimatedCost:        run.EstimatedCost,
 		HoldAmount:           holdAmount,
 		ActualCost:           run.ActualCost,
@@ -863,6 +908,17 @@ func CreativeRunToPublic(run *CreativeRun, outputs []*CreativeRunOutput) *Creati
 		StartedAt:   CreativeUnixPtr(run.StartedAt),
 		CompletedAt: CreativeUnixPtr(run.CompletedAt),
 		CancelledAt: CreativeUnixPtr(run.CancelledAt),
+	}
+	if run.InputTokens > 0 || run.OutputTokens > 0 || run.CacheReadTokens > 0 ||
+		run.ImageInputTokens > 0 || run.ImageOutputTokens > 0 || run.ImageCacheReadTokens > 0 {
+		out.Usage = &CreativeRunTokenUsagePublic{
+			InputTokens:          run.InputTokens,
+			OutputTokens:         run.OutputTokens,
+			CacheReadTokens:      run.CacheReadTokens,
+			ImageInputTokens:     run.ImageInputTokens,
+			ImageOutputTokens:    run.ImageOutputTokens,
+			ImageCacheReadTokens: run.ImageCacheReadTokens,
+		}
 	}
 	if len(outputs) > 0 {
 		out.Outputs = make([]CreativeRunOutputPublic, 0, len(outputs))

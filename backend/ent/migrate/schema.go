@@ -559,6 +559,10 @@ var (
 		{Name: "platform", Type: field.TypeString, Size: 32, Default: ""},
 		{Name: "model", Type: field.TypeString, Size: 128},
 		{Name: "requested_model", Type: field.TypeString, Size: 128, Default: ""},
+		{Name: "pricing_mode", Type: field.TypeString, Size: 16, Default: "image"},
+		{Name: "billing_model", Type: field.TypeString, Size: 128, Default: ""},
+		{Name: "upstream_model", Type: field.TypeString, Size: 128, Default: ""},
+		{Name: "service_tier", Type: field.TypeString, Size: 32, Default: ""},
 		{Name: "operation", Type: field.TypeString, Size: 16},
 		{Name: "requested_output_count", Type: field.TypeInt, Default: 1},
 		{Name: "image_size", Type: field.TypeString, Size: 16, Default: "1K"},
@@ -577,6 +581,13 @@ var (
 		{Name: "subscription_rate_multiplier", Type: field.TypeFloat64, Default: 1, SchemaType: map[string]string{"postgres": "decimal(20,10)"}},
 		{Name: "balance_rate_multiplier", Type: field.TypeFloat64, Default: 1, SchemaType: map[string]string{"postgres": "decimal(20,10)"}},
 		{Name: "plan_group_rate_multiplier_enabled", Type: field.TypeBool, Default: true},
+		{Name: "input_tokens", Type: field.TypeInt, Default: 0},
+		{Name: "output_tokens", Type: field.TypeInt, Default: 0},
+		{Name: "cache_read_tokens", Type: field.TypeInt, Default: 0},
+		{Name: "image_input_tokens", Type: field.TypeInt, Default: 0},
+		{Name: "image_output_tokens", Type: field.TypeInt, Default: 0},
+		{Name: "image_cache_read_tokens", Type: field.TypeInt, Default: 0},
+		{Name: "actual_base_amount_usd", Type: field.TypeFloat64, Nullable: true, SchemaType: map[string]string{"postgres": "decimal(20,10)"}},
 		{Name: "error_code", Type: field.TypeString, Nullable: true, Size: 128},
 		{Name: "error_message", Type: field.TypeString, Nullable: true, SchemaType: map[string]string{"postgres": "text"}},
 		{Name: "release_target_status", Type: field.TypeString, Size: 20, Default: "failed"},
@@ -617,7 +628,7 @@ var (
 			{
 				Name:    "creativerun_status",
 				Unique:  false,
-				Columns: []*schema.Column{CreativeRunsColumns[22]},
+				Columns: []*schema.Column{CreativeRunsColumns[26]},
 				Annotation: &entsql.IndexAnnotation{
 					Where: "status IN ('queued', 'running')",
 				},
@@ -625,7 +636,7 @@ var (
 			{
 				Name:    "creativerun_user_id_workspace_id_idempotency_key",
 				Unique:  true,
-				Columns: []*schema.Column{CreativeRunsColumns[6], CreativeRunsColumns[7], CreativeRunsColumns[21]},
+				Columns: []*schema.Column{CreativeRunsColumns[6], CreativeRunsColumns[7], CreativeRunsColumns[25]},
 				Annotation: &entsql.IndexAnnotation{
 					Where: "workspace_id IS NOT NULL AND idempotency_key IS NOT NULL AND idempotency_key <> ''",
 				},

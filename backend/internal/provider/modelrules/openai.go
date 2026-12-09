@@ -111,29 +111,83 @@ func removeEffort(options *[]modelcatalog.ReasoningOption, effort string) []mode
 	return result
 }
 
-// openaiMedia returns supported media parameters for the exact provider model.
+// openaiMedia returns fallback media parameters for registered OpenAI image
+// models when catalog or supplement data omits those fields.
 func openaiMedia(model string) *modelcatalog.MediaCapabilities {
-	result := &modelcatalog.MediaCapabilities{}
-	if !slices.Contains([]string{"gpt-image-1", "gpt-image-1-mini", "gpt-image-1.5"}, model) && !strings.HasPrefix(model, "gpt-image-2") {
+	switch {
+	case model == "dall-e-2":
+		return &modelcatalog.MediaCapabilities{
+			ImageOperations:    []string{"generate", "edit", "inpaint"},
+			ImageSizeMode:      new(modelcatalog.ImageSizeModePixelPresets),
+			ImageSizes:         []string{"256x256", "512x512", "1024x1024"},
+			OutputFormats:      []string{},
+			OutputCompression:  new(false),
+			MaxReferenceImages: new(1),
+			InputFidelity:      new(false),
+			InputFidelities:    []string{},
+		}
+	case model == "dall-e-3":
+		return &modelcatalog.MediaCapabilities{
+			ImageOperations:    []string{"generate"},
+			ImageSizeMode:      new(modelcatalog.ImageSizeModePixelPresets),
+			ImageSizes:         []string{"1024x1024", "1792x1024", "1024x1792"},
+			Qualities:          []string{"standard", "hd"},
+			Styles:             []string{"vivid", "natural"},
+			OutputFormats:      []string{},
+			OutputCompression:  new(false),
+			MaxReferenceImages: new(0),
+			InputFidelity:      new(false),
+			InputFidelities:    []string{},
+		}
+	case slices.Contains([]string{"gpt-image-1", "gpt-image-1-mini", "gpt-image-1.5", "chatgpt-image-latest"}, model):
+		return &modelcatalog.MediaCapabilities{
+			ImageOperations:    []string{"generate", "edit", "inpaint"},
+			ImageSizeMode:      new(modelcatalog.ImageSizeModePixelPresets),
+			ImageSizes:         []string{"auto", "1024x1024", "1536x1024", "1024x1536"},
+			Qualities:          []string{"auto", "low", "medium", "high"},
+			BackgroundOptions:  []string{"auto", "transparent", "opaque"},
+			OutputFormats:      []string{"png", "jpeg", "webp"},
+			OutputCompression:  new(true),
+			MaxReferenceImages: new(16),
+			InputFidelity:      new(true),
+			InputFidelities:    []string{"low", "high"},
+		}
+	case strings.HasPrefix(model, "gpt-image-2"):
+		// GPT Image 2 family accepts arbitrary 16-pixel dimension multiples up to
+		// 4K pixel area, while its false input_fidelity flag removes that field
+		// from Responses image tools.
+		result := &modelcatalog.MediaCapabilities{
+			ImageOperations: []string{"generate", "edit", "inpaint"},
+			ImageSizeMode:   new(modelcatalog.ImageSizeModeCustomDimensions),
+			ImageSizes: []string{
+				"auto", "1024x1024", "1536x1024", "1024x1536",
+				"2048x2048", "2048x1152", "1152x2048", "3840x2160", "2160x3840",
+			},
+			CustomSize: &modelcatalog.CustomImageSizeCapabilities{
+				AllowAuto:      true,
+				Step:           16,
+				MinWidth:       256,
+				MaxWidth:       3840,
+				MinHeight:      256,
+				MaxHeight:      3840,
+				MinPixels:      65536,
+				MaxPixels:      8294400,
+				MaxAspectRatio: 3,
+			},
+			Qualities:          []string{"auto", "low", "medium", "high"},
+			BackgroundOptions:  []string{"auto", "transparent", "opaque"},
+			OutputFormats:      []string{"png", "jpeg", "webp"},
+			OutputCompression:  new(true),
+			MaxReferenceImages: new(16),
+			InputFidelity:      new(false),
+			InputFidelities:    []string{},
+		}
+		if model == "gpt-image-2.6-sunburst" || model == "gpt-image-2.6-flare" {
+			result.Qualities = []string{"auto", "low", "medium", "high", "xhigh", "max"}
+			result.OutputFormats = []string{"png", "jpeg", "webp", "gif"}
+		}
+		return result
+	default:
 		return nil
 	}
-	result.ImageSizes = []string{"1K", "2K"}
-	result.AspectRatios = []string{"1:1", "4:3", "3:4", "16:9", "9:16"}
-	result.Qualities = []string{"low", "medium", "high", "auto"}
-	result.BackgroundOptions = []string{"auto", "opaque"}
-	result.MaxReferenceImages = new(16)
-	result.InputFidelity = new(true)
-	// GPT Image 2 registration changes supported sizes and background options.
-	// Its false input fidelity flag makes PrepareModelAttributeParameters
-	// remove that tool field.
-	if strings.HasPrefix(model, "gpt-image-2") {
-		result.ImageSizes = append(result.ImageSizes, "4K")
-		result.BackgroundOptions = append(result.BackgroundOptions, "transparent")
-		result.InputFidelity = new(false)
-	}
-	if model == "gpt-image-2.6-sunburst" || model == "gpt-image-2.6-flare" {
-		result.Qualities = []string{"low", "medium", "high", "xhigh", "max", "auto"}
-		result.OutputFormats = []string{"png", "jpeg", "webp", "gif"}
-	}
-	return result
 }

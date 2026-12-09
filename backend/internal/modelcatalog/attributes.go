@@ -30,11 +30,11 @@ import (
 type Attributes struct {
 	// DisplayNameLocalization, DisplayName, Context, InputLimit, OutputLimit,
 	// InputModalities, OutputModalities, Reasoning, ToolCall, StructuredOutput,
-	// Temperature, Attachment, TopP, ReasoningOptions, Interleaved, Conditions,
-	// and Media distinguish missing information from supplied values. Merge
-	// inherits nil fields and preserves explicit false values and empty lists.
-	// Validate requires supplied Context, InputLimit, and OutputLimit to be
-	// positive token counts.
+	// Temperature, Attachment, TopP, DefaultReasoningEffort, ReasoningOptions,
+	// Interleaved, Conditions, and Media distinguish missing information from
+	// supplied values. Merge inherits nil fields and preserves explicit false
+	// values and empty lists. Validate requires supplied Context, InputLimit, and
+	// OutputLimit to be positive token counts.
 	DisplayNameLocalization *locale.Update[string] `json:"display_name_localization,omitempty"` // localized display name edits
 	DisplayName             *string                `json:"display_name,omitempty"`              // default model display name
 	Context                 *int                   `json:"context,omitempty"`                   // tokens
@@ -48,6 +48,7 @@ type Attributes struct {
 	Temperature             *bool                  `json:"temperature,omitempty"`               // temperature parameter capability flag
 	Attachment              *bool                  `json:"attachment,omitempty"`                // attachment input capability flag
 	TopP                    *bool                  `json:"top_p,omitempty"`                     // top_p parameter capability flag
+	DefaultReasoningEffort  *string                `json:"default_reasoning_effort,omitempty"`  // catalog default reasoning effort level
 	ReasoningOptions        *[]ReasoningOption     `json:"reasoning_options,omitempty"`         // configurable reasoning control choices
 	Interleaved             *Interleaved           `json:"interleaved,omitempty"`               // interleaved reasoning representation choice
 	Conditions              *ParameterConditions   `json:"conditions,omitempty"`                // request state capability restrictions
@@ -112,6 +113,9 @@ func Merge(base, patch Attributes) Attributes {
 	}
 	if patch.TopP != nil {
 		base.TopP = patch.TopP
+	}
+	if patch.DefaultReasoningEffort != nil {
+		base.DefaultReasoningEffort = patch.DefaultReasoningEffort
 	}
 	if patch.ReasoningOptions != nil {
 		base.ReasoningOptions = patch.ReasoningOptions
@@ -272,6 +276,9 @@ func Common(values []Attributes) (Attributes, bool) {
 		result.Attachment = commonBool(result.Attachment, value.Attachment)
 		result.TopP = commonBool(result.TopP, value.TopP)
 		result.ReasoningOptions = commonReasoningOptions(result.ReasoningOptions, value.ReasoningOptions)
+		if result.DefaultReasoningEffort == nil || value.DefaultReasoningEffort == nil || *result.DefaultReasoningEffort != *value.DefaultReasoningEffort {
+			result.DefaultReasoningEffort = nil
+		}
 		var unavailable []string
 		result.Conditions, unavailable = commonConditions(result.Conditions, value.Conditions)
 		// Contradictory request conditions leave no state supported by both routes.

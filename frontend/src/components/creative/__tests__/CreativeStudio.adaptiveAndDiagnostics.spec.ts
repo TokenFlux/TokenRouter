@@ -1,0 +1,410 @@
+import { defineComponent, h, nextTick, ref } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+/**
+ * CreativeStudio.adaptiveAndDiagnostics.spec.ts verifies vendor-adaptive parameter
+ * controls, token pricing display, persistent composer failure banners, and
+ * structured history failure diagnostics. Scenarios exercise model switching
+ * across custom_dimensions, pixel_presets, and resolution_and_aspect modes
+ * alongside parameter restoration from failed history cards.
+ */
+
+const { refreshUser } = vi.hoisted(() => ({ refreshUser: vi.fn() }))
+
+vi.mock('@/stores/auth', () => ({
+  useAuthStore: () => ({ refreshUser }),
+}))
+
+vi.mock('@/stores/app', () => ({
+  useAppStore: () => ({ cachedPublicSettings: null }),
+}))
+
+vi.mock('@/composables/useBalanceDisplay', () => ({
+  useBalanceDisplay: () => ({
+    formatBalanceAmount: (value: number | null | undefined) => String(value ?? ''),
+    balanceUnitSymbol: '$',
+  }),
+}))
+
+vi.mock('@/composables/useClipboard', () => ({
+  useClipboard: () => ({ copyToClipboard: vi.fn() }),
+}))
+
+vi.mock('vue-i18n', async () => {
+  const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
+  return {
+    ...actual,
+    useI18n: () => ({
+      t: (key: string, params?: Record<string, unknown>) =>
+        params ? `${key}:${JSON.stringify(params)}` : key,
+    }),
+  }
+})
+
+vi.mock('@/api/creative', () => ({
+  CREATIVE_RUN_TERMINAL_STATUSES: ['succeeded', 'failed', 'cancelled', 'result_lost'],
+  getCreativeModels: vi.fn(),
+  getCreativeCapabilities: vi.fn(),
+  getCreativeActiveRuns: vi.fn(),
+  createCreativeRun: vi.fn(),
+  getCreativeRuns: vi.fn(),
+  getCreativeRun: vi.fn(),
+  getCreativeRunOutputContent: vi.fn(),
+  ackCreativeRunOutput: vi.fn(),
+}))
+
+vi.mock('@/utils/creativeLocalStore', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/utils/creativeLocalStore')>()
+  return {
+    ...actual,
+    saveAsset: vi.fn().mockResolvedValue({}),
+    deleteAsset: vi.fn().mockResolvedValue(undefined),
+    listAssets: vi.fn().mockResolvedValue([]),
+    loadAsset: vi.fn().mockResolvedValue(null),
+    loadSetting: vi.fn().mockResolvedValue(null),
+    saveSetting: vi.fn().mockResolvedValue(undefined),
+    saveRunParams: vi.fn().mockResolvedValue(undefined),
+    loadRunParamsMap: vi.fn().mockResolvedValue(new Map()),
+    clearAll: vi.fn().mockResolvedValue(undefined),
+  }
+})
+
+import * as creativeApi from '@/api/creative'
+import type { CreativeModelOption, CreativeRun } from '@/api/creative'
+import type { LocalRunParams } from '@/utils/creativeLocalStore'
+import { creativeOptionKey, useCreativeStudio } from '@/composables/useCreativeStudio'
+import CreativeComposer from '@/components/creative/CreativeComposer.vue'
+import CreativeRunHistory from '@/components/creative/CreativeRunHistory.vue'
+
+const mockedApi = vi.mocked(creativeApi)
+
+const GPT_IMAGE_25: CreativeModelOption = {
+  group_id: '88',
+  group_name: 'ChatGPT Image (Azure)',
+  model: 'gpt-image-2.5',
+  display_name: 'GPT Image 2.5',
+  operations: ['generate', 'edit', 'inpaint'],
+  size_mode: 'custom_dimensions',
+  pixel_sizes: ['auto', '1024x1024', '1536x1024'],
+  custom_size: {
+    allow_auto: true,
+    step: 16,
+    min_width: 256,
+    max_width: 3840,
+    min_height: 256,
+    max_height: 3840,
+    min_pixels: 65536,
+    max_pixels: 8294400,
+    max_aspect_ratio: 3,
+  },
+  image_sizes: [],
+  aspect_ratios: [],
+  qualities: ['auto', 'low', 'medium', 'high'],
+  output_formats: ['png', 'jpeg', 'webp'],
+  supports_output_compression: true,
+  background_options: ['auto', 'transparent', 'opaque'],
+  pricing: {
+    pricing_mode: 'token',
+    input_price_per_1m: 5,
+    output_price_per_1m: 40,
+    image_input_price_per_1m: 8,
+    image_output_price_per_1m: 30,
+  },
+  price_1k: 0,
+  price_2k: 0,
+  price_4k: 0,
+}
+
+const DALLE_3: CreativeModelOption = {
+  group_id: '69',
+  group_name: 'OpenAI Legacy',
+  model: 'dall-e-3',
+  display_name: 'DALL-E 3',
+  operations: ['generate'],
+  size_mode: 'pixel_presets',
+  pixel_sizes: ['1024x1024', '1792x1024', '1024x1792'],
+  image_sizes: [],
+  aspect_ratios: [],
+  qualities: ['standard', 'hd'],
+  styles: ['vivid', 'natural'],
+  output_formats: ['png'],
+  background_options: [],
+  pricing: {
+    pricing_mode: 'image',
+    unit_price: 0.04,
+    image_prices: { '1024x1024': 0.04, '1792x1024': 0.08, '1024x1792': 0.08 },
+  },
+  price_1k: 0.04,
+  price_2k: 0.08,
+  price_4k: 0.08,
+}
+
+const GEMINI_BANANA: CreativeModelOption = {
+  group_id: '67',
+  group_name: 'Google Image',
+  model: 'gemini-nano-banana-2.1',
+  display_name: 'Nano Banana 2.1',
+  operations: ['generate', 'edit'],
+  size_mode: 'resolution_and_aspect',
+  image_sizes: ['512', '1K', '2K', '4K'],
+  aspect_ratios: ['1:1', '16:9', '4:3'],
+  qualities: [],
+  output_formats: ['png'],
+  thinking_levels: ['minimal', 'medium', 'high'],
+  default_thinking_level: 'medium',
+  pricing: {
+    pricing_mode: 'image',
+    unit_price: 0.04,
+    image_prices: { '512': 0.02, '1K': 0.04, '2K': 0.08, '4K': 0.16 },
+  },
+  price_512: 0.02,
+  price_1k: 0.04,
+  price_2k: 0.08,
+  price_4k: 0.16,
+}
+
+describe('Creative Studio adaptive parameters, token pricing, and diagnostics', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.useFakeTimers()
+    localStorage.clear()
+    refreshUser.mockResolvedValue(undefined)
+    mockedApi.getCreativeModels.mockResolvedValue([GPT_IMAGE_25, DALLE_3, GEMINI_BANANA])
+    mockedApi.getCreativeCapabilities.mockResolvedValue({
+      max_prompt_chars: 8000,
+      max_asset_bytes: 33554432,
+      max_total_input_bytes: 67108864,
+      max_mask_bytes: 4194304,
+      allowed_mime_types: ['image/png', 'image/jpeg', 'image/webp'],
+    })
+    mockedApi.createCreativeRun.mockResolvedValue({
+      id: 'crun_token_1',
+      status: 'queued',
+      operation: 'generate',
+      model: 'gpt-image-2.5',
+      group_id: '88',
+      pricing_mode: 'token',
+      requested_output_count: 1,
+      outputs: [],
+    })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+    vi.clearAllMocks()
+  })
+
+  /**
+   * Switching across GPT Image 2.5, DALL-E 3, and Gemini Nano Banana 2.1 changes
+   * geometry mode, supported formats, styles, and default thinking effort. The
+   * composable must prune incompatible options, correct JPEG + transparent
+   * background conflicts, and submit custom width/height and compression fields.
+   */
+  it('adapts geometry, format compression, style, and thinking defaults across vendor models', async () => {
+    let studio!: ReturnType<typeof useCreativeStudio>
+    const wrapper = mount(
+      defineComponent({
+        setup() {
+          studio = useCreativeStudio()
+          return () => h('div')
+        },
+      }),
+    )
+
+    try {
+      await studio.loadModels()
+      studio.selectOption(creativeOptionKey(GPT_IMAGE_25))
+      expect(studio.sizeMode.value).toBe('custom_dimensions')
+      expect(studio.pricingMode.value).toBe('token')
+      expect(studio.imageSize.value).toBe('auto')
+      expect(studio.aspectRatio.value).toBe('')
+
+      studio.setCustomDimensions(1530, 1024, true)
+      expect(studio.customWidth.value).toBe(1536)
+      expect(studio.imageSize.value).toBe('1536x1024')
+
+      studio.background.value = 'transparent'
+      studio.outputFormat.value = 'jpeg'
+      await nextTick()
+      expect(studio.background.value).toBe('auto')
+
+      studio.outputCompression.value = 82
+      studio.prompt.value = 'architectural courtyard'
+      const accepted = await studio.createRun({ sourceBlobs: [], maskBlob: null })
+      expect(accepted).toBe(true)
+
+      const form = mockedApi.createCreativeRun.mock.calls[0]![0]
+      expect(form.get('width')).toBe('1536')
+      expect(form.get('height')).toBe('1024')
+      expect(form.get('image_size')).toBe('1536x1024')
+      expect(form.get('aspect_ratio')).toBeNull()
+      expect(form.get('output_format')).toBe('jpeg')
+      expect(form.get('output_compression')).toBe('82')
+
+      // Switch to DALL-E 3: compression and custom dimensions clear, vivid style applies.
+      studio.selectOption(creativeOptionKey(DALLE_3))
+      expect(studio.sizeMode.value).toBe('pixel_presets')
+      expect(studio.imageSize.value).toBe('1024x1024')
+      expect(studio.outputFormat.value).toBe('png')
+      expect(studio.outputCompression.value).toBeNull()
+      expect(studio.style.value).toBe('vivid')
+
+      // Switch to Gemini Nano Banana 2.1: catalog default_thinking_level ("medium") applies.
+      studio.selectOption(creativeOptionKey(GEMINI_BANANA))
+      expect(studio.sizeMode.value).toBe('resolution_and_aspect')
+      expect(studio.style.value).toBe('')
+      expect(studio.thinkingLevel.value).toBe('medium')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  /**
+   * Failed runs previously vanished from the composer status bar after five
+   * seconds. Failed banners must remain visible across elapsed timers, emit
+   * inspect-run for history navigation, and disappear only on manual dismissal.
+   */
+  it('keeps failed run diagnostic banner visible past 5 seconds until dismissed and emits inspect-run', async () => {
+    let studio!: ReturnType<typeof useCreativeStudio>
+    const inspectSpy = vi.fn()
+    const wrapper = mount(
+      defineComponent({
+        setup() {
+          studio = useCreativeStudio()
+          return () =>
+            h(CreativeComposer, {
+              studio,
+              onInspectRun: inspectSpy,
+            })
+        },
+      }),
+      {
+        global: {
+          plugins: [createPinia()],
+          stubs: { Icon: true, ModelIcon: true, 'i18n-t': true },
+        },
+      },
+    )
+
+    try {
+      await studio.loadModels()
+      studio.selectOption(creativeOptionKey(GPT_IMAGE_25))
+      const failedRun: CreativeRun = {
+        id: 'crun_policy_blocked',
+        status: 'failed',
+        operation: 'generate',
+        model: 'gpt-image-2.5',
+        group_id: '88',
+        requested_output_count: 1,
+        error_code: 'CONTENT_POLICY_BLOCKED',
+        error_message: 'Request blocked by upstream safety moderation.',
+        outputs: [],
+      }
+      studio.currentRun.value = failedRun
+      studio.runHistory.value = [failedRun]
+      await flushPromises()
+      await nextTick()
+
+      // Advance well past the former 5-second auto-hide timeout.
+      vi.advanceTimersByTime(12_000)
+      await nextTick()
+
+      const statusLine = wrapper.get('[data-testid="creative-status-line"]')
+      expect(statusLine.text()).toContain('creative.diagnostics.codes.CONTENT_POLICY_BLOCKED.title')
+      expect(statusLine.text()).toContain('Request blocked by upstream safety moderation.')
+
+      await wrapper.get('[data-testid="creative-status-inspect"]').trigger('click')
+      expect(inspectSpy).toHaveBeenCalledWith('crun_policy_blocked')
+
+      await wrapper.get('[data-testid="creative-status-dismiss"]').trigger('click')
+      await nextTick()
+      expect(wrapper.find('[data-testid="creative-status-line"]').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  /**
+   * Expanded failed rows in CreativeRunHistory must display the categorized
+   * diagnostic card, sanitized upstream message, actionable hint, token usage
+   * summary, and a one-click action to restore parameters into the composer.
+   */
+  it('renders structured failure diagnostic card, token usage, and one-click parameter reuse in history', async () => {
+    const failedRun: CreativeRun = {
+      id: 'crun_diag_1',
+      status: 'failed',
+      operation: 'generate',
+      model: 'gpt-image-2.5',
+      group_id: '88',
+      pricing_mode: 'token',
+      requested_output_count: 1,
+      image_size: '1536x1024',
+      output_format: 'webp',
+      error_code: 'MODEL_NO_IMAGE_RETURNED',
+      error_message: 'Model returned a text explanation without image data.',
+      usage: {
+        input_tokens: 84,
+        output_tokens: 140,
+      },
+      outputs: [],
+    }
+    const savedParams: LocalRunParams = {
+      runId: failedRun.id,
+      optionKey: '88::gpt-image-2.5',
+      groupName: 'ChatGPT Image (Azure)',
+      operation: 'generate',
+      prompt: 'draw something',
+      imageSize: '1536x1024',
+      aspectRatio: '',
+      outputFormat: 'webp',
+      outputCompression: 85,
+      quality: 'high',
+      background: 'auto',
+      thinkingLevel: '',
+      referenceCount: 0,
+      createdAt: 1,
+    }
+    const applyRunParams = vi.fn(() => true)
+    const mockStudio = {
+      runHistory: ref([failedRun]),
+      currentRun: ref(failedRun),
+      loadingHistory: ref(false),
+      outputAssetMap: ref(new Map()),
+      runParamsMap: ref(new Map([[failedRun.id, savedParams]])),
+      refreshHistory: vi.fn(),
+      importOutputToCanvas: vi.fn(),
+      applyRunParams,
+    }
+
+    const wrapper = mount(CreativeRunHistory, {
+      props: { studio: mockStudio as unknown as ReturnType<typeof useCreativeStudio> },
+      global: { stubs: { Icon: true } },
+    })
+
+    try {
+      ;(wrapper.vm as unknown as { openRun: (id: string) => void }).openRun(failedRun.id)
+      await nextTick()
+
+      const card = wrapper.get('[data-testid="creative-run-diagnostic"]')
+      expect(card.text()).toContain('creative.diagnostics.codes.MODEL_NO_IMAGE_RETURNED.title')
+      expect(card.text()).toContain('Model returned a text explanation without image data.')
+      expect(card.text()).toContain('creative.diagnostics.codes.MODEL_NO_IMAGE_RETURNED.hint')
+
+      expect(wrapper.get('[data-testid="creative-run-token-usage"]').text()).toContain(
+        'creative.result.tokenUsage',
+      )
+
+      const tags = wrapper.findAll('.history-param-tag').map((el) => el.text())
+      expect(tags.some((text) => text.includes('WEBP'))).toBe(true)
+      expect(tags.some((text) => text.includes('85%'))).toBe(true)
+
+      await wrapper.get('[data-testid="creative-diagnostic-reuse"]').trigger('click')
+      expect(applyRunParams).toHaveBeenCalledWith(failedRun.id)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+})

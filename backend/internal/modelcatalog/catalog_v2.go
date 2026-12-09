@@ -72,7 +72,11 @@ type catalogCapabilitiesV2 struct {
 		Supported *bool     `json:"supported"` // reasoning capability
 		Toggle    bool      `json:"toggle"`    // explicit on/off support
 		Effort    *[]string `json:"effort"`    // selectable effort values
-		Budget    *struct {
+		Default   *struct {
+			Type  string          `json:"type"`  // reasoning control kind
+			Value json.RawMessage `json:"value"` // declared default control value
+		} `json:"default"` // declared default reasoning control
+		Budget *struct {
 			Min *int `json:"min"` // minimum reasoning tokens
 			Max *int `json:"max"` // maximum reasoning tokens
 		} `json:"budget"` // budget control limits
@@ -271,6 +275,16 @@ func projectV2Model(raw catalogModelV2, service string) (sourceModel, error) {
 	if len(options) > 0 || reasoning.Effort != nil || reasoning.Supported != nil && *reasoning.Supported {
 		model.ReasoningOptions = &options
 	}
+	if reasoning.Default != nil && reasoning.Default.Type == "effort" {
+		if def := optionalCatalogString(reasoning.Default.Value); def != "" && def != "default" {
+			model.DefaultReasoningEffort = &def
+		}
+	}
+	if raw.Type == "image" && (service == "openai" || strings.HasPrefix(raw.Canonical, "openai/")) {
+		if formats := projectV2SelectableImageOutputFormats(raw.Modalities.Output); len(formats) > 0 {
+			model.Media = &MediaCapabilities{OutputFormats: formats}
+		}
+	}
 	if model.Canonical != "" {
 		if author, id, ok := strings.Cut(model.Canonical, "/"); !ok || author == "" || id == "" {
 			return sourceModel{}, fmt.Errorf("invalid canonical model ID %q", model.Canonical)
@@ -346,6 +360,32 @@ func projectV2API(raw json.RawMessage) (string, *Interleaved) {
 func isVertexAnthropic(raw json.RawMessage) bool {
 	var apis map[string]catalogAPIV2
 	return json.Unmarshal(raw, &apis) == nil && apis["messages"].SDK.AISDK == "@ai-sdk/google-vertex/anthropic"
+}
+
+// projectV2SelectableImageOutputFormats extracts request-selectable OpenAI
+// image output_format values from declared output MIME types in catalog order.
+func projectV2SelectableImageOutputFormats(raw *[]string) []string {
+	if raw == nil {
+		return nil
+	}
+	var out []string
+	for _, value := range *raw {
+		var format string
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "image/png":
+			format = "png"
+		case "image/jpeg":
+			format = "jpeg"
+		case "image/webp":
+			format = "webp"
+		case "image/gif":
+			format = "gif"
+		}
+		if format != "" && !slices.Contains(out, format) {
+			out = append(out, format)
+		}
+	}
+	return out
 }
 
 // projectV2Modalities reduces MIME declarations to gateway modality labels.
@@ -454,7 +494,7 @@ func projectV2MediaPrices(rate catalogRateV2, unit, defaultResolution string) (m
 		}
 		label := strings.ToLower(resolution.Equals)
 		if unit == "image" {
-			if !slices.Contains([]string{"1k", "2k", "4k"}, label) {
+			if !slices.Contains([]string{"512", "1k", "2k", "4k"}, label) {
 				continue
 			}
 			label = strings.ToUpper(label)

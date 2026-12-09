@@ -79,6 +79,17 @@ func (CreativeRun) Fields() []ent.Field {
 		// Run decoding falls back to model when this field is empty, supporting
 		// rows created before the client-model snapshot was recorded.
 		field.String("requested_model").MaxLen(128).Default(""),
+		// pricing_mode, billing_model, upstream_model, and service_tier capture
+		// the pricing mode chosen at submission and the final upstream route
+		// identity observed when provider generation succeeds.
+		// Selected creative billing mode.
+		field.String("pricing_mode").MaxLen(16).Default("image"),
+		// Resolved pricing model identity.
+		field.String("billing_model").MaxLen(128).Default(""),
+		// Observed upstream execution model.
+		field.String("upstream_model").MaxLen(128).Default(""),
+		// Observed billing service tier.
+		field.String("service_tier").MaxLen(32).Default(""),
 		// Public validates operation as generate for a prompt, edit for source
 		// images, or inpaint for a source-and-mask request. The selected operation
 		// determines the execution adapter's request shape.
@@ -140,6 +151,24 @@ func (CreativeRun) Fields() []ent.Field {
 		// plan-rate choice. False sets DisablePlanGroupRateMultiplier while the
 		// recorded base price and source-specific factors remain available.
 		field.Bool("plan_group_rate_multiplier_enabled").Default(true),
+		// input_tokens, output_tokens, cache_read_tokens, image_input_tokens,
+		// image_output_tokens, image_cache_read_tokens, and actual_base_amount_usd
+		// persist observed multimodal token usage and the pre-multiplier base USD
+		// amount inside RecordProviderOutcome so SettleRun replays identically.
+		// Uncached aggregate prompt tokens.
+		field.Int("input_tokens").Default(0),
+		// Aggregate output tokens.
+		field.Int("output_tokens").Default(0),
+		// Aggregate cached prompt tokens.
+		field.Int("cache_read_tokens").Default(0),
+		// Image-modality input subset.
+		field.Int("image_input_tokens").Default(0),
+		// Image-modality output subset.
+		field.Int("image_output_tokens").Default(0),
+		// Image-modality cached input subset.
+		field.Int("image_cache_read_tokens").Default(0),
+		// Persisted completed base USD amount.
+		field.Float("actual_base_amount_usd").Optional().Nillable().SchemaType(map[string]string{dialect.Postgres: "decimal(20,10)"}),
 		// Recorded failure code.
 		field.String("error_code").Optional().Nillable().MaxLen(128),
 		// Recorded failure description.

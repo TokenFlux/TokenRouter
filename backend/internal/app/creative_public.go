@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"go.uber.org/zap"
@@ -10,6 +11,7 @@ import (
 	keypostgres "github.com/TokenFlux/TokenRouter/internal/apikey/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	billingpostgres "github.com/TokenFlux/TokenRouter/internal/billing/postgres"
+	billingpricing "github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	creativehttp "github.com/TokenFlux/TokenRouter/internal/creative/httpapi"
@@ -19,9 +21,11 @@ import (
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/querycache"
+	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	providerpostgres "github.com/TokenFlux/TokenRouter/internal/provider/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/requestlog"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -62,7 +66,7 @@ type creativeModeration struct {
 // using required application dependencies. Transient results default to thirty
 // minutes unless cfg supplies a positive TTL; managed Keys use the configured
 // prefix, and usage recording receives a cloned row before delegation.
-func provideCreativePublic(requests *requestlog.Service, repo creative.CreativeRunRepository, keys *keypostgres.KeyStore, users *identitypostgres.UserStore, providers *providerpostgres.ProviderStore, groups *routingpostgres.GroupStore, rates billing.UserGroupRateRepository, queue creative.CreativeRunQueue, transient creative.CreativeTransientStore, funds *billing.Funds, subscriptions *billingpostgres.SettlementStore, logs usage.UsageLogRepository, pricing *billing.PriceResolver, modelConfigs *routing.PricingConfigService, moderation *moderation.ContentModerationService, auth apikey.APIKeyAuthCacheInvalidator, settings *creative.RuntimeSettings, cfg *config.Config, outbox creative.CreativeRunOutboxRepository, attributes *routing.ModelAttributeService) *creative.Public {
+func provideCreativePublic(requests *requestlog.Service, repo creative.CreativeRunRepository, keys *keypostgres.KeyStore, users *identitypostgres.UserStore, providers *providerpostgres.ProviderStore, groups *routingpostgres.GroupStore, rates billing.UserGroupRateRepository, queue creative.CreativeRunQueue, transient creative.CreativeTransientStore, funds *billing.Funds, subscriptions *billingpostgres.SettlementStore, logs usage.UsageLogRepository, pricing *billing.PriceResolver, calculator *billing.Calculator, modelConfigs *routing.PricingConfigService, moderation *moderation.ContentModerationService, auth apikey.APIKeyAuthCacheInvalidator, settings *creative.RuntimeSettings, cfg *config.Config, outbox creative.CreativeRunOutboxRepository, attributes *routing.ModelAttributeService) *creative.Public {
 	ttl := 30 * time.Minute
 	if cfg.Creative.TransientTTLSeconds > 0 {
 		ttl = time.Duration(cfg.Creative.TransientTTLSeconds) * time.Second
@@ -76,10 +80,19 @@ func provideCreativePublic(requests *requestlog.Service, repo creative.CreativeR
 		Funding: creative.Funding{
 			Store:   funds,
 			Observe: creativeObserve,
+			ResolveProviderQuota: func(ctx context.Context, run *creative.CreativeRun, actualBaseUSD float64) (string, float64) {
+				return resolveCreativeProviderQuota(ctx, providers, pricing, run, actualBaseUSD)
+			},
 		},
 		TransientTTL:   ttl,
 		Observe:        creativeObserve,
 		InvalidateAuth: auth.InvalidateAuthCacheByUserID,
+		ResolveActualBaseCost: func(ctx context.Context, run *creative.CreativeRun, upstreamModel, serviceTier, thinkingLevel string, tokenUsage creative.CreativeTokenUsage, outputCount int) (float64, bool) {
+			return resolveCreativeActualTokenBaseCost(ctx, calculator, pricing, run, serviceTier, thinkingLevel, tokenUsage, outputCount)
+		},
+		EnrichUsageLog: func(ctx context.Context, run *creative.CreativeRun, row *usage.UsageLog) {
+			enrichCreativeUsageLog(ctx, providers, pricing, calculator, run, row)
+		},
 	}
 	recorder := completion.NewRecorder(completion.Dependencies{
 		RequestRecords: requests.Observe,
@@ -126,6 +139,12 @@ func provideCreativePublic(requests *requestlog.Service, repo creative.CreativeR
 			return key.ID, nil
 		},
 		GroupMapping: modelConfigs.ResolveGroupMapping,
+		ModelDisplayName: func(model string) string {
+			return resolveCreativeCatalogDisplayName(attributes, model)
+		},
+		ModelPricing: func(ctx context.Context, g *creative.GroupView, model string, sizes []string) (creative.CreativeModelPricingQuote, bool) {
+			return resolveCreativeModelPricing(ctx, pricing, g, model, sizes)
+		},
 		ImageUnitPrice: func(ctx context.Context, g *creative.GroupView, model, size string) (float64, bool) {
 			price, err := pricing.ResolveImageUnitPrice(ctx, billing.PricingInput{
 				Model:   model,
@@ -147,6 +166,338 @@ func provideCreativePublic(requests *requestlog.Service, repo creative.CreativeR
 		},
 		Moderation: creativeModeration{moderation},
 		RequestID:  func(ctx context.Context) string { v, _ := ctx.Value(telemetry.RequestID).(string); return v },
+	}
+}
+
+// resolveCreativeCatalogDisplayName looks up the catalog display title for model
+// through the shared attribute service publication, returning empty text when absent.
+func resolveCreativeCatalogDisplayName(attributes *routing.ModelAttributeService, model string) string {
+	trimmed := strings.TrimSpace(model)
+	if attributes == nil || trimmed == "" {
+		return ""
+	}
+	if attributes.Catalog.View != nil {
+		res := attributes.Catalog.View().Resolve(modelrules.Target{Model: trimmed}, modelcatalog.Attributes{})
+		if res.Attributes.DisplayName != nil {
+			return strings.TrimSpace(*res.Attributes.DisplayName)
+		}
+	}
+	if attributes.Catalog.Lookup != nil {
+		attrs := attributes.Catalog.Lookup(trimmed)
+		if attrs.DisplayName != nil {
+			return strings.TrimSpace(*attrs.DisplayName)
+		}
+	}
+	return ""
+}
+
+// resolveCreativeModelPricing evaluates configured price cards before catalog
+// media and token defaults so Creative Studio matches API gateway billing mode
+// precedence (token card > image/per_request card > catalog per-image > catalog token).
+func resolveCreativeModelPricing(
+	ctx context.Context,
+	pricing *billing.PriceResolver,
+	g *creative.GroupView,
+	model string,
+	sizes []string,
+) (creative.CreativeModelPricingQuote, bool) {
+	trimmedModel := strings.TrimSpace(model)
+	if pricing == nil || g == nil || trimmedModel == "" {
+		return creative.CreativeModelPricingQuote{}, false
+	}
+	input := billing.PricingInput{
+		Model:   trimmedModel,
+		GroupID: &g.ID,
+	}
+	settings := pricing.BillingSettings(ctx, &g.ID)
+	resolved := pricing.ResolveWithBillingSettings(ctx, input, settings)
+
+	buildTokenQuote := func(res *billing.ResolvedPricing) (creative.CreativeModelPricingQuote, bool) {
+		if res == nil || res.IsUnpriced() {
+			return creative.CreativeModelPricingQuote{}, false
+		}
+		mp := billingpricing.GetIntervalPricing(res, 1)
+		if mp == nil {
+			return creative.CreativeModelPricingQuote{}, false
+		}
+		peak := settings.PeakMultiplierAt(time.Now())
+		if peak <= 0 {
+			peak = 1
+		}
+		return creative.CreativeModelPricingQuote{
+			Mode:         creative.CreativePricingModeToken,
+			BillingModel: trimmedModel,
+			TokenRates: &creative.CreativeTokenPricingRates{
+				InputPerToken:          mp.InputPricePerToken,
+				OutputPerToken:         mp.OutputPricePerToken,
+				CacheReadPerToken:      mp.CacheReadPricePerToken,
+				ImageInputPerToken:     mp.ImageInputPricePerToken,
+				ImageOutputPerToken:    mp.ImageOutputPricePerToken,
+				ImageOutputExplicit:    mp.ImageOutputPriceExplicit,
+				ImageCacheReadPerToken: mp.ImageCacheReadPricePerToken,
+				ImageCacheReadExplicit: mp.ImageCacheReadPriceExplicit,
+				PeakMultiplier:         peak,
+			},
+		}, true
+	}
+
+	buildImageOrRequestQuote := func(mode string) (creative.CreativeModelPricingQuote, bool) {
+		if mode == creative.CreativePricingModePerRequest {
+			firstSize := "1K"
+			if len(sizes) > 0 && strings.TrimSpace(sizes[0]) != "" {
+				firstSize = sizes[0]
+			}
+			unit, err := pricing.ResolveImageUnitPrice(ctx, input, firstSize)
+			if err != nil {
+				return creative.CreativeModelPricingQuote{}, false
+			}
+			return creative.CreativeModelPricingQuote{
+				Mode:         creative.CreativePricingModePerRequest,
+				BillingModel: trimmedModel,
+				UnitPrice:    unit,
+			}, true
+		}
+		probeSizes := make([]string, 0, len(sizes)+4)
+		seen := make(map[string]struct{}, len(sizes)+4)
+		for _, sz := range sizes {
+			trimmed := strings.TrimSpace(sz)
+			if trimmed == "" {
+				continue
+			}
+			if _, exists := seen[trimmed]; !exists {
+				seen[trimmed] = struct{}{}
+				probeSizes = append(probeSizes, trimmed)
+			}
+		}
+		for _, canonical := range []string{"512", "1K", "2K", "4K"} {
+			if _, exists := seen[canonical]; !exists {
+				seen[canonical] = struct{}{}
+				probeSizes = append(probeSizes, canonical)
+			}
+		}
+		imagePrices := make(map[string]float64, len(probeSizes))
+		var defaultUnit float64
+		hasDefault := false
+		for _, sz := range probeSizes {
+			price, err := pricing.ResolveImageUnitPrice(ctx, input, sz)
+			if err != nil {
+				continue
+			}
+			imagePrices[sz] = price
+			if !hasDefault || strings.EqualFold(sz, "1K") {
+				defaultUnit = price
+				hasDefault = true
+			}
+		}
+		if !hasDefault {
+			return creative.CreativeModelPricingQuote{}, false
+		}
+		return creative.CreativeModelPricingQuote{
+			Mode:         creative.CreativePricingModeImage,
+			BillingModel: trimmedModel,
+			UnitPrice:    defaultUnit,
+			ImagePrices:  imagePrices,
+		}, true
+	}
+
+	hasExplicitCard := resolved != nil && (resolved.ConfigPricing != nil || resolved.ConfiguredReference)
+	if hasExplicitCard {
+		switch resolved.Mode {
+		case billingpricing.BillingModeToken:
+			return buildTokenQuote(resolved)
+		case billingpricing.BillingModePerRequest:
+			return buildImageOrRequestQuote(creative.CreativePricingModePerRequest)
+		case billingpricing.BillingModeImage:
+			return buildImageOrRequestQuote(creative.CreativePricingModeImage)
+		default:
+			return creative.CreativeModelPricingQuote{}, false
+		}
+	}
+
+	// Without an explicit group card, prefer catalog per-image pricing first and
+	// fall back to catalog token pricing for token-only image generation models.
+	if quote, ok := buildImageOrRequestQuote(creative.CreativePricingModeImage); ok {
+		return quote, true
+	}
+	return buildTokenQuote(resolved)
+}
+
+// creativeUsageTokens converts observed creative six-bucket token counts into
+// the shared billing.UsageTokens structure.
+func creativeUsageTokens(tokenUsage creative.CreativeTokenUsage) billing.UsageTokens {
+	return billing.UsageTokens{
+		InputTokens:          tokenUsage.InputTokens,
+		OutputTokens:         tokenUsage.OutputTokens,
+		CacheReadTokens:      tokenUsage.CacheReadTokens,
+		ImageInputTokens:     tokenUsage.ImageInputTokens,
+		ImageOutputTokens:    tokenUsage.ImageOutputTokens,
+		ImageCacheReadTokens: tokenUsage.ImageCacheReadTokens,
+	}
+}
+
+// resolveCreativeActualTokenBaseCost computes the unmultiplied base USD cost of
+// observed or fallback multimodal token usage at the run's creation instant.
+func resolveCreativeActualTokenBaseCost(
+	ctx context.Context,
+	calculator *billing.Calculator,
+	pricing *billing.PriceResolver,
+	run *creative.CreativeRun,
+	serviceTier string,
+	thinkingLevel string,
+	tokenUsage creative.CreativeTokenUsage,
+	outputCount int,
+) (float64, bool) {
+	if calculator == nil || run == nil {
+		return 0, false
+	}
+	billingModel := strings.TrimSpace(run.BillingModel)
+	if billingModel == "" {
+		billingModel = strings.TrimSpace(run.Model)
+	}
+	if billingModel == "" {
+		return 0, false
+	}
+	groupID := run.GroupID
+	cost, err := calculator.CalculateCostUnified(billing.CostInput{
+		Ctx:                     ctx,
+		Model:                   billingModel,
+		GroupID:                 &groupID,
+		Tokens:                  creativeUsageTokens(tokenUsage),
+		RequestCount:            max(1, outputCount),
+		RateMultiplier:          1,
+		PricingAt:               run.CreatedAt,
+		ServiceTier:             serviceTier,
+		ReasoningEffort:         thinkingLevel,
+		DefaultCacheWriteFamily: billingpricing.CacheWriteFamilyOpenAI,
+		Resolver:                pricing,
+	})
+	if err != nil || cost == nil {
+		return 0, false
+	}
+	return cost.TotalCost, true
+}
+
+// resolveCreativeProviderQuota resolves the executing provider's authentication
+// type and upstream USD spending increment for task funds capture.
+func resolveCreativeProviderQuota(
+	ctx context.Context,
+	providers *providerpostgres.ProviderStore,
+	pricing *billing.PriceResolver,
+	run *creative.CreativeRun,
+	actualBaseUSD float64,
+) (string, float64) {
+	if providers == nil || run == nil || run.ProviderID == nil || *run.ProviderID <= 0 {
+		return "", 0
+	}
+	prov, err := providers.GetByID(ctx, *run.ProviderID)
+	if err != nil || prov == nil {
+		return "", 0
+	}
+	base := actualBaseUSD
+	if pricing != nil {
+		upstreamModel := strings.TrimSpace(run.UpstreamModel)
+		if upstreamModel == "" {
+			upstreamModel = strings.TrimSpace(run.Model)
+		}
+		statsCost, _ := pricing.ResolveProviderStatsWithMode(ctx, billing.ProviderStatsCostInput{
+			PricingAt:      run.CreatedAt,
+			ProviderID:     *run.ProviderID,
+			GroupID:        run.GroupID,
+			UpstreamModel:  upstreamModel,
+			RequestedModel: run.RequestedModel,
+			MappedModel:    run.Model,
+			Tokens: creativeUsageTokens(creative.CreativeTokenUsage{
+				InputTokens:          run.InputTokens,
+				OutputTokens:         run.OutputTokens,
+				CacheReadTokens:      run.CacheReadTokens,
+				ImageInputTokens:     run.ImageInputTokens,
+				ImageOutputTokens:    run.ImageOutputTokens,
+				ImageCacheReadTokens: run.ImageCacheReadTokens,
+			}),
+			RequestCount: max(1, run.RequestedOutputCount),
+			ServiceTier:  run.ServiceTier,
+		})
+		if statsCost != nil {
+			base = *statsCost
+		}
+	}
+	mult := prov.BillingRateMultiplier()
+	if base <= 0 || mult <= 0 {
+		return prov.Type, 0
+	}
+	return prov.Type, base * mult
+}
+
+// enrichCreativeUsageLog attaches provider statistical cost metadata and
+// multimodal token component costs to a completed creative usage_logs row.
+func enrichCreativeUsageLog(
+	ctx context.Context,
+	providers *providerpostgres.ProviderStore,
+	pricing *billing.PriceResolver,
+	calculator *billing.Calculator,
+	run *creative.CreativeRun,
+	row *usage.UsageLog,
+) {
+	if run == nil || row == nil {
+		return
+	}
+	tokens := creativeUsageTokens(creative.CreativeTokenUsage{
+		InputTokens:          run.InputTokens,
+		OutputTokens:         run.OutputTokens,
+		CacheReadTokens:      run.CacheReadTokens,
+		ImageInputTokens:     run.ImageInputTokens,
+		ImageOutputTokens:    run.ImageOutputTokens,
+		ImageCacheReadTokens: run.ImageCacheReadTokens,
+	})
+	if providers != nil && run.ProviderID != nil && *run.ProviderID > 0 {
+		if prov, err := providers.GetByID(ctx, *run.ProviderID); err == nil && prov != nil {
+			mult := prov.BillingRateMultiplier()
+			row.ProviderRateMultiplier = &mult
+		}
+	}
+	if pricing != nil && run.ProviderID != nil && *run.ProviderID > 0 {
+		upstreamModel := strings.TrimSpace(run.UpstreamModel)
+		if upstreamModel == "" {
+			upstreamModel = strings.TrimSpace(run.Model)
+		}
+		statsCost, _ := pricing.ResolveProviderStatsWithMode(ctx, billing.ProviderStatsCostInput{
+			PricingAt:      run.CreatedAt,
+			ProviderID:     *run.ProviderID,
+			GroupID:        run.GroupID,
+			UpstreamModel:  upstreamModel,
+			RequestedModel: run.RequestedModel,
+			MappedModel:    run.Model,
+			Tokens:         tokens,
+			RequestCount:   max(1, row.ImageCount),
+			ServiceTier:    run.ServiceTier,
+		})
+		if statsCost != nil {
+			row.ProviderStatsCost = statsCost
+		}
+	}
+	if calculator != nil && creative.NormalizeCreativePricingMode(run.PricingMode) == creative.CreativePricingModeToken {
+		groupID := run.GroupID
+		cost, err := calculator.CalculateCostUnified(billing.CostInput{
+			Ctx:                     ctx,
+			Model:                   row.Model,
+			GroupID:                 &groupID,
+			Tokens:                  tokens,
+			RequestCount:            max(1, row.ImageCount),
+			RateMultiplier:          row.RateMultiplier,
+			PricingAt:               run.CreatedAt,
+			ServiceTier:             run.ServiceTier,
+			DefaultCacheWriteFamily: billingpricing.CacheWriteFamilyOpenAI,
+			Resolver:                pricing,
+		})
+		if err == nil && cost != nil {
+			row.InputCost = cost.InputCost
+			row.ImageInputCost = cost.ImageInputCost
+			row.OutputCost = cost.OutputCost
+			row.ImageOutputCost = cost.ImageOutputCost
+			row.CacheCreationCost = cost.CacheCreationCost
+			row.CacheReadCost = cost.CacheReadCost
+			row.LongContextBillingApplied = cost.LongContextBillingApplied
+		}
 	}
 }
 

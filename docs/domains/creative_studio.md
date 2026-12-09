@@ -22,10 +22,10 @@ TokenRouter 创作台（Creative Studio）提供面向个人用户的图片生�
 - [生命周期](#creative_task_lifecycle)：状态机、worker 准入流程与重试策略。
 - [幂等](#幂等)：`Idempotency-Key`、请求指纹与部分唯一索引。
 - [隐藏执行 Key](#隐藏执行-key)：托管 Key 供应、隐藏规则与级联删除。
-- [计费](#计费)：单价解析、预占/捕获/释放生命周期与边界处理。
+- [计费](#计费)：按张、按次与按 token 计费模式、预占估算、实际用量捕获/释放与边界处理。
 - [Redis 临时数据](#redis-临时数据)：临时键、输出交付重试、队列租约与清理任务。
 - [审核无留存](#审核无留存)：无媒体留存模式与阻断行为。
-- [提供商说明](#提供商说明)：OpenAI、Grok、Gemini 执行协议、参数限制与尺寸档位。
+- [提供商说明](#提供商说明)：共享网关执行与切号、平台协议、尺寸模式与用户侧错误分类。
 - [前端本地存储](#前端本地存储)：路由守卫、画布与 GIF 交互、输出取回及 IndexedDB 结构。
 - [配置](#配置)、[运维检查清单](#运维检查清单)与[安全检查清单](#安全检查清单)：运行时配置、热更新与核查项。
 
@@ -52,15 +52,15 @@ TokenRouter 创作台（Creative Studio）提供面向个人用户的图片生�
 
 ### 模型目录与管理员白名单
 
-`GET /creative/models` 返回当前用户可绑定、启用图片入口且能解析精确图片单价的分组与模型组合：
+`GET /creative/models` 返回当前用户可绑定、启用图片入口且可解析有效计费方案（`token`、`image` 或 `per_request`）的分组与模型组合：
 
-- 能力字段：包含分组、模型、操作、尺寸、各档单价（`price_512`/`price_1k`/`price_2k`/`price_4k`）、`aspect_ratios`、`qualities`、`output_formats`、`output_formats_by_operation`、`output_compression`、`background_options`、`thinking_levels`、`max_output_count`（固定 1）与 `max_reference_images`。
-- 能力渲染约定：不支持的集合返回空数组，压缩范围返回对象或 `null`；前端严格按服务端返回的能力渲染参数，不按模型名猜测。
-- 输出格式与 GIF：默认请求 PNG。`output_formats_by_operation` 按已开放的 `generate`/`edit`/`inpaint` 返回可用格式，仅存在可用 GIF 路线时提供 GIF（GIF 仅支持 `generate` 与静态参考图 `edit`，`inpaint` 保持 PNG）。
-- 旧版格式字段兼容：`output_formats` 保留合并选项（任一操作支持 GIF 时返回 PNG/GIF 及 `gif_frame_count`、`gif_frame_duration_ms` 范围，否则空列表）。输出元数据 `mime_type` 与 `frame_count` 以实际结果为准。
-- 价格与平台操作：`price_512` 仅用于 Gemini 512 档位模型（价卡 `512` 分层价优先于默认单价，再回退内置按张价）。按张价须来自完整型号的手动价卡、目录或静态价，缺价不用通用单价顶替，提交在预占前拒绝；手动零价有效。OpenAI 支持 `generate`/`edit`/`inpaint`，Gemini（含 Vertex）与 Grok 支持 `generate`/`edit`。
+- 能力字段：包含分组、模型、`display_name`、操作、`size_mode`（`resolution_and_aspect` / `pixel_presets` / `custom_dimensions`）、分档尺寸 `image_sizes`、固定像素预设 `pixel_sizes`、自定义尺寸边界 `custom_size`、结构化价格 `pricing`（同时保留 `price_512`/`price_1k`/`price_2k`/`price_4k` 兼容按张与按次分档单价）、`aspect_ratios`、`qualities`、`styles`、`input_fidelities`、`output_formats`、`output_formats_by_operation`、`output_compression`、`supports_output_compression`、`background_options`、`thinking_levels`、`default_thinking_level`、`max_output_count`（固定 1）与 `max_reference_images`。
+- 能力来源与渲染：目录优先读取 `modelcatalog`（`models.dev` v2、自定义补充与内嵌官方补充），`provider/modelrules` 仅补齐目录未声明的媒体缺省项，再叠加提供商属性与分组 `model_attribute_configs` 覆盖。前端直接按服务端下发的 `size_mode` 与参数集合渲染控件，不按模型名硬编码。
+- 输出格式与压缩：默认 `png`，按 `output_formats_by_operation` 开放模型支持的 `png`/`jpeg`/`webp`/`gif`。`supports_output_compression=true` 时 `jpeg` 与 `webp` 接受 `0..100` 的 `output_compression`；`background="transparent"` 与 `output_format="jpeg"` 互斥并在提交时拒绝。GIF 仅在存在 OpenAI 协议 GIF 路线时对 `generate` 与静态参考图 `edit` 开放，`inpaint` 不开放 GIF。
+- 旧版格式字段兼容：`output_formats` 保留跨操作格式并集，任一操作支持 GIF 时附带 `gif_frame_count` 与 `gif_frame_duration_ms` 范围。输出元数据 `mime_type`、`width`、`height` 与 `frame_count` 以实际生成结果为准。
+- 价格与混合分组：`pricing.mode` 标识生效计费模式（`token`、`image` 或 `per_request`），`price_512` 对应 512 分辨率档位（价卡 `512` 分层价优先，缺省回退价卡默认单价或目录 `1K` 单价）；完整型号在价卡与目录均无价格时过滤出目录并在提交时拒绝，手动零价按免费生效。分组内混合多平台健康提供商时，目录汇总各平台支持的操作与格式并集，具体请求在执行期筛到兼容提供商（`inpaint` 与 `gif` 仅调度 OpenAI 协议提供商，`generate` 与 `edit` 可在组内跨平台故障转移）。
 - 全局白名单 `creative_model_settings`：存放在 `settings` 表的 JSON 数组，每项绑定 `group_id`、`model` 与 `operations`（如 `{"group_id": 123, "model": "gpt-image-2", "operations": ["generate", "edit", "inpaint"]}`）。新安装与升级默认为空数组（fail-closed）。
-- 白名单生效规则：目录能力取白名单与平台能力的交集（Gemini/Grok 不暴露 `inpaint`，保存时移除已解析为 Gemini 的旧 `inpaint`）。设置不绑外键，分组或提供商暂时下线仍保留；变更不取消已排队任务，但执行时仍校验当前分组策略。
+- 白名单生效规则：目录能力取白名单与组内健康路线能力的交集（纯 Gemini/Grok 分组不暴露 `inpaint`，保存时移除单平台非 OpenAI 模型的 `inpaint`）。设置不绑外键，分组或提供商暂时下线仍保留；变更不取消已排队任务，执行时仍复核最新分组策略。
 
 ### 创建任务字段、限制与错误码
 
@@ -74,22 +74,26 @@ TokenRouter 创作台（Creative Studio）提供面向个人用户的图片生�
 | `prompt` | 文本 | 必填，去空白后非空，不超过 `/creative/capabilities.max_prompt_chars` 个 Unicode 码点 |
 | `source_images` | 文件（可多个） | 源图；兼容 `source_images`、`source_images[]`、`source_images[i]` |
 | `mask` | 文件（单个） | 局部重绘蒙版，仅 `inpaint` 允许携带 |
-| `image_size` | 文本 | 可选，默认 `1K`；Gemini 3.1 Flash Image 可含 `512`，其余以目录为准 |
-| `aspect_ratio` | 文本 | 可选，须在目录 `aspect_ratios` 内；缺失优先 `auto`，否则取第一项 |
-| `quality` | 文本 | 可选，OpenAI GPT Image 支持 `low`/`medium`/`high`/`auto`，Grok 仅 `grok-imagine-image-2.0` 支持 `low`/`medium`；支持时默认 `medium` |
-| `background` | 文本 | 可选，OpenAI 支持 `auto`/`opaque`/`transparent`；支持时默认 `auto` |
-| `output_format` | 文本 | 可选，默认 `png`；可用 GIF 路线可选 `gif` |
+| `image_size` | 文本 | 可选；`resolution_and_aspect` 传档位（如 `512`/`1K`/`2K`/`4K`），`pixel_presets` 与 `custom_dimensions` 传 `auto` 或 `WIDTHxHEIGHT` |
+| `width` / `height` | 整数 | 可选，成对传入；仅 `custom_dimensions` 允许自定义像素宽高，须满足 `custom_size` 的步进、边长、总像素面积与长宽比边界，规范化为 `WIDTHxHEIGHT` |
+| `aspect_ratio` | 文本 | 可选；目录 `aspect_ratios` 非空时校验（缺省优先 `auto`，否则取首项），为空时省略 |
+| `quality` | 文本 | 可选；目录 `qualities` 非空时校验（如 `auto`/`low`/`medium`/`high` 或 `standard`/`hd`） |
+| `style` | 文本 | 可选；目录 `styles` 非空时校验（如 `dall-e-3` 的 `vivid`/`natural`） |
+| `input_fidelity` | 文本 | 可选；仅 `edit`/`inpaint` 且目录 `input_fidelities` 非空时校验（`low`/`high`），`generate` 传入直接拒绝 |
+| `background` | 文本 | 可选；目录 `background_options` 非空时校验（`auto`/`opaque`/`transparent`），透明背景禁止配 `jpeg` |
+| `output_format` | 文本 | 可选，默认 `png`；须属于当前 `operation` 的可用输出格式（`png`/`jpeg`/`webp`/`gif`） |
+| `output_compression` | 整数 | 可选，`0` 至 `100`；仅 `supports_output_compression=true` 且 `output_format` 为 `jpeg` 或 `webp` 时生效 |
 | `frame_count` | 整数 | 仅 GIF，2 至 16，默认 9 |
 | `frame_duration_ms` | 整数 | 仅 GIF，20 至 2000 毫秒，默认 200，按 10 毫秒舍入 |
-| `thinking_level` | 文本 | 可选，Gemini 3.1 图片模型支持 `minimal`/`high`；支持时默认 `minimal` |
+| `thinking_level` | 文本 | 可选；目录 `thinking_levels` 非空时校验，缺省取 `default_thinking_level`（无目录默认值时回退 `minimal`） |
 
 上传限制与响应结构：
 
 - 体积上限：单张源图不超过 `max_asset_bytes`（默认 32 MiB），mask 不超过 4 MiB，总输入（全部源图 + mask）不超过 `max_total_input_bytes`（默认 64 MiB）。服务端按上限多读 1 字节判断是否超限。
 - MIME 与参考图数量：仅接受 `image/png`、`image/jpeg`、`image/webp`，缺失或非法时按字节魔数嗅探。`edit` 至少 1 张源图，数量上限由目录 `max_reference_images` 决定（Grok 3、Gemini 3.1 14、OpenAI GPT Image 16）。
-- 蒙版校验：`inpaint` 仅 OpenAI 支持，须带源图与 PNG mask 且 mask 尺寸须与首张源图一致；非 `inpaint` 携带 mask 直接拒绝。
-- 任务响应字段：任务 ID 为 `crun_` + 16 字节随机 hex，返回 `id`、`status`、`model`、`requested_model`、`operation`、`requested_output_count`、`image_size`、`aspect_ratio`、`output_format`、`group_id`、`estimated_cost`、`hold_amount`、`actual_cost`、错误字段与时间戳。
-- 输出元数据与重放：`outputs` 数组包含 `index`、`status`、`mime_type`、`byte_size`、`transient_expires_at`、`acked_at`；幂等重放响应额外附带 `idempotent_replay=true`。
+- 蒙版校验：`inpaint` 仅 OpenAI 协议支持，须带源图与 PNG mask 且 mask 尺寸须与首张源图一致；非 `inpaint` 携带 mask 直接拒绝。
+- 任务响应字段：任务 ID 为 `crun_` + 16 字节随机 hex，返回 `id`、`status`、`model`、`requested_model`、`operation`、`requested_output_count`、`image_size`、`width`、`height`、`aspect_ratio`、`quality`、`style`、`input_fidelity`、`background`、`output_format`、`output_compression`、`thinking_level`、`group_id`、`pricing_mode`、`estimated_cost`、`hold_amount`、`actual_cost`、实测 token 汇总（`input_tokens`/`output_tokens`/`image_output_tokens`/`cache_read_tokens`）、`error_code`、`error_message` 与时间戳。
+- 输出元数据与重放：`outputs` 数组包含 `index`、`status`、`mime_type`、`width`、`height`、`frame_count`、`byte_size`、`transient_expires_at`、`acked_at`；幂等重放响应额外附带 `idempotent_replay=true`。
 
 主要业务错误码：
 
@@ -117,7 +121,7 @@ TokenRouter 创作台（Creative Studio）提供面向个人用户的图片生�
 
 - 协议映射：OpenAI/Grok 的 `generate` 走 Images 生成，`edit`/`inpaint` 走 Images 编辑；Gemini 走原生 `GenerateContent`。Responses 图片策略不阻断 Images 内部适配。
 - 分组隔离：Claude Code 专用分组不进目录，提交在创建托管 Key 与预占前返回 `CREATIVE_GROUP_FORBIDDEN`。创作台不走客户端限制回退；worker 只用任务持久化的分组与 `provider`，原组受限时停止执行。已创建任务的读取、下载与清理继续按原资源权限放行。
-- 供应商选择：同一公开名映射多供应商时，按 OpenAI -> Gemini -> Grok 稳定顺序取首个可用路线（需暴露不同能力时应配独立别名）。创建时记录目录对应的 `provider`，调用上游前写入实际提供商 ID 与 `provider`；迁移 278 已回填历史任务，未绑定的旧排队任务在准备时按候选能力选取。
+- 供应商选择与混合分组：单平台路线在创建任务时记录目录对应的 `provider`；同一分组内多平台健康路线并存时，目录与新建任务将 `provider` 留空，执行期按本次 `operation`、`output_format` 与尺寸约束筛选组内兼容候选并支持跨平台同轮切号，选定实际提供商后持久化 `provider_id` 与 `provider`。迁移 278 已回填历史任务，未绑定的旧排队任务在准备时按候选能力选取。
 - 价格与策略快照：策略与价格分别读取，已提交任务保留创建时的价格与资金快照，不因执行前策略复核重算历史金额。
 - 分组白名单阶段：按 `requested`、`group_mapped` 或 `upstream` 阶段检查；开启限制且名单为空时拒绝全部型号；关闭分组策略后，草稿在重新启用前保持停用。
 
@@ -145,23 +149,22 @@ succeeded -> result_lost
 
 worker 执行与准入顺序：
 
-1. 预留任务并校验租约，读取用户最新并发配置，通过用户并发槽位做一次非阻塞准入。
-2. 由平台对应的提供商调度器选择提供商并预占提供商槽位。用户或提供商任一槽位暂不可用时，任务保持 `queued`、不计入尝试次数、不改计费预占，按约 1 秒短延迟重排以释放 worker。
-3. 两类槽位均准入后，检查任务是否已 `cancelled`，再幂等推进 `running`，调用上游前持久化实际提供商与 `provider`（凭据在执行时按本次提供商实时读取）。
-4. 调用上游执行生图。
-5. 上游成功后，原子记录成功元数据、输出元数据与 `settle` outbox，再保存 Redis 输出并推进结算。
+1. 预留任务并校验租约，读取用户最新并发配置，通过用户并发槽位做一次非阻塞准入；用户槽位满时保持 `queued`、不计尝试次数并按约 1 秒短延迟重排。
+2. 检查任务是否已 `cancelled`，随后委托网关共享生图执行器（`gateway/media.RunImages` 与 `gateway/provider/imageforward`）在组内选号、预占提供商并发槽位并执行同轮 `excluded` 切号与号池重试。若组内所有兼容提供商暂时无空闲槽位，任务保持 `queued`、不计尝试次数、不改计费预占并短延迟重排。
+3. 选定提供商后幂等推进 `running`，调用上游前回调持久化本次实际 `provider_id` 与 `provider`（凭据按本次提供商实时读取），并发起上游生图请求与健康状态观测。
+4. 上游成功后，原子记录成功元数据、输出元数据、实测 token 用量、重算后的 `actual_base_amount_usd` 与 `settle` outbox，再保存 Redis 输出并推进结算。
 
 重试与错误边界：
 
-- 可重试错误：网络层错误、429 与 5xx 按 `max_execute_attempts`（默认 3，含首次）递增尝试并重排。
-- 不可重试错误：其余 4xx、OpenAI 仅流式端点（`stream=true` + `partial_images=0`）的流错误/缺终态图/转换失败，直接进入 `release_pending`，不重新提交生图。
+- 同轮切号与跨轮重排：单个提供商遇到瞬时网络错误、429 或 5xx 时，先在同轮执行内写入相应健康冷却并切换组内其他候选提供商；仅当本轮候选全部耗尽且失败属于可重试瞬时错误时，才按 `max_execute_attempts`（默认 3，含首次）递增尝试次数并延迟重排。
+- 不可重试错误：客户端参数不合法、内容安全拦截、版权/背诵拦截、参考图不兼容、模型明确拒绝出图、输出图片 URL 下载失败或输出字节校验失败，直接持久化脱敏后的 `error_code` 与 `error_message` 并进入 `release_pending`，不触发同轮切号或跨轮重排。
 - 单次上游调用保证：provider 一旦成功并写库，后续恢复只涉及结果保存、settle/capture 与 `usage_logs`，绝不再次调用模型；结算失败保持 `settlement_pending`；任务到达终态前不 ACK 队列消息。
 
 ## 幂等
 
 - 请求幂等：`POST /creative/runs` 可选携带 `Idempotency-Key`（最长 255 字符），作用域为当前用户 + 当前工作区。同键且请求指纹一致时直接返回原任务（`idempotent_replay=true`），不重复建单和计费；指纹不一致返回 `409 CREATIVE_IDEMPOTENCY_CONFLICT`。不同工作区使用同键互不干扰。
-- 请求指纹构成：对规范化 JSON（分组、模型、操作、prompt sha256、各源图 sha256、mask sha256、尺寸、比例、质量、背景、思考强度与固定单张输出）做 sha256。`creative_runs.request_fingerprint` 无全局唯一约束。
-- GIF 指纹兼容：GIF 请求额外包含规范化后的输出格式、帧数和帧间隔；默认或显式 PNG 省略这三个字段以兼容历史静态任务。实际返回的 MIME 和帧数写入输出元数据，不改写请求指纹。
+- 请求指纹构成：对规范化 JSON（分组、模型、操作、prompt sha256、各源图 sha256、mask sha256、尺寸、比例、质量、背景、思考强度与固定单张输出）做 sha256。仅当请求显式携带 `width`/`height`、`style`、`input_fidelity`、`output_compression` 或非 PNG 静态 `output_format` 时才附加对应字段，保持默认参数任务的幂等指纹向后兼容。`creative_runs.request_fingerprint` 无全局唯一约束。
+- GIF 指纹兼容：GIF 请求额外包含规范化后的输出格式、帧数和帧间隔；默认或显式 PNG 省略这三个字段以兼容历史静态任务。实际返回的 MIME、像素宽高和帧数写入输出元数据，不改写请求指纹。
 - 索引与计费去重：部分唯一索引 `(user_id, workspace_id, idempotency_key)` 仅约束带工作区的非空键，迁移前 `workspace_id IS NULL` 的旧任务不参与新幂等查询。全部资金与结算请求经 `usage_billing_dedup` 去重。
 
 ## 隐藏执行 Key
@@ -174,25 +177,30 @@ worker 执行与准入顺序：
 
 ## 计费
 
-创作台按所选尺寸基础单价估价并快照普通分组、用户与订阅/余额倍率，不含批量折扣和提供商倍率。资金操作与任务冻结分配、预记标记在同一 SQL 事务中原子写入（资金引用中携带的原预占动作 ID 不加入历史指纹）。
+创作台与 API 网关共用计费模式优先级，快照普通分组、用户与订阅/余额倍率（`token` 模式同时叠加分组高峰因子），不含批量折扣和提供商倍率。资金操作与任务冻结分配、预记标记在同一 SQL 事务中原子写入（资金引用中携带的原预占动作 ID 不加入历史指纹）。
 
-### 单价与帧数规则
+### 计费模式与预占/结算规则
 
-- 价格解析顺序：先查共享价格配置价卡（图片/按次价卡的尺寸分档 -> 该价卡手动默认单价），未命中回退内置按张价格。手动填写的零价按零价生效；仅有 token 价卡时也回退内置按张价，不按实际 token 结算。
-- 排除参数与 GIF 计费：质量、背景、思考强度不参与价格计算。静态图按单张价计费；GIF 按单帧价乘帧数（提交按请求帧数预占，结算按实际验证帧数捕获）。上游返回的有效 GIF 帧数与请求不同仍接受，请求范围不限制结果帧数。`image_count` 记输出文件数（固定 1），`image_frame_count` 单记动画计费帧数，实际 MIME 以供应商返回为准。
+价格解析顺序固定为：分组关联共享价格配置的 `token` 价卡 -> `image` 价卡 -> 无上下文区间依赖的 `per_request` 价卡 -> 统一目录按张默认价 -> 统一目录 token 默认价。全部未命中时视为未定价，手动填写的零价按免费生效：
+
+| 计费模式 | 预占基础费用（`Reserve`） | 实际结算基础费用（`Capture`） | 高峰倍率与 GIF 口径 |
+| --- | --- | --- | --- |
+| `image` | 按尺寸档位（`512`/`1K`/`2K`/`4K`，像素尺寸按总面积折算档位）查单张价；GIF 乘请求帧数 | 按成功输出数计算，GIF 按实际验证帧数重算 | 高峰因子固定 `1`；`image_count=1`，`image_frame_count` 记动画帧数 |
+| `per_request` | 按显式默认单次价计 1 次 | 成功输出计 1 次单次价 | 高峰因子固定 `1`；静态图与 GIF 均按单次请求计费 |
+| `token` | 按模型家族基准估算文字输入、源图输入与当前尺寸/画质图像输出 token（`quality=auto` 预占取 `high` 上界，GIF 按请求帧数缩放图像输出 token） | 按上游实测 6 桶多模态 token（文字/图像输入、文字/图像输出、文字/图像缓存读）计算 | 预占与结算均叠加分组高峰因子；中转上游出图成功（`image_count > 0`）但 6 桶 token 全为 0 时回退确定性基准估算并记 `creative.token_usage_missing_fallback_applied` 告警 |
 
 ### 资金动作与边界处理
 
 | 请求 ID 前缀 | 触发时机 | 行为与边界处理 |
 | --- | --- | --- |
 | `creative_hold:{run_id}` | 创建任务时 | `auto` 模式先预留订阅额度、仅冻结未覆盖的钱包余额；免费分组（估价 0）跳过 |
-| `creative_capture:{run_id}` | 上游成功结算时 | 按成功输出数（GIF 按实际帧数）捕获；实际帧数更少则释放多余预占 |
+| `creative_capture:{run_id}` | 上游成功结算时 | 按 `RecordProviderOutcome` 持久化的实际基础费用捕获；低于预占则释放多余订阅与余额冻结，高于预占则补扣余额 |
 | `creative_release:{run_id}` | 失败、内部取消或未执行丢失时 | 幂等释放全部未使用预占；指纹冲突按已释放处理，避免无限重试 |
-| `creative_settle:{run_id}` | 写入 `usage_logs` 时 | `BillingMode="image"`、`ImageCount` 为成功数、`billing_key` 为本值、入站 `/v1/creative/runs`、上游 `creative:{operation}` |
+| `creative_settle:{run_id}` | 写入 `usage_logs` 时 | `BillingMode` 取任务持久化的 `image`/`per_request`/`token`，同步写入实测 token 6 桶、`ImageCount`、`ProviderStatsCost` 与提供商本地消费限额累计 |
 
 关键计费边界：
 
-- GIF 超额补扣：实际 GIF 费用高于预占时（含请求 PNG 但上游返回有效 GIF），先耗尽保存的订阅与余额预占，剩余基础费用按任务保存的余额倍率补扣。订阅不超扣，余额不足记为欠费且结果照常交付；余额、Key 用量、去重表与预记标记同事务更新，补扣失败整体回滚。恢复时用原价格快照与持久化实际帧数，不重调上游；静态任务与未超量 GIF 的资金指纹保持兼容。
+- 超额补扣与多退少补：实际基础费用高于预占（GIF 实际帧数高于请求，或 `token` 模式实测用量超出预估，含零预占边界）时启用 `TaskOverageChargeBalance`，先耗尽保存的订阅与余额预占，剩余基础费用按任务保存的余额倍率补扣。订阅不超扣，余额不足记为欠费且结果照常交付；余额、Key 用量、提供商消费限额、去重表与预记标记同事务更新，失败整体回滚。恢复时直接使用库内已持久化的实测 token、实际帧数与 `actual_base_amount_usd`，不重调上游。
 - 终态与异常计费：provider 已成功但进入 `result_lost`（已捕获）或竞态 `cancelled` 时，均保持按实际成功输出计费并写用量；payload 过期导致 provider 未执行的 `result_lost` 释放预占。
 
 ## Redis 临时数据
@@ -227,28 +235,44 @@ worker 执行与准入顺序：
 
 参数能力参照官方文档维护：[OpenAI Image Generation](https://developers.openai.com/api/docs/guides/image-generation)、[Gemini Generate Content API](https://ai.google.dev/api/generate-content?hl=en)、[Gemini 图片生成](https://ai.google.dev/gemini-api/docs/generate-content/image-generation?hl=en)、[xAI Image Generation](https://docs.x.ai/developers/model-capabilities/images/generation)。
 
-执行器直接向本次提供商发起上游 HTTP 请求（不走本地 HTTP 回环），执行超时 `creative.execute_timeout_seconds`（默认 300 秒），单张输出上限 32 MiB，同任务内按 sha256 去重：
+创作台与 API 网关共用无 HTTP 上下文耦合的生图执行层（`gateway/media.RunImages` 与 `gateway/provider/imageforward`），直接向所选提供商发起上游调用，执行超时 `creative.execute_timeout_seconds`（默认 300 秒），单张输出上限 32 MiB，同任务内按 sha256 去重。上游响应同步驱动提供商健康回写（OpenAI 响应冷却/图片工具冷却与恢复、Grok 媒体资格与健康、Gemini 错误观测）、调度器用户侧错误 EWMA 豁免、错误透传策略匹配，以及无提示词/无报文留存的 Ops 错误入队（`request_source="creative"`）：
 
-| 平台 | 端点与协议 | 关键参数与凭据 | 输出解析与限制 |
+| 平台 | 端点与协议 | 尺寸模式与原生参数 | 输出解析与限制 |
 | --- | --- | --- | --- |
-| `openai` | `generate` 走 `/v1/images/generations`（JSON）；`edit`/`inpaint` 走 `/v1/images/edits`（multipart，多源图 + mask） | 默认 `output_format: "png"`、`n=1`；GIF 传格式/帧数/帧间隔；仅 DALL-E 传 `response_format: "b64_json"`，GPT Image 省略；仅流式端点传 `stream=true` 与 `partial_images=0` | 优先解码 Base64，否则下载 URL（静态图最多 3 次，失败 `IMAGE_DOWNLOAD_FAILED`；GIF 经共享读取器下载验证，失败或无可解析图返回 `INVALID_IMAGE_RESPONSE`）；两类错均终止任务、释放预占、不重调生图；下载限制与凭据隔离见 [OpenAI 上游](../interfaces/openai_upstream.md#images_url_backfill) |
-| `grok` | `generate` 走 `/v1/images/generations`；`edit` 走 JSON 格式 `/v1/images/edits` | 单源图用 `image: {type: "image_url", url: "data:image/...;base64,..."}`，多源图用 `images` 数组（最多 3 张）；透传分辨率、比例与 `grok-imagine-image-2.0` 质量；固定 `n=1` 与 `response_format: "b64_json"` | 拒绝 `inpaint` |
-| `gemini` | `generate` 与参考图 `edit` 统一走原生 `generateContent` | prompt 与源图经 `inlineData` 放入 `parts`（不传独立 mask）；尺寸比例在 `generationConfig.imageConfig`；3.1 模型可附 `thinkingConfig` 且 `includeThoughts=false`；API Key 用 `x-goog-api-key`，Vertex/OAuth 用 Bearer token | 取最后一个图片 part 为最终输出；不支持 `inpaint` |
+| `openai` | `generate` 走 `/v1/images/generations`（JSON）；`edit`/`inpaint` 走 `/v1/images/edits`（multipart，多源图 + mask） | `gpt-image-2/2.5/2.6*` 为 `custom_dimensions`（`auto` 或 16px 步进 `WxH`）；`gpt-image-1*` 与 `dall-e-2/3` 为 `pixel_presets`；支持 `output_format`（`png`/`jpeg`/`webp`/`gif`）、`output_compression`、`background`、`quality`、`dall-e-3` 的 `style` 及非 OAuth `edit`/`inpaint` 的 `input_fidelity`；仅流式端点传 `stream=true` 与 `partial_images=0` | 提取多模态 token `usage`；优先解码 Base64，否则回填下载 URL（失败 `IMAGE_DOWNLOAD_FAILED`；GIF 或图像校验失败 `INVALID_IMAGE_OUTPUT`），下载与凭据隔离见 [OpenAI 上游](../interfaces/openai_upstream.md#images_url_backfill) |
+| `grok` | `generate` 走 `/v1/images/generations`；`edit` 走 JSON 格式 `/v1/images/edits` | `resolution_and_aspect`（分辨率档位 + 比例）与 `grok-imagine-image-2.0` 的 `quality`；单源图用 `image`，多源图用 `images` 数组（最多 3 张）；固定 `n=1` 与 `response_format: "b64_json"` | 提取 `usage`（若有）；识别内容安全拒绝并跳过账号健康惩罚；不支持 `inpaint` |
+| `gemini` | `generate` 与参考图 `edit` 统一走原生 `generateContent` | `resolution_and_aspect`（含 `512`/`1K`/`2K`/`4K` 与扩展长宽比）放入 `generationConfig.imageConfig`；支持思考的模型附 `thinkingConfig`（默认取目录 `default_thinking_level`）且 `includeThoughts=false`；API Key 用 `x-goog-api-key`，Vertex/OAuth 用 Bearer token | 提取 `usageMetadata` 多模态明细；取最后一个图片 part 为最终输出；精确分类 HTTP 200 下 `IMAGE_SAFETY`/`PROHIBITED_CONTENT`/`RECITATION`/`NO_IMAGE` 与纯文本拒答；不支持 `inpaint` |
+
+用户侧失败诊断与零留存脱敏：
+
+| `error_code` | 含义 | 重试与切号行为 |
+| --- | --- | --- |
+| `CONTENT_POLICY_BLOCKED` | 提示词或参考图触发内容安全策略 | 不切号、不重排，豁免提供商健康扣分 |
+| `COPYRIGHT_OR_RECITATION_BLOCKED` | 触发版权、商标或受保护形象限制 | 不切号、不重排，豁免提供商健康扣分 |
+| `MODEL_NO_IMAGE_RETURNED` | 模型仅返回文字说明而未生成图片（提示词含糊或编辑指令冲突） | 不切号、不重排，豁免提供商健康扣分 |
+| `UNSUPPORTED_IMAGE_INPUT` | 参考图或蒙版尺寸、格式、比例不被目标模型接受 | 不切号、不重排，豁免提供商健康扣分 |
+| `INVALID_REQUEST_PARAMS` | 参数组合不被当前模型或上游端点支持 | 不切号、不重排，豁免提供商健康扣分 |
+| `RATE_LIMITED` | 同轮所有可用提供商均处于限流或配额耗尽状态 | 同轮先切号，耗尽后按预算延迟重排 |
+| `UPSTREAM_UNAVAILABLE` | 上游服务超时、网络中断或 5xx 故障 | 同轮先切号，耗尽后按预算延迟重排 |
+| `IMAGE_DOWNLOAD_FAILED` | 上游已生成临时图片 URL 但回填下载失败 | 终止任务并释放预占，不重复调用生图 |
+| `INVALID_IMAGE_OUTPUT` | 上游返回的图片或 GIF 字节损坏、超限或无法解码 | 终止任务并释放预占，不重复调用生图 |
+
+返回前端并写入 `creative_runs.error_message` 的诊断文本先经 `ErrorPassthroughService` 规则匹配，再依次通过 `logredact` 剥离密钥、Bearer token、内部主机与 URL，拦截 HTML/原始 JSON/堆栈文本，剥离用户 `prompt` 原文及长片段回显，最终限制在 280 个 Unicode 码点以内。上游未提供安全可读原因时留空，由前端按 `error_code` 渲染本地化排障指引。
 
 能力边界与管理员候选：
 
-- 未开放上游参数：OpenAI `moderation`/`input_fidelity`/`stream`/`partial_images`/自定义 `WxH`；Gemini `includeThoughts`/`temperature`/`topP`/`topK`/`seed`/Search grounding/`candidateCount`。审核由服务端控制，`gpt-image-2` 固定高保真，Gemini 不返回中间 thought image。
-- 尺寸档位与自定义别名：可选尺寸仅由平台和模型能力决定，与是否配覆盖价无关。GPT Image 2 开放 `4K`，Gemini 3.1 Flash Image 开放 `512`（优先价卡 `512` 分层价，否则价卡默认价），`gemini-2.5-flash-image` 与 `gemini-3.1-flash-lite-image` 固定 `1K`。自定义别名按最终上游型号判定，目录外型号可由管理员配置加入。
-- 管理员候选接口：`GET /api/v1/admin/settings/creative-model-candidates` 返回所有 active、启用图片生成且有可调度图片模型的分组与模型，不按管理员分组权限过滤（支持配置 exclusive 分组）。OpenAI 返 `generate`/`edit`/`inpaint`，Gemini/Grok 返 `generate`/`edit`。
+- 未开放内部控制项：OpenAI `moderation`/`stream`/`partial_images` 由服务端按站点策略固定；Gemini `includeThoughts`/`temperature`/`topP`/`topK`/`seed`/Search grounding/`candidateCount` 不向创作台开放，不返回中间 thought image。
+- 尺寸模式与自定义别名：模型尺寸控件由解析后的 `size_mode`、`image_sizes`、`pixel_sizes` 与 `custom_size` 决定，与是否配置尺寸覆盖价无关。自定义别名按最终上游型号解析目录属性，第三方 OpenAI 兼容中继或跨协议别名也可通过 `model_attribute_configs` 的 `reference_model` 继承原厂模型能力。
+- 管理员候选接口：`GET /api/v1/admin/settings/creative-model-candidates` 返回所有 active、启用图片生成且有可调度图片模型的分组与模型，不按管理员个人分组权限过滤（支持配置 exclusive 分组），操作集合汇总组内健康提供商支持能力的并集。
 
 ## 前端本地存储
 
 ### 路由守卫与画布交互
 
 - 入口与守卫：`/creative` 要求登录并带 `requiresCreative` 守卫（`creative_enabled === false` 时用户跳 `/dashboard`、管理员跳 `/admin/settings`），侧栏由 `creative_enabled !== false` 控制。目录为空时提示功能关闭或分组未配置图片生成。
-- 无限画布布局：顶部居中工具条、左上设置菜单、右上历史入口三块同高浮层；底部居中输入框，顶部状态行展示错误、最近失败、缺少的画布输入或进行中任务的阶段与计时；空画布中央展示上传入口与示例提示词。
-- 视图与拖放：空白拖拽平移；普通滚轮/双指滚动跟手平移，`ctrlKey` 触控板捏合以光标缩放，移动端原生双指以中点缩放/平移，缩放范围 `0.2–3`。图片可点选、拖动、删除；支持从系统拖入 PNG/JPEG/WebP（绕过裁剪存为源素材）或从历史拖入本地缩略图（复用已有输出素材），多图自落点斜向错开。
-- 历史侧栏与任务行：默认收起在右上角；`md` 起停靠画布右侧并将顶部工具条、空画布指南与输入框居中于左侧剩余区域；窄屏带遮罩覆盖并在导入画布后自动收起。任务行模型名下显两行提示词摘要，点击原地展开完整提示词、参数标签、复制与“填入输入框”（模型下线保留当前模型，超能力参数回默认）及输出导入/下载；进行中任务仅显加载态，无素材操作与取消按钮。
+- 无限画布布局：顶部居中工具条、左上设置菜单、右上历史入口三块同高浮层；底部居中输入框按当前模型的 `size_mode` 动态切换尺寸控件（`custom_dimensions` 提供快捷预设与 16px 步进对齐的自定义宽高输入，`pixel_presets` 提供离散像素尺寸，`resolution_and_aspect` 提供分辨率档位与比例），并按目录能力展示格式、压缩率、背景、画质、风格、参考图保真度与思考档位；`token` 计费分组实时显示基于提示词、参考图、尺寸与画质的动态预估价及预冻结上限说明。输入框上方提供常驻可关闭的最近失败诊断横幅（支持一键展开历史对应任务），空画布中央展示上传入口与示例提示词。
+- 视图与拖放：空白拖拽平移；普通滚轮/双指滚动跟手平移，`ctrlKey` 触控板捏合以光标缩放，移动端原生双指以中点缩放/平移，缩放范围 `0.2` 至 `3`。图片可点选、拖动、删除；支持从系统拖入 PNG/JPEG/WebP（绕过裁剪存为源素材）或从历史拖入本地缩略图（复用已有输出素材），多图自落点斜向错开。
+- 历史侧栏与任务行：默认收起在右上角；`md` 起停靠画布右侧并将顶部工具条、空画布指南与输入框居中于左侧剩余区域；窄屏带遮罩覆盖并在导入画布后自动收起。任务行模型名下显两行提示词摘要，`failed`/`result_lost` 任务直接展示结构化失败原因分类标题，展开后呈现本地化修复建议、脱敏上游原因与一键“填入输入框修改”按钮（模型下线保留当前模型，超能力参数回默认）及成功输出导入/下载；进行中任务仅显加载态，无素材操作与取消按钮。
 - 生成输入与蒙版：文生图无需选图；图生图与局部重绘以当前选中图为源图，画布工具含上传、下载选中、框选、局部重绘画笔组与删除选中。局部重绘笔迹绘于独立 mask 画布（半透明紫色），导出为白底透明 PNG 并拉伸回源图自然尺寸。
 
 ### GIF 封面与播放
@@ -267,7 +291,7 @@ worker 执行与准入顺序：
 - 数据库对象仓库：IndexedDB `tokenrouter-creative-studio`（v1）含 `assets`（源图/输出 Blob）、`scenes`（画布 JSON 快照，以 `asset://<key>` 占位，恢复时缺失图跳过并重建 `runId + outputIndex -> 画布对象` 映射）和 `settings`（模型/参数/提示词草稿及 `run:<runId>` 最近 200 条提交快照）。
 - 快照刷盘与安全边界：画布恢复完成前不执行外部上板或覆写快照，变更防抖约 1 秒并在页面隐藏/卸载时刷盘；图片绝不以 base64 进入 localStorage。
 - 工作区与清空：`localStorage` 的 `creative:workspaceId` 存高熵 UUID 供同源标签共享；清空本机数据会删除 IndexedDB 并旋转工作区 ID，旧历史立即隐藏，新任务进入新工作区。
-- 历史参数来源：操作、尺寸、比例与输出张数取服务端字段；提示词、分组名、画质、背景、思考强度与参考图张数仅取本机 `run:<runId>`（发请求前采样、创建成功后写入，读写失败仅记日志；缺失记录显示“本机没有这次任务的提示词记录”）。
+- 历史参数来源：操作、尺寸、宽高、比例、画质、风格、保真度、背景、格式、压缩率、思考强度、实测费用与错误诊断码取服务端字段（旧记录缺省字段回退本机快照）；提示词、分组名与参考图张数仅取本机 `run:<runId>`（发请求前采样、创建成功后写入，读写失败仅记日志；缺失记录显示“本机没有这次任务的提示词记录”）。
 - 丢失条件：自动恢复仅适用于服务端 `succeeded`、未 ack 且 transient 未过期的输出；已 ack、已过期或本地写入失败且无 Blob 的输出显示“素材缺失”。本地配额不足提示下载备份；清理站点数据将清空全部素材并新建工作区，无跨设备同步。
 
 ## 配置
@@ -326,6 +350,6 @@ creative:
 - 数据库备份不含创作台素材本体；恢复数据库不会恢复 Redis 临时输出。
 - 全部用户任务路由按用户 + 浏览器工作区隔离归属；隐藏执行 Key 返回 404 掩盖存在性。
 - 内部取消与失败路径释放预占并清理临时键；ack 即删临时输出。
-- 返回客户端的错误消息须由调用方剥离上游凭据、代理信息与 provider 原始响应；`SanitizeCreativeMessage` 仅做去空白、替换部分控制字符、处理无效 UTF-8 并截断至 500 Unicode 码点，不执行敏感信息脱敏。
+- 返回客户端并落库的 `error_message` 先经错误透传规则、`logredact` 凭据/地址脱敏、HTML/JSON/堆栈拦截以及用户 `prompt` 原文与片段剥离（截断至 280 Unicode 码点），再经 `SanitizeCreativeMessage` 清理控制字符与无效 UTF-8；Ops 错误日志同样强制清空请求体与提示词摘要。
 
 相关 Project Doc：[批量图片作业](batch_image_jobs.md)、[内容审核与风险处置](content_moderation.md)、[路由与结算](routing_and_billing.md)、[HTTP 接口](../interfaces/http_api.md)、[配置](../interfaces/configuration.md)、[系统架构](../architecture/system_architecture.md)、[可观测性与数据生命周期](../operations/observability_and_data_lifecycle.md)和[领域目录](index.md)。

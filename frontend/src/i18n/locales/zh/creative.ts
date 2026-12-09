@@ -9,6 +9,8 @@ export default {
     description: '使用 AI 模型生成与编辑图片，素材仅保存在当前浏览器。',
     panel: {
       outputFormat: '输出格式',
+      outputCompression: '输出压缩率（0-100）',
+      outputCompressionPlaceholder: '默认',
       frameCount: '帧数',
       frameDuration: '每帧时长（毫秒）',
       model: '模型',
@@ -17,11 +19,32 @@ export default {
       // Inpaint guidance describes selecting an image and painting its redraw area.
       maskHint: '请先在画布中选中一张图片，然后用画笔涂抹要重绘的区域。',
       imageSize: '图片尺寸',
+      quickDimensions: '尺寸与预设',
+      customWidth: '宽度（px）',
+      customHeight: '高度（px）',
+      swapDimensions: '互换宽高',
       aspectRatio: '画面比例',
       quality: '画质',
       background: '背景',
+      jpegOpaqueOnly: 'JPEG 不支持透明背景。',
+      style: '画面风格',
+      inputFidelity: '参考图保真度',
       thinkingLevel: '思考强度',
       estimatedCost: '{cost} / 张',
+      estimatedCostPerRun: '{cost} / 次',
+      estimatedCostTotal: '{cost}',
+      estimatedCostToken: '预估 ~{cost}',
+      tokenPricingNote: '提交时最多临时预占 {hold}，完成后按实际 Token 用量多退少补。',
+      tokenRatesSummary: '文本输入 {input}/M · 图片输入 {imageInput}/M · 图片输出 {imageOutput}/M',
+      dimensionBounds: {
+        invalid_number: '请输入有效的正整数像素宽高。',
+        step_mismatch: '宽高须为 {step} 像素的整数倍（失焦后自动对齐）。',
+        width_out_of_range: '宽度须在 {min} 至 {max} px 之间。',
+        height_out_of_range: '高度须在 {min} 至 {max} px 之间。',
+        min_pixels: '总像素面积不能低于 {min}。',
+        max_pixels: '总像素面积不能超过 {max}。',
+        aspect_ratio: '长宽比不能超过 {max}:1。',
+      },
       uploadSource: '上传图片',
       promptPlaceholder: '描述想要生成的画面...',
       // Separate empty states describe an administrator-disabled studio and groups lacking image generation.
@@ -37,6 +60,9 @@ export default {
       selectModelFirst: '请先选择模型。',
       // The automatic aspect ratio uses these labels in the parameter button and options.
       autoRatio: '自动比例',
+      autoSize: '自动尺寸',
+      viewRunDetails: '查看详情',
+      dismissStatus: '关闭提示',
     },
     // Empty-canvas guidance includes example prompts that can populate the prompt input.
     empty: {
@@ -84,15 +110,29 @@ export default {
       medium: '中',
       high: '高',
       auto: '自动',
+      standard: '标准',
+      hd: '高清',
     },
     backgrounds: {
       auto: '自动',
       opaque: '不透明',
       transparent: '透明',
     },
+    styles: {
+      vivid: '鲜明',
+      natural: '自然',
+    },
+    inputFidelities: {
+      low: '标准',
+      high: '高保真',
+    },
     thinkingLevels: {
       minimal: '最少',
+      low: '低',
+      medium: '中',
       high: '高',
+      xhigh: '极高',
+      max: '最高',
     },
     canvas: {
       playGIF: '播放 GIF',
@@ -124,6 +164,7 @@ export default {
     },
     result: {
       actualCost: '实际费用：{cost}',
+      tokenUsage: '输入 {input} · 输出 {output} tokens',
       missing: '素材缺失',
     },
     history: {
@@ -144,9 +185,13 @@ export default {
         group: '分组',
         size: '尺寸',
         ratio: '比例',
+        compression: '压缩',
+        style: '风格',
+        fidelity: '保真度',
         thinking: '思考',
         references: '参考图',
         count: '张数',
+        tokens: 'Token',
       },
       clearData: '清空本机创作数据',
       clearSuccess: '本机创作数据已清空。',
@@ -165,6 +210,53 @@ export default {
       cancelled: '已取消',
       result_lost: '结果丢失',
       submitting: '提交中',
+    },
+    diagnostics: {
+      defaultTitle: '生成失败',
+      defaultHint: '本次任务未扣费，请检查参数或稍后重试。',
+      editInComposer: '填入输入框修改',
+      codes: {
+        CONTENT_POLICY_BLOCKED: {
+          title: '内容触发安全审核',
+          hint: '请调整提示词或更换参考图，避免暴力、裸露、真人肖像或受限主题后重试。',
+        },
+        COPYRIGHT_OR_RECITATION_BLOCKED: {
+          title: '涉及版权或近似复刻限制',
+          hint: '请改用原创画面描述，避免指定受版权保护的角色、作品或商标名称。',
+        },
+        MODEL_NO_IMAGE_RETURNED: {
+          title: '模型未输出图片',
+          hint: '模型仅返回了文字回复，建议补充具体的主体、构图与光线描述后重新提交。',
+        },
+        UNSUPPORTED_IMAGE_INPUT: {
+          title: '输入图片不受支持',
+          hint: '请确认参考图和遮罩为有效的 PNG、JPEG 或 WebP，且尺寸与比例在模型允许范围内。',
+        },
+        INVALID_REQUEST_PARAMS: {
+          title: '请求参数不被接受',
+          hint: '当前尺寸、格式或模型参数被上游拒绝，建议切换预设尺寸或默认参数后重试。',
+        },
+        RATE_LIMITED: {
+          title: '通道繁忙或触发限流',
+          hint: '当前分组请求较密集，本次未扣费，请稍等片刻后重试。',
+        },
+        UPSTREAM_UNAVAILABLE: {
+          title: '上游模型服务暂不可用',
+          hint: '上游接口超时或异常，预占额度已释放，请稍后重试或切换其他模型。',
+        },
+        IMAGE_DOWNLOAD_FAILED: {
+          title: '结果图片拉取失败',
+          hint: '上游返回的图片地址无法下载，本次未扣费，请重新提交生成。',
+        },
+        INVALID_IMAGE_OUTPUT: {
+          title: '上游返回的图片数据损坏',
+          hint: '返回的图片字节未通过格式校验，本次未扣费，请重试。',
+        },
+        RESULT_EXPIRED: {
+          title: '临时结果已过期',
+          hint: '图片未在临时保留期内保存到当前浏览器，服务端已清理临时副本且无法恢复。',
+        },
+      },
     },
     cropper: {
       title: '裁剪图片',

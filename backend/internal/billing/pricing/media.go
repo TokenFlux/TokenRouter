@@ -77,7 +77,8 @@ func HasImageUnitPrice(catalogPrice *CatalogModelPricing) bool {
 // DefaultImagePrice returns the catalog amount for the normalized image size
 // and its presence. Nil entries return false, and present zero values remain
 // known free prices. Unrecognized or absent size text selects the shared 2K
-// lookup key.
+// lookup key, while an explicit 512 tier without its own map key falls back to
+// 1K when available.
 //
 // A nonempty size map defines this entry's available dimensions, so a missing
 // key returns false even when a flat image amount exists. With an empty map, a
@@ -88,8 +89,16 @@ func DefaultImagePrice(price *CatalogModelPricing, size string) (float64, bool) 
 	if price == nil {
 		return 0, false
 	}
-	if value, ok := price.ImagePrices[NormalizeImageBillingTierOrDefault(size)]; ok {
+	tier := NormalizeImageBillingTierOrDefault(size)
+	if value, ok := price.ImagePrices[tier]; ok {
 		return value, true
+	}
+	// Catalog entries without a dedicated 512 tier inherit 1K rather than
+	// falling back to 2K when the caller explicitly requested 512 output.
+	if tier == ImageBillingSize512 {
+		if value, ok := price.ImagePrices[ImageBillingSize1K]; ok {
+			return value, true
+		}
 	}
 	// A populated size table defines its own availability; a missing dimension
 	// cannot inherit an unrelated flat amount.

@@ -46,16 +46,33 @@ type ProviderOutput struct {
 	ErrorMessage string // provider output public error text
 }
 
+// CreativeOutcomeMetadata carries upstream route attribution, six-bucket
+// multimodal token usage, and the pre-multiplier base USD amount persisted
+// atomically with provider outcome recording so crash recovery settles
+// identical capture amounts.
+type CreativeOutcomeMetadata struct {
+	UpstreamModel        string   // actual upstream model identifier when observed
+	ServiceTier          string   // observed or forwarded billing service tier
+	InputTokens          int      // uncached aggregate prompt tokens
+	OutputTokens         int      // aggregate output tokens
+	CacheReadTokens      int      // aggregate cache-read tokens
+	ImageInputTokens     int      // image-modality input subset
+	ImageOutputTokens    int      // image-modality output subset
+	ImageCacheReadTokens int      // image-modality cached subset
+	ActualBaseAmountUSD  *float64 // optional unmultiplied base USD amount for capture
+}
+
 // ProviderOutcomeStore records provider success, output metadata, and recovery
 // work in one transaction.
 type ProviderOutcomeStore interface {
 	// RecordProviderOutcome records provider timing, identity, output metadata,
-	// and settlement recovery together. The successful return is the durable fact
-	// used before image bytes are saved in transient storage. Implementations
-	// retain a cancelled task state when recording completed provider work and
-	// treat an already recorded outcome as a repeat, allowing delivery recovery
-	// to proceed from that stored fact instead of requesting generation again.
-	RecordProviderOutcome(context.Context, string, int64, []CreativeRunOutput, time.Time) error
+	// optional token/base-cost outcome snapshot, and settlement recovery together.
+	// The successful return is the durable fact used before image bytes are saved
+	// in transient storage. Implementations retain a cancelled task state when
+	// recording completed provider work and treat an already recorded outcome as
+	// a repeat, allowing delivery recovery to proceed from that stored fact
+	// instead of requesting generation again.
+	RecordProviderOutcome(context.Context, string, int64, []CreativeRunOutput, time.Time, ...CreativeOutcomeMetadata) error
 	// CompleteProviderOutcome records actual cost and delivered or lost status
 	// for previously recorded provider work. Completion retains cancelled status
 	// when applicable and uses the implementation state/version rules to report
@@ -91,7 +108,7 @@ type ResultDelivery struct {
 // completed provider work for settlement. Metadata update errors propagate
 // after the durable outcome exists, so callers can resume recovery without
 // another generation call.
-func (d ResultDelivery) Record(ctx context.Context, id string, providerID int64, outputs []ProviderOutput) error {
+func (d ResultDelivery) Record(ctx context.Context, id string, providerID int64, outputs []ProviderOutput, outcome ...CreativeOutcomeMetadata) error {
 	if d.Outcomes == nil {
 		return errors.New("creative platform outcome store is not configured")
 	}
@@ -124,7 +141,7 @@ func (d ResultDelivery) Record(ctx context.Context, id string, providerID int64,
 	// Commit the provider-work fact and recovery metadata before storing image
 	// bytes. A failed transient save after this point still leaves enough durable
 	// evidence for settlement to charge the generated work and classify delivery.
-	if err := d.Outcomes.RecordProviderOutcome(ctx, id, providerID, metadata, now); err != nil {
+	if err := d.Outcomes.RecordProviderOutcome(ctx, id, providerID, metadata, now, outcome...); err != nil {
 		return err
 	}
 	// Bound transient save retries across all outputs under the worker context.

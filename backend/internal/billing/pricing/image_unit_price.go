@@ -19,12 +19,21 @@ import (
 
 // ConfiguredImageUnitPrice returns a fixed card price and its presence for
 // size. Image and per-request modes are eligible; nil or other modes return
-// false. A matched label or safe explicit default may be zero.
+// false. A matched label or safe explicit default may be zero; an image card
+// lacking both a 512 label and a card default falls back to its 1K tier label.
 func ConfiguredImageUnitPrice(resolved *ResolvedPricing, size string) (float64, bool) {
 	if resolved == nil || resolved.Mode != BillingModeImage && resolved.Mode != BillingModePerRequest {
 		return 0, false
 	}
-	return ResolveRequestUnitPrice(resolved, size, nil)
+	if value, found := ResolveRequestUnitPrice(resolved, size, nil); found {
+		return value, true
+	}
+	// Image cards that list 1K/2K/4K intervals without a card-wide default
+	// still price 512 requests at 1K rather than skipping the configured card.
+	if resolved.Mode == BillingModeImage && NormalizeImageBillingTierOrDefault(size) == ImageBillingSize512 {
+		return GetRequestTierPriceValue(resolved, ImageBillingSize1K)
+	}
+	return 0, false
 }
 
 // ValidateImageUnitPrice returns price when it is finite and nonnegative.

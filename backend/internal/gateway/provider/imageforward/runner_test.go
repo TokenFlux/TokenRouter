@@ -1,0 +1,468 @@
+package imageforward
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/creative"
+	"github.com/TokenFlux/TokenRouter/internal/egress"
+	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
+	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
+	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
+	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+)
+
+// runner_test.go exercises multi-provider same-turn failover, mixed-platform
+// routing, multimodal token usage extraction, and zero-retention prompt
+// scrubbing in Runner.Execute using offline HTTP transport stubs.
+
+// fakeImageRequests supplies deterministic endpoint URLs and URL validation for
+// offline imageforward failover scenarios.
+type fakeImageRequests struct{}
+
+// fakeImageTransport dispatches outbound HTTP calls by provider ID and records
+// which providers were invoked in order.
+type fakeImageTransport struct {
+	mu       sync.Mutex                                            // serializes calls slice and handler lookup
+	calls    []int64                                               // ordered provider IDs invoked across attempts
+	handlers map[int64]func(*http.Request) (*http.Response, error) // canned HTTP responder per provider ID
+}
+
+// fakeProviderStore serves an ordered list of ExecutionProviders to selection
+// schedulers during failover tests.
+type fakeProviderStore struct {
+	selection.Providers
+	genericProviders []gatewayprovider.ExecutionProvider // Gemini-compatible fixture providers
+	compatProviders  []gatewayprovider.ExecutionProvider // OpenAI and Grok fixture providers
+}
+
+// fakeGroupReader returns a cloned active group to selection schedulers.
+type fakeGroupReader struct {
+	group *routing.Group // target group fixture cloned on reads
+}
+
+// fakeEmptyPricingRepo returns empty pricing configurations for policy setup.
+type fakeEmptyPricingRepo struct {
+	routing.PricingConfigRepository
+}
+
+// ImagesURL builds an HTTPS Images endpoint under the provider's base_url.
+func (fakeImageRequests) ImagesURL(prov *gatewayprovider.ExecutionProvider, endpoint string) (string, error) {
+	base := strings.TrimRight(prov.View().GetCredential("base_url"), "/")
+	if base == "" {
+		base = "https://openai.test/v1"
+	}
+	return base + endpoint, nil
+}
+
+// ValidateBaseURL accepts HTTPS fixture URLs directly.
+func (fakeImageRequests) ValidateBaseURL(raw string) (string, error) {
+	return raw, nil
+}
+
+// TLSProfile returns nil so fixture requests use the recording transport cleanly.
+func (fakeImageRequests) TLSProfile(*gatewayprovider.ExecutionProvider, ...egress.TLSFingerprintRouterMatchResult) *tlsfingerprint.Profile {
+	return nil
+}
+
+// Do invokes the provider-specific response callback under lock-recorded order.
+func (t *fakeImageTransport) Do(req *http.Request, _ string, providerID int64, _ int) (*http.Response, error) {
+	t.mu.Lock()
+	t.calls = append(t.calls, providerID)
+	handler := t.handlers[providerID]
+	t.mu.Unlock()
+	if handler == nil {
+		return &http.Response{
+			StatusCode: http.StatusBadGateway,
+			Header:     http.Header{},
+			Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"unconfigured provider"}}`)),
+		}, nil
+	}
+	return handler(req)
+}
+
+// DoWithTLS delegates to Do for offline failover tests.
+func (t *fakeImageTransport) DoWithTLS(req *http.Request, proxy string, providerID int64, concurrency int, _ *tlsfingerprint.Profile) (*http.Response, error) {
+	return t.Do(req, proxy, providerID, concurrency)
+}
+
+// GetByID finds a provider across compatible and generic fixture lists.
+func (s fakeProviderStore) GetByID(_ context.Context, id int64) (*gatewayprovider.ExecutionProvider, error) {
+	for i := range s.compatProviders {
+		if s.compatProviders[i].Record.ID == id {
+			cp := s.compatProviders[i]
+			return &cp, nil
+		}
+	}
+	for i := range s.genericProviders {
+		if s.genericProviders[i].Record.ID == id {
+			cp := s.genericProviders[i]
+			return &cp, nil
+		}
+	}
+	return nil, nil
+}
+
+// ListSchedulableByGroupIDAndPlatform returns matching active fixture providers.
+func (s fakeProviderStore) ListSchedulableByGroupIDAndPlatform(_ context.Context, _ int64, platform string) ([]gatewayprovider.ExecutionProvider, error) {
+	var out []gatewayprovider.ExecutionProvider
+	for _, p := range s.compatProviders {
+		if p.Record.Platform == platform {
+			out = append(out, p)
+		}
+	}
+	for _, p := range s.genericProviders {
+		if p.Record.Platform == platform {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+// ListSchedulableByGroupID returns all fixture providers in the group.
+func (s fakeProviderStore) ListSchedulableByGroupID(_ context.Context, _ int64) ([]gatewayprovider.ExecutionProvider, error) {
+	out := make([]gatewayprovider.ExecutionProvider, 0, len(s.compatProviders)+len(s.genericProviders))
+	out = append(out, s.compatProviders...)
+	out = append(out, s.genericProviders...)
+	return out, nil
+}
+
+// GetByID returns a cloned copy of the configured group.
+func (g fakeGroupReader) GetByID(context.Context, int64) (*routing.Group, error) {
+	return routing.CloneGroup(g.group), nil
+}
+
+// GetByIDLite returns a cloned copy of the configured group.
+func (g fakeGroupReader) GetByIDLite(context.Context, int64) (*routing.Group, error) {
+	return routing.CloneGroup(g.group), nil
+}
+
+// ListAll returns nil pricing entries.
+func (fakeEmptyPricingRepo) ListAll(context.Context) ([]routing.PricingConfig, error) {
+	return nil, nil
+}
+
+// GetGroupPlatforms returns nil group platform overrides.
+func (fakeEmptyPricingRepo) GetGroupPlatforms(context.Context, []int64) (map[int64]string, error) {
+	return nil, nil
+}
+
+// TestRunnerFailsOverAcrossProvidersAndCapturesTokenUsage reproduces a 502 Bad
+// Gateway failure on the initially admitted OpenAI provider inside a multi-account
+// group. It verifies that Runner switches within the same turn to the backup
+// provider, releases the initial concurrency slot once, and preserves normalized
+// six-bucket multimodal token usage.
+func TestRunnerFailsOverAcrossProvidersAndCapturesTokenUsage(t *testing.T) {
+	group := &routing.Group{
+		ID:               69,
+		Status:           "active",
+		AllowedProtocols: []capability.ProtocolID{capability.ProtocolImagesGenerations},
+	}
+	p1 := gatewayprovider.NewExecutionProvider(&providercore.Record{
+		LoadLocation: time.LoadLocation,
+		ID:           101,
+		Name:         "openai-primary",
+		Platform:     capability.PlatformOpenAI,
+		Type:         capability.ProviderTypeAPIKey,
+		Status:       "active",
+		Schedulable:  true,
+		Priority:     1,
+		GroupIDs:     []int64{group.ID},
+		Credentials: map[string]any{
+			"api_key":         "sk-primary-101",
+			"base_url":        "https://openai1.test/v1",
+			"model_whitelist": []string{"gpt-image-2"},
+		},
+	})
+	p2 := gatewayprovider.NewExecutionProvider(&providercore.Record{
+		LoadLocation: time.LoadLocation,
+		ID:           102,
+		Name:         "openai-backup",
+		Platform:     capability.PlatformOpenAI,
+		Type:         capability.ProviderTypeAPIKey,
+		Status:       "active",
+		Schedulable:  true,
+		Priority:     2,
+		GroupIDs:     []int64{group.ID},
+		Credentials: map[string]any{
+			"api_key":         "sk-backup-102",
+			"base_url":        "https://openai2.test/v1",
+			"model_whitelist": []string{"gpt-image-2"},
+		},
+	})
+
+	pngBytes := []byte("\x89PNG\r\n\x1a\nbackup-ok")
+	encodedPNG := base64.StdEncoding.EncodeToString(pngBytes)
+	transport := &fakeImageTransport{
+		handlers: map[int64]func(*http.Request) (*http.Response, error){
+			101: func(*http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusBadGateway,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(bytes.NewBufferString(`{"error":{"message":"upstream bad gateway"}}`)),
+				}, nil
+			},
+			102: func(*http.Request) (*http.Response, error) {
+				respJSON := fmt.Sprintf(`{
+					"created": 1700000000,
+					"data": [{"b64_json": %q}],
+					"usage": {
+						"input_tokens": 120,
+						"output_tokens": 1756,
+						"input_tokens_details": {"text_tokens": 60, "image_tokens": 60, "cached_tokens": 20},
+						"output_tokens_details": {"image_tokens": 1756}
+					}
+				}`, encodedPNG)
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(bytes.NewBufferString(respJSON)),
+				}, nil
+			},
+		},
+	}
+
+	groups := fakeGroupReader{group: group}
+	store := fakeProviderStore{compatProviders: []gatewayprovider.ExecutionProvider{*p1, *p2}}
+	policies := routing.NewPricingConfigService(fakeEmptyPricingRepo{}, nil, routing.PricingConfigOptions{ReadGroup: groups.GetByIDLite})
+	compat := selection.NewCompatible(selection.CompatibleDependencies{
+		Reads:  selection.Reads{Providers: store, Groups: groups},
+		Shared: selection.Shared{GroupPolicies: policies},
+	}, selection.DefaultOptions())
+
+	creds := &providercore.OpenAIExecutionCredentials{}
+	attrs := &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}
+	runner := NewRunner(Dependencies{
+		Requests:         fakeImageRequests{},
+		Credentials:      creds,
+		Transport:        transport,
+		Attributes:       attrs,
+		SelectCompatible: compat,
+		MaxSwitches:      3,
+	})
+
+	initialReleased := 0
+	run := creative.CreativeRun{
+		RunID:            "crun_failover_test",
+		GroupID:          group.ID,
+		UserID:           7,
+		APIKeyID:         9,
+		Model:            "gpt-image-2",
+		Operation:        creative.CreativeOperationGenerate,
+		ImageSize:        "1536x1024",
+		ResponseMIMEType: "image/png",
+	}
+	payload := creative.CreativeRunPayload{
+		Prompt:    "cozy cabin in snowy forest",
+		ImageSize: "1536x1024",
+	}
+
+	res, err := runner.Execute(
+		context.Background(),
+		group,
+		nil,
+		"gpt-image-2",
+		nil,
+		&InitialSelection{
+			Selection:     &gatewayprovider.SelectionResult{Provider: p1, Acquired: true},
+			UpstreamModel: "gpt-image-2",
+			Release:       func() { initialReleased++ },
+		},
+		run,
+		payload,
+	)
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	require.Equal(t, []int64{101, 102}, transport.calls)
+	require.Equal(t, 1, initialReleased)
+	require.Equal(t, int64(102), res.ProviderID)
+	require.Equal(t, capability.PlatformOpenAI, res.Platform)
+	require.Len(t, res.Outputs, 1)
+	require.Equal(t, pngBytes, res.Outputs[0].Bytes)
+	require.True(t, res.Usage.HasUsage)
+	require.Equal(t, 100, res.Usage.InputTokens)
+	require.Equal(t, 20, res.Usage.CacheReadTokens)
+	require.Equal(t, 60, res.Usage.ImageInputTokens)
+	require.Equal(t, 1756, res.Usage.OutputTokens)
+	require.Equal(t, 1756, res.Usage.ImageOutputTokens)
+}
+
+// TestRunnerMixedPlatformFailoverAndContentPolicyScrubbing reproduces a mixed
+// OpenAI-relay and native-Gemini group serving gemini-3.1-flash-image. It
+// verifies same-turn failover from a 503 relay to native Gemini, and confirms
+// that an HTTP 200 IMAGE_SAFETY rejection stops immediately without retrying
+// sibling providers while stripping echoed prompt text.
+func TestRunnerMixedPlatformFailoverAndContentPolicyScrubbing(t *testing.T) {
+	group := &routing.Group{
+		ID:     67,
+		Status: "active",
+		AllowedProtocols: []capability.ProtocolID{
+			capability.ProtocolImagesGenerations,
+			capability.ProtocolGeminiGenerateContent,
+		},
+	}
+	openaiRelay := gatewayprovider.NewExecutionProvider(&providercore.Record{
+		LoadLocation: time.LoadLocation,
+		ID:           201,
+		Name:         "gemini-openai-relay",
+		Platform:     capability.PlatformOpenAI,
+		Type:         capability.ProviderTypeAPIKey,
+		Status:       "active",
+		Schedulable:  true,
+		GroupIDs:     []int64{group.ID},
+		Credentials: map[string]any{
+			"api_key":         "sk-relay-201",
+			"base_url":        "https://relay.test/v1",
+			"model_whitelist": []string{"gemini-3.1-flash-image"},
+		},
+	})
+	nativeGemini := gatewayprovider.NewExecutionProvider(&providercore.Record{
+		LoadLocation: time.LoadLocation,
+		ID:           202,
+		Name:         "gemini-native",
+		Platform:     capability.PlatformGemini,
+		Type:         capability.ProviderTypeAPIKey,
+		Status:       "active",
+		Schedulable:  true,
+		GroupIDs:     []int64{group.ID},
+		Credentials: map[string]any{
+			"api_key":         "AIzaSyDummyTestKey000000000000000000000",
+			"base_url":        "https://gemini.test",
+			"model_whitelist": []string{"gemini-3.1-flash-image"},
+		},
+	})
+
+	pngBytes := []byte("\x89PNG\r\n\x1a\ngemini-ok")
+	encodedPNG := base64.StdEncoding.EncodeToString(pngBytes)
+	transport := &fakeImageTransport{
+		handlers: map[int64]func(*http.Request) (*http.Response, error){
+			201: func(*http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusServiceUnavailable,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(bytes.NewBufferString(`{"error":{"message":"relay overloaded"}}`)),
+				}, nil
+			},
+			202: func(*http.Request) (*http.Response, error) {
+				body := fmt.Sprintf(`{
+					"modelVersion": "gemini-3.1-flash-image-preview",
+					"candidates": [{"finishReason": "STOP", "content": {"parts": [{"inlineData": {"mimeType": "image/png", "data": %q}}]}}],
+					"usageMetadata": {
+						"promptTokenCount": 80,
+						"candidatesTokenCount": 1120,
+						"thoughtsTokenCount": 180,
+						"candidatesTokensDetails": [{"modality": "IMAGE", "tokenCount": 1120}]
+					}
+				}`, encodedPNG)
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(bytes.NewBufferString(body)),
+				}, nil
+			},
+		},
+	}
+
+	groups := fakeGroupReader{group: group}
+	store := fakeProviderStore{
+		compatProviders:  []gatewayprovider.ExecutionProvider{*openaiRelay},
+		genericProviders: []gatewayprovider.ExecutionProvider{*nativeGemini},
+	}
+	policies := routing.NewPricingConfigService(fakeEmptyPricingRepo{}, nil, routing.PricingConfigOptions{ReadGroup: groups.GetByIDLite})
+	compat := selection.NewCompatible(selection.CompatibleDependencies{
+		Reads:  selection.Reads{Providers: store, Groups: groups},
+		Shared: selection.Shared{GroupPolicies: policies},
+	}, selection.DefaultOptions())
+	generic := selection.NewGeneric(selection.GenericDependencies{
+		Reads:  selection.Reads{Providers: store, Groups: groups},
+		Shared: selection.Shared{GroupPolicies: policies},
+	}, selection.DefaultOptions())
+
+	runner := NewRunner(Dependencies{
+		Requests:         fakeImageRequests{},
+		Credentials:      &providercore.OpenAIExecutionCredentials{},
+		Transport:        transport,
+		Attributes:       &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}},
+		SelectCompatible: compat,
+		SelectGeneric:    generic,
+		MaxSwitches:      3,
+	})
+
+	run := creative.CreativeRun{
+		RunID:       "crun_mixed_67",
+		GroupID:     group.ID,
+		Model:       "gemini-3.1-flash-image",
+		Operation:   creative.CreativeOperationGenerate,
+		ImageSize:   "1K",
+		AspectRatio: "16:9",
+	}
+	res, err := runner.Execute(
+		context.Background(),
+		group,
+		nil,
+		"gemini-3.1-flash-image",
+		nil,
+		&InitialSelection{
+			Selection:     &gatewayprovider.SelectionResult{Provider: openaiRelay, Acquired: true},
+			UpstreamModel: "gemini-3.1-flash-image",
+		},
+		run,
+		creative.CreativeRunPayload{Prompt: "mountain sunrise", ImageSize: "1K", AspectRatio: "16:9"},
+	)
+	require.NoError(t, err)
+	require.Equal(t, []int64{201, 202}, transport.calls)
+	require.Equal(t, int64(202), res.ProviderID)
+	require.Equal(t, capability.PlatformGemini, res.Platform)
+	require.Equal(t, 80, res.Usage.InputTokens)
+	require.Equal(t, 1300, res.Usage.OutputTokens)
+	require.Equal(t, 1120, res.Usage.ImageOutputTokens)
+
+	// Now verify Gemini HTTP 200 IMAGE_SAFETY stops immediately without failing
+	// over to another provider and scrubs echoed user prompt text.
+	transport.calls = nil
+	secretPrompt := "a secret sapphire phoenix burning over crystal towers"
+	transport.handlers[202] = func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body: io.NopCloser(bytes.NewBufferString(
+				`{"candidates":[{"finishReason":"IMAGE_SAFETY","finishMessage":"Blocked prompt: a secret sapphire phoenix burning over crystal towers"}]}`,
+			)),
+		}, nil
+	}
+	_, safetyErr := runner.Execute(
+		context.Background(),
+		group,
+		nil,
+		"gemini-3.1-flash-image",
+		nil,
+		&InitialSelection{
+			Selection:     &gatewayprovider.SelectionResult{Provider: nativeGemini, Acquired: true},
+			UpstreamModel: "gemini-3.1-flash-image",
+		},
+		run,
+		creative.CreativeRunPayload{Prompt: secretPrompt, ImageSize: "1K", AspectRatio: "16:9"},
+	)
+	require.Error(t, safetyErr)
+	require.Equal(t, []int64{202}, transport.calls)
+	var upErr *creative.CreativeUpstreamError
+	require.ErrorAs(t, safetyErr, &upErr)
+	require.Equal(t, creative.CreativeErrorCodeContentPolicyBlocked, upErr.Code)
+	require.False(t, upErr.Retryable)
+	require.NotContains(t, upErr.Message, "sapphire phoenix")
+	require.NotContains(t, upErr.Message, "crystal towers")
+	require.Contains(t, upErr.Message, "[prompt]")
+}

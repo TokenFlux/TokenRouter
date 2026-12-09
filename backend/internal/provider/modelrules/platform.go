@@ -1,6 +1,7 @@
 package modelrules
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
@@ -9,19 +10,19 @@ import (
 // platform.go combines service policies with model encoding rules and protocol
 // adapter restrictions for resolved routes.
 // Model metadata and request encoding rules have different sources. Catalog
-// attributes describe the complete model. Model encoding rules select sampling
-// conditions and payload restrictions, while service policies supply authentication
-// restrictions, converted thinking limits, and registered media parameters.
-// These patches run before administrator overrides so configured values can
-// replace attribute fields.
+// and supplement attributes describe the complete model and take precedence
+// over code-level media registrations. Model encoding rules select sampling
+// conditions and payload restrictions, while service policies supply
+// authentication restrictions, converted thinking limits, and fill-missing
+// media defaults before administrator overrides can replace attribute fields.
 //
 // Adapter restrictions apply after those overrides because the chosen
 // converter still determines which modalities and media parameters it can
-// represent. Antigravity converted requests reserve output room for thinking,
-// and Ollama cap settings select an output clamping rule. Execution rules
-// remain separate from the attribute patches, allowing request encoders to
-// interpret aliases, dropped fields, and signatures alongside the resolved
-// capability values.
+// represent on the wire. Antigravity converted requests reserve output room
+// for thinking, and Ollama cap settings select an output clamping rule.
+// Execution rules remain separate from the attribute patches, allowing request
+// encoders to interpret aliases, dropped fields, and signatures alongside the
+// resolved capability values.
 
 // Platform token defaults supply converted Antigravity thinking/output limits
 // and the initial Ollama output parameter cap.
@@ -83,8 +84,22 @@ func (r *Resolution) applyPlatform() {
 			patch.OutputLimit = modelcatalog.MinimumLimit(r.Attributes.OutputLimit, &cap)
 		}
 	}
-	patch.Media = MediaForModel(t.servicePlatform(), model)
 	r.patch(patch, "platform")
+	// Fill only unset media fields from registered family defaults so catalog
+	// and supplement declarations remain authoritative while unbundled models
+	// still obtain baseline media parameters.
+	if fallback := MediaForModel(t.servicePlatform(), model); fallback != nil {
+		mergedMedia, filled := modelcatalog.FillMissingMedia(r.Attributes.Media, fallback)
+		r.Attributes.Media = mergedMedia
+		if len(filled) > 0 {
+			if _, exists := r.Sources["media"]; !exists {
+				r.Sources["media"] = "platform"
+			}
+			for _, field := range filled {
+				r.Sources["media."+field] = "platform"
+			}
+		}
+	}
 }
 
 // applyAdapter restricts resolved attributes to the selected converter's
@@ -121,7 +136,34 @@ func (r *Resolution) applyAdapter() {
 		// The OAuth image path applies its own tool payload. Override
 		// configured input fidelity support so PrepareModelAttributeParameters
 		// removes the unsupported parameter for this route.
-		patch.Media = &modelcatalog.MediaCapabilities{InputFidelity: new(false)}
+		mediaPatch := &modelcatalog.MediaCapabilities{InputFidelity: new(false)}
+		if r.Attributes.Media != nil && len(r.Attributes.Media.InputFidelities) > 0 {
+			mediaPatch.InputFidelities = []string{}
+		}
+		patch.Media = mediaPatch
+	}
+	if strings.Contains(t.ClientProtocol, "images_") && (t.Platform == "gemini" || t.Platform == "antigravity" || t.Platform == "grok") && r.Attributes.Media != nil {
+		// Native Gemini generateContent and Grok imagine wire requests carry
+		// neither mask inpainting fields nor selectable output_format controls.
+		// Restrict only conflicting fields so unaffected profiles stay clean.
+		var mediaPatch modelcatalog.MediaCapabilities
+		restricted := false
+		if slices.Contains(r.Attributes.Media.ImageOperations, "inpaint") {
+			allowedOps := []string{"generate", "edit"}
+			mediaPatch.ImageOperations = *modelcatalog.IntersectStrings(&r.Attributes.Media.ImageOperations, &allowedOps)
+			restricted = true
+		}
+		if len(r.Attributes.Media.OutputFormats) > 0 {
+			mediaPatch.OutputFormats = []string{}
+			restricted = true
+		}
+		if r.Attributes.Media.OutputCompression != nil && *r.Attributes.Media.OutputCompression {
+			mediaPatch.OutputCompression = new(false)
+			restricted = true
+		}
+		if restricted {
+			patch.Media = &mediaPatch
+		}
 	}
 	// Media client entries need their own output representation after ordinary
 	// text conversion handling. Restrict known image outputs to image and

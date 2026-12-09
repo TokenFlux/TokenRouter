@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -75,6 +76,12 @@ type Results struct {
 	// callback provides no persistence confirmation, so Results cannot retry a
 	// rejected row using a returned storage error.
 	RecordUsage func(context.Context, *usage.UsageLog)
+	// ResolveActualBaseCost optionally computes the unmultiplied base USD amount
+	// for a completed token-priced run before RecordProviderOutcome persists it.
+	ResolveActualBaseCost func(ctx context.Context, run *CreativeRun, upstreamModel, serviceTier, thinkingLevel string, usage CreativeTokenUsage, outputCount int) (float64, bool)
+	// EnrichUsageLog optionally populates token component costs, ProviderStatsCost,
+	// and ProviderRateMultiplier on the completed usage_logs row before WriteUsage.
+	EnrichUsageLog func(ctx context.Context, run *CreativeRun, row *usage.UsageLog)
 	// optional user auth cache invalidator
 	InvalidateAuth func(context.Context, int64)
 	Observe        func(string, ...any) // optional result diagnostic callback
@@ -405,7 +412,7 @@ func (s *Results) MarkRunning(ctx context.Context, runID string, providerID int6
 // otherwise a caller or queued recovery completes capture. Returning
 // provider_succeeded metadata therefore does not by itself mean
 // client-deliverable success.
-func (s *Results) SucceedRun(ctx context.Context, runID string, providerID int64, results []ProviderOutput) (*CreativeRunPublic, error) {
+func (s *Results) SucceedRun(ctx context.Context, runID string, providerID int64, results []ProviderOutput, outcome ...CreativeOutcomeMetadata) (*CreativeRunPublic, error) {
 	if s == nil || s.Repo == nil {
 		return nil, errors.New("creative service is not configured")
 	}
@@ -420,7 +427,7 @@ func (s *Results) SucceedRun(ctx context.Context, runID string, providerID int64
 	for _, result := range results {
 		outputs = append(outputs, ProviderOutput{Index: result.Index, Success: result.Success, Bytes: result.Bytes, Mime: result.Mime, ErrorCode: result.ErrorCode, ErrorMessage: SanitizeCreativeMessage(result.ErrorMessage)})
 	}
-	if err := s.CreativeDelivery().Record(ctx, runID, providerID, outputs); err != nil {
+	if err := s.CreativeDelivery().Record(ctx, runID, providerID, outputs, outcome...); err != nil {
 		return nil, err
 	}
 	if s.Outbox == nil {
@@ -736,7 +743,7 @@ func (s *Results) RecordCreativeUsageLog(ctx context.Context, run *CreativeRun, 
 	if s == nil || s.RecordUsage == nil || run == nil || run.ProviderID == nil || successCount <= 0 {
 		return
 	}
-	billingMode := "image"
+	billingMode := NormalizeCreativePricingMode(run.PricingMode)
 	imageSize := run.ImageSize
 	inboundEndpoint := "/v1/creative/runs"
 	upstreamEndpoint := "creative:" + run.Operation
@@ -764,6 +771,41 @@ func (s *Results) RecordCreativeUsageLog(ctx context.Context, run *CreativeRun, 
 	if rateMultiplier <= 0 {
 		rateMultiplier = 1
 	}
+	totalCost := actualCost
+	switch billingMode {
+	case CreativePricingModeToken:
+		if run.ActualBaseAmountUSD != nil && *run.ActualBaseAmountUSD >= 0 {
+			totalCost = *run.ActualBaseAmountUSD
+		}
+	case CreativePricingModePerRequest:
+		if run.BaseUnitPrice > 0 {
+			totalCost = math.Max(run.BaseUnitPrice, 0)
+		}
+	default:
+		units := successCount
+		if run.FrameCount > 0 || run.ActualFrameCount > 0 {
+			units = run.ActualFrameCount
+		}
+		if run.BaseUnitPrice > 0 {
+			totalCost = math.Max(run.BaseUnitPrice, 0) * float64(max(units, 0))
+		}
+	}
+	var upstreamModelPtr *string
+	if trimmed := strings.TrimSpace(run.UpstreamModel); trimmed != "" {
+		upstreamModelPtr = &trimmed
+	}
+	var serviceTierPtr *string
+	if trimmed := strings.TrimSpace(run.ServiceTier); trimmed != "" {
+		serviceTierPtr = &trimmed
+	}
+	modelName := run.Model
+	if trimmed := strings.TrimSpace(run.BillingModel); trimmed != "" {
+		modelName = trimmed
+	}
+	imageOutputCost := actualCost
+	if billingMode == CreativePricingModeToken {
+		imageOutputCost = 0
+	}
 	usageLog := &usage.UsageLog{
 		UserID:                run.UserID,
 		BillingUserID:         run.UserID,
@@ -772,15 +814,23 @@ func (s *Results) RecordCreativeUsageLog(ctx context.Context, run *CreativeRun, 
 		Platform:              run.Platform,
 		RequestID:             telemetry.StableRequestID(CreativeSettlementRequestID(run.RunID)),
 		BillingKey:            CreativeSettlementRequestID(run.RunID),
-		Model:                 run.Model,
+		Model:                 modelName,
 		RequestedModel:        run.RequestedModel,
+		UpstreamModel:         upstreamModelPtr,
+		ServiceTier:           serviceTierPtr,
 		InboundEndpoint:       &inboundEndpoint,
 		UpstreamEndpoint:      &upstreamEndpoint,
 		GroupID:               &run.GroupID,
+		InputTokens:           run.InputTokens,
+		OutputTokens:          run.OutputTokens,
+		CacheReadTokens:       run.CacheReadTokens,
+		ImageInputTokens:      run.ImageInputTokens,
+		ImageOutputTokens:     run.ImageOutputTokens,
+		ImageCacheReadTokens:  run.ImageCacheReadTokens,
 		ImageCount:            successCount,
 		ImageFrameCount:       run.ActualFrameCount,
-		ImageOutputCost:       actualCost,
-		TotalCost:             actualCost,
+		ImageOutputCost:       imageOutputCost,
+		TotalCost:             totalCost,
 		ActualCost:            actualCost,
 		SubscriptionAmountUSD: subscriptionAmount,
 		BalanceAmountUSD:      balanceAmount,
@@ -792,6 +842,9 @@ func (s *Results) RecordCreativeUsageLog(ctx context.Context, run *CreativeRun, 
 		BillingMode:           &billingMode,
 		ImageSize:             &imageSize,
 		CreatedAt:             createdAt,
+	}
+	if s.EnrichUsageLog != nil {
+		s.EnrichUsageLog(ctx, run, usageLog)
 	}
 	s.RecordUsage(ctx, usageLog)
 }

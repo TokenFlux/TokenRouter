@@ -35,7 +35,7 @@ import (
 // client, and an error in any row or outbox write rolls the complete
 // transaction back. The caller saves image bytes only after this durable
 // metadata operation succeeds.
-func (r *creativeRunRepository) RecordProviderOutcome(ctx context.Context, id string, providerID int64, outputs []creative.CreativeRunOutput, now time.Time) error {
+func (r *creativeRunRepository) RecordProviderOutcome(ctx context.Context, id string, providerID int64, outputs []creative.CreativeRunOutput, now time.Time, outcome ...creative.CreativeOutcomeMetadata) error {
 	tx, err := r.client.Tx(ctx)
 	if err != nil {
 		return err
@@ -57,6 +57,24 @@ func (r *creativeRunRepository) RecordProviderOutcome(ctx context.Context, id st
 	change := tx.CreativeRun.Update().Where(creativerun.IDEQ(current.ID), creativerun.VersionEQ(current.Version)).SetProviderResultRecordedAt(now).SetUpdatedAt(now).AddVersion(1)
 	if providerID > 0 {
 		change.SetProviderID(providerID)
+	}
+	if len(outcome) > 0 {
+		meta := outcome[0]
+		if meta.UpstreamModel != "" {
+			change.SetUpstreamModel(meta.UpstreamModel)
+		}
+		if meta.ServiceTier != "" {
+			change.SetServiceTier(meta.ServiceTier)
+		}
+		change.SetInputTokens(meta.InputTokens)
+		change.SetOutputTokens(meta.OutputTokens)
+		change.SetCacheReadTokens(meta.CacheReadTokens)
+		change.SetImageInputTokens(meta.ImageInputTokens)
+		change.SetImageOutputTokens(meta.ImageOutputTokens)
+		change.SetImageCacheReadTokens(meta.ImageCacheReadTokens)
+		if meta.ActualBaseAmountUSD != nil {
+			change.SetActualBaseAmountUsd(*meta.ActualBaseAmountUSD)
+		}
 	}
 	if current.Status != creative.CreativeRunStatusCancelled {
 		change.SetStatus(creative.CreativeRunStatusProviderSucceeded)

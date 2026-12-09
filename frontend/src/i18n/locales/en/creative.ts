@@ -9,6 +9,8 @@ export default {
     description: 'Generate and edit images with AI models; assets stay in this browser only.',
     panel: {
       outputFormat: 'Output format',
+      outputCompression: 'Compression (0-100)',
+      outputCompressionPlaceholder: 'Default',
       frameCount: 'Frame count',
       frameDuration: 'Frame delay (ms)',
       model: 'Model',
@@ -18,11 +20,33 @@ export default {
       maskHint:
         'Select an image on the canvas first, then paint the area to redraw with the brush.',
       imageSize: 'Image size',
+      quickDimensions: 'Dimensions and presets',
+      customWidth: 'Width (px)',
+      customHeight: 'Height (px)',
+      swapDimensions: 'Swap width and height',
       aspectRatio: 'Aspect ratio',
       quality: 'Quality',
       background: 'Background',
+      jpegOpaqueOnly: 'JPEG does not support transparent backgrounds.',
+      style: 'Style',
+      inputFidelity: 'Reference fidelity',
       thinkingLevel: 'Thinking level',
       estimatedCost: '{cost} / image',
+      estimatedCostPerRun: '{cost} / run',
+      estimatedCostTotal: '{cost}',
+      estimatedCostToken: 'Est. ~{cost}',
+      tokenPricingNote:
+        'Reserves up to {hold} at submission, then settles from actual token usage.',
+      tokenRatesSummary: 'Text in {input}/M · Image in {imageInput}/M · Image out {imageOutput}/M',
+      dimensionBounds: {
+        invalid_number: 'Enter positive integer pixel dimensions.',
+        step_mismatch: 'Width and height must be multiples of {step} px.',
+        width_out_of_range: 'Width must be between {min} and {max} px.',
+        height_out_of_range: 'Height must be between {min} and {max} px.',
+        min_pixels: 'Total pixel area must be at least {min}.',
+        max_pixels: 'Total pixel area cannot exceed {max}.',
+        aspect_ratio: 'Aspect ratio cannot exceed {max}:1.',
+      },
       uploadSource: 'Upload image',
       promptPlaceholder: 'Describe the image you want to create...',
       // Separate empty states describe an administrator-disabled studio and groups lacking image generation.
@@ -39,6 +63,9 @@ export default {
       selectModel: 'Select a model',
       selectModelFirst: 'Select a model first.',
       autoRatio: 'Auto ratio',
+      autoSize: 'Auto size',
+      viewRunDetails: 'Details',
+      dismissStatus: 'Dismiss',
     },
     empty: {
       title: 'Start with a description',
@@ -87,15 +114,29 @@ export default {
       medium: 'Medium',
       high: 'High',
       auto: 'Auto',
+      standard: 'Standard',
+      hd: 'HD',
     },
     backgrounds: {
       auto: 'Auto',
       opaque: 'Opaque',
       transparent: 'Transparent',
     },
+    styles: {
+      vivid: 'Vivid',
+      natural: 'Natural',
+    },
+    inputFidelities: {
+      low: 'Low',
+      high: 'High',
+    },
     thinkingLevels: {
       minimal: 'Minimal',
+      low: 'Low',
+      medium: 'Medium',
       high: 'High',
+      xhigh: 'Extra high',
+      max: 'Maximum',
     },
     canvas: {
       playGIF: 'Play GIF',
@@ -127,6 +168,7 @@ export default {
     },
     result: {
       actualCost: 'Actual cost: {cost}',
+      tokenUsage: 'In {input} · Out {output} tokens',
       missing: 'Missing',
     },
     history: {
@@ -147,9 +189,13 @@ export default {
         group: 'Group',
         size: 'Size',
         ratio: 'Ratio',
+        compression: 'Compression',
+        style: 'Style',
+        fidelity: 'Fidelity',
         thinking: 'Thinking',
         references: 'References',
         count: 'Images',
+        tokens: 'Tokens',
       },
       clearData: 'Clear local creative data',
       clearSuccess: 'Local creative data cleared.',
@@ -168,6 +214,53 @@ export default {
       cancelled: 'Cancelled',
       result_lost: 'Result lost',
       submitting: 'Submitting',
+    },
+    diagnostics: {
+      defaultTitle: 'Generation failed',
+      defaultHint: 'No charge was applied. Check your settings or try again.',
+      editInComposer: 'Edit in composer',
+      codes: {
+        CONTENT_POLICY_BLOCKED: {
+          title: 'Blocked by safety policy',
+          hint: 'Revise the prompt or replace reference images to avoid restricted themes, violence, nudity, or real-person likenesses.',
+        },
+        COPYRIGHT_OR_RECITATION_BLOCKED: {
+          title: 'Blocked by copyright check',
+          hint: 'Describe original subjects and avoid naming copyrighted characters, artworks, or trademarks.',
+        },
+        MODEL_NO_IMAGE_RETURNED: {
+          title: 'Model returned text without an image',
+          hint: 'Make the visual description more concrete with explicit subject, composition, and lighting details.',
+        },
+        UNSUPPORTED_IMAGE_INPUT: {
+          title: 'Unsupported input image',
+          hint: 'Use valid PNG, JPEG, or WebP images with dimensions and aspect ratios supported by this model.',
+        },
+        INVALID_REQUEST_PARAMS: {
+          title: 'Parameters rejected by model',
+          hint: 'Try a standard preset size or default format settings for this model.',
+        },
+        RATE_LIMITED: {
+          title: 'Channel rate limited',
+          hint: 'The model channel is busy right now. No charge was applied; wait a moment and try again.',
+        },
+        UPSTREAM_UNAVAILABLE: {
+          title: 'Upstream service unavailable',
+          hint: 'The upstream provider timed out or returned an error. Your reserved credit was released; retry shortly or pick another model.',
+        },
+        IMAGE_DOWNLOAD_FAILED: {
+          title: 'Failed to retrieve generated image',
+          hint: 'The upstream image URL could not be downloaded. No charge was applied; submit the task again.',
+        },
+        INVALID_IMAGE_OUTPUT: {
+          title: 'Corrupted image response',
+          hint: 'The returned image data failed format verification. No charge was applied; please retry.',
+        },
+        RESULT_EXPIRED: {
+          title: 'Temporary result expired',
+          hint: 'The generated image expired before this browser saved it, and the server does not retain permanent copies.',
+        },
+      },
     },
     cropper: {
       title: 'Crop image',
