@@ -154,6 +154,7 @@ import {
   mediaLimitFields,
   mediaListFields,
   type ConditionalCapability,
+  type CustomImageSizeCapabilities,
   type ModelAttributes,
   type ModelAttributePresentation,
   type ParameterCondition,
@@ -206,7 +207,7 @@ const props = withDefaults(
  * The i18n translator resolves this component's message keys using the current
  * application locale and its configured translation catalog.
  */
-const { t } = useI18n()
+const { t, te } = useI18n()
 
 /**
  * CapabilityState represents capability evidence: supported is positive, unsupported
@@ -420,6 +421,7 @@ const linkedVariants = computed(() => {
   const seen = new Set<string>()
   return (props.attributes.variants ?? []).filter((value) => {
     const key = JSON.stringify([
+      value.default_reasoning_effort,
       value.reasoning_options,
       value.interleaved,
       value.conditions,
@@ -443,6 +445,7 @@ const detailRows = computed<DetailRow[]>(() => [
   ...(linkedVariants.value.length > 1
     ? []
     : [
+        ...defaultReasoningRows(props.attributes.default_reasoning_effort),
         ...reasoningRows(props.attributes.reasoning_options),
         ...interleavedRows(props.attributes.interleaved),
         ...conditionalCapabilities.flatMap((field) =>
@@ -460,6 +463,7 @@ const detailRows = computed<DetailRow[]>(() => [
 const detailVariants = computed(() =>
   linkedVariants.value.length > 1
     ? linkedVariants.value.map((value) => [
+        ...defaultReasoningRows(value.default_reasoning_effort),
         ...reasoningRows(value.reasoning_options),
         ...interleavedRows(value.interleaved),
         ...conditionalCapabilities.flatMap((field) => [
@@ -503,6 +507,20 @@ const hasUnknownModalities = computed(
     inputModalities.value.some((value) => modalityState(value, 'input_modalities') === 'unknown') ||
     outputModalities.value.some((value) => modalityState(value, 'output_modalities') === 'unknown'),
 )
+
+/**
+ * defaultReasoningRows formats the declared default reasoning effort when present.
+ */
+function defaultReasoningRows(effort: string | undefined): DetailRow[] {
+  if (!effort) return []
+  return [
+    {
+      key: 'default_reasoning_effort',
+      label: t('admin.modelAttributes.fields.default_reasoning_effort'),
+      value: effort,
+    },
+  ]
+}
 
 /**
  * reasoningRows formats supplied reasoning controls as detail rows. Missing controls
@@ -594,13 +612,73 @@ function conditionRows(
 }
 
 /**
- * mediaRows formats known media lists, numeric ceilings, and input fidelity into
- * detail rows. Empty lists are omitted, zero ceilings remain visible, and a supplied
- * false fidelity value retains its unsupported label.
+ * translateOptionalKey returns the localized label when registered in the current
+ * dictionary or falls back to rawValue when te is unavailable in simplified test mocks.
+ */
+function translateOptionalKey(prefix: string, rawValue: string): string {
+  const key = `${prefix}.${rawValue}`
+  return typeof te === 'function' && !te(key) ? rawValue : t(key)
+}
+
+/**
+ * formatCustomSizeSummary condenses CustomImageSizeCapabilities bounds into a
+ * compact single-line summary for model attribute detail views.
+ */
+function formatCustomSizeSummary(spec: CustomImageSizeCapabilities): string {
+  const parts: string[] = []
+  if (spec.allow_auto) parts.push('auto')
+  if (spec.min_width !== undefined || spec.max_width !== undefined) {
+    parts.push(`${formatValue(spec.min_width ?? 0)}~${formatValue(spec.max_width)} px`)
+  }
+  if (
+    (spec.min_height !== undefined || spec.max_height !== undefined) &&
+    (spec.min_height !== spec.min_width || spec.max_height !== spec.max_width)
+  ) {
+    parts.push(`H ${formatValue(spec.min_height ?? 0)}~${formatValue(spec.max_height)} px`)
+  }
+  if (spec.step) parts.push(`step ${spec.step}`)
+  if (spec.min_pixels || spec.max_pixels) {
+    parts.push(`${formatValue(spec.min_pixels ?? 0)}~${formatValue(spec.max_pixels)} px²`)
+  }
+  if (spec.max_aspect_ratio) parts.push(`≤ ${spec.max_aspect_ratio}:1`)
+  return parts.length ? parts.join(' · ') : t('admin.modelAttributes.custom')
+}
+
+/**
+ * mediaRows formats image operations, geometry mode, custom dimension bounds,
+ * media lists, numeric ceilings, and boolean parameter flags into detail rows.
+ * Explicit empty image_operations lists display none, zero ceilings remain
+ * visible, and false boolean capabilities retain their unsupported label.
  */
 function mediaRows(media: ModelAttributes['media']): DetailRow[] {
   if (!media) return []
   const rows: DetailRow[] = []
+  if (media.image_operations !== undefined) {
+    rows.push({
+      key: 'media.image_operations',
+      label: t('admin.modelAttributes.mediaFields.image_operations'),
+      value: media.image_operations.length
+        ? media.image_operations
+            .map((op) => translateOptionalKey('admin.modelAttributes.imageOperations', op))
+            .join(', ')
+        : t('admin.modelAttributes.none'),
+      muted: media.image_operations.length === 0,
+    })
+  }
+  if (media.image_size_mode) {
+    rows.push({
+      key: 'media.image_size_mode',
+      label: t('admin.modelAttributes.mediaFields.image_size_mode'),
+      value: translateOptionalKey('admin.modelAttributes.imageSizeModes', media.image_size_mode),
+    })
+  }
+  if (media.custom_size !== undefined) {
+    rows.push({
+      key: 'media.custom_size',
+      label: t('admin.modelAttributes.mediaFields.custom_size'),
+      value: formatCustomSizeSummary(media.custom_size),
+    })
+  }
   for (const field of mediaListFields) {
     const values = media[field]
     if (values?.length)
@@ -619,12 +697,14 @@ function mediaRows(media: ModelAttributes['media']): DetailRow[] {
         value: formatValue(value),
       })
   }
-  if (media.input_fidelity !== undefined) {
-    rows.push({
-      key: 'media.input_fidelity',
-      label: t('admin.modelAttributes.mediaFields.input_fidelity'),
-      value: t(`admin.modelAttributes.${media.input_fidelity ? 'supported' : 'unsupported'}`),
-    })
+  for (const field of ['input_fidelity', 'output_compression'] as const) {
+    if (media[field] !== undefined) {
+      rows.push({
+        key: `media.${field}`,
+        label: t(`admin.modelAttributes.mediaFields.${field}`),
+        value: t(`admin.modelAttributes.${media[field] ? 'supported' : 'unsupported'}`),
+      })
+    }
   }
   return rows
 }

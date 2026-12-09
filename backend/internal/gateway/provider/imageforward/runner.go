@@ -441,7 +441,11 @@ func (s *runSession) EndGeneration(failure gatewaymedia.GenerationFailure) {
 // operation and output format, ordering any saved run.Platform hint first.
 func (s *runSession) candidatePlatforms() []string {
 	outputFormat := ResolveRequestedOutputFormat(s.run, s.payload)
-	base := []string{capability.PlatformOpenAI, capability.PlatformGemini, capability.PlatformGrok}
+	modelHint := s.groupMappedModel
+	if modelHint == "" {
+		modelHint = s.run.Model
+	}
+	base := creative.PreferredPlatformsForModel(modelHint, s.payload.ThinkingLevel)
 	if s.run.Operation == creative.CreativeOperationInpaint || outputFormat == "gif" || s.run.FrameCount > 0 {
 		// Masked inpainting and animated GIF generation are supported only on
 		// OpenAI-protocol image routes.

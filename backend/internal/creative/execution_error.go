@@ -150,7 +150,7 @@ func ClassifyCreativeUpstreamFailure(
 	}
 
 	cleaned := SanitizeCreativeDiagnosticMessage(rawMessage, prompt)
-	if cleaned == "" || isGenericTransportNoise(code, statusCode, cleaned) {
+	if cleaned == "" || isGenericTransportNoise(code, statusCode, cleaned) || isGenericSafetyBoilerplate(code, cleaned) {
 		cleaned = DefaultCreativeErrorMessage(code, statusCode)
 	}
 	return &CreativeUpstreamError{
@@ -187,35 +187,46 @@ func selectCreativeDiagnosticCode(statusCode int, upstreamCode, upstreamType, ra
 	lowerMsg := strings.ToLower(logredact.TruncateUTF8(strings.TrimSpace(rawMessage), 1024))
 	combined := lowerCode + " " + lowerType + " " + lowerMsg
 
-	if lowerCode == "recitation" || lowerCode == "image_recitation" ||
-		strings.Contains(combined, "copyright") ||
-		strings.Contains(combined, "trademark") ||
-		strings.Contains(combined, "recitation") ||
-		strings.Contains(combined, "protected likeness") ||
-		strings.Contains(combined, "版权") ||
-		strings.Contains(combined, "商标") ||
-		strings.Contains(combined, "肖像") {
+	// Explicit protocol error codes take priority before free-text substring
+	// heuristics so parenthetical examples inside generic safety templates cannot
+	// flip a content-moderation block into a copyright error.
+	switch lowerCode {
+	case "recitation", "image_recitation", "copyright_violation":
 		return CreativeErrorCodeCopyrightBlocked
+	case "moderation_blocked", "content_policy_violation", "safety_system",
+		"image_safety", "prohibited_content", "image_prohibited_content",
+		"safety", "blocklist", "spii":
+		return CreativeErrorCodeContentPolicyBlocked
 	}
 
 	if statusCode == 451 ||
-		lowerCode == "moderation_blocked" ||
-		lowerCode == "content_policy_violation" ||
-		lowerCode == "safety_system" ||
-		lowerCode == "image_safety" ||
-		lowerCode == "prohibited_content" ||
 		strings.Contains(combined, "content_policy") ||
 		strings.Contains(combined, "content policy") ||
 		strings.Contains(combined, "safety system") ||
 		strings.Contains(combined, "safety policy") ||
 		strings.Contains(combined, "moderation") ||
 		strings.Contains(combined, "prohibited_content") ||
+		strings.Contains(combined, "prohibited content") ||
 		strings.Contains(combined, "violates our usage policies") ||
 		strings.Contains(combined, "sensitive content") ||
+		strings.Contains(combined, "nsfw") ||
 		strings.Contains(combined, "安全策略") ||
+		strings.Contains(combined, "内容政策") ||
 		strings.Contains(combined, "敏感内容") ||
+		strings.Contains(combined, "成人内容") ||
+		strings.Contains(combined, "暴力血腥") ||
 		strings.Contains(combined, "内容审核") {
 		return CreativeErrorCodeContentPolicyBlocked
+	}
+
+	if strings.Contains(combined, "copyright") ||
+		strings.Contains(combined, "trademark") ||
+		strings.Contains(combined, "recitation") ||
+		strings.Contains(combined, "protected likeness") ||
+		strings.Contains(combined, "版权") ||
+		strings.Contains(combined, "商标") ||
+		strings.Contains(combined, "近似复刻") {
+		return CreativeErrorCodeCopyrightBlocked
 	}
 
 	if lowerCode == "no_image" ||
@@ -272,6 +283,34 @@ func isGenericTransportNoise(code string, statusCode int, message string) bool {
 		"tls handshake",
 		"no such host",
 		"dial tcp",
+	} {
+		if strings.Contains(lower, token) {
+			return true
+		}
+	}
+	return false
+}
+
+// isGenericSafetyBoilerplate reports whether a policy or recitation block
+// message is generic moderation boilerplate or leaks upstream relay supplier
+// branding (such as Adobe Firefly or Azure), so public persistence uses neutral
+// category text while Ops logs retain the redacted upstream text.
+func isGenericSafetyBoilerplate(code, message string) bool {
+	if code != CreativeErrorCodeContentPolicyBlocked && code != CreativeErrorCodeCopyrightBlocked {
+		return false
+	}
+	lower := strings.ToLower(message)
+	for _, token := range []string{
+		"adobe",
+		"firefly",
+		"azure",
+		"safety system",
+		"safety policy",
+		"content policy",
+		"usage policies",
+		"内容审核未通过",
+		"内容政策",
+		"安全策略",
 	} {
 		if strings.Contains(lower, token) {
 			return true

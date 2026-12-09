@@ -17,8 +17,8 @@ import (
 // reads current group permissions. Preparation applies one group mapping, then
 // resolves the selected provider model and rechecks the upstream restriction
 // before fixing the model used by the execution target. A stored platform
-// confines the attempt to that platform; an unset platform tries OpenAI,
-// Gemini, then Grok.
+// confines the attempt to that platform; an unset platform orders candidate
+// platforms by model family across OpenAI, Gemini, and Grok.
 //
 // Provider capacity belongs to the selected execution returned to the worker.
 // Preparation releases acquired capacity when route validation fails, while
@@ -141,7 +141,7 @@ func (e *Executor) Prepare(ctx context.Context, run CreativeRun) (*CreativeExecu
 	if !allowed {
 		return nil, CreativeNonRetryableError("creative model %s is restricted by group %d", run.Model, run.GroupID)
 	}
-	platforms := []string{PlatformOpenAI, PlatformGemini, PlatformGrok}
+	platforms := PreferredPlatformsForModel(groupModel, "")
 	if run.Platform != "" {
 		if e.AllowMixedPlatforms {
 			ordered := []string{run.Platform}
@@ -232,6 +232,27 @@ func (e *Executor) Prepare(ctx context.Context, run CreativeRun) (*CreativeExecu
 // IsRetryable returns the creative worker retry classification for the
 // supplied execution error.
 func (e *Executor) IsRetryable(err error) bool { return IsRetryableCreativeError(err) }
+
+// PreferredPlatformsForModel orders candidate execution platforms so mixed
+// groups try a model family's native protocol first (such as Gemini
+// GenerateContent for Gemini and Nano Banana models) before cross-protocol
+// OpenAI relays.
+func PreferredPlatformsForModel(model, thinkingLevel string) []string {
+	lower := strings.ToLower(strings.TrimSpace(model))
+	lower = strings.TrimPrefix(lower, "models/")
+	switch {
+	case strings.TrimSpace(thinkingLevel) != "",
+		strings.HasPrefix(lower, "gemini-"),
+		strings.HasPrefix(lower, "google/"),
+		strings.Contains(lower, "nano-banana"):
+		return []string{PlatformGemini, PlatformOpenAI, PlatformGrok}
+	case strings.HasPrefix(lower, "grok-"),
+		strings.HasPrefix(lower, "xai/"):
+		return []string{PlatformGrok, PlatformOpenAI, PlatformGemini}
+	default:
+		return []string{PlatformOpenAI, PlatformGemini, PlatformGrok}
+	}
+}
 
 // NewExecutionTarget retains selection and model for a prepared execution
 // attempt. Nonpositive timeouts select five minutes; callers keep the

@@ -32,8 +32,10 @@ func geminiMedia(model string) *modelcatalog.MediaCapabilities {
 	// limits supplied source images.
 	result.MaxReferenceImages = new(1)
 	switch {
-	case strings.HasPrefix(model, "gemini-3.1-flash-image"), model == "gemini-nano-banana-2.1":
+	case strings.HasPrefix(model, "gemini-3.1-flash-image"):
 		result.ImageSizes = append([]string{"512"}, result.ImageSizes...)
+		result.MaxReferenceImages = new(14)
+	case model == "gemini-nano-banana-2.1":
 		result.MaxReferenceImages = new(14)
 	case strings.HasPrefix(model, "gemini-3.1-flash-lite-image"):
 		result.ImageSizes = []string{"1K"}

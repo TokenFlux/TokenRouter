@@ -127,14 +127,50 @@ export const conditionalCapabilities = ['temperature', 'top_p', 'tool_call'] as 
 // configuration.
 export type ConditionalCapability = (typeof conditionalCapabilities)[number]
 
+// defaultReasoningEfforts lists effort labels accepted as a model's declared default reasoning
+// effort by backend capability validation.
+export const defaultReasoningEfforts = [
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+] as const
+
+// imageOperations lists the canonical image generation operations accepted by backend validation.
+export const imageOperations = ['generate', 'edit', 'inpaint'] as const
+
+// imageSizeModes lists the geometry selection modes supported by image generation models.
+export const imageSizeModes = [
+  'resolution_and_aspect',
+  'pixel_presets',
+  'custom_dimensions',
+] as const
+
+// customImageSizeLimitFields lists the numeric dimension bounds edited inside media.custom_size.
+export const customImageSizeLimitFields = [
+  'step',
+  'min_width',
+  'max_width',
+  'min_height',
+  'max_height',
+  'min_pixels',
+  'max_pixels',
+  'max_aspect_ratio',
+] as const
+
 // mediaListFields groups the media attributes edited as selectable lists in model
 // capability forms.
 export const mediaListFields = [
   'image_sizes',
   'aspect_ratios',
   'qualities',
+  'styles',
   'background_options',
   'output_formats',
+  'input_fidelities',
   'video_operations',
   'video_parameters',
 ] as const

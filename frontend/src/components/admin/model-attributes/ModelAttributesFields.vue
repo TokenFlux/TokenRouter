@@ -78,6 +78,7 @@
     </div>
     <ModelCapabilityFields
       :model-value="modelValue"
+      :inherited="inherited"
       @update:model-value="emit('update:modelValue', $event)"
     />
   </div>

@@ -252,10 +252,11 @@ export function useCreativeStudio() {
    */
   const referenceCountHint = ref(0)
   /**
-   * dismissedFailureRunIds records failed or result_lost runs closed manually
-   * by the user in the composer status bar.
+   * bannerFailedRun holds at most one active-session failure or unrecovered
+   * expiration shown above the composer input until dismissed or superseded by
+   * a new submission, keeping historical failures from reopening on page load.
    */
-  const dismissedFailureRunIds = ref<Set<string>>(new Set())
+  const bannerFailedRun = ref<CreativeRun | null>(null)
   /**
    * currentRun and runHistory retain accepted and refreshed task records for
    * composer status and history rendering.
@@ -359,6 +360,32 @@ export function useCreativeStudio() {
   )
 
   /**
+   * hasRecoveredLocalOutput reports whether browser storage already holds at
+   * least one saved output image for runId, avoiding false expiration banners
+   * after transient server copies age out.
+   */
+  function hasRecoveredLocalOutput(run: CreativeRun): boolean {
+    if (outputAssetMap.value.has(outputAssetKey(run.id, 0))) return true
+    return (run.outputs ?? []).some((output) =>
+      outputAssetMap.value.has(outputAssetKey(run.id, output.output_index)),
+    )
+  }
+
+  /**
+   * Surface active-session terminal failures when currentRun transitions into
+   * failed or unrecovered result_lost status without reopening an already
+   * observed terminal snapshot on subsequent manual refreshes.
+   */
+  watch(currentRun, (next, prev) => {
+    if (!next) return
+    const isUnrecoveredFailure =
+      next.status === 'failed' || (next.status === 'result_lost' && !hasRecoveredLocalOutput(next))
+    if (isUnrecoveredFailure && (prev?.id !== next.id || prev?.status !== next.status)) {
+      bannerFailedRun.value = next
+    }
+  })
+
+  /**
    * resetWorkspaceState stops polling and clears task, asset, and submission
    * identity state. Callers invalidate their own workspace or history generations
    * before using this reset to reject outstanding asynchronous responses.
@@ -367,23 +394,20 @@ export function useCreativeStudio() {
     stopPolling()
     clearPollingTimer()
     currentRun.value = null
+    bannerFailedRun.value = null
     runHistory.value = []
     outputAssetMap.value = new Map()
     runParamsMap.value = new Map()
     missingOutputKeys.value = new Set()
-    dismissedFailureRunIds.value = new Set()
     activeIdempotencyKey.value = ''
   }
 
   /**
-   * dismissRunFailure records a terminal failure run identifier as acknowledged
-   * by the user so the persistent composer banner hides it while keeping history intact.
+   * dismissRunFailure clears the active composer failure banner in one action
+   * without scanning older failed records in runHistory.
    */
-  function dismissRunFailure(runId: string): void {
-    if (!runId) return
-    const next = new Set(dismissedFailureRunIds.value)
-    next.add(runId)
-    dismissedFailureRunIds.value = next
+  function dismissRunFailure(_runId?: string): void {
+    bannerFailedRun.value = null
   }
 
   /**
@@ -1159,6 +1183,7 @@ export function useCreativeStudio() {
 
     busy.value = true
     error.value = ''
+    bannerFailedRun.value = null
     try {
       const requestWorkspaceId = readWorkspaceId()
       const requestGeneration = workspaceGeneration
@@ -1257,7 +1282,9 @@ export function useCreativeStudio() {
       void rememberRunParams({ ...submitted, runId: run.id, createdAt: Date.now() })
       currentRun.value = run
       upsertRunInHistory(run)
-      startPolling(run.id, { placeOnCanvas: true })
+      if (!CREATIVE_RUN_TERMINAL_STATUSES.includes(run.status)) {
+        startPolling(run.id, { placeOnCanvas: true })
+      }
       return true
     } catch (e) {
       error.value = creativeErrorMessage(e, 'creative.error.submitFailed')
@@ -1702,6 +1729,12 @@ export function useCreativeStudio() {
         const state = pollStates.get(run.id)
         if (state && CREATIVE_RUN_TERMINAL_STATUSES.includes(run.status)) {
           stopPolling(run.id)
+          if (
+            run.status === 'failed' ||
+            (run.status === 'result_lost' && !hasRecoveredLocalOutput(run))
+          ) {
+            bannerFailedRun.value = run
+          }
           if (run.status === 'succeeded') {
             terminalHarvestedRunIds.add(run.id)
             await harvestOutputs(run, {
@@ -1796,6 +1829,19 @@ export function useCreativeStudio() {
       if (currentRun.value) {
         const fresh = mergedItems.find((r) => r.id === currentRun.value?.id)
         if (fresh) currentRun.value = fresh
+      }
+      if (bannerFailedRun.value) {
+        const freshBanner = mergedItems.find((r) => r.id === bannerFailedRun.value?.id)
+        if (freshBanner) {
+          if (
+            freshBanner.status === 'failed' ||
+            (freshBanner.status === 'result_lost' && !hasRecoveredLocalOutput(freshBanner))
+          ) {
+            bannerFailedRun.value = freshBanner
+          } else {
+            bannerFailedRun.value = null
+          }
+        }
       }
     } catch (e) {
       /**
@@ -1941,7 +1987,7 @@ export function useCreativeStudio() {
     inputFidelityOptions,
     thinkingLevel,
     referenceCountHint,
-    dismissedFailureRunIds,
+    bannerFailedRun,
     currentRun,
     runHistory,
     loadingHistory,

@@ -43,7 +43,8 @@ export default {
         step_mismatch: 'Width and height must be multiples of {step} px.',
         width_out_of_range: 'Width must be between {min} and {max} px.',
         height_out_of_range: 'Height must be between {min} and {max} px.',
-        min_pixels: 'Total pixel area must be at least {min}.',
+        min_pixels:
+          'Total pixel area must be at least {min} ({square} × {square} minimum for 1:1).',
         max_pixels: 'Total pixel area cannot exceed {max}.',
         aspect_ratio: 'Aspect ratio cannot exceed {max}:1.',
       },

@@ -39,17 +39,94 @@ export const KNOWN_CREATIVE_DIAGNOSTIC_CODES: ReadonlySet<string> = new Set([
 ])
 
 /**
- * DEFAULT_CUSTOM_SIZE_SPEC supplies GPT Image 2 family bounds when custom_size
- * omits individual numeric thresholds.
+ * SERVER_FALLBACK_DIAGNOSTIC_MESSAGES lists neutral server fallback strings
+ * persisted when upstream errors carry no distinct user-facing detail, allowing
+ * the UI to show its localized category title and hint without duplicate English prose.
+ */
+const SERVER_FALLBACK_DIAGNOSTIC_MESSAGES: ReadonlySet<string> = new Set([
+  'Request was blocked by the model safety policy. Adjust sensitive descriptions or reference images and try again.',
+  'Request triggered copyright, brand, or likeness protection rules. Use general visual descriptions instead.',
+  'The model returned no image for this prompt. Add concrete visual subject, style, and composition details.',
+  'One or more uploaded images or masks use an unsupported format or dimension. Replace them with standard PNG or JPEG files.',
+  'The selected model rejected this parameter combination. Check dimensions, format, or generation options.',
+  'The image model channel is temporarily rate limited. Held quota has been released; try again shortly.',
+  'The generated image could not be retrieved from upstream storage. Held quota has been released.',
+  'The upstream service returned an incomplete or unreadable image payload. Held quota has been released.',
+  'The upstream image service is temporarily unavailable. Held quota has been released.',
+  'transient output expired before client acknowledgment',
+])
+
+/**
+ * resolveEffectiveDiagnosticCode normalizes run or output diagnostic codes,
+ * repairing legacy copyright misclassifications caused by generic safety
+ * templates and mapping result_lost runs to RESULT_EXPIRED.
+ */
+export function resolveEffectiveDiagnosticCode(
+  rawCode: string | undefined,
+  rawMessage: string | undefined,
+  status: string,
+): string {
+  const code = rawCode?.trim() ?? ''
+  const lowerMsg = rawMessage?.trim().toLowerCase() ?? ''
+  if (
+    code === 'COPYRIGHT_OR_RECITATION_BLOCKED' &&
+    (lowerMsg.includes('safety policy') ||
+      lowerMsg.includes('content policy') ||
+      lowerMsg.includes('内容审核未通过') ||
+      lowerMsg.includes('内容政策') ||
+      lowerMsg.includes('安全策略'))
+  ) {
+    return 'CONTENT_POLICY_BLOCKED'
+  }
+  if (code) return code
+  return status === 'result_lost' ? 'RESULT_EXPIRED' : ''
+}
+
+/**
+ * formatCreativeDiagnosticDetail suppresses redundant server fallback strings
+ * and channel-branded moderation templates when a known diagnostic code already
+ * supplies localized guidance, preserving specific upstream error explanations.
+ */
+export function formatCreativeDiagnosticDetail(
+  effectiveCode: string | undefined,
+  rawMessage: string | undefined,
+): string {
+  const trimmed = rawMessage?.trim() ?? ''
+  if (!trimmed) return ''
+  const code = effectiveCode?.trim() ?? ''
+  if (!code || !KNOWN_CREATIVE_DIAGNOSTIC_CODES.has(code)) {
+    return trimmed
+  }
+  if (SERVER_FALLBACK_DIAGNOSTIC_MESSAGES.has(trimmed)) {
+    return ''
+  }
+  if (code === 'CONTENT_POLICY_BLOCKED' || code === 'COPYRIGHT_OR_RECITATION_BLOCKED') {
+    const lower = trimmed.toLowerCase()
+    if (
+      lower.includes('adobe') ||
+      lower.includes('firefly') ||
+      lower.includes('azure') ||
+      lower.includes('内容审核未通过')
+    ) {
+      return ''
+    }
+  }
+  return trimmed
+}
+
+/**
+ * DEFAULT_CUSTOM_SIZE_SPEC supplies GPT Image 2 family bounds (minimum 480 px
+ * edge and 655,360 total pixels, equivalent to an 816x816 square) when
+ * custom_size omits individual numeric thresholds.
  */
 export const DEFAULT_CUSTOM_SIZE_SPEC: Required<CreativeCustomSizeSpec> = {
   allow_auto: true,
   step: 16,
-  min_width: 256,
+  min_width: 480,
   max_width: 3840,
-  min_height: 256,
+  min_height: 480,
   max_height: 3840,
-  min_pixels: 65536,
+  min_pixels: 655360,
   max_pixels: 8294400,
   max_aspect_ratio: 3,
 }

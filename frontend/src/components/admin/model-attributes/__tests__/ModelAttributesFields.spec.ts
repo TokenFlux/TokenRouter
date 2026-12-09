@@ -124,4 +124,93 @@ describe('推理与媒体参数', () => {
     expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toBeUndefined()
     wrapper.unmount()
   })
+
+  // Default reasoning effort, image operations, size mode, custom dimension bounds, styles,
+  // input fidelity levels, and lossy compression flags are edited and restored to inheritance.
+  // Emitted objects preserve explicit empty image_operations arrays and canonical operation order.
+  it('支持编辑默认推理档位、图片操作、尺寸模式、自定义宽高边界与新增媒体参数', async () => {
+    const wrapper = mount(ModelCapabilityFields, {
+      props: {
+        modelValue: {},
+        inherited: {
+          default_reasoning_effort: 'medium',
+          media: {
+            image_operations: ['generate', 'edit'],
+            image_size_mode: 'custom_dimensions',
+            output_compression: true,
+          },
+        },
+      },
+      global: { stubs: { Select: true } },
+    })
+
+    const findSelect = (labelKey: string) =>
+      wrapper
+        .findAllComponents(Select)
+        .find((component) => component.attributes('aria-label') === labelKey)!
+
+    const defaultEffortSelect = findSelect('admin.modelAttributes.fields.default_reasoning_effort')
+    expect(defaultEffortSelect.props('options')[0].label).toBe(
+      'admin.modelAttributes.inheritValue(medium)',
+    )
+    defaultEffortSelect.vm.$emit('update:modelValue', 'high')
+    expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual({
+      default_reasoning_effort: 'high',
+    })
+
+    const sizeModeSelect = findSelect('admin.modelAttributes.mediaFields.image_size_mode')
+    sizeModeSelect.vm.$emit('update:modelValue', 'custom_dimensions')
+    expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual({
+      media: { image_size_mode: 'custom_dimensions' },
+    })
+
+    const compressionSelect = findSelect('admin.modelAttributes.mediaFields.output_compression')
+    compressionSelect.vm.$emit('update:modelValue', 'false')
+    expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual({
+      media: { output_compression: false },
+    })
+
+    // Uncheck inheritance on image_operations to emit an explicit empty array, then toggle operations.
+    const inheritOpsCheckbox = wrapper.get('fieldset input[type="checkbox"]')
+    await inheritOpsCheckbox.setValue(false)
+    expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual({
+      media: { image_operations: [] },
+    })
+
+    await wrapper.setProps({
+      modelValue: {
+        media: {
+          image_operations: ['inpaint'],
+          custom_size: { allow_auto: true, step: 16 },
+        },
+      },
+    })
+    const opCheckboxes = wrapper.findAll('fieldset input[type="checkbox"]')
+    // Index 0 is inherit, 1 is generate, 2 is edit, 3 is inpaint.
+    await opCheckboxes[1]!.setValue(true)
+    expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual({
+      media: {
+        image_operations: ['generate', 'inpaint'],
+        custom_size: { allow_auto: true, step: 16 },
+      },
+    })
+
+    // Edit min_pixels inside the expanded custom_size subpanel.
+    const minPixelsLabel = wrapper
+      .findAll('label')
+      .find((label) => label.text().includes('admin.modelAttributes.customSizeFields.min_pixels'))!
+    await minPixelsLabel.get('input').setValue('655360')
+    expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual({
+      media: {
+        image_operations: ['inpaint'],
+        custom_size: { allow_auto: true, step: 16, min_pixels: 655360 },
+      },
+    })
+
+    // Verify styles and input_fidelities tag inputs are mounted in the media grid.
+    const listInputs = wrapper.findAllComponents(ModelAttributeListInput)
+    expect(listInputs.length).toBeGreaterThanOrEqual(9)
+
+    wrapper.unmount()
+  })
 })

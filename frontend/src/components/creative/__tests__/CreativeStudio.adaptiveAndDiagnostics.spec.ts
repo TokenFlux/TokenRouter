@@ -91,11 +91,11 @@ const GPT_IMAGE_25: CreativeModelOption = {
   custom_size: {
     allow_auto: true,
     step: 16,
-    min_width: 256,
+    min_width: 480,
     max_width: 3840,
-    min_height: 256,
+    min_height: 480,
     max_height: 3840,
-    min_pixels: 65536,
+    min_pixels: 655360,
     max_pixels: 8294400,
     max_aspect_ratio: 3,
   },
@@ -148,7 +148,7 @@ const GEMINI_BANANA: CreativeModelOption = {
   display_name: 'Nano Banana 2.1',
   operations: ['generate', 'edit'],
   size_mode: 'resolution_and_aspect',
-  image_sizes: ['512', '1K', '2K', '4K'],
+  image_sizes: ['1K', '2K', '4K'],
   aspect_ratios: ['1:1', '16:9', '4:3'],
   qualities: [],
   output_formats: ['png'],
@@ -322,6 +322,133 @@ describe('Creative Studio adaptive parameters, token pricing, and diagnostics', 
       await wrapper.get('[data-testid="creative-status-dismiss"]').trigger('click')
       await nextTick()
       expect(wrapper.find('[data-testid="creative-status-line"]').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  /**
+   * Opening Creative Studio when runHistory contains old failed or result_lost
+   * tasks must not surface a stale failure banner, and dismissing an active-session
+   * failure must close in one click instead of falling back to older history entries.
+   */
+  it('ignores historical failures on initial load, dismisses session failures in one click, and uses uniform param-chip buttons', async () => {
+    const oldExpiredRun: CreativeRun = {
+      id: 'crun_old_expired',
+      status: 'result_lost',
+      operation: 'generate',
+      model: 'gpt-image-2.5',
+      group_id: '88',
+      requested_output_count: 1,
+      error_code: 'RESULT_EXPIRED',
+      error_message: 'transient output expired before client acknowledgment',
+      outputs: [],
+    }
+    const oldFailedRun: CreativeRun = {
+      id: 'crun_old_failed',
+      status: 'failed',
+      operation: 'generate',
+      model: 'gpt-image-2.5',
+      group_id: '88',
+      requested_output_count: 1,
+      error_code: 'UPSTREAM_UNAVAILABLE',
+      error_message:
+        'The upstream image service is temporarily unavailable. Held quota has been released.',
+      outputs: [],
+    }
+    const activeRun: CreativeRun = {
+      id: 'crun_live_1',
+      status: 'running',
+      operation: 'generate',
+      model: 'gpt-image-2.5',
+      group_id: '88',
+      requested_output_count: 1,
+      outputs: [],
+    }
+
+    mockedApi.getCreativeRuns.mockResolvedValueOnce({
+      items: [activeRun, oldExpiredRun, oldFailedRun],
+      total: 3,
+      page: 1,
+      page_size: 20,
+      pages: 1,
+    })
+    mockedApi.getCreativeActiveRuns.mockResolvedValueOnce({
+      items: [activeRun],
+      has_more: false,
+    })
+
+    let studio!: ReturnType<typeof useCreativeStudio>
+    const wrapper = mount(
+      defineComponent({
+        setup() {
+          studio = useCreativeStudio()
+          return () => h(CreativeComposer, { studio })
+        },
+      }),
+      {
+        global: {
+          plugins: [createPinia()],
+          stubs: { Icon: true, ModelIcon: true, 'i18n-t': true },
+        },
+      },
+    )
+
+    try {
+      await studio.loadModels()
+      studio.selectOption(creativeOptionKey(GPT_IMAGE_25))
+      await studio.refreshHistory()
+      await flushPromises()
+      await nextTick()
+
+      // Active run progress shows, while historical failures remain silent.
+      expect(studio.bannerFailedRun.value).toBeNull()
+      expect(wrapper.get('[data-testid="creative-status-line"]').text()).toContain(
+        'creative.status.running',
+      )
+
+      // Active run transitions to failed on the next poll.
+      const newlyFailedRun: CreativeRun = {
+        ...activeRun,
+        status: 'failed',
+        error_code: 'CONTENT_POLICY_BLOCKED',
+        error_message:
+          'Request was blocked by the model safety policy. Adjust sensitive descriptions or reference images and try again.',
+      }
+      mockedApi.getCreativeRuns.mockResolvedValueOnce({
+        items: [newlyFailedRun, oldExpiredRun, oldFailedRun],
+        total: 3,
+        page: 1,
+        page_size: 20,
+        pages: 1,
+      })
+      mockedApi.getCreativeActiveRuns.mockResolvedValueOnce({
+        items: [],
+        has_more: false,
+      })
+      await studio.refreshHistory()
+      await flushPromises()
+      await nextTick()
+
+      const banner = wrapper.get('[data-testid="creative-status-line"]')
+      expect(banner.text()).toContain('creative.diagnostics.codes.CONTENT_POLICY_BLOCKED.title')
+      // Generic server fallback English text is suppressed in favor of localized title.
+      expect(banner.text()).not.toContain('Request was blocked by the model safety policy')
+
+      // One click closes the banner completely without revealing oldExpiredRun or oldFailedRun.
+      await wrapper.get('[data-testid="creative-status-dismiss"]').trigger('click')
+      await nextTick()
+      expect(wrapper.find('[data-testid="creative-status-line"]').exists()).toBe(false)
+
+      // Open the parameter popover and verify outputFormat and quality use .param-chip buttons.
+      const chips = wrapper.findAll('button.composer-chip')
+      await chips[1]!.trigger('click')
+      await nextTick()
+      expect(wrapper.find('.segmented').exists()).toBe(false)
+      const paramChips = wrapper.findAll('button.param-chip').map((btn) => btn.text())
+      expect(paramChips).toContain('PNG')
+      expect(paramChips).toContain('JPEG')
+      expect(paramChips).toContain('WEBP')
     } finally {
       wrapper.unmount()
     }

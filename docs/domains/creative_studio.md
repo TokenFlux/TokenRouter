@@ -121,7 +121,7 @@ TokenRouter 创作台（Creative Studio）提供面向个人用户的图片生�
 
 - 协议映射：OpenAI/Grok 的 `generate` 走 Images 生成，`edit`/`inpaint` 走 Images 编辑；Gemini 走原生 `GenerateContent`。Responses 图片策略不阻断 Images 内部适配。
 - 分组隔离：Claude Code 专用分组不进目录，提交在创建托管 Key 与预占前返回 `CREATIVE_GROUP_FORBIDDEN`。创作台不走客户端限制回退；worker 只用任务持久化的分组与 `provider`，原组受限时停止执行。已创建任务的读取、下载与清理继续按原资源权限放行。
-- 供应商选择与混合分组：单平台路线在创建任务时记录目录对应的 `provider`；同一分组内多平台健康路线并存时，目录与新建任务将 `provider` 留空，执行期按本次 `operation`、`output_format` 与尺寸约束筛选组内兼容候选并支持跨平台同轮切号，选定实际提供商后持久化 `provider_id` 与 `provider`。迁移 278 已回填历史任务，未绑定的旧排队任务在准备时按候选能力选取。
+- 供应商选择与混合分组：单平台路线在创建任务时记录目录对应的 `provider`；同一分组内多平台健康路线并存时，目录与新建任务将 `provider` 留空，执行期按本次 `operation`、`output_format` 与尺寸约束筛选组内兼容候选（Gemini 与 Nano Banana 型号优先调度原生 `gemini` 协议以保留 `512` 档位与思考参数，耗尽后再跨协议切号），选定实际提供商后持久化 `provider_id` 与 `provider`。迁移 278 已回填历史任务，未绑定的旧排队任务在准备时按候选能力选取。
 - 价格与策略快照：策略与价格分别读取，已提交任务保留创建时的价格与资金快照，不因执行前策略复核重算历史金额。
 - 分组白名单阶段：按 `requested`、`group_mapped` 或 `upstream` 阶段检查；开启限制且名单为空时拒绝全部型号；关闭分组策略后，草稿在重新启用前保持停用。
 
@@ -239,7 +239,7 @@ worker 执行与准入顺序：
 
 | 平台 | 端点与协议 | 尺寸模式与原生参数 | 输出解析与限制 |
 | --- | --- | --- | --- |
-| `openai` | `generate` 走 `/v1/images/generations`（JSON）；`edit`/`inpaint` 走 `/v1/images/edits`（multipart，多源图 + mask） | `gpt-image-2/2.5/2.6*` 为 `custom_dimensions`（`auto` 或 16px 步进 `WxH`）；`gpt-image-1*` 与 `dall-e-2/3` 为 `pixel_presets`；支持 `output_format`（`png`/`jpeg`/`webp`/`gif`）、`output_compression`、`background`、`quality`、`dall-e-3` 的 `style` 及非 OAuth `edit`/`inpaint` 的 `input_fidelity`；仅流式端点传 `stream=true` 与 `partial_images=0` | 提取多模态 token `usage`；优先解码 Base64，否则回填下载 URL（失败 `IMAGE_DOWNLOAD_FAILED`；GIF 或图像校验失败 `INVALID_IMAGE_OUTPUT`），下载与凭据隔离见 [OpenAI 上游](../interfaces/openai_upstream.md#images_url_backfill) |
+| `openai` | `generate` 走 `/v1/images/generations`（JSON）；`edit`/`inpaint` 走 `/v1/images/edits`（multipart，多源图 + mask） | `gpt-image-2/2.5/2.6*` 为 `custom_dimensions`（`auto` 或 16px 步进 `WxH`，单边 480 至 3840、总面积 655,360 至 8,294,400 px²、长宽比上限 3:1）；`gpt-image-1*` 与 `dall-e-2/3` 为 `pixel_presets`；支持 `output_format`（`png`/`jpeg`/`webp`/`gif`）、`output_compression`、`background`、`quality`、`dall-e-3` 的 `style` 及非 OAuth `edit`/`inpaint` 的 `input_fidelity`；仅流式端点传 `stream=true` 与 `partial_images=0` | 提取多模态 token `usage`；优先解码 Base64，否则回填下载 URL（失败 `IMAGE_DOWNLOAD_FAILED`；GIF 或图像校验失败 `INVALID_IMAGE_OUTPUT`），下载与凭据隔离见 [OpenAI 上游](../interfaces/openai_upstream.md#images_url_backfill) |
 | `grok` | `generate` 走 `/v1/images/generations`；`edit` 走 JSON 格式 `/v1/images/edits` | `resolution_and_aspect`（分辨率档位 + 比例）与 `grok-imagine-image-2.0` 的 `quality`；单源图用 `image`，多源图用 `images` 数组（最多 3 张）；固定 `n=1` 与 `response_format: "b64_json"` | 提取 `usage`（若有）；识别内容安全拒绝并跳过账号健康惩罚；不支持 `inpaint` |
 | `gemini` | `generate` 与参考图 `edit` 统一走原生 `generateContent` | `resolution_and_aspect`（含 `512`/`1K`/`2K`/`4K` 与扩展长宽比）放入 `generationConfig.imageConfig`；支持思考的模型附 `thinkingConfig`（默认取目录 `default_thinking_level`）且 `includeThoughts=false`；API Key 用 `x-goog-api-key`，Vertex/OAuth 用 Bearer token | 提取 `usageMetadata` 多模态明细；取最后一个图片 part 为最终输出；精确分类 HTTP 200 下 `IMAGE_SAFETY`/`PROHIBITED_CONTENT`/`RECITATION`/`NO_IMAGE` 与纯文本拒答；不支持 `inpaint` |
 
@@ -257,7 +257,7 @@ worker 执行与准入顺序：
 | `IMAGE_DOWNLOAD_FAILED` | 上游已生成临时图片 URL 但回填下载失败 | 终止任务并释放预占，不重复调用生图 |
 | `INVALID_IMAGE_OUTPUT` | 上游返回的图片或 GIF 字节损坏、超限或无法解码 | 终止任务并释放预占，不重复调用生图 |
 
-返回前端并写入 `creative_runs.error_message` 的诊断文本先经 `ErrorPassthroughService` 规则匹配，再依次通过 `logredact` 剥离密钥、Bearer token、内部主机与 URL，拦截 HTML/原始 JSON/堆栈文本，剥离用户 `prompt` 原文及长片段回显，最终限制在 280 个 Unicode 码点以内。上游未提供安全可读原因时留空，由前端按 `error_code` 渲染本地化排障指引。
+返回前端并写入 `creative_runs.error_message` 的诊断文本先经 `ErrorPassthroughService` 规则匹配，再依次通过 `logredact` 剥离密钥、Bearer token、内部主机与 URL，拦截 HTML/原始 JSON/堆栈文本，剥离用户 `prompt` 原文及长片段回显，最终限制在 280 个 Unicode 码点以内。通用审核套话或携带上游中转渠道品牌（如 Adobe、Azure）的拦截文案统一收敛为中性默认说明，Ops 日志保留脱敏后的原始上游文本，前端按 `error_code` 渲染单语种本地化排障指引。
 
 能力边界与管理员候选：
 
@@ -270,7 +270,7 @@ worker 执行与准入顺序：
 ### 路由守卫与画布交互
 
 - 入口与守卫：`/creative` 要求登录并带 `requiresCreative` 守卫（`creative_enabled === false` 时用户跳 `/dashboard`、管理员跳 `/admin/settings`），侧栏由 `creative_enabled !== false` 控制。目录为空时提示功能关闭或分组未配置图片生成。
-- 无限画布布局：顶部居中工具条、左上设置菜单、右上历史入口三块同高浮层；底部居中输入框按当前模型的 `size_mode` 动态切换尺寸控件（`custom_dimensions` 提供快捷预设与 16px 步进对齐的自定义宽高输入，`pixel_presets` 提供离散像素尺寸，`resolution_and_aspect` 提供分辨率档位与比例），并按目录能力展示格式、压缩率、背景、画质、风格、参考图保真度与思考档位；`token` 计费分组实时显示基于提示词、参考图、尺寸与画质的动态预估价及预冻结上限说明。输入框上方提供常驻可关闭的最近失败诊断横幅（支持一键展开历史对应任务），空画布中央展示上传入口与示例提示词。
+- 无限画布布局：顶部居中工具条、左上设置菜单、右上历史入口三块同高浮层；底部居中输入框按当前模型的 `size_mode` 动态切换尺寸控件（`custom_dimensions` 提供快捷预设与 16px 步进对齐的自定义宽高输入，`pixel_presets` 提供离散像素尺寸，`resolution_and_aspect` 提供分辨率档位与比例），其余离散参数项（输出格式、背景、画质、风格、参考图保真度与思考档位）统一使用同款 `param-chip` 胶囊按钮；`token` 计费分组实时显示基于提示词、参考图、尺寸与画质的动态预估价及预冻结上限说明。输入框上方仅对当前会话内产生失败或未恢复过期的任务展示单次可关闭的失败诊断横幅（支持一键展开历史对应任务，页面打开时不回放历史旧失败记录），空画布中央展示上传入口与示例提示词。
 - 视图与拖放：空白拖拽平移；普通滚轮/双指滚动跟手平移，`ctrlKey` 触控板捏合以光标缩放，移动端原生双指以中点缩放/平移，缩放范围 `0.2` 至 `3`。图片可点选、拖动、删除；支持从系统拖入 PNG/JPEG/WebP（绕过裁剪存为源素材）或从历史拖入本地缩略图（复用已有输出素材），多图自落点斜向错开。
 - 历史侧栏与任务行：默认收起在右上角；`md` 起停靠画布右侧并将顶部工具条、空画布指南与输入框居中于左侧剩余区域；窄屏带遮罩覆盖并在导入画布后自动收起。任务行模型名下显两行提示词摘要，`failed`/`result_lost` 任务直接展示结构化失败原因分类标题，展开后呈现本地化修复建议、脱敏上游原因与一键“填入输入框修改”按钮（模型下线保留当前模型，超能力参数回默认）及成功输出导入/下载；进行中任务仅显加载态，无素材操作与取消按钮。
 - 生成输入与蒙版：文生图无需选图；图生图与局部重绘以当前选中图为源图，画布工具含上传、下载选中、框选、局部重绘画笔组与删除选中。局部重绘笔迹绘于独立 mask 画布（半透明紫色），导出为白底透明 PNG 并拉伸回源图自然尺寸。

@@ -5,7 +5,7 @@
       :meta="configuredText(reasoningCount)"
     >
       <div class="space-y-4">
-        <div class="grid gap-4 sm:grid-cols-2">
+        <div class="grid gap-4 sm:grid-cols-3">
           <div>
             <label class="input-label">{{
               t('admin.modelAttributes.fields.reasoning_options')
@@ -15,6 +15,19 @@
               :model-value="reasoningMode"
               :options="reasoningModes"
               @update:model-value="setReasoningMode(String($event))"
+            />
+          </div>
+          <div>
+            <label class="input-label">{{
+              t('admin.modelAttributes.fields.default_reasoning_effort')
+            }}</label>
+            <Select
+              :aria-label="t('admin.modelAttributes.fields.default_reasoning_effort')"
+              :model-value="modelValue.default_reasoning_effort ?? ''"
+              :options="defaultEffortOptions"
+              @update:model-value="
+                set('default_reasoning_effort', $event === '' ? undefined : String($event))
+              "
             />
           </div>
           <div>
@@ -141,43 +154,156 @@
       :meta="configuredText(Object.keys(modelValue.media ?? {}).length)"
     >
       <p class="input-hint mb-4">{{ t('admin.modelAttributes.listHint') }}</p>
-      <div class="grid gap-4 sm:grid-cols-2">
-        <div v-for="field in mediaListFields" :key="field">
-          <label class="input-label" :for="`${uid}-${field}`">{{
-            t(`admin.modelAttributes.mediaFields.${field}`)
-          }}</label>
-          <ModelAttributeListInput
-            :id="`${uid}-${field}`"
-            :model-value="modelValue.media?.[field]"
-            :placeholder="t('admin.modelAttributes.inherit')"
-            @update:model-value="setMedia(field, $event)"
-          />
+      <div class="space-y-4">
+        <fieldset class="space-y-2 rounded-control border border-gray-200 p-3 dark:border-dark-600">
+          <legend class="px-1 text-sm font-medium">
+            {{ t('admin.modelAttributes.mediaFields.image_operations') }}
+          </legend>
+          <label class="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              class="rounded-compact"
+              :checked="modelValue.media?.image_operations === undefined"
+              @change="setMedia('image_operations', checked($event) ? undefined : [])"
+            />
+            {{ inheritText(inheritedImageOperationsText) }}
+          </label>
+          <div v-if="modelValue.media?.image_operations !== undefined" class="flex flex-wrap gap-3">
+            <label v-for="op in imageOperations" :key="op" class="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                class="rounded-compact"
+                :checked="modelValue.media?.image_operations?.includes(op)"
+                @change="toggleImageOperation(op, checked($event))"
+              />
+              {{ imageOperationLabel(op) }}
+            </label>
+          </div>
+        </fieldset>
+
+        <div class="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label class="input-label">{{
+              t('admin.modelAttributes.mediaFields.image_size_mode')
+            }}</label>
+            <Select
+              :aria-label="t('admin.modelAttributes.mediaFields.image_size_mode')"
+              :model-value="modelValue.media?.image_size_mode ?? ''"
+              :options="imageSizeModeOptions"
+              @update:model-value="
+                setMedia(
+                  'image_size_mode',
+                  $event === ''
+                    ? undefined
+                    : ($event as NonNullable<MediaCapabilities['image_size_mode']>),
+                )
+              "
+            />
+          </div>
+          <div>
+            <label class="input-label">{{
+              t('admin.modelAttributes.mediaFields.custom_size')
+            }}</label>
+            <Select
+              :aria-label="t('admin.modelAttributes.mediaFields.custom_size')"
+              :model-value="modelValue.media?.custom_size === undefined ? 'inherit' : 'custom'"
+              :options="overrideModes"
+              @update:model-value="setMedia('custom_size', $event === 'inherit' ? undefined : {})"
+            />
+          </div>
         </div>
-        <div>
-          <label class="input-label">{{
-            t('admin.modelAttributes.mediaFields.input_fidelity')
-          }}</label>
-          <Select
-            :aria-label="t('admin.modelAttributes.mediaFields.input_fidelity')"
-            :model-value="String(modelValue.media?.input_fidelity ?? '')"
-            :options="booleanModes"
-            @update:model-value="
-              setMedia('input_fidelity', $event === '' ? undefined : $event === 'true')
-            "
-          />
+
+        <SettingsSubpanel v-if="modelValue.media?.custom_size !== undefined" class="space-y-4">
+          <label class="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              class="rounded-compact"
+              :checked="Boolean(modelValue.media.custom_size.allow_auto)"
+              @change="setCustomSize('allow_auto', checked($event))"
+            />
+            {{ t('admin.modelAttributes.customSizeFields.allow_auto') }}
+          </label>
+          <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <label v-for="field in customImageSizeLimitFields" :key="field">
+              <span class="input-label">{{
+                t(`admin.modelAttributes.customSizeFields.${field}`)
+              }}</span>
+              <input
+                class="input"
+                type="number"
+                min="0"
+                :step="field === 'max_aspect_ratio' ? 'any' : '1'"
+                :value="modelValue.media.custom_size[field] ?? ''"
+                :placeholder="
+                  inheritText(
+                    inherited?.media?.custom_size?.[field] === undefined
+                      ? undefined
+                      : String(inherited.media.custom_size[field]),
+                  )
+                "
+                @input="setCustomSize(field, numberValue($event))"
+              />
+            </label>
+          </div>
+        </SettingsSubpanel>
+
+        <div class="grid gap-4 sm:grid-cols-2">
+          <div v-for="field in mediaListFields" :key="field">
+            <label class="input-label" :for="`${uid}-${field}`">{{
+              t(`admin.modelAttributes.mediaFields.${field}`)
+            }}</label>
+            <ModelAttributeListInput
+              :id="`${uid}-${field}`"
+              :model-value="modelValue.media?.[field]"
+              :placeholder="inheritText(inherited?.media?.[field]?.join(', ') || undefined)"
+              @update:model-value="setMedia(field, $event)"
+            />
+          </div>
+          <div>
+            <label class="input-label">{{
+              t('admin.modelAttributes.mediaFields.input_fidelity')
+            }}</label>
+            <Select
+              :aria-label="t('admin.modelAttributes.mediaFields.input_fidelity')"
+              :model-value="String(modelValue.media?.input_fidelity ?? '')"
+              :options="mediaBooleanOptions('input_fidelity')"
+              @update:model-value="
+                setMedia('input_fidelity', $event === '' ? undefined : $event === 'true')
+              "
+            />
+          </div>
+          <div>
+            <label class="input-label">{{
+              t('admin.modelAttributes.mediaFields.output_compression')
+            }}</label>
+            <Select
+              :aria-label="t('admin.modelAttributes.mediaFields.output_compression')"
+              :model-value="String(modelValue.media?.output_compression ?? '')"
+              :options="mediaBooleanOptions('output_compression')"
+              @update:model-value="
+                setMedia('output_compression', $event === '' ? undefined : $event === 'true')
+              "
+            />
+          </div>
+          <label v-for="field in mediaLimitFields" :key="field">
+            <span class="input-label">{{ t(`admin.modelAttributes.mediaFields.${field}`) }}</span>
+            <input
+              class="input"
+              type="number"
+              min="0"
+              step="1"
+              :value="modelValue.media?.[field] ?? ''"
+              :placeholder="
+                inheritText(
+                  inherited?.media?.[field] === undefined
+                    ? undefined
+                    : String(inherited.media[field]),
+                )
+              "
+              @input="setMedia(field, numberValue($event))"
+            />
+          </label>
         </div>
-        <label v-for="field in mediaLimitFields" :key="field">
-          <span class="input-label">{{ t(`admin.modelAttributes.mediaFields.${field}`) }}</span>
-          <input
-            class="input"
-            type="number"
-            min="0"
-            step="1"
-            :value="modelValue.media?.[field] ?? ''"
-            :placeholder="t('admin.modelAttributes.inherit')"
-            @input="setMedia(field, numberValue($event))"
-          />
-        </label>
       </div>
     </ModelAttributeDisclosure>
   </div>
@@ -192,10 +318,15 @@ import ModelAttributeDisclosure from './ModelAttributeDisclosure.vue'
 import ModelAttributeListInput from './ModelAttributeListInput.vue'
 import {
   conditionalCapabilities,
+  customImageSizeLimitFields,
+  defaultReasoningEfforts,
+  imageOperations,
+  imageSizeModes,
   mediaLimitFields,
   mediaListFields,
   reasoningEfforts,
   type ConditionalCapability,
+  type CustomImageSizeCapabilities,
   type MediaCapabilities,
   type ModelAttributes,
   type ParameterCondition,
@@ -216,15 +347,17 @@ import {
 // props supplies parent-owned editor values and display controls consumed by the fields below.
 const props = defineProps<{
   // modelValue contains configured model capabilities. Missing keys inherit values, while an
-  // empty reasoning-options array represents an explicitly unadjustable model.
+  // empty reasoning-options or image-operations array represents an explicit cleared list.
   modelValue: ModelAttributes
+  // inherited supplies optional resolved reference attributes for inheritance labels.
+  inherited?: ModelAttributes
 }>()
 // emit forwards typed edits and actions to the parent that owns the displayed draft.
 const emit = defineEmits<{
   'update:modelValue': [ModelAttributes] // replacement parent-owned field value
 }>()
 // t resolves the current locale messages used by labels, validation, and action notifications.
-const { t } = useI18n()
+const { t, te } = useI18n()
 // uid namespaces generated field identifiers, while effortChoices includes the vendor-default
 // null alongside supported named reasoning levels.
 const uid = useId()
@@ -251,11 +384,30 @@ const overrideModes = computed(() => [
   { value: 'inherit', label: t('admin.modelAttributes.inherit') },
   { value: 'custom', label: t('admin.modelAttributes.custom') },
 ])
-const booleanModes = computed(() => [
-  { value: '', label: t('admin.modelAttributes.inherit') },
-  { value: 'true', label: t('admin.modelAttributes.supported') },
-  { value: 'false', label: t('admin.modelAttributes.unsupported') },
+const defaultEffortOptions = computed(() => [
+  { value: '', label: inheritText(props.inherited?.default_reasoning_effort) },
+  ...defaultReasoningEfforts.map((effort) => ({ value: effort, label: effort })),
 ])
+const imageSizeModeOptions = computed(() => {
+  const inheritedMode = props.inherited?.media?.image_size_mode
+  return [
+    {
+      value: '',
+      label: inheritText(inheritedMode ? imageSizeModeLabel(inheritedMode) : undefined),
+    },
+    ...imageSizeModes.map((mode) => ({
+      value: mode,
+      label: imageSizeModeLabel(mode),
+    })),
+  ]
+})
+const inheritedImageOperationsText = computed(() => {
+  const values = props.inherited?.media?.image_operations
+  if (values === undefined) return undefined
+  return values.length
+    ? values.map(imageOperationLabel).join(' / ')
+    : t('admin.modelAttributes.none')
+})
 const thinkingStates = computed(() => [
   { value: '', label: t('admin.modelAttributes.anyState') },
   { value: 'true', label: t('admin.modelAttributes.thinkingOn') },
@@ -283,10 +435,43 @@ const budget = computed(() =>
 )
 const reasoningCount = computed(
   () =>
-    (['reasoning_options', 'interleaved', 'conditions'] as const).filter(
-      (key) => props.modelValue[key] !== undefined,
-    ).length,
+    (
+      ['reasoning_options', 'default_reasoning_effort', 'interleaved', 'conditions'] as const
+    ).filter((key) => props.modelValue[key] !== undefined).length,
 )
+
+// inheritText formats an inheritance choice with an optional resolved reference value.
+function inheritText(value: string | undefined) {
+  return value === undefined
+    ? t('admin.modelAttributes.inherit')
+    : t('admin.modelAttributes.inheritValue', { value })
+}
+// imageOperationLabel translates a known image operation identifier for checkbox and inheritance labels.
+function imageOperationLabel(op: string) {
+  const key = `admin.modelAttributes.imageOperations.${op}`
+  return te(key) ? t(key) : op
+}
+// imageSizeModeLabel translates a known image size mode identifier for selector options.
+function imageSizeModeLabel(mode: string) {
+  const key = `admin.modelAttributes.imageSizeModes.${mode}`
+  return te(key) ? t(key) : mode
+}
+// mediaBooleanOptions builds inheritance and explicit boolean choices for a media flag field.
+function mediaBooleanOptions(field: 'input_fidelity' | 'output_compression') {
+  const inheritedValue = props.inherited?.media?.[field]
+  return [
+    {
+      value: '',
+      label: inheritText(
+        inheritedValue === undefined
+          ? undefined
+          : t(`admin.modelAttributes.${inheritedValue ? 'supported' : 'unsupported'}`),
+      ),
+    },
+    { value: 'true', label: t('admin.modelAttributes.supported') },
+    { value: 'false', label: t('admin.modelAttributes.unsupported') },
+  ]
+}
 
 // configuredText formats the number of configured override groups for a disclosure. Zero
 // returns empty text, leaving the summary area clear when no detailed values have been
@@ -398,6 +583,28 @@ function setMedia<K extends keyof MediaCapabilities>(key: K, value: MediaCapabil
   const media = { ...props.modelValue.media, [key]: value }
   if (value === undefined) delete media[key]
   set('media', Object.keys(media).length ? media : undefined)
+}
+// toggleImageOperation rebuilds media.image_operations in canonical imageOperations order while
+// retaining an explicit empty array when the final operation is unchecked.
+function toggleImageOperation(op: (typeof imageOperations)[number], enabled: boolean) {
+  const current = props.modelValue.media?.image_operations ?? []
+  setMedia(
+    'image_operations',
+    imageOperations.filter((choice) => (choice === op ? enabled : current.includes(choice))),
+  )
+}
+// setCustomSize updates one field of media.custom_size while retaining the custom_size object
+// until the override selector returns to inherit.
+function setCustomSize<K extends keyof CustomImageSizeCapabilities>(
+  key: K,
+  value: CustomImageSizeCapabilities[K],
+) {
+  const next: CustomImageSizeCapabilities = {
+    ...props.modelValue.media?.custom_size,
+    [key]: value,
+  }
+  if (value === undefined) delete next[key]
+  setMedia('custom_size', next)
 }
 // setInterleaved converts the selector value into an interleaved-reasoning override. Recognized
 // field names become field objects, true becomes the boolean capability, and every other value

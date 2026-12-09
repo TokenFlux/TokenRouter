@@ -41,7 +41,7 @@ export default {
         step_mismatch: '宽高须为 {step} 像素的整数倍（失焦后自动对齐）。',
         width_out_of_range: '宽度须在 {min} 至 {max} px 之间。',
         height_out_of_range: '高度须在 {min} 至 {max} px 之间。',
-        min_pixels: '总像素面积不能低于 {min}。',
+        min_pixels: '总像素面积不能低于 {min}（1:1 正方形最小为 {square} × {square}）。',
         max_pixels: '总像素面积不能超过 {max}。',
         aspect_ratio: '长宽比不能超过 {max}:1。',
       },

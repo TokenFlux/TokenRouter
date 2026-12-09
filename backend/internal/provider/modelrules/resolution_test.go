@@ -409,7 +409,7 @@ func TestCatalogMediaPrecedenceAndCrossProtocolReference(t *testing.T) {
 
 	banana21 := view.Resolve(Target{Platform: "gemini", ProviderType: "apikey", Model: "gemini-nano-banana-2.1"}, modelcatalog.Attributes{})
 	require.Equal(t, "medium", banana21.Attributes.DefaultEffort())
-	require.Equal(t, []string{"512", "1K", "2K", "4K"}, banana21.Attributes.Media.ImageSizes)
+	require.Equal(t, []string{"1K", "2K", "4K"}, banana21.Attributes.Media.ImageSizes)
 	require.Equal(t, "local_supplement", banana21.Sources["media.image_sizes"])
 
 	// Cross-protocol OpenAI relay referencing a Gemini image model inherits its

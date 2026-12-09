@@ -160,4 +160,12 @@ func TestBuildGeminiGrokAndOutputDecoding(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, outputs, 1)
 	require.Equal(t, pngBytes, outputs[0].Bytes)
+
+	// OpenAI-compatible relays serving resolution_and_aspect models (such as
+	// Nano Banana 2 at 512 tier) must receive 512-scale dimensions instead of 1024x1024.
+	require.Equal(t, "512x512", ResolveOpenAIWireSize("512", "1:1", "Nano Banana 2"))
+	require.Equal(t, "512x288", ResolveOpenAIWireSize("512", "16:9", "Nano Banana 2"))
+	require.Equal(t, "2048x2048", ResolveOpenAIWireSize("2K", "1:1", "Nano Banana 2"))
+	require.Equal(t, "4096x4096", ResolveOpenAIWireSize("4K", "1:1", "Nano Banana 2"))
+	require.Equal(t, "2880x2880", ResolveOpenAIWireSize("4K", "1:1", "gpt-image-2"))
 }

@@ -222,7 +222,6 @@
         ],
         "image_size_mode": "resolution_and_aspect",
         "image_sizes": [
-          "512",
           "1K",
           "2K",
           "4K"
@@ -664,11 +663,11 @@
         "custom_size": {
           "allow_auto": true,
           "step": 16,
-          "min_width": 256,
+          "min_width": 480,
           "max_width": 3840,
-          "min_height": 256,
+          "min_height": 480,
           "max_height": 3840,
-          "min_pixels": 65536,
+          "min_pixels": 655360,
           "max_pixels": 8294400,
           "max_aspect_ratio": 3
         },
@@ -721,11 +720,11 @@
         "custom_size": {
           "allow_auto": true,
           "step": 16,
-          "min_width": 256,
+          "min_width": 480,
           "max_width": 3840,
-          "min_height": 256,
+          "min_height": 480,
           "max_height": 3840,
-          "min_pixels": 65536,
+          "min_pixels": 655360,
           "max_pixels": 8294400,
           "max_aspect_ratio": 3
         },
@@ -778,11 +777,11 @@
         "custom_size": {
           "allow_auto": true,
           "step": 16,
-          "min_width": 256,
+          "min_width": 480,
           "max_width": 3840,
-          "min_height": 256,
+          "min_height": 480,
           "max_height": 3840,
-          "min_pixels": 65536,
+          "min_pixels": 655360,
           "max_pixels": 8294400,
           "max_aspect_ratio": 3
         },
@@ -1109,11 +1108,11 @@
         "custom_size": {
           "allow_auto": true,
           "step": 16,
-          "min_width": 256,
+          "min_width": 480,
           "max_width": 3840,
-          "min_height": 256,
+          "min_height": 480,
           "max_height": 3840,
-          "min_pixels": 65536,
+          "min_pixels": 655360,
           "max_pixels": 8294400,
           "max_aspect_ratio": 3
         },
@@ -1180,11 +1179,11 @@
         "custom_size": {
           "allow_auto": true,
           "step": 16,
-          "min_width": 256,
+          "min_width": 480,
           "max_width": 3840,
-          "min_height": 256,
+          "min_height": 480,
           "max_height": 3840,
-          "min_pixels": 65536,
+          "min_pixels": 655360,
           "max_pixels": 8294400,
           "max_aspect_ratio": 3
         },
@@ -1254,11 +1253,11 @@
         "custom_size": {
           "allow_auto": true,
           "step": 16,
-          "min_width": 256,
+          "min_width": 480,
           "max_width": 3840,
-          "min_height": 256,
+          "min_height": 480,
           "max_height": 3840,
-          "min_pixels": 65536,
+          "min_pixels": 655360,
           "max_pixels": 8294400,
           "max_aspect_ratio": 3
         },
@@ -1328,11 +1327,11 @@
         "custom_size": {
           "allow_auto": true,
           "step": 16,
-          "min_width": 256,
+          "min_width": 480,
           "max_width": 3840,
-          "min_height": 256,
+          "min_height": 480,
           "max_height": 3840,
-          "min_pixels": 65536,
+          "min_pixels": 655360,
           "max_pixels": 8294400,
           "max_aspect_ratio": 3
         },

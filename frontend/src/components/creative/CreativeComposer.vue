@@ -309,15 +309,7 @@
               <template v-for="group in leadingParamGroups" v-else :key="group.key">
                 <div>
                   <p class="param-label">{{ group.label }}</p>
-                  <SettingsSegmented
-                    v-if="group.options.length <= SEGMENTED_MAX_OPTIONS"
-                    :model-value="group.value"
-                    :options="group.options"
-                    :ariaLabel="group.label"
-                    block
-                    @update:model-value="(value) => selectParam(group, value)"
-                  />
-                  <div v-else class="flex flex-wrap gap-1.5">
+                  <div class="flex flex-wrap gap-1.5">
                     <button
                       v-for="option in group.options"
                       :key="option.value"
@@ -333,19 +325,7 @@
               </template>
               <div v-if="studio.outputFormatOptions.value.length > 1">
                 <p class="param-label">{{ t('creative.panel.outputFormat') }}</p>
-                <SettingsSegmented
-                  v-if="studio.outputFormatOptions.value.length <= SEGMENTED_MAX_OPTIONS"
-                  v-model="studio.outputFormat.value"
-                  :options="
-                    studio.outputFormatOptions.value.map((value) => ({
-                      value,
-                      label: value.toUpperCase(),
-                    }))
-                  "
-                  :ariaLabel="t('creative.panel.outputFormat')"
-                  block
-                />
-                <div v-else class="flex flex-wrap gap-1.5">
+                <div class="flex flex-wrap gap-1.5">
                   <button
                     v-for="format in studio.outputFormatOptions.value"
                     :key="format"
@@ -448,15 +428,7 @@
               <template v-for="group in trailingParamGroups" :key="group.key">
                 <div>
                   <p class="param-label">{{ group.label }}</p>
-                  <SettingsSegmented
-                    v-if="group.options.length <= SEGMENTED_MAX_OPTIONS"
-                    :model-value="group.value"
-                    :options="group.options"
-                    :ariaLabel="group.label"
-                    block
-                    @update:model-value="(value) => selectParam(group, value)"
-                  />
-                  <div v-else class="flex flex-wrap gap-1.5">
+                  <div class="flex flex-wrap gap-1.5">
                     <button
                       v-for="option in group.options"
                       :key="option.value"
@@ -601,7 +573,6 @@ import { onClickOutside, useEventListener } from '@vueuse/core'
 import Collapse from '@/components/common/Collapse.vue'
 import MotionTransition from '@/components/common/MotionTransition.vue'
 import ModelIcon from '@/components/common/ModelIcon.vue'
-import SettingsSegmented from '@/components/common/settings/SettingsSegmented.vue'
 import Icon from '@/components/icons/Icon.vue'
 import type { IconName } from '@/components/icons/registry'
 import { useAppStore } from '@/stores/app'
@@ -617,8 +588,10 @@ import {
 import {
   DEFAULT_CUSTOM_SIZE_SPEC,
   KNOWN_CREATIVE_DIAGNOSTIC_CODES,
+  formatCreativeDiagnosticDetail,
   formatPixelPresetLabel,
   parsePixelDimensions,
+  resolveEffectiveDiagnosticCode,
 } from '@/utils/creativePricingAndGeometry'
 import { formatCreativeRunElapsed } from '@/utils/creativeRunTime'
 
@@ -630,12 +603,12 @@ import { formatCreativeRunElapsed } from '@/utils/creativeRunTime'
  * positioned within the composer, with narrow layouts clamped against the
  * viewport.
  *
- * One status line prioritizes explicit errors, briefly visible failed terminal
- * results, missing canvas input, and active task progress. Active tasks are
- * selected from history so another running request remains visible after the
- * most recently submitted task completes. Separate timers control elapsed-time
- * updates and terminal feedback, and both are cleared when the component
- * unmounts.
+ * One status line prioritizes explicit errors, active-session failure banners,
+ * brief cancellation feedback, missing canvas input, and active task progress.
+ * Active tasks are selected from history so another running request remains
+ * visible after the most recently submitted task completes. Separate timers
+ * control elapsed-time updates and cancellation feedback, and both are cleared
+ * when the component unmounts.
  */
 
 /**
@@ -777,10 +750,14 @@ const dimensionValidationMessage = computed(() => {
         min: s.min_height,
         max: s.max_height,
       })
-    case 'min_pixels':
+    case 'min_pixels': {
+      const step = Math.max(1, s.step)
+      const square = Math.ceil(Math.sqrt(s.min_pixels) / step) * step
       return t('creative.panel.dimensionBounds.min_pixels', {
         min: s.min_pixels.toLocaleString(),
+        square,
       })
+    }
     case 'max_pixels':
       return t('creative.panel.dimensionBounds.max_pixels', {
         max: s.max_pixels.toLocaleString(),
@@ -793,11 +770,10 @@ const dimensionValidationMessage = computed(() => {
 })
 
 /**
- * TEXTAREA_MAX_HEIGHT, SEGMENTED_MAX_OPTIONS, and TERMINAL_STATUS_VISIBLE_MS
- * bound prompt expansion, choice layout, and temporary failure feedback.
+ * TEXTAREA_MAX_HEIGHT and TERMINAL_STATUS_VISIBLE_MS bound prompt expansion
+ * and temporary cancellation feedback.
  */
 const TEXTAREA_MAX_HEIGHT = 160
-const SEGMENTED_MAX_OPTIONS = 5
 const TERMINAL_STATUS_VISIBLE_MS = 5000
 
 /**
@@ -907,44 +883,19 @@ const activeRun = computed(
 )
 
 /**
- * persistentFailedRun locates the most recent failed or result_lost run not yet
- * dismissed by the user so diagnostic messages do not vanish automatically.
- */
-const persistentFailedRun = computed<CreativeRun | null>(() => {
-  const current = studio.currentRun.value
-  if (
-    current &&
-    (current.status === 'failed' || current.status === 'result_lost') &&
-    !studio.dismissedFailureRunIds.value.has(current.id)
-  ) {
-    return current
-  }
-  return (
-    studio.runHistory.value.find(
-      (run) =>
-        (run.status === 'failed' || run.status === 'result_lost') &&
-        !studio.dismissedFailureRunIds.value.has(run.id),
-    ) ?? null
-  )
-})
-
-/**
  * diagnosticTitle resolves the localized error category heading for a failed or
  * expired creative run.
  */
 function diagnosticTitle(run: CreativeRun): string {
-  const code = run.error_code?.trim()
+  const code = resolveEffectiveDiagnosticCode(run.error_code, run.error_message, run.status)
   if (code && KNOWN_CREATIVE_DIAGNOSTIC_CODES.has(code)) {
     return t(`creative.diagnostics.codes.${code}.title`)
-  }
-  if (run.status === 'result_lost') {
-    return t('creative.diagnostics.codes.RESULT_EXPIRED.title')
   }
   return t(`creative.status.${run.status}`, run.status)
 }
 
 /**
- * statusLine prioritizes client errors, active submissions, persistent run
+ * statusLine prioritizes client errors, active submissions, active-session run
  * failures, brief cancellation notices, and canvas input guidance.
  */
 const statusLine = computed<StatusLine | null>(() => {
@@ -963,13 +914,19 @@ const statusLine = computed<StatusLine | null>(() => {
       text: t('creative.status.submitting'),
     }
   }
-  const failed = persistentFailedRun.value
+  const failed = studio.bannerFailedRun.value
   if (failed) {
+    const code = resolveEffectiveDiagnosticCode(
+      failed.error_code,
+      failed.error_message,
+      failed.status,
+    )
+    const detail = formatCreativeDiagnosticDetail(code, failed.error_message)
     return {
       tone: 'danger',
       icon: 'exclamationCircle',
       text: diagnosticTitle(failed),
-      detail: failed.error_message,
+      detail: detail || undefined,
       runId: failed.id,
       dismissable: true,
     }
@@ -1001,15 +958,15 @@ const statusLine = computed<StatusLine | null>(() => {
 
 /**
  * dismissStatusLine clears either the transient submission error or the
- * persistent terminal failure banner shown in the status bar.
+ * active-session failure banner shown in the status bar.
  */
 function dismissStatusLine(): void {
   if (studio.error.value) {
     studio.error.value = ''
     return
   }
-  if (persistentFailedRun.value) {
-    studio.dismissRunFailure(persistentFailedRun.value.id)
+  if (studio.bannerFailedRun.value) {
+    studio.dismissRunFailure(studio.bannerFailedRun.value.id)
   }
 }
 
@@ -1280,15 +1237,6 @@ function pixelRatioPreviewStyle(preset: string): {
   const parsed = parsePixelDimensions(preset)
   if (!parsed) return { width: '14px', height: '14px' }
   return ratioPreviewStyle(`${parsed.width}:${parsed.height}`)
-}
-
-/**
- * selectParam forwards string values from a generic segmented control to its
- * parameter group. Other values are ignored so this adapter cannot write a
- * nonstring into generation form state.
- */
-function selectParam(group: ParamGroup, value: unknown): void {
-  if (typeof value === 'string') group.select(value)
 }
 
 /**

@@ -31,9 +31,10 @@ import (
 
 // ResolveOpenAIWireSize converts a saved creative image_size and aspect_ratio
 // into an OpenAI wire size parameter. Explicit "auto" and positive
-// "WIDTHxHEIGHT" tokens pass through verbatim; legacy tier tokens ("512", "1K",
-// "2K", "4K") use backward-compatible orientation mapping for pre-upgrade tasks.
-func ResolveOpenAIWireSize(imageSize, aspectRatio string) string {
+// "WIDTHxHEIGHT" tokens pass through verbatim; resolution tiers ("512", "1K",
+// "2K", "4K") used by resolution_and_aspect models on OpenAI-compatible relays
+// or pre-upgrade queued tasks scale proportionally to 16-pixel multiples.
+func ResolveOpenAIWireSize(imageSize, aspectRatio string, upstreamModels ...string) string {
 	trimmed := strings.TrimSpace(imageSize)
 	if strings.EqualFold(trimmed, "auto") {
 		return "auto"
@@ -41,34 +42,84 @@ func ResolveOpenAIWireSize(imageSize, aspectRatio string) string {
 	if w, h, ok := creative.ParsePixelDimensions(trimmed); ok {
 		return creative.FormatPixelDimensions(w, h)
 	}
-	tier := pricing.NormalizeImageBillingTierOrDefault(trimmed)
+	var upstreamModel string
+	if len(upstreamModels) > 0 {
+		upstreamModel = strings.ToLower(strings.TrimSpace(upstreamModels[0]))
+	}
 	ratio := strings.TrimSpace(aspectRatio)
-	if tier == pricing.ImageBillingSize4K {
+	isGPTImage1 := strings.HasPrefix(upstreamModel, "gpt-image-1") || strings.HasPrefix(upstreamModel, "openai/gpt-image-1") || strings.Contains(upstreamModel, "chatgpt-image")
+	isGPTImage2 := strings.HasPrefix(upstreamModel, "gpt-image-2") || strings.HasPrefix(upstreamModel, "openai/gpt-image-2")
+
+	if strings.EqualFold(trimmed, "512") {
+		return formatProportionalTierDimensions(512, ratio)
+	}
+	tier := pricing.NormalizeImageBillingTierOrDefault(trimmed)
+	if isGPTImage1 {
 		switch ratio {
-		case "16:9":
-			return "3840x2160"
-		case "9:16":
-			return "2160x3840"
-		case "4:3":
-			return "3264x2448"
-		case "3:4":
-			return "2448x3264"
+		case "16:9", "3:2", "4:3", "2:1", "19.5:9", "20:9":
+			return "1536x1024"
+		case "9:16", "3:4", "2:3", "1:2", "9:19.5", "9:20":
+			return "1024x1536"
 		default:
-			return "2880x2880"
+			return "1024x1024"
 		}
 	}
-	base := 1024
-	if tier != pricing.ImageBillingSize1K && !strings.EqualFold(trimmed, "512") {
-		base = 1536
-	}
-	switch ratio {
-	case "16:9", "3:2", "4:3", "2:1", "19.5:9", "20:9":
-		return fmt.Sprintf("%dx%d", base+base/2, base)
-	case "9:16", "3:4", "2:3", "1:2", "9:19.5", "9:20":
-		return fmt.Sprintf("%dx%d", base, base+base/2)
+	switch tier {
+	case pricing.ImageBillingSize4K:
+		if isGPTImage2 {
+			switch ratio {
+			case "16:9":
+				return "3840x2160"
+			case "9:16":
+				return "2160x3840"
+			case "4:3":
+				return "3264x2448"
+			case "3:4":
+				return "2448x3264"
+			default:
+				return "2880x2880"
+			}
+		}
+		return formatProportionalTierDimensions(4096, ratio)
+	case pricing.ImageBillingSize2K:
+		return formatProportionalTierDimensions(2048, ratio)
 	default:
-		return fmt.Sprintf("%dx%d", base, base)
+		return formatProportionalTierDimensions(1024, ratio)
 	}
+}
+
+// formatProportionalTierDimensions scales a resolution tier's long edge by an
+// aspect ratio ("W:H") and rounds the shorter edge to the nearest 16-pixel
+// multiple (minimum 64px). Empty, "auto", or 1:1 ratios produce a square.
+func formatProportionalTierDimensions(longEdge int, aspectRatio string) string {
+	ratio := strings.TrimSpace(aspectRatio)
+	if ratio == "" || strings.EqualFold(ratio, "auto") || ratio == "1:1" {
+		return fmt.Sprintf("%dx%d", longEdge, longEdge)
+	}
+	rw, rh, ok := parseAspectRatioPair(ratio)
+	if !ok || rw == rh {
+		return fmt.Sprintf("%dx%d", longEdge, longEdge)
+	}
+	if rw > rh {
+		shortEdge := max(64, int((float64(longEdge)*rh/rw)+8)/16*16)
+		return fmt.Sprintf("%dx%d", longEdge, shortEdge)
+	}
+	shortEdge := max(64, int((float64(longEdge)*rw/rh)+8)/16*16)
+	return fmt.Sprintf("%dx%d", shortEdge, longEdge)
+}
+
+// parseAspectRatioPair parses positive numeric "W:H" ratios such as "16:9" or "19.5:9".
+func parseAspectRatioPair(raw string) (float64, float64, bool) {
+	left, right, ok := strings.Cut(strings.TrimSpace(raw), ":")
+	if !ok {
+		return 0, 0, false
+	}
+	w, errW := strconv.ParseFloat(strings.TrimSpace(left), 64)
+	h, errH := strconv.ParseFloat(strings.TrimSpace(right), 64)
+	if errW != nil || errH != nil || w <= 0 || h <= 0 {
+		return 0, 0, false
+	}
+	return w, h, true
 }
 
 // UsesOpenAILegacyResponseFormat reports whether model belongs to the DALL-E
@@ -102,7 +153,7 @@ func BuildOpenAIRequest(run creative.CreativeRun, payload creative.CreativeRunPa
 	if aspectRatio == "" {
 		aspectRatio = run.AspectRatio
 	}
-	wireSize := ResolveOpenAIWireSize(imageSize, aspectRatio)
+	wireSize := ResolveOpenAIWireSize(imageSize, aspectRatio, upstreamModel)
 	outputFormat := ResolveRequestedOutputFormat(run, payload)
 	legacyDallE := UsesOpenAILegacyResponseFormat(upstreamModel)
 

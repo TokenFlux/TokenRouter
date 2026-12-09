@@ -401,7 +401,8 @@ func TestValidateCreateParamsCustomDimensionsAndNativeControls(t *testing.T) {
 
 	for _, bad := range [][2]int{
 		{1000, 1024}, // non-16-pixel step
-		{128, 128},   // below min edge
+		{256, 256},   // below 480 min edge and 655,360 min pixel area
+		{800, 800},   // 640,000 px below 655,360 min pixel area
 		{3200, 1024}, // exceeds 3:1 aspect ratio
 		{3840, 3840}, // exceeds 8,294,400 max pixel area
 	} {

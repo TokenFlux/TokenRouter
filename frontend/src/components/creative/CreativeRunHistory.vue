@@ -383,7 +383,11 @@ import { saveAs } from 'file-saver'
 import Icon from '@/components/icons/Icon.vue'
 import { CREATIVE_RUN_TERMINAL_STATUSES, type CreativeRun } from '@/api/creative'
 import { formatDateTime, formatRelativeTime, formatTokens } from '@/utils/format'
-import { KNOWN_CREATIVE_DIAGNOSTIC_CODES } from '@/utils/creativePricingAndGeometry'
+import {
+  KNOWN_CREATIVE_DIAGNOSTIC_CODES,
+  formatCreativeDiagnosticDetail,
+  resolveEffectiveDiagnosticCode,
+} from '@/utils/creativePricingAndGeometry'
 import { creativeTimestampToMs, formatCreativeRunElapsed } from '@/utils/creativeRunTime'
 import { outputAssetKey, type LocalAsset, type LocalRunParams } from '@/utils/creativeLocalStore'
 import { CREATIVE_OUTPUT_DRAG_MIME, serializeCreativeOutputDrag } from '@/utils/creativeDrag'
@@ -802,23 +806,31 @@ function hasTokenUsage(run: CreativeRun): boolean {
 }
 
 /**
- * effectiveErrorCode extracts the run-level or first output-level diagnostic code.
+ * rawDiagnosticMessage extracts the first nonempty run or output failure text
+ * before server-fallback suppression is applied.
  */
-function effectiveErrorCode(run: CreativeRun): string {
-  const direct = run.error_code?.trim()
-  if (direct) return direct
-  const outputCode = run.outputs?.find((o) => o.error_code?.trim())?.error_code?.trim()
-  if (outputCode) return outputCode
-  return run.status === 'result_lost' ? 'RESULT_EXPIRED' : ''
-}
-
-/**
- * diagnosticDetail returns the sanitized server failure message for display.
- */
-function diagnosticDetail(run: CreativeRun): string {
+function rawDiagnosticMessage(run: CreativeRun): string {
   const direct = run.error_message?.trim()
   if (direct) return direct
   return run.outputs?.find((o) => o.error_message?.trim())?.error_message?.trim() ?? ''
+}
+
+/**
+ * effectiveErrorCode extracts the run-level or first output-level diagnostic
+ * code and normalizes legacy generic moderation classifications.
+ */
+function effectiveErrorCode(run: CreativeRun): string {
+  const direct = run.error_code?.trim()
+  const outputCode = run.outputs?.find((o) => o.error_code?.trim())?.error_code?.trim()
+  return resolveEffectiveDiagnosticCode(direct || outputCode, rawDiagnosticMessage(run), run.status)
+}
+
+/**
+ * diagnosticDetail returns specific sanitized failure text while omitting
+ * generic server fallback strings that duplicate localized diagnostic hints.
+ */
+function diagnosticDetail(run: CreativeRun): string {
+  return formatCreativeDiagnosticDetail(effectiveErrorCode(run), rawDiagnosticMessage(run))
 }
 
 /**

@@ -4,9 +4,11 @@ import {
   classifyImageBillingTier,
   estimateCreativeCostUSD,
   estimateCreativeTokenBuckets,
+  formatCreativeDiagnosticDetail,
   formatDimensionRatioBadge,
   formatPixelPresetLabel,
   parsePixelDimensions,
+  resolveEffectiveDiagnosticCode,
   resolveEffectivePricingMode,
   resolveEffectiveSizeMode,
   snapDimensionToStep,
@@ -37,11 +39,11 @@ function makeTokenModel(overrides: Partial<CreativeModelOption> = {}): CreativeM
     custom_size: {
       allow_auto: true,
       step: 16,
-      min_width: 256,
+      min_width: 480,
       max_width: 3840,
-      min_height: 256,
+      min_height: 480,
       max_height: 3840,
-      min_pixels: 65536,
+      min_pixels: 655360,
       max_pixels: 8294400,
       max_aspect_ratio: 3,
     },
@@ -95,19 +97,24 @@ describe('creativePricingAndGeometry', () => {
    * validation identifies each distinct violated constraint.
    */
   it('snaps custom dimensions to 16-pixel steps and validates edge, area, and ratio bounds', () => {
-    expect(snapDimensionToStep(1001, 256, 3840, 16)).toBe(1008)
-    expect(snapDimensionToStep(120, 256, 3840, 16)).toBe(256)
-    expect(snapDimensionToStep(5000, 256, 3840, 16)).toBe(3840)
+    expect(snapDimensionToStep(1001, 480, 3840, 16)).toBe(1008)
+    expect(snapDimensionToStep(256, 480, 3840, 16)).toBe(480)
+    expect(snapDimensionToStep(5000, 480, 3840, 16)).toBe(3840)
 
     const spec = makeTokenModel().custom_size
     expect(validateCustomDimensions(2560, 1440, spec).valid).toBe(true)
+    expect(validateCustomDimensions(816, 816, spec).valid).toBe(true)
     expect(validateCustomDimensions(1000, 1024, spec)).toMatchObject({
       valid: false,
       reason: 'step_mismatch',
     })
-    expect(validateCustomDimensions(128, 1024, spec)).toMatchObject({
+    expect(validateCustomDimensions(256, 1024, spec)).toMatchObject({
       valid: false,
       reason: 'width_out_of_range',
+    })
+    expect(validateCustomDimensions(800, 800, spec)).toMatchObject({
+      valid: false,
+      reason: 'min_pixels',
     })
     expect(validateCustomDimensions(3200, 1024, spec)).toMatchObject({
       valid: false,
@@ -117,6 +124,40 @@ describe('creativePricingAndGeometry', () => {
       valid: false,
       reason: 'max_pixels',
     })
+  })
+
+  /**
+   * Server fallback diagnostic strings and supplier-branded moderation templates
+   * duplicate localized category hints, whereas specific model messages must stay visible.
+   */
+  it('normalizes legacy moderation diagnostic codes and hides redundant server fallback prose', () => {
+    const adobeSafetyMsg =
+      "内容审核未通过：您的提示词或参考图可能涉及 Adobe 内容政策不允许的元素（受版权保护的角色等）。 / Content blocked by Adobe's safety policy."
+    const normalizedCode = resolveEffectiveDiagnosticCode(
+      'COPYRIGHT_OR_RECITATION_BLOCKED',
+      adobeSafetyMsg,
+      'failed',
+    )
+    expect(normalizedCode).toBe('CONTENT_POLICY_BLOCKED')
+    expect(formatCreativeDiagnosticDetail(normalizedCode, adobeSafetyMsg)).toBe('')
+    expect(
+      formatCreativeDiagnosticDetail(
+        'CONTENT_POLICY_BLOCKED',
+        'Request was blocked by the model safety policy. Adjust sensitive descriptions or reference images and try again.',
+      ),
+    ).toBe('')
+    expect(
+      formatCreativeDiagnosticDetail(
+        'RESULT_EXPIRED',
+        'transient output expired before client acknowledgment',
+      ),
+    ).toBe('')
+    expect(
+      formatCreativeDiagnosticDetail(
+        'MODEL_NO_IMAGE_RETURNED',
+        'Model returned a text explanation without image data.',
+      ),
+    ).toBe('Model returned a text explanation without image data.')
   })
 
   /**

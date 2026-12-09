@@ -21,22 +21,25 @@ func TestValidateCustomDimensionsEnforcesStepAreaAndAspectBounds(t *testing.T) {
 	spec := &modelcatalog.CustomImageSizeCapabilities{
 		AllowAuto:      true,
 		Step:           16,
-		MinWidth:       256,
+		MinWidth:       480,
 		MaxWidth:       3840,
-		MinHeight:      256,
+		MinHeight:      480,
 		MaxHeight:      3840,
-		MinPixels:      65536,
+		MinPixels:      655360,
 		MaxPixels:      8294400,
 		MaxAspectRatio: 3,
 	}
 
 	require.NoError(t, ValidateCustomDimensions(1024, 1024, spec))
+	require.NoError(t, ValidateCustomDimensions(816, 816, spec))
+	require.NoError(t, ValidateCustomDimensions(1024, 640, spec))
 	require.NoError(t, ValidateCustomDimensions(3840, 2160, spec))
 	require.NoError(t, ValidateCustomDimensions(2160, 3840, spec))
-	require.NoError(t, ValidateCustomDimensions(1536, 512, spec))
+	require.NoError(t, ValidateCustomDimensions(1376, 480, spec))
 
 	require.ErrorContains(t, ValidateCustomDimensions(1000, 1024, spec), "multiples of 16")
-	require.ErrorContains(t, ValidateCustomDimensions(240, 1024, spec), "at least 256")
+	require.ErrorContains(t, ValidateCustomDimensions(256, 256, spec), "at least 480")
+	require.ErrorContains(t, ValidateCustomDimensions(800, 800, spec), "at least 655360")
 	require.ErrorContains(t, ValidateCustomDimensions(3840, 3840, spec), "exceeds limit 8294400")
 	require.ErrorContains(t, ValidateCustomDimensions(2048, 512, spec), "exceeds maximum 3.00:1")
 

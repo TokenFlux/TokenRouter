@@ -41,7 +41,7 @@ func TestMediaForModelRegisteredParameters(t *testing.T) {
 		{"gemini", "gemini-2.5-flash-image", "resolution_and_aspect", []string{"1K"}, 3},
 		{"gemini", "gemini-3.1-flash-lite-image", "resolution_and_aspect", []string{"1K"}, 14},
 		{"gemini", "gemini-3.1-flash-image", "resolution_and_aspect", []string{"512", "1K", "2K", "4K"}, 14},
-		{"gemini", "gemini-nano-banana-2.1", "resolution_and_aspect", []string{"512", "1K", "2K", "4K"}, 14},
+		{"gemini", "gemini-nano-banana-2.1", "resolution_and_aspect", []string{"1K", "2K", "4K"}, 14},
 		{"gemini", "gemini-3-pro-image", "resolution_and_aspect", []string{"1K", "2K", "4K"}, 14},
 		{"gemini", "gemini-3-pro-image-preview", "resolution_and_aspect", []string{"1K", "2K", "4K"}, 14},
 		{"gemini", "gemini-2.0-flash-exp-image-generation", "resolution_and_aspect", []string{"1K"}, 1},

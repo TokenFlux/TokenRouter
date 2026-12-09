@@ -1,6 +1,7 @@
 package creative
 
 import (
+	"strings"
 	"testing"
 	"unicode/utf8"
 
@@ -62,6 +63,19 @@ func TestClassifyCreativeUpstreamFailureAssignsTaxonomyAndRetryability(t *testin
 	legal451 := ClassifyCreativeUpstreamFailure(451, "", "", "Blocked by Adobe Firefly content safety policy", "", true)
 	require.Equal(t, CreativeErrorCodeContentPolicyBlocked, legal451.Code)
 	require.False(t, legal451.Retryable)
+	require.NotContains(t, strings.ToLower(legal451.Message), "adobe")
+
+	adobeRelaySafety := ClassifyCreativeUpstreamFailure(
+		400,
+		"",
+		"",
+		"内容审核未通过：您的提示词或参考图可能涉及 Adobe 内容政策不允许的元素（例如真实人物/名人肖像、暴力血腥、成人内容、受版权保护的角色或品牌等）。 / Content blocked by Adobe's safety policy — please adjust your prompt or reference image and try again.",
+		"生成一张r18图",
+		true,
+	)
+	require.Equal(t, CreativeErrorCodeContentPolicyBlocked, adobeRelaySafety.Code)
+	require.False(t, adobeRelaySafety.Retryable)
+	require.NotContains(t, strings.ToLower(adobeRelaySafety.Message), "adobe")
 
 	copyright := ClassifyCreativeUpstreamFailure(200, "IMAGE_RECITATION", "", "Protected trademark likeness", "", true)
 	require.Equal(t, CreativeErrorCodeCopyrightBlocked, copyright.Code)
