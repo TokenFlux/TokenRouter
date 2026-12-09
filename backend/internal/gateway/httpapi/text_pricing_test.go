@@ -11,16 +11,19 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -228,6 +231,403 @@ func TestChatCostGuardRejectsBeforeForward(t *testing.T) {
 			if path != "/v1/messages" {
 				require.Contains(t, recorder.Body.String(), "request_cost_limit_exceeded")
 			}
+		})
+	}
+}
+
+// TestTextPricingGroupMappedHonorsUnmappedGroupAndReferencePricing exercises
+// exact, wildcard, and reference-inherited price cards across requested,
+// group-mapped, and upstream billing sources and all text protocols. It ensures
+// an unmapped group stays on its group model instead of leaking a provider's
+// upstream mapping, while truly unpriced targets are still rejected.
+func TestTextPricingGroupMappedHonorsUnmappedGroupAndReferencePricing(t *testing.T) {
+	exactInput, exactOutput := 3e-7, 9e-7
+	calculator := testkit.Calculator(nil, map[string]*pricing.ModelPricing{
+		"meta/muse-ember-1.1": {InputPricePerToken: 1e-6, OutputPricePerToken: 2e-6},
+	})
+	cards := []routing.ModelPricingEntry{
+		{
+			Models:         []string{"muse-ember-1.1*"},
+			BillingMode:    routing.BillingModeToken,
+			ReferenceModel: "meta/muse-ember-1.1",
+		},
+		{
+			Models:         []string{"meta/muse-ember-1.1-free"},
+			BillingMode:    routing.BillingModeToken,
+			ReferenceModel: "meta/muse-ember-1.1",
+		},
+		{
+			Models:      []string{"muse-ember-1.1-exact"},
+			BillingMode: routing.BillingModeToken,
+			InputPrice:  &exactInput,
+			OutputPrice: &exactOutput,
+		},
+	}
+	prices := &admission.ModelPricing{Resolver: testkit.ResolverWithCards(t, calculator, cards)}
+	key := &apikey.APIKey{GroupID: testkit.GroupID()}
+	protocols := []protocol.ProtocolID{
+		protocol.ProtocolAnthropicMessages,
+		protocol.ProtocolOpenAIResponses,
+		protocol.ProtocolOpenAIChatCompletions,
+		protocol.ProtocolResponsesWebSocket,
+	}
+
+	tests := []struct {
+		name              string // billing-source and mapping scenario label
+		requested         string // model after composite prefix and key redirect
+		mapped            string // model after group mapping
+		upstream          string // provider-mapped upstream model
+		source            string // configured billing_model_source
+		wantBillingModel  string // expected billing identity chosen by preflight
+		wantPricingDenied bool   // true when preflight must reject as unpriced
+	}{
+		{
+			name:             "wildcard reference with unmapped group and provider mapping",
+			requested:        "muse-ember-1.1-free",
+			mapped:           "muse-ember-1.1-free",
+			upstream:         "meta/muse-ember-1.1:free",
+			source:           routing.BillingModelSourceGroupMapped,
+			wantBillingModel: "muse-ember-1.1-free",
+		},
+		{
+			name:             "exact card with unmapped group and provider mapping",
+			requested:        "muse-ember-1.1-exact",
+			mapped:           "muse-ember-1.1-exact",
+			upstream:         "meta/muse-ember-1.1:free",
+			source:           routing.BillingModelSourceGroupMapped,
+			wantBillingModel: "muse-ember-1.1-exact",
+		},
+		{
+			name:             "vendor-prefixed model ID with unmapped group and provider mapping",
+			requested:        "meta/muse-ember-1.1-free",
+			mapped:           "meta/muse-ember-1.1-free",
+			upstream:         "meta/muse-ember-1.1:free",
+			source:           routing.BillingModelSourceGroupMapped,
+			wantBillingModel: "meta/muse-ember-1.1-free",
+		},
+		{
+			name:             "group mapping with provider mapping under group_mapped",
+			requested:        "client-alias",
+			mapped:           "muse-ember-1.1-free",
+			upstream:         "meta/muse-ember-1.1:free",
+			source:           routing.BillingModelSourceGroupMapped,
+			wantBillingModel: "muse-ember-1.1-free",
+		},
+		{
+			name:             "requested source with unmapped group and provider mapping",
+			requested:        "muse-ember-1.1-free",
+			mapped:           "muse-ember-1.1-free",
+			upstream:         "meta/muse-ember-1.1:free",
+			source:           routing.BillingModelSourceRequested,
+			wantBillingModel: "muse-ember-1.1-free",
+		},
+		{
+			name:              "requested source rejects unpriced client alias even when group mapped to priced model",
+			requested:         "unpriced-alias",
+			mapped:            "muse-ember-1.1-free",
+			upstream:          "meta/muse-ember-1.1",
+			source:            routing.BillingModelSourceRequested,
+			wantBillingModel:  "unpriced-alias",
+			wantPricingDenied: true,
+		},
+		{
+			name:              "upstream source rejects unpriced upstream model",
+			requested:         "muse-ember-1.1-free",
+			mapped:            "muse-ember-1.1-free",
+			upstream:          "meta/muse-ember-1.1:free",
+			source:            routing.BillingModelSourceUpstream,
+			wantBillingModel:  "meta/muse-ember-1.1:free",
+			wantPricingDenied: true,
+		},
+		{
+			name:             "upstream source accepts priced upstream model",
+			requested:        "unpriced-alias",
+			mapped:           "unpriced-alias",
+			upstream:         "meta/muse-ember-1.1",
+			source:           routing.BillingModelSourceUpstream,
+			wantBillingModel: "meta/muse-ember-1.1",
+		},
+		{
+			name:              "truly unpriced model rejected under group_mapped",
+			requested:         "unpriced-model",
+			mapped:            "unpriced-model",
+			upstream:          "meta/muse-ember-1.1",
+			source:            routing.BillingModelSourceGroupMapped,
+			wantBillingModel:  "unpriced-model",
+			wantPricingDenied: true,
+		},
+	}
+
+	for _, tc := range tests {
+		for _, sourceProto := range protocols {
+			t.Run(fmt.Sprintf("%s/%s", tc.name, sourceProto), func(t *testing.T) {
+				record := &provider.Record{
+					ID:       3782,
+					Platform: provider.PlatformOpenAI,
+					Type:     "apikey",
+					Credentials: map[string]any{
+						"model_mapping": map[string]any{tc.mapped: tc.upstream},
+					},
+				}
+				mapping := routing.GroupMappingResult{
+					MappedModel:        tc.mapped,
+					Mapped:             tc.mapped != tc.requested,
+					BillingModelSource: tc.source,
+				}
+				plan := routing.Plan(routing.PlanInput{
+					GroupID:        key.GroupID,
+					ClientProtocol: sourceProto,
+					RequestedModel: tc.requested,
+					GroupMapping:   mapping,
+				})
+				ctx := requeststate.WithClientProtocol(context.Background(), sourceProto)
+				ctx = requeststate.WithRoutePlan(ctx, plan)
+				billingModel, resolved, err := ResolveTextModelPricing(
+					ctx, prices, key, gatewayprovider.NewExecutionProvider(record),
+					tc.requested, tc.mapped, nil, sourceProto,
+				)
+				require.Equal(t, tc.wantBillingModel, billingModel)
+				if tc.wantPricingDenied {
+					require.ErrorIs(t, err, admission.ErrModelPricingRejected)
+					require.ErrorIs(t, err, pricing.ErrModelPricingUnavailable)
+					require.Nil(t, resolved)
+					return
+				}
+				require.NoError(t, err)
+				require.NotNil(t, resolved)
+			})
+		}
+	}
+}
+
+// TestCompositeAndOrdinaryKeyPricingPreflightAndBillingConsistency runs
+// ordinary and composite API keys through composite prefix stripping, route
+// planning, cross-protocol Messages-to-Responses and native Responses execution,
+// and final usage billing calculation. It confirms preflight and settlement use
+// the same unprefixed group model while preserving composite client telemetry,
+// vendor prefixes inside model IDs, and unpriced-model rejection.
+func TestCompositeAndOrdinaryKeyPricingPreflightAndBillingConsistency(t *testing.T) {
+	calculator := testkit.Calculator(nil, map[string]*pricing.ModelPricing{
+		"meta/muse-ember-1.1": {InputPricePerToken: 1e-6, OutputPricePerToken: 2e-6},
+	})
+	prices := &admission.ModelPricing{
+		Resolver: testkit.ResolverWithCards(t, calculator, []routing.ModelPricingEntry{
+			{
+				Models:         []string{"muse-ember-1.1*"},
+				BillingMode:    routing.BillingModeToken,
+				ReferenceModel: "meta/muse-ember-1.1",
+			},
+			{
+				Models:         []string{"meta/muse-ember-1.1-*"},
+				BillingMode:    routing.BillingModeToken,
+				ReferenceModel: "meta/muse-ember-1.1",
+			},
+		}),
+	}
+	groupID := *testkit.GroupID()
+	group := &routing.Group{ID: groupID, Name: "Meta", RateMultiplier: 1}
+
+	cases := []struct {
+		name              string              // key, model, and protocol scenario label
+		isComposite       bool                // enable composite prefix stripping
+		prefix            string              // composite group prefix
+		clientModel       string              // raw client model in request body
+		wantInternalModel string              // unprefixed internal model for routing and billing
+		upstreamModel     string              // provider-mapped upstream model
+		sourceProtocol    protocol.ProtocolID // inbound HTTP protocol
+		wantRejected      bool                // true when unpriced model must fail preflight
+	}{
+		{
+			name:              "ordinary key messages to responses",
+			clientModel:       "muse-ember-1.1-free",
+			wantInternalModel: "muse-ember-1.1-free",
+			upstreamModel:     "meta/muse-ember-1.1:free",
+			sourceProtocol:    protocol.ProtocolAnthropicMessages,
+		},
+		{
+			name:              "composite key messages to responses",
+			isComposite:       true,
+			prefix:            "meta",
+			clientModel:       "meta/muse-ember-1.1-free",
+			wantInternalModel: "muse-ember-1.1-free",
+			upstreamModel:     "meta/muse-ember-1.1:free",
+			sourceProtocol:    protocol.ProtocolAnthropicMessages,
+		},
+		{
+			name:              "composite key same protocol responses",
+			isComposite:       true,
+			prefix:            "meta",
+			clientModel:       "meta/muse-ember-1.1-free",
+			wantInternalModel: "muse-ember-1.1-free",
+			upstreamModel:     "meta/muse-ember-1.1:free",
+			sourceProtocol:    protocol.ProtocolOpenAIResponses,
+		},
+		{
+			name:              "composite key preserves vendor prefix inside model ID",
+			isComposite:       true,
+			prefix:            "openrouter",
+			clientModel:       "openrouter/meta/muse-ember-1.1-free",
+			wantInternalModel: "meta/muse-ember-1.1-free",
+			upstreamModel:     "meta/muse-ember-1.1:free",
+			sourceProtocol:    protocol.ProtocolAnthropicMessages,
+		},
+		{
+			name:              "composite key truly unpriced model still rejected",
+			isComposite:       true,
+			prefix:            "meta",
+			clientModel:       "meta/unpriced-model",
+			wantInternalModel: "unpriced-model",
+			upstreamModel:     "meta/muse-ember-1.1",
+			sourceProtocol:    protocol.ProtocolAnthropicMessages,
+			wantRejected:      true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := "/v1/responses"
+			rawBody := fmt.Sprintf(`{"model":%q,"input":"hello"}`, tc.clientModel)
+			if tc.sourceProtocol == protocol.ProtocolAnthropicMessages {
+				path = "/v1/messages"
+				rawBody = fmt.Sprintf(`{"model":%q,"max_tokens":32,"messages":[{"role":"user","content":"hello"}]}`, tc.clientModel)
+			}
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, path, strings.NewReader(rawBody))
+			c.Request.Header.Set("Content-Type", "application/json")
+
+			key := &apikey.APIKey{ID: 11202, GroupID: &groupID, Group: group}
+			if tc.isComposite {
+				compositeKey := &apikey.APIKey{
+					ID:          11202,
+					IsComposite: true,
+					CompositeGroups: []apikey.APIKeyCompositeGroup{{
+						GroupID:          groupID,
+						Prefix:           tc.prefix,
+						NormalizedPrefix: strings.ToLower(tc.prefix),
+					}},
+				}
+				extracted, err := CompositeModelFromRequest(c.Request)
+				require.NoError(t, err)
+				require.Equal(t, tc.clientModel, extracted)
+				binding, actualModel, err := compositeKey.ResolveCompositeModel(extracted)
+				require.NoError(t, err)
+				require.Equal(t, groupID, binding.GroupID)
+				require.Equal(t, tc.wantInternalModel, actualModel)
+				require.NoError(t, RewriteCompositeRequestModel(c.Request, actualModel))
+				SetCompositeModelContext(c, extracted, actualModel)
+			}
+
+			body, err := ReadAndRestoreRequestBody(c.Request)
+			require.NoError(t, err)
+			reqModel := gjson.GetBytes(body, "model").String()
+			require.Equal(t, tc.wantInternalModel, reqModel)
+
+			mapping := routing.GroupMappingResult{
+				MappedModel:        reqModel,
+				Mapped:             false,
+				PricingConfigID:    23,
+				BillingModelSource: routing.BillingModelSourceGroupMapped,
+			}
+			ctx := requeststate.WithClientProtocol(c.Request.Context(), tc.sourceProtocol)
+			ctx = requeststate.WithRoutePlan(ctx, routing.Plan(routing.PlanInput{
+				Group:          group,
+				GroupID:        &groupID,
+				ClientProtocol: tc.sourceProtocol,
+				RequestedModel: reqModel,
+				GroupMapping:   mapping,
+			}))
+			c.Request = c.Request.WithContext(ctx)
+			c.Set("gateway_effective_key", key)
+
+			upstreamResp := fmt.Sprintf(`{"id":"resp-1","object":"response","status":"completed","model":%q,"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":1000,"output_tokens":500}}`, tc.upstreamModel)
+			upstreamContentType := "application/json"
+			if tc.sourceProtocol == protocol.ProtocolAnthropicMessages {
+				upstreamContentType = "text/event-stream"
+				upstreamResp = fmt.Sprintf(
+					"event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp-1\",\"object\":\"response\",\"status\":\"in_progress\",\"model\":%q}}\n\n"+
+						"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\n"+
+						"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":%s}\n\n",
+					tc.upstreamModel,
+					upstreamResp,
+				)
+			}
+			transport := &auxiliaryHTTPRecorder{
+				resp: &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{upstreamContentType}},
+					Body:       io.NopCloser(strings.NewReader(upstreamResp)),
+				},
+			}
+			executor := &UnifiedTextExecutor{
+				Pricing: prices,
+				OpenAI:  newResponsesFixture(responsesFixtureInputs{transport: transport}),
+			}
+			target := gatewayprovider.NewExecutionProvider(&provider.Record{
+				ID:       3782,
+				Platform: provider.PlatformOpenAI,
+				Type:     "apikey",
+				Credentials: map[string]any{
+					"api_key":                     "test-key",
+					provider.UpstreamProtocolsKey: []string{"openai_responses"},
+					"model_mapping":               map[string]any{tc.wantInternalModel: tc.upstreamModel},
+					"model_whitelist":             []string{tc.upstreamModel},
+				},
+			})
+
+			var result *forward.OpenAIResult
+			if tc.sourceProtocol == protocol.ProtocolAnthropicMessages {
+				result, err = executor.Messages(ctx, c, target, body, "", reqModel)
+			} else {
+				result, err = executor.Responses(ctx, c, target, body)
+			}
+
+			if tc.wantRejected {
+				require.ErrorIs(t, err, admission.ErrModelPricingRejected)
+				require.Nil(t, result)
+				require.Nil(t, transport.lastReq)
+				require.Equal(t, http.StatusBadRequest, recorder.Code)
+				require.Contains(t, recorder.Body.String(), admission.ModelPricingUnavailableMessage)
+				return
+			}
+
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			require.NotNil(t, transport.lastReq)
+			require.Equal(t, tc.upstreamModel, gjson.GetBytes(transport.lastBody, "model").String())
+			if tc.isComposite {
+				require.Equal(t, tc.clientModel, c.Request.Context().Value(telemetry.ClientModel))
+				require.Contains(t, recorder.Body.String(), tc.clientModel)
+			}
+
+			// Verify preflight and final usage billing resolve the exact same billing
+			// model and reference-inherited price.
+			preflightModel, _, err := ResolveTextModelPricing(ctx, prices, key, target, reqModel, reqModel, nil, tc.sourceProtocol)
+			require.NoError(t, err)
+			finalBillingModel := completion.OpenAIUsageBillingModel(
+				&completion.Result{
+					Model:         result.Model,
+					BillingModel:  result.BillingModel,
+					UpstreamModel: result.UpstreamModel,
+				},
+				mapping.ToUsageFields(reqModel, result.UpstreamModel),
+			)
+			require.Equal(t, tc.wantInternalModel, preflightModel)
+			require.Equal(t, preflightModel, finalBillingModel)
+
+			cost, err := calculator.CalculateCostUnified(billing.CostInput{
+				Ctx:            context.Background(),
+				GroupID:        &groupID,
+				Model:          finalBillingModel,
+				Resolver:       prices.Resolver,
+				RateMultiplier: 1,
+				Tokens: billing.UsageTokens{
+					InputTokens:  result.Usage.InputTokens,
+					OutputTokens: result.Usage.OutputTokens,
+				},
+			})
+			require.NoError(t, err)
+			require.InDelta(t, 0.002, cost.TotalCost, 1e-12)
 		})
 	}
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -19,12 +20,12 @@ import (
 // identifier.
 //
 // A recognized later-turn failure needs its own nonempty retry payload, and
-// selected payloads are copied for the next provider attempt. Billing first
-// chooses an observed result model, then upstream and requested fallbacks,
-// before applying the group's requested or group-mapped override. Local routing
-// rejection, reasoning policy, and session preemption are excluded from
-// provider health reporting because those failures do not establish a failed
-// upstream exchange.
+// selected payloads are copied for the next provider attempt. Billing delegates
+// configured requested, group-mapped, and upstream source selection to the
+// shared completion selector after preferring observed result, upstream, and
+// requested fallbacks. Local routing rejection, reasoning policy, and session
+// preemption are excluded from provider health reporting because those failures
+// do not establish a failed upstream exchange.
 
 // ErrEntryLocalRoutingRejected identifies gateway model eligibility or pricing
 // rejection so entry health reporting can exclude these local decisions from
@@ -67,43 +68,41 @@ func EntryNextAttemptMessage(current, retry []byte, currentTurn bool) ([]byte, b
 	return append([]byte(nil), retry...), true
 }
 
-// EntryBillingModel selects the model used to bill a completed WebSocket turn.
-// It starts with a trimmed result BillingModel, then upstream, then requested,
-// allowing callers to supply a nil result.
+// EntryBillingModel selects the model used to bill a completed WebSocket turn
+// or preflight a pending turn before forwarding. It starts with a trimmed
+// result BillingModel, then upstream, then requested, allowing callers to
+// supply a nil result during admission checks.
 //
-// The group's requested source overrides that candidate when requested is
-// nonblank. The group-mapped source overrides it when the mapped name is
-// nonblank and differs from requested; an identity mapping leaves the earlier
-// result or upstream choice available. Each comparison uses trimmed strings, so
-// blank metadata cannot erase a usable candidate.
+// Configured requested, group-mapped, and upstream sources are evaluated
+// through completion.OpenAIUsageBillingModel so WebSocket preflight and turn
+// settlement follow the same billing-source and image-tool rules as HTTP text
+// execution. When mapping provides a nonblank MappedModel without setting
+// Mapped, that group-stage model still feeds GroupMappedModel so identity
+// group mappings stay authoritative over provider-mapped upstream names.
 func EntryBillingModel(result *forward.OpenAIResult, mapping routing.GroupMappingResult, requested, upstream string) string {
-	model := ""
-	if result != nil {
-		model = strings.TrimSpace(result.BillingModel)
-	}
-	// Fill an absent result billing model from upstream and then requested
-	// metadata, so missing observations retain a usable pricing identity.
-	if model == "" {
-		model = strings.TrimSpace(upstream)
-	}
-	if model == "" {
-		model = strings.TrimSpace(requested)
-	}
 	requested = strings.TrimSpace(requested)
-	// Apply the configured billing source after selecting observed metadata,
-	// retaining that selection when the configured source supplies no distinct
-	// usable model.
-	switch mapping.BillingModelSource {
-	case routing.BillingModelSourceRequested:
-		if requested != "" {
-			model = requested
-		}
-	case routing.BillingModelSourceGroupMapped:
-		if mapped := strings.TrimSpace(mapping.MappedModel); mapped != "" && mapped != requested {
-			model = mapped
-		}
+	upstream = strings.TrimSpace(upstream)
+	initialBilling := ""
+	imageCount := 0
+	if result != nil {
+		initialBilling = strings.TrimSpace(result.BillingModel)
+		imageCount = result.ImageCount
 	}
-	return model
+	// Fill an absent result billing model from upstream before delegating so
+	// unconfigured WebSocket groups keep their upstream fallback when result is nil.
+	if initialBilling == "" {
+		initialBilling = upstream
+	}
+	fields := mapping.ToUsageFields(requested, upstream)
+	if mapped := strings.TrimSpace(mapping.MappedModel); mapped != "" {
+		fields.GroupMappedModel = mapped
+	}
+	return completion.OpenAIUsageBillingModel(&completion.Result{
+		Model:         requested,
+		BillingModel:  initialBilling,
+		UpstreamModel: upstream,
+		ImageCount:    imageCount,
+	}, fields)
 }
 
 // entrySucceeded reports success for scheduling feedback from the available

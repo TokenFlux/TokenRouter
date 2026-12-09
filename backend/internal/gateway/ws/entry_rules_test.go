@@ -6,7 +6,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
 // TestOpenAIWSNextAttemptMessageUsesCurrentTurnPayload supplies distinct first
@@ -62,5 +64,78 @@ func TestEntryCapabilityErrorsDoNotPenalizeProviders(t *testing.T) {
 		} else {
 			require.Equal(t, 1008, closed.Status)
 		}
+	}
+}
+
+// TestEntryBillingModelHonorsConfiguredSources compares preflight and completed
+// WebSocket turns across requested, group-mapped, upstream, and blank billing
+// sources. It ensures unmapped group billing ignores provider remapping while
+// image-tool turns still keep distinct image billing identities.
+func TestEntryBillingModelHonorsConfiguredSources(t *testing.T) {
+	tests := []struct {
+		name      string                     // billing-source scenario label
+		result    *forward.OpenAIResult      // optional completed turn result
+		mapping   routing.GroupMappingResult // group mapping and billing source
+		requested string                     // post-redirect requested model
+		upstream  string                     // provider-mapped upstream model
+		want      string                     // expected selected billing model
+	}{
+		{
+			name:      "preflight unmapped group_mapped ignores provider mapping",
+			mapping:   routing.GroupMappingResult{MappedModel: "muse-ember-1.1-free", BillingModelSource: routing.BillingModelSourceGroupMapped},
+			requested: "muse-ember-1.1-free",
+			upstream:  "meta/muse-ember-1.1:free",
+			want:      "muse-ember-1.1-free",
+		},
+		{
+			name:      "preflight mapped group_mapped uses group model",
+			mapping:   routing.GroupMappingResult{Mapped: true, MappedModel: "group-model", BillingModelSource: routing.BillingModelSourceGroupMapped},
+			requested: "client-alias",
+			upstream:  "provider-model",
+			want:      "group-model",
+		},
+		{
+			name:      "preflight requested source selects requested model",
+			mapping:   routing.GroupMappingResult{Mapped: true, MappedModel: "group-model", BillingModelSource: routing.BillingModelSourceRequested},
+			requested: "client-alias",
+			upstream:  "provider-model",
+			want:      "client-alias",
+		},
+		{
+			name:      "preflight upstream source selects upstream model",
+			mapping:   routing.GroupMappingResult{Mapped: true, MappedModel: "group-model", BillingModelSource: routing.BillingModelSourceUpstream},
+			requested: "client-alias",
+			upstream:  "provider-model",
+			want:      "provider-model",
+		},
+		{
+			name:      "preflight blank source keeps upstream fallback",
+			mapping:   routing.GroupMappingResult{MappedModel: "codex-auto-review"},
+			requested: "codex-auto-review",
+			upstream:  "gpt-5.6-luna",
+			want:      "gpt-5.6-luna",
+		},
+		{
+			name:      "completed text turn with unmapped group_mapped ignores provider mapping",
+			result:    &forward.OpenAIResult{BillingModel: "meta/muse-ember-1.1:free", UpstreamModel: "meta/muse-ember-1.1:free"},
+			mapping:   routing.GroupMappingResult{MappedModel: "muse-ember-1.1-free", BillingModelSource: routing.BillingModelSourceGroupMapped},
+			requested: "muse-ember-1.1-free",
+			upstream:  "meta/muse-ember-1.1:free",
+			want:      "muse-ember-1.1-free",
+		},
+		{
+			name:      "completed image tool turn keeps distinct image model when group unmapped",
+			result:    &forward.OpenAIResult{BillingModel: "gpt-image-2", UpstreamModel: "gpt-5.6-sol", ImageCount: 1},
+			mapping:   routing.GroupMappingResult{MappedModel: "gpt-5.6-sol", BillingModelSource: routing.BillingModelSourceGroupMapped},
+			requested: "gpt-5.6-sol",
+			upstream:  "gpt-5.6-sol",
+			want:      "gpt-image-2",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, EntryBillingModel(tt.result, tt.mapping, tt.requested, tt.upstream))
+		})
 	}
 }

@@ -3375,48 +3375,88 @@ func TestOpenAIGatewayServiceRecordUsage_BillsMappedRequestsUsingRequestedModel(
 	require.Equal(t, expectedCost.ActualCost, billingRepo.LastCmd.BillableAmountUSD)
 }
 
-// TestOpenAIGatewayServiceRecordUsage_GroupMappedDoesNotOverrideBillingModelWhenUnmapped
-// supplies equal original/mapped aliases and a separately priced explicit
-// BillingModel. It checks unchanged mapping leaves that explicit candidate's
-// positive calculated user amount selected.
-func TestOpenAIGatewayServiceRecordUsage_GroupMappedDoesNotOverrideBillingModelWhenUnmapped(t *testing.T) {
-	usageRepo := &completiontestkit.UsageLogStore{Inserted: true}
-	userRepo := &completiontestkit.UserStore{}
-	subRepo := &completiontestkit.SubscriptionStore{}
-	svc := newOpenAIRecordUsageServiceForTest(usageRepo, userRepo, subRepo, nil)
-	usage := openai.ForwardUsage{InputTokens: 20, OutputTokens: 10}
+// TestOpenAIGatewayServiceRecordUsage_GroupMappedUsesGroupModelWhenUnmapped
+// supplies equal original and group-mapped models alongside a differently
+// mapped provider upstream model. It checks that group_mapped billing stays on
+// the unmapped group model rather than borrowing the provider's upstream model
+// price, recording zero cost when unpriced and configured pricing when priced.
+func TestOpenAIGatewayServiceRecordUsage_GroupMappedUsesGroupModelWhenUnmapped(t *testing.T) {
+	t.Run("unpriced group model does not borrow provider upstream price", func(t *testing.T) {
+		usageRepo := &completiontestkit.UsageLogStore{Inserted: true}
+		userRepo := &completiontestkit.UserStore{}
+		subRepo := &completiontestkit.SubscriptionStore{}
+		svc := newOpenAIRecordUsageServiceForTest(usageRepo, userRepo, subRepo, nil)
+		usage := openai.ForwardUsage{InputTokens: 20, OutputTokens: 10}
 
-	// Without a group remap, use the upstream billing model captured in result.BillingModel.
-	expectedCost, err := svc.Dependencies.Calculator.CalculateCost("gpt-5.4", pricing.UsageTokens{
-		InputTokens:  20,
-		OutputTokens: 10,
-	}, 1.1)
-	require.NoError(t, err)
+		err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
+			Result: &forwardcore.OpenAIResult{
+				RequestID:     "resp_group_unmapped_unpriced",
+				Model:         "glm",
+				BillingModel:  "gpt-5.4",
+				UpstreamModel: "gpt-5.4",
+				Usage:         usage,
+				Duration:      time.Second,
+			},
+			APIKey:   &apikey.APIKey{ID: 10},
+			User:     &identity.User{ID: 20},
+			Provider: &providercore.Record{ID: 30},
+			PricingUsageFields: routing.PricingUsageFields{
+				PricingConfigID:    1,
+				OriginalModel:      "glm",
+				GroupMappedModel:   "glm",
+				BillingModelSource: routing.BillingModelSourceGroupMapped,
+			},
+		})
 
-	err = svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
-		Result: &forwardcore.OpenAIResult{
-			RequestID:     "resp_channel_unmapped_billing",
-			Model:         "glm",
-			BillingModel:  "gpt-5.4",
-			UpstreamModel: "gpt-5.4",
-			Usage:         usage,
-			Duration:      time.Second,
-		},
-		APIKey:   &apikey.APIKey{ID: 10},
-		User:     &identity.User{ID: 20},
-		Provider: &providercore.Record{ID: 30},
-		PricingUsageFields: routing.PricingUsageFields{
-			PricingConfigID:    1,
-			OriginalModel:      "glm",
-			GroupMappedModel:   "glm", // No group remap.
-			BillingModelSource: routing.BillingModelSourceGroupMapped,
-		},
+		require.NoError(t, err)
+		require.NotNil(t, usageRepo.LastLog)
+		require.Zero(t, usageRepo.LastLog.TotalCost)
+		require.Zero(t, usageRepo.LastLog.ActualCost)
 	})
 
-	require.NoError(t, err)
-	require.NotNil(t, usageRepo.LastLog)
-	require.Equal(t, expectedCost.ActualCost, usageRepo.LastLog.ActualCost)
-	require.True(t, usageRepo.LastLog.ActualCost > 0, "cost must not be zero")
+	t.Run("configured wildcard reference card prices unmapped group model over provider mapping", func(t *testing.T) {
+		groupID := *billingtestkit.GroupID()
+		usageRepo := &completiontestkit.UsageLogStore{Inserted: true}
+		userRepo := &completiontestkit.UserStore{}
+		calc := billingtestkit.Calculator(nil, map[string]*pricing.ModelPricing{
+			"meta/muse-ember-1.1": {InputPricePerToken: 1e-6, OutputPricePerToken: 2e-6},
+		})
+		resolver := billingtestkit.ResolverWithCards(t, calc, []routing.ModelPricingEntry{{
+			Models:         []string{"muse-ember-1.1*"},
+			BillingMode:    routing.BillingModeToken,
+			ReferenceModel: "meta/muse-ember-1.1",
+		}})
+		svc := completiontestkit.NewRecording(usageRepo, &completiontestkit.SettlementStore{}, nil, true)
+		svc.Dependencies.Calculator = calc
+		svc.Dependencies.Prices = resolver
+		svc.Options.DefaultMultiplier = 1.0
+
+		err := svc.RecordOpenAI(context.Background(), &gatewaycapture.OpenAICapture{
+			Result: &forwardcore.OpenAIResult{
+				RequestID:     "resp_group_unmapped_reference_priced",
+				Model:         "muse-ember-1.1-free",
+				BillingModel:  "meta/muse-ember-1.1:free",
+				UpstreamModel: "meta/muse-ember-1.1:free",
+				Usage:         openai.ForwardUsage{InputTokens: 1000, OutputTokens: 500},
+				Duration:      time.Second,
+			},
+			APIKey:   &apikey.APIKey{ID: 11202, GroupID: &groupID, Group: &routing.Group{ID: groupID, RateMultiplier: 1}},
+			User:     &identity.User{ID: 1},
+			Provider: &providercore.Record{ID: 3782, Platform: capability.PlatformOpenAI},
+			PricingUsageFields: routing.PricingUsageFields{
+				PricingConfigID:    23,
+				OriginalModel:      "muse-ember-1.1-free",
+				GroupMappedModel:   "muse-ember-1.1-free",
+				BillingModelSource: routing.BillingModelSourceGroupMapped,
+			},
+		})
+
+		require.NoError(t, err)
+		require.NotNil(t, usageRepo.LastLog)
+		require.InDelta(t, 0.002, usageRepo.LastLog.TotalCost, 1e-12)
+		require.InDelta(t, 0.002, usageRepo.LastLog.ActualCost, 1e-12)
+		require.Zero(t, userRepo.DeductCalls)
+	})
 }
 
 // TestOpenAIGatewayServiceRecordUsage_GroupMappedOverridesBillingModelWhenMapped

@@ -89,6 +89,49 @@ func TestOpenAIUsageBillingModelPreservesImagePricingModel(t *testing.T) {
 			},
 			want: "priced-group-model",
 		},
+		{
+			name: "无分组映射且提供商改写时按分组模型计费",
+			result: forwardcore.OpenAIResult{
+				Model:         "muse-ember-1.1-free",
+				BillingModel:  "meta/muse-ember-1.1:free",
+				UpstreamModel: "meta/muse-ember-1.1:free",
+			},
+			fields: routing.PricingUsageFields{
+				BillingModelSource: routing.BillingModelSourceGroupMapped,
+				OriginalModel:      "muse-ember-1.1-free",
+				GroupMappedModel:   "muse-ember-1.1-free",
+			},
+			want: "muse-ember-1.1-free",
+		},
+		{
+			name: "直接图片路由提供商改写时按分组模型计费",
+			result: forwardcore.OpenAIResult{
+				Model:         "public-image-alias",
+				BillingModel:  "vendor/image-model:v1",
+				UpstreamModel: "vendor/image-model:v1",
+				ImageCount:    1,
+			},
+			fields: routing.PricingUsageFields{
+				BillingModelSource: routing.BillingModelSourceGroupMapped,
+				OriginalModel:      "public-image-alias",
+				GroupMappedModel:   "public-image-alias",
+			},
+			want: "public-image-alias",
+		},
+		{
+			name: "模型自身带厂商前缀且无分组映射时保留完整模型名",
+			result: forwardcore.OpenAIResult{
+				Model:         "meta/muse-ember-1.1-free",
+				BillingModel:  "meta/muse-ember-1.1:free",
+				UpstreamModel: "meta/muse-ember-1.1:free",
+			},
+			fields: routing.PricingUsageFields{
+				BillingModelSource: routing.BillingModelSourceGroupMapped,
+				OriginalModel:      "meta/muse-ember-1.1-free",
+				GroupMappedModel:   "meta/muse-ember-1.1-free",
+			},
+			want: "meta/muse-ember-1.1-free",
+		},
 	}
 
 	for _, tt := range tests {
