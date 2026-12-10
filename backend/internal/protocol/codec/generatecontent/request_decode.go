@@ -1524,15 +1524,17 @@ func normalizeToolEntrySnakeAliases(entry *wireToolEntry) error {
 }
 
 // normalizeFunctionDeclSnakeAliases promotes parameters_json_schema from
-// decl.Unknown onto decl.ParametersJSONSchema in place. Providing both
-// parametersJsonSchema and parameters_json_schema returns a conflict error.
+// decl.Unknown onto decl.ParametersJSONSchema in place and deletes the
+// snake_case key from decl.Unknown. Providing both parametersJsonSchema and
+// parameters_json_schema in the same function declaration returns a conflict error.
 func normalizeFunctionDeclSnakeAliases(decl *wireFunctionDeclaration) error {
 	return consumeRawSnakeAlias(decl.Unknown, "parameters_json_schema", "parametersJsonSchema", &decl.ParametersJSONSchema)
 }
 
 // normalizeToolConfigSnakeAliases promotes function_calling_config and
-// include_server_side_tool_invocations from tc.Unknown onto tc in place.
-// Conflicting camelCase/snake_case fields or non-boolean flags return an error.
+// include_server_side_tool_invocations from tc.Unknown onto tc in place while
+// removing consumed keys. Conflicting camelCase and snake_case members or
+// non-boolean flag values return a descriptive validation error.
 func normalizeToolConfigSnakeAliases(tc *wireToolConfig) error {
 	if len(tc.Unknown) == 0 {
 		return nil
@@ -1550,8 +1552,9 @@ func normalizeToolConfigSnakeAliases(tc *wireToolConfig) error {
 }
 
 // normalizeFunctionCallingConfigSnakeAliases promotes allowed_function_names
-// from fcc.Unknown onto fcc.AllowedFunctionNames in place. Dual-case conflicts
-// or non-array values return an error.
+// from fcc.Unknown onto fcc.AllowedFunctionNames in place and removes the
+// consumed alias key. Dual-case camelCase and snake_case conflicts or non-array
+// JSON values return a validation error.
 func normalizeFunctionCallingConfigSnakeAliases(fcc *wireFunctionCallingConfig) error {
 	return consumeTypedSnakeAlias(fcc.Unknown, "allowed_function_names", "allowedFunctionNames", fcc.AllowedFunctionNames != nil, &fcc.AllowedFunctionNames)
 }

@@ -565,6 +565,9 @@ func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, e
 			}
 			pMembers = deleteRawMember(pMembers, "thoughtSignature")
 			pMembers = deleteRawMember(pMembers, "thought_signature")
+			if len(pMembers) == 0 {
+				continue
+			}
 			if txt, hasTxt := readMemberString(pMembers, "text"); hasTxt && txt == "" && len(pMembers) == 1 {
 				continue
 			}

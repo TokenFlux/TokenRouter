@@ -95,13 +95,16 @@ func TestCleanBareThoughtSignaturesAndLargeIntPrecision(t *testing.T) {
 	require.Contains(t, string(ensured), "9007199254740995")
 
 	// Empty placeholder (Antigravity Claude) strips bare signatures, inlines
-	// visible bare thought text, drops redacted bare thoughts, and removes thinkingConfig.
-	agClaudeBody := []byte(`{"generationConfig":{"thinkingConfig":{"thinkingBudget":2048}},"contents":[{"role":"model","parts":[{"text":"plan","thought":true,"thoughtSignature":"bare_gem_1"},{"text":"","thought":true,"thoughtSignature":"bare_gem_2"},{"functionCall":{"name":"fn","args":{}},"thoughtSignature":"bare_gem_3"}]}]}`)
+	// visible bare thought text, drops redacted bare thoughts and emptied
+	// signature-only trailing parts, and removes thinkingConfig.
+	agClaudeBody := []byte(`{"generationConfig":{"thinkingConfig":{"thinkingBudget":2048}},"contents":[{"role":"model","parts":[{"text":"plan","thought":true,"thoughtSignature":"bare_gem_1"},{"text":"","thought":true,"thoughtSignature":"bare_gem_2"},{"text":"Hello"},{"thoughtSignature":"bare_gem_tail_1"},{"text":"","thoughtSignature":"bare_gem_tail_2"},{"functionCall":{"name":"fn","args":{}},"thoughtSignature":"bare_gem_3"}]}]}`)
 	agCleaned := CleanBareThoughtSignatures(agClaudeBody, "", "trc1:")
 	require.False(t, gjson.GetBytes(agCleaned, "generationConfig").Exists())
+	require.Len(t, gjson.GetBytes(agCleaned, "contents.0.parts").Array(), 3)
 	require.Equal(t, "plan", gjson.GetBytes(agCleaned, "contents.0.parts.0.text").String())
 	require.False(t, gjson.GetBytes(agCleaned, "contents.0.parts.0.thought").Exists())
 	require.False(t, gjson.GetBytes(agCleaned, "contents.0.parts.0.thoughtSignature").Exists())
-	require.Equal(t, "fn", gjson.GetBytes(agCleaned, "contents.0.parts.1.functionCall.name").String())
-	require.False(t, gjson.GetBytes(agCleaned, "contents.0.parts.1.thoughtSignature").Exists())
+	require.Equal(t, "Hello", gjson.GetBytes(agCleaned, "contents.0.parts.1.text").String())
+	require.Equal(t, "fn", gjson.GetBytes(agCleaned, "contents.0.parts.2.functionCall.name").String())
+	require.False(t, gjson.GetBytes(agCleaned, "contents.0.parts.2.thoughtSignature").Exists())
 }

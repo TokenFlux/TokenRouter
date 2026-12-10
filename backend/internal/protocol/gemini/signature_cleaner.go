@@ -262,7 +262,8 @@ func isBarePartSignatureString(v any, skipPrefix string) bool {
 
 // hasBareThoughtSignatureInRequestMap checks top-level contents and nested
 // generateContentRequest or generate_content_request envelopes for any part
-// carrying a bare thoughtSignature or thought_signature string.
+// carrying a bare thoughtSignature or thought_signature string. Empty or
+// non-object request maps return false without mutating reqMap.
 func hasBareThoughtSignatureInRequestMap(reqMap map[string]any, skipPrefix string) bool {
 	if len(reqMap) == 0 {
 		return false
@@ -280,7 +281,8 @@ func hasBareThoughtSignatureInRequestMap(reqMap map[string]any, skipPrefix strin
 
 // hasBareThoughtSignatureInContents inspects contents[*].parts[*] maps for a
 // bare thoughtSignature or thought_signature string without descending into
-// nested tool arguments or functionResponse payloads.
+// nested tool arguments or functionResponse payloads. Non-object turns or parts
+// are skipped without aborting the scan.
 func hasBareThoughtSignatureInContents(contents []any, skipPrefix string) bool {
 	for _, turnAny := range contents {
 		turnMap, ok := turnAny.(map[string]any)
@@ -307,7 +309,8 @@ func hasBareThoughtSignatureInContents(contents []any, skipPrefix string) bool {
 
 // cleanBareThoughtSignaturesInRequestMap mutates contents[*].parts[*] inside
 // reqMap and any nested countTokens request wrapper in place, reporting whether
-// any bare signature was replaced or stripped.
+// any bare signature was replaced or stripped. When an empty placeholder
+// downgrades bare thought blocks, it also strips outer thinkingConfig settings from reqMap.
 func cleanBareThoughtSignaturesInRequestMap(reqMap map[string]any, placeholder, skipPrefix string) bool {
 	if len(reqMap) == 0 {
 		return false
@@ -334,7 +337,8 @@ func cleanBareThoughtSignaturesInRequestMap(reqMap map[string]any, placeholder, 
 
 // cleanBareThoughtSignaturesInContents rewrites bare part signatures across
 // contents in place and reports whether any part changed or any bare thought
-// block was downgraded under an empty placeholder.
+// block was downgraded under an empty placeholder. Emptied signature-only parts
+// drop from their turn, and emptied model turns receive bareRemovedThoughtPlaceholder.
 func cleanBareThoughtSignaturesInContents(contents []any, placeholder, skipPrefix string) (bool, bool) {
 	changed := false
 	downgradedThinking := false
@@ -378,6 +382,13 @@ func cleanBareThoughtSignaturesInContents(contents []any, placeholder, skipPrefi
 					continue
 				}
 				delete(partMap, "thought")
+			} else {
+				if len(partMap) == 0 {
+					continue
+				}
+				if txt, hasTxt := partMap["text"].(string); hasTxt && txt == "" && len(partMap) == 1 {
+					continue
+				}
 			}
 			kept = append(kept, partMap)
 		}
@@ -394,8 +405,8 @@ func cleanBareThoughtSignaturesInContents(contents []any, placeholder, skipPrefi
 }
 
 // stripThinkingConfigInMap removes thinkingConfig and thinking_config from
-// generationConfig or generation_config maps on reqMap, deleting empty outer
-// generation config maps when no sibling settings remain.
+// generationConfig or generation_config maps on reqMap in place. Empty outer
+// generation config maps are deleted when no sibling generation settings remain.
 func stripThinkingConfigInMap(reqMap map[string]any) {
 	for _, gcKey := range []string{"generationConfig", "generation_config"} {
 		gcMap, ok := reqMap[gcKey].(map[string]any)

@@ -550,5 +550,17 @@ func TestPrepareNativeReplay_GeminiSubScenarios(t *testing.T) {
 		require.Contains(t, string(out), `"thought_signature":"CpEBCocB_native_gem_thought"`)
 		require.Contains(t, string(out), `"thought_signature":"skip_thought_signature_validator"`)
 		require.Contains(t, string(out), "9007199254740993")
+
+		// Trailing signature-only non-thought parts without a text field must drop completely rather than leaving {}.
+		sigOnlyTail := []byte(`{"contents":[{"role":"model","parts":[{"text":"Hello"},{"thoughtSignature":"` + anthThoughtCarrier + `"}]}]}`)
+		outTail, _, appliedTail, tailErr := PrepareNativeReplayWithStatus(Route{
+			Client:   protocol.ProtocolGeminiGenerateContent,
+			Upstream: protocol.ProtocolGeminiGenerateContent,
+			Dialect:  Dialect{ReplayScheme: ir.SchemeGemini},
+		}, sigOnlyTail)
+		require.NoError(t, tailErr)
+		require.True(t, appliedTail)
+		require.NotContains(t, string(outTail), `{}`)
+		require.Empty(t, testkit.ValidateGeminiRequest(outTail, testkit.RequestValidationOptions{}))
 	})
 }
