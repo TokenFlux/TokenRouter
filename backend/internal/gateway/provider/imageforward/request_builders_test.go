@@ -40,15 +40,17 @@ func TestBuildOpenAIRequestPreservesNativeDimensionsCompressionStyleAndFidelity(
 		OutputFormat:      "webp",
 		OutputCompression: &compression,
 		Quality:           "high",
+		Complexity:        "low",
 		Background:        "opaque",
 	}
-	body, contentType, err := BuildOpenAIRequest(genRun, genPayload, "gpt-image-2.5-flare")
+	body, contentType, err := BuildOpenAIRequest(genRun, genPayload, "gpt-image-2.6-flare")
 	require.NoError(t, err)
 	require.Equal(t, "application/json", contentType)
 	require.Equal(t, "1920x1088", gjson.GetBytes(body, "size").String())
 	require.Equal(t, "webp", gjson.GetBytes(body, "output_format").String())
 	require.EqualValues(t, 82, gjson.GetBytes(body, "output_compression").Int())
 	require.Equal(t, "high", gjson.GetBytes(body, "quality").String())
+	require.Equal(t, "low", gjson.GetBytes(body, "complexity").String())
 	require.Equal(t, "opaque", gjson.GetBytes(body, "background").String())
 	require.False(t, gjson.GetBytes(body, "response_format").Exists())
 
@@ -57,15 +59,17 @@ func TestBuildOpenAIRequestPreservesNativeDimensionsCompressionStyleAndFidelity(
 		ImageSize: "1792x1024",
 	}
 	dallePayload := creative.CreativeRunPayload{
-		Prompt:  "watercolor mountains",
-		Quality: "hd",
-		Style:   "vivid",
+		Prompt:     "watercolor mountains",
+		Quality:    "hd",
+		Complexity: "low",
+		Style:      "vivid",
 	}
 	dalleBody, _, err := BuildOpenAIRequest(dalleRun, dallePayload, "dall-e-3")
 	require.NoError(t, err)
 	require.Equal(t, "1792x1024", gjson.GetBytes(dalleBody, "size").String())
 	require.Equal(t, "b64_json", gjson.GetBytes(dalleBody, "response_format").String())
 	require.Equal(t, "vivid", gjson.GetBytes(dalleBody, "style").String())
+	require.False(t, gjson.GetBytes(dalleBody, "complexity").Exists())
 	require.False(t, gjson.GetBytes(dalleBody, "output_format").Exists())
 
 	editRun := creative.CreativeRun{
@@ -79,6 +83,7 @@ func TestBuildOpenAIRequestPreservesNativeDimensionsCompressionStyleAndFidelity(
 		ImageSize:         "auto",
 		OutputFormat:      "jpeg",
 		OutputCompression: &jpegComp,
+		Complexity:        "medium",
 		InputFidelity:     "high",
 		Sources:           []creative.CreativeInputImage{{Bytes: []byte("src"), Mime: "image/png"}},
 		Mask:              &creative.CreativeInputImage{Bytes: []byte("msk"), Mime: "image/png"},
@@ -111,6 +116,7 @@ func TestBuildOpenAIRequestPreservesNativeDimensionsCompressionStyleAndFidelity(
 	require.Equal(t, "auto", fields["size"])
 	require.Equal(t, "jpeg", fields["output_format"])
 	require.Equal(t, "90", fields["output_compression"])
+	require.Equal(t, "medium", fields["complexity"])
 	require.Equal(t, "high", fields["input_fidelity"])
 }
 

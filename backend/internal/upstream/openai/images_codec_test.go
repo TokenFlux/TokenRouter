@@ -55,11 +55,12 @@ func TestOpenAIImagesMainModelError(t *testing.T) {
 // through OAuth conversion. Responses lifecycle streaming remains enabled while
 // the image tool carries no partial-image or compression controls.
 func TestBuildOpenAIImagesResponsesRequestGIF(t *testing.T) {
-	parsed, err := upstream.ParseImageRequest("/v1/images/generations", "application/json", []byte(`{"model":"gpt-image-2.6-flare","prompt":"A looping light","output_format":"gif","frame_count":4,"frame_duration_ms":255}`))
+	parsed, err := upstream.ParseImageRequest("/v1/images/generations", "application/json", []byte(`{"model":"gpt-image-2.6-flare","prompt":"A looping light","complexity":"low","output_format":"gif","frame_count":4,"frame_duration_ms":255}`))
 	require.NoError(t, err)
 	body, err := BuildOpenAIImagesResponsesRequest(parsed, parsed.Model, "gpt-6-luna")
 	require.NoError(t, err)
 	require.True(t, gjson.GetBytes(body, "stream").Bool())
+	require.Equal(t, "low", gjson.GetBytes(body, "tools.0.complexity").String())
 	require.Equal(t, "gif", gjson.GetBytes(body, "tools.0.output_format").String())
 	require.Equal(t, int64(4), gjson.GetBytes(body, "tools.0.frame_count").Int())
 	require.Equal(t, int64(260), gjson.GetBytes(body, "tools.0.frame_duration_ms").Int())

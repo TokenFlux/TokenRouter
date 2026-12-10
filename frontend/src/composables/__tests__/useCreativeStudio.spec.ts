@@ -218,8 +218,57 @@ describe('useCreativeStudio', () => {
 
     expect(studio.aspectRatio.value).toBe('auto')
     expect(studio.quality.value).toBe('medium')
+    expect(studio.complexity.value).toBe('')
     expect(studio.background.value).toBe('auto')
     expect(studio.thinkingLevel.value).toBe('minimal')
+    wrapper.unmount()
+  })
+
+  /**
+   * Switching to a GPT Image 2.6 model that advertises complexity choices and
+   * then back to a legacy model changes supported controls. The studio must
+   * default complexity to high, submit and persist the chosen tier, and omit
+   * complexity after switching to a model without complexities.
+   */
+  it('模型声明 complexities 时默认选中 high 并随 FormData 提交，切换到不支持模型时清空', async () => {
+    const model26 = {
+      ...MODEL,
+      model: 'gpt-image-2.6',
+      complexities: ['low', 'medium', 'high'],
+    }
+    mockedApi.getCreativeModels.mockResolvedValueOnce([model26, { ...MODEL }])
+    const { studio, wrapper } = mountStudio()
+    await studio.loadModels()
+
+    studio.selectOption(creativeOptionKey(model26))
+    expect(studio.complexityOptions.value).toEqual(['low', 'medium', 'high'])
+    expect(studio.complexity.value).toBe('high')
+
+    studio.complexity.value = 'low'
+    studio.prompt.value = '机械钟表剖面图'
+    mockedApi.createCreativeRun.mockResolvedValueOnce(
+      makeRun({ id: 'run-complexity', model: 'gpt-image-2.6', status: 'queued' }),
+    )
+    expect(await studio.createRun({ sourceBlobs: [], maskBlob: null })).toBe(true)
+
+    const firstForm = mockedApi.createCreativeRun.mock.calls[0]![0] as FormData
+    expect(firstForm.get('complexity')).toBe('low')
+    expect(studio.runParamsMap.value.get('run-complexity')?.complexity).toBe('low')
+
+    studio.selectOption(creativeOptionKey(MODEL))
+    expect(studio.complexityOptions.value).toEqual([])
+    expect(studio.complexity.value).toBe('')
+
+    mockedApi.createCreativeRun.mockResolvedValueOnce(
+      makeRun({ id: 'run-legacy', status: 'queued' }),
+    )
+    expect(await studio.createRun({ sourceBlobs: [], maskBlob: null })).toBe(true)
+    const secondForm = mockedApi.createCreativeRun.mock.calls[1]![0] as FormData
+    expect(secondForm.get('complexity')).toBeNull()
+
+    expect(studio.applyRunParams('run-complexity')).toBe(true)
+    expect(studio.selectedOptionKey.value).toBe(creativeOptionKey(model26))
+    expect(studio.complexity.value).toBe('low')
     wrapper.unmount()
   })
 

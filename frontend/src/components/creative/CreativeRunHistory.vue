@@ -576,9 +576,10 @@ interface ParamTag {
  * paramTags combines server run metadata with locally remembered submission
  * parameters for display. Local size and ratio values take precedence when
  * present, while operation and requested output count remain available from the
- * run itself. Browser-only fields such as group, quality, and reference count
- * appear only when their local values exist. Empty tags are omitted, and
- * translated option values retain their raw values as the translation fallback.
+ * run itself. Browser-only fields such as group, quality, complexity, and
+ * reference count appear only when their local values exist. Empty tags are
+ * omitted, and translated option values retain their raw values as the
+ * translation fallback.
  */
 function paramTags(run: CreativeRun): ParamTag[] {
   const params = paramsFor(run.id)
@@ -627,6 +628,12 @@ function paramTags(run: CreativeRun): ParamTag[] {
       'quality',
       t(`creative.qualities.${params.quality}`, params.quality),
       t('creative.panel.quality'),
+    )
+  if (params?.complexity)
+    push(
+      'complexity',
+      t(`creative.complexities.${params.complexity}`, params.complexity),
+      t('creative.history.params.complexity'),
     )
   if (params?.background)
     push(

@@ -121,6 +121,7 @@ export default {
       image_sizes: 'Image sizes',
       aspect_ratios: 'Aspect ratios',
       qualities: 'Quality levels',
+      complexities: 'Complexity levels',
       styles: 'Style options',
       background_options: 'Background options',
       output_formats: 'Output formats',

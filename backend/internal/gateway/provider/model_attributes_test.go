@@ -215,25 +215,37 @@ func (r *mediaAttributeRepo) ForGroup(context.Context, int64) (*routing.ModelAtt
 	return r.config, nil
 }
 
-// TestPrepareModelAttributeParametersImageToolOverrides overrides fidelity for
-// one image-tool model while other tools use catalogue or unknown data. Only
-// that model's field follows the override, original bytes remain unchanged,
-// and group config is read once.
+// TestPrepareModelAttributeParametersImageToolOverrides overrides fidelity and
+// complexity for image-tool models while other tools use catalogue or unknown
+// data. Only models with disabled fidelity or an explicit empty complexities
+// list drop those controls, original bytes remain unchanged, and group config
+// is read once.
 func TestPrepareModelAttributeParametersImageToolOverrides(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
-		repo := &mediaAttributeRepo{config: &routing.ModelAttributeConfig{Status: "active", Rules: []routing.ModelAttributeRule{{Models: []string{"gpt-image-2"}, Attributes: modelcatalog.Attributes{Media: &modelcatalog.MediaCapabilities{InputFidelity: &enabled}}}}}}
+		var overrideComplexities []string
+		if enabled {
+			overrideComplexities = []string{"low", "medium", "high"}
+		} else {
+			overrideComplexities = []string{}
+		}
+		repo := &mediaAttributeRepo{config: &routing.ModelAttributeConfig{Status: "active", Rules: []routing.ModelAttributeRule{{Models: []string{"gpt-image-2"}, Attributes: modelcatalog.Attributes{Media: &modelcatalog.MediaCapabilities{InputFidelity: &enabled, Complexities: overrideComplexities}}}}}}
 		image := []string{"image"}
 		repo.config.Rules = append(repo.config.Rules, routing.ModelAttributeRule{Models: []string{"private-image"}, Attributes: modelcatalog.Attributes{OutputModalities: &image}})
 		service := &routing.ModelAttributeService{Repo: repo, Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}
 		ctx := requeststate.WithGroup(context.Background(), &routing.Group{ID: 1})
 		provider := &ExecutionProvider{Record: providercore.Record{Platform: "openai", Type: "apikey"}}
-		original := []byte(`{"model":"gpt-4o","tools":[{"type":"image_generation","model":"gpt-image-2","input_fidelity":"high"},{"type":"image_generation","model":"gpt-image-1.5","input_fidelity":"high"},{"type":"image_generation","model":"private-image","input_fidelity":"high"}]}`)
+		original := []byte(`{"model":"gpt-4o","tools":[{"type":"image_generation","model":"gpt-image-2","input_fidelity":"high","complexity":"low"},{"type":"image_generation","model":"gpt-image-1.5","input_fidelity":"high","complexity":"low"},{"type":"image_generation","model":"gpt-image-2.6-sunburst","complexity":"low"},{"type":"image_generation","model":"private-image","input_fidelity":"high","complexity":"low"}]}`)
 		body, err := PrepareModelAttributeParameters(ctx, provider, "gpt-4o", original, service, "openai_responses")
 		require.NoError(t, err)
 		require.Equal(t, enabled, gjson.GetBytes(body, "tools.0.input_fidelity").Exists())
+		require.Equal(t, enabled, gjson.GetBytes(body, "tools.0.complexity").Exists())
 		require.Equal(t, "high", gjson.GetBytes(body, "tools.1.input_fidelity").String())
-		require.Equal(t, "high", gjson.GetBytes(body, "tools.2.input_fidelity").String())
+		require.False(t, gjson.GetBytes(body, "tools.1.complexity").Exists())
+		require.Equal(t, "low", gjson.GetBytes(body, "tools.2.complexity").String())
+		require.Equal(t, "high", gjson.GetBytes(body, "tools.3.input_fidelity").String())
+		require.Equal(t, "low", gjson.GetBytes(body, "tools.3.complexity").String())
 		require.Equal(t, "high", gjson.GetBytes(original, "tools.0.input_fidelity").String())
+		require.Equal(t, "low", gjson.GetBytes(original, "tools.0.complexity").String())
 		require.Equal(t, 1, repo.reads)
 	}
 }

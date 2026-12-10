@@ -74,8 +74,8 @@ export interface CreativeExportInput {
 
 /**
  * CreativeSelectionSettings stores the form values restored after catalog
- * loading. quality, background, and thinkingLevel use empty strings when
- * unsupported, allowing submission to omit those optional parameters.
+ * loading. quality, complexity, background, and thinkingLevel use empty strings
+ * when unsupported, allowing submission to omit those optional parameters.
  */
 interface CreativeSelectionSettings {
   outputFormat?: string // Submitted output format name.
@@ -84,6 +84,7 @@ interface CreativeSelectionSettings {
   frameDurationMS?: number // Submitted frame delay, milliseconds.
   customWidth?: number // Selected custom pixel width.
   customHeight?: number // Selected custom pixel height.
+  complexity?: string // Selected scene planning complexity option.
   style?: string // Selected image style option.
   inputFidelity?: string // Selected reference image fidelity level.
   optionKey: string // selected group-model key
@@ -238,10 +239,11 @@ export function useCreativeStudio() {
     return option?.output_formats?.length ? option.output_formats : ['png']
   })
   /**
-   * quality, background, style, inputFidelity, and thinkingLevel are optional
-   * model parameters normalized to empty strings when unsupported.
+   * quality, complexity, background, style, inputFidelity, and thinkingLevel are
+   * optional model parameters normalized to empty strings when unsupported.
    */
   const quality = ref('medium')
+  const complexity = ref('')
   const background = ref('auto')
   const style = ref('')
   const inputFidelity = ref('')
@@ -419,8 +421,9 @@ export function useCreativeStudio() {
   )
 
   /**
-   * Operation, geometry, quality, style, fidelity, background, and thinking
-   * choices derive from the selected model; absent lists hide optional controls.
+   * Operation, geometry, quality, complexity, style, fidelity, background, and
+   * thinking choices derive from the selected model; absent lists hide optional
+   * controls.
    */
   const operationOptions = computed(() => selectedOption.value?.operations ?? [])
 
@@ -458,6 +461,8 @@ export function useCreativeStudio() {
   )
 
   const qualityOptions = computed(() => selectedOption.value?.qualities ?? [])
+
+  const complexityOptions = computed(() => selectedOption.value?.complexities ?? [])
 
   const backgroundOptions = computed(() => selectedOption.value?.background_options ?? [])
 
@@ -619,6 +624,7 @@ export function useCreativeStudio() {
       frameCount.value = saved.frameCount ?? 9
       frameDurationMS.value = saved.frameDurationMS ?? 200
       if (typeof saved.quality === 'string') quality.value = saved.quality
+      if (typeof saved.complexity === 'string') complexity.value = saved.complexity
       if (typeof saved.background === 'string') background.value = saved.background
       if (typeof saved.style === 'string') style.value = saved.style
       if (typeof saved.inputFidelity === 'string') inputFidelity.value = saved.inputFidelity
@@ -641,8 +647,9 @@ export function useCreativeStudio() {
   /**
    * normalizeSelection repairs form values against the selected model's
    * advertised choices and geometry mode. Unsupported required options use
-   * preferred or first choices; unsupported optional groups become empty
-   * strings or null values omitted during submission.
+   * preferred or first choices, with complexity defaulting to high when
+   * supported; unsupported optional groups become empty strings or null values
+   * omitted during submission.
    */
   function normalizeSelection(): void {
     const option = selectedOption.value
@@ -721,6 +728,13 @@ export function useCreativeStudio() {
       quality.value = ''
     } else if (!qualities.includes(quality.value)) {
       quality.value = qualities.includes('medium') ? 'medium' : (qualities[0] ?? '')
+    }
+
+    const complexities = option.complexities ?? []
+    if (complexities.length === 0) {
+      complexity.value = ''
+    } else if (!complexities.includes(complexity.value)) {
+      complexity.value = complexities.includes('high') ? 'high' : (complexities[0] ?? '')
     }
 
     const backgrounds = backgroundOptions.value
@@ -831,6 +845,7 @@ export function useCreativeStudio() {
       frameCount: frameCount.value,
       frameDurationMS: frameDurationMS.value,
       quality: quality.value,
+      complexity: complexity.value,
       background: background.value,
       style: style.value,
       inputFidelity: inputFidelity.value,
@@ -940,6 +955,7 @@ export function useCreativeStudio() {
       customWidth,
       customHeight,
       quality,
+      complexity,
       outputFormat,
       outputCompression,
       frameCount,
@@ -1118,6 +1134,7 @@ export function useCreativeStudio() {
     frameCount.value = params.frameCount ?? 9
     frameDurationMS.value = params.frameDurationMS ?? 200
     quality.value = params.quality
+    complexity.value = params.complexity ?? ''
     background.value = params.background
     style.value = params.style ?? ''
     inputFidelity.value = params.inputFidelity ?? ''
@@ -1245,6 +1262,9 @@ export function useCreativeStudio() {
       if (quality.value) {
         form.append('quality', quality.value)
       }
+      if (complexity.value) {
+        form.append('complexity', complexity.value)
+      }
       if (background.value) {
         form.append('background', background.value)
       }
@@ -1282,6 +1302,7 @@ export function useCreativeStudio() {
         frameCount: frameCount.value,
         frameDurationMS: frameDurationMS.value,
         quality: quality.value,
+        complexity: complexity.value,
         background: background.value,
         style: style.value,
         inputFidelity:
@@ -2008,6 +2029,7 @@ export function useCreativeStudio() {
     customSizeSpec,
     customDimensionValidation,
     quality,
+    complexity,
     outputFormat,
     outputCompression,
     supportsCompression,
@@ -2035,6 +2057,7 @@ export function useCreativeStudio() {
     imageSizeOptions,
     aspectRatioOptions,
     qualityOptions,
+    complexityOptions,
     backgroundOptions,
     thinkingLevelOptions,
     maxReferenceImages,

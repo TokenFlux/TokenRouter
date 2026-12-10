@@ -120,6 +120,7 @@ func openaiMedia(model string) *modelcatalog.MediaCapabilities {
 			ImageOperations:    []string{"generate", "edit", "inpaint"},
 			ImageSizeMode:      new(modelcatalog.ImageSizeModePixelPresets),
 			ImageSizes:         []string{"256x256", "512x512", "1024x1024"},
+			Complexities:       []string{},
 			OutputFormats:      []string{},
 			OutputCompression:  new(false),
 			MaxReferenceImages: new(1),
@@ -132,6 +133,7 @@ func openaiMedia(model string) *modelcatalog.MediaCapabilities {
 			ImageSizeMode:      new(modelcatalog.ImageSizeModePixelPresets),
 			ImageSizes:         []string{"1024x1024", "1792x1024", "1024x1792"},
 			Qualities:          []string{"standard", "hd"},
+			Complexities:       []string{},
 			Styles:             []string{"vivid", "natural"},
 			OutputFormats:      []string{},
 			OutputCompression:  new(false),
@@ -145,6 +147,7 @@ func openaiMedia(model string) *modelcatalog.MediaCapabilities {
 			ImageSizeMode:      new(modelcatalog.ImageSizeModePixelPresets),
 			ImageSizes:         []string{"auto", "1024x1024", "1536x1024", "1024x1536"},
 			Qualities:          []string{"auto", "low", "medium", "high"},
+			Complexities:       []string{},
 			BackgroundOptions:  []string{"auto", "transparent", "opaque"},
 			OutputFormats:      []string{"png", "jpeg", "webp"},
 			OutputCompression:  new(true),
@@ -175,6 +178,7 @@ func openaiMedia(model string) *modelcatalog.MediaCapabilities {
 				MaxAspectRatio: 3,
 			},
 			Qualities:          []string{"auto", "low", "medium", "high"},
+			Complexities:       []string{},
 			BackgroundOptions:  []string{"auto", "transparent", "opaque"},
 			OutputFormats:      []string{"png", "jpeg", "webp"},
 			OutputCompression:  new(true),
@@ -184,6 +188,7 @@ func openaiMedia(model string) *modelcatalog.MediaCapabilities {
 		}
 		if strings.HasPrefix(model, "gpt-image-2.6") {
 			result.Qualities = []string{"auto", "low", "medium", "high", "xhigh", "max"}
+			result.Complexities = []string{"low", "medium", "high"}
 			result.OutputFormats = []string{"png", "jpeg", "webp", "gif"}
 		}
 		return result

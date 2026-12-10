@@ -89,6 +89,7 @@ type ImageRequest struct {
 	SizeTier       string // normalized image billing tier
 	ResponseFormat string // lowercase response encoding selection
 	Quality        string // supplied image quality setting
+	Complexity     string // supplied image complexity setting
 	Background     string // supplied image background setting
 	OutputFormat   string // supplied output image format
 	Moderation     string // supplied image moderation setting
@@ -282,6 +283,7 @@ func ParseOpenAIImagesJSONRequest(body []byte, req *ImageRequest) error {
 	}
 	req.ResponseFormat = strings.ToLower(strings.TrimSpace(gjson.GetBytes(body, "response_format").String()))
 	req.Quality = strings.TrimSpace(gjson.GetBytes(body, "quality").String())
+	req.Complexity = strings.TrimSpace(gjson.GetBytes(body, "complexity").String())
 	req.Background = strings.TrimSpace(gjson.GetBytes(body, "background").String())
 	req.OutputFormat = strings.TrimSpace(gjson.GetBytes(body, "output_format").String())
 	req.Moderation = strings.TrimSpace(gjson.GetBytes(body, "moderation").String())
@@ -479,6 +481,9 @@ func ParseOpenAIImagesMultipartRequest(body []byte, contentType string, req *Ima
 		case "quality":
 			req.Quality = value
 			req.HasNativeOptions = true
+		case "complexity":
+			req.Complexity = value
+			req.HasNativeOptions = true
 		case "background":
 			req.Background = value
 			req.HasNativeOptions = true
@@ -572,7 +577,7 @@ func validateOpenAIImageMultipartScalarName(name string, gifSeen bool, seen map[
 	folded := strings.ToLower(name)
 	switch folded {
 	case "model", "prompt", "size", "response_format", "stream", "n",
-		"quality", "background", "output_format", "moderation",
+		"quality", "complexity", "background", "output_format", "moderation",
 		"input_fidelity", "style", "output_compression",
 		"frame_count", "frame_duration_ms", "partial_images", "mask", "image":
 		if name != folded {
@@ -635,6 +640,7 @@ func HasOpenAINativeImageOptions(exists func(path string) bool) bool {
 	return slices.ContainsFunc([]string{
 		"background",
 		"quality",
+		"complexity",
 		"style",
 		"output_format",
 		"output_compression",
@@ -652,7 +658,7 @@ func HasOpenAINativeImageOptions(exists func(path string) bool) bool {
 // capability.
 func IsOpenAINativeImageOption(name string) bool {
 	switch strings.TrimSpace(strings.ToLower(name)) {
-	case "background", "quality", "style", "output_format", "output_compression", "moderation", "input_fidelity", "partial_images", "frame_count", "frame_duration_ms":
+	case "background", "quality", "complexity", "style", "output_format", "output_compression", "moderation", "input_fidelity", "partial_images", "frame_count", "frame_duration_ms":
 		return true
 	default:
 		return false

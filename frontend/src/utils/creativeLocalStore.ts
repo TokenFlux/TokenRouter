@@ -84,9 +84,9 @@ export interface LocalSettingRecord {
 
 /**
  * LocalRunParams retains submitted prompt and parameter values for browser
- * history reuse. quality, background, and thinkingLevel can be empty when
- * unsupported; history omits those empty tags while applyRunParams normalizes
- * restored controls.
+ * history reuse. quality, complexity, background, and thinkingLevel can be
+ * empty when unsupported; history omits those empty tags while applyRunParams
+ * normalizes restored controls.
  */
 export interface LocalRunParams {
   outputFormat?: string // Submitted output format name.
@@ -95,6 +95,7 @@ export interface LocalRunParams {
   frameDurationMS?: number // Submitted frame delay, milliseconds.
   customWidth?: number | null // Submitted custom pixel width.
   customHeight?: number | null // Submitted custom pixel height.
+  complexity?: string // Submitted scene planning complexity level.
   style?: string // Submitted image style option.
   inputFidelity?: string // Submitted reference image fidelity level.
   runId: string // server run identifier

@@ -330,9 +330,9 @@ v2 目录按提供商和完整型号解析服务记录，通过 `canonical_id` �
 
 ### 生图模型官方补充
 
-内嵌补充为 OpenAI（`gpt-image-2`、`gpt-image-2.5`、`gpt-image-2.6`、`gpt-image-2.5/2.6-sunburst/flare`、`gpt-image-1/1-mini/1.5`、`chatgpt-image-latest`、`dall-e-2`、`dall-e-3`）、Gemini（`gemini-3.1-flash-image*`、`gemini-nano-banana-*`）与 xAI（`grok-imagine-image*`）登记已核实的 `media` 属性（`image_size_mode`、`custom_size`、`image_operations`、`styles`、`input_fidelities`、`output_compression` 等）与官方多模态 token 或按张单价。其中 `gpt-image-2.6-sunburst` 和 `gpt-image-2.6-flare` 登记每百万 token 美元单价（文字输入 5、文字缓存输入 1.25、图片输入 8、图片缓存输入 2、图片输出 30），图片缓存单价存于 `cache_read_input_image_token_cost` 并在默认价格页单独展示，未报告用量不推算。
+内嵌补充为 OpenAI（`gpt-image-2`、`gpt-image-2.5`、`gpt-image-2.6`、`gpt-image-2.5/2.6-sunburst/flare`、`gpt-image-1/1-mini/1.5`、`chatgpt-image-latest`、`dall-e-2`、`dall-e-3`）、Gemini（`gemini-3.1-flash-image*`、`gemini-nano-banana-*`）与 xAI（`grok-imagine-image*`）登记已核实的 `media` 属性（`image_size_mode`、`custom_size`、`image_operations`、`complexities`、`styles`、`input_fidelities`、`output_compression` 等）与官方多模态 token 或按张单价。其中 `gpt-image-2.6-sunburst` 和 `gpt-image-2.6-flare` 登记每百万 token 美元单价（文字输入 5、文字缓存输入 1.25、图片输入 8、图片缓存输入 2、图片输出 30），图片缓存单价存于 `cache_read_input_image_token_cost` 并在默认价格页单独展示，未报告用量不推算。
 
-各补充条目遵循缺项补齐与管理员覆盖规则，同时覆盖裸型号与厂商前缀型号（如 `gpt-image-2.5*`、`gpt-image-2.6*` 及其 `openai/` 前缀条目），且不从 token 费率推导固定按张售价；创作台可直接按 `token`、`image` 或 `per_request` 模式使用对应模型。`gpt-image-2.6*` 媒体参数支持 `xhigh`、`max` 和 GIF，提供商关闭 GIF 后不参与该格式选路。
+各补充条目遵循缺项补齐与管理员覆盖规则，同时覆盖裸型号与厂商前缀型号（如 `gpt-image-2.5*`、`gpt-image-2.6*` 及其 `openai/` 前缀条目），且不从 token 费率推导固定按张售价；创作台可直接按 `token`、`image` 或 `per_request` 模式使用对应模型。`gpt-image-2.6*` 媒体参数支持 `complexity`（`low` / `medium` / `high`）、`xhigh` 与 `max`（sunburst 与 flare）和 GIF，旧版 OpenAI 生图型号显式登记 `complexities: []`，提供商关闭 GIF 后不参与该格式选路。
 
 ### 平台执行规则
 

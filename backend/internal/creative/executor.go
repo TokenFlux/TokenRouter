@@ -316,6 +316,7 @@ func (t *preparedExecution) Execute(ctx context.Context, run CreativeRun, payloa
 				allowed []string // selected route parameter options
 			}{
 				{payload.Quality, media.Qualities},
+				{payload.Complexity, media.Complexities},
 				{payload.Background, media.BackgroundOptions},
 				{payload.AspectRatio, media.AspectRatios},
 				{payload.Style, media.Styles},

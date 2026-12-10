@@ -110,11 +110,31 @@ func TestParseImageRequestRejectsDuplicateAndCaseVariantControls(t *testing.T) {
 		{{"model", "gpt-image-1-mini"}, {"model", "gpt-image-2"}, {"prompt", "edit"}},
 		{{"model", "gpt-image-1-mini"}, {"Model", "gpt-image-2"}, {"prompt", "edit"}},
 		{{"model", "gpt-image-2"}, {"prompt", "safe"}, {"prompt", "blocked"}},
+		{{"model", "gpt-image-2.6-flare"}, {"complexity", "low"}, {"complexity", "high"}, {"prompt", "edit"}},
+		{{"model", "gpt-image-2.6-flare"}, {"Complexity", "low"}, {"prompt", "edit"}},
 	} {
 		badBody, badType := buildEditMultipart(fields, [][2]string{{"image", "a.png"}})
 		_, err := ParseImageRequest(OpenAIImagesEditsEndpoint, badType, badBody)
 		require.Error(t, err)
 	}
+
+	jsonComplexity, err := ParseImageRequest(OpenAIImagesGenerationsEndpoint, "application/json", []byte(`{"model":"gpt-image-2.6-sunburst","prompt":"poster","complexity":"low"}`))
+	require.NoError(t, err)
+	require.Equal(t, "low", jsonComplexity.Complexity)
+	require.True(t, jsonComplexity.HasNativeOptions)
+
+	nullComplexity, err := ParseImageRequest(OpenAIImagesGenerationsEndpoint, "application/json", []byte(`{"model":"gpt-image-2.6-sunburst","prompt":"poster","complexity":null}`))
+	require.NoError(t, err)
+	require.Empty(t, nullComplexity.Complexity)
+
+	mpComplexityBody, mpComplexityType := buildEditMultipart(
+		[][2]string{{"model", "gpt-image-2.6-flare"}, {"prompt", "swap sign"}, {"complexity", "low"}},
+		[][2]string{{"image", "a.png"}},
+	)
+	mpComplexity, err := ParseImageRequest(OpenAIImagesEditsEndpoint, mpComplexityType, mpComplexityBody)
+	require.NoError(t, err)
+	require.Equal(t, "low", mpComplexity.Complexity)
+	require.True(t, mpComplexity.HasNativeOptions)
 }
 
 // TestValidateGIFJSONControls_EscapedNestedAndZeroAllocNonAnimated exercises

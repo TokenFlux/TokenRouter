@@ -596,6 +596,9 @@ func (s *runSession) supportsCandidateRoute(
 	if s.payload.InputFidelity != "" && target.Record.Platform != capability.PlatformOpenAI {
 		return false
 	}
+	if s.payload.Complexity != "" && target.Record.Platform != capability.PlatformOpenAI {
+		return false
+	}
 	if s.payload.Style != "" && target.Record.Platform != capability.PlatformOpenAI {
 		return false
 	}
@@ -651,6 +654,9 @@ func (s *runSession) supportsCandidateRoute(
 			if (media.InputFidelity != nil && !*media.InputFidelity) || (media.InputFidelities != nil && !slices.Contains(media.InputFidelities, s.payload.InputFidelity)) {
 				return false
 			}
+		}
+		if s.payload.Complexity != "" && media.Complexities != nil && !slices.Contains(media.Complexities, s.payload.Complexity) {
+			return false
 		}
 		if s.payload.Style != "" && media.Styles != nil && !slices.Contains(media.Styles, s.payload.Style) {
 			return false

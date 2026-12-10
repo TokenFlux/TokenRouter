@@ -376,12 +376,14 @@ func TestCreativeListModelsFallbacks(t *testing.T) {
 	require.Equal(t, modelcatalog.ImageSizeModePixelPresets, gpt1.SizeMode)
 	require.Equal(t, []string{"auto", "1024x1024", "1536x1024", "1024x1536"}, gpt1.PixelSizes)
 	require.Equal(t, []string{"low", "high"}, gpt1.InputFidelities)
+	require.Empty(t, gpt1.Complexities)
 	require.Empty(t, gpt1.ImageSizes)
 	require.Empty(t, gpt1.AspectRatios)
 
 	gpt2 := byModel(byGroup[21], "gpt-image-2")
 	require.Equal(t, modelcatalog.ImageSizeModeCustomDimensions, gpt2.SizeMode)
 	require.Empty(t, gpt2.InputFidelities)
+	require.Empty(t, gpt2.Complexities)
 	require.NotNil(t, gpt2.CustomSize)
 	require.Equal(t, 16, gpt2.CustomSize.Step)
 	require.Equal(t, 3840, gpt2.CustomSize.MaxWidth)
@@ -581,6 +583,7 @@ func TestCreativeGIFFormatsByOperation(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, catalog.Data, 1)
 			entry := catalog.Data[0]
+			require.Equal(t, []string{"low", "medium", "high"}, entry.Complexities)
 			require.Len(t, entry.OutputFormatsByOperation, len(test.operations))
 			for _, operation := range test.operations {
 				formats := entry.OutputFormatsByOperation[operation]

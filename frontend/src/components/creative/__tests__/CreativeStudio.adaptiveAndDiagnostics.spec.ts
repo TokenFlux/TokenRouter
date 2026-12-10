@@ -84,10 +84,48 @@ import CreativeComposer from '@/components/creative/CreativeComposer.vue'
 import CreativeRunHistory from '@/components/creative/CreativeRunHistory.vue'
 
 /**
- * mockedApi, GPT_IMAGE_25, DALLE_3, and GEMINI_BANANA supply typed API stubs
- * and representative catalog fixtures across all three image size modes.
+ * mockedApi, GPT_IMAGE_26, GPT_IMAGE_25, DALLE_3, and GEMINI_BANANA supply typed
+ * API stubs and representative catalog fixtures across all three image size modes.
  */
 const mockedApi = vi.mocked(creativeApi)
+
+const GPT_IMAGE_26: CreativeModelOption = {
+  group_id: '88',
+  group_name: 'ChatGPT Image (Azure)',
+  model: 'gpt-image-2.6',
+  display_name: 'GPT Image 2.6',
+  operations: ['generate', 'edit', 'inpaint'],
+  size_mode: 'custom_dimensions',
+  pixel_sizes: ['auto', '1024x1024', '1536x1024'],
+  custom_size: {
+    allow_auto: true,
+    step: 16,
+    min_width: 480,
+    max_width: 3840,
+    min_height: 480,
+    max_height: 3840,
+    min_pixels: 655360,
+    max_pixels: 8294400,
+    max_aspect_ratio: 3,
+  },
+  image_sizes: [],
+  aspect_ratios: [],
+  qualities: ['auto', 'low', 'medium', 'high'],
+  complexities: ['low', 'medium', 'high'],
+  output_formats: ['png', 'jpeg', 'webp', 'gif'],
+  supports_output_compression: true,
+  background_options: ['auto', 'transparent', 'opaque'],
+  pricing: {
+    pricing_mode: 'token',
+    input_price_per_1m: 5,
+    output_price_per_1m: 40,
+    image_input_price_per_1m: 8,
+    image_output_price_per_1m: 30,
+  },
+  price_1k: 0,
+  price_2k: 0,
+  price_4k: 0,
+}
 
 const GPT_IMAGE_25: CreativeModelOption = {
   group_id: '88',
@@ -180,7 +218,12 @@ describe('Creative Studio adaptive parameters, token pricing, and diagnostics', 
     vi.useFakeTimers()
     localStorage.clear()
     refreshUser.mockResolvedValue(undefined)
-    mockedApi.getCreativeModels.mockResolvedValue([GPT_IMAGE_25, DALLE_3, GEMINI_BANANA])
+    mockedApi.getCreativeModels.mockResolvedValue([
+      GPT_IMAGE_26,
+      GPT_IMAGE_25,
+      DALLE_3,
+      GEMINI_BANANA,
+    ])
     mockedApi.getCreativeCapabilities.mockResolvedValue({
       max_prompt_chars: 8000,
       max_asset_bytes: 33554432,
@@ -266,6 +309,12 @@ describe('Creative Studio adaptive parameters, token pricing, and diagnostics', 
       expect(studio.sizeMode.value).toBe('resolution_and_aspect')
       expect(studio.style.value).toBe('')
       expect(studio.thinkingLevel.value).toBe('medium')
+
+      // Switch to GPT Image 2.6: complexity defaults to high, then clears on GPT Image 2.5.
+      studio.selectOption(creativeOptionKey(GPT_IMAGE_26))
+      expect(studio.complexity.value).toBe('high')
+      studio.selectOption(creativeOptionKey(GPT_IMAGE_25))
+      expect(studio.complexity.value).toBe('')
     } finally {
       wrapper.unmount()
     }
@@ -463,6 +512,21 @@ describe('Creative Studio adaptive parameters, token pricing, and diagnostics', 
       for (const btn of paramButtons) {
         expect(btn.find('icon-stub').exists() || btn.find('.ratio-preview').exists()).toBe(true)
       }
+      expect(paramChips.some((text) => text.includes('creative.complexities.'))).toBe(false)
+
+      // Switch to GPT Image 2.6 and confirm complexity option chips render and update studio.complexity.
+      studio.selectOption(creativeOptionKey(GPT_IMAGE_26))
+      await nextTick()
+      const chips26 = wrapper.findAll('button.param-chip')
+      const chipLabels26 = chips26.map((btn) => btn.text())
+      expect(chipLabels26.some((text) => text.includes('creative.complexities.low'))).toBe(true)
+      expect(chipLabels26.some((text) => text.includes('creative.complexities.medium'))).toBe(true)
+      expect(chipLabels26.some((text) => text.includes('creative.complexities.high'))).toBe(true)
+      const mediumComplexityBtn = chips26.find((btn) =>
+        btn.text().includes('creative.complexities.medium'),
+      )
+      await mediumComplexityBtn!.trigger('click')
+      expect(studio.complexity.value).toBe('medium')
     } finally {
       wrapper.unmount()
     }

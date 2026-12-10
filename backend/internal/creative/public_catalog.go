@@ -36,6 +36,7 @@ type CreativeModelCapabilities struct {
 	CustomSize                *modelcatalog.CustomImageSizeCapabilities // free-dimension bounds when custom_dimensions
 	AspectRatios              []string                                  // supported image shape options
 	Qualities                 []string                                  // supported image quality options
+	Complexities              []string                                  // supported scene planning complexity options
 	Styles                    []string                                  // supported image style options
 	InputFidelities           []string                                  // supported edit/inpaint fidelity options
 	OutputFormats             []string                                  // exposed output format options
@@ -246,6 +247,7 @@ func (s *Public) ListModels(ctx context.Context, userID int64) (*CreativeModelsR
 				ImageSizes:                resolutionTiers,
 				AspectRatios:              capabilities.AspectRatios,
 				Qualities:                 capabilities.Qualities,
+				Complexities:              capabilities.Complexities,
 				OutputFormats:             outputFormats,
 				OutputFormatsByOperation:  formatsByOperation,
 				GIFFrameCount:             creativeGIFRange(outputFormats, false),
@@ -394,6 +396,7 @@ func CreativeCapabilitiesForModel(platform, model string, attributes ...modelcat
 		SizeMode:           modelcatalog.ImageSizeModeResolutionAndAspect,
 		AspectRatios:       []string{},
 		Qualities:          []string{},
+		Complexities:       []string{},
 		Styles:             []string{},
 		InputFidelities:    []string{},
 		OutputFormats:      []string{},
@@ -438,6 +441,7 @@ func CreativeCapabilitiesForModel(platform, model string, attributes ...modelcat
 		result.AspectRatios = append(result.AspectRatios, media.AspectRatios...)
 	}
 	result.Qualities = append(result.Qualities, media.Qualities...)
+	result.Complexities = append(result.Complexities, media.Complexities...)
 	result.Styles = append(result.Styles, media.Styles...)
 	if media.InputFidelity == nil || *media.InputFidelity {
 		result.InputFidelities = append(result.InputFidelities, media.InputFidelities...)

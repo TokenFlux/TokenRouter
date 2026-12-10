@@ -54,7 +54,7 @@ TokenRouter 创作台（Creative Studio）提供面向个人用户的图片生�
 
 `GET /creative/models` 返回当前用户可绑定、启用图片入口且可解析有效计费方案（`token`、`image` 或 `per_request`）的分组与模型组合：
 
-- 能力字段：包含分组、模型、`display_name`、操作、`size_mode`（`resolution_and_aspect` / `pixel_presets` / `custom_dimensions`）、分档尺寸 `image_sizes`、固定像素预设 `pixel_sizes`、自定义尺寸边界 `custom_size`、结构化价格 `pricing`（同时保留 `price_512`/`price_1k`/`price_2k`/`price_4k`/`price_8k` 兼容按张与按次分档单价）、`aspect_ratios`、`qualities`、`styles`、`input_fidelities`、`output_formats`、`output_formats_by_operation`、`output_compression`、`supports_output_compression`、`background_options`、`thinking_levels`、`default_thinking_level`、`max_output_count`（固定 1）与 `max_reference_images`。
+- 能力字段：包含分组、模型、`display_name`、操作、`size_mode`（`resolution_and_aspect` / `pixel_presets` / `custom_dimensions`）、分档尺寸 `image_sizes`、固定像素预设 `pixel_sizes`、自定义尺寸边界 `custom_size`、结构化价格 `pricing`（同时保留 `price_512`/`price_1k`/`price_2k`/`price_4k`/`price_8k` 兼容按张与按次分档单价）、`aspect_ratios`、`qualities`、`complexities`、`styles`、`input_fidelities`、`output_formats`、`output_formats_by_operation`、`output_compression`、`supports_output_compression`、`background_options`、`thinking_levels`、`default_thinking_level`、`max_output_count`（固定 1）与 `max_reference_images`。
 - 能力来源与渲染：目录优先读取 `modelcatalog`（`models.dev` v2、自定义补充与内嵌官方补充），`provider/modelrules` 仅补齐目录未声明的媒体缺省项，再叠加提供商属性与分组 `model_attribute_configs` 覆盖。前端直接按服务端下发的 `size_mode` 与参数集合渲染控件，不按模型名硬编码。
 - 输出格式与压缩：默认 `png`，按 `output_formats_by_operation` 开放模型支持的 `png`/`jpeg`/`webp`/`gif`。`supports_output_compression=true` 时 `jpeg` 与 `webp` 接受 `0..100` 的 `output_compression`；`background="transparent"` 与 `output_format="jpeg"` 互斥并在提交时拒绝。GIF 仅在存在 OpenAI 协议 GIF 路线时对 `generate` 与静态参考图 `edit` 开放，`inpaint` 不开放 GIF。
 - 旧版格式字段兼容：`output_formats` 保留跨操作格式并集，任一操作支持 GIF 时附带 `gif_frame_count` 与 `gif_frame_duration_ms` 范围。输出元数据 `mime_type`、`width`、`height` 与 `frame_count` 以实际生成结果为准。
@@ -78,6 +78,7 @@ TokenRouter 创作台（Creative Studio）提供面向个人用户的图片生�
 | `width` / `height` | 整数 | 可选，成对传入；仅 `custom_dimensions` 允许自定义像素宽高，须满足 `custom_size` 的步进、边长、总像素面积与长宽比边界，规范化为 `WIDTHxHEIGHT` |
 | `aspect_ratio` | 文本 | 可选；目录 `aspect_ratios` 非空时校验（缺省优先 `auto`，否则取首项），为空时省略 |
 | `quality` | 文本 | 可选；目录 `qualities` 非空时校验（如 `auto`/`low`/`medium`/`high` 或 `standard`/`hd`） |
+| `complexity` | 文本 | 可选；目录 `complexities` 非空时校验（如 `gpt-image-2.6*` 的 `low`/`medium`/`high`，省略时由上游按默认 `high` 执行） |
 | `style` | 文本 | 可选；目录 `styles` 非空时校验（如 `dall-e-3` 的 `vivid`/`natural`） |
 | `input_fidelity` | 文本 | 可选；仅 `edit`/`inpaint` 且目录 `input_fidelities` 非空时校验（`low`/`high`），`generate` 传入直接拒绝 |
 | `background` | 文本 | 可选；目录 `background_options` 非空时校验（`auto`/`opaque`/`transparent`），透明背景禁止配 `jpeg` |
@@ -163,7 +164,7 @@ worker 执行与准入顺序：
 ## 幂等
 
 - 请求幂等：`POST /creative/runs` 可选携带 `Idempotency-Key`（最长 255 字符），作用域为当前用户 + 当前工作区。同键且请求指纹一致时直接返回原任务（`idempotent_replay=true`），不重复建单和计费；指纹不一致返回 `409 CREATIVE_IDEMPOTENCY_CONFLICT`。不同工作区使用同键互不干扰。
-- 请求指纹构成：对规范化 JSON（分组、模型、操作、prompt sha256、各源图 sha256、mask sha256、规范化后的 `image_size`（`width`/`height` 在入参校验阶段统一折算为 `WIDTHxHEIGHT` 写入 `image_size`）、比例、质量、背景、思考强度与固定单张输出）做 sha256。仅当请求显式携带 `style`、`input_fidelity`、`output_compression` 或非 PNG 静态 `output_format` 时才附加对应字段，保持默认参数任务的幂等指纹向后兼容。`creative_runs.request_fingerprint` 无全局唯一约束。
+- 请求指纹构成：对规范化 JSON（分组、模型、操作、prompt sha256、各源图 sha256、mask sha256、规范化后的 `image_size`（`width`/`height` 在入参校验阶段统一折算为 `WIDTHxHEIGHT` 写入 `image_size`）、比例、质量、背景、思考强度与固定单张输出）做 sha256。仅当请求显式携带 `complexity`、`style`、`input_fidelity`、`output_compression` 或非 PNG 静态 `output_format` 时才附加对应字段，保持默认参数任务的幂等指纹向后兼容。`creative_runs.request_fingerprint` 无全局唯一约束。
 - GIF 指纹兼容：GIF 请求额外包含规范化后的输出格式、帧数和帧间隔；默认或显式 PNG 省略这三个字段以兼容历史静态任务。实际返回的 MIME、像素宽高和帧数写入输出元数据，不改写请求指纹。
 - 索引与计费去重：部分唯一索引 `(user_id, workspace_id, idempotency_key)` 仅约束带工作区的非空键，迁移前 `workspace_id IS NULL` 的旧任务不参与新幂等查询。全部资金与结算请求经 `usage_billing_dedup` 去重。
 
@@ -239,7 +240,7 @@ worker 执行与准入顺序：
 
 | 平台 | 端点与协议 | 尺寸模式与原生参数 | 输出解析与限制 |
 | --- | --- | --- | --- |
-| `openai` | `generate` 走 `/v1/images/generations`（JSON）；`edit`/`inpaint` 走 `/v1/images/edits`（multipart，多源图 + mask） | `gpt-image-2/2.5/2.6*` 为 `custom_dimensions`（`auto` 或 16px 步进 `WxH`，单边 480 至 3840、总面积 655,360 至 8,294,400 px²、长宽比上限 3:1）；`gpt-image-1*` 与 `dall-e-2/3` 为 `pixel_presets`；支持 `output_format`（`png`/`jpeg`/`webp`/`gif`）、`output_compression`、`background`、`quality`、`dall-e-3` 的 `style` 及非 OAuth `edit`/`inpaint` 的 `input_fidelity`；仅流式端点传 `stream=true` 与 `partial_images=0` | 提取多模态 token `usage`；优先解码 Base64，否则回填下载 URL（失败 `IMAGE_DOWNLOAD_FAILED`；GIF 或图像校验失败 `INVALID_IMAGE_OUTPUT`），下载与凭据隔离见 [OpenAI 上游](../interfaces/openai_upstream.md#images_url_backfill) |
+| `openai` | `generate` 走 `/v1/images/generations`（JSON）；`edit`/`inpaint` 走 `/v1/images/edits`（multipart，多源图 + mask） | `gpt-image-2/2.5/2.6*` 为 `custom_dimensions`（`auto` 或 16px 步进 `WxH`，单边 480 至 3840、总面积 655,360 至 8,294,400 px²、长宽比上限 3:1）；`gpt-image-1*` 与 `dall-e-2/3` 为 `pixel_presets`；支持 `output_format`（`png`/`jpeg`/`webp`/`gif`）、`output_compression`、`background`、`quality`、`gpt-image-2.6*` 的 `complexity`、`dall-e-3` 的 `style` 及非 OAuth `edit`/`inpaint` 的 `input_fidelity`；仅流式端点传 `stream=true` 与 `partial_images=0` | 提取多模态 token `usage`；优先解码 Base64，否则回填下载 URL（失败 `IMAGE_DOWNLOAD_FAILED`；GIF 或图像校验失败 `INVALID_IMAGE_OUTPUT`），下载与凭据隔离见 [OpenAI 上游](../interfaces/openai_upstream.md#images_url_backfill) |
 | `grok` | `generate` 走 `/v1/images/generations`；`edit` 走 JSON 格式 `/v1/images/edits` | `resolution_and_aspect`（分辨率档位 + 比例）与 `grok-imagine-image-2.0` 的 `quality`；单源图用 `image`，多源图用 `images` 数组（最多 3 张）；固定 `n=1` 与 `response_format: "b64_json"` | 提取 `usage`（若有）；识别内容安全拒绝并跳过账号健康惩罚；不支持 `inpaint` |
 | `gemini` | `generate` 与参考图 `edit` 统一走原生 `generateContent` | `resolution_and_aspect`（含 `512`/`1K`/`2K`/`4K`/`8K` 与扩展长宽比）及支持透明通道模型的 `background`（`TRANSPARENT`/`OPAQUE`）放入 `generationConfig.imageConfig`；支持思考的模型附 `thinkingConfig`（默认取目录 `default_thinking_level`）且 `includeThoughts=false`；API Key 用 `x-goog-api-key`，Vertex/OAuth 用 Bearer token | 提取 `usageMetadata` 多模态明细；取最后一个图片 part 为最终输出；精确分类 HTTP 200 下 `IMAGE_SAFETY`/`PROHIBITED_CONTENT`/`RECITATION`/`NO_IMAGE` 与纯文本拒答；不支持 `inpaint` |
 
@@ -270,7 +271,7 @@ worker 执行与准入顺序：
 ### 路由守卫与画布交互
 
 - 入口与守卫：`/creative` 要求登录并带 `requiresCreative` 守卫（`creative_enabled === false` 时用户跳 `/dashboard`、管理员跳 `/admin/settings`），侧栏由 `creative_enabled !== false` 控制。目录为空时提示功能关闭或分组未配置图片生成。
-- 无限画布布局：顶部居中工具条、左上设置菜单、右上历史入口三块同高浮层；底部居中输入框按当前模型的 `size_mode` 动态切换尺寸控件（`custom_dimensions` 提供快捷预设与 16px 步进对齐的自定义宽高输入，`pixel_presets` 提供离散像素尺寸，`resolution_and_aspect` 提供分辨率档位与比例），其余离散参数项（输出格式、背景、画质、风格、参考图保真度与思考档位）统一使用带前置图标的 `param-chip` 胶囊按钮；`token` 计费分组实时显示基于提示词、参考图、尺寸与画质的动态预估价及预冻结上限说明。输入框上方仅对当前会话内产生失败或未恢复过期的任务展示单次可关闭的失败诊断横幅（支持一键展开历史对应任务，页面打开时不回放历史旧失败记录），空画布中央展示上传入口与示例提示词。
+- 无限画布布局：顶部居中工具条、左上设置菜单、右上历史入口三块同高浮层；底部居中输入框按当前模型的 `size_mode` 动态切换尺寸控件（`custom_dimensions` 提供快捷预设与 16px 步进对齐的自定义宽高输入，`pixel_presets` 提供离散像素尺寸，`resolution_and_aspect` 提供分辨率档位与比例），其余离散参数项（输出格式、背景、画质、复杂度、风格、参考图保真度与思考档位）统一使用带前置图标的 `param-chip` 胶囊按钮（支持 `complexities` 的模型默认选中 `high`）；`token` 计费分组实时显示基于提示词、参考图、尺寸与画质的动态预估价及预冻结上限说明。输入框上方仅对当前会话内产生失败或未恢复过期的任务展示单次可关闭的失败诊断横幅（支持一键展开历史对应任务，页面打开时不回放历史旧失败记录），空画布中央展示上传入口与示例提示词。
 - 视图与拖放：空白拖拽平移；普通滚轮/双指滚动跟手平移，`ctrlKey` 触控板捏合以光标缩放，移动端原生双指以中点缩放/平移，缩放范围 `0.2` 至 `3`。图片可点选、拖动、删除；支持从系统拖入 PNG/JPEG/WebP（绕过裁剪存为源素材）或从历史拖入本地缩略图（复用已有输出素材），多图自落点斜向错开。
 - 历史侧栏与任务行：默认收起在右上角；`md` 起停靠画布右侧并将顶部工具条、空画布指南与输入框居中于左侧剩余区域；窄屏带遮罩覆盖并在导入画布后自动收起。任务行模型名下显两行提示词摘要，`failed`/`result_lost` 任务直接展示结构化失败原因分类标题，展开后呈现本地化修复建议、脱敏上游原因与一键“填入输入框修改”按钮（模型下线保留当前模型，超能力参数回默认）及成功输出导入/下载；进行中任务仅显加载态，无素材操作与取消按钮。
 - 生成输入与蒙版：文生图无需选图；图生图与局部重绘以当前选中图为源图，画布工具含上传、下载选中、框选、局部重绘画笔组与删除选中。局部重绘笔迹绘于独立 mask 画布（半透明紫色），导出为白底透明 PNG 并拉伸回源图自然尺寸。
@@ -291,7 +292,7 @@ worker 执行与准入顺序：
 - 数据库对象仓库：IndexedDB `tokenrouter-creative-studio`（v1）含 `assets`（源图/输出 Blob）、`scenes`（画布 JSON 快照，以 `asset://<key>` 占位，恢复时缺失图跳过并重建 `runId + outputIndex -> 画布对象` 映射）和 `settings`（模型/参数/提示词草稿及 `run:<runId>` 最近 200 条提交快照）。
 - 快照刷盘与安全边界：画布恢复完成前不执行外部上板或覆写快照，变更防抖约 1 秒并在页面隐藏/卸载时刷盘；图片绝不以 base64 进入 localStorage。
 - 工作区与清空：`localStorage` 的 `creative:workspaceId` 存高熵 UUID 供同源标签共享；清空本机数据会删除 IndexedDB 并旋转工作区 ID，旧历史立即隐藏，新任务进入新工作区。
-- 历史参数来源：操作、尺寸、比例、输出格式、GIF 帧数与帧间隔、输出实际宽高、计费模式、实测费用与 token 用量、错误诊断码取服务端字段（旧记录缺省字段回退本机快照）；提示词、分组名、参考图张数及扩展提交项（画质、风格、参考图保真度、背景、压缩率、思考强度）取本机 IndexedDB `run:<runId>`（发请求前采样、创建成功后写入，读写失败仅记日志；缺失记录显示“本机没有这次任务的提示词记录”）。
+- 历史参数来源：操作、尺寸、比例、输出格式、GIF 帧数与帧间隔、输出实际宽高、计费模式、实测费用与 token 用量、错误诊断码取服务端字段（旧记录缺省字段回退本机快照）；提示词、分组名、参考图张数及扩展提交项（画质、复杂度、风格、参考图保真度、背景、压缩率、思考强度）取本机 IndexedDB `run:<runId>`（发请求前采样、创建成功后写入，读写失败仅记日志；缺失记录显示“本机没有这次任务的提示词记录”）。
 - 丢失条件：自动恢复仅适用于服务端 `succeeded`、未 ack 且 transient 未过期的输出；已 ack、已过期或本地写入失败且无 Blob 的输出显示“素材缺失”。本地配额不足提示下载备份；清理站点数据将清空全部素材并新建工作区，无跨设备同步。
 
 ## 配置

@@ -307,7 +307,7 @@ func validateGrokMediaMultipart(body []byte, boundary string) error {
 		}
 		switch folded {
 		case "model", "prompt", "size", "aspect_ratio", "resolution",
-			"duration", "n", "response_format", "quality", "frame_count",
+			"duration", "n", "response_format", "quality", "complexity", "frame_count",
 			"frame_duration_ms", "moderation", "style", "output_format",
 			"background", "mask", "image":
 			if name != folded {

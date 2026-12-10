@@ -93,6 +93,7 @@ func TestParseCreativeCreateRunMultipartNativeControls(t *testing.T) {
 	require.NoError(t, writer.WriteField("height", "1024"))
 	require.NoError(t, writer.WriteField("output_format", "WEBP"))
 	require.NoError(t, writer.WriteField("output_compression", "85"))
+	require.NoError(t, writer.WriteField("complexity", "MEDIUM"))
 	require.NoError(t, writer.WriteField("style", "NATURAL"))
 	require.NoError(t, writer.WriteField("input_fidelity", "HIGH"))
 	require.NoError(t, writer.Close())
@@ -114,6 +115,7 @@ func TestParseCreativeCreateRunMultipartNativeControls(t *testing.T) {
 	require.Equal(t, "webp", parsed.OutputFormat)
 	require.NotNil(t, parsed.OutputCompression)
 	require.Equal(t, 85, *parsed.OutputCompression)
+	require.Equal(t, "medium", parsed.Complexity)
 	require.Equal(t, "natural", parsed.Style)
 	require.Equal(t, "high", parsed.InputFidelity)
 

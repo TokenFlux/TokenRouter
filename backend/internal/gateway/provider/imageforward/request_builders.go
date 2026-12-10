@@ -24,10 +24,11 @@ import (
 // request_builders.go encodes vendor-native image generation, edit, and inpaint
 // payloads for OpenAI, Gemini, and Grok protocols and decodes image outputs.
 // OpenAI models accept literal "auto" or "WIDTHxHEIGHT" pixel dimensions,
-// model-native output formats, JPEG/WebP compression, style, and edit input
-// fidelity, while legacy tier strings remain supported for pre-upgrade queued
-// runs. Grok and Gemini builders retain resolution-tier and aspect-ratio wire
-// representations without forcing OpenAI pixel geometries into ratio buckets.
+// model-native output formats, JPEG/WebP compression, complexity, style, and
+// edit input fidelity, while legacy tier strings remain supported for
+// pre-upgrade queued runs. Grok and Gemini builders retain resolution-tier and
+// aspect-ratio wire representations without forcing OpenAI pixel geometries
+// into ratio buckets.
 
 // ResolveOpenAIWireSize converts a saved creative image_size and aspect_ratio
 // into an OpenAI wire size parameter. Explicit "auto" and positive
@@ -211,7 +212,7 @@ func ResolveRequestedOutputFormat(run creative.CreativeRun, payload creative.Cre
 
 // BuildOpenAIRequest encodes a JSON generation body or a multipart edit/inpaint
 // form for upstreamModel, preserving model-native dimensions, format,
-// compression, background, quality, style, and input_fidelity controls.
+// compression, background, quality, complexity, style, and input_fidelity controls.
 func BuildOpenAIRequest(run creative.CreativeRun, payload creative.CreativeRunPayload, upstreamModel string) ([]byte, string, error) {
 	imageSize := strings.TrimSpace(payload.ImageSize)
 	if imageSize == "" {
@@ -246,6 +247,9 @@ func BuildOpenAIRequest(run creative.CreativeRun, payload creative.CreativeRunPa
 		}
 		if quality := strings.TrimSpace(payload.Quality); quality != "" {
 			bodyMap["quality"] = quality
+		}
+		if complexity := strings.TrimSpace(payload.Complexity); complexity != "" && !legacyDallE {
+			bodyMap["complexity"] = complexity
 		}
 		if background := strings.TrimSpace(payload.Background); background != "" && !legacyDallE {
 			bodyMap["background"] = background
@@ -322,6 +326,9 @@ func BuildOpenAIRequest(run creative.CreativeRun, payload creative.CreativeRunPa
 		return nil, "", err
 	}
 	if !legacyDallE {
+		if err := writeField("complexity", strings.TrimSpace(payload.Complexity)); err != nil {
+			return nil, "", err
+		}
 		if err := writeField("background", strings.TrimSpace(payload.Background)); err != nil {
 			return nil, "", err
 		}

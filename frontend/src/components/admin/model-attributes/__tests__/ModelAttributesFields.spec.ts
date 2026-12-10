@@ -125,9 +125,10 @@ describe('推理与媒体参数', () => {
     wrapper.unmount()
   })
 
-  // Default reasoning effort, image operations, size mode, custom dimension bounds, styles,
-  // input fidelity levels, and lossy compression flags are edited and restored to inheritance.
-  // Emitted objects preserve explicit empty image_operations arrays and canonical operation order.
+  // Default reasoning effort, image operations, size mode, custom dimension bounds, complexities,
+  // styles, input fidelity levels, and lossy compression flags are edited and restored to
+  // inheritance. Emitted objects preserve explicit empty image_operations arrays and canonical
+  // operation order.
   it('支持编辑默认推理档位、图片操作、尺寸模式、自定义宽高边界与新增媒体参数', async () => {
     const wrapper = mount(ModelCapabilityFields, {
       props: {
@@ -221,9 +222,10 @@ describe('推理与媒体参数', () => {
       },
     })
 
-    // Verify styles and input_fidelities tag inputs are mounted in the media grid.
+    // Verify complexities, styles, and input_fidelities tag inputs are mounted in the media grid.
     const listInputs = wrapper.findAllComponents(ModelAttributeListInput)
-    expect(listInputs.length).toBeGreaterThanOrEqual(9)
+    expect(listInputs.length).toBeGreaterThanOrEqual(10)
+    expect(wrapper.text()).toContain('admin.modelAttributes.mediaFields.complexities')
 
     wrapper.unmount()
   })

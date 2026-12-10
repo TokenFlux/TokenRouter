@@ -68,6 +68,7 @@ const params: LocalRunParams = {
   imageSize: '2K',
   aspectRatio: '16:9',
   quality: 'high',
+  complexity: 'medium',
   background: '',
   thinkingLevel: '',
   referenceCount: 1,
@@ -131,6 +132,7 @@ describe('CreativeRunHistory 提交参数', () => {
       'creative.history.params.size 2K',
       'creative.history.params.ratio 16:9',
       'creative.panel.quality creative.qualities.high',
+      'creative.history.params.complexity creative.complexities.medium',
       'creative.history.params.references 1',
       'creative.history.params.count 2',
     ])

@@ -670,4 +670,36 @@ func TestRunnerCapsUnrequestedServiceTierAndStopsAfterPost200GIFDownloadFailure(
 	require.NoError(t, editErr)
 	require.Equal(t, []int64{301, 303}, transport.calls)
 	require.Equal(t, int64(303), editRes.ProviderID)
+
+	// Verify complexity="low" skips candidate 302 mapped to gpt-image-2.5 during
+	// failover from 301 (503) and succeeds on candidate 303 supporting gpt-image-2.6-flare.
+	oauthSibling.Record.Credentials["model_mapping"] = map[string]any{"gpt-image-2.6-flare": "gpt-image-2.5"}
+	transport.calls = nil
+	complexityRes, complexityErr := runner.Execute(
+		context.Background(),
+		group,
+		nil,
+		"gpt-image-2.6-flare",
+		nil,
+		&InitialSelection{
+			Selection:     &gatewayprovider.SelectionResult{Provider: p1, Acquired: true},
+			UpstreamModel: "gpt-image-2.6-flare",
+		},
+		creative.CreativeRun{
+			RunID:     "crun_complexity_failover",
+			GroupID:   77,
+			Platform:  capability.PlatformOpenAI,
+			Model:     "gpt-image-2.6-flare",
+			Operation: creative.CreativeOperationGenerate,
+			ImageSize: "1024x1024",
+		},
+		creative.CreativeRunPayload{
+			Prompt:     "minimalist icon layout",
+			ImageSize:  "1024x1024",
+			Complexity: "low",
+		},
+	)
+	require.NoError(t, complexityErr)
+	require.Equal(t, []int64{301, 303}, transport.calls)
+	require.Equal(t, int64(303), complexityRes.ProviderID)
 }

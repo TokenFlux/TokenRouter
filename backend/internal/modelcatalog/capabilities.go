@@ -85,10 +85,10 @@ type CustomImageSizeCapabilities struct {
 // the adapters.
 type MediaCapabilities struct {
 	// VideoOperations, VideoParameters, ImageOperations, ImageSizes, AspectRatios,
-	// Qualities, Styles, BackgroundOptions, OutputFormats, and InputFidelities
-	// inherit when nil. Populated empty lists clear the corresponding choices
-	// during Merge, and MarshalJSON retains those clears as empty arrays for
-	// administrator rule round trips.
+	// Qualities, Complexities, Styles, BackgroundOptions, OutputFormats, and
+	// InputFidelities inherit when nil. Populated empty lists clear the
+	// corresponding choices during Merge, and MarshalJSON retains those clears as
+	// empty arrays for administrator rule round trips.
 	VideoOperations    []string                     `json:"video_operations,omitempty"`     // supported video operation names
 	VideoParameters    []string                     `json:"video_parameters,omitempty"`     // supported video parameter names
 	ImageOperations    []string                     `json:"image_operations,omitempty"`     // supported image operation names
@@ -97,6 +97,7 @@ type MediaCapabilities struct {
 	CustomSize         *CustomImageSizeCapabilities `json:"custom_size,omitempty"`          // custom pixel dimension bounds
 	AspectRatios       []string                     `json:"aspect_ratios,omitempty"`        // supported image aspect ratios
 	Qualities          []string                     `json:"qualities,omitempty"`            // supported image quality names
+	Complexities       []string                     `json:"complexities,omitempty"`         // supported image complexity names
 	Styles             []string                     `json:"styles,omitempty"`               // supported image style names
 	BackgroundOptions  []string                     `json:"background_options,omitempty"`   // supported image background choices
 	OutputFormats      []string                     `json:"output_formats,omitempty"`       // supported selectable output formats
@@ -141,7 +142,7 @@ func (m MediaCapabilities) MarshalJSON() ([]byte, error) {
 	// encoding, so their next merge replaces inherited choices with an empty set.
 	for name, values := range map[string][]string{
 		"image_operations": m.ImageOperations, "image_sizes": m.ImageSizes, "aspect_ratios": m.AspectRatios,
-		"qualities": m.Qualities, "styles": m.Styles, "background_options": m.BackgroundOptions,
+		"qualities": m.Qualities, "complexities": m.Complexities, "styles": m.Styles, "background_options": m.BackgroundOptions,
 		"output_formats": m.OutputFormats, "input_fidelities": m.InputFidelities,
 		"video_operations": m.VideoOperations, "video_parameters": m.VideoParameters,
 	} {
@@ -560,8 +561,9 @@ func commonMedia(a, b *MediaCapabilities) *MediaCapabilities {
 		ImageOperations: commonStrings(a.ImageOperations, b.ImageOperations), ImageSizeMode: sizeMode,
 		ImageSizes: commonStrings(a.ImageSizes, b.ImageSizes), CustomSize: commonCustomImageSize(a.CustomSize, b.CustomSize),
 		AspectRatios: commonStrings(a.AspectRatios, b.AspectRatios), Qualities: commonStrings(a.Qualities, b.Qualities),
-		Styles: commonStrings(a.Styles, b.Styles), BackgroundOptions: commonStrings(a.BackgroundOptions, b.BackgroundOptions),
-		OutputFormats: commonStrings(a.OutputFormats, b.OutputFormats), OutputCompression: commonBool(a.OutputCompression, b.OutputCompression),
+		Complexities: commonStrings(a.Complexities, b.Complexities), Styles: commonStrings(a.Styles, b.Styles),
+		BackgroundOptions: commonStrings(a.BackgroundOptions, b.BackgroundOptions),
+		OutputFormats:     commonStrings(a.OutputFormats, b.OutputFormats), OutputCompression: commonBool(a.OutputCompression, b.OutputCompression),
 		MaxReferenceImages: MinimumLimit(a.MaxReferenceImages, b.MaxReferenceImages), MaxOutputCount: MinimumLimit(a.MaxOutputCount, b.MaxOutputCount),
 		InputFidelity: commonBool(a.InputFidelity, b.InputFidelity), InputFidelities: commonStrings(a.InputFidelities, b.InputFidelities),
 	}

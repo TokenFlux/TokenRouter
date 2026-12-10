@@ -362,7 +362,7 @@ func TestValidateCreateParamsCustomDimensionsAndNativeControls(t *testing.T) {
 			Status:      billing.StatusActive,
 			Schedulable: true,
 			Credentials: map[string]any{
-				"model_whitelist": []string{"gpt-image-2", "gpt-image-1", "dall-e-3"},
+				"model_whitelist": []string{"gpt-image-2", "gpt-image-2.6-flare", "gpt-image-1", "dall-e-3"},
 			},
 		},
 		{
@@ -378,6 +378,7 @@ func TestValidateCreateParamsCustomDimensionsAndNativeControls(t *testing.T) {
 	}
 	settings.models = []creative.CreativeModelSetting{
 		{GroupID: 12, Model: "gpt-image-2", Operations: []string{creative.CreativeOperationGenerate, creative.CreativeOperationEdit, creative.CreativeOperationInpaint}},
+		{GroupID: 12, Model: "gpt-image-2.6-flare", Operations: []string{creative.CreativeOperationGenerate, creative.CreativeOperationEdit, creative.CreativeOperationInpaint}},
 		{GroupID: 12, Model: "gpt-image-1", Operations: []string{creative.CreativeOperationGenerate, creative.CreativeOperationEdit}},
 		{GroupID: 12, Model: "dall-e-3", Operations: []string{creative.CreativeOperationGenerate, creative.CreativeOperationEdit}},
 		{GroupID: 12, Model: "gemini-nano-banana-2.1", Operations: []string{creative.CreativeOperationGenerate}},
@@ -463,6 +464,50 @@ func TestValidateCreateParamsCustomDimensionsAndNativeControls(t *testing.T) {
 		Prompt:        "no reference image",
 		ImageSize:     "1024x1024",
 		InputFidelity: "high",
+	})
+	require.ErrorIs(t, err, creative.ErrCreativeInvalidParams)
+
+	// gpt-image-2.6-flare accepts complexity choices across operations, changes
+	// fingerprint when explicit, and rejects unknown values or older models.
+	flareDefault, err := svc.ValidateCreateParams(context.Background(), 7, &creative.CreateCreativeRunParamsPublic{
+		GroupID:   12,
+		Model:     "gpt-image-2.6-flare",
+		Operation: creative.CreativeOperationGenerate,
+		Prompt:    "layered sci-fi market",
+		ImageSize: "1024x1024",
+	})
+	require.NoError(t, err)
+	require.Empty(t, flareDefault.Complexity)
+
+	flareLow, err := svc.ValidateCreateParams(context.Background(), 7, &creative.CreateCreativeRunParamsPublic{
+		GroupID:    12,
+		Model:      "gpt-image-2.6-flare",
+		Operation:  creative.CreativeOperationGenerate,
+		Prompt:     "layered sci-fi market",
+		ImageSize:  "1024x1024",
+		Complexity: "LOW",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "low", flareLow.Complexity)
+	require.NotEqual(t, flareDefault.Fingerprint, flareLow.Fingerprint)
+
+	_, err = svc.ValidateCreateParams(context.Background(), 7, &creative.CreateCreativeRunParamsPublic{
+		GroupID:    12,
+		Model:      "gpt-image-2.6-flare",
+		Operation:  creative.CreativeOperationGenerate,
+		Prompt:     "layered sci-fi market",
+		ImageSize:  "1024x1024",
+		Complexity: "ultra",
+	})
+	require.ErrorIs(t, err, creative.ErrCreativeInvalidParams)
+
+	_, err = svc.ValidateCreateParams(context.Background(), 7, &creative.CreateCreativeRunParamsPublic{
+		GroupID:    12,
+		Model:      "gpt-image-2",
+		Operation:  creative.CreativeOperationGenerate,
+		Prompt:     "older model rejects complexity",
+		ImageSize:  "1024x1024",
+		Complexity: "low",
 	})
 	require.ErrorIs(t, err, creative.ErrCreativeInvalidParams)
 

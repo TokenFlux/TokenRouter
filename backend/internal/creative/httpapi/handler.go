@@ -75,6 +75,7 @@ type creativeCreateRunRequest struct {
 	ImageSize     string                       // requested image size tier or WxH token
 	AspectRatio   string                       // requested image aspect ratio
 	Quality       string                       // requested image quality option
+	Complexity    string                       // normalized complexity option name
 	Background    string                       // normalized background option name
 	Style         string                       // normalized style option name
 	InputFidelity string                       // normalized reference image fidelity name
@@ -246,6 +247,7 @@ func (h *CreativeHandler) CreateRun(c *gin.Context) {
 		ImageSize:         req.ImageSize,
 		AspectRatio:       req.AspectRatio,
 		Quality:           req.Quality,
+		Complexity:        req.Complexity,
 		Background:        req.Background,
 		Style:             req.Style,
 		InputFidelity:     req.InputFidelity,
@@ -378,6 +380,8 @@ func parseCreativeCreateRunMultipart(c *gin.Context, partLimit, totalInputLimit 
 			req.AspectRatio = value
 		case "quality":
 			req.Quality = value
+		case "complexity":
+			req.Complexity = strings.ToLower(value)
 		case "output_format":
 			req.OutputFormat = strings.ToLower(value)
 		case "frame_count", "frame_duration_ms", "output_compression", "width", "height":

@@ -48,6 +48,7 @@ export interface MediaCapabilities {
   custom_size?: CustomImageSizeCapabilities // Custom pixel dimension bounds.
   aspect_ratios?: string[] // Supported aspect ratios.
   qualities?: string[] // Supported quality levels.
+  complexities?: string[] // Supported complexity levels.
   styles?: string[] // Supported style choices.
   background_options?: string[] // Supported background modes.
   output_formats?: string[] // Supported output formats.
@@ -167,6 +168,7 @@ export const mediaListFields = [
   'image_sizes',
   'aspect_ratios',
   'qualities',
+  'complexities',
   'styles',
   'background_options',
   'output_formats',

@@ -26,6 +26,7 @@ export default {
       swapDimensions: 'Swap width and height',
       aspectRatio: 'Aspect ratio',
       quality: 'Quality',
+      complexity: 'Complexity',
       background: 'Background',
       jpegOpaqueOnly: 'JPEG does not support transparent backgrounds.',
       style: 'Style',
@@ -118,6 +119,11 @@ export default {
       standard: 'Standard',
       hd: 'HD',
     },
+    complexities: {
+      low: 'Low',
+      medium: 'Medium',
+      high: 'High',
+    },
     backgrounds: {
       auto: 'Auto',
       opaque: 'Opaque',
@@ -192,6 +198,7 @@ export default {
         size: 'Size',
         ratio: 'Ratio',
         compression: 'Compression',
+        complexity: 'Complexity',
         style: 'Style',
         fidelity: 'Fidelity',
         thinking: 'Thinking',

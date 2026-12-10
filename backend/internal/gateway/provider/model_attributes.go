@@ -46,7 +46,8 @@ import (
 // matching carriers or strip foreign carriers losslessly. Wire parameter policy
 // separately interprets client controls to activate conditional attributes,
 // applies clamping and effort aliases, validates named image-tool models before
-// removing input_fidelity, and binds Grok attributes to body patching.
+// removing unsupported input_fidelity and complexity controls, and binds Grok
+// attributes to body patching.
 
 const (
 	// Tool name byte caps bound converted function declarations and historical calls per upstream wire specification.
@@ -1016,11 +1017,12 @@ func ModelRequestState(body []byte) modelrules.RequestState {
 // adopt only on success.
 //
 // An image tool can name a different model from its text driver. Resolve that
-// tool's own media attributes before removing input_fidelity, so the driver's
-// restrictions cannot be mistaken for the image model's capabilities. Image
-// lookup or field-edit failures return nil and stop preparation. The provider
-// retains the main model's resolution; named and default image tool models are
-// validated independently against the same request attribute session.
+// tool's own media attributes before removing unsupported input_fidelity or
+// complexity controls, so the driver's restrictions cannot be mistaken for the
+// image model's capabilities. Image lookup or field-edit failures return nil
+// and stop preparation. The provider retains the main model's resolution; named
+// and default image tool models are validated independently against the same
+// request attribute session.
 func PrepareModelAttributeParameters(ctx context.Context, value *ExecutionProvider, model string, body []byte, service *routing.ModelAttributeService, protocols ...string) ([]byte, error) {
 	if err := upstream.ValidateGIFJSONControls(body); err != nil {
 		return nil, apperror.BadRequest("IMAGE_GIF_PARAMS_INVALID", err.Error())
@@ -1040,8 +1042,8 @@ func PrepareModelAttributeParameters(ctx context.Context, value *ExecutionProvid
 		return body, err
 	}
 	// Hosted image tools can target a different model from the text driver.
-	// Validate each tool's selected or default image model before removing a
-	// fidelity field rejected by that tool route's media declaration.
+	// Validate each tool's selected or default image model before removing
+	// fidelity or complexity fields rejected by that tool route's media declaration.
 	for index, tool := range gjson.GetBytes(body, "tools").Array() {
 		if tool.Get("type").String() != "image_generation" {
 			continue
@@ -1096,6 +1098,14 @@ func PrepareModelAttributeParameters(ctx context.Context, value *ExecutionProvid
 		media := image.Attributes.Media
 		if media != nil && media.InputFidelity != nil && !*media.InputFidelity {
 			body, err = sjson.DeleteBytes(body, "tools."+strconv.Itoa(index)+".input_fidelity")
+			if err != nil {
+				return nil, err
+			}
+		}
+		// Remove complexity only when the resolved tool model explicitly clears
+		// complexities, leaving GPT Image 2.6 and uncatalogued models untouched.
+		if media != nil && media.Complexities != nil && len(media.Complexities) == 0 && tool.Get("complexity").Exists() {
+			body, err = sjson.DeleteBytes(body, "tools."+strconv.Itoa(index)+".complexity")
 			if err != nil {
 				return nil, err
 			}

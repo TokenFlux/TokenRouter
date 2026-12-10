@@ -120,6 +120,7 @@ export default {
       image_sizes: '图片尺寸',
       aspect_ratios: '宽高比',
       qualities: '质量档位',
+      complexities: '复杂度档位',
       styles: '画面风格',
       background_options: '背景选项',
       output_formats: '输出格式',

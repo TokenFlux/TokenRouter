@@ -25,6 +25,7 @@ export default {
       swapDimensions: '互换宽高',
       aspectRatio: '画面比例',
       quality: '画质',
+      complexity: '复杂度',
       background: '背景',
       jpegOpaqueOnly: 'JPEG 不支持透明背景。',
       style: '画面风格',
@@ -113,6 +114,11 @@ export default {
       standard: '标准',
       hd: '高清',
     },
+    complexities: {
+      low: '低',
+      medium: '中',
+      high: '高',
+    },
     backgrounds: {
       auto: '自动',
       opaque: '不透明',
@@ -187,6 +193,7 @@ export default {
         size: '尺寸',
         ratio: '比例',
         compression: '压缩',
+        complexity: '复杂度',
         style: '风格',
         fidelity: '保真度',
         thinking: '思考',

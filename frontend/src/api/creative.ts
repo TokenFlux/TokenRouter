@@ -92,8 +92,8 @@ export interface CreativeNumericRange {
  * generation choices. operations, size_mode, image_sizes, pixel_sizes,
  * custom_size, aspect_ratios, qualities and output_formats govern separate
  * controls. Operation-specific output formats override the legacy combined list;
- * optional compression, style, input fidelity, background and thinking fields
- * extend those choices when available.
+ * optional compression, complexity, style, input fidelity, background and
+ * thinking fields extend those choices when available.
  */
 export interface CreativeModelOption {
   group_id: string // Group record identifier.
@@ -122,6 +122,7 @@ export interface CreativeModelOption {
    */
   output_compression?: CreativeNumericRange | null // Advertised compression bounds.
   background_options?: string[] // Supported background options.
+  complexities?: string[] // Supported scene planning complexity options.
   styles?: string[] // Supported image style choices (for example DALL-E 3).
   input_fidelities?: string[] // Supported reference image fidelity levels.
   thinking_levels?: string[] // Supported thinking levels.

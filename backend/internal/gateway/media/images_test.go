@@ -25,6 +25,13 @@ func TestImageRequestRoutingAndMultipart(t *testing.T) {
 	basic, err := ParseImageRequest("/v1/images/generations", "application/json", []byte(`{"prompt":"draw"}`), true)
 	require.NoError(t, err)
 	require.Equal(t, ImageCapabilityBasic, basic.RequiredCapability)
+	withComplexity, err := ParseImageRequest("/v1/images/generations", "application/json", []byte(`{"prompt":"draw","complexity":"low"}`), true)
+	require.NoError(t, err)
+	require.Equal(t, "low", withComplexity.Complexity)
+	require.Equal(t, ImageCapabilityNative, withComplexity.RequiredCapability)
+	var restored ImageRequest
+	ApplyNativeImageRequest(&restored, NativeImageRequest(withComplexity))
+	require.Equal(t, "low", restored.Complexity)
 	var buf bytes.Buffer
 	writer := multipart.NewWriter(&buf)
 	require.NoError(t, writer.WriteField("prompt", "edit"))

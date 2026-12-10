@@ -204,6 +204,7 @@ func unionMedia(a, b *MediaCapabilities) *MediaCapabilities {
 		CustomSize:         unionCustomImageSize(a.CustomSize, b.CustomSize),
 		AspectRatios:       unionChoices(a.AspectRatios, b.AspectRatios),
 		Qualities:          unionChoices(a.Qualities, b.Qualities),
+		Complexities:       unionChoices(a.Complexities, b.Complexities),
 		Styles:             unionChoices(a.Styles, b.Styles),
 		BackgroundOptions:  unionChoices(a.BackgroundOptions, b.BackgroundOptions),
 		OutputFormats:      unionChoices(a.OutputFormats, b.OutputFormats),

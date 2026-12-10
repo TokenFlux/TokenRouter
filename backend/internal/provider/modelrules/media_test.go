@@ -60,6 +60,11 @@ func TestMediaForModelRegisteredParameters(t *testing.T) {
 	}
 	require.Equal(t, []string{"low", "medium"}, MediaForModel("grok", "grok-imagine-image-2.0").Qualities)
 	require.Equal(t, []string{"auto", "low", "medium", "high", "xhigh", "max"}, MediaForModel("openai", "gpt-image-2.6").Qualities)
+	require.Equal(t, []string{"low", "medium", "high"}, MediaForModel("openai", "gpt-image-2.6").Complexities)
+	require.Equal(t, []string{"low", "medium", "high"}, MediaForModel("openai", "gpt-image-2.6-sunburst").Complexities)
+	require.Equal(t, []string{"low", "medium", "high"}, MediaForModel("openai", "gpt-image-2.6-flare").Complexities)
+	require.Equal(t, []string{}, MediaForModel("openai", "gpt-image-2.5").Complexities)
+	require.Equal(t, []string{}, MediaForModel("openai", "gpt-image-1.5").Complexities)
 	require.Equal(t, []string{"png", "jpeg", "webp", "gif"}, MediaForModel("openai", "gpt-image-2.6").OutputFormats)
 	require.Equal(t, new(false), MediaForModel("openai", "gpt-image-2").InputFidelity)
 	require.NotNil(t, MediaForModel("openai", "gpt-image-2").CustomSize)

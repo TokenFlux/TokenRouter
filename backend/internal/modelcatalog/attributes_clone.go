@@ -84,6 +84,7 @@ func (a Attributes) Clone() Attributes {
 		}
 		media.AspectRatios = slices.Clone(media.AspectRatios)
 		media.Qualities = slices.Clone(media.Qualities)
+		media.Complexities = slices.Clone(media.Complexities)
 		media.Styles = slices.Clone(media.Styles)
 		media.BackgroundOptions = slices.Clone(media.BackgroundOptions)
 		media.OutputFormats = slices.Clone(media.OutputFormats)
@@ -147,6 +148,9 @@ func mergeMedia(base, patch *MediaCapabilities) *MediaCapabilities {
 	}
 	if patch.Qualities != nil {
 		result.Qualities = patch.Qualities
+	}
+	if patch.Complexities != nil {
+		result.Complexities = patch.Complexities
 	}
 	if patch.Styles != nil {
 		result.Styles = patch.Styles
@@ -336,6 +340,9 @@ func (m MediaCapabilities) FieldNames() []string {
 	}
 	if m.Qualities != nil {
 		names = append(names, "qualities")
+	}
+	if m.Complexities != nil {
+		names = append(names, "complexities")
 	}
 	if m.Styles != nil {
 		names = append(names, "styles")

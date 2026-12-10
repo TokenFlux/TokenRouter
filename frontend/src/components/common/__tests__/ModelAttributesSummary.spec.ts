@@ -138,8 +138,8 @@ it('keeps incompatible condition and budget combinations separate', () => {
 
 /**
  * A model declares default reasoning effort, image operations, custom_dimensions
- * geometry bounds, styles, input fidelity tiers, and output compression support.
- * The summary displays each configured media and reasoning detail row.
+ * geometry bounds, complexities, styles, input fidelity tiers, and output compression
+ * support. The summary displays each configured media and reasoning detail row.
  */
 it('renders default reasoning effort and extended image media capability details', () => {
   const wrapper = mount(ModelAttributesSummary, {
@@ -160,6 +160,7 @@ it('renders default reasoning effort and extended image media capability details
             max_pixels: 8294400,
             max_aspect_ratio: 3,
           },
+          complexities: ['low', 'medium', 'high'],
           styles: ['vivid', 'natural'],
           input_fidelities: ['low', 'high'],
           output_compression: true,
@@ -175,6 +176,8 @@ it('renders default reasoning effort and extended image media capability details
   expect(details).toContain('admin.modelAttributes.imageSizeModes.custom_dimensions')
   expect(details).toContain('step 16')
   expect(details).toContain('≤ 3:1')
+  expect(details).toContain('admin.modelAttributes.mediaFields.complexities')
+  expect(details).toContain('low, medium, high')
   expect(details).toContain('vivid, natural')
   expect(details).toContain('low, high')
   expect(details).toContain('admin.modelAttributes.mediaFields.output_compression')

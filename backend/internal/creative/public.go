@@ -568,6 +568,7 @@ func (s *Public) SaveRunTransient(ctx context.Context, run *CreativeRun, validat
 		Background:         validated.Background,
 		ThinkingLevel:      validated.ThinkingLevel,
 		Quality:            validated.Quality,
+		Complexity:         validated.Complexity,
 		OutputFormat:       validated.OutputFormat,
 		OutputCompression:  validated.OutputCompression,
 		Style:              validated.Style,

@@ -1363,6 +1363,7 @@ func NormalizeOpenAIResponsesImageOnlyModel(reqBody map[string]any, imageOnly bo
 		for _, key := range []string{
 			"size",
 			"quality",
+			"complexity",
 			"background",
 			"output_format",
 			"output_compression",

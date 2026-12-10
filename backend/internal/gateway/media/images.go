@@ -63,6 +63,7 @@ type ImageRequest struct {
 	SizeTier       string // normalized image billing size tier
 	ResponseFormat string // requested image response encoding
 	Quality        string // requested image quality setting
+	Complexity     string // requested image complexity setting
 	Background     string // requested image background setting
 	OutputFormat   string // requested output image format
 	Moderation     string // requested image moderation setting
@@ -267,6 +268,7 @@ func NativeImageRequest(value *ImageRequest) *upstreamcore.ImageRequest {
 		SizeTier:          value.SizeTier,
 		ResponseFormat:    value.ResponseFormat,
 		Quality:           value.Quality,
+		Complexity:        value.Complexity,
 		Background:        value.Background,
 		OutputFormat:      value.OutputFormat,
 		Moderation:        value.Moderation,
@@ -308,6 +310,7 @@ func ApplyNativeImageRequest(target *ImageRequest, value *upstreamcore.ImageRequ
 	target.SizeTier = value.SizeTier
 	target.ResponseFormat = value.ResponseFormat
 	target.Quality = value.Quality
+	target.Complexity = value.Complexity
 	target.Background = value.Background
 	target.OutputFormat = value.OutputFormat
 	target.Moderation = value.Moderation

@@ -358,6 +358,7 @@
           "medium",
           "high"
         ],
+        "complexities": [],
         "background_options": [
           "auto",
           "transparent",
@@ -565,6 +566,7 @@
           "medium",
           "high"
         ],
+        "complexities": [],
         "background_options": [
           "auto",
           "transparent",
@@ -615,6 +617,7 @@
           "medium",
           "high"
         ],
+        "complexities": [],
         "background_options": [
           "auto",
           "transparent",
@@ -666,6 +669,7 @@
           "medium",
           "high"
         ],
+        "complexities": [],
         "background_options": [
           "auto",
           "transparent",
@@ -711,6 +715,7 @@
           "medium",
           "high"
         ],
+        "complexities": [],
         "background_options": [
           "auto",
           "transparent",
@@ -758,6 +763,7 @@
           "512x512",
           "1024x1024"
         ],
+        "complexities": [],
         "output_formats": [
           "png"
         ],
@@ -798,6 +804,7 @@
           "standard",
           "hd"
         ],
+        "complexities": [],
         "styles": [
           "vivid",
           "natural"
@@ -850,6 +857,7 @@
           "medium",
           "high"
         ],
+        "complexities": [],
         "background_options": [
           "auto",
           "transparent",
@@ -907,6 +915,7 @@
           "medium",
           "high"
         ],
+        "complexities": [],
         "background_options": [
           "auto",
           "transparent",
@@ -964,6 +973,7 @@
           "medium",
           "high"
         ],
+        "complexities": [],
         "background_options": [
           "auto",
           "transparent",
@@ -1295,6 +1305,7 @@
           "medium",
           "high"
         ],
+        "complexities": [],
         "background_options": [
           "auto",
           "transparent",
@@ -1367,6 +1378,11 @@
           "high",
           "xhigh",
           "max"
+        ],
+        "complexities": [
+          "low",
+          "medium",
+          "high"
         ],
         "background_options": [
           "auto",
@@ -1442,6 +1458,11 @@
           "xhigh",
           "max"
         ],
+        "complexities": [
+          "low",
+          "medium",
+          "high"
+        ],
         "background_options": [
           "auto",
           "transparent",
@@ -1516,6 +1537,11 @@
           "xhigh",
           "max"
         ],
+        "complexities": [
+          "low",
+          "medium",
+          "high"
+        ],
         "background_options": [
           "auto",
           "transparent",
@@ -1582,6 +1608,7 @@
           "medium",
           "high"
         ],
+        "complexities": [],
         "background_options": [
           "auto",
           "transparent",
@@ -1648,6 +1675,11 @@
           "high",
           "xhigh",
           "max"
+        ],
+        "complexities": [
+          "low",
+          "medium",
+          "high"
         ],
         "background_options": [
           "auto",
@@ -1717,6 +1749,11 @@
           "xhigh",
           "max"
         ],
+        "complexities": [
+          "low",
+          "medium",
+          "high"
+        ],
         "background_options": [
           "auto",
           "transparent",
@@ -1784,6 +1821,11 @@
           "high",
           "xhigh",
           "max"
+        ],
+        "complexities": [
+          "low",
+          "medium",
+          "high"
         ],
         "background_options": [
           "auto",

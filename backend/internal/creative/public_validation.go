@@ -45,6 +45,7 @@ type ValidatedCreativeParams struct {
 	OutputCompression *int   `json:"output_compression,omitempty"` // optional JPEG/WebP compression percentage 0..100
 	FrameCount        int    `json:"frame_count,omitempty"`        // normalized animation frame count
 	FrameDurationMS   int    `json:"frame_duration_ms,omitempty"`  // milliseconds per animation frame
+	Complexity        string `json:"complexity,omitempty"`         // normalized scene planning complexity option
 	Style             string `json:"style,omitempty"`              // normalized image style option
 	InputFidelity     string `json:"input_fidelity,omitempty"`     // normalized reference fidelity option
 	Width             int    `json:"width,omitempty"`              // validated pixel width when specified
@@ -84,14 +85,15 @@ type ValidatedCreativeParams struct {
 // CreativeFingerprintPayload fixes normalized request JSON field order and
 // carries ordered media content digests.
 type CreativeFingerprintPayload struct {
-	// OutputFormat, OutputCompression, FrameCount, FrameDurationMS, Style, and
-	// InputFidelity omit zero/PNG defaults so historical static PNG request
-	// fingerprints remain unchanged.
+	// OutputFormat, OutputCompression, FrameCount, FrameDurationMS, Complexity,
+	// Style, and InputFidelity omit zero/PNG defaults so historical static PNG
+	// request fingerprints remain unchanged.
 
 	OutputFormat      string `json:"output_format,omitempty"`      // explicit non-PNG output format selection
 	OutputCompression *int   `json:"output_compression,omitempty"` // optional JPEG/WebP compression 0..100
 	FrameCount        int    `json:"frame_count,omitempty"`        // normalized animation frame count
 	FrameDurationMS   int    `json:"frame_duration_ms,omitempty"`  // milliseconds per animation frame
+	Complexity        string `json:"complexity,omitempty"`         // normalized scene planning complexity option
 	Style             string `json:"style,omitempty"`              // normalized image style option
 	InputFidelity     string `json:"input_fidelity,omitempty"`     // normalized reference fidelity option
 
@@ -289,6 +291,18 @@ func (s *Public) ValidateCreateParams(ctx context.Context, userID int64, params 
 	if background == "transparent" && format == "jpeg" {
 		return nil, infraerrors.BadRequest("CREATIVE_INVALID_PARAMS", "transparent background is not supported with jpeg output_format")
 	}
+	complexity := strings.ToLower(strings.TrimSpace(params.Complexity))
+	if len(capabilities.Complexities) > 0 {
+		if complexity != "" {
+			canonicalComplexity, ok := CreativeCanonicalOption(complexity, capabilities.Complexities)
+			if !ok {
+				return nil, ErrCreativeInvalidParams
+			}
+			complexity = canonicalComplexity
+		}
+	} else if complexity != "" {
+		return nil, ErrCreativeInvalidParams
+	}
 	style := strings.ToLower(strings.TrimSpace(params.Style))
 	if len(capabilities.Styles) > 0 {
 		if style != "" {
@@ -405,6 +419,7 @@ func (s *Public) ValidateCreateParams(ctx context.Context, userID int64, params 
 		OutputCompression: outputCompression,
 		FrameCount:        frames,
 		FrameDurationMS:   duration,
+		Complexity:        complexity,
 		Style:             style,
 		InputFidelity:     inputFidelity,
 		GroupID:           group.ID,
@@ -425,6 +440,7 @@ func (s *Public) ValidateCreateParams(ctx context.Context, userID int64, params 
 		OutputCompression: outputCompression,
 		FrameCount:        frames,
 		FrameDurationMS:   duration,
+		Complexity:        complexity,
 		Style:             style,
 		InputFidelity:     inputFidelity,
 		Width:             pixelWidth,

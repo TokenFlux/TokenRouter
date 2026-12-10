@@ -554,10 +554,12 @@ type CreativeRunPayload struct {
 	ThinkingLevel string `json:"thinking_level,omitempty"`
 	// selected image quality option
 	Quality string `json:"quality,omitempty"`
-	// OutputFormat, OutputCompression, Style, and InputFidelity carry model-native
-	// protocol controls validated at submission time; omitted fields stay unset.
+	// OutputFormat, OutputCompression, Complexity, Style, and InputFidelity carry
+	// model-native protocol controls validated at submission time; omitted fields
+	// stay unset.
 	OutputFormat      string `json:"output_format,omitempty"`      // requested output format token
 	OutputCompression *int   `json:"output_compression,omitempty"` // JPEG or WebP compression 0..100
+	Complexity        string `json:"complexity,omitempty"`         // requested scene planning complexity level
 	Style             string `json:"style,omitempty"`              // requested image style option
 	InputFidelity     string `json:"input_fidelity,omitempty"`     // reference image fidelity level
 	// separately stored input image count
@@ -606,6 +608,7 @@ type CreateCreativeRunParamsPublic struct {
 	ImageSize     string               // submitted image size tier or WxH token
 	AspectRatio   string               // submitted image shape option
 	Quality       string               // submitted image quality option
+	Complexity    string               // submitted image complexity option
 	Background    string               // submitted image background option
 	Style         string               // submitted image style option
 	InputFidelity string               // submitted reference image fidelity option
@@ -700,7 +703,8 @@ type CreativeModelPublic struct {
 	ImageSizes []string `json:"image_sizes"`
 	// supported image shape option names
 	AspectRatios []string `json:"aspect_ratios"`
-	Qualities    []string `json:"qualities"` // supported quality option names
+	Qualities    []string `json:"qualities"`              // supported quality option names
+	Complexities []string `json:"complexities,omitempty"` // supported scene planning complexity choices
 	// exposed output format option names
 	OutputFormats []string `json:"output_formats"`
 	// OutputFormatsByOperation limits each admitted operation to its available
