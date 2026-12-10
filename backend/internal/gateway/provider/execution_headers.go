@@ -1,11 +1,13 @@
 package provider
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"strconv"
 	"strings"
 
+	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
@@ -142,10 +144,12 @@ func ResolveDeepSeekUserID(ctx context.Context, value *ExecutionProvider) string
 // ApplyDeepSeekOutboundUserID writes the authenticated acting-user digest into
 // body under the wire field recognized by DeepSeek for wireProtocol (top-level
 // user_id on Chat Completions, metadata.user_id on Anthropic Messages, and
-// top-level user on Responses). Disabled providers, unsupported wire protocols,
-// empty bodies, and unauthenticated probe contexts return body unchanged, while
-// enabled user requests overwrite client-supplied identifiers to preserve
-// per-user concurrency and KV-cache isolation.
+// top-level user on Responses) while removing cross-protocol top-level user or
+// user_id aliases on Chat and Responses. Disabled providers, unsupported wire
+// protocols, non-object or malformed payloads, non-object Messages metadata,
+// and unauthenticated probe contexts return body unchanged, while enabled user
+// requests overwrite client-supplied identifiers to preserve per-user
+// concurrency and KV-cache isolation.
 func ApplyDeepSeekOutboundUserID(
 	ctx context.Context,
 	value *ExecutionProvider,
@@ -155,14 +159,16 @@ func ApplyDeepSeekOutboundUserID(
 	if len(body) == 0 {
 		return body
 	}
-	var path string
+	var setPath, clearPath string
 	switch wireProtocol {
 	case protocol.ProtocolOpenAIChatCompletions:
-		path = "user_id"
+		setPath = "user_id"
+		clearPath = "user"
 	case protocol.ProtocolAnthropicMessages:
-		path = "metadata.user_id"
+		setPath = "metadata.user_id"
 	case protocol.ProtocolOpenAIResponses:
-		path = "user"
+		setPath = "user"
+		clearPath = "user_id"
 	default:
 		return body
 	}
@@ -170,11 +176,27 @@ func ApplyDeepSeekOutboundUserID(
 	if userID == "" {
 		return body
 	}
-	patched, err := sjson.SetBytes(body, path, userID)
-	if err != nil {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) < 2 || trimmed[0] != '{' || !gjson.ValidBytes(trimmed) {
 		// Malformed or non-object request payloads retain their original bytes
 		// so downstream protocol handlers report the underlying syntax failure.
 		return body
+	}
+	if wireProtocol == protocol.ProtocolAnthropicMessages {
+		if meta := gjson.GetBytes(body, "metadata"); meta.Exists() && !meta.IsObject() && meta.Type != gjson.Null {
+			// Retain non-object metadata values untouched so downstream schema
+			// checks reject the caller's invalid metadata representation.
+			return body
+		}
+	}
+	patched, err := sjson.SetBytes(body, setPath, userID)
+	if err != nil {
+		return body
+	}
+	if clearPath != "" && gjson.GetBytes(patched, clearPath).Exists() {
+		if cleaned, delErr := sjson.DeleteBytes(patched, clearPath); delErr == nil {
+			patched = cleaned
+		}
 	}
 	return patched
 }

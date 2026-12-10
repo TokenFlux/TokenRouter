@@ -155,6 +155,24 @@ func TestValidateRequestObject_RejectsSingleFieldProtocolCaseVariants(t *testing
 			wantCanonical: "user_id",
 		},
 		{
+			name:          "top-level User_Id variant",
+			body:          `{"model":"deepseek-chat","User_Id":"spoof","messages":[{"role":"user","content":"hi"}]}`,
+			wantKey:       "User_Id",
+			wantCanonical: "user_id",
+		},
+		{
+			name:          "top-level User variant",
+			body:          `{"model":"deepseek-chat","User":"spoof","input":"hi"}`,
+			wantKey:       "User",
+			wantCanonical: "user",
+		},
+		{
+			name:          "nested websocket response User variant",
+			body:          `{"type":"response.create","response":{"model":"deepseek-chat","User":"spoof","input":"hi"}}`,
+			wantKey:       "User",
+			wantCanonical: "user",
+		},
+		{
 			name:          "nested live session Model variant",
 			body:          `{"type":"session.update","session":{"Model":"gpt-realtime"}}`,
 			wantKey:       "Model",

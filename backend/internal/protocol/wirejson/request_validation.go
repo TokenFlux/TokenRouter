@@ -621,6 +621,7 @@ func buildCanonicalFieldsByScope() [fieldScopeCount]map[string]string {
 		"max_tokens", "max_completion_tokens", "max_output_tokens",
 		"thinking", "reasoning", "reasoning_effort", "output_config",
 		"service_tier", "speed", "previous_response_id", "metadata",
+		"user", "user_id",
 		"prompt_cache_key", "background", "size", "quality", "n",
 		"output_format", "image", "images", "mask", "resolution",
 		"duration", "reference_images", "sdp", "session", "response",

@@ -1818,3 +1818,76 @@ func TestUpdateProvider_ShadowRejectsAuthCredentials(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, httpx.ErrorCode(err))
 	require.Empty(t, repo.providers[shadow.ID].Credentials)
 }
+
+// TestUpdateProviderPreservesDisabledDeepSeekUserIDAcrossPartialExtraEdit
+// updates unrelated Extra keys on a plain-Update repository fixture holding a
+// DeepSeek API Key provider with deepseek_user_id_enabled set to false. Partial
+// Extra saves must retain the stored false value, explicit true edits must
+// re-enable it, and non-DeepSeek targets must reject the setting.
+func TestUpdateProviderPreservesDisabledDeepSeekUserIDAcrossPartialExtraEdit(t *testing.T) {
+	ctx := context.Background()
+	const deepSeekID = int64(201)
+	const openAIID = int64(202)
+
+	repo := &providerServiceTestRepo{providers: map[int64]*providercore.Record{
+		deepSeekID: {
+			ID:       deepSeekID,
+			Name:     "ds-main",
+			Platform: capability.PlatformDeepseek,
+			Type:     capability.ProviderTypeAPIKey,
+			Status:   billingcore.StatusActive,
+			Credentials: map[string]any{
+				"api_key":       "sk-ds",
+				"provider_mode": providercore.ProviderModePayG,
+			},
+			Extra: map[string]any{
+				providercore.DeepSeekUserIDEnabledExtraKey: false,
+				"base_rpm": 30,
+			},
+		},
+		openAIID: {
+			ID:       openAIID,
+			Name:     "oa-main",
+			Platform: capability.PlatformOpenAI,
+			Type:     capability.ProviderTypeAPIKey,
+			Status:   billingcore.StatusActive,
+			Credentials: map[string]any{
+				"api_key": "sk-oa",
+			},
+		},
+	}}
+	svc := newProviderEditorForTest(repo)
+
+	updated, err := svc.UpdateProvider(ctx, deepSeekID, &providercore.UpdateProviderInput{
+		Extra: map[string]any{"base_rpm": 60},
+	})
+	require.NoError(t, err)
+	require.Equal(t, false, updated.Extra[providercore.DeepSeekUserIDEnabledExtraKey])
+	require.Equal(t, 60, updated.Extra["base_rpm"])
+	require.False(t, updated.IsDeepSeekUserIDEnabled())
+
+	reenabled, err := svc.UpdateProvider(ctx, deepSeekID, &providercore.UpdateProviderInput{
+		Extra: map[string]any{
+			providercore.DeepSeekUserIDEnabledExtraKey: true,
+			"base_rpm": 60,
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, true, reenabled.Extra[providercore.DeepSeekUserIDEnabledExtraKey])
+	require.True(t, reenabled.IsDeepSeekUserIDEnabled())
+
+	err = svc.UpdateProviderExtra(ctx, openAIID, map[string]any{
+		providercore.DeepSeekUserIDEnabledExtraKey: false,
+	})
+	require.Error(t, err)
+	require.Equal(t, http.StatusBadRequest, httpx.ErrorCode(err))
+
+	_, err = svc.BulkUpdateProviders(ctx, &providercore.BulkUpdateProvidersInput{
+		ProviderIDs: []int64{deepSeekID, openAIID},
+		Extra: map[string]any{
+			providercore.DeepSeekUserIDEnabledExtraKey: false,
+		},
+	})
+	require.Error(t, err)
+	require.Equal(t, http.StatusBadRequest, httpx.ErrorCode(err))
+}

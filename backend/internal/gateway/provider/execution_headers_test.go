@@ -326,10 +326,11 @@ func TestApplyDeepSeekOutboundUserIDInjectsScopedDigestAndRespectsSwitch(t *test
 	require.Empty(t, ResolveDeepSeekUserID(ctx, openAIProvider))
 	require.Empty(t, ResolveDeepSeekUserID(context.Background(), providerA))
 
-	chatIn := []byte(`{"model":"deepseek-flash","messages":[{"role":"user","content":"hi"}],"user_id":"spoofed"}`)
+	chatIn := []byte(`{"model":"deepseek-flash","messages":[{"role":"user","content":"hi"}],"user":"raw-openai-user","user_id":"spoofed"}`)
 	chatOut := ApplyDeepSeekOutboundUserID(ctx, providerA, chatIn, protocol.ProtocolOpenAIChatCompletions)
 	require.Contains(t, string(chatOut), `"user_id":"`+wantA+`"`)
 	require.NotContains(t, string(chatOut), "spoofed")
+	require.NotContains(t, string(chatOut), "raw-openai-user")
 	require.Equal(t, chatIn, ApplyDeepSeekOutboundUserID(ctx, disabledProvider, chatIn, protocol.ProtocolOpenAIChatCompletions))
 	require.Equal(t, chatIn, ApplyDeepSeekOutboundUserID(context.Background(), providerA, chatIn, protocol.ProtocolOpenAIChatCompletions))
 
@@ -340,10 +341,28 @@ func TestApplyDeepSeekOutboundUserIDInjectsScopedDigestAndRespectsSwitch(t *test
 	require.NotContains(t, string(msgOut), "device_id")
 	require.Equal(t, msgIn, ApplyDeepSeekOutboundUserID(ctx, disabledProvider, msgIn, protocol.ProtocolAnthropicMessages))
 
-	respIn := []byte(`{"model":"deepseek-flash","input":"hi","user":"caller-user"}`)
+	nullMetaIn := []byte(`{"model":"deepseek-flash","max_tokens":256,"metadata":null,"messages":[{"role":"user","content":"hi"}]}`)
+	nullMetaOut := ApplyDeepSeekOutboundUserID(ctx, providerA, nullMetaIn, protocol.ProtocolAnthropicMessages)
+	require.Contains(t, string(nullMetaOut), `"metadata":{"user_id":"`+wantA+`"}`)
+
+	badMetaIn := []byte(`{"model":"deepseek-flash","max_tokens":256,"metadata":"invalid","messages":[{"role":"user","content":"hi"}]}`)
+	require.Equal(t, badMetaIn, ApplyDeepSeekOutboundUserID(ctx, providerA, badMetaIn, protocol.ProtocolAnthropicMessages))
+
+	respIn := []byte(`{"model":"deepseek-flash","input":"hi","user":"caller-user","user_id":"caller-user-id"}`)
 	respOut := ApplyDeepSeekOutboundUserID(ctx, providerB, respIn, protocol.ProtocolOpenAIResponses)
 	require.Contains(t, string(respOut), `"user":"`+wantB+`"`)
 	require.NotContains(t, string(respOut), "caller-user")
 	require.Equal(t, respIn, ApplyDeepSeekOutboundUserID(ctx, openAIProvider, respIn, protocol.ProtocolOpenAIResponses))
 	require.Equal(t, respIn, ApplyDeepSeekOutboundUserID(ctx, providerA, respIn, protocol.ProtocolGeminiGenerateContent))
+
+	for _, nonObject := range [][]byte{
+		[]byte(`not-json`),
+		[]byte(`null`),
+		[]byte(`123`),
+		[]byte(`"scalar"`),
+		[]byte(`[{"model":"deepseek-flash"}]`),
+		[]byte(`{"broken":`),
+	} {
+		require.Equal(t, nonObject, ApplyDeepSeekOutboundUserID(ctx, providerA, nonObject, protocol.ProtocolOpenAIChatCompletions))
+	}
 }

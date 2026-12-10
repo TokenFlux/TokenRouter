@@ -51,7 +51,7 @@ API Key 上游用量查询摘要（详情见 [API Key 上游用量查询](upstre
 | --- | --- | --- | --- | --- |
 | Kimi | `apikey` | `payg`、`coding` | Messages、Responses、Chat | 表单默认全选，可全部关闭 |
 | Zhipu | `apikey` | `payg`、`coding` | Messages、Chat | `payg` 不支持余额查询 |
-| DeepSeek | `apikey` | `payg`（历史 `coding` 仅兼容读取，保存报错） | Messages、Responses、Chat、Alpha Search、DeepSeek Search / Fetch / OCR / TTS / ASR | `extra.deepseek_user_id_enabled` 默认开启（未配置按 `true` 处理），有已认证调用用户时按提供商隔离计算 32 位匿名用户哈希并覆盖写入 Chat `user_id`、Messages `metadata.user_id` 与 Responses `user`。原生 Chat 发送前将 `developer` 指令转为 `system`（文本分片用空行拼接，保留位置）。故障转移从原请求重建，独立工具与 Alpha Search 沿用 DeepSeek 根地址并在 `429` 时跳过模型级冷却 |
+| DeepSeek | `apikey` | `payg`（历史 `coding` 仅兼容读取，保存报错） | Messages、Responses、Chat、Alpha Search、DeepSeek Search / Fetch / OCR / TTS / ASR | `extra.deepseek_user_id_enabled` 默认开启（未配置按 `true` 处理），有已认证调用用户时按提供商隔离计算 32 位匿名用户哈希并覆盖写入 Chat `user_id`（同步移除顶层 `user`）、Messages `metadata.user_id` 与 Responses `user`（同步移除顶层 `user_id`）。原生 Chat 发送前将 `developer` 指令转为 `system`（文本分片用空行拼接，保留位置）。故障转移从原请求重建，独立工具与 Alpha Search 沿用 DeepSeek 根地址并在 `429` 时跳过模型级冷却 |
 | MiniMax | `apikey` | `payg`、`coding`（界面展示为 M Plan） | Messages、Responses、Chat | 国内与国际站点默认使用 `api.minimaxi.com` 并提供 `api.minimax.io` 预设；Responses 无状态执行并对非函数客户端工具执行降级还原；`payg` 不支持余额查询 |
 
 补充约定：

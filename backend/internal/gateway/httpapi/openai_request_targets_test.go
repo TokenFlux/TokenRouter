@@ -150,7 +150,7 @@ func TestOpenAIRequests_DeepSeekChatAndAnthropicUserIDSwitch(t *testing.T) {
 	wantDigest := access.ScopedIdentityHash(3729, "user", 71)
 	require.Len(t, wantDigest, 32)
 
-	chatBody := []byte(`{"model":"deepseek-flash","messages":[{"role":"user","content":"hi"}]}`)
+	chatBody := []byte(`{"model":"deepseek-flash","user":"alice@example.com","messages":[{"role":"user","content":"hi"}]}`)
 	c := adaptiveProtocolTestContext("/v1/chat/completions", chatBody)
 	resp, err := svc.Requests.SendChat(
 		authCtx, c, dsDefault, "https://api.deepseek.com/chat/completions",
@@ -159,6 +159,7 @@ func TestOpenAIRequests_DeepSeekChatAndAnthropicUserIDSwitch(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
 	require.Equal(t, wantDigest, gjson.GetBytes(upstream.lastBody, "user_id").String())
+	require.False(t, gjson.GetBytes(upstream.lastBody, "user").Exists())
 
 	// Verify fallback to c.Request.Context() when a background ctx is supplied.
 	cWithAuth := adaptiveProtocolTestContext("/v1/messages", nil)
@@ -185,6 +186,7 @@ func TestOpenAIRequests_DeepSeekChatAndAnthropicUserIDSwitch(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
 	require.False(t, gjson.GetBytes(upstream.lastBody, "user_id").Exists())
+	require.Equal(t, "alice@example.com", gjson.GetBytes(upstream.lastBody, "user").String())
 
 	_, disabledMsg, err := svc.Requests.BuildAnthropic(
 		authCtx, cWithAuth, dsDisabled, msgBody, "ds-token", "https://api.deepseek.com/anthropic/v1/messages",

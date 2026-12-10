@@ -237,6 +237,15 @@ func (s *Admin) UpdateProvider(ctx context.Context, id int64, input *UpdateProvi
 				}
 			}
 		}
+		if provider.Platform == PlatformDeepseek && provider.Type == ProviderTypeAPIKey {
+			// Retain explicit DeepSeek user_id opt-outs across partial Extra
+			// replacements on both locked ConfigurationWriter and plain Update stores.
+			if _, provided := input.Extra[DeepSeekUserIDEnabledExtraKey]; !provided {
+				if value, ok := provider.Extra[DeepSeekUserIDEnabledExtraKey]; ok {
+					normalizedExtra[DeepSeekUserIDEnabledExtraKey] = value
+				}
+			}
+		}
 		normalizedExtra = PrepareCodexFingerprintExtraForUpdate(provider, normalizedExtra, s.options.Creation.NewSeed)
 		provider.Extra = normalizedExtra
 		if provider.Platform == PlatformAntigravity && wasOveragesEnabled && !provider.IsOveragesEnabled() {
