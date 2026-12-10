@@ -28,6 +28,7 @@ export default {
       complexity: '复杂度',
       background: '背景',
       jpegOpaqueOnly: 'JPEG 不支持透明背景。',
+      gifOpaqueOnly: 'GIF 不支持透明背景。',
       style: '画面风格',
       inputFidelity: '参考图保真度',
       thinkingLevel: '思考强度',

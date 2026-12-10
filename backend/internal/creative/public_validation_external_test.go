@@ -501,6 +501,31 @@ func TestValidateCreateParamsCustomDimensionsAndNativeControls(t *testing.T) {
 	})
 	require.ErrorIs(t, err, creative.ErrCreativeInvalidParams)
 
+	// Animated GIF accepts auto and opaque backgrounds while rejecting transparent output.
+	flareGIFOpaque, err := svc.ValidateCreateParams(context.Background(), 7, &creative.CreateCreativeRunParamsPublic{
+		GroupID:      12,
+		Model:        "gpt-image-2.6-flare",
+		Operation:    creative.CreativeOperationGenerate,
+		Prompt:       "looping cat mascot",
+		ImageSize:    "1024x1024",
+		OutputFormat: "gif",
+		Background:   "opaque",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "gif", flareGIFOpaque.OutputFormat)
+	require.Equal(t, "opaque", flareGIFOpaque.Background)
+
+	_, err = svc.ValidateCreateParams(context.Background(), 7, &creative.CreateCreativeRunParamsPublic{
+		GroupID:      12,
+		Model:        "gpt-image-2.6-flare",
+		Operation:    creative.CreativeOperationGenerate,
+		Prompt:       "looping cat mascot",
+		ImageSize:    "1024x1024",
+		OutputFormat: "gif",
+		Background:   "transparent",
+	})
+	require.ErrorIs(t, err, creative.ErrCreativeInvalidParams)
+
 	_, err = svc.ValidateCreateParams(context.Background(), 7, &creative.CreateCreativeRunParamsPublic{
 		GroupID:    12,
 		Model:      "gpt-image-2",

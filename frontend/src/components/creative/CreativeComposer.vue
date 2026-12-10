@@ -423,7 +423,7 @@
                     type="button"
                     class="param-chip disabled:cursor-not-allowed disabled:opacity-45"
                     :class="studio.background.value === bg && 'param-chip-active'"
-                    :disabled="studio.outputFormat.value === 'jpeg' && bg === 'transparent'"
+                    :disabled="!studio.supportsTransparentBackground.value && bg === 'transparent'"
                     @click="studio.background.value = bg"
                   >
                     <Icon
@@ -438,12 +438,16 @@
                 </div>
                 <p
                   v-if="
-                    studio.outputFormat.value === 'jpeg' &&
+                    !studio.supportsTransparentBackground.value &&
                     studio.backgroundOptions.value.includes('transparent')
                   "
                   class="mt-1.5 text-xs text-gray-400 dark:text-dark-400"
                 >
-                  {{ t('creative.panel.jpegOpaqueOnly') }}
+                  {{
+                    studio.outputFormat.value === 'gif'
+                      ? t('creative.panel.gifOpaqueOnly')
+                      : t('creative.panel.jpegOpaqueOnly')
+                  }}
                 </p>
               </div>
               <template v-for="group in trailingParamGroups" :key="group.key">

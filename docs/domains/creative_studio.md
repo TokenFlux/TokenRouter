@@ -56,7 +56,7 @@ TokenRouter 创作台（Creative Studio）提供面向个人用户的图片生�
 
 - 能力字段：包含分组、模型、`display_name`、操作、`size_mode`（`resolution_and_aspect` / `pixel_presets` / `custom_dimensions`）、分档尺寸 `image_sizes`、固定像素预设 `pixel_sizes`、自定义尺寸边界 `custom_size`、结构化价格 `pricing`（同时保留 `price_512`/`price_1k`/`price_2k`/`price_4k`/`price_8k` 兼容按张与按次分档单价）、`aspect_ratios`、`qualities`、`complexities`、`styles`、`input_fidelities`、`output_formats`、`output_formats_by_operation`、`output_compression`、`supports_output_compression`、`background_options`、`thinking_levels`、`default_thinking_level`、`max_output_count`（固定 1）与 `max_reference_images`。
 - 能力来源与渲染：目录优先读取 `modelcatalog`（`models.dev` v2、自定义补充与内嵌官方补充），`provider/modelrules` 仅补齐目录未声明的媒体缺省项，再叠加提供商属性与分组 `model_attribute_configs` 覆盖。前端直接按服务端下发的 `size_mode` 与参数集合渲染控件，不按模型名硬编码。
-- 输出格式与压缩：默认 `png`，按 `output_formats_by_operation` 开放模型支持的 `png`/`jpeg`/`webp`/`gif`。`supports_output_compression=true` 时 `jpeg` 与 `webp` 接受 `0..100` 的 `output_compression`；`background="transparent"` 与 `output_format="jpeg"` 互斥并在提交时拒绝。GIF 仅在存在 OpenAI 协议 GIF 路线时对 `generate` 与静态参考图 `edit` 开放，`inpaint` 不开放 GIF。
+- 输出格式与压缩：默认 `png`，按 `output_formats_by_operation` 开放模型支持的 `png`/`jpeg`/`webp`/`gif`。`supports_output_compression=true` 时 `jpeg` 与 `webp` 接受 `0..100` 的 `output_compression`；`background="transparent"` 仅兼容 `png` 与 `webp`，与 `jpeg`、`gif` 互斥并在提交时拒绝。GIF 仅在存在 OpenAI 协议 GIF 路线时对 `generate` 与静态参考图 `edit` 开放，`inpaint` 不开放 GIF。
 - 旧版格式字段兼容：`output_formats` 保留跨操作格式并集，任一操作支持 GIF 时附带 `gif_frame_count` 与 `gif_frame_duration_ms` 范围。输出元数据 `mime_type`、`width`、`height` 与 `frame_count` 以实际生成结果为准。
 - 价格与混合分组：`pricing.pricing_mode` 标识生效计费模式（`token`、`image` 或 `per_request`），`price_512` 对应 512 分辨率档位（价卡 `512` 分层价优先，缺省回退价卡默认单价或目录 `1K` 单价）；完整型号在价卡与目录均无价格时过滤出目录并在提交时拒绝，手动零价按免费生效。分组内混合多平台健康提供商时，目录汇总各平台支持的操作与格式并集，具体请求在执行期筛到兼容提供商（`inpaint` 与 `gif` 仅调度 OpenAI 协议提供商，`generate` 与 `edit` 可在组内跨平台故障转移）。
 - 全局白名单 `creative_model_settings`：存放在 `settings` 表的 JSON 数组，每项绑定 `group_id`、`model` 与 `operations`（如 `{"group_id": 123, "model": "gpt-image-2", "operations": ["generate", "edit", "inpaint"]}`）；管理端按 `model / group_name` 展示候选并支持上下调序，`GET /creative/models` 按保存顺序返回可选模型。新安装与升级默认为空数组（fail-closed）。
@@ -81,7 +81,7 @@ TokenRouter 创作台（Creative Studio）提供面向个人用户的图片生�
 | `complexity` | 文本 | 可选；目录 `complexities` 非空时校验（如 `gpt-image-2.6*` 的 `low`/`medium`/`high`，省略时由上游按默认 `high` 执行） |
 | `style` | 文本 | 可选；目录 `styles` 非空时校验（如 `dall-e-3` 的 `vivid`/`natural`） |
 | `input_fidelity` | 文本 | 可选；仅 `edit`/`inpaint` 且目录 `input_fidelities` 非空时校验（`low`/`high`），`generate` 传入直接拒绝 |
-| `background` | 文本 | 可选；目录 `background_options` 非空时校验（`auto`/`opaque`/`transparent`），透明背景禁止配 `jpeg` |
+| `background` | 文本 | 可选；目录 `background_options` 非空时校验（`auto`/`opaque`/`transparent`），透明背景禁止配 `jpeg` 与 `gif` |
 | `output_format` | 文本 | 可选，默认 `png`；须属于当前 `operation` 的可用输出格式（`png`/`jpeg`/`webp`/`gif`） |
 | `output_compression` | 整数 | 可选，`0` 至 `100`；仅 `supports_output_compression=true` 且 `output_format` 为 `jpeg` 或 `webp` 时生效 |
 | `frame_count` | 整数 | 仅 GIF，2 至 16，默认 9 |

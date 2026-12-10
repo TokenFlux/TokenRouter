@@ -175,6 +175,28 @@ export function creativeOptionKey(option: Pick<CreativeModelOption, 'group_id' |
 }
 
 /**
+ * outputFormatSupportsTransparentBackground reports whether a creative output
+ * format supports transparent backgrounds; JPEG and animated GIF require
+ * non-transparent backgrounds.
+ */
+export function outputFormatSupportsTransparentBackground(format: string): boolean {
+  const normalized = format.trim().toLowerCase()
+  return normalized !== 'jpeg' && normalized !== 'jpg' && normalized !== 'gif'
+}
+
+/**
+ * selectNonTransparentBackground chooses a format-compatible background from
+ * the model's advertised options when transparent output is unavailable. It
+ * prefers auto, falls back to the first non-transparent choice, and returns an
+ * empty string when no compatible option exists.
+ */
+function selectNonTransparentBackground(backgrounds: string[]): string {
+  return backgrounds.includes('auto')
+    ? 'auto'
+    : (backgrounds.find((b) => b !== 'transparent') ?? '')
+}
+
+/**
  * useCreativeStudio provides reactive generation controls, task history, and
  * browser-local output recovery for a mounted view. Call it during component
  * setup so watchers and registered cleanup follow the view lifecycle. The view
@@ -483,6 +505,10 @@ export function useCreativeStudio() {
       (outputFormat.value === 'jpeg' || outputFormat.value === 'webp'),
   )
 
+  const supportsTransparentBackground = computed(() =>
+    outputFormatSupportsTransparentBackground(outputFormat.value),
+  )
+
   const thinkingLevelOptions = computed(() => selectedOption.value?.thinking_levels ?? [])
 
   /**
@@ -534,7 +560,7 @@ export function useCreativeStudio() {
     if (!selectedOption.value || busy.value) return false
     if (!operationOptions.value.includes(operation.value)) return false
     if (!outputFormatOptions.value.includes(outputFormat.value)) return false
-    if (outputFormat.value === 'jpeg' && background.value === 'transparent') return false
+    if (!supportsTransparentBackground.value && background.value === 'transparent') return false
     if (sizeMode.value === 'custom_dimensions' && !customDimensionValidation.value.valid) {
       return false
     }
@@ -743,10 +769,8 @@ export function useCreativeStudio() {
     } else if (!backgrounds.includes(background.value)) {
       background.value = backgrounds.includes('auto') ? 'auto' : (backgrounds[0] ?? '')
     }
-    if (outputFormat.value === 'jpeg' && background.value === 'transparent') {
-      background.value = backgrounds.includes('auto')
-        ? 'auto'
-        : (backgrounds.find((b) => b !== 'transparent') ?? '')
+    if (!supportsTransparentBackground.value && background.value === 'transparent') {
+      background.value = selectNonTransparentBackground(backgrounds)
     }
 
     const styles = option.styles ?? []
@@ -924,16 +948,14 @@ export function useCreativeStudio() {
     }
   })
 
-  // Prevent incompatible JPEG + transparent background or stale compression values.
-  watch([outputFormat, supportsCompression], () => {
+  // Clear stale compression values and replace transparent backgrounds when
+  // switching to JPEG or animated GIF formats that forbid transparency.
+  watch([outputFormat, supportsCompression, supportsTransparentBackground], () => {
     if (!supportsCompression.value) {
       outputCompression.value = null
     }
-    if (outputFormat.value === 'jpeg' && background.value === 'transparent') {
-      const backgrounds = backgroundOptions.value
-      background.value = backgrounds.includes('auto')
-        ? 'auto'
-        : (backgrounds.find((b) => b !== 'transparent') ?? '')
+    if (!supportsTransparentBackground.value && background.value === 'transparent') {
+      background.value = selectNonTransparentBackground(backgroundOptions.value)
     }
   })
 
@@ -1169,6 +1191,14 @@ export function useCreativeStudio() {
       !outputFormatOptions.value.includes(outputFormat.value)
     ) {
       error.value = t('creative.error.operationNotSupported')
+      return false
+    }
+    if (!supportsTransparentBackground.value && background.value === 'transparent') {
+      error.value = t(
+        outputFormat.value.trim().toLowerCase() === 'gif'
+          ? 'creative.panel.gifOpaqueOnly'
+          : 'creative.panel.jpegOpaqueOnly',
+      )
       return false
     }
     if (Array.from(prompt.value).length > capabilities.value.max_prompt_chars) {
@@ -2033,6 +2063,7 @@ export function useCreativeStudio() {
     outputFormat,
     outputCompression,
     supportsCompression,
+    supportsTransparentBackground,
     frameCount,
     frameDurationMS,
     outputFormatOptions,

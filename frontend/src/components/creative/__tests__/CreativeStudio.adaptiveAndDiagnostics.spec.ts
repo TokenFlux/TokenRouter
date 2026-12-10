@@ -310,11 +310,98 @@ describe('Creative Studio adaptive parameters, token pricing, and diagnostics', 
       expect(studio.style.value).toBe('')
       expect(studio.thinkingLevel.value).toBe('medium')
 
-      // Switch to GPT Image 2.6: complexity defaults to high, then clears on GPT Image 2.5.
+      // Switch to GPT Image 2.6: complexity defaults to high, GIF resets transparent background,
+      // and complexity clears when switching back to GPT Image 2.5.
       studio.selectOption(creativeOptionKey(GPT_IMAGE_26))
       expect(studio.complexity.value).toBe('high')
+      studio.background.value = 'transparent'
+      studio.outputFormat.value = 'gif'
+      await nextTick()
+      expect(studio.supportsTransparentBackground.value).toBe(false)
+      expect(studio.background.value).toBe('auto')
+
+      studio.background.value = 'transparent'
+      expect(studio.canGenerate.value).toBe(false)
+      expect(await studio.createRun({ sourceBlobs: [], maskBlob: null })).toBe(false)
+      expect(studio.error.value).toBe('creative.panel.gifOpaqueOnly')
+
+      studio.runParamsMap.value = new Map([
+        [
+          'crun_failed_gif_transparent',
+          {
+            runId: 'crun_failed_gif_transparent',
+            createdAt: Date.now(),
+            optionKey: creativeOptionKey(GPT_IMAGE_26),
+            groupName: GPT_IMAGE_26.group_name,
+            operation: 'generate',
+            prompt: 'looping mascot',
+            imageSize: '1024x1024',
+            aspectRatio: '',
+            customWidth: 1024,
+            customHeight: 1024,
+            outputFormat: 'gif',
+            outputCompression: null,
+            frameCount: 5,
+            frameDurationMS: 200,
+            quality: 'auto',
+            complexity: 'high',
+            background: 'transparent',
+            style: '',
+            inputFidelity: '',
+            thinkingLevel: '',
+            referenceCount: 0,
+          },
+        ],
+      ])
+      expect(studio.applyRunParams('crun_failed_gif_transparent')).toBe(true)
+      expect(studio.outputFormat.value).toBe('gif')
+      expect(studio.background.value).toBe('auto')
+
       studio.selectOption(creativeOptionKey(GPT_IMAGE_25))
       expect(studio.complexity.value).toBe('')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  /**
+   * Animated GIF output does not accept transparent backgrounds on OpenAI image
+   * endpoints. Selecting GIF in CreativeComposer must disable the Transparent
+   * chip and render the GIF-specific explanation beneath the background options.
+   */
+  it('disables transparent background chip and shows GIF notice when GIF format is active', async () => {
+    let studio!: ReturnType<typeof useCreativeStudio>
+    const wrapper = mount(
+      defineComponent({
+        setup() {
+          studio = useCreativeStudio()
+          return () => h(CreativeComposer, { studio })
+        },
+      }),
+      {
+        global: {
+          plugins: [createPinia()],
+          stubs: { Icon: true, ModelIcon: true, 'i18n-t': true },
+        },
+      },
+    )
+
+    try {
+      await studio.loadModels()
+      studio.selectOption(creativeOptionKey(GPT_IMAGE_26))
+      studio.outputFormat.value = 'gif'
+      await nextTick()
+
+      const chips = wrapper.findAll('button.composer-chip')
+      await chips[1]!.trigger('click')
+      await nextTick()
+
+      const transparentChip = wrapper
+        .findAll('button.param-chip')
+        .find((button) => button.text().includes('creative.backgrounds.transparent'))
+      expect(transparentChip).toBeDefined()
+      expect((transparentChip!.element as HTMLButtonElement).disabled).toBe(true)
+      expect(wrapper.text()).toContain('creative.panel.gifOpaqueOnly')
     } finally {
       wrapper.unmount()
     }

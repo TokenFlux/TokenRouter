@@ -29,6 +29,7 @@ export default {
       complexity: 'Complexity',
       background: 'Background',
       jpegOpaqueOnly: 'JPEG does not support transparent backgrounds.',
+      gifOpaqueOnly: 'GIF does not support transparent backgrounds.',
       style: 'Style',
       inputFidelity: 'Reference fidelity',
       thinkingLevel: 'Thinking level',

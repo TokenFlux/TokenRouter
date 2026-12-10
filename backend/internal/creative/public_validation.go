@@ -130,7 +130,8 @@ type CreativeFingerprintPayload struct {
 // Gemini also checks a conservative encoded-request estimate. Edit requires a
 // source; inpaint requires a PNG mask matching first-source dimensions; other
 // operations reject a mask. Size, shape, quality, background, thinking, and
-// count are resolved against capabilities. Ordered source digests and
+// count are resolved against capabilities, and transparent backgrounds require
+// PNG or WebP output formats. Ordered source digests and
 // normalized controls form identity while public model, upstream model, and
 // platform remain distinct route data.
 func (s *Public) ValidateCreateParams(ctx context.Context, userID int64, params *CreateCreativeRunParamsPublic) (*ValidatedCreativeParams, error) {
@@ -279,7 +280,7 @@ func (s *Public) ValidateCreateParams(ctx context.Context, userID int64, params 
 	background := strings.ToLower(strings.TrimSpace(params.Background))
 	if len(capabilities.BackgroundOptions) > 0 {
 		if background == "" {
-			background = CreativeDefaultOption(capabilities.BackgroundOptions, "auto")
+			background = defaultCreativeBackground(capabilities.BackgroundOptions, format)
 		} else if canonicalBg, ok := CreativeCanonicalOption(background, capabilities.BackgroundOptions); ok {
 			background = canonicalBg
 		} else {
@@ -288,8 +289,8 @@ func (s *Public) ValidateCreateParams(ctx context.Context, userID int64, params 
 	} else if background != "" {
 		return nil, ErrCreativeInvalidParams
 	}
-	if background == "transparent" && format == "jpeg" {
-		return nil, infraerrors.BadRequest("CREATIVE_INVALID_PARAMS", "transparent background is not supported with jpeg output_format")
+	if background == "transparent" && !outputFormatSupportsTransparentBackground(format) {
+		return nil, infraerrors.BadRequest("CREATIVE_INVALID_PARAMS", fmt.Sprintf("transparent background is not supported with %s output_format", format))
 	}
 	complexity := strings.ToLower(strings.TrimSpace(params.Complexity))
 	if len(capabilities.Complexities) > 0 {
@@ -462,6 +463,32 @@ func (s *Public) ValidateCreateParams(ctx context.Context, userID int64, params 
 		Mask:              mask,
 		Fingerprint:       fingerprint,
 	}, nil
+}
+
+// defaultCreativeBackground chooses the default background for format from
+// options. It prefers auto, and when format forbids transparency it selects the
+// first non-transparent option before falling back to CreativeDefaultOption so
+// omitted backgrounds do not fail on routes without auto.
+func defaultCreativeBackground(options []string, format string) string {
+	if CreativeContainsOption(options, "auto") {
+		value, _ := CreativeCanonicalOption("auto", options)
+		return value
+	}
+	if !outputFormatSupportsTransparentBackground(format) {
+		for _, option := range options {
+			if !strings.EqualFold(strings.TrimSpace(option), "transparent") {
+				return option
+			}
+		}
+	}
+	return CreativeDefaultOption(options, "auto")
+}
+
+// outputFormatSupportsTransparentBackground reports whether normalized creative
+// output format permits a transparent background; JPEG and animated GIF require
+// non-transparent backgrounds.
+func outputFormatSupportsTransparentBackground(format string) bool {
+	return format != "jpeg" && format != "gif"
 }
 
 // validateCreativeGeometry normalizes size, aspect ratio, and pixel width or
