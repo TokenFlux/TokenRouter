@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/ent/creativerun"
@@ -60,11 +61,11 @@ func (r *creativeRunRepository) RecordProviderOutcome(ctx context.Context, id st
 	}
 	if len(outcome) > 0 {
 		meta := outcome[0]
-		if meta.UpstreamModel != "" {
-			change.SetUpstreamModel(meta.UpstreamModel)
+		if trimmedModel := creative.TruncateCreativeUTF8Bytes(strings.TrimSpace(meta.UpstreamModel), 128); trimmedModel != "" {
+			change.SetUpstreamModel(trimmedModel)
 		}
-		if meta.ServiceTier != "" {
-			change.SetServiceTier(meta.ServiceTier)
+		if trimmedTier := creative.TruncateCreativeUTF8Bytes(strings.TrimSpace(meta.ServiceTier), 32); trimmedTier != "" {
+			change.SetServiceTier(trimmedTier)
 		}
 		change.SetInputTokens(meta.InputTokens)
 		change.SetOutputTokens(meta.OutputTokens)

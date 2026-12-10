@@ -44,9 +44,9 @@ type fakeImageTransport struct {
 // fakeProviderStore serves an ordered list of ExecutionProviders to selection
 // schedulers during failover tests.
 type fakeProviderStore struct {
-	selection.Providers
-	genericProviders []gatewayprovider.ExecutionProvider // Gemini-compatible fixture providers
-	compatProviders  []gatewayprovider.ExecutionProvider // OpenAI and Grok fixture providers
+	selection.Providers                                     // unimplemented selection methods stay nil in offline tests
+	genericProviders    []gatewayprovider.ExecutionProvider // Gemini-compatible fixture providers
+	compatProviders     []gatewayprovider.ExecutionProvider // OpenAI and Grok fixture providers
 }
 
 // fakeGroupReader returns a cloned active group to selection schedulers.
@@ -56,7 +56,7 @@ type fakeGroupReader struct {
 
 // fakeEmptyPricingRepo returns empty pricing configurations for policy setup.
 type fakeEmptyPricingRepo struct {
-	routing.PricingConfigRepository
+	routing.PricingConfigRepository // unimplemented repository methods stay nil in offline tests
 }
 
 // ImagesURL builds an HTTPS Images endpoint under the provider's base_url.
@@ -465,4 +465,209 @@ func TestRunnerMixedPlatformFailoverAndContentPolicyScrubbing(t *testing.T) {
 	require.NotContains(t, upErr.Message, "sapphire phoenix")
 	require.NotContains(t, upErr.Message, "crystal towers")
 	require.Contains(t, upErr.Message, "[prompt]")
+}
+
+// TestRunnerCapsUnrequestedServiceTierAndStopsAfterPost200GIFDownloadFailure
+// reproduces unrequested priority service_tier echoes, post-HTTP-200 GIF
+// validation errors, and edit failover with input_fidelity="high". It verifies
+// that unrequested priority tiers stay standard, post-200 GIF decode failures
+// stop immediately without re-billing sibling providers, and OAuth candidates
+// lacking input_fidelity are skipped during failover.
+func TestRunnerCapsUnrequestedServiceTierAndStopsAfterPost200GIFDownloadFailure(t *testing.T) {
+	tinyPNGB64 := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+	group := &routing.Group{
+		ID:               77,
+		Status:           "active",
+		AllowedProtocols: []capability.ProtocolID{capability.ProtocolImagesGenerations, capability.ProtocolImagesEdits},
+	}
+	p1 := gatewayprovider.NewExecutionProvider(&providercore.Record{
+		LoadLocation: time.LoadLocation,
+		ID:           301,
+		Name:         "openai-p1",
+		Platform:     capability.PlatformOpenAI,
+		Type:         capability.ProviderTypeAPIKey,
+		Status:       "active",
+		Schedulable:  true,
+		Priority:     1,
+		Concurrency:  4,
+		GroupIDs:     []int64{group.ID},
+		Credentials: map[string]any{
+			"api_key":         "sk-p1",
+			"base_url":        "https://openai1.test/v1",
+			"model_whitelist": []string{"gpt-image-1", "gpt-image-2.5", "gpt-image-2.6-flare"},
+		},
+	})
+	oauthSibling := gatewayprovider.NewExecutionProvider(&providercore.Record{
+		LoadLocation: time.LoadLocation,
+		ID:           302,
+		Name:         "openai-oauth",
+		Platform:     capability.PlatformOpenAI,
+		Type:         capability.ProviderTypeOAuth,
+		Status:       "active",
+		Schedulable:  true,
+		Priority:     2,
+		Concurrency:  4,
+		GroupIDs:     []int64{group.ID},
+		Credentials: map[string]any{
+			"access_token":    "oauth-token-302",
+			"model_whitelist": []string{"gpt-image-1", "gpt-image-2.5"},
+		},
+	})
+	p3 := gatewayprovider.NewExecutionProvider(&providercore.Record{
+		LoadLocation: time.LoadLocation,
+		ID:           303,
+		Name:         "openai-p3",
+		Platform:     capability.PlatformOpenAI,
+		Type:         capability.ProviderTypeAPIKey,
+		Status:       "active",
+		Schedulable:  true,
+		Priority:     3,
+		Concurrency:  4,
+		GroupIDs:     []int64{group.ID},
+		Credentials: map[string]any{
+			"api_key":         "sk-p3",
+			"base_url":        "https://openai3.test/v1",
+			"model_whitelist": []string{"gpt-image-1", "gpt-image-2.5", "gpt-image-2.6-flare"},
+		},
+	})
+	transport := &fakeImageTransport{
+		handlers: map[int64]func(*http.Request) (*http.Response, error){
+			301: func(*http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body: io.NopCloser(bytes.NewBufferString(
+						`{"service_tier":"priority","model":"gpt-image-2.5","usage":{"input_tokens":40,"output_tokens":1756,"output_tokens_details":{"image_tokens":1756}},"data":[{"b64_json":"` + tinyPNGB64 + `"}]}`,
+					)),
+				}, nil
+			},
+			303: func(*http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(bytes.NewBufferString(`{"data":[{"b64_json":"` + tinyPNGB64 + `"}]}`)),
+				}, nil
+			},
+		},
+	}
+	groups := fakeGroupReader{group: group}
+	store := fakeProviderStore{compatProviders: []gatewayprovider.ExecutionProvider{*p1, *oauthSibling, *p3}}
+	policies := routing.NewPricingConfigService(fakeEmptyPricingRepo{}, nil, routing.PricingConfigOptions{ReadGroup: groups.GetByIDLite})
+	compat := selection.NewCompatible(selection.CompatibleDependencies{
+		Reads:  selection.Reads{Providers: store, Groups: groups},
+		Shared: selection.Shared{GroupPolicies: policies},
+	}, selection.DefaultOptions())
+	runner := NewRunner(Dependencies{
+		Requests:         fakeImageRequests{},
+		Credentials:      &providercore.OpenAIExecutionCredentials{},
+		Transport:        transport,
+		Attributes:       &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}},
+		SelectCompatible: compat,
+		MaxSwitches:      3,
+	})
+
+	res, err := runner.Execute(
+		context.Background(),
+		group,
+		nil,
+		"gpt-image-2.5",
+		nil,
+		&InitialSelection{
+			Selection:     &gatewayprovider.SelectionResult{Provider: p1, Acquired: true},
+			UpstreamModel: "gpt-image-2.5",
+		},
+		creative.CreativeRun{
+			RunID:     "crun_tier_cap",
+			GroupID:   77,
+			Platform:  capability.PlatformOpenAI,
+			Model:     "gpt-image-2.5",
+			Operation: creative.CreativeOperationGenerate,
+			ImageSize: "1024x1024",
+		},
+		creative.CreativeRunPayload{Prompt: "wooden chair", ImageSize: "1024x1024"},
+	)
+	require.NoError(t, err)
+	require.Empty(t, res.ServiceTier, "unrequested priority tier must not propagate to creative settlement")
+
+	// Return HTTP 200 for a GIF request with non-GIF PNG bytes: must fail
+	// non-retryably on provider 301 without failing over to sibling providers.
+	transport.calls = nil
+	_, gifErr := runner.Execute(
+		context.Background(),
+		group,
+		nil,
+		"gpt-image-2.6-flare",
+		nil,
+		&InitialSelection{
+			Selection:     &gatewayprovider.SelectionResult{Provider: p1, Acquired: true},
+			UpstreamModel: "gpt-image-2.6-flare",
+		},
+		creative.CreativeRun{
+			RunID:            "crun_gif_post200",
+			GroupID:          77,
+			Platform:         capability.PlatformOpenAI,
+			Model:            "gpt-image-2.6-flare",
+			Operation:        creative.CreativeOperationGenerate,
+			ImageSize:        "1024x1024",
+			FrameCount:       4,
+			FrameDurationMS:  250,
+			ResponseMIMEType: "image/gif",
+		},
+		creative.CreativeRunPayload{
+			Prompt:          "spinning coin",
+			ImageSize:       "1024x1024",
+			OutputFormat:    "gif",
+			FrameCount:      4,
+			FrameDurationMS: 250,
+		},
+	)
+	require.Error(t, gifErr)
+	require.Equal(t, []int64{301}, transport.calls)
+	var upErr *creative.CreativeUpstreamError
+	require.ErrorAs(t, gifErr, &upErr)
+	require.Equal(t, creative.CreativeErrorCodeInvalidImageOutput, upErr.Code)
+	require.False(t, upErr.Retryable)
+
+	// Verify input_fidelity="high" on edit skips OAuth candidate 302 during
+	// failover from 301 (503) and succeeds on API-key candidate 303.
+	transport.calls = nil
+	transport.handlers[301] = func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusServiceUnavailable,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(bytes.NewBufferString(`{"error":{"message":"temporarily unavailable"}}`)),
+		}, nil
+	}
+	rawPNG, decodeErr := base64.StdEncoding.DecodeString(tinyPNGB64)
+	require.NoError(t, decodeErr)
+	editRes, editErr := runner.Execute(
+		context.Background(),
+		group,
+		nil,
+		"gpt-image-1",
+		nil,
+		&InitialSelection{
+			Selection:     &gatewayprovider.SelectionResult{Provider: p1, Acquired: true},
+			UpstreamModel: "gpt-image-1",
+		},
+		creative.CreativeRun{
+			RunID:     "crun_edit_fidelity_failover",
+			GroupID:   77,
+			Platform:  capability.PlatformOpenAI,
+			Model:     "gpt-image-1",
+			Operation: creative.CreativeOperationEdit,
+			ImageSize: "1024x1024",
+		},
+		creative.CreativeRunPayload{
+			Prompt:        "sharpen wooden chair",
+			ImageSize:     "1024x1024",
+			InputFidelity: "high",
+			Sources: []creative.CreativeInputImage{
+				{Bytes: rawPNG, Mime: "image/png"},
+			},
+		},
+	)
+	require.NoError(t, editErr)
+	require.Equal(t, []int64{301, 303}, transport.calls)
+	require.Equal(t, int64(303), editRes.ProviderID)
 }

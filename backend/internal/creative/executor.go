@@ -294,7 +294,9 @@ func (t *preparedExecution) Execute(ctx context.Context, run CreativeRun, payloa
 	if t.selection.configureContext != nil {
 		ctx = t.selection.configureContext(ctx)
 	}
-	if resolved := t.selection.attributes; resolved != nil {
+	if resolved := t.selection.attributes; resolved != nil && t.selection.ExecuteAttempt == nil {
+		// Legacy single-target execution lacks Runner's per-candidate capability
+		// filter, so validate the sole target here before invoking Execute.
 		if media := resolved.Attributes.Media; media != nil {
 			if run.FrameCount > 0 && !slices.Contains(media.OutputFormats, "gif") {
 				return nil, CreativeNonRetryableError("GIF output is not supported by the selected model")
@@ -367,6 +369,9 @@ func (t *preparedExecution) Execute(ctx context.Context, run CreativeRun, payloa
 			attemptResult.UpstreamModel = model
 		}
 		return attemptResult, nil
+	}
+	if s.Execute == nil {
+		return nil, errors.New("creative execution handler is not configured")
 	}
 	outputs, err := s.Execute(ctx, run, payload, model)
 	if err == nil {

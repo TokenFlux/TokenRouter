@@ -164,7 +164,7 @@ func openaiMedia(model string) *modelcatalog.MediaCapabilities {
 				"2048x2048", "2048x1152", "1152x2048", "3840x2160", "2160x3840",
 			},
 			CustomSize: &modelcatalog.CustomImageSizeCapabilities{
-				AllowAuto:      true,
+				AllowAuto:      new(true),
 				Step:           16,
 				MinWidth:       480,
 				MaxWidth:       3840,

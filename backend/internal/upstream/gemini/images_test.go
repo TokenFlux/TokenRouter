@@ -65,12 +65,12 @@ func TestParseImageOutputsClassifiesSemanticHTTP200Failures(t *testing.T) {
 	}
 
 	cases := []struct {
-		name      string
-		payload   string
-		category  string
-		reason    string
-		message   string
-		retryable bool
+		name      string // subtest scenario label
+		payload   string // simulated HTTP 200 JSON body
+		category  string // expected semantic failure category
+		reason    string // expected upstream reason token
+		message   string // expected extracted failure text
+		retryable bool   // expected failover retry eligibility
 	}{
 		{
 			name:      "prompt feedback prohibited content",
@@ -136,4 +136,45 @@ func TestParseImageOutputsClassifiesSemanticHTTP200Failures(t *testing.T) {
 			require.Equal(t, tc.retryable, semErr.Retryable)
 		})
 	}
+}
+
+// TestParseImageOutputsSkipsThoughtImagesAndRejectsErrorEnvelope reproduces an
+// IMAGE_SAFETY response carrying an intermediate thought image, an HTTP 200
+// top-level error envelope, and truncated JSON. It verifies that thought image
+// parts never masquerade as final deliverables and that error envelopes and
+// malformed payloads invoke httpError with the expected status code.
+func TestParseImageOutputsSkipsThoughtImagesAndRejectsErrorEnvelope(t *testing.T) {
+	tinyPNG := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+	thoughtBlocked := fmt.Sprintf(
+		`{"candidates":[{"finishReason":"IMAGE_SAFETY","finishMessage":"Safety filter blocked final output","content":{"parts":[{"thought":true,"inlineData":{"mimeType":"image/png","data":%q}}]}}]}`,
+		tinyPNG,
+	)
+	outputs, err := ParseImageOutputs([]byte(thoughtBlocked), func(status int, msg string) error {
+		return fmt.Errorf("http %d: %s", status, msg)
+	})
+	require.Nil(t, outputs)
+	var semErr *ImageSemanticError
+	require.ErrorAs(t, err, &semErr)
+	require.Equal(t, ImageSemanticContentPolicy, semErr.Category)
+
+	var gotStatus int
+	var gotMsg string
+	outputs, err = ParseImageOutputs([]byte(`{"error":{"code":429,"message":"Resource exhausted"}}`), func(status int, msg string) error {
+		gotStatus = status
+		gotMsg = msg
+		return fmt.Errorf("http %d: %s", status, msg)
+	})
+	require.Nil(t, outputs)
+	require.Error(t, err)
+	require.Equal(t, 429, gotStatus)
+	require.Equal(t, "Resource exhausted", gotMsg)
+
+	var truncatedStatus int
+	outputs, err = ParseImageOutputs([]byte(`{"candidates":[{"content":`), func(status int, msg string) error {
+		truncatedStatus = status
+		return fmt.Errorf("http %d: %s", status, msg)
+	})
+	require.Nil(t, outputs)
+	require.Error(t, err)
+	require.Equal(t, 502, truncatedStatus)
 }

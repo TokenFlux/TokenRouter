@@ -145,9 +145,12 @@ func ExecutionRouteSupportsImageSize(media *modelcatalog.MediaCapabilities, imag
 	switch mode {
 	case modelcatalog.ImageSizeModeCustomDimensions:
 		if strings.EqualFold(trimmed, "auto") {
-			return (media.CustomSize != nil && media.CustomSize.AllowAuto) || slices.Contains(media.ImageSizes, "auto")
+			if media.CustomSize != nil && media.CustomSize.AllowAuto != nil {
+				return *media.CustomSize.AllowAuto
+			}
+			return slices.Contains(media.ImageSizes, "auto")
 		}
-		if slices.Contains(media.ImageSizes, trimmed) || isLegacyImageTierLabel(trimmed) {
+		if isLegacyImageTierLabel(trimmed) {
 			return true
 		}
 		w, h, ok := ParsePixelDimensions(trimmed)

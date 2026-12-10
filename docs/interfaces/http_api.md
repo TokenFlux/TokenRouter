@@ -213,7 +213,7 @@ POST /api/v1/creative/runs/{id}/outputs/{index}/ack
 
 - 工作区隔离：除 `/creative/models` 和 `/creative/capabilities` 外，均须传 `X-Creative-Workspace-ID`（规范化小写 UUID）。缺失返回 `400 CREATIVE_WORKSPACE_REQUIRED`，格式错误返回 `400 CREATIVE_WORKSPACE_INVALID`，归属不符统一返回 `404 CREATIVE_RUN_NOT_FOUND`。
 - 能力与活动列表：`GET /creative/capabilities` 返回 `max_prompt_chars`、`max_asset_bytes`、`max_total_input_bytes`、`max_mask_bytes` 及允许的 PNG、JPEG、WebP MIME。`GET /creative/runs/active` 用不透明 cursor 分页返回全部活动任务，不受历史页大小限制。
-- 表单字段与输出格式：`POST /creative/runs` 接受 `multipart/form-data`，支持素材及 `image_size`、`aspect_ratio`、`quality`、`background`、`thinking_level`。输出格式由供应商决定，传 `output_format`、`output_compression` 或旧 `response_mime_type` 会被拒绝；输出 metadata 的 `mime_type` 记录实际 MIME。
+- 表单字段与输出格式：`POST /creative/runs` 接受 `multipart/form-data`，支持素材及 `image_size`、`width`、`height`、`aspect_ratio`、`quality`、`style`、`input_fidelity`、`background`、`output_format`、`output_compression`、`frame_count`、`frame_duration_ms`、`thinking_level`。旧 `response_mime_type` 字段仍被拒绝；输出 metadata 的 `mime_type`、`width`、`height` 与 `frame_count` 记录实际解析结果。
 - 平台能力校验：参数按 `/creative/models` 校验，每任务固定生成一张图。OpenAI 支持 `generate`、`edit`、`inpaint`；Gemini 和 Grok 支持 `generate`、`edit`（Grok 编辑最多 3 张源图，Gemini 不接受单独 mask）。素材仅接受上传文件，拒绝远程 URL。
 - 幂等键：提交可带 `Idempotency-Key`。同用户、同工作区、同键且请求体相同返回原任务（`idempotent_replay=true`）；请求体不同返回 `409 CREATIVE_IDEMPOTENCY_CONFLICT`；不同工作区可用同名键各自创建。
 - 输出交付与 ack：仅结算完成且可交付的终态任务可读取输出。ack 先写库再删服务端临时输出，删除失败由后台清理补做。
@@ -223,7 +223,7 @@ POST /api/v1/creative/runs/{id}/outputs/{index}/ack
 
 - 模型白名单：`GET|PUT /api/v1/admin/settings` 的 `creative_model_settings` 格式为 `[{"group_id":123,"model":"gpt-image-2","operations":["generate","edit","inpaint"]}]`，省略保留现值，空数组清空。服务端校验能力值和 `(group_id, model)` 唯一性，审计只记是否变化。
 - 能力规范化：保存和执行按候选提供商的实际 provider 规范化操作，同分组不同模型可对应不同 provider；解析不出能力的白名单条目不可调用。
-- 候选与并发：`GET /api/v1/admin/settings/creative-model-candidates` 返回分组 active、启用图片生成且有可调度图片模型的 `{group_id, group_name, platform, model, operations}`，不按管理员权限过滤，`platform` 为实际 provider。任务提交前固定提供商、provider、参数和价格快照。`creative_worker_count` 为大于 0 整数（默认 128），保存后热更新本实例 worker 池。
+- 候选与并发：`GET /api/v1/admin/settings/creative-model-candidates` 返回分组 active、启用图片生成且有可调度图片模型的 `{group_id, group_name, platform, model, operations}`，不按管理员权限过滤，`platform` 为代表路由平台（多平台分组可在执行阶段跨兼容候选切号）。任务提交时固定模型、校验参数与价格预占快照，执行时在分组候选提供商间调度与容错切号。`creative_worker_count` 为大于 0 整数（默认 128），保存后热更新本实例 worker 池。
 - 池状态查询：`GET /api/v1/admin/settings/creative-worker-status` 返回 `{running, worker_count, busy_workers}`；未运行时返回 `running=false` 的零值快照，前端改显 `creative_worker_count` 配置值。
 
 <a id="payment_admin_recovery"></a>

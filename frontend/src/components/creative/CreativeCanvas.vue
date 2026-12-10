@@ -1631,6 +1631,16 @@ const guideKey = computed<CreativeCanvasGuide | null>(() => {
 })
 
 /**
+ * selectedReferenceCount reports the active reference image count (excluding
+ * the separate inpaint mask) so multimodal token previews track canvas selection.
+ */
+const selectedReferenceCount = computed<number>(() => {
+  if (isInpaint.value) return inpaintAnchor.value ? 1 : 0
+  if (isEdit.value) return editRefs.value.length
+  return 0
+})
+
+/**
  * syncImageCount publishes the number of image-tagged objects in the current
  * canvas.
  */
@@ -3076,6 +3086,7 @@ defineExpose({
   guideKey,
   imageCount,
   sceneReady,
+  selectedReferenceCount,
 })
 
 /**

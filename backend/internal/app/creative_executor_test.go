@@ -19,10 +19,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
-// Creative preparation reads a persisted group before choosing an eligible
-// image provider. These scenarios exercise deferred group reads, mapped
-// upstream models, and client restrictions, then inspect request bodies and
-// copied policies to check the assembled executor's behavior.
+// creative_executor_test.go verifies deferred group loading, upstream model
+// mapping, and group policy enforcement when preparing Creative Studio tasks.
+// Scenarios inspect assembled timeout configuration, deferred database reads,
+// and encoded provider payloads against group routing constraints.
 
 // creativeExecutionGroupProbe counts group reads performed while preparing
 // creative tasks.
@@ -71,7 +71,7 @@ func TestCreativeExecutorNativeAssemblyPreservesPrepareReads(t *testing.T) {
 	require.Equal(t, 17*time.Second, executor.Timeout)
 	_, err := executor.Prepare(context.Background(), creative.CreativeRun{GroupID: 12, Model: "gemini-3.1-flash-image", Operation: creative.CreativeOperationGenerate})
 	require.ErrorContains(t, err, "no compatible creative provider available")
-	require.Equal(t, 1, groups.reads, "一次读取完整策略用于全部候选")
+	require.Equal(t, 1, groups.reads, "load full group policy once across candidates")
 	require.Equal(t, 5*time.Minute, provideCreativeExecutor(nil, nil, nil, nil, nil, nil).Timeout)
 }
 

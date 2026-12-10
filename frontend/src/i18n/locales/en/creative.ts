@@ -132,6 +132,7 @@ export default {
       high: 'High',
     },
     thinkingLevels: {
+      none: 'None',
       minimal: 'Minimal',
       low: 'Low',
       medium: 'Medium',

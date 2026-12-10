@@ -1519,5 +1519,274 @@
         "input_fidelities": []
       }
     }
+  },
+  "openai/gpt-image-2.5": {
+    "provider": "openai",
+    "source_url": "https://developers.openai.com/api/docs/models/gpt-image-2.5",
+    "verified_at": "2026-11-18",
+    "attributes": {
+      "display_name": "GPT Image 2.5",
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "output_modalities": [
+        "image"
+      ],
+      "media": {
+        "image_operations": [
+          "generate",
+          "edit",
+          "inpaint"
+        ],
+        "image_size_mode": "custom_dimensions",
+        "image_sizes": [
+          "auto",
+          "1024x1024",
+          "1536x1024",
+          "1024x1536",
+          "2048x2048",
+          "2048x1152",
+          "1152x2048",
+          "3840x2160",
+          "2160x3840"
+        ],
+        "custom_size": {
+          "allow_auto": true,
+          "step": 16,
+          "min_width": 480,
+          "max_width": 3840,
+          "min_height": 480,
+          "max_height": 3840,
+          "min_pixels": 655360,
+          "max_pixels": 8294400,
+          "max_aspect_ratio": 3
+        },
+        "qualities": [
+          "auto",
+          "low",
+          "medium",
+          "high"
+        ],
+        "background_options": [
+          "auto",
+          "transparent",
+          "opaque"
+        ],
+        "output_formats": [
+          "png",
+          "jpeg",
+          "webp"
+        ],
+        "output_compression": true,
+        "max_reference_images": 16,
+        "input_fidelity": false,
+        "input_fidelities": []
+      }
+    }
+  },
+  "openai/gpt-image-2.6": {
+    "provider": "openai",
+    "source_url": "https://developers.openai.com/api/docs/models/gpt-image-2.6",
+    "verified_at": "2026-11-18",
+    "attributes": {
+      "display_name": "GPT Image 2.6",
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "output_modalities": [
+        "image"
+      ],
+      "media": {
+        "image_operations": [
+          "generate",
+          "edit",
+          "inpaint"
+        ],
+        "image_size_mode": "custom_dimensions",
+        "image_sizes": [
+          "auto",
+          "1024x1024",
+          "1536x1024",
+          "1024x1536",
+          "2048x2048",
+          "2048x1152",
+          "1152x2048",
+          "3840x2160",
+          "2160x3840"
+        ],
+        "custom_size": {
+          "allow_auto": true,
+          "step": 16,
+          "min_width": 480,
+          "max_width": 3840,
+          "min_height": 480,
+          "max_height": 3840,
+          "min_pixels": 655360,
+          "max_pixels": 8294400,
+          "max_aspect_ratio": 3
+        },
+        "qualities": [
+          "auto",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "background_options": [
+          "auto",
+          "transparent",
+          "opaque"
+        ],
+        "output_formats": [
+          "png",
+          "jpeg",
+          "webp",
+          "gif"
+        ],
+        "output_compression": true,
+        "max_reference_images": 16,
+        "input_fidelity": false,
+        "input_fidelities": []
+      }
+    }
+  },
+  "openai/gpt-image-2.6-sunburst": {
+    "provider": "openai",
+    "source_url": "https://developers.openai.com/api/docs/models/gpt-image-2.6-sunburst",
+    "verified_at": "2026-11-08",
+    "attributes": {
+      "display_name": "GPT Image 2.6 Sunburst",
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "output_modalities": [
+        "image"
+      ],
+      "media": {
+        "image_operations": [
+          "generate",
+          "edit",
+          "inpaint"
+        ],
+        "image_size_mode": "custom_dimensions",
+        "image_sizes": [
+          "auto",
+          "1024x1024",
+          "1536x1024",
+          "1024x1536",
+          "2048x2048",
+          "2048x1152",
+          "1152x2048",
+          "3840x2160",
+          "2160x3840"
+        ],
+        "custom_size": {
+          "allow_auto": true,
+          "step": 16,
+          "min_width": 480,
+          "max_width": 3840,
+          "min_height": 480,
+          "max_height": 3840,
+          "min_pixels": 655360,
+          "max_pixels": 8294400,
+          "max_aspect_ratio": 3
+        },
+        "qualities": [
+          "auto",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "background_options": [
+          "auto",
+          "transparent",
+          "opaque"
+        ],
+        "output_formats": [
+          "png",
+          "jpeg",
+          "webp",
+          "gif"
+        ],
+        "output_compression": true,
+        "max_reference_images": 16,
+        "input_fidelity": false,
+        "input_fidelities": []
+      }
+    }
+  },
+  "openai/gpt-image-2.6-flare": {
+    "provider": "openai",
+    "source_url": "https://developers.openai.com/api/docs/models/gpt-image-2.6-flare",
+    "verified_at": "2026-11-08",
+    "attributes": {
+      "display_name": "GPT Image 2.6 Flare",
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "output_modalities": [
+        "image"
+      ],
+      "media": {
+        "image_operations": [
+          "generate",
+          "edit",
+          "inpaint"
+        ],
+        "image_size_mode": "custom_dimensions",
+        "image_sizes": [
+          "auto",
+          "1024x1024",
+          "1536x1024",
+          "1024x1536",
+          "2048x2048",
+          "2048x1152",
+          "1152x2048",
+          "3840x2160",
+          "2160x3840"
+        ],
+        "custom_size": {
+          "allow_auto": true,
+          "step": 16,
+          "min_width": 480,
+          "max_width": 3840,
+          "min_height": 480,
+          "max_height": 3840,
+          "min_pixels": 655360,
+          "max_pixels": 8294400,
+          "max_aspect_ratio": 3
+        },
+        "qualities": [
+          "auto",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "background_options": [
+          "auto",
+          "transparent",
+          "opaque"
+        ],
+        "output_formats": [
+          "png",
+          "jpeg",
+          "webp",
+          "gif"
+        ],
+        "output_compression": true,
+        "max_reference_images": 16,
+        "input_fidelity": false,
+        "input_fidelities": []
+      }
+    }
   }
 }

@@ -38,7 +38,10 @@ import (
 // provider health and recording sanitized Ops error timelines.
 
 // provideCreativeExecutor binds group policy, initial provider admission, and
-// shared in-turn failover execution for Creative Studio workers.
+// shared in-turn failover execution for Creative Studio workers. Missing or
+// nonpositive timeout and switch settings default to five minutes and three
+// provider transitions, while nil target or selector dependencies disable their
+// corresponding platform routes.
 func provideCreativeExecutor(
 	cfg *config.Config,
 	groups creativeprovider.ExecutionGroups,
@@ -75,7 +78,6 @@ func provideCreativeExecutor(
 			GrokHealth:       targets.GrokHealth,
 			GrokProber:       targets.GrokProber,
 			GeminiHealth:     targets.GeminiHealth,
-			UpstreamHealth:   targets.UpstreamHealth,
 			ErrorRules:       targets.ErrorRules,
 			OpsService:       targets.OpsService,
 			OpsQueue:         targets.OpsQueue,
@@ -145,21 +147,26 @@ func provideCreativeExecutor(
 			if runner == nil {
 				return nil, creative.CreativeNonRetryableError("creative image runner is not configured")
 			}
-			var currentGroup *routing.Group
-			if groups != nil {
-				currentGroup, _ = groups.GetByIDLite(ctx, run.GroupID)
+			if groups == nil {
+				return nil, creative.CreativeNonRetryableError("creative group reader is not configured")
 			}
-			groupMappedModel := strings.TrimSpace(run.Model)
-			var allowUpstream func(string) bool
-			if currentGroup != nil {
-				var allowed bool
-				groupMappedModel, allowed, allowUpstream = creative.ResolveCreativeGroupModelPolicy(currentGroup.RoutingPolicy, run.Model)
-				if !allowed {
-					return nil, creative.CreativeNonRetryableError("creative model %s is restricted by group %d", run.Model, run.GroupID)
-				}
-				if groupMappedModel == "" {
-					groupMappedModel = strings.TrimSpace(run.Model)
-				}
+			rawGroup, groupErr := groups.GetByIDLite(ctx, run.GroupID)
+			if groupErr != nil {
+				return nil, groupErr
+			}
+			if rawGroup == nil {
+				return nil, creative.CreativeNonRetryableError("creative group %d is unavailable", run.GroupID)
+			}
+			currentGroup := routing.CloneGroup(rawGroup)
+			if !currentGroup.IsActive() || currentGroup.ClaudeCodeOnly || !currentGroup.AllowImageGeneration {
+				return nil, creative.CreativeNonRetryableError("creative group %d does not permit image generation", run.GroupID)
+			}
+			groupMappedModel, allowed, allowUpstream := creative.ResolveCreativeGroupModelPolicy(currentGroup.RoutingPolicy, run.Model)
+			if !allowed {
+				return nil, creative.CreativeNonRetryableError("creative model %s is restricted by group %d", run.Model, run.GroupID)
+			}
+			if groupMappedModel == "" {
+				groupMappedModel = strings.TrimSpace(run.Model)
 			}
 			execCtx := ctx
 			if run.RunID != "" && telemetry.RequestIDValue(execCtx) == "" {
@@ -226,7 +233,8 @@ func provideCreativeExecutor(
 
 // provideCreativeTargets connects Creative Studio execution to shared request
 // transport, credentials, provider health observers, error passthrough rules,
-// and the Ops batch error queue.
+// and the Ops batch error queue. Nil executors leave their optional callbacks
+// unset, and MaxSwitches defaults to three when unconfigured.
 func provideCreativeTargets(
 	cfg *config.Config,
 	auxiliary *gatewayhttp.OpenAIAuxiliary,
@@ -235,7 +243,7 @@ func provideCreativeTargets(
 	grokProber *provider.GrokQuotaService,
 	geminiForward *googleforward.Gemini,
 	tokens *provider.GeminiTokenSource,
-	upstreamHealth *provideradapter.UpstreamHealth,
+	_ *provideradapter.UpstreamHealth,
 	errorRules *errorpolicy.ErrorPassthroughService,
 	opsService *ops.OpsService,
 	opsQueue *ops.ErrorLogQueue,
@@ -246,14 +254,14 @@ func provideCreativeTargets(
 		maxSwitches = cfg.Gateway.Failover.MaxProviderSwitches
 	}
 	out := &gatewayprovider.CreativeTargets{
-		Routes:         provideGrokRoutes(cfg, nil),
-		GeminiTokens:   tokens,
-		GrokProber:     grokProber,
-		UpstreamHealth: upstreamHealth,
-		ErrorRules:     errorRules,
-		OpsService:     opsService,
-		OpsQueue:       opsQueue,
-		MaxSwitches:    maxSwitches,
+		Routes:       provideGrokRoutes(cfg, nil),
+		GeminiTokens: tokens,
+		GrokProber:   grokProber,
+		ErrorRules:   errorRules,
+		OpsService:   opsService,
+		OpsQueue:     opsQueue,
+		StopOAuth429: stopOpenAI429,
+		MaxSwitches:  maxSwitches,
 	}
 	if activity != nil {
 		out.Enter = activity.Enter

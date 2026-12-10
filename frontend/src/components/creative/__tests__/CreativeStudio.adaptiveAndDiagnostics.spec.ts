@@ -11,6 +11,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
  * alongside parameter restoration from failed history cards.
  */
 
+/**
+ * refreshUser captures auth-store profile refresh calls triggered after task
+ * submission and active-run status transitions.
+ */
 const { refreshUser } = vi.hoisted(() => ({ refreshUser: vi.fn() }))
 
 vi.mock('@/stores/auth', () => ({
@@ -25,6 +29,7 @@ vi.mock('@/composables/useBalanceDisplay', () => ({
   useBalanceDisplay: () => ({
     formatBalanceAmount: (value: number | null | undefined) => String(value ?? ''),
     balanceUnitSymbol: '$',
+    prefixBalanceSymbol: (amountText: string) => `$${amountText}`,
   }),
 }))
 
@@ -78,6 +83,10 @@ import { creativeOptionKey, useCreativeStudio } from '@/composables/useCreativeS
 import CreativeComposer from '@/components/creative/CreativeComposer.vue'
 import CreativeRunHistory from '@/components/creative/CreativeRunHistory.vue'
 
+/**
+ * mockedApi, GPT_IMAGE_25, DALLE_3, and GEMINI_BANANA supply typed API stubs
+ * and representative catalog fixtures across all three image size modes.
+ */
 const mockedApi = vi.mocked(creativeApi)
 
 const GPT_IMAGE_25: CreativeModelOption = {
@@ -328,9 +337,9 @@ describe('Creative Studio adaptive parameters, token pricing, and diagnostics', 
   })
 
   /**
-   * Opening Creative Studio when runHistory contains old failed or result_lost
-   * tasks must not surface a stale failure banner, and dismissing an active-session
-   * failure must close in one click instead of falling back to older history entries.
+   * Opening Creative Studio when runHistory contains older failed or result_lost
+   * tasks must not surface a stale failure banner above the composer. Active
+   * session failures must dismiss in one click and render uniform param-chip controls.
    */
   it('ignores historical failures on initial load, dismisses session failures in one click, and uses uniform param-chip buttons', async () => {
     const oldExpiredRun: CreativeRun = {
@@ -460,9 +469,9 @@ describe('Creative Studio adaptive parameters, token pricing, and diagnostics', 
   })
 
   /**
-   * Expanded failed rows in CreativeRunHistory must display the categorized
-   * diagnostic card, sanitized upstream message, actionable hint, token usage
-   * summary, and a one-click action to restore parameters into the composer.
+   * Failed history entries carry categorized error codes, sanitized upstream
+   * text, and observed multimodal token usage. Expanding a failed row must
+   * render the diagnostic card, token summary, and one-click composer reuse button.
    */
   it('renders structured failure diagnostic card, token usage, and one-click parameter reuse in history', async () => {
     const failedRun: CreativeRun = {
@@ -535,6 +544,81 @@ describe('Creative Studio adaptive parameters, token pricing, and diagnostics', 
 
       await wrapper.get('[data-testid="creative-diagnostic-reuse"]').trigger('click')
       expect(applyRunParams).toHaveBeenCalledWith(failedRun.id)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  /**
+   * Post-generation result_lost runs keep outputs[0].status === 'succeeded' in
+   * server metadata to record billable provider work. When local IndexedDB has
+   * no cached Blob for that output, history must render the RESULT_EXPIRED
+   * diagnostic card rather than a broken missing-asset placeholder.
+   */
+  it('renders RESULT_EXPIRED diagnostic card for result_lost runs whose succeeded output has no local asset', async () => {
+    const expiredRun: CreativeRun = {
+      id: 'crun_expired_post_gen',
+      status: 'result_lost',
+      operation: 'generate',
+      model: 'gpt-image-2.5',
+      group_id: '88',
+      requested_output_count: 1,
+      image_size: 'auto',
+      error_code: 'DELIVERY_LOST',
+      error_message: 'transient result expired or worker lost before client acknowledgment',
+      outputs: [
+        {
+          output_index: 0,
+          status: 'succeeded',
+          mime_type: 'image/png',
+        },
+      ],
+    }
+    const savedParams = {
+      runId: expiredRun.id,
+      groupId: '88',
+      groupName: 'ChatGPT Image',
+      model: 'gpt-image-2.5',
+      operation: 'generate' as const,
+      prompt: 'misty pine valley',
+      imageSize: 'auto',
+      aspectRatio: '',
+      outputFormat: 'png',
+      outputCompression: null,
+      quality: 'auto',
+      background: 'auto',
+      thinkingLevel: '',
+      referenceCount: 0,
+      createdAt: 1,
+    }
+    const applyRunParams = vi.fn(() => true)
+    const mockStudio = {
+      runHistory: ref([expiredRun]),
+      currentRun: ref(expiredRun),
+      loadingHistory: ref(false),
+      outputAssetMap: ref(new Map()),
+      runParamsMap: ref(new Map([[expiredRun.id, savedParams]])),
+      refreshHistory: vi.fn(),
+      importOutputToCanvas: vi.fn(),
+      applyRunParams,
+    }
+
+    const wrapper = mount(CreativeRunHistory, {
+      props: { studio: mockStudio as unknown as ReturnType<typeof useCreativeStudio> },
+      global: { stubs: { Icon: true } },
+    })
+
+    try {
+      ;(wrapper.vm as unknown as { openRun: (id: string) => void }).openRun(expiredRun.id)
+      await nextTick()
+
+      const card = wrapper.get('[data-testid="creative-run-diagnostic"]')
+      expect(card.text()).toContain('creative.diagnostics.codes.RESULT_EXPIRED.title')
+      expect(card.text()).toContain('creative.diagnostics.codes.RESULT_EXPIRED.hint')
+      expect(wrapper.find('[data-testid="creative-run-diagnostic-message"]').exists()).toBe(false)
+
+      await wrapper.get('[data-testid="creative-diagnostic-reuse"]').trigger('click')
+      expect(applyRunParams).toHaveBeenCalledWith(expiredRun.id)
     } finally {
       wrapper.unmount()
     }

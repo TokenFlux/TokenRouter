@@ -6,6 +6,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
@@ -52,4 +54,39 @@ func TestCompletionProviderCapturesIndependentPolicies(t *testing.T) {
 			require.Equal(t, test.resetForbidden, snapshot.ResetForbiddenCounterOnSuccess)
 		})
 	}
+}
+
+// TestProjectCompletionResultPreservesMultimodalImageInputTokens projects both
+// Messages and NativeUsage-bearing OpenAI completion results containing
+// multimodal image input and cache-read token subsets. It verifies that
+// ImageInputTokens, ImageCacheReadTokens, and ImageOutputTokens survive
+// snapshot projection for downstream multimodal billing.
+func TestProjectCompletionResultPreservesMultimodalImageInputTokens(t *testing.T) {
+	t.Parallel()
+
+	native := protocol.TokenUsage{
+		InputTokens:          500,
+		OutputTokens:         1200,
+		CacheReadInputTokens: 200,
+		ImageInputTokens:     320,
+		ImageCacheReadTokens: 128,
+		ImageOutputTokens:    1000,
+	}
+	openAIProjected := ProjectOpenAICompletionResult(&forwardcore.OpenAIResult{
+		Model:       "gemini-3.1-flash-image",
+		NativeUsage: &native,
+	}, &providercore.Record{Platform: providercore.PlatformGemini})
+	require.NotNil(t, openAIProjected)
+	require.Equal(t, 320, openAIProjected.Usage.ImageInputTokens)
+	require.Equal(t, 128, openAIProjected.Usage.ImageCacheReadTokens)
+	require.Equal(t, 1000, openAIProjected.Usage.ImageOutputTokens)
+
+	messagesProjected := ProjectMessagesCompletionResult(&forwardcore.MessagesResult{
+		Model: "gemini-3.1-flash-image",
+		Usage: native,
+	}, &providercore.Record{Platform: providercore.PlatformGemini})
+	require.NotNil(t, messagesProjected)
+	require.Equal(t, 320, messagesProjected.Usage.ImageInputTokens)
+	require.Equal(t, 128, messagesProjected.Usage.ImageCacheReadTokens)
+	require.Equal(t, 1000, messagesProjected.Usage.ImageOutputTokens)
 }

@@ -176,28 +176,40 @@ func BuildImageRequest(input ImageRequestInput) wire.ImageGenerateRequest {
 	}
 }
 
-// ParseImageOutputs returns the last decodable inline part from the first
-// response candidate as one zero-indexed image. When no decodable image is
-// present, structured safety/recitation/no-image signals or text-only replies
-// return an *ImageSemanticError; unrecognized empty responses invoke httpError.
+// ParseImageOutputs returns the last decodable non-thought inline image part
+// from the first response candidate as one zero-indexed image. Empty or
+// malformed JSON payloads and embedded HTTP 200 top-level error envelopes
+// invoke httpError, while structured safety, recitation, no-image signals, or
+// text-only replies return an *ImageSemanticError.
 //
 // Existing inlineData takes precedence over inline_data, while a blank MIME
-// spelling permits its alternate spelling or decoded MIME. Invalid or empty
-// base64 sources are skipped before selecting the final retained image.
-// Selection follows part order and does not inspect a thought flag, so the
-// returned creative result represents that ordered selection rather than all
-// inline image observations.
+// type falls back to image/png when base64 image bytes decode cleanly.
 func ParseImageOutputs(body []byte, httpError func(int, string) error) ([]upstream.ImageOutput, error) {
+	if len(bytes.TrimSpace(body)) == 0 || !gjson.ValidBytes(body) {
+		return nil, httpError(http.StatusBadGateway, "gemini upstream returned malformed or truncated JSON")
+	}
+	if errObj := gjson.GetBytes(body, "error"); errObj.Exists() && !gjson.GetBytes(body, "candidates").Exists() {
+		status := int(errObj.Get("code").Int())
+		if status < 400 || status >= 600 {
+			status = http.StatusBadGateway
+		}
+		msg := strings.TrimSpace(errObj.Get("message").String())
+		if msg == "" {
+			msg = "gemini upstream returned an error envelope"
+		}
+		return nil, httpError(status, msg)
+	}
 	parts := gjson.GetBytes(body, "candidates.0.content.parts")
 	var textParts []string
 	var outputs []upstream.ImageOutput
 	if parts.IsArray() && len(parts.Array()) > 0 {
 		outputs = make([]upstream.ImageOutput, 0, len(parts.Array()))
 		for _, part := range parts.Array() {
-			if !part.Get("thought").Bool() {
-				if txt := strings.TrimSpace(part.Get("text").String()); txt != "" {
-					textParts = append(textParts, txt)
-				}
+			if part.Get("thought").Bool() {
+				continue
+			}
+			if txt := strings.TrimSpace(part.Get("text").String()); txt != "" {
+				textParts = append(textParts, txt)
 			}
 			inline := part.Get("inlineData")
 			if !inline.Exists() {
@@ -235,9 +247,7 @@ func ParseImageOutputs(body []byte, httpError func(int, string) error) ([]upstre
 		}
 		return nil, httpError(http.StatusBadGateway, "gemini upstream returned no image output")
 	}
-	// Select one creative result from the decoded part sequence and reset its
-	// index to zero; this choice uses ordering and does not examine thought
-	// metadata.
+	// Retain the final non-thought image part and reset its output index to zero.
 	outputs = outputs[len(outputs)-1:]
 	for index := range outputs {
 		outputs[index].Index = index

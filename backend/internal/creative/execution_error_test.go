@@ -100,3 +100,33 @@ func TestClassifyCreativeUpstreamFailureAssignsTaxonomyAndRetryability(t *testin
 	require.True(t, unavailable.Retryable)
 	require.NotContains(t, unavailable.Message, "<html")
 }
+
+// TestSanitizeCreativeDiagnosticMessageScrubsMultilineShortPromptsAndSocksKeys
+// feeds multi-line short-clause CJK prompts, two-rune sensitive keywords, and
+// socks5, xai, and IPv6 endpoint literals into SanitizeCreativeDiagnosticMessage.
+// It verifies that every echoed prompt fragment and transport secret is replaced
+// with neutral placeholders before storage.
+func TestSanitizeCreativeDiagnosticMessageScrubsMultilineShortPromptsAndSocksKeys(t *testing.T) {
+	multilinePrompt := "张三李四王五,\n赵六孙七周八,\n秘密家庭住址"
+	echoed := SanitizeCreativeDiagnosticMessage(
+		"Custom filter rejected: 张三李四王五, 赵六孙七周八, 秘密家庭住址",
+		multilinePrompt,
+	)
+	require.NotContains(t, echoed, "张三李四王五")
+	require.NotContains(t, echoed, "赵六孙七周八")
+	require.NotContains(t, echoed, "秘密家庭住址")
+
+	shortPrompt := "裸体"
+	shortEchoed := SanitizeCreativeDiagnosticMessage("Blocked keyword: 裸体 in request", shortPrompt)
+	require.NotContains(t, shortEchoed, "裸体")
+	require.Contains(t, shortEchoed, "[prompt]")
+
+	creds := SanitizeCreativeDiagnosticMessage(
+		"Upstream dial failed via socks5://proxyuser:proxysecret@10.0.0.5:1080 and [fd00::1]:8080 using xai-1234567890abcdef token",
+		"",
+	)
+	require.NotContains(t, creds, "proxysecret")
+	require.NotContains(t, creds, "socks5://")
+	require.NotContains(t, creds, "fd00::1")
+	require.NotContains(t, creds, "xai-1234567890abcdef")
+}

@@ -603,11 +603,14 @@ func (w *CreativeRunWorker) Process(ctx context.Context, runID string) (Creative
 
 	result, err := execution.Target.Execute(ctx, *current, *payload)
 	releaseSlots()
-	if err != nil {
-		return w.handleExecuteError(ctx, current, err)
-	}
 	if leaseState, _ := ctx.Value(creativeLeaseStateKey{}).(*creativeLeaseState); leaseState != nil && leaseState.lost.Load() {
 		return CreativeProcessResult{}, ErrCreativeLeaseLost
+	}
+	if errors.Is(err, ErrCreativeExecutionPending) {
+		return CreativeProcessResult{RequeueAfter: DefaultCreativeConcurrencyRequeueDelay}, nil
+	}
+	if err != nil {
+		return w.handleExecuteError(ctx, current, err)
 	}
 	if result == nil {
 		return w.handleExecuteError(ctx, current, errors.New("creative executor returned no result"))
@@ -1117,8 +1120,10 @@ func (w *CreativeRunWorker) RunOnce(ctx context.Context) error {
 }
 
 // resolveCreativeImageAutoBaseCost re-rates an image-priced run when its
-// requested ImageSize was auto or empty (reserved at 2K) and the decoded output
-// dimensions resolve to a different canonical billing tier such as 1K or 4K.
+// requested ImageSize was auto or empty and the decoded output dimensions
+// resolve to a tier whose unit price differs from the creation-time hold.
+// Unpriced lookups, undecodable output dimensions, or unchanged unit rates
+// return zero and false so settlement retains the reserved snapshot.
 func resolveCreativeImageAutoBaseCost(
 	ctx context.Context,
 	resultsSvc *Results,
@@ -1163,9 +1168,9 @@ func resolveCreativeImageAutoBaseCost(
 		return 0, false
 	}
 	sizeRes := pricing.ResolveImageBillingSize(run.ImageSize, outputSizes)
-	// Retain the creation-time 2K snapshot when output dimensions could not be
-	// decoded or when actual pixels landed in the same 2K tier already reserved.
-	if sizeRes.Source != pricing.ImageSizeSourceOutput || sizeRes.BillingSize == pricing.ImageBillingSize2K {
+	// Retain the creation-time snapshot when output dimensions could not be
+	// decoded or when the resolved tier unit price equals the reserved rate.
+	if sizeRes.Source != pricing.ImageSizeSourceOutput {
 		return 0, false
 	}
 	unitPrice, ok := resultsSvc.ResolveActualImageUnitPrice(ctx, run, sizeRes.BillingSize)
@@ -1176,5 +1181,10 @@ func resolveCreativeImageAutoBaseCost(
 	if hasGIF {
 		units = totalFrames
 	}
-	return math.Max(unitPrice, 0) * float64(max(units, 0)), true
+	actualBase := math.Max(unitPrice, 0) * float64(max(units, 0))
+	reservedBase := math.Max(run.BaseUnitPrice, 0) * float64(max(units, 0))
+	if math.Abs(actualBase-reservedBase) <= 1e-12 {
+		return 0, false
+	}
+	return actualBase, true
 }

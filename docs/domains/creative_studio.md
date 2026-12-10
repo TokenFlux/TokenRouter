@@ -58,7 +58,7 @@ TokenRouter 创作台（Creative Studio）提供面向个人用户的图片生�
 - 能力来源与渲染：目录优先读取 `modelcatalog`（`models.dev` v2、自定义补充与内嵌官方补充），`provider/modelrules` 仅补齐目录未声明的媒体缺省项，再叠加提供商属性与分组 `model_attribute_configs` 覆盖。前端直接按服务端下发的 `size_mode` 与参数集合渲染控件，不按模型名硬编码。
 - 输出格式与压缩：默认 `png`，按 `output_formats_by_operation` 开放模型支持的 `png`/`jpeg`/`webp`/`gif`。`supports_output_compression=true` 时 `jpeg` 与 `webp` 接受 `0..100` 的 `output_compression`；`background="transparent"` 与 `output_format="jpeg"` 互斥并在提交时拒绝。GIF 仅在存在 OpenAI 协议 GIF 路线时对 `generate` 与静态参考图 `edit` 开放，`inpaint` 不开放 GIF。
 - 旧版格式字段兼容：`output_formats` 保留跨操作格式并集，任一操作支持 GIF 时附带 `gif_frame_count` 与 `gif_frame_duration_ms` 范围。输出元数据 `mime_type`、`width`、`height` 与 `frame_count` 以实际生成结果为准。
-- 价格与混合分组：`pricing.mode` 标识生效计费模式（`token`、`image` 或 `per_request`），`price_512` 对应 512 分辨率档位（价卡 `512` 分层价优先，缺省回退价卡默认单价或目录 `1K` 单价）；完整型号在价卡与目录均无价格时过滤出目录并在提交时拒绝，手动零价按免费生效。分组内混合多平台健康提供商时，目录汇总各平台支持的操作与格式并集，具体请求在执行期筛到兼容提供商（`inpaint` 与 `gif` 仅调度 OpenAI 协议提供商，`generate` 与 `edit` 可在组内跨平台故障转移）。
+- 价格与混合分组：`pricing.pricing_mode` 标识生效计费模式（`token`、`image` 或 `per_request`），`price_512` 对应 512 分辨率档位（价卡 `512` 分层价优先，缺省回退价卡默认单价或目录 `1K` 单价）；完整型号在价卡与目录均无价格时过滤出目录并在提交时拒绝，手动零价按免费生效。分组内混合多平台健康提供商时，目录汇总各平台支持的操作与格式并集，具体请求在执行期筛到兼容提供商（`inpaint` 与 `gif` 仅调度 OpenAI 协议提供商，`generate` 与 `edit` 可在组内跨平台故障转移）。
 - 全局白名单 `creative_model_settings`：存放在 `settings` 表的 JSON 数组，每项绑定 `group_id`、`model` 与 `operations`（如 `{"group_id": 123, "model": "gpt-image-2", "operations": ["generate", "edit", "inpaint"]}`）；管理端按 `model / group_name` 展示候选并支持上下调序，`GET /creative/models` 按保存顺序返回可选模型。新安装与升级默认为空数组（fail-closed）。
 - 白名单生效规则：目录能力取白名单与组内健康路线能力的交集（纯 Gemini/Grok 分组不暴露 `inpaint`，保存时移除单平台非 OpenAI 模型的 `inpaint`）。设置不绑外键，分组或提供商暂时下线仍保留；变更不取消已排队任务，执行时仍复核最新分组策略。
 
@@ -92,8 +92,8 @@ TokenRouter 创作台（Creative Studio）提供面向个人用户的图片生�
 - 体积上限：单张源图不超过 `max_asset_bytes`（默认 32 MiB），mask 不超过 4 MiB，总输入（全部源图 + mask）不超过 `max_total_input_bytes`（默认 64 MiB）。服务端按上限多读 1 字节判断是否超限。
 - MIME 与参考图数量：仅接受 `image/png`、`image/jpeg`、`image/webp`，缺失或非法时按字节魔数嗅探。`edit` 至少 1 张源图，数量上限由目录 `max_reference_images` 决定（Grok 3、Gemini 3.1 14、OpenAI GPT Image 16）。
 - 蒙版校验：`inpaint` 仅 OpenAI 协议支持，须带源图与 PNG mask 且 mask 尺寸须与首张源图一致；非 `inpaint` 携带 mask 直接拒绝。
-- 任务响应字段：任务 ID 为 `crun_` + 16 字节随机 hex，返回 `id`、`status`、`model`、`requested_model`、`operation`、`requested_output_count`、`image_size`、`width`、`height`、`aspect_ratio`、`quality`、`style`、`input_fidelity`、`background`、`output_format`、`output_compression`、`thinking_level`、`group_id`、`pricing_mode`、`estimated_cost`、`hold_amount`、`actual_cost`、实测 token 汇总（`input_tokens`/`output_tokens`/`image_output_tokens`/`cache_read_tokens`）、`error_code`、`error_message` 与时间戳。
-- 输出元数据与重放：`outputs` 数组包含 `index`、`status`、`mime_type`、`width`、`height`、`frame_count`、`byte_size`、`transient_expires_at`、`acked_at`；幂等重放响应额外附带 `idempotent_replay=true`。
+- 任务响应字段：任务 ID 为 `crun_` + 16 字节随机 hex，返回 `id`、`status`、`operation`、`model`、`requested_model`、`group_id`、`pricing_mode`、`requested_output_count`、`image_size`、`aspect_ratio`、`output_format`、`frame_count`、`frame_duration_ms`、`estimated_cost`、`hold_amount`、`actual_cost`、嵌套 `usage`（`input_tokens`/`output_tokens`/`cache_read_tokens`/`image_input_tokens`/`image_output_tokens`/`image_cache_read_tokens`）、`error_code`、`error_message` 与时间戳。
+- 输出元数据与重放：`outputs` 数组包含 `output_index`、`status`、`mime_type`、`width`、`height`、`frame_count`、`byte_size`、`transient_expires_at`、`acked_at`、`error_code`、`error_message`；幂等重放响应额外附带 `idempotent_replay=true`。
 
 主要业务错误码：
 
@@ -163,7 +163,7 @@ worker 执行与准入顺序：
 ## 幂等
 
 - 请求幂等：`POST /creative/runs` 可选携带 `Idempotency-Key`（最长 255 字符），作用域为当前用户 + 当前工作区。同键且请求指纹一致时直接返回原任务（`idempotent_replay=true`），不重复建单和计费；指纹不一致返回 `409 CREATIVE_IDEMPOTENCY_CONFLICT`。不同工作区使用同键互不干扰。
-- 请求指纹构成：对规范化 JSON（分组、模型、操作、prompt sha256、各源图 sha256、mask sha256、尺寸、比例、质量、背景、思考强度与固定单张输出）做 sha256。仅当请求显式携带 `width`/`height`、`style`、`input_fidelity`、`output_compression` 或非 PNG 静态 `output_format` 时才附加对应字段，保持默认参数任务的幂等指纹向后兼容。`creative_runs.request_fingerprint` 无全局唯一约束。
+- 请求指纹构成：对规范化 JSON（分组、模型、操作、prompt sha256、各源图 sha256、mask sha256、规范化后的 `image_size`（`width`/`height` 在入参校验阶段统一折算为 `WIDTHxHEIGHT` 写入 `image_size`）、比例、质量、背景、思考强度与固定单张输出）做 sha256。仅当请求显式携带 `style`、`input_fidelity`、`output_compression` 或非 PNG 静态 `output_format` 时才附加对应字段，保持默认参数任务的幂等指纹向后兼容。`creative_runs.request_fingerprint` 无全局唯一约束。
 - GIF 指纹兼容：GIF 请求额外包含规范化后的输出格式、帧数和帧间隔；默认或显式 PNG 省略这三个字段以兼容历史静态任务。实际返回的 MIME、像素宽高和帧数写入输出元数据，不改写请求指纹。
 - 索引与计费去重：部分唯一索引 `(user_id, workspace_id, idempotency_key)` 仅约束带工作区的非空键，迁移前 `workspace_id IS NULL` 的旧任务不参与新幂等查询。全部资金与结算请求经 `usage_billing_dedup` 去重。
 
@@ -235,7 +235,7 @@ worker 执行与准入顺序：
 
 参数能力参照官方文档维护：[OpenAI Image Generation](https://developers.openai.com/api/docs/guides/image-generation)、[Gemini Generate Content API](https://ai.google.dev/api/generate-content?hl=en)、[Gemini 图片生成](https://ai.google.dev/gemini-api/docs/generate-content/image-generation?hl=en)、[xAI Image Generation](https://docs.x.ai/developers/model-capabilities/images/generation)。
 
-创作台与 API 网关共用无 HTTP 上下文耦合的生图执行层（`gateway/media.RunImages` 与 `gateway/provider/imageforward`），直接向所选提供商发起上游调用，执行超时 `creative.execute_timeout_seconds`（默认 300 秒），单张输出上限 32 MiB，同任务内按 sha256 去重。上游响应同步驱动提供商健康回写（OpenAI 响应冷却/图片工具冷却与恢复、Grok 媒体资格与健康、Gemini 错误观测）、调度器用户侧错误 EWMA 豁免、错误透传策略匹配，以及无提示词/无报文留存的 Ops 错误入队（`request_source="creative"`）：
+创作台与 API 网关共用无 HTTP 上下文耦合的生图执行层（`gateway/media.RunImages` 与 `gateway/provider/imageforward`），直接向所选提供商发起上游调用，执行超时 `creative.execute_timeout_seconds`（默认 300 秒），单张输出上限 32 MiB，同任务内按 sha256 去重。上游响应同步驱动提供商健康回写（OpenAI 响应冷却/图片工具冷却与恢复、Grok 媒体资格与健康、Gemini 错误观测）、调度器用户侧错误 EWMA 豁免、错误透传策略匹配，以及无提示词/无报文留存的 Ops 错误入队（`inbound_endpoint="/v1/creative/runs"`）：
 
 | 平台 | 端点与协议 | 尺寸模式与原生参数 | 输出解析与限制 |
 | --- | --- | --- | --- |
@@ -291,7 +291,7 @@ worker 执行与准入顺序：
 - 数据库对象仓库：IndexedDB `tokenrouter-creative-studio`（v1）含 `assets`（源图/输出 Blob）、`scenes`（画布 JSON 快照，以 `asset://<key>` 占位，恢复时缺失图跳过并重建 `runId + outputIndex -> 画布对象` 映射）和 `settings`（模型/参数/提示词草稿及 `run:<runId>` 最近 200 条提交快照）。
 - 快照刷盘与安全边界：画布恢复完成前不执行外部上板或覆写快照，变更防抖约 1 秒并在页面隐藏/卸载时刷盘；图片绝不以 base64 进入 localStorage。
 - 工作区与清空：`localStorage` 的 `creative:workspaceId` 存高熵 UUID 供同源标签共享；清空本机数据会删除 IndexedDB 并旋转工作区 ID，旧历史立即隐藏，新任务进入新工作区。
-- 历史参数来源：操作、尺寸、宽高、比例、画质、风格、保真度、背景、格式、压缩率、思考强度、实测费用与错误诊断码取服务端字段（旧记录缺省字段回退本机快照）；提示词、分组名与参考图张数仅取本机 `run:<runId>`（发请求前采样、创建成功后写入，读写失败仅记日志；缺失记录显示“本机没有这次任务的提示词记录”）。
+- 历史参数来源：操作、尺寸、比例、输出格式、GIF 帧数与帧间隔、输出实际宽高、计费模式、实测费用与 token 用量、错误诊断码取服务端字段（旧记录缺省字段回退本机快照）；提示词、分组名、参考图张数及扩展提交项（画质、风格、参考图保真度、背景、压缩率、思考强度）取本机 IndexedDB `run:<runId>`（发请求前采样、创建成功后写入，读写失败仅记日志；缺失记录显示“本机没有这次任务的提示词记录”）。
 - 丢失条件：自动恢复仅适用于服务端 `succeeded`、未 ack 且 transient 未过期的输出；已 ack、已过期或本地写入失败且无 Blob 的输出显示“素材缺失”。本地配额不足提示下载备份；清理站点数据将清空全部素材并新建工作区，无跨设备同步。
 
 ## 配置

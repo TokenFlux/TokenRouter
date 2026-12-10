@@ -49,42 +49,108 @@ func ResolveOpenAIWireSize(imageSize, aspectRatio string, upstreamModels ...stri
 	ratio := strings.TrimSpace(aspectRatio)
 	isGPTImage1 := strings.HasPrefix(upstreamModel, "gpt-image-1") || strings.HasPrefix(upstreamModel, "openai/gpt-image-1") || strings.Contains(upstreamModel, "chatgpt-image")
 	isGPTImage2 := strings.HasPrefix(upstreamModel, "gpt-image-2") || strings.HasPrefix(upstreamModel, "openai/gpt-image-2")
+	isDallE3 := strings.Contains(upstreamModel, "dall-e-3")
 
-	if strings.EqualFold(trimmed, "512") {
-		return formatProportionalTierDimensions(512, ratio)
-	}
-	tier := pricing.NormalizeImageBillingTierOrDefault(trimmed)
 	if isGPTImage1 {
 		switch ratio {
-		case "16:9", "3:2", "4:3", "2:1", "19.5:9", "20:9":
+		case "16:9", "3:2", "4:3", "2:1", "21:9", "19.5:9", "20:9":
 			return "1536x1024"
-		case "9:16", "3:4", "2:3", "1:2", "9:19.5", "9:20":
+		case "9:16", "3:4", "2:3", "1:2", "9:21", "9:19.5", "9:20":
 			return "1024x1536"
 		default:
 			return "1024x1024"
 		}
 	}
+	if isDallE3 {
+		switch ratio {
+		case "16:9", "3:2", "4:3", "2:1", "21:9", "19.5:9", "20:9":
+			return "1792x1024"
+		case "9:16", "3:4", "2:3", "1:2", "9:21", "9:19.5", "9:20":
+			return "1024x1792"
+		default:
+			return "1024x1024"
+		}
+	}
+	if isGPTImage2 {
+		return resolveGPTImage2FallbackSize(trimmed, ratio)
+	}
+	if strings.EqualFold(trimmed, "512") {
+		return formatProportionalTierDimensions(512, ratio)
+	}
+	tier := pricing.NormalizeImageBillingTierOrDefault(trimmed)
 	switch tier {
 	case pricing.ImageBillingSize4K:
-		if isGPTImage2 {
-			switch ratio {
-			case "16:9":
-				return "3840x2160"
-			case "9:16":
-				return "2160x3840"
-			case "4:3":
-				return "3264x2448"
-			case "3:4":
-				return "2448x3264"
-			default:
-				return "2880x2880"
-			}
-		}
 		return formatProportionalTierDimensions(4096, ratio)
 	case pricing.ImageBillingSize2K:
 		return formatProportionalTierDimensions(2048, ratio)
 	default:
 		return formatProportionalTierDimensions(1024, ratio)
+	}
+}
+
+// resolveGPTImage2FallbackSize maps legacy tier labels onto valid 16-pixel
+// step-aligned dimensions satisfying GPT Image 2 edge (480..3840), area
+// (655,360..8,294,400), and 3:1 aspect-ratio limits.
+func resolveGPTImage2FallbackSize(sizeHint, ratio string) string {
+	tier := pricing.NormalizeImageBillingTierOrDefault(sizeHint)
+	if strings.EqualFold(sizeHint, "512") {
+		tier = pricing.ImageBillingSize1K
+	}
+	switch tier {
+	case pricing.ImageBillingSize4K:
+		switch ratio {
+		case "16:9", "21:9", "19.5:9", "20:9", "2:1":
+			return "3840x2160"
+		case "9:16", "9:21", "9:19.5", "9:20", "1:2":
+			return "2160x3840"
+		case "3:2":
+			return "3456x2304"
+		case "2:3":
+			return "2304x3456"
+		case "4:3":
+			return "3264x2448"
+		case "3:4":
+			return "2448x3264"
+		default:
+			return "2880x2880"
+		}
+	case pricing.ImageBillingSize2K:
+		switch ratio {
+		case "21:9", "19.5:9", "20:9":
+			return "2048x880"
+		case "9:21", "9:19.5", "9:20":
+			return "880x2048"
+		default:
+			return formatProportionalTierDimensions(2048, ratio)
+		}
+	default:
+		switch ratio {
+		case "16:9":
+			return "1152x640"
+		case "9:16":
+			return "640x1152"
+		case "21:9", "19.5:9", "20:9":
+			return "1440x608"
+		case "9:21", "9:19.5", "9:20":
+			return "608x1440"
+		case "2:1":
+			return "1280x640"
+		case "1:2":
+			return "640x1280"
+		case "3:2":
+			return "1024x688"
+		case "2:3":
+			return "688x1024"
+		case "4:3":
+			return "1024x768"
+		case "3:4":
+			return "768x1024"
+		default:
+			if strings.EqualFold(sizeHint, "512") {
+				return "816x816"
+			}
+			return "1024x1024"
+		}
 	}
 }
 
@@ -261,6 +327,9 @@ func BuildOpenAIRequest(run creative.CreativeRun, payload creative.CreativeRunPa
 	if err := writeField("input_fidelity", strings.TrimSpace(payload.InputFidelity)); err != nil {
 		return nil, "", err
 	}
+	if err := writeField("style", strings.TrimSpace(payload.Style)); err != nil {
+		return nil, "", err
+	}
 	if err := writer.Close(); err != nil {
 		return nil, "", err
 	}
@@ -323,24 +392,41 @@ func normalizeGeminiGeometry(imageSize, aspectRatio string) (string, string) {
 		tier = "2K"
 	}
 	if ratio == "" {
-		switch {
-		case w == h:
-			ratio = "1:1"
-		case w*2 == h*3:
-			ratio = "3:2"
-		case w*3 == h*2:
-			ratio = "2:3"
-		case w*9 == h*16:
-			ratio = "16:9"
-		case w*16 == h*9:
-			ratio = "9:16"
-		case w*3 == h*4:
-			ratio = "4:3"
-		case w*4 == h*3:
-			ratio = "3:4"
-		}
+		ratio = deriveAspectRatioFromPixels(w, h)
 	}
 	return tier, ratio
+}
+
+// deriveAspectRatioFromPixels derives a common canonical aspect ratio from
+// positive pixel width and height when cross-platform failover maps WxH to
+// ratio-based Gemini or Grok wire protocols.
+func deriveAspectRatioFromPixels(w, h int) string {
+	switch {
+	case w <= 0 || h <= 0:
+		return ""
+	case w == h:
+		return "1:1"
+	case w*2 == h*3:
+		return "3:2"
+	case w*3 == h*2:
+		return "2:3"
+	case w*9 == h*16:
+		return "16:9"
+	case w*16 == h*9:
+		return "9:16"
+	case w*3 == h*4:
+		return "4:3"
+	case w*4 == h*3:
+		return "3:4"
+	case w*9 == h*21:
+		return "21:9"
+	case w*21 == h*9:
+		return "9:21"
+	case w > h:
+		return "16:9"
+	default:
+		return "9:16"
+	}
 }
 
 // BuildGrokRequest constructs an xAI image generation or edit JSON payload and
@@ -364,6 +450,11 @@ func BuildGrokRequest(run creative.CreativeRun, payload creative.CreativeRunPayl
 	aspectRatio := strings.TrimSpace(payload.AspectRatio)
 	if aspectRatio == "" {
 		aspectRatio = run.AspectRatio
+	}
+	if aspectRatio == "" {
+		if w, h, ok := creative.ParsePixelDimensions(imageSize); ok {
+			aspectRatio = deriveAspectRatioFromPixels(w, h)
+		}
 	}
 	resolution := "2k"
 	if pricing.NormalizeImageBillingTierOrDefault(imageSize) == pricing.ImageBillingSize1K || strings.EqualFold(imageSize, "512") {

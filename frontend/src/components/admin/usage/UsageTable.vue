@@ -1423,7 +1423,12 @@ const usageUserDisplayName = (row: AdminUsageLog): string => {
 // Creative Studio label so internal key prefixes do not appear in usage tables.
 const usageApiKeyDisplayName = (row: AdminUsageLog): string => {
   const keyName = row.api_key?.name?.trim() || ''
-  if (row.inbound_endpoint === '/v1/creative/runs' || keyName.startsWith('creative-studio:')) {
+  const endpoint = row.inbound_endpoint?.trim() || ''
+  if (
+    row.api_key?.managed_by === 'creative_studio' ||
+    endpoint === '/v1/creative/runs' ||
+    (!endpoint && keyName.startsWith('creative-studio:'))
+  ) {
     return t('creative.title')
   }
   return keyName || '-'

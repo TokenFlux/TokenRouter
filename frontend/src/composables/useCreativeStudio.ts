@@ -435,8 +435,14 @@ export function useCreativeStudio() {
   )
 
   const customDimensionValidation = computed(() => {
-    if (sizeMode.value !== 'custom_dimensions' || imageSize.value.toLowerCase() === 'auto') {
-      return { valid: true, spec: normalizeCustomSizeSpec(selectedOption.value?.custom_size) }
+    const spec = normalizeCustomSizeSpec(selectedOption.value?.custom_size)
+    if (sizeMode.value !== 'custom_dimensions') {
+      return { valid: true, spec }
+    }
+    if (imageSize.value.toLowerCase() === 'auto') {
+      return spec.allow_auto
+        ? { valid: true, spec }
+        : { valid: false, reason: 'invalid_number' as const, spec }
     }
     return validateCustomDimensions(
       customWidth.value,
@@ -668,10 +674,22 @@ export function useCreativeStudio() {
         ) {
           imageSize.value = `${customWidth.value}x${customHeight.value}`
         } else {
-          const fallbackEdge = snapDimensionToStep(1024, spec.min_width, spec.max_width, spec.step)
-          customWidth.value = fallbackEdge
-          customHeight.value = fallbackEdge
-          imageSize.value = spec.allow_auto ? 'auto' : `${fallbackEdge}x${fallbackEdge}`
+          const validPresetDims = pixelPresetOptions.value
+            .filter((choice) => choice.toLowerCase() !== 'auto')
+            .map((choice) => parsePixelDimensions(choice))
+            .find(
+              (dims) =>
+                dims !== null && validateCustomDimensions(dims.width, dims.height, spec).valid,
+            )
+          const fallbackWidth =
+            validPresetDims?.width ??
+            snapDimensionToStep(1024, spec.min_width, spec.max_width, spec.step)
+          const fallbackHeight =
+            validPresetDims?.height ??
+            snapDimensionToStep(1024, spec.min_height, spec.max_height, spec.step)
+          customWidth.value = fallbackWidth
+          customHeight.value = fallbackHeight
+          imageSize.value = spec.allow_auto ? 'auto' : `${fallbackWidth}x${fallbackHeight}`
         }
       }
     } else if (mode === 'pixel_presets') {
@@ -1612,6 +1630,21 @@ export function useCreativeStudio() {
         if (e instanceof LocalStoreQuotaError) {
           error.value = t('creative.error.quotaExceeded')
         }
+        const errStatus = Number((e as { status?: unknown })?.status)
+        if (errStatus === 410 && isWorkspaceCurrent(activeWorkspaceId, activeWorkspaceGeneration)) {
+          const expiredRun: CreativeRun = {
+            ...run,
+            status: 'result_lost',
+            error_code: run.error_code || 'RESULT_EXPIRED',
+          }
+          upsertRunInHistory(expiredRun)
+          if (currentRun.value?.id === run.id) {
+            currentRun.value = expiredRun
+          }
+          if (options.placeOnCanvas && !hasRecoveredLocalOutput(expiredRun)) {
+            bannerFailedRun.value = expiredRun
+          }
+        }
         missing.add(key)
       }
     }
@@ -1712,7 +1745,8 @@ export function useCreativeStudio() {
         if (
           known &&
           CREATIVE_RUN_TERMINAL_STATUSES.includes(known.status) &&
-          known.status !== run.status
+          known.status !== run.status &&
+          !(known.status === 'succeeded' && run.status === 'result_lost')
         ) {
           return known
         }

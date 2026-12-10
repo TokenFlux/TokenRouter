@@ -378,10 +378,11 @@ func TestConfiguredAttributesExposeAdapterConflicts(t *testing.T) {
 	require.Equal(t, "alias", ref.Target.Model)
 }
 
-// TestCatalogMediaPrecedenceAndCrossProtocolReference verifies that catalog and
-// supplement media fields win over platform fallbacks, cross-protocol OpenAI
-// relays inherit public Gemini author attributes, and native Gemini/Grok wire
-// adapters trim unsupported inpaint and output_format overrides.
+// TestCatalogMediaPrecedenceAndCrossProtocolReference resolves supplemented
+// media attributes across OpenAI, Gemini, and Grok adapters. It verifies that
+// catalog and supplement media declarations override platform defaults, cross-
+// protocol OpenAI relays inherit public Gemini author capabilities, and native
+// Gemini or Grok wire routes strip unsupported inpaint and output_format fields.
 func TestCatalogMediaPrecedenceAndCrossProtocolReference(t *testing.T) {
 	body, err := modelcatalog.Offline()
 	require.NoError(t, err)
@@ -433,7 +434,7 @@ func TestCatalogMediaPrecedenceAndCrossProtocolReference(t *testing.T) {
 	// Native Gemini image routes reject inpaint and output_format overrides at
 	// the adapter layer while retaining ConfiguredAttributes for preview.
 	nativeGemini := view.Resolve(
-		Target{Platform: "gemini", ProviderType: "apikey", Model: "gemini-3.1-flash-image", ClientProtocol: "gemini_images_generations", UpstreamProtocol: "gemini_images_generations"},
+		Target{Platform: "gemini", ProviderType: "apikey", Model: "gemini-3.1-flash-image", ClientProtocol: "gemini_generate_content", UpstreamProtocol: "gemini_generate_content"},
 		modelcatalog.Attributes{Media: &modelcatalog.MediaCapabilities{
 			ImageOperations:   []string{"generate", "edit", "inpaint"},
 			OutputFormats:     []string{"png", "webp"},

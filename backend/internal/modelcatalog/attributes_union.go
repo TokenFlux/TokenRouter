@@ -216,7 +216,8 @@ func unionMedia(a, b *MediaCapabilities) *MediaCapabilities {
 }
 
 // unionCustomImageSize combines custom dimension envelopes using the widest
-// bounds offered by either route for display summaries.
+// bounds offered by either route for display summaries. Zero lower or upper
+// bounds denote unset limits and stay zero when either route leaves them unset.
 func unionCustomImageSize(a, b *CustomImageSizeCapabilities) *CustomImageSizeCapabilities {
 	if a == nil {
 		return b
@@ -224,16 +225,42 @@ func unionCustomImageSize(a, b *CustomImageSizeCapabilities) *CustomImageSizeCap
 	if b == nil {
 		return a
 	}
-	step := minPositiveInt(a.Step, b.Step)
 	return &CustomImageSizeCapabilities{
-		AllowAuto:      a.AllowAuto || b.AllowAuto,
-		Step:           step,
-		MinWidth:       minPositiveInt(a.MinWidth, b.MinWidth),
-		MaxWidth:       max(a.MaxWidth, b.MaxWidth),
-		MinHeight:      minPositiveInt(a.MinHeight, b.MinHeight),
-		MaxHeight:      max(a.MaxHeight, b.MaxHeight),
-		MinPixels:      minPositiveInt(a.MinPixels, b.MinPixels),
-		MaxPixels:      max(a.MaxPixels, b.MaxPixels),
-		MaxAspectRatio: max(a.MaxAspectRatio, b.MaxAspectRatio),
+		AllowAuto:      unionBool(a.AllowAuto, b.AllowAuto),
+		Step:           minUnsetInt(a.Step, b.Step),
+		MinWidth:       minUnsetInt(a.MinWidth, b.MinWidth),
+		MaxWidth:       maxUnsetInt(a.MaxWidth, b.MaxWidth),
+		MinHeight:      minUnsetInt(a.MinHeight, b.MinHeight),
+		MaxHeight:      maxUnsetInt(a.MaxHeight, b.MaxHeight),
+		MinPixels:      minUnsetInt(a.MinPixels, b.MinPixels),
+		MaxPixels:      maxUnsetInt(a.MaxPixels, b.MaxPixels),
+		MaxAspectRatio: maxUnsetFloat(a.MaxAspectRatio, b.MaxAspectRatio),
 	}
+}
+
+// minUnsetInt returns the looser lower bound or step, keeping zero when either
+// route leaves that floor or step multiple unset.
+func minUnsetInt(a, b int) int {
+	if a <= 0 || b <= 0 {
+		return 0
+	}
+	return min(a, b)
+}
+
+// maxUnsetInt returns the wider upper bound, keeping zero when either route
+// leaves the maximum unset.
+func maxUnsetInt(a, b int) int {
+	if a <= 0 || b <= 0 {
+		return 0
+	}
+	return max(a, b)
+}
+
+// maxUnsetFloat returns the wider upper ratio, keeping zero when either route
+// leaves the ratio unset.
+func maxUnsetFloat(a, b float64) float64 {
+	if a <= 0 || b <= 0 {
+		return 0
+	}
+	return max(a, b)
 }

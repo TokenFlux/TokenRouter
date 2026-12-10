@@ -77,7 +77,11 @@ func (a Attributes) Clone() Attributes {
 		media.ImageOperations = slices.Clone(media.ImageOperations)
 		media.ImageSizeMode = clonePointer(media.ImageSizeMode)
 		media.ImageSizes = slices.Clone(media.ImageSizes)
-		media.CustomSize = clonePointer(media.CustomSize)
+		if media.CustomSize != nil {
+			copiedCustom := *media.CustomSize
+			copiedCustom.AllowAuto = clonePointer(copiedCustom.AllowAuto)
+			media.CustomSize = &copiedCustom
+		}
 		media.AspectRatios = slices.Clone(media.AspectRatios)
 		media.Qualities = slices.Clone(media.Qualities)
 		media.Styles = slices.Clone(media.Styles)
@@ -136,7 +140,7 @@ func mergeMedia(base, patch *MediaCapabilities) *MediaCapabilities {
 		result.ImageSizes = patch.ImageSizes
 	}
 	if patch.CustomSize != nil {
-		result.CustomSize = patch.CustomSize
+		result.CustomSize = mergeCustomImageSize(base.CustomSize, patch.CustomSize)
 	}
 	if patch.AspectRatios != nil {
 		result.AspectRatios = patch.AspectRatios
@@ -167,6 +171,48 @@ func mergeMedia(base, patch *MediaCapabilities) *MediaCapabilities {
 	}
 	if patch.InputFidelities != nil {
 		result.InputFidelities = patch.InputFidelities
+	}
+	return &result
+}
+
+// mergeCustomImageSize overlays populated custom-dimension bounds from patch
+// onto base for partial administrator overrides. Nil inputs return the other
+// spec directly, while omitted numeric fields and nil AllowAuto retain
+// inherited values from base.
+func mergeCustomImageSize(base, patch *CustomImageSizeCapabilities) *CustomImageSizeCapabilities {
+	if patch == nil {
+		return base
+	}
+	if base == nil {
+		return patch
+	}
+	result := *base
+	if patch.AllowAuto != nil {
+		result.AllowAuto = patch.AllowAuto
+	}
+	if patch.Step > 0 {
+		result.Step = patch.Step
+	}
+	if patch.MinWidth > 0 {
+		result.MinWidth = patch.MinWidth
+	}
+	if patch.MaxWidth > 0 {
+		result.MaxWidth = patch.MaxWidth
+	}
+	if patch.MinHeight > 0 {
+		result.MinHeight = patch.MinHeight
+	}
+	if patch.MaxHeight > 0 {
+		result.MaxHeight = patch.MaxHeight
+	}
+	if patch.MinPixels > 0 {
+		result.MinPixels = patch.MinPixels
+	}
+	if patch.MaxPixels > 0 {
+		result.MaxPixels = patch.MaxPixels
+	}
+	if patch.MaxAspectRatio > 0 {
+		result.MaxAspectRatio = patch.MaxAspectRatio
 	}
 	return &result
 }

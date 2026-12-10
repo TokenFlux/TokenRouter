@@ -108,8 +108,8 @@ func (s *Public) GetCapabilities(ctx context.Context) *CreativeCapabilitiesRespo
 // concrete names. Configured operations intersect the resolved route
 // operations, while route capabilities determine sizes independently from
 // price overrides. A missing first-tier quote excludes a model. Display prices
-// use the group multiplier, whereas creation separately calculates its user
-// and subscription funding estimate. Output format choices use each admitted
+// reflect the user's effective group or subscription multiplier so UI estimates
+// align with task reservation holds. Output format choices use each admitted
 // operation's route attributes; their legacy union excludes disabled operations.
 func (s *Public) ListModels(ctx context.Context, userID int64) (*CreativeModelsResponse, error) {
 	if !s.Enabled(ctx) {
@@ -170,6 +170,7 @@ func (s *Public) ListModels(ctx context.Context, userID int64) (*CreativeModelsR
 			modelNames = append(modelNames, model)
 		}
 		sort.Strings(modelNames)
+		effectiveRate := s.effectiveUserGroupDisplayRate(ctx, userID, group)
 		for _, model := range modelNames {
 			operations, configured := CreativeOperationsForModel(modelSettings, group.ID, model, routes[model].Operations)
 			if !configured || len(operations) == 0 {
@@ -223,10 +224,10 @@ func (s *Public) ListModels(ctx context.Context, userID int64) (*CreativeModelsR
 			}
 			price512, price1K, price2K, price4K := 0.0, 0.0, 0.0, 0.0
 			if quote.Mode != CreativePricingModeToken {
-				price512 = s.quoteTierDisplayPrice(ctx, group, pricingModel, quote, "512")
-				price1K = s.quoteTierDisplayPrice(ctx, group, pricingModel, quote, "1K")
-				price2K = s.quoteTierDisplayPrice(ctx, group, pricingModel, quote, "2K")
-				price4K = s.quoteTierDisplayPrice(ctx, group, pricingModel, quote, "4K")
+				price512 = s.quoteTierDisplayPrice(ctx, group, pricingModel, quote, "512", effectiveRate)
+				price1K = s.quoteTierDisplayPrice(ctx, group, pricingModel, quote, "1K", effectiveRate)
+				price2K = s.quoteTierDisplayPrice(ctx, group, pricingModel, quote, "2K", effectiveRate)
+				price4K = s.quoteTierDisplayPrice(ctx, group, pricingModel, quote, "4K", effectiveRate)
 			}
 			resolutionTiers := []string{}
 			if capabilities.SizeMode == modelcatalog.ImageSizeModeResolutionAndAspect {
@@ -257,7 +258,7 @@ func (s *Public) ListModels(ctx context.Context, userID int64) (*CreativeModelsR
 				DefaultThinkingLevel:      capabilities.DefaultThinkingLevel,
 				MaxOutputCount:            capabilities.MaxOutputCount,
 				MaxReferenceImages:        capabilities.MaxReferenceImages,
-				Pricing:                   quote.ToPublic(group.RateMultiplier),
+				Pricing:                   quote.ToPublic(effectiveRate),
 				Price512:                  price512,
 				Price1K:                   price1K,
 				Price2K:                   price2K,
@@ -422,12 +423,14 @@ func CreativeCapabilitiesForModel(platform, model string, attributes ...modelcat
 		return result
 	}
 	result.SizeMode = EffectiveMediaSizeMode(media)
-	if result.SizeMode != modelcatalog.ImageSizeModeResolutionAndAspect {
-		result.PixelSizes = append([]string(nil), media.ImageSizes...)
-	}
 	if result.SizeMode == modelcatalog.ImageSizeModeCustomDimensions && media.CustomSize != nil {
 		copied := *media.CustomSize
+		allow := effectiveCustomSizeAllowsAuto(media)
+		copied.AllowAuto = &allow
 		result.CustomSize = &copied
+		result.PixelSizes = filterCustomDimensionPresets(media.ImageSizes, &copied)
+	} else if result.SizeMode != modelcatalog.ImageSizeModeResolutionAndAspect {
+		result.PixelSizes = append([]string(nil), media.ImageSizes...)
 	}
 	if result.SizeMode == modelcatalog.ImageSizeModeResolutionAndAspect {
 		result.AspectRatios = append(result.AspectRatios, media.AspectRatios...)
@@ -452,29 +455,131 @@ func CreativeCapabilitiesForModel(platform, model string, attributes ...modelcat
 	return result
 }
 
-// creativeRouteImageSizes copies the resolved route's declared size choices,
-// synthesizing quick-pick presets when custom_dimensions defines CustomSize
-// bounds without an explicit preset list.
+// creativeRouteImageSizes copies the resolved route's declared size choices for
+// admission and pricing probes. When custom_dimensions omits or prunes every
+// quick-pick preset, a synthesized in-bounds dimension keeps valid custom
+// models discoverable and priceable.
 func creativeRouteImageSizes(route creativeModelRoute) []string {
 	if route.Attributes.Media == nil {
 		return nil
 	}
 	media := route.Attributes.Media
-	if media.ImageSizes != nil {
-		if len(media.ImageSizes) > 0 {
-			return append([]string(nil), media.ImageSizes...)
-		}
-		if EffectiveMediaSizeMode(media) != modelcatalog.ImageSizeModeCustomDimensions || media.CustomSize == nil {
-			return []string{}
-		}
-	}
 	if EffectiveMediaSizeMode(media) == modelcatalog.ImageSizeModeCustomDimensions && media.CustomSize != nil {
-		if media.CustomSize.AllowAuto {
-			return []string{"auto", "1024x1024", "1536x1024", "1024x1536"}
+		copied := *media.CustomSize
+		allow := effectiveCustomSizeAllowsAuto(media)
+		copied.AllowAuto = &allow
+		rawPresets := media.ImageSizes
+		if rawPresets == nil {
+			rawPresets = []string{"auto", "1024x1024", "1536x1024", "1024x1536"}
 		}
-		return []string{"1024x1024", "1536x1024", "1024x1536"}
+		filtered := filterCustomDimensionPresets(rawPresets, &copied)
+		if len(filtered) > 0 {
+			return filtered
+		}
+		if w, h, ok := synthesizeDefaultCustomDimensions(&copied); ok {
+			return []string{FormatPixelDimensions(w, h)}
+		}
+		return []string{}
+	}
+	if media.ImageSizes != nil {
+		return append([]string(nil), media.ImageSizes...)
 	}
 	return nil
+}
+
+// effectiveCustomSizeAllowsAuto resolves whether a custom_dimensions media spec
+// accepts the literal "auto" size keyword. Explicit CustomSize.AllowAuto takes
+// precedence, while unset nil pointers fall back to ImageSizes membership.
+func effectiveCustomSizeAllowsAuto(media *modelcatalog.MediaCapabilities) bool {
+	if media == nil {
+		return false
+	}
+	if media.CustomSize != nil && media.CustomSize.AllowAuto != nil {
+		return *media.CustomSize.AllowAuto
+	}
+	return CreativeContainsOption(media.ImageSizes, "auto")
+}
+
+// synthesizeDefaultCustomDimensions picks a deterministic step-aligned pixel
+// pair within spec when omitted requests or narrowed overrides lack presets.
+// Impossible bounds return zeros and false.
+func synthesizeDefaultCustomDimensions(spec *modelcatalog.CustomImageSizeCapabilities) (int, int, bool) {
+	if ValidateCustomDimensions(1024, 1024, spec) == nil {
+		return 1024, 1024, true
+	}
+	if spec == nil {
+		return 1024, 1024, true
+	}
+	step := max(1, spec.Step)
+	minW := max(1, spec.MinWidth)
+	maxW := spec.MaxWidth
+	if maxW <= 0 {
+		maxW = max(3840, minW)
+	}
+	minH := max(1, spec.MinHeight)
+	maxH := spec.MaxHeight
+	if maxH <= 0 {
+		maxH = max(3840, minH)
+	}
+	clamp := func(target, lo, hi int) int {
+		alignedMin := ((lo + step - 1) / step) * step
+		alignedMax := (hi / step) * step
+		if alignedMax < alignedMin {
+			return alignedMin
+		}
+		snapped := ((target + step/2) / step) * step
+		return min(alignedMax, max(alignedMin, snapped))
+	}
+	w := clamp(1024, minW, maxW)
+	h := clamp(1024, minH, maxH)
+	for spec.MinPixels > 0 && w*h < spec.MinPixels {
+		grew := false
+		if w+step <= maxW {
+			w += step
+			grew = true
+		}
+		if w*h < spec.MinPixels && h+step <= maxH {
+			h += step
+			grew = true
+		}
+		if !grew {
+			break
+		}
+	}
+	if ValidateCustomDimensions(w, h, spec) == nil {
+		return w, h, true
+	}
+	return 0, 0, false
+}
+
+// filterCustomDimensionPresets prunes quick-pick presets that conflict with
+// CustomSize allow_auto or pixel dimension bounds. Empty preset lists return
+// nil so narrowed overrides never advertise rejected buttons.
+func filterCustomDimensionPresets(presets []string, spec *modelcatalog.CustomImageSizeCapabilities) []string {
+	if len(presets) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(presets))
+	for _, choice := range presets {
+		trimmed := strings.TrimSpace(choice)
+		if trimmed == "" {
+			continue
+		}
+		if strings.EqualFold(trimmed, "auto") {
+			if spec.AllowsAuto() {
+				out = append(out, "auto")
+			}
+			continue
+		}
+		w, h, ok := ParsePixelDimensions(trimmed)
+		if !ok {
+			continue
+		}
+		if ValidateCustomDimensions(w, h, spec) == nil {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 // CreativeCanonicalOption returns the first option spelling matching trimmed
@@ -588,16 +693,45 @@ func creativeRequestedMIME(format string) string {
 	}
 }
 
-// quoteTierDisplayPrice resolves the group-scaled USD per-image display price
-// for tier using quote's preloaded map or ImageUnitPrice fallback.
-func (s *Public) quoteTierDisplayPrice(ctx context.Context, group *GroupView, model string, quote CreativeModelPricingQuote, tier string) float64 {
+// effectiveUserGroupDisplayRate resolves the user's effective billing rate
+// multiplier for group so ListModels preview prices match CreateRun holds.
+// Nil groups return zero, while user-specific and subscription overrides
+// supersede the group's default multiplier when configured.
+func (s *Public) effectiveUserGroupDisplayRate(ctx context.Context, userID int64, group *GroupView) float64 {
+	if group == nil {
+		return 0
+	}
+	groupDefault := max(group.RateMultiplier, 0)
+	rate := groupDefault
+	if s != nil && s.UserGroupRateRepo != nil && userID > 0 {
+		if userRate, err := s.UserGroupRateRepo.GetByUserAndGroup(ctx, userID, group.ID); err == nil && userRate != nil {
+			rate = max(*userRate, 0)
+		}
+	}
+	if s != nil && s.SubscriptionMultiplier != nil && userID > 0 {
+		if subRate, ok := s.SubscriptionMultiplier(ctx, userID, group, groupDefault); ok {
+			rate = max(subRate, 0)
+		}
+	}
+	return rate
+}
+
+// quoteTierDisplayPrice resolves the user-scaled USD per-image display price
+// for tier using quote's preloaded map or ImageUnitPrice fallback. Negative
+// effective multipliers clamp to zero, and unpriced fallback lookups return zero.
+func (s *Public) quoteTierDisplayPrice(ctx context.Context, group *GroupView, model string, quote CreativeModelPricingQuote, tier string, effectiveRate float64) float64 {
+	rate := max(effectiveRate, 0)
 	if quote.Mode == CreativePricingModePerRequest {
-		return quote.UnitPrice * group.RateMultiplier
+		return quote.UnitPrice * rate
 	}
 	if price, ok := quote.ImagePrices[tier]; ok {
-		return price * group.RateMultiplier
+		return price * rate
 	}
-	return s.CreativePrice(ctx, group, model, tier)
+	unit, ok := s.ImageUnitPrice(ctx, group, model, tier)
+	if !ok {
+		return 0
+	}
+	return unit * rate
 }
 
 // creativeGIFRange exposes shared animation bounds only for GIF-capable routes.

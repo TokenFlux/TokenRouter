@@ -168,6 +168,8 @@ func ProjectMessagesCompletionResult(v *forwardcore.MessagesResult, a *provider.
 			CacheReadInputTokens:     v.Usage.CacheReadInputTokens,
 			CacheCreation5mTokens:    v.Usage.CacheCreation5mTokens,
 			CacheCreation1hTokens:    v.Usage.CacheCreation1hTokens,
+			ImageInputTokens:         v.Usage.ImageInputTokens,
+			ImageCacheReadTokens:     v.Usage.ImageCacheReadTokens,
 			ImageOutputTokens:        v.Usage.ImageOutputTokens,
 			Speed:                    v.Usage.Speed,
 		},
@@ -256,7 +258,18 @@ func ProjectOpenAICompletionResult(v *forwardcore.OpenAIResult, a *provider.Reco
 	// its cache-duration and Speed fields must accompany that representation into billing.
 	if v.NativeUsage != nil {
 		out.NativeUsage = true
-		out.Usage = completion.TokenUsage{InputTokens: v.NativeUsage.InputTokens, OutputTokens: v.NativeUsage.OutputTokens, CacheCreationInputTokens: v.NativeUsage.CacheCreationInputTokens, CacheReadInputTokens: v.NativeUsage.CacheReadInputTokens, CacheCreation5mTokens: v.NativeUsage.CacheCreation5mTokens, CacheCreation1hTokens: v.NativeUsage.CacheCreation1hTokens, ImageOutputTokens: v.NativeUsage.ImageOutputTokens, Speed: v.NativeUsage.Speed}
+		out.Usage = completion.TokenUsage{
+			InputTokens:              v.NativeUsage.InputTokens,
+			OutputTokens:             v.NativeUsage.OutputTokens,
+			CacheCreationInputTokens: v.NativeUsage.CacheCreationInputTokens,
+			CacheReadInputTokens:     v.NativeUsage.CacheReadInputTokens,
+			CacheCreation5mTokens:    v.NativeUsage.CacheCreation5mTokens,
+			CacheCreation1hTokens:    v.NativeUsage.CacheCreation1hTokens,
+			ImageInputTokens:         v.NativeUsage.ImageInputTokens,
+			ImageCacheReadTokens:     v.NativeUsage.ImageCacheReadTokens,
+			ImageOutputTokens:        v.NativeUsage.ImageOutputTokens,
+			Speed:                    v.NativeUsage.Speed,
+		}
 	}
 	if !out.DeepSeekToolStandalone && a != nil && a.Platform == provider.PlatformDeepseek {
 		// Model-API server-side tool counts come from whichever usage representation

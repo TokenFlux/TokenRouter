@@ -13,11 +13,13 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/creative"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	mediaprovider "github.com/TokenFlux/TokenRouter/internal/gateway/media/provider"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	wireopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -105,6 +107,26 @@ func (d *Dependencies) executeProviderAttempt(
 	}
 }
 
+// preExchangeContextErr preserves context.Canceled for silent worker shutdown
+// or lease loss while classifying execution deadline expiry as a retryable
+// UPSTREAM_UNAVAILABLE failure with neutral user diagnostics.
+func preExchangeContextErr(ctx context.Context, err error, prompt string) error {
+	if errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		return err
+	}
+	return creative.ClassifyCreativeUpstreamFailure(
+		http.StatusGatewayTimeout,
+		creative.CreativeErrorCodeUpstreamUnavailable,
+		"",
+		"",
+		prompt,
+		true,
+	)
+}
+
 // executeOpenAIAttempt executes one API-key Images or OAuth Responses image-tool
 // exchange via mediaprovider.Images, applying Agent Identity recovery,
 // OpenAIResponseHealth, ImageToolCooldown, and ErrorPassthroughService rules.
@@ -131,19 +153,14 @@ func (d *Dependencies) executeOpenAIAttempt(
 		diag.TerminalErr = creative.CreativeNonRetryableError("encode openai image request: %v", err)
 		return diag
 	}
-	mode, err := gatewayprovider.ExecutionProtocolRecord(target).ImageStreamMode(protocolID)
-	if err != nil {
-		diag.TerminalErr = creative.CreativeNonRetryableError("invalid provider image stream mode")
-		return diag
-	}
-	body, contentType, err = upstream.RewriteImageRequest(body, contentType, upstreamModel, mode, false)
-	if err != nil {
-		diag.TerminalErr = creative.CreativeNonRetryableError("rewrite openai image request: %v", err)
-		return diag
-	}
 
 	token, _, err := d.Credentials.Resolve(ctx, gatewayprovider.ExecutionRecord(target))
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+			diag.Retryable = true
+			diag.TerminalErr = preExchangeContextErr(ctx, err, payload.Prompt)
+			return diag
+		}
 		diag.RawMessage = logredact.SanitizeUpstreamQueries(err.Error())
 		diag.Retryable = true
 		diag.FailoverErr = &forwardcore.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
@@ -151,6 +168,7 @@ func (d *Dependencies) executeOpenAIAttempt(
 	}
 
 	oauth := target.View().IsOpenAIOAuthLike()
+	expectedGIF := ResolveRequestedOutputFormat(run, payload) == "gif" || run.FrameCount > 0
 	mainModel := target.View().CodexImageResponsesModel()
 	var upstreamReq *http.Request
 	if oauth {
@@ -171,6 +189,11 @@ func (d *Dependencies) executeOpenAIAttempt(
 		oauthCtx := openai.WithOpenAIImagesSelfBuiltRequest(ctx)
 		upstreamReq, err = d.ImageResponses(oauthCtx, target, responsesBody, token)
 		if err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+				diag.Retryable = true
+				diag.TerminalErr = preExchangeContextErr(ctx, err, payload.Prompt)
+				return diag
+			}
 			diag.RawMessage = logredact.SanitizeUpstreamQueries(err.Error())
 			diag.Retryable = true
 			diag.FailoverErr = &forwardcore.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
@@ -180,6 +203,20 @@ func (d *Dependencies) executeOpenAIAttempt(
 		upstreamReq.Header.Set("Accept", "text/event-stream")
 		upstreamReq.Header.Set("OpenAI-Beta", "responses=experimental")
 	} else {
+		useUpstreamStream := false
+		if !expectedGIF {
+			mode, modeErr := gatewayprovider.ExecutionProtocolRecord(target).ImageStreamMode(protocolID)
+			if modeErr != nil {
+				diag.TerminalErr = creative.CreativeNonRetryableError("invalid provider image stream mode")
+				return diag
+			}
+			body, contentType, err = upstream.RewriteImageRequest(body, contentType, upstreamModel, mode, false)
+			if err != nil {
+				diag.TerminalErr = creative.CreativeNonRetryableError("rewrite openai image request: %v", err)
+				return diag
+			}
+			useUpstreamStream = mode.UpstreamStream(false)
+		}
 		targetURL, urlErr := d.Requests.ImagesURL(target, endpoint)
 		if urlErr != nil {
 			diag.TerminalErr = creative.CreativeNonRetryableError("openai images url invalid: %s", urlErr.Error())
@@ -194,6 +231,11 @@ func (d *Dependencies) executeOpenAIAttempt(
 		if d.Identity != nil {
 			authHeaders, headerErr := d.Identity.Headers(ctx, target, token)
 			if headerErr != nil {
+				if errors.Is(headerErr, context.Canceled) || errors.Is(headerErr, context.DeadlineExceeded) || ctx.Err() != nil {
+					diag.Retryable = true
+					diag.TerminalErr = preExchangeContextErr(ctx, headerErr, payload.Prompt)
+					return diag
+				}
 				diag.RawMessage = logredact.SanitizeUpstreamQueries(headerErr.Error())
 				diag.Retryable = true
 				diag.FailoverErr = &forwardcore.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
@@ -210,7 +252,7 @@ func (d *Dependencies) executeOpenAIAttempt(
 		if strings.TrimSpace(contentType) != "" {
 			upstreamReq.Header.Set("Content-Type", contentType)
 		}
-		if mode.UpstreamStream(false) {
+		if useUpstreamStream {
 			upstreamReq.Header.Set("Accept", "text/event-stream")
 		} else {
 			upstreamReq.Header.Set("Accept", "application/json")
@@ -225,13 +267,14 @@ func (d *Dependencies) executeOpenAIAttempt(
 	imageDownload := openai.ImageBackfillOptions{
 		ValidateURL: d.Requests.ValidateBaseURL,
 		Do: func(req *http.Request) (*http.Response, error) {
+			req = req.WithContext(telemetry.WithoutRequestCapture(req.Context()))
 			return d.Transport.Do(req, proxyURL, target.Record.ID, target.Record.Concurrency)
 		},
 	}
 
 	sink := &BufferedSink{}
 	responseOpts := openai.ImageResponseOptions{
-		ExpectedGIF:    ResolveRequestedOutputFormat(run, payload) == "gif" || run.FrameCount > 0,
+		ExpectedGIF:    expectedGIF,
 		ExpectedImages: 1,
 		ReadLimit:      func() int64 { return 64 << 20 },
 		ReadBody:       func(reader io.Reader) ([]byte, error) { return upstream.ReadLimitedBody(reader, 64<<20) },
@@ -281,7 +324,7 @@ func (d *Dependencies) executeOpenAIAttempt(
 			return d.Transport.DoWithTLS(req, proxyURL, target.Record.ID, target.Record.Concurrency, d.Requests.TLSProfile(target))
 		},
 		TransportError: func(transportErr error) error {
-			if errors.Is(transportErr, context.Canceled) {
+			if errors.Is(transportErr, context.Canceled) || errors.Is(transportErr, context.DeadlineExceeded) || ctx.Err() != nil {
 				return transportErr
 			}
 			safeErr := logredact.SanitizeUpstreamQueries(transportErr.Error())
@@ -401,16 +444,17 @@ func (d *Dependencies) executeOpenAIAttempt(
 			diag.RawMessage = imageErr.ClientMessage()
 			if imageErr.SynthesizedFromModelText {
 				diag.ErrorCode = creative.CreativeErrorCodeModelNoImage
-			}
-			retryable := openai.IsOpenAIImagesRetryableUpstreamError(imageErr)
-			if retryable {
-				diag.Retryable = true
-				diag.FailoverErr = &forwardcore.UpstreamFailoverError{
-					StatusCode:   max(imageErr.StatusCode, http.StatusBadGateway),
-					ResponseBody: openai.OpenAIImagesUpstreamErrorResponseBody(imageErr),
+			} else if imageErr.Code == "invalid_upstream_response" {
+				lowerMsg := strings.ToLower(diag.RawMessage)
+				if strings.Contains(lowerMsg, "download") || strings.Contains(lowerMsg, "fetch") || strings.Contains(lowerMsg, "url") {
+					diag.ErrorCode = creative.CreativeErrorCodeImageDownloadFailed
+				} else {
+					diag.ErrorCode = creative.CreativeErrorCodeInvalidImageOutput
 				}
-				return diag
 			}
+			// Upstream already returned HTTP 200 before body decoding or GIF URL
+			// validation failed; match API gateway media semantics by stopping
+			// in-turn failover rather than re-submitting a second billable request.
 			classified := creative.ClassifyCreativeUpstreamFailure(imageErr.StatusCode, diag.ErrorCode, imageErr.ErrorType, diag.RawMessage, payload.Prompt, false)
 			diag.UserError = isUserInputErrorCode(classified.Code)
 			diag.TerminalErr = classified
@@ -427,10 +471,13 @@ func (d *Dependencies) executeOpenAIAttempt(
 	}
 	diag.Outputs = outputs
 	diag.Usage = normalizeAttemptTokenUsage(attemptResult, true)
-	diag.ServiceTier = strings.TrimSpace(attemptResult.ServiceTier)
-	if diag.ServiceTier == "" && gjson.ValidBytes(sink.Bytes()) {
-		diag.ServiceTier = strings.TrimSpace(gjson.GetBytes(sink.Bytes(), "service_tier").String())
+	rawServiceTier := strings.TrimSpace(attemptResult.ServiceTier)
+	if rawServiceTier == "" && gjson.ValidBytes(sink.Bytes()) {
+		rawServiceTier = strings.TrimSpace(gjson.GetBytes(sink.Bytes(), "service_tier").String())
 	}
+	// Creative Studio never requests elevated service tiers; cap observed billing
+	// tiers to the requested standard rank so upstream relays cannot force Fast rates.
+	diag.ServiceTier = completion.ResolveBillingServiceTier("", rawServiceTier).Billing
 	if gjson.ValidBytes(sink.Bytes()) {
 		diag.ModelVersion = strings.TrimSpace(gjson.GetBytes(sink.Bytes(), "model").String())
 	}
@@ -588,11 +635,30 @@ func (d *Dependencies) handleOpenAIOAuthBodyError(
 	diag.ErrorType = upstreamErr.ErrorType
 	diag.RawMessage = upstreamErr.ClientMessage()
 
+	// Plain-text conversational replies from the OAuth Responses carrier model
+	// carry Code == "image_generation_unavailable" with SynthesizedFromModelText.
+	// Classify them before health recording or failover so healthy accounts are
+	// not penalized and ambiguous prompts do not fan out across providers.
+	if upstreamErr.SynthesizedFromModelText {
+		classified := creative.ClassifyCreativeUpstreamFailure(
+			http.StatusOK,
+			creative.CreativeErrorCodeModelNoImage,
+			upstreamErr.ErrorType,
+			upstreamErr.ClientMessage(),
+			prompt,
+			false,
+		)
+		diag.ErrorCode = creative.CreativeErrorCodeModelNoImage
+		diag.UserError = true
+		diag.TerminalErr = classified
+		return classified
+	}
+
 	responseBody := openai.OpenAIImagesUpstreamErrorResponseBody(upstreamErr)
 	decision := gatewayprovider.ApplyOpenAIResponseHealth(ctx, d.OpenAIHealth, target, upstreamErr.StatusCode, headers, responseBody, false, upstreamModel)
 
 	if upstreamErr.Code == "image_generation_unavailable" {
-		if !upstreamErr.SynthesizedFromModelText && d.ImageCooldown != nil {
+		if d.ImageCooldown != nil {
 			d.ImageCooldown.Apply(ctx, gatewayprovider.ExecutionRecord(target))
 		}
 		diag.Retryable = true
@@ -609,23 +675,9 @@ func (d *Dependencies) handleOpenAIOAuthBodyError(
 		return failoverErr
 	}
 
-	if upstreamErr.SynthesizedFromModelText {
-		classified := creative.ClassifyCreativeUpstreamFailure(
-			http.StatusOK,
-			creative.CreativeErrorCodeModelNoImage,
-			upstreamErr.ErrorType,
-			upstreamErr.ClientMessage(),
-			prompt,
-			false,
-		)
-		diag.UserError = true
-		diag.TerminalErr = classified
-		return classified
-	}
-
 	retryable := decision.ShouldFailover(gatewayprovider.ExecutionErrorPolicy(target), upstreamErr.StatusCode, openai.IsOpenAIImagesRetryableUpstreamError(upstreamErr))
 	if retryable {
-		shouldDisable := gatewayprovider.ApplyOpenAIResponseHealth(ctx, d.OpenAIHealth, target, upstreamErr.StatusCode, headers, responseBody, false, upstreamModel).StopScheduling
+		shouldDisable := decision.StopScheduling
 		diag.Retryable = true
 		failoverErr := (gatewayprovider.OpenAIFailoverPolicy{Health: d.OpenAIHealth}).NewProviderFailure(
 			target,
@@ -725,6 +777,12 @@ func (d *Dependencies) executeGeminiAttempt(
 		diag.UpstreamURL = logredact.SafeUpstreamURL(exchange.TargetURL)
 	}
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			diag.Retryable = true
+			diag.RawMessage = ctxErr.Error()
+			diag.TerminalErr = creative.ClassifyCreativeUpstreamFailure(0, "", "", ctxErr.Error(), payload.Prompt, true)
+			return diag
+		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			diag.Retryable = true
 			diag.RawMessage = err.Error()
@@ -754,14 +812,16 @@ func (d *Dependencies) executeGeminiAttempt(
 		}
 
 		status := exchange.StatusCode
-		if status == 0 {
+		if transportStatus > 0 {
 			status = transportStatus
+		} else if status == 0 {
+			status = http.StatusBadGateway
 		}
 		diag.StatusCode = status
 		diag.RawMessage = logredact.SanitizeUpstreamQueries(strings.TrimSpace(transportMsg))
-		if status >= 400 && d.GeminiHealth != nil {
-			d.GeminiHealth.Observe(ctx, &target.Record, status, exchange.Headers, exchange.ErrorBody, provideradapter.HealthObservation{
-				Status:         status,
+		if exchange.StatusCode >= http.StatusBadRequest && d.GeminiHealth != nil {
+			d.GeminiHealth.Observe(ctx, &target.Record, exchange.StatusCode, exchange.Headers, exchange.ErrorBody, provideradapter.HealthObservation{
+				Status:         exchange.StatusCode,
 				Headers:        exchange.Headers,
 				Body:           exchange.ErrorBody,
 				Model:          upstreamModel,
@@ -859,6 +919,11 @@ func (d *Dependencies) executeGrokAttempt(
 
 	token, _, tokenErr := d.Credentials.Resolve(ctx, gatewayprovider.ExecutionRecord(target))
 	if tokenErr != nil {
+		if errors.Is(tokenErr, context.Canceled) || errors.Is(tokenErr, context.DeadlineExceeded) || ctx.Err() != nil {
+			diag.Retryable = true
+			diag.TerminalErr = preExchangeContextErr(ctx, tokenErr, payload.Prompt)
+			return diag
+		}
 		diag.RawMessage = logredact.SanitizeUpstreamQueries(tokenErr.Error())
 		diag.Retryable = true
 		diag.FailoverErr = &forwardcore.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
@@ -901,7 +966,7 @@ func (d *Dependencies) executeGrokAttempt(
 			return d.Transport.Do(httpReq, proxyURL, target.Record.ID, target.Record.Concurrency)
 		},
 		AfterExchange: func(_ time.Duration, exchangeErr error) error {
-			if exchangeErr == nil || errors.Is(exchangeErr, context.Canceled) {
+			if exchangeErr == nil || errors.Is(exchangeErr, context.Canceled) || errors.Is(exchangeErr, context.DeadlineExceeded) || ctx.Err() != nil {
 				return exchangeErr
 			}
 			diag.RawMessage = logredact.SanitizeUpstreamQueries(exchangeErr.Error())

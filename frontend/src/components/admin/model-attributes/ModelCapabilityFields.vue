@@ -214,15 +214,19 @@
         </div>
 
         <SettingsSubpanel v-if="modelValue.media?.custom_size !== undefined" class="space-y-4">
-          <label class="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              class="rounded-compact"
-              :checked="Boolean(modelValue.media.custom_size.allow_auto)"
-              @change="setCustomSize('allow_auto', checked($event))"
+          <div class="max-w-xs">
+            <label class="input-label">{{
+              t('admin.modelAttributes.customSizeFields.allow_auto')
+            }}</label>
+            <Select
+              :aria-label="t('admin.modelAttributes.customSizeFields.allow_auto')"
+              :model-value="String(modelValue.media.custom_size.allow_auto ?? '')"
+              :options="customSizeAllowAutoOptions"
+              @update:model-value="
+                setCustomSize('allow_auto', $event === '' ? undefined : $event === 'true')
+              "
             />
-            {{ t('admin.modelAttributes.customSizeFields.allow_auto') }}
-          </label>
+          </div>
           <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <label v-for="field in customImageSizeLimitFields" :key="field">
               <span class="input-label">{{
@@ -456,6 +460,23 @@ function imageSizeModeLabel(mode: string) {
   const key = `admin.modelAttributes.imageSizeModes.${mode}`
   return te(key) ? t(key) : mode
 }
+// customSizeAllowAutoOptions builds inheritance and explicit boolean choices for custom_size.allow_auto.
+const customSizeAllowAutoOptions = computed(() => {
+  const inheritedValue = props.inherited?.media?.custom_size?.allow_auto
+  return [
+    {
+      value: '',
+      label: inheritText(
+        inheritedValue === undefined
+          ? undefined
+          : t(`admin.modelAttributes.${inheritedValue ? 'supported' : 'unsupported'}`),
+      ),
+    },
+    { value: 'true', label: t('admin.modelAttributes.supported') },
+    { value: 'false', label: t('admin.modelAttributes.unsupported') },
+  ]
+})
+
 // mediaBooleanOptions builds inheritance and explicit boolean choices for a media flag field.
 function mediaBooleanOptions(field: 'input_fidelity' | 'output_compression') {
   const inheritedValue = props.inherited?.media?.[field]

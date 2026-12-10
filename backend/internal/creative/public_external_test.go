@@ -3,6 +3,7 @@ package creative_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -469,6 +470,9 @@ func TestCreativeImageCardPixelDimensionsAutoReRateAndUsageLog(t *testing.T) {
 	require.NotNil(t, recordedLogs[0].ImageSizeSource)
 	require.Equal(t, "output", *recordedLogs[0].ImageSizeSource)
 	require.Equal(t, map[string]int{"2K": 1}, recordedLogs[0].ImageSizeBreakdown)
+	require.Zero(t, recordedLogs[0].ImageOutputCost, "image-mode usage rows must leave ImageOutputCost zero")
+	require.InDelta(t, twoK, recordedLogs[0].TotalCost, 1e-9)
+	require.InDelta(t, recordedLogs[0].ActualCost/recordedLogs[0].TotalCost, recordedLogs[0].RateMultiplier, 1e-9)
 
 	// 2) auto reserves 2K ($0.08 base), then actual 816x816 output down-rates capture to 1K ($0.04 base).
 	auto1K, err := svc.CreateRun(context.Background(), testCreativeScope(7), creative.CreateCreativeRunParamsPublic{
@@ -528,4 +532,72 @@ func TestCreativeImageCardPixelDimensionsAutoReRateAndUsageLog(t *testing.T) {
 	require.Equal(t, "2064x480", *recordedLogs[2].ImageOutputSize)
 	require.Equal(t, "output", *recordedLogs[2].ImageSizeSource)
 	require.InDelta(t, fourK, recordedLogs[2].TotalCost, 1e-9)
+}
+
+// TestRecordCreativeUsageLogReflectsEffectiveSubscriptionAndZeroMultipliers
+// records completed image-mode usage logs under mixed subscription-plus-balance
+// overage and explicit zero-multiplier funding results. It verifies that
+// TotalCost preserves unmultiplied base USD cost, ImageOutputCost remains zero,
+// and RateMultiplier matches the effective charged-to-base ratio.
+func TestRecordCreativeUsageLogReflectsEffectiveSubscriptionAndZeroMultipliers(t *testing.T) {
+	var rows []*usage.UsageLog
+	results := &creative.Results{
+		RecordUsage: func(_ context.Context, row *usage.UsageLog) {
+			rows = append(rows, row)
+		},
+	}
+	providerID := int64(901)
+	subID := int64(55)
+	base := 0.16
+	run := &creative.CreativeRun{
+		RunID:                      "crun_mult_accounting",
+		UserID:                     7,
+		APIKeyID:                   11,
+		GroupID:                    90,
+		ProviderID:                 &providerID,
+		Platform:                   "openai",
+		Model:                      "gpt-image-2.5",
+		RequestedModel:             "gpt-image-2.5",
+		Operation:                  creative.CreativeOperationGenerate,
+		PricingMode:                creative.CreativePricingModeImage,
+		ImageSize:                  "auto",
+		BaseUnitPrice:              0.08,
+		ActualBaseAmountUSD:        &base,
+		SubscriptionRateMultiplier: 1.0,
+		BalanceRateMultiplier:      2.0,
+	}
+	outputs := []*creative.CreativeRunOutput{{
+		OutputIndex: 0,
+		Status:      creative.CreativeRunOutputStatusSucceeded,
+		Width:       2064,
+		Height:      480,
+	}}
+
+	// Mixed subscription ($0.04 at 1x) + balance overage ($0.24 at 2x) = $0.28 actual on $0.16 base -> 1.75x.
+	results.RecordCreativeUsageLog(context.Background(), run, 0.28, 1, &billing.TaskFundsResult{
+		ActualAmountUSD:       0.28,
+		SubscriptionAmountUSD: 0.04,
+		BalanceAmountUSD:      0.24,
+		BillingAllocations: []billing.BillingAllocation{
+			{Type: billing.BillingAllocationTypeSubscription, SubscriptionID: &subID, AmountUSD: 0.04},
+			{Type: billing.BillingAllocationTypeBalance, AmountUSD: 0.24},
+		},
+	}, time.Now(), outputs...)
+	require.Len(t, rows, 1)
+	require.Zero(t, rows[0].ImageOutputCost)
+	require.InDelta(t, 0.16, rows[0].TotalCost, 1e-9)
+	require.InDelta(t, 0.28, rows[0].ActualCost, 1e-9)
+	require.InDelta(t, 1.75, rows[0].RateMultiplier, 1e-9)
+	require.Equal(t, usage.BillingTypeSubscription, rows[0].BillingType)
+
+	// Explicit 0x free rate on a priced model preserves TotalCost = 0.16, ActualCost = 0, RateMultiplier = 0.
+	freeRun := *run
+	freeRun.BalanceRateMultiplier = 0
+	results.RecordCreativeUsageLog(context.Background(), &freeRun, 0, 1, &billing.TaskFundsResult{
+		ActualAmountUSD: 0,
+	}, time.Now(), outputs...)
+	require.Len(t, rows, 2)
+	require.InDelta(t, 0.16, rows[1].TotalCost, 1e-9)
+	require.Zero(t, rows[1].ActualCost)
+	require.Zero(t, rows[1].RateMultiplier)
 }

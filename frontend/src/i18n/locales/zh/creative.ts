@@ -127,6 +127,7 @@ export default {
       high: '高保真',
     },
     thinkingLevels: {
+      none: '无',
       minimal: '最少',
       low: '低',
       medium: '中',

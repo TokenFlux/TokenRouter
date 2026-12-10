@@ -4,12 +4,12 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/TokenFlux/TokenRouter/internal/creative"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
@@ -42,45 +42,30 @@ type CreativeTargets struct {
 	// and identity. It is required only for selected OAuth creative execution.
 	ImageResponses func(context.Context, *ExecutionProvider, []byte, string) (*http.Request, error)
 
-	// Requests supplies endpoint validation and generation transport policy.
-	Requests       CreativeRequestServices
-	Credentials    *providercore.OpenAIExecutionCredentials
-	Identity       *ExecutionAgentIdentity
-	Transport      httpclient.UpstreamTransport
-	Routes         GrokRoutes
-	GeminiTokens   *providercore.GeminiTokenSource
-	Attributes     *routing.ModelAttributeService
-	OpenAIHealth   *provideradapter.OpenAIResponseHealth
-	ImageCooldown  *provideradapter.ImageToolCooldown
-	GrokHealth     *provideradapter.GrokHealth
-	GrokProber     GrokMediaEligibilityProber
-	GeminiHealth   *provideradapter.GeminiErrorObserver
-	UpstreamHealth *provideradapter.UpstreamHealth
-	ErrorRules     *errorpolicy.ErrorPassthroughService
-	OpsService     *ops.OpsService
-	OpsQueue       *ops.ErrorLogQueue
-	StopOAuth429   func(*ExecutionProvider, int, int, *failover.OAuth429State) bool
-	Enter          func() (func(), error)
-	MaxSwitches    int
-
-	// Execute Hook allows app wiring to bind the imageforward.Runner implementation
-	// without introducing a package cycle between gateway/provider and subpackages.
-	Execute func(
-		ctx context.Context,
-		group *routing.Group,
-		allowUpstream func(string) bool,
-		groupMappedModel string,
-		headerHashKey []byte,
-		initial *SelectionResult,
-		initialModel string,
-		initialRelease func(),
-		run creative.CreativeRun,
-		payload creative.CreativeRunPayload,
-	) (*creative.CreativeExecuteResult, error)
+	Requests      CreativeRequestServices                                          // URL builders, allowlists, and TLS fingerprint hooks
+	Credentials   *providercore.OpenAIExecutionCredentials                         // OpenAI and Grok execution credential resolver
+	Identity      *ExecutionAgentIdentity                                          // Agent Identity header and recovery manager
+	Transport     httpclient.UpstreamTransport                                     // shared outbound HTTP transport pool
+	Routes        GrokRoutes                                                       // Grok media endpoint URL resolver
+	GeminiTokens  *providercore.GeminiTokenSource                                  // Gemini OAuth and Vertex bearer token source
+	Attributes    *routing.ModelAttributeService                                   // five-layer model attribute service
+	OpenAIHealth  *provideradapter.OpenAIResponseHealth                            // OpenAI provider health and rate-limit observer
+	ImageCooldown *provideradapter.ImageToolCooldown                               // Codex OAuth image-tool cooldown recorder
+	GrokHealth    *provideradapter.GrokHealth                                      // Grok provider health and cooldown observer
+	GrokProber    GrokMediaEligibilityProber                                       // optional Grok media quota prober
+	GeminiHealth  *provideradapter.GeminiErrorObserver                             // Gemini 429 and auth health observer
+	ErrorRules    *errorpolicy.ErrorPassthroughService                             // administrator error passthrough matcher
+	OpsService    *ops.OpsService                                                  // Ops error persistence service
+	OpsQueue      *ops.ErrorLogQueue                                               // nonblocking Ops batch error queue
+	StopOAuth429  func(*ExecutionProvider, int, int, *failover.OAuth429State) bool // OAuth 429 switch limit callback
+	Enter         func() (func(), error)                                           // optional active-request tracker hook
+	MaxSwitches   int                                                              // maximum in-turn failover provider transitions
 }
 
 // ImageDownloader builds a public-host image downloader routed through
 // provider's configured proxy while omitting provider authentication headers.
+// A nil receiver, missing request validator, or missing transport returns zero
+// options; a nil provider omits per-provider proxy and concurrency bindings.
 func (s *CreativeTargets) ImageDownloader(provider *ExecutionProvider) openai.ImageBackfillOptions {
 	if s == nil || s.Requests == nil || s.Transport == nil {
 		return openai.ImageBackfillOptions{}
@@ -96,6 +81,7 @@ func (s *CreativeTargets) ImageDownloader(provider *ExecutionProvider) openai.Im
 				id = provider.Record.ID
 				concurrency = provider.Record.Concurrency
 			}
+			req = req.WithContext(telemetry.WithoutRequestCapture(req.Context()))
 			return s.Transport.Do(req, creativeTargetProxyURL(provider), id, concurrency)
 		},
 	}

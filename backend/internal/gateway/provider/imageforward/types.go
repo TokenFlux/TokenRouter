@@ -60,20 +60,21 @@ type Dependencies struct {
 	GrokHealth     *provideradapter.GrokHealth                // Grok provider health and cooldown observer
 	GrokProber     gatewayprovider.GrokMediaEligibilityProber // optional Grok media quota prober
 	GeminiHealth   *provideradapter.GeminiErrorObserver       // Gemini 429 and auth health observer
-	UpstreamHealth *provideradapter.UpstreamHealth            // fallback provider error health observer
 	ErrorRules     *errorpolicy.ErrorPassthroughService       // administrator error passthrough matcher
 	OpsService     *ops.OpsService                            // Ops error persistence service
 	OpsQueue       *ops.ErrorLogQueue                         // nonblocking Ops batch error queue
 
 	// SelectCompatible and SelectGeneric drive in-turn failover across OpenAI,
-	// Grok, and Gemini candidate providers within the run's target group.
+	// Grok, and Gemini candidate providers within the run's target group when
+	// earlier provider attempts fail with retryable errors.
 	SelectCompatible *selection.Compatible // OpenAI and Grok load-aware provider selector
 	SelectGeneric    *selection.Generic    // Gemini load-aware provider selector
 
 	// StopOAuth429 optionally stops further provider switches after configured
-	// OAuth 429 limits are reached.
+	// OAuth 429 limits are reached; nil disables OAuth-specific switch caps.
 	StopOAuth429 func(*gatewayprovider.ExecutionProvider, int, int, *failover.OAuth429State) bool
-	// Enter optionally registers each outbound exchange with request activity tracking.
+	// Enter optionally registers each outbound exchange with active request
+	// activity tracking and returns its completion callback when non-nil.
 	Enter       func() (func(), error)
 	MaxSwitches int // maximum in-turn provider transitions (defaults to 3 when <= 0)
 }

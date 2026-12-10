@@ -142,7 +142,9 @@ func (r *Resolution) applyAdapter() {
 		}
 		patch.Media = mediaPatch
 	}
-	if strings.Contains(t.ClientProtocol, "images_") && (t.Platform == "gemini" || t.Platform == "antigravity" || t.Platform == "grok") && r.Attributes.Media != nil {
+	if (strings.Contains(t.ClientProtocol, "images_") || t.ClientProtocol == "gemini_generate_content") &&
+		(t.Platform == "gemini" || t.Platform == "antigravity" || t.Platform == "grok") &&
+		r.Attributes.Media != nil {
 		// Native Gemini generateContent and Grok imagine wire requests carry
 		// neither mask inpainting fields nor selectable output_format controls.
 		// Restrict only conflicting fields so unaffected profiles stay clean.

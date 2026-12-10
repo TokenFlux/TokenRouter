@@ -42,6 +42,7 @@ export interface ApiKey {
   team_owner_disabled?: boolean // Team owner suspension flag.
   key: string // API access credential.
   name: string // Record display name.
+  managed_by?: string | null // Optional internal feature owner such as creative_studio.
   group_id: number | null // Routing group identifier.
   is_composite?: boolean // Composite routing enabled.
   composite_groups?: ApiKeyCompositeGroup[] // Prefix-to-group routing entries.

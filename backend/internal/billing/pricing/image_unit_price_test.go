@@ -17,10 +17,10 @@ func TestImageModeKeepsExplicitDefaultPrice(t *testing.T) {
 	require.Equal(t, base, price)
 }
 
-// TestConfiguredImageUnitPriceNormalizesPixelDimensionsAndAuto verifies that an
-// image-mode card with 1K, 2K, and 4K tiers plus a distinct card default
-// matches WxH pixel dimensions, auto, empty, and 512 fallback to their
-// canonical tiers instead of falling back to the card default.
+// TestConfiguredImageUnitPriceNormalizesPixelDimensionsAndAuto evaluates an
+// image-mode price card declaring 1K, 2K, and 4K tiers alongside a distinct
+// card default. It verifies that WxH pixel dimensions, auto, empty, and 512
+// inputs match their canonical tier rates rather than falling back to default.
 func TestConfiguredImageUnitPriceNormalizesPixelDimensionsAndAuto(t *testing.T) {
 	fallback, oneK, twoK, fourK := 0.01, 0.04, 0.08, 0.16
 	resolved := ResolvePriceCards(&ModelPricingEntry{

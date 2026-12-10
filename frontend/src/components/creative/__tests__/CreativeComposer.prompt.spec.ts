@@ -26,6 +26,7 @@ vi.mock('@/composables/useBalanceDisplay', () => ({
   useBalanceDisplay: () => ({
     formatBalanceAmount: (value: number) => String(value),
     balanceUnitSymbol: '$',
+    prefixBalanceSymbol: (amountText: string) => `$${amountText}`,
   }),
 }))
 

@@ -448,8 +448,10 @@ func (s *Public) ValidateCreateParams(ctx context.Context, userID int64, params 
 	}, nil
 }
 
-// validateCreativeGeometry normalizes size, aspect ratio, and pixel width/height
-// according to the resolved model's size_mode.
+// validateCreativeGeometry normalizes size, aspect ratio, and pixel width or
+// height according to the resolved model's size_mode. Half-specified dimension
+// pairs, disallowed aspect ratios, and out-of-bounds custom pixel geometries
+// return a 400 validation error before reservation.
 func (s *Public) validateCreativeGeometry(
 	params *CreateCreativeRunParamsPublic,
 	route creativeModelRoute,
@@ -479,18 +481,24 @@ func (s *Public) validateCreativeGeometry(
 			return strconv.Itoa(w) + "x" + strconv.Itoa(h), "", w, h, nil
 		}
 		if rawSize == "" {
-			if capabilities.CustomSize != nil && capabilities.CustomSize.AllowAuto {
+			if capabilities.CustomSize.AllowsAuto() {
 				return "auto", "", 0, 0, nil
 			}
-			if len(routeSizes) > 0 && !strings.EqualFold(routeSizes[0], "auto") {
-				if w, h, ok := ParsePixelDimensions(routeSizes[0]); ok {
+			for _, candidate := range routeSizes {
+				if strings.EqualFold(candidate, "auto") {
+					continue
+				}
+				if w, h, ok := ParsePixelDimensions(candidate); ok && ValidateCustomDimensions(w, h, capabilities.CustomSize) == nil {
 					return strconv.Itoa(w) + "x" + strconv.Itoa(h), "", w, h, nil
 				}
 			}
-			return "1024x1024", "", 1024, 1024, nil
+			if w, h, ok := synthesizeDefaultCustomDimensions(capabilities.CustomSize); ok {
+				return strconv.Itoa(w) + "x" + strconv.Itoa(h), "", w, h, nil
+			}
+			return "", "", 0, 0, ErrCreativeInvalidParams
 		}
 		if strings.EqualFold(rawSize, "auto") {
-			if capabilities.CustomSize == nil || !capabilities.CustomSize.AllowAuto {
+			if !capabilities.CustomSize.AllowsAuto() {
 				return "", "", 0, 0, ErrCreativeInvalidParams
 			}
 			return "auto", "", 0, 0, nil

@@ -32,6 +32,7 @@ type APIKey[G any] struct {
 	TeamID             *int64                    `json:"team_id"`               // credential team scope identifier
 	Scope              string                    `json:"scope"`                 // personal or team response scope
 	TeamOwnerDisabled  bool                      `json:"team_owner_disabled"`   // persisted independent owner lock
+	ManagedBy          *string                   `json:"managed_by,omitempty"`  // internal feature owner such as creative_studio
 	Key                string                    `json:"key"`                   // current authentication credential text
 	Name               string                    `json:"name"`                  // saved credential display name
 	GroupID            *int64                    `json:"group_id"`              // ordinary or selected group identifier
@@ -107,6 +108,7 @@ func APIKeyFromKey[G any](k *apikey.APIKey, group func(*routing.Group) *G) *APIK
 		UserID:                       k.UserID,
 		TeamID:                       k.TeamID,
 		TeamOwnerDisabled:            k.TeamOwnerDisabled,
+		ManagedBy:                    k.ManagedBy,
 		Key:                          k.Key,
 		Name:                         k.Name,
 		GroupID:                      k.GroupID,

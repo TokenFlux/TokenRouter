@@ -164,7 +164,7 @@
         </button>
         <MotionTransition name="pop-float">
           <div v-if="openPanel === 'params'" class="chip-popover" :style="popoverStyle">
-            <div class="max-h-[min(70vh,32rem)] space-y-4 overflow-y-auto p-1.5">
+            <div class="max-h-[min(70vh,32rem)] space-y-4 overflow-y-auto px-1 py-0.5">
               <div
                 v-if="!studio.selectedOption.value"
                 class="text-xs text-gray-500 dark:text-dark-400"
@@ -566,7 +566,7 @@
             <p v-if="estimatedHoldText">
               {{
                 t('creative.panel.tokenPricingNote', {
-                  hold: `${balanceUnitSymbol}${estimatedHoldText}`,
+                  hold: prefixBalanceSymbol(estimatedHoldText),
                 })
               }}
             </p>
@@ -695,17 +695,19 @@ const { t } = useI18n()
  * current account currency presentation.
  */
 const appStore = useAppStore()
-const { formatBalanceAmount, balanceUnitSymbol } = useBalanceDisplay()
+const { formatBalanceAmount, balanceUnitSymbol, prefixBalanceSymbol } = useBalanceDisplay()
 
 /**
- * formatDisplayCost rounds a dollar amount to at most three decimals and trims
- * trailing insignificant zeros using account currency preferences.
+ * formatDisplayCost rounds a dollar amount to up to three decimals (or up to
+ * five decimals for positive sub-mill estimates) and trims trailing
+ * insignificant zeros using account currency preferences.
  */
 function formatDisplayCost(cost: number | null): string | null {
   if (cost === null) return null
-  const normalized = Number(cost.toFixed(3))
+  const maxDigits = cost > 0 && cost < 0.001 ? 5 : 3
+  const normalized = Number(cost.toFixed(maxDigits))
   let fractionDigits = 0
-  while (fractionDigits < 3 && Number(normalized.toFixed(fractionDigits)) !== normalized) {
+  while (fractionDigits < maxDigits && Number(normalized.toFixed(fractionDigits)) !== normalized) {
     fractionDigits += 1
   }
   return formatBalanceAmount(normalized, { fractionDigits, withSymbol: false })
@@ -737,8 +739,7 @@ const costTooltipOpen = ref(false)
 const tokenRatesSummaryText = computed(() => {
   const pricing = studio.selectedOption.value?.pricing
   if (!pricing || studio.pricingMode.value !== 'token') return ''
-  const fmt = (rate?: number) =>
-    `${balanceUnitSymbol.value ?? '$'}${formatDisplayCost(rate ?? 0) ?? '0'}`
+  const fmt = (rate?: number) => prefixBalanceSymbol(formatDisplayCost(rate ?? 0) ?? '0')
   return t('creative.panel.tokenRatesSummary', {
     input: fmt(pricing.input_price_per_1m),
     imageInput: fmt(pricing.image_input_price_per_1m ?? pricing.input_price_per_1m),

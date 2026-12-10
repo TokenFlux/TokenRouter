@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"math"
 	"reflect"
 	"slices"
 )
@@ -69,7 +70,7 @@ type ParameterConditions map[string]ParameterCondition
 // CustomImageSizeCapabilities bounds arbitrary WIDTHxHEIGHT pixel dimensions
 // accepted by image models with flexible geometry.
 type CustomImageSizeCapabilities struct {
-	AllowAuto      bool    `json:"allow_auto,omitempty"`       // accepts the "auto" size keyword
+	AllowAuto      *bool   `json:"allow_auto,omitempty"`       // accepts the "auto" size keyword
 	Step           int     `json:"step,omitempty"`             // required pixel multiple per axis
 	MinWidth       int     `json:"min_width,omitempty"`        // minimum width in pixels
 	MaxWidth       int     `json:"max_width,omitempty"`        // maximum width in pixels
@@ -107,6 +108,12 @@ type MediaCapabilities struct {
 	// OpenAI image tools.
 	InputFidelity   *bool    `json:"input_fidelity,omitempty"`   // input_fidelity parameter support flag
 	InputFidelities []string `json:"input_fidelities,omitempty"` // selectable input_fidelity level names
+}
+
+// AllowsAuto reports whether the spec explicitly enables the literal "auto"
+// size keyword.
+func (c *CustomImageSizeCapabilities) AllowsAuto() bool {
+	return c != nil && c.AllowAuto != nil && *c.AllowAuto
 }
 
 // MarshalJSON encodes media capabilities while retaining populated empty
@@ -393,14 +400,22 @@ func validateCapabilities(a Attributes) error {
 	return nil
 }
 
-// validateCustomImageSize checks custom dimension bounds for negative values or
-// inverted minimum-maximum intervals. Zero bounds remain unset and valid.
+// validateCustomImageSize checks custom dimension bounds for negative values,
+// nonfinite or sub-unit aspect ratios, and inverted or mutually impossible
+// width, height, and pixel-area intervals. Nil specs and zero bounds remain
+// unset and valid.
 func validateCustomImageSize(spec *CustomImageSizeCapabilities) error {
 	if spec == nil {
 		return nil
 	}
+	if math.IsNaN(spec.MaxAspectRatio) || math.IsInf(spec.MaxAspectRatio, 0) {
+		return fmt.Errorf("custom image max_aspect_ratio must be finite")
+	}
 	if spec.Step < 0 || spec.MinWidth < 0 || spec.MaxWidth < 0 || spec.MinHeight < 0 || spec.MaxHeight < 0 || spec.MinPixels < 0 || spec.MaxPixels < 0 || spec.MaxAspectRatio < 0 {
 		return fmt.Errorf("custom image size bounds must be nonnegative")
+	}
+	if spec.MaxAspectRatio > 0 && spec.MaxAspectRatio < 1 {
+		return fmt.Errorf("custom image max_aspect_ratio must be at least 1")
 	}
 	if spec.MinWidth > 0 && spec.MaxWidth > 0 && spec.MinWidth > spec.MaxWidth {
 		return fmt.Errorf("custom image min_width exceeds max_width")
@@ -410,6 +425,20 @@ func validateCustomImageSize(spec *CustomImageSizeCapabilities) error {
 	}
 	if spec.MinPixels > 0 && spec.MaxPixels > 0 && spec.MinPixels > spec.MaxPixels {
 		return fmt.Errorf("custom image min_pixels exceeds max_pixels")
+	}
+	if spec.MinWidth > 0 && spec.MinHeight > 0 && spec.MaxPixels > 0 && spec.MinWidth*spec.MinHeight > spec.MaxPixels {
+		return fmt.Errorf("custom image minimum dimensions exceed max_pixels")
+	}
+	if spec.MaxWidth > 0 && spec.MaxHeight > 0 && spec.MinPixels > 0 && spec.MaxWidth*spec.MaxHeight < spec.MinPixels {
+		return fmt.Errorf("custom image maximum dimensions fall below min_pixels")
+	}
+	if spec.MaxAspectRatio > 0 {
+		if spec.MinWidth > 0 && spec.MaxHeight > 0 && float64(spec.MinWidth)/float64(spec.MaxHeight) > spec.MaxAspectRatio+1e-9 {
+			return fmt.Errorf("custom image min_width and max_height conflict with max_aspect_ratio")
+		}
+		if spec.MinHeight > 0 && spec.MaxWidth > 0 && float64(spec.MinHeight)/float64(spec.MaxWidth) > spec.MaxAspectRatio+1e-9 {
+			return fmt.Errorf("custom image min_height and max_width conflict with max_aspect_ratio")
+		}
 	}
 	return nil
 }
@@ -538,14 +567,15 @@ func commonMedia(a, b *MediaCapabilities) *MediaCapabilities {
 	}
 }
 
-// commonCustomImageSize narrows two custom dimension envelopes to bounds
-// valid on both routes. Missing specs or disjoint intervals return nil.
+// commonCustomImageSize narrows two custom dimension envelopes to the shared
+// bounds valid across both routes. Missing specs or mutually disjoint width,
+// height, or pixel-area intervals return nil so Common omits custom_size.
 func commonCustomImageSize(a, b *CustomImageSizeCapabilities) *CustomImageSizeCapabilities {
 	if a == nil || b == nil {
 		return nil
 	}
 	result := CustomImageSizeCapabilities{
-		AllowAuto:      a.AllowAuto && b.AllowAuto,
+		AllowAuto:      commonBool(a.AllowAuto, b.AllowAuto),
 		Step:           max(a.Step, b.Step),
 		MinWidth:       max(a.MinWidth, b.MinWidth),
 		MaxWidth:       minPositiveInt(a.MaxWidth, b.MaxWidth),

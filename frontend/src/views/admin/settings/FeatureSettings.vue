@@ -122,7 +122,11 @@
                 @change="onCreativeModelSelected(index, $event)"
               />
               <p
-                v-if="!creativeCandidateForSetting(item)"
+                v-if="
+                  !creativeModelCandidatesLoading &&
+                  !creativeModelCandidatesError &&
+                  !creativeCandidateForSetting(item)
+                "
                 class="input-hint text-amber-600 dark:text-amber-400"
               >
                 {{ t('admin.settings.features.creative.modelSettings.unavailableHint') }}

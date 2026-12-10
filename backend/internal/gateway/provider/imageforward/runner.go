@@ -51,10 +51,13 @@ type runSession struct {
 	headerHashKey    []byte                      // HMAC key for session affinity hashing
 	run              creative.CreativeRun        // persisted creative task metadata
 	payload          creative.CreativeRunPayload // transient prompt and input media payload
-	// initial and initialConsumed coordinate one-time reuse of the provider slot
-	// pre-admitted during worker preparation on attempt zero.
-	initial         *InitialSelection // optional pre-admitted initial provider selection
-	initialConsumed bool              // true once attempt zero consumes initial
+	// ctx, initial, initialConsumed, and sawSaturatedCandidate coordinate early
+	// lease cancellation, one-time consumption of the pre-admitted attempt-zero
+	// provider slot, and concurrency requeue signaling when all candidates are busy.
+	ctx                   context.Context   // execution lease context checked for early cancellation
+	initial               *InitialSelection // optional pre-admitted initial provider selection
+	initialConsumed       bool              // true once attempt zero consumes initial
+	sawSaturatedCandidate bool              // true when at least one eligible provider lacked a free slot
 
 	// currentSel, currentModel, currentRel, currentDiag, lastDiag, and
 	// hasLastDiag track per-attempt selection and failure observations across
@@ -118,6 +121,7 @@ func (r *Runner) Execute(
 		maxSwitches = 3
 	}
 	session := &runSession{
+		ctx:              ctx,
 		runner:           r,
 		group:            group,
 		allowUpstream:    allowUpstream,
@@ -139,6 +143,22 @@ func (r *Runner) Execute(
 			session.enqueueOpsErrorLog(true)
 		}
 		return session.completedResult, nil
+	}
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return nil, ctx.Err()
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil && !session.hasLastDiag {
+		return nil, creative.ClassifyCreativeUpstreamFailure(
+			http.StatusGatewayTimeout,
+			creative.CreativeErrorCodeUpstreamUnavailable,
+			"",
+			"",
+			payload.Prompt,
+			true,
+		)
+	}
+	if !session.hasLastDiag && session.sawSaturatedCandidate {
+		return nil, creative.ErrCreativeExecutionPending
 	}
 	if session.terminalErr == nil {
 		session.terminalErr = creative.ClassifyCreativeUpstreamFailure(
@@ -206,6 +226,7 @@ func (s *runSession) SelectGeneration(ctx context.Context, excluded map[int64]st
 			if !sel.Acquired {
 				// Skip temporarily saturated providers during failover so an idle
 				// sibling provider or alternate platform in the group can serve now.
+				s.sawSaturatedCandidate = true
 				localExcluded[providerID] = struct{}{}
 				continue
 			}
@@ -388,7 +409,9 @@ func (s *runSession) StopGeneration429(_ gatewaymedia.GenerationSelection, statu
 }
 
 // GenerationClientGone reports whether the worker lease context has cancelled.
-func (s *runSession) GenerationClientGone() bool { return false }
+func (s *runSession) GenerationClientGone() bool {
+	return s.ctx != nil && s.ctx.Err() != nil
+}
 
 // ObserveGeneration captures routing elapsed latency across RunImages phases.
 func (s *runSession) ObserveGeneration(event gatewaymedia.GenerationEvent) {
@@ -416,17 +439,8 @@ func (s *runSession) EndGeneration(failure gatewaymedia.GenerationFailure) {
 		)
 		return
 	}
-	if failure.Err != nil {
-		s.terminalErr = creative.ClassifyCreativeUpstreamFailure(
-			http.StatusServiceUnavailable,
-			creative.CreativeErrorCodeUpstreamUnavailable,
-			"",
-			failure.Err.Error(),
-			s.payload.Prompt,
-			true,
-		)
-		return
-	}
+	// Omit raw internal scheduler or database errors when no upstream exchange
+	// ran so persisted public task diagnostics never expose infrastructure details.
 	s.terminalErr = creative.ClassifyCreativeUpstreamFailure(
 		http.StatusServiceUnavailable,
 		creative.CreativeErrorCodeUpstreamUnavailable,
@@ -576,6 +590,18 @@ func (s *runSession) supportsCandidateRoute(
 	if s.payload.OutputCompression != nil && target.Record.Platform != capability.PlatformOpenAI {
 		return false
 	}
+	if explicitFormat := strings.ToLower(strings.TrimSpace(s.payload.OutputFormat)); explicitFormat != "" && explicitFormat != "png" && target.Record.Platform != capability.PlatformOpenAI {
+		return false
+	}
+	if s.payload.InputFidelity != "" && target.Record.Platform != capability.PlatformOpenAI {
+		return false
+	}
+	if s.payload.Style != "" && target.Record.Platform != capability.PlatformOpenAI {
+		return false
+	}
+	if bg := strings.TrimSpace(s.payload.Background); bg != "" && !strings.EqualFold(bg, "auto") && target.Record.Platform != capability.PlatformOpenAI {
+		return false
+	}
 	if s.runner.Deps.Attributes == nil {
 		return true
 	}
@@ -598,6 +624,52 @@ func (s *runSession) supportsCandidateRoute(
 			return false
 		}
 		if media.MaxReferenceImages != nil && len(s.payload.Sources) > *media.MaxReferenceImages {
+			return false
+		}
+		if s.run.Platform == target.Record.Platform {
+			imageSize := s.payload.ImageSize
+			if imageSize == "" {
+				imageSize = s.run.ImageSize
+			}
+			if !creative.ExecutionRouteSupportsImageSize(media, imageSize) {
+				return false
+			}
+			if s.payload.AspectRatio != "" && media.AspectRatios != nil && !slices.Contains(media.AspectRatios, s.payload.AspectRatio) {
+				return false
+			}
+		}
+		if explicitFormat := strings.ToLower(strings.TrimSpace(s.payload.OutputFormat)); explicitFormat != "" && explicitFormat != "png" {
+			if media.OutputFormats != nil && !slices.Contains(media.OutputFormats, explicitFormat) {
+				return false
+			}
+		}
+		if s.payload.OutputCompression != nil && media.OutputCompression != nil && !*media.OutputCompression {
+			return false
+		}
+		if s.payload.InputFidelity != "" {
+			if (media.InputFidelity != nil && !*media.InputFidelity) || (media.InputFidelities != nil && !slices.Contains(media.InputFidelities, s.payload.InputFidelity)) {
+				return false
+			}
+		}
+		if s.payload.Style != "" && media.Styles != nil && !slices.Contains(media.Styles, s.payload.Style) {
+			return false
+		}
+		if bg := strings.TrimSpace(s.payload.Background); bg != "" && !strings.EqualFold(bg, "auto") {
+			if media.BackgroundOptions != nil && !slices.Contains(media.BackgroundOptions, bg) {
+				return false
+			}
+		}
+		if q := strings.TrimSpace(s.payload.Quality); q != "" && !strings.EqualFold(q, "auto") {
+			if media.Qualities != nil && !slices.Contains(media.Qualities, q) {
+				return false
+			}
+			if target.Record.Platform != capability.PlatformOpenAI && len(media.Qualities) == 0 {
+				return false
+			}
+		}
+	}
+	if s.payload.ThinkingLevel != "" {
+		if supported := resolved.Attributes.EffortSupport(s.payload.ThinkingLevel); supported != nil && !*supported {
 			return false
 		}
 	}

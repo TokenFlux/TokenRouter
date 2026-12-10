@@ -107,8 +107,9 @@ type CreativeRunTokenUsagePublic struct {
 	ImageCacheReadTokens int `json:"image_cache_read_tokens,omitempty"` // image-modality cached subset
 }
 
-// NormalizeCreativePricingMode returns token, per_request, or image, defaulting
-// empty or unrecognized mode strings to image for historical rows.
+// NormalizeCreativePricingMode canonicalizes trimmed pricing mode tokens into
+// token, per_request, or image. Empty or unrecognized mode strings default to
+// image so historical rows constructed before token billing remain valid.
 func NormalizeCreativePricingMode(mode string) string {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case CreativePricingModeToken:
@@ -132,7 +133,9 @@ func (u CreativeTokenUsage) HasPositiveTokens() bool {
 }
 
 // ToPublic scales unmultiplied base rates by groupRateMultiplier (and token
-// PeakMultiplier when active) into the browser-facing pricing summary.
+// PeakMultiplier when active) into the browser-facing pricing summary. Negative
+// multipliers clamp to zero, and absent image-modality token rates inherit
+// their corresponding aggregate text input or output rate.
 func (q CreativeModelPricingQuote) ToPublic(groupRateMultiplier float64) *CreativeModelPricingPublic {
 	rate := math.Max(groupRateMultiplier, 0)
 	mode := NormalizeCreativePricingMode(q.Mode)
@@ -218,7 +221,8 @@ func EstimateCreativeTokens(input CreativeTokenEstimateInput, reserveUpperBound 
 
 // EstimateCreativeTokenBaseCostUSD calculates the unmultiplied base USD cost
 // of six-bucket multimodal token usage using the same subset subtraction rules
-// as billing/pricing.ComputeTokenBreakdown.
+// as billing/pricing.ComputeTokenBreakdown. Nil rate pointers return zero, and
+// negative or over-reported modality subset counts clamp safely within totals.
 func EstimateCreativeTokenBaseCostUSD(rates *CreativeTokenPricingRates, usage CreativeTokenUsage) float64 {
 	if rates == nil {
 		return 0

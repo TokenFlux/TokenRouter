@@ -591,7 +591,12 @@ function paramTags(run: CreativeRun): ParamTag[] {
   }
   push('operation', t(`creative.operations.${run.operation}`, run.operation))
   push('group', params?.groupName, t('creative.history.params.group'))
-  push('size', params?.imageSize || run.image_size, t('creative.history.params.size'))
+  const sizeValue = params?.imageSize || run.image_size
+  push(
+    'size',
+    sizeValue?.toLowerCase() === 'auto' ? t('creative.composer.autoSize') : sizeValue,
+    t('creative.history.params.size'),
+  )
   const activeFormat = (run.output_format || params?.outputFormat || '').toLowerCase()
   if (activeFormat === 'gif') {
     push('format', 'GIF', t('creative.panel.outputFormat'))
@@ -787,12 +792,17 @@ function downloadOutput(runId: string, outputIndex: number, mimeType?: string): 
 
 /**
  * hasDeliverableOutputs reports whether a run has output records that should
- * render as image tiles rather than a failure diagnostic card.
+ * render as image tiles rather than a failure diagnostic card. Expired
+ * result_lost runs render tiles only when a local cached Blob survived in
+ * IndexedDB; otherwise they fall through to the RESULT_EXPIRED diagnostic card.
  */
 function hasDeliverableOutputs(run: CreativeRun): boolean {
   const outputs = run.outputs
   if (!Array.isArray(outputs) || outputs.length === 0) return false
-  if (run.status !== 'failed' && run.status !== 'result_lost') return true
+  if (run.status === 'result_lost') {
+    return outputs.some((output) => Boolean(assetFor(run.id, output.output_index)))
+  }
+  if (run.status !== 'failed') return true
   return outputs.some((output) => output.status === 'succeeded' || output.status === 'acked')
 }
 

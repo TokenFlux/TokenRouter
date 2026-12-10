@@ -54,6 +54,7 @@ const SERVER_FALLBACK_DIAGNOSTIC_MESSAGES: ReadonlySet<string> = new Set([
   'The upstream service returned an incomplete or unreadable image payload. Held quota has been released.',
   'The upstream image service is temporarily unavailable. Held quota has been released.',
   'transient output expired before client acknowledgment',
+  'transient result expired or worker lost before client acknowledgment',
 ])
 
 /**
@@ -78,8 +79,16 @@ export function resolveEffectiveDiagnosticCode(
   ) {
     return 'CONTENT_POLICY_BLOCKED'
   }
+  if (
+    status === 'result_lost' ||
+    code === 'DELIVERY_LOST' ||
+    code === 'RESULT_LOST' ||
+    code === 'DELIVERY_PENDING'
+  ) {
+    return 'RESULT_EXPIRED'
+  }
   if (code) return code
-  return status === 'result_lost' ? 'RESULT_EXPIRED' : ''
+  return ''
 }
 
 /**
@@ -296,11 +305,21 @@ export function resolvePixelPresetChoices(
     return option.image_sizes ?? []
   }
   if (mode === 'custom_dimensions') {
-    if (option.pixel_sizes && option.pixel_sizes.length > 0) return option.pixel_sizes
     const spec = normalizeCustomSizeSpec(option.custom_size)
-    return spec.allow_auto
-      ? ['auto', ...DEFAULT_CUSTOM_QUICK_PRESETS]
-      : [...DEFAULT_CUSTOM_QUICK_PRESETS]
+    const rawPresets =
+      option.pixel_sizes && option.pixel_sizes.length > 0
+        ? option.pixel_sizes
+        : spec.allow_auto
+          ? ['auto', ...DEFAULT_CUSTOM_QUICK_PRESETS]
+          : [...DEFAULT_CUSTOM_QUICK_PRESETS]
+    return rawPresets.filter((choice) => {
+      if (choice.toLowerCase() === 'auto') {
+        return spec.allow_auto
+      }
+      const parsed = parsePixelDimensions(choice)
+      if (!parsed) return false
+      return validateCustomDimensions(parsed.width, parsed.height, spec).valid
+    })
   }
   return []
 }
@@ -601,7 +620,7 @@ export function estimateCreativeTokenBuckets(
 ): CreativeTokenBucketEstimate {
   const modelName = normalizeModelFamily(input.option?.model ?? '')
   const textTokens = estimatePromptTextTokens(input.prompt)
-  let refCount = Math.max(0, input.referenceCount)
+  let refCount = input.operation === 'generate' ? 0 : Math.max(0, input.referenceCount)
   if ((input.operation === 'edit' || input.operation === 'inpaint') && refCount === 0) {
     refCount = 1
   }

@@ -2608,9 +2608,9 @@ describe('admin SettingsView payment visible method controls', () => {
     )
   })
 
-  // Creative model rows display "model / group_name" labels (avoiding blank
-  // trailing slashes on mixed-platform groups) and support row reordering before
-  // submitting the updated display order.
+  // Creative model rows display "model / group_name" labels to avoid blank
+  // trailing slashes on mixed-platform groups. Reordering rows in the settings
+  // editor must persist the updated display sequence on save.
   it('formats creative model options with group names and persists reordered rows', async () => {
     getSettings.mockResolvedValue({
       ...baseSettingsResponse,

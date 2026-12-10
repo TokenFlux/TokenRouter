@@ -75,7 +75,7 @@ type Funding struct {
 	// ResolveProviderQuota optionally returns the executing provider's billing
 	// type and upstream USD quota charge so Capture increments API-key and
 	// Bedrock provider spending limits in the same SQL transaction.
-	ResolveProviderQuota func(ctx context.Context, run *CreativeRun, actualBaseUSD float64) (string, float64) // optional provider quota resolver
+	ResolveProviderQuota func(ctx context.Context, run *CreativeRun, actualBaseUSD float64, successCount int) (string, float64) // optional provider quota resolver
 }
 
 // CreativeHoldRequestID returns the stable reservation identifier for runID
@@ -284,8 +284,8 @@ func (funding Funding) Capture(ctx context.Context, run *CreativeRun, successCou
 			cmd.OveragePolicy = billing.TaskOverageChargeBalance
 		}
 	}
-	if funding.ResolveProviderQuota != nil && run.ProviderID != nil && *run.ProviderID > 0 {
-		providerType, quotaCost := funding.ResolveProviderQuota(ctx, run, actualBase)
+	if successCount > 0 && funding.ResolveProviderQuota != nil && run.ProviderID != nil && *run.ProviderID > 0 {
+		providerType, quotaCost := funding.ResolveProviderQuota(ctx, run, actualBase, successCount)
 		cmd.ProviderID = *run.ProviderID
 		cmd.ProviderType = providerType
 		cmd.ProviderQuotaCost = quotaCost

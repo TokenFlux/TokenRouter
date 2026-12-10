@@ -256,9 +256,14 @@ export function useFeaturesSettings(form: FeaturesSettingsForm, activeTab: Ref<S
         .map((item) => creativeModelSettingKey(item)),
     )
     const currentKey = current ? creativeModelSettingKey(current) : ''
-    const options = creativeModelCandidateOptions.value.filter(
+    const filtered = creativeModelCandidateOptions.value.filter(
       (option) => option.kind === 'group' || option.value === currentKey || !used.has(option.value),
     )
+    const options = filtered.filter((option, idx) => {
+      if (option.kind !== 'group') return true
+      const next = filtered[idx + 1]
+      return Boolean(next && next.kind !== 'group')
+    })
     if (
       current &&
       !creativeModelCandidates.value.some(
@@ -267,9 +272,13 @@ export function useFeaturesSettings(form: FeaturesSettingsForm, activeTab: Ref<S
     ) {
       // Keep an unavailable current pair visible as a disabled choice so the
       // administrator can identify the stored selection before deciding to replace it.
+      const knownGroupName = creativeModelCandidates.value.find(
+        (candidate) => candidate.group_id === current.group_id && candidate.group_name,
+      )?.group_name
+      const groupDisplay = knownGroupName || `#${current.group_id}`
       options.unshift({
         value: currentKey,
-        label: `${current.model} / #${current.group_id} (${t('admin.settings.features.creative.modelSettings.unavailable')})`,
+        label: `${current.model} / ${groupDisplay} (${t('admin.settings.features.creative.modelSettings.unavailable')})`,
         kind: 'stale',
         disabled: true,
       })

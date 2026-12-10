@@ -11,6 +11,7 @@ import {
   resolveEffectiveDiagnosticCode,
   resolveEffectivePricingMode,
   resolveEffectiveSizeMode,
+  resolvePixelPresetChoices,
   snapDimensionToStep,
   validateCustomDimensions,
 } from '@/utils/creativePricingAndGeometry'
@@ -128,7 +129,8 @@ describe('creativePricingAndGeometry', () => {
 
   /**
    * Server fallback diagnostic strings and supplier-branded moderation templates
-   * duplicate localized category hints, whereas specific model messages must stay visible.
+   * duplicate localized category hints in the UI. Normalization must reclassify
+   * generic safety prose and delivery expiry codes while keeping distinct model messages.
    */
   it('normalizes legacy moderation diagnostic codes and hides redundant server fallback prose', () => {
     const adobeSafetyMsg =
@@ -150,6 +152,19 @@ describe('creativePricingAndGeometry', () => {
       formatCreativeDiagnosticDetail(
         'RESULT_EXPIRED',
         'transient output expired before client acknowledgment',
+      ),
+    ).toBe('')
+    expect(
+      resolveEffectiveDiagnosticCode(
+        'DELIVERY_LOST',
+        'transient result expired or worker lost before client acknowledgment',
+        'result_lost',
+      ),
+    ).toBe('RESULT_EXPIRED')
+    expect(
+      formatCreativeDiagnosticDetail(
+        'RESULT_EXPIRED',
+        'transient result expired or worker lost before client acknowledgment',
       ),
     ).toBe('')
     expect(
@@ -248,5 +263,28 @@ describe('creativePricingAndGeometry', () => {
       false,
     )
     expect(banana3Buckets.imageOutputTokens).toBe(3780)
+
+    // generate mode ignores canvas referenceCount, and custom_size bounds filter quick presets.
+    const generateWithSelectedCanvas = estimateCreativeTokenBuckets(
+      { ...baseInput, operation: 'generate', referenceCount: 4 },
+      false,
+    )
+    expect(generateWithSelectedCanvas.imageInputTokens).toBe(0)
+
+    const narrowedModel = makeTokenModel({
+      pixel_sizes: ['auto', '1024x1024', '2048x1152', '3840x2160'],
+      custom_size: {
+        allow_auto: false,
+        step: 16,
+        min_width: 480,
+        max_width: 2048,
+        min_height: 480,
+        max_height: 3840,
+        min_pixels: 655360,
+        max_pixels: 8294400,
+        max_aspect_ratio: 3,
+      },
+    })
+    expect(resolvePixelPresetChoices(narrowedModel)).toEqual(['1024x1024', '2048x1152'])
   })
 })

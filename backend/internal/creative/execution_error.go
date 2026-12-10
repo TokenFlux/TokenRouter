@@ -40,22 +40,22 @@ const (
 	CreativeErrorCodeInvalidImageOutput   = "INVALID_IMAGE_OUTPUT"            // generated payload contained missing or undecodable image bytes
 
 	maxCreativeDiagnosticRunes = 280 // maximum persisted diagnostic message length in runes
-	minPromptFragmentRunes     = 8   // minimum split clause length stripped as an echoed prompt fragment
-	promptSlidingWindowRunes   = 12  // sliding rune window length stripped when upstream echoes unpunctuated substrings
+	minPromptFragmentRunes     = 4   // minimum split clause length stripped as an echoed prompt fragment
+	promptSlidingWindowRunes   = 10  // sliding rune window length stripped when upstream echoes unpunctuated substrings
 )
 
 var (
-	// diagnosticURLPattern matches HTTP and HTTPS URLs so upstream hostnames,
-	// proxy addresses, and signed query strings never reach persisted error text.
-	diagnosticURLPattern = regexp.MustCompile(`(?i)https?://[^\s"'<>()]+`)
-	// diagnosticBearerPattern masks bearer and sk-style API tokens appearing
-	// outside structured key/value pairs.
-	diagnosticBearerPattern = regexp.MustCompile(`(?i)\b(?:bearer\s+[A-Za-z0-9._~+/=-]{8,}|sk-[A-Za-z0-9_-]{12,})\b`)
+	// diagnosticURLPattern matches HTTP, HTTPS, and SOCKS5 proxy URLs so upstream
+	// hostnames, proxy credentials, and signed query strings never reach persisted error text.
+	diagnosticURLPattern = regexp.MustCompile(`(?i)(?:https?|socks5h?)://[^\s"'<>()]+`)
+	// diagnosticBearerPattern masks bearer, sk-style, and xai-style API tokens
+	// appearing outside structured key/value pairs.
+	diagnosticBearerPattern = regexp.MustCompile(`(?i)\b(?:bearer\s+[A-Za-z0-9._~+/=-]{8,}|(?:sk|xai)-[A-Za-z0-9_-]{12,})\b`)
 	// diagnosticCloudProjectPattern masks Google Cloud project paths and Azure
 	// subscription identifiers in upstream error descriptions.
 	diagnosticCloudProjectPattern = regexp.MustCompile(`(?i)\b(?:projects/[A-Za-z0-9_.:-]+|subscriptions/[0-9a-f]{8}-[0-9a-f-]{27})\b`)
-	// diagnosticIPPortPattern masks literal IPv4 endpoint addresses and ports.
-	diagnosticIPPortPattern = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b`)
+	// diagnosticIPPortPattern masks literal IPv4 and bracketed IPv6 endpoint addresses and ports.
+	diagnosticIPPortPattern = regexp.MustCompile(`(?:\[[0-9a-fA-F:]+\]:\d{1,5}|\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b)`)
 )
 
 // CreativeUpstreamError describes an upstream execution failure, its public
@@ -347,9 +347,10 @@ func DefaultCreativeErrorMessage(code string, statusCode int) string {
 	}
 }
 
-// SanitizeCreativeDiagnosticMessage strips HTML/JSON blobs, credentials, URLs,
-// host literals, cloud project paths, and any echoed user prompt substrings,
-// returning at most 280 clean UTF-8 runes suitable for PostgreSQL persistence.
+// SanitizeCreativeDiagnosticMessage strips HTML or JSON dumps, credentials,
+// URLs, host literals, cloud project paths, and echoed user prompt substrings
+// from rawMessage. Blank inputs or messages reduced entirely to redaction
+// placeholders return empty text, and surviving text is capped at 280 runes.
 func SanitizeCreativeDiagnosticMessage(rawMessage, prompt string) string {
 	trimmed := strings.TrimSpace(strings.ToValidUTF8(rawMessage, ""))
 	if trimmed == "" {
@@ -366,6 +367,7 @@ func SanitizeCreativeDiagnosticMessage(rawMessage, prompt string) string {
 	cleaned = diagnosticCloudProjectPattern.ReplaceAllString(cleaned, "[project]")
 	cleaned = diagnosticIPPortPattern.ReplaceAllString(cleaned, "[host]")
 
+	cleaned = collapseDiagnosticWhitespace(cleaned)
 	cleaned = stripPromptEchoes(cleaned, prompt)
 	cleaned = collapseDiagnosticWhitespace(cleaned)
 	if cleaned == "" || cleaned == "[prompt]" || cleaned == "[url]" || cleaned == "[redacted]" {
@@ -396,15 +398,16 @@ func looksLikeRawMarkupOrTrace(value string) bool {
 }
 
 // stripPromptEchoes replaces case-insensitive occurrences of the user's prompt,
-// its punctuated clauses, and 12-rune sliding windows with [prompt] so echoed
-// prompt content is never persisted in PostgreSQL or Ops error records.
+// its punctuated clauses, and sliding rune windows with [prompt]. Blank prompts
+// or messages return message unchanged, and adjacent placeholders collapse into
+// a single [prompt] marker.
 func stripPromptEchoes(message, prompt string) string {
 	trimmedPrompt := strings.TrimSpace(strings.ToValidUTF8(prompt, ""))
 	if trimmedPrompt == "" || message == "" {
 		return message
 	}
-
-	candidates := collectPromptEchoCandidates(trimmedPrompt)
+	normalizedPrompt := collapseDiagnosticWhitespace(trimmedPrompt)
+	candidates := collectPromptEchoCandidates(trimmedPrompt, normalizedPrompt)
 	out := message
 	for _, candidate := range candidates {
 		out = replaceCaseInsensitiveLiteral(out, candidate, "[prompt]")
@@ -418,14 +421,16 @@ func stripPromptEchoes(message, prompt string) string {
 	return out
 }
 
-// collectPromptEchoCandidates extracts the full prompt, punctuated clauses of
-// at least eight runes, and twelve-rune sliding windows ordered longest first.
-func collectPromptEchoCandidates(prompt string) []string {
+// collectPromptEchoCandidates extracts the full prompt, whitespace-collapsed
+// prompt, punctuated clauses of at least four runes, and ten-rune sliding
+// windows. Candidates are deduplicated case-insensitively and sorted longest
+// first so full-prompt matches replace text before shorter fragments run.
+func collectPromptEchoCandidates(rawPrompt, collapsedPrompt string) []string {
 	seen := make(map[string]struct{})
 	var candidates []string
-	add := func(s string) {
+	addWithMin := func(s string, minRunes int) {
 		s = strings.TrimSpace(s)
-		if utf8.RuneCountInString(s) < 3 {
+		if utf8.RuneCountInString(s) < minRunes {
 			return
 		}
 		key := strings.ToLower(s)
@@ -436,35 +441,35 @@ func collectPromptEchoCandidates(prompt string) []string {
 		candidates = append(candidates, s)
 	}
 
-	// Always include the complete trimmed prompt when it has at least three runes.
-	add(prompt)
+	// Scrub the complete user prompt even when it is a 2-rune CJK term.
+	addWithMin(rawPrompt, 2)
+	addWithMin(collapsedPrompt, 2)
 
 	// Split on common ASCII and CJK sentence/quote delimiters to catch partial echoes.
-	clauses := strings.FieldsFunc(prompt, func(r rune) bool {
-		switch r {
-		case '\n', '\r', ',', '.', ';', ':', '!', '?', '"', '\'', '(', ')', '[', ']',
-			'，', '。', '；', '：', '！', '？', '“', '”', '‘', '’', '（', '）', '、':
-			return true
-		default:
-			return false
-		}
-	})
-	for _, clause := range clauses {
-		trimmed := strings.TrimSpace(clause)
-		if utf8.RuneCountInString(trimmed) >= minPromptFragmentRunes {
-			add(trimmed)
+	for _, source := range []string{rawPrompt, collapsedPrompt} {
+		clauses := strings.FieldsFunc(source, func(r rune) bool {
+			switch r {
+			case '\n', '\r', ',', '.', ';', ':', '!', '?', '"', '\'', '(', ')', '[', ']',
+				'，', '。', '；', '：', '！', '？', '“', '”', '‘', '’', '（', '）', '、':
+				return true
+			default:
+				return false
+			}
+		})
+		for _, clause := range clauses {
+			addWithMin(collapseDiagnosticWhitespace(clause), minPromptFragmentRunes)
 		}
 	}
 
-	// Add sliding rune windows so unpunctuated prompt excerpts quoted by an
-	// upstream error message are also scrubbed reliably.
-	runes := []rune(prompt)
+	// Add sliding rune windows over whitespace-collapsed text so unpunctuated or
+	// multi-line prompt excerpts flattened by upstream error messages are scrubbed.
+	runes := []rune(collapsedPrompt)
 	if len(runes) >= promptSlidingWindowRunes {
 		step := promptSlidingWindowRunes / 2
 		for start := 0; start+promptSlidingWindowRunes <= len(runes); start += step {
-			add(string(runes[start : start+promptSlidingWindowRunes]))
+			addWithMin(string(runes[start:start+promptSlidingWindowRunes]), 3)
 		}
-		add(string(runes[len(runes)-promptSlidingWindowRunes:]))
+		addWithMin(string(runes[len(runes)-promptSlidingWindowRunes:]), 3)
 	}
 
 	sort.Slice(candidates, func(i, j int) bool {
@@ -474,7 +479,9 @@ func collectPromptEchoCandidates(prompt string) []string {
 }
 
 // replaceCaseInsensitiveLiteral replaces every case-folded match of needle in
-// text with replacement without compiling user text as a regular expression.
+// text with replacement without compiling user text into an unescaped pattern.
+// Empty inputs return text unchanged, and Unicode case-folding length changes
+// fall back to a quoted literal regular expression.
 func replaceCaseInsensitiveLiteral(text, needle, replacement string) string {
 	if needle == "" || text == "" {
 		return text
@@ -528,7 +535,8 @@ func collapseDiagnosticWhitespace(value string) string {
 }
 
 // truncateDiagnosticRunes bounds value to maxRunes Unicode code points and
-// appends an ASCII ellipsis when truncated.
+// appends an ASCII ellipsis when truncated beyond three runes. Nonpositive
+// maxRunes returns empty text, and shorter strings return unchanged.
 func truncateDiagnosticRunes(value string, maxRunes int) string {
 	if maxRunes <= 0 {
 		return ""

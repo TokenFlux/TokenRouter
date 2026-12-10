@@ -187,6 +187,8 @@ export interface CreativeRunOutput {
   output_index: number // Zero-based output index.
   status: CreativeOutputStatus // Current server-reported status.
   mime_type?: string // Content MIME type.
+  width?: number // Decoded output pixel width.
+  height?: number // Decoded output pixel height.
   byte_size?: number // Content length bytes.
   /**
    * The server reports an upper expiry time for transient bytes; acknowledgment

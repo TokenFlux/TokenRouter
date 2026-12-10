@@ -596,9 +596,10 @@ func (s *Public) SaveRunTransient(ctx context.Context, run *CreativeRun, validat
 	return nil
 }
 
-// ResolveModelPricingQuote resolves the group/model pricing mode and base rates
-// through ModelPricing when configured, or falls back to ImageUnitPrice across
-// declared imageSizes for legacy fixtures.
+// ResolveModelPricingQuote resolves the group and model pricing mode and base
+// rates through ModelPricing when configured, or falls back to ImageUnitPrice
+// across declared imageSizes for legacy fixtures. Nil receivers, nil groups, or
+// unpriced models return a zero quote and false.
 func (s *Public) ResolveModelPricingQuote(ctx context.Context, group *GroupView, billingModel string, imageSizes []string) (CreativeModelPricingQuote, bool) {
 	if s == nil || group == nil {
 		return CreativeModelPricingQuote{}, false
@@ -739,9 +740,9 @@ func (s *Public) ResolveCreativePricing(ctx context.Context, userID int64, valid
 }
 
 // lookupCreativeImageUnitPrice resolves the per-image base USD price for size
-// against quote.ImagePrices, checking exact spelling first, then the normalized
-// canonical image billing tier (with 512 falling back to 1K), before calling
-// s.ImageUnitPrice or using quote.UnitPrice.
+// against quote.ImagePrices. Exact size spellings take precedence over the
+// normalized canonical image billing tier (with 512 falling back to 1K), and
+// unmatched entries consult s.ImageUnitPrice before returning quote.UnitPrice.
 func lookupCreativeImageUnitPrice(ctx context.Context, s *Public, group *GroupView, pricingModel, size string, quote CreativeModelPricingQuote) float64 {
 	trimmed := strings.TrimSpace(size)
 	if len(quote.ImagePrices) > 0 {

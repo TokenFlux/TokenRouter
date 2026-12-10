@@ -195,7 +195,7 @@ describe('推理与媒体参数', () => {
       },
     })
 
-    // Edit min_pixels inside the expanded custom_size subpanel.
+    // Edit min_pixels and disable allow_auto inside the expanded custom_size subpanel.
     const minPixelsLabel = wrapper
       .findAll('label')
       .find((label) => label.text().includes('admin.modelAttributes.customSizeFields.min_pixels'))!
@@ -204,6 +204,20 @@ describe('推理与媒体参数', () => {
       media: {
         image_operations: ['inpaint'],
         custom_size: { allow_auto: true, step: 16, min_pixels: 655360 },
+      },
+    })
+
+    const allowAutoSelect = wrapper
+      .findAllComponents({ name: 'Select' })
+      .find(
+        (select) =>
+          select.attributes('aria-label') === 'admin.modelAttributes.customSizeFields.allow_auto',
+      )!
+    allowAutoSelect.vm.$emit('update:modelValue', 'false')
+    expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual({
+      media: {
+        image_operations: ['inpaint'],
+        custom_size: { allow_auto: false, step: 16 },
       },
     })
 
