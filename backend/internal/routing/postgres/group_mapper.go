@@ -44,6 +44,7 @@ func GroupFromEnt(g *dbent.Group) *routing.Group {
 		AllowBatchImageGeneration:       g.AllowBatchImageGeneration,
 		RoutingPolicy:                   routingPolicy,
 		ClaudeCodeOnly:                  g.ClaudeCodeOnly,
+		ClaudeCodeAllowedClients:        g.ClaudeCodeAllowedClients,
 		FallbackGroupID:                 g.FallbackGroupID,
 		FallbackGroupIDOnInvalidRequest: g.FallbackGroupIDOnInvalidRequest,
 		UnavailableFallbackGroupID:      g.UnavailableFallbackGroupID,

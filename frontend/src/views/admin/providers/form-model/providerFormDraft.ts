@@ -1,13 +1,15 @@
 import { ref, reactive } from 'vue'
 import { readImageStreamModes } from '@/components/provider/form/imageStreamModes'
 import type { ProtocolID } from '@/api/protocols.types'
-import type {
-  Provider,
-  ProviderPlatform,
-  ProviderType,
-  OpenAICompactMode,
-  OpenAIOAuthClientPolicy,
-  UpstreamUsageAdapter,
+import {
+  ALL_CLAUDE_CODE_CLIENT_TYPES,
+  type ClaudeCodeClientType,
+  type Provider,
+  type ProviderPlatform,
+  type ProviderType,
+  type OpenAICompactMode,
+  type OpenAIOAuthClientPolicy,
+  type UpstreamUsageAdapter,
 } from '@/api/admin/providers.types'
 import type { TempUnschedRuleForm } from '@/components/provider/TempUnschedRulesEditor.vue'
 import type { ModelMappingRow } from '@/utils/modelMappingRules'
@@ -44,6 +46,24 @@ export const GROK_CLIENT_TOOL_CACHE_EXTRA_KEY = 'grok_client_tool_cache_enabled'
 // PROVIDER_SCHEDULING_THRESHOLD_CREDENTIAL_KEY identifies the optional per-provider
 // saturation threshold stored inside supported provider credentials.
 export const PROVIDER_SCHEDULING_THRESHOLD_CREDENTIAL_KEY = 'provider_scheduling_threshold'
+
+// CLAUDE_CODE_ONLY_EXTRA_KEY and CLAUDE_CODE_ALLOWED_CLIENTS_EXTRA_KEY identify
+// provider-level official Claude Code client restriction settings in provider Extra.
+export const CLAUDE_CODE_ONLY_EXTRA_KEY = 'claude_code_only'
+export const CLAUDE_CODE_ALLOWED_CLIENTS_EXTRA_KEY = 'claude_code_allowed_clients'
+
+// supportsClaudeCodeClientRestriction reports whether a provider with the given
+// platform, credential type, and effective upstream protocols can enforce
+// official Claude Code client filtering.
+export function supportsClaudeCodeClientRestriction(
+  platform: ProviderPlatform | undefined,
+  type: ProviderType | undefined,
+  effectiveProtocols?: readonly string[] | null,
+): boolean {
+  if (!platform || !type) return false
+  if (platform === 'anthropic') return true
+  return type === 'apikey' && Boolean(effectiveProtocols?.includes('anthropic_messages'))
+}
 
 // GeminiProviderType distinguishes Google's hosted endpoint from an administrator relay.
 export type GeminiProviderType = 'official' | 'third_party'
@@ -197,6 +217,8 @@ export function createProviderFormDraft(mode: ProviderFormMode = 'edit') {
     anthropicPassthroughEnabled: ref(false), // Anthropic direct forwarding switch.
     anthropicAPIKeyAuthScheme: ref<AnthropicAPIKeyAuthScheme>('x_api_key'), // Anthropic API authentication scheme.
     webSearchEmulationMode: ref('default'), // Provider web search override.
+    claudeCodeOnlyEnabled: ref(false), // Official Claude Code client restriction switch.
+    claudeCodeAllowedClients: ref<ClaudeCodeClientType[]>([...ALL_CLAUDE_CODE_CLIENT_TYPES]), // Permitted official Claude Code client surfaces.
     editQuotaLimit: ref<number | null>(null), // Total quota limit USD.
     editQuotaDailyLimit: ref<number | null>(null), // Daily quota limit USD.
     editQuotaWeeklyLimit: ref<number | null>(null), // Weekly quota limit USD.
@@ -387,6 +409,8 @@ export function resetPlatformScopedDraft(
   draft.headerOverrideEnabled.value = false
   draft.headerOverrideRows.value = []
   draft.upstreamRequestIdHeader.value = ''
+  draft.claudeCodeOnlyEnabled.value = false
+  draft.claudeCodeAllowedClients.value = [...ALL_CLAUDE_CODE_CLIENT_TYPES]
   draft.grokOAuthCustomBaseUrlEnabled.value = false
   draft.grokOAuthBaseUrl.value = ''
   draft.grokClientToolCacheEnabled.value = true
@@ -445,6 +469,8 @@ export function resetProviderFormDraft(
   draft.anthropicPassthroughEnabled.value = false
   draft.anthropicAPIKeyAuthScheme.value = 'x_api_key'
   draft.webSearchEmulationMode.value = 'default'
+  draft.claudeCodeOnlyEnabled.value = false
+  draft.claudeCodeAllowedClients.value = [...ALL_CLAUDE_CODE_CLIENT_TYPES]
   resetAnthropicOAuthControlDraft(draft)
   resetPlatformScopedDraft(draft, 'anthropic', resetQuotaNotify)
   draft.form.concurrency = mode === 'create' ? 10 : 1

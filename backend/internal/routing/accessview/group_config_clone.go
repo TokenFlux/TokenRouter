@@ -33,6 +33,7 @@ func CloneGroupConfig(g *GroupConfig) *GroupConfig {
 		out.ModelProtocols[model] = slices.Clone(protocols)
 	}
 	out.RoutingPolicy = g.RoutingPolicy.Clone()
+	out.ClaudeCodeAllowedClients = slices.Clone(g.ClaudeCodeAllowedClients)
 
 	out.FallbackGroupID = cloneGroupPointer(g.FallbackGroupID)
 	out.FallbackGroupIDOnInvalidRequest = cloneGroupPointer(g.FallbackGroupIDOnInvalidRequest)

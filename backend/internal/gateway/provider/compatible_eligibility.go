@@ -70,6 +70,11 @@ func CompatibleEligibilityReason(ctx context.Context, provider *ExecutionProvide
 	if platform != "" && provider.Record.Platform != platform {
 		return "platform_mismatch"
 	}
+	source, _ := requeststate.ClientProtocolFromContext(ctx)
+	if !requeststate.IsClaudeCodeRestrictionBypassed(ctx) &&
+		!provider.Record.AllowsClaudeCodeClient(source, requeststate.GetClaudeCodeClientType(ctx)) {
+		return "claude_code_client_required"
+	}
 	// Eligibility stages short-circuit for stable diagnostic ordering. A healthy
 	// record rejected by protocol or model policy uses this existing model-window reason.
 	if !ExecutionModelPolicy(provider).Schedulable(ctx, requestedModel) {

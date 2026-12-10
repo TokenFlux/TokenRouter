@@ -12,6 +12,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 // client_detection.go identifies Claude Code HTTP requests and records their
@@ -34,10 +35,12 @@ var claudeCodeValidator = clientmeta.NewClaudeCodeValidator()
 
 // ClientDetection contains the client identity result used by admission and platform policy checks.
 type ClientDetection struct {
-	// ClaudeCode records the format match, and Version is extracted only after
-	// that match. Rejected or missing request data therefore leaves both fields at their zero values.
-	ClaudeCode bool   // CLI format matched
-	Version    string // extracted CLI version
+	// ClaudeCode and ClientType record the format and surface match, and Version
+	// is extracted only after recognition succeeds. Rejected or missing request
+	// data leaves all three fields at their zero values.
+	ClaudeCode bool                          // CLI format matched
+	ClientType protocol.ClaudeCodeClientType // classified official launch surface
+	Version    string                        // extracted CLI version
 }
 
 // SetClaudeCodeClientContext stores client identity in the HTTP request context for later processing.
@@ -51,17 +54,32 @@ func SetClaudeCodeClientContext(c *gin.Context, body []byte, parsed *requeststat
 	}
 	probe, _ := requeststate.IsMaxTokensOneHaikuRequestFromContext(c.Request.Context())
 	result := DetectClaudeCodeRequest(c, body, parsed, probe)
-	ctx := requeststate.SetClaudeCodeClient(c.Request.Context(), result.ClaudeCode)
-	if result.ClaudeCode && result.Version != "" {
-		ctx = requeststate.SetClaudeCodeVersion(ctx, result.Version)
-	}
+	ctx := applyClaudeCodeDetection(c.Request.Context(), result)
 	c.Request = c.Request.WithContext(ctx)
 }
 
-// DetectClaudeCodeRequest detects Claude Code identity and version from request metadata.
+// applyClaudeCodeDetection writes the boolean classification and specific
+// launch surface together into execution hints, updating version when nonempty.
+func applyClaudeCodeDetection(ctx context.Context, result ClientDetection) context.Context {
+	if !result.ClaudeCode {
+		return requeststate.SetClaudeCodeClient(ctx, false)
+	}
+	if result.ClientType != "" {
+		ctx = requeststate.SetClaudeCodeClientType(ctx, result.ClientType)
+	} else {
+		ctx = requeststate.SetClaudeCodeClient(ctx, true)
+	}
+	if result.Version != "" {
+		ctx = requeststate.SetClaudeCodeVersion(ctx, result.Version)
+	}
+	return ctx
+}
+
+// DetectClaudeCodeRequest detects Claude Code identity, launch surface, and version from request metadata.
 // A nil context or request returns an empty detection, and an unmatched
-// User-Agent prevents body inspection. Non-Messages paths accept the matching
-// User-Agent immediately; Messages paths use the validator's payload and header rules.
+// User-Agent prevents body inspection. Non-Messages paths classify directly
+// from the matching User-Agent; Messages paths use the validator's payload,
+// header, and entrypoint-consistency rules.
 //
 // Existing parsed fields supply the Messages body map when available. Otherwise
 // JSON decoding contributes any usable map and its error is left for protocol
@@ -77,23 +95,26 @@ func DetectClaudeCodeRequest(c *gin.Context, body []byte, parsedReq *requeststat
 		return ClientDetection{}
 	}
 
-	isClaudeCode := false
-	if !strings.Contains(c.Request.URL.Path, "messages") {
-		// Model lists and other non-Messages entry paths can omit a Messages
-		// payload, so the matching CLI User-Agent supplies format identity on those routes.
-		isClaudeCode = true
-	} else {
+	var bodyMap map[string]any
+	if strings.Contains(c.Request.URL.Path, "messages") {
 		// For Messages, validate the body and headers after the user agent matches.
-		bodyMap := ClaudeCodeBodyMapFromParsedRequest(parsedReq)
+		bodyMap = ClaudeCodeBodyMapFromParsedRequest(parsedReq)
 		if bodyMap == nil && len(body) > 0 {
 			// Decode only when parsed fields are unavailable. The validator decides
 			// recognition from the resulting map, while protocol handling owns structural JSON errors.
 			_ = json.Unmarshal(body, &bodyMap)
 		}
-		isClaudeCode = claudeCodeValidator.Validate(clientmeta.ClaudeCodeValidationInput{Path: c.Request.URL.Path, UserAgent: ua, XApp: c.GetHeader("X-App"), AnthropicBeta: c.GetHeader("anthropic-beta"), AnthropicVersion: c.GetHeader("anthropic-version"), MaxTokensOneHaiku: probe}, bodyMap)
 	}
+	clientType, isClaudeCode := claudeCodeValidator.ClassifyRequest(clientmeta.ClaudeCodeValidationInput{
+		Path:              c.Request.URL.Path,
+		UserAgent:         ua,
+		XApp:              c.GetHeader("X-App"),
+		AnthropicBeta:     c.GetHeader("anthropic-beta"),
+		AnthropicVersion:  c.GetHeader("anthropic-version"),
+		MaxTokensOneHaiku: probe,
+	}, bodyMap)
 
-	result := ClientDetection{ClaudeCode: isClaudeCode}
+	result := ClientDetection{ClaudeCode: isClaudeCode, ClientType: clientType}
 	if isClaudeCode {
 		result.Version = claudeCodeValidator.ExtractVersion(ua)
 	}
@@ -155,8 +176,12 @@ func PrepareMessageClientContext(c *gin.Context, body []byte, bounds func(contex
 	ctx := requeststate.WithIsMaxTokensOneHaikuRequest(c.Request.Context(), probe)
 	c.Request = c.Request.WithContext(ctx)
 	detected := DetectClaudeCodeRequest(c, body, parsed, probe)
-	ctx = requeststate.SetClaudeCodeClient(ctx, detected.ClaudeCode)
-	ctx = requeststate.SetClaudeCodeVersion(ctx, detected.Version)
+	if detected.ClaudeCode {
+		ctx = applyClaudeCodeDetection(ctx, detected)
+	} else {
+		ctx = requeststate.SetClaudeCodeClient(ctx, false)
+		ctx = requeststate.SetClaudeCodeVersion(ctx, detected.Version)
+	}
 	ctx = requeststate.WithThinkingEnabled(ctx, parsed.ThinkingEnabled)
 	c.Request = c.Request.WithContext(ctx)
 	if detected.ClaudeCode && bounds != nil {

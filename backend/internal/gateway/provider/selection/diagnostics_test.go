@@ -832,3 +832,51 @@ func TestAdvancedSchedulerScoreDiagnosticService_V2IsolatesDegradedAndDefersStan
 	require.Equal(t, "standby_deferred", result.Detail.CandidatePool.Candidates[1].PoolState)
 	require.Equal(t, "degraded_probation", result.Detail.CandidatePool.Candidates[2].PoolState)
 }
+
+// TestAdvancedSchedulerScoreDiagnosticService_ClaudeCodeOnlyProviderRemainsEligible
+// evaluates static admin score diagnostics for a provider restricted to
+// Claude Code Desktop clients without an inbound HTTP client context.
+// Diagnostics must bypass request-time surface enforcement so the provider
+// stays eligible rather than appearing blocked by runtime or protocol filters.
+func TestAdvancedSchedulerScoreDiagnosticService_ClaudeCodeOnlyProviderRemainsEligible(t *testing.T) {
+	group := &routing.Group{
+		ID:               950,
+		Name:             "mixed-anthropic",
+		SchedulerType:    routing.GroupSchedulerTypeAdvanced,
+		AllowedProtocols: []capability.ProtocolID{capability.ProtocolAnthropicMessages},
+	}
+	target := &gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{
+			ID:           9501,
+			Name:         "desktop-only",
+			Platform:     capability.PlatformAnthropic,
+			Type:         capability.ProviderTypeOAuth,
+			Status:       billing.StatusActive,
+			Schedulable:  true,
+			Priority:     1,
+			LoadLocation: time.LoadLocation,
+			Credentials:  map[string]any{"model_whitelist": []string{"claude-sonnet-4-6"}},
+			Extra: map[string]any{
+				providercore.ClaudeCodeOnlyExtraKey:           true,
+				providercore.ClaudeCodeAllowedClientsExtraKey: []string{"desktop"},
+			},
+			ProviderGroups: []providercore.GroupMembership{{GroupID: group.ID, Group: (*accessview.GroupConfig)(group)}},
+		},
+	}
+	source := &advancedSchedulerDiagnosticSourceStub{
+		provider:  target,
+		group:     group,
+		providers: []gatewayprovider.ExecutionProvider{*target},
+		pool:      []gatewayprovider.ExecutionProvider{*target},
+	}
+	diagnostics := withDiagnosticParameters(newDiagnosticsForTest(source, nil))
+
+	result, err := diagnostics.GetDetail(t.Context(), target.Record.ID, policy.AdvancedSchedulerScoreDiagnosticRequest{
+		GroupID:        group.ID,
+		RequestedModel: "claude-sonnet-4-6",
+	})
+	require.NoError(t, err)
+	require.NotNil(t, result.Detail)
+	require.True(t, result.Detail.Eligible)
+	require.Empty(t, result.Detail.HardFilterReasons)
+}

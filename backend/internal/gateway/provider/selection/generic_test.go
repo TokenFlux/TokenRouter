@@ -3551,3 +3551,97 @@ func TestReleaseProviderSession_Idempotent(t *testing.T) {
 
 	require.Len(t, cache.unregistered[42], 2)
 }
+
+// TestGenericSelection_MixedGroupClaudeCodeProviderRestriction configures one
+// unrestricted group holding a high-priority CLI-restricted Anthropic provider
+// alongside a lower-priority unrestricted Anthropic provider. CLI Messages
+// requests must select the restricted provider, whereas Desktop Messages,
+// third-party Messages, and OpenAI Chat conversions must exclude it and route
+// to the unrestricted provider.
+func TestGenericSelection_MixedGroupClaudeCodeProviderRestriction(t *testing.T) {
+	groupID := int64(55)
+	group := &routing.Group{
+		ID:       groupID,
+		Status:   billing.StatusActive,
+		Hydrated: true,
+		AllowedProtocols: []capability.ProtocolID{
+			capability.ProtocolAnthropicMessages,
+			capability.ProtocolOpenAIChatCompletions,
+		},
+	}
+
+	restricted := gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{
+			ID:           101,
+			Name:         "cli-only-primary",
+			Platform:     capability.PlatformAnthropic,
+			Type:         capability.ProviderTypeOAuth,
+			Priority:     1,
+			Status:       billing.StatusActive,
+			Schedulable:  true,
+			Concurrency:  10,
+			LoadLocation: time.LoadLocation,
+			Credentials:  map[string]any{"model_whitelist": []string{"*"}},
+			Extra: map[string]any{
+				providercore.ClaudeCodeOnlyExtraKey:           true,
+				providercore.ClaudeCodeAllowedClientsExtraKey: []string{"cli"},
+			},
+		},
+	}
+	unrestricted := gatewayprovider.ExecutionProvider{
+		Record: providercore.Record{
+			ID:           202,
+			Name:         "unrestricted-fallback",
+			Platform:     capability.PlatformAnthropic,
+			Type:         capability.ProviderTypeAPIKey,
+			Priority:     10,
+			Status:       billing.StatusActive,
+			Schedulable:  true,
+			Concurrency:  10,
+			LoadLocation: time.LoadLocation,
+			Credentials:  map[string]any{"model_whitelist": []string{"*"}},
+		},
+	}
+
+	repo := &mockProviderRepoForPlatform{
+		providers:     []gatewayprovider.ExecutionProvider{restricted, unrestricted},
+		providersByID: map[int64]*gatewayprovider.ExecutionProvider{101: &restricted, 202: &unrestricted},
+	}
+	groupRepo := &mockGroupRepoForGateway{groups: map[int64]*routing.Group{groupID: group}}
+	svc := newGenericSelectionForTest(
+		GenericDependencies{Reads: Reads{Providers: repo, Groups: groupRepo}, Shared: Shared{}},
+		testConfig(),
+	)
+
+	cliCtx := requeststate.SetClaudeCodeClientType(
+		requeststate.WithClientProtocol(requeststate.WithGroup(t.Context(), group), capability.ProtocolAnthropicMessages),
+		capability.ClaudeCodeClientCLI,
+	)
+	selectedCLI, err := svc.SelectProviderForModel(cliCtx, &groupID, "", "claude-sonnet-4-6")
+	require.NoError(t, err)
+	require.Equal(t, int64(101), selectedCLI.Record.ID)
+
+	desktopCtx := requeststate.SetClaudeCodeClientType(
+		requeststate.WithClientProtocol(requeststate.WithGroup(t.Context(), group), capability.ProtocolAnthropicMessages),
+		capability.ClaudeCodeClientDesktop,
+	)
+	selectedDesktop, err := svc.SelectProviderForModel(desktopCtx, &groupID, "", "claude-sonnet-4-6")
+	require.NoError(t, err)
+	require.Equal(t, int64(202), selectedDesktop.Record.ID)
+
+	thirdPartyMessagesCtx := requeststate.WithClientProtocol(
+		requeststate.WithGroup(t.Context(), group),
+		capability.ProtocolAnthropicMessages,
+	)
+	selectedThirdParty, err := svc.SelectProviderForModel(thirdPartyMessagesCtx, &groupID, "", "claude-sonnet-4-6")
+	require.NoError(t, err)
+	require.Equal(t, int64(202), selectedThirdParty.Record.ID)
+
+	openAIChatCtx := requeststate.WithClientProtocol(
+		requeststate.WithGroup(t.Context(), group),
+		capability.ProtocolOpenAIChatCompletions,
+	)
+	selectedChat, err := svc.SelectProviderForModel(openAIChatCtx, &groupID, "", "claude-sonnet-4-6")
+	require.NoError(t, err)
+	require.Equal(t, int64(202), selectedChat.Record.ID)
+}

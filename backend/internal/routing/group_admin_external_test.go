@@ -2446,3 +2446,64 @@ func TestAdminServiceProbeProtocolValidatesMergedGroup(t *testing.T) {
 		}
 	}
 }
+
+// TestAdminService_ClaudeCodeAllowedClientsValidationAndChainedFallback
+// exercises surface allowlist normalization, empty-allowlist rejection when
+// claude_code_only is enabled, and multi-hop fallback chains across restricted
+// groups with distinct surface selections. Valid configurations must normalize
+// and chain without error while empty restricted allowlists fail with 400.
+func TestAdminService_ClaudeCodeAllowedClientsValidationAndChainedFallback(t *testing.T) {
+	unrestrictedID := int64(30)
+	desktopGroupID := int64(20)
+	fallbackRepo := &groupRepoStubForFallbackCycle{
+		groups: map[int64]*routing.Group{
+			desktopGroupID: {
+				ID:                       desktopGroupID,
+				ClaudeCodeOnly:           true,
+				ClaudeCodeAllowedClients: []protocol.ClaudeCodeClientType{protocol.ClaudeCodeClientDesktop},
+				FallbackGroupID:          &unrestrictedID,
+			},
+			unrestrictedID: {
+				ID:             unrestrictedID,
+				ClaudeCodeOnly: false,
+			},
+		},
+	}
+	fallbackAdmin := newGroupAdminForTest(fallbackRepo, nil, nil)
+	require.NoError(t, fallbackAdmin.ValidateFallbackGroup(t.Context(), 10, desktopGroupID))
+
+	createRepo := &groupRepoStubForAdmin{}
+	adminSvc := newGroupAdminForTest(createRepo, nil, nil)
+
+	_, err := adminSvc.CreateGroup(t.Context(), &routing.CreateGroupInput{
+		Name:                     "empty-restricted",
+		RateMultiplier:           1.0,
+		ClaudeCodeOnly:           true,
+		ClaudeCodeAllowedClients: []protocol.ClaudeCodeClientType{},
+	})
+	require.Equal(t, "INVALID_CLAUDE_CODE_ALLOWED_CLIENTS", apperror.Reason(err))
+
+	created, err := adminSvc.CreateGroup(t.Context(), &routing.CreateGroupInput{
+		Name:           "cli-desktop-restricted",
+		RateMultiplier: 1.0,
+		ClaudeCodeOnly: true,
+		ClaudeCodeAllowedClients: []protocol.ClaudeCodeClientType{
+			protocol.ClaudeCodeClientDesktop,
+			protocol.ClaudeCodeClientCLI,
+			protocol.ClaudeCodeClientDesktop,
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, []protocol.ClaudeCodeClientType{
+		protocol.ClaudeCodeClientCLI,
+		protocol.ClaudeCodeClientDesktop,
+	}, created.ClaudeCodeAllowedClients)
+
+	updateRepo := &groupRepoStubForAdmin{getByID: routing.CloneGroup(created)}
+	updateSvc := newGroupAdminForTest(updateRepo, nil, nil)
+	emptySlice := []protocol.ClaudeCodeClientType{}
+	_, err = updateSvc.UpdateGroup(t.Context(), 1, &routing.UpdateGroupInput{
+		ClaudeCodeAllowedClients: &emptySlice,
+	})
+	require.Equal(t, "INVALID_CLAUDE_CODE_ALLOWED_CLIENTS", apperror.Reason(err))
+}

@@ -79,6 +79,10 @@ func (p ModelPolicy) AllowsProtocol(ctx context.Context, model string) bool {
 		return false
 	}
 	source, _ := requeststate.ClientProtocolFromContext(ctx)
+	if !requeststate.IsClaudeCodeRestrictionBypassed(ctx) &&
+		!p.Record.AllowsClaudeCodeClient(source, requeststate.GetClaudeCodeClientType(ctx)) {
+		return false
+	}
 	snapshot := p.CandidateSnapshot()
 	if model == "" || snapshot.ModelProtocols == nil {
 		if source == "" {

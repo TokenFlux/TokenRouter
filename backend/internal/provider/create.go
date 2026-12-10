@@ -45,6 +45,9 @@ func (s *Admin) CreateProvider(ctx context.Context, input *CreateProviderInput) 
 	if err := ValidateUpstreamRequestIDHeaderExtra(providerExtra); err != nil {
 		return nil, err
 	}
+	if err := NormalizeClaudeCodeClientRestrictionExtra(providerExtra); err != nil {
+		return nil, err
+	}
 
 	groupIDs := input.GroupIDs
 

@@ -34,6 +34,7 @@ func GroupFromRoutingBase(g *routing.Group) Group {
 		AllowImageGeneration:            g.AllowImageGeneration,
 		AllowBatchImageGeneration:       g.AllowBatchImageGeneration,
 		ClaudeCodeOnly:                  g.ClaudeCodeOnly,
+		ClaudeCodeAllowedClients:        g.EffectiveClaudeCodeAllowedClients(),
 		FallbackGroupID:                 g.FallbackGroupID,
 		FallbackGroupIDOnInvalidRequest: g.FallbackGroupIDOnInvalidRequest,
 		UnavailableFallbackGroupID:      g.UnavailableFallbackGroupID,

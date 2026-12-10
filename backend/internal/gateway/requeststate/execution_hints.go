@@ -57,15 +57,17 @@ type ExecutionHints struct {
 	// GroupPrivacyRequirement applies to GroupPrivacyGroupID. The selector reuses
 	// its Value when Set is true and that group matches the current selection;
 	// another group can load its own requirement after fallback.
-	GroupPrivacyRequirement     Hint[bool] // cached group privacy requirement
-	GroupPrivacyGroupID         int64      // group associated with privacy evidence
-	ProxyQuarantineBypass       bool       // selection proxy quarantine bypass flag
-	ClaudeCode                  bool       // entry Claude Code classification
-	ClaudeCodeVersion           string     // captured Claude Code version
-	OpenAIImageGenerationIntent bool       // entry image-generation intent flag
-	OpenAIImagesEndpoint        bool       // dedicated Images entry flag
-	IsMaxTokensOneHaikuRequest  Hint[bool] // explicit Haiku probe classification
-	ThinkingEnabled             Hint[bool] // explicit thinking enabled observation
+	GroupPrivacyRequirement     Hint[bool]                    // cached group privacy requirement
+	GroupPrivacyGroupID         int64                         // group associated with privacy evidence
+	ProxyQuarantineBypass       bool                          // selection proxy quarantine bypass flag
+	ClaudeCode                  bool                          // entry Claude Code classification
+	ClaudeCodeClientType        protocol.ClaudeCodeClientType // classified Claude Code launch surface
+	BypassClaudeCodeRestriction bool                          // internal probe or static diagnostic bypass flag
+	ClaudeCodeVersion           string                        // captured Claude Code version
+	OpenAIImageGenerationIntent bool                          // entry image-generation intent flag
+	OpenAIImagesEndpoint        bool                          // dedicated Images entry flag
+	IsMaxTokensOneHaikuRequest  Hint[bool]                    // explicit Haiku probe classification
+	ThinkingEnabled             Hint[bool]                    // explicit thinking enabled observation
 	// RoutingReasoningEffort and RoutingReasoningEffortSet capture the normalized
 	// effective reasoning effort used for provider effort_model_mapping selection.
 	// RoutingReasoningEffortSet distinguishes an explicit empty effort from an
@@ -133,10 +135,64 @@ func IsClaudeCodeClient(ctx context.Context) bool {
 }
 
 // SetClaudeCodeClient returns derived hints containing the supplied client
-// classification. Existing flags remain in the copied snapshot; nil ctx yields
-// nil, so callers needing stored state provide a parent context.
+// classification. Enabling recognition without an existing specific surface
+// defaults ClaudeCodeClientType to CLI for legacy callers and fixtures, while
+// false clears both fields; nil ctx yields nil.
 func SetClaudeCodeClient(ctx context.Context, value bool) context.Context {
-	return updateHints(ctx, func(h *ExecutionHints) { h.ClaudeCode = value })
+	return updateHints(ctx, func(h *ExecutionHints) {
+		h.ClaudeCode = value
+		if !value {
+			h.ClaudeCodeClientType = ""
+		} else if h.ClaudeCodeClientType == "" {
+			h.ClaudeCodeClientType = protocol.ClaudeCodeClientCLI
+		}
+	})
+}
+
+// SetClaudeCodeClientType stores a classified Claude Code client surface and
+// synchronizes the boolean ClaudeCode flag in derived execution hints. Passing
+// an empty or unrecognized surface clears both fields; nil ctx yields nil.
+func SetClaudeCodeClientType(ctx context.Context, clientType protocol.ClaudeCodeClientType) context.Context {
+	canonical, ok := protocol.ParseClaudeCodeClientType(string(clientType))
+	return updateHints(ctx, func(h *ExecutionHints) {
+		if !ok {
+			h.ClaudeCode = false
+			h.ClaudeCodeClientType = ""
+			return
+		}
+		h.ClaudeCode = true
+		h.ClaudeCodeClientType = canonical
+	})
+}
+
+// GetClaudeCodeClientType returns the classified Claude Code client surface
+// from execution hints, falling back to CLI when legacy callers set ClaudeCode
+// true without a specific surface, or empty when unrecognized.
+func GetClaudeCodeClientType(ctx context.Context) protocol.ClaudeCodeClientType {
+	hints := ExecutionHintsFromContext(ctx)
+	if !hints.ClaudeCode {
+		return ""
+	}
+	if canonical, ok := protocol.ParseClaudeCodeClientType(string(hints.ClaudeCodeClientType)); ok {
+		return canonical
+	}
+	return protocol.ClaudeCodeClientCLI
+}
+
+// WithClaudeCodeRestrictionBypass marks internal availability probes or static
+// scheduler diagnostics so group and provider client allowlists do not reject
+// non-client selection contexts. Nil ctx becomes Background.
+func WithClaudeCodeRestrictionBypass(ctx context.Context, bypass bool) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return updateHints(ctx, func(h *ExecutionHints) { h.BypassClaudeCodeRestriction = bypass })
+}
+
+// IsClaudeCodeRestrictionBypassed reports whether internal probe or diagnostic
+// selection has bypassed Claude Code client restrictions on ctx.
+func IsClaudeCodeRestrictionBypassed(ctx context.Context) bool {
+	return ExecutionHintsFromContext(ctx).BypassClaudeCodeRestriction
 }
 
 // SetClaudeCodeVersion stores the supplied version spelling in a derived hint

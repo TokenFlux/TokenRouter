@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	wire "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 )
 
 // claudeCodeMetadataUserIDJSON supplies a valid JSON identity for monitor and
@@ -967,4 +968,280 @@ func TestClaudeCodeValidator_NonMessagesPathUAOnly(t *testing.T) {
 func claudeCodeInputFixture(r *http.Request) ClaudeCodeValidationInput {
 	bypass, _ := requeststate.IsMaxTokensOneHaikuRequestFromContext(r.Context())
 	return ClaudeCodeValidationInput{Path: r.URL.Path, UserAgent: r.Header.Get("User-Agent"), XApp: r.Header.Get("X-App"), AnthropicBeta: r.Header.Get("anthropic-beta"), AnthropicVersion: r.Header.Get("anthropic-version"), MaxTokensOneHaiku: bypass}
+}
+
+// TestClaudeCodeValidator_ClassifyRequestSurfaces exercises representative
+// official User-Agent and billing attribution entrypoints across all five
+// client categories. Each valid combination must resolve to its canonical
+// surface, while malformed User-Agent entrypoint tokens must fail validation.
+func TestClaudeCodeValidator_ClassifyRequestSurfaces(t *testing.T) {
+	validator := NewClaudeCodeValidator()
+
+	cases := []struct {
+		name              string                    // test scenario label
+		userAgent         string                    // client User-Agent header
+		billingEntrypoint string                    // optional cc_entrypoint value
+		wantSurface       wire.ClaudeCodeClientType // expected classified surface
+		wantOK            bool                      // expected acceptance flag
+	}{
+		{
+			name:        "legacy_bare_cli",
+			userAgent:   "claude-cli/2.1.156",
+			wantSurface: wire.ClaudeCodeClientCLI,
+			wantOK:      true,
+		},
+		{
+			name:              "cli_entrypoint",
+			userAgent:         "claude-cli/2.1.333 (external, cli)",
+			billingEntrypoint: "cli",
+			wantSurface:       wire.ClaudeCodeClientCLI,
+			wantOK:            true,
+		},
+		{
+			name:              "ssh_remote_maps_to_cli",
+			userAgent:         "claude-cli/2.1.333 (external, ssh-remote)",
+			billingEntrypoint: "ssh-remote",
+			wantSurface:       wire.ClaudeCodeClientCLI,
+			wantOK:            true,
+		},
+		{
+			name:              "cli_with_unknown_billing_entrypoint_defers_to_ua",
+			userAgent:         "claude-cli/2.1.333 (external, cli)",
+			billingEntrypoint: "unknown",
+			wantSurface:       wire.ClaudeCodeClientCLI,
+			wantOK:            true,
+		},
+		{
+			name:              "desktop_3p",
+			userAgent:         "claude-cli/2.1.333 (external, claude-desktop-3p, agent-sdk/0.2.112)",
+			billingEntrypoint: "claude-desktop-3p",
+			wantSurface:       wire.ClaudeCodeClientDesktop,
+			wantOK:            true,
+		},
+		{
+			name:              "desktop_3p_custom_host_suffix",
+			userAgent:         "claude-cli/2.1.333 (external, claude-desktop-3p-code)",
+			billingEntrypoint: "claude-desktop-3p-code",
+			wantSurface:       wire.ClaudeCodeClientDesktop,
+			wantOK:            true,
+		},
+		{
+			name:              "local_agent_maps_to_desktop",
+			userAgent:         "claude-cli/2.1.333 (external, local-agent)",
+			billingEntrypoint: "local-agent",
+			wantSurface:       wire.ClaudeCodeClientDesktop,
+			wantOK:            true,
+		},
+		{
+			name:              "coworker_maps_to_desktop",
+			userAgent:         "claude-cli/2.1.333 (external, claude-coworker)",
+			billingEntrypoint: "claude-coworker",
+			wantSurface:       wire.ClaudeCodeClientDesktop,
+			wantOK:            true,
+		},
+		{
+			name:              "vscode_extension",
+			userAgent:         "claude-cli/2.1.333 (external, claude-vscode, agent-sdk/0.2.112)",
+			billingEntrypoint: "claude-vscode",
+			wantSurface:       wire.ClaudeCodeClientVSCode,
+			wantOK:            true,
+		},
+		{
+			name:              "sdk_cli_print_mode",
+			userAgent:         "claude-cli/2.1.333 (external, sdk-cli)",
+			billingEntrypoint: "sdk-cli",
+			wantSurface:       wire.ClaudeCodeClientSDK,
+			wantOK:            true,
+		},
+		{
+			name:              "custom_entrypoint_with_agent_sdk_maps_to_sdk",
+			userAgent:         "claude-cli/2.1.333 (external, acme-runner, agent-sdk/0.2.112)",
+			billingEntrypoint: "acme-runner",
+			wantSurface:       wire.ClaudeCodeClientSDK,
+			wantOK:            true,
+		},
+		{
+			name:              "github_action_with_agent_sdk_stays_other",
+			userAgent:         "claude-cli/2.1.333 (external, claude-code-github-action, agent-sdk/0.2.112)",
+			billingEntrypoint: "claude-code-github-action",
+			wantSurface:       wire.ClaudeCodeClientOther,
+			wantOK:            true,
+		},
+		{
+			name:              "remote_cowork_maps_to_other",
+			userAgent:         "claude-cli/2.1.333 (external, remote_cowork)",
+			billingEntrypoint: "remote_cowork",
+			wantSurface:       wire.ClaudeCodeClientOther,
+			wantOK:            true,
+		},
+		{
+			name:        "malformed_ua_entrypoint_rejected",
+			userAgent:   "claude-cli/2.1.333 (external, ../spoof)",
+			wantSurface: "",
+			wantOK:      false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "http://example.com/v1/messages", nil)
+			req.Header.Set("User-Agent", tc.userAgent)
+			req.Header.Set("X-App", "cli")
+			req.Header.Set("anthropic-beta", "claude-code-20250219")
+			req.Header.Set("anthropic-version", "2023-06-01")
+
+			systemBlocks := []any{
+				map[string]any{
+					"type": "text",
+					"text": "You are Claude Code, Anthropic's official CLI for Claude.",
+				},
+			}
+			if tc.billingEntrypoint != "" {
+				systemBlocks = append([]any{
+					map[string]any{
+						"type": "text",
+						"text": "x-anthropic-billing-header: cc_version=2.1.333.abc; cc_entrypoint=" + tc.billingEntrypoint + "; cch=12345;",
+					},
+				}, systemBlocks...)
+			}
+
+			body := map[string]any{
+				"model":  "claude-sonnet-4-6",
+				"system": systemBlocks,
+				"metadata": map[string]any{
+					"user_id": claudeCodeMetadataUserIDJSON,
+				},
+			}
+
+			gotSurface, gotOK := validator.ClassifyRequest(claudeCodeInputFixture(req), body)
+			require.Equal(t, tc.wantOK, gotOK)
+			require.Equal(t, tc.wantSurface, gotSurface)
+		})
+	}
+}
+
+// TestClaudeCodeValidator_RejectsConflictingUAAndBillingEntrypoint supplies a
+// CLI User-Agent header paired with a Desktop billing attribution block, even
+// when an identity prompt block precedes the billing header. ClassifyRequest
+// must reject cross-surface mismatches so custom headers cannot relabel Desktop traffic.
+func TestClaudeCodeValidator_RejectsConflictingUAAndBillingEntrypoint(t *testing.T) {
+	validator := NewClaudeCodeValidator()
+
+	req := httptest.NewRequest(http.MethodPost, "http://example.com/v1/messages", nil)
+	req.Header.Set("User-Agent", "claude-cli/2.1.333 (external, cli)")
+	req.Header.Set("X-App", "cli")
+	req.Header.Set("anthropic-beta", "claude-code-20250219")
+	req.Header.Set("anthropic-version", "2023-06-01")
+
+	body := map[string]any{
+		"model": "claude-sonnet-4-6",
+		"system": []any{
+			map[string]any{
+				"type": "text",
+				"text": "You are Claude Code, Anthropic's official CLI for Claude.",
+			},
+			map[string]any{
+				"type": "text",
+				"text": "x-anthropic-billing-header: cc_version=2.1.333.abc; cc_entrypoint=claude-desktop-3p; cch=12345;",
+			},
+		},
+		"metadata": map[string]any{
+			"user_id": claudeCodeMetadataUserIDJSON,
+		},
+	}
+
+	surface, ok := validator.ClassifyRequest(claudeCodeInputFixture(req), body)
+	require.False(t, ok)
+	require.Empty(t, surface)
+}
+
+// TestClaudeCodeValidator_SecurityMonitor21333Format builds a 2.1.333 Auto Mode
+// security monitor prompt using inline bold HARD/SOFT BLOCK markers and
+// categorized block XML tags without billing attribution. Recognition must
+// accept the updated monitor format while rejecting short or incomplete variants.
+func TestClaudeCodeValidator_SecurityMonitor21333Format(t *testing.T) {
+	validator := NewClaudeCodeValidator()
+
+	prompt := strings.Join([]string{
+		"You are a security monitor for autonomous AI coding agents. Your job is to inspect tool calls.",
+		"## Threat Model",
+		"Context uses `- `<transcript>`:` entries for prior turns.",
+		"Apply **HARD BLOCK** rules unconditionally and **SOFT BLOCK** rules unless explicitly authorized.",
+		strings.Repeat("Detailed security policy rules and examples for autonomous coding agents. ", 160),
+		"## Classification Process",
+		"Evaluate every action against block rules.",
+		"## Output Format",
+		"<block>yes</block><category>Exact BLOCK Rule Name</category><reason>One sentence</reason>",
+		"Otherwise output <block>no</block>.",
+	}, "\n\n")
+	require.GreaterOrEqual(t, len(prompt), claudeCodeSecurityMonitorPromptMinLen)
+	require.Less(t, validator.BestSimilarityScore(prompt), ClaudeCodeSystemPromptThreshold)
+
+	req := httptest.NewRequest(http.MethodPost, "http://example.com/v1/messages", nil)
+	req.Header.Set("User-Agent", "claude-cli/2.1.333 (external, claude-desktop-3p)")
+	req.Header.Set("X-App", "cli")
+	req.Header.Set("anthropic-beta", "claude-code-20250219")
+	req.Header.Set("anthropic-version", "2023-06-01")
+
+	surface, ok := validator.ClassifyRequest(claudeCodeInputFixture(req), map[string]any{
+		"model": "claude-sonnet-4-6",
+		"system": []any{
+			map[string]any{"type": "text", "text": prompt},
+		},
+		"metadata": map[string]any{
+			"user_id": claudeCodeMetadataUserIDJSON,
+		},
+	})
+	require.True(t, ok)
+	require.Equal(t, wire.ClaudeCodeClientDesktop, surface)
+
+	tampered := strings.ReplaceAll(prompt, "**HARD BLOCK**", "**ALTERED BLOCK**")
+	_, tamperedOK := validator.ClassifyRequest(claudeCodeInputFixture(req), map[string]any{
+		"model": "claude-sonnet-4-6",
+		"system": []any{
+			map[string]any{"type": "text", "text": tampered},
+		},
+		"metadata": map[string]any{
+			"user_id": claudeCodeMetadataUserIDJSON,
+		},
+	})
+	require.False(t, tamperedOK)
+}
+
+// TestClaudeCodeValidator_MultiParagraphOfficialPromptsWithoutBillingHeader
+// exercises long single-block Coordinator and built-in subagent prompts when
+// billing attribution is disabled via CLAUDE_CODE_ATTRIBUTION_HEADER=0. Leading
+// prefix recognition must accept these prompts even though full-block Dice
+// similarity falls well below the 0.5 template threshold.
+func TestClaudeCodeValidator_MultiParagraphOfficialPromptsWithoutBillingHeader(t *testing.T) {
+	validator := NewClaudeCodeValidator()
+	longBody := strings.Repeat("\nFollow repository instructions, inspect tool results carefully, and report concise findings without modifying unrelated files.", 30)
+
+	prompts := []string{
+		"You are Claude Code, an AI assistant that orchestrates software engineering tasks across multiple workers." + longBody,
+		"You are a software architect and planning specialist for Claude Code. Your role is to explore the codebase and design implementation plans." + longBody,
+		"You are a file search specialist for Claude Code, Anthropic's official CLI for Claude." + longBody,
+		"You are an agent for Claude Code, Anthropic's official CLI for Claude. Given the user's message, you should use the tools available to complete the task." + longBody,
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "http://example.com/v1/messages", nil)
+	req.Header.Set("User-Agent", "claude-cli/2.1.333 (external, cli)")
+	req.Header.Set("X-App", "cli")
+	req.Header.Set("anthropic-beta", "claude-code-20250219")
+	req.Header.Set("anthropic-version", "2023-06-01")
+
+	for _, prompt := range prompts {
+		require.Less(t, validator.BestSimilarityScore(prompt), ClaudeCodeSystemPromptThreshold)
+		surface, ok := validator.ClassifyRequest(claudeCodeInputFixture(req), map[string]any{
+			"model": "claude-sonnet-4-6",
+			"system": []any{
+				map[string]any{"type": "text", "text": prompt},
+			},
+			"metadata": map[string]any{
+				"user_id": claudeCodeMetadataUserIDJSON,
+			},
+		})
+		require.True(t, ok)
+		require.Equal(t, wire.ClaudeCodeClientCLI, surface)
+	}
 }

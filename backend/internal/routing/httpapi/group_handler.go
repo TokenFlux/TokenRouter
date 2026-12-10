@@ -72,6 +72,9 @@ type CreateGroupRequest struct {
 	AllowBatchImageGeneration bool `json:"allow_batch_image_generation"` // legacy image-batch permission input
 
 	ClaudeCodeOnly bool `json:"claude_code_only"` // Claude Code client restriction
+	// ClaudeCodeAllowedClients lists the official Claude Code surfaces permitted
+	// when ClaudeCodeOnly is enabled; nil defaults to all five official surfaces.
+	ClaudeCodeAllowedClients []protocol.ClaudeCodeClientType `json:"claude_code_allowed_clients"` // permitted Claude Code client surfaces
 	// FallbackGroupID selects an existing alternate for clients rejected by
 	// ClaudeCodeOnly; GroupAdmin validates the supplied target before creating
 	// the group.
@@ -212,6 +215,9 @@ type UpdateGroupRequest struct {
 	// ClaudeCodeOnly retains the stored restriction when nil; a supplied false
 	// clears the client restriction before the updated group is saved.
 	ClaudeCodeOnly *bool `json:"claude_code_only"` // Claude Code client restriction
+	// ClaudeCodeAllowedClients retains the stored surface allowlist when nil; a
+	// supplied array replaces the permitted official Claude Code surfaces.
+	ClaudeCodeAllowedClients *[]protocol.ClaudeCodeClientType `json:"claude_code_allowed_clients"` // permitted Claude Code client surfaces
 	// FallbackGroupID retains the stored alternate when nil; a positive ID
 	// selects a validated group and zero or a negative ID clears it.
 	FallbackGroupID *int64 `json:"fallback_group_id"` // client restriction fallback group
@@ -554,6 +560,7 @@ func (h *GroupHandler) Create(c *gin.Context) {
 		AllowImageGeneration:            req.AllowImageGeneration,
 		AllowBatchImageGeneration:       req.AllowBatchImageGeneration,
 		ClaudeCodeOnly:                  req.ClaudeCodeOnly,
+		ClaudeCodeAllowedClients:        req.ClaudeCodeAllowedClients,
 		FallbackGroupID:                 req.FallbackGroupID,
 		FallbackGroupIDOnInvalidRequest: req.FallbackGroupIDOnInvalidRequest,
 		UnavailableFallbackGroupID:      req.UnavailableFallbackGroupID,
@@ -699,6 +706,7 @@ func (h *GroupHandler) Update(c *gin.Context) {
 		AllowImageGeneration:            req.AllowImageGeneration,
 		AllowBatchImageGeneration:       req.AllowBatchImageGeneration,
 		ClaudeCodeOnly:                  req.ClaudeCodeOnly,
+		ClaudeCodeAllowedClients:        req.ClaudeCodeAllowedClients,
 		FallbackGroupID:                 req.FallbackGroupID,
 		FallbackGroupIDOnInvalidRequest: req.FallbackGroupIDOnInvalidRequest,
 		UnavailableFallbackGroupID:      req.UnavailableFallbackGroupID,

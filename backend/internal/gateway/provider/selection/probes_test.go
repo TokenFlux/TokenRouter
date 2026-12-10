@@ -267,11 +267,12 @@ func TestProbeSelectAllowsClaudeCodeOnlyGroup(t *testing.T) {
 			}
 			t.Run(selector+"/"+mode, func(t *testing.T) {
 				group := &routing.Group{
-					ID:               groupID,
-					Hydrated:         true,
-					Status:           routing.StatusActive,
-					ClaudeCodeOnly:   true,
-					AllowedProtocols: []capability.ProtocolID{capability.ProtocolAnthropicMessages},
+					ID:                       groupID,
+					Hydrated:                 true,
+					Status:                   routing.StatusActive,
+					ClaudeCodeOnly:           true,
+					ClaudeCodeAllowedClients: []capability.ClaudeCodeClientType{capability.ClaudeCodeClientDesktop},
+					AllowedProtocols:         []capability.ProtocolID{capability.ProtocolAnthropicMessages},
 				}
 				policies := routing.NewPricingConfigService(probePricingStore{}, nil, routing.PricingConfigOptions{
 					ReadGroup: func(context.Context, int64) (*routing.Group, error) { return group, nil },
@@ -288,6 +289,10 @@ func TestProbeSelectAllowsClaudeCodeOnlyGroup(t *testing.T) {
 						LoadLocation: time.LoadLocation,
 						Credentials: map[string]any{
 							"model_whitelist": []string{requested},
+						},
+						Extra: map[string]any{
+							providercore.ClaudeCodeOnlyExtraKey:           true,
+							providercore.ClaudeCodeAllowedClientsExtraKey: []string{"desktop"},
 						},
 					}}}},
 				}

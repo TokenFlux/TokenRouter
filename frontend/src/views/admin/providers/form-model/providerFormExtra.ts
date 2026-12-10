@@ -1,10 +1,14 @@
-import type {
-  Provider,
-  ProviderPlatform,
-  ProviderType,
-  OpenAICompactMode,
-  OpenAIOAuthClientPolicy,
+import {
+  normalizeClaudeCodeClientTypes,
+  type ClaudeCodeClientType,
+  type Provider,
+  type ProviderPlatform,
+  type ProviderType,
+  type OpenAICompactMode,
+  type OpenAIOAuthClientPolicy,
 } from '@/api/admin/providers.types'
+import type { ProtocolID } from '@/api/protocols.types'
+import { nativeProtocolOptions } from '@/api/admin/protocolCapabilities'
 import type {
   CodexFingerprintMode,
   AnthropicAPIKeyAuthScheme,
@@ -26,7 +30,13 @@ import {
   sameUpstreamBalanceAlert,
   supportsUpstreamBalanceAlert,
 } from '@/utils/upstreamBalanceAlert'
-import { GROK_CLIENT_TOOL_CACHE_EXTRA_KEY, type ProviderFormDraft } from './providerFormDraft'
+import {
+  CLAUDE_CODE_ALLOWED_CLIENTS_EXTRA_KEY,
+  CLAUDE_CODE_ONLY_EXTRA_KEY,
+  GROK_CLIENT_TOOL_CACHE_EXTRA_KEY,
+  supportsClaudeCodeClientRestriction,
+  type ProviderFormDraft,
+} from './providerFormDraft'
 import { readUpstreamRequestIdHeader } from './providerFormHydration'
 import {
   applyAntigravityPolicyCredentials,
@@ -419,6 +429,41 @@ export function withUpstreamRequestIdHeader<T extends Record<string, unknown> | 
   return { ...(extra || {}), upstream_request_id_header: name }
 }
 
+// applyClaudeCodeClientRestrictionExtra writes or removes claude_code_only and
+// claude_code_allowed_clients on a mutable provider Extra map based on current
+// platform/protocol eligibility and toggle state.
+export function applyClaudeCodeClientRestrictionExtra(
+  target: Record<string, unknown>,
+  supported: boolean,
+  enabled: boolean,
+  allowedClients: readonly ClaudeCodeClientType[],
+) {
+  if (supported && enabled) {
+    target[CLAUDE_CODE_ONLY_EXTRA_KEY] = true
+    target[CLAUDE_CODE_ALLOWED_CLIENTS_EXTRA_KEY] = normalizeClaudeCodeClientTypes(allowedClients)
+  } else {
+    delete target[CLAUDE_CODE_ONLY_EXTRA_KEY]
+    delete target[CLAUDE_CODE_ALLOWED_CLIENTS_EXTRA_KEY]
+  }
+}
+
+// withClaudeCodeClientRestrictionExtra applies provider Claude Code client
+// restriction metadata onto an optional Extra payload, returning undefined when
+// no keys remain on an initially empty Extra object.
+export function withClaudeCodeClientRestrictionExtra(
+  extra: Record<string, unknown> | undefined,
+  supported: boolean,
+  enabled: boolean,
+  allowedClients: readonly ClaudeCodeClientType[],
+): Record<string, unknown> | undefined {
+  if (!extra && (!supported || !enabled)) {
+    return undefined
+  }
+  const next: Record<string, unknown> = { ...(extra || {}) }
+  applyClaudeCodeClientRestrictionExtra(next, supported, enabled, allowedClients)
+  return Object.keys(next).length > 0 ? next : undefined
+}
+
 // applyProviderExtraPatch merges platform options into a validated provider update.
 export function applyProviderExtraPatch(
   draft: ProviderFormDraft,
@@ -438,6 +483,8 @@ export function applyProviderExtraPatch(
     autoPause5hDisabled,
     autoPause7dDisabled,
     upstreamRequestIdHeader,
+    claudeCodeOnlyEnabled,
+    claudeCodeAllowedClients,
     allowOverages,
     tlsFingerprintEnabled,
     tlsFingerprintProfileId,
@@ -796,6 +843,43 @@ export function applyProviderExtraPatch(
     } else {
       delete newExtra.upstream_request_id_header
     }
+    updatePayload.extra = newExtra
+  }
+
+  const persistedExtra = provider.extra as Record<string, unknown> | undefined
+  const authMode = String(
+    provider.credentials?.auth_mode ?? provider.credentials?.openai_auth_mode ?? '',
+  )
+  const effectiveProtocols: readonly string[] =
+    ((updatePayload.credentials as Record<string, unknown> | undefined)?.upstream_protocols as
+      ProtocolID[] | undefined) ??
+    draft.upstreamProtocols.value ??
+    (Array.isArray(provider.credentials?.upstream_protocols)
+      ? provider.credentials.upstream_protocols.filter(
+          (item): item is string => typeof item === 'string',
+        )
+      : undefined) ??
+    nativeProtocolOptions(provider.platform, provider.type, authMode)
+  const claudeRestrictionSupported = supportsClaudeCodeClientRestriction(
+    provider.platform,
+    provider.type,
+    effectiveProtocols,
+  )
+  const hadClaudeRestrictionStored =
+    persistedExtra?.[CLAUDE_CODE_ONLY_EXTRA_KEY] !== undefined ||
+    persistedExtra?.[CLAUDE_CODE_ALLOWED_CLIENTS_EXTRA_KEY] !== undefined
+  if (claudeCodeOnlyEnabled.value || hadClaudeRestrictionStored || updatePayload.extra) {
+    const currentExtra =
+      (updatePayload.extra as Record<string, unknown>) ||
+      (provider.extra as Record<string, unknown>) ||
+      {}
+    const newExtra: Record<string, unknown> = { ...currentExtra }
+    applyClaudeCodeClientRestrictionExtra(
+      newExtra,
+      claudeRestrictionSupported,
+      claudeCodeOnlyEnabled.value,
+      claudeCodeAllowedClients.value,
+    )
     updatePayload.extra = newExtra
   }
 }

@@ -269,6 +269,18 @@ func (_u *GroupUpdate) SetNillableClaudeCodeOnly(v *bool) *GroupUpdate {
 	return _u
 }
 
+// SetClaudeCodeAllowedClients sets the "claude_code_allowed_clients" field.
+func (_u *GroupUpdate) SetClaudeCodeAllowedClients(v []protocol.ClaudeCodeClientType) *GroupUpdate {
+	_u.mutation.SetClaudeCodeAllowedClients(v)
+	return _u
+}
+
+// AppendClaudeCodeAllowedClients appends value to the "claude_code_allowed_clients" field.
+func (_u *GroupUpdate) AppendClaudeCodeAllowedClients(v []protocol.ClaudeCodeClientType) *GroupUpdate {
+	_u.mutation.AppendClaudeCodeAllowedClients(v)
+	return _u
+}
+
 // SetFallbackGroupID sets the "fallback_group_id" field.
 func (_u *GroupUpdate) SetFallbackGroupID(v int64) *GroupUpdate {
 	_u.mutation.ResetFallbackGroupID()
@@ -1165,6 +1177,14 @@ func (_u *GroupUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	if value, ok := _u.mutation.ClaudeCodeOnly(); ok {
 		_spec.SetField(group.FieldClaudeCodeOnly, field.TypeBool, value)
 	}
+	if value, ok := _u.mutation.ClaudeCodeAllowedClients(); ok {
+		_spec.SetField(group.FieldClaudeCodeAllowedClients, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedClaudeCodeAllowedClients(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, group.FieldClaudeCodeAllowedClients, value)
+		})
+	}
 	if value, ok := _u.mutation.FallbackGroupID(); ok {
 		_spec.SetField(group.FieldFallbackGroupID, field.TypeInt64, value)
 	}
@@ -1862,6 +1882,18 @@ func (_u *GroupUpdateOne) SetNillableClaudeCodeOnly(v *bool) *GroupUpdateOne {
 	if v != nil {
 		_u.SetClaudeCodeOnly(*v)
 	}
+	return _u
+}
+
+// SetClaudeCodeAllowedClients sets the "claude_code_allowed_clients" field.
+func (_u *GroupUpdateOne) SetClaudeCodeAllowedClients(v []protocol.ClaudeCodeClientType) *GroupUpdateOne {
+	_u.mutation.SetClaudeCodeAllowedClients(v)
+	return _u
+}
+
+// AppendClaudeCodeAllowedClients appends value to the "claude_code_allowed_clients" field.
+func (_u *GroupUpdateOne) AppendClaudeCodeAllowedClients(v []protocol.ClaudeCodeClientType) *GroupUpdateOne {
+	_u.mutation.AppendClaudeCodeAllowedClients(v)
 	return _u
 }
 
@@ -2790,6 +2822,14 @@ func (_u *GroupUpdateOne) sqlSave(ctx context.Context) (_node *Group, err error)
 	}
 	if value, ok := _u.mutation.ClaudeCodeOnly(); ok {
 		_spec.SetField(group.FieldClaudeCodeOnly, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.ClaudeCodeAllowedClients(); ok {
+		_spec.SetField(group.FieldClaudeCodeAllowedClients, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedClaudeCodeAllowedClients(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, group.FieldClaudeCodeAllowedClients, value)
+		})
 	}
 	if value, ok := _u.mutation.FallbackGroupID(); ok {
 		_spec.SetField(group.FieldFallbackGroupID, field.TypeInt64, value)

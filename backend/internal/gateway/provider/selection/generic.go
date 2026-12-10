@@ -38,20 +38,24 @@ import (
 // and retains bounded examples.
 type selectionFailureStats struct {
 	// Total is partitioned by Eligible, Excluded, Unschedulable, PlatformFiltered,
-	// ModelUnsupported, and ModelRateLimited: each provider contributes its first diagnostic outcome to exactly one count.
+	// ClientRestricted, ModelUnsupported, and ModelRateLimited: each provider
+	// contributes its first diagnostic outcome to exactly one count.
 	Total            int // supplied candidate count
 	Eligible         int // passing diagnostic count
 	Excluded         int // excluded identifier count
 	Unschedulable    int // unavailable record count
 	PlatformFiltered int // forced-platform mismatch count
+	ClientRestricted int // Claude Code client mismatch count
 	ModelUnsupported int // rejected model count
 	ModelRateLimited int // model cooldown count
-	// SamplePlatformIDs, SampleMappingIDs, and SampleRateLimitIDs retain at most
-	// five examples per category while every rejected provider still contributes
-	// to its count. Cooldown examples also include the formatted remaining time.
-	SamplePlatformIDs  []int64  // platform mismatch examples
-	SampleMappingIDs   []int64  // unsupported model examples
-	SampleRateLimitIDs []string // provider and cooldown examples
+	// SamplePlatformIDs, SampleClientRestrictedIDs, SampleMappingIDs, and
+	// SampleRateLimitIDs retain at most five examples per category while every
+	// rejected provider still contributes to its count. Cooldown examples also
+	// include the formatted remaining time.
+	SamplePlatformIDs         []int64  // platform mismatch examples
+	SampleClientRestrictedIDs []int64  // client restriction examples
+	SampleMappingIDs          []int64  // unsupported model examples
+	SampleRateLimitIDs        []string // provider and cooldown examples
 }
 
 // selectionFailureDiagnosis identifies one provider's earliest diagnostic
@@ -729,7 +733,7 @@ func (s *Generic) logDetailedSelectionFailure(
 	stats := s.collectSelectionFailureStats(ctx, providers, requestedModel, platform, excludedIDs, allowMixedScheduling)
 	logging.LegacyPrintf(
 		"service.gateway",
-		"[SelectProviderDetailed] group_id=%v model=%s platform=%s session=%s total=%d eligible=%d excluded=%d unschedulable=%d platform_filtered=%d model_unsupported=%d model_rate_limited=%d sample_platform_filtered=%v sample_model_unsupported=%v sample_model_rate_limited=%v",
+		"[SelectProviderDetailed] group_id=%v model=%s platform=%s session=%s total=%d eligible=%d excluded=%d unschedulable=%d platform_filtered=%d client_restricted=%d model_unsupported=%d model_rate_limited=%d sample_platform_filtered=%v sample_client_restricted=%v sample_model_unsupported=%v sample_model_rate_limited=%v",
 		derefGroupID(groupID),
 		requestedModel,
 		platform,
@@ -739,9 +743,11 @@ func (s *Generic) logDetailedSelectionFailure(
 		stats.Excluded,
 		stats.Unschedulable,
 		stats.PlatformFiltered,
+		stats.ClientRestricted,
 		stats.ModelUnsupported,
 		stats.ModelRateLimited,
 		stats.SamplePlatformIDs,
+		stats.SampleClientRestrictedIDs,
 		stats.SampleMappingIDs,
 		stats.SampleRateLimitIDs,
 	)
@@ -781,6 +787,9 @@ func (s *Generic) collectSelectionFailureStats(
 		case "platform_filtered":
 			stats.PlatformFiltered++
 			stats.SamplePlatformIDs = appendSelectionFailureSampleID(stats.SamplePlatformIDs, acc.Record.ID)
+		case "claude_code_client_required":
+			stats.ClientRestricted++
+			stats.SampleClientRestrictedIDs = appendSelectionFailureSampleID(stats.SampleClientRestrictedIDs, acc.Record.ID)
 		case "model_unsupported":
 			stats.ModelUnsupported++
 			stats.SampleMappingIDs = appendSelectionFailureSampleID(stats.SampleMappingIDs, acc.Record.ID)
@@ -830,6 +839,14 @@ func (s *Generic) diagnoseSelectionFailure(
 		return selectionFailureDiagnosis{
 			Category: "platform_filtered",
 			Detail:   fmt.Sprintf("provider_platform=%s requested_platform=%s", acc.Record.Platform, strings.TrimSpace(platform)),
+		}
+	}
+	source, _ := requeststate.ClientProtocolFromContext(ctx)
+	if !requeststate.IsClaudeCodeRestrictionBypassed(ctx) &&
+		!acc.Record.AllowsClaudeCodeClient(source, requeststate.GetClaudeCodeClientType(ctx)) {
+		return selectionFailureDiagnosis{
+			Category: "claude_code_client_required",
+			Detail:   "claude_code_client_required",
 		}
 	}
 	if requestedModel != "" && !s.isModelSupportedByProviderWithContext(ctx, acc, requestedModel) {
@@ -886,7 +903,7 @@ func appendSelectionFailureRateSample(samples []string, providerID int64, remain
 // summarizeSelectionFailureStats formats the category counts used in concise
 // no-provider diagnostic messages.
 func summarizeSelectionFailureStats(stats selectionFailureStats) string {
-	return fmt.Sprintf(
+	summary := fmt.Sprintf(
 		"total=%d eligible=%d excluded=%d unschedulable=%d platform_filtered=%d model_unsupported=%d model_rate_limited=%d",
 		stats.Total,
 		stats.Eligible,
@@ -896,6 +913,10 @@ func summarizeSelectionFailureStats(stats selectionFailureStats) string {
 		stats.ModelUnsupported,
 		stats.ModelRateLimited,
 	)
+	if stats.ClientRestricted > 0 {
+		summary += fmt.Sprintf(" client_restricted=%d", stats.ClientRestricted)
+	}
+	return summary
 }
 
 // isModelSupportedByProviderWithContext applies one request group mapping

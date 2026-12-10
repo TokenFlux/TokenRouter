@@ -32,7 +32,7 @@
 
 `groups.scheduler_type` 控制分组级调度策略，取值为 `basic` 或 `advanced`，新建和历史未配置分组默认为 `basic`。该字段与平台能力无关；未绑定分组的请求无法选出提供商。
 
-- 分组回退边界：Claude Code-only、分组不可用等回退由入口完成，入口重检目标分组权限、资金和协议，并更新有效 Key、分组快照和 `RoutePlan`。
+- 分组回退边界：Claude Code 客户端形态限制、分组不可用等回退由入口完成，入口重检目标分组权限、资金和协议，并更新有效 Key、分组快照和 `RoutePlan`。
 - 严格归属校验：选择器只接受已准入分组，分组 ID 与上下文或 `RoutePlan` 不一致时直接拒绝，选号过程不会跳转回退分组。
 - 最终分组生效：回退结束后按最终分组读取 `scheduler_type`；强制平台仅缩小平台范围，最终分组的高级模式和参数覆盖继续生效。
 
@@ -117,7 +117,7 @@ Codex 自动审查请求与父线程的关联，仅在同时满足三项条件�
 
 - 检查项覆盖：使用不分页的分组全集统计排除原因，复用分组 OAuth-only 与协议准入、模型映射与白名单、模型运行时封禁、API Key/Bedrock 额度、窗口费用、RPM、只读自动停调阈值、代理流隔离、OpenAI/Grok 配额自动暂停、Grok 团队冷却与免费层缓存、影子母提供商健康及分组上游白名单。
 - 严格只读：不拿并发槽、不注册会话、不写粘性、不持久化停调、不启动后台配额刷新，也不修改运行时统计。
-- 未评估信号：依赖请求输入的门禁（endpoint、transport、Compact、媒体）返回 `not_evaluated`，实际请求在完整上下文中补检。
+- 未评估信号：依赖请求输入的门禁（endpoint、transport、Compact、媒体）返回 `not_evaluated`，提供商级 Claude Code 客户端形态限制在内部探测与调度诊断中默认旁路，实际请求在完整上下文中按已识别的客户端形态补检。
 - Spark 影子资格：调度、诊断与 WS 复核共用 `ParentHealthyForShadow` 规则，要求母提供商存在、仍为 OpenAI OAuth，且凭据未因状态、到期或临时停调失效；母提供商全局限流、过载和手动调度开关不影响影子。Spark 影子默认模型表由 OpenAI Codex 别名表生成独立恒等映射。
 
 单次候选池的评分公式（`calculation_version = "v2"`）：
@@ -148,13 +148,13 @@ Codex 自动审查请求与父线程的关联，仅在同时满足三项条件�
 | --- | --- | --- |
 | 调度快照与状态 | `sched:v6:` | 包含 buckets、outbox watermark、provider、meta、last_used、active、ready、ver、epoch、retired、group lifecycle lock、runtime_feedback（异步检查点预热） |
 | Bucket 重建锁 | `sched:v4:lock:` | 随机 owner token 校验释放，防止旧持有者误删继任者锁；key、类型和 TTL 跨版本不变 |
-| API Key 认证缓存 | 版本 `51`（`KeyApiKeyAuthSnapshotVersion`） | 含 Key 属性、归属身份、模型映射、分组路由、OpenAI 加速策略与允许档位，以及 Anthropic Fast Mode、1M 上下文与提示词缓存策略（分组价卡独立缓存），见[认证快照](#认证快照) |
+| API Key 认证缓存 | 版本 `52`（`KeyApiKeyAuthSnapshotVersion`） | 含 Key 属性、归属身份、模型映射、分组路由、Claude Code 允许客户端形态列表、OpenAI 加速策略与允许档位，以及 Anthropic Fast Mode、1M 上下文与提示词缓存策略（分组价卡独立缓存），见[认证快照](#认证快照) |
 
 ### 轻量快照与字段约束
 
 编码器区分 `nil` 与空集合，完整快照与轻量快照共享以下字段边界：
 
-- 通用字段与脱敏：完整与轻量快照均保留 `upstream_protocols`、认证方式、`responses_ws_connection_mode`、代理关联 ID、Coding Plan 监控身份摘要，以及 OpenCode 模式、已接受目录和人工模型协议覆盖。
+- 通用字段与脱敏：完整与轻量快照均保留 `upstream_protocols`、认证方式、`responses_ws_connection_mode`、代理关联 ID、Coding Plan 监控身份摘要、`claude_code_only` 与 `claude_code_allowed_clients`，以及 OpenCode 模式、已接受目录和人工模型协议覆盖。
 - 凭据边界：轻量快照保留 `api_key` 与非敏感策略字段，排除 OAuth、会话和云签名密钥；调度核心仅读无凭据数据，执行凭据由 provider 模块受控提供。
 - 协议过滤时机：评分前按最终映射模型解析原生协议，换号、fresh 复核和数据库复核均重检，自动探针同步检查模型协议启用状态；转发目标只留在本次副本，不污染共享缓存。
 - Gemini 轻量字段：配额预检在补全凭据前执行，轻量快照必须保留 `provider_type`、`oauth_type` 和 `tier_id`。第三方提供商跳过本地官方预检，官方按保存等级选配额，缺失字段会退回默认档位。
@@ -183,7 +183,7 @@ Codex 自动审查请求与父线程的关联，仅在同时满足三项条件�
 1. 分组关联、强制平台、active、schedulable 和提供商有效期。
 2. 提供商级、模型级和 endpoint 级的临时不可调度、限流恢复时间及配额状态。
 3. 映射后的最终模型、白名单和提供商 capability。
-4. OAuth-only、privacy、客户端类型、站点和区域、媒体资格及所需 transport。
+4. OAuth-only、privacy、客户端类型（含提供商级 Claude Code 客户端形态过滤 `claude_code_client_required`）、站点和区域、媒体资格及所需 transport。
 5. 当前并发槽与等待策略。
 
 特殊平台与评分边界：
@@ -244,9 +244,9 @@ Codex 自动审查请求与父线程的关联，仅在同时满足三项条件�
 
 ### 快照字段与分组定价边界
 
-API Key 认证缓存版本为 `51`（`KeyApiKeyAuthSnapshotVersion`），快照完整性由版本号判断，旧版本快照自动回源重建。
+API Key 认证缓存版本为 `52`（`KeyApiKeyAuthSnapshotVersion`），快照完整性由版本号判断，旧版本快照自动回源重建。
 
-- 认证与策略字段：`APIKeyAuthSnapshot` 保存 Key 限额与速率、IP 规则、模型映射、`force_claude_1h_cache`、用户/团队归属，以及普通分组的路由元数据、归一化后的生效 `OpenAIFastPolicy`、允许加速档位 `OpenAIFastAllowedTiers`（保留空数组与 `null` 区别）、`OpenAIFastDisallowedAction`、`AnthropicFastPolicy`、`AnthropicContext1MPolicy`、`AnthropicCacheBreakpointPolicy`、`AnthropicCacheBreakpointMode` 与 `AnthropicCacheTTLPolicy`；复合分组绑定保存路由元数据并直接复制存储的加速策略、档位限制与 Anthropic 特性策略。
+- 认证与策略字段：`APIKeyAuthSnapshot` 保存 Key 限额与速率、IP 规则、模型映射、`force_claude_1h_cache`、用户/团队归属，以及普通分组的路由元数据、`ClaudeCodeOnly` 与 `ClaudeCodeAllowedClients`（保留空数组与 `null` 区别）、归一化后的生效 `OpenAIFastPolicy`、允许加速档位 `OpenAIFastAllowedTiers`（保留空数组与 `null` 区别）、`OpenAIFastDisallowedAction`、`AnthropicFastPolicy`、`AnthropicContext1MPolicy`、`AnthropicCacheBreakpointPolicy`、`AnthropicCacheBreakpointMode` 与 `AnthropicCacheTTLPolicy`；复合分组绑定保存路由元数据并直接复制存储的客户端形态限制、加速策略、档位限制与 Anthropic 特性策略。
 - 分组价卡归属：认证快照不保存 `ModelPricing`。分组价卡（上下文区间、Fast/Ultrafast、Max 推理和分时规则）由 `PricingConfigService` 进程内缓存独立维护，详见[分组模型价卡与倍率继承](../domains/routing_and_billing.md#group_model_pricing)。
 - 分组失效：分组更新事务提交后触发按分组失效，与认证模块的 TTL、jitter、负缓存、发布订阅及 outbox 延迟二次失效协同。
 

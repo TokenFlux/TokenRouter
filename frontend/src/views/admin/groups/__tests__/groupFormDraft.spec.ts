@@ -110,4 +110,53 @@ describe('groupFormDraft', () => {
     expect(editOptions.invalidRequestFallback.map((item) => item.value)).toEqual([null, 11])
     expect(editOptions.clientFallback.map((item) => item.value)).toEqual([null, 11])
   })
+
+  // Client fallback options allow non-cyclic restricted groups for surface chaining
+  // while excluding targets that loop back to the edited group, and request builders
+  // reject empty allowed-client selections when claude_code_only is enabled.
+  it('supports surface-chained client fallbacks and validates claude_code_allowed_clients', () => {
+    const groups = [
+      buildGroup({
+        id: 10,
+        name: 'CLI Only',
+        claude_code_only: true,
+        claude_code_allowed_clients: ['cli'],
+      }),
+      buildGroup({
+        id: 11,
+        name: 'Desktop Only',
+        claude_code_only: true,
+        claude_code_allowed_clients: ['desktop'],
+        fallback_group_id: 13,
+      }),
+      buildGroup({
+        id: 12,
+        name: 'Cyclic Back To 10',
+        claude_code_only: true,
+        claude_code_allowed_clients: ['vscode'],
+        fallback_group_id: 10,
+      }),
+      buildGroup({
+        id: 13,
+        name: 'Open Pool',
+        claude_code_only: false,
+      }),
+    ]
+
+    const editOptions = buildGroupFormGroupOptions(groups, (key) => key, 10)
+    expect(editOptions.clientFallback.map((item) => item.value)).toEqual([null, 11, 13])
+
+    const draft = createGroupFormDraft()
+    expect(draft.claude_code_allowed_clients).toEqual(['cli', 'desktop', 'vscode', 'sdk', 'other'])
+
+    draft.claude_code_only = true
+    draft.claude_code_allowed_clients = []
+    expect(() =>
+      buildUpdateGroupRequest(draft, [], createModelsListState(), null, (key) => key),
+    ).toThrow('admin.groups.claudeCode.clientsRequired')
+
+    draft.claude_code_allowed_clients = ['desktop', 'cli']
+    const payload = buildUpdateGroupRequest(draft, [], createModelsListState(), null, (key) => key)
+    expect(payload.claude_code_allowed_clients).toEqual(['cli', 'desktop'])
+  })
 })

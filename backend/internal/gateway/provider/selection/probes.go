@@ -64,10 +64,9 @@ func NewProbe(test ProviderTester, generic *Generic, compatible *Compatible, gem
 // also retains its resolved upstream protocol and attribute session.
 func (s Probe) Select(ctx context.Context, due routing.GroupAvailabilityProbeDueGroup, model string) (routing.GroupProbeTarget, error) {
 	// Internal availability probes run outside gateway HTTP client detection.
-	// Mark the local selection context as a Claude Code client so probes for
-	// Claude Code-only groups pass group admission without affecting provider
-	// testing.
-	ctx = requeststate.SetClaudeCodeClient(ctx, true)
+	// Bypass Claude Code surface restrictions on the local selection context so
+	// probes can test groups and providers restricted to any official surface.
+	ctx = requeststate.WithClaudeCodeRestrictionBypass(requeststate.SetClaudeCodeClient(ctx, true), true)
 	if due.Config.Protocol != "" {
 		return s.selectProtocolTarget(ctx, due, model)
 	}

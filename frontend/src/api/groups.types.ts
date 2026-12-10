@@ -11,6 +11,35 @@ import type { LocalizedUpdate } from '@/i18n/content'
 // GroupSchedulerType selects basic or advanced provider scheduling for a group.
 export type GroupSchedulerType = 'basic' | 'advanced'
 
+// ClaudeCodeClientType identifies one of the five official Claude Code launch surfaces.
+export type ClaudeCodeClientType = 'cli' | 'desktop' | 'vscode' | 'sdk' | 'other'
+
+// ALL_CLAUDE_CODE_CLIENT_TYPES lists the five official Claude Code launch surfaces in
+// canonical display and serialization order.
+export const ALL_CLAUDE_CODE_CLIENT_TYPES: readonly ClaudeCodeClientType[] = [
+  'cli',
+  'desktop',
+  'vscode',
+  'sdk',
+  'other',
+] as const
+
+// normalizeClaudeCodeClientTypes filters unknown tokens, removes duplicates, and returns
+// valid client surfaces in canonical order, falling back to all five when values is nullish.
+export function normalizeClaudeCodeClientTypes(
+  values?: readonly string[] | null,
+): ClaudeCodeClientType[] {
+  if (values == null) {
+    return [...ALL_CLAUDE_CODE_CLIENT_TYPES]
+  }
+  const selected = new Set(
+    values
+      .filter((item): item is string => typeof item === 'string')
+      .map((item) => item.trim().toLowerCase()),
+  )
+  return ALL_CLAUDE_CODE_CLIENT_TYPES.filter((type) => selected.has(type))
+}
+
 // GroupAdvancedSchedulerPreset names built-in scene templates or manual tuning.
 export type GroupAdvancedSchedulerPreset =
   'coding_agent_sticky' | 'low_latency_lb' | 'primary_standby' | 'custom'
@@ -107,6 +136,7 @@ export interface Group {
 
   // Claude Code client restrictions.
   claude_code_only: boolean // Claude Code admission restriction.
+  claude_code_allowed_clients?: ClaudeCodeClientType[] // Permitted official Claude Code surfaces.
   fallback_group_id: number | null // Client restriction fallback group.
   fallback_group_id_on_invalid_request: number | null // Invalid-request fallback group identifier.
   unavailable_fallback_group_id: number | null // Unavailable-group fallback identifier.
@@ -258,6 +288,7 @@ export interface CreateGroupRequest {
   allow_batch_image_generation?: boolean // Batch image permission.
 
   claude_code_only?: boolean // Claude Code admission restriction.
+  claude_code_allowed_clients?: ClaudeCodeClientType[] // Permitted official Claude Code surfaces.
   fallback_group_id?: number | null // Client restriction fallback group.
   fallback_group_id_on_invalid_request?: number | null // Invalid-request fallback group identifier.
   unavailable_fallback_group_id?: number | null // Unavailable-group fallback identifier.
@@ -317,6 +348,7 @@ export interface UpdateGroupRequest {
   allow_batch_image_generation?: boolean // Batch image permission.
 
   claude_code_only?: boolean // Claude Code admission restriction.
+  claude_code_allowed_clients?: ClaudeCodeClientType[] // Permitted official Claude Code surfaces.
   fallback_group_id?: number | null // Client restriction fallback group.
   fallback_group_id_on_invalid_request?: number | null // Invalid-request fallback group identifier.
   unavailable_fallback_group_id?: number | null // Unavailable-group fallback identifier.

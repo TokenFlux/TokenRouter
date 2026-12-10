@@ -61,7 +61,7 @@ const (
 	// CLICurrentVersion is the built-in three-part CLI version.
 	// Use CLIVersion for outbound headers and billing markers so environment
 	// overrides are applied consistently.
-	CLICurrentVersion = "2.1.220"
+	CLICurrentVersion = "2.1.333"
 
 	// DefaultTestModel supplies the model used by provider probes when they have
 	// no more specific test model configured.
@@ -115,7 +115,7 @@ var (
 		// the default Header and mimic helpers.
 		"User-Agent":                                "claude-cli/" + CLIVersion() + " (external, cli)",
 		"X-Stainless-Lang":                          "js",
-		"X-Stainless-Package-Version":               "0.94.0",
+		"X-Stainless-Package-Version":               "0.129.0",
 		"X-Stainless-OS":                            "Linux",
 		"X-Stainless-Arch":                          "arm64",
 		"X-Stainless-Runtime":                       "node",
@@ -127,13 +127,20 @@ var (
 	}
 
 	// ClaudeCodePromptPrefixes identifies recognized leading banners for ordinary
-	// CLI, Agent SDK, explore, and compaction system text during request
-	// preparation.
+	// CLI, coordinator, Agent SDK, subagent, and compaction system text during
+	// request preparation.
 	ClaudeCodePromptPrefixes = []string{
-		"You are Claude Code, Anthropic's official CLI for Claude",             // Standard CLI and Agent SDK.
-		"You are a Claude agent, built on Anthropic's Claude Agent SDK",        // Agent SDK variant.
-		"You are a file search specialist for Claude Code",                     // Explore agent.
-		"You are a helpful AI assistant tasked with summarizing conversations", // Compaction.
+		"You are Claude Code, Anthropic's official CLI for Claude",                                                  // Standard CLI and Agent SDK.
+		"You are Claude Code, an AI assistant that orchestrates software engineering tasks across multiple workers", // Coordinator mode.
+		"You are a Claude agent, built on Anthropic's Claude Agent SDK",                                             // Agent SDK variant.
+		"You are an agent for Claude Code, Anthropic's official CLI for Claude",                                     // General subagent.
+		"You are a file search specialist for Claude Code",                                                          // Explore agent.
+		"You are a software architect and planning specialist for Claude Code",                                      // Plan agent.
+		"You are a web-reading specialist for Claude Code",                                                          // Web-reading agent.
+		"You are a status line setup agent for Claude Code",                                                         // Status-line setup agent.
+		"You are the Claude guide agent",                                                                            // Guide agent.
+		"You are a worker agent executing a task assigned by the coordinator",                                       // Worker subagent.
+		"You are a helpful AI assistant tasked with summarizing conversations",                                      // Compaction.
 	}
 )
 

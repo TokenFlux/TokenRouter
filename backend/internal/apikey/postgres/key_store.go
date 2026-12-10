@@ -495,6 +495,7 @@ func (r *KeyStore) GetByKeyForAuth(ctx context.Context, key string) (*keycore.AP
 				group.FieldAllowBatchImageGeneration,
 				group.FieldRoutingPolicy,
 				group.FieldClaudeCodeOnly,
+				group.FieldClaudeCodeAllowedClients,
 				group.FieldFallbackGroupID,
 				group.FieldFallbackGroupIDOnInvalidRequest,
 				group.FieldModelRoutingEnabled,

@@ -70,6 +70,9 @@ func (s *Diagnostics) effectiveSettingsForDiagnosticGroup(ctx context.Context, g
 // group exists. Group policy is stored in request state even when the generic
 // selector is absent or the group is unhydrated in tests.
 func (s *Diagnostics) prepareEligibilityContext(ctx context.Context, group *routing.Group, providers []gatewayprovider.ExecutionProvider) context.Context {
+	// Static score diagnostics run outside live client HTTP traffic. Bypass
+	// per-surface Claude Code checks so restricted providers remain evaluable.
+	ctx = requeststate.WithClaudeCodeRestrictionBypass(ctx, true)
 	if group != nil {
 		ctx = requeststate.WithGroup(ctx, group)
 	}
@@ -108,6 +111,7 @@ func (s *Diagnostics) diagnosticPlatformFilterReason(
 	if provider == nil {
 		return ""
 	}
+	ctx = requeststate.WithClaudeCodeRestrictionBypass(ctx, true)
 	if group != nil {
 		if _, ok := requeststate.GroupFromContext(ctx); !ok {
 			ctx = requeststate.WithGroup(ctx, group)

@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 // Client-restricted group resolution depends on read order and policy-specific
@@ -108,4 +110,69 @@ func TestClientGroupResolutionKeepsMissingSnapshot(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, group)
 	require.Equal(t, id, *resolved)
+}
+
+// TestResolveClientGroupForSurface_MultiHopSurfaceChain links a CLI-only group
+// to a Desktop-only group and then to an unrestricted group. CLI, Desktop, and
+// non-Claude requests must each land on the first group in the chain that
+// permits their detected surface.
+func TestResolveClientGroupForSurface_MultiHopSurfaceChain(t *testing.T) {
+	cliID, desktopID, openID := int64(1), int64(2), int64(3)
+	groups := map[int64]*Group{
+		cliID: {
+			ID:                       cliID,
+			Status:                   StatusActive,
+			ClaudeCodeOnly:           true,
+			ClaudeCodeAllowedClients: []protocol.ClaudeCodeClientType{protocol.ClaudeCodeClientCLI},
+			FallbackGroupID:          &desktopID,
+		},
+		desktopID: {
+			ID:                       desktopID,
+			Status:                   StatusActive,
+			ClaudeCodeOnly:           true,
+			ClaudeCodeAllowedClients: []protocol.ClaudeCodeClientType{protocol.ClaudeCodeClientDesktop},
+			FallbackGroupID:          &openID,
+		},
+		openID: {
+			ID:             openID,
+			Status:         StatusActive,
+			ClaudeCodeOnly: false,
+		},
+	}
+	reader := func(_ context.Context, id int64) (*Group, error) {
+		return groups[id], nil
+	}
+
+	gotCLI, gotCLIID, err := ResolveClientGroupForSurface(
+		context.Background(),
+		&cliID,
+		reader,
+		func(context.Context) protocol.ClaudeCodeClientType { return protocol.ClaudeCodeClientCLI },
+		ClientGroupPolicy{},
+	)
+	require.NoError(t, err)
+	require.Equal(t, cliID, *gotCLIID)
+	require.Equal(t, cliID, gotCLI.ID)
+
+	gotDesktop, gotDesktopID, err := ResolveClientGroupForSurface(
+		context.Background(),
+		&cliID,
+		reader,
+		func(context.Context) protocol.ClaudeCodeClientType { return protocol.ClaudeCodeClientDesktop },
+		ClientGroupPolicy{},
+	)
+	require.NoError(t, err)
+	require.Equal(t, desktopID, *gotDesktopID)
+	require.Equal(t, desktopID, gotDesktop.ID)
+
+	gotNonClaude, gotNonClaudeID, err := ResolveClientGroupForSurface(
+		context.Background(),
+		&cliID,
+		reader,
+		func(context.Context) protocol.ClaudeCodeClientType { return "" },
+		ClientGroupPolicy{},
+	)
+	require.NoError(t, err)
+	require.Equal(t, openID, *gotNonClaudeID)
+	require.Equal(t, openID, gotNonClaude.ID)
 }

@@ -298,3 +298,49 @@ func TestRouteGuardClientFallbackRejectsBeforeHandler(t *testing.T) {
 	effective, _ := keyhttp.GetAPIKeyFromContext(c)
 	require.Same(t, key, effective)
 }
+
+// TestClientGroupFallbackRoutesDisallowedSurfaceToMatchingRestrictedTarget
+// sends a Claude Code Desktop Messages request to a CLI-only group whose
+// fallback points to a Desktop-only group. Ingress group resolution must
+// invoke the fallback resolver and accept the restricted target group because
+// its surface allowlist admits Desktop traffic.
+func TestClientGroupFallbackRoutesDisallowedSurfaceToMatchingRestrictedTarget(t *testing.T) {
+	sourceID, targetID := int64(10), int64(20)
+	c, _ := prefaceContext("")
+	c.Request = c.Request.WithContext(
+		requeststate.SetClaudeCodeClientType(c.Request.Context(), protocol.ClaudeCodeClientDesktop),
+	)
+
+	key := &apikey.APIKey{
+		ID:      77,
+		GroupID: &sourceID,
+		Group: &routing.Group{
+			ID:                       sourceID,
+			Status:                   routing.StatusActive,
+			ClaudeCodeOnly:           true,
+			ClaudeCodeAllowedClients: []protocol.ClaudeCodeClientType{protocol.ClaudeCodeClientCLI},
+			FallbackGroupID:          &targetID,
+			AllowedProtocols:         []protocol.ProtocolID{protocol.ProtocolAnthropicMessages},
+		},
+	}
+
+	backend := MessagesBindings{
+		ClientGroupFallback: func(_ context.Context, current *apikey.APIKey, source protocol.ProtocolID) (*apikey.APIKey, *billing.UserSubscription, error) {
+			resolved := apikey.CopyAPIKey(current)
+			resolved.GroupID = &targetID
+			resolved.Group = &routing.Group{
+				ID:                       targetID,
+				Status:                   routing.StatusActive,
+				ClaudeCodeOnly:           true,
+				ClaudeCodeAllowedClients: []protocol.ClaudeCodeClientType{protocol.ClaudeCodeClientDesktop},
+				AllowedProtocols:         []protocol.ProtocolID{source},
+			}
+			return resolved, nil, nil
+		},
+	}
+
+	resolved, err := resolveClientGroupForRequest(c, backend, key, protocol.ProtocolAnthropicMessages)
+	require.NoError(t, err)
+	require.NotNil(t, resolved)
+	require.Equal(t, targetID, resolved.Group.ID)
+}

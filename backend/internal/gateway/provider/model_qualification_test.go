@@ -706,3 +706,53 @@ func TestMixedOutputKeepsTextRequestsOutsideImageCooldown(t *testing.T) {
 		t.Fatal("explicit image intent bypassed the shared image cooldown")
 	}
 }
+
+// TestModelPolicyAndCompatibleEligibility_ClaudeCodeProviderRestriction checks
+// provider-level Claude Code surface gating across Messages, cross-protocol
+// requests, and internal probe bypass contexts. Restricted providers must
+// reject disallowed surfaces and non-Messages protocols while emitting the
+// explicit claude_code_client_required diagnostic token.
+func TestModelPolicyAndCompatibleEligibility_ClaudeCodeProviderRestriction(t *testing.T) {
+	record := &providercore.Record{
+		ID:          88,
+		Platform:    capability.PlatformAnthropic,
+		Type:        capability.ProviderTypeOAuth,
+		Status:      billing.StatusActive,
+		Schedulable: true,
+		Credentials: map[string]any{
+			"model_whitelist": []string{"claude-sonnet-4-6"},
+		},
+		Extra: map[string]any{
+			providercore.ClaudeCodeOnlyExtraKey:           true,
+			providercore.ClaudeCodeAllowedClientsExtraKey: []string{"cli"},
+		},
+	}
+	policy := ModelPolicy{Record: record}
+	execProv := &ExecutionProvider{Record: *record}
+
+	cliCtx := requeststate.SetClaudeCodeClientType(
+		requeststate.WithClientProtocol(t.Context(), protocolcore.ProtocolAnthropicMessages),
+		protocolcore.ClaudeCodeClientCLI,
+	)
+	require.True(t, policy.AllowsProtocol(cliCtx, "claude-sonnet-4-6"))
+	require.Empty(t, CompatibleEligibilityReason(cliCtx, execProv, "", "claude-sonnet-4-6", false, ""))
+
+	desktopCtx := requeststate.SetClaudeCodeClientType(
+		requeststate.WithClientProtocol(t.Context(), protocolcore.ProtocolAnthropicMessages),
+		protocolcore.ClaudeCodeClientDesktop,
+	)
+	require.False(t, policy.AllowsProtocol(desktopCtx, "claude-sonnet-4-6"))
+	require.Equal(t, "claude_code_client_required", CompatibleEligibilityReason(desktopCtx, execProv, "", "claude-sonnet-4-6", false, ""))
+
+	nonClaudeMessagesCtx := requeststate.WithClientProtocol(t.Context(), protocolcore.ProtocolAnthropicMessages)
+	require.False(t, policy.AllowsProtocol(nonClaudeMessagesCtx, "claude-sonnet-4-6"))
+	require.Equal(t, "claude_code_client_required", CompatibleEligibilityReason(nonClaudeMessagesCtx, execProv, "", "claude-sonnet-4-6", false, ""))
+
+	openAIChatCtx := requeststate.WithClientProtocol(t.Context(), protocolcore.ProtocolOpenAIChatCompletions)
+	require.False(t, policy.AllowsProtocol(openAIChatCtx, "claude-sonnet-4-6"))
+	require.Equal(t, "claude_code_client_required", CompatibleEligibilityReason(openAIChatCtx, execProv, "", "claude-sonnet-4-6", false, ""))
+
+	bypassCtx := requeststate.WithClaudeCodeRestrictionBypass(nonClaudeMessagesCtx, true)
+	require.True(t, policy.AllowsProtocol(bypassCtx, "claude-sonnet-4-6"))
+	require.Empty(t, CompatibleEligibilityReason(bypassCtx, execProv, "", "claude-sonnet-4-6", false, ""))
+}

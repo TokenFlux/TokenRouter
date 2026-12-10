@@ -62,15 +62,17 @@ func currentSelectionGroup(ctx context.Context, id *int64, read func(context.Con
 }
 
 // validateCurrentSelectionGroup checks group identity and the Claude Code
-// client requirement for either source. Nil groups pass through; mismatched IDs
-// return ErrGroupNotAllowed and a restricted non-Claude client receives
-// ErrClaudeCodeOnly.
+// client requirement for either source. Nil groups and bypassed internal probes
+// pass through; mismatched IDs return ErrGroupNotAllowed and a disallowed
+// client surface receives ErrClaudeCodeOnly.
 func validateCurrentSelectionGroup(ctx context.Context, group *routing.Group, id int64) (*routing.Group, error) {
 	if group != nil {
 		if group.ID != id {
 			return nil, apikey.ErrGroupNotAllowed
 		}
-		if group.ClaudeCodeOnly && !requeststate.IsClaudeCodeClient(ctx) {
+		if !requeststate.IsClaudeCodeRestrictionBypassed(ctx) &&
+			group.ClaudeCodeOnly &&
+			!group.AllowsClaudeCodeClient(requeststate.GetClaudeCodeClientType(ctx)) {
 			return nil, routing.ErrClaudeCodeOnly
 		}
 	}

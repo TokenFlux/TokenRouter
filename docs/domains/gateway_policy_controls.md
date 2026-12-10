@@ -18,9 +18,9 @@
 | 层级 | 管理的策略 | 职责范围之外 |
 | --- | --- | --- |
 | API Key | 分组选择、复合前缀、Key 级模型重定向、Key 限额、Fast 偏好、强制 Claude 1 小时缓存（分组 TTL 为 `follow_request` 时生效） | 上游提供商凭据和平台 |
-| Group | 组内提供商关联、基础或高级调度器选择、高级调度稀疏覆盖、客户端协议与媒体准入、fallback、OAuth 与 privacy、推理上限、模型可见性、OpenAI 加速策略、Anthropic 特性策略和 RPM | 上游 token |
+| Group | 组内提供商关联、基础或高级调度器选择、高级调度稀疏覆盖、客户端协议与媒体准入、Claude Code 客户端形态准入、fallback、OAuth 与 privacy、推理上限、模型可见性、OpenAI 加速策略、Anthropic 特性策略和 RPM | 上游 token |
 | PricingConfig | 可被多分组复用的价卡、价格引用、计费设置、计费模型来源和提供商成本配置 | 模型权限、请求模型改写和功能开关 |
-| Provider | 凭据、代理、模型映射与白名单、重试状态码、临时不可调度、Header override 和 capability | 超出分组对用户公开的能力范围 |
+| Provider | 凭据、代理、模型映射与白名单、重试状态码、临时不可调度、Header override、Claude Code 客户端形态限制和 capability | 超出分组对用户公开的能力范围 |
 | Setting/config | 高级调度评分参数、跨分组运行策略、兼容开关、默认 Header 与 UA、缓存和安全策略 | 分组调度器选择及各提供商运行状态 |
 
 层级归属约束：
@@ -67,14 +67,14 @@
 
 分组选择与普通 Key：
 
-- 客户端限制的逐组读取和回退由 `routing.ResolveClientGroup` 执行。通用入口返回读取原错，OpenAI 快照入口可保留未解析分组；客户端识别在读取当前分组后按固定短路顺序执行。强制平台旁路及最终分组资金和权限复查由各入口负责。
+- 客户端限制的逐组读取和回退由 `routing.ResolveClientGroupForSurface`（及兼容布尔封装 `routing.ResolveClientGroup`）执行。通用入口返回读取原错，OpenAI 快照入口可保留未解析分组；客户端识别在读取当前分组后按固定短路顺序执行，受限分组之间可按各自放行的客户端形态串联多跳回退。强制平台旁路及最终分组资金和权限复查由各入口负责。
 - 普通 Key 创建和调用必须选定分组，系统不自动创建或查找默认分组，未关联分组的提供商不进入候选池。Key 的 `fallback_when_group_unavailable` 只允许回退到管理员配置的不可用回退分组。
 
 跨分组 fallback：
 
 | 类型 | 触发与解析位置 | 共同约束 |
 | --- | --- | --- |
-| 客户端限制 fallback | 在入口完成（Messages 与计数入口先识别 Claude Code，其他协议在通用协议门禁解析回退链）；每跳重检权限、协议和资金，成功后同步替换有效 Key、资金来源和请求分组，初始回退不额外累计 RPM | 目标分组重新检查 Key、模型、协议、权限、计费和 `scheduler_type`；强制平台入口保留平台条件，提供商列表按目标分组重算；出现循环、目标失效或策略不匹配时终止 |
+| 客户端限制 fallback | 在入口完成（Messages 与计数入口先识别官方 Claude Code 客户端形态，其他协议按空形态在通用协议门禁解析回退链）；支持受限分组间按允许形态多跳串联，每跳重检权限、协议和资金，成功后同步替换有效 Key、资金来源和请求分组，初始回退不额外累计 RPM | 目标分组重新检查 Key、模型、协议、权限、计费和 `scheduler_type`；强制平台入口保留平台条件，提供商列表按目标分组重算；出现循环、目标失效或整条链路均不匹配当前客户端形态时终止 |
 | invalid-request fallback | 按分组显式配置的无效请求回退链执行 | 同上 |
 | unavailable fallback | 按分组显式配置的不可用回退链执行 | 同上 |
 
@@ -91,7 +91,22 @@
 - OAuth 与隐私门禁：`require_oauth_only` 排除 API Key 等非 OAuth 提供商；`require_privacy_set` 要求上游隐私状态已确认。OpenAI 与 Antigravity 隐私检查和设置可在创建、刷新或维护流程触发，热路径读取已验证状态，刷新成败以刷新结果为准。
 - 客户端判定与传输选择：OpenAI 客户端访问判定在 HTTP、Live 和自动探针共用同一套规则（按需读取 Header，TLS 路由只传匹配结果）；WS 传输选择共用唯一 egress 决策，并在调用时读取配置和动态客户端放行设置。
 - 提供商模型白名单：缺失或为空时允许任意模型 ID（含统一目录未收录型号）；非空时在提供商映射后校验最终模型，支持末尾通配符和 `*`。Spark、OAuth、站点及端点资格分别检查，OAuth 和 API Key 透传模式同样执行这些规则。
-- 会话隔离与防伪造：不同提供商、团队和用户上下文彼此隔离不复用。OAuth passthrough、Claude Code-only 和客户端白名单须与提供商类型联合校验，客户端伪造 User-Agent 无法获得额外权限。
+- 会话隔离与防伪造：不同提供商、团队和用户上下文彼此隔离不复用。OAuth passthrough、Claude Code 客户端形态限制和客户端白名单须与提供商类型及请求指纹联合校验，客户端仅伪造 User-Agent 无法通过官方客户端判定。
+
+Claude Code 官方客户端形态准入在分组与提供商两层共用五类标准形态（指纹识别规则见 [Claude 请求指纹](../interfaces/anthropic_upstream.md#claude_billing_fingerprint)）：
+
+| 形态值 | 覆盖的官方入口 |
+| --- | --- |
+| `cli` | 交互式终端 CLI、SSH 远端、本地项目及旧版裸 `claude-cli/<ver>` |
+| `desktop` | Claude Desktop、Local Agent 及 Coworker 桌面与内嵌终端 |
+| `vscode` | VS Code 与 JetBrains IDE 扩展 |
+| `sdk` | `claude -p` 非交互 `sdk-cli`、TypeScript / Python Agent SDK 及带 `agent-sdk/<ver>` 的自定义入口 |
+| `other` | GitHub Actions、MCP、评测、安全任务、远端会话、Slack / Teams 集成及其他通过完整校验的合法官方入口 |
+
+分组与提供商协同规则：
+
+- 分组门禁：`groups.claude_code_only` 开启时，仅允许匹配 `groups.claude_code_allowed_clients` 的原生 Anthropic Messages 请求进入该分组（保存时至少勾选一类；历史 `null` 按五类全放行兼容，显式空数组拒绝全部请求）。不匹配的请求若配置了 `fallback_group_id_on_invalid_request`，沿回退链寻找首个放行当前形态或未开启限制的分组。
+- 提供商门禁：全部 `anthropic` 平台提供商，以及 `credentials.upstream_protocols` 含 `anthropic_messages` 的其他平台 `apikey` 提供商支持在 `extra` 中配置 `claude_code_only` 与 `claude_code_allowed_clients`。开启后该提供商仅在原生 Messages 入口且请求形态命中允许列表时参与候选（过滤原因为 `claude_code_client_required`），同一分组内可混合部署受限与不限客户端的提供商以实现自动分流。管理端健康探测与调度诊断默认旁路提供商级客户端形态过滤。
 
 ## 推理与 Header
 

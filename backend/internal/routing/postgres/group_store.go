@@ -265,6 +265,7 @@ func createGroupRecord(ctx context.Context, client *dbent.Client, groupIn *routi
 		SetAllowBatchImageGeneration(groupIn.AllowBatchImageGeneration).
 		SetRoutingPolicy(routingPolicy).
 		SetClaudeCodeOnly(groupIn.ClaudeCodeOnly).
+		SetClaudeCodeAllowedClients(groupIn.EffectiveClaudeCodeAllowedClients()).
 		SetNillableFallbackGroupID(groupIn.FallbackGroupID).
 		SetNillableFallbackGroupIDOnInvalidRequest(groupIn.FallbackGroupIDOnInvalidRequest).
 		SetNillableUnavailableFallbackGroupID(groupIn.UnavailableFallbackGroupID).
@@ -474,6 +475,7 @@ func (r *GroupStore) Update(ctx context.Context, groupIn *routing.Group) error {
 		SetAllowBatchImageGeneration(groupIn.AllowBatchImageGeneration).
 		SetRoutingPolicy(routingPolicy).
 		SetClaudeCodeOnly(groupIn.ClaudeCodeOnly).
+		SetClaudeCodeAllowedClients(groupIn.EffectiveClaudeCodeAllowedClients()).
 		SetModelRoutingEnabled(groupIn.ModelRoutingEnabled).
 		SetMcpXMLInject(groupIn.MCPXMLInject).
 		SetAllowedProtocols(groupIn.AllowedProtocols).

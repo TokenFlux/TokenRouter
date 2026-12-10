@@ -124,7 +124,9 @@ func provideClientGroupFallbackResolver(keys *apikey.APIKeyService, funding *adm
 				return nil, nil, apperror.Forbidden("GROUP_FALLBACK_CYCLE", "fallback group cycle detected")
 			}
 			visited[current.Group.ID] = struct{}{}
-			if !current.Group.ClaudeCodeOnly || (source == protocol.ProtocolAnthropicMessages && requeststate.IsClaudeCodeClient(ctx)) {
+			if requeststate.IsClaudeCodeRestrictionBypassed(ctx) ||
+				!current.Group.ClaudeCodeOnly ||
+				(source == protocol.ProtocolAnthropicMessages && current.Group.AllowsClaudeCodeClient(requeststate.GetClaudeCodeClientType(ctx))) {
 				return current, subscription, nil
 			}
 			target := current.Group.FallbackGroupID

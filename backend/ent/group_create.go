@@ -253,6 +253,12 @@ func (_c *GroupCreate) SetNillableClaudeCodeOnly(v *bool) *GroupCreate {
 	return _c
 }
 
+// SetClaudeCodeAllowedClients sets the "claude_code_allowed_clients" field.
+func (_c *GroupCreate) SetClaudeCodeAllowedClients(v []protocol.ClaudeCodeClientType) *GroupCreate {
+	_c.mutation.SetClaudeCodeAllowedClients(v)
+	return _c
+}
+
 // SetFallbackGroupID sets the "fallback_group_id" field.
 func (_c *GroupCreate) SetFallbackGroupID(v int64) *GroupCreate {
 	_c.mutation.SetFallbackGroupID(v)
@@ -830,6 +836,10 @@ func (_c *GroupCreate) defaults() error {
 		v := group.DefaultClaudeCodeOnly
 		_c.mutation.SetClaudeCodeOnly(v)
 	}
+	if _, ok := _c.mutation.ClaudeCodeAllowedClients(); !ok {
+		v := group.DefaultClaudeCodeAllowedClients
+		_c.mutation.SetClaudeCodeAllowedClients(v)
+	}
 	if _, ok := _c.mutation.ModelRoutingEnabled(); !ok {
 		v := group.DefaultModelRoutingEnabled
 		_c.mutation.SetModelRoutingEnabled(v)
@@ -1007,6 +1017,9 @@ func (_c *GroupCreate) check() error {
 	}
 	if _, ok := _c.mutation.ClaudeCodeOnly(); !ok {
 		return &ValidationError{Name: "claude_code_only", err: errors.New(`ent: missing required field "Group.claude_code_only"`)}
+	}
+	if _, ok := _c.mutation.ClaudeCodeAllowedClients(); !ok {
+		return &ValidationError{Name: "claude_code_allowed_clients", err: errors.New(`ent: missing required field "Group.claude_code_allowed_clients"`)}
 	}
 	if _, ok := _c.mutation.ModelRoutingEnabled(); !ok {
 		return &ValidationError{Name: "model_routing_enabled", err: errors.New(`ent: missing required field "Group.model_routing_enabled"`)}
@@ -1231,6 +1244,10 @@ func (_c *GroupCreate) createSpec() (*Group, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.ClaudeCodeOnly(); ok {
 		_spec.SetField(group.FieldClaudeCodeOnly, field.TypeBool, value)
 		_node.ClaudeCodeOnly = value
+	}
+	if value, ok := _c.mutation.ClaudeCodeAllowedClients(); ok {
+		_spec.SetField(group.FieldClaudeCodeAllowedClients, field.TypeJSON, value)
+		_node.ClaudeCodeAllowedClients = value
 	}
 	if value, ok := _c.mutation.FallbackGroupID(); ok {
 		_spec.SetField(group.FieldFallbackGroupID, field.TypeInt64, value)
@@ -1727,6 +1744,18 @@ func (u *GroupUpsert) SetClaudeCodeOnly(v bool) *GroupUpsert {
 // UpdateClaudeCodeOnly sets the "claude_code_only" field to the value that was provided on create.
 func (u *GroupUpsert) UpdateClaudeCodeOnly() *GroupUpsert {
 	u.SetExcluded(group.FieldClaudeCodeOnly)
+	return u
+}
+
+// SetClaudeCodeAllowedClients sets the "claude_code_allowed_clients" field.
+func (u *GroupUpsert) SetClaudeCodeAllowedClients(v []protocol.ClaudeCodeClientType) *GroupUpsert {
+	u.Set(group.FieldClaudeCodeAllowedClients, v)
+	return u
+}
+
+// UpdateClaudeCodeAllowedClients sets the "claude_code_allowed_clients" field to the value that was provided on create.
+func (u *GroupUpsert) UpdateClaudeCodeAllowedClients() *GroupUpsert {
+	u.SetExcluded(group.FieldClaudeCodeAllowedClients)
 	return u
 }
 
@@ -2458,6 +2487,20 @@ func (u *GroupUpsertOne) SetClaudeCodeOnly(v bool) *GroupUpsertOne {
 func (u *GroupUpsertOne) UpdateClaudeCodeOnly() *GroupUpsertOne {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateClaudeCodeOnly()
+	})
+}
+
+// SetClaudeCodeAllowedClients sets the "claude_code_allowed_clients" field.
+func (u *GroupUpsertOne) SetClaudeCodeAllowedClients(v []protocol.ClaudeCodeClientType) *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetClaudeCodeAllowedClients(v)
+	})
+}
+
+// UpdateClaudeCodeAllowedClients sets the "claude_code_allowed_clients" field to the value that was provided on create.
+func (u *GroupUpsertOne) UpdateClaudeCodeAllowedClients() *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateClaudeCodeAllowedClients()
 	})
 }
 
@@ -3428,6 +3471,20 @@ func (u *GroupUpsertBulk) SetClaudeCodeOnly(v bool) *GroupUpsertBulk {
 func (u *GroupUpsertBulk) UpdateClaudeCodeOnly() *GroupUpsertBulk {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateClaudeCodeOnly()
+	})
+}
+
+// SetClaudeCodeAllowedClients sets the "claude_code_allowed_clients" field.
+func (u *GroupUpsertBulk) SetClaudeCodeAllowedClients(v []protocol.ClaudeCodeClientType) *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetClaudeCodeAllowedClients(v)
+	})
+}
+
+// UpdateClaudeCodeAllowedClients sets the "claude_code_allowed_clients" field to the value that was provided on create.
+func (u *GroupUpsertBulk) UpdateClaudeCodeAllowedClients() *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateClaudeCodeAllowedClients()
 	})
 }
 

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 // client_group.go follows client-restriction fallback groups and detects
@@ -47,6 +49,26 @@ type ClientGroupPolicy struct {
 // authorize the returned target before provider selection.
 // @project-doc docs/domains/gateway_policy_controls.md#gateway_policy_layers
 func ResolveClientGroup(ctx context.Context, groupID *int64, read func(context.Context, int64) (*Group, error), isClient func(context.Context) bool, policy ClientGroupPolicy) (*Group, *int64, error) {
+	return ResolveClientGroupForSurface(ctx, groupID, read, func(callCtx context.Context) protocol.ClaudeCodeClientType {
+		if isClient != nil && isClient(callCtx) {
+			return protocol.ClaudeCodeClientCLI
+		}
+		return ""
+	}, policy)
+}
+
+// ResolveClientGroupForSurface reads and follows Claude Code fallback groups
+// until the detected client surface satisfies a group's allowlist or resolution
+// stops on a missing target or cycle. Each visited group evaluates its own
+// ClaudeCodeAllowedClients set, supporting multi-hop chains across distinct
+// official client surfaces before reaching an unrestricted terminal group.
+func ResolveClientGroupForSurface(
+	ctx context.Context,
+	groupID *int64,
+	read func(context.Context, int64) (*Group, error),
+	clientSurface func(context.Context) protocol.ClaudeCodeClientType,
+	policy ClientGroupPolicy,
+) (*Group, *int64, error) {
 	if groupID == nil {
 		return nil, nil, nil
 	}
@@ -64,14 +86,18 @@ func ResolveClientGroup(ctx context.Context, groupID *int64, read func(context.C
 		if group == nil && policy.KeepMissingSnapshot {
 			return nil, &currentID, nil
 		}
-		if !group.ClaudeCodeOnly || isClient(ctx) {
+		var detected protocol.ClaudeCodeClientType
+		if group.ClaudeCodeOnly && clientSurface != nil {
+			detected = clientSurface(ctx)
+		}
+		if group.AllowsClaudeCodeClient(detected) {
 			return group, &currentID, nil
 		}
 		if group.FallbackGroupID == nil || (policy.RejectNonPositiveFallback && *group.FallbackGroupID <= 0) {
 			return nil, nil, ErrClaudeCodeOnly
 		}
 		// Client rejection chooses the next group; rereading on the next iteration
-		// applies that group's own restriction and detects repeated IDs.
+		// applies that group's own surface allowlist and detects repeated IDs.
 		currentID = *group.FallbackGroupID
 	}
 }

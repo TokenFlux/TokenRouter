@@ -1,15 +1,18 @@
-import type {
-  AdminGroup,
-  CreateGroupRequest,
-  GroupAdvancedSchedulerOverrides,
-  GroupAnthropicCacheBreakpointMode,
-  GroupAnthropicCacheBreakpointPolicy,
-  GroupAnthropicCacheTTLPolicy,
-  GroupAnthropicContext1MPolicy,
-  GroupAnthropicFastPolicy,
-  GroupAvailabilityProbeConfig,
-  GroupSchedulerType,
-  UpdateGroupRequest,
+import {
+  ALL_CLAUDE_CODE_CLIENT_TYPES,
+  normalizeClaudeCodeClientTypes,
+  type AdminGroup,
+  type ClaudeCodeClientType,
+  type CreateGroupRequest,
+  type GroupAdvancedSchedulerOverrides,
+  type GroupAnthropicCacheBreakpointMode,
+  type GroupAnthropicCacheBreakpointPolicy,
+  type GroupAnthropicCacheTTLPolicy,
+  type GroupAnthropicContext1MPolicy,
+  type GroupAnthropicFastPolicy,
+  type GroupAvailabilityProbeConfig,
+  type GroupSchedulerType,
+  type UpdateGroupRequest,
 } from '@/api/groups.types'
 import type { ProtocolCatalog } from '@/api/admin/protocolCapabilities'
 import type { ProtocolID } from '@/api/protocols.types'
@@ -186,6 +189,7 @@ export function createGroupFormDraft(): GroupFormDraft {
     allow_image_generation: false,
     allow_batch_image_generation: false,
     claude_code_only: false,
+    claude_code_allowed_clients: [...ALL_CLAUDE_CODE_CLIENT_TYPES],
     fallback_group_id: null,
     fallback_group_id_on_invalid_request: null,
     unavailable_fallback_group_id: null,
@@ -267,6 +271,13 @@ export function hydrateGroupFormDraft(form: GroupFormDraft, group: AdminGroup) {
     ) ?? false
   form.allow_batch_image_generation = group.allowed_protocols?.includes('image_batches') ?? false
   form.claude_code_only = group.claude_code_only || false
+  const hydratedClaudeCodeClients = normalizeClaudeCodeClientTypes(
+    group.claude_code_allowed_clients,
+  )
+  form.claude_code_allowed_clients =
+    hydratedClaudeCodeClients.length > 0 || group.claude_code_only
+      ? hydratedClaudeCodeClients
+      : [...ALL_CLAUDE_CODE_CLIENT_TYPES]
   form.fallback_group_id = group.fallback_group_id
   form.fallback_group_id_on_invalid_request = group.fallback_group_id_on_invalid_request
   form.unavailable_fallback_group_id = group.unavailable_fallback_group_id
@@ -382,21 +393,48 @@ export function serializeRoutingRulesToApi(
   return hasValidRules ? result : null
 }
 
+// createsClientFallbackCycle reports whether routing from candidateId through
+// saved fallback_group_id references reaches currentGroupId or enters a loop.
+function createsClientFallbackCycle(
+  candidateId: number,
+  currentGroupId: number | null | undefined,
+  groupById: ReadonlyMap<number, AdminGroup>,
+): boolean {
+  const visited = new Set<number>()
+  let nextId: number | null | undefined = candidateId
+  while (nextId != null && nextId > 0) {
+    if (currentGroupId != null && nextId === currentGroupId) {
+      return true
+    }
+    if (visited.has(nextId)) {
+      return true
+    }
+    visited.add(nextId)
+    nextId = groupById.get(nextId)?.fallback_group_id
+  }
+  return false
+}
+
 // buildGroupFormGroupOptions builds copy-source and fallback selector options
-// for either creation or editing, excluding excludeGroupId when editing an
-// existing group so a group cannot reference itself.
+// for either creation or editing, excluding excludeGroupId and cyclic client
+// fallback chains when editing an existing group.
 export function buildGroupFormGroupOptions(
   allGroups: AdminGroup[],
   t: GroupTranslationFn,
   excludeGroupId?: number | null,
 ): Omit<GroupSettingsOptions, 'probeModels'> {
+  const groupById = new Map<number, AdminGroup>(allGroups.map((group) => [group.id, group]))
   const candidates =
     excludeGroupId == null ? allGroups : allGroups.filter((group) => group.id !== excludeGroupId)
 
   const clientFallback = [
     { value: null, label: t('admin.groups.claudeCode.noFallback') },
     ...candidates
-      .filter((group) => !group.claude_code_only && group.status === 'active')
+      .filter(
+        (group) =>
+          group.status === 'active' &&
+          !createsClientFallbackCycle(group.id, excludeGroupId, groupById),
+      )
       .map((group) => ({ value: group.id, label: group.name })),
   ]
   const unavailableFallback = [
@@ -500,6 +538,19 @@ function stripFlatProbeDraftFields(target: Record<string, unknown>) {
   delete target.availability_probe_user_agent
 }
 
+// resolveValidatedClaudeCodeAllowedClients normalizes selected official Claude Code
+// surfaces and enforces a non-empty allowlist whenever claude_code_only is enabled.
+function resolveValidatedClaudeCodeAllowedClients(
+  form: Pick<GroupFormDraft, 'claude_code_only' | 'claude_code_allowed_clients'>,
+  t: GroupTranslationFn,
+): ClaudeCodeClientType[] {
+  const normalized = normalizeClaudeCodeClientTypes(form.claude_code_allowed_clients)
+  if (form.claude_code_only && normalized.length === 0) {
+    throw new Error(t('admin.groups.claudeCode.clientsRequired'))
+  }
+  return normalized
+}
+
 // buildCreateGroupRequest serializes a validated group draft, routing rules,
 // and custom model-list state into a CreateGroupRequest payload.
 export function buildCreateGroupRequest(
@@ -510,6 +561,7 @@ export function buildCreateGroupRequest(
   t: GroupTranslationFn,
 ): CreateGroupRequest {
   const availabilityProbeConfig = buildAvailabilityProbeConfig(form, catalog, t)
+  const claudeCodeAllowedClients = resolveValidatedClaudeCodeAllowedClients(form, t)
   const fastPolicy = normalizeGroupOpenAIFastPolicy(form.openai_fast_policy)
   const requestData = {
     ...form,
@@ -517,6 +569,7 @@ export function buildCreateGroupRequest(
     allow_image_generation: undefined,
     allow_batch_image_generation: undefined,
     allow_live: undefined,
+    claude_code_allowed_clients: claudeCodeAllowedClients,
     allowed_protocols: effectiveGroupClientProtocols(form.allowed_protocols),
     protocol_fallbacks: sanitizeGroupProtocolFallbacks(form.protocol_fallbacks),
     responses_image_policy: form.responses_image_policy,
@@ -566,12 +619,14 @@ export function buildUpdateGroupRequest(
   t: GroupTranslationFn,
 ): UpdateGroupRequest {
   const availabilityProbeConfig = buildAvailabilityProbeConfig(form, catalog, t)
+  const claudeCodeAllowedClients = resolveValidatedClaudeCodeAllowedClients(form, t)
   const fastPolicy = normalizeGroupOpenAIFastPolicy(form.openai_fast_policy)
   const payload = {
     ...form,
     allow_image_generation: undefined,
     allow_batch_image_generation: undefined,
     allow_live: undefined,
+    claude_code_allowed_clients: claudeCodeAllowedClients,
     allowed_protocols: effectiveGroupClientProtocols(form.allowed_protocols),
     protocol_fallbacks: sanitizeGroupProtocolFallbacks(form.protocol_fallbacks),
     responses_image_policy: form.responses_image_policy,

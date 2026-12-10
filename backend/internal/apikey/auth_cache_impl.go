@@ -37,7 +37,7 @@ import (
 // KeyApiKeyAuthSnapshotVersion identifies the serialized fields accepted by
 // positive-cache reconstruction, requiring older snapshots to reload
 // authentication data.
-const KeyApiKeyAuthSnapshotVersion = 51
+const KeyApiKeyAuthSnapshotVersion = 52
 
 // KeyApiKeyAuthCacheConfig stores captured local, shared and negative cache
 // lifetime choices.
@@ -786,6 +786,7 @@ func KeyAuthGroupSnapshotFromGroup(group *routing.Group) *APIKeyAuthGroupSnapsho
 		AllowBatchImageGeneration:       group.AllowBatchImageGeneration,
 		RoutingPolicy:                   group.RoutingPolicy.Clone(),
 		ClaudeCodeOnly:                  group.ClaudeCodeOnly,
+		ClaudeCodeAllowedClients:        slices.Clone(group.ClaudeCodeAllowedClients),
 		FallbackGroupID:                 clonePointer(group.FallbackGroupID),
 		FallbackGroupIDOnInvalidRequest: clonePointer(group.FallbackGroupIDOnInvalidRequest),
 		UnavailableFallbackGroupID:      clonePointer(group.UnavailableFallbackGroupID),
@@ -837,6 +838,7 @@ func KeyGroupFromAuthSnapshot(snapshot *APIKeyAuthGroupSnapshot) *routing.Group 
 		AllowBatchImageGeneration:       snapshot.AllowBatchImageGeneration,
 		RoutingPolicy:                   snapshot.RoutingPolicy.Clone(),
 		ClaudeCodeOnly:                  snapshot.ClaudeCodeOnly,
+		ClaudeCodeAllowedClients:        slices.Clone(snapshot.ClaudeCodeAllowedClients),
 		FallbackGroupID:                 clonePointer(snapshot.FallbackGroupID),
 		FallbackGroupIDOnInvalidRequest: clonePointer(snapshot.FallbackGroupIDOnInvalidRequest),
 		UnavailableFallbackGroupID:      clonePointer(snapshot.UnavailableFallbackGroupID),

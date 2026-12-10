@@ -22019,6 +22019,8 @@ type GroupMutation struct {
 	routing_policy                          *jsontext.Value
 	appendrouting_policy                    jsontext.Value
 	claude_code_only                        *bool
+	claude_code_allowed_clients             *[]protocol.ClaudeCodeClientType
+	appendclaude_code_allowed_clients       []protocol.ClaudeCodeClientType
 	fallback_group_id                       *int64
 	addfallback_group_id                    *int64
 	fallback_group_id_on_invalid_request    *int64
@@ -22893,6 +22895,57 @@ func (m *GroupMutation) OldClaudeCodeOnly(ctx context.Context) (v bool, err erro
 // ResetClaudeCodeOnly resets all changes to the "claude_code_only" field.
 func (m *GroupMutation) ResetClaudeCodeOnly() {
 	m.claude_code_only = nil
+}
+
+// SetClaudeCodeAllowedClients sets the "claude_code_allowed_clients" field.
+func (m *GroupMutation) SetClaudeCodeAllowedClients(pcct []protocol.ClaudeCodeClientType) {
+	m.claude_code_allowed_clients = &pcct
+	m.appendclaude_code_allowed_clients = nil
+}
+
+// ClaudeCodeAllowedClients returns the value of the "claude_code_allowed_clients" field in the mutation.
+func (m *GroupMutation) ClaudeCodeAllowedClients() (r []protocol.ClaudeCodeClientType, exists bool) {
+	v := m.claude_code_allowed_clients
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldClaudeCodeAllowedClients returns the old "claude_code_allowed_clients" field's value of the Group entity.
+// If the Group object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GroupMutation) OldClaudeCodeAllowedClients(ctx context.Context) (v []protocol.ClaudeCodeClientType, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldClaudeCodeAllowedClients is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldClaudeCodeAllowedClients requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldClaudeCodeAllowedClients: %w", err)
+	}
+	return oldValue.ClaudeCodeAllowedClients, nil
+}
+
+// AppendClaudeCodeAllowedClients adds pcct to the "claude_code_allowed_clients" field.
+func (m *GroupMutation) AppendClaudeCodeAllowedClients(pcct []protocol.ClaudeCodeClientType) {
+	m.appendclaude_code_allowed_clients = append(m.appendclaude_code_allowed_clients, pcct...)
+}
+
+// AppendedClaudeCodeAllowedClients returns the list of values that were appended to the "claude_code_allowed_clients" field in this mutation.
+func (m *GroupMutation) AppendedClaudeCodeAllowedClients() ([]protocol.ClaudeCodeClientType, bool) {
+	if len(m.appendclaude_code_allowed_clients) == 0 {
+		return nil, false
+	}
+	return m.appendclaude_code_allowed_clients, true
+}
+
+// ResetClaudeCodeAllowedClients resets all changes to the "claude_code_allowed_clients" field.
+func (m *GroupMutation) ResetClaudeCodeAllowedClients() {
+	m.claude_code_allowed_clients = nil
+	m.appendclaude_code_allowed_clients = nil
 }
 
 // SetFallbackGroupID sets the "fallback_group_id" field.
@@ -24620,7 +24673,7 @@ func (m *GroupMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *GroupMutation) Fields() []string {
-	fields := make([]string, 0, 49)
+	fields := make([]string, 0, 50)
 	if m.created_at != nil {
 		fields = append(fields, group.FieldCreatedAt)
 	}
@@ -24671,6 +24724,9 @@ func (m *GroupMutation) Fields() []string {
 	}
 	if m.claude_code_only != nil {
 		fields = append(fields, group.FieldClaudeCodeOnly)
+	}
+	if m.claude_code_allowed_clients != nil {
+		fields = append(fields, group.FieldClaudeCodeAllowedClients)
 	}
 	if m.fallback_group_id != nil {
 		fields = append(fields, group.FieldFallbackGroupID)
@@ -24810,6 +24866,8 @@ func (m *GroupMutation) Field(name string) (ent.Value, bool) {
 		return m.RoutingPolicy()
 	case group.FieldClaudeCodeOnly:
 		return m.ClaudeCodeOnly()
+	case group.FieldClaudeCodeAllowedClients:
+		return m.ClaudeCodeAllowedClients()
 	case group.FieldFallbackGroupID:
 		return m.FallbackGroupID()
 	case group.FieldFallbackGroupIDOnInvalidRequest:
@@ -24917,6 +24975,8 @@ func (m *GroupMutation) OldField(ctx context.Context, name string) (ent.Value, e
 		return m.OldRoutingPolicy(ctx)
 	case group.FieldClaudeCodeOnly:
 		return m.OldClaudeCodeOnly(ctx)
+	case group.FieldClaudeCodeAllowedClients:
+		return m.OldClaudeCodeAllowedClients(ctx)
 	case group.FieldFallbackGroupID:
 		return m.OldFallbackGroupID(ctx)
 	case group.FieldFallbackGroupIDOnInvalidRequest:
@@ -25108,6 +25168,13 @@ func (m *GroupMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetClaudeCodeOnly(v)
+		return nil
+	case group.FieldClaudeCodeAllowedClients:
+		v, ok := value.([]protocol.ClaudeCodeClientType)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetClaudeCodeAllowedClients(v)
 		return nil
 	case group.FieldFallbackGroupID:
 		v, ok := value.(int64)
@@ -25564,6 +25631,9 @@ func (m *GroupMutation) ResetField(name string) error {
 		return nil
 	case group.FieldClaudeCodeOnly:
 		m.ResetClaudeCodeOnly()
+		return nil
+	case group.FieldClaudeCodeAllowedClients:
+		m.ResetClaudeCodeAllowedClients()
 		return nil
 	case group.FieldFallbackGroupID:
 		m.ResetFallbackGroupID()

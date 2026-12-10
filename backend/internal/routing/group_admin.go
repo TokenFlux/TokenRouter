@@ -212,6 +212,22 @@ func (s *GroupAdmin) CreateGroup(ctx context.Context, input *CreateGroupInput) (
 		return nil, infraerrors.Newf(infraerrors.Category(400), "INVALID_REASONING_EFFORT_MAPPING", "%v", err)
 	}
 
+	claudeCodeAllowedClients := wireprotocol.AllClaudeCodeClientTypes()
+	if input.ClaudeCodeAllowedClients != nil {
+		normalizedClients, normalizeErr := wireprotocol.NormalizeClaudeCodeClientTypes(input.ClaudeCodeAllowedClients)
+		if normalizeErr != nil {
+			return nil, infraerrors.Newf(infraerrors.Category(400), "INVALID_CLAUDE_CODE_ALLOWED_CLIENTS", "%v", normalizeErr)
+		}
+		claudeCodeAllowedClients = normalizedClients
+	}
+	if input.ClaudeCodeOnly && len(claudeCodeAllowedClients) == 0 {
+		return nil, infraerrors.Newf(
+			infraerrors.Category(400),
+			"INVALID_CLAUDE_CODE_ALLOWED_CLIENTS",
+			"claude_code_allowed_clients must select at least one client type when claude_code_only is enabled",
+		)
+	}
+
 	if input.FallbackGroupID != nil {
 		if err := s.ValidateFallbackGroup(ctx, 0, *input.FallbackGroupID); err != nil {
 			return nil, err
@@ -276,6 +292,7 @@ func (s *GroupAdmin) CreateGroup(ctx context.Context, input *CreateGroupInput) (
 		AllowImageGeneration:            allowImageGeneration,
 		AllowBatchImageGeneration:       allowBatchImageGeneration,
 		ClaudeCodeOnly:                  input.ClaudeCodeOnly,
+		ClaudeCodeAllowedClients:        claudeCodeAllowedClients,
 		FallbackGroupID:                 input.FallbackGroupID,
 		FallbackGroupIDOnInvalidRequest: fallbackOnInvalidRequest,
 		UnavailableFallbackGroupID:      unavailableFallbackGroupID,
@@ -416,15 +433,14 @@ func (s *GroupAdmin) NextGroupSortOrder(ctx context.Context) (int, error) {
 }
 
 // ValidateFallbackGroup checks the configured client-restriction chain before
-// it is saved. Pass zero for currentGroupID during creation; the immediate
-// target must accept clients beyond Claude Code, and every reachable reference
-// must exist.
+// it is saved. Pass zero for currentGroupID during creation; every reachable
+// reference must exist without forming a self-reference or fallback loop.
 //
 // The visited-ID set detects repeated targets and a path that returns to the
 // current group. Traversal follows saved FallbackGroupID links until a target
-// has none, so validation considers the entire chain rather than only direct
-// self-reference. Group activity and request-time permissions are checked by
-// their consuming routing paths.
+// has none, allowing restricted groups to chain across distinct Claude Code
+// surface allowlists before reaching an unrestricted terminal group. Group
+// activity and request-time permissions are checked by consuming routing paths.
 func (s *GroupAdmin) ValidateFallbackGroup(ctx context.Context, currentGroupID, fallbackGroupID int64) error {
 	if currentGroupID > 0 && currentGroupID == fallbackGroupID {
 		return fmt.Errorf("cannot set self as fallback group")
@@ -444,10 +460,6 @@ func (s *GroupAdmin) ValidateFallbackGroup(ctx context.Context, currentGroupID, 
 		fallbackGroup, err := s.groupRepo.GetByIDLite(ctx, nextID)
 		if err != nil {
 			return fmt.Errorf("fallback group not found: %w", err)
-		}
-
-		if nextID == fallbackGroupID && fallbackGroup.ClaudeCodeOnly {
-			return fmt.Errorf("fallback group cannot have claude_code_only enabled")
 		}
 
 		if fallbackGroup.FallbackGroupID == nil {
@@ -570,6 +582,22 @@ func (s *GroupAdmin) UpdateGroup(ctx context.Context, id int64, input *UpdateGro
 	if input.ClaudeCodeOnly != nil {
 		group.ClaudeCodeOnly = *input.ClaudeCodeOnly
 	}
+	claudeCodeAllowedClients := group.EffectiveClaudeCodeAllowedClients()
+	if input.ClaudeCodeAllowedClients != nil {
+		normalizedClients, normalizeErr := wireprotocol.NormalizeClaudeCodeClientTypes(*input.ClaudeCodeAllowedClients)
+		if normalizeErr != nil {
+			return nil, infraerrors.Newf(infraerrors.Category(400), "INVALID_CLAUDE_CODE_ALLOWED_CLIENTS", "%v", normalizeErr)
+		}
+		claudeCodeAllowedClients = normalizedClients
+	}
+	if group.ClaudeCodeOnly && len(claudeCodeAllowedClients) == 0 {
+		return nil, infraerrors.Newf(
+			infraerrors.Category(400),
+			"INVALID_CLAUDE_CODE_ALLOWED_CLIENTS",
+			"claude_code_allowed_clients must select at least one client type when claude_code_only is enabled",
+		)
+	}
+	group.ClaudeCodeAllowedClients = claudeCodeAllowedClients
 	if input.FallbackGroupID != nil {
 		if *input.FallbackGroupID > 0 {
 			if err := s.ValidateFallbackGroup(ctx, id, *input.FallbackGroupID); err != nil {

@@ -3,7 +3,12 @@ package provider
 import (
 	"encoding/json"
 	"net/url"
+	"slices"
 	"strings"
+
+	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // record_endpoints.go resolves provider endpoint roots, passthrough flags,
@@ -32,6 +37,13 @@ const (
 	// OpenAIOAuthClientPolicyTLSRouterMatchedOnly requires a UA matched by the TLS
 	// router.
 	OpenAIOAuthClientPolicyTLSRouterMatchedOnly = "tls_router_matched_only"
+
+	// ClaudeCodeOnlyExtraKey enables official Claude Code client filtering on a
+	// provider during candidate selection.
+	ClaudeCodeOnlyExtraKey = "claude_code_only"
+	// ClaudeCodeAllowedClientsExtraKey stores the ordered list of permitted
+	// official Claude Code client surfaces when ClaudeCodeOnlyExtraKey is true.
+	ClaudeCodeAllowedClientsExtraKey = "claude_code_allowed_clients"
 )
 
 // GetBaseURL returns the saved base_url for an API Key record. An empty value
@@ -405,4 +417,203 @@ func (r *Record) IsCustomBaseURLEnabled() bool {
 // Extra.
 func (r *Record) GetCustomBaseURL() string {
 	return r.GetExtraString("custom_base_url")
+}
+
+// SupportsClaudeCodeClientRestriction reports whether a provider can enforce
+// official Claude Code client filtering. All Anthropic platform providers and
+// any API Key provider whose upstream protocols include Anthropic Messages qualify.
+func (r *Record) SupportsClaudeCodeClientRestriction() bool {
+	if r == nil {
+		return false
+	}
+	if r.Platform == PlatformAnthropic {
+		return true
+	}
+	return r.Type == ProviderTypeAPIKey &&
+		slices.Contains(r.UpstreamProtocols(), capability.ProtocolAnthropicMessages)
+}
+
+// IsClaudeCodeOnlyEnabled reports whether this provider restricts scheduling to
+// recognized official Claude Code client surfaces. Providers outside
+// SupportsClaudeCodeClientRestriction or lacking a boolean true Extra flag return false.
+func (r *Record) IsClaudeCodeOnlyEnabled() bool {
+	if !r.SupportsClaudeCodeClientRestriction() || r.Extra == nil {
+		return false
+	}
+	enabled, ok := r.Extra[ClaudeCodeOnlyExtraKey].(bool)
+	return ok && enabled
+}
+
+// GetClaudeCodeAllowedClients reads the provider's permitted Claude Code
+// surfaces from Extra. Missing or nil values return nil so callers treat unset
+// legacy maps as allowing all five official surfaces, while explicit empty or
+// malformed values return a nonnil slice containing only valid parsed surfaces.
+func (r *Record) GetClaudeCodeAllowedClients() []protocol.ClaudeCodeClientType {
+	if r == nil || r.Extra == nil {
+		return nil
+	}
+	raw, exists := r.Extra[ClaudeCodeAllowedClientsExtraKey]
+	if !exists || raw == nil {
+		return nil
+	}
+	switch v := raw.(type) {
+	case []protocol.ClaudeCodeClientType:
+		out := make([]protocol.ClaudeCodeClientType, 0, len(v))
+		for _, item := range v {
+			if parsed, ok := protocol.ParseClaudeCodeClientType(string(item)); ok && !slices.Contains(out, parsed) {
+				out = append(out, parsed)
+			}
+		}
+		return out
+	case []string:
+		out := make([]protocol.ClaudeCodeClientType, 0, len(v))
+		for _, item := range v {
+			if parsed, ok := protocol.ParseClaudeCodeClientType(item); ok && !slices.Contains(out, parsed) {
+				out = append(out, parsed)
+			}
+		}
+		return out
+	case []any:
+		out := make([]protocol.ClaudeCodeClientType, 0, len(v))
+		for _, item := range v {
+			if text, ok := item.(string); ok {
+				if parsed, valid := protocol.ParseClaudeCodeClientType(text); valid && !slices.Contains(out, parsed) {
+					out = append(out, parsed)
+				}
+			}
+		}
+		return out
+	default:
+		return []protocol.ClaudeCodeClientType{}
+	}
+}
+
+// AllowsClaudeCodeClient reports whether a request arriving on source with the
+// detected official Claude Code surface may schedule onto this provider.
+// Unrestricted providers return true; restricted providers require empty or
+// Anthropic Messages ingress and a surface matched by GetClaudeCodeAllowedClients.
+func (r *Record) AllowsClaudeCodeClient(source protocol.ProtocolID, detected protocol.ClaudeCodeClientType) bool {
+	if !r.IsClaudeCodeOnlyEnabled() {
+		return true
+	}
+	if source != "" && source != protocol.ProtocolAnthropicMessages {
+		return false
+	}
+	return protocol.AllowsClaudeCodeClient(true, r.GetClaudeCodeAllowedClients(), detected)
+}
+
+// NormalizeClaudeCodeClientRestrictionExtra validates and canonicalizes
+// claude_code_only and claude_code_allowed_clients entries in a provider Extra
+// map. Enabling claude_code_only without an explicit allowlist defaults to all
+// five official surfaces, while omitting claude_code_only or enabling it with
+// an empty allowlist, or supplying unknown surface tokens, returns a 400 error.
+func NormalizeClaudeCodeClientRestrictionExtra(extra map[string]any) error {
+	if len(extra) == 0 {
+		return nil
+	}
+	rawOnly, hasOnly := extra[ClaudeCodeOnlyExtraKey]
+	rawClients, hasClients := extra[ClaudeCodeAllowedClientsExtraKey]
+	if !hasOnly && !hasClients {
+		return nil
+	}
+
+	var onlyEnabled bool
+	if hasOnly {
+		if rawOnly == nil {
+			extra[ClaudeCodeOnlyExtraKey] = false
+		} else {
+			flag, ok := rawOnly.(bool)
+			if !ok {
+				return infraerrors.New(
+					infraerrors.CategoryBadRequest,
+					"INVALID_CLAUDE_CODE_CLIENT_RESTRICTION",
+					"claude_code_only must be a boolean",
+				)
+			}
+			onlyEnabled = flag
+		}
+	}
+
+	if hasClients {
+		if rawClients == nil {
+			if onlyEnabled {
+				extra[ClaudeCodeAllowedClientsExtraKey] = claudeCodeClientTypesToStrings(protocol.AllClaudeCodeClientTypes())
+			} else {
+				delete(extra, ClaudeCodeAllowedClientsExtraKey)
+			}
+			return nil
+		}
+		rawItems, err := extractClaudeCodeClientStrings(rawClients)
+		if err != nil {
+			return err
+		}
+		normalized, err := protocol.NormalizeClaudeCodeClientTypeStrings(rawItems)
+		if err != nil {
+			return infraerrors.Newf(
+				infraerrors.CategoryBadRequest,
+				"INVALID_CLAUDE_CODE_CLIENT_RESTRICTION",
+				"%v",
+				err,
+			)
+		}
+		if (!hasOnly || onlyEnabled) && len(normalized) == 0 {
+			return infraerrors.New(
+				infraerrors.CategoryBadRequest,
+				"INVALID_CLAUDE_CODE_CLIENT_RESTRICTION",
+				"claude_code_allowed_clients must select at least one client type unless claude_code_only is explicitly false",
+			)
+		}
+		extra[ClaudeCodeAllowedClientsExtraKey] = claudeCodeClientTypesToStrings(normalized)
+		return nil
+	}
+
+	if onlyEnabled {
+		extra[ClaudeCodeAllowedClientsExtraKey] = claudeCodeClientTypesToStrings(protocol.AllClaudeCodeClientTypes())
+	}
+	return nil
+}
+
+// extractClaudeCodeClientStrings converts supported Extra array representations
+// into raw string tokens, rejecting non-array or non-string items with 400.
+func extractClaudeCodeClientStrings(raw any) ([]string, error) {
+	switch v := raw.(type) {
+	case []protocol.ClaudeCodeClientType:
+		out := make([]string, len(v))
+		for i, item := range v {
+			out[i] = string(item)
+		}
+		return out, nil
+	case []string:
+		return slices.Clone(v), nil
+	case []any:
+		out := make([]string, len(v))
+		for i, item := range v {
+			text, ok := item.(string)
+			if !ok {
+				return nil, infraerrors.New(
+					infraerrors.CategoryBadRequest,
+					"INVALID_CLAUDE_CODE_CLIENT_RESTRICTION",
+					"claude_code_allowed_clients items must be strings",
+				)
+			}
+			out[i] = text
+		}
+		return out, nil
+	default:
+		return nil, infraerrors.New(
+			infraerrors.CategoryBadRequest,
+			"INVALID_CLAUDE_CODE_CLIENT_RESTRICTION",
+			"claude_code_allowed_clients must be an array of client types",
+		)
+	}
+}
+
+// claudeCodeClientTypesToStrings converts canonical typed client surfaces into
+// plain strings for JSON-compatible provider Extra maps.
+func claudeCodeClientTypesToStrings(values []protocol.ClaudeCodeClientType) []string {
+	out := make([]string, len(values))
+	for i, item := range values {
+		out[i] = string(item)
+	}
+	return out
 }

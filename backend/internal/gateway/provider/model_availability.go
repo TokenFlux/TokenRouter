@@ -56,10 +56,19 @@ func NewModelAvailability(source AvailabilityProviders, groupPolicies *routing.P
 		if err != nil {
 			return nil, err
 		}
-		out := make([]routing.AvailabilityProvider, len(values))
+		sourceProtocol, _ := requeststate.ClientProtocolFromContext(ctx)
+		bypassClientRestriction := requeststate.IsClaudeCodeRestrictionBypassed(ctx)
+		detectedClient := requeststate.GetClaudeCodeClientType(ctx)
+		out := make([]routing.AvailabilityProvider, 0, len(values))
 		for i := range values {
 			record := &values[i]
-			out[i] = routing.AvailabilityProvider{
+			// Exclude client-restricted providers that do not admit this request's
+			// surface from the diagnostic pool so groups containing only restricted
+			// providers report capacity unavailability rather than missing model support.
+			if !bypassClientRestriction && !record.AllowsClaudeCodeClient(sourceProtocol, detectedClient) {
+				continue
+			}
+			out = append(out, routing.AvailabilityProvider{
 				Platform: record.Platform,
 				Supports: func(ctx context.Context, model string) bool {
 					policy := ModelPolicy{Record: record}
@@ -78,7 +87,7 @@ func NewModelAvailability(source AvailabilityProviders, groupPolicies *routing.P
 					}
 					return policy.Supports(ctx, model)
 				},
-			}
+			})
 		}
 		return out, nil
 	}

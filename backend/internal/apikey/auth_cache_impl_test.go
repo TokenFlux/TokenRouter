@@ -6,6 +6,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
 // TestCurrentSnapshotDropsRetiredFields rejects an obsolete version, then
@@ -125,6 +128,7 @@ func migrateSnapshotPricingFields(value any) {
 		// fixture group nodes with nil to match round-trip serialization.
 		if _, ok := node["openai_fast_policy"]; ok {
 			node["openai_fast_allowed_tiers"] = nil
+			node["claude_code_allowed_clients"] = nil
 		}
 		for _, child := range node {
 			migrateSnapshotPricingFields(child)
@@ -134,4 +138,51 @@ func migrateSnapshotPricingFields(value any) {
 			migrateSnapshotPricingFields(child)
 		}
 	}
+}
+
+// TestKeyAuthGroupSnapshotPreservesClaudeCodeAllowedClients round-trips nil,
+// explicit empty, and selective ClaudeCodeAllowedClients slices through JSON
+// snapshot serialization. Reconstruction must preserve nil versus empty slices
+// and detach reconstructed group storage from the cached snapshot slice.
+func TestKeyAuthGroupSnapshotPreservesClaudeCodeAllowedClients(t *testing.T) {
+	selective := &routing.Group{
+		ID:             7,
+		Name:           "cli-desktop",
+		Status:         routing.StatusActive,
+		ClaudeCodeOnly: true,
+		ClaudeCodeAllowedClients: []protocol.ClaudeCodeClientType{
+			protocol.ClaudeCodeClientCLI,
+			protocol.ClaudeCodeClientDesktop,
+		},
+	}
+
+	snap := KeyAuthGroupSnapshotFromGroup(selective)
+	raw, err := json.Marshal(snap)
+	require.NoError(t, err)
+
+	var decoded APIKeyAuthGroupSnapshot
+	require.NoError(t, json.Unmarshal(raw, &decoded))
+	restored := KeyGroupFromAuthSnapshot(&decoded)
+	require.Equal(t, selective.ClaudeCodeAllowedClients, restored.ClaudeCodeAllowedClients)
+	require.True(t, restored.AllowsClaudeCodeClient(protocol.ClaudeCodeClientDesktop))
+	require.False(t, restored.AllowsClaudeCodeClient(protocol.ClaudeCodeClientVSCode))
+
+	restored.ClaudeCodeAllowedClients[0] = protocol.ClaudeCodeClientOther
+	require.Equal(t, protocol.ClaudeCodeClientCLI, decoded.ClaudeCodeAllowedClients[0])
+
+	emptyGroup := &routing.Group{
+		ID:                       8,
+		Name:                     "empty-allowlist",
+		Status:                   routing.StatusActive,
+		ClaudeCodeOnly:           true,
+		ClaudeCodeAllowedClients: []protocol.ClaudeCodeClientType{},
+	}
+	emptyRaw, err := json.Marshal(KeyAuthGroupSnapshotFromGroup(emptyGroup))
+	require.NoError(t, err)
+	var emptyDecoded APIKeyAuthGroupSnapshot
+	require.NoError(t, json.Unmarshal(emptyRaw, &emptyDecoded))
+	emptyRestored := KeyGroupFromAuthSnapshot(&emptyDecoded)
+	require.NotNil(t, emptyRestored.ClaudeCodeAllowedClients)
+	require.Empty(t, emptyRestored.ClaudeCodeAllowedClients)
+	require.False(t, emptyRestored.AllowsClaudeCodeClient(protocol.ClaudeCodeClientCLI))
 }

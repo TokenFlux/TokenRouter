@@ -47,11 +47,13 @@ type Group struct {
 	AllowImageGeneration      bool `json:"-"` // derived image permission mirror
 	AllowBatchImageGeneration bool `json:"-"` // derived image-batch permission mirror
 
-	// ClaudeCodeOnly and FallbackGroupID describe the Claude Code restriction
-	// and its alternate group for rejected clients. A nil FallbackGroupID leaves
-	// that alternate group unconfigured.
-	ClaudeCodeOnly  bool   `json:"claude_code_only"`  // Claude Code client restriction
-	FallbackGroupID *int64 `json:"fallback_group_id"` // client restriction fallback group
+	// ClaudeCodeOnly, ClaudeCodeAllowedClients, and FallbackGroupID describe the
+	// Claude Code restriction, its permitted official launch surfaces, and its
+	// alternate group for rejected clients. A nil FallbackGroupID leaves that
+	// alternate group unconfigured.
+	ClaudeCodeOnly           bool                            `json:"claude_code_only"`            // Claude Code client restriction
+	ClaudeCodeAllowedClients []protocol.ClaudeCodeClientType `json:"claude_code_allowed_clients"` // permitted Claude Code client surfaces
+	FallbackGroupID          *int64                          `json:"fallback_group_id"`           // client restriction fallback group
 	// FallbackGroupIDOnInvalidRequest supplies the alternate group for
 	// qualifying invalid Anthropic requests; nil leaves that recovery selection
 	// unconfigured.

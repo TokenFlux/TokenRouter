@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 // Client-format recognition applies a lightweight User-Agent path to model
@@ -88,4 +89,26 @@ func TestSetClaudeCodeClientContext_ReuseParsedRequest(t *testing.T) {
 		SetClaudeCodeClientContext(c, []byte(`{invalid`), parsedReq)
 		require.True(t, requeststate.IsClaudeCodeClient(c.Request.Context()))
 	})
+}
+
+// TestSetClaudeCodeClientContext_PropagatesSurfaceType supplies a Desktop 3P
+// User-Agent and billing attribution header on /v1/messages. Detection must
+// record ClaudeCodeClientDesktop in the Gin request context rather than
+// collapsing recognized requests to the legacy CLI default.
+func TestSetClaudeCodeClientContext_PropagatesSurfaceType(t *testing.T) {
+	c, _ := newClientContextFixture(http.MethodPost, "/v1/messages")
+	c.Request.Header.Set("User-Agent", "claude-cli/2.1.333 (external, claude-desktop-3p)")
+	c.Request.Header.Set("X-App", "cli")
+	c.Request.Header.Set("anthropic-beta", "claude-code-20250219")
+	c.Request.Header.Set("anthropic-version", "2023-06-01")
+
+	body := []byte(`{
+		"model":"claude-sonnet-4-6",
+		"system":[{"type":"text","text":"x-anthropic-billing-header: cc_version=2.1.333.abc; cc_entrypoint=claude-desktop-3p;"}],
+		"metadata":{"user_id":"user_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_account__session_aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"}
+	}`)
+
+	SetClaudeCodeClientContext(c, body, nil)
+	require.True(t, requeststate.IsClaudeCodeClient(c.Request.Context()))
+	require.Equal(t, protocol.ClaudeCodeClientDesktop, requeststate.GetClaudeCodeClientType(c.Request.Context()))
 }

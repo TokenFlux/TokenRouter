@@ -2,27 +2,67 @@ package capability
 
 import (
 	"fmt"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
-// group.go defines and validates the client protocols available for group
-// admission.
+// group.go defines and validates the client protocols and Claude Code client
+// surfaces available for group admission and candidate filtering.
 // Group client admission is independent of provider platform selection. Public
 // entries come from the protocol catalogue, excluding upstream-only operations,
 // so mixed groups can expose the same ordered choices while provider route
-// resolution decides which candidates can execute each request.
+// resolution decides which candidates can execute each request. Claude Code
+// surface aliases expose the protocol package's canonical categories to
+// scheduling and routing callers that depend only on capability rules.
+
+// Claude Code client-surface aliases forward the persisted protocol identifiers
+// to routing and scheduler consumers.
+const (
+	ClaudeCodeClientCLI     = protocol.ClaudeCodeClientCLI     // interactive and remote terminal CLI
+	ClaudeCodeClientDesktop = protocol.ClaudeCodeClientDesktop // Claude Desktop Code and local-agent workspaces
+	ClaudeCodeClientVSCode  = protocol.ClaudeCodeClientVSCode  // VS Code and IDE extension harnesses
+	ClaudeCodeClientSDK     = protocol.ClaudeCodeClientSDK     // TypeScript, Python, and CLI Agent SDK runners
+	ClaudeCodeClientOther   = protocol.ClaudeCodeClientOther   // GitHub Action, MCP, remote, and other official surfaces
+)
 
 // canonicalGroupClientProtocols retains public protocol catalogue order for
 // group selection and validation; upstream-only identifiers stay outside this
 // admission list.
-var canonicalGroupClientProtocols = func() []ProtocolID {
+var canonicalGroupClientProtocols = buildCanonicalGroupClientProtocols()
+
+// ClaudeCodeClientType aliases the persisted Claude Code client-surface type
+// for routing and scheduler eligibility checks.
+type ClaudeCodeClientType = protocol.ClaudeCodeClientType
+
+// buildCanonicalGroupClientProtocols collects public protocol identifiers in
+// catalogue order while omitting upstream-only entries.
+func buildCanonicalGroupClientProtocols() []ProtocolID {
 	out := []ProtocolID{}
-	for _, protocol := range protocolCatalog {
-		if !protocol.UpstreamOnly {
-			out = append(out, protocol.ID)
+	for _, entry := range protocolCatalog {
+		if !entry.UpstreamOnly {
+			out = append(out, entry.ID)
 		}
 	}
 	return out
-}()
+}
+
+// AllClaudeCodeClientTypes returns all canonical Claude Code client surfaces in
+// deterministic persistence order.
+func AllClaudeCodeClientTypes() []ClaudeCodeClientType {
+	return protocol.AllClaudeCodeClientTypes()
+}
+
+// NormalizeClaudeCodeClientTypes validates, deduplicates, and orders client
+// surfaces using the protocol package's canonical rules.
+func NormalizeClaudeCodeClientTypes(values []ClaudeCodeClientType) ([]ClaudeCodeClientType, error) {
+	return protocol.NormalizeClaudeCodeClientTypes(values)
+}
+
+// AllowsClaudeCodeClient delegates client-restriction allowlist evaluation to
+// the shared protocol predicate.
+func AllowsClaudeCodeClient(restricted bool, allowed []ClaudeCodeClientType, detected ClaudeCodeClientType) bool {
+	return protocol.AllowsClaudeCodeClient(restricted, allowed, detected)
+}
 
 // SupportedGroupClientProtocols returns a new slice of public protocol
 // identifiers in catalogue order. The platform argument is retained for

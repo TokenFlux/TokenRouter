@@ -1055,134 +1055,138 @@ func init() {
 	groupDescClaudeCodeOnly := groupFields[13].Descriptor()
 	// group.DefaultClaudeCodeOnly holds the default value on creation for the claude_code_only field.
 	group.DefaultClaudeCodeOnly = groupDescClaudeCodeOnly.Default.(bool)
+	// groupDescClaudeCodeAllowedClients is the schema descriptor for claude_code_allowed_clients field.
+	groupDescClaudeCodeAllowedClients := groupFields[14].Descriptor()
+	// group.DefaultClaudeCodeAllowedClients holds the default value on creation for the claude_code_allowed_clients field.
+	group.DefaultClaudeCodeAllowedClients = groupDescClaudeCodeAllowedClients.Default.([]protocol.ClaudeCodeClientType)
 	// groupDescModelRoutingEnabled is the schema descriptor for model_routing_enabled field.
-	groupDescModelRoutingEnabled := groupFields[18].Descriptor()
+	groupDescModelRoutingEnabled := groupFields[19].Descriptor()
 	// group.DefaultModelRoutingEnabled holds the default value on creation for the model_routing_enabled field.
 	group.DefaultModelRoutingEnabled = groupDescModelRoutingEnabled.Default.(bool)
 	// groupDescMcpXMLInject is the schema descriptor for mcp_xml_inject field.
-	groupDescMcpXMLInject := groupFields[19].Descriptor()
+	groupDescMcpXMLInject := groupFields[20].Descriptor()
 	// group.DefaultMcpXMLInject holds the default value on creation for the mcp_xml_inject field.
 	group.DefaultMcpXMLInject = groupDescMcpXMLInject.Default.(bool)
 	// groupDescSupportedModelScopes is the schema descriptor for supported_model_scopes field.
-	groupDescSupportedModelScopes := groupFields[20].Descriptor()
+	groupDescSupportedModelScopes := groupFields[21].Descriptor()
 	// group.DefaultSupportedModelScopes holds the default value on creation for the supported_model_scopes field.
 	group.DefaultSupportedModelScopes = groupDescSupportedModelScopes.Default.([]string)
 	// groupDescSortOrder is the schema descriptor for sort_order field.
-	groupDescSortOrder := groupFields[21].Descriptor()
+	groupDescSortOrder := groupFields[22].Descriptor()
 	// group.DefaultSortOrder holds the default value on creation for the sort_order field.
 	group.DefaultSortOrder = groupDescSortOrder.Default.(int)
 	// groupDescAllowMessagesDispatch is the schema descriptor for allow_messages_dispatch field.
-	groupDescAllowMessagesDispatch := groupFields[22].Descriptor()
+	groupDescAllowMessagesDispatch := groupFields[23].Descriptor()
 	// group.DefaultAllowMessagesDispatch holds the default value on creation for the allow_messages_dispatch field.
 	group.DefaultAllowMessagesDispatch = groupDescAllowMessagesDispatch.Default.(bool)
 	// groupDescAllowedProtocols is the schema descriptor for allowed_protocols field.
-	groupDescAllowedProtocols := groupFields[23].Descriptor()
+	groupDescAllowedProtocols := groupFields[24].Descriptor()
 	// group.DefaultAllowedProtocols holds the default value on creation for the allowed_protocols field.
 	group.DefaultAllowedProtocols = groupDescAllowedProtocols.Default.([]protocol.ProtocolID)
 	// groupDescProtocolFallbacks is the schema descriptor for protocol_fallbacks field.
-	groupDescProtocolFallbacks := groupFields[24].Descriptor()
+	groupDescProtocolFallbacks := groupFields[25].Descriptor()
 	// group.DefaultProtocolFallbacks holds the default value on creation for the protocol_fallbacks field.
 	group.DefaultProtocolFallbacks = groupDescProtocolFallbacks.Default.(map[protocol.ProtocolID][]protocol.ProtocolID)
 	// groupDescResponsesImagePolicy is the schema descriptor for responses_image_policy field.
-	groupDescResponsesImagePolicy := groupFields[25].Descriptor()
+	groupDescResponsesImagePolicy := groupFields[26].Descriptor()
 	// group.DefaultResponsesImagePolicy holds the default value on creation for the responses_image_policy field.
 	group.DefaultResponsesImagePolicy = groupDescResponsesImagePolicy.Default.(string)
 	// groupDescAllowLive is the schema descriptor for allow_live field.
-	groupDescAllowLive := groupFields[26].Descriptor()
+	groupDescAllowLive := groupFields[27].Descriptor()
 	// group.DefaultAllowLive holds the default value on creation for the allow_live field.
 	group.DefaultAllowLive = groupDescAllowLive.Default.(bool)
 	// groupDescOpenaiFastPolicy is the schema descriptor for openai_fast_policy field.
-	groupDescOpenaiFastPolicy := groupFields[27].Descriptor()
+	groupDescOpenaiFastPolicy := groupFields[28].Descriptor()
 	// group.DefaultOpenaiFastPolicy holds the default value on creation for the openai_fast_policy field.
 	group.DefaultOpenaiFastPolicy = groupDescOpenaiFastPolicy.Default.(string)
 	// groupDescOpenaiFastAllowedTiers is the schema descriptor for openai_fast_allowed_tiers field.
-	groupDescOpenaiFastAllowedTiers := groupFields[28].Descriptor()
+	groupDescOpenaiFastAllowedTiers := groupFields[29].Descriptor()
 	// group.DefaultOpenaiFastAllowedTiers holds the default value on creation for the openai_fast_allowed_tiers field.
 	group.DefaultOpenaiFastAllowedTiers = groupDescOpenaiFastAllowedTiers.Default.([]string)
 	// groupDescOpenaiFastDisallowedAction is the schema descriptor for openai_fast_disallowed_action field.
-	groupDescOpenaiFastDisallowedAction := groupFields[29].Descriptor()
+	groupDescOpenaiFastDisallowedAction := groupFields[30].Descriptor()
 	// group.DefaultOpenaiFastDisallowedAction holds the default value on creation for the openai_fast_disallowed_action field.
 	group.DefaultOpenaiFastDisallowedAction = groupDescOpenaiFastDisallowedAction.Default.(string)
 	// group.OpenaiFastDisallowedActionValidator is a validator for the "openai_fast_disallowed_action" field. It is called by the builders before save.
 	group.OpenaiFastDisallowedActionValidator = groupDescOpenaiFastDisallowedAction.Validators[0].(func(string) error)
 	// groupDescAnthropicFastPolicy is the schema descriptor for anthropic_fast_policy field.
-	groupDescAnthropicFastPolicy := groupFields[30].Descriptor()
+	groupDescAnthropicFastPolicy := groupFields[31].Descriptor()
 	// group.DefaultAnthropicFastPolicy holds the default value on creation for the anthropic_fast_policy field.
 	group.DefaultAnthropicFastPolicy = groupDescAnthropicFastPolicy.Default.(string)
 	// group.AnthropicFastPolicyValidator is a validator for the "anthropic_fast_policy" field. It is called by the builders before save.
 	group.AnthropicFastPolicyValidator = groupDescAnthropicFastPolicy.Validators[0].(func(string) error)
 	// groupDescAnthropicContext1mPolicy is the schema descriptor for anthropic_context_1m_policy field.
-	groupDescAnthropicContext1mPolicy := groupFields[31].Descriptor()
+	groupDescAnthropicContext1mPolicy := groupFields[32].Descriptor()
 	// group.DefaultAnthropicContext1mPolicy holds the default value on creation for the anthropic_context_1m_policy field.
 	group.DefaultAnthropicContext1mPolicy = groupDescAnthropicContext1mPolicy.Default.(string)
 	// group.AnthropicContext1mPolicyValidator is a validator for the "anthropic_context_1m_policy" field. It is called by the builders before save.
 	group.AnthropicContext1mPolicyValidator = groupDescAnthropicContext1mPolicy.Validators[0].(func(string) error)
 	// groupDescAnthropicCacheBreakpointPolicy is the schema descriptor for anthropic_cache_breakpoint_policy field.
-	groupDescAnthropicCacheBreakpointPolicy := groupFields[32].Descriptor()
+	groupDescAnthropicCacheBreakpointPolicy := groupFields[33].Descriptor()
 	// group.DefaultAnthropicCacheBreakpointPolicy holds the default value on creation for the anthropic_cache_breakpoint_policy field.
 	group.DefaultAnthropicCacheBreakpointPolicy = groupDescAnthropicCacheBreakpointPolicy.Default.(string)
 	// group.AnthropicCacheBreakpointPolicyValidator is a validator for the "anthropic_cache_breakpoint_policy" field. It is called by the builders before save.
 	group.AnthropicCacheBreakpointPolicyValidator = groupDescAnthropicCacheBreakpointPolicy.Validators[0].(func(string) error)
 	// groupDescAnthropicCacheBreakpointMode is the schema descriptor for anthropic_cache_breakpoint_mode field.
-	groupDescAnthropicCacheBreakpointMode := groupFields[33].Descriptor()
+	groupDescAnthropicCacheBreakpointMode := groupFields[34].Descriptor()
 	// group.DefaultAnthropicCacheBreakpointMode holds the default value on creation for the anthropic_cache_breakpoint_mode field.
 	group.DefaultAnthropicCacheBreakpointMode = groupDescAnthropicCacheBreakpointMode.Default.(string)
 	// group.AnthropicCacheBreakpointModeValidator is a validator for the "anthropic_cache_breakpoint_mode" field. It is called by the builders before save.
 	group.AnthropicCacheBreakpointModeValidator = groupDescAnthropicCacheBreakpointMode.Validators[0].(func(string) error)
 	// groupDescAnthropicCacheTTLPolicy is the schema descriptor for anthropic_cache_ttl_policy field.
-	groupDescAnthropicCacheTTLPolicy := groupFields[34].Descriptor()
+	groupDescAnthropicCacheTTLPolicy := groupFields[35].Descriptor()
 	// group.DefaultAnthropicCacheTTLPolicy holds the default value on creation for the anthropic_cache_ttl_policy field.
 	group.DefaultAnthropicCacheTTLPolicy = groupDescAnthropicCacheTTLPolicy.Default.(string)
 	// group.AnthropicCacheTTLPolicyValidator is a validator for the "anthropic_cache_ttl_policy" field. It is called by the builders before save.
 	group.AnthropicCacheTTLPolicyValidator = groupDescAnthropicCacheTTLPolicy.Validators[0].(func(string) error)
 	// groupDescForceOpenaiFast is the schema descriptor for force_openai_fast field.
-	groupDescForceOpenaiFast := groupFields[35].Descriptor()
+	groupDescForceOpenaiFast := groupFields[36].Descriptor()
 	// group.DefaultForceOpenaiFast holds the default value on creation for the force_openai_fast field.
 	group.DefaultForceOpenaiFast = groupDescForceOpenaiFast.Default.(bool)
 	// groupDescRequireOauthOnly is the schema descriptor for require_oauth_only field.
-	groupDescRequireOauthOnly := groupFields[36].Descriptor()
+	groupDescRequireOauthOnly := groupFields[37].Descriptor()
 	// group.DefaultRequireOauthOnly holds the default value on creation for the require_oauth_only field.
 	group.DefaultRequireOauthOnly = groupDescRequireOauthOnly.Default.(bool)
 	// groupDescRequirePrivacySet is the schema descriptor for require_privacy_set field.
-	groupDescRequirePrivacySet := groupFields[37].Descriptor()
+	groupDescRequirePrivacySet := groupFields[38].Descriptor()
 	// group.DefaultRequirePrivacySet holds the default value on creation for the require_privacy_set field.
 	group.DefaultRequirePrivacySet = groupDescRequirePrivacySet.Default.(bool)
 	// groupDescDefaultMappedModel is the schema descriptor for default_mapped_model field.
-	groupDescDefaultMappedModel := groupFields[38].Descriptor()
+	groupDescDefaultMappedModel := groupFields[39].Descriptor()
 	// group.DefaultDefaultMappedModel holds the default value on creation for the default_mapped_model field.
 	group.DefaultDefaultMappedModel = groupDescDefaultMappedModel.Default.(string)
 	// group.DefaultMappedModelValidator is a validator for the "default_mapped_model" field. It is called by the builders before save.
 	group.DefaultMappedModelValidator = groupDescDefaultMappedModel.Validators[0].(func(string) error)
 	// groupDescModelsListConfig is the schema descriptor for models_list_config field.
-	groupDescModelsListConfig := groupFields[39].Descriptor()
+	groupDescModelsListConfig := groupFields[40].Descriptor()
 	// group.DefaultModelsListConfig holds the default value on creation for the models_list_config field.
 	group.DefaultModelsListConfig = groupDescModelsListConfig.Default.(accessview.GroupModelsListConfig)
 	// groupDescAvailabilityProbeConfig is the schema descriptor for availability_probe_config field.
-	groupDescAvailabilityProbeConfig := groupFields[40].Descriptor()
+	groupDescAvailabilityProbeConfig := groupFields[41].Descriptor()
 	// group.DefaultAvailabilityProbeConfig holds the default value on creation for the availability_probe_config field.
 	group.DefaultAvailabilityProbeConfig = groupDescAvailabilityProbeConfig.Default.(accessview.GroupAvailabilityProbeConfig)
 	// groupDescRpmLimit is the schema descriptor for rpm_limit field.
-	groupDescRpmLimit := groupFields[41].Descriptor()
+	groupDescRpmLimit := groupFields[42].Descriptor()
 	// group.DefaultRpmLimit holds the default value on creation for the rpm_limit field.
 	group.DefaultRpmLimit = groupDescRpmLimit.Default.(int)
 	// groupDescMaxReasoningEffort is the schema descriptor for max_reasoning_effort field.
-	groupDescMaxReasoningEffort := groupFields[42].Descriptor()
+	groupDescMaxReasoningEffort := groupFields[43].Descriptor()
 	// group.DefaultMaxReasoningEffort holds the default value on creation for the max_reasoning_effort field.
 	group.DefaultMaxReasoningEffort = groupDescMaxReasoningEffort.Default.(string)
 	// group.MaxReasoningEffortValidator is a validator for the "max_reasoning_effort" field. It is called by the builders before save.
 	group.MaxReasoningEffortValidator = groupDescMaxReasoningEffort.Validators[0].(func(string) error)
 	// groupDescMaxReasoningEffortOverLimit is the schema descriptor for max_reasoning_effort_over_limit field.
-	groupDescMaxReasoningEffortOverLimit := groupFields[43].Descriptor()
+	groupDescMaxReasoningEffortOverLimit := groupFields[44].Descriptor()
 	// group.DefaultMaxReasoningEffortOverLimit holds the default value on creation for the max_reasoning_effort_over_limit field.
 	group.DefaultMaxReasoningEffortOverLimit = groupDescMaxReasoningEffortOverLimit.Default.(string)
 	// group.MaxReasoningEffortOverLimitValidator is a validator for the "max_reasoning_effort_over_limit" field. It is called by the builders before save.
 	group.MaxReasoningEffortOverLimitValidator = groupDescMaxReasoningEffortOverLimit.Validators[0].(func(string) error)
 	// groupDescReasoningEffortMappings is the schema descriptor for reasoning_effort_mappings field.
-	groupDescReasoningEffortMappings := groupFields[44].Descriptor()
+	groupDescReasoningEffortMappings := groupFields[45].Descriptor()
 	// group.DefaultReasoningEffortMappings holds the default value on creation for the reasoning_effort_mappings field.
 	group.DefaultReasoningEffortMappings = groupDescReasoningEffortMappings.Default.([]accessview.ReasoningEffortMapping)
 	// groupDescSessionIsolationEnabled is the schema descriptor for session_isolation_enabled field.
-	groupDescSessionIsolationEnabled := groupFields[45].Descriptor()
+	groupDescSessionIsolationEnabled := groupFields[46].Descriptor()
 	// group.DefaultSessionIsolationEnabled holds the default value on creation for the session_isolation_enabled field.
 	group.DefaultSessionIsolationEnabled = groupDescSessionIsolationEnabled.Default.(bool)
 	idempotencyrecordMixin := schema.IdempotencyRecord{}.Mixin()

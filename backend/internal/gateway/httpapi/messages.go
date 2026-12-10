@@ -242,12 +242,7 @@ func (h *MessagesHandler) Messages(c *gin.Context) {
 
 	isHaikuProbe, _ := requeststate.IsMaxTokensOneHaikuRequestFromContext(c.Request.Context())
 	detection := DetectClaudeCodeRequest(c, body, parsedReq, isHaikuProbe)
-	ctx := requeststate.SetClaudeCodeClient(c.Request.Context(), detection.ClaudeCode)
-	// Update version state only for a usable Claude detection so an unrelated
-	// client or missing version does not erase an already installed version.
-	if detection.ClaudeCode && detection.Version != "" {
-		ctx = requeststate.SetClaudeCodeVersion(ctx, detection.Version)
-	}
+	ctx := applyClaudeCodeDetection(c.Request.Context(), detection)
 	c.Request = c.Request.WithContext(ctx)
 	isClaudeCodeClient := detection.ClaudeCode
 

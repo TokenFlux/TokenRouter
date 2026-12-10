@@ -865,6 +865,15 @@ export default {
     enterProviderName: 'Enter provider name',
     providerType: 'Provider Type',
     claudeCode: 'Claude Code',
+    claudeCodeRestriction: {
+      title: 'Claude Code Client Restriction',
+      hint: 'When enabled, this provider only serves the selected official Claude Code clients. Other requests in the same group route to providers without that restriction.',
+      enabled: 'Selected Claude Code clients only',
+      disabled: 'Accept all client requests',
+      bulkDisableHint: 'When turned off, selected providers will accept requests from all clients.',
+      clientsRequired:
+        'Select at least one client type when provider Claude Code restriction is enabled',
+    },
     claudeConsole: 'Claude Console',
     bedrockLabel: 'AWS Bedrock',
     bedrockDesc: 'SigV4 / API Key',

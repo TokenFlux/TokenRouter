@@ -52,9 +52,12 @@ type CreateGroupInput struct {
 	AllowBatchImageGeneration bool // legacy batch image admission input
 
 	ClaudeCodeOnly bool // Claude Code client restriction
+	// ClaudeCodeAllowedClients lists the official Claude Code surfaces permitted
+	// when ClaudeCodeOnly is true. Nil defaults to all five surfaces during
+	// creation, while an explicit empty slice is rejected when restriction is enabled.
+	ClaudeCodeAllowedClients []protocol.ClaudeCodeClientType // permitted Claude Code client surfaces
 	// FallbackGroupID selects the client-restriction target when present. Creation
-	// checks its reachable chain and requires the immediate target to accept other
-	// clients.
+	// checks that every reachable target exists and contains no fallback cycles.
 	FallbackGroupID *int64 // client-restriction fallback group ID
 	// FallbackGroupIDOnInvalidRequest selects an existing target with no
 	// invalid-request fallback of its own. Nonpositive supplied IDs clear this
@@ -227,6 +230,10 @@ type UpdateGroupInput struct {
 	// ClaudeCodeOnly retains the current client restriction when nil. A supplied
 	// boolean replaces the stored value used by client-group resolution.
 	ClaudeCodeOnly *bool // Claude Code client restriction
+	// ClaudeCodeAllowedClients retains the saved surface allowlist when nil. A
+	// supplied slice is normalized and must remain nonempty whenever the resulting
+	// group has ClaudeCodeOnly enabled.
+	ClaudeCodeAllowedClients *[]protocol.ClaudeCodeClientType // permitted Claude Code client surfaces
 	// FallbackGroupID retains the client-restriction target when nil. Positive
 	// supplied IDs are validated, and nonpositive supplied IDs clear the target.
 	FallbackGroupID *int64 // client-restriction fallback group ID

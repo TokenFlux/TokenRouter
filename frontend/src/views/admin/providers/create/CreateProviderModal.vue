@@ -1237,6 +1237,34 @@
             />
           </SettingsSection>
 
+          <SettingsSection
+            v-if="showClaudeCodeClientRestriction"
+            data-provider-field="claude-code-restriction"
+          >
+            <SettingToggleRow
+              id="create-provider-claude-code-only"
+              v-model="claudeCodeOnlyEnabled"
+              :label="t('admin.providers.claudeCodeRestriction.title')"
+              :hint="
+                t(
+                  claudeCodeOnlyEnabled
+                    ? 'admin.providers.claudeCodeRestriction.enabled'
+                    : 'admin.providers.claudeCodeRestriction.disabled',
+                )
+              "
+              :help="t('admin.providers.claudeCodeRestriction.hint')"
+              setting="claude_code_only"
+            />
+            <Collapse :open="claudeCodeOnlyEnabled">
+              <SettingsSubpanel>
+                <ClaudeCodeClientTypesSelector
+                  id-prefix="create-provider"
+                  v-model="claudeCodeAllowedClients"
+                />
+              </SettingsSubpanel>
+            </Collapse>
+          </SettingsSection>
+
           <HeaderOverrideFields
             v-if="showHeaderOverride"
             v-model:enabled="headerOverrideEnabled"
@@ -1798,12 +1826,14 @@ import {
   buildAnthropicOAuthCreateExtra,
   buildAntigravityCreateExtra,
   buildGrokOAuthCreateExtra,
+  withClaudeCodeClientRestrictionExtra,
   withUpstreamRequestIdHeader as applyUpstreamRequestIdHeader,
 } from '../form-model/providerFormExtra'
 import {
   createProviderFormDraft,
   resetPlatformScopedDraft,
   resetProviderFormDraft,
+  supportsClaudeCodeClientRestriction,
   supportsProviderSchedulingThresholdOverridePlatform,
 } from '../form-model/providerFormDraft'
 import {
@@ -1858,6 +1888,7 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import Select from '@/components/common/Select.vue'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import UpstreamRequestIdHeaderField from '@/components/provider/UpstreamRequestIdHeaderField.vue'
+import ClaudeCodeClientTypesSelector from '@/components/admin/ClaudeCodeClientTypesSelector.vue'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import Icon from '@/components/icons/Icon.vue'
 import ProviderModelMappingEditor from '@/components/provider/ProviderModelMappingEditor.vue'
@@ -2043,6 +2074,8 @@ const {
   anthropicPassthroughEnabled,
   anthropicAPIKeyAuthScheme,
   webSearchEmulationMode,
+  claudeCodeOnlyEnabled,
+  claudeCodeAllowedClients,
   editQuotaLimit,
   editQuotaDailyLimit,
   editQuotaWeeklyLimit,
@@ -2542,6 +2575,20 @@ const tlsFingerprintRouterOptions = computed(() => [
 ])
 const webSearchEmulationOptions = useWebSearchEmulationOptions()
 const anthropicAPIKeyAuthSchemeOptions = useAnthropicAPIKeyAuthSchemeOptions()
+
+// showClaudeCodeClientRestriction gates provider-level Claude Code surface
+// controls to Anthropic providers and API Key providers with Anthropic Messages enabled.
+const showClaudeCodeClientRestriction = computed(() => {
+  const authMode =
+    oauthFlowRef.value?.inputMethod === 'codex_pat'
+      ? 'personalAccessToken'
+      : oauthFlowRef.value?.inputMethod === 'agent_identity'
+        ? 'agentIdentity'
+        : ''
+  const effectiveProtocols =
+    upstreamProtocols.value ?? nativeProtocolOptions(form.platform, form.type, authMode)
+  return supportsClaudeCodeClientRestriction(form.platform, form.type, effectiveProtocols)
+})
 
 // Gemini OAuth quota-tier fallback used when auto-detection is unavailable.
 const geminiTierGcp = ref<'gcp_standard' | 'gcp_enterprise'>('gcp_standard')
@@ -3129,10 +3176,31 @@ async function createProtocolProvider(payload: CreateProviderRequest) {
     payload.type,
     String(payload.credentials?.auth_mode ?? ''),
   )
+  const resolvedProtocols = (upstreamProtocols.value ?? options).filter((id) =>
+    options.includes(id),
+  )
   payload.credentials = {
     ...payload.credentials,
-    upstream_protocols: (upstreamProtocols.value ?? options).filter((id) => options.includes(id)),
+    upstream_protocols: resolvedProtocols,
   }
+  const claudeRestrictionSupported = supportsClaudeCodeClientRestriction(
+    payload.platform,
+    payload.type,
+    resolvedProtocols,
+  )
+  if (
+    claudeRestrictionSupported &&
+    claudeCodeOnlyEnabled.value &&
+    claudeCodeAllowedClients.value.length === 0
+  ) {
+    throw new Error(t('admin.providers.claudeCodeRestriction.clientsRequired'))
+  }
+  payload.extra = withClaudeCodeClientRestrictionExtra(
+    payload.extra as Record<string, unknown> | undefined,
+    claudeRestrictionSupported,
+    claudeCodeOnlyEnabled.value,
+    claudeCodeAllowedClients.value,
+  )
   if (payload.platform === 'openai' && payload.type === 'apikey') {
     Object.assign(payload.credentials, imageModes.value)
   }
@@ -3167,6 +3235,7 @@ const submitCreateProvider = async (
     appStore.showError(
       error.response?.data?.message ||
         error.response?.data?.detail ||
+        error.message ||
         t('admin.providers.failedToCreate'),
     )
     return false

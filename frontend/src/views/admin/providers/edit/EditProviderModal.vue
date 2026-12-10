@@ -736,6 +736,34 @@
             />
           </SettingsSection>
 
+          <SettingsSection
+            v-if="showClaudeCodeClientRestriction"
+            data-provider-field="claude-code-restriction"
+          >
+            <SettingToggleRow
+              id="edit-provider-claude-code-only"
+              v-model="claudeCodeOnlyEnabled"
+              :label="t('admin.providers.claudeCodeRestriction.title')"
+              :hint="
+                t(
+                  claudeCodeOnlyEnabled
+                    ? 'admin.providers.claudeCodeRestriction.enabled'
+                    : 'admin.providers.claudeCodeRestriction.disabled',
+                )
+              "
+              :help="t('admin.providers.claudeCodeRestriction.hint')"
+              setting="claude_code_only"
+            />
+            <Collapse :open="claudeCodeOnlyEnabled">
+              <SettingsSubpanel>
+                <ClaudeCodeClientTypesSelector
+                  id-prefix="edit-provider"
+                  v-model="claudeCodeAllowedClients"
+                />
+              </SettingsSubpanel>
+            </Collapse>
+          </SettingsSection>
+
           <HeaderOverrideFields
             v-if="headerOverrideCapable"
             v-model:enabled="headerOverrideEnabled"
@@ -1041,10 +1069,16 @@ import {
   applyProviderSchedulingThresholdCredentials,
   type ProviderEditPatch,
 } from '../form-model/providerFormCredentials'
-import { applyProviderExtraPatch } from '../form-model/providerFormExtra'
 import {
+  applyClaudeCodeClientRestrictionExtra,
+  applyProviderExtraPatch,
+} from '../form-model/providerFormExtra'
+import {
+  CLAUDE_CODE_ALLOWED_CLIENTS_EXTRA_KEY,
+  CLAUDE_CODE_ONLY_EXTRA_KEY,
   GROK_CLIENT_TOOL_CACHE_EXTRA_KEY,
   createProviderEditDraft,
+  supportsClaudeCodeClientRestriction,
 } from '../form-model/providerFormDraft'
 import Collapse from '@/components/common/Collapse.vue'
 
@@ -1069,6 +1103,7 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import Select from '@/components/common/Select.vue'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import UpstreamRequestIdHeaderField from '@/components/provider/UpstreamRequestIdHeaderField.vue'
+import ClaudeCodeClientTypesSelector from '@/components/admin/ClaudeCodeClientTypesSelector.vue'
 import Icon from '@/components/icons/Icon.vue'
 import ProviderModelMappingEditor from '@/components/provider/ProviderModelMappingEditor.vue'
 import ProxySelector from '@/components/admin/proxy/ProxySelector.vue'
@@ -1248,6 +1283,8 @@ const {
   anthropicPassthroughEnabled,
   anthropicAPIKeyAuthScheme,
   webSearchEmulationMode,
+  claudeCodeOnlyEnabled,
+  claudeCodeAllowedClients,
   editQuotaLimit,
   editQuotaDailyLimit,
   editQuotaWeeklyLimit,
@@ -1306,6 +1343,28 @@ const appStore = useAppStore()
 // isSparkShadow reports whether forwarding credentials and proxy selection belong to a
 // parent provider, hiding independent proxy editing.
 const isSparkShadow = computed(() => props.provider?.parent_provider_id != null)
+
+// showClaudeCodeClientRestriction gates provider-level Claude Code surface
+// controls to non-shadow Anthropic providers and API Key providers with Anthropic Messages enabled.
+const showClaudeCodeClientRestriction = computed(() => {
+  if (!props.provider || props.provider.parent_provider_id) return false
+  const authMode = String(
+    props.provider.credentials?.auth_mode ?? props.provider.credentials?.openai_auth_mode ?? '',
+  )
+  const effectiveProtocols: readonly string[] =
+    upstreamProtocols.value ??
+    (Array.isArray(props.provider.credentials?.upstream_protocols)
+      ? props.provider.credentials.upstream_protocols.filter(
+          (item): item is string => typeof item === 'string',
+        )
+      : undefined) ??
+    nativeProtocolOptions(props.provider.platform, props.provider.type, authMode)
+  return supportsClaudeCodeClientRestriction(
+    props.provider.platform,
+    props.provider.type,
+    effectiveProtocols,
+  )
+})
 
 // handleOllamaCloudUsageUpdated publishes refreshed Ollama usage through the provider
 // update event. When a provider remains selected, its existing fields accompany the new
@@ -2055,6 +2114,29 @@ const submitUpdateProvider = async (providerID: number, updatePayload: ProviderE
           ),
         ),
       )
+      const resolvedProtocols = (updatePayload.credentials as Record<string, unknown> | undefined)
+        ?.upstream_protocols as typeof upstreamProtocols.value
+      const claudeRestrictionSupported = supportsClaudeCodeClientRestriction(
+        props.provider.platform,
+        props.provider.type,
+        resolvedProtocols,
+      )
+      const persistedExtra = props.provider.extra as Record<string, unknown> | undefined
+      const hadClaudeRestrictionStored =
+        persistedExtra?.[CLAUDE_CODE_ONLY_EXTRA_KEY] !== undefined ||
+        persistedExtra?.[CLAUDE_CODE_ALLOWED_CLIENTS_EXTRA_KEY] !== undefined
+      if (claudeCodeOnlyEnabled.value || hadClaudeRestrictionStored || updatePayload.extra) {
+        const nextExtra: Record<string, unknown> = {
+          ...((updatePayload.extra as Record<string, unknown>) || persistedExtra || {}),
+        }
+        applyClaudeCodeClientRestrictionExtra(
+          nextExtra,
+          claudeRestrictionSupported,
+          claudeCodeOnlyEnabled.value,
+          claudeCodeAllowedClients.value,
+        )
+        updatePayload.extra = nextExtra
+      }
     }
     if (
       props.provider?.platform === 'openai' &&
@@ -2092,6 +2174,14 @@ const handleSubmit = async () => {
 
   if (form.status !== 'active' && form.status !== 'inactive' && form.status !== 'error') {
     failAt(t('admin.providers.pleaseSelectStatus'), 'status')
+    return
+  }
+  if (
+    showClaudeCodeClientRestriction.value &&
+    claudeCodeOnlyEnabled.value &&
+    claudeCodeAllowedClients.value.length === 0
+  ) {
+    failAt(t('admin.providers.claudeCodeRestriction.clientsRequired'), 'claude-code-restriction')
     return
   }
   if (showModelRestriction.value || props.provider.platform === 'antigravity') {

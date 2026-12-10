@@ -181,8 +181,12 @@ type APIKeyAuthGroupSnapshot struct {
 	AllowBatchImageGeneration bool `json:"allow_batch_image_generation"`
 	// copied model and feature policy.
 	RoutingPolicy routing.GroupRoutingPolicy `json:"routing_policy"`
-	// restricted client admission flag.
-	ClaudeCodeOnly bool `json:"claude_code_only"`
+	// ClaudeCodeOnly and ClaudeCodeAllowedClients carry the group's official
+	// Claude Code client restriction and permitted launch surfaces.
+	// ClaudeCodeAllowedClients is serialized without omitempty so an explicit
+	// empty slice remains distinct from nil during shared cache decoding.
+	ClaudeCodeOnly           bool                            `json:"claude_code_only"`            // restricted client admission flag
+	ClaudeCodeAllowedClients []protocol.ClaudeCodeClientType `json:"claude_code_allowed_clients"` // permitted Claude Code client surfaces
 	// restricted-client fallback group identifier.
 	FallbackGroupID *int64 `json:"fallback_group_id,omitempty"`
 	// FallbackGroupIDOnInvalidRequest identifies invalid-request fallback group

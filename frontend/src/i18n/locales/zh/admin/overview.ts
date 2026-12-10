@@ -1079,12 +1079,39 @@ export default {
     claudeCode: {
       title: 'Claude Code 客户端限制',
       tooltip:
-        '启用后，此分组仅允许 Claude Code 官方客户端访问。非 Claude Code 请求将被拒绝或降级到指定分组。',
-      enabled: '仅限 Claude Code',
+        '启用后，此分组仅允许已勾选的官方 Claude Code 客户端访问。未命中的请求会拒绝或回退到指定降级分组。',
+      enabled: '仅允许已选的 Claude Code 客户端',
       disabled: '允许所有客户端',
+      allowedClientsLabel: '允许的官方客户端类型',
+      allowedClientsHint:
+        '至少勾选一类官方客户端。网关会同时核验请求头、系统提示词与计费入口特征。',
+      clientsRequired: '启用 Claude Code 客户端限制时请至少选择一种客户端类型',
       fallbackGroup: '降级分组',
-      fallbackHint: '非 Claude Code 请求将使用此分组，留空则直接拒绝',
+      fallbackHint:
+        '未命中当前允许列表的请求会回退到此分组，支持按不同客户端类型逐级回退；留空则直接拒绝。',
       noFallback: '不降级（直接拒绝）',
+      clientTypes: {
+        cli: {
+          label: 'Claude Code CLI',
+          desc: '终端交互命令行与远程 SSH 会话（cli、ssh-remote）',
+        },
+        desktop: {
+          label: 'Claude Code Desktop',
+          desc: '桌面端应用与本地协作会话（claude-desktop、local-agent、coworker）',
+        },
+        vscode: {
+          label: 'IDE 扩展（VS Code / JetBrains）',
+          desc: '官方编辑器扩展内嵌会话（claude-vscode、jetbrains）',
+        },
+        sdk: {
+          label: 'Claude Agent SDK',
+          desc: '非交互管道模式与 SDK 调用（claude -p / sdk-cli、sdk-ts、sdk-py）',
+        },
+        other: {
+          label: '其他官方集成',
+          desc: 'GitHub Actions、MCP、Slack、Teams 及远程托管入口',
+        },
+      },
     },
     clientProtocols: {
       title: '客户端协议',

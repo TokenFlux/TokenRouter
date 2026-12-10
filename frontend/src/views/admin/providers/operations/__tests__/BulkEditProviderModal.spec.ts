@@ -1548,6 +1548,56 @@ describe('BulkEditProviderModal', () => {
     })
     wrapper.unmount()
   })
+
+  // Bulk editing Anthropic or Anthropic-Messages-capable API Key targets exposes
+  // the five-surface Claude Code client restriction control, submitting selected
+  // surfaces when enabled and an explicit false flag when disabled for JSONB merge.
+  it('submits provider Claude Code client restrictions and explicit false clears in bulk edit', async () => {
+    const enableWrapper = mountModal({
+      selectedPlatforms: ['anthropic'],
+      selectedTypes: ['oauth'],
+    })
+    await flushPromises()
+    await enableWrapper.get('#bulk-edit-claude-code-restriction-enabled').setValue(true)
+    await enableWrapper.get('#bulk-edit-claude-code-restriction-toggle').trigger('click')
+    await enableWrapper.get('[data-testid="bulk-edit-provider-cc-client-desktop"]').trigger('click')
+    await enableWrapper.get('[data-testid="bulk-edit-provider-cc-client-vscode"]').trigger('click')
+    await enableWrapper.get('[data-testid="bulk-edit-provider-cc-client-sdk"]').trigger('click')
+    await enableWrapper.get('[data-testid="bulk-edit-provider-cc-client-other"]').trigger('click')
+    await enableWrapper.get('#bulk-edit-provider-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.providers.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: {
+        claude_code_only: true,
+        claude_code_allowed_clients: ['cli'],
+      },
+    })
+    enableWrapper.unmount()
+
+    vi.mocked(adminAPI.providers.bulkUpdate).mockClear()
+    const disableWrapper = mountModal({
+      selectedPlatforms: ['deepseek'],
+      selectedTypes: ['apikey'],
+    })
+    await flushPromises()
+    await disableWrapper.get('#bulk-edit-claude-code-restriction-enabled').setValue(true)
+    await disableWrapper.get('#bulk-edit-provider-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.providers.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: {
+        claude_code_only: false,
+      },
+    })
+    disableWrapper.unmount()
+
+    const openAIWrapper = mountModal({
+      selectedPlatforms: ['openai'],
+      selectedTypes: ['apikey'],
+    })
+    await flushPromises()
+    expect(openAIWrapper.find('#bulk-edit-claude-code-restriction-enabled').exists()).toBe(false)
+    openAIWrapper.unmount()
+  })
 })
 
 useProtocolCatalogFixture()

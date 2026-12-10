@@ -117,11 +117,21 @@ Bedrock 先执行提供商模型映射，再解析区域。已登记的 Claude �
 <a id="claude_billing_fingerprint"></a>
 ### Claude 请求指纹
 
-- CLI 约束与 UA 校验：Claude Code-only 约束在 CLI UA 之后校验必需 Header、metadata 与官方 system 特征。OAuth 提供商指纹只接受 `<product>/<major>.<minor>.<patch>` 格式，拒绝本地构建后缀、超长值与主版本远超内置版本的哨兵值。
-- 历史缓存修正：创建与升级共用同一 UA 校验；历史非法缓存值在读取时用合法客户端 UA 或默认指纹修正，同时保留原 `ClientID`。
-- Auto mode 安全分类：允许在监视器提示词前后附带独立会话上下文块。校验器扫描全部文本 system 块，匹配同时满足固定前缀、最小长度和全部结构标记的块；附加块不导致误拒，仅含上下文块也无法通过。
-- `cc_version` 同步：Messages 和 CountTokens 的 OAuth 出站请求中，`x-anthropic-billing-header` 的 `cc_version` 须与最终 UA 一致。开启 Claude Code 伪装时使用运行时 CLI 默认头（含合法版本覆盖），即使未启用指纹服务或指纹统一也要同步；普通指纹转发使用提供商缓存 UA。
-- 指纹后缀重算：3 位十六进制指纹后缀由版本与用户消息计算，同步版本时幂等重算且不改动用户消息，在构造最终出站正文前完成。
+网关按 `User-Agent`、`x-anthropic-billing-header`（`cc_entrypoint`）、必需请求头、`metadata.user_id` 和系统提示词联合识别官方 Claude Code 请求，并归入五类客户端形态（分组与提供商准入规则见[网关策略控制](../domains/gateway_policy_controls.md#认证与隐私)）：
+
+| 形态值 | `User-Agent` 特征 | `cc_entrypoint` 特征 |
+| --- | --- | --- |
+| `cli` | `(external, cli)`、`(external, ssh-remote)`、`(external, local_projects)` 或裸 `claude-cli/<major>.<minor>.<patch>` | `cli`、`ssh-remote`、`local_projects` |
+| `desktop` | `(external, claude-desktop*)`、`(external, local-agent*)`、`(external, claude-coworker*)` | `claude-desktop`、`claude-desktop-3p*`、`local-agent*`、`local_agent`、`claude-coworker`、`claude-coworker-terminal` |
+| `vscode` | `(external, claude-vscode)`、`(external, vscode)`、`(external, *jetbrains)` | `claude-vscode`、`vscode`、`jetbrains`、`claude-jetbrains` |
+| `sdk` | `(external, sdk-cli)`、`(external, sdk-ts)`、`(external, sdk-py)` 或含 `agent-sdk/<ver>` | `sdk-cli`、`sdk-ts`、`sdk-py`、`sdk` |
+| `other` | 其他符合 `[a-z][a-z0-9_-]{0,47}` 的官方外部或内部入口标记 | `claude-code-github-action`、`mcp`、`bench`、`claude-security`、`remote*`、`claude-in-slack`、`claude-in-teams` 及其他合法入口标识 |
+
+校验与出站指纹同步规则：
+
+- 基线版本与跨信号一致性：内置 CLI 基线版本为 `2.1.333`（Stainless SDK `0.129.0`）。当 `User-Agent` 子形态与 `cc_entrypoint` 同时给出明确类别但彼此不一致时判定为伪造请求；`cc_entrypoint=unknown` 时由 `User-Agent` 决定客户端形态。OAuth 提供商缓存指纹只接受 `<product>/<major>.<minor>.<patch>` 格式，拒绝本地构建后缀、超长值与主版本异常的哨兵值，历史非法缓存值在读取时修正并保留原 `ClientID`。
+- 无计费块系统提示词与 Auto mode 分类：客户端通过 `CLAUDE_CODE_ATTRIBUTION_HEADER=0` 省略计费归因块时，校验器除匹配官方短提示词模板外，还识别多段官方系统提示词的固定首段前缀。Auto mode 安全监视器同时支持旧版 `## HARD BLOCK` 标题布局与带 `<category>` 标签的 `**HARD BLOCK**` 布局，扫描全部文本 `system` 块校验固定前缀、最小长度与对应布局的全套结构标记，允许前后附带独立会话上下文块。
+- `cc_version` 同步与指纹后缀重算：Messages 和 CountTokens 的 OAuth 出站请求中，`x-anthropic-billing-header` 的 `cc_version` 须与最终 UA 一致（开启 Claude Code 伪装时取运行时 CLI 默认头及合法版本覆盖，普通指纹转发取提供商缓存 UA）。同步版本时由版本与首条用户消息幂等重算 3 位十六进制指纹后缀，在构造最终出站正文前完成且不改动用户消息。
 
 ## 配额、调度与错误处理
 

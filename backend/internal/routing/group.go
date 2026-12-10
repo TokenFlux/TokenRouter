@@ -2,8 +2,10 @@ package routing
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
@@ -101,6 +103,23 @@ func (g *Group) UsesAdvancedScheduler() bool {
 // IsActive reports whether the stored status enables this group.
 func (g *Group) IsActive() bool {
 	return g.Status == StatusActive
+}
+
+// AllowsClaudeCodeClient reports whether detected satisfies this group's
+// Claude Code client restriction. Nil or unrestricted groups return true, while
+// restricted groups delegate surface membership checks to accessview.GroupConfig.
+func (g *Group) AllowsClaudeCodeClient(detected protocol.ClaudeCodeClientType) bool {
+	return (*accessview.GroupConfig)(g).AllowsClaudeCodeClient(detected)
+}
+
+// EffectiveClaudeCodeAllowedClients returns a detached copy of the group's
+// permitted Claude Code client surfaces. Nil groups and uninitialized nil
+// allowlists default to all five official surfaces.
+func (g *Group) EffectiveClaudeCodeAllowedClients() []protocol.ClaudeCodeClientType {
+	if g == nil || g.ClaudeCodeAllowedClients == nil {
+		return protocol.AllClaudeCodeClientTypes()
+	}
+	return slices.Clone(g.ClaudeCodeAllowedClients)
 }
 
 // IsGroupContextValid checks whether a loaded group contains the minimum

@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 // TestIsForceCacheBilling supplies absent, true, false, and wrong-type context
@@ -233,4 +235,34 @@ func TestOutOfBandClientModelAndStreamHints(t *testing.T) {
 	require.True(t, present)
 
 	require.Empty(t, ClientModelFromContext(base))
+}
+
+// TestClaudeCodeClientTypeAndBypassHints exercises surface-aware Claude Code
+// context setters, legacy boolean fallback, and internal restriction bypass.
+// Derived contexts must expose the exact client surface or clear both markers,
+// while parent contexts preserve their prior hints.
+func TestClaudeCodeClientTypeAndBypassHints(t *testing.T) {
+	base := context.Background()
+	require.False(t, IsClaudeCodeClient(base))
+	require.Empty(t, GetClaudeCodeClientType(base))
+	require.False(t, IsClaudeCodeRestrictionBypassed(base))
+
+	legacyCLI := SetClaudeCodeClient(base, true)
+	require.True(t, IsClaudeCodeClient(legacyCLI))
+	require.Equal(t, protocol.ClaudeCodeClientCLI, GetClaudeCodeClientType(legacyCLI))
+
+	desktopCtx := SetClaudeCodeClientType(legacyCLI, protocol.ClaudeCodeClientDesktop)
+	require.True(t, IsClaudeCodeClient(desktopCtx))
+	require.Equal(t, protocol.ClaudeCodeClientDesktop, GetClaudeCodeClientType(desktopCtx))
+	// Confirm that SetClaudeCodeClient(ctx, true) does not overwrite a stored surface.
+	preservedDesktop := SetClaudeCodeClient(desktopCtx, true)
+	require.Equal(t, protocol.ClaudeCodeClientDesktop, GetClaudeCodeClientType(preservedDesktop))
+
+	cleared := SetClaudeCodeClientType(desktopCtx, "")
+	require.False(t, IsClaudeCodeClient(cleared))
+	require.Empty(t, GetClaudeCodeClientType(cleared))
+
+	bypassed := WithClaudeCodeRestrictionBypass(base, true)
+	require.True(t, IsClaudeCodeRestrictionBypassed(bypassed))
+	require.False(t, IsClaudeCodeRestrictionBypassed(base))
 }

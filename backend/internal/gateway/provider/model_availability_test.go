@@ -557,6 +557,44 @@ func TestModelRejectionProvider_EffortMappingAndTraceIsolation(t *testing.T) {
 	require.Equal(t, []string{"gemini-4-hydrogen"}, mustAPIKeyResponseModels(t, highCtx))
 }
 
+// TestModelAvailabilitySkipsClientRestrictedProvidersFromDiagnosticPool verifies
+// that a group whose only provider restricts Claude Code surfaces yields an
+// empty diagnostic pool for non-matching clients instead of reporting the model
+// as unsupported, while matching clients see both pool presence and model support.
+func TestModelAvailabilitySkipsClientRestrictedProvidersFromDiagnosticPool(t *testing.T) {
+	group := &routing.Group{ID: 88, Hydrated: true, Status: routing.StatusActive}
+	repo := &availabilityProviderStore{
+		providers: []ExecutionProvider{
+			{
+				Record: providercore.Record{
+					ID:          10,
+					Platform:    capability.PlatformAnthropic,
+					Type:        capability.ProviderTypeOAuth,
+					Status:      billing.StatusActive,
+					Schedulable: true,
+					GroupIDs:    []int64{group.ID},
+					Credentials: map[string]any{"model_whitelist": []string{"claude-sonnet-4-5"}},
+					Extra: map[string]any{
+						providercore.ClaudeCodeOnlyExtraKey:           true,
+						providercore.ClaudeCodeAllowedClientsExtraKey: []string{"cli"},
+					},
+				},
+			},
+		},
+	}
+	service := NewModelAvailability(repo, nil, false)
+	baseCtx := requeststate.WithClientProtocol(requeststate.WithGroup(context.Background(), group), protocol.ProtocolAnthropicMessages)
+
+	nonClaudeDiag := service.DiagnoseGeneral(baseCtx, &group.ID, "claude-sonnet-4-5", "")
+	require.False(t, nonClaudeDiag.HasProvidersInPool)
+	require.False(t, nonClaudeDiag.HasModelSupport)
+
+	cliCtx := requeststate.SetClaudeCodeClientType(baseCtx, protocol.ClaudeCodeClientCLI)
+	cliDiag := service.DiagnoseGeneral(cliCtx, &group.ID, "claude-sonnet-4-5", "")
+	require.True(t, cliDiag.HasProvidersInPool)
+	require.True(t, cliDiag.HasModelSupport)
+}
+
 // rejectedModelsForContract adapts supplied records to routing model-rejection
 // candidate sources.
 func rejectedModelsForContract(values []providercore.Record, platform string) []string {

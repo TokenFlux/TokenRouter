@@ -79,6 +79,9 @@ func (s *Admin) UpdateProvider(ctx context.Context, id int64, input *UpdateProvi
 	// nil carries no raw patch.
 	if input.PatchExtra {
 		extraPatch = CloneValues(input.Extra)
+		if err := NormalizeClaudeCodeClientRestrictionExtra(extraPatch); err != nil {
+			return nil, err
+		}
 		copy := *input
 		copy.Extra = CloneValues(provider.Extra)
 		if copy.Extra == nil {
@@ -103,6 +106,9 @@ func (s *Admin) UpdateProvider(ctx context.Context, id int64, input *UpdateProvi
 			return nil, err
 		}
 		if err := ValidateUpstreamRequestIDHeaderExtra(normalizedExtra); err != nil {
+			return nil, err
+		}
+		if err := NormalizeClaudeCodeClientRestrictionExtra(normalizedExtra); err != nil {
 			return nil, err
 		}
 	}
@@ -789,6 +795,9 @@ func normalizeProviderExtraPatch(updates map[string]any) (map[string]any, error)
 	}
 	DiscardDeprecatedProviderExtra(updates)
 	if err := NormalizeUpstreamUsageExtra(updates); err != nil {
+		return updates, err
+	}
+	if err := NormalizeClaudeCodeClientRestrictionExtra(updates); err != nil {
 		return updates, err
 	}
 	// Dedicated maintenance APIs own these observations. Discard submitted

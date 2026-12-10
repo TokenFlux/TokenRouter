@@ -455,21 +455,29 @@
           :help="t('admin.groups.claudeCode.tooltip')"
           setting="claude_code_only"
         />
-        <div v-if="form.claude_code_only">
-          <label :for="`${idPrefix}-client-fallback`" class="input-label">{{
-            t('admin.groups.claudeCode.fallbackGroup')
-          }}</label>
-          <Select
-            :aria-label="t('admin.groups.claudeCode.fallbackGroup')"
-            :id="`${idPrefix}-client-fallback`"
-            v-model="form.fallback_group_id"
-            :options="options.clientFallback"
-            :placeholder="t('admin.groups.claudeCode.noFallback')"
-          />
-          <p class="input-hint">
-            {{ t('admin.groups.claudeCode.fallbackHint') }}
-          </p>
-        </div>
+        <Collapse :open="form.claude_code_only">
+          <SettingsSubpanel class="space-y-4">
+            <ClaudeCodeClientTypesSelector
+              :id-prefix="idPrefix"
+              v-model="form.claude_code_allowed_clients"
+            />
+            <div class="border-t border-black/6 pt-4 dark:border-dark-700">
+              <label :for="`${idPrefix}-client-fallback`" class="input-label">{{
+                t('admin.groups.claudeCode.fallbackGroup')
+              }}</label>
+              <Select
+                :aria-label="t('admin.groups.claudeCode.fallbackGroup')"
+                :id="`${idPrefix}-client-fallback`"
+                v-model="form.fallback_group_id"
+                :options="options.clientFallback"
+                :placeholder="t('admin.groups.claudeCode.noFallback')"
+              />
+              <p class="input-hint">
+                {{ t('admin.groups.claudeCode.fallbackHint') }}
+              </p>
+            </div>
+          </SettingsSubpanel>
+        </Collapse>
       </SettingsSection>
     </template>
 
@@ -654,6 +662,7 @@ import GroupRoutingPolicyFields from './GroupRoutingPolicyFields.vue'
 import GroupModelRoutingFields from './GroupModelRoutingFields.vue'
 import GroupModelsListFields from './GroupModelsListFields.vue'
 import GroupClientProtocolSelector from './GroupClientProtocolSelector.vue'
+import ClaudeCodeClientTypesSelector from '@/components/admin/ClaudeCodeClientTypesSelector.vue'
 import ReasoningEffortPolicyFields from './ReasoningEffortPolicyFields.vue'
 import GroupRequestCompatibilityFields from './GroupRequestCompatibilityFields.vue'
 import {

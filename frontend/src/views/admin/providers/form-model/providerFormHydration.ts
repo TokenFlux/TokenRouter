@@ -1,5 +1,10 @@
 import { readImageStreamModes } from '@/components/provider/form/imageStreamModes'
-import type { Provider, OpenAIOAuthClientPolicy } from '@/api/admin/providers.types'
+import {
+  ALL_CLAUDE_CODE_CLIENT_TYPES,
+  normalizeClaudeCodeClientTypes,
+  type Provider,
+  type OpenAIOAuthClientPolicy,
+} from '@/api/admin/providers.types'
 import type { ProtocolID } from '@/api/protocols.types'
 import {
   GROK_CLIENT_TOOL_CACHE_EXTRA_KEY,
@@ -215,6 +220,8 @@ export function hydrateProviderFormDraft(
     autoPause5hDisabled,
     autoPause7dDisabled,
     upstreamRequestIdHeader,
+    claudeCodeOnlyEnabled,
+    claudeCodeAllowedClients,
     allowOverages,
     antigravityProjectId,
     antigravityModelRestrictionMode,
@@ -504,6 +511,18 @@ export function hydrateProviderFormDraft(
   autoPause5hDisabled.value = extra?.auto_pause_5h_disabled === true
   autoPause7dDisabled.value = extra?.auto_pause_7d_disabled === true
   upstreamRequestIdHeader.value = readUpstreamRequestIdHeader(extra)
+  claudeCodeOnlyEnabled.value = extra?.claude_code_only === true
+  if (Array.isArray(extra?.claude_code_allowed_clients)) {
+    const parsedClients = normalizeClaudeCodeClientTypes(
+      extra.claude_code_allowed_clients as string[],
+    )
+    claudeCodeAllowedClients.value =
+      parsedClients.length > 0 || claudeCodeOnlyEnabled.value
+        ? parsedClients
+        : [...ALL_CLAUDE_CODE_CLIENT_TYPES]
+  } else {
+    claudeCodeAllowedClients.value = [...ALL_CLAUDE_CODE_CLIENT_TYPES]
+  }
   openaiPassthroughEnabled.value = false
   openaiFlattenNamespacesEnabled.value = false
   editPlanType.value = ''

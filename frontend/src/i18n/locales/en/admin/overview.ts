@@ -1111,12 +1111,40 @@ export default {
     claudeCode: {
       title: 'Claude Code Client Restriction',
       tooltip:
-        'When enabled, this group only allows official Claude Code clients. Non-Claude Code requests will be rejected or fallback to the specified group.',
-      enabled: 'Claude Code Only',
-      disabled: 'Allow All Clients',
+        'When enabled, this group only admits the selected official Claude Code clients. Unmatched requests are rejected or routed to the fallback group.',
+      enabled: 'Selected Claude Code clients only',
+      disabled: 'Allow all clients',
+      allowedClientsLabel: 'Allowed official client types',
+      allowedClientsHint:
+        'Select at least one official client surface. The gateway verifies headers, system prompts, and billing entrypoints together.',
+      clientsRequired:
+        'Select at least one client type when Claude Code client restriction is enabled',
       fallbackGroup: 'Fallback Group',
-      fallbackHint: 'Non-Claude Code requests will use this group. Leave empty to reject directly.',
+      fallbackHint:
+        'Requests outside the selected client list fall back to this group, including multi-hop chains across client types. Leave empty to reject directly.',
       noFallback: 'No Fallback (Reject)',
+      clientTypes: {
+        cli: {
+          label: 'Claude Code CLI',
+          desc: 'Interactive terminal CLI and SSH sessions (cli, ssh-remote)',
+        },
+        desktop: {
+          label: 'Claude Code Desktop',
+          desc: 'Desktop app and local agent sessions (claude-desktop, local-agent, coworker)',
+        },
+        vscode: {
+          label: 'IDE Extensions (VS Code / JetBrains)',
+          desc: 'Official editor extension sessions (claude-vscode, jetbrains)',
+        },
+        sdk: {
+          label: 'Claude Agent SDK',
+          desc: 'Print mode and SDK integrations (claude -p / sdk-cli, sdk-ts, sdk-py)',
+        },
+        other: {
+          label: 'Other Official Integrations',
+          desc: 'GitHub Actions, MCP, Slack, Teams, and hosted remote entrypoints',
+        },
+      },
     },
     clientProtocols: {
       title: 'Client Protocols',

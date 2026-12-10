@@ -65,7 +65,7 @@ var (
 	DefaultFingerprint = Fingerprint{
 		UserAgent:               "claude-cli/" + CLIVersion() + " (external, cli)",
 		StainlessLang:           "js",
-		StainlessPackageVersion: "0.94.0",
+		StainlessPackageVersion: "0.129.0",
 		StainlessOS:             "Linux",
 		StainlessArch:           "arm64",
 		StainlessRuntime:        "node",

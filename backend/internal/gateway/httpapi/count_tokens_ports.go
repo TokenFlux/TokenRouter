@@ -178,10 +178,7 @@ func (p CountHTTPPorts) ObserveEndpoint(c *gin.Context, stream bool) {
 // A recognized client with a nonempty version replaces the version value.
 // Otherwise any version already in context remains, while the recognition flag is updated.
 func (p CountHTTPPorts) BindClient(c *gin.Context, d ClientDetection) {
-	ctx := requeststate.SetClaudeCodeClient(c.Request.Context(), d.ClaudeCode)
-	if d.ClaudeCode && d.Version != "" {
-		ctx = requeststate.SetClaudeCodeVersion(ctx, d.Version)
-	}
+	ctx := applyClaudeCodeDetection(c.Request.Context(), d)
 	c.Request = c.Request.WithContext(ctx)
 }
 

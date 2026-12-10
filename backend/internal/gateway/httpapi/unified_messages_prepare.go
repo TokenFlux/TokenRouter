@@ -126,10 +126,7 @@ func (e *UnifiedTextExecutor) prepareNativeMessages(c *gin.Context, target *gate
 	detection := DetectClaudeCodeRequest(c, body, parsed, clientmeta.IsHaikuProbe(requestedModel, parsed.MaxTokens))
 	ctx := c.Request.Context()
 	if detection.ClaudeCode {
-		ctx = requeststate.SetClaudeCodeClient(ctx, true)
-		if detection.Version != "" {
-			ctx = requeststate.SetClaudeCodeVersion(ctx, detection.Version)
-		}
+		ctx = applyClaudeCodeDetection(ctx, detection)
 	}
 	c.Request = c.Request.WithContext(ctx)
 	// Answer recognized probes before queue admission and provider execution,

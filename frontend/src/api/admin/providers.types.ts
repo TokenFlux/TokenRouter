@@ -1,8 +1,16 @@
 import type { Proxy, ProxyProtocol } from '@/api/admin/proxies.types'
 import type { PaginatedResponse } from '@/api/common.types'
-import type { Group, GroupAdvancedSchedulerOverrides } from '@/api/groups.types'
+import type {
+  ClaudeCodeClientType,
+  Group,
+  GroupAdvancedSchedulerOverrides,
+} from '@/api/groups.types'
+import { ALL_CLAUDE_CODE_CLIENT_TYPES, normalizeClaudeCodeClientTypes } from '@/api/groups.types'
 import type { ProtocolID } from '@/api/protocols.types'
 import type { ModelStat, EndpointStat } from '@/api/usage.types'
+
+export { ALL_CLAUDE_CODE_CLIENT_TYPES, normalizeClaudeCodeClientTypes }
+export type { ClaudeCodeClientType }
 
 // providers.types.ts describes upstream providers, their credentials, and observed
 // scheduling or quota state. Administrator reads expose redacted credential metadata,
