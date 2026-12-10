@@ -247,15 +247,30 @@ func applyDialectRequestAdjustments(req *ir.Request, coords *sourceCoords, route
 		if req.ParallelToolCalls != nil && *req.ParallelToolCalls {
 			req.ParallelToolCalls = nil
 		}
-		if route.Client == protocol.ProtocolGeminiGenerateContent &&
-			req.Reasoning != nil &&
-			req.Reasoning.BudgetTokens != nil &&
-			*req.Reasoning.BudgetTokens > 0 &&
-			*req.Reasoning.BudgetTokens < minAnthropicThinkingBudgetTokens {
-			// Gemini thinkingBudget permits values down to 128, whereas Anthropic
-			// Messages requires positive thinking.budget_tokens to be at least 1024.
-			floor := int64(minAnthropicThinkingBudgetTokens)
-			req.Reasoning.BudgetTokens = &floor
+		if route.Client == protocol.ProtocolGeminiGenerateContent && req.Reasoning != nil {
+			if dialect.StripEffort {
+				req.Reasoning = nil
+			} else if req.Reasoning.BudgetTokens != nil {
+				switch {
+				case *req.Reasoning.BudgetTokens == -1:
+					// Gemini thinkingBudget=-1 requests dynamic thinking rather than
+					// Anthropic's adaptive wire enum; normalize to Mode="enabled" so
+					// budget-capable Messages models emit type="enabled" with a valid
+					// budget while effort-only adaptive models still emit type="adaptive".
+					req.Reasoning.Mode = "enabled"
+					if dialect.Reasoning.AdaptiveBudget > 0 {
+						adaptive := int64(dialect.Reasoning.AdaptiveBudget)
+						req.Reasoning.BudgetTokens = &adaptive
+					} else {
+						req.Reasoning.BudgetTokens = nil
+					}
+				case *req.Reasoning.BudgetTokens > 0 && *req.Reasoning.BudgetTokens < minAnthropicThinkingBudgetTokens:
+					// Gemini thinkingBudget permits values down to 128, whereas Anthropic
+					// Messages requires positive thinking.budget_tokens to be at least 1024.
+					floor := int64(minAnthropicThinkingBudgetTokens)
+					req.Reasoning.BudgetTokens = &floor
+				}
+			}
 		}
 		applyCrossProtocolMessagesReasoningDefaults(req, dialect)
 
@@ -558,9 +573,10 @@ func applyGeminiToResponsesReasoningDefaults(req *ir.Request, dialect Dialect) {
 
 // resolveGeminiToOpenAIEffort translates a decoded Gemini ReasoningConfig into
 // an OpenAI-compatible effort tier and reports whether thinking was explicitly
-// disabled. Zero budgets and disabled modes delegate to resolveDisabledThinkingEffort,
-// whereas positive budgets without an explicit thinkingLevel map onto low,
-// medium, or high and clamp against known target model effort lists.
+// disabled. Zero budgets and disabled modes delegate to
+// resolveDisabledThinkingEffort, dynamic -1 budgets select "medium", and
+// positive budgets without an explicit thinkingLevel map onto low, medium, or
+// high before clamping against known target model effort lists.
 func resolveGeminiToOpenAIEffort(rc *ir.ReasoningConfig, caps ReasoningCapabilities) (string, bool) {
 	if isMessagesThinkingDisabled(rc) {
 		return resolveDisabledThinkingEffort(caps), true
@@ -572,13 +588,15 @@ func resolveGeminiToOpenAIEffort(rc *ir.ReasoningConfig, caps ReasoningCapabilit
 		return "", false
 	}
 	effort := strings.ToLower(strings.TrimSpace(rc.Effort))
-	if effort == "" && rc.BudgetTokens != nil && *rc.BudgetTokens > 0 {
+	if effort == "" && rc.BudgetTokens != nil {
 		switch {
-		case *rc.BudgetTokens <= 1024:
-			effort = "low"
-		case *rc.BudgetTokens <= 8192:
+		case *rc.BudgetTokens == -1:
 			effort = "medium"
-		default:
+		case *rc.BudgetTokens > 0 && *rc.BudgetTokens <= 1024:
+			effort = "low"
+		case *rc.BudgetTokens > 1024 && *rc.BudgetTokens <= 8192:
+			effort = "medium"
+		case *rc.BudgetTokens > 8192:
 			effort = "high"
 		}
 	}
@@ -639,8 +657,9 @@ func lowestSupportedActiveEffort(supported, activeRanks []string) string {
 	return ""
 }
 
-// isMessagesThinkingDisabled reports whether rc explicitly disables Anthropic
-// Messages thinking via mode="disabled", budget_tokens=0, or effort="none".
+// isMessagesThinkingDisabled reports whether rc explicitly disables thinking on
+// cross-protocol Anthropic Messages or Gemini GenerateContent requests via
+// mode="disabled", budget_tokens=0, or effort="none".
 func isMessagesThinkingDisabled(rc *ir.ReasoningConfig) bool {
 	if rc == nil {
 		return false
@@ -651,7 +670,8 @@ func isMessagesThinkingDisabled(rc *ir.ReasoningConfig) bool {
 }
 
 // resolveDisabledThinkingEffort selects a target-compatible effort label from
-// rc when an Anthropic Messages request explicitly disables thinking.
+// rc when a cross-protocol Anthropic Messages or Gemini GenerateContent request
+// explicitly disables thinking.
 //
 // Upstream endpoints reject unrecognized effort values with HTTP 400: GPT-5.4
 // and Kimi Coding expose "none", GPT-5 exposes "minimal", pure reasoning models

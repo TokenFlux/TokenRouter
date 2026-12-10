@@ -2,6 +2,7 @@ package generatecontent
 
 import (
 	"bytes"
+	"encoding/json/jsontext"
 	"errors"
 	"testing"
 
@@ -140,6 +141,59 @@ func TestStreamDecoderToolReplayWindowLateSignaturesAndSignedBlocks(t *testing.T
 	require.Equal(t, "sig_a", foldedSP.Parts[0].Reasoning.Token.Data)
 	require.Equal(t, "sig_b", foldedSP.Parts[1].Reasoning.Token.Data)
 	require.Equal(t, "Hello", foldedSP.Parts[2].Text)
+
+	// 5. Incremental opening tokens sharing short or single-character prefixes
+	// (such as Markdown code fences, numbers, or repeated spaces) must never lose bytes.
+	for _, tc := range []struct {
+		name   string
+		chunks []string
+		want   string
+	}{
+		{name: "fence_1_then_2", chunks: []string{"`", "``go\n", "fmt.Println(1)\n```"}, want: "```go\nfmt.Println(1)\n```"},
+		{name: "fence_2_then_1", chunks: []string{"``", "`", "python\npass\n```"}, want: "```python\npass\n```"},
+		{name: "digits_1_then_10", chunks: []string{"1", "10", "0"}, want: "1100"},
+		{name: "repeated_two_spaces", chunks: []string{"  ", "  ", "return nil"}, want: "    return nil"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dec := NewStreamDecoder()
+			var evs []ir.Event
+			for i, ch := range tc.chunks {
+				payload, mErr := marshalDeterministic(wireResponseWrite{
+					Candidates: []wireCandidateWrite{{
+						Index: 0,
+						Content: &wireContent{
+							Role:  "model",
+							Parts: []jsontext.Value{jsontext.Value(`{"text":` + string(mustTestJSONString(t, ch)) + `}`)},
+						},
+						FinishReason: func() string {
+							if i == len(tc.chunks)-1 {
+								return "STOP"
+							}
+							return ""
+						}(),
+					}},
+				})
+				require.NoError(t, mErr)
+				batch, dErr := dec.Decode(sse.Frame{Data: payload})
+				require.NoError(t, dErr)
+				evs = append(evs, batch...)
+			}
+			evs = append(evs, dec.Close(nil)...)
+			require.NoError(t, ir.ValidateStream(evs))
+			acc, aErr := ir.Accumulate(evs)
+			require.NoError(t, aErr)
+			require.Len(t, acc.Parts, 1)
+			require.Equal(t, tc.want, acc.Parts[0].Text)
+		})
+	}
+}
+
+// mustTestJSONString marshals s into a valid JSON string token for test SSE payloads.
+func mustTestJSONString(t *testing.T, s string) []byte {
+	t.Helper()
+	b, err := marshalDeterministic(s)
+	require.NoError(t, err)
+	return b
 }
 
 // FuzzStreamDecode feeds arbitrary SSE byte streams through sse.NewReader and

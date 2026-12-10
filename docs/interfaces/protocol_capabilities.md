@@ -133,7 +133,7 @@ OpenAI API Key 图片流模式：
 | --- | --- |
 | `/messages/count_tokens` | 归属 Messages，按平台原有支持情况或本地估算 |
 | `/responses/input_tokens` | 归属 Responses，按原有端点能力限制 |
-| Gemini `:countTokens` | 归属 Gemini GenerateContent，按候选目标协议转发上游计数或本地估算 |
+| Gemini `:countTokens` | 归属 Gemini GenerateContent，按候选目标协议转发上游计数、走本地估算，或在 Bedrock 与 Qoder 上返回 404 |
 | 原生 V2 压缩、HTTP continuation | Responses 独立能力设置，不算新协议 |
 | Responses 图片工具 | 使用上文 `responses_image_policy` |
 | `/models`、`/usage` | 本地模型和用量接口，按现有认证权限处理 |
@@ -147,7 +147,7 @@ OpenAI API Key 图片流模式：
 
 文本响应的客户端用量与后台结算使用同一次上游观察。每次上游尝试独立持有快照。
 
-- 输入桶口径：Messages 的 `input_tokens` 仅含普通输入，缓存读、写分放 `cache_read_input_tokens` 和 `cache_creation_input_tokens`，而 Chat `prompt_tokens` 与 Responses `input_tokens` 包含这三个输入桶。转换时只相加一次，缓存写入聚合数与 TTL 分档不重复计数。强制覆盖缓存 TTL 时以正数 `cache_creation_input_tokens` 为权威总量，缺失正数总量时才用非负分档之和。
+- 输入桶口径：Messages 的 `input_tokens` 仅含普通输入，缓存读、写分放 `cache_read_input_tokens` 和 `cache_creation_input_tokens`。Chat `prompt_tokens`、Responses `input_tokens` 与 Gemini `promptTokenCount` 均包含普通输入、缓存读取和缓存写入三个输入桶（Gemini 不单独暴露缓存写入字段）。转换时只相加一次，缓存写入聚合数与 TTL 分档不重复计数。强制覆盖缓存 TTL 时以正数 `cache_creation_input_tokens` 为权威总量，缺失正数总量时才用非负分档之和。
 - OpenAI Responses 提示缓存：原生路由保留 `prompt_cache_options` 和内容块上的 `prompt_cache_breakpoint`，显式缓存 TTL 被上游拒绝时兼容重试保留该语义。
 - Responses 缓存写入观测与结算：读取 `input_tokens_details.cache_write_tokens_details` 的 `30m` 和 `12h` 原始计数交给[缓存写入分档](../domains/routing_and_billing.md#cache_write_pricing)统一归档计费。外层写入总数为 0 时由正数分档之和回填有效总数，合成客户端响应报文时仅在双键非负且相加等于外层总数时输出明细。流式读取器合并稀疏用量并保留已观测分档，终态明确报告完整零用量时按既有规则清空或保留整份快照。
 - Gemini 与 OpenAI 兼容别名：Gemini 的 `cachedContentTokenCount` 映射到目标协议缓存读取字段（流式与非流式一致）。OpenAI 兼容响应支持标准嵌套明细和顶层别名（含 DeepSeek `prompt_cache_hit_tokens`、`prompt_cache_miss_tokens`）；标准嵌套优先，显式零不被替换，未报告数不估算。

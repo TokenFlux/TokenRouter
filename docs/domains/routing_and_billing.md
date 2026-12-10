@@ -98,9 +98,9 @@ Fast 与服务档位结算：
 
 推理档位上限与映射：
 
-- `max_reasoning_effort` 和 `max_reasoning_effort_over_limit` 仅作用于客户端显式传入的 `reasoning.effort`、`reasoning_effort` 或 Messages `output_config.effort`（桥接器补出的默认值不计入）。
+- `max_reasoning_effort` 和 `max_reasoning_effort_over_limit` 仅作用于客户端显式传入的 `reasoning.effort`、`reasoning_effort`、Messages `output_config.effort` 或 Gemini `thinkingConfig.thinkingLevel`（桥接器补出的默认值不计入）。
 - 先按分组模型范围映射（精确、前缀或后缀）计算有效档位，再按 `minimal < low < medium < high < xhigh < max` 比较：`downgrade`（默认）降为上限，`deny` 返回本地 403 业务限制错误。`none` 可出现在映射与审计中但不参与上限排序。
-- 普通转发层不擅自改写推理档位，Usage Log 同时记录策略前请求档位与最终转发档位。复合 Key 按选定分组策略执行；HTTP Responses、Chat、Messages 转换及 Responses WebSocket 每帧均执行同一判定，策略快照随认证缓存传播。
+- 普通转发层不擅自改写推理档位，Usage Log 同时记录策略前请求档位与最终转发档位。复合 Key 按选定分组策略执行；HTTP Responses、Chat、Messages、Gemini 转换及 Responses WebSocket 每帧均执行同一判定，策略快照随认证缓存传播。
 - 推理映射与上限在执行时按选中提供商、目标协议和模型能力校验（Anthropic 原生与 OpenAI 范围各自校验，混合分组不能强推不支持的值；兼容桥区分 `xhigh` 与 `max` 且保持计费档位不变）。
 
 观测回写与模块边界：
@@ -256,7 +256,7 @@ token 计费支持 `max_reasoning_effort_multiplier`（有限正数，`1` 不加
 
 调用前预检范围与拒绝语义：
 
-- 文本预检：Responses、Chat Completions、Messages 在选定提供商后、调用上游前检查；Gemini `generateContent` / `streamGenerateContent` 在每次尝试前检查（覆盖 Gemini 与 Antigravity，`countTokens` 跳过）；Responses WebSocket 每轮重检（含透传与 HTTP 桥接）。
+- 文本预检：Responses、Chat Completions、Messages 在选定提供商后、调用上游前检查；Gemini `generateContent` / `streamGenerateContent` 在每次尝试前检查（覆盖原生 Gemini、Antigravity 与各跨协议转换目标，`countTokens` 跳过）；Responses WebSocket 每轮重检（含透传与 HTTP 桥接）。
 - 查价规则：复用结算的模型来源、共享价格配置和目录（手动零价与有效区间放行，缺基础价的倍率条目拒绝），先按协议回退解析上游协议再选对应计费模型。`/responses/compact` 复用 `CompactExecutor` 顺序（提供商 `compact_model_mapping` -> 全局 `gateway.openai.compact_model` -> 常规映射），最终扣费仍按价卡模型来源查价。
 - 拒绝行为：未开始响应时 HTTP 返回 400（OpenAI 错误码 `model_pricing_unavailable`，Gemini 返回 Google 400 `INVALID_ARGUMENT`），已流式则追加错误事件；WebSocket 按本地策略关闭并提示管理员配置价格或映射。
 - 中断与释放：预检拒绝带 `ErrModelPricingRejected` 标记，文本尝试循环收到后立即结束并释放并发槽，不触发上游失败反馈、重试或结算。

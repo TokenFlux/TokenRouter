@@ -201,9 +201,17 @@ func (e *UnifiedTextExecutor) GenerateContent(
 		defaultMapped = strings.TrimSpace(clientModel)
 	}
 	if usesOpenAIExecutor(target) {
-		return e.OpenAI.Text.GenerateContent(ctx, c, target, body, cacheKey, defaultMapped, tls...)
+		result, failure = e.OpenAI.Text.GenerateContent(ctx, c, target, body, cacheKey, defaultMapped, tls...)
+	} else {
+		result, failure = e.native(ctx, c, target, body, protocol.ProtocolGeminiGenerateContent)
 	}
-	return e.native(ctx, c, target, body, protocol.ProtocolGeminiGenerateContent)
+	if result != nil && defaultMapped != "" {
+		// Align result.Model with the group-mapped model across converted Gemini
+		// targets so UsageLog.Model and settlement billing match preflight pricing
+		// while wire responses continue echoing clientModel in modelVersion.
+		result.Model = defaultMapped
+	}
+	return result, failure
 }
 
 // prepare records actual selected-provider attribution, applies platform

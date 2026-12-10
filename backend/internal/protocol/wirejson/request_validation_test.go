@@ -172,6 +172,12 @@ func TestValidateRequestObject_RejectsSingleFieldProtocolCaseVariants(t *testing
 			wantKey:       "Model",
 			wantCanonical: "model",
 		},
+		{
+			name:          "nested generateContentRequest GenerationConfig variant",
+			body:          `{"generateContentRequest":{"GenerationConfig":{"maxOutputTokens":64},"contents":[{"role":"user","parts":[{"text":"hi"}]}]}}`,
+			wantKey:       "GenerationConfig",
+			wantCanonical: "generationConfig",
+		},
 	}
 
 	for _, tc := range tests {

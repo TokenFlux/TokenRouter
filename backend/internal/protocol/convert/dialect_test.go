@@ -658,4 +658,74 @@ func TestGeminiThinkingDefaultsToOpenAIAndMessages(t *testing.T) {
 		require.Contains(t, string(upMsg), `"budget_tokens":1024`)
 		require.Empty(t, testkit.ValidateMessagesRequest(upMsg, testkit.RequestValidationOptions{StrictTopLevel: true}))
 	})
+
+	t.Run("dynamic thinkingBudget=-1 activates budget or adaptive Messages thinking and medium OpenAI effort", func(t *testing.T) {
+		dynamicGem := []byte(`{"contents":[{"role":"user","parts":[{"text":"reason dynamically"}]}],"generationConfig":{"maxOutputTokens":16384,"thinkingConfig":{"thinkingBudget":-1}}}`)
+
+		// Budget-capable Anthropic model (such as claude-sonnet-4-5) must emit type="enabled" + budget_tokens, never type="adaptive".
+		exBudgetMsg, err := NewExchange(dynamicGem, Options{
+			Route: Route{
+				Client:   protocol.ProtocolGeminiGenerateContent,
+				Upstream: protocol.ProtocolAnthropicMessages,
+				Dialect: Dialect{
+					Reasoning: ReasoningCapabilities{
+						ControlsKnown: true,
+						Supported:     &yes,
+						Budget:        true,
+						BudgetMin:     1024,
+						BudgetMax:     32000,
+					},
+				},
+			},
+			ClientModel: "gemini-2.5-pro",
+		})
+		require.NoError(t, err)
+		upBudgetMsg, err := exBudgetMsg.UpstreamRequest()
+		require.NoError(t, err)
+		require.Contains(t, string(upBudgetMsg), `"thinking":{"type":"enabled","budget_tokens":10240}`)
+		require.NotContains(t, string(upBudgetMsg), `"type":"adaptive"`)
+		require.Empty(t, testkit.ValidateMessagesRequest(upBudgetMsg, testkit.RequestValidationOptions{StrictTopLevel: true}))
+
+		// Effort-only adaptive Claude model (such as claude-opus-4-7) still emits type="adaptive".
+		exAdaptiveMsg, err := NewExchange(dynamicGem, Options{
+			Route: Route{
+				Client:   protocol.ProtocolGeminiGenerateContent,
+				Upstream: protocol.ProtocolAnthropicMessages,
+				Dialect: Dialect{
+					DropTemperature: true,
+					Reasoning: ReasoningCapabilities{
+						ControlsKnown: true,
+						Supported:     &yes,
+						Efforts:       []string{"low", "medium", "high", "xhigh", "max"},
+					},
+				},
+			},
+			ClientModel: "gemini-2.5-pro",
+		})
+		require.NoError(t, err)
+		upAdaptiveMsg, err := exAdaptiveMsg.UpstreamRequest()
+		require.NoError(t, err)
+		require.Contains(t, string(upAdaptiveMsg), `"thinking":{"type":"adaptive"}`)
+
+		// OpenAI Responses model (such as gpt-5.4 defaulting to none) receives effort="medium" and summary="auto".
+		exRespDyn, err := NewExchange(dynamicGem, Options{
+			Route: Route{
+				Client:   protocol.ProtocolGeminiGenerateContent,
+				Upstream: protocol.ProtocolOpenAIResponses,
+				Dialect: Dialect{
+					Reasoning: ReasoningCapabilities{
+						ControlsKnown: true,
+						Supported:     &yes,
+						Efforts:       []string{"none", "low", "medium", "high", "xhigh"},
+					},
+				},
+			},
+			ClientModel: "gemini-2.5-pro",
+		})
+		require.NoError(t, err)
+		upRespDyn, err := exRespDyn.UpstreamRequest()
+		require.NoError(t, err)
+		require.Contains(t, string(upRespDyn), `"effort":"medium"`)
+		require.Contains(t, string(upRespDyn), `"summary":"auto"`)
+	})
 }

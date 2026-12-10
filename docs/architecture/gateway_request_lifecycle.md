@@ -202,6 +202,7 @@ client_model
 | --- | --- |
 | Messages `count_tokens` | 先资金预检，再无槽选择，每次尝试从原报文重做分组映射；Anthropic/OpenAI 走上游，Gemini 在 OAuth scope 不足时回退，Grok/Kimi/Zhipu/DeepSeek 本地计数，Qoder/Antigravity/Bedrock 返回不支持；不计费不完成，与文本共用兼容指标采样器 |
 | OpenAI 兼容计数 / Responses `input_tokens` / Grok 估算 | OpenAI 兼容计数先路由规划、资金检查再无槽选择；Responses 预检在携带 `previous_response_id` 时先校验标识前缀与用户归属，再做资金检查、路由规划、来源提供商绑定选号并归还槽位；Grok 本地估算完全本地完成（跳过资金、选号和上游）；均无完成提交 |
+| Gemini `:countTokens` | 随 `/v1beta` 模型动作完成准入与选号，原生 Gemini/Vertex 走上游计数（OAuth 缺 scope 回退本地估算），Antigravity 返回 0，转换目标在 Anthropic（非 Bedrock）与官方 OpenAI 走上游计数、兼容平台与自定义中继走本地估算、Bedrock 与 Qoder 返回 404，均不触发计费完成 |
 | AlphaSearch / Embeddings | 复用固定请求与响应处理，搜索授权元数据由 provider 模块提供 |
 | Live / sideband | 读体前执行分组协议与功能门禁，顺序为审核 -> 资金 -> 立即取用户槽；会话、observer 取消与等待计数独立管理并在关闭阶段按序释放，用量费用为零；报文外模型重定向与 WS 共用单跳映射和追踪规则 |
 
@@ -222,7 +223,7 @@ client_model
 
 ### 平台转发
 
-每个上游协议族（Responses、Chat、Messages、Gemini、Antigravity 与 Qoder）只保留原生路径与一条合并转换路径。Messages 与 Responses 原生路径出站前处理 `trc1:` 信封，跨协议路径统一由 `protocol/convert` 驱动一对读取函数（见[协议转换与中间表示](protocol_conversion.md#gateway_integration)）。
+每个上游协议族（Responses、Chat、Messages、Gemini、Antigravity 与 Qoder）只保留原生路径与一条合并转换路径。Messages、Responses 与 Gemini 原生路径出站前处理 `trc1:` 信封，跨协议路径统一由 `protocol/convert` 驱动一对读取函数（见[协议转换与中间表示](protocol_conversion.md#gateway_integration)）。
 
 每次 attempt 用原始或规范化请求结合本次提供商重建供应商请求，注入凭据、代理、TLS 指纹、客户端标识、Thinking/工具配置与上游模型。采样与 Max effort 策略在 `gateway/forward`，HTTP 层负责同步写入与 Flush，upstream 负责首次输出判定、取消、失败排水与提供商内重试，外层网关决定换号。
 
@@ -287,7 +288,7 @@ client_model
 ### 采集与中断规则
 
 - 计费桶与价卡继承：统一文本保留上游 usage 的 5 分钟和 1 小时缓存创建分桶及 Speed，缓存读取只扣一次；用户售价与提供商成本分算，价卡按"分组价 -> 共享价 -> 内置价"继承；记录平台取实际执行提供商。
-- 中断部分用量：Anthropic 网关与 OpenAI 兼容 Messages、Responses、Chat 在终止事件前中断时，只要随错返回部分结果，仍提交已观测 usage（无结果不记）；`UpstreamFailoverError` 不带部分结果，重试成功只计费一次。
+- 中断部分用量：Anthropic 网关、OpenAI 兼容 Messages/Responses/Chat 以及跨协议转换的 Gemini 请求在终止事件前中断时，只要随错返回部分结果，仍提交已观测 usage（原生 Gemini 流式报错与无结果尝试不记）；`UpstreamFailoverError` 不带部分结果，重试成功只计费一次。
 - 转换流客户端断开排空：各上游族合并流式转换读取器在客户端写失败后停止下游输出，在有界读超时内继续消费上游流以采集末尾终态 token 用量。
 - OpenAI OAuth 图片中断：HTTP 成功后若上游 body 传输中断，仅在未写出实际图片内容前（JSON keepalive 空白不算）按 502 进入提供商策略和 failover；客户端取消、deadline、响应体超限及首字节后中断不换号。
 

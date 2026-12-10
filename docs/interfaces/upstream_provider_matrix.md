@@ -81,7 +81,7 @@ API Key 上游用量查询摘要（详情见 [API Key 上游用量查询](upstre
 | Gemini v1beta（`/v1beta/models/*`） | 除 Jev 外 11 个文本平台支持（Gemini、Antigravity 与 OpenCode 原生，其余平台按分组策略单步转换）；`:countTokens` 在 Anthropic（非 Bedrock）与 OpenAI 走上游计数、兼容平台走本地估算、Bedrock 与 Qoder 返回 404；模型列表 GET 不受开关限制 | [Gemini 上游](gemini_upstream.md)、[Antigravity 上游](antigravity_upstream.md) |
 | Antigravity 专用（`/antigravity/*`） | 在当前分组内额外限定 Antigravity 提供商 | [Antigravity 上游](antigravity_upstream.md) |
 
-说明：Gemini 已支持正式的非流式与 SSE Responses 转换（保留 reasoning、工具调用、usage、结束原因与首 Token），写出首字节后不 failover。`GET /v1/sub2api/billing` 未注册，返回 404。
+说明：Gemini GenerateContent 与 Messages、Responses、Chat Completions 及 Qoder Chat 之间的跨协议非流式与 SSE 转换保留推理内容、工具调用、用量、结束原因与首 Token 计时，写出业务内容后不切换提供商。`GET /v1/sub2api/billing` 未注册，返回 404。
 
 ## 跨层约束
 

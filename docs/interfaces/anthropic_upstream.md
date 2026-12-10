@@ -38,15 +38,15 @@ Anthropic 管理端正式支持五类提供商：
 ### 入口与协议转换
 
 - 原生入口：`POST /v1/messages` 与 `POST /v1/messages/count_tokens`。
-- 兼容入口：OpenAI Chat Completions（含带顶层 `input` 的 Cursor 请求）与 Responses 选定提供商后，统一经 `protocol/convert` 单步编码为 Anthropic Messages，并由合并读取器将缓冲或 SSE 响应转回原客户端协议。
-- 协议门禁：三个入口的开放状态由分组 `allowed_protocols` 控制（见[统一协议能力](protocol_capabilities.md)）。协议关闭时，在读取正文和调度之前返回对应客户端格式的 `403`，不产生上游 attempt 或结算。
+- 兼容入口：OpenAI Chat Completions（含带顶层 `input` 的 Cursor 请求）、Responses 与 Gemini GenerateContent（含非 Bedrock `:countTokens`）选定提供商后，统一经 `protocol/convert` 单步编码为 Anthropic Messages，并由合并读取器将缓冲或 SSE 响应转回原客户端协议。
+- 协议门禁：四个文本入口的开放状态由分组 `allowed_protocols` 控制（见[统一协议能力](protocol_capabilities.md)）。协议关闭时，在读取正文和调度之前返回对应客户端格式的 `403`，不产生上游 attempt 或结算。
 - 模型日期规则：OAuth 和 `setup-token` 不自动补全 Claude 日期，提供商测试与正式转发均使用映射后的型号；Vertex 仅把调用方指定的日期转为 `@日期` 格式；Bedrock 保留同一型号的区域资源编码。
 - 传输差异：API Key、OAuth 与 `setup-token` 走 Anthropic HTTP；Bedrock 走独立签名与二进制 EventStream 转 SSE 桥；Service Account 走 Vertex Claude（Bedrock 与 Vertex 出站前剥离顶层 `speed`）。传输层在 beta、模型名、错误结构和 usage 上的差异在转换后保留。
 - 流式换号窗口与签名重试：转换流在首个语义帧（`Semantic == true`）或不可重试终态前暂存非语义前导帧以保留切号窗口；每次 attempt 从原请求重建转换状态。非直通原生 `/v1/messages` 与 `/v1/messages/count_tokens`（非 Bedrock）遇签名 `400` 时，按报错指明的首个失效 `messages.<M>` 索引保留前序消息与缓存前缀（该范围无思考块时回退至首条消息），通过 `jsontext` 无损剥离历史思考块，并在末尾预填、未闭合工具循环失去前导思考块或无历史思考块可删时移除顶层 `thinking`，重试成功后按 `(provider_id, api_key_id, model)` 在进程内 2 小时 TTL 缓存中记录被拒签名摘要供后续轮次首跳前预剥离；OpenAI 转 Messages 路径遇签名 `400` 时通过 `jsontext` 无损剥离历史签名并原提供商重试一次。
 
 ### SSE 帧解析与用量归一化
 
-Messages 上游转 Responses 或 Chat Completions 时，流式和非流式客户端共用同一套 SSE 帧解析：
+Messages 上游转 Responses、Chat Completions 或 Gemini GenerateContent 时，流式和非流式客户端共用同一套 SSE 帧解析：
 
 - 帧边界：按空行划分事件并合并多行 `data:`，支持省略 `event:`、冒号后无空格与帧内注释。事件类型优先读 JSON `type`，缺失时读 `event:`；末尾缺少空行时，正常 EOF 仍交付最后一帧。
 - 帧大小上限：单帧累计字节受部署配置 `MaxLineSize` 限制，默认 500 MiB。缓冲每行前累计 `data`、`event`、注释与换行符字节，空行后重置；超限时释放缓冲并返回错误，同时保留已观测用量。
@@ -57,7 +57,7 @@ Messages 上游转 Responses 或 Chat Completions 时，流式和非流式客户
 
 ### 跨协议转 Messages 与原生重放规则
 
-Responses 或 Chat 转换为 Anthropic Messages 以及原生 Messages 重放遵循统一连续性与合法化规则（详见[推理连续性](../architecture/protocol_conversion.md#reasoning_continuity)）：
+Responses、Chat 或 Gemini GenerateContent 转换为 Anthropic Messages 以及原生 Messages 重放遵循统一连续性与合法化规则（详见[推理连续性](../architecture/protocol_conversion.md#reasoning_continuity)）：
 
 - 推理信封与原生重放：同方案 `trc1:anthropic` 信封解封还原 `thinking` 文本与签名（或 `redacted_thinking.data`），`passback` 模型在工具轮输出无签名明文思考，异源信封、跨协议裸令牌与标准 Claude 明文推理丢弃；原生 `/v1/messages` 与 `count_tokens` 出站前经 `PrepareNativeReplay` 解封或清理信封。
 - 专属块与空文本清理：异源协议专属条目（如 `compaction`、`web_search_call`）与空字符串文本块在编码时丢弃，紧邻同角色消息合并并保持非空内容块与合法图片。
@@ -72,17 +72,17 @@ Responses 或 Chat 转换为 Anthropic Messages 以及原生 Messages 重放遵�
 通用请求策略（开关来自全局运行设置、分组或提供商 extra，分层分工见[网关策略控制](../domains/gateway_policy_controls.md)）：
 
 - Beta 控制与分组特性策略：分组通过 `anthropic_fast_policy`（`follow_request`、`force_fast`、`filter` 默认、`block`）与 `anthropic_context_1m_policy`（`pass` 默认、`filter`、`block`）控制 Claude Fast Mode（`fast-mode-2026-02-01` 与请求体 `speed: "fast"`）与 1M 上下文（`context-1m-2025-08-07`）行为，按常规、直通、Bedrock 与 Vertex 各自的能力生效。`filter` 移除对应 beta 头与 `speed` 字段，`block` 返回本地 `400` 拒绝，`force_fast` 在 API Key 未设为 `force_off` 时强制启用 Fast Mode（API Key `force_off` 优先关闭，API Key `force_on` 仍受分组 `filter`/`block` 约束）。
-- 推理与内容：保持 thinking、tool use、图片和长上下文在协议转换中的完整性。三个入口均对客户端推理档位执行分组映射、上限或拒绝；`xhigh` 与 `max` 转换后保持独立，原始档位和实际转发档位分别记入用量，计价规则见[路由与结算](../domains/routing_and_billing.md)。
+- 推理与内容：保持 thinking、tool use、图片和长上下文在协议转换中的完整性。四个文本入口均对客户端推理档位执行分组映射、上限或拒绝；`xhigh` 与 `max` 转换后保持独立，原始档位和实际转发档位分别记入用量，计价规则见[路由与结算](../domains/routing_and_billing.md)。
 - 缓存与附加策略：支持分组级 prompt caching 断点管理、写入模式切换与 TTL 覆写（见 [Claude 提示词缓存策略](#claude_cache_ttl_policy)），以及可选 web search 模拟、Claude Code 客户端约束、metadata/header 策略和长上下文计价。
 
 <a id="claude_cache_ttl_policy"></a>
 ### Claude 提示词缓存策略
 
-网关在统一策略入口（`ApplyAnthropicCachePolicy`）处理 Claude 提示词缓存断点与生命周期，覆盖 Anthropic 原生 Messages、直通、Bedrock、Vertex、OpenAI Responses/Chat 转 Anthropic、兼容平台托管 Claude（OpenCode、OpenAI 兼容原生/转换）以及 `/v1/messages/count_tokens`。
+网关在统一策略入口（`ApplyAnthropicCachePolicy`）处理 Claude 提示词缓存断点与生命周期，覆盖 Anthropic 原生 Messages、直通、Bedrock、Vertex、OpenAI Responses/Chat 与 Gemini GenerateContent 转 Anthropic、兼容平台托管 Claude（OpenCode、OpenAI 兼容原生/转换）以及 `/v1/messages/count_tokens` 和转换版 `:countTokens`。
 
 | 配置项 | 可选值与默认值 | 作用与优先级 |
 | --- | --- | --- |
-| 分组 `anthropic_cache_breakpoint_policy` | `passthrough`（默认）、`converted_only`、`inject_if_missing`、`rewrite` | 控制断点管理范围：`converted_only` 仅对跨协议转换请求（Responses/Chat 转 Anthropic）补全缓存断点；`inject_if_missing` 仅在客户端原本未携带 `cache_control` 时补充；`rewrite` 重写消息或全部断点 |
+| 分组 `anthropic_cache_breakpoint_policy` | `passthrough`（默认）、`converted_only`、`inject_if_missing`、`rewrite` | 控制断点管理范围：`converted_only` 仅对跨协议转换请求（Responses/Chat/Gemini 转 Anthropic）补全缓存断点；`inject_if_missing` 仅在客户端原本未携带 `cache_control` 时补充；`rewrite` 重写消息或全部断点 |
 | 分组 `anthropic_cache_breakpoint_mode` | `explicit`（默认）、`top_level` | 断点写入方式（`passthrough` 时不生效）：`explicit` 在 `tools`、`system` 与 `messages` 上写入块级断点（兼容性最好，支持 Bedrock 及兼容中继）；`top_level` 写入顶层自动缓存 `cache_control` 并占用 4 个断点配额中的 1 槽 |
 | 分组 `anthropic_cache_ttl_policy` | `follow_request`（默认）、`5m`、`1h` | 控制已有及新写入 `ephemeral` 断点的生命周期。设为 `5m` 或 `1h` 时优先于 API Key 级 `force_claude_1h_cache`；设为 `follow_request` 时沿用 API Key `force_claude_1h_cache` |
 | API Key `force_claude_1h_cache` | `false`（默认）、`true` | 仅当分组 `anthropic_cache_ttl_policy = follow_request` 时生效，将请求中已有的 `ephemeral` 断点改写为 `"ttl": "1h"`，不额外合成断点 |

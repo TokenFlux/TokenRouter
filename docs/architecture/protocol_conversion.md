@@ -173,7 +173,7 @@ Antigravity 的 `claude-*` 模型使用独立的 `antigravity_claude` 方案，�
 
 客户端携带跨协议历史在后续轮次落入原生透传路径时，由 `convert.PrepareNativeReplay` 在出站前原地处理请求字节：
 
-1. 先用 `bytes.Contains` 短路，再用流式 `jsontext.Decoder` 仅扫描协议令牌路径（Messages assistant 思考块、Responses HTTP 或 WS `response.create` 的 `reasoning.encrypted_content`，以及 Gemini GenerateContent `contents[*].parts[*].thoughtSignature`）。
+1. 先用 `bytes.Contains` 短路，再用流式 `jsontext.Decoder` 仅扫描协议令牌路径（Messages assistant 思考块、Responses HTTP 或 WS `response.create` 的 `reasoning.encrypted_content`，以及 Gemini GenerateContent 顶层或 `generateContentRequest` 内的 `contents[*].parts[*].thoughtSignature`）。
 2. 协议令牌路径上不存在合法 `trc1:` 信封时，直接原样返回输入切片，正文字面量 `"trc1:"` 与 `session.update` 等其他 WS 帧保持逐字节不变。
 3. 方案与账号匹配时，原地还原为签发方裸令牌 `d`（`anthropic` 同步写回 `t`），未改动成员与大整数精度原样保留。
 4. 方案或账号不匹配时，按目标原生路径与方言执行下表修复：
@@ -183,7 +183,7 @@ Antigravity 的 `claude-*` 模型使用独立的 `antigravity_claude` 方案，�
 | `passback` Messages | 信封携带文本 `t` 时保留 `thinking` 块并清空 `signature`，无文本时删除该块 |
 | 常规 Messages | 删除对应思考块；assistant `content` 变空时填入 `(assistant content removed)` 文本块；若启用了 `thinking` 且当前工具循环末条 assistant 失去前导思考块，将剩余 `thinking` 块降级为文本块并移除顶层 `thinking` |
 | Responses HTTP 与 WS | 仍有非空 `summary` 或 `content` 时仅删除 `encrypted_content`（`store: false` 同步移除合成 `id`），无可见内容时删除整条 `reasoning` 条目 |
-| Gemini GenerateContent | `ReasoningHistory` 允许明文历史且 `thought` 部件含可见文本时剥离异源或 `plain` 的 `thoughtSignature` 并保留部件，默认 `HistoryNone` 下删除无有效同方案签名的异源或 `plain` `thought` 部件（`parts` 变空时补空文本部件）；普通文本与 `functionCall` 部件仅剥离异源 `thoughtSignature` |
+| Gemini GenerateContent | `antigravity_claude` 方案将含可见文本的异源或 `plain` `thought` 部件降级为普通文本并移除 `generationConfig.thinkingConfig`，其余 Gemini 方言删除异源或 `plain` `thought` 部件（`parts` 变空时补 `(assistant content removed)` 文本部件）；普通文本剥离异源 `thoughtSignature`，失去异源信封或原本无签名的步骤首个 `functionCall` 在非计数请求上补方言占位签名 |
 
 <a id="tool_adaptation"></a>
 ## 工具身份降级与还原
@@ -222,7 +222,7 @@ Responses 客户端支持自由语法 `custom` 工具、`namespace` 作用域工
 | Responses（OpenAI 兼容平台） | `openaiforward.RunConvertedResponses`（含 `/v1/chat/completions` 上带顶层 `input` 的 Cursor 请求），每轮编码完整对话历史并复用摘要链 `prompt_cache_key`，随后执行 `TodoGuard` 与模型参数修正 | `upstream/openai` 的 `ReadConvertedStreaming`、`ReadConvertedBuffered` |
 | Chat（OpenAI 兼容平台） | `openaiforward.RunConvertedRawChat`，直接从 `trc1:plain` 信封恢复推理文本，编码后执行模型属性修正 | `upstream/openai` 的 `ReadRawChatConvertedStreaming`、`ReadRawChatConvertedBuffered` |
 | Messages（Anthropic、Vertex、Bedrock 与兼容平台端点） | `forward.AsConverted` 与 `openaiforward.ForwardConvertedAnthropic`，保持 `Mimic -> EnforceCacheControlLimit -> InjectAnthropicCacheControlTTL1h` 顺序并接入 Bedrock 区域路由、SigV4/API Key 签名与二进制 EventStream 转 SSE 桥 | `openaiforward` 的 `ReadConvertedAnthropicStreaming`、`ReadConvertedAnthropicBuffered` |
-| Grok 跨协议转 Responses | `httpapi` 的 `GrokExecutor.ConvertedResponses`（覆盖 Messages、Chat 与 Gemini GenerateContent 客户端，`Dialect.OmitStoreAndInclude = true`），按 OAuth 与 API Key 区分免费档伴生工具注入与缓存路由，复用 Responses 合并读取器 | 同第一行 |
+| Grok 跨协议转 Responses | `httpapi` 的 `GrokExecutor.ConvertedResponses`（承接 Chat 与 Gemini GenerateContent 客户端，`Messages` 转 Grok Responses 走第一行 `RunConvertedResponses`，均设 `Dialect.OmitStoreAndInclude = true`），按 OAuth 与 API Key 区分免费档伴生工具注入与缓存路由，复用 Responses 合并读取器 | 同第一行 |
 | GenerateContent（Gemini 与 OpenCode Gemini） | `googleforward.Gemini.ForwardConverted`（含带 `input` 的 Cursor Chat 单跳），按 `(APIKeyID, ProviderID, mappedModel)` 注入 `CallMemory`，保留 AI Studio 归一化、Code Assist 包装、Vertex 与 OpenCode 头适配。`/v1/messages/count_tokens` 清空 `ReplayScheme` 与 `PlaceholderToken` 后包装为 `countTokens` 请求体 | `upstream/gemini` 的 `ReadConvertedStreaming`、`ReadConvertedBuffered` |
 | Antigravity（`v1internal` GenerateContent） | `googleforward.Antigravity.ForwardConverted`（含带 `input` 的 Cursor Chat 单跳），按模型族推导 `SchemaAntigravity` 方言与 `(APIKeyID, ProviderID, mappedModel)` 作用域 `CallMemory`，编码后依次执行身份补丁、`CleanGeminiRequest` 与 `WrapV1InternalRequest` | `upstream/antigravity` 的 `ReadConvertedStreaming`、`ReadConvertedBuffered` |
 | Qoder（COSY 网关） | `gateway/provider.QoderRuntime` 与 `upstream/qoder.Executor`（含带 `input` 的 Cursor Chat 请求与旧式 Responses `messages` 入口归一化），解码 `PayloadRequest` 后衔接 `cch=<cch>;` 指纹归一化、会话规划与工具能力门禁 | `upstream/qoder` 的 `ReadConvertedStreaming`、`ReadConvertedBuffered`（先经 `QoderToolNameMapper` 还原上游工具别名再交 `raiseTools`，无令牌明文推理封装为 `trc1:plain` 信封） |

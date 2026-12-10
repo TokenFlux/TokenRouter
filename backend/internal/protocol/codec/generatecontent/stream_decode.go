@@ -580,8 +580,8 @@ func (d *StreamDecoder) processStreamText(events *[]ir.Event, wp wirePart) error
 
 // isCumulativeTextContinuation reports whether incoming continues seen under
 // cumulative prefix streaming after stripping a single trailing NUL byte. Empty
-// incoming chunks return true, whereas empty seen buffers with non-empty
-// incoming chunks return false.
+// incoming chunks return true, whereas empty seen buffers or short single-token
+// prefix overlaps below the 3-rune multi-character cumulative threshold return false.
 func isCumulativeTextContinuation(seen []byte, incoming string) bool {
 	cleaned := strings.TrimSuffix(incoming, "\u0000")
 	if cleaned == "" {
@@ -590,7 +590,13 @@ func isCumulativeTextContinuation(seen []byte, incoming string) bool {
 	if len(seen) == 0 {
 		return false
 	}
-	return stringHasBytesPrefix(cleaned, seen) || bytesHaveStringPrefix(seen, cleaned)
+	if len(cleaned) >= len(seen) && stringHasBytesPrefix(cleaned, seen) {
+		return isPlausibleCumulativePrefixBytes(seen)
+	}
+	if bytesHaveStringPrefix(seen, cleaned) {
+		return isPlausibleCumulativePrefixString(cleaned)
+	}
+	return false
 }
 
 // processStreamFunctionCall reconciles incoming functionCall parts against
@@ -989,7 +995,7 @@ func (d *StreamDecoder) reopenAndCloseIncompleteTool(events *[]ir.Event, slot in
 // closeTextPartWithAnnotations emits EventPartEnd for d's open PartText slot
 // with accumulated d.seenText, optional grounding anns, and any pending
 // thoughtSignature stored in Part.Token. After pushing EventPartEnd, it resets
-// d.openKind, d.seenText, d.openSig, and d.openUnknown.
+// d.openKind, d.seenText, d.openIncremental, d.openSig, and d.openUnknown.
 func (d *StreamDecoder) closeTextPartWithAnnotations(events *[]ir.Event, anns []ir.Annotation) error {
 	var tok *ir.ReplayToken
 	if d.openSig != "" {
@@ -1070,11 +1076,11 @@ func (d *StreamDecoder) abortOpenPartForError(events *[]ir.Event) {
 // incoming and retains seen unchanged when incoming becomes empty.
 //
 // Before incremental mode is confirmed on the active part, incoming chunks that
-// strictly extend seen as a cumulative prefix return only the newly added
-// suffix, multi-rune exact replays and shorter prefixes suppress duplicate or
-// rewound cumulative output, and any non-prefix chunk switches the active part
-// permanently to incremental appending so later single-character deltas
-// matching the part's opening bytes are never dropped.
+// extend, replay, or rewind a plausible cumulative snapshot prefix (at least
+// three runes spanning two distinct characters) deduplicate cumulative output;
+// shorter or repeated single-character tokens (such as Markdown fences, heading
+// hashes, numbers, or indentation spaces) and any non-prefix chunk switch the
+// active part permanently to incremental appending so opening tokens never drop bytes.
 func computeGeminiTextDelta(seen []byte, incoming string, incremental bool) (string, []byte, bool) {
 	incoming = strings.TrimSuffix(incoming, "\u0000")
 	if incoming == "" {
@@ -1084,21 +1090,70 @@ func computeGeminiTextDelta(seen []byte, incoming string, incremental bool) (str
 		return incoming, append(seen[:0], incoming...), false
 	}
 	if !incremental {
-		if len(incoming) > len(seen) && stringHasBytesPrefix(incoming, seen) {
+		if len(incoming) > len(seen) && stringHasBytesPrefix(incoming, seen) && isPlausibleCumulativePrefixBytes(seen) {
 			delta := incoming[len(seen):]
 			seen = append(seen[:0], incoming...)
 			return delta, seen, false
 		}
-		if len(incoming) == len(seen) && stringHasBytesPrefix(incoming, seen) && utf8.RuneCount(seen) > 1 {
+		if len(incoming) == len(seen) && stringHasBytesPrefix(incoming, seen) && isPlausibleCumulativePrefixBytes(seen) {
 			return "", seen, false
 		}
 		// Suppress shorter incoming prefixes emitted by rewound cumulative SSE
-		// relays before any incremental chunk is observed on the open part.
-		if len(incoming) < len(seen) && bytesHaveStringPrefix(seen, incoming) {
+		// relays when the shared prefix meets the multi-rune cumulative threshold.
+		if len(incoming) < len(seen) && bytesHaveStringPrefix(seen, incoming) && isPlausibleCumulativePrefixString(incoming) {
 			return "", seen, false
 		}
 	}
 	return incoming, append(seen, incoming...), true
+}
+
+// isPlausibleCumulativePrefixBytes reports whether prefix contains at least
+// three UTF-8 runes and at least two distinct characters so cumulative snapshot
+// detection ignores short or uniform BPE tokens such as "`", "1", "##", or "   ".
+func isPlausibleCumulativePrefixBytes(prefix []byte) bool {
+	if len(prefix) < 3 {
+		return false
+	}
+	var first rune
+	runes := 0
+	distinct := false
+	for idx := 0; idx < len(prefix); {
+		r, width := utf8.DecodeRune(prefix[idx:])
+		idx += width
+		if runes == 0 {
+			first = r
+		} else if r != first {
+			distinct = true
+		}
+		runes++
+		if runes >= 3 && distinct {
+			return true
+		}
+	}
+	return false
+}
+
+// isPlausibleCumulativePrefixString reports whether prefix contains at least
+// three UTF-8 runes and at least two distinct characters without copying prefix.
+func isPlausibleCumulativePrefixString(prefix string) bool {
+	if len(prefix) < 3 {
+		return false
+	}
+	var first rune
+	runes := 0
+	distinct := false
+	for _, r := range prefix {
+		if runes == 0 {
+			first = r
+		} else if r != first {
+			distinct = true
+		}
+		runes++
+		if runes >= 3 && distinct {
+			return true
+		}
+	}
+	return false
 }
 
 // stringHasBytesPrefix reports whether s starts with the exact byte sequence in prefix

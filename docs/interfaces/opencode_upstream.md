@@ -42,7 +42,7 @@ OpenCode 提供商固定为 `platform=opencode`、`type=apikey`，凭据存在 `
 - 同步建议与草稿：模型同步返回上游模型列表与当前目录建议 `model_protocols`（优先读在线目录当前模式表，未发布回退内嵌表；已发布空表以空表为准）。表单用建议替换当前模式目录草稿，`model_protocols: {}` 清空旧建议，缺省该字段则保留原草稿。
 - 持久化与覆盖：删除人工覆盖后恢复目录选择，同步不回插数据库旧覆盖；仅同步不持久化，保存提供商后生效；目录未识别型号需手动指定协议。
 - Canonical 属性身份：目录同时保存协议与规范属性身份，显式 `canonical_model_id` 优先，缺失时仅接受完整型号与公共模型 ID 完全一致且作者唯一的匹配（模糊名称保持未知）。上游服务模型 ID、属性身份与计费身份分别保存；属性解析优先读已刷新目录，内嵌目录仅提供默认协议。
-- 编码、连续性与路由约束：编码与方言能力（Claude adaptive、OpenAI 采样、客户端工具透传、`passback` 思考及规范作者前缀对应的 `anthropic`/`openai`/`gemini` 信封方案）按已核验作者身份与协议解析；原生 Messages 与 Responses 出站前执行 `PrepareNativeReplay`，账号认证与站点规则归提供商，渠道价不入默认价卡。
+- 编码、连续性与路由约束：编码与方言能力（Claude adaptive、OpenAI 采样、客户端工具透传、`passback` 思考及规范作者前缀对应的 `anthropic`/`openai`/`gemini` 信封方案）按已核验作者身份与协议解析；原生 Messages、Responses 与 Gemini 出站前执行 `PrepareNativeReplay`，账号认证与站点规则归提供商，渠道价不入默认价卡。
 - 快照锁定与换号：`upstream_protocols` 为空时关闭新调用，SystemOne 保持独立同步 JSON 入口。候选从同一提供商快照一跳映射并锁定最终模型与协议，实际请求不可保留旧协议二次重映射；换号重新解析候选，自动探针同样校验目标模型已启用协议。
 
 ## 地址、认证与转发规则
@@ -64,7 +64,7 @@ OpenCode 提供商固定为 `platform=opencode`、`type=apikey`，凭据存在 `
 - 统一 Bearer 认证：所有协议使用 `Authorization: Bearer <api_key>`。执行顺序为先应用 Header Override，再由 OpenCode 认证步骤移除其他协议的 API Key 头并写入规范 Bearer。
 - UA 优先级：User-Agent 按「客户端 UA > 提供商配置 > `TokenRouter`」选取。
 - 会话头透传：按 `x-opencode-session`、`session-id`、`session_id`、`conversation_id`、`x-session-affinity`、`x-session-id` 顺序读取并转发为 `X-OpenCode-Session`，缺失时不生成随机 ID。其他 API Key 提供商指向 `https://opencode.ai` 时沿用相同会话头规则，认证保持不变。
-- 平台身份与限制：OpenCode 身份贯穿使用记录、错误策略与运行监控（错误处理按实际失败提供商身份）。SystemOne 拒绝 `stream=true`；Messages `count_tokens` 使用本地估算；能否调用具体模型仍受账户权限与服务限制约束。
+- 平台身份与限制：OpenCode 身份贯穿使用记录、错误策略与运行监控（错误处理按实际失败提供商身份）。SystemOne 拒绝 `stream=true`；Messages `count_tokens` 与 Gemini `:countTokens` 使用本地估算；能否调用具体模型仍受账户权限与服务限制约束。
 - Gemini 编码错误处理：普通失败走外层重试与换号；`429` 用共享健康策略与 Retry-After（不走 Google 日重置），同提供商重试等待上限 8 秒，提供商冷却记录完整 Retry-After。协议签名修复有界执行并响应取消；响应头超时算提供商失败，仅调用者 Context 取消/过期才记为调用者取消。
 - 原生 Responses：转发客户端 `max_output_tokens`，保留 `store` 与 `previous_response_id`；续接请求仍校验响应归属与来源提供商绑定，不可移动的 HTTP 续接不切往另一套上游凭据（上游持久性以实际响应为准，未通过真实账户验证）。
 - 原生 Messages 用量：保留 uncached input、cache read、cache creation 总量与 5m/1h 明细、output 及 speed；OpenAI 兼容输出使用 inclusive input，完成记录与计费保留原生桶以防转换丢失 TTL 或 speed。

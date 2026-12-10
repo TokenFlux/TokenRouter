@@ -185,7 +185,11 @@ func ForwardConvertedAnthropic(
 	}
 
 	originalModel := clientInfo.model
-	if strings.TrimSpace(originalModel) == "" {
+	if source == protocol.ProtocolGeminiGenerateContent {
+		if ctxModel := requeststate.ClientModelFromContext(ctx); ctxModel != "" {
+			originalModel = ctxModel
+		}
+	} else if strings.TrimSpace(originalModel) == "" {
 		originalModel = requeststate.ClientModelFromContext(ctx)
 	}
 	if strings.TrimSpace(originalModel) == "" {
@@ -194,7 +198,11 @@ func ForwardConvertedAnthropic(
 	}
 
 	var clientStreamPtr *bool
-	if !clientInfo.hasStream {
+	if source == protocol.ProtocolGeminiGenerateContent {
+		if hinted, hasHint := requeststate.ClientStreamFromContext(ctx); hasHint {
+			clientStreamPtr = &hinted
+		}
+	} else if !clientInfo.hasStream {
 		if hinted, hasHint := requeststate.ClientStreamFromContext(ctx); hasHint {
 			clientStreamPtr = &hinted
 		}

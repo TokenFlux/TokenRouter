@@ -104,7 +104,11 @@ func ResolveTextModelPricing(ctx context.Context, prices *admission.ModelPricing
 	}
 	target.Capabilities = &attributes
 	if attributes.Attributes.OutputOnly("image") {
-		if compact != nil || source == protocol.ProtocolResponsesCompact || source == protocol.ProtocolOpenAIChatCompletions || source == protocol.ProtocolAnthropicMessages {
+		if compact != nil ||
+			source == protocol.ProtocolResponsesCompact ||
+			source == protocol.ProtocolOpenAIChatCompletions ||
+			source == protocol.ProtocolAnthropicMessages ||
+			(source == protocol.ProtocolGeminiGenerateContent && target.Route.Protocol() != protocol.ProtocolGeminiGenerateContent) {
 			return "", nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "the selected model route produces only images")
 		}
 		return "", nil, nil

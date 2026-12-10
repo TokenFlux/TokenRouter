@@ -40,15 +40,15 @@ func MarketplaceTierPolicy() routing.MarketplaceTierPolicy {
 		}
 		switch source {
 		case capability.ProtocolAnthropicMessages, capability.ProtocolOpenAIResponses, capability.ProtocolOpenAIChatCompletions,
-			capability.ProtocolResponsesCompact, capability.ProtocolResponsesWebSocket:
+			capability.ProtocolGeminiGenerateContent, capability.ProtocolResponsesCompact, capability.ProtocolResponsesWebSocket:
 		default:
 			return pricing.ServiceTierSupport{}
 		}
 		switch target.Platform {
 		case capability.PlatformAnthropic:
-			return pricing.ServiceTierSupport{Fast: wire == capability.ProtocolAnthropicMessages && marketplaceMessagesFast(target, anthropicSettings)}
+			return pricing.ServiceTierSupport{Fast: wire == capability.ProtocolAnthropicMessages && marketplaceMessagesFast(target, anthropicSettings, source)}
 		case capability.PlatformOpenCode:
-			if wire == capability.ProtocolAnthropicMessages {
+			if wire == capability.ProtocolAnthropicMessages && source != capability.ProtocolGeminiGenerateContent {
 				// OpenCode's native Messages builder sanitizes speed against its final
 				// header and does not run the direct Anthropic provider's beta policy.
 				return pricing.ServiceTierSupport{Fast: !target.FastBetaHeaderSet || target.FastBetaHeaderEnabled}
@@ -71,18 +71,24 @@ func MarketplaceTierPolicy() routing.MarketplaceTierPolicy {
 //
 // Bedrock and Vertex use separate transports. On direct Anthropic routes,
 // group block or filter disables Fast Mode; follow_request and force_fast
-// permit Fast Mode unless a provider header override explicitly disables the
-// Fast beta token.
-func marketplaceMessagesFast(target modelrules.Target, anthropicSettings routing.GroupAnthropicPolicySettings) bool {
+// permit Fast Mode for client protocols that carry speed, whereas Gemini
+// GenerateContent exposes no speed field and quotes Fast only under force_fast.
+func marketplaceMessagesFast(target modelrules.Target, anthropicSettings routing.GroupAnthropicPolicySettings, source capability.ProtocolID) bool {
 	switch target.ProviderType {
 	case capability.ProviderTypeAPIKey, capability.ProviderTypeOAuth, capability.ProviderTypeSetupToken:
 	default:
 		return false
 	}
-	switch anthropicSettings.FastPolicy {
-	case routing.GroupAnthropicFastPolicyFollowRequest, routing.GroupAnthropicFastPolicyForceFast:
-	default:
-		return false
+	if source == capability.ProtocolGeminiGenerateContent {
+		if anthropicSettings.FastPolicy != routing.GroupAnthropicFastPolicyForceFast {
+			return false
+		}
+	} else {
+		switch anthropicSettings.FastPolicy {
+		case routing.GroupAnthropicFastPolicyFollowRequest, routing.GroupAnthropicFastPolicyForceFast:
+		default:
+			return false
+		}
 	}
 	if target.FastBetaHeaderSet {
 		return target.FastBetaHeaderEnabled
@@ -109,9 +115,12 @@ func marketplaceOpenAITiers(target modelrules.Target, groupSettings routing.Grou
 		OpenAI:    openAI,
 		KeyPolicy: func() string { return apikey.APIKeyFastModePolicyFollowRequest },
 	}
-	tiers := []string{"", tierpolicy.OpenAIFastTierPriority}
-	if source != capability.ProtocolAnthropicMessages {
-		tiers = append(tiers, "default", tierpolicy.OpenAIFastTierUltrafast)
+	tiers := []string{""}
+	if source != capability.ProtocolGeminiGenerateContent {
+		tiers = append(tiers, tierpolicy.OpenAIFastTierPriority)
+		if source != capability.ProtocolAnthropicMessages {
+			tiers = append(tiers, "default", tierpolicy.OpenAIFastTierUltrafast)
+		}
 	}
 	var allowed pricing.ServiceTierSupport
 	for _, tier := range tiers {

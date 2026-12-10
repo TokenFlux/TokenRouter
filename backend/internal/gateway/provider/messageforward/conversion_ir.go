@@ -34,12 +34,12 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream/bedrock"
 )
 
-// conversion_ir.go executes IR-based OpenAI Responses and Chat Completions
-// conversion across Anthropic (OAuth, Setup Token, API Key), Google Vertex
-// service accounts, and AWS Bedrock. All five provider variants share
-// forward.AsConverted and the merged openaiforward response readers so request
-// preparation, signature recovery, and leading-frame failover staging behave
-// identically across transports.
+// conversion_ir.go executes IR-based OpenAI Responses, Chat Completions, and
+// Gemini GenerateContent conversion across Anthropic (OAuth, Setup Token, API
+// Key), Google Vertex service accounts, and AWS Bedrock. All five provider
+// variants share forward.AsConverted and the merged openaiforward response
+// readers so request preparation, signature recovery, and leading-frame
+// failover staging behave identically across transports.
 //
 // Bedrock conversion resolves regional inference IDs via BedrockRoute, applies
 // model attributes and group prompt-cache policy before

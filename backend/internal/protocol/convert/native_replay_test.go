@@ -499,4 +499,28 @@ func TestPrepareNativeReplay_GeminiSubScenarios(t *testing.T) {
 		require.Contains(t, string(out), removedAssistantPlaceholderText)
 		require.Empty(t, testkit.ValidateGeminiRequest(out, testkit.RequestValidationOptions{}))
 	})
+
+	t.Run("wrapped generateContentRequest countTokens envelope unpacks matching carrier and strips foreign carrier", func(t *testing.T) {
+		wrapped := []byte(`{
+			"generateContentRequest":{
+				"model":"models/gemini-2.5-pro",
+				"contents":[
+					{"role":"user","parts":[{"text":"hi"}]},
+					{"role":"model","parts":[{"text":"thought","thought":true,"thoughtSignature":"` + gemThoughtCarrier + `"},{"text":"foreign","thought":true,"thoughtSignature":"` + anthThoughtCarrier + `"}]},
+					{"role":"user","parts":[{"text":"count"}]}
+				]
+			}
+		}`)
+		out, losses, applied, err := PrepareNativeReplayWithStatus(Route{
+			Client:   protocol.ProtocolGeminiGenerateContent,
+			Upstream: protocol.ProtocolGeminiGenerateContent,
+			Dialect:  Dialect{ReplayScheme: ir.SchemeGemini},
+		}, wrapped)
+		require.NoError(t, err)
+		require.True(t, applied)
+		require.NotEmpty(t, losses)
+		require.NotContains(t, string(out), "trc1:")
+		require.Contains(t, string(out), `"generateContentRequest"`)
+		require.Contains(t, string(out), `"thoughtSignature":"CpEBCocB_native_gem_thought"`)
+	})
 }

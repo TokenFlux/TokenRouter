@@ -16,7 +16,7 @@ import (
 
 // execute.go executes Qoder requests with conversation planning, credential
 // acquisition, protocol conversion, and completion evidence.
-// Qoder execution converts three client protocols into one signed upstream
+// Qoder execution converts four client text protocols into one signed upstream
 // stream while retaining conversation identity. The original request context
 // controls preparation and credential waits. Streaming inference uses a
 // detached context with a separate execution budget so trailing usage can

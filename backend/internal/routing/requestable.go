@@ -698,7 +698,9 @@ func modelSupportsClientProtocol(target modelrules.Target, attrs modelcatalog.At
 	case capability.ProtocolOpenAIResponses, capability.ProtocolResponsesWebSocket:
 		return target.Platform != "grok" || !attrs.OutputOnly("image")
 	case capability.ProtocolGeminiGenerateContent:
-		return true
+		return target.UpstreamProtocol == "" ||
+			capability.ProtocolID(target.UpstreamProtocol) == capability.ProtocolGeminiGenerateContent ||
+			!attrs.OutputOnly("image")
 	default:
 		return !attrs.OutputOnly("image")
 	}

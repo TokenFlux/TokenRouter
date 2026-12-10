@@ -147,6 +147,103 @@ func TestDecodeRequestRichShapesAndStrictRejections(t *testing.T) {
 	}
 }
 
+// TestDecodeRequestProtobufSnakeCaseAndExplicitCallNamelessResponse exercises
+// Protobuf JSON snake_case Gemini request fields and Turn 2 pairing where a
+// converted Turn 1 functionCall carried an explicit upstream ID while the
+// client's functionResponse omitted id. DecodeRequest must promote all
+// snake_case fields without leaking Extra members, correlate nameless and
+// mixed-ID functionResponse parts accurately, and reject dual-case conflicts.
+func TestDecodeRequestProtobufSnakeCaseAndExplicitCallNamelessResponse(t *testing.T) {
+	snakeBody := []byte(`{
+		"system_instruction": {"parts": [{"text": "Follow rules"}]},
+		"tools": [
+			{
+				"function_declarations": [
+					{
+						"name": "query_metric",
+						"parameters_json_schema": {"type": "object", "properties": {"id": {"type": "string"}}}
+					}
+				]
+			},
+			{"code_execution": {}},
+			{"url_context": {}}
+		],
+		"tool_config": {
+			"include_server_side_tool_invocations": true,
+			"function_calling_config": {
+				"mode": "ANY",
+				"allowed_function_names": ["query_metric"]
+			}
+		},
+		"contents": [
+			{
+				"role": "user",
+				"parts": [
+					{"inline_data": {"mime_type": "image/png", "data": "aGVsbG8="}},
+					{"file_data": {"mime_type": "application/pdf", "file_uri": "https://example.com/doc.pdf"}},
+					{"text": "Check metrics"}
+				]
+			},
+			{
+				"role": "model",
+				"parts": [
+					{"text": "Planning...", "thought": true, "thought_signature": "sig_snake_1"},
+					{"function_call": {"id": "call_explicit_1", "name": "query_metric", "args": {"id": "m1"}}},
+					{"function_call": {"id": "call_explicit_2", "name": "query_metric", "args": {"id": "m2"}}}
+				]
+			},
+			{
+				"role": "user",
+				"parts": [
+					{"function_response": {"name": "query_metric", "response": {"val": 20}}},
+					{"function_response": {"id": "call_explicit_1", "name": "query_metric", "response": {"val": 10}}}
+				]
+			}
+		],
+		"generation_config": {
+			"max_output_tokens": 1024,
+			"top_p": 0.95,
+			"top_k": 32,
+			"candidate_count": 1,
+			"stop_sequences": ["END"],
+			"presence_penalty": 0.1,
+			"frequency_penalty": 0.2,
+			"response_mime_type": "application/json",
+			"response_json_schema": {"type": "object", "properties": {"ok": {"type": "boolean"}}},
+			"thinking_config": {
+				"thinking_budget": 2048,
+				"include_thoughts": true
+			}
+		}
+	}`)
+
+	req, err := DecodeRequest(snakeBody)
+	require.NoError(t, err)
+	require.True(t, req.Extra.IsZero(), "promoted snake_case fields must not remain in Extra")
+	require.Len(t, req.System, 1)
+	require.Equal(t, "Follow rules", req.System[0].Text)
+	require.Len(t, req.Tools, 3)
+	require.NotNil(t, req.ToolChoice)
+	require.Equal(t, ir.ToolChoiceTool, req.ToolChoice.Mode)
+	require.NotNil(t, req.MaxOutputTokens)
+	require.Equal(t, int64(1024), *req.MaxOutputTokens)
+	require.NotNil(t, req.Reasoning)
+	require.Equal(t, int64(2048), *req.Reasoning.BudgetTokens)
+	require.Equal(t, "auto", req.Reasoning.Summary)
+	require.NotNil(t, req.Output)
+	require.Equal(t, "json_schema", req.Output.Kind)
+
+	// Nameless first response must pair with unclaimed call_explicit_2 because
+	// the second response explicitly claims call_explicit_1.
+	require.Equal(t, "sig_snake_1", req.Messages[1].Parts[0].Reasoning.Token.Data)
+	require.Equal(t, "call_explicit_2", req.Messages[2].Parts[0].Result.CallID)
+	require.Equal(t, "call_explicit_1", req.Messages[2].Parts[1].Result.CallID)
+
+	// Dual camelCase + snake_case conflicts must fail DecodeRequest cleanly.
+	_, conflictErr := DecodeRequest([]byte(`{"systemInstruction":{"parts":[{"text":"a"}]},"system_instruction":{"parts":[{"text":"b"}]},"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
+	require.ErrorContains(t, conflictErr, "conflicting systemInstruction and system_instruction")
+}
+
 // FuzzRequestDecode feeds arbitrary and corpus-seeded JSON byte slices into
 // DecodeRequest without panicking. Accepted requests must pass ir.Validate,
 // encode deterministically into valid Gemini JSON, reconcile under VerifyEssence,

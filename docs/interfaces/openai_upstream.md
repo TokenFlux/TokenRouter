@@ -65,7 +65,7 @@ Messages 转 OpenAI 的提示缓存摘要按提供商与 API Key 隔离命名空
 | Responses HTTP/SSE | OAuth 与 API Key 原生转发，支持允许的 `/responses/*` 子路径 |
 | Responses WebSocket | 按提供商原生协议与分组转换规则决定走 WS 或 HTTP 桥接；流开始后不换提供商 |
 | Chat Completions | API Key 默认原生转发，分组策略强制时转 Responses；每次尝试重建协议状态 |
-| Anthropic Messages | 转换为 OpenAI 请求，再将事件、工具、thinking 与 usage 转回 Anthropic 格式 |
+| Anthropic Messages、Gemini GenerateContent | 转换为 OpenAI Responses 或 Chat 请求，再将事件、工具、thinking 与 usage 转回原客户端格式 |
 | Embeddings | 仅限启用了 `embeddings` 能力的 OpenAI 提供商 |
 | Images | 同步生成与编辑生命周期；批量图片归 Gemini/Vertex，见[批量图片作业](../domains/batch_image_jobs.md) |
 | Realtime、Live、sideband、Alpha Search | 仅限 OpenAI 提供商，受分组开关、提供商类型与传输能力约束（Live 计费为零） |
@@ -145,7 +145,7 @@ API Key 提供商设置 `extra.images_url_to_b64_json=true`（默认关闭）后
 
 分组通过 `openai_fast_policy` 配置 `follow_request`、`force_priority`、`force_ultrafast` 或 `force_off`（兼容旧布尔字段 `force_openai_fast`：新字段优先，省略两者保留现值），并通过 `openai_fast_allowed_tiers`（允许的加速档位集合，元素为 `priority` / `ultrafast`，创建省略或 `null` 时默认仅允许 `priority`、`force_ultrafast` 策略默认同时允许 `priority` 与 `ultrafast`，空数组 `[]` 表示两者全禁；不影响普通档位）与 `openai_fast_disallowed_action`（命中禁用加速档时的处理方式：`downgrade` 默认、`block` 或 `filter`）控制组内可用的加速档位。OpenAI 请求不接受 `service_tier: "flex"`，客户端提交该值时直接返回 400 参数校验错误。
 
-组合约束：`force_priority` 要求 `openai_fast_allowed_tiers` 包含 `priority`，`force_ultrafast` 要求包含 `ultrafast`，冲突配置在管理端写入时返回 400；`force_off` 时两项档位控制不生效。HTTP、Chat、Messages、passthrough 和 WS 共享同一判定顺序：
+组合约束：`force_priority` 要求 `openai_fast_allowed_tiers` 包含 `priority`，`force_ultrafast` 要求包含 `ultrafast`，冲突配置在管理端写入时返回 400；`force_off` 时两项档位控制不生效。HTTP、Chat、Messages、Gemini 转换、passthrough 和 WS 共享同一判定顺序：
 
 1. 分组 `force_priority` 或 `force_ultrafast` 先选定待检查的档位，其他分组策略沿用请求档位。仅 OpenAI 提供商应用分组加速设置。
 2. 分组 `force_off` 移除加速档位并结束判定。
@@ -158,7 +158,7 @@ API Key 提供商设置 `extra.images_url_to_b64_json=true`（默认关闭）后
 
 分组可配置 `max_reasoning_effort` 与超限动作 `max_reasoning_effort_over_limit`（默认 `downgrade`，可选 `deny`）：
 
-- 仅作用于客户端显式传入的 `reasoning.effort`、`reasoning_effort` 或 Messages `output_config.effort`；跨协议转换补齐的默认 `medium` 不受影响。
+- 仅作用于客户端显式传入的 `reasoning.effort`、`reasoning_effort`、Messages `output_config.effort` 或 Gemini `thinkingConfig.thinkingLevel`；跨协议转换补齐的默认 `medium` 不受影响。
 - 先执行分组模型范围映射，再按 `minimal < low < medium < high < xhigh < max` 比较（`none` 仅可用于映射，不参与上限排序）。
 - `downgrade` 将超限值压到上限；`deny` 在 HTTP 返回 403 `permission_error`，Messages 返回 `forbidden_error`，Responses WS 以 policy-violation 关闭。
 
@@ -206,10 +206,10 @@ TokenRouter 同时支持原生 Remote Compaction V2 与旧版 `/responses/compac
 
 ### TTFT、Codex 基础指令与 Responses Lite
 
-- TTFT 统计：HTTP/SSE、Chat/Messages 转换和文本 WS 使用全局 `ttft_mode`（首包取首个非心跳事件，首字取首个有效内容），不影响 HTTP 提交、首输出超时与重试判定，也不为非流式、图片或纯 usage 终态补造时间。
+- TTFT 统计：HTTP/SSE、Chat/Messages/Gemini 转换和文本 WS 使用全局 `ttft_mode`（首包取首个非心跳事件，首字取首个有效内容），不影响 HTTP 提交、首输出超时与重试判定，也不为非流式、图片或纯 usage 终态补造时间。
 - 默认 `instructions`：OpenAI OAuth 按最终上游模型（含提供商映射与 Compact 覆盖）补齐默认指令。`gpt-6` / `gpt-6-astra*` 用 Astra 提示词，`gpt-6.1-sol` / `gpt-6.1-terra` 用各自提示词（识别推理档位、`-openai-compact` 与供应商前缀），其余按 Codex / GPT-5.1 / GPT-5.2 匹配并回退 GPT-5.5。OAuth passthrough 允许省略 `instructions`，非空字符串原样保留，空白或非字符串在本地拒绝。
 - Responses Lite：仅由 HTTP 头 `X-OpenAI-Internal-Codex-Responses-Lite: true` 或 WS `client_metadata` 标记识别（不看模型名）。所有带 Lite 标记的 OpenAI 请求强制 `parallel_tool_calls=false`；OAuth 额外设置 `reasoning.context=all_turns` 并将私有 namespace 工具移入 `input.additional_tools`。OAuth Lite 若已在 `input` 的 developer 消息提供非空指令，允许省略顶层 `instructions`。
-- 预检计数与回退：Anthropic `count_tokens` 在 OAuth 提供商调用 Responses `input_tokens` 端点，遇缺少 scope、端点不存在或代理返回 HTML 403 时回退本地估算并返回成功（不冷却或标错提供商）。原生 `/v1/responses/input_tokens` 携带 `previous_response_id` 时先校验前缀与用户归属，再绑定支持 HTTP continuation 的来源提供商向其上游端点原样转发该字段；未开启 continuation 或上游返回 404/不支持时直接返回 HTTP `400 invalid_request_error`，避免仅按当前轮增量给出偏小计数。
+- 预检计数与回退：Anthropic `count_tokens` 与 Gemini `:countTokens` 在 OpenAI 提供商调用 Responses `input_tokens` 端点，遇自定义非官方 `base_url`、OAuth 缺少 scope、端点不存在或代理返回 HTML 403 时回退本地估算并返回成功（不冷却或标错提供商）。原生 `/v1/responses/input_tokens` 携带 `previous_response_id` 时先校验前缀与用户归属，再绑定支持 HTTP continuation 的来源提供商向其上游端点原样转发该字段；未开启 continuation 或上游返回 404/不支持时直接返回 HTTP `400 invalid_request_error`，避免仅按当前轮增量给出偏小计数。
 
 ### namespace、工具适配与跨协议 Chat 规则
 

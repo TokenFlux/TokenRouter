@@ -350,7 +350,7 @@ func childObjectScope(parent fieldScope, key string) fieldScope {
 			return scopeStreamOptions
 		case "metadata":
 			return scopeMetadata
-		case "response", "session":
+		case "response", "session", "generateContentRequest", "generate_content_request":
 			return scopeRoot
 		case "generationConfig", "generation_config":
 			return scopeGenerationConfig
@@ -616,6 +616,7 @@ func buildCanonicalFieldsByScope() [fieldScopeCount]map[string]string {
 	register(scopeRoot,
 		"model", "messages", "system", "system_instruction", "systemInstruction",
 		"input", "instructions", "prompt", "contents", "tools", "tool_choice",
+		"toolConfig", "tool_config", "generateContentRequest", "generate_content_request",
 		"generation_config", "generationConfig", "stream", "stream_options",
 		"max_tokens", "max_completion_tokens", "max_output_tokens",
 		"thinking", "reasoning", "reasoning_effort", "output_config",

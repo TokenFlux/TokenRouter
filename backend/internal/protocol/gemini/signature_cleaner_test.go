@@ -62,3 +62,25 @@ func TestNativeEnsureGeminiFunctionCallThoughtSignatures_FillsBlankCallPartsOnly
 	require.Equal(t, DummyThoughtSignature, gjson.GetBytes(patched, "contents.0.parts.2.thoughtSignature").String())
 	require.Equal(t, "valid_sig", gjson.GetBytes(patched, "contents.0.parts.3.thoughtSignature").String())
 }
+
+// TestCleanBareThoughtSignaturesAndLargeIntPrecision verifies that bare
+// cross-account thoughtSignature cleanup skips gateway trc1 continuity carriers
+// and that both CleanBareThoughtSignatures and
+// NativeEnsureGeminiFunctionCallThoughtSignatures preserve 64-bit integers > 2^53.
+func TestCleanBareThoughtSignaturesAndLargeIntPrecision(t *testing.T) {
+	trcOnly := []byte(`{"contents":[{"role":"model","parts":[{"functionCall":{"name":"fn","args":{"id":9007199254740993}},"thoughtSignature":"trc1:gemini:AVx_real_sig"}]}]}`)
+	require.False(t, HasBareThoughtSignature(trcOnly, "trc1:"))
+	require.Equal(t, trcOnly, CleanBareThoughtSignatures(trcOnly, DummyThoughtSignature, "trc1:"))
+
+	mixed := []byte(`{"contents":[{"role":"model","parts":[{"text":"old","thought":true,"thoughtSignature":"bare_old_sig"},{"functionCall":{"name":"fn","args":{"id":9007199254740993}},"thoughtSignature":"trc1:gemini:AVx_real_sig"},{"functionCall":{"name":"fn2","args":{"seq":9007199254740995}}}]}]}`)
+	require.True(t, HasBareThoughtSignature(mixed, "trc1:"))
+	cleaned := CleanBareThoughtSignatures(mixed, DummyThoughtSignature, "trc1:")
+	require.Equal(t, DummyThoughtSignature, gjson.GetBytes(cleaned, "contents.0.parts.0.thoughtSignature").String())
+	require.Equal(t, "trc1:gemini:AVx_real_sig", gjson.GetBytes(cleaned, "contents.0.parts.1.thoughtSignature").String())
+	require.Contains(t, string(cleaned), "9007199254740993")
+
+	ensured := NativeEnsureGeminiFunctionCallThoughtSignatures(DummyThoughtSignature, cleaned)
+	require.Equal(t, DummyThoughtSignature, gjson.GetBytes(ensured, "contents.0.parts.2.thoughtSignature").String())
+	require.Contains(t, string(ensured), "9007199254740993")
+	require.Contains(t, string(ensured), "9007199254740995")
+}

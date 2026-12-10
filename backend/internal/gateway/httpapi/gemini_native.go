@@ -21,6 +21,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/tokenestimate"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -288,11 +289,21 @@ func (h *GeminiNativeHandler) GeminiV1BetaModels(c *gin.Context) {
 		}
 	}
 
+	// Unwrap optional generateContentRequest countTokens wrappers on a read-only
+	// inspection slice so effort routing and digest affinity inspect inner fields
+	// while forwarding preserves the client's original request envelope.
+	inspectionBody := body
+	if action == "countTokens" {
+		if unwrapped, uErr := tokenestimate.UnwrapGeminiCountTokensBody(body); uErr == nil && len(unwrapped) > 0 {
+			inspectionBody = unwrapped
+		}
+	}
+
 	// Capture Gemini thinkingLevel effort before planning so provider
 	// effort_model_mapping rules participate in route resolution and selection.
 	c.Request = c.Request.WithContext(requeststate.WithRoutingReasoningEffort(
 		c.Request.Context(),
-		requeststate.ExtractRoutingReasoningEffort(body, protocol.ProtocolGeminiGenerateContent),
+		requeststate.ExtractRoutingReasoningEffort(inspectionBody, protocol.ProtocolGeminiGenerateContent),
 	))
 	// Retain the URL model beside the group mapping, so execution can use the
 	// mapped Gemini target while completion still identifies the client's requested model.
@@ -344,7 +355,7 @@ func (h *GeminiNativeHandler) GeminiV1BetaModels(c *gin.Context) {
 		// caller metadata so ordinary native clients can still obtain sticky routing.
 		// Session parsing is advisory: invalid input can leave no content seed while
 		// execution still receives the request body for its selected native action.
-		parsedReq, _ := requeststate.ParseGatewayRequest(requeststate.NewRequestBodyRefWithContext(c.Request.Context(), body), capability.PlatformGemini)
+		parsedReq, _ := requeststate.ParseGatewayRequest(requeststate.NewRequestBodyRefWithContext(c.Request.Context(), inspectionBody), capability.PlatformGemini)
 		if parsedReq != nil {
 			parsedReq.SessionContext = &requeststate.SessionContext{
 				ClientIP:  clientip.GetClientIP(c),
@@ -393,7 +404,7 @@ func (h *GeminiNativeHandler) GeminiV1BetaModels(c *gin.Context) {
 		// Malformed JSON or an empty conversation skips digest recovery; forwarding
 		// still uses the supplied body, so identity discovery does not replace payload validation.
 		var geminiReq protocolgemini.GeminiRequest
-		if err := json.Unmarshal(body, &geminiReq); err == nil && len(geminiReq.Contents) > 0 {
+		if err := json.Unmarshal(inspectionBody, &geminiReq); err == nil && len(geminiReq.Contents) > 0 {
 			geminiDigestChain = h.backend.DigestChain(&geminiReq)
 			if geminiDigestChain != "" {
 				userAgent := c.GetHeader("User-Agent")

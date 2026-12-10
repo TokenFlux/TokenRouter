@@ -145,7 +145,10 @@ func (r *QoderRuntime) PrepareQoderTargetWithContext(
 		}
 	}
 
-	preMappedModel, _ := qoder.ExtractTopLevelModelJSON(preparedBody)
+	preMappedModel := ""
+	if wire != protocol.ProtocolGeminiGenerateContent {
+		preMappedModel, _ = qoder.ExtractTopLevelModelJSON(preparedBody)
+	}
 	preMappedEffort := requeststate.ExtractRoutingReasoningEffort(preparedBody, wire)
 	mappedBody := preparedBody
 	mappedModelOverride := ""

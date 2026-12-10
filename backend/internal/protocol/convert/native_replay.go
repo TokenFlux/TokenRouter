@@ -132,11 +132,22 @@ func scanNativeTokenPaths(target protocol.ProtocolID, body []byte) (bool, error)
 	}
 
 	if target == protocol.ProtocolGeminiGenerateContent {
-		rawContents, ok := findRawMember(members, "contents")
-		if !ok {
-			return false, nil
+		if rawContents, ok := findRawMember(members, "contents"); ok {
+			found, err := scanGeminiContentsForCarrier(rawContents)
+			if err != nil || found {
+				return found, err
+			}
 		}
-		return scanGeminiContentsForCarrier(rawContents)
+		if rawReq, ok := findRawMember(members, "generateContentRequest"); ok && rawReq.Kind() == '{' {
+			reqMembers, err := parseOrderedObject(rawReq)
+			if err != nil {
+				return false, fmt.Errorf("prepare native replay generateContentRequest envelope: %w", err)
+			}
+			if nestedContents, ok := findRawMember(reqMembers, "contents"); ok {
+				return scanGeminiContentsForCarrier(nestedContents)
+			}
+		}
+		return false, nil
 	}
 
 	if rawType, hasType := findRawMember(members, "type"); hasType {
@@ -321,6 +332,23 @@ func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, e
 	}
 	rawContents, ok := findRawMember(rootMembers, "contents")
 	if !ok || rawContents.Kind() != '[' {
+		if rawReq, hasReq := findRawMember(rootMembers, "generateContentRequest"); hasReq && rawReq.Kind() == '{' {
+			// Rewrite nested generateContentRequest envelopes emitted by Google
+			// countTokens SDKs while preserving outer countTokens wrapper members.
+			rewrittenInner, innerLosses, innerErr := rewriteNativeGeminiBody(rawReq, dialect)
+			if innerErr != nil {
+				return nil, nil, innerErr
+			}
+			if bytes.Equal(rewrittenInner, rawReq) {
+				return body, nil, nil
+			}
+			rootMembers = setRawMember(rootMembers, "generateContentRequest", jsontext.Value(rewrittenInner))
+			outBytes, encErr := encodeOrderedObject(rootMembers)
+			if encErr != nil {
+				return nil, nil, encErr
+			}
+			return outBytes, innerLosses, nil
+		}
 		return body, nil, nil
 	}
 	turns, err := parseRawArray(rawContents)

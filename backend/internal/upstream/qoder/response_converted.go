@@ -416,6 +416,7 @@ func ReadConvertedStreaming(
 	if closeErr != nil {
 		translated := translateProtocolQoderError(closeErr)
 		if clientOutputStarted {
+			deliverStartedAbortFrames(tailFrames)
 			return &QoderConvertedResult{
 				Usage:                 rawObs.usage,
 				HasUsage:              rawObs.sawUsage,

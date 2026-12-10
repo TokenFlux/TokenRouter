@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messageforward"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -218,5 +220,56 @@ func TestForwardConvertedGeminiCountTokens_OpenAIAndAnthropicUpstreams(t *testin
 		require.NotContains(t, string(transport.lastBody), "sig-1")
 		require.NotContains(t, string(transport.lastBody), `"max_tokens"`)
 		require.NotContains(t, string(transport.lastBody), `"stream"`)
+	})
+
+	t.Run("opencode_and_custom_openai_relay_estimate_locally_while_transport_error_fails_over", func(t *testing.T) {
+		// OpenCode Gemini models have no upstream :countTokens URL and must estimate locally.
+		recOC := httptest.NewRecorder()
+		cOC, _ := gin.CreateTestContext(recOC)
+		cOC.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-flash:countTokens", nil)
+		ocTarget := gatewayadapter.NewExecutionProvider(&provider.Record{
+			ID:       31,
+			Platform: capability.PlatformOpenCode,
+			Type:     "apikey",
+		})
+		require.NoError(t, ForwardConvertedGeminiCountTokens(context.Background(), cOC, ocTarget, geminiCountBody, "gemini-2.5-flash", "gemini-2.5-flash", nil, nil))
+		require.Equal(t, http.StatusOK, recOC.Code)
+		require.Positive(t, gjson.GetBytes(recOC.Body.Bytes(), "totalTokens").Int())
+
+		// Non-official custom base_url OpenAI relays estimate locally without an HTTP call.
+		recCustom := httptest.NewRecorder()
+		cCustom, _ := gin.CreateTestContext(recCustom)
+		cCustom.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-pro:countTokens", nil)
+		customTransport := &auxiliaryHTTPRecorder{}
+		customAux := newAuxiliaryFixture(auxiliaryFixtureInputs{transport: customTransport})
+		customOpenAI := gatewayadapter.NewExecutionProvider(&provider.Record{
+			ID:       32,
+			Platform: capability.PlatformOpenAI,
+			Type:     "apikey",
+			Credentials: map[string]any{
+				"api_key":  "sk-relay",
+				"base_url": "https://relay.example.invalid/v1",
+			},
+		})
+		require.NoError(t, ForwardConvertedGeminiCountTokens(context.Background(), cCustom, customOpenAI, geminiCountBody, "gemini-2.5-pro", "gpt-5.4", nil, customAux))
+		require.Equal(t, http.StatusOK, recCustom.Code)
+		require.Positive(t, gjson.GetBytes(recCustom.Body.Bytes(), "totalTokens").Int())
+		require.Nil(t, customTransport.lastReq, "custom base_url relay must estimate locally without calling input_tokens")
+
+		// Official OpenAI transport failures return UpstreamFailoverError unwritten so multi-provider groups fail over.
+		recFail := httptest.NewRecorder()
+		cFail, _ := gin.CreateTestContext(recFail)
+		cFail.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-pro:countTokens", nil)
+		failAux := newAuxiliaryFixture(auxiliaryFixtureInputs{transport: &auxiliaryHTTPRecorder{err: errors.New("dial timeout")}})
+		officialOpenAI := gatewayadapter.NewExecutionProvider(&provider.Record{
+			ID:          33,
+			Platform:    capability.PlatformOpenAI,
+			Type:        "apikey",
+			Credentials: map[string]any{"api_key": "sk-official"},
+		})
+		err := ForwardConvertedGeminiCountTokens(context.Background(), cFail, officialOpenAI, geminiCountBody, "gemini-2.5-pro", "gpt-5.4", nil, failAux)
+		var failoverErr *forward.UpstreamFailoverError
+		require.ErrorAs(t, err, &failoverErr)
+		require.False(t, cFail.Writer.Written())
 	})
 }

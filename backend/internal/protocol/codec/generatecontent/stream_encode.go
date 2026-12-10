@@ -275,16 +275,17 @@ func (e *StreamEncoder) encodePartEnd(
 		return []sse.Frame{frame}, *losses, nil
 
 	default:
+		// Skip every incomplete tool call closed ahead of an abnormal EventError
+		// termination so interrupted upstream tool_use blocks (even those carrying
+		// an initial "{}" placeholder) never emit a fabricated atomic functionCall.
+		if p.Kind == ir.PartToolCall && p.Call != nil && p.Call.Incomplete {
+			return nil, *losses, nil
+		}
 		// Tool calls, media attachments, and same-origin opaque parts emit one
 		// complete atomic part frame at EventPartEnd when kept.
 		rawPart, keep, err := encodeSingleResponsePart(p, pPath, losses)
 		if err != nil || !keep {
 			return nil, *losses, err
-		}
-		// Skip incomplete tool calls emitted immediately before an EventError frame
-		// when hadDeltas is irrelevant and incomplete calls precede abnormal termination.
-		if p.Kind == ir.PartToolCall && p.Call != nil && p.Call.Incomplete && !isValidSingleJSONObject([]byte(strings.TrimSpace(p.Call.Arguments))) {
-			return nil, *losses, nil
 		}
 		semanticPart := p.Kind == ir.PartToolCall && p.Call != nil && p.Call.Tool.Kind != ir.ToolHosted
 		frame, err := e.marshalRawPartFrame(rawPart, semanticPart)

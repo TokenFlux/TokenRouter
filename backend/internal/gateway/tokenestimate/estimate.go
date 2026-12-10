@@ -37,12 +37,12 @@ import (
 // a positive minimum.
 
 // These local overheads approximate Responses item and content framing; the
-// Anthropic counting path applies a positive minimum after summing estimated
-// content.
+// Anthropic and Gemini counting paths apply a positive minimum after summing
+// estimated content.
 const (
 	openAIResponsesInputItemTokenOverhead = 3  // token overhead per input item
 	openAIResponsesContentPartOverhead    = 1  // token overhead per content part
-	openAIInputTokensFallbackMinimum      = 1  // minimum Anthropic input token estimate
+	openAIInputTokensFallbackMinimum      = 1  // minimum Anthropic or Gemini input token estimate
 	defaultCountingToolNameMaxBytes       = 64 // OpenAI Responses function name byte limit
 )
 

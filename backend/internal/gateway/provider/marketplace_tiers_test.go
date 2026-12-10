@@ -91,4 +91,28 @@ func TestMarketplaceAnthropicFastUsesGroupPolicyAndProviderHeader(t *testing.T) 
 	oauthRoute.FastBetaHeaderSet = false
 	require.False(t, policy(oauthRoute, emptyOpenAI, routing.GroupAnthropicPolicySettings{}).Fast)
 	require.True(t, policy(oauthRoute, emptyOpenAI, follow).Fast)
+
+	// Gemini GenerateContent converted routes expose Fast/Ultrafast only when the group forces them.
+	gemOpenAI := modelrules.Target{
+		Platform:         capability.PlatformOpenAI,
+		ProviderType:     capability.ProviderTypeAPIKey,
+		Model:            "gpt-5.4",
+		ClientProtocol:   string(capability.ProtocolGeminiGenerateContent),
+		UpstreamProtocol: string(capability.ProtocolOpenAIResponses),
+	}
+	require.Equal(t, pricing.ServiceTierSupport{}, policy(gemOpenAI, routing.GroupOpenAIFastSettings{
+		Policy:       routing.GroupOpenAIFastPolicyFollowRequest,
+		AllowedTiers: []string{routing.GroupOpenAIFastTierPriority, routing.GroupOpenAIFastTierUltrafast},
+	}, routing.GroupAnthropicPolicySettings{}))
+	require.Equal(t, pricing.ServiceTierSupport{Fast: true}, policy(gemOpenAI, routing.GroupOpenAIFastSettings{
+		Policy: routing.GroupOpenAIFastPolicyForcePriority,
+	}, routing.GroupAnthropicPolicySettings{}))
+	require.Equal(t, pricing.ServiceTierSupport{Ultrafast: true}, policy(gemOpenAI, routing.GroupOpenAIFastSettings{
+		Policy: routing.GroupOpenAIFastPolicyForceUltrafast,
+	}, routing.GroupAnthropicPolicySettings{}))
+
+	gemAnthropic := routeWithFast
+	gemAnthropic.ClientProtocol = string(capability.ProtocolGeminiGenerateContent)
+	require.False(t, policy(gemAnthropic, emptyOpenAI, follow).Fast)
+	require.True(t, policy(gemAnthropic, emptyOpenAI, forceFast).Fast)
 }

@@ -12,7 +12,7 @@ import (
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 
-	protocolforward "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messageforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -40,11 +40,11 @@ import (
 // model members.
 //
 // Platform behavior aligns with /v1/messages/count_tokens: Qoder and AWS
-// Bedrock return handled HTTP 404 NOT_FOUND responses, Grok and non-OpenAI
-// compatible providers estimate tokens locally via tokenestimate.Gemini, OpenAI
-// queries /v1/responses/input_tokens with an OAuth scope local-estimate
-// fallback, and non-Bedrock Anthropic converts to Messages and reuses the
-// shared Messages counting runtime.
+// Bedrock return handled HTTP 404 NOT_FOUND responses, Grok, OpenCode, and
+// non-OpenAI compatible providers estimate tokens locally via
+// tokenestimate.Gemini, OpenAI queries /v1/responses/input_tokens with
+// custom-relay and OAuth scope local-estimate fallbacks, and non-Bedrock
+// Anthropic converts to Messages and reuses the shared Messages counting runtime.
 
 // geminiMessagesCountBoundary adapts messageforward.Runtime.Count output from
 // Anthropic {"input_tokens": N} and Anthropic error shapes into Google
@@ -64,7 +64,7 @@ type geminiOpenAICountSink struct {
 // selected provider whose resolved route protocol is not native Gemini
 // GenerateContent. Handled 404 unsupported outcomes and OAuth local-estimate
 // fallbacks write Google responses and return nil, while upstream failover
-// candidates return *protocolforward.UpstreamFailoverError unwritten so the
+// candidates return *forward.UpstreamFailoverError unwritten so the
 // outer Gemini attempt loop can switch providers.
 func ForwardConvertedGeminiCountTokens(
 	ctx context.Context,
@@ -101,7 +101,9 @@ func ForwardConvertedGeminiCountTokens(
 		WriteGoogleError(c, http.StatusNotFound, "countTokens endpoint is not supported for this provider")
 		return nil
 
-	case platform == capability.PlatformGrok || (target.View().IsOpenAICompatible() && !target.View().IsOpenAI()):
+	case platform == capability.PlatformGrok ||
+		platform == capability.PlatformOpenCode ||
+		(target.View().IsOpenAICompatible() && !target.View().IsOpenAI()):
 		estimated, estErr := tokenestimate.Gemini(unwrappedBody, effectiveModel)
 		if estErr != nil {
 			WriteGoogleError(c, http.StatusBadRequest, "Failed to parse request body")
@@ -127,7 +129,10 @@ func ForwardConvertedGeminiCountTokens(
 
 // forwardGeminiCountViaOpenAI converts unwrappedBody into a projected OpenAI
 // /v1/responses/input_tokens request, executes CountInputTokens, and translates
-// successful counts or OAuth scope fallbacks into {"totalTokens": N}.
+// successful counts or local fallbacks into HTTP 200 {"totalTokens": N}.
+// Non-official custom base_url relays and OAuth scope rejections estimate
+// tokens locally, whereas credential or transport failures return an unwritten
+// UpstreamFailoverError so outer scheduling can switch providers.
 func forwardGeminiCountViaOpenAI(
 	ctx context.Context,
 	c *gin.Context,
@@ -156,6 +161,12 @@ func forwardGeminiCountViaOpenAI(
 		WriteGoogleError(c, http.StatusBadRequest, "Failed to parse request body")
 		return err
 	}
+	// Estimate locally on custom non-official OpenAI relays that often omit the
+	// /v1/responses/input_tokens endpoint while retaining official API accuracy.
+	if gatewayadapter.EstimateInputTokensLocally(target) {
+		writeGeminiOpenAIOAuthInputTokensFallback(c, target, prepared, 0)
+		return nil
+	}
 
 	upstreamBody, err := prepared.MarshalBody()
 	if err != nil {
@@ -169,8 +180,13 @@ func forwardGeminiCountViaOpenAI(
 	}
 	token, _, err := auxiliary.Requests.Credentials.Resolve(ctx, gatewayadapter.ExecutionRecord(target))
 	if err != nil {
-		WriteGoogleError(c, http.StatusBadGateway, "Failed to get access token")
-		return fmt.Errorf("get access token: %w", err)
+		// Return a switchable failover signal without writing an HTTP response so
+		// multi-provider groups can try another candidate when token lookup fails.
+		return &forward.UpstreamFailoverError{
+			StatusCode:   http.StatusBadGateway,
+			ResponseBody: []byte(`{"error":{"message":"Failed to get access token"}}`),
+			Platform:     target.Record.Platform,
+		}
 	}
 
 	ctx = gatewayadapter.WithClientModelIfAbsent(ctx, prepared.OriginalModel)
@@ -202,11 +218,15 @@ func forwardGeminiCountViaOpenAI(
 				ProviderID:         target.Record.ID,
 				ProviderName:       target.Record.Name,
 				UpstreamStatusCode: 0,
-				Kind:               "request_error",
+				Kind:               "failover",
 				Message:            safeErr,
 			})
-			WriteGoogleError(c, http.StatusBadGateway, "Upstream request failed")
-			return fmt.Errorf("openai input_tokens upstream request failed: %s", safeErr)
+			// Defer client presentation to Exhausted so sibling providers in the
+			// group can serve the count request after a transport failure.
+			return &forward.UpstreamFailoverError{
+				StatusCode: http.StatusBadGateway,
+				Platform:   target.Record.Platform,
+			}
 		},
 		HTTPError: func(resp *http.Response, respBody []byte) error {
 			upstreamMsg := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(respBody)))
@@ -235,7 +255,7 @@ func forwardGeminiCountViaOpenAI(
 			}
 			defaultFailover := gatewayadapter.ShouldFailoverOpenAIResponse(resp.StatusCode, upstreamMsg, respBody)
 			if decision.ShouldFailover(gatewayadapter.ExecutionErrorPolicy(target), resp.StatusCode, defaultFailover) {
-				return &protocolforward.UpstreamFailoverError{
+				return &forward.UpstreamFailoverError{
 					StatusCode:              resp.StatusCode,
 					ResponseBody:            respBody,
 					ResponseHeaders:         resp.Header.Clone(),
@@ -246,6 +266,7 @@ func forwardGeminiCountViaOpenAI(
 			upstreamDetail := ""
 			if logBody {
 				if logMaxBytes <= 0 {
+					// Cap diagnostic upstream error bodies at 2048 UTF-8 bytes when unset.
 					logMaxBytes = 2048
 				}
 				upstreamDetail = logredact.TruncateUTF8(string(respBody), logMaxBytes)
@@ -282,8 +303,9 @@ func forwardGeminiCountViaOpenAI(
 }
 
 // writeGeminiOpenAIOAuthInputTokensFallback computes a local token estimate
-// from prepared after an OpenAI OAuth scope or endpoint rejection and writes
-// HTTP 200 {"totalTokens": N}.
+// from prepared after an OpenAI OAuth scope rejection or custom-relay bypass
+// and writes HTTP 200 {"totalTokens": N}. Estimation failures fall back to
+// openAIInputTokensFallbackMinimum and log a warning without failing preflight.
 func writeGeminiOpenAIOAuthInputTokensFallback(
 	c *gin.Context,
 	provider *gatewayadapter.ExecutionProvider,
@@ -291,6 +313,8 @@ func writeGeminiOpenAIOAuthInputTokensFallback(
 	statusCode int,
 ) {
 	estimated := openAIInputTokensFallbackMinimum
+	// Suppress local tokenizer errors to a positive minimum floor so advisory
+	// preflight counting never aborts an otherwise healthy generation session.
 	if got, err := prepared.EstimateLocal(); err == nil {
 		if got > 0 {
 			estimated = got
@@ -315,7 +339,8 @@ func writeGeminiOpenAIOAuthInputTokensFallback(
 
 // forwardGeminiCountViaAnthropic converts unwrappedBody into an Anthropic
 // Messages request with ReplayScheme cleared and executes counting through
-// messages.runtime.Count, translating {"input_tokens": N} into {"totalTokens": N}.
+// messages.runtime.Count. Invalid input attributes or schema conversion errors
+// write a Google 400 envelope immediately, while upstream counts map to {"totalTokens": N}.
 func forwardGeminiCountViaAnthropic(
 	ctx context.Context,
 	c *gin.Context,
@@ -394,21 +419,22 @@ func forwardGeminiCountViaAnthropic(
 	return messages.runtime.Count(ctx, boundary, target, parsedReq)
 }
 
-// ReadResponseBody reads bounded upstream counting bytes and emits a Google
-// 502 size-limit envelope when the response exceeds limit.
+// ReadResponseBody reads bounded upstream counting bytes from reader up to
+// limit bytes. Oversized upstream payloads emit a Google 502 size-limit
+// response on b.context and return the underlying read limit error.
 func (b *geminiMessagesCountBoundary) ReadResponseBody(reader io.Reader, limit int64, _ messageforward.BodyKind) ([]byte, error) {
 	return ReadUpstreamResponseBody(reader, limit, b.context, GoogleResponseTooLarge)
 }
 
 // CountError presents a Messages counting failure in the Google Gemini error
-// envelope.
+// envelope on b.context.
 func (b *geminiMessagesCountBoundary) CountError(status int, _, message string) {
 	WriteGoogleError(b.context, status, message)
 }
 
 // CountSuccess translates an Anthropic {"input_tokens": N} counting payload
-// into Google {"totalTokens": N} JSON, or writes a Google 502 error when the
-// upstream body lacks a non-negative numeric input_tokens field.
+// into HTTP 200 Google {"totalTokens": N} JSON on b.context. Error statuses or
+// payloads missing a non-negative numeric input_tokens field emit a Google 502 error.
 func (b *geminiMessagesCountBoundary) CountSuccess(status int, _ map[string][]string, body []byte, _ bool) {
 	tokens := gjson.GetBytes(body, "input_tokens")
 	if status >= http.StatusBadRequest || !tokens.Exists() || tokens.Type != gjson.Number || tokens.Int() < 0 {
@@ -418,14 +444,16 @@ func (b *geminiMessagesCountBoundary) CountSuccess(status int, _ map[string][]st
 	b.context.JSON(http.StatusOK, gin.H{"totalTokens": tokens.Int()})
 }
 
-// Begin records the HTTP status code emitted by openai.CountInputTokens.
+// Begin records the HTTP status code emitted by openai.CountInputTokens so
+// Emit can reject unexpected error statuses before writing client JSON.
 func (s *geminiOpenAICountSink) Begin(head upstream.OutputHead) error {
 	s.status = head.Status
 	return nil
 }
 
-// Emit translates openai.CountInputTokens compatibility JSON into Google
-// {"totalTokens": N} output on s.c.
+// Emit translates openai.CountInputTokens compatibility JSON into HTTP 200
+// Google {"totalTokens": N} output on s.c. Empty frames or nil Gin contexts
+// return nil without writing, while malformed token counts emit a Google 502 error.
 func (s *geminiOpenAICountSink) Emit(event upstream.OutputEvent) error {
 	if len(event.Data) == 0 || s.c == nil {
 		return nil

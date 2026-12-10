@@ -175,7 +175,11 @@ func RunConvertedRawChat(
 	if source == protocol.ProtocolOpenAIResponses {
 		originalModel = strings.TrimSpace(originalModel)
 	}
-	if strings.TrimSpace(originalModel) == "" {
+	if source == protocol.ProtocolGeminiGenerateContent {
+		if ctxModel := requeststate.ClientModelFromContext(ctx); ctxModel != "" {
+			originalModel = ctxModel
+		}
+	} else if strings.TrimSpace(originalModel) == "" {
 		originalModel = requeststate.ClientModelFromContext(ctx)
 	}
 	if strings.TrimSpace(originalModel) == "" {
@@ -190,7 +194,12 @@ func RunConvertedRawChat(
 
 	clientStream := clientInfo.stream
 	var clientStreamPtr *bool
-	if !clientInfo.hasStream {
+	if source == protocol.ProtocolGeminiGenerateContent {
+		if hinted, hasHint := requeststate.ClientStreamFromContext(ctx); hasHint {
+			clientStream = hinted
+			clientStreamPtr = &clientStream
+		}
+	} else if !clientInfo.hasStream {
 		if hinted, hasHint := requeststate.ClientStreamFromContext(ctx); hasHint {
 			clientStream = hinted
 			clientStreamPtr = &clientStream

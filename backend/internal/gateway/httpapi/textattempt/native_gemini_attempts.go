@@ -92,12 +92,19 @@ func (b *nativeGeminiAttemptBridge) Select(excluded map[int64]struct{}) (textflo
 	}
 	b.provider = b.selection.Provider
 	b.reportedFailureProviderID = 0
+	b.cleanNativeSignatures = false
 	gatewayhttp.SetOpsSelectedProvider(b.c, b.provider.Record.RoutingSnapshot())
-	change := b.signatureState.Select(b.provider.Record.ID, b.sessionKey != "", b.body)
-	// Latch cleanup intent for native Gemini attempts while leaving b.body
-	// untouched so converted OpenAI, Anthropic, or Qoder attempts still read
-	// intact trc1 envelopes.
-	if change.Clean {
+	if b.sessionKey != "" && b.binding().trackSession != nil {
+		b.binding().trackSession(b.sessionAttempts, b.provider, b.sessionKey)
+	}
+	var bareSigBody []byte
+	if protocolgemini.HasBareThoughtSignature(b.body, ir.CarrierPrefix) {
+		bareSigBody = b.body
+	}
+	change := b.signatureState.Select(b.provider.Record.ID, b.sessionKey != "", bareSigBody)
+	// Latch bare-signature cleanup only for this attempt when non-trc1 native
+	// signatures are present, leaving b.body and trc1 envelopes untouched.
+	if change.Clean && len(bareSigBody) > 0 {
 		b.cleanNativeSignatures = true
 		if change.Missing {
 			b.reqLog.Info("gemini.sticky_session_binding_missing", zap.Bool("clean_thought_signature", true))
@@ -215,14 +222,17 @@ func (b *nativeGeminiAttemptBridge) Acquire() bool {
 	// return, sharing one release when request teardown and completion
 	// overlap.
 	b.providerReleaseFunc = scheduler.WrapRelease(b.c.Request.Context(), scheduler.ReleaseOnCancel, b.providerReleaseFunc)
+	if b.sessionAttempts != nil {
+		b.sessionAttempts.Own(b.provider.Record.ID, b.providerReleaseFunc)
+	}
 
 	return true
 }
 
-// Forward executes the selected native action and releases its provider
-// callback on return. Generation actions recheck the effective billing model
-// price for every attempt; other actions delegate counting or action rejection
-// to the platform.
+// Forward executes the selected native or converted Gemini action and releases
+// its provider callback on return. Native generation actions recheck the
+// effective billing model price for every attempt, while converted targets run
+// preflight pricing inside UnifiedTextExecutor or delegate counting locally.
 //
 // Missing price stops before forwarding with local Google policy output. Other
 // pricing failures retain their cause and write a safe server error. A positive
@@ -244,7 +254,7 @@ func (b *nativeGeminiAttemptBridge) Forward(state textflow.AttemptState) textflo
 		requestCtx = requeststate.WithProviderSwitchCount(requestCtx, state.SwitchCount)
 	}
 
-	attemptProvider, nativeRoute, routeErr := resolveGeminiAttemptTarget(requestCtx, b.provider)
+	attemptProvider, nativeRoute, routeErr := resolveGeminiAttemptTarget(requestCtx, b.provider, b.action)
 	if routeErr != nil {
 		b.reqLog.Error("gemini.pricing_check_failed", zap.Error(routeErr))
 		gatewayhttp.WriteGoogleError(b.c, http.StatusInternalServerError, "Failed to check model pricing")
@@ -338,10 +348,13 @@ func (b *nativeGeminiAttemptBridge) Forward(state textflow.AttemptState) textflo
 // resolveGeminiAttemptTarget resolves target's per-attempt protocol route and
 // reports whether execution stays on native Gemini/Antigravity transport.
 // Gemini and Antigravity platforms stay native without an early route check so
-// generation pricing preflight preserves its existing route-error handling.
+// generation pricing preflight preserves its existing route-error handling,
+// while non-Google platforms (such as OpenCode Gemini models) route countTokens
+// through local converted estimation because they expose no :countTokens URL.
 func resolveGeminiAttemptTarget(
 	ctx context.Context,
 	target *gatewaycapture.ExecutionProvider,
+	action string,
 ) (*gatewaycapture.ExecutionProvider, bool, error) {
 	if target == nil {
 		return nil, true, nil
@@ -354,38 +367,67 @@ func resolveGeminiAttemptTarget(
 	if err != nil {
 		return nil, false, err
 	}
+	if action == "countTokens" {
+		return resolved, false, nil
+	}
 	if resolved.Route.Protocol() == protocol.ProtocolGeminiGenerateContent {
 		return resolved, true, nil
 	}
 	return resolved, false, nil
 }
 
-// prepareNativeAttemptBody unpacks matching trc1:gemini continuity envelopes or
-// strips foreign trc1:* carriers on a local per-attempt body slice, then
-// replaces bare cross-provider thoughtSignatures when cleanNativeSignatures is
-// latched. b.body remains untouched across attempts.
+// prepareNativeAttemptBody cleans bare cross-provider thoughtSignatures before
+// unpacking matching trc1 continuity envelopes or stripping foreign trc1:*
+// carriers on a local per-attempt body slice, then fills missing functionCall
+// signatures on native Antigravity gemini-* routes. b.body stays untouched.
 func (b *nativeGeminiAttemptBridge) prepareNativeAttemptBody(
 	ctx context.Context,
 	target *gatewaycapture.ExecutionProvider,
 ) ([]byte, error) {
 	attemptBody := b.body
-	if bytes.Contains(attemptBody, []byte(ir.CarrierPrefix)) &&
-		(b.action == "generateContent" || b.action == "streamGenerateContent") {
-		upstreamModel := b.modelName
-		if target != nil {
-			policy := gatewaycapture.ExecutionModelPolicy(target).WithContext(ctx)
-			if target.Record.Platform == capability.PlatformGemini {
-				upstreamModel = policy.Mapped(b.modelName)
-			} else {
-				upstreamModel = policy.UpstreamModel(ctx, b.modelName)
-			}
+	upstreamModel := b.modelName
+	if target != nil {
+		policy := gatewaycapture.ExecutionModelPolicy(target).WithContext(ctx)
+		if target.Record.Platform == capability.PlatformGemini {
+			upstreamModel = policy.Mapped(b.modelName)
+		} else {
+			upstreamModel = policy.UpstreamModel(ctx, b.modelName)
 		}
-		rewritten, _, err := gatewaycapture.PrepareNativeReplay(
+	}
+	antigravityModel := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(upstreamModel)), "models/")
+	isAntigravity := target != nil && target.Record.Platform == capability.PlatformAntigravity
+	isAntigravityClaude := isAntigravity && strings.HasPrefix(antigravityModel, "claude-")
+	isAntigravityGemini := isAntigravity && strings.HasPrefix(antigravityModel, "gemini-")
+
+	if b.cleanNativeSignatures && !isAntigravityClaude && b.action != "countTokens" {
+		attemptBody = protocolgemini.CleanBareThoughtSignatures(
+			attemptBody,
+			protocolgemini.DummyThoughtSignature,
+			ir.CarrierPrefix,
+		)
+	}
+	if bytes.Contains(attemptBody, []byte(ir.CarrierPrefix)) &&
+		(b.action == "generateContent" || b.action == "streamGenerateContent" || b.action == "countTokens") {
+		res, err := gatewaycapture.ResolveModelAttributes(
 			ctx,
 			target,
 			upstreamModel,
-			attemptBody,
 			b.binding().geminiAttributes,
+			string(protocol.ProtocolGeminiGenerateContent),
+		)
+		if err != nil {
+			return nil, err
+		}
+		if b.action == "countTokens" {
+			// Mark countTokens on the resolved target so ConversionDialect omits
+			// non-Base64 dummy signature placeholders on Google countTokens payloads.
+			res.Target.Endpoint = "countTokens"
+		}
+		rewritten, _, err := gatewaycapture.PrepareNativeReplayWithResolution(
+			ctx,
+			target,
+			res,
+			attemptBody,
 			protocol.ProtocolGeminiGenerateContent,
 			protocol.ProtocolGeminiGenerateContent,
 		)
@@ -394,8 +436,11 @@ func (b *nativeGeminiAttemptBridge) prepareNativeAttemptBody(
 		}
 		attemptBody = rewritten
 	}
-	if b.cleanNativeSignatures && bytes.Contains(attemptBody, []byte(`"thoughtSignature"`)) {
-		attemptBody = protocolgemini.CleanNativeThoughtSignatures(attemptBody, protocolgemini.DummyThoughtSignature)
+	if isAntigravityGemini && (b.action == "generateContent" || b.action == "streamGenerateContent") {
+		attemptBody = protocolgemini.NativeEnsureGeminiFunctionCallThoughtSignatures(
+			protocolgemini.DummyThoughtSignature,
+			attemptBody,
+		)
 	}
 	return attemptBody, nil
 }
@@ -444,7 +489,7 @@ func (b *nativeGeminiAttemptBridge) forwardConvertedAttempt(
 			b.c,
 			attemptProvider,
 			b.body,
-			b.sessionKey,
+			b.convertedPromptCacheKey(),
 			b.reqModel,
 			b.modelName,
 			b.stream,
@@ -584,7 +629,11 @@ func (b *nativeGeminiAttemptBridge) OtherFailure(err error) {
 		b.reqLog.Info("gemini.client_disconnected", zap.Int64("provider_id", b.provider.Record.ID), zap.Error(err))
 		return
 	}
-	if b.lastAttemptConverted && b.c != nil && !b.c.Writer.Written() && !gatewayhttp.IsResponseCommitted(b.c) {
+	if b.lastAttemptConverted &&
+		b.c != nil &&
+		(!b.c.Writer.Written() || gatewayhttp.CommittedSSE(b.c)) &&
+		!gatewayhttp.IsResponseCommitted(b.c) &&
+		!gatewayhttp.TerminalSSEDelivered(b.c) {
 		gatewayhttp.WriteGoogleError(b.c, http.StatusBadGateway, "Upstream request failed")
 	}
 	// The platform forwarder owns the client error response.
@@ -735,11 +784,14 @@ func (b *nativeGeminiAttemptBridge) Complete(state textflow.AttemptState) {
 	)
 }
 
-// Begin enables the inherited retry hint when the admitted group has one
-// provider. It uses the live request context and bound group checker; other
-// groups leave the inherited hint unchanged before selection begins.
+// Begin initializes request session tracking and enables the inherited retry
+// hint when the admitted group has one provider. Other groups leave the
+// inherited hint unchanged before selection begins.
 func (b *nativeGeminiAttemptBridge) Begin() {
-	if b.binding().singleProviderGroup(b.Context(), b.apiKey.GroupID) {
+	if b.binding().newSessionAttempts != nil {
+		b.sessionAttempts = b.binding().newSessionAttempts()
+	}
+	if b.binding().singleProviderGroup != nil && b.binding().singleProviderGroup(b.Context(), b.apiKey.GroupID) {
 		b.SingleProviderRetry()
 	}
 }
@@ -751,20 +803,52 @@ func (b *nativeGeminiAttemptBridge) PrepareAttempt() bool { return true }
 // Intercept reports no local probe interception for the native Gemini adapter.
 func (b *nativeGeminiAttemptBridge) Intercept() bool { return false }
 
-// Abandon requires no additional adapter-specific cleanup after native Gemini
-// exclusions.
-func (b *nativeGeminiAttemptBridge) Abandon(int64) {}
+// Abandon releases tracked session-limit entries for an excluded provider
+// before selection advances to the next candidate.
+func (b *nativeGeminiAttemptBridge) Abandon(id int64) {
+	if b.sessionAttempts != nil {
+		b.sessionAttempts.Abandon(id)
+	}
+}
 
-// Success rebinds health-escaped sticky affinity after successful native
-// Gemini forwarding. Unflagged selections, anonymous requests, and nil
-// execution state return without cache writes, and store errors are logged.
+// Success updates applicable Anthropic OAuth soft-RPM counters and rebinds
+// health-escaped sticky affinity after successful native or converted
+// forwarding. Store failures are logged without undoing the served response.
 func (b *nativeGeminiAttemptBridge) Success() {
+	if b.provider != nil &&
+		b.provider.View().IsAnthropicOAuthOrSetupToken() &&
+		gatewaycapture.ExecutionRuntimeConfig(b.provider).GetBaseRPM() > 0 &&
+		b.binding().incrementRPM != nil &&
+		b.c != nil && b.c.Request != nil {
+		if err := b.binding().incrementRPM(b.c.Request.Context(), b.provider.Record.ID); err != nil {
+			b.reqLog.Warn("gemini.rpm_increment_failed", zap.Int64("provider_id", b.provider.Record.ID), zap.Error(err))
+		}
+	}
 	if b.sessionKey != "" && b.selection != nil && b.selection.StickyRebindOnSuccess &&
 		b.provider != nil && b.apiKey != nil && b.c != nil && b.c.Request != nil {
 		if err := b.binding().bindSticky(b.c.Request.Context(), b.apiKey.GroupID, b.sessionKey, b.provider.Record.ID); err != nil {
 			b.reqLog.Warn("gemini.bind_sticky_session_failed", zap.Int64("provider_id", b.provider.Record.ID), zap.Error(err))
 		}
 	}
+}
+
+// convertedPromptCacheKey derives a bounded, tenant-isolated prompt-cache key
+// (<= 20 ASCII bytes) for converted OpenAI or Grok attempts from stable
+// digest-matched conversation UUIDs or explicit Gemini CLI directory hashes,
+// returning "" when b.sessionKey is a per-turn whole-body hash so downstream
+// converters derive an opening-prefix cache key instead.
+func (b *nativeGeminiAttemptBridge) convertedPromptCacheKey() string {
+	var apiKeyID int64
+	if b.apiKey != nil {
+		apiKeyID = b.apiKey.ID
+	}
+	if b.geminiSessionUUID != "" {
+		return "gem_" + upstream.IsolateSessionID(apiKeyID, b.geminiPrefixHash+":"+b.geminiSessionUUID)
+	}
+	if b.sessionKey != "" && gatewayhttp.GeminiCLITmpDirRegex.Match(b.body) {
+		return "gem_" + upstream.IsolateSessionID(apiKeyID, b.sessionKey)
+	}
+	return ""
 }
 
 // Exhausted extracts typed upstream evidence when present and delegates final

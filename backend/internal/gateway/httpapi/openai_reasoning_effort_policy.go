@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
@@ -79,15 +81,12 @@ func AnthropicReasoningEffortPolicyForRequest(c *gin.Context, apiKey *apikey.API
 }
 
 // ApplyOpenAIReasoningEffortPolicyForRequest binds the client effort before
-// applying the selected OpenAI group policy, falling back to out-of-band
-// requeststate ClientModel when URL-dispatched payloads omit top-level model.
+// applying the selected OpenAI group policy, resolving the group-mapped model
+// from requeststate on URL-dispatched Gemini requests before consulting body.
 // An inapplicable policy returns the supplied bytes with false change; mapping
 // and limit errors from requeststate reach the HTTP entry for rejection.
 func ApplyOpenAIReasoningEffortPolicyForRequest(c *gin.Context, apiKey *apikey.APIKey, body []byte) ([]byte, bool, error) {
-	model := strings.TrimSpace(gjson.GetBytes(body, "model").String())
-	if model == "" && c != nil && c.Request != nil {
-		model = requeststate.ClientModelFromContext(c.Request.Context())
-	}
+	model := effectiveEffortPolicyModel(c, body)
 	BindRequestedReasoningEffort(c, body, model)
 	maxEffort, mappings, overLimit, ok := OpenAIReasoningEffortPolicyForRequest(c, apiKey)
 	if !ok {
@@ -97,22 +96,44 @@ func ApplyOpenAIReasoningEffortPolicyForRequest(c *gin.Context, apiKey *apikey.A
 }
 
 // ApplyAnthropicReasoningEffortPolicyForRequest binds requested effort and
-// applies the selected Anthropic group policy, falling back to out-of-band
-// requeststate ClientModel when URL-dispatched payloads omit top-level model.
+// applies the selected Anthropic group policy, resolving the group-mapped model
+// from requeststate on URL-dispatched Gemini requests before consulting body.
 // The shared requeststate processor supports output_config.effort,
 // reasoning.effort, and Gemini thinkingLevel; an inapplicable policy returns
 // the input unchanged, and processing errors reach the caller.
 func ApplyAnthropicReasoningEffortPolicyForRequest(c *gin.Context, apiKey *apikey.APIKey, body []byte) ([]byte, bool, error) {
-	model := strings.TrimSpace(gjson.GetBytes(body, "model").String())
-	if model == "" && c != nil && c.Request != nil {
-		model = requeststate.ClientModelFromContext(c.Request.Context())
-	}
+	model := effectiveEffortPolicyModel(c, body)
 	BindRequestedReasoningEffort(c, body, model)
 	maxEffort, mappings, overLimit, ok := AnthropicReasoningEffortPolicyForRequest(c, apiKey)
 	if !ok {
 		return body, false, nil
 	}
 	return requeststate.ApplyOpenAIReasoningEffortPolicyForModel(body, maxEffort, mappings, overLimit, model)
+}
+
+// effectiveEffortPolicyModel resolves the post-group-mapping model name used to
+// evaluate model-scoped group reasoning_effort_mappings. URL-dispatched Gemini
+// requests prefer requeststate MappedModel over ClientModel and ignore unmodeled
+// top-level body fields, while JSON-model protocols read body.model first.
+func effectiveEffortPolicyModel(c *gin.Context, body []byte) string {
+	var ctx context.Context
+	if c != nil && c.Request != nil {
+		ctx = c.Request.Context()
+	}
+	if proto, ok := requeststate.ClientProtocolFromContext(ctx); ok && proto == protocol.ProtocolGeminiGenerateContent {
+		if mapped := requeststate.MappedModelFromContext(ctx); mapped != "" {
+			return mapped
+		}
+		return requeststate.ClientModelFromContext(ctx)
+	}
+	model := strings.TrimSpace(gjson.GetBytes(body, "model").String())
+	if model == "" && ctx != nil {
+		if mapped := requeststate.MappedModelFromContext(ctx); mapped != "" {
+			return mapped
+		}
+		model = requeststate.ClientModelFromContext(ctx)
+	}
+	return model
 }
 
 // BindOpenAIReasoningEffortPolicyForMessagesRequest binds requested effort and

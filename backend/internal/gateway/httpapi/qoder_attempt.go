@@ -53,6 +53,9 @@ func forwardQoderAttempt(
 	// Preserve an explicit response-model override when supplied; body identity
 	// and out-of-band requeststate ClientModel are the fallbacks so converted
 	// output can still name the requested client model on URL-dispatched routes.
+	if responseModel == "" && wire == protocol.ProtocolGeminiGenerateContent {
+		responseModel = requeststate.ClientModelFromContext(ctx)
+	}
 	if responseModel == "" {
 		responseModel, _ = qoder.ExtractTopLevelModelJSON(body)
 	}

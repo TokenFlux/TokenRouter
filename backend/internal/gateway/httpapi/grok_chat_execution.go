@@ -135,12 +135,21 @@ func (s *GrokExecutor) ConvertedResponses(
 	}
 
 	originalModel := clientInfo.model
-	if strings.TrimSpace(originalModel) == "" {
+	if source == protocol.ProtocolGeminiGenerateContent {
+		if ctxModel := requeststate.ClientModelFromContext(ctx); ctxModel != "" {
+			originalModel = ctxModel
+		}
+	} else if strings.TrimSpace(originalModel) == "" {
 		originalModel = requeststate.ClientModelFromContext(ctx)
 	}
 	clientStream := clientInfo.stream
 	var clientStreamPtr *bool
-	if !clientInfo.hasStream {
+	if source == protocol.ProtocolGeminiGenerateContent {
+		if hinted, hasHint := requeststate.ClientStreamFromContext(ctx); hasHint {
+			clientStream = hinted
+			clientStreamPtr = &clientStream
+		}
+	} else if !clientInfo.hasStream {
 		if hinted, hasHint := requeststate.ClientStreamFromContext(ctx); hasHint {
 			clientStream = hinted
 			clientStreamPtr = &clientStream
@@ -170,6 +179,9 @@ func (s *GrokExecutor) ConvertedResponses(
 		return nil, true, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", msg)
 	}
 
+	if source == protocol.ProtocolGeminiGenerateContent && strings.TrimSpace(promptCacheKey) == "" {
+		promptCacheKey = gatewayprovider.DeriveGeminiCompatPromptCacheKeyBytes(body, upstreamModel)
+	}
 	cacheIdentity := ResolveGrokCacheIdentity(c, body, promptCacheKey, upstreamModel)
 	// Unplanned adaptive Grok OAuth routes bridge only eligible 4.5/4.6 cached or
 	// image Chat turns, leaving other models and uncached text turns to native Chat.

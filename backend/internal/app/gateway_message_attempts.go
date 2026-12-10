@@ -23,11 +23,12 @@ import (
 )
 
 // gateway_message_attempts.go binds Messages and Gemini platform callbacks,
-// selection, admission, and completion to the text attempt runtime.
+// cross-protocol Gemini executors, selection, admission, and completion to the
+// text attempt runtime.
 // Messages and Gemini attempts reuse one set of admission, selection, and
-// completion dependencies. Assembly binds each available platform callback and
-// retains the Forward recorder, while textattempt.Runtime owns per-attempt HTTP
-// state and output handling.
+// completion dependencies. Assembly binds native platform callbacks alongside
+// UnifiedTextExecutor, cross-protocol countTokens, and OpenAIRecorder so
+// textattempt.Runtime owns per-attempt HTTP state, failover, and accounting.
 
 // messageAttemptBindings supplies platform callbacks and shared admission to
 // textattempt. shared is required; queue helpers are created when queue and cfg

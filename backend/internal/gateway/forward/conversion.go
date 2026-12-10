@@ -88,7 +88,11 @@ func AsConverted(
 		parseErr := fmt.Errorf("parse %s request: invalid JSON object", source)
 		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "Failed to parse request body").WithCause(parseErr)
 	}
-	if strings.TrimSpace(originalModel) == "" {
+	if source == protocolcore.ProtocolGeminiGenerateContent {
+		if trimmedClient := strings.TrimSpace(in.ClientModel); trimmedClient != "" {
+			originalModel = trimmedClient
+		}
+	} else if strings.TrimSpace(originalModel) == "" {
 		originalModel = strings.TrimSpace(in.ClientModel)
 	}
 	if strings.TrimSpace(originalModel) == "" {

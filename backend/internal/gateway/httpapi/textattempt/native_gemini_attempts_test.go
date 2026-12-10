@@ -2,6 +2,7 @@ package textattempt
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -601,6 +602,7 @@ func TestNativeGeminiAttemptBridge_MixedGroupFailoverPreservesImmutableBodyAndUn
 	require.Equal(t, origBody, bridge.body, "bridge.body must remain byte-for-byte immutable across mixed-group failover")
 	require.Equal(t, origBody, gotConvertedBody, "converted OpenAI attempt must receive intact trc1 carrier and 64-bit integer")
 	require.NotContains(t, string(gotNativeBody), "gAAAA_mixed_group_openai_ciphertext", "native Gemini fallback must strip foreign OpenAI trc1 carrier")
+	require.Contains(t, string(gotNativeBody), "9007199254740993", "native Gemini fallback must preserve exact 64-bit integer arguments")
 }
 
 // TestNativeGeminiAttemptBridge_ConvertedGenerateAndCountTokens verifies that
@@ -736,5 +738,60 @@ func TestNativeGeminiAttemptBridge_ConvertedGenerateAndCountTokens(t *testing.T)
 
 		bridge.Complete(text.AttemptState{})
 		require.Zero(t, submittedTasks)
+	})
+
+	t.Run("heartbeat_committed_sse_emits_terminal_google_error_and_cli_cache_key_stays_bounded", func(t *testing.T) {
+		var observedCacheKey string
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse", nil)
+		c.Request = c.Request.WithContext(requeststate.WithClientProtocol(c.Request.Context(), protocol.ProtocolGeminiGenerateContent))
+
+		// Simulate queue waiting keepalive committing HTTP 200 SSE headers before converted setup fails.
+		c.Header("Content-Type", "text/event-stream")
+		c.Status(http.StatusOK)
+		_, _ = c.Writer.Write([]byte("\n\n"))
+		c.Writer.Flush()
+		require.True(t, gatewayhttp.CommittedSSE(c))
+
+		cliHash := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		cliBody := []byte(`{"contents":[{"role":"user","parts":[{"text":"path /.gemini/tmp/` + cliHash + `/note.txt"}]}]}`)
+
+		runtime := New(Bindings{
+			Forward: ForwardPorts{
+				ForwardGeminiConverted: func(_ context.Context, _ *gin.Context, _ *gatewayprovider.ExecutionProvider, _ []byte, cacheKey, _, _ string, _ bool) (*forward.OpenAIResult, error) {
+					observedCacheKey = cacheKey
+					return nil, errors.New("pre-send setup failed")
+				},
+			},
+			Selection: SelectionPorts{
+				ReportSchedule: func(*gatewayprovider.SelectionResult, int64, bool, *forward.MessagesResult) {},
+			},
+		})
+		bridge := &nativeGeminiAttemptBridge{
+			messageAttemptBridge: messageAttemptBridge{
+				fixed:      runtime.dependencies,
+				c:          c,
+				apiKey:     &apikey.APIKey{ID: 42, GroupID: &groupID},
+				reqModel:   "gemini-2.5-pro",
+				sessionKey: "gemini:" + cliHash,
+				body:       cliBody,
+				provider:   anthropicProv,
+				reqLog:     zap.NewNop(),
+			},
+			modelName: "claude-sonnet-4-5",
+			action:    "streamGenerateContent",
+			stream:    true,
+		}
+
+		out := bridge.Forward(text.AttemptState{})
+		require.Error(t, out.Err)
+		require.NotEmpty(t, observedCacheKey)
+		require.LessOrEqual(t, len(observedCacheKey), 64, "converted prompt_cache_key must never exceed OpenAI 64-char limit")
+		require.NotContains(t, observedCacheKey, cliHash, "raw CLI session hash must be tenant-isolated")
+
+		bridge.OtherFailure(out.Err)
+		require.Contains(t, rec.Body.String(), "data: {")
+		require.Contains(t, rec.Body.String(), `"Upstream request failed"`)
 	})
 }

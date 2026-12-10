@@ -87,9 +87,10 @@ type convertedResponsesBodyPatch struct {
 	ReconcileEffort      func(converted string) string           // optional callback rewriting reasoning.effort
 }
 
-// RunConvertedResponses dispatches or converts a Messages or Chat request onto
-// an OpenAI-compatible Responses upstream through convert.Exchange and reads
-// streaming or buffered client output via ReadConvertedStreaming or ReadConvertedBuffered.
+// RunConvertedResponses dispatches or converts a Messages, Chat, or Gemini
+// GenerateContent request onto an OpenAI-compatible Responses upstream through
+// convert.Exchange and reads streaming or buffered client output via
+// ReadConvertedStreaming or ReadConvertedBuffered.
 //
 // Alternate routes (Anthropic native, raw Chat, or Grok Chat) delegate before
 // Responses conversion, converting Cursor input-shaped Chat bodies into Chat
@@ -558,12 +559,21 @@ func runConvertedChatToResponses(
 		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "Failed to parse request body").WithCause(parseErr)
 	}
 	originalModel := clientInfo.model
-	if strings.TrimSpace(originalModel) == "" {
+	if source == protocol.ProtocolGeminiGenerateContent {
+		if ctxModel := requeststate.ClientModelFromContext(ctx); ctxModel != "" {
+			originalModel = ctxModel
+		}
+	} else if strings.TrimSpace(originalModel) == "" {
 		originalModel = requeststate.ClientModelFromContext(ctx)
 	}
 	clientStream := clientInfo.stream
 	var clientStreamPtr *bool
-	if !clientInfo.hasStream {
+	if source == protocol.ProtocolGeminiGenerateContent {
+		if hinted, hasHint := requeststate.ClientStreamFromContext(ctx); hasHint {
+			clientStream = hinted
+			clientStreamPtr = &clientStream
+		}
+	} else if !clientInfo.hasStream {
 		if hinted, hasHint := requeststate.ClientStreamFromContext(ctx); hasHint {
 			clientStream = hinted
 			clientStreamPtr = &clientStream
@@ -665,8 +675,21 @@ func runConvertedChatToResponses(
 
 	promptCacheKey = strings.TrimSpace(promptCacheKey)
 	compatPromptCacheInjected := false
-	if promptCacheKey == "" && source == protocol.ProtocolOpenAIChatCompletions && !isResponsesShape && (profile.UsesCodex || profile.OpenAIAPIKey) && gatewayprovider.ShouldAutoInjectPromptCacheKeyForCompat(upstreamModel) {
-		promptCacheKey = gatewayprovider.DeriveCompatPromptCacheKeyBytes(body, upstreamModel)
+	if source == protocol.ProtocolGeminiGenerateContent && len(promptCacheKey) > 64 {
+		// Isolate and bound caller-supplied Gemini session keys above OpenAI's
+		// 64-character prompt_cache_key limit before Codex or API Key injection.
+		promptCacheKey = "gem_" + p.IsolateCacheKey(promptCacheKey)
+		if profile.OpenAIAPIKey {
+			compatPromptCacheTenantIsolated = true
+		}
+	}
+	if promptCacheKey == "" && (profile.UsesCodex || profile.OpenAIAPIKey) && gatewayprovider.ShouldAutoInjectPromptCacheKeyForCompat(upstreamModel) {
+		switch {
+		case source == protocol.ProtocolOpenAIChatCompletions && !isResponsesShape:
+			promptCacheKey = gatewayprovider.DeriveCompatPromptCacheKeyBytes(body, upstreamModel)
+		case source == protocol.ProtocolGeminiGenerateContent:
+			promptCacheKey = gatewayprovider.DeriveGeminiCompatPromptCacheKeyBytes(body, upstreamModel)
+		}
 		compatPromptCacheInjected = promptCacheKey != ""
 		if compatPromptCacheInjected && profile.OpenAIAPIKey {
 			promptCacheKey = p.IsolateCacheKey(promptCacheKey)
