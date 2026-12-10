@@ -2527,6 +2527,72 @@ describe('EditProviderModal', () => {
     )
     wrapper.unmount()
   })
+
+  // Editing an existing DeepSeek provider without deepseek_user_id_enabled stored in Extra
+  // renders the toggle enabled by default and persists false when turned off. Reopening a
+  // provider with stored false renders the toggle off and writes explicit true when re-enabled.
+  it('hydrates and updates DeepSeek user_id isolation across default-on and disabled records', async () => {
+    expect(
+      mountModal(buildProvider())
+        .find('[data-testid="edit-provider-deepseek-user-id-toggle"]')
+        .exists(),
+    ).toBe(false)
+
+    const legacyDeepSeek = {
+      ...buildProvider(),
+      platform: 'deepseek' as const,
+      type: 'apikey' as const,
+      credentials: {
+        api_key: 'sk-ds-saved',
+        provider_mode: 'payg',
+        base_url: 'https://api.deepseek.com',
+      },
+      extra: {
+        upstream_request_id_header: 'x-ds-trace-id',
+      },
+    }
+    updateProviderMock.mockReset()
+    updateProviderMock.mockResolvedValue(legacyDeepSeek)
+
+    const wrapper = mountModal(legacyDeepSeek)
+    await flushPromises()
+    const toggle = wrapper.get('[data-testid="edit-provider-deepseek-user-id-toggle"]')
+    expect(isSwitchOn(toggle)).toBe(true)
+
+    await setSwitch(toggle, false)
+    await wrapper.get('form#edit-provider-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateProviderMock.mock.calls[0]?.[1]?.extra).toMatchObject({
+      deepseek_user_id_enabled: false,
+      upstream_request_id_header: 'x-ds-trace-id',
+    })
+    wrapper.unmount()
+
+    const disabledDeepSeek = {
+      ...legacyDeepSeek,
+      extra: {
+        deepseek_user_id_enabled: false,
+        upstream_request_id_header: 'x-ds-trace-id',
+      },
+    }
+    updateProviderMock.mockReset()
+    updateProviderMock.mockResolvedValue(disabledDeepSeek)
+    const reenableWrapper = mountModal(disabledDeepSeek)
+    await flushPromises()
+    const reenableToggle = reenableWrapper.get(
+      '[data-testid="edit-provider-deepseek-user-id-toggle"]',
+    )
+    expect(isSwitchOn(reenableToggle)).toBe(false)
+
+    await setSwitch(reenableToggle, true)
+    await reenableWrapper.get('form#edit-provider-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateProviderMock.mock.calls[0]?.[1]?.extra).toMatchObject({
+      deepseek_user_id_enabled: true,
+      upstream_request_id_header: 'x-ds-trace-id',
+    })
+    reenableWrapper.unmount()
+  })
 })
 
 useProtocolCatalogFixture()

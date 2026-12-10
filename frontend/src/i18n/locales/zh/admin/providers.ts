@@ -37,6 +37,7 @@ export default {
       scheduling: '调度',
       autoPause: '自动暂停与拦截',
       requestHeaders: '请求标识',
+      deepseek: 'DeepSeek 转发',
       grok: 'Grok 转发',
       openaiCompatibility: 'OpenAI 兼容',
       openaiClient: 'OpenAI 客户端',
@@ -925,6 +926,10 @@ export default {
       disabled: '接收所有客户端请求',
       bulkDisableHint: '关闭后，所选提供商将允许接收所有客户端的请求。',
       clientsRequired: '启用提供商 Claude Code 客户端限制时请至少选择一种客户端类型',
+    },
+    deepseekUserId: {
+      title: '传递终端用户隔离标识（user_id）',
+      hint: '开启后按当前调用用户与提供商计算 32 位匿名哈希（不含隐私信息），分别写入 Chat 的 user_id、Anthropic Messages 的 metadata.user_id 与 Responses 的 user，用于内容安全、KV Cache 与提额账号单用户并发隔离。',
     },
     claudeConsole: 'Claude Console',
     bedrockLabel: 'AWS Bedrock',

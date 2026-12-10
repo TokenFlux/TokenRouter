@@ -417,6 +417,9 @@ func (s *Admin) UpdateProvider(ctx context.Context, id int64, input *UpdateProvi
 		if _, provided := input.Extra[ExtraKeyResponsesContinuationSupported]; !provided && IsOpenAIAPIKeyProvider(provider) {
 			change.PreserveExtraKeys = append(change.PreserveExtraKeys, ExtraKeyResponsesContinuationSupported)
 		}
+		if _, provided := input.Extra[DeepSeekUserIDEnabledExtraKey]; !provided && provider.Platform == PlatformDeepseek && provider.Type == ProviderTypeAPIKey {
+			change.PreserveExtraKeys = append(change.PreserveExtraKeys, DeepSeekUserIDEnabledExtraKey)
+		}
 	}
 	// Submit configuration before propagating proxies or replacing memberships.
 	// A configured ConfigurationWriter merges against the latest row; storage's
@@ -452,8 +455,9 @@ func (s *Admin) UpdateProvider(ctx context.Context, id int64, input *UpdateProvi
 // UpdateProviderExtra validates and merges a configuration key patch through
 // storage. It filters managed snapshots and caller fingerprint seeds; an empty
 // effective patch succeeds without reading the provider, while OpenAI
-// protocol-related patches require an OpenAI API Key target. Normalization
-// leaves the caller's top-level map unchanged and retains shared nested values.
+// protocol-related and DeepSeek user-ID patches validate their respective API
+// Key targets. Normalization leaves the caller's top-level map unchanged and
+// retains shared nested values.
 func (s *Admin) UpdateProviderExtra(ctx context.Context, id int64, updates map[string]any) error {
 	updates, err := normalizeProviderExtraPatch(updates)
 	if err != nil {
@@ -472,6 +476,18 @@ func (s *Admin) UpdateProviderExtra(ctx context.Context, id int64, updates map[s
 		}
 		if err := NormalizeOpenAIAPIKeyConfigurationPatch(nil, updates); err != nil {
 			return err
+		}
+	}
+	if _, supplied := updates[DeepSeekUserIDEnabledExtraKey]; supplied {
+		provider, err := s.providerRepo.GetByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		if provider == nil || provider.Platform != PlatformDeepseek || provider.Type != ProviderTypeAPIKey {
+			return infraerrors.BadRequest(
+				"DEEPSEEK_USER_ID_SETTING_INVALID",
+				"deepseek_user_id_enabled must be a boolean on a DeepSeek API key provider",
+			)
 		}
 	}
 	if len(updates) == 0 {
@@ -552,12 +568,30 @@ func (s *Admin) BulkUpdateProviders(ctx context.Context, input *BulkUpdateProvid
 	var cachedTargets []*Record
 	hasOpenAIConfigPatch := HasOpenAIConfigurationPatch(input.Credentials, input.Extra)
 	_, hasBalanceAlertPatch := input.Extra[UpstreamBalanceAlertExtraKey]
-	if len(input.Credentials) > 0 || input.ProxyID != nil || hasOpenAIConfigPatch || hasBalanceAlertPatch {
+	_, hasDeepSeekUserIDPatch := input.Extra[DeepSeekUserIDEnabledExtraKey]
+	if len(input.Credentials) > 0 || input.ProxyID != nil || hasOpenAIConfigPatch || hasBalanceAlertPatch || hasDeepSeekUserIDPatch {
 		loaded, err := s.providerRepo.GetByIDs(ctx, input.ProviderIDs)
 		if err != nil {
 			return nil, err
 		}
 		cachedTargets = loaded
+	}
+	if hasDeepSeekUserIDPatch {
+		targetsByID := make(map[int64]*Record, len(cachedTargets))
+		for _, provider := range cachedTargets {
+			if provider != nil {
+				targetsByID[provider.ID] = provider
+			}
+		}
+		for _, providerID := range input.ProviderIDs {
+			provider, ok := targetsByID[providerID]
+			if !ok || provider == nil || provider.Platform != PlatformDeepseek || provider.Type != ProviderTypeAPIKey {
+				return nil, infraerrors.BadRequest(
+					"DEEPSEEK_USER_ID_SETTING_INVALID",
+					"deepseek_user_id_enabled must be a boolean on a DeepSeek API key provider",
+				)
+			}
+		}
 	}
 	if hasBalanceAlertPatch || len(input.Credentials) > 0 {
 		// Validate every target before writing the shared patch, since wallet
@@ -785,6 +819,9 @@ func (s *Admin) BulkUpdateProviders(ctx context.Context, input *BulkUpdateProvid
 // alert checks belong to the calling administrative operation.
 func normalizeProviderExtraPatch(updates map[string]any) (map[string]any, error) {
 	if err := validateResponsesWSConnectionModePatch(updates); err != nil {
+		return updates, err
+	}
+	if err := validateDeepSeekExtraPatch(updates); err != nil {
 		return updates, err
 	}
 	updates = SanitizedCodexFingerprintExtraUpdates(updates)

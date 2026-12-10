@@ -780,6 +780,21 @@
             />
           </SettingsSection>
 
+          <SettingsSection
+            v-if="provider.platform === 'deepseek' && provider.type === 'apikey'"
+            :title="t('admin.providers.sections.deepseek')"
+            data-provider-field="deepseek-user-id"
+          >
+            <SettingToggleRow
+              id="edit-provider-deepseek-user-id"
+              v-model="deepseekUserIdEnabled"
+              :label="t('admin.providers.deepseekUserId.title')"
+              :hint="t('admin.providers.deepseekUserId.hint')"
+              setting="deepseek_user_id_enabled"
+              testid="edit-provider-deepseek-user-id-toggle"
+            />
+          </SettingsSection>
+
           <!-- Grok custom addresses control request forwarding; authorization and refresh use their own endpoints. -->
           <SettingsSection
             v-if="provider.platform === 'grok' && provider.type === 'oauth'"
@@ -1285,6 +1300,7 @@ const {
   webSearchEmulationMode,
   claudeCodeOnlyEnabled,
   claudeCodeAllowedClients,
+  deepseekUserIdEnabled,
   editQuotaLimit,
   editQuotaDailyLimit,
   editQuotaWeeklyLimit,

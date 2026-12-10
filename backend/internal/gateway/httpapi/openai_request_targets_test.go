@@ -8,15 +8,19 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
+	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
-// Raw Chat finalizes headers immediately before its transport sends the
-// request. A recording transport captures that point so the fixture can compare
-// the caller's OpenCode conversation ID with a conflicting provider override on
-// the trusted origin.
+// openai_request_targets_test.go verifies Chat and native Anthropic request
+// target preparation, header finalization, developer-role normalization, and
+// DeepSeek per-user digest injection. Raw Chat finalizes headers immediately
+// before its transport sends the request, so recording transports capture final
+// wire headers and body bytes across OpenCode, OpenAI, and DeepSeek providers.
 
 // openCodeSessionHTTPUpstream records the outgoing Chat request and returns
 // empty JSON.
@@ -122,4 +126,69 @@ func TestSendChat_NormalizesDeepSeekDeveloperMessages(t *testing.T) {
 			require.Equal(t, body, string(requestBody))
 		})
 	}
+}
+
+// TestOpenAIRequests_DeepSeekChatAndAnthropicUserIDSwitch sends authenticated
+// Chat and native Anthropic Messages payloads through SendChat and
+// BuildAnthropic with default-on and explicitly disabled DeepSeek providers.
+// Enabled DeepSeek requests must inject user_id on Chat and metadata.user_id on
+// Messages, while disabled DeepSeek and OpenAI targets preserve original bytes.
+func TestOpenAIRequests_DeepSeekChatAndAnthropicUserIDSwitch(t *testing.T) {
+	hashKey := apikey.DeriveHeaderIdentityHashKey("targets-deepseek-user-id-secret")
+	groupID := int64(33)
+	access := apikey.NewTaskAccessSnapshot(71, 902, &groupID, hashKey)
+	authCtx := apikey.WithAccessSnapshot(t.Context(), access)
+
+	upstream := &auxiliaryHTTPRecorder{resp: &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       io.NopCloser(strings.NewReader("")),
+	}}
+	svc := newResponsesFixture(responsesFixtureInputs{options: protocolHTTPOptions(), transport: upstream})
+
+	dsDefault := adaptiveProtocolTestProvider(capability.PlatformDeepseek, nil)
+	dsDefault.Record.ID = 3729
+	wantDigest := access.ScopedIdentityHash(3729, "user", 71)
+	require.Len(t, wantDigest, 32)
+
+	chatBody := []byte(`{"model":"deepseek-flash","messages":[{"role":"user","content":"hi"}]}`)
+	c := adaptiveProtocolTestContext("/v1/chat/completions", chatBody)
+	resp, err := svc.Requests.SendChat(
+		authCtx, c, dsDefault, "https://api.deepseek.com/chat/completions",
+		chatBody, false, "ds-token", "", "",
+	)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, wantDigest, gjson.GetBytes(upstream.lastBody, "user_id").String())
+
+	// Verify fallback to c.Request.Context() when a background ctx is supplied.
+	cWithAuth := adaptiveProtocolTestContext("/v1/messages", nil)
+	cWithAuth.Request = cWithAuth.Request.WithContext(authCtx)
+	msgBody := []byte(`{"model":"deepseek-flash","max_tokens":128,"metadata":{"user_id":"{\"device_id\":\"cc\"}"},"messages":[{"role":"user","content":"hi"}]}`)
+	req, preparedMsg, err := svc.Requests.BuildAnthropic(
+		context.Background(), cWithAuth, dsDefault, msgBody, "ds-token", "https://api.deepseek.com/anthropic/v1/messages",
+	)
+	require.NoError(t, err)
+	sentMsg, err := io.ReadAll(req.Body)
+	require.NoError(t, err)
+	require.Equal(t, sentMsg, preparedMsg)
+	require.Equal(t, wantDigest, gjson.GetBytes(sentMsg, "metadata.user_id").String())
+
+	// Turning deepseek_user_id_enabled off preserves caller payloads verbatim.
+	dsDisabled := adaptiveProtocolTestProvider(capability.PlatformDeepseek, nil)
+	dsDisabled.Record.ID = 3729
+	dsDisabled.Record.Extra = map[string]any{providercore.DeepSeekUserIDEnabledExtraKey: false}
+
+	resp, err = svc.Requests.SendChat(
+		authCtx, c, dsDisabled, "https://api.deepseek.com/chat/completions",
+		chatBody, false, "ds-token", "", "",
+	)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.False(t, gjson.GetBytes(upstream.lastBody, "user_id").Exists())
+
+	_, disabledMsg, err := svc.Requests.BuildAnthropic(
+		authCtx, cWithAuth, dsDisabled, msgBody, "ds-token", "https://api.deepseek.com/anthropic/v1/messages",
+	)
+	require.NoError(t, err)
+	require.Equal(t, `{"device_id":"cc"}`, gjson.GetBytes(disabledMsg, "metadata.user_id").String())
 }

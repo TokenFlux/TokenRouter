@@ -181,12 +181,13 @@ func buildExtraFieldPolicyEntries() []extraFieldPolicyEntry {
 		{key: "base_rpm", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
 		{key: "rpm_strategy", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
 		{key: "rpm_sticky_buffer", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
-		// Privacy, overages, protocol, transport, client surface, and image policy switches.
+		// Privacy, overages, user isolation, protocol, transport, client surface, and image policy switches.
 		{key: "privacy_mode", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
 		{key: ClaudeCodeOnlyExtraKey, policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
 		{key: ClaudeCodeAllowedClientsExtraKey, policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
 		{key: "allow_overages", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
 		{key: "images_gif_enabled", policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
+		{key: DeepSeekUserIDEnabledExtraKey, policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
 		{key: ResponsesWSConnectionModeKey, policy: ExtraFieldPolicy{IncludeInSchedulerMeta: true}},
 		{key: "openai_oauth_responses_websockets_v2_enabled", policy: ExtraFieldPolicy{}},
 		{key: "openai_apikey_responses_websockets_v2_enabled", policy: ExtraFieldPolicy{}},

@@ -23,6 +23,7 @@ import {
   buildGrokOAuthCreateExtra,
   buildOpenAICreateExtra,
   withClaudeCodeClientRestrictionExtra,
+  withDeepSeekUserIdExtra,
   withUpstreamRequestIdHeader,
 } from '../providerFormExtra'
 
@@ -465,6 +466,53 @@ describe('provider form model representations', () => {
     expect(defaultPatch.extra).toMatchObject({
       claude_code_only: true,
       claude_code_allowed_clients: ['cli'],
+    })
+  })
+
+  // DeepSeek API Key providers default deepseek_user_id_enabled to true when omitted,
+  // hydrate explicit false values, and serialize both boolean states across create and edit.
+  // Non-DeepSeek creation helpers must strip deepseek_user_id_enabled so switched drafts never leak it.
+  it('hydrates and serializes DeepSeek user_id isolation defaults and explicit opt-outs', () => {
+    expect(withDeepSeekUserIdExtra(undefined, true, true)).toEqual({
+      deepseek_user_id_enabled: true,
+    })
+    expect(withDeepSeekUserIdExtra({ keep: 1 }, true, false)).toEqual({
+      keep: 1,
+      deepseek_user_id_enabled: false,
+    })
+    expect(
+      withDeepSeekUserIdExtra({ deepseek_user_id_enabled: false }, false, false),
+    ).toBeUndefined()
+
+    const unconfigured = provider({
+      platform: 'deepseek',
+      type: 'apikey',
+      credentials: { base_url: 'https://api.deepseek.com' },
+    })
+    const draft = createProviderEditDraft()
+    hydrateProviderEditDraft(draft, unconfigured, { loadFromExtra: vi.fn(), reset: vi.fn() })
+    expect(draft.deepseekUserIdEnabled.value).toBe(true)
+
+    draft.deepseekUserIdEnabled.value = false
+    const disablePatch: ProviderEditPatch = buildProviderBasePatch(draft)
+    applyProviderExtraPatch(draft, unconfigured, disablePatch, vi.fn())
+    expect(disablePatch.extra).toMatchObject({ deepseek_user_id_enabled: false })
+
+    const storedDisabled = provider({
+      platform: 'deepseek',
+      type: 'apikey',
+      credentials: { base_url: 'https://api.deepseek.com' },
+      extra: { deepseek_user_id_enabled: false, upstream_request_id_header: 'x-ds-trace-id' },
+    })
+    hydrateProviderEditDraft(draft, storedDisabled, { loadFromExtra: vi.fn(), reset: vi.fn() })
+    expect(draft.deepseekUserIdEnabled.value).toBe(false)
+
+    draft.deepseekUserIdEnabled.value = true
+    const reenablePatch: ProviderEditPatch = buildProviderBasePatch(draft)
+    applyProviderExtraPatch(draft, storedDisabled, reenablePatch, vi.fn())
+    expect(reenablePatch.extra).toMatchObject({
+      deepseek_user_id_enabled: true,
+      upstream_request_id_header: 'x-ds-trace-id',
     })
   })
 })

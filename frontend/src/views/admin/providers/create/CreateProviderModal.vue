@@ -1281,6 +1281,21 @@
             />
           </SettingsSection>
 
+          <SettingsSection
+            v-if="form.platform === 'deepseek' && form.type === 'apikey'"
+            :title="t('admin.providers.sections.deepseek')"
+            data-provider-field="deepseek-user-id"
+          >
+            <SettingToggleRow
+              id="create-provider-deepseek-user-id"
+              v-model="deepseekUserIdEnabled"
+              :label="t('admin.providers.deepseekUserId.title')"
+              :hint="t('admin.providers.deepseekUserId.hint')"
+              setting="deepseek_user_id_enabled"
+              testid="create-provider-deepseek-user-id-toggle"
+            />
+          </SettingsSection>
+
           <!-- Grok custom URLs control request forwarding; authorization and refresh retain their own endpoints. -->
           <SettingsSection
             v-if="form.platform === 'grok' && isOAuthFlow"
@@ -1827,6 +1842,7 @@ import {
   buildAntigravityCreateExtra,
   buildGrokOAuthCreateExtra,
   withClaudeCodeClientRestrictionExtra,
+  withDeepSeekUserIdExtra,
   withUpstreamRequestIdHeader as applyUpstreamRequestIdHeader,
 } from '../form-model/providerFormExtra'
 import {
@@ -2076,6 +2092,7 @@ const {
   webSearchEmulationMode,
   claudeCodeOnlyEnabled,
   claudeCodeAllowedClients,
+  deepseekUserIdEnabled,
   editQuotaLimit,
   editQuotaDailyLimit,
   editQuotaWeeklyLimit,
@@ -3200,6 +3217,11 @@ async function createProtocolProvider(payload: CreateProviderRequest) {
     claudeRestrictionSupported,
     claudeCodeOnlyEnabled.value,
     claudeCodeAllowedClients.value,
+  )
+  payload.extra = withDeepSeekUserIdExtra(
+    payload.extra as Record<string, unknown> | undefined,
+    payload.platform === 'deepseek' && payload.type === 'apikey',
+    deepseekUserIdEnabled.value,
   )
   if (payload.platform === 'openai' && payload.type === 'apikey') {
     Object.assign(payload.credentials, imageModes.value)

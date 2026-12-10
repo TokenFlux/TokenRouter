@@ -22,10 +22,11 @@ import (
 )
 
 // execution_headers_test.go verifies request-context variable extraction, team
-// versus personal identity separation, synthetic OAuth email suppression, and
-// fallback group precedence on gateway execution targets. Test cases cover
-// pre-redirect client models, effort-scoped provider mappings, and per-provider
-// HMAC isolation without external storage dependencies.
+// versus personal identity separation, synthetic OAuth email suppression,
+// fallback group precedence, and DeepSeek per-user digest injection on gateway
+// execution targets. Test cases cover pre-redirect client models, effort-scoped
+// provider mappings, and per-provider HMAC isolation without external storage
+// dependencies.
 
 // TestApplyExecutionHeadersPopulatesTeamAndRoutingVariables builds a team-key
 // context with a fallback group, route plan, client IP, and telemetry request
@@ -267,4 +268,82 @@ func TestBuildExecutionHeaderVarsPreservesPreRedirectClientModelAndEffortMapping
 	vars := BuildExecutionHeaderVars(ctx, target, "")
 	require.Equal(t, "vip/my-alias", vars[egress.HeaderVarModelRequest])
 	require.Equal(t, "gpt-5-high-tier", vars[egress.HeaderVarModelUpstream])
+}
+
+// TestApplyDeepSeekOutboundUserIDInjectsScopedDigestAndRespectsSwitch exercises
+// ResolveDeepSeekUserID and ApplyDeepSeekOutboundUserID across Chat, Messages,
+// and Responses payloads with default-on, explicit true, explicit false, team
+// member versus payer separation, provider ID scoping, and unauthenticated
+// probe contexts. Enabled DeepSeek targets must write a 32-hex acting-user
+// digest overwriting client identifiers while disabled targets, non-DeepSeek
+// platforms, and unauthenticated probes leave request bytes untouched.
+func TestApplyDeepSeekOutboundUserIDInjectsScopedDigestAndRespectsSwitch(t *testing.T) {
+	hashKey := apikey.DeriveHeaderIdentityHashKey("deepseek-user-id-test-jwt-secret!!")
+	groupID := int64(33)
+
+	access := apikey.NewTaskAccessSnapshot(88, 501, &groupID, hashKey)
+	access.OwnerUserID = 11
+	access.PayerUserID = 11
+	access.ActorUserID = 88
+	ctx := apikey.WithAccessSnapshot(context.Background(), access)
+
+	providerA := NewExecutionProvider(&providercore.Record{
+		ID:       3729,
+		Name:     "deepseek-primary",
+		Platform: capability.PlatformDeepseek,
+		Type:     capability.ProviderTypeAPIKey,
+	})
+	providerB := NewExecutionProvider(&providercore.Record{
+		ID:       3730,
+		Name:     "deepseek-secondary",
+		Platform: capability.PlatformDeepseek,
+		Type:     capability.ProviderTypeAPIKey,
+		Extra:    map[string]any{providercore.DeepSeekUserIDEnabledExtraKey: true},
+	})
+	disabledProvider := NewExecutionProvider(&providercore.Record{
+		ID:       3729,
+		Name:     "deepseek-disabled",
+		Platform: capability.PlatformDeepseek,
+		Type:     capability.ProviderTypeAPIKey,
+		Extra:    map[string]any{providercore.DeepSeekUserIDEnabledExtraKey: false},
+	})
+	openAIProvider := NewExecutionProvider(&providercore.Record{
+		ID:       3729,
+		Name:     "openai-relay",
+		Platform: capability.PlatformOpenAI,
+		Type:     capability.ProviderTypeAPIKey,
+	})
+
+	wantA := access.ScopedIdentityHash(3729, "user", 88)
+	wantB := access.ScopedIdentityHash(3730, "user", 88)
+	require.Len(t, wantA, 32)
+	require.NotEqual(t, wantA, wantB)
+	require.NotEqual(t, wantA, access.ScopedIdentityHash(3729, "user", 11))
+
+	require.Equal(t, wantA, ResolveDeepSeekUserID(ctx, providerA))
+	require.Equal(t, wantB, ResolveDeepSeekUserID(ctx, providerB))
+	require.Empty(t, ResolveDeepSeekUserID(ctx, disabledProvider))
+	require.Empty(t, ResolveDeepSeekUserID(ctx, openAIProvider))
+	require.Empty(t, ResolveDeepSeekUserID(context.Background(), providerA))
+
+	chatIn := []byte(`{"model":"deepseek-flash","messages":[{"role":"user","content":"hi"}],"user_id":"spoofed"}`)
+	chatOut := ApplyDeepSeekOutboundUserID(ctx, providerA, chatIn, protocol.ProtocolOpenAIChatCompletions)
+	require.Contains(t, string(chatOut), `"user_id":"`+wantA+`"`)
+	require.NotContains(t, string(chatOut), "spoofed")
+	require.Equal(t, chatIn, ApplyDeepSeekOutboundUserID(ctx, disabledProvider, chatIn, protocol.ProtocolOpenAIChatCompletions))
+	require.Equal(t, chatIn, ApplyDeepSeekOutboundUserID(context.Background(), providerA, chatIn, protocol.ProtocolOpenAIChatCompletions))
+
+	msgIn := []byte(`{"model":"deepseek-flash","max_tokens":256,"metadata":{"user_id":"{\"device_id\":\"raw\"}","trace":"keep"},"messages":[{"role":"user","content":"hi"}]}`)
+	msgOut := ApplyDeepSeekOutboundUserID(ctx, providerA, msgIn, protocol.ProtocolAnthropicMessages)
+	require.Contains(t, string(msgOut), `"user_id":"`+wantA+`"`)
+	require.Contains(t, string(msgOut), `"trace":"keep"`)
+	require.NotContains(t, string(msgOut), "device_id")
+	require.Equal(t, msgIn, ApplyDeepSeekOutboundUserID(ctx, disabledProvider, msgIn, protocol.ProtocolAnthropicMessages))
+
+	respIn := []byte(`{"model":"deepseek-flash","input":"hi","user":"caller-user"}`)
+	respOut := ApplyDeepSeekOutboundUserID(ctx, providerB, respIn, protocol.ProtocolOpenAIResponses)
+	require.Contains(t, string(respOut), `"user":"`+wantB+`"`)
+	require.NotContains(t, string(respOut), "caller-user")
+	require.Equal(t, respIn, ApplyDeepSeekOutboundUserID(ctx, openAIProvider, respIn, protocol.ProtocolOpenAIResponses))
+	require.Equal(t, respIn, ApplyDeepSeekOutboundUserID(ctx, providerA, respIn, protocol.ProtocolGeminiGenerateContent))
 }

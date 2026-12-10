@@ -1598,6 +1598,54 @@ describe('BulkEditProviderModal', () => {
     expect(openAIWrapper.find('#bulk-edit-claude-code-restriction-enabled').exists()).toBe(false)
     openAIWrapper.unmount()
   })
+
+  // Bulk editing DeepSeek API Key providers exposes the default-on user_id isolation control
+  // while mixed or non-DeepSeek selections omit it. Enabling the apply checkbox must submit
+  // deepseek_user_id_enabled as true by default or false after toggling the switch off.
+  it('shows and submits DeepSeek user_id isolation only for DeepSeek API Key selections', async () => {
+    const mixedWrapper = mountModal({
+      selectedPlatforms: ['deepseek', 'kimi'],
+      selectedTypes: ['apikey'],
+    })
+    await flushPromises()
+    expect(mixedWrapper.find('[data-testid="bulk-edit-deepseek-user-id-apply"]').exists()).toBe(
+      false,
+    )
+    mixedWrapper.unmount()
+
+    vi.mocked(adminAPI.providers.bulkUpdate).mockClear()
+    const dsWrapper = mountModal({
+      selectedPlatforms: ['deepseek'],
+      selectedTypes: ['apikey'],
+    })
+    await flushPromises()
+    await dsWrapper.get('[data-testid="bulk-edit-deepseek-user-id-apply"]').setValue(true)
+    await dsWrapper.get('#bulk-edit-provider-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.providers.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: {
+        deepseek_user_id_enabled: true,
+      },
+    })
+    dsWrapper.unmount()
+
+    vi.mocked(adminAPI.providers.bulkUpdate).mockClear()
+    const disableWrapper = mountModal({
+      selectedPlatforms: ['deepseek'],
+      selectedTypes: ['apikey'],
+    })
+    await flushPromises()
+    await disableWrapper.get('[data-testid="bulk-edit-deepseek-user-id-apply"]').setValue(true)
+    await disableWrapper.get('[data-testid="bulk-edit-deepseek-user-id-toggle"]').trigger('click')
+    await disableWrapper.get('#bulk-edit-provider-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(adminAPI.providers.bulkUpdate).toHaveBeenCalledWith([1, 2], {
+      extra: {
+        deepseek_user_id_enabled: false,
+      },
+    })
+    disableWrapper.unmount()
+  })
 })
 
 useProtocolCatalogFixture()

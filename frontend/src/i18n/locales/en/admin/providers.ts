@@ -37,6 +37,7 @@ export default {
       scheduling: 'Scheduling',
       autoPause: 'Auto-pause & interception',
       requestHeaders: 'Request ID',
+      deepseek: 'DeepSeek forwarding',
       grok: 'Grok forwarding',
       openaiCompatibility: 'OpenAI compatibility',
       openaiClient: 'OpenAI clients',
@@ -873,6 +874,10 @@ export default {
       bulkDisableHint: 'When turned off, selected providers will accept requests from all clients.',
       clientsRequired:
         'Select at least one client type when provider Claude Code restriction is enabled',
+    },
+    deepseekUserId: {
+      title: 'Send end-user isolation ID (user_id)',
+      hint: 'Sends a 32-character provider-scoped anonymous user hash (no PII) as user_id on Chat, metadata.user_id on Anthropic Messages, and user on Responses for content safety, KV cache, and per-user concurrency isolation.',
     },
     claudeConsole: 'Claude Console',
     bedrockLabel: 'AWS Bedrock',

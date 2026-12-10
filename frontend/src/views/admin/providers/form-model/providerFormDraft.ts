@@ -52,6 +52,10 @@ export const PROVIDER_SCHEDULING_THRESHOLD_CREDENTIAL_KEY = 'provider_scheduling
 export const CLAUDE_CODE_ONLY_EXTRA_KEY = 'claude_code_only'
 export const CLAUDE_CODE_ALLOWED_CLIENTS_EXTRA_KEY = 'claude_code_allowed_clients'
 
+// DEEPSEEK_USER_ID_ENABLED_EXTRA_KEY identifies the per-provider DeepSeek
+// end-user digest injection switch stored in provider Extra (enabled when omitted).
+export const DEEPSEEK_USER_ID_ENABLED_EXTRA_KEY = 'deepseek_user_id_enabled'
+
 // supportsClaudeCodeClientRestriction reports whether a provider with the given
 // platform, credential type, and effective upstream protocols can enforce
 // official Claude Code client filtering.
@@ -219,6 +223,7 @@ export function createProviderFormDraft(mode: ProviderFormMode = 'edit') {
     webSearchEmulationMode: ref('default'), // Provider web search override.
     claudeCodeOnlyEnabled: ref(false), // Official Claude Code client restriction switch.
     claudeCodeAllowedClients: ref<ClaudeCodeClientType[]>([...ALL_CLAUDE_CODE_CLIENT_TYPES]), // Permitted official Claude Code client surfaces.
+    deepseekUserIdEnabled: ref(true), // Missing settings enable DeepSeek per-user digest injection.
     editQuotaLimit: ref<number | null>(null), // Total quota limit USD.
     editQuotaDailyLimit: ref<number | null>(null), // Daily quota limit USD.
     editQuotaWeeklyLimit: ref<number | null>(null), // Weekly quota limit USD.
@@ -411,6 +416,7 @@ export function resetPlatformScopedDraft(
   draft.upstreamRequestIdHeader.value = ''
   draft.claudeCodeOnlyEnabled.value = false
   draft.claudeCodeAllowedClients.value = [...ALL_CLAUDE_CODE_CLIENT_TYPES]
+  draft.deepseekUserIdEnabled.value = true
   draft.grokOAuthCustomBaseUrlEnabled.value = false
   draft.grokOAuthBaseUrl.value = ''
   draft.grokClientToolCacheEnabled.value = true
@@ -418,8 +424,10 @@ export function resetPlatformScopedDraft(
   resetQuotaNotify?.()
 }
 
-// resetProviderFormDraft restores every ref and reactive field on a create dialog
-// draft to its initial state when the dialog closes.
+// resetProviderFormDraft restores every ref and reactive field on a dialog
+// draft to its initial state when closing. Creation mode restores concurrency
+// ten and enabled expiry auto-pause, edit mode restores unit concurrency, and
+// an optional resetQuotaNotify callback clears companion notification state.
 export function resetProviderFormDraft(
   draft: ProviderFormDraft,
   mode: ProviderFormMode = 'create',
@@ -471,6 +479,7 @@ export function resetProviderFormDraft(
   draft.webSearchEmulationMode.value = 'default'
   draft.claudeCodeOnlyEnabled.value = false
   draft.claudeCodeAllowedClients.value = [...ALL_CLAUDE_CODE_CLIENT_TYPES]
+  draft.deepseekUserIdEnabled.value = true
   resetAnthropicOAuthControlDraft(draft)
   resetPlatformScopedDraft(draft, 'anthropic', resetQuotaNotify)
   draft.form.concurrency = mode === 'create' ? 10 : 1

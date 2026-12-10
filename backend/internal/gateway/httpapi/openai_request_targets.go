@@ -26,8 +26,9 @@ import (
 // Protocol targets follow the selected provider's configured base and
 // credentials. Raw Chat has a Grok-specific route, native Anthropic uses its
 // protocol base, and images choose generation or edit endpoints; each request
-// path applies the matching body attributes and outgoing transport policy.
-// Chat uses the selected provider's body policy for each outgoing attempt.
+// path applies the matching body attributes, DeepSeek per-user isolation
+// digests, and outgoing transport policy. Chat uses the selected provider's
+// body policy for each outgoing attempt.
 
 // ChatURL builds a validated Chat Completions URL for a non-Grok provider. An
 // empty protocol base uses https://api.openai.com. The endpoint helper handles
@@ -72,10 +73,11 @@ func (s *OpenAIRequests) ChatFallbackTarget(ctx context.Context, provider *gatew
 }
 
 // SendChat prepares and sends Chat input using the selected provider's
-// transport. It applies model attributes and then the provider's Chat body
-// policy. Preparation errors return before sending. The upstream sender
-// detaches its request context through DetachUpstreamContext, and callers read
-// and close any returned response body.
+// transport. It applies model attributes, the provider's Chat body policy,
+// effort stripping, and enabled DeepSeek user_id injection. Preparation errors
+// return before sending. The upstream sender detaches its request context
+// through DetachUpstreamContext, and callers read and close any returned
+// response body.
 //
 // Transport preparation resolves TLS routing when a match was not supplied,
 // applies platform user-agent and Grok cache headers, then finalizes provider
@@ -103,6 +105,7 @@ func (s *OpenAIRequests) SendChat(
 		return nil, err
 	}
 	body = stripOpenAIWireEffortIfMatched(ctx, c, provider, body, protocol.ProtocolOpenAIChatCompletions)
+	body = applyDeepSeekOutboundUserID(ctx, c, provider, body, protocol.ProtocolOpenAIChatCompletions)
 	wireModel, _ := readOpenAIRoutingBodyFields(body)
 	return openai.SendChatRequest(ctx, body, openai.CCRequestOptions{
 		URL: targetURL, Token: bearerToken, Stream: stream, Headers: c.Request.Header,
@@ -156,8 +159,9 @@ func (s *OpenAIRequests) AnthropicURL(provider *gatewayprovider.ExecutionProvide
 }
 
 // BuildAnthropic constructs native Messages input with provider authentication
-// and header policy. It applies model attributes before forwarding the inbound
-// headers, if present. The returned body reflects beta sanitization used by the
+// and header policy. It applies model attributes, effort stripping, and enabled
+// DeepSeek metadata.user_id injection before forwarding the inbound headers, if
+// present. The returned body reflects beta sanitization used by the
 // constructed request; callers retain both for the exchange and response
 // processing.
 func (s *OpenAIRequests) BuildAnthropic(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, body []byte, apiKey, targetURL string) (*http.Request, []byte, error) {
@@ -167,6 +171,7 @@ func (s *OpenAIRequests) BuildAnthropic(ctx context.Context, c *gin.Context, pro
 		return nil, nil, err
 	}
 	body = stripOpenAIWireEffortIfMatched(ctx, c, provider, body, protocol.ProtocolAnthropicMessages)
+	body = applyDeepSeekOutboundUserID(ctx, c, provider, body, protocol.ProtocolAnthropicMessages)
 	wireModel, _ := readOpenAIRoutingBodyFields(body)
 	var headers http.Header
 	if c != nil && c.Request != nil {

@@ -33,6 +33,7 @@ import {
 import {
   CLAUDE_CODE_ALLOWED_CLIENTS_EXTRA_KEY,
   CLAUDE_CODE_ONLY_EXTRA_KEY,
+  DEEPSEEK_USER_ID_ENABLED_EXTRA_KEY,
   GROK_CLIENT_TOOL_CACHE_EXTRA_KEY,
   supportsClaudeCodeClientRestriction,
   type ProviderFormDraft,
@@ -50,9 +51,10 @@ import {
 // create and edit dialogs persist consistent Extra payloads.
 //
 // Creation builders omit disabled defaults while retaining explicit capability
-// booleans such as disabled GIF generation, disabled Grok tool caching, and
-// API-key continuation support. Edit patchers merge onto copied server Extra
-// objects so unowned runtime snapshots remain intact across unrelated saves.
+// booleans such as disabled GIF generation, disabled Grok tool caching,
+// DeepSeek user-ID isolation, and API-key continuation support. Edit patchers
+// merge onto copied server Extra objects so unowned runtime snapshots remain
+// intact across unrelated saves.
 
 // OpenAICreateExtraDraft contains the policy inputs consumed by buildOpenAICreateExtra.
 export interface OpenAICreateExtraDraft {
@@ -464,7 +466,33 @@ export function withClaudeCodeClientRestrictionExtra(
   return Object.keys(next).length > 0 ? next : undefined
 }
 
-// applyProviderExtraPatch merges platform options into a validated provider update.
+// withDeepSeekUserIdExtra writes deepseek_user_id_enabled onto an optional
+// provider Extra payload for DeepSeek API Key creation and strips the key on
+// unsupported platforms so switched create-dialog drafts cannot leak it.
+export function withDeepSeekUserIdExtra(
+  extra: Record<string, unknown> | undefined,
+  supported: boolean,
+  enabled: boolean,
+): Record<string, unknown> | undefined {
+  if (!supported) {
+    if (!extra || !(DEEPSEEK_USER_ID_ENABLED_EXTRA_KEY in extra)) {
+      return extra
+    }
+    const cleaned: Record<string, unknown> = { ...extra }
+    delete cleaned[DEEPSEEK_USER_ID_ENABLED_EXTRA_KEY]
+    return Object.keys(cleaned).length > 0 ? cleaned : undefined
+  }
+  return {
+    ...(extra || {}),
+    [DEEPSEEK_USER_ID_ENABLED_EXTRA_KEY]: enabled,
+  }
+}
+
+// applyProviderExtraPatch merges changed platform options onto a copied
+// provider Extra object inside updatePayload. Unchanged drafts leave
+// updatePayload.extra omitted unless a platform requires explicit capability
+// retention, while modified sections delegate quota notification fields to
+// writeQuotaNotifyToExtra and preserve unowned server metadata keys.
 export function applyProviderExtraPatch(
   draft: ProviderFormDraft,
   provider: Provider,
@@ -485,6 +513,7 @@ export function applyProviderExtraPatch(
     upstreamRequestIdHeader,
     claudeCodeOnlyEnabled,
     claudeCodeAllowedClients,
+    deepseekUserIdEnabled,
     allowOverages,
     tlsFingerprintEnabled,
     tlsFingerprintProfileId,
@@ -881,5 +910,25 @@ export function applyProviderExtraPatch(
       claudeCodeAllowedClients.value,
     )
     updatePayload.extra = newExtra
+  }
+
+  if (provider.platform === 'deepseek' && provider.type === 'apikey') {
+    const storedDeepSeekUserIdEnabled =
+      persistedExtra?.[DEEPSEEK_USER_ID_ENABLED_EXTRA_KEY] !== false
+    const hasExplicitStoredValue =
+      typeof persistedExtra?.[DEEPSEEK_USER_ID_ENABLED_EXTRA_KEY] === 'boolean'
+    if (
+      deepseekUserIdEnabled.value !== storedDeepSeekUserIdEnabled ||
+      !hasExplicitStoredValue ||
+      updatePayload.extra
+    ) {
+      const currentExtra = (updatePayload.extra as Record<string, unknown>) || persistedExtra || {}
+      // Persist both boolean states explicitly so re-enabling after a stored
+      // false replaces the preserved opt-out on partial server Extra updates.
+      updatePayload.extra = {
+        ...currentExtra,
+        [DEEPSEEK_USER_ID_ENABLED_EXTRA_KEY]: deepseekUserIdEnabled.value,
+      }
+    }
   }
 }

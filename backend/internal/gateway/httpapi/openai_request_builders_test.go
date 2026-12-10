@@ -870,3 +870,58 @@ func TestBuildImageResponsesUsesWorkerIdentity(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(9), gjson.GetBytes(body, "tools.0.frame_count").Int())
 }
+
+// TestOpenAIRequests_DeepSeekResponsesUserSwitch builds ordinary and
+// passthrough Responses requests against default-enabled and explicitly
+// disabled DeepSeek API Key targets. Enabled targets must write the scoped
+// acting-user digest into top-level user while disabled targets retain the
+// caller's original payload.
+func TestOpenAIRequests_DeepSeekResponsesUserSwitch(t *testing.T) {
+	hashKey := apikey.DeriveHeaderIdentityHashKey("builders-deepseek-user-id-secret")
+	groupID := int64(33)
+	access := apikey.NewTaskAccessSnapshot(64, 703, &groupID, hashKey)
+	authCtx := apikey.WithAccessSnapshot(t.Context(), access)
+	wantDigest := access.ScopedIdentityHash(3729, "user", 64)
+	require.Len(t, wantDigest, 32)
+
+	svc := newResponsesFixture(responsesFixtureInputs{options: protocolHTTPOptions()})
+	rawBody := []byte(`{"model":"deepseek-flash","input":"hello"}`)
+
+	for _, passthrough := range []bool{false, true} {
+		name := "ordinary"
+		if passthrough {
+			name = "passthrough"
+		}
+		t.Run(name, func(t *testing.T) {
+			dsEnabled := adaptiveProtocolTestProvider(capability.PlatformDeepseek, nil)
+			dsEnabled.Record.ID = 3729
+			c := adaptiveProtocolTestContext("/v1/responses", rawBody)
+
+			var req *http.Request
+			var err error
+			if passthrough {
+				req, err = svc.Requests.BuildPassthrough(authCtx, c, dsEnabled, rawBody, "ds-token")
+			} else {
+				req, err = svc.Requests.Build(authCtx, c, dsEnabled, rawBody, "ds-token", false, "", false)
+			}
+			require.NoError(t, err)
+			out, err := io.ReadAll(req.Body)
+			require.NoError(t, err)
+			require.Equal(t, wantDigest, gjson.GetBytes(out, "user").String())
+
+			dsDisabled := adaptiveProtocolTestProvider(capability.PlatformDeepseek, nil)
+			dsDisabled.Record.ID = 3729
+			dsDisabled.Record.Extra = map[string]any{providercore.DeepSeekUserIDEnabledExtraKey: false}
+
+			if passthrough {
+				req, err = svc.Requests.BuildPassthrough(authCtx, c, dsDisabled, rawBody, "ds-token")
+			} else {
+				req, err = svc.Requests.Build(authCtx, c, dsDisabled, rawBody, "ds-token", false, "", false)
+			}
+			require.NoError(t, err)
+			out, err = io.ReadAll(req.Body)
+			require.NoError(t, err)
+			require.False(t, gjson.GetBytes(out, "user").Exists())
+		})
+	}
+}

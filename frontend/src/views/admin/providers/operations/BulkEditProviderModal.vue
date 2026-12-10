@@ -471,6 +471,24 @@
           </template>
 
           <BulkApplyField
+            v-if="allDeepSeekAPIKey"
+            id="bulk-edit-deepseek-user-id"
+            v-model="enableDeepSeekUserId"
+            :label="t('admin.providers.deepseekUserId.title')"
+            :hint="t('admin.providers.deepseekUserId.hint')"
+            apply-testid="bulk-edit-deepseek-user-id-apply"
+          >
+            <template #control>
+              <Toggle
+                id="bulk-edit-deepseek-user-id-toggle"
+                v-model="deepseekUserIdEnabled"
+                data-testid="bulk-edit-deepseek-user-id-toggle"
+                :aria-label="t('admin.providers.deepseekUserId.title')"
+              />
+            </template>
+          </BulkApplyField>
+
+          <BulkApplyField
             v-if="allOpenAIOAuth"
             id="bulk-edit-openai-flatten-namespaces"
             v-model="enableOpenAIFlattenNamespaces"
@@ -1024,6 +1042,19 @@ const allAnthropicOAuthOrSetupToken = computed(() => {
 })
 
 /**
+ * allDeepSeekAPIKey gates DeepSeek user_id isolation controls when the active
+ * selection or filter summary resolves exclusively to DeepSeek API Key providers.
+ */
+const allDeepSeekAPIKey = computed(() => {
+  return (
+    targetSelectedPlatforms.value.length === 1 &&
+    targetSelectedPlatforms.value[0] === 'deepseek' &&
+    targetSelectedTypes.value.length > 0 &&
+    targetSelectedTypes.value.every((t) => t === 'apikey')
+  )
+})
+
+/**
  * isTLSFingerprintCapableTarget identifies supported platform/authentication pairs for
  * fingerprint configuration in the bulk editor.
  */
@@ -1178,6 +1209,9 @@ const upstreamProtocols = ref<ProtocolID[] | undefined>(undefined)
 const enableClaudeCodeRestriction = ref(false)
 const claudeCodeOnlyEnabled = ref(false)
 const claudeCodeAllowedClients = ref<ClaudeCodeClientType[]>([...ALL_CLAUDE_CODE_CLIENT_TYPES])
+// DeepSeek user_id isolation bulk-apply checkbox and default-on target value.
+const enableDeepSeekUserId = ref(false)
+const deepseekUserIdEnabled = ref(true)
 watch(
   () => props.show,
   (visible) => {
@@ -1205,6 +1239,8 @@ watch(
     enableClaudeCodeRestriction.value = false
     claudeCodeOnlyEnabled.value = false
     claudeCodeAllowedClients.value = [...ALL_CLAUDE_CODE_CLIENT_TYPES]
+    enableDeepSeekUserId.value = false
+    deepseekUserIdEnabled.value = true
     imageModes.value = readImageStreamModes()
     applyImageModes.images_generations_mode = false
     applyImageModes.images_edits_mode = false
@@ -1794,6 +1830,11 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     }
   }
 
+  if (enableDeepSeekUserId.value && allDeepSeekAPIKey.value) {
+    const extra = ensureExtra()
+    extra.deepseek_user_id_enabled = deepseekUserIdEnabled.value
+  }
+
   if (enableResponsesWSConnectionMode.value) {
     const extra = ensureExtra()
     extra.responses_ws_connection_mode = openaiOAuthResponsesWebSocketV2Mode.value
@@ -1993,7 +2034,8 @@ const handleSubmit = async () => {
     enableOpenAINativeCompactionV2Mode.value ||
     enableOpenAICompactModelMapping.value ||
     enableRpmLimit.value ||
-    (enableClaudeCodeRestriction.value && allClaudeCodeRestrictionCapable.value)
+    (enableClaudeCodeRestriction.value && allClaudeCodeRestrictionCapable.value) ||
+    (enableDeepSeekUserId.value && allDeepSeekAPIKey.value)
 
   if (!hasAnyFieldEnabled) {
     appStore.showError(t('admin.providers.bulkEdit.noFieldsSelected'))
@@ -2122,6 +2164,8 @@ const resetBulkEditFormState = () => {
   enableClaudeCodeRestriction.value = false
   claudeCodeOnlyEnabled.value = false
   claudeCodeAllowedClients.value = [...ALL_CLAUDE_CODE_CLIENT_TYPES]
+  enableDeepSeekUserId.value = false
+  deepseekUserIdEnabled.value = true
   imageModes.value = readImageStreamModes()
   applyImageModes.images_generations_mode = false
   applyImageModes.images_edits_mode = false

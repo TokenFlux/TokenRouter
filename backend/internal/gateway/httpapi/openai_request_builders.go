@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	forward "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
@@ -23,8 +24,8 @@ import (
 // selected provider's protocol target before adding credentials and caller
 // metadata. Ordinary and passthrough requests share dynamic identity, session,
 // and header callbacks; the upstream builders apply them in order, while this
-// adapter applies model attributes and native Kimi, Zhipu, and DeepSeek
-// normalization.
+// adapter applies model attributes, DeepSeek per-user isolation digests, and
+// native Kimi, Zhipu, and DeepSeek normalization.
 
 // Target supplies deferred Responses URL selection for the current execution
 // provider. OAuth and eligible setup-token providers choose Codex; API-key
@@ -106,9 +107,9 @@ func (s *OpenAIRequests) responseOptions(ctx context.Context, c *gin.Context, pr
 
 // Build constructs an ordinary Responses request for the selected provider.
 // Model attribute preparation may fail before target construction. The
-// delegated builder records the selected endpoint, normalizes Kimi and DeepSeek
-// input, and applies request-specific headers using c and the supplied
-// execution context.
+// delegated builder records the selected endpoint, injects enabled DeepSeek
+// per-user digests on non-Compact routes, normalizes Kimi and DeepSeek input,
+// and applies request-specific headers using c and the supplied execution context.
 func (s *OpenAIRequests) Build(ctx context.Context, c *gin.Context, provider *gatewayprovider.ExecutionProvider, body []byte, token string, isStream bool, promptCacheKey string, isCodexCLI bool, routerMatch ...egress.TLSFingerprintRouterMatchResult) (*http.Request, error) {
 	var err error
 	body, err = s.applyModelAttributes(ctx, provider, body, "openai_responses")
@@ -116,6 +117,9 @@ func (s *OpenAIRequests) Build(ctx context.Context, c *gin.Context, provider *ga
 		return nil, err
 	}
 	body = stripOpenAIWireEffortIfMatched(ctx, c, provider, body, protocol.ProtocolOpenAIResponses)
+	if !IsOpenAIResponsesCompactPath(c) {
+		body = applyDeepSeekOutboundUserID(ctx, c, provider, body, protocol.ProtocolOpenAIResponses)
+	}
 	wireModel, _ := readOpenAIRoutingBodyFields(body)
 	return forward.BuildResponsesRequest(ctx, body, promptCacheKey, s.Target(c, provider, false), func(path string) { SetActualOpenAIUpstreamEndpoint(c, path) }, func(b []byte) []byte {
 		return forward.NormalizeStatelessResponsesBody(provider != nil && gatewayprovider.ExecutionProtocolTarget(provider).UsesStatelessResponses(), b)
@@ -125,10 +129,11 @@ func (s *OpenAIRequests) Build(ctx context.Context, c *gin.Context, provider *ga
 }
 
 // BuildPassthrough constructs a Responses request with the passthrough header
-// policy. It applies model attributes and Kimi and DeepSeek normalization
-// before the upstream builder. Absent inbound request headers become nil;
-// timeout forwarding uses startup permission, and user-agent selection receives
-// passthrough mode for the current provider.
+// policy. It applies model attributes, enabled DeepSeek per-user digests on
+// non-Compact routes, and Kimi and DeepSeek normalization before the upstream
+// builder. Absent inbound request headers become nil; timeout forwarding uses
+// startup permission, and user-agent selection receives passthrough mode for
+// the current provider.
 func (s *OpenAIRequests) BuildPassthrough(
 	ctx context.Context,
 	c *gin.Context,
@@ -143,6 +148,9 @@ func (s *OpenAIRequests) BuildPassthrough(
 		return nil, err
 	}
 	body = stripOpenAIWireEffortIfMatched(ctx, c, provider, body, protocol.ProtocolOpenAIResponses)
+	if !IsOpenAIResponsesCompactPath(c) {
+		body = applyDeepSeekOutboundUserID(ctx, c, provider, body, protocol.ProtocolOpenAIResponses)
+	}
 	wireModel, _ := readOpenAIRoutingBodyFields(body)
 	return forward.BuildPassthroughRequest(ctx, body, s.Target(c, provider, true), func(b []byte) []byte {
 		return forward.NormalizeStatelessResponsesBody(provider != nil && gatewayprovider.ExecutionProtocolTarget(provider).UsesStatelessResponses(), b)
@@ -198,6 +206,23 @@ func stripOpenAIWireEffortIfMatched(ctx context.Context, c *gin.Context, provide
 		return body
 	}
 	return requeststate.StripWireReasoningEffort(body, wireProtocol)
+}
+
+// applyDeepSeekOutboundUserID delegates DeepSeek per-user digest injection
+// using ctx, falling back to c.Request.Context() when ctx carries no
+// AccessSnapshot so detached or background-derived contexts still resolve the
+// authenticated request actor.
+func applyDeepSeekOutboundUserID(
+	ctx context.Context,
+	c *gin.Context,
+	provider *gatewayprovider.ExecutionProvider,
+	body []byte,
+	wireProtocol protocol.ProtocolID,
+) []byte {
+	if _, ok := apikey.AccessSnapshotFromContext(ctx); !ok && c != nil && c.Request != nil {
+		ctx = c.Request.Context()
+	}
+	return gatewayprovider.ApplyDeepSeekOutboundUserID(ctx, provider, body, wireProtocol)
 }
 
 // isOpenAIPassthroughAllowedRequestHeader reports whether a lowercase header

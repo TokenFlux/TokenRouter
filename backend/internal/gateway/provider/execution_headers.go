@@ -6,29 +6,34 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tidwall/sjson"
+
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/modeltrace"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 )
 
 // execution_headers.go extracts per-request template variables from gateway
-// contexts and applies rendered provider header overrides to outbound requests.
-// Outbound adapters run across HTTP text, passthrough, WebSocket handshakes,
-// media endpoints, standalone search, and asynchronous creative tasks, while
-// credential, group, and model state live in separate context snapshots.
-// BuildExecutionHeaderVars assembles one normalized variable table from those
-// in-memory snapshots without querying storage.
+// contexts, applies rendered provider header overrides, and injects DeepSeek
+// per-user isolation digests into outbound text payloads. Outbound adapters run
+// across HTTP text, passthrough, WebSocket handshakes, media endpoints,
+// standalone search, and asynchronous creative tasks, while credential, group,
+// and model state live in separate context snapshots. BuildExecutionHeaderVars
+// assembles one normalized variable table from those in-memory snapshots
+// without querying storage.
 //
 // Provider-scoped digests use the selected target's persistent ID rather than
 // the reduced protocol record, whose ID and Name fields are omitted. Acting
 // member profile fields stay distinct from team-owner payer fields on team
 // credentials, synthetic placeholder OAuth emails are suppressed, and disabled
-// override configurations return before reading request context values.
+// header overrides or DeepSeek user-ID settings return before reading request
+// context values.
 
 // WithClientModelIfAbsent records clientModel under telemetry.ClientModel when
 // ctx has no nonblank client model yet. Existing composite-key or redirect
@@ -113,6 +118,65 @@ func BindExecutionHeaderValueWithModel(ctx context.Context, value *ExecutionProv
 		vars := BuildExecutionHeaderVars(ctx, value, upstreamModel)
 		return provideradapter.HeaderOverrideValueWithVars(ExecutionProtocolRecord(value), vars, name)
 	}
+}
+
+// ResolveDeepSeekUserID returns the 32-character provider-scoped acting-user
+// HMAC digest for outbound DeepSeek text requests when per-user isolation is
+// enabled on value. Nil or disabled providers, nonpositive provider IDs, and
+// unauthenticated background probes without an AccessSnapshot return empty text.
+func ResolveDeepSeekUserID(ctx context.Context, value *ExecutionProvider) string {
+	if value == nil || value.Record.ID <= 0 || !value.View().IsDeepSeekUserIDEnabled() || ctx == nil {
+		return ""
+	}
+	access, ok := apikey.AccessSnapshotFromContext(ctx)
+	if !ok {
+		return ""
+	}
+	actorID := firstPositiveInt64(access.ActorUserID, access.PayerUserID, access.OwnerUserID)
+	if actorID <= 0 {
+		return ""
+	}
+	return access.ScopedIdentityHash(value.Record.ID, "user", actorID)
+}
+
+// ApplyDeepSeekOutboundUserID writes the authenticated acting-user digest into
+// body under the wire field recognized by DeepSeek for wireProtocol (top-level
+// user_id on Chat Completions, metadata.user_id on Anthropic Messages, and
+// top-level user on Responses). Disabled providers, unsupported wire protocols,
+// empty bodies, and unauthenticated probe contexts return body unchanged, while
+// enabled user requests overwrite client-supplied identifiers to preserve
+// per-user concurrency and KV-cache isolation.
+func ApplyDeepSeekOutboundUserID(
+	ctx context.Context,
+	value *ExecutionProvider,
+	body []byte,
+	wireProtocol protocol.ProtocolID,
+) []byte {
+	if len(body) == 0 {
+		return body
+	}
+	var path string
+	switch wireProtocol {
+	case protocol.ProtocolOpenAIChatCompletions:
+		path = "user_id"
+	case protocol.ProtocolAnthropicMessages:
+		path = "metadata.user_id"
+	case protocol.ProtocolOpenAIResponses:
+		path = "user"
+	default:
+		return body
+	}
+	userID := ResolveDeepSeekUserID(ctx, value)
+	if userID == "" {
+		return body
+	}
+	patched, err := sjson.SetBytes(body, path, userID)
+	if err != nil {
+		// Malformed or non-object request payloads retain their original bytes
+		// so downstream protocol handlers report the underlying syntax failure.
+		return body
+	}
+	return patched
 }
 
 // BuildExecutionHeaderVars collects available template variables from ctx,
