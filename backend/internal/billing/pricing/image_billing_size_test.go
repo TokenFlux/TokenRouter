@@ -102,6 +102,24 @@ func TestResolveImageBillingSize(t *testing.T) {
 			wantOutput:  "auto",
 			wantSource:  ImageSizeSourceInput,
 		},
+		{
+			name:          "explicit 512 input preserves true 512 output tier",
+			inputSize:     "512",
+			outputSizes:   []string{"512x512"},
+			wantBilling:   "512",
+			wantOutput:    "512x512",
+			wantSource:    ImageSizeSourceOutput,
+			wantBreakdown: map[string]int{"512": 1},
+		},
+		{
+			name:          "explicit 512 input promotes larger 1024 output to 1K",
+			inputSize:     "512",
+			outputSizes:   []string{"1024x1024"},
+			wantBilling:   "1K",
+			wantOutput:    "1024x1024",
+			wantSource:    ImageSizeSourceOutput,
+			wantBreakdown: map[string]int{"1K": 1},
+		},
 	}
 
 	for _, tt := range tests {

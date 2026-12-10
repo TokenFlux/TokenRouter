@@ -172,8 +172,11 @@ describe('creativePricingAndGeometry', () => {
     expect(formatPixelPresetLabel('1536x1024', true)).toBe('1536 × 1024 (3:2)')
     expect(classifyImageBillingTier('512')).toBe('512')
     expect(classifyImageBillingTier('1024x1024')).toBe('1K')
+    expect(classifyImageBillingTier('1200x1600')).toBe('2K')
     expect(classifyImageBillingTier('1536x1024')).toBe('2K')
     expect(classifyImageBillingTier('3840x2160')).toBe('4K')
+    expect(classifyImageBillingTier('auto')).toBe('2K')
+    expect(classifyImageBillingTier('')).toBe('2K')
   })
 
   /**

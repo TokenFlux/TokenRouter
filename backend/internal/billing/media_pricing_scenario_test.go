@@ -182,3 +182,40 @@ func TestContextRequestCardHasNoFixedImageQuote(t *testing.T) {
 // requestTestPrice returns separately allocated storage for a configured test
 // amount.
 func requestTestPrice(value float64) *float64 { return &value }
+
+// TestImageCardResolvesPixelDimensionsAndAuto verifies that an image-mode price
+// card with 1K, 2K, and 4K tiers resolves WxH pixel dimensions and auto through
+// ResolveImageUnitPrice without falling back to the card default or 1K tier.
+func TestImageCardResolvesPixelDimensionsAndAuto(t *testing.T) {
+	defaultPrice, oneK, twoK, fourK := 0.02, 0.04, 0.08, 0.16
+	calc := NewCalculator(defaultCatalogStub{entries: map[string]*pricing.CatalogModelPricing{
+		"gpt-image-2.5": {TokenPricingAbsent: true},
+	}}, CalculatorOptions{})
+	resolver := NewPriceResolver(mediaPriceCards{card: &ModelPricingEntry{
+		BillingMode:     pricing.BillingModeImage,
+		PerRequestPrice: &defaultPrice,
+		Intervals: []pricing.PricingInterval{
+			{TierLabel: "1K", PerRequestPrice: &oneK},
+			{TierLabel: "2K", PerRequestPrice: &twoK},
+			{TierLabel: "4K", PerRequestPrice: &fourK},
+		},
+	}}, calc, nil, nil)
+	groupID := int64(7)
+	input := PricingInput{Model: "gpt-image-2.5", GroupID: &groupID}
+
+	for _, tc := range []struct {
+		size string  // requested pixel dimensions or auto hint
+		want float64 // expected tier unit price USD
+	}{
+		{size: "1024x1024", want: oneK},
+		{size: "1200x1600", want: twoK},
+		{size: "3840x2160", want: fourK},
+		{size: "auto", want: twoK},
+		{size: "", want: twoK},
+		{size: "512", want: oneK},
+	} {
+		got, err := resolver.ResolveImageUnitPrice(context.Background(), input, tc.size)
+		require.NoError(t, err, "size=%q", tc.size)
+		require.InDelta(t, tc.want, got, 1e-12, "size=%q", tc.size)
+	}
+}

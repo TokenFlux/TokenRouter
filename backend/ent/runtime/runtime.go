@@ -883,22 +883,30 @@ func init() {
 	creativerunoutputDescFrameCount := creativerunoutputFields[0].Descriptor()
 	// creativerunoutput.DefaultFrameCount holds the default value on creation for the frame_count field.
 	creativerunoutput.DefaultFrameCount = creativerunoutputDescFrameCount.Default.(int)
+	// creativerunoutputDescWidth is the schema descriptor for width field.
+	creativerunoutputDescWidth := creativerunoutputFields[1].Descriptor()
+	// creativerunoutput.DefaultWidth holds the default value on creation for the width field.
+	creativerunoutput.DefaultWidth = creativerunoutputDescWidth.Default.(int)
+	// creativerunoutputDescHeight is the schema descriptor for height field.
+	creativerunoutputDescHeight := creativerunoutputFields[2].Descriptor()
+	// creativerunoutput.DefaultHeight holds the default value on creation for the height field.
+	creativerunoutput.DefaultHeight = creativerunoutputDescHeight.Default.(int)
 	// creativerunoutputDescRunID is the schema descriptor for run_id field.
-	creativerunoutputDescRunID := creativerunoutputFields[1].Descriptor()
+	creativerunoutputDescRunID := creativerunoutputFields[3].Descriptor()
 	// creativerunoutput.RunIDValidator is a validator for the "run_id" field. It is called by the builders before save.
 	creativerunoutput.RunIDValidator = creativerunoutputDescRunID.Validators[0].(func(string) error)
 	// creativerunoutputDescStatus is the schema descriptor for status field.
-	creativerunoutputDescStatus := creativerunoutputFields[3].Descriptor()
+	creativerunoutputDescStatus := creativerunoutputFields[5].Descriptor()
 	// creativerunoutput.DefaultStatus holds the default value on creation for the status field.
 	creativerunoutput.DefaultStatus = creativerunoutputDescStatus.Default.(string)
 	// creativerunoutput.StatusValidator is a validator for the "status" field. It is called by the builders before save.
 	creativerunoutput.StatusValidator = creativerunoutputDescStatus.Validators[0].(func(string) error)
 	// creativerunoutputDescMimeType is the schema descriptor for mime_type field.
-	creativerunoutputDescMimeType := creativerunoutputFields[4].Descriptor()
+	creativerunoutputDescMimeType := creativerunoutputFields[6].Descriptor()
 	// creativerunoutput.MimeTypeValidator is a validator for the "mime_type" field. It is called by the builders before save.
 	creativerunoutput.MimeTypeValidator = creativerunoutputDescMimeType.Validators[0].(func(string) error)
 	// creativerunoutputDescErrorCode is the schema descriptor for error_code field.
-	creativerunoutputDescErrorCode := creativerunoutputFields[8].Descriptor()
+	creativerunoutputDescErrorCode := creativerunoutputFields[10].Descriptor()
 	// creativerunoutput.ErrorCodeValidator is a validator for the "error_code" field. It is called by the builders before save.
 	creativerunoutput.ErrorCodeValidator = creativerunoutputDescErrorCode.Validators[0].(func(string) error)
 	errorpassthroughruleMixin := schema.ErrorPassthroughRule{}.Mixin()

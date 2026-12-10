@@ -261,12 +261,17 @@ func (funding Funding) Capture(ctx context.Context, run *CreativeRun, successCou
 			actualBase = math.Max(run.BaseUnitPrice, 0)
 		}
 	default:
-		units := successCount
-		if run.FrameCount > 0 || run.ActualFrameCount > 0 {
-			units = run.ActualFrameCount
+		if successCount > 0 && run.ActualBaseAmountUSD != nil {
+			actualBase = math.Max(*run.ActualBaseAmountUSD, 0)
+			allowOverage = actualBase > 0
+		} else {
+			units := successCount
+			if run.FrameCount > 0 || run.ActualFrameCount > 0 {
+				units = run.ActualFrameCount
+			}
+			actualBase = math.Max(run.BaseUnitPrice, 0) * float64(max(units, 0))
+			allowOverage = run.ActualFrameCount > 0
 		}
-		actualBase = math.Max(run.BaseUnitPrice, 0) * float64(max(units, 0))
-		allowOverage = run.ActualFrameCount > 0
 	}
 	cmd, err := BuildHoldCommand(run, CreativeCaptureRequestID(run.RunID), actualBase)
 	if err != nil {

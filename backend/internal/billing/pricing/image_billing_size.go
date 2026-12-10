@@ -112,6 +112,19 @@ func NormalizeImageBillingTierOrDefault(size string) string {
 	return ImageBillingSize2K
 }
 
+// classifyOutputBillingTier maps one observed output size to its billing tier.
+// When the request explicitly selected the 512 tier, output dimensions whose
+// longest edge is at most 512 pixels stay in the 512 tier instead of rounding
+// up to 1K, while larger outputs still classify into 1K, 2K, or 4K.
+func classifyOutputBillingTier(inputSize, output string) (string, bool) {
+	if strings.EqualFold(strings.TrimSpace(inputSize), ImageBillingSize512) {
+		if width, height, ok := ParseImageBillingDimensions(output); ok && max(width, height) <= 512 {
+			return ImageBillingSize512, true
+		}
+	}
+	return ClassifyImageBillingTier(output)
+}
+
 // ResolveImageBillingSize returns one billing tier with input, output, and
 // source evidence. It trims input and compacts output spellings while retaining
 // duplicate reports. Recognized outputs contribute per-tier counts, and the
@@ -130,7 +143,7 @@ func ResolveImageBillingSize(inputSize string, outputSizes []string) ImageBillin
 	outputSize := FirstDisplayImageOutputSize(outputSizes)
 	outputTier := ""
 	for _, output := range outputSizes {
-		tier, ok := ClassifyImageBillingTier(output)
+		tier, ok := classifyOutputBillingTier(inputSize, output)
 		if !ok {
 			continue
 		}

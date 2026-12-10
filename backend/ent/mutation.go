@@ -19316,6 +19316,10 @@ type CreativeRunOutputMutation struct {
 	updated_at           *time.Time
 	frame_count          *int
 	addframe_count       *int
+	width                *int
+	addwidth             *int
+	height               *int
+	addheight            *int
 	run_id               *string
 	output_index         *int
 	addoutput_index      *int
@@ -19557,6 +19561,118 @@ func (m *CreativeRunOutputMutation) AddedFrameCount() (r int, exists bool) {
 func (m *CreativeRunOutputMutation) ResetFrameCount() {
 	m.frame_count = nil
 	m.addframe_count = nil
+}
+
+// SetWidth sets the "width" field.
+func (m *CreativeRunOutputMutation) SetWidth(i int) {
+	m.width = &i
+	m.addwidth = nil
+}
+
+// Width returns the value of the "width" field in the mutation.
+func (m *CreativeRunOutputMutation) Width() (r int, exists bool) {
+	v := m.width
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldWidth returns the old "width" field's value of the CreativeRunOutput entity.
+// If the CreativeRunOutput object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreativeRunOutputMutation) OldWidth(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldWidth is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldWidth requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldWidth: %w", err)
+	}
+	return oldValue.Width, nil
+}
+
+// AddWidth adds i to the "width" field.
+func (m *CreativeRunOutputMutation) AddWidth(i int) {
+	if m.addwidth != nil {
+		*m.addwidth += i
+	} else {
+		m.addwidth = &i
+	}
+}
+
+// AddedWidth returns the value that was added to the "width" field in this mutation.
+func (m *CreativeRunOutputMutation) AddedWidth() (r int, exists bool) {
+	v := m.addwidth
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetWidth resets all changes to the "width" field.
+func (m *CreativeRunOutputMutation) ResetWidth() {
+	m.width = nil
+	m.addwidth = nil
+}
+
+// SetHeight sets the "height" field.
+func (m *CreativeRunOutputMutation) SetHeight(i int) {
+	m.height = &i
+	m.addheight = nil
+}
+
+// Height returns the value of the "height" field in the mutation.
+func (m *CreativeRunOutputMutation) Height() (r int, exists bool) {
+	v := m.height
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldHeight returns the old "height" field's value of the CreativeRunOutput entity.
+// If the CreativeRunOutput object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreativeRunOutputMutation) OldHeight(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldHeight is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldHeight requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldHeight: %w", err)
+	}
+	return oldValue.Height, nil
+}
+
+// AddHeight adds i to the "height" field.
+func (m *CreativeRunOutputMutation) AddHeight(i int) {
+	if m.addheight != nil {
+		*m.addheight += i
+	} else {
+		m.addheight = &i
+	}
+}
+
+// AddedHeight returns the value that was added to the "height" field in this mutation.
+func (m *CreativeRunOutputMutation) AddedHeight() (r int, exists bool) {
+	v := m.addheight
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetHeight resets all changes to the "height" field.
+func (m *CreativeRunOutputMutation) ResetHeight() {
+	m.height = nil
+	m.addheight = nil
 }
 
 // SetRunID sets the "run_id" field.
@@ -20036,7 +20152,7 @@ func (m *CreativeRunOutputMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *CreativeRunOutputMutation) Fields() []string {
-	fields := make([]string, 0, 12)
+	fields := make([]string, 0, 14)
 	if m.created_at != nil {
 		fields = append(fields, creativerunoutput.FieldCreatedAt)
 	}
@@ -20045,6 +20161,12 @@ func (m *CreativeRunOutputMutation) Fields() []string {
 	}
 	if m.frame_count != nil {
 		fields = append(fields, creativerunoutput.FieldFrameCount)
+	}
+	if m.width != nil {
+		fields = append(fields, creativerunoutput.FieldWidth)
+	}
+	if m.height != nil {
+		fields = append(fields, creativerunoutput.FieldHeight)
 	}
 	if m.run_id != nil {
 		fields = append(fields, creativerunoutput.FieldRunID)
@@ -20087,6 +20209,10 @@ func (m *CreativeRunOutputMutation) Field(name string) (ent.Value, bool) {
 		return m.UpdatedAt()
 	case creativerunoutput.FieldFrameCount:
 		return m.FrameCount()
+	case creativerunoutput.FieldWidth:
+		return m.Width()
+	case creativerunoutput.FieldHeight:
+		return m.Height()
 	case creativerunoutput.FieldRunID:
 		return m.RunID()
 	case creativerunoutput.FieldOutputIndex:
@@ -20120,6 +20246,10 @@ func (m *CreativeRunOutputMutation) OldField(ctx context.Context, name string) (
 		return m.OldUpdatedAt(ctx)
 	case creativerunoutput.FieldFrameCount:
 		return m.OldFrameCount(ctx)
+	case creativerunoutput.FieldWidth:
+		return m.OldWidth(ctx)
+	case creativerunoutput.FieldHeight:
+		return m.OldHeight(ctx)
 	case creativerunoutput.FieldRunID:
 		return m.OldRunID(ctx)
 	case creativerunoutput.FieldOutputIndex:
@@ -20167,6 +20297,20 @@ func (m *CreativeRunOutputMutation) SetField(name string, value ent.Value) error
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetFrameCount(v)
+		return nil
+	case creativerunoutput.FieldWidth:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetWidth(v)
+		return nil
+	case creativerunoutput.FieldHeight:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetHeight(v)
 		return nil
 	case creativerunoutput.FieldRunID:
 		v, ok := value.(string)
@@ -20242,6 +20386,12 @@ func (m *CreativeRunOutputMutation) AddedFields() []string {
 	if m.addframe_count != nil {
 		fields = append(fields, creativerunoutput.FieldFrameCount)
 	}
+	if m.addwidth != nil {
+		fields = append(fields, creativerunoutput.FieldWidth)
+	}
+	if m.addheight != nil {
+		fields = append(fields, creativerunoutput.FieldHeight)
+	}
 	if m.addoutput_index != nil {
 		fields = append(fields, creativerunoutput.FieldOutputIndex)
 	}
@@ -20258,6 +20408,10 @@ func (m *CreativeRunOutputMutation) AddedField(name string) (ent.Value, bool) {
 	switch name {
 	case creativerunoutput.FieldFrameCount:
 		return m.AddedFrameCount()
+	case creativerunoutput.FieldWidth:
+		return m.AddedWidth()
+	case creativerunoutput.FieldHeight:
+		return m.AddedHeight()
 	case creativerunoutput.FieldOutputIndex:
 		return m.AddedOutputIndex()
 	case creativerunoutput.FieldByteSize:
@@ -20277,6 +20431,20 @@ func (m *CreativeRunOutputMutation) AddField(name string, value ent.Value) error
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.AddFrameCount(v)
+		return nil
+	case creativerunoutput.FieldWidth:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddWidth(v)
+		return nil
+	case creativerunoutput.FieldHeight:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddHeight(v)
 		return nil
 	case creativerunoutput.FieldOutputIndex:
 		v, ok := value.(int)
@@ -20366,6 +20534,12 @@ func (m *CreativeRunOutputMutation) ResetField(name string) error {
 		return nil
 	case creativerunoutput.FieldFrameCount:
 		m.ResetFrameCount()
+		return nil
+	case creativerunoutput.FieldWidth:
+		m.ResetWidth()
+		return nil
+	case creativerunoutput.FieldHeight:
+		m.ResetHeight()
 		return nil
 	case creativerunoutput.FieldRunID:
 		m.ResetRunID()

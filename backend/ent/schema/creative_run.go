@@ -96,8 +96,8 @@ func (CreativeRun) Fields() []ent.Field {
 		field.String("operation").MaxLen(16),
 		// Requested image count.
 		field.Int("requested_output_count").Default(1),
-		// Selected resolution tier.
-		field.String("image_size").MaxLen(16).Default("1K"),
+		// Selected resolution tier or pixel dimension input.
+		field.String("image_size").MaxLen(32).Default("1K"),
 		// Requested aspect ratio.
 		field.String("aspect_ratio").MaxLen(16).Default(""),
 		// Stored MIME preference.

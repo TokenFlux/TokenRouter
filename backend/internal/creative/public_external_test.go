@@ -381,3 +381,151 @@ func TestCreativeTokenBillingGroup88LifecycleAndFallback(t *testing.T) {
 	expectedFallbackBase := 32*inRate + 1756*imgOutRate
 	require.InDelta(t, expectedFallbackBase, fx.billing.lastCaptureCmd.ActualBaseAmountUSD, 1e-9)
 }
+
+// TestCreativeImageCardPixelDimensionsAutoReRateAndUsageLog configures an
+// image-mode 1K/2K/4K price card on GPT Image 2.5 and exercises custom pixel
+// reservation, auto-size down-rating and overage re-rating against decoded
+// output dimensions, and normalized usage_logs image size evidence.
+func TestCreativeImageCardPixelDimensionsAutoReRateAndUsageLog(t *testing.T) {
+	fx := newCreativeWorkerFixture()
+	svc := fx.service
+	groups := testassert.MustType[*creativeFakeGroupRepo](testassert.MustType[creativeGroupReader](svc.GroupRepo).source)
+	providers := testassert.MustType[*creativeFakeProviderRepo](testassert.MustType[creativeProviderReader](svc.ProviderRepo).source)
+	settings := testassert.MustType[*creativeFakeSettingReader](svc.Settings)
+
+	var recordedLogs []*usage.UsageLog
+	svc.Results.RecordUsage = func(_ context.Context, row *usage.UsageLog) {
+		recordedLogs = append(recordedLogs, row)
+	}
+
+	group90 := &routing.Group{
+		ID:                   90,
+		Name:                 "ChatGPT Image Tiered",
+		Status:               billing.StatusActive,
+		AllowImageGeneration: true,
+		RateMultiplier:       2.0,
+	}
+	groups.byID[90] = group90
+	groups.active = []routing.Group{*group90}
+	providers.byGroup[90] = []providercore.Record{{
+		ID:          901,
+		Platform:    capability.PlatformOpenAI,
+		Type:        providercore.ProviderTypeAPIKey,
+		Status:      billing.StatusActive,
+		Schedulable: true,
+		Credentials: map[string]any{
+			"model_whitelist": []string{"gpt-image-2.5"},
+		},
+	}}
+	settings.models = []creative.CreativeModelSetting{{
+		GroupID:    90,
+		Model:      "gpt-image-2.5",
+		Operations: []string{creative.CreativeOperationGenerate},
+	}}
+
+	cardDefault, oneK, twoK, fourK := 0.01, 0.04, 0.08, 0.16
+	setCreativeConfigPricing(svc, 90, []routing.ModelPricingEntry{{
+		Models:          []string{"gpt-image-2.5"},
+		BillingMode:     routing.BillingModeImage,
+		PerRequestPrice: &cardDefault,
+		Intervals: []routing.PricingInterval{
+			{TierLabel: "1K", PerRequestPrice: &oneK},
+			{TierLabel: "2K", PerRequestPrice: &twoK},
+			{TierLabel: "4K", PerRequestPrice: &fourK},
+		},
+	}})
+
+	// 1) Custom 1200x1600 dimensions normalize to the 2K tier ($0.08 base, $0.16 at 2x).
+	w2k, h2k := 1200, 1600
+	custom2K, err := svc.CreateRun(context.Background(), testCreativeScope(7), creative.CreateCreativeRunParamsPublic{
+		GroupID:   90,
+		Model:     "gpt-image-2.5",
+		Operation: creative.CreativeOperationGenerate,
+		Prompt:    "portrait poster",
+		Width:     &w2k,
+		Height:    &h2k,
+	}, "image-tier-1200x1600")
+	require.NoError(t, err)
+	require.InDelta(t, twoK, fx.billing.lastReserveCmd.BaseAmountUSD, 1e-9)
+	require.InDelta(t, twoK*2.0, fx.billing.lastReserveCmd.HoldAmount, 1e-9)
+
+	fx.exec.result = &creative.CreativeExecuteResult{
+		UpstreamModel: "gpt-image-2.5",
+		Outputs: []creative.CreativeOutput{{
+			Index: 0,
+			Bytes: makeTestPNG(t, 1200, 1600),
+			Mime:  "image/png",
+		}},
+	}
+	fx.queue.reserveBatch = []string{custom2K.ID}
+	require.NoError(t, fx.worker.RunOnce(context.Background()))
+	require.Len(t, recordedLogs, 1)
+	require.NotNil(t, recordedLogs[0].ImageSize)
+	require.Equal(t, "2K", *recordedLogs[0].ImageSize)
+	require.NotNil(t, recordedLogs[0].ImageInputSize)
+	require.Equal(t, "1200x1600", *recordedLogs[0].ImageInputSize)
+	require.NotNil(t, recordedLogs[0].ImageOutputSize)
+	require.Equal(t, "1200x1600", *recordedLogs[0].ImageOutputSize)
+	require.NotNil(t, recordedLogs[0].ImageSizeSource)
+	require.Equal(t, "output", *recordedLogs[0].ImageSizeSource)
+	require.Equal(t, map[string]int{"2K": 1}, recordedLogs[0].ImageSizeBreakdown)
+
+	// 2) auto reserves 2K ($0.08 base), then actual 816x816 output down-rates capture to 1K ($0.04 base).
+	auto1K, err := svc.CreateRun(context.Background(), testCreativeScope(7), creative.CreateCreativeRunParamsPublic{
+		GroupID:   90,
+		Model:     "gpt-image-2.5",
+		Operation: creative.CreativeOperationGenerate,
+		Prompt:    "compact avatar",
+		ImageSize: "auto",
+	}, "image-tier-auto-1k")
+	require.NoError(t, err)
+	require.InDelta(t, twoK, fx.billing.lastReserveCmd.BaseAmountUSD, 1e-9)
+
+	fx.exec.result = &creative.CreativeExecuteResult{
+		UpstreamModel: "gpt-image-2.5",
+		Outputs: []creative.CreativeOutput{{
+			Index: 0,
+			Bytes: makeTestPNG(t, 816, 816),
+			Mime:  "image/png",
+		}},
+	}
+	fx.queue.reserveBatch = []string{auto1K.ID}
+	require.NoError(t, fx.worker.RunOnce(context.Background()))
+	require.InDelta(t, oneK, fx.billing.lastCaptureCmd.ActualBaseAmountUSD, 1e-9)
+	require.Len(t, recordedLogs, 2)
+	require.Equal(t, "1K", *recordedLogs[1].ImageSize)
+	require.Equal(t, "auto", *recordedLogs[1].ImageInputSize)
+	require.Equal(t, "816x816", *recordedLogs[1].ImageOutputSize)
+	require.Equal(t, "output", *recordedLogs[1].ImageSizeSource)
+	require.InDelta(t, oneK, recordedLogs[1].TotalCost, 1e-9)
+
+	// 3) auto reserves 2K ($0.08 base), then actual 2064x480 output up-rates capture to 4K ($0.16 base) with balance overage enabled.
+	auto4K, err := svc.CreateRun(context.Background(), testCreativeScope(7), creative.CreateCreativeRunParamsPublic{
+		GroupID:   90,
+		Model:     "gpt-image-2.5",
+		Operation: creative.CreativeOperationGenerate,
+		Prompt:    "ultrawide banner",
+		ImageSize: "auto",
+	}, "image-tier-auto-4k")
+	require.NoError(t, err)
+	require.InDelta(t, twoK, fx.billing.lastReserveCmd.BaseAmountUSD, 1e-9)
+
+	fx.exec.result = &creative.CreativeExecuteResult{
+		UpstreamModel: "gpt-image-2.5",
+		Outputs: []creative.CreativeOutput{{
+			Index: 0,
+			Bytes: makeTestPNG(t, 2064, 480),
+			Mime:  "image/png",
+		}},
+	}
+	fx.queue.reserveBatch = []string{auto4K.ID}
+	require.NoError(t, fx.worker.RunOnce(context.Background()))
+	require.InDelta(t, fourK, fx.billing.lastCaptureCmd.ActualBaseAmountUSD, 1e-9)
+	require.Equal(t, billing.TaskOverageChargeBalance, fx.billing.lastCaptureCmd.OveragePolicy)
+	require.Len(t, recordedLogs, 3)
+	require.Equal(t, "4K", *recordedLogs[2].ImageSize)
+	require.Equal(t, "auto", *recordedLogs[2].ImageInputSize)
+	require.Equal(t, "2064x480", *recordedLogs[2].ImageOutputSize)
+	require.Equal(t, "output", *recordedLogs[2].ImageSizeSource)
+	require.InDelta(t, fourK, recordedLogs[2].TotalCost, 1e-9)
+}

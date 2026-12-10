@@ -619,11 +619,53 @@ func GetRequestTierPrice(resolved *ResolvedPricing, tierLabel string) float64 {
 
 // GetRequestTierPriceValue returns the first trimmed, case-insensitive label
 // price and its presence. Nil resolution, blank labels, and unmatched tiers
-// return false. Video labels also share canonical resolution aliases. A supplied
-// zero amount returns true and remains a free price.
+// return false. Video labels share canonical resolution aliases, while image
+// labels check exact spellings first before normalizing pixel dimensions, auto,
+// and 512-to-1K fallback onto canonical image tiers. A supplied zero amount
+// returns true and remains a free price.
 func GetRequestTierPriceValue(resolved *ResolvedPricing, tierLabel string) (float64, bool) {
 	tierLabel = strings.TrimSpace(tierLabel)
 	if resolved == nil || tierLabel == "" {
+		return 0, false
+	}
+	if resolved.Mode == BillingModeImage {
+		for _, tier := range resolved.RequestTiers {
+			label := strings.TrimSpace(tier.TierLabel)
+			if label != "" && strings.EqualFold(label, tierLabel) && tier.PerRequestPrice != nil {
+				return *tier.PerRequestPrice, true
+			}
+		}
+		// Normalize recognized WxH dimensions and auto onto 512/1K/2K/4K after exact
+		// matching while leaving unknown labels such as 8K unmatched.
+		var targetTier string
+		if strings.EqualFold(tierLabel, "auto") {
+			targetTier = ImageBillingSize2K
+		} else if classified, ok := ClassifyImageBillingTier(tierLabel); ok {
+			targetTier = classified
+		}
+		if targetTier == "" {
+			return 0, false
+		}
+		for _, tier := range resolved.RequestTiers {
+			if tier.PerRequestPrice == nil {
+				continue
+			}
+			if cardTier, ok := ClassifyImageBillingTier(tier.TierLabel); ok && strings.EqualFold(cardTier, targetTier) {
+				return *tier.PerRequestPrice, true
+			}
+		}
+		// Cards that configure 1K/2K/4K without an explicit 512 row price 512 at
+		// 1K before falling back to any card-wide default unit amount.
+		if targetTier == ImageBillingSize512 {
+			for _, tier := range resolved.RequestTiers {
+				if tier.PerRequestPrice == nil {
+					continue
+				}
+				if cardTier, ok := ClassifyImageBillingTier(tier.TierLabel); ok && strings.EqualFold(cardTier, ImageBillingSize1K) {
+					return *tier.PerRequestPrice, true
+				}
+			}
+		}
 		return 0, false
 	}
 	for _, tier := range resolved.RequestTiers {

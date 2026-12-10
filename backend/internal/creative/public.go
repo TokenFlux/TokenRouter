@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -721,14 +722,7 @@ func (s *Public) ResolveCreativePricing(ctx context.Context, userID int64, valid
 		estimatedCost = baseUnitPrice * effective
 
 	default:
-		resolvedUnitPrice := quote.UnitPrice
-		if sizePrice, exists := quote.ImagePrices[validated.ImageSize]; exists {
-			resolvedUnitPrice = sizePrice
-		} else if s.ImageUnitPrice != nil {
-			if direct, directOK := s.ImageUnitPrice(ctx, group, pricingModel, validated.ImageSize); directOK {
-				resolvedUnitPrice = direct
-			}
-		}
+		resolvedUnitPrice := lookupCreativeImageUnitPrice(ctx, s, group, pricingModel, validated.ImageSize, quote)
 		baseUnitPrice = resolvedUnitPrice
 		estimatedCost = resolvedUnitPrice * float64(validated.OutputCount) * float64(max(1, validated.FrameCount)) * effective
 	}
@@ -742,6 +736,36 @@ func (s *Public) ResolveCreativePricing(ctx context.Context, userID int64, valid
 		PlanGroupRateEnabled:       planGroupRateEnabled,
 		EstimatedCost:              estimatedCost,
 	}, nil
+}
+
+// lookupCreativeImageUnitPrice resolves the per-image base USD price for size
+// against quote.ImagePrices, checking exact spelling first, then the normalized
+// canonical image billing tier (with 512 falling back to 1K), before calling
+// s.ImageUnitPrice or using quote.UnitPrice.
+func lookupCreativeImageUnitPrice(ctx context.Context, s *Public, group *GroupView, pricingModel, size string, quote CreativeModelPricingQuote) float64 {
+	trimmed := strings.TrimSpace(size)
+	if len(quote.ImagePrices) > 0 {
+		if trimmed != "" {
+			if sizePrice, exists := quote.ImagePrices[trimmed]; exists {
+				return sizePrice
+			}
+		}
+		tier := pricing.NormalizeImageBillingTierOrDefault(trimmed)
+		if tierPrice, exists := quote.ImagePrices[tier]; exists {
+			return tierPrice
+		}
+		if tier == pricing.ImageBillingSize512 {
+			if oneK, exists := quote.ImagePrices[pricing.ImageBillingSize1K]; exists {
+				return oneK
+			}
+		}
+	}
+	if s != nil && s.ImageUnitPrice != nil {
+		if direct, directOK := s.ImageUnitPrice(ctx, group, pricingModel, trimmed); directOK {
+			return direct
+		}
+	}
+	return quote.UnitPrice
 }
 
 // BillingModel selects a linked pricing model or the final upstream identity

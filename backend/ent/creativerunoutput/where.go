@@ -69,6 +69,16 @@ func FrameCount(v int) predicate.CreativeRunOutput {
 	return predicate.CreativeRunOutput(sql.FieldEQ(FieldFrameCount, v))
 }
 
+// Width applies equality check predicate on the "width" field. It's identical to WidthEQ.
+func Width(v int) predicate.CreativeRunOutput {
+	return predicate.CreativeRunOutput(sql.FieldEQ(FieldWidth, v))
+}
+
+// Height applies equality check predicate on the "height" field. It's identical to HeightEQ.
+func Height(v int) predicate.CreativeRunOutput {
+	return predicate.CreativeRunOutput(sql.FieldEQ(FieldHeight, v))
+}
+
 // RunID applies equality check predicate on the "run_id" field. It's identical to RunIDEQ.
 func RunID(v string) predicate.CreativeRunOutput {
 	return predicate.CreativeRunOutput(sql.FieldEQ(FieldRunID, v))
@@ -232,6 +242,86 @@ func FrameCountLT(v int) predicate.CreativeRunOutput {
 // FrameCountLTE applies the LTE predicate on the "frame_count" field.
 func FrameCountLTE(v int) predicate.CreativeRunOutput {
 	return predicate.CreativeRunOutput(sql.FieldLTE(FieldFrameCount, v))
+}
+
+// WidthEQ applies the EQ predicate on the "width" field.
+func WidthEQ(v int) predicate.CreativeRunOutput {
+	return predicate.CreativeRunOutput(sql.FieldEQ(FieldWidth, v))
+}
+
+// WidthNEQ applies the NEQ predicate on the "width" field.
+func WidthNEQ(v int) predicate.CreativeRunOutput {
+	return predicate.CreativeRunOutput(sql.FieldNEQ(FieldWidth, v))
+}
+
+// WidthIn applies the In predicate on the "width" field.
+func WidthIn(vs ...int) predicate.CreativeRunOutput {
+	return predicate.CreativeRunOutput(sql.FieldIn(FieldWidth, vs...))
+}
+
+// WidthNotIn applies the NotIn predicate on the "width" field.
+func WidthNotIn(vs ...int) predicate.CreativeRunOutput {
+	return predicate.CreativeRunOutput(sql.FieldNotIn(FieldWidth, vs...))
+}
+
+// WidthGT applies the GT predicate on the "width" field.
+func WidthGT(v int) predicate.CreativeRunOutput {
+	return predicate.CreativeRunOutput(sql.FieldGT(FieldWidth, v))
+}
+
+// WidthGTE applies the GTE predicate on the "width" field.
+func WidthGTE(v int) predicate.CreativeRunOutput {
+	return predicate.CreativeRunOutput(sql.FieldGTE(FieldWidth, v))
+}
+
+// WidthLT applies the LT predicate on the "width" field.
+func WidthLT(v int) predicate.CreativeRunOutput {
+	return predicate.CreativeRunOutput(sql.FieldLT(FieldWidth, v))
+}
+
+// WidthLTE applies the LTE predicate on the "width" field.
+func WidthLTE(v int) predicate.CreativeRunOutput {
+	return predicate.CreativeRunOutput(sql.FieldLTE(FieldWidth, v))
+}
+
+// HeightEQ applies the EQ predicate on the "height" field.
+func HeightEQ(v int) predicate.CreativeRunOutput {
+	return predicate.CreativeRunOutput(sql.FieldEQ(FieldHeight, v))
+}
+
+// HeightNEQ applies the NEQ predicate on the "height" field.
+func HeightNEQ(v int) predicate.CreativeRunOutput {
+	return predicate.CreativeRunOutput(sql.FieldNEQ(FieldHeight, v))
+}
+
+// HeightIn applies the In predicate on the "height" field.
+func HeightIn(vs ...int) predicate.CreativeRunOutput {
+	return predicate.CreativeRunOutput(sql.FieldIn(FieldHeight, vs...))
+}
+
+// HeightNotIn applies the NotIn predicate on the "height" field.
+func HeightNotIn(vs ...int) predicate.CreativeRunOutput {
+	return predicate.CreativeRunOutput(sql.FieldNotIn(FieldHeight, vs...))
+}
+
+// HeightGT applies the GT predicate on the "height" field.
+func HeightGT(v int) predicate.CreativeRunOutput {
+	return predicate.CreativeRunOutput(sql.FieldGT(FieldHeight, v))
+}
+
+// HeightGTE applies the GTE predicate on the "height" field.
+func HeightGTE(v int) predicate.CreativeRunOutput {
+	return predicate.CreativeRunOutput(sql.FieldGTE(FieldHeight, v))
+}
+
+// HeightLT applies the LT predicate on the "height" field.
+func HeightLT(v int) predicate.CreativeRunOutput {
+	return predicate.CreativeRunOutput(sql.FieldLT(FieldHeight, v))
+}
+
+// HeightLTE applies the LTE predicate on the "height" field.
+func HeightLTE(v int) predicate.CreativeRunOutput {
+	return predicate.CreativeRunOutput(sql.FieldLTE(FieldHeight, v))
 }
 
 // RunIDEQ applies the EQ predicate on the "run_id" field.

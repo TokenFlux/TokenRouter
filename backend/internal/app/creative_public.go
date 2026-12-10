@@ -90,6 +90,9 @@ func provideCreativePublic(requests *requestlog.Service, repo creative.CreativeR
 		ResolveActualBaseCost: func(ctx context.Context, run *creative.CreativeRun, upstreamModel, serviceTier, thinkingLevel string, tokenUsage creative.CreativeTokenUsage, outputCount int) (float64, bool) {
 			return resolveCreativeActualTokenBaseCost(ctx, calculator, pricing, run, serviceTier, thinkingLevel, tokenUsage, outputCount)
 		},
+		ResolveActualImageUnitPrice: func(ctx context.Context, run *creative.CreativeRun, billingSize string) (float64, bool) {
+			return resolveCreativeActualImageUnitPrice(ctx, pricing, run, billingSize)
+		},
 		EnrichUsageLog: func(ctx context.Context, run *creative.CreativeRun, row *usage.UsageLog) {
 			enrichCreativeUsageLog(ctx, providers, pricing, calculator, run, row)
 		},
@@ -375,6 +378,35 @@ func resolveCreativeActualTokenBaseCost(
 		return 0, false
 	}
 	return cost.TotalCost, true
+}
+
+// resolveCreativeActualImageUnitPrice resolves the unmultiplied per-image USD
+// rate for an observed output billing tier on an image-priced creative task.
+func resolveCreativeActualImageUnitPrice(
+	ctx context.Context,
+	pricing *billing.PriceResolver,
+	run *creative.CreativeRun,
+	billingSize string,
+) (float64, bool) {
+	if pricing == nil || run == nil || strings.TrimSpace(billingSize) == "" {
+		return 0, false
+	}
+	billingModel := strings.TrimSpace(run.BillingModel)
+	if billingModel == "" {
+		billingModel = strings.TrimSpace(run.Model)
+	}
+	if billingModel == "" {
+		return 0, false
+	}
+	groupID := run.GroupID
+	unit, err := pricing.ResolveImageUnitPrice(ctx, billing.PricingInput{
+		Model:   billingModel,
+		GroupID: &groupID,
+	}, billingSize)
+	if err != nil {
+		return 0, false
+	}
+	return unit, true
 }
 
 // resolveCreativeProviderQuota resolves the executing provider's authentication

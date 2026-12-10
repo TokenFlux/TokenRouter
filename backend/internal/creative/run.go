@@ -277,6 +277,8 @@ type CreativeRun struct {
 // indexed transient image result.
 type CreativeRunOutput struct {
 	FrameCount int `json:"frame_count,omitempty"` // observed animation frame count
+	Width      int `json:"width,omitempty"`       // decoded output width in pixels
+	Height     int `json:"height,omitempty"`      // decoded output height in pixels
 
 	ID          int64   // stored metadata row identifier
 	RunID       string  // public creative task identifier
@@ -665,6 +667,8 @@ type CreativeRunPublic struct {
 // expiry or client receipt timestamps.
 type CreativeRunOutputPublic struct {
 	FrameCount int `json:"frame_count,omitempty"` // observed animation frame count
+	Width      int `json:"width,omitempty"`       // decoded output width in pixels
+	Height     int `json:"height,omitempty"`      // decoded output height in pixels
 
 	Index    int    `json:"output_index"`        // zero-based client output index
 	Status   string `json:"status"`              // client output delivery state
@@ -939,6 +943,8 @@ func CreativeRunOutputToPublic(output *CreativeRunOutput) CreativeRunOutputPubli
 	out := CreativeRunOutputPublic{
 		Index:              output.OutputIndex,
 		FrameCount:         output.FrameCount,
+		Width:              output.Width,
+		Height:             output.Height,
 		Status:             output.Status,
 		MimeType:           CreativeDerefString(output.MimeType),
 		ByteSize:           CreativeDerefInt64(output.ByteSize),

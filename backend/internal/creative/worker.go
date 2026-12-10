@@ -3,9 +3,12 @@ package creative
 import (
 	"context"
 	"errors"
+	"math"
 	"sync/atomic"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -680,6 +683,8 @@ func (w *CreativeRunWorker) Process(ctx context.Context, runID string) (Creative
 		); ok {
 			outcomeMeta.ActualBaseAmountUSD = &baseCost
 		}
+	} else if baseCost, ok := resolveCreativeImageAutoBaseCost(ctx, w.service, current, results); ok {
+		outcomeMeta.ActualBaseAmountUSD = &baseCost
 	}
 	// Keep confirmed result bytes in memory while retrying outcome recording.
 	// After a record error, reread the durable provider fact: if it exists,
@@ -1109,4 +1114,67 @@ func sleepOrDone(ctx context.Context, delay time.Duration) {
 // the shared context for cancellation and heartbeat lifetime.
 func (w *CreativeRunWorker) RunOnce(ctx context.Context) error {
 	return w.runOnce(ctx, nil)
+}
+
+// resolveCreativeImageAutoBaseCost re-rates an image-priced run when its
+// requested ImageSize was auto or empty (reserved at 2K) and the decoded output
+// dimensions resolve to a different canonical billing tier such as 1K or 4K.
+func resolveCreativeImageAutoBaseCost(
+	ctx context.Context,
+	resultsSvc *Results,
+	run *CreativeRun,
+	outputs []ProviderOutput,
+) (float64, bool) {
+	if resultsSvc == nil || resultsSvc.ResolveActualImageUnitPrice == nil || run == nil || len(outputs) == 0 {
+		return 0, false
+	}
+	if NormalizeCreativePricingMode(run.PricingMode) != CreativePricingModeImage {
+		return 0, false
+	}
+	if _, hasExplicitInputTier := pricing.ClassifyImageBillingTier(run.ImageSize); hasExplicitInputTier {
+		return 0, false
+	}
+	outputSizes := make([]string, 0, len(outputs))
+	successUnits := 0
+	totalFrames := 0
+	hasGIF := run.FrameCount > 0
+	for _, out := range outputs {
+		if !out.Success || len(out.Bytes) == 0 {
+			continue
+		}
+		successUnits++
+		if out.Mime == "image/gif" {
+			info, err := protocol.ParseGIFMetadata(out.Bytes)
+			if err != nil {
+				continue
+			}
+			hasGIF = true
+			totalFrames += info.FrameCount
+			if info.Width > 0 && info.Height > 0 {
+				outputSizes = append(outputSizes, FormatPixelDimensions(info.Width, info.Height))
+			}
+			continue
+		}
+		if w, h, err := CreativeImageDimensions(out.Bytes, out.Mime); err == nil && w > 0 && h > 0 {
+			outputSizes = append(outputSizes, FormatPixelDimensions(w, h))
+		}
+	}
+	if successUnits == 0 {
+		return 0, false
+	}
+	sizeRes := pricing.ResolveImageBillingSize(run.ImageSize, outputSizes)
+	// Retain the creation-time 2K snapshot when output dimensions could not be
+	// decoded or when actual pixels landed in the same 2K tier already reserved.
+	if sizeRes.Source != pricing.ImageSizeSourceOutput || sizeRes.BillingSize == pricing.ImageBillingSize2K {
+		return 0, false
+	}
+	unitPrice, ok := resultsSvc.ResolveActualImageUnitPrice(ctx, run, sizeRes.BillingSize)
+	if !ok {
+		return 0, false
+	}
+	units := successUnits
+	if hasGIF {
+		units = totalFrames
+	}
+	return math.Max(unitPrice, 0) * float64(max(units, 0)), true
 }

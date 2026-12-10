@@ -436,7 +436,7 @@ export function classifyImageBillingTier(size: string): '512' | '1K' | '2K' | '4
   if (lower === '4k') return '4K'
   const parsed = parsePixelDimensions(trimmed)
   if (!parsed) {
-    return lower === '' || lower === 'auto' ? '2K' : '1K'
+    return '2K'
   }
   const maxEdge = Math.max(parsed.width, parsed.height)
   if (maxEdge <= 1024) return '1K'
@@ -685,27 +685,20 @@ export function estimateCreativeCostUSD(
     }
   }
 
+  const classified = classifyImageBillingTier(sizeKey)
   let unitPrice: number
-  switch (sizeKey) {
+  switch (classified) {
     case '512':
       unitPrice = option.price_512 ?? option.price_1k
       break
-    case '2K':
-      unitPrice = option.price_2k
-      break
     case '4K':
-      unitPrice = option.price_4k
+      unitPrice = option.price_4k > 0 ? option.price_4k : option.price_1k
       break
-    default: {
-      if (!sizeKey || !parsePixelDimensions(sizeKey)) {
-        unitPrice = option.price_1k
-        break
-      }
-      const classified = classifyImageBillingTier(sizeKey)
-      if (classified === '4K' && option.price_4k > 0) unitPrice = option.price_4k
-      else if (classified === '2K' && option.price_2k > 0) unitPrice = option.price_2k
-      else unitPrice = option.price_1k
-    }
+    case '2K':
+      unitPrice = option.price_2k > 0 ? option.price_2k : option.price_1k
+      break
+    default:
+      unitPrice = option.price_1k
   }
   return unitPrice * frames
 }

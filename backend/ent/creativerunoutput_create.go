@@ -64,6 +64,34 @@ func (_c *CreativeRunOutputCreate) SetNillableFrameCount(v *int) *CreativeRunOut
 	return _c
 }
 
+// SetWidth sets the "width" field.
+func (_c *CreativeRunOutputCreate) SetWidth(v int) *CreativeRunOutputCreate {
+	_c.mutation.SetWidth(v)
+	return _c
+}
+
+// SetNillableWidth sets the "width" field if the given value is not nil.
+func (_c *CreativeRunOutputCreate) SetNillableWidth(v *int) *CreativeRunOutputCreate {
+	if v != nil {
+		_c.SetWidth(*v)
+	}
+	return _c
+}
+
+// SetHeight sets the "height" field.
+func (_c *CreativeRunOutputCreate) SetHeight(v int) *CreativeRunOutputCreate {
+	_c.mutation.SetHeight(v)
+	return _c
+}
+
+// SetNillableHeight sets the "height" field if the given value is not nil.
+func (_c *CreativeRunOutputCreate) SetNillableHeight(v *int) *CreativeRunOutputCreate {
+	if v != nil {
+		_c.SetHeight(*v)
+	}
+	return _c
+}
+
 // SetRunID sets the "run_id" field.
 func (_c *CreativeRunOutputCreate) SetRunID(v string) *CreativeRunOutputCreate {
 	_c.mutation.SetRunID(v)
@@ -221,6 +249,14 @@ func (_c *CreativeRunOutputCreate) defaults() {
 		v := creativerunoutput.DefaultFrameCount
 		_c.mutation.SetFrameCount(v)
 	}
+	if _, ok := _c.mutation.Width(); !ok {
+		v := creativerunoutput.DefaultWidth
+		_c.mutation.SetWidth(v)
+	}
+	if _, ok := _c.mutation.Height(); !ok {
+		v := creativerunoutput.DefaultHeight
+		_c.mutation.SetHeight(v)
+	}
 	if _, ok := _c.mutation.Status(); !ok {
 		v := creativerunoutput.DefaultStatus
 		_c.mutation.SetStatus(v)
@@ -237,6 +273,12 @@ func (_c *CreativeRunOutputCreate) check() error {
 	}
 	if _, ok := _c.mutation.FrameCount(); !ok {
 		return &ValidationError{Name: "frame_count", err: errors.New(`ent: missing required field "CreativeRunOutput.frame_count"`)}
+	}
+	if _, ok := _c.mutation.Width(); !ok {
+		return &ValidationError{Name: "width", err: errors.New(`ent: missing required field "CreativeRunOutput.width"`)}
+	}
+	if _, ok := _c.mutation.Height(); !ok {
+		return &ValidationError{Name: "height", err: errors.New(`ent: missing required field "CreativeRunOutput.height"`)}
 	}
 	if _, ok := _c.mutation.RunID(); !ok {
 		return &ValidationError{Name: "run_id", err: errors.New(`ent: missing required field "CreativeRunOutput.run_id"`)}
@@ -305,6 +347,14 @@ func (_c *CreativeRunOutputCreate) createSpec() (*CreativeRunOutput, *sqlgraph.C
 	if value, ok := _c.mutation.FrameCount(); ok {
 		_spec.SetField(creativerunoutput.FieldFrameCount, field.TypeInt, value)
 		_node.FrameCount = value
+	}
+	if value, ok := _c.mutation.Width(); ok {
+		_spec.SetField(creativerunoutput.FieldWidth, field.TypeInt, value)
+		_node.Width = value
+	}
+	if value, ok := _c.mutation.Height(); ok {
+		_spec.SetField(creativerunoutput.FieldHeight, field.TypeInt, value)
+		_node.Height = value
 	}
 	if value, ok := _c.mutation.RunID(); ok {
 		_spec.SetField(creativerunoutput.FieldRunID, field.TypeString, value)
@@ -421,6 +471,42 @@ func (u *CreativeRunOutputUpsert) UpdateFrameCount() *CreativeRunOutputUpsert {
 // AddFrameCount adds v to the "frame_count" field.
 func (u *CreativeRunOutputUpsert) AddFrameCount(v int) *CreativeRunOutputUpsert {
 	u.Add(creativerunoutput.FieldFrameCount, v)
+	return u
+}
+
+// SetWidth sets the "width" field.
+func (u *CreativeRunOutputUpsert) SetWidth(v int) *CreativeRunOutputUpsert {
+	u.Set(creativerunoutput.FieldWidth, v)
+	return u
+}
+
+// UpdateWidth sets the "width" field to the value that was provided on create.
+func (u *CreativeRunOutputUpsert) UpdateWidth() *CreativeRunOutputUpsert {
+	u.SetExcluded(creativerunoutput.FieldWidth)
+	return u
+}
+
+// AddWidth adds v to the "width" field.
+func (u *CreativeRunOutputUpsert) AddWidth(v int) *CreativeRunOutputUpsert {
+	u.Add(creativerunoutput.FieldWidth, v)
+	return u
+}
+
+// SetHeight sets the "height" field.
+func (u *CreativeRunOutputUpsert) SetHeight(v int) *CreativeRunOutputUpsert {
+	u.Set(creativerunoutput.FieldHeight, v)
+	return u
+}
+
+// UpdateHeight sets the "height" field to the value that was provided on create.
+func (u *CreativeRunOutputUpsert) UpdateHeight() *CreativeRunOutputUpsert {
+	u.SetExcluded(creativerunoutput.FieldHeight)
+	return u
+}
+
+// AddHeight adds v to the "height" field.
+func (u *CreativeRunOutputUpsert) AddHeight(v int) *CreativeRunOutputUpsert {
+	u.Add(creativerunoutput.FieldHeight, v)
 	return u
 }
 
@@ -657,6 +743,48 @@ func (u *CreativeRunOutputUpsertOne) AddFrameCount(v int) *CreativeRunOutputUpse
 func (u *CreativeRunOutputUpsertOne) UpdateFrameCount() *CreativeRunOutputUpsertOne {
 	return u.Update(func(s *CreativeRunOutputUpsert) {
 		s.UpdateFrameCount()
+	})
+}
+
+// SetWidth sets the "width" field.
+func (u *CreativeRunOutputUpsertOne) SetWidth(v int) *CreativeRunOutputUpsertOne {
+	return u.Update(func(s *CreativeRunOutputUpsert) {
+		s.SetWidth(v)
+	})
+}
+
+// AddWidth adds v to the "width" field.
+func (u *CreativeRunOutputUpsertOne) AddWidth(v int) *CreativeRunOutputUpsertOne {
+	return u.Update(func(s *CreativeRunOutputUpsert) {
+		s.AddWidth(v)
+	})
+}
+
+// UpdateWidth sets the "width" field to the value that was provided on create.
+func (u *CreativeRunOutputUpsertOne) UpdateWidth() *CreativeRunOutputUpsertOne {
+	return u.Update(func(s *CreativeRunOutputUpsert) {
+		s.UpdateWidth()
+	})
+}
+
+// SetHeight sets the "height" field.
+func (u *CreativeRunOutputUpsertOne) SetHeight(v int) *CreativeRunOutputUpsertOne {
+	return u.Update(func(s *CreativeRunOutputUpsert) {
+		s.SetHeight(v)
+	})
+}
+
+// AddHeight adds v to the "height" field.
+func (u *CreativeRunOutputUpsertOne) AddHeight(v int) *CreativeRunOutputUpsertOne {
+	return u.Update(func(s *CreativeRunOutputUpsert) {
+		s.AddHeight(v)
+	})
+}
+
+// UpdateHeight sets the "height" field to the value that was provided on create.
+func (u *CreativeRunOutputUpsertOne) UpdateHeight() *CreativeRunOutputUpsertOne {
+	return u.Update(func(s *CreativeRunOutputUpsert) {
+		s.UpdateHeight()
 	})
 }
 
@@ -1085,6 +1213,48 @@ func (u *CreativeRunOutputUpsertBulk) AddFrameCount(v int) *CreativeRunOutputUps
 func (u *CreativeRunOutputUpsertBulk) UpdateFrameCount() *CreativeRunOutputUpsertBulk {
 	return u.Update(func(s *CreativeRunOutputUpsert) {
 		s.UpdateFrameCount()
+	})
+}
+
+// SetWidth sets the "width" field.
+func (u *CreativeRunOutputUpsertBulk) SetWidth(v int) *CreativeRunOutputUpsertBulk {
+	return u.Update(func(s *CreativeRunOutputUpsert) {
+		s.SetWidth(v)
+	})
+}
+
+// AddWidth adds v to the "width" field.
+func (u *CreativeRunOutputUpsertBulk) AddWidth(v int) *CreativeRunOutputUpsertBulk {
+	return u.Update(func(s *CreativeRunOutputUpsert) {
+		s.AddWidth(v)
+	})
+}
+
+// UpdateWidth sets the "width" field to the value that was provided on create.
+func (u *CreativeRunOutputUpsertBulk) UpdateWidth() *CreativeRunOutputUpsertBulk {
+	return u.Update(func(s *CreativeRunOutputUpsert) {
+		s.UpdateWidth()
+	})
+}
+
+// SetHeight sets the "height" field.
+func (u *CreativeRunOutputUpsertBulk) SetHeight(v int) *CreativeRunOutputUpsertBulk {
+	return u.Update(func(s *CreativeRunOutputUpsert) {
+		s.SetHeight(v)
+	})
+}
+
+// AddHeight adds v to the "height" field.
+func (u *CreativeRunOutputUpsertBulk) AddHeight(v int) *CreativeRunOutputUpsertBulk {
+	return u.Update(func(s *CreativeRunOutputUpsert) {
+		s.AddHeight(v)
+	})
+}
+
+// UpdateHeight sets the "height" field to the value that was provided on create.
+func (u *CreativeRunOutputUpsertBulk) UpdateHeight() *CreativeRunOutputUpsertBulk {
+	return u.Update(func(s *CreativeRunOutputUpsert) {
+		s.UpdateHeight()
 	})
 }
 

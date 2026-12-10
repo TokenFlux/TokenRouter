@@ -44,6 +44,10 @@ func (CreativeRunOutput) Fields() []ent.Field {
 	return []ent.Field{
 		// Observed GIF frames; static outputs retain the historical zero value.
 		field.Int("frame_count").Default(0),
+		// Decoded output width in pixels; zero when unrecorded.
+		field.Int("width").Default(0),
+		// Decoded output height in pixels; zero when unrecorded.
+		field.Int("height").Default(0),
 		// Associated run identity.
 		field.String("run_id").MaxLen(64),
 		// Run-local output position.

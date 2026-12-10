@@ -59,3 +59,18 @@ func TestCreativeStudioRunsMigration(t *testing.T) {
 		require.NotContains(t, sql, forbidden)
 	}
 }
+
+// TestCreativeOutputDimensionsAndImageTier512Migration verifies migration 335
+// adds pixel dimension columns to creative_run_outputs, widens creative_runs
+// image_size capacity, and allows the 512 billing tier in usage_logs.
+func TestCreativeOutputDimensionsAndImageTier512Migration(t *testing.T) {
+	content, err := FS.ReadFile("335_creative_output_dimensions_and_image_tier_512.sql")
+	require.NoError(t, err)
+	sql := strings.ToLower(string(content))
+
+	require.Contains(t, sql, "alter column image_size type varchar(32)")
+	require.Contains(t, sql, "add column if not exists width integer not null default 0")
+	require.Contains(t, sql, "add column if not exists height integer not null default 0")
+	require.Contains(t, sql, "drop constraint if exists usage_logs_image_billing_size_check")
+	require.Contains(t, sql, "image_size in ('512', '1k', '2k', '4k', 'mixed')")
+}

@@ -578,7 +578,18 @@ func newCreativePublicFixture(repo creative.CreativeRunRepository, keys creative
 		results.InvalidateAuth = auth.InvalidateAuthCacheByUserID
 	}
 	bindCreativeUsageFixture(results, logs)
-	core := &creative.Public{Attributes: &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}, Repo: repo, UserGroupRateRepo: rates, Queue: queue, TransientStore: transient, Results: results, Settings: settings, UserNotFound: identity.ErrUserNotFound, Observe: creativeLegacyObserve, ImageUnitPrice: creativePriceFixture(calculator, resolver)}
+	unitLookup := creativePriceFixture(calculator, resolver)
+	results.ResolveActualImageUnitPrice = func(ctx context.Context, run *creative.CreativeRun, billingSize string) (float64, bool) {
+		if run == nil {
+			return 0, false
+		}
+		billingModel := run.BillingModel
+		if billingModel == "" {
+			billingModel = run.Model
+		}
+		return unitLookup(ctx, &creative.GroupView{ID: run.GroupID}, billingModel, billingSize)
+	}
+	core := &creative.Public{Attributes: &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}, Repo: repo, UserGroupRateRepo: rates, Queue: queue, TransientStore: transient, Results: results, Settings: settings, UserNotFound: identity.ErrUserNotFound, Observe: creativeLegacyObserve, ImageUnitPrice: unitLookup}
 	if users != nil {
 		core.UserRepo = creativeUserReader{users}
 	}
@@ -628,8 +639,10 @@ func setCreativeConfigPricing(svc *creative.Public, groupID int64, cards []routi
 	previousUnit := svc.ImageUnitPrice
 	previousModelPricing := svc.ModelPricing
 	var previousResolveActual func(context.Context, *creative.CreativeRun, string, string, string, creative.CreativeTokenUsage, int) (float64, bool)
+	var previousResolveActualImage func(context.Context, *creative.CreativeRun, string) (float64, bool)
 	if svc.Results != nil {
 		previousResolveActual = svc.Results.ResolveActualBaseCost
+		previousResolveActualImage = svc.Results.ResolveActualImageUnitPrice
 	}
 	config := routing.PricingConfig{ID: groupID, Status: routing.StatusActive, GroupIDs: []int64{groupID}, ModelPricing: cards}
 	source := routing.NewPricingConfigService(&creativeConfigPrices{config: config}, nil)
@@ -643,6 +656,25 @@ func setCreativeConfigPricing(svc *creative.Public, groupID int64, cards []routi
 		}
 		price, err := resolver.ResolveImageUnitPrice(ctx, billing.PricingInput{Model: model, GroupID: &groupID}, size)
 		return price, err == nil
+	}
+	if svc.Results != nil {
+		svc.Results.ResolveActualImageUnitPrice = func(ctx context.Context, run *creative.CreativeRun, billingSize string) (float64, bool) {
+			if run == nil {
+				return 0, false
+			}
+			if run.GroupID != groupID {
+				if previousResolveActualImage != nil {
+					return previousResolveActualImage(ctx, run, billingSize)
+				}
+				return 0, false
+			}
+			billingModel := run.BillingModel
+			if billingModel == "" {
+				billingModel = run.Model
+			}
+			price, err := resolver.ResolveImageUnitPrice(ctx, billing.PricingInput{Model: billingModel, GroupID: &groupID}, billingSize)
+			return price, err == nil
+		}
 	}
 	hasNonImageCard := false
 	for _, card := range cards {
@@ -1596,8 +1628,16 @@ func (r *creativeFakeRunRepo) RecordProviderOutcome(ctx context.Context, id stri
 		if err := r.UpdateCreativeRunOutput(ctx, id, output.OutputIndex, output.Status, creative.CreativeDerefString(output.MimeType), creative.CreativeDerefInt64(output.ByteSize), output.TransientExpiresAt, creative.CreativeDerefString(output.ErrorCode), creative.CreativeDerefString(output.ErrorMessage)); err != nil {
 			return err
 		}
-		if output.FrameCount > 0 && output.OutputIndex >= 0 && output.OutputIndex < len(r.outputs[id]) && r.outputs[id][output.OutputIndex] != nil {
-			r.outputs[id][output.OutputIndex].FrameCount = output.FrameCount
+		if output.OutputIndex >= 0 && output.OutputIndex < len(r.outputs[id]) && r.outputs[id][output.OutputIndex] != nil {
+			if output.FrameCount > 0 {
+				r.outputs[id][output.OutputIndex].FrameCount = output.FrameCount
+			}
+			if output.Width > 0 {
+				r.outputs[id][output.OutputIndex].Width = output.Width
+			}
+			if output.Height > 0 {
+				r.outputs[id][output.OutputIndex].Height = output.Height
+			}
 		}
 	}
 	return r.MarkCreativeRunProviderSucceeded(ctx, id, providerID, now)

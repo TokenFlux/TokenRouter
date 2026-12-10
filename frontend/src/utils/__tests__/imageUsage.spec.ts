@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  formatImageBillingSize,
+  formatImageSizeBreakdown,
   hasImageInputCost,
   hasImageInputTokens,
   textInputTokens,
@@ -53,5 +55,20 @@ describe('imageUsage input helpers', () => {
    */
   it('clamps malformed image input totals to zero text tokens', () => {
     expect(textInputTokens({ input_tokens: 10, image_input_tokens: 50 })).toBe(0)
+  })
+
+  /**
+   * The 512 image resolution tier is a standard billing size alongside 1K, 2K,
+   * and 4K. Size and breakdown formatters must display 512 directly without a
+   * legacy unstandardized prefix and preserve ascending tier order.
+   */
+  it('recognizes the 512 billing tier in size labels and tier breakdowns', () => {
+    const t = (key: string) => key
+    expect(formatImageBillingSize({ image_size: '512' }, t)).toBe('512')
+    expect(
+      formatImageSizeBreakdown({
+        image_size_breakdown: { '4K': 1, '512': 2, '1K': 1 },
+      }),
+    ).toBe('512 x 2, 1K x 1, 4K x 1')
   })
 })

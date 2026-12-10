@@ -70,7 +70,9 @@
         </template>
 
         <template #cell-api_key="{ row }">
-          <span class="text-sm text-gray-900 dark:text-white">{{ row.api_key?.name || '-' }}</span>
+          <span class="text-sm text-gray-900 dark:text-white">{{
+            usageApiKeyDisplayName(row)
+          }}</span>
         </template>
 
         <template #cell-provider="{ row }">
@@ -1415,6 +1417,16 @@ const usageUserDisplayName = (row: AdminUsageLog): string => {
   if (username) return username
   const email = row.user?.email?.trim() || ''
   return email ? maskEmailLocalPart(email) : ''
+}
+
+// usageApiKeyDisplayName maps hidden creative-studio execution keys to the localized
+// Creative Studio label so internal key prefixes do not appear in usage tables.
+const usageApiKeyDisplayName = (row: AdminUsageLog): string => {
+  const keyName = row.api_key?.name?.trim() || ''
+  if (row.inbound_endpoint === '/v1/creative/runs' || keyName.startsWith('creative-studio:')) {
+    return t('creative.title')
+  }
+  return keyName || '-'
 }
 
 // usageUserTitle joins a distinct username and email for the hover title. If only one

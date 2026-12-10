@@ -173,7 +173,7 @@ worker 执行与准入顺序：
 
 - 托管供应：`api_keys.managed_by` 的 CHECK 约束仅允许 `'creative_studio'` 或 `NULL`。创建任务时按用户 + 分组幂等供应隐藏 Key（名称 `creative-studio:{group_id}`，`billing_mode` 固定 `auto`，停用分组回退关闭）。
 - 可见性隔离：普通 Key 列表过滤 `managed_by IS NULL`；按 ID 的 get/update/delete 命中托管 Key 时按不存在返回 404，不泄露存在性。
-- 用量与级联：写 `usage_logs` 时使用隐藏 Key ID 满足 `usage_logs.api_key_id` 非空约束；删除用户关联时任务元数据随 `user_id` 级联删除。
+- 用量与级联：写 `usage_logs` 时使用隐藏 Key ID 满足 `usage_logs.api_key_id` 非空约束，对外用量接口自动脱敏托管 Key 秘钥并在前端密钥列显示本地化“创作台”名称；删除用户关联时任务元数据随 `user_id` 级联删除。
 
 ## 计费
 
@@ -185,7 +185,7 @@ worker 执行与准入顺序：
 
 | 计费模式 | 预占基础费用（`Reserve`） | 实际结算基础费用（`Capture`） | 高峰倍率与 GIF 口径 |
 | --- | --- | --- | --- |
-| `image` | 按尺寸档位（`512`/`1K`/`2K`/`4K`，像素尺寸按总面积折算档位）查单张价；GIF 乘请求帧数 | 按成功输出数计算，GIF 按实际验证帧数重算 | 高峰因子固定 `1`；`image_count=1`，`image_frame_count` 记动画帧数 |
+| `image` | 按尺寸档位（`512`/`1K`/`2K`/`4K`，`WxH` 像素尺寸按最长边 `max(width, height)` 折算档位，`auto` 按 `2K` 预占）查单张价；GIF 乘请求帧数 | 按成功输出数计算；`auto` 按实测生成图像素宽高重算档位多退少补，GIF 按实际验证帧数重算 | 高峰因子固定 `1`；`image_count=1`，`image_frame_count` 记动画帧数 |
 | `per_request` | 按显式默认单次价计 1 次 | 成功输出计 1 次单次价 | 高峰因子固定 `1`；静态图与 GIF 均按单次请求计费 |
 | `token` | 按模型家族基准估算文字输入、源图输入与当前尺寸/画质图像输出 token（`quality=auto` 预占取 `high` 上界，GIF 按请求帧数缩放图像输出 token） | 按上游实测 6 桶多模态 token（文字/图像输入、文字/图像输出、文字/图像缓存读）计算 | 预占与结算均叠加分组高峰因子；中转上游出图成功（`image_count > 0`）但 6 桶 token 全为 0 时回退确定性基准估算并记 `creative.token_usage_missing_fallback_applied` 告警 |
 
@@ -196,11 +196,11 @@ worker 执行与准入顺序：
 | `creative_hold:{run_id}` | 创建任务时 | `auto` 模式先预留订阅额度、仅冻结未覆盖的钱包余额；免费分组（估价 0）跳过 |
 | `creative_capture:{run_id}` | 上游成功结算时 | 按 `RecordProviderOutcome` 持久化的实际基础费用捕获；低于预占则释放多余订阅与余额冻结，高于预占则补扣余额 |
 | `creative_release:{run_id}` | 失败、内部取消或未执行丢失时 | 幂等释放全部未使用预占；指纹冲突按已释放处理，避免无限重试 |
-| `creative_settle:{run_id}` | 写入 `usage_logs` 时 | `BillingMode` 取任务持久化的 `image`/`per_request`/`token`，同步写入实测 token 6 桶、`ImageCount`、`ProviderStatsCost` 与提供商本地消费限额累计 |
+| `creative_settle:{run_id}` | 写入 `usage_logs` 时 | `BillingMode` 取任务持久化的 `image`/`per_request`/`token`，同步写入标准化计费档位 `image_size`（`512`/`1K`/`2K`/`4K`）、输入输出尺寸与来源明细（`image_input_size`/`image_output_size`/`image_size_source`/`image_size_breakdown`）、实测 token 6 桶、`ImageCount`、`ProviderStatsCost` 与提供商本地消费限额累计 |
 
 关键计费边界：
 
-- 超额补扣与多退少补：实际基础费用高于预占（GIF 实际帧数高于请求，或 `token` 模式实测用量超出预估，含零预占边界）时启用 `TaskOverageChargeBalance`，先耗尽保存的订阅与余额预占，剩余基础费用按任务保存的余额倍率补扣。订阅不超扣，余额不足记为欠费且结果照常交付；余额、Key 用量、提供商消费限额、去重表与预记标记同事务更新，失败整体回滚。恢复时直接使用库内已持久化的实测 token、实际帧数与 `actual_base_amount_usd`，不重调上游。
+- 超额补扣与多退少补：实际基础费用高于预占（`image` 模式 `auto` 实测出图落入 `4K` 档位、GIF 实际帧数高于请求，或 `token` 模式实测用量超出预估，含零预占边界）时启用 `TaskOverageChargeBalance`，先耗尽保存的订阅与余额预占，剩余基础费用按任务保存的余额倍率补扣。订阅不超扣，余额不足记为欠费且结果照常交付；余额、Key 用量、提供商消费限额、去重表与预记标记同事务更新，失败整体回滚。恢复时直接使用库内已持久化的实测 token、实际宽高、实际帧数与 `actual_base_amount_usd`，不重调上游。
 - 终态与异常计费：provider 已成功但进入 `result_lost`（已捕获）或竞态 `cancelled` 时，均保持按实际成功输出计费并写用量；payload 过期导致 provider 未执行的 `result_lost` 释放预占。
 
 ## Redis 临时数据

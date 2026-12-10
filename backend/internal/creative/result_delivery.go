@@ -127,16 +127,27 @@ func (d ResultDelivery) Record(ctx context.Context, id string, providerID int64,
 			message = ""
 		}
 		frameCount := 0
+		width := 0
+		height := 0
 		if output.Success && output.Mime == "image/gif" {
 			info, err := protocol.ParseGIFMetadata(output.Bytes)
 			if err != nil {
 				return ErrCreativeTransientFailed.WithCause(err)
 			}
 			frameCount = info.FrameCount
+			width = info.Width
+			height = info.Height
+		} else if output.Success {
+			// Best-effort header decoding records actual pixel dimensions for image
+			// usage evidence while tolerating synthetic byte stubs in delivery unit tests.
+			if w, h, dimErr := CreativeImageDimensions(output.Bytes, output.Mime); dimErr == nil {
+				width = w
+				height = h
+			}
 		}
 		mime := output.Mime
 		size := int64(len(output.Bytes))
-		metadata = append(metadata, CreativeRunOutput{FrameCount: frameCount, RunID: id, OutputIndex: output.Index, Status: status, MimeType: &mime, ByteSize: &size, TransientExpiresAt: &expires, ErrorCode: &code, ErrorMessage: &message})
+		metadata = append(metadata, CreativeRunOutput{FrameCount: frameCount, Width: width, Height: height, RunID: id, OutputIndex: output.Index, Status: status, MimeType: &mime, ByteSize: &size, TransientExpiresAt: &expires, ErrorCode: &code, ErrorMessage: &message})
 	}
 	// Commit the provider-work fact and recovery metadata before storing image
 	// bytes. A failed transient save after this point still leaves enough durable

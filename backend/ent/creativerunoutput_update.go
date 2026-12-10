@@ -55,6 +55,48 @@ func (_u *CreativeRunOutputUpdate) AddFrameCount(v int) *CreativeRunOutputUpdate
 	return _u
 }
 
+// SetWidth sets the "width" field.
+func (_u *CreativeRunOutputUpdate) SetWidth(v int) *CreativeRunOutputUpdate {
+	_u.mutation.ResetWidth()
+	_u.mutation.SetWidth(v)
+	return _u
+}
+
+// SetNillableWidth sets the "width" field if the given value is not nil.
+func (_u *CreativeRunOutputUpdate) SetNillableWidth(v *int) *CreativeRunOutputUpdate {
+	if v != nil {
+		_u.SetWidth(*v)
+	}
+	return _u
+}
+
+// AddWidth adds value to the "width" field.
+func (_u *CreativeRunOutputUpdate) AddWidth(v int) *CreativeRunOutputUpdate {
+	_u.mutation.AddWidth(v)
+	return _u
+}
+
+// SetHeight sets the "height" field.
+func (_u *CreativeRunOutputUpdate) SetHeight(v int) *CreativeRunOutputUpdate {
+	_u.mutation.ResetHeight()
+	_u.mutation.SetHeight(v)
+	return _u
+}
+
+// SetNillableHeight sets the "height" field if the given value is not nil.
+func (_u *CreativeRunOutputUpdate) SetNillableHeight(v *int) *CreativeRunOutputUpdate {
+	if v != nil {
+		_u.SetHeight(*v)
+	}
+	return _u
+}
+
+// AddHeight adds value to the "height" field.
+func (_u *CreativeRunOutputUpdate) AddHeight(v int) *CreativeRunOutputUpdate {
+	_u.mutation.AddHeight(v)
+	return _u
+}
+
 // SetRunID sets the "run_id" field.
 func (_u *CreativeRunOutputUpdate) SetRunID(v string) *CreativeRunOutputUpdate {
 	_u.mutation.SetRunID(v)
@@ -318,6 +360,18 @@ func (_u *CreativeRunOutputUpdate) sqlSave(ctx context.Context) (_node int, err 
 	if value, ok := _u.mutation.AddedFrameCount(); ok {
 		_spec.AddField(creativerunoutput.FieldFrameCount, field.TypeInt, value)
 	}
+	if value, ok := _u.mutation.Width(); ok {
+		_spec.SetField(creativerunoutput.FieldWidth, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedWidth(); ok {
+		_spec.AddField(creativerunoutput.FieldWidth, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.Height(); ok {
+		_spec.SetField(creativerunoutput.FieldHeight, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedHeight(); ok {
+		_spec.AddField(creativerunoutput.FieldHeight, field.TypeInt, value)
+	}
 	if value, ok := _u.mutation.RunID(); ok {
 		_spec.SetField(creativerunoutput.FieldRunID, field.TypeString, value)
 	}
@@ -413,6 +467,48 @@ func (_u *CreativeRunOutputUpdateOne) SetNillableFrameCount(v *int) *CreativeRun
 // AddFrameCount adds value to the "frame_count" field.
 func (_u *CreativeRunOutputUpdateOne) AddFrameCount(v int) *CreativeRunOutputUpdateOne {
 	_u.mutation.AddFrameCount(v)
+	return _u
+}
+
+// SetWidth sets the "width" field.
+func (_u *CreativeRunOutputUpdateOne) SetWidth(v int) *CreativeRunOutputUpdateOne {
+	_u.mutation.ResetWidth()
+	_u.mutation.SetWidth(v)
+	return _u
+}
+
+// SetNillableWidth sets the "width" field if the given value is not nil.
+func (_u *CreativeRunOutputUpdateOne) SetNillableWidth(v *int) *CreativeRunOutputUpdateOne {
+	if v != nil {
+		_u.SetWidth(*v)
+	}
+	return _u
+}
+
+// AddWidth adds value to the "width" field.
+func (_u *CreativeRunOutputUpdateOne) AddWidth(v int) *CreativeRunOutputUpdateOne {
+	_u.mutation.AddWidth(v)
+	return _u
+}
+
+// SetHeight sets the "height" field.
+func (_u *CreativeRunOutputUpdateOne) SetHeight(v int) *CreativeRunOutputUpdateOne {
+	_u.mutation.ResetHeight()
+	_u.mutation.SetHeight(v)
+	return _u
+}
+
+// SetNillableHeight sets the "height" field if the given value is not nil.
+func (_u *CreativeRunOutputUpdateOne) SetNillableHeight(v *int) *CreativeRunOutputUpdateOne {
+	if v != nil {
+		_u.SetHeight(*v)
+	}
+	return _u
+}
+
+// AddHeight adds value to the "height" field.
+func (_u *CreativeRunOutputUpdateOne) AddHeight(v int) *CreativeRunOutputUpdateOne {
+	_u.mutation.AddHeight(v)
 	return _u
 }
 
@@ -708,6 +804,18 @@ func (_u *CreativeRunOutputUpdateOne) sqlSave(ctx context.Context) (_node *Creat
 	}
 	if value, ok := _u.mutation.AddedFrameCount(); ok {
 		_spec.AddField(creativerunoutput.FieldFrameCount, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.Width(); ok {
+		_spec.SetField(creativerunoutput.FieldWidth, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedWidth(); ok {
+		_spec.AddField(creativerunoutput.FieldWidth, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.Height(); ok {
+		_spec.SetField(creativerunoutput.FieldHeight, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedHeight(); ok {
+		_spec.AddField(creativerunoutput.FieldHeight, field.TypeInt, value)
 	}
 	if value, ok := _u.mutation.RunID(); ok {
 		_spec.SetField(creativerunoutput.FieldRunID, field.TypeString, value)

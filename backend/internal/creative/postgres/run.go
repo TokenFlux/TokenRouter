@@ -910,6 +910,8 @@ func creativeRunOutputEntityToService(entity *dbent.CreativeRunOutput) *creative
 		RunID:              entity.RunID,
 		OutputIndex:        entity.OutputIndex,
 		FrameCount:         entity.FrameCount,
+		Width:              entity.Width,
+		Height:             entity.Height,
 		Status:             entity.Status,
 		MimeType:           entity.MimeType,
 		ByteSize:           entity.ByteSize,

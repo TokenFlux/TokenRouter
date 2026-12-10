@@ -3,6 +3,7 @@ package pricing
 import (
 	"fmt"
 	"math"
+	"strings"
 )
 
 // image_unit_price.go resolves and validates fixed image reservation prices.
@@ -19,19 +20,30 @@ import (
 
 // ConfiguredImageUnitPrice returns a fixed card price and its presence for
 // size. Image and per-request modes are eligible; nil or other modes return
-// false. A matched label or safe explicit default may be zero; an image card
-// lacking both a 512 label and a card default falls back to its 1K tier label.
+// false. Empty image-mode size hints normalize to the shared 2K tier before
+// request-tier lookup, and dimension-only per-request cards accept normalized
+// pixel dimensions when exact labels miss.
 func ConfiguredImageUnitPrice(resolved *ResolvedPricing, size string) (float64, bool) {
 	if resolved == nil || resolved.Mode != BillingModeImage && resolved.Mode != BillingModePerRequest {
 		return 0, false
 	}
-	if value, found := ResolveRequestUnitPrice(resolved, size, nil); found {
+	lookupSize := strings.TrimSpace(size)
+	if resolved.Mode == BillingModeImage && lookupSize == "" {
+		// Treat omitted image size hints identically to auto so tiered image cards
+		// resolve their 2K tier before falling back to any card-wide default.
+		lookupSize = ImageBillingSize2K
+	}
+	if value, found := ResolveRequestUnitPrice(resolved, lookupSize, nil); found {
 		return value, true
 	}
-	// Image cards that list 1K/2K/4K intervals without a card-wide default
-	// still price 512 requests at 1K rather than skipping the configured card.
-	if resolved.Mode == BillingModeImage && NormalizeImageBillingTierOrDefault(size) == ImageBillingSize512 {
-		return GetRequestTierPriceValue(resolved, ImageBillingSize1K)
+	if resolved.Mode == BillingModePerRequest && isImageDimensionRequestCard(resolved.RequestTiers) {
+		tier := NormalizeImageBillingTierOrDefault(lookupSize)
+		if value, found := GetRequestTierPriceValue(resolved, tier); found {
+			return value, true
+		}
+		if tier == ImageBillingSize512 {
+			return GetRequestTierPriceValue(resolved, ImageBillingSize1K)
+		}
 	}
 	return 0, false
 }

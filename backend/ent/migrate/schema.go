@@ -565,7 +565,7 @@ var (
 		{Name: "service_tier", Type: field.TypeString, Size: 32, Default: ""},
 		{Name: "operation", Type: field.TypeString, Size: 16},
 		{Name: "requested_output_count", Type: field.TypeInt, Default: 1},
-		{Name: "image_size", Type: field.TypeString, Size: 16, Default: "1K"},
+		{Name: "image_size", Type: field.TypeString, Size: 32, Default: "1K"},
 		{Name: "aspect_ratio", Type: field.TypeString, Size: 16, Default: ""},
 		{Name: "response_mime_type", Type: field.TypeString, Size: 64, Default: "image/png"},
 		{Name: "prompt_hash", Type: field.TypeString, Size: 64},
@@ -686,6 +686,8 @@ var (
 		{Name: "created_at", Type: field.TypeTime, SchemaType: map[string]string{"postgres": "timestamptz"}},
 		{Name: "updated_at", Type: field.TypeTime, SchemaType: map[string]string{"postgres": "timestamptz"}},
 		{Name: "frame_count", Type: field.TypeInt, Default: 0},
+		{Name: "width", Type: field.TypeInt, Default: 0},
+		{Name: "height", Type: field.TypeInt, Default: 0},
 		{Name: "run_id", Type: field.TypeString, Size: 64},
 		{Name: "output_index", Type: field.TypeInt},
 		{Name: "status", Type: field.TypeString, Size: 20, Default: "pending"},
@@ -705,17 +707,17 @@ var (
 			{
 				Name:    "creativerunoutput_run_id_output_index",
 				Unique:  true,
-				Columns: []*schema.Column{CreativeRunOutputsColumns[4], CreativeRunOutputsColumns[5]},
+				Columns: []*schema.Column{CreativeRunOutputsColumns[6], CreativeRunOutputsColumns[7]},
 			},
 			{
 				Name:    "creativerunoutput_run_id_status",
 				Unique:  false,
-				Columns: []*schema.Column{CreativeRunOutputsColumns[4], CreativeRunOutputsColumns[6]},
+				Columns: []*schema.Column{CreativeRunOutputsColumns[6], CreativeRunOutputsColumns[8]},
 			},
 			{
 				Name:    "creativerunoutput_transient_expires_at",
 				Unique:  false,
-				Columns: []*schema.Column{CreativeRunOutputsColumns[9]},
+				Columns: []*schema.Column{CreativeRunOutputsColumns[11]},
 			},
 		},
 	}
