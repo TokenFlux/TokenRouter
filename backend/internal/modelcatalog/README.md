@@ -29,7 +29,7 @@ Jev 的三个官方请求型号在同一条目里声明价格和属性。models.
 
 ## 计价维度
 
-价格统一使用美元。旧 token 字段单位为美元/token；`image_prices` 的 1K/2K/4K 键为美元/张，`video_prices` 的 480p/720p/1080p 键为美元/秒。不同单位不能替代；缺失尺寸不按固定倍率补价。旧 `output_cost_per_image` 表示不分尺寸的单张价，仍可读取。
+价格统一使用美元。旧 token 字段单位为美元/token；`image_prices` 的 512/1K/2K/4K/8K 键为美元/张，`video_prices` 的 480p/720p/1080p 键为美元/秒。不同单位不能替代；缺失尺寸不按固定倍率补价。旧 `output_cost_per_image` 表示不分尺寸的单张价，仍可读取。
 
 `fast_multiplier`、`ultrafast_multiplier`、`max_reasoning_effort_multiplier` 描述明确倍率；`cache_write_multiplier` 和 `cache_write_1h_multiplier` 仅在对应缓存单价缺失时由输入价派生，显式零价优先。`time_pricing` 使用现有价格配置的时区、每日时段和倍率结构。未声明规则时不根据型号产生加价或折扣。
 

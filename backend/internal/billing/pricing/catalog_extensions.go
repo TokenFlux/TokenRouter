@@ -155,7 +155,7 @@ func (r CatalogRules) Validate() error {
 		return err
 	}
 	for key, price := range r.ImagePrices {
-		valid := key == "512" || key == "1K" || key == "2K" || key == "4K"
+		valid := key == "512" || key == "1K" || key == "2K" || key == "4K" || key == "8K"
 		if !valid || !validAmount(price) {
 			return fmt.Errorf("invalid image_prices.%s", key)
 		}

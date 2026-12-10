@@ -372,7 +372,7 @@ func TestValidateCreateParamsCustomDimensionsAndNativeControls(t *testing.T) {
 			Status:      billing.StatusActive,
 			Schedulable: true,
 			Credentials: map[string]any{
-				"model_whitelist": []string{"gemini-nano-banana-2.1"},
+				"model_whitelist": []string{"gemini-nano-banana-2.1", "gemini-nano-banana-3"},
 			},
 		},
 	}
@@ -381,6 +381,7 @@ func TestValidateCreateParamsCustomDimensionsAndNativeControls(t *testing.T) {
 		{GroupID: 12, Model: "gpt-image-1", Operations: []string{creative.CreativeOperationGenerate, creative.CreativeOperationEdit}},
 		{GroupID: 12, Model: "dall-e-3", Operations: []string{creative.CreativeOperationGenerate, creative.CreativeOperationEdit}},
 		{GroupID: 12, Model: "gemini-nano-banana-2.1", Operations: []string{creative.CreativeOperationGenerate}},
+		{GroupID: 12, Model: "gemini-nano-banana-3", Operations: []string{creative.CreativeOperationGenerate}},
 	}
 	svc.ImageUnitPrice = func(context.Context, *creative.GroupView, string, string) (float64, bool) { return 0.04, true }
 
@@ -465,7 +466,8 @@ func TestValidateCreateParamsCustomDimensionsAndNativeControls(t *testing.T) {
 	})
 	require.ErrorIs(t, err, creative.ErrCreativeInvalidParams)
 
-	// gemini-nano-banana-2.1 defaults thinking_level to catalog DefaultReasoningEffort ("medium").
+	// gemini-nano-banana-2.1 defaults thinking_level to catalog DefaultReasoningEffort ("medium")
+	// and rejects 8K or background controls reserved for Nano Banana 3.
 	bananaValidated, err := svc.ValidateCreateParams(context.Background(), 7, &creative.CreateCreativeRunParamsPublic{
 		GroupID:   12,
 		Model:     "gemini-nano-banana-2.1",
@@ -475,6 +477,28 @@ func TestValidateCreateParamsCustomDimensionsAndNativeControls(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, "medium", bananaValidated.ThinkingLevel)
+
+	_, err = svc.ValidateCreateParams(context.Background(), 7, &creative.CreateCreativeRunParamsPublic{
+		GroupID:   12,
+		Model:     "gemini-nano-banana-2.1",
+		Operation: creative.CreativeOperationGenerate,
+		Prompt:    "botanical watercolor",
+		ImageSize: "8K",
+	})
+	require.ErrorIs(t, err, creative.ErrCreativeInvalidParams)
+
+	banana3Validated, err := svc.ValidateCreateParams(context.Background(), 7, &creative.CreateCreativeRunParamsPublic{
+		GroupID:    12,
+		Model:      "gemini-nano-banana-3",
+		Operation:  creative.CreativeOperationGenerate,
+		Prompt:     "botanical watercolor",
+		ImageSize:  "8K",
+		Background: "transparent",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "8K", banana3Validated.ImageSize)
+	require.Equal(t, "transparent", banana3Validated.Background)
+	require.Equal(t, "medium", banana3Validated.ThinkingLevel)
 }
 
 // TestCreativeModelSettingsFilterAndCreateValidation permits editing alone for

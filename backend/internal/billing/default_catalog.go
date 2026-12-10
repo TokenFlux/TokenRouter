@@ -100,8 +100,21 @@ func (s *Calculator) DefaultModelPrice(model, platform, mode string) pricing.Def
 		}
 		// Quote recognized image dimensions independently; missing size-map entries
 		// remain absent instead of borrowing a flat amount outside that table's
-		// available dimensions.
-		for _, size := range []string{"1K", "2K", "4K"} {
+		// available dimensions. Optional 512 and 8K tiers appear only when the
+		// catalog entry explicitly declares them in ImagePrices.
+		candidateSizes := make([]string, 0, 5)
+		if raw != nil {
+			if _, has512 := raw.ImagePrices[pricing.ImageBillingSize512]; has512 {
+				candidateSizes = append(candidateSizes, pricing.ImageBillingSize512)
+			}
+		}
+		candidateSizes = append(candidateSizes, "1K", "2K", "4K")
+		if raw != nil {
+			if _, has8K := raw.ImagePrices[pricing.ImageBillingSize8K]; has8K {
+				candidateSizes = append(candidateSizes, pricing.ImageBillingSize8K)
+			}
+		}
+		for _, size := range candidateSizes {
 			price, ok := pricing.DefaultImagePrice(raw, size)
 			if !ok {
 				continue

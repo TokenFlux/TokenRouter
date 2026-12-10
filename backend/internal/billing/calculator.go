@@ -460,10 +460,19 @@ func (s *Calculator) imageDisplayPricingWithResolved(model string, rateMultiplie
 	if resolved == nil && !knownImage && !hasExplicitImageGenerationPricing(raw) && (raw == nil || !raw.TokenPricingAbsent) {
 		return ModelDisplayPricing{}, false
 	}
-	prices := make([]float64, 3)
+	prices := make([]float64, 4)
 	found := false
 	var sizes []string
-	for i, size := range []string{"1K", "2K", "4K"} {
+	probeSizes := []string{"1K", "2K", "4K"}
+	if raw != nil {
+		if _, has8K := raw.ImagePrices[purepricing.ImageBillingSize8K]; has8K {
+			probeSizes = append(probeSizes, purepricing.ImageBillingSize8K)
+		}
+	}
+	if len(probeSizes) == 3 && purepricing.HasExplicitImageTierLabel(resolved, purepricing.ImageBillingSize8K) {
+		probeSizes = append(probeSizes, purepricing.ImageBillingSize8K)
+	}
+	for i, size := range probeSizes {
 		price, err := purepricing.ResolveImageUnitPrice(resolved, raw, size)
 		if err != nil {
 			// A failed size lookup omits that dimension from ImagePriceSizes, while
@@ -476,6 +485,7 @@ func (s *Calculator) imageDisplayPricingWithResolved(model string, rateMultiplie
 		prices[i] = price * rateMultiplier
 	}
 	result := buildImageDisplayPricing(prices[0], prices[1], prices[2])
+	result.ImagePrice8K = prices[3]
 	result.ImagePriceSizes = sizes
 	return result, found
 }

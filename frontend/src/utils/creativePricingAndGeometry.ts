@@ -165,6 +165,7 @@ const GEMINI_REFERENCE_IMAGE_TOKENS = 1120
 const GEMINI_512_REFERENCE_TOKENS = 560
 const MIN_SCALED_GPT_IMAGE2_TOKENS = 64
 const TOKENS_PER_MILLION = 1_000_000
+const MAX_4K_IMAGE_BILLING_PIXELS = 5120 * 4096
 
 /**
  * CustomDimensionValidationReason classifies why a custom width and height pair
@@ -444,15 +445,17 @@ export function formatPixelPresetLabel(preset: string, includeRatio = true): str
 
 /**
  * classifyImageBillingTier maps named tiers and WxH pixel dimensions to 512,
- * 1K, 2K, or 4K using the longest edge, matching backend image_billing_size.go.
+ * 1K, 2K, 4K, or 8K using the longest edge and 4K pixel-area ceiling, matching
+ * backend image_billing_size.go.
  */
-export function classifyImageBillingTier(size: string): '512' | '1K' | '2K' | '4K' {
+export function classifyImageBillingTier(size: string): '512' | '1K' | '2K' | '4K' | '8K' {
   const trimmed = size.trim()
   const lower = trimmed.toLowerCase()
   if (lower === '512') return '512'
   if (lower === '1k') return '1K'
   if (lower === '2k') return '2K'
   if (lower === '4k') return '4K'
+  if (lower === '8k') return '8K'
   const parsed = parsePixelDimensions(trimmed)
   if (!parsed) {
     return '2K'
@@ -460,6 +463,9 @@ export function classifyImageBillingTier(size: string): '512' | '1K' | '2K' | '4
   const maxEdge = Math.max(parsed.width, parsed.height)
   if (maxEdge <= 1024) return '1K'
   if (maxEdge <= 2048) return '2K'
+  if (maxEdge > 4096 && parsed.width * parsed.height > MAX_4K_IMAGE_BILLING_PIXELS) {
+    return '8K'
+  }
   return '4K'
 }
 
@@ -558,7 +564,20 @@ function estimateSingleImageOutputTokens(
     return size.toUpperCase() === '4K' ? 2000 : 1120
   }
 
-  if (model.includes('nano-banana-2.1') || model.includes('nano-banana-3')) {
+  if (model.includes('nano-banana-3')) {
+    switch (size.toUpperCase()) {
+      case '2K':
+        return 1680
+      case '4K':
+        return 3780
+      case '8K':
+        return 11340
+      default:
+        return 1120
+    }
+  }
+
+  if (model.includes('nano-banana-2.1')) {
     switch (size.toUpperCase()) {
       case '2K':
         return 1680
@@ -577,6 +596,8 @@ function estimateSingleImageOutputTokens(
         return 1680
       case '4K':
         return 2520
+      case '8K':
+        return 11340
       default:
         return 1120
     }
@@ -709,6 +730,14 @@ export function estimateCreativeCostUSD(
   switch (classified) {
     case '512':
       unitPrice = option.price_512 ?? option.price_1k
+      break
+    case '8K':
+      unitPrice =
+        option.price_8k && option.price_8k > 0
+          ? option.price_8k
+          : option.price_4k > 0
+            ? option.price_4k
+            : option.price_1k
       break
     case '4K':
       unitPrice = option.price_4k > 0 ? option.price_4k : option.price_1k

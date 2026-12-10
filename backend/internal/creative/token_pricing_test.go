@@ -75,7 +75,7 @@ func TestEstimateCreativeTokensAndBaseCost(t *testing.T) {
 	require.Equal(t, 747, gemini512.ImageOutputTokens)
 	require.Equal(t, 747+2048, gemini512.OutputTokens)
 
-	// Nano Banana 3 scales image output tokens to 1120 (1K), 1680 (2K), and 3780 (4K).
+	// Nano Banana 3 scales image output tokens to 1120 (1K), 1680 (2K), 3780 (4K), and 11340 (8K).
 	banana32K := EstimateCreativeTokens(CreativeTokenEstimateInput{
 		Model:         "gemini-nano-banana-3",
 		Prompt:        "Layered vector sticker",
@@ -88,6 +88,13 @@ func TestEstimateCreativeTokensAndBaseCost(t *testing.T) {
 		ImageSize:     "4K",
 		ThinkingLevel: "medium",
 	}, false)
+	banana38K := EstimateCreativeTokens(CreativeTokenEstimateInput{
+		Model:         "gemini-nano-banana-3",
+		Prompt:        "Layered vector sticker",
+		ImageSize:     "8K",
+		ThinkingLevel: "medium",
+	}, false)
 	require.Equal(t, 1680, banana32K.ImageOutputTokens)
 	require.Equal(t, 3780, banana34K.ImageOutputTokens)
+	require.Equal(t, 11340, banana38K.ImageOutputTokens)
 }

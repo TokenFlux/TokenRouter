@@ -142,6 +142,7 @@ export interface CreativeModelOption {
   price_1k: number // 1K display price.
   price_2k: number // 2K display price.
   price_4k: number // 4K display price.
+  price_8k?: number // 8K size-tier price.
 }
 
 /**

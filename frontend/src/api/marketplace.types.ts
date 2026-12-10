@@ -115,6 +115,7 @@ export interface MarketplaceModelPricing {
   image_price_1k?: number // Image price 1k.
   image_price_2k?: number // Image price 2k.
   image_price_4k?: number // Image price 4k.
+  image_price_8k?: number // Image price 8k.
   request_units?: MarketplaceRequestUnit[] // Per-request or standalone-tool unit prices.
 }
 

@@ -50,6 +50,25 @@ func TestGenerateImagesLocalWireAndLastOutput(t *testing.T) {
 	require.Equal(t, 0, outputs[0].Index)
 	require.EqualValues(t, 1, closes.Load())
 	require.EqualValues(t, 1, releases.Load())
+
+	// Explicit transparent background serializes as uppercase TRANSPARENT on
+	// imageConfig, whereas auto leaves background omitted for legacy models.
+	transparentReq := BuildImageRequest(ImageRequestInput{
+		Prompt:     "sticker",
+		ImageSize:  "8K",
+		Background: "transparent",
+	})
+	require.NotNil(t, transparentReq.GenerationConfig.ImageConfig)
+	require.Equal(t, "8K", transparentReq.GenerationConfig.ImageConfig.ImageSize)
+	require.Equal(t, "TRANSPARENT", transparentReq.GenerationConfig.ImageConfig.Background)
+
+	autoReq := BuildImageRequest(ImageRequestInput{
+		Prompt:     "sticker",
+		ImageSize:  "4K",
+		Background: "auto",
+	})
+	require.NotNil(t, autoReq.GenerationConfig.ImageConfig)
+	require.Empty(t, autoReq.GenerationConfig.ImageConfig.Background)
 }
 
 // TestParseImageOutputsClassifiesSemanticHTTP200Failures feeds safety,

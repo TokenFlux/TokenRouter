@@ -417,7 +417,8 @@ func TestCatalogMediaPrecedenceAndCrossProtocolReference(t *testing.T) {
 	require.Equal(t, "Nano Banana 3", *banana3.Attributes.DisplayName)
 	require.Equal(t, "medium", banana3.Attributes.DefaultEffort())
 	require.Equal(t, []string{"minimal", "medium", "high"}, banana3.Attributes.Efforts())
-	require.Equal(t, []string{"1K", "2K", "4K"}, banana3.Attributes.Media.ImageSizes)
+	require.Equal(t, []string{"1K", "2K", "4K", "8K"}, banana3.Attributes.Media.ImageSizes)
+	require.Equal(t, []string{"auto", "opaque", "transparent"}, banana3.Attributes.Media.BackgroundOptions)
 	require.Equal(t, 14, *banana3.Attributes.Media.MaxReferenceImages)
 
 	// Cross-protocol OpenAI relay referencing a Gemini image model inherits its

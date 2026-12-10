@@ -44,7 +44,7 @@ type CreativeModelPricingPublic struct {
 	// UnitPrice carries the default user-effective USD price per image or per
 	// request when PricingMode is image or per_request.
 	UnitPrice *float64 `json:"unit_price,omitempty"` // USD per unit
-	// ImagePrices maps declared size labels (such as 512, 1K, 2K, 4K) to
+	// ImagePrices maps declared size labels (such as 512, 1K, 2K, 4K, 8K) to
 	// user-effective USD per-image amounts in image mode.
 	ImagePrices map[string]float64 `json:"image_prices,omitempty"` // USD per image by tier
 	// InputPricePer1M, OutputPricePer1M, ImageInputPricePer1M, and
@@ -375,8 +375,19 @@ func estimateSingleImageOutputTokens(model string, input CreativeTokenEstimateIn
 		}
 		return 1120
 
-	case strings.Contains(model, "nano-banana-2.1"),
-		strings.Contains(model, "nano-banana-3"):
+	case strings.Contains(model, "nano-banana-3"):
+		switch strings.ToUpper(size) {
+		case "2K":
+			return 1680
+		case "4K":
+			return 3780
+		case "8K":
+			return 11340
+		default:
+			return 1120
+		}
+
+	case strings.Contains(model, "nano-banana-2.1"):
 		switch strings.ToUpper(size) {
 		case "2K":
 			return 1680
@@ -394,6 +405,8 @@ func estimateSingleImageOutputTokens(model string, input CreativeTokenEstimateIn
 			return 1680
 		case "4K":
 			return 2520
+		case "8K":
+			return 11340
 		default:
 			return 1120
 		}

@@ -17,9 +17,10 @@ import "github.com/TokenFlux/TokenRouter/internal/protocol"
 // decoding take place in the platform adapters before normalization. Callers
 // keep the retained bytes stable while result delivery consumes them.
 
-// CreativeMaxOutputBytes caps each decoded execution image at thirty-two MiB
-// before the worker records successful delivery metadata.
-const CreativeMaxOutputBytes = 32 << 20
+// CreativeMaxOutputBytes caps each decoded execution image at ninety-six MiB
+// so lossless 8K RGBA outputs remain deliverable before the worker records
+// successful delivery metadata.
+const CreativeMaxOutputBytes = 96 << 20
 
 // NormalizeCreativeOutputs returns the first nonempty distinct image with
 // index zero, or a nonretryable error when no image survives. The returned

@@ -1142,6 +1142,7 @@ const RESOLUTION_TIER_ICONS: Record<string, IconName> = {
   '1k': 'modalityImage',
   '2k': 'layers',
   '4k': 'sparkles',
+  '8k': 'crown',
 }
 
 const OUTPUT_FORMAT_ICONS: Record<string, IconName> = {

@@ -43,7 +43,7 @@ func TestMediaForModelRegisteredParameters(t *testing.T) {
 		{"gemini", "gemini-3.1-flash-lite-image", "resolution_and_aspect", []string{"1K"}, 14},
 		{"gemini", "gemini-3.1-flash-image", "resolution_and_aspect", []string{"512", "1K", "2K", "4K"}, 14},
 		{"gemini", "gemini-nano-banana-2.1", "resolution_and_aspect", []string{"1K", "2K", "4K"}, 14},
-		{"gemini", "gemini-nano-banana-3", "resolution_and_aspect", []string{"1K", "2K", "4K"}, 14},
+		{"gemini", "gemini-nano-banana-3", "resolution_and_aspect", []string{"1K", "2K", "4K", "8K"}, 14},
 		{"gemini", "gemini-3-pro-image", "resolution_and_aspect", []string{"1K", "2K", "4K"}, 14},
 		{"gemini", "gemini-3-pro-image-preview", "resolution_and_aspect", []string{"1K", "2K", "4K"}, 14},
 		{"gemini", "gemini-2.0-flash-exp-image-generation", "resolution_and_aspect", []string{"1K"}, 1},
@@ -65,6 +65,7 @@ func TestMediaForModelRegisteredParameters(t *testing.T) {
 	require.NotNil(t, MediaForModel("openai", "gpt-image-2").CustomSize)
 	require.Equal(t, 16, MediaForModel("openai", "gpt-image-2").CustomSize.Step)
 	require.Equal(t, []string{"vivid", "natural"}, MediaForModel("openai", "dall-e-3").Styles)
+	require.Equal(t, []string{"auto", "opaque", "transparent"}, MediaForModel("gemini", "gemini-nano-banana-3").BackgroundOptions)
 	require.Equal(t, []string{"generate", "edit", "extend"}, MediaForModel("grok", "grok-imagine-video-1.5").VideoOperations)
 	require.Nil(t, MediaForModel("gemini", "gemini-3-pro-image-future"))
 	require.Nil(t, MediaForModel("grok", "grok-imagine-image-future"))

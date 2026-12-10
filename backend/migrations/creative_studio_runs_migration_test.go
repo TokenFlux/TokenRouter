@@ -74,3 +74,14 @@ func TestCreativeOutputDimensionsAndImageTier512Migration(t *testing.T) {
 	require.Contains(t, sql, "drop constraint if exists usage_logs_image_billing_size_check")
 	require.Contains(t, sql, "image_size in ('512', '1k', '2k', '4k', 'mixed')")
 }
+
+// TestImageBillingSize8KMigration verifies migration 336 extends the usage_logs
+// image billing size check constraint to accept the 8K tier alongside 512..4K.
+func TestImageBillingSize8KMigration(t *testing.T) {
+	content, err := FS.ReadFile("336_image_billing_size_8k.sql")
+	require.NoError(t, err)
+	sql := strings.ToLower(string(content))
+
+	require.Contains(t, sql, "drop constraint if exists usage_logs_image_billing_size_check")
+	require.Contains(t, sql, "image_size in ('512', '1k', '2k', '4k', '8k', 'mixed')")
+}

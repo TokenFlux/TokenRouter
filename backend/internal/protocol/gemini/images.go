@@ -14,10 +14,12 @@ type ImageGenerationConfig struct {
 	ThinkingConfig     *ImageThinkingConfig `json:"thinkingConfig,omitempty"` // optional reasoning settings
 }
 
-// ImageConfig contains image settings; imageSize belongs inside this object.
+// ImageConfig contains image settings; imageSize, aspectRatio, and optional
+// background transparency controls belong inside this object.
 type ImageConfig struct {
 	ImageSize   string `json:"imageSize,omitempty"`   // requested size label
 	AspectRatio string `json:"aspectRatio,omitempty"` // requested aspect ratio
+	Background  string `json:"background,omitempty"`  // optional AUTO, TRANSPARENT, or OPAQUE mode
 }
 
 // ImageThinkingConfig controls image-model reasoning effort and whether thoughts are returned.

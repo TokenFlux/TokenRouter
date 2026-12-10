@@ -680,10 +680,27 @@ func isImageDimensionRequestCard(tiers []PricingInterval) bool {
 	return hasImageDimension
 }
 
-// buildConfiguredImageDisplayPricing quotes configured 1K, 2K, and 4K amounts
-// from an image or dimension-labeled per-request card. Declared zero prices
-// remain visible as free dimensions, while negative or nonfinite prices and
-// rates are rejected.
+// HasExplicitImageTierLabel reports whether resolved carries an explicit
+// RequestTiers entry whose classified image billing tier matches targetTier.
+func HasExplicitImageTierLabel(resolved *ResolvedPricing, targetTier string) bool {
+	if resolved == nil || strings.TrimSpace(targetTier) == "" {
+		return false
+	}
+	for _, tier := range resolved.RequestTiers {
+		if tier.PerRequestPrice == nil {
+			continue
+		}
+		if cardTier, ok := ClassifyImageBillingTier(tier.TierLabel); ok && strings.EqualFold(cardTier, targetTier) {
+			return true
+		}
+	}
+	return false
+}
+
+// buildConfiguredImageDisplayPricing quotes configured 1K, 2K, 4K, and explicit
+// 8K amounts from an image or dimension-labeled per-request card. Declared zero
+// prices remain visible as free dimensions, while negative or nonfinite prices
+// and rates are rejected.
 func buildConfiguredImageDisplayPricing(resolved *ResolvedPricing, rateMultiplier float64) (ModelDisplayPricing, bool) {
 	if resolved == nil || math.IsNaN(rateMultiplier) || math.IsInf(rateMultiplier, 0) {
 		return ModelDisplayPricing{}, false
@@ -692,8 +709,12 @@ func buildConfiguredImageDisplayPricing(resolved *ResolvedPricing, rateMultiplie
 		rateMultiplier = 0
 	}
 	result := ModelDisplayPricing{PricingMode: "image", PriceStatus: "priced"}
-	prices := []*float64{&result.ImagePrice1K, &result.ImagePrice2K, &result.ImagePrice4K}
-	for i, size := range []string{"1K", "2K", "4K"} {
+	prices := []*float64{&result.ImagePrice1K, &result.ImagePrice2K, &result.ImagePrice4K, &result.ImagePrice8K}
+	sizes := []string{"1K", "2K", "4K"}
+	if HasExplicitImageTierLabel(resolved, ImageBillingSize8K) {
+		sizes = append(sizes, ImageBillingSize8K)
+	}
+	for i, size := range sizes {
 		value, found := ConfiguredImageUnitPrice(resolved, size)
 		if !found {
 			continue

@@ -32,8 +32,8 @@ import (
 // ResolveOpenAIWireSize converts a saved creative image_size and aspect_ratio
 // into an OpenAI wire size parameter. Explicit "auto" and positive
 // "WIDTHxHEIGHT" tokens pass through verbatim; resolution tiers ("512", "1K",
-// "2K", "4K") used by resolution_and_aspect models on OpenAI-compatible relays
-// or pre-upgrade queued tasks scale proportionally to 16-pixel multiples.
+// "2K", "4K", "8K") used by resolution_and_aspect models on OpenAI-compatible
+// relays or pre-upgrade queued tasks scale proportionally to 16-pixel multiples.
 func ResolveOpenAIWireSize(imageSize, aspectRatio string, upstreamModels ...string) string {
 	trimmed := strings.TrimSpace(imageSize)
 	if strings.EqualFold(trimmed, "auto") {
@@ -79,6 +79,8 @@ func ResolveOpenAIWireSize(imageSize, aspectRatio string, upstreamModels ...stri
 	}
 	tier := pricing.NormalizeImageBillingTierOrDefault(trimmed)
 	switch tier {
+	case pricing.ImageBillingSize8K:
+		return formatProportionalTierDimensions(8192, ratio)
 	case pricing.ImageBillingSize4K:
 		return formatProportionalTierDimensions(4096, ratio)
 	case pricing.ImageBillingSize2K:
@@ -354,6 +356,7 @@ func BuildGeminiRequest(run creative.CreativeRun, payload creative.CreativeRunPa
 		Prompt:        payload.Prompt,
 		ImageSize:     imageSize,
 		AspectRatio:   aspectRatio,
+		Background:    strings.TrimSpace(payload.Background),
 		ThinkingLevel: payload.ThinkingLevel,
 		Sources:       make([]upstream.DecodedImage, len(payload.Sources)),
 	}
@@ -386,6 +389,8 @@ func normalizeGeminiGeometry(imageSize, aspectRatio string) (string, string) {
 	switch {
 	case maxEdge <= 512:
 		tier = "512"
+	case maxEdge > 4096 && int64(w)*int64(h) > 5120*4096:
+		tier = "8K"
 	case maxEdge >= 3000:
 		tier = "4K"
 	case maxEdge >= 1600:

@@ -1271,6 +1271,7 @@ function imagePricingRows(pricing: MarketplaceModelPricing): PricingRow[] {
     { key: '1k', label: '1K', price: pricing.image_price_1k },
     { key: '2k', label: '2K', price: pricing.image_price_2k },
     { key: '4k', label: '4K', price: pricing.image_price_4k },
+    { key: '8k', label: '8K', price: pricing.image_price_8k },
   ]
 
   return values.flatMap((item) => {

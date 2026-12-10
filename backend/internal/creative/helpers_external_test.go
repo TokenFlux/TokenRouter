@@ -802,7 +802,7 @@ func creativeFixtureModelPricingFromUnit(
 		return creative.CreativeModelPricingQuote{}, false
 	}
 	probes := append([]string(nil), sizes...)
-	probes = append(probes, "512", "1K", "2K", "4K")
+	probes = append(probes, "512", "1K", "2K", "4K", "8K")
 	imagePrices := make(map[string]float64, len(probes))
 	var defaultUnit float64
 	hasDefault := false

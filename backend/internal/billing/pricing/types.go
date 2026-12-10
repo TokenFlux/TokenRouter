@@ -230,6 +230,7 @@ type ModelDisplayPricing struct {
 	ImagePrice1K    float64  // USD per 1K output image
 	ImagePrice2K    float64  // USD per 2K output image
 	ImagePrice4K    float64  // USD per 4K output image
+	ImagePrice8K    float64  // USD per 8K output image
 	// RequestUnits carries quoted per-request or operation unit prices in card
 	// order, already scaled by the caller's display rate multiplier; a zero
 	// USDPerUnit represents an explicitly configured free unit.

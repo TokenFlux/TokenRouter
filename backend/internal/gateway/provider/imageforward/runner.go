@@ -599,7 +599,8 @@ func (s *runSession) supportsCandidateRoute(
 	if s.payload.Style != "" && target.Record.Platform != capability.PlatformOpenAI {
 		return false
 	}
-	if bg := strings.TrimSpace(s.payload.Background); bg != "" && !strings.EqualFold(bg, "auto") && target.Record.Platform != capability.PlatformOpenAI {
+	if bg := strings.TrimSpace(s.payload.Background); bg != "" && !strings.EqualFold(bg, "auto") &&
+		target.Record.Platform != capability.PlatformOpenAI && target.Record.Platform != capability.PlatformGemini {
 		return false
 	}
 	if s.runner.Deps.Attributes == nil {
@@ -658,6 +659,9 @@ func (s *runSession) supportsCandidateRoute(
 			if media.BackgroundOptions != nil && !slices.Contains(media.BackgroundOptions, bg) {
 				return false
 			}
+			if target.Record.Platform != capability.PlatformOpenAI && len(media.BackgroundOptions) == 0 {
+				return false
+			}
 		}
 		if q := strings.TrimSpace(s.payload.Quality); q != "" && !strings.EqualFold(q, "auto") {
 			if media.Qualities != nil && !slices.Contains(media.Qualities, q) {
@@ -667,6 +671,8 @@ func (s *runSession) supportsCandidateRoute(
 				return false
 			}
 		}
+	} else if bg := strings.TrimSpace(s.payload.Background); bg != "" && !strings.EqualFold(bg, "auto") && target.Record.Platform != capability.PlatformOpenAI {
+		return false
 	}
 	if s.payload.ThinkingLevel != "" {
 		if supported := resolved.Attributes.EffortSupport(s.payload.ThinkingLevel); supported != nil && !*supported {

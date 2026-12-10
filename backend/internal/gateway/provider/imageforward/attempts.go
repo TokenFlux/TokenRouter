@@ -276,8 +276,8 @@ func (d *Dependencies) executeOpenAIAttempt(
 	responseOpts := openai.ImageResponseOptions{
 		ExpectedGIF:    expectedGIF,
 		ExpectedImages: 1,
-		ReadLimit:      func() int64 { return 64 << 20 },
-		ReadBody:       func(reader io.Reader) ([]byte, error) { return upstream.ReadLimitedBody(reader, 64<<20) },
+		ReadLimit:      func() int64 { return 128 << 20 },
+		ReadBody:       func(reader io.Reader) ([]byte, error) { return upstream.ReadLimitedBody(reader, 128<<20) },
 		FetchImage: func(rawURL string) (string, error) {
 			return imageDownload.FetchBase64(ctx, rawURL)
 		},
@@ -988,7 +988,7 @@ func (d *Dependencies) executeGrokAttempt(
 			return false, nil
 		},
 		ReadBody: func(reader io.Reader) ([]byte, error) {
-			return upstream.ReadLimitedBody(reader, 64<<20)
+			return upstream.ReadLimitedBody(reader, 128<<20)
 		},
 		CountImages:   wireopenai.CountOpenAIResponseImageOutputsFromJSONBytes,
 		TransformBody: func(data []byte) []byte { return data },

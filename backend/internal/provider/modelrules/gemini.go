@@ -36,7 +36,11 @@ func geminiMedia(model string) *modelcatalog.MediaCapabilities {
 	case strings.HasPrefix(model, "gemini-3.1-flash-image"):
 		result.ImageSizes = append([]string{"512"}, result.ImageSizes...)
 		result.MaxReferenceImages = new(14)
-	case model == "gemini-nano-banana-2.1" || model == "gemini-nano-banana-3":
+	case model == "gemini-nano-banana-2.1":
+		result.MaxReferenceImages = new(14)
+	case model == "gemini-nano-banana-3":
+		result.ImageSizes = append(result.ImageSizes, "8K")
+		result.BackgroundOptions = []string{"auto", "opaque", "transparent"}
 		result.MaxReferenceImages = new(14)
 	case strings.HasPrefix(model, "gemini-3.1-flash-lite-image"):
 		result.ImageSizes = []string{"1K"}

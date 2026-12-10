@@ -26,8 +26,9 @@ import (
 //
 // The request is serialized before authentication, and provider header
 // handling runs after credential headers are applied. Response reads retain
-// at most sixty-four MiB through the shared limiter, which returns a prefix
-// successfully when that limit is reached. Image parsing walks the first
+// at most 128 MiB through the shared limiter so 8K lossless PNG inline payloads
+// decode without truncation, returning a prefix successfully when that limit is
+// reached. Image parsing walks the first
 // candidate and keeps the last decodable inline part as one zero-indexed
 // result; earlier decoded images and other candidates are omitted by this
 // creative-result selection rule.
@@ -72,8 +73,8 @@ type ImageExchangeResult struct {
 // reference-image bytes.
 type ImageRequestInput struct {
 	// Prompt supplies user text; ImageSize selects size; AspectRatio selects
-	// shape; ThinkingLevel selects reasoning.
-	Prompt, ImageSize, AspectRatio, ThinkingLevel string
+	// shape; Background selects optional alpha mode; ThinkingLevel selects reasoning.
+	Prompt, ImageSize, AspectRatio, Background, ThinkingLevel string
 	// decoded inline reference images
 	Sources []upstream.DecodedImage
 }
@@ -159,6 +160,15 @@ func BuildImageRequest(input ImageRequestInput) wire.ImageGenerateRequest {
 	imageConfig := &wire.ImageConfig{
 		ImageSize:   strings.TrimSpace(input.ImageSize),
 		AspectRatio: strings.TrimSpace(input.AspectRatio),
+	}
+	// Forward explicit transparent or opaque background modes as uppercase enum
+	// tokens while omitting empty or auto values so older Gemini models that do
+	// not recognize imageConfig.background retain default behavior.
+	switch strings.ToLower(strings.TrimSpace(input.Background)) {
+	case "transparent":
+		imageConfig.Background = "TRANSPARENT"
+	case "opaque":
+		imageConfig.Background = "OPAQUE"
 	}
 	config := wire.ImageGenerationConfig{
 		ResponseModalities: []string{"TEXT", "IMAGE"},
@@ -468,7 +478,7 @@ func GenerateImagesDetailed(ctx context.Context, request wire.ImageGenerateReque
 			result.RequestID = strings.TrimSpace(resp.Header.Get("x-request-id"))
 		}
 	}
-	respBody, err := upstream.ReadLimitedBody(resp.Body, 64<<20)
+	respBody, err := upstream.ReadLimitedBody(resp.Body, 128<<20)
 	if err != nil {
 		return result, options.HTTPError(0, err.Error())
 	}

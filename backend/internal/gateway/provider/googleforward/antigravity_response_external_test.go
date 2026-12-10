@@ -202,9 +202,9 @@ func BenchmarkUnwrapV1Internal_New_Large(b *testing.B) {
 	}
 }
 
-// TestExtractImageSize_ValidSizes supplies supported one-, two-, and four-K
-// image-size hints to extraction and billing normalization. The selected tier
-// matches each exercised request value after both operations.
+// TestExtractImageSize_ValidSizes supplies supported one-, two-, four-, and
+// eight-K image-size hints to extraction and billing normalization. The
+// selected tier matches each exercised request value after both operations.
 func TestExtractImageSize_ValidSizes(t *testing.T) {
 	svc := newAntigravityFixture(antigravityDependencies{})
 
@@ -216,6 +216,9 @@ func TestExtractImageSize_ValidSizes(t *testing.T) {
 
 	body = []byte(`{"generationConfig":{"imageConfig":{"imageSize":"4K"}}}`)
 	require.Equal(t, "4K", pricing.NormalizeImageBillingTierOrDefault(googleforward.AntigravityResponseForTest(svc, &googleforward.AttemptForTest{}).ExtractImageInputSize(body)))
+
+	body = []byte(`{"generationConfig":{"imageConfig":{"imageSize":"8K"}}}`)
+	require.Equal(t, "8K", pricing.NormalizeImageBillingTierOrDefault(googleforward.AntigravityResponseForTest(svc, &googleforward.AttemptForTest{}).ExtractImageInputSize(body)))
 }
 
 // TestExtractImageSize_CaseInsensitive supplies lowercase image-size hints to
@@ -273,7 +276,7 @@ func TestExtractImageSize_EmptySize(t *testing.T) {
 	require.Equal(t, "2K", pricing.NormalizeImageBillingTierOrDefault(googleforward.AntigravityResponseForTest(svc, &googleforward.AttemptForTest{}).ExtractImageInputSize(body)))
 }
 
-// TestExtractImageSize_InvalidSize supplies unsupported three-, eight-K, and
+// TestExtractImageSize_InvalidSize supplies unsupported three-, sixteen-K, and
 // arbitrary size hints. Extraction plus billing normalization chooses the two-K
 // default for each exercised unsupported request value.
 func TestExtractImageSize_InvalidSize(t *testing.T) {
@@ -282,7 +285,7 @@ func TestExtractImageSize_InvalidSize(t *testing.T) {
 	body := []byte(`{"generationConfig":{"imageConfig":{"imageSize":"3K"}}}`)
 	require.Equal(t, "2K", pricing.NormalizeImageBillingTierOrDefault(googleforward.AntigravityResponseForTest(svc, &googleforward.AttemptForTest{}).ExtractImageInputSize(body)))
 
-	body = []byte(`{"generationConfig":{"imageConfig":{"imageSize":"8K"}}}`)
+	body = []byte(`{"generationConfig":{"imageConfig":{"imageSize":"16K"}}}`)
 	require.Equal(t, "2K", pricing.NormalizeImageBillingTierOrDefault(googleforward.AntigravityResponseForTest(svc, &googleforward.AttemptForTest{}).ExtractImageInputSize(body)))
 
 	body = []byte(`{"generationConfig":{"imageConfig":{"imageSize":"invalid"}}}`)

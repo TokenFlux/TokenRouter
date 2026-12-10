@@ -245,7 +245,7 @@ describe('creativePricingAndGeometry', () => {
       size_mode: 'resolution_and_aspect',
       custom_size: null,
       pixel_sizes: [],
-      image_sizes: ['1K', '2K', '4K'],
+      image_sizes: ['1K', '2K', '4K', '8K'],
       pricing: {
         pricing_mode: 'token',
         input_price_per_1m: 1.5,
@@ -263,6 +263,20 @@ describe('creativePricingAndGeometry', () => {
       false,
     )
     expect(banana3Buckets.imageOutputTokens).toBe(3780)
+
+    const banana38KBuckets = estimateCreativeTokenBuckets(
+      {
+        ...baseInput,
+        option: banana3Model,
+        imageSize: '8K',
+        thinkingLevel: 'medium',
+      },
+      false,
+    )
+    expect(banana38KBuckets.imageOutputTokens).toBe(11340)
+    expect(classifyImageBillingTier('8K')).toBe('8K')
+    expect(classifyImageBillingTier('8192x8192')).toBe('8K')
+    expect(classifyImageBillingTier('8192x2048')).toBe('4K')
 
     // generate mode ignores canvas referenceCount, and custom_size bounds filter quick presets.
     const generateWithSelectedCanvas = estimateCreativeTokenBuckets(

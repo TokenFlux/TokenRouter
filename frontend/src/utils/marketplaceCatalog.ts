@@ -119,9 +119,12 @@ function quoteFor(pricing: MarketplaceModelPricing): PricedQuote | null {
     }
   }
   if (kind === 'image') {
-    const amounts = [pricing.image_price_1k, pricing.image_price_2k, pricing.image_price_4k].filter(
-      isQuoteAmount,
-    )
+    const amounts = [
+      pricing.image_price_1k,
+      pricing.image_price_2k,
+      pricing.image_price_4k,
+      pricing.image_price_8k,
+    ].filter(isQuoteAmount)
     const amount = Math.min(...amounts)
     return { kind, amount, primary: amount }
   }

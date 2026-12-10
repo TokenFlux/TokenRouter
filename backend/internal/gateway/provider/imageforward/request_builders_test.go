@@ -130,6 +130,15 @@ func TestBuildGeminiGrokAndOutputDecoding(t *testing.T) {
 	require.NotNil(t, geminiReq.GenerationConfig.ThinkingConfig)
 	require.Equal(t, "medium", geminiReq.GenerationConfig.ThinkingConfig.ThinkingLevel)
 
+	banana3Req := BuildGeminiRequest(
+		creative.CreativeRun{Operation: creative.CreativeOperationGenerate, ImageSize: "8K", AspectRatio: "16:9"},
+		creative.CreativeRunPayload{Prompt: "transparent mascot", Background: "transparent", ThinkingLevel: "high"},
+	)
+	require.NotNil(t, banana3Req.GenerationConfig.ImageConfig)
+	require.Equal(t, "8K", banana3Req.GenerationConfig.ImageConfig.ImageSize)
+	require.Equal(t, "16:9", banana3Req.GenerationConfig.ImageConfig.AspectRatio)
+	require.Equal(t, "TRANSPARENT", banana3Req.GenerationConfig.ImageConfig.Background)
+
 	grokBody, endpoint, err := BuildGrokRequest(
 		creative.CreativeRun{Operation: creative.CreativeOperationEdit, ImageSize: "2K", AspectRatio: "16:9"},
 		creative.CreativeRunPayload{
@@ -167,5 +176,7 @@ func TestBuildGeminiGrokAndOutputDecoding(t *testing.T) {
 	require.Equal(t, "512x288", ResolveOpenAIWireSize("512", "16:9", "Nano Banana 2"))
 	require.Equal(t, "2048x2048", ResolveOpenAIWireSize("2K", "1:1", "Nano Banana 2"))
 	require.Equal(t, "4096x4096", ResolveOpenAIWireSize("4K", "1:1", "Nano Banana 2"))
+	require.Equal(t, "8192x8192", ResolveOpenAIWireSize("8K", "1:1", "gemini-nano-banana-3"))
+	require.Equal(t, "8192x4608", ResolveOpenAIWireSize("8K", "16:9", "gemini-nano-banana-3"))
 	require.Equal(t, "2880x2880", ResolveOpenAIWireSize("4K", "1:1", "gpt-image-2"))
 }

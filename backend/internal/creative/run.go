@@ -727,6 +727,7 @@ type CreativeModelPublic struct {
 	Price1K            float64                     `json:"price_1k"`          // USD per image
 	Price2K            float64                     `json:"price_2k"`          // USD per image
 	Price4K            float64                     `json:"price_4k"`          // USD per image
+	Price8K            float64                     `json:"price_8k"`          // USD per image
 }
 
 // CreativeNumericRange represents inclusive minimum and maximum values with a

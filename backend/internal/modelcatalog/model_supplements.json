@@ -255,10 +255,11 @@
     "image_prices": {
       "1K": 0.0336,
       "2K": 0.0504,
-      "4K": 0.1134
+      "4K": 0.1134,
+      "8K": 0.3402
     },
     "mode": "chat",
-    "source_url": "https://ai.google.dev/gemini-api/docs/image-generation",
+    "source_url": "https://ai.google.dev/gemini-api/docs/models/gemini-nano-banana-3",
     "attributes": {
       "display_name": "Nano Banana 3",
       "context": 131072,
@@ -298,7 +299,8 @@
         "image_sizes": [
           "1K",
           "2K",
-          "4K"
+          "4K",
+          "8K"
         ],
         "aspect_ratios": [
           "1:1",
@@ -316,10 +318,15 @@
           "16:9",
           "21:9"
         ],
+        "background_options": [
+          "auto",
+          "opaque",
+          "transparent"
+        ],
         "max_reference_images": 14
       }
     },
-    "verified_at": "2026-12-08"
+    "verified_at": "2026-12-10"
   },
   "openai/gpt-image-1": {
     "provider": "openai",
@@ -448,10 +455,11 @@
     "image_prices": {
       "1K": 0.0336,
       "2K": 0.0504,
-      "4K": 0.1134
+      "4K": 0.1134,
+      "8K": 0.3402
     },
     "mode": "chat",
-    "source_url": "https://ai.google.dev/gemini-api/docs/image-generation",
+    "source_url": "https://ai.google.dev/gemini-api/docs/models/gemini-nano-banana-3",
     "attributes": {
       "display_name": "Nano Banana 3",
       "context": 131072,
@@ -491,7 +499,8 @@
         "image_sizes": [
           "1K",
           "2K",
-          "4K"
+          "4K",
+          "8K"
         ],
         "aspect_ratios": [
           "1:1",
@@ -509,10 +518,15 @@
           "16:9",
           "21:9"
         ],
+        "background_options": [
+          "auto",
+          "opaque",
+          "transparent"
+        ],
         "max_reference_images": 14
       }
     },
-    "verified_at": "2026-12-08"
+    "verified_at": "2026-12-10"
   },
   "gpt-image-1": {
     "provider": "openai",

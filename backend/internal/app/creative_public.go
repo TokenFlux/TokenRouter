@@ -262,8 +262,8 @@ func resolveCreativeModelPricing(
 				UnitPrice:    unit,
 			}, true
 		}
-		probeSizes := make([]string, 0, len(sizes)+4)
-		seen := make(map[string]struct{}, len(sizes)+4)
+		probeSizes := make([]string, 0, len(sizes)+5)
+		seen := make(map[string]struct{}, len(sizes)+5)
 		for _, sz := range sizes {
 			trimmed := strings.TrimSpace(sz)
 			if trimmed == "" {
@@ -274,7 +274,7 @@ func resolveCreativeModelPricing(
 				probeSizes = append(probeSizes, trimmed)
 			}
 		}
-		for _, canonical := range []string{"512", "1K", "2K", "4K"} {
+		for _, canonical := range []string{"512", "1K", "2K", "4K", "8K"} {
 			if _, exists := seen[canonical]; !exists {
 				seen[canonical] = struct{}{}
 				probeSizes = append(probeSizes, canonical)

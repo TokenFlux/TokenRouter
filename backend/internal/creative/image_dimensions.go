@@ -133,8 +133,8 @@ func ValidateCustomDimensions(width, height int, spec *modelcatalog.CustomImageS
 }
 
 // ExecutionRouteSupportsImageSize reports whether an execution route with media
-// capabilities accepts imageSize. Legacy tier labels ("512", "1K", "2K", "4K")
-// remain accepted for pixel_presets and custom_dimensions so tasks queued
+// capabilities accepts imageSize. Legacy tier labels ("512", "1K", "2K", "4K",
+// "8K") remain accepted for pixel_presets and custom_dimensions so tasks queued
 // before upgrading still execute through fallback dimension mapping.
 func ExecutionRouteSupportsImageSize(media *modelcatalog.MediaCapabilities, imageSize string) bool {
 	trimmed := strings.TrimSpace(imageSize)
@@ -175,7 +175,7 @@ func ExecutionRouteSupportsImageSize(media *modelcatalog.MediaCapabilities, imag
 // token persisted by pre-upgrade creative runs.
 func isLegacyImageTierLabel(value string) bool {
 	switch strings.ToUpper(strings.TrimSpace(value)) {
-	case "512", "1K", "2K", "4K":
+	case "512", "1K", "2K", "4K", "8K":
 		return true
 	default:
 		return false

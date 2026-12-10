@@ -622,8 +622,8 @@ func (s *Public) ResolveModelPricingQuote(ctx context.Context, group *GroupView,
 	if !ok {
 		return CreativeModelPricingQuote{}, false
 	}
-	prices := make(map[string]float64, len(imageSizes)+4)
-	for _, tier := range []string{"512", "1K", "2K", "4K"} {
+	prices := make(map[string]float64, len(imageSizes)+5)
+	for _, tier := range []string{"512", "1K", "2K", "4K", "8K"} {
 		if p, tierOK := s.ImageUnitPrice(ctx, group, billingModel, tier); tierOK {
 			prices[tier] = p
 		}

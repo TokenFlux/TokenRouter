@@ -643,6 +643,7 @@ func buildCanonicalFieldsByScope() [fieldScopeCount]map[string]string {
 	register(scopeGeminiImageConfig,
 		"imageSize", "image_size",
 		"aspectRatio", "aspect_ratio",
+		"background",
 	)
 	register(scopeMessage, "role", "content", "tool_calls")
 	register(scopeMessageContentBlock,

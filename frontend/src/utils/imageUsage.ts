@@ -23,7 +23,7 @@ type Translate = (key: string) => string
  * presentation, separating recognized metadata from legacy or absent size information.
  */
 const knownImageSizeSources = new Set(['output', 'input', 'default', 'legacy'])
-const knownImageBillingSizes = new Set(['512', '1K', '2K', '4K', 'mixed'])
+const knownImageBillingSizes = new Set(['512', '1K', '2K', '4K', '8K', 'mixed'])
 
 /**
  * ImageOutputTokenRow supplies total and image output counts for token separation.
@@ -213,7 +213,7 @@ export const formatImageSizeSource = (
 }
 
 /**
- * formatImageSizeBreakdown renders positive image counts in 512, 1K, 2K, then 4K order.
+ * formatImageSizeBreakdown renders positive image counts in 512, 1K, 2K, 4K, then 8K order.
  * Missing, empty, or wholly unrecognized breakdowns produce empty text; zero and
  * negative counts are omitted.
  */
@@ -222,7 +222,7 @@ export const formatImageSizeBreakdown = (row: ImageUsageRow | null | undefined):
   if (!breakdown || Object.keys(breakdown).length === 0) {
     return ''
   }
-  return ['512', '1K', '2K', '4K']
+  return ['512', '1K', '2K', '4K', '8K']
     .filter((tier) => (breakdown[tier] ?? 0) > 0)
     .map((tier) => `${tier} x ${breakdown[tier]}`)
     .join(', ')

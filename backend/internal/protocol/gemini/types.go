@@ -78,13 +78,15 @@ type GeminiGenerationConfig struct {
 	ImageConfig    *GeminiImageConfig    `json:"imageConfig,omitempty"`    // optional image controls
 }
 
-// GeminiImageConfig holds size and aspect-ratio labels requested for generated images.
+// GeminiImageConfig holds size, aspect-ratio, and background labels requested
+// for generated images.
 type GeminiImageConfig struct {
 	// AspectRatio can carry labels such as 1:1, 16:9, 9:16, 4:3, or 3:4;
-	// ImageSize can carry 1K, 2K, or 4K. These fields retain supplied labels
-	// while callers resolve which controls the selected model supports.
+	// ImageSize can carry 512, 1K, 2K, 4K, or 8K; Background can carry AUTO,
+	// TRANSPARENT, or OPAQUE on models with alpha-transparency support.
 	AspectRatio string `json:"aspectRatio,omitempty"` // requested aspect ratio
 	ImageSize   string `json:"imageSize,omitempty"`   // requested size label
+	Background  string `json:"background,omitempty"`  // requested background mode
 }
 
 // GeminiThinkingConfig retains reasoning budget presence and the level selected for encoding.

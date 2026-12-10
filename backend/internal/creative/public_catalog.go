@@ -222,12 +222,13 @@ func (s *Public) ListModels(ctx context.Context, userID int64) (*CreativeModelsR
 			if displayName == "" && s.ModelDisplayName != nil {
 				displayName = s.ModelDisplayName(finalModel)
 			}
-			price512, price1K, price2K, price4K := 0.0, 0.0, 0.0, 0.0
+			price512, price1K, price2K, price4K, price8K := 0.0, 0.0, 0.0, 0.0, 0.0
 			if quote.Mode != CreativePricingModeToken {
 				price512 = s.quoteTierDisplayPrice(ctx, group, pricingModel, quote, "512", effectiveRate)
 				price1K = s.quoteTierDisplayPrice(ctx, group, pricingModel, quote, "1K", effectiveRate)
 				price2K = s.quoteTierDisplayPrice(ctx, group, pricingModel, quote, "2K", effectiveRate)
 				price4K = s.quoteTierDisplayPrice(ctx, group, pricingModel, quote, "4K", effectiveRate)
+				price8K = s.quoteTierDisplayPrice(ctx, group, pricingModel, quote, "8K", effectiveRate)
 			}
 			resolutionTiers := []string{}
 			if capabilities.SizeMode == modelcatalog.ImageSizeModeResolutionAndAspect {
@@ -263,6 +264,7 @@ func (s *Public) ListModels(ctx context.Context, userID int64) (*CreativeModelsR
 				Price1K:                   price1K,
 				Price2K:                   price2K,
 				Price4K:                   price4K,
+				Price8K:                   price8K,
 			})
 		}
 	}
