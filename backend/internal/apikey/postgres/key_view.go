@@ -96,7 +96,6 @@ func groupEntityToKeyView(g *dbent.Group) *routing.Group {
 		DuplicateOperationID:            KeyDerefString(g.DuplicateOperationID),
 		SessionIsolationEnabled:         g.SessionIsolationEnabled,
 		AllowImageGeneration:            g.AllowImageGeneration,
-		AllowBatchImageGeneration:       g.AllowBatchImageGeneration,
 		RoutingPolicy:                   routingPolicy,
 		ClaudeCodeOnly:                  g.ClaudeCodeOnly,
 		ClaudeCodeAllowedClients:        g.ClaudeCodeAllowedClients,

@@ -109,7 +109,6 @@ export default {
       openai_embeddings: 'Embeddings',
       openai_images_generations: 'Image generation',
       openai_images_edits: 'Image editing',
-      image_batches: 'Image batches',
       grok_videos_generations: 'Video generation',
       grok_videos_edits: 'Video editing',
       grok_videos_extensions: 'Video extension',

@@ -44,11 +44,12 @@ describe('客户端配置', () => {
     ])
   })
   /**
-   * The available protocol list contains only the batch-image entry point. No
-   * text client should be offered because the list has no supported text
+   * The available protocol list contains only an image generation entry point.
+   * No text client should be offered because the list has no supported text
    * protocol.
    */
-  it('只有媒体入口时不显示 OpenCode', () => expect(availableClients(['image_batches'])).toEqual([]))
+  it('只有媒体入口时不显示 OpenCode', () =>
+    expect(availableClients(['openai_images_generations'])).toEqual([]))
   /**
    * Every supported client receives the same concrete selected model. Generated
    * content must retain that model and avoid appending an unrelated

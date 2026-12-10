@@ -566,21 +566,18 @@ func (s *Store) CleanupBatch(ctx context.Context, cutoff time.Time) (bool, error
 	return count >= requestRecordCleanupBatchSize, nil
 }
 
-// findTasks updates details in place from currently visible creative and
-// image-batch tasks referenced by task aliases. Ordinary creative access
-// requires direct user ownership; image batches also permit active team owners,
-// and admin bypasses each task filter.
+// findTasks updates details in place from currently visible creative tasks
+// referenced by task aliases. Ordinary creative access requires direct user
+// ownership, and admin bypasses the user filter.
 //
 // Every returned task row updates all detail positions registered for its ID.
 // Task states map to completed, failed, canceled, or running; a nonnull finish
 // time replaces FinishedAt and derives milliseconds from that detail's
 // StartedAt. Missing tasks or null finish times retain existing time fields.
-// Creative tasks are read before image batches, so batch observations can
-// replace creative observations for a detail linked to both. Within either
-// source, multiple task aliases overwrite in returned row order, which the
-// queries do not order. Rows close before the next task-source query.
+// Multiple task aliases overwrite in returned row order, which the query does
+// not order.
 func (s *Store) findTasks(ctx context.Context, details []requestlog.Detail, userID int64, admin bool) error {
-	creativeIDs, batchIDs := []string{}, []string{}
+	creativeIDs := []string{}
 	positions := make(map[string][]int)
 	for i := range details {
 		for _, alias := range details[i].Aliases {
@@ -591,72 +588,47 @@ func (s *Store) findTasks(ctx context.Context, details []requestlog.Detail, user
 			if strings.HasPrefix(alias.Value, "crun_") {
 				creativeIDs = append(creativeIDs, alias.Value)
 			}
-			if strings.HasPrefix(alias.Value, "imgbatch_") {
-				batchIDs = append(batchIDs, alias.Value)
-			}
 		}
 	}
-	queries := []struct {
-		// ids and sql pair one task source's candidate list with its
-		// ownership-filtered query. Empty IDs skip that query, and returned rows use
-		// positions for in-place detail updates.
-		ids []string // candidate task identifiers
-		sql string   // ownership-filtered task source query
-	}{
-		{creativeIDs, `SELECT run_id,status,COALESCE(completed_at,cancelled_at) FROM creative_runs WHERE run_id=ANY($1) AND ($3 OR user_id=$2)`},
-		{batchIDs, `SELECT batch_id,status,finished_at FROM batch_image_jobs WHERE batch_id=ANY($1) AND ($3 OR user_id=$2 OR team_id IN (SELECT team_id FROM team_memberships WHERE user_id=$2 AND role='owner' AND left_at IS NULL))`},
+	if len(creativeIDs) == 0 {
+		return nil
 	}
-	for _, query := range queries {
-		if len(query.ids) == 0 {
-			continue
-		}
-		rows, err := s.db.QueryContext(ctx, query.sql, pq.Array(query.ids), userID, admin)
-		if err != nil {
+	rows, err := s.db.QueryContext(ctx, `SELECT run_id,status,COALESCE(completed_at,cancelled_at) FROM creative_runs WHERE run_id=ANY($1) AND ($3 OR user_id=$2)`, pq.Array(creativeIDs), userID, admin)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id, state string
+		var finished sql.NullTime
+		if err = rows.Scan(&id, &state, &finished); err != nil {
 			return err
 		}
-		for rows.Next() {
-			var id, state string
-			var finished sql.NullTime
-			if err = rows.Scan(&id, &state, &finished); err != nil {
-				// Release task rows before returning the scan failure, suppressing close
-				// errors so the failing source outcome is still returned to Find.
-				_ = rows.Close()
-				return err
+		// Apply each authorized task observation to all alias-linked positions;
+		// multiple task rows can successively replace one detail's state and finish
+		// metadata.
+		for _, i := range positions[id] {
+			// Translate creative terminal labels into the common request outcome
+			// strings, leaving unrecognized or active statuses represented as running.
+			switch state {
+			case "succeeded", "completed", "acked", "output_deleted":
+				details[i].State = "completed"
+			case "failed", "expired", "result_lost":
+				details[i].State = "failed"
+			case "cancelled", "canceled":
+				details[i].State = "canceled"
+			default:
+				details[i].State = "running"
 			}
-			// Apply each authorized task observation to all alias-linked positions;
-			// multiple task rows can successively replace one detail's state and finish
-			// metadata.
-			for _, i := range positions[id] {
-				// Translate each task domain's terminal labels into the common request
-				// outcome strings, leaving unrecognized or active statuses represented as
-				// running.
-				switch state {
-				case "succeeded", "completed", "acked", "output_deleted":
-					details[i].State = "completed"
-				case "failed", "expired", "result_lost":
-					details[i].State = "failed"
-				case "cancelled", "canceled":
-					details[i].State = "canceled"
-				default:
-					details[i].State = "running"
-				}
-				// Derive elapsed milliseconds from this detail's request start only when
-				// task storage supplies a finish timestamp; missing finish metadata leaves
-				// existing values intact.
-				if finished.Valid {
-					at := finished.Time
-					details[i].FinishedAt = &at
-					details[i].DurationMs = at.Sub(details[i].StartedAt).Milliseconds()
-				}
+			// Derive elapsed milliseconds from this detail's request start only when
+			// task storage supplies a finish timestamp; missing finish metadata leaves
+			// existing values intact.
+			if finished.Valid {
+				at := finished.Time
+				details[i].FinishedAt = &at
+				details[i].DurationMs = at.Sub(details[i].StartedAt).Milliseconds()
 			}
-		}
-		// Release this task cursor before another task-table query begins; retain its
-		// iteration error while suppressing a separate close result.
-		err = rows.Err()
-		_ = rows.Close()
-		if err != nil {
-			return err
 		}
 	}
-	return nil
+	return rows.Err()
 }

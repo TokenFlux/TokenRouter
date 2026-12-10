@@ -11,10 +11,9 @@ import "slices"
 //
 // Missing source entries use the shared automatic target order; present empty
 // entries require native execution, and populated entries preserve the
-// configured conversion order. Batch image jobs instead use their bound Gemini
-// candidate's dedicated batch protocol, choosing Vertex for service accounts.
-// The result describes one protocol step; the surrounding request flow still
-// validates models, admission, and execution eligibility.
+// configured conversion order. The result describes one protocol step; the
+// surrounding request flow still validates models, admission, and execution
+// eligibility.
 
 // ProviderProtocols contains the credential-free inputs needed to evaluate one
 // candidate's protocol route.
@@ -34,27 +33,14 @@ type ProviderProtocols struct {
 // requires both an enabled declaration and an option supported by the platform
 // and authentication.
 //
-// For ordinary conversions, an absent source key selects automatic targets, an
-// empty list permits none, and a populated list is tested in order. Batch
-// images select the supplied Gemini provider's dedicated batch protocol
-// regardless of fallback configuration. That branch checks platform and enabled
-// protocol; callers supply validated authentication/protocol configuration.
-// Callers narrow enabled protocols for their final model before invoking this
-// decision. Client admission and model whitelist checks surround this selection.
+// For conversions, an absent source key selects automatic targets, an empty
+// list permits none, and a populated list is tested in order. Callers narrow
+// enabled protocols for their final model before invoking this decision. Client
+// admission and model whitelist checks surround this selection.
 func ResolveRoute(provider ProviderProtocols, source ProtocolID, fallbacks map[ProtocolID][]ProtocolID) (ProtocolID, bool) {
 	enabled := provider.Enabled
 	if slices.Contains(enabled, source) && slices.Contains(NativeProtocolOptions(provider.Platform, provider.Type, provider.AuthMode), source) {
 		return source, true
-	}
-	if source == ProtocolImageBatches {
-		// Batch jobs use their dedicated protocol outside text conversion policy.
-		// Service accounts choose Vertex; other types choose Gemini Batch, relying on
-		// previously validated provider configuration.
-		target := ProtocolGeminiBatch
-		if provider.Type == ProviderTypeServiceAccount {
-			target = ProtocolVertexBatch
-		}
-		return target, provider.Platform == PlatformGemini && slices.Contains(enabled, target)
 	}
 	// Absence means automatic matching; preserving a configured empty list lets
 	// administrators require native execution even when converters exist.

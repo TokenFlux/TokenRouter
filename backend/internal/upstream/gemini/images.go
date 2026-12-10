@@ -143,16 +143,16 @@ func (e *ImageSemanticError) Error() string {
 // requests TEXT and IMAGE, and a nonblank thinking level adds controls with
 // thoughts excluded.
 func BuildImageRequest(input ImageRequestInput) wire.ImageGenerateRequest {
-	parts := make([]wire.BatchPart, 0, len(input.Sources)+1)
+	parts := make([]wire.ImagePart, 0, len(input.Sources)+1)
 	if prompt := strings.TrimSpace(input.Prompt); prompt != "" {
-		parts = append(parts, wire.BatchPart{Text: prompt})
+		parts = append(parts, wire.ImagePart{Text: prompt})
 	}
 	for _, source := range input.Sources {
 		mime := strings.TrimSpace(source.Mime)
 		if mime == "" {
 			mime = "image/png"
 		}
-		parts = append(parts, wire.BatchPart{InlineData: &wire.BatchInlineData{
+		parts = append(parts, wire.ImagePart{InlineData: &wire.ImageInlineData{
 			MimeType: mime,
 			Data:     base64.StdEncoding.EncodeToString(source.Bytes),
 		}})
@@ -181,7 +181,7 @@ func BuildImageRequest(input ImageRequestInput) wire.ImageGenerateRequest {
 		}
 	}
 	return wire.ImageGenerateRequest{
-		Contents:         []wire.BatchContent{{Parts: parts}},
+		Contents:         []wire.ImageContent{{Parts: parts}},
 		GenerationConfig: config,
 	}
 }

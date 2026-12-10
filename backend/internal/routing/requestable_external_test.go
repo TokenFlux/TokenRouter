@@ -251,18 +251,19 @@ func TestCatalogueUsesFinalRouteOutput(t *testing.T) {
 }
 
 // TestCatalogueRecognizesGeminiLiteImage resolves the shipped Gemini Lite
-// image record for batch execution. Its image protocol must come from catalog
-// output metadata even though the former family-prefix classifier omitted it.
+// image record for native Gemini execution. Its protocol admission must come
+// from catalog output metadata even though the former family-prefix classifier
+// omitted it.
 func TestCatalogueRecognizesGeminiLiteImage(t *testing.T) {
 	groupID := int64(1)
-	group := &routing.Group{ID: groupID, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolImageBatches}}
+	group := &routing.Group{ID: groupID, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent}}
 	policies := &countedCataloguePolicies{PricingConfigService: routing.NewPricingConfigService(nil, nil, routing.PricingConfigOptions{ReadGroup: func(context.Context, int64) (*routing.Group, error) { return group, nil }})}
 	record := provider.Record{Platform: "gemini", Type: "apikey", Credentials: map[string]any{"model_whitelist": []string{"gemini-3.1-flash-lite-image"}}}
 	resolver := routing.RequestableResolver{GroupPolicies: policies, Attributes: &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}}
 	result := resolver.ResolveWithProviders(context.Background(), &groupID, "", nil, gatewayprovider.CatalogueProviders([]provider.Record{record}))
 	require.NoError(t, result.Err)
 	require.Len(t, result.Models, 1)
-	require.Contains(t, result.Models[0].Protocols, protocol.ProtocolImageBatches)
+	require.Contains(t, result.Models[0].Protocols, protocol.ProtocolGeminiGenerateContent)
 }
 
 // TestCatalogueExposesEffortMappedAliasWithSuffixedTargets configures an

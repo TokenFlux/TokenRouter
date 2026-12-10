@@ -14,18 +14,19 @@ import (
 	routinghttpapi "github.com/TokenFlux/TokenRouter/internal/routing/httpapi"
 )
 
-// The administrative protocol catalogue and frontend ProtocolID union represent
-// one set of supported identities. The scenario checks catalogue counts and
-// auxiliary references, optionally exports the fixture, and compares both
-// frontend JSON data and TypeScript names to the assembled backend catalogue.
+// protocol_catalog_scenario_test.go verifies synchronization between the
+// administrative protocol catalog, checked-in frontend fixture JSON, and the
+// TypeScript ProtocolID union. The scenario checks catalog counts and auxiliary
+// references, optionally exports the fixture, and compares both frontend JSON
+// data and TypeScript names to the assembled backend catalog.
 
 // TestProtocolCatalogFixture validates unique backend protocol IDs, public and
-// auxiliary counts, and frontend synchronization. It checks saved catalogue
+// auxiliary counts, and frontend synchronization. It checks saved catalog
 // JSON and the TypeScript union, optionally exporting admin JSON to the
 // configured fixture path for review.
 func TestProtocolCatalogFixture(t *testing.T) {
 	catalog := capability.ProtocolCatalog()
-	require.Len(t, catalog, 30)
+	require.Len(t, catalog, 27)
 	ids := map[protocol.ProtocolID]bool{}
 	public := 0
 	for _, p := range catalog {
@@ -35,8 +36,8 @@ func TestProtocolCatalogFixture(t *testing.T) {
 			public++
 		}
 	}
-	require.Equal(t, 27, public)
-	require.Len(t, routinghttpapi.AuxiliaryOperations(), 11)
+	require.Equal(t, 26, public)
+	require.Len(t, routinghttpapi.AuxiliaryOperations(), 10)
 	for _, operation := range routinghttpapi.AuxiliaryOperations() {
 		if operation.Protocol != "" {
 			require.True(t, ids[operation.Protocol])

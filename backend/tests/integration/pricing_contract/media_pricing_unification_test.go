@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
-	"github.com/TokenFlux/TokenRouter/internal/batchimage"
 	billingcore "github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
@@ -21,11 +20,12 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
-// A media card can price output images, video seconds, or completed operations
-// according to its selected billing mode. Gateway and asynchronous image-unit
-// queries use the same cards to resolve their configured amounts. Image-mode
-// unit lookup can use catalog per-image pricing for a missing manual size
-// amount, while an explicit zero price remains free.
+// media_pricing_unification_test.go verifies shared media pricing cards across
+// gateway completion recording, creative image unit lookup, and public video
+// quotes. A media card prices output images, video seconds, or completed
+// operations according to its selected billing mode. Image-mode unit lookup
+// falls back to catalog per-image pricing when a manual size amount is absent,
+// while an explicit zero price remains free.
 
 // TestMediaPricingCardsHaveSameGroupAndPricingConfigSemantics supplies paid
 // and free size-label cards for image, video, and per-request modes. It checks
@@ -79,10 +79,10 @@ func TestMediaPricingCardsHaveSameGroupAndPricingConfigSemantics(t *testing.T) {
 	}
 }
 
-// TestAsyncImageUnitPricingUsesCardsAndPerImageFallback queries batch and
-// creative unit prices from the same card. It checks size-label zero prices,
-// card defaults, and independent catalog per-image pricing when manual media
-// prices are absent.
+// TestAsyncImageUnitPricingUsesCardsAndPerImageFallback queries creative and
+// shared resolver unit prices from the same card. It checks size-label zero
+// prices, card defaults, and independent catalog per-image pricing when manual
+// media prices are absent.
 func TestAsyncImageUnitPricingUsesCardsAndPerImageFallback(t *testing.T) {
 	ctx := context.Background()
 	model := "gemini-3.1-flash-image"
@@ -90,13 +90,12 @@ func TestAsyncImageUnitPricingUsesCardsAndPerImageFallback(t *testing.T) {
 	pricingConfig := routing.ModelPricingEntry{Models: []string{model}, BillingMode: routing.BillingModeImage, PerRequestPrice: testPtrFloat64(0.4), Intervals: []routing.PricingInterval{{TierLabel: "512", PerRequestPrice: testPtrFloat64(0)}}}
 	resolver := billingtestkit.ResolverWithCards(t, billing, []routing.ModelPricingEntry{pricingConfig})
 	group := &routing.Group{ID: 100}
-	batch := &batchimage.Pricing{Resolver: resolver}
 	creativeService := &creative.Public{ImageUnitPrice: creativePriceFixture(billing, resolver)}
 	for _, tc := range []struct {
 		size string  // image size label
 		want float64 // expected unit price USD
 	}{{"512", 0}, {"1K", 0.4}, {"4K", 0.4}} {
-		price, err := batch.BatchImageUnitPrice(ctx, batchimage.BatchImagePriceInput{Model: model, GroupID: &group.ID, Group: &batchimage.GroupView{}, ImageSize: tc.size})
+		price, err := resolver.ResolveImageUnitPrice(ctx, billingcore.PricingInput{Model: model, GroupID: &group.ID}, tc.size)
 		require.NoError(t, err)
 		// Compare USD-per-image prices with an
 		// absolute floating-point tolerance.

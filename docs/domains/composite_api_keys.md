@@ -62,11 +62,10 @@ POST /v1beta/models/Gemini/gemini-2.5-pro:generateContent
 - OpenAI、Anthropic 及兼容入口的 JSON 请求。
 - SystemOne `/v1/systemone` 的 JSON 或 multipart 决策请求。
 - 图片生成与编辑的 JSON 或 multipart 请求。
-- 单模型批量图片提交。
 - Gemini `/v1beta/models/<前缀>/<模型>:<动作>` 入口。
-- 无模型的用量、视频任务查询和批任务管理接口；这些入口仍校验身份、用户与团队状态、IP 和资源归属，不重新选组消费。
+- 无模型的用量与视频任务查询接口；这些入口仍校验身份、用户与团队状态、IP 和资源归属，不重新选组消费。
 
-`/v1/models`、裸 `/models`、Gemini 模型列表和批量图片模型列表会按映射顺序聚合可用模型，并在每个模型 ID 前添加对应前缀。
+`/v1/models`、裸 `/models` 和 Gemini 模型列表会按映射顺序聚合可用模型，并在每个模型 ID 前添加对应前缀。
 
 ## 错误
 

@@ -19,7 +19,7 @@ TokenRouter 支持长时间运行的 SSE 和 WebSocket 请求，因此不能用�
 | `server.max_header_bytes` | `65536`（64 KiB） | 限制 HTTP/1 请求头并映射为 HTTP/2 Header List 上限 |
 | `server.read_header_timeout_seconds` | `10` | 防慢请求头攻击，不限制请求处理或流响应时长 |
 | `server.max_request_body_bytes` | `268435456`（256 MiB） | 全局绝对请求体安全上限 |
-| `gateway.max_request_body_bytes` | `268435456`（256 MiB） | 多模态、Gemini、图片、视频与批量图片端点上限 |
+| `gateway.max_request_body_bytes` | `268435456`（256 MiB） | 多模态、Gemini、图片与视频端点上限 |
 | `gateway.text_max_request_body_bytes` | `33554432`（32 MiB） | 纯文本 `/embeddings` 与 `/alpha/search` 上限 |
 | H2C 连接限制 | 50 并发流 / 2 MiB 连接窗口 / 512 KiB 单流窗口 | 通过 `x/net/http2.ConfigureServer` 单独应用 `server.h2c.idle_timeout_seconds`（HTTP/1 用 `server.idle_timeout_seconds`） |
 | 无效凭据滥用限制 | 60 秒 120 次失败后封禁 60 秒 | 进程内按可信客户端 IP（IPv6 聚合 `/64`）生效 |

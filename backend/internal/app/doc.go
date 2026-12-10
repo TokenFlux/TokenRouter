@@ -16,7 +16,7 @@
 //   - system_usage.go binds provider-only pricing, transactional recording, and tracked background execution.
 //   - identity_*.go, apikey*.go, and team.go bind identity, API key, and team services.
 //   - billing.go, payment_*.go, and routing_*.go bind funds, payments, groups, and pricing.
-//   - tasks.go, task_storage.go, creative_*.go, and batch_image_*.go bind persistent tasks and image generation.
+//   - tasks.go and creative_*.go bind persistent creative tasks and image generation.
 //   - settings_*.go, site_public.go, and http_*.go bind runtime settings, public site data, and HTTP handlers.
 //   - storage.go and scheduler*.go construct shared storage and scheduling resources.
 //   - runtime*.go registers subsystem lifecycle hooks and readiness dependencies.

@@ -80,13 +80,13 @@ RequestLogger
 | 支付与推广 | `payment`、`promotion` | 支付路由归 `payment`，推广和 Promo 归 `promotion`。Webhook 均基于原始 body、query 和 Header 验签。 |
 | 用量、审计与运维 | `usage`、`audit`、`ops` | `/v1/usage` 和 Antigravity 用量自省区分 `quota_limited` 与 `unrestricted`、日期范围、余额和指定订阅，统计尽力而为。审计维持已清空 TOTP 和管理员 API Key 拒绝规则。留痕规则见[清理与留存](../operations/observability_and_data_lifecycle.md#data_cleanup)。 |
 | 通知、搜索、风控与站点 | `notification`、`search`、`moderation`、`site`、`web` | 通知模板、SMTP 测试、公开退订归 `notification`；搜索配置、测试、额度重置归 `search`；风控配置、日志、媒体、Cyber 和解封归 `moderation`；公开设置、公告和站点页面归 `site`；静态 SPA 与 `data/public` 归 `web`。 |
-| 网关与批量任务 | `gateway`、`gateway/errorpolicy`、`creative`、`batchimage` | 路由前缀只标识客户端协议，通用入口先按分组选出满足模型、协议和策略的提供商再调用平台执行器，模型族和分组展示品牌不影响供应商选择（`/antigravity/*` 额外强制平台）。普通 Key 协议门禁不提前读 body，复合 Key 按既定时机读模型并放回报文。WS 每轮单独记录首个错误及提供商、模型、规则匹配快照，采集与持久化归 `ops`。批量图片下载流关闭即释放下载许可，应用关闭等待完整 HTTP 调用结束。 |
+| 网关与创作任务 | `gateway`、`gateway/errorpolicy`、`creative` | 路由前缀只标识客户端协议，通用入口先按分组选出满足模型、协议和策略的提供商再调用平台执行器，模型族和分组展示品牌不影响供应商选择（`/antigravity/*` 额外强制平台）。普通 Key 协议门禁不提前读 body，复合 Key 按既定时机读模型并放回报文。WS 每轮单独记录首个错误及提供商、模型、规则匹配快照，采集与持久化归 `ops`。创作任务接口在应用关闭时等待在途 HTTP 调用结束。 |
 
 跨路由的通用约定：
 
 - 国际化：网站展示请求使用 `Accept-Language`，语言与回退规则见[用户侧国际化](user_localization.md)。`GET /api/v1/settings/legal/:id` 按语言返回协议，账户资料的 `preferred_locale` 保存用户选择。
 - 短期下载票据：部分大文件下载通过短期签名票据支持浏览器原生下载，票据仅授权单个预生成资源，权限远小于用户 JWT。
-- 非消费接口鉴权：模型列表、用量和已有批任务管理接口即使跳过余额检查，仍须校验 Key 身份与资源归属。
+- 非消费接口鉴权：模型列表、用量和已有异步媒体任务查询接口即使跳过余额检查，仍须校验 Key 身份与资源归属。
 - 错误规则边界：网关错误规则归 `gateway/errorpolicy`，只影响客户端返回内容和是否跳过监控，不影响提供商健康、重试和扣费资格。
 
 ## 认证与安全机制
@@ -102,7 +102,7 @@ RequestLogger
 | 支付 webhook 签名 | 原始 body 或 query，加 provider header | 仅授权解释已绑定本地订单的通知，仍须校验金额和 metadata |
 | 下载与 resume 票据 | 指定公共恢复或下载路由 | 有时限且限定单个资源和操作，无法升级为普通会话 |
 
-认证中间件只确认请求者身份。资源归属、团队成员权限、管理员 step-up、支付订单 user ID、批任务 owner 和分组能力，仍由对应 HTTP 适配层和业务用例分别检查。
+认证中间件只确认请求者身份。资源归属、团队成员权限、管理员 step-up、支付订单 user ID、创作与视频任务 owner 以及分组能力，仍由对应 HTTP 适配层和业务用例分别检查。
 
 ### 外部支付管理集成
 
@@ -164,8 +164,8 @@ RequestLogger
 - `reference_model` 校验：价格条目和属性规则可传 `reference_model` 引用同配置内另一具体模型的生效价格，省略或空串走字段覆盖模式。非空引用与非空覆盖字段并存、目标含通配符或目标命中本档案任一映射来源规则时，返回 `400 INVALID_MODEL_REFERENCE`。价格引用接受默认 `billing_mode=token` 占位，实际计费模式以目标为准；提供商成本条目传非空引用返回 400。属性预览与保存共用校验，预览用 `reference_model` 报告目标，实际路线仍在 `target`。
 - 默认目录查询：只读接口 `/api/v1/admin/pricing/defaults` 和 `/model` 无需平台参数，默认列表可按来源标签筛选（见[管理员默认价格查询](model_catalog_and_marketplace.md#gateway_default_pricing)）。模型链字段用 `group_mapped`，历史用量关联字段用 `pricing_config_id`。
 - 手动更新目录：`POST /api/v1/admin/pricing/defaults/update` 复用服务端已配置目录来源，不接受来源地址或文件路径；普通 GET 不触发更新。
-- 计费设置字段：价格配置支持 `peak_rate_enabled`、`peak_start`、`peak_end`、`peak_rate_multiplier`、`long_context_pricing_enabled`、`batch_image_discount_multiplier`、`batch_image_hold_multiplier`、`deepseek_model_tool_billing_enabled`，以及 10 项可空单价（`web_search_price_per_call`、`search_price_per_1k`、`audio_realtime_price_per_min`、`audio_tts_price_per_million_chars`、`audio_stt_price_per_hour`、`deepseek_search_price_per_1k`、`deepseek_fetch_price_per_1k`、`deepseek_ocr_price_per_1k_pages`、`deepseek_tts_price_per_10k_chars`、`deepseek_asr_price_per_hour`）。
-- 计费设置约束：更新省略保留现值，10 项单价传 `null` 清除覆盖、传 `0` 表免费；预扣倍率不得低于折扣倍率，高峰窗口仅限同一天内有效时段。分组不含上述字段与 `model_pricing`，仅保留 `rate_multiplier`（控制台置于分组"基本"页，其余位于价格配置"计费设置"页；旧分组价格不自动复制）。
+- 计费设置字段：价格配置支持 `peak_rate_enabled`、`peak_start`、`peak_end`、`peak_rate_multiplier`、`long_context_pricing_enabled`、`deepseek_model_tool_billing_enabled`，以及 10 项可空单价（`web_search_price_per_call`、`search_price_per_1k`、`audio_realtime_price_per_min`、`audio_tts_price_per_million_chars`、`audio_stt_price_per_hour`、`deepseek_search_price_per_1k`、`deepseek_fetch_price_per_1k`、`deepseek_ocr_price_per_1k_pages`、`deepseek_tts_price_per_10k_chars`、`deepseek_asr_price_per_hour`）。
+- 计费设置约束：更新省略保留现值，10 项单价传 `null` 清除覆盖、传 `0` 表免费；高峰窗口仅限同一天内有效时段。分组不含上述字段与 `model_pricing`，仅保留 `rate_multiplier`（控制台置于分组"基本"页，其余位于价格配置"计费设置"页；旧分组价格不自动复制）。
 - 分组用量汇总：`GET /api/v1/admin/groups/usage-summary` 返回 `today_cost`、`yesterday_cost`、`total_cost`；自然日固定采用服务端配置时区，不接受浏览器时区参数。
 
 ### 提供商管理、测试与调度诊断
@@ -400,6 +400,9 @@ POST /api/v1/creative/runs/{id}/outputs/{index}/ack
 | 综合设置 `openai_fast_policy_settings` | 忽略（不保存、不返回） | 分组 `openai_fast_policy`、`openai_fast_allowed_tiers` 与 `openai_fast_disallowed_action` |
 | 价格配置 `flex_multiplier` | `400` | `ultrafast_multiplier` |
 | 综合设置 `grok_cross_client_model_map_enabled` | `400` | 分组或提供商手动配置的模型映射 |
+| `/v1/images/batches` 及其全部子路径（含无 `/v1` 前缀别名） | `404` | 同步生图使用 `/v1/images/generations`、`/v1/images/edits` 或 Gemini `:generateContent`；控制台异步生图使用创作台 `/api/v1/creative/*` |
+| 分组 `allow_batch_image_generation`、协议 `image_batches`、上游协议 `gemini_batch_generate_content` / `vertex_batch_prediction` | `400` | 无 |
+| 价格配置 `batch_image_discount_multiplier`、`batch_image_hold_multiplier` | `400` | 无 |
 
 <a id="product_name_compatibility"></a>
 ## 产品名称兼容

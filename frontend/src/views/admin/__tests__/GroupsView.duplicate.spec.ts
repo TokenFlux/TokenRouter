@@ -95,10 +95,6 @@ const sourceGroup: AdminGroup = {
   weekly_limit_usd: null,
   monthly_limit_usd: null,
   allow_image_generation: false,
-  allow_batch_image_generation: false,
-
-  batch_image_discount_multiplier: 0.5,
-  batch_image_hold_multiplier: 0.6,
 
   web_search_price_per_call: null,
   peak_rate_enabled: false,

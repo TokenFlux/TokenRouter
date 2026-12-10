@@ -2,38 +2,29 @@ package app
 
 import (
 	"context"
-	"time"
 
-	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
-	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	keypostgres "github.com/TokenFlux/TokenRouter/internal/apikey/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/app/lifecycle"
-	"github.com/TokenFlux/TokenRouter/internal/batchimage"
-	batchhttp "github.com/TokenFlux/TokenRouter/internal/batchimage/httpapi"
-	batchimageprovider "github.com/TokenFlux/TokenRouter/internal/batchimage/provider"
-	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	creativehttp "github.com/TokenFlux/TokenRouter/internal/creative/httpapi"
-	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	providerpostgres "github.com/TokenFlux/TokenRouter/internal/provider/postgres"
+	creativeredis "github.com/TokenFlux/TokenRouter/internal/creative/rediscache"
 )
 
-// tasks.go assembles creative managed-key access and batch-image HTTP,
-// download, and cleanup services.
+// tasks.go assembles creative managed-key access, Redis task queues and
+// transient storage, and task HTTP activity draining.
 // Creative managed keys receive generated identifiers and timestamps through
-// the object passed to KeyStore.CreateManagedKey. The adapter copies that object
-// before creation and copies it back afterward, including when the store returns
-// an error. CopyAPIKey copies selected user and group views while leaving other
-// reference fields shared.
+// the object passed to KeyStore.CreateManagedKey. The adapter copies that
+// object before creation and copies it back afterward, including when the store
+// returns an error. CopyAPIKey copies selected user and group views while
+// leaving other reference fields shared.
 //
-// Batch image handlers use authenticated key views and the request's selected billing
-// subscription to identify submissions and downloads. Their activity registration
-// lets lifecycle shutdown reject new task calls and wait for existing responses
-// before worker and cleanup hooks stop. Provider resolution for downloads and
-// cleanup uses the supplied registry together with the persisted provider store.
+// Task HTTP handlers bind lifecycle activity admission so shutdown can reject
+// new calls and wait for active responses before creative workers and Redis
+// storage stop.
 
 // creativeManagedKeys adapts the application's KeyStore for creative managed keys.
 type creativeManagedKeys struct {
@@ -42,35 +33,11 @@ type creativeManagedKeys struct {
 	store *keypostgres.KeyStore
 }
 
-// batchCleanupRuntime identifies the batch cleanup loop separately from worker loops.
-type batchCleanupRuntime struct {
-	// Runtime is the cleanup instance registered by provideJobsRuntime; its Start
-	// and StopContext methods control the configured cleanup loop.
-	*batchimage.Runtime
-}
-
 // taskRequestActivity tracks task HTTP calls until their handlers finish responding.
 type taskRequestActivity struct {
 	// Operations admits calls through bound handlers; the manager stops admission
 	// and waits for their releases before later task and storage hooks.
 	*lifecycle.Operations
-}
-
-// batchImageAccessPorts supplies request identity and billing selections to batch
-// handlers. Key uses CopyAPIKey's selected-view copying rules; the preferred
-// subscription is the borrowed context value and is available only in
-// subscription billing mode with a nonnil subscription.
-func batchImageAccessPorts() batchhttp.AccessPorts {
-	return batchhttp.AccessPorts{Key: func(c *gin.Context) (*apikey.APIKey, bool) {
-		k, ok := keyhttp.GetAPIKeyFromContext(c)
-		return apikey.CopyAPIKey(k), ok
-	}, PreferredSubscription: func(c *gin.Context) (*billing.UserSubscription, bool) {
-		v, ok := gatewayhttp.GetAPIKeyBillingContext(c)
-		if !ok || v == nil || v.Mode != apikey.APIKeyBillingModeSubscription || v.Subscription == nil {
-			return nil, false
-		}
-		return v.Subscription, true
-	}, SessionID: gatewayhttp.ExtractClientSessionID}
 }
 
 // GetManagedKeyByUserAndGroup looks up the user's key for groupID and managedBy.
@@ -99,15 +66,36 @@ func (keys creativeManagedKeys) CreateManagedKey(ctx context.Context, key *apike
 	return err
 }
 
-// provideBatchRegistry constructs Gemini API and Vertex batch provider adapters.
-// Their constructors supply default HTTP and object-store clients for the nil
-// arguments; cfg supplies Vertex options and nil cfg selects their zero values.
-func provideBatchRegistry(cfg *config.Config) *batchimage.Registry[batchimageprovider.BatchImageProvider] {
-	geminiBatch := batchimageprovider.NewGeminiAPIBatchImageProvider(nil)
-	if cfg != nil {
-		geminiBatch.SetIdentityHashKey(apikey.DeriveHeaderIdentityHashKey(cfg.Auth.JWT.Secret))
+// provideCreativeQueue binds creative queue names and reservation/lock
+// lifetimes to Redis. Nil cfg passes nil options for constructor defaults;
+// supplied configuration forwards key prefixes and seconds values to the
+// creative queue adapter.
+func provideCreativeQueue(client *redis.Client, cfg *config.Config) creative.CreativeRunQueue {
+	if cfg == nil {
+		return creativeredis.NewCreativeQueue(client, nil)
 	}
-	return batchimage.NewRegistry[batchimageprovider.BatchImageProvider](geminiBatch, batchimageprovider.NewVertexBatchImageProvider(batchVertexOptions(cfg), nil, nil, nil))
+	return creativeredis.NewCreativeQueue(client, &creativeredis.QueueOptions{
+		InflightKeyPrefix:  cfg.Creative.Queue.InflightKeyPrefix,
+		InflightTTLSeconds: cfg.Creative.Queue.InflightTTLSeconds,
+		JobLockTTLSeconds:  cfg.Creative.Queue.JobLockTTLSeconds,
+		LockKeyPrefix:      cfg.Creative.Queue.LockKeyPrefix,
+		QueueActiveKey:     cfg.Creative.Queue.ActiveKey,
+		QueueDelayedKey:    cfg.Creative.Queue.DelayedKey,
+		QueueReadyKey:      cfg.Creative.Queue.ReadyKey,
+	})
+}
+
+// provideCreativeTransientStore constructs Redis transient payload/output
+// storage with its configured lifetime. Nil cfg passes constructor defaults,
+// while supplied TransientTTLSeconds remains the retention input used by the
+// creative adapter.
+func provideCreativeTransientStore(client *redis.Client, cfg *config.Config) creative.CreativeTransientStore {
+	if cfg == nil {
+		return creativeredis.NewCreativeTransientStore(client, nil)
+	}
+	return creativeredis.NewCreativeTransientStore(client, &creativeredis.TransientOptions{
+		TransientTTLSeconds: cfg.Creative.TransientTTLSeconds,
+	})
 }
 
 // provideCreativeHTTP constructs the creative handler and binds task admission.
@@ -119,53 +107,9 @@ func provideCreativeHTTP(s *creative.Public, activity *taskRequestActivity) *cre
 	return h
 }
 
-// provideBatchHTTP constructs batch handlers with request identity and task admission.
-// activity must be nonnil, and the binding precedes serving requests so each
-// admitted submission, download, or management call remains tracked through its response.
-func provideBatchHTTP(s *batchimage.Public, d *batchimage.Download, c *batchimage.Cleanup, activity *taskRequestActivity) *batchhttp.BatchImageHandler {
-	h := batchhttp.NewBatchImageHandler(s, d, c, batchImageAccessPorts())
-	h.BindActivity(activity.Enter)
-	return h
-}
-
-// provideBatchDownload constructs provider-backed downloads with the supplied limiter.
-// Non-nil cfg sets item, byte, and duration limits; nil cfg leaves zero options
-// for Download's own defaults when a download runs.
-func provideBatchDownload(repo batchimage.BatchImageRepository, providers *providerpostgres.ProviderStore, limiter batchimage.BatchImageDownloadLimiter, cfg *config.Config, registry *batchimage.Registry[batchimageprovider.BatchImageProvider]) *batchimage.Download {
-	core := &batchimage.Download{Repo: repo, Limiter: limiter, ResolveProvider: (batchimageprovider.ResultAccess{Registry: registry, Providers: providers}).Download}
-	if cfg != nil {
-		// Convert the download budget from configuration seconds to a duration.
-		core.Options = batchimage.DownloadOptions{MaxItems: cfg.BatchImage.MaxDownloadItemsZip, MaxBytes: cfg.BatchImage.MaxDownloadBytesPerRequest, Duration: time.Duration(cfg.BatchImage.MaxDownloadDurationSeconds) * time.Second}
-	}
-	return core
-}
-
-// provideBatchCleanup constructs cleanup with provider resolution, logging, and
-// the system clock. Non-nil cfg supplies input retention, scan interval, and
-// batch size; Cleanup applies its own defaults to nonpositive option values.
-// Construction leaves loop startup to the registered cleanup runtime.
-func provideBatchCleanup(repo batchimage.BatchImageRepository, providers *providerpostgres.ProviderStore, cfg *config.Config, registry *batchimage.Registry[batchimageprovider.BatchImageProvider]) *batchimage.Cleanup {
-	core := &batchimage.Cleanup{Repo: repo, Now: time.Now, Observe: creativeObserve, ResolveProvider: (batchimageprovider.ResultAccess{Registry: registry, Providers: providers}).Cleanup}
-	if cfg != nil {
-		// Input retention uses configuration hours; scan intervals use configuration
-		// minutes, matching Cleanup's duration-based comparisons and ticker.
-		core.Options = batchimage.CleanupOptions{InputRetention: time.Duration(cfg.BatchImage.InputRetentionAfterTerminalHours) * time.Hour, Interval: time.Duration(cfg.BatchImage.CleanupIntervalMinutes) * time.Minute, BatchSize: cfg.BatchImage.CleanupBatchSize}
-	}
-	return core
-}
-
-// provideBatchCleanupRuntime prepares the cleanup loop for lifecycle startup.
-// It enables execution when core has a repository and a positive cleanup
-// interval. Missing dependencies produce an inactive runtime whose Start
-// does not invoke the bound loop.
-func provideBatchCleanupRuntime(core *batchimage.Cleanup) *batchCleanupRuntime {
-	enabled := core != nil && core.Repo != nil && core.CleanupInterval() > 0
-	return &batchCleanupRuntime{batchimage.NewRuntime("batch image cleanup", enabled, core.Run)}
-}
-
 // provideTaskActivity registers task HTTP admission and response draining with
-// manager. It returns the activity shared by creative and batch handlers;
-// StopOrder 16 places its bounded wait before task worker and cleanup hooks.
+// manager. It returns the activity shared by creative handlers; StopOrder 16
+// places its bounded wait before task worker hooks.
 func provideTaskActivity(manager *lifecycle.Manager) *taskRequestActivity {
 	activity := &taskRequestActivity{lifecycle.NewOperations("TaskRequestsAndDownloads")}
 	manager.Register(lifecycle.Hook{Name: "TaskRequestsAndDownloads", StopOrder: 16, Stop: activity.StopContext})

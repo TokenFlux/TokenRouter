@@ -17,9 +17,9 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	keypostgres "github.com/TokenFlux/TokenRouter/internal/apikey/postgres"
-	"github.com/TokenFlux/TokenRouter/internal/batchimage"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	billingpostgres "github.com/TokenFlux/TokenRouter/internal/billing/postgres"
+	"github.com/TokenFlux/TokenRouter/internal/creative"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -27,10 +27,10 @@ import (
 	teampostgres "github.com/TokenFlux/TokenRouter/internal/team/postgres"
 )
 
-// Batch-image funding reserves payer funds and allowances before capture or
-// release reconciles the recorded hold. PostgreSQL cases compare wallet and
-// frozen amounts with subscription windows, key counters, member usage, and
-// each task's allowance flag. The command retains actor and payer identities
+// task_funds_test.go verifies PostgreSQL task funding reservations, captures,
+// and releases across wallets, subscriptions, API keys, and team memberships.
+// Task funding reserves payer funds and allowances before capture or release
+// reconciles the recorded hold. The command retains actor and payer identities
 // separately, allowing team tasks to charge the owner while counting a member's
 // consumption.
 //
@@ -41,17 +41,21 @@ import (
 // stored-value assertions identify which earlier allowance can be refunded
 // without erasing later membership or window usage.
 
-// insertBatchImageAllowanceTestJob inserts one committed Gemini image task
-// using the supplied actor, payer, key, optional team, and timestamps. Creation
-// failure fails the test before its allowance operation begins.
-func insertBatchImageAllowanceTestJob(t *testing.T, batchID string, actorUserID, billingUserID, apiKeyID int64, teamID *int64, createdAt time.Time) {
+// insertCreativeAllowanceTestRun inserts one committed creative run row using
+// the supplied actor, key, and timestamp, creating a routing group fixture to
+// satisfy the creative_runs foreign-key constraint.
+func insertCreativeAllowanceTestRun(t *testing.T, runID string, actorUserID, apiKeyID int64, createdAt time.Time) {
 	t.Helper()
+	group := mustCreateGroup(t, testEntClient(t), &routing.Group{
+		Name: "task-funds-group-" + runID,
+	})
 	_, err := integrationDB.ExecContext(context.Background(), `
-		INSERT INTO batch_image_jobs (
-			batch_id, user_id, billing_user_id, team_id, api_key_id,
-			platform, model, item_count, estimated_cost, hold_amount, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, 'gemini', 'image-test', 1, 1, 1, $6, $6)`,
-		batchID, actorUserID, billingUserID, teamID, apiKeyID, createdAt)
+		INSERT INTO creative_runs (
+			run_id, user_id, group_id, api_key_id,
+			model, operation, prompt_hash, request_fingerprint,
+			estimated_cost, hold_amount, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, 'image-test', 'generate', 'prompt-hash', $1, 1, 1, $5, $5)`,
+		runID, actorUserID, group.ID, apiKeyID, createdAt)
 	require.NoError(t, err)
 }
 
@@ -77,17 +81,17 @@ func TestUsageBillingRepositoryBatchImageAllowanceReserveCaptureAndRelease(t *te
 		RateLimit7d: 1,
 	})
 
-	firstBatchID := "imgbatch_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	firstBatchID := "crun_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	reservedAt := time.Now().UTC()
-	insertBatchImageAllowanceTestJob(t, firstBatchID, user.ID, user.ID, apiKey.ID, nil, reservedAt)
+	insertCreativeAllowanceTestRun(t, firstBatchID, user.ID, apiKey.ID, reservedAt)
 	reserveCommand := &billing.TaskFundsCommand{
-		RequestID:   batchimage.BatchImageHoldRequestID(firstBatchID),
+		RequestID:   creative.CreativeHoldRequestID(firstBatchID),
 		APIKeyID:    apiKey.ID,
 		UserID:      user.ID,
 		ActorUserID: user.ID,
 
 		HoldAmount: 0.8,
-		ReservedAt: reservedAt, Task: batchimage.FundingReference(firstBatchID),
+		ReservedAt: reservedAt, Task: creative.FundingReference(firstBatchID),
 	}
 	reserveResult, err := repo.Reserve(ctx, reserveCommand)
 	require.NoError(t, err)
@@ -105,20 +109,20 @@ func TestUsageBillingRepositoryBatchImageAllowanceReserveCaptureAndRelease(t *te
 	require.InDelta(t, 0.8, usage5h, 0.000001)
 	require.InDelta(t, 0.8, usage1d, 0.000001)
 	require.InDelta(t, 0.8, usage7d, 0.000001)
-	require.NoError(t, integrationDB.QueryRowContext(ctx, `SELECT allowance_reserved FROM batch_image_jobs WHERE batch_id = $1`, firstBatchID).Scan(&allowanceReserved))
+	require.NoError(t, integrationDB.QueryRowContext(ctx, `SELECT allowance_reserved FROM creative_runs WHERE run_id = $1`, firstBatchID).Scan(&allowanceReserved))
 	require.True(t, allowanceReserved)
 
-	overflowBatchID := "imgbatch_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	overflowBatchID := "crun_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	overflowReservedAt := time.Now().UTC()
-	insertBatchImageAllowanceTestJob(t, overflowBatchID, user.ID, user.ID, apiKey.ID, nil, overflowReservedAt)
+	insertCreativeAllowanceTestRun(t, overflowBatchID, user.ID, apiKey.ID, overflowReservedAt)
 	_, err = repo.Reserve(ctx, &billing.TaskFundsCommand{
-		RequestID:   batchimage.BatchImageHoldRequestID(overflowBatchID),
+		RequestID:   creative.CreativeHoldRequestID(overflowBatchID),
 		APIKeyID:    apiKey.ID,
 		UserID:      user.ID,
 		ActorUserID: user.ID,
 
 		HoldAmount: 0.3,
-		ReservedAt: overflowReservedAt, Task: batchimage.FundingReference(overflowBatchID),
+		ReservedAt: overflowReservedAt, Task: creative.FundingReference(overflowBatchID),
 	})
 	require.ErrorIs(t, err, apikey.ErrAPIKeyQuotaExhausted)
 	require.NoError(t, integrationDB.QueryRowContext(ctx, `SELECT balance, frozen_balance FROM users WHERE id = $1`, user.ID).Scan(&balance, &frozen))
@@ -129,7 +133,7 @@ func TestUsageBillingRepositoryBatchImageAllowanceReserveCaptureAndRelease(t *te
 	// request ID and reconcile recorded hold amounts so this phase has its
 	// own durable claim.
 	captureCommand := *reserveCommand
-	captureCommand.RequestID = batchimage.BatchImageCaptureRequestID(firstBatchID)
+	captureCommand.RequestID = creative.CreativeCaptureRequestID(firstBatchID)
 	captureCommand.ActualAmount = 0.3
 
 	captureCommand.BalanceHoldAmount = reserveResult.BalanceAmountUSD
@@ -152,17 +156,17 @@ func TestUsageBillingRepositoryBatchImageAllowanceReserveCaptureAndRelease(t *te
 	require.NoError(t, err)
 	require.False(t, retryResult.Applied)
 
-	secondBatchID := "imgbatch_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	secondBatchID := "crun_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	secondReservedAt := time.Now().UTC()
-	insertBatchImageAllowanceTestJob(t, secondBatchID, user.ID, user.ID, apiKey.ID, nil, secondReservedAt)
+	insertCreativeAllowanceTestRun(t, secondBatchID, user.ID, apiKey.ID, secondReservedAt)
 	secondReserve := &billing.TaskFundsCommand{
-		RequestID:   batchimage.BatchImageHoldRequestID(secondBatchID),
+		RequestID:   creative.CreativeHoldRequestID(secondBatchID),
 		APIKeyID:    apiKey.ID,
 		UserID:      user.ID,
 		ActorUserID: user.ID,
 
 		HoldAmount: 0.7,
-		ReservedAt: secondReservedAt, Task: batchimage.FundingReference(secondBatchID),
+		ReservedAt: secondReservedAt, Task: creative.FundingReference(secondBatchID),
 	}
 	_, err = repo.Reserve(ctx, secondReserve)
 	require.NoError(t, err)
@@ -171,7 +175,7 @@ func TestUsageBillingRepositoryBatchImageAllowanceReserveCaptureAndRelease(t *te
 	// distinct request ID, letting the recorded hold return to its original
 	// funding source.
 	releaseCommand := *secondReserve
-	releaseCommand.RequestID = batchimage.BatchImageReleaseRequestID(secondBatchID)
+	releaseCommand.RequestID = creative.CreativeReleaseRequestID(secondBatchID)
 	releaseCommand.AllowanceReserved = true
 	releaseCommand.RequestFingerprint = ""
 	releaseResult, err := repo.Release(ctx, &releaseCommand)
@@ -228,16 +232,16 @@ func TestUsageBillingRepositoryBatchImageSubscriptionFirstReserveAndCapture(t *t
 		Key:    "sk-batch-subscription-" + uuid.NewString(),
 		Name:   "batch-subscription",
 	})
-	batchID := "imgbatch_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	insertBatchImageAllowanceTestJob(t, batchID, user.ID, user.ID, apiKey.ID, nil, reservedAt)
+	batchID := "crun_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	insertCreativeAllowanceTestRun(t, batchID, user.ID, apiKey.ID, reservedAt)
 	reserveCommand := &billing.TaskFundsCommand{
-		RequestID:   batchimage.BatchImageHoldRequestID(batchID),
+		RequestID:   creative.CreativeHoldRequestID(batchID),
 		APIKeyID:    apiKey.ID,
 		UserID:      user.ID,
 		ActorUserID: user.ID,
 
 		HoldAmount: 1,
-		ReservedAt: reservedAt, Task: batchimage.FundingReference(batchID),
+		ReservedAt: reservedAt, Task: creative.FundingReference(batchID),
 	}
 
 	reserved, err := repo.Reserve(ctx, reserveCommand)
@@ -265,7 +269,7 @@ func TestUsageBillingRepositoryBatchImageSubscriptionFirstReserveAndCapture(t *t
 	// request ID and reconcile recorded hold amounts so this phase has its
 	// own durable claim.
 	captureCommand := *reserveCommand
-	captureCommand.RequestID = batchimage.BatchImageCaptureRequestID(batchID)
+	captureCommand.RequestID = creative.CreativeCaptureRequestID(batchID)
 	captureCommand.RequestFingerprint = ""
 	captureCommand.ActualAmount = 0.3
 	captureCommand.BalanceHoldAmount = reserved.BalanceAmountUSD
@@ -283,16 +287,16 @@ func TestUsageBillingRepositoryBatchImageSubscriptionFirstReserveAndCapture(t *t
 	require.NoError(t, integrationDB.QueryRowContext(ctx, `SELECT daily_usage_usd FROM user_subscriptions WHERE id = $1`, subscription.ID).Scan(&dailyUsage))
 	require.InDelta(t, 0.7, dailyUsage, 0.000001)
 
-	releaseBatchID := "imgbatch_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	insertBatchImageAllowanceTestJob(t, releaseBatchID, user.ID, user.ID, apiKey.ID, nil, reservedAt)
+	releaseBatchID := "crun_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	insertCreativeAllowanceTestRun(t, releaseBatchID, user.ID, apiKey.ID, reservedAt)
 	releaseReserveCommand := &billing.TaskFundsCommand{
-		RequestID:   batchimage.BatchImageHoldRequestID(releaseBatchID),
+		RequestID:   creative.CreativeHoldRequestID(releaseBatchID),
 		APIKeyID:    apiKey.ID,
 		UserID:      user.ID,
 		ActorUserID: user.ID,
 
 		HoldAmount: 0.5,
-		ReservedAt: reservedAt, Task: batchimage.FundingReference(releaseBatchID),
+		ReservedAt: reservedAt, Task: creative.FundingReference(releaseBatchID),
 	}
 	releaseReserved, err := repo.Reserve(ctx, releaseReserveCommand)
 	require.NoError(t, err)
@@ -309,7 +313,7 @@ func TestUsageBillingRepositoryBatchImageSubscriptionFirstReserveAndCapture(t *t
 	// command so the unused hold can be reconciled against its recorded
 	// subscription and wallet.
 	releaseCommand := *releaseReserveCommand
-	releaseCommand.RequestID = batchimage.BatchImageReleaseRequestID(releaseBatchID)
+	releaseCommand.RequestID = creative.CreativeReleaseRequestID(releaseBatchID)
 	releaseCommand.RequestFingerprint = ""
 	releaseCommand.BalanceHoldAmount = releaseReserved.BalanceAmountUSD
 	releaseCommand.SubscriptionHoldAllocations = releaseSubscriptionHolds
@@ -326,18 +330,18 @@ func TestUsageBillingRepositoryBatchImageSubscriptionFirstReserveAndCapture(t *t
 
 	_, err = integrationDB.ExecContext(ctx, `UPDATE users SET balance = 0.05 WHERE id = $1`, user.ID)
 	require.NoError(t, err)
-	failedBatchID := "imgbatch_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	insertBatchImageAllowanceTestJob(t, failedBatchID, user.ID, user.ID, apiKey.ID, nil, reservedAt)
+	failedBatchID := "crun_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	insertCreativeAllowanceTestRun(t, failedBatchID, user.ID, apiKey.ID, reservedAt)
 	_, err = repo.Reserve(ctx, &billing.TaskFundsCommand{
-		RequestID:   batchimage.BatchImageHoldRequestID(failedBatchID),
+		RequestID:   creative.CreativeHoldRequestID(failedBatchID),
 		APIKeyID:    apiKey.ID,
 		UserID:      user.ID,
 		ActorUserID: user.ID,
 
 		HoldAmount: 0.5,
-		ReservedAt: reservedAt, Task: batchimage.FundingReference(failedBatchID),
+		ReservedAt: reservedAt, Task: creative.FundingReference(failedBatchID),
 	})
-	require.ErrorIs(t, err, batchimage.ErrBatchImageInsufficientBalance)
+	require.ErrorIs(t, err, billing.ErrTaskInsufficientBalance)
 	require.NoError(t, integrationDB.QueryRowContext(ctx, `SELECT balance, frozen_balance FROM users WHERE id = $1`, user.ID).Scan(&balance, &frozen))
 	require.InDelta(t, 0.05, balance, 0.000001)
 	require.Zero(t, frozen)
@@ -396,10 +400,10 @@ func TestUsageBillingRepositoryBatchImagePartialSubscriptionUsesBalanceRate(t *t
 		Key:     "sk-batch-partial-rate-" + uuid.NewString(),
 		Name:    "batch-partial-rate",
 	})
-	batchID := "imgbatch_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	insertBatchImageAllowanceTestJob(t, batchID, user.ID, user.ID, apiKey.ID, nil, reservedAt)
+	batchID := "crun_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	insertCreativeAllowanceTestRun(t, batchID, user.ID, apiKey.ID, reservedAt)
 	reserveCommand := &billing.TaskFundsCommand{
-		RequestID:   batchimage.BatchImageHoldRequestID(batchID),
+		RequestID:   creative.CreativeHoldRequestID(batchID),
 		APIKeyID:    apiKey.ID,
 		UserID:      user.ID,
 		ActorUserID: user.ID,
@@ -412,7 +416,7 @@ func TestUsageBillingRepositoryBatchImagePartialSubscriptionUsesBalanceRate(t *t
 		SubscriptionRateMultiplierScale: 1,
 		BalanceRateMultiplier:           2,
 		SettlementRateScale:             0.5,
-		ReservedAt:                      reservedAt, Task: batchimage.FundingReference(batchID),
+		ReservedAt:                      reservedAt, Task: creative.FundingReference(batchID),
 	}
 
 	reserved, err := repo.Reserve(ctx, reserveCommand)
@@ -437,7 +441,7 @@ func TestUsageBillingRepositoryBatchImagePartialSubscriptionUsesBalanceRate(t *t
 	// request ID and reconcile recorded hold amounts so this phase has its
 	// own durable claim.
 	captureCommand := *reserveCommand
-	captureCommand.RequestID = batchimage.BatchImageCaptureRequestID(batchID)
+	captureCommand.RequestID = creative.CreativeCaptureRequestID(batchID)
 	captureCommand.RequestFingerprint = ""
 	captureCommand.HoldAmount = reserved.HoldAmountUSD
 	captureCommand.ActualBaseAmountUSD = 1
@@ -485,16 +489,16 @@ func TestUsageBillingRepositoryBatchImageUnlimitedKeyReleaseKeepsExistingUsage(t
 		WHERE id = $1 RETURNING window_5h_start`, apiKey.ID).Scan(&reservedAt)
 	require.NoError(t, err)
 
-	batchID := "imgbatch_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	insertBatchImageAllowanceTestJob(t, batchID, user.ID, user.ID, apiKey.ID, nil, reservedAt)
+	batchID := "crun_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	insertCreativeAllowanceTestRun(t, batchID, user.ID, apiKey.ID, reservedAt)
 	reserveCommand := &billing.TaskFundsCommand{
-		RequestID:   batchimage.BatchImageHoldRequestID(batchID),
+		RequestID:   creative.CreativeHoldRequestID(batchID),
 		APIKeyID:    apiKey.ID,
 		UserID:      user.ID,
 		ActorUserID: user.ID,
 
 		HoldAmount: 0.8,
-		ReservedAt: reservedAt, Task: batchimage.FundingReference(batchID),
+		ReservedAt: reservedAt, Task: creative.FundingReference(batchID),
 	}
 	_, err = repo.Reserve(ctx, reserveCommand)
 	require.NoError(t, err)
@@ -512,7 +516,7 @@ func TestUsageBillingRepositoryBatchImageUnlimitedKeyReleaseKeepsExistingUsage(t
 	// release request identity, so allowance refunds target the membership
 	// and window that held it.
 	releaseCommand := *reserveCommand
-	releaseCommand.RequestID = batchimage.BatchImageReleaseRequestID(batchID)
+	releaseCommand.RequestID = creative.CreativeReleaseRequestID(batchID)
 	releaseCommand.AllowanceReserved = true
 	releaseCommand.RequestFingerprint = ""
 	_, err = repo.Release(ctx, &releaseCommand)
@@ -553,18 +557,18 @@ func TestUsageBillingRepositoryBatchImageMemberAllowanceSerializesConcurrentRese
 
 	commands := make([]*billing.TaskFundsCommand, 2)
 	for index := range commands {
-		batchID := "imgbatch_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+		batchID := "crun_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 		reservedAt := time.Now().UTC()
-		insertBatchImageAllowanceTestJob(t, batchID, member.ID, owner.ID, apiKey.ID, &teamID, reservedAt)
+		insertCreativeAllowanceTestRun(t, batchID, member.ID, apiKey.ID, reservedAt)
 		commands[index] = &billing.TaskFundsCommand{
-			RequestID:   batchimage.BatchImageHoldRequestID(batchID),
+			RequestID:   creative.CreativeHoldRequestID(batchID),
 			APIKeyID:    apiKey.ID,
 			UserID:      owner.ID,
 			ActorUserID: member.ID,
 			TeamID:      &teamID,
 
 			HoldAmount: 0.75,
-			ReservedAt: reservedAt, Task: batchimage.FundingReference(batchID),
+			ReservedAt: reservedAt, Task: creative.FundingReference(batchID),
 		}
 	}
 
@@ -630,9 +634,9 @@ func TestUsageBillingRepositoryBatchImageLegacyJobChargesActualAmount(t *testing
 		Key:    "sk-batch-legacy-" + uuid.NewString(),
 		Name:   "batch-legacy",
 	})
-	batchID := "imgbatch_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	batchID := "crun_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	createdAt := time.Now().UTC()
-	insertBatchImageAllowanceTestJob(t, batchID, user.ID, user.ID, apiKey.ID, nil, createdAt)
+	insertCreativeAllowanceTestRun(t, batchID, user.ID, apiKey.ID, createdAt)
 
 	// Seed the older job's wallet hold directly because its allowance flag
 	// remains false; capture must reconcile these frozen funds while
@@ -641,7 +645,7 @@ func TestUsageBillingRepositoryBatchImageLegacyJobChargesActualAmount(t *testing
 	require.NoError(t, err)
 
 	result, err := repo.Capture(ctx, &billing.TaskFundsCommand{
-		RequestID:   batchimage.BatchImageCaptureRequestID(batchID),
+		RequestID:   creative.CreativeCaptureRequestID(batchID),
 		APIKeyID:    apiKey.ID,
 		UserID:      user.ID,
 		ActorUserID: user.ID,
@@ -650,7 +654,7 @@ func TestUsageBillingRepositoryBatchImageLegacyJobChargesActualAmount(t *testing
 		ActualAmount:       0.4,
 		AllowanceReserved:  false,
 		ReservedAt:         createdAt,
-		RequestPayloadHash: "legacy-job", Task: batchimage.FundingReference(batchID),
+		RequestPayloadHash: "legacy-job", Task: creative.FundingReference(batchID),
 	})
 	require.NoError(t, err)
 	require.True(t, result.Applied)
@@ -693,18 +697,18 @@ func TestUsageBillingRepositoryBatchImageReleaseAfterKeyDeletedAndMemberLeft(t *
 		Name:   "batch-release",
 		Quota:  2,
 	})
-	batchID := "imgbatch_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	batchID := "crun_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	reservedAt := time.Now().UTC()
-	insertBatchImageAllowanceTestJob(t, batchID, member.ID, owner.ID, apiKey.ID, &teamID, reservedAt)
+	insertCreativeAllowanceTestRun(t, batchID, member.ID, apiKey.ID, reservedAt)
 	reserveCommand := &billing.TaskFundsCommand{
-		RequestID:   batchimage.BatchImageHoldRequestID(batchID),
+		RequestID:   creative.CreativeHoldRequestID(batchID),
 		APIKeyID:    apiKey.ID,
 		UserID:      owner.ID,
 		ActorUserID: member.ID,
 		TeamID:      &teamID,
 
 		HoldAmount: 0.5,
-		ReservedAt: reservedAt, Task: batchimage.FundingReference(batchID),
+		ReservedAt: reservedAt, Task: creative.FundingReference(batchID),
 	}
 	_, err = repo.Reserve(ctx, reserveCommand)
 	require.NoError(t, err)
@@ -716,7 +720,7 @@ func TestUsageBillingRepositoryBatchImageReleaseAfterKeyDeletedAndMemberLeft(t *
 	// release request identity, so allowance refunds target the membership
 	// and window that held it.
 	releaseCommand := *reserveCommand
-	releaseCommand.RequestID = batchimage.BatchImageReleaseRequestID(batchID)
+	releaseCommand.RequestID = creative.CreativeReleaseRequestID(batchID)
 	releaseCommand.AllowanceReserved = true
 	releaseCommand.RequestFingerprint = ""
 	result, err := repo.Release(ctx, &releaseCommand)
@@ -732,7 +736,7 @@ func TestUsageBillingRepositoryBatchImageReleaseAfterKeyDeletedAndMemberLeft(t *
 	require.InDelta(t, 0, frozen, 0.000001)
 	require.NoError(t, integrationDB.QueryRowContext(ctx, `SELECT daily_usage_usd FROM team_memberships WHERE team_id = $1 AND user_id = $2`, teamID, member.ID).Scan(&dailyUsage))
 	require.InDelta(t, 0, dailyUsage, 0.000001)
-	require.NoError(t, integrationDB.QueryRowContext(ctx, `SELECT allowance_reserved FROM batch_image_jobs WHERE batch_id = $1`, batchID).Scan(&allowanceReserved))
+	require.NoError(t, integrationDB.QueryRowContext(ctx, `SELECT allowance_reserved FROM creative_runs WHERE run_id = $1`, batchID).Scan(&allowanceReserved))
 	require.False(t, allowanceReserved)
 }
 
@@ -763,18 +767,18 @@ func TestUsageBillingRepositoryBatchImageReleaseOnlyUpdatesReservedMembership(t 
 		Name:   "batch-release-cycle",
 		Quota:  2,
 	})
-	batchID := "imgbatch_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	batchID := "crun_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	reservedAt := time.Now().UTC()
-	insertBatchImageAllowanceTestJob(t, batchID, member.ID, owner.ID, apiKey.ID, &teamID, reservedAt)
+	insertCreativeAllowanceTestRun(t, batchID, member.ID, apiKey.ID, reservedAt)
 	reserveCommand := &billing.TaskFundsCommand{
-		RequestID:   batchimage.BatchImageHoldRequestID(batchID),
+		RequestID:   creative.CreativeHoldRequestID(batchID),
 		APIKeyID:    apiKey.ID,
 		UserID:      owner.ID,
 		ActorUserID: member.ID,
 		TeamID:      &teamID,
 
 		HoldAmount: 0.5,
-		ReservedAt: reservedAt, Task: batchimage.FundingReference(batchID),
+		ReservedAt: reservedAt, Task: creative.FundingReference(batchID),
 	}
 	_, err = repo.Reserve(ctx, reserveCommand)
 	require.NoError(t, err)
@@ -800,7 +804,7 @@ func TestUsageBillingRepositoryBatchImageReleaseOnlyUpdatesReservedMembership(t 
 	// release request identity, so allowance refunds target the membership
 	// and window that held it.
 	releaseCommand := *reserveCommand
-	releaseCommand.RequestID = batchimage.BatchImageReleaseRequestID(batchID)
+	releaseCommand.RequestID = creative.CreativeReleaseRequestID(batchID)
 	releaseCommand.AllowanceReserved = true
 	releaseCommand.RequestFingerprint = ""
 	_, err = repo.Release(ctx, &releaseCommand)
@@ -847,17 +851,17 @@ func TestUsageBillingRepositoryBatchImageReleaseKeepsNewWindowConservative(t *te
 		Quota:       2,
 		RateLimit5h: 2,
 	})
-	batchID := "imgbatch_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	batchID := "crun_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	reservedAt := time.Now().UTC()
-	insertBatchImageAllowanceTestJob(t, batchID, user.ID, user.ID, apiKey.ID, nil, reservedAt)
+	insertCreativeAllowanceTestRun(t, batchID, user.ID, apiKey.ID, reservedAt)
 	reserveCommand := &billing.TaskFundsCommand{
-		RequestID:   batchimage.BatchImageHoldRequestID(batchID),
+		RequestID:   creative.CreativeHoldRequestID(batchID),
 		APIKeyID:    apiKey.ID,
 		UserID:      user.ID,
 		ActorUserID: user.ID,
 
 		HoldAmount: 0.5,
-		ReservedAt: reservedAt, Task: batchimage.FundingReference(batchID),
+		ReservedAt: reservedAt, Task: creative.FundingReference(batchID),
 	}
 	_, err := repo.Reserve(ctx, reserveCommand)
 	require.NoError(t, err)
@@ -872,7 +876,7 @@ func TestUsageBillingRepositoryBatchImageReleaseKeepsNewWindowConservative(t *te
 	// release request identity, so allowance refunds target the membership
 	// and window that held it.
 	releaseCommand := *reserveCommand
-	releaseCommand.RequestID = batchimage.BatchImageReleaseRequestID(batchID)
+	releaseCommand.RequestID = creative.CreativeReleaseRequestID(batchID)
 	releaseCommand.AllowanceReserved = true
 	releaseCommand.RequestFingerprint = ""
 	_, err = repo.Release(ctx, &releaseCommand)

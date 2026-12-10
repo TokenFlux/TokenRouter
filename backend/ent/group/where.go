@@ -115,11 +115,6 @@ func AllowImageGeneration(v bool) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldAllowImageGeneration, v))
 }
 
-// AllowBatchImageGeneration applies equality check predicate on the "allow_batch_image_generation" field. It's identical to AllowBatchImageGenerationEQ.
-func AllowBatchImageGeneration(v bool) predicate.Group {
-	return predicate.Group(sql.FieldEQ(FieldAllowBatchImageGeneration, v))
-}
-
 // ClaudeCodeOnly applies equality check predicate on the "claude_code_only" field. It's identical to ClaudeCodeOnlyEQ.
 func ClaudeCodeOnly(v bool) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldClaudeCodeOnly, v))
@@ -853,16 +848,6 @@ func AllowImageGenerationEQ(v bool) predicate.Group {
 // AllowImageGenerationNEQ applies the NEQ predicate on the "allow_image_generation" field.
 func AllowImageGenerationNEQ(v bool) predicate.Group {
 	return predicate.Group(sql.FieldNEQ(FieldAllowImageGeneration, v))
-}
-
-// AllowBatchImageGenerationEQ applies the EQ predicate on the "allow_batch_image_generation" field.
-func AllowBatchImageGenerationEQ(v bool) predicate.Group {
-	return predicate.Group(sql.FieldEQ(FieldAllowBatchImageGeneration, v))
-}
-
-// AllowBatchImageGenerationNEQ applies the NEQ predicate on the "allow_batch_image_generation" field.
-func AllowBatchImageGenerationNEQ(v bool) predicate.Group {
-	return predicate.Group(sql.FieldNEQ(FieldAllowBatchImageGeneration, v))
 }
 
 // RoutingPolicyIsNil applies the IsNil predicate on the "routing_policy" field.

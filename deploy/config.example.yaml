@@ -8,7 +8,7 @@ config_version: 2
 # unset or empty. $${ escapes a literal ${. Only values are expanded, and secrets
 # retain their string spelling. Keep referenced variables available after upgrades.
 
-# Environment label for logs and managed batch-image object prefixes.
+# Environment label for logs and telemetry metadata.
 environment: production
 # Application calendar zone; TZ does not implicitly override an installed file.
 timezone: Asia/Shanghai
@@ -982,16 +982,6 @@ idempotency:
   cleanup_batch_size: 500
   # Maximum persisted response body size (bytes).
   max_stored_response_bytes: 65536
-batch_image:
-  vertex:
-    # Vertex project used for managed batch-image input and output.
-    project_id: ""
-    # Vertex batch processing region.
-    location: global
-    # Server-owned GCS bucket; empty excludes Vertex from new batch jobs.
-    managed_gcs_bucket: ""
-    # Managed object prefix; {env} uses environment and {batch_id} separates jobs.
-    managed_gcs_prefix: batch-image/{env}/{batch_id}
 # =============================================================================
 # Creative Studio Configuration
 # Asynchronous image generation, editing, and inpainting tasks. The server

@@ -2,10 +2,13 @@ package provider
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/provider/transfer"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // archive.go exports provider and proxy records and imports them with
@@ -283,11 +286,12 @@ func (h *Archive) Export(ctx context.Context, query ArchiveExportQuery) (transfe
 // proxy-import error returns the proxy results collected so far.
 //
 // OpenAI ID tokens can enrich missing identity hints before creation, using the
-// configured nonauthentication decoder. Successful entries trigger the optional
-// probe callback, and copied Antigravity OAuth records are collected for a
-// later background privacy task. Archive does not compensate completed creation
-// calls when later entries or privacy fail; durability follows the supplied
-// services' transaction ownership.
+// configured nonauthentication decoder, and pre-338 Gemini archive entries have
+// their retired batch protocol stripped before creation validates native sets.
+// Successful entries trigger the optional probe callback, and copied
+// Antigravity OAuth records are collected for a later background privacy task.
+// Archive does not compensate completed creation calls when later entries or
+// privacy fail; durability follows the supplied services' transaction ownership.
 func (h *Archive) Import(ctx context.Context, req transfer.DataImportRequest) (transfer.DataImportResult, error) {
 	dataPayload := req.Data
 	result := transfer.DataImportResult{}
@@ -338,6 +342,7 @@ func (h *Archive) Import(ctx context.Context, req transfer.DataImportRequest) (t
 		}
 
 		h.enrichIdentity(&item)
+		pruneRetiredArchiveProtocols(&item)
 
 		providerInput := &CreateProviderInput{
 			Name:               item.Name,
@@ -494,6 +499,48 @@ func (h *Archive) enrichIdentity(item *transfer.DataProvider) {
 		return
 	}
 	FillArchiveIdentity(item, hints)
+}
+
+// pruneRetiredArchiveProtocols removes the single retired batch protocol that
+// pre-338 exports recorded on Gemini API-key and Vertex service-account
+// entries. Malformed arrays, duplicates, and cross-type or cross-platform
+// mismatches stay intact so NormalizeProviderProtocols still rejects them.
+func pruneRetiredArchiveProtocols(item *transfer.DataProvider) {
+	if item == nil || len(item.Credentials) == 0 {
+		return
+	}
+	raw, exists := item.Credentials[UpstreamProtocolsKey]
+	if !exists {
+		return
+	}
+	if !strings.EqualFold(strings.TrimSpace(item.Platform), PlatformGemini) {
+		return
+	}
+	var retired capability.ProtocolID
+	switch strings.TrimSpace(item.Type) {
+	case ProviderTypeAPIKey:
+		retired = "gemini_batch_generate_content"
+	case ProviderTypeServiceAccount:
+		retired = "vertex_batch_prediction"
+	default:
+		return
+	}
+	protocols, err := ParseProtocolSet(raw)
+	if err != nil {
+		return
+	}
+	matches := 0
+	for _, id := range protocols {
+		if id == retired {
+			matches++
+		}
+	}
+	if matches != 1 {
+		return
+	}
+	item.Credentials[UpstreamProtocolsKey] = slices.DeleteFunc(protocols, func(id capability.ProtocolID) bool {
+		return id == retired
+	})
 }
 
 // cloneArchiveItem copies the scalar pointers and supported mutable containers

@@ -67,7 +67,7 @@
 | Usage cleanup | 持久状态 `pending`/`running`/`succeeded`/`failed`/`canceled`，分批删除 | 进程中断后超龄 `running` 任务可重新抢占继续执行 |
 | Usage export | 持久状态含 `expired`；创建经事务锁原子校验活动配额；按 `(created_at, id)` 降序流式写根目录受限临时 CSV 并原子重命名 | 单任务超时直标终态 `failed` 避免占满 worker；优雅停机中断重置回 `pending`，异常退出超龄 `running` 重新从头生成，半成品不外露 |
 | 插件 KV worker | 单实例每 5 分钟采额度（失败保留旧快照），每 10 分钟清过期行（每批 1000 行、单轮最多 30 秒） | 配额含保留的过期数据，详见[KV 存储与维护](../architecture/plugin_system.md#kv_storage) |
-| 专项清理 worker | 审计、scheduler snapshot outbox、幂等记录和批量图片各有独立 worker | 单一 worker 正常不代表全体后台健康 |
+| 专项清理 worker | 审计、scheduler snapshot outbox 和幂等记录各有独立 worker | 单一 worker 正常不代表全体后台健康 |
 
 人工恢复清理任务前须核对 heartbeat、锁 TTL 与数据库维护状态，避免并发启动第二套清理。关闭 Ops 硬开关仅停止 Ops 采集与查询，不影响网关转发和计费；数据库运行时设置经原子快照供热路径读取并后台刷新，读取失败按各服务 fail-open 或 fail-closed 规则处理。
 

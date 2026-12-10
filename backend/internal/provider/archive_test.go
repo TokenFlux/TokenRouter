@@ -10,7 +10,14 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/provider/transfer"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
+
+// archive_test.go verifies provider archive export isolation, partial import
+// accounting, OpenAI image-mode round-tripping, and pre-338 retired batch
+// protocol pruning. Serial provider and proxy doubles record phase ordering
+// and cloned inputs so tests assert credential isolation and normalization
+// boundaries without database storage.
 
 // archiveProvidersFixture records provider selection and creation order for
 // archive tests.
@@ -131,4 +138,62 @@ func TestArchiveRoundTripsImageModes(t *testing.T) {
 	require.Equal(t, "streaming", records.created[0].Credentials[ImagesEditsModeKey])
 	payload.Providers[0].Credentials[ImagesGenerationsModeKey] = "both"
 	require.Equal(t, "non_streaming", credentials[ImagesGenerationsModeKey])
+}
+
+// TestArchiveImportPrunesRetiredGeminiBatchProtocols imports pre-338 Gemini
+// API-key and Vertex service-account entries alongside mismatched and duplicate
+// retired identifiers. Compatible historical selections pass
+// NormalizeProviderProtocols with only active protocols retained, while invalid
+// cross-type or duplicate combinations still fail normalization.
+func TestArchiveImportPrunesRetiredGeminiBatchProtocols(t *testing.T) {
+	events := []string{}
+	records := &archiveProvidersFixture{events: &events}
+	archive := NewArchive(records, archiveProxiesFixture{events: &events}, ArchiveOptions{Now: time.Now})
+
+	apiKeyInput := map[string]any{
+		"api_key":            "fixture-key",
+		UpstreamProtocolsKey: []any{"gemini_generate_content", "gemini_batch_generate_content"},
+	}
+	vertexBatchOnlyInput := map[string]any{
+		"service_account_json": "{}",
+		UpstreamProtocolsKey:   []any{"vertex_batch_prediction"},
+	}
+	crossTypeInvalid := map[string]any{
+		"api_key":            "fixture-key",
+		UpstreamProtocolsKey: []any{"gemini_generate_content", "vertex_batch_prediction"},
+	}
+	duplicateInvalid := map[string]any{
+		"api_key":            "fixture-key",
+		UpstreamProtocolsKey: []any{"gemini_batch_generate_content", "gemini_batch_generate_content"},
+	}
+
+	req := transfer.DataImportRequest{
+		Data: transfer.DataPayload{
+			Proxies: []transfer.DataProxy{},
+			Providers: []transfer.DataProvider{
+				{Name: "gemini-key", Platform: PlatformGemini, Type: ProviderTypeAPIKey, Credentials: apiKeyInput},
+				{Name: "vertex-sa", Platform: PlatformGemini, Type: ProviderTypeServiceAccount, Credentials: vertexBatchOnlyInput},
+				{Name: "wrong-type", Platform: PlatformGemini, Type: ProviderTypeAPIKey, Credentials: crossTypeInvalid},
+				{Name: "dup-retired", Platform: PlatformGemini, Type: ProviderTypeAPIKey, Credentials: duplicateInvalid},
+			},
+		},
+	}
+	result, err := archive.Import(t.Context(), req)
+	require.NoError(t, err)
+	require.Equal(t, 4, result.ProviderCreated)
+	require.Equal(t, []any{"gemini_generate_content", "gemini_batch_generate_content"}, apiKeyInput[UpstreamProtocolsKey])
+
+	first := &Record{Platform: records.created[0].Platform, Type: records.created[0].Type, Credentials: records.created[0].Credentials}
+	require.NoError(t, NormalizeProviderProtocols(first))
+	require.Equal(t, []capability.ProtocolID{capability.ProtocolGeminiGenerateContent}, first.Credentials[UpstreamProtocolsKey])
+
+	second := &Record{Platform: records.created[1].Platform, Type: records.created[1].Type, Credentials: records.created[1].Credentials}
+	require.NoError(t, NormalizeProviderProtocols(second))
+	require.Equal(t, []capability.ProtocolID{}, second.Credentials[UpstreamProtocolsKey])
+
+	third := &Record{Platform: records.created[2].Platform, Type: records.created[2].Type, Credentials: records.created[2].Credentials}
+	require.Error(t, NormalizeProviderProtocols(third))
+
+	fourth := &Record{Platform: records.created[3].Platform, Type: records.created[3].Type, Credentials: records.created[3].Credentials}
+	require.Error(t, NormalizeProviderProtocols(fourth))
 }

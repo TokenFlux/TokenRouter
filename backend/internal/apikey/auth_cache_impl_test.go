@@ -81,6 +81,7 @@ func migrateSnapshotPricingFields(value any) {
 		delete(node, "peak_rate_multiplier")
 		delete(node, "long_context_pricing_enabled")
 		delete(node, "free_openai_fast")
+		delete(node, "allow_batch_image_generation")
 		delete(node, "batch_image_discount_multiplier")
 		delete(node, "batch_image_hold_multiplier")
 		delete(node, "web_search_price_per_call")

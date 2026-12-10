@@ -20,6 +20,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
+// model_qualification_test.go checks Antigravity and per-model rate-limit
+// windows, native upstream protocol options by credential type, and group or
+// provider model eligibility across scheduling policies.
+
 // TestProviderIsSchedulableForModel_AntigravityRateLimits sets and clears a
 // global limit on an active Antigravity target. Both Claude and Gemini model
 // scheduling are rejected during the future window and permitted after
@@ -66,8 +70,8 @@ func TestProtocolNativeMatrixAndSave(t *testing.T) {
 		{capability.PlatformDeepseek, capability.ProviderTypeAPIKey, "", 9},
 		{capability.PlatformKimi, capability.ProviderTypeAPIKey, "", 3},
 		{capability.PlatformZhipu, capability.ProviderTypeAPIKey, "", 2},
-		{capability.PlatformGemini, capability.ProviderTypeAPIKey, "", 2},
-		{capability.PlatformGemini, capability.ProviderTypeServiceAccount, "", 2},
+		{capability.PlatformGemini, capability.ProviderTypeAPIKey, "", 1},
+		{capability.PlatformGemini, capability.ProviderTypeServiceAccount, "", 1},
 		{capability.PlatformGemini, capability.ProviderTypeOAuth, "", 1},
 		{capability.PlatformAntigravity, capability.ProviderTypeOAuth, "", 1},
 		{capability.PlatformAntigravity, capability.ProviderTypeAPIKey, "", 0},

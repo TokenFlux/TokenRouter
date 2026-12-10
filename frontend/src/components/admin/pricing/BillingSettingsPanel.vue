@@ -74,12 +74,9 @@
             type="number"
             min="0"
             step="any"
-            :required="key.startsWith('batch_')"
             :aria-describedby="`pricing-${key}-hint`"
             class="input"
-            :placeholder="
-              key.startsWith('batch_') ? undefined : t('admin.pricing.billingSettings.defaultPrice')
-            "
+            :placeholder="t('admin.pricing.billingSettings.defaultPrice')"
           />
           <p
             :id="`pricing-${key}-hint`"
@@ -122,11 +119,6 @@ const sections = [
     id: 'openai',
     toggles: [],
     prices: ['web_search_price_per_call'],
-  },
-  {
-    id: 'gemini',
-    toggles: [],
-    prices: ['batch_image_discount_multiplier', 'batch_image_hold_multiplier'],
   },
   {
     id: 'grok',

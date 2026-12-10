@@ -6,23 +6,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A mixed group exposes the same client protocol choices as a single-platform
-// group. These fixtures check catalogue ordering, initial text entry defaults,
-// copied selection storage, and validation of explicit empty selections before
-// provider-specific routing is considered.
+// group_test.go verifies client protocol catalogue ordering, initial text
+// entry defaults, copied selection storage, and validation of explicit empty
+// selections across mixed and single-platform group inputs.
 
 // TestGroupClientProtocolMatrix checks the public catalogue and three default
 // text entries. It also mutates a returned selection to verify later reads
 // retain their original catalogue order.
 func TestGroupClientProtocolMatrix(t *testing.T) {
 	supported := SupportedGroupClientProtocols("")
-	require.Len(t, supported, 27)
+	require.Len(t, supported, 26)
 	require.Contains(t, supported, ProtocolDeepSeekSearch)
 	require.Contains(t, supported, ProtocolDeepSeekFetch)
 	require.Contains(t, supported, ProtocolDeepSeekOCR)
 	require.Contains(t, supported, ProtocolDeepSeekTTS)
 	require.Contains(t, supported, ProtocolDeepSeekASR)
-	require.Contains(t, supported, ProtocolImageBatches)
 	require.Contains(t, supported, ProtocolVoiceRealtime)
 	require.NotContains(t, supported, ProtocolQoderChat)
 	require.Equal(t, []ProtocolID{ProtocolAnthropicMessages, ProtocolOpenAIResponses, ProtocolOpenAIChatCompletions}, DefaultGroupClientProtocols(""))

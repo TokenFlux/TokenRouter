@@ -177,8 +177,6 @@ type APIKeyAuthGroupSnapshot struct {
 	SessionIsolationEnabled bool `json:"session_isolation_enabled"`
 	// group image generation allowance.
 	AllowImageGeneration bool `json:"allow_image_generation"`
-	// group batch-image submission allowance.
-	AllowBatchImageGeneration bool `json:"allow_batch_image_generation"`
 	// copied model and feature policy.
 	RoutingPolicy routing.GroupRoutingPolicy `json:"routing_policy"`
 	// ClaudeCodeOnly and ClaudeCodeAllowedClients carry the group's official

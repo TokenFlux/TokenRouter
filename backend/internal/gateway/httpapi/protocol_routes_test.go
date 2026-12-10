@@ -9,6 +9,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
+// protocol_routes_test.go verifies extended protocol route matching and cloned
+// catalog independence across generation, WebSocket, and resource subpaths.
+
 // TestProtocolRouteMethodAndResourceBoundaries supplies methods and paths for
 // generation, WebSocket and resource operations. It requires separate protocol
 // admission for new work while existing-task paths remain outside those
@@ -25,9 +28,7 @@ func TestProtocolRouteMethodAndResourceBoundaries(t *testing.T) {
 		{http.MethodGet, "/responses/compact", ""},
 		{http.MethodPost, "/videos", ProtocolVideosGenerations},
 		{http.MethodGet, "/videos/id/content", ""},
-		{http.MethodPost, "/images/batches", ProtocolImageBatches},
-		{http.MethodPost, "/images/batches/id/cancel", ""},
-		{http.MethodDelete, "/images/batches/id", ""},
+		{http.MethodPost, "/images/batches", ""},
 		{http.MethodPost, "/live", ProtocolLive},
 		{http.MethodGet, "/live/id", ""},
 		{http.MethodGet, "/custom-voices", ProtocolCustomVoices},

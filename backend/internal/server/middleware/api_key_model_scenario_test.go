@@ -27,9 +27,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
-// A composite prefix selects a group before key aliases redirect the internal
-// model, and response metadata still needs the client's requested spelling.
-// These scenarios exercise that sequence across
+// api_key_model_scenario_test.go verifies composite key prefix selection,
+// single-hop key model redirects, and response model restoration across
 // gateway/httpapi/api_key_composite.go and
 // gateway/httpapi/api_key_model_mapping.go using JSON, multipart, Gemini
 // parameters, compressed bodies, and response chunks.
@@ -223,7 +222,6 @@ func TestResolveCompositeAPIKeyRequestSpecialEndpoints(t *testing.T) {
 	_, marked := listContext.Get(gatewayhttp.CompositeKeyNoGroupContextKey)
 	require.True(t, marked)
 	require.False(t, isCompositeKeyBillingBypassEndpoint(http.MethodGet, "/v1/models"))
-	require.False(t, isCompositeKeyBillingBypassEndpoint(http.MethodGet, "/v1/images/batches/models"))
 
 	videoContext, _ := gin.CreateTestContext(httptest.NewRecorder())
 	videoContext.Request = httptest.NewRequest(http.MethodGet, "/v1/videos/video-123/content", nil)

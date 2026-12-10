@@ -140,7 +140,6 @@ func CloneGroupForDuplicate(source *Group, operationID string) *Group {
 		DuplicateOperationID:            operationID,
 		SessionIsolationEnabled:         source.SessionIsolationEnabled,
 		AllowImageGeneration:            source.AllowImageGeneration,
-		AllowBatchImageGeneration:       source.AllowBatchImageGeneration,
 		ClaudeCodeOnly:                  source.ClaudeCodeOnly,
 		ClaudeCodeAllowedClients:        source.EffectiveClaudeCodeAllowedClients(),
 		FallbackGroupID:                 CloneGroupValuePointer(source.FallbackGroupID),

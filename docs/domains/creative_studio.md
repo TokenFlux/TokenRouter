@@ -2,7 +2,7 @@
 
 TokenRouter 创作台（Creative Studio）提供面向个人用户的图片生成、编辑与局部重绘异步任务。浏览器上传素材并创建任务，服务端只持久保存任务元数据；worker 从 Redis 队列消费任务并调用上游图片模型，结果在 Redis 短暂留存，由前端取回并保存到浏览器本地。
 
-本文覆盖创作台 API、模型与分组策略、生命周期、幂等、隐藏执行 Key、计费、Redis 临时数据、审核无留存、提供商执行、前端本地存储、配置与检查清单。批量图片作业见[批量图片作业](batch_image_jobs.md)；生产价格数值与上游供应商的内容留存政策不在本文范围内。
+本文覆盖创作台 API、模型与分组策略、生命周期、幂等、隐藏执行 Key、计费、Redis 临时数据、审核无留存、提供商执行、前端本地存储、配置与检查清单；生产价格数值与上游供应商的内容留存政策不在本文范围内。
 
 ## 存储与数据留存边界
 
@@ -178,7 +178,7 @@ worker 执行与准入顺序：
 
 ## 计费
 
-创作台与 API 网关共用计费模式优先级，快照普通分组、用户与订阅/余额倍率（`token` 模式同时叠加分组高峰因子），不含批量折扣和提供商倍率。资金操作与任务冻结分配、预记标记在同一 SQL 事务中原子写入（资金引用中携带的原预占动作 ID 不加入历史指纹）。
+创作台与 API 网关共用计费模式优先级，快照普通分组、用户与订阅/余额倍率（`token` 模式同时叠加分组高峰因子），不含提供商倍率。资金操作与任务冻结分配、预记标记在同一 SQL 事务中原子写入（资金引用中携带的原预占动作 ID 不加入历史指纹）。
 
 ### 计费模式与预占/结算规则
 
@@ -219,7 +219,7 @@ worker 执行与准入顺序：
 
 - 输出写入事务顺序：先在 PostgreSQL 单事务记录供应商成功时间、实际提供商、输出元数据（含 `transient_expires_at` 上限）和 `settle` outbox，再保存 Redis 输出（最多 3 次、间隔 1 秒、总预算 5 秒；进程停止或失租立即中止）。
 - 输出丢失与恢复：保存重试耗尽或确认丢失时，按成功图片计一次费并转 `result_lost`，不重调模型；Redis 读取故障时任务保持待恢复；仅输出可读且结算完成后才进入 `succeeded`。
-- 队列与租约：`creative:queue:*` 与批量图片同构，含 ready 列表、delayed/active 有序集合、inflight 键（TTL 7 天）和锁键（TTL 300 秒），入队与预留经 Lua 原子执行。每次领取生成 lease token，失租 worker 立即取消执行 context 并停止写任何状态。
+- 队列与租约：`creative:queue:*` 含 ready 列表、delayed/active 有序集合、inflight 键（TTL 7 天）和锁键（TTL 300 秒），入队与预留经 Lua 原子执行。每次领取生成 lease token，失租 worker 立即取消执行 context 并停止写任何状态。
 - 后台 worker 池：`creative.queue_worker_enabled` 默认开启，启动 `creative_worker_count`（默认 128）个 worker、1 个 delayed mover、1 个 stale active recovery 和 2 个 reconciler（outbox 与 transient）；worker 数量可通过管理端热更新，见[HTTP 接口](../interfaces/http_api.md)。
 - 清理任务职责：`creative_run_outbox` reconciler 恢复 provisioning/settle/release；transient reconciler 每 5 分钟扫描终态任务，删除 `completed_at` 距今至少 10 分钟的临时键（即使未 ack 且在 TTL 内），实际删除受轮询、批次上限与失败重试影响。
 
@@ -353,4 +353,4 @@ creative:
 - 内部取消与失败路径释放预占并清理临时键；ack 即删临时输出。
 - 返回客户端并落库的 `error_message` 先经错误透传规则、`logredact` 凭据/地址脱敏、HTML/JSON/堆栈拦截以及用户 `prompt` 原文与片段剥离（截断至 280 Unicode 码点），再经 `SanitizeCreativeMessage` 清理控制字符与无效 UTF-8；Ops 错误日志同样强制清空请求体与提示词摘要。
 
-相关 Project Doc：[批量图片作业](batch_image_jobs.md)、[内容审核与风险处置](content_moderation.md)、[路由与结算](routing_and_billing.md)、[HTTP 接口](../interfaces/http_api.md)、[配置](../interfaces/configuration.md)、[系统架构](../architecture/system_architecture.md)、[可观测性与数据生命周期](../operations/observability_and_data_lifecycle.md)和[领域目录](index.md)。
+相关 Project Doc：[内容审核与风险处置](content_moderation.md)、[路由与结算](routing_and_billing.md)、[HTTP 接口](../interfaces/http_api.md)、[配置](../interfaces/configuration.md)、[系统架构](../architecture/system_architecture.md)、[可观测性与数据生命周期](../operations/observability_and_data_lifecycle.md)和[领域目录](index.md)。

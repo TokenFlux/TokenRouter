@@ -686,7 +686,6 @@ export default {
       identity: '基本信息',
       scheduling: '调度与容错',
       imageCapabilities: '图片能力',
-      batchPricing: '批量图片计费',
     },
     title: '分组管理',
     description: '管理 API 密钥分组和费率配置',
@@ -1007,10 +1006,6 @@ export default {
     },
     imagePricing: {
       allowImageGeneration: '允许当前分组生图',
-      batchDiscountMultiplier: '批量生图折扣倍率',
-      batchHoldMultiplier: '批量冻结价格比例',
-      batchSectionHint:
-        '批量生图仅影响批量任务：结算价格会叠加批量折扣倍率，提交时冻结金额按普通生图原价 × 批量冻结价格比例计算。参考图也会产生上游输入 token 消耗，建议批量生图折扣倍率设置大于 0.5。',
     },
     explicitPricing: {
       title: 'Grok 搜索与 Voice 定价',

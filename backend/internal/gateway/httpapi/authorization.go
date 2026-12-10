@@ -163,7 +163,6 @@ func NewAPIKeyAuthorization(apiKeyService *apikey.APIKeyService, subscriptionSer
 		// Existing results and usage remain accessible after consumption eligibility
 		// ends; identity checks still apply before these operations bypass funding enforcement.
 		skipBilling := IsAPIKeyUsageRequest(c.Request.Method, c.Request.URL.Path) ||
-			IsBatchImageBillingBypassRequest(c.Request.Method, c.Request.URL.Path) ||
 			(apiKey.IsComposite && IsGrokVideoTaskRead(c.Request.Method, c.Request.URL.Path))
 
 		billingContext, billingErr := admission.ResolveFundingFromKey(c.Request.Context(), apiKey, subscriptionService, !skipBilling)
@@ -295,7 +294,6 @@ func NewGoogleAPIKeyAuthorization(apiKeyService *apikey.APIKeyService, subscript
 		c.Request = c.Request.WithContext(apikey.WithForceClaude1hCache(ctx, apiKey.ForceClaude1hCache))
 		ApplyAPIKeyModelRedirect(c, apiKey)
 		skipBilling := IsAPIKeyUsageRequest(c.Request.Method, c.Request.URL.Path) ||
-			IsBatchImageBillingBypassRequest(c.Request.Method, c.Request.URL.Path) ||
 			(apiKey.IsComposite && IsGrokVideoTaskRead(c.Request.Method, c.Request.URL.Path))
 
 		// Non-consuming requests can read or manage existing data even when their
@@ -430,7 +428,7 @@ func AbortOpenAIQuotaError(c *gin.Context, statusCode int, message string) {
 // was written, so the caller stops before funding admission.
 func abortAuthorizationGroupUnavailable(c *gin.Context, key *apikey.APIKey, o APIKeyAuthorizationOptions) bool {
 	// Reject an unbound ordinary key before funding checks, while allowing existing-task and local usage access.
-	if key != nil && !key.IsComposite && key.GroupID == nil && !IsAPIKeyUsageRequest(c.Request.Method, c.Request.URL.Path) && !IsBatchImageBillingBypassRequest(c.Request.Method, c.Request.URL.Path) && !IsGrokVideoTaskRead(c.Request.Method, c.Request.URL.Path) {
+	if key != nil && !key.IsComposite && key.GroupID == nil && !IsAPIKeyUsageRequest(c.Request.Method, c.Request.URL.Path) && !IsGrokVideoTaskRead(c.Request.Method, c.Request.URL.Path) {
 		o.business(c)
 		o.reject(c, "group_unassigned")
 		keyhttp.AbortWithError(c, http.StatusForbidden, "GROUP_REQUIRED", "Select a group for this API key in the console")

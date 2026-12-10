@@ -262,7 +262,6 @@ func createGroupRecord(ctx context.Context, client *dbent.Client, groupIn *routi
 		SetStatus(groupIn.Status).
 		SetSessionIsolationEnabled(groupIn.SessionIsolationEnabled).
 		SetAllowImageGeneration(groupIn.AllowImageGeneration).
-		SetAllowBatchImageGeneration(groupIn.AllowBatchImageGeneration).
 		SetRoutingPolicy(routingPolicy).
 		SetClaudeCodeOnly(groupIn.ClaudeCodeOnly).
 		SetClaudeCodeAllowedClients(groupIn.EffectiveClaudeCodeAllowedClients()).
@@ -472,7 +471,6 @@ func (r *GroupStore) Update(ctx context.Context, groupIn *routing.Group) error {
 		SetStatus(groupIn.Status).
 		SetSessionIsolationEnabled(groupIn.SessionIsolationEnabled).
 		SetAllowImageGeneration(groupIn.AllowImageGeneration).
-		SetAllowBatchImageGeneration(groupIn.AllowBatchImageGeneration).
 		SetRoutingPolicy(routingPolicy).
 		SetClaudeCodeOnly(groupIn.ClaudeCodeOnly).
 		SetClaudeCodeAllowedClients(groupIn.EffectiveClaudeCodeAllowedClients()).

@@ -41,11 +41,10 @@ type Group struct {
 	// assignment belongs to another group.
 	SessionIsolationEnabled bool `json:"session_isolation_enabled"` // cross-group session isolation flag
 
-	// AllowImageGeneration and AllowBatchImageGeneration mirror image admission
-	// derived from protocol settings for internal compatibility consumers. Both
-	// fields are excluded from serialized Group responses.
-	AllowImageGeneration      bool `json:"-"` // derived image permission mirror
-	AllowBatchImageGeneration bool `json:"-"` // derived image-batch permission mirror
+	// AllowImageGeneration mirrors image admission derived from protocol settings
+	// for internal compatibility consumers and is excluded from serialized Group
+	// responses.
+	AllowImageGeneration bool `json:"-"` // derived image permission mirror
 
 	// ClaudeCodeOnly, ClaudeCodeAllowedClients, and FallbackGroupID describe the
 	// Claude Code restriction, its permitted official launch surfaces, and its

@@ -202,7 +202,6 @@ func TestDuplicateGroupCopiesConfigurationDeeplyAndResetsRuntimeState(t *testing
 		Hydrated:                        true,
 		SessionIsolationEnabled:         true,
 		AllowImageGeneration:            true,
-		AllowBatchImageGeneration:       true,
 		ClaudeCodeOnly:                  true,
 		FallbackGroupID:                 groupDuplicateTestPointer(int64(7)),
 		FallbackGroupIDOnInvalidRequest: groupDuplicateTestPointer(int64(8)),

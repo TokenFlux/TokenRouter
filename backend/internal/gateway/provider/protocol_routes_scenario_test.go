@@ -17,11 +17,15 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
-// TestProtocolImagePolicyAndBatchBinding normalizes a group's image policy and
-// resolves API Key and service-account batch protocols. Independent Responses
-// image policy remains effective, and batch routing chooses the credential
-// type's upstream protocol.
-func TestProtocolImagePolicyAndBatchBinding(t *testing.T) {
+// protocol_routes_scenario_test.go checks group Responses image policy
+// normalization alongside relay base URL normalization and independent
+// WebSocket or Compact transport capabilities across execution providers.
+
+// TestProtocolImagePolicyNormalization normalizes a group's image policy with
+// empty allowed protocols. Independent Responses image policy remains effective
+// for Codex tool filtering while standalone image generation permission stays
+// disabled.
+func TestProtocolImagePolicyNormalization(t *testing.T) {
 	group := &routing.Group{AllowedProtocols: []protocolcore.ProtocolID{}, ResponsesImagePolicy: "enabled"}
 	require.NoError(t, routing.NormalizeGroupProtocolPolicy(group, nil))
 	*group = *routing.CloneGroup(group)
@@ -30,16 +34,6 @@ func TestProtocolImagePolicyAndBatchBinding(t *testing.T) {
 	require.Equal(t, providercore.CodexImagePolicyAllow, GroupResponsesExplicitToolPolicy(group, providercore.CodexImagePolicyStrip))
 	group.ResponsesImagePolicy = "block"
 	require.Equal(t, providercore.CodexImagePolicyStrip, GroupResponsesExplicitToolPolicy(group, providercore.CodexImagePolicyAllow))
-	for _, tc := range []struct {
-		kind string // provider authentication type
-		// expected upstream batch protocol
-		target protocolcore.ProtocolID
-	}{{capability.ProviderTypeAPIKey, protocolcore.ProtocolGeminiBatch}, {capability.ProviderTypeServiceAccount, protocolcore.ProtocolVertexBatch}} {
-		a := &ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, Platform: capability.PlatformGemini, Type: tc.kind, Credentials: map[string]any{providercore.UpstreamProtocolsKey: []protocolcore.ProtocolID{tc.target}}}}
-		target, ok := ExecutionModelPolicy(a).ProtocolRoute(nil, protocolcore.ProtocolImageBatches)
-		require.True(t, ok)
-		require.Equal(t, tc.target, target)
-	}
 }
 
 // TestProtocolAuxiliaryModelURLAndIndependentTransports normalizes a relay

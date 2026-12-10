@@ -473,9 +473,9 @@ func TestGatewayRoutesOpenAIImagesPathsAreRegistered(t *testing.T) {
 }
 
 // TestGatewayRoutesAsyncImagesPathsAreRemoved inspects and requests retired
-// asynchronous image patterns and concrete paths. It checks absence plus
-// NotFound, while the independent batch-image submission and resource routes
-// remain registered.
+// asynchronous and batch image patterns and concrete paths. Both the routing
+// table lookup and direct HTTP requests must report NotFound for every retired
+// endpoint and bare-prefix alias.
 func TestGatewayRoutesAsyncImagesPathsAreRemoved(t *testing.T) {
 	router := newGatewayRoutesTestRouter()
 	registered := make(map[string]bool)
@@ -494,6 +494,26 @@ func TestGatewayRoutesAsyncImagesPathsAreRemoved(t *testing.T) {
 		{method: http.MethodPost, routePath: "/images/generations/async", requestPath: "/images/generations/async"},
 		{method: http.MethodPost, routePath: "/images/edits/async", requestPath: "/images/edits/async"},
 		{method: http.MethodGet, routePath: "/images/tasks/:task_id", requestPath: "/images/tasks/task-123"},
+		{method: http.MethodPost, routePath: "/v1/images/batches", requestPath: "/v1/images/batches"},
+		{method: http.MethodGet, routePath: "/v1/images/batches", requestPath: "/v1/images/batches"},
+		{method: http.MethodGet, routePath: "/v1/images/batches/models", requestPath: "/v1/images/batches/models"},
+		{method: http.MethodGet, routePath: "/v1/images/batches/:id", requestPath: "/v1/images/batches/imgbatch_123"},
+		{method: http.MethodGet, routePath: "/v1/images/batches/:id/items", requestPath: "/v1/images/batches/imgbatch_123/items"},
+		{method: http.MethodGet, routePath: "/v1/images/batches/:id/items/:custom_id/content", requestPath: "/v1/images/batches/imgbatch_123/items/item-1/content"},
+		{method: http.MethodGet, routePath: "/v1/images/batches/:id/download", requestPath: "/v1/images/batches/imgbatch_123/download"},
+		{method: http.MethodPost, routePath: "/v1/images/batches/:id/cancel", requestPath: "/v1/images/batches/imgbatch_123/cancel"},
+		{method: http.MethodDelete, routePath: "/v1/images/batches/:id", requestPath: "/v1/images/batches/imgbatch_123"},
+		{method: http.MethodDelete, routePath: "/v1/images/batches/:id/outputs", requestPath: "/v1/images/batches/imgbatch_123/outputs"},
+		{method: http.MethodPost, routePath: "/images/batches", requestPath: "/images/batches"},
+		{method: http.MethodGet, routePath: "/images/batches", requestPath: "/images/batches"},
+		{method: http.MethodGet, routePath: "/images/batches/models", requestPath: "/images/batches/models"},
+		{method: http.MethodGet, routePath: "/images/batches/:id", requestPath: "/images/batches/imgbatch_123"},
+		{method: http.MethodGet, routePath: "/images/batches/:id/items", requestPath: "/images/batches/imgbatch_123/items"},
+		{method: http.MethodGet, routePath: "/images/batches/:id/items/:custom_id/content", requestPath: "/images/batches/imgbatch_123/items/item-1/content"},
+		{method: http.MethodGet, routePath: "/images/batches/:id/download", requestPath: "/images/batches/imgbatch_123/download"},
+		{method: http.MethodPost, routePath: "/images/batches/:id/cancel", requestPath: "/images/batches/imgbatch_123/cancel"},
+		{method: http.MethodDelete, routePath: "/images/batches/:id", requestPath: "/images/batches/imgbatch_123"},
+		{method: http.MethodDelete, routePath: "/images/batches/:id/outputs", requestPath: "/images/batches/imgbatch_123/outputs"},
 	}
 	for _, route := range removed {
 		routeKey := route.method + " " + route.routePath
@@ -503,22 +523,6 @@ func TestGatewayRoutesAsyncImagesPathsAreRemoved(t *testing.T) {
 		req := httptest.NewRequest(route.method, route.requestPath, nil)
 		router.ServeHTTP(w, req)
 		require.Equal(t, http.StatusNotFound, w.Code, "method=%s path=%s", route.method, route.requestPath)
-	}
-
-	// Gemini batch image jobs have separate routes.
-	for _, route := range []string{
-		"POST /v1/images/batches",
-		"GET /v1/images/batches",
-		"GET /v1/images/batches/models",
-		"GET /v1/images/batches/:id",
-		"GET /v1/images/batches/:id/items",
-		"GET /v1/images/batches/:id/items/:custom_id/content",
-		"GET /v1/images/batches/:id/download",
-		"POST /v1/images/batches/:id/cancel",
-		"DELETE /v1/images/batches/:id",
-		"DELETE /v1/images/batches/:id/outputs",
-	} {
-		require.True(t, registered[route], "%s should remain registered", route)
 	}
 }
 
@@ -802,7 +806,6 @@ func TestProtocolAllPublicRoutesDeniedBeforeUpstream(t *testing.T) {
 		{"openai", "POST", "/images/generations"},
 		{"openai", "POST", "/v1/images/edits"},
 		{"openai", "POST", "/images/edits"},
-		{"gemini", "POST", "/v1/images/batches"},
 		{"grok", "POST", "/v1/videos"},
 		{"grok", "POST", "/videos"},
 		{"grok", "POST", "/v1/videos/generations"},
@@ -863,13 +866,10 @@ func TestProtocolAllPublicRoutesDeniedBeforeUpstream(t *testing.T) {
 // generation protocol, while custom-voice deletion retains its dedicated
 // protocol identity.
 func TestProtocolAuxiliaryAndExistingJobs(t *testing.T) {
-	for _, path := range []string{"/v1/videos/id", "/v1/videos/id/content", "/v1/images/batches/id", "/v1/images/batches/id/download", "/v1/live/id", "/models", "/v1/usage"} {
+	for _, path := range []string{"/v1/videos/id", "/v1/videos/id/content", "/v1/images/batches/id", "/v1/live/id", "/models", "/v1/usage"} {
 		require.Empty(t, extendedRouteProtocol(http.MethodGet, path), path)
 	}
-	for _, path := range []string{"/v1/images/batches/id/cancel", "/v1/images/batches/id/outputs"} {
-		require.Empty(t, extendedRouteProtocol(http.MethodPost, path), path)
-		require.Empty(t, extendedRouteProtocol(http.MethodDelete, path), path)
-	}
+	require.Empty(t, extendedRouteProtocol(http.MethodPost, "/v1/images/batches"))
 	require.Equal(t, protocolcore.ProtocolCustomVoices, extendedRouteProtocol(http.MethodDelete, "/v1/custom-voices/id"))
 }
 
@@ -884,7 +884,6 @@ func TestProtocolRouteAliases(t *testing.T) {
 		{http.MethodPost, "/embeddings", protocolcore.ProtocolEmbeddings},
 		{http.MethodPost, "/images/generations", protocolcore.ProtocolImagesGenerations},
 		{http.MethodPost, "/images/edits", protocolcore.ProtocolImagesEdits},
-		{http.MethodPost, "/images/batches", protocolcore.ProtocolImageBatches},
 		{http.MethodPost, "/videos", protocolcore.ProtocolVideosGenerations},
 		{http.MethodPost, "/videos/generations", protocolcore.ProtocolVideosGenerations},
 		{http.MethodPost, "/videos/edits", protocolcore.ProtocolVideosEdits},

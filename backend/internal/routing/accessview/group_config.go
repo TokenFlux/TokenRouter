@@ -58,8 +58,7 @@ type GroupConfig struct {
 	// target. Gateway callers supply that identity and the target group's flag.
 	SessionIsolationEnabled bool
 
-	AllowImageGeneration      bool // legacy image-generation permission
-	AllowBatchImageGeneration bool // legacy batch-generation permission
+	AllowImageGeneration bool // legacy image-generation permission
 
 	// ClaudeCodeOnly, ClaudeCodeAllowedClients, and FallbackGroupID govern
 	// restricted-client admission; FallbackGroupID supplies the next group when

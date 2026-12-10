@@ -9,6 +9,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// runtime_domains_test.go verifies startup defaults, retired section pruning,
+// connection-string formatting, and cross-field domain validation across
+// database, Redis, Creative Studio, usage, Ops, and idempotency settings.
+
 // TestLoadDefaultIdempotencyConfig reads the default missing-key observation
 // flag and record retention values. Loading must enable observation and retain
 // distinct ordinary and system-operation lifetimes.
@@ -31,30 +35,49 @@ func TestLoadDefaultIdempotencyConfig(t *testing.T) {
 	}
 }
 
-// TestLoadBatchImageRetiredSettings supplies obsolete flags and unused limits
-// through both supported configuration sources. Loading ignores those values
-// while retaining the active queue defaults and validating configured Vertex storage.
+// TestLoadBatchImageRetiredSettings supplies retired batch_image sections and
+// environment variables across version 1 and version 2 configuration files.
+// Loading ignores the retired section in memory without rewriting version 2
+// files on disk, even when legacy interpolation placeholders remain unset.
 func TestLoadBatchImageRetiredSettings(t *testing.T) {
-	for _, enabled := range []string{"false", "true"} {
-		t.Run(enabled, func(t *testing.T) {
+	for _, tc := range []struct {
+		name      string // configuration version scenario
+		content   string // YAML document written to disk
+		keepBytes bool   // assert disk file bytes stay unchanged
+	}{
+		{
+			name:    "v1",
+			content: "batch_image:\n  enabled: true\n  queue_enabled: true\n  vertex_enabled: true\n  vertex_managed_gcs_bucket: gs://invalid-bucket\n",
+		},
+		{
+			name:      "v2",
+			content:   "config_version: 2\nauth:\n  jwt:\n    secret: \"" + strings.Repeat("a", 32) + "\"\nbatch_image:\n  queue:\n    ready_key: \"\"\n  vertex:\n    project_id: \"${BATCH_IMAGE_UNSET_PROJECT}\"\n    managed_gcs_bucket: \"gs://invalid-bucket\"\n",
+			keepBytes: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			fixture := newConfigFixture(t)
 			configFile := filepath.Join(t.TempDir(), "config.yaml")
-			content := "batch_image:\n  enabled: " + enabled + "\n  queue_enabled: " + enabled + "\n  vertex_enabled: " + enabled + "\n  max_items_per_job_trial: -1\n  output_retention_max_days: -1\n  idempotency_key_prefix: unused\n  vertex_input_retention_hours: -1\n  vertex_output_retention_hours: -1\n"
-			require.NoError(t, os.WriteFile(configFile, []byte(content), 0o600))
+			require.NoError(t, os.WriteFile(configFile, []byte(tc.content), 0o600))
 			fixture.Setenv("CONFIG_FILE", configFile)
-			fixture.Setenv("BATCH_IMAGE_ENABLED", enabled)
-			fixture.Setenv("BATCH_IMAGE_QUEUE_ENABLED", enabled)
-			fixture.Setenv("BATCH_IMAGE_VERTEX_ENABLED", enabled)
+			fixture.Setenv("BATCH_IMAGE_ENABLED", "true")
+			fixture.Setenv("BATCH_IMAGE_QUEUE_READY_KEY", "legacy:ready")
+			fixture.Setenv("BATCH_IMAGE_VERTEX_MANAGED_GCS_BUCKET", "legacy-bucket")
 			cfg, err := fixture.Load()
 			require.NoError(t, err)
-			require.NotEmpty(t, cfg.BatchImage.Queue.ReadyKey)
-			require.Positive(t, cfg.BatchImage.Queue.JobLockTTLSeconds)
-			require.Empty(t, cfg.BatchImage.Vertex.ManagedGCSBucket)
-			cfg.BatchImage.Vertex.ManagedGCSBucket = "gs://invalid-bucket"
-			require.ErrorContains(t, cfg.Validate(), "batch_image.vertex.managed_gcs_bucket")
-			cfg.BatchImage.Vertex.ManagedGCSBucket = "managed-bucket"
-			cfg.BatchImage.Vertex.ManagedGCSPrefix = "shared-prefix"
-			require.ErrorContains(t, cfg.Validate(), "batch_image.vertex.managed_gcs_prefix")
+			require.True(t, cfg.Creative.Enabled)
+			if tc.keepBytes {
+				disk, readErr := os.ReadFile(configFile)
+				require.NoError(t, readErr)
+				require.Equal(t, tc.content, string(disk))
+			}
+			ignored := ignoredEnvironmentNames(cfg, nil, func(name string) (string, bool) {
+				v, ok := fixture.values[name]
+				return v, ok
+			})
+			require.Contains(t, ignored, "BATCH_IMAGE_ENABLED")
+			require.Contains(t, ignored, "BATCH_IMAGE_QUEUE_READY_KEY")
+			require.Contains(t, ignored, "BATCH_IMAGE_VERTEX_MANAGED_GCS_BUCKET")
 		})
 	}
 }

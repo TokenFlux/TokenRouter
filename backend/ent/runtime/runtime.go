@@ -11,9 +11,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/ent/apikeycompositegroup"
 	"github.com/TokenFlux/TokenRouter/ent/authidentity"
 	"github.com/TokenFlux/TokenRouter/ent/authidentitychannel"
-	"github.com/TokenFlux/TokenRouter/ent/batchimageevent"
-	"github.com/TokenFlux/TokenRouter/ent/batchimageitem"
-	"github.com/TokenFlux/TokenRouter/ent/batchimagejob"
 	"github.com/TokenFlux/TokenRouter/ent/creativerun"
 	"github.com/TokenFlux/TokenRouter/ent/creativerunoutbox"
 	"github.com/TokenFlux/TokenRouter/ent/creativerunoutput"
@@ -427,202 +424,6 @@ func init() {
 	authidentitychannelDescMetadata := authidentitychannelFields[6].Descriptor()
 	// authidentitychannel.DefaultMetadata holds the default value on creation for the metadata field.
 	authidentitychannel.DefaultMetadata = authidentitychannelDescMetadata.Default.(func() map[string]interface{})
-	batchimageeventFields := schema.BatchImageEvent{}.Fields()
-	_ = batchimageeventFields
-	// batchimageeventDescJobID is the schema descriptor for job_id field.
-	batchimageeventDescJobID := batchimageeventFields[0].Descriptor()
-	// batchimageevent.JobIDValidator is a validator for the "job_id" field. It is called by the builders before save.
-	batchimageevent.JobIDValidator = batchimageeventDescJobID.Validators[0].(func(string) error)
-	// batchimageeventDescEventType is the schema descriptor for event_type field.
-	batchimageeventDescEventType := batchimageeventFields[1].Descriptor()
-	// batchimageevent.EventTypeValidator is a validator for the "event_type" field. It is called by the builders before save.
-	batchimageevent.EventTypeValidator = batchimageeventDescEventType.Validators[0].(func(string) error)
-	// batchimageeventDescEventHash is the schema descriptor for event_hash field.
-	batchimageeventDescEventHash := batchimageeventFields[3].Descriptor()
-	// batchimageevent.EventHashValidator is a validator for the "event_hash" field. It is called by the builders before save.
-	batchimageevent.EventHashValidator = batchimageeventDescEventHash.Validators[0].(func(string) error)
-	// batchimageeventDescCreatedAt is the schema descriptor for created_at field.
-	batchimageeventDescCreatedAt := batchimageeventFields[4].Descriptor()
-	// batchimageevent.DefaultCreatedAt holds the default value on creation for the created_at field.
-	batchimageevent.DefaultCreatedAt = batchimageeventDescCreatedAt.Default.(func() time.Time)
-	batchimageitemFields := schema.BatchImageItem{}.Fields()
-	_ = batchimageitemFields
-	// batchimageitemDescJobID is the schema descriptor for job_id field.
-	batchimageitemDescJobID := batchimageitemFields[0].Descriptor()
-	// batchimageitem.JobIDValidator is a validator for the "job_id" field. It is called by the builders before save.
-	batchimageitem.JobIDValidator = batchimageitemDescJobID.Validators[0].(func(string) error)
-	// batchimageitemDescCustomID is the schema descriptor for custom_id field.
-	batchimageitemDescCustomID := batchimageitemFields[1].Descriptor()
-	// batchimageitem.CustomIDValidator is a validator for the "custom_id" field. It is called by the builders before save.
-	batchimageitem.CustomIDValidator = batchimageitemDescCustomID.Validators[0].(func(string) error)
-	// batchimageitemDescStatus is the schema descriptor for status field.
-	batchimageitemDescStatus := batchimageitemFields[2].Descriptor()
-	// batchimageitem.StatusValidator is a validator for the "status" field. It is called by the builders before save.
-	batchimageitem.StatusValidator = batchimageitemDescStatus.Validators[0].(func(string) error)
-	// batchimageitemDescRequestHash is the schema descriptor for request_hash field.
-	batchimageitemDescRequestHash := batchimageitemFields[3].Descriptor()
-	// batchimageitem.RequestHashValidator is a validator for the "request_hash" field. It is called by the builders before save.
-	batchimageitem.RequestHashValidator = batchimageitemDescRequestHash.Validators[0].(func(string) error)
-	// batchimageitemDescProviderSourceObject is the schema descriptor for provider_source_object field.
-	batchimageitemDescProviderSourceObject := batchimageitemFields[5].Descriptor()
-	// batchimageitem.ProviderSourceObjectValidator is a validator for the "provider_source_object" field. It is called by the builders before save.
-	batchimageitem.ProviderSourceObjectValidator = batchimageitemDescProviderSourceObject.Validators[0].(func(string) error)
-	// batchimageitemDescMimeType is the schema descriptor for mime_type field.
-	batchimageitemDescMimeType := batchimageitemFields[9].Descriptor()
-	// batchimageitem.MimeTypeValidator is a validator for the "mime_type" field. It is called by the builders before save.
-	batchimageitem.MimeTypeValidator = batchimageitemDescMimeType.Validators[0].(func(string) error)
-	// batchimageitemDescFileExtension is the schema descriptor for file_extension field.
-	batchimageitemDescFileExtension := batchimageitemFields[10].Descriptor()
-	// batchimageitem.FileExtensionValidator is a validator for the "file_extension" field. It is called by the builders before save.
-	batchimageitem.FileExtensionValidator = batchimageitemDescFileExtension.Validators[0].(func(string) error)
-	// batchimageitemDescImageCount is the schema descriptor for image_count field.
-	batchimageitemDescImageCount := batchimageitemFields[11].Descriptor()
-	// batchimageitem.DefaultImageCount holds the default value on creation for the image_count field.
-	batchimageitem.DefaultImageCount = batchimageitemDescImageCount.Default.(int)
-	// batchimageitemDescErrorCode is the schema descriptor for error_code field.
-	batchimageitemDescErrorCode := batchimageitemFields[12].Descriptor()
-	// batchimageitem.ErrorCodeValidator is a validator for the "error_code" field. It is called by the builders before save.
-	batchimageitem.ErrorCodeValidator = batchimageitemDescErrorCode.Validators[0].(func(string) error)
-	// batchimageitemDescCreatedAt is the schema descriptor for created_at field.
-	batchimageitemDescCreatedAt := batchimageitemFields[15].Descriptor()
-	// batchimageitem.DefaultCreatedAt holds the default value on creation for the created_at field.
-	batchimageitem.DefaultCreatedAt = batchimageitemDescCreatedAt.Default.(func() time.Time)
-	batchimagejobFields := schema.BatchImageJob{}.Fields()
-	_ = batchimagejobFields
-	// batchimagejobDescBatchID is the schema descriptor for batch_id field.
-	batchimagejobDescBatchID := batchimagejobFields[0].Descriptor()
-	// batchimagejob.BatchIDValidator is a validator for the "batch_id" field. It is called by the builders before save.
-	batchimagejob.BatchIDValidator = batchimagejobDescBatchID.Validators[0].(func(string) error)
-	// batchimagejobDescBillingMode is the schema descriptor for billing_mode field.
-	batchimagejobDescBillingMode := batchimagejobFields[6].Descriptor()
-	// batchimagejob.DefaultBillingMode holds the default value on creation for the billing_mode field.
-	batchimagejob.DefaultBillingMode = batchimagejobDescBillingMode.Default.(string)
-	// batchimagejob.BillingModeValidator is a validator for the "billing_mode" field. It is called by the builders before save.
-	batchimagejob.BillingModeValidator = batchimagejobDescBillingMode.Validators[0].(func(string) error)
-	// batchimagejobDescPlatform is the schema descriptor for platform field.
-	batchimagejobDescPlatform := batchimagejobFields[8].Descriptor()
-	// batchimagejob.PlatformValidator is a validator for the "platform" field. It is called by the builders before save.
-	batchimagejob.PlatformValidator = batchimagejobDescPlatform.Validators[0].(func(string) error)
-	// batchimagejobDescModel is the schema descriptor for model field.
-	batchimagejobDescModel := batchimagejobFields[9].Descriptor()
-	// batchimagejob.ModelValidator is a validator for the "model" field. It is called by the builders before save.
-	batchimagejob.ModelValidator = batchimagejobDescModel.Validators[0].(func(string) error)
-	// batchimagejobDescTaskName is the schema descriptor for task_name field.
-	batchimagejobDescTaskName := batchimagejobFields[10].Descriptor()
-	// batchimagejob.DefaultTaskName holds the default value on creation for the task_name field.
-	batchimagejob.DefaultTaskName = batchimagejobDescTaskName.Default.(string)
-	// batchimagejob.TaskNameValidator is a validator for the "task_name" field. It is called by the builders before save.
-	batchimagejob.TaskNameValidator = batchimagejobDescTaskName.Validators[0].(func(string) error)
-	// batchimagejobDescStatus is the schema descriptor for status field.
-	batchimagejobDescStatus := batchimagejobFields[11].Descriptor()
-	// batchimagejob.DefaultStatus holds the default value on creation for the status field.
-	batchimagejob.DefaultStatus = batchimagejobDescStatus.Default.(string)
-	// batchimagejob.StatusValidator is a validator for the "status" field. It is called by the builders before save.
-	batchimagejob.StatusValidator = batchimagejobDescStatus.Validators[0].(func(string) error)
-	// batchimagejobDescProviderJobName is the schema descriptor for provider_job_name field.
-	batchimagejobDescProviderJobName := batchimagejobFields[12].Descriptor()
-	// batchimagejob.ProviderJobNameValidator is a validator for the "provider_job_name" field. It is called by the builders before save.
-	batchimagejob.ProviderJobNameValidator = batchimagejobDescProviderJobName.Validators[0].(func(string) error)
-	// batchimagejobDescProviderInputRef is the schema descriptor for provider_input_ref field.
-	batchimagejobDescProviderInputRef := batchimagejobFields[13].Descriptor()
-	// batchimagejob.ProviderInputRefValidator is a validator for the "provider_input_ref" field. It is called by the builders before save.
-	batchimagejob.ProviderInputRefValidator = batchimagejobDescProviderInputRef.Validators[0].(func(string) error)
-	// batchimagejobDescProviderOutputRef is the schema descriptor for provider_output_ref field.
-	batchimagejobDescProviderOutputRef := batchimagejobFields[14].Descriptor()
-	// batchimagejob.ProviderOutputRefValidator is a validator for the "provider_output_ref" field. It is called by the builders before save.
-	batchimagejob.ProviderOutputRefValidator = batchimagejobDescProviderOutputRef.Validators[0].(func(string) error)
-	// batchimagejobDescGcsInputURI is the schema descriptor for gcs_input_uri field.
-	batchimagejobDescGcsInputURI := batchimagejobFields[15].Descriptor()
-	// batchimagejob.GcsInputURIValidator is a validator for the "gcs_input_uri" field. It is called by the builders before save.
-	batchimagejob.GcsInputURIValidator = batchimagejobDescGcsInputURI.Validators[0].(func(string) error)
-	// batchimagejobDescGcsOutputURI is the schema descriptor for gcs_output_uri field.
-	batchimagejobDescGcsOutputURI := batchimagejobFields[16].Descriptor()
-	// batchimagejob.GcsOutputURIValidator is a validator for the "gcs_output_uri" field. It is called by the builders before save.
-	batchimagejob.GcsOutputURIValidator = batchimagejobDescGcsOutputURI.Validators[0].(func(string) error)
-	// batchimagejobDescSuccessCount is the schema descriptor for success_count field.
-	batchimagejobDescSuccessCount := batchimagejobFields[18].Descriptor()
-	// batchimagejob.DefaultSuccessCount holds the default value on creation for the success_count field.
-	batchimagejob.DefaultSuccessCount = batchimagejobDescSuccessCount.Default.(int)
-	// batchimagejobDescFailCount is the schema descriptor for fail_count field.
-	batchimagejobDescFailCount := batchimagejobFields[19].Descriptor()
-	// batchimagejob.DefaultFailCount holds the default value on creation for the fail_count field.
-	batchimagejob.DefaultFailCount = batchimagejobDescFailCount.Default.(int)
-	// batchimagejobDescCancelledCount is the schema descriptor for cancelled_count field.
-	batchimagejobDescCancelledCount := batchimagejobFields[20].Descriptor()
-	// batchimagejob.DefaultCancelledCount holds the default value on creation for the cancelled_count field.
-	batchimagejob.DefaultCancelledCount = batchimagejobDescCancelledCount.Default.(int)
-	// batchimagejobDescEstimatedCost is the schema descriptor for estimated_cost field.
-	batchimagejobDescEstimatedCost := batchimagejobFields[21].Descriptor()
-	// batchimagejob.DefaultEstimatedCost holds the default value on creation for the estimated_cost field.
-	batchimagejob.DefaultEstimatedCost = batchimagejobDescEstimatedCost.Default.(float64)
-	// batchimagejobDescBalanceHoldAmount is the schema descriptor for balance_hold_amount field.
-	batchimagejobDescBalanceHoldAmount := batchimagejobFields[24].Descriptor()
-	// batchimagejob.DefaultBalanceHoldAmount holds the default value on creation for the balance_hold_amount field.
-	batchimagejob.DefaultBalanceHoldAmount = batchimagejobDescBalanceHoldAmount.Default.(float64)
-	// batchimagejobDescSubscriptionHoldAllocations is the schema descriptor for subscription_hold_allocations field.
-	batchimagejobDescSubscriptionHoldAllocations := batchimagejobFields[25].Descriptor()
-	// batchimagejob.DefaultSubscriptionHoldAllocations holds the default value on creation for the subscription_hold_allocations field.
-	batchimagejob.DefaultSubscriptionHoldAllocations = batchimagejobDescSubscriptionHoldAllocations.Default.(func() []billing.BillingAllocation)
-	// batchimagejobDescSubscriptionRateMultiplier is the schema descriptor for subscription_rate_multiplier field.
-	batchimagejobDescSubscriptionRateMultiplier := batchimagejobFields[26].Descriptor()
-	// batchimagejob.DefaultSubscriptionRateMultiplier holds the default value on creation for the subscription_rate_multiplier field.
-	batchimagejob.DefaultSubscriptionRateMultiplier = batchimagejobDescSubscriptionRateMultiplier.Default.(float64)
-	// batchimagejobDescBalanceRateMultiplier is the schema descriptor for balance_rate_multiplier field.
-	batchimagejobDescBalanceRateMultiplier := batchimagejobFields[27].Descriptor()
-	// batchimagejob.DefaultBalanceRateMultiplier holds the default value on creation for the balance_rate_multiplier field.
-	batchimagejob.DefaultBalanceRateMultiplier = batchimagejobDescBalanceRateMultiplier.Default.(float64)
-	// batchimagejobDescPlanGroupRateMultiplierEnabled is the schema descriptor for plan_group_rate_multiplier_enabled field.
-	batchimagejobDescPlanGroupRateMultiplierEnabled := batchimagejobFields[28].Descriptor()
-	// batchimagejob.DefaultPlanGroupRateMultiplierEnabled holds the default value on creation for the plan_group_rate_multiplier_enabled field.
-	batchimagejob.DefaultPlanGroupRateMultiplierEnabled = batchimagejobDescPlanGroupRateMultiplierEnabled.Default.(bool)
-	// batchimagejobDescAllowanceReserved is the schema descriptor for allowance_reserved field.
-	batchimagejobDescAllowanceReserved := batchimagejobFields[29].Descriptor()
-	// batchimagejob.DefaultAllowanceReserved holds the default value on creation for the allowance_reserved field.
-	batchimagejob.DefaultAllowanceReserved = batchimagejobDescAllowanceReserved.Default.(bool)
-	// batchimagejobDescCurrency is the schema descriptor for currency field.
-	batchimagejobDescCurrency := batchimagejobFields[30].Descriptor()
-	// batchimagejob.DefaultCurrency holds the default value on creation for the currency field.
-	batchimagejob.DefaultCurrency = batchimagejobDescCurrency.Default.(string)
-	// batchimagejob.CurrencyValidator is a validator for the "currency" field. It is called by the builders before save.
-	batchimagejob.CurrencyValidator = batchimagejobDescCurrency.Validators[0].(func(string) error)
-	// batchimagejobDescHoldID is the schema descriptor for hold_id field.
-	batchimagejobDescHoldID := batchimagejobFields[31].Descriptor()
-	// batchimagejob.HoldIDValidator is a validator for the "hold_id" field. It is called by the builders before save.
-	batchimagejob.HoldIDValidator = batchimagejobDescHoldID.Validators[0].(func(string) error)
-	// batchimagejobDescIdempotencyKey is the schema descriptor for idempotency_key field.
-	batchimagejobDescIdempotencyKey := batchimagejobFields[32].Descriptor()
-	// batchimagejob.IdempotencyKeyValidator is a validator for the "idempotency_key" field. It is called by the builders before save.
-	batchimagejob.IdempotencyKeyValidator = batchimagejobDescIdempotencyKey.Validators[0].(func(string) error)
-	// batchimagejobDescRequestHash is the schema descriptor for request_hash field.
-	batchimagejobDescRequestHash := batchimagejobFields[33].Descriptor()
-	// batchimagejob.RequestHashValidator is a validator for the "request_hash" field. It is called by the builders before save.
-	batchimagejob.RequestHashValidator = batchimagejobDescRequestHash.Validators[0].(func(string) error)
-	// batchimagejobDescManifestHash is the schema descriptor for manifest_hash field.
-	batchimagejobDescManifestHash := batchimagejobFields[34].Descriptor()
-	// batchimagejob.ManifestHashValidator is a validator for the "manifest_hash" field. It is called by the builders before save.
-	batchimagejob.ManifestHashValidator = batchimagejobDescManifestHash.Validators[0].(func(string) error)
-	// batchimagejobDescRetryCount is the schema descriptor for retry_count field.
-	batchimagejobDescRetryCount := batchimagejobFields[35].Descriptor()
-	// batchimagejob.DefaultRetryCount holds the default value on creation for the retry_count field.
-	batchimagejob.DefaultRetryCount = batchimagejobDescRetryCount.Default.(int)
-	// batchimagejobDescVersion is the schema descriptor for version field.
-	batchimagejobDescVersion := batchimagejobFields[36].Descriptor()
-	// batchimagejob.DefaultVersion holds the default value on creation for the version field.
-	batchimagejob.DefaultVersion = batchimagejobDescVersion.Default.(int)
-	// batchimagejobDescLastErrorCode is the schema descriptor for last_error_code field.
-	batchimagejobDescLastErrorCode := batchimagejobFields[42].Descriptor()
-	// batchimagejob.LastErrorCodeValidator is a validator for the "last_error_code" field. It is called by the builders before save.
-	batchimagejob.LastErrorCodeValidator = batchimagejobDescLastErrorCode.Validators[0].(func(string) error)
-	// batchimagejobDescCreatedAt is the schema descriptor for created_at field.
-	batchimagejobDescCreatedAt := batchimagejobFields[44].Descriptor()
-	// batchimagejob.DefaultCreatedAt holds the default value on creation for the created_at field.
-	batchimagejob.DefaultCreatedAt = batchimagejobDescCreatedAt.Default.(func() time.Time)
-	// batchimagejobDescUpdatedAt is the schema descriptor for updated_at field.
-	batchimagejobDescUpdatedAt := batchimagejobFields[45].Descriptor()
-	// batchimagejob.DefaultUpdatedAt holds the default value on creation for the updated_at field.
-	batchimagejob.DefaultUpdatedAt = batchimagejobDescUpdatedAt.Default.(func() time.Time)
-	// batchimagejob.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
-	batchimagejob.UpdateDefaultUpdatedAt = batchimagejobDescUpdatedAt.UpdateDefault.(func() time.Time)
 	creativerunMixin := schema.CreativeRun{}.Mixin()
 	creativerunMixinFields0 := creativerunMixin[0].Fields()
 	_ = creativerunMixinFields0
@@ -1047,146 +848,142 @@ func init() {
 	groupDescAllowImageGeneration := groupFields[10].Descriptor()
 	// group.DefaultAllowImageGeneration holds the default value on creation for the allow_image_generation field.
 	group.DefaultAllowImageGeneration = groupDescAllowImageGeneration.Default.(bool)
-	// groupDescAllowBatchImageGeneration is the schema descriptor for allow_batch_image_generation field.
-	groupDescAllowBatchImageGeneration := groupFields[11].Descriptor()
-	// group.DefaultAllowBatchImageGeneration holds the default value on creation for the allow_batch_image_generation field.
-	group.DefaultAllowBatchImageGeneration = groupDescAllowBatchImageGeneration.Default.(bool)
 	// groupDescClaudeCodeOnly is the schema descriptor for claude_code_only field.
-	groupDescClaudeCodeOnly := groupFields[13].Descriptor()
+	groupDescClaudeCodeOnly := groupFields[12].Descriptor()
 	// group.DefaultClaudeCodeOnly holds the default value on creation for the claude_code_only field.
 	group.DefaultClaudeCodeOnly = groupDescClaudeCodeOnly.Default.(bool)
 	// groupDescClaudeCodeAllowedClients is the schema descriptor for claude_code_allowed_clients field.
-	groupDescClaudeCodeAllowedClients := groupFields[14].Descriptor()
+	groupDescClaudeCodeAllowedClients := groupFields[13].Descriptor()
 	// group.DefaultClaudeCodeAllowedClients holds the default value on creation for the claude_code_allowed_clients field.
 	group.DefaultClaudeCodeAllowedClients = groupDescClaudeCodeAllowedClients.Default.([]protocol.ClaudeCodeClientType)
 	// groupDescModelRoutingEnabled is the schema descriptor for model_routing_enabled field.
-	groupDescModelRoutingEnabled := groupFields[19].Descriptor()
+	groupDescModelRoutingEnabled := groupFields[18].Descriptor()
 	// group.DefaultModelRoutingEnabled holds the default value on creation for the model_routing_enabled field.
 	group.DefaultModelRoutingEnabled = groupDescModelRoutingEnabled.Default.(bool)
 	// groupDescMcpXMLInject is the schema descriptor for mcp_xml_inject field.
-	groupDescMcpXMLInject := groupFields[20].Descriptor()
+	groupDescMcpXMLInject := groupFields[19].Descriptor()
 	// group.DefaultMcpXMLInject holds the default value on creation for the mcp_xml_inject field.
 	group.DefaultMcpXMLInject = groupDescMcpXMLInject.Default.(bool)
 	// groupDescSupportedModelScopes is the schema descriptor for supported_model_scopes field.
-	groupDescSupportedModelScopes := groupFields[21].Descriptor()
+	groupDescSupportedModelScopes := groupFields[20].Descriptor()
 	// group.DefaultSupportedModelScopes holds the default value on creation for the supported_model_scopes field.
 	group.DefaultSupportedModelScopes = groupDescSupportedModelScopes.Default.([]string)
 	// groupDescSortOrder is the schema descriptor for sort_order field.
-	groupDescSortOrder := groupFields[22].Descriptor()
+	groupDescSortOrder := groupFields[21].Descriptor()
 	// group.DefaultSortOrder holds the default value on creation for the sort_order field.
 	group.DefaultSortOrder = groupDescSortOrder.Default.(int)
 	// groupDescAllowMessagesDispatch is the schema descriptor for allow_messages_dispatch field.
-	groupDescAllowMessagesDispatch := groupFields[23].Descriptor()
+	groupDescAllowMessagesDispatch := groupFields[22].Descriptor()
 	// group.DefaultAllowMessagesDispatch holds the default value on creation for the allow_messages_dispatch field.
 	group.DefaultAllowMessagesDispatch = groupDescAllowMessagesDispatch.Default.(bool)
 	// groupDescAllowedProtocols is the schema descriptor for allowed_protocols field.
-	groupDescAllowedProtocols := groupFields[24].Descriptor()
+	groupDescAllowedProtocols := groupFields[23].Descriptor()
 	// group.DefaultAllowedProtocols holds the default value on creation for the allowed_protocols field.
 	group.DefaultAllowedProtocols = groupDescAllowedProtocols.Default.([]protocol.ProtocolID)
 	// groupDescProtocolFallbacks is the schema descriptor for protocol_fallbacks field.
-	groupDescProtocolFallbacks := groupFields[25].Descriptor()
+	groupDescProtocolFallbacks := groupFields[24].Descriptor()
 	// group.DefaultProtocolFallbacks holds the default value on creation for the protocol_fallbacks field.
 	group.DefaultProtocolFallbacks = groupDescProtocolFallbacks.Default.(map[protocol.ProtocolID][]protocol.ProtocolID)
 	// groupDescResponsesImagePolicy is the schema descriptor for responses_image_policy field.
-	groupDescResponsesImagePolicy := groupFields[26].Descriptor()
+	groupDescResponsesImagePolicy := groupFields[25].Descriptor()
 	// group.DefaultResponsesImagePolicy holds the default value on creation for the responses_image_policy field.
 	group.DefaultResponsesImagePolicy = groupDescResponsesImagePolicy.Default.(string)
 	// groupDescAllowLive is the schema descriptor for allow_live field.
-	groupDescAllowLive := groupFields[27].Descriptor()
+	groupDescAllowLive := groupFields[26].Descriptor()
 	// group.DefaultAllowLive holds the default value on creation for the allow_live field.
 	group.DefaultAllowLive = groupDescAllowLive.Default.(bool)
 	// groupDescOpenaiFastPolicy is the schema descriptor for openai_fast_policy field.
-	groupDescOpenaiFastPolicy := groupFields[28].Descriptor()
+	groupDescOpenaiFastPolicy := groupFields[27].Descriptor()
 	// group.DefaultOpenaiFastPolicy holds the default value on creation for the openai_fast_policy field.
 	group.DefaultOpenaiFastPolicy = groupDescOpenaiFastPolicy.Default.(string)
 	// groupDescOpenaiFastAllowedTiers is the schema descriptor for openai_fast_allowed_tiers field.
-	groupDescOpenaiFastAllowedTiers := groupFields[29].Descriptor()
+	groupDescOpenaiFastAllowedTiers := groupFields[28].Descriptor()
 	// group.DefaultOpenaiFastAllowedTiers holds the default value on creation for the openai_fast_allowed_tiers field.
 	group.DefaultOpenaiFastAllowedTiers = groupDescOpenaiFastAllowedTiers.Default.([]string)
 	// groupDescOpenaiFastDisallowedAction is the schema descriptor for openai_fast_disallowed_action field.
-	groupDescOpenaiFastDisallowedAction := groupFields[30].Descriptor()
+	groupDescOpenaiFastDisallowedAction := groupFields[29].Descriptor()
 	// group.DefaultOpenaiFastDisallowedAction holds the default value on creation for the openai_fast_disallowed_action field.
 	group.DefaultOpenaiFastDisallowedAction = groupDescOpenaiFastDisallowedAction.Default.(string)
 	// group.OpenaiFastDisallowedActionValidator is a validator for the "openai_fast_disallowed_action" field. It is called by the builders before save.
 	group.OpenaiFastDisallowedActionValidator = groupDescOpenaiFastDisallowedAction.Validators[0].(func(string) error)
 	// groupDescAnthropicFastPolicy is the schema descriptor for anthropic_fast_policy field.
-	groupDescAnthropicFastPolicy := groupFields[31].Descriptor()
+	groupDescAnthropicFastPolicy := groupFields[30].Descriptor()
 	// group.DefaultAnthropicFastPolicy holds the default value on creation for the anthropic_fast_policy field.
 	group.DefaultAnthropicFastPolicy = groupDescAnthropicFastPolicy.Default.(string)
 	// group.AnthropicFastPolicyValidator is a validator for the "anthropic_fast_policy" field. It is called by the builders before save.
 	group.AnthropicFastPolicyValidator = groupDescAnthropicFastPolicy.Validators[0].(func(string) error)
 	// groupDescAnthropicContext1mPolicy is the schema descriptor for anthropic_context_1m_policy field.
-	groupDescAnthropicContext1mPolicy := groupFields[32].Descriptor()
+	groupDescAnthropicContext1mPolicy := groupFields[31].Descriptor()
 	// group.DefaultAnthropicContext1mPolicy holds the default value on creation for the anthropic_context_1m_policy field.
 	group.DefaultAnthropicContext1mPolicy = groupDescAnthropicContext1mPolicy.Default.(string)
 	// group.AnthropicContext1mPolicyValidator is a validator for the "anthropic_context_1m_policy" field. It is called by the builders before save.
 	group.AnthropicContext1mPolicyValidator = groupDescAnthropicContext1mPolicy.Validators[0].(func(string) error)
 	// groupDescAnthropicCacheBreakpointPolicy is the schema descriptor for anthropic_cache_breakpoint_policy field.
-	groupDescAnthropicCacheBreakpointPolicy := groupFields[33].Descriptor()
+	groupDescAnthropicCacheBreakpointPolicy := groupFields[32].Descriptor()
 	// group.DefaultAnthropicCacheBreakpointPolicy holds the default value on creation for the anthropic_cache_breakpoint_policy field.
 	group.DefaultAnthropicCacheBreakpointPolicy = groupDescAnthropicCacheBreakpointPolicy.Default.(string)
 	// group.AnthropicCacheBreakpointPolicyValidator is a validator for the "anthropic_cache_breakpoint_policy" field. It is called by the builders before save.
 	group.AnthropicCacheBreakpointPolicyValidator = groupDescAnthropicCacheBreakpointPolicy.Validators[0].(func(string) error)
 	// groupDescAnthropicCacheBreakpointMode is the schema descriptor for anthropic_cache_breakpoint_mode field.
-	groupDescAnthropicCacheBreakpointMode := groupFields[34].Descriptor()
+	groupDescAnthropicCacheBreakpointMode := groupFields[33].Descriptor()
 	// group.DefaultAnthropicCacheBreakpointMode holds the default value on creation for the anthropic_cache_breakpoint_mode field.
 	group.DefaultAnthropicCacheBreakpointMode = groupDescAnthropicCacheBreakpointMode.Default.(string)
 	// group.AnthropicCacheBreakpointModeValidator is a validator for the "anthropic_cache_breakpoint_mode" field. It is called by the builders before save.
 	group.AnthropicCacheBreakpointModeValidator = groupDescAnthropicCacheBreakpointMode.Validators[0].(func(string) error)
 	// groupDescAnthropicCacheTTLPolicy is the schema descriptor for anthropic_cache_ttl_policy field.
-	groupDescAnthropicCacheTTLPolicy := groupFields[35].Descriptor()
+	groupDescAnthropicCacheTTLPolicy := groupFields[34].Descriptor()
 	// group.DefaultAnthropicCacheTTLPolicy holds the default value on creation for the anthropic_cache_ttl_policy field.
 	group.DefaultAnthropicCacheTTLPolicy = groupDescAnthropicCacheTTLPolicy.Default.(string)
 	// group.AnthropicCacheTTLPolicyValidator is a validator for the "anthropic_cache_ttl_policy" field. It is called by the builders before save.
 	group.AnthropicCacheTTLPolicyValidator = groupDescAnthropicCacheTTLPolicy.Validators[0].(func(string) error)
 	// groupDescForceOpenaiFast is the schema descriptor for force_openai_fast field.
-	groupDescForceOpenaiFast := groupFields[36].Descriptor()
+	groupDescForceOpenaiFast := groupFields[35].Descriptor()
 	// group.DefaultForceOpenaiFast holds the default value on creation for the force_openai_fast field.
 	group.DefaultForceOpenaiFast = groupDescForceOpenaiFast.Default.(bool)
 	// groupDescRequireOauthOnly is the schema descriptor for require_oauth_only field.
-	groupDescRequireOauthOnly := groupFields[37].Descriptor()
+	groupDescRequireOauthOnly := groupFields[36].Descriptor()
 	// group.DefaultRequireOauthOnly holds the default value on creation for the require_oauth_only field.
 	group.DefaultRequireOauthOnly = groupDescRequireOauthOnly.Default.(bool)
 	// groupDescRequirePrivacySet is the schema descriptor for require_privacy_set field.
-	groupDescRequirePrivacySet := groupFields[38].Descriptor()
+	groupDescRequirePrivacySet := groupFields[37].Descriptor()
 	// group.DefaultRequirePrivacySet holds the default value on creation for the require_privacy_set field.
 	group.DefaultRequirePrivacySet = groupDescRequirePrivacySet.Default.(bool)
 	// groupDescDefaultMappedModel is the schema descriptor for default_mapped_model field.
-	groupDescDefaultMappedModel := groupFields[39].Descriptor()
+	groupDescDefaultMappedModel := groupFields[38].Descriptor()
 	// group.DefaultDefaultMappedModel holds the default value on creation for the default_mapped_model field.
 	group.DefaultDefaultMappedModel = groupDescDefaultMappedModel.Default.(string)
 	// group.DefaultMappedModelValidator is a validator for the "default_mapped_model" field. It is called by the builders before save.
 	group.DefaultMappedModelValidator = groupDescDefaultMappedModel.Validators[0].(func(string) error)
 	// groupDescModelsListConfig is the schema descriptor for models_list_config field.
-	groupDescModelsListConfig := groupFields[40].Descriptor()
+	groupDescModelsListConfig := groupFields[39].Descriptor()
 	// group.DefaultModelsListConfig holds the default value on creation for the models_list_config field.
 	group.DefaultModelsListConfig = groupDescModelsListConfig.Default.(accessview.GroupModelsListConfig)
 	// groupDescAvailabilityProbeConfig is the schema descriptor for availability_probe_config field.
-	groupDescAvailabilityProbeConfig := groupFields[41].Descriptor()
+	groupDescAvailabilityProbeConfig := groupFields[40].Descriptor()
 	// group.DefaultAvailabilityProbeConfig holds the default value on creation for the availability_probe_config field.
 	group.DefaultAvailabilityProbeConfig = groupDescAvailabilityProbeConfig.Default.(accessview.GroupAvailabilityProbeConfig)
 	// groupDescRpmLimit is the schema descriptor for rpm_limit field.
-	groupDescRpmLimit := groupFields[42].Descriptor()
+	groupDescRpmLimit := groupFields[41].Descriptor()
 	// group.DefaultRpmLimit holds the default value on creation for the rpm_limit field.
 	group.DefaultRpmLimit = groupDescRpmLimit.Default.(int)
 	// groupDescMaxReasoningEffort is the schema descriptor for max_reasoning_effort field.
-	groupDescMaxReasoningEffort := groupFields[43].Descriptor()
+	groupDescMaxReasoningEffort := groupFields[42].Descriptor()
 	// group.DefaultMaxReasoningEffort holds the default value on creation for the max_reasoning_effort field.
 	group.DefaultMaxReasoningEffort = groupDescMaxReasoningEffort.Default.(string)
 	// group.MaxReasoningEffortValidator is a validator for the "max_reasoning_effort" field. It is called by the builders before save.
 	group.MaxReasoningEffortValidator = groupDescMaxReasoningEffort.Validators[0].(func(string) error)
 	// groupDescMaxReasoningEffortOverLimit is the schema descriptor for max_reasoning_effort_over_limit field.
-	groupDescMaxReasoningEffortOverLimit := groupFields[44].Descriptor()
+	groupDescMaxReasoningEffortOverLimit := groupFields[43].Descriptor()
 	// group.DefaultMaxReasoningEffortOverLimit holds the default value on creation for the max_reasoning_effort_over_limit field.
 	group.DefaultMaxReasoningEffortOverLimit = groupDescMaxReasoningEffortOverLimit.Default.(string)
 	// group.MaxReasoningEffortOverLimitValidator is a validator for the "max_reasoning_effort_over_limit" field. It is called by the builders before save.
 	group.MaxReasoningEffortOverLimitValidator = groupDescMaxReasoningEffortOverLimit.Validators[0].(func(string) error)
 	// groupDescReasoningEffortMappings is the schema descriptor for reasoning_effort_mappings field.
-	groupDescReasoningEffortMappings := groupFields[45].Descriptor()
+	groupDescReasoningEffortMappings := groupFields[44].Descriptor()
 	// group.DefaultReasoningEffortMappings holds the default value on creation for the reasoning_effort_mappings field.
 	group.DefaultReasoningEffortMappings = groupDescReasoningEffortMappings.Default.([]accessview.ReasoningEffortMapping)
 	// groupDescSessionIsolationEnabled is the schema descriptor for session_isolation_enabled field.
-	groupDescSessionIsolationEnabled := groupFields[46].Descriptor()
+	groupDescSessionIsolationEnabled := groupFields[45].Descriptor()
 	// group.DefaultSessionIsolationEnabled holds the default value on creation for the session_isolation_enabled field.
 	group.DefaultSessionIsolationEnabled = groupDescSessionIsolationEnabled.Default.(bool)
 	idempotencyrecordMixin := schema.IdempotencyRecord{}.Mixin()

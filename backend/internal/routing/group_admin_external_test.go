@@ -731,7 +731,7 @@ func TestAdminGroupOpenAIFastAllowedTiers(t *testing.T) {
 
 // TestAdminServiceCreateGroupUsesUnifiedClientProtocolDefaults creates a
 // group with no protocol selection. It checks the three default text entries,
-// empty conversion choices, and disabled image, batch-image, and Live flags.
+// empty conversion choices, and disabled image and Live flags.
 func TestAdminServiceCreateGroupUsesUnifiedClientProtocolDefaults(t *testing.T) {
 	repo := &groupRepoStubForAdmin{}
 	group, err := newGroupAdminForTest(repo, nil, nil).CreateGroup(context.Background(), &routing.CreateGroupInput{Name: "mixed", RateMultiplier: 1})
@@ -739,7 +739,6 @@ func TestAdminServiceCreateGroupUsesUnifiedClientProtocolDefaults(t *testing.T) 
 	require.Equal(t, []protocol.ProtocolID{protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIResponses, protocol.ProtocolOpenAIChatCompletions}, group.AllowedProtocols)
 	require.Empty(t, group.ProtocolFallbacks)
 	require.False(t, group.AllowImageGeneration)
-	require.False(t, group.AllowBatchImageGeneration)
 	require.False(t, group.AllowLive)
 }
 
@@ -957,15 +956,15 @@ func TestAdminServiceUpdateGroupPreservesExplicitEmptyClientProtocols(t *testing
 }
 
 // TestAdminServiceUpdateGroupPreservesAllConfiguredProtocols renames a group
-// with text and batch entries already configured. The entire protocol
-// selection remains equal and the batch compatibility flag stays enabled.
+// with text and image entries already configured. The entire protocol
+// selection remains equal and the image compatibility flag stays enabled.
 func TestAdminServiceUpdateGroupPreservesAllConfiguredProtocols(t *testing.T) {
-	protocols := []protocol.ProtocolID{protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIResponses, protocol.ProtocolGeminiGenerateContent, protocol.ProtocolImageBatches}
+	protocols := []protocol.ProtocolID{protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIResponses, protocol.ProtocolGeminiGenerateContent, protocol.ProtocolImagesGenerations}
 	repo := &groupRepoStubForAdmin{getByID: &routing.Group{ID: 1, Name: "before", Status: billing.StatusActive, AllowedProtocols: protocols}}
 	group, err := newGroupAdminForTest(repo, nil, nil).UpdateGroup(context.Background(), 1, &routing.UpdateGroupInput{Name: "after"})
 	require.NoError(t, err)
 	require.Equal(t, protocols, group.AllowedProtocols)
-	require.True(t, group.AllowBatchImageGeneration)
+	require.True(t, group.AllowImageGeneration)
 }
 
 // TestAdminServiceUpdateGroupNewClientProtocolsOverrideLegacySwitch supplies
@@ -1075,40 +1074,6 @@ func TestAdminService_CreateGroup_WithSessionIsolation(t *testing.T) {
 	require.True(t, group.SessionIsolationEnabled)
 }
 
-// TestAdminService_CreateGroup_DisablesBatchImageWhenImageGenerationDisabled
-// requests the legacy batch flag while image generation is false. Captured
-// and returned values keep image and batch generation disabled.
-func TestAdminService_CreateGroup_DisablesBatchImageWhenImageGenerationDisabled(t *testing.T) {
-	repo := &groupRepoStubForAdmin{}
-	svc := newGroupAdminForTest(repo, nil, nil)
-
-	group, err := svc.CreateGroup(context.Background(), &routing.CreateGroupInput{
-		Name:        "gemini-no-image",
-		Description: "Gemini group without image generation",
-
-		RateMultiplier:            1.0,
-		AllowImageGeneration:      false,
-		AllowBatchImageGeneration: true,
-	})
-	require.NoError(t, err)
-	require.NotNil(t, group)
-	require.NotNil(t, repo.created)
-
-	require.False(t, repo.created.AllowImageGeneration)
-	require.False(t, repo.created.AllowBatchImageGeneration)
-	require.False(t, group.AllowBatchImageGeneration)
-}
-
-// TestAdminServiceCreateGroupAllowsExplicitBatchProtocol creates a group with
-// the image-batches client protocol selected directly. The returned group's
-// batch compatibility flag is enabled independently of legacy media inputs.
-func TestAdminServiceCreateGroupAllowsExplicitBatchProtocol(t *testing.T) {
-	repo := &groupRepoStubForAdmin{}
-	group, err := newGroupAdminForTest(repo, nil, nil).CreateGroup(context.Background(), &routing.CreateGroupInput{Name: "batch", RateMultiplier: 1, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolImageBatches}})
-	require.NoError(t, err)
-	require.True(t, group.AllowBatchImageGeneration)
-}
-
 // TestAdminServiceCreateGroupPreservesFastPolicies creates a group with the
 // legacy ForceOpenAIFast switch enabled. The returned group retains an
 // enabled Fast boolean after administrative normalization.
@@ -1187,33 +1152,6 @@ func TestAdminService_UpdateGroup_WithSessionIsolation(t *testing.T) {
 	require.NotNil(t, repo.updated)
 	require.True(t, repo.updated.SessionIsolationEnabled)
 	require.True(t, group.SessionIsolationEnabled)
-}
-
-// TestAdminService_UpdateGroup_DisablesBatchImageWhenImageGenerationDisabled
-// turns off legacy image generation on a group with batch generation enabled.
-// The captured update and returned group also disable batching.
-func TestAdminService_UpdateGroup_DisablesBatchImageWhenImageGenerationDisabled(t *testing.T) {
-	existingGroup := &routing.Group{
-		ID:   1,
-		Name: "existing-gemini",
-
-		Status:                    billing.StatusActive,
-		AllowImageGeneration:      true,
-		AllowBatchImageGeneration: true,
-	}
-	repo := &groupRepoStubForAdmin{getByID: existingGroup}
-	svc := newGroupAdminForTest(repo, nil, nil)
-	disabled := false
-
-	group, err := svc.UpdateGroup(context.Background(), 1, &routing.UpdateGroupInput{
-		AllowImageGeneration: &disabled,
-	})
-	require.NoError(t, err)
-	require.NotNil(t, group)
-	require.NotNil(t, repo.updated)
-	require.False(t, repo.updated.AllowImageGeneration)
-	require.False(t, repo.updated.AllowBatchImageGeneration)
-	require.False(t, group.AllowBatchImageGeneration)
 }
 
 // TestAdminService_UpdateGroup_ClearsDescriptionWhenEmptyString supplies a

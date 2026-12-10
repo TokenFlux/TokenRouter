@@ -12,11 +12,11 @@ import (
 
 // queue.go provides shared Redis Lua scripts, polling reservation helpers, and
 // token-fenced lock operations for task queues.
-// Creative Studio and batch-image queues both pair ready lists with delayed and
-// active sorted sets, expiring inflight markers, and token-owned execution
-// locks. Centralizing atomic enqueue, delayed-item promotion, stale-active
-// recovery, polling waits, and lock renewal keeps their Lua semantics aligned
-// while allowing each domain adapter to preserve its own lease rules.
+// Creative Studio task queues pair ready lists with delayed and active sorted
+// sets, expiring inflight markers, and token-owned execution locks.
+// Centralizing atomic enqueue, delayed-item promotion, stale-active recovery,
+// polling waits, and lock renewal keeps Lua queue state transitions consistent
+// while allowing domain adapters to preserve their own lease rules.
 //
 // Stale-active recovery offers both untouched-inflight movement for queues with
 // separate lock tokens and inflight-marker reset for queues that reuse the

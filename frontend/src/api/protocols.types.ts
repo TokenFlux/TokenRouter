@@ -14,7 +14,6 @@ export type ProtocolID =
   | 'openai_embeddings'
   | 'openai_images_generations'
   | 'openai_images_edits'
-  | 'image_batches'
   | 'grok_videos_generations'
   | 'grok_videos_edits'
   | 'grok_videos_extensions'
@@ -34,5 +33,3 @@ export type ProtocolID =
   | 'grok_web_search'
   | 'grok_x_search'
   | 'qoder_chat'
-  | 'gemini_batch_generate_content'
-  | 'vertex_batch_prediction'

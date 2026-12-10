@@ -194,9 +194,9 @@ func TestViewPlatformRulesDoNotInferFutureModels(t *testing.T) {
 }
 
 // TestViewAdapterLimitsIntersectOverrides supplies broad or cleared modalities
-// before selecting converter routes. Text, image, and batch restrictions
-// must narrow those values, and OAuth image input fidelity remains disabled
-// after an administrator override.
+// before selecting converter routes. Text and image restrictions must narrow
+// those values, and OAuth image input fidelity remains disabled after an
+// administrator override.
 func TestViewAdapterLimitsIntersectOverrides(t *testing.T) {
 	view := View{}
 	modalities := []string{"text", "image", "audio", "video", "pdf"}
@@ -205,8 +205,6 @@ func TestViewAdapterLimitsIntersectOverrides(t *testing.T) {
 	require.Equal(t, []string{"text", "image"}, *bridge.Attributes.OutputModalities)
 	image := view.Resolve(Target{Platform: "gemini", Model: "custom", ClientProtocol: "openai_images_generations", UpstreamProtocol: "gemini_generate_content"}, modelcatalog.Attributes{OutputModalities: &modalities})
 	require.Equal(t, []string{"image"}, *image.Attributes.OutputModalities)
-	batch := view.Resolve(Target{Platform: "gemini", Model: "gemini-3.1-flash-image", ClientProtocol: "image_batches"}, modelcatalog.Attributes{})
-	require.Equal(t, []string{"1K"}, batch.Attributes.Media.ImageSizes)
 	oauthImage := view.Resolve(Target{Platform: "openai", ProviderType: "oauth", Model: "gpt-image-1.5", ClientProtocol: "openai_images_edits"}, modelcatalog.Attributes{Media: &modelcatalog.MediaCapabilities{InputFidelity: new(true)}})
 	require.Equal(t, new(false), oauthImage.Attributes.Media.InputFidelity)
 }

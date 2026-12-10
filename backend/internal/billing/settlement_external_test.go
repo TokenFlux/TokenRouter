@@ -6,14 +6,24 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/batchimage"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 )
 
-// Task capture plans distinguish legacy balance holds from recorded
-// subscription and balance splits. These public-API scenarios compare source
-// amounts, unused subscription releases, held-funds rejection and versioned
-// rate conversion without applying a storage transaction.
+// settlement_external_test.go exercises public task capture planning and
+// funding command fingerprints without opening a storage transaction. Capture
+// plans distinguish legacy balance holds from recorded subscription and wallet
+// splits across source amounts, unused subscription releases, held-funds
+// bounds, and versioned rate conversion.
+
+// creativeTestReference builds a task funding reference with a stable hold
+// request identifier for capture planning and fingerprint unit tests.
+func creativeTestReference(id string) billing.TaskReference {
+	return billing.TaskReference{
+		Scope:            "creative",
+		ID:               id,
+		ReserveRequestID: "creative_hold:" + id,
+	}
+}
 
 // TestBatchImageHoldFingerprintIgnoresMutableAllowanceState fingerprints a
 // legacy task before and after setting its allowance flag. Clearing and
@@ -27,7 +37,8 @@ func TestBatchImageHoldFingerprintIgnoresMutableAllowanceState(t *testing.T) {
 
 		HoldAmount:   1,
 		ActualAmount: 0.4,
-		ReservedAt:   time.Date(2026, 7, 27, 12, 0, 0, 0, time.UTC), Task: batchimage.FundingReference("imgbatch_fingerprint"),
+		ReservedAt:   time.Date(2026, 7, 27, 12, 0, 0, 0, time.UTC),
+		Task:         creativeTestReference("crun_fingerprint"),
 	}
 	command.Normalize()
 	initialFingerprint := command.RequestFingerprint
@@ -59,7 +70,8 @@ func TestPlanBatchImageBillingCapture_SubscriptionFirstAndReleasesRemainder(t *t
 				SubscriptionID: &subscriptionID,
 				PlanID:         &planID,
 			},
-		}, Task: batchimage.FundingReference(""),
+		},
+		Task: creativeTestReference(""),
 	}
 
 	plan, err := billing.PlanTaskCapture(command)
@@ -91,7 +103,8 @@ func TestPlanBatchImageBillingCapture_FallsBackToReservedBalance(t *testing.T) {
 				AmountUSD:      0.6,
 				SubscriptionID: &subscriptionID,
 			},
-		}, Task: batchimage.FundingReference(""),
+		},
+		Task: creativeTestReference(""),
 	}
 
 	plan, err := billing.PlanTaskCapture(command)
@@ -110,7 +123,8 @@ func TestPlanBatchImageBillingCapture_FallsBackToReservedBalance(t *testing.T) {
 func TestPlanBatchImageBillingCapture_LegacyJobUsesFullBalanceHold(t *testing.T) {
 	plan, err := billing.PlanTaskCapture(&billing.TaskFundsCommand{
 		HoldAmount:   1,
-		ActualAmount: 0.25, Task: batchimage.FundingReference(""),
+		ActualAmount: 0.25,
+		Task:         creativeTestReference(""),
 	})
 
 	require.NoError(t, err)
@@ -128,10 +142,11 @@ func TestPlanBatchImageBillingCapture_RejectsActualCostOverReservedFunds(t *test
 	_, err := billing.PlanTaskCapture(&billing.TaskFundsCommand{
 		HoldAmount:        1,
 		ActualAmount:      0.8,
-		BalanceHoldAmount: 0.4, Task: batchimage.FundingReference(""),
+		BalanceHoldAmount: 0.4,
+		Task:              creativeTestReference(""),
 	})
 
-	require.ErrorIs(t, err, batchimage.ErrBatchImageSettlementCostExceedsHold)
+	require.ErrorIs(t, err, billing.ErrTaskSettlementCostExceedsHold)
 }
 
 // TestPlanBatchImageBillingCapture_UsesPerSourceRates captures one base dollar
@@ -155,7 +170,8 @@ func TestPlanBatchImageBillingCapture_UsesPerSourceRates(t *testing.T) {
 				RateMultiplier: 0.5,
 				SubscriptionID: &subscriptionID,
 			},
-		}, Task: batchimage.FundingReference(""),
+		},
+		Task: creativeTestReference(""),
 	})
 
 	require.NoError(t, err)
@@ -231,7 +247,7 @@ func TestPlanTaskCaptureOveragePolicy(t *testing.T) {
 // and mutable allowance flags do not affect an authorized capture replay.
 func TestTaskCaptureOverageFingerprint(t *testing.T) {
 	command := &billing.TaskFundsCommand{
-		UserID: 7, APIKeyID: 9, Task: batchimage.FundingReference("fingerprint"),
+		UserID: 7, APIKeyID: 9, Task: creativeTestReference("fingerprint"),
 		PricingSnapshotVersion: 2, BaseAmountUSD: 12, ActualBaseAmountUSD: 36,
 	}
 	command.Normalize()

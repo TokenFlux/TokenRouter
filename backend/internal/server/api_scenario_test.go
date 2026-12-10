@@ -630,6 +630,13 @@ func TestAPIContracts(t *testing.T) {
 						"is_exclusive": false,
 						"status": "active",
 						"claude_code_only": false,
+						"claude_code_allowed_clients": [
+							"cli",
+							"desktop",
+							"vscode",
+							"sdk",
+							"other"
+						],
 						"protocol_fallbacks": null, "responses_image_policy": "", "allowed_protocols": [
 							"anthropic_messages",
 							"openai_responses",

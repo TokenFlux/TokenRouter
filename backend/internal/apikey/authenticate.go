@@ -89,9 +89,9 @@ type AuthenticationFailure struct {
 type ipAccessDenied string
 
 // NewTaskAccessSnapshot constructs an access record for background tasks such
-// as creative runs or batch image jobs that execute on behalf of userID without
-// an inbound HTTP authentication pass. A positive groupID attaches a minimal
-// Key view carrying that group binding, and hashKey is cloned for digest calls.
+// as creative runs that execute on behalf of userID without an inbound HTTP
+// authentication pass. A positive groupID attaches a minimal Key view carrying
+// that group binding, and hashKey is cloned for digest calls.
 func NewTaskAccessSnapshot(userID, keyID int64, groupID *int64, hashKey []byte) AccessSnapshot {
 	out := AccessSnapshot{
 		KeyID:           keyID,

@@ -12,9 +12,11 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 )
 
-// Key request admission translates the limiter result into either standard or
-// Google errors and releases successful HTTP leases after use. Responses upgrades
-// defer admission to individual turns, while non-consuming paths bypass the limiter.
+// authorization_test.go verifies key request admission HTTP status mapping,
+// Retry-After header rounding, Responses WebSocket turn deferral, and API-key
+// context lookup. Key request admission translates the limiter result into
+// either standard or Google errors and releases successful HTTP leases after
+// use.
 
 // gatewayLimitCache returns a configured admission result and counts lease releases.
 type gatewayLimitCache struct {
@@ -65,7 +67,7 @@ func TestKeyRequestAdmissionHTTP(t *testing.T) {
 			{"unavailable", "POST", "/v1/responses", apikey.ErrKeyLimiterUnavailable, 503, 1, 1},
 			{"usage", "GET", "/v1/usage", apikey.ErrKeyRPMExceeded, 200, 0, 0},
 			{"models", "GET", "/v1/models", apikey.ErrKeyRPMExceeded, 200, 0, 0},
-			{"cancel", "POST", "/v1/images/batches/1/cancel", apikey.ErrKeyRPMExceeded, 200, 0, 0},
+			{"video", "GET", "/v1/videos/1", apikey.ErrKeyRPMExceeded, 200, 0, 0},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				cache := &gatewayLimitCache{err: tc.err}

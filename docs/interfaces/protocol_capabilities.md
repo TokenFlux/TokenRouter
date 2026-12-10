@@ -5,7 +5,7 @@
 <a id="protocol_catalog"></a>
 ## 能力目录
 
-30 项能力目录只在后端 `routing/capability.ProtocolCatalog` 维护。管理员接口 `GET /api/v1/admin/protocol-capabilities` 返回 `protocols`、`providers`、`groups` 和 `auxiliary_operations`：
+27 项能力目录只在后端 `routing/capability.ProtocolCatalog` 维护。管理员接口 `GET /api/v1/admin/protocol-capabilities` 返回 `protocols`、`providers`、`groups` 和 `auxiliary_operations`：
 
 - `providers`：按平台、类型和认证方式列出原生协议选项。
 - `groups`：单元素数组，包含一个不带 `platform` 的通用 profile，列出所有分组可用入口、默认集合、转换目标和默认映射。`defaults` 只含 Messages、Responses、Chat 三个文本入口，`default_fallbacks` 为 `{}`。
@@ -18,7 +18,7 @@ Responses WebSocket 的客户端许可在分组协议控制中设置，提供商
 - 路由校验与稳定性：路由层只规范化别名前缀，各文本入口按原生错误格式和动作校验，Compact 在 Responses 子路径校验后检查。内部路由元数据不出现在管理员 API 响应中，协议 ID、JSON 字段和持久化格式保持稳定。
 - 前端加载状态：表单共用目录的加载、错误和重试状态。创建分组时，默认准入集合和转换映射在目录加载完成后一起初始化；编辑时回显值和管理员明确清空的集合在加载完成后保持原样。目录不可用时禁止提交分组，任一协议选择器重试成功后共享状态恢复。目录测试在普通运行中核对前端 JSON 夹具与 `ProtocolID` 联合类型；表单测试按需准备目录，不依赖全局预热。
 
-### 客户端协议控制项（27 项）
+### 客户端协议控制项（26 项）
 
 | ID | 界面名称 | 主要入口 | 候选提供商的适配器范围 |
 | --- | --- | --- | --- |
@@ -30,7 +30,6 @@ Responses WebSocket 的客户端许可在分组协议控制中设置，提供商
 | `openai_embeddings` | Embeddings | `POST /v1/embeddings` | OpenAI |
 | `openai_images_generations` | Images 图片生成 | `POST /v1/images/generations` | OpenAI、Grok |
 | `openai_images_edits` | Images 图片编辑 | `POST /v1/images/edits` | OpenAI、Grok |
-| `image_batches` | 批量图片作业 | `POST /v1/images/batches` | Gemini，包括 Vertex Service Account |
 | `grok_videos_generations` | 视频生成 | `POST /v1/videos/generations` | Grok |
 | `grok_videos_edits` | 视频编辑 | `POST /v1/videos/edits` | Grok |
 | `grok_videos_extensions` | 视频扩展 | `POST /v1/videos/extensions` | Grok |
@@ -54,18 +53,14 @@ Responses WebSocket 的客户端许可在分组协议控制中设置，提供商
 - 图片生成与编辑分开控制，视频生成、编辑和扩展分开控制；HTTP 与 SSE 共用所属协议控制项，Responses WebSocket 因独立传输和会话要求单独控制。
 - 无 `/v1` 前缀别名、`/backend-api/codex/*` 别名和 `/antigravity/*` 强制平台入口映射到相同协议 ID，不增加控制项；`POST /v1/videos` 归入视频生成。
 
-### 上游专用协议（3 项）
+### 上游专用协议（1 项）
 
-以下三项仅出现在提供商原生支持集合中，无公共客户端 URL，与上述 27 项合计组成 30 项能力目录：
+以下一项仅出现在提供商原生支持集合中，无公共客户端 URL，与上述 26 项合计组成 27 项能力目录：
 
 | ID | 界面名称 | 实际的上游接口 | 适用的提供商 |
 | --- | --- | --- | --- |
 | `qoder_chat` | Qoder 原生对话 | Qoder COSY 的 `agent_chat_generation` SSE 接口 | Qoder Cosy |
-| `gemini_batch_generate_content` | Gemini Batch GenerateContent | `/v1beta/models/{model}:batchGenerateContent` | Gemini API Key |
-| `vertex_batch_prediction` | Vertex Batch Prediction | `/v1/projects/{project}/locations/{location}/batchPredictionJobs` | Gemini Vertex Service Account |
 
-- 批量图片作业：分组控制 `image_batches`，执行器检查提供商启用 Gemini Batch 还是 Vertex Batch 并沿用现有 provider 选择和任务绑定，无文本类可选转换目标。
-- 批量候选选择：目录与提交使用同一候选资格，Vertex 新建作业还须配置受管 GCS 存储桶。自动选择按提供商全局优先级数值升序、ID 升序处理 Gemini API 和 Vertex 候选；批量 API、worker 和清理不需要额外启用开关。
 - 平台变体归属：Antigravity 对 Google 内部接口的封装归入 `gemini_generate_content` 平台适配，无单独复选框；Bedrock、Vertex Anthropic 等认证与端点变体同理归入对应协议族。
 
 <a id="account_native_protocols"></a>
@@ -98,9 +93,8 @@ OpenAI API Key 图片流模式：
 | OpenAI OAuth | Responses、WebSocket、Compact、Alpha Search、Live（PAT 无 Alpha Search 和 Live；Agent Identity 无 Live；无 Messages 原生项） |
 | Grok | HTTP Responses、Chat、Images、视频和 Voice（WebSocket、搜索和 Compact 为转换入口） |
 | Kimi、Zhipu、DeepSeek、MiniMax API Key | Messages 和 Chat；Kimi、DeepSeek 与 MiniMax 另有 Responses；DeepSeek 另有 Alpha Search 与 Search / Fetch / OCR / TTS / ASR 五个独立工具端点 |
-| Gemini、Antigravity OAuth | GenerateContent（Antigravity API Key 和历史 `upstream` 类型无可用协议） |
+| Gemini（OAuth、API Key、Vertex SA）、Antigravity OAuth | GenerateContent（Antigravity API Key 和历史 `upstream` 类型无可用协议） |
 | Qoder | 专用 Chat（`qoder_chat`） |
-| Gemini API Key / Vertex SA | 各自的 Batch 协议（`gemini_batch_generate_content` / `vertex_batch_prediction`） |
 
 <a id="group_protocol_routes"></a>
 ## 分组准入与转换
@@ -115,7 +109,7 @@ OpenAI API Key 图片流模式：
 
 - 单步文本转换：支持转换及自动顺序以目录 `fallback_targets` 为准，管理员可缩小集合、调序或关闭，但仅支持一步转换。同分组不同候选可解析出不同目标协议（如 Chat 请求在 OpenAI 原生处理、Anthropic 转 Messages、Gemini 转 GenerateContent）。
 - 同协议客户端工具轻量适配：Responses HTTP 与 WS HTTP 桥命中仅支持普通函数的上游时，经 `AdaptResponsesTools` 与 `NewResponsesToolStream` 就地降级和还原 `custom`、`namespace`、`tool_search` 条目，其余字段与原生流事件原样透传（见[工具适配](../architecture/protocol_conversion.md#tool_adaptation)）。
-- 专项转换路线：OpenAI OAuth Images 转 Responses、Grok WebSocket 转 HTTP Responses、Grok 搜索和 Compact 转 Responses、PAT Alpha Search 转 hosted web search；批量图片由已有 provider 绑定选 Gemini Batch 或 Vertex Batch。
+- 专项转换路线：OpenAI OAuth Images 转 Responses、Grok WebSocket 转 HTTP Responses、Grok 搜索和 Compact 转 Responses、PAT Alpha Search 转 hosted web search。
 - 跨提供商切换约束：选中后按解析路线执行，换号后重验模型和路线。`previous_response_id`、WebSocket 和 Live 会话、签名及已开始的流会限制跨提供商切换。
 
 `responses_image_policy` 与 Images 入口互相独立，分组设置优先，作用于客户端 Responses 和 WebSocket，不影响 Images 内部生成的 Responses 请求：
@@ -127,7 +121,7 @@ OpenAI API Key 图片流模式：
 | `disabled` | 不主动注入，允许客户端自带图片工具 |
 | `block` | 使用现有工具剥离 |
 
-关闭生成入口后，已有视频和批量作业的读取、取消、下载和删除权限保持不变；自定义声音子资源归属声音协议；Live sideband 检查原会话权限。辅助操作归属如下：
+关闭生成入口后，已有视频任务的读取、下载和删除权限保持不变；自定义声音子资源归属声音协议；Live sideband 检查原会话权限。辅助操作归属如下：
 
 | 操作 | 管理方式 |
 | --- | --- |
@@ -138,7 +132,6 @@ OpenAI API Key 图片流模式：
 | Responses 图片工具 | 使用上文 `responses_image_policy` |
 | `/models`、`/usage` | 本地模型和用量接口，按现有认证权限处理 |
 | 视频状态和内容查询 | 按已创建任务归属和供应商绑定处理 |
-| 批量图片查询、下载、取消、删除 | 按作业生命周期处理 |
 | Live Sideband | 归属 Live 会话，不增加协议项 |
 | 自定义声音读取、修改、删除、音频下载 | 归属自定义声音协议及其资源权限 |
 
@@ -168,7 +161,7 @@ OpenAI API Key 图片流模式：
 | Gemini / Bedrock / Vertex / Antigravity | Gemini `modelVersion`；Bedrock 在 EventStream 解码后读取；Vertex 复用对应原生协议；Antigravity 在内部响应解包后读取 |
 | SystemOne | 响应模型恢复之前采集顶层 `model`，缺失或非法用量仍可交付答案（见 [Jev 用量与价格](jev_upstream.md#systemone_usage)） |
 
-Qoder 原始响应解析尚未确认模型声明位置，转换后生成的客户端模型名不算观测结果。Live/Realtime、Embeddings、独立搜索、媒体、批量任务和计数接口不在采集范围。模型声明只反映直接上游返回的身份，无法据此确定中转背后实际运行的模型。
+Qoder 原始响应解析尚未确认模型声明位置，转换后生成的客户端模型名不算观测结果。Live/Realtime、Embeddings、独立搜索、媒体和计数接口不在采集范围。模型声明只反映直接上游返回的身份，无法据此确定中转背后实际运行的模型。
 
 ## 旧字段输入与升级切换
 

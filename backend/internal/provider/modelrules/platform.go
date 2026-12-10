@@ -104,17 +104,18 @@ func (r *Resolution) applyPlatform() {
 
 // applyAdapter restricts resolved attributes to the selected converter's
 // representations after administrator overrides have been applied. Cross-text
-// conversion intersects known modalities with text and image.
+// conversion intersects known modalities with text and image so unsupported
+// audio, video, and PDF choices do not remain advertised on converted routes.
 //
 // Image and video entries impose their output modalities separately from
-// ordinary text conversion. Batch images retain registered 1K sizes, and
-// OpenAI OAuth image routes disable input fidelity even when configured true.
-// Provider-specific restrictions run after these shared protocol constraints.
-// Each constrained attribute receives the adapter source label.
+// ordinary text conversion, and OpenAI OAuth image routes disable input
+// fidelity even when configured true. Provider-specific media restrictions run
+// alongside these shared protocol constraints, and each constrained attribute
+// receives the adapter source label.
 func (r *Resolution) applyAdapter() {
 	t := r.Target
 	patch := modelcatalog.Attributes{}
-	if t.ClientProtocol != "" && t.UpstreamProtocol != "" && t.ClientProtocol != t.UpstreamProtocol && !strings.Contains(t.ClientProtocol, "images_") && !strings.Contains(t.ClientProtocol, "videos_") && t.ClientProtocol != "image_batches" {
+	if t.ClientProtocol != "" && t.UpstreamProtocol != "" && t.ClientProtocol != t.UpstreamProtocol && !strings.Contains(t.ClientProtocol, "images_") && !strings.Contains(t.ClientProtocol, "videos_") {
 		// Text protocol conversion has a narrower representation than a catalog
 		// modality declaration. Restrict known lists after configuration so
 		// unsupported audio, video, and PDF choices disappear.
@@ -125,12 +126,6 @@ func (r *Resolution) applyAdapter() {
 		if r.Attributes.OutputModalities != nil {
 			patch.OutputModalities = modelcatalog.IntersectStrings(r.Attributes.OutputModalities, &allowed)
 		}
-	}
-	if t.ClientProtocol == "image_batches" && r.Attributes.Media != nil && r.Attributes.Media.ImageSizes != nil {
-		// Batch image conversion registers the 1K size. Intersect the resolved
-		// sizes so catalog or administrator choices cannot advertise another
-		// batch size through this adapter.
-		patch.Media = &modelcatalog.MediaCapabilities{ImageSizes: *modelcatalog.IntersectStrings(&r.Attributes.Media.ImageSizes, new([]string{"1K"}))}
 	}
 	if strings.Contains(t.ClientProtocol, "images_") && t.Platform == "openai" && (t.ProviderType == "oauth" || t.ProviderType == "setup-token") {
 		// The OAuth image path applies its own tool payload. Override
@@ -175,7 +170,7 @@ func (r *Resolution) applyAdapter() {
 	// Media client entries need their own output representation after ordinary
 	// text conversion handling. Restrict known image outputs to image and
 	// known video outputs to video.
-	if strings.Contains(t.ClientProtocol, "images_") || t.ClientProtocol == "image_batches" {
+	if strings.Contains(t.ClientProtocol, "images_") {
 		if r.Attributes.InputModalities != nil {
 			patch.InputModalities = modelcatalog.IntersectStrings(r.Attributes.InputModalities, new([]string{"text", "image"}))
 		}

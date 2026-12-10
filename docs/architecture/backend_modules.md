@@ -59,11 +59,6 @@ backend/
 │   ├── backup/                                          备份、恢复、归档任务及兼容管理入口
 │   │   ├── httpapi/                                     HTTP 路由、鉴权接入与输入输出适配
 │   │   └── provider/                                    外部服务与技术能力适配
-│   ├── batchimage/                                      批量图片任务、供应商作业和恢复
-│   │   ├── httpapi/                                     HTTP 路由、鉴权接入与输入输出适配
-│   │   ├── postgres/                                    PostgreSQL 持久化及事务适配
-│   │   ├── provider/                                    外部服务与技术能力适配
-│   │   └── rediscache/                                  Redis 缓存、计数或会话适配
 │   ├── billing/                                         价格计算、资金、订阅、配额和事务命令
 │   │   ├── httpapi/                                     HTTP 路由、鉴权接入与输入输出适配
 │   │   │   └── dto/                                     HTTP 展示值、请求值及脱敏映射
@@ -283,7 +278,7 @@ backend/
 │   │   ├── antigravity/                                 Antigravity 专用封装、转换、恢复和配额
 │   │   ├── bedrock/                                     AWS 签名、模型区域路由及事件流
 │   │   ├── deepseek/                                    DeepSeek 模型与用量查询
-│   │   ├── gemini/                                      Gemini 请求、响应、凭据交换及批处理报文
+│   │   ├── gemini/                                      Gemini 请求、响应与凭据交换
 │   │   │   └── codeassist/                              Code Assist OAuth、项目激活、模型和资源访问
 │   │   ├── grok/                                        Grok/xAI 认证、聊天、媒体、搜索和配额
 │   │   │   └── testkit/                                 该模块测试所需的替身与夹具
@@ -304,7 +299,7 @@ backend/
 │   │   ├── usagecontract/                               供应商用量查询的请求格式
 │   │   ├── usageprovider/                               Sub2API、New API、Zivv 等用量适配
 │   │   ├── usageview/                                   用量、额度、订阅档位和归一化校验
-│   │   ├── vertex/                                      Vertex 服务账号、区域请求与批处理客户端
+│   │   ├── vertex/                                      Vertex 服务账号与区域请求
 │   │   └── zhipu/                                       智谱模型及用量查询
 │   ├── usage/                                           用量记录、统计、仪表盘、聚合、清理与导出
 │   │   ├── httpapi/                                     HTTP 路由、鉴权接入与输入输出适配
@@ -414,16 +409,14 @@ flowchart TB
     payment -. "返利与促销" .-> promotion["promotion"]
     promotion -. "转入余额或发放权益" .-> billing
     creative["creative"] -. "预占、捕获、释放" .-> billing
-    batch["batchimage"] -. "预占、捕获、释放" .-> billing
     creative -. "生成能力" .-> execution["网关执行适配与 upstream"]
-    batch -. "提交与轮询" .-> execution
     billing -. "同连接写入" .-> tx["事务参与者"]
-    tx -. "任务状态" .-> taskstore["creative / batchimage 存储"]
+    tx -. "任务状态" .-> taskstore["creative 存储"]
     tx -. "归属与额度" .-> owners["主体与额度数据"]
     payment -. "已确定的业务事件" .-> notification["notification"]
 ```
 
-资金命令和任务状态在同一个事务连接里更新。外部支付或供应商调用是否成功，按各自的状态机确认；通知和用量日志只作参考。已经确认生成成功的任务，交付或结算恢复时直接使用已有结果，模型只调用一次。退款的外部调用位于短事务之间，具体保证见[支付与权益](../domains/payments_and_entitlements.md)、[创作台](../domains/creative_studio.md)和[批量图片作业](../domains/batch_image_jobs.md)。
+资金命令和任务状态在同一个事务连接里更新。外部支付或供应商调用是否成功，按各自的状态机确认；通知和用量日志只作参考。已经确认生成成功的任务，交付或结算恢复时直接使用已有结果，模型只调用一次。退款的外部调用位于短事务之间，具体保证见[支付与权益](../domains/payments_and_entitlements.md)和[创作台](../domains/creative_studio.md)。
 
 <a id="management_collaboration"></a>
 ## 管理与后台协作
@@ -462,7 +455,7 @@ app/lifecycle 管理这些组件的启动和关闭。audit 独立记录操作审
 | egress | [传输安全](../operations/upstream_transport_security.md) |
 | billing | [路由与结算](../domains/routing_and_billing.md)、[支付与权益](../domains/payments_and_entitlements.md) |
 | payment、promotion | [支付与权益](../domains/payments_and_entitlements.md)、[推广与返利](../domains/promotions_and_affiliates.md) |
-| creative、batchimage | [创作台](../domains/creative_studio.md)、[批量图片作业](../domains/batch_image_jobs.md) |
+| creative | [创作台](../domains/creative_studio.md) |
 | moderation | [内容审核](../domains/content_moderation.md) |
 | search、notification | [搜索编排](../domains/search_orchestration.md)、[通知投递](../domains/notification_delivery.md) |
 | requestlog | [请求 ID 与请求查询](../operations/request_lookup.md) |

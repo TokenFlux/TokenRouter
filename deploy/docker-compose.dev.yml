@@ -43,8 +43,6 @@ services:
     # Linux. Docker Desktop uses its built-in host mapping.
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    # Configure Vertex batch storage in config.yaml under batch_image.vertex:
-    # project_id, location, managed_gcs_bucket, and managed_gcs_prefix.
     environment:
       # These inputs configure first installation; later starts read config.yaml.
       - AUTO_SETUP=true

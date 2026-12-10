@@ -68,7 +68,7 @@ TokenFlux 官方运营站点：[tokenflux.com](https://tokenflux.com)。
 | Gemini                  | `POST /v1beta/models/{model}:generateContent`、`POST /v1beta/models/{model}:streamGenerateContent` |
 | WebSocket               | `GET /v1/responses`、`GET /v1/realtime`                                                            |
 | 向量                      | `POST /v1/embeddings`                                                                             |
-| 图片                      | `/v1/images/generations`、`/v1/images/edits`、`/v1/images/batches`                                  |
+| 图片                      | `/v1/images/generations`、`/v1/images/edits`                                                       |
 | 视频                      | `/v1/videos/generations`、`/v1/videos/edits`、`/v1/videos/extensions`                               |
 | 语音                      | `/v1/tts`、`/v1/stt`、`/v1/custom-voices`                                                           |
 | 搜索                      | `/v1/web_search`、`/v1/x_search`、`/v1/alpha/search`                                                |

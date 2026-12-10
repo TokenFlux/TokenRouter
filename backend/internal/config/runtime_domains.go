@@ -9,12 +9,12 @@ import (
 	"strings"
 )
 
-// runtime_domains.go defines PostgreSQL, Redis, billing, payment, batch-image,
-// Creative Studio, Ops, usage, idempotency, model-catalog, and team
-// configuration types, connection-string builders, and read-only validators.
-// Keeping storage pools, background queues, and retention bounds together lets
-// startup validation verify cross-field invariants such as idle-versus-open
-// pool caps and deduplication-versus-usage-log retention windows.
+// runtime_domains.go defines PostgreSQL, Redis, billing, payment, Creative
+// Studio, Ops, usage, idempotency, model-catalog, and team configuration types,
+// connection-string builders, and read-only validators. Keeping storage pools,
+// background queues, and retention bounds together lets startup validation
+// verify cross-field invariants such as idle-versus-open pool caps and
+// deduplication-versus-usage-log retention windows.
 
 // DatabaseConfig configures database connections and their pool.
 // Pool limits control connection reuse and resource consumption.
@@ -93,65 +93,6 @@ type PaymentConfig struct {
 	ResumeSigningKey string `yaml:"resume_signing_key"` // Explicit payment resume signing key.
 }
 
-// BatchImageConfig holds deployment inputs for batch image limits, storage,
-// queueing, and cleanup.
-type BatchImageConfig struct {
-	// cleanup job batch size
-	CleanupBatchSize int `yaml:"cleanup_batch_size"`
-	// batch cleanup polling minutes
-	CleanupIntervalMinutes int `yaml:"cleanup_interval_minutes"`
-	// default requested image size text
-	DefaultImageSize string `yaml:"default_image_size"`
-	// default output image MIME type
-	DefaultResponseMimeType string `yaml:"default_response_mime_type"`
-	// terminal job input retention hours
-	InputRetentionAfterTerminalHours int `yaml:"input_retention_after_terminal_hours"`
-	// download request byte count limit
-	MaxDownloadBytesPerRequest int64 `yaml:"max_download_bytes_per_request"`
-	// per-user download admission limit
-	MaxDownloadConcurrencyPerUser int `yaml:"max_download_concurrency_per_user"`
-	// download request budget seconds
-	MaxDownloadDurationSeconds int `yaml:"max_download_duration_seconds"`
-	// maximum bundled ZIP item count
-	MaxDownloadItemsZip int `yaml:"max_download_items_zip"`
-	// ordinary job item count limit
-	MaxItemsPerJob int `yaml:"max_items_per_job"`
-	// per-item output image count limit
-	MaxOutputImagesPerItem int `yaml:"max_output_images_per_item"`
-	// total output image count limit
-	MaxOutputImagesPerJob int `yaml:"max_output_images_per_job"`
-	// MaxPromptBytesPerItem limits the UTF-8 bytes of each trimmed batch prompt.
-	MaxPromptBytesPerItem int `yaml:"max_prompt_bytes_per_item"`
-	// expanded reference image count limit
-	MaxReferenceImagesPerJob int `yaml:"max_reference_images_per_job"`
-	// expanded inline reference byte limit
-	MaxReferenceInlineBytesPerJob int `yaml:"max_reference_inline_bytes_per_job"`
-	// terminal job output retention hours
-	OutputRetentionAfterTerminalHours int                    `yaml:"output_retention_after_terminal_hours"`
-	Queue                             TaskQueueConfig        `yaml:"queue"`  // batch image queue settings
-	Vertex                            BatchImageVertexConfig `yaml:"vertex"` // batch image vertex settings
-}
-
-// BatchImageVertexConfig selects managed Vertex batch storage, object prefixes, and endpoint overrides.
-type BatchImageVertexConfig struct {
-	// Vertex batch endpoint override URL
-	BatchPredictionBaseURL string `yaml:"batch_prediction_base_url"`
-	// Cloud Storage endpoint override URL
-	GCSBaseURL string `yaml:"gcs_base_url"`
-	// Vertex batch region identifier
-	Location string `yaml:"location"`
-	// ManagedGCSBucket is a server-owned bucket for batch JSONL input/output.
-	// Disable Cloud Storage soft delete on this bucket to avoid retaining deleted
-	// batch objects.
-	ManagedGCSBucket string `yaml:"managed_gcs_bucket"`
-	// ManagedGCSPrefix identifies managed object paths and must contain
-	// {batch_id} while Vertex is enabled. That placeholder separates objects
-	// belonging to different batch jobs in the managed bucket.
-	ManagedGCSPrefix string `yaml:"managed_gcs_prefix"`
-	// Vertex batch project identifier
-	ProjectID string `yaml:"project_id"`
-}
-
 // CreativeConfig supplies studio input limits and process defaults for its
 // worker queue.
 type CreativeConfig struct {
@@ -168,8 +109,7 @@ type CreativeConfig struct {
 	// and enabled startup validation requires a positive value.
 	MaxExecuteAttempts int `yaml:"max_execute_attempts"`
 	// MaxPromptChars limits prompt text by Unicode rune count in creative.Public
-	// validation. It differs from the batch image prompt field, whose consumer
-	// counts trimmed bytes.
+	// validation, requiring a positive limit when Creative Studio is enabled.
 	MaxPromptChars int `yaml:"max_prompt_chars"`
 	// MaxTotalInputBytes limits the total input size of one task in bytes.
 	MaxTotalInputBytes int64           `yaml:"max_total_input_bytes"`
@@ -569,9 +509,9 @@ func (c *Config) validateRequestLog() error {
 	return nil
 }
 
-// validateRuntimeDomains checks billing, database, Redis, batch-image, Creative
-// Studio, usage cache/aggregation/cleanup/export, and idempotency settings in
-// startup order.
+// validateRuntimeDomains checks billing, database, Redis, Creative Studio,
+// usage cache/aggregation/cleanup/export, and idempotency settings in startup
+// order.
 func (c *Config) validateRuntimeDomains() error {
 	if c.Billing.BalanceCheckCircuitBreaker.Enabled {
 		if c.Billing.BalanceCheckCircuitBreaker.FailureThreshold <= 0 {
@@ -625,56 +565,6 @@ func (c *Config) validateRuntimeDomains() error {
 	// connections.
 	if c.Redis.MinIdleConns > c.Redis.PoolSize {
 		return fmt.Errorf("redis.min_idle_conns cannot exceed redis.pool_size")
-	}
-	// Batch workers start with the application, so queue settings must support
-	// processing and recovery even when every group currently closes new submissions.
-	if strings.TrimSpace(c.BatchImage.Queue.ReadyKey) == "" {
-		return fmt.Errorf("batch_image.queue.ready_key must not be empty")
-	}
-	if strings.TrimSpace(c.BatchImage.Queue.DelayedKey) == "" {
-		return fmt.Errorf("batch_image.queue.delayed_key must not be empty")
-	}
-	if strings.TrimSpace(c.BatchImage.Queue.ActiveKey) == "" {
-		return fmt.Errorf("batch_image.queue.active_key must not be empty")
-	}
-	if strings.TrimSpace(c.BatchImage.Queue.InflightKeyPrefix) == "" {
-		return fmt.Errorf("batch_image.queue.inflight_key_prefix must not be empty")
-	}
-	if strings.TrimSpace(c.BatchImage.Queue.LockKeyPrefix) == "" {
-		return fmt.Errorf("batch_image.queue.lock_key_prefix must not be empty")
-	}
-	if c.BatchImage.Queue.InflightTTLSeconds <= 0 {
-		return fmt.Errorf("batch_image.queue.inflight_ttl_seconds must be positive")
-	}
-	if c.BatchImage.Queue.JobLockTTLSeconds <= 0 {
-		return fmt.Errorf("batch_image.queue.job_lock_ttl_seconds must be positive")
-	}
-	if c.BatchImage.Queue.StaleActiveAfterSeconds <= 0 {
-		return fmt.Errorf("batch_image.queue.stale_active_after_seconds must be positive")
-	}
-	if c.BatchImage.Queue.DelayedMoveLimit <= 0 {
-		return fmt.Errorf("batch_image.queue.delayed_move_limit must be positive")
-	}
-	if c.BatchImage.Queue.RecoverLimit <= 0 {
-		return fmt.Errorf("batch_image.queue.recover_limit must be positive")
-	}
-
-	// Managed Vertex objects require a bucket name and a batch-specific prefix.
-	// Validate the per-batch identity placeholder before these settings are passed
-	// to the managed batch adapter.
-	if strings.TrimSpace(c.BatchImage.Vertex.ManagedGCSBucket) != "" {
-		if strings.Contains(c.BatchImage.Vertex.ManagedGCSBucket, "://") {
-			return fmt.Errorf("batch_image.vertex.managed_gcs_bucket must be a bucket name, not a URI")
-		}
-		if strings.TrimSpace(c.BatchImage.Vertex.Location) == "" {
-			return fmt.Errorf("batch_image.vertex.location must not be empty when a Vertex bucket is configured")
-		}
-		if strings.TrimSpace(c.BatchImage.Vertex.ManagedGCSPrefix) == "" {
-			return fmt.Errorf("batch_image.vertex.managed_gcs_prefix must not be empty when a Vertex bucket is configured")
-		}
-		if !strings.Contains(c.BatchImage.Vertex.ManagedGCSPrefix, "{batch_id}") {
-			return fmt.Errorf("batch_image.vertex.managed_gcs_prefix must contain {batch_id}")
-		}
 	}
 	// Creative input limits are checked when its API is enabled, while queue
 	// requirements are checked by their separate flag. Keep total input capacity

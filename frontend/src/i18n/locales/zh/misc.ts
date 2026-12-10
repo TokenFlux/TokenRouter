@@ -105,7 +105,6 @@ export default {
       openai_embeddings: 'Embeddings',
       openai_images_generations: '图片生成',
       openai_images_edits: '图片编辑',
-      image_batches: '批量图片',
       grok_videos_generations: '视频生成',
       grok_videos_edits: '视频编辑',
       grok_videos_extensions: '视频扩展',

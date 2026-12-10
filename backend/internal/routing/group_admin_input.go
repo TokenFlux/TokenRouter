@@ -45,11 +45,9 @@ type CreateGroupInput struct {
 	IsExclusive             bool    // exclusive group access flag
 	SessionIsolationEnabled bool    // cross-group session isolation flag
 
-	// AllowImageGeneration and AllowBatchImageGeneration are compatibility inputs
-	// used when the full protocol set is omitted or LegacyProtocolInput is true.
-	// Batch is initially disabled when image generation is false.
-	AllowImageGeneration      bool // legacy image admission input
-	AllowBatchImageGeneration bool // legacy batch image admission input
+	// AllowImageGeneration is a compatibility input used when the full protocol
+	// set is omitted or LegacyProtocolInput is true.
+	AllowImageGeneration bool // legacy image admission input
 
 	ClaudeCodeOnly bool // Claude Code client restriction
 	// ClaudeCodeAllowedClients lists the official Claude Code surfaces permitted
@@ -220,12 +218,11 @@ type UpdateGroupInput struct {
 	// consumers.
 	Status string // saved group activity status
 
-	// AllowImageGeneration and AllowBatchImageGeneration retain omitted values.
-	// Supplied compatibility flags patch protocol admission when the complete
-	// selection is absent or LegacyProtocolInput is true; the saved booleans are
-	// then derived from the final set.
-	AllowImageGeneration      *bool // legacy image admission input
-	AllowBatchImageGeneration *bool // legacy batch image admission input
+	// AllowImageGeneration retains the stored compatibility value when nil. A
+	// supplied flag patches protocol admission when the complete selection is
+	// absent or LegacyProtocolInput is true; the saved boolean is then derived
+	// from the final set.
+	AllowImageGeneration *bool // legacy image admission input
 
 	// ClaudeCodeOnly retains the current client restriction when nil. A supplied
 	// boolean replaces the stored value used by client-group resolution.

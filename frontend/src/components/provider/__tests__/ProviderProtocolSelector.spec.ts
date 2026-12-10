@@ -63,8 +63,8 @@ describe('ProviderProtocolSelector', () => {
       'gemini',
       'service_account',
       '',
-      ['gemini_generate_content', 'vertex_batch_prediction'],
-      ['gemini_batch_generate_content', 'openai_images_generations'],
+      ['gemini_generate_content'],
+      ['openai_responses', 'openai_images_generations'],
     ],
   ] as const)('%s/%s/%s 仅显示原生项', (platform, type, authMode, present, absent) => {
     const wrapper = mount(ProviderProtocolSelector, {

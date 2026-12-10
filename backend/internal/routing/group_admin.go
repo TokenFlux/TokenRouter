@@ -258,7 +258,6 @@ func (s *GroupAdmin) CreateGroup(ctx context.Context, input *CreateGroupInput) (
 	}
 
 	allowImageGeneration := input.AllowImageGeneration
-	allowBatchImageGeneration := input.AllowBatchImageGeneration && allowImageGeneration
 
 	// Read source membership before opening the mutation so validation and
 	// copy-read failures return before allocating or writing the destination
@@ -290,7 +289,6 @@ func (s *GroupAdmin) CreateGroup(ctx context.Context, input *CreateGroupInput) (
 		Status:                          StatusActive,
 		RoutingPolicy:                   input.RoutingPolicy.Clone(),
 		AllowImageGeneration:            allowImageGeneration,
-		AllowBatchImageGeneration:       allowBatchImageGeneration,
 		ClaudeCodeOnly:                  input.ClaudeCodeOnly,
 		ClaudeCodeAllowedClients:        claudeCodeAllowedClients,
 		FallbackGroupID:                 input.FallbackGroupID,
@@ -339,7 +337,7 @@ func (s *GroupAdmin) CreateGroup(ctx context.Context, input *CreateGroupInput) (
 	}
 	var legacy *LegacyGroupProtocolPatch
 	if input.AllowedProtocols == nil || input.LegacyProtocolInput {
-		legacy = &LegacyGroupProtocolPatch{Image: &group.AllowImageGeneration, Batch: &group.AllowBatchImageGeneration, Live: &group.AllowLive}
+		legacy = &LegacyGroupProtocolPatch{Image: &group.AllowImageGeneration, Live: &group.AllowLive}
 	}
 	if err := NormalizeGroupProtocolPolicy(group, legacy); err != nil {
 		return nil, err
@@ -573,12 +571,6 @@ func (s *GroupAdmin) UpdateGroup(ctx context.Context, id int64, input *UpdateGro
 	if input.AllowImageGeneration != nil {
 		group.AllowImageGeneration = *input.AllowImageGeneration
 	}
-	if input.AllowBatchImageGeneration != nil {
-		group.AllowBatchImageGeneration = *input.AllowBatchImageGeneration
-	}
-	if !group.AllowImageGeneration {
-		group.AllowBatchImageGeneration = false
-	}
 	if input.ClaudeCodeOnly != nil {
 		group.ClaudeCodeOnly = *input.ClaudeCodeOnly
 	}
@@ -781,9 +773,6 @@ func (s *GroupAdmin) UpdateGroup(ctx context.Context, id int64, input *UpdateGro
 	var legacy *LegacyGroupProtocolPatch
 	if input.AllowedProtocols == nil || input.LegacyProtocolInput {
 		legacy = &LegacyGroupProtocolPatch{Image: input.AllowImageGeneration, Live: input.AllowLive}
-		if input.AllowBatchImageGeneration != nil {
-			legacy.Batch = &group.AllowBatchImageGeneration
-		}
 		if input.AllowedProtocols == nil {
 			legacy.Messages = input.AllowMessagesDispatch
 		}

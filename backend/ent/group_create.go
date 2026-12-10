@@ -219,20 +219,6 @@ func (_c *GroupCreate) SetNillableAllowImageGeneration(v *bool) *GroupCreate {
 	return _c
 }
 
-// SetAllowBatchImageGeneration sets the "allow_batch_image_generation" field.
-func (_c *GroupCreate) SetAllowBatchImageGeneration(v bool) *GroupCreate {
-	_c.mutation.SetAllowBatchImageGeneration(v)
-	return _c
-}
-
-// SetNillableAllowBatchImageGeneration sets the "allow_batch_image_generation" field if the given value is not nil.
-func (_c *GroupCreate) SetNillableAllowBatchImageGeneration(v *bool) *GroupCreate {
-	if v != nil {
-		_c.SetAllowBatchImageGeneration(*v)
-	}
-	return _c
-}
-
 // SetRoutingPolicy sets the "routing_policy" field.
 func (_c *GroupCreate) SetRoutingPolicy(v jsontext.Value) *GroupCreate {
 	_c.mutation.SetRoutingPolicy(v)
@@ -828,10 +814,6 @@ func (_c *GroupCreate) defaults() error {
 		v := group.DefaultAllowImageGeneration
 		_c.mutation.SetAllowImageGeneration(v)
 	}
-	if _, ok := _c.mutation.AllowBatchImageGeneration(); !ok {
-		v := group.DefaultAllowBatchImageGeneration
-		_c.mutation.SetAllowBatchImageGeneration(v)
-	}
 	if _, ok := _c.mutation.ClaudeCodeOnly(); !ok {
 		v := group.DefaultClaudeCodeOnly
 		_c.mutation.SetClaudeCodeOnly(v)
@@ -1011,9 +993,6 @@ func (_c *GroupCreate) check() error {
 	}
 	if _, ok := _c.mutation.AllowImageGeneration(); !ok {
 		return &ValidationError{Name: "allow_image_generation", err: errors.New(`ent: missing required field "Group.allow_image_generation"`)}
-	}
-	if _, ok := _c.mutation.AllowBatchImageGeneration(); !ok {
-		return &ValidationError{Name: "allow_batch_image_generation", err: errors.New(`ent: missing required field "Group.allow_batch_image_generation"`)}
 	}
 	if _, ok := _c.mutation.ClaudeCodeOnly(); !ok {
 		return &ValidationError{Name: "claude_code_only", err: errors.New(`ent: missing required field "Group.claude_code_only"`)}
@@ -1232,10 +1211,6 @@ func (_c *GroupCreate) createSpec() (*Group, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.AllowImageGeneration(); ok {
 		_spec.SetField(group.FieldAllowImageGeneration, field.TypeBool, value)
 		_node.AllowImageGeneration = value
-	}
-	if value, ok := _c.mutation.AllowBatchImageGeneration(); ok {
-		_spec.SetField(group.FieldAllowBatchImageGeneration, field.TypeBool, value)
-		_node.AllowBatchImageGeneration = value
 	}
 	if value, ok := _c.mutation.RoutingPolicy(); ok {
 		_spec.SetField(group.FieldRoutingPolicy, field.TypeJSON, value)
@@ -1702,18 +1677,6 @@ func (u *GroupUpsert) SetAllowImageGeneration(v bool) *GroupUpsert {
 // UpdateAllowImageGeneration sets the "allow_image_generation" field to the value that was provided on create.
 func (u *GroupUpsert) UpdateAllowImageGeneration() *GroupUpsert {
 	u.SetExcluded(group.FieldAllowImageGeneration)
-	return u
-}
-
-// SetAllowBatchImageGeneration sets the "allow_batch_image_generation" field.
-func (u *GroupUpsert) SetAllowBatchImageGeneration(v bool) *GroupUpsert {
-	u.Set(group.FieldAllowBatchImageGeneration, v)
-	return u
-}
-
-// UpdateAllowBatchImageGeneration sets the "allow_batch_image_generation" field to the value that was provided on create.
-func (u *GroupUpsert) UpdateAllowBatchImageGeneration() *GroupUpsert {
-	u.SetExcluded(group.FieldAllowBatchImageGeneration)
 	return u
 }
 
@@ -2438,20 +2401,6 @@ func (u *GroupUpsertOne) SetAllowImageGeneration(v bool) *GroupUpsertOne {
 func (u *GroupUpsertOne) UpdateAllowImageGeneration() *GroupUpsertOne {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateAllowImageGeneration()
-	})
-}
-
-// SetAllowBatchImageGeneration sets the "allow_batch_image_generation" field.
-func (u *GroupUpsertOne) SetAllowBatchImageGeneration(v bool) *GroupUpsertOne {
-	return u.Update(func(s *GroupUpsert) {
-		s.SetAllowBatchImageGeneration(v)
-	})
-}
-
-// UpdateAllowBatchImageGeneration sets the "allow_batch_image_generation" field to the value that was provided on create.
-func (u *GroupUpsertOne) UpdateAllowBatchImageGeneration() *GroupUpsertOne {
-	return u.Update(func(s *GroupUpsert) {
-		s.UpdateAllowBatchImageGeneration()
 	})
 }
 
@@ -3422,20 +3371,6 @@ func (u *GroupUpsertBulk) SetAllowImageGeneration(v bool) *GroupUpsertBulk {
 func (u *GroupUpsertBulk) UpdateAllowImageGeneration() *GroupUpsertBulk {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateAllowImageGeneration()
-	})
-}
-
-// SetAllowBatchImageGeneration sets the "allow_batch_image_generation" field.
-func (u *GroupUpsertBulk) SetAllowBatchImageGeneration(v bool) *GroupUpsertBulk {
-	return u.Update(func(s *GroupUpsert) {
-		s.SetAllowBatchImageGeneration(v)
-	})
-}
-
-// UpdateAllowBatchImageGeneration sets the "allow_batch_image_generation" field to the value that was provided on create.
-func (u *GroupUpsertBulk) UpdateAllowBatchImageGeneration() *GroupUpsertBulk {
-	return u.Update(func(s *GroupUpsert) {
-		s.UpdateAllowBatchImageGeneration()
 	})
 }
 

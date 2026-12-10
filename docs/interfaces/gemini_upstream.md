@@ -9,8 +9,8 @@
 - [模型、会话与生图计费](#模型会话与生图计费)：模型链、schema 清理、工具签名缓存与图片计费。
 - [配额、调度与错误处理](#配额调度与错误处理)：Tier、429 冷却、Antigravity 同组调度与错误脱敏。
 - [SSE 生命周期](#gemini_stream_lifecycle)：帧规范化、多候选终态、保活与超时、用量尾帧及流内错误。
-- [原生执行与提供商授权](#gemini_native_execution)：执行回报、授权生命周期与批量/创作复用边界。
-- [Vertex 服务账号与对象流](#vertex_service_account_execution)：JWT 交换、Redis 令牌缓存与 Batch/GCS 对象流。
+- [原生执行与提供商授权](#gemini_native_execution)：执行回报、授权生命周期与创作台复用边界。
+- [Vertex 服务账号执行](#vertex_service_account_execution)：JWT 交换、Redis 令牌缓存与协议复用。
 
 ## 提供商与认证
 
@@ -24,8 +24,8 @@ Gemini 正式支持三类提供商（其余通用导入类型无正式转发实�
 
 协议与凭据规则：
 
-- 原生协议集合：三类提供商均支持 GenerateContent；API Key 另支持 Gemini Batch，Vertex Service Account 另支持 Vertex Batch。分组开放 `image_batches` 后通过提供商绑定走对应批量协议（见[统一协议能力](protocol_capabilities.md)）。
-- 凭据与 project 解析：手动 project 优先级、历史凭据字段与按模型选择 location 在调用时从提供商记录解析；服务账号 JSON 校验与 project 提取只在 `upstream/vertex` 执行。提供商测试、批量任务与在线转发共用该按需解析逻辑。
+- 原生协议集合：三类提供商均支持 `gemini_generate_content`（见[统一协议能力](protocol_capabilities.md)）。
+- 凭据与 project 解析：手动 project 优先级、历史凭据字段与按模型选择 location 在调用时从提供商记录解析；服务账号 JSON 校验与 project 提取只在 `upstream/vertex` 执行。提供商测试与在线转发共用该按需解析逻辑。
 - Code Assist 项目发现与免重登补填：换码阶段依次尝试 `loadCodeAssist`（携带可选 `cloudaicompanionProject` 与 `metadata.duetProject`）、`onboardUser`（默认兜底 `legacy-tier`，长任务经 `GET /v1internal/{name}` 轮询）及 Cloud Resource Manager ACTIVE 项目回退。遇到缺少 `project_id`、`SERVICE_DISABLED` 或 `VALIDATION_REQUIRED` 时，会话在原 TTL 内按 `session_id + state + sha256(code)` 缓存已换取令牌，管理员补填 GCP Project ID 或完成验证后可直接重试换码；`UNSUPPORTED_CLIENT` 与 `TOS_VIOLATION` 立即销毁会话并返回诊断说明。
 - 第三方 API Key 差异：无 Google 等级，不写 `tier_id`，不参与按洛杉矶日界计算的本地 RPD/RPM 预检与用量窗口；收到 `429` 时走通用冷却，不按 Google 日配额重置解析；普通重试、传输故障换号与 `Retry-After` 上限（8 秒）交由外层网关接管（`ExternalRetry`），不走 Google 官方账号本地 5 次退避重试与 GCP 项目配置 `400` 换号。
 - 非 Google 账户差异：OpenCode 等非 Google 提供商仅复用 Gemini 报文处理，不走 Google 项目换号、`countTokens` 估算兜底与本地重试；健康状态用共享错误策略与 Retry-After，同提供商重试最多等 8 秒（普通重试受外层预算限制，签名修复单独有界执行）。
@@ -107,14 +107,14 @@ Gemini REST、OAuth、Vertex 与 Antigravity 的原生 Gemini 输出，以及 Me
 - 执行边界：单次交换、协议输出与关闭响应体归 `upstream/gemini`，原生 `ForwardNative` 与跨协议合并入口 `ExchangeConverted`（Code Assist 非流式经缓冲读取器折叠 SSE）分开处理输入净化，不修改提供商持久化数据；转换流仅暂存非语义前导帧，各入口保持独立断开处理。
 - 结果上报：单次执行分别返回已观测 usage（含明确零值）、语义输出、旧版 TTFT、内联图片张数与失败分类；`countTokens` 本地估算单独携带，不计入实际 usage 与资金记录；图片回退判断与结算条件由调用方处理。
 - 授权与清理：`code_assist` 与 `ai_studio` 两类 OAuth 编排、project/tier 发现、同会话免重登令牌缓存、token 回填与刷新资格归 `provider`，协议交换、`GetOperation` 轮询与 Resource Manager 查询归 `upstream/gemini/codeassist`。动态 OAuth 配置在调用时读取，缓存键与刷新 CAS 兼容；关停超时且有限重试未结束时不报告已排空。
-- 批量与创作复用：Batch JSONL 编码与创作台图片调用使用原生实现（`protocol/gemini` 保留显式报文变体），任务状态机、清理与资金由任务用例负责。Gemini 不依赖 Vertex 包，原生执行通过传入 URL 与认证参数复用同一协议输出。
+- 创作台复用：创作台图片调用使用原生实现（`protocol/gemini` 保留显式图片报文结构），任务状态机、清理与资金由 `creative` 用例负责。Gemini 不依赖 Vertex 包，原生执行通过传入 URL 与认证参数复用同一协议输出。
 
 <a id="vertex_service_account_execution"></a>
-## Vertex 服务账号与对象流
+## Vertex 服务账号执行
 
-- 职责边界：`upstream/vertex` 负责 project/location 端点、Claude 日期与 body 变体、Beta 过滤以及 Batch/GCS 技术调用；历史凭据字段、手动 project 与按模型 location 覆盖归 `provider`。
+- 职责边界：`upstream/vertex` 负责 project/location 端点、Claude 日期与 body 变体以及 Beta 过滤；历史凭据字段、手动 project 与按模型 location 覆盖归 `provider`。
 - 签名隔离：`upstream/internal/googleauth` 仅接收整理好的密钥与代理执行 RSA JWT 签名，不读提供商、缓存或完整配置，私钥不出现在执行结果中。
-- 令牌缓存与并发：访问令牌按 `vertex:service_account:` 身份摘要缓存于 Redis（带并发锁、TTL 与 5 分钟提前刷新），由 Claude、Gemini 与批量图片共用。锁竞争者等待 200ms 后重读缓存；等待期间被取消立即返回取消错误，不回读也不发起交换；Redis 故障时降级处理。
-- 协议复用与对象流：Claude 和 Gemini 单次执行通过调用方传入的 Vertex 参数复用各自协议输出链，平台间无交叉依赖，也不引入嵌套换号循环。Batch（提交、读取、取消）与 GCS（上传、分页、删除、对象流）各自只有一份技术实现；对象流由接收方关闭，任务归属、状态转换、受控清理与资金捕获由 batchimage 和 creative 任务用例负责。
+- 令牌缓存与并发：访问令牌按 `vertex:service_account:` 身份摘要缓存于 Redis（带并发锁、TTL 与 5 分钟提前刷新），由 Claude 与 Gemini 共用。锁竞争者等待 200ms 后重读缓存；等待期间被取消立即返回取消错误，不回读也不发起交换；Redis 故障时降级处理。
+- 协议复用：Claude 和 Gemini 单次执行通过调用方传入的 Vertex 参数复用各自协议输出链，平台间无交叉依赖，也不引入嵌套换号循环。
 
 相关文档：[网关请求生命周期](../architecture/gateway_request_lifecycle.md)、[提供商调度与缓存一致性](../architecture/provider_scheduling_and_cache.md)、[提供商维护](../operations/provider_maintenance.md)。

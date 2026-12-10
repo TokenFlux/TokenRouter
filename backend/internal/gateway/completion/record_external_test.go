@@ -31,10 +31,9 @@ import (
 	usagecore "github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
-// Recording fixtures observe financial commands and attempted analysis rows
-// through serial spies. They exercise protocol bucket interpretation,
-// configured price identities, media units, and captured request ownership
-// using fixed catalogues; these assertions do not run persistent settlement
+// record_external_test.go exercises completion recording, protocol bucket
+// interpretation, configured price identities, media units, and captured
+// request ownership through serial spies without persistent settlement
 // transactions or upstream exchanges.
 
 // openAILadderCatalogJSON supplies absolute above_272k prices that the parser
@@ -1471,10 +1470,8 @@ func TestGatewayServiceRecordUsage_EmptyImageSizeDefaultsBeforeBillingAndPersist
 				ID:             groupID,
 				RateMultiplier: 1.0,
 			}, pricing.BillingSettings{
-				LongContextPricingEnabled:    true,
-				PeakRateMultiplier:           1,
-				BatchImageDiscountMultiplier: 0.5,
-				BatchImageHoldMultiplier:     0.6,
+				LongContextPricingEnabled: true,
+				PeakRateMultiplier:        1,
 			}, testImageModelPricing(map[string]*float64{"2K": &imagePrice2K})),
 		},
 		User:     &identity.User{ID: 601},
@@ -1530,13 +1527,11 @@ func TestGatewayServiceRecordUsage_PeakRateAffectsTokenModeImageOutputTokens(t *
 				ID:             groupID,
 				RateMultiplier: 1.0,
 			}, pricing.BillingSettings{
-				PeakRateEnabled:              true,
-				PeakStart:                    "11:59",
-				PeakEnd:                      "12:01",
-				PeakRateMultiplier:           3.0,
-				LongContextPricingEnabled:    true,
-				BatchImageDiscountMultiplier: 0.5,
-				BatchImageHoldMultiplier:     0.6,
+				PeakRateEnabled:           true,
+				PeakStart:                 "11:59",
+				PeakEnd:                   "12:01",
+				PeakRateMultiplier:        3.0,
+				LongContextPricingEnabled: true,
 			}, nil),
 		},
 		User:     &identity.User{ID: 602},
@@ -2158,13 +2153,11 @@ func TestOpenAIGatewayServiceRecordUsage_PeakRateAffectsTokenModeImageOutputToke
 				ID:             groupID,
 				RateMultiplier: groupRate,
 			}, pricing.BillingSettings{
-				PeakRateEnabled:              true,
-				PeakStart:                    "11:59",
-				PeakEnd:                      "12:01",
-				PeakRateMultiplier:           3.0,
-				LongContextPricingEnabled:    true,
-				BatchImageDiscountMultiplier: 0.5,
-				BatchImageHoldMultiplier:     0.6,
+				PeakRateEnabled:           true,
+				PeakStart:                 "11:59",
+				PeakEnd:                   "12:01",
+				PeakRateMultiplier:        3.0,
+				LongContextPricingEnabled: true,
 			}, nil),
 		},
 		User:     &identity.User{ID: 2004},
@@ -2994,10 +2987,8 @@ func TestOpenAIGatewayServiceRecordUsage_GroupControlsLongContextBilling(t *test
 						ID:             groupID,
 						RateMultiplier: 1,
 					}, pricing.BillingSettings{
-						LongContextPricingEnabled:    tt.groupEnable,
-						PeakRateMultiplier:           1,
-						BatchImageDiscountMultiplier: 0.5,
-						BatchImageHoldMultiplier:     0.6,
+						LongContextPricingEnabled: tt.groupEnable,
+						PeakRateMultiplier:        1,
 					}, nil),
 				},
 				User: &identity.User{ID: int64(2020 + i)},
@@ -3065,10 +3056,8 @@ func TestOpenAIGatewayServiceRecordUsage_GrokLongContextFollowsGroupToggle(t *te
 						ID:             groupID,
 						RateMultiplier: 1,
 					}, pricing.BillingSettings{
-						LongContextPricingEnabled:    tt.groupEnable,
-						PeakRateMultiplier:           1,
-						BatchImageDiscountMultiplier: 0.5,
-						BatchImageHoldMultiplier:     0.6,
+						LongContextPricingEnabled: tt.groupEnable,
+						PeakRateMultiplier:        1,
 					}, nil),
 				},
 				User:     &identity.User{ID: int64(2030 + i)},
@@ -3978,10 +3967,8 @@ func TestOpenAIGatewayServiceRecordUsage_EmptyImageSizeDefaultsBeforeBillingAndP
 				ID:             groupID,
 				RateMultiplier: 1.0,
 			}, pricing.BillingSettings{
-				LongContextPricingEnabled:    true,
-				PeakRateMultiplier:           1,
-				BatchImageDiscountMultiplier: 0.5,
-				BatchImageHoldMultiplier:     0.6,
+				LongContextPricingEnabled: true,
+				PeakRateMultiplier:        1,
 			}, testImageModelPricing(map[string]*float64{"2K": &imagePrice2K})),
 		},
 		User:     &identity.User{ID: 21201},
@@ -4031,10 +4018,8 @@ func TestOpenAIGatewayServiceRecordUsage_OutputImageSizeWinsBeforeBillingAndPers
 				ID:             groupID,
 				RateMultiplier: 1.0,
 			}, pricing.BillingSettings{
-				LongContextPricingEnabled:    true,
-				PeakRateMultiplier:           1,
-				BatchImageDiscountMultiplier: 0.5,
-				BatchImageHoldMultiplier:     0.6,
+				LongContextPricingEnabled: true,
+				PeakRateMultiplier:        1,
 			}, testImageModelPricing(map[string]*float64{"1K": &imagePrice1K, "4K": &imagePrice4K})),
 		},
 		User:     &identity.User{ID: 21202},
@@ -4090,10 +4075,8 @@ func TestOpenAIGatewayServiceRecordUsage_ImageUsesPerImageBillingEvenWithUsageTo
 				ID:             groupID,
 				RateMultiplier: 1.0,
 			}, pricing.BillingSettings{
-				LongContextPricingEnabled:    true,
-				PeakRateMultiplier:           1,
-				BatchImageDiscountMultiplier: 0.5,
-				BatchImageHoldMultiplier:     0.6,
+				LongContextPricingEnabled: true,
+				PeakRateMultiplier:        1,
 			}, testImageModelPricing(map[string]*float64{"1K": &imagePrice})),
 		},
 		User:     &identity.User{ID: 2008},
@@ -4139,10 +4122,8 @@ func TestOpenAIGatewayServiceRecordUsage_ImageSharedMultiplierPreservesExistingB
 				ID:             groupID,
 				RateMultiplier: 0.15,
 			}, pricing.BillingSettings{
-				LongContextPricingEnabled:    true,
-				PeakRateMultiplier:           1,
-				BatchImageDiscountMultiplier: 0.5,
-				BatchImageHoldMultiplier:     0.6,
+				LongContextPricingEnabled: true,
+				PeakRateMultiplier:        1,
 			}, testImageModelPricing(map[string]*float64{"1K": &imagePrice})),
 		},
 		User:     &identity.User{ID: 20121},
@@ -4191,10 +4172,8 @@ func TestOpenAIGatewayServiceRecordUsage_ImageSharedMultiplierUsesUserGroupOverr
 				ID:             groupID,
 				RateMultiplier: 0.15,
 			}, pricing.BillingSettings{
-				LongContextPricingEnabled:    true,
-				PeakRateMultiplier:           1,
-				BatchImageDiscountMultiplier: 0.5,
-				BatchImageHoldMultiplier:     0.6,
+				LongContextPricingEnabled: true,
+				PeakRateMultiplier:        1,
 			}, testImageModelPricing(map[string]*float64{"1K": &imagePrice})),
 		},
 		User:     &identity.User{ID: 20125},
@@ -4285,10 +4264,8 @@ func TestOpenAIGatewayServiceRecordUsage_GroupImagePriceOverridesPricingConfigIm
 				ID:             groupID,
 				RateMultiplier: 1,
 			}, pricing.BillingSettings{
-				LongContextPricingEnabled:    true,
-				PeakRateMultiplier:           1,
-				BatchImageDiscountMultiplier: 0.5,
-				BatchImageHoldMultiplier:     0.6,
+				LongContextPricingEnabled: true,
+				PeakRateMultiplier:        1,
 			}, testImageModelPricing(map[string]*float64{"2K": &groupImagePrice2K})),
 		},
 		User:     &identity.User{ID: 20127},
@@ -4336,10 +4313,8 @@ func TestOpenAIGatewayServiceRecordUsage_GroupVideoPriceOverridesPricingConfigIm
 				ID:             groupID,
 				RateMultiplier: 1,
 			}, pricing.BillingSettings{
-				LongContextPricingEnabled:    true,
-				PeakRateMultiplier:           1,
-				BatchImageDiscountMultiplier: 0.5,
-				BatchImageHoldMultiplier:     0.6,
+				LongContextPricingEnabled: true,
+				PeakRateMultiplier:        1,
 			}, testVideoModelPricing(map[string]*float64{"custom-resolution": &groupVideoPrice})),
 		},
 		User:     &identity.User{ID: 20128},

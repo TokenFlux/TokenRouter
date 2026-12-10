@@ -187,7 +187,7 @@ func IsCompositeKeyNoModelEndpoint(method, path string) bool {
 	if IsCompositeKeyModelListEndpoint(method, path) || IsAPIKeyUsageRequest(method, path) {
 		return true
 	}
-	return IsBatchImageBillingBypassRequest(method, path) || IsGrokVideoTaskRead(method, path)
+	return IsGrokVideoTaskRead(method, path)
 }
 
 // IsCompositeKeyModelListEndpoint identifies model lists that aggregate composite key mappings.
@@ -198,7 +198,7 @@ func IsCompositeKeyModelListEndpoint(method, path string) bool {
 		return false
 	}
 	switch strings.TrimSuffix(path, "/") {
-	case "/v1/models", "/models", "/v1beta/models", "/antigravity/models", "/antigravity/v1/models", "/antigravity/v1beta/models", "/v1/images/batches/models":
+	case "/v1/models", "/models", "/v1beta/models", "/antigravity/models", "/antigravity/v1/models", "/antigravity/v1beta/models":
 		return true
 	default:
 		return false
@@ -206,13 +206,13 @@ func IsCompositeKeyModelListEndpoint(method, path string) bool {
 }
 
 // IsCompositeKeyBillingBypassEndpoint identifies reads of existing data that bypass consumption checks.
-// Usage, batch management, and video task reads can operate after consumption
-// eligibility ends. Model lists still require key quota, balance, and subscription checks.
+// Usage and video task reads can operate after consumption eligibility ends.
+// Model lists still require key quota, balance, and subscription checks.
 func IsCompositeKeyBillingBypassEndpoint(method, path string) bool {
 	if IsAPIKeyUsageRequest(method, path) {
 		return true
 	}
-	return IsBatchImageBillingBypassRequest(method, path) || IsGrokVideoTaskRead(method, path)
+	return IsGrokVideoTaskRead(method, path)
 }
 
 // IsGrokVideoTaskRead identifies video queries authorized by task ownership rather than a request model.

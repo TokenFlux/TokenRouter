@@ -24,15 +24,6 @@ type AuthIdentity func(*sql.Selector)
 // AuthIdentityChannel is the predicate function for authidentitychannel builders.
 type AuthIdentityChannel func(*sql.Selector)
 
-// BatchImageEvent is the predicate function for batchimageevent builders.
-type BatchImageEvent func(*sql.Selector)
-
-// BatchImageItem is the predicate function for batchimageitem builders.
-type BatchImageItem func(*sql.Selector)
-
-// BatchImageJob is the predicate function for batchimagejob builders.
-type BatchImageJob func(*sql.Selector)
-
 // CreativeRun is the predicate function for creativerun builders.
 type CreativeRun func(*sql.Selector)
 

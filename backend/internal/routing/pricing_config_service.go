@@ -1162,9 +1162,9 @@ func (s *PricingConfigService) GroupBillingSettingsSnapshot(ctx context.Context,
 // consumers can continue with the default policy value.
 func (s *PricingConfigService) GetEffectiveBillingSettings(ctx context.Context, groupID int64) pricing.BillingSettings {
 	lk, err := s.lookupGroupPricingConfig(ctx, groupID)
-	// DefaultBillingSettings keeps long-context pricing enabled and batch image
-	// discount and hold defaults usable when a cache error hides the group's
-	// configured settings.
+	// DefaultBillingSettings keeps long-context pricing enabled and peak pricing
+	// disabled so callers have safe policy defaults when a cache error hides the
+	// group's configured settings.
 	if err != nil || lk == nil {
 		return pricing.DefaultBillingSettings()
 	}

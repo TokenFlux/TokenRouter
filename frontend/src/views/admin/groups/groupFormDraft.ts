@@ -57,7 +57,6 @@ import {
 // normalized away when building create and update API requests.
 export interface GroupFormDraft extends GroupSettingsDraft {
   allow_image_generation: boolean // Legacy image-capability compatibility flag.
-  allow_batch_image_generation: boolean // Legacy batch-image compatibility flag.
   allow_live: boolean // Legacy Live-protocol compatibility flag.
 }
 
@@ -187,7 +186,6 @@ export function createGroupFormDraft(): GroupFormDraft {
     status: 'active',
     routing_policy: defaultRoutingPolicy(),
     allow_image_generation: false,
-    allow_batch_image_generation: false,
     claude_code_only: false,
     claude_code_allowed_clients: [...ALL_CLAUDE_CODE_CLIENT_TYPES],
     fallback_group_id: null,
@@ -267,9 +265,8 @@ export function hydrateGroupFormDraft(form: GroupFormDraft, group: AdminGroup) {
   form.routing_policy = cloneRoutingPolicy(group.routing_policy)
   form.allow_image_generation =
     group.allowed_protocols?.some((id) =>
-      ['openai_images_generations', 'openai_images_edits', 'image_batches'].includes(id),
+      ['openai_images_generations', 'openai_images_edits', 'gemini_generate_content'].includes(id),
     ) ?? false
-  form.allow_batch_image_generation = group.allowed_protocols?.includes('image_batches') ?? false
   form.claude_code_only = group.claude_code_only || false
   const hydratedClaudeCodeClients = normalizeClaudeCodeClientTypes(
     group.claude_code_allowed_clients,
@@ -567,7 +564,6 @@ export function buildCreateGroupRequest(
     ...form,
     status: undefined,
     allow_image_generation: undefined,
-    allow_batch_image_generation: undefined,
     allow_live: undefined,
     claude_code_allowed_clients: claudeCodeAllowedClients,
     allowed_protocols: effectiveGroupClientProtocols(form.allowed_protocols),
@@ -624,7 +620,6 @@ export function buildUpdateGroupRequest(
   const payload = {
     ...form,
     allow_image_generation: undefined,
-    allow_batch_image_generation: undefined,
     allow_live: undefined,
     claude_code_allowed_clients: claudeCodeAllowedClients,
     allowed_protocols: effectiveGroupClientProtocols(form.allowed_protocols),

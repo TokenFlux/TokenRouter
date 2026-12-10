@@ -150,19 +150,12 @@ internal/infra/postgres/... internal/infra/telemetry/... internal/pkg/ internal/
 internal/settings`, Tests: ""},
 		"internal/backup": {Production: `internal/server/adminapi internal/backup/... internal/identity/httpapi/authctx internal/infra/telemetry/... internal/pkg/
 internal/server/httpx`, Tests: "internal/identity internal/infra/postgres/..."},
-		"internal/batchimage": {Production: `internal/provider/modelrules internal/modelcatalog ent/... internal/provider internal/provider/provider internal/apikey internal/batchimage/...
-internal/billing internal/gateway/httpapi internal/infra/postgres/... internal/infra/redis/... internal/infra/telemetry/...
-internal/pkg/ internal/protocol internal/protocol/wirejson internal/routing internal/routing/capability
-internal/routing/modelmap internal/server/httpx internal/upstream internal/upstream/gemini
-internal/upstream/vertex internal/usage`, Tests: `internal/modelcatalog/testkit internal/billing/pricing internal/billing/testkit internal/config internal/gateway/completion
-internal/gateway/modeltrace internal/gateway/provider/modelidentity internal/testutil/assertion
-internal/testutil/postgrescontainer internal/testutil/rediscontainer`},
 		"internal/billing": {Production: `internal/server/adminapi internal/modelcatalog internal/modelcatalog/provider ent/... internal/billing/... internal/egress internal/gateway/provider
 internal/gateway/provider/modelidentity internal/idempotency/httpapi internal/identity/contact
 internal/identity/httpapi/authctx internal/infra/httpclient/... internal/infra/postgres/...
 internal/infra/telemetry/... internal/notification/contract internal/pkg/ internal/protocol
 internal/protocol/openai internal/routing internal/routing/capability internal/routing/testkit
-internal/server/httpx internal/server/middleware internal/settings`, Tests: `internal/batchimage internal/batchimage/postgres internal/config internal/gateway/media
+internal/server/httpx internal/server/middleware internal/settings`, Tests: `internal/config internal/gateway/media
 internal/testutil/rediscontainer internal/testutil/sqlite internal/upstream/grok
 internal/upstream/openai`},
 		"internal/config": {Production: `internal/config/... internal/identity/authconfig internal/scheduler/policy
@@ -494,11 +487,9 @@ internal/upstream/zhipu/...`, Tests: ""},
 		{Scope: "internal/apikey", Imports: "internal/apikey/postgres", Files: "admin_external_test.go"},
 		{Scope: "internal/apikey/postgres", Imports: "internal/billing/postgres internal/usage/postgres/query", Files: "key_store.go"},
 		{Scope: "internal/backup", Imports: "internal/backup/provider internal/infra/postgres", Files: "backup_external_test.go"},
-		{Scope: "internal/batchimage", Imports: "internal/batchimage/provider", Files: "cleanup_test.go helpers_test.go job_lifecycle_scenario_test.go processor_test.go public_catalog_test.go public_test.go settlement_test.go"},
 		{Scope: "internal/billing", Imports: "internal/billing/postgres", Files: "redeem_admin_external_test.go subscription_service_test.go"},
 		{Scope: "internal/billing", Imports: "internal/modelcatalog/provider", Files: "calculator_external_test.go helpers_external_test.go price_resolver_test.go"},
 		{Scope: "internal/billing", Imports: "internal/gateway/provider/modelidentity", Files: "calculator_external_test.go helpers_external_test.go"},
-		{Scope: "internal/billing/postgres", Imports: "internal/batchimage/postgres", Files: "settlement_test.go"},
 		{Scope: "internal/creative", Imports: "internal/creative/provider", Files: "helpers_external_test.go public_catalog_external_test.go"},
 		{Scope: "internal/creative", Imports: "internal/gateway/provider/modelidentity", Files: "helpers_external_test.go"},
 		{Scope: "internal/gateway/clientmeta", Imports: "net/http/httptest", Files: "claude_validator_test.go"},
@@ -537,8 +528,6 @@ internal/upstream/zhipu/...`, Tests: ""},
 internal/provider/rediscache internal/provider/transfer internal/provider/usageview`,
 		"internal/apikey": "internal/apikey/httpapi internal/apikey/postgres internal/apikey/rediscache internal/apikey/testkit",
 		"internal/backup": "internal/backup/httpapi internal/backup/provider",
-		"internal/batchimage": `internal/batchimage/httpapi internal/batchimage/postgres internal/batchimage/provider
-internal/batchimage/rediscache`,
 		"internal/billing": `internal/billing/httpapi internal/billing/postgres internal/billing/pricing
 internal/billing/rediscache internal/billing/testkit`,
 		"internal/creative": `internal/creative/httpapi internal/creative/postgres internal/creative/provider

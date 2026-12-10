@@ -222,7 +222,7 @@ describe('PricingView billing settings', () => {
     await wrapper.get('#pricing-tab-billing').trigger('click')
     expect(wrapper.get('[data-testid="billing-settings"]').isVisible()).toBe(true)
     await wrapper.get('#pricing-search_price_per_1k').setValue('0')
-    await wrapper.get('#pricing-batch_image_discount_multiplier').setValue('0.4')
+    await wrapper.get('#pricing-web_search_price_per_call').setValue('0.15')
     await wrapper.get('#pricing-form').trigger('submit')
     await flushPromises()
     expect(adminAPI.pricing.create).toHaveBeenCalledWith(
@@ -230,7 +230,7 @@ describe('PricingView billing settings', () => {
         group_ids: [7],
         model_pricing: [],
         search_price_per_1k: 0,
-        batch_image_discount_multiplier: 0.4,
+        web_search_price_per_call: 0.15,
         long_context_pricing_enabled: true,
       }),
     )

@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // config.go decodes, normalizes, and validates versioned process configuration.
@@ -25,7 +27,6 @@ import (
 type Config struct {
 	APIKey        APIKeyConfig        `yaml:"api_key"`        // api key settings
 	Auth          AuthConfig          `yaml:"auth"`           // process auth settings
-	BatchImage    BatchImageConfig    `yaml:"batch_image"`    // batch image settings
 	Billing       BillingConfig       `yaml:"billing"`        // process billing settings
 	ConfigVersion int                 `yaml:"config_version"` // Current configuration schema version.
 	Creative      CreativeConfig      `yaml:"creative"`       // process creative settings
@@ -109,14 +110,19 @@ func load(allowMissingJWTSecret bool) (*Config, error) {
 // independent loads share no mutable state. Bootstrap loading can defer JWT
 // secret selection until persistent storage is available.
 //
-// Unknown keys fail before interpolation, and interpolation uses a copied YAML
-// graph so disk references remain intact. Presence flags derive from non-null
-// entries in the file itself, including explicitly empty lists and false OAuth
-// choices. Validation completes before ignored-environment diagnostics describe
-// residual deployment variables, and secret values never enter those diagnostics.
+// Unknown keys fail before interpolation after retired top-level sections are
+// stripped in memory, and interpolation uses a copied YAML graph so disk
+// references remain intact. Presence flags derive from non-null entries in the
+// file itself, including explicitly empty lists and false OAuth choices.
+// Validation completes before ignored-environment diagnostics describe residual
+// deployment variables, and secret values never enter those diagnostics.
 func loadFrom(path string, exists bool, env upgradeEnvironment, allowMissingJWTSecret bool) (*Config, error) {
 	env = completeUpgradeEnvironment(env)
 	doc, err := upgradeConfigFile(path, exists, env)
+	if err != nil {
+		return nil, err
+	}
+	doc, err = pruneRetiredConfigSections(doc, path)
 	if err != nil {
 		return nil, err
 	}
@@ -199,6 +205,31 @@ func loadFrom(path string, exists bool, env upgradeEnvironment, allowMissingJWTS
 
 	warnIgnoredEnvironment(&cfg, doc, path, env)
 	return &cfg, nil
+}
+
+// pruneRetiredConfigSections strips retired top-level sections from an
+// alias-expanded copy of doc so existing version 2 configuration files keep
+// loading without failing unknown-key or unset-reference checks. When doc has
+// no retired sections, it returns doc unchanged without modifying the disk file.
+func pruneRetiredConfigSections(doc *yaml.Node, path string) (*yaml.Node, error) {
+	if doc == nil {
+		return nil, nil
+	}
+	expanded, err := expandConfigAliases(doc, map[*yaml.Node]bool{})
+	if err != nil {
+		return nil, err
+	}
+	if len(expanded.Content) == 0 {
+		return doc, nil
+	}
+	root := expanded.Content[0]
+	// Prune retired batch_image trees before unknown-key and interpolation
+	// passes so legacy files with unset BATCH_IMAGE_* references still start.
+	if key, _ := removeConfigPath(root, "batch_image"); key != nil {
+		slog.Warn("configuration section batch_image is retired and was ignored", "path", path)
+		return expanded, nil
+	}
+	return doc, nil
 }
 
 // Normalize canonicalizes strings, slice entries, directory fallbacks, Live

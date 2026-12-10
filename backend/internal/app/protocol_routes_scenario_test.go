@@ -801,7 +801,6 @@ func outOfScopeClientProtocols() []protocol.ProtocolID {
 		capability.ProtocolEmbeddings,
 		capability.ProtocolImagesGenerations,
 		capability.ProtocolImagesEdits,
-		capability.ProtocolImageBatches,
 		capability.ProtocolVideosGenerations,
 		capability.ProtocolVideosEdits,
 		capability.ProtocolVideosExtensions,

@@ -18,9 +18,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/ent/apikeycompositegroup"
 	"github.com/TokenFlux/TokenRouter/ent/authidentity"
 	"github.com/TokenFlux/TokenRouter/ent/authidentitychannel"
-	"github.com/TokenFlux/TokenRouter/ent/batchimageevent"
-	"github.com/TokenFlux/TokenRouter/ent/batchimageitem"
-	"github.com/TokenFlux/TokenRouter/ent/batchimagejob"
 	"github.com/TokenFlux/TokenRouter/ent/creativerun"
 	"github.com/TokenFlux/TokenRouter/ent/creativerunoutbox"
 	"github.com/TokenFlux/TokenRouter/ent/creativerunoutput"
@@ -123,9 +120,6 @@ func checkColumn(t, c string) error {
 			announcementread.Table:         announcementread.ValidColumn,
 			authidentity.Table:             authidentity.ValidColumn,
 			authidentitychannel.Table:      authidentitychannel.ValidColumn,
-			batchimageevent.Table:          batchimageevent.ValidColumn,
-			batchimageitem.Table:           batchimageitem.ValidColumn,
-			batchimagejob.Table:            batchimagejob.ValidColumn,
 			creativerun.Table:              creativerun.ValidColumn,
 			creativerunoutbox.Table:        creativerunoutbox.ValidColumn,
 			creativerunoutput.Table:        creativerunoutput.ValidColumn,

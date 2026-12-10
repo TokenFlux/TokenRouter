@@ -216,45 +216,6 @@ func defaultConfig() Config {
 	cfg.Redis.MinIdleConns = 128
 	cfg.Redis.EnableTLS = false
 
-	// Batch Image queue
-	cfg.BatchImage.MaxItemsPerJob = 200
-	cfg.BatchImage.MaxOutputImagesPerJob = 200
-	cfg.BatchImage.MaxOutputImagesPerItem = 4
-	cfg.BatchImage.MaxPromptBytesPerItem = 8000
-	cfg.BatchImage.MaxReferenceImagesPerJob = 1000
-	cfg.BatchImage.MaxReferenceInlineBytesPerJob = 134217728
-	cfg.BatchImage.DefaultResponseMimeType = "image/png"
-	cfg.BatchImage.DefaultImageSize = "1K"
-	cfg.BatchImage.MaxDownloadItemsZip = 200
-	cfg.BatchImage.MaxDownloadBytesPerRequest = 536870912
-	cfg.BatchImage.MaxDownloadDurationSeconds = 600
-	cfg.BatchImage.MaxDownloadConcurrencyPerUser = 1
-	cfg.BatchImage.InputRetentionAfterTerminalHours = 24
-	cfg.BatchImage.OutputRetentionAfterTerminalHours = 72
-	cfg.BatchImage.CleanupIntervalMinutes = 30
-	cfg.BatchImage.CleanupBatchSize = 100
-	cfg.BatchImage.Queue.ReadyKey = "batch_image:queue:ready"
-	cfg.BatchImage.Queue.DelayedKey = "batch_image:queue:delayed"
-	cfg.BatchImage.Queue.ActiveKey = "batch_image:queue:active"
-	cfg.BatchImage.Queue.InflightKeyPrefix = "batch_image:queue:inflight:"
-	cfg.BatchImage.Queue.LockKeyPrefix = "batch_image:queue:lock:"
-	cfg.BatchImage.Queue.InflightTTLSeconds = 604800
-	cfg.BatchImage.Queue.JobLockTTLSeconds = 300
-	cfg.BatchImage.Queue.DefaultRequeueDelaySeconds = 30
-	cfg.BatchImage.Queue.ErrorRetryDelaySeconds = 60
-	cfg.BatchImage.Queue.LockConflictDelaySeconds = 5
-	cfg.BatchImage.Queue.StaleActiveAfterSeconds = 600
-	cfg.BatchImage.Queue.DelayedMoverIntervalSeconds = 5
-	cfg.BatchImage.Queue.RecoveryIntervalSeconds = 300
-	cfg.BatchImage.Queue.DelayedMoveLimit = 100
-	cfg.BatchImage.Queue.RecoverLimit = 100
-	cfg.BatchImage.Vertex.ProjectID = ""
-	cfg.BatchImage.Vertex.Location = "global"
-	cfg.BatchImage.Vertex.ManagedGCSBucket = ""
-	cfg.BatchImage.Vertex.ManagedGCSPrefix = "batch-image/{env}/{batch_id}"
-	cfg.BatchImage.Vertex.BatchPredictionBaseURL = ""
-	cfg.BatchImage.Vertex.GCSBaseURL = ""
-
 	// Creative Studio.
 	cfg.Creative.Enabled = true
 	cfg.Creative.QueueWorkerEnabled = true

@@ -14,6 +14,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/migrations"
 )
 
+// pricing_config_billing_settings_test.go verifies historical migration 281
+// billing defaults alongside current shared price-config settings persistence.
 // Price-config billing settings start with defaults even when an associated
 // group has different legacy values. The historical fixture checks those
 // defaults alongside shared price rows and links; a current-store fixture then
@@ -89,7 +91,7 @@ func TestPricingConfigBillingSettingsRoundTrip(t *testing.T) {
 	// before completion.
 	t.Cleanup(func() { require.NoError(t, repo.Delete(ctx, config.ID)) })
 	require.True(t, config.LongContextPricingEnabled)
-	require.Equal(t, 0.5, config.BatchImageDiscountMultiplier)
+	require.Equal(t, 1.0, config.PeakRateMultiplier)
 	require.NotNil(t, config.WebSearchPricePerCall)
 	require.Zero(t, *config.WebSearchPricePerCall)
 	require.Equal(t, price, *config.ModelPricing[0].PerRequestPrice)

@@ -12,7 +12,6 @@ import (
 	postgres7 "github.com/TokenFlux/TokenRouter/internal/apikey/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/apikey/rediscache"
 	"github.com/TokenFlux/TokenRouter/internal/app/lifecycle"
-	postgres13 "github.com/TokenFlux/TokenRouter/internal/batchimage/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/billing/httpapi"
 	postgres3 "github.com/TokenFlux/TokenRouter/internal/billing/postgres"
 	rediscache2 "github.com/TokenFlux/TokenRouter/internal/billing/rediscache"
@@ -547,18 +546,9 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	grokSearchExecutor := provideGrokSearchExecutor(transportClient, runtimeReaders)
 	searchHandler := ProvideGatewaySearchHTTP(grokSearchExecutor, compatible, fundingAdmission, concurrencyService, apiKeyService, contentModerationService, usageRecordWorkerPool, cfg, emulator, appGatewayRequestActivity, gatewayCompletionRecorders)
 	publicUsageHandler := providePublicUsage(usageService, keyUsageStore, userService, store, calendar)
-	batchImageRepository := postgres13.NewBatchImageRepository(db)
-	batchImageQueue := provideBatchQueue(redisClient, cfg)
-	pricing := provideBatchPricing(priceResolver, groupRepository, pricingConfigService)
-	batchimageRegistry := provideBatchRegistry(cfg)
-	batchimagePublic := provideBatchPublic(modelAttributeService, batchImageRepository, providerStore, pricingConfigService, groupRepository, groupRateStore, batchImageQueue, pricing, funds, settlementStore, apiKeyAuthCacheInvalidator, cfg, batchimageRegistry)
-	batchImageDownloadLimiter := provideBatchDownloadLimiter(redisClient, cfg)
-	download := provideBatchDownload(batchImageRepository, providerStore, batchImageDownloadLimiter, cfg, batchimageRegistry)
-	cleanup := provideBatchCleanup(batchImageRepository, providerStore, cfg, batchimageRegistry)
-	batchImageHandler := provideBatchHTTP(batchimagePublic, download, cleanup, appTaskRequestActivity)
 	apiKeyAuthMiddleware := provideAPIKeyAuth(apiKeyService, subscriptionService, cfg)
 	routeMiddleware := provideGatewayRouteMiddleware(apiKeyAuthMiddleware, apiKeyService, subscriptionService, opsService, cfg, errorLogQueue, appMessageHTTPBindings, modelAttributeService, gatewayRuntimeSettings)
-	appGatewayRouteMount := provideGatewayRouteMount(countTokensHandler, geminiNativeHandler, openAITextHandler, openAITokensHandler, responsesWSHandler, modelsHandler, messagesHandler, mediaHandler, auxiliaryHandler, liveHandler, searchHandler, publicUsageHandler, batchImageHandler, routeMiddleware)
+	appGatewayRouteMount := provideGatewayRouteMount(countTokensHandler, geminiNativeHandler, openAITextHandler, openAITokensHandler, responsesWSHandler, modelsHandler, messagesHandler, mediaHandler, auxiliaryHandler, liveHandler, searchHandler, publicUsageHandler, routeMiddleware)
 	paymentHandler := providePaymentHTTP(runtime, configService, plans)
 	paymentWebhookHandler := providePaymentWebhookHTTP(runtime)
 	httpapiAdminHandler := providePaymentAdminHTTP(runtime, configService, plans, calendar)
@@ -607,10 +597,8 @@ func initializeApplication(ctx context.Context, cfg *config.Config, info BuildIn
 	opsIngressRejectAggregator := provideOpsIngress(opsRepository, opsService)
 	appOpsRuntimeReady := provideOpsRuntime(opsMetricsCollector, opsAggregationService, opsAlertEvaluatorService, opsCleanupService, opsScheduledReportService, opsSystemLogSink, opsService, opsIngressRejectAggregator, manager, dashboardAggregationService)
 	appQueuesRuntimeReady := provideQueuesRuntime(emailQueueService, eligibility, usageRecordWorkerPool, ollamaCloudUsageService, auditLogService, grokQuotaService, openAIQuotaService, manager, deferredService, contentModerationService)
-	appBatchCleanupRuntime := provideBatchCleanupRuntime(cleanup)
-	batchimageRuntime := provideBatchRuntime(service, batchImageRepository, providerStore, batchImageQueue, funds, usageLogRepository, pricing, apiKeyAuthCacheInvalidator, cfg, batchimageRegistry)
 	usageMonitor := provideUsageMonitor(providerStore, upstreamUsageService, cfg, leaderLock, db)
-	appJobsRuntimeReady := provideJobsRuntime(appBatchCleanupRuntime, batchimageRuntime, creativeWorkerRuntime, usageMonitor, manager)
+	appJobsRuntimeReady := provideJobsRuntime(creativeWorkerRuntime, usageMonitor, manager)
 	orderExpiry := providePaymentExpiry(runtime, leaderLock, db)
 	appCoreRuntimeReady := provideCoreRuntime(authCacheInvalidationWorker, snapshotService, usageCleanupService, usageExportService, idempotencyCleanupService, orderExpiry, tlsFingerprintCollectorService, manager, wheel, digestSessionStore, usageLogRepository, tasks, transportClient, appGatewayBillingRates)
 	appPluginRuntimeReady := providePluginRuntime(cfg, pluginManager, kv, catalogService, manager)

@@ -24,12 +24,12 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
-// A recording fixture can expose configured settings and cards for one
+// group_pricing_parity_test.go checks shared pricing-config card parity across
+// interval ladders, Fast multipliers, time-of-day modifiers, and platform
+// recorders. A recording fixture exposes configured settings and cards for one
 // selected group while keeping a base resolver for other lookups. Matching
 // settings are cloned, and an unmatched card can still use that resolver's
-// configuration. The helper makes group selection and card fallback visible
-// while production billing calculates interval amounts, service-tier factors,
-// cache-TTL inheritance, and public quotes at the selected billing instants.
+// configuration.
 
 // configuredPrices supplies one group's settings and cards with
 // optional base-resolver lookup.
@@ -67,10 +67,8 @@ func TestGroupPricingFastWithIntervalsAndTurnTime(t *testing.T) {
 		Status:         billing.StatusActive,
 		RateMultiplier: 0.5,
 	}, pricing.BillingSettings{
-		LongContextPricingEnabled:    true,
-		PeakRateMultiplier:           1,
-		BatchImageDiscountMultiplier: 0.5,
-		BatchImageHoldMultiplier:     0.6,
+		LongContextPricingEnabled: true,
+		PeakRateMultiplier:        1,
 	}, []routing.ModelPricingEntry{{
 		Models: []string{"gpt-5.6-sol"}, BillingMode: routing.BillingModeToken,
 		FastMultiplier: testPtrFloat64(3), MaxReasoningEffortMultiplier: testPtrFloat64(2),

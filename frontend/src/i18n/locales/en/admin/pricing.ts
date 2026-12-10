@@ -384,15 +384,12 @@ export default {
       title: 'Billing settings',
       defaultPrice: 'Empty uses default; 0 is free',
       invalidNumber: 'Prices and multipliers must be finite nonnegative numbers',
-      invalidHold: 'The hold multiplier cannot be lower than the discount multiplier',
       invalidPeak: 'Enter valid peak times; end must be after start on the same day',
       peak_rate_enabled: 'Peak multiplier (token billing only)',
       peak_start: 'Peak start',
       peak_end: 'Peak end',
       peak_rate_multiplier: 'Peak multiplier',
       long_context_pricing_enabled: 'Enable built-in long-context pricing',
-      batch_image_discount_multiplier: 'Batch image discount multiplier',
-      batch_image_hold_multiplier: 'Batch image hold multiplier',
       web_search_price_per_call: 'Codex web search (USD/call)',
       search_price_per_1k: 'Tool search (USD/1K calls)',
       audio_realtime_price_per_min: 'Realtime audio (USD/minute)',
@@ -407,7 +404,6 @@ export default {
       platforms: {
         general: 'General',
         openai: 'OpenAI / Codex',
-        gemini: 'Gemini / Vertex',
         grok: 'Grok / xAI',
         deepseek: 'DeepSeek',
       },
@@ -416,10 +412,6 @@ export default {
           'Apply built-in tiered pricing when input exceeds the model’s long-context threshold. Turning this off uses base prices; explicitly configured context intervals still apply.',
         peak_rate_enabled:
           'Apply an additional multiplier to token charges during the configured hours, using the server time zone. The end must be later than the start on the same day.',
-        batch_image_discount_multiplier:
-          'Applies to Gemini API and Vertex batch image jobs. Multiply the regular per-image price by this value for settlement; 0 is free.',
-        batch_image_hold_multiplier:
-          'Reserve the regular per-image price multiplied by this value on submission, then release the difference after completion. Must be at least the discount multiplier.',
         web_search_price_per_call: 'Per-call price for Codex web searches.',
         search_price_per_1k:
           'Applies to Grok web search, X search and related tools. Charges are prorated by actual calls and added to model charges.',

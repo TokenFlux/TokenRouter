@@ -54,7 +54,7 @@ TokenRouter 部署为一个 Go 后端进程和一个 Vue 前端实例，前后�
 - 网关异步记录边界：完成记录器（Recorder）的输入在请求期间固化为副本，异步任务只读副本，Gin Context 留在请求内。平台分派、部分结果和重试规则见[网关请求生命周期](gateway_request_lifecycle.md)。
 - 通知与站点边界：通知模块接收上游已确定好的事件（验证码和重置凭据由 `identity` 生成，余额与额度阈值由 `billing` 和 `provider` 判定）。公告、公开设置和页面权限归 `site`，`web` 读取其公开输出。各模块专题见[模块导航](backend_modules.md#module_topics)。
 - 纯计算与 I/O 分离：`protocol` 管报文与转换状态，`routing/capability` 与 `routing/modelmap` 管协议准入、转换与模型匹配，`billing/pricing` 只做查价算费，`modelcatalog` 管模型目录热更新。I/O 由调用方完成，平台别名和动态 Grok 默认值每次查价只取一次快照传入纯定价代码。
-- 模型隔离与事务协作：管理端 DTO、脱敏候选数据和执行目标（`provider.Record` + `AttemptRoute`）保持独立结构；配置更新只写配置字段，不覆盖独立消费与运行字段。资金结算以 `billing` 事务提交为准（用量记录、订单状态和通知均为旁证）；身份、团队、支付、创作台和批量图片等外层事务将资金或权益操作纳入同一数据库事务，退款的外部渠道调用位于两个短事务之间。
+- 模型隔离与事务协作：管理端 DTO、脱敏候选数据和执行目标（`provider.Record` + `AttemptRoute`）保持独立结构；配置更新只写配置字段，不覆盖独立消费与运行字段。资金结算以 `billing` 事务提交为准（用量记录、订单状态和通知均为旁证）；身份、团队、支付和创作台等外层事务将资金或权益操作纳入同一数据库事务，退款的外部渠道调用位于两个短事务之间。
 - 领域错误与依赖门禁：领域错误由所属模块定义，跨模块与 HTTP 映射传递原错误链并用 `errors.Is`/`errors.As` 判断（不可按文案新建同名错误）。包依赖受 `tools/architecture/` 的 arch-go 测试约束，见[依赖规则](../operations/development_workflow.md#backend_dependency_rules)。
 - MCP 管理边界：MCP 与普通管理 HTTP 共用业务 handler；全部管理路由挂载后校验操作目录，目录不完整时中止启动。内部请求通过私有 context 携带来源身份，进入管理链重新核对权限，见 [MCP 管理接口](../interfaces/mcp_management.md)。
 
@@ -133,7 +133,6 @@ SIGINT、SIGTERM、监听失败和 Linux 手动重启共用同一关闭流程。
 | Redis | 缓存、限流、并发槽、会话和粘性、任务锁、调度快照、队列、缓存失效通知，以及少数带 TTL 的短期任务 | 按功能决定：安全入口 fail-close 拒请求，调度按设计回源，缓存可重建，在途短期任务可能丢失 |
 | 本地数据目录 | 定价快照、日志、短期用量导出 CSV、前端覆盖文件和部分部署配置 | 归属当前部署，升级需保留；容器部署须挂载持久卷并纳入备份 |
 | S3 兼容存储 | 备份等可选大对象 | 备份客户端按运行时设置构造，改凭据立即生效；对象可用性需与数据库元数据同步管理 |
-| Google Cloud Storage | Vertex 批量图片的输入、输出和中间 JSONL | 由 Vertex 批量图片 provider 按作业前缀管理，内部 URI 对 API 用户隐藏 |
 | 创作台临时数据 | Redis 键 `creative:payload:`、`creative:input:`、`creative:mask:`、`creative:output:`（默认 TTL 30 分钟）和 `creative:queue:*`；PostgreSQL 表 `creative_runs`、`creative_run_outputs`、`creative_run_outbox` | 素材和 prompt 明文只存 Redis，不在数据库备份中；临时输出过期无法恢复并标 `result_lost`；客户端确认先写元数据再删输出键，删除失败由 reconciler 补做 |
 | 上游供应商 | 模型推理、OAuth、配额和供应商侧任务 | 由平台适配器、提供商状态和故障转移处理，瞬时错误记为瞬时状态 |
 

@@ -30,8 +30,28 @@ type ImageThinkingConfig struct {
 
 // ImageGenerateRequest is the creative workspace generateContent request body.
 type ImageGenerateRequest struct {
-	Contents         []BatchContent        `json:"contents"`         // prompt and image parts
+	Contents         []ImageContent        `json:"contents"`         // prompt and image parts
 	GenerationConfig ImageGenerationConfig `json:"generationConfig"` // creative generation settings
+}
+
+// ImageContent holds the ordered prompt and reference-image parts for one
+// creative generateContent request item.
+type ImageContent struct {
+	Parts []ImagePart `json:"parts"` // ordered input parts
+}
+
+// ImagePart represents either generation prompt text or inline reference-image
+// bytes in a creative generateContent request.
+type ImagePart struct {
+	Text       string           `json:"text,omitempty"`       // generation prompt text
+	InlineData *ImageInlineData `json:"inlineData,omitempty"` // inline reference image bytes
+}
+
+// ImageInlineData holds MIME-identified base64 image bytes encoded in a
+// creative generateContent request part.
+type ImageInlineData struct {
+	MimeType string `json:"mimeType"` // image MIME type
+	Data     string `json:"data"`     // base64-encoded image bytes
 }
 
 // NativeIsGeminiInlineImageMIMEType reports whether mimeType exactly matches

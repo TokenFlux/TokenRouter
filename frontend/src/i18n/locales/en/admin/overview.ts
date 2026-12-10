@@ -706,7 +706,6 @@ export default {
       identity: 'Basic information',
       scheduling: 'Scheduling & recovery',
       imageCapabilities: 'Image capabilities',
-      batchPricing: 'Batch image billing',
     },
     title: 'Group Management',
     description: 'Manage API key groups and rate multipliers',
@@ -1037,10 +1036,6 @@ export default {
     },
     imagePricing: {
       allowImageGeneration: 'Allow image generation for this group',
-      batchDiscountMultiplier: 'Batch image discount',
-      batchHoldMultiplier: 'Batch hold price ratio',
-      batchSectionHint:
-        'Batch image settings only apply to batch jobs: settlement applies the batch discount, and the upfront hold is normal image price × batch hold price ratio. Reference images also create upstream input-token usage, so a batch image discount above 0.5 is recommended.',
     },
     explicitPricing: {
       title: 'Grok Search & Voice Pricing',

@@ -107,18 +107,12 @@ func (Group) Fields() []ent.Field {
 			Default("").
 			Comment("Brand displayed in the model marketplace"),
 
-		// allow_image_generation and allow_batch_image_generation are persisted
-		// compatibility mirrors. NormalizeGroupProtocolPolicy derives them from
-		// allowed_protocols so existing task and pricing consumers observe the
-		// configured image and batch entry points.
-		// Derived image-entry permission.
+		// allow_image_generation is a persisted compatibility mirror derived by
+		// NormalizeGroupProtocolPolicy from allowed_protocols so existing task and
+		// pricing consumers observe the configured image entry points.
 		field.Bool("allow_image_generation").
 			Default(false).
 			Comment("Allows image generation in this group"),
-		// Derived batch-entry permission.
-		field.Bool("allow_batch_image_generation").
-			Default(false).
-			Comment("Allows batch image generation in this group"),
 
 		// routing_policy stores group model mappings, allowlists, and feature
 		// settings as JSON. Runtime interpretation uses the group policy rules;

@@ -41,7 +41,7 @@
 - 正常请求的性能保存在 `usage_logs.timings` 并按尝试编号关联展示；无 usage 的鉴权/准入/连接失败将阶段计时写入 `failure_timings`。
 - 经过跨协议转换、客户端工具降级或 `trc1:` 信封重放的尝试在 `attempts[*].protocol_conversion` 记录有界转换模式、协议对、方言与分类损失计数（含未产出 `usage_logs` 的失败尝试与预检计数，详见[信息丢失上报](../architecture/protocol_conversion.md#loss_accounting)）。
 - `usage_write_state` 区分待写入、确认写入、确认未写入、跳过与结果未知，写入自身异常属于诊断，不改写请求的失败或取消终态。
-- `running` 表示尚未落终态（执行中或异常退出中断）；创作台与批量图片详情直接联查任务表状态；Grok 视频轮询在计费认领前按 `done`/`failed`/`expired`/取消同步摘要终态。
+- `running` 表示尚未落终态（执行中或异常退出中断）；创作台详情直接联查任务表状态；Grok 视频轮询在计费认领前按 `done`/`failed`/`expired`/取消同步摘要终态。
 
 ### 批写参数、失败退避与留存
 

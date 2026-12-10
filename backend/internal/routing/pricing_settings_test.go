@@ -85,18 +85,18 @@ func TestSharedBillingSettingsCRUDAndCache(t *testing.T) {
 
 // TestBillingSettingsValidateMergedInput applies partial patches to default
 // or previously changed settings. It checks merged peak-window validation,
-// discount versus hold ordering, acceptance of zero peak cost, and rejection
-// of a negative optional price.
+// acceptance of zero peak cost, and rejection of negative multipliers or
+// optional prices.
 func TestBillingSettingsValidateMergedInput(t *testing.T) {
 	s := pricing.DefaultBillingSettings()
 	enabled, start, end := true, "14:00", "18:00"
-	peak, discount, hold := 0.0, 0.8, 0.9
-	require.NoError(t, (BillingSettingsPatch{PeakRateEnabled: &enabled, PeakStart: &start, PeakEnd: &end, PeakRateMultiplier: &peak, BatchImageDiscountMultiplier: &discount, BatchImageHoldMultiplier: &hold}).Apply(&s))
+	peak := 0.0
+	require.NoError(t, (BillingSettingsPatch{PeakRateEnabled: &enabled, PeakStart: &start, PeakEnd: &end, PeakRateMultiplier: &peak}).Apply(&s))
 	badEnd := "13:00"
 	require.Error(t, (BillingSettingsPatch{PeakEnd: &badEnd}).Apply(&s))
 	s = pricing.DefaultBillingSettings()
-	require.Error(t, (BillingSettingsPatch{BatchImageDiscountMultiplier: &discount}).Apply(&s))
 	negative := -1.0
+	require.Error(t, (BillingSettingsPatch{PeakRateMultiplier: &negative}).Apply(&s))
 	require.Error(t, (BillingSettingsPatch{SearchPricePer1k: PriceUpdate{Set: true, Value: &negative}}).Apply(&s))
 }
 

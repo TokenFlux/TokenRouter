@@ -11,7 +11,7 @@ import (
 // operation prices use pointers so omitted values can inherit catalog defaults
 // while zero denotes free usage.
 //
-// DefaultBillingSettings supplies long-context and batch-image policy defaults,
+// DefaultBillingSettings supplies long-context and peak-rate policy defaults,
 // and Clone detaches the optional operation amounts from cached settings.
 // PeakMultiplierAt accepts one nonwrapping [start,end) window, with invalid or
 // inactive windows producing one. It returns the configured peak multiplier
@@ -47,10 +47,6 @@ type BillingSettings struct {
 	// because they are card prices.
 	// built-in context-pricing selection flag
 	LongContextPricingEnabled bool `json:"long_context_pricing_enabled"`
-	// batch-image estimated cost discount factor
-	BatchImageDiscountMultiplier float64 `json:"batch_image_discount_multiplier"`
-	// batch-image reservation scaling factor
-	BatchImageHoldMultiplier float64 `json:"batch_image_hold_multiplier"`
 	// USD per web-search call
 	WebSearchPricePerCall *float64 `json:"web_search_price_per_call"`
 	// USD per thousand search calls
@@ -77,15 +73,12 @@ type BillingSettings struct {
 }
 
 // DefaultBillingSettings returns policy values for an unconfigured billing
-// group. Long-context pricing is enabled, peak-rate pricing is disabled, and
-// batch-image discount and hold factors are 0.5 and 0.6. Optional operation
-// prices remain absent.
+// group. Long-context pricing is enabled and peak-rate pricing is disabled.
+// Optional operation prices remain absent.
 func DefaultBillingSettings() BillingSettings {
 	return BillingSettings{
-		PeakRateMultiplier:           1,
-		LongContextPricingEnabled:    true,
-		BatchImageDiscountMultiplier: 0.5,
-		BatchImageHoldMultiplier:     0.6,
+		PeakRateMultiplier:        1,
+		LongContextPricingEnabled: true,
 	}
 }
 

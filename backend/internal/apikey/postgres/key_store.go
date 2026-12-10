@@ -492,7 +492,6 @@ func (r *KeyStore) GetByKeyForAuth(ctx context.Context, key string) (*keycore.AP
 				group.FieldStatus,
 				group.FieldRateMultiplier,
 				group.FieldAllowImageGeneration,
-				group.FieldAllowBatchImageGeneration,
 				group.FieldRoutingPolicy,
 				group.FieldClaudeCodeOnly,
 				group.FieldClaudeCodeAllowedClients,

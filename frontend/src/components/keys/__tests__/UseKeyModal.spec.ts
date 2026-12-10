@@ -102,7 +102,7 @@ describe('按客户端能力配置 Key', () => {
   // A group exposes only a media protocol rather than text client capabilities. The test
   // protects the explanatory empty state and absence of generated text configuration.
   it('仅媒体入口不提供文本客户端配置', () => {
-    const wrapper = create({ ...mixedGroup, allowed_protocols: ['image_batches'] })
+    const wrapper = create({ ...mixedGroup, allowed_protocols: ['openai_images_generations'] })
     expect(wrapper.find('[data-testid="no-text-protocols"]').exists()).toBe(true)
     expect(wrapper.find('pre').exists()).toBe(false)
   })

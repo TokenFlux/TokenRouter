@@ -62,7 +62,7 @@ API Key 上游用量查询摘要（详情见 [API Key 上游用量查询](upstre
 <a id="public_gateway_protocols"></a>
 ## 公开网关协议
 
-27 个客户端入口由分组 `allowed_protocols` 控制，另 3 个上游专用项仅配置在提供商侧，完整目录见[统一协议能力](protocol_capabilities.md#protocol_catalog)。原生协议优先，其次按分组自动模式或有序 `protocol_fallbacks` 做单步转换（空数组仅走原生）。HTTP 与 SSE 共用一项，Responses WebSocket 独立。
+26 个客户端入口由分组 `allowed_protocols` 控制，另 1 个上游专用项仅配置在提供商侧，完整目录见[统一协议能力](protocol_capabilities.md#protocol_catalog)。原生协议优先，其次按分组自动模式或有序 `protocol_fallbacks` 做单步转换（空数组仅走原生）。HTTP 与 SSE 共用一项，Responses WebSocket 独立。
 
 | 协议族或入口 | 支持情况 | 参考文档 |
 | --- | --- | --- |
@@ -76,7 +76,6 @@ API Key 上游用量查询摘要（详情见 [API Key 上游用量查询](upstre
 | Alpha Search（`/v1/alpha/search`） | OpenAI 与 DeepSeek API Key 均支持；OpenAI 走 `web_search_price_per_call`，DeepSeek 按实际 Search/Fetch 次数折算 | [OpenAI 上游](openai_upstream.md)、[路由与计费](../domains/routing_and_billing.md#deepseek_tools_pricing) |
 | DeepSeek 独立工具（`/v1/tools/{search,fetch,ocr,tts,asr}`） | 仅 DeepSeek API Key；无 `model` 参数，复合 Key 直接拒绝；Search/Fetch 按有效调用次数、OCR 按千页、TTS 按万字符、ASR 按小时计费 | [路由与结算](../domains/routing_and_billing.md#deepseek_tools_pricing) |
 | 同步图片生成与编辑 | 仅 OpenAI 与 Grok | [OpenAI 上游](openai_upstream.md)、[Grok 上游](grok_upstream.md) |
-| 批量图片作业 | 仅 Gemini API 与 Vertex | [批量图片作业](../domains/batch_image_jobs.md) |
 | 视频生成/编辑/扩展/下载 | 新任务仅 Grok；复合 Key 可凭任务绑定查已有任务 | [Grok 上游](grok_upstream.md) |
 | Gemini v1beta（`/v1beta/models/*`） | 除 Jev 外 11 个文本平台支持（Gemini、Antigravity 与 OpenCode 原生，其余平台按分组策略单步转换）；`:countTokens` 在 Anthropic（非 Bedrock）与 OpenAI 走上游计数、兼容平台走本地估算、Bedrock 与 Qoder 返回 404；模型列表 GET 不受开关限制 | [Gemini 上游](gemini_upstream.md)、[Antigravity 上游](antigravity_upstream.md) |
 | Antigravity 专用（`/antigravity/*`） | 在当前分组内额外限定 Antigravity 提供商 | [Antigravity 上游](antigravity_upstream.md) |

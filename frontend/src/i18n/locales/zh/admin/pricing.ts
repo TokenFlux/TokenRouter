@@ -354,15 +354,12 @@ export default {
       title: '计费设置',
       defaultPrice: '留空使用默认价，0 表示免费',
       invalidNumber: '价格和倍率必须是非负有效数字',
-      invalidHold: '批量图片预扣倍率不能低于折扣倍率',
       invalidPeak: '请填写有效的高峰时间，结束时间必须晚于开始时间，不支持跨天',
       peak_rate_enabled: '高峰时段倍率（仅 token 计费）',
       peak_start: '高峰开始时间',
       peak_end: '高峰结束时间',
       peak_rate_multiplier: '高峰倍率',
       long_context_pricing_enabled: '启用内置长上下文定价',
-      batch_image_discount_multiplier: '批量图片折扣倍率',
-      batch_image_hold_multiplier: '批量图片预扣倍率',
       web_search_price_per_call: 'Codex 网页搜索（美元/次）',
       search_price_per_1k: '工具搜索（美元/千次）',
       audio_realtime_price_per_min: '实时语音（美元/分钟）',
@@ -377,7 +374,6 @@ export default {
       platforms: {
         general: '通用',
         openai: 'OpenAI / Codex',
-        gemini: 'Gemini / Vertex',
         grok: 'Grok / xAI',
         deepseek: 'DeepSeek',
       },
@@ -386,10 +382,6 @@ export default {
           '输入超过模型的长上下文阈值时，按内置阶梯价格计费。关闭后使用基础价；手动配置的上下文区间仍然生效。',
         peak_rate_enabled:
           '在设定时段内，额外叠加高峰倍率，仅影响 token 费用。按服务器时区计算，结束时间必须晚于开始时间，不支持跨天。',
-        batch_image_discount_multiplier:
-          '适用于 Gemini API 和 Vertex 批量图片任务。按普通图片单价乘以此倍率结算，0 表示免费。',
-        batch_image_hold_multiplier:
-          '提交批量任务时，按普通图片单价乘以此倍率预扣，完成后释放差额。不能低于折扣倍率。',
         web_search_price_per_call: '用于 Codex 网页搜索的按次计费，每次搜索按此单价计算。',
         search_price_per_1k:
           '用于 Grok 网页搜索、X 搜索等工具调用，按实际次数折算，并附加到模型费用中。',

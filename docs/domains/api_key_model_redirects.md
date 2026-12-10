@@ -73,7 +73,7 @@ API Key 查询与列表响应会返回完整的 `model_mapping` 对象。
 
 ## 请求与响应
 
-重定向发生在 API Key 鉴权和复合 Key 选组之后、分组与提供商映射之前。JSON、multipart、Gemini URL、Responses 工具模型、异步媒体、批量图片、WebSocket 每轮模型及 Live `session.model` 使用相同规则。
+重定向发生在 API Key 鉴权和复合 Key 选组之后、分组与提供商映射之前。JSON、multipart、Gemini URL、Responses 工具模型、异步媒体、WebSocket 每轮模型及 Live `session.model` 使用相同规则。
 
 客户端响应中的协议模型元数据会恢复为原始别名。正文中的同名文本不会被替换。用量记录中：
 
@@ -92,7 +92,7 @@ API Key 查询与列表响应会返回完整的 `model_mapping` 对象。
 <a id="model_list_projection"></a>
 ## 模型列表
 
-`/v1/models`、`/models`、Gemini、Antigravity 与批量图片模型列表展示原本可请求的模型，再追加那些目标当前可以请求的精确别名。
+`/v1/models`、`/models`、Gemini 与 Antigravity 模型列表展示原本可请求的模型，再追加那些目标当前可以请求的精确别名。
 
 - `codex-auto-review -> gpt-5.6-luna` 会同时展示 `gpt-5.6-luna` 和 `codex-auto-review`。
 - 目标当前不可请求时不展示别名。

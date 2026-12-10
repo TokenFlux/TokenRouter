@@ -83,9 +83,8 @@ describe('通用分组协议', () => {
     const sanitized = sanitizeGroupProtocolFallbacks({
       anthropic_messages: ['openai_responses'],
       qoder_chat: ['openai_responses'],
-      vertex_batch_prediction: [],
-      gemini_batch_generate_content: ['openai_responses'],
-    })
+      retired_source: [],
+    } as unknown as Parameters<typeof sanitizeGroupProtocolFallbacks>[0])
     expect(sanitized).toEqual({ anthropic_messages: ['openai_responses'] })
   })
   /**

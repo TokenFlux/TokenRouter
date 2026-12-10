@@ -68,7 +68,7 @@ Visit the service officially operated by TokenFlux at [tokenflux.com](https://to
 | Gemini | `POST /v1beta/models/{model}:generateContent`, `POST /v1beta/models/{model}:streamGenerateContent` |
 | WebSocket | `GET /v1/responses`, `GET /v1/realtime` |
 | Embeddings | `POST /v1/embeddings` |
-| Images | `/v1/images/generations`, `/v1/images/edits`, `/v1/images/batches` |
+| Images | `/v1/images/generations`, `/v1/images/edits` |
 | Video | `/v1/videos/generations`, `/v1/videos/edits`, `/v1/videos/extensions` |
 | Voice | `/v1/tts`, `/v1/stt`, `/v1/custom-voices` |
 | Search | `/v1/web_search`, `/v1/x_search`, `/v1/alpha/search` |

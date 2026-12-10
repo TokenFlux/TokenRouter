@@ -30,12 +30,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/team"
 )
 
-// Gateway authorization combines credential lookup with group, funding, and
-// consumption eligibility while preserving the endpoint's error format. These
-// scenarios cross gateway/httpapi/authorization.go,
-// apikey/httpapi/authenticate.go, and ingress_reject.go with controlled key and
-// subscription repositories, then inspect status, billing context, ownership,
-// and admission markers.
+// api_key_authorization_scenario_test.go verifies gateway credential lookup,
+// group and funding eligibility, and protocol-specific error responses across
+// gateway/httpapi/authorization.go, apikey/httpapi/authenticate.go, and
+// ingress_reject.go with controlled key and subscription repositories.
 //
 // Credential syntax and invalid-auth abuse checks are distinguished from
 // repository failures so an operational error does not become an expected
@@ -1138,9 +1136,9 @@ func TestTeamAPIKeyErrorsHaveStableGatewayStatus(t *testing.T) {
 }
 
 // TestTeamMemberLimitsSkipNonConsumingRequests classifies usage, model listing,
-// batch management, and token counting methods and paths. The represented reads
-// and controls qualify, while generation, submission, and the removed billing
-// path do not.
+// video status reading, and token counting methods and paths. The represented
+// reads qualify, while generation, retired batch submission, and the removed
+// billing path do not.
 func TestTeamMemberLimitsSkipNonConsumingRequests(t *testing.T) {
 	tests := []struct {
 		method string // request HTTP method
@@ -1148,11 +1146,8 @@ func TestTeamMemberLimitsSkipNonConsumingRequests(t *testing.T) {
 	}{
 		{method: http.MethodGet, path: "/v1/usage"},
 		{method: http.MethodGet, path: "/v1/models"},
-		{method: http.MethodGet, path: "/v1/images/batches"},
-		{method: http.MethodGet, path: "/v1/images/batches/test"},
-		{method: http.MethodDelete, path: "/v1/images/batches/test"},
-		{method: http.MethodDelete, path: "/v1/images/batches/test/outputs"},
-		{method: http.MethodPost, path: "/v1/images/batches/test/cancel"},
+		{method: http.MethodGet, path: "/v1/videos/video-1"},
+		{method: http.MethodGet, path: "/v1/videos/video-1/content"},
 		{method: http.MethodPost, path: "/v1/messages/count_tokens"},
 	}
 	for _, test := range tests {
@@ -3234,13 +3229,13 @@ func TestAPIKeyAuthQuotaErrorKeepsLegacyFormatOutsideResponses(t *testing.T) {
 	requireAPIKeyAuthError(t, w, "API_KEY_QUOTA_EXHAUSTED", "The API key quota has been exhausted.")
 }
 
-// TestAPIKeyAuthAllowsBatchManagementAfterQuotaExhaustion uses an exhausted key
-// and empty wallet to manage existing batches. Listing, reading, cancellation,
-// and deletion requests reach their successful fixture endpoints.
-func TestAPIKeyAuthAllowsBatchManagementAfterQuotaExhaustion(t *testing.T) {
+// TestAPIKeyAuthAllowsUsageReadsAfterQuotaExhaustion uses an exhausted key and
+// empty wallet to query usage endpoints. Both standard and Antigravity usage
+// lookups reach their successful fixture endpoints.
+func TestAPIKeyAuthAllowsUsageReadsAfterQuotaExhaustion(t *testing.T) {
 	user := &identity.User{ID: 11, Role: identity.RoleUser, Status: billingcore.StatusActive, Balance: 0}
 	apiKey := &apikey.APIKey{
-		ID: 106, UserID: user.ID, Key: "batch-management-exhausted", Status: apikey.StatusAPIKeyQuotaExhausted,
+		ID: 106, UserID: user.ID, Key: "usage-read-exhausted", Status: apikey.StatusAPIKeyQuotaExhausted,
 		User: user, Quota: 1, QuotaUsed: 1,
 	}
 	apiKeyRepo := &stubApiKeyRepo{getByKey: func(ctx context.Context, key string) (*apikey.APIKey, error) {
@@ -3259,10 +3254,8 @@ func TestAPIKeyAuthAllowsBatchManagementAfterQuotaExhaustion(t *testing.T) {
 		method string // request HTTP method
 		path   string // request path under test
 	}{
-		{method: http.MethodGet, path: "/v1/images/batches"},
-		{method: http.MethodGet, path: "/v1/images/batches/batch-1"},
-		{method: http.MethodPost, path: "/v1/images/batches/batch-1/cancel"},
-		{method: http.MethodDelete, path: "/v1/images/batches/batch-1"},
+		{method: http.MethodGet, path: "/v1/usage"},
+		{method: http.MethodGet, path: "/antigravity/v1/usage"},
 	}
 	for _, request := range requests {
 		response := httptest.NewRecorder()
@@ -3274,8 +3267,8 @@ func TestAPIKeyAuthAllowsBatchManagementAfterQuotaExhaustion(t *testing.T) {
 }
 
 // TestAPIKeyAuthCompositeModelListStillChecksQuota supplies an exhausted
-// composite key to ordinary and batch model lists. Both return the standard
-// key-quota rejection despite requiring no single selected request model.
+// composite key to the model list endpoint. It returns the standard key-quota
+// rejection despite requiring no single selected request model.
 func TestAPIKeyAuthCompositeModelListStillChecksQuota(t *testing.T) {
 	user := &identity.User{ID: 11, Role: identity.RoleUser, Status: billingcore.StatusActive, Balance: 10}
 	group := &routing.Group{ID: 9, Status: billingcore.StatusActive, Hydrated: true}
@@ -3294,15 +3287,13 @@ func TestAPIKeyAuthCompositeModelListStillChecksQuota(t *testing.T) {
 	cfg := &config.Config{}
 	router := newAuthTestRouter(testkit.NewService(repo, nil, nil, nil, nil, nil, cfg), nil, cfg)
 
-	for _, path := range []string{"/v1/models", "/v1/images/batches/models"} {
-		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, path, nil)
-		req.Header.Set("x-api-key", apiKey.Key)
-		router.ServeHTTP(w, req)
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	req.Header.Set("x-api-key", apiKey.Key)
+	router.ServeHTTP(w, req)
 
-		require.Equal(t, http.StatusTooManyRequests, w.Code, path)
-		requireAPIKeyAuthError(t, w, "API_KEY_QUOTA_EXHAUSTED", "The API key quota has been exhausted.")
-	}
+	require.Equal(t, http.StatusTooManyRequests, w.Code)
+	requireAPIKeyAuthError(t, w, "API_KEY_QUOTA_EXHAUSTED", "The API key quota has been exhausted.")
 }
 
 // TestAPIKeyAuthInvalidAbuseReturns429BeforeRepository combines absent,
@@ -3810,12 +3801,7 @@ func newAuthTestRouter(apiKeyService *apikey.APIKeyService, subscriptionService 
 	router.GET("/v1/usage", ok)
 	router.GET("/antigravity/v1/usage", ok)
 	router.GET("/v1/models", ok)
-	router.GET("/v1/images/batches/models", ok)
 	router.GET("/v1/sub2api/billing", ok)
-	router.GET("/v1/images/batches", ok)
-	router.GET("/v1/images/batches/:id", ok)
-	router.POST("/v1/images/batches/:id/cancel", ok)
-	router.DELETE("/v1/images/batches/:id", ok)
 	return router
 }
 

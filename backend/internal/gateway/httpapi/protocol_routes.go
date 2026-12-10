@@ -26,7 +26,6 @@ const (
 	ProtocolEmbeddings            = protocol.ProtocolEmbeddings            // embedding request protocol
 	ProtocolImagesGenerations     = protocol.ProtocolImagesGenerations     // image generation request protocol
 	ProtocolImagesEdits           = protocol.ProtocolImagesEdits           // image editing request protocol
-	ProtocolImageBatches          = protocol.ProtocolImageBatches          // persistent image job protocol
 	ProtocolVideosGenerations     = protocol.ProtocolVideosGenerations     // video generation request protocol
 	ProtocolVideosEdits           = protocol.ProtocolVideosEdits           // video editing request protocol
 	ProtocolVideosExtensions      = protocol.ProtocolVideosExtensions      // video extension request protocol
@@ -46,8 +45,6 @@ const (
 	ProtocolWebSearch             = protocol.ProtocolWebSearch             // Web search request protocol
 	ProtocolXSearch               = protocol.ProtocolXSearch               // X search request protocol
 	ProtocolQoderChat             = protocol.ProtocolQoderChat             // Qoder upstream chat protocol
-	ProtocolGeminiBatch           = protocol.ProtocolGeminiBatch           // Gemini upstream batch protocol
-	ProtocolVertexBatch           = protocol.ProtocolVertexBatch           // Vertex upstream batch protocol
 )
 
 // protocolEndpoints combines display-only entries with normalized extended
@@ -61,7 +58,6 @@ var protocolEndpoints = []ProtocolEndpoint{
 	httpProtocol(ProtocolEmbeddings, ProtocolRoute{Method: http.MethodPost, Path: "/embeddings"}),
 	httpProtocol(ProtocolImagesGenerations, ProtocolRoute{Method: http.MethodPost, Path: "/images/generations"}),
 	httpProtocol(ProtocolImagesEdits, ProtocolRoute{Method: http.MethodPost, Path: "/images/edits"}),
-	httpProtocol(ProtocolImageBatches, ProtocolRoute{Method: http.MethodPost, Path: "/images/batches"}),
 	httpProtocol(ProtocolVideosGenerations, ProtocolRoute{Method: http.MethodPost, Path: "/videos/generations"}, ProtocolRoute{Method: http.MethodPost, Path: "/videos"}),
 	httpProtocol(ProtocolVideosEdits, ProtocolRoute{Method: http.MethodPost, Path: "/videos/edits"}),
 	httpProtocol(ProtocolVideosExtensions, ProtocolRoute{Method: http.MethodPost, Path: "/videos/extensions"}),
@@ -81,8 +77,6 @@ var protocolEndpoints = []ProtocolEndpoint{
 	httpProtocol(ProtocolWebSearch, ProtocolRoute{Method: http.MethodPost, Path: "/web_search"}),
 	httpProtocol(ProtocolXSearch, ProtocolRoute{Method: http.MethodPost, Path: "/x_search"}),
 	{ID: ProtocolQoderChat, Endpoint: "agent_chat_generation (SSE)"},
-	{ID: ProtocolGeminiBatch, Endpoint: "POST /v1beta/models/{model}:batchGenerateContent"},
-	{ID: ProtocolVertexBatch, Endpoint: "POST /v1/projects/{project}/locations/{location}/batchPredictionJobs"},
 }
 
 // ProtocolID identifies a protocol in the shared catalogue.

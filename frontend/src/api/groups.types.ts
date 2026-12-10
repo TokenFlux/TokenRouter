@@ -129,10 +129,7 @@ export interface Group {
   is_exclusive: boolean // Exclusive group access.
   session_isolation_enabled: boolean // Group session isolation.
   status: 'active' | 'inactive' // Current lifecycle state.
-
-  // Image generation permissions.
   allow_image_generation: boolean // Image generation permission.
-  allow_batch_image_generation: boolean // Batch image permission.
 
   // Claude Code client restrictions.
   claude_code_only: boolean // Claude Code admission restriction.
@@ -285,7 +282,6 @@ export interface CreateGroupRequest {
   routing_policy?: GroupRoutingPolicy // Group model routing policy.
 
   allow_image_generation?: boolean // Image generation permission.
-  allow_batch_image_generation?: boolean // Batch image permission.
 
   claude_code_only?: boolean // Claude Code admission restriction.
   claude_code_allowed_clients?: ClaudeCodeClientType[] // Permitted official Claude Code surfaces.
@@ -345,7 +341,6 @@ export interface UpdateGroupRequest {
   routing_policy?: GroupRoutingPolicy // Group model routing policy.
 
   allow_image_generation?: boolean // Image generation permission.
-  allow_batch_image_generation?: boolean // Batch image permission.
 
   claude_code_only?: boolean // Claude Code admission restriction.
   claude_code_allowed_clients?: ClaudeCodeClientType[] // Permitted official Claude Code surfaces.

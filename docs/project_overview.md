@@ -37,7 +37,7 @@ TokenRouter 按单实例部署：一个后端进程和一个前端实例，前�
 | Vue 3 前端 | 用户和管理员控制台、公开页面和首次设置界面 | Vite 构建；发布构建可以嵌入 Go 二进制，开发时可以单独运行 |
 | PostgreSQL | 用户、路由、订单、订阅、用量、任务、运行设置和审计等主数据 | 由 Ent schema、手写 repository 和前向 SQL 迁移维护 |
 | Redis | 缓存、限流、并发计数、会话和粘性状态、任务锁、队列和缓存失效通知 | 运行依赖；业务数据以 PostgreSQL 为准。Redis 故障时，部分功能按安全要求关闭或降级 |
-| 对象或文件存储 | 批量图片、备份等大对象 | 按功能使用本地数据目录、S3 兼容存储或供应商的对象存储；生命周期见各专题文档 |
+| 对象或文件存储 | 数据库备份与导出文件等大对象 | 按功能使用本地数据目录或 S3 兼容存储；生命周期见各专题文档 |
 | 外部上游 | Anthropic、OpenAI、Gemini、Grok、Qoder 等模型服务 | 经平台适配器访问；可调度范围由提供商能力、代理、价格配置和分组共同决定 |
 
 Go 模块路径是 `github.com/TokenFlux/TokenRouter`。后端 Go 版本以 `backend/go.mod` 为准。前端使用 Vue 3、TypeScript、Vite、Pinia 和 pnpm，Node 版本在 CI workflow 中固定。README 徽章和旧手册里的版本号仅供展示，实际版本以 manifest 和 CI 为准。

@@ -44,9 +44,9 @@ type RouteEndpoints struct {
 
 // RegisterGatewayRoutes installs gateway endpoint families with ordered
 // middleware and aliases. Assembly provides required handlers, authentication,
-// request limits and batch registration before serving requests. The root group
-// fixes English protocol error language, and optional model attributes precede
-// route admission.
+// and request limits before serving requests. The root group fixes English
+// protocol error language, and optional model attributes precede route
+// admission.
 //
 // Shared aliases retain the same client protocol controls and provider
 // execution entry. Responses wildcard suffixes validate before their terminal
@@ -55,7 +55,7 @@ type RouteEndpoints struct {
 // path segment. Antigravity families install a forced platform before
 // authentication and retain it through their selected-group execution.
 // @project-doc docs/architecture/gateway_request_lifecycle.md#gateway_pipeline
-func RegisterGatewayRoutes(engine *gin.Engine, endpoints RouteEndpoints, options RouteMiddleware, registerBatchImages func(*gin.RouterGroup)) {
+func RegisterGatewayRoutes(engine *gin.Engine, endpoints RouteEndpoints, options RouteMiddleware) {
 	// Install protocol language before admission middleware writes errors, so
 	// credential and handler failures use the gateway's fixed English response language.
 	r := engine.Group("", func(c *gin.Context) {
@@ -184,7 +184,6 @@ func RegisterGatewayRoutes(engine *gin.Engine, endpoints RouteEndpoints, options
 		gateway.POST("/embeddings", textBodyLimit, func(c *gin.Context) { auxiliaryHTTP.Embeddings(c) })
 		gateway.POST("/images/generations", imagesHandler)
 		gateway.POST("/images/edits", imagesHandler)
-		registerBatchImages(gateway)
 
 		// OpenAI-compatible clients can create video tasks through /videos; the Grok forwarder
 		// maps this alias to xAI's /videos/generations endpoint.

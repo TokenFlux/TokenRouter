@@ -12,8 +12,6 @@ import (
 	dbent "github.com/TokenFlux/TokenRouter/ent"
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/app/lifecycle"
-	"github.com/TokenFlux/TokenRouter/internal/batchimage"
-	batchpostgres "github.com/TokenFlux/TokenRouter/internal/batchimage/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	billingpostgres "github.com/TokenFlux/TokenRouter/internal/billing/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
@@ -74,16 +72,13 @@ func provideBillingSubscriptions(groups *routingpostgres.GroupStore, repo billin
 }
 
 // provideSettlementStore binds funds persistence and task participants to the
-// application SQL pool. Creative and batch-image participants receive the
-// transaction selected by SettlementStore, while provider quota changes use the
-// same transactional outbox callback.
+// application SQL pool. Creative task participants receive the transaction
+// selected by SettlementStore, while provider quota changes use the same
+// transactional outbox callback.
 func provideSettlementStore(db *sql.DB, calendar timezone.Calendar) *billingpostgres.SettlementStore {
 	return billingpostgres.NewSettlementStore(db, calendar, schedulerpostgres.EnqueueProviderQuotaChangedInTx, billingpostgres.TaskProjectionFactories{
 		creative.FundingScope: func(tx *sql.Tx, ref billing.TaskReference) billingpostgres.TaskProjection {
 			return creativepostgres.NewFundingParticipant(tx, ref.ID)
-		},
-		batchimage.FundingScope: func(tx *sql.Tx, ref billing.TaskReference) billingpostgres.TaskProjection {
-			return batchpostgres.NewFundingParticipant(tx, ref.ID)
 		},
 	})
 }

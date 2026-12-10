@@ -112,14 +112,15 @@ func TestMigrationsRunner_IsIdempotent_AndSchemaIsUpToDate(t *testing.T) {
 	requireIndex(t, tx, "user_subscriptions", "idx_user_subscriptions_user_status_starts_expires")
 	requireIndex(t, tx, "user_subscriptions", "idx_user_subscriptions_user_plan_starts")
 
-	// Batch image jobs snapshot the internal model and separate balance and
-	// subscription holds.
-	requireColumn(t, tx, "batch_image_jobs", "internal_model", "character varying", 128, false)
-	requireColumn(t, tx, "batch_image_jobs", "balance_hold_amount", "numeric", 0, false)
-	requireColumn(t, tx, "batch_image_jobs", "subscription_hold_allocations", "jsonb", 0, false)
-	requireColumn(t, tx, "batch_image_jobs", "subscription_rate_multiplier", "numeric", 0, false)
-	requireColumn(t, tx, "batch_image_jobs", "balance_rate_multiplier", "numeric", 0, false)
-	requireColumn(t, tx, "batch_image_jobs", "plan_group_rate_multiplier_enabled", "boolean", 0, false)
+	// Retired batch-image tables and group/pricing columns must be absent.
+	for _, table := range []string{"batch_image_jobs", "batch_image_items", "batch_image_events"} {
+		var regclass sql.NullString
+		require.NoError(t, tx.QueryRowContext(context.Background(), "SELECT to_regclass('public.' || $1)", table).Scan(&regclass))
+		require.Falsef(t, regclass.Valid, "expected %s table to be absent", table)
+	}
+	requireNoColumn(t, tx, "groups", "allow_batch_image_generation")
+	requireNoColumn(t, tx, "pricing_configs", "batch_image_discount_multiplier")
+	requireNoColumn(t, tx, "pricing_configs", "batch_image_hold_multiplier")
 
 	// Subscription payment orders retain their plan snapshot.
 	requireColumn(t, tx, "payment_orders", "plan_id", "bigint", 0, true)

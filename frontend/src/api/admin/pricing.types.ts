@@ -1,7 +1,6 @@
 // pricing.types.ts defines shared billing settings edited alongside model price cards.
 // Service prices may be null to represent an unconfigured override, while zero remains a
-// valid free price and multipliers configure peak periods and batch-image charging
-// behavior.
+// valid free price and peak settings configure time-window token multipliers.
 
 // BillingSettings configures shared service prices and pricing-configuration multipliers
 // independently of model cards.
@@ -11,8 +10,6 @@ export interface BillingSettings {
   peak_end: string // Peak end in HH:mm.
   peak_rate_multiplier: number // Peak rate multiplier.
   long_context_pricing_enabled: boolean // Long-context pricing activation switch.
-  batch_image_discount_multiplier: number // Batch image settlement multiplier.
-  batch_image_hold_multiplier: number // Batch image reservation multiplier.
   // web_search_price_per_call, search_price_per_1k, audio_realtime_price_per_min,
   // audio_tts_price_per_million_chars, audio_stt_price_per_hour,
   // deepseek_search_price_per_1k, deepseek_fetch_price_per_1k,
