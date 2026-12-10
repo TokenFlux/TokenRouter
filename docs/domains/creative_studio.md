@@ -59,7 +59,7 @@ TokenRouter 创作台（Creative Studio）提供面向个人用户的图片生�
 - 输出格式与压缩：默认 `png`，按 `output_formats_by_operation` 开放模型支持的 `png`/`jpeg`/`webp`/`gif`。`supports_output_compression=true` 时 `jpeg` 与 `webp` 接受 `0..100` 的 `output_compression`；`background="transparent"` 与 `output_format="jpeg"` 互斥并在提交时拒绝。GIF 仅在存在 OpenAI 协议 GIF 路线时对 `generate` 与静态参考图 `edit` 开放，`inpaint` 不开放 GIF。
 - 旧版格式字段兼容：`output_formats` 保留跨操作格式并集，任一操作支持 GIF 时附带 `gif_frame_count` 与 `gif_frame_duration_ms` 范围。输出元数据 `mime_type`、`width`、`height` 与 `frame_count` 以实际生成结果为准。
 - 价格与混合分组：`pricing.mode` 标识生效计费模式（`token`、`image` 或 `per_request`），`price_512` 对应 512 分辨率档位（价卡 `512` 分层价优先，缺省回退价卡默认单价或目录 `1K` 单价）；完整型号在价卡与目录均无价格时过滤出目录并在提交时拒绝，手动零价按免费生效。分组内混合多平台健康提供商时，目录汇总各平台支持的操作与格式并集，具体请求在执行期筛到兼容提供商（`inpaint` 与 `gif` 仅调度 OpenAI 协议提供商，`generate` 与 `edit` 可在组内跨平台故障转移）。
-- 全局白名单 `creative_model_settings`：存放在 `settings` 表的 JSON 数组，每项绑定 `group_id`、`model` 与 `operations`（如 `{"group_id": 123, "model": "gpt-image-2", "operations": ["generate", "edit", "inpaint"]}`）。新安装与升级默认为空数组（fail-closed）。
+- 全局白名单 `creative_model_settings`：存放在 `settings` 表的 JSON 数组，每项绑定 `group_id`、`model` 与 `operations`（如 `{"group_id": 123, "model": "gpt-image-2", "operations": ["generate", "edit", "inpaint"]}`）；管理端按 `model / group_name` 展示候选并支持上下调序，`GET /creative/models` 按保存顺序返回可选模型。新安装与升级默认为空数组（fail-closed）。
 - 白名单生效规则：目录能力取白名单与组内健康路线能力的交集（纯 Gemini/Grok 分组不暴露 `inpaint`，保存时移除单平台非 OpenAI 模型的 `inpaint`）。设置不绑外键，分组或提供商暂时下线仍保留；变更不取消已排队任务，执行时仍复核最新分组策略。
 
 ### 创建任务字段、限制与错误码
@@ -270,7 +270,7 @@ worker 执行与准入顺序：
 ### 路由守卫与画布交互
 
 - 入口与守卫：`/creative` 要求登录并带 `requiresCreative` 守卫（`creative_enabled === false` 时用户跳 `/dashboard`、管理员跳 `/admin/settings`），侧栏由 `creative_enabled !== false` 控制。目录为空时提示功能关闭或分组未配置图片生成。
-- 无限画布布局：顶部居中工具条、左上设置菜单、右上历史入口三块同高浮层；底部居中输入框按当前模型的 `size_mode` 动态切换尺寸控件（`custom_dimensions` 提供快捷预设与 16px 步进对齐的自定义宽高输入，`pixel_presets` 提供离散像素尺寸，`resolution_and_aspect` 提供分辨率档位与比例），其余离散参数项（输出格式、背景、画质、风格、参考图保真度与思考档位）统一使用同款 `param-chip` 胶囊按钮；`token` 计费分组实时显示基于提示词、参考图、尺寸与画质的动态预估价及预冻结上限说明。输入框上方仅对当前会话内产生失败或未恢复过期的任务展示单次可关闭的失败诊断横幅（支持一键展开历史对应任务，页面打开时不回放历史旧失败记录），空画布中央展示上传入口与示例提示词。
+- 无限画布布局：顶部居中工具条、左上设置菜单、右上历史入口三块同高浮层；底部居中输入框按当前模型的 `size_mode` 动态切换尺寸控件（`custom_dimensions` 提供快捷预设与 16px 步进对齐的自定义宽高输入，`pixel_presets` 提供离散像素尺寸，`resolution_and_aspect` 提供分辨率档位与比例），其余离散参数项（输出格式、背景、画质、风格、参考图保真度与思考档位）统一使用带前置图标的 `param-chip` 胶囊按钮；`token` 计费分组实时显示基于提示词、参考图、尺寸与画质的动态预估价及预冻结上限说明。输入框上方仅对当前会话内产生失败或未恢复过期的任务展示单次可关闭的失败诊断横幅（支持一键展开历史对应任务，页面打开时不回放历史旧失败记录），空画布中央展示上传入口与示例提示词。
 - 视图与拖放：空白拖拽平移；普通滚轮/双指滚动跟手平移，`ctrlKey` 触控板捏合以光标缩放，移动端原生双指以中点缩放/平移，缩放范围 `0.2` 至 `3`。图片可点选、拖动、删除；支持从系统拖入 PNG/JPEG/WebP（绕过裁剪存为源素材）或从历史拖入本地缩略图（复用已有输出素材），多图自落点斜向错开。
 - 历史侧栏与任务行：默认收起在右上角；`md` 起停靠画布右侧并将顶部工具条、空画布指南与输入框居中于左侧剩余区域；窄屏带遮罩覆盖并在导入画布后自动收起。任务行模型名下显两行提示词摘要，`failed`/`result_lost` 任务直接展示结构化失败原因分类标题，展开后呈现本地化修复建议、脱敏上游原因与一键“填入输入框修改”按钮（模型下线保留当前模型，超能力参数回默认）及成功输出导入/下载；进行中任务仅显加载态，无素材操作与取消按钮。
 - 生成输入与蒙版：文生图无需选图；图生图与局部重绘以当前选中图为源图，画布工具含上传、下载选中、框选、局部重绘画笔组与删除选中。局部重绘笔迹绘于独立 mask 画布（半透明紫色），导出为白底透明 PNG 并拉伸回源图自然尺寸。

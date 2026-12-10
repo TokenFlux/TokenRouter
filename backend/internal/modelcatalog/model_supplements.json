@@ -247,6 +247,80 @@
     },
     "verified_at": "2026-11-18"
   },
+  "google/gemini-nano-banana-3": {
+    "provider": "google",
+    "input_cost_per_token": 1.5e-06,
+    "output_cost_per_token": 7.5e-06,
+    "output_cost_per_image_token": 3e-05,
+    "image_prices": {
+      "1K": 0.0336,
+      "2K": 0.0504,
+      "4K": 0.1134
+    },
+    "mode": "chat",
+    "source_url": "https://ai.google.dev/gemini-api/docs/image-generation",
+    "attributes": {
+      "display_name": "Nano Banana 3",
+      "context": 131072,
+      "output_limit": 65536,
+      "input_modalities": [
+        "text",
+        "image",
+        "video"
+      ],
+      "output_modalities": [
+        "text",
+        "image"
+      ],
+      "reasoning": true,
+      "default_reasoning_effort": "medium",
+      "reasoning_options": [
+        {
+          "type": "effort",
+          "values": [
+            "minimal",
+            "medium",
+            "high"
+          ]
+        }
+      ],
+      "tool_call": false,
+      "structured_output": false,
+      "temperature": true,
+      "top_p": true,
+      "attachment": true,
+      "media": {
+        "image_operations": [
+          "generate",
+          "edit"
+        ],
+        "image_size_mode": "resolution_and_aspect",
+        "image_sizes": [
+          "1K",
+          "2K",
+          "4K"
+        ],
+        "aspect_ratios": [
+          "1:1",
+          "1:4",
+          "4:1",
+          "1:8",
+          "8:1",
+          "2:3",
+          "3:2",
+          "3:4",
+          "4:3",
+          "4:5",
+          "5:4",
+          "9:16",
+          "16:9",
+          "21:9"
+        ],
+        "max_reference_images": 14
+      }
+    },
+    "verified_at": "2026-12-08"
+  },
   "openai/gpt-image-1": {
     "provider": "openai",
     "attributes": {
@@ -339,12 +413,13 @@
     "provider": "gemini",
     "output_cost_per_token": 3e-06,
     "image_prices": {
+      "512": 0.045,
       "1K": 0.067,
       "2K": 0.101,
       "4K": 0.151
     },
     "source_url": "https://ai.google.dev/gemini-api/docs/pricing",
-    "verified_at": "2026-10-01"
+    "verified_at": "2026-12-08"
   },
   "gemini-3.1-flash-lite-image": {
     "provider": "gemini",
@@ -354,6 +429,90 @@
     },
     "source_url": "https://ai.google.dev/gemini-api/docs/pricing",
     "verified_at": "2026-10-01"
+  },
+  "gemini-nano-banana-2.1": {
+    "provider": "gemini",
+    "image_prices": {
+      "1K": 0.0336,
+      "2K": 0.0504,
+      "4K": 0.1134
+    },
+    "source_url": "https://ai.google.dev/gemini-api/docs/pricing",
+    "verified_at": "2026-12-08"
+  },
+  "gemini-nano-banana-3": {
+    "provider": "google",
+    "input_cost_per_token": 1.5e-06,
+    "output_cost_per_token": 7.5e-06,
+    "output_cost_per_image_token": 3e-05,
+    "image_prices": {
+      "1K": 0.0336,
+      "2K": 0.0504,
+      "4K": 0.1134
+    },
+    "mode": "chat",
+    "source_url": "https://ai.google.dev/gemini-api/docs/image-generation",
+    "attributes": {
+      "display_name": "Nano Banana 3",
+      "context": 131072,
+      "output_limit": 65536,
+      "input_modalities": [
+        "text",
+        "image",
+        "video"
+      ],
+      "output_modalities": [
+        "text",
+        "image"
+      ],
+      "reasoning": true,
+      "default_reasoning_effort": "medium",
+      "reasoning_options": [
+        {
+          "type": "effort",
+          "values": [
+            "minimal",
+            "medium",
+            "high"
+          ]
+        }
+      ],
+      "tool_call": false,
+      "structured_output": false,
+      "temperature": true,
+      "top_p": true,
+      "attachment": true,
+      "media": {
+        "image_operations": [
+          "generate",
+          "edit"
+        ],
+        "image_size_mode": "resolution_and_aspect",
+        "image_sizes": [
+          "1K",
+          "2K",
+          "4K"
+        ],
+        "aspect_ratios": [
+          "1:1",
+          "1:4",
+          "4:1",
+          "1:8",
+          "8:1",
+          "2:3",
+          "3:2",
+          "3:4",
+          "4:3",
+          "4:5",
+          "5:4",
+          "9:16",
+          "16:9",
+          "21:9"
+        ],
+        "max_reference_images": 14
+      }
+    },
+    "verified_at": "2026-12-08"
   },
   "gpt-image-1": {
     "provider": "openai",

@@ -19,7 +19,8 @@ func geminiMedia(model string) *modelcatalog.MediaCapabilities {
 		"gemini-2.5-flash-image", "gemini-3.1-flash-lite-image",
 		"gemini-3.1-flash-image", "gemini-3.1-flash-image-preview",
 		"gemini-3-pro-image", "gemini-3-pro-image-preview",
-		"gemini-nano-banana-2.1", "gemini-2.0-flash-exp-image-generation",
+		"gemini-nano-banana-2.1", "gemini-nano-banana-3",
+		"gemini-2.0-flash-exp-image-generation",
 	}, model) {
 		return nil
 	}
@@ -35,7 +36,7 @@ func geminiMedia(model string) *modelcatalog.MediaCapabilities {
 	case strings.HasPrefix(model, "gemini-3.1-flash-image"):
 		result.ImageSizes = append([]string{"512"}, result.ImageSizes...)
 		result.MaxReferenceImages = new(14)
-	case model == "gemini-nano-banana-2.1":
+	case model == "gemini-nano-banana-2.1" || model == "gemini-nano-banana-3":
 		result.MaxReferenceImages = new(14)
 	case strings.HasPrefix(model, "gemini-3.1-flash-lite-image"):
 		result.ImageSizes = []string{"1K"}

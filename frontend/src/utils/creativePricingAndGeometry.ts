@@ -535,12 +535,19 @@ function estimateSingleImageOutputTokens(
     return 1290
   }
 
-  if (
-    model.startsWith('gemini-3-pro-image') ||
-    model.includes('nano-banana-pro') ||
-    model.includes('nano-banana-3')
-  ) {
+  if (model.startsWith('gemini-3-pro-image') || model.includes('nano-banana-pro')) {
     return size.toUpperCase() === '4K' ? 2000 : 1120
+  }
+
+  if (model.includes('nano-banana-2.1') || model.includes('nano-banana-3')) {
+    switch (size.toUpperCase()) {
+      case '2K':
+        return 1680
+      case '4K':
+        return 3780
+      default:
+        return 1120
+    }
   }
 
   if (isGeminiFamily(model)) {

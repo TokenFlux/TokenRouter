@@ -220,5 +220,30 @@ describe('creativePricingAndGeometry', () => {
       false,
     )!
     expect(edit2KCost).toBeGreaterThan(displayCost * 3)
+
+    const banana3Model = makeTokenModel({
+      model: 'gemini-nano-banana-3',
+      display_name: 'Nano Banana 3',
+      size_mode: 'resolution_and_aspect',
+      custom_size: null,
+      pixel_sizes: [],
+      image_sizes: ['1K', '2K', '4K'],
+      pricing: {
+        pricing_mode: 'token',
+        input_price_per_1m: 1.5,
+        output_price_per_1m: 7.5,
+        image_output_price_per_1m: 30,
+      },
+    })
+    const banana3Buckets = estimateCreativeTokenBuckets(
+      {
+        ...baseInput,
+        option: banana3Model,
+        imageSize: '4K',
+        thinkingLevel: 'medium',
+      },
+      false,
+    )
+    expect(banana3Buckets.imageOutputTokens).toBe(3780)
   })
 })

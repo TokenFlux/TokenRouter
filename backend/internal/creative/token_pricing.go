@@ -365,12 +365,22 @@ func estimateSingleImageOutputTokens(model string, input CreativeTokenEstimateIn
 		return 1290
 
 	case strings.HasPrefix(model, "gemini-3-pro-image"),
-		strings.Contains(model, "nano-banana-pro"),
-		strings.Contains(model, "nano-banana-3"):
+		strings.Contains(model, "nano-banana-pro"):
 		if strings.EqualFold(size, "4K") {
 			return 2000
 		}
 		return 1120
+
+	case strings.Contains(model, "nano-banana-2.1"),
+		strings.Contains(model, "nano-banana-3"):
+		switch strings.ToUpper(size) {
+		case "2K":
+			return 1680
+		case "4K":
+			return 3780
+		default:
+			return 1120
+		}
 
 	case isGeminiTokenModel(model):
 		switch strings.ToUpper(size) {

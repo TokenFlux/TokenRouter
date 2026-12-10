@@ -2608,6 +2608,71 @@ describe('admin SettingsView payment visible method controls', () => {
     )
   })
 
+  // Creative model rows display "model / group_name" labels (avoiding blank
+  // trailing slashes on mixed-platform groups) and support row reordering before
+  // submitting the updated display order.
+  it('formats creative model options with group names and persists reordered rows', async () => {
+    getSettings.mockResolvedValue({
+      ...baseSettingsResponse,
+      creative_model_settings: [
+        {
+          group_id: 12,
+          model: 'gpt-image-2.5-flare',
+          operations: ['generate', 'edit'],
+        },
+        {
+          group_id: 67,
+          model: 'nano-banana-2',
+          operations: ['generate', 'edit'],
+        },
+      ],
+    })
+    getCreativeModelCandidates.mockResolvedValue([
+      {
+        group_id: 12,
+        group_name: 'ChatGPT Image (Azure)',
+        platform: 'openai',
+        model: 'gpt-image-2.5-flare',
+        operations: ['generate', 'edit', 'inpaint'],
+      },
+      {
+        group_id: 67,
+        group_name: 'Google Image',
+        platform: '',
+        model: 'nano-banana-2',
+        operations: ['generate', 'edit'],
+      },
+    ])
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const editor = wrapper.get('[data-testid="creative-model-settings"]')
+    expect(editor.text()).toContain('nano-banana-2 / Google Image')
+    expect(editor.text()).toContain('gpt-image-2.5-flare / ChatGPT Image (Azure)')
+
+    await wrapper.get('[data-testid="creative-model-settings-move-up-1"]').trigger('click')
+    await flushPromises()
+    await saveFromSaveBar(wrapper)
+
+    expect(updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        creative_model_settings: [
+          {
+            group_id: 67,
+            model: 'nano-banana-2',
+            operations: ['generate', 'edit'],
+          },
+          {
+            group_id: 12,
+            model: 'gpt-image-2.5-flare',
+            operations: ['generate', 'edit'],
+          },
+        ],
+      }),
+    )
+  })
+
   // A Gemini creative model has generation and stale inpainting saved in its
   // settings. Saving removes unsupported inpainting while retaining generation
   // for the same model.

@@ -30,7 +30,7 @@
 全局档位有两类局部例外：
 
 - 微型装饰元素（边长不超过 16px，如用量热力图 12px 格子）：最小档 `compact` 的 6px 已达边长一半，允许用组件级局部变量设更小半径（如 `.heatmap-cell` 的 `--radius-cell: 4px`）。
-- 创作台输入框 `CreativeComposer` 外壳：`--composer-radius` 取 `dialog` 与 `control` 之和（24px），用于底部悬浮输入区。
+- 创作台输入框 `CreativeComposer` 外壳：`--composer-radius` 取 `dialog` 与 `control` 之和（24px），用于底部悬浮输入区；底部触发胶囊用 `rounded-full`，向上展开的浮层用 `rounded-surface` 配 `p-1.5` 与内部 `rounded-compact` 选项行同心对齐。
 
 <a id="layout_spacing"></a>
 ## 间距约定

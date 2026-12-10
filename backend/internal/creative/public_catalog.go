@@ -1,8 +1,10 @@
 package creative
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -98,7 +100,8 @@ func (s *Public) GetCapabilities(ctx context.Context) *CreativeCapabilitiesRespo
 }
 
 // ListModels returns configured priced image routes that the current user can
-// bind. Disabled creative and an empty administrator allowlist return an empty
+// bind, preserving the administrator's CreativeModelSettings display order.
+// Disabled creative and an empty administrator allowlist return an empty
 // successful directory.
 //
 // Each eligible group prepares providers once and directly resolves saved
@@ -128,6 +131,10 @@ func (s *Public) ListModels(ctx context.Context, userID int64) (*CreativeModelsR
 	modelSettings := CreativeModelSettingsIndex(settings)
 	if len(modelSettings) == 0 {
 		return &CreativeModelsResponse{Data: make([]CreativeModelPublic, 0)}, nil
+	}
+	settingOrder := make(map[string]int, len(settings))
+	for idx, setting := range settings {
+		settingOrder[fmt.Sprintf("%d:%s", setting.GroupID, strings.TrimSpace(setting.Model))] = idx
 	}
 	groups, err := s.GroupRepo.ListActive(ctx)
 	if err != nil {
@@ -258,6 +265,20 @@ func (s *Public) ListModels(ctx context.Context, userID int64) (*CreativeModelsR
 			})
 		}
 	}
+	slices.SortStableFunc(out.Data, func(a, b CreativeModelPublic) int {
+		orderA, okA := settingOrder[fmt.Sprintf("%d:%s", a.GroupID, strings.TrimSpace(a.Model))]
+		orderB, okB := settingOrder[fmt.Sprintf("%d:%s", b.GroupID, strings.TrimSpace(b.Model))]
+		if okA && okB {
+			return cmp.Compare(orderA, orderB)
+		}
+		if okA {
+			return -1
+		}
+		if okB {
+			return 1
+		}
+		return 0
+	})
 	return out, nil
 }
 

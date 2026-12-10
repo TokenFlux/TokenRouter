@@ -312,6 +312,8 @@ const formatScopeName = (scope: string): string => {
     'gemini-3.1-pro-low': 'G3PL',
     'gemini-3-pro-image': 'G3PI',
     'gemini-3.1-flash-image': 'G31FI',
+    'gemini-nano-banana-2.1': 'GNB21',
+    'gemini-nano-banana-3': 'GNB3',
     // Other model aliases.
     'gpt-oss-120b-medium': 'GPT120',
     tab_flash_lite_preview: 'TabFL',

@@ -35,6 +35,7 @@ func TestMediaForModelRegisteredParameters(t *testing.T) {
 		{"openai", "dall-e-2", "pixel_presets", []string{"256x256", "512x512", "1024x1024"}, 1},
 		{"openai", "dall-e-3", "pixel_presets", []string{"1024x1024", "1792x1024", "1024x1792"}, 0},
 		{"openai", "gpt-image-2", "custom_dimensions", gptImage2Presets, 16},
+		{"openai", "gpt-image-2.6", "custom_dimensions", gptImage2Presets, 16},
 		{"grok", "grok-imagine-image", "resolution_and_aspect", []string{"1K", "2K"}, 3},
 		{"grok", "grok-imagine-image-quality", "resolution_and_aspect", []string{"1K", "2K"}, 3},
 		{"grok", "grok-imagine-image-2.0", "resolution_and_aspect", []string{"1K", "2K"}, 3},
@@ -42,6 +43,7 @@ func TestMediaForModelRegisteredParameters(t *testing.T) {
 		{"gemini", "gemini-3.1-flash-lite-image", "resolution_and_aspect", []string{"1K"}, 14},
 		{"gemini", "gemini-3.1-flash-image", "resolution_and_aspect", []string{"512", "1K", "2K", "4K"}, 14},
 		{"gemini", "gemini-nano-banana-2.1", "resolution_and_aspect", []string{"1K", "2K", "4K"}, 14},
+		{"gemini", "gemini-nano-banana-3", "resolution_and_aspect", []string{"1K", "2K", "4K"}, 14},
 		{"gemini", "gemini-3-pro-image", "resolution_and_aspect", []string{"1K", "2K", "4K"}, 14},
 		{"gemini", "gemini-3-pro-image-preview", "resolution_and_aspect", []string{"1K", "2K", "4K"}, 14},
 		{"gemini", "gemini-2.0-flash-exp-image-generation", "resolution_and_aspect", []string{"1K"}, 1},
@@ -57,6 +59,8 @@ func TestMediaForModelRegisteredParameters(t *testing.T) {
 		})
 	}
 	require.Equal(t, []string{"low", "medium"}, MediaForModel("grok", "grok-imagine-image-2.0").Qualities)
+	require.Equal(t, []string{"auto", "low", "medium", "high", "xhigh", "max"}, MediaForModel("openai", "gpt-image-2.6").Qualities)
+	require.Equal(t, []string{"png", "jpeg", "webp", "gif"}, MediaForModel("openai", "gpt-image-2.6").OutputFormats)
 	require.Equal(t, new(false), MediaForModel("openai", "gpt-image-2").InputFidelity)
 	require.NotNil(t, MediaForModel("openai", "gpt-image-2").CustomSize)
 	require.Equal(t, 16, MediaForModel("openai", "gpt-image-2").CustomSize.Step)

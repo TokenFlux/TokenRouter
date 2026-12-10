@@ -440,15 +440,20 @@ describe('Creative Studio adaptive parameters, token pricing, and diagnostics', 
       await nextTick()
       expect(wrapper.find('[data-testid="creative-status-line"]').exists()).toBe(false)
 
-      // Open the parameter popover and verify outputFormat and quality use .param-chip buttons.
+      // Open the parameter popover and verify concentric shell classes plus leading icons on every param-chip.
       const chips = wrapper.findAll('button.composer-chip')
       await chips[1]!.trigger('click')
       await nextTick()
       expect(wrapper.find('.segmented').exists()).toBe(false)
-      const paramChips = wrapper.findAll('button.param-chip').map((btn) => btn.text())
+      expect(wrapper.find('.chip-popover').exists()).toBe(true)
+      const paramButtons = wrapper.findAll('button.param-chip')
+      const paramChips = paramButtons.map((btn) => btn.text())
       expect(paramChips).toContain('PNG')
       expect(paramChips).toContain('JPEG')
       expect(paramChips).toContain('WEBP')
+      for (const btn of paramButtons) {
+        expect(btn.find('icon-stub').exists() || btn.find('.ratio-preview').exists()).toBe(true)
+      }
     } finally {
       wrapper.unmount()
     }

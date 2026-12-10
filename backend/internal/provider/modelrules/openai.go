@@ -182,7 +182,7 @@ func openaiMedia(model string) *modelcatalog.MediaCapabilities {
 			InputFidelity:      new(false),
 			InputFidelities:    []string{},
 		}
-		if model == "gpt-image-2.6-sunburst" || model == "gpt-image-2.6-flare" {
+		if strings.HasPrefix(model, "gpt-image-2.6") {
 			result.Qualities = []string{"auto", "low", "medium", "high", "xhigh", "max"}
 			result.OutputFormats = []string{"png", "jpeg", "webp", "gif"}
 		}

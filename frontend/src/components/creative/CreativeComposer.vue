@@ -318,6 +318,13 @@
                       :class="group.value === option.value && 'param-chip-active'"
                       @click="group.select(option.value)"
                     >
+                      <Icon
+                        :name="option.icon"
+                        size="xs"
+                        class="flex-shrink-0 opacity-70"
+                        :animate-on-hover="false"
+                        aria-hidden="true"
+                      />
                       {{ option.label }}
                     </button>
                   </div>
@@ -334,6 +341,13 @@
                     :class="studio.outputFormat.value === format && 'param-chip-active'"
                     @click="studio.outputFormat.value = format"
                   >
+                    <Icon
+                      :name="resolveOutputFormatIcon(format)"
+                      size="xs"
+                      class="flex-shrink-0 opacity-70"
+                      :animate-on-hover="false"
+                      aria-hidden="true"
+                    />
                     {{ format.toUpperCase() }}
                   </button>
                 </div>
@@ -412,6 +426,13 @@
                     :disabled="studio.outputFormat.value === 'jpeg' && bg === 'transparent'"
                     @click="studio.background.value = bg"
                   >
+                    <Icon
+                      :name="resolveBackgroundIcon(bg)"
+                      size="xs"
+                      class="flex-shrink-0 opacity-70"
+                      :animate-on-hover="false"
+                      aria-hidden="true"
+                    />
                     {{ t(`creative.backgrounds.${bg}`, bg) }}
                   </button>
                 </div>
@@ -437,6 +458,13 @@
                       :class="group.value === option.value && 'param-chip-active'"
                       @click="group.select(option.value)"
                     >
+                      <Icon
+                        :name="option.icon"
+                        size="xs"
+                        class="flex-shrink-0 opacity-70"
+                        :animate-on-hover="false"
+                        aria-hidden="true"
+                      />
                       {{ option.label }}
                     </button>
                   </div>
@@ -1094,12 +1122,91 @@ interface ParamGroup {
   options: Array<{
     value: string // current parameter value
     label: string // displayed parameter label
+    icon: IconName // leading semantic icon displayed on the option chip
   }> // available parameter choices
   /**
    * select writes a chosen string value to the corresponding shared studio
    * parameter.
    */
   select: (value: string) => void
+}
+
+/**
+ * Parameter icon lookup tables map normalized parameter values to semantic
+ * leading icons so every popover option chip maintains visual parity with
+ * dimension and aspect-ratio chips.
+ */
+const RESOLUTION_TIER_ICONS: Record<string, IconName> = {
+  '512': 'minimize',
+  '1k': 'modalityImage',
+  '2k': 'layers',
+  '4k': 'sparkles',
+}
+
+const OUTPUT_FORMAT_ICONS: Record<string, IconName> = {
+  png: 'layers',
+  jpeg: 'modalityImage',
+  jpg: 'modalityImage',
+  webp: 'globe',
+  gif: 'play',
+}
+
+const BACKGROUND_OPTION_ICONS: Record<string, IconName> = {
+  auto: 'sparkles',
+  transparent: 'selection',
+  opaque: 'square',
+}
+
+const QUALITY_OPTION_ICONS: Record<string, IconName> = {
+  auto: 'sparkles',
+  low: 'bolt',
+  standard: 'modalityImage',
+  medium: 'modalityImage',
+  high: 'badge',
+  hd: 'badge',
+  xhigh: 'fire',
+  max: 'crown',
+}
+
+const STYLE_OPTION_ICONS: Record<string, IconName> = {
+  vivid: 'creative',
+  natural: 'sun',
+}
+
+const FIDELITY_OPTION_ICONS: Record<string, IconName> = {
+  low: 'modalityImage',
+  high: 'eye',
+}
+
+const THINKING_OPTION_ICONS: Record<string, IconName> = {
+  none: 'ban',
+  minimal: 'bolt',
+  low: 'lightbulb',
+  medium: 'brain',
+  high: 'cpu',
+  xhigh: 'fire',
+  max: 'crown',
+}
+
+/**
+ * resolveResolutionTierIcon selects the icon representing a resolution tier chip.
+ */
+function resolveResolutionTierIcon(size: string): IconName {
+  return RESOLUTION_TIER_ICONS[size.trim().toLowerCase()] ?? 'modalityImage'
+}
+
+/**
+ * resolveOutputFormatIcon selects the icon representing an image output format chip.
+ */
+function resolveOutputFormatIcon(format: string): IconName {
+  return OUTPUT_FORMAT_ICONS[format.trim().toLowerCase()] ?? 'modalityImage'
+}
+
+/**
+ * resolveBackgroundIcon selects the icon representing a background mode chip.
+ */
+function resolveBackgroundIcon(background: string): IconName {
+  return BACKGROUND_OPTION_ICONS[background.trim().toLowerCase()] ?? 'square'
 }
 
 /**
@@ -1115,7 +1222,11 @@ const leadingParamGroups = computed<ParamGroup[]>(() => {
       key: 'size',
       label: t('creative.panel.imageSize'),
       value: studio.imageSize.value,
-      options: studio.imageSizeOptions.value.map((size) => ({ value: size, label: size })),
+      options: studio.imageSizeOptions.value.map((size) => ({
+        value: size,
+        label: size,
+        icon: resolveResolutionTierIcon(size),
+      })),
       select: (value) => {
         studio.imageSize.value = value
       },
@@ -1136,6 +1247,7 @@ const trailingParamGroups = computed<ParamGroup[]>(() => {
       options: studio.qualityOptions.value.map((option) => ({
         value: option,
         label: t(`creative.qualities.${option}`, option),
+        icon: QUALITY_OPTION_ICONS[option.trim().toLowerCase()] ?? 'sliders',
       })),
       select: (value) => {
         studio.quality.value = value
@@ -1148,6 +1260,7 @@ const trailingParamGroups = computed<ParamGroup[]>(() => {
       options: studio.styleOptions.value.map((option) => ({
         value: option,
         label: t(`creative.styles.${option}`, option),
+        icon: STYLE_OPTION_ICONS[option.trim().toLowerCase()] ?? 'brush',
       })),
       select: (value) => {
         studio.style.value = value
@@ -1160,6 +1273,7 @@ const trailingParamGroups = computed<ParamGroup[]>(() => {
       options: studio.inputFidelityOptions.value.map((option) => ({
         value: option,
         label: t(`creative.inputFidelities.${option}`, option),
+        icon: FIDELITY_OPTION_ICONS[option.trim().toLowerCase()] ?? 'eye',
       })),
       select: (value) => {
         studio.inputFidelity.value = value
@@ -1172,6 +1286,7 @@ const trailingParamGroups = computed<ParamGroup[]>(() => {
       options: studio.thinkingLevelOptions.value.map((option) => ({
         value: option,
         label: t(`creative.thinkingLevels.${option}`, option),
+        icon: THINKING_OPTION_ICONS[option.trim().toLowerCase()] ?? 'brain',
       })),
       select: (value) => {
         studio.thinkingLevel.value = value
@@ -1384,8 +1499,9 @@ defineExpose({ sendButtonRef, fillPrompt })
   overflow-y: auto;
 }
 
+/* Pill radius (16px at h-8) sits concentrically inside the 24px composer shell with 8px bottom-row padding and matches the circular send button. */
 .composer-chip {
-  @apply inline-flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-control px-2.5 text-xs font-medium text-gray-600 transition-colors;
+  @apply inline-flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-full px-3 text-xs font-medium text-gray-600 transition-colors;
   @apply hover:bg-surface-hover hover:text-gray-900;
   @apply dark:text-dark-100 dark:hover:text-white;
 }
@@ -1395,9 +1511,9 @@ defineExpose({ sendButtonRef, fillPrompt })
   @apply dark:bg-surface-strong dark:text-white dark:hover:bg-surface-strong dark:hover:text-white;
 }
 
-/* These initial dimensions are replaced by layoutPopover when opened. Position remains relative to the chip wrapper while the computed bounds keep content inside the composer. */
+/* Outer surface radius (12px) minus 6px padding aligns concentrically with 6px rounded-compact option rows; initial dimensions are replaced by layoutPopover when opened. */
 .chip-popover {
-  @apply absolute bottom-full left-0 z-30 mb-2 w-[min(320px,calc(100vw-3.5rem))] overflow-hidden rounded-control border border-black/8 bg-surface p-1.5 shadow-lg;
+  @apply absolute bottom-full left-0 z-30 mb-2 w-[min(320px,calc(100vw-3.5rem))] overflow-hidden rounded-surface border border-black/8 bg-surface p-1.5 shadow-lg;
   @apply dark:border-dark-600;
 }
 

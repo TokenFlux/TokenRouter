@@ -696,3 +696,65 @@ func TestCreativeMixedPlatformGroup67Union(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, validatedEdit.Platform)
 }
+
+// TestCreativeListModelsPreservesConfiguredSettingsOrder configures creative
+// models in reverse group and reverse alphabetical order. ListModels must
+// preserve the administrator's CreativeModelSettings sequence rather than
+// resorting entries by group list order or alphabetical model ID.
+func TestCreativeListModelsPreservesConfiguredSettingsOrder(t *testing.T) {
+	svc := newCreativeTestService()
+	groups := testassert.MustType[*creativeFakeGroupRepo](testassert.MustType[creativeGroupReader](svc.GroupRepo).source)
+	providers := testassert.MustType[*creativeFakeProviderRepo](testassert.MustType[creativeProviderReader](svc.ProviderRepo).source)
+	settings := testassert.MustType[*creativeFakeSettingReader](svc.Settings)
+
+	groupA := newCreativeTestGroup()
+	groupA.ID = 12
+	groupA.Name = "ChatGPT Image"
+	groupB := newCreativeTestGroup()
+	groupB.ID = 67
+	groupB.Name = "Google Image"
+	groups.byID[12] = groupA
+	groups.byID[67] = groupB
+	groups.active = []routing.Group{*groupA, *groupB}
+
+	providers.byGroup[12] = []providercore.Record{{
+		ID:          121,
+		Platform:    capability.PlatformOpenAI,
+		Type:        providercore.ProviderTypeAPIKey,
+		Status:      billing.StatusActive,
+		Schedulable: true,
+		Credentials: map[string]any{"model_whitelist": []string{"gpt-image-1", "gpt-image-2"}},
+	}}
+	providers.byGroup[67] = []providercore.Record{{
+		ID:          671,
+		Platform:    capability.PlatformGemini,
+		Type:        providercore.ProviderTypeAPIKey,
+		Status:      billing.StatusActive,
+		Schedulable: true,
+		Credentials: map[string]any{"model_whitelist": []string{"gemini-3.1-flash-image", "gemini-nano-banana-3"}},
+	}}
+
+	price1k := 0.04
+	setCreativeConfigPricing(svc, 12, testImageModelPricing(map[string]*float64{"1K": &price1k}))
+	setCreativeConfigPricing(svc, 67, testImageModelPricing(map[string]*float64{"1K": &price1k}))
+
+	settings.models = []creative.CreativeModelSetting{
+		{GroupID: 67, Model: "gemini-nano-banana-3", Operations: []string{creative.CreativeOperationGenerate, creative.CreativeOperationEdit}},
+		{GroupID: 12, Model: "gpt-image-2", Operations: []string{creative.CreativeOperationGenerate}},
+		{GroupID: 67, Model: "gemini-3.1-flash-image", Operations: []string{creative.CreativeOperationGenerate}},
+		{GroupID: 12, Model: "gpt-image-1", Operations: []string{creative.CreativeOperationGenerate}},
+	}
+
+	listed, err := svc.ListModels(context.Background(), 7)
+	require.NoError(t, err)
+	require.Len(t, listed.Data, 4)
+	require.Equal(t, int64(67), listed.Data[0].GroupID)
+	require.Equal(t, "gemini-nano-banana-3", listed.Data[0].Model)
+	require.Equal(t, "Nano Banana 3", listed.Data[0].DisplayName)
+	require.Equal(t, int64(12), listed.Data[1].GroupID)
+	require.Equal(t, "gpt-image-2", listed.Data[1].Model)
+	require.Equal(t, int64(67), listed.Data[2].GroupID)
+	require.Equal(t, "gemini-3.1-flash-image", listed.Data[2].Model)
+	require.Equal(t, int64(12), listed.Data[3].GroupID)
+	require.Equal(t, "gpt-image-1", listed.Data[3].Model)
+}
