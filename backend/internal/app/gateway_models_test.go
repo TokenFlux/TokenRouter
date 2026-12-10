@@ -127,17 +127,26 @@ type codexModelsRemovalProviderRepo struct {
 }
 
 // TestGeminiV1BetaListUsesMixedGroupCapabilitiesAndAliases lists Gemini
-// candidates from a mixed group with custom choices and Key aliases. It checks
-// supported models and alias response shapes, then individual lookup accepts
-// only the listed available Gemini names.
+// candidates from a mixed group with custom choices and Key aliases across
+// automatic conversion and native-only fallback modes. Default automatic
+// conversion exposes converted Anthropic models alongside native Gemini models
+// and aliases, while an explicit empty gemini_generate_content fallback list
+// restricts listing and single-model lookup to native Gemini models.
 func TestGeminiV1BetaListUsesMixedGroupCapabilitiesAndAliases(t *testing.T) {
 	groupID := int64(42)
 	source := &gatewayModelsProviderRepoStub{byGroup: map[int64][]provider.Record{groupID: {
 		{ID: 1, Platform: "gemini", Type: "apikey", Credentials: map[string]any{"model_whitelist": []string{"gemini-2.5-pro", "gemini-custom", "gemini-2.5-flash"}}},
 		{ID: 2, Platform: "anthropic", Type: "apikey", Credentials: map[string]any{"model_whitelist": []string{"claude-sonnet-4-6"}}},
 	}}}
-	handler := newGatewayModelsHandlerForTest(source)
 	key := &apikey.APIKey{GroupID: &groupID, Group: &routing.Group{ID: groupID, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent}, ModelsListConfig: routing.GroupModelsListConfig{Enabled: true, Models: []string{"gemini-2.5-pro", "gemini-custom", "phantom", "claude-sonnet-4-6"}}}, ModelMapping: map[string]string{"my-gemini": "gemini-2.5-pro", "custom-alias": "gemini-custom", "unlisted-alias": "gemini-2.5-flash", "wildcard-*": "gemini-2.5-pro"}}
+	handler := newGatewayModelsHandlerWithPricingConfigForTest(
+		source,
+		routing.NewPricingConfigService(modelCatalogueEmptyPrices{}, nil, routing.PricingConfigOptions{
+			ReadGroup: func(_ context.Context, _ int64) (*routing.Group, error) { return key.Group, nil },
+		}),
+	)
+
+	// Default automatic protocol conversion includes converted claude-sonnet-4-6.
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
 	c.Request = httptest.NewRequest(http.MethodGet, "/v1beta/models", nil)
@@ -146,17 +155,20 @@ func TestGeminiV1BetaListUsesMixedGroupCapabilitiesAndAliases(t *testing.T) {
 	require.Equal(t, 200, rec.Code)
 	var got gemini.ModelsListResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-	require.Len(t, got.Models, 4)
+	require.Len(t, got.Models, 5)
 	pro := gemini.Model{Name: "models/gemini-2.5-pro", DisplayName: "gemini-2.5-pro", SupportedGenerationMethods: []string{"generateContent", "streamGenerateContent"}}
 	custom := gemini.Model{Name: "models/gemini-custom", DisplayName: "gemini-custom", SupportedGenerationMethods: []string{"generateContent", "streamGenerateContent"}}
-	require.Equal(t, []gemini.Model{pro, custom}, got.Models[:2])
-	pro.Name, pro.DisplayName = "models/my-gemini", "my-gemini"
-	custom.Name, custom.DisplayName = "models/custom-alias", "custom-alias"
-	require.ElementsMatch(t, []gemini.Model{pro, custom}, got.Models[2:])
+	claude := gemini.Model{Name: "models/claude-sonnet-4-6", DisplayName: "claude-sonnet-4-6", SupportedGenerationMethods: []string{"generateContent", "streamGenerateContent"}}
+	require.Equal(t, []gemini.Model{pro, custom, claude}, got.Models[:3])
+	aliasPro := pro
+	aliasPro.Name, aliasPro.DisplayName = "models/my-gemini", "my-gemini"
+	aliasCustom := custom
+	aliasCustom.Name, aliasCustom.DisplayName = "models/custom-alias", "custom-alias"
+	require.ElementsMatch(t, []gemini.Model{aliasPro, aliasCustom}, got.Models[3:])
 	for _, test := range []struct {
 		name   string // requested model identity
 		status int    // expected resource status
-	}{{"my-gemini", 200}, {"gemini-2.5-pro", 200}, {"phantom", 404}, {"gemini-2.5-flash", 404}, {"claude-sonnet-4-6", 404}} {
+	}{{"my-gemini", 200}, {"gemini-2.5-pro", 200}, {"claude-sonnet-4-6", 200}, {"phantom", 404}, {"gemini-2.5-flash", 404}} {
 		rec := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest(http.MethodGet, "/v1beta/models/"+test.name, nil)
@@ -165,6 +177,30 @@ func TestGeminiV1BetaListUsesMixedGroupCapabilitiesAndAliases(t *testing.T) {
 		handler.GeminiV1BetaGetModel(c)
 		require.Equal(t, test.status, rec.Code, test.name)
 	}
+
+	// Locking gemini_generate_content to native-only ([]) excludes claude-sonnet-4-6.
+	key.Group.ProtocolFallbacks = map[protocol.ProtocolID][]protocol.ProtocolID{
+		protocol.ProtocolGeminiGenerateContent: {},
+	}
+	recNative := httptest.NewRecorder()
+	cNative, _ := gin.CreateTestContext(recNative)
+	cNative.Request = httptest.NewRequest(http.MethodGet, "/v1beta/models", nil)
+	cNative.Set(string(keyhttp.ContextKeyAPIKey), key)
+	handler.GeminiV1BetaListModels(cNative)
+	require.Equal(t, 200, recNative.Code)
+	var gotNative gemini.ModelsListResponse
+	require.NoError(t, json.Unmarshal(recNative.Body.Bytes(), &gotNative))
+	require.Len(t, gotNative.Models, 4)
+	require.Equal(t, []gemini.Model{pro, custom}, gotNative.Models[:2])
+	require.ElementsMatch(t, []gemini.Model{aliasPro, aliasCustom}, gotNative.Models[2:])
+
+	recClaudeNative := httptest.NewRecorder()
+	cClaudeNative, _ := gin.CreateTestContext(recClaudeNative)
+	cClaudeNative.Request = httptest.NewRequest(http.MethodGet, "/v1beta/models/claude-sonnet-4-6", nil)
+	cClaudeNative.Params = gin.Params{{Key: "model", Value: "/claude-sonnet-4-6"}}
+	cClaudeNative.Set(string(keyhttp.ContextKeyAPIKey), key)
+	handler.GeminiV1BetaGetModel(cClaudeNative)
+	require.Equal(t, 404, recClaudeNative.Code)
 }
 
 // TestGeminiV1BetaCustomListCannotInventProviders supplies a custom Gemini
