@@ -146,8 +146,9 @@ func (r *Resolution) applyAdapter() {
 		(t.Platform == "gemini" || t.Platform == "antigravity" || t.Platform == "grok") &&
 		r.Attributes.Media != nil {
 		// Native Gemini generateContent and Grok imagine wire requests carry
-		// neither mask inpainting fields nor selectable output_format controls.
-		// Restrict only conflicting fields so unaffected profiles stay clean.
+		// neither mask inpainting fields nor OpenAI-only output_format,
+		// compression, or complexity controls. Restrict only conflicting fields
+		// so unaffected profiles stay clean.
 		var mediaPatch modelcatalog.MediaCapabilities
 		restricted := false
 		if slices.Contains(r.Attributes.Media.ImageOperations, "inpaint") {
@@ -161,6 +162,10 @@ func (r *Resolution) applyAdapter() {
 		}
 		if r.Attributes.Media.OutputCompression != nil && *r.Attributes.Media.OutputCompression {
 			mediaPatch.OutputCompression = new(false)
+			restricted = true
+		}
+		if len(r.Attributes.Media.Complexities) > 0 {
+			mediaPatch.Complexities = []string{}
 			restricted = true
 		}
 		if restricted {

@@ -432,17 +432,20 @@ func TestCatalogMediaPrecedenceAndCrossProtocolReference(t *testing.T) {
 	require.Equal(t, []string{"512", "1K", "2K", "4K"}, relayRef.Attributes.Media.ImageSizes)
 	require.Equal(t, 14, *relayRef.Attributes.Media.MaxReferenceImages)
 
-	// Native Gemini image routes reject inpaint and output_format overrides at
-	// the adapter layer while retaining ConfiguredAttributes for preview.
+	// Native Gemini image routes reject inpaint, output_format, and OpenAI
+	// complexity overrides at the adapter layer while retaining
+	// ConfiguredAttributes for preview.
 	nativeGemini := view.Resolve(
 		Target{Platform: "gemini", ProviderType: "apikey", Model: "gemini-3.1-flash-image", ClientProtocol: "gemini_generate_content", UpstreamProtocol: "gemini_generate_content"},
 		modelcatalog.Attributes{Media: &modelcatalog.MediaCapabilities{
 			ImageOperations:   []string{"generate", "edit", "inpaint"},
+			Complexities:      []string{"low", "medium", "high"},
 			OutputFormats:     []string{"png", "webp"},
 			OutputCompression: new(true),
 		}},
 	)
 	require.Equal(t, []string{"generate", "edit"}, nativeGemini.Attributes.Media.ImageOperations)
+	require.Empty(t, nativeGemini.Attributes.Media.Complexities)
 	require.Empty(t, nativeGemini.Attributes.Media.OutputFormats)
 	require.Equal(t, new(false), nativeGemini.Attributes.Media.OutputCompression)
 	require.NotNil(t, nativeGemini.ConfiguredAttributes)

@@ -1317,7 +1317,8 @@ func ValidateOpenAIResponsesImageModel(reqBody map[string]any, model string, ima
 // one is appended.
 //
 // Existing nonblank tool model and existing option keys win over top-level
-// image fields, which are removed after consideration. A prompt populates input
+// image fields, which are removed after consideration; explicit null top-level
+// options are dropped without populating the tool. A prompt populates input
 // only when input is absent; a choice is added only when absent. The top-level
 // model becomes mainModel from provider policy while the selected image model
 // stays on the tool, preserving their separate execution roles.
@@ -1371,9 +1372,11 @@ func NormalizeOpenAIResponsesImageOnlyModel(reqBody map[string]any, imageOnly bo
 			"style",
 			"partial_images",
 		} {
-			if value, exists := reqBody[key]; exists && value != nil {
-				if _, toolHas := toolMap[key]; !toolHas {
-					toolMap[key] = value
+			if value, exists := reqBody[key]; exists {
+				if value != nil {
+					if _, toolHas := toolMap[key]; !toolHas {
+						toolMap[key] = value
+					}
 				}
 				delete(reqBody, key)
 				modified = true

@@ -1475,9 +1475,10 @@ func TestApplyCodexOAuthTransform_KeepsImageGenerationToolForNonSpark(t *testing
 }
 
 // TestNormalizeOpenAIResponsesImageOnlyModel_BuildsImageToolRequest supplies
-// an image-only model with prompt and top-level image options. Normalization
-// selects the text driver, moves prompt to input and options into the image
-// tool, and selects image generation.
+// an image-only model with prompt and top-level image options, including null
+// controls. Normalization selects the text driver, moves prompt to input and
+// non-null options into the image tool, strips top-level null image controls,
+// and selects image generation.
 func TestNormalizeOpenAIResponsesImageOnlyModel_BuildsImageToolRequest(t *testing.T) {
 	reqBody := map[string]any{
 		"model":         "gpt-image-2.6-sunburst",
@@ -1512,6 +1513,22 @@ func TestNormalizeOpenAIResponsesImageOnlyModel_BuildsImageToolRequest(t *testin
 	choice, ok := reqBody["tool_choice"].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, "image_generation", choice["type"])
+
+	nullOptionBody := map[string]any{
+		"model":      "gpt-image-2.6",
+		"prompt":     "draw a lighthouse",
+		"complexity": nil,
+		"quality":    nil,
+	}
+	require.True(t, openai.NormalizeOpenAIResponsesImageOnlyModel(nullOptionBody, true, openai.ImagesResponsesMainModel))
+	require.NotContains(t, nullOptionBody, "complexity")
+	require.NotContains(t, nullOptionBody, "quality")
+	nullTools, ok := nullOptionBody["tools"].([]any)
+	require.True(t, ok)
+	nullTool, ok := nullTools[0].(map[string]any)
+	require.True(t, ok)
+	require.NotContains(t, nullTool, "complexity")
+	require.NotContains(t, nullTool, "quality")
 }
 
 // TestNormalizeOpenAIResponsesImageOnlyModel_PreservesExistingImageTool
