@@ -11,12 +11,13 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
-// openai_text_anthropic.go dispatches Messages, Chat, and Responses requests to
-// compatible Anthropic execution.
+// openai_text_anthropic.go dispatches Messages, Chat, Responses, and Gemini
+// GenerateContent requests to compatible Anthropic execution.
 // A selected Anthropic-compatible upstream serves Messages directly or receives
-// requests converted from Chat or Responses. Direct Messages unpacks or strips
-// trc1 continuity envelopes via PrepareNativeReplay, while converted OpenAI
-// flows record raw UpstreamResponseModel observations before returning.
+// requests converted from Chat, Responses, or Gemini GenerateContent. Direct
+// Messages unpacks or strips trc1 continuity envelopes via PrepareNativeReplay,
+// while converted flows record raw UpstreamResponseModel observations before
+// returning.
 
 // NativeMessages executes one selected provider through its native Anthropic
 // endpoint, unpacking or stripping trc1 continuity envelopes before model
@@ -66,11 +67,29 @@ func (s *OpenAITextExecutor) NativeResponses(
 	body []byte,
 	defaultMappedModel string,
 ) (*forwardcore.OpenAIResult, error) {
+	return s.ConvertedAnthropic(ctx, c, provider, protocol.ProtocolOpenAIResponses, body, defaultMappedModel)
+}
+
+// ConvertedAnthropic executes source client input through the selected
+// compatible Anthropic endpoint via ForwardConvertedAnthropic and records raw
+// UpstreamResponseModel observations.
+func (s *OpenAITextExecutor) ConvertedAnthropic(
+	ctx context.Context,
+	c *gin.Context,
+	provider *gatewayprovider.ExecutionProvider,
+	source protocol.ProtocolID,
+	body []byte,
+	defaultMappedModel string,
+) (*forwardcore.OpenAIResult, error) {
+	kind := openaiexecution.NativeChat
+	if source == protocol.ProtocolOpenAIResponses {
+		kind = openaiexecution.NativeResponses
+	}
 	adapter := &openAINativeAnthropicAdapter{
 		openAIMessagesExecutionAdapter: &openAIMessagesExecutionAdapter{s: s, c: c, provider: provider},
-		kind:                           openaiexecution.NativeResponses,
+		kind:                           kind,
 	}
-	result, err := openaiexecution.ForwardConvertedAnthropic(ctx, protocol.ProtocolOpenAIResponses, body, defaultMappedModel, adapter)
+	result, err := openaiexecution.ForwardConvertedAnthropic(ctx, source, body, defaultMappedModel, adapter)
 	out := openaiexecution.ToForwardResult(result)
 	captureResponseModel(c, out)
 	return out, err

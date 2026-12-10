@@ -5801,7 +5801,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	msgRuntime := provideMessageAttemptRuntime(
 		retryCooldown, digest, messagesExec, antigravityExec, geminiExec,
 		funding, keys, recorders, msgBindings, errorRules, nil, nil, cfg,
-		availability, genericChoices, nil, cache, prices, nil,
+		availability, genericChoices, nil, cache, prices, nil, unified, source.Auxiliary,
 	)
 	messagesHTTP := provideMessagesHTTP(msgBindings, msgRuntime, activity)
 	geminiNativeHTTP := provideGeminiNativeHTTP(msgBindings, digest, msgRuntime, activity, genericChoices)

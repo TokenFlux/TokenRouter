@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
@@ -315,4 +316,37 @@ func TestRunConvertedRawChat_MessagesPreservesPreStrippedEffortAndPreparesModel(
 	require.NoError(t, err)
 	require.Len(t, minPorts.sentBodies, 1)
 	require.Contains(t, string(minPorts.sentBodies[0]), `"reasoning_effort":"minimal"`)
+}
+
+// TestRunConvertedRawChat_GeminiOutOfBandModelAndStream sends a Gemini
+// GenerateContent body without top-level model or stream fields through
+// RunConvertedRawChat. Execution hints on ctx must populate the client model
+// and streaming flag while encoding Google SSE frames downstream.
+func TestRunConvertedRawChat_GeminiOutOfBandModelAndStream(t *testing.T) {
+	geminiBody := []byte(`{"contents":[{"role":"user","parts":[{"text":"ping"}]}]}`)
+	sseReply := "data: {\"id\":\"chatcmpl_g1\",\"object\":\"chat.completion.chunk\",\"created\":1760001200,\"model\":\"deepseek-chat\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"pong\"}}]}\n\n" +
+		"data: {\"id\":\"chatcmpl_g1\",\"object\":\"chat.completion.chunk\",\"created\":1760001200,\"model\":\"deepseek-chat\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":3,\"total_tokens\":12}}\n\n" +
+		"data: [DONE]\n\n"
+
+	ports := &fakeConvertedRawChatPorts{
+		profile:        MessagesProfile{Profile: Profile{Platform: "deepseek"}, ID: 31},
+		mappedUpstream: "deepseek-chat",
+		resp: &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			Body:       io.NopCloser(strings.NewReader(sseReply)),
+		},
+	}
+
+	ctx := requeststate.WithClientModel(t.Context(), "gemini-2.5-flash")
+	ctx = requeststate.WithClientStream(ctx, true)
+	res, err := RunConvertedRawChat(ctx, protocol.ProtocolGeminiGenerateContent, geminiBody, "deepseek-chat", ports)
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	require.Equal(t, []bool{true}, ports.sentStream)
+	require.Len(t, ports.sentBodies, 1)
+	require.Contains(t, string(ports.sentBodies[0]), `"model":"deepseek-chat"`)
+	require.Contains(t, string(ports.sentBodies[0]), `"include_usage":true`)
+	require.Contains(t, ports.sinkBuf.String(), `"modelVersion":"gemini-2.5-flash"`)
+	require.Contains(t, ports.sinkBuf.String(), `"pong"`)
 }

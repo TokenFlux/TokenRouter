@@ -10,19 +10,21 @@ import (
 )
 
 // stream_encode.go incrementally encodes canonical sequential IR Event streams
-// into client-facing Google Gemini GenerateContent SSE frames. Gemini SSE
-// streams emit self-contained GenerateContentResponse JSON objects on unnamed
-// data: frames without [DONE] sentinels, carrying incremental text and thought
-// parts on intermediate frames and finishReason on the terminal frame.
+// into client-facing Google Gemini GenerateContent SSE frames annotated with
+// Semantic and Terminal delivery flags. Gemini SSE streams emit self-contained
+// GenerateContentResponse JSON objects on unnamed data: frames without [DONE]
+// sentinels, carrying incremental text and thought parts on intermediate frames
+// and finishReason on the terminal frame.
 //
 // Buffering envelope metadata until the first content or terminal event avoids
 // emitting empty candidate frames that Gemini SDKs reject. Tracking whether
 // visible deltas already streamed lets encodePartEnd append trailing signature
-// frames without duplicating text, emit complete tool calls atomically, and keep
-// Loss records identical to buffered EncodeResponse under Law S6.
+// frames without duplicating text, emit complete tool calls atomically, mark
+// Semantic and Terminal flags for gateway pre-content failover and keepalive
+// termination, and keep Loss records identical to buffered EncodeResponse under Law S6.
 
 // StreamEncoder encodes canonical sequential IR events into client-facing
-// Gemini GenerateContent SSE frames for mockupstream and Law S3/S6/S7 tests.
+// Gemini GenerateContent SSE frames with Semantic and Terminal annotations.
 type StreamEncoder struct {
 	view         ir.ClientView // client model presentation and fallback ID generator
 	responseID   string        // presented responseId carried on every emitted frame
@@ -84,7 +86,7 @@ func (e *StreamEncoder) Encode(event ir.Event) ([]sse.Frame, []ir.Loss, error) {
 		switch e.openPart.Kind {
 		case ir.PartText, ir.PartRefusal:
 			txt := event.Delta.Text
-			frame, err := e.marshalSinglePartFrame(wirePart{Text: &txt})
+			frame, err := e.marshalSinglePartFrame(wirePart{Text: &txt}, true)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -99,7 +101,7 @@ func (e *StreamEncoder) Encode(event ir.Event) ([]sse.Frame, []ir.Loss, error) {
 			frame, err := e.marshalSinglePartFrame(wirePart{
 				Text:    &txt,
 				Thought: true,
-			})
+			}, true)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -158,7 +160,7 @@ func (e *StreamEncoder) Encode(event ir.Event) ([]sse.Frame, []ir.Loss, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		return []sse.Frame{{Data: payload}}, losses, nil
+		return []sse.Frame{{Data: payload, Terminal: true}}, losses, nil
 
 	case ir.EventError:
 		e.terminated = true
@@ -166,7 +168,7 @@ func (e *StreamEncoder) Encode(event ir.Event) ([]sse.Frame, []ir.Loss, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		return []sse.Frame{{Data: errBytes}}, nil, nil
+		return []sse.Frame{{Data: errBytes, Terminal: true}}, nil, nil
 
 	default:
 		return nil, nil, nil
@@ -218,7 +220,7 @@ func (e *StreamEncoder) encodePartEnd(
 			return nil, *losses, err
 		}
 		if !hadDeltas {
-			frame, err := e.marshalRawPartFrame(rawPart)
+			frame, err := e.marshalRawPartFrame(rawPart, p.Text != "")
 			if err != nil {
 				return nil, nil, err
 			}
@@ -235,7 +237,7 @@ func (e *StreamEncoder) encodePartEnd(
 		}
 		empty := ""
 		wp.Text = &empty
-		frame, err := e.marshalSinglePartFrame(wp)
+		frame, err := e.marshalSinglePartFrame(wp, false)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -246,8 +248,11 @@ func (e *StreamEncoder) encodePartEnd(
 		if err != nil || !keep {
 			return nil, *losses, err
 		}
+		semanticReasoning := p.Reasoning != nil &&
+			(strings.Join(p.Reasoning.Segments, "") != "" ||
+				(p.Reasoning.Token != nil && p.Reasoning.Token.Data != ""))
 		if !hadDeltas {
-			frame, err := e.marshalRawPartFrame(rawPart)
+			frame, err := e.marshalRawPartFrame(rawPart, semanticReasoning)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -263,7 +268,7 @@ func (e *StreamEncoder) encodePartEnd(
 		empty := ""
 		wp.Text = &empty
 		wp.Thought = true
-		frame, err := e.marshalSinglePartFrame(wp)
+		frame, err := e.marshalSinglePartFrame(wp, wp.ThoughtSignature != "")
 		if err != nil {
 			return nil, nil, err
 		}
@@ -281,7 +286,8 @@ func (e *StreamEncoder) encodePartEnd(
 		if p.Kind == ir.PartToolCall && p.Call != nil && p.Call.Incomplete && !isValidSingleJSONObject([]byte(strings.TrimSpace(p.Call.Arguments))) {
 			return nil, *losses, nil
 		}
-		frame, err := e.marshalRawPartFrame(rawPart)
+		semanticPart := p.Kind == ir.PartToolCall && p.Call != nil && p.Call.Tool.Kind != ir.ToolHosted
+		frame, err := e.marshalRawPartFrame(rawPart, semanticPart)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -290,21 +296,21 @@ func (e *StreamEncoder) encodePartEnd(
 }
 
 // marshalSinglePartFrame serializes wp deterministically and wraps it inside a
-// single-part GenerateContentResponse SSE frame carrying e.responseID and
-// e.modelVersion. Serialization errors return an empty sse.Frame and the error.
-func (e *StreamEncoder) marshalSinglePartFrame(wp wirePart) (sse.Frame, error) {
+// single-part GenerateContentResponse SSE frame carrying e.responseID,
+// e.modelVersion, and semantic flag. Serialization errors return an empty sse.Frame and the error.
+func (e *StreamEncoder) marshalSinglePartFrame(wp wirePart, semantic bool) (sse.Frame, error) {
 	partBytes, err := marshalDeterministic(wp)
 	if err != nil {
 		return sse.Frame{}, err
 	}
-	return e.marshalRawPartFrame(jsontext.Value(partBytes))
+	return e.marshalRawPartFrame(jsontext.Value(partBytes), semantic)
 }
 
 // marshalRawPartFrame wraps pre-serialized part JSON bytes inside
-// candidates[0].content.parts on an unnamed data-only Gemini SSE frame. Every
-// emitted frame populates responseId, modelVersion, and role="model", returning
-// any serialization error alongside an empty sse.Frame.
-func (e *StreamEncoder) marshalRawPartFrame(rawPart jsontext.Value) (sse.Frame, error) {
+// candidates[0].content.parts on an unnamed data-only Gemini SSE frame with
+// Semantic set to semantic. Every emitted frame populates responseId,
+// modelVersion, and role="model", returning any serialization error alongside an empty sse.Frame.
+func (e *StreamEncoder) marshalRawPartFrame(rawPart jsontext.Value, semantic bool) (sse.Frame, error) {
 	payload, err := marshalDeterministic(wireResponseWrite{
 		ResponseID:   e.responseID,
 		ModelVersion: e.modelVersion,
@@ -319,5 +325,5 @@ func (e *StreamEncoder) marshalRawPartFrame(rawPart jsontext.Value) (sse.Frame, 
 	if err != nil {
 		return sse.Frame{}, err
 	}
-	return sse.Frame{Data: payload}, nil
+	return sse.Frame{Data: payload, Semantic: semantic}, nil
 }

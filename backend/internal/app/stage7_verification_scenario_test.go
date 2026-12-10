@@ -40,10 +40,10 @@ import (
 // normalization entry in testdata/golden/routes.txt must run end to end through
 // the IR conversion pipeline and stay bound to AST-verified test suites.
 //
-// TestProtocolLabStage7RouteMatrixComplete executes all 70 [route_table] entries
+// TestProtocolLabStage7RouteMatrixComplete executes all 97 [route_table] entries
 // and all 14 [off_table] mechanisms against in-process gateway routers,
 // checking target request framing, client stream grammar, and usage or
-// count_tokens accounting. TestStage7RoutesLineByLineCoverage parses all 84
+// count_tokens accounting. TestStage7RoutesLineByLineCoverage parses all 111
 // effective lines in routes.txt, verifies via Go AST inspection that every
 // referenced T3, T5, and T6 test entry point exists in its package, and locks
 // testdata/golden/stage7_routes_coverage.json.
@@ -81,10 +81,10 @@ type stage7RouteCoverageEntry struct {
 // stage7RoutesCoverageReport is the deterministic JSON manifest written to
 // testdata/golden/stage7_routes_coverage.json.
 type stage7RoutesCoverageReport struct {
-	TotalLines      int                        `json:"total_lines"`       // total effective lines in routes.txt (84)
-	RouteTableLines int                        `json:"route_table_lines"` // count of [route_table] lines (70)
+	TotalLines      int                        `json:"total_lines"`       // total effective lines in routes.txt (111)
+	RouteTableLines int                        `json:"route_table_lines"` // count of [route_table] lines (97)
 	OffTableLines   int                        `json:"off_table_lines"`   // count of [off_table] lines (14)
-	T6CoveredLines  int                        `json:"t6_covered_lines"`  // count of lines with real CLI T6 coverage (76)
+	T6CoveredLines  int                        `json:"t6_covered_lines"`  // count of lines with real CLI T6 coverage (103)
 	T6ExemptLines   int                        `json:"t6_exempt_lines"`   // count of lines with documented T6 exemption (8)
 	Entries         []stage7RouteCoverageEntry `json:"entries"`           // line-ordered coverage bindings
 }
@@ -97,7 +97,7 @@ type stage7PlatformTypePair struct {
 }
 
 // TestProtocolLabStage7RouteMatrixComplete executes real in-process gateway
-// exchanges across all 70 [route_table] entries
+// exchanges across all 97 [route_table] entries
 // and all 14 [off_table] mechanisms (covering every platform and provider_type
 // scope listed in testdata/golden/routes.txt). Every cell must complete with
 // valid target request framing, valid client output grammar, and exact usage
@@ -107,10 +107,10 @@ func TestProtocolLabStage7RouteMatrixComplete(t *testing.T) {
 	require.NoError(t, err)
 	routeRows, offRows, err := parseConversionRoutesGolden(string(rawRoutes))
 	require.NoError(t, err)
-	require.Len(t, routeRows, 70)
+	require.Len(t, routeRows, 97)
 	require.Len(t, offRows, 14)
 
-	t.Run("route_table_all_70_rows", func(t *testing.T) {
+	t.Run("route_table_all_97_rows", func(t *testing.T) {
 		for idx, row := range routeRows {
 			subName := fmt.Sprintf("%02d_%s_to_%s_%s_%s", idx+1, row.ClientProtocol, row.Platform, row.ProviderType, row.UpstreamProtocol)
 			t.Run(subName, func(t *testing.T) {
@@ -128,7 +128,7 @@ func TestProtocolLabStage7RouteMatrixComplete(t *testing.T) {
 }
 
 // TestStage7RoutesLineByLineCoverage parses every effective line of
-// testdata/golden/routes.txt and binds all 84 lines to AST-verified T3 law
+// testdata/golden/routes.txt and binds all 111 lines to AST-verified T3 law
 // tests, T5 gateway scenario tests, and T6 scripted clientlab tests. Each
 // route-table line's T5 and T6 test lists derive directly from the exact route
 // constructors of those suites, and the verified manifest must match
@@ -141,7 +141,7 @@ func TestStage7RoutesLineByLineCoverage(t *testing.T) {
 	routeRows, _, err := parseConversionRoutesGolden(string(rawBytes))
 	require.NoError(t, err)
 	parsedLines := parseStage7RoutesWithLineNumbers(t, string(rawBytes))
-	require.Len(t, parsedLines, 84)
+	require.Len(t, parsedLines, 111)
 
 	testPackages := map[string]map[string]bool{
 		"internal/protocol/convert":      scanPackageTopLevelDecls(t, filepath.Join(backendRoot, "internal", "protocol", "convert"), true),
@@ -207,9 +207,9 @@ func TestStage7RoutesLineByLineCoverage(t *testing.T) {
 		entries = append(entries, cov)
 	}
 
-	require.Equal(t, 70, routeLineCount)
+	require.Equal(t, 97, routeLineCount)
 	require.Equal(t, 14, offLineCount)
-	require.Equal(t, 76, t6CoveredCount, "all 70 [route_table] rows + 6 Stage 5 [off_table] rows must have T6 coverage")
+	require.Equal(t, 103, t6CoveredCount, "all 97 [route_table] rows + 6 Stage 5 [off_table] rows must have T6 coverage")
 	require.Equal(t, 8, t6ExemptCount, "only 8 non-standalone-CLI [off_table] rows remain exempt")
 
 	report := stage7RoutesCoverageReport{
@@ -856,6 +856,13 @@ func stage7SampleClientStreamRequest(clientProto protocol.ProtocolID, model, tex
 			},
 		})
 		return raw
+	case protocol.ProtocolGeminiGenerateContent:
+		raw, _ := json.Marshal(map[string]any{
+			"contents": []map[string]any{
+				{"role": "user", "parts": []map[string]any{{"text": text}}},
+			},
+		})
+		return raw
 	default:
 		panic("unsupported Stage 7 sample request protocol: " + string(clientProto))
 	}
@@ -1021,12 +1028,12 @@ func buildStage7T5RouteIndex(routeRows []conversionRouteEntry) map[string][]stri
 
 	for _, combo := range activeLabRouteCombos() {
 		switch combo.slug {
-		case "messages_via_openai", "chat_via_openai":
+		case "messages_via_openai", "chat_via_openai", "gemini_via_openai":
 			bindCombo("internal/app:TestProtocolLabIRResponsesUpstreamMatrix", combo)
-		case "messages_via_openai_chat", "responses_via_openai_chat":
+		case "messages_via_openai_chat", "responses_via_openai_chat", "gemini_via_openai_chat":
 			bindCombo("internal/app:TestProtocolLabIRChatUpstreamMatrix", combo)
-		case "responses_via_anthropic", "chat_via_anthropic",
-			"responses_via_deepseek_anthropic", "chat_via_deepseek_anthropic":
+		case "responses_via_anthropic", "chat_via_anthropic", "gemini_via_anthropic",
+			"responses_via_deepseek_anthropic", "chat_via_deepseek_anthropic", "gemini_via_deepseek_anthropic":
 			bindCombo("internal/app:TestProtocolLabIRMessagesUpstreamMatrix", combo)
 		case "messages_via_gemini", "responses_via_gemini", "chat_via_gemini":
 			bindCombo("internal/app:TestProtocolLabIRGeminiUpstreamMatrix", combo)
@@ -1045,7 +1052,9 @@ func buildStage7T5RouteIndex(routeRows []conversionRouteEntry) map[string][]stri
 	))
 
 	for _, client := range protocolLabClients {
-		if client.protocol != protocol.ProtocolAnthropicMessages && client.protocol != protocol.ProtocolOpenAIChatCompletions {
+		if client.protocol != protocol.ProtocolAnthropicMessages &&
+			client.protocol != protocol.ProtocolOpenAIChatCompletions &&
+			client.protocol != protocol.ProtocolGeminiGenerateContent {
 			continue
 		}
 		for _, spec := range grokLabProviderSpecs() {
@@ -1061,7 +1070,7 @@ func buildStage7T5RouteIndex(routeRows []conversionRouteEntry) map[string][]stri
 		protocol.ProtocolOpenAIChatCompletions,
 		protocol.ProtocolAnthropicMessages,
 	} {
-		for _, client := range protocolLabClients[:3] {
+		for _, client := range protocolLabClients {
 			if client.protocol == upProto {
 				continue
 			}
@@ -1085,6 +1094,8 @@ func buildStage7T5RouteIndex(routeRows []conversionRouteEntry) map[string][]stri
 		for _, agSpec := range antigravityLabProviderSpecs() {
 			bindCombo("internal/app:TestProtocolLabIRAntigravityUpstreamMatrix", labRouteCombo{client: client, provider: agSpec})
 		}
+	}
+	for _, client := range protocolLabClients {
 		bindCombo("internal/app:TestProtocolLabIRQoderUpstreamMatrix", labRouteCombo{client: client, provider: stage6QoderLabProviderSpec()})
 	}
 

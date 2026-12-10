@@ -17,6 +17,7 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
@@ -956,6 +957,47 @@ func TestRunConvertedResponses_RetrySuccessFinalizesResponseLossesOnRetryAttempt
 	require.Equal(t, http.StatusOK, latest.Attempts[1].Status)
 	require.NotNil(t, latest.Attempts[1].ProtocolConversion)
 	require.Equal(t, res.ProtocolConversion.LossCounts, latest.Attempts[1].ProtocolConversion.LossCounts)
+}
+
+// TestRunConvertedResponses_GeminiOutOfBandModelAndStream sends a Gemini
+// GenerateContent payload without top-level model or stream fields through
+// RunConvertedResponses. Out-of-band execution hints on ctx must populate the
+// logical client model and streaming flag while encoding Google JSON or SSE output.
+func TestRunConvertedResponses_GeminiOutOfBandModelAndStream(t *testing.T) {
+	sse := "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_g1\",\"object\":\"response\",\"status\":\"in_progress\",\"model\":\"gpt-5.4\",\"output\":[]}}\n\n" +
+		"event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"msg_g1\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"in_progress\",\"content\":[]}}\n\n" +
+		"event: response.content_part.added\ndata: {\"type\":\"response.content_part.added\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"text\":\"\"}}\n\n" +
+		"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"content_index\":0,\"delta\":\"hello gemini\"}\n\n" +
+		"event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"msg_g1\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"hello gemini\"}]}}\n\n" +
+		"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_g1\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-5.4\",\"output\":[{\"id\":\"msg_g1\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"hello gemini\"}]}],\"usage\":{\"input_tokens\":10,\"output_tokens\":4,\"total_tokens\":14}}}\n\n"
+
+	ports := &fakeConvertedPorts{
+		chatProfile: ChatProfile{
+			MessagesProfile:      MessagesProfile{Profile: Profile{Platform: "openai", Type: "apikey"}, ID: 35},
+			Protocol:             protocol.ProtocolOpenAIResponses,
+			ProtocolSlotDefaults: true,
+			OpenAIAPIKey:         true,
+		},
+		responses: []*http.Response{
+			{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+				Body:       io.NopCloser(strings.NewReader(sse)),
+			},
+		},
+	}
+
+	ctx := requeststate.WithClientModel(t.Context(), "gemini-2.5-pro")
+	ctx = requeststate.WithClientStream(ctx, false)
+	geminiBody := []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`)
+
+	res, err := RunConvertedResponses(ctx, protocol.ProtocolGeminiGenerateContent, geminiBody, "", "gpt-5.4", false, ports)
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	require.Len(t, ports.sentBodies, 1)
+	require.Equal(t, "gemini-2.5-pro", gjson.GetBytes(ports.sentBodies[0], "model").String())
+	require.Equal(t, "gemini-2.5-pro", gjson.GetBytes(ports.sinkBuf.Bytes(), "modelVersion").String())
+	require.Equal(t, "hello gemini", gjson.GetBytes(ports.sinkBuf.Bytes(), "candidates.0.content.parts.0.text").String())
 }
 
 // BenchmarkPatchConvertedResponsesBodyCursorNoDeletedFields measures patching

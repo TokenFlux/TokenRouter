@@ -62,7 +62,19 @@
       "name": "Gemini GenerateContent",
       "endpoint": "POST /v1beta/models/{model}:generateContent / :streamGenerateContent",
       "upstream_only": false,
-      "platforms": ["gemini", "antigravity", "opencode"]
+      "platforms": [
+        "anthropic",
+        "openai",
+        "gemini",
+        "antigravity",
+        "grok",
+        "qoder",
+        "kimi",
+        "zhipu",
+        "deepseek",
+        "minimax",
+        "opencode"
+      ]
     },
     {
       "id": "systemone",
@@ -841,7 +853,12 @@
         "deepseek_ocr": [],
         "deepseek_search": [],
         "deepseek_tts": [],
-        "gemini_generate_content": [],
+        "gemini_generate_content": [
+          "openai_responses",
+          "openai_chat_completions",
+          "anthropic_messages",
+          "qoder_chat"
+        ],
         "grok_custom_voices": [],
         "grok_stt": [],
         "grok_tts": [],

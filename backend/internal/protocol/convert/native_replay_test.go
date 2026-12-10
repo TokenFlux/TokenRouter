@@ -23,6 +23,7 @@ func TestPrepareNativeReplay_ByteIdenticalWithoutTokenPathCarriers(t *testing.T)
 	for _, proto := range []protocol.ProtocolID{
 		protocol.ProtocolAnthropicMessages,
 		protocol.ProtocolOpenAIResponses,
+		protocol.ProtocolGeminiGenerateContent,
 	} {
 		for _, fix := range allProtocolRequestFixtures(t, proto) {
 			switch fix.Scenario {
@@ -39,8 +40,11 @@ func TestPrepareNativeReplay_ByteIdenticalWithoutTokenPathCarriers(t *testing.T)
 					Upstream: proto,
 					Dialect:  Dialect{ReplayScheme: ir.SchemeAnthropic},
 				}
-				if proto == protocol.ProtocolOpenAIResponses {
+				switch proto {
+				case protocol.ProtocolOpenAIResponses:
 					route.Dialect = Dialect{ReplayScheme: ir.SchemeOpenAI, ProviderID: 101}
+				case protocol.ProtocolGeminiGenerateContent:
+					route.Dialect = Dialect{ReplayScheme: ir.SchemeGemini, PlaceholderToken: geminiPlaceholderSignature}
 				}
 				got, losses, err := PrepareNativeReplay(route, fix.Data)
 				require.NoError(t, err)
@@ -361,4 +365,138 @@ func TestPrepareNativeReplayWithStatus_DistinguishesMatchedCarriersFromLiterals(
 	require.True(t, appliedForeign)
 	require.NotEmpty(t, lossesForeign)
 	require.NotContains(t, string(outForeign), "sig_native_ok")
+}
+
+// TestPrepareNativeReplay_GeminiSubScenarios exercises same-scheme trc1:gemini
+// unpacking, foreign carrier removal with step-first functionCall placeholder
+// injection, empty model-turn fallback insertion, literal user-turn trc1
+// preservation, and Antigravity Claude unsigned thought downgrades on native
+// Gemini GenerateContent requests. Rewritten payloads must pass strict Gemini
+// request validation and preserve large integers verbatim without float64 loss.
+func TestPrepareNativeReplay_GeminiSubScenarios(t *testing.T) {
+	gemThoughtCarrier, err := ir.FormatCarrier(ir.Carrier{
+		Scheme: ir.SchemeGemini,
+		Data:   "CpEBCocB_native_gem_thought",
+	})
+	require.NoError(t, err)
+	gemCallCarrier, err := ir.FormatCarrier(ir.Carrier{
+		Scheme: ir.SchemeGemini,
+		Data:   "CpEBCocB_native_gem_call",
+	})
+	require.NoError(t, err)
+	anthThoughtCarrier, err := ir.FormatCarrier(ir.Carrier{
+		Scheme: ir.SchemeAnthropic,
+		Data:   "EqQ_foreign_claude_sig",
+		Text:   "Signed Claude reasoning text.",
+	})
+	require.NoError(t, err)
+
+	t.Run("literal trc1 in user text and functionResponse returns exact input bytes", func(t *testing.T) {
+		rawLit := []byte("{\n  \"contents\": [\n    {\"role\": \"user\", \"parts\": [{\"text\": \"Literal " + anthThoughtCarrier + "\"}]},\n    {\"role\": \"model\", \"parts\": [{\"functionCall\": {\"id\": \"c1\", \"name\": \"fn\", \"args\": {\"big\": 9007199254740993}}, \"thoughtSignature\": \"CpEBCocB_bare\"}]},\n    {\"role\": \"user\", \"parts\": [{\"functionResponse\": {\"id\": \"c1\", \"name\": \"fn\", \"response\": {\"note\": \"" + gemThoughtCarrier + "\"}}}]}\n  ]\n}")
+		got, losses, applied, err := PrepareNativeReplayWithStatus(Route{
+			Client:   protocol.ProtocolGeminiGenerateContent,
+			Upstream: protocol.ProtocolGeminiGenerateContent,
+			Dialect:  Dialect{ReplayScheme: ir.SchemeGemini, PlaceholderToken: geminiPlaceholderSignature},
+		}, rawLit)
+		require.NoError(t, err)
+		require.False(t, applied)
+		require.Empty(t, losses)
+		require.True(t, bytes.Equal(rawLit, got))
+	})
+
+	t.Run("matching trc1:gemini unpacks thought and call signatures losslessly", func(t *testing.T) {
+		body := []byte(`{
+			"tools":[{"functionDeclarations":[{"name":"lookup","parameters":{"type":"OBJECT","properties":{"id":{"type":"INTEGER"}}}}]}],
+			"contents":[
+				{"role":"user","parts":[{"text":"check 9007199254740993"}]},
+				{"role":"model","parts":[
+					{"text":"Inspecting item.","thought":true,"thoughtSignature":"` + gemThoughtCarrier + `"},
+					{"functionCall":{"id":"c1","name":"lookup","args":{"id":9007199254740993}},"thoughtSignature":"` + gemCallCarrier + `"}
+				]},
+				{"role":"user","parts":[{"functionResponse":{"id":"c1","name":"lookup","response":{"ok":true}}}]}
+			]
+		}`)
+		out, losses, applied, err := PrepareNativeReplayWithStatus(Route{
+			Client:   protocol.ProtocolGeminiGenerateContent,
+			Upstream: protocol.ProtocolGeminiGenerateContent,
+			Dialect:  Dialect{ReplayScheme: ir.SchemeGemini, PlaceholderToken: geminiPlaceholderSignature},
+		}, body)
+		require.NoError(t, err)
+		require.True(t, applied)
+		require.Empty(t, losses)
+		require.NotContains(t, string(out), "trc1:")
+		require.Contains(t, string(out), `"thoughtSignature":"CpEBCocB_native_gem_thought"`)
+		require.Contains(t, string(out), `"thoughtSignature":"CpEBCocB_native_gem_call"`)
+		require.Contains(t, string(out), "9007199254740993")
+		require.Empty(t, testkit.ValidateGeminiRequest(out, testkit.RequestValidationOptions{
+			DialectRules: []string{"gemini-signature"},
+		}))
+	})
+
+	t.Run("foreign carrier drops thought on standard Gemini and injects placeholder on unsigned step-first call", func(t *testing.T) {
+		fix, err := testkit.ReadTestdataFile("wire/gemini_generate_content/request/reasoning_token_foreign.json")
+		require.NoError(t, err)
+
+		out, losses, applied, err := PrepareNativeReplayWithStatus(Route{
+			Client:   protocol.ProtocolGeminiGenerateContent,
+			Upstream: protocol.ProtocolGeminiGenerateContent,
+			Dialect:  Dialect{ReplayScheme: ir.SchemeGemini, PlaceholderToken: geminiPlaceholderSignature},
+		}, fix)
+		require.NoError(t, err)
+		require.True(t, applied)
+		require.Contains(t, losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: "contents[1].parts[0]"})
+		require.Contains(t, losses, ir.Loss{Kind: ir.LossReasoningTextDropped, Path: "contents[1].parts[0]"})
+		require.Contains(t, losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: "contents[1].parts[1]"})
+		require.NotContains(t, string(out), "trc1:")
+		require.NotContains(t, string(out), `"thought":true`)
+		require.Contains(t, string(out), `"thoughtSignature":"`+geminiPlaceholderSignature+`"`)
+		require.Empty(t, testkit.ValidateGeminiRequest(out, testkit.RequestValidationOptions{
+			DialectRules: []string{"gemini-signature"},
+		}))
+	})
+
+	t.Run("antigravity_claude downgrades foreign thought to plain text and strips thinkingConfig", func(t *testing.T) {
+		body := []byte(`{
+			"contents":[
+				{"role":"user","parts":[{"text":"hi"}]},
+				{"role":"model","parts":[{"text":"abbreviated","thought":true,"thoughtSignature":"` + anthThoughtCarrier + `"}]},
+				{"role":"user","parts":[{"text":"next"}]}
+			],
+			"generationConfig":{"maxOutputTokens":2048,"thinkingConfig":{"thinkingBudget":1024}}
+		}`)
+		out, losses, applied, err := PrepareNativeReplayWithStatus(Route{
+			Client:   protocol.ProtocolGeminiGenerateContent,
+			Upstream: protocol.ProtocolGeminiGenerateContent,
+			Dialect:  Dialect{ReplayScheme: ir.SchemeAntigravityClaude},
+		}, body)
+		require.NoError(t, err)
+		require.True(t, applied)
+		require.Contains(t, losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: "contents[1].parts[0]"})
+		require.Contains(t, losses, ir.Loss{Kind: ir.LossReasoningTextInlined, Path: "contents[1].parts[0]"})
+		require.NotContains(t, string(out), "trc1:")
+		require.NotContains(t, string(out), `"thought":true`)
+		require.NotContains(t, string(out), `"thinkingConfig"`)
+		require.Contains(t, string(out), `"Signed Claude reasoning text."`)
+		require.Empty(t, testkit.ValidateGeminiRequest(out, testkit.RequestValidationOptions{}))
+	})
+
+	t.Run("emptied thought-only model turn receives fallback placeholder text", func(t *testing.T) {
+		body := []byte(`{
+			"contents":[
+				{"role":"user","parts":[{"text":"hi"}]},
+				{"role":"model","parts":[{"text":"thought only","thought":true,"thoughtSignature":"` + anthThoughtCarrier + `"}]},
+				{"role":"user","parts":[{"text":"next"}]}
+			]
+		}`)
+		out, losses, applied, err := PrepareNativeReplayWithStatus(Route{
+			Client:   protocol.ProtocolGeminiGenerateContent,
+			Upstream: protocol.ProtocolGeminiGenerateContent,
+			Dialect:  Dialect{ReplayScheme: ir.SchemeGemini},
+		}, body)
+		require.NoError(t, err)
+		require.True(t, applied)
+		require.NotEmpty(t, losses)
+		require.Contains(t, string(out), removedAssistantPlaceholderText)
+		require.Empty(t, testkit.ValidateGeminiRequest(out, testkit.RequestValidationOptions{}))
+	})
 }

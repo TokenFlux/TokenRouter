@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
@@ -435,8 +436,15 @@ func verifyTurn2NativePath(
 		require.NoError(t, err)
 	}
 
+	if target.upstream == protocol.ProtocolGeminiGenerateContent {
+		nativeBody, err = adaptNativeGeminiReplayForTest(nativeBody, target.dialect)
+		require.NoError(t, err)
+	}
+
 	// Confirm no residual trc1: carrier remains on protocol token paths after PrepareNativeReplay.
-	if clientProto == protocol.ProtocolAnthropicMessages || clientProto == protocol.ProtocolOpenAIResponses {
+	if clientProto == protocol.ProtocolAnthropicMessages ||
+		clientProto == protocol.ProtocolOpenAIResponses ||
+		clientProto == protocol.ProtocolGeminiGenerateContent {
 		stillHasCarrier, scanErr := scanNativeTokenPaths(target.upstream, nativeBody)
 		require.NoError(t, scanErr)
 		require.False(t, stillHasCarrier, "residual trc1 carrier remained on token path in %s", string(nativeBody))
@@ -489,6 +497,183 @@ func verifyTurn2NativePath(
 		vNative,
 		string(nativeBody),
 	)
+}
+
+// adaptNativeGeminiReplayForTest simulates the native Gemini and Antigravity
+// gateway forwarding steps applied after PrepareNativeReplay: ensuring
+// PlaceholderToken on unsigned step-first functionCall parts and migrating
+// functionDeclarations schemas under SchemaAntigravity.
+func adaptNativeGeminiReplayForTest(body []byte, dialect Dialect) ([]byte, error) {
+	rootMembers, err := parseOrderedObject(body)
+	if err != nil {
+		return nil, err
+	}
+	changed := false
+
+	if dialect.PlaceholderToken != "" {
+		if rawContents, ok := findRawMember(rootMembers, "contents"); ok && rawContents.Kind() == '[' {
+			turns, tErr := parseRawArray(rawContents)
+			if tErr != nil {
+				return nil, tErr
+			}
+			contentsChanged := false
+			for mIdx, turn := range turns {
+				if turn.Kind() != '{' {
+					continue
+				}
+				tMembers, mErr := parseOrderedObject(turn)
+				if mErr != nil {
+					return nil, mErr
+				}
+				role, _ := readMemberString(tMembers, "role")
+				rawParts, hasParts := findRawMember(tMembers, "parts")
+				if role != "model" || !hasParts || rawParts.Kind() != '[' {
+					continue
+				}
+				parts, pErr := parseRawArray(rawParts)
+				if pErr != nil {
+					return nil, pErr
+				}
+				inStep := false
+				turnChanged := false
+				for pIdx, part := range parts {
+					if part.Kind() != '{' {
+						inStep = false
+						continue
+					}
+					pMembers, pmErr := parseOrderedObject(part)
+					if pmErr != nil {
+						return nil, pmErr
+					}
+					if _, hasFC := findRawMember(pMembers, "functionCall"); hasFC {
+						sig, _ := readMemberString(pMembers, "thoughtSignature")
+						if !inStep && strings.TrimSpace(sig) == "" {
+							pMembers = setStringMember(pMembers, "thoughtSignature", dialect.PlaceholderToken)
+							encPart, encErr := encodeOrderedObject(pMembers)
+							if encErr != nil {
+								return nil, encErr
+							}
+							parts[pIdx] = encPart
+							turnChanged = true
+						}
+						inStep = true
+						continue
+					}
+					inStep = false
+				}
+				if turnChanged {
+					encParts, encErr := encodeRawArray(parts)
+					if encErr != nil {
+						return nil, encErr
+					}
+					tMembers = setRawMember(tMembers, "parts", encParts)
+					encTurn, encErr := encodeOrderedObject(tMembers)
+					if encErr != nil {
+						return nil, encErr
+					}
+					turns[mIdx] = encTurn
+					contentsChanged = true
+				}
+			}
+			if contentsChanged {
+				encContents, encErr := encodeRawArray(turns)
+				if encErr != nil {
+					return nil, encErr
+				}
+				rootMembers = setRawMember(rootMembers, "contents", encContents)
+				changed = true
+			}
+		}
+	}
+
+	if dialect.SchemaDialect == SchemaAntigravity {
+		if rawTools, ok := findRawMember(rootMembers, "tools"); ok && rawTools.Kind() == '[' {
+			toolsArr, tErr := parseRawArray(rawTools)
+			if tErr != nil {
+				return nil, tErr
+			}
+			toolsChanged := false
+			for tIdx, toolElem := range toolsArr {
+				if toolElem.Kind() != '{' {
+					continue
+				}
+				tMembers, tmErr := parseOrderedObject(toolElem)
+				if tmErr != nil {
+					return nil, tmErr
+				}
+				rawDecls, hasDecls := findRawMember(tMembers, "functionDeclarations")
+				if !hasDecls || rawDecls.Kind() != '[' {
+					continue
+				}
+				decls, dErr := parseRawArray(rawDecls)
+				if dErr != nil {
+					return nil, dErr
+				}
+				declsChanged := false
+				for dIdx, declElem := range decls {
+					if declElem.Kind() != '{' {
+						continue
+					}
+					dMembers, dmErr := parseOrderedObject(declElem)
+					if dmErr != nil {
+						return nil, dmErr
+					}
+					var rawSchema jsontext.Value
+					for _, alias := range []string{"parametersJsonSchema", "parameters_json_schema", "parameters"} {
+						if candidate, found := findRawMember(dMembers, alias); found && len(candidate) > 0 && candidate.Kind() != 'n' {
+							rawSchema = candidate
+							break
+						}
+					}
+					dMembers = deleteRawMember(dMembers, "parametersJsonSchema")
+					dMembers = deleteRawMember(dMembers, "parameters_json_schema")
+					if len(rawSchema) > 0 {
+						cleaned, _, cErr := generatecontent.CleanAntigravitySchema(rawSchema)
+						if cErr != nil {
+							return nil, cErr
+						}
+						dMembers = setRawMember(dMembers, "parameters", cleaned)
+					}
+					encDecl, encErr := encodeOrderedObject(dMembers)
+					if encErr != nil {
+						return nil, encErr
+					}
+					decls[dIdx] = encDecl
+					declsChanged = true
+				}
+				if declsChanged {
+					encDecls, encErr := encodeRawArray(decls)
+					if encErr != nil {
+						return nil, encErr
+					}
+					tMembers = setRawMember(tMembers, "functionDeclarations", encDecls)
+					encTool, encErr := encodeOrderedObject(tMembers)
+					if encErr != nil {
+						return nil, encErr
+					}
+					toolsArr[tIdx] = encTool
+					toolsChanged = true
+				}
+			}
+			if toolsChanged {
+				encTools, encErr := encodeRawArray(toolsArr)
+				if encErr != nil {
+					return nil, encErr
+				}
+				rootMembers = setRawMember(rootMembers, "tools", encTools)
+				changed = true
+			}
+		}
+	}
+
+	if !changed {
+		return body, nil
+	}
+	outBytes, err := encodeOrderedObject(rootMembers)
+	if err != nil {
+		return nil, err
+	}
+	return outBytes, nil
 }
 
 // TestLawM1_GeminiContinuityCallMemoryLateSignatureAndUnsignedStep exercises

@@ -71,6 +71,9 @@ type Target struct {
 	// IngressError carries any pre-conversion legacy ingress normalization failure
 	// recorded before Execute so IR conversion reports it as a local RequestError.
 	IngressError error
+	// MappedModel supplies the resolved provider-mapped model identity when the
+	// raw client JSON omits a top-level model field (such as Gemini GenerateContent).
+	MappedModel string
 	// Dialect resolves the protocol/convert Dialect for a validated request model
 	// and client wire protocol. Nil uses default ProtocolQoderChat dialect
 	// capabilities.

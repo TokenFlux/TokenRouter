@@ -50,8 +50,9 @@ func TestCompletionRuntimeOwnsIsolatedRatesAndSharedRecorders(t *testing.T) {
 	recorders := ProvideGatewayCompletionRecorders(nil, rates, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, health, tasks, cfg)
 	require.Zero(t, repo.calls)
 	prices := &billing.PriceResolver{}
-	forward := messageAttemptBindings(nil, nil, nil, nil, nil, nil, nil, recorders, &messageHTTPBindings{}, nil, nil, nil, cfg, nil, nil, nil, nil, prices, nil)
+	forward := messageAttemptBindings(nil, nil, nil, nil, nil, nil, nil, recorders, &messageHTTPBindings{}, nil, nil, nil, cfg, nil, nil, nil, nil, prices, nil, nil, nil)
 	require.Same(t, prices, forward.Pricing.Resolver)
+	require.Same(t, recorders.OpenAI, forward.OpenAIRecorder)
 	openai := provideOpenAIAttemptBindings(nil, nil, nil, nil, nil, nil, recorders, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	cache := provideAnthropicPromptCache()
 	text := openAITextExecution(cfg, nil, nil, nil, nil, nil, nil, nil, nil, nil, cache, func() time.Duration { return time.Hour }, nil)

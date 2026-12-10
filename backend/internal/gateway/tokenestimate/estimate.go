@@ -19,20 +19,22 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
-// estimate.go estimates Responses and Anthropic input tokens using
-// model-selected text encodings. Responses messages add fixed item and part
-// overheads, while tools and unfamiliar JSON shapes contribute their compact
-// serialized representation. Anthropic converts Messages JSON through
-// protocol/convert and projects the Responses counting fields through
-// jsontext without subset wire types.
+// estimate.go estimates Responses, Anthropic, and Gemini GenerateContent input
+// tokens using model-selected text encodings. Responses messages add fixed item
+// and part overheads, while tools and unfamiliar JSON shapes contribute their
+// compact serialized representation. Anthropic and Gemini convert their
+// incoming JSON payloads through protocol/convert and project the Responses
+// counting fields through jsontext without subset wire types, with Gemini
+// additionally unwrapping optional generateContentRequest envelopes and
+// stripping wire model fields before decoding.
 //
 // These totals are estimates of request content, including metadata such as
 // roles and call identifiers. Image URLs contribute text; a data URL
 // contributes its header before the comma instead of its encoded payload.
 // Instructions and structured item text are trimmed, while a plain string input
 // is counted as decoded. Model-prefix rules choose between two encodings, with
-// unfamiliar names using o200k_base; Anthropic additionally requires a positive
-// minimum.
+// unfamiliar names using o200k_base; Anthropic and Gemini additionally require
+// a positive minimum.
 
 // These local overheads approximate Responses item and content framing; the
 // Anthropic counting path applies a positive minimum after summing estimated
@@ -212,6 +214,161 @@ func Anthropic(body []byte) (int, error) {
 		return 0, fmt.Errorf("project converted responses counting fields: %w", err)
 	}
 	payload.Model = origModel
+
+	estimated, err := EstimateCountingPayload(payload)
+	if err != nil {
+		return 0, fmt.Errorf("estimate input tokens: %w", err)
+	}
+	// Represent an accepted empty conversation with a positive estimate.
+	if estimated < openAIInputTokensFallbackMinimum {
+		estimated = openAIInputTokensFallbackMinimum
+	}
+	return estimated, nil
+}
+
+// UnwrapGeminiCountTokensBody validates a Gemini countTokens or GenerateContent
+// JSON object via jsontext, unwrapping an optional non-null
+// generateContentRequest object and stripping any top-level model field so
+// codec/generatecontent records no spurious extra_dropped loss. Non-object
+// roots, non-object generateContentRequest values, duplicate keys at any depth,
+// or trailing tokens return an error.
+func UnwrapGeminiCountTokensBody(body []byte) ([]byte, error) {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil, errors.New("gemini countTokens payload must be a JSON object")
+	}
+	// rawMember pairs one decoded top-level JSON key with its validated compact value.
+	type rawMember struct {
+		key string         // decoded JSON object key
+		val jsontext.Value // validated raw JSON value bytes
+	}
+	readObjectMembers := func(raw []byte) ([]rawMember, jsontext.Value, bool, error) {
+		dec := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowInvalidUTF8(true))
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return nil, nil, false, err
+		}
+		if tok.Kind() != '{' {
+			return nil, nil, false, errors.New("JSON payload must be an object")
+		}
+		seen := make(map[string]struct{})
+		var members []rawMember
+		var wrapped jsontext.Value
+		var hasWrapped bool
+		for dec.PeekKind() != '}' {
+			kTok, kErr := dec.ReadToken()
+			if kErr != nil {
+				return nil, nil, false, kErr
+			}
+			key := kTok.String()
+			if _, dup := seen[key]; dup {
+				return nil, nil, false, fmt.Errorf("duplicate JSON object key %q", key)
+			}
+			seen[key] = struct{}{}
+			vRaw, vErr := dec.ReadValue()
+			if vErr != nil {
+				return nil, nil, false, vErr
+			}
+			compacted, cErr := compactCountingRawValue(vRaw)
+			if cErr != nil {
+				return nil, nil, false, cErr
+			}
+			if key == "generateContentRequest" {
+				if !bytes.Equal(bytes.TrimSpace(compacted), []byte("null")) {
+					wrapped = compacted
+					hasWrapped = true
+				}
+				continue
+			}
+			if key == "model" {
+				continue
+			}
+			members = append(members, rawMember{key: key, val: compacted})
+		}
+		if _, err := dec.ReadToken(); err != nil {
+			return nil, nil, false, err
+		}
+		if _, err := dec.ReadToken(); !errors.Is(err, io.EOF) {
+			if err == nil {
+				return nil, nil, false, errors.New("unexpected trailing JSON token")
+			}
+			return nil, nil, false, err
+		}
+		return members, wrapped, hasWrapped, nil
+	}
+
+	members, wrapped, hasWrapped, err := readObjectMembers(trimmed)
+	if err != nil {
+		return nil, err
+	}
+	if hasWrapped {
+		if len(wrapped) == 0 || wrapped[0] != '{' {
+			return nil, errors.New("generateContentRequest must be a JSON object")
+		}
+		members, _, _, err = readObjectMembers(wrapped)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	var out bytes.Buffer
+	enc := jsontext.NewEncoder(&out, jsontext.AllowInvalidUTF8(true))
+	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+		return nil, err
+	}
+	for _, m := range members {
+		if err := enc.WriteToken(jsontext.String(m.key)); err != nil {
+			return nil, err
+		}
+		if err := enc.WriteValue(m.val); err != nil {
+			return nil, err
+		}
+	}
+	if err := enc.WriteToken(jsontext.EndObject); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSpace(out.Bytes()), nil
+}
+
+// Gemini estimates request input tokens for a Gemini GenerateContent or
+// countTokens JSON body using the URL-routed model name. It unwraps any
+// generateContentRequest wrapper, converts the request to OpenAI Responses via
+// protocol/convert, and estimates the projected fields via
+// EstimateCountingPayload, clamping positive-minimum totals below one to one.
+func Gemini(body []byte, model string) (int, error) {
+	trimmedModel := strings.TrimSpace(model)
+	if trimmedModel == "" {
+		return 0, errors.New("parse gemini countTokens request: model is required")
+	}
+	unwrapped, err := UnwrapGeminiCountTokensBody(body)
+	if err != nil {
+		return 0, fmt.Errorf("parse gemini countTokens request: %w", err)
+	}
+	ex, err := convert.NewExchange(unwrapped, convert.Options{
+		Route: convert.Route{
+			Client:   protocol.ProtocolGeminiGenerateContent,
+			Upstream: protocol.ProtocolOpenAIResponses,
+			Dialect: convert.Dialect{
+				Name:             "openai",
+				Tools:            convert.ToolSupportFunction | convert.ToolSupportHostedWebSearch,
+				ToolNameMaxBytes: defaultCountingToolNameMaxBytes,
+				ReplayScheme:     ir.SchemeOpenAI,
+			},
+		},
+		ClientModel: trimmedModel,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("parse gemini countTokens request: %w", err)
+	}
+	convertedBytes, err := ex.UpstreamRequest()
+	if err != nil {
+		return 0, fmt.Errorf("convert gemini request to responses: %w", err)
+	}
+	payload, err := ProjectCountingPayload(convertedBytes)
+	if err != nil {
+		return 0, fmt.Errorf("project converted responses counting fields: %w", err)
+	}
+	payload.Model = trimmedModel
 
 	estimated, err := EstimateCountingPayload(payload)
 	if err != nil {

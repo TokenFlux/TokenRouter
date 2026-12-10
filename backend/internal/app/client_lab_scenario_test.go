@@ -265,7 +265,7 @@ var (
 			shellCommandField:    "command",
 			corpusScenarioSuffix: "_gemini",
 			nativeProviderKind:   "gemini",
-			providerKinds:        []string{"gemini"},
+			providerKinds:        []string{"gemini", "openai", "openai_chat", "anthropic"},
 		},
 		{
 			slug:              "dsh",
@@ -875,8 +875,8 @@ func TestClientLabConfigTemplatesAndGuards(t *testing.T) {
 		}
 
 		routes := buildClientLabRoutes()
-		require.Len(t, routes, 29)
-		require.Equal(t, 58, len(routes)*len(clientLabScenarios))
+		require.Len(t, routes, 32)
+		require.Equal(t, 64, len(routes)*len(clientLabScenarios))
 		seenSlugs := make(map[string]bool, len(routes))
 		nativeCount := 0
 		conversionCount := 0
@@ -893,7 +893,7 @@ func TestClientLabConfigTemplatesAndGuards(t *testing.T) {
 			}
 		}
 		require.Equal(t, 8, nativeCount)
-		require.Equal(t, 21, conversionCount)
+		require.Equal(t, 24, conversionCount)
 	})
 
 	t.Run("stage 7 live canary config parser and router assembly validate all five groups", func(t *testing.T) {
@@ -1111,7 +1111,7 @@ func TestClientLabConfigTemplatesAndGuards(t *testing.T) {
 			key := formatStage7RouteKey(row.ClientProtocol, row.Platform, row.ProviderType, row.UpstreamProtocol)
 			require.True(t, coveredKeys[key], "missing T6 scripted clientlab route for routes.txt row %s", key)
 		}
-		require.Equal(t, 70, checked)
+		require.Equal(t, 97, checked)
 	})
 }
 
@@ -1295,8 +1295,8 @@ func TestClientLabIRMessagesUpstreamScenarios(t *testing.T) {
 	require.Equal(t, 1, visitedCodex, "codex_via_anthropic must be exercised")
 }
 
-// TestClientLabIRGrokResponsesUpstreamScenarios runs real pi (Chat and Messages)
-// and Claude Code (--bare and default) CLI subprocesses against OAuth and API
+// TestClientLabIRGrokResponsesUpstreamScenarios runs real pi (Chat, Messages,
+// and Gemini) and Claude Code (--bare and default) CLI subprocesses against OAuth and API
 // Key Grok Responses upstreams when TOKENROUTER_CLIENTLAB=1 is set. Every cell
 // must pass with zero gateway 5xx responses, strict function-only request
 // compliance, and exact usage parity.
@@ -1318,7 +1318,8 @@ func TestClientLabIRGrokResponsesUpstreamScenarios(t *testing.T) {
 	var routes []clientLabRoute
 	for _, prof := range clientLabProfiles {
 		if prof.clientProtocol != protocol.ProtocolOpenAIChatCompletions &&
-			prof.clientProtocol != protocol.ProtocolAnthropicMessages {
+			prof.clientProtocol != protocol.ProtocolAnthropicMessages &&
+			prof.clientProtocol != protocol.ProtocolGeminiGenerateContent {
 			continue
 		}
 		for _, spec := range grokSpecs {
@@ -1329,7 +1330,7 @@ func TestClientLabIRGrokResponsesUpstreamScenarios(t *testing.T) {
 			})
 		}
 	}
-	require.Len(t, routes, 10)
+	require.Len(t, routes, 12)
 
 	for _, route := range routes {
 		for _, scenario := range clientLabScenarios {
@@ -1863,7 +1864,7 @@ func TestClientLabIRStage7RouteMatrixScenarios(t *testing.T) {
 	verifyInstalledClientBinaries(t, labRoot)
 
 	routes := stage7RemainingClientLabRoutes()
-	require.Len(t, routes, 43)
+	require.Len(t, routes, 64)
 	for _, route := range routes {
 		cellName := route.slug + "/" + clientLabScenarioTool
 		t.Run(cellName, func(t *testing.T) {
@@ -2286,7 +2287,7 @@ func newClientLabScriptedUpstreamServer(
 	}))
 }
 
-// stage7RemainingClientLabRoutes constructs the 43 scripted T6 routes that
+// stage7RemainingClientLabRoutes constructs the 64 scripted T6 routes that
 // complete 100% real-CLI coverage of every non-Antigravity, non-Qoder
 // [route_table] entry in testdata/golden/routes.txt.
 func stage7RemainingClientLabRoutes() []clientLabRoute {
@@ -2431,6 +2432,15 @@ func stage7RemainingClientLabRoutes() []clientLabRoute {
 	}
 
 	deepseekResponses := stage5DeepSeekResponsesLabSpec()
+	deepseekChat := labProviderKindSpec{
+		kind:             "deepseek_chat",
+		platform:         capability.PlatformDeepseek,
+		providerType:     capability.ProviderTypeAPIKey,
+		upstreamProtocol: protocol.ProtocolOpenAIChatCompletions,
+		upstreamModel:    "deepseek-reasoner",
+		enabledProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIChatCompletions},
+		failoverStatus:   529,
+	}
 	deepseekMessages := findLabProviderKind("deepseek_anthropic")
 
 	minimaxResponses := labProviderKindSpec{
@@ -2503,47 +2513,68 @@ func stage7RemainingClientLabRoutes() []clientLabRoute {
 	return []clientLabRoute{
 		makeCustomClientLabRoute("codex", anthropicOAuth),
 		makeCustomClientLabRoute("pi_chat", anthropicOAuth),
+		makeCustomClientLabRoute("pi_gemini", anthropicOAuth),
 		makeCustomClientLabRoute("codex", anthropicSetupToken),
 		makeCustomClientLabRoute("pi_chat", anthropicSetupToken),
+		makeCustomClientLabRoute("pi_gemini", anthropicSetupToken),
 		makeCustomClientLabRoute("codex", anthropicBedrock),
 		makeCustomClientLabRoute("pi_chat", anthropicBedrock),
+		makeCustomClientLabRoute("pi_gemini", anthropicBedrock),
 		makeCustomClientLabRoute("codex", anthropicVertex),
 		makeCustomClientLabRoute("pi_chat", anthropicVertex),
+		makeCustomClientLabRoute("pi_gemini", anthropicVertex),
 		makeCustomClientLabRoute("claude_bare", openAIOAuth),
 		makeCustomClientLabRoute("pi_chat", openAIOAuth),
+		makeCustomClientLabRoute("pi_gemini", openAIOAuth),
 		makeCustomClientLabRoute("claude_bare", geminiOAuth),
 		makeCustomClientLabRoute("codex", geminiOAuth),
 		makeCustomClientLabRoute("pi_chat", geminiOAuth),
 		makeCustomClientLabRoute("pi_chat", geminiVertexFlash),
 		makeCustomClientLabRoute("claude_bare", grokOAuthChat),
 		makeCustomClientLabRoute("codex", grokOAuthChat),
+		makeCustomClientLabRoute("pi_gemini", grokOAuthChat),
 		makeCustomClientLabRoute("claude_bare", grokAPIKeyChat),
 		makeCustomClientLabRoute("codex", grokAPIKeyChat),
+		makeCustomClientLabRoute("pi_gemini", grokAPIKeyChat),
 		makeCustomClientLabRoute("pi_messages", kimiResponses),
 		makeCustomClientLabRoute("pi_chat", kimiResponses),
+		makeCustomClientLabRoute("pi_gemini", kimiResponses),
 		makeCustomClientLabRoute("pi_messages", kimiChat),
 		makeCustomClientLabRoute("pi_responses", kimiChat),
+		makeCustomClientLabRoute("pi_gemini", kimiChat),
 		makeCustomClientLabRoute("pi_responses", kimiMessages),
 		makeCustomClientLabRoute("pi_chat", kimiMessages),
+		makeCustomClientLabRoute("pi_gemini", kimiMessages),
 		makeCustomClientLabRoute("pi_messages", zhipuChat),
 		makeCustomClientLabRoute("pi_responses", zhipuChat),
+		makeCustomClientLabRoute("pi_gemini", zhipuChat),
 		makeCustomClientLabRoute("pi_responses", zhipuMessages),
 		makeCustomClientLabRoute("pi_chat", zhipuMessages),
+		makeCustomClientLabRoute("pi_gemini", zhipuMessages),
 		makeCustomClientLabRoute("pi_messages", deepseekResponses),
 		makeCustomClientLabRoute("pi_chat", deepseekResponses),
+		makeCustomClientLabRoute("pi_gemini", deepseekResponses),
+		makeCustomClientLabRoute("pi_gemini", deepseekChat),
 		makeCustomClientLabRoute("pi_chat", deepseekMessages),
+		makeCustomClientLabRoute("pi_gemini", deepseekMessages),
 		makeCustomClientLabRoute("pi_messages", minimaxResponses),
 		makeCustomClientLabRoute("pi_chat", minimaxResponses),
+		makeCustomClientLabRoute("pi_gemini", minimaxResponses),
 		makeCustomClientLabRoute("pi_messages", minimaxChat),
 		makeCustomClientLabRoute("pi_responses", minimaxChat),
+		makeCustomClientLabRoute("pi_gemini", minimaxChat),
 		makeCustomClientLabRoute("pi_responses", minimaxMessages),
 		makeCustomClientLabRoute("pi_chat", minimaxMessages),
+		makeCustomClientLabRoute("pi_gemini", minimaxMessages),
 		makeCustomClientLabRoute("pi_messages", openCodeResponses),
 		makeCustomClientLabRoute("pi_chat", openCodeResponses),
+		makeCustomClientLabRoute("pi_gemini", openCodeResponses),
 		makeCustomClientLabRoute("pi_messages", openCodeChat),
 		makeCustomClientLabRoute("pi_responses", openCodeChat),
+		makeCustomClientLabRoute("pi_gemini", openCodeChat),
 		makeCustomClientLabRoute("pi_responses", openCodeMessages),
 		makeCustomClientLabRoute("pi_chat", openCodeMessages),
+		makeCustomClientLabRoute("pi_gemini", openCodeMessages),
 	}
 }
 
@@ -2587,7 +2618,8 @@ func buildStage7ScriptedT6RouteIndex() map[string][]string {
 
 	for _, prof := range clientLabProfiles {
 		if prof.clientProtocol != protocol.ProtocolOpenAIChatCompletions &&
-			prof.clientProtocol != protocol.ProtocolAnthropicMessages {
+			prof.clientProtocol != protocol.ProtocolAnthropicMessages &&
+			prof.clientProtocol != protocol.ProtocolGeminiGenerateContent {
 			continue
 		}
 		for _, spec := range grokLabProviderSpecs() {
@@ -2681,6 +2713,7 @@ func buildStage7ScriptedT6RouteIndex() map[string][]string {
 		}
 		bind("internal/app:TestClientLabAntigravityAndQoderScenarios", makeCustomClientLabRoute(profSlug, stage6QoderLabProviderSpec()))
 	}
+	bind("internal/app:TestClientLabAntigravityAndQoderScenarios", makeCustomClientLabRoute("pi_gemini", stage6QoderLabProviderSpec()))
 	return index
 }
 

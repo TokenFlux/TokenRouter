@@ -24,9 +24,10 @@ import (
 )
 
 // openai_native_anthropic_ports.go binds compatible Anthropic execution to
-// native Messages forwarding and IR-converted OpenAI protocols.
+// native Messages forwarding and IR-converted OpenAI or Gemini protocols.
 // Native Anthropic execution uses the selected provider's protocol key, model
-// policy, and proxy while the client may speak Messages, Chat, or Responses.
+// policy, and proxy while the client may speak Messages, Chat, Responses, or
+// Gemini GenerateContent.
 // Shared attempt state supplies credentials, continuity carrier unpacking,
 // dialect resolution, request observations, and synchronous output until the
 // runner closes the upstream response.
@@ -255,6 +256,10 @@ func (*openAINativeAnthropicAdapter) ConversionRuntime() convert.Runtime {
 // Gin contexts return immediately without side effects.
 func (p *openAINativeAnthropicAdapter) SourceError(source protocol.ProtocolID, status int, kind, message string) {
 	if p.c == nil {
+		return
+	}
+	if source == protocol.ProtocolGeminiGenerateContent {
+		WriteGoogleError(p.c, status, message)
 		return
 	}
 	if CommittedSSE(p.c) {

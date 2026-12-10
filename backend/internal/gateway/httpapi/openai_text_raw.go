@@ -14,10 +14,10 @@ import (
 
 // openai_text_raw.go dispatches native and converted requests to Chat-only
 // upstream runners.
-// Chat-only upstream routes can serve native Chat input or converted Messages
-// and Responses requests. The client protocol kind selects the runner and
-// error writer, while returned observations are captured in HTTP request state
-// before the result and any failure are handed back.
+// Chat-only upstream routes can serve native Chat input or converted Messages,
+// Responses, and Gemini GenerateContent requests. The client protocol selects
+// the runner and error writer, while returned observations are captured in HTTP
+// request state before the result and any failure are handed back.
 
 // RawChat executes native Chat Completions against the selected provider's
 // resolved Chat URL. The runner maps models, applies provider compatibility,
@@ -67,8 +67,30 @@ func (s *OpenAITextExecutor) ResponsesViaRawChat(
 	body []byte,
 	tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult,
 ) (*forwardcore.OpenAIResult, error) {
-	ports := s.newConvertedRawChatAdapter(c, provider, openaiexecution.NativeResponses, tlsRouterMatch)
-	result, err := openaiexecution.RunConvertedRawChat(ctx, protocol.ProtocolOpenAIResponses, body, "", ports)
+	return s.ConvertedRawChat(ctx, c, provider, protocol.ProtocolOpenAIResponses, body, "", tlsRouterMatch...)
+}
+
+// ConvertedRawChat converts source client input for a selected Chat-only
+// upstream route via RunConvertedRawChat and records observed upstream response
+// models onto c before returning.
+func (s *OpenAITextExecutor) ConvertedRawChat(
+	ctx context.Context,
+	c *gin.Context,
+	provider *gatewayprovider.ExecutionProvider,
+	source protocol.ProtocolID,
+	body []byte,
+	defaultMappedModel string,
+	tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult,
+) (*forwardcore.OpenAIResult, error) {
+	kind := openaiexecution.NativeChat
+	switch source {
+	case protocol.ProtocolAnthropicMessages:
+		kind = openaiexecution.NativeMessages
+	case protocol.ProtocolOpenAIResponses:
+		kind = openaiexecution.NativeResponses
+	}
+	ports := s.newConvertedRawChatAdapter(c, provider, kind, tlsRouterMatch)
+	result, err := openaiexecution.RunConvertedRawChat(ctx, source, body, defaultMappedModel, ports)
 	out := openaiexecution.ToForwardResult(result)
 	captureResponseModel(c, out)
 	return out, err

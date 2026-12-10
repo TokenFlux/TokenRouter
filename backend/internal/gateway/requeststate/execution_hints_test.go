@@ -204,3 +204,33 @@ func TestIsSingleProviderRetry_False_WrongType(t *testing.T) {
 	value, _ := SingleProviderRetryFromContext(ctx)
 	require.False(t, value)
 }
+
+// TestOutOfBandClientModelAndStreamHints stores URL-derived client model,
+// group-mapped model, and explicit false streaming flags in derived execution
+// hints. Readers must return trimmed model names and preserve explicit false
+// stream presence without mutating the parent context.
+func TestOutOfBandClientModelAndStreamHints(t *testing.T) {
+	base := context.Background()
+	require.Empty(t, ClientModelFromContext(base))
+	require.Empty(t, MappedModelFromContext(base))
+	stream, present := ClientStreamFromContext(base)
+	require.False(t, stream)
+	require.False(t, present)
+
+	derived := WithClientModel(base, " gemini-2.5-pro ")
+	derived = WithMappedModel(derived, " claude-sonnet-4-5 ")
+	derived = WithClientStream(derived, false)
+
+	require.Equal(t, "gemini-2.5-pro", ClientModelFromContext(derived))
+	require.Equal(t, "claude-sonnet-4-5", MappedModelFromContext(derived))
+	stream, present = ClientStreamFromContext(derived)
+	require.False(t, stream)
+	require.True(t, present)
+
+	streamTrue := WithClientStream(derived, true)
+	stream, present = ClientStreamFromContext(streamTrue)
+	require.True(t, stream)
+	require.True(t, present)
+
+	require.Empty(t, ClientModelFromContext(base))
+}

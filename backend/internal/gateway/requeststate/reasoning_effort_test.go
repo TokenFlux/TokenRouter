@@ -291,6 +291,8 @@ func TestValidateOpenAIReasoningEffort(t *testing.T) {
 		{name: "拒绝 Responses ultra", body: []byte(`{"reasoning":{"effort":"ultra"}}`), model: "gpt-5.6-sol", wantErr: true},
 		{name: "拒绝 Chat Completions ultra", body: []byte(`{"reasoning_effort":"ULTRA"}`), model: "gpt-5.6-terra", wantErr: true},
 		{name: "拒绝 Anthropic ultra", body: []byte(`{"output_config":{"effort":" ultra "}}`), model: "gpt-5.6-luna", wantErr: true},
+		{name: "拒绝 Gemini camelCase thinkingLevel ultra", body: []byte(`{"generationConfig":{"thinkingConfig":{"thinkingLevel":"ULTRA"}}}`), model: "gemini-2.5-pro", wantErr: true},
+		{name: "拒绝 Gemini snake_case thinking_level ultra", body: []byte(`{"generation_config":{"thinking_config":{"thinking_level":" ultra "}}}`), model: "gemini-2.5-pro", wantErr: true},
 		{name: "保留请求模型 ultra 后缀", body: []byte(`{"input":"hi"}`), model: "openai/gpt-5.6-sol-ultra", wantErr: false},
 		{name: "保留请求体模型 ultra 后缀", body: []byte(`{"model":"gpt-5.6-terra_ultra"}`), wantErr: false},
 		{name: "保留 WS 会话模型 ultra 后缀", body: []byte(`{"type":"session.update","session":{"model":"gpt-5.6-luna-ultra"}}`), wantErr: false},

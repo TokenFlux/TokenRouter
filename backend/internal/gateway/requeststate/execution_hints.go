@@ -79,6 +79,11 @@ type ExecutionHints struct {
 	PrefetchedStickyGroupID    Hint[int64] // group owning prefetched stickiness
 	SingleProviderRetry        Hint[bool]  // explicit single-provider retry state
 	ProviderSwitchCount        Hint[int]   // explicit provider-switch count
+	// ClientModel and MappedModel carry URL-routed logical and group-mapped model
+	// names when the inbound wire body omits a top-level model field.
+	ClientModel  string     // out-of-band requested client model name
+	MappedModel  string     // out-of-band group-mapped model name
+	ClientStream Hint[bool] // out-of-band client streaming mode from URL action
 }
 
 // executionHintsKey identifies the scalar execution snapshot stored in request
@@ -362,4 +367,47 @@ func OpenAILegacySessionHashFromContext(ctx context.Context) string {
 	}
 	value, _ := ctx.Value(openAILegacySessionHashKey).(string)
 	return strings.TrimSpace(value)
+}
+
+// WithClientModel stores a trimmed out-of-band client model name in derived
+// execution hints for URL-routed protocols whose JSON payload omits a top-level
+// model member. Nil ctx returns nil through updateHints.
+func WithClientModel(ctx context.Context, model string) context.Context {
+	trimmed := strings.TrimSpace(model)
+	return updateHints(ctx, func(h *ExecutionHints) { h.ClientModel = trimmed })
+}
+
+// ClientModelFromContext returns the trimmed out-of-band client model name
+// stored in execution hints, or empty when absent or nil ctx is supplied.
+func ClientModelFromContext(ctx context.Context) string {
+	return strings.TrimSpace(ExecutionHintsFromContext(ctx).ClientModel)
+}
+
+// WithMappedModel stores a trimmed out-of-band group-mapped model name in
+// derived execution hints for URL-routed protocols whose JSON payload omits a
+// top-level model member. Nil ctx returns nil through updateHints.
+func WithMappedModel(ctx context.Context, model string) context.Context {
+	trimmed := strings.TrimSpace(model)
+	return updateHints(ctx, func(h *ExecutionHints) { h.MappedModel = trimmed })
+}
+
+// MappedModelFromContext returns the trimmed out-of-band group-mapped model
+// name stored in execution hints, or empty when absent or nil ctx is supplied.
+func MappedModelFromContext(ctx context.Context) string {
+	return strings.TrimSpace(ExecutionHintsFromContext(ctx).MappedModel)
+}
+
+// WithClientStream stores an out-of-band client streaming mode with its
+// presence bit set in derived execution hints. Explicit false remains
+// distinguishable from omission, while nil ctx yields nil.
+func WithClientStream(ctx context.Context, value bool) context.Context {
+	return updateHints(ctx, func(h *ExecutionHints) { h.ClientStream = Hint[bool]{value, true} })
+}
+
+// ClientStreamFromContext returns the out-of-band client streaming boolean and
+// its presence flag from execution hints. Missing or nil context yields false,
+// false, while an explicitly stored false retains true presence.
+func ClientStreamFromContext(ctx context.Context) (bool, bool) {
+	h := ExecutionHintsFromContext(ctx).ClientStream
+	return h.Value, h.Set
 }

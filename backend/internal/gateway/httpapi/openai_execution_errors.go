@@ -11,15 +11,19 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // openai_execution_errors.go formats forwarding failures for Messages, Chat,
-// and Responses clients while retaining protocol-specific error data.
-// Converted Chat and Messages errors need protocol-specific envelopes even
-// when the upstream rejection is already structured JSON. Messages wrapping
-// retains the raw error value, and invalid or absent error objects pass
+// Responses, and Gemini GenerateContent clients while retaining
+// protocol-specific error data.
+// Converted Chat, Messages, and Gemini errors need protocol-specific envelopes
+// even when the upstream rejection is already structured JSON. Messages
+// wrapping retains the raw error value, invalid or absent error objects pass
 // through as supplied so the HTTP adapter can preserve that upstream
-// representation.
+// representation, and Gemini output normalizes upstream rejections into Google
+// status envelopes.
 //
 // Passthrough output rebuilds selected errors using fixed client messages and
 // admits a validated Retry-After header. Compact output is offered the body
@@ -179,6 +183,34 @@ func WriteForwardResponsesFallbackError(c *gin.Context, statusCode int, errType,
 			"message": message,
 		},
 	})
+}
+
+// WriteForwardGoogleError writes a forwarding failure in Google Gemini JSON or
+// as an untimed terminal Google SSE error frame when event-stream framing is
+// already committed, marking response state committed against duplicate writes.
+func WriteForwardGoogleError(c *gin.Context, statusCode int, _, message string) {
+	if c == nil {
+		return
+	}
+	WriteGoogleError(c, statusCode, message)
+}
+
+// WriteForwardGoogleErrorBody extracts a sanitized error message from captured
+// upstream error bytes and writes it in the Google Gemini error envelope (or as
+// an untimed terminal Google SSE frame when CommittedSSE is true). Missing or
+// blank upstream messages fall back to HTTP status text or a generic message.
+func WriteForwardGoogleErrorBody(c *gin.Context, statusCode int, body []byte) {
+	if c == nil {
+		return
+	}
+	message := logredact.SanitizeUpstreamQueries(strings.TrimSpace(upstream.ExtractErrorMessage(body)))
+	if message == "" {
+		message = http.StatusText(statusCode)
+	}
+	if message == "" {
+		message = "Upstream request failed"
+	}
+	WriteGoogleError(c, statusCode, message)
 }
 
 // WriteForwardPassthroughErrorHeaders installs JSON/no-store headers and

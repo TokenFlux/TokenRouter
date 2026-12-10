@@ -120,7 +120,7 @@ func TestClientLabAntigravityAndQoderScenarios(t *testing.T) {
 	})
 
 	t.Run(clientLabScenarioQoderCore, func(t *testing.T) {
-		for _, profSlug := range cliSlugs {
+		for _, profSlug := range append(slices.Clone(cliSlugs), "pi_gemini") {
 			route := makeCustomClientLabRoute(profSlug, qoderSpec)
 			for _, sc := range []string{
 				clientLabScenarioText,

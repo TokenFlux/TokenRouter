@@ -38,6 +38,17 @@ func (s *OpenAITextExecutor) newConvertedResponsesAdapter(
 	provider *gatewayprovider.ExecutionProvider,
 	tls []egress.TLSFingerprintRouterMatchResult,
 ) *openAIConvertedResponsesAdapter {
+	return s.newConvertedResponsesAdapterForSource(c, provider, "", tls)
+}
+
+// newConvertedResponsesAdapterForSource constructs an attempt-scoped adapter
+// bound to source's inbound client protocol for RunConvertedResponses.
+func (s *OpenAITextExecutor) newConvertedResponsesAdapterForSource(
+	c *gin.Context,
+	provider *gatewayprovider.ExecutionProvider,
+	source protocol.ProtocolID,
+	tls []egress.TLSFingerprintRouterMatchResult,
+) *openAIConvertedResponsesAdapter {
 	return &openAIConvertedResponsesAdapter{
 		openAIChatExecutionAdapter: &openAIChatExecutionAdapter{
 			openAIMessagesExecutionAdapter: &openAIMessagesExecutionAdapter{
@@ -46,6 +57,7 @@ func (s *OpenAITextExecutor) newConvertedResponsesAdapter(
 				provider: provider,
 				tls:      tls,
 			},
+			source: source,
 		},
 	}
 }
@@ -65,13 +77,17 @@ func (p *openAIConvertedResponsesAdapter) DispatchMessages(ctx context.Context, 
 
 // SourceError marks response commitment on p.c and writes a local error in
 // source's client protocol envelope. Anthropic Messages sources emit Anthropic
-// JSON or SSE errors, while other sources emit OpenAI rejections.
+// JSON or SSE errors, Gemini GenerateContent sources emit Google errors, and
+// other sources emit OpenAI rejections.
 func (p *openAIConvertedResponsesAdapter) SourceError(source protocol.ProtocolID, status int, kind, message string) {
-	if source == protocol.ProtocolAnthropicMessages {
+	switch source {
+	case protocol.ProtocolAnthropicMessages:
 		p.Error(status, kind, message)
-		return
+	case protocol.ProtocolGeminiGenerateContent:
+		WriteGoogleError(p.c, status, message)
+	default:
+		p.ChatError(status, kind, message)
 	}
-	p.ChatError(status, kind, message)
 }
 
 // ResolveResponsesDialect resolves model catalog attributes from raw request
@@ -151,10 +167,15 @@ func (p *openAIConvertedResponsesAdapter) MessagesEffortValue(clientEffort, mode
 // client envelope using the replayable error body installed on r. Callers
 // retain ownership of closing r.Body after handling returns.
 func (p *openAIConvertedResponsesAdapter) SourceErrorResponse(source protocol.ProtocolID, r *http.Response, model string) (*openaiexecution.Result, error) {
-	if source == protocol.ProtocolAnthropicMessages {
+	switch source {
+	case protocol.ProtocolAnthropicMessages:
 		return p.ErrorResponse(r, model)
+	case protocol.ProtocolGeminiGenerateContent:
+		_, err := p.s.googleError(r, p.c, p.provider, model)
+		return nil, err
+	default:
+		return p.ChatErrorResponse(r, model)
 	}
-	return p.ChatErrorResponse(r, model)
 }
 
 // ConvertedResponseOptions builds merged reader callbacks for

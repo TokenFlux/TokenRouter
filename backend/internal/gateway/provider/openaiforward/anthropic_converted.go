@@ -23,11 +23,12 @@ import (
 )
 
 // anthropic_converted.go executes merged IR protocol conversion onto compatible
-// Anthropic Messages endpoints for OpenAI Responses and Chat Completions
-// clients. Both client protocols share one convert.Exchange request pipeline
-// and the merged ReadConvertedAnthropicStreaming and
-// ReadConvertedAnthropicBuffered response readers without round-tripping
-// requests through lossy subset structs or dropping unknown Extra members.
+// Anthropic Messages endpoints for OpenAI Responses, Chat Completions, and
+// Gemini GenerateContent clients. All client protocols share one
+// convert.Exchange request pipeline and the merged
+// ReadConvertedAnthropicStreaming and ReadConvertedAnthropicBuffered response
+// readers without round-tripping requests through lossy subset structs or
+// dropping unknown Extra members.
 //
 // Pre-conversion continuation guards trim latest-turn Responses histories and
 // preserve Claude Code todo guards on raw bytes before IR decoding. Post-encoding
@@ -136,12 +137,13 @@ type ConvertedAnthropicPorts interface {
 	ConvertedOutputOptions(resp *http.Response, source protocol.ProtocolID, original, billing, model string, requestBodyLen int) ConvertedAnthropicOutputOptions
 }
 
-// ForwardConvertedAnthropic converts an OpenAI Responses or Chat Completions
-// request into one Anthropic Messages exchange via convert.Exchange and reads
-// streaming or buffered client output through ReadConvertedAnthropicStreaming
-// or ReadConvertedAnthropicBuffered. Callers supply non-empty model JSON and an
-// active ConvertedAnthropicPorts implementation, and ForwardConvertedAnthropic
-// closes the retained upstream response body when reading or error handling ends.
+// ForwardConvertedAnthropic converts an OpenAI Responses, Chat Completions, or
+// Gemini GenerateContent request into one Anthropic Messages exchange via
+// convert.Exchange and reads streaming or buffered client output through
+// ReadConvertedAnthropicStreaming or ReadConvertedAnthropicBuffered. Out-of-band
+// execution hints on ctx supply client model and streaming flags when omitted
+// from wire JSON, and ForwardConvertedAnthropic closes the retained upstream
+// response body when reading or error handling ends.
 //
 // Outgoing preparation preserves Mimic -> FilterSearch -> PrepareModel ->
 // CachePolicy ordering across both initial sends and signature retries. When an
@@ -155,7 +157,9 @@ func ForwardConvertedAnthropic(
 	defaultMappedModel string,
 	p ConvertedAnthropicPorts,
 ) (*Result, error) {
-	if source != protocol.ProtocolOpenAIResponses && source != protocol.ProtocolOpenAIChatCompletions {
+	if source != protocol.ProtocolOpenAIResponses &&
+		source != protocol.ProtocolOpenAIChatCompletions &&
+		source != protocol.ProtocolGeminiGenerateContent {
 		return nil, fmt.Errorf("unsupported converted anthropic source protocol %q", source)
 	}
 
@@ -182,8 +186,18 @@ func ForwardConvertedAnthropic(
 
 	originalModel := clientInfo.model
 	if strings.TrimSpace(originalModel) == "" {
+		originalModel = requeststate.ClientModelFromContext(ctx)
+	}
+	if strings.TrimSpace(originalModel) == "" {
 		p.SourceError(source, http.StatusBadRequest, "invalid_request_error", "model is required")
 		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "model is required")
+	}
+
+	var clientStreamPtr *bool
+	if !clientInfo.hasStream {
+		if hinted, hasHint := requeststate.ClientStreamFromContext(ctx); hasHint {
+			clientStreamPtr = &hinted
+		}
 	}
 
 	if err := requeststate.ValidateOpenAIReasoningEffort(body, originalModel); err != nil {
@@ -205,8 +219,9 @@ func ForwardConvertedAnthropic(
 			Upstream: protocol.ProtocolAnthropicMessages,
 			Dialect:  dialect,
 		},
-		ClientModel: originalModel,
-		Runtime:     p.ConversionRuntime(),
+		ClientModel:  originalModel,
+		ClientStream: clientStreamPtr,
+		Runtime:      p.ConversionRuntime(),
 	})
 	if err != nil {
 		p.SourceError(source, http.StatusBadRequest, "invalid_request_error", err.Error())
@@ -227,8 +242,11 @@ func ForwardConvertedAnthropic(
 
 	clientStream := exchange.Info().Stream
 	debugLabel := "openai chat_completions (ir): forwarding via native anthropic endpoint"
-	if source == protocol.ProtocolOpenAIResponses {
+	switch source {
+	case protocol.ProtocolOpenAIResponses:
 		debugLabel = "openai responses (ir): forwarding via native anthropic endpoint"
+	case protocol.ProtocolGeminiGenerateContent:
+		debugLabel = "openai gemini_generate_content (ir): forwarding via native anthropic endpoint"
 	}
 	p.Debug(debugLabel,
 		zap.Int64("provider_id", profile.ID),
@@ -331,22 +349,26 @@ func ForwardConvertedAnthropic(
 	}
 
 	var reasoningEffort *string
-	if source == protocol.ProtocolOpenAIResponses || (!clientInfo.hasMessages && clientInfo.hasInput) {
+	if source == protocol.ProtocolOpenAIResponses || (source == protocol.ProtocolOpenAIChatCompletions && !clientInfo.hasMessages && clientInfo.hasInput) {
 		reasoningEffort = p.ResponsesEffort(body, upstreamModel, billingModel, originalModel)
-	} else {
+	} else if source != protocol.ProtocolGeminiGenerateContent {
 		reasoningEffort = p.ChatEffort(body, upstreamModel, billingModel, originalModel)
 	}
 	if convertedEffort := extractConvertedAnthropicEffortBytes(baseAnthropicBody); convertedEffort != nil {
 		reasoningEffort = convertedEffort
 	}
-	// Retain pre-stripping client effort for billing when StripEffort cleared
-	// outgoing wire effort fields during IR request encoding.
-	if reasoningEffort == nil && dialect.StripEffort {
+	// Retain pre-stripping or Gemini thinkingLevel effort for billing when
+	// outgoing Anthropic wire encoding omits output_config.effort.
+	if reasoningEffort == nil && (dialect.StripEffort || source == protocol.ProtocolGeminiGenerateContent) {
 		if preStrip := protocol.NormalizeClaudeOutputEffort(exchange.Info().Effort); preStrip != nil {
 			reasoningEffort = preStrip
 		}
 	}
-	reasoningEffort = p.ThinkingFallback(reasoningEffort, body, billingModel)
+	fallbackBody := body
+	if source == protocol.ProtocolGeminiGenerateContent {
+		fallbackBody = baseAnthropicBody
+	}
+	reasoningEffort = p.ThinkingFallback(reasoningEffort, fallbackBody, billingModel)
 
 	output := upstream.NewDeferredOutputContext(p.Sink())
 	outOpts := p.ConvertedOutputOptions(resp, source, originalModel, billingModel, upstreamModel, len(body))

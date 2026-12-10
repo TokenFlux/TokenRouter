@@ -78,7 +78,7 @@ API Key 上游用量查询摘要（详情见 [API Key 上游用量查询](upstre
 | 同步图片生成与编辑 | 仅 OpenAI 与 Grok | [OpenAI 上游](openai_upstream.md)、[Grok 上游](grok_upstream.md) |
 | 批量图片作业 | 仅 Gemini API 与 Vertex | [批量图片作业](../domains/batch_image_jobs.md) |
 | 视频生成/编辑/扩展/下载 | 新任务仅 Grok；复合 Key 可凭任务绑定查已有任务 | [Grok 上游](grok_upstream.md) |
-| Gemini v1beta（`/v1beta/models/*`） | Gemini、Antigravity 与 OpenCode 支持；模型列表 GET 不受开关限制 | [Gemini 上游](gemini_upstream.md)、[Antigravity 上游](antigravity_upstream.md) |
+| Gemini v1beta（`/v1beta/models/*`） | 除 Jev 外 11 个文本平台支持（Gemini、Antigravity 与 OpenCode 原生，其余平台按分组策略单步转换）；`:countTokens` 在 Anthropic（非 Bedrock）与 OpenAI 走上游计数、兼容平台走本地估算、Bedrock 与 Qoder 返回 404；模型列表 GET 不受开关限制 | [Gemini 上游](gemini_upstream.md)、[Antigravity 上游](antigravity_upstream.md) |
 | Antigravity 专用（`/antigravity/*`） | 在当前分组内额外限定 Antigravity 提供商 | [Antigravity 上游](antigravity_upstream.md) |
 
 说明：Gemini 已支持正式的非流式与 SSE Responses 转换（保留 reasoning、工具调用、usage、结束原因与首 Token），写出首字节后不 failover。`GET /v1/sub2api/billing` 未注册，返回 404。

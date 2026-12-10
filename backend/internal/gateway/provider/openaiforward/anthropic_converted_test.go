@@ -14,6 +14,7 @@ import (
 	"go.uber.org/zap"
 
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
@@ -290,5 +291,27 @@ func TestForwardConvertedAnthropic_OrderCacheTTLSigRetryAndCarrierDispatch(t *te
 		require.False(t, gjson.GetBytes(ports.sentBodies[0], "temperature").Exists(), "DropTemperature dialect rule must strip temperature")
 		require.Equal(t, "gpt-4o", gjson.GetBytes(ports.sink.buf.Bytes(), "model").String())
 		require.Equal(t, "done", gjson.GetBytes(ports.sink.buf.Bytes(), "choices.0.message.content").String())
+	})
+
+	t.Run("gemini_out_of_band_model_and_stream", func(t *testing.T) {
+		geminiBody := []byte(`{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`)
+		ports := &fakeConvertedAnthropicPorts{
+			profile:       MessagesProfile{Profile: Profile{Platform: "kimi"}, ID: 93},
+			upstreamModel: "kimi-k2.5",
+			dialect: convert.Dialect{
+				Tools:            convert.ToolSupportFunction,
+				ToolNameMaxBytes: 128,
+			},
+		}
+		ctx := requeststate.WithClientModel(context.Background(), "gemini-2.5-pro")
+		ctx = requeststate.WithClientStream(ctx, false)
+
+		res, err := ForwardConvertedAnthropic(ctx, protocol.ProtocolGeminiGenerateContent, geminiBody, "kimi-k2.5", ports)
+		require.NoError(t, err)
+		require.NotNil(t, res)
+		require.Len(t, ports.sentBodies, 1)
+		require.Equal(t, "kimi-k2.5", gjson.GetBytes(ports.sentBodies[0], "model").String())
+		require.Equal(t, "gemini-2.5-pro", gjson.GetBytes(ports.sink.buf.Bytes(), "modelVersion").String())
+		require.Equal(t, "done", gjson.GetBytes(ports.sink.buf.Bytes(), "candidates.0.content.parts.0.text").String())
 	})
 }

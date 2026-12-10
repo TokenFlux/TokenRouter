@@ -1,0 +1,332 @@
+{
+  "route": "gemini_to_qoder",
+  "entries": [
+    {
+      "fixture": "wire/gemini_generate_content/request/document_input.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "media_unsupported",
+          "path": "messages[0].parts[0]"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/empty_response.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/image_input.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "media_unsupported",
+          "path": "messages[0].parts[0]"
+        },
+        {
+          "kind": "media_unsupported",
+          "path": "messages[0].parts[1]"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/max_tokens.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/reasoning_summary.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/reasoning_token_foreign.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "replay_token_dropped",
+          "path": "messages[1].parts[0]"
+        },
+        {
+          "kind": "replay_token_dropped",
+          "path": "messages[1].parts[1]"
+        },
+        {
+          "kind": "reasoning_text_dropped",
+          "path": "messages[1].parts[0].reasoning"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/reasoning_tool_replay.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "replay_token_dropped",
+          "path": "messages[1].parts[0]"
+        },
+        {
+          "kind": "replay_token_dropped",
+          "path": "messages[1].parts[1]"
+        },
+        {
+          "kind": "reasoning_text_dropped",
+          "path": "messages[1].parts[0].reasoning"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/refusal.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/stop_sequence.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "stop_dropped",
+          "path": "stop"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/stream_error_event.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/stream_truncated.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/structured_output.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "output_format_approximated",
+          "path": "output"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/system_roles.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "system_relocated",
+          "path": "system"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/text_basic.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "sampling_dropped",
+          "path": "sampling.temperature",
+          "detail": "temperature"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/text_unicode_split.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/tool_args_empty.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/tool_args_fragmented.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/tool_ids_missing.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "replay_token_dropped",
+          "path": "messages[1].parts[0]"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/tool_parallel.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "replay_token_dropped",
+          "path": "messages[1].parts[0]"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/tool_parallel_interleaved.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/tool_result_error.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "replay_token_dropped",
+          "path": "messages[1].parts[0]"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/tool_result_image.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "replay_token_dropped",
+          "path": "messages[1].parts[0]"
+        },
+        {
+          "kind": "media_unsupported",
+          "path": "messages[3].parts[0]"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/tool_single.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "replay_token_dropped",
+          "path": "messages[1].parts[0]"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/tools_hosted_search.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "hosted_tool_dropped",
+          "path": "tools[0]",
+          "detail": "googleSearch"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/upstream_sse_quirks.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/usage_cache.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "extra_dropped",
+          "path": ""
+        },
+        {
+          "kind": "sampling_dropped",
+          "path": "sampling.temperature",
+          "detail": "temperature"
+        },
+        {
+          "kind": "system_relocated",
+          "path": "system"
+        }
+      ]
+    },
+    {
+      "fixture": "corpus/clients/pi/1.6.0/lab_text_gemini/1.request.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "extra_dropped",
+          "path": ""
+        }
+      ]
+    },
+    {
+      "fixture": "corpus/clients/pi/1.6.0/lab_tool_gemini/1.request.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "extra_dropped",
+          "path": ""
+        }
+      ]
+    },
+    {
+      "fixture": "corpus/clients/pi/1.6.0/lab_tool_gemini/2.request.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "extra_dropped",
+          "path": ""
+        }
+      ]
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/text_basic.sse",
+      "kind": "stream"
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/text_unicode_split.sse",
+      "kind": "stream"
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/reasoning_summary.sse",
+      "kind": "stream"
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/reasoning_tool_replay.sse",
+      "kind": "stream"
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/tool_single.sse",
+      "kind": "stream"
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/tool_parallel.sse",
+      "kind": "stream"
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/tool_args_empty.sse",
+      "kind": "stream"
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/tool_xml_text.sse",
+      "kind": "stream"
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/tool_json_text.sse",
+      "kind": "stream"
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/tool_dsml_text.sse",
+      "kind": "stream"
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/tools_custom.sse",
+      "kind": "stream"
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/tools_namespace.sse",
+      "kind": "stream"
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/tools_search.sse",
+      "kind": "stream"
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/usage_cache.sse",
+      "kind": "stream"
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/max_tokens.sse",
+      "kind": "stream"
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/anthropic_envelope.sse",
+      "kind": "stream"
+    },
+    {
+      "fixture": "wire/qoder_chat/stream/empty_response.sse",
+      "kind": "stream"
+    }
+  ]
+}

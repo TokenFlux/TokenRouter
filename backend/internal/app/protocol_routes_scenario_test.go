@@ -152,23 +152,23 @@ func TestProtocolConversionRoutesMatchUpstreamFamilies(t *testing.T) {
 	}
 
 	expectedRequestFamilies := map[string]int{
-		requestFamilyResponses:         16,
-		requestFamilyChat:              16,
-		requestFamilyMessagesAnthropic: 10,
-		requestFamilyMessagesCompat:    10,
+		requestFamilyResponses:         24,
+		requestFamilyChat:              24,
+		requestFamilyMessagesAnthropic: 15,
+		requestFamilyMessagesCompat:    15,
 		requestFamilyGemini:            12,
 		requestFamilyAntigravity:       3,
-		requestFamilyQoder:             3,
+		requestFamilyQoder:             4,
 	}
 	require.Equal(t, expectedRequestFamilies, requestCounts)
 
 	expectedResponseFamilies := map[string]int{
-		responseFamilyResponses:   16,
-		responseFamilyChat:        16,
-		responseFamilyMessages:    20,
+		responseFamilyResponses:   24,
+		responseFamilyChat:        24,
+		responseFamilyMessages:    30,
 		responseFamilyGemini:      12,
 		responseFamilyAntigravity: 3,
-		responseFamilyQoder:       3,
+		responseFamilyQoder:       4,
 	}
 	require.Equal(t, expectedResponseFamilies, responseCounts)
 
@@ -188,6 +188,22 @@ func TestProtocolConversionRoutesMatchUpstreamFamilies(t *testing.T) {
 		capability.PlatformAnthropic,
 		capability.ProviderTypeBedrock,
 		capability.ProtocolAnthropicMessages,
+	))
+	require.True(t, containsConversionRoute(
+		routeTable,
+		capability.ProtocolGeminiGenerateContent,
+		capability.PlatformAnthropic,
+		capability.ProviderTypeBedrock,
+		capability.ProtocolAnthropicMessages,
+	))
+	require.True(t, containsConversionRouteWithFamilies(
+		routeTable,
+		capability.ProtocolGeminiGenerateContent,
+		capability.PlatformQoder,
+		capability.ProviderTypeCosy,
+		capability.ProtocolQoderChat,
+		requestFamilyQoder,
+		responseFamilyQoder,
 	))
 
 	// Verify that OpenCode Gemini routes share the Gemini conversion family

@@ -211,6 +211,61 @@ func TestProtocolLabIRQoderUpstreamMatrix(t *testing.T) {
 	t.Run("mixed_group_converted_and_native_two_turn_continuity", func(t *testing.T) {
 		runStage6QoderMixedGroupContinuitySuite(t, corpus, clients, qoderProv)
 	})
+
+	t.Run("gemini_via_qoder_streaming_buffered_failover_and_errors", func(t *testing.T) {
+		gemCombo := labRouteCombo{
+			slug:     "gemini_via_qoder",
+			client:   protocolLabClients[3],
+			provider: qoderProv,
+		}
+		for _, scenario := range protocolLabScenarios {
+			streamEntry, usageEntry := runStage6QoderCanonicalCell(t, corpus, gemCombo, scenario)
+			require.NotEqual(t, labCellFail, streamEntry.Status,
+				"IR Qoder Gemini T5_STREAM failed on %s: rules=%v", scenario, streamEntry.Rules)
+			require.NotEqual(t, labCellFail, usageEntry.Status,
+				"IR Qoder Gemini T5_USAGE failed on %s: rules=%v", scenario, usageEntry.Rules)
+		}
+
+		for _, extraEntry := range []labCellResult{
+			runStage6QoderFailoverCell(t, corpus, gemCombo),
+			runStage6QoderMidstreamDisconnectCell(t, corpus, gemCombo),
+			runStage6QoderErrorFormatCell(t, corpus, gemCombo),
+			runStage6QoderSwitchRouteReplayCell(t, corpus, gemCombo, true),
+			runStage6QoderSwitchRouteReplayCell(t, corpus, gemCombo, false),
+		} {
+			require.Equal(t, labCellPass, extraEntry.Status,
+				"IR Qoder Gemini %s/%s failed: rules=%v", extraEntry.Scenario, extraEntry.Law, extraEntry.Rules)
+		}
+
+		capture := &gatewaytestkit.QoderClient{
+			Body: string(stage6QoderSSEForScenario("usage_cache")),
+		}
+		lab := newProtocolLabRouter(t, labOptions{
+			Providers:   []labProvider{makeStage6QoderProviderSpec(101, 0, "", qoderProv)},
+			QoderClient: capture,
+		})
+		gwSrv := httptest.NewServer(lab)
+		defer gwSrv.Close()
+
+		bufClient := protocolLabClients[3]
+		bufClient.path = "/v1beta/models/" + bufClient.defaultModel + ":generateContent"
+		st, ct, respBytes := sendLabClientRequest(
+			t,
+			gwSrv,
+			bufClient,
+			[]byte(`{"contents":[{"role":"user","parts":[{"text":"buffered gemini qoder test"}]}]}`),
+		)
+		require.Equal(t, http.StatusOK, st, string(respBytes))
+		require.Contains(t, strings.ToLower(ct), "application/json")
+		require.Contains(t, string(respBytes), "Cached prefix reused.")
+		require.Equal(t, int64(120), gjson.GetBytes(respBytes, "usageMetadata.promptTokenCount").Int())
+		require.Equal(t, int64(80), gjson.GetBytes(respBytes, "usageMetadata.cachedContentTokenCount").Int())
+		logs := lab.UsageLogs()
+		require.Len(t, logs, 1)
+		require.Equal(t, 40, logs[0].InputTokens)
+		require.Equal(t, 80, logs[0].CacheReadTokens)
+		require.Equal(t, 24, logs[0].OutputTokens)
+	})
 }
 
 // stage6QoderLabProviderSpec returns the canonical Qoder COSY labProviderKindSpec
@@ -2771,15 +2826,19 @@ func clientStreamHasLengthFinish(proto protocol.ProtocolID, frames []sse.Frame) 
 			if gjson.GetBytes(f.Data, "choices.0.finish_reason").String() == "length" {
 				return true
 			}
+		case protocol.ProtocolGeminiGenerateContent:
+			if gjson.GetBytes(f.Data, "candidates.0.finishReason").String() == "MAX_TOKENS" {
+				return true
+			}
 		}
 	}
 	return false
 }
 
 // clientStreamHasQoderReasoningContinuity reports whether frames carry
-// multi-turn reasoning continuity from Qoder. Messages and Responses require a
-// non-empty trc1:plain carrier, while Chat Completions requires non-empty
-// delta.reasoning_content chunks.
+// multi-turn reasoning continuity from Qoder. Messages, Responses, and Gemini
+// GenerateContent require a non-empty trc1:plain carrier, while Chat
+// Completions requires non-empty delta.reasoning_content chunks.
 func clientStreamHasQoderReasoningContinuity(proto protocol.ProtocolID, frames []sse.Frame) bool {
 	switch proto {
 	case protocol.ProtocolAnthropicMessages:
@@ -2796,6 +2855,17 @@ func clientStreamHasQoderReasoningContinuity(proto protocol.ProtocolID, frames [
 			for _, path := range []string{"item.encrypted_content", "response.output.0.encrypted_content"} {
 				if enc := gjson.GetBytes(f.Data, path).String(); enc != "" {
 					if c, ok := ir.ParseCarrier(enc); ok && c.Scheme == ir.SchemePlain && c.Text != "" {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	case protocol.ProtocolGeminiGenerateContent:
+		for _, f := range frames {
+			for _, part := range gjson.GetBytes(f.Data, "candidates.0.content.parts").Array() {
+				if sig := part.Get("thoughtSignature").String(); sig != "" {
+					if c, ok := ir.ParseCarrier(sig); ok && c.Scheme == ir.SchemePlain && c.Text != "" {
 						return true
 					}
 				}

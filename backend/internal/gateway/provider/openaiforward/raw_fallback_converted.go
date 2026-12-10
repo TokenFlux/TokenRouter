@@ -24,11 +24,12 @@ import (
 )
 
 // raw_fallback_converted.go executes merged IR protocol conversion onto OpenAI-
-// compatible Chat Completions upstreams for Anthropic Messages and OpenAI
-// Responses clients. Both client protocols share one convert.Exchange request
-// pipeline and the merged ReadRawChatConvertedStreaming and
-// ReadRawChatConvertedBuffered response readers without round-tripping payloads
-// through subset structs or consulting external reasoning caches.
+// compatible Chat Completions upstreams for Anthropic Messages, OpenAI
+// Responses, and Gemini GenerateContent clients. All client protocols share one
+// convert.Exchange request pipeline and the merged
+// ReadRawChatConvertedStreaming and ReadRawChatConvertedBuffered response
+// readers without round-tripping payloads through subset structs or consulting
+// external reasoning caches.
 //
 // Plaintext reasoning continuity travels inside trc1:plain carrier envelopes
 // across turns, while post-encoding model-attribute adjustments run uniformly
@@ -136,16 +137,18 @@ type convertedChatBodyPatch struct {
 	ReconcileEffort func(converted string) string
 }
 
-// RunConvertedRawChat converts an inbound Anthropic Messages or OpenAI
-// Responses request body into one Chat Completions exchange via convert.Exchange
-// and reads streaming or buffered client output through ReadRawChatConvertedStreaming
-// or ReadRawChatConvertedBuffered.
+// RunConvertedRawChat converts an inbound Anthropic Messages, OpenAI Responses,
+// or Gemini GenerateContent request body into one Chat Completions exchange via
+// convert.Exchange and reads streaming or buffered client output through
+// ReadRawChatConvertedStreaming or ReadRawChatConvertedBuffered.
 //
-// Reasoning continuity derives from trc1:plain carriers without external cache
-// callbacks, and PrepareModel runs after encoding for every client protocol so
-// clamping, DropFields, and platform reasoning normalizations take effect
-// before group effort caps, fast-tier policy, and effort attribution. Response
-// bodies are closed by this runner after reading or terminal error formatting.
+// Out-of-band execution hints on ctx supply client model and streaming flags
+// when omitted from wire JSON. Reasoning continuity derives from trc1:plain
+// carriers without external cache callbacks, and PrepareModel runs after
+// encoding for every client protocol so clamping, DropFields, and platform
+// reasoning normalizations take effect before group effort caps, fast-tier
+// policy, and effort attribution. Response bodies are closed by this runner
+// after reading or terminal error formatting.
 func RunConvertedRawChat(
 	ctx context.Context,
 	source protocol.ProtocolID,
@@ -153,7 +156,9 @@ func RunConvertedRawChat(
 	defaultMappedModel string,
 	p ConvertedRawChatPorts,
 ) (*Result, error) {
-	if source != protocol.ProtocolAnthropicMessages && source != protocol.ProtocolOpenAIResponses {
+	if source != protocol.ProtocolAnthropicMessages &&
+		source != protocol.ProtocolOpenAIResponses &&
+		source != protocol.ProtocolGeminiGenerateContent {
 		return nil, fmt.Errorf("unsupported converted raw chat source protocol %q", source)
 	}
 
@@ -171,6 +176,9 @@ func RunConvertedRawChat(
 		originalModel = strings.TrimSpace(originalModel)
 	}
 	if strings.TrimSpace(originalModel) == "" {
+		originalModel = requeststate.ClientModelFromContext(ctx)
+	}
+	if strings.TrimSpace(originalModel) == "" {
 		p.SourceError(source, http.StatusBadRequest, "invalid_request_error", "model is required")
 		return nil, errors.New("missing model in request")
 	}
@@ -181,6 +189,13 @@ func RunConvertedRawChat(
 	}
 
 	clientStream := clientInfo.stream
+	var clientStreamPtr *bool
+	if !clientInfo.hasStream {
+		if hinted, hasHint := requeststate.ClientStreamFromContext(ctx); hasHint {
+			clientStream = hinted
+			clientStreamPtr = &clientStream
+		}
+	}
 	billingModel := p.BillingModel(originalModel, defaultMappedModel)
 	upstreamModel := p.UpstreamModel(billingModel)
 
@@ -195,8 +210,9 @@ func RunConvertedRawChat(
 			Upstream: protocol.ProtocolOpenAIChatCompletions,
 			Dialect:  dialect,
 		},
-		ClientModel: originalModel,
-		Runtime:     p.ConversionRuntime(),
+		ClientModel:  originalModel,
+		ClientStream: clientStreamPtr,
+		Runtime:      p.ConversionRuntime(),
 	})
 	if err != nil {
 		p.SourceError(source, http.StatusBadRequest, "invalid_request_error", err.Error())
@@ -277,8 +293,11 @@ func RunConvertedRawChat(
 	}
 
 	debugMsg := "openai responses (ir): forwarding via raw chat completions"
-	if source == protocol.ProtocolAnthropicMessages {
+	switch source {
+	case protocol.ProtocolAnthropicMessages:
 		debugMsg = "openai messages (ir): forwarding via raw chat completions"
+	case protocol.ProtocolGeminiGenerateContent:
+		debugMsg = "openai gemini_generate_content (ir): forwarding via raw chat completions"
 	}
 	p.Debug(debugMsg,
 		zap.Int64("provider_id", profile.ID),

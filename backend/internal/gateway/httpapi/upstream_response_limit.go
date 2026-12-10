@@ -60,3 +60,10 @@ func OpenAIResponseTooLarge(c *gin.Context) {
 	}
 	c.JSON(http.StatusBadGateway, gin.H{"error": gin.H{"type": "upstream_error", "message": "Upstream response too large"}})
 }
+
+// GoogleResponseTooLarge writes a 502 size-limit failure using the Google
+// Gemini error envelope, or emits an untimed terminal Google SSE error frame
+// when event-stream framing is already committed.
+func GoogleResponseTooLarge(c *gin.Context) {
+	WriteGoogleError(c, http.StatusBadGateway, "Upstream response too large")
+}

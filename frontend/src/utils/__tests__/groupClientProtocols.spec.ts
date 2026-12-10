@@ -90,17 +90,21 @@ describe('通用分组协议', () => {
   })
   /**
    * Conversion targets include duplicates and invalid edges alongside a source with no
-   * allowed survivors. Sanitization deduplicates targets and retains an explicit empty
-   * target list for that source.
+   * allowed survivors and an explicit native-only array. Sanitization deduplicates valid
+   * Gemini and Anthropic targets and retains explicit empty target lists.
    */
   it('非法目标被过滤去重，显式空数组保留仅原生语义', () => {
     const sanitized = sanitizeGroupProtocolFallbacks({
       anthropic_messages: ['openai_responses', 'openai_responses', 'bogus_target'],
-      gemini_generate_content: ['openai_responses'],
+      gemini_generate_content: ['openai_responses', 'qoder_chat', 'gemini_generate_content'],
+      openai_embeddings: ['openai_responses'],
+      systemone: [],
     })
     expect(sanitized).toEqual({
       anthropic_messages: ['openai_responses'],
-      gemini_generate_content: [],
+      gemini_generate_content: ['openai_responses', 'qoder_chat'],
+      openai_embeddings: [],
+      systemone: [],
     })
   })
   /**

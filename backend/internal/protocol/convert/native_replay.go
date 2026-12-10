@@ -16,11 +16,11 @@ import (
 
 // native_replay.go unpacks matching gateway trc1 continuity envelopes and
 // removes foreign or mismatched-account envelopes inside native Anthropic
-// Messages, OpenAI Responses HTTP, and Responses WebSocket request payloads.
-// Clients that ran turn N through cross-protocol conversion carry trc1
-// envelopes in their conversation history; if turn N+1 routes to a native
-// passthrough provider, forwarding raw trc1 strings upstream would fail
-// cryptographic signature or encrypted_content validation.
+// Messages, OpenAI Responses HTTP, Responses WebSocket, and Google Gemini
+// GenerateContent request payloads. Clients that ran turn N through
+// cross-protocol conversion carry trc1 envelopes in their conversation history;
+// if turn N+1 routes to a native passthrough provider, forwarding raw trc1
+// strings upstream would fail cryptographic signature or encrypted_content validation.
 //
 // PrepareNativeReplay short-circuits via bytes.Contains and a token-path-only
 // jsontext.Decoder scan so any payload without an envelope on protocol token
@@ -28,9 +28,9 @@ import (
 // tool results, or WS session.update frames contain literal "trc1:" substrings
 // or invalid UTF-8 bytes. When a token-path envelope is present, surgical
 // ordered-member rewriting preserves untouched JSON members and large integers
-// verbatim while enforcing Messages empty-turn placeholders, passback thinking
-// retention, active tool-loop thinking downgrades, and Responses summary-only
-// retention.
+// verbatim while enforcing Messages and Gemini empty-turn placeholders,
+// passback thinking retention, active tool-loop thinking downgrades, Gemini
+// step-first functionCall placeholder injection, and Responses summary-only retention.
 
 const (
 	// removedAssistantPlaceholderText fills an assistant content array emptied
@@ -45,14 +45,14 @@ type rawMember struct {
 }
 
 // PrepareNativeReplay opens matching trc1 continuity envelopes or removes
-// incompatible envelopes inside a native Messages or Responses HTTP/WebSocket
-// request body. Payloads without a valid trc1 envelope at protocol token paths
-// return body unchanged with nil losses and nil error.
+// incompatible envelopes inside a native Messages, Responses HTTP/WebSocket, or
+// Gemini GenerateContent request body. Payloads without a valid trc1 envelope
+// at protocol token paths return body unchanged with nil losses and nil error.
 //
 // When token-path envelopes are modified, untouched JSON members, key order,
-// and arbitrary-precision numbers remain verbatim while emptied Messages
-// assistant turns receive fallback text placeholders and active tool loops
-// lacking a leading thinking block downgrade remaining thinking blocks cleanly.
+// and arbitrary-precision numbers remain verbatim while emptied Messages or
+// Gemini assistant turns receive fallback text placeholders and active tool
+// loops lacking a leading thinking block downgrade remaining thinking blocks cleanly.
 func PrepareNativeReplay(route Route, body []byte) ([]byte, []ir.Loss, error) {
 	rewritten, losses, _, err := PrepareNativeReplayWithStatus(route, body)
 	return rewritten, losses, err
@@ -72,7 +72,8 @@ func PrepareNativeReplayWithStatus(route Route, body []byte) ([]byte, []ir.Loss,
 	switch target {
 	case protocol.ProtocolAnthropicMessages,
 		protocol.ProtocolOpenAIResponses,
-		protocol.ProtocolResponsesWebSocket:
+		protocol.ProtocolResponsesWebSocket,
+		protocol.ProtocolGeminiGenerateContent:
 	default:
 		return body, nil, false, nil
 	}
@@ -89,18 +90,28 @@ func PrepareNativeReplayWithStatus(route Route, body []byte) ([]byte, []ir.Loss,
 		return body, nil, false, nil
 	}
 
-	if target == protocol.ProtocolAnthropicMessages {
+	switch target {
+	case protocol.ProtocolAnthropicMessages:
 		rewritten, losses, rewriteErr := rewriteNativeMessagesBody(body, route.Dialect)
 		if rewriteErr != nil {
 			return nil, nil, false, rewriteErr
 		}
 		return rewritten, losses, true, nil
+
+	case protocol.ProtocolGeminiGenerateContent:
+		rewritten, losses, rewriteErr := rewriteNativeGeminiBody(body, route.Dialect)
+		if rewriteErr != nil {
+			return nil, nil, false, rewriteErr
+		}
+		return rewritten, losses, true, nil
+
+	default:
+		rewritten, losses, rewriteErr := rewriteNativeResponsesBody(body, route.Dialect)
+		if rewriteErr != nil {
+			return nil, nil, false, rewriteErr
+		}
+		return rewritten, losses, true, nil
 	}
-	rewritten, losses, rewriteErr := rewriteNativeResponsesBody(body, route.Dialect)
-	if rewriteErr != nil {
-		return nil, nil, false, rewriteErr
-	}
-	return rewritten, losses, true, nil
 }
 
 // scanNativeTokenPaths inspects only protocol signature and encrypted_content
@@ -118,6 +129,14 @@ func scanNativeTokenPaths(target protocol.ProtocolID, body []byte) (bool, error)
 			return false, nil
 		}
 		return scanMessagesArrayForCarrier(rawMsgs)
+	}
+
+	if target == protocol.ProtocolGeminiGenerateContent {
+		rawContents, ok := findRawMember(members, "contents")
+		if !ok {
+			return false, nil
+		}
+		return scanGeminiContentsForCarrier(rawContents)
 	}
 
 	if rawType, hasType := findRawMember(members, "type"); hasType {
@@ -235,6 +254,345 @@ func scanResponsesInputForCarrier(rawInput jsontext.Value) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// scanGeminiContentsForCarrier checks model-role contents[*].parts[*].thoughtSignature
+// fields inside rawContents for a valid trc1 carrier envelope.
+func scanGeminiContentsForCarrier(rawContents jsontext.Value) (bool, error) {
+	if len(rawContents) == 0 || rawContents.Kind() != '[' {
+		return false, nil
+	}
+	turns, err := parseRawArray(rawContents)
+	if err != nil {
+		return false, err
+	}
+	for _, turn := range turns {
+		if turn.Kind() != '{' {
+			continue
+		}
+		tMembers, err := parseOrderedObject(turn)
+		if err != nil {
+			return false, err
+		}
+		role, _ := readMemberString(tMembers, "role")
+		if role != "model" {
+			continue
+		}
+		rawParts, ok := findRawMember(tMembers, "parts")
+		if !ok || rawParts.Kind() != '[' {
+			continue
+		}
+		parts, err := parseRawArray(rawParts)
+		if err != nil {
+			return false, err
+		}
+		for _, part := range parts {
+			if part.Kind() != '{' {
+				continue
+			}
+			pMembers, err := parseOrderedObject(part)
+			if err != nil {
+				return false, err
+			}
+			if sig, ok := readMemberString(pMembers, "thoughtSignature"); ok {
+				if _, valid := ir.ParseCarrier(sig); valid {
+					return true, nil
+				}
+			}
+		}
+	}
+	return false, nil
+}
+
+// rewriteNativeGeminiBody unpacks matching trc1 carriers and strips incompatible
+// carriers across model-turn thoughtSignature fields in a native Gemini
+// GenerateContent request body while preserving key order and large integers.
+//
+// Foreign thought=true parts drop on standard Gemini dialects (inserting a
+// non-empty placeholder text part if an entire model turn becomes empty) or
+// inline as plain text while suppressing generationConfig.thinkingConfig under
+// SchemeAntigravityClaude. Step-leading functionCall parts that lose a foreign
+// carrier or lack a signature in a rewritten turn receive dialect.PlaceholderToken
+// when non-empty so strict Gemini signature checks succeed without float64 re-encoding.
+func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, error) {
+	rootMembers, err := parseOrderedObject(body)
+	if err != nil {
+		return nil, nil, err
+	}
+	rawContents, ok := findRawMember(rootMembers, "contents")
+	if !ok || rawContents.Kind() != '[' {
+		return body, nil, nil
+	}
+	turns, err := parseRawArray(rawContents)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	var losses []ir.Loss
+	rebuiltTurns := make([]jsontext.Value, len(turns))
+	anyTurnChanged := false
+	strippedAntigravityClaudeThinking := false
+
+	for mIdx, turn := range turns {
+		if turn.Kind() != '{' {
+			rebuiltTurns[mIdx] = turn
+			continue
+		}
+		tMembers, err := parseOrderedObject(turn)
+		if err != nil {
+			return nil, nil, err
+		}
+		role, _ := readMemberString(tMembers, "role")
+		rawParts, hasParts := findRawMember(tMembers, "parts")
+		if role != "model" || !hasParts || rawParts.Kind() != '[' {
+			rebuiltTurns[mIdx] = turn
+			continue
+		}
+
+		parts, err := parseRawArray(rawParts)
+		if err != nil {
+			return nil, nil, err
+		}
+		turnChanged := false
+		inFunctionStep := false
+		keptParts := make([]jsontext.Value, 0, len(parts))
+
+		for pIdx, part := range parts {
+			if part.Kind() != '{' {
+				inFunctionStep = false
+				keptParts = append(keptParts, part)
+				continue
+			}
+			pMembers, err := parseOrderedObject(part)
+			if err != nil {
+				return nil, nil, err
+			}
+			pPath := fmt.Sprintf("contents[%d].parts[%d]", mIdx, pIdx)
+			_, hasFC := findRawMember(pMembers, "functionCall")
+			thPtr := readMemberBoolPtr(pMembers, "thought")
+			isThought := thPtr != nil && *thPtr
+			sig, hasSig := readMemberString(pMembers, "thoughtSignature")
+			carrier, valid := ir.ParseCarrier(sig)
+
+			if hasFC {
+				if !hasSig || !valid {
+					if sig == "" && !inFunctionStep && dialect.PlaceholderToken != "" {
+						// Inject the step-leading placeholder token onto unsigned
+						// functionCall parts emitted by converted non-Gemini turns.
+						pMembers = setStringMember(pMembers, "thoughtSignature", dialect.PlaceholderToken)
+						rebuiltPart, encErr := encodeOrderedObject(pMembers)
+						if encErr != nil {
+							return nil, nil, encErr
+						}
+						keptParts = append(keptParts, rebuiltPart)
+						turnChanged = true
+					} else {
+						keptParts = append(keptParts, part)
+					}
+					inFunctionStep = true
+					continue
+				}
+
+				turnChanged = true
+				if carrier.Scheme != ir.SchemePlain &&
+					carrier.Data != "" &&
+					schemeAndProviderMatch(carrier.Scheme, carrier.ProviderID, dialect) {
+					pMembers = setStringMember(pMembers, "thoughtSignature", carrier.Data)
+				} else {
+					if carrier.Scheme != ir.SchemePlain {
+						losses = append(losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: pPath})
+					}
+					if !inFunctionStep && dialect.PlaceholderToken != "" {
+						pMembers = setStringMember(pMembers, "thoughtSignature", dialect.PlaceholderToken)
+					} else {
+						pMembers = deleteRawMember(pMembers, "thoughtSignature")
+					}
+				}
+				rebuiltPart, encErr := encodeOrderedObject(pMembers)
+				if encErr != nil {
+					return nil, nil, encErr
+				}
+				keptParts = append(keptParts, rebuiltPart)
+				inFunctionStep = true
+				continue
+			}
+
+			inFunctionStep = false
+
+			if isThought {
+				if !hasSig || !valid {
+					keptParts = append(keptParts, part)
+					continue
+				}
+				turnChanged = true
+				if carrier.Scheme != ir.SchemePlain &&
+					carrier.Data != "" &&
+					schemeAndProviderMatch(carrier.Scheme, carrier.ProviderID, dialect) {
+					pMembers = setStringMember(pMembers, "thoughtSignature", carrier.Data)
+					if carrier.Redacted {
+						pMembers = setStringMember(pMembers, "text", "")
+					} else if carrier.Text != "" {
+						pMembers = setStringMember(pMembers, "text", carrier.Text)
+					}
+					rebuiltPart, encErr := encodeOrderedObject(pMembers)
+					if encErr != nil {
+						return nil, nil, encErr
+					}
+					keptParts = append(keptParts, rebuiltPart)
+					continue
+				}
+
+				if carrier.Scheme != ir.SchemePlain {
+					losses = append(losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: pPath})
+				}
+				origText, _ := readMemberString(pMembers, "text")
+				visibleText := origText
+				if !carrier.Redacted && carrier.Text != "" {
+					visibleText = carrier.Text
+				}
+				if carrier.Redacted {
+					visibleText = ""
+				}
+
+				if dialect.ReplayScheme == ir.SchemeAntigravityClaude {
+					strippedAntigravityClaudeThinking = true
+					if strings.TrimSpace(visibleText) == "" {
+						if origText != "" || carrier.Text != "" {
+							losses = append(losses, ir.Loss{Kind: ir.LossReasoningTextDropped, Path: pPath})
+						}
+						continue
+					}
+					pMembers = deleteRawMember(pMembers, "thought")
+					pMembers = deleteRawMember(pMembers, "thoughtSignature")
+					pMembers = setStringMember(pMembers, "text", visibleText)
+					rebuiltPart, encErr := encodeOrderedObject(pMembers)
+					if encErr != nil {
+						return nil, nil, encErr
+					}
+					keptParts = append(keptParts, rebuiltPart)
+					losses = append(losses, ir.Loss{Kind: ir.LossReasoningTextInlined, Path: pPath})
+					continue
+				}
+
+				if origText != "" || carrier.Text != "" {
+					losses = append(losses, ir.Loss{Kind: ir.LossReasoningTextDropped, Path: pPath})
+				}
+				continue
+			}
+
+			if !hasSig || !valid {
+				keptParts = append(keptParts, part)
+				continue
+			}
+			turnChanged = true
+			if carrier.Scheme != ir.SchemePlain &&
+				carrier.Data != "" &&
+				schemeAndProviderMatch(carrier.Scheme, carrier.ProviderID, dialect) {
+				pMembers = setStringMember(pMembers, "thoughtSignature", carrier.Data)
+				rebuiltPart, encErr := encodeOrderedObject(pMembers)
+				if encErr != nil {
+					return nil, nil, encErr
+				}
+				keptParts = append(keptParts, rebuiltPart)
+				continue
+			}
+
+			if carrier.Scheme != ir.SchemePlain {
+				losses = append(losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: pPath})
+			}
+			pMembers = deleteRawMember(pMembers, "thoughtSignature")
+			if txt, hasTxt := readMemberString(pMembers, "text"); hasTxt && txt == "" && len(pMembers) == 1 {
+				continue
+			}
+			rebuiltPart, encErr := encodeOrderedObject(pMembers)
+			if encErr != nil {
+				return nil, nil, encErr
+			}
+			keptParts = append(keptParts, rebuiltPart)
+		}
+
+		if !turnChanged {
+			rebuiltTurns[mIdx] = turn
+			continue
+		}
+		anyTurnChanged = true
+		if len(keptParts) == 0 {
+			// Supply a non-empty fallback text part when carrier removal empties a
+			// model turn so Gemini endpoints never reject an empty parts array.
+			placeholder, encErr := encodeOrderedObject([]rawMember{
+				{name: "text", value: mustMarshalString(removedAssistantPlaceholderText)},
+			})
+			if encErr != nil {
+				return nil, nil, encErr
+			}
+			keptParts = []jsontext.Value{placeholder}
+		}
+		encParts, err := encodeRawArray(keptParts)
+		if err != nil {
+			return nil, nil, err
+		}
+		tMembers = setRawMember(tMembers, "parts", encParts)
+		rebuiltTurn, err := encodeOrderedObject(tMembers)
+		if err != nil {
+			return nil, nil, err
+		}
+		rebuiltTurns[mIdx] = rebuiltTurn
+	}
+
+	if !anyTurnChanged {
+		return body, nil, nil
+	}
+	if strippedAntigravityClaudeThinking {
+		// Suppress thinkingConfig when Antigravity Claude downgraded an unsigned
+		// historical thought block to plain text so Claude thinking validation passes.
+		rootMembers, err = stripGeminiThinkingConfigMembers(rootMembers)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
+	encContents, err := encodeRawArray(rebuiltTurns)
+	if err != nil {
+		return nil, nil, err
+	}
+	rootMembers = setRawMember(rootMembers, "contents", encContents)
+	outBytes, err := encodeOrderedObject(rootMembers)
+	if err != nil {
+		return nil, nil, err
+	}
+	return outBytes, losses, nil
+}
+
+// stripGeminiThinkingConfigMembers removes thinkingConfig and thinking_config
+// from generationConfig or generation_config inside rootMembers, deleting empty
+// outer generation config objects when no sibling settings remain.
+func stripGeminiThinkingConfigMembers(rootMembers []rawMember) ([]rawMember, error) {
+	for _, gcKey := range []string{"generationConfig", "generation_config"} {
+		rawGC, ok := findRawMember(rootMembers, gcKey)
+		if !ok || rawGC.Kind() != '{' {
+			continue
+		}
+		gcMembers, err := parseOrderedObject(rawGC)
+		if err != nil {
+			return nil, err
+		}
+		prevLen := len(gcMembers)
+		gcMembers = deleteRawMember(gcMembers, "thinkingConfig")
+		gcMembers = deleteRawMember(gcMembers, "thinking_config")
+		if len(gcMembers) == prevLen {
+			continue
+		}
+		if len(gcMembers) == 0 {
+			rootMembers = deleteRawMember(rootMembers, gcKey)
+			continue
+		}
+		encGC, err := encodeOrderedObject(gcMembers)
+		if err != nil {
+			return nil, err
+		}
+		rootMembers = setRawMember(rootMembers, gcKey, encGC)
+	}
+	return rootMembers, nil
 }
 
 // rewriteNativeMessagesBody unpacks or removes trc1 carriers in a native

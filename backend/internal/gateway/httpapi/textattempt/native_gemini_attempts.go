@@ -1,9 +1,12 @@
 package textattempt
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
+	"slices"
+	"strings"
 
 	"go.uber.org/zap"
 
@@ -17,26 +20,30 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolgemini "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/server/clientip"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
-// native_gemini_attempts.go executes native Gemini attempts with
-// provider-aware thought signature cleanup and usage capture. Gemini-native
-// attempts can carry thought signatures whose ownership belongs to a previous
-// provider. Selection checks that history before execution and rewrites the
-// retained request when ownership changed or is initially unknown. The client
-// action and mapped model remain separate from provider credentials and group
-// pricing input.
+// native_gemini_attempts.go executes Gemini /v1beta/models/* attempts across
+// native Gemini or Antigravity providers and single-step converted text
+// protocols while preserving raw client request bytes across failovers.
+// Selection records signature-ownership transitions without mutating b.body so
+// mixed-provider failover and multi-turn trc1 continuity envelopes never lose
+// carrier payloads or 64-bit integer precision before a target protocol is
+// resolved.
 //
-// Capacity waiting and final forwarding use the HTTP request context, while
-// generation preflight prices each selected attempt before upstream execution.
-// Provider release runs when forwarding returns, including a local pricing
-// rejection. Completion can save digest affinity before capturing admitted
-// funding and usage, but that optional cache write failure does not suppress
-// the usage submission.
+// Native Gemini attempts unpack or strip token-path trc1 envelopes per attempt,
+// apply bare thoughtSignature dummy cleanup only on that attempt's local copy,
+// and record completions through CaptureMessages. Non-Gemini protocol attempts
+// dispatch countTokens through ForwardConvertedGeminiCountTokens without
+// billing or execute generation through UnifiedTextExecutor.GenerateContent and
+// record completions through CaptureOpenAI so total-input and NativeUsage
+// billing semantics stay aligned.
 
 // nativeGeminiAttemptBridge adapts Gemini-native requests with Google error
 // output and Gemini wait handling.
@@ -59,18 +66,22 @@ type nativeGeminiAttemptBridge struct {
 	groupMapping routing.GroupMappingResult
 	// serial thought-signature ownership tracker
 	signatureState requeststate.GeminiSignatureState
+	// cleanNativeSignatures latches true once signatureState requests bare
+	// native thoughtSignature replacement on this request, keeping b.body immutable.
+	cleanNativeSignatures bool
+	// convertedResult retains the last converted non-Gemini generation result
+	// for CaptureOpenAI completion recording.
+	convertedResult *forwardcore.OpenAIResult
+	// lastAttemptConverted tracks whether the latest Forward call ran through
+	// the converted non-Gemini branch so OtherFailure can synthesize a fallback
+	// Google 502 if preparation failed before writing to b.c.
+	lastAttemptConverted bool
 }
 
-// Select retains a Gemini-native target and applies provider-specific
-// thought-signature cleanup before forwarding. Selection receives the requested
-// model and excluded IDs so shared scheduling resolves group mapping, then
-// publishes actual provider attribution.
-//
-// SignatureState can request cleanup for changed or initially unknown history
-// ownership. The cleanup result replaces the retained request body, with
-// recognized signatures changed to dummy values; later attempts and completion
-// fingerprints read that retained result. This state belongs to one serial
-// request, and callers acquire capacity before platform execution.
+// Select retains a Gemini /v1beta candidate provider and records whether native
+// bare thoughtSignature history requires cleanup without mutating b.body.
+// Keeping b.body immutable preserves trc1 continuity carriers and integer
+// precision across mixed-provider failovers and converted retries.
 func (b *nativeGeminiAttemptBridge) Select(excluded map[int64]struct{}) (textflow.Selection, error) {
 	// Selection receives the client model because shared scheduling resolves
 	// group mapping before validating the selected provider's supported model.
@@ -83,16 +94,16 @@ func (b *nativeGeminiAttemptBridge) Select(excluded map[int64]struct{}) (textflo
 	b.reportedFailureProviderID = 0
 	gatewayhttp.SetOpsSelectedProvider(b.c, b.provider.Record.RoutingSnapshot())
 	change := b.signatureState.Select(b.provider.Record.ID, b.sessionKey != "", b.body)
-	// Clean retained native signatures before another provider receives the
-	// history, using the state's missing-owner flag to distinguish that
-	// diagnostic from a known provider switch.
+	// Latch cleanup intent for native Gemini attempts while leaving b.body
+	// untouched so converted OpenAI, Anthropic, or Qoder attempts still read
+	// intact trc1 envelopes.
 	if change.Clean {
+		b.cleanNativeSignatures = true
 		if change.Missing {
 			b.reqLog.Info("gemini.sticky_session_binding_missing", zap.Bool("clean_thought_signature", true))
 		} else {
 			b.reqLog.Info("gemini.sticky_session_provider_switched", zap.Int64("from_provider_id", change.PreviousProviderID), zap.Int64("to_provider_id", b.provider.Record.ID), zap.Bool("clean_thought_signature", true))
 		}
-		b.body = protocolgemini.CleanNativeThoughtSignatures(b.body, protocolgemini.DummyThoughtSignature)
 	}
 	return gatewaycapture.CaptureTextSelectionForResult(b.selection, b.provider), nil
 }
@@ -224,12 +235,27 @@ func (b *nativeGeminiAttemptBridge) Forward(state textflow.AttemptState) textflo
 	if b.providerReleaseFunc != nil {
 		defer b.providerReleaseFunc()
 	}
+	b.result = nil
+	b.convertedResult = nil
+	b.lastAttemptConverted = false
 
 	requestCtx := b.c.Request.Context()
 	if state.SwitchCount > 0 {
 		requestCtx = requeststate.WithProviderSwitchCount(requestCtx, state.SwitchCount)
 	}
-	// Token counting is handled by the platform executor; each generation
+
+	attemptProvider, nativeRoute, routeErr := resolveGeminiAttemptTarget(requestCtx, b.provider)
+	if routeErr != nil {
+		b.reqLog.Error("gemini.pricing_check_failed", zap.Error(routeErr))
+		gatewayhttp.WriteGoogleError(b.c, http.StatusInternalServerError, "Failed to check model pricing")
+		return textflow.Outcome{Err: routeErr, Stop: true}
+	}
+	if !nativeRoute {
+		b.lastAttemptConverted = true
+		return b.forwardConvertedAttempt(requestCtx, attemptProvider)
+	}
+
+	// Token counting is handled by the platform executor; each native generation
 	// attempt checks pricing and cost-guard admission again.
 	if b.action == "generateContent" || b.action == "streamGenerateContent" {
 		billingModel, resolved, err := gatewayhttp.ResolveTextModelPricing(
@@ -263,34 +289,286 @@ func (b *nativeGeminiAttemptBridge) Forward(state textflow.AttemptState) textflo
 			}
 		}
 	}
+
+	attemptBody, prepErr := b.prepareNativeAttemptBody(requestCtx, attemptProvider)
+	if prepErr != nil {
+		gatewayhttp.WriteGoogleError(b.c, http.StatusBadRequest, "Failed to parse request body")
+		return textflow.Outcome{Err: prepErr, Stop: true}
+	}
+
 	// Capture after admission and pricing so queue heartbeats cannot become real
 	// output attributed to this forwarding attempt when deciding whether to retry.
 	before := gatewayhttp.HeartbeatAdjustedWrittenSize(b.c)
+	var nativeResult *forwardcore.MessagesResult
 	var err error
 	sessionGroupID := derefGroupID(b.apiKey.GroupID)
 	if b.provider.Record.Platform == capability.PlatformAntigravity {
-		b.result, err = b.binding().forwardAntigravityGemini(
+		nativeResult, err = b.binding().forwardAntigravityGemini(
 			requestCtx,
 			b.c,
 			b.provider,
 			b.modelName,
 			b.action,
 			b.stream,
-			b.body,
+			attemptBody,
 			b.hasBoundSession,
 			forwardcore.WithGeminiSession(sessionGroupID, b.sessionKey),
 		)
 	} else {
-		b.result, err = b.binding().forwardGeminiNative(requestCtx, b.c, b.provider, b.modelName, b.action, b.stream, b.body)
+		nativeResult, err = b.binding().forwardGeminiNative(requestCtx, b.c, b.provider, b.modelName, b.action, b.stream, attemptBody)
 	}
+	b.result = nativeResult
 	b.reportAttemptSchedule(err)
-	out := textflow.Outcome{Attempt: messageObservedAttempt(b.result, err), Err: err, HasResult: b.result != nil, OutputChanged: gatewayhttp.HeartbeatAdjustedWrittenSize(b.c) != before}
+	attemptResult := messageObservedAttempt(nativeResult, err)
+	// Preserve native Gemini's entry rule that errored native streams retain
+	// AttemptResult observations without submitting partial billing records,
+	// while converted non-Gemini attempts retain convertedResult for partial settlement.
+	if err != nil {
+		b.result = nil
+	}
+	out := textflow.Outcome{Attempt: attemptResult, Err: err, HasResult: b.result != nil, OutputChanged: gatewayhttp.HeartbeatAdjustedWrittenSize(b.c) != before}
 	out.Attempt.HTTPCommitted = b.c.Writer.Written()
 	out.Attempt.RetryCommitted = out.OutputChanged
 	if retry, ok := errors.AsType[*forwardcore.UpstreamFailoverError](err); ok {
 		out.Failure = &textflow.AttemptFailure{Cause: err, Policy: retry.RetryFailure()}
 	}
 	return out
+}
+
+// resolveGeminiAttemptTarget resolves target's per-attempt protocol route and
+// reports whether execution stays on native Gemini/Antigravity transport.
+// Gemini and Antigravity platforms stay native without an early route check so
+// generation pricing preflight preserves its existing route-error handling.
+func resolveGeminiAttemptTarget(
+	ctx context.Context,
+	target *gatewaycapture.ExecutionProvider,
+) (*gatewaycapture.ExecutionProvider, bool, error) {
+	if target == nil {
+		return nil, true, nil
+	}
+	switch target.Record.Platform {
+	case capability.PlatformGemini, capability.PlatformAntigravity:
+		return target, true, nil
+	}
+	resolved, err := gatewaycapture.ProviderForProtocolAttempt(ctx, target)
+	if err != nil {
+		return nil, false, err
+	}
+	if resolved.Route.Protocol() == protocol.ProtocolGeminiGenerateContent {
+		return resolved, true, nil
+	}
+	return resolved, false, nil
+}
+
+// prepareNativeAttemptBody unpacks matching trc1:gemini continuity envelopes or
+// strips foreign trc1:* carriers on a local per-attempt body slice, then
+// replaces bare cross-provider thoughtSignatures when cleanNativeSignatures is
+// latched. b.body remains untouched across attempts.
+func (b *nativeGeminiAttemptBridge) prepareNativeAttemptBody(
+	ctx context.Context,
+	target *gatewaycapture.ExecutionProvider,
+) ([]byte, error) {
+	attemptBody := b.body
+	if bytes.Contains(attemptBody, []byte(ir.CarrierPrefix)) &&
+		(b.action == "generateContent" || b.action == "streamGenerateContent") {
+		upstreamModel := b.modelName
+		if target != nil {
+			policy := gatewaycapture.ExecutionModelPolicy(target).WithContext(ctx)
+			if target.Record.Platform == capability.PlatformGemini {
+				upstreamModel = policy.Mapped(b.modelName)
+			} else {
+				upstreamModel = policy.UpstreamModel(ctx, b.modelName)
+			}
+		}
+		rewritten, _, err := gatewaycapture.PrepareNativeReplay(
+			ctx,
+			target,
+			upstreamModel,
+			attemptBody,
+			b.binding().geminiAttributes,
+			protocol.ProtocolGeminiGenerateContent,
+			protocol.ProtocolGeminiGenerateContent,
+		)
+		if err != nil {
+			return nil, err
+		}
+		attemptBody = rewritten
+	}
+	if b.cleanNativeSignatures && bytes.Contains(attemptBody, []byte(`"thoughtSignature"`)) {
+		attemptBody = protocolgemini.CleanNativeThoughtSignatures(attemptBody, protocolgemini.DummyThoughtSignature)
+	}
+	return attemptBody, nil
+}
+
+// forwardConvertedAttempt dispatches a non-Gemini target protocol attempt for
+// countTokens, generateContent, or streamGenerateContent, leaving countTokens
+// free of billing results while retaining convertedResult for generation.
+func (b *nativeGeminiAttemptBridge) forwardConvertedAttempt(
+	requestCtx context.Context,
+	attemptProvider *gatewaycapture.ExecutionProvider,
+) textflow.Outcome {
+	before := gatewayhttp.HeartbeatAdjustedWrittenSize(b.c)
+	switch b.action {
+	case "countTokens":
+		if b.binding().forwardGeminiCountTokens == nil {
+			gatewayhttp.WriteGoogleError(b.c, http.StatusServiceUnavailable, "Token count service is unavailable")
+			return textflow.Outcome{Err: errors.New("gemini countTokens executor is unavailable"), Stop: true}
+		}
+		err := b.binding().forwardGeminiCountTokens(requestCtx, b.c, attemptProvider, b.body, b.reqModel, b.modelName)
+		b.reportAttemptSchedule(err)
+		outputChanged := gatewayhttp.HeartbeatAdjustedWrittenSize(b.c) != before
+		out := textflow.Outcome{
+			Attempt: upstream.AttemptResult{
+				Served:         err == nil,
+				Cancelled:      errors.Is(err, context.Canceled),
+				HTTPCommitted:  b.c.Writer.Written(),
+				RetryCommitted: outputChanged || gatewayhttp.IsResponseCommitted(b.c),
+			},
+			Err:           err,
+			HasResult:     false,
+			OutputChanged: outputChanged,
+		}
+		if retry, ok := errors.AsType[*forwardcore.UpstreamFailoverError](err); ok {
+			out.Failure = &textflow.AttemptFailure{Cause: err, Policy: retry.RetryFailure()}
+		}
+		return out
+
+	case "generateContent", "streamGenerateContent":
+		if b.binding().forwardGeminiConverted == nil {
+			gatewayhttp.WriteGoogleError(b.c, http.StatusServiceUnavailable, "Protocol conversion service is unavailable")
+			return textflow.Outcome{Err: errors.New("gemini converted executor is unavailable"), Stop: true}
+		}
+		var err error
+		b.convertedResult, err = b.binding().forwardGeminiConverted(
+			requestCtx,
+			b.c,
+			attemptProvider,
+			b.body,
+			b.sessionKey,
+			b.reqModel,
+			b.modelName,
+			b.stream,
+		)
+		b.reportConvertedAttemptSchedule(err)
+		outputChanged := gatewayhttp.HeartbeatAdjustedWrittenSize(b.c) != before
+		out := textflow.Outcome{
+			Attempt:       geminiConvertedObservedAttempt(b.convertedResult, err),
+			Err:           err,
+			HasResult:     b.convertedResult != nil,
+			OutputChanged: outputChanged,
+		}
+		out.Attempt.HTTPCommitted = b.c.Writer.Written()
+		out.Attempt.RetryCommitted = outputChanged || gatewayhttp.IsResponseCommitted(b.c)
+		var policy *anthropic.BetaBlockedError
+		var retry *forwardcore.UpstreamFailoverError
+		switch {
+		case errors.As(err, &policy):
+			out.Kind = textflow.FailurePolicy
+		case errors.As(err, &retry):
+			out.Failure = &textflow.AttemptFailure{Cause: err, Policy: retry.RetryFailure()}
+		}
+		return out
+
+	default:
+		err := errors.New("unsupported Gemini action: " + b.action)
+		gatewayhttp.WriteGoogleError(b.c, http.StatusNotFound, "Unsupported Gemini action: "+b.action)
+		return textflow.Outcome{Err: err, Stop: true}
+	}
+}
+
+// reportConvertedAttemptSchedule projects convertedResult timing and disconnect
+// evidence into a temporary MessagesResult view for advanced scheduler feedback
+// without clobbering b.result.
+func (b *nativeGeminiAttemptBridge) reportConvertedAttemptSchedule(err error) {
+	if b.provider == nil {
+		return
+	}
+	var projected *forwardcore.MessagesResult
+	if b.convertedResult != nil {
+		projected = &forwardcore.MessagesResult{
+			RequestID:        b.convertedResult.RequestID,
+			Model:            b.convertedResult.Model,
+			UpstreamModel:    b.convertedResult.UpstreamModel,
+			Stream:           b.convertedResult.Stream,
+			Duration:         b.convertedResult.Duration,
+			Timings:          b.convertedResult.Timings,
+			ClientDisconnect: b.convertedResult.ClientDisconnect,
+		}
+	}
+	if err == nil {
+		b.reportedFailureProviderID = 0
+		b.binding().reportSchedule(b.selection, b.provider.Record.ID, true, projected)
+		return
+	}
+	clientDisconnected := (b.convertedResult != nil && b.convertedResult.ClientDisconnect) ||
+		(b.c != nil && b.c.Request != nil && b.c.Request.Context().Err() != nil)
+	if clientDisconnected || shouldSkipTextAttemptScheduleFailure(b.c, err) {
+		return
+	}
+	if b.reportedFailureProviderID == b.provider.Record.ID {
+		return
+	}
+	b.reportedFailureProviderID = b.provider.Record.ID
+	b.binding().reportSchedule(b.selection, b.provider.Record.ID, false, projected)
+}
+
+// geminiConvertedObservedAttempt projects an OpenAIResult from
+// UnifiedTextExecutor.GenerateContent into upstream.AttemptResult so the serial
+// text loop evaluates Served, HasUsage, and Cancelled identically to compatible
+// text routes.
+func geminiConvertedObservedAttempt(result *forwardcore.OpenAIResult, err error) upstream.AttemptResult {
+	if result == nil {
+		return upstream.AttemptResult{Cancelled: errors.Is(err, context.Canceled)}
+	}
+	out := upstream.AttemptResult{
+		RequestAttempt:   result.RequestAttempt,
+		RequestID:        result.RequestID,
+		ResponseID:       result.ResponseID,
+		Model:            result.Model,
+		UpstreamModel:    result.UpstreamModel,
+		Stream:           result.Stream,
+		Duration:         result.Duration,
+		ClientDisconnect: result.ClientDisconnect,
+		UpstreamHeaders:  http.Header(result.UpstreamHeaders).Clone(),
+		ObservedImages:   result.ImageCount,
+		ImageOutputSizes: slices.Clone(result.ImageOutputSizes),
+		SearchCount:      result.SearchCount,
+		Cancelled:        errors.Is(err, context.Canceled),
+	}
+	out.Usage = upstream.TokenUsage{
+		InputTokens:              result.Usage.InputTokens,
+		OutputTokens:             result.Usage.OutputTokens,
+		CacheCreationInputTokens: result.Usage.CacheCreationInputTokens,
+		CacheReadInputTokens:     result.Usage.CacheReadInputTokens,
+		ImageOutputTokens:        result.Usage.ImageOutputTokens,
+	}
+	if result.NativeUsage != nil {
+		out.Usage = *result.NativeUsage
+	}
+	out.ImageInputTokens = result.Usage.ImageInputTokens
+	out.HasUsage = out.Usage.HasObservedTokens() || result.ImageCount > 0 || result.SearchCount > 0 || result.WebSearchCalls > 0 || result.AudioUsage != nil || result.Usage.ImageInputTokens > 0
+	out.Served = err == nil || out.HasUsage
+	out.Timings = result.Timings.Clone()
+	if result.ServiceTier != nil {
+		out.ServiceTier = *result.ServiceTier
+	}
+	if result.ReasoningEffort != nil {
+		out.ReasoningEffort = *result.ReasoningEffort
+	}
+	if result.AudioUsage != nil {
+		v := *result.AudioUsage
+		out.AudioUsage = &v
+	}
+	return out
+}
+
+// PolicyFailure presents a recognized Anthropic beta-block policy error in the
+// Google Gemini error envelope and records local business limitation.
+func (b *nativeGeminiAttemptBridge) PolicyFailure(err error) {
+	if original, ok := errors.AsType[*anthropic.BetaBlockedError](err); ok {
+		gatewayhttp.MarkOpsClientBusinessLimited(b.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)
+		gatewayhttp.WriteGoogleError(b.c, http.StatusBadRequest, original.Message)
+	}
 }
 
 // OtherFailure logs the native platform error after forwarding has supplied
@@ -300,24 +578,30 @@ func (b *nativeGeminiAttemptBridge) Forward(state textflow.AttemptState) textflo
 func (b *nativeGeminiAttemptBridge) OtherFailure(err error) {
 	// Record client disconnects at info level and select 499 when unwritten so
 	// access logs do not emit status 0 or error-level forward failures.
-	if gatewayhttp.MarkClientDisconnect(b.c, b.result != nil && b.result.ClientDisconnect) {
+	clientDisconnect := (b.result != nil && b.result.ClientDisconnect) ||
+		(b.convertedResult != nil && b.convertedResult.ClientDisconnect)
+	if gatewayhttp.MarkClientDisconnect(b.c, clientDisconnect) {
 		b.reqLog.Info("gemini.client_disconnected", zap.Int64("provider_id", b.provider.Record.ID), zap.Error(err))
 		return
+	}
+	if b.lastAttemptConverted && b.c != nil && !b.c.Writer.Written() && !gatewayhttp.IsResponseCommitted(b.c) {
+		gatewayhttp.WriteGoogleError(b.c, http.StatusBadGateway, "Upstream request failed")
 	}
 	// The platform forwarder owns the client error response.
 	b.reqLog.Error("gemini.forward_failed", zap.Int64("provider_id", b.provider.Record.ID), zap.Error(err))
 }
 
-// Complete captures a nonnil native result and admitted funding for usage
-// submission. Callers invoke it after forwarding has retained that result.
-// state.ForceCacheBilling is copied into the completion input, while
-// state.SwitchCount supplies the final request diagnostic.
+// Complete captures a nonnil native or converted result and admitted funding
+// for usage submission. Converted non-Gemini executions build snapshots via
+// CaptureOpenAI and submit to openAIRecorder with compatible input-bucket
+// accounting, while native Gemini and Antigravity executions use CaptureMessages.
 //
 // Digest fallback affinity is saved before capture when the retained chain and
-// prefix qualify. A cache failure logs its cause and recording proceeds. The
-// submitted callback uses captured request metadata; its failure diagnostic
-// retains the actor identity and model from this call.
+// prefix qualify. A cache failure logs its cause and recording proceeds.
 func (b *nativeGeminiAttemptBridge) Complete(state textflow.AttemptState) {
+	if b.result == nil && b.convertedResult == nil {
+		return
+	}
 	completionActorID := b.subject.UserID
 	completionModel := b.modelName
 	// Capture request metadata while the HTTP context is available.
@@ -327,7 +611,7 @@ func (b *nativeGeminiAttemptBridge) Complete(state textflow.AttemptState) {
 	// Save qualifying digest affinity before usage capture so later
 	// requests can match this provider history; cache failure remains
 	// diagnostic and recording proceeds.
-	if b.useDigestFallback && b.geminiDigestChain != "" && b.geminiPrefixHash != "" {
+	if b.useDigestFallback && b.geminiDigestChain != "" && b.geminiPrefixHash != "" && b.binding().saveGeminiSession != nil {
 		if err := b.binding().saveGeminiSession(
 			b.c.Request.Context(),
 			derefGroupID(b.apiKey.GroupID),
@@ -344,12 +628,68 @@ func (b *nativeGeminiAttemptBridge) Complete(state textflow.AttemptState) {
 	// Prepare metadata for submission to the configured usage worker pool.
 	requestPayloadHash := billing.HashUsageRequestPayload(b.body)
 	inboundEndpoint := gatewayhttp.GetInboundEndpoint(b.c)
-	upstreamEndpoint := gatewayhttp.GetUpstreamEndpoint(b.c, b.provider.Record.Platform)
 	// Capture the cache-billing flag by value so completion does not retain
 	// the failover body.
 	forceCacheBilling := state.ForceCacheBilling
-
 	clientSessionID := gatewayhttp.ExtractClientSessionID(b.c)
+
+	if b.convertedResult != nil {
+		res := b.convertedResult
+		gatewayhttp.StampOpenAIRequestedReasoningEffort(res, b.c)
+		upstreamEndpoint := strings.TrimSpace(res.UpstreamEndpoint)
+		if upstreamEndpoint == "" {
+			upstreamEndpoint = gatewayhttp.GetActualOpenAIUpstreamEndpoint(b.c)
+		}
+		if upstreamEndpoint == "" {
+			upstreamEndpoint = gatewayhttp.GetUpstreamEndpoint(b.c, b.provider.Record.Platform)
+		}
+		captureCtx := gatewayhttp.CompletionContext(b.c)
+		if forceCacheBilling {
+			captureCtx = requeststate.WithForceCacheBilling(captureCtx)
+		}
+		completionInput := gatewaycapture.CaptureOpenAI(captureCtx, &gatewaycapture.OpenAICapture{
+			Result:             res,
+			APIKey:             b.apiKey,
+			User:               b.apiKey.User,
+			Provider:           gatewaycapture.ExecutionCompletionRecord(b.provider),
+			Subscription:       b.subscription,
+			InboundEndpoint:    inboundEndpoint,
+			UpstreamEndpoint:   upstreamEndpoint,
+			UserAgent:          userAgent,
+			IPAddress:          clientIP,
+			ClientSessionID:    clientSessionID,
+			RequestPayloadHash: requestPayloadHash,
+			RequestBody:        b.body,
+			APIKeyService:      b.binding().apiKeyService,
+			PricingUsageFields: b.groupMapping.ToUsageFields(b.reqModel, res.UpstreamModel),
+		})
+		completionRuntime := b.binding().openAIRecorder
+		if completionRuntime == nil {
+			completionRuntime = b.binding().recorder
+		}
+		if completionRuntime == nil {
+			return
+		}
+		b.binding().submitUsageRecordTask(b.c, func(ctx context.Context) {
+			if err := completionRuntime.Record(ctx, completionInput, true); err != nil {
+				logging.L().With(
+					zap.String("component", "handler.gemini_v1beta.models"),
+					zap.Int64("user_id", completionActorID),
+					zap.Int64("api_key_id", completionInput.APIKey.ID),
+					zap.Any("group_id", completionInput.APIKey.GroupID),
+					zap.String("model", completionModel),
+					zap.Int64("provider_id", completionInput.Provider.ID),
+				).Error("gemini.record_usage_failed", zap.Error(err))
+			}
+		})
+		b.reqLog.Debug("gemini.request_completed",
+			zap.Int64("provider_id", b.provider.Record.ID),
+			zap.Int("switch_count", state.SwitchCount),
+		)
+		return
+	}
+
+	upstreamEndpoint := gatewayhttp.GetUpstreamEndpoint(b.c, b.provider.Record.Platform)
 	// Capture admitted funding, usage and request attribution before
 	// submission, letting the recorder run after Gin and provider attempt
 	// state have moved on.
@@ -372,6 +712,9 @@ func (b *nativeGeminiAttemptBridge) Complete(state textflow.AttemptState) {
 		PricingUsageFields: b.groupMapping.ToUsageFields(b.reqModel, b.result.UpstreamModel),
 	})
 	completionRuntime := b.binding().recorder
+	if completionRuntime == nil {
+		return
+	}
 	b.binding().submitUsageRecordTask(b.c, func(ctx context.Context) {
 		// Shared billing applies catalogue long-context tiers and the
 		// group's pricing settings.

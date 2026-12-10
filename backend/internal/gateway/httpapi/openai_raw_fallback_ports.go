@@ -16,11 +16,12 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
-// openai_raw_fallback_ports.go binds converted Messages and Responses requests
-// to Chat-only upstream execution.
-// Messages and Responses inputs can target a Chat-only upstream with their own
-// client error envelopes, fast-tier rejections, and terminal SSE framing while
-// keeping credentials, TLS profiles, and model attribution local to one attempt.
+// openai_raw_fallback_ports.go binds converted Messages, Responses, and Gemini
+// GenerateContent requests to Chat-only upstream execution.
+// Messages, Responses, and Gemini inputs can target a Chat-only upstream with
+// their own client error envelopes, fast-tier rejections, and terminal SSE
+// framing while keeping credentials, TLS profiles, and model attribution local
+// to one attempt.
 //
 // openAIRawFallbackAdapter supplies shared Chat-only transport and model
 // preparation services (also embedded by openAIRawChatAdapter), while
@@ -143,6 +144,10 @@ func (p *openAIConvertedRawChatAdapter) Profile() openaiexecution.MessagesProfil
 // untimed terminal SSE error frame (synthetic response.failed for Responses
 // clients, event: error for Messages clients) instead of raw JSON.
 func (p *openAIConvertedRawChatAdapter) SourceError(source protocol.ProtocolID, status int, kind, message string) {
+	if source == protocol.ProtocolGeminiGenerateContent {
+		WriteGoogleError(p.c, status, message)
+		return
+	}
 	MarkResponseCommitted(p.c)
 	switch source {
 	case protocol.ProtocolAnthropicMessages:
@@ -200,10 +205,19 @@ func (p *openAIConvertedRawChatAdapter) MessagesEffortValue(clientEffort, model,
 // Callers abort request forwarding whenever a non-nil policy error is returned
 // so rejected service tiers never reach the upstream endpoint.
 func (p *openAIConvertedRawChatAdapter) ApplySourceFast(ctx context.Context, source protocol.ProtocolID, model string, body []byte) ([]byte, error) {
-	if source == protocol.ProtocolAnthropicMessages {
+	switch source {
+	case protocol.ProtocolAnthropicMessages:
 		return p.ApplyFast(ctx, model, body)
+	case protocol.ProtocolGeminiGenerateContent:
+		updated, err := tierpolicy.ApplyBody(body, p.s.FastPolicy.Input(ctx, p.provider, model))
+		if blocked, ok := errors.AsType[*tierpolicy.BlockedError](err); ok {
+			MarkOpsClientBusinessLimited(p.c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
+			WriteGoogleError(p.c, http.StatusForbidden, blocked.Message)
+		}
+		return updated, err
+	default:
+		return p.FastFallback(ctx, model, body)
 	}
-	return p.FastFallback(ctx, model, body)
 }
 
 // SourceErrorResponse formats terminal HTTP >= 400 upstream rejections in
@@ -216,6 +230,9 @@ func (p *openAIConvertedRawChatAdapter) SourceErrorResponse(ctx context.Context,
 		return p.AnthropicError(resp, model)
 	case protocol.ProtocolOpenAIResponses:
 		return p.ResponsesError(ctx, resp, requestBody, model)
+	case protocol.ProtocolGeminiGenerateContent:
+		v, e := p.s.googleError(resp, p.c, p.provider, model)
+		return openaiexecution.FromForwardResult(v), e
 	default:
 		v, e := p.s.chatError(resp, p.c, p.provider, model)
 		return openaiexecution.FromForwardResult(v), e

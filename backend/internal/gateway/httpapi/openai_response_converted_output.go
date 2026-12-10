@@ -34,10 +34,11 @@ import (
 //
 // ConvertedOptions routes pre-output errors through client-protocol JSON or
 // untimed terminal SSE writers (emitting synthetic response.failed on Responses
-// clients, event: error on Messages clients, and OpenAI SSE error frames on
-// Chat clients) while routing post-output stream.Close terminal frames through
-// emitLocalTerminalSSE so gateway errors never record upstream TTFT or trigger
-// duplicate fallback error envelopes.
+// clients, event: error on Messages clients, Google data-only terminal error
+// frames on Gemini clients, and OpenAI SSE error frames on Chat clients) while
+// routing post-output stream.Close terminal frames through emitLocalTerminalSSE
+// so gateway errors never record upstream TTFT or trigger duplicate fallback
+// error envelopes.
 
 // convertedStreamFailure classifies a converted Responses or Chat stream
 // failure event for any inbound client protocol by combining provider health
@@ -128,13 +129,18 @@ func (p *OpenAIResponseOutput) ConvertedOptions(
 	}
 	defaultErrType := "upstream_error"
 	writeBufferedErr := WriteForwardChatError
-	if source == protocol.ProtocolAnthropicMessages {
+	switch source {
+	case protocol.ProtocolAnthropicMessages:
 		defaultErrType = "api_error"
 		writeBufferedErr = WriteForwardAnthropicError
+	case protocol.ProtocolGeminiGenerateContent:
+		writeBufferedErr = WriteForwardGoogleError
 	}
 
 	writeLocalTerminal := func(status int, errType, code, message string) {
 		switch {
+		case source == protocol.ProtocolGeminiGenerateContent:
+			WriteGoogleError(c, status, message)
 		case source == protocol.ProtocolAnthropicMessages:
 			DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, status, errType, message, true)
 		case source == protocol.ProtocolOpenAIResponses || InboundIsResponses(c):
@@ -148,6 +154,10 @@ func (p *OpenAIResponseOutput) ConvertedOptions(
 	}
 
 	writeUnstarted := func(status int, errType, code, message string) {
+		if source == protocol.ProtocolGeminiGenerateContent {
+			WriteGoogleError(c, status, message)
+			return
+		}
 		if CommittedSSE(c) {
 			writeLocalTerminal(status, errType, code, message)
 			return

@@ -29,7 +29,8 @@ import (
 // model while the caller still needs the client's requested identity, so
 // preparation retains both names before replacing the counting request's model.
 //
-// PrepareAnthropicInputTokensWithAttributes and PrepareNativeInputTokens convert
+// PrepareAnthropicInputTokensWithAttributes,
+// PrepareGeminiInputTokensWithAttributes, and PrepareNativeInputTokens convert
 // and project the /v1/responses/input_tokens fields {model, instructions, input,
 // tools, tool_choice, previous_response_id} through protocol/convert and
 // jsontext with trc1 continuity-carrier unpacking. Provider type and endpoint
@@ -151,6 +152,74 @@ func PrepareAnthropicInputTokensWithAttributes(
 	convertedBytes, err := ex.UpstreamRequest()
 	if err != nil {
 		return nil, fmt.Errorf("convert anthropic request to responses: %w", err)
+	}
+	upstream.ObserveExchangeConversion(ctx, ex)
+
+	payload, err := tokenestimate.ProjectCountingPayload(convertedBytes)
+	if err != nil {
+		return nil, fmt.Errorf("project converted input_tokens request: %w", err)
+	}
+	payload.Model = upstreamModel
+
+	return &InputTokensPrepared{
+		Request:         countingPayloadToLegacyRequest(payload),
+		Payload:         payload,
+		OriginalModel:   originalModel,
+		NormalizedModel: normalizedModel,
+		BillingModel:    billingModel,
+		UpstreamModel:   upstreamModel,
+	}, nil
+}
+
+// PrepareGeminiInputTokensWithAttributes converts an unwrapped Gemini
+// GenerateContent or countTokens request object into the projected
+// /v1/responses/input_tokens fields using URL-routed clientModel and optional
+// catalog attributes from service. Nil contexts select context.Background(),
+// blank clientModel falls back to defaultMappedModel, and malformed JSON,
+// duplicate object keys, or conversion errors abort before returning.
+func PrepareGeminiInputTokensWithAttributes(
+	ctx context.Context,
+	body []byte,
+	clientModel string,
+	provider *ExecutionProvider,
+	defaultMappedModel string,
+	service *routing.ModelAttributeService,
+) (*InputTokensPrepared, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	originalModel := strings.TrimSpace(clientModel)
+	if originalModel == "" {
+		originalModel = strings.TrimSpace(defaultMappedModel)
+	}
+	if originalModel == "" {
+		return nil, errors.New("parse gemini countTokens request: model is required")
+	}
+
+	normalizedModel := originalModel
+	effort := requeststate.ExtractRoutingReasoningEffort(body, protocol.ProtocolGeminiGenerateContent)
+	billingModel := ExecutionModelPolicy(provider).WithEffort(effort).ForwardModel(normalizedModel, strings.TrimSpace(defaultMappedModel))
+	upstreamModel := ExecutionModelPolicy(provider).NormalizeOpenAI(billingModel)
+
+	dialect, err := resolveAnthropicInputTokensDialect(ctx, provider, upstreamModel, body, service)
+	if err != nil {
+		return nil, fmt.Errorf("resolve input_tokens dialect: %w", err)
+	}
+
+	ex, err := convert.NewExchange(body, convert.Options{
+		Route: convert.Route{
+			Client:   protocol.ProtocolGeminiGenerateContent,
+			Upstream: protocol.ProtocolOpenAIResponses,
+			Dialect:  dialect,
+		},
+		ClientModel: originalModel,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("parse gemini countTokens request: %w", err)
+	}
+	convertedBytes, err := ex.UpstreamRequest()
+	if err != nil {
+		return nil, fmt.Errorf("convert gemini request to responses: %w", err)
 	}
 	upstream.ObserveExchangeConversion(ctx, ex)
 

@@ -235,6 +235,11 @@ func appendCoalescedGeminiPart(dst []jsonNode, next jsonNode) []jsonNode {
 	if isThoughtPart(prev.objVal) != isThoughtPart(next.objVal) {
 		return append(dst, next)
 	}
+	if prevSig, _, _ := nodeStringField(prev.objVal, "thoughtSignature"); prevSig != "" {
+		// Once a streamed text or thought part closes with a non-empty
+		// thoughtSignature, subsequent parts (such as redacted thoughts) form distinct blocks.
+		return append(dst, next)
+	}
 	prev.objVal["text"] = makeStringNode(prevTxt + nextTxt)
 	if sig, _, _ := nodeStringField(next.objVal, "thoughtSignature"); sig != "" {
 		prev.objVal["thoughtSignature"] = makeStringNode(sig)

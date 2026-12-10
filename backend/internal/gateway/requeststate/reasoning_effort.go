@@ -170,14 +170,16 @@ func CanonicalRequestedReasoningEffortFromReqBody(reqBody map[string]any) *strin
 }
 
 // ValidateOpenAIReasoningEffort rejects case-insensitive trimmed ultra values
-// at its known HTTP, Realtime response and session effort paths. Other values
-// pass this narrow check, requestedModel is unused, and general
-// JSON/type/capability validation belongs to callers.
+// at its known HTTP, Gemini thinkingLevel, Realtime response, and session
+// effort paths. Other values pass this narrow check, requestedModel is unused,
+// and general JSON/type/capability validation belongs to callers.
 func ValidateOpenAIReasoningEffort(body []byte, requestedModel string) error {
 	efforts := []string{
 		gjson.GetBytes(body, "reasoning.effort").String(),
 		gjson.GetBytes(body, "reasoning_effort").String(),
 		gjson.GetBytes(body, "output_config.effort").String(),
+		gjson.GetBytes(body, "generationConfig.thinkingConfig.thinkingLevel").String(),
+		gjson.GetBytes(body, "generation_config.thinking_config.thinking_level").String(),
 		gjson.GetBytes(body, "response.reasoning.effort").String(),
 		gjson.GetBytes(body, "response.reasoning_effort").String(),
 		gjson.GetBytes(body, "session.reasoning.effort").String(),

@@ -50,12 +50,16 @@ func forwardQoderAttempt(
 	responseModels ...string,
 ) (*forward.MessagesResult, error) {
 	responseModel := qoder.FirstNonEmptyQoder(responseModels...)
-	// Preserve an explicit response-model override when supplied; body identity is
-	// the fallback so converted output can still name the requested client model.
+	// Preserve an explicit response-model override when supplied; body identity
+	// and out-of-band requeststate ClientModel are the fallbacks so converted
+	// output can still name the requested client model on URL-dispatched routes.
 	if responseModel == "" {
 		responseModel, _ = qoder.ExtractTopLevelModelJSON(body)
 	}
-	executor, input := runtime.PrepareQoderTarget(QoderRequestMetadata(c), value, body, wire, responseModel)
+	if responseModel == "" {
+		responseModel = requeststate.ClientModelFromContext(ctx)
+	}
+	executor, input := runtime.PrepareQoderTargetWithContext(ctx, QoderRequestMetadata(c), value, body, wire, responseModel)
 	if target, ok := input.Target.(*qoder.Target); ok && target != nil {
 		target.CommittedSSE = func() bool {
 			return CommittedSSE(c)
@@ -113,6 +117,9 @@ func writeQoderCommittedTerminalError(
 		return
 	}
 	switch wire {
+	case protocol.ProtocolGeminiGenerateContent:
+		WriteGoogleError(c, status, message)
+		return
 	case protocol.ProtocolAnthropicMessages:
 		DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, status, errType, message, true)
 	case protocol.ProtocolOpenAIResponses:

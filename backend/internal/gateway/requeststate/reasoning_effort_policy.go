@@ -152,7 +152,13 @@ func ApplyOpenAIReasoningEffortPolicyForModel(body []byte, maxEffort string, map
 	canonicalMax := routing.NormalizeMaxReasoningEffort(maxEffort)
 	result := body
 	changed := false
-	for _, path := range []string{"reasoning.effort", "reasoning_effort", "output_config.effort"} {
+	for _, path := range []string{
+		"reasoning.effort",
+		"reasoning_effort",
+		"output_config.effort",
+		"generationConfig.thinkingConfig.thinkingLevel",
+		"generation_config.thinking_config.thinking_level",
+	} {
 		field := gjson.GetBytes(result, path)
 		if !field.Exists() || field.Type != gjson.String {
 			continue

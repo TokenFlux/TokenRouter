@@ -565,3 +565,97 @@ func TestCrossProtocolMessagesThinkingActivationAndLawQ2(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, dec1, dec2)
 }
+
+// TestGeminiThinkingDefaultsToOpenAIAndMessages converts Gemini GenerateContent
+// requests carrying zero thinkingBudget, positive thinkingBudget, and
+// thinkingLevel controls onto OpenAI Responses, Chat Completions, and Anthropic
+// Messages. Disabled budgets must guard effort="none" via Dialect.Reasoning and
+// omit summary, positive budgets must map to supported OpenAI effort tiers and
+// enforce the 1024-token Anthropic budget floor, and output limits below 128
+// must raise to 128 on OpenAI targets while satisfying Law Q4.
+func TestGeminiThinkingDefaultsToOpenAIAndMessages(t *testing.T) {
+	yes := true
+
+	t.Run("zero thinkingBudget disables thinking safely on Responses and Chat", func(t *testing.T) {
+		disabledGem := []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"maxOutputTokens":64,"thinkingConfig":{"thinkingBudget":0,"includeThoughts":true}}}`)
+
+		exNone, err := NewExchange(disabledGem, Options{
+			Route: Route{
+				Client:   protocol.ProtocolGeminiGenerateContent,
+				Upstream: protocol.ProtocolOpenAIResponses,
+				Dialect: Dialect{
+					OmitStoreAndInclude: true,
+					Reasoning: ReasoningCapabilities{
+						ControlsKnown: true,
+						Supported:     &yes,
+						Efforts:       []string{"none", "low", "medium", "high"},
+					},
+				},
+			},
+			ClientModel: "gemini-2.5-flash",
+		})
+		require.NoError(t, err)
+		upNone, err := exNone.UpstreamRequest()
+		require.NoError(t, err)
+		require.Contains(t, string(upNone), `"max_output_tokens":128`)
+		require.Contains(t, string(upNone), `"effort":"none"`)
+		require.NotContains(t, string(upNone), `"summary"`)
+
+		exMinimalChat, err := NewExchange(disabledGem, Options{
+			Route: Route{
+				Client:   protocol.ProtocolGeminiGenerateContent,
+				Upstream: protocol.ProtocolOpenAIChatCompletions,
+				Dialect: Dialect{
+					Reasoning: ReasoningCapabilities{
+						ControlsKnown: true,
+						Supported:     &yes,
+						Efforts:       []string{"minimal", "low", "medium", "high"},
+					},
+				},
+			},
+			ClientModel: "gemini-2.5-flash",
+		})
+		require.NoError(t, err)
+		upMinimalChat, err := exMinimalChat.UpstreamRequest()
+		require.NoError(t, err)
+		require.Contains(t, string(upMinimalChat), `"max_completion_tokens":128`)
+		require.Contains(t, string(upMinimalChat), `"reasoning_effort":"minimal"`)
+	})
+
+	t.Run("positive thinkingBudget maps to supported OpenAI effort and raises Anthropic budget floor", func(t *testing.T) {
+		smallBudgetGem := []byte(`{"contents":[{"role":"user","parts":[{"text":"solve"}]}],"generationConfig":{"maxOutputTokens":4096,"thinkingConfig":{"thinkingBudget":512}}}`)
+
+		exResp, err := NewExchange(smallBudgetGem, Options{
+			Route: Route{
+				Client:   protocol.ProtocolGeminiGenerateContent,
+				Upstream: protocol.ProtocolOpenAIResponses,
+				Dialect: Dialect{
+					Reasoning: ReasoningCapabilities{
+						ControlsKnown: true,
+						Supported:     &yes,
+						Efforts:       []string{"medium", "high", "xhigh"},
+					},
+				},
+			},
+			ClientModel: "gemini-2.5-pro",
+		})
+		require.NoError(t, err)
+		upResp, err := exResp.UpstreamRequest()
+		require.NoError(t, err)
+		require.Contains(t, string(upResp), `"effort":"medium"`)
+		require.Contains(t, string(upResp), `"summary":"auto"`)
+
+		exMsg, err := NewExchange(smallBudgetGem, Options{
+			Route: Route{
+				Client:   protocol.ProtocolGeminiGenerateContent,
+				Upstream: protocol.ProtocolAnthropicMessages,
+			},
+			ClientModel: "gemini-2.5-pro",
+		})
+		require.NoError(t, err)
+		upMsg, err := exMsg.UpstreamRequest()
+		require.NoError(t, err)
+		require.Contains(t, string(upMsg), `"budget_tokens":1024`)
+		require.Empty(t, testkit.ValidateMessagesRequest(upMsg, testkit.RequestValidationOptions{StrictTopLevel: true}))
+	})
+}

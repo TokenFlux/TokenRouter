@@ -21,13 +21,14 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
-// conversion.go forwards OpenAI Responses and Chat Completions requests through
-// Anthropic, Vertex, and Bedrock Messages targets via IR exchanges and extracts
-// normalized client reasoning effort. Conversion preserves the client's logical
-// model and stream mode while patching the encoded Messages body to stream
-// upstream under the mapped provider model, running OAuth mimicry and cache
-// limits before Build and Send, and stripping rejected thinking signatures once
-// on HTTP 400 before applying provider health and failover policy.
+// conversion.go forwards OpenAI Responses, Chat Completions, and Gemini
+// GenerateContent requests through Anthropic, Vertex, and Bedrock Messages
+// targets via IR exchanges and extracts normalized client reasoning effort.
+// Conversion preserves the client's logical model and stream mode (including
+// URL-routed out-of-band metadata) while patching the encoded Messages body to
+// stream upstream under the mapped provider model, running OAuth mimicry and
+// cache limits before Build and Send, and stripping rejected thinking
+// signatures once on HTTP 400 before applying provider health and failover policy.
 //
 // Recorded effort combines client syntax, mapped model precedence, converted
 // Anthropic output_config.effort, pre-stripping IR effort when StripEffort is
@@ -42,11 +43,13 @@ type rawForwardJSONMember struct {
 	value jsontext.Value // verbatim raw JSON value bytes
 }
 
-// AsConverted executes one IR-based OpenAI Responses or Chat attempt against an
-// Anthropic, Vertex, or Bedrock Messages provider and delegates response reading
-// to the merged output reader. Legacy Responses ingress normalization runs only
-// on Responses input, and ResolveModel errors (such as Bedrock regional routing
-// rejections) stop execution before credentials or upstream exchanges run.
+// AsConverted executes one IR-based OpenAI Responses, Chat, or Gemini
+// GenerateContent attempt against an Anthropic, Vertex, or Bedrock Messages
+// provider and delegates response reading to the merged output reader. Legacy
+// Responses ingress normalization runs only on Responses input, out-of-band
+// ConversionInput fields supply URL-routed model and streaming metadata when
+// omitted from client JSON, and ResolveModel errors (such as Bedrock regional
+// routing rejections) stop execution before credentials or upstream exchanges run.
 //
 // Post-encoding preparation preserves Mimic -> CachePolicy -> Build ordering,
 // where CachePolicy applies group breakpoint placement, four-breakpoint quota
@@ -61,7 +64,9 @@ func AsConverted(
 	in ConversionInput,
 	body []byte,
 ) (*Result, error) {
-	if source != protocolcore.ProtocolOpenAIResponses && source != protocolcore.ProtocolOpenAIChatCompletions {
+	if source != protocolcore.ProtocolOpenAIResponses &&
+		source != protocolcore.ProtocolOpenAIChatCompletions &&
+		source != protocolcore.ProtocolGeminiGenerateContent {
 		return nil, fmt.Errorf("unsupported converted messages source protocol %q", source)
 	}
 	startTime := time.Now()
@@ -84,16 +89,23 @@ func AsConverted(
 		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "Failed to parse request body").WithCause(parseErr)
 	}
 	if strings.TrimSpace(originalModel) == "" {
+		originalModel = strings.TrimSpace(in.ClientModel)
+	}
+	if strings.TrimSpace(originalModel) == "" {
 		p.WriteClientError(400, "invalid_request_error", "model is required")
 		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "model is required")
 	}
 
-	mappedModel, err := p.ResolveModel(ctx, originalModel)
+	resolveTarget := originalModel
+	if strings.TrimSpace(in.MappedModel) != "" {
+		resolveTarget = strings.TrimSpace(in.MappedModel)
+	}
+	mappedModel, err := p.ResolveModel(ctx, resolveTarget)
 	if err != nil {
 		return nil, err
 	}
 	if mappedModel == "" {
-		mappedModel = originalModel
+		mappedModel = resolveTarget
 	}
 
 	dialect, passback, err := p.ResolveDialect(ctx, mappedModel, body)
@@ -107,8 +119,9 @@ func AsConverted(
 			Upstream: protocolcore.ProtocolAnthropicMessages,
 			Dialect:  dialect,
 		},
-		ClientModel: originalModel,
-		Runtime:     p.ConversionRuntime(),
+		ClientModel:  originalModel,
+		ClientStream: in.ClientStream,
+		Runtime:      p.ConversionRuntime(),
 	})
 	if err != nil {
 		p.WriteClientError(400, "invalid_request_error", err.Error())
@@ -129,8 +142,11 @@ func AsConverted(
 
 	clientStream := exchange.Info().Stream
 	noticeLabel := "gateway forward_as_chat_completions: model mapping applied"
-	if source == protocolcore.ProtocolOpenAIResponses {
+	switch source {
+	case protocolcore.ProtocolOpenAIResponses:
 		noticeLabel = "gateway forward_as_responses: model mapping applied"
+	case protocolcore.ProtocolGeminiGenerateContent:
+		noticeLabel = "gateway forward_as_gemini_generate_content: model mapping applied"
 	}
 	p.ModelNotice(noticeLabel, originalModel, mappedModel, clientStream)
 
@@ -209,18 +225,25 @@ func AsConverted(
 	}
 
 	isChat := source == protocolcore.ProtocolOpenAIChatCompletions
-	reasoningEffort := p.Effort(body, isChat, mappedModel, originalModel)
+	var reasoningEffort *string
+	if source != protocolcore.ProtocolGeminiGenerateContent {
+		reasoningEffort = p.Effort(body, isChat, mappedModel, originalModel)
+	}
 	if convertedEffort := extractConvertedMessagesEffortBytes(baseAnthropicBody); convertedEffort != nil {
 		reasoningEffort = convertedEffort
 	}
-	// Retain pre-stripping client effort for billing when StripEffort cleared
-	// outgoing wire effort fields during IR request encoding.
-	if reasoningEffort == nil && dialect.StripEffort {
+	// Retain pre-stripping or Gemini thinkingLevel effort for billing when
+	// outgoing Anthropic wire encoding omits output_config.effort.
+	if reasoningEffort == nil && (dialect.StripEffort || source == protocolcore.ProtocolGeminiGenerateContent) {
 		if preStrip := protocolcore.NormalizeClaudeOutputEffort(exchange.Info().Effort); preStrip != nil {
 			reasoningEffort = preStrip
 		}
 	}
-	reasoningEffort = p.ThinkingFallback(reasoningEffort, body, mappedModel)
+	fallbackBody := body
+	if source == protocolcore.ProtocolGeminiGenerateContent {
+		fallbackBody = baseAnthropicBody
+	}
+	reasoningEffort = p.ThinkingFallback(reasoningEffort, fallbackBody, mappedModel)
 
 	result, handleErr := p.ReadConverted(ctx, exchange, clientStream, originalModel, mappedModel, reasoningEffort, startTime)
 	// Fill missing response speed from the outgoing wire hint without overriding

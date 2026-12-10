@@ -52,10 +52,11 @@ func (r *Runtime) Count(ctx context.Context, output HTTPBoundary, target *gatewa
 	return forward.CountTokens(ctx, adapter, adapter.input(), parsed)
 }
 
-// Converted executes one IR-based OpenAI Chat or Responses conversion attempt
-// across Anthropic, Vertex, or AWS Bedrock targets via forward.AsConverted.
-// Optional application attempt admission wraps preparation, exchange, and
-// response reading; returned partial observations remain paired with any error.
+// Converted executes one IR-based OpenAI Chat, OpenAI Responses, or Gemini
+// GenerateContent conversion attempt across Anthropic, Vertex, or AWS Bedrock
+// targets via forward.AsConverted. Out-of-band client model, group-mapped
+// model, and stream hints stored on ctx populate ConversionInput for URL-routed
+// Gemini requests, while returned partial observations remain paired with any error.
 func (r *Runtime) Converted(ctx context.Context, output HTTPBoundary, target *gatewayadapter.ExecutionProvider, source protocol.ProtocolID, body []byte) (*forward.MessagesResult, error) {
 	if r != nil && r.dependencies.Enter != nil {
 		done, err := r.dependencies.Enter()
@@ -66,6 +67,12 @@ func (r *Runtime) Converted(ctx context.Context, output HTTPBoundary, target *ga
 			defer done()
 		}
 	}
+	clientModel := requeststate.ClientModelFromContext(ctx)
+	mappedModel := requeststate.MappedModelFromContext(ctx)
+	var clientStream *bool
+	if streamVal, ok := requeststate.ClientStreamFromContext(ctx); ok {
+		clientStream = &streamVal
+	}
 	adapter := &convertedAttempt{
 		s:              r,
 		c:              output,
@@ -73,10 +80,14 @@ func (r *Runtime) Converted(ctx context.Context, output HTTPBoundary, target *ga
 		source:         source,
 		requestBodyLen: len(body),
 		state:          &AttemptState{PrepareStartedAt: time.Now()},
+		originalModel:  clientModel,
 	}
 	in := forward.ConversionInput{
-		OAuth:   target != nil && target.View().IsOAuth(),
-		Bedrock: target != nil && target.View().IsBedrock(),
+		OAuth:        target != nil && target.View().IsOAuth(),
+		Bedrock:      target != nil && target.View().IsBedrock(),
+		ClientModel:  clientModel,
+		MappedModel:  mappedModel,
+		ClientStream: clientStream,
 	}
 	result, err := forward.AsConverted(ctx, source, adapter, in, body)
 	return messagesResult(result), err

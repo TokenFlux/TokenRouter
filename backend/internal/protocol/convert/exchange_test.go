@@ -2516,3 +2516,62 @@ func TestExchangeMessagesToolReferenceCrossProtocolAndHistory(t *testing.T) {
 		}
 	}
 }
+
+// TestExchange_GeminiClientOutOfBandModelAndStream converts URL-dispatched
+// Gemini GenerateContent requests lacking top-level "model" and "stream" fields
+// across Chat Completions, Responses, Messages, and Qoder upstreams. It verifies
+// that Options.ClientModel and Options.ClientStream populate Info(), upstream
+// model fields, and retry re-encodings without adding spurious extra_dropped losses.
+func TestExchange_GeminiClientOutOfBandModelAndStream(t *testing.T) {
+	geminiBody := []byte(`{"contents":[{"role":"user","parts":[{"text":"Summarize protocol routing."}]}]}`)
+
+	streamFalse := false
+	exNonStreamChat, err := NewExchange(geminiBody, Options{
+		Route: Route{
+			Client:   protocol.ProtocolGeminiGenerateContent,
+			Upstream: protocol.ProtocolOpenAIChatCompletions,
+		},
+		ClientModel:  "gemini-2.5-pro",
+		ClientStream: &streamFalse,
+		Runtime:      newDeterministicRuntime(),
+	})
+	require.NoError(t, err)
+	require.Equal(t, "gemini-2.5-pro", exNonStreamChat.Info().Model)
+	require.False(t, exNonStreamChat.Info().Stream)
+
+	upChatNonStream, err := exNonStreamChat.UpstreamRequest()
+	require.NoError(t, err)
+	require.Contains(t, string(upChatNonStream), `"model":"gemini-2.5-pro"`)
+	require.NotContains(t, string(upChatNonStream), `"stream":true`)
+	require.Empty(t, exNonStreamChat.Losses())
+
+	streamTrue := true
+	exStreamChat, err := NewExchange(geminiBody, Options{
+		Route: Route{
+			Client:   protocol.ProtocolGeminiGenerateContent,
+			Upstream: protocol.ProtocolOpenAIChatCompletions,
+		},
+		ClientModel:  "gemini-2.5-pro",
+		ClientStream: &streamTrue,
+		Runtime:      newDeterministicRuntime(),
+	})
+	require.NoError(t, err)
+	require.True(t, exStreamChat.Info().Stream)
+	upChatStream, err := exStreamChat.UpstreamRequest()
+	require.NoError(t, err)
+	require.Contains(t, string(upChatStream), `"stream":true`)
+	require.Contains(t, string(upChatStream), `"include_usage":true`)
+	require.Empty(t, exStreamChat.Losses())
+
+	reencoded, reLosses, changed, err := exStreamChat.ReencodeUpstreamLosses(func(req *ir.Request, _ *Dialect, _ *ReencodeEditor) (bool, error) {
+		require.Equal(t, "gemini-2.5-pro", req.Model)
+		floor := int64(256)
+		req.MaxOutputTokens = &floor
+		return true, nil
+	})
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Empty(t, reLosses)
+	require.Contains(t, string(reencoded), `"model":"gemini-2.5-pro"`)
+	require.Contains(t, string(reencoded), `"max_completion_tokens":256`)
+}

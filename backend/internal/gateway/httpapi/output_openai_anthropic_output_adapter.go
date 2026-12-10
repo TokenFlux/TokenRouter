@@ -102,6 +102,8 @@ func (p *OpenAIResponseOutput) ConvertedAnthropicOptions(
 
 	writeLocalTerminal := func(status int, errType, code, message string) {
 		switch {
+		case source == protocol.ProtocolGeminiGenerateContent:
+			WriteGoogleError(c, status, message)
 		case source == protocol.ProtocolAnthropicMessages:
 			DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, status, errType, message, true)
 		case source == protocol.ProtocolOpenAIResponses || InboundIsResponses(c):
@@ -115,6 +117,10 @@ func (p *OpenAIResponseOutput) ConvertedAnthropicOptions(
 	}
 
 	writeUnstarted := func(status int, errType, code, message string) {
+		if source == protocol.ProtocolGeminiGenerateContent {
+			WriteGoogleError(c, status, message)
+			return
+		}
 		if CommittedSSE(c) {
 			writeLocalTerminal(status, errType, code, message)
 			return

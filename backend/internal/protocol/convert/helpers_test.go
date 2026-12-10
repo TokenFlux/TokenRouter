@@ -238,12 +238,82 @@ var (
 		},
 	}
 
+	// stage8GeminiClientRoutes enumerates the four cross-protocol routes from
+	// Google Gemini GenerateContent to Anthropic Messages, OpenAI Responses,
+	// OpenAI Chat Completions, and Qoder Cosy (qoder_chat).
+	stage8GeminiClientRoutes = []routeSpec{
+		{
+			slug: "gemini_to_messages",
+			route: Route{
+				Client:   protocol.ProtocolGeminiGenerateContent,
+				Upstream: protocol.ProtocolAnthropicMessages,
+				Dialect: Dialect{
+					Name:         "anthropic",
+					Tools:        ToolSupportFunction | ToolSupportHostedWebSearch,
+					ReplayScheme: ir.SchemeAnthropic,
+				},
+			},
+			clientMdl: "gemini-2.5-pro",
+			validation: testkit.RequestValidationOptions{
+				StrictTopLevel: true,
+			},
+		},
+		{
+			slug: "gemini_to_responses",
+			route: Route{
+				Client:   protocol.ProtocolGeminiGenerateContent,
+				Upstream: protocol.ProtocolOpenAIResponses,
+				Dialect: Dialect{
+					Name:         "openai",
+					ProviderID:   101,
+					Tools:        ToolSupportAllResponses,
+					ReplayScheme: ir.SchemeOpenAI,
+				},
+			},
+			clientMdl:  "gemini-2.5-pro",
+			validation: testkit.RequestValidationOptions{},
+		},
+		{
+			slug: "gemini_to_chat",
+			route: Route{
+				Client:   protocol.ProtocolGeminiGenerateContent,
+				Upstream: protocol.ProtocolOpenAIChatCompletions,
+				Dialect: Dialect{
+					Name:             "deepseek",
+					Tools:            ToolSupportFunction,
+					ReasoningHistory: HistoryToolTurns,
+				},
+			},
+			clientMdl: "gemini-2.5-pro",
+			validation: testkit.RequestValidationOptions{
+				DialectRules: []string{"deepseek-thinking"},
+			},
+		},
+		{
+			slug: "gemini_to_qoder",
+			route: Route{
+				Client:   protocol.ProtocolGeminiGenerateContent,
+				Upstream: protocol.ProtocolQoderChat,
+				Dialect: Dialect{
+					Name:               "qoder",
+					Tools:              ToolSupportFunction,
+					AllowBillingHeader: true,
+				},
+			},
+			clientMdl:  "gemini-2.5-pro",
+			validation: testkit.RequestValidationOptions{},
+		},
+	}
+
 	// activeConversionRoutes combines all Stage 1 text routes, Stage 3 Gemini
-	// routes, and Stage 6 Qoder routes for T3 and T4 conformance and multi-turn
-	// replay matrices.
+	// target routes, Stage 6 Qoder routes, and Stage 8 Gemini client routes for
+	// T3 and T4 conformance and multi-turn replay matrices.
 	activeConversionRoutes = append(
-		append(append([]routeSpec(nil), stage1Routes...), stage3GeminiRoutes...),
-		stage6QoderRoutes...,
+		append(
+			append(append([]routeSpec(nil), stage1Routes...), stage3GeminiRoutes...),
+			stage6QoderRoutes...,
+		),
+		stage8GeminiClientRoutes...,
 	)
 )
 
@@ -345,6 +415,8 @@ func minimalClientRequest(proto protocol.ProtocolID, includeUsage bool) []byte {
 		return []byte(`{"model":"claude-sonnet-4-5","max_tokens":256,"stream":true,"messages":[{"role":"user","content":"prompt"}]}`)
 	case protocol.ProtocolOpenAIResponses:
 		return []byte(`{"model":"gpt-5","stream":true,"input":"prompt"}`)
+	case protocol.ProtocolGeminiGenerateContent:
+		return []byte(`{"contents":[{"role":"user","parts":[{"text":"prompt"}]}]}`)
 	default:
 		if includeUsage {
 			return []byte(`{"model":"gpt-4o","stream":true,"stream_options":{"include_usage":true},"messages":[{"role":"user","content":"prompt"}]}`)

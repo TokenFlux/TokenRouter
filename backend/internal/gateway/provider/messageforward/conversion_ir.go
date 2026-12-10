@@ -167,10 +167,13 @@ func (*convertedAttempt) NormalizeResponses(body []byte) ([]byte, bool, error) {
 }
 
 // ResolveModel resolves Bedrock regional inference routes or standard Anthropic
-// and Vertex wire model IDs for model. Bedrock routing errors return directly
+// and Vertex wire model IDs for model while retaining any pre-populated logical
+// client model on a.originalModel. Bedrock routing errors return directly
 // without contacting upstream or marking credentials invalid.
 func (a *convertedAttempt) ResolveModel(ctx context.Context, model string) (string, error) {
-	a.originalModel = model
+	if a.originalModel == "" {
+		a.originalModel = model
+	}
 	if a.provider != nil && a.provider.View().IsBedrock() {
 		route, err := gatewayprovider.ExecutionModelPolicy(a.provider).WithContext(ctx).BedrockRoute(model)
 		if err != nil {

@@ -35,15 +35,19 @@ type Route struct {
 	Dialect  Dialect             // upstream endpoint capabilities and parameter rules
 }
 
-// Options configures client model echoing, deterministic runtime callbacks,
-// stateful CallMemory bindings, WebSocket inherited tool maps, and upstream
-// tool-name reverse mapping for NewExchange.
+// Options configures client model echoing, optional out-of-band client stream
+// overrides, deterministic runtime callbacks, stateful CallMemory bindings,
+// WebSocket inherited tool maps, and upstream tool-name reverse mapping for NewExchange.
 type Options struct {
-	Route       Route      // client protocol, upstream protocol, and target dialect
-	ClientModel string     // model name presented back to the client; empty uses request model
-	Runtime     Runtime    // wall-clock and response-side ID callbacks
-	Calls       CallMemory // optional stateful upstream call identity memory
-	Tools       *ToolMap   // optional inherited tool map from an earlier WS turn
+	Route       Route  // client protocol, upstream protocol, and target dialect
+	ClientModel string // model name presented back to the client; empty uses request model
+	// ClientStream overrides the decoded client request's Stream boolean when
+	// non-nil so URL-dispatched protocols such as gemini_generate_content supply
+	// stream intent without mutating raw client JSON bytes.
+	ClientStream *bool
+	Runtime      Runtime    // wall-clock and response-side ID callbacks
+	Calls        CallMemory // optional stateful upstream call identity memory
+	Tools        *ToolMap   // optional inherited tool map from an earlier WS turn
 	// MapUpstreamToolName optionally rewrites decoded upstream non-hosted tool
 	// call names back to the lowered declaration spelling before ToolMap
 	// restoration runs. Nil or empty return values leave the decoded name intact.
@@ -227,9 +231,16 @@ func NewExchange(clientBody []byte, opts Options) (*Exchange, error) {
 	if err := ir.Validate(decoded); err != nil {
 		return nil, err
 	}
+	if opts.ClientStream != nil {
+		decoded.Stream = *opts.ClientStream
+	}
 
+	infoModel := decoded.Model
+	if infoModel == "" {
+		infoModel = opts.ClientModel
+	}
 	info := RequestInfo{
-		Model:        decoded.Model,
+		Model:        infoModel,
 		Stream:       decoded.Stream,
 		IncludeUsage: decoded.IncludeUsage != nil && *decoded.IncludeUsage,
 	}
@@ -330,6 +341,12 @@ func (x *Exchange) ReencodeUpstreamLosses(mutate func(req *ir.Request, dialect *
 	}
 
 	work := x.origReq.Clone()
+	if work.Model == "" && x.clientModel != "" && x.route.Client != x.route.Upstream {
+		// URL-dispatched protocols such as gemini_generate_content omit top-level
+		// "model" in request JSON; populate work.Model on cross-protocol copies so
+		// target encoders receive a valid model without mutating origReq.
+		work.Model = x.clientModel
+	}
 	coords := newSourceCoords(work)
 	var pipelineLosses []ir.Loss
 	carrierLosses, recalledSlots := openCarriers(work, coords, x.route, x.calls)
@@ -564,6 +581,11 @@ func (x *Exchange) Buffer() *Buffer {
 func (x *Exchange) ensureUpstreamPrepared() {
 	x.reqOnce.Do(func() {
 		work := x.origReq.Clone()
+		if work.Model == "" && x.clientModel != "" && x.route.Client != x.route.Upstream {
+			// Populate work.Model from out-of-band ClientModel on cross-protocol
+			// conversions whose client wire body carries no top-level model field.
+			work.Model = x.clientModel
+		}
 		coords := newSourceCoords(work)
 
 		var pipelineLosses []ir.Loss

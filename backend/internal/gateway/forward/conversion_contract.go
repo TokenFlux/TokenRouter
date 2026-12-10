@@ -9,15 +9,22 @@ import (
 )
 
 // conversion_contract.go defines adapter operations and upstream response
-// handles for sending OpenAI client requests through Anthropic, Vertex, and
-// Bedrock Messages targets. Conversion always requests an upstream stream, then
-// selects event output or buffered JSON using the client's original stream
-// setting while delegating transport, credentials, and health checks to ports.
+// handles for sending OpenAI and Gemini client requests through Anthropic,
+// Vertex, and Bedrock Messages targets. Conversion always requests an upstream
+// stream, then selects event output or buffered JSON using the client's
+// original stream setting while delegating transport, credentials, and health
+// checks to ports.
 
-// ConversionInput selects provider preparation rules before the converted request is exchanged.
+// ConversionInput selects provider preparation rules and optional out-of-band
+// client metadata before the converted request is exchanged.
 type ConversionInput struct {
 	OAuth   bool // OAuth mimic eligibility
 	Bedrock bool // AWS Bedrock route and EventStream mode
+	// ClientModel and MappedModel supply URL-routed logical and group-mapped
+	// model names when the raw client JSON omits a top-level model field.
+	ClientModel  string // out-of-band requested client model name
+	MappedModel  string // out-of-band group-mapped model name
+	ClientStream *bool  // out-of-band client streaming mode override
 }
 
 // ErrorDecision holds provider policy choices consumed before client error display.

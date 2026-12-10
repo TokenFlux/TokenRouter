@@ -455,3 +455,42 @@ func (p *asConvertedTestPorts) ReadConverted(_ context.Context, _ *convert.Excha
 		Stream:          stream,
 	}, nil
 }
+
+// TestAsConverted_GeminiOutOfBandModelAndStream sends a Gemini GenerateContent
+// body without top-level model or stream fields through AsConverted. Out-of-band
+// ConversionInput fields must supply the logical client model, mapped target,
+// and streaming flag while keeping the encoded Anthropic payload valid.
+func TestAsConverted_GeminiOutOfBandModelAndStream(t *testing.T) {
+	geminiBody := []byte(`{"contents":[{"role":"user","parts":[{"text":"hello from gemini"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"HIGH"}}}`)
+	streamTrue := true
+	ports := &asConvertedTestPorts{
+		mappedModel: "claude-sonnet-4-5",
+		dialect: convert.Dialect{
+			Tools:            convert.ToolSupportFunction,
+			ToolNameMaxBytes: 128,
+			ReplayScheme:     ir.SchemeAnthropic,
+		},
+		statuses: []int{200},
+	}
+	res, err := AsConverted(
+		context.Background(),
+		protocolcore.ProtocolGeminiGenerateContent,
+		ports,
+		ConversionInput{
+			ClientModel:  "gemini-2.5-pro",
+			MappedModel:  "claude-sonnet-4-5",
+			ClientStream: &streamTrue,
+		},
+		geminiBody,
+	)
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	require.Equal(t, "gemini-2.5-pro", res.Model)
+	require.Equal(t, "claude-sonnet-4-5", res.UpstreamModel)
+	require.True(t, res.Stream)
+	require.NotNil(t, res.ReasoningEffort)
+	require.Equal(t, "high", *res.ReasoningEffort)
+	require.Len(t, ports.builtBodies, 1)
+	require.Equal(t, "claude-sonnet-4-5", gjson.GetBytes(ports.builtBodies[0], "model").String())
+	require.True(t, gjson.GetBytes(ports.builtBodies[0], "stream").Bool())
+}

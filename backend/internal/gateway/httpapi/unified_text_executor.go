@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -163,6 +164,48 @@ func (e *UnifiedTextExecutor) Chat(ctx context.Context, c *gin.Context, target *
 	return e.native(ctx, c, target, body, protocol.ProtocolOpenAIChatCompletions)
 }
 
+// GenerateContent executes one selected non-Gemini text exchange for a Gemini
+// GenerateContent client request using out-of-band URL model, group-mapped
+// model, and streaming metadata without injecting synthetic fields into body.
+// Failed attempts restore the caller's baseline routing context while retaining
+// any pre-policy client effort observation.
+func (e *UnifiedTextExecutor) GenerateContent(
+	ctx context.Context,
+	c *gin.Context,
+	target *gatewayadapter.ExecutionProvider,
+	body []byte,
+	cacheKey, clientModel, mappedModel string,
+	stream bool,
+	tls ...egress.TLSFingerprintRouterMatchResult,
+) (result *forward.OpenAIResult, failure error) {
+	ctx = requeststate.WithClientProtocol(ctx, protocol.ProtocolGeminiGenerateContent)
+	ctx = requeststate.WithClientModel(ctx, clientModel)
+	ctx = requeststate.WithMappedModel(ctx, mappedModel)
+	ctx = requeststate.WithClientStream(ctx, stream)
+	baseCtx := ctx
+	defer func() {
+		captureTextPerformance(c.Request.Context(), result, failure)
+		if failure != nil {
+			restoreFailedAttemptContext(c, baseCtx)
+		}
+	}()
+	c.Request = c.Request.WithContext(ctx)
+	var err error
+	target, body, err = e.prepare(c, target, body, protocol.ProtocolGeminiGenerateContent)
+	if err != nil {
+		return nil, err
+	}
+	ctx = c.Request.Context()
+	defaultMapped := strings.TrimSpace(mappedModel)
+	if defaultMapped == "" {
+		defaultMapped = strings.TrimSpace(clientModel)
+	}
+	if usesOpenAIExecutor(target) {
+		return e.OpenAI.Text.GenerateContent(ctx, c, target, body, cacheKey, defaultMapped, tls...)
+	}
+	return e.native(ctx, c, target, body, protocol.ProtocolGeminiGenerateContent)
+}
+
 // prepare records actual selected-provider attribution, applies platform
 // reasoning policy, resolves the attempt route, and checks price before
 // dispatch. Applying platform effort policy ahead of attempt-route resolution
@@ -192,6 +235,10 @@ func (e *UnifiedTextExecutor) prepare(c *gin.Context, target *gatewayadapter.Exe
 	}
 	if policyErr != nil {
 		MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
+		if source == protocol.ProtocolGeminiGenerateContent {
+			WriteGoogleError(c, http.StatusForbidden, policyErr.Error())
+			return nil, nil, policyErr
+		}
 		MarkResponseCommitted(c)
 		if source == protocol.ProtocolAnthropicMessages {
 			DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, http.StatusForbidden, "permission_error", policyErr.Error(), CommittedSSE(c))
@@ -358,12 +405,15 @@ func (e *UnifiedTextExecutor) forwardQoderConverted(
 		model, _ := qoder.ExtractTopLevelModelJSON(body)
 		if view := gatewayadapter.DescribeQoderError(err); view.Recognized {
 			SetOpsUpstreamError(c, view.SourceStatus, view.Message, "")
-			if CommittedSSE(c) || c.Writer.Written() {
+			switch {
+			case source == protocol.ProtocolGeminiGenerateContent:
+				WriteGoogleError(c, view.Status, view.Message)
+			case CommittedSSE(c) || c.Writer.Written():
 				writeQoderCommittedTerminalError(c, source, view.Status, view.Kind, "", view.Message, model)
-			} else if source == protocol.ProtocolAnthropicMessages {
+			case source == protocol.ProtocolAnthropicMessages:
 				WriteAnthropicError(c, view.Status, view.Kind, "", view.Message)
 				MarkResponseCommitted(c)
-			} else {
+			default:
 				DefaultOpenAIErrorOutput().WriteError(c, view.Status, view.Kind, view.Message)
 				MarkResponseCommitted(c)
 			}

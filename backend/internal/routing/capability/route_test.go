@@ -52,3 +52,70 @@ func TestMixedGroupAutomaticAndExplicitRoutes(t *testing.T) {
 		})
 	}
 }
+
+// TestGeminiGenerateContentMixedGroupRoutes sends GenerateContent requests to
+// native Gemini, Anthropic, OpenAI, and Qoder candidates. Automatic routing
+// resolves each candidate's preferred target, custom target ordering overrides
+// OpenAI's default Responses choice, and empty fallbacks retain only native
+// Gemini execution.
+func TestGeminiGenerateContentMixedGroupRoutes(t *testing.T) {
+	candidates := []struct {
+		name     string            // subtest label
+		provider ProviderProtocols // candidate provider capability snapshot
+		auto     ProtocolID        // expected automatic fallback target
+		native   bool              // whether empty fallback policy still routes
+	}{
+		{
+			name:     "gemini_native",
+			provider: ProviderProtocols{Platform: PlatformGemini, Type: ProviderTypeAPIKey, Enabled: []ProtocolID{ProtocolGeminiGenerateContent}},
+			auto:     ProtocolGeminiGenerateContent,
+			native:   true,
+		},
+		{
+			name:     "anthropic_messages",
+			provider: ProviderProtocols{Platform: PlatformAnthropic, Type: ProviderTypeAPIKey, Enabled: []ProtocolID{ProtocolAnthropicMessages}},
+			auto:     ProtocolAnthropicMessages,
+			native:   false,
+		},
+		{
+			name:     "openai_api_key_prefers_responses",
+			provider: ProviderProtocols{Platform: PlatformOpenAI, Type: ProviderTypeAPIKey, Enabled: []ProtocolID{ProtocolOpenAIResponses, ProtocolOpenAIChatCompletions}},
+			auto:     ProtocolOpenAIResponses,
+			native:   false,
+		},
+		{
+			name:     "openai_oauth_responses",
+			provider: ProviderProtocols{Platform: PlatformOpenAI, Type: ProviderTypeOAuth, Enabled: []ProtocolID{ProtocolOpenAIResponses}},
+			auto:     ProtocolOpenAIResponses,
+			native:   false,
+		},
+		{
+			name:     "qoder_cosy",
+			provider: ProviderProtocols{Platform: PlatformQoder, Type: ProviderTypeCosy, Enabled: []ProtocolID{ProtocolQoderChat}},
+			auto:     ProtocolQoderChat,
+			native:   false,
+		},
+	}
+	for _, tc := range candidates {
+		t.Run(tc.name, func(t *testing.T) {
+			target, ok := ResolveRoute(tc.provider, ProtocolGeminiGenerateContent, nil)
+			require.True(t, ok)
+			require.Equal(t, tc.auto, target)
+
+			_, ok = ResolveRoute(tc.provider, ProtocolGeminiGenerateContent, map[ProtocolID][]ProtocolID{ProtocolGeminiGenerateContent: {}})
+			require.Equal(t, tc.native, ok)
+		})
+	}
+
+	openaiCandidate := ProviderProtocols{
+		Platform: PlatformOpenAI,
+		Type:     ProviderTypeAPIKey,
+		Enabled:  []ProtocolID{ProtocolOpenAIResponses, ProtocolOpenAIChatCompletions},
+	}
+	customOrder := map[ProtocolID][]ProtocolID{
+		ProtocolGeminiGenerateContent: {ProtocolOpenAIChatCompletions, ProtocolOpenAIResponses},
+	}
+	target, ok := ResolveRoute(openaiCandidate, ProtocolGeminiGenerateContent, customOrder)
+	require.True(t, ok)
+	require.Equal(t, ProtocolOpenAIChatCompletions, target)
+}

@@ -12,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messageforward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/searchtools"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -21,9 +22,10 @@ import (
 // messages_forward_boundary.go supplies HTTP output, headers, and diagnostics
 // to native and converted Messages forwarding.
 // Messages forwarding can expose native Anthropic output or convert it into
-// Chat and Responses envelopes. The HTTP boundary supplies the current writer,
-// request headers and diagnostic state to the shared runtime, while retaining
-// distinct header defaults for native passthrough and converted output.
+// Chat, Responses, and Gemini GenerateContent envelopes. The HTTP boundary
+// supplies the current writer, request headers and diagnostic state to the
+// shared runtime, while retaining distinct header defaults for native
+// passthrough and converted output.
 
 // Interface assertions keep the request-local adapter compatible with both
 // native and converted HTTP operations required by Messages runtime forwarding.
@@ -114,14 +116,18 @@ func (b *MessageForwardBoundary) SearchOutput() searchtools.Output {
 }
 
 // ReadResponseBody delegates bounded upstream reading with an error writer
-// selected by body kind. CountBody uses a Count Tokens envelope; other kinds
-// use Anthropic output, and the caller retains ownership of closing the
-// reader.
+// selected by body kind and inbound client protocol. CountBody uses a Count
+// Tokens envelope, converted Gemini GenerateContent uses Google error framing,
+// and other kinds use Anthropic output while the caller closes reader.
 func (b *MessageForwardBoundary) ReadResponseBody(reader io.Reader, limit int64, kind messageforward.BodyKind) ([]byte, error) {
 	tooLarge := AnthropicResponseTooLarge
 	if kind == messageforward.CountBody {
 		tooLarge = func(c *gin.Context) {
 			WriteForwardCountError(c, http.StatusBadGateway, "upstream_error", "Upstream response too large")
+		}
+	} else if b.RequestPresent() {
+		if source, _ := requeststate.ClientProtocolFromContext(b.context.Request.Context()); source == protocol.ProtocolGeminiGenerateContent {
+			tooLarge = GoogleResponseTooLarge
 		}
 	}
 	return ReadUpstreamResponseBody(reader, limit, b.context, tooLarge)
@@ -256,6 +262,10 @@ func (b *MessageForwardBoundary) WriteConvertedError(source protocol.ProtocolID,
 	if !b.Present() {
 		return
 	}
+	if source == protocol.ProtocolGeminiGenerateContent {
+		WriteGoogleError(b.context, status, message)
+		return
+	}
 	if CommittedSSE(b.context) {
 		b.WriteLocalTerminalError(source, originalModel, status, errType, code, message)
 		return
@@ -270,13 +280,16 @@ func (b *MessageForwardBoundary) WriteConvertedError(source protocol.ProtocolID,
 
 // WriteLocalTerminalError writes an untimed client-protocol terminal SSE error
 // onto b.context, emitting synthetic response.failed frames on Responses
-// streams. Nil boundaries return without side effects, and failed synthetic
-// Responses writes fall back to generic OpenAI SSE error frames.
+// streams and Google terminal data frames on Gemini streams. Nil boundaries
+// return without side effects, and failed synthetic Responses writes fall back
+// to generic OpenAI SSE error frames.
 func (b *MessageForwardBoundary) WriteLocalTerminalError(source protocol.ProtocolID, originalModel string, status int, errType, code, message string) {
 	if !b.Present() {
 		return
 	}
 	switch {
+	case source == protocol.ProtocolGeminiGenerateContent:
+		WriteGoogleError(b.context, status, message)
 	case source == protocol.ProtocolAnthropicMessages:
 		DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(b.context, status, errType, message, true)
 	case source == protocol.ProtocolOpenAIResponses || InboundIsResponses(b.context):

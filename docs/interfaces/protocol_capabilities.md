@@ -25,7 +25,7 @@ Responses WebSocket 的客户端许可在分组协议控制中设置，提供商
 | `anthropic_messages` | Anthropic Messages | `POST /v1/messages` | 现有的十一个文本平台 |
 | `openai_responses` | OpenAI Responses | `POST /v1/responses` | 现有的十一个文本平台 |
 | `openai_chat_completions` | Chat Completions | `POST /v1/chat/completions` | 现有的十一个文本平台 |
-| `gemini_generate_content` | Gemini GenerateContent | `POST /v1beta/models/{model}:generateContent`、`:streamGenerateContent` | Gemini、Antigravity、OpenCode |
+| `gemini_generate_content` | Gemini GenerateContent | `POST /v1beta/models/{model}:generateContent`、`:streamGenerateContent` | 现有的十一个文本平台 |
 | `systemone` | SystemOne | `POST /v1/systemone` | Jev、OpenCode |
 | `openai_embeddings` | Embeddings | `POST /v1/embeddings` | OpenAI |
 | `openai_images_generations` | Images 图片生成 | `POST /v1/images/generations` | OpenAI、Grok |
@@ -133,7 +133,7 @@ OpenAI API Key 图片流模式：
 | --- | --- |
 | `/messages/count_tokens` | 归属 Messages，按平台原有支持情况或本地估算 |
 | `/responses/input_tokens` | 归属 Responses，按原有端点能力限制 |
-| Gemini `:countTokens` | 归属 Gemini GenerateContent |
+| Gemini `:countTokens` | 归属 Gemini GenerateContent，按候选目标协议转发上游计数或本地估算 |
 | 原生 V2 压缩、HTTP continuation | Responses 独立能力设置，不算新协议 |
 | Responses 图片工具 | 使用上文 `responses_image_policy` |
 | `/models`、`/usage` | 本地模型和用量接口，按现有认证权限处理 |

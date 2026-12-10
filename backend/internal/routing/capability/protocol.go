@@ -116,7 +116,7 @@ func buildProtocolCatalog() []Protocol {
 		{ID: ProtocolAnthropicMessages, Name: "Anthropic Messages", Platforms: all},
 		{ID: ProtocolOpenAIResponses, Name: "OpenAI Responses", Platforms: all},
 		{ID: ProtocolOpenAIChatCompletions, Name: "Chat Completions", Platforms: all},
-		{ID: ProtocolGeminiGenerateContent, Name: "Gemini GenerateContent", Platforms: []string{PlatformGemini, PlatformAntigravity, PlatformOpenCode}},
+		{ID: ProtocolGeminiGenerateContent, Name: "Gemini GenerateContent", Platforms: all},
 		{ID: ProtocolSystemOne, Name: "SystemOne", Platforms: []string{PlatformJev, PlatformOpenCode}},
 		{ID: ProtocolEmbeddings, Name: "Embeddings", Platforms: openai},
 		{ID: ProtocolImagesGenerations, Name: "Images Generations", Platforms: both},
@@ -240,7 +240,7 @@ func ProtocolFallbackTargets(platform string, source ProtocolID) []ProtocolID {
 	}
 	var targets []ProtocolID
 	switch source {
-	case ProtocolAnthropicMessages, ProtocolOpenAIResponses, ProtocolOpenAIChatCompletions:
+	case ProtocolAnthropicMessages, ProtocolOpenAIResponses, ProtocolOpenAIChatCompletions, ProtocolGeminiGenerateContent:
 		switch platform {
 		case PlatformAnthropic:
 			targets = []ProtocolID{ProtocolAnthropicMessages}

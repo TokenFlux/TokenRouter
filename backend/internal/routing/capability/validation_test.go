@@ -29,3 +29,27 @@ func TestMixedGroupFallbackSnapshotOwnsLists(t *testing.T) {
 	require.Error(t, ValidateProtocolFallbacks("", map[ProtocolID][]ProtocolID{"unknown": {}}))
 	require.Error(t, ValidateProtocolFallbacks("", map[ProtocolID][]ProtocolID{ProtocolOpenAIChatCompletions: {ProtocolAnthropicMessages, ProtocolAnthropicMessages}}))
 }
+
+// TestValidateProtocolFallbacksGeminiGenerateContent checks group fallback
+// policy validation for Gemini GenerateContent sources. Valid text conversion
+// targets and empty native-only lists pass, while self-targeting and duplicate
+// entries return errors.
+func TestValidateProtocolFallbacksGeminiGenerateContent(t *testing.T) {
+	require.NoError(t, ValidateProtocolFallbacks("", map[ProtocolID][]ProtocolID{
+		ProtocolGeminiGenerateContent: {
+			ProtocolOpenAIResponses,
+			ProtocolOpenAIChatCompletions,
+			ProtocolAnthropicMessages,
+			ProtocolQoderChat,
+		},
+	}))
+	require.NoError(t, ValidateProtocolFallbacks("", map[ProtocolID][]ProtocolID{
+		ProtocolGeminiGenerateContent: {},
+	}))
+	require.Error(t, ValidateProtocolFallbacks("", map[ProtocolID][]ProtocolID{
+		ProtocolGeminiGenerateContent: {ProtocolGeminiGenerateContent},
+	}))
+	require.Error(t, ValidateProtocolFallbacks("", map[ProtocolID][]ProtocolID{
+		ProtocolGeminiGenerateContent: {ProtocolOpenAIResponses, ProtocolOpenAIResponses},
+	}))
+}

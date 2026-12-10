@@ -47,11 +47,12 @@ const (
 	SchemaGemini      = ir.SchemaGemini      // Google Gemini uppercase schema subset
 	SchemaAntigravity = ir.SchemaAntigravity // Antigravity lowercase seven-key cleaned schema subset with constraint hints
 
-	// Default tool name byte caps and cross-protocol Responses output floors
-	// align converted requests with upstream endpoint validation rules.
-	defaultOpenAIToolNameMaxBytes   = 64  // default function name byte limit for OpenAI, Gemini, Antigravity, Qoder, and fallback upstreams
-	defaultMessagesToolNameMaxBytes = 128 // maximum byte length for Anthropic Messages tool names
-	minResponsesMaxOutputTokens     = 128 // minimum positive max_output_tokens sent to Responses
+	// Default tool name byte caps, cross-protocol Responses output floors, and
+	// Anthropic thinking budget floors align converted requests with upstream rules.
+	defaultOpenAIToolNameMaxBytes    = 64   // default function name byte limit for OpenAI, Gemini, Antigravity, Qoder, and fallback upstreams
+	defaultMessagesToolNameMaxBytes  = 128  // maximum byte length for Anthropic Messages tool names
+	minResponsesMaxOutputTokens      = 128  // minimum positive max_output_tokens sent to Responses
+	minAnthropicThinkingBudgetTokens = 1024 // minimum positive thinking.budget_tokens sent to Anthropic Messages
 )
 
 // canonicalReasoningEfforts lists recognized reasoning effort tiers from
@@ -246,6 +247,16 @@ func applyDialectRequestAdjustments(req *ir.Request, coords *sourceCoords, route
 		if req.ParallelToolCalls != nil && *req.ParallelToolCalls {
 			req.ParallelToolCalls = nil
 		}
+		if route.Client == protocol.ProtocolGeminiGenerateContent &&
+			req.Reasoning != nil &&
+			req.Reasoning.BudgetTokens != nil &&
+			*req.Reasoning.BudgetTokens > 0 &&
+			*req.Reasoning.BudgetTokens < minAnthropicThinkingBudgetTokens {
+			// Gemini thinkingBudget permits values down to 128, whereas Anthropic
+			// Messages requires positive thinking.budget_tokens to be at least 1024.
+			floor := int64(minAnthropicThinkingBudgetTokens)
+			req.Reasoning.BudgetTokens = &floor
+		}
 		applyCrossProtocolMessagesReasoningDefaults(req, dialect)
 
 	case protocol.ProtocolOpenAIChatCompletions:
@@ -253,8 +264,13 @@ func applyDialectRequestAdjustments(req *ir.Request, coords *sourceCoords, route
 			inc := true
 			req.IncludeUsage = &inc
 		}
-		if route.Client == protocol.ProtocolAnthropicMessages {
+		switch route.Client {
+		case protocol.ProtocolAnthropicMessages:
 			if err := injectMessagesToChatDefaults(req, dialect); err != nil {
+				return nil, err
+			}
+		case protocol.ProtocolGeminiGenerateContent:
+			if err := injectGeminiToChatDefaults(req, dialect); err != nil {
 				return nil, err
 			}
 		}
@@ -430,6 +446,14 @@ func injectCrossProtocolResponsesDefaults(req *ir.Request, clientProto protocol.
 		if req.Reasoning != nil && strings.TrimSpace(req.Reasoning.Effort) != "" && req.Reasoning.Summary == "" {
 			req.Reasoning.Summary = "auto"
 		}
+
+	case protocol.ProtocolGeminiGenerateContent:
+		// Enforce the 128-token Responses output floor on positive limits.
+		if req.MaxOutputTokens != nil && *req.MaxOutputTokens > 0 && *req.MaxOutputTokens < minResponsesMaxOutputTokens {
+			floor := int64(minResponsesMaxOutputTokens)
+			req.MaxOutputTokens = &floor
+		}
+		applyGeminiToResponsesReasoningDefaults(req, dialect)
 	}
 
 	if !dialect.OmitStoreAndInclude {
@@ -480,6 +504,139 @@ func applyMessagesToResponsesReasoningDefaults(req *ir.Request, dialect Dialect)
 	if req.Reasoning.Summary == "" {
 		req.Reasoning.Summary = "auto"
 	}
+}
+
+// injectGeminiToChatDefaults enforces the 128-token positive completion floor
+// and maps Gemini thinkingConfig disabled, budget, and level controls onto
+// Chat Completions reasoning_effort according to dialect capabilities.
+// Unsupported "ultra" effort strings return an error unless StripEffort is set.
+func injectGeminiToChatDefaults(req *ir.Request, dialect Dialect) error {
+	if req.Reasoning != nil && !dialect.StripEffort {
+		trimmedEffort := strings.TrimSpace(req.Reasoning.Effort)
+		if strings.EqualFold(trimmedEffort, "ultra") {
+			return fmt.Errorf("reasoning effort %q is not supported", trimmedEffort)
+		}
+	}
+	if req.MaxOutputTokens != nil && *req.MaxOutputTokens > 0 && *req.MaxOutputTokens < minResponsesMaxOutputTokens {
+		floor := int64(minResponsesMaxOutputTokens)
+		req.MaxOutputTokens = &floor
+	}
+	if req.Reasoning == nil || dialect.StripEffort {
+		return nil
+	}
+	effort, _ := resolveGeminiToOpenAIEffort(req.Reasoning, dialect.Reasoning)
+	req.Reasoning.Effort = effort
+	return nil
+}
+
+// applyGeminiToResponsesReasoningDefaults maps Gemini thinkingConfig disabled
+// budgets, positive token budgets, and thinkingLevel controls onto OpenAI
+// Responses effort and summary fields. Disabled thinking clears Summary and
+// consults dialect.Reasoning for a supported disable effort, while active
+// non-empty efforts populate Summary="auto" when omitted.
+func applyGeminiToResponsesReasoningDefaults(req *ir.Request, dialect Dialect) {
+	if req == nil || req.Reasoning == nil {
+		return
+	}
+	effort, disabled := resolveGeminiToOpenAIEffort(req.Reasoning, dialect.Reasoning)
+	if disabled {
+		if dialect.StripEffort {
+			req.Reasoning.Effort = ""
+		} else {
+			req.Reasoning.Effort = effort
+		}
+		req.Reasoning.Summary = ""
+		return
+	}
+	if !dialect.StripEffort {
+		req.Reasoning.Effort = effort
+	}
+	if strings.TrimSpace(req.Reasoning.Effort) != "" && req.Reasoning.Summary == "" {
+		req.Reasoning.Summary = "auto"
+	}
+}
+
+// resolveGeminiToOpenAIEffort translates a decoded Gemini ReasoningConfig into
+// an OpenAI-compatible effort tier and reports whether thinking was explicitly
+// disabled. Zero budgets and disabled modes delegate to resolveDisabledThinkingEffort,
+// whereas positive budgets without an explicit thinkingLevel map onto low,
+// medium, or high and clamp against known target model effort lists.
+func resolveGeminiToOpenAIEffort(rc *ir.ReasoningConfig, caps ReasoningCapabilities) (string, bool) {
+	if isMessagesThinkingDisabled(rc) {
+		return resolveDisabledThinkingEffort(caps), true
+	}
+	if rc == nil {
+		return "", false
+	}
+	if caps.Supported != nil && !*caps.Supported {
+		return "", false
+	}
+	effort := strings.ToLower(strings.TrimSpace(rc.Effort))
+	if effort == "" && rc.BudgetTokens != nil && *rc.BudgetTokens > 0 {
+		switch {
+		case *rc.BudgetTokens <= 1024:
+			effort = "low"
+		case *rc.BudgetTokens <= 8192:
+			effort = "medium"
+		default:
+			effort = "high"
+		}
+	}
+	if effort == "" {
+		return "", false
+	}
+	if !caps.ControlsKnown {
+		return effort, false
+	}
+	if len(caps.Efforts) == 0 {
+		return "", false
+	}
+	return selectSupportedOpenAIEffort(effort, caps.Efforts), false
+}
+
+// selectSupportedOpenAIEffort chooses desired when present in supported, or
+// selects the nearest active effort rank ("minimal" through "max") declared in
+// supported without falling back to disabled "none".
+func selectSupportedOpenAIEffort(desired string, supported []string) string {
+	if norm := protocol.NormalizeReasoningEffort(desired); norm != "" {
+		desired = norm
+	}
+	if desired != "none" && containsEffortFold(supported, desired) {
+		return desired
+	}
+	activeRanks := canonicalReasoningEfforts[1:]
+	desiredIdx := -1
+	for i, rank := range activeRanks {
+		if strings.EqualFold(rank, desired) {
+			desiredIdx = i
+			break
+		}
+	}
+	if desiredIdx < 0 {
+		return lowestSupportedActiveEffort(supported, activeRanks)
+	}
+	// Prefer the nearest higher or lower active tier so unsupported minimal or
+	// max labels map to an accepted active effort on the target model.
+	for offset := 1; offset < len(activeRanks); offset++ {
+		if desiredIdx-offset >= 0 && containsEffortFold(supported, activeRanks[desiredIdx-offset]) {
+			return activeRanks[desiredIdx-offset]
+		}
+		if desiredIdx+offset < len(activeRanks) && containsEffortFold(supported, activeRanks[desiredIdx+offset]) {
+			return activeRanks[desiredIdx+offset]
+		}
+	}
+	return ""
+}
+
+// lowestSupportedActiveEffort returns the lowest non-"none" effort from
+// activeRanks present in supported, or "" when no active rank matches.
+func lowestSupportedActiveEffort(supported, activeRanks []string) string {
+	for _, rank := range activeRanks {
+		if containsEffortFold(supported, rank) {
+			return rank
+		}
+	}
+	return ""
 }
 
 // isMessagesThinkingDisabled reports whether rc explicitly disables Anthropic

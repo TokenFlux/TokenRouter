@@ -136,6 +136,38 @@ it('自动、仅原生和有序目标使用不同持久语义', async () => {
   expect(wrapper.emitted('update:fallbacks')?.at(-1)?.[0]).toEqual({})
 })
 
+// Enabling Gemini GenerateContent exposes its conversion mode and ordered target controls from the
+// catalog. Selecting restricted mode starts with OpenAI Responses and lists all four text targets
+// so administrators can reorder or narrow Gemini protocol conversion.
+it('Gemini GenerateContent 支持自动、仅原生与有序目标协议转换', async () => {
+  const wrapper = mount(GroupClientProtocolSelector, {
+    props: { modelValue: ['gemini_generate_content'], fallbacks: {} },
+  })
+  const mode = wrapper.findAllComponents({ name: 'Select' })[0]
+  expect(mode.props('modelValue')).toBe('auto')
+  mode.vm.$emit('update:modelValue', 'restricted')
+  expect(wrapper.emitted('update:fallbacks')?.at(-1)?.[0]).toEqual({
+    gemini_generate_content: ['openai_responses'],
+  })
+
+  await wrapper.setProps({
+    fallbacks: { gemini_generate_content: ['openai_responses'] },
+  })
+  const targetSelect = wrapper
+    .findAllComponents({ name: 'Select' })
+    .find((select) => select.props('modelValue') === 'openai_responses')!
+  expect(targetSelect.props('options')).toEqual([
+    { value: 'openai_responses', label: 'OpenAI Responses' },
+    { value: 'openai_chat_completions', label: 'Chat Completions' },
+    { value: 'anthropic_messages', label: 'Anthropic Messages' },
+    { value: 'qoder_chat', label: 'Qoder Chat' },
+  ])
+  targetSelect.vm.$emit('update:modelValue', 'anthropic_messages')
+  expect(wrapper.emitted('update:fallbacks')?.at(-1)?.[0]).toEqual({
+    gemini_generate_content: ['anthropic_messages'],
+  })
+})
+
 // Each image-policy choice is selected through the same control. The emitted update retains
 // inherit, enabled, disabled, or block exactly so distinct policies reach the parent.
 it.each(['inherit', 'enabled', 'disabled', 'block'] as const)('图片策略 %s 原样更新', (mode) => {

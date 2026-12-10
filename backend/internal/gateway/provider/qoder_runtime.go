@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
@@ -117,6 +118,22 @@ func (r *QoderRuntime) PrepareQoderTarget(
 	wire protocol.ProtocolID,
 	responseModel string,
 ) (upstream.Executor, upstream.AttemptInput) {
+	return r.PrepareQoderTargetWithContext(context.Background(), metadata, value, body, wire, responseModel)
+}
+
+// PrepareQoderTargetWithContext prepares one Qoder attempt while reading
+// out-of-band client model, group-mapped model, and streaming hints from ctx
+// when the raw client JSON omits top-level model or stream fields. Payloads
+// without a top-level model member remain byte-identical so strict request
+// decoders record no synthetic extra_dropped losses.
+func (r *QoderRuntime) PrepareQoderTargetWithContext(
+	ctx context.Context,
+	metadata qoder.RequestMetadata,
+	value *provider.Record,
+	body []byte,
+	wire protocol.ProtocolID,
+	responseModel string,
+) (upstream.Executor, upstream.AttemptInput) {
 	preparedBody := body
 	var ingressErr error
 	if wire == protocol.ProtocolOpenAIResponses {
@@ -130,11 +147,32 @@ func (r *QoderRuntime) PrepareQoderTarget(
 
 	preMappedModel, _ := qoder.ExtractTopLevelModelJSON(preparedBody)
 	preMappedEffort := requeststate.ExtractRoutingReasoningEffort(preparedBody, wire)
-	mappedBody := mapQoderRequestModel(value, preparedBody, preMappedModel, preMappedEffort)
-	stream := qoder.ExtractTopLevelStreamJSON(mappedBody)
+	mappedBody := preparedBody
+	mappedModelOverride := ""
+	var stream bool
+	if preMappedModel != "" {
+		mappedBody = mapQoderRequestModel(value, preparedBody, preMappedModel, preMappedEffort)
+		stream = qoder.ExtractTopLevelStreamJSON(mappedBody)
+	} else {
+		baseModel := requeststate.MappedModelFromContext(ctx)
+		if baseModel == "" {
+			baseModel = requeststate.ClientModelFromContext(ctx)
+		}
+		if baseModel == "" {
+			baseModel = strings.TrimSpace(responseModel)
+		}
+		preMappedModel = baseModel
+		mappedModelOverride = resolveQoderMappedModelName(value, baseModel, preMappedEffort)
+		if hintedStream, hasHint := requeststate.ClientStreamFromContext(ctx); hasHint {
+			stream = hintedStream
+		} else {
+			stream = qoder.ExtractTopLevelStreamJSON(mappedBody)
+		}
+	}
 
 	target := r.Target(metadata, value)
 	target.IngressError = ingressErr
+	target.MappedModel = mappedModelOverride
 
 	// Synchronize per-attempt attribute resolution under cacheMu so Target.Dialect
 	// and Target.Attributes reuse one resolved snapshot for the same model and wire
@@ -289,17 +327,32 @@ func qoderRuntimeSite(value *provider.Record) (qoder.Site, error) {
 // decoding through map[string]any or gjson. Nil or non-Qoder records, empty
 // bodies or models, and unchanged target names return body untouched.
 func mapQoderRequestModel(value *provider.Record, body []byte, model, effort string) []byte {
-	if value == nil || !value.IsQoder() || len(body) == 0 || model == "" {
+	if len(body) == 0 || model == "" {
 		return body
+	}
+	mapped := resolveQoderMappedModelName(value, model, effort)
+	if mapped == "" || mapped == model {
+		return body
+	}
+	return openaiwire.ReplaceModelInBody(body, mapped)
+}
+
+// resolveQoderMappedModelName resolves one effort-aware provider model mapping
+// hop for model without modifying request bytes. Nil or non-Qoder records,
+// empty models, or unmatched mappings return model unchanged.
+func resolveQoderMappedModelName(value *provider.Record, model, effort string) string {
+	trimmed := strings.TrimSpace(model)
+	if value == nil || !value.IsQoder() || trimmed == "" {
+		return trimmed
 	}
 	mapped, matched, _ := provider.ResolveMappedModelForEffort(
 		provider.ResolveModelMapping(value, provideradapter.ModelDefaults()),
 		provider.ResolveEffortModelMapping(value),
-		model,
+		trimmed,
 		effort,
 	)
-	if !matched || mapped == "" || mapped == model {
-		return body
+	if !matched || strings.TrimSpace(mapped) == "" {
+		return trimmed
 	}
-	return openaiwire.ReplaceModelInBody(body, mapped)
+	return strings.TrimSpace(mapped)
 }

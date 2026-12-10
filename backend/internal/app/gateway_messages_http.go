@@ -125,7 +125,7 @@ func provideMessagesHTTP(
 // provideGeminiNativeHTTP constructs Gemini native handlers with shared
 // preparation and request activity. It adds safe model-path checks, shared
 // digest lookup, sticky binding, and generated session IDs; both execution
-// loops use the Gemini switch budget.
+// loops use the Gemini switch budget and allow converted partial-result completion.
 func provideGeminiNativeHTTP(
 	shared *messageHTTPBindings,
 	digest *session.DigestSessionStore,
@@ -148,12 +148,14 @@ func provideGeminiNativeHTTP(
 		textflow.NewMessagesExecutor(
 			runtime,
 			textflow.MessageOptions{
-				MaxSwitches: shared.options.MaxGeminiSwitches,
-				Observe:     telemetry.Failover,
+				MaxSwitches:            shared.options.MaxGeminiSwitches,
+				CompletePartialFailure: true,
+				Observe:                telemetry.Failover,
 			},
 			textflow.MessageOptions{
-				MaxSwitches: shared.options.MaxGeminiSwitches,
-				Observe:     telemetry.Failover,
+				MaxSwitches:            shared.options.MaxGeminiSwitches,
+				CompletePartialFailure: true,
+				Observe:                telemetry.Failover,
 			},
 		),
 	)

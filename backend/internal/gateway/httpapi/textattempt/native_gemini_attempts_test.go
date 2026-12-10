@@ -16,6 +16,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -23,8 +24,11 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	opscore "github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
+	openaiwire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
@@ -494,5 +498,243 @@ func TestNativeGeminiFirstSelectionFailureUsesRequestPlatformScope(t *testing.T)
 		require.Equal(t, http.StatusForbidden, rec.Code)
 		require.Contains(t, rec.Body.String(), `"status":"PERMISSION_DENIED"`)
 		require.True(t, gatewayhttp.HasOpsClientBusinessLimited(c))
+	})
+}
+
+// TestNativeGeminiAttemptBridge_MixedGroupFailoverPreservesImmutableBodyAndUnpacksReplay
+// fails over from an OpenAI Responses candidate to a native Gemini candidate in
+// one mixed group while carrying an OpenAI trc1 thoughtSignature and a 64-bit
+// integer argument. Select must keep b.body untouched so the OpenAI attempt
+// receives both the trc1 carrier and exact integer literal, while the native
+// Gemini fallback strips the foreign trc1 carrier on its local attempt copy.
+func TestNativeGeminiAttemptBridge_MixedGroupFailoverPreservesImmutableBodyAndUnpacksReplay(t *testing.T) {
+	oaCarrier, err := ir.FormatCarrier(ir.Carrier{
+		Scheme: ir.SchemeOpenAI,
+		Data:   "gAAAA_mixed_group_openai_ciphertext",
+	})
+	require.NoError(t, err)
+
+	origBody := []byte(`{"contents":[{"role":"user","parts":[{"text":"ping"}]},{"role":"model","parts":[{"thought":true,"text":"","thoughtSignature":"` + oaCarrier + `"},{"functionCall":{"id":"call_1","name":"lookup","args":{"seq":9007199254740993}}}]},{"role":"user","parts":[{"functionResponse":{"id":"call_1","name":"lookup","response":{"ok":true}}}]}]}`)
+
+	groupID := int64(77)
+	openAIProv := gatewayprovider.NewExecutionProvider(&provider.Record{
+		ID:       101,
+		Platform: capability.PlatformOpenAI,
+		Type:     "apikey",
+	})
+	geminiProv := gatewayprovider.NewExecutionProvider(&provider.Record{
+		ID:       202,
+		Platform: capability.PlatformGemini,
+		Type:     "apikey",
+	})
+
+	var gotConvertedBody []byte
+	var gotNativeBody []byte
+	selectIdx := 0
+	calculator := testkit.Calculator(nil, map[string]*pricing.ModelPricing{
+		"gemini-2.5-pro": {InputPricePerToken: 2e-6, OutputPricePerToken: 12e-6},
+	})
+
+	runtime := New(Bindings{
+		Pricing: &admission.ModelPricing{Resolver: testkit.ResolverWithCards(t, calculator, nil)},
+		Selection: SelectionPorts{
+			SelectProvider: func(context.Context, *int64, string, string, map[int64]struct{}) (*gatewayprovider.SelectionResult, error) {
+				selectIdx++
+				if selectIdx == 1 {
+					return &gatewayprovider.SelectionResult{Provider: openAIProv, Acquired: true, ReleaseFunc: func() {}}, nil
+				}
+				return &gatewayprovider.SelectionResult{Provider: geminiProv, Acquired: true, ReleaseFunc: func() {}}, nil
+			},
+			SingleProviderGroup: func(context.Context, *int64) bool { return false },
+			ReportSchedule:      func(*gatewayprovider.SelectionResult, int64, bool, *forward.MessagesResult) {},
+			ProviderSwitched:    func(*gatewayprovider.SelectionResult) {},
+			TempUnschedule:      func(context.Context, int64, *forward.UpstreamFailoverError) {},
+		},
+		Forward: ForwardPorts{
+			ForwardGeminiConverted: func(_ context.Context, _ *gin.Context, _ *gatewayprovider.ExecutionProvider, body []byte, _, _, _ string, _ bool) (*forward.OpenAIResult, error) {
+				gotConvertedBody = append([]byte(nil), body...)
+				return nil, &forward.UpstreamFailoverError{
+					StatusCode:   http.StatusServiceUnavailable,
+					ResponseBody: []byte(`{"error":{"message":"overloaded"}}`),
+					Platform:     capability.PlatformOpenAI,
+				}
+			},
+			ForwardGeminiNative: func(_ context.Context, c *gin.Context, _ *gatewayprovider.ExecutionProvider, model string, _ string, _ bool, body []byte) (*forward.MessagesResult, error) {
+				gotNativeBody = append([]byte(nil), body...)
+				c.JSON(http.StatusOK, gin.H{"candidates": []any{}})
+				return &forward.MessagesResult{Model: model}, nil
+			},
+		},
+	})
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-pro:generateContent", nil)
+	plan := routing.Plan(routing.PlanInput{
+		GroupID:        &groupID,
+		RequestedModel: "gemini-2.5-pro",
+		GroupMapping:   routing.GroupMappingResult{MappedModel: "gemini-2.5-pro"},
+	})
+	ctx := requeststate.WithClientProtocol(c.Request.Context(), protocol.ProtocolGeminiGenerateContent)
+	ctx = requeststate.WithRoutePlan(ctx, plan)
+	c.Request = c.Request.WithContext(ctx)
+
+	streamStarted := false
+	bridge := &nativeGeminiAttemptBridge{
+		messageAttemptBridge: messageAttemptBridge{
+			fixed:         runtime.dependencies,
+			c:             c,
+			apiKey:        &apikey.APIKey{GroupID: &groupID},
+			reqModel:      "gemini-2.5-pro",
+			sessionKey:    "gemini:session-mixed",
+			body:          append([]byte(nil), origBody...),
+			streamStarted: &streamStarted,
+			reqLog:        zap.NewNop(),
+		},
+		modelName: "gemini-2.5-pro",
+		action:    "generateContent",
+	}
+
+	text.RunMessages(text.MessageOptions{MaxSwitches: 2}, bridge)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, origBody, bridge.body, "bridge.body must remain byte-for-byte immutable across mixed-group failover")
+	require.Equal(t, origBody, gotConvertedBody, "converted OpenAI attempt must receive intact trc1 carrier and 64-bit integer")
+	require.NotContains(t, string(gotNativeBody), "gAAAA_mixed_group_openai_ciphertext", "native Gemini fallback must strip foreign OpenAI trc1 carrier")
+}
+
+// TestNativeGeminiAttemptBridge_ConvertedGenerateAndCountTokens verifies that
+// converted generateContent dispatches ForwardGeminiConverted with a billable
+// result while converted countTokens dispatches ForwardConvertedGeminiCountTokens
+// without producing a billable result.
+func TestNativeGeminiAttemptBridge_ConvertedGenerateAndCountTokens(t *testing.T) {
+	groupID := int64(88)
+	anthropicProv := gatewayprovider.NewExecutionProvider(&provider.Record{
+		ID:       303,
+		Platform: capability.PlatformAnthropic,
+		Type:     "apikey",
+	})
+
+	t.Run("converted_generateContent_retains_openai_result", func(t *testing.T) {
+		var calledConverted bool
+		var submittedTasks int
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-pro:generateContent", nil)
+		plan := routing.Plan(routing.PlanInput{
+			GroupID:        &groupID,
+			RequestedModel: "gemini-2.5-pro",
+			GroupMapping:   routing.GroupMappingResult{MappedModel: "claude-sonnet-4-5", Mapped: true},
+		})
+		ctx := requeststate.WithClientProtocol(c.Request.Context(), protocol.ProtocolGeminiGenerateContent)
+		ctx = requeststate.WithRoutePlan(ctx, plan)
+		c.Request = c.Request.WithContext(ctx)
+
+		runtime := New(Bindings{
+			OpenAIRecorder: &completion.Recorder{},
+			Forward: ForwardPorts{
+				ForwardGeminiConverted: func(_ context.Context, c *gin.Context, target *gatewayprovider.ExecutionProvider, _ []byte, _, clientModel, mappedModel string, stream bool) (*forward.OpenAIResult, error) {
+					calledConverted = true
+					require.Equal(t, protocol.ProtocolAnthropicMessages, target.Route.Protocol())
+					require.Equal(t, "gemini-2.5-pro", clientModel)
+					require.Equal(t, "claude-sonnet-4-5", mappedModel)
+					require.False(t, stream)
+					c.JSON(http.StatusOK, gin.H{"candidates": []any{}})
+					return &forward.OpenAIResult{
+						Model:         mappedModel,
+						UpstreamModel: mappedModel,
+						Usage:         openaiwire.ForwardUsage{InputTokens: 12, OutputTokens: 5},
+					}, nil
+				},
+			},
+			Selection: SelectionPorts{
+				ReportSchedule: func(*gatewayprovider.SelectionResult, int64, bool, *forward.MessagesResult) {},
+			},
+		})
+		runtime.dependencies.submitUsageRecordTask = func(_ *gin.Context, _ completion.UsageRecordTask) {
+			submittedTasks++
+		}
+
+		bridge := &nativeGeminiAttemptBridge{
+			messageAttemptBridge: messageAttemptBridge{
+				fixed:    runtime.dependencies,
+				c:        c,
+				apiKey:   &apikey.APIKey{ID: 9, GroupID: &groupID},
+				reqModel: "gemini-2.5-pro",
+				body:     []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`),
+				provider: anthropicProv,
+				reqLog:   zap.NewNop(),
+			},
+			modelName: "claude-sonnet-4-5",
+			action:    "generateContent",
+		}
+
+		out := bridge.Forward(text.AttemptState{})
+		require.NoError(t, out.Err)
+		require.True(t, calledConverted)
+		require.True(t, out.HasResult)
+		require.True(t, out.Attempt.Served)
+
+		bridge.Complete(text.AttemptState{})
+		require.Equal(t, 1, submittedTasks)
+	})
+
+	t.Run("converted_countTokens_skips_billing_result", func(t *testing.T) {
+		var calledCount bool
+		var submittedTasks int
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-pro:countTokens", nil)
+		plan := routing.Plan(routing.PlanInput{
+			GroupID:        &groupID,
+			RequestedModel: "gemini-2.5-pro",
+			GroupMapping:   routing.GroupMappingResult{MappedModel: "claude-sonnet-4-5", Mapped: true},
+		})
+		ctx := requeststate.WithClientProtocol(c.Request.Context(), protocol.ProtocolGeminiGenerateContent)
+		ctx = requeststate.WithRoutePlan(ctx, plan)
+		c.Request = c.Request.WithContext(ctx)
+
+		runtime := New(Bindings{
+			OpenAIRecorder: &completion.Recorder{},
+			Forward: ForwardPorts{
+				ForwardGeminiCountTokens: func(_ context.Context, c *gin.Context, target *gatewayprovider.ExecutionProvider, _ []byte, clientModel, mappedModel string) error {
+					calledCount = true
+					require.Equal(t, protocol.ProtocolAnthropicMessages, target.Route.Protocol())
+					require.Equal(t, "gemini-2.5-pro", clientModel)
+					require.Equal(t, "claude-sonnet-4-5", mappedModel)
+					c.JSON(http.StatusOK, gin.H{"totalTokens": 27})
+					return nil
+				},
+			},
+			Selection: SelectionPorts{
+				ReportSchedule: func(*gatewayprovider.SelectionResult, int64, bool, *forward.MessagesResult) {},
+			},
+		})
+		runtime.dependencies.submitUsageRecordTask = func(_ *gin.Context, _ completion.UsageRecordTask) {
+			submittedTasks++
+		}
+
+		bridge := &nativeGeminiAttemptBridge{
+			messageAttemptBridge: messageAttemptBridge{
+				fixed:    runtime.dependencies,
+				c:        c,
+				apiKey:   &apikey.APIKey{ID: 9, GroupID: &groupID},
+				reqModel: "gemini-2.5-pro",
+				body:     []byte(`{"contents":[{"role":"user","parts":[{"text":"count me"}]}]}`),
+				provider: anthropicProv,
+				reqLog:   zap.NewNop(),
+			},
+			modelName: "claude-sonnet-4-5",
+			action:    "countTokens",
+		}
+
+		out := bridge.Forward(text.AttemptState{})
+		require.NoError(t, out.Err)
+		require.True(t, calledCount)
+		require.False(t, out.HasResult)
+		require.JSONEq(t, `{"totalTokens":27}`, rec.Body.String())
+
+		bridge.Complete(text.AttemptState{})
+		require.Zero(t, submittedTasks)
 	})
 }

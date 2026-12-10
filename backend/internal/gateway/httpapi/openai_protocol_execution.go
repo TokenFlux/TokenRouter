@@ -17,11 +17,12 @@ import (
 )
 
 // openai_protocol_execution.go defines OpenAITextExecutor and dispatches Chat
-// Completions and Anthropic Messages execution through the merged IR Responses
-// runner and shared request services. Each entry constructs a request-local
-// attempt adapter around the selected provider, delegates conversion and
-// response recovery to RunConvertedResponses, and captures observed upstream
-// response models onto the Gin context before returning results and errors.
+// Completions, Anthropic Messages, and Gemini GenerateContent execution through
+// the merged IR Responses runner and shared request services. Each entry
+// constructs a request-local attempt adapter around the selected provider,
+// delegates conversion and response recovery to RunConvertedResponses, and
+// captures observed upstream response models onto the Gin context before
+// returning results and errors.
 
 // OpenAITextExecutor binds app-owned protocol execution and shared session
 // services. Each entry creates request-local adapter state while these service
@@ -119,4 +120,36 @@ func (s *OpenAITextExecutor) messagesError(
 	requestedModel ...string,
 ) (*forwardcore.OpenAIResult, error) {
 	return s.Output.CompatError(resp, c, provider, WriteForwardAnthropicError, WriteForwardAnthropicErrorBody, requestedModel...)
+}
+
+// GenerateContent executes one selected provider attempt through
+// RunConvertedResponses for Gemini GenerateContent input using out-of-band
+// requeststate model and stream metadata. Callers keep c live until synchronous
+// output and model capture finish and inspect both result and error.
+func (s *OpenAITextExecutor) GenerateContent(
+	ctx context.Context,
+	c *gin.Context,
+	provider *gatewayprovider.ExecutionProvider,
+	body []byte,
+	promptCacheKey, defaultMappedModel string,
+	tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult,
+) (*forwardcore.OpenAIResult, error) {
+	ports := s.newConvertedResponsesAdapterForSource(c, provider, protocol.ProtocolGeminiGenerateContent, tlsRouterMatch)
+	result, err := openaiexecution.RunConvertedResponses(ctx, protocol.ProtocolGeminiGenerateContent, body, promptCacheKey, defaultMappedModel, false, ports)
+	out := openaiexecution.ToForwardResult(result)
+	captureResponseModel(c, out)
+	return out, err
+}
+
+// googleError handles an upstream HTTP rejection using Google Gemini envelope
+// and body writers. The caller owns response closure and may supply a
+// scheduling model; CompatError can return a failover signal before final
+// client error output.
+func (s *OpenAITextExecutor) googleError(
+	resp *http.Response,
+	c *gin.Context,
+	provider *gatewayprovider.ExecutionProvider,
+	requestedModel ...string,
+) (*forwardcore.OpenAIResult, error) {
+	return s.Output.CompatError(resp, c, provider, WriteForwardGoogleError, WriteForwardGoogleErrorBody, requestedModel...)
 }

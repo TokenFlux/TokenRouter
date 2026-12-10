@@ -1,0 +1,757 @@
+{
+  "route": "gemini_to_responses",
+  "entries": [
+    {
+      "fixture": "wire/gemini_generate_content/request/document_input.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/empty_response.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/image_input.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/max_tokens.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/reasoning_summary.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/reasoning_token_foreign.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "replay_token_dropped",
+          "path": "messages[1].parts[0]"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "reasoning_text_dropped",
+          "path": "messages[1].parts[0]"
+        },
+        {
+          "kind": "replay_token_dropped",
+          "path": "messages[1].parts[1]"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/reasoning_tool_replay.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "replay_token_dropped",
+          "path": "messages[1].parts[0]"
+        },
+        {
+          "kind": "replay_token_dropped",
+          "path": "messages[1].parts[1]"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "reasoning_text_dropped",
+          "path": "messages[1].parts[0]"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/refusal.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/stop_sequence.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "stop_dropped",
+          "path": "stop"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/stream_error_event.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/stream_truncated.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/structured_output.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "output_format_approximated",
+          "path": "output",
+          "detail": "name"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/system_roles.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "system_relocated",
+          "path": "system"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/text_basic.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/text_unicode_split.json",
+      "kind": "request"
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/tool_args_empty.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/tool_args_fragmented.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/tool_ids_missing.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "replay_token_dropped",
+          "path": "messages[1].parts[0]"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/tool_parallel.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "replay_token_dropped",
+          "path": "messages[1].parts[0]"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/tool_parallel_interleaved.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/tool_result_error.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "replay_token_dropped",
+          "path": "messages[1].parts[0]"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/tool_result_image.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "replay_token_dropped",
+          "path": "messages[1].parts[0]"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/tool_single.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "replay_token_dropped",
+          "path": "messages[1].parts[0]"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/tools_hosted_search.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "hosted_tool_dropped",
+          "path": "tools[0]"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/upstream_sse_quirks.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/gemini_generate_content/request/usage_cache.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "system_relocated",
+          "path": "system"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": ""
+        }
+      ]
+    },
+    {
+      "fixture": "corpus/clients/pi/1.6.0/lab_text_gemini/1.request.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[3]",
+          "detail": "strict"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": ""
+        }
+      ]
+    },
+    {
+      "fixture": "corpus/clients/pi/1.6.0/lab_tool_gemini/1.request.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[3]",
+          "detail": "strict"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": ""
+        }
+      ]
+    },
+    {
+      "fixture": "corpus/clients/pi/1.6.0/lab_tool_gemini/2.request.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "schema_approximated",
+          "path": "tools[0]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[1]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[2]",
+          "detail": "strict"
+        },
+        {
+          "kind": "schema_approximated",
+          "path": "tools[3]",
+          "detail": "strict"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": ""
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/stream/document_input.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/stream/empty_response.sse",
+      "kind": "stream"
+    },
+    {
+      "fixture": "wire/openai_responses/stream/image_input.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/stream/legacy_history.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "parts[1].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/stream/max_tokens.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/stream/reasoning_carrier_native.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "parts[1].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/stream/reasoning_carrier_roundtrip.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "parts[1].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/stream/reasoning_encrypted_only.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "parts[1].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/stream/reasoning_summary.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "parts[1].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/stream/reasoning_token_foreign.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "parts[1].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/stream/reasoning_tool_replay.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "parts[1].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/stream/refusal.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        },
+        {
+          "kind": "refusal_inlined",
+          "path": "parts[0]"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/stream/stop_sequence.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/stream/structured_output.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/stream/system_roles.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/stream/text_basic.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/stream/text_unicode_split.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/stream/tool_args_empty.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "parts[1].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/stream/tool_args_fragmented.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/stream/tool_parallel.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "parts[1].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/stream/tool_result_error.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/stream/tool_result_image.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/stream/tool_single.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/stream/tools_custom.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "tool_lowered",
+          "path": "parts[0]",
+          "detail": "custom"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/stream/tools_hosted_search.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        },
+        {
+          "kind": "opaque_item_dropped",
+          "path": "parts[0]",
+          "detail": "web_search_call"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "parts[1].id"
+        },
+        {
+          "kind": "annotation_dropped",
+          "path": "parts[1].annotations"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/stream/tools_namespace.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "tool_lowered",
+          "path": "parts[0]",
+          "detail": "function"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "parts[1]",
+          "detail": "function"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "parts[1].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/stream/tools_search.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "tool_lowered",
+          "path": "parts[0]",
+          "detail": "client_search"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        },
+        {
+          "kind": "tool_lowered",
+          "path": "parts[1]",
+          "detail": "function"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "parts[1].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/stream/upstream_sse_quirks.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/stream/usage_cache.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": "service_tier",
+          "detail": "priority"
+        }
+      ]
+    }
+  ]
+}

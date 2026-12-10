@@ -144,12 +144,18 @@ func writeOpenAIGenericErrorSSE(c *gin.Context, errType, code, message string) b
 
 // writeCommittedClientSSEError emits a terminal SSE error for the inbound
 // client protocol after an event stream is already committed. Anthropic
-// Messages clients receive an Anthropic error event, while OpenAI clients use
-// WriteStreamingErrorWithCode to select Responses or generic SSE framing.
+// Messages clients receive an Anthropic error event, Gemini GenerateContent
+// clients receive a Google data-only terminal error frame, and OpenAI clients
+// use WriteStreamingErrorWithCode to select Responses or generic SSE framing.
 func writeCommittedClientSSEError(c *gin.Context, status int, errType, code, message string) {
 	if c != nil && c.Request != nil {
-		if source, _ := requeststate.ClientProtocolFromContext(c.Request.Context()); source == protocol.ProtocolAnthropicMessages {
+		source, _ := requeststate.ClientProtocolFromContext(c.Request.Context())
+		switch source {
+		case protocol.ProtocolAnthropicMessages:
 			DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, status, errType, message, true)
+			return
+		case protocol.ProtocolGeminiGenerateContent:
+			WriteGoogleError(c, status, message)
 			return
 		}
 	}

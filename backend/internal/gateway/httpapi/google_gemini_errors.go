@@ -587,6 +587,12 @@ func (s *GeminiOutput) CommittedSSE() bool {
 // envelope and reports whether an oversize error response was already written.
 // Callers retain ownership of closing body after this method returns.
 func (s *GeminiOutput) ReadConvertedBody(body io.Reader, limit int64, source protocol.ProtocolID) ([]byte, bool, error) {
+	if source == protocol.ProtocolGeminiGenerateContent {
+		// GoogleResponseTooLarge deduplicates through WriteGoogleError, so invoke it
+		// directly without consuming beginGoogleError ahead of writeGoogleErrorBody.
+		raw, err := ReadUpstreamResponseBody(body, limit, s.Context, GoogleResponseTooLarge)
+		return raw, errors.Is(err, httpclient.ErrResponseBodyTooLarge), err
+	}
 	tooLarge := OpenAIResponseTooLarge
 	if source == protocol.ProtocolAnthropicMessages {
 		tooLarge = AnthropicResponseTooLarge
@@ -680,6 +686,12 @@ func (s *GeminiOutput) WriteConvertedError(
 	if s == nil || s.Context == nil {
 		return
 	}
+	if source == protocol.ProtocolGeminiGenerateContent {
+		// WriteGoogleError owns both uncommitted JSON and CommittedSSE terminal
+		// framing and performs its own beginGoogleError deduplication guard.
+		WriteGoogleError(s.Context, status, message)
+		return
+	}
 	if CommittedSSE(s.Context) {
 		s.WriteLocalTerminalError(source, originalModel, status, errType, code, message)
 		return
@@ -726,7 +738,16 @@ func (s *GeminiOutput) WriteLocalTerminalError(
 	status int,
 	errType, code, message string,
 ) {
-	if s == nil || s.Context == nil || !beginGoogleError(s.Context) {
+	if s == nil || s.Context == nil {
+		return
+	}
+	if source == protocol.ProtocolGeminiGenerateContent {
+		// Delegate directly to WriteGoogleError before beginGoogleError runs here so
+		// writeGoogleErrorBody can acquire the single-error marker and emit SSE.
+		WriteGoogleError(s.Context, status, message)
+		return
+	}
+	if !beginGoogleError(s.Context) {
 		return
 	}
 	c := s.Context

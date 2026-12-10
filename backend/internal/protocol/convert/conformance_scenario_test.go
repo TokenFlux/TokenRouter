@@ -970,9 +970,17 @@ func verifyLawS8UsageBuckets(
 		return
 	}
 	require.NotNil(t, dstUsage)
-	require.Equal(t, srcUsage.Input, dstUsage.Input)
-	require.Equal(t, srcUsage.CacheRead, dstUsage.CacheRead)
-	require.Equal(t, srcUsage.CacheWrite, dstUsage.CacheWrite)
+	if spec.route.Client == protocol.ProtocolGeminiGenerateContent {
+		// Gemini usageMetadata lacks a dedicated cache-write wire counter and folds
+		// CacheWrite into uncached prompt tokens (promptTokenCount - cachedContentTokenCount).
+		require.Equal(t, srcUsage.Input+srcUsage.EffectiveCacheWrite(), dstUsage.Input)
+		require.Equal(t, srcUsage.CacheRead, dstUsage.CacheRead)
+		require.Zero(t, dstUsage.CacheWrite)
+	} else {
+		require.Equal(t, srcUsage.Input, dstUsage.Input)
+		require.Equal(t, srcUsage.CacheRead, dstUsage.CacheRead)
+		require.Equal(t, srcUsage.CacheWrite, dstUsage.CacheWrite)
+	}
 	require.Equal(t, srcUsage.Output, dstUsage.Output)
 
 	// Verify wire-level JSON fields on buffered output to confirm section 3.3 totals directly.
@@ -1007,9 +1015,20 @@ func verifyLawS8UsageBuckets(
 				CacheWriteTokens int64 `json:"cache_write_tokens"`
 			} `json:"prompt_tokens_details"`
 		} `json:"usage"`
+		UsageMetadata *struct {
+			PromptTokenCount        int64 `json:"promptTokenCount"`
+			CachedContentTokenCount int64 `json:"cachedContentTokenCount"`
+			CandidatesTokenCount    int64 `json:"candidatesTokenCount"`
+			ThoughtsTokenCount      int64 `json:"thoughtsTokenCount"`
+			TotalTokenCount         int64 `json:"totalTokenCount"`
+		} `json:"usageMetadata"`
 	}
 	require.NoError(t, json.Unmarshal(rawJSON, &wireEnv))
-	require.NotNil(t, wireEnv.Usage)
+	if spec.route.Client == protocol.ProtocolGeminiGenerateContent {
+		require.NotNil(t, wireEnv.UsageMetadata)
+	} else {
+		require.NotNil(t, wireEnv.Usage)
+	}
 
 	wantCombinedInput := srcUsage.Input + srcUsage.CacheRead + srcUsage.CacheWrite
 	switch spec.route.Client {
@@ -1034,6 +1053,15 @@ func verifyLawS8UsageBuckets(
 			require.NotNil(t, wireEnv.Usage.PromptTokensDetails)
 			require.Equal(t, srcUsage.CacheRead, wireEnv.Usage.PromptTokensDetails.CachedTokens)
 		}
+
+	case protocol.ProtocolGeminiGenerateContent:
+		wantThoughts := max(srcUsage.Reasoning, 0)
+		wantCandidates := max(srcUsage.Output-wantThoughts, 0)
+		require.Equal(t, wantCombinedInput, wireEnv.UsageMetadata.PromptTokenCount)
+		require.Equal(t, srcUsage.CacheRead, wireEnv.UsageMetadata.CachedContentTokenCount)
+		require.Equal(t, wantCandidates, wireEnv.UsageMetadata.CandidatesTokenCount)
+		require.Equal(t, wantThoughts, wireEnv.UsageMetadata.ThoughtsTokenCount)
+		require.Equal(t, wantCombinedInput+wantCandidates+wantThoughts, wireEnv.UsageMetadata.TotalTokenCount)
 	}
 }
 
@@ -1247,6 +1275,7 @@ func TestStage7OffTableAndDialectLaws(t *testing.T) {
 		for _, srcProto := range []protocol.ProtocolID{
 			protocol.ProtocolAnthropicMessages,
 			protocol.ProtocolOpenAIChatCompletions,
+			protocol.ProtocolGeminiGenerateContent,
 		} {
 			t.Run(string(srcProto), func(t *testing.T) {
 				reqs := allProtocolRequestFixtures(t, srcProto)
@@ -1312,6 +1341,7 @@ func TestStage7OffTableAndDialectLaws(t *testing.T) {
 		for _, srcProto := range []protocol.ProtocolID{
 			protocol.ProtocolAnthropicMessages,
 			protocol.ProtocolOpenAIResponses,
+			protocol.ProtocolGeminiGenerateContent,
 		} {
 			t.Run(string(srcProto), func(t *testing.T) {
 				reqs := allProtocolRequestFixtures(t, srcProto)
@@ -1903,6 +1933,70 @@ func expectedWireFrameOutputMeaning(clientProto protocol.ProtocolID, f sse.Frame
 			return "chat_role", false, false, true
 		}
 
+	case protocol.ProtocolGeminiGenerateContent:
+		if strings.TrimSpace(f.Event) != "" || bytes.Equal(trimmed, []byte("[DONE]")) {
+			return f.Event, false, false, false
+		}
+		var probe struct {
+			Error      jsontext.Value `json:"error"`
+			Candidates []struct {
+				FinishReason string `json:"finishReason"`
+				Content      *struct {
+					Parts []struct {
+						Text             *string        `json:"text"`
+						Thought          bool           `json:"thought"`
+						ThoughtSignature string         `json:"thoughtSignature"`
+						FunctionCall     jsontext.Value `json:"functionCall"`
+					} `json:"parts"`
+				} `json:"content"`
+			} `json:"candidates"`
+		}
+		if json.Unmarshal(trimmed, &probe, jsontext.AllowInvalidUTF8(true)) != nil {
+			return "invalid_json", false, false, false
+		}
+		if len(probe.Error) > 0 && !bytes.Equal(bytes.TrimSpace(probe.Error), []byte("null")) {
+			return "gemini_error", false, true, true
+		}
+		hasTool := false
+		hasThought := false
+		hasText := false
+		hasFinish := false
+		for _, cand := range probe.Candidates {
+			if strings.TrimSpace(cand.FinishReason) != "" {
+				hasFinish = true
+			}
+			if cand.Content == nil {
+				continue
+			}
+			for _, part := range cand.Content.Parts {
+				if len(part.FunctionCall) > 0 && !bytes.Equal(bytes.TrimSpace(part.FunctionCall), []byte("null")) {
+					hasTool = true
+					continue
+				}
+				if part.Thought {
+					if (part.Text != nil && *part.Text != "") || part.ThoughtSignature != "" {
+						hasThought = true
+					}
+					continue
+				}
+				if part.Text != nil && *part.Text != "" {
+					hasText = true
+				}
+			}
+		}
+		switch {
+		case hasFinish && !hasTool && !hasThought && !hasText:
+			return "gemini_finish", false, true, true
+		case hasTool:
+			return "gemini_function_call", true, hasFinish, true
+		case hasThought:
+			return "gemini_thought", true, hasFinish, true
+		case hasText:
+			return "gemini_text", true, hasFinish, true
+		default:
+			return "gemini_part", false, hasFinish, true
+		}
+
 	default:
 		return f.Event, false, false, false
 	}
@@ -1933,6 +2027,10 @@ func hasWireErrorFrame(clientProto protocol.ProtocolID, frames []sse.Frame) bool
 			}
 		case protocol.ProtocolOpenAIChatCompletions:
 			if lbl == "chat_error" {
+				return true
+			}
+		case protocol.ProtocolGeminiGenerateContent:
+			if lbl == "gemini_error" {
 				return true
 			}
 		}
