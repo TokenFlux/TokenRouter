@@ -39,6 +39,10 @@ import (
 // the configured TTL or validate the executor's opaque PNG-labelled output as
 // an image.
 
+// Ensure smokeFakeRunRepo satisfies ProviderOutcomeStore at compile time so
+// Results.CreativeDelivery never falls back to a nil Outcomes port.
+var _ creative.ProviderOutcomeStore = (*smokeFakeRunRepo)(nil)
+
 // smokeFakeRunRepo retains mutable run and output objects for the sequential
 // smoke scenario.
 type smokeFakeRunRepo struct {
@@ -649,22 +653,41 @@ func smokeTestPNG(t *testing.T) []byte {
 	return buf.Bytes()
 }
 
-// RecordProviderOutcome replaces output snapshots before recording provider
-// receipt on a stored run. An existing receipt returns success without
-// replacing those snapshots, supporting the delivery helper's repeated
-// observation of the same provider outcome.
+// RecordProviderOutcome replaces output snapshots and optional outcome billing
+// metadata before recording provider receipt on a stored run. An existing
+// receipt returns success without replacing those snapshots, supporting the
+// delivery helper's repeated observation of the same provider outcome.
 //
 // Each output receives a separate shallow struct copy; pointer-valued metadata
 // remains shared with the supplied slice entries. These are ordered memory
 // updates for a sequential scenario, and callers use PostgreSQL tests to
 // examine transaction or recovery behavior beyond that fixture sequence.
-func (r *smokeFakeRunRepo) RecordProviderOutcome(ctx context.Context, id string, providerID int64, outputs []creative.CreativeRunOutput, now time.Time) error {
+func (r *smokeFakeRunRepo) RecordProviderOutcome(ctx context.Context, id string, providerID int64, outputs []creative.CreativeRunOutput, now time.Time, outcome ...creative.CreativeOutcomeMetadata) error {
 	run, err := r.GetCreativeRunByRunID(ctx, id)
 	if err != nil {
 		return err
 	}
 	if run.ProviderResultRecordedAt != nil {
 		return nil
+	}
+	if len(outcome) > 0 {
+		meta := outcome[0]
+		if meta.UpstreamModel != "" {
+			run.UpstreamModel = meta.UpstreamModel
+		}
+		if meta.ServiceTier != "" {
+			run.ServiceTier = meta.ServiceTier
+		}
+		run.InputTokens = meta.InputTokens
+		run.OutputTokens = meta.OutputTokens
+		run.CacheReadTokens = meta.CacheReadTokens
+		run.ImageInputTokens = meta.ImageInputTokens
+		run.ImageOutputTokens = meta.ImageOutputTokens
+		run.ImageCacheReadTokens = meta.ImageCacheReadTokens
+		if meta.ActualBaseAmountUSD != nil {
+			actualBase := *meta.ActualBaseAmountUSD
+			run.ActualBaseAmountUSD = &actualBase
+		}
 	}
 	snapshots := make([]*creative.CreativeRunOutput, len(outputs))
 	for i := range outputs {
