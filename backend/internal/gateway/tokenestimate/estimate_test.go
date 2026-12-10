@@ -501,10 +501,11 @@ func TestUnwrapGeminiCountTokensBody_UnwrapsEnvelopeAndRejectsInvalidInputs(t *t
 	}
 }
 
-// TestGemini_EstimatesWrappedAndDirectPayloads verifies that Gemini produces
-// identical positive local token estimates for wrapped and unwrapped
-// countTokens payloads, clamps empty conversations to one, and rejects missing
-// models or malformed JSON.
+// TestGemini_EstimatesWrappedAndDirectPayloads exercises local Gemini token
+// estimation across direct, generateContentRequest, and Protobuf
+// generate_content_request countTokens payloads. Wrapped and unwrapped shapes
+// must produce identical positive estimates, blank turns must clamp to at least
+// one token, and dual-case wrappers or missing models must return an error.
 func TestGemini_EstimatesWrappedAndDirectPayloads(t *testing.T) {
 	direct := []byte(`{
 		"systemInstruction": {"parts": [{"text": "You are concise."}]},
@@ -512,6 +513,7 @@ func TestGemini_EstimatesWrappedAndDirectPayloads(t *testing.T) {
 		"tools": [{"functionDeclarations": [{"name": "lookup_weather", "description": "Look up weather", "parameters": {"type": "object", "properties": {"city": {"type": "string"}}}}]}]
 	}`)
 	wrapped := []byte(`{"generateContentRequest": {"model": "models/gemini-2.5-pro", "systemInstruction": {"parts": [{"text": "You are concise."}]}, "contents": [{"role": "user", "parts": [{"text": "Count these Gemini tokens."}]}], "tools": [{"functionDeclarations": [{"name": "lookup_weather", "description": "Look up weather", "parameters": {"type": "object", "properties": {"city": {"type": "string"}}}}]}]}}`)
+	snakeWrapped := []byte(`{"generate_content_request": {"model": "models/gemini-2.5-pro", "system_instruction": {"parts": [{"text": "You are concise."}]}, "contents": [{"role": "user", "parts": [{"text": "Count these Gemini tokens."}]}], "tools": [{"function_declarations": [{"name": "lookup_weather", "description": "Look up weather", "parameters": {"type": "object", "properties": {"city": {"type": "string"}}}}]}]}}`)
 
 	cntDirect, err := Gemini(direct, "gpt-5.4")
 	require.NoError(t, err)
@@ -520,6 +522,13 @@ func TestGemini_EstimatesWrappedAndDirectPayloads(t *testing.T) {
 	cntWrapped, err := Gemini(wrapped, "gpt-5.4")
 	require.NoError(t, err)
 	require.Equal(t, cntDirect, cntWrapped)
+
+	cntSnakeWrapped, err := Gemini(snakeWrapped, "gpt-5.4")
+	require.NoError(t, err)
+	require.Equal(t, cntDirect, cntSnakeWrapped)
+
+	_, err = Gemini([]byte(`{"generateContentRequest":{"contents":[{"role":"user","parts":[{"text":"a"}]}]},"generate_content_request":{"contents":[{"role":"user","parts":[{"text":"b"}]}]}}`), "gpt-5.4")
+	require.ErrorContains(t, err, "conflicting generateContentRequest and generate_content_request")
 
 	cntBlank, err := Gemini([]byte(`{"contents":[{"role":"user","parts":[{"text":"   "}]}]}`), "grok-4")
 	require.NoError(t, err)

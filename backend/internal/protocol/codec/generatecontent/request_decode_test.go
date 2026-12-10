@@ -239,6 +239,18 @@ func TestDecodeRequestProtobufSnakeCaseAndExplicitCallNamelessResponse(t *testin
 	require.Equal(t, "call_explicit_2", req.Messages[2].Parts[0].Result.CallID)
 	require.Equal(t, "call_explicit_1", req.Messages[2].Parts[1].Result.CallID)
 
+	// Verify Law Q2 fixed-point round trip when an explicit-ID functionCall pairs
+	// with a nameless functionResponse.
+	explicitToNameless := []byte(`{"contents":[{"role":"model","parts":[{"functionCall":{"id":"c1","name":"fn","args":{}}}]},{"role":"user","parts":[{"functionResponse":{"name":"fn","response":{"ok":true}}}]}]}`)
+	decExplicit, err := DecodeRequest(explicitToNameless)
+	require.NoError(t, err)
+	encExplicit, lossesExplicit, err := EncodeRequest(decExplicit, ir.Dialect{})
+	require.NoError(t, err)
+	require.Empty(t, lossesExplicit)
+	redecExplicit, err := DecodeRequest(encExplicit)
+	require.NoError(t, err)
+	require.Equal(t, decExplicit, redecExplicit)
+
 	// Dual camelCase + snake_case conflicts must fail DecodeRequest cleanly.
 	_, conflictErr := DecodeRequest([]byte(`{"systemInstruction":{"parts":[{"text":"a"}]},"system_instruction":{"parts":[{"text":"b"}]},"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
 	require.ErrorContains(t, conflictErr, "conflicting systemInstruction and system_instruction")
@@ -265,6 +277,7 @@ func FuzzRequestDecode(f *testing.F) {
 	f.Add([]byte(`{"contents":[{"role":"model","parts":[{"functionCall":{"name":"fn","args":{}}}]},{"role":"user","parts":[{"functionResponse":{"name":"fn","response":{"result":"ok"}}}]}]}`))
 	f.Add([]byte(`{"contents":[{"role":"user","parts":[{"0":""}]},{"role":"user","parts":[{"0":""}],"":""}]}`))
 	f.Add([]byte(`{"contents":[{"role":"model","parts":[{"functionCall":{"id":"c1","name":"0","args":{}}}]},{"role":"user","parts":[{"functionResponse":{"id":"c1","name":"0","response":{"0":0}}}]}]}`))
+	f.Add([]byte(`{"contents":[{"role":"model","parts":[{"functionCall":{"id":"c1","name":"fn","args":{}}}]},{"role":"user","parts":[{"functionResponse":{"name":"fn","response":{"ok":true}}}]}]}`))
 	f.Add([]byte(`{"toolConfig":{"functionCallingConfig":{"mode":"ANY","allowedFunctionNames":["0"]}},"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
 	f.Add([]byte(`{"contents":[{"role":"user","parts":[{"":1}]}]}`))
 	f.Add([]byte(`{"contents":[{"role":"model","parts":[{"thought":true}]},{"parts":[{"0":{}}]}]}`))

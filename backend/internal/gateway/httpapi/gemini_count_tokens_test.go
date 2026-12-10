@@ -103,11 +103,12 @@ func TestForwardConvertedGeminiCountTokens_LocalAndUnsupportedPlatforms(t *testi
 	}
 }
 
-// TestForwardConvertedGeminiCountTokens_OpenAIAndAnthropicUpstreams verifies
-// that OpenAI API-key counting queries /v1/responses/input_tokens, OpenAI OAuth
-// scope failures fall back to a positive local totalTokens estimate, and
-// non-Bedrock Anthropic counting converts Gemini input to /v1/messages/count_tokens
-// while returning Google {"totalTokens": N}.
+// TestForwardConvertedGeminiCountTokens_OpenAIAndAnthropicUpstreams exercises
+// converted Gemini countTokens dispatch across OpenAI API-key, OpenAI OAuth,
+// OpenCode, custom-relay, and non-Bedrock Anthropic targets. Official OpenAI
+// and Anthropic counting must translate upstream input_tokens into Google
+// {"totalTokens": N}, while OAuth scope rejections, OpenCode, and custom relays
+// estimate locally and transport/HTTP 5xx errors return failover signals.
 func TestForwardConvertedGeminiCountTokens_OpenAIAndAnthropicUpstreams(t *testing.T) {
 	geminiCountBody := []byte(`{
 		"generateContentRequest": {
@@ -270,6 +271,26 @@ func TestForwardConvertedGeminiCountTokens_OpenAIAndAnthropicUpstreams(t *testin
 		err := ForwardConvertedGeminiCountTokens(context.Background(), cFail, officialOpenAI, geminiCountBody, "gemini-2.5-pro", "gpt-5.4", nil, failAux)
 		var failoverErr *forward.UpstreamFailoverError
 		require.ErrorAs(t, err, &failoverErr)
+		require.Equal(t, capability.PlatformOpenAI, failoverErr.Platform)
 		require.False(t, cFail.Writer.Written())
+
+		// Official OpenAI HTTP 503 failover preserves Platform=openai on UpstreamFailoverError.
+		recHTTPFail := httptest.NewRecorder()
+		cHTTPFail, _ := gin.CreateTestContext(recHTTPFail)
+		cHTTPFail.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-pro:countTokens", nil)
+		httpFailAux := newAuxiliaryFixture(auxiliaryFixtureInputs{
+			transport: &auxiliaryHTTPRecorder{
+				resp: &http.Response{
+					StatusCode: http.StatusServiceUnavailable,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"overloaded"}}`)),
+				},
+			},
+		})
+		err = ForwardConvertedGeminiCountTokens(context.Background(), cHTTPFail, officialOpenAI, geminiCountBody, "gemini-2.5-pro", "gpt-5.4", nil, httpFailAux)
+		var httpFailoverErr *forward.UpstreamFailoverError
+		require.ErrorAs(t, err, &httpFailoverErr)
+		require.Equal(t, capability.PlatformOpenAI, httpFailoverErr.Platform)
+		require.False(t, cHTTPFail.Writer.Written())
 	})
 }

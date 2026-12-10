@@ -667,13 +667,13 @@ func DeriveGeminiCompatPromptCacheKeyBytes(body []byte, mappedModel string) stri
 		}
 		switch key {
 		case "systemInstruction", "system_instruction":
-			if len(sysRaw) == 0 {
+			if len(sysRaw) == 0 && geminiSystemInstructionHasContent(val) {
 				sysRaw = bytes.Clone(val)
 			}
 		case "tools":
 			toolsRaw = bytes.Clone(val)
 		case "toolConfig", "tool_config":
-			if len(toolConfigRaw) == 0 {
+			if len(toolConfigRaw) == 0 && !bytes.Equal(bytes.TrimSpace(val), []byte("null")) {
 				toolConfigRaw = bytes.Clone(val)
 			}
 		case "contents":
@@ -692,7 +692,7 @@ func DeriveGeminiCompatPromptCacheKeyBytes(body []byte, mappedModel string) stri
 				}
 				role, partsVal := extractGeminiTurnRoleAndParts(turnVal)
 				trimmedRole := strings.TrimSpace(role)
-				if (trimmedRole == "" || trimmedRole == "user") && len(partsVal) > 0 {
+				if (trimmedRole == "" || trimmedRole == "user") && geminiPartsArrayHasContent(partsVal) {
 					firstUserParts = partsVal
 					break
 				}
@@ -706,19 +706,91 @@ func DeriveGeminiCompatPromptCacheKeyBytes(body []byte, mappedModel string) stri
 	}
 
 	seedParts := []string{"model=" + strings.TrimSpace(mappedModel)}
-	if len(toolConfigRaw) > 0 && !bytes.Equal(bytes.TrimSpace(toolConfigRaw), []byte("null")) {
+	if len(toolConfigRaw) > 0 {
 		seedParts = append(seedParts, "tool_config="+canonicalCompatSeedValue(toolConfigRaw))
 	}
 	if compatRawArrayNonEmpty(toolsRaw) {
 		seedParts = append(seedParts, "tools="+canonicalCompatSeedValue(toolsRaw))
 	}
-	if len(sysRaw) > 0 && !bytes.Equal(bytes.TrimSpace(sysRaw), []byte("null")) {
+	if len(sysRaw) > 0 {
 		seedParts = append(seedParts, "system="+canonicalCompatSeedValue(sysRaw))
 	}
 	if len(firstUserParts) > 0 {
 		seedParts = append(seedParts, "first_user="+canonicalCompatSeedValue(firstUserParts))
 	}
 	return compatPromptCacheKeyPrefix + upstream.HashSensitiveValueForLog(strings.Join(seedParts, "|"))
+}
+
+// geminiSystemInstructionHasContent reports whether raw holds a non-empty
+// Gemini systemInstruction string or Content object with at least one non-empty part.
+func geminiSystemInstructionHasContent(raw jsontext.Value) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return false
+	}
+	if trimmed[0] == '"' {
+		var s string
+		return jsonv2.Unmarshal(trimmed, &s, jsontext.AllowInvalidUTF8(true)) == nil && strings.TrimSpace(s) != ""
+	}
+	_, parts := extractGeminiTurnRoleAndParts(trimmed)
+	return geminiPartsArrayHasContent(parts)
+}
+
+// geminiPartsArrayHasContent reports whether partsRaw is a JSON array
+// containing at least one part object with non-empty text or non-text media/tool data.
+func geminiPartsArrayHasContent(partsRaw jsontext.Value) bool {
+	if len(partsRaw) == 0 {
+		return false
+	}
+	dec := jsontext.NewDecoder(bytes.NewReader(partsRaw), jsontext.AllowInvalidUTF8(true))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '[' {
+		return false
+	}
+	for dec.PeekKind() != ']' {
+		partVal, err := dec.ReadValue()
+		if err != nil {
+			return false
+		}
+		if geminiSinglePartHasContent(partVal) {
+			return true
+		}
+	}
+	return false
+}
+
+// geminiSinglePartHasContent reports whether rawPart is a JSON object carrying
+// either a non-empty text string or at least one non-null media/tool member.
+func geminiSinglePartHasContent(rawPart jsontext.Value) bool {
+	dec := jsontext.NewDecoder(bytes.NewReader(rawPart), jsontext.AllowInvalidUTF8(true))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '{' {
+		return false
+	}
+	for dec.PeekKind() != '}' {
+		kTok, err := dec.ReadToken()
+		if err != nil {
+			return false
+		}
+		k := kTok.String()
+		val, err := dec.ReadValue()
+		if err != nil {
+			return false
+		}
+		trimmed := bytes.TrimSpace(val)
+		if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+			continue
+		}
+		if k == "text" {
+			var txt string
+			if jsonv2.Unmarshal(trimmed, &txt, jsontext.AllowInvalidUTF8(true)) == nil && txt != "" {
+				return true
+			}
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 // extractGeminiTurnRoleAndParts extracts the optional role string and parts

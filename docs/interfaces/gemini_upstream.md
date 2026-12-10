@@ -38,7 +38,7 @@ Gemini 正式支持三类提供商（其余通用导入类型无正式转发实�
 
 - 原生路由与目录：Gemini SDK/CLI 使用 `/v1beta/models`、`/v1beta/models/{model}` 与 `{model}:{action}`，按 Google 规范处理。前两个 GET 资源由分组可请求目录过滤生成（仅保留 Gemini 协议模型并补本地元数据），不向上游拉取目录。
 - 原生入口与出站转换：POST 动作（`generateContent`、`streamGenerateContent`、`countTokens`）受分组 `gemini_generate_content` 协议开关控制，GET 模型列表不受影响（见[统一协议能力](protocol_capabilities.md#group_protocol_routes)）；强制平台路径与复合 Key 分别校验分组权限和模型范围。候选提供商走原生 `gemini_generate_content` 时先经 `PrepareNativeReplay` 解封或剥离历史 `trc1:` 信封；解析为 Responses、Chat、Messages 或 Qoder 目标协议时，网关从 URL 注入客户端模型与流式模式并走对应合并转换通道，未提交错误返回 Google JSON 错误，已提交流返回 data-only Google SSE 错误。
-- 跨协议 `:countTokens`：请求体若包含 `generateContentRequest` 外壳先解包并剔除内嵌 `model` 字段。目标为 Anthropic（非 Bedrock）或 OpenAI 时调用对应上游计数接口（OpenAI OAuth 缺少计数权限时回退本地估算）；目标为 Grok、Kimi、Zhipu、DeepSeek、MiniMax 或非 Gemini OpenCode 时执行本地估算；目标为 Bedrock 或 Qoder 时返回 Google `404 NOT_FOUND`。所有计数响应统一返回 `{"totalTokens": N}` 且不产生计费结算记录。
+- 跨协议 `:countTokens`：请求体若包含 `generateContentRequest` 或 `generate_content_request` 外壳先解包并剔除内嵌 `model` 字段。目标为 Anthropic（非 Bedrock）或官方 OpenAI 地址时调用对应上游计数接口（OpenAI OAuth 缺少计数权限时回退本地估算）；目标为自定义 `base_url` 的 OpenAI 中转、OpenCode、Grok、Kimi、Zhipu、DeepSeek 或 MiniMax 时执行本地估算；目标为 Bedrock 或 Qoder 时返回 Google `404 NOT_FOUND`。所有计数响应统一返回 `{"totalTokens": N}` 且不产生计费结算记录。
 - 入站兼容转换：Messages、Responses 与 Chat（含带顶层 `input` 的 Cursor 请求）统一经 `protocol/convert` 单跳编码为 Gemini 请求并由合并读取器转回原协议；`/v1/messages/count_tokens` 清空重放方案与占位签名后包装为 `countTokens` 请求。
 - Responses 转换细节：支持非流式与 SSE，保留模型、reasoning、工具调用、usage、结束原因与首 Token 指标；仅发心跳失败可换号，产出非心跳协议数据后按 SSE 协议报错结束，不换号也不追加普通 JSON。
 - 传输与重试边界：API Key、OAuth 与 Vertex Service Account 在认证头、base URL、project/location 与错误结构上的差异在转换后保持保留。每次 failover 重选提供商并重建载荷；真实协议输出关闭重试窗口，排队与空闲心跳不关闭。

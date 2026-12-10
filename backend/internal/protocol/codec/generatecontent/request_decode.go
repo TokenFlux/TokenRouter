@@ -702,9 +702,10 @@ func decodeFunctionResponsePart(
 	}
 
 	var fallbackTool ir.ToolRef
-	// Populate Result.Tool directly so orphan functionResponse parts retain their
-	// declared Gemini function name while ir.Link still overwrites matched calls.
-	if !matchedPending {
+	// Leave Result.Tool empty only for nameless gemcall_ pairs (whose re-encoded
+	// functionResponse omits wire "id"), while explicit-ID and orphan responses
+	// populate Result.Tool directly so Law Q2 round-trips reach a fixed point.
+	if !matchedPending || !strings.HasPrefix(callID, namelessCallIDPrefix) {
 		fallbackTool = ir.ToolRef{Kind: ir.ToolFunction, Name: fr.Name}
 	}
 
@@ -1367,11 +1368,14 @@ func cloneInt64Ptr(p *int64) *int64 {
 }
 
 // reserveExplicitFunctionResponseIDs pre-marks pending model calls matched by
-// explicit functionResponse.id fields in rawParts so earlier nameless
-// functionResponse parts in the same user turn cannot steal those call IDs.
+// explicit functionResponse.id fields in rawParts in place. Reserving explicit
+// IDs first prevents earlier nameless functionResponse parts in the same user
+// turn from claiming call IDs owned by later explicit responses.
 func reserveExplicitFunctionResponseIDs(rawParts []jsontext.Value, pending []pendingModelCall) {
 	for _, rawPart := range rawParts {
 		var wp wirePart
+		// Defer malformed JSON or conflicting alias errors to the main sequential
+		// decodeContentPart loop so failures report their exact contents[i].parts[j] index.
 		if unmarshalJSONObject(bytes.TrimSpace(rawPart), &wp) != nil {
 			continue
 		}
@@ -1446,7 +1450,8 @@ func consumeTypedSnakeAlias[T any](
 
 // normalizeInboundRequestSnakeAliases promotes top-level Protobuf JSON
 // snake_case fields (system_instruction, tool_config, generation_config) from
-// raw.Unknown onto their modeled fields and rejects camelCase/snake_case conflicts.
+// raw.Unknown onto raw in place. Setting both camelCase and snake_case spellings
+// for the same field returns a conflict error.
 func normalizeInboundRequestSnakeAliases(raw *wireInboundRequest) error {
 	if len(raw.Unknown) == 0 {
 		return nil
@@ -1462,7 +1467,8 @@ func normalizeInboundRequestSnakeAliases(raw *wireInboundRequest) error {
 
 // normalizePartSnakeAliases promotes part-level and nested media Protobuf JSON
 // snake_case fields (thought_signature, inline_data, file_data, function_call,
-// function_response, mime_type, file_uri) onto wp and rejects dual-case conflicts.
+// function_response, mime_type, file_uri) onto wp in place. Dual-case conflicts
+// or invalid snake_case value types return an error before union-branch checks run.
 func normalizePartSnakeAliases(wp *wirePart) error {
 	if len(wp.Unknown) > 0 {
 		if err := consumeTypedSnakeAlias(wp.Unknown, "thought_signature", "thoughtSignature", wp.ThoughtSignature != "", &wp.ThoughtSignature); err != nil {
@@ -1498,8 +1504,9 @@ func normalizePartSnakeAliases(wp *wirePart) error {
 }
 
 // normalizeToolEntrySnakeAliases promotes snake_case tool entry fields
-// (function_declarations, code_execution, url_context) onto entry and rejects
-// mixed googleSearch/google_search or camelCase/snake_case duplicates.
+// (function_declarations, code_execution, url_context) from entry.Unknown onto
+// entry in place. Mixed googleSearch/google_search or camelCase/snake_case
+// duplicates return a conflict error.
 func normalizeToolEntrySnakeAliases(entry *wireToolEntry) error {
 	if len(entry.GoogleSearch) > 0 && len(entry.GoogleSearchSnake) > 0 {
 		return errors.New("conflicting googleSearch and google_search fields")
@@ -1517,13 +1524,15 @@ func normalizeToolEntrySnakeAliases(entry *wireToolEntry) error {
 }
 
 // normalizeFunctionDeclSnakeAliases promotes parameters_json_schema from
-// decl.Unknown onto decl.ParametersJSONSchema when present.
+// decl.Unknown onto decl.ParametersJSONSchema in place. Providing both
+// parametersJsonSchema and parameters_json_schema returns a conflict error.
 func normalizeFunctionDeclSnakeAliases(decl *wireFunctionDeclaration) error {
 	return consumeRawSnakeAlias(decl.Unknown, "parameters_json_schema", "parametersJsonSchema", &decl.ParametersJSONSchema)
 }
 
 // normalizeToolConfigSnakeAliases promotes function_calling_config and
-// include_server_side_tool_invocations from tc.Unknown onto tc.
+// include_server_side_tool_invocations from tc.Unknown onto tc in place.
+// Conflicting camelCase/snake_case fields or non-boolean flags return an error.
 func normalizeToolConfigSnakeAliases(tc *wireToolConfig) error {
 	if len(tc.Unknown) == 0 {
 		return nil
@@ -1541,14 +1550,16 @@ func normalizeToolConfigSnakeAliases(tc *wireToolConfig) error {
 }
 
 // normalizeFunctionCallingConfigSnakeAliases promotes allowed_function_names
-// from fcc.Unknown onto fcc.AllowedFunctionNames when present.
+// from fcc.Unknown onto fcc.AllowedFunctionNames in place. Dual-case conflicts
+// or non-array values return an error.
 func normalizeFunctionCallingConfigSnakeAliases(fcc *wireFunctionCallingConfig) error {
 	return consumeTypedSnakeAlias(fcc.Unknown, "allowed_function_names", "allowedFunctionNames", fcc.AllowedFunctionNames != nil, &fcc.AllowedFunctionNames)
 }
 
 // normalizeGenerationConfigSnakeAliases promotes Protobuf JSON snake_case
 // generationConfig fields (sampling, output limits, structured output schemas,
-// and thinking_config) from gc.Unknown onto gc and rejects dual-case conflicts.
+// and thinking_config) from gc.Unknown onto gc in place. Conflicting camelCase
+// and snake_case spellings or invalid scalar types return an error.
 func normalizeGenerationConfigSnakeAliases(gc *wireGenerationConfig) error {
 	if len(gc.Unknown) == 0 {
 		return nil
@@ -1587,7 +1598,8 @@ func normalizeGenerationConfigSnakeAliases(gc *wireGenerationConfig) error {
 }
 
 // normalizeThinkingConfigSnakeAliases promotes thinking_budget, thinking_level,
-// and include_thoughts from tc.Unknown onto tc and rejects dual-case conflicts.
+// and include_thoughts from tc.Unknown onto tc in place. Setting both camelCase
+// and snake_case variants or supplying invalid types returns an error.
 func normalizeThinkingConfigSnakeAliases(tc *wireThinkingConfig) error {
 	if len(tc.Unknown) == 0 {
 		return nil

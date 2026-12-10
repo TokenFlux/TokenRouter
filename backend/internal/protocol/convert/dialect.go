@@ -545,10 +545,11 @@ func injectGeminiToChatDefaults(req *ir.Request, dialect Dialect) error {
 }
 
 // applyGeminiToResponsesReasoningDefaults maps Gemini thinkingConfig disabled
-// budgets, positive token budgets, and thinkingLevel controls onto OpenAI
-// Responses effort and summary fields. Disabled thinking clears Summary and
-// consults dialect.Reasoning for a supported disable effort, while active
-// non-empty efforts populate Summary="auto" when omitted.
+// budgets, positive token budgets, includeThoughts-only configs, and
+// thinkingLevel controls onto OpenAI Responses effort and summary fields.
+// Disabled or unsupported target reasoning clears Summary so non-reasoning
+// Responses models omit the reasoning object completely, while active efforts
+// populate Summary="auto" when omitted.
 func applyGeminiToResponsesReasoningDefaults(req *ir.Request, dialect Dialect) {
 	if req == nil || req.Reasoning == nil {
 		return
@@ -563,10 +564,17 @@ func applyGeminiToResponsesReasoningDefaults(req *ir.Request, dialect Dialect) {
 		req.Reasoning.Summary = ""
 		return
 	}
-	if !dialect.StripEffort {
+	if effort == "" {
+		req.Reasoning.Effort = ""
+		req.Reasoning.Summary = ""
+		return
+	}
+	if dialect.StripEffort {
+		req.Reasoning.Effort = ""
+	} else {
 		req.Reasoning.Effort = effort
 	}
-	if strings.TrimSpace(req.Reasoning.Effort) != "" && req.Reasoning.Summary == "" {
+	if req.Reasoning.Summary == "" {
 		req.Reasoning.Summary = "auto"
 	}
 }
@@ -574,9 +582,9 @@ func applyGeminiToResponsesReasoningDefaults(req *ir.Request, dialect Dialect) {
 // resolveGeminiToOpenAIEffort translates a decoded Gemini ReasoningConfig into
 // an OpenAI-compatible effort tier and reports whether thinking was explicitly
 // disabled. Zero budgets and disabled modes delegate to
-// resolveDisabledThinkingEffort, dynamic -1 budgets select "medium", and
-// positive budgets without an explicit thinkingLevel map onto low, medium, or
-// high before clamping against known target model effort lists.
+// resolveDisabledThinkingEffort, dynamic -1 budgets or includeThoughts-only
+// enabled modes select "medium", and positive budgets without thinkingLevel map
+// onto low, medium, or high before clamping against known target model efforts.
 func resolveGeminiToOpenAIEffort(rc *ir.ReasoningConfig, caps ReasoningCapabilities) (string, bool) {
 	if isMessagesThinkingDisabled(rc) {
 		return resolveDisabledThinkingEffort(caps), true
@@ -600,6 +608,9 @@ func resolveGeminiToOpenAIEffort(rc *ir.ReasoningConfig, caps ReasoningCapabilit
 			effort = "high"
 		}
 	}
+	if effort == "" && (rc.Mode == "enabled" || rc.Mode == "adaptive") {
+		effort = "medium"
+	}
 	if effort == "" {
 		return "", false
 	}
@@ -614,7 +625,8 @@ func resolveGeminiToOpenAIEffort(rc *ir.ReasoningConfig, caps ReasoningCapabilit
 
 // selectSupportedOpenAIEffort chooses desired when present in supported, or
 // selects the nearest active effort rank ("minimal" through "max") declared in
-// supported without falling back to disabled "none".
+// supported without falling back to disabled "none". Lists containing no
+// recognized active effort rank return "".
 func selectSupportedOpenAIEffort(desired string, supported []string) string {
 	if norm := protocol.NormalizeReasoningEffort(desired); norm != "" {
 		desired = norm

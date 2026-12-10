@@ -257,6 +257,7 @@ func forwardGeminiCountViaOpenAI(
 			if decision.ShouldFailover(gatewayadapter.ExecutionErrorPolicy(target), resp.StatusCode, defaultFailover) {
 				return &forward.UpstreamFailoverError{
 					StatusCode:              resp.StatusCode,
+					Platform:                target.Record.Platform,
 					ResponseBody:            respBody,
 					ResponseHeaders:         resp.Header.Clone(),
 					RetryableOnSameProvider: decision.RetryableOnSameProvider(gatewayadapter.ExecutionErrorPolicy(target), resp.StatusCode),

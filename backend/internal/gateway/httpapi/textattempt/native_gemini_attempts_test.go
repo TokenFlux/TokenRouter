@@ -605,10 +605,11 @@ func TestNativeGeminiAttemptBridge_MixedGroupFailoverPreservesImmutableBodyAndUn
 	require.Contains(t, string(gotNativeBody), "9007199254740993", "native Gemini fallback must preserve exact 64-bit integer arguments")
 }
 
-// TestNativeGeminiAttemptBridge_ConvertedGenerateAndCountTokens verifies that
-// converted generateContent dispatches ForwardGeminiConverted with a billable
-// result while converted countTokens dispatches ForwardConvertedGeminiCountTokens
-// without producing a billable result.
+// TestNativeGeminiAttemptBridge_ConvertedGenerateAndCountTokens exercises
+// converted generateContent and countTokens execution through
+// nativeGeminiAttemptBridge. Generation attempts must dispatch
+// ForwardGeminiConverted with a billable result, while converted countTokens
+// must dispatch ForwardConvertedGeminiCountTokens without submitting billing records.
 func TestNativeGeminiAttemptBridge_ConvertedGenerateAndCountTokens(t *testing.T) {
 	groupID := int64(88)
 	anthropicProv := gatewayprovider.NewExecutionProvider(&provider.Record{
@@ -793,5 +794,54 @@ func TestNativeGeminiAttemptBridge_ConvertedGenerateAndCountTokens(t *testing.T)
 		bridge.OtherFailure(out.Err)
 		require.Contains(t, rec.Body.String(), "data: {")
 		require.Contains(t, rec.Body.String(), `"Upstream request failed"`)
+	})
+
+	t.Run("cleanNativeSignatures_latches_across_same_provider_retry_and_antigravity_claude_strips_bare_signatures", func(t *testing.T) {
+		agClaudeProv := gatewayprovider.NewExecutionProvider(&provider.Record{
+			ID:       404,
+			Platform: capability.PlatformAntigravity,
+			Type:     "oauth",
+		})
+		runtime := New(Bindings{
+			Selection: SelectionPorts{
+				SelectProvider: func(_ context.Context, _ *int64, _, _ string, _ map[int64]struct{}) (*gatewayprovider.SelectionResult, error) {
+					return &gatewayprovider.SelectionResult{Provider: agClaudeProv}, nil
+				},
+			},
+		})
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/claude-sonnet-4-5:generateContent", nil)
+
+		bareBody := []byte(`{"generationConfig":{"thinkingConfig":{"thinkingBudget":1024}},"contents":[{"role":"model","parts":[{"text":"plan","thought":true,"thoughtSignature":"bare_gem_sig"},{"functionCall":{"name":"fn","args":{}},"thoughtSignature":"bare_call_sig"}]}]}`)
+		bridge := &nativeGeminiAttemptBridge{
+			messageAttemptBridge: messageAttemptBridge{
+				fixed:      runtime.dependencies,
+				c:          c,
+				apiKey:     &apikey.APIKey{ID: 55, GroupID: &groupID},
+				reqModel:   "claude-sonnet-4-5",
+				sessionKey: "gemini:sticky_1",
+				body:       bareBody,
+				reqLog:     zap.NewNop(),
+			},
+			modelName:      "claude-sonnet-4-5",
+			action:         "generateContent",
+			signatureState: requeststate.GeminiSignatureState{BoundProviderID: 101},
+		}
+
+		// First selection switches from provider 101 -> 404; second selection retries same provider 404.
+		_, err := bridge.Select(nil)
+		require.NoError(t, err)
+		require.True(t, bridge.cleanNativeSignatures)
+		_, err = bridge.Select(nil)
+		require.NoError(t, err)
+		require.True(t, bridge.cleanNativeSignatures, "same-provider retry must retain bare-signature cleanup latch")
+
+		prepared, err := bridge.prepareNativeAttemptBody(c.Request.Context(), agClaudeProv)
+		require.NoError(t, err)
+		require.NotContains(t, string(prepared), "bare_gem_sig")
+		require.NotContains(t, string(prepared), "bare_call_sig")
+		require.NotContains(t, string(prepared), "skip_thought_signature_validator")
+		require.NotContains(t, string(prepared), "thinkingConfig")
 	})
 }

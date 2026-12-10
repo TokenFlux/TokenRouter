@@ -206,9 +206,12 @@ func (e *UnifiedTextExecutor) GenerateContent(
 		result, failure = e.native(ctx, c, target, body, protocol.ProtocolGeminiGenerateContent)
 	}
 	if result != nil && defaultMapped != "" {
-		// Align result.Model with the group-mapped model across converted Gemini
-		// targets so UsageLog.Model and settlement billing match preflight pricing
-		// while wire responses continue echoing clientModel in modelVersion.
+		// Preserve provider-mapped OpenAI billing identity before setting
+		// result.Model to defaultMapped so UsageLog.Model and settlement billing
+		// match ResolveTextModelPricing while wire responses echo clientModel.
+		if strings.TrimSpace(result.BillingModel) == "" && target != nil && target.View().IsOpenAICompatible() {
+			result.BillingModel, _ = gatewayadapter.ExecutionModelPolicy(target).WithContext(ctx).ForwardMappedModels(defaultMapped, false)
+		}
 		result.Model = defaultMapped
 	}
 	return result, failure

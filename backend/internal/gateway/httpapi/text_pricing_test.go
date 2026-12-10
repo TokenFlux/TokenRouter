@@ -631,3 +631,85 @@ func TestCompositeAndOrdinaryKeyPricingPreflightAndBillingConsistency(t *testing
 		})
 	}
 }
+
+// TestUnifiedTextExecutorGenerateContent_IgnoresBodyModelAndAlignsProviderMappedBilling
+// exercises converted Gemini GenerateContent execution when the request body
+// carries a stray top-level model field and the group relies on provider-level
+// model_mapping without custom PricingConfig. Preflight pricing, wire
+// modelVersion, result.Model, and OpenAIUsageBillingModel settlement must all
+// honor the URL and provider-mapped models rather than the stray body field.
+func TestUnifiedTextExecutorGenerateContent_IgnoresBodyModelAndAlignsProviderMappedBilling(t *testing.T) {
+	calculator := testkit.Calculator(nil, map[string]*pricing.ModelPricing{
+		"gpt-5.4": {InputPricePerToken: 1e-6, OutputPricePerToken: 2e-6},
+	})
+	prices := &admission.ModelPricing{Resolver: testkit.ResolverWithCards(t, calculator, nil)}
+	groupID := int64(99)
+	key := &apikey.APIKey{ID: 7, GroupID: &groupID}
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-alias:generateContent", nil)
+
+	mapping := routing.GroupMappingResult{
+		MappedModel: "gemini-alias",
+		Mapped:      false,
+	}
+	ctx := requeststate.WithClientProtocol(c.Request.Context(), protocol.ProtocolGeminiGenerateContent)
+	ctx = requeststate.WithRoutePlan(ctx, routing.Plan(routing.PlanInput{
+		GroupID:        &groupID,
+		ClientProtocol: protocol.ProtocolGeminiGenerateContent,
+		RequestedModel: "gemini-alias",
+		GroupMapping:   mapping,
+	}))
+	c.Request = c.Request.WithContext(ctx)
+	c.Set("gateway_effective_key", key)
+
+	completedJSON := `{"id":"resp-gem-1","object":"response","status":"completed","model":"gpt-5.4","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"pong"}]}],"usage":{"input_tokens":100,"output_tokens":50}}`
+	upstreamSSE := "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp-gem-1\",\"object\":\"response\",\"status\":\"in_progress\",\"model\":\"gpt-5.4\"}}\n\n" +
+		"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"pong\"}\n\n" +
+		"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":" + completedJSON + "}\n\n"
+	transport := &auxiliaryHTTPRecorder{
+		resp: &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			Body:       io.NopCloser(strings.NewReader(upstreamSSE)),
+		},
+	}
+	executor := &UnifiedTextExecutor{
+		Pricing: prices,
+		OpenAI:  newResponsesFixture(responsesFixtureInputs{transport: transport}),
+	}
+	target := gatewayprovider.NewExecutionProvider(&provider.Record{
+		ID:       3991,
+		Platform: provider.PlatformOpenAI,
+		Type:     "apikey",
+		Credentials: map[string]any{
+			"api_key":                     "test-key",
+			provider.UpstreamProtocolsKey: []string{"openai_responses"},
+			"model_mapping":               map[string]any{"gemini-alias": "gpt-5.4"},
+			"model_whitelist":             []string{"gpt-5.4"},
+		},
+	})
+
+	// Stray "model":"unpriced-bogus-model" in the JSON body must not cause checkPricing to reject or misbill.
+	body := []byte(`{"model":"unpriced-bogus-model","contents":[{"role":"user","parts":[{"text":"ping"}]}]}`)
+	result, err := executor.GenerateContent(ctx, c, target, body, "", "gemini-alias", "gemini-alias", false)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	require.Equal(t, "gpt-5.4", gjson.GetBytes(transport.lastBody, "model").String())
+	require.Equal(t, "gemini-alias", gjson.GetBytes(recorder.Body.Bytes(), "modelVersion").String())
+	require.Equal(t, "gemini-alias", result.Model)
+
+	preflightModel, _, err := ResolveTextModelPricing(ctx, prices, key, target, "gemini-alias", "gemini-alias", nil, protocol.ProtocolGeminiGenerateContent)
+	require.NoError(t, err)
+	finalBillingModel := completion.OpenAIUsageBillingModel(
+		&completion.Result{
+			Model:         result.Model,
+			BillingModel:  result.BillingModel,
+			UpstreamModel: result.UpstreamModel,
+		},
+		mapping.ToUsageFields("gemini-alias", result.UpstreamModel),
+	)
+	require.Equal(t, "gpt-5.4", preflightModel)
+	require.Equal(t, preflightModel, finalBillingModel)
+}

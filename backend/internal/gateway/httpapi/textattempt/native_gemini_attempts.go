@@ -92,7 +92,6 @@ func (b *nativeGeminiAttemptBridge) Select(excluded map[int64]struct{}) (textflo
 	}
 	b.provider = b.selection.Provider
 	b.reportedFailureProviderID = 0
-	b.cleanNativeSignatures = false
 	gatewayhttp.SetOpsSelectedProvider(b.c, b.provider.Record.RoutingSnapshot())
 	if b.sessionKey != "" && b.binding().trackSession != nil {
 		b.binding().trackSession(b.sessionAttempts, b.provider, b.sessionKey)
@@ -102,8 +101,8 @@ func (b *nativeGeminiAttemptBridge) Select(excluded map[int64]struct{}) (textflo
 		bareSigBody = b.body
 	}
 	change := b.signatureState.Select(b.provider.Record.ID, b.sessionKey != "", bareSigBody)
-	// Latch bare-signature cleanup only for this attempt when non-trc1 native
-	// signatures are present, leaving b.body and trc1 envelopes untouched.
+	// Latch bare-signature cleanup across retries once signatureState invalidates
+	// bare native signatures so b.body and trc1 envelopes stay immutable.
 	if change.Clean && len(bareSigBody) > 0 {
 		b.cleanNativeSignatures = true
 		if change.Missing {
@@ -399,10 +398,14 @@ func (b *nativeGeminiAttemptBridge) prepareNativeAttemptBody(
 	isAntigravityClaude := isAntigravity && strings.HasPrefix(antigravityModel, "claude-")
 	isAntigravityGemini := isAntigravity && strings.HasPrefix(antigravityModel, "gemini-")
 
-	if b.cleanNativeSignatures && !isAntigravityClaude && b.action != "countTokens" {
+	if b.cleanNativeSignatures && b.action != "countTokens" {
+		placeholder := protocolgemini.DummyThoughtSignature
+		if isAntigravityClaude {
+			placeholder = ""
+		}
 		attemptBody = protocolgemini.CleanBareThoughtSignatures(
 			attemptBody,
-			protocolgemini.DummyThoughtSignature,
+			placeholder,
 			ir.CarrierPrefix,
 		)
 	}
@@ -833,17 +836,13 @@ func (b *nativeGeminiAttemptBridge) Success() {
 }
 
 // convertedPromptCacheKey derives a bounded, tenant-isolated prompt-cache key
-// (<= 20 ASCII bytes) for converted OpenAI or Grok attempts from stable
-// digest-matched conversation UUIDs or explicit Gemini CLI directory hashes,
-// returning "" when b.sessionKey is a per-turn whole-body hash so downstream
-// converters derive an opening-prefix cache key instead.
+// (<= 20 ASCII bytes) for converted OpenAI or Grok attempts from explicit
+// Gemini CLI temporary-directory session hashes. Non-CLI requests return "" so
+// downstream converters derive a deterministic opening-prefix cache key across turns.
 func (b *nativeGeminiAttemptBridge) convertedPromptCacheKey() string {
 	var apiKeyID int64
 	if b.apiKey != nil {
 		apiKeyID = b.apiKey.ID
-	}
-	if b.geminiSessionUUID != "" {
-		return "gem_" + upstream.IsolateSessionID(apiKeyID, b.geminiPrefixHash+":"+b.geminiSessionUUID)
 	}
 	if b.sessionKey != "" && gatewayhttp.GeminiCLITmpDirRegex.Match(b.body) {
 		return "gem_" + upstream.IsolateSessionID(apiKeyID, b.sessionKey)

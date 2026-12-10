@@ -255,6 +255,8 @@ func UnwrapGeminiCountTokensBody(body []byte) ([]byte, error) {
 		var members []rawMember
 		var wrapped jsontext.Value
 		var hasWrapped bool
+		var seenWrapperKey bool
+		var wrappedKey string
 		for dec.PeekKind() != '}' {
 			kTok, kErr := dec.ReadToken()
 			if kErr != nil {
@@ -273,7 +275,12 @@ func UnwrapGeminiCountTokensBody(body []byte) ([]byte, error) {
 			if cErr != nil {
 				return nil, nil, false, cErr
 			}
-			if key == "generateContentRequest" {
+			if key == "generateContentRequest" || key == "generate_content_request" {
+				if seenWrapperKey {
+					return nil, nil, false, errors.New("conflicting generateContentRequest and generate_content_request fields")
+				}
+				seenWrapperKey = true
+				wrappedKey = key
 				if !bytes.Equal(bytes.TrimSpace(compacted), []byte("null")) {
 					wrapped = compacted
 					hasWrapped = true
@@ -294,6 +301,9 @@ func UnwrapGeminiCountTokensBody(body []byte) ([]byte, error) {
 			}
 			return nil, nil, false, err
 		}
+		if hasWrapped && (len(wrapped) == 0 || wrapped[0] != '{') {
+			return nil, nil, false, fmt.Errorf("%s must be a JSON object", wrappedKey)
+		}
 		return members, wrapped, hasWrapped, nil
 	}
 
@@ -302,9 +312,6 @@ func UnwrapGeminiCountTokensBody(body []byte) ([]byte, error) {
 		return nil, err
 	}
 	if hasWrapped {
-		if len(wrapped) == 0 || wrapped[0] != '{' {
-			return nil, errors.New("generateContentRequest must be a JSON object")
-		}
 		members, _, _, err = readObjectMembers(wrapped)
 		if err != nil {
 			return nil, err

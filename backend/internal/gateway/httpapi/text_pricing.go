@@ -152,8 +152,13 @@ func CheckChatCostGuard(ctx context.Context, guard *admission.ChatCostGuard, req
 // rejections write local protocol errors and mark the request locally limited.
 func (e *UnifiedTextExecutor) checkPricing(c *gin.Context, target *gatewayprovider.ExecutionProvider, body []byte, source protocol.ProtocolID) error {
 	reqCtx := c.Request.Context()
-	requested := strings.TrimSpace(gjson.GetBytes(body, "model").String())
-	mapped := requested
+	var requested, mapped string
+	// Gemini GenerateContent routes carry their client and group-mapped models
+	// out of band from the URL action path rather than a top-level JSON model member.
+	if source != protocol.ProtocolGeminiGenerateContent {
+		requested = strings.TrimSpace(gjson.GetBytes(body, "model").String())
+		mapped = requested
+	}
 	if requested == "" {
 		requested = requeststate.ClientModelFromContext(reqCtx)
 		mapped = requeststate.MappedModelFromContext(reqCtx)

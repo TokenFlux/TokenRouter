@@ -24,13 +24,13 @@ import (
 )
 
 // response_converted.go reads streaming and buffered Qoder COSY SSE responses
-// through convert.Exchange for Anthropic Messages, OpenAI Responses, and OpenAI
-// Chat Completions while preserving raw billing usage extraction, pre-conversion
-// upstream model observation, wrapped APIError classification, and pre-semantic
-// failover staging. Flushing a leading non-semantic frame such as message_start,
-// response.created, or an opening assistant role chunk before model content
-// arrives would close outer provider failover prematurely if the next frame
-// carries a retryable upstream error.
+// through convert.Exchange for Anthropic Messages, OpenAI Responses, OpenAI
+// Chat Completions, and Gemini GenerateContent while preserving raw billing
+// usage extraction, pre-conversion upstream model observation, wrapped APIError
+// classification, and pre-semantic failover staging. Flushing a leading
+// non-semantic frame such as message_start, response.created, or an opening
+// assistant role chunk before model content arrives would close outer provider
+// failover prematurely if the next frame carries a retryable upstream error.
 //
 // ReadConvertedStreaming holds leading non-semantic client frames in memory
 // until the first Semantic==true frame or normal completion terminal arrives,

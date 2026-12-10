@@ -9,25 +9,37 @@ import (
 )
 
 // signature_cleaner.go repairs missing functionCall thought signatures and
-// replaces stale thoughtSignature values across decoded Gemini requests while
-// preserving arbitrary-precision integer literals via json.Number decoding.
+// replaces or strips stale thoughtSignature values across decoded Gemini
+// requests while preserving arbitrary-precision integer literals via json.Number.
 // Gemini replay signatures belong to the upstream session that produced their
 // history, while strict Gemini models reject unsigned functionCall parts in
-// native or replayed requests. Provider-switch recovery replaces existing bare
-// thoughtSignature fields with a caller-selected placeholder without clobbering
-// gateway trc1 carrier envelopes, and native forwarding fills absent or
-// whitespace-only signatures on camelCase functionCall parts with DummyThoughtSignature.
+// native or replayed requests. Provider-switch recovery replaces bare part-level
+// thoughtSignature and thought_signature fields with a caller-selected
+// placeholder (or strips them and downgrades bare thought blocks when
+// placeholder is empty for Antigravity Claude) without clobbering gateway trc1
+// carrier envelopes or user tool schemas, and native forwarding fills absent
+// signatures on functionCall parts with DummyThoughtSignature.
 //
-// CleanNativeThoughtSignatures and CleanBareThoughtSignatures traverse
-// decoded maps and slices recursively while leaving neighboring "signature"
-// fields untouched. NativeEnsureGeminiFunctionCallThoughtSignatures screens raw
-// bytes for a literal "functionCall" token first so requests without tool calls
-// retain their exact byte slice without generic map decoding.
+// CleanNativeThoughtSignatures traverses decoded maps and slices recursively
+// while leaving neighboring "signature" fields untouched. HasBareThoughtSignature
+// and CleanBareThoughtSignatures restrict inspection to contents[*].parts[*]
+// (including nested generateContentRequest / generate_content_request wrappers)
+// so tool parameter schemas and tool payloads containing a "thoughtSignature"
+// property stay untouched, and NativeEnsureGeminiFunctionCallThoughtSignatures
+// screens raw bytes for functionCall tokens before decoding.
 
-// DummyThoughtSignature is the Gemini compatibility sentinel used to bypass
-// upstream thoughtSignature validation when replaying unsigned or cross-account
-// history parts.
-const DummyThoughtSignature = "skip_thought_signature_validator"
+// These fallback literals supply compatibility placeholders when repairing
+// unsigned tool calls or stripping bare foreign thought blocks on replay.
+const (
+	// DummyThoughtSignature is the Gemini compatibility sentinel used to bypass
+	// upstream thoughtSignature validation when replaying unsigned or cross-account
+	// history parts.
+	DummyThoughtSignature = "skip_thought_signature_validator"
+
+	// bareRemovedThoughtPlaceholder fills a model turn whose parts array becomes
+	// empty after stripping bare foreign thought blocks for Antigravity Claude.
+	bareRemovedThoughtPlaceholder = "(assistant content removed)" // fallback model text preventing empty parts arrays
+)
 
 // CleanNativeThoughtSignatures replaces every exact thoughtSignature field
 // with placeholder in a decoded request while preserving json.Number integer
@@ -62,40 +74,45 @@ func CleanNativeThoughtSignatures(body []byte, placeholder string) []byte {
 	return result
 }
 
-// HasBareThoughtSignature reports whether body contains at least one JSON
-// object member named "thoughtSignature" whose value is not a string starting
-// with skipPrefix. Payloads lacking the literal "thoughtSignature" substring or
-// containing malformed JSON return false without modifying body.
+// HasBareThoughtSignature reports whether body contains at least one Gemini
+// contents[*].parts[*] entry (at top level or inside generateContentRequest /
+// generate_content_request) carrying a non-blank thoughtSignature or
+// thought_signature string that does not start with skipPrefix. Empty or null
+// signatures, tool schemas, malformed JSON, and payloads without signature keys
+// return false, while an empty skipPrefix matches every non-blank signature string.
 func HasBareThoughtSignature(body []byte, skipPrefix string) bool {
-	if !bytes.Contains(body, []byte(`"thoughtSignature"`)) {
+	if !bytes.Contains(body, []byte(`"thoughtSignature"`)) && !bytes.Contains(body, []byte(`"thought_signature"`)) {
 		return false
 	}
-	var data any
-	if err := decodeJSONPreserveNumbers(body, &data); err != nil {
+	var payload map[string]any
+	if err := decodeJSONPreserveNumbers(body, &payload); err != nil {
 		return false
 	}
-	return hasBareThoughtSignatureRecursive(data, skipPrefix)
+	return hasBareThoughtSignatureInRequestMap(payload, skipPrefix)
 }
 
-// CleanBareThoughtSignatures replaces exact thoughtSignature fields with
-// placeholder except for string values starting with skipPrefix (such as
-// gateway "trc1:" continuity envelopes). Payloads with no bare signatures or
-// malformed JSON return body unchanged without re-encoding.
+// CleanBareThoughtSignatures replaces or strips non-blank bare thoughtSignature
+// and thought_signature strings on Gemini contents[*].parts[*] entries except
+// for values starting with non-empty skipPrefix (such as "trc1:" carriers).
+// Non-empty placeholder strings write canonical thoughtSignature replacements,
+// whereas an empty placeholder strips bare signatures, downgrades bare thought
+// blocks to plain text (or drops empty ones), and suppresses thinkingConfig;
+// payloads with no bare part signatures or malformed JSON return body unchanged.
 func CleanBareThoughtSignatures(body []byte, placeholder, skipPrefix string) []byte {
-	if len(body) == 0 || !bytes.Contains(body, []byte(`"thoughtSignature"`)) {
+	if len(body) == 0 ||
+		(!bytes.Contains(body, []byte(`"thoughtSignature"`)) && !bytes.Contains(body, []byte(`"thought_signature"`))) {
 		return body
 	}
-	var data any
-	if err := decodeJSONPreserveNumbers(body, &data); err != nil {
+	var payload map[string]any
+	if err := decodeJSONPreserveNumbers(body, &payload); err != nil {
 		// Keep malformed payloads untouched so downstream parsers report the
 		// original wire syntax failure instead of receiving empty bytes.
 		return body
 	}
-	replaced, changed := replaceBareThoughtSignaturesRecursive(data, placeholder, skipPrefix)
-	if !changed {
+	if !cleanBareThoughtSignaturesInRequestMap(payload, placeholder, skipPrefix) {
 		return body
 	}
-	result, err := json.Marshal(replaced)
+	result, err := json.Marshal(payload)
 	if err != nil {
 		// Fall back to the original slice if re-marshaling fails so optional
 		// replay cleanup never discards an otherwise usable request body.
@@ -106,18 +123,17 @@ func CleanBareThoughtSignatures(body []byte, placeholder, skipPrefix string) []b
 
 // NativeEnsureGeminiFunctionCallThoughtSignatures populates absent or
 // whitespace-only thoughtSignature fields with dummySignature on contents parts
-// carrying a non-nil camelCase functionCall object. Payloads without a literal
-// "functionCall" substring, malformed JSON, or requests where every call part
-// already carries a non-blank signature return body unchanged, while non-map
-// contents or part elements are skipped without aborting sibling turns.
+// carrying a non-nil functionCall or function_call object. Payloads without a
+// functionCall token, malformed JSON, or requests where every call part already
+// carries a non-blank thoughtSignature or thought_signature return body unchanged.
 //
 // Modified payloads decode through UseNumber so 64-bit integer literals inside
 // tool arguments remain exact on re-marshaling; marshaling errors fall back to
 // returning body unchanged.
 func NativeEnsureGeminiFunctionCallThoughtSignatures(dummySignature string, body []byte) []byte {
-	// Skip generic JSON decoding when no literal "functionCall" key appears so
-	// ordinary text requests keep exact wire formatting and integer precision.
-	if !bytes.Contains(body, []byte(`"functionCall"`)) {
+	// Skip generic JSON decoding when no functionCall or function_call key appears
+	// so ordinary text requests keep exact wire formatting and integer precision.
+	if !bytes.Contains(body, []byte(`"functionCall"`)) && !bytes.Contains(body, []byte(`"function_call"`)) {
 		return body
 	}
 
@@ -148,13 +164,21 @@ func NativeEnsureGeminiFunctionCallThoughtSignatures(dummySignature string, body
 			if !ok || pm == nil {
 				continue
 			}
-			if fc, ok := pm["functionCall"].(map[string]any); !ok || fc == nil {
+			fc, hasFC := pm["functionCall"].(map[string]any)
+			if !hasFC || fc == nil {
+				fc, hasFC = pm["function_call"].(map[string]any)
+			}
+			if !hasFC || fc == nil {
 				continue
 			}
 			ts, _ := pm["thoughtSignature"].(string)
+			if strings.TrimSpace(ts) == "" {
+				ts, _ = pm["thought_signature"].(string)
+			}
 			// Fill only missing or whitespace-only signatures on functionCall
 			// parts while keeping existing non-blank upstream signatures intact.
 			if strings.TrimSpace(ts) == "" {
+				delete(pm, "thought_signature")
 				pm["thoughtSignature"] = dummySignature
 				modified = true
 			}
@@ -225,30 +249,55 @@ func decodeJSONPreserveNumbers(body []byte, dst any) error {
 	return nil
 }
 
-// hasBareThoughtSignatureRecursive traverses decoded JSON containers and
-// reports whether any exact "thoughtSignature" entry holds a non-string value
-// or a non-empty string without skipPrefix.
-func hasBareThoughtSignatureRecursive(data any, skipPrefix string) bool {
-	switch v := data.(type) {
-	case map[string]any:
-		for key, value := range v {
-			if key == "thoughtSignature" {
-				s, isStr := value.(string)
-				if !isStr {
-					return true
-				}
-				if s != "" && (skipPrefix == "" || !strings.HasPrefix(s, skipPrefix)) {
-					return true
-				}
+// isBarePartSignatureString reports whether v is a non-blank string that does
+// not start with skipPrefix. Empty, whitespace-only, null, or non-string values
+// return false, while an empty skipPrefix accepts every non-blank signature string.
+func isBarePartSignatureString(v any, skipPrefix string) bool {
+	s, ok := v.(string)
+	if !ok || strings.TrimSpace(s) == "" {
+		return false
+	}
+	return skipPrefix == "" || !strings.HasPrefix(s, skipPrefix)
+}
+
+// hasBareThoughtSignatureInRequestMap checks top-level contents and nested
+// generateContentRequest or generate_content_request envelopes for any part
+// carrying a bare thoughtSignature or thought_signature string.
+func hasBareThoughtSignatureInRequestMap(reqMap map[string]any, skipPrefix string) bool {
+	if len(reqMap) == 0 {
+		return false
+	}
+	if contents, ok := reqMap["contents"].([]any); ok && hasBareThoughtSignatureInContents(contents, skipPrefix) {
+		return true
+	}
+	for _, wrapKey := range []string{"generateContentRequest", "generate_content_request"} {
+		if inner, ok := reqMap[wrapKey].(map[string]any); ok && hasBareThoughtSignatureInRequestMap(inner, skipPrefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasBareThoughtSignatureInContents inspects contents[*].parts[*] maps for a
+// bare thoughtSignature or thought_signature string without descending into
+// nested tool arguments or functionResponse payloads.
+func hasBareThoughtSignatureInContents(contents []any, skipPrefix string) bool {
+	for _, turnAny := range contents {
+		turnMap, ok := turnAny.(map[string]any)
+		if !ok {
+			continue
+		}
+		parts, ok := turnMap["parts"].([]any)
+		if !ok {
+			continue
+		}
+		for _, partAny := range parts {
+			partMap, ok := partAny.(map[string]any)
+			if !ok {
 				continue
 			}
-			if hasBareThoughtSignatureRecursive(value, skipPrefix) {
-				return true
-			}
-		}
-	case []any:
-		for _, item := range v {
-			if hasBareThoughtSignatureRecursive(item, skipPrefix) {
+			if isBarePartSignatureString(partMap["thoughtSignature"], skipPrefix) ||
+				isBarePartSignatureString(partMap["thought_signature"], skipPrefix) {
 				return true
 			}
 		}
@@ -256,39 +305,107 @@ func hasBareThoughtSignatureRecursive(data any, skipPrefix string) bool {
 	return false
 }
 
-// replaceBareThoughtSignaturesRecursive copies decoded JSON containers while
-// replacing non-empty bare thoughtSignature entries that lack skipPrefix with
-// placeholder, reporting whether any entry changed.
-func replaceBareThoughtSignaturesRecursive(data any, placeholder, skipPrefix string) (any, bool) {
-	switch v := data.(type) {
-	case map[string]any:
-		result := make(map[string]any, len(v))
-		changed := false
-		for key, value := range v {
-			if key == "thoughtSignature" {
-				if s, isStr := value.(string); isStr && (s == "" || (skipPrefix != "" && strings.HasPrefix(s, skipPrefix))) {
-					result[key] = value
-					continue
-				}
-				result[key] = placeholder
+// cleanBareThoughtSignaturesInRequestMap mutates contents[*].parts[*] inside
+// reqMap and any nested countTokens request wrapper in place, reporting whether
+// any bare signature was replaced or stripped.
+func cleanBareThoughtSignaturesInRequestMap(reqMap map[string]any, placeholder, skipPrefix string) bool {
+	if len(reqMap) == 0 {
+		return false
+	}
+	changed := false
+	downgradedThinking := false
+	if contents, ok := reqMap["contents"].([]any); ok {
+		cChanged, cDowngraded := cleanBareThoughtSignaturesInContents(contents, placeholder, skipPrefix)
+		changed = changed || cChanged
+		downgradedThinking = downgradedThinking || cDowngraded
+	}
+	if downgradedThinking {
+		stripThinkingConfigInMap(reqMap)
+	}
+	for _, wrapKey := range []string{"generateContentRequest", "generate_content_request"} {
+		if inner, ok := reqMap[wrapKey].(map[string]any); ok {
+			if cleanBareThoughtSignaturesInRequestMap(inner, placeholder, skipPrefix) {
 				changed = true
+			}
+		}
+	}
+	return changed
+}
+
+// cleanBareThoughtSignaturesInContents rewrites bare part signatures across
+// contents in place and reports whether any part changed or any bare thought
+// block was downgraded under an empty placeholder.
+func cleanBareThoughtSignaturesInContents(contents []any, placeholder, skipPrefix string) (bool, bool) {
+	changed := false
+	downgradedThinking := false
+	for _, turnAny := range contents {
+		turnMap, ok := turnAny.(map[string]any)
+		if !ok {
+			continue
+		}
+		parts, ok := turnMap["parts"].([]any)
+		if !ok || len(parts) == 0 {
+			continue
+		}
+		role, _ := turnMap["role"].(string)
+		kept := make([]any, 0, len(parts))
+		turnChanged := false
+		for _, partAny := range parts {
+			partMap, ok := partAny.(map[string]any)
+			if !ok || partMap == nil {
+				kept = append(kept, partAny)
 				continue
 			}
-			child, childChanged := replaceBareThoughtSignaturesRecursive(value, placeholder, skipPrefix)
-			result[key] = child
-			changed = changed || childChanged
+			bareCamel := isBarePartSignatureString(partMap["thoughtSignature"], skipPrefix)
+			bareSnake := isBarePartSignatureString(partMap["thought_signature"], skipPrefix)
+			if !bareCamel && !bareSnake {
+				kept = append(kept, partMap)
+				continue
+			}
+			turnChanged = true
+			if placeholder != "" {
+				delete(partMap, "thought_signature")
+				partMap["thoughtSignature"] = placeholder
+				kept = append(kept, partMap)
+				continue
+			}
+			delete(partMap, "thoughtSignature")
+			delete(partMap, "thought_signature")
+			if isThought, _ := partMap["thought"].(bool); isThought {
+				downgradedThinking = true
+				txt, _ := partMap["text"].(string)
+				if strings.TrimSpace(txt) == "" {
+					continue
+				}
+				delete(partMap, "thought")
+			}
+			kept = append(kept, partMap)
 		}
-		return result, changed
-	case []any:
-		result := make([]any, len(v))
-		changed := false
-		for i, item := range v {
-			child, childChanged := replaceBareThoughtSignaturesRecursive(item, placeholder, skipPrefix)
-			result[i] = child
-			changed = changed || childChanged
+		if !turnChanged {
+			continue
 		}
-		return result, changed
-	default:
-		return v, false
+		changed = true
+		if len(kept) == 0 && role == "model" {
+			kept = []any{map[string]any{"text": bareRemovedThoughtPlaceholder}}
+		}
+		turnMap["parts"] = kept
+	}
+	return changed, downgradedThinking
+}
+
+// stripThinkingConfigInMap removes thinkingConfig and thinking_config from
+// generationConfig or generation_config maps on reqMap, deleting empty outer
+// generation config maps when no sibling settings remain.
+func stripThinkingConfigInMap(reqMap map[string]any) {
+	for _, gcKey := range []string{"generationConfig", "generation_config"} {
+		gcMap, ok := reqMap[gcKey].(map[string]any)
+		if !ok {
+			continue
+		}
+		delete(gcMap, "thinkingConfig")
+		delete(gcMap, "thinking_config")
+		if len(gcMap) == 0 {
+			delete(reqMap, gcKey)
+		}
 	}
 }

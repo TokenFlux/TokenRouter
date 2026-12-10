@@ -502,7 +502,8 @@ func verifyTurn2NativePath(
 // adaptNativeGeminiReplayForTest simulates the native Gemini and Antigravity
 // gateway forwarding steps applied after PrepareNativeReplay: ensuring
 // PlaceholderToken on unsigned step-first functionCall parts and migrating
-// functionDeclarations schemas under SchemaAntigravity.
+// functionDeclarations schemas under SchemaAntigravity. Unchanged payloads
+// return (body, nil), while malformed JSON objects or invalid schemas return an error.
 func adaptNativeGeminiReplayForTest(body []byte, dialect Dialect) ([]byte, error) {
 	rootMembers, err := parseOrderedObject(body)
 	if err != nil {

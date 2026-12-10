@@ -173,7 +173,7 @@ Antigravity 的 `claude-*` 模型使用独立的 `antigravity_claude` 方案，�
 
 客户端携带跨协议历史在后续轮次落入原生透传路径时，由 `convert.PrepareNativeReplay` 在出站前原地处理请求字节：
 
-1. 先用 `bytes.Contains` 短路，再用流式 `jsontext.Decoder` 仅扫描协议令牌路径（Messages assistant 思考块、Responses HTTP 或 WS `response.create` 的 `reasoning.encrypted_content`，以及 Gemini GenerateContent 顶层或 `generateContentRequest` 内的 `contents[*].parts[*].thoughtSignature`）。
+1. 先用 `bytes.Contains` 短路，再用流式 `jsontext.Decoder` 仅扫描协议令牌路径（Messages assistant 思考块、Responses HTTP 或 WS `response.create` 的 `reasoning.encrypted_content`，以及 Gemini GenerateContent 顶层或 `generateContentRequest` / `generate_content_request` 内的 `contents[*].parts[*].thoughtSignature` 与 `thought_signature`）。
 2. 协议令牌路径上不存在合法 `trc1:` 信封时，直接原样返回输入切片，正文字面量 `"trc1:"` 与 `session.update` 等其他 WS 帧保持逐字节不变。
 3. 方案与账号匹配时，原地还原为签发方裸令牌 `d`（`anthropic` 同步写回 `t`），未改动成员与大整数精度原样保留。
 4. 方案或账号不匹配时，按目标原生路径与方言执行下表修复：

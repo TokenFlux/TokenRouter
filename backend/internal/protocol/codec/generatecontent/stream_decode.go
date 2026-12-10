@@ -482,16 +482,19 @@ func (d *StreamDecoder) processSingleStreamPart(
 	}
 }
 
-// processStreamThought appends incremental thought deltas onto an open
-// PartReasoning part or closes the active part before opening a fresh
-// PartReasoning slot. When d.openSig is already populated and wp carries a
-// distinct signature or non-cumulative text, splitting preserves every signature
-// in parity with buffered DecodeResponse (Law S2).
+// processStreamThought appends incremental or cumulative thought chunks onto an
+// open PartReasoning slot or closes the active part before opening a fresh
+// PartReasoning slot. Gemini SSE carries no explicit block delimiters, so once
+// an open thought block receives a non-empty thoughtSignature, subsequent
+// unsigned deltas, empty redacted frames, or distinct signatures split into a
+// new slot. Only cumulative snapshots repeating the identical non-empty
+// signature and extending seenThinking stay in the active block, preserving
+// every signature in parity with buffered DecodeResponse (Law S2).
 func (d *StreamDecoder) processStreamThought(events *[]ir.Event, wp wirePart) error {
 	mustSplit := d.openKind != openThought ||
 		len(d.openUnknown) > 0 ||
 		len(wp.Unknown) > 0 ||
-		(d.openSig != "" && ((wp.ThoughtSignature != "" && wp.ThoughtSignature != d.openSig) || d.openIncremental || !isCumulativeTextContinuation(d.seenThinking, *wp.Text)))
+		shouldSplitSignedStreamPart(d.openSig, wp.ThoughtSignature, d.openIncremental, d.seenThinking, *wp.Text)
 
 	if mustSplit {
 		if err := d.closeCurrentOpenPart(events); err != nil {
@@ -532,15 +535,18 @@ func (d *StreamDecoder) processStreamThought(events *[]ir.Event, wp wirePart) er
 	return nil
 }
 
-// processStreamText appends incremental visible text deltas onto an open
-// PartText part or closes the active part before opening a fresh PartText slot.
-// When d.openSig is already populated and wp carries a distinct signature or
-// non-cumulative text, splitting preserves per-block Part.Token signatures under Law S2.
+// processStreamText appends incremental or cumulative visible text chunks onto
+// an open PartText slot or closes the active part before opening a fresh
+// PartText slot. Because Gemini SSE attaches a block's thoughtSignature to its
+// closing part without explicit block-end frames, any subsequent unsigned delta,
+// empty frame, or distinct signature after d.openSig is populated starts a new
+// PartText block. Cumulative snapshots repeating the same non-empty signature
+// continue the active slot, keeping per-block Part.Token alignment under Law S2.
 func (d *StreamDecoder) processStreamText(events *[]ir.Event, wp wirePart) error {
 	mustSplit := d.openKind != openText ||
 		len(d.openUnknown) > 0 ||
 		len(wp.Unknown) > 0 ||
-		(d.openSig != "" && ((wp.ThoughtSignature != "" && wp.ThoughtSignature != d.openSig) || d.openIncremental || !isCumulativeTextContinuation(d.seenText, *wp.Text)))
+		shouldSplitSignedStreamPart(d.openSig, wp.ThoughtSignature, d.openIncremental, d.seenText, *wp.Text)
 
 	if mustSplit {
 		if err := d.closeCurrentOpenPart(events); err != nil {
@@ -576,6 +582,24 @@ func (d *StreamDecoder) processStreamText(events *[]ir.Event, wp wirePart) error
 		})...)
 	}
 	return nil
+}
+
+// shouldSplitSignedStreamPart reports whether an incoming thought or text part
+// must close an already-signed open block (openSig != "") and open a new slot.
+// Unsigned follow-up deltas, distinct signatures, incremental streams, and
+// empty redacted chunks always split, while non-empty cumulative snapshots
+// repeating openSig continue the open slot.
+func shouldSplitSignedStreamPart(openSig, nextSig string, openIncremental bool, seen []byte, nextText string) bool {
+	if openSig == "" {
+		return false
+	}
+	if nextSig != openSig || openIncremental {
+		return true
+	}
+	if strings.TrimSuffix(nextText, "\u0000") == "" {
+		return true
+	}
+	return !isCumulativeTextContinuation(seen, nextText)
 }
 
 // isCumulativeTextContinuation reports whether incoming continues seen under

@@ -212,8 +212,10 @@ func reconstructGeminiPartsFromSSE(frames []sse.Frame) ([]jsonNode, error) {
 	return merged, nil
 }
 
-// appendCoalescedGeminiPart merges consecutive text or thought-text delta parts
-// while preserving thoughtSignature fields attached to trailing fragments.
+// appendCoalescedGeminiPart merges consecutive unsigned-to-signed text or
+// thought-text delta parts in place on dst while preserving trailing
+// thoughtSignature fields. Once dst's last part carries a non-empty
+// thoughtSignature, subsequent parts append as distinct blocks without merging.
 func appendCoalescedGeminiPart(dst []jsonNode, next jsonNode) []jsonNode {
 	if next.kind != nodeObject || len(dst) == 0 {
 		return append(dst, next)

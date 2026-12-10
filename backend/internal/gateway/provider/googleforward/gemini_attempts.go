@@ -163,9 +163,11 @@ func (s *Gemini) ForwardNative(ctx context.Context, output Output, provider *gat
 	}
 
 	// Supply the protocol/gemini compatibility signature for missing
-	// functionCall history before model attribute preparation, leaving
-	// existing signature values available to platform handling.
-	body = ensureGeminiFunctionCallThoughtSignatures(body)
+	// functionCall history on generation endpoints before model attribute
+	// preparation, skipping countTokens where Google validates raw Base64 bytes.
+	if action != "countTokens" {
+		body = ensureGeminiFunctionCallThoughtSignatures(body)
+	}
 
 	// Resolve the group-mapped model through provider mappings for every
 	// credential type.

@@ -213,7 +213,15 @@ func (e *Executor) executeConverted(
 		return upstream.AttemptResult{}, translateClientRequestError(target.IngressError)
 	}
 
-	rawModel, validObj := ExtractTopLevelModelJSON(input.Body)
+	var rawModel string
+	var validObj bool
+	// Ignore any stray top-level JSON model field on Gemini GenerateContent
+	// requests so URL-routed ResponseModel and MappedModel always govern routing.
+	if input.Protocol == protocol.ProtocolGeminiGenerateContent {
+		_, validObj = ExtractTopLevelModelJSON(input.Body)
+	} else {
+		rawModel, validObj = ExtractTopLevelModelJSON(input.Body)
+	}
 	effectiveModel := rawModel
 	if validObj && effectiveModel == "" {
 		effectiveModel = FirstNonEmptyQoder(strings.TrimSpace(target.MappedModel), strings.TrimSpace(input.ResponseModel))

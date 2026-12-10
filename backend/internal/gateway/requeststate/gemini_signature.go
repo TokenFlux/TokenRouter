@@ -53,7 +53,8 @@ func (s *GeminiSignatureState) Select(providerID int64, hasSessionKey bool, body
 	if s.BoundProviderID > 0 && s.BoundProviderID != providerID {
 		change.Clean = true
 		s.BoundProviderID = providerID
-	} else if hasSessionKey && s.BoundProviderID == 0 && !s.cleanedUnknown && bytes.Contains(body, []byte(`"thoughtSignature"`)) {
+	} else if hasSessionKey && s.BoundProviderID == 0 && !s.cleanedUnknown &&
+		(bytes.Contains(body, []byte(`"thoughtSignature"`)) || bytes.Contains(body, []byte(`"thought_signature"`))) {
 		// Unknown session ownership cannot justify forwarding carried signatures.
 		// Request this initial cleanup once and bind subsequent selections to
 		// the chosen provider.

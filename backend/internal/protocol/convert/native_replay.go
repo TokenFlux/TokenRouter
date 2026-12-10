@@ -33,8 +33,8 @@ import (
 // step-first functionCall placeholder injection, and Responses summary-only retention.
 
 const (
-	// removedAssistantPlaceholderText fills an assistant content array emptied
-	// after foreign thinking and redacted_thinking blocks are removed on Messages.
+	// removedAssistantPlaceholderText fills an assistant or model turn emptied
+	// after foreign thinking blocks are removed on Messages or Gemini GenerateContent.
 	removedAssistantPlaceholderText = "(assistant content removed)" // non-empty fallback text preventing 400 errors
 )
 
@@ -117,6 +117,8 @@ func PrepareNativeReplayWithStatus(route Route, body []byte) ([]byte, []ir.Loss,
 // scanNativeTokenPaths inspects only protocol signature and encrypted_content
 // JSON paths using jsontext.Decoder with invalid UTF-8 tolerated, reporting
 // whether at least one valid trc1 carrier envelope exists on those paths.
+// Non-token frames and missing message arrays return (false, nil), while
+// malformed JSON envelopes return a wrapped decode error.
 func scanNativeTokenPaths(target protocol.ProtocolID, body []byte) (bool, error) {
 	members, err := parseOrderedObject(body)
 	if err != nil {
@@ -138,13 +140,18 @@ func scanNativeTokenPaths(target protocol.ProtocolID, body []byte) (bool, error)
 				return found, err
 			}
 		}
-		if rawReq, ok := findRawMember(members, "generateContentRequest"); ok && rawReq.Kind() == '{' {
-			reqMembers, err := parseOrderedObject(rawReq)
-			if err != nil {
-				return false, fmt.Errorf("prepare native replay generateContentRequest envelope: %w", err)
-			}
-			if nestedContents, ok := findRawMember(reqMembers, "contents"); ok {
-				return scanGeminiContentsForCarrier(nestedContents)
+		for _, reqKey := range []string{"generateContentRequest", "generate_content_request"} {
+			if rawReq, ok := findRawMember(members, reqKey); ok && rawReq.Kind() == '{' {
+				reqMembers, err := parseOrderedObject(rawReq)
+				if err != nil {
+					return false, fmt.Errorf("prepare native replay %s envelope: %w", reqKey, err)
+				}
+				if nestedContents, ok := findRawMember(reqMembers, "contents"); ok {
+					found, err := scanGeminiContentsForCarrier(nestedContents)
+					if err != nil || found {
+						return found, err
+					}
+				}
 			}
 		}
 		return false, nil
@@ -267,8 +274,10 @@ func scanResponsesInputForCarrier(rawInput jsontext.Value) (bool, error) {
 	return false, nil
 }
 
-// scanGeminiContentsForCarrier checks model-role contents[*].parts[*].thoughtSignature
-// fields inside rawContents for a valid trc1 carrier envelope.
+// scanGeminiContentsForCarrier checks model-role contents[*].parts[*]
+// thoughtSignature and thought_signature fields inside rawContents for a valid
+// trc1 carrier envelope. Non-array rawContents values or non-model turns return
+// (false, nil), while malformed JSON arrays or objects return a parse error.
 func scanGeminiContentsForCarrier(rawContents jsontext.Value) (bool, error) {
 	if len(rawContents) == 0 || rawContents.Kind() != '[' {
 		return false, nil
@@ -305,9 +314,11 @@ func scanGeminiContentsForCarrier(rawContents jsontext.Value) (bool, error) {
 			if err != nil {
 				return false, err
 			}
-			if sig, ok := readMemberString(pMembers, "thoughtSignature"); ok {
-				if _, valid := ir.ParseCarrier(sig); valid {
-					return true, nil
+			for _, sigKey := range []string{"thoughtSignature", "thought_signature"} {
+				if sig, ok := readMemberString(pMembers, sigKey); ok {
+					if _, valid := ir.ParseCarrier(sig); valid {
+						return true, nil
+					}
 				}
 			}
 		}
@@ -316,47 +327,58 @@ func scanGeminiContentsForCarrier(rawContents jsontext.Value) (bool, error) {
 }
 
 // rewriteNativeGeminiBody unpacks matching trc1 carriers and strips incompatible
-// carriers across model-turn thoughtSignature fields in a native Gemini
-// GenerateContent request body while preserving key order and large integers.
+// carriers across model-turn thoughtSignature and thought_signature fields in a
+// native Gemini GenerateContent or countTokens request body while preserving key
+// order and large integers.
 //
 // Foreign thought=true parts drop on standard Gemini dialects (inserting a
 // non-empty placeholder text part if an entire model turn becomes empty) or
 // inline as plain text while suppressing generationConfig.thinkingConfig under
-// SchemeAntigravityClaude. Step-leading functionCall parts that lose a foreign
-// carrier or lack a signature in a rewritten turn receive dialect.PlaceholderToken
-// when non-empty so strict Gemini signature checks succeed without float64 re-encoding.
+// SchemeAntigravityClaude. Step-leading functionCall or function_call parts that
+// lose a foreign carrier or lack a signature in a rewritten turn receive
+// dialect.PlaceholderToken when non-empty so strict Gemini signature checks
+// succeed without float64 re-encoding.
 func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, error) {
 	rootMembers, err := parseOrderedObject(body)
 	if err != nil {
 		return nil, nil, err
 	}
-	rawContents, ok := findRawMember(rootMembers, "contents")
-	if !ok || rawContents.Kind() != '[' {
-		if rawReq, hasReq := findRawMember(rootMembers, "generateContentRequest"); hasReq && rawReq.Kind() == '{' {
-			// Rewrite nested generateContentRequest envelopes emitted by Google
-			// countTokens SDKs while preserving outer countTokens wrapper members.
+
+	var losses []ir.Loss
+	anyWrapperChanged := false
+	for _, reqKey := range []string{"generateContentRequest", "generate_content_request"} {
+		if rawReq, hasReq := findRawMember(rootMembers, reqKey); hasReq && rawReq.Kind() == '{' {
+			// Rewrite nested countTokens request envelopes (even when Protobuf default
+			// serialization also emitted an empty outer contents array) while keeping
+			// outer countTokens members intact.
 			rewrittenInner, innerLosses, innerErr := rewriteNativeGeminiBody(rawReq, dialect)
 			if innerErr != nil {
 				return nil, nil, innerErr
 			}
-			if bytes.Equal(rewrittenInner, rawReq) {
-				return body, nil, nil
+			losses = append(losses, innerLosses...)
+			if !bytes.Equal(rewrittenInner, rawReq) {
+				rootMembers = setRawMember(rootMembers, reqKey, jsontext.Value(rewrittenInner))
+				anyWrapperChanged = true
 			}
-			rootMembers = setRawMember(rootMembers, "generateContentRequest", jsontext.Value(rewrittenInner))
-			outBytes, encErr := encodeOrderedObject(rootMembers)
-			if encErr != nil {
-				return nil, nil, encErr
-			}
-			return outBytes, innerLosses, nil
 		}
-		return body, nil, nil
+	}
+
+	rawContents, ok := findRawMember(rootMembers, "contents")
+	if !ok || rawContents.Kind() != '[' {
+		if !anyWrapperChanged {
+			return body, nil, nil
+		}
+		outBytes, encErr := encodeOrderedObject(rootMembers)
+		if encErr != nil {
+			return nil, nil, encErr
+		}
+		return outBytes, losses, nil
 	}
 	turns, err := parseRawArray(rawContents)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	var losses []ir.Loss
 	rebuiltTurns := make([]jsontext.Value, len(turns))
 	anyTurnChanged := false
 	strippedAntigravityClaudeThinking := false
@@ -396,10 +418,20 @@ func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, e
 				return nil, nil, err
 			}
 			pPath := fmt.Sprintf("contents[%d].parts[%d]", mIdx, pIdx)
-			_, hasFC := findRawMember(pMembers, "functionCall")
+			_, hasCamelFC := findRawMember(pMembers, "functionCall")
+			_, hasSnakeFC := findRawMember(pMembers, "function_call")
+			hasFC := hasCamelFC || hasSnakeFC
 			thPtr := readMemberBoolPtr(pMembers, "thought")
 			isThought := thPtr != nil && *thPtr
+			sigKey := "thoughtSignature"
 			sig, hasSig := readMemberString(pMembers, "thoughtSignature")
+			if !hasSig {
+				if snakeSig, okSnake := readMemberString(pMembers, "thought_signature"); okSnake {
+					sig = snakeSig
+					hasSig = true
+					sigKey = "thought_signature"
+				}
+			}
 			carrier, valid := ir.ParseCarrier(sig)
 
 			if hasFC {
@@ -407,6 +439,7 @@ func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, e
 					if sig == "" && !inFunctionStep && dialect.PlaceholderToken != "" {
 						// Inject the step-leading placeholder token onto unsigned
 						// functionCall parts emitted by converted non-Gemini turns.
+						pMembers = deleteRawMember(pMembers, "thought_signature")
 						pMembers = setStringMember(pMembers, "thoughtSignature", dialect.PlaceholderToken)
 						rebuiltPart, encErr := encodeOrderedObject(pMembers)
 						if encErr != nil {
@@ -425,15 +458,16 @@ func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, e
 				if carrier.Scheme != ir.SchemePlain &&
 					carrier.Data != "" &&
 					schemeAndProviderMatch(carrier.Scheme, carrier.ProviderID, dialect) {
-					pMembers = setStringMember(pMembers, "thoughtSignature", carrier.Data)
+					pMembers = setStringMember(pMembers, sigKey, carrier.Data)
 				} else {
 					if carrier.Scheme != ir.SchemePlain {
 						losses = append(losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: pPath})
 					}
 					if !inFunctionStep && dialect.PlaceholderToken != "" {
-						pMembers = setStringMember(pMembers, "thoughtSignature", dialect.PlaceholderToken)
+						pMembers = setStringMember(pMembers, sigKey, dialect.PlaceholderToken)
 					} else {
 						pMembers = deleteRawMember(pMembers, "thoughtSignature")
+						pMembers = deleteRawMember(pMembers, "thought_signature")
 					}
 				}
 				rebuiltPart, encErr := encodeOrderedObject(pMembers)
@@ -456,7 +490,7 @@ func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, e
 				if carrier.Scheme != ir.SchemePlain &&
 					carrier.Data != "" &&
 					schemeAndProviderMatch(carrier.Scheme, carrier.ProviderID, dialect) {
-					pMembers = setStringMember(pMembers, "thoughtSignature", carrier.Data)
+					pMembers = setStringMember(pMembers, sigKey, carrier.Data)
 					if carrier.Redacted {
 						pMembers = setStringMember(pMembers, "text", "")
 					} else if carrier.Text != "" {
@@ -492,6 +526,7 @@ func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, e
 					}
 					pMembers = deleteRawMember(pMembers, "thought")
 					pMembers = deleteRawMember(pMembers, "thoughtSignature")
+					pMembers = deleteRawMember(pMembers, "thought_signature")
 					pMembers = setStringMember(pMembers, "text", visibleText)
 					rebuiltPart, encErr := encodeOrderedObject(pMembers)
 					if encErr != nil {
@@ -516,7 +551,7 @@ func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, e
 			if carrier.Scheme != ir.SchemePlain &&
 				carrier.Data != "" &&
 				schemeAndProviderMatch(carrier.Scheme, carrier.ProviderID, dialect) {
-				pMembers = setStringMember(pMembers, "thoughtSignature", carrier.Data)
+				pMembers = setStringMember(pMembers, sigKey, carrier.Data)
 				rebuiltPart, encErr := encodeOrderedObject(pMembers)
 				if encErr != nil {
 					return nil, nil, encErr
@@ -529,6 +564,7 @@ func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, e
 				losses = append(losses, ir.Loss{Kind: ir.LossReplayTokenDropped, Path: pPath})
 			}
 			pMembers = deleteRawMember(pMembers, "thoughtSignature")
+			pMembers = deleteRawMember(pMembers, "thought_signature")
 			if txt, hasTxt := readMemberString(pMembers, "text"); hasTxt && txt == "" && len(pMembers) == 1 {
 				continue
 			}
@@ -568,7 +604,14 @@ func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, e
 	}
 
 	if !anyTurnChanged {
-		return body, nil, nil
+		if !anyWrapperChanged {
+			return body, nil, nil
+		}
+		outBytes, encErr := encodeOrderedObject(rootMembers)
+		if encErr != nil {
+			return nil, nil, encErr
+		}
+		return outBytes, losses, nil
 	}
 	if strippedAntigravityClaudeThinking {
 		// Suppress thinkingConfig when Antigravity Claude downgraded an unsigned
@@ -592,8 +635,9 @@ func rewriteNativeGeminiBody(body []byte, dialect Dialect) ([]byte, []ir.Loss, e
 }
 
 // stripGeminiThinkingConfigMembers removes thinkingConfig and thinking_config
-// from generationConfig or generation_config inside rootMembers, deleting empty
-// outer generation config objects when no sibling settings remain.
+// from generationConfig or generation_config inside rootMembers. Empty outer
+// generation config objects are deleted when no sibling settings remain, and
+// malformed nested generationConfig objects return a parse error.
 func stripGeminiThinkingConfigMembers(rootMembers []rawMember) ([]rawMember, error) {
 	for _, gcKey := range []string{"generationConfig", "generation_config"} {
 		rawGC, ok := findRawMember(rootMembers, gcKey)

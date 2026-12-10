@@ -15,10 +15,10 @@ import (
 )
 
 // TestPrepareNativeReplay_ByteIdenticalWithoutTokenPathCarriers feeds every
-// Messages and Responses fixture lacking trc1 envelopes at protocol token paths
-// through PrepareNativeReplay, along with literal "trc1:" strings in user text,
-// WS session.update frames, and invalid UTF-8 bytes. Every input must return
-// byte-for-byte unchanged with zero reported losses.
+// Messages, Responses, and Gemini GenerateContent fixture lacking trc1
+// envelopes at protocol token paths through PrepareNativeReplay, along with
+// literal "trc1:" strings in user text, WS session.update frames, and invalid
+// UTF-8 bytes. Every input must return byte-for-byte unchanged with zero reported losses.
 func TestPrepareNativeReplay_ByteIdenticalWithoutTokenPathCarriers(t *testing.T) {
 	for _, proto := range []protocol.ProtocolID{
 		protocol.ProtocolAnthropicMessages,
@@ -522,5 +522,33 @@ func TestPrepareNativeReplay_GeminiSubScenarios(t *testing.T) {
 		require.NotContains(t, string(out), "trc1:")
 		require.Contains(t, string(out), `"generateContentRequest"`)
 		require.Contains(t, string(out), `"thoughtSignature":"CpEBCocB_native_gem_thought"`)
+	})
+
+	t.Run("Protobuf snake_case generate_content_request, thought_signature, function_call and empty outer contents rewrite cleanly", func(t *testing.T) {
+		snakeWrapped := []byte(`{
+			"contents":[],
+			"generate_content_request":{
+				"model":"models/gemini-2.5-pro",
+				"contents":[
+					{"role":"user","parts":[{"text":"hi"}]},
+					{"role":"model","parts":[
+						{"text":"thought","thought":true,"thought_signature":"` + gemThoughtCarrier + `"},
+						{"function_call":{"name":"fn","args":{"n":9007199254740993}},"thought_signature":"` + anthThoughtCarrier + `"}
+					]}
+				]
+			}
+		}`)
+		out, losses, applied, err := PrepareNativeReplayWithStatus(Route{
+			Client:   protocol.ProtocolGeminiGenerateContent,
+			Upstream: protocol.ProtocolGeminiGenerateContent,
+			Dialect:  Dialect{ReplayScheme: ir.SchemeGemini, PlaceholderToken: "skip_thought_signature_validator"},
+		}, snakeWrapped)
+		require.NoError(t, err)
+		require.True(t, applied)
+		require.NotEmpty(t, losses)
+		require.NotContains(t, string(out), "trc1:")
+		require.Contains(t, string(out), `"thought_signature":"CpEBCocB_native_gem_thought"`)
+		require.Contains(t, string(out), `"thought_signature":"skip_thought_signature_validator"`)
+		require.Contains(t, string(out), "9007199254740993")
 	})
 }

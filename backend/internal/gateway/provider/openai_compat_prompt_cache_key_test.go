@@ -235,3 +235,30 @@ func TestDerivePromptCacheKeyBytes_MatchesTypedHelpersAndPreservesStability(t *t
 	require.Equal(t, expectedAnchorKey, DeriveAnthropicCacheControlPromptCacheKeyBytes(anthropicAnchored))
 	require.Equal(t, expectedAnchorKey, DeriveAnthropicCompatPromptCacheKeyBytes(anthropicAnchored, "gpt-5.4"))
 }
+
+// TestDeriveGeminiCompatPromptCacheKeyBytes_StabilityAndEmptyGuards exercises
+// multi-turn Gemini cache-key stability across text and media turns along with
+// null systemInstruction and empty parts guards. Distinct non-text attachments
+// must produce distinct keys, while empty or null anchors must return "".
+func TestDeriveGeminiCompatPromptCacheKeyBytes_StabilityAndEmptyGuards(t *testing.T) {
+	imgTurn1 := []byte(`{"contents":[{"role":"user","parts":[{"inline_data":{"mime_type":"image/png","data":"aGVsbG8="}}]}]}`)
+	imgTurn2 := []byte(`{"contents":[{"role":"user","parts":[{"inline_data":{"mime_type":"image/png","data":"aGVsbG8="}}]},{"role":"model","parts":[{"text":"seen"}]},{"role":"user","parts":[{"text":"follow up"}]}]}`)
+	otherImg := []byte(`{"contents":[{"role":"user","parts":[{"inline_data":{"mime_type":"image/png","data":"d29ybGQ="}}]}]}`)
+
+	key1 := DeriveGeminiCompatPromptCacheKeyBytes(imgTurn1, "gpt-5.4")
+	require.NotEmpty(t, key1)
+	require.LessOrEqual(t, len(key1), 64)
+	require.Equal(t, key1, DeriveGeminiCompatPromptCacheKeyBytes(imgTurn2, "gpt-5.4"))
+	require.NotEqual(t, key1, DeriveGeminiCompatPromptCacheKeyBytes(otherImg, "gpt-5.4"))
+
+	// Null systemInstruction and empty text/array parts must not produce a model-only collision key.
+	emptyAnchor := []byte(`{"systemInstruction":null,"contents":[{"role":"user","parts":[{"text":""}]}]}`)
+	require.Empty(t, DeriveGeminiCompatPromptCacheKeyBytes(emptyAnchor, "gpt-5.4"))
+
+	// Empty leading parts skip forward to the first user turn carrying real content.
+	skipEmptyTurn1 := []byte(`{"contents":[{"role":"user","parts":[]},{"role":"user","parts":[{"text":"real prompt"}]}]}`)
+	skipEmptyTurn2 := []byte(`{"contents":[{"role":"user","parts":[]},{"role":"user","parts":[{"text":"real prompt"}]},{"role":"model","parts":[{"text":"ok"}]}]}`)
+	keySkipped := DeriveGeminiCompatPromptCacheKeyBytes(skipEmptyTurn1, "gpt-5.4")
+	require.NotEmpty(t, keySkipped)
+	require.Equal(t, keySkipped, DeriveGeminiCompatPromptCacheKeyBytes(skipEmptyTurn2, "gpt-5.4"))
+}

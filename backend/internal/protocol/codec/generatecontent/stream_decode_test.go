@@ -186,6 +186,37 @@ func TestStreamDecoderToolReplayWindowLateSignaturesAndSignedBlocks(t *testing.T
 			require.Equal(t, tc.want, acc.Parts[0].Text)
 		})
 	}
+
+	t.Run("signed single-delta thought splits before unsigned follow-up sharing prefix and consecutive redacted signatures", func(t *testing.T) {
+		var dec StreamDecoder
+		frames := []string{
+			`{"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"The user wants X.","thought":true}]}}]}`,
+			`{"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"","thought":true,"thoughtSignature":"sig_0"}]}}]}`,
+			`{"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"The ","thought":true}]}}]}`,
+			`{"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"answer is Y.","thought":true,"thoughtSignature":"sig_1"}]}}]}`,
+			`{"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"","thought":true,"thoughtSignature":"skip_thought_signature_validator"}]}}]}`,
+			`{"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"","thought":true,"thoughtSignature":"skip_thought_signature_validator"}]},"finishReason":"STOP"}]}`,
+		}
+		var evs []ir.Event
+		for _, f := range frames {
+			batch, dErr := dec.Decode(sse.Frame{Data: []byte(f)})
+			require.NoError(t, dErr)
+			evs = append(evs, batch...)
+		}
+		evs = append(evs, dec.Close(nil)...)
+		require.NoError(t, ir.ValidateStream(evs))
+		acc, aErr := ir.Accumulate(evs)
+		require.NoError(t, aErr)
+		require.Len(t, acc.Parts, 4)
+		require.Equal(t, []string{"The user wants X."}, acc.Parts[0].Reasoning.Segments)
+		require.Equal(t, "sig_0", acc.Parts[0].Reasoning.Token.Data)
+		require.Equal(t, []string{"The answer is Y."}, acc.Parts[1].Reasoning.Segments)
+		require.Equal(t, "sig_1", acc.Parts[1].Reasoning.Token.Data)
+		require.Empty(t, acc.Parts[2].Reasoning.Segments)
+		require.Equal(t, "skip_thought_signature_validator", acc.Parts[2].Reasoning.Token.Data)
+		require.Empty(t, acc.Parts[3].Reasoning.Segments)
+		require.Equal(t, "skip_thought_signature_validator", acc.Parts[3].Reasoning.Token.Data)
+	})
 }
 
 // mustTestJSONString marshals s into a valid JSON string token for test SSE payloads.

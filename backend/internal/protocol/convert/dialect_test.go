@@ -727,5 +727,51 @@ func TestGeminiThinkingDefaultsToOpenAIAndMessages(t *testing.T) {
 		require.NoError(t, err)
 		require.Contains(t, string(upRespDyn), `"effort":"medium"`)
 		require.Contains(t, string(upRespDyn), `"summary":"auto"`)
+
+		// includeThoughts=true without budget/level activates medium effort on reasoning Responses models
+		// and omits the entire reasoning object when the target model does not support reasoning.
+		incOnly := []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"thinkingConfig":{"includeThoughts":true}}}`)
+		exIncResp, err := NewExchange(incOnly, Options{
+			Route: Route{
+				Client:   protocol.ProtocolGeminiGenerateContent,
+				Upstream: protocol.ProtocolOpenAIResponses,
+				Dialect: Dialect{
+					Reasoning: ReasoningCapabilities{
+						ControlsKnown: true,
+						Supported:     &yes,
+						Efforts:       []string{"none", "low", "medium", "high"},
+					},
+				},
+			},
+			ClientModel: "gemini-2.5-pro",
+		})
+		require.NoError(t, err)
+		upIncResp, err := exIncResp.UpstreamRequest()
+		require.NoError(t, err)
+		require.Contains(t, string(upIncResp), `"effort":"medium"`)
+		require.Contains(t, string(upIncResp), `"summary":"auto"`)
+
+		no := false
+		withBudgetAndThoughts := []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingBudget":1024,"includeThoughts":true}}}`)
+		for _, strip := range []bool{false, true} {
+			exNonReasoning, nrErr := NewExchange(withBudgetAndThoughts, Options{
+				Route: Route{
+					Client:   protocol.ProtocolGeminiGenerateContent,
+					Upstream: protocol.ProtocolOpenAIResponses,
+					Dialect: Dialect{
+						StripEffort: strip,
+						Reasoning: ReasoningCapabilities{
+							ControlsKnown: true,
+							Supported:     &no,
+						},
+					},
+				},
+				ClientModel: "gemini-2.5-pro",
+			})
+			require.NoError(t, nrErr)
+			upNonReasoning, nrErr := exNonReasoning.UpstreamRequest()
+			require.NoError(t, nrErr)
+			require.NotContains(t, string(upNonReasoning), `"reasoning"`)
+		}
 	})
 }
