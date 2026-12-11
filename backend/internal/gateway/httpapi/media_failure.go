@@ -4,6 +4,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
 )
 
@@ -86,9 +87,9 @@ type MediaFailurePorts interface {
 	MediaForwardCyber(error) bool
 	// MediaCyber records terminal error text as image Cyber warning evidence.
 	MediaCyber(error)
-	// MediaReportUnexpected records scheduling failure from retained media
+	// MediaReportUnexpected records scheduling failure from retained forwarding
 	// result and error.
-	MediaReportUnexpected(*media.GenerationResult, error)
+	MediaReportUnexpected(*forward.OpenAIResult, error)
 	// MediaCommunicated reports whether the adapter considers the upstream error
 	// already presented.
 	MediaCommunicated(error) bool

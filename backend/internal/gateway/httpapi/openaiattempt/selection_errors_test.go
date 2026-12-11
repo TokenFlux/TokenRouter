@@ -386,16 +386,15 @@ func TestOpenAIAttemptBridgesSelectionFailureWithPriorFailoverUsesExhausted(t *t
 	selectErr := &routing.GroupModelUnsupportedError{RequestedModel: "gpt-5.4", AvailableModels: []string{"gpt-5.4-mini"}}
 	groupID := ptrInt64(9)
 
+	runtime := New(Bindings{})
+
 	t.Run("responses bridge", func(t *testing.T) {
 		rec := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 		streamStarted := false
-		deps := &openAIExecutionDependencies{
-			handleFailoverExhausted: (&Support{}).HandleFailoverExhausted,
-		}
 		bridge := &responsesAttemptBridge{
-			fixed:         deps,
+			bindings:      runtime.bindings,
 			c:             c,
 			apiKey:        &apikey.APIKey{GroupID: groupID},
 			reqModel:      "gpt-5.4",
@@ -412,16 +411,15 @@ func TestOpenAIAttemptBridgesSelectionFailureWithPriorFailoverUsesExhausted(t *t
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 		streamStarted := false
-		deps := &openAIExecutionDependencies{
-			handleFailoverExhausted: (&Support{}).HandleFailoverExhausted,
-		}
 		bridge := &openAIChatAttemptBridge{
-			fixed:         deps,
-			c:             c,
-			apiKey:        &apikey.APIKey{GroupID: groupID},
-			reqModel:      "gpt-5.4",
-			streamStarted: &streamStarted,
-			reqLog:        zap.NewNop(),
+			responsesAttemptBridge: responsesAttemptBridge{
+				bindings:      runtime.bindings,
+				c:             c,
+				apiKey:        &apikey.APIKey{GroupID: groupID},
+				reqModel:      "gpt-5.4",
+				streamStarted: &streamStarted,
+				reqLog:        zap.NewNop(),
+			},
 		}
 		bridge.SelectionFailure(selectErr, 0, last)
 		require.Equal(t, http.StatusTooManyRequests, rec.Code)
@@ -433,16 +431,15 @@ func TestOpenAIAttemptBridgesSelectionFailureWithPriorFailoverUsesExhausted(t *t
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
 		streamStarted := false
-		deps := &openAIExecutionDependencies{
-			handleAnthropicFailoverExhausted: (&Support{}).HandleAnthropicFailoverExhausted,
-		}
 		bridge := &openAIMessageAttemptBridge{
-			fixed:         deps,
-			c:             c,
-			apiKey:        &apikey.APIKey{GroupID: groupID},
-			reqModel:      "gpt-5.4",
-			streamStarted: &streamStarted,
-			reqLog:        zap.NewNop(),
+			responsesAttemptBridge: responsesAttemptBridge{
+				bindings:      runtime.bindings,
+				c:             c,
+				apiKey:        &apikey.APIKey{GroupID: groupID},
+				reqModel:      "gpt-5.4",
+				streamStarted: &streamStarted,
+				reqLog:        zap.NewNop(),
+			},
 		}
 		bridge.SelectionFailure(selectErr, 0, last)
 		require.Equal(t, http.StatusTooManyRequests, rec.Code)

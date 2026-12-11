@@ -237,7 +237,7 @@ func (s *Compatible) resolveProviderByPreviousResponseIDForCapability(
 	excludedIDs map[int64]struct{},
 	requiredCapability providercore.OpenAIEndpointCapability,
 	requireCompact bool,
-) (int64, *gatewayprovider.ExecutionProvider, string, session.OpenAIWSStateStore) {
+) (int64, *gatewayprovider.ExecutionProvider, string, *session.OpenAIWSStateStore) {
 	if s == nil {
 		return 0, nil, "", nil
 	}

@@ -50,7 +50,7 @@ func (b *openAIChatAttemptBridge) Select(excluded map[int64]struct{}) (textflow.
 	b.reqLog.Debug("openai_chat_completions.provider_selecting", zap.Int("excluded_provider_count", len(excluded)))
 	var scheduleDecision scheduler.PlatformDecision
 	var err error
-	b.selection, scheduleDecision, err = b.binding().selectProviderWithSchedulerForCapability(
+	b.selection, scheduleDecision, err = b.bindings.Selection.SelectProviderWithSchedulerForCapability(
 		b.c.Request.Context(),
 		b.apiKey.GroupID,
 		"",
@@ -65,11 +65,11 @@ func (b *openAIChatAttemptBridge) Select(excluded map[int64]struct{}) (textflow.
 		return textflow.ResponseSelection{}, err
 	}
 	if b.selection == nil || b.selection.Provider == nil {
-		cls := ClassifyOpenAICompatibleNoProviderErrorFromGin(b.c, b.binding().diagnoser, b.apiKey, b.reqModel, b.reqModel)
+		cls := ClassifyOpenAICompatibleNoProviderErrorFromGin(b.c, b.bindings.Diagnoser, b.apiKey, b.reqModel, b.reqModel)
 		if !cls.ModelNotFound {
 			gatewayhttp.MarkOpsRoutingCapacityLimited(b.c)
 		}
-		b.binding().handleStreamingAwareError(b.c, cls.Status, cls.ErrType, cls.Message, *b.streamStarted)
+		gatewayhttp.DefaultOpenAIErrorOutput().StreamError(b.c, cls.Status, cls.ErrType, cls.Message, *b.streamStarted)
 		return textflow.ResponseSelection{}, nil
 	}
 	b.provider = b.selection.Provider
@@ -102,21 +102,21 @@ func (b *openAIChatAttemptBridge) SelectionFailure(err error, excludedCount int,
 		zap.Int("excluded_provider_count", excludedCount),
 	)
 	if excludedCount == 0 && last == nil {
-		if b.binding().handleOpenAISelectionBusinessError(b.c, err, *b.streamStarted) {
+		if b.support().HandleOpenAISelectionBusinessError(b.c, err, *b.streamStarted) {
 			return
 		}
-		cls := ClassifyOpenAICompatibleNoProviderErrorFromGin(b.c, b.binding().diagnoser, b.apiKey, b.reqModel, b.reqModel)
+		cls := ClassifyOpenAICompatibleNoProviderErrorFromGin(b.c, b.bindings.Diagnoser, b.apiKey, b.reqModel, b.reqModel)
 		cls = classifySelectionFailureError(err, cls)
 		if !cls.ModelNotFound {
 			gatewayhttp.MarkOpsRoutingCapacityLimitedIfNoAvailable(b.c, err)
 		}
-		b.binding().handleStreamingAwareError(b.c, cls.Status, cls.ErrType, cls.Message, *b.streamStarted)
+		gatewayhttp.DefaultOpenAIErrorOutput().StreamError(b.c, cls.Status, cls.ErrType, cls.Message, *b.streamStarted)
 		return
 	}
 	if lastFailoverErr != nil {
-		b.binding().handleFailoverExhausted(b.c, lastFailoverErr, *b.streamStarted)
+		b.support().HandleFailoverExhausted(b.c, lastFailoverErr, *b.streamStarted)
 	} else {
-		b.binding().handleStreamingAwareError(b.c, http.StatusBadGateway, "api_error", "Upstream request failed", *b.streamStarted)
+		gatewayhttp.DefaultOpenAIErrorOutput().StreamError(b.c, http.StatusBadGateway, "api_error", "Upstream request failed", *b.streamStarted)
 	}
 }
 
@@ -141,7 +141,7 @@ func (b *openAIChatAttemptBridge) Forward() textflow.ResponseOutcome {
 	// edits cannot become source input.
 	b.forwardBody = b.body
 	if b.groupMapping.Mapped {
-		b.forwardBody = b.binding().replaceModelInBody(b.body, b.groupMapping.MappedModel)
+		b.forwardBody = b.bindings.Forward.ReplaceModelInBody(b.body, b.groupMapping.MappedModel)
 	}
 	b.writerSizeBeforeForward = gatewayhttp.HeartbeatAdjustedWrittenSize(b.c)
 	// Release provider capacity on policy rejection and exchange return
@@ -153,16 +153,16 @@ func (b *openAIChatAttemptBridge) Forward() textflow.ResponseOutcome {
 				b.providerReleaseFunc()
 			}
 		}()
-		tlsRouterMatch := b.binding().matchOpenAITLSFingerprintRouterForRequest(b.c, b.provider)
-		if err := b.binding().enforceOpenAIClientPolicyForRequest(b.c.Request.Context(), b.c, b.provider, b.forwardBody, tlsRouterMatch); err != nil {
+		tlsRouterMatch := b.bindings.Forward.MatchOpenAITLSFingerprintRouterForRequest(b.c, b.provider)
+		if err := b.bindings.Forward.EnforceOpenAIClientPolicyForRequest(b.c.Request.Context(), b.c, b.provider, b.forwardBody, tlsRouterMatch); err != nil {
 			return nil, err
 		}
-		return b.binding().forwardAsChatCompletions(b.c.Request.Context(), b.c, b.provider, b.forwardBody, b.promptCacheKey, "", tlsRouterMatch)
+		return b.bindings.Forward.ForwardAsChatCompletions(b.c.Request.Context(), b.c, b.provider, b.forwardBody, b.promptCacheKey, "", tlsRouterMatch)
 	}()
 	if gatewayhttp.GetOpsCyberPolicy(b.c) != nil {
 		// Skip payload SHA-256 hashing and requested-field assembly on unmarked
 		// Chat attempts where Cyber policy recording is a guaranteed no-op.
-		b.cyberPolicyHandled = b.binding().recordCyberPolicyIfMarked(
+		b.cyberPolicyHandled = b.support().RecordCyberPolicyIfMarked(
 			b.c,
 			b.apiKey,
 			b.provider,
@@ -198,9 +198,10 @@ func (b *openAIChatAttemptBridge) Forward() textflow.ResponseOutcome {
 }
 
 // Complete captures Chat usage and group pricing before submitting its
-// recording task. Nil result returns immediately. The callback retains the
-// completed input and scalar logging identities, so Recorder consumes snapshots
-// after submission rather than rereading the active HTTP bridge.
+// recording task. A nil result returns immediately, while a nil Recorder skips
+// persistence inside the submitted callback. The callback retains the completed
+// input and scalar logging identities, so Recorder consumes snapshots after
+// submission rather than rereading the active HTTP bridge.
 func (b *openAIChatAttemptBridge) Complete() {
 	res := b.result
 
@@ -213,8 +214,11 @@ func (b *openAIChatAttemptBridge) Complete() {
 	})
 	completionUserID := b.subject.UserID
 	completionModel := b.reqModel
-	completionRuntime := b.binding().recorder
-	b.binding().submitOpenAIUsageRecordTask(b.c, res, func(ctx context.Context) {
+	completionRuntime := b.bindings.Recorder
+	b.submitUsageRecordTask(res, func(ctx context.Context) {
+		if completionRuntime == nil {
+			return
+		}
 		if err := completionRuntime.Record(ctx, completionInput, true); err != nil {
 			logging.L().With(
 				zap.String("component", "handler.openai_gateway.chat_completions"),
@@ -262,7 +266,7 @@ func (b *openAIChatAttemptBridge) RetryReady(failure *textflow.AttemptFailure) b
 		)
 		return false
 	}
-	b.binding().recordOpenAICyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, failoverErr.StatusCode, failoverErr.ResponseBody, err.Error())
+	b.support().RecordOpenAICyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, failoverErr.StatusCode, failoverErr.ResponseBody, err.Error())
 	// Warning handling can already have written protocol output. Recheck
 	// its byte count before accepting replay so the client cannot receive
 	// content from another provider.
@@ -271,10 +275,10 @@ func (b *openAIChatAttemptBridge) RetryReady(failure *textflow.AttemptFailure) b
 			// Record mid-stream Chat upstream failures in scheduler EWMA health
 			// when partial output already written prevents replaying elsewhere.
 			b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.reqModel, false, nil), false, nil, failoverErr.StatusCode, err)
-		} else if b.binding().observeOpenAIProviderHealthFailure != nil {
-			b.binding().observeOpenAIProviderHealthFailure(b.c.Request.Context(), b.provider, err)
+		} else if b.bindings.Selection.ObserveOpenAIProviderHealthFailure != nil {
+			b.bindings.Selection.ObserveOpenAIProviderHealthFailure(b.c.Request.Context(), b.provider, err)
 		}
-		b.binding().handleFailoverExhausted(b.c, failoverErr, true)
+		b.support().HandleFailoverExhausted(b.c, failoverErr, true)
 		return false
 	}
 	// Replay may remain safe after early heartbeat headers were committed. Mark
@@ -340,7 +344,7 @@ func (b *openAIChatAttemptBridge) OtherFailure(err error) {
 	// Group Anthropic beta blocks on converted Chat requests are local policy
 	// rejections; present HTTP 400 once without penalizing healthy providers.
 	if gatewayhttp.IsAnthropicBetaBlockedError(err) {
-		b.wroteFallback = b.binding().ensureOpenAIForwardErrorResponse(b.c, *b.streamStarted, err)
+		b.wroteFallback = gatewayhttp.DefaultOpenAIErrorOutput().EnsureResponse(b.c, *b.streamStarted, err)
 		return
 	}
 	// Stop before provider penalties or fallback synthesis when the client
@@ -360,9 +364,9 @@ func (b *openAIChatAttemptBridge) OtherFailure(err error) {
 	} else if b.c != nil && b.c.Writer != nil && b.c.Writer.Written() {
 		statusCode = b.c.Writer.Status()
 	}
-	recordedWarning := b.binding().recordOpenAIForwardErrorCyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, statusCode, err)
+	recordedWarning := b.support().RecordOpenAIForwardErrorCyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, statusCode, err)
 	if !recordedWarning {
-		b.binding().recordOpenAICyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, statusCode, nil, err.Error())
+		b.support().RecordOpenAICyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, statusCode, nil, err.Error())
 	}
 	b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.reqModel, false, nil), false, nil, statusCode, err)
 	upstreamErrorAlreadyCommunicated := gatewayhttp.OpenAIForwardErrorAlreadyCommunicated(b.c, b.writerSizeBeforeForward, err)
@@ -374,9 +378,9 @@ func (b *openAIChatAttemptBridge) OtherFailure(err error) {
 		// Prefer classified stream-read output before the generic
 		// upstream fallback, preserving that failure's code and message
 		// while emitting at most this selected missing error path.
-		b.wroteFallback = b.binding().ensureOpenAIStreamReadErrorResponse(b.c, err, *b.streamStarted)
+		b.wroteFallback = b.support().EnsureOpenAIStreamReadErrorResponse(b.c, err, *b.streamStarted)
 		if !b.wroteFallback {
-			b.wroteFallback = b.binding().ensureOpenAIForwardErrorResponse(b.c, *b.streamStarted, err)
+			b.wroteFallback = gatewayhttp.DefaultOpenAIErrorOutput().EnsureResponse(b.c, *b.streamStarted, err)
 		}
 	}
 	b.reqLog.Warn("openai_chat_completions.forward_failed",

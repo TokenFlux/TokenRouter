@@ -1,19 +1,96 @@
+import { useI18n } from 'vue-i18n'
+import { useAppStore } from '@/stores'
+import { sanitizeProviderSchedulingThresholdsMap } from './settingsFormHelpers'
 import type { SettingsForm } from './settingsState'
 import type { UpdateSettingsRequest } from '@/api/admin/settings'
 import type { useGatewaySettings } from './useGatewaySettings'
 
 /**
- * gatewaySettingsPayload.ts serializes the gateway portion of the administrator
- * bulk settings request. It reads the shared draft after ordered page validation
- * and keeps each field's empty-value, numeric, and secret treatment alongside
- * the settings domain that owns those fields.
+ * gatewaySettingsPayload.ts validates gateway quota and cost-guard bounds and
+ * serializes the gateway and scheduling-threshold fields of the administrator
+ * bulk settings request. The page coordinator runs quota-threshold and chat
+ * cost-guard checks at their established positions in the validation sequence
+ * so out-of-range inputs report the first failing field error and leave the
+ * shared draft editable.
+ *
+ * After all domain checks succeed, the serializer reads the shared draft and
+ * keeps empty-value defaults, trimmed scheduler weights, normalized prompt
+ * replacement rules, and sanitized per-platform scheduling thresholds together
+ * in one gateway payload.
  */
 
 /**
- * buildGatewaySettingsPayload returns gateway fields for the ordered bulk settings
- * update after validation. Empty text overrides remain empty for the server's
- * default handling, scheduler strings are trimmed, and quota fractions retain
- * their numeric values. The prompt replacement owner supplies normalized rules.
+ * createGatewaySettingsValidation binds field validation to one page draft and its domain actions.
+ * Create it during setup to capture translated feedback, then invoke its
+ * returned operations from the ordered bulk payload builder when saving.
+ */
+export function createGatewaySettingsValidation(
+  form: Pick<
+    SettingsForm,
+    | 'openai_provider_quota_auto_pause'
+    | 'chat_cost_guard_max_request_cost'
+    | 'chat_cost_guard_overdraft_tolerance'
+    | 'chat_cost_guard_estimate_multiplier'
+  >,
+) {
+  // Validation reports through the current setup translation and toast services so the
+  // page coordinator can stop the save on the first invalid gateway setting.
+  const { t } = useI18n()
+  const appStore = useAppStore()
+
+  /**
+   * validateQuotaThresholds reports whether both OpenAI quota thresholds are within
+   * the accepted zero-to-one interval. Out-of-range input reports the quota field
+   * error and returns false, leaving the editable thresholds available for correction.
+   */
+  function validateQuotaThresholds(): boolean {
+    if (
+      form.openai_provider_quota_auto_pause.default_threshold_5h < 0 ||
+      form.openai_provider_quota_auto_pause.default_threshold_5h > 1 ||
+      form.openai_provider_quota_auto_pause.default_threshold_7d < 0 ||
+      form.openai_provider_quota_auto_pause.default_threshold_7d > 1
+    ) {
+      appStore.showError(t('admin.settings.openaiQuotaAutoPause.rangeError'))
+      return false
+    }
+    return true
+  }
+
+  /**
+   * validateChatCostGuard reports whether the global request cost cap, overdraft
+   * tolerance, and estimate multiplier are finite numbers within server bounds.
+   * Out-of-range input reports the first failing field error through the toast
+   * service and returns false, leaving the draft editable for correction.
+   */
+  function validateChatCostGuard(): boolean {
+    const maxCost = Number(form.chat_cost_guard_max_request_cost)
+    if (!Number.isFinite(maxCost) || maxCost < 0 || maxCost >= 1e12) {
+      appStore.showError(t('admin.settings.chatCostGuard.maxRequestCostError'))
+      return false
+    }
+    const tolerance = Number(form.chat_cost_guard_overdraft_tolerance)
+    if (!Number.isFinite(tolerance) || tolerance < 0 || tolerance >= 1e12) {
+      appStore.showError(t('admin.settings.chatCostGuard.overdraftToleranceError'))
+      return false
+    }
+    const multiplier = Number(form.chat_cost_guard_estimate_multiplier)
+    if (!Number.isFinite(multiplier) || multiplier < 0.1 || multiplier > 5) {
+      appStore.showError(t('admin.settings.chatCostGuard.estimateMultiplierError'))
+      return false
+    }
+    return true
+  }
+
+  return { validateQuotaThresholds, validateChatCostGuard }
+}
+
+/**
+ * buildGatewaySettingsPayload returns gateway and scheduling-threshold fields
+ * for the ordered bulk settings update after validation. Empty text overrides
+ * remain empty for the server's default handling, scheduler strings are
+ * trimmed, quota fractions and cost-guard bounds retain numeric values,
+ * platform scheduling thresholds are sanitized to whole-percent ceilings, and
+ * the prompt replacement owner supplies normalized rules.
  */
 export function buildGatewaySettingsPayload(
   form: Pick<
@@ -63,6 +140,7 @@ export function buildGatewaySettingsPayload(
     | 'chat_cost_guard_max_request_cost'
     | 'chat_cost_guard_overdraft_tolerance'
     | 'chat_cost_guard_estimate_multiplier'
+    | 'provider_scheduling_thresholds'
   >,
   actions: Pick<
     ReturnType<typeof useGatewaySettings>,
@@ -116,6 +194,7 @@ export function buildGatewaySettingsPayload(
   | 'chat_cost_guard_max_request_cost'
   | 'chat_cost_guard_overdraft_tolerance'
   | 'chat_cost_guard_estimate_multiplier'
+  | 'provider_scheduling_thresholds'
 > {
   const { normalizeUserPromptReplacementConfigForSave } = actions
   return {
@@ -177,5 +256,8 @@ export function buildGatewaySettingsPayload(
     chat_cost_guard_max_request_cost: Number(form.chat_cost_guard_max_request_cost) || 0,
     chat_cost_guard_overdraft_tolerance: Number(form.chat_cost_guard_overdraft_tolerance) || 0,
     chat_cost_guard_estimate_multiplier: Number(form.chat_cost_guard_estimate_multiplier),
+    provider_scheduling_thresholds: sanitizeProviderSchedulingThresholdsMap(
+      form.provider_scheduling_thresholds,
+    ),
   }
 }

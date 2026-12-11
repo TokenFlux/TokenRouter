@@ -59,7 +59,7 @@ func (b *responsesAttemptBridge) TryGroupFallback(cause error) (handled, retry b
 		return false, false
 	}
 	target := b.apiKey.Group.FallbackGroupIDOnInvalidRequest
-	ports := b.binding().fallback
+	ports := b.bindings.Fallback
 	if target == nil || *target <= 0 || *target == b.apiKey.Group.ID || ports.Resolve == nil || ports.Plan == nil {
 		return false, false
 	}
@@ -73,14 +73,14 @@ func (b *responsesAttemptBridge) TryGroupFallback(cause error) (handled, retry b
 		status, kind, message, _ := gatewayhttp.BillingErrorDetails(err)
 		gatewayhttp.MarkOpsClientBusinessLimited(b.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)
 		if source == protocol.ProtocolAnthropicMessages {
-			b.binding().anthropicStreamingAwareError(b.c, status, kind, message, *b.streamStarted)
+			gatewayhttp.DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(b.c, status, kind, message, *b.streamStarted)
 		} else {
-			b.binding().handleStreamingAwareError(b.c, status, kind, message, *b.streamStarted)
+			gatewayhttp.DefaultOpenAIErrorOutput().StreamError(b.c, status, kind, message, *b.streamStarted)
 		}
 		return true, false
 	}
 	if key == nil || key.Group == nil || key.GroupID == nil || *key.GroupID != *target || key.Group.ID != *target || !key.Group.IsActive() || !key.Group.AllowsClientProtocol(source) {
-		b.binding().handleStreamingAwareError(b.c, http.StatusForbidden, "permission_error", "fallback group does not allow this protocol", *b.streamStarted)
+		gatewayhttp.DefaultOpenAIErrorOutput().StreamError(b.c, http.StatusForbidden, "permission_error", "fallback group does not allow this protocol", *b.streamStarted)
 		return true, false
 	}
 	ctx := requeststate.WithGroup(b.Context(), key.Group)
@@ -90,8 +90,8 @@ func (b *responsesAttemptBridge) TryGroupFallback(cause error) (handled, retry b
 	// the next selection.
 	ctx = requeststate.WithPrefetchedStickySession(ctx, 0, 0)
 	b.hasBoundSession = false
-	if b.binding().sessions.StickyProviderID != nil {
-		id := b.binding().sessions.StickyProviderID(ctx, key.GroupID, b.sessionHash)
+	if b.bindings.Sessions.StickyProviderID != nil {
+		id := b.bindings.Sessions.StickyProviderID(ctx, key.GroupID, b.sessionHash)
 		b.hasBoundSession = id > 0
 		ctx = requeststate.WithPrefetchedStickySession(ctx, id, key.Group.ID)
 	}
@@ -106,7 +106,7 @@ func (b *responsesAttemptBridge) TryGroupFallback(cause error) (handled, retry b
 	b.apiKey, b.subscription, b.selectionCtx = key, subscription, ctx
 	b.groupMapping = plan.Mapping()
 	b.forwardModel = b.groupMapping.MappedModel
-	b.forwardBody = b.binding().replaceModelInBody(b.body, b.forwardModel)
+	b.forwardBody = b.bindings.Forward.ReplaceModelInBody(b.body, b.forwardModel)
 	// Retire old-group session registrations after the new request state is
 	// installed; Reset allows subsequent acquisitions to register
 	// destination-group attempts independently.

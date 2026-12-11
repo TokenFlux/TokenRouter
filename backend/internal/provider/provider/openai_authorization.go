@@ -7,6 +7,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/oauthpkce"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -120,9 +121,9 @@ func OpenAIAuthorizationOptions(deps *OpenAIAuthorizationDependencies) provider.
 		ClientID:                         openai.ClientID,
 		DefaultRedirectURI:               openai.DefaultRedirectURI,
 		GenerateState:                    openai.GenerateState,
-		GenerateCodeVerifier:             openai.GenerateCodeVerifier,
+		GenerateCodeVerifier:             oauthpkce.HexVerifier,
 		GenerateSessionID:                openai.GenerateSessionID,
-		GenerateCodeChallenge:            openai.GenerateCodeChallenge,
+		GenerateCodeChallenge:            oauthpkce.Challenge,
 		OAuthClientConfigByPlatform:      openai.OAuthClientConfigByPlatform,
 		BuildAuthorizationURLForPlatform: openai.BuildAuthorizationURLForPlatform,
 		ProxyAvailable:                   func() bool { return deps.Proxies != nil },

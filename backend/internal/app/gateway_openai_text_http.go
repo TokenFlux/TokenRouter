@@ -108,8 +108,9 @@ func openAITextOptions(cfg *config.Config) gatewayhttp.OpenAITextOptions {
 
 // openAITextBindings binds preparation, owner lookup, admission, and
 // destination fallback. Dependency flags let the HTTP handler reject missing
-// services; owner and planning callbacks require source.Lineage and planner
-// when invoked after those checks.
+// services; owner lookup returns untyped nil when source, Lineage, or Store is
+// absent, and the route-planning callback requires planner when invoked after
+// those dependency checks.
 func openAITextBindings(source *gatewayhttp.OpenAIResponsesExecutor, funding *admission.FundingAdmission, keys *apikey.APIKeyService, resources *gatewayhttp.OpenAIHTTPResources, cyber *gatewayhttp.CyberHandler, rules *errorpolicy.ErrorPassthroughService, moderator *moderation.ContentModerationService, planner *gatewayadapter.RoutePlanner, cache session.GatewayCache, subscriptions *billing.SubscriptionService) gatewayhttp.OpenAITextBindings {
 	var moderationPort gatewayhttp.ModerationPort
 	if moderator != nil {
@@ -123,9 +124,14 @@ func openAITextBindings(source *gatewayhttp.OpenAIResponsesExecutor, funding *ad
 			Keys:        keys != nil,
 			Concurrency: resources != nil && resources.Concurrency != nil && resources.Concurrency.Service() != nil,
 		},
-		Resources:     resources,
-		ResponseOwner: func() session.HTTPResponseOwnerReader { return source.Lineage.Store },
-		Moderation:    moderationPort,
+		Resources: resources,
+		ResponseOwner: func() session.HTTPResponseOwnerReader {
+			if source == nil || source.Lineage == nil || source.Lineage.Store == nil {
+				return nil
+			}
+			return source.Lineage.Store
+		},
+		Moderation: moderationPort,
 		PlanRoute: func(ctx context.Context, key *apikey.APIKey, model string) routing.RoutePlan {
 			return planner.PlanKey(ctx, key, model)
 		},

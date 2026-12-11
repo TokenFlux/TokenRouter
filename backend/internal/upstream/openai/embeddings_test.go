@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -63,6 +64,7 @@ func TestEmbeddingsExecutorLocalTLSAndResourceOwnership(t *testing.T) {
 				require.Equal(t, "Bearer fixture-token", r.Header.Get("Authorization"))
 				require.Equal(t, "fixture-agent", r.UserAgent())
 				require.Equal(t, "final-override", r.Header.Get("X-Test-Order"))
+				require.Equal(t, "forwarded", r.Header.Get("X-Forwarded-Test"))
 				body, err := io.ReadAll(r.Body)
 				require.NoError(t, err)
 				require.Equal(t, requestBody, body)
@@ -82,7 +84,7 @@ func TestEmbeddingsExecutorLocalTLSAndResourceOwnership(t *testing.T) {
 				Token:      "fixture-token",
 				UserAgent:  "fixture-agent",
 
-				ForwardHeaders: http.Header{"X-Test-Order": {"client"}},
+				ForwardHeaders: http.Header{"X-Forwarded-Test": {"forwarded"}, "X-Test-Order": {"client"}},
 
 				RequestContext: func(ctx context.Context) (context.Context, context.CancelFunc) { return ctx, func() {} },
 
@@ -129,7 +131,9 @@ func TestEmbeddingsExecutorLocalTLSAndResourceOwnership(t *testing.T) {
 			require.EqualValues(t, 1, released.Load())
 			if status == http.StatusOK {
 				require.NoError(t, err)
+				require.Equal(t, http.StatusOK, sink.head.Status)
 				require.Equal(t, telemetry.RequestAttemptFromContext(ctx), result.RequestAttempt)
+				require.Equal(t, "fixture-request", result.RequestID)
 				require.True(t, result.HasUsage)
 				require.True(t, result.Served)
 				require.Equal(t, 7, result.Usage.InputTokens)
@@ -143,7 +147,9 @@ func TestEmbeddingsExecutorLocalTLSAndResourceOwnership(t *testing.T) {
 				require.Empty(t, sink.body.String())
 			}
 			require.NotContains(t, target.String(), "fixture-token")
+			require.NotContains(t, fmt.Sprintf("%#v", target), "fixture-token")
 			require.False(t, strings.Contains(target.String(), server.URL))
+			require.False(t, strings.Contains(fmt.Sprintf("%#v", target), server.URL))
 		})
 	}
 }

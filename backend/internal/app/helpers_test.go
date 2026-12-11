@@ -3199,7 +3199,7 @@ func newOpenAIExecutionAndSelectionFixture(
 	pricingConfigService *routing.PricingConfigService,
 
 	settingService *gatewayprovider.RuntimeReaders,
-	prompts *promptpolicy.Service, headerFilter *egress.CompiledHeaderFilter, stateStore session.OpenAIWSStateStore, modelTransient *providercore.ModelTransientState, proxyCircuit *egress.ProxyStreamCircuit,
+	prompts *promptpolicy.Service, headerFilter *egress.CompiledHeaderFilter, stateStore *session.OpenAIWSStateStore, modelTransient *providercore.ModelTransientState, proxyCircuit *egress.ProxyStreamCircuit,
 	tlsFPRouterServices ...*egress.TLSFingerprintRouterService,
 ) (*gatewayExecutionFixture, *selection.Compatible, *gatewayhttp.RequestCredentialExecutor) {
 	if modelTransient ==

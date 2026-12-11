@@ -31,13 +31,13 @@ import (
 // request bodies and service references remain stable for the serial request
 // lifetime.
 
-// Runtime retains shared attempt dependencies and opens request-local protocol
+// Runtime retains shared attempt bindings and opens request-local protocol
 // adapters.
 type Runtime struct {
-	// dependencies retains the app's shared services and callbacks. Open
+	// bindings retains the app's shared services and callbacks. Open
 	// creates fresh request state while these references remain available
 	// for attempt and completion work.
-	dependencies *openAIExecutionDependencies
+	bindings Bindings
 }
 
 // Open binds one admitted text request to its HTTP output and protocol attempt
@@ -57,7 +57,7 @@ func (r *Runtime) Open(ctx context.Context, in execution.Request, sink upstream.
 	}
 	output.HTTP.Request = output.HTTP.Request.WithContext(ctx)
 	base := responsesAttemptBridge{
-		fixed: r.dependencies, c: output.HTTP, apiKey: apikey.CopyAPIKey(in.Funding.Key), subject: authctx.AuthSubject{UserID: in.UserID, Concurrency: in.Concurrency}, subscription: in.Funding.Subscription, reqLog: output.Log,
+		bindings: r.bindings, c: output.HTTP, apiKey: apikey.CopyAPIKey(in.Funding.Key), subject: authctx.AuthSubject{UserID: in.UserID, Concurrency: in.Concurrency}, subscription: in.Funding.Subscription, reqLog: output.Log,
 		body: in.Body, forwardBody: in.AttemptBody, sessionHashBody: in.Text.SessionHashBody, reqModel: in.Model, forwardModel: in.Text.ForwardModel, sessionHash: in.SessionHash, previousResponseID: in.Text.PreviousResponseID, requestPlatform: in.Text.Platform, reqStream: in.Stream,
 		nativeCompactionV2: in.Text.NativeCompactionV2, legacyCompact: in.Text.LegacyCompact, requireCompact: in.Text.RequireCompact, streamStarted: output.StreamStarted, selectionCtx: in.Text.SelectionContext, groupMapping: in.Text.Mapping, routingStart: in.Text.RoutingStart, requiredCapability: in.Text.RequiredCapability,
 	}
@@ -68,7 +68,7 @@ func (r *Runtime) Open(ctx context.Context, in execution.Request, sink upstream.
 		// Defer model-body replacement until forwarding reads this
 		// request-local cache, keeping attempt opening independent of
 		// actual mapped-byte construction and its diagnostics.
-		mapped := requeststate.NewModelMappedBodyCache(in.Body, r.dependencies.replaceModelInBody)
+		mapped := requeststate.NewModelMappedBodyCache(in.Body, r.bindings.Forward.ReplaceModelInBody)
 		return &openAIMessageAttemptBridge{
 			responsesAttemptBridge: base,
 			providerLayerModel:     in.Text.ProviderLayerModel,

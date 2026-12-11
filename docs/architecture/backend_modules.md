@@ -98,7 +98,6 @@ backend/
 │   │   │   ├── textattempt/                             Messages 与 Gemini 入口的逐次尝试绑定
 │   │   ├── live/                                        Live 创建、会话身份、模型状态和观察者编排
 │   │   ├── media/                                       媒体生成、视频归属、搜索与 Realtime 用例
-│   │   │   └── provider/                                媒体归属与异步计量的任务适配
 │   │   ├── modeldisplay/                                公开模型目录的展示数据和能力信息
 │   │   ├── modeltrace/                                  Key、分组、工具模型的变换追踪与响应恢复
 │   │   ├── moderationflow/                              网关审核主体、Cyber 标记与完成输入
@@ -151,7 +150,6 @@ backend/
 │   │   │   └── tlsfingerprint/                          TLS ClientHello、ALPN、指纹拨号与缓存键
 │   │   ├── postgres/                                    SQL 连接、事务上下文、迁移及底层查询工具
 │   │   ├── redis/                                       Redis 客户端、固定窗口、leader 锁和耗时观测
-│   │   │   ├── session/                                 临时会话的存取与一次性消费
 │   │   │   └── taskqueue/                               异步任务队列的 Lua 入队、租约续期、超时恢复与任务锁
 │   │   ├── telemetry/                                   请求关联上下文
 │   │   │   ├── logevent/                                技术日志事件值

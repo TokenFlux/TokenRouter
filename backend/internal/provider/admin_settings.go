@@ -34,21 +34,13 @@ const (
 )
 
 // AdminSettings contains typed provider notification and scheduling values for
-// settings preparation.
+// administration reads and settings preparation.
 type AdminSettings struct {
 	ProviderQuotaNotifyEnabled bool            `json:"provider_quota_notify_enabled"` // quota notification enablement
 	ProviderQuotaNotifyEmails  []contact.Entry `json:"provider_quota_notify_emails"`  // notification recipients and flags
 	// ProviderSchedulingThresholds selects supplied platform percentages. Nil omits
-	// the stored threshold key; an empty map writes the default platform values.
+	// the stored threshold key during preparation; an empty map writes the default platform values.
 	ProviderSchedulingThresholds map[string]int `json:"provider_scheduling_thresholds"`
-}
-
-// AdminReadSettings carries decoded provider settings displayed by the
-// administration page.
-type AdminReadSettings struct {
-	ProviderQuotaNotifyEmails    []contact.Entry // decoded recipients and flags
-	ProviderQuotaNotifyEnabled   bool            // stored quota notification switch
-	ProviderSchedulingThresholds map[string]int  // platform scheduling usage percentages
 }
 
 // PrepareAdminSettings encodes recipients and notification enablement for
@@ -74,8 +66,8 @@ func PrepareAdminSettings(value AdminSettings) (map[string]string, error) {
 // administration. Enablement requires the exact string true; empty recipients
 // become an allocated slice, and undecodable threshold JSON retains the
 // platform defaults.
-func ReadAdminSettings(settings map[string]string) *AdminReadSettings {
-	result := &AdminReadSettings{}
+func ReadAdminSettings(settings map[string]string) *AdminSettings {
+	result := &AdminSettings{}
 
 	result.ProviderQuotaNotifyEnabled = settings[SettingKeyProviderQuotaNotifyEnabled] == "true"
 	if raw := strings.TrimSpace(settings[SettingKeyProviderQuotaNotifyEmails]); raw != "" {

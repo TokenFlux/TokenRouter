@@ -16,7 +16,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
-	mediaprovider "github.com/TokenFlux/TokenRouter/internal/gateway/media/provider"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -128,7 +127,7 @@ func preExchangeContextErr(ctx context.Context, err error, prompt string) error 
 }
 
 // executeOpenAIAttempt executes one API-key Images or OAuth Responses image-tool
-// exchange via mediaprovider.Images, applying Agent Identity recovery,
+// exchange via openai.ImagesExecutor, applying Agent Identity recovery,
 // OpenAIResponseHealth, ImageToolCooldown, and ErrorPassthroughService rules.
 func (d *Dependencies) executeOpenAIAttempt(
 	ctx context.Context,
@@ -310,7 +309,7 @@ func (d *Dependencies) executeOpenAIAttempt(
 		requestedModel = run.Model
 	}
 
-	mediaOpts := mediaprovider.ImagesOptions{
+	mediaTarget := &openai.ImagesTarget{
 		ProviderID:     target.Record.ID,
 		OAuth:          oauth,
 		Model:          upstreamModel,
@@ -416,9 +415,9 @@ func (d *Dependencies) executeOpenAIAttempt(
 		},
 	}
 
-	attemptResult, execErr := (mediaprovider.Images{Options: mediaOpts}).Execute(
+	attemptResult, execErr := (openai.ImagesExecutor{}).Execute(
 		ctx,
-		upstream.AttemptInput{Protocol: protocolID, ResponseModel: requestedModel, Stream: false},
+		upstream.AttemptInput{Protocol: protocolID, ResponseModel: requestedModel, Stream: false, Target: mediaTarget},
 		sink,
 	)
 	if retryAgent {
@@ -877,7 +876,7 @@ func shouldFailoverGeminiHTTP(status int) bool {
 }
 
 // executeGrokAttempt checks Grok media eligibility and runs one xAI image
-// generation or edit exchange via mediaprovider.GrokMedia, applying GrokHealth,
+// generation or edit exchange via grok.MediaExecutor, applying GrokHealth,
 // content-policy classification, and ErrorPassthroughService rules.
 func (d *Dependencies) executeGrokAttempt(
 	ctx context.Context,
@@ -956,7 +955,7 @@ func (d *Dependencies) executeGrokAttempt(
 		protocolID = protocol.ProtocolImagesEdits
 	}
 
-	grokOpts := mediaprovider.GrokMediaOptions{
+	grokTarget := &grok.MediaTarget{
 		ProviderID: target.Record.ID,
 		Endpoint:   endpoint,
 		Request:    req,
@@ -995,9 +994,9 @@ func (d *Dependencies) executeGrokAttempt(
 		CopyHeaders:   func(http.Header, http.Header) {},
 	}
 
-	result, execErr := (mediaprovider.GrokMedia{Options: grokOpts}).Execute(
+	result, execErr := (grok.MediaExecutor{}).Execute(
 		ctx,
-		upstream.AttemptInput{Protocol: protocolID, Body: body, ResponseModel: upstreamModel},
+		upstream.AttemptInput{Protocol: protocolID, Body: body, ResponseModel: upstreamModel, Target: grokTarget},
 		sink,
 	)
 	if execErr != nil {

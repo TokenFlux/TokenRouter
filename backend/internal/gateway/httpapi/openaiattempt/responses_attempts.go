@@ -47,7 +47,7 @@ import (
 
 // responsesAttemptBridge retains admitted request identity and current
 // provider-attempt state. The serial text loop changes provider resources and
-// results while shared runtime services remain bound through fixed.
+// results while shared runtime services remain bound through bindings.
 type responsesAttemptBridge struct {
 	// optional request session registrations
 	sessionAttempts *scheduler.SessionAttempts
@@ -58,7 +58,7 @@ type responsesAttemptBridge struct {
 	// consumed destination fallback opportunity
 	groupFallbackUsed bool
 	// shared execution service bindings
-	fixed *openAIExecutionDependencies
+	bindings Bindings
 	// active HTTP request context
 	c *gin.Context
 	// current effective funding key
@@ -181,7 +181,7 @@ func (b *responsesAttemptBridge) Select(excluded map[int64]struct{}) (textflow.R
 	var scheduleDecision scheduler.PlatformDecision
 	var err error
 	selectStart := time.Now()
-	b.selection, scheduleDecision, err = b.binding().selectProviderWithSchedulerForCapability(
+	b.selection, scheduleDecision, err = b.bindings.Selection.SelectProviderWithSchedulerForCapability(
 		b.selectionCtx,
 		b.apiKey.GroupID,
 		b.previousResponseID,
@@ -199,11 +199,11 @@ func (b *responsesAttemptBridge) Select(excluded map[int64]struct{}) (textflow.R
 		return textflow.ResponseSelection{}, err
 	}
 	if b.selection == nil || b.selection.Provider == nil {
-		cls := ClassifyOpenAICompatibleNoProviderErrorFromGin(b.c, b.binding().diagnoser, b.apiKey, b.reqModel, b.reqModel)
+		cls := ClassifyOpenAICompatibleNoProviderErrorFromGin(b.c, b.bindings.Diagnoser, b.apiKey, b.reqModel, b.reqModel)
 		if !cls.ModelNotFound {
 			gatewayhttp.MarkOpsRoutingCapacityLimited(b.c)
 		}
-		b.binding().handleStreamingAwareError(b.c, cls.Status, cls.ErrType, cls.Message, *b.streamStarted)
+		gatewayhttp.DefaultOpenAIErrorOutput().StreamError(b.c, cls.Status, cls.ErrType, cls.Message, *b.streamStarted)
 		return textflow.ResponseSelection{}, nil
 	}
 	if b.previousResponseID != "" && b.selection != nil && b.selection.Provider != nil {
@@ -276,21 +276,21 @@ func (b *responsesAttemptBridge) SelectionFailure(err error, excludedCount int, 
 	if excludedCount == 0 && last == nil {
 		if b.legacyCompact && errors.Is(err, scheduler.ErrNoAvailableCompactProviders) {
 			gatewayhttp.MarkOpsRoutingCapacityLimitedIfNoAvailable(b.c, err)
-			b.binding().handleStreamingAwareError(b.c, http.StatusServiceUnavailable, "compact_not_supported", "No available providers support /responses/compact", *b.streamStarted)
+			gatewayhttp.DefaultOpenAIErrorOutput().StreamError(b.c, http.StatusServiceUnavailable, "compact_not_supported", "No available providers support /responses/compact", *b.streamStarted)
 			return
 		}
-		cls := ClassifyNoProviderErrorFromGin(b.c, b.binding().diagnoser, b.apiKey, b.reqModel, b.reqModel, b.requestPlatform)
+		cls := ClassifyNoProviderErrorFromGin(b.c, b.bindings.Diagnoser, b.apiKey, b.reqModel, b.reqModel, b.requestPlatform)
 		cls = classifySelectionFailureError(err, cls)
 		if !cls.ModelNotFound {
 			gatewayhttp.MarkOpsRoutingCapacityLimitedIfNoAvailable(b.c, err)
 		}
-		b.binding().handleStreamingAwareError(b.c, cls.Status, cls.ErrType, cls.Message, *b.streamStarted)
+		gatewayhttp.DefaultOpenAIErrorOutput().StreamError(b.c, cls.Status, cls.ErrType, cls.Message, *b.streamStarted)
 		return
 	}
 	if lastFailoverErr != nil {
-		b.binding().handleFailoverExhausted(b.c, lastFailoverErr, *b.streamStarted)
+		b.support().HandleFailoverExhausted(b.c, lastFailoverErr, *b.streamStarted)
 	} else {
-		b.binding().handleFailoverExhaustedSimple(b.c, 502, *b.streamStarted)
+		b.support().HandleFailoverExhaustedSimple(b.c, 502, *b.streamStarted)
 	}
 }
 
@@ -299,11 +299,11 @@ func (b *responsesAttemptBridge) SelectionFailure(err error, excludedCount int, 
 // whether Forward can run; the stored release callback is retired by forwarding
 // cleanup.
 func (b *responsesAttemptBridge) Acquire() bool {
-	if b.sessionAttempts != nil && b.binding().sessions.Track != nil {
-		b.binding().sessions.Track(b.sessionAttempts, b.provider, b.sessionHash)
+	if b.sessionAttempts != nil && b.bindings.Sessions.Track != nil {
+		b.bindings.Sessions.Track(b.sessionAttempts, b.provider, b.sessionHash)
 	}
 	var acquired bool
-	b.providerReleaseFunc, acquired = b.binding().acquireResponsesProviderSlot(b.c, b.apiKey.GroupID, b.sessionHash, b.selection, b.reqStream, b.streamStarted, b.reqLog)
+	b.providerReleaseFunc, acquired = b.support().AcquireResponsesProviderSlot(b.c, b.apiKey.GroupID, b.sessionHash, b.selection, b.reqStream, b.streamStarted, b.reqLog)
 	return acquired
 }
 
@@ -330,7 +330,7 @@ func (b *responsesAttemptBridge) Forward() textflow.ResponseOutcome {
 	// A managed-mode provider after passthrough needs separately derived
 	// reasoning input. Rebuild from canonical bytes so a previous
 	// provider's sanitation does not replace future input.
-	attemptBody := b.binding().deriveOpenAIForwardAttemptBody(b.reqLog, b.forwardBody, b.provider, &b.passthroughFailoverState)
+	attemptBody := deriveOpenAIForwardAttemptBody(b.reqLog, b.forwardBody, b.provider, &b.passthroughFailoverState)
 	// Retire acquired provider capacity when the exchange returns on every
 	// path. Keep its result and identity available for subsequent Cyber and
 	// completion snapshot processing.
@@ -340,12 +340,12 @@ func (b *responsesAttemptBridge) Forward() textflow.ResponseOutcome {
 				b.providerReleaseFunc()
 			}
 		}()
-		return b.binding().forward(b.c.Request.Context(), b.c, b.provider, attemptBody)
+		return b.bindings.Forward.Forward(b.c.Request.Context(), b.c, b.provider, attemptBody)
 	}()
 	if gatewayhttp.GetOpsCyberPolicy(b.c) != nil {
 		// Compute the payload digest only when a Cyber policy mark is present on
 		// the request context, avoiding eager SHA-256 hashing on ordinary attempts.
-		b.cyberPolicyHandled = b.binding().recordCyberPolicyIfMarked(
+		b.cyberPolicyHandled = b.support().RecordCyberPolicyIfMarked(
 			b.c,
 			b.apiKey,
 			b.provider,
@@ -382,10 +382,11 @@ func (b *responsesAttemptBridge) Forward() textflow.ResponseOutcome {
 }
 
 // Complete captures Responses usage and request metadata before submitting its
-// recording task. A nil result ends immediately. The task captures
-// completionInput and diagnostic identity values, allowing Recorder to run
-// after request state changes; recording errors are logged by the task rather
-// than replaying upstream execution.
+// recording task. A nil result ends immediately, while a nil Recorder leaves
+// task submission intact and skips recording inside the callback. The task
+// captures completionInput and diagnostic identity values, allowing Recorder to
+// run after request state changes; recording errors are logged by the task
+// rather than replaying upstream execution.
 func (b *responsesAttemptBridge) Complete() {
 	res := b.result
 
@@ -400,8 +401,11 @@ func (b *responsesAttemptBridge) Complete() {
 	})
 	completionUserID := b.subject.UserID
 	completionModel := b.reqModel
-	completionRuntime := b.binding().recorder
-	b.binding().submitOpenAIUsageRecordTask(b.c, res, func(ctx context.Context) {
+	completionRuntime := b.bindings.Recorder
+	b.submitUsageRecordTask(res, func(ctx context.Context) {
+		if completionRuntime == nil {
+			return
+		}
 		if err := completionRuntime.Record(ctx, completionInput, true); err != nil {
 			logging.L().With(
 				zap.String("component", "handler.openai_gateway.responses"),
@@ -432,7 +436,7 @@ func (b *responsesAttemptBridge) captureCompletion(capture gatewaycapture.OpenAI
 	capture.Provider = gatewaycapture.ExecutionCompletionRecord(b.provider)
 	capture.Subscription = b.subscription
 	capture.RequestBody = b.body
-	capture.APIKeyService = b.binding().apiKeyService
+	capture.APIKeyService = b.support().Quota
 	capture.CyberBlocked = b.cyberPolicyHandled
 	return gatewaycapture.CaptureOpenAI(gatewayhttp.CompletionContext(b.c), &capture)
 }
@@ -470,16 +474,16 @@ func (b *responsesAttemptBridge) RetryReady(failure *textflow.AttemptFailure) bo
 		)
 		return false
 	}
-	b.binding().recordOpenAICyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, failoverErr.StatusCode, failoverErr.ResponseBody, err.Error())
+	b.support().RecordOpenAICyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, failoverErr.StatusCode, failoverErr.ResponseBody, err.Error())
 	if !OpenAIForwardMayFailover(b.c, b.writerSizeBeforeForward, failoverErr) {
 		if failoverErr.ShouldReportProviderScheduleFailure() {
 			// Record mid-stream upstream failures in scheduler EWMA health even
 			// when already emitted output bytes prohibit replaying on another peer.
 			b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.forwardModel, b.requireCompact, nil), false, nil, failoverErr.StatusCode, err)
-		} else if b.binding().observeOpenAIProviderHealthFailure != nil {
-			b.binding().observeOpenAIProviderHealthFailure(b.c.Request.Context(), b.provider, err)
+		} else if b.bindings.Selection.ObserveOpenAIProviderHealthFailure != nil {
+			b.bindings.Selection.ObserveOpenAIProviderHealthFailure(b.c.Request.Context(), b.provider, err)
 		}
-		b.binding().handleFailoverExhausted(b.c, failoverErr, true)
+		b.support().HandleFailoverExhausted(b.c, failoverErr, true)
 		return false
 	}
 	// Replay may remain safe after headers were committed. Mark the stream
@@ -549,7 +553,7 @@ func (b *responsesAttemptBridge) OtherFailure(err error) {
 	// refusal cannot record Cyber warnings or reduce provider health scores.
 	if routing.IsModelAttributeError(err) || gatewayhttp.IsAnthropicBetaBlockedError(err) {
 		b.localPolicyDenied = gatewayhttp.IsAnthropicBetaBlockedError(err)
-		b.wroteFallback = b.binding().ensureOpenAIForwardErrorResponse(b.c, *b.streamStarted, err)
+		b.wroteFallback = gatewayhttp.DefaultOpenAIErrorOutput().EnsureResponse(b.c, *b.streamStarted, err)
 		return
 	}
 	// Stop before provider penalties or fallback synthesis when the client
@@ -569,9 +573,9 @@ func (b *responsesAttemptBridge) OtherFailure(err error) {
 	} else if b.c != nil && b.c.Writer != nil && b.c.Writer.Written() {
 		statusCode = b.c.Writer.Status()
 	}
-	recordedWarning := b.binding().recordOpenAIForwardErrorCyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, statusCode, err)
+	recordedWarning := b.support().RecordOpenAIForwardErrorCyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, statusCode, err)
 	if !recordedWarning {
-		b.binding().recordOpenAICyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, statusCode, nil, err.Error())
+		b.support().RecordOpenAICyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, statusCode, nil, err.Error())
 	}
 	b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.forwardModel, b.requireCompact, b.result), false, nil, statusCode, err)
 	upstreamErrorAlreadyCommunicated := gatewayhttp.OpenAIForwardErrorAlreadyCommunicated(b.c, b.writerSizeBeforeForward, err)
@@ -580,7 +584,7 @@ func (b *responsesAttemptBridge) OtherFailure(err error) {
 	// the communicated-error and adjusted-size evidence so supplying a
 	// fallback does not duplicate that output.
 	if !upstreamErrorAlreadyCommunicated && (!recordedWarning || gatewayhttp.HeartbeatAdjustedWrittenSize(b.c) == b.writerSizeBeforeForward) {
-		b.wroteFallback = b.binding().ensureOpenAIForwardErrorResponse(b.c, *b.streamStarted, err)
+		b.wroteFallback = gatewayhttp.DefaultOpenAIErrorOutput().EnsureResponse(b.c, *b.streamStarted, err)
 	}
 	b.fields = []zap.Field{
 		zap.Int64("provider_id", b.provider.Record.ID),
@@ -616,8 +620,8 @@ func (b *responsesAttemptBridge) Success() {
 		// Shadow credentials obtain quota state through their separate
 		// usage query; ordinary nonshadow OAuth results can update this
 		// selected provider's snapshot from response headers.
-		if b.provider.View().IsOpenAI() && b.provider.Record.Type == capability.ProviderTypeOAuth && !b.provider.View().IsShadow() {
-			b.binding().updateCodexUsageSnapshotFromHeaders(b.c.Request.Context(), b.provider.Record.ID, b.result.ResponseHeaders)
+		if b.provider.View().IsOpenAI() && b.provider.Record.Type == capability.ProviderTypeOAuth && !b.provider.View().IsShadow() && b.bindings.Selection.UpdateCodexUsageSnapshotFromHeaders != nil {
+			b.bindings.Selection.UpdateCodexUsageSnapshotFromHeaders(b.c.Request.Context(), b.provider.Record.ID, b.result.ResponseHeaders)
 		}
 		succeeded := b.result.SucceededForScheduling()
 		b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.forwardModel, b.requireCompact, b.result), succeeded, b.result.Timings.TTFTMs(), 0)
@@ -643,7 +647,7 @@ func (b *responsesAttemptBridge) Success() {
 // When SelectionResult feedback routing is bound, the method applies API-key
 // health observation before forwarding the selection's captured EWMA alphas
 // and model identifier. Unit fixtures without selection bindings fall back to
-// reportOpenAIProviderScheduleResult so isolated bridge tests remain supported.
+// ReportOpenAIProviderScheduleResult so isolated bridge tests remain supported.
 func (b *responsesAttemptBridge) reportAttemptScheduleResult(
 	model string,
 	success bool,
@@ -663,10 +667,10 @@ func (b *responsesAttemptBridge) reportAttemptScheduleResult(
 			return
 		}
 		if b.provider != nil && b.reportedFailureProviderID == b.provider.Record.ID {
-			if err != nil && b.binding().observeOpenAIProviderHealthFailure != nil && b.c != nil && b.c.Request != nil {
+			if err != nil && b.bindings.Selection.ObserveOpenAIProviderHealthFailure != nil && b.c != nil && b.c.Request != nil {
 				// Keep API-key health counting updated while suppressing
 				// duplicate EWMA penalties across same-provider pool retries.
-				b.binding().observeOpenAIProviderHealthFailure(b.c.Request.Context(), b.provider, err)
+				b.bindings.Selection.ObserveOpenAIProviderHealthFailure(b.c.Request.Context(), b.provider, err)
 			}
 			return
 		}
@@ -677,15 +681,15 @@ func (b *responsesAttemptBridge) reportAttemptScheduleResult(
 		b.reportedFailureProviderID = 0
 	}
 
-	if b.binding().reportSelection != nil && b.provider != nil {
-		if !success && err != nil && b.binding().observeOpenAIProviderHealthFailure != nil && b.c != nil && b.c.Request != nil {
-			b.binding().observeOpenAIProviderHealthFailure(b.c.Request.Context(), b.provider, err)
+	if b.bindings.Selection.ReportSelection != nil && b.provider != nil {
+		if !success && err != nil && b.bindings.Selection.ObserveOpenAIProviderHealthFailure != nil && b.c != nil && b.c.Request != nil {
+			b.bindings.Selection.ObserveOpenAIProviderHealthFailure(b.c.Request.Context(), b.provider, err)
 		}
-		b.binding().reportSelection(b.selection, b.provider.Record.ID, model, success, ttftMs)
+		b.bindings.Selection.ReportSelection(b.selection, b.provider.Record.ID, model, success, ttftMs)
 		return
 	}
-	if b.binding().reportOpenAIProviderScheduleResult != nil {
-		b.binding().reportOpenAIProviderScheduleResult(b.provider, model, success, ttftMs, observedErr...)
+	if b.bindings.Selection.ReportOpenAIProviderScheduleResult != nil {
+		b.bindings.Selection.ReportOpenAIProviderScheduleResult(b.provider, model, success, ttftMs, observedErr...)
 	}
 }
 
@@ -695,13 +699,14 @@ func (b *responsesAttemptBridge) reportAttemptScheduleResult(
 // without cache writes, and store errors are logged without failing the client
 // response.
 func (b *responsesAttemptBridge) rebindEscapedStickySession() {
-	if b.selection == nil || !b.selection.StickyRebindOnSuccess || b.sessionHash == "" || b.provider == nil || b.binding().sticky == nil {
+	sticky := b.support().Sticky
+	if b.selection == nil || !b.selection.StickyRebindOnSuccess || b.sessionHash == "" || b.provider == nil || sticky == nil {
 		return
 	}
 	if b.c == nil || b.c.Request == nil || b.apiKey == nil {
 		return
 	}
-	if err := b.binding().sticky.BindStickySession(b.c.Request.Context(), b.apiKey.GroupID, b.sessionHash, b.provider.Record.ID); err != nil && b.reqLog != nil {
+	if err := sticky.BindStickySession(b.c.Request.Context(), b.apiKey.GroupID, b.sessionHash, b.provider.Record.ID); err != nil && b.reqLog != nil {
 		// Log cache write failures best-effort after the replacement provider
 		// has already served the client response.
 		b.reqLog.Warn("openai.rebind_escaped_sticky_session_failed", zap.Int64("provider_id", b.provider.Record.ID), zap.Error(err))
@@ -763,19 +768,21 @@ func (b *responsesAttemptBridge) selectedView() textflow.ResponseSelection {
 func (b *responsesAttemptBridge) Exhausted(failure *textflow.AttemptFailure) {
 	var original *forwardcore.UpstreamFailoverError
 	if failure != nil && errors.As(failure.Cause, &original) {
-		b.binding().handleFailoverExhausted(b.c, original, *b.streamStarted)
+		b.support().HandleFailoverExhausted(b.c, original, *b.streamStarted)
 	} else {
-		b.binding().handleFailoverExhaustedSimple(b.c, 502, *b.streamStarted)
+		b.support().HandleFailoverExhaustedSimple(b.c, 502, *b.streamStarted)
 	}
 }
 
 // Switched abandons the previous provider's session and records its selection
-// switch. Session abandonment is conditional on tracking and provider presence.
-// Scheduling feedback uses the retained selection after the serial loop decides
-// to move providers.
+// switch when that callback is bound. Session abandonment is conditional on
+// tracking and provider presence, and scheduling feedback uses the retained
+// selection after the serial loop decides to move providers.
 func (b *responsesAttemptBridge) Switched() {
 	if b.sessionAttempts != nil && b.provider != nil {
 		b.sessionAttempts.Abandon(b.provider.Record.ID)
 	}
-	b.binding().recordOpenAIProviderSwitchForSelection(b.selection)
+	if b.bindings.Selection.RecordOpenAIProviderSwitchForSelection != nil {
+		b.bindings.Selection.RecordOpenAIProviderSwitchForSelection(b.selection)
+	}
 }

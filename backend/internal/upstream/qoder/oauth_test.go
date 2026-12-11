@@ -342,13 +342,6 @@ func TestQoderOAuthClientUsesSiteUserAgent(t *testing.T) {
 	}
 }
 
-// TestQoderGenerateCodeChallenge computes the S256 challenge for a fixed
-// verifier string. It checks the exact URL-safe digest shared by browser
-// authorization and later polling proof.
-func TestQoderGenerateCodeChallenge(t *testing.T) {
-	require.Equal(t, "iMnq5o6zALKXGivsnlom_0F5_WYda32GHkxlV7mq7hQ", GenerateCodeChallenge("verifier"))
-}
-
 // TestQoderOAuthClientPollDeviceTokenPending returns HTTP 404 after inspecting
 // the polling proof query. It requires no error, nil token, and ready=false for
 // the unfinished login.

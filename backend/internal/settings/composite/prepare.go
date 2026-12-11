@@ -159,18 +159,10 @@ func prepareSnapshot(settings *Snapshot, gatewayRules gateway.AdminSettingsRules
 	if err != nil {
 		return nil, err
 	}
-	settings.CreativeModelSettings = creativeSettings.CreativeModelSettings
-	settings.CreativeWorkerCount = creativeSettings.CreativeWorkerCount
+	settings.ApplyCreativeAdminSettings(creativeSettings)
 
 	promotionValues, preparedPromotion := promotion.PrepareAdminSettings(promotion.AdminSettings{PromoCodeEnabled: settings.PromoCodeEnabled, InvitationCodeEnabled: settings.InvitationCodeEnabled, AffiliateEnabled: settings.AffiliateEnabled, AffiliateRebateRate: settings.AffiliateRebateRate, AffiliateRebateFreezeHours: settings.AffiliateRebateFreezeHours, AffiliateRebateDurationDays: settings.AffiliateRebateDurationDays, AffiliateRebatePerInviteeCap: settings.AffiliateRebatePerInviteeCap, AdminRechargeRebateEnabled: settings.AdminRechargeRebateEnabled})
-	settings.PromoCodeEnabled = promotionValues.PromoCodeEnabled
-	settings.InvitationCodeEnabled = promotionValues.InvitationCodeEnabled
-	settings.AffiliateEnabled = promotionValues.AffiliateEnabled
-	settings.AffiliateRebateRate = promotionValues.AffiliateRebateRate
-	settings.AffiliateRebateFreezeHours = promotionValues.AffiliateRebateFreezeHours
-	settings.AffiliateRebateDurationDays = promotionValues.AffiliateRebateDurationDays
-	settings.AffiliateRebatePerInviteeCap = promotionValues.AffiliateRebatePerInviteeCap
-	settings.AdminRechargeRebateEnabled = promotionValues.AdminRechargeRebateEnabled
+	settings.ApplyPromotionAdminSettings(promotionValues)
 
 	gatewayInput := settings.GatewayAdminSettings()
 	gatewayValues, err := gateway.PrepareAdminSettings(&gatewayInput, gatewayRules)

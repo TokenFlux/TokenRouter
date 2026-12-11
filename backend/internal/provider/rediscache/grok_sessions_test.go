@@ -9,14 +9,52 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 
-	sessionstore "github.com/TokenFlux/TokenRouter/internal/infra/redis/session"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
-// A Grok session cached after a successful remote write remains subject to
-// Redis reads. This grok_sessions.go test deletes remote data before
-// simulating an outage, then confirms only a newly failed write can use the
-// provider core's local read and single-consumption path.
+// Miniredis fixtures exercise grok_sessions.go both directly through
+// grokSessionBackend JSON round-trip and single-use consumption and through
+// NewGrokSessionStore's outage fallback boundary, where only failed remote
+// writes may fall back to process-local storage.
+
+// TestGrokSessionBackendRoundTripAndSingleUse writes and reads a JSON session
+// through grokSessionBackend before claiming its consumption marker twice. It
+// requires the decoded payload, one successful claim followed by rejection,
+// and absence of both Redis keys after Delete removes the session.
+func TestGrokSessionBackendRoundTripAndSingleUse(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	// Release the miniredis client connection pool when this unit test exits;
+	// close errors after assertions do not alter the session test outcome.
+	t.Cleanup(func() {
+		_ = rdb.Close()
+	})
+	backend := &grokSessionBackend{rdb: rdb}
+	ctx := context.Background()
+
+	require.NoError(t, backend.Set(ctx, "sid", map[string]string{"state": "state"}))
+	var got map[string]string
+	ok, err := backend.Get(ctx, "sid", &got)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, "state", got["state"])
+
+	ok, err = backend.TryConsume(ctx, "sid")
+	require.NoError(t, err)
+	require.True(t, ok)
+	ok, err = backend.TryConsume(ctx, "sid")
+	require.NoError(t, err)
+	require.False(t, ok)
+	require.True(t, mr.Exists("oauth:session:xai:sid"))
+	require.True(t, mr.Exists("oauth:session:xai:used:sid"))
+
+	require.NoError(t, backend.Delete(ctx, "sid"))
+	ok, err = backend.Get(ctx, "sid", &got)
+	require.NoError(t, err)
+	require.False(t, ok)
+	require.False(t, mr.Exists("oauth:session:xai:sid"))
+	require.False(t, mr.Exists("oauth:session:xai:used:sid"))
+}
 
 // TestSessionStoreRedisFallbackIsLimitedToFailedWrites removes a remotely
 // saved session before shutting Redis down and writing another session. The
@@ -35,7 +73,7 @@ func TestSessionStoreRedisFallbackIsLimitedToFailedWrites(t *testing.T) {
 	}
 
 	store.Set("remote", session("remote"))
-	require.NoError(t, sessionstore.New(client, "oauth:session:xai", provider.GrokSessionTTL).Delete(context.Background(), "remote"))
+	require.NoError(t, (&grokSessionBackend{rdb: client}).Delete(context.Background(), "remote"))
 	_, ok := store.Get("remote")
 	require.False(t, ok, "a remote miss must not revive the stale local copy")
 

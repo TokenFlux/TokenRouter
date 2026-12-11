@@ -113,137 +113,10 @@ type openAIWSInvalidEncryptedBinding struct {
 	expiresAt time.Time           // shared digest evidence deadline
 }
 
-// OpenAIWSStateStore supplies response continuity, HTTP ownership, and local
-// socket or ciphertext-recovery state. The default implementation combines
-// optional shared provider/owner storage with process-local maps; callers use
-// a constructed store and apply provider eligibility or authorization after
-// reading its evidence.
-type OpenAIWSStateStore interface {
-	// BindResponseProvider records a positive provider for the group's trimmed
-	// response ID. Blank IDs and nonpositive providers are ignored, and the
-	// default store uses one hour for nonpositive TTL. Local binding happens
-	// before optional shared persistence; a shared write error leaves the local
-	// entry usable.
-	//
-	// Callers distinguish that local availability from successful cross-instance
-	// persistence, and still check provider eligibility before continuing through
-	// stored affinity. Local capacity eviction and map publication are
-	// synchronized, while the subsequent shared update is a separate operation.
-	BindResponseProvider(ctx context.Context, groupID int64, responseID string, providerID int64, ttl time.Duration) error
-	// GetResponseProvider returns provider-affinity evidence for the group's
-	// trimmed response ID. The default store accepts a live local binding first,
-	// then queries optional shared storage. Shared errors or nonpositive values
-	// become zero with nil error, leaving routing to choose an eligible provider
-	// through its ordinary rules.
-	//
-	// Successful shared reads are returned without filling the local provider map.
-	// That path can observe subsequent shared deletion, while a locally published
-	// binding stays authoritative until expiry or removal. Callers treat the
-	// result as selection evidence, not authorization to use an unavailable
-	// provider.
-	GetResponseProvider(ctx context.Context, groupID int64, responseID string) (int64, error)
-	// DeleteResponseProvider removes the group's response-to-provider affinity for
-	// a trimmed response ID. The default store removes local state before optional
-	// shared deletion and ignores blank IDs. A returned shared error can therefore
-	// leave a remote binding even after the local one has gone.
-	//
-	// The two removals have no rollback or cross-storage transaction. Subsequent
-	// lookup can recover an unsuccessfully removed shared value, and concurrent
-	// binding can change what either storage holds. Callers choose removal when
-	// that stored preference should no longer guide response continuation.
-	DeleteResponseProvider(ctx context.Context, groupID int64, responseID string) error
-	// BindHTTPResponseOwner records positive user and API Key ownership for a
-	// group's trimmed response ID. Blank response IDs or nonpositive owners are
-	// ignored; nonpositive TTL selects one hour in the default store. The pair is
-	// installed locally before optional shared user and key writes.
-	//
-	// Those shared components are written separately using one context deadline.
-	// Failure can leave local ownership and the first remote component present, so
-	// callers handle the returned persistence error independently of local
-	// availability. The default store supplies no atomic remote pair replacement
-	// or rollback.
-	BindHTTPResponseOwner(ctx context.Context, groupID int64, responseID string, userID, apiKeyID int64, ttl time.Duration) error
-	// GetHTTPResponseOwner returns user/key ownership and whether a usable pair
-	// was found for the group's response ID. The default store accepts live local
-	// ownership first, otherwise separately reads shared user and key components.
-	// Either nonpositive component means no usable pair, and storage errors
-	// propagate.
-	//
-	// A complete shared pair receives a one-minute local deadline. Shared reads
-	// can observe different replacement generations, and an in-flight refresh can
-	// replace a newer local bind. The caller applies ValidateHTTPResponseOwner's
-	// identity comparison after obtaining the returned ownership evidence.
-	GetHTTPResponseOwner(ctx context.Context, groupID int64, responseID string) (userID, apiKeyID int64, found bool, err error)
-
-	// BindResponseConn stores a trimmed response ID's preferred local socket.
-	// Blank IDs or connections are ignored; the default store normalizes
-	// nonpositive TTL to one hour and holds this affinity on the current instance.
-	BindResponseConn(responseID, connID string, ttl time.Duration)
-	// GetResponseConn returns live local connection affinity for a trimmed
-	// response ID. Missing, expired, or blank connection data returns false; the
-	// ID is a pool preference whose actual socket availability is checked by its
-	// consumer.
-	GetResponseConn(responseID string) (string, bool)
-	// DeleteResponseConn removes local response-to-connection affinity for a
-	// trimmed response ID. Blank IDs and absent entries are harmless; removal
-	// affects the remembered preference while the connection pool owns the socket
-	// lifetime.
-	DeleteResponseConn(responseID string)
-
-	// BindSessionTurnState stores trimmed opaque state for a group and session
-	// hash. Blank hashes or state are ignored; the default store uses one hour for
-	// nonpositive TTL and retains this state on the current instance.
-	BindSessionTurnState(groupID int64, sessionHash, turnState string, ttl time.Duration)
-	// GetSessionTurnState returns live opaque state for the group/session
-	// identity. Missing, expired, or blank state returns false; consumers use
-	// remembered state when the current handshake supplies no newer value.
-	GetSessionTurnState(groupID int64, sessionHash string) (string, bool)
-	// DeleteSessionTurnState removes the group/session's local opaque state. Blank
-	// hashes and absent bindings are harmless; subsequent lookup returns no
-	// remembered value until another selected turn publishes state for that
-	// identity.
-	DeleteSessionTurnState(groupID int64, sessionHash string)
-
-	// BindSessionConn stores a preferred local socket for the group/session hash.
-	// Blank hashes or connections are ignored; nonpositive TTL selects one hour in
-	// the default store, and the pool checks that preference's usability
-	// separately.
-	BindSessionConn(groupID int64, sessionHash, connID string, ttl time.Duration)
-	// GetSessionConn returns live socket affinity for the group/session hash.
-	// Missing, expired, or blank data returns false; store-disabled ingress uses
-	// this preference when its request supplies no previous response ID.
-	GetSessionConn(groupID int64, sessionHash string) (string, bool)
-	// DeleteSessionConn removes local socket affinity for the group/session hash.
-	// Blank hashes and absent bindings are harmless; the operation clears a
-	// remembered preference while the connection pool continues to own the socket.
-	DeleteSessionConn(groupID int64, sessionHash string)
-
-	// MarkSessionInvalidEncryptedContent merges trimmed rejected-ciphertext
-	// digests under the group/session identity. Blank hashes or empty slices are
-	// ignored; nonpositive TTL uses one hour in the default store. The live
-	// retained set is renewed, with at most 512 distinct digests kept per session.
-	//
-	// Expired evidence starts a fresh set, while capacity overflow omits newly
-	// seen values and logs after releasing the write lock. Callers collect
-	// rejected-item digests before stripping payloads, then use an independent
-	// live snapshot on later turns to identify ciphertext already rejected for
-	// that session.
-	MarkSessionInvalidEncryptedContent(groupID int64, sessionHash string, digests []string, ttl time.Duration)
-	// GetSessionInvalidEncryptedContentDigests returns an independent live
-	// digest-set snapshot for a group/session identity. Missing, expired, or empty
-	// evidence returns nil; callers can mutate a returned default-store snapshot
-	// without changing stored digests.
-	GetSessionInvalidEncryptedContentDigests(groupID int64, sessionHash string) map[string]struct{}
-	// HasAnySessionInvalidEncryptedContent reports physical rejected-digest map
-	// presence in the default store. False lets callers skip session hashing; true
-	// can include expired or empty entries and requires a session-specific live
-	// lookup.
-	HasAnySessionInvalidEncryptedContent() bool
-}
-
-// defaultOpenAIWSStateStore implements shared response identity and
-// instance-local continuation maps.
-type defaultOpenAIWSStateStore struct {
+// OpenAIWSStateStore stores shared response identity, HTTP ownership, and
+// instance-local continuation maps. Nil receivers behave as an empty store:
+// reads report misses or false, and mutations return without modifying state.
+type OpenAIWSStateStore struct {
 	// observe receives synchronous overflow diagnostics outside the digest lock;
 	// nil suppresses reporting, and concurrent callers need a concurrency-safe observer.
 	observe func(string, ...any)
@@ -293,8 +166,8 @@ type defaultOpenAIWSStateStore struct {
 // storage. Nil cache leaves the store local. Only the first observer is
 // selected; it runs synchronously for digest overflow after the write lock is
 // released, so concurrent callers need a suitable observer.
-func NewOpenAIWSStateStore(cache GatewayCache, observers ...func(string, ...any)) OpenAIWSStateStore {
-	store := &defaultOpenAIWSStateStore{
+func NewOpenAIWSStateStore(cache GatewayCache, observers ...func(string, ...any)) *OpenAIWSStateStore {
+	store := &OpenAIWSStateStore{
 		cache:                   cache,
 		responseToProvider:      make(map[string]openAIWSProviderBinding, 256),
 		responseOwners:          make(map[string]openAIHTTPResponseOwnerBinding, 256),
@@ -311,17 +184,20 @@ func NewOpenAIWSStateStore(cache GatewayCache, observers ...func(string, ...any)
 }
 
 // BindHTTPResponseOwner installs a positive user/key pair for a trimmed
-// response ID and group. Blank IDs or nonpositive owners are ignored;
-// nonpositive TTL selects one hour. The local pair is published under its map
-// lock before any shared persistence, so it remains readable after a returned
-// shared error.
+// response ID and group. Nil receivers, blank IDs, or nonpositive owners are
+// ignored; nonpositive TTL selects one hour. The local pair is published under
+// its map lock before any shared persistence, so it remains readable after a
+// returned shared error.
 //
 // Shared user and API Key values are written sequentially using one derived
 // context. Failure can retain the first remote component without the second,
 // and there is no rollback or remote atomic pair operation. Same-response
 // callers coordinate ownership replacement if they need both instances to
 // observe one consistent generation of the pair.
-func (s *defaultOpenAIWSStateStore) BindHTTPResponseOwner(ctx context.Context, groupID int64, responseID string, userID, apiKeyID int64, ttl time.Duration) error {
+func (s *OpenAIWSStateStore) BindHTTPResponseOwner(ctx context.Context, groupID int64, responseID string, userID, apiKeyID int64, ttl time.Duration) error {
+	if s == nil {
+		return nil
+	}
 	id := normalizeOpenAIWSResponseID(responseID)
 	if id == "" || userID <= 0 || apiKeyID <= 0 {
 		return nil
@@ -353,16 +229,20 @@ func (s *defaultOpenAIWSStateStore) BindHTTPResponseOwner(ctx context.Context, g
 }
 
 // GetHTTPResponseOwner returns the positive user/key pair for a trimmed response
-// ID and group. Blank IDs return found=false; live local pairs return immediately.
-// A local miss with no shared cache also returns found=false. Shared read errors
-// propagate, and either nonpositive remote component makes the pair unavailable.
+// ID and group. Nil receivers and blank IDs return found=false; live local pairs
+// return immediately. A local miss with no shared cache also returns found=false.
+// Shared read errors propagate, and either nonpositive remote component makes
+// the pair unavailable.
 //
 // The user and key are read separately using one derived context, so concurrent
 // shared replacement can mix their generations. A complete pair is stored locally
 // with a one-minute deadline measured from the lookup's start. That local refresh
 // can replace a newer local bind installed while remote reads were in flight;
 // callers coordinate replacements when cross-instance ownership ordering matters.
-func (s *defaultOpenAIWSStateStore) GetHTTPResponseOwner(ctx context.Context, groupID int64, responseID string) (int64, int64, bool, error) {
+func (s *OpenAIWSStateStore) GetHTTPResponseOwner(ctx context.Context, groupID int64, responseID string) (int64, int64, bool, error) {
+	if s == nil {
+		return 0, 0, false, nil
+	}
 	id := normalizeOpenAIWSResponseID(responseID)
 	if id == "" {
 		return 0, 0, false, nil
@@ -406,16 +286,19 @@ func (s *defaultOpenAIWSStateStore) GetHTTPResponseOwner(ctx context.Context, gr
 }
 
 // BindResponseProvider records a positive continuation provider in the group's
-// trimmed response namespace. Blank IDs or nonpositive providers are ignored;
-// nonpositive TTL selects one hour. Local capacity eviction and publication
-// occur under the provider-map write lock.
+// trimmed response namespace. Nil receivers, blank IDs, or nonpositive
+// providers are ignored; nonpositive TTL selects one hour. Local capacity
+// eviction and publication occur under the provider-map write lock.
 //
 // The optional shared write follows local publication with a context deadline.
 // A returned storage error leaves the local binding usable until its deadline,
 // so successful persistence and local lookup are different results. Local and
 // shared updates do not form one transaction, and callers apply current
 // provider eligibility after obtaining this stored affinity evidence.
-func (s *defaultOpenAIWSStateStore) BindResponseProvider(ctx context.Context, groupID int64, responseID string, providerID int64, ttl time.Duration) error {
+func (s *OpenAIWSStateStore) BindResponseProvider(ctx context.Context, groupID int64, responseID string, providerID int64, ttl time.Duration) error {
+	if s == nil {
+		return nil
+	}
 	id := normalizeOpenAIWSResponseID(responseID)
 	if id == "" || providerID <= 0 {
 		return nil
@@ -442,17 +325,20 @@ func (s *defaultOpenAIWSStateStore) BindResponseProvider(ctx context.Context, gr
 }
 
 // GetResponseProvider returns the group's remembered provider for a trimmed
-// response ID, or zero when none is usable. A local binding is accepted
-// strictly before its deadline. Otherwise optional shared storage is queried
-// with a context deadline; its errors and nonpositive values become zero with
-// nil error.
+// response ID, or zero when none is usable. Nil receivers and blank IDs return
+// zero with nil error. A local binding is accepted strictly before its
+// deadline. Otherwise optional shared storage is queried with a context
+// deadline; its errors and nonpositive values become zero with nil error.
 //
 // A successful shared result is returned directly without filling the local
 // map. The next such lookup can therefore observe shared deletion, while
 // locally bound entries remain authoritative until expiry or explicit removal.
 // This read supplies affinity for selection, so callers still check the
 // provider's current eligibility before using the remembered target.
-func (s *defaultOpenAIWSStateStore) GetResponseProvider(ctx context.Context, groupID int64, responseID string) (int64, error) {
+func (s *OpenAIWSStateStore) GetResponseProvider(ctx context.Context, groupID int64, responseID string) (int64, error) {
+	if s == nil {
+		return 0, nil
+	}
 	id := normalizeOpenAIWSResponseID(responseID)
 	if id == "" {
 		return 0, nil
@@ -488,16 +374,20 @@ func (s *defaultOpenAIWSStateStore) GetResponseProvider(ctx context.Context, gro
 }
 
 // DeleteResponseProvider removes provider affinity for the group's trimmed
-// response ID. Blank IDs are ignored, and local deletion happens under the map
-// lock before optional shared removal. The pool and provider records retain
-// their own lifetimes independently of this routing key.
+// response ID. Nil receivers and blank IDs are ignored, and local deletion
+// happens under the map lock before optional shared removal. The pool and
+// provider records retain their own lifetimes independently of this routing
+// key.
 //
 // A shared delete failure is returned after local state has already been
 // removed; there is no rollback. A later lookup can still obtain the remote
 // value if that removal failed. Local and remote changes are separate, so
 // concurrent same-response binding can also change what survives either
 // operation.
-func (s *defaultOpenAIWSStateStore) DeleteResponseProvider(ctx context.Context, groupID int64, responseID string) error {
+func (s *OpenAIWSStateStore) DeleteResponseProvider(ctx context.Context, groupID int64, responseID string) error {
+	if s == nil {
+		return nil
+	}
 	id := normalizeOpenAIWSResponseID(responseID)
 	if id == "" {
 		return nil
@@ -516,11 +406,14 @@ func (s *defaultOpenAIWSStateStore) DeleteResponseProvider(ctx context.Context, 
 	return s.cache.DeleteSessionProviderID(cacheCtx, groupID, openAIWSResponseProviderCacheKey(id))
 }
 
-// BindResponseConn stores a trimmed response ID's preferred local socket.
-// Blank IDs or connections are ignored; the default store normalizes
-// nonpositive TTL to one hour and holds this affinity on the current instance.
+// BindResponseConn stores a trimmed response ID's preferred local socket. Nil
+// receivers, blank IDs, or blank connections are ignored; nonpositive TTL
+// normalizes to one hour and holds this affinity on the current instance.
 // Capacity eviction and replacement happen together under the local map lock.
-func (s *defaultOpenAIWSStateStore) BindResponseConn(responseID, connID string, ttl time.Duration) {
+func (s *OpenAIWSStateStore) BindResponseConn(responseID, connID string, ttl time.Duration) {
+	if s == nil {
+		return
+	}
 	id := normalizeOpenAIWSResponseID(responseID)
 	conn := strings.TrimSpace(connID)
 	if id == "" || conn == "" {
@@ -542,10 +435,13 @@ func (s *defaultOpenAIWSStateStore) BindResponseConn(responseID, connID string, 
 }
 
 // GetResponseConn returns live local connection affinity for a trimmed
-// response ID. Missing, expired, or blank connection data returns false; the
-// ID is a pool preference whose actual socket availability is checked by its
-// consumer. The exact expiration instant is accepted.
-func (s *defaultOpenAIWSStateStore) GetResponseConn(responseID string) (string, bool) {
+// response ID. Nil receivers and missing, expired, or blank connection data
+// return false; the ID is a pool preference whose actual socket availability is
+// checked by its consumer. The exact expiration instant is accepted.
+func (s *OpenAIWSStateStore) GetResponseConn(responseID string) (string, bool) {
+	if s == nil {
+		return "", false
+	}
 	id := normalizeOpenAIWSResponseID(responseID)
 	if id == "" {
 		return "", false
@@ -563,10 +459,13 @@ func (s *defaultOpenAIWSStateStore) GetResponseConn(responseID string) (string, 
 }
 
 // DeleteResponseConn removes local response-to-connection affinity for a
-// trimmed response ID. Blank IDs and absent entries are harmless; removal
-// affects the remembered preference while the connection pool owns the socket
-// lifetime.
-func (s *defaultOpenAIWSStateStore) DeleteResponseConn(responseID string) {
+// trimmed response ID. Nil receivers, blank IDs, and absent entries are
+// harmless; removal affects the remembered preference while the connection pool
+// owns the socket lifetime.
+func (s *OpenAIWSStateStore) DeleteResponseConn(responseID string) {
+	if s == nil {
+		return
+	}
 	id := normalizeOpenAIWSResponseID(responseID)
 	if id == "" {
 		return
@@ -579,10 +478,13 @@ func (s *defaultOpenAIWSStateStore) DeleteResponseConn(responseID string) {
 }
 
 // BindSessionTurnState stores trimmed opaque state for a group and session
-// hash. Blank hashes or state are ignored; the default store uses one hour for
-// nonpositive TTL and retains this state on the current instance. Replacement
-// occurs under the turn-state map lock.
-func (s *defaultOpenAIWSStateStore) BindSessionTurnState(groupID int64, sessionHash, turnState string, ttl time.Duration) {
+// hash. Nil receivers, blank hashes, or blank state are ignored; nonpositive
+// TTL selects one hour and retains this state on the current instance.
+// Replacement occurs under the turn-state map lock.
+func (s *OpenAIWSStateStore) BindSessionTurnState(groupID int64, sessionHash, turnState string, ttl time.Duration) {
+	if s == nil {
+		return
+	}
 	key := openAIWSSessionTurnStateKey(groupID, sessionHash)
 	state := strings.TrimSpace(turnState)
 	if key == "" || state == "" {
@@ -604,10 +506,13 @@ func (s *defaultOpenAIWSStateStore) BindSessionTurnState(groupID int64, sessionH
 }
 
 // GetSessionTurnState returns live opaque state for the group/session
-// identity. Missing, expired, or blank state returns false; consumers use
-// remembered state when the current handshake supplies no newer value. The
-// exact deadline remains valid.
-func (s *defaultOpenAIWSStateStore) GetSessionTurnState(groupID int64, sessionHash string) (string, bool) {
+// identity. Nil receivers and missing, expired, or blank state return false;
+// consumers use remembered state when the current handshake supplies no newer
+// value. The exact deadline remains valid.
+func (s *OpenAIWSStateStore) GetSessionTurnState(groupID int64, sessionHash string) (string, bool) {
+	if s == nil {
+		return "", false
+	}
 	key := openAIWSSessionTurnStateKey(groupID, sessionHash)
 	if key == "" {
 		return "", false
@@ -624,11 +529,14 @@ func (s *defaultOpenAIWSStateStore) GetSessionTurnState(groupID int64, sessionHa
 	return binding.turnState, true
 }
 
-// DeleteSessionTurnState removes the group/session's local opaque state. Blank
-// hashes and absent bindings are harmless; subsequent lookup returns no
-// remembered value until another selected turn publishes state for that
-// identity.
-func (s *defaultOpenAIWSStateStore) DeleteSessionTurnState(groupID int64, sessionHash string) {
+// DeleteSessionTurnState removes the group/session's local opaque state. Nil
+// receivers, blank hashes, and absent bindings are harmless; subsequent lookup
+// returns no remembered value until another selected turn publishes state for
+// that identity.
+func (s *OpenAIWSStateStore) DeleteSessionTurnState(groupID int64, sessionHash string) {
+	if s == nil {
+		return
+	}
 	key := openAIWSSessionTurnStateKey(groupID, sessionHash)
 	if key == "" {
 		return
@@ -641,11 +549,14 @@ func (s *defaultOpenAIWSStateStore) DeleteSessionTurnState(groupID int64, sessio
 }
 
 // BindSessionConn stores a preferred local socket for the group/session hash.
-// Blank hashes or connections are ignored; nonpositive TTL selects one hour in
-// the default store, and the pool checks that preference's usability
+// Nil receivers, blank hashes, or blank connections are ignored; nonpositive
+// TTL selects one hour, and the pool checks that preference's usability
 // separately. Capacity eviction and replacement hold the session-connection
 // lock.
-func (s *defaultOpenAIWSStateStore) BindSessionConn(groupID int64, sessionHash, connID string, ttl time.Duration) {
+func (s *OpenAIWSStateStore) BindSessionConn(groupID int64, sessionHash, connID string, ttl time.Duration) {
+	if s == nil {
+		return
+	}
 	key := openAIWSSessionTurnStateKey(groupID, sessionHash)
 	conn := strings.TrimSpace(connID)
 	if key == "" || conn == "" {
@@ -666,11 +577,14 @@ func (s *defaultOpenAIWSStateStore) BindSessionConn(groupID int64, sessionHash, 
 	s.sessionToConnMu.Unlock()
 }
 
-// GetSessionConn returns live socket affinity for the group/session hash.
-// Missing, expired, or blank data returns false; store-disabled ingress uses
-// this preference when its request supplies no previous response ID. The exact
-// deadline remains valid.
-func (s *defaultOpenAIWSStateStore) GetSessionConn(groupID int64, sessionHash string) (string, bool) {
+// GetSessionConn returns live socket affinity for the group/session hash. Nil
+// receivers and missing, expired, or blank data return false; store-disabled
+// ingress uses this preference when its request supplies no previous response
+// ID. The exact deadline remains valid.
+func (s *OpenAIWSStateStore) GetSessionConn(groupID int64, sessionHash string) (string, bool) {
+	if s == nil {
+		return "", false
+	}
 	key := openAIWSSessionTurnStateKey(groupID, sessionHash)
 	if key == "" {
 		return "", false
@@ -688,9 +602,13 @@ func (s *defaultOpenAIWSStateStore) GetSessionConn(groupID int64, sessionHash st
 }
 
 // DeleteSessionConn removes local socket affinity for the group/session hash.
-// Blank hashes and absent bindings are harmless; the operation clears a
-// remembered preference while the connection pool continues to own the socket.
-func (s *defaultOpenAIWSStateStore) DeleteSessionConn(groupID int64, sessionHash string) {
+// Nil receivers, blank hashes, and absent bindings are harmless; the operation
+// clears a remembered preference while the connection pool continues to own the
+// socket.
+func (s *OpenAIWSStateStore) DeleteSessionConn(groupID int64, sessionHash string) {
+	if s == nil {
+		return
+	}
 	key := openAIWSSessionTurnStateKey(groupID, sessionHash)
 	if key == "" {
 		return
@@ -703,10 +621,11 @@ func (s *defaultOpenAIWSStateStore) DeleteSessionConn(groupID int64, sessionHash
 }
 
 // MarkSessionInvalidEncryptedContent merges rejected ciphertext digests into a
-// process-local group/session set and renews its shared lifetime. Blank
-// session hashes or empty slices are ignored; nonpositive TTL selects one
-// hour. Digests are trimmed, blank values are skipped, and expired or absent
-// evidence starts a fresh set under the same write lock as publication.
+// process-local group/session set and renews its shared lifetime. Nil
+// receivers, blank session hashes, or empty slices are ignored; nonpositive TTL
+// selects one hour. Digests are trimmed, blank values are skipped, and expired
+// or absent evidence starts a fresh set under the same write lock as
+// publication.
 //
 // At most 512 distinct values are retained. New values beyond that capacity
 // are omitted, while existing values continue to belong to the set; each
@@ -714,7 +633,10 @@ func (s *defaultOpenAIWSStateStore) DeleteSessionConn(groupID int64, sessionHash
 // TTL is renewed even when all supplied strings are blank or already recorded.
 // Overflow logging runs after unlocking, and callers use the store's
 // independent snapshot for subsequent stripping.
-func (s *defaultOpenAIWSStateStore) MarkSessionInvalidEncryptedContent(groupID int64, sessionHash string, digests []string, ttl time.Duration) {
+func (s *OpenAIWSStateStore) MarkSessionInvalidEncryptedContent(groupID int64, sessionHash string, digests []string, ttl time.Duration) {
+	if s == nil {
+		return
+	}
 	key := openAIWSSessionTurnStateKey(groupID, sessionHash)
 	if key == "" || len(digests) == 0 {
 		return
@@ -765,10 +687,13 @@ func (s *defaultOpenAIWSStateStore) MarkSessionInvalidEncryptedContent(groupID i
 }
 
 // GetSessionInvalidEncryptedContentDigests returns a copied live rejection set
-// for the group/session hash. Blank hashes, missing or expired bindings, and
-// empty sets return nil. The copy is made under the read lock, allowing
-// callers to mutate the returned map independently afterward.
-func (s *defaultOpenAIWSStateStore) GetSessionInvalidEncryptedContentDigests(groupID int64, sessionHash string) map[string]struct{} {
+// for the group/session hash. Nil receivers, blank hashes, missing or expired
+// bindings, and empty sets return nil. The copy is made under the read lock,
+// allowing callers to mutate the returned map independently afterward.
+func (s *OpenAIWSStateStore) GetSessionInvalidEncryptedContentDigests(groupID int64, sessionHash string) map[string]struct{} {
+	if s == nil {
+		return nil
+	}
 	key := openAIWSSessionTurnStateKey(groupID, sessionHash)
 	if key == "" {
 		return nil
@@ -792,10 +717,13 @@ func (s *defaultOpenAIWSStateStore) GetSessionInvalidEncryptedContentDigests(gro
 }
 
 // HasAnySessionInvalidEncryptedContent reports physical rejected-digest map
-// presence in the default store. False lets callers skip session hashing; true
-// can include expired or empty entries and requires a session-specific live
-// lookup.
-func (s *defaultOpenAIWSStateStore) HasAnySessionInvalidEncryptedContent() bool {
+// presence in the store. A nil receiver or empty map returns false so callers
+// can skip session hashing; true can include expired or empty entries and
+// requires a session-specific live lookup.
+func (s *OpenAIWSStateStore) HasAnySessionInvalidEncryptedContent() bool {
+	if s == nil {
+		return false
+	}
 	s.sessionInvalidEncryptedMu.RLock()
 	defer s.sessionInvalidEncryptedMu.RUnlock()
 	return len(s.sessionInvalidEncrypted) > 0
@@ -811,7 +739,7 @@ func (s *defaultOpenAIWSStateStore) HasAnySessionInvalidEncryptedContent() bool 
 // one round can leave expired entries unvisited and later rounds do not
 // guarantee a particular key's cleanup time. This incremental physical removal
 // is separate from read-time validity and capacity eviction.
-func (s *defaultOpenAIWSStateStore) maybeCleanup() {
+func (s *OpenAIWSStateStore) maybeCleanup() {
 	if s == nil {
 		return
 	}
@@ -977,10 +905,12 @@ func withOpenAIWSStateStoreRedisTimeout(ctx context.Context) (context.Context, c
 }
 
 // log invokes the configured observer synchronously with a message and values.
-// A nil observer skips reporting; its caller releases the invalid-digest lock
-// before logging so observer work does not hold that map's access lock.
-func (s *defaultOpenAIWSStateStore) log(message string, args ...any) {
-	if s.observe != nil {
-		s.observe(message, args...)
+// A nil receiver or observer skips reporting; its caller releases the
+// invalid-digest lock before logging so observer work does not hold that map's
+// access lock.
+func (s *OpenAIWSStateStore) log(message string, args ...any) {
+	if s == nil || s.observe == nil {
+		return
 	}
+	s.observe(message, args...)
 }

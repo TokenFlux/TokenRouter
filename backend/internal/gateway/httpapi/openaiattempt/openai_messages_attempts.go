@@ -66,7 +66,7 @@ func (b *openAIMessageAttemptBridge) Select(excluded map[int64]struct{}) (textfl
 	b.reqLog.Debug("openai_messages.provider_selecting", zap.Int("excluded_provider_count", len(excluded)))
 	var scheduleDecision scheduler.PlatformDecision
 	var err error
-	b.selection, scheduleDecision, err = b.binding().selectProviderWithSchedulerForCapabilityAndRoutingModel(
+	b.selection, scheduleDecision, err = b.bindings.Selection.SelectProviderWithSchedulerForCapabilityAndRoutingModel(
 		b.c.Request.Context(),
 		b.apiKey.GroupID,
 		"", // no previous_response_id
@@ -82,11 +82,11 @@ func (b *openAIMessageAttemptBridge) Select(excluded map[int64]struct{}) (textfl
 		return textflow.ResponseSelection{}, err
 	}
 	if b.selection == nil || b.selection.Provider == nil {
-		cls := ClassifyOpenAICompatibleNoProviderErrorFromGin(b.c, b.binding().resolvedDiagnoser, b.apiKey, b.providerLayerModel, b.reqModel)
+		cls := ClassifyOpenAICompatibleNoProviderErrorFromGin(b.c, b.bindings.ResolvedDiagnoser, b.apiKey, b.providerLayerModel, b.reqModel)
 		if !cls.ModelNotFound {
 			gatewayhttp.MarkOpsRoutingCapacityLimited(b.c)
 		}
-		b.binding().anthropicStreamingAwareError(b.c, cls.Status, cls.ErrType, cls.Message, *b.streamStarted)
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(b.c, cls.Status, cls.ErrType, cls.Message, *b.streamStarted)
 		return textflow.ResponseSelection{}, nil
 	}
 	b.provider = b.selection.Provider
@@ -120,21 +120,21 @@ func (b *openAIMessageAttemptBridge) SelectionFailure(err error, excludedCount i
 	)
 	if excludedCount == 0 && last == nil {
 		if err != nil {
-			if b.binding().handleOpenAISelectionBusinessError(b.c, err, *b.streamStarted) {
+			if b.support().HandleOpenAISelectionBusinessError(b.c, err, *b.streamStarted) {
 				return
 			}
-			cls := ClassifyOpenAICompatibleNoProviderErrorFromGin(b.c, b.binding().resolvedDiagnoser, b.apiKey, b.providerLayerModel, b.reqModel)
+			cls := ClassifyOpenAICompatibleNoProviderErrorFromGin(b.c, b.bindings.ResolvedDiagnoser, b.apiKey, b.providerLayerModel, b.reqModel)
 			if !cls.ModelNotFound {
 				gatewayhttp.MarkOpsRoutingCapacityLimitedIfNoAvailable(b.c, err)
 			}
-			b.binding().anthropicStreamingAwareError(b.c, cls.Status, cls.ErrType, cls.Message, *b.streamStarted)
+			gatewayhttp.DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(b.c, cls.Status, cls.ErrType, cls.Message, *b.streamStarted)
 			return
 		}
 	} else {
 		if lastFailoverErr != nil {
-			b.binding().handleAnthropicFailoverExhausted(b.c, lastFailoverErr, *b.streamStarted)
+			b.support().HandleAnthropicFailoverExhausted(b.c, lastFailoverErr, *b.streamStarted)
 		} else {
-			b.binding().anthropicStreamingAwareError(b.c, http.StatusBadGateway, "api_error", "Upstream request failed", *b.streamStarted)
+			gatewayhttp.DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(b.c, http.StatusBadGateway, "api_error", "Upstream request failed", *b.streamStarted)
 		}
 		return
 	}
@@ -172,11 +172,11 @@ func (b *openAIMessageAttemptBridge) Forward() textflow.ResponseOutcome {
 				b.providerReleaseFunc()
 			}
 		}()
-		tlsRouterMatch := b.binding().matchOpenAITLSFingerprintRouterForRequest(b.c, b.provider)
-		if err := b.binding().enforceOpenAIClientPolicyForRequest(b.c.Request.Context(), b.c, b.provider, attemptBody, tlsRouterMatch); err != nil {
+		tlsRouterMatch := b.bindings.Forward.MatchOpenAITLSFingerprintRouterForRequest(b.c, b.provider)
+		if err := b.bindings.Forward.EnforceOpenAIClientPolicyForRequest(b.c.Request.Context(), b.c, b.provider, attemptBody, tlsRouterMatch); err != nil {
 			return nil, err
 		}
-		return b.binding().forwardAsAnthropic(b.c.Request.Context(), b.c, b.provider, attemptBody, b.promptCacheKey, b.providerLayerModel, tlsRouterMatch)
+		return b.bindings.Forward.ForwardAsAnthropic(b.c.Request.Context(), b.c, b.provider, attemptBody, b.promptCacheKey, b.providerLayerModel, tlsRouterMatch)
 	}()
 	if gatewayhttp.NativeMessageIntercepted(b.c) {
 		return textflow.ResponseOutcome{Outcome: textflow.Outcome{Stop: true}}
@@ -184,7 +184,7 @@ func (b *openAIMessageAttemptBridge) Forward() textflow.ResponseOutcome {
 	if gatewayhttp.GetOpsCyberPolicy(b.c) != nil {
 		// Hash the admitted body only when a Cyber policy mark is present, and
 		// share that cached digest with subsequent Messages completion capture.
-		b.cyberPolicyHandled = b.binding().recordCyberPolicyIfMarked(
+		b.cyberPolicyHandled = b.support().RecordCyberPolicyIfMarked(
 			b.c,
 			b.apiKey,
 			b.provider,
@@ -229,9 +229,10 @@ func (b *openAIMessageAttemptBridge) Forward() textflow.ResponseOutcome {
 }
 
 // Complete captures Messages usage, request hash, and its own group pricing
-// mapping. A nil result skips submission. The queued task retains captured
-// completion input and logging identity values, allowing Recorder to run
-// independently of subsequent HTTP bridge changes.
+// mapping. A nil result skips submission, while a nil Recorder skips recording
+// inside the queued callback. The queued task retains captured completion input
+// and logging identity values, allowing Recorder to run independently of
+// subsequent HTTP bridge changes.
 func (b *openAIMessageAttemptBridge) Complete() {
 	res := b.result
 
@@ -245,8 +246,11 @@ func (b *openAIMessageAttemptBridge) Complete() {
 	})
 	completionUserID := b.subject.UserID
 	completionModel := b.reqModel
-	completionRuntime := b.binding().recorder
-	b.binding().submitOpenAIUsageRecordTask(b.c, res, func(ctx context.Context) {
+	completionRuntime := b.bindings.Recorder
+	b.submitUsageRecordTask(res, func(ctx context.Context) {
+		if completionRuntime == nil {
+			return
+		}
 		if err := completionRuntime.Record(ctx, completionInput, true); err != nil {
 			logging.L().With(
 				zap.String("component", "handler.openai_gateway.messages"),
@@ -295,7 +299,7 @@ func (b *openAIMessageAttemptBridge) RetryReady(failure *textflow.AttemptFailure
 		)
 		return false
 	}
-	b.binding().recordOpenAICyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, failoverErr.StatusCode, failoverErr.ResponseBody, err.Error())
+	b.support().RecordOpenAICyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, failoverErr.StatusCode, failoverErr.ResponseBody, err.Error())
 	// Cyber warning handling can emit Messages output. Recheck actual bytes
 	// against the captured baseline before replay so another provider
 	// cannot extend that started response.
@@ -304,10 +308,10 @@ func (b *openAIMessageAttemptBridge) RetryReady(failure *textflow.AttemptFailure
 			// Record mid-stream Messages upstream failures in scheduler EWMA
 			// health when partial output prevents replaying on another peer.
 			b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.currentRoutingModel, false, nil), false, nil, failoverErr.StatusCode, err)
-		} else if b.binding().observeOpenAIProviderHealthFailure != nil {
-			b.binding().observeOpenAIProviderHealthFailure(b.c.Request.Context(), b.provider, err)
+		} else if b.bindings.Selection.ObserveOpenAIProviderHealthFailure != nil {
+			b.bindings.Selection.ObserveOpenAIProviderHealthFailure(b.c.Request.Context(), b.provider, err)
 		}
-		b.binding().handleAnthropicFailoverExhausted(b.c, failoverErr, true)
+		b.support().HandleAnthropicFailoverExhausted(b.c, failoverErr, true)
 		return false
 	}
 	// Replay may remain safe after early heartbeat headers were committed. Mark
@@ -374,7 +378,7 @@ func (b *openAIMessageAttemptBridge) OtherFailure(err error) {
 	if message, ok := gatewayhttp.AnthropicBetaBlockedMessage(err); ok {
 		gatewayhttp.MarkOpsClientBusinessLimited(b.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)
 		if !gatewayhttp.IsResponseCommitted(b.c) && !gatewayhttp.TerminalSSEDelivered(b.c) {
-			b.binding().anthropicStreamingAwareError(b.c, http.StatusBadRequest, "invalid_request_error", message, *b.streamStarted)
+			gatewayhttp.DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(b.c, http.StatusBadRequest, "invalid_request_error", message, *b.streamStarted)
 			b.wroteFallback = true
 		}
 		return
@@ -395,9 +399,9 @@ func (b *openAIMessageAttemptBridge) OtherFailure(err error) {
 	} else if b.c != nil && b.c.Writer != nil && b.c.Writer.Written() {
 		statusCode = b.c.Writer.Status()
 	}
-	recordedWarning := b.binding().recordOpenAIForwardErrorCyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, statusCode, err)
+	recordedWarning := b.support().RecordOpenAIForwardErrorCyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, statusCode, err)
 	if !recordedWarning {
-		b.binding().recordOpenAICyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, statusCode, nil, err.Error())
+		b.support().RecordOpenAICyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, statusCode, nil, err.Error())
 	}
 	b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.currentRoutingModel, false, b.result), false, nil, statusCode, err)
 	upstreamErrorAlreadyCommunicated := gatewayhttp.OpenAIForwardErrorAlreadyCommunicated(b.c, b.writerSizeBeforeForward, err)
@@ -406,7 +410,7 @@ func (b *openAIMessageAttemptBridge) OtherFailure(err error) {
 	// communication and byte observations before supplying a default
 	// response so their terminal output is retained.
 	if !upstreamErrorAlreadyCommunicated && (!recordedWarning || gatewayhttp.HeartbeatAdjustedWrittenSize(b.c) == b.writerSizeBeforeForward) {
-		b.wroteFallback = b.binding().ensureAnthropicErrorResponse(b.c, *b.streamStarted)
+		b.wroteFallback = b.support().EnsureAnthropicErrorResponse(b.c, *b.streamStarted)
 	}
 	b.reqLog.Warn("openai_messages.forward_failed",
 		zap.Int64("provider_id", b.provider.Record.ID),
@@ -455,8 +459,8 @@ func (b *openAIMessageAttemptBridge) Failed() {}
 func (b *openAIMessageAttemptBridge) Exhausted(failure *textflow.AttemptFailure) {
 	var original *forwardcore.UpstreamFailoverError
 	if failure != nil && errors.As(failure.Cause, &original) {
-		b.binding().handleAnthropicFailoverExhausted(b.c, original, *b.streamStarted)
+		b.support().HandleAnthropicFailoverExhausted(b.c, original, *b.streamStarted)
 	} else {
-		b.binding().anthropicStreamingAwareError(b.c, http.StatusBadGateway, "api_error", "Upstream request failed", *b.streamStarted)
+		gatewayhttp.DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(b.c, http.StatusBadGateway, "api_error", "Upstream request failed", *b.streamStarted)
 	}
 }

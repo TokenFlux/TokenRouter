@@ -122,7 +122,7 @@ func (s *AuthService) AuthLoginOrRegisterVerifiedEmailOAuth(
 		return nil, nil, err
 	}
 
-	identityUser, err := s.AuthFindEmailOAuthIdentityOwner(ctx, providerType, providerKey, providerSubject)
+	identityUser, err := s.Storage.AuthFindEmailOAuthIdentityOwner(ctx, providerType, providerKey, providerSubject)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -157,7 +157,7 @@ func (s *AuthService) AuthLoginOrRegisterVerifiedEmailOAuth(
 	// Save the stable provider relationship before optional profile/grant work
 	// and login issuance; failures afterward can leave the completed identity
 	// write in place.
-	if err := s.AuthEnsureEmailOAuthIdentity(ctx, user.ID, EmailOAuthIdentityInput{
+	if err := s.Storage.AuthEnsureEmailOAuthIdentity(ctx, user.ID, EmailOAuthIdentityInput{
 		ProviderType:     providerType,
 		ProviderKey:      providerKey,
 		ProviderSubject:  providerSubject,
@@ -183,7 +183,7 @@ func (s *AuthService) AuthLoginOrRegisterVerifiedEmailOAuth(
 		// Existing-account branch requests idempotent first-bind grants; diagnose
 		// grant failure while continuing login after the provider identity has
 		// already been saved.
-		if err := s.ApplyProviderDefaultSettingsOnFirstBind(ctx, user.ID, providerType); err != nil {
+		if err := s.Storage.ApplyProviderDefaultSettingsOnFirstBind(ctx, user.ID, providerType); err != nil {
 			s.Observer.Printf("service.auth", "[Auth] Failed to apply %s first bind defaults: %v", providerType, err)
 		}
 	} else {
@@ -244,7 +244,7 @@ func (s *AuthService) AuthCreateEmailOAuthUser(ctx context.Context, email, usern
 		Status:       StatusActive,
 		SignupSource: providerType,
 	}
-	if err := s.AuthCreateRegisteredUser(ctx, user, artifacts); err != nil {
+	if err := s.Storage.AuthCreateRegisteredUser(ctx, user, artifacts); err != nil {
 		// Another create can occupy this email after lookup; reload its current
 		// account for the caller without rerunning this helper's
 		// successful-creation bootstrap effects.

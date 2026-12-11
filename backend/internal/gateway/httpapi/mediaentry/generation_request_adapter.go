@@ -41,11 +41,12 @@ import (
 // Forwarding compares real response bytes, excluding JSON heartbeat padding
 // for OpenAI image paths, before the loop decides whether a failed attempt
 // can retry. Completion captures source payload, funding and mapped model
-// identity synchronously before worker submission. Result conversions carry the
-// immutable dispatch reference through the media loop to completion capture.
-// Grok video creation stores pending pricing and saved ownership for later status
-// or content lookup. Its task identifier remains separate from the stable
-// financial request key used when completion is observed.
+// identity synchronously before worker submission. Forwarding outcomes carry
+// the OpenAI result and its immutable dispatch reference directly through the
+// media loop to scheduling feedback and completion capture. Grok video creation
+// stores pending pricing and saved ownership for later status or content lookup.
+// Its task identifier remains separate from the stable financial request key
+// used when completion is observed.
 
 // generationRequestAdapter retains request identity and current media target
 // across serial attempts.
@@ -204,7 +205,7 @@ func (p *generationRequestAdapter) ForwardGeneration(ctx context.Context, _ gate
 		}
 	}
 	after := gatewayhttp.HeartbeatAdjustedWrittenSize(p.c)
-	outcome := gatewaymedia.GenerationOutcome{Result: generationResultView(result), Err: err, OutputChanged: after != p.writerBefore}
+	outcome := gatewaymedia.GenerationOutcome{Result: result, Err: err, OutputChanged: after != p.writerBefore}
 	if failure, ok := errors.AsType[*forwardcore.UpstreamFailoverError](err); ok {
 		outcome.Failure = failure.RetryFailure()
 		outcome.ReportFailure = failure.ShouldReportProviderScheduleFailure()
@@ -225,14 +226,13 @@ func (p *generationRequestAdapter) ForwardGeneration(ctx context.Context, _ gate
 // Grok selects its media scheduling model and passes no error detail; other
 // targets derive the OpenAI scheduling model and retain an error on failed
 // feedback.
-func (p *generationRequestAdapter) ReportGeneration(ctx context.Context, _ gatewaymedia.GenerationSelection, value *gatewaymedia.GenerationResult, success bool, err error) {
+func (p *generationRequestAdapter) ReportGeneration(ctx context.Context, _ gatewaymedia.GenerationSelection, result *forwardcore.OpenAIResult, success bool, err error) {
 	// Client cancellation does not reflect provider health; skip negative
 	// feedback for both Grok and OpenAI media targets.
 	if !success && (errors.Is(err, context.Canceled) || (ctx != nil && ctx.Err() != nil)) {
 		return
 	}
 	provider := p.selection.Provider
-	result := legacyGenerationResult(value)
 	if p.usesGrok() {
 		p.h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(provider, grokMediaScheduleModel(provider, p.routingModel, result), success, nil)
 		return
@@ -373,11 +373,11 @@ func (p *generationRequestAdapter) EndGeneration(f gatewaymedia.GenerationFailur
 // observations for the current target. Grok completion requires a nonnil
 // result; Images completion also requires retained parsed input, and both
 // capture request facts before asynchronous recording begins.
-func (p *generationRequestAdapter) CompleteGeneration(ctx context.Context, _ gatewaymedia.GenerationSelection, value *gatewaymedia.GenerationResult) {
+func (p *generationRequestAdapter) CompleteGeneration(ctx context.Context, _ gatewaymedia.GenerationSelection, result *forwardcore.OpenAIResult) {
 	if p.usesGrok() {
-		p.completeGrok(ctx, value)
+		p.completeGrok(ctx, result)
 	} else {
-		p.completeImages(value)
+		p.completeImages(result)
 	}
 }
 
@@ -394,9 +394,8 @@ func (p *generationRequestAdapter) CompleteGeneration(ctx context.Context, _ gat
 // fields are read before capture. The worker closure retains the completion
 // snapshot, recorder and a separate logger, so recording after HTTP exit does
 // not read Gin state.
-func (p *generationRequestAdapter) completeImages(value *gatewaymedia.GenerationResult) {
+func (p *generationRequestAdapter) completeImages(result *forwardcore.OpenAIResult) {
 	h, c, apiKey, provider, requestModel, parsed, body, subscription, subject, groupMapping := p.h, p.c, p.apiKey, p.selection.Provider, p.requestModel, p.parsed, p.body, p.subscription, p.subject, p.groupMapping
-	result := legacyGenerationResult(value)
 	if result != nil {
 		// Shadow targets use their separate quota query path. Header-based OAuth
 		// observation applies here when the selected provider is not shadow.
@@ -474,9 +473,8 @@ func (p *generationRequestAdapter) completeImages(value *gatewaymedia.Generation
 // immediate recording with retained source bytes and group mapping. Callers
 // provide current selection, request authentication and a usable Runtime task
 // service.
-func (p *generationRequestAdapter) completeGrok(requestCtx context.Context, value *gatewaymedia.GenerationResult) {
+func (p *generationRequestAdapter) completeGrok(requestCtx context.Context, result *forwardcore.OpenAIResult) {
 	h, c, apiKey, reqLog, provider, requestModel, body, subscription, subject, groupMapping, endpoint, requestID, videoCreateStartedAt := p.h, p.c, p.apiKey, p.reqLog, p.selection.Provider, p.requestModel, p.body, p.subscription, p.subject, p.groupMapping, p.endpoint, p.requestID, p.videoCreated
-	result := legacyGenerationResult(value)
 	if isGrokVideoCreateEndpoint(endpoint) && strings.TrimSpace(result.ResponseID) != "" {
 		// Creation stores pending pricing beside saved provider ownership. Later status
 		// or content observation claims completion before submitting the stable billing key.
@@ -503,96 +501,6 @@ func (p *generationRequestAdapter) completeGrok(requestCtx context.Context, valu
 		}
 	} else if shouldRecordGrokMediaUsage(endpoint, requestModel, result) {
 		recordGrokMediaUsage(c, h, reqLog, apiKey, subject, subscription, provider, result, requestModel, groupMapping, body, requestID)
-	}
-}
-
-// generationResultView converts selected media fields from OpenAI forwarding
-// into a cloned generation result. Nil input returns nil. Request, response,
-// billing and upstream model identities retain their separate values along
-// with scalar token, image, video and timing observations. The HTTP dispatch
-// reference retains its provider and ordinal through both result conversions.
-//
-// The generation clone copies the performance maps, image-size slice and map,
-// and both header maps with their value slices, retaining nil and empty
-// collection shapes. This media schema is the result consumed by the attempt
-// loop; other OpenAI text and WebSocket fields are outside that schema.
-func generationResultView(r *forwardcore.OpenAIResult) *gatewaymedia.GenerationResult {
-	if r == nil {
-		return nil
-	}
-	// Copy mutable media observations before the loop retains them, so completion
-	// conversions can keep their own timing, size and header evidence across callbacks.
-	return gatewaymedia.CloneGenerationResult(&gatewaymedia.GenerationResult{
-		RequestAttempt:       r.RequestAttempt,
-		RequestID:            r.RequestID,
-		ResponseID:           r.ResponseID,
-		Model:                r.Model,
-		BillingModel:         r.BillingModel,
-		UpstreamModel:        r.UpstreamModel,
-		Usage:                r.Usage,
-		Stream:               r.Stream,
-		Duration:             r.Duration,
-		Timings:              r.Timings,
-		ImageCount:           r.ImageCount,
-		ImageFrameCount:      r.ImageFrameCount,
-		VideoCount:           r.VideoCount,
-		VideoState:           r.VideoState,
-		VideoDurationSeconds: r.VideoDurationSeconds,
-		ImageSize:            r.ImageSize,
-		ImageInputSize:       r.ImageInputSize,
-		ImageOutputSize:      r.ImageOutputSize,
-		ImageSizeSource:      r.ImageSizeSource,
-		VideoResolution:      r.VideoResolution,
-		ImageOutputSizes:     r.ImageOutputSizes,
-		ImageSizeBreakdown:   r.ImageSizeBreakdown,
-		Headers:              r.UpstreamHeaders,
-		ResponseHeaders:      r.ResponseHeaders,
-	})
-}
-
-// legacyGenerationResult converts a cloned media result into the OpenAI
-// fields used for feedback and recording. Nil input returns nil. Model
-// identities and scalar usage retain their separate roles, while collection
-// and timing storage is copied through CloneGenerationResult before
-// construction.
-//
-// Both header maps, image output sizes and size breakdown come from the
-// private clone, so the returned view can be retained independently of the
-// media loop's result. Nil and empty collections keep their observed shapes.
-// The HTTP dispatch reference survives the conversion so completion updates the
-// producing attempt even when response headers cannot distinguish retries.
-func legacyGenerationResult(r *gatewaymedia.GenerationResult) *forwardcore.OpenAIResult {
-	if r == nil {
-		return nil
-	}
-	// The forwarding view takes private media storage before copying fields, letting
-	// scheduling and completion consumers retain observations independently of the loop.
-	r = gatewaymedia.CloneGenerationResult(r)
-	return &forwardcore.OpenAIResult{
-		RequestAttempt:       r.RequestAttempt,
-		RequestID:            r.RequestID,
-		ResponseID:           r.ResponseID,
-		Model:                r.Model,
-		BillingModel:         r.BillingModel,
-		UpstreamModel:        r.UpstreamModel,
-		Usage:                r.Usage,
-		Stream:               r.Stream,
-		Duration:             r.Duration,
-		Timings:              r.Timings,
-		ImageCount:           r.ImageCount,
-		ImageFrameCount:      r.ImageFrameCount,
-		VideoCount:           r.VideoCount,
-		VideoState:           r.VideoState,
-		VideoDurationSeconds: r.VideoDurationSeconds,
-		ImageSize:            r.ImageSize,
-		ImageInputSize:       r.ImageInputSize,
-		ImageOutputSize:      r.ImageOutputSize,
-		ImageSizeSource:      r.ImageSizeSource,
-		VideoResolution:      r.VideoResolution,
-		ImageOutputSizes:     r.ImageOutputSizes,
-		ImageSizeBreakdown:   r.ImageSizeBreakdown,
-		UpstreamHeaders:      r.Headers,
-		ResponseHeaders:      r.ResponseHeaders,
 	}
 }
 
@@ -681,8 +589,8 @@ func (p *generationRequestAdapter) MediaCyber(err error) {
 }
 
 // MediaReportUnexpected reports the current target's failed scheduling result
-// using media observations.
-func (p *generationRequestAdapter) MediaReportUnexpected(result *gatewaymedia.GenerationResult, err error) {
+// using forwarding observations.
+func (p *generationRequestAdapter) MediaReportUnexpected(result *forwardcore.OpenAIResult, err error) {
 	p.ReportGeneration(p.c.Request.Context(), gatewaymedia.GenerationSelection{}, result, false, err)
 }
 

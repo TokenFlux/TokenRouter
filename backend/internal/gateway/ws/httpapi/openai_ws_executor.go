@@ -54,7 +54,7 @@ type OpenAIWSDependencies struct {
 	FastPolicy  *gatewayadapter.ExecutionFastPolicy // service tier policy evaluator
 	Prompts     *promptpolicy.Service               // user prompt replacement service
 	Selection   OpenAIWSSelection                   // transport and session selector
-	State       session.OpenAIWSStateStore          // optional response affinity storage
+	State       *session.OpenAIWSStateStore         // optional response affinity storage
 	Lineage     *gatewayhttp.OpenAIEncryptedLineage // rejected ciphertext session tracking
 	ImageBridge *gatewayadapter.ResponseImagePolicy // Codex image injection policy
 	Cache       session.GatewayCache                // optional session isolation cache

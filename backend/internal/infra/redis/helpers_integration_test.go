@@ -23,7 +23,7 @@ import (
 // test, while CI or strict verification treats it as failure.
 
 // redisImageTag pins the Redis container image used by these integration
-// fixtures so their script and session checks run against the selected server.
+// fixtures so their rate-limit script checks run against the selected server.
 const redisImageTag = "redis:8.4-alpine"
 
 // startRedis launches the selected Redis container, resolves its address, and

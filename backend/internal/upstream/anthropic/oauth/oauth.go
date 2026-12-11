@@ -10,12 +10,12 @@ import (
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 )
 
-// oauth.go builds Claude authorization URLs and generates PKCE and session
-// values.
+// oauth.go builds Claude authorization URLs and generates OAuth state and
+// session values.
 // Claude authorization uses separate browser, token exchange, and callback
-// endpoints with PKCE S256 proof. Random state, verifier, and session strings
-// supply URL-safe inputs, while the selected scope determines which permissions
-// the authorization URL asks the user to grant.
+// endpoints with PKCE S256 proof. Random state and session strings supply
+// URL-safe state and hexadecimal session identifiers, while the selected scope
+// determines which permissions the authorization URL asks the user to grant.
 
 // OAuth client, endpoint, and scope values supply the configured proof exchange
 // and browser authorization URL built for Claude accounts.
@@ -49,24 +49,16 @@ type (
 	ProviderInfo = wire.OAuthProviderInfo
 )
 
-// GenerateRandomBytes delegates allocation and cryptographic filling of n
-// bytes. Zero returns an empty slice, and negative n panics during allocation.
-// The configured crypto/rand.Read fills the buffer or terminates the process,
-// so its error return does not provide entropy-failure recovery.
-func GenerateRandomBytes(n int) ([]byte, error) {
-	return oauthpkce.RandomBytes(n)
-}
-
 // GenerateState returns unpadded base64url text from thirty-two random bytes
 // for OAuth state. BuildAuthorizationURL inserts this URL-safe value directly.
 // The configured random API terminates on entropy failure before this helper
 // can return an error.
 func GenerateState() (string, error) {
-	bytes, err := GenerateRandomBytes(32)
+	bytes, err := oauthpkce.RandomBytes(32)
 	if err != nil {
 		return "", err
 	}
-	return base64URLEncode(bytes), nil
+	return oauthpkce.Base64URL(bytes), nil
 }
 
 // GenerateSessionID returns thirty-two lowercase hexadecimal characters from
@@ -74,30 +66,11 @@ func GenerateState() (string, error) {
 // sessions. Entropy failure terminates through the configured random API before
 // an error can be returned.
 func GenerateSessionID() (string, error) {
-	bytes, err := GenerateRandomBytes(16)
+	bytes, err := oauthpkce.RandomBytes(16)
 	if err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(bytes), nil
-}
-
-// GenerateCodeVerifier delegates generation of a forty-three-character unpadded
-// base64url PKCE verifier from thirty-two random bytes. The delegated helper uses
-// the configured random API, whose entropy failure terminates the process
-// before returning an error.
-func GenerateCodeVerifier() (string, error) {
-	return oauthpkce.Verifier()
-}
-
-// GenerateCodeChallenge returns the verifier's unpadded base64url SHA-256 PKCE
-// digest.
-func GenerateCodeChallenge(verifier string) string {
-	return oauthpkce.Challenge(verifier)
-}
-
-// base64URLEncode returns data encoded as unpadded URL-safe base64 text.
-func base64URLEncode(data []byte) string {
-	return oauthpkce.Base64URL(data)
 }
 
 // BuildAuthorizationURL constructs the browser authorization URL with fixed

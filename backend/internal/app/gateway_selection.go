@@ -191,7 +191,7 @@ func provideGenericSelection(reads selection.Reads, shared selection.Shared, cfg
 // health and sticky state. state and gates provide required fields; options
 // capture startup policy while quota, response state, and runtime blocks remain
 // shared dependencies.
-func provideCompatibleSelection(generic *selection.Generic, gemini *selection.Gemini, reads selection.Reads, shared selection.Shared, cfg *config.Config, responses session.OpenAIWSStateStore, quota *provider.QuotaSettingsCache, blocks *provider.RuntimeBlockState, transient *provider.ModelTransientState, proxy *egress.ProxyStreamCircuit, state *schedulerSharedState, gates *selectionFreeQuotaGates) *selection.Compatible {
+func provideCompatibleSelection(generic *selection.Generic, gemini *selection.Gemini, reads selection.Reads, shared selection.Shared, cfg *config.Config, responses *session.OpenAIWSStateStore, quota *provider.QuotaSettingsCache, blocks *provider.RuntimeBlockState, transient *provider.ModelTransientState, proxy *egress.ProxyStreamCircuit, state *schedulerSharedState, gates *selectionFreeQuotaGates) *selection.Compatible {
 	return selection.NewCompatible(selection.CompatibleDependencies{
 		Generic: generic, Gemini: gemini,
 		Reads:                reads,

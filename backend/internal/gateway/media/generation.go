@@ -2,74 +2,29 @@ package media
 
 import (
 	"context"
-	"maps"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
-	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
-	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
-// generation.go runs image and Grok media attempts and snapshots generation
-// results for completion consumers.
+// generation.go runs image and Grok media attempts with bounded retries,
+// provider switching, and capacity release before completion.
 // Image generation can produce completed images before a tail error. A
 // Grok task lookup with positive BoundProviderID requires the provider
 // recorded for that task. The loops use those observations to decide
-// completion versus recovery, separating repeated-provider counts from provider-transition
-// allowance.
+// completion versus recovery, separating repeated-provider counts from
+// provider-transition allowance.
 //
 // Each acquired slot surrounds forwarding and ends before feedback or
 // completion. Nonstream image execution retains a keepalive stopper across
 // attempts, and its deferred cleanup runs on every exit when present. Grok
 // generation can spend transition allowance on eligibility rejection before
-// acquiring a slot; VideoLookup closes recovery after forwarding. Result
-// snapshots separately copy every current mutable collection and timing
-// pointer, preserving nil and empty collection evidence for independent
-// completion consumers. The dispatch reference remains attached across result
-// conversion so completion can identify retries with missing or repeated IDs.
-
-// GenerationResult carries observed image/video response and usage evidence
-// into completion.
-type GenerationResult struct {
-	RequestAttempt telemetry.RequestAttemptRef `json:"-"` // originating HTTP dispatch reference
-	// RequestID and ResponseID identify upstream execution and response/task
-	// evidence. Model, BillingModel and UpstreamModel keep client, settlement
-	// and provider names separate so completion can apply the appropriate
-	// identity.
-	RequestID, ResponseID, Model, BillingModel, UpstreamModel string // upstream request identifier, upstream response/task identifier, client response model, selected billing model and provider execution model
-	// Headers and ResponseHeaders retain mutable maps and value slices from
-	// forwarding. CloneGenerationResult copies both maps and slices before
-	// consumers mutate or retain an independent snapshot.
-	Headers, ResponseHeaders map[string][]string         // retained upstream header evidence and selected client response headers
-	Usage                    protocolopenai.ForwardUsage // observed scalar token usage
-	Stream                   bool                        // observed streaming response indicator
-	Duration                 time.Duration               // observed media attempt elapsed time
-	// Timings is nil when performance was not observed. CloneGenerationResult
-	// copies the snapshot and its maps before completion retains or modifies them.
-	Timings         *timing.Performance // frozen exchange performance observations
-	ImageFrameCount int                 // observed animation frame units
-	// ImageCount and VideoCount retain image and video file counts,
-	// while VideoDurationSeconds supplies video duration evidence. RunImages
-	// uses positive ImageCount to retain partial success even when forwarding
-	// returns an error.
-	ImageCount, VideoCount, VideoDurationSeconds int // observed image count, observed video count and video duration seconds
-	// ImageSize selects the image billing tier, with ImageInputSize,
-	// ImageOutputSize and ImageSizeSource retaining its evidence.
-	// VideoResolution separately supplies normalized video pricing resolution,
-	// so completion keeps that dimension independent of image size.
-	ImageSize, ImageInputSize, ImageOutputSize, ImageSizeSource, VideoResolution string // image billing tier, input size evidence, output size evidence, size selection source and video pricing resolution
-	// ImageOutputSizes retains the forwarding result slice, including its
-	// nil/empty shape. CloneGenerationResult copies its string elements and
-	// preserves a nonnil empty input as nonnil empty output.
-	ImageOutputSizes []string // shared observed image output sizes
-	// ImageSizeBreakdown retains image-tier counts for completion evidence.
-	// CloneGenerationResult creates a new map when this field is nonnil,
-	// including an empty map.
-	ImageSizeBreakdown map[string]int // shared recognized image-tier count map
-	VideoState         string         // normalized video task state
-}
+// acquiring a slot; VideoLookup closes recovery after forwarding. Forwarding
+// outcomes pass shared OpenAI result references directly to scheduling
+// feedback, completion, and terminal handlers while completion capture owns
+// snapshotting mutable observations before asynchronous persistence.
 
 // GenerationSelection pairs provider snapshot with the selected
 // same-provider retry policy.
@@ -84,8 +39,8 @@ type GenerationOutcome struct {
 	// Result retains forwarding observations and can be nil on success or
 	// failure. RunImages completes a failed attempt when this result has
 	// positive ImageCount; consumers own copying retained mutable fields.
-	Result *GenerationResult // optional shared media result observations
-	Err    error             // media forwarding attempt error
+	Result *forward.OpenAIResult // optional shared media result observations
+	Err    error                 // media forwarding attempt error
 	// Failure supplies retry and status evidence on the ordinary
 	// forwarding-error path. Nil classification takes each loop's
 	// unexpected-error path; positive partial-image completion in RunImages
@@ -198,12 +153,12 @@ type GenerationPorts interface {
 	// released. Image user errors can report healthy status, while Grok
 	// classified errors use ReportFailure; partial image completion follows a
 	// separate callback path.
-	ReportGeneration(context.Context, GenerationSelection, *GenerationResult, bool, error)
+	ReportGeneration(context.Context, GenerationSelection, *forward.OpenAIResult, bool, error)
 	// CompleteGeneration handles successful observations and retained partial
 	// image results after slot release. Result can be nil on nil-error
 	// forwarding; the implementation owns missing observations and the outcome
 	// of usage persistence.
-	CompleteGeneration(context.Context, GenerationSelection, *GenerationResult)
+	CompleteGeneration(context.Context, GenerationSelection, *forward.OpenAIResult)
 	// SwitchGeneration records adapter transition state before exclusion and
 	// allowance checking. It runs even on the classified attempt that exhausts
 	// transitions; eligibility rejection uses its separate exclusion path
@@ -511,56 +466,4 @@ func RunGrokMedia(ctx context.Context, request GenerationRequest, p GenerationPo
 		p.ObserveGeneration(GenerationEvent{Kind: "completed", Selection: selected, Switches: switches})
 		return
 	}
-}
-
-// CloneGenerationResult returns an independent snapshot of every current
-// mutable result field, or nil for nil input. It copies Timings,
-// image-output strings, size-count map, both header maps and each header
-// slice; the current ForwardUsage contains scalar counts.
-//
-// Nil maps/slices remain nil, and nonnil empty image-output or header-value
-// slices remain nonnil empty. A nonnil empty size-count map also stays
-// present. These shape distinctions accompany the copied scalar
-// observations so output and completion consumers can retain separate
-// mutable evidence without rewriting the source result.
-func CloneGenerationResult(input *GenerationResult) *GenerationResult {
-	if input == nil {
-		return nil
-	}
-	output := *input
-	output.Timings = input.Timings.Clone()
-	// Copy image-output storage and then restore a present empty slice, since
-	// append to nil otherwise collapses nonnil empty evidence into nil.
-	output.ImageOutputSizes = append([]string(nil), input.ImageOutputSizes...)
-	if input.ImageOutputSizes != nil && output.ImageOutputSizes == nil {
-		output.ImageOutputSizes = []string{}
-	}
-	if input.ImageSizeBreakdown != nil {
-		output.ImageSizeBreakdown = make(map[string]int, len(input.ImageSizeBreakdown))
-		maps.Copy(output.ImageSizeBreakdown, input.ImageSizeBreakdown)
-	}
-	output.Headers = cloneGenerationHeaders(input.Headers)
-	output.ResponseHeaders = cloneGenerationHeaders(input.ResponseHeaders)
-	return &output
-}
-
-// cloneGenerationHeaders copies a header map and every value slice,
-// returning nil for nil input. Nil value slices stay nil, while nonnil
-// empty values stay allocated and independent of the source.
-func cloneGenerationHeaders(input map[string][]string) map[string][]string {
-	if input == nil {
-		return nil
-	}
-	output := make(map[string][]string, len(input))
-	// Copy each header value independently while retaining nil and nonnil
-	// empty slice shapes, so snapshot mutation cannot alter either source
-	// map's evidence.
-	for key, value := range input {
-		if value == nil {
-			output[key] = nil
-		} else {
-			output[key] = append([]string{}, value...)
-		}
-	}
-	return output
 }

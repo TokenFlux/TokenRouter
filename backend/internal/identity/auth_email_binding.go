@@ -124,7 +124,7 @@ func (s *AuthService) BindEmailIdentity(
 	// database-backed; refresh-session cleanup follows its successful return,
 	// while externally joined transactions keep caller-owned completion.
 	if s.HasDatabase() {
-		if err := s.AuthUpdateBoundEmailIdentityTx(ctx, currentUser, normalizedEmail, registrationNormalizedEmail, hashedPassword, firstRealEmailBind); err != nil {
+		if err := s.Storage.AuthUpdateBoundEmailIdentityTx(ctx, currentUser, normalizedEmail, registrationNormalizedEmail, hashedPassword, firstRealEmailBind); err != nil {
 			return nil, err
 		}
 		s.AuthRevokeEmailIdentitySessions(ctx, userID)
@@ -154,7 +154,7 @@ func (s *AuthService) BindEmailIdentity(
 	}
 
 	if firstRealEmailBind {
-		if err := s.ApplyProviderDefaultSettingsOnFirstBind(ctx, userID, "email"); err != nil {
+		if err := s.Storage.ApplyProviderDefaultSettingsOnFirstBind(ctx, userID, "email"); err != nil {
 			return nil, fmt.Errorf("apply email first bind defaults: %w", err)
 		}
 	}

@@ -70,16 +70,16 @@ func (b *responsesAttemptBridge) PrepareRetry(failure *text.AttemptFailure, same
 // group-bound results are published to request and selection contexts before
 // the optional SessionAttempts object is constructed.
 func (b *responsesAttemptBridge) Begin() {
-	if b.binding().sessions.StickyProviderID != nil {
-		id := b.binding().sessions.StickyProviderID(b.Context(), b.apiKey.GroupID, b.sessionHash)
+	if b.bindings.Sessions.StickyProviderID != nil {
+		id := b.bindings.Sessions.StickyProviderID(b.Context(), b.apiKey.GroupID, b.sessionHash)
 		b.hasBoundSession = id > 0
 		if b.apiKey.GroupID != nil {
 			b.c.Request = b.c.Request.WithContext(requeststate.WithPrefetchedStickySession(b.Context(), id, *b.apiKey.GroupID))
 			b.selectionCtx = b.c.Request.Context()
 		}
 	}
-	if b.binding().sessions.New != nil {
-		b.sessionAttempts = b.binding().sessions.New()
+	if b.bindings.Sessions.New != nil {
+		b.sessionAttempts = b.bindings.Sessions.New()
 	}
 }
 
@@ -95,13 +95,13 @@ func (b *responsesAttemptBridge) Finish(served bool) {
 		// session attempts unfinished.
 		b.sessionAttempts.Finish(scheduler.AttemptOutcome{Served: served})
 	}
-	if !served || b.provider == nil || b.result == nil || !b.provider.View().IsAnthropicOAuthOrSetupToken() || gatewayadapter.ExecutionRuntimeConfig(b.provider).GetBaseRPM() <= 0 || b.binding().sessions.IncrementRPM == nil {
+	if !served || b.provider == nil || b.result == nil || !b.provider.View().IsAnthropicOAuthOrSetupToken() || gatewayadapter.ExecutionRuntimeConfig(b.provider).GetBaseRPM() <= 0 || b.bindings.Sessions.IncrementRPM == nil {
 		return
 	}
 	// RPM is a post-serve soft observation for eligible Anthropic
 	// credentials. A failed increment is logged after completion and does
 	// not reopen provider execution.
-	if err := b.binding().sessions.IncrementRPM(b.Context(), b.provider.Record.ID); err != nil {
+	if err := b.bindings.Sessions.IncrementRPM(b.Context(), b.provider.Record.ID); err != nil {
 		b.reqLog.Warn("gateway.rpm_increment_failed", zap.Int64("provider_id", b.provider.Record.ID), zap.Error(err))
 	}
 }

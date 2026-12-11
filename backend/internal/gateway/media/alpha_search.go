@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
@@ -24,29 +24,6 @@ import (
 // excludes the selected provider before checking exhaustion; nonpositive
 // configured allowance selects three switches.
 
-// AlphaResult carries search response observations into scheduling and
-// usage completion.
-type AlphaResult struct {
-	RequestAttempt telemetry.RequestAttemptRef `json:"-"` // originating diagnostic dispatch reference
-	// RequestID identifies upstream execution, Model names the client
-	// response, UpstreamModel names provider execution, and UpstreamEndpoint
-	// records the selected search route. These values describe the same
-	// attempt for completion.
-	RequestID, Model, UpstreamModel, UpstreamEndpoint string // upstream request identifier, client response model, provider execution model and selected upstream endpoint
-	// Headers and ResponseHeaders retain mutable header maps and
-	// slices supplied by ForwardAlpha. The loop passes their references to
-	// report and completion callbacks without cloning.
-	Headers, ResponseHeaders map[string][]string // upstream header evidence and returned response headers
-	Duration                 time.Duration       // observed attempt elapsed time
-	Calls                    int                 // observed billable OpenAI alpha search calls
-	// DeepSeekSearchCalls, DeepSeekFetchCalls, and DeepSeekToolStandalone record
-	// DeepSeek Alpha Search sub-operation counts separately from OpenAI's flat
-	// per-call counter so completion applies DeepSeek's Search and Fetch rates.
-	DeepSeekSearchCalls    int  // observed billable DeepSeek Search operations
-	DeepSeekFetchCalls     int  // observed billable DeepSeek Fetch operations
-	DeepSeekToolStandalone bool // true when executed via DeepSeek Alpha Search
-}
-
 // AlphaSelection pairs the selected provider snapshot with its
 // same-provider retry limit.
 type AlphaSelection struct {
@@ -60,8 +37,8 @@ type AlphaOutcome struct {
 	// Result may accompany an error or be absent on success. RunAlphaSearch
 	// passes it to reporting, and invokes successful completion only when the
 	// pointer is nonnil.
-	Result *AlphaResult // optional search response observations
-	Err    error        // forwarding result error value
+	Result *forward.OpenAIResult // optional search response observations
+	Err    error                 // forwarding result error value
 	// Failure is required for the loop to consider recovery after Err. A nil
 	// classification returns a forward-stage failure regardless of the
 	// output-change flag.
@@ -105,11 +82,11 @@ type AlphaPorts interface {
 	// ReportAlpha records scheduling feedback after the attempt slot has been
 	// released. It receives optional result evidence, a success flag and the
 	// error, including failures whose output already changed.
-	ReportAlpha(context.Context, AlphaSelection, *AlphaResult, bool, error)
+	ReportAlpha(context.Context, AlphaSelection, *forward.OpenAIResult, bool, error)
 	// CompleteAlpha submits successful search observations after slot release
 	// and scheduling feedback. The loop calls it only for a nonnil result; the
 	// implementation owns usage recording and its failures.
-	CompleteAlpha(context.Context, AlphaSelection, *AlphaResult)
+	CompleteAlpha(context.Context, AlphaSelection, *forward.OpenAIResult)
 	// SwitchAlpha applies adapter bookkeeping before excluding the current
 	// provider from future selection. It also runs when the switch allowance
 	// is already exhausted, before the loop returns its terminal failure.

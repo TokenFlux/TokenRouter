@@ -125,6 +125,9 @@ func provideOpenAITokensHTTP(source *gatewayhttp.OpenAIAuxiliary, funding *admis
 	ports := gatewayhttp.OpenAITokenPorts{Execution: openAITokenExecution{OpenAIAuxiliary: source, choices: choices, planner: planner}, Funding: funding}
 	if source != nil && source.Output != nil {
 		ports.ResponseOwner = func() session.HTTPResponseOwnerReader {
+			if source.Output.Responses == nil {
+				return nil
+			}
 			return source.Output.Responses
 		}
 	}

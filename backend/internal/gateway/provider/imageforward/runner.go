@@ -332,7 +332,7 @@ func (s *runSession) ForwardGeneration(ctx context.Context, _ gatewaymedia.Gener
 		}
 	}
 
-	genResult := &gatewaymedia.GenerationResult{
+	genResult := &forwardcore.OpenAIResult{
 		RequestID:     diag.RequestID,
 		Model:         s.run.Model,
 		UpstreamModel: s.currentModel,
@@ -344,7 +344,7 @@ func (s *runSession) ForwardGeneration(ctx context.Context, _ gatewaymedia.Gener
 // ReportGeneration updates scheduler EWMA and load-awareness metrics for the
 // completed or failed attempt, skipping negative penalties on cancellations and
 // user-input rejections.
-func (s *runSession) ReportGeneration(ctx context.Context, _ gatewaymedia.GenerationSelection, _ *gatewaymedia.GenerationResult, success bool, err error) {
+func (s *runSession) ReportGeneration(ctx context.Context, _ gatewaymedia.GenerationSelection, _ *forwardcore.OpenAIResult, success bool, err error) {
 	if s.currentSel == nil || s.currentSel.Provider == nil {
 		return
 	}
@@ -377,7 +377,7 @@ func (s *runSession) ReportGeneration(ctx context.Context, _ gatewaymedia.Genera
 
 // CompleteGeneration records the winning provider's outputs, platform, upstream
 // model, service tier, and token usage for the caller.
-func (s *runSession) CompleteGeneration(ctx context.Context, _ gatewaymedia.GenerationSelection, result *gatewaymedia.GenerationResult) {
+func (s *runSession) CompleteGeneration(ctx context.Context, _ gatewaymedia.GenerationSelection, result *forwardcore.OpenAIResult) {
 	s.ReportGeneration(ctx, gatewaymedia.GenerationSelection{}, result, true, nil)
 	if s.currentSel == nil || s.currentSel.Provider == nil {
 		return

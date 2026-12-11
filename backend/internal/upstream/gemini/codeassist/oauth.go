@@ -71,50 +71,24 @@ const (
 // scope text.
 type OAuthConfig = google.OAuthConfig
 
-// GenerateRandomBytes returns n bytes through the shared OAuth random helper.
-// Zero returns an empty slice and negative n panics during allocation; the
-// backend crypto/rand runtime fills the buffer or terminates on entropy
-// failure.
-func GenerateRandomBytes(n int) ([]byte, error) {
-	return oauthpkce.RandomBytes(n)
-}
-
 // GenerateState returns unpadded base64url state derived from thirty-two
 // random bytes.
 func GenerateState() (string, error) {
-	bytes, err := GenerateRandomBytes(32)
+	bytes, err := oauthpkce.RandomBytes(32)
 	if err != nil {
 		return "", err
 	}
-	return base64URLEncode(bytes), nil
+	return oauthpkce.Base64URL(bytes), nil
 }
 
 // GenerateSessionID returns thirty-two lowercase hexadecimal characters from
 // sixteen random bytes.
 func GenerateSessionID() (string, error) {
-	bytes, err := GenerateRandomBytes(16)
+	bytes, err := oauthpkce.RandomBytes(16)
 	if err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(bytes), nil
-}
-
-// GenerateCodeVerifier returns the shared forty-three-character unpadded
-// base64url PKCE verifier.
-func GenerateCodeVerifier() (string, error) {
-	return oauthpkce.Verifier()
-}
-
-// GenerateCodeChallenge returns the unpadded base64url SHA-256 digest of
-// verifier text.
-func GenerateCodeChallenge(verifier string) string {
-	return oauthpkce.Challenge(verifier)
-}
-
-// base64URLEncode returns bytes encoded with the unpadded URL-safe base64
-// alphabet.
-func base64URLEncode(data []byte) string {
-	return oauthpkce.Base64URL(data)
 }
 
 // EffectiveOAuthConfig resolves a trimmed credential pair and normalized

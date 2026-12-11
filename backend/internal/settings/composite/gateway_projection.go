@@ -38,11 +38,11 @@ func (s *Snapshot) GatewayAdminSettings() gateway.AdminSettings {
 	}
 }
 
-// ApplyGatewayAdminReadSettings transfers gateway model defaults and request
-// processing fields from a nonnil read result. Prompt replacement retains the
-// returned configuration pointer, while scalar header and prompt text values are
-// assigned into the combined Snapshot.
-func (s *Snapshot) ApplyGatewayAdminReadSettings(value *gateway.AdminReadSettings) {
+// ApplyGatewayAdminSettings transfers gateway model defaults and request
+// processing fields from a gateway settings value. Prompt replacement retains
+// the supplied configuration pointer, while scalar header and prompt text
+// values are assigned into the combined Snapshot.
+func (s *Snapshot) ApplyGatewayAdminSettings(value gateway.AdminSettings) {
 	s.AntigravityUserAgentVersion = value.AntigravityUserAgentVersion
 	s.BackendModeEnabled = value.BackendModeEnabled
 	s.ClaudeOAuthSystemPrompt = value.ClaudeOAuthSystemPrompt

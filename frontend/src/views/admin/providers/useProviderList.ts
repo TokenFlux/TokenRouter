@@ -1,23 +1,26 @@
-import { ref, reactive, toRaw, watch } from 'vue'
-import { useIntervalFn } from '@vueuse/core'
+import { getCurrentInstance, onUnmounted, reactive, ref, toRaw } from 'vue'
+import { useDebounceFn, useIntervalFn } from '@vueuse/core'
 import { adminAPI } from '@/api/admin'
-import { useTableLoader } from '@/composables/useTableLoader'
-import { supportsUpstreamUsageQuery } from '@/utils/upstreamUsage'
-import { buildGrokUsageRefreshKey, buildOpenAIUsageRefreshKey } from '@/utils/providerUsageRefresh'
 import type { Provider } from '@/api/admin/providers.types'
+import { SEARCH_DEBOUNCE_MS } from '@/constants/ui'
+import { buildGrokUsageRefreshKey, buildOpenAIUsageRefreshKey } from '@/utils/providerUsageRefresh'
+import { normalizeTablePageSize } from '@/utils/tablePreferences'
+import { supportsUpstreamUsageQuery } from '@/utils/upstreamUsage'
 
-// useProviderList.ts loads provider table rows and schedules incremental
-// refreshes with ETags. Initial loading requests a lightweight response, and
-// later requests use the current filters, pagination, sorting, and
-// scheduler-column visibility. The page supplies callbacks for usage hydration,
-// selection clearing, and references held by open dialogs.
+// useProviderList.ts loads paginated provider table rows, cancels superseded
+// requests, and schedules incremental refreshes with ETags. Initial loading
+// requests a lightweight response, and later requests use the current filters,
+// pagination, sorting, and scheduler-column visibility. The page supplies
+// callbacks for usage hydration, daily statistics, selection clearing, and
+// references held by open dialogs.
 //
-// Incremental refresh compares persisted and runtime fields before replacing a
-// row, retaining unchanged row objects so their usage cells keep their state.
-// Missing or changed rows notify the page before the resulting array is
-// published. Refreshes pause during interactions and after local edits, while
-// startup remains controlled by the page after its auxiliary metadata has
-// loaded.
+// Full-page requests abort any previous controller and check controller
+// identity before publishing rows, clearing the loading indicator, or running
+// completion callbacks, preventing superseded requests from overwriting newer
+// pages or clearing an active load. Incremental refresh compares persisted and
+// runtime fields before replacing a row, retaining unchanged row objects so
+// their usage cells keep their state. Refreshes pause during interactions and
+// after local edits, while unmounting aborts any active page request.
 
 // ProviderSortOrder identifies the ascending or descending order requested for
 // the table.
@@ -29,6 +32,16 @@ type ProviderAPIFilters = NonNullable<Parameters<typeof adminAPI.providers.list>
 // first-load lite flag remains optional.
 export type ProviderListParams = Required<Omit<ProviderAPIFilters, 'lite'>> &
   Pick<ProviderAPIFilters, 'lite'>
+// ProviderPaginationState holds the requested page dimensions and the server's
+// latest result totals for the provider table.
+interface ProviderPaginationState {
+  // page and page_size select the next list request, while total and pages
+  // describe the latest published response; changing pages retains current filters.
+  page: number // One-based requested page number.
+  page_size: number // Requested rows per page.
+  total: number // Server-reported matching row count.
+  pages: number // Server-reported result page count.
+}
 // ProviderListOptions connects list refreshes to the page-owned selection,
 // usage, and dialog state.
 interface ProviderListOptions {
@@ -44,9 +57,9 @@ interface ProviderListOptions {
   // after a completed load. It runs for both ordinary loads and successful
   // incremental responses, including not-modified results.
   onLoaded: () => Promise<void>
-  // refreshTodayStats updates daily metrics after a loader-driven pagination or
-  // filter request finishes. This callback does not hydrate upstream cache state
-  // because those deferred paths retain their existing behavior.
+  // refreshTodayStats updates daily metrics after a pagination or debounced
+  // filter reload finishes. Those background navigation paths refresh daily
+  // statistics without re-hydrating upstream usage cache state.
   refreshTodayStats: () => Promise<void>
   // onRowMissing invalidates observations for an upstream-capable row missing
   // from the next server page. It runs before reconciliation publishes the
@@ -62,15 +75,17 @@ interface ProviderListOptions {
   isRefreshPaused: () => boolean
 }
 
-// useProviderList owns provider rows, loading parameters, pagination, and
-// incremental refresh scheduling. The page supplies callbacks for selection and
-// usage state plus references held by dialogs. Call resumeAutoRefresh after the
-// page's auxiliary data has settled; the interval starts paused.
+// useProviderList owns provider rows, filter parameters, pagination, request
+// cancellation, and incremental refresh scheduling. The page supplies callbacks
+// for selection, usage hydration, daily statistics, and references held by
+// dialogs. Call resumeAutoRefresh after the page's auxiliary metadata has
+// settled; the interval starts paused.
 //
-// Ordinary loads reset ETag state, while incremental refreshes retain unchanged
-// row objects and notify callers before replacing changed rows. Callback
-// execution follows the row-reconciliation order, and refresh admission checks
-// page interaction state together with loading and the post-edit silent window.
+// Full loads reset ETag state and abort any prior page request, using
+// controller identity to guard row publication, loading state, and post-load
+// callbacks. Incremental refreshes retain unchanged row objects and notify
+// callers before replacing changed rows, while component unmount aborts any
+// in-flight list request.
 export function useProviderList(options: ProviderListOptions) {
   // PROVIDER_SORT_STORAGE_KEY identifies the shared browser setting read here and
   // written by the table sorting control.
@@ -149,11 +164,8 @@ export function useProviderList(options: ProviderListOptions) {
   const AUTO_REFRESH_SILENT_WINDOW_MS = 15000
   const autoRefreshSilentUntil = ref(0)
 
-  // hasPendingListSync marks local removals awaiting a full reload;
-  // pendingTodayStatsRefresh schedules statistics after loader-driven pagination
-  // or filter changes.
+  // hasPendingListSync marks local removals awaiting a full reload.
   const hasPendingListSync = ref(false)
-  const pendingTodayStatsRefresh = ref(false)
 
   // loadSavedAutoRefresh restores the enabled flag and a supported interval from
   // browser storage. Invalid or unavailable storage leaves the initialized
@@ -224,41 +236,57 @@ export function useProviderList(options: ProviderListOptions) {
     }
   }
 
+  // providers and pagination publish accepted list responses, params holds live
+  // filter and sort inputs, and loading tracks the active AbortController.
+  const providers = ref<Provider[]>([])
+  const loading = ref(false)
+  const params = reactive<ProviderListParams>({
+    platform: '',
+    type: '',
+    status: '',
+    privacy_mode: '',
+    group: '',
+    search: '',
+    include_scheduler_score: options.includeSchedulerScore() ? '1' : '0',
+    sort_by: sortState.sort_by,
+    sort_order: sortState.sort_order,
+  })
+  const pagination = reactive<ProviderPaginationState>({
+    page: 1,
+    page_size: normalizeTablePageSize(),
+    total: 0,
+    pages: 0,
+  })
+
+  // abortController owns the in-flight page request so replacement loads and
+  // unmount can cancel superseded transport work.
+  let abortController: AbortController | null = null
+
+  // isFirstLoad requests lightweight rows on the initial load and clears once
+  // that first full-page response is accepted.
+  const isFirstLoad = ref(true)
+
+  // isAbortError reports whether a thrown value represents DOM or Axios request
+  // cancellation.
+  const isAbortError = (error: unknown): boolean => {
+    if (!error || typeof error !== 'object') return false
+    const candidate = error as {
+      name?: unknown // Error or DOMException name.
+      code?: unknown // Transport cancellation code.
+    }
+    return (
+      candidate.name === 'AbortError' ||
+      candidate.code === 'ERR_CANCELED' ||
+      candidate.name === 'CanceledError'
+    )
+  }
+
   // syncProviderListDerivedParams updates scheduler-score inclusion from current
   // column visibility. Every list-loading path calls it before requesting rows so
   // the server computes scores only when the page needs that column.
   const syncProviderListDerivedParams = () => {
-    // Scheduler scores depend on current visibility, including when filters and sorting reuse the same request-parameter object.
-    const requestParams = params
-    requestParams.include_scheduler_score = options.includeSchedulerScore() ? '1' : '0'
+    params.include_scheduler_score = options.includeSchedulerScore() ? '1' : '0'
   }
-
-  // The shared loader owns ordinary request cancellation and pagination while
-  // these wrappers add provider-specific ETag and usage refresh sequencing.
-  const {
-    items: providers,
-    loading,
-    params,
-    pagination,
-    load: baseLoad,
-    reload: baseReload,
-    debouncedReload: baseDebouncedReload,
-    handlePageChange: baseHandlePageChange,
-    handlePageSizeChange: baseHandlePageSizeChange,
-  } = useTableLoader<Provider, ProviderListParams>({
-    fetchFn: adminAPI.providers.list,
-    initialParams: {
-      platform: '',
-      type: '',
-      status: '',
-      privacy_mode: '',
-      group: '',
-      search: '',
-      include_scheduler_score: options.includeSchedulerScore() ? '1' : '0',
-      sort_by: sortState.sort_by,
-      sort_order: sortState.sort_order,
-    },
-  })
 
   // resetAutoRefreshCache discards the validator retained by incremental list
   // refreshes. Call it when starting a full load or changing the page query so
@@ -269,111 +297,167 @@ export function useProviderList(options: ProviderListOptions) {
     autoRefreshETag.value = null
   }
 
-  // isFirstLoad controls lightweight initial rows and removes that request flag
-  // after the first load completes.
-  const isFirstLoad = ref(true)
-
-  // load fetches the current provider page and refreshes its usage observations.
-  // It clears pending synchronization and ETag state before the request. The
-  // first load sets lite on the shared parameters, then removes that parameter
-  // after the initial request completes.
+  // fetchProviderPage requests the current provider page after synchronizing
+  // derived filters, clearing ETag state, and aborting any prior controller.
+  // Callers supply the post-load completion callback and an optional
+  // lightweight query value for initial page loading.
   //
-  // Successful completion delegates usage hydration and daily statistics to the
-  // page callback. The first-load flag is evaluated again after awaiting the
-  // loader, retaining the existing interaction with overlapping requests. Loader
-  // failures propagate before the completion callback runs.
-  const load = async () => {
-    const requestParams = params
+  // Controller identity guards row publication, loading-indicator cleanup, and
+  // completion callbacks so superseded or aborted requests cannot overwrite
+  // newer rows or clear an active load. Recognized cancellation errors resolve
+  // silently, while ordinary transport or callback failures log and reject to
+  // awaiting callers.
+  const fetchProviderPage = async (afterLoad: () => Promise<void>, lite?: '1') => {
     syncProviderListDerivedParams()
     hasPendingListSync.value = false
     resetAutoRefreshCache()
-    pendingTodayStatsRefresh.value = false
-    if (isFirstLoad.value) {
-      requestParams.lite = '1'
+
+    // Abort prior transport work before replacing the controller so only the
+    // newest request owns row publication and loading completion.
+    if (abortController) {
+      abortController.abort()
     }
-    await baseLoad()
-    if (isFirstLoad.value) {
-      isFirstLoad.value = false
-      delete requestParams.lite
+    const currentController = new AbortController()
+    abortController = currentController
+    loading.value = true
+
+    const requestParams: ProviderListParams = lite
+      ? { ...toRaw(params), lite }
+      : { ...toRaw(params) }
+
+    let accepted = false
+    try {
+      const response = await adminAPI.providers.list(
+        pagination.page,
+        pagination.page_size,
+        requestParams,
+        { signal: currentController.signal },
+      )
+      // Discard responses from transports that resolved after replacement or
+      // unmount cancellation so newer rows and state remain intact.
+      if (abortController !== currentController || currentController.signal.aborted) {
+        return
+      }
+      providers.value = response.items || []
+      pagination.total = response.total || 0
+      pagination.pages = response.pages || 0
+      if (lite) {
+        isFirstLoad.value = false
+      }
+      accepted = true
+    } catch (error) {
+      // Cancellation is an expected outcome of replacement loads and unmount;
+      // ordinary transport failures remain logged and rejected to callers.
+      if (!isAbortError(error)) {
+        console.error('Table load error:', error)
+        throw error
+      }
+    } finally {
+      // An aborted request can settle after a replacement starts, so its
+      // finally block must leave the replacement loading indicator active.
+      if (abortController === currentController) {
+        loading.value = false
+      }
     }
-    await options.onLoaded()
+
+    // Release the table loading indicator before awaiting post-load callbacks
+    // so accepted rows render while cell-level metrics refresh.
+    if (accepted) {
+      await afterLoad()
+    }
   }
 
-  // reload resets pagination through the shared loader and refreshes visible
-  // usage after completion. It clears pending list synchronization, cached ETag,
-  // and deferred-statistics state before starting the request.
-  const reload = async () => {
-    syncProviderListDerivedParams()
-    hasPendingListSync.value = false
-    resetAutoRefreshCache()
-    pendingTodayStatsRefresh.value = false
-    await baseReload()
-    await options.onLoaded()
+  // runBackgroundPageLoad dispatches a non-awaited page request for pagination,
+  // debounced filter, and sort handlers. Transport and post-load statistics
+  // failures are logged locally so UI event handlers do not leak unhandled
+  // rejections.
+  const runBackgroundPageLoad = (afterLoad: () => Promise<void>) => {
+    void fetchProviderPage(async () => {
+      try {
+        await afterLoad()
+      } catch (error) {
+        // Event-driven navigation has no awaiting caller, so log statistics
+        // failures locally after accepted rows have been published.
+        console.error('Failed to refresh provider today stats after table load:', error)
+      }
+    }).catch(() => {
+      // Transport errors were already logged before fetchProviderPage rejected;
+      // absorb the rejection for non-awaited event handlers.
+    })
   }
 
-  // debouncedReload clears selection and schedules a filtered list reload through
-  // the shared debounce. It resets ETag and pending synchronization immediately,
-  // then marks daily statistics for refresh when loading finishes.
+  // load fetches the current provider page, uses the lightweight query flag on
+  // the first accepted load, and awaits usage hydration and daily statistics.
+  // Non-cancellation transport or callback failures reject to the caller, while
+  // superseded requests resolve silently.
+  const load = () => fetchProviderPage(options.onLoaded, isFirstLoad.value ? '1' : undefined)
+
+  // reload resets pagination to the first page, fetches full provider rows, and
+  // awaits usage hydration and daily statistics. Non-cancellation failures
+  // propagate to awaiting callers while recognized cancellations resolve.
+  const reload = () => {
+    pagination.page = 1
+    return fetchProviderPage(options.onLoaded)
+  }
+
+  // scheduleDebouncedReload coalesces rapid filter edits over SEARCH_DEBOUNCE_MS
+  // before resetting to page one and loading rows with daily statistics. Pending
+  // calls share one timer per list controller instance.
+  const scheduleDebouncedReload = useDebounceFn(() => {
+    pagination.page = 1
+    runBackgroundPageLoad(options.refreshTodayStats)
+  }, SEARCH_DEBOUNCE_MS)
+
+  // debouncedReload clears selection, resets cached ETag and pending-sync state
+  // immediately, and schedules a debounced first-page reload. Clearing
+  // selection synchronously prevents stale checked IDs from surviving while the
+  // debounce timer is pending.
   const debouncedReload = () => {
     options.clearSelection()
     syncProviderListDerivedParams()
     hasPendingListSync.value = false
     resetAutoRefreshCache()
-    // The shared debounce performs the load later; the loading watcher supplies
-    // statistics when that deferred request completes.
-    pendingTodayStatsRefresh.value = true
-    baseDebouncedReload()
+    scheduleDebouncedReload()
   }
 
-  // handlePageChange requests a page through the shared loader's pagination
-  // clamp. It updates derived query parameters, clears ETag and synchronization
-  // state, and schedules daily statistics after the page load finishes.
+  // handlePageChange clamps the requested page within available pagination
+  // bounds and starts a background load that refreshes daily statistics. When no
+  // page count is available yet, navigation clamps to page one.
   const handlePageChange = (page: number) => {
-    syncProviderListDerivedParams()
-    hasPendingListSync.value = false
-    resetAutoRefreshCache()
-    pendingTodayStatsRefresh.value = true
-    baseHandlePageChange(page)
+    // Clamp navigation against at least one available page.
+    const validPage = Math.max(1, Math.min(page, pagination.pages || 1))
+    pagination.page = validPage
+    runBackgroundPageLoad(options.refreshTodayStats)
   }
 
-  // handlePageSizeChange delegates page-size persistence and reloading to the
-  // shared loader. It refreshes derived query parameters and resets ETag state
-  // before marking daily statistics for the resulting page.
+  // handlePageSizeChange updates the requested page size, resets pagination to
+  // the first page, and starts a background load that refreshes daily
+  // statistics. Existing filter and sort fields remain unchanged.
   const handlePageSizeChange = (size: number) => {
-    syncProviderListDerivedParams()
-    hasPendingListSync.value = false
-    resetAutoRefreshCache()
-    pendingTodayStatsRefresh.value = true
-    baseHandlePageSizeChange(size)
+    pagination.page_size = size
+    pagination.page = 1
+    runBackgroundPageLoad(options.refreshTodayStats)
   }
 
-  // handleSort updates the selected sort key and order before loading the first
-  // page. It synchronizes request parameters, resets ETag and pending
-  // synchronization, and marks statistics for refresh with the sorted rows.
+  // handleSort updates the active sort column and direction, resets pagination
+  // to page one, and starts a background load with full usage hydration. Both
+  // sortState and request parameters update before loading begins.
   const handleSort = (key: string, order: ProviderSortOrder) => {
     sortState.sort_by = key
     sortState.sort_order = order
-    const requestParams = params
-    requestParams.sort_by = key
-    requestParams.sort_order = order
-    syncProviderListDerivedParams()
+    params.sort_by = key
+    params.sort_order = order
     pagination.page = 1
-    hasPendingListSync.value = false
-    resetAutoRefreshCache()
-    pendingTodayStatsRefresh.value = true
-    load()
+    runBackgroundPageLoad(options.onLoaded)
   }
 
-  // Deferred loader operations do not await the page wrapper, so their loading
-  // transition triggers the daily-statistics completion work here.
-  watch(loading, (isLoading, wasLoading) => {
-    if (wasLoading && !isLoading && pendingTodayStatsRefresh.value) {
-      pendingTodayStatsRefresh.value = false
-      options.refreshTodayStats().catch((error) => {
-        console.error('Failed to refresh provider today stats after table load:', error)
-      })
-    }
-  })
+  // Abort any in-flight page request when the owning component unmounts so late
+  // transport completion cannot publish rows or invoke page callbacks.
+  if (getCurrentInstance()) {
+    onUnmounted(() => {
+      abortController?.abort()
+    })
+  }
 
   // enterAutoRefreshSilentWindow delays automatic refresh after a local provider
   // edit. It samples the current time, extends the silent deadline, and resets

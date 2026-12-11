@@ -13,7 +13,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
-	mediaprovider "github.com/TokenFlux/TokenRouter/internal/gateway/media/provider"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -206,7 +205,7 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesAPIKey(
 	options.Backfill = func(body []byte) []byte { return s.backfillOpenAIImagesB64JSON(upstreamCtx, provider, parsed, body) }
 	var legacyHTTPResult *forwardcore.OpenAIResult
 	httpFailure := false
-	target := &mediaprovider.ImagesOptions{
+	target := &upstreamopenai.ImagesTarget{
 		ProviderID: provider.Record.ID,
 		OAuth:      false,
 		Model:      upstreamModel,
@@ -309,7 +308,7 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesAPIKey(
 			return err
 		},
 	}
-	result, err := (mediaprovider.Images{Options: *target}).Execute(upstreamCtx, upstream.AttemptInput{Protocol: protocolID, ResponseModel: requestModel, Stream: parsed.Stream}, ResponseSink{Writer: c.Writer})
+	result, err := (upstreamopenai.ImagesExecutor{}).Execute(upstreamCtx, upstream.AttemptInput{Protocol: protocolID, ResponseModel: requestModel, Stream: parsed.Stream, Target: target}, ResponseSink{Writer: c.Writer})
 	if httpFailure {
 		return legacyHTTPResult, err
 	}

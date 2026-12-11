@@ -70,10 +70,8 @@ func TestOpenAIWSStateStoreInvalidEncryptedContentLineage(t *testing.T) {
 
 	t.Run("expired_binding_not_returned", func(t *testing.T) {
 		t.Parallel()
-		raw := NewOpenAIWSStateStore(nil)
-		raw.MarkSessionInvalidEncryptedContent(1, "session-b", []string{"d1"}, time.Minute)
-		store, ok := raw.(*defaultOpenAIWSStateStore)
-		require.True(t, ok)
+		store := NewOpenAIWSStateStore(nil)
+		store.MarkSessionInvalidEncryptedContent(1, "session-b", []string{"d1"}, time.Minute)
 		// Move the stored deadline behind the current clock under its owning
 		// lock so this read-time-expiration case needs no wall-clock wait or cleanup sweep.
 		store.sessionInvalidEncryptedMu.Lock()
@@ -451,10 +449,9 @@ func TestOpenAIWSStateStore_MaybeCleanupElectsOneCaller(t *testing.T) {
 // newExpiredOpenAIWSStateStore fills all six local maps with elapsed bindings.
 // The returned store belongs to the calling test, which starts cleanup after
 // this initialization and controls any concurrent access afterward.
-func newExpiredOpenAIWSStateStore(t *testing.T, total int) *defaultOpenAIWSStateStore {
+func newExpiredOpenAIWSStateStore(t *testing.T, total int) *OpenAIWSStateStore {
 	t.Helper()
-	store, ok := NewOpenAIWSStateStore(nil).(*defaultOpenAIWSStateStore)
-	require.True(t, ok)
+	store := NewOpenAIWSStateStore(nil)
 	expiresAt := time.Now().Add(-time.Minute)
 	for i := range total {
 		key := fmt.Sprintf("expired-%d", i)
@@ -471,7 +468,7 @@ func newExpiredOpenAIWSStateStore(t *testing.T, total int) *defaultOpenAIWSState
 // requireOpenAIWSStateStoreBindingCount compares every local map with one
 // expected count. Callers finish all concurrent store operations before this
 // assertion because the fixture reads the maps directly without taking locks.
-func requireOpenAIWSStateStoreBindingCount(t *testing.T, store *defaultOpenAIWSStateStore, want int) {
+func requireOpenAIWSStateStoreBindingCount(t *testing.T, store *OpenAIWSStateStore, want int) {
 	t.Helper()
 	require.Len(t, store.responseToProvider, want, "provider bindings")
 	require.Len(t, store.responseOwners, want, "HTTP owner bindings")
@@ -562,6 +559,55 @@ func TestWithOpenAIWSStateStoreRedisTimeout_WithParentContext(t *testing.T) {
 	require.NotNil(t, ctx)
 	_, ok := ctx.Deadline()
 	require.True(t, ok, "应附加短超时")
+}
+
+// TestOpenAIWSStateStore_NilReceiver invokes every read and mutation method on
+// a nil store pointer. Reads report misses or false and mutations return
+// cleanly without panicking, including when a typed-nil store is boxed into
+// HTTPResponseOwnerReader.
+func TestOpenAIWSStateStore_NilReceiver(t *testing.T) {
+	t.Parallel()
+	var store *OpenAIWSStateStore
+	ctx := context.Background()
+
+	require.NoError(t, store.BindHTTPResponseOwner(ctx, 1, "resp_1", 10, 20, time.Minute))
+	userID, keyID, found, err := store.GetHTTPResponseOwner(ctx, 1, "resp_1")
+	require.NoError(t, err)
+	require.False(t, found)
+	require.Zero(t, userID)
+	require.Zero(t, keyID)
+
+	owned, err := ValidateHTTPResponseOwner(ctx, func() HTTPResponseOwnerReader { return store }, 1, "resp_1", 10, 20)
+	require.NoError(t, err)
+	require.False(t, owned)
+
+	require.NoError(t, store.BindResponseProvider(ctx, 1, "resp_1", 30, time.Minute))
+	providerID, err := store.GetResponseProvider(ctx, 1, "resp_1")
+	require.NoError(t, err)
+	require.Zero(t, providerID)
+	require.NoError(t, store.DeleteResponseProvider(ctx, 1, "resp_1"))
+
+	store.BindResponseConn("resp_1", "conn_1", time.Minute)
+	connID, ok := store.GetResponseConn("resp_1")
+	require.False(t, ok)
+	require.Empty(t, connID)
+	store.DeleteResponseConn("resp_1")
+
+	store.BindSessionTurnState(1, "sess_1", "turn_1", time.Minute)
+	turnState, ok := store.GetSessionTurnState(1, "sess_1")
+	require.False(t, ok)
+	require.Empty(t, turnState)
+	store.DeleteSessionTurnState(1, "sess_1")
+
+	store.BindSessionConn(1, "sess_1", "conn_1", time.Minute)
+	sessConn, ok := store.GetSessionConn(1, "sess_1")
+	require.False(t, ok)
+	require.Empty(t, sessConn)
+	store.DeleteSessionConn(1, "sess_1")
+
+	store.MarkSessionInvalidEncryptedContent(1, "sess_1", []string{"d1"}, time.Minute)
+	require.False(t, store.HasAnySessionInvalidEncryptedContent())
+	require.Nil(t, store.GetSessionInvalidEncryptedContentDigests(1, "sess_1"))
 }
 
 // GetSessionProviderID records any supplied deadline and returns provider 123.

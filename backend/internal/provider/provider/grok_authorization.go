@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/oauthpkce"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 )
@@ -29,10 +30,10 @@ func GrokAuthorizationOptions(proxies egress.ProxyRepository, passwordEnabled fu
 		PasswordAuthEnabled:     passwordEnabled,
 		GenerateState:           grok.GenerateState,
 		GenerateNonce:           grok.GenerateNonce,
-		GenerateCodeVerifier:    grok.GenerateCodeVerifier,
+		GenerateCodeVerifier:    oauthpkce.Verifier,
 		GenerateSessionID:       grok.GenerateSessionID,
 		EffectiveRedirectURI:    grok.EffectiveRedirectURI,
-		GenerateCodeChallenge:   grok.GenerateCodeChallenge,
+		GenerateCodeChallenge:   oauthpkce.Challenge,
 		BuildAuthorizationURL:   grok.BuildAuthorizationURL,
 		EffectiveClientID:       grok.EffectiveClientID,
 		EffectiveScope:          grok.EffectiveScope,

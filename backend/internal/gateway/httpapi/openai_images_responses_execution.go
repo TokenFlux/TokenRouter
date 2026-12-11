@@ -13,7 +13,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
-	mediaprovider "github.com/TokenFlux/TokenRouter/internal/gateway/media/provider"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -252,7 +251,7 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesOAuth(
 	var legacyHTTPResult *forwardcore.OpenAIResult
 	httpFailure := false
 	retryAgent := false
-	target := &mediaprovider.ImagesOptions{
+	target := &openai.ImagesTarget{
 		ProviderID: provider.Record.ID,
 		OAuth:      true,
 		Model:      upstreamModel,
@@ -397,7 +396,7 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesOAuth(
 	if parsed.IsEdits() {
 		protocolID = protocol.ProtocolImagesEdits
 	}
-	result, err := (mediaprovider.Images{Options: *target}).Execute(upstreamCtx, upstream.AttemptInput{Protocol: protocolID, ResponseModel: requestModel, Stream: parsed.Stream}, ResponseSink{Writer: c.Writer})
+	result, err := (openai.ImagesExecutor{}).Execute(upstreamCtx, upstream.AttemptInput{Protocol: protocolID, ResponseModel: requestModel, Stream: parsed.Stream, Target: target}, ResponseSink{Writer: c.Writer})
 	// Native cleanup has finished before rebuilding after matched identity recovery.
 	// Mark the source context so another invalid task cannot recurse through recovery.
 	if retryAgent {

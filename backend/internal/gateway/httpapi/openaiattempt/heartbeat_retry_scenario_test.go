@@ -20,6 +20,7 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
+	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
@@ -57,6 +58,12 @@ type stickyRebindStub struct {
 	boundProviderID int64  // recorded replacement provider ID
 }
 
+// moderationWarningSpy counts upstream Cyber warning recording attempts made
+// through Support.Moderation.
+type moderationWarningSpy struct {
+	warnings int // observed RecordCyberWarning invocations
+}
+
 // TestTextAttemptsRetryAfterQueueHeartbeat starts both attempt bridges after a
 // queue heartbeat commits HTTP 200. More heartbeat bytes preserve replay, while
 // the first business bytes prevent the next provider from extending that stream.
@@ -72,14 +79,15 @@ func TestTextAttemptsRetryAfterQueueHeartbeat(t *testing.T) {
 			gatewayhttp.RecordStreamHeartbeat(c, n)
 			c.Writer.Flush()
 			require.True(t, c.Writer.Written())
+			runtime := New(Bindings{
+				Selection: SelectionPorts{
+					ReportOpenAIProviderScheduleResult: func(*gatewayprovider.ExecutionProvider, string, bool, *int, ...error) bool { return true },
+				},
+			})
 			base := responsesAttemptBridge{
 				c: c, reqLog: zap.NewNop(), provider: &gatewayprovider.ExecutionProvider{},
 				writerSizeBeforeForward: gatewayhttp.HeartbeatAdjustedWrittenSize(c),
-				fixed: &openAIExecutionDependencies{
-					recordOpenAICyberWarning: func(*gin.Context, *zap.Logger, *apikey.APIKey, *gatewayprovider.ExecutionProvider, string, int, []byte, string) {
-					},
-					reportOpenAIProviderScheduleResult: func(*gatewayprovider.ExecutionProvider, string, bool, *int, ...error) bool { return true },
-				},
+				bindings:                runtime.bindings,
 			}
 			n, err = c.Writer.Write([]byte(": queued again\n\n"))
 			require.NoError(t, err)
@@ -184,33 +192,19 @@ func TestTextAttemptsHeartbeatCommitEmitsSSEErrorOnFailure(t *testing.T) {
 				c.Request = req.WithContext(requeststate.WithClientProtocol(req.Context(), proto.proto))
 
 				streamStarted := false
-				support := &Support{}
-				fixed := &openAIExecutionDependencies{
-					anthropicStreamingAwareError: func(c *gin.Context, status int, errType, message string, started bool) {
-						gatewayhttp.DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, status, errType, message, started)
+				runtime := New(Bindings{
+					Selection: SelectionPorts{
+						ObserveOpenAIProviderHealthFailure: func(context.Context, *gatewayprovider.ExecutionProvider, error) bool { return false },
+						ReportOpenAIProviderScheduleResult: func(*gatewayprovider.ExecutionProvider, string, bool, *int, ...error) bool { return true },
 					},
-					ensureAnthropicErrorResponse:        support.EnsureAnthropicErrorResponse,
-					ensureOpenAIForwardErrorResponse:    gatewayhttp.DefaultOpenAIErrorOutput().EnsureResponse,
-					ensureOpenAIStreamReadErrorResponse: support.EnsureOpenAIStreamReadErrorResponse,
-					handleAnthropicFailoverExhausted:    support.HandleAnthropicFailoverExhausted,
-					handleFailoverExhausted:             support.HandleFailoverExhausted,
-					handleFailoverExhaustedSimple:       support.HandleFailoverExhaustedSimple,
-					handleStreamingAwareError:           gatewayhttp.DefaultOpenAIErrorOutput().StreamError,
-					observeOpenAIProviderHealthFailure:  func(context.Context, *gatewayprovider.ExecutionProvider, error) bool { return false },
-					recordOpenAICyberWarning: func(*gin.Context, *zap.Logger, *apikey.APIKey, *gatewayprovider.ExecutionProvider, string, int, []byte, string) {
-					},
-					recordOpenAIForwardErrorCyberWarning: func(*gin.Context, *zap.Logger, *apikey.APIKey, *gatewayprovider.ExecutionProvider, string, int, error) bool {
-						return false
-					},
-					reportOpenAIProviderScheduleResult: func(*gatewayprovider.ExecutionProvider, string, bool, *int, ...error) bool { return true },
-				}
+				})
 				base := responsesAttemptBridge{
 					c:                       c,
 					reqLog:                  zap.NewNop(),
 					provider:                &gatewayprovider.ExecutionProvider{},
 					streamStarted:           &streamStarted,
 					writerSizeBeforeForward: gatewayhttp.HeartbeatAdjustedWrittenSize(c),
-					fixed:                   fixed,
+					bindings:                runtime.bindings,
 				}
 				ports := &heartbeatFailurePorts{
 					t:         t,
@@ -312,17 +306,19 @@ func TestOpenAIAttemptBridges_ClientDisconnectSkipsFallbackAndSchedulePenalty(t 
 	gin.SetMode(gin.TestMode)
 
 	bridges := []struct {
-		name string
-		path string
-		run  func(c *gin.Context, deps *openAIExecutionDependencies, streamStarted *bool, err error)
+		name        string
+		path        string
+		wantErrType string
+		run         func(c *gin.Context, rt *Runtime, streamStarted *bool, err error) bool
 	}{
 		{
-			name: "chat_completions",
-			path: "/v1/chat/completions",
-			run: func(c *gin.Context, deps *openAIExecutionDependencies, streamStarted *bool, err error) {
+			name:        "chat_completions",
+			path:        "/v1/chat/completions",
+			wantErrType: "upstream_error",
+			run: func(c *gin.Context, rt *Runtime, streamStarted *bool, err error) bool {
 				b := &openAIChatAttemptBridge{
 					responsesAttemptBridge: responsesAttemptBridge{
-						fixed:                   deps,
+						bindings:                rt.bindings,
 						c:                       c,
 						apiKey:                  &apikey.APIKey{ID: 1},
 						reqModel:                "gemini-4-argon",
@@ -334,14 +330,16 @@ func TestOpenAIAttemptBridges_ClientDisconnectSkipsFallbackAndSchedulePenalty(t 
 				}
 				b.OtherFailure(err)
 				b.Failed()
+				return b.wroteFallback
 			},
 		},
 		{
-			name: "responses",
-			path: "/v1/responses",
-			run: func(c *gin.Context, deps *openAIExecutionDependencies, streamStarted *bool, err error) {
+			name:        "responses",
+			path:        "/v1/responses",
+			wantErrType: "upstream_error",
+			run: func(c *gin.Context, rt *Runtime, streamStarted *bool, err error) bool {
 				b := &responsesAttemptBridge{
-					fixed:                   deps,
+					bindings:                rt.bindings,
 					c:                       c,
 					apiKey:                  &apikey.APIKey{ID: 1},
 					reqModel:                "gemini-4-argon",
@@ -353,25 +351,30 @@ func TestOpenAIAttemptBridges_ClientDisconnectSkipsFallbackAndSchedulePenalty(t 
 				}
 				b.OtherFailure(err)
 				b.Failed()
+				return b.wroteFallback
 			},
 		},
 		{
-			name: "openai_messages",
-			path: "/v1/messages",
-			run: func(c *gin.Context, deps *openAIExecutionDependencies, streamStarted *bool, err error) {
+			name:        "openai_messages",
+			path:        "/v1/messages",
+			wantErrType: "api_error",
+			run: func(c *gin.Context, rt *Runtime, streamStarted *bool, err error) bool {
 				b := &openAIMessageAttemptBridge{
-					fixed:                   deps,
-					c:                       c,
-					apiKey:                  &apikey.APIKey{ID: 1},
-					reqModel:                "gemini-4-argon",
-					currentRoutingModel:     "gemini-4-argon",
-					reqLog:                  zap.NewNop(),
-					streamStarted:           streamStarted,
-					provider:                gatewayprovider.NewExecutionProvider(&provider.Record{ID: 3752, Platform: provider.PlatformGemini}),
-					writerSizeBeforeForward: gatewayhttp.HeartbeatAdjustedWrittenSize(c),
+					responsesAttemptBridge: responsesAttemptBridge{
+						bindings:                rt.bindings,
+						c:                       c,
+						apiKey:                  &apikey.APIKey{ID: 1},
+						reqModel:                "gemini-4-argon",
+						reqLog:                  zap.NewNop(),
+						streamStarted:           streamStarted,
+						provider:                gatewayprovider.NewExecutionProvider(&provider.Record{ID: 3752, Platform: provider.PlatformGemini}),
+						writerSizeBeforeForward: gatewayhttp.HeartbeatAdjustedWrittenSize(c),
+					},
+					currentRoutingModel: "gemini-4-argon",
 				}
 				b.OtherFailure(err)
 				b.Failed()
+				return b.wroteFallback
 			},
 		},
 	}
@@ -397,36 +400,20 @@ func TestOpenAIAttemptBridges_ClientDisconnectSkipsFallbackAndSchedulePenalty(t 
 				cancel()
 
 				scheduleReports := 0
-				fallbackCalls := 0
-				deps := &openAIExecutionDependencies{
-					recordOpenAIForwardErrorCyberWarning: func(*gin.Context, *zap.Logger, *apikey.APIKey, *gatewayprovider.ExecutionProvider, string, int, error) bool {
-						return false
+				rt := New(Bindings{
+					Selection: SelectionPorts{
+						ReportOpenAIProviderScheduleResult: func(*gatewayprovider.ExecutionProvider, string, bool, *int, ...error) bool {
+							scheduleReports++
+							return false
+						},
 					},
-					recordOpenAICyberWarning: func(*gin.Context, *zap.Logger, *apikey.APIKey, *gatewayprovider.ExecutionProvider, string, int, []byte, string) {
-					},
-					reportOpenAIProviderScheduleResult: func(*gatewayprovider.ExecutionProvider, string, bool, *int, ...error) bool {
-						scheduleReports++
-						return false
-					},
-					ensureOpenAIStreamReadErrorResponse: func(*gin.Context, error, bool) bool {
-						fallbackCalls++
-						return true
-					},
-					ensureOpenAIForwardErrorResponse: func(*gin.Context, bool, error) bool {
-						fallbackCalls++
-						return true
-					},
-					ensureAnthropicErrorResponse: func(*gin.Context, bool) bool {
-						fallbackCalls++
-						return true
-					},
-				}
+				})
 
 				streamStarted := false
-				br.run(c, deps, &streamStarted, context.Canceled)
+				wroteFallback := br.run(c, rt, &streamStarted, context.Canceled)
 
 				require.Zero(t, scheduleReports)
-				require.Zero(t, fallbackCalls)
+				require.False(t, wroteFallback)
 				_, hasStreamErr := gatewayhttp.GetOpsStreamError(c)
 				require.False(t, hasStreamErr)
 				if committedSSE {
@@ -445,33 +432,24 @@ func TestOpenAIAttemptBridges_ClientDisconnectSkipsFallbackAndSchedulePenalty(t 
 			c.Request = httptest.NewRequest(http.MethodPost, br.path, nil)
 
 			scheduleReports := 0
-			fallbackCalls := 0
-			deps := &openAIExecutionDependencies{
-				recordOpenAIForwardErrorCyberWarning: func(*gin.Context, *zap.Logger, *apikey.APIKey, *gatewayprovider.ExecutionProvider, string, int, error) bool {
-					return false
+			rt := New(Bindings{
+				Selection: SelectionPorts{
+					ReportOpenAIProviderScheduleResult: func(*gatewayprovider.ExecutionProvider, string, bool, *int, ...error) bool {
+						scheduleReports++
+						return false
+					},
 				},
-				recordOpenAICyberWarning: func(*gin.Context, *zap.Logger, *apikey.APIKey, *gatewayprovider.ExecutionProvider, string, int, []byte, string) {
-				},
-				reportOpenAIProviderScheduleResult: func(*gatewayprovider.ExecutionProvider, string, bool, *int, ...error) bool {
-					scheduleReports++
-					return false
-				},
-				ensureOpenAIStreamReadErrorResponse: func(*gin.Context, error, bool) bool { return false },
-				ensureOpenAIForwardErrorResponse: func(*gin.Context, bool, error) bool {
-					fallbackCalls++
-					return true
-				},
-				ensureAnthropicErrorResponse: func(*gin.Context, bool) bool {
-					fallbackCalls++
-					return true
-				},
-			}
+			})
 
 			streamStarted := false
-			br.run(c, deps, &streamStarted, context.DeadlineExceeded)
+			wroteFallback := br.run(c, rt, &streamStarted, context.DeadlineExceeded)
 
 			require.Equal(t, 1, scheduleReports)
-			require.Equal(t, 1, fallbackCalls)
+			require.True(t, wroteFallback)
+			require.Equal(t, http.StatusBadGateway, rec.Code)
+			require.True(t, json.Valid(rec.Body.Bytes()))
+			require.Contains(t, rec.Body.String(), br.wantErrType)
+			require.Contains(t, rec.Body.String(), "Upstream request failed")
 		})
 	}
 }
@@ -571,6 +549,16 @@ func TestResponsesAttemptBridge_FeedbackHygieneDedupFastSwitchAndStickyRebind(t 
 		StickyRebindOnSuccess: true,
 		DegradedFastSwitch:    true,
 	}
+	runtime := New(Bindings{
+		Selection: SelectionPorts{
+			ReportSelection: func(sel *gatewayprovider.SelectionResult, _ int64, _ string, success bool, _ *int) {
+				require.Same(t, selection, sel)
+				selectionReports++
+				lastReportedSuccess = success
+			},
+		},
+		Support: &Support{Sticky: sticky},
+	})
 	bridge := &responsesAttemptBridge{
 		c:            c,
 		reqLog:       zap.NewNop(),
@@ -579,14 +567,7 @@ func TestResponsesAttemptBridge_FeedbackHygieneDedupFastSwitchAndStickyRebind(t 
 		forwardModel: "gpt-5.4",
 		selection:    selection,
 		provider:     target,
-		fixed: &openAIExecutionDependencies{
-			reportSelection: func(sel *gatewayprovider.SelectionResult, _ int64, _ string, success bool, _ *int) {
-				require.Same(t, selection, sel)
-				selectionReports++
-				lastReportedSuccess = success
-			},
-			sticky: sticky,
-		},
+		bindings:     runtime.bindings,
 	}
 
 	view := bridge.selectedView()
@@ -627,19 +608,18 @@ func TestOpenAIAttemptBridges_HandleAnthropicBetaBlockedErrorLocally(t *testing.
 	target := &gatewayprovider.ExecutionProvider{
 		Record: provider.Record{ID: 777, Platform: "anthropic", Type: "apikey"},
 	}
-	output := gatewayhttp.DefaultOpenAIErrorOutput()
 
 	cases := []struct {
 		name string
 		path string
-		run  func(*gin.Context, *openAIExecutionDependencies, *bool)
+		run  func(*gin.Context, *Runtime, *bool)
 	}{
 		{
 			name: "responses",
 			path: "/v1/responses",
-			run: func(c *gin.Context, deps *openAIExecutionDependencies, started *bool) {
+			run: func(c *gin.Context, rt *Runtime, started *bool) {
 				b := &responsesAttemptBridge{
-					fixed: deps, c: c, reqLog: zap.NewNop(), provider: target, reqModel: "claude-opus-4-6", streamStarted: started,
+					bindings: rt.bindings, c: c, reqLog: zap.NewNop(), provider: target, reqModel: "claude-opus-4-6", streamStarted: started,
 				}
 				b.OtherFailure(blockedErr)
 				require.True(t, b.localPolicyDenied)
@@ -648,9 +628,11 @@ func TestOpenAIAttemptBridges_HandleAnthropicBetaBlockedErrorLocally(t *testing.
 		{
 			name: "chat",
 			path: "/v1/chat/completions",
-			run: func(c *gin.Context, deps *openAIExecutionDependencies, started *bool) {
+			run: func(c *gin.Context, rt *Runtime, started *bool) {
 				b := &openAIChatAttemptBridge{
-					fixed: deps, c: c, reqLog: zap.NewNop(), provider: target, reqModel: "claude-opus-4-6", streamStarted: started,
+					responsesAttemptBridge: responsesAttemptBridge{
+						bindings: rt.bindings, c: c, reqLog: zap.NewNop(), provider: target, reqModel: "claude-opus-4-6", streamStarted: started,
+					},
 				}
 				b.OtherFailure(blockedErr)
 			},
@@ -658,9 +640,12 @@ func TestOpenAIAttemptBridges_HandleAnthropicBetaBlockedErrorLocally(t *testing.
 		{
 			name: "messages",
 			path: "/v1/messages",
-			run: func(c *gin.Context, deps *openAIExecutionDependencies, started *bool) {
+			run: func(c *gin.Context, rt *Runtime, started *bool) {
 				b := &openAIMessageAttemptBridge{
-					fixed: deps, c: c, reqLog: zap.NewNop(), provider: target, reqModel: "claude-opus-4-6", currentRoutingModel: "claude-opus-4-6", streamStarted: started,
+					responsesAttemptBridge: responsesAttemptBridge{
+						bindings: rt.bindings, c: c, reqLog: zap.NewNop(), provider: target, reqModel: "claude-opus-4-6", streamStarted: started,
+					},
+					currentRoutingModel: "claude-opus-4-6",
 				}
 				b.OtherFailure(blockedErr)
 			},
@@ -673,28 +658,22 @@ func TestOpenAIAttemptBridges_HandleAnthropicBetaBlockedErrorLocally(t *testing.
 			c, _ := gin.CreateTestContext(rec)
 			c.Request = httptest.NewRequest(http.MethodPost, tc.path, nil)
 
-			cyberCalls := 0
+			moderationSpy := &moderationWarningSpy{}
 			scheduleReports := 0
-			deps := &openAIExecutionDependencies{
-				recordOpenAIForwardErrorCyberWarning: func(*gin.Context, *zap.Logger, *apikey.APIKey, *gatewayprovider.ExecutionProvider, string, int, error) bool {
-					cyberCalls++
-					return false
+			rt := New(Bindings{
+				Selection: SelectionPorts{
+					ReportOpenAIProviderScheduleResult: func(*gatewayprovider.ExecutionProvider, string, bool, *int, ...error) bool {
+						scheduleReports++
+						return false
+					},
 				},
-				recordOpenAICyberWarning: func(*gin.Context, *zap.Logger, *apikey.APIKey, *gatewayprovider.ExecutionProvider, string, int, []byte, string) {
-					cyberCalls++
-				},
-				reportOpenAIProviderScheduleResult: func(*gatewayprovider.ExecutionProvider, string, bool, *int, ...error) bool {
-					scheduleReports++
-					return false
-				},
-				ensureOpenAIForwardErrorResponse: output.EnsureResponse,
-				anthropicStreamingAwareError:     output.WriteAnthropicStreamingError,
-			}
+				Support: &Support{Moderation: moderationSpy},
+			})
 
 			started := false
-			tc.run(c, deps, &started)
+			tc.run(c, rt, &started)
 
-			require.Zero(t, cyberCalls)
+			require.Zero(t, moderationSpy.warnings)
 			require.Zero(t, scheduleReports)
 			require.Equal(t, http.StatusBadRequest, rec.Code)
 			require.Contains(t, rec.Body.String(), "invalid_request_error")
@@ -704,4 +683,26 @@ func TestOpenAIAttemptBridges_HandleAnthropicBetaBlockedErrorLocally(t *testing.
 			require.Equal(t, true, limited)
 		})
 	}
+}
+
+// Check returns a nil moderation decision for local policy fixtures.
+func (s *moderationWarningSpy) Check(context.Context, moderation.ContentModerationCheckInput) (*moderation.ContentModerationDecision, error) {
+	return nil, nil
+}
+
+// RecordCyberWarning counts warning recording attempts reaching the moderation port.
+func (s *moderationWarningSpy) RecordCyberWarning(context.Context, moderation.ContentModerationCyberWarningInput) (*moderation.ContentModerationCyberWarning, error) {
+	s.warnings++
+	return nil, nil
+}
+
+// CyberWarningInScope permits warning recording in moderation spy fixtures.
+func (s *moderationWarningSpy) CyberWarningInScope(context.Context, moderation.ContentModerationCyberWarningInput) (bool, error) {
+	return true, nil
+}
+
+// CyberSessionBlockGroupInScope reports disabled group session blocking for
+// local moderation spy fixtures.
+func (s *moderationWarningSpy) CyberSessionBlockGroupInScope(context.Context, *int64) (bool, error) {
+	return false, nil
 }

@@ -2,8 +2,6 @@ package antigravity
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"net/url"
 	"slices"
@@ -13,7 +11,7 @@ import (
 )
 
 // oauth_test.go exercises OAuth secrets, Hub User-Agent formatting, endpoint
-// ordering, and PKCE helpers independently of live upstream requests.
+// ordering, and state or session helpers independently of live upstream requests.
 // Tests that replace package globals restore them after completion and run
 // serially; generated-value checks describe the observed samples.
 
@@ -326,40 +324,6 @@ func TestURLAvailability_GetAvailableURLsWithBase_LastSuccess不在列表中(t *
 	}
 }
 
-// TestGenerateRandomBytes_长度正确 requests several nonnegative byte counts,
-// including zero. Each successful result must match its requested length
-// across the small and larger allocation fixtures.
-func TestGenerateRandomBytes_长度正确(t *testing.T) {
-	sizes := []int{0, 1, 16, 32, 64, 128}
-	for _, size := range sizes {
-		b, err := GenerateRandomBytes(size)
-		if err != nil {
-			t.Fatalf("GenerateRandomBytes(%d) 失败: %v", size, err)
-		}
-		if len(b) != size {
-			t.Errorf("长度不匹配: got %d, want %d", len(b), size)
-		}
-	}
-}
-
-// TestGenerateRandomBytes_不同调用产生不同结果 requests two independent thirty-two-byte
-// samples. The observed values must differ in this run; the comparison checks
-// samples rather than a universal uniqueness guarantee.
-func TestGenerateRandomBytes_不同调用产生不同结果(t *testing.T) {
-	b1, err := GenerateRandomBytes(32)
-	if err != nil {
-		t.Fatalf("第一次调用失败: %v", err)
-	}
-	b2, err := GenerateRandomBytes(32)
-	if err != nil {
-		t.Fatalf("第二次调用失败: %v", err)
-	}
-	// A collision between two 32-byte random values is negligibly likely.
-	if string(b1) == string(b2) {
-		t.Error("两次生成的随机字节相同，概率极低，可能有问题")
-	}
-}
-
 // TestGenerateState_返回值格式 checks one generated OAuth state sample. The result
 // must be nonempty, contain no standard-base64 punctuation or padding, and
 // have forty-three encoded characters.
@@ -419,97 +383,6 @@ func TestGenerateSessionID_唯一性(t *testing.T) {
 	id2, _ := GenerateSessionID()
 	if id1 == id2 {
 		t.Error("两次 GenerateSessionID 结果相同")
-	}
-}
-
-// TestGenerateCodeVerifier_返回值格式 checks one generated PKCE verifier sample. It
-// must have forty-three unpadded URL-safe characters and remain nonempty for
-// pairing with a token-exchange challenge.
-func TestGenerateCodeVerifier_返回值格式(t *testing.T) {
-	verifier, err := GenerateCodeVerifier()
-	if err != nil {
-		t.Fatalf("GenerateCodeVerifier 失败: %v", err)
-	}
-	if verifier == "" {
-		t.Error("GenerateCodeVerifier 返回空字符串")
-	}
-	if strings.ContainsAny(verifier, "+/=") {
-		t.Errorf("GenerateCodeVerifier 返回值包含非 base64url 字符: %s", verifier)
-	}
-	// Encoding 32 bytes without base64 padding produces 43 characters.
-	if len(verifier) != 43 {
-		t.Errorf("GenerateCodeVerifier 返回值长度不匹配: got %d, want 43", len(verifier))
-	}
-}
-
-// TestGenerateCodeVerifier_唯一性 compares two freshly generated PKCE verifier
-// samples. The observed pair must differ during this run, checking sample
-// variation without establishing collision-free verifier generation.
-func TestGenerateCodeVerifier_唯一性(t *testing.T) {
-	v1, _ := GenerateCodeVerifier()
-	v2, _ := GenerateCodeVerifier()
-	if v1 == v2 {
-		t.Error("两次 GenerateCodeVerifier 结果相同")
-	}
-}
-
-// TestGenerateCodeChallenge_SHA256_Base64URL computes the expected challenge
-// independently from a supplied verifier. Helper output must equal SHA-256
-// encoded with URL-safe base64 after padding removal.
-func TestGenerateCodeChallenge_SHA256_Base64URL(t *testing.T) {
-	verifier := "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
-
-	challenge := GenerateCodeChallenge(verifier)
-
-	// Hash and encode the supplied verifier independently so the expected result
-	// can detect a shared-helper change to digest input or base64 padding.
-	hash := sha256.Sum256([]byte(verifier))
-	expected := strings.TrimRight(base64.URLEncoding.EncodeToString(hash[:]), "=")
-
-	if challenge != expected {
-		t.Errorf("CodeChallenge 不匹配: got %s, want %s", challenge, expected)
-	}
-}
-
-// TestGenerateCodeChallenge_不含填充字符 derives a challenge from a fixed verifier.
-// The generated spelling must omit base64 padding characters so the query
-// parameter uses unpadded PKCE encoding.
-func TestGenerateCodeChallenge_不含填充字符(t *testing.T) {
-	challenge := GenerateCodeChallenge("test-verifier")
-	if strings.Contains(challenge, "=") {
-		t.Errorf("CodeChallenge 不应包含 = 填充字符: %s", challenge)
-	}
-}
-
-// TestGenerateCodeChallenge_不含非URL安全字符 derives a challenge from another fixed
-// verifier. Its spelling must exclude plus and slash characters from ordinary
-// base64, retaining the URL-safe alphabet.
-func TestGenerateCodeChallenge_不含非URL安全字符(t *testing.T) {
-	challenge := GenerateCodeChallenge("another-verifier")
-	if strings.ContainsAny(challenge, "+/") {
-		t.Errorf("CodeChallenge 不应包含 + 或 / 字符: %s", challenge)
-	}
-}
-
-// TestGenerateCodeChallenge_相同输入相同输出 derives the challenge twice from one
-// fixed verifier. Both results must match because hashing and encoding the
-// same input produces deterministic challenge spelling.
-func TestGenerateCodeChallenge_相同输入相同输出(t *testing.T) {
-	c1 := GenerateCodeChallenge("same-verifier")
-	c2 := GenerateCodeChallenge("same-verifier")
-	if c1 != c2 {
-		t.Errorf("相同输入应产生相同输出: got %s and %s", c1, c2)
-	}
-}
-
-// TestGenerateCodeChallenge_不同输入不同输出 derives challenges from two distinct
-// fixed verifiers. Their observed digests must differ for these fixtures,
-// guarding against a helper that ignores its input.
-func TestGenerateCodeChallenge_不同输入不同输出(t *testing.T) {
-	c1 := GenerateCodeChallenge("verifier-1")
-	c2 := GenerateCodeChallenge("verifier-2")
-	if c1 == c2 {
-		t.Error("不同输入应产生不同输出")
 	}
 }
 

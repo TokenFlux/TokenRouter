@@ -13,7 +13,6 @@ import (
 
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
-	mediaprovider "github.com/TokenFlux/TokenRouter/internal/gateway/media/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/modeltrace"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -181,7 +180,7 @@ func (s *GrokExecutor) ForwardGrokMedia(
 	}
 	handled := false
 	var handledResult *forwardcore.OpenAIResult
-	target := &mediaprovider.GrokMediaOptions{
+	target := &grok.MediaTarget{
 		ProviderID: provider.Record.ID,
 		Endpoint:   endpoint,
 		Request:    req,
@@ -234,7 +233,7 @@ func (s *GrokExecutor) ForwardGrokMedia(
 		grok.GrokMediaEndpointVideosExtensions:  protocol.ProtocolVideosExtensions,
 		grok.GrokMediaEndpointVideoStatus:       protocol.ProtocolVideosGenerations,
 	}
-	result, err := (mediaprovider.GrokMedia{Options: *target}).Execute(upstreamCtx, upstream.AttemptInput{Protocol: protocols[endpoint], Body: body, ResponseModel: requestInfo.Model}, sink)
+	result, err := (grok.MediaExecutor{}).Execute(upstreamCtx, upstream.AttemptInput{Protocol: protocols[endpoint], Body: body, ResponseModel: requestInfo.Model, Target: target}, sink)
 	if handled {
 		return handledResult, err
 	}
@@ -340,7 +339,7 @@ func (s *GrokExecutor) forwardGrokMediaVideoContent(
 	var handledResult *forwardcore.OpenAIResult
 	var dispatch telemetry.RequestAttemptRef
 	defer func() { telemetry.ObserveRequestResult(ctx, dispatch, failure) }()
-	resource, err := mediaprovider.OpenVideoContent(upstreamCtx, mediaprovider.VideoContentOptions{
+	resource, err := grok.OpenVideoContent(upstreamCtx, grok.VideoContentOptions{
 		StatusURL: statusURL,
 		RequestID: requestID,
 		Token:     token,

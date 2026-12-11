@@ -8,8 +8,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
-// settings_participant.go prepares partial administrator promotion settings
-// for persistence.
+// settings_participant.go reads stored promotion settings for administrator
+// views and prepares partial promotion updates for persistence.
 // Partial administrator requests distinguish an omitted promotion setting
 // from an explicitly supplied zero or false value. Decoding into
 // AdminSettings supplies zero values for omitted fields, so normalization and
@@ -23,8 +23,8 @@ import (
 // defaults, and decimal rates and caps use eight fractional places in saved
 // text.
 
-// AdminSettings carries administrator-editable promotion switches and numeric
-// rebate policy.
+// AdminSettings carries administrator promotion switches and numeric rebate
+// policy for combined reads and updates.
 type AdminSettings struct {
 	// registration Promo grant switch
 	PromoCodeEnabled bool `json:"promo_code_enabled"`
@@ -137,4 +137,45 @@ func SettingsParticipant() settings.Participant {
 		}
 		return settings.PreparedChange{Values: values}, nil
 	}}
+}
+
+// ReadAdminSettings returns a new administrator view from supplied settings
+// text.
+//
+// Missing keys follow the same rules as empty strings. Boolean checks use
+// exact text: PromoCodeEnabled stays true unless stored as "false", while other
+// switches require "true". Numeric parsing does not trim surrounding
+// whitespace, caps positive periods, and substitutes AffiliateRebateRateDefault
+// when the saved rate cannot be parsed.
+func ReadAdminSettings(values map[string]string) *AdminSettings {
+	result := &AdminSettings{}
+	result.PromoCodeEnabled = values[SettingKeyPromoCodeEnabled] != "false"
+	result.InvitationCodeEnabled = values[SettingKeyInvitationCodeEnabled] == "true"
+	result.AffiliateEnabled = values[SettingKeyAffiliateEnabled] == "true"
+	if rebateRate, err := strconv.ParseFloat(values[SettingKeyAffiliateRebateRate], 64); err == nil {
+		result.AffiliateRebateRate = ClampRebateRate(rebateRate)
+	} else {
+		// Unparseable saved rate text receives the display default, allowing
+		// administrators to read the remaining promotion settings together.
+		result.AffiliateRebateRate = AffiliateRebateRateDefault
+	}
+	if freezeHours, err := strconv.Atoi(values[SettingKeyAffiliateRebateFreezeHours]); err == nil && freezeHours >= 0 {
+		if freezeHours > AffiliateRebateFreezeHoursMax {
+			// Share the runtime reader's thirty-day freeze ceiling.
+			freezeHours = AffiliateRebateFreezeHoursMax
+		}
+		result.AffiliateRebateFreezeHours = freezeHours
+	}
+	if durationDays, err := strconv.Atoi(values[SettingKeyAffiliateRebateDurationDays]); err == nil && durationDays >= 0 {
+		if durationDays > AffiliateRebateDurationDaysMax {
+			// Share the runtime reader's 3,650-day lifetime ceiling.
+			durationDays = AffiliateRebateDurationDaysMax
+		}
+		result.AffiliateRebateDurationDays = durationDays
+	}
+	if perInviteeCap, err := strconv.ParseFloat(values[SettingKeyAffiliateRebatePerInviteeCap], 64); err == nil && perInviteeCap >= 0 {
+		result.AffiliateRebatePerInviteeCap = perInviteeCap
+	}
+	result.AdminRechargeRebateEnabled = values[SettingKeyAffiliateAdminRechargeEnabled] == "true"
+	return result
 }

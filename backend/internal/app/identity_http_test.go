@@ -236,7 +236,7 @@ func newUserBindingAuth(users identitycore.UserRepository, refresh identitycore.
 	options := &identitycore.AuthOptions{JWT: identitycore.SessionOptions{Secret: cfg.Auth.JWT.Secret, AccessTokenExpireMinutes: cfg.Auth.JWT.AccessTokenTTLMinutes}}
 	deps := &identitycore.AuthDependencies{Users: users, RefreshTokens: refresh, Options: options, Settings: settings, Email: email}
 	state := identitypostgres.NewAuthState(nil, deps)
-	core := identitycore.NewAuthService(deps, &identitypostgres.AuthRepository{State: state})
+	core := identitycore.NewAuthService(deps, state)
 	state.Rules = core
 	return core
 }

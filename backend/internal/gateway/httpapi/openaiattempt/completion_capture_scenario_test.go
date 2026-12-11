@@ -3,14 +3,15 @@ package openaiattempt
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
@@ -35,9 +36,9 @@ import (
 
 // Background completion reads snapshots captured by the request before
 // submission. The fixtures mutate effective key, provider, subscription, usage,
-// body, and HTTP metadata inside the submission callback, then run the saved
-// task to check the recording and settlement input still reflects the captured
-// request values.
+// body, and HTTP metadata while the submitted task waits in the worker queue,
+// then drain the pool to check the recording and settlement input still
+// reflects the captured request values.
 
 // completionAttempt exposes group switching and completion capture for
 // protocol-specific fixtures.
@@ -45,7 +46,7 @@ type completionAttempt interface {
 	// Complete captures the current result and submits a usage-recording
 	// task. A nil result returns before using recorder or submission
 	// bindings. The test can mutate source state after capture and before
-	// executing that task.
+	// the queued worker executes that task.
 	Complete()
 	// TryGroupFallback attempts the fixture's configured destination before
 	// completion capture. Its handled and retry flags let tests verify the
@@ -63,11 +64,17 @@ type completionCaptureEffects struct {
 	input *completion.SettlementInput
 }
 
+// syncCyberTasks runs dispatched Cyber policy callbacks inline and counts
+// admitted tasks for payload-hash assertions.
+type syncCyberTasks struct {
+	calls int // observed moderationflow.Tasks.Go invocations
+}
+
 // TestCompletionCaptureBeforeSubmission captures each text protocol after group
-// fallback and mutates inputs during task submission. It checks saved identity,
-// funding, usage, mappings, reasoning, endpoints, and image observations
-// survive until deferred recording for ordinary, partial, and typed-nil quota
-// fixtures.
+// fallback and mutates live inputs while the submitted task waits in the worker
+// queue. It checks saved identity, funding, usage, mappings, reasoning,
+// endpoints, and image observations survive until deferred recording for
+// ordinary, partial, and typed-nil quota fixtures.
 func TestCompletionCaptureBeforeSubmission(t *testing.T) {
 	for _, entry := range []struct {
 		name     string              // text protocol scenario label
@@ -116,11 +123,39 @@ func TestCompletionCaptureBeforeSubmission(t *testing.T) {
 						nowCalls++
 						return time.Date(2026, 10, 11, 12, 0, 0, 0, time.UTC)
 					}
+					pool := completion.NewUsageRecordWorkerPoolWithOptions(completion.UsageRecordWorkerPoolOptions{
+						WorkerCount: 1,
+						QueueSize:   4,
+					})
+					workerHeld := make(chan struct{})
+					releaseWorker := make(chan struct{})
+					var releaseOnce sync.Once
+					unblockWorker := func() { releaseOnce.Do(func() { close(releaseWorker) }) }
+					t.Cleanup(func() {
+						unblockWorker()
+						_ = pool.StopContext(context.Background())
+					})
+					require.Equal(t, completion.UsageRecordSubmitModeEnqueued, pool.Submit(func(context.Context) {
+						close(workerHeld)
+						<-releaseWorker
+					}))
+					<-workerHeld
+
+					support := &Support{
+						Submission: gatewayhttp.NewCompletionSubmission(pool, true),
+					}
+					if mode == "typed nil quota" {
+						var quota *apikey.APIKeyService
+						support.Quota = quota
+					}
 					mapping := routing.GroupMappingResult{Mapped: true, MappedModel: "gpt-4o", PricingConfigID: 60, BillingModelSource: "group_mapped"}
-					fixed := &openAIExecutionDependencies{
-						recorder:           completion.NewRecorder(recording.Dependencies, recording.Options),
-						replaceModelInBody: openai.ReplaceModelInBody,
-						fallback: GroupFallbackPorts{
+					runtime := New(Bindings{
+						Recorder: completion.NewRecorder(recording.Dependencies, recording.Options),
+						Support:  support,
+						Forward: ForwardPorts{
+							ReplaceModelInBody: openai.ReplaceModelInBody,
+						},
+						Fallback: GroupFallbackPorts{
 							Resolve: func(context.Context, *apikey.APIKey, int64, protocol.ProtocolID) (*apikey.APIKey, *billing.UserSubscription, error) {
 								return key, sub, nil
 							},
@@ -128,13 +163,9 @@ func TestCompletionCaptureBeforeSubmission(t *testing.T) {
 								return routing.Plan(routing.PlanInput{Group: key.Group, RequestedModel: requested, ClientProtocol: entry.protocol, GroupMapping: mapping})
 							},
 						},
-					}
-					if mode == "typed nil quota" {
-						var quota *apikey.APIKeyService
-						fixed.apiKeyService = quota
-					}
+					})
 					base := &responsesAttemptBridge{
-						fixed: fixed, c: c, apiKey: original, provider: target, result: result,
+						bindings: runtime.bindings, c: c, apiKey: original, provider: target, result: result,
 						subject: authctx.AuthSubject{UserID: 30}, reqModel: "client-model", nativeCompactionV2: true,
 						body: []byte(`{"model":"client-model","reasoning":{"effort":"high"}}`),
 					}
@@ -156,42 +187,32 @@ func TestCompletionCaptureBeforeSubmission(t *testing.T) {
 					if entry.name == "chat" {
 						wantHash = "client:local-before"
 					}
-					var task completion.UsageRecordTask
-					submissions := 0
-					fixed.submitOpenAIUsageRecordTask = func(gotContext *gin.Context, gotResult *forward.OpenAIResult, submitted completion.UsageRecordTask) {
-						submissions++
-						require.Same(t, c, gotContext)
-						require.Same(t, result, gotResult)
-						require.Equal(t, 1, gotResult.ImageCount)
-						require.Equal(t, "medium", *gotResult.RequestedReasoningEffort)
-						require.Zero(t, nowCalls)
-						// Mutate the live sources
-						// before running the submitted
-						// task so downstream assertions
-						// distinguish captured
-						// snapshots from references
-						// into ongoing request state.
-						key.ID, key.User.ID, key.User.Balance = 200, 300, 150
-						*key.GroupID, key.Group.RateMultiplier = 22, 9
-						target.Record.ID, providerRate = 400, 9
-						sub.ID, sub.Plan.GroupIDs[0], sub.Plan.GroupRateMultipliers[2] = 500, 22, 9
-						result.Model, result.UpstreamModel = "changed", "changed"
-						result.Usage.InputTokens, result.ImageCount = 999, 99
-						result.ImageOutputSizes[0], result.ImageSizeBreakdown["1K"] = "4K", 99
-						*result.RequestedReasoningEffort = "low"
-						if result.NativeUsage != nil {
-							result.NativeUsage.InputTokens = 999
-						}
-						active.body[0] = '!'
-						c.Request.Header.Set("User-Agent", "changed")
-						c.Request.Header.Set("X-Session-Id", "changed")
-						task = submitted
-					}
 					attempt.Complete()
-					require.Equal(t, 1, submissions)
+					require.Equal(t, uint64(1), pool.Stats().WaitingTasks)
+					require.Equal(t, 1, result.ImageCount)
+					require.NotNil(t, result.RequestedReasoningEffort)
+					require.Equal(t, "medium", *result.RequestedReasoningEffort)
+					require.Zero(t, nowCalls)
 					require.Zero(t, logs.Calls)
-					require.NotNil(t, task)
-					task(context.Background())
+					// Mutate the live sources while the completion task waits in the
+					// worker queue so downstream assertions distinguish captured
+					// snapshots from references into ongoing request state.
+					key.ID, key.User.ID, key.User.Balance = 200, 300, 150
+					*key.GroupID, key.Group.RateMultiplier = 22, 9
+					target.Record.ID, providerRate = 400, 9
+					sub.ID, sub.Plan.GroupIDs[0], sub.Plan.GroupRateMultipliers[2] = 500, 22, 9
+					result.Model, result.UpstreamModel = "changed", "changed"
+					result.Usage.InputTokens, result.ImageCount = 999, 99
+					result.ImageOutputSizes[0], result.ImageSizeBreakdown["1K"] = "4K", 99
+					*result.RequestedReasoningEffort = "low"
+					if result.NativeUsage != nil {
+						result.NativeUsage.InputTokens = 999
+					}
+					active.body[0] = '!'
+					c.Request.Header.Set("User-Agent", "changed")
+					c.Request.Header.Set("X-Session-Id", "changed")
+					unblockWorker()
+					require.NoError(t, pool.StopContext(context.Background()))
 					require.Equal(t, 1, logs.Calls)
 					require.Equal(t, 1, nowCalls)
 					require.NotNil(t, effects.input)
@@ -276,6 +297,17 @@ func (e *completionCaptureEffects) Settled(input completion.SettlementInput, _ *
 	e.input = &input
 }
 
+// Go executes a nonnil dispatched Cyber callback inline and increments the
+// observed task counter. It returns true so moderationflow.Runtime treats the
+// synchronous fixture admission as accepted.
+func (t *syncCyberTasks) Go(_ string, fn func()) bool {
+	t.calls++
+	if fn != nil {
+		fn()
+	}
+	return true
+}
+
 // TestAttemptForwardSkipsAndSharesCyberPayloadHash verifies that unmarked
 // attempts skip SHA-256 payload hashing during Forward, Chat skips payload
 // hashing entirely when unmarked, and Cyber-marked Responses/Messages attempts
@@ -290,35 +322,32 @@ func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
 			c, _ := gin.CreateTestContext(rec)
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 
-			cyberCalls := 0
+			cyberTasks := &syncCyberTasks{}
 			result := &forward.OpenAIResult{Model: "gpt-5", UpstreamModel: "gpt-5"}
-			fixed := &openAIExecutionDependencies{
-				deriveOpenAIForwardAttemptBody: func(_ *zap.Logger, forwardBody []byte, _ *gatewayprovider.ExecutionProvider, _ *openAIPassthroughFailoverState) []byte {
-					return forwardBody
+			runtime := New(Bindings{
+				Support: &Support{
+					Cyber: gatewayhttp.NewBoundCyberHandler(nil, nil, moderationflow.Runtime{Tasks: cyberTasks}),
 				},
-				forward: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte) (*forward.OpenAIResult, error) {
-					return result, nil
+				Forward: ForwardPorts{
+					Forward: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte) (*forward.OpenAIResult, error) {
+						return result, nil
+					},
+					ForwardAsChatCompletions: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte, string, string, ...egress.TLSFingerprintRouterMatchResult) (*forward.OpenAIResult, error) {
+						return result, nil
+					},
+					ForwardAsAnthropic: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte, string, string, ...egress.TLSFingerprintRouterMatchResult) (*forward.OpenAIResult, error) {
+						return result, nil
+					},
+					MatchOpenAITLSFingerprintRouterForRequest: func(*gin.Context, *gatewayprovider.ExecutionProvider) egress.TLSFingerprintRouterMatchResult {
+						return egress.TLSFingerprintRouterMatchResult{}
+					},
+					EnforceOpenAIClientPolicyForRequest: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte, egress.TLSFingerprintRouterMatchResult) error {
+						return nil
+					},
 				},
-				forwardAsChatCompletions: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte, string, string, ...egress.TLSFingerprintRouterMatchResult) (*forward.OpenAIResult, error) {
-					return result, nil
-				},
-				forwardAsAnthropic: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte, string, string, ...egress.TLSFingerprintRouterMatchResult) (*forward.OpenAIResult, error) {
-					return result, nil
-				},
-				matchOpenAITLSFingerprintRouterForRequest: func(*gin.Context, *gatewayprovider.ExecutionProvider) egress.TLSFingerprintRouterMatchResult {
-					return egress.TLSFingerprintRouterMatchResult{}
-				},
-				enforceOpenAIClientPolicyForRequest: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte, egress.TLSFingerprintRouterMatchResult) error {
-					return nil
-				},
-				recordCyberPolicyIfMarked: func(*gin.Context, *apikey.APIKey, *gatewayprovider.ExecutionProvider, *billing.UserSubscription, string, bool, []byte, routing.PricingUsageFields, string, ...bool) bool {
-					cyberCalls++
-					return false
-				},
-				submitOpenAIUsageRecordTask: func(*gin.Context, *forward.OpenAIResult, completion.UsageRecordTask) {},
-			}
+			})
 			base := &responsesAttemptBridge{
-				fixed:       fixed,
+				bindings:    runtime.bindings,
 				c:           c,
 				apiKey:      &apikey.APIKey{ID: 1, User: &identity.User{ID: 2}},
 				provider:    gatewayprovider.NewExecutionProvider(&provider.Record{ID: 3, Platform: "openai"}),
@@ -331,7 +360,7 @@ func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
 			case "chat":
 				attempt := &openAIChatAttemptBridge{responsesAttemptBridge: *base}
 				_ = attempt.Forward()
-				require.Zero(t, cyberCalls)
+				require.Zero(t, cyberTasks.calls)
 				require.False(t, attempt.hasRequestPayloadHash)
 				attempt.Complete()
 				require.False(t, attempt.hasRequestPayloadHash)
@@ -341,14 +370,14 @@ func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
 					mappedBodyForMessages:  func(bool, string) []byte { return body },
 				}
 				_ = attempt.Forward()
-				require.Zero(t, cyberCalls)
+				require.Zero(t, cyberTasks.calls)
 				require.False(t, attempt.hasRequestPayloadHash)
 				attempt.Complete()
 				require.True(t, attempt.hasRequestPayloadHash)
 				require.Equal(t, wantHash, attempt.requestPayloadHash)
 			default:
 				_ = base.Forward()
-				require.Zero(t, cyberCalls)
+				require.Zero(t, cyberTasks.calls)
 				require.False(t, base.hasRequestPayloadHash)
 				base.Complete()
 				require.True(t, base.hasRequestPayloadHash)
@@ -366,53 +395,62 @@ func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
 		{name: "messages", endpoint: "/v1/messages", protocol: protocol.ProtocolAnthropicMessages},
 	} {
 		t.Run("marked_shares_cached_digest_"+entry.name, func(t *testing.T) {
-			ctx := requeststate.WithClientProtocol(context.Background(), entry.protocol)
+			ctx := context.WithValue(context.Background(), telemetry.RequestID, "local-cyber")
+			ctx = requeststate.WithClientProtocol(ctx, entry.protocol)
 			rec := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(rec)
 			c.Request = httptest.NewRequest(http.MethodPost, entry.endpoint, nil).WithContext(ctx)
-			gatewayhttp.MarkOpsCyberPolicy(c, moderationflow.Mark{UpstreamStatus: http.StatusForbidden})
+			gatewayhttp.MarkOpsCyberPolicy(c, moderationflow.Mark{
+				UpstreamStatus: http.StatusForbidden,
+				UpstreamInTok:  4,
+				UpstreamOutTok: 2,
+			})
 
 			logs, funds := &testkit.UsageLogStore{}, &testkit.SettlementStore{}
 			effects := &completionCaptureEffects{}
 			recording := testkit.NewRecording(logs, funds, nil, true)
 			recording.Dependencies.Effects = effects
-			var seenCyberHash string
-			var submittedTask completion.UsageRecordTask
+
+			cyberLogs, cyberFunds := &testkit.UsageLogStore{}, &testkit.SettlementStore{}
+			cyberEffects := &completionCaptureEffects{}
+			cyberRecording := testkit.NewRecording(cyberLogs, cyberFunds, nil, true)
+			cyberRecording.Dependencies.Effects = cyberEffects
+			cyberTasks := &syncCyberTasks{}
+
 			result := &forward.OpenAIResult{
 				RequestID:     "upstream-cyber",
 				Model:         "gpt-4o",
 				UpstreamModel: "gpt-4o",
 				Usage:         openai.ForwardUsage{InputTokens: 4, OutputTokens: 2},
 			}
-			fixed := &openAIExecutionDependencies{
-				recorder: completion.NewRecorder(recording.Dependencies, recording.Options),
-				deriveOpenAIForwardAttemptBody: func(_ *zap.Logger, forwardBody []byte, _ *gatewayprovider.ExecutionProvider, _ *openAIPassthroughFailoverState) []byte {
-					return forwardBody
+			forwardErr := errors.New("upstream cyber policy violation")
+			runtime := New(Bindings{
+				Recorder: completion.NewRecorder(recording.Dependencies, recording.Options),
+				Support: &Support{
+					Cyber: gatewayhttp.NewBoundCyberHandler(nil, nil, moderationflow.Runtime{
+						Recorder: completion.NewRecorder(cyberRecording.Dependencies, cyberRecording.Options),
+						Tasks:    cyberTasks,
+					}),
 				},
-				forward: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte) (*forward.OpenAIResult, error) {
-					return result, nil
+				Forward: ForwardPorts{
+					Forward: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte) (*forward.OpenAIResult, error) {
+						return result, forwardErr
+					},
+					ForwardAsAnthropic: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte, string, string, ...egress.TLSFingerprintRouterMatchResult) (*forward.OpenAIResult, error) {
+						return result, forwardErr
+					},
+					MatchOpenAITLSFingerprintRouterForRequest: func(*gin.Context, *gatewayprovider.ExecutionProvider) egress.TLSFingerprintRouterMatchResult {
+						return egress.TLSFingerprintRouterMatchResult{}
+					},
+					EnforceOpenAIClientPolicyForRequest: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte, egress.TLSFingerprintRouterMatchResult) error {
+						return nil
+					},
 				},
-				forwardAsAnthropic: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte, string, string, ...egress.TLSFingerprintRouterMatchResult) (*forward.OpenAIResult, error) {
-					return result, nil
-				},
-				matchOpenAITLSFingerprintRouterForRequest: func(*gin.Context, *gatewayprovider.ExecutionProvider) egress.TLSFingerprintRouterMatchResult {
-					return egress.TLSFingerprintRouterMatchResult{}
-				},
-				enforceOpenAIClientPolicyForRequest: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte, egress.TLSFingerprintRouterMatchResult) error {
-					return nil
-				},
-				recordCyberPolicyIfMarked: func(_ *gin.Context, _ *apikey.APIKey, _ *gatewayprovider.ExecutionProvider, _ *billing.UserSubscription, _ string, _ bool, _ []byte, _ routing.PricingUsageFields, hash string, _ ...bool) bool {
-					seenCyberHash = hash
-					return true
-				},
-				submitOpenAIUsageRecordTask: func(_ *gin.Context, _ *forward.OpenAIResult, task completion.UsageRecordTask) {
-					submittedTask = task
-				},
-			}
+			})
 			groupID := int64(2)
 			base := &responsesAttemptBridge{
-				fixed: fixed,
-				c:     c,
+				bindings: runtime.bindings,
+				c:        c,
 				apiKey: &apikey.APIKey{
 					ID:      1,
 					UserID:  2,
@@ -433,27 +471,37 @@ func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
 					mappedBodyForMessages:  func(bool, string) []byte { return body },
 				}
 				_ = attempt.Forward()
+				require.Equal(t, 1, cyberTasks.calls)
 				require.True(t, attempt.cyberPolicyHandled)
 				require.True(t, attempt.hasRequestPayloadHash)
-				require.Equal(t, wantHash, seenCyberHash)
+				require.Equal(t, wantHash, attempt.requestPayloadHash)
+				require.NotNil(t, cyberEffects.input)
+				require.Equal(t, wantHash, cyberEffects.input.RequestPayloadHash)
+				require.NotNil(t, cyberFunds.LastCmd)
+				require.Equal(t, wantHash, cyberFunds.LastCmd.RequestPayloadHash)
 				// Mutate the underlying body after Forward to prove Complete submits
 				// the cached digest computed during marked Cyber recording.
 				attempt.body[0] = '!'
 				attempt.Complete()
 			} else {
 				_ = base.Forward()
+				require.Equal(t, 1, cyberTasks.calls)
 				require.True(t, base.cyberPolicyHandled)
 				require.True(t, base.hasRequestPayloadHash)
-				require.Equal(t, wantHash, seenCyberHash)
+				require.Equal(t, wantHash, base.requestPayloadHash)
+				require.NotNil(t, cyberEffects.input)
+				require.Equal(t, wantHash, cyberEffects.input.RequestPayloadHash)
+				require.NotNil(t, cyberFunds.LastCmd)
+				require.Equal(t, wantHash, cyberFunds.LastCmd.RequestPayloadHash)
 				base.body[0] = '!'
 				base.Complete()
 			}
-			require.NotNil(t, submittedTask)
-			submittedTask(context.Background())
 			require.NotNil(t, effects.input)
 			require.Equal(t, wantHash, effects.input.RequestPayloadHash)
 			require.NotNil(t, funds.LastCmd)
 			require.Equal(t, wantHash, funds.LastCmd.RequestPayloadHash)
+			require.NotNil(t, logs.LastLog)
+			require.Equal(t, completion.RequestTypeCyberBlocked, logs.LastLog.RequestType)
 		})
 	}
 }

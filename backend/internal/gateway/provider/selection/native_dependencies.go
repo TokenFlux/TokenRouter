@@ -244,7 +244,7 @@ func (s *Compatible) getOpenAIProxyStreamCircuit() *egress.ProxyStreamCircuit {
 // ResponseStateStore returns the selector's shared OpenAI response state store.
 // A nil selector returns nil; callers using continuation bindings handle an
 // unavailable store before looking up response ownership.
-func (s *Compatible) ResponseStateStore() session.OpenAIWSStateStore {
+func (s *Compatible) ResponseStateStore() *session.OpenAIWSStateStore {
 	if s == nil {
 		return nil
 	}

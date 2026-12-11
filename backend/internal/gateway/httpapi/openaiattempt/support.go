@@ -317,18 +317,21 @@ func (h *Support) EnsureOpenAIStreamReadErrorResponse(c *gin.Context, err error,
 }
 
 // RecordCyberPolicyIfMarked captures the current HTTP Cyber mark for policy
-// recording. Absent marks return false. String block input supplies an explicit
-// key; byte input with an API key derives a scoped transcript plan for the
-// shared recorder.
+// recording. Nil support, unconfigured Cyber handling, or absent marks return
+// false. String block input supplies an explicit key; byte input with an API
+// key derives a scoped transcript plan for the shared recorder.
 //
 // User, provider, subscription, endpoint, usage, and request observations are
 // captured before CyberHandler receives the call. The first optional compaction
 // flag overrides the request-context value. Callers supply request-local
-// metadata and configured Cyber support, and the returned bool reflects that
-// handler's policy processing rather than successful generation completion.
+// metadata, and the returned bool reflects that handler's policy processing
+// rather than successful generation completion.
 func (h *Support) RecordCyberPolicyIfMarked(c *gin.Context, apiKey *apikey.APIKey, provider *gatewayprovider.ExecutionProvider, subscription *billing.UserSubscription, model string, forwardErrored bool, cyberBlockArg any, pricingFields routing.PricingUsageFields, requestPayloadHash string, nativeCompaction ...bool) bool {
+	if h == nil || h.Cyber == nil || c == nil {
+		return false
+	}
 	mark := gatewayhttp.GetOpsCyberPolicy(c)
-	if mark == nil || c == nil {
+	if mark == nil {
 		return false
 	}
 	call := gatewayhttp.CyberPolicyCall{

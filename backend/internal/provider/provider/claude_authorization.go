@@ -4,16 +4,18 @@ import (
 	"context"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/oauthpkce"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic/oauth"
 )
 
-// claude_authorization.go supplies scope choices and platform PKCE operations
-// to Claude provider authorization. Claude authorization distinguishes full
-// OAuth, API-key creation and inference scopes when preparing provider
-// sessions. The core authorization workflow receives the platform's PKCE and
-// URL operations together with those scope choices, telemetry logging and the
-// supplied proxy resolver for later exchanges.
+// claude_authorization.go supplies scope choices, shared PKCE helpers, and
+// Claude OAuth operations to Claude provider authorization. Claude
+// authorization distinguishes full OAuth, API-key creation and inference scopes
+// when preparing provider sessions. The core authorization workflow receives
+// shared PKCE callbacks and platform state, session, and URL operations
+// together with those scope choices, telemetry logging and the supplied proxy
+// resolver for later exchanges.
 
 // ClaudeAuthorizationOptions supplies platform OAuth scopes and authorization
 // primitives.
@@ -26,8 +28,8 @@ func ClaudeAuthorizationOptions(resolveProxy func(context.Context, int64) (strin
 		ScopeAPI:              oauth.ScopeAPI,
 		ScopeInference:        oauth.ScopeInference,
 		GenerateState:         oauth.GenerateState,
-		GenerateCodeVerifier:  oauth.GenerateCodeVerifier,
-		GenerateCodeChallenge: oauth.GenerateCodeChallenge,
+		GenerateCodeVerifier:  oauthpkce.Verifier,
+		GenerateCodeChallenge: oauthpkce.Challenge,
 		GenerateSessionID:     oauth.GenerateSessionID,
 		BuildAuthorizationURL: oauth.BuildAuthorizationURL,
 		Logf:                  func(format string, args ...any) { logging.LegacyPrintf("provider.claude_oauth", format, args...) },

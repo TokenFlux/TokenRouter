@@ -6,7 +6,7 @@
 //   - share_image.go: validates uploaded covers and identifies their public image resources.
 //
 // File groups:
-//   - admin_settings*.go and display_settings.go: administrator projections and runtime display readers.
+//   - admin_settings.go and display_settings.go: administrator projections and runtime display readers.
 //   - public*.go and localization.go: public input allowlists, language resolution, and response assembly.
 //   - announcement.go, service.go, ports.go, and expiry.go: announcement contracts, publication, and expiration.
 //   - pages.go and navigation.go: page visibility and localized navigation configuration.

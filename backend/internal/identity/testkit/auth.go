@@ -79,7 +79,7 @@ func Auth(client *dbent.Client, deps *identity.AuthDependencies) *identity.AuthS
 		deps.AliasOwner = source
 	}
 	state := identitypostgres.NewAuthState(client, deps)
-	core := identity.NewAuthService(deps, &identitypostgres.AuthRepository{State: state})
+	core := identity.NewAuthService(deps, state)
 	state.Rules = core
 	return core
 }

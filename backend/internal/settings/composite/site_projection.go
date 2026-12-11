@@ -44,43 +44,11 @@ func (s *Snapshot) SiteAdminSettings() site.AdminSettings {
 	}
 }
 
-// ApplySiteAdminSettings writes normalized site fields into the Snapshot. Its
-// table choices, legal documents, and localized text map retain the supplied
-// value's references, allowing subsequent persistence to read that prepared
-// representation before the caller changes it.
+// ApplySiteAdminSettings writes read or normalized site fields into the
+// Snapshot. Its table choices, legal documents, and localized text map retain
+// the supplied value's references, allowing display, partial merging, and
+// persistence callers to read that representation without copying nested values.
 func (s *Snapshot) ApplySiteAdminSettings(value site.AdminSettings) {
-	s.APIBaseURL = value.APIBaseURL
-	s.ContactInfo = value.ContactInfo
-	s.CustomEndpoints = value.CustomEndpoints
-	s.CustomMenuItems = value.CustomMenuItems
-	s.DocURL = value.DocURL
-	s.FooterLinks = value.FooterLinks
-	s.FooterText = value.FooterText
-	s.FrontendURL = value.FrontendURL
-	s.HideCcsImportButton = value.HideCcsImportButton
-	s.HomeContent = value.HomeContent
-	s.HomeFeaturedModels = value.HomeFeaturedModels
-	s.LoginAgreementDocuments = value.LoginAgreementDocuments
-	s.LoginAgreementEnabled = value.LoginAgreementEnabled
-	s.LoginAgreementMode = value.LoginAgreementMode
-	s.LoginAgreementUpdatedAt = value.LoginAgreementUpdatedAt
-	s.PurchaseSubscriptionEnabled = value.PurchaseSubscriptionEnabled
-	s.PurchaseSubscriptionURL = value.PurchaseSubscriptionURL
-	s.SiteLogo = value.SiteLogo
-	s.SiteShareImage = value.SiteShareImage
-	s.SiteTexts = value.SiteTexts
-	s.DefaultLocale = value.DefaultLocale
-	s.SiteName = value.SiteName
-	s.SiteSubtitle = value.SiteSubtitle
-	s.TableDefaultPageSize = value.TableDefaultPageSize
-	s.TablePageSizeOptions = value.TablePageSizeOptions
-}
-
-// ApplySiteAdminReadSettings transfers a nonnil site reader result for display
-// and later partial merging. The table choices, legal records, and SiteTexts
-// map remain shared with that result; these assignments introduce no additional
-// copy of their nested localization values.
-func (s *Snapshot) ApplySiteAdminReadSettings(value *site.AdminReadSettings) {
 	s.APIBaseURL = value.APIBaseURL
 	s.ContactInfo = value.ContactInfo
 	s.CustomEndpoints = value.CustomEndpoints

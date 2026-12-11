@@ -55,16 +55,10 @@ type TokenResponse = wire.OAuthTokenResponse
 // IDTokenClaims names decoded protocol metadata carried by OpenAI ID tokens.
 type IDTokenClaims = wire.OAuthIDTokenClaims
 
-// GenerateRandomBytes returns n bytes from the shared cryptographic random
-// source.
-func GenerateRandomBytes(n int) ([]byte, error) {
-	return oauthpkce.RandomBytes(n)
-}
-
 // GenerateState returns a random thirty-two-byte OAuth state encoded as
 // hexadecimal.
 func GenerateState() (string, error) {
-	bytes, err := GenerateRandomBytes(32)
+	bytes, err := oauthpkce.RandomBytes(32)
 	if err != nil {
 		return "", err
 	}
@@ -74,23 +68,11 @@ func GenerateState() (string, error) {
 // GenerateSessionID returns a random sixteen-byte authorization session encoded
 // as hexadecimal.
 func GenerateSessionID() (string, error) {
-	bytes, err := GenerateRandomBytes(16)
+	bytes, err := oauthpkce.RandomBytes(16)
 	if err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(bytes), nil
-}
-
-// GenerateCodeVerifier returns the shared hex-encoded verifier for the OpenAI
-// PKCE flow.
-func GenerateCodeVerifier() (string, error) {
-	return oauthpkce.HexVerifier()
-}
-
-// GenerateCodeChallenge derives the raw URL-safe Base64 S256 challenge from
-// verifier.
-func GenerateCodeChallenge(verifier string) string {
-	return oauthpkce.Challenge(verifier)
 }
 
 // BuildAuthorizationURLForPlatform encodes a PKCE authorization URL with state

@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
+	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
-// settings_participant.go prepares moderation fields for combined administrator
-// updates while retaining which fields the request supplied. Decoding the input
+// settings_participant.go reads moderation switches and session lifetime for
+// administrator views and prepares partial moderation updates while retaining
+// which fields the request supplied. Decoding the input
 // map into AdminSettings gives omitted switches the same false value as an
 // explicit disabling request. The participant callback keeps the input map to
 // distinguish those cases after conversion.
@@ -28,8 +30,8 @@ const (
 	SettingKeyCyberSessionBlockTTLSeconds = "cyber_session_block_ttl_seconds"
 )
 
-// AdminSettings carries the moderation fields accepted by the combined
-// administrator settings participant.
+// AdminSettings carries the moderation switches and session lifetime used by
+// combined administrator reads and updates.
 type AdminSettings struct {
 	// risk center enablement switch
 	RiskControlEnabled bool `json:"risk_control_enabled"`
@@ -92,4 +94,22 @@ func SettingsParticipant() settings.Participant {
 		}
 		return settings.PreparedChange{Values: values}, nil
 	}}
+}
+
+// ReadAdminSettings interprets a supplied settings snapshot for administrator
+// display. Both switches require the exact string "true"; the TTL accepts
+// trimmed positive decimal seconds and otherwise displays one hour, including
+// when the key is absent.
+func ReadAdminSettings(values map[string]string) *AdminSettings {
+	result := &AdminSettings{}
+	result.RiskControlEnabled = values[SettingKeyRiskControlEnabled] == "true"
+	result.CyberSessionBlockEnabled = values[SettingKeyCyberSessionBlockEnabled] == "true"
+	// Treat an invalid saved lifetime as a display default so combined settings
+	// do not expose a zero-second TTL from a failed decimal conversion.
+	if seconds, err := strconv.Atoi(strings.TrimSpace(values[SettingKeyCyberSessionBlockTTLSeconds])); err == nil && seconds > 0 {
+		result.CyberSessionBlockTTLSeconds = seconds
+	} else {
+		result.CyberSessionBlockTTLSeconds = 3600
+	}
+	return result
 }

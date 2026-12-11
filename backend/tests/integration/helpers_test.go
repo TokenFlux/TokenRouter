@@ -90,7 +90,7 @@ func newIdentityAuthForTest(
 	deps.AliasLookup, _ = users.(identity.EmailAliasLookupRepository)
 	deps.AliasOwner, _ = users.(identity.EmailAliasOwnerLookupRepository)
 	state := identitypostgres.NewAuthState(client, deps)
-	core := identity.NewAuthService(deps, &identitypostgres.AuthRepository{State: state})
+	core := identity.NewAuthService(deps, state)
 	// AuthState needs the completed service for later business checks.
 	// Assign Rules after constructing core so both participants share this
 	// assembled dependency object.

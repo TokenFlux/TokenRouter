@@ -5,18 +5,19 @@ import (
 	"fmt"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/oauthpkce"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/google"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/gemini/codeassist"
 )
 
 // gemini_authorization.go binds Gemini callback addresses, OAuth
-// configuration, and platform operations to provider authorization. Gemini
-// authorization uses distinct CLI and AI Studio callback addresses and
-// effective OAuth client settings. The provider workflow receives the dynamic
-// configuration reader alongside platform PKCE, authorization URL and project
-// discovery operations, resolving those inputs when its authorization steps
-// run.
+// configuration, shared PKCE helpers, and platform operations to provider
+// authorization. Gemini authorization uses distinct CLI and AI Studio callback
+// addresses and effective OAuth client settings. The provider workflow receives
+// the dynamic configuration reader alongside shared PKCE callbacks and platform
+// state, session, authorization URL and project discovery operations, resolving
+// those inputs when its authorization steps run.
 
 // GeminiAuthorizationOptions binds OAuth configuration and platform
 // authorization operations.
@@ -30,9 +31,9 @@ func GeminiAuthorizationOptions(config func() google.OAuthConfig, resolveProxy f
 		CLIRedirectURI:        codeassist.GeminiCLIRedirectURI,
 		AIStudioRedirectURI:   codeassist.AIStudioOAuthRedirectURI,
 		GenerateState:         codeassist.GenerateState,
-		GenerateCodeVerifier:  codeassist.GenerateCodeVerifier,
+		GenerateCodeVerifier:  oauthpkce.Verifier,
 		GenerateSessionID:     codeassist.GenerateSessionID,
-		GenerateCodeChallenge: codeassist.GenerateCodeChallenge,
+		GenerateCodeChallenge: oauthpkce.Challenge,
 		EffectiveOAuthConfig:  codeassist.EffectiveOAuthConfig,
 		BuildAuthorizationURL: codeassist.BuildAuthorizationURL,
 		FetchProject:          codeassist.FetchProjectIDFromResourceManager,

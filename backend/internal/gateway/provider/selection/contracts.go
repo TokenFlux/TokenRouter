@@ -107,7 +107,7 @@ type CompatibleDependencies struct {
 	Gemini        *Gemini                      // Gemini quota eligibility
 	Reads                                      // provider and group readers
 	Shared                                     // application scheduling services
-	Responses     session.OpenAIWSStateStore   // response provider bindings
+	Responses     *session.OpenAIWSStateStore  // response provider bindings
 	QuotaSettings *provider.QuotaSettingsCache // quota auto-pause settings
 	// RuntimeBlocks supplies credential failure observations. NewCompatible creates
 	// a process-local store when this shared dependency is omitted.

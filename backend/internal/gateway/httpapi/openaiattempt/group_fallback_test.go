@@ -41,9 +41,11 @@ func TestGroupFallbackRebuildsPlanAndKeepsForcedPlatform(t *testing.T) {
 	target.GroupID = &targetID
 	target.Group = &routing.Group{ID: 2, Status: routing.StatusActive, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages}}
 	resolveCount := 0
-	fixed := &openAIExecutionDependencies{
-		replaceModelInBody: openaiwire.ReplaceModelInBody,
-		fallback: GroupFallbackPorts{
+	runtime := New(Bindings{
+		Forward: ForwardPorts{
+			ReplaceModelInBody: openaiwire.ReplaceModelInBody,
+		},
+		Fallback: GroupFallbackPorts{
 			Resolve: func(ctx context.Context, key *apikey.APIKey, id int64, source protocol.ProtocolID) (*apikey.APIKey, *billing.UserSubscription, error) {
 				resolveCount++
 				require.Same(t, original, key)
@@ -56,15 +58,15 @@ func TestGroupFallbackRebuildsPlanAndKeepsForcedPlatform(t *testing.T) {
 				return routing.Plan(routing.PlanInput{Group: key.Group, RequestedModel: requested, ClientProtocol: protocol.ProtocolAnthropicMessages, GroupMapping: routing.GroupMappingResult{MappedModel: "target-model", Mapped: true}})
 			},
 		},
-		sessions: SessionPorts{StickyProviderID: func(ctx context.Context, groupID *int64, _ string) int64 {
+		Sessions: SessionPorts{StickyProviderID: func(ctx context.Context, groupID *int64, _ string) int64 {
 			require.Equal(t, targetID, *groupID)
 			oldGroup, _ := requeststate.PrefetchedStickyGroupIDFromContext(ctx)
 			require.Zero(t, oldGroup)
 			return 23
 		}},
-	}
+	})
 	started := false
-	bridge := &responsesAttemptBridge{fixed: fixed, c: c, apiKey: original, reqModel: "public-model", body: []byte(`{"model":"public-model"}`), forwardBody: []byte(`{"model":"old-model"}`), streamStarted: &started}
+	bridge := &responsesAttemptBridge{bindings: runtime.bindings, c: c, apiKey: original, reqModel: "public-model", body: []byte(`{"model":"public-model"}`), forwardBody: []byte(`{"model":"old-model"}`), streamStarted: &started}
 	handled, retry := bridge.TryGroupFallback(&antigravity.PromptTooLongError{})
 	require.True(t, handled)
 	require.True(t, retry)

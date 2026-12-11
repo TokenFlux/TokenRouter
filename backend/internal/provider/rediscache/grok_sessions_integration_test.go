@@ -18,10 +18,9 @@ import (
 )
 
 // Grok OAuth sessions need a stable Redis representation across independently
-// constructed stores. This real Redis test covers grok_sessions.go's
-// namespace, JSON and lifetime binding, then contends on the shared
-// consumption marker and confirms remote deletion prevents the core from
-// returning a stale local session.
+// constructed stores and backend adapters. These real Redis tests cover
+// grok_sessions.go's namespace, whitespace trimming, JSON and lifetime
+// binding, concurrent SET NX consumption markers, and dual-key deletion.
 
 // TestGrokSessionsRedisWireAndSingleConsumption constructs two Grok stores
 // over one real Redis client and reads a manually encoded session. It checks
@@ -104,4 +103,54 @@ func TestGrokSessionsRedisWireAndSingleConsumption(t *testing.T) {
 	require.NoError(t, client.Del(ctx, "oauth:session:xai:new-wire").Err())
 	_, ok = first.Get("new-wire")
 	require.False(t, ok, "远端删除不能复活本地副本")
+}
+
+// TestGrokSessionBackendConcurrentConsumption writes a whitespace-padded ID
+// through one backend instance and reads the trimmed ID through another over a
+// real Redis container. It requires matching JSON, exactly one winner among
+// sixteen concurrent TryConsume callers, and removal of both data and marker
+// keys after Delete.
+func TestGrokSessionBackendConcurrentConsumption(t *testing.T) {
+	client := rediscontainer.New(t)
+	first := &grokSessionBackend{rdb: client}
+	second := &grokSessionBackend{rdb: client}
+	expected := map[string]string{"state": "opaque", "verifier": "test-value"}
+	require.NoError(t, first.Set(t.Context(), " id ", expected))
+	var decoded map[string]string
+	found, err := second.Get(t.Context(), "id", &decoded)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, expected, decoded)
+	// result carries one consumer's marker claim into the serial winner count.
+	type result struct {
+		claimed bool  // observed successful claim
+		err     error // observed consume error
+	}
+	// Hold one result per consumer before waiting, then close after their
+	// sends finish so winner counting observes every claim without blocking producers.
+	results := make(chan result, 16)
+	var group sync.WaitGroup
+	for range 16 {
+		group.Go(func() {
+			claimed, err := second.TryConsume(t.Context(), "id")
+			results <- result{claimed, err}
+		})
+	}
+	group.Wait()
+	close(results)
+	winners := 0
+	for value := range results {
+		require.NoError(t, value.err)
+		if value.claimed {
+			winners++
+		}
+	}
+	require.Equal(t, 1, winners)
+	require.NoError(t, first.Delete(t.Context(), "id"))
+	found, err = second.Get(t.Context(), "id", &decoded)
+	require.NoError(t, err)
+	require.False(t, found)
+	exists, err := client.Exists(t.Context(), "oauth:session:xai:id", "oauth:session:xai:used:id").Result()
+	require.NoError(t, err)
+	require.Zero(t, exists)
 }

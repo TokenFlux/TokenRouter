@@ -10,9 +10,9 @@ import (
 // pkce.go generates OAuth PKCE verifiers and derives URL-encoded S256
 // challenges.
 // OAuth exchanges use random verifier text and an S256 digest encoded for a
-// URL. Ordinary integrations request unpadded base64url verifiers, while the
-// OpenAI OAuth wrapper requests the longer hexadecimal form before deriving its
-// challenge.
+// URL. Ordinary integrations request unpadded base64url verifiers, while
+// OpenAI OAuth authorization requests the longer hexadecimal form before
+// deriving its challenge.
 
 // RandomBytes returns n cryptographically random bytes with a nil error.
 // A zero length returns an empty slice, and a negative length panics during
@@ -44,7 +44,7 @@ func Verifier() (string, error) {
 }
 
 // HexVerifier returns a lowercase hexadecimal verifier derived from 64 random
-// bytes for the OpenAI OAuth wrapper. The result has 128 characters and a nil
+// bytes for OpenAI OAuth authorization. The result has 128 characters and a nil
 // error when generation returns. An io.ReadFull error terminates the program
 // through RandomBytes.
 func HexVerifier() (string, error) {

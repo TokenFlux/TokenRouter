@@ -124,7 +124,7 @@ func provideIdentityAuthGraph(
 		deps.Affiliate = identityPromotion{Service: affiliateService}
 	}
 	state := identitypostgres.NewAuthState(entClient, deps)
-	core := identity.NewAuthService(deps, &identitypostgres.AuthRepository{State: state})
+	core := identity.NewAuthService(deps, state)
 	state.Rules = core
 	return &identityAuthGraph{Core: core, State: state, Client: entClient}
 }

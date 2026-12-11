@@ -1,21 +1,87 @@
+import { useI18n } from 'vue-i18n'
+import { useAppStore } from '@/stores'
+import {
+  defaultWeChatConnectScopesForMode,
+  deriveWeChatConnectStoredMode,
+} from './settingsFormHelpers'
+import type { useIdentitySettings } from './useIdentitySettings'
 import type { SettingsForm } from './settingsState'
 import type { UpdateSettingsRequest, WeChatConnectMode } from '@/api/admin/settings.types'
-import { defaultWeChatConnectScopesForMode } from './settingsFormHelpers'
 
 /**
- * identitySettingsPayload.ts serializes provider identity settings for the
- * administrator bulk update. OAuth controls retain ordinary text fields as supplied,
- * including empty strings, while blank replacement secrets become undefined so JSON
- * requests omit them. This distinction lets administrators edit callbacks and
- * provider options while keeping credentials that the settings response does not
- * reveal.
+ * identitySettingsPayload.ts validates WeChat login capability combinations,
+ * derives the stored WeChat login mode, and serializes provider identity
+ * settings for the administrator bulk update. The coordinator checks
+ * conflicting public-account and mobile switches before normalizing the mode
+ * draft, while OAuth controls retain ordinary text fields as supplied and turn
+ * blank replacement secrets into undefined so JSON requests preserve stored
+ * credentials.
  *
- * WeChat stores both provider-specific credentials and compatibility fields. The
- * legacy application identifier selects the first nonempty open, public-account,
- * mobile, then legacy identifier. The caller supplies a mode derived from validated
- * capability switches, and the serializer chooses scopes from that mode so the
- * request carries matching mode and scope values.
+ * WeChat stores both provider-specific credentials and compatibility fields.
+ * The legacy application identifier selects the first nonempty open,
+ * public-account, mobile, then legacy identifier, and the serializer derives
+ * request scopes from the normalized WeChat mode so mode and scope values stay
+ * aligned.
  */
+
+/**
+ * createIdentitySettingsValidation binds WeChat validation to the shared page draft
+ * and its controller. Create it during component setup, then call the returned check
+ * and normalization separately at their assigned positions in bulk-save validation.
+ */
+export function createIdentitySettingsValidation(
+  form: Pick<
+    SettingsForm,
+    | 'wechat_connect_mp_enabled'
+    | 'wechat_connect_mobile_enabled'
+    | 'wechat_connect_open_enabled'
+    | 'wechat_connect_mode'
+  >,
+  actions: Pick<ReturnType<typeof useIdentitySettings>, 'syncWeChatConnectMode'>,
+) {
+  /**
+   * t, appStore, and syncWeChatConnectMode capture translated feedback and the draft
+   * synchronizer needed by the ordered validation steps.
+   */
+  const { t } = useI18n()
+  const appStore = useAppStore()
+  const { syncWeChatConnectMode } = actions
+
+  /**
+   * validateCapabilities reports whether public-account and mobile WeChat
+   * capabilities can be saved together. A conflicting pair shows a translated error
+   * and returns false; this check does not normalize or mutate the switches.
+   */
+  function validateCapabilities(): boolean {
+    if (form.wechat_connect_mp_enabled && form.wechat_connect_mobile_enabled) {
+      appStore.showError(t('admin.settings.wechatConnect.mpMobileConflict'))
+      return false
+    }
+    return true
+  }
+
+  /**
+   * normalizeStoredMode updates the shared WeChat capability, mode, and scope draft
+   * and returns its derived mode. Invoke it after validateCapabilities succeeds, at
+   * the page save phase where normalization may become visible.
+   */
+  function normalizeStoredMode(): WeChatConnectMode {
+    syncWeChatConnectMode()
+
+    const wechatStoredMode = deriveWeChatConnectStoredMode(
+      form.wechat_connect_open_enabled,
+      form.wechat_connect_mp_enabled,
+      form.wechat_connect_mobile_enabled,
+      form.wechat_connect_mode,
+    )
+    return wechatStoredMode
+  }
+  /**
+   * The returned operations stay separate so the page can preserve error ordering
+   * and delay draft normalization until preceding checks succeed.
+   */
+  return { validateCapabilities, normalizeStoredMode }
+}
 
 /**
  * buildIdentitySettingsPayload returns provider fields after capability validation

@@ -44,7 +44,7 @@ const (
 // OpenAIEncryptedLineage tracks rejected ciphertext in the session store shared
 // by HTTP and WS.
 type OpenAIEncryptedLineage struct {
-	Store session.OpenAIWSStateStore // shared HTTP/WS lineage state
+	Store *session.OpenAIWSStateStore // shared HTTP/WS lineage state
 	// TTL supplies the expiry used for newly recorded rejection digests.
 	// Callers configure it whenever Store is present and Mark can record
 	// input.

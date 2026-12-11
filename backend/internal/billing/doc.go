@@ -21,6 +21,6 @@
 //   - redeem_*.go, balance.go, user_summary.go: manage redemption codes and user data for balance adjustments.
 //   - group_rate_*.go, provider_*.go, window_cost_*.go: manage user group multipliers and provider cost windows.
 //   - balance_notifications.go, notification_thresholds.go: determine balance and quota alert conditions.
-//   - admin_settings*.go, cost_guard_settings.go, default_settings.go, settings_participant.go: read and validate
+//   - admin_settings.go, cost_guard_settings.go, default_settings.go, settings_participant.go: read and validate
 //     billing settings.
 package billing

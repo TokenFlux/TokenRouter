@@ -26,7 +26,7 @@ import (
 // validation. Official base hosts use /v1, while custom prefixes remain
 // usable; query, fragment, and userinfo are rejected by known-path
 // normalization. Authorization callback parsing retains whether state must be
-// checked, and random helpers provide state, nonce, session, and PKCE values.
+// checked, and random helpers provide state, nonce, and session values.
 // Validation and generation here do not consume authorization sessions or
 // persist credentials; the authorization caller owns those steps and
 // redirect/state verification.
@@ -438,18 +438,10 @@ func overrideOrDefault(raw, fallback string) string {
 	return fallback
 }
 
-// GenerateRandomBytes obtains n cryptographic bytes through oauthpkce.
-// Zero returns an empty slice and negative n panics during allocation. The
-// underlying Go crypto/rand.Read fills the slice with nil error or terminates
-// the process when its random reader reports an error.
-func GenerateRandomBytes(n int) ([]byte, error) {
-	return oauthpkce.RandomBytes(n)
-}
-
 // GenerateState returns lowercase hexadecimal text from thirty-two random
 // bytes for OAuth session correlation.
 func GenerateState() (string, error) {
-	bytes, err := GenerateRandomBytes(32)
+	bytes, err := oauthpkce.RandomBytes(32)
 	if err != nil {
 		return "", err
 	}
@@ -459,7 +451,7 @@ func GenerateState() (string, error) {
 // GenerateNonce returns lowercase hexadecimal text from sixteen random bytes
 // for OAuth nonce correlation.
 func GenerateNonce() (string, error) {
-	bytes, err := GenerateRandomBytes(16)
+	bytes, err := oauthpkce.RandomBytes(16)
 	if err != nil {
 		return "", err
 	}
@@ -469,25 +461,11 @@ func GenerateNonce() (string, error) {
 // GenerateSessionID returns lowercase hexadecimal text from sixteen random
 // bytes for authorization session identification.
 func GenerateSessionID() (string, error) {
-	bytes, err := GenerateRandomBytes(16)
+	bytes, err := oauthpkce.RandomBytes(16)
 	if err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(bytes), nil
-}
-
-// GenerateCodeVerifier returns an unpadded base64url PKCE verifier derived
-// from thirty-two random bytes. Callers retain the verifier with the session
-// for code exchange. The underlying Go crypto/rand.Read finishes with nil
-// error or terminates the process when its random reader reports an error.
-func GenerateCodeVerifier() (string, error) {
-	return oauthpkce.Verifier()
-}
-
-// GenerateCodeChallenge returns the unpadded base64url SHA-256 digest of the
-// supplied PKCE verifier text.
-func GenerateCodeChallenge(verifier string) string {
-	return oauthpkce.Challenge(verifier)
 }
 
 // BuildAuthorizationURL appends encoded grant parameters to the validated

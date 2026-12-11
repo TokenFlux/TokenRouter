@@ -17,7 +17,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
-	mediaprovider "github.com/TokenFlux/TokenRouter/internal/gateway/media/provider"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
@@ -144,7 +143,7 @@ func (s *OpenAIAuxiliary) ForwardAlphaSearch(
 		return nil, err
 	}
 
-	target := &mediaprovider.AlphaSearchOptions{
+	target := &openai.AlphaSearchTarget{
 		ProviderID: provider.Record.ID, Request: req, ResponsesFallback: false, Model: upstreamModel, Enter: s.Enter,
 		Do: func(request *http.Request) (*http.Response, error) {
 			return s.Requests.Transport.DoWithTLS(request, proxyURL, provider.Record.ID, provider.Record.Concurrency, s.Requests.TLSProfile(provider, tlsRouterMatch...))
@@ -200,7 +199,7 @@ func (s *OpenAIAuxiliary) ForwardAlphaSearch(
 			WriteOpenAIPassthroughResponseHeaders(dst, src, s.Output.Headers)
 		},
 	}
-	result, err := (mediaprovider.AlphaSearch{Options: *target}).Execute(ctx, upstream.AttemptInput{Protocol: protocol.ProtocolAlphaSearch, ResponseModel: requestedModel}, ResponseSink{Writer: c.Writer})
+	result, err := (openai.AlphaSearchExecutor{}).Execute(ctx, upstream.AttemptInput{Protocol: protocol.ProtocolAlphaSearch, ResponseModel: requestedModel, Target: target}, ResponseSink{Writer: c.Writer})
 	if err != nil {
 		return nil, err
 	}
@@ -389,7 +388,7 @@ func (s *OpenAIAuxiliary) forwardAlphaSearchViaResponsesWebSearch(
 	}
 	SetActualOpenAIUpstreamEndpoint(c, "/v1/responses")
 
-	target := &mediaprovider.AlphaSearchOptions{
+	target := &openai.AlphaSearchTarget{
 		ProviderID: provider.Record.ID, Request: req, ResponsesFallback: true, Model: upstreamModel, Enter: s.Enter,
 		Do: func(request *http.Request) (*http.Response, error) {
 			return s.Requests.Transport.DoWithTLS(request, proxyURL, provider.Record.ID, provider.Record.Concurrency, s.Requests.TLSProfile(provider, tlsRouterMatch...))
@@ -445,7 +444,7 @@ func (s *OpenAIAuxiliary) forwardAlphaSearchViaResponsesWebSearch(
 			WriteOpenAIPassthroughResponseHeaders(dst, src, s.Output.Headers)
 		},
 	}
-	result, err := (mediaprovider.AlphaSearch{Options: *target}).Execute(ctx, upstream.AttemptInput{Protocol: protocol.ProtocolAlphaSearch, ResponseModel: requestedModel}, ResponseSink{Writer: c.Writer})
+	result, err := (openai.AlphaSearchExecutor{}).Execute(ctx, upstream.AttemptInput{Protocol: protocol.ProtocolAlphaSearch, ResponseModel: requestedModel, Target: target}, ResponseSink{Writer: c.Writer})
 	if err != nil {
 		return nil, err
 	}

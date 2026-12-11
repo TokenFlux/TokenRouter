@@ -1,17 +1,25 @@
-import { buildGatewayPolicyPayload } from './gatewayPolicyPayload'
-import { createFeaturesSettingsValidation } from './featuresSettingsValidation'
-import { createUsersSettingsValidation } from './usersSettingsValidation'
-import { createGeneralSettingsValidation } from './generalSettingsValidation'
-import { createGatewaySettingsValidation } from './gatewaySettingsValidation'
-import { createAgreementSettingsValidation } from './agreementSettingsValidation'
-import { createIdentitySettingsValidation } from './identitySettingsValidation'
 import { buildSecuritySettingsPayload } from './securitySettingsPayload'
-import { buildAgreementSettingsPayload } from './agreementSettingsPayload'
-import { buildUsersSettingsPayload } from './usersSettingsPayload'
-import { buildGeneralSettingsPayload } from './generalSettingsPayload'
-import { buildIdentitySettingsPayload } from './identitySettingsPayload'
-import { buildGatewaySettingsPayload } from './gatewaySettingsPayload'
-import { buildFeaturesSettingsPayload } from './featuresSettingsPayload'
+import {
+  buildAgreementSettingsPayload,
+  createAgreementSettingsValidation,
+} from './agreementSettingsPayload'
+import { buildUsersSettingsPayload, createUsersSettingsValidation } from './usersSettingsPayload'
+import {
+  buildGeneralSettingsPayload,
+  createGeneralSettingsValidation,
+} from './generalSettingsPayload'
+import {
+  buildIdentitySettingsPayload,
+  createIdentitySettingsValidation,
+} from './identitySettingsPayload'
+import {
+  buildGatewaySettingsPayload,
+  createGatewaySettingsValidation,
+} from './gatewaySettingsPayload'
+import {
+  buildFeaturesSettingsPayload,
+  createFeaturesSettingsValidation,
+} from './featuresSettingsPayload'
 import {
   buildPaymentSettingsPayload,
   createPaymentSettingsValidation,
@@ -36,8 +44,8 @@ import type { SettingsForm } from './settingsState'
  * predictable feedback when several tabs contain errors. Earlier normalization
  * steps can update the draft before a later validation failure returns.
  *
- * Domain serializers own their field conversions and secret omission rules. The
- * assembler appends platform scheduling thresholds and authentication-source
+ * Domain serializers own their field conversions, scheduling thresholds, and
+ * secret omission rules. The assembler appends per-authentication-source
  * defaults after domain serializers run. Returning null prevents the
  * persistence coordinator from starting either the bulk request or its
  * subsequent search write.
@@ -110,8 +118,8 @@ export function createSettingsPayload(form: SettingsForm, controllers: SettingsP
    * or null after reporting the first invalid value. Validation order is stable
    * across domains and some successful normalization steps update the draft before
    * a later error stops construction. Domain serializers run after all checks
-   * succeed, and authentication-source subscriptions and platform thresholds are
-   * appended after the main field object is assembled.
+   * succeed, and authentication-source subscription defaults are appended after
+   * the main field object is assembled.
    */
   function buildSettingsPayload(): UpdateSettingsRequest | null {
     const normalizedCreativeWorkerCount = featuresValidation.normalizeWorkerCount()
@@ -151,7 +159,6 @@ export function createSettingsPayload(form: SettingsForm, controllers: SettingsP
       ...buildPaymentSettingsPayload(form),
       ...buildEmailSettingsPayload(form),
     }
-    Object.assign(payload, buildGatewayPolicyPayload(form))
 
     appendAuthSourceDefaultsToUpdateRequest(payload, authSourceDefaults)
     return payload

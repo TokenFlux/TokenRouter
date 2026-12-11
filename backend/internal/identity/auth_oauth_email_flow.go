@@ -100,7 +100,7 @@ func (s *AuthService) AuthValidateOAuthRegistrationInvitation(ctx context.Contex
 	// Read invitation eligibility for this pending creation without claiming it
 	// yet; finalization repeats the check and performs conditional redemption
 	// for the created account.
-	redeemCode, err := s.AuthLoadOAuthRegistrationInvitation(ctx, invitationCode)
+	redeemCode, err := s.Storage.AuthLoadOAuthRegistrationInvitation(ctx, invitationCode)
 	if err != nil {
 		return nil, ErrInvitationCodeInvalid
 	}
@@ -342,7 +342,7 @@ func (s *AuthService) AuthCreateOAuthEmailAccountUser(ctx context.Context, user 
 	// Create with address/domain guards now, leaving invitation redemption for
 	// finalization after the pending identity sequence can associate this
 	// account with its provider.
-	err := s.AuthCreateRegisteredUser(ctx, user, &AuthRegistrationArtifacts{EnforceEmailDomainQuota: true})
+	err := s.Storage.AuthCreateRegisteredUser(ctx, user, &AuthRegistrationArtifacts{EnforceEmailDomainQuota: true})
 	if err != nil && user.ID > 0 && !errors.Is(err, ErrEmailExists) {
 		// A failed create assigned an account ID; attempt removing that partial
 		// account, except email conflicts, and suppress cleanup failure while
@@ -384,12 +384,12 @@ func (s *AuthService) FinalizeOAuthEmailAccount(
 	// effects; a failed conditional claim returns here so those later effects
 	// are not attempted.
 	if InvitationRedeemCode != nil {
-		if err := s.AuthUseOAuthRegistrationInvitation(ctx, InvitationRedeemCode.ID, user.ID); err != nil {
+		if err := s.Storage.AuthUseOAuthRegistrationInvitation(ctx, InvitationRedeemCode.ID, user.ID); err != nil {
 			return ErrInvitationCodeInvalid
 		}
 	}
 
-	s.AuthUpdateOAuthSignupSource(ctx, user.ID, signupSource)
+	s.Storage.AuthUpdateOAuthSignupSource(ctx, user.ID, signupSource)
 	grantPlan := s.AuthResolveSignupGrantPlan(ctx, signupSource)
 	s.AuthAssignSubscriptions(ctx, user.ID, grantPlan.Subscriptions, "auto assigned by signup defaults")
 	s.AuthBindRegistrationAffiliate(ctx, user.ID, affiliateCode)
@@ -414,7 +414,7 @@ func (s *AuthService) RollbackOAuthEmailAccountCreation(ctx context.Context, use
 	// Restore this account's invitation before deletion; failed restoration
 	// stops cleanup, while a later delete error can follow a successfully
 	// restored invitation record.
-	if err := s.AuthRestoreOAuthRegistrationInvitation(ctx, invitationCode, userID); err != nil {
+	if err := s.Storage.AuthRestoreOAuthRegistrationInvitation(ctx, invitationCode, userID); err != nil {
 		return err
 	}
 	if err := s.Users.Delete(ctx, userID); err != nil {
@@ -451,7 +451,7 @@ func (s *AuthService) ValidatePasswordCredentials(ctx context.Context, email, pa
 
 // RecordSuccessfulLogin attempts local-email backfill from a readable
 // nonreserved current account before requesting login activity recording.
-// Account read failure skips backfill but still reaches AuthTouchUserLogin;
+// Account read failure skips backfill but still reaches Storage.AuthTouchUserLogin;
 // callers supply assembled storage and a positive target, and backfill
 // failure handling belongs to its delegated helper.
 func (s *AuthService) RecordSuccessfulLogin(ctx context.Context, userID int64) {
@@ -464,5 +464,5 @@ func (s *AuthService) RecordSuccessfulLogin(ctx context.Context, userID int64) {
 			s.AuthBackfillEmailIdentityOnSuccessfulLogin(ctx, user)
 		}
 	}
-	s.AuthTouchUserLogin(ctx, userID)
+	s.Storage.AuthTouchUserLogin(ctx, userID)
 }

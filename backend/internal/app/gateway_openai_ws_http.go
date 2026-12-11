@@ -104,6 +104,9 @@ func responsesWSBindings(source *wshttp.OpenAIWebSocketExecutor, credentials *ga
 		}
 		b.Isolate = source.EnsureSessionIsolation
 		b.ResponseOwner = func() session.HTTPResponseOwnerReader {
+			if source.State == nil {
+				return nil
+			}
 			return source.State
 		}
 		b.BindSticky = func(ctx context.Context, groupID *int64, hash string, id int64) error {

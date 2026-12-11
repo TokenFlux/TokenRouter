@@ -148,7 +148,7 @@ type AuthIdentity struct {
 	VerifiedAt *time.Time `json:"verified_at,omitempty"` // optional provider proof timestamp
 	Issuer     *string    `json:"issuer,omitempty"`      // optional identity issuer text
 	// Metadata carries provider profile/source observations. PostgreSQL
-	// AuthIdentityFromEntity retains this map and its nested values directly, so
+	// entity conversion retains this map and its nested values directly, so
 	// callers keep them stable through authentication decisions.
 	Metadata map[string]any `json:"metadata,omitempty"`
 }

@@ -97,7 +97,7 @@ type OpenAIResponseOutput struct {
 	// Redact supplies optional provider-identity cleanup for captured errors.
 	// Without this callback, redact returns the supplied body bytes as received.
 	Redact    func(context.Context, *gatewayadapter.ExecutionProvider, []byte) []byte
-	Responses session.OpenAIWSStateStore // shared Responses session store
+	Responses *session.OpenAIWSStateStore // shared Responses session store
 	// ResponseTTL supplies response-provider and owner binding lifetimes.
 	// BindResponseProvider requires this callback when Responses storage is configured.
 	ResponseTTL func() time.Duration

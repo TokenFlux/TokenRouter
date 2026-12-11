@@ -447,22 +447,16 @@ func (u *URLAvailability) GetAvailableURLsWithBase(baseURLs []string) []string {
 	return result
 }
 
-// GenerateRandomBytes delegates allocation and filling to the shared OAuth
-// randomness helper. Zero returns an empty slice; callers provide nonnegative
-// lengths, and current crypto/rand runtime failure terminates before returning
-// an entropy error.
-func GenerateRandomBytes(n int) ([]byte, error) { return oauthpkce.RandomBytes(n) }
-
 // GenerateState returns thirty-two random bytes encoded as unpadded base64url
 // OAuth state. The output has forty-three characters; callers store and
 // validate state in the owning authorization session workflow.
 func GenerateState() (string, error) {
 	// Thirty-two random bytes encode to forty-three unpadded state characters.
-	bytes, err := GenerateRandomBytes(32)
+	bytes, err := oauthpkce.RandomBytes(32)
 	if err != nil {
 		return "", err
 	}
-	return base64URLEncode(bytes), nil
+	return oauthpkce.Base64URL(bytes), nil
 }
 
 // GenerateSessionID returns sixteen random bytes encoded as a lowercase
@@ -470,25 +464,12 @@ func GenerateState() (string, error) {
 // storage and expiration are managed by the caller using that key.
 func GenerateSessionID() (string, error) {
 	// Sixteen random bytes become a thirty-two-character hexadecimal session key.
-	bytes, err := GenerateRandomBytes(16)
+	bytes, err := oauthpkce.RandomBytes(16)
 	if err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(bytes), nil
 }
-
-// GenerateCodeVerifier delegates a thirty-two-byte unpadded base64url verifier
-// to the shared PKCE helper. Callers retain it for the token exchange paired
-// with its challenge and authorization session.
-func GenerateCodeVerifier() (string, error) { return oauthpkce.Verifier() }
-
-// GenerateCodeChallenge returns the unpadded base64url SHA-256 digest of the
-// supplied verifier.
-func GenerateCodeChallenge(verifier string) string { return oauthpkce.Challenge(verifier) }
-
-// base64URLEncode encodes supplied bytes using unpadded URL-safe base64
-// spelling.
-func base64URLEncode(data []byte) string { return oauthpkce.Base64URL(data) }
 
 // BuildAuthorizationURL constructs the configured Google consent URL with S256
 // PKCE and offline access. State and challenge are query-encoded as supplied;

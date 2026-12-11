@@ -16,7 +16,6 @@ import (
 	egressadapter "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
-	mediaprovider "github.com/TokenFlux/TokenRouter/internal/gateway/media/provider"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -119,7 +118,7 @@ func (s *OpenAIAuxiliary) ForwardEmbeddings(
 			forwardHeaders[key] = append([]string(nil), values...)
 		}
 	}
-	target := &mediaprovider.EmbeddingsOptions{
+	target := &openai.EmbeddingsTarget{
 		ProviderID: provider.Record.ID,
 
 		Model: upstreamModel,
@@ -271,10 +270,11 @@ func (s *OpenAIAuxiliary) ForwardEmbeddings(
 			egressadapter.WriteFilteredHeaders(output, input, s.Output.Headers)
 		},
 	}
-	result, err := (mediaprovider.Embeddings{Options: *target}).Execute(ctx, upstream.AttemptInput{
+	result, err := (openai.EmbeddingsExecutor{}).Execute(ctx, upstream.AttemptInput{
 		Protocol:      protocol.ProtocolEmbeddings,
 		Body:          upstreamBody,
 		ResponseModel: originalModel,
+		Target:        target,
 	}, ResponseSink{Writer: c.Writer})
 	if err != nil {
 		return nil, err

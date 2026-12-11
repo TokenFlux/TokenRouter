@@ -8,8 +8,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
-// admin_settings.go prepares routing settings updates for the shared settings
-// service.
+// admin_settings.go reads stored routing settings for administrative views and
+// prepares routing updates for the shared settings service.
 // Routing settings writes encode model fallback choices alongside bounded
 // marketplace observation windows. The settings participant converts supplied
 // fields through AdminSettings, applies window normalization, and keeps the
@@ -32,8 +32,8 @@ const (
 	SettingKeyFallbackModelOpenAI      = "fallback_model_openai"
 )
 
-// AdminSettings contains writable model fallback and marketplace
-// observation-window values.
+// AdminSettings contains model fallback and marketplace observation-window
+// values for administrative reads and writes.
 type AdminSettings struct {
 	// enable request model substitution
 	EnableModelFallback bool `json:"enable_model_fallback"`
@@ -109,4 +109,19 @@ func SettingsParticipant() settings.Participant {
 		}
 		return settings.PreparedChange{Values: values}, nil
 	}}
+}
+
+// ReadAdminSettings builds administrative routing values from the stored string
+// map. Missing or empty model values use platform defaults; the enable flag
+// requires the literal true string, and invalid window values follow
+// marketplace normalization. Saved model strings retain their whitespace.
+func ReadAdminSettings(values map[string]string) *AdminSettings {
+	result := &AdminSettings{}
+	result.MarketplaceAvailabilityWindowDays, result.MarketplaceAvailabilityBucketMinutes = ParseMarketplaceAvailabilityWindowSettings(values)
+	result.EnableModelFallback = values[SettingKeyEnableModelFallback] == "true"
+	result.FallbackModelAnthropic = settings.StringOrDefault(values, SettingKeyFallbackModelAnthropic, "claude-3-5-sonnet-20241022")
+	result.FallbackModelOpenAI = settings.StringOrDefault(values, SettingKeyFallbackModelOpenAI, "gpt-4o")
+	result.FallbackModelGemini = settings.StringOrDefault(values, SettingKeyFallbackModelGemini, "gemini-2.5-pro")
+	result.FallbackModelAntigravity = settings.StringOrDefault(values, SettingKeyFallbackModelAntigravity, "gemini-2.5-pro")
+	return result
 }

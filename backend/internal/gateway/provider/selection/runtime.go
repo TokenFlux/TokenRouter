@@ -71,7 +71,7 @@ type Compatible struct {
 	modelTransient     *provider.ModelTransientState  // provider-model transient blocks
 	proxyCircuit       *egress.ProxyStreamCircuit     // proxy stream-quarantine observations
 	proxyFailOpenLogAt atomic.Int64                   // warning time in Unix nanoseconds
-	responseState      session.OpenAIWSStateStore     // response affinity store
+	responseState      *session.OpenAIWSStateStore    // response affinity store
 	stickyMetrics      *schedulercore.StickyStats     // hash-migration observation counters
 	// pickerOnce publishes picker after its statistics are available. Selection,
 	// metrics, and diagnostics then reuse this picker for the lifetime of the compatible selector.

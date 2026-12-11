@@ -6,37 +6,9 @@ import (
 	"testing"
 )
 
-// oauth_test.go verifies PKCE helpers, scope normalization, built-in client
-// filtering, and authorization URL construction for Code Assist and AI Studio.
-
-// TestGenerateRandomBytes requests zero and several positive byte lengths from
-// the shared generator. It checks every successful sample has the requested
-// length and reports a returned error for the corresponding input.
-func TestGenerateRandomBytes(t *testing.T) {
-	tests := []int{0, 1, 16, 32, 64}
-	for _, n := range tests {
-		b, err := GenerateRandomBytes(n)
-		if err != nil {
-			t.Errorf("GenerateRandomBytes(%d) 出错: %v", n, err)
-			continue
-		}
-		if len(b) != n {
-			t.Errorf("GenerateRandomBytes(%d) 返回长度=%d，期望=%d", n, len(b), n)
-		}
-	}
-}
-
-// TestGenerateRandomBytes_Uniqueness takes two independent thirty-two-byte
-// samples. It checks their bytes differ in this run, protecting the generator
-// wiring without establishing a universal collision-free guarantee.
-func TestGenerateRandomBytes_Uniqueness(t *testing.T) {
-	// A collision between independent 32-byte samples is negligibly likely.
-	a, _ := GenerateRandomBytes(32)
-	b, _ := GenerateRandomBytes(32)
-	if string(a) == string(b) {
-		t.Error("两次 GenerateRandomBytes(32) 返回了相同结果，随机性可能有问题")
-	}
-}
+// oauth_test.go verifies state and session helpers, scope normalization,
+// built-in client filtering, and authorization URL construction for Code Assist
+// and AI Studio.
 
 // TestGenerateState obtains one authorization state value. It checks the value
 // is nonempty and its unpadded URL-safe spelling excludes equals, plus, and
@@ -82,79 +54,6 @@ func TestGenerateSessionID_Uniqueness(t *testing.T) {
 	b, _ := GenerateSessionID()
 	if a == b {
 		t.Error("两次 GenerateSessionID() 返回了相同结果")
-	}
-}
-
-// TestGenerateCodeVerifier obtains a shared PKCE verifier. It checks a
-// nonempty value, the minimum forty-three-character length, and an unpadded
-// URL-safe alphabet suitable for the authorization request.
-func TestGenerateCodeVerifier(t *testing.T) {
-	verifier, err := GenerateCodeVerifier()
-	if err != nil {
-		t.Fatalf("GenerateCodeVerifier() 出错: %v", err)
-	}
-	if verifier == "" {
-		t.Error("GenerateCodeVerifier() 返回空字符串")
-	}
-	// RFC 7636 requires a verifier of at least 43 characters.
-	if len(verifier) < 43 {
-		t.Errorf("GenerateCodeVerifier() 长度=%d，RFC 7636 要求至少 43 字符", len(verifier))
-	}
-	if strings.Contains(verifier, "=") {
-		t.Errorf("GenerateCodeVerifier() 包含 '=' padding: %s", verifier)
-	}
-	if strings.ContainsAny(verifier, "+/") {
-		t.Errorf("GenerateCodeVerifier() 包含非 base64url 字符: %s", verifier)
-	}
-}
-
-// TestGenerateCodeChallenge uses the published Appendix B verifier/challenge
-// pair stored in the fixture. It checks the exact S256 output so hashing and
-// base64url encoding remain compatible.
-func TestGenerateCodeChallenge(t *testing.T) {
-	// Use the verifier and challenge from RFC 7636 Appendix B.
-	verifier := "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
-	expected := "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
-
-	challenge := GenerateCodeChallenge(verifier)
-	if challenge != expected {
-		t.Errorf("GenerateCodeChallenge(%q) = %q，期望 %q", verifier, challenge, expected)
-	}
-}
-
-// TestGenerateCodeChallenge_NoPadding hashes a fixed verifier string. It
-// checks the challenge contains no equals padding, preserving the wire
-// spelling used for the consent URL parameter.
-func TestGenerateCodeChallenge_NoPadding(t *testing.T) {
-	challenge := GenerateCodeChallenge("test-verifier-string")
-	if strings.Contains(challenge, "=") {
-		t.Errorf("GenerateCodeChallenge() 结果包含 '=' padding: %s", challenge)
-	}
-}
-
-// TestBase64URLEncode encodes empty, single-byte, multi-byte, and all-zero
-// inputs. It checks every output avoids equals padding and the plus/slash
-// symbols of ordinary base64.
-func TestBase64URLEncode(t *testing.T) {
-	tests := []struct {
-		name  string // case identity label
-		input []byte // source encoding byte sequence
-	}{
-		{"空字节", []byte{}},
-		{"单字节", []byte{0xff}},
-		{"多字节", []byte{0x01, 0x02, 0x03, 0x04, 0x05}},
-		{"全零", []byte{0x00, 0x00, 0x00}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := base64URLEncode(tt.input)
-			if strings.Contains(result, "=") {
-				t.Errorf("base64URLEncode(%v) 包含 '=' padding: %s", tt.input, result)
-			}
-			if strings.ContainsAny(result, "+/") {
-				t.Errorf("base64URLEncode(%v) 包含非 URL 安全字符: %s", tt.input, result)
-			}
-		})
 	}
 }
 

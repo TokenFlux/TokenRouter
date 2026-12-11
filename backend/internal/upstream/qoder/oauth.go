@@ -429,7 +429,7 @@ func NewDeviceAuthRequestForProfile(profile Profile) (*DeviceAuthRequest, error)
 	if err != nil {
 		return nil, err
 	}
-	verifier, err := GenerateCodeVerifier()
+	verifier, err := oauthpkce.Verifier()
 	if err != nil {
 		return nil, err
 	}
@@ -445,7 +445,7 @@ func NewDeviceAuthRequestForProfile(profile Profile) (*DeviceAuthRequest, error)
 	return &DeviceAuthRequest{
 		Nonce:         nonce,
 		CodeVerifier:  verifier,
-		CodeChallenge: GenerateCodeChallenge(verifier),
+		CodeChallenge: oauthpkce.Challenge(verifier),
 		MachineID:     machineID,
 		ClientID:      normalized.OAuthClientID,
 		Profile:       normalized,
@@ -474,20 +474,6 @@ func (r *DeviceAuthRequest) AuthorizationURL() string {
 	params.Set("client_id", clientID)
 	params.Set("machine_id", r.MachineID)
 	return profile.DeviceAuthorizationURL + "?" + params.Encode()
-}
-
-// GenerateCodeVerifier returns the shared helper's forty-three-character
-// unpadded base64url PKCE verifier. The helper uses thirty-two random bytes and
-// returns a nil error; random-source failure terminates execution through
-// crypto/rand.Read.
-func GenerateCodeVerifier() (string, error) {
-	return oauthpkce.Verifier()
-}
-
-// GenerateCodeChallenge returns the shared unpadded S256 challenge for the
-// supplied verifier.
-func GenerateCodeChallenge(verifier string) string {
-	return oauthpkce.Challenge(verifier)
 }
 
 // RandomUUIDLike returns the uuid package's random version-four UUID string for

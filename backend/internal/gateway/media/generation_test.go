@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
-	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
@@ -83,14 +83,14 @@ func (p *generationStub) ForwardGeneration(context.Context, GenerationSelection,
 
 // ReportGeneration records the success flag and appends scheduling feedback
 // order.
-func (p *generationStub) ReportGeneration(_ context.Context, _ GenerationSelection, _ *GenerationResult, success bool, _ error) {
+func (p *generationStub) ReportGeneration(_ context.Context, _ GenerationSelection, _ *forward.OpenAIResult, success bool, _ error) {
 	p.reports = append(p.reports, success)
 	p.events = append(p.events, "report")
 }
 
 // CompleteGeneration increments completion observations and appends the
 // completion-order event.
-func (p *generationStub) CompleteGeneration(context.Context, GenerationSelection, *GenerationResult) {
+func (p *generationStub) CompleteGeneration(context.Context, GenerationSelection, *forward.OpenAIResult) {
 	p.completed++
 	p.events = append(p.events, "complete")
 }
@@ -125,7 +125,7 @@ func (p *generationStub) EndGeneration(f GenerationFailure) {
 // and deferred keepalive shutdown in order, with no separate failure-report
 // or terminal callback.
 func TestImagesLoopPartialOutputCompletesAndStopsKeepalive(t *testing.T) {
-	p := &generationStub{outcomes: []GenerationOutcome{{Result: &GenerationResult{ImageCount: 2}, Err: errors.New("tail failure")}}}
+	p := &generationStub{outcomes: []GenerationOutcome{{Result: &forward.OpenAIResult{ImageCount: 2}, Err: errors.New("tail failure")}}}
 	RunImages(context.Background(), GenerationRequest{RoutingStarted: time.Now()}, p)
 	require.Equal(t, 1, p.released)
 	require.Equal(t, 1, p.completed)
@@ -157,7 +157,7 @@ func TestImagesLoopPreservesUserErrorAndSameProviderRetry(t *testing.T) {
 	require.Equal(t, []bool{true}, p.reports)
 	require.Zero(t, p.completed)
 	require.Zero(t, p.switched)
-	p = &generationStub{outcomes: []GenerationOutcome{{Err: errors.New("retry"), Failure: &failover.FailureInfo{RetryableOnSameProvider: true, RetryNext: true, SameProviderRetryDelay: time.Millisecond}}, {Result: &GenerationResult{ImageCount: 1}}}}
+	p = &generationStub{outcomes: []GenerationOutcome{{Err: errors.New("retry"), Failure: &failover.FailureInfo{RetryableOnSameProvider: true, RetryNext: true, SameProviderRetryDelay: time.Millisecond}}, {Result: &forward.OpenAIResult{ImageCount: 1}}}}
 	RunImages(context.Background(), GenerationRequest{MaxSwitches: 1, RoutingStarted: time.Now()}, p)
 	require.Equal(t, 2, p.released)
 	require.Equal(t, 1, p.completed)
@@ -170,7 +170,7 @@ func TestImagesLoopPreservesUserErrorAndSameProviderRetry(t *testing.T) {
 func TestImagesLoopTerminalProtocolErrorDoesNotRegenerate(t *testing.T) {
 	p := &generationStub{outcomes: []GenerationOutcome{
 		{Err: errors.New("invalid upstream streaming response"), ImageError: true, ImageErrorRetryable: true, Failure: &failover.FailureInfo{RetryableOnSameProvider: true, RetryNext: true}},
-		{Result: &GenerationResult{ImageCount: 1}},
+		{Result: &forward.OpenAIResult{ImageCount: 1}},
 	}}
 	RunImages(t.Context(), GenerationRequest{Stream: true, MaxSwitches: 3}, p)
 	require.Equal(t, 1, p.selected)
@@ -212,26 +212,4 @@ func TestGrokLoopEligibilityAndCancellationBudgets(t *testing.T) {
 	RunGrokMedia(context.Background(), GenerationRequest{Generation: true}, p)
 	require.Zero(t, p.selected)
 	require.Nil(t, p.terminal)
-}
-
-// TestGenerationSnapshotIsolatesMutableObservedFields copies timing, size
-// and header observations before mutating the source. It checks independent
-// retained values and a present empty response-header slice in the
-// snapshot.
-func TestGenerationSnapshotIsolatesMutableObservedFields(t *testing.T) {
-	first := 7
-	original := &GenerationResult{Timings: &timing.Performance{Stream: true, Values: map[string]int64{"upstream_started_ms": 0, "upstream_first_output_ms": int64(first)}}, ImageOutputSizes: []string{"1024x1024"}, ImageSizeBreakdown: map[string]int{"1K": 1}, Headers: map[string][]string{"X-Request-Id": {"old"}}, ResponseHeaders: map[string][]string{"Empty": {}}}
-	snapshot := CloneGenerationResult(original)
-	// Mutate timing, size and upstream-header sources after cloning so value
-	// assertions expose retained aliases; the response-header assertion
-	// separately protects its present-empty shape.
-	original.Timings.Values["upstream_first_output_ms"] = 99
-	original.ImageOutputSizes[0] = "changed"
-	original.ImageSizeBreakdown["1K"] = 4
-	original.Headers["X-Request-Id"][0] = "changed"
-	require.Equal(t, 7, *snapshot.Timings.TTFTMs())
-	require.Equal(t, "1024x1024", snapshot.ImageOutputSizes[0])
-	require.Equal(t, 1, snapshot.ImageSizeBreakdown["1K"])
-	require.Equal(t, "old", snapshot.Headers["X-Request-Id"][0])
-	require.NotNil(t, snapshot.ResponseHeaders["Empty"])
 }

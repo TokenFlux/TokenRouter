@@ -191,7 +191,7 @@ func (s *AuthService) RegisterWithVerification(ctx context.Context, email, passw
 		RPMLimit:     defaultRPMLimit,
 		Status:       StatusActive,
 	}
-	if err := s.AuthCreateRegisteredUser(ctx, user, artifacts); err != nil {
+	if err := s.Storage.AuthCreateRegisteredUser(ctx, user, artifacts); err != nil {
 		// Creation repeats guarded occupancy/domain/invitation admission after
 		// earlier reads, preserving their specific rejection identities when
 		// another request or current policy changed the outcome.
@@ -663,7 +663,7 @@ func (s *AuthService) AuthLoginOrRegisterOAuthWithTokenPair(ctx context.Context,
 				Status:       StatusActive,
 				SignupSource: signupSource,
 			}
-			if err := s.AuthCreateRegisteredUser(ctx, newUser, artifacts); err != nil {
+			if err := s.Storage.AuthCreateRegisteredUser(ctx, newUser, artifacts); err != nil {
 				// A create conflict can follow an earlier missing-account read; reload
 				// the winner while leaving created false so this path skips
 				// successful-creation signup effects.
@@ -766,7 +766,7 @@ func (s *AuthService) AuthApplyOAuthSignupPromoCode(ctx context.Context, user *U
 // account ID skips work; every plan receives the supplied notes and account
 // identifier in its own storage helper call.
 //
-// AuthRunFailOpenDBStep can use a savepoint inside an existing PostgreSQL
+// Storage.AuthRunFailOpenDBStep can use a savepoint inside an existing PostgreSQL
 // transaction to handle an optional failed assignment. Returned assignment or
 // savepoint errors are diagnosed and iteration continues. Successful earlier
 // plans can remain applied when a later request fails, and the enclosing
@@ -780,7 +780,7 @@ func (s *AuthService) AuthAssignSubscriptions(ctx context.Context, userID int64,
 	// failures and continue, while completed earlier plans and the surrounding
 	// transaction keep their own outcomes.
 	for _, item := range items {
-		err := s.AuthRunFailOpenDBStep(ctx, "auth_default_subscription", func(stepCtx context.Context) error {
+		err := s.Storage.AuthRunFailOpenDBStep(ctx, "auth_default_subscription", func(stepCtx context.Context) error {
 			_, _, err := s.DefaultSubscriptions.AssignOrExtendSubscription(stepCtx, &AssignSubscriptionInput{
 				UserID: userID,
 				PlanID: item.PlanID,
@@ -838,7 +838,7 @@ func (s *AuthService) AuthBindRegistrationAffiliate(ctx context.Context, userID 
 	// Initialize affiliate profile before binding an inviter; a failed optional
 	// profile step is diagnosed and skips binding without changing the
 	// created-account result.
-	if err := s.AuthRunFailOpenDBStep(ctx, "auth_affiliate_profile", func(stepCtx context.Context) error {
+	if err := s.Storage.AuthRunFailOpenDBStep(ctx, "auth_affiliate_profile", func(stepCtx context.Context) error {
 		err := s.Affiliate.EnsureUserAffiliate(stepCtx, userID)
 		return err
 	}); err != nil {
@@ -846,7 +846,7 @@ func (s *AuthService) AuthBindRegistrationAffiliate(ctx context.Context, userID 
 		return
 	}
 	if code := strings.TrimSpace(affiliateCode); code != "" {
-		if err := s.AuthRunFailOpenDBStep(ctx, "auth_affiliate_bind_inviter", func(stepCtx context.Context) error {
+		if err := s.Storage.AuthRunFailOpenDBStep(ctx, "auth_affiliate_bind_inviter", func(stepCtx context.Context) error {
 			return s.Affiliate.BindInviterByCode(stepCtx, userID, code)
 		}); err != nil {
 			// The profile step already returned successfully; diagnose inviter-binding
@@ -951,10 +951,10 @@ func (s *AuthService) AuthPostAuthUserBootstrap(ctx context.Context, user *User,
 	// Request source recording before optional login timestamps; its void
 	// storage helper can diagnose failure while the following timestamp request
 	// still runs.
-	s.AuthUpdateUserSignupSource(ctx, user.ID, signupSource)
+	s.Storage.AuthUpdateUserSignupSource(ctx, user.ID, signupSource)
 
 	if touchLogin {
-		s.AuthTouchUserLogin(ctx, user.ID)
+		s.Storage.AuthTouchUserLogin(ctx, user.ID)
 	}
 }
 
@@ -966,20 +966,20 @@ func (s *AuthService) AuthPostAuthUserBootstrap(ctx context.Context, user *User,
 //
 // A returned grant failure is diagnosed after backfill. Storage can also
 // return nil identity on skipped or failed backfill, and PostgreSQL
-// eligibility reads identity.Metadata before its later nil guard. This
-// wrapper passes that result through unchanged, so unsuccessful backfill can
-// panic instead of becoming a skipped grant; callers cannot infer failure
-// isolation from its initial account checks.
+// eligibility reads identity.Metadata before its later nil guard. Passing that
+// result directly to eligibility checks means unsuccessful backfill can panic
+// instead of becoming a skipped grant; callers cannot infer failure isolation
+// from the initial account checks.
 func (s *AuthService) AuthBackfillEmailIdentityOnSuccessfulLogin(ctx context.Context, user *User) {
 	if s == nil || user == nil || user.ID <= 0 {
 		return
 	}
-	identity, created := s.AuthEnsureEmailAuthIdentity(ctx, user, "auth_service_login_backfill")
-	if s.AuthShouldApplyEmailFirstBindDefaults(ctx, user.ID, identity, created) {
+	identity, created := s.Storage.AuthEnsureEmailAuthIdentity(ctx, user, "auth_service_login_backfill")
+	if s.Storage.AuthShouldApplyEmailFirstBindDefaults(ctx, user.ID, identity, created) {
 		// An eligible stored identity selects idempotent grants; a returned grant
 		// failure is diagnostic after login proof and does not undo completed
 		// backfill.
-		if err := s.ApplyProviderDefaultSettingsOnFirstBind(ctx, user.ID, "email"); err != nil {
+		if err := s.Storage.ApplyProviderDefaultSettingsOnFirstBind(ctx, user.ID, "email"); err != nil {
 			s.Observer.Printf("service.auth", "[Auth] Failed to apply email first bind defaults: user_id=%d err=%v", user.ID, err)
 		}
 	}

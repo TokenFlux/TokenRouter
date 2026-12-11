@@ -266,7 +266,7 @@ type wsFixtureInputs struct {
 	// state optionally supplies shared Responses session state. Nil
 	// constructs state over cache, and callers keep supplied mutable stores
 	// valid until fixture connection cleanup completes.
-	state gatewaysession.OpenAIWSStateStore
+	state *gatewaysession.OpenAIWSStateStore
 
 	// readers supplies live Gateway setting callbacks and attribute
 	// readers. Tests keep its dependencies valid while constructed

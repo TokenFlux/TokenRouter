@@ -9,7 +9,7 @@
 // for browser sessions, completion codes, and adoption choices.
 //
 // The user_*.go group contains profile and attribute repositories, identity
-// bindings, and entity conversion. auth_*.go and oauth_lookup.go support
+// bindings, and entity conversion. auth_state.go and oauth_lookup.go support
 // registration, login, and provider lookup. pending*.go implements session
 // state, binding, and profile adoption.
 //

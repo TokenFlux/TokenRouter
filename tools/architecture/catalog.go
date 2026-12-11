@@ -532,7 +532,6 @@ internal/provider/rediscache internal/provider/transfer internal/provider/usagev
 internal/billing/rediscache internal/billing/testkit`,
 		"internal/creative": `internal/creative/httpapi internal/creative/postgres internal/creative/provider
 internal/creative/rediscache`,
-		"internal/gateway/media": "internal/gateway/media/provider",
 		"internal/identity": `internal/identity/authconfig internal/identity/contact internal/identity/httpapi
 internal/identity/postgres internal/identity/provider internal/identity/rediscache
 internal/identity/testkit`,

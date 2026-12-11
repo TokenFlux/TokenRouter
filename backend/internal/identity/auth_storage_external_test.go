@@ -32,7 +32,7 @@ func TestAuthService_CreateRegisteredUser_RechecksDomainQuotaSwitch(t *testing.T
 	require.NoError(t, service.AuthValidateRegistrationEmailQuota(ctx, "first@custom.example"))
 	settings[identity.SettingKeyRegistrationEmailDomainQuotaEnabled] = "false"
 
-	err := service.AuthCreateRegisteredUser(ctx, &identity.User{Email: "first@custom.example"}, &identity.AuthRegistrationArtifacts{
+	err := service.Storage.AuthCreateRegisteredUser(ctx, &identity.User{Email: "first@custom.example"}, &identity.AuthRegistrationArtifacts{
 		EnforceEmailDomainQuota: true,
 	})
 	require.ErrorIs(t, err, identity.ErrEmailSuffixNotAllowed)

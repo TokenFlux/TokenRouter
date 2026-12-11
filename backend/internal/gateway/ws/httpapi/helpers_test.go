@@ -120,7 +120,7 @@ type wsFixtureInputs struct {
 	transport httpclient.UpstreamTransport          // scripted upstream HTTP transport
 	dialer    openai.WSClientDialer                 // optional upstream WS dialer
 	pool      *openaiws.WSConnPool                  // optional retained WS pool
-	state     session.OpenAIWSStateStore            // optional retained response affinity store
+	state     *session.OpenAIWSStateStore           // optional retained response affinity store
 	prompts   *promptpolicy.Service                 // optional user prompt policy
 	readers   *gatewayadapter.RuntimeReaders        // optional runtime settings readers
 	corrector *openai.CodexToolCorrector            // optional Codex tool call corrector

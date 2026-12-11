@@ -117,17 +117,17 @@ func Parse(settings map[string]string, options ReadOptions) *Snapshot {
 	result.ApplySearchAdminReadSettings(search.ReadAdminSettings(settings))
 	result.ApplyOpsAdminReadSettings(ops.ReadAdminSettings(settings))
 	result.ApplyPaymentAdminReadSettings(payment.ReadAdminSettings(settings))
-	result.ApplyProviderAdminReadSettings(provider.ReadAdminSettings(settings))
-	result.ApplyGatewayAdminReadSettings(gateway.ReadAdminSettings(settings, options.Gateway))
-	result.ApplyBillingAdminReadSettings(billing.ReadAdminSettings(settings, options.DefaultBalance))
+	result.ApplyProviderAdminSettings(*provider.ReadAdminSettings(settings))
+	result.ApplyGatewayAdminSettings(*gateway.ReadAdminSettings(settings, options.Gateway))
+	result.ApplyBillingAdminSettings(*billing.ReadAdminSettings(settings, options.DefaultBalance))
 	result.ApplyUsageAdminReadSettings(usage.ReadAdminSettings(settings))
 	result.ApplyAuditAdminReadSettings(audit.ReadAdminSettings(settings))
-	result.ApplyCreativeAdminReadSettings(creative.ReadAdminSettings(settings))
-	result.ApplyModerationAdminReadSettings(moderation.ReadAdminSettings(settings))
-	result.ApplyRoutingAdminReadSettings(routing.ReadAdminSettings(settings))
-	result.ApplyPromotionAdminReadSettings(promotion.ReadAdminSettings(settings))
+	result.ApplyCreativeAdminSettings(*creative.ReadAdminSettings(settings))
+	result.ApplyModerationAdminSettings(*moderation.ReadAdminSettings(settings))
+	result.ApplyRoutingAdminSettings(*routing.ReadAdminSettings(settings))
+	result.ApplyPromotionAdminSettings(*promotion.ReadAdminSettings(settings))
 	result.ApplyNotificationAdminReadSettings(notification.ReadAdminSettings(settings))
-	result.ApplySiteAdminReadSettings(site.ReadAdminSettings(settings))
+	result.ApplySiteAdminSettings(*site.ReadAdminSettings(settings))
 	result.ApplyIdentityAdminReadSettings(options.OAuth.ReadAdminSettings(settings, options.DefaultConcurrency))
 
 	result.ApplySchedulerAdminReadSettings(scheduler.ReadAdminSettings(settings, options.Scheduler))
@@ -146,19 +146,18 @@ func (s *Snapshot) ApplyAuditAdminReadSettings(value *audit.AdminReadSettings) {
 	s.AuditLogRetentionDays = value.AuditLogRetentionDays
 }
 
-// ApplyCreativeAdminReadSettings transfers Creative access, worker count, and
-// model selections from a nonnil read result. The model slice and its nested
-// operation lists remain the same references used by that result until callers
-// choose a separate copy.
-func (s *Snapshot) ApplyCreativeAdminReadSettings(value *creative.AdminReadSettings) {
+// ApplyCreativeAdminSettings transfers Creative access, worker count, and
+// model selections into the Snapshot. The model slice and its nested operation
+// lists remain shared with value until callers choose a separate copy.
+func (s *Snapshot) ApplyCreativeAdminSettings(value creative.AdminSettings) {
 	s.CreativeEnabled = value.CreativeEnabled
 	s.CreativeModelSettings = value.CreativeModelSettings
 	s.CreativeWorkerCount = value.CreativeWorkerCount
 }
 
-// ApplyModerationAdminReadSettings assigns parsed risk-center and session-blocking
+// ApplyModerationAdminSettings assigns parsed risk-center and session-blocking
 // controls to the Snapshot.
-func (s *Snapshot) ApplyModerationAdminReadSettings(value *moderation.AdminReadSettings) {
+func (s *Snapshot) ApplyModerationAdminSettings(value moderation.AdminSettings) {
 	s.CyberSessionBlockEnabled = value.CyberSessionBlockEnabled
 	s.CyberSessionBlockTTLSeconds = value.CyberSessionBlockTTLSeconds
 	s.RiskControlEnabled = value.RiskControlEnabled
@@ -197,9 +196,9 @@ func (s *Snapshot) ApplyPaymentAdminReadSettings(value *payment.AdminReadSetting
 	s.PaymentVisibleMethodWxpaySource = value.PaymentVisibleMethodWxpaySource
 }
 
-// ApplyPromotionAdminReadSettings assigns invitation, promo, and rebate controls
-// from the promotion read result.
-func (s *Snapshot) ApplyPromotionAdminReadSettings(value *promotion.AdminReadSettings) {
+// ApplyPromotionAdminSettings assigns invitation, promo, and rebate controls
+// from a promotion settings value.
+func (s *Snapshot) ApplyPromotionAdminSettings(value promotion.AdminSettings) {
 	s.AdminRechargeRebateEnabled = value.AdminRechargeRebateEnabled
 	s.AffiliateEnabled = value.AffiliateEnabled
 	s.AffiliateRebateDurationDays = value.AffiliateRebateDurationDays
@@ -210,11 +209,11 @@ func (s *Snapshot) ApplyPromotionAdminReadSettings(value *promotion.AdminReadSet
 	s.PromoCodeEnabled = value.PromoCodeEnabled
 }
 
-// ApplyProviderAdminReadSettings transfers provider notification recipients and
-// auto-pause thresholds from a nonnil read result. The recipient slice and
-// threshold map remain shared with that result; later response and preparation
-// helpers choose their own conversions.
-func (s *Snapshot) ApplyProviderAdminReadSettings(value *provider.AdminReadSettings) {
+// ApplyProviderAdminSettings transfers provider notification recipients and
+// auto-pause thresholds into the Snapshot. The recipient slice and threshold
+// map remain shared with value; later response and preparation helpers choose
+// their own conversions.
+func (s *Snapshot) ApplyProviderAdminSettings(value provider.AdminSettings) {
 	s.ProviderQuotaNotifyEmails = value.ProviderQuotaNotifyEmails
 	s.ProviderQuotaNotifyEnabled = value.ProviderQuotaNotifyEnabled
 	s.ProviderSchedulingThresholds = value.ProviderSchedulingThresholds

@@ -167,11 +167,16 @@ func (s *OpenAIWebSocketExecutor) openAIWSSessionPreemptionCache() session.OpenA
 }
 
 // wsPreemption returns gateway ownership operations bound to this executor's
-// registry, optional remote cache and session state. The receiver is required;
-// RedisTimeout supplies context deadlines to shared-cache calls, whose socket
-// timeouts remain owned by the cache client.
+// registry, optional remote cache, and session state. The receiver is required;
+// nil s.State leaves Preemption.State untyped nil, and RedisTimeout supplies
+// context deadlines to shared-cache calls whose socket timeouts remain owned by
+// the cache client.
 func (s *OpenAIWebSocketExecutor) wsPreemption() *gatewayws.Preemption {
-	return &gatewayws.Preemption{Registry: &s.openaiWSSessionPreemptions.PreemptRegistry, Cache: s.openAIWSSessionPreemptionCache(), State: s.State, RedisTimeout: session.StateStoreRedisTimeout}
+	var state gatewayws.PreemptState
+	if s.State != nil {
+		state = s.State
+	}
+	return &gatewayws.Preemption{Registry: &s.openaiWSSessionPreemptions.PreemptRegistry, Cache: s.openAIWSSessionPreemptionCache(), State: state, RedisTimeout: session.StateStoreRedisTimeout}
 }
 
 // isOpenAIWSSessionPreempted reports whether the context's cancellation cause

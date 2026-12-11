@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createSettingsForm } from '../settingsState'
-import { buildGatewaySettingsPayload } from '../gatewaySettingsPayload'
-import { createGatewaySettingsValidation } from '../gatewaySettingsValidation'
+import {
+  buildGatewaySettingsPayload,
+  createGatewaySettingsValidation,
+} from '../gatewaySettingsPayload'
 
 const showErrorMock = vi.fn()
 

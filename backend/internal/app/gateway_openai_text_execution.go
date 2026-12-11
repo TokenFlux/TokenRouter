@@ -84,7 +84,7 @@ func provideOpenAIImageBridgePolicy(cfg *config.Config) *gatewayadapter.Response
 
 // provideOpenAIEncryptedLineage binds shared session state and the selection
 // TTL reader.
-func provideOpenAIEncryptedLineage(state session.OpenAIWSStateStore, choices *selection.Compatible) *gatewayhttp.OpenAIEncryptedLineage {
+func provideOpenAIEncryptedLineage(state *session.OpenAIWSStateStore, choices *selection.Compatible) *gatewayhttp.OpenAIEncryptedLineage {
 	return &gatewayhttp.OpenAIEncryptedLineage{Store: state, TTL: choices.SessionStickyTTL}
 }
 
