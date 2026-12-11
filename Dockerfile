@@ -5,7 +5,7 @@
 # backup and restore.
 
 ARG NODE_IMAGE=node:26.12.1-alpine
-ARG GOLANG_IMAGE=golang:1.27.4-alpine
+ARG GOLANG_IMAGE=golang:1.27.5-alpine
 ARG ALPINE_IMAGE=alpine:3.21
 ARG POSTGRES_IMAGE=postgres:18-alpine
 ARG GOPROXY=https://goproxy.cn,direct

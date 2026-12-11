@@ -386,7 +386,7 @@ func (s *MCPOAuthStore) PutSession(ctx context.Context, session *identity.MCPOAu
 //
 // Within an exchange, the application advisory lock precedes the family lock for
 // both old and current refresh signatures. The final read observes earlier
-// committed rotation or revocation before Fosite can consume the credential.
+// committed rotation or revocation before the protocol handler consumes the credential.
 // Application-wide revocation uses the same ordering, preventing a refresh from
 // inserting a new credential after the revocation update has scanned its family.
 func (s *MCPOAuthStore) GetSession(ctx context.Context, kind, signature string) (*identity.MCPOAuthSession, error) {

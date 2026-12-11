@@ -822,7 +822,7 @@ func TestOAuthCleanupPreservesConcurrentRefreshReplay(t *testing.T) {
 	oldRefresh := oauthString(t, pair, "refresh_token")
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	// Shorten SQL and Fosite deadlines together so an admitted refresh crosses expiration
+	// Shorten SQL and session payload deadlines together so an admitted refresh crosses expiration
 	// while the production transaction still holds its grant and family locks.
 	deadline := time.Now().Add(2 * time.Second)
 	_, err := f.db.Exec(`UPDATE mcp_oauth_sessions SET expires_at=$1, payload=jsonb_set(payload,'{session,expires_at,refresh_token}',to_jsonb($1::timestamptz))`, deadline)

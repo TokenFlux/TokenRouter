@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ory/fosite"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
 
@@ -30,7 +29,7 @@ type oauthFrontendFixture struct {
 	err error  // Injected settings read failure.
 }
 
-// revocationRepository injects transaction and storage failures into the real Fosite handlers.
+// revocationRepository injects transaction and storage failures into the OAuth handlers.
 type revocationRepository struct {
 	identity.MCPOAuthRepository                           // unused persistence fixture methods
 	client                      *identity.MCPOAuthClient  // authenticated fixture client registration
@@ -42,7 +41,7 @@ type revocationRepository struct {
 
 // TestOAuthMalformedAuthorizationReturnsLocalError covers invalid encoding and
 // duplicate parameters before request parsing. Each response is an OAuth 400
-// without a redirect, and the error writer must not panic on an absent requester.
+// without a redirect, and the error writer must not panic on an absent callback.
 func TestOAuthMalformedAuthorizationReturnsLocalError(t *testing.T) {
 	root := NewMCPOAuthServer(nil, nil, &oauthFrontendFixture{url: "https://gateway.example"}, bytes.Repeat([]byte{3}, 32))
 	server, err := root.Current(t.Context())
@@ -67,7 +66,7 @@ func TestOAuthForeignCredentialsFailBeforeStorage(t *testing.T) {
 	root := NewMCPOAuthServer(nil, nil, &oauthFrontendFixture{url: "https://gateway.example"}, bytes.Repeat([]byte{3}, 32))
 	server, err := root.Current(t.Context())
 	require.NoError(t, err)
-	for _, credential := range []string{"panel.jwt.signature", "refresh-token", "ory_at_" + strings.Repeat("x", 513)} {
+	for _, credential := range []string{"panel.jwt.signature", "refresh-token", "ory_at_" + strings.Repeat("x", 513), "ory_at_forged.invalid"} {
 		var err error
 		require.NotPanics(t, func() { _, err = server.Authenticate(t.Context(), credential) })
 		require.Error(t, err)
@@ -81,9 +80,9 @@ func (s *oauthFrontendFixture) FrontendURL(context.Context) (string, error) {
 
 // TestOAuthRevocationStorageFailures exercises failures before, within, and after the
 // revocation callback. OAuth 503 responses preserve retryability and failed transactions
-// never publish success, including when alternate-kind discovery succeeds after failure.
+// never publish success, including when alternate-kind discovery would otherwise succeed.
 func TestOAuthRevocationStorageFailures(t *testing.T) {
-	for _, stage := range []string{"begin", "client", "refresh", "access", "decode", "revoke_first", "revoke_second", "commit"} {
+	for _, stage := range []string{"begin", "client", "refresh", "access", "decode", "revoke", "commit"} {
 		t.Run(stage, func(t *testing.T) {
 			repo, server := newRevocationFixture(t)
 			repo.fail = stage
@@ -113,7 +112,7 @@ func TestOAuthRevocationOwnershipAndClientAuthentication(t *testing.T) {
 	for _, scenario := range []string{"active", "inactive", "expired", "unknown", "other_client", "foreign_issuer", "foreign_resource", "unknown_client", "missing_secret", "wrong_secret", "valid_secret"} {
 		t.Run(scenario, func(t *testing.T) {
 			repo, server := newRevocationFixture(t)
-			expectedStatus, expectedWrites := http.StatusOK, 2
+			expectedStatus, expectedWrites := http.StatusOK, 1
 			clientID := "client"
 			switch scenario {
 			case "inactive":
@@ -169,11 +168,32 @@ func TestOAuthRevocationOwnershipAndClientAuthentication(t *testing.T) {
 // admission, making ownership-only behavior independent from a permissive account fixture.
 func newRevocationFixture(t *testing.T) (*revocationRepository, *MCPOAuthServer) {
 	t.Helper()
-	client := &identity.MCPOAuthClient{ID: "client", AuthMethod: "none", GrantTypes: []string{"authorization_code", "refresh_token"}}
-	request := &fosite.Request{ID: "family", Client: &fosite.DefaultClient{ID: "client"}, Session: &oauthSession{GrantID: 1, Issuer: "https://gateway.example", Resource: "https://gateway.example/mcp"}}
+	client := &identity.MCPOAuthClient{
+		ID:         "client",
+		AuthMethod: "none",
+		GrantTypes: []string{"authorization_code", "refresh_token"},
+	}
+	request := &oauthStoredRequest{
+		ID:     "family",
+		Client: oauthClientRef{ID: "client"},
+		Session: oauthSession{
+			GrantID:  1,
+			Issuer:   "https://gateway.example",
+			Resource: "https://gateway.example/mcp",
+		},
+	}
 	payload, err := json.Marshal(request)
 	require.NoError(t, err)
-	repo := &revocationRepository{client: client, record: &identity.MCPOAuthSession{GrantID: 1, FamilyID: "family", Payload: payload, Active: true, ExpiresAt: time.Now().Add(time.Hour)}}
+	repo := &revocationRepository{
+		client: client,
+		record: &identity.MCPOAuthSession{
+			GrantID:   1,
+			FamilyID:  "family",
+			Payload:   payload,
+			Active:    true,
+			ExpiresAt: time.Now().Add(time.Hour),
+		},
+	}
 	root := NewMCPOAuthServer(repo, nil, &oauthFrontendFixture{url: "https://gateway.example"}, bytes.Repeat([]byte{3}, 32))
 	server, err := root.Current(t.Context())
 	require.NoError(t, err)
@@ -231,10 +251,10 @@ func (r *revocationRepository) GetSession(_ context.Context, kind, _ string) (*i
 	return r.record, nil
 }
 
-// RevokeFamily counts family writes and fails the selected invalidation attempt.
+// RevokeFamily counts family writes and fails when revocation persistence is injected to fail.
 func (r *revocationRepository) RevokeFamily(context.Context, string) error {
 	r.writes++
-	if r.fail == "revoke_first" && r.writes == 1 || r.fail == "revoke_second" && r.writes == 2 {
+	if r.fail == "revoke" {
 		return errors.New("revocation storage unavailable")
 	}
 	return nil

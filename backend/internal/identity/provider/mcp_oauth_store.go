@@ -2,289 +2,358 @@ package provider
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha512"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"maps"
+	"net"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
 	"time"
-
-	"github.com/ory/fosite"
 
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 )
 
-// mcp_oauth_store.go adapts sanitized Fosite requests to OAuth persistence.
-// Credential records retain the stable application grant and family identity;
-// raw credentials, PKCE verifiers, and confidential client secrets are excluded.
-// Loading reconstructs the concrete session before Fosite performs expiration,
-// signature, redirect, and PKCE validation. Current application permissions are
-// checked separately from the protocol's granted scopes and audience. Client revocation
-// reads ownership without requiring current grant or administrator admission.
+// mcp_oauth_store.go implements HMAC credential signing, redirect matching, and
+// sanitized session persistence for MCP OAuth 2.1 exchanges. Issued authorization
+// codes, access tokens, and refresh tokens retain the existing prefixed
+// HMAC-SHA512/256 wire format and JSON payload structure so active database
+// sessions remain valid across upgrades without migrating stored credential rows.
 //
-// Replay errors must commit family revocation even though no token is issued.
-// The request-local outcome marks that exceptional transaction result. Other
-// protocol failures roll back consumed codes, PKCE state, and partially created
-// tokens together, so a failed validation cannot publish reusable credentials.
+// Credential records bind each opaque signature to a stable application grant and
+// rotating family while omitting raw tokens, PKCE verifiers, and client secrets.
+// Exchange lookups require active deadlines, matching origin and audience values,
+// and live administrator admission, whereas client revocation loads ownership
+// directly so disabled grants or demoted owners can still invalidate credentials.
 
-// oauthExchangeKey carries request-local exchange metadata into Fosite storage calls.
-type oauthExchangeKey struct{}
+const (
+	// Credential prefixes and lifespans bound token validity while preserving
+	// wire compatibility with previously issued HMAC-SHA512/256 OAuth handles.
+	oauthCodePrefix    = "ory_ac_"
+	oauthAccessPrefix  = "ory_at_"
+	oauthRefreshPrefix = "ory_rt_"
+	oauthCodeTTL       = 5 * time.Minute
+	oauthAccessTTL     = 15 * time.Minute
+	oauthRefreshTTL    = 30 * 24 * time.Hour
 
-// oauthExchange records client binding and the decision to commit replay revocation.
-type oauthExchange struct {
-	clientID string // authenticated request client identifier
-	replay   bool   // commit detected replay revocation
+	// Session payload expiry keys match the persisted JSON map entries used by
+	// authorization codes, access tokens, and rotating refresh credentials.
+	oauthExpireCode    = "authorize_code"
+	oauthExpireAccess  = "access_token"
+	oauthExpireRefresh = "refresh_token"
+
+	// Entropy and PKCE bounds enforce RFC 6819 state minimums and RFC 7636 verifier lengths.
+	oauthMinStateLength    = 8
+	oauthMinVerifierLength = 43
+	oauthMaxVerifierLength = 128
+)
+
+// oauthProtocolError carries an RFC 6749 error code, HTTP status, and storage failure flag.
+type oauthProtocolError struct {
+	status  int    // HTTP status returned by direct JSON error responses
+	code    string // RFC 6749 error field sent in JSON or callback queries
+	storage bool   // marks persistence failures that prevent retry-unsafe success
 }
 
-// oauthRevocationKey identifies ownership-only reads during a client revocation request.
-type oauthRevocationKey struct{}
-
-// oauthRevocation retains failures that Fosite can suppress during credential discovery.
-type oauthRevocation struct {
-	err error // first failed revocation storage operation
+// oauthClientRef records the owning client identifier inside sanitized session payloads.
+type oauthClientRef struct {
+	ID string `json:"id"` // exact registered or discovered client identifier
 }
 
-// oauthSession binds Fosite expiration data to one canonical application grant.
+// oauthSession binds protocol expiration timestamps to one canonical application grant.
 type oauthSession struct {
-	fosite.DefaultSession        // OAuth subject and expiry values
-	GrantID               int64  `json:"grant_id"` // stable application grant identifier
-	Issuer                string `json:"issuer"`   // original exact issuer identifier
-	Resource              string `json:"resource"` // original canonical protected resource
+	ExpiresAt map[string]time.Time `json:"expires_at"`         // per-credential-kind expiration timestamps
+	Username  string               `json:"username,omitempty"` // optional legacy session username field
+	Subject   string               `json:"subject"`            // decimal administrator account identifier
+	GrantID   int64                `json:"grant_id"`           // stable application grant identifier
+	Issuer    string               `json:"issuer"`             // exact frontend origin at issuance
+	Resource  string               `json:"resource"`           // canonical protected MCP endpoint
 }
 
-// oauthStore connects Fosite's credential operations with the owning OAuth service.
-type oauthStore struct {
-	server *MCPOAuthServer // immutable OAuth service reference
+// oauthStoredRequest persists sanitized OAuth exchange parameters and grant bindings.
+type oauthStoredRequest struct {
+	ID                string         `json:"id"`                // shared credential family identifier
+	RequestedAt       time.Time      `json:"requestedAt"`       // UTC timestamp when exchange state was created
+	Client            oauthClientRef `json:"client"`            // owning OAuth client identifier wrapper
+	RequestedScope    []string       `json:"scopes"`            // requested OAuth scope tokens
+	GrantedScope      []string       `json:"grantedScopes"`     // granted OAuth scope tokens
+	Form              url.Values     `json:"form"`              // sanitized request parameters needed for verification
+	Session           oauthSession   `json:"session"`           // application grant and audience bindings
+	RequestedAudience []string       `json:"requestedAudience"` // requested protected resource identifiers
+	GrantedAudience   []string       `json:"grantedAudience"`   // granted protected resource identifiers
 }
 
-// Clone copies session maps before refresh changes expiration or granted claims.
-func (s *oauthSession) Clone() fosite.Session {
-	cloned := *s
-	cloned.ExpiresAt = maps.Clone(s.ExpiresAt)
-	cloned.Extra = maps.Clone(s.Extra)
-	return &cloned
+// oauthLoadedSession pairs a persisted session record with its decoded protocol state.
+type oauthLoadedSession struct {
+	record  *identity.MCPOAuthSession // raw database session row
+	request *oauthStoredRequest       // validated deserialized protocol payload
+	replay  bool                      // true when an owned code or refresh token was already consumed
 }
 
-// GetClient resolves validated metadata and returns Fosite's client authentication representation.
-// During revocation, unavailable metadata is also recorded on the request so an
-// authentication failure cannot hide an unavailable client store from the response.
-func (s *oauthStore) GetClient(ctx context.Context, id string) (fosite.Client, error) {
-	client, err := s.server.client(ctx, id)
-	if err != nil {
-		if revocation, ok := ctx.Value(oauthRevocationKey{}).(*oauthRevocation); ok && !errors.Is(err, identity.ErrMCPTokenNotFound) {
-			revocation.err = err
+// Error returns the RFC 6749 error code carried by this protocol failure.
+func (e *oauthProtocolError) Error() string {
+	return e.code
+}
+
+// newOAuthError constructs a client-visible RFC 6749 protocol failure with its HTTP status.
+func newOAuthError(status int, code string) *oauthProtocolError {
+	return &oauthProtocolError{
+		status: status,
+		code:   code,
+	}
+}
+
+// newOAuthStorageError marks a repository failure so callers can distinguish unavailable storage from invalid grants.
+func newOAuthStorageError(status int, code string) *oauthProtocolError {
+	return &oauthProtocolError{
+		status:  status,
+		code:    code,
+		storage: true,
+	}
+}
+
+// generateCredential creates a prefixed 32-byte random token signed with HMAC-SHA512/256.
+// The returned signature is the base64url digest stored in persistence, while the
+// full token combines prefix, random key, and signature for the OAuth client.
+func (s *MCPOAuthServer) generateCredential(prefix string) (string, string, error) {
+	if len(s.secret) < 32 {
+		return "", "", errors.New("OAuth signing secret is shorter than 32 bytes")
+	}
+	rawKey := make([]byte, 32)
+	if _, err := rand.Read(rawKey); err != nil {
+		return "", "", err
+	}
+	mac := hmac.New(sha512.New512_256, s.secret[:32])
+	_, _ = mac.Write(rawKey)
+	signature := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	encodedKey := base64.RawURLEncoding.EncodeToString(rawKey)
+	return prefix + encodedKey + "." + signature, signature, nil
+}
+
+// verifyCredentialHMAC checks that token carries prefix and a valid HMAC-SHA512/256 signature.
+// Callers supply the expected credential prefix so refresh handles cannot pass access checks;
+// malformed encodings, short keys, or mismatched digests return false in constant time.
+func (s *MCPOAuthServer) verifyCredentialHMAC(prefix, token string) bool {
+	if len(s.secret) < 32 {
+		return false
+	}
+	trimmed, ok := strings.CutPrefix(token, prefix)
+	if !ok {
+		return false
+	}
+	encodedKey, encodedSig, ok := strings.Cut(trimmed, ".")
+	if !ok || encodedKey == "" || encodedSig == "" || strings.Contains(encodedSig, ".") {
+		return false
+	}
+	rawKey, keyErr := base64.RawURLEncoding.DecodeString(encodedKey)
+	rawSig, sigErr := base64.RawURLEncoding.DecodeString(encodedSig)
+	if keyErr != nil || sigErr != nil || len(rawKey) < 32 {
+		return false
+	}
+	mac := hmac.New(sha512.New512_256, s.secret[:32])
+	_, _ = mac.Write(rawKey)
+	return hmac.Equal(mac.Sum(nil), rawSig)
+}
+
+// credentialSignature extracts the trailing signature segment from a two-part dotted token handle.
+func credentialSignature(token string) string {
+	left, right, ok := strings.Cut(token, ".")
+	if !ok || left == "" || right == "" || strings.Contains(right, ".") {
+		return ""
+	}
+	return right
+}
+
+// saveSession serializes sanitized request metadata and writes an active credential row.
+// Raw tokens, secrets, and verifiers are stripped from Form before JSON encoding so
+// database snapshots never contain replayable bearer values or confidential secrets.
+func (s *MCPOAuthServer) saveSession(ctx context.Context, kind, signature string, stored *oauthStoredRequest, expiresAt time.Time) error {
+	allowedKeys := []string{"grant_type", "response_type", "scope", "client_id"}
+	if kind == "code" {
+		allowedKeys = append(allowedKeys, "redirect_uri", "code_challenge", "code_challenge_method")
+	}
+	sanitizedForm := url.Values{}
+	for _, key := range allowedKeys {
+		if values, exists := stored.Form[key]; exists {
+			sanitizedForm[key] = slices.Clone(values)
 		}
-		return nil, fosite.ErrInvalidClient
 	}
-	return &fosite.DefaultOpenIDConnectClient{DefaultClient: &fosite.DefaultClient{
-		ID:            client.ID,
-		Secret:        client.SecretHash,
-		RedirectURIs:  client.RedirectURIs,
-		GrantTypes:    client.GrantTypes,
-		ResponseTypes: []string{"code"},
-		Scopes: []string{
-			"mcp",
-			"offline_access",
-		},
-		Audience: []string{s.server.Resource()},
-		Public:   client.AuthMethod == "none",
-	}, TokenEndpointAuthMethod: client.AuthMethod}, nil
-}
-
-// ClientAssertionJWTValid rejects unsupported client assertion authentication before accepting state.
-func (s *oauthStore) ClientAssertionJWTValid(context.Context, string) error {
-	return fosite.ErrInvalidClient
-}
-
-// SetClientAssertionJWT rejects assertion persistence because JWT client authentication is disabled.
-func (s *oauthStore) SetClientAssertionJWT(context.Context, string, time.Time) error {
-	return fosite.ErrInvalidClient
-}
-
-// save removes sensitive form members before serializing protocol request state.
-// The session type is owned by this service. Each credential's expiry is persisted
-// while family cleanup retains older consumed records for replay detection.
-//
-// The request keeps its redirect and PKCE challenge for subsequent verification,
-// while raw codes, refresh tokens, client secrets, and verifiers are excluded.
-// Only the client identifier is stored in the serialized client value; loading
-// resolves current registration metadata instead of restoring authentication keys
-// or stale client policy from an earlier exchange.
-func (s *oauthStore) save(ctx context.Context, kind, signature string, request fosite.Requester) error {
-	session, ok := request.GetSession().(*oauthSession)
-	if !ok {
-		return fosite.ErrServerError
-	}
-	clean, ok := request.Sanitize([]string{"redirect_uri", "code_challenge", "code_challenge_method"}).(*fosite.Request)
-	if !ok {
-		return fosite.ErrServerError
-	}
-	clean.Client = &fosite.DefaultClient{ID: request.GetClient().GetID()}
-	payload, err := json.Marshal(clean)
+	clean := *stored
+	clean.Client = oauthClientRef{ID: stored.Client.ID}
+	clean.Form = sanitizedForm
+	payload, err := json.Marshal(&clean)
 	if err != nil {
 		return err
 	}
-	tokenType := fosite.AccessToken
-	if kind == "refresh" {
-		tokenType = fosite.RefreshToken
-	}
-	if kind == "code" || kind == "pkce" {
-		tokenType = fosite.AuthorizeCode
-	}
-	return s.server.repo.PutSession(ctx, &identity.MCPOAuthSession{
+	return s.repo.PutSession(ctx, &identity.MCPOAuthSession{
 		Kind:      kind,
 		Signature: signature,
-		FamilyID:  request.GetID(),
-		GrantID:   session.GrantID,
+		FamilyID:  clean.ID,
+		GrantID:   clean.Session.GrantID,
 		Payload:   payload,
-		ExpiresAt: session.GetExpiresAt(tokenType),
+		ExpiresAt: expiresAt,
 		Active:    true,
 	})
 }
 
-// load reconstructs a credential request and checks its client, issuer, and grant.
-// Storage acquires the application and family locks during an exchange before
-// returning current state. The concrete session is restored before Fosite verifies
-// its signature, expiration, redirect, and PKCE requirements.
+// loadSession reads a stored credential record and enforces issuer, resource, and ownership bindings.
+// During token exchanges and introspection, active status, expiration deadlines, and
+// live administrator grant eligibility are checked; consumed code or refresh rows
+// owned by the authenticated client return replay=true so callers can revoke the family.
 //
-// Inactive code and refresh records return the original requester with Fosite's
-// replay error so revocation can identify the complete family. Other inactive
-// records are unavailable. Active records require an unexpired deadline and a
-// currently authorized administrator, then resolve current client metadata. Revocation
-// retains only the stored ownership checks so disabled grants and inactive owners
-// can still remove credentials, including expired or previously consumed tokens.
-func (s *oauthStore) load(ctx context.Context, kind, signature string) (_ fosite.Requester, loadErr error) {
-	revocation, _ := ctx.Value(oauthRevocationKey{}).(*oauthRevocation)
-	defer func() {
-		// Fosite may recover from one token-kind lookup by trying the other kind.
-		// A persistence failure must still abort the transaction even if that fallback succeeds.
-		if revocation != nil && loadErr != nil && !errors.Is(loadErr, fosite.ErrNotFound) && revocation.err == nil {
-			revocation.err = loadErr
-		}
-	}()
-	record, err := s.server.repo.GetSession(ctx, kind, signature)
+// When revocation is true, grant and account eligibility checks are skipped after
+// verifying issuer, resource, and payload integrity, allowing clients to revoke
+// expired or consumed credentials even while their grant or owner is disabled.
+func (s *MCPOAuthServer) loadSession(ctx context.Context, kind, signature, clientID string, revocation bool) (*oauthLoadedSession, *oauthProtocolError) {
+	record, err := s.repo.GetSession(ctx, kind, signature)
 	if errors.Is(err, identity.ErrMCPTokenNotFound) {
-		return nil, fosite.ErrNotFound
+		return nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, newOAuthStorageError(http.StatusInternalServerError, "server_error")
 	}
-	request := &fosite.Request{Client: &fosite.DefaultClient{}, Session: &oauthSession{}}
-	if err := json.Unmarshal(record.Payload, request); err != nil {
-		return nil, err
+	stored := new(oauthStoredRequest)
+	if err := json.Unmarshal(record.Payload, stored); err != nil {
+		return nil, newOAuthStorageError(http.StatusInternalServerError, "server_error")
 	}
-	session, ok := request.Session.(*oauthSession)
-	if !ok || session == nil || request.Client == nil || session.GrantID != record.GrantID || request.ID != record.FamilyID {
-		return nil, fosite.ErrNotFound
+	if stored.Client.ID == "" || stored.Session.GrantID != record.GrantID || stored.ID != record.FamilyID {
+		return nil, newOAuthStorageError(http.StatusInternalServerError, "server_error")
 	}
-	exchange, _ := ctx.Value(oauthExchangeKey{}).(*oauthExchange)
-	if session.Issuer != s.server.issuer || session.Resource != s.server.Resource() || exchange != nil && exchange.clientID != request.Client.GetID() {
-		return nil, fosite.ErrNotFound
+	if stored.Session.Issuer != s.issuer || stored.Session.Resource != s.Resource() {
+		return nil, nil
 	}
-	if revocation != nil {
-		return request, nil
+	if clientID != "" && stored.Client.ID != clientID {
+		return nil, nil
+	}
+	if revocation {
+		return &oauthLoadedSession{
+			record:  record,
+			request: stored,
+		}, nil
 	}
 	if !record.Active {
-		if kind == "refresh" || kind == "code" {
-			if exchange != nil {
-				exchange.replay = true
-			}
-			if kind == "code" {
-				return request, fosite.ErrInvalidatedAuthorizeCode
-			}
-			return request, fosite.ErrInactiveToken
+		if kind == "code" || kind == "refresh" {
+			return &oauthLoadedSession{
+				record:  record,
+				request: stored,
+				replay:  true,
+			}, nil
 		}
-		return nil, fosite.ErrNotFound
+		return nil, nil
 	}
-	if !time.Now().Before(record.ExpiresAt) {
-		return nil, fosite.ErrNotFound
+	now := time.Now().UTC()
+	if !now.Before(record.ExpiresAt) {
+		return nil, nil
 	}
-	if _, err := s.server.AuthorizeGrant(ctx, record.GrantID); err != nil {
-		return nil, fosite.ErrNotFound
+	if exp, ok := stored.Session.ExpiresAt[sessionExpiryKey(kind)]; ok && !exp.IsZero() && !now.Before(exp) {
+		return nil, nil
 	}
-	client, err := s.GetClient(ctx, request.Client.GetID())
-	if err != nil {
-		return nil, err
+	if _, err := s.AuthorizeGrant(ctx, record.GrantID); err != nil {
+		return nil, nil
 	}
-	request.Client = client
-	return request, nil
+	return &oauthLoadedSession{
+		record:  record,
+		request: stored,
+	}, nil
 }
 
-// CreateAuthorizeCodeSession persists a sanitized code request under its irreversible signature.
-func (s *oauthStore) CreateAuthorizeCodeSession(ctx context.Context, signature string, request fosite.Requester) error {
-	return s.save(ctx, "code", signature, request)
+// sessionExpiryKey maps a database session kind to its serialized ExpiresAt map key.
+func sessionExpiryKey(kind string) string {
+	switch kind {
+	case "code":
+		return oauthExpireCode
+	case "refresh":
+		return oauthExpireRefresh
+	default:
+		return oauthExpireAccess
+	}
 }
 
-// GetAuthorizeCodeSession reconstructs the stored code request after current authorization checks.
-func (s *oauthStore) GetAuthorizeCodeSession(ctx context.Context, signature string, _ fosite.Session) (fosite.Requester, error) {
-	return s.load(ctx, "code", signature)
+// matchRedirectURI resolves an authorization request's callback against registered client URIs.
+// Clients with a single registered URI may omit redirect_uri; explicit loopback HTTP
+// IP callbacks allow dynamic ports under RFC 8252 while all other URIs match verbatim.
+func matchRedirectURI(rawRedirect string, registered []string) (*url.URL, bool) {
+	if rawRedirect == "" {
+		if len(registered) != 1 {
+			return nil, false
+		}
+		parsed, err := url.Parse(registered[0])
+		if err != nil || !validRedirectURI(parsed) {
+			return nil, false
+		}
+		return parsed, true
+	}
+	requested, err := url.Parse(rawRedirect)
+	if err != nil || !validRedirectURI(requested) {
+		return nil, false
+	}
+	for _, candidate := range registered {
+		if candidate == rawRedirect {
+			return requested, true
+		}
+		// RFC 8252 Section 7.3 allows native desktop clients on loopback IP
+		// literals to bind an ephemeral port without re-registering each run.
+		if matchesLoopbackRedirect(requested, candidate) {
+			return requested, true
+		}
+	}
+	return nil, false
 }
 
-// InvalidateAuthorizeCodeSession retains the code record while marking its credential inactive.
-func (s *oauthStore) InvalidateAuthorizeCodeSession(ctx context.Context, signature string) error {
-	return s.server.repo.InvalidateSession(ctx, "code", signature)
+// matchesLoopbackRedirect reports whether requested matches candidate on an IPv4 or IPv6 loopback literal ignoring port.
+func matchesLoopbackRedirect(requested *url.URL, candidate string) bool {
+	registered, err := url.Parse(candidate)
+	if err != nil || requested.Scheme != "http" || registered.Scheme != "http" {
+		return false
+	}
+	ip := net.ParseIP(requested.Hostname())
+	if ip == nil || !ip.IsLoopback() {
+		return false
+	}
+	return registered.Hostname() == requested.Hostname() &&
+		registered.Path == requested.Path &&
+		registered.RawQuery == requested.RawQuery
 }
 
-// CreateAccessTokenSession persists a sanitized access request under its irreversible signature.
-func (s *oauthStore) CreateAccessTokenSession(ctx context.Context, signature string, request fosite.Requester) error {
-	return s.save(ctx, "access", signature, request)
+// validRedirectURI enforces HTTPS or loopback HTTP absolute callback addresses without fragments or credentials.
+func validRedirectURI(target *url.URL) bool {
+	if target == nil || target.Host == "" || target.User != nil || target.Fragment != "" || strings.Contains(target.Host, "*") {
+		return false
+	}
+	host := target.Hostname()
+	ip := net.ParseIP(host)
+	loopback := host == "localhost" || strings.HasSuffix(host, ".localhost") || (ip != nil && ip.IsLoopback())
+	return target.Scheme == "https" || (target.Scheme == "http" && loopback)
 }
 
-// GetAccessTokenSession reconstructs access ownership for revocation or validates current admission.
-// Only requests carrying the private revocation context bypass grant and account
-// admission; introspection retains the active credential and current administrator checks.
-func (s *oauthStore) GetAccessTokenSession(ctx context.Context, signature string, _ fosite.Session) (fosite.Requester, error) {
-	return s.load(ctx, "access", signature)
+// validPKCEVerifier checks RFC 7636 length and unreserved ASCII character rules for a code_verifier.
+func validPKCEVerifier(verifier string) bool {
+	if len(verifier) < oauthMinVerifierLength || len(verifier) > oauthMaxVerifierLength {
+		return false
+	}
+	for i := range len(verifier) {
+		ch := verifier[i]
+		alpha := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+		digit := ch >= '0' && ch <= '9'
+		symbol := ch == '-' || ch == '.' || ch == '_' || ch == '~'
+		if !alpha && !digit && !symbol {
+			return false
+		}
+	}
+	return true
 }
 
-// DeleteAccessTokenSession retains the access record while marking its credential inactive.
-func (s *oauthStore) DeleteAccessTokenSession(ctx context.Context, signature string) error {
-	return s.server.repo.InvalidateSession(ctx, "access", signature)
-}
-
-// CreateRefreshTokenSession persists a sanitized refresh request under its irreversible signature.
-func (s *oauthStore) CreateRefreshTokenSession(ctx context.Context, signature string, accessSignature string, request fosite.Requester) error {
-	return s.save(ctx, "refresh", signature, request)
-}
-
-// GetRefreshTokenSession reconstructs refresh ownership for revocation or validates current admission.
-// Token exchanges retain active grant and administrator checks, plus consumed-token
-// replay detection; the private revocation context permits ownership-only credential reads.
-func (s *oauthStore) GetRefreshTokenSession(ctx context.Context, signature string, _ fosite.Session) (fosite.Requester, error) {
-	return s.load(ctx, "refresh", signature)
-}
-
-// DeleteRefreshTokenSession retains the refresh record while marking its credential inactive.
-func (s *oauthStore) DeleteRefreshTokenSession(ctx context.Context, signature string) error {
-	return s.server.repo.InvalidateSession(ctx, "refresh", signature)
-}
-
-// CreatePKCERequestSession persists a sanitized pkce request under its irreversible signature.
-func (s *oauthStore) CreatePKCERequestSession(ctx context.Context, signature string, request fosite.Requester) error {
-	return s.save(ctx, "pkce", signature, request)
-}
-
-// GetPKCERequestSession reconstructs the stored pkce request after current authorization checks.
-func (s *oauthStore) GetPKCERequestSession(ctx context.Context, signature string, _ fosite.Session) (fosite.Requester, error) {
-	return s.load(ctx, "pkce", signature)
-}
-
-// DeletePKCERequestSession retains the pkce record while marking its credential inactive.
-func (s *oauthStore) DeletePKCERequestSession(ctx context.Context, signature string) error {
-	return s.server.repo.InvalidateSession(ctx, "pkce", signature)
-}
-
-// RotateRefreshToken consumes the previous credential before its replacement is persisted.
-// The exchange holds the family's transaction lock from its first read through
-// commit, so another refresh observes this transition before it can issue tokens.
-func (s *oauthStore) RotateRefreshToken(ctx context.Context, _ string, signature string) error {
-	return s.server.repo.InvalidateSession(ctx, "refresh", signature)
-}
-
-// RevokeRefreshToken invalidates every credential belonging to the supplied family identifier.
-func (s *oauthStore) RevokeRefreshToken(ctx context.Context, id string) error {
-	return s.server.repo.RevokeFamily(ctx, id)
-}
-
-// RevokeAccessToken invalidates every credential belonging to the supplied family identifier.
-func (s *oauthStore) RevokeAccessToken(ctx context.Context, id string) error {
-	return s.server.repo.RevokeFamily(ctx, id)
+// oauthFields splits space-delimited OAuth scope or response_type lists while preserving first-seen order.
+func oauthFields(raw string) []string {
+	var items []string
+	for part := range strings.SplitSeq(raw, " ") {
+		if part != "" && !slices.Contains(items, part) {
+			items = append(items, part)
+		}
+	}
+	return items
 }

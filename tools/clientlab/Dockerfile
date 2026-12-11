@@ -3,7 +3,7 @@
 # Live mode lets real upstream models choose shell commands, so client_lab_scenario_test.go
 # refuses live execution unless TOKENROUTER_CLIENTLAB_CONTAINER=1 is set by ENTRYPOINT here.
 
-ARG GOLANG_IMAGE=golang:1.27.4-bookworm
+ARG GOLANG_IMAGE=golang:1.27.5-bookworm
 ARG NODE_IMAGE=node:26-bookworm-slim
 
 FROM ${GOLANG_IMAGE} AS go-toolchain

@@ -74,10 +74,10 @@ func (s *MCPOAuthServer) Status(ctx context.Context) (MCPOAuthStatus, error) {
 
 // Current resolves an immutable protocol instance for a single OAuth operation.
 // The root service reads current settings on each call; an already bound instance
-// returns itself so Fosite storage uses the same origin throughout a transaction.
+// returns itself so session storage uses the same origin throughout a transaction.
 // An unavailable frontend address rejects the operation before protocol
 // parsing. The copy shares durable repositories, signing material, and the HTTP
-// client while owning its protocol handlers, so concurrent requests cannot mutate
+// client while binding one validated origin, so concurrent requests cannot mutate
 // each other's issuer or redirect configuration.
 func (s *MCPOAuthServer) Current(ctx context.Context) (*MCPOAuthServer, error) {
 	if s.frontend == nil && s.Enabled() {
@@ -93,7 +93,6 @@ func (s *MCPOAuthServer) Current(ctx context.Context) (*MCPOAuthServer, error) {
 	current := *s
 	current.frontend = nil
 	current.issuer = status.Issuer
-	current.enableProtocol()
 	return &current, nil
 }
 

@@ -11,22 +11,20 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/ory/fosite"
-	"github.com/ory/fosite/compose"
 
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
 
 // mcp_oauth.go issues application-bound credentials through the authorization-code
-// and refresh flows. Fosite validates protocol credentials; this service owns
-// canonical resource binding, administrator eligibility, browser consent, and
-// transaction publication. The account's panel JWT is used only to approve a
-// request and is never returned to an OAuth client as an MCP credential.
+// and refresh flows. This service validates OAuth 2.1 PKCE requests and rotating
+// HMAC credentials directly while owning canonical resource binding, administrator
+// eligibility, browser consent, and transaction publication. The account's panel JWT
+// is used only to approve a request and is never returned to an OAuth client.
 //
 // A decision consumes its browser ticket, updates the stable application grant,
 // invalidates earlier families, and creates a code in one SQL transaction.
@@ -43,9 +41,8 @@ type MCPOAuthServer struct {
 	// frontend belongs to the root service; request instances clear it after
 	// binding an origin so nested storage calls retain the same configuration.
 	frontend   MCPOAuthFrontend
-	secret     []byte                // independent persisted signing secret
-	protocol   fosite.OAuth2Provider // enabled OAuth protocol handlers
-	clientHTTP *http.Client          // bounded SSRF-protected metadata client
+	secret     []byte       // independent persisted signing secret
+	clientHTTP *http.Client // bounded SSRF-protected metadata client
 }
 
 // MCPOAuthReview contains browser-safe request details and session-bound decision proof.
@@ -55,30 +52,31 @@ type MCPOAuthReview struct {
 	Grant   *identity.MCPOAuthGrant   `json:"grant"`   // previous live application authorization
 }
 
+// oauthAuthorizeValidation holds the resolved client, callback, and scopes of an authorization query.
+type oauthAuthorizeValidation struct {
+	client      *identity.MCPOAuthClient // verified registered or discovered client
+	redirectURI *url.URL                 // validated effective callback destination
+	scopes      []string                 // deduplicated requested OAuth scopes
+}
+
 // NewMCPOAuthServer binds the frontend address reader and persistent OAuth credentials.
 // Current resolves an immutable protocol instance for each incoming request.
 // The address reader must remain available throughout the server lifetime;
 // failed reads deny OAuth access while grant management remains available.
 func NewMCPOAuthServer(repo identity.MCPOAuthRepository, users identity.MCPUserReader, frontend MCPOAuthFrontend, secret []byte) *MCPOAuthServer {
-	return &MCPOAuthServer{repo: repo, users: users, frontend: frontend, secret: append([]byte(nil), secret...), clientHTTP: newCIMDHTTPClient()}
-}
-
-// enableProtocol binds Fosite to this request's resolved frontend origin.
-// Only Current calls this method on a private copy before publishing it.
-// Credential stores therefore retain the same issuer through the complete exchange.
-func (s *MCPOAuthServer) enableProtocol() {
-	// Short access and code lifetimes bound leaked credentials; rotating refresh
-	// families keep unattended connections usable until thirty days pass without renewal.
-	config := &fosite.Config{
-		GlobalSecret: s.secret, AccessTokenLifespan: 15 * time.Minute,
-		AuthorizeCodeLifespan: 5 * time.Minute, RefreshTokenLifespan: 30 * 24 * time.Hour,
-		EnforcePKCE: true, RefreshTokenScopes: []string{}, ScopeStrategy: fosite.ExactScopeStrategy,
+	return &MCPOAuthServer{
+		repo:       repo,
+		users:      users,
+		frontend:   frontend,
+		secret:     append([]byte(nil), secret...),
+		clientHTTP: newCIMDHTTPClient(),
 	}
-	s.protocol = compose.Compose(config, &oauthStore{server: s}, compose.NewOAuth2HMACStrategy(config), compose.OAuth2AuthorizeExplicitFactory, compose.OAuth2RefreshTokenGrantFactory, compose.OAuth2PKCEFactory, compose.OAuth2TokenRevocationFactory, compose.OAuth2TokenIntrospectionFactory)
 }
 
-// Enabled reports whether this request has a complete, resolved OAuth protocol.
-func (s *MCPOAuthServer) Enabled() bool { return s != nil && s.protocol != nil && len(s.secret) >= 32 }
+// Enabled reports whether this instance is bound to a validated origin and 32-byte signing key.
+func (s *MCPOAuthServer) Enabled() bool {
+	return s != nil && s.issuer != "" && len(s.secret) == 32
+}
 
 // Issuer returns the resolved frontend origin used for discovery and callbacks.
 func (s *MCPOAuthServer) Issuer() string { return s.issuer }
@@ -168,32 +166,25 @@ func (s *MCPOAuthServer) Metadata() map[string]any {
 func (s *MCPOAuthServer) Start(w http.ResponseWriter, r *http.Request) {
 	form, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil || !singleOAuthValues(form) {
-		s.authorizeError(w, r, nil, fosite.ErrInvalidRequest)
+		s.authorizeError(w, r, nil, "", newOAuthError(http.StatusBadRequest, "invalid_request"))
 		return
 	}
 	if form.Get("scope") == "" {
 		form.Set("scope", "mcp")
 	}
-	r.URL.RawQuery = form.Encode()
-	request, err := s.protocol.NewAuthorizeRequest(r.Context(), r)
-	if err == nil {
-		challenge, decodeErr := base64.RawURLEncoding.DecodeString(form.Get("code_challenge"))
-		if form.Get("resource") != s.Resource() || form.Get("response_type") != "code" || form.Get("response_mode") != "" && form.Get("response_mode") != "query" || form.Get("code_challenge_method") != "S256" || decodeErr != nil || len(challenge) != 32 || !request.GetRequestedScopes().Has("mcp") || form.Get("request") != "" || form.Get("request_uri") != "" {
-			err = fosite.ErrInvalidRequest
+	state := form.Get("state")
+	validated, authErr := s.validateAuthorize(r.Context(), form)
+	if authErr != nil {
+		var redirectTarget *url.URL
+		if validated != nil {
+			redirectTarget = validated.redirectURI
 		}
-	}
-	if err != nil {
-		s.authorizeError(w, r, request, err)
-		return
-	}
-	client, err := s.client(r.Context(), request.GetClient().GetID())
-	if err != nil {
-		s.authorizeError(w, r, request, fosite.ErrInvalidClient)
+		s.authorizeError(w, r, redirectTarget, state, authErr)
 		return
 	}
 	id, err := oauthRandom()
 	if err != nil {
-		s.authorizeError(w, r, request, fosite.ErrServerError)
+		s.authorizeError(w, r, validated.redirectURI, state, newOAuthError(http.StatusInternalServerError, "server_error"))
 		return
 	}
 	// Retain only the validated authorization fields. An attacker cannot smuggle
@@ -204,36 +195,91 @@ func (s *MCPOAuthServer) Start(w http.ResponseWriter, r *http.Request) {
 			clean.Set(key, value)
 		}
 	}
-	pending := &identity.MCPOAuthPending{ID: id, Form: clean, RedirectURI: request.GetRedirectURI().String(), Client: *client, ExpiresAt: time.Now().UTC().Add(10 * time.Minute)}
+	pending := &identity.MCPOAuthPending{
+		ID:          id,
+		Form:        clean,
+		RedirectURI: validated.redirectURI.String(),
+		Client:      *validated.client,
+		ExpiresAt:   time.Now().UTC().Add(10 * time.Minute),
+	}
 	if err := s.repo.PutPending(r.Context(), pending); err != nil {
-		s.authorizeError(w, r, request, fosite.ErrServerError)
+		s.authorizeError(w, r, validated.redirectURI, state, newOAuthError(http.StatusInternalServerError, "server_error"))
 		return
 	}
 	http.Redirect(w, r, s.issuer+"/admin/mcp/authorize?request="+url.QueryEscape(id), http.StatusFound)
+}
+
+// validateAuthorize checks client registration, callback ownership, scopes, state, resource, and S256 PKCE.
+// Redirect URI ownership is verified immediately after resolving the client; failures
+// before that point return a nil validation result so callers respond locally on the
+// authorization server instead of redirecting to an unverified callback address.
+//
+// Once both client identity and callback ownership succeed, later parameter or scope
+// rejections still return the validated callback so authorizeError can report the
+// RFC 6749 error, state, and configured issuer back to the registered client.
+func (s *MCPOAuthServer) validateAuthorize(ctx context.Context, form url.Values) (*oauthAuthorizeValidation, *oauthProtocolError) {
+	clientID := form.Get("client_id")
+	if clientID == "" {
+		return nil, newOAuthError(http.StatusUnauthorized, "invalid_client")
+	}
+	client, err := s.client(ctx, clientID)
+	if err != nil {
+		return nil, newOAuthError(http.StatusUnauthorized, "invalid_client")
+	}
+	redirectTarget, ok := matchRedirectURI(form.Get("redirect_uri"), client.RedirectURIs)
+	if !ok {
+		return nil, newOAuthError(http.StatusBadRequest, "invalid_request")
+	}
+	result := &oauthAuthorizeValidation{
+		client:      client,
+		redirectURI: redirectTarget,
+		scopes:      oauthFields(form.Get("scope")),
+	}
+	if mode := form.Get("response_mode"); mode != "" && mode != "query" {
+		return result, newOAuthError(http.StatusBadRequest, "unsupported_response_mode")
+	}
+	for _, scope := range result.scopes {
+		if scope != "mcp" && scope != "offline_access" {
+			return result, newOAuthError(http.StatusBadRequest, "invalid_scope")
+		}
+	}
+	if !slices.Contains(result.scopes, "mcp") {
+		return result, newOAuthError(http.StatusBadRequest, "invalid_request")
+	}
+	if form.Get("registration") != "" {
+		return result, newOAuthError(http.StatusBadRequest, "registration_not_supported")
+	}
+	responseTypes := oauthFields(form.Get("response_type"))
+	if len(responseTypes) != 1 || responseTypes[0] != "code" {
+		return result, newOAuthError(http.StatusBadRequest, "unsupported_response_type")
+	}
+	if !slices.Contains(client.GrantTypes, "authorization_code") {
+		return result, newOAuthError(http.StatusBadRequest, "unauthorized_client")
+	}
+	if len(form.Get("state")) < oauthMinStateLength {
+		return result, newOAuthError(http.StatusBadRequest, "invalid_state")
+	}
+	challenge, decodeErr := base64.RawURLEncoding.DecodeString(form.Get("code_challenge"))
+	invalidPKCE := form.Get("code_challenge_method") != "S256" || decodeErr != nil || len(challenge) != 32
+	if form.Get("resource") != s.Resource() || invalidPKCE || form.Get("request") != "" || form.Get("request_uri") != "" {
+		return result, newOAuthError(http.StatusBadRequest, "invalid_request")
+	}
+	return result, nil
 }
 
 // authorizeError sends a protocol error only to a previously validated callback.
 // Invalid client or redirect inputs stay on the authorization server. Query
 // encoding preserves the registered callback's existing parameters while adding
 // the request state and the exact configured issuer identifier.
-//
-// The callback is taken from Fosite's validated request rather than directly
-// from a query parameter. This distinction prevents validation failures from
-// turning the authorization endpoint into an arbitrary redirect service.
-func (s *MCPOAuthServer) authorizeError(w http.ResponseWriter, r *http.Request, request fosite.AuthorizeRequester, err error) {
-	if request == nil {
-		// Fosite's authorization-error writer requires a requester even before
-		// parsing succeeds; an empty request keeps malformed input on this server.
-		request = fosite.NewAuthorizeRequest()
-	}
-	if !request.IsRedirectURIValid() {
-		s.protocol.WriteAuthorizeError(r.Context(), w, request, err)
+func (s *MCPOAuthServer) authorizeError(w http.ResponseWriter, r *http.Request, redirectURI *url.URL, state string, err *oauthProtocolError) {
+	if redirectURI == nil {
+		WriteOAuthJSON(w, err.status, map[string]string{"error": err.code})
 		return
 	}
-	target := *request.GetRedirectURI()
+	target := *redirectURI
 	query := target.Query()
-	query.Set("error", fosite.ErrorToRFC6749Error(err).ErrorField)
-	query.Set("state", request.GetState())
+	query.Set("error", err.code)
+	query.Set("state", state)
 	query.Set("iss", s.issuer)
 	target.RawQuery = query.Encode()
 	http.Redirect(w, r, target.String(), http.StatusFound)
@@ -262,7 +308,10 @@ func (s *MCPOAuthServer) Review(ctx context.Context, id string, userID int64, se
 	if err != nil {
 		return nil, err
 	}
-	review := &MCPOAuthReview{Request: request, Nonce: s.nonce(id, userID, sessionID)}
+	review := &MCPOAuthReview{
+		Request: request,
+		Nonce:   s.nonce(id, userID, sessionID),
+	}
 	for _, grant := range grants {
 		if grant.ClientID == request.Client.ID && grant.RevokedAt == nil {
 			review.Grant = &grant
@@ -301,27 +350,19 @@ func (s *MCPOAuthServer) Decide(ctx context.Context, id string, userID int64, se
 		}
 		// Pin the previously selected callback while checking current client metadata.
 		// A changed sole registered callback must not silently replace the consent destination.
-		form := maps.Clone(pending.Form)
-		form.Set("redirect_uri", pending.RedirectURI)
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.issuer+"/mcp/oauth/authorize?"+form.Encode(), nil)
-		if err != nil {
-			return err
+		revalidatedForm := maps.Clone(pending.Form)
+		if revalidatedForm.Get("scope") == "" {
+			revalidatedForm.Set("scope", "mcp")
 		}
-		request, err := s.protocol.NewAuthorizeRequest(ctx, req)
-		if err != nil {
+		revalidatedForm.Set("redirect_uri", pending.RedirectURI)
+		validated, authErr := s.validateAuthorize(ctx, revalidatedForm)
+		if authErr != nil {
 			return apperror.BadRequest("MCP_OAUTH_REQUEST_INVALID", "Application configuration changed; reconnect")
 		}
-		// Fosite compares the stored form during code redemption. Restore parameter
-		// presence so clients that omitted redirect_uri can also omit it when exchanging.
-		if values, exists := pending.Form["redirect_uri"]; exists {
-			request.GetRequestForm()["redirect_uri"] = values
-		} else {
-			request.GetRequestForm().Del("redirect_uri")
-		}
-		target := *request.GetRedirectURI()
+		target := *validated.redirectURI
 		query := target.Query()
 		query.Set("iss", s.issuer)
-		query.Set("state", request.GetState())
+		query.Set("state", pending.Form.Get("state"))
 		if !approve {
 			query.Set("error", "access_denied")
 		} else {
@@ -329,18 +370,45 @@ func (s *MCPOAuthServer) Decide(ctx context.Context, id string, userID int64, se
 			if err != nil {
 				return err
 			}
-			for _, scope := range request.GetRequestedScopes() {
-				request.GrantScope(scope)
-			}
-			request.GrantAudience(s.Resource())
-			session := &oauthSession{GrantID: grant.ID, Issuer: s.issuer, Resource: s.Resource(), DefaultSession: fosite.DefaultSession{Subject: strconv.FormatInt(userID, 10)}}
-			// The consumed ticket, new grant, and authorization code share this
-			// transaction. Publishing the callback happens only after all three commit.
-			response, err := s.protocol.NewAuthorizeResponse(ctx, request, session)
+			code, signature, err := s.generateCredential(oauthCodePrefix)
 			if err != nil {
 				return err
 			}
-			maps.Copy(query, response.GetParameters())
+			familyID, err := oauthRandom()
+			if err != nil {
+				return err
+			}
+			// Preserve whether redirect_uri was omitted on the original authorization
+			// request so clients that omitted a sole callback can omit it during redemption.
+			storedForm := maps.Clone(pending.Form)
+			if storedForm.Get("scope") == "" {
+				storedForm.Set("scope", "mcp")
+			}
+			now := time.Now().UTC()
+			codeExpires := now.Add(oauthCodeTTL)
+			stored := &oauthStoredRequest{
+				ID:             familyID,
+				RequestedAt:    now,
+				Client:         oauthClientRef{ID: validated.client.ID},
+				RequestedScope: validated.scopes,
+				GrantedScope:   validated.scopes,
+				Form:           storedForm,
+				Session: oauthSession{
+					ExpiresAt: map[string]time.Time{oauthExpireCode: codeExpires},
+					Subject:   strconv.FormatInt(userID, 10),
+					GrantID:   grant.ID,
+					Issuer:    s.issuer,
+					Resource:  s.Resource(),
+				},
+				GrantedAudience: []string{s.Resource()},
+			}
+			// The consumed ticket, new grant, and authorization code share this
+			// transaction. Publishing the callback happens only after all three commit.
+			if err := s.saveSession(ctx, "code", signature, stored, codeExpires); err != nil {
+				return err
+			}
+			query.Set("code", code)
+			query.Set("scope", strings.Join(validated.scopes, " "))
 		}
 		target.RawQuery = query.Encode()
 		callback = target.String()
@@ -363,93 +431,343 @@ func (s *MCPOAuthServer) nonce(id string, userID int64, session string) string {
 // successful response, and no access or refresh credential is returned before the
 // exchange transaction commits.
 //
-// Storage serializes the application and family before Fosite consumes credentials.
-// An inactive code or refresh token marks a request-local replay outcome; only a
-// completed invalid-grant replay response commits its family revocation despite
-// being an OAuth error. Other failures retain the callback's rollback behavior.
+// Storage serializes the application and family before credentials are consumed.
+// An inactive code or refresh token marks a replay outcome; only a verified replay
+// commits its family revocation despite returning an invalid_grant error. Other
+// failures retain the transaction callback's rollback behavior.
 func (s *MCPOAuthServer) Token(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		WriteOAuthJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request"})
+		return
+	}
 	// Refresh requests may omit resource because their stored family already binds
 	// the canonical audience. An explicit resource still has to match this deployment.
 	err := r.ParseForm()
-	resourceOK := r.PostForm.Get("resource") == s.Resource() || r.PostForm.Get("grant_type") == "refresh_token" && r.PostForm.Get("resource") == ""
-	if err != nil || !singleOAuthValues(r.Form) || !resourceOK {
-		s.protocol.WriteAccessError(r.Context(), w, nil, fosite.ErrInvalidRequest.WithHint("resource must match the MCP resource"))
+	grantType := r.PostForm.Get("grant_type")
+	resource := r.PostForm.Get("resource")
+	resourceOK := resource == s.Resource() || (grantType == "refresh_token" && resource == "")
+	if err != nil || len(r.PostForm) == 0 || !singleOAuthValues(r.Form) || !resourceOK || grantType == "" {
+		WriteOAuthJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request"})
 		return
 	}
-	clientID := r.PostForm.Get("client_id")
-	if id, _, ok := r.BasicAuth(); ok {
-		decoded, err := url.QueryUnescape(id)
-		if err != nil {
-			s.protocol.WriteAccessError(r.Context(), w, nil, fosite.ErrInvalidClient)
-			return
-		}
-		clientID = decoded
+	if grantType != "authorization_code" && grantType != "refresh_token" {
+		WriteOAuthJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported_grant_type"})
+		return
 	}
-	exchange := &oauthExchange{clientID: clientID}
-	ctx := context.WithValue(r.Context(), oauthExchangeKey{}, exchange)
-	var request fosite.AccessRequester
-	var response fosite.AccessResponder
-	var protocolErr error
-	err = s.repo.Transaction(ctx, func(ctx context.Context) error {
-		request, protocolErr = s.protocol.NewAccessRequest(ctx, r.WithContext(ctx), &oauthSession{})
-		if protocolErr == nil {
-			response, protocolErr = s.protocol.NewAccessResponse(ctx, request)
+
+	var response map[string]any
+	var protocolErr *oauthProtocolError
+	var replayCommitted bool
+	txErr := s.repo.Transaction(r.Context(), func(ctx context.Context) error {
+		client, authErr := s.authenticateClient(ctx, r, r.PostForm)
+		if authErr != nil {
+			protocolErr = newOAuthError(http.StatusUnauthorized, "invalid_client")
+			if authErr.status == http.StatusBadRequest {
+				protocolErr = authErr
+			}
+			return protocolErr
 		}
-		if protocolErr != nil && exchange.replay && errors.Is(protocolErr, fosite.ErrInvalidGrant) {
+		if !slices.Contains(client.GrantTypes, grantType) {
+			protocolErr = newOAuthError(http.StatusBadRequest, "unauthorized_client")
+			return protocolErr
+		}
+		if grantType == "authorization_code" {
+			response, replayCommitted, protocolErr = s.exchangeAuthorizationCode(ctx, client, r.PostForm)
+		} else {
+			response, replayCommitted, protocolErr = s.exchangeRefreshToken(ctx, client, r.PostForm)
+		}
+		// Commit family revocation when a previously consumed code or refresh
+		// token is replayed, while still returning invalid_grant to the caller.
+		if replayCommitted {
 			return nil
 		}
-		return protocolErr
+		if protocolErr != nil {
+			return protocolErr
+		}
+		return nil
 	})
-	if err != nil {
-		protocolErr = err
-	}
-	if protocolErr != nil {
-		s.protocol.WriteAccessError(ctx, w, request, protocolErr)
+	if txErr != nil {
+		if protocolErr != nil {
+			WriteOAuthJSON(w, protocolErr.status, map[string]string{"error": protocolErr.code})
+			return
+		}
+		WriteOAuthJSON(w, http.StatusInternalServerError, map[string]string{"error": "server_error"})
 		return
 	}
-	s.protocol.WriteAccessResponse(ctx, w, request, response)
+	if replayCommitted {
+		WriteOAuthJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_grant"})
+		return
+	}
+	WriteOAuthJSON(w, http.StatusOK, response)
+}
+
+// exchangeAuthorizationCode validates a single-use code and PKCE verifier before issuing credentials.
+// Call inside the token-endpoint repository transaction with an authenticated client.
+// Failed redirect or PKCE verifier checks return errors before invalidating the code
+// record so transaction rollback leaves an unconsumed authorization code intact for retry.
+//
+// When the loaded code belongs to this client and resource but was already consumed,
+// its entire credential family is revoked and the boolean commit flag is returned so
+// the outer transaction persists revocation before responding with invalid_grant.
+func (s *MCPOAuthServer) exchangeAuthorizationCode(ctx context.Context, client *identity.MCPOAuthClient, form url.Values) (map[string]any, bool, *oauthProtocolError) {
+	code := form.Get("code")
+	signature := credentialSignature(code)
+	if signature == "" {
+		return nil, false, newOAuthError(http.StatusBadRequest, "invalid_grant")
+	}
+	loaded, loadErr := s.loadSession(ctx, "code", signature, client.ID, false)
+	if loadErr != nil {
+		return nil, false, loadErr
+	}
+	if loaded == nil || !s.verifyCredentialHMAC(oauthCodePrefix, code) {
+		return nil, false, newOAuthError(http.StatusBadRequest, "invalid_grant")
+	}
+	if loaded.replay {
+		if err := s.repo.RevokeFamily(ctx, loaded.record.FamilyID); err != nil {
+			return nil, false, newOAuthStorageError(http.StatusInternalServerError, "server_error")
+		}
+		return nil, true, newOAuthError(http.StatusBadRequest, "invalid_grant")
+	}
+
+	expectedRedirect := loaded.request.Form.Get("redirect_uri")
+	submittedRedirect := form.Get("redirect_uri")
+	if expectedRedirect != "" {
+		if submittedRedirect != expectedRedirect {
+			return nil, false, newOAuthError(http.StatusBadRequest, "invalid_grant")
+		}
+	} else if submittedRedirect != "" {
+		if _, ok := matchRedirectURI(submittedRedirect, client.RedirectURIs); !ok {
+			return nil, false, newOAuthError(http.StatusBadRequest, "invalid_grant")
+		}
+	}
+
+	verifier := form.Get("code_verifier")
+	challenge := loaded.request.Form.Get("code_challenge")
+	if !validPKCEVerifier(verifier) || loaded.request.Form.Get("code_challenge_method") != "S256" || challenge == "" {
+		return nil, false, newOAuthError(http.StatusBadRequest, "invalid_grant")
+	}
+	digest := sha256.Sum256([]byte(verifier))
+	computed := base64.RawURLEncoding.EncodeToString(digest[:])
+	if !hmac.Equal([]byte(computed), []byte(challenge)) {
+		return nil, false, newOAuthError(http.StatusBadRequest, "invalid_grant")
+	}
+
+	if err := s.repo.InvalidateSession(ctx, "code", signature); err != nil {
+		return nil, false, newOAuthStorageError(http.StatusInternalServerError, "server_error")
+	}
+	// Mark any legacy companion PKCE record inactive when redeeming codes created before upgrade.
+	if err := s.repo.InvalidateSession(ctx, "pkce", signature); err != nil {
+		return nil, false, newOAuthStorageError(http.StatusInternalServerError, "server_error")
+	}
+	issueRefresh := slices.Contains(client.GrantTypes, "refresh_token")
+	result, issueErr := s.issueTokenPair(ctx, client.ID, loaded.request, loaded.request.GrantedScope, form, issueRefresh)
+	if issueErr != nil {
+		return nil, false, issueErr
+	}
+	return result, false, nil
+}
+
+// exchangeRefreshToken rotates an active refresh credential within its locked family.
+// Call inside the token-endpoint repository transaction with an authenticated client.
+// Consuming the predecessor precedes replacement access and refresh session writes so
+// concurrent expiration cleanup waiting on the family lock preserves replay history.
+//
+// Reusing a previously consumed refresh token revokes every credential in the family
+// and returns the boolean commit flag so the outer transaction commits that revocation
+// before returning an invalid_grant protocol error to the caller.
+func (s *MCPOAuthServer) exchangeRefreshToken(ctx context.Context, client *identity.MCPOAuthClient, form url.Values) (map[string]any, bool, *oauthProtocolError) {
+	refresh := form.Get("refresh_token")
+	signature := credentialSignature(refresh)
+	if signature == "" {
+		return nil, false, newOAuthError(http.StatusBadRequest, "invalid_grant")
+	}
+	loaded, loadErr := s.loadSession(ctx, "refresh", signature, client.ID, false)
+	if loadErr != nil {
+		return nil, false, loadErr
+	}
+	if loaded == nil || !s.verifyCredentialHMAC(oauthRefreshPrefix, refresh) {
+		return nil, false, newOAuthError(http.StatusBadRequest, "invalid_grant")
+	}
+	if loaded.replay {
+		if err := s.repo.InvalidateSession(ctx, "refresh", signature); err != nil {
+			return nil, false, newOAuthStorageError(http.StatusInternalServerError, "server_error")
+		}
+		if err := s.repo.RevokeFamily(ctx, loaded.record.FamilyID); err != nil {
+			return nil, false, newOAuthStorageError(http.StatusInternalServerError, "server_error")
+		}
+		return nil, true, newOAuthError(http.StatusBadRequest, "invalid_grant")
+	}
+
+	grantedScopes := slices.Clone(loaded.request.GrantedScope)
+	if requested := form.Get("scope"); requested != "" {
+		narrowed := oauthFields(requested)
+		if len(narrowed) == 0 || !slices.Contains(narrowed, "mcp") {
+			return nil, false, newOAuthError(http.StatusBadRequest, "invalid_scope")
+		}
+		for _, scope := range narrowed {
+			if !slices.Contains(loaded.request.GrantedScope, scope) {
+				return nil, false, newOAuthError(http.StatusBadRequest, "invalid_scope")
+			}
+		}
+		grantedScopes = narrowed
+	}
+
+	// Consume the old refresh record before inserting replacements so concurrent
+	// expiration cleanup waiting on the family lock preserves replay history.
+	if err := s.repo.InvalidateSession(ctx, "refresh", signature); err != nil {
+		return nil, false, newOAuthStorageError(http.StatusInternalServerError, "server_error")
+	}
+	result, issueErr := s.issueTokenPair(ctx, client.ID, loaded.request, grantedScopes, form, true)
+	if issueErr != nil {
+		return nil, false, issueErr
+	}
+	return result, false, nil
+}
+
+// issueTokenPair generates and persists new access and optional refresh sessions for an existing family.
+// Refresh credentials are emitted only when includeRefresh is true, and the returned
+// expires_in field clamps remaining access-token lifetime to non-negative whole seconds.
+func (s *MCPOAuthServer) issueTokenPair(ctx context.Context, clientID string, base *oauthStoredRequest, grantedScopes []string, form url.Values, includeRefresh bool) (map[string]any, *oauthProtocolError) {
+	accessToken, accessSig, err := s.generateCredential(oauthAccessPrefix)
+	if err != nil {
+		return nil, newOAuthError(http.StatusInternalServerError, "server_error")
+	}
+	var refreshToken string
+	var refreshSig string
+	if includeRefresh {
+		refreshToken, refreshSig, err = s.generateCredential(oauthRefreshPrefix)
+		if err != nil {
+			return nil, newOAuthError(http.StatusInternalServerError, "server_error")
+		}
+	}
+
+	now := time.Now().UTC()
+	accessExpires := now.Add(oauthAccessTTL).Round(time.Second)
+	refreshExpires := now.Add(oauthRefreshTTL).Round(time.Second)
+	expiresMap := map[string]time.Time{oauthExpireAccess: accessExpires}
+	if includeRefresh {
+		expiresMap[oauthExpireRefresh] = refreshExpires
+	}
+	stored := &oauthStoredRequest{
+		ID:             base.ID,
+		RequestedAt:    now,
+		Client:         oauthClientRef{ID: clientID},
+		RequestedScope: slices.Clone(base.RequestedScope),
+		GrantedScope:   slices.Clone(grantedScopes),
+		Form: url.Values{
+			"grant_type": {form.Get("grant_type")},
+			"client_id":  {clientID},
+			"scope":      {strings.Join(grantedScopes, " ")},
+		},
+		Session: oauthSession{
+			ExpiresAt: expiresMap,
+			Username:  base.Session.Username,
+			Subject:   base.Session.Subject,
+			GrantID:   base.Session.GrantID,
+			Issuer:    base.Session.Issuer,
+			Resource:  base.Session.Resource,
+		},
+		RequestedAudience: slices.Clone(base.RequestedAudience),
+		GrantedAudience:   []string{s.Resource()},
+	}
+	if err := s.saveSession(ctx, "access", accessSig, stored, accessExpires); err != nil {
+		return nil, newOAuthStorageError(http.StatusInternalServerError, "server_error")
+	}
+	if includeRefresh {
+		if err := s.saveSession(ctx, "refresh", refreshSig, stored, refreshExpires); err != nil {
+			return nil, newOAuthStorageError(http.StatusInternalServerError, "server_error")
+		}
+	}
+	expiresIn := max(int64(time.Until(accessExpires)/time.Second), 0)
+	response := map[string]any{
+		"access_token": accessToken,
+		"token_type":   "bearer",
+		"expires_in":   expiresIn,
+		"scope":        strings.Join(grantedScopes, " "),
+	}
+	if includeRefresh {
+		response["refresh_token"] = refreshToken
+	}
+	return response, nil
 }
 
 // Revoke validates client ownership and atomically invalidates the submitted credential family.
-// Unknown credentials retain OAuth's successful revocation response. The request-local
-// outcome preserves storage errors even when Fosite's alternate token lookup succeeds.
+// Unknown or foreign-owned credentials retain RFC 7009's HTTP 200 revocation response,
+// while persistence failures abort the transaction without masking failed initial lookups.
 //
-// Client authentication still precedes credential discovery, but revocation does not
+// Client authentication precedes credential discovery, and revocation does not
 // require current application or administrator admission. Callback failures roll back
 // mutations; storage failures receive OAuth 503, including failures before the callback
 // or during commit. Responses are published only after the transaction returns so
-// clients can retry revocation without assuming a credential was removed when the
-// database did not confirm the final outcome.
+// clients can retry revocation when the database did not confirm the final outcome.
 func (s *MCPOAuthServer) Revoke(w http.ResponseWriter, r *http.Request) {
-	revocation := &oauthRevocation{}
-	ctx := context.WithValue(r.Context(), oauthRevocationKey{}, revocation)
-	var protocolErr error
-	err := s.repo.Transaction(ctx, func(ctx context.Context) error {
-		protocolErr = s.protocol.NewRevocationRequest(ctx, r.WithContext(ctx))
-		if revocation.err != nil {
-			return revocation.err
+	if r.Method != http.MethodPost {
+		WriteOAuthJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request"})
+		return
+	}
+	if err := r.ParseForm(); err != nil || len(r.PostForm) == 0 || !singleOAuthValues(r.Form) {
+		WriteOAuthJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request"})
+		return
+	}
+
+	var protocolErr *oauthProtocolError
+	txErr := s.repo.Transaction(r.Context(), func(ctx context.Context) error {
+		client, authErr := s.authenticateClient(ctx, r, r.PostForm)
+		if authErr != nil {
+			protocolErr = authErr
+			return authErr
 		}
-		return protocolErr
+		signature := credentialSignature(r.PostForm.Get("token"))
+		if signature == "" {
+			return nil
+		}
+		kinds := []string{"refresh", "access"}
+		if r.PostForm.Get("token_type_hint") == "access_token" {
+			kinds = []string{"access", "refresh"}
+		}
+		var matched *oauthLoadedSession
+		for _, kind := range kinds {
+			loaded, loadErr := s.loadSession(ctx, kind, signature, "", true)
+			// Abort immediately on a persistence or decode error so a fallback
+			// lookup on the alternate token kind cannot hide an unhealthy store.
+			if loadErr != nil {
+				protocolErr = loadErr
+				return loadErr
+			}
+			if loaded != nil {
+				matched = loaded
+				break
+			}
+		}
+		if matched == nil || matched.request.Client.ID != client.ID {
+			return nil
+		}
+		if err := s.repo.RevokeFamily(ctx, matched.record.FamilyID); err != nil {
+			protocolErr = newOAuthStorageError(http.StatusServiceUnavailable, "temporarily_unavailable")
+			return protocolErr
+		}
+		return nil
 	})
-	if err != nil {
-		// Fosite's revocation writer treats most errors as successful revocations.
-		// Preserve its client errors, but report persistence failures through its OAuth JSON writer.
-		clientError := errors.Is(protocolErr, fosite.ErrInvalidRequest) || errors.Is(protocolErr, fosite.ErrInvalidClient) || errors.Is(protocolErr, fosite.ErrUnauthorizedClient)
-		if revocation.err != nil || !clientError || !errors.Is(err, protocolErr) {
-			s.protocol.WriteAccessError(ctx, w, nil, fosite.ErrTemporarilyUnavailable)
+	if txErr != nil {
+		if protocolErr != nil && !protocolErr.storage && errors.Is(txErr, protocolErr) {
+			WriteOAuthJSON(w, protocolErr.status, map[string]string{"error": protocolErr.code})
 			return
 		}
+		WriteOAuthJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "temporarily_unavailable"})
+		return
 	}
-	s.protocol.WriteRevocationResponse(ctx, w, protocolErr)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
+	w.WriteHeader(http.StatusOK)
 }
 
 // Authenticate verifies an access credential and resolves its current application permissions.
-// Issuer and resource are checked by storage before introspection. Refresh tokens
-// cannot authenticate MCP even when Fosite identifies their credential type.
+// HMAC integrity, issuer, and resource are checked before granting access, and
+// refresh tokens or authorization codes cannot authenticate MCP requests.
 func (s *MCPOAuthServer) Authenticate(ctx context.Context, credential string) (*identity.MCPToken, error) {
 	// Reject foreign credential formats before database lookup; the bounded length
 	// also prevents oversized invalid Bearer values from reaching the protocol store.
-	if len(credential) > 512 || !strings.HasPrefix(credential, "ory_at_") {
+	if len(credential) > 512 || !strings.HasPrefix(credential, oauthAccessPrefix) {
 		return nil, identity.ErrMCPTokenInvalid
 	}
 	current, err := s.Current(ctx)
@@ -457,21 +775,21 @@ func (s *MCPOAuthServer) Authenticate(ctx context.Context, credential string) (*
 		return nil, identity.ErrMCPTokenInvalid
 	}
 	s = current
-	kind, request, err := s.protocol.IntrospectToken(ctx, credential, fosite.AccessToken, &oauthSession{}, "mcp")
-	if err != nil || kind != fosite.AccessToken {
+	if !s.verifyCredentialHMAC(oauthAccessPrefix, credential) {
 		return nil, identity.ErrMCPTokenInvalid
 	}
-	session, ok := request.GetSession().(*oauthSession)
-	if !ok {
+	signature := credentialSignature(credential)
+	loaded, loadErr := s.loadSession(ctx, "access", signature, "", false)
+	if loadErr != nil || loaded == nil || !slices.Contains(loaded.request.GrantedScope, "mcp") {
 		return nil, identity.ErrMCPTokenInvalid
 	}
-	token, err := s.AuthorizeGrant(ctx, session.GrantID)
+	token, err := s.AuthorizeGrant(ctx, loaded.request.Session.GrantID)
 	if err != nil {
 		return nil, err
 	}
 	// Usage recording is observational; a failed timestamp write does not replace
 	// successful credential validation or alter the configuration version used by confirmations.
-	_ = s.repo.TouchGrant(ctx, session.GrantID)
+	_ = s.repo.TouchGrant(ctx, loaded.request.Session.GrantID)
 	return token, nil
 }
 

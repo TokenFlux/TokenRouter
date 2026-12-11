@@ -61,7 +61,7 @@ github.com/testcontainers/testcontainers-go/modules/redis modernc.org/sqlite`},
 github.com/hashicorp/go-plugin github.com/hashicorp/go-plugin/runner github.com/hashicorp/go-hclog
 google.golang.org/grpc/... google.golang.org/protobuf/... google.golang.org/genproto/googleapis/rpc/...
 github.com/shirou/gopsutil/v4/process golang.org/x/time/rate
-golang.org/x/crypto/bcrypt github.com/ory/fosite github.com/ory/fosite/compose
+golang.org/x/crypto/bcrypt
 github.com/alibabacloud-go/captcha-20230305/client
 github.com/alibabacloud-go/darabonba-openapi/v2/utils github.com/alibabacloud-go/tea/dara
 github.com/alibabacloud-go/tea/tea github.com/aws/aws-sdk-go-v2/aws
