@@ -35,8 +35,8 @@ import (
 // Provider selection shares feedback, group policies, quota gates, containment,
 // and sticky-session statistics across execution paths. Assembly captures
 // startup scheduling options but binds dynamic readers for platform policy,
-// while diagnostic functions distinguish general, compatible, and already-
-// resolved routing models.
+// while diagnostic functions distinguish general, compatible, and
+// already-resolved routing models.
 
 // gatewayModelAvailability holds diagnostic readers for three gateway model-
 // resolution cases.

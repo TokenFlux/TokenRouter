@@ -10,7 +10,7 @@
 //
 // The user_*.go group contains profile and attribute repositories, identity
 // bindings, and entity conversion. auth_state.go and oauth_lookup.go support
-// registration, login, and provider lookup. pending*.go implements session
+// registration, login, auth identity conversion, and provider lookup. pending*.go implements session
 // state, binding, and profile adoption.
 //
 // admin_mutations.go and bootstrap_admin.go implement administrative account

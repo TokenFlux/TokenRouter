@@ -3,6 +3,7 @@ package grok
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -56,11 +57,19 @@ type VoiceTarget struct {
 type VoiceExecutor struct{}
 
 // TargetID returns the selected provider identifier for Voice attempt
-// accounting.
-func (t *VoiceTarget) TargetID() int64 { return t.ProviderID }
+// accounting, or zero for nil targets.
+func (t *VoiceTarget) TargetID() int64 {
+	if t == nil {
+		return 0
+	}
+	return t.ProviderID
+}
 
-// String returns a fixed diagnostic label for Grok Voice targets.
-func (*VoiceTarget) String() string { return "grok voice target" }
+// String formats the Voice provider identifier while omitting request
+// credentials.
+func (t *VoiceTarget) String() string {
+	return fmt.Sprintf("grok voice target provider=%d", t.TargetID())
+}
 
 // GoString returns the Voice target's fixed label for formatted diagnostics.
 func (t *VoiceTarget) GoString() string { return t.String() }

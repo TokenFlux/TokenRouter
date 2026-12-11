@@ -229,6 +229,9 @@ func (h *Support) AcquireOpenAIProviderSlot(
 			WaitPlan:              selection.WaitPlan,
 		}
 	}
+	if h == nil {
+		h = &Support{}
+	}
 	release, ok := gatewayhttp.AcquireSelectedProviderSlot(c, groupID, sessionHash, projected, reqStream, streamStarted, reqLog, writeError, h.Concurrency, h.Sticky, gatewayhttp.ProviderSlotHooks{Acquired: gatewayhttp.MarkOpsProviderSlotAcquired, CapacityLimited: gatewayhttp.MarkOpsRoutingCapacityLimited})
 	if !ok {
 		return release, false
@@ -271,7 +274,7 @@ func GetContextInt64(c *gin.Context, key string) (int64, bool) {
 // synchronous hooks, using the supplied stream marker and projected failure.
 func (h *Support) HandleFailoverExhausted(c *gin.Context, failoverErr *forwardcore.UpstreamFailoverError, streamStarted bool) {
 	var rules gatewayhttp.ErrorRuleMatcher
-	if h.Rules != nil {
+	if h != nil && h.Rules != nil {
 		rules = h.Rules
 	}
 	gatewayhttp.DefaultOpenAIErrorOutput().WriteFailoverExhausted(

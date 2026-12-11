@@ -116,6 +116,8 @@ type openAIWSInvalidEncryptedBinding struct {
 // OpenAIWSStateStore stores shared response identity, HTTP ownership, and
 // instance-local continuation maps. Nil receivers behave as an empty store:
 // reads report misses or false, and mutations return without modifying state.
+// Zero-value structs lazily allocate their local maps under each owning write
+// lock when mutations or remote cache refreshes store entries.
 type OpenAIWSStateStore struct {
 	// observe receives synchronous overflow diagnostics outside the digest lock;
 	// nil suppresses reporting, and concurrent callers need a concurrency-safe observer.
@@ -209,6 +211,9 @@ func (s *OpenAIWSStateStore) BindHTTPResponseOwner(ctx context.Context, groupID 
 	// Publish a complete local owner pair under one lock; the later shared
 	// sequence is separate, so local authorization evidence survives shared write failure.
 	s.responseOwnerMu.Lock()
+	if s.responseOwners == nil {
+		s.responseOwners = make(map[string]openAIHTTPResponseOwnerBinding)
+	}
 	ensureBindingCapacity(s.responseOwners, mapKey, openAIWSStateStoreMaxEntriesPerMap)
 	s.responseOwners[mapKey] = openAIHTTPResponseOwnerBinding{
 		userID: userID, apiKeyID: apiKeyID, expiresAt: time.Now().Add(ttl),
@@ -277,6 +282,9 @@ func (s *OpenAIWSStateStore) GetHTTPResponseOwner(ctx context.Context, groupID i
 	// Cache the pair fetched through separate shared reads for one minute.
 	// An in-flight refresh can overwrite a local bind installed after lookup began.
 	s.responseOwnerMu.Lock()
+	if s.responseOwners == nil {
+		s.responseOwners = make(map[string]openAIHTTPResponseOwnerBinding)
+	}
 	ensureBindingCapacity(s.responseOwners, mapKey, openAIWSStateStoreMaxEntriesPerMap)
 	s.responseOwners[mapKey] = openAIHTTPResponseOwnerBinding{
 		userID: userID, apiKeyID: apiKeyID, expiresAt: now.Add(time.Minute),
@@ -311,6 +319,9 @@ func (s *OpenAIWSStateStore) BindResponseProvider(ctx context.Context, groupID i
 	// Admit the local provider before shared persistence so a failed remote
 	// write still leaves this instance able to resolve the selected response binding.
 	s.responseToProviderMu.Lock()
+	if s.responseToProvider == nil {
+		s.responseToProvider = make(map[string]openAIWSProviderBinding)
+	}
 	ensureBindingCapacity(s.responseToProvider, mapKey, openAIWSStateStoreMaxEntriesPerMap)
 	s.responseToProvider[mapKey] = openAIWSProviderBinding{providerID: providerID, expiresAt: expiresAt}
 	s.responseToProviderMu.Unlock()
@@ -426,6 +437,9 @@ func (s *OpenAIWSStateStore) BindResponseConn(responseID, connID string, ttl tim
 	// same critical section so another caller cannot admit a new key between those
 	// mutations.
 	s.responseToConnMu.Lock()
+	if s.responseToConn == nil {
+		s.responseToConn = make(map[string]openAIWSConnBinding)
+	}
 	ensureBindingCapacity(s.responseToConn, id, openAIWSStateStoreMaxEntriesPerMap)
 	s.responseToConn[id] = openAIWSConnBinding{
 		connID:    conn,
@@ -497,6 +511,9 @@ func (s *OpenAIWSStateStore) BindSessionTurnState(groupID int64, sessionHash, tu
 	// critical section so another caller cannot admit a new key between those
 	// mutations.
 	s.sessionToTurnStateMu.Lock()
+	if s.sessionToTurnState == nil {
+		s.sessionToTurnState = make(map[string]openAIWSTurnStateBinding)
+	}
 	ensureBindingCapacity(s.sessionToTurnState, key, openAIWSStateStoreMaxEntriesPerMap)
 	s.sessionToTurnState[key] = openAIWSTurnStateBinding{
 		turnState: state,
@@ -569,6 +586,9 @@ func (s *OpenAIWSStateStore) BindSessionConn(groupID int64, sessionHash, connID 
 	// the same critical section so another caller cannot admit a new key between
 	// those mutations.
 	s.sessionToConnMu.Lock()
+	if s.sessionToConn == nil {
+		s.sessionToConn = make(map[string]openAIWSSessionConnBinding)
+	}
 	ensureBindingCapacity(s.sessionToConn, key, openAIWSStateStoreMaxEntriesPerMap)
 	s.sessionToConn[key] = openAIWSSessionConnBinding{
 		connID:    conn,
@@ -647,6 +667,9 @@ func (s *OpenAIWSStateStore) MarkSessionInvalidEncryptedContent(groupID int64, s
 	now := time.Now()
 	overflowed := 0
 	s.sessionInvalidEncryptedMu.Lock()
+	if s.sessionInvalidEncrypted == nil {
+		s.sessionInvalidEncrypted = make(map[string]openAIWSInvalidEncryptedBinding)
+	}
 	ensureBindingCapacity(s.sessionInvalidEncrypted, key, openAIWSStateStoreMaxEntriesPerMap)
 	binding, ok := s.sessionInvalidEncrypted[key]
 	// Begin a fresh set after expiration so old rejected ciphertext does not

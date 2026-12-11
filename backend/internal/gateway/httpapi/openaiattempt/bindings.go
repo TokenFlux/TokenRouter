@@ -9,6 +9,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
+	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -171,5 +172,5 @@ func (b *responsesAttemptBridge) submitUsageRecordTask(result *forwardcore.OpenA
 	if result != nil {
 		images = result.ImageCount
 	}
-	b.support().Submission.SubmitImages(b.c.Request.Context(), images, task)
+	b.support().Submission.SubmitImages(gatewayhttp.CompletionContext(b.c), images, task)
 }

@@ -14,5 +14,5 @@
 //   - executor.go, execution_*.go: execution preparation, output normalization, and retry classification.
 //   - worker.go, runtime.go, queue.go: queue consumption and worker lifecycle.
 //   - billing.go, token_pricing.go, results.go, result_delivery.go: funding, dual-mode pricing, settlement, and temporary output delivery.
-//   - runtime_settings.go, settings_participant.go: configuration parsing and validation.
+//   - runtime_settings.go, settings_participant.go: runtime configuration parsing, administrator projections, and validation.
 package creative

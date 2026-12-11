@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -74,11 +75,19 @@ type MissingImageOutput struct {
 type MediaExecutor struct{}
 
 // TargetID returns the selected provider identifier for media attempt
-// accounting.
-func (t *MediaTarget) TargetID() int64 { return t.ProviderID }
+// accounting, or zero for nil targets.
+func (t *MediaTarget) TargetID() int64 {
+	if t == nil {
+		return 0
+	}
+	return t.ProviderID
+}
 
-// String returns a fixed diagnostic label for Grok media targets.
-func (*MediaTarget) String() string { return "grok media target" }
+// String formats the media provider identifier while omitting request
+// credentials.
+func (t *MediaTarget) String() string {
+	return fmt.Sprintf("grok media target provider=%d", t.TargetID())
+}
 
 // GoString returns the media target's fixed label for formatted diagnostics.
 func (t *MediaTarget) GoString() string { return t.String() }

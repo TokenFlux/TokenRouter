@@ -5,6 +5,15 @@ import {
   createGatewaySettingsValidation,
 } from '../gatewaySettingsPayload'
 
+/**
+ * chatCostGuardSettings.spec.ts verifies default values, client-side validation
+ * bounds, and bulk-save payload serialization for the chat cost guard controls.
+ * Assertions protect the default overdraft tolerance of 10 and ensure invalid
+ * caps, tolerances, or estimate multipliers stop bulk saves with translated errors.
+ */
+
+// showErrorMock captures toast error keys reported when gateway draft bounds
+// reject an out-of-range cost cap, overdraft tolerance, or estimate multiplier.
 const showErrorMock = vi.fn()
 
 vi.mock('vue-i18n', async (importOriginal) => {
@@ -22,13 +31,6 @@ vi.mock('@/stores', () => ({
     showError: showErrorMock,
   }),
 }))
-
-/**
- * chatCostGuardSettings.spec.ts verifies default values, client-side validation
- * bounds, and bulk-save payload serialization for the chat cost guard controls.
- * Assertions protect the default overdraft tolerance of 10 and ensure invalid
- * caps, tolerances, or estimate multipliers stop bulk saves with translated errors.
- */
 
 describe('chat cost guard settings', () => {
   /**

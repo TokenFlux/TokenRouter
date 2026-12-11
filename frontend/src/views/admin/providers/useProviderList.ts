@@ -1,5 +1,5 @@
 import { getCurrentInstance, onUnmounted, reactive, ref, toRaw } from 'vue'
-import { useDebounceFn, useIntervalFn } from '@vueuse/core'
+import { useIntervalFn } from '@vueuse/core'
 import { adminAPI } from '@/api/admin'
 import type { Provider } from '@/api/admin/providers.types'
 import { SEARCH_DEBOUNCE_MS } from '@/constants/ui'
@@ -258,9 +258,22 @@ export function useProviderList(options: ProviderListOptions) {
     pages: 0,
   })
 
-  // abortController owns the in-flight page request so replacement loads and
-  // unmount can cancel superseded transport work.
+  // abortController owns the in-flight page request, debounceTimer tracks a
+  // pending filter reload, isUnmounted suppresses post-unmount dispatches, and
+  // queryGeneration invalidates superseded incremental ETag refreshes.
   let abortController: AbortController | null = null
+  let debounceTimer: ReturnType<typeof setTimeout> | null = null
+  let isUnmounted = false
+  let queryGeneration = 0
+
+  // clearPendingDebounce cancels any scheduled debounced filter reload so
+  // explicit page loads and component unmount prevent delayed timer execution.
+  const clearPendingDebounce = () => {
+    if (debounceTimer !== null) {
+      clearTimeout(debounceTimer)
+      debounceTimer = null
+    }
+  }
 
   // isFirstLoad requests lightweight rows on the initial load and clears once
   // that first full-page response is accepted.
@@ -308,9 +321,15 @@ export function useProviderList(options: ProviderListOptions) {
   // silently, while ordinary transport or callback failures log and reject to
   // awaiting callers.
   const fetchProviderPage = async (afterLoad: () => Promise<void>, lite?: '1') => {
+    if (isUnmounted) return
+    clearPendingDebounce()
+    queryGeneration += 1
     syncProviderListDerivedParams()
     hasPendingListSync.value = false
     resetAutoRefreshCache()
+    if (autoRefreshEnabled.value) {
+      autoRefreshCountdown.value = autoRefreshIntervalSeconds.value
+    }
 
     // Abort prior transport work before replacing the controller so only the
     // newest request owns row publication and loading completion.
@@ -335,15 +354,17 @@ export function useProviderList(options: ProviderListOptions) {
       )
       // Discard responses from transports that resolved after replacement or
       // unmount cancellation so newer rows and state remain intact.
-      if (abortController !== currentController || currentController.signal.aborted) {
+      if (
+        isUnmounted ||
+        abortController !== currentController ||
+        currentController.signal.aborted
+      ) {
         return
       }
       providers.value = response.items || []
       pagination.total = response.total || 0
       pagination.pages = response.pages || 0
-      if (lite) {
-        isFirstLoad.value = false
-      }
+      isFirstLoad.value = false
       accepted = true
     } catch (error) {
       // Cancellation is an expected outcome of replacement loads and unmount;
@@ -362,7 +383,7 @@ export function useProviderList(options: ProviderListOptions) {
 
     // Release the table loading indicator before awaiting post-load callbacks
     // so accepted rows render while cell-level metrics refresh.
-    if (accepted) {
+    if (accepted && !isUnmounted) {
       await afterLoad()
     }
   }
@@ -400,24 +421,24 @@ export function useProviderList(options: ProviderListOptions) {
     return fetchProviderPage(options.onLoaded)
   }
 
-  // scheduleDebouncedReload coalesces rapid filter edits over SEARCH_DEBOUNCE_MS
-  // before resetting to page one and loading rows with daily statistics. Pending
-  // calls share one timer per list controller instance.
-  const scheduleDebouncedReload = useDebounceFn(() => {
-    pagination.page = 1
-    runBackgroundPageLoad(options.refreshTodayStats)
-  }, SEARCH_DEBOUNCE_MS)
-
-  // debouncedReload clears selection, resets cached ETag and pending-sync state
-  // immediately, and schedules a debounced first-page reload. Clearing
-  // selection synchronously prevents stale checked IDs from surviving while the
-  // debounce timer is pending.
+  // debouncedReload clears selection, invalidates cached ETag and incremental
+  // generation state immediately, and schedules a debounced first-page reload.
+  // Clearing selection synchronously prevents stale checked IDs from surviving
+  // while the timer is pending, and explicit loads or unmount cancel the timer.
   const debouncedReload = () => {
+    if (isUnmounted) return
     options.clearSelection()
+    queryGeneration += 1
     syncProviderListDerivedParams()
     hasPendingListSync.value = false
     resetAutoRefreshCache()
-    scheduleDebouncedReload()
+    clearPendingDebounce()
+    debounceTimer = setTimeout(() => {
+      debounceTimer = null
+      if (isUnmounted) return
+      pagination.page = 1
+      runBackgroundPageLoad(options.refreshTodayStats)
+    }, SEARCH_DEBOUNCE_MS)
   }
 
   // handlePageChange clamps the requested page within available pagination
@@ -451,10 +472,14 @@ export function useProviderList(options: ProviderListOptions) {
     runBackgroundPageLoad(options.onLoaded)
   }
 
-  // Abort any in-flight page request when the owning component unmounts so late
-  // transport completion cannot publish rows or invoke page callbacks.
+  // Cancel pending debounced reloads and abort any in-flight page request when
+  // the owning component unmounts so late timers or responses cannot publish
+  // rows or invoke page callbacks.
   if (getCurrentInstance()) {
     onUnmounted(() => {
+      isUnmounted = true
+      clearPendingDebounce()
+      queryGeneration += 1
       abortController?.abort()
     })
   }
@@ -568,12 +593,12 @@ export function useProviderList(options: ProviderListOptions) {
   // not-modified responses retain the existing rows and still refresh visible
   // usage observations.
   //
-  // Errors are logged and the active-request flag is released in finally. The
-  // request uses the filters at invocation time; callers control interval
-  // admission and this function does not add a separate request-generation check
-  // for later filter changes.
+  // Errors are logged and the active-request flag is released in finally. A
+  // captured query generation and unmount check discard responses superseded by
+  // later page, sort, or filter transitions while listWithEtag was in flight.
   const refreshProvidersIncrementally = async () => {
-    if (autoRefreshFetching.value) return
+    if (isUnmounted || autoRefreshFetching.value) return
+    const requestGeneration = queryGeneration
     syncProviderListDerivedParams()
     autoRefreshFetching.value = true
     try {
@@ -592,6 +617,12 @@ export function useProviderList(options: ProviderListOptions) {
         },
         { etag: autoRefreshETag.value },
       )
+
+      // Discard incremental responses when a full-page query change or unmount
+      // superseded the page state while listWithEtag was in flight.
+      if (isUnmounted || requestGeneration !== queryGeneration) {
+        return
+      }
 
       if (result.etag) {
         autoRefreshETag.value = result.etag

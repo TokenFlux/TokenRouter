@@ -474,6 +474,9 @@ func (p *generationRequestAdapter) completeImages(result *forwardcore.OpenAIResu
 // provide current selection, request authentication and a usable Runtime task
 // service.
 func (p *generationRequestAdapter) completeGrok(requestCtx context.Context, result *forwardcore.OpenAIResult) {
+	if result == nil {
+		return
+	}
 	h, c, apiKey, reqLog, provider, requestModel, body, subscription, subject, groupMapping, endpoint, requestID, videoCreateStartedAt := p.h, p.c, p.apiKey, p.reqLog, p.selection.Provider, p.requestModel, p.body, p.subscription, p.subject, p.groupMapping, p.endpoint, p.requestID, p.videoCreated
 	if isGrokVideoCreateEndpoint(endpoint) && strings.TrimSpace(result.ResponseID) != "" {
 		// Creation stores pending pricing beside saved provider ownership. Later status

@@ -446,4 +446,78 @@ describe('useProviderList', () => {
       expect(controller.spies.onLoaded).not.toHaveBeenCalled()
     },
   )
+
+  // Unmounting during the 300ms search debounce window must cancel the scheduled
+  // timer before it fires. Advancing fake timers past the window must issue no
+  // orphan list request and invoke no daily statistics callback.
+  it('cancels a pending debounced reload when the component unmounts', async () => {
+    const refreshTodayStats = vi.fn().mockResolvedValue(undefined)
+    let triggerDebounced!: () => void
+    const Host = defineComponent({
+      setup() {
+        const controller = createController({ refreshTodayStats })
+        triggerDebounced = controller.debouncedReload
+        return () => null
+      },
+    })
+
+    const wrapper = mount(Host)
+    triggerDebounced()
+    wrapper.unmount()
+
+    vi.advanceTimersByTime(350)
+    await flushPromises()
+
+    expect(listProviders).not.toHaveBeenCalled()
+    expect(refreshTodayStats).not.toHaveBeenCalled()
+  })
+
+  // Starting an explicit manual load during the 300ms debounce window supersedes
+  // the scheduled filter timer. Advancing timers past 300ms must not abort the
+  // in-flight explicit load or fire a second background request.
+  it('cancels a pending debounced reload when an explicit load starts', async () => {
+    const pending = deferred<BasePaginationResponse<Provider>>()
+    let capturedSignal: AbortSignal | undefined
+    listProviders.mockImplementationOnce(
+      (_page: number, _size: number, _params: unknown, options?: FetchOptions) => {
+        capturedSignal = options?.signal
+        return pending.promise
+      },
+    )
+
+    const controller = createController()
+    controller.debouncedReload()
+    const explicitLoad = controller.load()
+
+    vi.advanceTimersByTime(350)
+    expect(capturedSignal?.aborted).toBe(false)
+    expect(listProviders).toHaveBeenCalledTimes(1)
+
+    pending.resolve({ items: [makeProvider(7)], total: 1, page: 1, page_size: 20, pages: 1 })
+    await explicitLoad
+    expect(controller.providers.value).toEqual([makeProvider(7)])
+  })
+
+  // Preempting the initial lightweight load with an explicit reload accepts full
+  // rows before any lite response completes. Subsequent load calls must omit the
+  // initial-only lite query flag once that full page has been accepted.
+  it('clears isFirstLoad after an initial lite load is preempted by reload', async () => {
+    listProviders.mockImplementationOnce(
+      (_page: number, _size: number, _params: unknown, options?: FetchOptions) =>
+        new Promise<BasePaginationResponse<Provider>>((_resolve, reject) => {
+          options?.signal?.addEventListener('abort', () => {
+            reject({ name: 'AbortError' })
+          })
+        }),
+    )
+
+    const controller = createController()
+    const firstLoad = controller.load()
+    await controller.reload()
+    await firstLoad
+
+    listProviders.mockClear()
+    await controller.load()
+    expect(listProviders.mock.calls[0]?.[2]).not.toHaveProperty('lite')
+  })
 })

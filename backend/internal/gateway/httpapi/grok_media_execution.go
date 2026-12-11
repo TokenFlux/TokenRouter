@@ -303,7 +303,7 @@ func (s *GrokExecutor) ForwardGrokMedia(
 // supplies the bound provider and task identity; the acquired resource is
 // closed after output to release its platform activity.
 //
-// Range input is carried to the content request, and the provider layer
+// Range input is carried to the content request, and grok.OpenVideoContent
 // distinguishes authenticated relay paths from signed vendor URLs. A completed
 // status can also supply video units even when this call was for download. The
 // returned result carries those observations; saved creation metadata and

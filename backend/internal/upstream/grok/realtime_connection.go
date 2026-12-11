@@ -69,6 +69,14 @@ type RealtimeSession struct {
 	closeErr           error     // cached connection-close error
 }
 
+// String returns a fixed realtime-options label that omits endpoint and
+// credential values.
+func (RealtimeDialOptions) String() string { return "grok realtime dial options" }
+
+// GoString returns the same credential-free realtime-options label for Go
+// formatting.
+func (o RealtimeDialOptions) GoString() string { return o.String() }
+
 // Error returns the underlying dial failure's message for ordinary error
 // presentation. DialRealtime constructs this wrapper with a nonnil error;
 // callers constructing one directly supply Err before requesting its message.

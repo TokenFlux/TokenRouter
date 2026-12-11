@@ -610,6 +610,47 @@ func TestOpenAIWSStateStore_NilReceiver(t *testing.T) {
 	require.Nil(t, store.GetSessionInvalidEncryptedContentDigests(1, "sess_1"))
 }
 
+// TestOpenAIWSStateStore_ZeroValueStruct exercises mutations and subsequent
+// lookups on an exported zero-value store without calling NewOpenAIWSStateStore.
+// Each map must allocate lazily under its write lock and return the stored
+// bindings without triggering a nil-map write panic.
+func TestOpenAIWSStateStore_ZeroValueStruct(t *testing.T) {
+	t.Parallel()
+	store := &OpenAIWSStateStore{}
+	ctx := context.Background()
+
+	require.NoError(t, store.BindHTTPResponseOwner(ctx, 1, "resp_1", 10, 20, time.Minute))
+	userID, keyID, found, err := store.GetHTTPResponseOwner(ctx, 1, "resp_1")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, int64(10), userID)
+	require.Equal(t, int64(20), keyID)
+
+	require.NoError(t, store.BindResponseProvider(ctx, 1, "resp_1", 30, time.Minute))
+	providerID, err := store.GetResponseProvider(ctx, 1, "resp_1")
+	require.NoError(t, err)
+	require.Equal(t, int64(30), providerID)
+
+	store.BindResponseConn("resp_1", "conn_1", time.Minute)
+	connID, ok := store.GetResponseConn("resp_1")
+	require.True(t, ok)
+	require.Equal(t, "conn_1", connID)
+
+	store.BindSessionTurnState(1, "sess_1", "turn_1", time.Minute)
+	turnState, ok := store.GetSessionTurnState(1, "sess_1")
+	require.True(t, ok)
+	require.Equal(t, "turn_1", turnState)
+
+	store.BindSessionConn(1, "sess_1", "conn_2", time.Minute)
+	sessConn, ok := store.GetSessionConn(1, "sess_1")
+	require.True(t, ok)
+	require.Equal(t, "conn_2", sessConn)
+
+	store.MarkSessionInvalidEncryptedContent(1, "sess_1", []string{"d1"}, time.Minute)
+	require.True(t, store.HasAnySessionInvalidEncryptedContent())
+	require.Contains(t, store.GetSessionInvalidEncryptedContentDigests(1, "sess_1"), "d1")
+}
+
 // GetSessionProviderID records any supplied deadline and returns provider 123.
 // The serial fixture captures remaining duration at invocation, allowing the
 // test to observe the attached context deadline while the probe returns immediately.

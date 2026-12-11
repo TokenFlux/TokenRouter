@@ -673,7 +673,7 @@ func ApplyPendingOAuthBindingTx(
 		}
 	}
 
-	if applyFirstBindDefaults && authService != nil {
+	if applyFirstBindDefaults && authService != nil && authService.Storage != nil {
 		if err := authService.Storage.ApplyProviderDefaultSettingsOnFirstBind(ctx, targetUserID, session.ProviderType); err != nil {
 			return err
 		}

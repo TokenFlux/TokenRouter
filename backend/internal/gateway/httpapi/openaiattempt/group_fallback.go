@@ -106,7 +106,10 @@ func (b *responsesAttemptBridge) TryGroupFallback(cause error) (handled, retry b
 	b.apiKey, b.subscription, b.selectionCtx = key, subscription, ctx
 	b.groupMapping = plan.Mapping()
 	b.forwardModel = b.groupMapping.MappedModel
-	b.forwardBody = b.bindings.Forward.ReplaceModelInBody(b.body, b.forwardModel)
+	b.forwardBody = b.body
+	if b.bindings.Forward.ReplaceModelInBody != nil {
+		b.forwardBody = b.bindings.Forward.ReplaceModelInBody(b.body, b.forwardModel)
+	}
 	// Retire old-group session registrations after the new request state is
 	// installed; Reset allows subsequent acquisitions to register
 	// destination-group attempts independently.

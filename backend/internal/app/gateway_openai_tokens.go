@@ -112,8 +112,9 @@ func (t openAITokenTarget) ForwardInputTokens(ctx context.Context, c *gin.Contex
 
 // provideOpenAITokensHTTP constructs auxiliary counting with three provider
 // switches by default. It records missing source, funding, Key, and concurrency
-// dependencies for HTTP rejection, binds optional diagnostics, response
-// ownership, and error rules, and attaches request activity when supplied.
+// dependencies for HTTP rejection, binds optional diagnostics, error rules, and
+// response ownership (returning untyped nil when source.Output.Responses is
+// absent), and attaches request activity when supplied.
 func provideOpenAITokensHTTP(source *gatewayhttp.OpenAIAuxiliary, funding *admission.FundingAdmission, keys *apikey.APIKeyService, concurrency *scheduler.ConcurrencyService, rules *errorpolicy.ErrorPassthroughService, cfg *config.Config, activity *gatewayRequestActivity, prompts *promptpolicy.Service, availability *gatewayModelAvailability, choices *selection.Compatible, planner *gatewayprovider.RoutePlanner) *gatewayhttp.OpenAITokensHandler {
 	options := gatewayhttp.OpenAITokenOptions{MaxSwitches: 3}
 	if cfg != nil {

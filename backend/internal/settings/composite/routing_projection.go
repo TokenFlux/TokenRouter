@@ -6,8 +6,8 @@ import "github.com/TokenFlux/TokenRouter/internal/routing"
 // windows through the combined snapshot.
 // Routing settings determine fallback model choices and the marketplace
 // observation window shown in administrator settings. Their value struct copies
-// these scalar fields between the combined Snapshot and the routing normalizer,
-// so the saved batch and later readback use the owning module's selected values.
+// these scalar fields between the combined Snapshot, administrator reads, and
+// the routing normalizer so saved batches and readbacks share one field mapping.
 
 // RoutingAdminSettings returns fallback choices and marketplace window controls
 // for routing preparation.

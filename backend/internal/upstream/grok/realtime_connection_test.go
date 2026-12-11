@@ -3,6 +3,7 @@ package grok
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -208,4 +209,25 @@ func TestRealtimeNativeDialFailureAndProbeError(t *testing.T) {
 	err = ProbeRealtime(context.Background(), options)
 	require.Same(t, sentinel, err)
 	require.EqualValues(t, 2, released.Load())
+}
+
+// TestRealtimeDialOptionsRedactsCredentialsInFormatting formats populated dial
+// options with standard value, field-expanded, and Go-syntax verbs. None of the
+// rendered strings may expose the bearer credential or upstream base URL.
+func TestRealtimeDialOptionsRedactsCredentialsInFormatting(t *testing.T) {
+	options := RealtimeDialOptions{
+		BaseURL: "https://secret-voice.invalid/v1/realtime",
+		Model:   "grok-voice",
+		Token:   "xai-secret-bearer-token",
+	}
+	for _, rendered := range []string{
+		options.String(),
+		fmt.Sprintf("%+v", options),
+		fmt.Sprintf("%#v", options),
+		fmt.Sprintf("%#v", &options),
+	} {
+		require.Equal(t, "grok realtime dial options", rendered)
+		require.NotContains(t, rendered, options.Token)
+		require.NotContains(t, rendered, options.BaseURL)
+	}
 }

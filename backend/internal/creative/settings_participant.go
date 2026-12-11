@@ -38,12 +38,9 @@ const (
 // AdminSettings contains the creative enable flag, worker count, and model
 // allowlist for administration reads and updates.
 type AdminSettings struct {
-	// requested feature enable switch
-	CreativeEnabled bool `json:"creative_enabled"`
-	// requested task worker count
-	CreativeWorkerCount int `json:"creative_worker_count"`
-	// requested model allowlist entries
-	CreativeModelSettings []CreativeModelSetting `json:"creative_model_settings"`
+	CreativeEnabled       bool                   `json:"creative_enabled"`        // creative feature enable switch
+	CreativeWorkerCount   int                    `json:"creative_worker_count"`   // active or configured task worker count
+	CreativeModelSettings []CreativeModelSetting `json:"creative_model_settings"` // configured model allowlist entries
 }
 
 // PrepareAdminSettings returns normalized creative values and strings ready

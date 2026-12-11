@@ -374,9 +374,10 @@ func TestClassifySelectionFailureError_StillUpgradesNonModelNotFoundFallback(t *
 }
 
 // TestOpenAIAttemptBridgesSelectionFailureWithPriorFailoverUsesExhausted
-// verifies that Responses, Chat, and OpenAI Messages attempt bridges render the
-// retained upstream 429 failover error instead of initial selection diagnosis
-// when excludedCount is zero after a same-provider retry.
+// simulates a same-provider retry that records an upstream 429 failure while
+// leaving excludedCount at zero before subsequent selection fails. Responses,
+// Chat, and OpenAI Messages attempt bridges must render the retained 429
+// failover error instead of initial selection diagnosis.
 func TestOpenAIAttemptBridgesSelectionFailureWithPriorFailoverUsesExhausted(t *testing.T) {
 	failoverErr := &forwardcore.UpstreamFailoverError{
 		StatusCode:   http.StatusTooManyRequests,

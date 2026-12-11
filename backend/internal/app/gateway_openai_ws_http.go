@@ -76,8 +76,9 @@ func responsesWSOptions(cfg *config.Config) wshttp.ResponsesWSOptions {
 
 // responsesWSBindings combines online execution, common attempt support, and
 // reauthorization reads. common.Support is required; when source exists,
-// credential and selection callbacks are bound, and sticky TTL prefers
-// source.Runtime's snapshot over the selection default.
+// credential and selection callbacks are bound, ResponseOwner returns untyped
+// nil when source.State is absent, and sticky TTL prefers source.Runtime's
+// snapshot over the selection default.
 func responsesWSBindings(source *wshttp.OpenAIWebSocketExecutor, credentials *gatewayhttp.RequestCredentialExecutor, funding *admission.FundingAdmission, keys *apikey.APIKeyService, common openaiattempt.Bindings, prompt *promptpolicy.Service, blocks *session.CyberBlocks, choices *selection.Compatible, planner *gatewayprovider.RoutePlanner, subscriptions admission.SubscriptionReader) wshttp.Bindings {
 	b := wshttp.Bindings{
 		Common:        common,

@@ -140,7 +140,7 @@ func (b *openAIChatAttemptBridge) Forward() textflow.ResponseOutcome {
 	// current group mapping before platform conversion so prior attempt
 	// edits cannot become source input.
 	b.forwardBody = b.body
-	if b.groupMapping.Mapped {
+	if b.groupMapping.Mapped && b.bindings.Forward.ReplaceModelInBody != nil {
 		b.forwardBody = b.bindings.Forward.ReplaceModelInBody(b.body, b.groupMapping.MappedModel)
 	}
 	b.writerSizeBeforeForward = gatewayhttp.HeartbeatAdjustedWrittenSize(b.c)
@@ -153,9 +153,14 @@ func (b *openAIChatAttemptBridge) Forward() textflow.ResponseOutcome {
 				b.providerReleaseFunc()
 			}
 		}()
-		tlsRouterMatch := b.bindings.Forward.MatchOpenAITLSFingerprintRouterForRequest(b.c, b.provider)
-		if err := b.bindings.Forward.EnforceOpenAIClientPolicyForRequest(b.c.Request.Context(), b.c, b.provider, b.forwardBody, tlsRouterMatch); err != nil {
-			return nil, err
+		var tlsRouterMatch egress.TLSFingerprintRouterMatchResult
+		if b.bindings.Forward.MatchOpenAITLSFingerprintRouterForRequest != nil {
+			tlsRouterMatch = b.bindings.Forward.MatchOpenAITLSFingerprintRouterForRequest(b.c, b.provider)
+		}
+		if b.bindings.Forward.EnforceOpenAIClientPolicyForRequest != nil {
+			if err := b.bindings.Forward.EnforceOpenAIClientPolicyForRequest(b.c.Request.Context(), b.c, b.provider, b.forwardBody, tlsRouterMatch); err != nil {
+				return nil, err
+			}
 		}
 		return b.bindings.Forward.ForwardAsChatCompletions(b.c.Request.Context(), b.c, b.provider, b.forwardBody, b.promptCacheKey, "", tlsRouterMatch)
 	}()

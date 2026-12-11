@@ -308,9 +308,10 @@ func (t *syncCyberTasks) Go(_ string, fn func()) bool {
 	return true
 }
 
-// TestAttemptForwardSkipsAndSharesCyberPayloadHash verifies that unmarked
-// attempts skip SHA-256 payload hashing during Forward, Chat skips payload
-// hashing entirely when unmarked, and Cyber-marked Responses/Messages attempts
+// TestAttemptForwardSkipsAndSharesCyberPayloadHash exercises unmarked and
+// Cyber-marked Forward and Complete runs across Responses, Chat, and Messages
+// bridges. Unmarked attempts skip SHA-256 payload hashing during Forward (and
+// completely for Chat), while Cyber-marked Responses and Messages attempts
 // share one cached digest between Forward and Complete.
 func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
 	body := []byte(`{"model":"gpt-5","input":"hello","messages":[{"role":"user","content":"hello"}]}`)

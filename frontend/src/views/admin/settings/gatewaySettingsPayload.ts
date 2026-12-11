@@ -20,9 +20,9 @@ import type { useGatewaySettings } from './useGatewaySettings'
  */
 
 /**
- * createGatewaySettingsValidation binds field validation to one page draft and its domain actions.
+ * createGatewaySettingsValidation binds quota-threshold and chat cost-guard validation to one page draft.
  * Create it during setup to capture translated feedback, then invoke its
- * returned operations from the ordered bulk payload builder when saving.
+ * returned checks from the ordered bulk payload builder when saving.
  */
 export function createGatewaySettingsValidation(
   form: Pick<

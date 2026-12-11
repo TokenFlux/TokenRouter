@@ -172,9 +172,14 @@ func (b *openAIMessageAttemptBridge) Forward() textflow.ResponseOutcome {
 				b.providerReleaseFunc()
 			}
 		}()
-		tlsRouterMatch := b.bindings.Forward.MatchOpenAITLSFingerprintRouterForRequest(b.c, b.provider)
-		if err := b.bindings.Forward.EnforceOpenAIClientPolicyForRequest(b.c.Request.Context(), b.c, b.provider, attemptBody, tlsRouterMatch); err != nil {
-			return nil, err
+		var tlsRouterMatch egress.TLSFingerprintRouterMatchResult
+		if b.bindings.Forward.MatchOpenAITLSFingerprintRouterForRequest != nil {
+			tlsRouterMatch = b.bindings.Forward.MatchOpenAITLSFingerprintRouterForRequest(b.c, b.provider)
+		}
+		if b.bindings.Forward.EnforceOpenAIClientPolicyForRequest != nil {
+			if err := b.bindings.Forward.EnforceOpenAIClientPolicyForRequest(b.c.Request.Context(), b.c, b.provider, attemptBody, tlsRouterMatch); err != nil {
+				return nil, err
+			}
 		}
 		return b.bindings.Forward.ForwardAsAnthropic(b.c.Request.Context(), b.c, b.provider, attemptBody, b.promptCacheKey, b.providerLayerModel, tlsRouterMatch)
 	}()
