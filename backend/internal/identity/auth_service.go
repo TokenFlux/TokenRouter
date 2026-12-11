@@ -964,14 +964,11 @@ func (s *AuthService) AuthPostAuthUserBootstrap(ctx context.Context, user *User,
 // login-backfill source is skipped, while compatible existing source can
 // select an unrecorded grant.
 //
-// A returned grant failure is diagnosed after backfill. Storage can also
-// return nil identity on skipped or failed backfill, and PostgreSQL
-// eligibility reads identity.Metadata before its later nil guard. Passing that
-// result directly to eligibility checks means unsuccessful backfill can panic
-// instead of becoming a skipped grant; callers cannot infer failure isolation
-// from the initial account checks.
+// A returned grant failure is diagnosed after backfill. Missing storage or a
+// nil identity returned by skipped or failed backfill declines grant
+// eligibility without failing the completed login.
 func (s *AuthService) AuthBackfillEmailIdentityOnSuccessfulLogin(ctx context.Context, user *User) {
-	if s == nil || user == nil || user.ID <= 0 {
+	if s == nil || s.Storage == nil || user == nil || user.ID <= 0 {
 		return
 	}
 	identity, created := s.Storage.AuthEnsureEmailAuthIdentity(ctx, user, "auth_service_login_backfill")

@@ -73,11 +73,12 @@ type AuthStorage interface {
 	// operation.
 	AuthRunFailOpenDBStep(ctx context.Context, savepointName string, fn func(context.Context) error) error
 	// AuthShouldApplyEmailFirstBindDefaults selects email first-bind eligibility
-	// from a non-nil identity and its creation hint. Login-backfill source
-	// suppresses grants; other created hints permit them, while older dual-write
-	// identities need a matching owner and no existing grant claim. A failed claim
-	// lookup returns false. Callers keep the supplied identity associated with
-	// this user; a created hint bypasses the later existing-identity owner branch.
+	// from an optional identity and its creation hint. Nil identities and
+	// login-backfill source return false; other created hints permit grants, while
+	// older dual-write identities need a matching owner and no existing grant
+	// claim. A failed claim lookup returns false. Callers keep a nonnil identity
+	// associated with this user; a created hint bypasses the later
+	// existing-identity owner branch.
 	AuthShouldApplyEmailFirstBindDefaults(
 		ctx context.Context,
 		userID int64,

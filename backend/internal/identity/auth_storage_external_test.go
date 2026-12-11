@@ -39,3 +39,25 @@ func TestAuthService_CreateRegisteredUser_RechecksDomainQuotaSwitch(t *testing.T
 	require.Empty(t, repo.created)
 	require.Empty(t, repo.domainGuardCalls)
 }
+
+// TestAuthService_BackfillEmailIdentityOnSuccessfulLogin_SkipsNilIdentity runs
+// post-login email backfill against database-free storage where backfill yields
+// a nil identity. Eligibility evaluation must return false without dereferencing
+// nil metadata or panicking during login completion.
+func TestAuthService_BackfillEmailIdentityOnSuccessfulLogin_SkipsNilIdentity(t *testing.T) {
+	ctx := context.Background()
+	cfg := &config.Config{UserDefaults: config.UserDefaultsConfig{Concurrency: 1}}
+	service := identitytestkit.Auth(
+		nil,
+		&identity.AuthDependencies{Options: identitytestkit.AuthOptions(cfg)},
+	)
+
+	require.False(t, service.Storage.AuthShouldApplyEmailFirstBindDefaults(ctx, 1, nil, false))
+	require.False(t, service.Storage.AuthShouldApplyEmailFirstBindDefaults(ctx, 1, nil, true))
+	require.NotPanics(t, func() {
+		service.AuthBackfillEmailIdentityOnSuccessfulLogin(ctx, &identity.User{
+			ID:    1,
+			Email: "backfill@example.com",
+		})
+	})
+}

@@ -636,22 +636,25 @@ func (s *AuthState) AuthRunFailOpenDBStep(ctx context.Context, savepointName str
 	return nil
 }
 
-// AuthShouldApplyEmailFirstBindDefaults selects first-bind eligibility from a
-// nonnil email identity, creation hint, and prior grant state. Callers keep
-// the identity associated with the supplied account before invoking it.
+// AuthShouldApplyEmailFirstBindDefaults selects first-bind eligibility from an
+// optional email identity, creation hint, and prior grant state. Nil identities
+// return false; callers keep a nonnil identity associated with the supplied
+// account before invoking it.
 //
 // Login-backfill metadata suppresses eligibility before the creation hint is
 // considered. Other created hints allow grants immediately, while existing
 // identities require a usable state/client, matching owner, dual-write source,
 // and no recorded first-bind claim. Grant lookup failures are diagnosed and
-// return false. Metadata is read before the later nil-identity guard, so nil
-// input is not a supported calling case.
+// return false.
 func (s *AuthState) AuthShouldApplyEmailFirstBindDefaults(
 	ctx context.Context,
 	userID int64,
 	identity *identitycore.AuthIdentity,
 	created bool,
 ) bool {
+	if identity == nil {
+		return false
+	}
 	source := identitycore.AuthEmailAuthIdentitySource(identity.Metadata)
 	if source == "auth_service_login_backfill" {
 		return false
@@ -659,7 +662,7 @@ func (s *AuthState) AuthShouldApplyEmailFirstBindDefaults(
 	if created {
 		return true
 	}
-	if s == nil || s.entClient == nil || userID <= 0 || identity == nil || identity.UserID != userID {
+	if s == nil || s.entClient == nil || userID <= 0 || identity.UserID != userID {
 		return false
 	}
 	if source != "auth_service_dual_write" {
