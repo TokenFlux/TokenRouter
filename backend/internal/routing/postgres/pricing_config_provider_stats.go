@@ -82,6 +82,10 @@ func (r *PricingConfigStore) batchLoadProviderStatsPricingRules(ctx context.Cont
 // intervals on exec grouped by rule ID. Empty rule IDs return an empty map;
 // malformed model names become an empty match list, while malformed
 // time-pricing JSON or other read failures discard the map.
+//
+// Each model row retains its nullable image input price. Scanning directly
+// into the optional field keeps SQL NULL distinct from a stored zero when
+// the same card is reloaded for editing or interval-based cost calculation.
 func (r *PricingConfigStore) batchLoadProviderStatsModelPricing(ctx context.Context, exec dbExec, ruleIDs []int64) (map[int64][]routing.ModelPricingEntry, error) {
 	if len(ruleIDs) == 0 {
 		return make(map[int64][]routing.ModelPricingEntry), nil
@@ -89,7 +93,8 @@ func (r *PricingConfigStore) batchLoadProviderStatsModelPricing(ctx context.Cont
 
 	rows, err := exec.QueryContext(ctx,
 		`SELECT id, rule_id, models, billing_mode, price_multiplier, input_price, output_price,
-		        cache_write_price, cache_write_5m_price, cache_write_1h_price, cache_write_30m_price, cache_write_12h_price, cache_read_price, image_output_price, per_request_price, time_pricing, created_at, updated_at
+		        cache_write_price, cache_write_5m_price, cache_write_1h_price, cache_write_30m_price, cache_write_12h_price, cache_read_price,
+		        image_input_price, image_output_price, per_request_price, time_pricing, created_at, updated_at
 		 FROM pricing_config_provider_stats_model_pricing WHERE rule_id = ANY($1) ORDER BY rule_id, id`,
 		pq.Array(ruleIDs),
 	)
@@ -105,8 +110,9 @@ func (r *PricingConfigStore) batchLoadProviderStatsModelPricing(ctx context.Cont
 		var timePricingJSON []byte
 		if err := rows.Scan(
 			&p.ID, &ruleID, &modelsJSON, &p.BillingMode, &p.PriceMultiplier,
-			&p.InputPrice, &p.OutputPrice, &p.CacheWritePrice, &p.CacheWrite5mPrice, &p.CacheWrite1hPrice, &p.CacheWrite30mPrice, &p.CacheWrite12hPrice, &p.CacheReadPrice,
-			&p.ImageOutputPrice, &p.PerRequestPrice, &timePricingJSON, &p.CreatedAt, &p.UpdatedAt,
+			&p.InputPrice, &p.OutputPrice, &p.CacheWritePrice, &p.CacheWrite5mPrice,
+			&p.CacheWrite1hPrice, &p.CacheWrite30mPrice, &p.CacheWrite12hPrice, &p.CacheReadPrice,
+			&p.ImageInputPrice, &p.ImageOutputPrice, &p.PerRequestPrice, &timePricingJSON, &p.CreatedAt, &p.UpdatedAt,
 		); err != nil {
 			_ = rows.Close()
 			return nil, fmt.Errorf("scan provider stats model pricing: %w", err)
@@ -253,11 +259,18 @@ func createProviderStatsModelPricingTx(ctx context.Context, tx *sql.Tx, ruleID i
 		return err
 	}
 	err = tx.QueryRowContext(ctx,
-		`INSERT INTO pricing_config_provider_stats_model_pricing (rule_id, models, billing_mode, price_multiplier, input_price, output_price, cache_write_price, cache_write_5m_price, cache_write_1h_price, cache_write_30m_price, cache_write_12h_price, cache_read_price, image_output_price, per_request_price, time_pricing)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id, created_at, updated_at`,
+		`INSERT INTO pricing_config_provider_stats_model_pricing (
+		        rule_id, models, billing_mode, price_multiplier, input_price, output_price,
+		        cache_write_price, cache_write_5m_price, cache_write_1h_price,
+		        cache_write_30m_price, cache_write_12h_price, cache_read_price,
+		        image_input_price, image_output_price, per_request_price, time_pricing)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+		 RETURNING id, created_at, updated_at`,
 		ruleID, modelsJSON, billingMode,
-		pricing.PriceMultiplier, pricing.InputPrice, pricing.OutputPrice, pricing.CacheWritePrice, pricing.CacheWrite5mPrice, pricing.CacheWrite1hPrice, pricing.CacheWrite30mPrice, pricing.CacheWrite12hPrice, pricing.CacheReadPrice,
-		pricing.ImageOutputPrice, pricing.PerRequestPrice, timePricingJSON,
+		pricing.PriceMultiplier, pricing.InputPrice, pricing.OutputPrice, pricing.CacheWritePrice,
+		pricing.CacheWrite5mPrice, pricing.CacheWrite1hPrice, pricing.CacheWrite30mPrice,
+		pricing.CacheWrite12hPrice, pricing.CacheReadPrice,
+		pricing.ImageInputPrice, pricing.ImageOutputPrice, pricing.PerRequestPrice, timePricingJSON,
 	).Scan(&pricing.ID, &pricing.CreatedAt, &pricing.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("insert provider stats model pricing: %w", err)

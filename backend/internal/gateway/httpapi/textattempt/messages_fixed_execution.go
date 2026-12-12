@@ -62,7 +62,7 @@ func (r *Runtime) Open(ctx context.Context, in execution.Request, sink upstream.
 		fixed: r.dependencies, c: output.HTTP,
 		apiKey: apikey.CopyAPIKey(in.Funding.Key), subject: authctx.AuthSubject{UserID: in.UserID, Concurrency: in.Concurrency},
 		subscription: in.Funding.Subscription, parsedReq: in.Text.Parsed, body: in.Body, reqModel: in.Model, reqStream: in.Stream,
-		isClaudeCodeClient: in.Metadata.ClaudeCode, platform: in.Text.Platform, hasBoundSession: in.Text.HasBoundSession,
+		isClaudeCodeClient: in.Metadata.ClaudeCode, platform: in.Text.Platform,
 		sessionKey: in.SessionHash, sessionBoundProviderID: in.Text.BoundProviderID, streamStarted: output.StreamStarted, reqLog: output.Log,
 	}
 	// Fill only a missing ordinary-Messages isolation hint from explicit metadata;

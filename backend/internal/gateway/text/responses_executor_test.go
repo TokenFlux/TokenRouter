@@ -39,14 +39,13 @@ type plannedResponseSession struct {
 	plan *routing.CandidatePlan // shared candidate pointer for fixture mutation
 }
 
-// hookedResponseSession extends responseFixture with optional lifecycle,
-// group-fallback, and retry-preparation callbacks so Execute forwarding can be
+// hookedResponseSession extends responseFixture with optional lifecycle
+// and group-fallback callbacks so Execute forwarding can be
 // verified end to end.
 type hookedResponseSession struct {
 	*responseFixture  // embedded scripted response session
 	begun, finished   int
 	served            bool
-	prepareRetries    []bool
 	fallbackDecisions []struct {
 		handled bool // whether fallback intercepted the error
 		retry   bool // whether fallback requested another attempt
@@ -212,21 +211,16 @@ func (s *hookedResponseSession) TryGroupFallback(error) (bool, bool) {
 	return s.fallbackDecisions[idx].handled, s.fallbackDecisions[idx].retry
 }
 
-// PrepareRetry records whether retry preparation targeted the same provider or a switch.
-func (s *hookedResponseSession) PrepareRetry(_ *AttemptFailure, sameProvider bool) {
-	s.prepareRetries = append(s.prepareRetries, sameProvider)
-}
-
 // Open returns the runtime's configured hooked session.
 func (r *hookedResponseRuntime) Open(context.Context, execution.Request, upstream.OutputSink) (ResponsePorts, error) {
 	return r.session, nil
 }
 
-// TestResponsesExecutorForwardsLifecycleFallbackAndPrepareRetry runs a session
+// TestResponsesExecutorForwardsLifecycleAndFallback runs a session
 // through group fallback, same-provider retry, provider switch, and final
-// served completion via Execute. All four optional session hooks must fire in
-// order and clear the intermediate error once fallback and failover succeed.
-func TestResponsesExecutorForwardsLifecycleFallbackAndPrepareRetry(t *testing.T) {
+// served completion via Execute. The provider sequence must preserve
+// the retry budget and the session must finish once with a served result.
+func TestResponsesExecutorForwardsLifecycleAndFallback(t *testing.T) {
 	fallbackErr := errors.New("prompt too long")
 	retryErr := errors.New("temporary 503")
 	retryOutcome := ResponseOutcome{
@@ -269,6 +263,5 @@ func TestResponsesExecutorForwardsLifecycleFallbackAndPrepareRetry(t *testing.T)
 	require.Equal(t, 1, session.finished)
 	require.True(t, session.served)
 	require.Equal(t, 3, session.fallbackCalls)
-	require.Equal(t, []bool{true, false}, session.prepareRetries)
 	require.Equal(t, []int64{1, 1, 1, 2}, session.providers)
 }

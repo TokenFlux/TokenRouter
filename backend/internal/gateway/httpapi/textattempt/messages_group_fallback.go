@@ -24,7 +24,7 @@ import (
 // provider failure from widening admission authority.
 //
 // Successful fallback replaces current Key, subscription and routing snapshots
-// while retaining caller identity, forced platform and triggered cache billing
+// while retaining caller identity and any forced platform
 // in context. Old-group sticky hints are cleared before lookup under the new
 // group, and session-attempt ownership is reset before selection restarts.
 // Responses additionally rebuilds its mapped forwarding body from original
@@ -42,7 +42,7 @@ import (
 // hints are cleared, best-effort target-group lookup installs only a
 // successful positive binding, and new routing is installed across
 // HTTP/runtime Key views before resetting session attempts. Existing
-// caller/platform/cache policy stays in context while original client input
+// caller identity and platform policy stay in context while original client input
 // remains available for rebuilding.
 func (b *messageAttemptBridge) Fallback(cause error, fallbackUsed bool) bool {
 	var tooLong *antigravity.PromptTooLongError
@@ -85,12 +85,11 @@ func (b *messageAttemptBridge) Fallback(cause error, fallbackUsed bool) bool {
 		d.handleStreamingAwareError(b.c, http.StatusForbidden, "permission_error", "fallback group does not allow this request", false)
 		return false
 	}
-	// Replace group/funding authority while retaining caller, forced platform and
-	// triggered billing context; remove old-group sticky hints before target-group cache lookup.
+	// Keep the caller and forced platform while replacing funding. Clear the
+	// previous group's sticky hints before consulting the destination cache.
 	ctx := requeststate.WithGroup(b.Context(), resolved.Group)
 	ctx = apikey.WithRuntimeAPIKey(ctx, resolved)
 	ctx = requeststate.WithPrefetchedStickySession(ctx, 0, 0)
-	b.hasBoundSession = false
 	b.sessionBoundProviderID = 0
 	// Sticky lookup is advisory under the new group: cache errors leave cleared
 	// hints in place rather than carrying the old group’s bound provider into replay.
@@ -99,7 +98,6 @@ func (b *messageAttemptBridge) Fallback(cause error, fallbackUsed bool) bool {
 		if cacheErr != nil {
 			b.reqLog.Warn("gateway.fallback_sticky_lookup_failed", zap.Error(cacheErr))
 		} else if providerID > 0 {
-			b.hasBoundSession = true
 			b.sessionBoundProviderID = providerID
 			ctx = requeststate.WithPrefetchedStickySession(ctx, providerID, resolved.Group.ID)
 		}

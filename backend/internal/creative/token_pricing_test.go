@@ -11,6 +11,21 @@ import (
 // Test cases cover reserve upper-bound versus display estimates, custom pixel
 // area scaling, Gemini 512 thinking overhead, and non-overlapping six-bucket cost.
 
+// TestCreativeImageInputPricePresence compares a blank image rate with an
+// explicit zero. Public estimates and holds must agree while cached images
+// and ordinary text input retain their own charges.
+func TestCreativeImageInputPricePresence(t *testing.T) {
+	rates := &CreativeTokenPricingRates{InputPerToken: 2, CacheReadPerToken: 1}
+	quote := CreativeModelPricingQuote{Mode: CreativePricingModeToken, TokenRates: rates}
+	usage := CreativeTokenUsage{InputTokens: 10, ImageInputTokens: 8, CacheReadTokens: 2, ImageCacheReadTokens: 2}
+
+	require.Equal(t, 2e6, *quote.ToPublic(1).ImageInputPricePer1M)
+	require.Equal(t, 22.0, EstimateCreativeTokenBaseCostUSD(rates, usage))
+	rates.ImageInputExplicit = true
+	require.Zero(t, *quote.ToPublic(1).ImageInputPricePer1M)
+	require.Equal(t, 10.0, EstimateCreativeTokenBaseCostUSD(rates, usage))
+}
+
 // TestEstimateCreativeTokensAndBaseCost exercises OpenAI GPT Image 1/2 and
 // Gemini 3.1 Flash Image benchmark estimation across reserve upper-bound and
 // display modes. Assertions verify six-bucket subset invariants, custom pixel

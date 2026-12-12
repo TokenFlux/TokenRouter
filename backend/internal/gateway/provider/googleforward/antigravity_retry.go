@@ -50,7 +50,6 @@ func (s *Antigravity) antigravityRetryAdapter(p antigravityRetryLoopParams) (*an
 		RequestedModel:      p.requestedModel,
 		Thinking:            requeststate.HealthThinking(p.ctx),
 		SingleProvider:      isSingleProviderRetry(p.ctx),
-		Sticky:              p.isStickySession,
 		UserAgent:           p.userAgent,
 		PolicyModelFallback: requeststate.HealthModel(p.ctx, nil),
 
@@ -92,7 +91,7 @@ func (s *Antigravity) antigravityRetryAdapter(p antigravityRetryLoopParams) (*an
 		},
 
 		HandleError: func(status int, header http.Header, body []byte) {
-			p.handleError(p.ctx, p.prefix, p.provider, status, header, body, p.requestedModel, p.groupID, p.sessionHash, p.isStickySession)
+			p.handleError(p.ctx, p.prefix, p.provider, status, header, body, p.requestedModel, p.groupID, p.sessionHash)
 			value.Extra = p.provider.Record.Extra
 		},
 

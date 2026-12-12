@@ -68,8 +68,7 @@ type MessagesCapture struct {
 	RequestPayloadHash string
 	// RequestBody is read synchronously for requested reasoning effort. Keep these
 	// bytes stable during capture; they are not retained by the completion snapshot.
-	RequestBody       []byte // original requested reasoning body
-	ForceCacheBilling bool   // requested cache-read billing override
+	RequestBody []byte // original requested reasoning body
 	// APIKeyService is checked for interface presence and is never invoked during
 	// capture; an interface containing a typed nil still records QuotaUpdates=true.
 	APIKeyService QuotaUpdater // supplied Key quota-update capability
@@ -215,7 +214,6 @@ func CaptureMessages(ctx context.Context, in *MessagesCapture) *completion.Input
 		ClientSessionID:    in.ClientSessionID,
 		RequestPayloadHash: CompletionPayloadFingerprint(ctx, in.RequestPayloadHash),
 
-		ForceCacheBilling:  in.ForceCacheBilling,
 		QuotaUpdates:       in.APIKeyService != nil,
 		PricingUsageFields: in.PricingUsageFields,
 	}
@@ -241,14 +239,13 @@ func CaptureMessages(ctx context.Context, in *MessagesCapture) *completion.Input
 
 // CaptureOpenAI extracts result, payer, pricing time, request reasoning, and
 // provider fields before returning a completion snapshot. Nil input returns
-// nil; native usage can enable context force-cache billing, and WS PricingAt
-// remains the supplied turn time.
+// nil. Native usage keeps its separate upstream buckets, and WebSocket
+// captures retain the supplied turn time in PricingAt.
 func CaptureOpenAI(ctx context.Context, in *OpenAICapture) *completion.Input {
 	if in == nil {
 		return nil
 	}
 	out := &completion.Input{
-		ForceCacheBilling:  in.Result != nil && in.Result.NativeUsage != nil && requeststate.IsForceCacheBilling(ctx),
 		Result:             ProjectOpenAICompletionResult(in.Result, in.Provider),
 		APIKey:             ProjectCompletionKey(in.APIKey),
 		User:               ProjectCompletionPayer(in.User),

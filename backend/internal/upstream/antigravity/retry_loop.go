@@ -78,8 +78,7 @@ type RetryInput struct {
 	Body []byte
 	// RequestedModel supplies local-window lookup identity; an empty value skips
 	// the precheck while upstream RPC parsing can still select a model.
-	RequestedModel  string
-	IsStickySession bool // observed sticky-session affinity flag
+	RequestedModel string
 	// CreditsExhausted reads enabled-credit eligibility for native overages
 	// paths; required when that policy can be considered for the request.
 	CreditsExhausted func() bool
@@ -158,9 +157,8 @@ type RetryOptions struct {
 	// SetModelLimits records a normalized model deadline and force flag; a false
 	// result during long-delay handling permits broader provider error handling.
 	SetModelLimits func(string, int, time.Time, bool) bool
-	// ClearSticky removes affinity on smart-retry switch paths; local-window
-	// prechecks return a switch signal separately, retaining the original sticky
-	// observation for gateway accounting.
+	// ClearSticky releases the binding after smart retry records a model
+	// limit. A local-window precheck can request a switch without calling it.
 	ClearSticky func()
 	// CreditsModel maps upstream or blank model observations to the provider
 	// credit key used by enabled-credit callbacks for this request.
@@ -347,7 +345,6 @@ func (s *RetryAdapter) HandleSmartRetry(p RetryInput, resp *http.Response, respB
 			SwitchError: &AntigravityProviderSwitchError{
 				OriginalProviderID: p.ProviderID,
 				RateLimitedModel:   decision.ModelName,
-				IsStickySession:    p.IsStickySession,
 			},
 		}
 	}
@@ -511,9 +508,8 @@ func (s *RetryAdapter) HandleSmartRetry(p RetryInput, resp *http.Response, respB
 		resetAt := time.Now().Add(rateLimitDuration)
 		s.Options.SetModelLimits(decision.ModelName, resp.StatusCode, resetAt, true)
 
-		// Clear affinity after recording model limiting so the outer switch signal
-		// can select another provider while retaining the original sticky-session
-		// observation.
+		// Record the model limit before clearing affinity so a new selection
+		// can exclude the limited provider when it reads the updated window.
 		s.Options.ClearSticky()
 
 		return &SmartRetryResult{
@@ -521,7 +517,6 @@ func (s *RetryAdapter) HandleSmartRetry(p RetryInput, resp *http.Response, respB
 			SwitchError: &AntigravityProviderSwitchError{
 				OriginalProviderID: p.ProviderID,
 				RateLimitedModel:   decision.ModelName,
-				IsStickySession:    p.IsStickySession,
 			},
 		}
 	}
@@ -671,7 +666,7 @@ func (s *RetryAdapter) HandleSingleProviderRetryInPlace(
 // Native enabled-credit eligibility can bypass an existing local model window,
 // and single-provider mode also dispatches despite that window. Custom error
 // policy runs before smart retry, followed by ordinary bounded
-// status/transport retries. Provider-switch signals retain sticky identity.
+// status/transport retries. Switch signals identify the limited model.
 // The internal-500 flag is cleared only by a nonmatching retried ordinary HTTP
 // error, so intervening transport or smart-limit paths do not necessarily
 // clear it. Any selected status below 400 records URL success and resets the
@@ -714,7 +709,6 @@ func (s *RetryAdapter) AntigravityRetryLoop(p RetryInput) (*AntigravityRetryLoop
 				return nil, &AntigravityProviderSwitchError{
 					OriginalProviderID: p.ProviderID,
 					RateLimitedModel:   p.RequestedModel,
-					IsStickySession:    p.IsStickySession,
 				}
 			}
 		}

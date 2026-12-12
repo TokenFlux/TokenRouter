@@ -237,6 +237,7 @@ func resolveCreativeModelPricing(
 				OutputPerToken:         mp.OutputPricePerToken,
 				CacheReadPerToken:      mp.CacheReadPricePerToken,
 				ImageInputPerToken:     mp.ImageInputPricePerToken,
+				ImageInputExplicit:     mp.ImageInputPriceExplicit,
 				ImageOutputPerToken:    mp.ImageOutputPricePerToken,
 				ImageOutputExplicit:    mp.ImageOutputPriceExplicit,
 				ImageCacheReadPerToken: mp.ImageCacheReadPricePerToken,

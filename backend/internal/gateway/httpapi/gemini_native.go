@@ -454,8 +454,6 @@ func (h *GeminiNativeHandler) GeminiV1BetaModels(c *gin.Context) {
 		}
 	}
 
-	hasBoundSession := sessionKey != "" && sessionBoundProviderID > 0
-
 	request := execution.Request{
 		Hints:       requeststate.ExecutionHintsFromContext(c.Request.Context()),
 		Routing:     requeststate.RoutingStateFromContext(c.Request.Context()),
@@ -473,7 +471,6 @@ func (h *GeminiNativeHandler) GeminiV1BetaModels(c *gin.Context) {
 		Text: execution.TextState{
 			Kind:               execution.TextNativeGemini,
 			BoundProviderID:    sessionBoundProviderID,
-			HasBoundSession:    hasBoundSession,
 			GeminiModel:        modelName,
 			Action:             action,
 			UseDigestFallback:  useDigestFallback,

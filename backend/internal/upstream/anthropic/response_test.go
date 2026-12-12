@@ -14,7 +14,6 @@ import (
 	"github.com/tidwall/sjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -22,95 +21,11 @@ import (
 // alias reconciliation, and server_tool_use extraction.
 // Buffered usage fixtures can expose a canonical cache-read count, a
 // compatible cached_tokens alias, or usage.server_tool_use counters; these
-// tests check JSON reclassification, inlined reconciliation helpers, and
+// tests check canonical usage fields, alias reconciliation, and
 // NonStreamResponse execution.
 
 // noopResponseSink discards emitted response headers and bytes in response tests.
 type noopResponseSink struct{}
-
-// TestForceCacheBilling_TokenConversion checks helper-level downstream usage
-// presentation for enabled, disabled, and zero-input cases. It reparses the
-// edited JSON and asserts both input and cache-read counters against the table.
-func TestForceCacheBilling_TokenConversion(t *testing.T) {
-	tests := []struct {
-		name              string // table scenario display name
-		forceCacheBilling bool   // enable input reclassification path
-		// inputTokens and cacheReadInputTokens supply the upstream counters.
-		// When forceCacheBilling is true and inputTokens is positive,
-		// expectedInputTokens is zero and expectedCacheReadTokens is their sum;
-		// other cases retain the supplied counters.
-		inputTokens             int // initial ordinary input count
-		cacheReadInputTokens    int // initial cache-read token count
-		expectedInputTokens     int // expected reclassified input count
-		expectedCacheReadTokens int // expected reclassified cache-read count
-	}{
-		{
-			name:                    "force cache billing converts input to cache_read",
-			forceCacheBilling:       true,
-			inputTokens:             1000,
-			cacheReadInputTokens:    500,
-			expectedInputTokens:     0,
-			expectedCacheReadTokens: 1500, // 500 + 1000
-		},
-		{
-			name:                    "no force cache billing keeps tokens unchanged",
-			forceCacheBilling:       false,
-			inputTokens:             1000,
-			cacheReadInputTokens:    500,
-			expectedInputTokens:     1000,
-			expectedCacheReadTokens: 500,
-		},
-		{
-			name:                    "force cache billing with zero input tokens does nothing",
-			forceCacheBilling:       true,
-			inputTokens:             0,
-			cacheReadInputTokens:    500,
-			expectedInputTokens:     0,
-			expectedCacheReadTokens: 500,
-		},
-		{
-			name:                    "force cache billing with zero cache_read tokens",
-			forceCacheBilling:       true,
-			inputTokens:             1000,
-			cacheReadInputTokens:    0,
-			expectedInputTokens:     0,
-			expectedCacheReadTokens: 1000,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			// Build a response from the input usage to exercise
-			// reclassification.
-			usage := upstream.TokenUsage{
-				InputTokens:          tt.inputTokens,
-				CacheReadInputTokens: tt.cacheReadInputTokens,
-			}
-
-			// Read the reclassified response usage.
-			body, err := json.Marshal(struct {
-				Usage upstream.TokenUsage `json:"usage"` // serialized response token usage
-			}{Usage: usage})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if tt.forceCacheBilling && usage.InputTokens > 0 {
-				body, err = ClassifyResponseInputAsCacheRead(body, &usage)
-				if err != nil {
-					t.Fatal(err)
-				}
-			}
-			usage = *anthropic.ParseClaudeUsageFromResponseBody(body)
-
-			if usage.InputTokens != tt.expectedInputTokens {
-				t.Errorf("InputTokens = %d, want %d", usage.InputTokens, tt.expectedInputTokens)
-			}
-			if usage.CacheReadInputTokens != tt.expectedCacheReadTokens {
-				t.Errorf("CacheReadInputTokens = %d, want %d", usage.CacheReadInputTokens, tt.expectedCacheReadTokens)
-			}
-		})
-	}
-}
 
 // TestNonStreamingReconcile_KimiResponse decodes a compatible cached_tokens
 // fixture and performs the inlined nonstream reconciliation. It checks local

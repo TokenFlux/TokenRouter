@@ -51,10 +51,6 @@ import (
 type responsesAttemptBridge struct {
 	// optional request session registrations
 	sessionAttempts *scheduler.SessionAttempts
-	// known sticky provider binding
-	hasBoundSession bool
-	// request retry cache-billing intent
-	forceCacheBilling bool
 	// consumed destination fallback opportunity
 	groupFallbackUsed bool
 	// shared execution service bindings
@@ -100,9 +96,8 @@ type responsesAttemptBridge struct {
 	// output adapter supplies a nonnil pointer that remains valid through
 	// the serial request loop.
 	streamStarted *bool
-	// selectionCtx holds the current routing and billing context. Begin,
-	// PrepareRetry, and group fallback publish updates before the next
-	// selection reads it.
+	// selectionCtx carries the routing state and prefetched binding for the
+	// current group. Begin and group fallback refresh it before selection.
 	selectionCtx context.Context
 	// current admitted group mapping
 	groupMapping routing.GroupMappingResult

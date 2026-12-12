@@ -138,7 +138,7 @@ OpenAI API Key 图片流模式：
 <a id="client_usage_cache"></a>
 ## 客户端用量与缓存
 
-文本响应的客户端用量与后台结算使用同一次上游观察。每次上游尝试独立持有快照。
+每次上游尝试独立采集用量。客户端响应、使用记录和结算共用同一次尝试的归一化上游用量。同提供商重试或故障转移成功时，只计成功尝试的用量。粘性会话换号不改变普通输入和缓存读取的归类。
 
 - 输入桶口径：Messages 的 `input_tokens` 仅含普通输入，缓存读、写分放 `cache_read_input_tokens` 和 `cache_creation_input_tokens`。Chat `prompt_tokens`、Responses `input_tokens` 与 Gemini `promptTokenCount` 均包含普通输入、缓存读取和缓存写入三个输入桶（Gemini 不单独暴露缓存写入字段）。转换时只相加一次，缓存写入聚合数与 TTL 分档不重复计数。强制覆盖缓存 TTL 时以正数 `cache_creation_input_tokens` 为权威总量，缺失正数总量时才用非负分档之和。
 - OpenAI Responses 提示缓存：原生路由保留 `prompt_cache_options` 和内容块上的 `prompt_cache_breakpoint`，显式缓存 TTL 被上游拒绝时兼容重试保留该语义。

@@ -78,7 +78,7 @@ type CountPorts interface {
 // The loop acquires no request slot and submits no generation completion or
 // funds work.
 func RunCountTokens(p CountPorts, maxSwitches int, observe failover.Observe) {
-	state := failover.NewFailoverState[*AttemptFailure](maxSwitches, false, observe)
+	state := failover.NewFailoverState[*AttemptFailure](maxSwitches, observe)
 	for {
 		selected, err := p.Select(state.FailedProviderIDs)
 		if err != nil {

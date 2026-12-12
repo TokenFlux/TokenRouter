@@ -66,7 +66,8 @@ func (a *anthropicPassthroughAdapter) ExecutePassthrough(ctx context.Context, in
 	options := a.s.passthroughExchange(a.c, a.state, a.provider, a.token, a.proxyURL, in)
 	target := &claude.Target{
 		ProviderID: a.provider.Record.ID, Model: in.RequestModel, Passthrough: true, Exchange: options,
-		Response: a.s.responseOptions(ctx, a.c, a.state, a.provider, in.RequestModel, true), StartedAt: in.StartTime,
+		Response:  a.s.responseOptions(a.c, a.state, a.provider, in.RequestModel, true),
+		StartedAt: in.StartTime,
 		BeforeResponse: func(ctx context.Context, resp *http.Response, wire []byte) (bool, error) {
 			a.response = resp
 			return h.Before(ctx, &forwardcore.ExchangeResponse{StatusCode: resp.StatusCode, Headers: resp.Header, RequestID: resp.Header.Get("x-request-id")}, wire)

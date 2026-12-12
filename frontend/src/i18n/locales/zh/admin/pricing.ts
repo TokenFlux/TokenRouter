@@ -581,6 +581,7 @@ export default {
       cacheWrite1hPriceShort: '缓存写 1h',
       cacheReadPriceShort: '缓存读',
       imageInputPrice: '图片输入',
+      imageInputPricePlaceholder: '留空使用文本输入价格，填 0 免费',
       imageTokenPrice: '图片输出',
       imageOutputPrice: '图片输出价格',
       pricePlaceholder: '默认',

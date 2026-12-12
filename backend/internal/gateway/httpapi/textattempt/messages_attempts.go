@@ -42,12 +42,11 @@ import (
 // Serial leases can release on cancellation, upstream acceptance or return,
 // using one wrapped callback and clearing the callback before later attempts.
 // Output byte changes prevent replay after forwarding. Completion captures
-// current group funding, pricing and cache-billing state before worker
-// submission, allowing group fallback to replace its authorized snapshot
-// without erasing triggered billing policy. Sticky success creates or refreshes
-// the session binding on first use, same-provider reuse, or confirmed recovery
-// after a health-triggered sticky escape, while temporary latency or capacity
-// escapes preserve the original binding.
+// the serving group's funding, pricing and measured usage before worker
+// submission, including when group fallback replaces the authorized snapshot.
+// Successful attempts bind a new session, refresh a reused provider, or
+// replace an unhealthy provider. Temporary latency or capacity escapes
+// preserve the original binding.
 
 // messageAttemptBridge retains request-local Messages selection, resources and
 // completion state for serial attempts.
@@ -82,10 +81,8 @@ type messageAttemptBridge struct {
 	// platform: optional forced selection platform.
 	// sessionKey: sticky conversation lookup identity.
 	reqModel, platform, sessionKey string
-	// reqStream: client streaming intent.
-	// isClaudeCodeClient: detected Claude client flag.
-	// hasBoundSession: observed sticky provider presence.
-	reqStream, isClaudeCodeClient, hasBoundSession bool
+	reqStream                      bool // client streaming intent
+	isClaudeCodeClient             bool // detected Claude Code client
 	// streamStarted is shared with queue/slot waits and protocol error
 	// output. Admission supplies a nonnil pointer throughout the
 	// synchronous text loop.
@@ -145,7 +142,7 @@ func (b *messageAttemptBridge) Select(excluded map[int64]struct{}) (textflow.Sel
 	b.reqLog.Info("sticky.selecting_provider",
 		zap.String("session_key", b.sessionKey),
 		zap.Int64("sticky_bound_provider_id", b.sessionBoundProviderID),
-		zap.Bool("has_bound_session", b.hasBoundSession),
+		zap.Bool("has_bound_session", b.sessionKey != "" && b.sessionBoundProviderID > 0),
 		zap.Int("failed_provider_count", len(excluded)),
 	)
 	var err error
@@ -335,11 +332,9 @@ func (b *messageAttemptBridge) Acquire() bool {
 // platform dispatch returns, explicit cleanup releases it and clears the
 // acceptance callback. A body-preparation error before dispatch returns before
 // those steps: cleanup then relies on cancellation or a tracked session entry,
-// and the callback remains on attemptParsedReq. Cache-billing policy is
-// retained in request context for group fallback, while writer byte changes
-// independently mark retry commitment. The
-// returned outcome retains partial observations and distinguishes policy,
-// prompt-too-long and classified failover errors for the outer loop.
+// and the callback remains on attemptParsedReq. Writer byte changes mark
+// retry commitment. The outcome keeps partial observations and distinguishes
+// policy, prompt-too-long and classified failover errors for the outer loop.
 func (b *messageAttemptBridge) Forward(state textflow.AttemptState) textflow.Outcome {
 	var err error
 	// Queue mode determines whether to serialize or apply a soft RPM delay.
@@ -421,20 +416,12 @@ func (b *messageAttemptBridge) Forward(state textflow.AttemptState) textflow.Out
 	if state.SwitchCount > 0 {
 		requestCtx = requeststate.WithProviderSwitchCount(requestCtx, state.SwitchCount)
 	}
-	if state.ForceCacheBilling {
-		// Carry triggered cache billing into response rewriting and
-		// persist it on the HTTP context because group fallback
-		// reconstructs subsequent attempt state.
-		requestCtx = requeststate.WithForceCacheBilling(requestCtx)
-
-		b.c.Request = b.c.Request.WithContext(requestCtx)
-	}
 	// Capture after queue waits so forwarding output can be distinguished
 	// from earlier keepalives when the outer loop decides whether replay
 	// remains permitted.
 	b.writerSizeBeforeForward = gatewayhttp.HeartbeatAdjustedWrittenSize(b.c)
 	if b.provider.Record.Platform == capability.PlatformAntigravity {
-		b.result, err = b.binding().forwardAntigravity(requestCtx, b.c, b.provider, attemptBody, b.hasBoundSession)
+		b.result, err = b.binding().forwardAntigravity(requestCtx, b.c, b.provider, attemptBody)
 	} else {
 		b.result, err = b.binding().forwardMessages(requestCtx, b.c, b.provider, b.attemptParsedReq)
 	}
@@ -554,11 +541,10 @@ func observedUpstreamStatusCode(c *gin.Context) int {
 // Observed reasoning effort wins, then parsed output effort and an applicable
 // thinking default fill missing effort. Attempt-body bytes supply payload
 // hashing, original body bytes supply captured request reasoning, and group
-// mapping preserves client/upstream pricing identities. The cache-billing flag
-// combines current attempt state with retained fallback context before
-// capture, so worker submission cannot erase billing policy or reread mutable
-// Gin state.
-func (b *messageAttemptBridge) Complete(state textflow.AttemptState) {
+// mapping preserves client/upstream pricing identities. Capture copies the result
+// before submission so the worker can use the serving attempt's observations
+// after the request ends.
+func (b *messageAttemptBridge) Complete(textflow.AttemptState) {
 	usageResult := b.result
 
 	if usageResult == nil {
@@ -585,11 +571,6 @@ func (b *messageAttemptBridge) Complete(state textflow.AttemptState) {
 		usageResult.ReasoningEffort = gatewaycapture.DefaultEffortForThinkingEnabled(protocolModel)
 	}
 
-	// Read both attempt and retained context billing flags before capture,
-	// keeping a triggered provider-switch policy after the group fallback
-	// loop resets state.
-	forceCacheBilling := state.ForceCacheBilling || requeststate.IsForceCacheBilling(b.Context())
-
 	clientSessionID := gatewayhttp.ExtractClientSessionID(b.c)
 	// Snapshot current group funding and request data before submission, so
 	// the worker records the completed attempt without consulting later
@@ -608,7 +589,6 @@ func (b *messageAttemptBridge) Complete(state textflow.AttemptState) {
 		ClientSessionID:    clientSessionID,
 		RequestPayloadHash: requestPayloadHash,
 		RequestBody:        append([]byte(nil), b.body...),
-		ForceCacheBilling:  forceCacheBilling,
 		APIKeyService:      b.binding().apiKeyService,
 		PricingUsageFields: b.attemptGroupMapping.ToUsageFields(b.reqModel, usageResult.UpstreamModel),
 	})

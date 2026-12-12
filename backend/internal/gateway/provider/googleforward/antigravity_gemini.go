@@ -22,7 +22,10 @@ import (
 // Antigravity provider. It installs client protocol and optional attribute
 // context, applies supplied session options in order, and returns per-attempt
 // completion observations.
-func (s *Antigravity) ForwardGemini(ctx context.Context, output Output, provider *gatewayprovider.ExecutionProvider, originalModel string, action string, stream bool, body []byte, isStickySession bool, options ...forwardcore.GeminiSessionOption) (*forwardcore.MessagesResult, error) {
+func (s *Antigravity) ForwardGemini(
+	ctx context.Context, output Output, provider *gatewayprovider.ExecutionProvider,
+	originalModel, action string, stream bool, body []byte, options ...forwardcore.GeminiSessionOption,
+) (*forwardcore.MessagesResult, error) {
 	ctx = requeststate.WithClientProtocol(ctx, protocol.ProtocolGeminiGenerateContent)
 	if routing.ModelAttributesFromContext(ctx) == nil {
 		ctx = routing.WithModelAttributes(ctx, s.Attributes)
@@ -43,7 +46,6 @@ func (s *Antigravity) ForwardGemini(ctx context.Context, output Output, provider
 		Action:         action,
 		Stream:         stream,
 		Body:           body,
-		Sticky:         isStickySession,
 		GroupID:        opts.GroupID,
 		SessionHash:    opts.SessionHash,
 		ProviderID:     provider.Record.ID,

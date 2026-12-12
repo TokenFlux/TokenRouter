@@ -19,8 +19,8 @@ import (
 //
 // Retry and recovery finish before the response hook decides error output or
 // provider switching. The hook retains original error evidence when unwrapping
-// cannot produce a usable payload, and sticky switch signals become cache-billing
-// metadata on the gateway error. Returned model metadata retains this wrapper's
+// cannot produce a usable payload. Both retry and recovery translate platform
+// switch signals into status 503. Returned model metadata retains this wrapper's
 // selected mapping even when provider-local recovery prepares another request;
 // the upstream response declaration remains separately available for audit.
 
@@ -47,7 +47,7 @@ type GeminiSessionOption func(*GeminiSession)
 // belong to the executor.
 func Gemini(ctx context.Context, p GeminiPorts, in GeminiInput) (*Result, error) {
 	startTime := in.StartedAt
-	originalModel, action, stream, body, isStickySession := in.Model, in.Action, in.Stream, in.Body, in.Sticky
+	originalModel, action, stream, body := in.Model, in.Action, in.Stream, in.Body
 	prefix := in.Prefix
 
 	if strings.TrimSpace(originalModel) == "" {
@@ -102,7 +102,7 @@ func Gemini(ctx context.Context, p GeminiPorts, in GeminiInput) (*Result, error)
 		// Credential failure stops preparation before request-body rewriting. The
 		// synthetic unavailable payload gives the outer request loop a classified
 		// provider failure to handle under its own switching allowance.
-		return nil, p.Failover(502, []byte(`{"error":{"message":"Failed to get upstream access token","status":"UNAVAILABLE"}}`), false, false)
+		return nil, p.Failover(502, []byte(`{"error":{"message":"Failed to get upstream access token","status":"UNAVAILABLE"}}`), false)
 	}
 
 	projectID, err := p.ProjectID()
@@ -164,17 +164,15 @@ func Gemini(ctx context.Context, p GeminiPorts, in GeminiInput) (*Result, error)
 		UpstreamAction: upstreamAction,
 		GroupID:        in.GroupID,
 		SessionHash:    in.SessionHash,
-		Sticky:         isStickySession,
 	}
 	hooks := GeminiHooks{}
 	hooks.Exchange = func() error {
 		err := p.Retry(ctx, execution)
 		if err != nil {
-			// Preserve sticky-switch treatment when converting a platform signal.
-			// The gateway request loop receives 503 and the cache-billing flag while
-			// retaining responsibility for its remaining provider-switch budget.
-			if switchSticky, ok := p.SwitchError(err); ok {
-				return p.Failover(503, nil, false, switchSticky)
+			// A provider-local model limit asks the gateway to reselect before
+			// committing client output. The request loop owns the switch budget.
+			if p.IsSwitchError(err) {
+				return p.Failover(503, nil, false)
 			}
 			// Request cancellation has its own client-facing explanation after a
 			// retry failure. It should not be presented as ordinary upstream retry
@@ -186,11 +184,10 @@ func Gemini(ctx context.Context, p GeminiPorts, in GeminiInput) (*Result, error)
 		}
 		recovered, err = p.Recover(ctx, execution)
 		if err != nil {
-			// Recovery can also exhaust a provider-local attempt and request switching.
-			// Carry its sticky flag through the same gateway error shape as retry
-			// signals so the surrounding loop applies the same billing treatment.
-			if switchSticky, ok := p.SwitchError(err); ok {
-				return p.Failover(503, nil, false, switchSticky)
+			// Recovery can encounter a model cooldown after the first exchange.
+			// Leave the response open for the outer loop to select another provider.
+			if p.IsSwitchError(err) {
+				return p.Failover(503, nil, false)
 			}
 			return err
 		}
@@ -237,7 +234,7 @@ func Gemini(ctx context.Context, p GeminiPorts, in GeminiInput) (*Result, error)
 				Message:            upstreamMsg,
 				Detail:             upstreamDetail,
 			})
-			return true, p.Failover(resp.StatusCode, unwrappedForOps, true, false)
+			return true, p.Failover(resp.StatusCode, unwrappedForOps, true)
 		}
 
 		if p.ShouldFailover(resp.StatusCode) {
@@ -251,7 +248,7 @@ func Gemini(ctx context.Context, p GeminiPorts, in GeminiInput) (*Result, error)
 				Message:            upstreamMsg,
 				Detail:             upstreamDetail,
 			})
-			return true, p.Failover(resp.StatusCode, unwrappedForOps, false, false)
+			return true, p.Failover(resp.StatusCode, unwrappedForOps, false)
 		}
 		if contentType == "" {
 			contentType = "application/json"

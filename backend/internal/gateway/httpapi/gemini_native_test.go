@@ -201,7 +201,6 @@ func TestGeminiNativePrefaceCarriesSignatureAndDigestState(t *testing.T) {
 				wantText := execution.TextState{
 					Kind:            execution.TextNativeGemini,
 					BoundProviderID: bound,
-					HasBoundSession: true,
 					GeminiModel:     "mapped-model",
 					Action:          action,
 					SignatureState:  requeststate.GeminiSignatureState{BoundProviderID: bound},

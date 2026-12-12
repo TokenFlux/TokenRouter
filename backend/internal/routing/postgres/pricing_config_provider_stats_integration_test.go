@@ -13,8 +13,9 @@ import (
 )
 
 // pricing_config_provider_stats_integration_test.go verifies provider-cost
-// time-pricing migration and PostgreSQL round-trip persistence against a real
-// database instance.
+// schedule and image price migrations against PostgreSQL. Each test starts
+// with an isolated migrated database and checks that reloading a saved rule
+// preserves both optional fields and explicit amounts.
 
 // TestProviderStatsTimePricingMigrationAndRoundTrip drops time_pricing on a
 // migrated PostgreSQL database and runs migration 326 twice for idempotency.
@@ -102,4 +103,57 @@ func TestProviderStatsTimePricingMigrationAndRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, updated.ProviderStatsPricingRules[0].Pricing[0].TimePricing)
 	require.NotNil(t, updated.ProviderStatsPricingRules[0].Pricing[1].TimePricing)
+}
+
+// TestProviderStatsImageInputPriceMigrationAndRoundTrip upgrades an existing
+// text-only cost card twice. Existing cards must inherit text rates, and
+// subsequent saves must distinguish free, separately priced, and cleared input.
+func TestProviderStatsImageInputPriceMigrationAndRoundTrip(t *testing.T) {
+	db := postgrescontainer.New(t)
+	ctx := t.Context()
+	store := NewPricingConfigStore(db)
+	config := &routing.PricingConfig{
+		Name:   "image-input",
+		Status: "active",
+		ProviderStatsPricingRules: []routing.ProviderStatsPricingRule{{
+			Name:        "Vision",
+			ProviderIDs: []int64{42},
+			GroupIDs:    []int64{},
+			Pricing: []routing.ModelPricingEntry{{
+				Models:      []string{"vision"},
+				BillingMode: routing.BillingModeToken,
+				InputPrice:  new(0.000003),
+			}},
+		}},
+	}
+	require.NoError(t, store.Create(ctx, config))
+
+	// Recreate the previous schema with a real price row before applying
+	// the embedded migration twice to check data preservation and idempotency.
+	_, err := db.ExecContext(ctx, "ALTER TABLE pricing_config_provider_stats_model_pricing DROP COLUMN image_input_price")
+	require.NoError(t, err)
+	const filename = "339_provider_stats_image_input_price.sql"
+	migration, err := migrations.FS.ReadFile(filename)
+	require.NoError(t, err)
+	for range 2 {
+		_, err = db.ExecContext(ctx, string(migration))
+		require.NoError(t, err)
+	}
+	var recorded bool
+	err = db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE filename = $1)", filename).Scan(&recorded)
+	require.NoError(t, err)
+	require.True(t, recorded)
+	loaded, err := store.GetByID(ctx, config.ID)
+	require.NoError(t, err)
+	require.Nil(t, loaded.ProviderStatsPricingRules[0].Pricing[0].ImageInputPrice)
+
+	for _, price := range []*float64{new(0.0), new(0.000008), nil} {
+		loaded.ProviderStatsPricingRules[0].Pricing[0].ImageInputPrice = price
+		require.NoError(t, store.Update(ctx, loaded))
+		loaded, err = store.GetByID(ctx, config.ID)
+		require.NoError(t, err)
+		card := loaded.ProviderStatsPricingRules[0].Pricing[0]
+		require.Equal(t, price, card.ImageInputPrice)
+		require.Equal(t, new(0.000003), card.InputPrice)
+	}
 }

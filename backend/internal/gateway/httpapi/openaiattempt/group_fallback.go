@@ -89,10 +89,8 @@ func (b *responsesAttemptBridge) TryGroupFallback(cause error) (handled, retry b
 	// keeping the previous group's provider affinity from being reused by
 	// the next selection.
 	ctx = requeststate.WithPrefetchedStickySession(ctx, 0, 0)
-	b.hasBoundSession = false
 	if b.bindings.Sessions.StickyProviderID != nil {
 		id := b.bindings.Sessions.StickyProviderID(ctx, key.GroupID, b.sessionHash)
-		b.hasBoundSession = id > 0
 		ctx = requeststate.WithPrefetchedStickySession(ctx, id, key.Group.ID)
 	}
 	// Publish destination key, subscription, context and route as the next

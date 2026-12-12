@@ -85,7 +85,6 @@ type TextState struct {
 	Parsed          *requeststate.ParsedRequest // retained parsed client request pointer
 	Platform        string                      // adapter-selected request platform label
 	BoundProviderID int64                       // previously bound session provider identifier
-	HasBoundSession bool                        // sticky provider binding was found
 	GeminiBody      []byte                      // mapped Gemini request payload bytes
 	GeminiModel     string                      // prepared Gemini forward model name
 }

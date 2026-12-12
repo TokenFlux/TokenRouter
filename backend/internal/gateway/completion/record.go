@@ -51,8 +51,9 @@ type preliminaryFunding struct {
 // and pricing dependencies and own result mutation for normalization.
 //
 // Nil options are created locally; supplied options have PricingAt replaced by
-// the recorder's current clock. Cache switching precedes pricing, then captured
-// funding policy selects subscription or balance factors. Configured
+// the recorder's current clock. Normalized upstream counts supply both the
+// price calculation and the usage row. Captured funding policy selects
+// subscription or balance factors. Configured
 // model source chooses one price identity while row metadata retains the request
 // and outbound models. Funds are applied before analysis writes; settlement errors
 // return after an unsettled zero-ActualCost row is attempted, and log errors are
@@ -67,15 +68,6 @@ func (s *Recorder) RecordAnthropic(ctx context.Context, input *Input, opts *Pric
 	provider := input.Provider
 	subscription := input.Subscription
 	s.normalizeResult(result, provider, false, provider, input.RequestID)
-
-	// Sticky-switch billing reclassifies observed uncached input before pricing; add
-	// it to existing cache reads once and clear input so those tokens are not charged twice.
-	if input.ForceCacheBilling && result.Usage.InputTokens > 0 {
-		s.printf("service.gateway", "force_cache_billing: %d input_tokens → cache_read_input_tokens (provider=%d)",
-			result.Usage.InputTokens, provider.ID)
-		result.Usage.CacheReadInputTokens += result.Usage.InputTokens
-		result.Usage.InputTokens = 0
-	}
 
 	funding := s.resolvePreliminaryFunding(ctx, apiKey, subscription, user.ID)
 	subscription = funding.subscription
@@ -127,6 +119,8 @@ func (s *Recorder) RecordAnthropic(ctx context.Context, input *Input, opts *Pric
 		// rates; OpenAI recording constructs the analogous disjoint ordinary input.
 		UsageTokens{
 			InputTokens:            result.Usage.InputTokens,
+			ImageInputTokens:       result.Usage.ImageInputTokens,
+			ImageCacheReadTokens:   result.Usage.ImageCacheReadTokens,
 			OutputTokens:           result.Usage.OutputTokens,
 			CacheCreationTokens:    result.Usage.CacheCreationInputTokens,
 			CacheCreation30mTokens: result.Usage.CacheCreation30mTokens,
@@ -171,6 +165,9 @@ func (s *Recorder) RecordAnthropic(ctx context.Context, input *Input, opts *Pric
 // BuildRecordUsageLog constructs native-bucket analysis metadata before settlement.
 // Callers supply nonnil input, result, key, payer, and provider values; optional
 // costs leave amount fields zero and an absent subscription leaves its ID nil.
+//
+// Image input and image cache reads describe subsets of the measured buckets.
+// Keep both counts even when the price card makes uncached images free.
 //
 // Actor and payer identities occupy separate columns, and SettlementKey remains
 // distinct from the diagnostic RequestID. The raw response declaration supplies
@@ -229,6 +226,8 @@ func (s *Recorder) BuildRecordUsageLog(
 		InputTokens:            result.Usage.InputTokens,
 		OutputTokens:           result.Usage.OutputTokens,
 		CacheReadTokens:        result.Usage.CacheReadInputTokens,
+		ImageInputTokens:       result.Usage.ImageInputTokens,
+		ImageCacheReadTokens:   result.Usage.ImageCacheReadTokens,
 		ImageOutputTokens:      result.Usage.ImageOutputTokens,
 		RateMultiplier:         multiplier,
 		ProviderRateMultiplier: &providerRateMultiplier,
@@ -265,6 +264,7 @@ func (s *Recorder) BuildRecordUsageLog(
 	}
 	if cost != nil {
 		usageLog.InputCost = cost.InputCost
+		usageLog.ImageInputCost = cost.ImageInputCost
 		usageLog.OutputCost = cost.OutputCost
 		usageLog.ImageOutputCost = cost.ImageOutputCost
 		usageLog.CacheCreationCost = cost.CacheCreationCost

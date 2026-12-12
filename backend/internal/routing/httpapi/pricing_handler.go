@@ -127,9 +127,8 @@ type modelPricingRequest struct {
 	CacheWrite30mPrice *float64 `json:"cache_write_30m_price" binding:"omitempty,min=0"` // USD per thirty-minute write token
 	CacheWrite12hPrice *float64 `json:"cache_write_12h_price" binding:"omitempty,min=0"` // USD per twelve-hour write token
 	CacheReadPrice     *float64 `json:"cache_read_price" binding:"omitempty,min=0"`      // USD per cache-read token
-	// ImageInputPrice is the image-input subset rate; user token-card
-	// application uses the selected text-input amount when this field is omitted
-	// or zero.
+	// ImageInputPrice sets the uncached image input rate. Nil inherits the
+	// selected text input rate. An explicit zero makes image input free.
 	ImageInputPrice *float64 `json:"image_input_price" binding:"omitempty,min=0"` // USD per image-input token
 	// ImageOutputPrice is a separately recorded image-output rate. User token
 	// pricing treats omitted or zero overrides as free image-output tokens.
@@ -284,9 +283,8 @@ type modelPricingResponse struct {
 	CacheWrite30mPrice *float64 `json:"cache_write_30m_price"` // USD per thirty-minute write token
 	CacheWrite12hPrice *float64 `json:"cache_write_12h_price"` // USD per twelve-hour write token
 	CacheReadPrice     *float64 `json:"cache_read_price"`      // USD per cache-read token
-	// ImageInputPrice is the image-input subset rate; user token-card
-	// application uses the selected text-input amount when this field is omitted
-	// or zero.
+	// ImageInputPrice sets the uncached image input rate. Nil inherits the
+	// selected text input rate. An explicit zero makes image input free.
 	ImageInputPrice *float64 `json:"image_input_price"` // USD per image-input token
 	// ImageOutputPrice is a separately recorded image-output rate. User token
 	// pricing treats omitted or zero overrides as free image-output tokens.
@@ -832,6 +830,10 @@ func (h *PricingHandler) Delete(c *gin.Context) {
 // successful found=false. Cache-write autofill uses a positive 5m rate when
 // breakdown is supported, otherwise retains the aggregate rate, and exposes
 // the 1h rate whenever breakdown is supported.
+//
+// Image input is optional in the autofill response. Supplying a zero for
+// a missing price would make a card saved with those defaults grant free
+// image input. An explicit catalog zero remains available to the editor.
 func (h *PricingHandler) GetModelDefaultPricing(c *gin.Context) {
 	model := strings.TrimSpace(c.Query("model"))
 	if model == "" {
@@ -862,7 +864,7 @@ func (h *PricingHandler) GetModelDefaultPricing(c *gin.Context) {
 	if pricing.SupportsCacheBreakdown {
 		cacheWrite1hPrice = &pricing.CacheCreation1hPrice
 	}
-	httpx.Success(c, gin.H{
+	defaults := gin.H{
 		"found":                           true,
 		"input_price":                     pricing.InputPricePerToken,
 		"output_price":                    pricing.OutputPricePerToken,
@@ -873,7 +875,10 @@ func (h *PricingHandler) GetModelDefaultPricing(c *gin.Context) {
 		"cache_write_12h_price":           pricing.CacheCreation12hPrice,
 		"cache_read_price":                pricing.CacheReadPricePerToken,
 		"max_reasoning_effort_multiplier": pricing.MaxReasoningEffortMultiplier,
-		"image_input_price":               pricing.ImageInputPricePerToken,
 		"image_output_price":              pricing.ImageOutputPricePerToken,
-	})
+	}
+	if pricing.ImageInputPriceExplicit || pricing.ImageInputPricePerToken > 0 {
+		defaults["image_input_price"] = pricing.ImageInputPricePerToken
+	}
+	httpx.Success(c, defaults)
 }

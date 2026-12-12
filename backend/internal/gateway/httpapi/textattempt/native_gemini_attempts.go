@@ -320,7 +320,6 @@ func (b *nativeGeminiAttemptBridge) Forward(state textflow.AttemptState) textflo
 			b.action,
 			b.stream,
 			attemptBody,
-			b.hasBoundSession,
 			forwardcore.WithGeminiSession(sessionGroupID, b.sessionKey),
 		)
 	} else {
@@ -650,6 +649,8 @@ func (b *nativeGeminiAttemptBridge) OtherFailure(err error) {
 //
 // Digest fallback affinity is saved before capture when the retained chain and
 // prefix qualify. A cache failure logs its cause and recording proceeds.
+// The switch count identifies the attempt in diagnostics. Both completion
+// paths take their token counts from the result returned by that attempt.
 func (b *nativeGeminiAttemptBridge) Complete(state textflow.AttemptState) {
 	if b.result == nil && b.convertedResult == nil {
 		return
@@ -680,9 +681,6 @@ func (b *nativeGeminiAttemptBridge) Complete(state textflow.AttemptState) {
 	// Prepare metadata for submission to the configured usage worker pool.
 	requestPayloadHash := billing.HashUsageRequestPayload(b.body)
 	inboundEndpoint := gatewayhttp.GetInboundEndpoint(b.c)
-	// Capture the cache-billing flag by value so completion does not retain
-	// the failover body.
-	forceCacheBilling := state.ForceCacheBilling
 	clientSessionID := gatewayhttp.ExtractClientSessionID(b.c)
 
 	if b.convertedResult != nil {
@@ -695,11 +693,7 @@ func (b *nativeGeminiAttemptBridge) Complete(state textflow.AttemptState) {
 		if upstreamEndpoint == "" {
 			upstreamEndpoint = gatewayhttp.GetUpstreamEndpoint(b.c, b.provider.Record.Platform)
 		}
-		captureCtx := gatewayhttp.CompletionContext(b.c)
-		if forceCacheBilling {
-			captureCtx = requeststate.WithForceCacheBilling(captureCtx)
-		}
-		completionInput := gatewaycapture.CaptureOpenAI(captureCtx, &gatewaycapture.OpenAICapture{
+		completionInput := gatewaycapture.CaptureOpenAI(gatewayhttp.CompletionContext(b.c), &gatewaycapture.OpenAICapture{
 			Result:             res,
 			APIKey:             b.apiKey,
 			User:               b.apiKey.User,
@@ -758,7 +752,6 @@ func (b *nativeGeminiAttemptBridge) Complete(state textflow.AttemptState) {
 		IPAddress:          clientIP,
 		RequestPayloadHash: requestPayloadHash,
 		RequestBody:        b.body,
-		ForceCacheBilling:  forceCacheBilling,
 		APIKeyService:      b.binding().apiKeyService,
 		ClientSessionID:    clientSessionID,
 		PricingUsageFields: b.groupMapping.ToUsageFields(b.reqModel, b.result.UpstreamModel),

@@ -13,20 +13,22 @@ import (
 )
 
 // pricing_config_provider_stats_test.go checks PostgreSQL serialization and
-// decoding of provider-cost model cards, including nullable time_pricing JSON.
+// decoding of provider-cost model cards. The mock column order follows the
+// reader so a zero image input amount and a missing schedule can be checked
+// independently of one another.
 
 // providerStatsModelColumns fixes the mocked PostgreSQL SELECT column order
 // scanned by batchLoadProviderStatsModelPricing in unit tests.
 var providerStatsModelColumns = []string{
 	"id", "rule_id", "models", "billing_mode", "price_multiplier",
 	"input_price", "output_price", "cache_write_price", "cache_write_5m_price", "cache_write_1h_price",
-	"cache_write_30m_price", "cache_write_12h_price", "cache_read_price", "image_output_price",
+	"cache_write_30m_price", "cache_write_12h_price", "cache_read_price", "image_input_price", "image_output_price",
 	"per_request_price", "time_pricing", "created_at", "updated_at",
 }
 
 // TestProviderStatsModelPricingTimeRoundTrip reads a mocked provider-cost model
 // row containing a daily schedule JSON payload. It verifies the selected column
-// shape, decoded timezone and multiplier fields, and follow-up interval lookup.
+// shape, zero image price, decoded schedule and follow-up interval lookup.
 func TestProviderStatsModelPricingTimeRoundTrip(t *testing.T) {
 	repo, mock := newConfigPricingTimeRepo(t)
 	created := time.Date(2026, 8, 17, 0, 0, 0, 0, time.UTC)
@@ -35,7 +37,7 @@ func TestProviderStatsModelPricingTimeRoundTrip(t *testing.T) {
 		WithArgs(sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows(providerStatsModelColumns).AddRow(
 			int64(21), int64(5), `["claude-*"]`, routing.BillingModeToken, nil,
-			nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
+			nil, nil, nil, nil, nil, nil, nil, nil, 0.0, nil, nil,
 			`{"timezone":"Asia/Shanghai","weekdays_only":true,"periods":[{"start_time":"00:00","end_time":"08:00","multiplier":0.5}]}`,
 			created, created,
 		))
@@ -46,6 +48,7 @@ func TestProviderStatsModelPricingTimeRoundTrip(t *testing.T) {
 	got, err := repo.batchLoadProviderStatsModelPricing(context.Background(), repo.db, []int64{5})
 	require.NoError(t, err)
 	require.Len(t, got[5], 1)
+	require.Equal(t, new(0.0), got[5][0].ImageInputPrice)
 	require.NotNil(t, got[5][0].TimePricing)
 	require.Equal(t, "Asia/Shanghai", got[5][0].TimePricing.Timezone)
 	require.True(t, got[5][0].TimePricing.WeekdaysOnly)
@@ -65,7 +68,7 @@ func TestProviderStatsModelPricingInvalidTimeJSON(t *testing.T) {
 		WithArgs(sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows(providerStatsModelColumns).AddRow(
 			int64(22), int64(5), `["claude-*"]`, routing.BillingModeToken, nil,
-			nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
+			nil, nil, nil, nil, nil, nil, nil, nil, 0.0, nil, nil,
 			`{"timezone":`,
 			created, created,
 		))
@@ -78,8 +81,8 @@ func TestProviderStatsModelPricingInvalidTimeJSON(t *testing.T) {
 
 // TestProviderStatsModelPricingCreateWritesTimeJSON inserts a provider-cost
 // model card with a populated daily schedule and a second card with no periods.
-// It checks that populated schedules encode as JSON text while empty ones bind
-// SQL nil.
+// It checks that schedules encode as JSON text and that explicit zero and
+// absent image prices bind distinct values in their own column.
 func TestProviderStatsModelPricingCreateWritesTimeJSON(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)
@@ -87,19 +90,23 @@ func TestProviderStatsModelPricingCreateWritesTimeJSON(t *testing.T) {
 
 	mock.ExpectBegin()
 	insertQuery := regexp.QuoteMeta(
-		"INSERT INTO pricing_config_provider_stats_model_pricing (rule_id, models, billing_mode, price_multiplier, input_price, output_price, cache_write_price, cache_write_5m_price, cache_write_1h_price, cache_write_30m_price, cache_write_12h_price, cache_read_price, image_output_price, per_request_price, time_pricing)",
+		"INSERT INTO pricing_config_provider_stats_model_pricing ( " +
+			"rule_id, models, billing_mode, price_multiplier, input_price, output_price, " +
+			"cache_write_price, cache_write_5m_price, cache_write_1h_price, " +
+			"cache_write_30m_price, cache_write_12h_price, cache_read_price, " +
+			"image_input_price, image_output_price, per_request_price, time_pricing)",
 	)
 	mock.ExpectQuery(insertQuery).
 		WithArgs(
 			int64(9), []byte(`["claude-*"]`), routing.BillingModeToken, nil,
-			nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
+			nil, nil, nil, nil, nil, nil, nil, nil, 0.0, nil, nil,
 			`{"timezone":"Asia/Shanghai","weekdays_only":true,"periods":[{"start_time":"00:00","end_time":"08:00","multiplier":0.5}]}`,
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "created_at", "updated_at"}).AddRow(int64(31), time.Time{}, time.Time{}))
 	mock.ExpectQuery(insertQuery).
 		WithArgs(
 			int64(9), []byte(`["gpt-5"]`), routing.BillingModeToken, nil,
-			nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
+			nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "created_at", "updated_at"}).AddRow(int64(32), time.Time{}, time.Time{}))
 	mock.ExpectCommit()
@@ -107,7 +114,8 @@ func TestProviderStatsModelPricingCreateWritesTimeJSON(t *testing.T) {
 	tx, err := db.BeginTx(context.Background(), nil)
 	require.NoError(t, err)
 	entryWithTime := &routing.ModelPricingEntry{
-		Models: []string{"claude-*"},
+		Models:          []string{"claude-*"},
+		ImageInputPrice: new(0.0),
 		TimePricing: &routing.TimePricingConfig{
 			Timezone:     "Asia/Shanghai",
 			WeekdaysOnly: true,

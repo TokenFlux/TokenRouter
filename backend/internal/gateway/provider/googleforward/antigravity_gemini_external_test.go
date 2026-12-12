@@ -155,7 +155,7 @@ func TestAntigravityGatewayService_ForwardGemini_UsesConfiguredProjectFallback(t
 		},
 	}
 
-	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-2.5-flash", "streamGenerateContent", true, body, false)
+	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-2.5-flash", "streamGenerateContent", true, body)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Len(t, upstream.requestBodies, 1)
@@ -221,7 +221,7 @@ func TestAntigravityGatewayService_ForwardGemini_ImageUsesDefaultMappingAndOAuth
 		},
 	}
 
-	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-3.1-flash-image", "generateContent", true, body, false)
+	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-3.1-flash-image", "generateContent", true, body)
 
 	require.NoError(t, err)
 	require.NotNil(t, result)
@@ -284,7 +284,7 @@ func TestAntigravityGatewayService_ForwardGemini_PreservesServerSideToolInvocati
 		},
 	}
 
-	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-2.5-flash", "generateContent", false, body, false)
+	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-2.5-flash", "generateContent", false, body)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Len(t, upstream.requestBodies, 1)
@@ -339,7 +339,7 @@ func TestAntigravityGatewayService_ForwardGemini_CleansParametersJSONSchemaBoole
 		},
 	}
 
-	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-2.5-flash", "streamGenerateContent", true, body, false)
+	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-2.5-flash", "streamGenerateContent", true, body)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Len(t, upstream.requestBodies, 1)
@@ -401,7 +401,7 @@ func TestAntigravityGatewayService_ForwardGemini_MissingProjectReturnsLocalError
 		},
 	}
 
-	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-2.5-flash", "streamGenerateContent", true, body, false)
+	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-2.5-flash", "streamGenerateContent", true, body)
 	require.Nil(t, result)
 	require.ErrorIs(t, err, antigravity.ErrProjectIDRequired)
 	require.Equal(t, http.StatusBadRequest, writer.Code)
@@ -412,8 +412,8 @@ func TestAntigravityGatewayService_ForwardGemini_MissingProjectReturnsLocalError
 
 // TestAntigravityGatewayService_ForwardGemini_ModelRateLimitTriggersFailover
 // supplies a native model with an existing cooldown beyond short retry
-// handling. The returned gateway failover carries status 503 and leaves forced
-// cache billing false for this nonsticky call.
+// handling. The gateway must receive a 503 failover error without a result
+// that could be submitted for settlement.
 func TestAntigravityGatewayService_ForwardGemini_ModelRateLimitTriggersFailover(t *testing.T) {
 	writer := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(writer)
@@ -467,83 +467,13 @@ func TestAntigravityGatewayService_ForwardGemini_ModelRateLimitTriggersFailover(
 		},
 	}
 
-	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-2.5-flash", "generateContent", false, body, false)
+	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-2.5-flash", "generateContent", false, body)
 	require.Nil(t, result, "ForwardGemini should not return result when model rate limited")
 	require.NotNil(t, err, "ForwardGemini should return error")
 
 	var failoverErr *forwardcore.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr, "error should be UpstreamFailoverError to trigger provider switch")
 	require.Equal(t, http.StatusServiceUnavailable, failoverErr.StatusCode)
-	// A non-sticky switch does not force cache billing.
-	require.False(t, failoverErr.ForceCacheBilling, "ForceCacheBilling should be false for non-sticky session")
-}
-
-// TestAntigravityGatewayService_ForwardGemini_StickySessionForceCacheBilling
-// supplies the same long native cooldown with sticky selection enabled. The
-// returned status-503 gateway failover retains the forced cache-billing flag
-// for the provider switch.
-func TestAntigravityGatewayService_ForwardGemini_StickySessionForceCacheBilling(t *testing.T) {
-	writer := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(writer)
-
-	body, err := json.Marshal(map[string]any{
-		"contents": []map[string]any{
-			{"role": "user", "parts": []map[string]any{{"text": "hi"}}},
-		},
-	})
-	require.NoError(t, err)
-
-	req := httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-flash:generateContent", bytes.NewReader(body))
-	c.Request = req
-
-	svc := newAntigravityFixture(antigravityDependencies{
-		tokenProvider: newAntigravityTokenSourceForTest(nil),
-
-		httpUpstream: &httpUpstreamStub{resp: nil, err: nil},
-	})
-
-	// A 30-second cooldown exceeds the seven-second retry threshold.
-	futureResetAt := time.Now().Add(30 * time.Second).Format(time.RFC3339)
-	provider := &gatewayprovider.ExecutionProvider{
-		Record: providercore.Record{
-			LoadLocation: time.LoadLocation,
-			ID:           4,
-
-			Name: "acc-gemini-sticky-rate-limited",
-
-			Platform: capability.PlatformAntigravity,
-
-			Type: capability.ProviderTypeOAuth,
-
-			Status: billing.StatusActive,
-
-			Concurrency: 1,
-
-			Credentials: map[string]any{
-				"access_token": "token",
-				"project_id":   "proj",
-			},
-
-			Extra: map[string]any{
-				"model_rate_limits": map[string]any{
-					"gemini-2.5-flash": map[string]any{
-						"rate_limit_reset_at": futureResetAt,
-					},
-				},
-			},
-		},
-	}
-
-	// Mark this request as sticky.
-	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-2.5-flash", "generateContent", false, body, true)
-	require.Nil(t, result, "ForwardGemini should not return result when model rate limited")
-	require.NotNil(t, err, "ForwardGemini should return error")
-
-	// A sticky-provider switch forces cache billing.
-	var failoverErr *forwardcore.UpstreamFailoverError
-	require.ErrorAs(t, err, &failoverErr, "error should be UpstreamFailoverError to trigger provider switch")
-	require.Equal(t, http.StatusServiceUnavailable, failoverErr.StatusCode)
-	require.True(t, failoverErr.ForceCacheBilling, "ForceCacheBilling should be true for sticky session switch")
 }
 
 // TestAntigravityGatewayService_ForwardGemini_ClearsStickySessionOnGeminiRateLimit
@@ -623,7 +553,7 @@ func TestAntigravityGatewayService_ForwardGemini_ClearsStickySessionOnGeminiRate
 		},
 	}
 
-	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-3-flash", "generateContent", false, body, true, forwardcore.WithGeminiSession(77, "gemini:sticky-runtime"))
+	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-3-flash", "generateContent", false, body, forwardcore.WithGeminiSession(77, "gemini:sticky-runtime"))
 
 	require.Nil(t, result)
 	var failoverErr *forwardcore.UpstreamFailoverError
@@ -700,7 +630,7 @@ func TestAntigravityGatewayService_ForwardGemini_BillsWithMappedModel(t *testing
 		},
 	}
 
-	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-2.5-flash", "generateContent", true, body, false)
+	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-2.5-flash", "generateContent", true, body)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Equal(t, "gemini-2.5-flash", result.Model)
@@ -798,7 +728,7 @@ func TestAntigravityGatewayService_ForwardGemini_RetriesCorruptedThoughtSignatur
 		},
 	}
 
-	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, originalModel, "streamGenerateContent", true, body, false)
+	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, originalModel, "streamGenerateContent", true, body)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Equal(t, originalModel, result.Model)
@@ -823,7 +753,7 @@ func TestAntigravityGatewayService_ForwardGemini_RetriesCorruptedThoughtSignatur
 
 // TestAntigravityGatewayService_ForwardGemini_SignatureRetryPropagatesFailover
 // injects a model cooldown during the first signature-failure exchange.
-// Recovery emits sticky failover with two diagnostic stages while the recorder
+// Recovery requests provider failover with two diagnostic stages while the recorder
 // confirms no second upstream request was sent.
 func TestAntigravityGatewayService_ForwardGemini_SignatureRetryPropagatesFailover(t *testing.T) {
 	writer := httptest.NewRecorder()
@@ -913,13 +843,12 @@ func TestAntigravityGatewayService_ForwardGemini_SignatureRetryPropagatesFailove
 		httpUpstream: upstream,
 	})
 
-	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, originalModel, "streamGenerateContent", true, body, true)
+	result, err := svc.ForwardGemini(context.Background(), gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, originalModel, "streamGenerateContent", true, body)
 	require.Nil(t, result)
 
 	var failoverErr *forwardcore.UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr, "signature retry should propagate failover instead of falling back to the original 400")
 	require.Equal(t, http.StatusServiceUnavailable, failoverErr.StatusCode)
-	require.True(t, failoverErr.ForceCacheBilling)
 	require.Len(t, upstream.requestBodies, 1, "retry should stop at preflight failover and not issue a second upstream request")
 
 	raw, ok := c.Get(gatewayhttp.OpsUpstreamErrorsKey)
@@ -1032,7 +961,7 @@ func TestAntigravityGatewayService_ForwardGemini_RecordsReasoningEffort(t *testi
 				requeststate.ExtractRoutingReasoningEffort(body, protocolcore.ProtocolGeminiGenerateContent),
 			)
 
-			result, err := svc.ForwardGemini(ctx, gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-3.1-pro", tc.action, tc.stream, body, false)
+			result, err := svc.ForwardGemini(ctx, gatewayhttp.NewGoogleBoundary(c, svc.Options, true), provider, "gemini-3.1-pro", tc.action, tc.stream, body)
 			require.NoError(t, err)
 			require.NotNil(t, result)
 			if tc.wantEffort == "" {

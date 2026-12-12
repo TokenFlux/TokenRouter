@@ -77,7 +77,6 @@ func TestGroupFallbackRebuildsPlanAndKeepsForcedPlatform(t *testing.T) {
 	require.Equal(t, "antigravity", forced)
 	sticky, _ := requeststate.PrefetchedStickyProviderIDFromContext(bridge.Context())
 	require.Equal(t, int64(23), sticky)
-	require.True(t, bridge.hasBoundSession)
 	handled, retry = bridge.TryGroupFallback(&antigravity.PromptTooLongError{})
 	require.False(t, handled)
 	require.False(t, retry)

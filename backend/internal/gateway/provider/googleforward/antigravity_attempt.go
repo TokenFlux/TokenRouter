@@ -190,21 +190,21 @@ func (a *geminiExecutionAdapter) Retry(ctx context.Context, in forwardcore.Gemin
 	return err
 }
 
-// SwitchError extracts sticky provider-switch state and reports whether that
-// signal exists. An unrelated error returns two false values, allowing core
-// forwarding to select its remaining failure handling.
-func (a *geminiExecutionAdapter) SwitchError(err error) (bool, bool) {
-	if v, ok := antigravity.IsAntigravityProviderSwitchError(err); ok {
-		return v.IsStickySession, true
-	}
-	return false, false
+// IsSwitchError reports whether the platform requested another provider.
+func (a *geminiExecutionAdapter) IsSwitchError(err error) bool {
+	_, ok := antigravity.IsAntigravityProviderSwitchError(err)
+	return ok
 }
 
-// Failover constructs an outer provider-loop error with retry and sticky
-// billing hints. The body bytes remain shared with their supplied input, and
-// the caller decides subsequent provider selection.
-func (a *geminiExecutionAdapter) Failover(status int, body []byte, retry, sticky bool) error {
-	return &forwardcore.UpstreamFailoverError{StatusCode: status, ResponseBody: body, RetryableOnSameProvider: retry, ForceCacheBilling: sticky}
+// Failover returns a classified error for the outer provider loop.
+// The supplied body stays shared with the error. The loop checks its
+// remaining budget before acting on same-provider retry permission.
+func (a *geminiExecutionAdapter) Failover(status int, body []byte, retry bool) error {
+	return &forwardcore.UpstreamFailoverError{
+		StatusCode:              status,
+		ResponseBody:            body,
+		RetryableOnSameProvider: retry,
+	}
 }
 
 // ClientCanceled reports whether the active inbound HTTP request context has
@@ -278,7 +278,7 @@ func (a *geminiExecutionAdapter) Unwrap(body []byte) ([]byte, error) {
 // Health delegates provider observation using original model, group, and sticky
 // session context.
 func (a *geminiExecutionAdapter) Health(ctx context.Context, status int, headers map[string][]string, body []byte, in forwardcore.GeminiExecution) {
-	a.s.handleUpstreamError(ctx, a.prefix, a.provider, status, headers, body, in.OriginalModel, in.GroupID, in.SessionHash, in.Sticky)
+	a.s.handleUpstreamError(ctx, a.prefix, a.provider, status, headers, body, in.OriginalModel, in.GroupID, in.SessionHash)
 }
 
 // ErrorMessage extracts the Google platform message from upstream error
@@ -348,21 +348,20 @@ func (a *geminiExecutionAdapter) ErrorBody(status int, contentType string, body 
 // response body.
 func (a *geminiExecutionAdapter) Execute(ctx context.Context, in forwardcore.GeminiExecution, h forwardcore.GeminiHooks) (upstream.AttemptResult, error) {
 	a.retry, a.params = a.s.antigravityRetryAdapter(antigravityRetryLoopParams{
-		ctx:             ctx,
-		prefix:          a.prefix,
-		provider:        a.provider,
-		proxyURL:        a.proxyURL,
-		accessToken:     a.token,
-		action:          in.UpstreamAction,
-		body:            in.Body,
-		c:               a.c,
-		httpUpstream:    a.s.Transport,
-		providerRepo:    a.s.Store,
-		handleError:     a.s.handleUpstreamError,
-		requestedModel:  in.OriginalModel,
-		isStickySession: in.Sticky,
-		groupID:         in.GroupID,
-		sessionHash:     in.SessionHash,
+		ctx:            ctx,
+		prefix:         a.prefix,
+		provider:       a.provider,
+		proxyURL:       a.proxyURL,
+		accessToken:    a.token,
+		action:         in.UpstreamAction,
+		body:           in.Body,
+		c:              a.c,
+		httpUpstream:   a.s.Transport,
+		providerRepo:   a.s.Store,
+		handleError:    a.s.handleUpstreamError,
+		requestedModel: in.OriginalModel,
+		groupID:        in.GroupID,
+		sessionHash:    in.SessionHash,
 	})
 	target := &antigravity.Target{
 		ProviderID: a.provider.Record.ID,
@@ -412,7 +411,7 @@ func (a *geminiExecutionAdapter) Execute(ctx context.Context, in forwardcore.Gem
 		// Existing provider policy can retry only before real output. Once bytes
 		// have reached the client, preserve the failed attempt and end its native stream.
 		if !committed && a.ShouldFailover(streamError.Status) {
-			return result, a.Failover(streamError.Status, body, false, false)
+			return result, a.Failover(streamError.Status, body, false)
 		}
 		err = errors.Join(err, a.c.GoogleError(streamError.Status, streamError.Message))
 	}

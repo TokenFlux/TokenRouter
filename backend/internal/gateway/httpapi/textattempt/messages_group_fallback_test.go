@@ -37,8 +37,8 @@ import (
 //
 // Replay is rejected after cancellation, output, prior fallback or invalid
 // authorization, and an absent resolver presents the mapped original error.
-// The cache-billing fixture triggers a provider switch before fallback and
-// checks that rebuilding attempt state retains that billing choice. A failed
+// A provider switch before fallback belongs to the original group. The
+// destination starts with a fresh switch budget and session lookup. A failed
 // new-group sticky lookup must leave old hints cleared rather than restore the
 // prior provider association.
 
@@ -75,7 +75,7 @@ func newFallbackMessageBridge(t *testing.T, bindings Bindings) (*messageAttemptB
 	sink := &gatewayhttp.MessagesOutput{ResponseSink: gatewayhttp.ResponseSink{Writer: c.Writer}, HTTP: c, Log: zap.NewNop(), StreamStarted: &started}
 	ports, err := New(bindings).Open(ctx, execution.Request{
 		Model: "client-model", SessionHash: "sticky-hash", UserID: 40, Funding: execution.FundingState{Key: key},
-		Text: execution.TextState{Kind: execution.TextMessages, HasBoundSession: true, BoundProviderID: 100, Parsed: &requeststate.ParsedRequest{MetadataUserID: `{"device_id":"d61f76d0aabbccdd00112233445566778899aabbccddeeff0011223344556677","session_id":"c72554f2-1234-5678-abcd-123456789abc"}`}},
+		Text: execution.TextState{Kind: execution.TextMessages, BoundProviderID: 100, Parsed: &requeststate.ParsedRequest{MetadataUserID: `{"device_id":"d61f76d0aabbccdd00112233445566778899aabbccddeeff0011223344556677","session_id":"c72554f2-1234-5678-abcd-123456789abc"}`}},
 	}, sink)
 	require.NoError(t, err)
 	bridge, ok := ports.(*messageAttemptBridge)
@@ -97,7 +97,7 @@ func authorizedMessageFallback(key *apikey.APIKey, id int64) *apikey.APIKey {
 
 // TestMessageGroupFallbackPreservesBoundaryAndRefreshesSnapshots authorizes a
 // new group with subscription and sticky binding. Fallback must retain
-// caller/platform/cache/isolation policy, replace effective funding/routing
+// caller, platform, and isolation policy, replace effective funding/routing
 // views consistently and leave the original Key’s group unchanged.
 func TestMessageGroupFallbackPreservesBoundaryAndRefreshesSnapshots(t *testing.T) {
 	resolveCalls, stickyCalls := 0, 0
@@ -110,7 +110,6 @@ func TestMessageGroupFallbackPreservesBoundaryAndRefreshesSnapshots(t *testing.T
 			platform, forced := apikey.ForcePlatformFromContext(ctx)
 			require.True(t, forced)
 			require.Equal(t, "antigravity", platform)
-			require.True(t, requeststate.IsForceCacheBilling(ctx))
 			hints := requeststate.ExecutionHintsFromContext(ctx)
 			require.Equal(t, session.SessionIsolationSourceGateway, hints.SessionIsolationSource)
 			require.Equal(t, "c72554f2-1234-5678-abcd-123456789abc", hints.SessionIsolationHash)
@@ -124,7 +123,6 @@ func TestMessageGroupFallbackPreservesBoundaryAndRefreshesSnapshots(t *testing.T
 			return 200, nil
 		}},
 	})
-	bridge.c.Request = bridge.c.Request.WithContext(requeststate.WithForceCacheBilling(bridge.Context()))
 	require.True(t, bridge.Fallback(&antigravity.PromptTooLongError{StatusCode: 400}, false))
 	require.Equal(t, 1, resolveCalls)
 	require.Equal(t, 1, stickyCalls)
@@ -134,10 +132,8 @@ func TestMessageGroupFallbackPreservesBoundaryAndRefreshesSnapshots(t *testing.T
 	platform, forced := apikey.ForcePlatformFromContext(bridge.Context())
 	require.True(t, forced)
 	require.Equal(t, "antigravity", platform)
-	require.True(t, requeststate.IsForceCacheBilling(bridge.Context()))
 	require.Equal(t, "sticky-hash", bridge.sessionKey)
 	require.Equal(t, int64(200), bridge.sessionBoundProviderID)
-	require.True(t, bridge.hasBoundSession)
 	hints := requeststate.ExecutionHintsFromContext(bridge.Context())
 	require.Equal(t, int64(20), hints.PrefetchedStickyGroupID.Value)
 	require.Equal(t, int64(200), hints.PrefetchedStickyProviderID.Value)
@@ -236,11 +232,10 @@ func TestMessageGroupFallbackRequiresAuthorizedResolverAndTargetProtocol(t *test
 	require.Equal(t, int64(10), *bridge.currentAPIKey.GroupID)
 }
 
-// TestMessageGroupFallbackKeepsCacheBillingAcrossAttemptReset triggers cache
-// billing on a failed switched-provider attempt before group fallback. The
-// subsequent reset attempt must retain the context billing flag and forward
-// successfully under the new state.
-func TestMessageGroupFallbackKeepsCacheBillingAcrossAttemptReset(t *testing.T) {
+// TestMessageGroupFallbackResetsSwitchCount retries a switched provider's
+// prompt in a new group. The new attempt must succeed without carrying the
+// original group's switch count into its request context.
+func TestMessageGroupFallbackResetsSwitchCount(t *testing.T) {
 	forwards := 0
 	bridge, _, _ := newFallbackMessageBridge(t, Bindings{
 		ResolveFallback: func(_ context.Context, key *apikey.APIKey, id int64, _ protocol.ProtocolID) (*apikey.APIKey, *billing.UserSubscription, error) {
@@ -250,12 +245,15 @@ func TestMessageGroupFallbackKeepsCacheBillingAcrossAttemptReset(t *testing.T) {
 			BedrockCompat: func(_ *gin.Context, body []byte, _ string, _ *gatewaycapture.ExecutionProvider, _ *int64) []byte {
 				return body
 			},
-			ForwardAntigravity: func(ctx context.Context, _ *gin.Context, _ *gatewaycapture.ExecutionProvider, _ []byte, _ bool) (*forwardcore.MessagesResult, error) {
+			ForwardAntigravity: func(ctx context.Context, _ *gin.Context, _ *gatewaycapture.ExecutionProvider, _ []byte) (*forwardcore.MessagesResult, error) {
 				forwards++
-				require.True(t, requeststate.IsForceCacheBilling(ctx))
+				switches, present := requeststate.ProviderSwitchCountFromContext(ctx)
 				if forwards == 1 {
+					require.True(t, present)
+					require.Equal(t, 1, switches)
 					return nil, &antigravity.PromptTooLongError{StatusCode: 400}
 				}
+				require.False(t, present)
 				return &forwardcore.MessagesResult{Model: "target-model"}, nil
 			},
 		},
@@ -263,11 +261,9 @@ func TestMessageGroupFallbackKeepsCacheBillingAcrossAttemptReset(t *testing.T) {
 	})
 	bridge.provider = gatewaycapture.NewExecutionProvider(&provider.Record{ID: 100, Platform: "antigravity", Type: "oauth"})
 	bridge.attemptParsedReq = &requeststate.ParsedRequest{Model: "client-model", Body: requeststate.NewRequestBodyRef([]byte(`{"model":"client-model"}`))}
-	require.False(t, requeststate.IsForceCacheBilling(bridge.Context()))
-	first := bridge.Forward(textflow.AttemptState{SwitchCount: 1, ForceCacheBilling: true})
+	first := bridge.Forward(textflow.AttemptState{SwitchCount: 1})
 	require.Equal(t, textflow.FailurePromptTooLong, first.Kind)
 	require.True(t, bridge.Fallback(first.Err, false))
-	require.True(t, requeststate.IsForceCacheBilling(bridge.Context()))
 	second := bridge.Forward(textflow.AttemptState{})
 	require.NoError(t, second.Err)
 	require.Equal(t, 2, forwards)
@@ -275,7 +271,7 @@ func TestMessageGroupFallbackKeepsCacheBillingAcrossAttemptReset(t *testing.T) {
 
 // TestMessageGroupFallbackClearsStickyWhenTargetHasNoBinding fails sticky
 // lookup after successful target authorization. Fallback must still succeed
-// while clearing bound-provider flags and prefetch hints instead of retaining
+// while clearing the bound provider ID and prefetch hints instead of retaining
 // the old group’s association.
 func TestMessageGroupFallbackClearsStickyWhenTargetHasNoBinding(t *testing.T) {
 	bridge, _, _ := newFallbackMessageBridge(t, Bindings{
@@ -287,7 +283,6 @@ func TestMessageGroupFallbackClearsStickyWhenTargetHasNoBinding(t *testing.T) {
 		}},
 	})
 	require.True(t, bridge.Fallback(&antigravity.PromptTooLongError{StatusCode: 400}, false))
-	require.False(t, bridge.hasBoundSession)
 	require.Zero(t, bridge.sessionBoundProviderID)
 	require.Zero(t, requeststate.ExecutionHintsFromContext(bridge.Context()).PrefetchedStickyProviderID.Value)
 }

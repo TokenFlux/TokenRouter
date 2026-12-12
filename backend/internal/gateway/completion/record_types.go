@@ -246,20 +246,15 @@ type Input struct {
 	// RequestID: diagnostic request identifier. RequestPayloadHash: settlement fingerprint evidence.
 	RequestID, RequestPayloadHash string
 	RequestedReasoningEffort      *string // captured original request effort
-	// ForceCacheBilling: sticky-switch cache adjustment. QuotaUpdates: caller quota capability.
-	// CyberBlocked: Cyber usage classification. NativeCompactionV2: native compaction observation.
-	// These four flags remain in the same captured Input so protocol recording and
-	// financial application can use the entrypoint's decisions after the request ends.
-	//
-	// ForceCacheBilling makes RecordAnthropic move positive uncached input into cache
-	// reads before cost calculation selects its billable buckets. QuotaUpdates lets
-	// positive user costs enter configured key quota/window updates and enables auth
-	// invalidation when a committed result reports exhaustion. billing.Finalize
-	// separately checks positive cost and HasRateLimits before updating its window cache.
-	//
-	// RecordOpenAI maps CyberBlocked to RequestType and copies NativeCompactionV2 into
-	// its row; RecordAnthropic leaves both classifications unset in its analysis row.
-	ForceCacheBilling, QuotaUpdates, CyberBlocked, NativeCompactionV2 bool
+	// QuotaUpdates lets positive charges count toward key quota and rate limits.
+	// A committed result reporting exhaustion can invalidate authentication.
+	// billing.Finalize checks cost and HasRateLimits before updating its cache.
+	QuotaUpdates bool
+	// RecordOpenAI maps CyberBlocked to RequestType and copies NativeCompactionV2
+	// into its row. RecordAnthropic leaves both classifications unset in its
+	// analysis row.
+	CyberBlocked       bool // cyber policy classification
+	NativeCompactionV2 bool // native compaction observation
 	// PricingAt fixes OpenAI turn pricing when nonzero; RecordAnthropic chooses
 	// recording time independently, so callers use the protocol-specific timing rule.
 	PricingAt          time.Time

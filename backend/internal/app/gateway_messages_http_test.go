@@ -25,6 +25,8 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	sessiontestkit "github.com/TokenFlux/TokenRouter/internal/gateway/session/testkit"
+	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
@@ -38,6 +40,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/testutil"
 )
 
+// gateway_messages_http_test.go exercises Messages routing, session retention,
+// and settlement with scripted upstream providers and in-memory stores.
 // Messages attempts remap the original body using the current Key group,
 // including fallback destinations. Session fixtures record admission and
 // failure cleanup across OAuth and Setup Token providers, checking that
@@ -62,6 +66,15 @@ type gatewaySessionLimitCacheStub struct {
 	// release callbacks. The tests compare them after synchronous handler execution to distinguish retained success from failed-attempt cleanup.
 	registered   map[int64][]string // claimed provider sessions
 	unregistered map[int64][]string // released provider sessions
+}
+
+// gatewaySessionObservations collects synchronous routing and settlement
+// evidence from requests sharing the same Messages handler.
+type gatewaySessionObservations struct {
+	sessions *gatewaySessionLimitCacheStub  // provider slot registrations
+	sticky   sessiontestkit.StickyCache     // bindings across successive requests
+	logs     gatewaytestkit.UsageLogStore   // captured usage log writes
+	funds    gatewaytestkit.SettlementStore // captured settlement commands
 }
 
 // gatewaySessionUpstreamStub records provider calls and returns configured
@@ -228,12 +241,12 @@ func gatewaySessionResponse(status int, stream bool) *http.Response {
 
 // newGatewaySessionLimitFixture assembles cached OAuth or Setup Token
 // selection, forwarding, and completion. Optional failover adds a second
-// provider; billing workers start here and t.Cleanup drains them after the
-// scenario.
-func newGatewaySessionLimitFixture(t *testing.T, providerType string, failover bool, upstream *gatewaySessionUpstreamStub) (*messageEndpointsFixture, *apikey.APIKey, *gatewaySessionLimitCacheStub) {
+// provider. The handler runs completion inline so callers can inspect the
+// stores after each request. Cleanup stops the eligibility cache.
+func newGatewaySessionLimitFixture(t *testing.T, providerType string, failover bool, upstream *gatewaySessionUpstreamStub) (*messageEndpointsFixture, *apikey.APIKey, *gatewaySessionObservations) {
 	t.Helper()
 	groupID := int64(11)
-	group := &routing.Group{ID: groupID, Hydrated: true, Status: billing.StatusActive}
+	group := &routing.Group{ID: groupID, Hydrated: true, Status: billing.StatusActive, RateMultiplier: 1}
 	providers := []*gatewayprovider.ExecutionProvider{{
 		Record: providercore.Record{
 			LoadLocation: time.LoadLocation, ID: 12, Name: "session-test", Platform: capability.PlatformAnthropic, Type: providerType,
@@ -256,13 +269,24 @@ func newGatewaySessionLimitFixture(t *testing.T, providerType string, failover b
 	billingCache := newBillingEligibilityFixture(cfg)
 	billingCache.Start()
 	t.Cleanup(billingCache.Stop)
-	completionInput1 := billingtestkit.Calculator(nil, nil)
+	observed := &gatewaySessionObservations{sessions: sessions}
+	observed.logs.Inserted = true
 	gateway, gatewayChoices, messages := newGenericExecutionAndSelectionFixture(
-		nil, &fakeGroupRepo{group: group}, nil, nil, cfg, snapshots, nil, nil, nil, upstream, nil, nil, sessions, sessions,
+		nil, &fakeGroupRepo{group: group}, nil, &observed.sticky, cfg, snapshots, nil, nil, nil, upstream, nil, nil, sessions, sessions,
 		nil, nil, nil, nil, nil, nil, responseHeaderFilterForTest(cfg),
 	)
-	gateway.Recorder = newHTTPCompletionFixture(cfg, nil, completionInput1, billingCache, nil,
-		nil, nil, false)
+	recording := gatewaytestkit.NewRecording(&observed.logs, &observed.funds, nil, false)
+	recording.Options.DefaultMultiplier = 1
+	recording.Effects.Funds.Cache = billingCache
+	recording.Dependencies.Calculator = billingtestkit.Calculator(nil, map[string]*pricing.ModelPricing{
+		"claude-sonnet-4-5": {
+			InputPricePerToken:         2e-6,
+			OutputPricePerToken:        4e-6,
+			CacheReadPricePerToken:     1e-6,
+			CacheCreationPricePerToken: 3e-6,
+		},
+	})
+	gateway.Recorder = recording.Core(nil, false)
 
 	h := newMessageEndpointsFixture(gateway, messages, newFundingAdmissionFixture(billingCache, cfg), gatewayhttp.NewConcurrencyHelper(scheduler.NewConcurrencyService(&fakeConcurrencyCache{}, scheduler.Diagnostics{
 		Logf:  logging.LegacyPrintf,
@@ -275,7 +299,7 @@ func newGatewaySessionLimitFixture(t *testing.T, providerType string, failover b
 		ID: 21, UserID: 22, GroupID: &groupID, Status: billing.StatusActive, Group: group,
 		User: &identity.User{ID: 22, Concurrency: 10, Balance: 100},
 	}
-	return h, key, sessions
+	return h, key, observed
 }
 
 // serveGatewaySessionMessage serves one Messages request using the supplied Key
@@ -329,7 +353,8 @@ func TestGatewayHandlerMessages_SessionSlotLifecycle(t *testing.T) {
 					}
 					return gatewaySessionResponse(status, tc.stream), nil
 				}}
-				h, key, sessions := newGatewaySessionLimitFixture(t, providerType, tc.failover, upstream)
+				h, key, observed := newGatewaySessionLimitFixture(t, providerType, tc.failover, upstream)
+				sessions := observed.sessions
 				response := serveGatewaySessionMessage(h, key, tc.stream)
 				require.NotEmpty(t, sessions.registered[12])
 				if tc.failover {
@@ -352,6 +377,66 @@ func TestGatewayHandlerMessages_SessionSlotLifecycle(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestGatewayHandlerMessages_StickyFailoverUsage binds a session on the
+// first request, then fails that provider on the next request. The client,
+// usage row, and settlement command must agree on the replacement provider's
+// separate input, read, and write counts. Only served attempts incur charges.
+func TestGatewayHandlerMessages_StickyFailoverUsage(t *testing.T) {
+	upstream := &gatewaySessionUpstreamStub{}
+	upstream.respond = func(int64) (*http.Response, error) {
+		return gatewaySessionResponse(http.StatusOK, false), nil
+	}
+	h, key, observed := newGatewaySessionLimitFixture(t, capability.ProviderTypeOAuth, true, upstream)
+	first := serveGatewaySessionMessage(h, key, false)
+	require.Equal(t, http.StatusOK, first.Code)
+	require.Len(t, observed.sticky.SessionBindings, 1)
+	for _, id := range observed.sticky.SessionBindings {
+		require.Equal(t, int64(12), id)
+	}
+
+	// The same request now hits the bound provider's error. Only its peer
+	// reports usage, with distinct rates for each of the four buckets.
+	upstream.respond = func(id int64) (*http.Response, error) {
+		if id == 12 {
+			return gatewaySessionResponse(http.StatusInternalServerError, false), nil
+		}
+		body := `{"id":"msg_peer","type":"message","role":"assistant","model":"claude-sonnet-4-5",
+			"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn",
+			"usage":{"input_tokens":5,"output_tokens":3,"cache_read_input_tokens":7,"cache_creation_input_tokens":11}}`
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(body)),
+		}, nil
+	}
+	response := serveGatewaySessionMessage(h, key, false)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.Equal(t, []int64{12, 12, 13}, upstream.called)
+	usage := gjson.GetBytes(response.Body.Bytes(), "usage")
+	require.Equal(t, int64(5), usage.Get("input_tokens").Int())
+	require.Equal(t, int64(7), usage.Get("cache_read_input_tokens").Int())
+	require.Equal(t, int64(11), usage.Get("cache_creation_input_tokens").Int())
+
+	require.Equal(t, 2, observed.logs.Calls)
+	row := observed.logs.LastLog
+	require.NotNil(t, row)
+	require.Equal(t, int64(13), row.ProviderID)
+	require.Equal(t, 5, row.InputTokens)
+	require.Equal(t, 7, row.CacheReadTokens)
+	require.Equal(t, 11, row.CacheCreationTokens)
+	require.Equal(t, 11, row.CacheCreation5mTokens)
+	require.Equal(t, 2, observed.funds.Calls)
+	cmd := observed.funds.LastCmd
+	require.NotNil(t, cmd)
+	require.Equal(t, 5, cmd.InputTokens)
+	require.Equal(t, 7, cmd.CacheReadTokens)
+	require.Equal(t, 11, cmd.CacheCreationTokens)
+	// Allow binary rounding in the sum of the four USD charges.
+	const expected = 5*2e-6 + 3*4e-6 + 7*1e-6 + 11*3e-6
+	require.InDelta(t, expected, row.ActualCost, 1e-12)
+	require.InDelta(t, expected, cmd.BillableAmountUSD, 1e-12)
 }
 
 // TestOpenAIGatewayMessagesProtocolPolicyAllowsGrokGroups invokes Messages with

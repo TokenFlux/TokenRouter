@@ -85,9 +85,6 @@ type UpstreamFailoverError struct {
 	// slice storage; constructors determine whether that evidence was cloned first.
 	ResponseBody    []byte              // captured upstream error body
 	ResponseHeaders map[string][]string // captured upstream response headers
-	// ForceCacheBilling requests cache-read treatment of uncached input. The
-	// failover state honors this flag even when no sticky session is bound.
-	ForceCacheBilling bool
 	// RetryableOnSameProvider permits retries before provider switching. Actual
 	// eligibility still depends on the caller's count cap and the supplied deadline.
 	RetryableOnSameProvider bool
@@ -195,14 +192,21 @@ func (e *UpstreamFailoverError) ShouldReportProviderScheduleFailure() bool {
 }
 
 // RetryFailure creates the retry-budget view consumed by request failover state.
-// A nil receiver returns nil; the new value copies scalar retry and cache-billing
-// instructions, leaving captured response data and client-output overrides on
-// this forwarding error.
+// A nil receiver returns nil. The new value copies scalar retry instructions
+// and leaves captured response data and client-output overrides on the error.
 func (e *UpstreamFailoverError) RetryFailure() *failover.FailureInfo {
 	if e == nil {
 		return nil
 	}
-	return &failover.FailureInfo{StatusCode: e.StatusCode, ForceCacheBilling: e.ForceCacheBilling, RetryableOnSameProvider: e.RetryableOnSameProvider, RequestScopedTransient: e.RequestScopedTransient, SameProviderRetryDelay: e.SameProviderRetryDelay, SameProviderRetryDeadline: e.SameProviderRetryDeadline, SameProviderRetryMax: e.SameProviderRetryMax, RetryNext: e.ShouldRetryNextProvider()}
+	return &failover.FailureInfo{
+		StatusCode:                e.StatusCode,
+		RetryableOnSameProvider:   e.RetryableOnSameProvider,
+		RequestScopedTransient:    e.RequestScopedTransient,
+		SameProviderRetryDelay:    e.SameProviderRetryDelay,
+		SameProviderRetryDeadline: e.SameProviderRetryDeadline,
+		SameProviderRetryMax:      e.SameProviderRetryMax,
+		RetryNext:                 e.ShouldRetryNextProvider(),
+	}
 }
 
 // ProviderPlatform returns the upstream provider identity retained by this failure.

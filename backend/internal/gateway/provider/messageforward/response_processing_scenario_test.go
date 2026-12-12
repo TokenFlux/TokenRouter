@@ -16,14 +16,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
-	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messageforward"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -164,14 +162,14 @@ func TestHandleNonStreamingResponseAnthropicAPIKeyPassthrough_NonJSON2xxTriggers
 
 // TestHandleNonStreamingResponseAnthropicAPIKeyPassthrough_ValidJSONUnchanged
 // returns valid Anthropic HTTP success through native API key response
-// handling. Usage is extracted and the client receives JSON equivalent to the
-// upstream fixture.
+// handling. The client and the usage returned for settlement must retain
+// separate ordinary input, cache read, and cache creation counts.
 func TestHandleNonStreamingResponseAnthropicAPIKeyPassthrough_ValidJSONUnchanged(t *testing.T) {
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
 
-	body := []byte(`{"id":"msg_1","type":"message","usage":{"input_tokens":5,"output_tokens":3}}`)
+	body := []byte(`{"id":"msg_1","type":"message","usage":{"input_tokens":5,"output_tokens":3,"cache_read_input_tokens":7,"cache_creation_input_tokens":11}}`)
 	resp := &http.Response{
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": []string{"application/json"}},
@@ -184,57 +182,10 @@ func TestHandleNonStreamingResponseAnthropicAPIKeyPassthrough_ValidJSONUnchanged
 	require.NoError(t, err)
 	require.NotNil(t, usage)
 	require.Equal(t, 5, usage.InputTokens)
+	require.Equal(t, 7, usage.CacheReadInputTokens)
+	require.Equal(t, 11, usage.CacheCreationInputTokens)
 	require.Equal(t, 3, usage.OutputTokens)
 	require.JSONEq(t, string(body), rec.Body.String())
-}
-
-// TestHandleNonStreamingResponseAnthropicAPIKeyPassthrough_ForceCacheBillingResponse
-// presents input usage under forced cache-billing mode, including genuine cache
-// reads and zero input. Client buckets are rewritten while returned local
-// observations retain their upstream values.
-func TestHandleNonStreamingResponseAnthropicAPIKeyPassthrough_ForceCacheBillingResponse(t *testing.T) {
-	tests := []struct {
-		name string // table scenario name
-		body string // upstream fixture response JSON
-		want string // expected client response JSON
-	}{
-		{
-			name: "converts input tokens for downstream billing",
-			body: `{"id":"msg_1","type":"message","content":[{"type":"text","text":"unchanged"}],"usage":{"input_tokens":5,"output_tokens":3}}`,
-			want: `{"id":"msg_1","type":"message","content":[{"type":"text","text":"unchanged"}],"usage":{"input_tokens":0,"output_tokens":3,"cache_read_input_tokens":5}}`,
-		},
-		{
-			name: "adds to genuine cache reads",
-			body: `{"id":"msg_2","type":"message","usage":{"input_tokens":5,"output_tokens":3,"cache_read_input_tokens":7,"cache_creation_input_tokens":11}}`,
-			want: `{"id":"msg_2","type":"message","usage":{"input_tokens":0,"output_tokens":3,"cache_read_input_tokens":12,"cache_creation_input_tokens":11}}`,
-		},
-		{
-			name: "zero input leaves response unchanged",
-			body: `{"id":"msg_3","type":"message","usage":{"input_tokens":0,"output_tokens":3,"cache_read_input_tokens":7}}`,
-			want: `{"id":"msg_3","type":"message","usage":{"input_tokens":0,"output_tokens":3,"cache_read_input_tokens":7}}`,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			rec := httptest.NewRecorder()
-			c, _ := gin.CreateTestContext(rec)
-			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
-			resp := &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     http.Header{"Content-Type": []string{"application/json"}},
-				Body:       io.NopCloser(bytes.NewBufferString(tt.body)),
-			}
-			svc := newResponseRuntimeFixture(&messageforward.Options{Configured: true, PreserveContentType: true, ResponseReadLimit: 134217728}, messageforward.Dependencies{}, nil)
-
-			usage, err := passthroughResponseFixture(svc, requeststate.WithForceCacheBilling(context.Background()), resp, c, &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 2}})
-
-			require.NoError(t, err)
-			require.Equal(t, int(gjson.Get(tt.body, "usage.input_tokens").Int()), usage.InputTokens, "本地计费必须保留未归类的输入 token")
-			require.Equal(t, int(gjson.Get(tt.body, "usage.cache_read_input_tokens").Int()), usage.CacheReadInputTokens, "本地计费只能在 RecordUsage 中换算一次")
-			require.JSONEq(t, tt.want, rec.Body.String())
-		})
-	}
 }
 
 // TestHandleNonStreamingResponse_NonJSON2xxMatchesModelScopedTempUnschedulableRule
@@ -597,16 +548,16 @@ func newResponseRuntimeFixture(options *messageforward.Options, deps messageforw
 // and original/mapped models are passed separately to presentation.
 func nonStreamResponseFixture(runtime *messageforward.Runtime, ctx context.Context, response *http.Response, c *gin.Context, target *gatewayprovider.ExecutionProvider, original, mapped string) (*upstream.TokenUsage, error) {
 	boundary := gatewayhttp.NewMessageForwardBoundary(c, nil)
-	options := messageforward.ResponseOptionsForTest(runtime, ctx, boundary, target, mapped, false)
+	options := messageforward.ResponseOptionsForTest(runtime, boundary, target, mapped, false)
 	return claude.NonStreamResponse(ctx, response, upstream.NewOutputContext(boundary.Sink()), options, original, mapped)
 }
 
 // passthroughResponseFixture invokes native Anthropic reading with runtime
-// passthrough response options. The supplied response remains caller-owned, and
-// forced cache-billing presentation is selected from the processing context.
+// passthrough response options. The supplied response remains caller-owned.
+// The fixture returns parsed usage and leaves the emitted body on the Gin writer.
 func passthroughResponseFixture(runtime *messageforward.Runtime, ctx context.Context, response *http.Response, c *gin.Context, target *gatewayprovider.ExecutionProvider) (*upstream.TokenUsage, error) {
 	boundary := gatewayhttp.NewMessageForwardBoundary(c, nil)
-	options := messageforward.ResponseOptionsForTest(runtime, ctx, boundary, target, "", true)
+	options := messageforward.ResponseOptionsForTest(runtime, boundary, target, "", true)
 	return claude.NonStreamResponsePassthrough(ctx, response, upstream.NewOutputContext(boundary.Sink()), options)
 }
 
@@ -622,7 +573,7 @@ func newStreamingRuntimeFixture() *messageforward.Runtime {
 // returned stream observations accompany any reader error.
 func streamResponseFixture(runtime *messageforward.Runtime, ctx context.Context, response *http.Response, c *gin.Context, target *gatewayprovider.ExecutionProvider, started time.Time, original, mapped string, mimic bool) (*claude.StreamResult, error) {
 	boundary := gatewayhttp.NewMessageForwardBoundary(c, nil)
-	options := messageforward.ResponseOptionsForTest(runtime, ctx, boundary, target, mapped, false)
+	options := messageforward.ResponseOptionsForTest(runtime, boundary, target, mapped, false)
 	return claude.StreamResponse(ctx, response, upstream.NewOutputContext(boundary.Sink()), options.StreamOptions, started, original, mapped, mimic)
 }
 
@@ -632,7 +583,7 @@ func streamResponseFixture(runtime *messageforward.Runtime, ctx context.Context,
 // handling.
 func passthroughStreamFixture(runtime *messageforward.Runtime, ctx context.Context, response *http.Response, c *gin.Context, target *gatewayprovider.ExecutionProvider, started time.Time, model string) (*claude.StreamResult, error) {
 	boundary := gatewayhttp.NewMessageForwardBoundary(c, nil)
-	options := messageforward.ResponseOptionsForTest(runtime, ctx, boundary, target, model, true)
+	options := messageforward.ResponseOptionsForTest(runtime, boundary, target, model, true)
 	return claude.StreamResponsePassthrough(ctx, response, upstream.NewOutputContext(boundary.Sink()), options.StreamOptions, started, model)
 }
 

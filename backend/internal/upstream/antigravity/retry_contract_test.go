@@ -38,7 +38,6 @@ func TestIsAntigravityProviderSwitchError(t *testing.T) {
 			err: &AntigravityProviderSwitchError{
 				OriginalProviderID: 123,
 				RateLimitedModel:   "claude-sonnet-4-5",
-				IsStickySession:    true,
 			},
 			expectedOK:    true,
 			expectedID:    123,
@@ -49,7 +48,6 @@ func TestIsAntigravityProviderSwitchError(t *testing.T) {
 			err: fmt.Errorf("wrapped: %w", &AntigravityProviderSwitchError{
 				OriginalProviderID: 456,
 				RateLimitedModel:   "gemini-3-flash",
-				IsStickySession:    false,
 			}),
 			expectedOK:    true,
 			expectedID:    456,
@@ -72,14 +70,13 @@ func TestIsAntigravityProviderSwitchError(t *testing.T) {
 	}
 }
 
-// TestAntigravityProviderSwitchError_Error formats a limited provider with
-// sticky-session context. The resulting message must contain the fixture
+// TestAntigravityProviderSwitchError_Error formats a provider switch after
+// a model rate limit. The resulting message must contain the fixture
 // provider identifier and model name used for switching.
 func TestAntigravityProviderSwitchError_Error(t *testing.T) {
 	err := &AntigravityProviderSwitchError{
 		OriginalProviderID: 789,
 		RateLimitedModel:   "claude-opus-4-5",
-		IsStickySession:    true,
 	}
 	msg := err.Error()
 	require.Contains(t, msg, "789")

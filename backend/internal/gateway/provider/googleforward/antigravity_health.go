@@ -42,9 +42,12 @@ type antigravityRetryLoopParams struct {
 	// model cooldown persistence adapter
 	providerRepo gatewayprovider.ExecutionProviderStore
 	// provider error observation callback
-	handleError     func(ctx context.Context, prefix string, provider *gatewayprovider.ExecutionProvider, statusCode int, headers http.Header, body []byte, requestedModel string, groupID int64, sessionHash string, isStickySession bool) *provideradapter.AntigravityModelLimitResult
-	requestedModel  string // original request model identifier
-	isStickySession bool   // sticky provider selection flag
+	handleError func(
+		ctx context.Context, prefix string, provider *gatewayprovider.ExecutionProvider,
+		statusCode int, headers http.Header, body []byte, requestedModel string,
+		groupID int64, sessionHash string,
+	) *provideradapter.AntigravityModelLimitResult
+	requestedModel string // original request model identifier
 	// groupID and sessionHash identify the binding removed during model
 	// throttling; empty sessionHash leaves deletion to a caller that has
 	// the binding context.
@@ -98,7 +101,10 @@ func (s *Antigravity) clearStickySession(ctx context.Context, groupID int64, ses
 // evidence. A nonempty session with an installed cache supplies sticky
 // deletion, and observed credential/extra references are copied back to the
 // execution record.
-func (s *Antigravity) handleUpstreamError(ctx context.Context, prefix string, value *gatewayprovider.ExecutionProvider, status int, headers http.Header, body []byte, model string, groupID int64, sessionHash string, sticky bool) *provideradapter.AntigravityModelLimitResult {
+func (s *Antigravity) handleUpstreamError(
+	ctx context.Context, prefix string, value *gatewayprovider.ExecutionProvider,
+	status int, headers http.Header, body []byte, model string, groupID int64, sessionHash string,
+) *provideradapter.AntigravityModelLimitResult {
 	view := gatewayprovider.ExecutionRecord(value)
 	observer := s.Errors
 	input := provideradapter.AntigravityErrorInput{
@@ -111,7 +117,6 @@ func (s *Antigravity) handleUpstreamError(ctx context.Context, prefix string, va
 		RequestedModel:   model,
 		Thinking:         requeststate.HealthThinking(ctx),
 		OtherObservation: gatewayprovider.HealthObservationFromContext(ctx, status, headers, body, nil),
-		Sticky:           sticky,
 	}
 	// Give this observer the current binding identity. Cache deletion
 	// errors are discarded by this callback, allowing model-health

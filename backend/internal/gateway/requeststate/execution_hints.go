@@ -24,10 +24,6 @@ var openAILegacySessionHashKey = openAILegacySessionHashContextKey{}
 // attempt sequence.
 type agentTaskRecoveryKey struct{}
 
-// cacheBillingKey identifies the forced-cache billing choice within an attempt
-// context.
-type cacheBillingKey struct{}
-
 // Hint stores a scalar execution value with a separate presence flag.
 type Hint[T bool | int | int64] struct {
 	// Value and Set form one observation: Set records whether Value was supplied,
@@ -109,21 +105,6 @@ func WithAgentTaskRecovery(ctx context.Context) context.Context {
 func AgentTaskRecoveryTried(ctx context.Context) bool {
 	value, _ := ctx.Value(agentTaskRecoveryKey{}).(bool)
 	return value
-}
-
-// IsForceCacheBilling reports the forced-cache billing bool stored in a nonnil
-// context. Missing or wrong-type values return false; the consumer applies this
-// attempt policy separately from measured upstream token usage.
-func IsForceCacheBilling(ctx context.Context) bool {
-	value, _ := ctx.Value(cacheBillingKey{}).(bool)
-	return value
-}
-
-// WithForceCacheBilling sets forced-cache billing in a derived context with a
-// nonnil parent. Other context values remain available, and parent state keeps
-// its preceding flag for later independent derivations.
-func WithForceCacheBilling(ctx context.Context) context.Context {
-	return context.WithValue(ctx, cacheBillingKey{}, true)
 }
 
 // IsClaudeCodeClient reports the entry classification stored in execution

@@ -1071,7 +1071,6 @@ func TestApplyErrorPolicy(t *testing.T) {
 				HandleError: func(int, http.Header, []byte) {
 					handleErrorCount++
 				},
-				Sticky: true,
 			}
 
 			handled, outStatus, retErr := svc.applyPolicy(p, tt.statusCode, http.Header{}, tt.body)
@@ -1336,7 +1335,7 @@ func TestAntigravityRetryLoop_PaidTierFallsBackFromDailyToProdOn404AndURLRateLim
 }
 
 // TestAntigravityRetryLoop_PreCheck_SwitchesWhenRateLimited starts with a
-// short active Claude model window and a sticky session. Prechecking switches
+// short active Claude model window. Prechecking switches
 // providers with the expected identity and model before any upstream request.
 func TestAntigravityRetryLoop_PreCheck_SwitchesWhenRateLimited(t *testing.T) {
 	upstream := &recordingOKUpstream{}
@@ -1368,7 +1367,6 @@ func TestAntigravityRetryLoop_PreCheck_SwitchesWhenRateLimited(t *testing.T) {
 		Do: func(req *http.Request) (*http.Response, error) {
 			return upstream.Do(req, "", provider.ID, provider.Concurrency)
 		},
-		Sticky: true,
 		HandleError: func(int, http.Header, []byte) {
 		},
 	})
@@ -1379,12 +1377,11 @@ func TestAntigravityRetryLoop_PreCheck_SwitchesWhenRateLimited(t *testing.T) {
 	require.ErrorAs(t, err, &switchErr)
 	require.Equal(t, provider.ID, switchErr.OriginalProviderID)
 	require.Equal(t, "claude-sonnet-4-5", switchErr.RateLimitedModel)
-	require.True(t, switchErr.IsStickySession)
 	require.Equal(t, 0, upstream.calls, "should not call upstream when switching on pre-check")
 }
 
 // TestAntigravityRetryLoop_PreCheck_SwitchesWhenRemainingLong starts with a
-// longer active Claude model window and a sticky session. The same precheck
+// longer active Claude model window. The same precheck
 // returns a provider switch without sending an upstream request.
 func TestAntigravityRetryLoop_PreCheck_SwitchesWhenRemainingLong(t *testing.T) {
 	upstream := &recordingOKUpstream{}
@@ -1416,7 +1413,6 @@ func TestAntigravityRetryLoop_PreCheck_SwitchesWhenRemainingLong(t *testing.T) {
 		Do: func(req *http.Request) (*http.Response, error) {
 			return upstream.Do(req, "", provider.ID, provider.Concurrency)
 		},
-		Sticky: true,
 		HandleError: func(int, http.Header, []byte) {
 		},
 	})
@@ -1427,7 +1423,6 @@ func TestAntigravityRetryLoop_PreCheck_SwitchesWhenRemainingLong(t *testing.T) {
 	require.ErrorAs(t, err, &switchErr)
 	require.Equal(t, provider.ID, switchErr.OriginalProviderID)
 	require.Equal(t, "claude-sonnet-4-5", switchErr.RateLimitedModel)
-	require.True(t, switchErr.IsStickySession)
 	require.Equal(t, 0, upstream.calls, "should not call upstream when switching on pre-check")
 }
 
@@ -2343,8 +2338,8 @@ func TestHandleSmartRetry_URLLevelRateLimit(t *testing.T) {
 }
 
 // TestHandleSmartRetry_LongDelay_ReturnsSwitchError submits a model retry
-// delay above the short-retry threshold for a sticky provider. The result
-// records the model window and carries the provider, model and sticky flag.
+// delay above the short-retry threshold for one provider. The result
+// records the model window and identifies the affected provider and model.
 func TestHandleSmartRetry_LongDelay_ReturnsSwitchError(t *testing.T) {
 	repo := &antigravityRetryStoreFixture{}
 	provider := &acct.Record{
@@ -2378,7 +2373,6 @@ func TestHandleSmartRetry_LongDelay_ReturnsSwitchError(t *testing.T) {
 		Action:      "generateContent",
 		Body:        []byte(`{"input":"test"}`),
 		ModelStore:  repo,
-		Sticky:      true,
 		HandleError: func(int, http.Header, []byte) {
 		},
 	}
@@ -2396,7 +2390,6 @@ func TestHandleSmartRetry_LongDelay_ReturnsSwitchError(t *testing.T) {
 	require.NotNil(t, result.SwitchError, "should return switchError for long delay")
 	require.Equal(t, provider.ID, result.SwitchError.OriginalProviderID)
 	require.Equal(t, "claude-sonnet-4-5", result.SwitchError.RateLimitedModel)
-	require.True(t, result.SwitchError.IsStickySession)
 
 	require.Len(t, repo.modelRateLimitCalls, 1)
 	require.Equal(t, "claude-sonnet-4-5", repo.modelRateLimitCalls[0].modelKey)
@@ -2472,7 +2465,7 @@ func TestHandleSmartRetry_ShortDelay_SmartRetrySuccess(t *testing.T) {
 
 // TestHandleSmartRetry_ShortDelay_SmartRetryFailed_ReturnsSwitchError supplies
 // another HTTP 429 after the single permitted short-delay retry. Failure
-// records both Gemini scopes and returns a non-sticky provider switch.
+// records both Gemini scopes and returns a provider switch for the limited model.
 func TestHandleSmartRetry_ShortDelay_SmartRetryFailed_ReturnsSwitchError(t *testing.T) {
 	// One failed response exhausts the rate-limit retry budget.
 	failRespBody := `{
@@ -2529,7 +2522,6 @@ func TestHandleSmartRetry_ShortDelay_SmartRetryFailed_ReturnsSwitchError(t *test
 			return upstream.Do(req, "", provider.ID, provider.Concurrency)
 		},
 		ModelStore: repo,
-		Sticky:     false,
 		HandleError: func(int, http.Header, []byte) {
 		},
 	}
@@ -2547,7 +2539,6 @@ func TestHandleSmartRetry_ShortDelay_SmartRetryFailed_ReturnsSwitchError(t *test
 	require.NotNil(t, result.SwitchError, "should return switchError after smart retry failed")
 	require.Equal(t, provider.ID, result.SwitchError.OriginalProviderID)
 	require.Equal(t, "gemini-3-flash", result.SwitchError.RateLimitedModel)
-	require.False(t, result.SwitchError.IsStickySession)
 
 	// Gemini limits include both the exact model and the shared family window.
 	require.Len(t, repo.modelRateLimitCalls, 2)
@@ -2604,7 +2595,6 @@ func TestHandleSmartRetry_503_ModelCapacityExhausted_RetrySuccess(t *testing.T) 
 		Do: func(req *http.Request) (*http.Response, error) {
 			return upstream.Do(req, "", provider.ID, provider.Concurrency)
 		},
-		Sticky: true,
 		HandleError: func(int, http.Header, []byte) {
 		},
 	}
@@ -2840,8 +2830,8 @@ func TestHandleSmartRetry_ExactlyAtThreshold_ReturnsSwitchError(t *testing.T) {
 }
 
 // TestAntigravityRetryLoop_HandleSmartRetry_SwitchError_Propagates sends the
-// outer loop a long model rate limit for a sticky provider. It returns no
-// response and preserves the switch error's provider, model and sticky flag.
+// outer loop a long model rate limit. It returns no
+// response and preserves the switch error's provider and model identity.
 func TestAntigravityRetryLoop_HandleSmartRetry_SwitchError_Propagates(t *testing.T) {
 	respBody := []byte(`{
 		"error": {
@@ -2885,7 +2875,6 @@ func TestAntigravityRetryLoop_HandleSmartRetry_SwitchError_Propagates(t *testing
 			return upstream.Do(req, "", provider.ID, provider.Concurrency)
 		},
 		ModelStore: repo,
-		Sticky:     true,
 		HandleError: func(int, http.Header, []byte) {
 		},
 	})
@@ -2898,7 +2887,6 @@ func TestAntigravityRetryLoop_HandleSmartRetry_SwitchError_Propagates(t *testing
 	require.ErrorAs(t, err, &switchErr, "error should be AntigravityProviderSwitchError")
 	require.Equal(t, provider.ID, switchErr.OriginalProviderID)
 	require.Equal(t, "claude-opus-4-6", switchErr.RateLimitedModel)
-	require.True(t, switchErr.IsStickySession)
 }
 
 // TestHandleSmartRetry_NetworkError_ExhaustsRetry supplies a nil response and
@@ -2969,7 +2957,7 @@ func TestHandleSmartRetry_NetworkError_ExhaustsRetry(t *testing.T) {
 }
 
 // TestHandleSmartRetry_NoRetryDelay_UsesDefaultRateLimit omits RetryInfo from
-// a recognized model rate-limit response. Handling switches the sticky
+// a recognized model rate-limit response. Handling switches the limited
 // provider and records its model without asserting an exact default reset
 // duration.
 func TestHandleSmartRetry_NoRetryDelay_UsesDefaultRateLimit(t *testing.T) {
@@ -3005,7 +2993,6 @@ func TestHandleSmartRetry_NoRetryDelay_UsesDefaultRateLimit(t *testing.T) {
 		Action:      "generateContent",
 		Body:        []byte(`{"input":"test"}`),
 		ModelStore:  repo,
-		Sticky:      true,
 		HandleError: func(int, http.Header, []byte) {
 		},
 	}
@@ -3021,7 +3008,6 @@ func TestHandleSmartRetry_NoRetryDelay_UsesDefaultRateLimit(t *testing.T) {
 	require.Nil(t, result.Resp, "should not return resp when switchError is set")
 	require.NotNil(t, result.SwitchError, "should return switchError for no retryDelay")
 	require.Equal(t, "claude-sonnet-4-5", result.SwitchError.RateLimitedModel)
-	require.True(t, result.SwitchError.IsStickySession)
 
 	require.Len(t, repo.modelRateLimitCalls, 1)
 	require.Equal(t, "claude-sonnet-4-5", repo.modelRateLimitCalls[0].modelKey)
@@ -3037,7 +3023,7 @@ func TestSmartRetryMaxAttempts_VerifyConstant(t *testing.T) {
 
 // TestHandleSmartRetry_ShortDelay_StickySession_FailedRetry_ClearsSession
 // binds a sticky-cache deletion callback and exhausts a short Claude retry.
-// It checks the model-window key, sticky switch details and one deletion using
+// It checks the model-window key, provider switch details and one deletion using
 // the supplied group/hash.
 func TestHandleSmartRetry_ShortDelay_StickySession_FailedRetry_ClearsSession(t *testing.T) {
 	failRespBody := `{
@@ -3094,7 +3080,6 @@ func TestHandleSmartRetry_ShortDelay_StickySession_FailedRetry_ClearsSession(t *
 			return upstream.Do(req, "", provider.ID, provider.Concurrency)
 		},
 		ModelStore: repo,
-		Sticky:     true,
 		// Bind deletion to group 42 and sticky-hash-abc so assertions observe
 		// the exact session identity; the fixture always succeeds and its
 		// ignored error does not affect retry results.
@@ -3112,7 +3097,6 @@ func TestHandleSmartRetry_ShortDelay_StickySession_FailedRetry_ClearsSession(t *
 	require.NotNil(t, result)
 	require.Equal(t, antigravity.SmartRetryActionBreakWithResp, result.Action)
 	require.NotNil(t, result.SwitchError)
-	require.True(t, result.SwitchError.IsStickySession, "switchError should carry IsStickySession=true")
 	require.Equal(t, provider.ID, result.SwitchError.OriginalProviderID)
 
 	require.Len(t, cache.deleteCalls, 1, "should call DeleteSessionProviderID exactly once")
@@ -3125,88 +3109,10 @@ func TestHandleSmartRetry_ShortDelay_StickySession_FailedRetry_ClearsSession(t *
 	require.Equal(t, "claude-sonnet-4-5", repo.modelRateLimitCalls[0].modelKey)
 }
 
-// TestHandleSmartRetry_ShortDelay_NonStickySession_FailedRetry_NoDeleteSession
-// exhausts a short retry without binding a sticky-clear callback. The switch
-// remains non-sticky and the separately created, unbound cache records no
-// deletion.
-func TestHandleSmartRetry_ShortDelay_NonStickySession_FailedRetry_NoDeleteSession(t *testing.T) {
-	failRespBody := `{
-		"error": {
-			"status": "RESOURCE_EXHAUSTED",
-			"details": [
-				{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "metadata": {"model": "gemini-3-flash"}, "reason": "RATE_LIMIT_EXCEEDED"},
-				{"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "0.1s"}
-			]
-		}
-	}`
-	failResp := &http.Response{
-		StatusCode: http.StatusTooManyRequests,
-		Header:     http.Header{},
-		Body:       io.NopCloser(strings.NewReader(failRespBody)),
-	}
-	upstream := &mockSmartRetryUpstream{
-		responses: []*http.Response{failResp},
-		errors:    []error{nil},
-	}
-
-	repo := &antigravityRetryStoreFixture{}
-	cache := &stubSmartRetryCache{}
-	provider := &acct.Record{
-		ID:       11,
-		Name:     "acc-11",
-		Type:     capability.ProviderTypeOAuth,
-		Platform: capability.PlatformAntigravity,
-	}
-
-	respBody := []byte(`{
-		"error": {
-			"status": "RESOURCE_EXHAUSTED",
-			"details": [
-				{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "metadata": {"model": "gemini-3-flash"}, "reason": "RATE_LIMIT_EXCEEDED"},
-				{"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "0.1s"}
-			]
-		}
-	}`)
-	resp := &http.Response{
-		StatusCode: http.StatusTooManyRequests,
-		Header:     http.Header{},
-		Body:       io.NopCloser(bytes.NewReader(respBody)),
-	}
-
-	params := AntigravityRetryRequest{
-		Context:     context.Background(),
-		Prefix:      "[test]",
-		Provider:    provider,
-		AccessToken: "token",
-		Action:      "generateContent",
-		Body:        []byte(`{"input":"test"}`),
-		Do: func(req *http.Request) (*http.Response, error) {
-			return upstream.Do(req, "", provider.ID, provider.Concurrency)
-		},
-		ModelStore: repo,
-		Sticky:     false,
-		HandleError: func(int, http.Header, []byte) {
-		},
-	}
-
-	availableURLs := []string{"https://ag-1.test"}
-
-	svc := newAntigravityRetryFixture()
-	adapter, input := svc.Bind(params)
-	result := adapter.HandleSmartRetry(input, resp, respBody, "https://ag-1.test", 0, availableURLs)
-
-	require.NotNil(t, result)
-	require.Equal(t, antigravity.SmartRetryActionBreakWithResp, result.Action)
-	require.NotNil(t, result.SwitchError)
-	require.False(t, result.SwitchError.IsStickySession)
-
-	require.Len(t, cache.deleteCalls, 0, "should NOT call DeleteSessionProviderID when sessionHash is empty")
-}
-
-// TestHandleSmartRetry_ShortDelay_StickySession_FailedRetry_NilCache_NoPanic
-// marks the request sticky but leaves the clear callback unset. Failed retry
-// handling remains callable and returns a switch retaining the sticky flag.
-func TestHandleSmartRetry_ShortDelay_StickySession_FailedRetry_NilCache_NoPanic(t *testing.T) {
+// TestHandleSmartRetry_ShortDelay_FailedRetryWithoutSession exhausts a
+// short retry without a session cleanup callback. The caller must receive
+// the provider switch even when no binding can be cleared.
+func TestHandleSmartRetry_ShortDelay_FailedRetryWithoutSession(t *testing.T) {
 	failRespBody := `{
 		"error": {
 			"status": "RESOURCE_EXHAUSTED",
@@ -3260,7 +3166,6 @@ func TestHandleSmartRetry_ShortDelay_StickySession_FailedRetry_NilCache_NoPanic(
 			return upstream.Do(req, "", provider.ID, provider.Concurrency)
 		},
 		ModelStore: repo,
-		Sticky:     true,
 
 		HandleError: func(int, http.Header, []byte) {
 		},
@@ -3275,7 +3180,6 @@ func TestHandleSmartRetry_ShortDelay_StickySession_FailedRetry_NilCache_NoPanic(
 		require.NotNil(t, result)
 		require.Equal(t, antigravity.SmartRetryActionBreakWithResp, result.Action)
 		require.NotNil(t, result.SwitchError)
-		require.True(t, result.SwitchError.IsStickySession)
 	})
 }
 
@@ -3326,7 +3230,6 @@ func TestHandleSmartRetry_ShortDelay_StickySession_SuccessRetry_NoDeleteSession(
 		Do: func(req *http.Request) (*http.Response, error) {
 			return upstream.Do(req, "", provider.ID, provider.Concurrency)
 		},
-		Sticky: true,
 		// Bind deletion to group 42 and sticky-hash-success so assertions
 		// observe the exact session identity; the fixture always succeeds and
 		// its ignored error does not affect retry results.
@@ -3387,7 +3290,6 @@ func TestHandleSmartRetry_LongDelay_StickySession_ClearsSession(t *testing.T) {
 		Action:      "generateContent",
 		Body:        []byte(`{"input":"test"}`),
 		ModelStore:  repo,
-		Sticky:      true,
 		// Bind deletion to group 42 and sticky-hash-long-delay so assertions
 		// observe the exact session identity; the fixture always succeeds and
 		// its ignored error does not affect retry results.
@@ -3405,7 +3307,6 @@ func TestHandleSmartRetry_LongDelay_StickySession_ClearsSession(t *testing.T) {
 	require.NotNil(t, result)
 	require.Equal(t, antigravity.SmartRetryActionBreakWithResp, result.Action)
 	require.NotNil(t, result.SwitchError)
-	require.True(t, result.SwitchError.IsStickySession)
 
 	require.Len(t, cache.deleteCalls, 1, "long delay path should clear sticky session in handleSmartRetry")
 	require.Equal(t, int64(42), cache.deleteCalls[0].groupID)
@@ -3414,7 +3315,7 @@ func TestHandleSmartRetry_LongDelay_StickySession_ClearsSession(t *testing.T) {
 
 // TestHandleSmartRetry_ShortDelay_NetworkError_StickySession_ClearsSession
 // returns an empty exchange with nil error after a short Gemini limit.
-// It checks both Gemini scope keys, sticky switch details and one deletion
+// It checks both Gemini scope keys, provider switch details and one deletion
 // using the bound session identity.
 func TestHandleSmartRetry_ShortDelay_NetworkError_StickySession_ClearsSession(t *testing.T) {
 	upstream := &mockSmartRetryUpstream{
@@ -3457,7 +3358,6 @@ func TestHandleSmartRetry_ShortDelay_NetworkError_StickySession_ClearsSession(t 
 			return upstream.Do(req, "", provider.ID, provider.Concurrency)
 		},
 		ModelStore: repo,
-		Sticky:     true,
 		// Bind deletion to group 99 and sticky-net-error so assertions observe
 		// the exact session identity; the fixture always succeeds and its
 		// ignored error does not affect retry results.
@@ -3474,7 +3374,6 @@ func TestHandleSmartRetry_ShortDelay_NetworkError_StickySession_ClearsSession(t 
 
 	require.NotNil(t, result)
 	require.NotNil(t, result.SwitchError)
-	require.True(t, result.SwitchError.IsStickySession)
 
 	require.Len(t, cache.deleteCalls, 1, "should call DeleteSessionProviderID after network error exhausts retry")
 	require.Equal(t, int64(99), cache.deleteCalls[0].groupID)
@@ -3545,7 +3444,6 @@ func TestHandleSmartRetry_ShortDelay_503_StickySession_FailedRetry_ClearsSession
 			return upstream.Do(req, "", provider.ID, provider.Concurrency)
 		},
 		ModelStore: repo,
-		Sticky:     true,
 		// Bind deletion to group 77 and sticky-503-short so assertions observe
 		// the exact session identity; the fixture always succeeds and its
 		// ignored error does not affect retry results.
@@ -3562,7 +3460,6 @@ func TestHandleSmartRetry_ShortDelay_503_StickySession_FailedRetry_ClearsSession
 
 	require.NotNil(t, result)
 	require.NotNil(t, result.SwitchError)
-	require.True(t, result.SwitchError.IsStickySession)
 
 	require.Len(t, cache.deleteCalls, 1)
 	require.Equal(t, int64(77), cache.deleteCalls[0].groupID)
@@ -3638,7 +3535,6 @@ func TestAntigravityRetryLoop_SmartRetryFailed_StickySession_SwitchErrorPropagat
 			return upstream.Do(req, "", provider.ID, provider.Concurrency)
 		},
 		ModelStore: repo,
-		Sticky:     true,
 		// Bind deletion to group 55 and sticky-loop-test so assertions observe
 		// the exact session identity; the fixture always succeeds and its
 		// ignored error does not affect retry results.
@@ -3655,7 +3551,6 @@ func TestAntigravityRetryLoop_SmartRetryFailed_StickySession_SwitchErrorPropagat
 	require.ErrorAs(t, err, &switchErr, "error should be AntigravityProviderSwitchError")
 	require.Equal(t, provider.ID, switchErr.OriginalProviderID)
 	require.Equal(t, "claude-opus-4-6", switchErr.RateLimitedModel)
-	require.True(t, switchErr.IsStickySession, "IsStickySession must propagate through retryLoop")
 
 	require.Len(t, cache.deleteCalls, 1, "should clear sticky session in handleSmartRetry")
 	require.Equal(t, int64(55), cache.deleteCalls[0].groupID)

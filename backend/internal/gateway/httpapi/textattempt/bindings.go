@@ -33,9 +33,12 @@ type ForwardPorts struct {
 	// Bedrock client compatibility transformation
 	BedrockCompat func(*gin.Context, []byte, string, *gatewaycapture.ExecutionProvider, *int64) []byte
 	// Antigravity Messages attempt execution
-	ForwardAntigravity func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, []byte, bool) (*forwardcore.MessagesResult, error)
+	ForwardAntigravity func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, []byte) (*forwardcore.MessagesResult, error)
 	// Antigravity native Gemini execution
-	ForwardAntigravityGemini func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, string, string, bool, []byte, bool, ...forwardcore.GeminiSessionOption) (*forwardcore.MessagesResult, error)
+	ForwardAntigravityGemini func(
+		context.Context, *gin.Context, *gatewaycapture.ExecutionProvider,
+		string, string, bool, []byte, ...forwardcore.GeminiSessionOption,
+	) (*forwardcore.MessagesResult, error)
 	// Gemini Messages conversion execution
 	ForwardGemini func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, []byte) (*forwardcore.MessagesResult, error)
 	// native Gemini action execution
@@ -155,11 +158,14 @@ type messageExecutionDependencies struct {
 	// native Messages attempt execution
 	forwardMessages func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, *requeststate.ParsedRequest) (*forwardcore.MessagesResult, error)
 	// Antigravity Messages attempt execution
-	forwardAntigravity func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, []byte, bool) (*forwardcore.MessagesResult, error)
+	forwardAntigravity func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, []byte) (*forwardcore.MessagesResult, error)
 	// Gemini Messages conversion execution
 	forwardGemini func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, []byte) (*forwardcore.MessagesResult, error)
 	// Antigravity native Gemini execution
-	forwardAntigravityGemini func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, string, string, bool, []byte, bool, ...forwardcore.GeminiSessionOption) (*forwardcore.MessagesResult, error)
+	forwardAntigravityGemini func(
+		context.Context, *gin.Context, *gatewaycapture.ExecutionProvider,
+		string, string, bool, []byte, ...forwardcore.GeminiSessionOption,
+	) (*forwardcore.MessagesResult, error)
 	// mapped Claude failure presentation
 	writeMappedClaudeError func(*gin.Context, *gatewaycapture.ExecutionProvider, int, string, []byte) error
 	// authorized replacement-group funding resolver

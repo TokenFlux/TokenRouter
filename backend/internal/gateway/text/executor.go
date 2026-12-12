@@ -41,8 +41,8 @@ type MessageRuntime interface {
 type MessagesExecutor struct {
 	runtime MessageRuntime // shared request-session runtime binding
 	// messages and gemini are captured option values. Execute selects gemini for
-	// Gemini kind or AlternateBudget, then copies request session-affinity evidence
-	// into that execution's HasBoundSession option.
+	// Gemini kind or AlternateBudget. Each session uses the corresponding retry
+	// and cancellation options throughout its request loop.
 	messages, gemini MessageOptions // Messages request options and Gemini request options
 }
 
@@ -69,8 +69,7 @@ func NewMessagesExecutor(runtime MessageRuntime, messages, gemini MessageOptions
 // result plus the latest observed error. Callers provide a nonnil context and
 // usable runtime; request hints and routing are bound before Open.
 //
-// Gemini kind or AlternateBudget chooses the Gemini option value, then request
-// session-affinity evidence replaces HasBoundSession for this execution. The
+// Gemini kind or AlternateBudget chooses the Gemini option value. The
 // observation wrapper counts Forward invocations and retains attempt references
 // rather than cloning their mutable contents. A later selection/rejection error
 // can accompany the preceding result, so callers inspect both when handling
@@ -86,7 +85,6 @@ func (e *MessagesExecutor) Execute(ctx context.Context, in execution.Request, si
 	if in.Text.Kind == execution.TextGeminiMessages || in.Text.AlternateBudget {
 		options = e.gemini
 	}
-	options.HasBoundSession = in.Text.HasBoundSession
 	observed := &messageExecutionObservation{MessagePorts: session}
 	RunMessages(options, observed)
 	return observed.result, observed.err

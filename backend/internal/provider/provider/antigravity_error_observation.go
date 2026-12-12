@@ -54,9 +54,8 @@ type AntigravityErrorInput struct {
 	RequestedModel   string            // incoming model spelling
 	OtherObservation HealthObservation // general health-error observation
 	Thinking         *bool             // optional thinking override
-	// Sticky labels a resulting switch request. ClearSticky releases the caller
-	// binding after a long model limit is attempted, including a failed write.
-	Sticky      bool   // sticky attempt classification
+	// ClearSticky releases the caller's binding after a long model limit
+	// is attempted, including when the model-window write fails.
 	ClearSticky func() // optional binding-release callback
 }
 
@@ -92,7 +91,7 @@ type AntigravityErrorObserver struct {
 // short rate-limit delays return the wait duration, while longer delays attempt
 // a model-window write and request a provider switch.
 //
-// That switch carries the parsed upstream model and the caller's sticky marker.
+// That switch identifies the provider and the parsed upstream model.
 // The helper clears an available sticky binding even when the model-window
 // write fails, so the result represents the handling decision rather than a
 // guarantee that persistence succeeded.
@@ -136,7 +135,6 @@ func (s *AntigravityErrorObserver) handleModelRateLimit(p *AntigravityErrorInput
 		SwitchError: &antigravity.AntigravityProviderSwitchError{
 			OriginalProviderID: p.Provider.ID,
 			RateLimitedModel:   info.ModelName,
-			IsStickySession:    p.Sticky,
 		},
 	}
 }

@@ -67,12 +67,9 @@ type AntigravityRetryRequest struct {
 	// Thinking selects the final Sonnet variant for window and policy keys when
 	// supplied. Nil retains the mapped suffix for those admission checks.
 	Thinking *bool
-	// SingleProvider selects in-place platform recovery instead of switching for an
-	// existing model window. Sticky labels resulting provider-switch errors so the
-	// caller can distinguish the session binding used by this failed attempt.
-	// SingleProvider: single-provider retry mode; Sticky: current
-	// sticky-session flag.
-	SingleProvider, Sticky bool
+	// SingleProvider permits in-place platform recovery when an existing
+	// model window would otherwise trigger a provider switch.
+	SingleProvider bool
 	// UserAgent overrides platform request headers when nonblank after trimming.
 	// The selected value is applied after the platform creates each retry request.
 	UserAgent string
@@ -203,7 +200,7 @@ func (s *AntigravityRetry) Bind(p AntigravityRetryRequest) (*antigravity.RetryAd
 	input := antigravity.RetryInput{
 		Ctx: p.Context, Prefix: p.Prefix, ProviderID: value.ID, ProviderName: value.Name,
 		Native: value.Platform == provider.PlatformAntigravity, OveragesEnabled: value.IsOveragesEnabled(), SingleProvider: p.SingleProvider,
-		AccessToken: p.AccessToken, Action: p.Action, Body: p.Body, RequestedModel: p.RequestedModel, IsStickySession: p.Sticky,
+		AccessToken: p.AccessToken, Action: p.Action, Body: p.Body, RequestedModel: p.RequestedModel,
 		CreditsExhausted: func() bool {
 			reset := value.ModelRateLimitResetAt(provider.CreditsExhaustedKey)
 			return reset != nil && time.Now().Before(*reset)
@@ -307,7 +304,7 @@ func (s *AntigravityRetry) Bind(p AntigravityRetryRequest) (*antigravity.RetryAd
 // Nil Policy leaves the status unchanged and returns unhandled. It resolves the
 // final model for policy matching, then uses PolicyModelFallback when that result
 // is blank. Temporary exclusion returns a provider-switch error carrying the
-// request model and sticky marker.
+// request model and provider identity.
 //
 // Custom skipped and matched policies first preserve a recognized long model
 // window. A successful model write returns the original status and bypasses the
@@ -339,7 +336,7 @@ func (s *AntigravityRetry) applyPolicy(p AntigravityRetryRequest, status int, he
 		return true, status, nil
 	case provider.ErrorPolicyTempUnscheduled:
 		s.Health.Info("temp_unschedulable_matched", "prefix", p.Prefix, "status_code", status, "provider_id", p.Provider.ID)
-		return true, status, &antigravity.AntigravityProviderSwitchError{OriginalProviderID: p.Provider.ID, RateLimitedModel: p.RequestedModel, IsStickySession: p.Sticky}
+		return true, status, &antigravity.AntigravityProviderSwitchError{OriginalProviderID: p.Provider.ID, RateLimitedModel: p.RequestedModel}
 	case provider.ErrorPolicyPoolBypassed:
 		return false, status, nil
 	}

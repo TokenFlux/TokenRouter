@@ -114,10 +114,8 @@ type ModelPricingEntry struct {
 	CacheWrite12hPrice *float64 `json:"cache_write_12h_price"` // USD per twelve-hour write token
 	// USD per cache-read token
 	CacheReadPrice *float64 `json:"cache_read_price"`
-	// ImageInputPrice supplies the image-input subset rate. During token-card
-	// application, omitted or zero uses the selected text input amount for that
-	// tier.
-	// USD per image-input token
+	// ImageInputPrice sets the USD rate per uncached image input token.
+	// Nil uses the selected text input rate. Zero makes this subset free.
 	ImageInputPrice *float64 `json:"image_input_price"`
 	// ImageOutputPrice supplies a separately recorded image-output rate. During
 	// token-card application, omitted or zero becomes free instead of inheriting

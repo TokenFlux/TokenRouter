@@ -18,7 +18,7 @@ import (
 	routinghttp "github.com/TokenFlux/TokenRouter/internal/routing/httpapi"
 )
 
-// Default pricing HTTP and catalog queries expose billing units independently
+// routing_pricing_test.go checks HTTP and catalog price queries independently
 // of model output capabilities. These cases inspect token/media prices, cache
 // TTL prices, unknown Qoder routes, page totals, and billing-mode filtering
 // using offline catalog initialization and application price-query assembly.
@@ -115,6 +115,31 @@ func TestGetModelDefaultPricing_QoderMatchesOtherPlatforms(t *testing.T) {
 				require.Contains(t, responses[0], `"found":true`)
 			}
 		})
+	}
+}
+
+// TestGetModelDefaultPricing_ImageInputPresence reads two catalog entries
+// with identical text prices. Only an explicitly free image rate should
+// populate the optional autofill field with zero.
+func TestGetModelDefaultPricing_ImageInputPresence(t *testing.T) {
+	router := setupModelDefaultPricingRouter(billingtestkit.Calculator(nil, map[string]*pricing.ModelPricing{
+		"inherit": {InputPricePerToken: 2},
+		"free":    {InputPricePerToken: 2, ImageInputPriceExplicit: true},
+	}))
+	for _, model := range []string{"inherit", "free"} {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/pricing/defaults/model?model="+model, nil))
+		require.Equal(t, http.StatusOK, w.Code)
+		var body struct {
+			Data map[string]any `json:"data"` // model default response fields
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+		require.Equal(t, true, body.Data["found"])
+		if model == "free" {
+			require.Equal(t, 0.0, body.Data["image_input_price"])
+		} else {
+			require.NotContains(t, body.Data, "image_input_price")
+		}
 	}
 }
 

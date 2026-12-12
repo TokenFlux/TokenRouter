@@ -813,7 +813,7 @@ func TestGatewayChatCredentialStopDoesNotSelectAnotherProviderAndReturnsSafe503(
 		ClientStatusCode:   http.StatusTeapot,
 		ClientMessage:      "invalid_client client_secret=must-not-leak",
 	}
-	state := failover.NewFailoverState[*forwardcore.UpstreamFailoverError](3, false, gatewaytelemetry.Failover)
+	state := failover.NewFailoverState[*forwardcore.UpstreamFailoverError](3, gatewaytelemetry.Failover)
 	action := state.HandleFailoverError(context.Background(), &mockTempUnscheduler{}, 71, capability.PlatformGrok, 0, stopErr)
 
 	require.Equal(t, failover.FailoverExhausted, action)

@@ -34,8 +34,8 @@ func TestDetachUpstreamContextIgnoresClientCancel(t *testing.T) {
 // ResponseOptionsForTest exposes runtime response options with fresh attempt
 // state to external tests. The supplied output and target stay borrowed, and
 // the test owns response reading and cleanup.
-func ResponseOptionsForTest(runtime *Runtime, ctx context.Context, output HTTPBoundary, target *gatewayadapter.ExecutionProvider, model string, passthrough bool) anthropic.ResponseOptions {
-	return runtime.responseOptions(ctx, output, &AttemptState{}, target, model, passthrough)
+func ResponseOptionsForTest(runtime *Runtime, output HTTPBoundary, target *gatewayadapter.ExecutionProvider, model string, passthrough bool) anthropic.ResponseOptions {
+	return runtime.responseOptions(output, &AttemptState{}, target, model, passthrough)
 }
 
 // TestMessagesStreamAbort separates construction release, client cancellation,

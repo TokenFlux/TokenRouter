@@ -257,7 +257,10 @@
                 </div>
               </div>
             </div>
-            <div class="mt-1 grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
+            <div
+              class="mt-1 grid grid-cols-2 gap-2 sm:grid-cols-4"
+              :class="cacheWriteMode === 'uniform' ? 'xl:grid-cols-7' : 'xl:grid-cols-8'"
+            >
               <div>
                 <label class="text-xs text-gray-400">{{
                   t('admin.pricing.form.inputPrice', '输入')
@@ -371,7 +374,7 @@
                   :placeholder="t('admin.pricing.form.pricePlaceholder', '默认')"
                 />
               </div>
-              <div>
+              <div class="col-span-2">
                 <label class="text-xs text-gray-400">{{
                   t('admin.pricing.form.imageInputPrice', '图片输入')
                 }}</label>
@@ -381,8 +384,9 @@
                   type="number"
                   step="any"
                   min="0"
-                  class="input mt-0.5 text-sm"
-                  :placeholder="t('admin.pricing.form.pricePlaceholder', '默认')"
+                  class="input mt-0.5 text-sm placeholder:text-xs"
+                  :placeholder="imageInputPricePlaceholder"
+                  :title="imageInputPricePlaceholder"
                 />
               </div>
               <div>
@@ -671,6 +675,12 @@ const billingModeLabel = computed(() => {
   const opt = billingModeOptions.value.find((o) => o.value === props.entry.billing_mode)
   return opt ? opt.label : props.entry.billing_mode
 })
+
+// imageInputPricePlaceholder keeps the full pricing rule available on hover when a narrow
+// input clips the translated placeholder or a saved amount hides it.
+const imageInputPricePlaceholder = computed(() =>
+  t('admin.pricing.form.imageInputPricePlaceholder', '留空使用文本输入价格，填 0 免费'),
+)
 
 // maxReasoningEffortMultiplierPlaceholder selects the Fable 5.1 default hint when any model
 // pattern matches that configured family expression.

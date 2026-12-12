@@ -351,12 +351,11 @@ func (e *UnifiedTextExecutor) forwardGemini(ctx context.Context, c *gin.Context,
 
 // forwardAntigravity runs one Antigravity OAuth exchange for source and records
 // the Antigravity GenerateContent endpoint before dispatching through
-// ForwardConverted with sticky-session state.
+// ForwardConverted with the caller's original protocol. The outer request
+// loop handles any provider-switch error returned by this attempt.
 func (e *UnifiedTextExecutor) forwardAntigravity(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, body []byte, source protocol.ProtocolID) (*forward.MessagesResult, error) {
 	SetActualUpstreamEndpoint(c, EndpointAntigravityGenerateContent)
-	sticky, ok := requeststate.PrefetchedStickyProviderIDFromContext(ctx)
-	isSticky := ok && sticky == target.Record.ID
-	return e.Antigravity.ForwardConverted(ctx, c, target, source, body, isSticky)
+	return e.Antigravity.ForwardConverted(ctx, c, target, source, body)
 }
 
 // forwardQoderConverted executes one Qoder exchange through protocol/convert

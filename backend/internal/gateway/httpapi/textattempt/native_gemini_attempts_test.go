@@ -256,7 +256,7 @@ func TestNativeGeminiAttemptBridge_ClientDisconnectMarks499AndSkipsSchedulePenal
 				cancel()
 				return nil, context.Canceled
 			}
-			bridge.fixed.forwardAntigravityGemini = func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, string, string, bool, []byte, bool, ...forward.GeminiSessionOption) (*forward.MessagesResult, error) {
+			bridge.fixed.forwardAntigravityGemini = func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, string, string, bool, []byte, ...forward.GeminiSessionOption) (*forward.MessagesResult, error) {
 				cancel()
 				return nil, context.Canceled
 			}
@@ -282,7 +282,7 @@ func TestNativeGeminiAttemptBridge_ClientDisconnectMarks499AndSkipsSchedulePenal
 				cancel()
 				return &forward.MessagesResult{Model: bridge.modelName}, nil
 			}
-			bridge.fixed.forwardAntigravityGemini = func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, string, string, bool, []byte, bool, ...forward.GeminiSessionOption) (*forward.MessagesResult, error) {
+			bridge.fixed.forwardAntigravityGemini = func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, string, string, bool, []byte, ...forward.GeminiSessionOption) (*forward.MessagesResult, error) {
 				cancel()
 				return &forward.MessagesResult{Model: bridge.modelName}, nil
 			}
@@ -319,7 +319,7 @@ func newNativeGeminiPricingFixture(t *testing.T, platform, action string, cards 
 				require.Equal(t, provider.PlatformGemini, platform)
 				return forwardCall()
 			},
-			ForwardAntigravityGemini: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, string, string, bool, []byte, bool, ...forward.GeminiSessionOption) (*forward.MessagesResult, error) {
+			ForwardAntigravityGemini: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, string, string, bool, []byte, ...forward.GeminiSessionOption) (*forward.MessagesResult, error) {
 				require.Equal(t, provider.PlatformAntigravity, platform)
 				return forwardCall()
 			},
@@ -386,7 +386,7 @@ func TestNativeGeminiConsecutive429SelectionExhaustedReturns429AndUpstreamOpsAtt
 				TempUnschedule:      func(context.Context, int64, *forward.UpstreamFailoverError) {},
 			},
 			Forward: ForwardPorts{
-				ForwardAntigravityGemini: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, string, string, bool, []byte, bool, ...forward.GeminiSessionOption) (*forward.MessagesResult, error) {
+				ForwardAntigravityGemini: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, string, string, bool, []byte, ...forward.GeminiSessionOption) (*forward.MessagesResult, error) {
 					forwardCalls++
 					body := []byte(`{"error":{"code":429,"message":"Upstream rate limit exceeded, please retry later","status":"RESOURCE_EXHAUSTED"}}`)
 					gatewayhttp.AppendOpsUpstreamError(c, opscore.OpsUpstreamErrorEvent{

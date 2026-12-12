@@ -70,41 +70,6 @@ type MessagesPrompt interface {
 	ApplyUserPromptReplacementToBody(context.Context, []byte, string) []byte
 }
 
-// MessagesCall holds identity, routing, and execution state for one request.
-type MessagesCall struct {
-	Key     *apikey.APIKey      // effective authenticated request key
-	Subject authctx.AuthSubject // authenticated request subject
-	// Subscription carries the request's optional funding choice; nil permits
-	// balance-funded eligibility and completion through the corresponding services.
-	Subscription *billing.UserSubscription
-	Parsed       *requeststate.ParsedRequest // parsed client request
-	// Body and GeminiBody retain client input and the separately prepared
-	// attempt for forced Gemini execution. Group mapping can change GeminiBody
-	// while Body remains available for request metadata and completion input.
-	// Body: retained client request bytes.
-	// GeminiBody: prepared group-mapped attempt bytes.
-	Body, GeminiBody []byte
-	// Model and GeminiModel distinguish client identity from the prepared mapped
-	// target. Platform is empty for ordinary mixed-provider selection; SessionKey
-	// retains the sticky lookup identity independently of either model name.
-	// Model: original client model. GeminiModel: prepared mapped model.
-	// Platform: optional forced platform. SessionKey: sticky provider key.
-	Model, GeminiModel, Platform, SessionKey string
-	// HasBoundSession relates SessionKey to BoundProviderID: Messages admission sets
-	// it after a nonempty key and positive provider lookup, while Stream and
-	// ClaudeCode retain independent client execution and detection flags.
-	// Stream: client streaming intent. ClaudeCode: detected client flag.
-	// HasBoundSession: observed sticky provider presence.
-	Stream, ClaudeCode, HasBoundSession bool
-	BoundProviderID                     int64 // cached sticky provider identity
-	// StreamStarted is shared with the synchronous HTTP output adapter; slot
-	// waits can update it before later error handling selects its protocol response.
-	StreamStarted *bool
-	Log           *zap.Logger                // request diagnostic logger
-	Route         routing.RoutePlan          // resolved request routing plan
-	Mapping       routing.GroupMappingResult // group model mapping
-}
-
 // MessagesBindings provides routing, funding, isolation, and moderation dependencies.
 type MessagesBindings struct {
 	PlanRoute           func(context.Context, *apikey.APIKey, string) routing.RoutePlan // request route planning callback
@@ -279,7 +244,6 @@ func (h *MessagesHandler) Messages(c *gin.Context) {
 	))
 	// Capture the group and model mapping in this request's route plan.
 	groupMappingRoutePlan := h.bindings.PlanRoute(c.Request.Context(), apikey.CopyAPIKey(apiKey), reqModel)
-	groupMapping := groupMappingRoutePlan.Mapping()
 	c.Request = c.Request.WithContext(requeststate.WithRoutePlan(c.Request.Context(), groupMappingRoutePlan))
 
 	// Antigravity uses thinking state to derive the final model key and model rate limits.
@@ -394,32 +358,43 @@ func (h *MessagesHandler) Messages(c *gin.Context) {
 		reqLog.Info("sticky.no_session_key", zap.String("session_hash", sessionHash))
 	}
 	timing.ObserveSubstage(c.Request.Context(), "session_ms", time.Since(sessionStart))
-	hasBoundSession := sessionKey != "" && sessionBoundProviderID > 0
 
-	call := MessagesCall{Key: apiKey, Subject: subject, Subscription: subscription, Parsed: parsedReq, Body: body, Model: reqModel, Stream: reqStream, ClaudeCode: isClaudeCodeClient, Platform: platform, SessionKey: sessionKey, BoundProviderID: sessionBoundProviderID, HasBoundSession: hasBoundSession, StreamStarted: &streamStarted, Log: reqLog, Route: groupMappingRoutePlan, Mapping: groupMapping}
-	kind := execution.TextMessages
+	textState := execution.TextState{
+		Kind:            execution.TextMessages,
+		Parsed:          parsedReq,
+		Platform:        platform,
+		BoundProviderID: sessionBoundProviderID,
+	}
 	// Forced Gemini forwards a separately prepared group-mapped representation;
 	// retaining the client body and model lets execution record the original request.
 	if platform == capability.PlatformGemini {
 		// The route plan already captures group mapping for completion; retain only
 		// the prepared request and error from this second representation-building step.
-		attempt, _, err := PrepareGroupAttempt(c.Request.Context(), call.Parsed, call.Body, apikey.CopyAPIKey(call.Key), call.Model, h.bindings.PlanRoute)
+		attempt, _, err := PrepareGroupAttempt(
+			c.Request.Context(), parsedReq, body, apikey.CopyAPIKey(apiKey), reqModel, h.bindings.PlanRoute,
+		)
 		if err != nil {
 			reqLog.Warn("gateway.prepare_gemini_group_mapping_failed", zap.Error(err))
 			h.streamingError(c, http.StatusBadRequest, "invalid_request_error", "Failed to apply group model mapping", streamStarted)
 			return
 		}
-		call.GeminiBody = attempt.Body.Bytes()
-		call.GeminiModel = attempt.Model
-		kind = execution.TextGeminiMessages
+		textState.GeminiBody = attempt.Body.Bytes()
+		textState.GeminiModel = attempt.Model
+		textState.Kind = execution.TextGeminiMessages
 	}
 	request := execution.Request{
-		Hints:   requeststate.ExecutionHintsFromContext(c.Request.Context()),
-		Routing: requeststate.RoutingStateFromContext(c.Request.Context()),
-		Route:   call.Route, UserID: subject.UserID, Concurrency: subject.Concurrency, Stream: reqStream, Body: body, Model: reqModel,
-		Funding: execution.FundingState{Key: apiKey, Subscription: subscription}, SessionHash: sessionKey,
-		Metadata: execution.RequestMetadata{ClaudeCode: isClaudeCodeClient},
-		Text:     execution.TextState{Kind: kind, Parsed: parsedReq, Platform: platform, BoundProviderID: sessionBoundProviderID, HasBoundSession: hasBoundSession, GeminiBody: call.GeminiBody, GeminiModel: call.GeminiModel},
+		Hints:       requeststate.ExecutionHintsFromContext(c.Request.Context()),
+		Routing:     requeststate.RoutingStateFromContext(c.Request.Context()),
+		Route:       groupMappingRoutePlan,
+		UserID:      subject.UserID,
+		Concurrency: subject.Concurrency,
+		Stream:      reqStream,
+		Body:        body,
+		Model:       reqModel,
+		Funding:     execution.FundingState{Key: apiKey, Subscription: subscription},
+		SessionHash: sessionKey,
+		Metadata:    execution.RequestMetadata{ClaudeCode: isClaudeCodeClient},
+		Text:        textState,
 	}
 	output := &MessagesOutput{ResponseSink: NewResponseSink(c), HTTP: c, Log: reqLog, StreamStarted: &streamStarted}
 	// The bound executor is responsible for completion and terminal protocol

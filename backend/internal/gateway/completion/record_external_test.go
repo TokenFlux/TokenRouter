@@ -1492,6 +1492,65 @@ func TestGatewayServiceRecordUsage_EmptyImageSizeDefaultsBeforeBillingAndPersist
 	require.InDelta(t, 0.19, usageRepo.LastLog.ActualCost, 1e-12)
 }
 
+// TestNativeImageInputPricing records mixed text and image input with a
+// reported image cache hit. The usage row must preserve both image counts
+// and the settlement must charge the hit independently of the image rate.
+func TestNativeImageInputPricing(t *testing.T) {
+	const model = "vision"
+	groupID := int64(902)
+	for _, tc := range []struct {
+		name       string   // configured image pricing case
+		imagePrice *float64 // optional image token rate
+		imageCost  float64  // expected image input charge
+	}{
+		{"inherit", nil, 12},
+		{"free", new(0.0), 0},
+		{"custom", new(3.0), 18},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := &completiontestkit.UsageLogStore{Inserted: true}
+			funds := &completiontestkit.SettlementStore{}
+			svc := newGatewayRecordUsageServiceWithBillingRepoForTest(
+				logs, funds, &completiontestkit.UserStore{}, &completiontestkit.SubscriptionStore{},
+			)
+			cache := routingtestkit.NewModelConfigData()
+			cache.Prices[routingtestkit.ModelKey{GroupID: groupID, Model: model}] = &routing.ModelPricingEntry{
+				BillingMode:     routing.BillingModeToken,
+				InputPrice:      new(2.0),
+				CacheReadPrice:  new(1.0),
+				ImageInputPrice: tc.imagePrice,
+			}
+			cache.ByGroup[groupID] = &routingtestkit.Configuration{ID: groupID, Status: billing.StatusActive}
+			cache.LoadedAt = time.Now()
+			svc.Dependencies.Prices = billingtestkit.PriceResolver(routingtestkit.ModelConfigFromData(cache), NewBillingService(nil))
+
+			err := svc.RecordMessages(t.Context(), &gatewaycapture.MessagesCapture{
+				Result: &forwardcore.MessagesResult{
+					RequestID: "native-image-input",
+					Model:     model,
+					Usage: upstream.TokenUsage{
+						InputTokens: 10, ImageInputTokens: 8,
+						CacheReadInputTokens: 2, ImageCacheReadTokens: 2,
+					},
+				},
+				APIKey:   &apikey.APIKey{ID: 801, GroupID: &groupID, Group: &routing.Group{ID: groupID, RateMultiplier: 1}},
+				User:     &identity.User{ID: 601},
+				Provider: &providercore.Record{ID: 701},
+			})
+			require.NoError(t, err)
+			require.NotNil(t, logs.LastLog)
+			require.Equal(t, 8, logs.LastLog.ImageInputTokens)
+			require.Equal(t, 2, logs.LastLog.ImageCacheReadTokens)
+			require.Equal(t, 8.0, logs.LastLog.InputCost)
+			require.Equal(t, tc.imageCost, logs.LastLog.ImageInputCost)
+			require.Equal(t, 2.0, logs.LastLog.CacheReadCost)
+			require.NotNil(t, funds.LastCmd)
+			require.Equal(t, 2, funds.LastCmd.ImageCacheReadTokens)
+			require.Equal(t, 10+tc.imageCost, funds.LastCmd.BillableAmountUSD)
+		})
+	}
+}
+
 // TestGatewayServiceRecordUsage_PeakRateAffectsTokenModeImageOutputTokens fixes
 // native recording inside a peak window with a token-priced image output
 // subset. It checks token mode, one image-output cost contribution, and

@@ -7,6 +7,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// provider_stats_test.go exercises independent provider costs using model
+// cards and measured token buckets. The cases cover rule priority, explicit
+// zero prices, context intervals, and time-based adjustments to custom and
+// inherited catalog amounts.
+
 // TestMatchProviderStatsRule_BothEmpty_NoMatch supplies a rule with no group or
 // provider selectors. The rule must return false for the supplied identifiers,
 // leaving later rules eligible.
@@ -249,6 +254,33 @@ func TestCalculateStatsCost_TokenBilling_WithCacheTTLPricing(t *testing.T) {
 	// Separately priced forty short-TTL and sixty hourly tokens produce decimal
 	// USD components; allow binary rounding when summing them.
 	require.InDelta(t, 0.48, *result, 1e-12)
+}
+
+// TestProviderStatsImageInputPricing splits ordinary and cached image
+// tokens for the selected interval. The card's image input amount must
+// apply independently of text pricing and the image output charge.
+func TestProviderStatsImageInputPricing(t *testing.T) {
+	tokens := UsageTokens{
+		InputTokens: 10, ImageInputTokens: 8,
+		CacheReadTokens: 2, ImageCacheReadTokens: 2,
+		ImageOutputTokens: 1,
+	}
+	card := ModelPricingEntry{
+		InputPrice:       contractFloat(1),
+		CacheReadPrice:   contractFloat(1),
+		ImageOutputPrice: contractFloat(5),
+	}
+	require.Equal(t, contractFloat(17), CalculateTokenStatsCost(&card, tokens))
+	card.Intervals = []PricingInterval{{
+		MinTokens:      5,
+		InputPrice:     contractFloat(2),
+		CacheReadPrice: contractFloat(1),
+	}}
+	require.Equal(t, contractFloat(27), CalculateTokenStatsCost(&card, tokens))
+	card.ImageInputPrice = contractFloat(0)
+	require.Equal(t, contractFloat(15), CalculateTokenStatsCost(&card, tokens))
+	card.ImageInputPrice = contractFloat(3)
+	require.Equal(t, contractFloat(33), CalculateTokenStatsCost(&card, tokens))
 }
 
 // TestCalculateStatsCost_TokenBilling_WithImageOutput supplies text output and
@@ -786,8 +818,8 @@ func TestResolveProviderStatsOverrideWithMode_TimePricingOnlyCard(t *testing.T) 
 	require.Nil(t, gotNil)
 	require.Empty(t, mode)
 
-	// An unpersisted card carrying only ImageInputPrice (ignored by stats token
-	// pricing) plus TimePricing still qualifies for catalog inheritance.
+	// An explicit image rate makes the card self-priced. The time period
+	// scales the image charge without adding the supplied catalog base.
 	imageInputOnlyRules := []ProviderStatsPricingRule{{
 		GroupIDs: []int64{10},
 		Pricing: []ModelPricingEntry{{
@@ -805,7 +837,7 @@ func TestResolveProviderStatsOverrideWithMode_TimePricingOnlyCard(t *testing.T) 
 		ProviderID:      1,
 		GroupID:         10,
 		Models:          []string{"claude-vision"},
-		Tokens:          UsageTokens{InputTokens: 100},
+		Tokens:          UsageTokens{InputTokens: 100, ImageInputTokens: 40},
 		RequestCount:    1,
 		PricingAt:       inWindow,
 		LoadLocation:    time.LoadLocation,
@@ -813,7 +845,7 @@ func TestResolveProviderStatsOverrideWithMode_TimePricingOnlyCard(t *testing.T) 
 	})
 	require.NotNil(t, gotImageInputOnly)
 	require.Equal(t, BillingModeToken, mode)
-	require.InDelta(t, 2.0, *gotImageInputOnly, 1e-12)
+	require.InDelta(t, 1.0, *gotImageInputOnly, 1e-12)
 
 	// A card with explicit interval token prices does not inherit catalog base
 	// when usage falls outside the configured interval range.

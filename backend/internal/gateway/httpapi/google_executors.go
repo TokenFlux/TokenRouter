@@ -58,34 +58,38 @@ func (s *GeminiExecutor) ForwardNative(ctx context.Context, c *gin.Context, a *g
 }
 
 // ForwardConverted delegates protocol-agnostic IR conversion for source onto
-// the bound Antigravity runtime with a fresh request-local GoogleBoundary and
-// sticky-session flag. The caller retains provider selection, failover, and
-// completion ownership, including any partial usage result returned with an error.
+// the bound Antigravity runtime with a fresh request-local GoogleBoundary.
+// The caller owns provider selection, failover, and completion, including
+// any partial usage result returned with an error.
 func (s *AntigravityExecutor) ForwardConverted(
 	ctx context.Context,
 	c *gin.Context,
 	a *gatewayadapter.ExecutionProvider,
 	source protocol.ProtocolID,
 	body []byte,
-	sticky bool,
 ) (*forward.MessagesResult, error) {
-	return s.Runtime.ForwardConverted(ctx, NewGoogleBoundary(c, s.Runtime.Options, true), a, source, body, sticky)
+	return s.Runtime.ForwardConverted(ctx, NewGoogleBoundary(c, s.Runtime.Options, true), a, source, body)
 }
 
 // Forward delegates Anthropic Messages execution to the bound Antigravity
 // runtime's ForwardConverted entry with request-local HTTP output. The caller
 // retains provider selection and completion ownership, including any partial
 // result returned with an error.
-func (s *AntigravityExecutor) Forward(ctx context.Context, c *gin.Context, a *gatewayadapter.ExecutionProvider, body []byte, sticky bool) (*forward.MessagesResult, error) {
-	return s.Runtime.ForwardConverted(ctx, NewGoogleBoundary(c, s.Runtime.Options, true), a, protocol.ProtocolAnthropicMessages, body, sticky)
+func (s *AntigravityExecutor) Forward(
+	ctx context.Context, c *gin.Context, a *gatewayadapter.ExecutionProvider, body []byte,
+) (*forward.MessagesResult, error) {
+	return s.Runtime.ForwardConverted(ctx, NewGoogleBoundary(c, s.Runtime.Options, true), a, protocol.ProtocolAnthropicMessages, body)
 }
 
-// ForwardGemini delegates a Gemini-format attempt to Antigravity with sticky
-// session state and optional Gemini session settings. Runtime output uses the
+// ForwardGemini delegates a Gemini-format attempt to Antigravity. Optional
+// session settings identify the binding to clear on rate limits. Output uses the
 // native client format; outer orchestration owns provider switching and
 // completion.
-func (s *AntigravityExecutor) ForwardGemini(ctx context.Context, c *gin.Context, a *gatewayadapter.ExecutionProvider, model, action string, stream bool, body []byte, sticky bool, options ...forward.GeminiSessionOption) (*forward.MessagesResult, error) {
-	return s.Runtime.ForwardGemini(ctx, NewGoogleBoundary(c, s.Runtime.Options, true), a, model, action, stream, body, sticky, options...)
+func (s *AntigravityExecutor) ForwardGemini(
+	ctx context.Context, c *gin.Context, a *gatewayadapter.ExecutionProvider,
+	model, action string, stream bool, body []byte, options ...forward.GeminiSessionOption,
+) (*forward.MessagesResult, error) {
+	return s.Runtime.ForwardGemini(ctx, NewGoogleBoundary(c, s.Runtime.Options, true), a, model, action, stream, body, options...)
 }
 
 // WriteMappedClaudeError presents the supplied Antigravity upstream failure as

@@ -22,7 +22,7 @@ import (
 // model and usage observations.
 // Native Anthropic output can forward body bytes while independently collecting
 // model and usage evidence for completion. Buffered output validates the
-// response as JSON before optional cache classification and tool restoration.
+// response as JSON before usage parsing and tool restoration.
 // Streaming output preserves SSE lines, records terminal evidence, and
 // continues collecting usage after client writes fail.
 //
@@ -41,16 +41,10 @@ type NativeAnthropicOptions struct {
 	// bounded response-body byte reader
 	ReadBody func(io.Reader) ([]byte, error)
 	// non-JSON upstream failure presenter
-	InvalidJSON func(context.Context, *http.Response, []byte, error, string) error
-	// buffered cache-classification policy reader
-	ForceCache func(context.Context) bool
-	// ClassifyCache prepares buffered response usage for client output when
-	// ForceCache permits it. The installed adapter rewrites body counts while
-	// retaining the parsed usage pointer unchanged.
-	ClassifyCache func([]byte, *upstream.TokenUsage) ([]byte, error)
-	CopyHeaders   func(http.Header, http.Header) // filtered response header copier
-	ReverseTools  func([]byte) []byte            // request-bound tool name restorer
-	MaxLineSize   func() int                     // configured scanner growth limit
+	InvalidJSON  func(context.Context, *http.Response, []byte, error, string) error
+	CopyHeaders  func(http.Header, http.Header) // filtered response header copier
+	ReverseTools func([]byte) []byte            // request-bound tool name restorer
+	MaxLineSize  func() int                     // configured scanner growth limit
 	// StreamInterval governs upstream idle checks from the last scanner read.
 	// Nonpositive durations disable that timer; HTTP middleware independently
 	// supplies downstream heartbeats without renewing upstream activity.
@@ -66,9 +60,9 @@ type NativeAnthropicOptions struct {
 // forwarding its tool-restored bytes. The execution caller owns response
 // closure, and installed header/body callbacks provide bounded reading and
 // session-window observation. JSON validation accepts a complete raw JSON value
-// before usage parsing. The standard forced-cache callback changes client
-// response counts while the returned result retains parsed token buckets, and
-// vendor model observation occurs before output restoration.
+// before usage parsing. The result keeps native usage for settlement and
+// exposes inclusive input totals for OpenAI consumers. Both projections come
+// from the same response, before restoring tool names for the client.
 func NativeAnthropicBuffered(ctx context.Context, resp *http.Response, c *upstream.OutputContext, o NativeAnthropicOptions, originalModel, billingModel, upstreamModel string, reasoningEffort *string, startTime time.Time) (out *Result, failure error) {
 	var modelObserver protocol.ResponseModelObserver
 	defer func() {
@@ -90,15 +84,6 @@ func NativeAnthropicBuffered(ctx context.Context, resp *http.Response, c *upstre
 	}
 
 	usage := protocolanthropic.ParseClaudeUsageFromResponseBody(body)
-	// Forced cache classification rewrites buffered client-visible usage after
-	// parsing; the installed classifier keeps the parsed observation available for
-	// the returned completion result.
-	if o.ForceCache(ctx) && usage.InputTokens > 0 {
-		body, err = o.ClassifyCache(body, usage)
-		if err != nil {
-			return nil, err
-		}
-	}
 
 	o.CopyHeaders(c.Writer.Header(), resp.Header)
 	contentType := strings.TrimSpace(resp.Header.Get("Content-Type"))

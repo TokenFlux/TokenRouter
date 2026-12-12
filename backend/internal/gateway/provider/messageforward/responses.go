@@ -8,17 +8,14 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/requestcontext"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
 
-// responses.go configures Messages response reading, cache classification, and
-// stream observations.
-// Messages response readers use the current attempt tool map and query cache
-// classification as events arrive. Ordinary and passthrough output share stream
-// observations, but passthrough alone can request downstream cache-billing
-// presentation through the request context.
+// responses.go configures buffered and streaming Messages response readers.
+// Both modes share the attempt's tool map and provider observations.
+// Passthrough and ordinary requests select their own header policy and
+// supply different model evidence when reporting malformed JSON.
 
 // These limits bound the Anthropic exchange retry count and total elapsed time
 // before final health and client-error handling receives the last response.
@@ -57,17 +54,18 @@ func (r *Runtime) streamOptions(output HTTPBoundary, state *AttemptState, target
 }
 
 // responseOptions builds bounded body reads and header handling for this
-// response mode. Passthrough can request cache-billing presentation from
-// context, and invalid JSON is classified with the mapped model on ordinary
-// output.
-func (r *Runtime) responseOptions(ctx context.Context, output HTTPBoundary, state *AttemptState, target *gatewayadapter.ExecutionProvider, model string, passthrough bool) anthropic.ResponseOptions {
+// response mode. Ordinary output uses the mapped model to classify invalid
+// JSON. Passthrough reports the failure without a model override.
+func (r *Runtime) responseOptions(
+	output HTTPBoundary, state *AttemptState, target *gatewayadapter.ExecutionProvider,
+	model string, passthrough bool,
+) anthropic.ResponseOptions {
 	options := anthropic.ResponseOptions{
 		StreamOptions: r.streamOptions(output, state, target),
 		ReadBody: func(reader io.Reader) ([]byte, error) {
 			return output.ReadResponseBody(reader, r.options.ResponseReadLimit, MessagesBody)
 		},
 		PreserveContentType: r.options.PreserveContentType,
-		ForceCacheBilling:   passthrough && requeststate.IsForceCacheBilling(ctx),
 	}
 	options.InvalidJSON = func(ctx context.Context, response *http.Response, body []byte, err error) error {
 		var models []string

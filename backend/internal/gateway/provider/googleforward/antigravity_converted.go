@@ -65,7 +65,7 @@ import (
 // health scores stay unaffected. Thinking-qualified final model selection
 // precedes whitelist and attribute lookup, CallMemory binds per
 // (APIKeyID, ProviderID, mappedModel), and HTTP or stream failures evaluate
-// health policy once while preserving sticky failover and prompt-length fallback.
+// health policy once while preserving provider failover and prompt-length fallback.
 // @project-doc docs/interfaces/antigravity_upstream.md#antigravity_native_execution
 func (s *Antigravity) ForwardConverted(
 	ctx context.Context,
@@ -73,7 +73,6 @@ func (s *Antigravity) ForwardConverted(
 	targetProvider *gatewayprovider.ExecutionProvider,
 	source protocol.ProtocolID,
 	body []byte,
-	isStickySession bool,
 ) (*forwardcore.MessagesResult, error) {
 	switch source {
 	case protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIResponses, protocol.ProtocolOpenAIChatCompletions:
@@ -226,21 +225,20 @@ func (s *Antigravity) ForwardConverted(
 	proxyURL := antigravityCompatProxyURL(targetProvider)
 
 	retry, params := s.antigravityRetryAdapter(antigravityRetryLoopParams{
-		ctx:             modelCtx,
-		prefix:          prefix,
-		provider:        targetProvider,
-		proxyURL:        proxyURL,
-		accessToken:     accessToken,
-		action:          "streamGenerateContent",
-		body:            wrappedBody,
-		c:               c,
-		httpUpstream:    s.Transport,
-		providerRepo:    s.Store,
-		handleError:     s.handleUpstreamError,
-		requestedModel:  originalModel,
-		isStickySession: isStickySession,
-		groupID:         0,
-		sessionHash:     "",
+		ctx:            modelCtx,
+		prefix:         prefix,
+		provider:       targetProvider,
+		proxyURL:       proxyURL,
+		accessToken:    accessToken,
+		action:         "streamGenerateContent",
+		body:           wrappedBody,
+		c:              c,
+		httpUpstream:   s.Transport,
+		providerRepo:   s.Store,
+		handleError:    s.handleUpstreamError,
+		requestedModel: originalModel,
+		groupID:        0,
+		sessionHash:    "",
 	})
 
 	var (
@@ -297,7 +295,6 @@ func (s *Antigravity) ForwardConverted(
 				source,
 				originalModel,
 				prefix,
-				isStickySession,
 				requestID,
 				upstreamHeaders,
 				streamErr,
@@ -382,7 +379,6 @@ func (s *Antigravity) ForwardConverted(
 				source,
 				originalModel,
 				prefix,
-				isStickySession,
 				resp,
 			)
 		},
@@ -631,7 +627,6 @@ func (s *Antigravity) classifyAntigravityConvertedStreamFailure(
 	targetProvider *gatewayprovider.ExecutionProvider,
 	source protocol.ProtocolID,
 	originalModel, prefix string,
-	isStickySession bool,
 	requestID string,
 	upstreamHeaders http.Header,
 	streamErr *upstream.GeminiStreamError,
@@ -695,7 +690,7 @@ func (s *Antigravity) classifyAntigravityConvertedStreamFailure(
 			}, false
 		}
 
-		s.handleUpstreamError(ctx, prefix, targetProvider, streamErr.Status, upstreamHeaders, body, originalModel, 0, "", isStickySession)
+		s.handleUpstreamError(ctx, prefix, targetProvider, streamErr.Status, upstreamHeaders, body, originalModel, 0, "")
 
 		if !committed {
 			if streamErr.Status == http.StatusBadRequest && upstream.IsGoogleProjectConfigError(strings.ToLower(upstreamMsg)) {
@@ -981,7 +976,7 @@ func prepareAntigravityWireBody(projectID, mappedModel, customIdentityPrompt str
 }
 
 // handleAntigravityConvertedTransportError translates retry-loop provider-switch
-// signals into UpstreamFailoverError with sticky cache-billing propagation.
+// signals into a retryable 503 for the gateway selection loop.
 // Non-switch failures inspect c.RequestContext() for inbound cancellation,
 // commit a client-protocol 502 error response, and return the terminal error.
 func (s *Antigravity) handleAntigravityConvertedTransportError(
@@ -990,13 +985,10 @@ func (s *Antigravity) handleAntigravityConvertedTransportError(
 	originalModel string,
 	err error,
 ) error {
-	// Translate the platform provider-switch signal into UpstreamFailoverError so
-	// the outer selection loop receives the sticky cache-billing hint.
-	if switchErr, ok := antigravity.IsAntigravityProviderSwitchError(err); ok {
-		return &forwardcore.UpstreamFailoverError{
-			StatusCode:        http.StatusServiceUnavailable,
-			ForceCacheBilling: switchErr.IsStickySession,
-		}
+	// Leave the response uncommitted for provider switching. The outer
+	// loop decides whether another selection fits the remaining budget.
+	if _, ok := antigravity.IsAntigravityProviderSwitchError(err); ok {
+		return &forwardcore.UpstreamFailoverError{StatusCode: http.StatusServiceUnavailable}
 	}
 	if c.RequestContext().Err() != nil {
 		const msg = "Client disconnected before upstream response"
@@ -1020,7 +1012,6 @@ func (s *Antigravity) handleAntigravityConvertedHTTPError(
 	targetProvider *gatewayprovider.ExecutionProvider,
 	source protocol.ProtocolID,
 	originalModel, prefix string,
-	isStickySession bool,
 	resp *http.Response,
 ) error {
 	respBody := s.readUpstreamErrorBody(resp)
@@ -1061,7 +1052,7 @@ func (s *Antigravity) handleAntigravityConvertedHTTPError(
 		}
 	}
 
-	s.handleUpstreamError(ctx, prefix, targetProvider, resp.StatusCode, resp.Header, respBody, originalModel, 0, "", isStickySession)
+	s.handleUpstreamError(ctx, prefix, targetProvider, resp.StatusCode, resp.Header, respBody, originalModel, 0, "")
 
 	// Recognized Google project-configuration HTTP 400 errors request replayable
 	// failover after health observation so the outer loop can retry or switch.

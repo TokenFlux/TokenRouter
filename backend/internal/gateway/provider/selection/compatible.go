@@ -634,15 +634,15 @@ func (s *Compatible) schedulingConfig() schedulercore.FlowOptions {
 	return s.options.Scheduling
 }
 
-// StickyProviderID reads the positive group's session binding for cache billing
-// attribution. Missing selector, cache, group, or session returns zero, and
+// StickyProviderID reads a group's session binding for provider selection.
+// Missing selector, cache, group, or session returns zero, and
 // cache read failure also produces zero for an unavailable binding.
 func (s *Compatible) StickyProviderID(ctx context.Context, groupID *int64, sessionHash string) int64 {
 	if s == nil || s.cache == nil || groupID == nil || *groupID <= 0 || sessionHash == "" {
 		return 0
 	}
-	// Cache billing attribution treats an unreadable binding as absent. A failed
-	// observation returns zero so completion can apply its unbound-session rule.
+	// An unavailable binding leaves selection free to evaluate the group's
+	// other eligible providers without relying on a prefetched ID.
 	id, err := s.getStickySessionProviderID(ctx, groupID, sessionHash)
 	if err != nil {
 		return 0

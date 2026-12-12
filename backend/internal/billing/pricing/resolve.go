@@ -1,6 +1,7 @@
 package pricing
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -307,18 +308,41 @@ func ApplyTokenOverrides(chPricing *ModelPricingEntry, resolved *ResolvedPricing
 
 // applyConfigImagePriceOverrides writes card image defaults into a non-nil
 // token record. Omitted output becomes an explicit zero, disabling catalog
-// text-output inheritance. Omitted or zero image input uses the selected text
-// rate during calculation; callers validate supplied amounts.
+// text-output inheritance. An omitted input clears both the catalog amount
+// and its presence so the final text rate can apply after tier selection.
+// A supplied zero keeps that subset free. Callers validate supplied amounts.
+//
+// An absolute image price attached only to a catalog service tier could
+// replace either choice during tier selection. Omit that amount on a private
+// copy of the affected rules so other requests retain their catalog prices.
 func applyConfigImagePriceOverrides(pricing *ModelPricing, chPricing *ModelPricingEntry) {
 	pricing.ImageOutputPricePerToken = 0
 	if chPricing.ImageOutputPrice != nil {
 		pricing.ImageOutputPricePerToken = *chPricing.ImageOutputPrice
 	}
 	pricing.ImageOutputPriceExplicit = true
+	pricing.ImageInputPricePerToken = 0
+	pricing.ImageInputPriceExplicit = chPricing.ImageInputPrice != nil
 	if chPricing.ImageInputPrice != nil {
 		pricing.ImageInputPricePerToken = *chPricing.ImageInputPrice
-	} else {
-		pricing.ImageInputPricePerToken = 0
+	}
+	if pricing.ImageInputPricePerToken != 0 {
+		return
+	}
+
+	// A factor leaves zero intact. Only a standalone tier amount can turn
+	// inherited or free input into a separate positive image charge.
+	var rules []CatalogServicePrice
+	for i, rule := range pricing.ServiceTierPrices {
+		if _, ok := rule.Amounts["image_input"]; !ok {
+			continue
+		}
+		if rules == nil {
+			rules = slices.Clone(pricing.ServiceTierPrices)
+			pricing.ServiceTierPrices = rules
+		}
+		rules[i].Amounts = maps.Clone(rule.Amounts)
+		delete(rules[i].Amounts, "image_input")
 	}
 }
 
@@ -591,7 +615,7 @@ func IntervalToModelPricingWithBase(iv *PricingInterval, supportsCacheBreakdown 
 		pricing.CacheReadPricePerTokenPriority *= *iv.CacheReadMultiplier
 	}
 	// Intervals carry no independent image fields; apply the card image rules
-	// after selecting text buckets so zero image input can inherit that tier's
+	// after selecting text buckets so omitted image input can inherit that tier's
 	// text price.
 	if chPricing != nil {
 		applyConfigImagePriceOverrides(pricing, chPricing)

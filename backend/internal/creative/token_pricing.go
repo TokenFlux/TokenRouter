@@ -59,10 +59,14 @@ type CreativeModelPricingPublic struct {
 // CreativeTokenPricingRates holds unmultiplied base USD per-token rates and
 // the group's active peak-hour multiplier for token-mode estimation.
 type CreativeTokenPricingRates struct {
-	InputPerToken          float64 // base USD per text input token
-	OutputPerToken         float64 // base USD per text or thinking output token
-	CacheReadPerToken      float64 // base USD per cached text input token
+	InputPerToken     float64 // base USD per text input token
+	OutputPerToken    float64 // base USD per text or thinking output token
+	CacheReadPerToken float64 // base USD per cached text input token
+	// ImageInputPerToken and ImageInputExplicit preserve the selected card's
+	// free image rate through the public quote and reservation estimate.
+	// An absent rate follows InputPerToken.
 	ImageInputPerToken     float64 // base USD per image input token
+	ImageInputExplicit     bool    // image input rate supplied
 	ImageOutputPerToken    float64 // base USD per image output token
 	ImageOutputExplicit    bool    // true when zero image output rate stays free
 	ImageCacheReadPerToken float64 // base USD per cached image input token
@@ -135,7 +139,9 @@ func (u CreativeTokenUsage) HasPositiveTokens() bool {
 // ToPublic scales unmultiplied base rates by groupRateMultiplier (and token
 // PeakMultiplier when active) into the browser-facing pricing summary. Negative
 // multipliers clamp to zero, and absent image-modality token rates inherit
-// their corresponding aggregate text input or output rate.
+// their corresponding aggregate text input or output rate. An explicit zero
+// stays present in the public quote so the browser can estimate the same
+// image charges as the reservation calculation.
 func (q CreativeModelPricingQuote) ToPublic(groupRateMultiplier float64) *CreativeModelPricingPublic {
 	rate := math.Max(groupRateMultiplier, 0)
 	mode := NormalizeCreativePricingMode(q.Mode)
@@ -150,12 +156,10 @@ func (q CreativeModelPricingQuote) ToPublic(groupRateMultiplier float64) *Creati
 			peak = 1
 		}
 		effectiveRate := rate * peak
+		// The browser quotes effective prices per million tokens.
 		inPer1M := q.TokenRates.InputPerToken * tokensPerMillion * effectiveRate
 		outPer1M := q.TokenRates.OutputPerToken * tokensPerMillion * effectiveRate
-		imgInBase := q.TokenRates.ImageInputPerToken
-		if imgInBase <= 0 {
-			imgInBase = q.TokenRates.InputPerToken
-		}
+		imgInBase := q.TokenRates.imageInputRate()
 		imgOutBase := q.TokenRates.ImageOutputPerToken
 		if imgOutBase <= 0 && !q.TokenRates.ImageOutputExplicit {
 			imgOutBase = q.TokenRates.OutputPerToken
@@ -219,10 +223,24 @@ func EstimateCreativeTokens(input CreativeTokenEstimateInput, reserveUpperBound 
 	}
 }
 
+// imageInputRate returns the USD rate for each uncached image token.
+// An omitted rate inherits the text input amount for both the public quote
+// and the estimated hold. A configured zero keeps this subset free.
+func (rates *CreativeTokenPricingRates) imageInputRate() float64 {
+	if rates.ImageInputPerToken == 0 && !rates.ImageInputExplicit {
+		return rates.InputPerToken
+	}
+	return rates.ImageInputPerToken
+}
+
 // EstimateCreativeTokenBaseCostUSD calculates the unmultiplied base USD cost
 // of six-bucket multimodal token usage using the same subset subtraction rules
 // as billing/pricing.ComputeTokenBreakdown. Nil rate pointers return zero, and
 // negative or over-reported modality subset counts clamp safely within totals.
+//
+// Subtract cached images before splitting ordinary input so a cache hit
+// cannot also consume a paid text or image token. The image rate applies
+// only to the remaining uncached subset, even when that rate is zero.
 func EstimateCreativeTokenBaseCostUSD(rates *CreativeTokenPricingRates, usage CreativeTokenUsage) float64 {
 	if rates == nil {
 		return 0
@@ -239,10 +257,7 @@ func EstimateCreativeTokenBaseCostUSD(rates *CreativeTokenPricingRates, usage Cr
 	imageOut := max(0, usage.ImageOutputTokens)
 	textOut := max(0, usage.OutputTokens-imageOut)
 
-	imageInRate := rates.ImageInputPerToken
-	if imageInRate <= 0 {
-		imageInRate = rates.InputPerToken
-	}
+	imageInRate := rates.imageInputRate()
 	imageOutRate := rates.ImageOutputPerToken
 	if imageOutRate <= 0 && !rates.ImageOutputExplicit {
 		imageOutRate = rates.OutputPerToken

@@ -12,9 +12,8 @@ import (
 // with an optional time deadline and an error-specific count cap; a deadline
 // alone replaces the ordinary provider count window.
 //
-// Retry counts and exclusions stay local to one request loop. A bound session
-// changes cache billing when the next attempt switches provider, while an
-// explicit error flag can enable that billing even on a same-provider retry.
+// Retry counts and exclusions stay local to one request loop. Each failed
+// attempt can spend its provider retry budget without consuming a switch.
 // Cancellation interrupts waits and ends recovery; temporary unscheduling is
 // delegated before a provider enters the failed set. Selection exhaustion can
 // reopen that set after a bounded-delay 503 recovery.
@@ -44,10 +43,9 @@ const (
 	SingleProviderBackoffDelay = 2 * time.Second
 )
 
-// FailureInfo contains the retry and cache-billing decisions for a failed attempt.
+// FailureInfo contains the retry and switch decisions for a failed attempt.
 type FailureInfo struct {
 	StatusCode              int  // classified upstream HTTP status
-	ForceCacheBilling       bool // explicit cache-read billing request
 	RetryableOnSameProvider bool // same-provider retry permission flag
 	RequestScopedTransient  bool // request-local transient backoff classification
 	// SameProviderRetryDelay overrides computed backoff when positive. That supplied
@@ -89,7 +87,7 @@ type TempUnscheduler[E Failure] interface {
 // cancel.
 type FailoverAction int
 
-// FailoverState retains counts, exclusions, and billing decisions for one
+// FailoverState retains counts, exclusions, and the latest failure for one
 // request. Its caller serializes access across selection and failure handling;
 // the state supplies no synchronization for concurrent loops.
 type FailoverState[E Failure] struct {
@@ -101,10 +99,6 @@ type FailoverState[E Failure] struct {
 	FailedProviderIDs      map[int64]struct{} // request-local failed provider exclusions
 	SameProviderRetryCount map[int64]int      // retry counts by provider identifier
 	LastFailoverErr        E                  // last classified upstream failure
-	// ForceCacheBilling stays enabled after any failure requires cache-read billing,
-	// so subsequent attempts retain the request's accumulated billing decision.
-	ForceCacheBilling bool // accumulated cache-read billing requirement
-	HasBoundSession   bool // request started with sticky binding
 	// selectionReopened records that HandleSelectionExhausted already reopened
 	// FailedProviderIDs after a 503 wait without an intervening attempt failure,
 	// preventing repeated empty-exclusion loops when no provider becomes ready.
@@ -183,9 +177,9 @@ func SameProviderRetryDeadlineAllows(failoverErr *FailureInfo) bool {
 }
 
 // NewFailoverState creates empty request-local retry and exclusion maps with
-// the supplied switch budget and sticky flag. It retains the first optional
-// observer; negative switch budgets are stored as supplied.
-func NewFailoverState[E Failure](maxSwitches int, hasBoundSession bool, observers ...Observe) *FailoverState[E] {
+// the supplied switch budget. It retains the first optional observer.
+// Negative switch budgets are stored as supplied.
+func NewFailoverState[E Failure](maxSwitches int, observers ...Observe) *FailoverState[E] {
 	var observe Observe
 	if len(observers) > 0 {
 		observe = observers[0]
@@ -195,17 +189,14 @@ func NewFailoverState[E Failure](maxSwitches int, hasBoundSession bool, observer
 		MaxSwitches:            maxSwitches,
 		FailedProviderIDs:      make(map[int64]struct{}),
 		SameProviderRetryCount: make(map[int64]int),
-		HasBoundSession:        hasBoundSession,
 	}
 }
 
-// HandleFailoverError records the failure, accumulates cache billing, and
-// returns the next outer-loop action. Callers supply a usable error and
-// serialize this state; a nonnil context is required for waits, and retryable
-// exhaustion requires a usable temporary-unscheduling adapter.
+// HandleFailoverError records the failure and returns the next action.
+// Callers serialize access and supply a classified error and a nonnil
+// context for waits. Retry exhaustion requires an adapter that can apply
+// the selected provider's cooldown.
 //
-// Same-provider admission is resolved before billing and exclusion so a
-// retained sticky provider does not automatically trigger switch billing.
 // Admitted retries increment only their provider counter and wait with
 // cancellation. Otherwise the adapter applies retryable cooldown, the provider
 // enters the failed set, and the outer switch count advances when budget
@@ -230,18 +221,10 @@ func (s *FailoverState[E]) HandleFailoverError(
 		return FailoverExhausted
 	}
 
-	// Resolve whether the sticky provider is retained before accumulating billing,
-	// because ordinary bound-session cache compensation starts when the attempt
-	// switches.
-	retryCount := s.SameProviderRetryCount[providerID]
-	sameProviderRetry := SameProviderRetryAllowed(failure, retryCount, retryLimit)
-	if NeedForceCacheBilling(s.HasBoundSession, failure, sameProviderRetry) {
-		s.ForceCacheBilling = true
-	}
-
 	// Keep an admitted provider available while its retry counter advances; outer
 	// exclusions and switch counts remain unchanged until this retry opportunity ends.
-	if sameProviderRetry {
+	retryCount := s.SameProviderRetryCount[providerID]
+	if SameProviderRetryAllowed(failure, retryCount, retryLimit) {
 		s.SameProviderRetryCount[providerID]++
 		retryDelay := SameProviderRetryDelayFor(failure, s.SameProviderRetryCount[providerID])
 		s.emit(ctx, "gateway.failover_same_provider_retry", map[string]any{"provider_id": providerID, "upstream_status": failure.StatusCode, "same_provider_retry_count": s.SameProviderRetryCount[providerID], "same_provider_retry_max": retryLimit, "retry_delay": retryDelay})
@@ -314,19 +297,6 @@ func (s *FailoverState[E]) HandleSelectionExhausted(ctx context.Context) Failove
 		return FailoverContinue
 	}
 	return FailoverExhausted
-}
-
-// NeedForceCacheBilling reports whether ordinary input should receive
-// cache-read billing for this failure. A request that started with a bound session
-// enables this compensation when the next attempt leaves that provider.
-//
-// An admitted same-provider retry keeps the ordinary sticky compensation off,
-// because that retry retains its cache location. The failure's explicit
-// ForceCacheBilling flag enables the result independently, including on a
-// same-provider retry or an initially unbound request. Callers accumulate a
-// true result across the request's later attempts.
-func NeedForceCacheBilling(hasBoundSession bool, failoverErr *FailureInfo, sameProviderRetry bool) bool {
-	return (hasBoundSession && !sameProviderRetry) || (failoverErr != nil && failoverErr.ForceCacheBilling)
 }
 
 // SleepWithContext waits for a positive duration and reports whether its timer

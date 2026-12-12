@@ -19,9 +19,9 @@ type GeminiInput struct {
 	StartedAt     time.Time // entrypoint forwarding start time
 	Model, Action string    // entrypoint request model; requested Gemini action
 	// Stream chooses downstream output while the exchange uses a streaming
-	// upstream action. Sticky records session binding, and TokenAvailable records
-	// credential-source configuration before Credential is called.
-	Stream, Sticky, TokenAvailable bool // downstream streaming flag; sticky session flag; configured token-source presence
+	// upstream action. The executor aggregates events for buffered clients.
+	Stream         bool // downstream streaming mode
+	TokenAvailable bool // configured token source present
 	// Body supplies entrypoint request bytes to identity and model preparation.
 	// This input retains the supplied storage; individual rewriting callbacks
 	// determine allocation and sharing of their returned bodies.
@@ -49,7 +49,7 @@ type GeminiExecution struct {
 	// build another internal request without changing these holder fields.
 	Model, OriginalModel string    // selected mapped model; original entrypoint model
 	StartedAt            time.Time // entrypoint forwarding start time
-	Stream, Sticky       bool      // downstream streaming mode; sticky session flag
+	Stream               bool      // downstream streaming mode
 	// Body is the wrapped model-parameter result for the first exchange, while
 	// InjectedBody retains the identity/schema stage used as recovery input.
 	// Callbacks determine byte sharing; recovery reapplies model parameters when
@@ -144,16 +144,13 @@ type GeminiPorts interface {
 	// translated by the wrapper, while cancellation is checked before generic
 	// retry-exhausted output.
 	Retry(context.Context, GeminiExecution) error
-	// SwitchError returns a sticky-switch flag and whether the error is a
-	// recognized provider-switch signal. The first value is meaningful when the
-	// second is true and becomes ForceCacheBilling on the gateway failover
-	// error.
-	SwitchError(error) (bool, bool)
-	// Failover constructs a provider-switch error from status, captured body,
-	// same-provider permission, and sticky cache-billing treatment. The
+	// IsSwitchError reports whether the platform requested a replacement provider.
+	IsSwitchError(error) bool
+	// Failover constructs a provider-switch error from the status, captured
+	// body and permission to retry on the same provider. The
 	// surrounding request loop still decides whether its remaining budget and
 	// output permit a replacement provider.
-	Failover(int, []byte, bool, bool) error
+	Failover(int, []byte, bool) error
 	// ClientCanceled reports whether the request context has ended before an
 	// upstream response. The wrapper checks it after retry failure so client
 	// cancellation or deadline expiry does not become a generic

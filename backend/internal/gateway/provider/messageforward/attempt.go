@@ -491,7 +491,12 @@ func (a *attempt) Log(value string) {
 func (a *attempt) Execute(ctx context.Context, in forwardcore.MessageExecution) (upstream.AttemptResult, error) {
 	exchange := a.s.exchangeOptions(a.c, a.state, a.provider, a.token, a.tokenType, in.Model, in.Stream, in.Mimic, a.proxyURL, a.profile, in.ReplaceBody)
 	target := &claude.Target{
-		ProviderID: a.provider.Record.ID, Model: in.Model, Exchange: exchange, Response: a.s.responseOptions(ctx, a.c, a.state, a.provider, in.Model, false), StartedAt: in.StartedAt, MimicClaudeCode: in.Mimic,
+		ProviderID:      a.provider.Record.ID,
+		Model:           in.Model,
+		Exchange:        exchange,
+		Response:        a.s.responseOptions(a.c, a.state, a.provider, in.Model, false),
+		StartedAt:       in.StartedAt,
+		MimicClaudeCode: in.Mimic,
 		BeforeResponse: func(ctx context.Context, resp *http.Response, wire []byte) (bool, error) {
 			a.response = resp
 			return in.Hooks.Before(ctx, &forwardcore.ExchangeResponse{StatusCode: resp.StatusCode, Headers: resp.Header, RequestID: resp.Header.Get("x-request-id")}, wire)

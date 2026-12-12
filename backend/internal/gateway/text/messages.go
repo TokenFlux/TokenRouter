@@ -71,11 +71,10 @@ type Outcome struct {
 	Skip          bool                   // exclude candidate and select again
 }
 
-// AttemptState passes current switch accounting and cache-billing policy into
-// forwarding and completion.
+// AttemptState carries the current provider switch count into forwarding
+// and completion diagnostics for one attempt.
 type AttemptState struct {
-	SwitchCount       int  // current provider-switch count
-	ForceCacheBilling bool // current forced-cache billing choice
+	SwitchCount int // current provider-switch count
 }
 
 // MessageOptions captures entry-specific retry, cancellation, and
@@ -92,12 +91,8 @@ type MessageOptions struct {
 	// StopOnCanceledContext checks the current context before preparation and
 	// stops silently when canceled. Disabled checking leaves cancellation
 	// recognition with the selected adapter and failover operations.
-	StopOnCanceledContext bool // check cancellation before each preparation
-	// HasBoundSession seeds each new failover state with captured session
-	// affinity. Group restart reuses this option, so callers choose the evidence
-	// appropriate to their entry policy.
-	HasBoundSession bool             // initial bound-session failover evidence
-	Observe         failover.Observe // optional failover observation callback
+	StopOnCanceledContext bool             // check cancellation before each preparation
+	Observe               failover.Observe // optional failover observation callback
 }
 
 // MessagePorts supplies request operations called serially by RunMessages.
@@ -152,8 +147,8 @@ type MessagePorts interface {
 	// whether forwarding can proceed. False stops execution; the adapter owns
 	// acquired-resource release on its subsequent forwarding and exit paths.
 	Acquire() bool
-	// Forward executes one captured provider attempt using switch and
-	// cache-billing evidence. It returns observed output and failure decisions,
+	// Forward executes a provider attempt with the current switch count.
+	// It returns observed output and failure decisions,
 	// while the adapter retains responsibility for the attempt's acquired
 	// resources.
 	Forward(AttemptState) Outcome
@@ -231,7 +226,7 @@ func RunMessages(options MessageOptions, p MessagePorts) {
 	p.Begin()
 	fallbackUsed := false
 	for {
-		state := failover.NewFailoverState[*AttemptFailure](options.MaxSwitches, options.HasBoundSession, options.Observe)
+		state := failover.NewFailoverState[*AttemptFailure](options.MaxSwitches, options.Observe)
 		retryWithFallback := false
 		for {
 			if options.StopOnCanceledContext && p.Context().Err() != nil {
@@ -270,7 +265,7 @@ func RunMessages(options MessageOptions, p MessagePorts) {
 			if !p.Acquire() {
 				return
 			}
-			attempt := AttemptState{SwitchCount: state.SwitchCount, ForceCacheBilling: state.ForceCacheBilling}
+			attempt := AttemptState{SwitchCount: state.SwitchCount}
 			outcome := p.Forward(attempt)
 			if outcome.Stop {
 				return

@@ -99,8 +99,15 @@ func Calculator(catalog *catalogprovider.Service, prices map[string]*pricing.Mod
 				SupportsServiceTier:                 price.SupportsServiceTier,
 				LongContextInputTokenThreshold:      price.LongContextInputThreshold,
 				LongContextInputCostMultiplier:      price.LongContextInputMultiplier, LongContextOutputCostMultiplier: price.LongContextOutputMultiplier,
-				InputCostPerImageToken: price.ImageInputPricePerToken, OutputCostPerImageToken: price.ImageOutputPricePerToken,
-				CatalogRules: pricing.CatalogRules{FastMultiplier: price.FastMultiplier, UltrafastMultiplier: price.UltrafastMultiplier, MaxReasoningEffortMultiplier: price.MaxReasoningEffortMultiplier, TimePricing: price.TimePricing},
+				InputCostPerImageToken:  price.ImageInputPricePerToken,
+				ImageInputPricePresent:  price.ImageInputPriceExplicit,
+				OutputCostPerImageToken: price.ImageOutputPricePerToken,
+				CatalogRules: pricing.CatalogRules{
+					FastMultiplier:               price.FastMultiplier,
+					UltrafastMultiplier:          price.UltrafastMultiplier,
+					MaxReasoningEffortMultiplier: price.MaxReasoningEffortMultiplier,
+					TimePricing:                  price.TimePricing,
+				},
 			}
 			// A split-cache fixture supplies its five-minute amount as the aggregate
 			// catalog write bucket, while its hourly amount and presence flag retain

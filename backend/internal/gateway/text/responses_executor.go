@@ -16,8 +16,8 @@ import (
 // Attempts counts Forward invocations and can include a local stop before
 // network dispatch. Execute binds captured request hints/routing, opens one
 // session, and selects standard or Responses options using entry kind. Its
-// observation wrapper forwards optional lifecycle, group-fallback, and
-// retry-preparation hooks to the underlying session when supported.
+// observation wrapper forwards optional lifecycle and group-fallback
+// hooks to the underlying session when supported.
 // Returned attempt collections remain shared with their producer, so this
 // wrapper supplies observed execution evidence rather than an independent
 // completion snapshot or proof of funds persistence.
@@ -27,7 +27,7 @@ import (
 type ResponseRuntime interface {
 	// Open creates usable request-local ResponsePorts or returns an initialization
 	// error. The runtime receives request/output references whose handling stays
-	// with its session, and optional lifecycle, group-fallback, and retry hooks on
+	// with its session, and optional lifecycle and group-fallback hooks on
 	// that session are forwarded through the executor's observation wrapper.
 	Open(context.Context, execution.Request, upstream.OutputSink) (ResponsePorts, error)
 }
@@ -43,13 +43,13 @@ type ResponsesExecutor struct {
 }
 
 // responseExecutionObservation retains selection/result evidence while exposing
-// ResponsePorts, its four observation overrides, and optional lifecycle,
-// group-fallback, and retry-preparation forwarding. Execute passes this wrapper
+// ResponsePorts, its four observation overrides, and optional lifecycle
+// and group-fallback forwarding. Execute passes this wrapper
 // to RunResponses after every nil-error runtime Open.
 //
 // Because embedding an interface promotes only its declared method set, this
-// wrapper explicitly implements Begin, Finish, TryGroupFallback, and
-// PrepareRetry and delegates each call to the underlying dynamic session when
+// wrapper explicitly implements Begin, Finish, and TryGroupFallback.
+// It delegates each call to the underlying dynamic session when
 // present. Sessions lacking an optional hook observe a safe no-op default.
 type responseExecutionObservation struct {
 	// selected supplies provider/plan metadata on Forward. result retains its
@@ -74,7 +74,7 @@ func NewResponsesExecutor(runtime ResponseRuntime, standard, responses ResponseO
 //
 // After Open succeeds, entry kind selects captured options and
 // responseExecutionObservation is passed to the loop, forwarding optional
-// lifecycle, fallback, and retry hooks supported by the session.
+// lifecycle and fallback hooks supported by the session.
 // Returned attempt references remain shared, and later rejection/selection
 // errors can accompany the last forwarded result, so callers inspect both
 // values before deciding how to handle partial work.
@@ -90,7 +90,7 @@ func (e *ResponsesExecutor) Execute(ctx context.Context, in execution.Request, s
 		options = e.responses
 	}
 	// Capture result/error observations around the opened session while forwarding
-	// optional lifecycle, group-fallback, and retry hooks to the dynamic session.
+	// optional lifecycle and group-fallback hooks to the dynamic session.
 	observed := &responseExecutionObservation{ResponsePorts: session}
 	RunResponses(options, observed)
 	return observed.result, observed.err
@@ -134,17 +134,6 @@ func (o *responseExecutionObservation) TryGroupFallback(err error) (bool, bool) 
 		o.err = ErrExecutionRejected
 	}
 	return handled, retry
-}
-
-// PrepareRetry forwards classified retry preparation to the underlying session
-// when supported so forced-cache billing and derived context survive into the
-// next attempt.
-func (o *responseExecutionObservation) PrepareRetry(failure *AttemptFailure, sameProvider bool) {
-	if observer, ok := o.ResponsePorts.(interface {
-		PrepareRetry(*AttemptFailure, bool)
-	}); ok {
-		observer.PrepareRetry(failure, sameProvider)
-	}
 }
 
 // CanAttempt delegates the next-attempt decision and captures cancellation when

@@ -34,7 +34,7 @@ import (
 // forwarding return. Byte changes mark retry commitment independently of
 // physical writer state. Completion fills missing reasoning from client
 // parsing and model policy, then captures original input, group pricing and
-// the attempt cache-billing flag before asynchronous recording.
+// the measured usage before asynchronous recording.
 
 // geminiMessageAttemptBridge adapts mapped Gemini Messages input to serial
 // text attempts.
@@ -210,7 +210,6 @@ func (b *geminiMessageAttemptBridge) Forward(state textflow.AttemptState) textfl
 			"generateContent",
 			b.reqStream,
 			b.forwardBody,
-			b.hasBoundSession,
 			forwardcore.WithGeminiSession(derefGroupID(b.apiKey.GroupID), b.sessionKey),
 		)
 	} else {
@@ -258,11 +257,11 @@ func (b *geminiMessageAttemptBridge) Success() {
 // thinking default fill missing effort.
 //
 // Original body supplies the request fingerprint and copied completion input,
-// while group mapping retains requested/upstream pricing identities. The
-// attempt cache-billing flag is captured by value before provider completion
-// capture and worker submission. Recorder errors are logged using captured
+// while group mapping retains requested and upstream pricing identities.
+// Capture snapshots the serving provider's usage before submitting it to
+// the worker. Recorder errors are logged using captured
 // identities, keeping asynchronous work independent of later Gin reads.
-func (b *geminiMessageAttemptBridge) Complete(state textflow.AttemptState) {
+func (b *geminiMessageAttemptBridge) Complete(textflow.AttemptState) {
 	// Capture request metadata while the HTTP context is available.
 	userAgent := b.c.GetHeader("User-Agent")
 	clientIP := clientip.GetClientIP(b.c)
@@ -283,10 +282,6 @@ func (b *geminiMessageAttemptBridge) Complete(state textflow.AttemptState) {
 		b.result.ReasoningEffort = gatewaycapture.DefaultEffortForThinkingEnabled(protocolModel)
 	}
 
-	// Retain the attempt’s cache-billing choice as a scalar before asynchronous
-	// submission, so completion does not depend on mutable recovery state afterward.
-	forceCacheBilling := state.ForceCacheBilling
-
 	clientSessionID := gatewayhttp.ExtractClientSessionID(b.c)
 	gatewayhttp.StampForwardRequestedReasoningEffort(b.result, b.c)
 	// Snapshot funding, pricing and copied client body before worker submission,
@@ -305,7 +300,6 @@ func (b *geminiMessageAttemptBridge) Complete(state textflow.AttemptState) {
 		ClientSessionID:    clientSessionID,
 		RequestPayloadHash: requestPayloadHash,
 		RequestBody:        append([]byte(nil), b.body...),
-		ForceCacheBilling:  forceCacheBilling,
 		APIKeyService:      b.binding().apiKeyService,
 		PricingUsageFields: b.groupMapping.ToUsageFields(b.reqModel, b.result.UpstreamModel),
 	})

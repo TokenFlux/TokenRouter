@@ -15,9 +15,11 @@ import (
 //
 // Token statistics count input, output, and aggregate cache usage together for
 // interval selection. A matching interval replaces the flat token buckets;
-// omitted prices cost zero and card-level service-tier, effort, and
-// interval-factor rules are not applied here. Token cards with time pricing
-// scale their calculated token cost by the active daily multiplier at the
+// missing text and cache amounts cost zero. Uncached image input uses the
+// card's image rate when supplied and the selected text rate otherwise.
+// Service-tier, effort, and interval factors do not apply here.
+//
+// A token card's time schedule scales its cost by the daily multiplier at the
 // supplied observation instant, while token cards with only time pricing and no
 // explicit prices scale the caller's catalog base cost. Output and image-output
 // counts are charged additively as supplied. Request and image modes use the
@@ -161,9 +163,8 @@ func isTimePricingOnlyTokenCard(pricing *ModelPricingEntry) bool {
 
 // hasExplicitTokenStatsPrice reports whether pricing supplies any flat or
 // interval token amount recognized by provider statistics calculation. Nil
-// cards return false, while explicit zero amounts qualify. Image-input amounts
-// and interval multipliers alone return false because statistics token
-// calculation does not read them.
+// cards return false, while explicit zero amounts qualify. An interval with
+// only multipliers supplies no independent statistics amount.
 func hasExplicitTokenStatsPrice(pricing *ModelPricingEntry) bool {
 	if HasAnyTokenStatsPrice(pricing) {
 		return true
@@ -349,9 +350,12 @@ func CalculatePerRequestStatsCost(pricing *ModelPricingEntry, requestCount int) 
 // token counts. Callers provide a non-nil validated card and usage sums that
 // fit int. Input, output, and aggregate cache counts select the first token
 // interval; a matched interval replaces flat text and cache prices, while the
-// card's image-output amount remains available.
+// card's image rates remain available.
 //
-// Missing bucket prices contribute zero and interval factors are not inherited.
+// Uncached image input inherits the selected text rate only if the card
+// omits the image input price. Explicit zero removes this subset from the
+// paid text amount while reported cache hits keep their own charge.
+// Other missing prices contribute zero and interval factors are not inherited.
 // Output and image-output counts are added separately as supplied. An hourly
 // cache pointer permits normalized TTL details; absent positive details retain
 // aggregate short-rate charging. No price pointers, no positive recognized
@@ -373,6 +377,7 @@ func CalculateTokenStatsCost(pricing *ModelPricingEntry, tokens UsageTokens) *fl
 				CacheWrite30mPrice: iv.CacheWrite30mPrice,
 				CacheWrite12hPrice: iv.CacheWrite12hPrice,
 				CacheReadPrice:     iv.CacheReadPrice,
+				ImageInputPrice:    pricing.ImageInputPrice,
 				ImageOutputPrice:   pricing.ImageOutputPrice,
 			}
 		}
@@ -386,8 +391,16 @@ func CalculateTokenStatsCost(pricing *ModelPricingEntry, tokens UsageTokens) *fl
 		}
 		return *ptr
 	}
+	// Resolve inheritance after selecting the interval so a blank image
+	// rate follows the applicable text price, including a free interval.
+	textRate := deref(p.InputPrice)
+	imageRate := textRate
+	if p.ImageInputPrice != nil {
+		imageRate = *p.ImageInputPrice
+	}
+	textCost, imageCost := tokens.inputCosts(textRate, imageRate)
 	cacheCreationCost := SettleCacheWrite(statsCacheWriteRates(p), tokens, "", 1).Cost
-	cost := float64(tokens.InputTokens)*deref(p.InputPrice) +
+	cost := textCost + imageCost +
 		float64(tokens.OutputTokens)*deref(p.OutputPrice) +
 		cacheCreationCost +
 		float64(tokens.CacheReadTokens)*deref(p.CacheReadPrice) +
@@ -399,15 +412,15 @@ func CalculateTokenStatsCost(pricing *ModelPricingEntry, tokens UsageTokens) *fl
 }
 
 // HasAnyTokenStatsPrice reports a supplied statistics token amount pointer,
-// including zero. Nil cards return false. Image-input prices and interval
-// modifiers alone do not establish a flat statistics amount for this
-// calculation.
+// including a zero image rate. Nil cards and cards containing only
+// modifiers or intervals leave the flat statistics amount unspecified.
 func HasAnyTokenStatsPrice(pricing *ModelPricingEntry) bool {
 	return pricing != nil && (pricing.InputPrice != nil ||
 		pricing.OutputPrice != nil ||
 		pricing.CacheWritePrice != nil ||
 		pricing.CacheWrite5mPrice != nil || pricing.CacheWrite1hPrice != nil || pricing.CacheWrite30mPrice != nil || pricing.CacheWrite12hPrice != nil ||
 		pricing.CacheReadPrice != nil ||
+		pricing.ImageInputPrice != nil ||
 		pricing.ImageOutputPrice != nil)
 }
 

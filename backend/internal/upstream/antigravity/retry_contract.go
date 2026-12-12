@@ -16,8 +16,8 @@ import (
 //
 // Capacity records share a mutex but do not reserve an active retry sequence;
 // concurrent sequences already admitted can each retry. Provider-switch errors
-// retain provider/model identity and the sticky-session observation so the
-// owning gateway can choose another provider and account for lost affinity.
+// identify the limited provider and model so the gateway can select a
+// replacement after the local retry loop ends.
 // Actual dispatch and deadline updates belong to RetryAdapter, with these
 // values defining its local policy.
 
@@ -83,7 +83,6 @@ type CapacityTracker struct {
 type AntigravityProviderSwitchError struct {
 	OriginalProviderID int64  // provider that requested a switch
 	RateLimitedModel   string // model selected for limit handling
-	IsStickySession    bool   // observed sticky-session affinity flag
 }
 
 // NewCapacityTracker constructs an empty per-model capacity cooldown tracker.

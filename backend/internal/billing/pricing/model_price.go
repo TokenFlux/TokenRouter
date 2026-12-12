@@ -25,7 +25,7 @@ import (
 //
 // Accepted context tiers are recursively copied, with xAI absolute thresholds
 // shifted for inclusive switching and failed tier conversions omitted. Presence
-// flags retain explicit zero priority and image-output prices. An explicitly
+// flags retain explicit zero priority and image token prices. An explicitly
 // supplied hourly cache price enables TTL support even at zero; legacy entries
 // infer support from a positive hourly price above the short rate.
 func ResolveModelPricing(model string, catalogPrice *CatalogModelPricing) (*ModelPricing, error) {
@@ -101,6 +101,7 @@ func ResolveModelPricing(model string, catalogPrice *CatalogModelPricing) (*Mode
 		LongContextInputMultiplier:         catalogPricing.LongContextInputCostMultiplier,
 		LongContextOutputMultiplier:        catalogPricing.LongContextOutputCostMultiplier,
 		ImageInputPricePerToken:            catalogPricing.InputCostPerImageToken,
+		ImageInputPriceExplicit:            catalogPricing.ImageInputPricePresent,
 		ImageCacheReadPricePerToken:        catalogPricing.CacheReadInputImageTokenCost,
 		ImageCacheReadPriceExplicit:        catalogPricing.ImageCacheReadPricePresent,
 		ImageOutputPricePerToken:           catalogPricing.OutputCostPerImageToken,
