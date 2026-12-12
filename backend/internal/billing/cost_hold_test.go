@@ -214,6 +214,186 @@ func TestCostHoldManagerAutoModeSpilloverAndRollback(t *testing.T) {
 	require.InDelta(t, 0.0, store.totalHeld("u:7"), 1e-8)
 }
 
+// TestCostHoldManagerAutoPricesEachGrant verifies the reservation amounts
+// across two plan overrides and wallet spillover. A rejected request must
+// leave every bucket available for the next one.
+func TestCostHoldManagerAutoPricesEachGrant(t *testing.T) {
+	ctx := t.Context()
+	req := multiGrantHoldRequest()
+	store := newMemoryCostHoldStore()
+	eligibility := newEligibilityForTest(&balanceEligibilityCacheStub{balance: 3}, nil, nil, &EligibilityOptions{})
+	manager := NewCostHoldManager(store, eligibility, 0, nil)
+
+	// Both grants together cover four base dollars. A fifth costs three
+	// wallet dollars, while a sixth exceeds the payer's entire balance.
+	req.EstimatedCost = 6
+	lease, err := manager.Acquire(ctx, req)
+	require.ErrorIs(t, err, ErrInsufficientBalance)
+	require.Nil(t, lease)
+	require.Zero(t, store.totalHeld("s:11"))
+	require.Zero(t, store.totalHeld("s:12"))
+	require.Zero(t, store.totalHeld("u:7"))
+
+	req.EstimatedCost = 5
+	lease, err = manager.Acquire(ctx, req)
+	require.NoError(t, err)
+	require.Equal(t, 2.0, store.totalHeld("s:11"))
+	require.Equal(t, 12.0, store.totalHeld("s:12"))
+	require.Equal(t, 3.0, store.totalHeld("u:7"))
+	lease.Release(ctx)
+	require.Zero(t, store.totalHeld("s:11"))
+	require.Zero(t, store.totalHeld("s:12"))
+	require.Zero(t, store.totalHeld("u:7"))
+
+	req.BillingMode = APIKeyBillingModeSubscription
+	_, err = manager.Acquire(ctx, req)
+	require.ErrorIs(t, err, ErrPreferredSubscriptionInsufficient)
+	req.BillingMode = APIKeyBillingModeBalance
+	_, err = manager.Acquire(ctx, req)
+	require.ErrorIs(t, err, ErrInsufficientBalance)
+	require.Zero(t, store.totalHeld("s:12"))
+}
+
+// TestCostHoldManagerAutoSkipsIneligibleGrants puts an exhausted period,
+// another group and a refund hold before a usable grant. Only the last
+// grant can absorb the remaining base dollar.
+func TestCostHoldManagerAutoSkipsIneligibleGrants(t *testing.T) {
+	ctx := t.Context()
+	req := multiGrantHoldRequest()
+	req.EstimatedCost = 2
+	tail := req.Subscription.continuation
+	last := tail.grants[0]
+	exhausted := last
+	exhausted.ID = 21
+	exhausted.WeeklyWindowStart = exhausted.MonthlyWindowStart
+	exhausted.WeeklyLimitUSD = new(3.0)
+	exhausted.WeeklyUsageUSD = 3
+	otherGroup := last
+	otherGroup.ID = 22
+	otherGroup.Plan = &SubscriptionPlan{GroupIDs: []int64{6}}
+	held := last
+	held.ID = 23
+	held.RefundHoldOperationID = new("refund")
+	tail.grants = []UserSubscription{exhausted, otherGroup, held, last}
+
+	store := newMemoryCostHoldStore()
+	eligibility := newEligibilityForTest(&balanceEligibilityCacheStub{}, nil, nil, &EligibilityOptions{})
+	manager := NewCostHoldManager(store, eligibility, 0, nil)
+	lease, err := manager.Acquire(ctx, req)
+	require.NoError(t, err)
+	require.Equal(t, 2.0, store.totalHeld("s:11"))
+	require.Zero(t, store.totalHeld("s:21"))
+	require.Zero(t, store.totalHeld("s:22"))
+	require.Zero(t, store.totalHeld("s:23"))
+	require.Equal(t, 4.0, store.totalHeld("s:12"))
+	lease.Release(ctx)
+}
+
+// TestCostHoldManagerAutoDistinguishesCombinedContention occupies part of the
+// second grant. Only requests that fit both grants without that hold should
+// receive a retryable error, and the first lease must survive a denial.
+func TestCostHoldManagerAutoDistinguishesCombinedContention(t *testing.T) {
+	ctx := t.Context()
+	req := multiGrantHoldRequest()
+	store := newMemoryCostHoldStore()
+	eligibility := newEligibilityForTest(&balanceEligibilityCacheStub{}, nil, nil, &EligibilityOptions{})
+	manager := NewCostHoldManager(store, eligibility, 0, nil)
+
+	req.EstimatedCost = 2
+	lease, err := manager.Acquire(ctx, req)
+	require.NoError(t, err)
+	require.Equal(t, 2.0, store.totalHeld("s:11"))
+	require.Equal(t, 4.0, store.totalHeld("s:12"))
+
+	req.RequestID = "competing"
+	req.EstimatedCost = 4
+	_, err = manager.Acquire(ctx, req)
+	require.ErrorIs(t, err, ErrConcurrentCostLimitExceeded)
+	req.EstimatedCost = 5
+	_, err = manager.Acquire(ctx, req)
+	require.ErrorIs(t, err, ErrInsufficientBalance)
+	require.Equal(t, 4.0, store.totalHeld("s:12"))
+
+	req.EstimatedCost = 2
+	second, err := manager.Acquire(ctx, req)
+	require.NoError(t, err)
+	require.Equal(t, 12.0, store.totalHeld("s:12"))
+	second.Release(ctx)
+	lease.Release(ctx)
+	require.Zero(t, store.totalHeld("s:12"))
+}
+
+// TestCostHoldManagerAutoDegradedAndUnlimited checks that missing Redis
+// reservations still respect aggregate capacity. An unlimited later grant
+// covers the rest without dropping the bounded grant's release callback.
+func TestCostHoldManagerAutoDegradedAndUnlimited(t *testing.T) {
+	ctx := t.Context()
+	req := multiGrantHoldRequest()
+	req.EstimatedCost = 4
+	eligibility := newEligibilityForTest(&balanceEligibilityCacheStub{}, nil, nil, &EligibilityOptions{})
+	stateless := NewCostHoldManager(nil, eligibility, 0, nil)
+	lease, err := stateless.Acquire(ctx, req)
+	require.NoError(t, err)
+	require.Nil(t, lease)
+
+	store := newMemoryCostHoldStore()
+	manager := NewCostHoldManager(store, eligibility, 0, nil)
+	store.failFor["s:12"] = errors.New("reservation unavailable")
+	lease, err = manager.Acquire(ctx, req)
+	require.NoError(t, err)
+	require.Equal(t, 2.0, store.totalHeld("s:11"))
+	lease.Release(ctx)
+	req.EstimatedCost = 5
+	_, err = manager.Acquire(ctx, req)
+	require.ErrorIs(t, err, ErrInsufficientBalance)
+	require.Zero(t, store.totalHeld("s:11"))
+
+	delete(store.failFor, "s:12")
+	second := &req.Subscription.continuation.grants[0]
+	second.MonthlyLimitUSD = nil
+	lease, err = manager.Acquire(ctx, req)
+	require.NoError(t, err)
+	require.Equal(t, 2.0, store.totalHeld("s:11"))
+	require.Zero(t, store.totalHeld("s:12"))
+	lease.Release(ctx)
+	require.Zero(t, store.totalHeld("s:11"))
+
+	second.Status = SubscriptionStatusSuspended
+	_, err = manager.Acquire(ctx, req)
+	require.ErrorIs(t, err, ErrInsufficientBalance)
+	require.Zero(t, store.totalHeld("s:11"))
+}
+
+// multiGrantHoldRequest supplies one and three base dollars of coverage.
+// Each call owns fresh snapshots so scenarios can change the later grant
+// without mutating another request's quota or plan.
+func multiGrantHoldRequest() CostHoldRequest {
+	now := time.Now()
+	first := UserSubscription{
+		ID:                 11,
+		UserID:             7,
+		Status:             SubscriptionStatusActive,
+		StartsAt:           now.Add(-time.Hour),
+		ExpiresAt:          now.Add(24 * time.Hour),
+		MonthlyWindowStart: &now,
+		MonthlyLimitUSD:    new(2.0),
+		Plan:               &SubscriptionPlan{GroupRateMultipliers: map[int64]float64{5: 2}},
+	}
+	second := first
+	second.ID = 12
+	second.MonthlyLimitUSD = new(12.0)
+	second.Plan = &SubscriptionPlan{GroupRateMultipliers: map[int64]float64{5: 4}}
+	first.continuation = &subscriptionContinuation{groupID: 5, grants: []UserSubscription{second}}
+	return CostHoldRequest{
+		RequestID:           "first",
+		PayerID:             7,
+		GroupID:             5,
+		BillingMode:         APIKeyBillingModeAuto,
+		Subscription:        &first,
+		GroupRateMultiplier: new(3.0),
+	}
+}
+
 // TestCostHoldManagerLockedSubscriptionAndStoreDegradation verifies that locked
 // subscription mode never spills onto balance, unlimited grants skip holds, and
 // Redis store failures degrade to stateless affordability checks.

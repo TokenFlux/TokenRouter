@@ -128,6 +128,19 @@ type UserSubscription struct {
 	User           *UserSummary      // optional paying user view
 	Plan           *SubscriptionPlan // optional current plan view
 	AssignedByUser *UserSummary      // optional issuing administrator view
+
+	// continuation belongs only to an automatic funding selection. Persistent
+	// grant reads and explicitly pinned subscriptions have no later candidates.
+	continuation *subscriptionContinuation
+}
+
+// subscriptionContinuation retains the rest of one group-filtered admission
+// query. It lets cost holds visit later grants without repeating the query.
+type subscriptionContinuation struct {
+	groupID int64 // group used for selection
+	// grants shares the read-only tail of the ordered repository result.
+	// Each attempt rechecks eligibility and quota on copies before reserving.
+	grants []UserSubscription
 }
 
 // SubscriptionWindowActivation selects positive-limit windows that can receive

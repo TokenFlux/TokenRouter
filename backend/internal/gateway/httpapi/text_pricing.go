@@ -143,7 +143,6 @@ func CheckChatCostGuard(ctx context.Context, guard *admission.ChatCostGuard, req
 		Body:            body,
 		ServiceTier:     extractEstimatedServiceTier(body),
 		ReasoningEffort: requeststate.RoutingReasoningEffortFromContext(ctx),
-		RateMultiplier:  effectiveEstimatedRateMultiplier(key, subscription),
 	})
 }
 
@@ -247,26 +246,6 @@ func extractEstimatedServiceTier(body []byte) string {
 		return "fast"
 	}
 	return ""
-}
-
-// effectiveEstimatedRateMultiplier selects the subscription plan's group rate
-// when an active subscription covers the group, otherwise the group's base rate.
-func effectiveEstimatedRateMultiplier(key *apikey.APIKey, sub *billing.UserSubscription) float64 {
-	if key == nil {
-		return 1.0
-	}
-	if sub != nil && sub.Plan != nil && key.GroupID != nil && *key.GroupID > 0 {
-		mode, ok := billing.NormalizeAPIKeyBillingMode(key.BillingMode)
-		if !ok || mode != billing.APIKeyBillingModeBalance {
-			if rate, exists := sub.Plan.GroupRateMultipliers[*key.GroupID]; exists && rate >= 0 {
-				return rate
-			}
-		}
-	}
-	if key.Group != nil {
-		return key.Group.RateMultiplier
-	}
-	return 1.0
 }
 
 // writeLocalTextError reports pre-dispatch validation once in the client protocol.

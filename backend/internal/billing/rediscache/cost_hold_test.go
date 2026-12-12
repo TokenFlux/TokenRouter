@@ -8,7 +8,49 @@ import (
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 )
+
+// TestCostHoldStoreAutoRoundingKeepsCoveredRequest exercises a fractional
+// remainder after an earlier grant. A fully covered last hold must not
+// require positive wallet funds when Redis rounds the stored amount down.
+func TestCostHoldStoreAutoRoundingKeepsCoveredRequest(t *testing.T) {
+	ctx := t.Context()
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	// Run client cleanup before the fixture shuts down its server so the
+	// connection pool cannot outlive the isolated Redis instance.
+	t.Cleanup(func() { require.NoError(t, client.Close()) })
+	cache := NewBillingCache(client)
+	require.NoError(t, cache.SetUserBalance(ctx, 7, 0))
+	eligibility := billing.NewEligibility(cache, nil, nil, func() billing.EligibilityOptions {
+		return billing.EligibilityOptions{}
+	}, nil)
+	manager := billing.NewCostHoldManager(NewCostHoldStore(client), eligibility, 0, nil)
+	now := time.Now()
+	lease, err := manager.Acquire(ctx, billing.CostHoldRequest{
+		PayerID:       7,
+		GroupID:       5,
+		RequestID:     "fraction",
+		BillingMode:   billing.APIKeyBillingModeAuto,
+		EstimatedCost: 1.123456784,
+		Subscription: &billing.UserSubscription{
+			ID:            12,
+			UserID:        7,
+			Plan:          &billing.SubscriptionPlan{ID: 2},
+			Status:        billing.SubscriptionStatusActive,
+			StartsAt:      now.Add(-time.Hour),
+			ExpiresAt:     now.Add(time.Hour),
+			DailyLimitUSD: new(5.0),
+		},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, lease)
+	require.True(t, server.Exists(costHoldKey("s:12")))
+	lease.Release(ctx)
+	require.False(t, server.Exists(costHoldKey("s:12")))
+}
 
 // TestCostHoldStoreReserveAndRelease verifies full-bucket reservation,
 // concurrent accumulation, rejection with HeldBefore reporting, failover

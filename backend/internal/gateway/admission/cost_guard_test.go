@@ -29,6 +29,39 @@ type stubBalanceCache struct {
 	balance float64
 }
 
+// guardSubscriptions supplies active grants with their fixture plan coverage.
+type guardSubscriptions struct {
+	billing.UserSubscriptionRepository                            // unused repository operations
+	grants                             []billing.UserSubscription // active fixture grants
+}
+
+// ListActiveByUserID returns a separate slice for the single fixture owner.
+func (s guardSubscriptions) ListActiveByUserID(context.Context, int64) ([]billing.UserSubscription, error) {
+	return append([]billing.UserSubscription(nil), s.grants...), nil
+}
+
+// GetByID returns a fresh stored snapshot without request-specific selection data.
+func (s guardSubscriptions) GetByID(_ context.Context, id int64) (*billing.UserSubscription, error) {
+	for _, grant := range s.grants {
+		if grant.ID == id {
+			return &grant, nil
+		}
+	}
+	return nil, billing.ErrSubscriptionNotFound
+}
+
+// FilterByGroup uses the hydrated fixture plans to emulate repository coverage.
+// It preserves the original order so the service still determines grant priority.
+func (guardSubscriptions) FilterByGroup(_ context.Context, grants []billing.UserSubscription, groupID int64) ([]billing.UserSubscription, error) {
+	var allowed []billing.UserSubscription
+	for i := range grants {
+		if billing.SubscriptionAllowsGroup(&grants[i], groupID) {
+			allowed = append(allowed, grants[i])
+		}
+	}
+	return allowed, nil
+}
+
 // Reserve enforces a single-bucket limit in memory for ChatCostGuard tests.
 func (s *stubCostHoldStore) Reserve(_ context.Context, bucket, requestID string, amount, limit float64, _ time.Duration, allowPartial bool) (billing.CostHoldReserveResult, error) {
 	s.mu.Lock()
@@ -184,7 +217,6 @@ func TestChatCostGuardEnforcesMaxCapHoldsAndHandoff(t *testing.T) {
 		ResolvedPricing: resolved,
 		BillingModel:    "flat-model",
 		Body:            []byte(`{"input":"hi"}`),
-		RateMultiplier:  1.0,
 	})
 	require.NoError(t, err)
 
@@ -196,7 +228,6 @@ func TestChatCostGuardEnforcesMaxCapHoldsAndHandoff(t *testing.T) {
 		ResolvedPricing: resolved,
 		BillingModel:    "flat-model",
 		Body:            []byte(`{"input":"hi"}`),
-		RateMultiplier:  1.0,
 	})
 	require.True(t, IsChatCostRejected(err))
 	require.ErrorIs(t, err, billing.ErrConcurrentCostLimitExceeded)
@@ -223,7 +254,6 @@ func TestChatCostGuardEnforcesMaxCapHoldsAndHandoff(t *testing.T) {
 		ResolvedPricing: expensive,
 		BillingModel:    "expensive-model",
 		Body:            []byte(`{"input":"hi"}`),
-		RateMultiplier:  1.0,
 	})
 	require.True(t, IsChatCostRejected(err))
 	require.ErrorIs(t, err, billing.ErrRequestCostLimitExceeded)
@@ -241,9 +271,93 @@ func TestChatCostGuardEnforcesMaxCapHoldsAndHandoff(t *testing.T) {
 		ResolvedPricing: expensive,
 		BillingModel:    "expensive-model",
 		Body:            []byte(`{"input":"hi"}`),
-		RateMultiplier:  1.0,
 	})
 	require.NoError(t, err)
+}
+
+// TestChatCostGuardAutoUsesLaterSubscriptions reproduces an empty wallet with
+// two applicable plans and a nearly exhausted first grant. Admission must hold
+// the same split as settlement and drop the second hold on a cheaper retry.
+func TestChatCostGuardAutoUsesLaterSubscriptions(t *testing.T) {
+	ctx, handle := requeststate.WithCostHoldHandle(t.Context())
+	now := time.Now()
+	groupID := int64(5)
+	var repo guardSubscriptions
+	// The repository supplies equal dates in reverse ID order to exercise
+	// the tie-breaker used when settlement locks both grants.
+	firstLimit, secondLimit := 3300.0, 5000.0
+	rows := []billing.SettlementSubscription{
+		{ID: 11, MonthlyLimitUSD: &firstLimit, MonthlyUsageUSD: 3289.516227925},
+		{ID: 12, MonthlyLimitUSD: &secondLimit},
+	}
+	for i := len(rows) - 1; i >= 0; i-- {
+		row := &rows[i]
+		row.StartsAt = now.Add(-time.Hour)
+		row.ExpiresAt = now.Add(28 * 24 * time.Hour)
+		row.MonthlyWindowStart = &now
+		repo.grants = append(repo.grants, billing.UserSubscription{
+			ID:                 row.ID,
+			UserID:             7,
+			PlanID:             row.ID,
+			Plan:               &billing.SubscriptionPlan{ID: row.ID},
+			StartsAt:           row.StartsAt,
+			ExpiresAt:          row.ExpiresAt,
+			Status:             billing.SubscriptionStatusActive,
+			MonthlyWindowStart: &now,
+			MonthlyLimitUSD:    row.MonthlyLimitUSD,
+			MonthlyUsageUSD:    row.MonthlyUsageUSD,
+		})
+	}
+	key := &apikey.APIKey{
+		UserID:      7,
+		GroupID:     &groupID,
+		Group:       &routing.Group{ID: groupID, RateMultiplier: 25},
+		BillingMode: billing.APIKeyBillingModeAuto,
+	}
+	service := billing.NewSubscriptionService(nil, repo, nil)
+	sub, _, err := service.GetUsableSubscription(ctx, key.UserID, groupID)
+	require.NoError(t, err)
+	require.Equal(t, int64(11), sub.ID)
+	// The mandatory reread can replace the selected grant after activation.
+	// Later candidates must remain available when admission uses the stored row.
+	sub, err = service.EnsureWindowMaintenance(ctx, sub)
+	require.NoError(t, err)
+
+	eligibility := billing.NewEligibility(&stubBalanceCache{}, nil, nil, func() billing.EligibilityOptions {
+		return billing.EligibilityOptions{}
+	}, nil)
+	store := &stubCostHoldStore{}
+	guard := NewChatCostGuard(billing.NewCostHoldManager(store, eligibility, 0, nil), nil)
+	input := ChatCostGuardInput{
+		Key:          key,
+		Subscription: sub,
+		RequestID:    "auto",
+		BillingModel: "fixed-price",
+		ResolvedPricing: &pricing.ResolvedPricing{
+			Mode:                          pricing.BillingModePerRequest,
+			DefaultPerRequestPrice:        2.201838,
+			DefaultPerRequestPricePresent: true,
+		},
+	}
+	plan, err := billing.AllocateSubscriptions(&billing.UsageBillingCommand{
+		GroupID:                    key.GroupID,
+		APIKeyBillingMode:          key.BillingMode,
+		BaseAmountUSD:              input.ResolvedPricing.DefaultPerRequestPrice,
+		SubscriptionRateMultiplier: key.Group.RateMultiplier,
+	}, rows, now)
+	require.NoError(t, err)
+	require.Len(t, plan.Allocations, 2)
+	require.NoError(t, guard.CheckAndHold(ctx, input))
+	require.InDelta(t, plan.Allocations[0].AmountUSD, store.holds["s:11"]["auto"], 1e-8)
+	require.InDelta(t, plan.Allocations[1].AmountUSD, store.holds["s:12"]["auto"], 1e-8)
+	require.Empty(t, store.holds["u:7"])
+
+	input.ResolvedPricing.DefaultPerRequestPrice = 0.2
+	require.NoError(t, guard.CheckAndHold(ctx, input))
+	require.Equal(t, 5.0, store.holds["s:11"]["auto"])
+	require.Empty(t, store.holds["s:12"])
+	handle.Release(ctx)
+	require.Empty(t, store.holds["s:11"])
 }
 
 // TestChatCostGuardFailoverShrinkReleasesDroppedBuckets checks that an auto-mode
@@ -300,7 +414,6 @@ func TestChatCostGuardFailoverShrinkReleasesDroppedBuckets(t *testing.T) {
 		ResolvedPricing: attempt1Pricing,
 		BillingModel:    "expensive-provider",
 		Body:            []byte(`{"input":"hi"}`),
-		RateMultiplier:  1.0,
 	})
 	require.NoError(t, err)
 	require.InDelta(t, 5.0, store.holds["s:99"]["req-failover"], 1e-8)
@@ -320,7 +433,6 @@ func TestChatCostGuardFailoverShrinkReleasesDroppedBuckets(t *testing.T) {
 		ResolvedPricing: attempt2Pricing,
 		BillingModel:    "cheap-provider",
 		Body:            []byte(`{"input":"hi"}`),
-		RateMultiplier:  1.0,
 	})
 	require.NoError(t, err)
 	require.InDelta(t, 4.0, store.holds["s:99"]["req-failover"], 1e-8)

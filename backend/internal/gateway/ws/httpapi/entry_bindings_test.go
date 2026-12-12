@@ -290,6 +290,59 @@ func TestWSTurnPricing(t *testing.T) {
 	require.ErrorIs(t, err, pricing.ErrModelPricingUnavailable)
 }
 
+// TestWSTurnCostGuardUsesCurrentAutoGrant models a switch to a new plan on
+// a live connection. The cap sees the current rate while completion retains
+// the original subscription reference.
+func TestWSTurnCostGuardUsesCurrentAutoGrant(t *testing.T) {
+	groupID := testkit.GroupID()
+	original := &billing.UserSubscription{ID: 1, Plan: &billing.SubscriptionPlan{ID: 1}}
+	current := &billing.UserSubscription{
+		ID: 2,
+		Plan: &billing.SubscriptionPlan{
+			ID:                   2,
+			GroupIDs:             []int64{*groupID},
+			GroupRateMultipliers: map[int64]float64{*groupID: 3},
+		},
+	}
+	settings := billing.NewCostGuardSettingsRuntime(nil, nil)
+	cfg := billing.DefaultChatCostGuardSettings()
+	cfg.MaxRequestCost = 2
+	settings.Publish(cfg)
+	model := "auto-turn"
+	prices := testkit.ResolverWithCards(t, billing.NewCalculator(nil, billing.CalculatorOptions{}), []routing.ModelPricingEntry{{
+		Models:          []string{model},
+		BillingMode:     pricing.BillingModePerRequest,
+		PerRequestPrice: new(1.0),
+	}})
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
+	adapter := &openAIWSEntryAdapter{
+		c: c,
+		key: &apikey.APIKey{
+			User:        &identity.User{ID: 7},
+			GroupID:     groupID,
+			Group:       &routing.Group{ID: *groupID, RateMultiplier: 1},
+			BillingMode: billing.APIKeyBillingModeAuto,
+		},
+		subscription: original,
+		bindings: Bindings{
+			Pricing:       &admission.ModelPricing{Resolver: prices},
+			CostGuard:     admission.NewChatCostGuard(nil, settings),
+			Subscriptions: turnSubscriptions{current: current},
+			ResolveRouting: func(_ context.Context, _ *int64, _ *gatewayprovider.ExecutionProvider, model string, _ provider.OpenAIEndpointCapability) (string, error) {
+				return model, nil
+			},
+		},
+	}
+	target := &openAIWSEntryTarget{
+		root:     adapter,
+		provider: gatewayprovider.NewExecutionProvider(&provider.Record{ID: 1, Platform: "openai", Type: "apikey"}),
+	}
+	_, err := target.ResolveRouting(t.Context(), model, false, nil)
+	require.ErrorIs(t, err, billing.ErrRequestCostLimitExceeded)
+	require.Same(t, original, adapter.subscription)
+}
+
 // TestPrepareCompletionKeepsTurnIdentity captures two child request contexts
 // beneath one connection context. Each completion receives its child request
 // ID and response billing key, while the Gin request continues to carry the

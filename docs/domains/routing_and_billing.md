@@ -278,15 +278,26 @@ token 计费支持 `max_reasoning_effort_multiplier`（有限正数，`1` 不加
 执行范围与估算规则：
 
 1. 检查时机：紧随[缺价处理](#missing_model_pricing)之后执行，覆盖统一文本入口（`/v1/responses`、`/v1/chat/completions`、`/v1/messages`）、Gemini `generateContent` / `streamGenerateContent` 与 Responses WebSocket 每轮；换号重试按新定价重估并覆盖同一 `request_id` 的预占条目。
-2. 轻量估算：单遍扫描原始 JSON 字节，跳过 `data:` 或长度达到 2048 字节的内联 Base64 载荷（每段折算 1000 input token），正文按 `ASCII/4 + 非ASCII/2` 折算；若模型具备正缓存读价格则按 70% 缓存读 + 30% 新输入折算；输出 token 取声明上限与 `1024` 的较小值；调用共享 `pricing.CalculateCost` 并乘以分组倍率与 `chat_cost_guard_estimate_multiplier`。
+2. 轻量估算：单遍扫描原始 JSON 字节，跳过 `data:` 或长度达到 2048 字节的内联 Base64 载荷（每段折算 1000 input token），正文按 `ASCII/4 + 非ASCII/2` 折算。若模型具备正缓存读价格，按 70% 缓存读和 30% 新输入折算。输出 token 取声明上限与 `1024` 的较小值。
+3. 费用分配：共享计价器按单位倍率估算基础费用，再乘以 `chat_cost_guard_estimate_multiplier`。单次上限按首选资金来源的倍率判断。预占按下表分配，实际扣费以[用量结算](#usage_settlement)为准。
+
+| Key 结算模式 | 预占顺序 |
+| --- | --- |
+| `balance` | 仅预占钱包。余额扣除最低保留额后仍为正数，才可加上透支容忍度 |
+| `subscription` | 仅预占指定订阅，不能借用其他订阅或钱包额度 |
+| `auto` | 按到期时间、生效时间、订阅 ID 升序使用付款人覆盖当前分组的有效订阅，最后才预占钱包 |
+
+每份订阅按自己的套餐分组倍率计算，未配置时使用分组倍率。预占以该订阅各周期剩余额度的最小值为限，扣除其他请求的预占后，将本次覆盖的金额折回基础费用，再把差额交给下一份订阅。无限额订阅可以覆盖全部剩余费用，无需占用该订阅的 Redis 桶。
+
+HTTP 请求复用鉴权时按付款人和最终分组筛选的订阅。Responses WebSocket 使用自动结算时，每轮预占前重新查询当前可用订阅，避免继续使用连接建立时的剩余额度。
 
 并发软预占、降级与释放顺序：
 
-- Redis Hash 桶：`billing:cost_hold:{bucket}` 按付款用户（`u:{payerID}`）与订阅（`s:{subID}`）分桶保存 `request_id -> amount:expireUnixMs`，固定 5 分钟安全 TTL。原子 Lua 脚本先清理过期项并扣除同 `request_id` 旧占额，再判断是否超过可用额度。
-- 模式分配：`balance` 仅预占余额（上限 `balance + chat_cost_guard_overdraft_tolerance`）；`subscription` 锁定指定订阅（上限为订阅剩余周期额度）；`auto` 先部分预占订阅剩余额度，差额溢出到余额，若余额预占失败则回滚已占用的订阅额度。
+- Redis Hash 桶：`billing:cost_hold:{bucket}` 按付款用户（`u:{payerID}`）与订阅（`s:{subID}`）分桶保存 `request_id -> amount:expireUnixSeconds`，固定 5 分钟安全 TTL。Lua 脚本在单个桶内原子清理过期项，排除同一请求的旧占额后再预占。
+- 跨桶释放：钱包检查失败时，回滚本次请求已预占的全部订阅。换号重试只保留新估算仍需占用的桶，立即释放其余桶。
 - 释放与缓存同步：未交接后台结算的请求在 HTTP 退出或 WS turn 结束时释放预占；已提交完成队列的任务通过 `CostHoldHandle.Handoff()` 转移释放权，后台完成 worker 在同步扣减余额缓存（2 秒超时，失败回退失效缓存）后再释放 Redis 预占，避免新请求读到未扣减的旧余额。
 - Redis 故障降级：预占读写失败时按节流日志告警，并退化为基于当前余额或订阅快照的无状态检查，不因 Redis 抖动阻断正常请求。
-- 拒绝语义：单次估算超过 `chat_cost_guard_max_request_cost` 返回 `400`（`request_cost_limit_exceeded`）；已有在途预占耗尽额度返回 `429`（`rate_limit_exceeded`）；无在途预占但余额或订阅不足返回 `403`。所有费用保护拒绝均立即终止故障转移，不记提供商失败样本，也不触发结算。
+- 拒绝语义：单次估算超过 `chat_cost_guard_max_request_cost` 返回 `400`（`request_cost_limit_exceeded`）。仅因其他请求预占导致额度不足时返回 `429`（`rate_limit_exceeded`）。即使释放其他预占也无法覆盖时返回 `403`。所有费用保护拒绝均立即终止故障转移，不记提供商失败样本，也不触发结算。
 
 <a id="usage_settlement"></a>
 ## 用量结算

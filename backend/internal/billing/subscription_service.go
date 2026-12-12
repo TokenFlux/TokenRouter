@@ -1255,7 +1255,8 @@ func (s *SubscriptionService) GetActiveSubscription(ctx context.Context, userID,
 // GetUsableSubscription returns the first quota-usable grant with its
 // maintenance flag after repository-active selection. Only the first positive
 // optional group ID activates repository-backed coverage filtering. Candidates
-// are stably ordered by expiry then start, preserving exact-time input ties.
+// follow settlement order by expiry, start and ID. The selected snapshot
+// retains later candidates for automatic cost holds against the same group.
 //
 // ValidateAndCheckLimits can locally clear stale usage before selection, so a
 // returned maintenance flag requires stored maintenance and reread before
@@ -1275,19 +1276,28 @@ func (s *SubscriptionService) GetUsableSubscription(ctx context.Context, userID 
 			return nil, false, err
 		}
 	}
-	// Order candidate grants by expiry and then start, preserving input order for
-	// exact timestamp ties. This controls which remaining quota snapshot can be
-	// selected first.
-	sort.SliceStable(subs, func(i, j int) bool {
-		if subs[i].ExpiresAt.Equal(subs[j].ExpiresAt) {
+	// Match settlement's final ID tie-breaker so equal lifetimes never put the
+	// preflight reservation and the committed charge on different grants.
+	sort.Slice(subs, func(i, j int) bool {
+		if !subs[i].ExpiresAt.Equal(subs[j].ExpiresAt) {
+			return subs[i].ExpiresAt.Before(subs[j].ExpiresAt)
+		}
+		if !subs[i].StartsAt.Equal(subs[j].StartsAt) {
 			return subs[i].StartsAt.Before(subs[j].StartsAt)
 		}
-		return subs[i].ExpiresAt.Before(subs[j].ExpiresAt)
+		return subs[i].ID < subs[j].ID
 	})
 	for i := range subs {
 		sub := &subs[i]
 		needsMaintenance, validateErr := s.ValidateAndCheckLimits(sub)
 		if validateErr == nil {
+			// Keep the selection separate from its backing slice. A retry can reuse
+			// later grants without retaining a self-reference or reloading plans.
+			if i+1 < len(subs) && len(groupID) > 0 && groupID[0] > 0 {
+				selected := *sub
+				selected.continuation = &subscriptionContinuation{groupID: groupID[0], grants: subs[i+1:]}
+				return &selected, needsMaintenance, nil
+			}
 			return sub, needsMaintenance, nil
 		}
 		// Skip only the listed quota or lifetime failures and inspect the next
@@ -1533,7 +1543,8 @@ func (s *SubscriptionService) CheckAndResetWindowsAt(ctx context.Context, sub *U
 // reset won. The final reread supplies the actual stored usage before those
 // locally cleared values can support admission. Caller-selected repository
 // context governs persistence recovery; an error can follow earlier window
-// writes or local changes, which are not restored by this helper.
+// writes or local changes, which are not restored by this helper. The
+// refreshed row keeps the request's remaining automatic funding candidates.
 func (s *SubscriptionService) EnsureWindowMaintenance(ctx context.Context, sub *UserSubscription) (*UserSubscription, error) {
 	if sub == nil {
 		return nil, ErrSubscriptionNilInput
@@ -1547,7 +1558,15 @@ func (s *SubscriptionService) EnsureWindowMaintenance(ctx context.Context, sub *
 	// Reread after activation and reset requests, including successful
 	// conditional no-ops. Admission must use this stored snapshot instead of the
 	// locally cleared counters that another reset may have superseded.
-	return s.userSubRepo.GetByID(ctx, sub.ID)
+	refreshed, err := s.userSubRepo.GetByID(ctx, sub.ID)
+	if err != nil || refreshed == nil || sub.continuation == nil {
+		return refreshed, err
+	}
+	// Preserve only the request's later candidates on a private copy. The
+	// selected grant's usage and window anchors must come from the reread.
+	selected := *refreshed
+	selected.continuation = sub.continuation
+	return &selected, nil
 }
 
 // CheckUsageLimits delegates overlapping quota checks for a nonnil grant and

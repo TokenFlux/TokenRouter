@@ -18,7 +18,8 @@ import (
 // ChatCostGuard sits directly after model pricing preflight on every text and
 // WebSocket attempt. When enabled, it computes an approximate user charge from
 // the resolved pricing record and raw request body, checks the global
-// single-request ceiling, and acquires a Redis soft hold.
+// single-request ceiling at the initially selected rate, and passes the
+// base estimate to billing for allocation across Redis funding buckets.
 //
 // Rejections are wrapped with ErrChatCostRejected so the gateway failover loop
 // terminates immediately without switching providers or penalizing provider
@@ -41,7 +42,6 @@ type ChatCostGuardInput struct {
 	Body            []byte                    // raw client request payload
 	ServiceTier     string                    // effective service tier (fast, ultrafast, or empty)
 	ReasoningEffort string                    // effective reasoning effort label
-	RateMultiplier  float64                   // effective user/group/subscription charge multiplier
 }
 
 // ChatCostGuard evaluates global request cost caps and acquires in-flight holds.
@@ -63,6 +63,13 @@ func NewChatCostGuard(holds *billing.CostHoldManager, settings *billing.CostGuar
 	}
 }
 
+// Enabled reports whether a caller needs to prepare fresh funding data.
+// CheckAndHold still reads the current settings so a disabled guard can
+// release reservations from an earlier attempt.
+func (g *ChatCostGuard) Enabled(ctx context.Context) bool {
+	return g != nil && g.settings.Get(ctx).Enabled
+}
+
 // CheckAndHold estimates the attempt's expected cost, enforces the global
 // single-request cap, and acquires an in-flight hold when enabled.
 //
@@ -71,7 +78,9 @@ func NewChatCostGuard(holds *billing.CostHoldManager, settings *billing.CostGuar
 // ErrPreferredSubscriptionInsufficient, ErrConcurrentCostLimitExceeded, or
 // ErrBillingServiceUnavailable). When the request context carries a
 // CostHoldHandle, the acquired lease's release function is registered on it and
-// free/disabled retries release any earlier failover hold.
+// free/disabled retries release any earlier failover hold. The cap uses
+// the initial funding rate. Holding the unmultiplied estimate lets each
+// later plan and the wallet price their own share independently.
 func (g *ChatCostGuard) CheckAndHold(ctx context.Context, input ChatCostGuardInput) error {
 	if g == nil || input.Key == nil || input.ResolvedPricing == nil {
 		return nil
@@ -90,56 +99,47 @@ func (g *ChatCostGuard) CheckAndHold(ctx context.Context, input ChatCostGuardInp
 		nowFn = time.Now
 	}
 
-	rateMultiplier := input.RateMultiplier
-	if rateMultiplier <= 0 && input.Key.Group != nil {
-		rateMultiplier = input.Key.Group.RateMultiplier
-	}
+	// Estimate at unit rate so later subscription charges use the same base
+	// as settlement even when the first plan overrides the group rate.
 	baseEstimate := EstimateChatRequestCost(
 		input.ResolvedPricing,
 		input.BillingModel,
 		input.Body,
-		rateMultiplier,
+		1,
 		input.ServiceTier,
 		input.ReasoningEffort,
 		nowFn(),
 	)
-	estimatedCost := baseEstimate * cfg.EstimateMultiplier
-	if math.IsNaN(estimatedCost) || math.IsInf(estimatedCost, 0) || estimatedCost < 0 {
-		estimatedCost = 0
+	req := billing.CostHoldRequest{
+		RequestID:          input.RequestID,
+		PayerID:            input.Key.UserID,
+		BillingMode:        input.Key.BillingMode,
+		Subscription:       input.Subscription,
+		EstimatedCost:      baseEstimate * cfg.EstimateMultiplier,
+		OverdraftTolerance: cfg.OverdraftTolerance,
 	}
-
+	if input.Key.User != nil {
+		req.PayerID = input.Key.User.ID
+	}
+	if input.Key.GroupID != nil {
+		req.GroupID = *input.Key.GroupID
+	}
+	if input.Key.Group != nil {
+		req.GroupRateMultiplier = &input.Key.Group.RateMultiplier
+	}
+	estimatedCost := req.EstimatedCharge()
 	if cfg.MaxRequestCost > 0 && estimatedCost > cfg.MaxRequestCost {
 		handle.Release(ctx)
 		return fmt.Errorf("%w: %w", ErrChatCostRejected, billing.ErrRequestCostLimitExceeded)
 	}
-
-	if g.holds == nil || estimatedCost <= 0 {
+	if g.holds == nil || estimatedCost <= 0 || math.IsNaN(estimatedCost) || math.IsInf(estimatedCost, 0) {
 		// Clear any hold left by an earlier failover attempt when this attempt is
 		// free or no hold manager is configured.
 		handle.SetHolds(ctx, nil)
 		return nil
 	}
 
-	var payerID int64
-	if input.Key.User != nil {
-		payerID = input.Key.User.ID
-	} else {
-		payerID = input.Key.UserID
-	}
-	var groupID int64
-	if input.Key.GroupID != nil {
-		groupID = *input.Key.GroupID
-	}
-
-	lease, err := g.holds.Acquire(ctx, billing.CostHoldRequest{
-		RequestID:          input.RequestID,
-		PayerID:            payerID,
-		GroupID:            groupID,
-		BillingMode:        input.Key.BillingMode,
-		Subscription:       input.Subscription,
-		EstimatedCost:      estimatedCost,
-		OverdraftTolerance: cfg.OverdraftTolerance,
-	})
+	lease, err := g.holds.Acquire(ctx, req)
 	if err != nil {
 		handle.Release(ctx)
 		return fmt.Errorf("%w: %w", ErrChatCostRejected, err)
