@@ -8,7 +8,7 @@
 
 - 标注"已定"的条目是已经做出的架构决策，直接照做。实施中发现某条决策与代码事实冲突时，停下来把冲突写进进度记录并询问用户，不要自行改方案。
 - 计划没有覆盖到的局部选择，按 2.3 节的原则决定，并在进度记录里写一行说明。
-- 开始前按 `AGENTS.md` 加载 `project-doc`、`code-complete`、`a-philosophy-of-software-design`、`code-comments`、`humanizer`。新增或改名后端 Go 文件前读 `docs/operations/development_workflow.md#backend_file_layout`。
+- 开始前按 `AGENTS.md` 加载 `project-doc`、`code-complete`、`a-philosophy-of-software-design`、`code-comments`。新增或改名后端 Go 文件前读 `docs/operations/development_workflow.md#backend_file_layout`。
 - 代码片段里的类型和函数签名是契约，字段可以按需补充，已有字段的语义不要改。片段省略了仓库要求的文件总览和声明注释，实施时按 `code-comments` 补齐。
 - 涉及 Codex、Claude Code、pi 等客户端的命令行参数来自 2026-11-14 的调研。这些工具更新很快，使用前用对应版本的 `--help` 和官方文档核对。
 

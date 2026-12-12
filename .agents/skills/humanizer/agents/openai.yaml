@@ -1,4 +1,0 @@
-interface:
-  display_name: "Humanizer"
-  short_description: "Remove AI writing patterns while preserving meaning"
-  default_prompt: "Use $humanizer to revise this prose while preserving its meaning and the writer's voice."

@@ -15,7 +15,7 @@ For requests to revise the skill or review notes, complete that edit or review. 
 
 ## Establish the repository and version range
 
-1. Follow repository instructions from the TokenRouter root. Use the `project-doc` release route first and `humanizer` when writing notes.
+1. Follow repository instructions from the TokenRouter root. Use the `project-doc` release route first.
 2. Confirm the release destination with `git remote get-url origin` and derive `release_repo` from the URL (currently `TokenFlux/TokenRouter`). Pass `--repo "$release_repo"` to every `gh` command; a fork's default `gh` repository may be upstream. If origin differs from the user's intended destination, resolve that before continuing.
 3. Complete SDK baseline discovery and change review using [SDK prerequisites](references/sdk-release.md). Make any necessary version preparation commit, push it, and wait for CI before fixing the final release SHA. Preserve completed SDK publication evidence when resuming an interrupted release. Run the preparation command at the final commit; it fetches and checks origin tags. Tag creation and pushing happen during publication:
 
