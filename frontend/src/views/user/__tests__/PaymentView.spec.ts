@@ -399,6 +399,7 @@ async function mountSubscriptionConfirm(
       stubs: {
         Collapse: false,
         RetainedContent: false,
+        PaymentHelpNote: false,
         MotionTransition: motionTransitionStub,
         AppLayout: {
           template: '<div><slot /></div>',
@@ -1444,6 +1445,22 @@ describe('PaymentView payment help text', () => {
     expect(help.find('strong').text()).toBe('发票说明')
     expect(help.find('a').attributes('href')).toBe('https://example.com/invoice')
     expect(help.html()).not.toContain('<script>')
+  })
+
+  // A buyer opens checkout with a subscription plan selected. The order summary
+  // must still show the configured payment instructions and previewable image.
+  it('shows payment help below the subscription order summary', async () => {
+    const imageUrl = 'https://example.com/contact.png'
+    const wrapper = await mountSubscriptionConfirm({
+      checkout: { help_text: '**订阅说明**', help_image_url: imageUrl },
+    })
+
+    expect(wrapper.text()).toContain('payment.confirmSubscription')
+    expect(wrapper.get('aside .payment-help-markdown strong').text()).toBe('订阅说明')
+    const image = wrapper.get('aside img')
+    expect(image.attributes('src')).toBe(imageUrl)
+    await image.trigger('click')
+    expect(wrapper.get('teleport-stub img').attributes('src')).toBe(imageUrl)
   })
 })
 

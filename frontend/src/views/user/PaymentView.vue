@@ -531,7 +531,7 @@
                 </section>
 
                 <PaymentHelpNote
-                  v-if="!isSubscriptionCheckout && hasHelpContent"
+                  v-if="hasHelpContent"
                   :image-url="checkout.help_image_url"
                   :html="renderedHelpText"
                   @preview="previewImage = $event"
