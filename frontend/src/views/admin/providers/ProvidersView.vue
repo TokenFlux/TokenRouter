@@ -24,6 +24,7 @@
               <div class="relative" ref="autoRefreshDropdownRef">
                 <button
                   ref="autoRefreshButtonRef"
+                  :aria-expanded="showAutoRefreshDropdown"
                   @click="toggleAutoRefreshDropdown"
                   class="btn btn-secondary shrink-0 justify-center btn-icon"
                   :title="autoRefreshButtonTitle"
@@ -462,7 +463,7 @@
                     {{ t('admin.providers.fallbackActive') }}
                   </span>
                   <button
-                    class="text-xs px-1.5 py-0.5 rounded-compact border border-gray-300 dark:border-dark-500 text-gray-600 dark:text-gray-300 hover:bg-surface-strong"
+                    class="text-xs px-1.5 py-0.5 rounded-compact border control-surface text-gray-600 dark:text-gray-300"
                     @click="onRevertFallback(row)"
                   >
                     {{ t('admin.providers.revertProxy') }}
@@ -549,14 +550,14 @@
               <div class="flex items-center gap-1">
                 <button
                   @click="handleEdit(row)"
-                  class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-strong hover:text-gray-900 dark:hover:text-white"
+                  class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
                 >
                   <Icon name="edit" size="sm" class="h-4 w-4" />
                   <span class="text-xs">{{ t('common.edit') }}</span>
                 </button>
                 <button
                   @click="openMenu(row, $event)"
-                  class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-strong hover:text-gray-900 dark:hover:text-white"
+                  class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
                 >
                   <Icon name="more" size="sm" class="h-4 w-4" />
                   <span class="text-xs">{{ t('common.more') }}</span>

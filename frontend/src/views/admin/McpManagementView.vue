@@ -177,7 +177,7 @@
                 v-if="!row.revoked_at"
                 type="button"
                 :disabled="busyTokens.has(tokenKey(row))"
-                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 dark:text-dark-300 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
+                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 dark:text-dark-300 transition-colors enabled:hover:bg-surface-hover enabled:hover:text-gray-900 dark:enabled:hover:text-white"
                 @click="openEditor(row)"
                 ><Icon name="edit" size="sm" /><span class="text-xs">{{
                   t('common.edit')
@@ -203,7 +203,7 @@
               </button>
               <button
                 type="button"
-                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 dark:text-dark-300 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:hover:text-white"
+                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 dark:text-dark-300 transition-colors enabled:hover:bg-surface-hover enabled:hover:text-gray-900 dark:enabled:hover:text-white"
                 :class="{
                   'bg-surface-hover text-gray-900 dark:text-white':
                     !!actionToken && tokenKey(actionToken) === tokenKey(row),

@@ -21,7 +21,7 @@
           type="button"
           @click.stop="removeModel(idx)"
           :aria-label="`${t('common.delete')} ${model}`"
-          class="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-compact opacity-70 transition-colors hover:bg-surface-strong hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+          class="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-compact opacity-70 transition-colors hover:bg-surface-hover hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
         >
           <Icon name="x" size="xs" />
         </button>

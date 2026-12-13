@@ -159,7 +159,7 @@ const options = computed(() => ({
       </h3>
       <button
         type="button"
-        class="inline-flex items-center rounded-compact border border-gray-200 bg-surface px-2 py-1 text-xs font-semibold text-gray-600 hover:bg-surface-hover disabled:opacity-50 dark:border-dark-700 dark:text-gray-300"
+        class="inline-flex items-center rounded-compact border control-surface px-2 py-1 text-xs font-semibold text-gray-600 disabled:opacity-50 dark:text-gray-300"
         :disabled="state !== 'ready'"
         :title="t('admin.ops.errorTrend')"
         @click="emit('openDetails')"

@@ -84,7 +84,7 @@
                 'rounded-control border px-2.5 py-1 text-xs font-medium transition',
                 isTypeSelected(pt.value)
                   ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
-                  : 'border-gray-300 bg-surface text-gray-600 hover:border-gray-400 hover:bg-surface-hover dark:border-dark-600 dark:text-gray-300 dark:hover:border-dark-500',
+                  : 'control-surface text-gray-600 dark:text-gray-300',
               ]"
             >
               {{ pt.label }}
@@ -280,7 +280,7 @@
                   'rounded-control border px-2.5 py-1 text-xs font-medium transition',
                   isInfiniPayMethodSelected(method.value)
                     ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
-                    : 'border-gray-300 bg-surface text-gray-600 hover:border-gray-400 hover:bg-surface-hover dark:border-dark-600 dark:text-gray-300 dark:hover:border-dark-500',
+                    : 'control-surface text-gray-600 dark:text-gray-300',
                 ]"
               >
                 {{ t(method.labelKey) }}

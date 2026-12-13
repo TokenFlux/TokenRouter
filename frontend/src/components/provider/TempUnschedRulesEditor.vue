@@ -17,7 +17,7 @@
           v-for="preset in presets"
           :key="preset.label"
           type="button"
-          class="rounded-control bg-surface-subtle px-3 py-1.5 text-xs font-medium text-gray-600 transition-colors hover:bg-surface-strong dark:text-gray-300"
+          class="rounded-control bg-surface-subtle px-3 py-1.5 text-xs font-medium text-gray-600 transition-colors hover:bg-surface-hover dark:text-gray-300"
           @click="appendRule({ ...preset.rule })"
         >
           + {{ preset.label }}

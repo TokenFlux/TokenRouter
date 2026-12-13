@@ -499,6 +499,27 @@ describe('DataTable', () => {
     viewport.remove()
   })
 
+  // Narrow screens render rows as cards. Only clickable cards should respond
+  // to hover, and selection must keep its own background under the pointer.
+  it('limits mobile card hover feedback to unselected clickable rows', async () => {
+    stubMobileMatchMedia()
+    const wrapper = mount(DataTable, {
+      props: {
+        columns: [{ key: 'name', label: 'Name' }],
+        data: [{ id: 1, name: 'Example' }],
+        rowKey: 'id',
+        selectable: true,
+        selectedKeys: [],
+      },
+    })
+    expect(wrapper.find('.control-surface').exists()).toBe(false)
+    await wrapper.setProps({ clickableRows: true })
+    expect(wrapper.get('.control-surface').text()).toContain('Example')
+    await wrapper.setProps({ selectedKeys: [1] })
+    expect(wrapper.get('.bg-surface-selected').classes()).not.toContain('control-surface')
+    wrapper.unmount()
+  })
+
   // Mobile selection starts with a key outside the current page. The select-all
   // card control must append visible record keys while retaining that existing
   // selection.

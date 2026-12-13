@@ -76,7 +76,7 @@
                 :ref="(el) => setGroupButtonRef(key.id, el)"
                 data-testid="api-key-group-selector"
                 @click="openGroupSelector(key)"
-                class="-mx-1 -my-0.5 flex cursor-pointer items-center gap-1 rounded-control px-1 py-0.5 transition-colors hover:bg-surface-hover"
+                class="-mx-1 -my-0.5 flex cursor-pointer items-center gap-1 rounded-control px-1 py-0.5 transition-colors enabled:hover:bg-surface-hover"
                 :disabled="updatingKeyIds.has(key.id)"
               >
                 <GroupBadge

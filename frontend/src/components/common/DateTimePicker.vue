@@ -6,11 +6,8 @@
       @click="toggle"
       :aria-expanded="isOpen"
       aria-haspopup="dialog"
-      :class="[
-        'input input-trigger',
-        modelValue && isClearable && 'pr-10',
-        isOpen && 'date-time-picker-trigger-open',
-      ]"
+      class="input input-trigger"
+      :class="{ 'pr-10': modelValue && isClearable }"
     >
       <span class="date-time-picker-icon">
         <Icon name="calendar" size="sm" />
@@ -703,14 +700,6 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-/*
-  The input and input-trigger classes supply the control baseline; the open state
-  keeps the hover border like DateRangePicker and Select.
-*/
-.date-time-picker-trigger-open {
-  @apply border-black/20 dark:border-dark-500;
-}
-
 .date-time-picker-icon {
   @apply shrink-0 text-gray-400 dark:text-dark-400;
 }

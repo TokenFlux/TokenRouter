@@ -2,9 +2,7 @@
   <article
     :class="[
       'card flex flex-col transition-colors',
-      isRenewal
-        ? 'border-black/30 dark:border-dark-400'
-        : 'hover:border-black/20 dark:hover:border-dark-500',
+      isRenewal ? 'border-black/30 dark:border-dark-400' : 'hover:bg-surface-hover',
     ]"
   >
     <div class="flex flex-1 flex-col p-6">

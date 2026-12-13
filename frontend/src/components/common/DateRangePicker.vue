@@ -5,12 +5,7 @@
       @click="toggle"
       :aria-expanded="isOpen"
       aria-haspopup="dialog"
-      :class="[
-        'input input-trigger',
-        // Neutral trigger text remains distinct from selected date and preset colors.
-        'text-gray-700 dark:text-gray-300',
-        isOpen && 'date-picker-trigger-open',
-      ]"
+      class="input input-trigger text-gray-700 dark:text-gray-300"
     >
       <span class="date-picker-icon">
         <Icon name="calendar" size="sm" />
@@ -991,15 +986,6 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-/*
-  The template combines input and input-trigger for baseline control styling.
-  The open state keeps the hover border like Select; presets, range bands, and
-  selected days stay neutral so only the primary Apply action carries brand color.
-*/
-.date-picker-trigger-open {
-  @apply border-black/20 dark:border-dark-500;
-}
-
 .date-picker-icon {
   @apply text-gray-400 dark:text-dark-400;
 }
@@ -1121,7 +1107,7 @@ onUnmounted(() => {
 }
 
 .date-picker-day-in-range .date-picker-day {
-  @apply text-ink hover:bg-surface-strong/70 dark:text-dark-100;
+  @apply text-ink dark:text-dark-100;
 }
 
 /* A bottom dot identifies today independently of the filled selection surface. */

@@ -11,7 +11,7 @@
           ? compact
             ? 'btn btn-secondary btn-sm h-[34px] w-[34px] p-0'
             : 'btn btn-secondary h-9 w-9 p-0'
-          : 'inline-flex items-center gap-1 rounded-compact px-2 py-1 text-xs font-medium text-gray-600 transition-colors hover:bg-surface-hover hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-dark-300 dark:hover:text-white'
+          : 'inline-flex items-center gap-1 rounded-compact px-2 py-1 text-xs font-medium text-gray-600 transition-colors enabled:hover:bg-surface-hover enabled:hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-dark-300 dark:enabled:hover:text-white'
       "
       :disabled="loading || pendingCount === 0"
       :aria-label="loading ? t('usage.ipGeo.batchFetching') : t('usage.ipGeo.batchFetch')"

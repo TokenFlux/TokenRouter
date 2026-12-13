@@ -1235,7 +1235,7 @@
                           moderationTestResult
                         "
                         type="button"
-                        class="inline-flex items-center gap-1 rounded-compact px-2 py-1 text-xs font-medium text-gray-500 hover:bg-surface-strong hover:text-gray-900 dark:text-gray-400 dark:hover:text-white"
+                        class="inline-flex items-center gap-1 rounded-compact px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:text-gray-400 dark:hover:text-white"
                         @click="clearModerationTestInput"
                       >
                         <Icon name="x" size="xs" />
@@ -1610,7 +1610,7 @@
                   :class="
                     isGroupSelected(group.id)
                       ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
-                      : 'border-gray-100 hover:bg-surface-hover dark:border-dark-700'
+                      : 'control-surface'
                   "
                   @click="toggleGroup(group.id)"
                 >
@@ -1665,7 +1665,7 @@
                   :class="
                     configForm.model_filter_type === option.value
                       ? 'border-black/30 bg-surface text-gray-900 shadow-sm dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
-                      : 'border-gray-100 hover:bg-surface-hover dark:border-dark-700'
+                      : 'control-surface'
                   "
                   @click="setModelFilterType(option.value)"
                 >
@@ -2100,7 +2100,7 @@
                   :class="
                     configForm.keyword_blocking_mode === option.value
                       ? 'border-black/30 bg-surface text-gray-900 shadow-sm dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
-                      : 'border-gray-100 hover:bg-surface-hover dark:border-dark-700'
+                      : 'control-surface'
                   "
                   @click="configForm.keyword_blocking_mode = option.value"
                 >

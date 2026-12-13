@@ -39,7 +39,7 @@
           class="btn btn-secondary shrink-0"
           :class="
             batchPanelOpen &&
-            'border-black/30 bg-surface text-gray-900 hover:bg-surface-hover dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
+            'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
           "
           :aria-expanded="batchPanelOpen"
           :data-testid="testId ? `${testId}-batch-toggle` : 'effort-mapping-batch-toggle'"
@@ -134,7 +134,7 @@
                     'inline-flex h-8 items-center gap-1.5 rounded-compact border px-2.5 font-mono text-xs font-medium transition-colors',
                     batchSelectedEfforts.includes(level)
                       ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
-                      : 'border-gray-200 bg-surface text-gray-600 hover:border-gray-300 hover:bg-surface-hover hover:text-gray-900 dark:border-dark-600 dark:text-dark-300 dark:hover:border-dark-500 dark:hover:text-white',
+                      : 'control-surface text-gray-600 hover:text-gray-900 dark:text-dark-300 dark:hover:text-white',
                   ]"
                   :data-testid="
                     testId ? `${testId}-batch-effort-${level}` : `effort-mapping-batch-${level}`

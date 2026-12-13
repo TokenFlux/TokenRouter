@@ -7,6 +7,7 @@ import {
   applyTokens,
   classes,
   cssRules,
+  directive,
   parseVue,
   readSource,
 } from '@/__tests__/helpers/sourceSyntax'
@@ -74,24 +75,24 @@ describe('focus indication', () => {
   })
 
   // Editable fields and composite editors can stay hovered after a click.
-  // Both themes must show the stronger focus border until focus leaves.
+  // Only an idle field changes its fill. Focus retains the stronger border.
   it.each([
-    ['.input', '.input:where(:read-write:hover)', '.input:where(:focus-visible)'],
+    ['.input', '.input:read-write:hover:not(:focus)', '.input:where(:focus-visible)'],
     [
       '.input-frame',
-      '.input-frame:hover:where(:not(:disabled, [readonly]))',
+      '.input-frame:hover:not(:disabled, [readonly], :focus-within)',
       '.input-frame:focus-within',
     ],
-  ])('orders resting, hover and focus borders for %s', (base, hover, focus) => {
+  ])('separates hover fill from focus borders for %s', (base, hover, focus) => {
     const style = postcss.parse(readSource('style.css'))
-    const [hoverRule] = cssRules(style, hover)
-    const [focusRule] = cssRules(style, focus)
     expect(cssRules(style, base).flatMap(applyTokens)).toEqual(
       expect.arrayContaining(['border-black/8', 'dark:border-dark-600', 'duration-fast']),
     )
-    expect(applyTokens(hoverRule)).toEqual(['border-black/15', 'dark:border-dark-500'])
-    expect(applyTokens(focusRule)).toEqual(['border-black/[0.22]', 'dark:border-dark-400/80'])
-    expect(hoverRule.source!.start!.offset).toBeLessThan(focusRule.source!.start!.offset)
+    expect(cssRules(style, hover).flatMap(applyTokens)).toEqual(['bg-surface-hover'])
+    expect(cssRules(style, focus).flatMap(applyTokens)).toEqual([
+      'border-black/[0.22]',
+      'dark:border-dark-400/80',
+    ])
   })
 
   // A keyboard user can focus a trigger without opening it. Preserve its
@@ -117,17 +118,16 @@ describe('focus indication', () => {
     }
   })
 
-  // Opening a dropdown keeps the trigger at its hover border. A ring here would
-  // reappear as a halo every time the user clicks the trigger.
+  // A dropdown can stay open after the pointer leaves its trigger. Each
+  // trigger must expose the open state to the shared border rule and assistive technology.
   it.each([
-    ['components/common/Select.vue', '.select-trigger-open'],
-    ['components/common/DateRangePicker.vue', '.date-picker-trigger-open'],
-    ['components/common/DateTimePicker.vue', '.date-time-picker-trigger-open'],
-    ['components/admin/proxy/ProxySelector.vue', '.select-trigger-open'],
-  ])('%s marks the open trigger without a halo', (path, selector) => {
-    const tokens = cssRules(parseVue(path).styles, selector).flatMap(applyTokens)
-    expect(tokens).toEqual(expect.arrayContaining(['border-black/20', 'dark:border-dark-500']))
-    expect(haloTokens(tokens)).toEqual([])
+    'components/common/Select.vue',
+    'components/common/DateRangePicker.vue',
+    'components/common/DateTimePicker.vue',
+    'components/admin/proxy/ProxySelector.vue',
+  ])('%s marks the trigger as expanded while open', (path) => {
+    const trigger = parseVue(path).elements.find((element) => element.tag === 'button')
+    expect(trigger && directive(trigger, 'bind', 'aria-expanded')).toBe('isOpen')
   })
 
   // These controls own their dimensions and padding. The visible border must

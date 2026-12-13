@@ -14,8 +14,7 @@
         'input input-trigger',
         // Trigger text uses the selection control palette independently of option highlighting.
         'text-gray-900 dark:text-gray-100',
-        isOpen && 'select-trigger-open',
-        error && 'select-trigger-error',
+        error && 'input-error',
         disabled && 'select-trigger-disabled',
       ]"
       @keydown.down.prevent="onTriggerKeyDown"
@@ -657,19 +656,6 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-/*
-  The template combines input and input-trigger for shared baseline dimensions,
-  border, and focus styling. These rules add open, error, and disabled states.
-*/
-.select-trigger-open {
-  /* The open state keeps the hover border instead of drawing an outer halo. */
-  @apply border-black/20 dark:border-dark-500;
-}
-
-.select-trigger-error {
-  @apply border-red-500;
-}
-
 .select-trigger-disabled {
   @apply cursor-not-allowed bg-surface-subtle opacity-60;
 }

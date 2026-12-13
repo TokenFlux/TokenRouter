@@ -475,7 +475,7 @@ function languageName(code: string): string {
 function itemClass(key: string): string {
   return selected.value === key
     ? 'bg-primary-100 text-primary-700 dark:bg-primary-500/8 dark:text-primary-500'
-    : 'text-gray-700 hover:bg-surface-strong dark:text-dark-100'
+    : 'text-gray-700 hover:bg-surface-hover dark:text-dark-100'
 }
 /**
  * apply replaces the dialog draft with the supplied localized content.

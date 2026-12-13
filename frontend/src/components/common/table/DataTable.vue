@@ -77,12 +77,15 @@
       <div
         v-for="(row, index) in sortedData"
         :key="resolveRowKey(row, index)"
-        class="rounded-surface border border-black/8 bg-surface p-4 dark:border-dark-600"
-        :class="{
-          'cursor-pointer': clickableRows,
-          'border-primary-300 bg-surface-selected dark:border-primary-700':
-            selectable && isRowSelected(row, index),
-        }"
+        class="rounded-surface border p-4"
+        :class="[
+          clickableRows && 'cursor-pointer',
+          selectable && isRowSelected(row, index)
+            ? 'border-primary-300 bg-surface-selected dark:border-primary-700'
+            : clickableRows
+              ? 'control-surface'
+              : 'border-black/8 bg-surface dark:border-dark-600',
+        ]"
         @click="clickableRows && emit('rowClick', row)"
       >
         <div class="space-y-3">

@@ -88,7 +88,7 @@
           :class="
             item.group.id === activeGroupId
               ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:text-white'
-              : 'border-gray-200 bg-surface text-gray-600 hover:border-black/20 hover:text-gray-900 dark:border-dark-600 dark:text-dark-300 dark:hover:border-dark-500 dark:hover:text-dark-100'
+              : 'control-surface text-gray-600 hover:text-gray-900 dark:text-dark-300 dark:hover:text-dark-100'
           "
           :aria-pressed="item.group.id === activeGroupId"
           :data-testid="`runtime-metrics-group-${item.group.id}`"
@@ -118,7 +118,7 @@
           :class="
             selectedMetric === metricKey
               ? 'border-black/30 dark:border-dark-400'
-              : 'border-gray-200 hover:border-black/20 dark:border-dark-600 dark:hover:border-dark-500'
+              : 'control-surface'
           "
           @click="selectedMetric = metricKey"
         >

@@ -380,7 +380,7 @@ onUnmounted(() => {
   justify-content: center;
   gap: 0.5rem;
   border-radius: var(--radius-control);
-  border: 1px solid theme('colors.gray.300');
+  @apply border border-black/8 dark:border-dark-600;
   background-color: var(--surface-base);
   padding: 0.5rem 0.75rem;
   font-size: 0.875rem;
@@ -393,7 +393,6 @@ onUnmounted(() => {
 }
 
 .aliyun-captcha-button:hover:not(:disabled) {
-  border-color: theme('colors.gray.400');
   background-color: var(--surface-hover);
 }
 
@@ -405,13 +404,7 @@ onUnmounted(() => {
 
 :root.dark .aliyun-captcha-button,
 .dark .aliyun-captcha-button {
-  border-color: theme('borderColor.dark.600');
   color: theme('colors.dark.200');
-}
-
-:root.dark .aliyun-captcha-button:hover:not(:disabled),
-.dark .aliyun-captcha-button:hover:not(:disabled) {
-  border-color: theme('borderColor.dark.500');
 }
 
 :root.dark .aliyun-captcha-button--verified,

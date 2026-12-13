@@ -208,7 +208,7 @@
             <button
               v-if="uploadedToolFile || toolUploadError"
               type="button"
-              class="btn-icon-sm text-gray-500 hover:bg-surface-strong hover:text-gray-700 dark:text-dark-400 dark:hover:text-dark-100"
+              class="btn-icon-sm text-gray-500 transition-colors enabled:hover:bg-surface-hover enabled:hover:text-gray-700 dark:text-dark-400 dark:enabled:hover:text-dark-100"
               :disabled="busy"
               :title="t('admin.providers.deepseekToolTest.clearFile')"
               :aria-label="t('admin.providers.deepseekToolTest.clearFile')"

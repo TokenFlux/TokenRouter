@@ -101,7 +101,7 @@ onBeforeUnmount(() => {
     <div
       v-for="(item, index) in allEndpoints"
       :key="index"
-      class="flex items-center gap-1.5 rounded-control border border-black/8 bg-surface px-2.5 py-1.5 text-xs transition-colors hover:border-black/20 dark:border-dark-600 dark:hover:border-dark-500"
+      class="flex items-center gap-1.5 rounded-control border control-surface px-2.5 py-1.5 text-xs"
     >
       <span class="font-medium text-ink-secondary">{{ item.name }}</span>
       <span

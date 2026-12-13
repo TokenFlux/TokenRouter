@@ -48,7 +48,7 @@
           </router-link>
           <router-link
             to="/models"
-            class="inline-flex min-h-11 min-w-[180px] items-center justify-center gap-2 rounded-control border border-gray-200 bg-surface px-6 py-2 text-sm font-semibold text-gray-900 shadow-sm transition hover:border-black/20 hover:bg-surface-hover dark:border-dark-700 dark:text-dark-100 dark:hover:border-dark-500"
+            class="inline-flex min-h-11 min-w-[180px] items-center justify-center gap-2 rounded-control border control-surface px-6 py-2 text-sm font-semibold text-gray-900 shadow-sm transition dark:text-dark-100"
           >
             {{ t('home.exploreMarketplace') }}
             <span class="relative flex h-5 w-5 items-center justify-center overflow-hidden">
@@ -94,7 +94,7 @@
       <!-- Each link covers its card, and flexible text panels align the links along the bottom when descriptions wrap. -->
       <section class="mx-auto mt-20 grid max-w-7xl gap-5 sm:grid-cols-2 xl:grid-cols-4">
         <article
-          class="group relative isolate flex flex-col overflow-hidden rounded-surface border border-gray-200 bg-surface transition-colors duration-fast hover:border-black/20 focus-within:border-black/20 dark:border-dark-800 dark:hover:border-dark-600"
+          class="group relative isolate flex flex-col overflow-hidden rounded-surface border control-surface focus-within:border-black/20"
         >
           <div
             class="relative h-44 shrink-0 overflow-hidden border-b border-gray-200 bg-surface-canvas dark:border-dark-800"
@@ -135,7 +135,7 @@
         </article>
 
         <article
-          class="group relative isolate flex flex-col overflow-hidden rounded-surface border border-gray-200 bg-surface transition-colors duration-fast hover:border-black/20 focus-within:border-black/20 dark:border-dark-800 dark:hover:border-dark-600"
+          class="group relative isolate flex flex-col overflow-hidden rounded-surface border control-surface focus-within:border-black/20"
         >
           <div
             class="relative flex h-44 shrink-0 items-center justify-center overflow-hidden border-b border-gray-200 bg-surface-canvas dark:border-dark-800"
@@ -198,7 +198,7 @@
         </article>
 
         <article
-          class="group relative isolate flex flex-col overflow-hidden rounded-surface border border-gray-200 bg-surface transition-colors duration-fast hover:border-black/20 focus-within:border-black/20 dark:border-dark-800 dark:hover:border-dark-600"
+          class="group relative isolate flex flex-col overflow-hidden rounded-surface border control-surface focus-within:border-black/20"
         >
           <div
             class="flex h-44 shrink-0 items-center justify-center overflow-hidden border-b border-gray-200 bg-surface-canvas p-6 dark:border-dark-800"
@@ -238,7 +238,7 @@
         </article>
 
         <article
-          class="group relative isolate flex flex-col overflow-hidden rounded-surface border border-gray-200 bg-surface transition-colors duration-fast hover:border-black/20 focus-within:border-black/20 dark:border-dark-800 dark:hover:border-dark-600"
+          class="group relative isolate flex flex-col overflow-hidden rounded-surface border control-surface focus-within:border-black/20"
         >
           <div
             class="flex h-44 shrink-0 items-center justify-center overflow-hidden border-b border-gray-200 bg-surface-canvas dark:border-dark-800"
@@ -342,7 +342,7 @@
             <article
               v-for="featured in featuredModels"
               :key="featured.model.id"
-              class="rounded-surface border border-gray-200 bg-surface p-6 transition-colors duration-fast hover:border-black/20 focus-within:border-black/20 dark:border-dark-800 dark:hover:border-dark-600"
+              class="rounded-surface border control-surface p-6 focus-within:border-black/20"
             >
               <div class="flex items-start gap-4">
                 <!-- Use the same model artwork and framed icon treatment as the marketplace cards. -->
@@ -397,7 +397,7 @@
             <article
               v-for="provider in supportedProviders.slice(0, 6)"
               :key="provider.key"
-              class="rounded-surface border border-gray-200 bg-surface p-6 transition-colors duration-fast hover:border-black/20 focus-within:border-black/20 dark:border-dark-800 dark:hover:border-dark-600"
+              class="rounded-surface border control-surface p-6 focus-within:border-black/20"
             >
               <div class="flex items-start gap-4">
                 <span

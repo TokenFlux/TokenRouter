@@ -11,7 +11,7 @@
           'relative flex h-9 min-w-0 items-center justify-center gap-1 rounded-control border px-1 text-sm tabular-nums sm:text-base',
           modelValue === amt
             ? 'border-gray-300 bg-surface-subtle font-semibold text-gray-900 dark:border-dark-500 dark:text-white'
-            : 'border-gray-200 bg-surface font-medium text-gray-700 hover:border-gray-300 hover:bg-surface-hover dark:border-dark-600 dark:text-dark-100 dark:hover:border-dark-500',
+            : 'control-surface font-medium text-gray-700 dark:text-dark-100',
         ]"
         @click="selectAmount(amt)"
       >

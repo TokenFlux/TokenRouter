@@ -645,7 +645,7 @@
                     'rounded-control border-2 border-dashed px-4 py-4 transition-colors',
                     vertexServiceAccountDragActive
                       ? 'border-gray-900 bg-surface-strong dark:border-dark-300'
-                      : 'border-gray-300 bg-surface-subtle hover:border-gray-400 dark:border-dark-500 dark:hover:border-dark-400',
+                      : 'control-surface bg-surface-subtle',
                   ]"
                   @dragenter.prevent="vertexServiceAccountDragActive = true"
                   @dragover.prevent="vertexServiceAccountDragActive = true"

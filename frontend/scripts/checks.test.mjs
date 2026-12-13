@@ -279,6 +279,29 @@ test('UI rules enforce semantic ink tokens and reject legacy primary-900 opacity
   )
 })
 
+// Neutral controls change their fill on hover. Template and scoped CSS
+// overrides must be reported without catching colored accents or focus states.
+test('neutral hover edges are reported at their actual controls', () => {
+  const source = `<template>
+  <button class="border-black/8 hover:bg-surface-hover focus-visible:border-black/30"></button>
+  <button class="hover:border-black/20 dark:hover:border-dark-500"></button>
+  <button class="hover:border-primary-600 focus-visible:ring-black/10"></button>
+  <button class="group-hover:ring-gray-300"></button>
+</template>
+<style scoped>
+.nested { @apply hover:border-gray-400; }
+</style>`
+  assert.deepEqual(
+    checkUI(source, 'Controls.vue').map(({ ruleId, line, column }) => [ruleId, line, column]),
+    [
+      ['neutral-hover-edge', 3, 18],
+      ['neutral-hover-edge', 3, 45],
+      ['neutral-hover-edge', 5, 18],
+      ['neutral-hover-edge', 8, 18],
+    ],
+  )
+})
+
 // Surface token checks reject retired dark-950 spellings, off-token neutral ramps,
 // fragmented neutral opacities, and raw neutral CSS surface backgrounds while
 // allowing semantic surface utilities, brand hues, and explicitly exempted lines.

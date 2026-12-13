@@ -536,11 +536,13 @@ onBeforeUnmount(() => {
 }
 
 .header-status-user-button {
-  /*
-   * The avatar uses a neutral ring and follows shared control hover colors, keeping
-   * account identity separate from action emphasis.
-   */
-  @apply flex h-9 w-9 items-center justify-center rounded-full ring-1 ring-black/8 transition-shadow hover:ring-black/20 dark:ring-dark-600 dark:hover:ring-dark-500;
+  /* The image fills the button. Reveal a little of the hover surface through
+     it while keeping the same thin ring around the avatar in both states. */
+  @apply flex h-9 w-9 items-center justify-center rounded-full bg-surface-hover ring-1 ring-black/8 dark:ring-dark-600;
+}
+
+.header-status-user-button :deep(img) {
+  @apply transition-opacity duration-fast hover:opacity-90;
 }
 
 /*
@@ -557,6 +559,6 @@ onBeforeUnmount(() => {
  * distinguishing the profile entry from ordinary menu links.
  */
 .user-menu-card {
-  @apply flex items-center gap-3 rounded-control bg-surface-subtle px-2.5 py-2 transition-colors hover:bg-surface-strong;
+  @apply flex items-center gap-3 rounded-control bg-surface-subtle px-2.5 py-2 transition-colors hover:bg-surface-hover;
 }
 </style>

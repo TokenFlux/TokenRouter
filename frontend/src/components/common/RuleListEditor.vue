@@ -259,12 +259,8 @@ const rowClass = computed(() =>
 const actionSizeClass = computed(() =>
   props.variant === 'card' && props.itemLabel ? 'btn-icon-sm' : 'btn-icon',
 )
-const moveButtonClass = computed(() =>
-  [
-    'text-gray-400 transition-colors hover:text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-gray-400 dark:text-dark-400 dark:hover:text-dark-100',
-    props.variant === 'card' ? 'hover:bg-surface-strong' : 'hover:bg-surface-hover',
-  ].join(' '),
-)
+const moveButtonClass =
+  'text-gray-400 transition-colors hover:bg-surface-hover hover:text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-gray-400 dark:text-dark-400 dark:hover:text-dark-100'
 const removeButtonClass =
   'text-gray-400 transition-colors hover:bg-red-50 hover:text-red-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-gray-400 dark:text-dark-400 dark:hover:bg-red-900/20 dark:hover:text-red-400'
 

@@ -69,7 +69,7 @@
                     type="button"
                     data-testid="announcement-list-mark-all-read"
                     :disabled="loading"
-                    class="inline-flex h-8 items-center gap-1.5 rounded-control px-2.5 text-xs font-medium text-gray-600 transition-colors hover:bg-surface-hover hover:text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/10 disabled:cursor-not-allowed disabled:opacity-50 dark:text-dark-300 dark:hover:text-white dark:focus-visible:ring-primary-500/50"
+                    class="inline-flex h-8 items-center gap-1.5 rounded-control px-2.5 text-xs font-medium text-gray-600 transition-colors enabled:hover:bg-surface-hover enabled:hover:text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/10 disabled:cursor-not-allowed disabled:opacity-50 dark:text-dark-300 dark:enabled:hover:text-white dark:focus-visible:ring-primary-500/50"
                     @click="markAllAsRead"
                   >
                     <Icon name="checkCircle" size="sm" :animate-on-hover="false" />

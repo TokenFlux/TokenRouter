@@ -118,10 +118,10 @@
                 :to="documentRoute(doc)"
                 target="_blank"
                 rel="noopener noreferrer"
-                class="group text-link-area flex min-h-[72px] w-full items-center gap-3 rounded-surface border border-gray-200 bg-surface-subtle px-4 py-3 text-left transition hover:-translate-y-0.5 hover:border-black/20 hover:bg-surface hover:shadow-sm dark:border-dark-700 dark:hover:border-dark-500"
+                class="group text-link-area flex min-h-[72px] w-full items-center gap-3 rounded-surface border control-surface bg-surface-subtle px-4 py-3 text-left transition"
               >
                 <span
-                  class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-control bg-surface text-gray-700 ring-1 ring-gray-200 transition group-hover:bg-surface-hover group-hover:text-gray-900 dark:text-dark-200 dark:ring-dark-700 dark:group-hover:text-white"
+                  class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-control bg-surface text-gray-700 ring-1 ring-inset ring-black/8 transition group-hover:bg-surface-hover group-hover:text-gray-900 dark:text-dark-200 dark:ring-dark-600 dark:group-hover:text-white"
                 >
                   <Icon :name="documentIcon(index, doc.title)" size="sm" />
                 </span>

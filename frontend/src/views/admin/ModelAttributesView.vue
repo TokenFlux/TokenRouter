@@ -11,11 +11,11 @@
         type="button"
         role="tab"
         :aria-selected="activeTab === tab"
-        class="border-b-2 px-4 py-3 text-sm font-medium"
+        class="border-b-2 px-4 py-3 text-sm font-medium transition-colors"
         :class="
           activeTab === tab
             ? 'border-primary-500 text-primary-700 dark:text-primary-400'
-            : 'border-transparent text-gray-500 dark:text-dark-400'
+            : 'border-transparent text-gray-500 hover:bg-surface-hover dark:text-dark-400'
         "
         @click="activeTab = tab"
       >

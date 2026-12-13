@@ -18,7 +18,7 @@
         :class="
           metric === item.key
             ? 'border-black/[0.22] dark:border-dark-400/80'
-            : 'hover:border-black/15 dark:hover:border-dark-500'
+            : 'hover:bg-surface-hover'
         "
         @click="selectMetric(item.key)"
       >

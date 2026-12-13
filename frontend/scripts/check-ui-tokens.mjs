@@ -61,6 +61,12 @@ const RULES = [
     message: 'Use semantic bg-surface* tokens instead of slate/zinc/neutral/stone light surfaces.',
   },
   {
+    id: 'neutral-hover-edge',
+    pattern:
+      /(?<![\w-])(?:group-)?hover:!?(?:border|ring)-(?:black|(?:gray|slate|zinc|stone|neutral|dark)-\d+)(?![\w-])/g,
+    message: 'Use the shared hover fill and keep the neutral border or ring at its resting color.',
+  },
+  {
     id: 'fragmented-neutral-opacity',
     pattern:
       /(?<![\w-])(?:(?:hover|focus|focus-visible|active|disabled|group-hover):)*bg-gray-(?:50|100)\/\d+(?![\w-])|(?<![\w-])dark:(?:(?:hover|focus|focus-visible|active|disabled|group-hover):)*bg-dark-(?:700|800|900)\/\d+(?![\w-])/g,

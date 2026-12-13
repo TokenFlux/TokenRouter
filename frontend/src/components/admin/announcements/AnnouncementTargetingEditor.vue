@@ -594,9 +594,13 @@ const validationError = computed(() => {
 /* Plan chips support multiple selections, with a higher-contrast neutral border and text marking selected plans. */
 .plan-chip {
   @apply inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm;
-  @apply border-black/10 bg-surface text-gray-700 hover:border-black/20;
-  @apply dark:border-dark-600 dark:text-dark-100 dark:hover:border-dark-500;
+  @apply border-black/8 bg-surface text-gray-700;
+  @apply dark:border-dark-600 dark:text-dark-100;
   @apply transition-colors duration-fast;
+}
+
+.plan-chip:enabled:not(.plan-chip-active):hover {
+  @apply bg-surface-hover;
 }
 
 .plan-chip-meta {

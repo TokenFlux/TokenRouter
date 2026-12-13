@@ -33,7 +33,7 @@
         <div class="flex items-center gap-1">
           <button
             type="button"
-            class="btn-icon-sm text-gray-500 hover:bg-surface-hover hover:text-gray-700 disabled:cursor-not-allowed disabled:opacity-40 dark:text-dark-400 dark:hover:text-dark-100"
+            class="btn-icon-sm text-gray-500 enabled:hover:bg-surface-hover enabled:hover:text-gray-700 disabled:cursor-not-allowed disabled:opacity-40 dark:text-dark-400 dark:enabled:hover:text-dark-100"
             :disabled="!copyText"
             :title="t('admin.providers.testDialog.copy')"
             :aria-label="t('admin.providers.testDialog.copy')"
@@ -121,7 +121,7 @@
               v-for="(image, index) in run.images"
               :key="`${image.url}-${index}`"
               type="button"
-              class="group/img relative overflow-hidden rounded-surface border border-gray-200 bg-surface transition hover:border-black/20 dark:border-dark-600 dark:hover:border-dark-500"
+              class="group/img relative overflow-hidden rounded-surface border control-surface transition"
               @click="previewImageUrl = image.url"
             >
               <img

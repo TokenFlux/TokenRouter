@@ -71,7 +71,7 @@
             </div>
             <button
               type="button"
-              class="btn-icon-sm flex shrink-0 rounded-control border border-gray-200 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 dark:border-dark-600 dark:text-dark-300 dark:hover:text-white"
+              class="btn-icon-sm flex shrink-0 rounded-control border control-surface text-gray-500 hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-dark-300 dark:hover:text-white"
               :title="t('admin.providers.advancedSchedulerScore.refresh')"
               :aria-label="t('admin.providers.advancedSchedulerScore.refresh')"
               :disabled="loadingOverview || loadingDetail"
@@ -110,7 +110,7 @@
                   'flex min-h-10 items-center gap-2 rounded-control border px-3 text-left text-sm transition-colors',
                   activeGroupID === group.id
                     ? 'border-black/30 bg-surface-subtle text-gray-900 dark:border-dark-400 dark:bg-surface-strong dark:text-white'
-                    : 'border-gray-200 bg-surface text-gray-700 hover:border-gray-300 hover:bg-surface-hover dark:border-dark-600 dark:text-dark-300 dark:hover:border-dark-500',
+                    : 'control-surface text-gray-700 dark:text-dark-300',
                 ]"
                 @click="selectGroup(group.id)"
               >

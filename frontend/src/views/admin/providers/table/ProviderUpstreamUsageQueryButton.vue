@@ -2,7 +2,7 @@
   <button
     v-if="queryEnabled"
     type="button"
-    class="inline-flex items-center gap-0.5 rounded-compact px-1.5 py-0.5 text-xs font-medium text-gray-600 transition-colors hover:bg-surface-hover hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-dark-300 dark:hover:text-white"
+    class="inline-flex items-center gap-0.5 rounded-compact px-1.5 py-0.5 text-xs font-medium text-gray-600 transition-colors enabled:hover:bg-surface-hover enabled:hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-dark-300 dark:enabled:hover:text-white"
     :disabled="loading"
     :title="t('admin.providers.upstreamUsage.query')"
     :aria-label="t('admin.providers.upstreamUsage.query')"

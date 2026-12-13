@@ -1538,7 +1538,7 @@ defineExpose({ sendButtonRef, fillPrompt })
 }
 
 .composer-chip-active {
-  @apply bg-surface-hover text-ink hover:bg-surface-strong hover:text-ink;
+  @apply bg-surface-hover text-ink hover:text-ink;
   @apply dark:bg-surface-strong dark:text-white dark:hover:bg-surface-strong dark:hover:text-white;
 }
 
@@ -1563,14 +1563,17 @@ defineExpose({ sendButtonRef, fillPrompt })
 }
 
 .param-chip {
-  @apply inline-flex items-center gap-1.5 rounded-control border border-gray-200 px-2.5 py-1.5 text-xs text-gray-600 transition-colors;
-  @apply hover:border-gray-300 hover:text-gray-900;
-  @apply dark:border-dark-600 dark:text-dark-100 dark:hover:border-dark-500 dark:hover:text-white;
+  @apply inline-flex items-center gap-1.5 rounded-control border border-black/8 px-2.5 py-1.5 text-xs text-gray-600 transition-colors;
+  @apply dark:border-dark-600 dark:text-dark-100;
+}
+
+.param-chip:enabled:not(.param-chip-active):hover {
+  @apply bg-surface-hover text-gray-900 dark:text-white;
 }
 
 .param-chip-active {
-  @apply border-black/30 bg-surface font-medium text-ink hover:border-black/30 hover:text-ink;
-  @apply dark:border-dark-400 dark:text-white dark:hover:border-dark-400 dark:hover:text-white;
+  @apply border-black/30 bg-surface font-medium text-ink;
+  @apply dark:border-dark-400 dark:text-white;
 }
 
 /* ratioPreviewStyle supplies bounded inline dimensions so each chip can show its aspect ratio while retaining this shared border treatment. */

@@ -18,6 +18,7 @@
             <div class="relative shrink-0" ref="filterDropdownRef">
               <button
                 type="button"
+                :aria-expanded="showFilterDropdown"
                 @click="showFilterDropdown = !showFilterDropdown"
                 class="btn btn-secondary shrink-0 btn-icon"
                 :title="t('admin.users.filterSettings')"
@@ -201,6 +202,7 @@
 
               <div class="relative" ref="columnDropdownRef">
                 <button
+                  :aria-expanded="showColumnDropdown"
                   @click="showColumnDropdown = !showColumnDropdown"
                   class="btn btn-secondary shrink-0 btn-icon"
                   :title="t('admin.users.columnSettings')"

@@ -274,7 +274,7 @@
                 v-for="card in entry.cards"
                 :key="`${entry.group.id}-${card.model.id}`"
                 :data-model-id="card.model.id"
-                class="group min-w-0 max-w-full rounded-surface border border-gray-200/70 bg-surface-subtle p-4 transition-colors hover:border-black/20 dark:border-dark-700 dark:hover:border-dark-500"
+                class="group min-w-0 max-w-full rounded-surface border border-black/6 bg-surface-subtle p-4 transition-colors hover:bg-surface-hover dark:border-dark-700"
               >
                 <div class="flex min-w-0 flex-wrap items-start justify-between gap-2">
                   <div class="flex min-w-0 flex-1 basis-32 items-center gap-0.5">

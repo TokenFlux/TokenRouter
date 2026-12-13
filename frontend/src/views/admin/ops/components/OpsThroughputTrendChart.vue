@@ -265,7 +265,7 @@ function downloadChart() {
         <template v-if="!props.fullscreen">
           <button
             type="button"
-            class="inline-flex shrink-0 items-center rounded-compact border border-gray-200 bg-surface px-2 py-1 text-xs font-semibold text-gray-600 hover:bg-surface-hover disabled:opacity-50 dark:border-dark-700 dark:text-gray-300"
+            class="inline-flex shrink-0 items-center rounded-compact border control-surface px-2 py-1 text-xs font-semibold text-gray-600 disabled:opacity-50 dark:text-gray-300"
             :disabled="state !== 'ready'"
             :title="t('admin.ops.requestDetails.title')"
             @click="emit('openDetails')"
@@ -274,7 +274,7 @@ function downloadChart() {
           </button>
           <button
             type="button"
-            class="inline-flex shrink-0 items-center rounded-compact border border-gray-200 bg-surface px-2 py-1 text-xs font-semibold text-gray-600 hover:bg-surface-hover disabled:opacity-50 dark:border-dark-700 dark:text-gray-300"
+            class="inline-flex shrink-0 items-center rounded-compact border control-surface px-2 py-1 text-xs font-semibold text-gray-600 disabled:opacity-50 dark:text-gray-300"
             :disabled="state !== 'ready'"
             :title="t('admin.ops.charts.resetZoomHint')"
             @click="resetZoom"
@@ -283,7 +283,7 @@ function downloadChart() {
           </button>
           <button
             type="button"
-            class="inline-flex shrink-0 items-center rounded-compact border border-gray-200 bg-surface px-2 py-1 text-xs font-semibold text-gray-600 hover:bg-surface-hover disabled:opacity-50 dark:border-dark-700 dark:text-gray-300"
+            class="inline-flex shrink-0 items-center rounded-compact border control-surface px-2 py-1 text-xs font-semibold text-gray-600 disabled:opacity-50 dark:text-gray-300"
             :disabled="state !== 'ready'"
             :title="t('admin.ops.charts.downloadChartHint')"
             @click="downloadChart"
@@ -300,7 +300,7 @@ function downloadChart() {
         v-for="g in props.topGroups"
         :key="g.group_id"
         type="button"
-        class="inline-flex items-center gap-2 rounded-full border border-gray-200 bg-surface px-3 py-1 text-xs font-semibold text-gray-700 hover:bg-surface-hover dark:border-dark-700 dark:text-gray-200"
+        class="inline-flex items-center gap-2 rounded-full border control-surface px-3 py-1 text-xs font-semibold text-gray-700 dark:text-gray-200"
         @click="emit('selectGroup', g.group_id)"
       >
         <span class="max-w-[180px] truncate">{{ g.group_name || `#${g.group_id}` }}</span>
@@ -313,7 +313,7 @@ function downloadChart() {
         v-for="p in props.byPlatform"
         :key="p.platform"
         type="button"
-        class="inline-flex items-center gap-2 rounded-full border border-gray-200 bg-surface px-3 py-1 text-xs font-semibold text-gray-700 hover:bg-surface-hover dark:border-dark-700 dark:text-gray-200"
+        class="inline-flex items-center gap-2 rounded-full border control-surface px-3 py-1 text-xs font-semibold text-gray-700 dark:text-gray-200"
         @click="emit('selectPlatform', p.platform)"
       >
         <span class="uppercase">{{ p.platform }}</span>

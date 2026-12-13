@@ -649,17 +649,35 @@
     @apply hover:bg-primary-700 hover:shadow-none;
   }
 
+  /*
+   * Standalone controls use control-surface when they own their dimensions
+   * and foreground. The translucent border picks up the fill beneath it,
+   * so changing only the fill on hover preserves the contrast at the edge.
+   */
+  .btn-secondary,
+  .control-surface {
+    @apply border-black/8 bg-surface dark:border-dark-600;
+    @apply transition-colors duration-fast;
+  }
+
   .btn-secondary {
-    @apply bg-surface;
-    @apply text-ink-ui;
-    @apply border border-black/8 dark:border-dark-600;
-    @apply shadow-none hover:bg-surface-hover;
-    @apply hover:border-black/20 dark:hover:border-dark-500;
+    @apply border text-ink-ui shadow-none;
+  }
+
+  :is(.btn-secondary, .control-surface, .input-trigger):hover:not(
+      :disabled,
+      [aria-disabled='true'],
+      [aria-expanded='true'],
+      [aria-selected='true']
+    ),
+  .input:read-write:hover:not(:focus),
+  .input-frame:hover:not(:disabled, [readonly], :focus-within) {
+    @apply bg-surface-hover;
   }
 
   .btn-ghost {
     @apply bg-transparent text-ink-ui;
-    @apply hover:bg-surface-hover;
+    @apply hover:bg-surface-hover disabled:hover:bg-transparent;
   }
 
   .btn-danger {
@@ -768,17 +786,14 @@
   }
 
   /*
-   * Only editable fields get the intermediate hover border. Keep the native
-   * input selectors weak so explicit validation colors win in both themes.
-   * A frame can surround several children, so focus anywhere inside it takes
-   * precedence over hover, including while the pointer stays over the field.
+   * Focus and open panels keep a distinct border after the pointer leaves.
+   * Low specificity lets validation and active-filter colors take precedence.
+   * Composite editors retain the border while focus moves between children.
    */
-  .input:where(:read-write:hover),
-  .input-frame:hover:where(:not(:disabled, [readonly])) {
-    @apply border-black/15 dark:border-dark-500;
-  }
-
   .input:where(:focus-visible),
+  .input-trigger:where([aria-expanded='true']),
+  .btn-secondary:where([aria-expanded='true']),
+  .control-surface:where([aria-expanded='true']),
   .input-frame:focus-within {
     @apply border-black/[0.22] dark:border-dark-400/80;
   }
@@ -808,12 +823,11 @@
    * Select and date triggers combine input with input-trigger for dimensions and
    * borders. Their content uses a flexible value region to separate leading content
    * from trailing controls. Keyboard focus adds the same solid outline as buttons;
-   * owning components mark the open state with the hover border, not a halo.
+   * aria-expanded keeps the open state visible without relying on pointer hover.
    */
   .input-trigger {
     @apply flex items-center gap-2;
     @apply cursor-pointer;
-    @apply hover:border-black/20 dark:hover:border-dark-500;
     @apply focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2;
     @apply focus-visible:outline-primary-600 dark:focus-visible:outline-primary-500;
   }
@@ -914,8 +928,7 @@
   }
 
   .card-hover {
-    @apply hover:-translate-y-0.5 hover:shadow-none;
-    @apply hover:border-black/20 dark:hover:border-dark-500;
+    @apply hover:bg-surface-hover;
   }
 
   .card-glass {

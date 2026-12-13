@@ -35,7 +35,7 @@
           :class="
             selectedGroupId === group.id
               ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
-              : 'border-gray-200 hover:border-gray-300 dark:border-dark-600 dark:hover:border-dark-500'
+              : 'control-surface'
           "
         >
           <input type="radio" :value="group.id" v-model="selectedGroupId" class="sr-only" />

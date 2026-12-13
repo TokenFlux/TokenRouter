@@ -96,6 +96,7 @@
 
             <div class="relative" ref="columnDropdownRef">
               <button
+                :aria-expanded="showColumnDropdown"
                 @click="showColumnDropdown = !showColumnDropdown"
                 class="btn btn-secondary shrink-0 btn-icon"
                 :title="t('admin.users.columnSettings')"

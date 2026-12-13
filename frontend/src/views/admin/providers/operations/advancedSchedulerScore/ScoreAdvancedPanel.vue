@@ -89,7 +89,7 @@
             </h6>
             <button
               type="button"
-              class="btn-icon-sm flex shrink-0 rounded-control border border-gray-200 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:border-dark-600 dark:text-dark-300 dark:hover:text-white"
+              class="btn-icon-sm flex shrink-0 rounded-control border control-surface text-gray-500 hover:text-gray-900 dark:text-dark-300 dark:hover:text-white"
               :title="t(`${prefix}.copyFormula`)"
               :aria-label="t(`${prefix}.copyFormula`)"
               @click="copyFormula(detail.score.formula)"

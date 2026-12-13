@@ -91,7 +91,7 @@
             :class="
               activeTab === tab.key
                 ? 'border-primary-500 text-primary-700 dark:text-primary-400'
-                : 'border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-700 dark:text-gray-400 dark:hover:border-dark-500 dark:hover:text-gray-200'
+                : 'border-transparent text-gray-500 hover:bg-surface-hover hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
             "
             @click="switchTab(tab.key)"
           >
@@ -125,6 +125,7 @@
             <div v-if="activeTab !== 'ranking'" class="relative" ref="columnDropdownRef">
               <button
                 type="button"
+                :aria-expanded="showColumnDropdown"
                 @click="showColumnDropdown = !showColumnDropdown"
                 class="btn btn-secondary shrink-0 btn-icon"
                 :aria-label="t('admin.users.columnSettings')"

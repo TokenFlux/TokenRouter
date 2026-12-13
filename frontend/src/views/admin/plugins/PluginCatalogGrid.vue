@@ -132,7 +132,7 @@ function categoryTags(entry: PluginCatalogEntry) {
         params: { pluginId: entry.id },
         query: { source: String(entry.index_id) },
       }"
-      class="card text-link-area flex flex-col p-5 transition-colors duration-fast hover:border-black/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-600 dark:hover:border-dark-500"
+      class="card text-link-area flex flex-col p-5 transition-colors duration-fast hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-600"
     >
       <div class="flex items-start gap-3">
         <PluginIcon :src="catalogIconURL(entry)" :size="48" />

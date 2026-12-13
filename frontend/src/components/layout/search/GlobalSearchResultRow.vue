@@ -57,7 +57,7 @@
         v-if="active"
         type="button"
         tabindex="-1"
-        class="btn-icon-sm shrink-0 text-ink-muted hover:bg-surface-strong hover:text-ink"
+        class="btn-icon-sm shrink-0 text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink"
         data-testid="global-search-copy"
         :aria-label="t('globalSearch.copyModelId')"
         :title="t('globalSearch.copyModelId')"

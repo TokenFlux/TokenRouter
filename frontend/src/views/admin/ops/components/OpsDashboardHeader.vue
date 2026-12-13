@@ -919,7 +919,7 @@ function handleToolbarRefresh() {
         <template v-if="!props.fullscreen">
           <FilterDropdown
             :active-count="activeFilterCount"
-            trigger-class="flex rounded-control border border-gray-200 bg-surface text-gray-500 transition-colors hover:bg-surface-hover dark:border-dark-600 dark:text-gray-400 btn-icon-sm"
+            trigger-class="flex rounded-control border control-surface text-gray-500 dark:text-gray-400 btn-icon-sm"
             @reset="resetOpsFilters"
           >
             <FilterField :label="t('admin.ops.errorLog.platform')" icon="cloud">
@@ -968,7 +968,7 @@ function handleToolbarRefresh() {
           <button
             v-if="!props.fullscreen"
             type="button"
-            class="flex rounded-control border border-gray-200 bg-surface text-gray-500 transition-colors hover:bg-surface-hover dark:border-dark-600 dark:text-gray-400 btn-icon-sm"
+            class="flex rounded-control border control-surface text-gray-500 dark:text-gray-400 btn-icon-sm"
             :disabled="loading"
             :title="t('common.refresh')"
             @click="handleToolbarRefresh"
@@ -988,7 +988,7 @@ function handleToolbarRefresh() {
           <button
             v-if="!props.fullscreen"
             type="button"
-            class="flex rounded-control border border-black/8 bg-surface p-0 text-xs font-bold text-gray-700 transition-colors hover:bg-surface-hover dark:border-dark-600 dark:text-dark-200 sm:h-8 sm:w-auto sm:gap-1.5 sm:px-3 btn-icon-sm"
+            class="flex rounded-control border control-surface p-0 text-xs font-bold text-gray-700 dark:text-dark-200 sm:h-8 sm:w-auto sm:gap-1.5 sm:px-3 btn-icon-sm"
             :title="t('admin.ops.alertRules.title')"
             @click="emit('openAlertRules')"
           >
@@ -1000,7 +1000,7 @@ function handleToolbarRefresh() {
           <button
             v-if="!props.fullscreen"
             type="button"
-            class="flex rounded-control border border-gray-200 bg-surface p-0 text-xs font-bold text-gray-700 transition-colors hover:bg-surface-hover dark:border-dark-600 dark:text-gray-300 sm:h-8 sm:w-auto sm:gap-1.5 sm:px-3 btn-icon-sm"
+            class="flex rounded-control border control-surface p-0 text-xs font-bold text-gray-700 dark:text-gray-300 sm:h-8 sm:w-auto sm:gap-1.5 sm:px-3 btn-icon-sm"
             :title="t('admin.ops.settings.title')"
             @click="emit('openSettings')"
           >
@@ -1012,7 +1012,7 @@ function handleToolbarRefresh() {
           <button
             v-if="!props.fullscreen"
             type="button"
-            class="flex rounded-control border border-gray-200 bg-surface text-gray-700 transition-colors hover:bg-surface-hover dark:border-dark-600 dark:text-gray-300 btn-icon-sm"
+            class="flex rounded-control border control-surface text-gray-700 dark:text-gray-300 btn-icon-sm"
             :title="t('admin.ops.fullscreen.enter')"
             @click="emit('enterFullscreen')"
           >

@@ -74,7 +74,7 @@
         <button
           v-if="!hideActions"
           @click="emit('deposit')"
-          class="flex items-center gap-2 rounded-control border border-gray-200 bg-surface px-3 py-2 text-sm text-gray-700 transition-colors hover:bg-surface-hover dark:border-dark-600 dark:text-gray-300"
+          class="flex items-center gap-2 rounded-control border control-surface px-3 py-2 text-sm text-gray-700 dark:text-gray-300"
         >
           <Icon name="plus" size="sm" class="text-emerald-500" :stroke-width="2" />
           {{ t('admin.users.deposit') }}
@@ -83,7 +83,7 @@
         <button
           v-if="!hideActions"
           @click="emit('withdraw')"
-          class="flex items-center gap-2 rounded-control border border-gray-200 bg-surface px-3 py-2 text-sm text-gray-700 transition-colors hover:bg-surface-hover dark:border-dark-600 dark:text-gray-300"
+          class="flex items-center gap-2 rounded-control border control-surface px-3 py-2 text-sm text-gray-700 dark:text-gray-300"
         >
           <Icon name="minus" size="sm" class="h-4 w-4 text-amber-500" />
           {{ t('admin.users.withdraw') }}

@@ -40,6 +40,7 @@
               <button
                 class="btn btn-secondary shrink-0 btn-icon"
                 :title="t('admin.groups.columnSettings')"
+                :aria-expanded="showColumnDropdown"
                 @click="showColumnDropdown = !showColumnDropdown"
               >
                 <Icon name="grid" size="sm" />
@@ -343,7 +344,7 @@
           <div
             v-for="group in sortableGroups"
             :key="group.id"
-            class="flex cursor-grab items-center gap-3 rounded-surface border border-gray-200 bg-surface-subtle p-3 transition-shadow hover:shadow-md active:cursor-grabbing dark:border-dark-600"
+            class="flex cursor-grab items-center gap-3 rounded-surface border border-black/8 bg-surface-subtle p-3 transition-colors hover:bg-surface-hover active:cursor-grabbing dark:border-dark-600"
           >
             <!-- The icon must not take pointer events: Chromium starts no native
                  drag when the press lands on the animated SVG, which would leave

@@ -7,7 +7,7 @@
       <button
         @click="goToPage(page - 1)"
         :disabled="page <= 1"
-        class="pagination-control relative inline-flex h-7 items-center rounded-control border border-black/8 bg-surface px-4 py-0 text-sm font-medium text-ink-secondary hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50 dark:border-dark-600"
+        class="pagination-control relative inline-flex h-7 items-center rounded-control border control-surface px-4 py-0 text-sm font-medium text-ink-secondary disabled:cursor-not-allowed disabled:opacity-50"
       >
         {{ t('pagination.previous') }}
       </button>
@@ -17,7 +17,7 @@
       <button
         @click="goToPage(page + 1)"
         :disabled="page >= totalPages"
-        class="pagination-control relative ml-3 inline-flex h-7 items-center rounded-control border border-black/8 bg-surface px-4 py-0 text-sm font-medium text-ink-secondary hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50 dark:border-dark-600"
+        class="pagination-control relative ml-3 inline-flex h-7 items-center rounded-control border control-surface px-4 py-0 text-sm font-medium text-ink-secondary disabled:cursor-not-allowed disabled:opacity-50"
       >
         {{ t('pagination.next') }}
       </button>
@@ -84,7 +84,7 @@
         <button
           @click="goToPage(page - 1)"
           :disabled="page <= 1"
-          class="pagination-control relative inline-flex h-7 items-center rounded-l-control border border-black/8 bg-surface px-2 py-0 text-sm font-medium text-ink-secondary hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50 dark:border-dark-600"
+          class="pagination-control relative inline-flex h-7 items-center rounded-l-control border control-surface px-2 py-0 text-sm font-medium text-ink-secondary disabled:cursor-not-allowed disabled:opacity-50"
           :aria-label="t('pagination.previous')"
         >
           <Icon name="chevronLeft" size="sm" :animate-on-hover="false" />
@@ -100,7 +100,7 @@
             'pagination-control pagination-page-button relative inline-flex h-7 min-w-7 items-center justify-center border px-2 py-0 text-sm font-medium',
             pageNum === page
               ? 'z-10 border-black/15 bg-surface-hover font-semibold text-ink dark:border-dark-500 dark:bg-surface-strong'
-              : 'border-black/8 bg-surface text-ink-secondary hover:bg-surface-hover dark:border-dark-600',
+              : 'control-surface text-ink-secondary',
             typeof pageNum !== 'number' && 'cursor-default',
           ]"
           :aria-label="
@@ -115,7 +115,7 @@
         <button
           @click="goToPage(page + 1)"
           :disabled="page >= totalPages"
-          class="pagination-control relative inline-flex h-7 items-center rounded-r-control border border-black/8 bg-surface px-2 py-0 text-sm font-medium text-ink-secondary hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50 dark:border-dark-600"
+          class="pagination-control relative inline-flex h-7 items-center rounded-r-control border control-surface px-2 py-0 text-sm font-medium text-ink-secondary disabled:cursor-not-allowed disabled:opacity-50"
           :aria-label="t('pagination.next')"
         >
           <Icon name="chevronRight" size="sm" :animate-on-hover="false" />

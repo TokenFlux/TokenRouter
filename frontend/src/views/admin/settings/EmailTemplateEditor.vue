@@ -167,7 +167,7 @@
                   v-for="placeholder in placeholderList"
                   :key="placeholder"
                   type="button"
-                  class="rounded-full border border-gray-200 bg-surface px-3 py-1 font-mono text-xs text-gray-700 transition-colors hover:border-black/20 hover:bg-surface-hover hover:text-gray-900 dark:border-dark-600 dark:text-gray-200 dark:hover:border-dark-500 dark:hover:text-white"
+                  class="rounded-full border control-surface px-3 py-1 font-mono text-xs text-gray-700 hover:text-gray-900 dark:text-gray-200 dark:hover:text-white"
                   @click="copyPlaceholder(placeholder)"
                 >
                   {{ placeholder }}

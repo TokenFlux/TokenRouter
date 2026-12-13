@@ -9,7 +9,7 @@
       <span>{{ tag }}</span>
       <button
         type="button"
-        class="rounded-full text-gray-500 hover:bg-surface-strong hover:text-gray-700 dark:text-dark-300 dark:hover:text-white"
+        class="rounded-full text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-700 dark:text-dark-300 dark:hover:text-white"
         :aria-label="removeLabel?.(tag)"
         @click="emit('remove', tag)"
       >

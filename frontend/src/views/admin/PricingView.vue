@@ -410,7 +410,7 @@
                         :class="
                           rule.group_ids.includes(gid)
                             ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
-                            : 'border-gray-200 hover:bg-surface-strong dark:border-dark-600'
+                            : 'control-surface'
                         "
                       >
                         <input
@@ -1536,6 +1536,6 @@ onUnmounted(() => {
 }
 
 .pricing-tab-inactive {
-  @apply border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300;
+  @apply border-transparent text-gray-500 hover:bg-surface-hover hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300;
 }
 </style>

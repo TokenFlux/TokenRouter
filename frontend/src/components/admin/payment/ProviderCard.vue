@@ -53,7 +53,7 @@
               updating ? 'cursor-wait opacity-60' : '',
               isSelected(pt.value)
                 ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
-                : 'border-transparent bg-surface-badge text-gray-400 dark:text-gray-500',
+                : 'border-transparent bg-surface-badge text-gray-400 enabled:hover:bg-surface-hover enabled:hover:text-gray-700 dark:text-gray-500 dark:enabled:hover:text-dark-200',
             ]"
           >
             {{ pt.label }}

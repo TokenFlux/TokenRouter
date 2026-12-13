@@ -544,7 +544,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
           @change="emailSent = String($event || '')"
         />
         <button
-          class="flex items-center gap-1.5 rounded-control border border-gray-200 bg-surface px-3 py-1.5 text-xs font-bold text-gray-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50 dark:border-dark-600 dark:text-gray-300"
+          class="flex items-center gap-1.5 rounded-control border control-surface px-3 py-1.5 text-xs font-bold text-gray-700 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-300"
           :disabled="loading"
           @click="loadFirstPage"
         >
@@ -915,14 +915,14 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
                 >#{{ selected.rule_id }}</div
               >
               <a
-                class="inline-flex items-center gap-1 rounded-compact bg-surface px-2 py-1 text-xs font-bold text-gray-700 ring-1 ring-gray-200 hover:bg-surface-hover dark:text-gray-200 dark:ring-dark-700"
+                class="inline-flex items-center gap-1 rounded-compact bg-surface px-2 py-1 text-xs font-bold text-gray-700 ring-1 ring-inset ring-black/8 hover:bg-surface-hover dark:text-gray-200 dark:ring-dark-600"
                 :href="`/admin/ops?open_alert_rules=1&alert_rule_id=${selected.rule_id}`"
               >
                 <Icon name="externalLink" size="xs" />
                 {{ t('admin.ops.alertEvents.detail.viewRule') }}
               </a>
               <a
-                class="inline-flex items-center gap-1 rounded-compact bg-surface px-2 py-1 text-xs font-bold text-gray-700 ring-1 ring-gray-200 hover:bg-surface-hover dark:text-gray-200 dark:ring-dark-700"
+                class="inline-flex items-center gap-1 rounded-compact bg-surface px-2 py-1 text-xs font-bold text-gray-700 ring-1 ring-inset ring-black/8 hover:bg-surface-hover dark:text-gray-200 dark:ring-dark-600"
                 :href="`/admin/ops?platform=${encodeURIComponent(getDimensionString(selected, 'platform') || '')}&group_id=${selected.dimensions?.group_id || ''}&error_type=request&open_error_details=1`"
               >
                 <Icon name="externalLink" size="xs" />

@@ -11,7 +11,7 @@
         :class="[
           hasUpdate
             ? 'bg-amber-100 text-amber-700 hover:bg-amber-200 dark:bg-amber-900/30 dark:text-amber-400 dark:hover:bg-amber-900/50'
-            : 'bg-surface-subtle text-gray-600 hover:bg-surface-strong dark:text-dark-400',
+            : 'bg-surface-subtle text-gray-600 hover:bg-surface-hover dark:text-dark-400',
         ]"
         :title="hasUpdate ? t('version.updateAvailable') : t('version.upToDate')"
       >
@@ -43,7 +43,7 @@
             <div class="flex items-center gap-1">
               <button
                 @click="handleRestart"
-                class="rounded-control p-1.5 text-gray-400 transition-colors hover:bg-surface-hover hover:text-gray-600 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:text-dark-200"
+                class="rounded-control p-1.5 text-gray-400 transition-colors enabled:hover:bg-surface-hover enabled:hover:text-gray-600 disabled:cursor-not-allowed disabled:opacity-50 dark:enabled:hover:text-dark-200"
                 :disabled="restarting"
                 :title="restarting ? t('version.restarting') : t('version.restartNow')"
               >
@@ -56,7 +56,7 @@
               </button>
               <button
                 @click="refreshVersion(true)"
-                class="rounded-control p-1.5 text-gray-400 transition-colors hover:bg-surface-hover hover:text-gray-600 dark:hover:text-dark-200"
+                class="rounded-control p-1.5 text-gray-400 transition-colors enabled:hover:bg-surface-hover enabled:hover:text-gray-600 dark:enabled:hover:text-dark-200"
                 :disabled="loading"
                 :title="t('version.refresh')"
               >
@@ -366,7 +366,7 @@
                         </p>
                         <button
                           @click="loadRollbackVersions"
-                          class="w-full rounded-control border border-gray-200 py-1.5 text-xs text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-700 dark:border-dark-700 dark:text-dark-400 dark:hover:text-dark-200"
+                          class="w-full rounded-control border control-surface py-1.5 text-xs text-gray-500 hover:text-gray-700 dark:text-dark-400 dark:hover:text-dark-200"
                         >
                           {{ t('version.retry') }}
                         </button>
@@ -395,7 +395,7 @@
                           :class="
                             selectedRollbackVersion === item.version
                               ? 'border-amber-300 bg-amber-50 shadow-sm dark:border-amber-700 dark:bg-amber-900/20'
-                              : 'border-gray-200 hover:border-gray-300 hover:bg-surface-hover dark:border-dark-700 dark:hover:border-dark-600'
+                              : 'control-surface'
                           "
                         >
                           <span class="flex items-center gap-2">

@@ -140,6 +140,7 @@ describe('surface theme', () => {
     '.card',
     '.input',
     '.btn-secondary',
+    '.control-surface',
     '.table th',
     '.dropdown',
     '.action-menu',
@@ -149,10 +150,34 @@ describe('surface theme', () => {
     expect(cssRules(parsedStyle, selector).flatMap(applyTokens)).toContain('bg-surface')
   })
 
-  // Unselected interactive controls, menu items, sidebar links, and table rows must
-  // share the unified hover surface token across both light and dark themes.
+  // Buttons, the global search trigger and closed pickers share the field
+  // hover fill. A second border or shadow change would amplify the contrast.
+  it('keeps neutral control borders stable on hover and distinct when expanded', () => {
+    const [hover] = cssRules(parsedStyle, '.input:read-write:hover:not(:focus)')
+    expect(applyTokens(hover)).toEqual(['bg-surface-hover'])
+    const selector = hover.selectors.find((item) => item.startsWith(':is('))
+    for (const control of ['.btn-secondary', '.control-surface', '.input-trigger']) {
+      expect(selector).toContain(control)
+      expect(
+        cssRules(parsedStyle, control)
+          .flatMap(applyTokens)
+          .filter((token) => token.includes('hover:')),
+      ).toEqual([])
+      expect(
+        cssRules(parsedStyle, `${control}:where([aria-expanded='true'])`).flatMap(applyTokens),
+      ).toEqual(['border-black/[0.22]', 'dark:border-dark-400/80'])
+    }
+    expect(selector).toContain(':disabled')
+    expect(selector).toContain("[aria-expanded='true']")
+    const trigger = parseVue('components/layout/search/GlobalSearchTrigger.vue').elements.find(
+      (element) => attribute(element, 'data-testid') === 'global-search-trigger',
+    )
+    expect(trigger && classes(trigger)).toContain('control-surface')
+  })
+
+  // Unselected menu items, sidebar links, and table rows share the same
+  // hover surface as outlined controls in both light and dark themes.
   it.each([
-    '.btn-secondary',
     '.btn-ghost',
     '.table tbody tr',
     '.dropdown-item',
@@ -382,6 +407,7 @@ describe('surface theme', () => {
       '.card',
       '.input',
       '.btn-secondary',
+      '.control-surface',
       '.table-container',
       '.table th',
       '.dropdown',

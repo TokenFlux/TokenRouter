@@ -31,7 +31,7 @@
               'flex flex-col justify-between rounded-control border p-3.5 text-left transition-colors',
               draft.preset === card.key
                 ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
-                : 'border-gray-200 bg-surface text-gray-700 hover:border-gray-300 dark:border-dark-600 dark:text-dark-300 dark:hover:border-dark-500',
+                : 'control-surface text-gray-700 dark:text-dark-300',
             ]"
             @click="applyPreset(card.key)"
           >

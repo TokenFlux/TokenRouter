@@ -14,7 +14,7 @@
           ? 'cursor-not-allowed border-gray-200 bg-surface-subtle opacity-50 dark:border-dark-700'
           : selected === method.type
             ? 'border-gray-300 bg-surface-subtle text-gray-900 dark:border-dark-500 dark:text-white'
-            : 'border-gray-200 bg-surface text-gray-700 hover:border-gray-300 hover:bg-surface-hover dark:border-dark-600 dark:text-dark-100 dark:hover:border-dark-500',
+            : 'control-surface text-gray-700 dark:text-dark-100',
       ]"
       @click="method.available && emit('select', selected === method.type ? '' : method.type)"
     >

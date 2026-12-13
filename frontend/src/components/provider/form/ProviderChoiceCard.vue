@@ -5,11 +5,7 @@
     :aria-checked="selected"
     :disabled="disabled"
     class="flex w-full items-start gap-3 rounded-control border p-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60"
-    :class="
-      selected
-        ? platformChoiceSelectedClass(accent ?? '')
-        : 'border-gray-200 bg-surface hover:border-gray-300 hover:bg-surface-hover dark:border-dark-600 dark:hover:border-dark-500'
-    "
+    :class="selected ? platformChoiceSelectedClass(accent ?? '') : 'control-surface'"
   >
     <span
       class="flex h-8 w-8 shrink-0 items-center justify-center rounded-control"

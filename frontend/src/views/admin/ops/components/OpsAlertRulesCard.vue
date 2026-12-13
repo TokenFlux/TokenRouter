@@ -525,7 +525,7 @@ function cancelDelete() {
           {{ t('admin.ops.alertRules.create') }}
         </button>
         <button
-          class="flex items-center gap-1.5 rounded-control border border-gray-200 bg-surface px-3 py-1.5 text-xs font-bold text-gray-700 transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50 dark:border-dark-600 dark:text-gray-300"
+          class="flex items-center gap-1.5 rounded-control border control-surface px-3 py-1.5 text-xs font-bold text-gray-700 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-300"
           :disabled="loading"
           @click="load"
         >

@@ -5,7 +5,8 @@
       <div
         data-icon-trigger
         @click="toggleDropdown"
-        class="cursor-pointer rounded-control border border-gray-300 bg-surface px-3 py-2 dark:border-dark-500"
+        :aria-expanded="showDropdown"
+        class="control-surface cursor-pointer rounded-control border px-3 py-2"
       >
         <TransitionGroup
           name="motion-list"
@@ -26,7 +27,7 @@
             <button
               type="button"
               @click.stop="removeModel(model)"
-              class="shrink-0 rounded-full hover:bg-surface-strong"
+              class="shrink-0 rounded-full transition-colors hover:bg-surface-hover"
             >
               <Icon name="x" size="xs" class="h-3.5 w-3.5" :stroke-width="2" />
             </button>
@@ -97,7 +98,7 @@
               <button
                 type="button"
                 data-testid="copy-model-id"
-                class="mr-1.5 shrink-0 rounded-compact p-1.5 text-gray-400 opacity-70 transition-colors hover:bg-surface-strong hover:text-gray-900 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/10 group-hover:opacity-100 dark:text-gray-500 dark:hover:text-white dark:focus-visible:ring-primary-500"
+                class="mr-1.5 shrink-0 rounded-compact p-1.5 text-gray-400 opacity-70 transition-colors hover:bg-surface-hover hover:text-gray-900 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/10 group-hover:opacity-100 dark:text-gray-500 dark:hover:text-white dark:focus-visible:ring-primary-500"
                 :title="`${t('common.copy')} ${model.value}`"
                 :aria-label="`${t('common.copy')} ${model.value}`"
                 @click="copyModelId(model.value)"
@@ -193,7 +194,7 @@
         <button
           type="button"
           @click="addCustom"
-          class="rounded-control border border-black/8 bg-surface px-4 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-surface-hover dark:border-dark-600 dark:text-dark-200"
+          class="rounded-control border control-surface px-4 py-2 text-sm font-medium text-gray-700 dark:text-dark-200"
         >
           {{ t('admin.providers.addModel') }}
         </button>

@@ -287,7 +287,7 @@
               }}</span>
               <button
                 type="button"
-                class="ml-auto inline-flex h-8 w-8 items-center justify-center rounded-compact text-gray-400 hover:bg-surface-strong hover:text-red-600 dark:text-dark-400 dark:hover:text-red-400"
+                class="ml-auto inline-flex h-8 w-8 items-center justify-center rounded-compact text-gray-400 transition-colors hover:bg-surface-hover hover:text-red-600 dark:text-dark-400 dark:hover:text-red-400"
                 :title="t('admin.settings.payment.removeExchangeRate')"
                 :aria-label="`${t('admin.settings.payment.removeExchangeRate')} ${entry.currency}`"
                 @click="removeExchangeRate(entry.currency)"
@@ -549,7 +549,7 @@
               :class="
                 isPaymentTypeEnabled(pt.value)
                   ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
-                  : 'border-gray-200 text-gray-600 hover:border-gray-300 hover:text-gray-900 dark:border-dark-600 dark:text-dark-300 dark:hover:border-dark-400 dark:hover:text-dark-100'
+                  : 'control-surface text-gray-600 hover:text-gray-900 dark:text-dark-300 dark:hover:text-dark-100'
               "
               :aria-pressed="isPaymentTypeEnabled(pt.value)"
               @click="togglePaymentType(pt.value)"

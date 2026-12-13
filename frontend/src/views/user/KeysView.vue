@@ -53,6 +53,7 @@
               </button>
               <div class="relative" ref="columnDropdownRef">
                 <button
+                  :aria-expanded="showColumnDropdown"
                   @click.stop="showColumnDropdown = !showColumnDropdown"
                   class="btn btn-secondary shrink-0 btn-icon"
                   :title="t('keys.columnSettings')"
@@ -1254,7 +1255,7 @@
                   'rounded-control px-3 py-1.5 text-sm transition-colors',
                   formData.expiration_preset === days
                     ? 'bg-primary-100 text-primary-700 dark:bg-primary-500/8 dark:text-primary-500'
-                    : 'bg-surface-subtle text-gray-600 hover:bg-surface-strong dark:text-gray-400',
+                    : 'bg-surface-subtle text-gray-600 hover:bg-surface-hover dark:text-gray-400',
                 ]"
               >
                 {{
@@ -1268,7 +1269,7 @@
                   'rounded-control px-3 py-1.5 text-sm transition-colors',
                   formData.expiration_preset === 'custom'
                     ? 'bg-primary-100 text-primary-700 dark:bg-primary-500/8 dark:text-primary-500'
-                    : 'bg-surface-subtle text-gray-600 hover:bg-surface-strong dark:text-gray-400',
+                    : 'bg-surface-subtle text-gray-600 hover:bg-surface-hover dark:text-gray-400',
                 ]"
               >
                 {{ t('keys.customDate') }}

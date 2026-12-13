@@ -24,7 +24,7 @@
     -->
     <button
       type="button"
-      class="global-search-trigger hidden w-full sm:flex"
+      class="global-search-trigger control-surface hidden w-full sm:flex"
       data-testid="global-search-trigger"
       aria-haspopup="dialog"
       :aria-expanded="globalSearchOpen"
@@ -88,14 +88,11 @@ onBeforeUnmount(() => {
  */
 .global-search-trigger {
   @apply h-9 min-w-0 items-center gap-2 rounded-control border px-3 text-sm;
-  @apply border-black/8 bg-surface text-ink-muted;
-  @apply transition-colors duration-fast;
-  @apply hover:border-black/20 hover:bg-surface-hover;
+  @apply text-ink-muted;
   @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/10;
 }
 
 .dark .global-search-trigger {
-  @apply border-dark-600;
-  @apply hover:border-dark-500 focus-visible:ring-white/6;
+  @apply focus-visible:ring-white/6;
 }
 </style>

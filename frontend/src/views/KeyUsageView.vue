@@ -110,7 +110,7 @@
               :class="
                 currentRange === range.key
                   ? 'border-black/30 bg-surface text-ink dark:border-dark-400 dark:text-white'
-                  : 'border-gray-200 bg-surface text-gray-700 dark:border-dark-700 dark:text-dark-200 hover:border-black/20 dark:hover:border-dark-600'
+                  : 'control-surface text-gray-700 dark:text-dark-200'
               "
             >
               {{ range.label }}
@@ -209,7 +209,7 @@
             <div
               v-for="(ring, i) in ringItems"
               :key="i"
-              class="fade-up rounded-surface border border-gray-200 bg-surface/90 p-8 backdrop-blur-sm transition duration-layout hover:shadow-lg dark:border-dark-700"
+              class="fade-up rounded-surface border border-black/8 bg-surface/90 p-8 backdrop-blur-sm transition-colors duration-fast hover:bg-surface-hover dark:border-dark-600"
               :class="`fade-up-delay-${Math.min(i + 1, 4)}`"
             >
               <div class="flex items-center justify-between mb-6">

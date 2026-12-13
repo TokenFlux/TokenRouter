@@ -25,7 +25,7 @@
         <label
           v-for="group in filteredGroups"
           :key="group.id"
-          class="flex cursor-pointer items-center gap-2 rounded-compact px-2 py-1.5 transition-colors hover:bg-surface-strong"
+          class="flex cursor-pointer items-center gap-2 rounded-compact px-2 py-1.5 transition-colors hover:bg-surface-hover"
           :title="
             t('admin.groups.rateAndProviders', {
               rate: group.rate_multiplier,

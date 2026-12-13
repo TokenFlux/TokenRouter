@@ -16,7 +16,7 @@
         v-if="hiddenCount > 0"
         ref="moreButtonRef"
         @click.stop="togglePopover"
-        class="inline-flex items-center gap-0.5 rounded-compact px-1.5 py-0.5 text-xs font-medium bg-surface-subtle text-gray-600 hover:bg-surface-strong dark:text-gray-300 transition-colors cursor-pointer whitespace-nowrap"
+        class="inline-flex items-center gap-0.5 rounded-compact px-1.5 py-0.5 text-xs font-medium bg-surface-subtle text-gray-600 hover:bg-surface-hover dark:text-gray-300 transition-colors cursor-pointer whitespace-nowrap"
       >
         <span>+{{ hiddenCount }}</span>
       </button>

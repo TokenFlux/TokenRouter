@@ -29,7 +29,7 @@
         <HeaderOverrideJsonTools :rows="rows" @update:rows="emit('update:rows', $event)" />
         <button
           type="button"
-          class="rounded-control border border-black/8 bg-surface px-3 py-1 text-xs text-gray-700 transition-colors hover:bg-surface-hover dark:border-dark-600 dark:text-dark-200"
+          class="rounded-control border control-surface px-3 py-1 text-xs text-gray-700 dark:text-dark-200"
           :aria-expanded="showVariableReference"
           @click="showVariableReference = !showVariableReference"
         >

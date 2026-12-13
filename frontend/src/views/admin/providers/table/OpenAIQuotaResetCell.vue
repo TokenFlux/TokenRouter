@@ -6,7 +6,7 @@
       <!-- The provider row shows reset-credit availability and its explicit refresh action. -->
       <button
         type="button"
-        class="inline-flex min-w-[54px] items-center justify-center gap-0.5 rounded-compact px-1.5 py-0.5 text-xs font-medium text-gray-600 transition-colors hover:bg-surface-hover hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-dark-300 dark:hover:text-white"
+        class="inline-flex min-w-[54px] items-center justify-center gap-0.5 rounded-compact px-1.5 py-0.5 text-xs font-medium text-gray-600 transition-colors enabled:hover:bg-surface-hover enabled:hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-dark-300 dark:enabled:hover:text-white"
         :disabled="loading"
         :title="countButtonTitle"
         @click="handleQuery"
@@ -39,7 +39,7 @@
           v-if="hiddenResetCreditCount > 0"
           type="button"
           data-testid="reset-credit-expiry-toggle"
-          class="inline-flex items-center rounded-compact bg-surface-subtle px-1.5 py-0.5 text-xs font-medium leading-4 text-gray-600 transition-colors hover:bg-surface-strong dark:text-gray-300"
+          class="inline-flex items-center rounded-compact bg-surface-subtle px-1.5 py-0.5 text-xs font-medium leading-4 text-gray-600 transition-colors hover:bg-surface-hover dark:text-gray-300"
           :aria-expanded="showResetCreditDetails"
           :aria-label="resetCreditDetailsToggleLabel"
           :title="resetCreditDetailsTitle"

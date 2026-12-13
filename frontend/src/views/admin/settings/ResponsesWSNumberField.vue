@@ -6,7 +6,7 @@
       <button
         v-if="overridden"
         type="button"
-        class="inline-flex rounded-compact p-0.5 text-gray-400 transition-colors hover:bg-surface-hover hover:text-gray-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:opacity-50 dark:text-dark-400 dark:hover:text-gray-300"
+        class="inline-flex rounded-compact p-0.5 text-gray-400 transition-colors enabled:hover:bg-surface-hover enabled:hover:text-gray-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:opacity-50 dark:text-dark-400 dark:enabled:hover:text-gray-300"
         :title="t('admin.settings.responsesWS.resetField')"
         :aria-label="`${label}: ${t('admin.settings.responsesWS.resetField')}`"
         :disabled="disabled"

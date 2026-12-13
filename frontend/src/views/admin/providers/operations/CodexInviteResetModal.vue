@@ -199,7 +199,7 @@
 
             <button
               type="button"
-              class="flex w-full items-center justify-between rounded-control border border-gray-200 px-3 py-2 text-left text-sm font-medium text-gray-700 hover:bg-surface-hover dark:border-dark-600 dark:text-gray-200"
+              class="flex w-full items-center justify-between rounded-control border control-surface px-3 py-2 text-left text-sm font-medium text-gray-700 dark:text-gray-200"
               @click="showRules = !showRules"
             >
               <span>{{ t('admin.providers.inviteResetRules') }}</span>

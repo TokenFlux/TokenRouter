@@ -278,7 +278,7 @@
               <button
                 v-if="(value || 0) > 0"
                 type="button"
-                class="inline-flex items-center rounded-compact bg-surface-subtle px-2 py-0.5 text-xs font-medium text-gray-700 transition-colors hover:bg-surface-strong hover:text-gray-900 dark:text-dark-200 dark:hover:text-white"
+                class="inline-flex items-center rounded-compact bg-surface-subtle px-2 py-0.5 text-xs font-medium text-gray-700 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:text-dark-200 dark:hover:text-white"
                 @click="openProvidersModal(row)"
               >
                 {{ t('admin.groups.providersCount', { count: value || 0 }) }}
@@ -378,7 +378,7 @@
                 <button
                   @click="handleQualityCheck(row)"
                   :disabled="qualityCheckingProxyIds.has(row.id)"
-                  class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors hover:bg-surface-hover hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:text-white"
+                  class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors enabled:hover:bg-surface-hover enabled:hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-50 dark:enabled:hover:text-white"
                 >
                   <Icon
                     name="loader"
