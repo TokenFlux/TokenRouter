@@ -42,6 +42,18 @@ function buildGroup(overrides: Partial<AdminGroup> = {}): AdminGroup {
 }
 
 describe('groupFormDraft', () => {
+  // An explicit denial must survive an unrelated group edit. Drafts for new groups
+  // and older responses without a saved permission keep the permissive default.
+  it('retains a disabled Persistent switch without applying the effort ceiling', () => {
+    const draft = createGroupFormDraft()
+    expect(draft.openai_persistent_enabled).toBe(true)
+    hydrateGroupFormDraft(draft, buildGroup({ openai_persistent_enabled: false }))
+    const payload = buildUpdateGroupRequest(draft, [], createModelsListState(), null, (key) => key)
+    expect(payload.openai_persistent_enabled).toBe(false)
+    hydrateGroupFormDraft(draft, buildGroup({ max_reasoning_effort: 'low' }))
+    expect(draft.openai_persistent_enabled).toBe(true)
+  })
+
   // Editing a group with a configured default_mapped_model must preserve that
   // field through hydration and update request serialization, while resetting
   // the draft clears it back to an empty string.

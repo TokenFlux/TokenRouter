@@ -86,7 +86,7 @@
 - 普通 Key 必须绑定分组（历史未绑定 Key 保留凭据但新调用需先选分组）；系统无自动默认分组，也无不经分组的调度路径；未加入任何分组的提供商不参加调度。
 - 分组可为「客户端受限」「无效请求」「分组不可用」配置回退目标，Key 的 `fallback_when_group_unavailable` 使用管理员配置的不可用回退分组（未配置则结束请求）。每次换组重验用户、团队、复合 Key、订阅范围、模型和协议权限并检测循环，跨平台回退须在新分组上重验授权。
 - 提供商模型范围由非空 `model_whitelist` 限定（支持末尾通配符和单独 `*`）；字段缺失或为空时允许目录未知型号（默认目录对应平台和认证类型，映射可增加自定义名）。`model_mapping` 与 `effort_model_mapping` 共同执行单跳改写，最终型号仍须满足原生协议、端点、认证和媒体资格。统一目录只提供候选、属性和价格，不作为模型权限依据；模型前缀不代表提供商平台，协议透传也不代表支持所有模型。
-- <a id="provider_effort_model_mapping"></a>提供商组合映射（`Credentials["effort_model_mapping"]`，`sourceModel -> canonicalEffort -> targetModel`）：当请求显式携带 `output_config.effort`、`reasoning.effort`、`reasoning_effort` 或 Gemini `thinkingLevel`（规范化为 `none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`）时，先在对应档位表内按精确键与最长末尾 `*` 前缀单跳匹配，未命中或无 effort 时回退到普通 `model_mapping`；命中后与普通映射一样进入 `model_whitelist`、协议能力、模型冷却键、计费与 `model_mapping_chain`。开启 `Credentials["effort_model_mapping_strip_effort"]` 且本次命中组合映射时，出站请求体移除对应 wire effort 字段，同时在 Usage Log 保留原始与生效档位。
+- <a id="provider_effort_model_mapping"></a>提供商组合映射（`Credentials["effort_model_mapping"]`，`sourceModel -> canonicalEffort -> targetModel`）：当请求显式携带 `output_config.effort`、`reasoning.effort`、`reasoning_effort` 或 Gemini `thinkingLevel`（规范化为 `none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`）时，先在对应档位表内按精确键与最长末尾 `*` 前缀单跳匹配，未命中或无 effort 时回退到普通 `model_mapping`；命中后与普通映射一样进入 `model_whitelist`、协议能力、模型冷却键、计费与 `model_mapping_chain`。开启 `Credentials["effort_model_mapping_strip_effort"]` 且本次命中组合映射时，出站请求体移除对应 wire effort 字段，同时在 Usage Log 保留原始与生效档位。[Responses 的配置更新](../interfaces/openai_upstream.md#responses_native_features)只剥离本轮生效位置的 effort。其余字段、根部固定档位和更早的历史保留，剥离后只剩类型的更新项一并移除。
 - OpenAI 兼容 Messages 请求在响应尚未提交给客户端前，若提供商错误命中管理员配置的临时不可调度规则，即使该状态码通常不触发换号也会提升为 failover；命中模型范围规则时先写入模型级临时排除再换号。请求内容或 Grok 内容策略拒绝走各自处理，不进入此路径。
 
 ### Fast、推理档位与提供商观测
@@ -278,8 +278,9 @@ token 计费支持 `max_reasoning_effort_multiplier`（有限正数，`1` 不加
 执行范围与估算规则：
 
 1. 检查时机：紧随[缺价处理](#missing_model_pricing)之后执行，覆盖统一文本入口（`/v1/responses`、`/v1/chat/completions`、`/v1/messages`）、Gemini `generateContent` / `streamGenerateContent` 与 Responses WebSocket 每轮；换号重试按新定价重估并覆盖同一 `request_id` 的预占条目。
-2. 轻量估算：单遍扫描原始 JSON 字节，跳过 `data:` 或长度达到 2048 字节的内联 Base64 载荷（每段折算 1000 input token），正文按 `ASCII/4 + 非ASCII/2` 折算。若模型具备正缓存读价格，按 70% 缓存读和 30% 新输入折算。输出 token 取声明上限与 `1024` 的较小值。
-3. 费用分配：共享计价器按单位倍率估算基础费用，再乘以 `chat_cost_guard_estimate_multiplier`。单次上限按首选资金来源的倍率判断。预占按下表分配，实际扣费以[用量结算](#usage_settlement)为准。
+2. 轻量估算：单遍扫描原始 JSON 字节，跳过 `data:` 或长度达到 2048 字节的内联 Base64 载荷（普通媒体每段折算 1000 input token，音频见下文），正文按 `ASCII/4 + 非ASCII/2` 折算。若模型具备正缓存读价格，按 70% 缓存读和 30% 新输入折算。输出 token 取声明上限与 `1024` 的较小值。
+3. [内联音频与客户端视频音轨](../interfaces/openai_upstream.md#responses_native_features)按可读时长预估。费用预占每秒 20 个输入 token，本地上下文估算每秒 10 个。函数和自定义工具的结构化结果逐段处理，内联音频只按音频估算，旁边的文字仍参与文本计数。只查看样本数和有限的容器元数据，无法估算时每段按 1000 token 回退并记录原因。最终按上游实际用量和现有价卡结算，不额外叠加音频倍率或视频读取费。持续推理不触发 Max 倍率。
+4. 费用分配：共享计价器按单位倍率估算基础费用，再乘以 `chat_cost_guard_estimate_multiplier`。单次上限按首选资金来源的倍率判断。预占按下表分配，实际扣费以[用量结算](#usage_settlement)为准。
 
 | Key 结算模式 | 预占顺序 |
 | --- | --- |

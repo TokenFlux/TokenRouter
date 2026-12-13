@@ -14,12 +14,10 @@ import (
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
-	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
@@ -95,7 +93,7 @@ func resolveOpenAIWSTurnModels(provider *gatewayprovider.ExecutionProvider, hook
 		)
 	}
 
-	effort := requeststate.ExtractRoutingReasoningEffort(payload, protocol.ProtocolResponsesWebSocket)
+	effort := hooks.UsageDecoder(false).RoutingEffort(payload)
 	upstreamModel := gatewayprovider.ExecutionModelPolicy(provider).WithEffort(effort).NormalizeOpenAI(
 		providercore.ResolveForwardMappedModelForEffort(gatewayprovider.ExecutionRecord(provider), routingModel, effort, provideradapter.ModelDefaults()),
 	)

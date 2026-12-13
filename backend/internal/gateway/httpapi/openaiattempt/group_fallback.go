@@ -83,6 +83,13 @@ func (b *responsesAttemptBridge) TryGroupFallback(cause error) (handled, retry b
 		gatewayhttp.DefaultOpenAIErrorOutput().StreamError(b.c, http.StatusForbidden, "permission_error", "fallback group does not allow this protocol", *b.streamStarted)
 		return true, false
 	}
+	// The destination may deny a mode the original group allowed. Reject
+	// before binding new funding or allowing the next provider to see the body.
+	if key.Group.OpenAIPersistentDisabled && requeststate.ResponsesFeatures(b.Context()).Persistent {
+		gatewayhttp.MarkOpsClientBusinessLimited(b.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)
+		gatewayhttp.DefaultOpenAIErrorOutput().StreamError(b.c, http.StatusForbidden, "permission_error", "Persistent reasoning is disabled for this group", false)
+		return true, false
+	}
 	ctx := requeststate.WithGroup(b.Context(), key.Group)
 	ctx = apikey.WithRuntimeAPIKey(ctx, key)
 	// Clear old-group sticky prefetch before consulting the destination,

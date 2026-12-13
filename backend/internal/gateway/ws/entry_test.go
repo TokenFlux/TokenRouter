@@ -34,6 +34,7 @@ type keyLimitEntry struct {
 	EntryPorts            // unused entry dependency stubs
 	t          *testing.T // current test assertion owner
 	mode       string     // fixture execution scenario label
+	denied     bool       // observed local policy rejection
 	// acquired counts successful reservations, and active tracks those still
 	// held until release. attempts and authorized distinguish provider execution
 	// from later-turn verification, while closed records selected client
@@ -534,4 +535,26 @@ func (p *codexCaptureEntry) Select(context.Context, string, string, string, map[
 		ReleaseFunc: func() {},
 		Target:      p.captureTarget,
 	}, EntryDecision{}, nil
+}
+
+// PolicyDenied records the denial before the synthetic socket closes.
+func (p *keyLimitEntry) PolicyDenied() {
+	p.denied = true
+}
+
+// TestEntryPersistentDenial covers the official Codex indicator and the
+// public API format. Both must close before the first reservation or dial.
+func TestEntryPersistentDenial(t *testing.T) {
+	for _, frame := range []string{
+		`{"type":"response.create","model":"gpt-6.3-astra","reasoning":{"effort":"disabled"}}`,
+		`{"type":"response.create","model":"gpt-6.3-astra","tools":[{"type":"clock"}],"reasoning":{"experimental":{"persistent":{"deadline":"24h"}}}}`,
+	} {
+		p := &keyLimitEntry{t: t}
+		in := EntryInput{Key: &EntryKey{ID: 1, Group: &EntryGroup{OpenAIPersistentDisabled: true}}, Codex: true}
+		RunEntry(t.Context(), p, in, nil, []byte(frame))
+		require.True(t, p.denied)
+		require.Equal(t, 1008, p.closed)
+		require.Zero(t, p.acquired)
+		require.Zero(t, p.attempts)
+	}
 }

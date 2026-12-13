@@ -28,6 +28,7 @@ function model(): MarketplaceModel {
     pricing: { pricing_mode: 'token' },
     protocols: ['openai_responses', 'openai_images_generations'],
     native_protocols: ['openai_responses'],
+    video_read_protocols: ['openai_responses'],
     attributes: {
       output_modalities: ['text', 'image'],
       input_modalities: ['text', 'image'],
@@ -94,7 +95,9 @@ describe('ModelAttributeDetails', () => {
       'true',
     )
     expect(panel().querySelectorAll('[data-modality^="output-"]')).toHaveLength(2)
+    expect(panel().querySelector('[data-capability="video_read"]')).not.toBeNull()
     await choose('openai_images_generations')
+    expect(panel().querySelector('[data-capability="video_read"]')).toBeNull()
     expect(panel().querySelector('[data-modality="output-text"]')?.getAttribute('data-state')).toBe(
       'unsupported',
     )

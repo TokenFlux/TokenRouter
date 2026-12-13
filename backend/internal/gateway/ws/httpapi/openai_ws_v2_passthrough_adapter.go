@@ -184,6 +184,7 @@ func (s *OpenAIWebSocketExecutor) proxyResponsesWebSocketV2Passthrough(
 		}
 	}
 	isCodexCLI := upstreamopenai.IsCodexOfficialClientByHeaders(c.GetHeader("User-Agent"), c.GetHeader("originator")) || (s.Options != nil && s.Requests.Options.ForceCLI)
+	port.RequestUsageDecoder = hooks.UsageDecoder(isCodexCLI)
 	runtime := gatewayws.PassthroughSession{Parameters: func() gatewayws.Parameters {
 		if s.Runtime != nil {
 			return s.Runtime.Snapshot()

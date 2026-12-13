@@ -108,9 +108,11 @@ var (
 		"stream_error_event",
 	}
 
-	// allSection55Scenarios enumerates all 33 canonical wire scenario slugs
+	// allSection55Scenarios enumerates the 33 baseline slugs and two Responses media scenarios
 	// defined in section 5.5 of protocol-conversion-ir-refactor.md.
 	allSection55Scenarios = []string{
+		"astra_audio",
+		"astra_replay",
 		"text_basic",
 		"text_unicode_split",
 		"system_roles",
@@ -784,13 +786,13 @@ func TestWireBatch05eScenarioCoverageAndReplay(t *testing.T) {
 	assertBatch05eEmptyResponseContracts(t, corpus)
 }
 
-// TestWireSection55ScenarioCatalogComplete asserts that all 33 canonical
-// scenarios from section 5.5 of protocol-conversion-ir-refactor.md are present
+// TestWireSection55ScenarioCatalogComplete asserts that all baseline and native
+// Responses media scenarios are present
 // on disk under testdata/wire/ with no missing or unrecognized scenario slugs.
 // Every scenario must supply both client request and SSE stream fixtures, and
 // all non-fault scenarios must also supply buffered response fixtures.
 func TestWireSection55ScenarioCatalogComplete(t *testing.T) {
-	require.Len(t, allSection55Scenarios, 33, "section 5.5 defines exactly 33 canonical scenario slugs")
+	require.Len(t, allSection55Scenarios, 35, "33 baseline scenarios and two Responses extensions")
 
 	wantSet := make(map[string]bool, len(allSection55Scenarios))
 	for _, slug := range allSection55Scenarios {
@@ -833,7 +835,7 @@ func TestWireSection55ScenarioCatalogComplete(t *testing.T) {
 
 	wantSorted := slices.Clone(allSection55Scenarios)
 	slices.Sort(wantSorted)
-	require.Equal(t, wantSorted, gotSorted, "on-disk testdata/wire/ scenario set must match all 33 section 5.5 scenarios")
+	require.Equal(t, wantSorted, gotSorted, "on-disk testdata/wire/ scenario set must match all registered scenarios")
 
 	for _, slug := range allSection55Scenarios {
 		kinds := byScenarioKind[slug]

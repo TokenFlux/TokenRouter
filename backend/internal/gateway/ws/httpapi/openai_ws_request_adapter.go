@@ -11,7 +11,6 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
@@ -87,7 +86,7 @@ func (p *wsRequestAdapter) Mutate(current []byte, path, value string) ([]byte, e
 // policy rewriting. Missing or unrecognized effort returns nil and explicit
 // none remains a value; the model parameter is unused by this extraction.
 func (p *wsRequestAdapter) RequestedEffort(body []byte, model string) *string {
-	return requeststate.CanonicalRequestedReasoningEffort(body)
+	return p.RequestedReasoningEffort(body)
 }
 
 // ClassifyPrevious labels a continuation ID using the shared OpenAI protocol

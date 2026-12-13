@@ -53,7 +53,7 @@ type OpenAIResponseOptions struct {
 	StreamDataIntervalTimeout int
 	// OpenAIFirstOutputTimeoutSeconds enables the native first-output budget.
 	// OpenAIHighEffortFirstOutputTimeoutSeconds replaces that positive base for
-	// high, xhigh or max when its own value is positive; it cannot enable a
+	// high, xhigh, max or persistent when its own value is positive; it cannot enable a
 	// disabled base budget. Both values are configured whole seconds.
 	// OpenAIFirstOutputTimeoutSeconds: base first-output timeout seconds.
 	// OpenAIHighEffortFirstOutputTimeoutSeconds: high-effort override timeout seconds.

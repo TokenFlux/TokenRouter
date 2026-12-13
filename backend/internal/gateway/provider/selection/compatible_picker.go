@@ -534,7 +534,7 @@ func (s *Compatible) selectProviderWithSchedulerForRouting(
 				return
 			}
 		}
-		if err != nil {
+		if err != nil && (!requeststate.ResponsesFeatures(ctx).Native() || errors.Is(err, schedulercore.ErrNoAvailableProviders)) {
 			if local := capabilities.failure(); local != nil {
 				err = local
 			}

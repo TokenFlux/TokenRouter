@@ -121,6 +121,20 @@ func (h *OpenAITextHandler) ChatCompletions(c *gin.Context) {
 		writeClientGroupFallbackError(c, err, h.errorResponse)
 		return
 	}
+	// Responses-shaped Cursor requests enter here before conversion. Enforce
+	// the same file boundary and reject controls a Chat response cannot express.
+	if gjson.GetBytes(body, "input").Exists() {
+		if status, kind, message := bindResponsesFeatures(c, apiKey, body, false); status != 0 {
+			h.backend.PolicyDenied(c)
+			h.errorResponse(c, status, kind, message)
+			return
+		}
+		if requeststate.ResponsesFeatures(c.Request.Context()).Native() {
+			h.backend.PolicyDenied(c)
+			h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Use /v1/responses for native Responses features")
+			return
+		}
+	}
 	if cappedBody, changed, policyErr := h.backend.Reasoning(c, apiKey, body); policyErr != nil {
 		h.backend.PolicyDenied(c)
 		h.errorResponse(c, http.StatusForbidden, "permission_error", policyErr.Error())

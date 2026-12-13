@@ -110,6 +110,7 @@ Claude Code 官方客户端形态准入在分组与提供商两层共用五类�
 
 ## 推理与 Header
 
+- [持续推理](../interfaces/openai_upstream.md#responses_native_features)由分组独立授权，不参与固定档位排序或组合模型映射。
 - Reasoning effort：分组可设置最大 reasoning effort 和 effort 映射，由平台适配器转为 Anthropic thinking、OpenAI reasoning 或 Qoder、Gemini 原生字段。手动关闭、平台不支持和管理员上限三者优先级固定；无效字符串保持默认值或被拒绝，不会静默提高推理强度。
 - 档位快照：HTTP 在策略改写点记录客户端档位并固化请求策略快照；WS 共用报文规则和用量解码器，每轮区分客户端原始档位与最终发给上游的档位。桥接补出的默认档位不算客户端请求；任何阶段不从模型名后缀推断档位；提供商组合映射消费策略后的有效档位，见[提供商组合映射](routing_and_billing.md#provider_effort_model_mapping)；异步完成只读取固化值。
 - Fast / Ultra Fast 判定：分组和 Key 两层规则统一由 `gateway/tierpolicy.Resolve` 执行，HTTP 报文、WS 帧和模型广场报价共用结果。分组 `force_off` 或分组禁用档位的 `block` / `filter` 立即结束（不执行后续 Key 开启时的查价）；分组 `downgrade` 降级为 `priority` 或 Key 强制开启产生的新档位均须经过分组允许档位检查，详见 [Fast 与 Ultra Fast 策略](../interfaces/openai_upstream.md#openai_fast_policy)。协议拒绝、HTTP/SSE 错误和 WS 错误帧由各协议适配层输出。

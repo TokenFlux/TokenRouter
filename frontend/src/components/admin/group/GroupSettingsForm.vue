@@ -629,6 +629,13 @@
         </Collapse>
       </SettingsSection>
       <SettingsSection :title="t('admin.groups.settings.reasoning')">
+        <SettingToggleRow
+          :id="`${idPrefix}-openai-persistent`"
+          v-model="form.openai_persistent_enabled"
+          :label="t('admin.groups.form.openaiPersistent')"
+          :hint="t('admin.groups.form.openaiPersistentHint')"
+          setting="openai_persistent_enabled"
+        />
         <ReasoningEffortPolicyFields
           ref="reasoningRef"
           data-group-field="reasoning"

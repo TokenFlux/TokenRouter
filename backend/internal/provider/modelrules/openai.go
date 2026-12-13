@@ -13,6 +13,13 @@ import (
 // OpenAI account route. Native first-party Chat selection uses the exact model
 // restriction for ordinary function tools on GPT-6.2.
 
+// SupportsAstraTools reports explicit support for the Responses clock and
+// client video tools on a final model identity. Public aliases are resolved
+// before this check. Unknown relay identities have no advertised capability.
+func (t Target) SupportsAstraTools() bool {
+	return t.Platform == "openai" && normalize(t.Model) == "gpt-6.3-astra"
+}
+
 // applyOpenAIEncoding selects payload controls for the final OpenAI author identity.
 func (r *Resolution) applyOpenAIEncoding(model string, patch *modelcatalog.Attributes, conditions modelcatalog.ParameterConditions) {
 	t := r.Target

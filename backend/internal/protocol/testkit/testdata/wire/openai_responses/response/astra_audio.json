@@ -1,0 +1,33 @@
+{
+  "id": "resp_astra_audio",
+  "object": "response",
+  "created_at": 1760000000,
+  "status": "completed",
+  "model": "gpt-6.3-astra",
+  "output": [
+    {
+      "id": "msg_astra_audio_out",
+      "type": "message",
+      "status": "completed",
+      "role": "assistant",
+      "content": [
+        {
+          "type": "output_text",
+          "annotations": [],
+          "text": "The audio is nearly silent."
+        }
+      ]
+    }
+  ],
+  "usage": {
+    "input_tokens": 312,
+    "output_tokens": 28,
+    "total_tokens": 340,
+    "input_tokens_details": {
+      "cached_tokens": 0
+    },
+    "output_tokens_details": {
+      "reasoning_tokens": 0
+    }
+  }
+}

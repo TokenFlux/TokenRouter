@@ -42,7 +42,8 @@ type EntryKey struct {
 // EntryGroup supplies the group policy values inherited by per-turn execution
 // hooks.
 type EntryGroup struct {
-	Platform string // group compatible request platform
+	OpenAIPersistentDisabled bool   // deny persistent reasoning
+	Platform                 string // group compatible request platform
 	// MaxReasoningEffort, MaxReasoningEffortOverLimit, and ReasoningEffortMappings
 	// define inherited reasoning policy. These values are passed together to each
 	// selected attempt's normalization hooks.
@@ -145,6 +146,7 @@ type EntryCyberSnapshot struct {
 // EntryHooks supplies the callback sequence used by one selected provider
 // attempt.
 type EntryHooks struct {
+	Decoder RequestUsageDecoder // connection-scoped continuation and reasoning state
 	// ContextForTurn shares one logical request's telemetry capture across
 	// retries. The turn number is local to this selected provider attempt.
 	ContextForTurn func(int) context.Context // logical turn context resolver

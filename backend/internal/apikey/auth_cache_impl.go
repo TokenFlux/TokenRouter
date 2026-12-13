@@ -37,7 +37,7 @@ import (
 // KeyApiKeyAuthSnapshotVersion identifies the serialized fields accepted by
 // positive-cache reconstruction, requiring older snapshots to reload
 // authentication data.
-const KeyApiKeyAuthSnapshotVersion = 53
+const KeyApiKeyAuthSnapshotVersion = 54
 
 // KeyApiKeyAuthCacheConfig stores captured local, shared and negative cache
 // lifetime choices.
@@ -809,6 +809,7 @@ func KeyAuthGroupSnapshotFromGroup(group *routing.Group) *APIKeyAuthGroupSnapsho
 		DefaultMappedModel:              group.DefaultMappedModel,
 		ModelsListConfig:                cloneModelsList(group.ModelsListConfig),
 		RPMLimit:                        group.RPMLimit,
+		OpenAIPersistentDisabled:        group.OpenAIPersistentDisabled,
 		MaxReasoningEffort:              group.MaxReasoningEffort,
 		MaxReasoningEffortOverLimit:     group.MaxReasoningEffortOverLimit,
 		ReasoningEffortMappings:         slices.Clone(group.ReasoningEffortMappings),
@@ -860,6 +861,7 @@ func KeyGroupFromAuthSnapshot(snapshot *APIKeyAuthGroupSnapshot) *routing.Group 
 		DefaultMappedModel:              snapshot.DefaultMappedModel,
 		ModelsListConfig:                cloneModelsList(snapshot.ModelsListConfig),
 		RPMLimit:                        snapshot.RPMLimit,
+		OpenAIPersistentDisabled:        snapshot.OpenAIPersistentDisabled,
 		MaxReasoningEffort:              snapshot.MaxReasoningEffort,
 		MaxReasoningEffortOverLimit:     snapshot.MaxReasoningEffortOverLimit,
 		ReasoningEffortMappings:         slices.Clone(snapshot.ReasoningEffortMappings),

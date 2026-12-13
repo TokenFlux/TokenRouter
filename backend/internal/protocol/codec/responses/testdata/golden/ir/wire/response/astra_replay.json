@@ -1,0 +1,21 @@
+{
+  "id": "resp_astra_replay",
+  "model": "gpt-6.3-astra",
+  "created_at": 1760000000,
+  "parts": [
+    {
+      "kind": "text",
+      "id": "msg_astra_replay_out",
+      "text": "The clip ended early."
+    }
+  ],
+  "finish": {
+    "reason": "other"
+  },
+  "usage": {
+    "input": 312,
+    "cache_read": 0,
+    "cache_write": 0,
+    "output": 28
+  }
+}

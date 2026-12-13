@@ -249,3 +249,30 @@ func TestApplyOpenAIReasoningEffortPolicyForModel_GeminiOutOfBandModel(t *testin
 	require.True(t, changed)
 	require.Equal(t, "low", gjson.GetBytes(got, "generationConfig.thinkingConfig.thinkingLevel").String())
 }
+
+// TestPersistentEffortTransitions simulates Codex pinning the initial effort
+// while selecting new modes through input updates. Only the active fixed
+// effort can be capped, and disabled alone has no reporting label.
+func TestPersistentEffortTransitions(t *testing.T) {
+	body := []byte(`{"reasoning":{"effort":"max"},"input":[{"type":"configuration_update","reasoning":{"effort":"disabled"}}]}`)
+	out, changed, err := ApplyOpenAIReasoningEffortPolicy(body, "low", nil, "deny")
+	require.NoError(t, err)
+	require.False(t, changed)
+	require.Equal(t, body, out)
+	require.Nil(t, ResponsesEffort(out, false))
+	withClock := []byte(`{"reasoning":{"effort":"max"},"tools":[{"type":"namespace","name":"clock","tools":[{"type":"function","name":"sleep"}]}],"input":[{"type":"configuration_update","reasoning":{"effort":"disabled"}}]}`)
+	unchanged, changedClock, clockErr := ApplyOpenAIReasoningEffortPolicy(withClock, "low", nil, "deny")
+	require.NoError(t, clockErr)
+	require.False(t, changedClock)
+	require.Equal(t, withClock, unchanged)
+	require.Equal(t, "persistent", *RequestedResponsesEffort(body, true))
+	require.Equal(t, "persistent", *ResponsesEffort(out, true))
+	back := []byte(`{"reasoning":{"effort":"disabled"},"input":[{"type":"configuration_update","reasoning":{"effort":"disabled"}},{"type":"configuration_update","reasoning":{"effort":"high"}}]}`)
+	out, changed, err = ApplyOpenAIReasoningEffortPolicy(back, "low", nil, "downgrade")
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Equal(t, "high", *RequestedResponsesEffort(back, true))
+	require.Equal(t, "low", *ResponsesEffort(out, true))
+	require.Equal(t, "disabled", gjson.GetBytes(out, "input.0.reasoning.effort").String())
+	require.Equal(t, "disabled", gjson.GetBytes(out, "reasoning.effort").String())
+}

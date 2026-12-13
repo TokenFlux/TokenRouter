@@ -127,6 +127,7 @@ func groupEntityToKeyView(g *dbent.Group) *routing.Group {
 		ModelsListConfig:                g.ModelsListConfig,
 		AvailabilityProbeConfig:         g.AvailabilityProbeConfig,
 		RPMLimit:                        g.RpmLimit,
+		OpenAIPersistentDisabled:        !g.OpenaiPersistentEnabled,
 		MaxReasoningEffort:              g.MaxReasoningEffort,
 		MaxReasoningEffortOverLimit:     g.MaxReasoningEffortOverLimit,
 		ReasoningEffortMappings:         g.ReasoningEffortMappings,

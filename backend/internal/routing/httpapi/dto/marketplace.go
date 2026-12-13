@@ -160,6 +160,7 @@ type ModelMarketplaceTimePricingPeriod struct {
 // ModelMarketplaceModel combines a requestable ID with display attributes and
 // a public quote.
 type ModelMarketplaceModel struct {
+	VideoReadProtocols []protocol.ProtocolID `json:"video_read_protocols,omitempty"` // client video tool entries
 	// ProtocolAttributes exposes display ranges keyed by requestable client protocol.
 	// Missing data leaves protocol labels available while their attributes remain unknown.
 	ProtocolAttributes map[protocol.ProtocolID]modelcatalog.Presentation `json:"protocol_attributes,omitempty"`
@@ -309,6 +310,7 @@ func ModelMarketplaceGroupsFromRouting(groups []routing.ModelMarketplaceGroup) [
 				Pricing:            modelMarketplacePricingFromRouting(model.Pricing),
 				InputModalities:    model.InputModalities,
 				Attributes:         model.Attributes,
+				VideoReadProtocols: model.VideoReadProtocols,
 				ProtocolAttributes: model.ProtocolAttributes,
 				OutputModalities:   model.OutputModalities,
 				Protocols:          model.Protocols,

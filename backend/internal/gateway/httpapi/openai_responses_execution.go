@@ -72,6 +72,12 @@ func (s *OpenAIResponsesExecutor) Forward(ctx context.Context, c *gin.Context, p
 	if routeErr != nil {
 		return nil, routeErr
 	}
+	if requeststate.ResponsesFeatures(ctx).Native() {
+		if err := gatewayprovider.CheckResponsesFeatures(ctx, provider, requeststate.NewOpenAIRequestView(body).Model); err != nil {
+			WriteOpenAIModelAttributeError(c, err, c.Writer.Written())
+			return nil, err
+		}
+	}
 	profile := openAIForwardProfile(provider)
 	attemptPrepStart := time.Now()
 	prepared, err := openaiexecution.PreparePrelude(ctx, body, profile, openAIForwardPreludeAdapter{s: s, c: c, provider: provider, ctx: ctx})
@@ -206,7 +212,7 @@ func (s *OpenAIResponsesExecutor) Forward(ctx context.Context, c *gin.Context, p
 	}
 	SetOpsUpstreamModel(c, upstreamModel)
 
-	reasoningEffort := requeststate.ExtractOpenAIReasoningEffortFromBody(body)
+	reasoningEffort := requeststate.ResponsesEffort(body, isCodexCLI)
 	// The mapped model guides enabled-thinking display effort after request
 	// transformation; this usage fallback does not add another outgoing reasoning control.
 	reasoningEffort = gatewayprovider.ApplyThinkingEnabledFallback(reasoningEffort, body, reqModel)

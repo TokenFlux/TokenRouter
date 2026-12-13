@@ -7,6 +7,6 @@
     "@anthropic-ai/claude-code": "2.1.333",
     "@deepseek-ai/dsh": "0.2.2-rc.5",
     "@earendil-works/pi-coding-agent": "1.7.0",
-    "@openai/codex": "0.172.0"
+    "@openai/codex": "0.177.4"
   }
 }

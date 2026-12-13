@@ -235,8 +235,9 @@ type APIKeyAuthGroupSnapshot struct {
 	// configured default mapped model.
 	DefaultMappedModel string `json:"default_mapped_model,omitempty"`
 	// copied model-list display configuration.
-	ModelsListConfig GroupModelsListConfig `json:"models_list_config,omitempty"`
-	RPMLimit         int                   `json:"rpm_limit"` // group requests per minute
+	ModelsListConfig         GroupModelsListConfig `json:"models_list_config,omitempty"`
+	RPMLimit                 int                   `json:"rpm_limit"`                            // group requests per minute
+	OpenAIPersistentDisabled bool                  `json:"openai_persistent_disabled,omitempty"` // persistent reasoning policy denial
 	// MaxReasoningEffort, MaxReasoningEffortOverLimit and ReasoningEffortMappings
 	// combine requested-effort rewrites with a cap and its action. The gateway
 	// resolves model-specific mappings before comparing the effective cap.

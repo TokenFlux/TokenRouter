@@ -442,3 +442,20 @@ func TestChatCostGuardFailoverShrinkReleasesDroppedBuckets(t *testing.T) {
 	handle.Release(ctx)
 	require.Zero(t, store.holds["s:99"]["req-failover"])
 }
+
+// TestAudioAdmissionDuration compares PCM clips of different lengths and a
+// video soundtrack. Each identified clip replaces exactly one generic blob
+// allowance while unknown compressed data keeps that allowance.
+func TestAudioAdmissionDuration(t *testing.T) {
+	estimate := func(minutes int) int {
+		// Mono 16-bit samples encode to four base64 bytes for every three input bytes.
+		data := strings.Repeat("A", minutes*16000*2*60/3*4)
+		body := []byte(`{"input":[{"role":"user","content":[{"type":"input_audio","audio_url":"data:audio/pcm;base64,` + data + `","format":{"type":"audio/pcm","sample_rate":16000}}]}]}`)
+		n, _ := EstimateBodyTokens(body)
+		return n
+	}
+	require.Equal(t, 10800, estimate(10)-estimate(1))
+	raw := []byte(`{"input":[{"type":"video_read_call_output","output":{"audio":{"audio_url":"data:audio/wav;base64,AA=="}}}]}`)
+	n, _ := EstimateBodyTokens(raw)
+	require.InDelta(t, 1000, n, 50)
+}

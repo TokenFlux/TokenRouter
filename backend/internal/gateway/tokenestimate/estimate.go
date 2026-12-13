@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"strings"
 
+	"github.com/tidwall/gjson"
 	"github.com/tiktoken-go/tokenizer"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -29,7 +31,8 @@ import (
 // stripping wire model fields before decoding.
 //
 // These totals are estimates of request content, including metadata such as
-// roles and call identifiers. Image URLs contribute text; a data URL
+// roles and call identifiers. Audio contributes context tokens according to
+// duration, independently of the chargeable token estimate. Image URLs contribute text; a data URL
 // contributes its header before the comma instead of its encoded payload.
 // Instructions and structured item text are trimmed, while a plain string input
 // is counted as decoded. Model-prefix rules choose between two encodings, with
@@ -431,6 +434,7 @@ func EstimateCountingPayload(p CountingPayload) (int, error) {
 		return 0, err
 	}
 	total += inputTokens
+	total += audioContextTokens(p.Input)
 
 	for _, tool := range p.Tools {
 		compacted, err := compactCountingJSONString(tool)
@@ -491,7 +495,8 @@ func estimateCountingInputValue(codec tokenizer.Codec, raw jsontext.Value) (int,
 
 // estimateCountingInputItems sums fixed item framing overheads with recognized
 // metadata and content fields across decoded wireCountingInputItem records.
-// Non-string tool outputs contribute their raw JSON representation, while JSON
+// Client video output uses frame and audio estimates. Other structured tool
+// outputs contribute compact JSON after removing inline audio parts, while JSON
 // or tokenizer errors terminate estimation immediately.
 func estimateCountingInputItems(codec tokenizer.Codec, items []wireCountingInputItem) (int, error) {
 	total := 0
@@ -525,7 +530,22 @@ func estimateCountingInputItems(codec tokenizer.Codec, items []wireCountingInput
 		if err := countText(item.Arguments); err != nil {
 			return 0, err
 		}
-		outputText, err := decodeCountingItemOutputText(item.Output)
+		// Client video results carry frame data URLs and an optional audio
+		// track. Count frame allowances here and the soundtrack once per input.
+		if item.Type == "video_read_call_output" && wirejson.ParseView(item.Output).IsObject() {
+			// Each frame uses the generic inline media estimate until precise
+			// image-token observations are available in the upstream usage.
+			total += int(wirejson.ParseView(item.Output).Get("frames.#").Int()) * protocolopenai.InlineMediaTokens
+			continue
+		}
+		// Audio in a tool result contributes duration tokens through VisitAudio.
+		// Exclude those blocks from text tokenization while retaining the other
+		// blocks in the same order, including caller-defined output objects.
+		output := item.Output
+		if item.Type == "function_call_output" || item.Type == "custom_tool_call_output" {
+			output = withoutToolAudio(output)
+		}
+		outputText, err := decodeCountingItemOutputText(output)
 		if err != nil {
 			return 0, err
 		}
@@ -589,6 +609,36 @@ func estimateCountingInputItems(codec tokenizer.Codec, items []wireCountingInput
 	}
 
 	return total, nil
+}
+
+// withoutToolAudio excludes inline audio parts from a structured tool result.
+// Only top-level array members are content blocks. The caller supplies validated
+// JSON and retains the original output for the separate duration pass.
+func withoutToolAudio(raw jsontext.Value) jsontext.Value {
+	if !bytes.Contains(raw, []byte("input_audio")) && !bytes.Contains(raw, []byte(`\u`)) {
+		return raw
+	}
+	parts := wirejson.ParseView(raw)
+	if !parts.IsArray() {
+		return raw
+	}
+	var out jsontext.Value
+	parts.ForEach(func(_, part gjson.Result) bool {
+		if part.Get("type").String() == "input_audio" {
+			return true
+		}
+		if len(out) == 0 {
+			out = append(out, '[')
+		} else {
+			out = append(out, ',')
+		}
+		out = append(out, part.Raw...)
+		return true
+	})
+	if len(out) == 0 {
+		return nil
+	}
+	return append(out, ']')
 }
 
 // decodeCountingItemOutputText extracts string tool output or retains non-null
@@ -736,6 +786,15 @@ func Responses(req Request) (int, error) {
 // trimmed by its own counting helper; the representation therefore determines
 // both framing overhead and the whitespace counted.
 func estimateOpenAIInputTokensForInput(codec tokenizer.Codec, raw json.RawMessage) (int, error) {
+	// The legacy item view stores output as text. Media payloads need the
+	// raw counter so client video frames never become base64 text tokens.
+	if bytes.Contains(raw, []byte("video_read_call_output")) || bytes.Contains(raw, []byte("input_audio")) || bytes.Contains(raw, []byte(`\u`)) {
+		n, err := estimateCountingInputValue(codec, raw)
+		if err != nil {
+			return 0, err
+		}
+		return n + audioContextTokens(raw), nil
+	}
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return 0, nil
 	}
@@ -918,4 +977,24 @@ func EncodingForModel(model string) tokenizer.Encoding {
 	default:
 		return tokenizer.O200kBase
 	}
+}
+
+// audioContextTokens estimates recorded media in a raw Responses input array.
+// The context rate is independent of the billing rate. Missing metadata uses
+// the shared clip allowance without exposing any audio content to logs.
+func audioContextTokens(input []byte) int {
+	if !bytes.Contains(input, []byte("audio")) && !bytes.Contains(input, []byte(`\u`)) {
+		return 0
+	}
+	total := 0
+	protocolopenai.VisitAudio(wirejson.ParseView(input), func(_ int, clip protocolopenai.InlineAudio) {
+		count, reason := clip.Tokens(protocolopenai.ContextAudioRate)
+		if reason != "" {
+			// A local count remains useful for an unrecognized container when the
+			// remote counting endpoint is unavailable. Record only the fallback category.
+			slog.Debug("audio context estimate fallback", "reason", reason)
+		}
+		total += count
+	})
+	return total
 }

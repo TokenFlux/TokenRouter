@@ -152,6 +152,9 @@ type CreateGroupInput struct {
 	// group. Runtime admission disables this group counter for nonpositive values
 	// and prefers a configured user-group override.
 	RPMLimit int // group requests per minute
+	// OpenAIPersistentEnabled defaults to true on creation. Updates retain the
+	// saved permission when the field is omitted.
+	OpenAIPersistentEnabled *bool
 	// MaxReasoningEffort is normalized using the shared effort vocabulary during
 	// creation. A blank value leaves the group without an effort cap.
 	MaxReasoningEffort string // maximum requested reasoning effort
@@ -329,6 +332,9 @@ type UpdateGroupInput struct {
 	// nonpositive value disables that default counter; user-group overrides and
 	// total-user RPM admission remain separate checks.
 	RPMLimit *int // group requests per minute
+	// OpenAIPersistentEnabled defaults to true on creation. Updates retain the
+	// saved permission when the field is omitted.
+	OpenAIPersistentEnabled *bool
 	// MaxReasoningEffort retains the saved cap when nil. A supplied empty string
 	// clears it, and nonempty values use shared effort normalization.
 	MaxReasoningEffort *string // maximum requested reasoning effort

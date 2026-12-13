@@ -211,6 +211,8 @@ export interface AdminGroup extends Group {
   // Configured in administrator forms and returned by administrative group endpoints for
   // policy editing.
   force_openai_fast?: boolean // Fast-mode compatibility switch.
+  // Independent Persistent permission for this group.
+  openai_persistent_enabled?: boolean // Independent reasoning mode permission.
   openai_fast_policy?: GroupOpenAIFastPolicy // Group acceleration policy.
   openai_fast_allowed_tiers?: GroupOpenAIFastTier[] // Permitted OpenAI accelerated tiers.
   openai_fast_disallowed_action?: GroupOpenAIFastDisallowedAction // Disallowed accelerated tier action.
@@ -272,6 +274,8 @@ export interface CreateGroupRequest {
   session_isolation_enabled?: boolean // Group session isolation.
 
   force_openai_fast?: boolean // Fast-mode compatibility switch.
+  // Omitting this permission allows Persistent on a newly created group, independently of its fixed effort ceiling.
+  openai_persistent_enabled?: boolean // Independent reasoning mode permission.
   openai_fast_policy?: GroupOpenAIFastPolicy // Group acceleration policy.
   openai_fast_allowed_tiers?: GroupOpenAIFastTier[] // Permitted OpenAI accelerated tiers.
   openai_fast_disallowed_action?: GroupOpenAIFastDisallowedAction // Disallowed accelerated tier action.
@@ -331,6 +335,8 @@ export interface UpdateGroupRequest {
   status?: 'active' | 'inactive' // Current lifecycle state.
 
   force_openai_fast?: boolean // Fast-mode compatibility switch.
+  // Omitting this field preserves the saved permission, including an explicit denial of Persistent.
+  openai_persistent_enabled?: boolean // Independent reasoning mode permission.
   openai_fast_policy?: GroupOpenAIFastPolicy // Group acceleration policy.
   openai_fast_allowed_tiers?: GroupOpenAIFastTier[] // Permitted OpenAI accelerated tiers.
   openai_fast_disallowed_action?: GroupOpenAIFastDisallowedAction // Disallowed accelerated tier action.

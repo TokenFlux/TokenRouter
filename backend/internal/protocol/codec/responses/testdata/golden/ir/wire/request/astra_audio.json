@@ -1,0 +1,35 @@
+{
+  "model": "gpt-6.3-astra",
+  "messages": [
+    {
+      "role": "user",
+      "parts": [
+        {
+          "kind": "media",
+          "media": {
+            "type": "audio",
+            "mime": "audio/pcm",
+            "source": "base64",
+            "data": "AAABAA=="
+          },
+          "extra": {
+            "origin": "openai_responses",
+            "members": {
+              "format": {
+                "type": "audio/pcm",
+                "sample_rate": 16000
+              },
+              "prompt_cache_breakpoint": {
+                "mode": "explicit"
+              }
+            }
+          }
+        },
+        {
+          "kind": "text",
+          "text": "Describe this clip."
+        }
+      ]
+    }
+  ]
+}

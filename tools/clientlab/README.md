@@ -4,7 +4,7 @@ These pinned CLI coding agents connect to the in-process TokenRouter gateway acr
 
 Pinned packages in `package.json`:
 
-- `@openai/codex` `0.172.0` (OpenAI Responses client)
+- `@openai/codex` `0.177.4` (OpenAI Responses client)
 - `@anthropic-ai/claude-code` `2.1.333` (Anthropic Messages client, tested in `--bare` and default modes)
 - `@earendil-works/pi-coding-agent` `1.7.0` (`openai-completions`, `openai-responses`, `anthropic-messages`, and `google-generative-ai` modes)
 - `@deepseek-ai/dsh` `0.2.2-rc.5` (DeepSeek Harness, Anthropic Messages client via `llm-deepseek`)

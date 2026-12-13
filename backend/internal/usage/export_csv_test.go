@@ -241,3 +241,9 @@ func TestUsageExportCSVWriterAdminColumnsAndDetailedTiming(t *testing.T) {
 	require.Equal(t, "手动提供商测试", second[34])
 	require.Equal(t, "unknown", second[35])
 }
+
+// TestPersistentCSVLabel checks the value shared by personal and administrator
+// exports. Requested and accepted Persistent settings render as one readable label.
+func TestPersistentCSVLabel(t *testing.T) {
+	require.Equal(t, "Persistent", formatReasoningEffortMapping(new("persistent"), new("persistent")))
+}

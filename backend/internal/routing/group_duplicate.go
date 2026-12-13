@@ -176,6 +176,7 @@ func CloneGroupForDuplicate(source *Group, operationID string) *Group {
 		// editing either group's count.
 		AvailabilityProbeConfig:     source.AvailabilityProbeConfig,
 		RPMLimit:                    source.RPMLimit,
+		OpenAIPersistentDisabled:    source.OpenAIPersistentDisabled,
 		MaxReasoningEffort:          source.MaxReasoningEffort,
 		MaxReasoningEffortOverLimit: source.MaxReasoningEffortOverLimit,
 		ReasoningEffortMappings:     append([]ReasoningEffortMapping(nil), source.ReasoningEffortMappings...),

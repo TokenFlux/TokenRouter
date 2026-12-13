@@ -173,7 +173,7 @@ func TestViewPlatformRulesDoNotInferFutureModels(t *testing.T) {
 	require.NoError(t, err)
 	catalog, err := modelcatalog.Parse(body)
 	require.NoError(t, err)
-	require.Equal(t, "0b4912a578f53bdafb9f4c7ac27d75f10e97e8a359a4ae8f4bcfccf545f9a49f", catalog.Version)
+	require.Equal(t, "abe5847269329231c65dd9eeca7e6d4eb059830cb8e7d61e70ded591bd13b59c", catalog.Version)
 	for _, target := range []Target{
 		{Platform: "openai", Model: "gpt-6.8-sol"},
 		{Platform: "grok", Model: "grok-latest"},

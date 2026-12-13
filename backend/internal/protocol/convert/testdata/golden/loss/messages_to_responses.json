@@ -1317,6 +1317,26 @@
       ]
     },
     {
+      "fixture": "wire/openai_responses/stream/astra_audio.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/stream/astra_replay.sse",
+      "kind": "stream",
+      "losses": [
+        {
+          "kind": "id_rewritten",
+          "path": "parts[0].id"
+        }
+      ]
+    },
+    {
       "fixture": "wire/openai_responses/stream/document_input.sse",
       "kind": "stream",
       "losses": [

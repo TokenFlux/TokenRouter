@@ -541,3 +541,40 @@ func TestGemini_EstimatesWrappedAndDirectPayloads(t *testing.T) {
 	_, err = Gemini([]byte(`{`), "gpt-5.4")
 	require.Error(t, err)
 }
+
+// TestAudioContextDuration compares one and two minutes of 16 kHz PCM.
+// Local context counting must use ten tokens per second independently of admission pricing.
+func TestAudioContextDuration(t *testing.T) {
+	estimate := func(minutes int) int {
+		// Two bytes per sample expand to four base64 characters per three bytes.
+		data := strings.Repeat("A", minutes*16000*2*60/3*4)
+		n, err := ResponsesBytes([]byte(`{"model":"gpt-6.3-astra","input":[{"role":"user","content":[{"type":"input_audio","audio_url":"data:audio/pcm;base64,` + data + `","format":{"type":"audio/pcm","sample_rate":16000}}]}]}`))
+		require.NoError(t, err)
+		return n
+	}
+	require.Equal(t, 600, estimate(2)-estimate(1))
+}
+
+// TestAudioInToolResults compares one-second clips in user input and structured
+// tool output. The encoded samples must never be counted as tokenizer text,
+// and adjacent textual results must still contribute to the count.
+func TestAudioInToolResults(t *testing.T) {
+	// Mono PCM at 8000 Hz uses 16000 bytes per second.
+	data := strings.Repeat("abcd", 5333) + "AA=="
+	audio := `{"type":"input_audio","format":{"type":"audio/pcm","sample_rate":8000},"audio_url":"data:audio/pcm;base64,` + data + `"}`
+	userCount, err := ResponsesBytes([]byte(`{"model":"gpt-6.3-astra","input":[{"role":"user","content":[` + audio + `]}]}`))
+	require.NoError(t, err)
+	for _, kind := range []string{"function_call_output", "custom_tool_call_output"} {
+		count := func(parts string) int {
+			n, err := ResponsesBytes([]byte(`{"model":"gpt-6.3-astra","input":[{"type":"` + kind + `","call_id":"call_one","output":[` + parts + `]}]}`))
+			require.NoError(t, err)
+			return n
+		}
+		one := count(audio)
+		// The call ID and item type have different framing from a user message.
+		// Allow that small variation while detecting tokenized base64 payloads.
+		require.InDelta(t, userCount, one, 8)
+		require.Equal(t, 10, count(audio+","+audio)-one)
+		require.Greater(t, count(audio+`,{"type":"input_text","text":"Includes narration."}`), one)
+	}
+}

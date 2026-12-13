@@ -17,6 +17,7 @@ import (
 // OpenAIIngressHooks carries HTTP-adapter turn policy, logical request context,
 // and lifecycle callbacks.
 type OpenAIIngressHooks struct {
+	Decoder RequestUsageDecoder // connection-scoped continuation and reasoning state
 	// ContextForTurn optionally attaches the logical turn's telemetry and model
 	// attributes to execution. Entry supplies it so provider retries share one
 	// child request identity.
@@ -59,4 +60,16 @@ type OpenAIIngressHooks struct {
 	// Consumers finish capture before mutating shared input or result references
 	// used by completion processing.
 	AfterTurn func(capture TurnCapture) // captured turn outcome callback
+}
+
+// UsageDecoder returns the shared continuation decoder when entry installed
+// one. Standalone relay callers can omit hooks and still use their own
+// handshake identity for request-local Codex reasoning recognition.
+func (h *OpenAIIngressHooks) UsageDecoder(codex bool) RequestUsageDecoder {
+	if h == nil {
+		return RequestUsageDecoder{Codex: codex}
+	}
+	d := h.Decoder
+	d.Codex = d.Codex || codex
+	return d
 }

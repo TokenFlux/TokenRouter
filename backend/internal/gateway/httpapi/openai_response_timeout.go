@@ -24,7 +24,7 @@ import (
 
 // FirstOutputTimeout selects the first-output budget from configured seconds.
 // Nil output, unconfigured options or a nonpositive base disables it; trimmed
-// high, xhigh and max efforts use a positive high-effort override when
+// high, xhigh, max and persistent selections use a positive high-effort override when
 // configured.
 func (p *OpenAIResponseOutput) FirstOutputTimeout(reasoningEffort string) time.Duration {
 	if p == nil || !p.Options.Configured || p.Options.OpenAIFirstOutputTimeoutSeconds <= 0 {
@@ -32,7 +32,7 @@ func (p *OpenAIResponseOutput) FirstOutputTimeout(reasoningEffort string) time.D
 	}
 	seconds := p.Options.OpenAIFirstOutputTimeoutSeconds
 	switch strings.ToLower(strings.TrimSpace(reasoningEffort)) {
-	case "high", "xhigh", "max":
+	case "high", "xhigh", "max", "persistent":
 		if override := p.Options.OpenAIHighEffortFirstOutputTimeoutSeconds; override > 0 {
 			seconds = override
 		}

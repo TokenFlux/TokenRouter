@@ -539,3 +539,22 @@ func TestResolveAttemptForEffortClearsPriorEffort(t *testing.T) {
 	require.Equal(t, "claude-opus-5-5-default", candCleared.Models.ProviderMappedModel)
 	require.False(t, cleared.EffortMappingMatched())
 }
+
+// TestStripActiveUpdate removes the mapped selection from its update item.
+// The pinned control, earlier updates, unrelated metadata and user messages
+// must survive the outbound-only edit.
+func TestStripActiveUpdate(t *testing.T) {
+	body := []byte(`{"reasoning":{"effort":"low"},"input":[
+  {"type":"configuration_update","reasoning":{"effort":"medium"}},
+  {"type":"configuration_update","reasoning":{"effort":"high"}},
+  {"role":"user","content":"go"}]}`)
+	require.Equal(t, "high", ExtractRoutingReasoningEffort(body, protocol.ProtocolOpenAIResponses))
+	for _, id := range []protocol.ProtocolID{protocol.ProtocolOpenAIResponses, protocol.ProtocolResponsesWebSocket, protocol.ProtocolResponsesCompact} {
+		out := StripWireReasoningEffort(body, id)
+		require.JSONEq(t, `{"reasoning":{"effort":"low"},"input":[
+   {"type":"configuration_update","reasoning":{"effort":"medium"}},
+   {"role":"user","content":"go"}]}`, string(out))
+	}
+	require.JSONEq(t, `{"input":[{"type":"configuration_update","reasoning":{"summary":"auto"}}]}`,
+		string(StripWireReasoningEffort([]byte(`{"input":[{"type":"configuration_update","reasoning":{"summary":"auto","effort":"high"}}]}`), protocol.ProtocolOpenAIResponses)))
+}

@@ -161,6 +161,12 @@ func validateResponsesInputItems(items []jsonNode, functionOnly bool, maxNameLen
 		}
 
 		switch iType {
+		case "clock_call", "clock_call_output", "video_metadata_call", "video_metadata_call_output", "video_read_call", "video_read_call_output":
+			// Stored continuations may omit the original call. A missing call ID
+			// still prevents matching either a hosted clock or a client read.
+			if callID, _, _ := nodeStringField(iObj, "call_id"); callID == "" {
+				add("RSP-CALL-PAIRING", iPath+".call_id", iType+" requires non-empty call_id")
+			}
 		case "reasoning":
 			if !hasAssociatedAssistantFollower(items, i) {
 				add("RSP-REASONING-FOLLOWER", iPath, "reasoning item must be followed by an associated assistant output or tool call item")

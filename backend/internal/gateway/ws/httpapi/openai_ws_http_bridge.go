@@ -361,8 +361,8 @@ func prepareOpenAIWSHTTPBridgeBody(provider *gatewayprovider.ExecutionProvider, 
 }
 
 // AddEvent observes completed output objects and populates both replay
-// collections for one turn. It accepts response.output_item.done and completed
-// or done response output arrays; other events leave collections unchanged.
+// collections for one turn. It accepts response.output_item.done and completed,
+// incomplete or done response output arrays; other events leave collections unchanged.
 // Callers serialize observation and keep returned item bodies immutable.
 func (c *openAIWSToolCallReplayCollector) AddEvent(eventType string, message []byte) {
 	switch strings.TrimSpace(eventType) {
@@ -370,7 +370,7 @@ func (c *openAIWSToolCallReplayCollector) AddEvent(eventType string, message []b
 		item := gjson.GetBytes(message, "item")
 		c.addAllItem(item)
 		c.addItem(item)
-	case "response.completed", "response.done":
+	case "response.completed", "response.done", "response.incomplete":
 		output := gjson.GetBytes(message, "response.output")
 		if !output.IsArray() {
 			return
@@ -415,15 +415,7 @@ func (c *openAIWSToolCallReplayCollector) addAllItem(item gjson.Result) {
 	if raw == "" || !strings.HasPrefix(raw, "{") || strings.TrimSpace(item.Get("type").String()) == "" {
 		return
 	}
-	// Prefer available wire IDs over raw text for deduplication, so repeated
-	// terminal observations retain the first stored representation of the same item.
-	key := strings.TrimSpace(item.Get("id").String())
-	if key == "" {
-		key = strings.TrimSpace(item.Get("call_id").String())
-	}
-	if key == "" {
-		key = raw
-	}
+	key := replayIdentity(item, raw)
 	if c.allSeen == nil {
 		c.allSeen = make(map[string]struct{})
 	}
@@ -435,9 +427,9 @@ func (c *openAIWSToolCallReplayCollector) addAllItem(item gjson.Result) {
 }
 
 // addItem retains the first protocol tool-call context object for each
-// identity. It accepts JSON objects whose type is a Codex tool-call context
-// and skips other output. Identity prefers trimmed id, then call_id, then raw
-// text, and repeated identity leaves the previously stored item in place.
+// identity. It accepts Codex calls and native timing and video history.
+// Other output belongs only to full replay. Both collections use replayIdentity
+// and retain the first stored representation of a repeated item.
 //
 // Tool-context deduplication is separate from full-output replay so a later
 // local continuation can pair tool outputs with their calls while provider
@@ -452,18 +444,11 @@ func (c *openAIWSToolCallReplayCollector) addItem(item gjson.Result) {
 	if raw == "" || !strings.HasPrefix(raw, "{") {
 		return
 	}
-	if !openai.IsCodexToolCallContextItemType(item.Get("type").String()) {
+	kind := item.Get("type").String()
+	if !openai.IsCodexToolCallContextItemType(kind) && !openai.IsResponsesTimingOrVideoItem(kind) {
 		return
 	}
-	// Prefer available wire IDs over raw text for deduplication, so repeated
-	// terminal observations retain the first stored representation of the same item.
-	key := strings.TrimSpace(item.Get("id").String())
-	if key == "" {
-		key = strings.TrimSpace(item.Get("call_id").String())
-	}
-	if key == "" {
-		key = raw
-	}
+	key := replayIdentity(item, raw)
 	if c.seen == nil {
 		c.seen = make(map[string]struct{})
 	}
@@ -472,6 +457,27 @@ func (c *openAIWSToolCallReplayCollector) addItem(item gjson.Result) {
 	}
 	c.seen[key] = struct{}{}
 	c.items = append(c.items, json.RawMessage(raw))
+}
+
+// replayIdentity chooses the identity shared by continuation and provider
+// replacement buffers. Caller-supplied raw text must represent the same item.
+// Call ID alone cannot distinguish the two sides of a timing or video pair.
+func replayIdentity(item gjson.Result, raw string) string {
+	// Prefer available wire IDs over raw text for deduplication, so repeated
+	// terminal observations retain the first stored representation of the same item.
+	key := strings.TrimSpace(item.Get("id").String())
+	if key == "" {
+		key = strings.TrimSpace(item.Get("call_id").String())
+		// Clock calls and outputs can share a call_id without separate item
+		// IDs. Include the kind so deduplication keeps both halves in order.
+		if kind := item.Get("type").String(); key != "" && openai.IsResponsesTimingOrVideoItem(kind) {
+			key = kind + ":" + key
+		}
+	}
+	if key == "" {
+		key = raw
+	}
+	return key
 }
 
 // buildOpenAIWSHTTPBridgeErrorEvent returns an error event containing the
@@ -591,6 +597,12 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 	}
 	if in.WriteClient == nil {
 		return nil, errors.New("client websocket writer is nil")
+	}
+	// Internal bridge calls may have no HTTP handshake. Only a supplied
+	// request or an explicit CLI override establishes client identity here.
+	codex := s.Requests != nil && s.Requests.Options.ForceCLI
+	if c != nil && c.Request != nil {
+		codex = codex || upstreamopenai.IsCodexOfficialClientByHeaders(c.GetHeader("User-Agent"), c.GetHeader("originator"))
 	}
 	responseModelObserver := gatewayhttp.BeginUpstreamResponseModelObservation(c)
 	provider := in.Provider
@@ -948,8 +960,8 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 			UpstreamResponseServiceTier: responseModelObserver.ServiceTier(),
 			UpstreamResponseModel:       responseModelObserver.Model(),
 			ServiceTier:                 gatewayhttp.ResolvedOpenAIUpstreamServiceTierFromObserver(responseModelObserver, requeststate.ExtractOpenAIServiceTierFromBody(body)),
-			ReasoningEffort:             gatewayprovider.ApplyThinkingEnabledFallback(requeststate.ExtractOpenAIReasoningEffortFromBody(body), body, mappedModel),
-			RequestedReasoningEffort:    requeststate.CanonicalRequestedReasoningEffort(body),
+			ReasoningEffort:             gatewayprovider.ApplyThinkingEnabledFallback(requeststate.ResponsesEffort(body, codex), body, mappedModel),
+			RequestedReasoningEffort:    requeststate.RequestedResponsesEffort(body, codex),
 			Stream:                      reqStream,
 			OpenAIWSMode:                true,
 			UpstreamTerminalEvent:       upstreamTerminalEvent,

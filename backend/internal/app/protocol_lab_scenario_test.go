@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -8400,4 +8401,222 @@ func TestProtocolLab_ProtocolConversionDiagnostics(t *testing.T) {
 		require.Equal(t, int64(16), rec.Attempts[1].ProviderID)
 		require.Nil(t, rec.Attempts[1].ProtocolConversion, "winning native attempt must stay nil")
 	})
+}
+
+// TestProtocolLabAstra sends a stateless replay through actual gateway routes.
+// It verifies the clock and video correlation, partial deadline usage, local
+// group rejection, and prevention of silent Chat fallback.
+func TestProtocolLabAstra(t *testing.T) {
+	corpus := testkit.DefaultCorpus()
+	requests, err := corpus.QueryFixtures(testkit.FixtureQuery{Kind: testkit.FixtureRequest, Scenario: "astra_replay"})
+	require.NoError(t, err)
+	require.Len(t, requests, 1)
+	streams, err := corpus.QueryFixtures(testkit.FixtureQuery{Kind: testkit.FixtureStream, Scenario: "astra_replay"})
+	require.NoError(t, err)
+	require.Len(t, streams, 1)
+	for _, scenario := range []string{"native", "chat", "denied", "audio_file", "background", "prompt_file", "prompt_mode"} {
+		t.Run(scenario, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if scenario != "native" {
+					t.Errorf("unexpected upstream call for %s", scenario)
+				}
+				body, readErr := io.ReadAll(r.Body)
+				violations := testkit.ValidateResponsesRequest(body, testkit.RequestValidationOptions{})
+				if readErr != nil || len(violations) != 0 || gjson.GetBytes(body, "input.8.call_id").String() != "call_read" {
+					t.Errorf("native replay failed: read=%v violations=%v", readErr, violations)
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				if _, err := w.Write(streams[0].Data); err != nil {
+					t.Error(err)
+				}
+			}))
+			t.Cleanup(upstream.Close)
+			target := protocol.ProtocolOpenAIResponses
+			if scenario == "chat" {
+				target = protocol.ProtocolOpenAIChatCompletions
+			}
+			auth := capability.ProviderTypeAPIKey
+			if strings.HasPrefix(scenario, "prompt_") {
+				auth = capability.ProviderTypeOAuth
+			}
+			lab := newProtocolLabRouter(t, labOptions{
+				Providers: []labProvider{{
+					ID: 1, Platform: capability.PlatformOpenAI, Type: auth,
+					BaseURL: upstream.URL, Models: []string{"gpt-6.3-astra"},
+					EnabledProtocols: []protocol.ProtocolID{target},
+				}},
+				AllowedProtocols:  []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
+				ProtocolFallbacks: map[protocol.ProtocolID][]protocol.ProtocolID{protocol.ProtocolOpenAIResponses: {protocol.ProtocolOpenAIChatCompletions}},
+			})
+			body := requests[0].Data
+			want := http.StatusBadRequest
+			switch scenario {
+			case "native":
+				want = http.StatusOK
+			case "denied", "prompt_mode":
+				if scenario == "prompt_mode" {
+					body = []byte(`{"model":"gpt-6.3-astra","input":null,"prompt":[
+						{"type":"configuration_update","reasoning":{"effort":"disabled"}},
+						{"role":"user","content":"resume"}]}`)
+				}
+				// Apply the administrator's change before the request takes its group
+				// snapshot, matching a newly authenticated request on a disabled group.
+				lab.groupMu.Lock()
+				lab.group.OpenAIPersistentDisabled = true
+				lab.groupMu.Unlock()
+				want = http.StatusForbidden
+			case "prompt_file":
+				body = []byte(`{"model":"gpt-6.3-astra","prompt":[{"role":"user","content":[{"type":"input_audio","file_id":"file_1"}]}]}`)
+			case "audio_file":
+				body = []byte(`{"model":"gpt-6.3-astra","input":[{"role":"user","content":[{"type":"input_audio","file_id":"file_1"}]}]}`)
+			case "background":
+				body = bytes.Replace(body, []byte(`"store":false`), []byte(`"background":true`), 1)
+			}
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body))
+			req.Header.Set("Authorization", "Bearer "+lab.APIKey)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("User-Agent", "codex-tui/0.177.4")
+			lab.ServeHTTP(rec, req)
+			require.Equal(t, want, rec.Code, rec.Body.String())
+			if scenario == "chat" {
+				require.Equal(t, "MODEL_CAPABILITY_UNSUPPORTED", gjson.Get(rec.Body.String(), "error.code").String(), rec.Body.String())
+			}
+			if scenario != "native" {
+				require.Empty(t, lab.UsageLogs())
+				return
+			}
+			require.Contains(t, rec.Body.String(), "reasoning_deadline_exceeded")
+			// Completion runs after the handler writes the terminal event. Wait for
+			// the asynchronous recorder before verifying usage and the two labels.
+			require.Eventually(t, func() bool { return len(lab.UsageLogs()) > 0 }, 3*time.Second, 10*time.Millisecond)
+			logs := lab.UsageLogs()
+			require.Len(t, logs, 1)
+			require.EqualValues(t, 312, logs[0].InputTokens)
+			require.EqualValues(t, 28, logs[0].OutputTokens)
+			require.Equal(t, new("persistent"), logs[0].RequestedReasoningEffort)
+			require.Equal(t, new("persistent"), logs[0].ReasoningEffort)
+		})
+	}
+}
+
+// TestProtocolLabAstraDelta creates a Codex conversation over each WebSocket
+// transport. The client pins low at the root, enters Persistent via an update,
+// and continues with a delta after the administrator revokes access.
+func TestProtocolLabAstraDelta(t *testing.T) {
+	for _, mode := range []string{"bridge", "pooled", "per_session", "bridge_tool", "pooled_tool"} {
+		t.Run(mode, func(t *testing.T) { runAstraDelta(t, mode) })
+	}
+}
+
+// runAstraDelta gives each transport a new group and a loopback provider.
+// Consecutive response IDs form one chain, allowing an omitted update to
+// exercise the same continuation logic as an incremental Codex client.
+func runAstraDelta(t *testing.T, mode string) {
+	t.Helper()
+	mode, implicit := strings.CutSuffix(mode, "_tool")
+	const model = "gpt-6.3-astra"
+	var calls atomic.Int32
+	complete := func() string {
+		id := calls.Add(1)
+		return fmt.Sprintf(`{"type":"response.completed","sequence_number":1,"response":{"id":"resp_item%d","object":"response","status":"completed","model":"gpt-6.3-astra","output":[],"usage":{"input_tokens":11,"output_tokens":2}}}`, id)
+	}
+	protocols := []protocol.ProtocolID{protocol.ProtocolOpenAIResponses}
+	if mode != "bridge" {
+		protocols = append(protocols, protocol.ProtocolResponsesWebSocket)
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if mode == "bridge" {
+			w.Header().Set("Content-Type", "text/event-stream")
+			if _, err := fmt.Fprintf(w, "data: %s\n\n", complete()); err != nil {
+				t.Error(err)
+			}
+			return
+		}
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		// The gateway closes idle pool connections during cleanup. Either peer
+		// may have already completed the closing handshake when this handler exits.
+		defer func() { _ = conn.CloseNow() }()
+		for {
+			if _, _, readErr := conn.Read(r.Context()); readErr != nil {
+				return
+			}
+			if writeErr := conn.Write(r.Context(), websocket.MessageText, []byte(complete())); writeErr != nil {
+				t.Error(writeErr)
+				return
+			}
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	lab := newProtocolLabRouter(t, labOptions{
+		Providers: []labProvider{{
+			ID: 11, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey,
+			BaseURL: upstream.URL, Models: []string{model}, EnabledProtocols: protocols,
+			Extra: map[string]any{"responses_ws_connection_mode": mode},
+		}},
+		AllowedProtocols:  []protocol.ProtocolID{protocol.ProtocolOpenAIResponses, protocol.ProtocolResponsesWebSocket},
+		ProtocolFallbacks: map[protocol.ProtocolID][]protocol.ProtocolID{protocol.ProtocolResponsesWebSocket: {protocol.ProtocolOpenAIResponses}},
+	})
+	gw := httptest.NewServer(lab)
+	t.Cleanup(gw.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	client, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(gw.URL, "http")+"/v1/responses", &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + lab.APIKey}, "User-Agent": {"codex-tui/0.177.4"}},
+	})
+	require.NoError(t, err)
+	// The denial closes the connection on success. Ignore an already closed
+	// socket during cleanup after the close status has been asserted.
+	defer func() { _ = client.CloseNow() }()
+	for turn := 1; turn <= 4; turn++ {
+		prev, change := "", ""
+		if turn > 1 {
+			prev = fmt.Sprintf(`"previous_response_id":"resp_item%d",`, turn-1)
+		}
+		if turn == 2 {
+			change = `{"type":"configuration_update","reasoning":{"effort":"disabled"}},`
+		}
+		if turn == 4 {
+			// Revoke only after the third response so the test also verifies the
+			// requested and effective labels for a successful incremental continuation.
+			lab.groupMu.Lock()
+			lab.group.OpenAIPersistentDisabled = true
+			lab.groupMu.Unlock()
+		}
+		frame := fmt.Sprintf(`{"type":"response.create","model":%q,"store":false,
+    "reasoning":{"effort":"low"},%s"input":[%s{"type":"message","role":"user","content":"test%d"}]}`, model, prev, change, turn)
+		if implicit && turn == 4 {
+			// Both sequential transports recover the missing parent from their
+			// retained tool context. Authorization must use that same parent.
+			frame = `{"type":"response.create","model":"gpt-6.3-astra","store":false,
+				"reasoning":{"effort":"low"},"input":[{"type":"function_call_output","call_id":"call_test","output":"done"}]}`
+		}
+		require.NoError(t, client.Write(ctx, websocket.MessageText, []byte(frame)))
+		for {
+			_, data, err := client.Read(ctx)
+			if turn == 4 {
+				require.Equal(t, websocket.StatusPolicyViolation, websocket.CloseStatus(err), "%s %v", data, err)
+				break
+			}
+			require.NoError(t, err)
+			if gjson.GetBytes(data, "type").String() == "response.completed" {
+				break
+			}
+		}
+	}
+	require.EqualValues(t, 3, calls.Load())
+	// Recording runs asynchronously. Wait for all admitted turns before
+	// comparing requested and forwarded mode snapshots for the delta.
+	require.Eventually(t, func() bool { return len(lab.UsageLogs()) == 3 }, 3*time.Second, 10*time.Millisecond)
+	var labels []string
+	for _, row := range lab.UsageLogs() {
+		require.NotNil(t, row.ReasoningEffort)
+		require.Equal(t, row.ReasoningEffort, row.RequestedReasoningEffort)
+		labels = append(labels, *row.ReasoningEffort)
+	}
+	require.ElementsMatch(t, []string{"low", "persistent", "persistent"}, labels)
 }

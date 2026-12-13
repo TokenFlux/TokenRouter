@@ -317,6 +317,12 @@ func (Group) Fields() []ent.Field {
 			Default(0).
 			Comment("Per-user RPM limit in this group; zero disables the group limit. The user-wide limit still applies"),
 
+		// Persistent mode has an independent admission switch. Existing and new
+		// groups accept it unless an administrator explicitly disables it.
+		field.Bool("openai_persistent_enabled").
+			Default(true).
+			Comment("Allow persistent reasoning on OpenAI Responses requests"),
+
 		// max_reasoning_effort and max_reasoning_effort_over_limit govern effort
 		// capping after reasoning_effort_mappings. An empty maximum imposes no cap;
 		// downgrade rewrites an excessive client choice and deny rejects it.

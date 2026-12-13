@@ -1802,3 +1802,25 @@ func (r *lifecyclePricingRemote) FetchCatalog(context.Context, string, string) (
 	r.calls.Add(1)
 	return []byte(hotReloadCatalogJSON), "", false, nil
 }
+
+// TestAstraOfflinePricing resolves the exact offline Astra identity without
+// access to the live catalog. Audio shares input pricing while video reading
+// must stay independent of upload modalities and long-context price selection.
+func TestAstraOfflinePricing(t *testing.T) {
+	service := newOfflinePricingFixture(t)
+	const model = "gpt-6.3-astra"
+	input, _ := service.GetModelModalities(model)
+	require.Contains(t, input, "audio")
+	require.NotContains(t, input, "video")
+	price := service.GetModelPricing(model)
+	require.NotNil(t, price)
+	require.InDelta(t, 8e-6, price.InputCostPerToken, 1e-12)
+	require.InDelta(t, 40e-6, price.OutputCostPerToken, 1e-12)
+	require.InDelta(t, 0.4e-6, price.CacheReadInputTokenCost, 1e-12)
+	require.Len(t, price.ContextPrices, 1)
+	tier := price.ContextPrices[0]
+	require.Equal(t, 272000, tier.Threshold)
+	require.InDelta(t, 16e-6, tier.Pricing.InputCostPerToken, 1e-12)
+	require.InDelta(t, 60e-6, tier.Pricing.OutputCostPerToken, 1e-12)
+	require.InDelta(t, 0.8e-6, tier.Pricing.CacheReadInputTokenCost, 1e-12)
+}

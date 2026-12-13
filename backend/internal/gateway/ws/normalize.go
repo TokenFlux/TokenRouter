@@ -312,6 +312,11 @@ func ApplyReasoningEffortPolicy(payload []byte, hooks *OpenAIIngressHooks, reque
 	if hooks == nil || (hooks.MaxReasoningEffort == "" && len(hooks.ReasoningEffortMappings) == 0) {
 		return payload, nil
 	}
+	// A previous update already passed the group's policy. Mapping the pinned
+	// root here would rewrite cached history or reject the wrong mode.
+	if hooks.Decoder.InheritsEffort(payload) {
+		return payload, nil
+	}
 	updated, changed, err := requeststate.ApplyOpenAIReasoningEffortPolicyForModel(
 		payload,
 		hooks.MaxReasoningEffort,

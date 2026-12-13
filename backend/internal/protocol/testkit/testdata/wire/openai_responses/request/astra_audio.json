@@ -1,0 +1,7 @@
+{
+  "model": "gpt-6.3-astra",
+  "input": [{"role":"user","content":[
+    {"type":"input_audio","audio_url":"data:audio/pcm;base64,AAABAA==","format":{"type":"audio/pcm","sample_rate":16000},"prompt_cache_breakpoint":{"mode":"explicit"}},
+    {"type":"input_text","text":"Describe this clip."}
+  ]}]
+}

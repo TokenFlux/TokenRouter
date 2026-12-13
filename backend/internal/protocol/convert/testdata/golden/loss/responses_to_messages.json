@@ -2,6 +2,115 @@
   "route": "responses_to_messages",
   "entries": [
     {
+      "fixture": "wire/openai_responses/request/astra_audio.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "extra_dropped",
+          "path": "messages[0].parts[0]"
+        },
+        {
+          "kind": "media_unsupported",
+          "path": "messages[0].parts[0]",
+          "detail": "audio"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/request/astra_replay.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "opaque_item_dropped",
+          "path": "messages[0].parts[0]",
+          "detail": "input_video_reference"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[0].id"
+        },
+        {
+          "kind": "opaque_item_dropped",
+          "path": "messages[1].parts[0]",
+          "detail": "reasoning_deadline"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[1].id"
+        },
+        {
+          "kind": "opaque_item_dropped",
+          "path": "messages[1].parts[1]",
+          "detail": "current_time_reminder"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[2].id"
+        },
+        {
+          "kind": "opaque_item_dropped",
+          "path": "messages[1].parts[2]",
+          "detail": "clock_call"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[3].id"
+        },
+        {
+          "kind": "opaque_item_dropped",
+          "path": "messages[1].parts[3]",
+          "detail": "clock_call_output"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[4].id"
+        },
+        {
+          "kind": "opaque_item_dropped",
+          "path": "messages[1].parts[4]",
+          "detail": "video_metadata_call"
+        },
+        {
+          "kind": "opaque_item_dropped",
+          "path": "messages[1].parts[5]",
+          "detail": "video_metadata_call_output"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[6].id"
+        },
+        {
+          "kind": "opaque_item_dropped",
+          "path": "messages[1].parts[6]",
+          "detail": "video_read_call"
+        },
+        {
+          "kind": "opaque_item_dropped",
+          "path": "messages[1].parts[7]",
+          "detail": "video_read_call_output"
+        },
+        {
+          "kind": "opaque_item_dropped",
+          "path": "messages[1].parts[8]",
+          "detail": "configuration_update"
+        },
+        {
+          "kind": "hosted_tool_dropped",
+          "path": "tools[0]",
+          "detail": "clock"
+        },
+        {
+          "kind": "hosted_tool_dropped",
+          "path": "tools[1]",
+          "detail": "video_read"
+        },
+        {
+          "kind": "extra_dropped",
+          "path": ""
+        }
+      ]
+    },
+    {
       "fixture": "wire/openai_responses/request/document_input.json",
       "kind": "request"
     },

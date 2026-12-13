@@ -604,3 +604,18 @@ func (s *groupRepoStubForAdmin) LockGroupSortOrder(_ context.Context) error {
 	s.groupSortOrderLockCalls++
 	return nil
 }
+
+// TestPersistentGroupDefaults verifies independent access under a low fixed
+// ceiling. A later edit without the new field must retain an explicit denial.
+func TestPersistentGroupDefaults(t *testing.T) {
+	_, svc, _ := newGroupCopyCharacterization(t)
+	group, err := svc.CreateGroup(t.Context(), &CreateGroupInput{Name: "persistent", RateMultiplier: 1, MaxReasoningEffort: "low", SortOrder: new(0)})
+	require.NoError(t, err)
+	require.False(t, group.OpenAIPersistentDisabled)
+	group, err = svc.UpdateGroup(t.Context(), 1701, &UpdateGroupInput{OpenAIPersistentEnabled: new(false)})
+	require.NoError(t, err)
+	require.True(t, group.OpenAIPersistentDisabled)
+	group, err = svc.UpdateGroup(t.Context(), 1701, &UpdateGroupInput{})
+	require.NoError(t, err)
+	require.True(t, group.OpenAIPersistentDisabled)
+}

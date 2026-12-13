@@ -6,6 +6,7 @@
 
 - [提供商与凭据](#提供商与凭据)：OAuth/API Key 区别、凭据边界、Codex 指纹与会话头。
 - [协议与传输](#openai_protocol_dispatch)：支持的协议族、原生协议配置与报文转换规则。
+- [Responses 持续推理与音视频](#responses_native_features)：请求格式、分组控制与原生路线限制。
 - [图片与 GIF](#images_url_backfill)：Images 流式/非流式转换、URL 回填、创作台适配与 GIF 计费。
 - [Fast 与推理档位](#openai_fast_policy)：Fast/Ultra Fast 策略优先级与推理强度上限。
 - [远程压缩协议](#远程压缩协议)：原生 `remote_compaction_v2` 与旧版 `/responses/compact` 对比。
@@ -96,6 +97,23 @@ HTTP Responses（标准流与透传流）额外兼容以下第三方事件形态
 - 同一 Response ID 的重复成功终态仅下发一次，后续用量仍参与解析；缺少终态的断流不会补成成功。
 
 非流式 OpenAI 兼容响应的 usage 按 `usage` > `response.usage` > `data.usage` > `data.response.usage` 顺序解析，同层读取 hosted image usage，避免混用不同 envelope。
+
+<a id="responses_native_features"></a>
+## Responses 持续推理与音视频
+
+| 请求 | 识别和约束 |
+| --- | --- |
+| [公开 API 持续推理](https://developers.openai.com/api/docs/guides/persistent-reasoning) | `reasoning.experimental.persistent.deadline` 为 `"24h"`，声明托管 `clock` 工具，省略固定 effort 或传 `null`。截止时间按回合管理，网关沿用既有超时和续接归属期限 |
+| Codex 持续推理 | `reasoning.effort="disabled"` 配合 Codex 客户端身份或带时间函数的 `clock` 命名空间。按输入顺序读取 `configuration_update`，最后一个明确的推理选择生效。用户文本不作为模式证据 |
+| [音频理解](https://developers.openai.com/api/docs/guides/audio-understanding) | `input_audio.audio_url` 使用内联 Base64 data URL，每段含前缀至多 50 MiB。接受 WAV、MP3、M4A、WebM、OGG 和单声道 16 位小端 PCM，PCM 须附 `format.type=audio/pcm` 和 8000 到 48000 的整数采样率。解码后的时长和总大小限制由上游复核 |
+| [视频理解](https://developers.openai.com/api/docs/guides/tools-video-understanding) | `video_read` 和 `input_video_reference` 使用 `execution="client"`。客户端用 `video_id` 识别录像，按调用顺序回传元数据、带时间戳的帧和音轨。网关不托管文件 |
+
+1. 入口按实际输入检查权限、文件来源和工具要求。缺少 `input` 或值为 `null` 时，OAuth 兼容的数组型 `prompt` 与 `input` 受同样约束。非空值（包括 `[]`）优先，模板对象不按历史数组解析。
+2. 管理员分组字段 `openai_persistent_enabled` 默认开启，更新省略时保持原值。禁用后拒绝当前选择持续推理的请求（HTTP 403，WS 1008），已有连接在后续轮次重新鉴权。固定档位上限和映射单独生效。
+3. 原生 HTTP、WS 和保留 Responses 语义的 WS 转 HTTP 桥按提供商映射后的型号复核。OpenAI 原厂仅接收 `gpt-6.3-astra` 的这些能力请求。自定义中转尊重明确的输入模态、推理和工具限制，未知能力由中转决定。OAuth Lite 跳过托管时钟和视频工具，Codex 命名空间仍按 Lite 处理。仅因能力不匹配耗尽候选时返回 `400 MODEL_CAPABILITY_UNSUPPORTED`，已绑定的 WS 在不兼容轮次以 `1008` 关闭。
+4. 同一 WS 连接内，增量续接通过 `previous_response_id` 继承对应已完成响应的推理更新。当前轮的明确更新优先于继承值，固定在请求根部的初始档位不覆盖先前更新。重新鉴权、选路和用量记录使用同一选择。HTTP 桥和连接池对缺少调用上下文的工具结果按各自续接规则提前确认父响应。独立请求不继承其他分支的设置。桥接历史与所选分支的推理更新冲突时要求客户端重放完整输入。
+5. 音视频 `file_id`、外部音频 URL、服务端视频读取和上述新能力的 `background:true` 在本地拒绝。图片及普通文档沿用各自规则。
+6. 重放保留时间条目、时钟与视频调用的原始关联 ID、帧和压缩信息。到期的 `response.incomplete` 保留 `reasoning_deadline_exceeded` 与已报告用量，费用口径见[对话费用保护](../domains/routing_and_billing.md#chat_cost_guard)。
 
 <a id="images_url_backfill"></a>
 ## 图片与 GIF
@@ -230,7 +248,7 @@ TokenRouter 同时支持原生 Remote Compaction V2 与旧版 `/responses/compac
   - 内置型号为 `gpt-5.6-sol` / `gpt-5.6-terra` / `gpt-5.6-luna`，裸 `gpt-5.6` 按未知型号处理。
   - GPT-5.6 Sol/Terra/Luna 普通请求支持 `max`，OAuth Compact 降为 `xhigh`；GPT-5.2/5.4 采样能力受 `effort=none` 条件约束；Codex OAuth 禁用 `temperature`、`top_p` 等输出采样字段。
   - `gpt-6-astra` 仅接受 `low` 到 `max`，网关不硬编码改写，需兼容 `minimal`/`none` 的分组通过「推理强度映射」配置。
-- 推理日志与超时：Usage Log 分别记录策略前客户端显式发送的 `requested_reasoning_effort` 与最终出站的 `reasoning_effort`。最终档位为 `high` / `xhigh` / `max` 时选用高 effort 首输出超时档。
+- 推理日志与超时：Usage Log 分别记录策略前客户端显式发送的 `requested_reasoning_effort` 与最终出站的 `reasoning_effort`。持续推理记录为 `persistent`，仅用于展示和超时选择，不回写到请求。最终档位为 `high` / `xhigh` / `max` 或持续推理时使用已配置的高 effort 首输出超时档，基础超时关闭时仍关闭。
 - 工作负载分离：API Key 工作负载仅区分 `text_generation` 与 `embeddings`；必须走原生 Responses 的路径（如 Responses 生图）拒绝回落到 Chat 的候选。
 
 ## 额度与调度

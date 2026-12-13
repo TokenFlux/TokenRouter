@@ -2,19 +2,21 @@ package admission
 
 import (
 	"bytes"
+	"log/slog"
 	"math"
 	"time"
 
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
 // cost_estimate.go estimates chat request token counts and expected user cost
 // from raw JSON request bytes and resolved model pricing.
-// The estimator intentionally avoids protocol-specific AST parsing and Redis
-// warm-cache hint state. Instead, it performs one allocation-free pass over
-// JSON string bytes (skipping inline base64 media payloads), blends input
+// Audio metadata supplies duration estimates by JSON byte offset. The ordinary
+// text path scans strings without decoding base64 or consulting Redis, blends input
 // pricing with a static cache-read share when the model has cache-read pricing,
 // and caps expected output tokens to prevent large client max_tokens values
 // from rejecting ordinary low-balance turns.
@@ -34,9 +36,9 @@ const (
 	base64BlobMinBytes = 2048
 
 	// estimatedTokensPerMediaBlob assigns a flat token budget for each skipped
-	// inline image, audio, video, or PDF payload so multimodal prompts are not
-	// priced as zero or inflated to hundreds of thousands of text tokens.
-	estimatedTokensPerMediaBlob = 1000
+	// inline image, video, or PDF payload. Audio with an unknown duration
+	// uses the same allowance in the protocol estimator.
+	estimatedTokensPerMediaBlob = openai.InlineMediaTokens
 
 	// base64SampleBytes bounds the prefix and suffix slices checked when
 	// classifying a long string as base64 in constant time.
@@ -63,16 +65,17 @@ var (
 	}
 )
 
-// EstimateBodyTokens scans a raw JSON chat payload in one pass to approximate
+// EstimateBodyTokens scans a raw JSON chat payload to approximate
 // prompt input tokens and extract an optional client-declared output cap.
 // Inline data-URI media strings and long contiguous base64 payloads are skipped
-// and counted as estimatedTokensPerMediaBlob each; remaining ASCII bytes count
+// and receive a flat allowance unless an audio duration is available. ASCII bytes count
 // at 1/4 token and non-ASCII UTF-8 bytes count at 1/2 token.
 func EstimateBodyTokens(body []byte) (inputTokens int, declaredMaxOutput int) {
 	if len(body) == 0 {
 		return 0, 0
 	}
 
+	audio := audioEstimates(body)
 	var asciiBytes, nonASCIIBytes, mediaTokens int
 	n := len(body)
 	for i := 0; i < n; i++ {
@@ -95,7 +98,11 @@ func EstimateBodyTokens(body []byte) (inputTokens int, declaredMaxOutput int) {
 			end = n
 		}
 		s := body[start:end]
-		if isInlineMediaPayload(s) {
+		// Select exactly one allowance for each blob. A duration estimate
+		// replaces the fixed media placeholder even when a short clip costs less.
+		if tokens, ok := audio[i]; ok {
+			mediaTokens += tokens
+		} else if isInlineMediaPayload(s) {
 			mediaTokens += estimatedTokensPerMediaBlob
 		} else {
 			for j := range s {
@@ -219,4 +226,31 @@ func hasPositiveCacheReadPricing(resolved *pricing.ResolvedPricing) bool {
 		}
 	}
 	return false
+}
+
+// audioEstimates maps each inline audio string to a billable input estimate.
+// Non-audio requests need no map. Unreadable metadata uses the shared fallback
+// and logs only the reason, never the URL, audio bytes or user-provided text.
+func audioEstimates(body []byte) map[int]int {
+	if !bytes.Contains(body, []byte("audio")) && !bytes.Contains(body, []byte(`\u`)) {
+		return nil
+	}
+	root := wirejson.ParseView(body)
+	var tokens map[int]int
+	visit := func(index int, clip openai.InlineAudio) {
+		if tokens == nil {
+			tokens = make(map[int]int)
+		}
+		count, reason := clip.Tokens(openai.BillableAudioRate)
+		if reason != "" {
+			// Unknown durations still reserve capacity without forcing the client to
+			// re-encode a container the upstream model may already understand.
+			slog.Debug("audio admission estimate fallback", "reason", reason)
+		}
+		tokens[index] = count
+	}
+	input, _ := openai.ResponsesInput(root)
+	openai.VisitAudio(input, visit)
+	openai.VisitAudio(root.Get("messages"), visit)
+	return tokens
 }

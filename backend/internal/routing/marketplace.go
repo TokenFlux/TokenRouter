@@ -144,7 +144,8 @@ type ModelMarketplaceModel struct {
 	// Attributes points to a value copy of the callback's attribute result. Its
 	// nested pointers and slices follow that supplied storage, so public consumers
 	// treat the presentation as read-only.
-	Attributes *EffectiveModelAttributes // optional resolved route attribute value
+	Attributes         *EffectiveModelAttributes // optional resolved route attribute value
+	VideoReadProtocols []capability.ProtocolID   // entries supporting client video reads
 	// ProtocolAttributes contains available ranges by client protocol. The values
 	// borrow callback storage and remain read-only while the response is encoded.
 	ProtocolAttributes map[capability.ProtocolID]modelcatalog.Presentation // per-protocol display attribute ranges
@@ -961,6 +962,7 @@ func (s *Marketplace) buildPublicModelsWithQuoter(
 		models = append(models, ModelMarketplaceModel{
 			ID:                 modelDef.ID,
 			Attributes:         presentation,
+			VideoReadProtocols: videoReadProtocols(modelDef.AttributeTargets),
 			ProtocolAttributes: protocolAttributes,
 			DisplayName:        modelDef.DisplayName,
 			Pricing:            pricing,
@@ -1325,4 +1327,28 @@ func (s *Marketplace) appendDeepSeekToolModels(
 		})
 	}
 	return out
+}
+
+// videoReadProtocols lists entries whose upstream can request client video
+// frames. Resolve the actual mapped model per route so a public alias can
+// advertise a tool without implying raw video upload support.
+func videoReadProtocols(targets []modelrules.Target) []capability.ProtocolID {
+	var entries []capability.ProtocolID
+	for _, target := range targets {
+		client := capability.ProtocolID(target.ClientProtocol)
+		upstream := capability.ProtocolID(target.UpstreamProtocol)
+		if !target.SupportsAstraTools() {
+			continue
+		}
+		if client != capability.ProtocolOpenAIResponses && client != capability.ProtocolResponsesWebSocket {
+			continue
+		}
+		if upstream == capability.ProtocolOpenAIResponses || upstream == capability.ProtocolResponsesWebSocket {
+			if !slices.Contains(entries, client) {
+				entries = append(entries, client)
+			}
+		}
+	}
+	slices.Sort(entries)
+	return entries
 }

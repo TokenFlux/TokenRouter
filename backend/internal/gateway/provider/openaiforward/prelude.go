@@ -387,7 +387,7 @@ func PreparePrelude(ctx context.Context, body []byte, profile Profile, p Prelude
 			}
 		}
 		mappedModel := p.MappedModel(value.View.Model)
-		value.ReasoningEffort = gatewayprovider.ApplyThinkingEnabledFallback(requeststate.ExtractOpenAIReasoningEffortFromBody(body), body, mappedModel)
+		value.ReasoningEffort = gatewayprovider.ApplyThinkingEnabledFallback(requeststate.ResponsesEffort(body, value.CodexCLI), body, mappedModel)
 		value.Route = DispatchPassthrough
 	}
 	return value, nil

@@ -225,6 +225,11 @@ func RpmLimit(v int) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldRpmLimit, v))
 }
 
+// OpenaiPersistentEnabled applies equality check predicate on the "openai_persistent_enabled" field. It's identical to OpenaiPersistentEnabledEQ.
+func OpenaiPersistentEnabled(v bool) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldOpenaiPersistentEnabled, v))
+}
+
 // MaxReasoningEffort applies equality check predicate on the "max_reasoning_effort" field. It's identical to MaxReasoningEffortEQ.
 func MaxReasoningEffort(v string) predicate.Group {
 	return predicate.Group(sql.FieldEQ(FieldMaxReasoningEffort, v))
@@ -1763,6 +1768,16 @@ func RpmLimitLT(v int) predicate.Group {
 // RpmLimitLTE applies the LTE predicate on the "rpm_limit" field.
 func RpmLimitLTE(v int) predicate.Group {
 	return predicate.Group(sql.FieldLTE(FieldRpmLimit, v))
+}
+
+// OpenaiPersistentEnabledEQ applies the EQ predicate on the "openai_persistent_enabled" field.
+func OpenaiPersistentEnabledEQ(v bool) predicate.Group {
+	return predicate.Group(sql.FieldEQ(FieldOpenaiPersistentEnabled, v))
+}
+
+// OpenaiPersistentEnabledNEQ applies the NEQ predicate on the "openai_persistent_enabled" field.
+func OpenaiPersistentEnabledNEQ(v bool) predicate.Group {
+	return predicate.Group(sql.FieldNEQ(FieldOpenaiPersistentEnabled, v))
 }
 
 // MaxReasoningEffortEQ applies the EQ predicate on the "max_reasoning_effort" field.

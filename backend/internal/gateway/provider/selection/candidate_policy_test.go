@@ -14,7 +14,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	routingtestkit "github.com/TokenFlux/TokenRouter/internal/routing/testkit"
@@ -334,4 +336,81 @@ func TestGIFCandidateUsesProviderSwitch(t *testing.T) {
 	require.Equal(t, "IMAGE_GIF_UNSUPPORTED", candidateOutputEligibility(ctx, &value, "gpt-image-2.6-flare"))
 	value.Record.Type = providercore.ProviderTypeOAuth
 	require.Empty(t, candidateOutputEligibility(ctx, &value, "gpt-image-2.6-flare"))
+}
+
+// TestNativeResponsesSelection verifies both schedulers skip Chat and a native
+// route mapped to an incompatible model for media and persistent reasoning.
+// Exhaustion must report a local capability error even when the group permits Chat.
+func TestNativeResponsesSelection(t *testing.T) {
+	const model = "gpt-6.3-astra"
+	const responses = capability.ProtocolOpenAIResponses
+	const chat = capability.ProtocolOpenAIChatCompletions
+	for _, mode := range []routing.GroupSchedulerType{routing.GroupSchedulerTypeBasic, routing.GroupSchedulerTypeAdvanced} {
+		group := &routing.Group{
+			ID: 91, Hydrated: true, Status: routing.StatusActive, SchedulerType: mode,
+			AllowedProtocols:  []capability.ProtocolID{responses},
+			ProtocolFallbacks: map[capability.ProtocolID][]capability.ProtocolID{responses: {chat}},
+		}
+		base := requeststate.WithClientProtocol(requeststate.WithGroup(t.Context(), group), responses)
+		base = requeststate.WithRoutePlan(base, gatewayadapter.NewRoutePlanner(nil).PlanRoute(base, group, &group.ID, model))
+		fallback := mixedGroupProvider(1, capability.PlatformOpenAI, model, group.ID)
+		fallback.Record.Credentials[providercore.UpstreamProtocolsKey] = []string{string(chat)}
+		native := mixedGroupProvider(2, capability.PlatformOpenAI, model, group.ID)
+		native.Record.Credentials[providercore.UpstreamProtocolsKey] = []string{string(responses)}
+		mapped := mixedGroupProvider(3, capability.PlatformOpenAI, "gpt-5.4", group.ID)
+		mapped.Record.Credentials["model_mapping"] = map[string]any{model: "gpt-5.4"}
+		mapped.Record.Credentials[providercore.UpstreamProtocolsKey] = []string{string(responses)}
+		mapped.Record.Credentials["base_url"] = "https://api.openai.com"
+		for _, requirements := range []openai.ResponsesFeatures{{Audio: true}, {Video: true}, {Persistent: true}} {
+			ctx := requeststate.WithResponsesFeatures(base, requirements)
+			for _, candidates := range [][]gatewayadapter.ExecutionProvider{{fallback}, {mapped}, {fallback, mapped, native}} {
+				selector := NewCompatible(CompatibleDependencies{Reads: Reads{Providers: &mixedGroupProviders{values: candidates}}}, DefaultOptions())
+				result, _, err := selector.SelectProviderWithSchedulerForCapability(
+					ctx, &group.ID, "", "", model, nil, egress.OpenAIUpstreamTransportAny,
+					providercore.OpenAIEndpointCapabilityTextGeneration, false, false,
+				)
+				if len(candidates) == 1 {
+					require.Equal(t, "MODEL_CAPABILITY_UNSUPPORTED", apperror.Reason(err), "%s %v", mode, err)
+					continue
+				}
+				require.NoError(t, err)
+				require.Equal(t, int64(2), result.Provider.Record.ID)
+				if result.ReleaseFunc != nil {
+					result.ReleaseFunc()
+				}
+			}
+		}
+	}
+}
+
+// TestAstraLiteEligibility distinguishes a hosted clock from the Codex
+// client namespace. OAuth Lite still accepts ordinary audio and client-managed
+// Persistent turns when an API key handles hosted tools.
+func TestAstraLiteEligibility(t *testing.T) {
+	provider := mixedGroupProvider(1, capability.PlatformOpenAI, "gpt-6.3-astra", 91)
+	provider.Record.Type = capability.ProviderTypeOAuth
+	for _, features := range []openai.ResponsesFeatures{
+		{Lite: true, HostedClock: true, Persistent: true}, {Lite: true, Video: true},
+	} {
+		ctx := requeststate.WithResponsesFeatures(t.Context(), features)
+		require.Equal(t, "MODEL_CAPABILITY_UNSUPPORTED", candidateOutputEligibility(ctx, &provider, "gpt-6.3-astra"))
+	}
+	ctx := requeststate.WithResponsesFeatures(t.Context(), openai.ResponsesFeatures{Lite: true, Persistent: true, Audio: true})
+	require.Empty(t, candidateOutputEligibility(ctx, &provider, "gpt-6.3-astra"))
+}
+
+// TestNativeResponsesRelayAttributes checks a custom upstream with an opaque
+// model identifier. Missing attributes let the relay decide, while explicit
+// negative declarations must block unsupported media before dispatch.
+func TestNativeResponsesRelayAttributes(t *testing.T) {
+	target := mixedGroupProvider(1, capability.PlatformOpenAI, "custom", 91)
+	route := modelrules.Resolution{Target: modelrules.Target{
+		Model: "custom", Platform: "openai", ProviderType: "apikey", BaseURL: "https://relay.example/v1",
+	}}
+	ctx := requeststate.WithResponsesFeatures(t.Context(), openai.ResponsesFeatures{Audio: true})
+	require.NoError(t, gatewayadapter.CheckResolvedResponsesFeatures(ctx, &target, route))
+	route.Attributes.InputModalities = &[]string{"text", "image"}
+	require.Equal(t, "MODEL_CAPABILITY_UNSUPPORTED", apperror.Reason(gatewayadapter.CheckResolvedResponsesFeatures(ctx, &target, route)))
+	route.Attributes.InputModalities = &[]string{"text", "audio"}
+	require.NoError(t, gatewayadapter.CheckResolvedResponsesFeatures(ctx, &target, route))
 }

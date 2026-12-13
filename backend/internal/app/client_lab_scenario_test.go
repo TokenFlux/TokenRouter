@@ -86,7 +86,7 @@ const (
 
 	// Pinned npm package versions match tools/clientlab/package.json so corpus
 	// metadata and template assertions stay aligned with the lockfile.
-	pinnedCodexVersion      = "0.172.0"    // locked @openai/codex version
+	pinnedCodexVersion      = "0.177.4"    // locked @openai/codex version
 	pinnedClaudeCodeVersion = "2.1.333"    // locked @anthropic-ai/claude-code version
 	pinnedPiVersion         = "1.7.0"      // locked @earendil-works/pi-coding-agent version
 	pinnedDshVersion        = "0.2.2-rc.5" // locked @deepseek-ai/dsh version

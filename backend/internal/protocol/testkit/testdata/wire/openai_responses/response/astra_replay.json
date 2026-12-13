@@ -1,0 +1,34 @@
+{
+  "id": "resp_astra_replay",
+  "object": "response",
+  "created_at": 1760000000,
+  "status": "incomplete",
+  "incomplete_details": {"reason": "reasoning_deadline_exceeded"},
+  "model": "gpt-6.3-astra",
+  "output": [
+    {
+      "id": "msg_astra_replay_out",
+      "type": "message",
+      "status": "completed",
+      "role": "assistant",
+      "content": [
+        {
+          "type": "output_text",
+          "annotations": [],
+          "text": "The clip ended early."
+        }
+      ]
+    }
+  ],
+  "usage": {
+    "input_tokens": 312,
+    "output_tokens": 28,
+    "total_tokens": 340,
+    "input_tokens_details": {
+      "cached_tokens": 0
+    },
+    "output_tokens_details": {
+      "reasoning_tokens": 0
+    }
+  }
+}

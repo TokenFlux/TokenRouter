@@ -332,7 +332,7 @@ func candidateOutputEligibility(ctx context.Context, value *gatewayadapter.Execu
 	tools := media.ResponsesImageSelectionFromContext(ctx)
 	source, _ := requeststate.ClientProtocolFromContext(ctx)
 	textOnly := source == capability.ProtocolOpenAIChatCompletions || source == capability.ProtocolAnthropicMessages
-	if !imageRequired && !textOnly && len(tools.Models) == 0 {
+	if !imageRequired && !textOnly && len(tools.Models) == 0 && !requeststate.ResponsesFeatures(ctx).Native() {
 		return ""
 	}
 	target, err := gatewayadapter.ProviderForProtocolAttempt(ctx, value)
@@ -341,6 +341,9 @@ func candidateOutputEligibility(ctx context.Context, value *gatewayadapter.Execu
 	}
 	model = gatewayadapter.ExecutionModelPolicy(target).UpstreamModel(ctx, model)
 	resolution, err := gatewayadapter.ResolveModelAttributes(ctx, target, model, nil)
+	if err == nil {
+		err = gatewayadapter.CheckResolvedResponsesFeatures(ctx, target, resolution)
+	}
 	if err == nil {
 		if imageRequired {
 			err = routing.RequireImageOutput(resolution.Attributes)

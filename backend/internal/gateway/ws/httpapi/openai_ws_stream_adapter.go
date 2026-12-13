@@ -69,7 +69,7 @@ func (p *wsStreamAdapter) ResolvedTier(body []byte) *string {
 // body effort is extracted before the shared fallback, and no usable effort
 // can leave nil.
 func (p *wsStreamAdapter) Reasoning(body []byte, mapped, original string) *string {
-	return gatewayprovider.ApplyThinkingEnabledFallback(requeststate.ExtractOpenAIReasoningEffortFromBody(body), body, mapped)
+	return gatewayprovider.ApplyThinkingEnabledFallback(p.ReasoningEffort(body), body, mapped)
 }
 
 // ImageCounter returns a new protocol counter for this pooled turn's observed

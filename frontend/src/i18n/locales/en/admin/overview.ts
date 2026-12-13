@@ -799,6 +799,9 @@ export default {
         'Max requests per minute for each user in this group; 0 = unlimited. Once set, it takes over per-user rate limiting in this group (overrides the user-level rpm_limit fallback).',
       maxReasoningEffort: 'Max reasoning effort',
       maxReasoningEffortUnlimited: 'Unlimited (follow request)',
+      openaiPersistent: 'Allow Persistent mode',
+      openaiPersistentHint:
+        'Persistent reasoning can run across tool calls and use more tokens. The fixed effort limit does not apply. Turning this off rejects these requests.',
       maxReasoningEffortHint:
         'Limits explicit OpenAI or Anthropic reasoning effort requests only. Omitted effort stays omitted. The ceiling takes precedence over reasoning effort mappings.',
       maxReasoningEffortOverLimit: 'Over-limit access control',

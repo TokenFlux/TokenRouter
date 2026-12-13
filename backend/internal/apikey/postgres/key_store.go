@@ -517,6 +517,7 @@ func (r *KeyStore) GetByKeyForAuth(ctx context.Context, key string) (*keycore.AP
 				group.FieldDefaultMappedModel,
 				group.FieldModelsListConfig,
 				group.FieldRpmLimit,
+				group.FieldOpenaiPersistentEnabled,
 				group.FieldMaxReasoningEffort,
 				group.FieldMaxReasoningEffortOverLimit,
 				group.FieldReasoningEffortMappings,

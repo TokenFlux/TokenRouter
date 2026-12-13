@@ -762,13 +762,13 @@ func buildWireMediaPart(m ir.Media, unknown map[string]jsontext.Value) (wireCont
 		if m.Source != ir.MediaSourceBase64 {
 			return wireContentPart{}, false, nil
 		}
+		// Chat names MP3 and M4A after file extensions. Responses needs
+		// their container MIME types on the data URL, including on tool results.
+		mime := mimeFromAudioFormat(strings.TrimPrefix(m.MIME, "audio/"))
 		return wireContentPart{
-			Type: "input_audio",
-			InputAudio: &wireInputAudio{
-				Data:   m.Data,
-				Format: audioFormatFromMIME(m.MIME),
-			},
-			Unknown: unknown,
+			Type:     "input_audio",
+			AudioURL: formatBase64DataURI(mime, "audio/wav", m.Data),
+			Unknown:  unknown,
 		}, true, nil
 
 	default:

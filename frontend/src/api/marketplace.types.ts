@@ -135,6 +135,9 @@ export interface MarketplaceModel {
   output_modalities?: ModelModality[] // Produced output media.
   // Client protocols that this group makes requestable for the model.
   protocols?: ProtocolID[] // Requestable client protocols.
+  // Video reading is a client tool. The listed protocols can request frames
+  // and soundtracks without advertising a file upload modality.
+  video_read_protocols?: ProtocolID[] // Protocols supporting client video reads.
   // The subset of protocols that reaches an upstream without protocol conversion for this
   // model.
   native_protocols?: ProtocolID[] // Direct upstream protocol subset.

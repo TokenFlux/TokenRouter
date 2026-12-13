@@ -154,6 +154,9 @@ type CreateGroupRequest struct {
 	// values disable this group gate; user-group overrides take precedence, and
 	// a positive user-wide RPM allowance still applies independently.
 	RPMLimit int `json:"rpm_limit"` // group requests per minute
+	// OpenAIPersistentEnabled defaults to true on creation. Updates retain the
+	// saved permission when the field is omitted.
+	OpenAIPersistentEnabled *bool `json:"openai_persistent_enabled"`
 	// MaxReasoningEffort supplies the ceiling for effort in supported OpenAI or
 	// Anthropic request fields; an empty input leaves that ceiling unconfigured.
 	MaxReasoningEffort string `json:"max_reasoning_effort"` // requested reasoning effort ceiling
@@ -302,6 +305,9 @@ type UpdateGroupRequest struct {
 	// precedence, and a positive user-wide allowance remains independently
 	// applicable.
 	RPMLimit *int `json:"rpm_limit"` // group requests per minute
+	// OpenAIPersistentEnabled defaults to true on creation. Updates retain the
+	// saved permission when the field is omitted.
+	OpenAIPersistentEnabled *bool `json:"openai_persistent_enabled"`
 	// MaxReasoningEffort retains the stored ceiling when nil; an empty string
 	// clears the cap on effort from supported OpenAI or Anthropic request fields.
 	MaxReasoningEffort *string `json:"max_reasoning_effort"` // requested reasoning effort ceiling
@@ -582,6 +588,7 @@ func (h *GroupHandler) Create(c *gin.Context) {
 		ModelsListConfig:                req.ModelsListConfig,
 		AvailabilityProbeConfig:         req.AvailabilityProbeConfig,
 		RPMLimit:                        req.RPMLimit,
+		OpenAIPersistentEnabled:         req.OpenAIPersistentEnabled,
 		MaxReasoningEffort:              req.MaxReasoningEffort,
 		MaxReasoningEffortOverLimit:     req.MaxReasoningEffortOverLimit,
 		ReasoningEffortMappings:         req.ReasoningEffortMappings,
@@ -727,6 +734,7 @@ func (h *GroupHandler) Update(c *gin.Context) {
 		ModelsListConfig:                req.ModelsListConfig,
 		AvailabilityProbeConfig:         req.AvailabilityProbeConfig,
 		RPMLimit:                        req.RPMLimit,
+		OpenAIPersistentEnabled:         req.OpenAIPersistentEnabled,
 		MaxReasoningEffort:              req.MaxReasoningEffort,
 		MaxReasoningEffortOverLimit:     req.MaxReasoningEffortOverLimit,
 		ReasoningEffortMappings:         req.ReasoningEffortMappings,

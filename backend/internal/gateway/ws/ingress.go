@@ -11,6 +11,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
 // ingress.go executes sequential Responses turns with connection affinity,
@@ -316,7 +317,7 @@ func (s *IngressSession) Run(ctx context.Context, firstMessage []byte) error {
 				}
 				return fmt.Errorf("read client websocket request: %w", readErr)
 			}
-			nextPayload, parseErr := p.Parse(nextClientMessage, true, turn+1)
+			nextPayload, parseErr := s.parseContinuation(nextClientMessage, turn+1, responseID, true)
 			if parseErr != nil {
 				return parseErr
 			}
@@ -590,18 +591,7 @@ func (s *IngressSession) Run(ctx context.Context, firstMessage []byte) error {
 		}
 		currentPreviousResponseID := payloadString(currentPayload, "previous_response_id")
 		expectedPrev := strings.TrimSpace(lastTurnResponseID)
-		toolSignals := wire.ToolContinuationSignals{
-			HasFunctionCallOutput: codec.HasOutput(currentPayload),
-		}
-		if toolSignals.HasFunctionCallOutput {
-			var currentReqBody map[string]any
-			// Use detailed tool signals when decoding succeeds; otherwise retain the
-			// earlier tool-output presence observation for the codec's continuation
-			// inference decision.
-			if err := json.Unmarshal(currentPayload, &currentReqBody); err == nil {
-				toolSignals = wire.AnalyzeToolContinuationSignals(currentReqBody)
-			}
-		}
+		toolSignals := continuationSignals(codec, currentPayload)
 		hasFunctionCallOutput := toolSignals.HasFunctionCallOutput
 		// For a later store-disabled tool output lacking actual call context, the
 		// codec may infer the last completed response ID so upstream can associate
@@ -1035,7 +1025,7 @@ func (s *IngressSession) Run(ctx context.Context, firstMessage []byte) error {
 			return fmt.Errorf("read client websocket request: %w", readErr)
 		}
 
-		nextPayload, parseErr := p.Parse(nextClientMessage, true, turn+1)
+		nextPayload, parseErr := s.parseContinuation(nextClientMessage, turn+1, responseID, false)
 		if parseErr != nil {
 			return parseErr
 		}
@@ -1121,4 +1111,72 @@ func responseHeaderValue(headers map[string][]string, name string) string {
 		}
 	}
 	return ""
+}
+
+// parseContinuation exposes an inferred tool parent to the same policy and
+// metadata readers that process an explicit previous_response_id. Callers
+// supply the last completed ID and the active sequential transport. A plain
+// request without a tool dependency keeps its independent reasoning choice.
+//
+// The HTTP bridge replays the latest input when a result lacks its call,
+// while a pooled connection can infer a missing anchor under store=false.
+// Both decisions normally occur after admission. When the parent selected a
+// reasoning override, establish the same anchor before normalization so
+// admission cannot inspect the pinned root and then forward an updated mode.
+func (s *IngressSession) parseContinuation(body []byte, turn int, parent string, bridge bool) (ClientPayload, error) {
+	if s.Hooks == nil || parent == "" {
+		return s.Port.Parse(body, true, turn)
+	}
+	last, _ := s.Hooks.Decoder.lookup(parent)
+	previous := payloadString(body, "previous_response_id")
+	if previous != "" {
+		// The bridge only holds the latest replay sequence. Mixing another
+		// branch's permission with that sequence could silently switch reasoning.
+		if bridge && previous != parent {
+			requested, _ := s.Hooks.Decoder.lookup(previous)
+			if last.effective != requested.effective {
+				return ClientPayload{}, s.Port.CloseError(1008, "reasoning history unavailable for this response, replay the full input", nil)
+			}
+		}
+		return s.Port.Parse(body, true, turn)
+	}
+	if last.effective == "" {
+		return s.Port.Parse(body, true, turn)
+	}
+	var infer bool
+	if bridge {
+		coverage := wire.AnalyzeToolCallOutputContextCoverageBytes(body)
+		infer = coverage.HasFunctionCallOutput && !coverage.ContextCoversAllCallIDs
+	} else {
+		infer = s.Codec.ShouldInfer(s.State.StoreDisabled, turn, continuationSignals(s.Codec, body), "", parent)
+	}
+	if !infer {
+		return s.Port.Parse(body, true, turn)
+	}
+	// Validate the original shape before adding an inferred field. Otherwise
+	// a byte patch could hide an ambiguous key from the normal parser.
+	if err := wirejson.ValidateRequestObject(body); err != nil {
+		return ClientPayload{}, s.Port.CloseError(1008, "invalid websocket request payload", err)
+	}
+	anchored, err := s.Codec.SetPrevious(body, parent)
+	if err != nil {
+		return ClientPayload{}, s.Port.CloseError(1008, "cannot restore tool continuation", err)
+	}
+	return s.Port.Parse(anchored, true, turn)
+}
+
+// continuationSignals applies the pooled transport's output and context
+// rules before admission and again after normalization. Missing or malformed
+// input retains the codec's coarse observation until request validation.
+func continuationSignals(codec ReplayCodec, body []byte) wire.ToolContinuationSignals {
+	signals := wire.ToolContinuationSignals{HasFunctionCallOutput: codec.HasOutput(body)}
+	if signals.HasFunctionCallOutput {
+		var decoded map[string]any
+		// Use detailed call IDs when decoding succeeds. Otherwise retain the
+		// earlier output observation for the existing continuation inference rule.
+		if err := json.Unmarshal(body, &decoded); err == nil {
+			return wire.AnalyzeToolContinuationSignals(decoded)
+		}
+	}
+	return signals
 }

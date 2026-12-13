@@ -215,6 +215,8 @@ Responses 客户端支持自由语法 `custom` 工具、`namespace` 作用域工
 <a id="gateway_integration"></a>
 ## 网关接线形态
 
+[持续推理与音视频输入](../interfaces/openai_upstream.md#responses_native_features)在选号和固定连接复核时约束上游协议与映射后的实际模型，禁止丢失控制字段或视频引用的跨协议降级。Chat 嵌套音频可经媒体中间表示转为 Responses 内联 data URL，同源 PCM 格式和缓存断点随内容块保留。原生重放中的时钟和视频条目不套用函数调用的 ID 前缀修复。
+
 网关按上游协议族合并转换入口与响应读取函数，每个上游协议族只保留原生路径和一条与客户端协议解耦的转换路径：
 
 | 上游协议族 | 请求转换入口与后处理 | 合并响应读取函数 |

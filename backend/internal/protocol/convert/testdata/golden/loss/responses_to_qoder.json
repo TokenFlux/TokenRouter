@@ -2,6 +2,104 @@
   "route": "responses_to_qoder",
   "entries": [
     {
+      "fixture": "wire/openai_responses/request/astra_audio.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "extra_dropped",
+          "path": "messages[0].parts[0].extra"
+        },
+        {
+          "kind": "media_unsupported",
+          "path": "messages[0].parts[0]"
+        }
+      ]
+    },
+    {
+      "fixture": "wire/openai_responses/request/astra_replay.json",
+      "kind": "request",
+      "losses": [
+        {
+          "kind": "extra_dropped",
+          "path": ""
+        },
+        {
+          "kind": "hosted_tool_dropped",
+          "path": "tools[0]",
+          "detail": "clock"
+        },
+        {
+          "kind": "hosted_tool_dropped",
+          "path": "tools[1]",
+          "detail": "video_read"
+        },
+        {
+          "kind": "opaque_item_dropped",
+          "path": "messages[0].parts[0]"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[0].id"
+        },
+        {
+          "kind": "opaque_item_dropped",
+          "path": "messages[1].parts[0]"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[1].id"
+        },
+        {
+          "kind": "opaque_item_dropped",
+          "path": "messages[1].parts[1]"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[2].id"
+        },
+        {
+          "kind": "opaque_item_dropped",
+          "path": "messages[1].parts[2]"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[3].id"
+        },
+        {
+          "kind": "opaque_item_dropped",
+          "path": "messages[1].parts[3]"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[4].id"
+        },
+        {
+          "kind": "opaque_item_dropped",
+          "path": "messages[1].parts[4]"
+        },
+        {
+          "kind": "opaque_item_dropped",
+          "path": "messages[1].parts[5]"
+        },
+        {
+          "kind": "id_rewritten",
+          "path": "messages[1].parts[6].id"
+        },
+        {
+          "kind": "opaque_item_dropped",
+          "path": "messages[1].parts[6]"
+        },
+        {
+          "kind": "opaque_item_dropped",
+          "path": "messages[1].parts[7]"
+        },
+        {
+          "kind": "opaque_item_dropped",
+          "path": "messages[1].parts[8]"
+        }
+      ]
+    },
+    {
       "fixture": "wire/openai_responses/request/document_input.json",
       "kind": "request",
       "losses": [

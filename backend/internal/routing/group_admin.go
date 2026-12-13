@@ -316,6 +316,7 @@ func (s *GroupAdmin) CreateGroup(ctx context.Context, input *CreateGroupInput) (
 		ModelsListConfig:                NormalizeGroupModelsListConfig(input.ModelsListConfig),
 		AvailabilityProbeConfig:         availabilityProbeConfig,
 		RPMLimit:                        input.RPMLimit,
+		OpenAIPersistentDisabled:        input.OpenAIPersistentEnabled != nil && !*input.OpenAIPersistentEnabled,
 		MaxReasoningEffort:              maxReasoningEffort,
 		MaxReasoningEffortOverLimit:     maxReasoningEffortOverLimit,
 		ReasoningEffortMappings:         reasoningEffortMappings,
@@ -729,6 +730,9 @@ func (s *GroupAdmin) UpdateGroup(ctx context.Context, id int64, input *UpdateGro
 	}
 	if input.RPMLimit != nil {
 		group.RPMLimit = *input.RPMLimit
+	}
+	if input.OpenAIPersistentEnabled != nil {
+		group.OpenAIPersistentDisabled = !*input.OpenAIPersistentEnabled
 	}
 	if input.MaxReasoningEffort != nil {
 		maxReasoningEffort, err := NormalizeMaxReasoningEffortForPlatform(PlatformOpenAI, *input.MaxReasoningEffort)

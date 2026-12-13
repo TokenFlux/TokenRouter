@@ -191,6 +191,7 @@ type wireContentPart struct {
 	Filename    string                    `json:"filename,omitzero"`    // document filename on input_file
 	FileData    string                    `json:"file_data,omitzero"`   // base64 payload or data URI on input_file
 	FileURL     string                    `json:"file_url,omitzero"`    // remote document URL on input_file
+	AudioURL    string                    `json:"audio_url,omitzero"`   // Responses inline data URL
 	InputAudio  *wireInputAudio           `json:"input_audio,omitzero"` // inline audio payload on input_audio
 	Unknown     map[string]jsontext.Value `json:",embed"`               // unmodeled content-part members
 }

@@ -1778,7 +1778,8 @@ func CodexInputCallIDs(input []any) map[string]struct{} {
 // null, retaining its ciphertext and other fields. Preserved legacy call_
 // references prefer existing item identities, then unambiguous call mappings;
 // an unresolved cross-turn call reference receives function normalization.
-// Calls/results use type-specific call IDs, and incompatible item IDs are
+// Timing and video history retains original identities. Function calls and
+// results use type-specific call IDs, and incompatible item IDs are
 // removed rather than invented. Disabling references drops reference items and
 // ordinary item IDs, while missing required tool names receive a compatibility
 // name.
@@ -1794,6 +1795,13 @@ func FilterCodexInputWithOptions(input []any, opts CodexInputFilterOptions) []an
 			continue
 		}
 		typ, _ := m["type"].(string)
+
+		// Hosted timing and video items carry server-issued identities. Keep them
+		// verbatim even when ordinary function references are discarded for store=false.
+		if protocolopenai.IsResponsesTimingOrVideoItem(typ) {
+			filtered = append(filtered, item)
+			continue
+		}
 
 		// Reasoning is replayed inline under store=false: remove remote id/call_id
 		// and repair absent/null summary while retaining its content and ciphertext.

@@ -1,0 +1,18 @@
+{
+  "model":"gpt-6.3-astra","store":false,"stream":true,"instructions":"Inspect the requested clip.",
+  "reasoning":{"experimental":{"persistent":{"deadline":"24h"}}},
+  "tools":[{"type":"clock"},{"type":"video_read","execution":"client"}],
+  "include":["reasoning.encrypted_content"],
+  "input":[
+    {"role":"user","content":[{"type":"input_video_reference","execution":"client","video_id":"demo"},{"type":"input_text","text":"Check the first frame."}]},
+    {"type":"reasoning_deadline","id":"rd_1","deadline":"2026-12-15T00:00:00Z","reason":"activated"},
+    {"type":"current_time_reminder","id":"ctr_1","current_time":"2026-12-14T00:00:00Z"},
+    {"type":"clock_call","id":"cc_1","call_id":"call_clock"},
+    {"type":"clock_call_output","id":"cco_1","call_id":"call_clock","output":"2026-12-14T00:03:00Z"},
+    {"type":"video_metadata_call","id":"vmc_1","call_id":"call_meta","execution":"client","status":"completed","video_id":"demo"},
+    {"type":"video_metadata_call_output","call_id":"call_meta","execution":"client","output":{"duration_seconds":2,"width":1,"height":1,"source_fps":1,"has_audio":true}},
+    {"type":"video_read_call","id":"vrc_1","call_id":"call_read","execution":"client","status":"completed","video_id":"demo","start_seconds":0,"end_seconds":1,"modalities":["frames","audio"],"frames":{"fps":1},"compression":0.05},
+    {"type":"video_read_call_output","execution":"client","status":"completed","call_id":"call_read","output":{"frames":[{"timestamp_seconds":0,"image_url":"data:image/png;base64,iVBORw0KGgo="}],"audio":{"start_seconds":0,"audio_url":"data:audio/wav;base64,UklGRg=="}}},
+    {"type":"configuration_update","reasoning":{"experimental":{"persistent":{"deadline":"24h"}}}}
+  ]
+}

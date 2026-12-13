@@ -1,0 +1,33 @@
+event: response.created
+data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_astra_replay","object":"response","created_at":1760000000,"status":"in_progress","model":"gpt-6.3-astra","output":[]}}
+
+event: response.in_progress
+data: {"type":"response.in_progress","sequence_number":1,"response":{"id":"resp_astra_replay","object":"response","created_at":1760000000,"status":"in_progress","model":"gpt-6.3-astra","output":[]}}
+
+event: response.output_item.added
+data: {"type":"response.output_item.added","sequence_number":2,"output_index":0,"item":{"id":"msg_astra_replay_out","type":"message","status":"in_progress","role":"assistant","content":[]}}
+
+event: response.content_part.added
+data: {"type":"response.content_part.added","sequence_number":3,"item_id":"msg_astra_replay_out","output_index":0,"content_index":0,"part":{"type":"output_text","annotations":[],"text":""}}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":4,"item_id":"msg_astra_replay_out","output_index":0,"content_index":0,"delta":"The clip "}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":5,"item_id":"msg_astra_replay_out","output_index":0,"content_index":0,"delta":"ended "}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":6,"item_id":"msg_astra_replay_out","output_index":0,"content_index":0,"delta":"early."}
+
+event: response.output_text.done
+data: {"type":"response.output_text.done","sequence_number":7,"item_id":"msg_astra_replay_out","output_index":0,"content_index":0,"text":"The clip ended early."}
+
+event: response.content_part.done
+data: {"type":"response.content_part.done","sequence_number":8,"item_id":"msg_astra_replay_out","output_index":0,"content_index":0,"part":{"type":"output_text","annotations":[],"text":"The clip ended early."}}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","sequence_number":9,"output_index":0,"item":{"id":"msg_astra_replay_out","type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","annotations":[],"text":"The clip ended early."}]}}
+
+event: response.incomplete
+data: {"type":"response.incomplete","sequence_number":10,"response":{"id":"resp_astra_replay","object":"response","created_at":1760000000,"status":"incomplete","incomplete_details":{"reason":"reasoning_deadline_exceeded"},"model":"gpt-6.3-astra","output":[{"id":"msg_astra_replay_out","type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","annotations":[],"text":"The clip ended early."}]}],"usage":{"input_tokens":312,"output_tokens":28,"total_tokens":340,"input_tokens_details":{"cached_tokens":0},"output_tokens_details":{"reasoning_tokens":0}}}}
+

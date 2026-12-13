@@ -170,6 +170,13 @@ func (h *OpenAITextHandler) Responses(c *gin.Context) {
 		writeClientGroupFallbackError(c, err, h.errorResponse)
 		return
 	}
+	isCodexClient := openai.IsCodexOfficialClientByHeaders(c.GetHeader("User-Agent"), c.GetHeader("originator")) || h.options.ForceCodexCLI
+	if status, kind, message := bindResponsesFeatures(c, apiKey, body, isCodexClient); status != 0 {
+		recordIngressValidate()
+		h.backend.PolicyDenied(c)
+		h.errorResponse(c, status, kind, message)
+		return
+	}
 	if cappedBody, changed, policyErr := h.backend.Reasoning(c, apiKey, body); policyErr != nil {
 		recordIngressValidate()
 		h.backend.PolicyDenied(c)
@@ -178,7 +185,6 @@ func (h *OpenAITextHandler) Responses(c *gin.Context) {
 	} else if changed {
 		body = cappedBody
 	}
-	isCodexClient := openai.IsCodexOfficialClientByHeaders(c.GetHeader("User-Agent"), c.GetHeader("originator")) || h.options.ForceCodexCLI
 	// Repair automation, delegation, and official Codex standalone missing-call-ID
 	// outputs in one pass; session identity retains the pre-repair bytes.
 	bootstrapStart := time.Now()

@@ -187,3 +187,16 @@ func TestKeyAuthGroupSnapshotPreservesClaudeCodeAllowedClients(t *testing.T) {
 	require.Empty(t, emptyRestored.ClaudeCodeAllowedClients)
 	require.False(t, emptyRestored.AllowsClaudeCodeClient(protocol.ClaudeCodeClientCLI))
 }
+
+// TestPersistentAuthSnapshot round trips both group permissions through cache
+// JSON. The shared group decoder must preserve explicit denial for ordinary
+// keys and composite group bindings.
+func TestPersistentAuthSnapshot(t *testing.T) {
+	for _, disabled := range []bool{true, false} {
+		data, err := json.Marshal(KeyAuthGroupSnapshotFromGroup(&routing.Group{OpenAIPersistentDisabled: disabled}))
+		require.NoError(t, err)
+		var snapshot APIKeyAuthGroupSnapshot
+		require.NoError(t, json.Unmarshal(data, &snapshot))
+		require.Equal(t, disabled, KeyGroupFromAuthSnapshot(&snapshot).OpenAIPersistentDisabled)
+	}
+}

@@ -39,6 +39,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -7803,4 +7804,50 @@ func TestOpenAIResponsesForward_DeepSeekPreludeIRClientToolsAndLocalRejection(t 
 		require.Equal(t, "tools", gjson.Get(rec.Body.String(), "error.param").String())
 		require.Empty(t, up.bodies)
 	})
+}
+
+// TestAstraNativeReplay checks identical hosted and client tool history across
+// managed and passthrough forwarding. The upstream must see every original ID,
+// and the completed request must report the effective reasoning mode.
+func TestAstraNativeReplay(t *testing.T) {
+	const model = "gpt-6.3-astra"
+	fixtures, err := testkit.DefaultCorpus().QueryFixtures(testkit.FixtureQuery{Kind: testkit.FixtureRequest, Scenario: "astra_replay"})
+	require.NoError(t, err)
+	require.Len(t, fixtures, 1)
+	body := fixtures[0].Data
+	for _, oauth := range []bool{false, true} {
+		for _, pass := range []bool{false, true} {
+			t.Run(fmt.Sprintf("oauth=%t/pass=%t", oauth, pass), func(t *testing.T) {
+				provider := rawGPT56ResponsesAPIKeyProvider(model, model)
+				if oauth {
+					provider = rawGPT56ResponsesOAuthProvider(model, model)
+				}
+				provider.Record.Extra = map[string]any{"openai_passthrough": pass}
+				c, _ := gin.CreateTestContext(httptest.NewRecorder())
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(body))
+				SetOpenAIClientTransport(c, OpenAIClientTransportHTTP)
+				upstream := &auxiliaryHTTPRecorder{resp: openAICompatSSECompletedResponse("resp_av", model)}
+				svc := newResponsesFixture(responsesFixtureInputs{options: protocolHTTPOptions(), transport: upstream})
+				result, err := svc.Forward(t.Context(), c, provider, body)
+				require.NoError(t, err)
+				for _, path := range []string{"input", "tools", "reasoning"} {
+					require.JSONEq(t, gjson.GetBytes(body, path).Raw, gjson.GetBytes(upstream.lastBody, path).Raw)
+				}
+				require.NotNil(t, result.ReasoningEffort)
+				require.Equal(t, "persistent", *result.ReasoningEffort)
+			})
+		}
+	}
+}
+
+// TestAstraChatAudioEncoding checks the real Chat to OAuth Responses
+// conversion boundary. The upstream audio part must use an inline data URL
+// while the client continues sending its original nested MP3 object.
+func TestAstraChatAudioEncoding(t *testing.T) {
+	body := []byte(`{"model":"gpt-6.3-astra","messages":[{"role":"user","content":[
+  {"type":"text","text":"Listen"},
+  {"type":"input_audio","input_audio":{"data":"UklGRg==","format":"mp3"}}
+ ]}]}`)
+	upstream := forwardOAuthChatCompletionsForUpstreamBody(t, body)
+	require.JSONEq(t, `{"type":"input_audio","audio_url":"data:audio/mpeg;base64,UklGRg=="}`, gjson.GetBytes(upstream, "input.0.content.1").Raw)
 }

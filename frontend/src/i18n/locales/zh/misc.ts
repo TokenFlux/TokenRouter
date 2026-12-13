@@ -91,6 +91,7 @@ export default {
     maxDiscountHint: '指相比官方 API 定价，通过本站调用该分组模型可获得的最高优惠',
     allProtocols: '全部协议',
     attributeVariant: '组合 {index}',
+    videoReadTool: '视频理解 · 客户端 video_read 工具',
     attributeRouteDifferences: '各路线属性有差异，上限显示已知最大值。',
     protocols: '协议',
     protocolNative: '原生支持',

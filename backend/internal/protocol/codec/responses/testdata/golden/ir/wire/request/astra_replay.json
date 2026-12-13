@@ -1,0 +1,236 @@
+{
+  "model": "gpt-6.3-astra",
+  "system": [
+    {
+      "kind": "text",
+      "text": "Inspect the requested clip."
+    }
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "parts": [
+        {
+          "kind": "opaque",
+          "opaque": {
+            "origin": "openai_responses",
+            "type": "input_video_reference",
+            "raw": {
+              "type": "input_video_reference",
+              "execution": "client",
+              "video_id": "demo"
+            }
+          }
+        },
+        {
+          "kind": "text",
+          "text": "Check the first frame."
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "parts": [
+        {
+          "kind": "opaque",
+          "id": "rd_1",
+          "opaque": {
+            "origin": "openai_responses",
+            "type": "reasoning_deadline",
+            "raw": {
+              "type": "reasoning_deadline",
+              "id": "rd_1",
+              "deadline": "2026-12-15T00:00:00Z",
+              "reason": "activated"
+            }
+          }
+        },
+        {
+          "kind": "opaque",
+          "id": "ctr_1",
+          "opaque": {
+            "origin": "openai_responses",
+            "type": "current_time_reminder",
+            "raw": {
+              "type": "current_time_reminder",
+              "id": "ctr_1",
+              "current_time": "2026-12-14T00:00:00Z"
+            }
+          }
+        },
+        {
+          "kind": "opaque",
+          "id": "cc_1",
+          "opaque": {
+            "origin": "openai_responses",
+            "type": "clock_call",
+            "raw": {
+              "type": "clock_call",
+              "id": "cc_1",
+              "call_id": "call_clock"
+            }
+          }
+        },
+        {
+          "kind": "opaque",
+          "id": "cco_1",
+          "opaque": {
+            "origin": "openai_responses",
+            "type": "clock_call_output",
+            "raw": {
+              "type": "clock_call_output",
+              "id": "cco_1",
+              "call_id": "call_clock",
+              "output": "2026-12-14T00:03:00Z"
+            }
+          }
+        },
+        {
+          "kind": "opaque",
+          "id": "vmc_1",
+          "opaque": {
+            "origin": "openai_responses",
+            "type": "video_metadata_call",
+            "raw": {
+              "type": "video_metadata_call",
+              "id": "vmc_1",
+              "call_id": "call_meta",
+              "execution": "client",
+              "status": "completed",
+              "video_id": "demo"
+            }
+          }
+        },
+        {
+          "kind": "opaque",
+          "opaque": {
+            "origin": "openai_responses",
+            "type": "video_metadata_call_output",
+            "raw": {
+              "type": "video_metadata_call_output",
+              "call_id": "call_meta",
+              "execution": "client",
+              "output": {
+                "duration_seconds": 2,
+                "width": 1,
+                "height": 1,
+                "source_fps": 1,
+                "has_audio": true
+              }
+            }
+          }
+        },
+        {
+          "kind": "opaque",
+          "id": "vrc_1",
+          "opaque": {
+            "origin": "openai_responses",
+            "type": "video_read_call",
+            "raw": {
+              "type": "video_read_call",
+              "id": "vrc_1",
+              "call_id": "call_read",
+              "execution": "client",
+              "status": "completed",
+              "video_id": "demo",
+              "start_seconds": 0,
+              "end_seconds": 1,
+              "modalities": [
+                "frames",
+                "audio"
+              ],
+              "frames": {
+                "fps": 1
+              },
+              "compression": 0.05
+            }
+          }
+        },
+        {
+          "kind": "opaque",
+          "opaque": {
+            "origin": "openai_responses",
+            "type": "video_read_call_output",
+            "raw": {
+              "type": "video_read_call_output",
+              "execution": "client",
+              "status": "completed",
+              "call_id": "call_read",
+              "output": {
+                "frames": [
+                  {
+                    "timestamp_seconds": 0,
+                    "image_url": "data:image/png;base64,iVBORw0KGgo="
+                  }
+                ],
+                "audio": {
+                  "start_seconds": 0,
+                  "audio_url": "data:audio/wav;base64,UklGRg=="
+                }
+              }
+            }
+          }
+        },
+        {
+          "kind": "opaque",
+          "opaque": {
+            "origin": "openai_responses",
+            "type": "configuration_update",
+            "raw": {
+              "type": "configuration_update",
+              "reasoning": {
+                "experimental": {
+                  "persistent": {
+                    "deadline": "24h"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "kind": "hosted",
+      "name": "clock",
+      "hosted": {
+        "origin": "openai_responses",
+        "type": "clock",
+        "raw": {
+          "type": "clock"
+        }
+      }
+    },
+    {
+      "kind": "hosted",
+      "name": "video_read",
+      "hosted": {
+        "origin": "openai_responses",
+        "type": "video_read",
+        "raw": {
+          "type": "video_read",
+          "execution": "client"
+        }
+      }
+    }
+  ],
+  "reasoning": {
+    "include_encrypted": true
+  },
+  "stream": true,
+  "store": false,
+  "extra": {
+    "origin": "openai_responses",
+    "members": {
+      "reasoning": {
+        "experimental": {
+          "persistent": {
+            "deadline": "24h"
+          }
+        }
+      }
+    }
+  }
+}

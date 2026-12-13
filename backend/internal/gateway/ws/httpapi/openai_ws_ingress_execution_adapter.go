@@ -18,7 +18,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -160,7 +159,20 @@ func (s *OpenAIWebSocketExecutor) executeWSIngressAdapter(
 
 	state := &gatewayws.IngressState{TurnState: strings.TrimSpace(c.GetHeader(openAIWSTurnStateHeader))}
 
-	normalizer := &gatewayws.RequestNormalizer{State: state, Options: gatewayws.NormalizeOptions{ProviderID: provider.Record.ID, OAuth: provider.View().IsOpenAIOAuth(), ForceHTTPBridge: forceHTTPBridge, Codex: isCodexCLI}, Port: &wsRequestAdapter{wsPassthroughAdapter: &wsPassthroughAdapter{service: s, request: c, provider: provider, hooks: hooks}, client: clientConn, isCodex: isCodexCLI}}
+	decoder := hooks.UsageDecoder(isCodexCLI)
+	normalizer := &gatewayws.RequestNormalizer{
+		State: state,
+		Options: gatewayws.NormalizeOptions{
+			ProviderID: provider.Record.ID, OAuth: provider.View().IsOpenAIOAuth(),
+			ForceHTTPBridge: forceHTTPBridge, Codex: isCodexCLI,
+		},
+		Port: &wsRequestAdapter{
+			wsPassthroughAdapter: &wsPassthroughAdapter{
+				RequestUsageDecoder: decoder, service: s, request: c, provider: provider, hooks: hooks,
+			},
+			client: clientConn, isCodex: isCodexCLI,
+		},
+	}
 	parseClientPayload := func(raw []byte, replace bool, turn int) (gatewayws.ClientPayload, error) {
 		// Refresh acquisition and relay settings for this turn. The normalizer keeps
 		// its initially bound service reference, including the blocked-frame write budget.
@@ -455,11 +467,14 @@ func (s *OpenAIWebSocketExecutor) executeWSIngressAdapter(
 				}
 			}
 			streamPort := &wsStreamAdapter{
-				wsPassthroughAdapter: &wsPassthroughAdapter{service: s, request: c, provider: provider, hooks: hooks},
-				state:                state,
-				groupID:              groupID,
-				turnEffort:           requeststate.ExtractRoutingReasoningEffort(input.PayloadRaw, protocol.ProtocolResponsesWebSocket),
-				writeClient:          writeClientMessage,
+				wsPassthroughAdapter: &wsPassthroughAdapter{
+					RequestUsageDecoder: decoder,
+					service:             s, request: c, provider: provider, hooks: hooks,
+				},
+				state:       state,
+				groupID:     groupID,
+				turnEffort:  decoder.RoutingEffort(input.PayloadRaw),
+				writeClient: writeClientMessage,
 			}
 			var streamHooks *gatewayws.StreamHooks
 			if hooks != nil {

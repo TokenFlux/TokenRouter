@@ -223,3 +223,19 @@ func FuzzRequestDecode(f *testing.F) {
 		}
 	})
 }
+
+// TestAstraInlineAudio round trips a PCM attachment through the Responses codec.
+// Sample rate and cache breakpoint must stay on the audio part.
+func TestAstraInlineAudio(t *testing.T) {
+	fixtures, err := testkit.DefaultCorpus().QueryFixtures(testkit.FixtureQuery{Kind: testkit.FixtureRequest, Scenario: "astra_audio"})
+	require.NoError(t, err)
+	require.Len(t, fixtures, 1)
+	req, err := DecodeRequest(fixtures[0].Data)
+	require.NoError(t, err)
+	require.Equal(t, ir.MediaAudio, req.Messages[0].Parts[0].Media.Type)
+	encoded, _, err := EncodeRequest(req, ir.Dialect{})
+	require.NoError(t, err)
+	require.Contains(t, string(encoded), `"audio_url":"data:audio/pcm;base64,AAABAA=="`)
+	require.Contains(t, string(encoded), `"sample_rate":16000`)
+	require.Contains(t, string(encoded), "prompt_cache_breakpoint")
+}

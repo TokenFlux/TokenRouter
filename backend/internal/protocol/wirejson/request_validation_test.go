@@ -112,6 +112,8 @@ func TestValidateRequestObject_RejectsSingleFieldProtocolCaseVariants(t *testing
 		wantKey       string // offending decoded spelling
 		wantCanonical string // expected canonical field spelling
 	}{
+		{"persistent deadline", `{"input":[{"type":"configuration_update","reasoning":{"experimental":{"persistent":{"Deadline":"24h"}}}}]}`, "Deadline", "deadline"},
+		{"audio file reference", `{"input":[{"content":[{"type":"input_audio","FILE_ID":"file-1"}]}]}`, "FILE_ID", "file_id"},
 		{
 			name:          "single uppercase Messages moderation bypass",
 			body:          `{"model":"gpt-5.4","Messages":[{"role":"user","content":"blocked"}]}`,

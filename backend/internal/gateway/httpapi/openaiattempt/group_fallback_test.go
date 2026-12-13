@@ -108,3 +108,34 @@ func TestGroupFallbackStopsAfterOutputOrCancellation(t *testing.T) {
 		})
 	}
 }
+
+// TestGroupFallbackDeniesPersistent refuses a destination with stricter reasoning
+// permission. The original key stays bound and no retry is scheduled or billed.
+func TestGroupFallbackDeniesPersistent(t *testing.T) {
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	ctx := requeststate.WithClientProtocol(t.Context(), protocol.ProtocolOpenAIResponses)
+	ctx = requeststate.WithResponsesFeatures(ctx, openaiwire.ResponsesFeatures{Persistent: true})
+	c.Request = httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/responses", nil)
+	targetID := int64(2)
+	original := &apikey.APIKey{Group: &routing.Group{ID: 1, FallbackGroupIDOnInvalidRequest: &targetID}}
+	target := &apikey.APIKey{GroupID: &targetID, Group: &routing.Group{
+		ID: targetID, Status: routing.StatusActive, OpenAIPersistentDisabled: true,
+		AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
+	}}
+	runtime := New(Bindings{Fallback: GroupFallbackPorts{
+		Resolve: func(context.Context, *apikey.APIKey, int64, protocol.ProtocolID) (*apikey.APIKey, *billing.UserSubscription, error) {
+			return target, nil, nil
+		},
+		Plan: func(context.Context, *apikey.APIKey, string) routing.RoutePlan {
+			t.Fatal("denied fallback was planned")
+			return routing.RoutePlan{}
+		},
+	}})
+	bridge := &responsesAttemptBridge{bindings: runtime.bindings, c: c, apiKey: original, streamStarted: new(false)}
+	handled, retry := bridge.TryGroupFallback(&antigravity.PromptTooLongError{})
+	require.True(t, handled)
+	require.False(t, retry)
+	require.Equal(t, http.StatusForbidden, rec.Code)
+	require.Same(t, original, bridge.apiKey)
+}

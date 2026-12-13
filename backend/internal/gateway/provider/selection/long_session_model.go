@@ -64,6 +64,13 @@ func (s *Compatible) ResolveOpenAIWSRoutingModelForProvider(
 		) {
 		return "", fmt.Errorf("model %s is not supported by the selected websocket provider", requestedModel)
 	}
+	target, err := gatewayprovider.ProviderForProtocolAttempt(ctx, provider)
+	if err != nil {
+		return "", err
+	}
+	if err := gatewayprovider.CheckResponsesFeatures(ctx, target, routingModel); err != nil {
+		return "", err
+	}
 	if s.isOpenAIProviderRequestRuntimeBlocked(ctx, provider, routingModel) {
 		return "", fmt.Errorf("model %s is temporarily unavailable on the selected websocket provider", requestedModel)
 	}

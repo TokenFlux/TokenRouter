@@ -124,11 +124,12 @@ type GroupCapacity struct {
 // administrator settings include internal provider selection and scheduling
 // information.
 type AdminGroup[A any] struct {
-	Localization routing.GroupLocalization `json:"localization"` // editable localized group content
-	Group                                  // user-visible shared group fields
-	// ForceOpenAIFast mirrors the legacy forced-priority setting; the effective
+	Localization            routing.GroupLocalization `json:"localization"` // editable localized group content
+	Group                                             // user-visible shared group fields
+	OpenAIPersistentEnabled bool                      `json:"openai_persistent_enabled"` // independent persistent reasoning permission
+	// ForceOpenAIFast mirrors the legacy forced-priority setting. The effective
 	// OpenAIFastPolicy expresses the complete administrator acceleration
-	// selection.
+	// selection including the newer fast tiers.
 	ForceOpenAIFast  bool   `json:"force_openai_fast"`  // legacy forced-priority policy mirror
 	OpenAIFastPolicy string `json:"openai_fast_policy"` // effective OpenAI acceleration policy
 	// OpenAIFastAllowedTiers and OpenAIFastDisallowedAction expose the group's

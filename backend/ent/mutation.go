@@ -15839,6 +15839,7 @@ type GroupMutation struct {
 	availability_probe_config               *accessview.GroupAvailabilityProbeConfig
 	rpm_limit                               *int
 	addrpm_limit                            *int
+	openai_persistent_enabled               *bool
 	max_reasoning_effort                    *string
 	max_reasoning_effort_over_limit         *string
 	reasoning_effort_mappings               *[]accessview.ReasoningEffortMapping
@@ -17902,6 +17903,42 @@ func (m *GroupMutation) ResetRpmLimit() {
 	m.addrpm_limit = nil
 }
 
+// SetOpenaiPersistentEnabled sets the "openai_persistent_enabled" field.
+func (m *GroupMutation) SetOpenaiPersistentEnabled(b bool) {
+	m.openai_persistent_enabled = &b
+}
+
+// OpenaiPersistentEnabled returns the value of the "openai_persistent_enabled" field in the mutation.
+func (m *GroupMutation) OpenaiPersistentEnabled() (r bool, exists bool) {
+	v := m.openai_persistent_enabled
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOpenaiPersistentEnabled returns the old "openai_persistent_enabled" field's value of the Group entity.
+// If the Group object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GroupMutation) OldOpenaiPersistentEnabled(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOpenaiPersistentEnabled is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOpenaiPersistentEnabled requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOpenaiPersistentEnabled: %w", err)
+	}
+	return oldValue.OpenaiPersistentEnabled, nil
+}
+
+// ResetOpenaiPersistentEnabled resets all changes to the "openai_persistent_enabled" field.
+func (m *GroupMutation) ResetOpenaiPersistentEnabled() {
+	m.openai_persistent_enabled = nil
+}
+
 // SetMaxReasoningEffort sets the "max_reasoning_effort" field.
 func (m *GroupMutation) SetMaxReasoningEffort(s string) {
 	m.max_reasoning_effort = &s
@@ -18419,7 +18456,7 @@ func (m *GroupMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *GroupMutation) Fields() []string {
-	fields := make([]string, 0, 49)
+	fields := make([]string, 0, 50)
 	if m.created_at != nil {
 		fields = append(fields, group.FieldCreatedAt)
 	}
@@ -18555,6 +18592,9 @@ func (m *GroupMutation) Fields() []string {
 	if m.rpm_limit != nil {
 		fields = append(fields, group.FieldRpmLimit)
 	}
+	if m.openai_persistent_enabled != nil {
+		fields = append(fields, group.FieldOpenaiPersistentEnabled)
+	}
 	if m.max_reasoning_effort != nil {
 		fields = append(fields, group.FieldMaxReasoningEffort)
 	}
@@ -18665,6 +18705,8 @@ func (m *GroupMutation) Field(name string) (ent.Value, bool) {
 		return m.AvailabilityProbeConfig()
 	case group.FieldRpmLimit:
 		return m.RpmLimit()
+	case group.FieldOpenaiPersistentEnabled:
+		return m.OpenaiPersistentEnabled()
 	case group.FieldMaxReasoningEffort:
 		return m.MaxReasoningEffort()
 	case group.FieldMaxReasoningEffortOverLimit:
@@ -18772,6 +18814,8 @@ func (m *GroupMutation) OldField(ctx context.Context, name string) (ent.Value, e
 		return m.OldAvailabilityProbeConfig(ctx)
 	case group.FieldRpmLimit:
 		return m.OldRpmLimit(ctx)
+	case group.FieldOpenaiPersistentEnabled:
+		return m.OldOpenaiPersistentEnabled(ctx)
 	case group.FieldMaxReasoningEffort:
 		return m.OldMaxReasoningEffort(ctx)
 	case group.FieldMaxReasoningEffortOverLimit:
@@ -19103,6 +19147,13 @@ func (m *GroupMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetRpmLimit(v)
+		return nil
+	case group.FieldOpenaiPersistentEnabled:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOpenaiPersistentEnabled(v)
 		return nil
 	case group.FieldMaxReasoningEffort:
 		v, ok := value.(string)
@@ -19447,6 +19498,9 @@ func (m *GroupMutation) ResetField(name string) error {
 		return nil
 	case group.FieldRpmLimit:
 		m.ResetRpmLimit()
+		return nil
+	case group.FieldOpenaiPersistentEnabled:
+		m.ResetOpenaiPersistentEnabled()
 		return nil
 	case group.FieldMaxReasoningEffort:
 		m.ResetMaxReasoningEffort()

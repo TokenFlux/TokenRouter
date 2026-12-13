@@ -293,7 +293,7 @@ func ValidateFunctionCallOutputContextBytes(body []byte) FunctionCallOutputValid
 	return result
 }
 
-// AnalyzeToolCallOutputContextCoverageBytes checks all recognized output IDs
+// AnalyzeToolCallOutputContextCoverageBytes checks function, clock and video output IDs
 // against call or reference IDs in a raw input array or single object. At
 // least one output is required, every output needs a nonblank gjson
 // string-form call ID, and each distinct ID must occur in the combined context
@@ -323,7 +323,7 @@ func AnalyzeToolCallOutputContextCoverageBytes(body []byte) ToolCallOutputContex
 		}
 		itemType := item.Get("type").String()
 		switch {
-		case IsCodexToolCallOutputItemType(itemType):
+		case IsCodexToolCallOutputItemType(itemType), itemType == "video_read_call_output", itemType == "video_metadata_call_output", itemType == "clock_call_output":
 			coverage.HasFunctionCallOutput = true
 			callID := strings.TrimSpace(item.Get("call_id").String())
 			if callID == "" {
@@ -334,7 +334,7 @@ func AnalyzeToolCallOutputContextCoverageBytes(body []byte) ToolCallOutputContex
 				outputCallIDs = make(map[string]struct{})
 			}
 			outputCallIDs[callID] = struct{}{}
-		case IsCodexToolCallContextItemType(itemType):
+		case IsCodexToolCallContextItemType(itemType), itemType == "video_read_call", itemType == "video_metadata_call", itemType == "clock_call":
 			callID := strings.TrimSpace(item.Get("call_id").String())
 			if callID == "" {
 				return

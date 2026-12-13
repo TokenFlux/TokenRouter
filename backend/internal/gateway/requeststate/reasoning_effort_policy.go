@@ -7,6 +7,7 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
@@ -132,7 +133,8 @@ func ApplyOpenAIReasoningEffortPolicy(body []byte, maxEffort string, mappings []
 // supplies mapping scope; otherwise the current body model is used, and absent
 // or nonstring effort fields stay unchanged.
 //
-// Each field receives one scoped mapping before rank normalization and ceiling
+// The latest explicit configuration update selects the active effort when
+// present. Each active field receives a scoped mapping before rank and ceiling
 // handling. A deny result returns the original body and false even after
 // earlier temporary field updates, so callers do not adopt a partial rewrite
 // from a rejected request. Individual sjson failures are ignored and later
@@ -152,13 +154,23 @@ func ApplyOpenAIReasoningEffortPolicyForModel(body []byte, maxEffort string, map
 	canonicalMax := routing.NormalizeMaxReasoningEffort(maxEffort)
 	result := body
 	changed := false
-	for _, path := range []string{
+	paths := []string{
 		"reasoning.effort",
 		"reasoning_effort",
 		"output_config.effort",
 		"generationConfig.thinkingConfig.thinkingLevel",
 		"generation_config.thinking_config.thinking_level",
-	} {
+	}
+	// Codex pins the initial effort for cache reuse. Apply group policy only
+	// to the latest selection so historical updates never change retroactively.
+	selected := openai.SelectedReasoning(body, false)
+	if selected.Persistent() {
+		return body, false, nil
+	}
+	if selected.UpdatePath != "" {
+		paths = []string{selected.Path}
+	}
+	for _, path := range paths {
 		field := gjson.GetBytes(result, path)
 		if !field.Exists() || field.Type != gjson.String {
 			continue

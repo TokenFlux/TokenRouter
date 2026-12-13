@@ -43,6 +43,13 @@
         variant="tooltip"
         class="border-t border-white/10 pt-3 dark:border-dark-600"
       />
+      <div
+        v-if="model.video_read_protocols?.some((id) => !selected || id === selected)"
+        class="text-xs text-gray-200 dark:text-dark-100"
+        data-capability="video_read"
+      >
+        {{ t('marketplace.videoReadTool') }}
+      </div>
     </div>
   </HelpTooltip>
 </template>

@@ -95,3 +95,47 @@ func TestWSUsageModelConcurrentDirections(t *testing.T) {
 	close(start)
 	wg.Wait()
 }
+
+// TestWSModeTransition captures Codex Persistent with no repeated tools.
+// A later fixed selection under the pinned original control must replace
+// both requested and effective usage labels.
+func TestWSModeTransition(t *testing.T) {
+	first := []byte(`{"type":"response.create","reasoning":{"effort":"disabled"}}`)
+	meta := NewUsageMeta("gpt-6.3-astra", first, RequestUsageDecoder{Codex: true})
+	meta.InitFromFirstFrame(first)
+	meta.CaptureRequestedReasoningEffort(first)
+	require.Equal(t, new("persistent"), meta.ReasoningEffort.Load())
+	require.Equal(t, new("persistent"), meta.RequestedReasoningEffort.Load())
+	next := []byte(`{"type":"response.create","reasoning":{"effort":"disabled"},"input":[{"type":"configuration_update","reasoning":{"effort":"low"}}]}`)
+	meta.UpdateFromResponseCreate(next)
+	meta.CaptureRequestedReasoningEffort(next)
+	require.Equal(t, new("low"), meta.ReasoningEffort.Load())
+	require.Equal(t, new("low"), meta.RequestedReasoningEffort.Load())
+}
+
+// TestReasoningHistoryBranches follows two branches from a Codex activation.
+// A later fixed setting replaces only its own branch, including the captured
+// pre-policy label, and a new conversation retains no inherited mode.
+func TestReasoningHistoryBranches(t *testing.T) {
+	decoder := RequestUsageDecoder{Codex: true, history: &responseHistory{byID: make(map[string]reasoningOverride)}}
+	start := []byte(`{"reasoning":{"effort":"low"},"input":[{"type":"configuration_update","reasoning":{"effort":"disabled"}}]}`)
+	decoder.record("resp_1", start, new("persistent"))
+	delta := []byte(`{"previous_response_id":"resp_1","reasoning":{"effort":"low"},"input":[{"role":"user","content":"continue"}]}`)
+	decoder.record("resp_2", delta, decoder.RequestedReasoningEffort(delta))
+	branch := []byte(`{"previous_response_id":"resp_1","reasoning":{"effort":"low"},
+  "input":[{"type":"configuration_update","reasoning":{"effort":"medium"}}]}`)
+	decoder.record("resp_3", branch, new("high"))
+	follow := []byte(`{"previous_response_id":"resp_3","reasoning":{"effort":"low"}}`)
+	require.Equal(t, new("high"), decoder.RequestedReasoningEffort(follow))
+	require.Equal(t, new("medium"), decoder.ReasoningEffort(follow))
+	require.Equal(t, "medium", decoder.RoutingEffort(follow))
+	next := []byte(`{"previous_response_id":"resp_2","reasoning":{"effort":"low"}}`)
+	require.Equal(t, new("persistent"), decoder.ReasoningEffort(next))
+	require.Equal(t, new("persistent"), decoder.RequestedReasoningEffort(next))
+	require.Empty(t, decoder.RoutingEffort(next))
+	require.False(t, decoder.InheritsEffort([]byte(`{"previous_response_id":"resp_unrelated"}`)))
+	require.False(t, decoder.InheritsEffort([]byte(`{"input":"new request"}`)))
+	meta := NewUsageMeta("gpt-6.3-astra", start, decoder)
+	meta.UpdateFromResponseCreate(next)
+	require.Equal(t, new("persistent"), meta.ReasoningEffort.Load())
+}

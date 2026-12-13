@@ -147,6 +147,9 @@ type GroupConfig struct {
 	// separately.
 	RPMLimit int
 
+	// OpenAIPersistentDisabled keeps zero-value groups permissive while allowing
+	// administrators to block persistent reasoning independently of the fixed effort ceiling.
+	OpenAIPersistentDisabled bool
 	// MaxReasoningEffort caps ranked effort after request mappings. Empty means no
 	// ceiling; the execution consumer checks the selected provider's supported
 	// effort values.

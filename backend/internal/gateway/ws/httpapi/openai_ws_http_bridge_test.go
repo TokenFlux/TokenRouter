@@ -3435,3 +3435,16 @@ func TestProxyOpenAIWSHTTPBridgeTurn_IRClientToolsWarmupContinuationResetAndConf
 		require.Contains(t, joined, `"name":"query"`)
 	})
 }
+
+// TestAstraBridgeReplay retains no-ID clock pairs across terminal snapshots.
+// The two sides use one call ID and must survive deduplication in both
+// continuation and replacement-provider histories.
+func TestAstraBridgeReplay(t *testing.T) {
+	var collector openAIWSToolCallReplayCollector
+	payload := []byte(`{"response":{"output":[{"type":"reasoning_deadline","deadline":"2026-12-15T00:00:00Z"},{"type":"clock_call","call_id":"call_1"},{"type":"clock_call_output","call_id":"call_1","output":"now"},{"type":"video_read_call","call_id":"call_2","compression":0.05}]}}`)
+	collector.AddEvent("response.incomplete", payload)
+	collector.AddEvent("response.incomplete", payload)
+	require.Len(t, collector.Items(), 4)
+	require.Equal(t, collector.Items(), collector.AllItems())
+	require.Contains(t, string(collector.Items()[3]), "0.05")
+}

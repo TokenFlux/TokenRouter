@@ -25,6 +25,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
@@ -363,4 +364,23 @@ func TestPrepareCompletionKeepsTurnIdentity(t *testing.T) {
 		require.Equal(t, "response-"+id, input.BillingKey)
 	}
 	require.Equal(t, "connection", telemetry.RequestIDValue(c.Request.Context()))
+}
+
+// TestAuthorizeTurnPersistentRevocation disables Persistent after the socket
+// opens. A later persistent request must stop before funding while ordinary
+// requests retain access on the reauthenticated group.
+func TestAuthorizeTurnPersistentRevocation(t *testing.T) {
+	key := &apikey.APIKey{
+		ID: 1, User: &identity.User{ID: 2}, BillingMode: billing.APIKeyBillingModeBalance,
+		Group: &routing.Group{AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolResponsesWebSocket}},
+	}
+	current := apikey.CopyAPIKey(key)
+	current.Group.OpenAIPersistentDisabled = true
+	adapter := &openAIWSEntryAdapter{key: key, bindings: Bindings{
+		Keys:         &turnAuthentication{key: current},
+		CheckFunding: func(context.Context, *apikey.APIKey, *billing.UserSubscription, string, bool) error { return nil },
+	}}
+	ctx := requeststate.WithResponsesFeatures(t.Context(), openai.ResponsesFeatures{Persistent: true})
+	require.ErrorContains(t, adapter.AuthorizeTurn(ctx), "persistent reasoning")
+	require.NoError(t, adapter.AuthorizeTurn(t.Context()))
 }

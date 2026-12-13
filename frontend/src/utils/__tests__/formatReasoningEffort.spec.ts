@@ -10,6 +10,12 @@ import { formatReasoningEffortMapping, reasoningEffortValuesEqual } from '@/util
  */
 
 describe('reasoning effort formatting', () => {
+  // Both usage tables share this label for a Persistent request. Matching requested and
+  // effective values should display once without suggesting a downgrade.
+  it('displays Persistent as a single mode', () => {
+    expect(formatReasoningEffortMapping('persistent', 'persistent')).toBe('Persistent')
+  })
+
   /**
    * Two reasoning settings differ in case and separator spelling. Their normalized
    * values compare equal, protecting compatibility between x-high and X_HIGH usage

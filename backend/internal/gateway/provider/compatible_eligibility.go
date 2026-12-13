@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -242,4 +243,62 @@ func SupportsRequestCapability(ctx context.Context, provider *ExecutionProvider,
 		}
 	}
 	return provideradapter.SupportsOpenAIEndpoint(ExecutionProtocolRecord(provider), capability)
+}
+
+// CheckResponsesFeatures rechecks a fixed or hydrated provider using the
+// group model. Apply provider mapping exactly once for this check, matching
+// the scheduler's candidate resolution before any outbound model rewrite.
+func CheckResponsesFeatures(ctx context.Context, target *ExecutionProvider, model string) error {
+	if !requeststate.ResponsesFeatures(ctx).Native() {
+		return nil
+	}
+	mapped := ExecutionModelPolicy(target).UpstreamModel(ctx, model)
+	resolved, err := ResolveModelAttributes(ctx, target, mapped, nil)
+	if err != nil {
+		return err
+	}
+	return CheckResolvedResponsesFeatures(ctx, target, resolved)
+}
+
+// CheckResolvedResponsesFeatures validates transport and final model together.
+// The same admission rule applies to fixed WS turns, hydrated candidates
+// and HTTP retries. An ordinary request adds no transport restrictions.
+//
+// Native Responses can cross a WebSocket to HTTP bridge while preserving
+// the tool protocol. A Chat conversion loses video items and OAuth Lite
+// rejects hosted tools even when passthrough is enabled. These are local
+// capability failures, so callers retain healthy providers for other traffic.
+func CheckResolvedResponsesFeatures(ctx context.Context, target *ExecutionProvider, resolved modelrules.Resolution) error {
+	features := requeststate.ResponsesFeatures(ctx)
+	if !features.Native() {
+		return nil
+	}
+	route := target.Route.Protocol()
+	// An unresolved route uses the provider's ordinary dispatch decision.
+	// An explicit conversion must retain Responses at the upstream boundary.
+	native := route == "" || route == protocolcore.ProtocolOpenAIResponses ||
+		route == protocolcore.ProtocolResponsesWebSocket || route == protocolcore.ProtocolResponsesCompact
+	if !native || ExecutionModelPolicy(target).RawChat() || !target.View().IsOpenAI() {
+		return apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "This request requires a native OpenAI Responses route")
+	}
+	if features.Lite && target.View().IsOpenAIOAuth() && (features.HostedClock || features.Video) {
+		return apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "OAuth Responses Lite cannot forward hosted clock or video_read tools")
+	}
+
+	// A relay may implement additional model IDs. Respect explicit negative
+	// capabilities there without assuming an unknown relay shares OpenAI's catalog.
+	attrs := resolved.Attributes
+	if features.Audio && attrs.InputModalities != nil && !slices.Contains(*attrs.InputModalities, "audio") {
+		return apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "The upstream model does not accept audio input")
+	}
+	if features.Persistent && attrs.Reasoning != nil && !*attrs.Reasoning {
+		return apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "The upstream model does not support persistent reasoning")
+	}
+	if (features.Video || features.HostedClock) && attrs.ToolCall != nil && !*attrs.ToolCall {
+		return apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "The upstream model does not support the requested Responses tool")
+	}
+	if resolved.Target.ServiceID() == "openai" && !resolved.Target.SupportsAstraTools() {
+		return apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "The mapped OpenAI model does not support the requested native Responses features")
+	}
+	return nil
 }

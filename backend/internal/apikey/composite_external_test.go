@@ -80,7 +80,7 @@ func TestValidateCompositeGroupInputs(t *testing.T) {
 
 // TestCompositeAPIKeyAuthSnapshotRoundTrip converts a composite Key containing
 // a hydrated image-capable group into a snapshot and back. It checks binding
-// selection, protocol and multiplier fields, and an ordinary GroupID remaining
+// selection, Persistent denial, protocol and multiplier fields, and an ordinary GroupID remaining
 // absent.
 func TestCompositeAPIKeyAuthSnapshotRoundTrip(t *testing.T) {
 	key := &apikey.APIKey{
@@ -91,13 +91,14 @@ func TestCompositeAPIKeyAuthSnapshotRoundTrip(t *testing.T) {
 			{
 				ID: 30, APIKeyID: 10, GroupID: 40, Prefix: "GPT", NormalizedPrefix: "gpt", SortOrder: 1,
 				Group: &routing.Group{
-					ID:                   40,
-					Name:                 "OpenAI",
-					Status:               billing.StatusActive,
-					IsExclusive:          true,
-					RateMultiplier:       1.25,
-					AllowImageGeneration: true,
-					RPMLimit:             80,
+					ID:                       40,
+					Name:                     "OpenAI",
+					Status:                   billing.StatusActive,
+					IsExclusive:              true,
+					RateMultiplier:           1.25,
+					OpenAIPersistentDisabled: true,
+					AllowImageGeneration:     true,
+					RPMLimit:                 80,
 					AllowedProtocols: []protocol.ProtocolID{
 						protocol.ProtocolOpenAIResponses,
 						protocol.ProtocolOpenAIChatCompletions,
@@ -124,6 +125,7 @@ func TestCompositeAPIKeyAuthSnapshotRoundTrip(t *testing.T) {
 	require.True(t, restored.CompositeGroups[0].Group.Hydrated)
 	require.Equal(t, 1.25, restored.CompositeGroups[0].Group.RateMultiplier)
 	require.True(t, restored.CompositeGroups[0].Group.AllowImageGeneration)
+	require.True(t, restored.CompositeGroups[0].Group.OpenAIPersistentDisabled)
 	require.Equal(t, []protocol.ProtocolID{
 		protocol.ProtocolOpenAIResponses,
 		protocol.ProtocolOpenAIChatCompletions,

@@ -405,7 +405,11 @@ func wsIngressHooks(h *gatewayws.OpenAIIngressHooks) *gatewayws.IngressHooks {
 	if h == nil {
 		return nil
 	}
-	return &gatewayws.IngressHooks{TurnStarted: h.TurnStarted, BeforeTurn: h.BeforeTurn, BeforeRequest: h.BeforeRequest, AfterTurn: h.AfterTurn}
+	return &gatewayws.IngressHooks{
+		Decoder:     h.Decoder,
+		TurnStarted: h.TurnStarted, BeforeTurn: h.BeforeTurn,
+		BeforeRequest: h.BeforeRequest, AfterTurn: h.AfterTurn,
+	}
 }
 
 // Debug sends detailed ingress diagnostics through the configured WS debug

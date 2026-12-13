@@ -272,6 +272,17 @@ func TestAnalyzeToolCallOutputContextCoverageBytes(t *testing.T) {
 			coversAllIDs: false,
 		},
 		{
+			name:      "video_result_requires_original_response",
+			body:      map[string]any{"input": []any{map[string]any{"type": "video_read_call_output", "call_id": "v1"}}},
+			hasOutput: true,
+		},
+		{
+			name:         "complete_video_history",
+			body:         map[string]any{"input": []any{map[string]any{"type": "video_read_call", "call_id": "v1"}, map[string]any{"type": "video_read_call_output", "call_id": "v1"}}},
+			hasOutput:    true,
+			coversAllIDs: true,
+		},
+		{
 			name: "object_tool_output_requires_context_replay",
 			body: map[string]any{"input": map[string]any{
 				"type": "custom_tool_call_output", "call_id": "call_a",
