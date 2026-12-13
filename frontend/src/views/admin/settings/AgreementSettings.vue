@@ -96,7 +96,7 @@
                   route prefix when generating the document preview path.
                 -->
                 <div
-                  class="flex min-h-9 overflow-hidden rounded-control border border-primary-900/10 bg-surface transition duration-fast focus-within:border-black/30 dark:border-dark-600 dark:focus-within:border-dark-400"
+                  class="input-frame flex min-h-9 overflow-hidden rounded-control border-primary-900/10 bg-surface dark:border-dark-600"
                 >
                   <span
                     class="inline-flex flex-shrink-0 items-center border-r border-primary-900/10 bg-surface-subtle px-3 text-sm text-gray-500 dark:border-dark-600 dark:text-dark-400"

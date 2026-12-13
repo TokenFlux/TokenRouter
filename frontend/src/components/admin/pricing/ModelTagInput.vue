@@ -8,7 +8,7 @@
       @click="focusInput"
       tag="div"
       data-testid="model-tag-container"
-      class="relative flex min-h-9 cursor-text flex-wrap items-center gap-1.5 rounded-control border border-primary-900/10 bg-surface px-2.5 py-1 transition duration-fast hover:border-black/20 focus-within:border-black/30 dark:border-dark-600 dark:hover:border-dark-500 dark:focus-within:border-dark-400"
+      class="input-frame relative flex min-h-9 cursor-text flex-wrap items-center gap-1.5 rounded-control border-primary-900/10 bg-surface px-2.5 py-1 dark:border-dark-600"
     >
       <span
         v-for="(model, idx) in models"

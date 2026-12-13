@@ -29,7 +29,7 @@
         :readonly="readonly"
         :maxlength="maxlength"
         :class="[
-          'input w-full transition duration-normal',
+          'input',
           $slots.prefix ? 'input-has-icon' : '',
           $slots.suffix ? 'input-has-icon-right' : '',
           error ? 'input-error' : '',

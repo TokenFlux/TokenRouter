@@ -298,17 +298,9 @@
               >{{ t('admin.settings.payment.field_notifyUrl') }}
               <span class="text-red-500">*</span></label
             >
-            <div class="flex">
-              <input
-                v-model="notifyBaseUrl"
-                type="text"
-                class="input min-w-0 flex-1 !rounded-r-none !border-r-0"
-                :placeholder="defaultBaseUrl"
-              />
-              <span
-                class="inline-flex items-center whitespace-nowrap rounded-r-control border border-gray-300 bg-surface-subtle px-3 text-xs text-gray-500 dark:border-dark-600 dark:text-gray-400"
-                >{{ callbackPaths.notifyUrl }}</span
-              >
+            <div class="input-frame callback-url">
+              <input v-model="notifyBaseUrl" type="text" :placeholder="defaultBaseUrl" />
+              <span>{{ callbackPaths.notifyUrl }}</span>
             </div>
           </div>
           <div v-if="callbackPaths.returnUrl">
@@ -316,17 +308,9 @@
               >{{ t('admin.settings.payment.field_returnUrl') }}
               <span class="text-red-500">*</span></label
             >
-            <div class="flex">
-              <input
-                v-model="returnBaseUrl"
-                type="text"
-                class="input min-w-0 flex-1 !rounded-r-none !border-r-0"
-                :placeholder="defaultBaseUrl"
-              />
-              <span
-                class="inline-flex items-center whitespace-nowrap rounded-r-control border border-gray-300 bg-surface-subtle px-3 text-xs text-gray-500 dark:border-dark-600 dark:text-gray-400"
-                >{{ callbackPaths.returnUrl }}</span
-              >
+            <div class="input-frame callback-url">
+              <input v-model="returnBaseUrl" type="text" :placeholder="defaultBaseUrl" />
+              <span>{{ callbackPaths.returnUrl }}</span>
             </div>
           </div>
         </div>
@@ -1281,3 +1265,22 @@ function loadProvider(provider: ProviderInstance) {
 
 defineExpose({ reset, loadProvider })
 </script>
+
+<style scoped>
+/*
+ * The origin and fixed path share one focus border. Stack the path on narrow
+ * screens so a long webhook suffix leaves the full width available for editing.
+ */
+.callback-url {
+  @apply flex min-h-9 flex-col overflow-hidden rounded-control bg-surface sm:flex-row;
+}
+
+.callback-url input {
+  @apply min-w-0 border-0 bg-transparent px-4 py-2 text-sm text-ink outline-none placeholder:text-ink-muted sm:flex-1 sm:py-1.5;
+}
+
+.callback-url span {
+  @apply flex items-center break-all border-t bg-surface-subtle px-3 py-1.5 text-xs text-gray-500 dark:text-gray-400;
+  @apply sm:whitespace-nowrap sm:border-l sm:border-t-0 sm:py-0;
+}
+</style>

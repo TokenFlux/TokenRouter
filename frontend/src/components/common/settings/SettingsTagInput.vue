@@ -1,7 +1,5 @@
 <template>
-  <div
-    class="flex min-h-9 flex-wrap items-center gap-2 rounded-control border border-black/8 bg-surface p-2 transition duration-fast focus-within:border-black/30 dark:border-dark-600 dark:focus-within:border-dark-400"
-  >
+  <div class="input-frame flex min-h-9 flex-wrap items-center gap-2 rounded-control bg-surface p-2">
     <span
       v-for="tag in tags"
       :key="tag"

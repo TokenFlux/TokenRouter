@@ -52,7 +52,7 @@
           :pattern="index === 0 ? '[0-9]{1,6}' : '[0-9]'"
           :autocomplete="index === 0 ? 'one-time-code' : 'off'"
           :name="index === 0 ? 'totp_login_code' : undefined"
-          class="h-12 w-10 rounded-control border border-gray-300 bg-surface text-center text-lg font-semibold outline-none focus:border-black/30 dark:border-dark-600 dark:focus:border-dark-400"
+          class="input-frame h-12 w-10 rounded-control bg-surface text-center text-lg font-semibold outline-none"
           :disabled="verifying"
           @input="handleCodeInput($event, index)"
           @change="handleCodeInput($event, index)"
