@@ -324,13 +324,12 @@
                   <label
                     v-for="group in allGroups"
                     :key="group.id"
-                    class="inline-flex max-w-full cursor-pointer items-center gap-2 rounded-control border p-1.5 transition-colors hover:bg-surface-hover"
-                    :class="[
-                      section.group_ids.includes(group.id)
-                        ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
-                        : 'border-transparent',
-                      isGroupInOtherPricingConfig(group.id) ? 'cursor-not-allowed opacity-40' : '',
-                    ]"
+                    class="inline-flex max-w-full items-center gap-2 rounded-control p-1.5 transition-colors hover:bg-surface-hover"
+                    :class="
+                      isGroupInOtherPricingConfig(group.id)
+                        ? 'cursor-not-allowed opacity-40'
+                        : 'cursor-pointer'
+                    "
                   >
                     <input
                       type="checkbox"

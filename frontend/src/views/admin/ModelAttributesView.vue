@@ -3,7 +3,7 @@
     <div
       role="tablist"
       :aria-label="t('admin.modelAttributes.title')"
-      class="mb-4 flex border-b border-gray-200 dark:border-dark-700"
+      class="mb-4 flex gap-2 border-b border-gray-200 dark:border-dark-700"
     >
       <button
         v-for="tab in ['configs', 'defaults'] as const"
@@ -11,11 +11,11 @@
         type="button"
         role="tab"
         :aria-selected="activeTab === tab"
-        class="border-b-2 px-4 py-3 text-sm font-medium transition-colors"
+        class="border-b-2 px-4 py-3 text-sm font-medium"
         :class="
           activeTab === tab
             ? 'border-primary-500 text-primary-700 dark:text-primary-400'
-            : 'border-transparent text-gray-500 hover:bg-surface-hover dark:text-dark-400'
+            : 'border-transparent text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white'
         "
         @click="activeTab = tab"
       >
@@ -68,15 +68,32 @@
               <button
                 class="btn btn-secondary btn-icon"
                 :disabled="loading || updating"
+                :title="t('common.refresh')"
                 :aria-label="t('common.refresh')"
                 @click="load"
               >
                 <Icon name="refresh" size="sm" :class="loading ? 'animate-spin' : ''" />
               </button>
-              <button v-if="activeTab === 'configs'" class="btn btn-primary" @click="edit()">
+              <button
+                v-if="activeTab === 'configs'"
+                class="btn btn-primary whitespace-nowrap px-3 sm:px-4"
+                @click="edit()"
+              >
                 <Icon name="plus" size="sm" class="mr-2" />{{ t('admin.modelAttributes.create') }}
               </button>
-              <button v-else class="btn btn-primary" :disabled="updating" @click="updateCatalog">
+              <button
+                v-else
+                class="btn btn-primary whitespace-nowrap"
+                :disabled="loading || updating"
+                :title="t('admin.modelAttributes.updateHint')"
+                @click="updateCatalog"
+              >
+                <Icon
+                  :name="updating ? 'refresh' : 'download'"
+                  size="sm"
+                  class="mr-2"
+                  :class="updating ? 'animate-spin' : ''"
+                />
                 {{
                   t(updating ? 'admin.pricing.defaults.updating' : 'admin.pricing.defaults.update')
                 }}
@@ -105,11 +122,37 @@
           :loading="loading"
           column-order-storage-key="model-attribute-config-columns"
         >
-          <template #cell-status="{ row }"
-            ><Toggle :model-value="row.status === 'active'" @update:model-value="toggleStatus(row)"
-          /></template>
-          <template #cell-groups="{ row }">{{ row.group_ids.length }}</template>
-          <template #cell-rules="{ row }">{{ row.rules.length }}</template>
+          <template #cell-name="{ value }">
+            <span class="font-medium text-gray-900 dark:text-white">{{ value }}</span>
+          </template>
+          <template #cell-description="{ value }">
+            <span class="text-sm text-gray-600 dark:text-gray-400">{{ value || '-' }}</span>
+          </template>
+          <template #cell-status="{ row }">
+            <Toggle
+              :model-value="row.status === 'active'"
+              @update:model-value="toggleStatus(row)"
+            />
+          </template>
+          <template #cell-groups="{ row }">
+            <span
+              class="inline-flex items-center rounded-compact bg-surface-badge px-2 py-0.5 text-xs font-medium text-gray-800 dark:text-gray-300"
+            >
+              {{ t('admin.modelAttributes.groupCount', row.group_ids?.length ?? 0) }}
+            </span>
+          </template>
+          <template #cell-rules="{ row }">
+            <span
+              class="inline-flex items-center rounded-compact bg-surface-badge px-2 py-0.5 text-xs font-medium text-gray-800 dark:text-gray-300"
+            >
+              {{ t('admin.modelAttributes.ruleCount', row.rules?.length ?? 0) }}
+            </span>
+          </template>
+          <template #cell-created_at="{ value }">
+            <span class="text-sm text-gray-600 dark:text-gray-400">
+              {{ value ? new Date(value).toLocaleDateString() : '-' }}
+            </span>
+          </template>
           <template #cell-actions="{ row }">
             <!-- Row actions share the icon-above-label arrangement, with deletion using its danger hover color. -->
             <div class="flex items-center gap-1">
@@ -133,6 +176,14 @@
               </button>
             </div>
           </template>
+          <template #empty>
+            <EmptyState
+              :title="t('admin.modelAttributes.noConfigs')"
+              :description="t('admin.modelAttributes.createHint')"
+              :action-text="t('admin.modelAttributes.create')"
+              @action="edit()"
+            />
+          </template>
         </DataTable>
         <DataTable
           v-else
@@ -144,6 +195,10 @@
           <template #cell-name="{ row }">{{
             row.attributes.display_name ?? t('admin.modelAttributes.unknown')
           }}</template>
+          <template #cell-provider="{ value }">
+            <PlatformBadge v-if="value" :platform="value" />
+            <span v-else>{{ t('admin.modelAttributes.unknown') }}</span>
+          </template>
           <template #cell-context="{ row }">{{
             row.attributes.context?.toLocaleString() ?? t('admin.modelAttributes.unknown')
           }}</template>
@@ -162,11 +217,14 @@
               <span class="text-xs">{{ t('admin.modelAttributes.details') }}</span>
             </button>
           </template>
+          <template #empty>
+            <EmptyState compact :title="t('admin.modelAttributes.emptyDefaults')" />
+          </template>
         </DataTable>
       </template>
       <template #pagination>
         <Pagination
-          v-if="total"
+          v-if="activeTab === 'defaults' || total > 0"
           :page="page"
           :total="total"
           :page-size="pageSize"
@@ -234,7 +292,6 @@
                     ({{ t('admin.pricing.form.selectedCount', { count: form.group_ids.length }) }})
                   </span>
                 </label>
-                <!-- Group selection reuses price configuration badges and selected-row backgrounds. -->
                 <div
                   class="max-h-menu overflow-auto rounded-control border border-gray-200 p-3 dark:border-dark-600"
                 >
@@ -248,12 +305,7 @@
                     <label
                       v-for="group in groups"
                       :key="group.id"
-                      class="inline-flex max-w-full cursor-pointer items-center gap-2 rounded-control border p-1.5 transition-colors hover:bg-surface-hover"
-                      :class="
-                        form.group_ids.includes(group.id)
-                          ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
-                          : 'border-transparent'
-                      "
+                      class="inline-flex max-w-full cursor-pointer items-center gap-2 rounded-control p-1.5 transition-colors hover:bg-surface-hover"
                     >
                       <input
                         v-model="form.group_ids"
@@ -467,6 +519,7 @@ import FilterOptions from '@/components/common/FilterOptions.vue'
 import { MODEL_CAPABILITY_ICONS } from '@/components/common/modelCapabilityIcons'
 import type { FilterOption } from '@/components/common/filterPanel'
 import ProviderIcon from '@/components/common/ProviderIcon.vue'
+import PlatformBadge from '@/components/common/PlatformBadge.vue'
 import GroupBadge from '@/components/common/GroupBadge.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import Icon from '@/components/icons/Icon.vue'
@@ -672,7 +725,7 @@ const capabilityOptions = computed<FilterOption[]>(() => [
 // configColumns and defaultColumns define the distinct table fields used by configuration
 // management and catalog attribute lookup.
 const configColumns = computed(() =>
-  ['name', 'status', 'groups', 'rules', 'actions'].map((key) => ({
+  ['name', 'description', 'status', 'groups', 'rules', 'created_at', 'actions'].map((key) => ({
     key,
     label: t(`admin.modelAttributes.columns.${key}`),
   })),

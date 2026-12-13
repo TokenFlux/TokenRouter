@@ -5,6 +5,7 @@ import { modelAttributesAPI } from '@/api/admin/modelAttributes'
 import ModelAttributesFields from '@/components/admin/model-attributes/ModelAttributesFields.vue'
 import ModelAttributeRouteFields from '@/components/admin/model-attributes/ModelAttributeRouteFields.vue'
 import RuleListEditor from '@/components/common/RuleListEditor.vue'
+import PlatformBadge from '@/components/common/PlatformBadge.vue'
 import LocalizedEditor from '@/components/common/LocalizedEditor.vue'
 import type { ModelAttributes } from '@/api/modelAttributes.types'
 import { originalContent } from '@/i18n/content'
@@ -30,7 +31,10 @@ vi.mock('@/api/admin', () => ({
 }))
 vi.mock('vue-i18n', async () => ({
   ...(await vi.importActual<typeof import('vue-i18n')>('vue-i18n')),
-  useI18n: () => ({ t: (key: string) => key, te: () => true }),
+  useI18n: () => ({
+    t: (key: string, count?: number) => (typeof count === 'number' ? `${count} ${key}` : key),
+    te: () => true,
+  }),
 }))
 
 // stubs supplies the display and dialog replacements used by these mounted tests, leaving the
@@ -41,9 +45,17 @@ const stubs = {
     template: '<div><slot name="filters" /><slot name="table" /><slot name="pagination" /></div>',
   },
   DataTable: {
-    props: ['data'],
-    template:
-      '<div><div v-for="row in data" :key="row.id || row.model"><span>{{ row.name || row.model }}</span><slot name="cell-actions" :row="row" /></div></div>',
+    props: ['data', 'columns'],
+    template: `
+      <div>
+        <div v-for="row in data" :key="row.id || row.model">
+          <div v-for="{ key } in columns" :key="key" :data-column="key">
+            <slot :name="'cell-' + key" :row="row" :value="row[key]">{{ row[key] }}</slot>
+          </div>
+        </div>
+        <slot v-if="!data.length" name="empty" />
+      </div>
+    `,
   },
   BaseDialog: {
     props: ['show'],
@@ -71,6 +83,7 @@ beforeEach(() => {
         name: 'Profile',
         description: '',
         status: 'active',
+        created_at: '2026-09-30T00:00:00Z',
         group_ids: [7],
         rules: [{ models: ['upstream'], attributes: { tool_call: false } }],
       },
@@ -87,6 +100,62 @@ beforeEach(() => {
 })
 
 describe('属性管理页面', () => {
+  // The configuration row uses pricing's column order, count badges and
+  // date convention. Switching to catalog defaults replaces these cells
+  // with the provider badge and read-only attribute fields.
+  it('配置表对齐价格管理的列和计数标签，目录表展示厂商徽标', async () => {
+    const wrapper = mount(ModelAttributesView, { global: { stubs } })
+    await flushPromises()
+    expect(wrapper.findAll('[data-column]').map((cell) => cell.attributes('data-column'))).toEqual([
+      'name',
+      'description',
+      'status',
+      'groups',
+      'rules',
+      'created_at',
+      'actions',
+    ])
+    expect(wrapper.get('[data-column="name"] .font-medium').text()).toBe('Profile')
+    expect(wrapper.get('[data-column="description"]').text()).toBe('-')
+    expect(wrapper.get('[data-column="groups"] .bg-surface-badge').text()).toBe(
+      '1 admin.modelAttributes.groupCount',
+    )
+    expect(wrapper.get('[data-column="rules"] .bg-surface-badge').text()).toBe(
+      '1 admin.modelAttributes.ruleCount',
+    )
+    expect(wrapper.get('[data-column="created_at"]').text()).toBe(
+      new Date('2026-09-30T00:00:00Z').toLocaleDateString(),
+    )
+    await wrapper.findAll('[role="tab"]')[1]!.trigger('click')
+    await flushPromises()
+    expect(wrapper.getComponent(PlatformBadge).props('platform')).toBe('original')
+    wrapper.unmount()
+  })
+
+  // Neither tab has matching entries. The configuration empty state opens
+  // a new draft, while the read-only catalog offers no creation action.
+  it('配置空状态可新建，目录空状态只读', async () => {
+    vi.mocked(modelAttributesAPI.list).mockResolvedValue({ items: [], total: 0 })
+    vi.mocked(modelAttributesAPI.defaults).mockResolvedValueOnce({
+      items: [],
+      total: 0,
+      providers: [],
+    })
+    const wrapper = mount(ModelAttributesView, { global: { stubs } })
+    await flushPromises()
+    await wrapper.findAll('[role="tab"]')[1]!.trigger('click')
+    await flushPromises()
+    const empty = wrapper.get('.empty-state')
+    expect(empty.text()).toContain('admin.modelAttributes.emptyDefaults')
+    expect(empty.find('button').exists()).toBe(false)
+    await wrapper.findAll('[role="tab"]')[0]!.trigger('click')
+    await flushPromises()
+    await wrapper.get('.empty-state button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('#attribute-form').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
   // openEmptyRule mounts the attribute page and opens a draft containing a newly added rule. It
   // waits for page and dialog updates so the caller can interact with the rule fields.
   async function openEmptyRule() {
