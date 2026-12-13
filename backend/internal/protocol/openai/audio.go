@@ -63,15 +63,17 @@ func ParseInlineAudio(part gjson.Result) (InlineAudio, error) {
 		return InlineAudio{}, errors.New("audio_url exceeds 50 MiB")
 	}
 	prefix, data, ok := strings.Cut(url, ";base64,")
-	mime, inline := strings.CutPrefix(prefix, "data:")
-	if !ok || !inline || !validAudioBase64(data) {
+	rawMIME, inline := strings.CutPrefix(prefix, "data:")
+	mime, validMIME := normalizeAudioMIME(rawMIME)
+	if !ok || !inline || !validMIME || !validAudioBase64(data) {
 		return InlineAudio{}, errors.New("audio_url requires a base64 audio data URL")
 	}
 	clip := InlineAudio{MIME: mime, Data: data}
 	switch mime {
 	case "audio/pcm":
 		rate := part.Get("format.sample_rate")
-		if part.Get("format.type").String() != mime || rate.Type != gjson.Number || rate.Float() != float64(rate.Int()) || rate.Int() < 8000 || rate.Int() > 48000 {
+		formatType := strings.ToLower(strings.TrimSpace(part.Get("format.type").String()))
+		if formatType != mime || rate.Type != gjson.Number || rate.Float() != float64(rate.Int()) || rate.Int() < 8000 || rate.Int() > 48000 {
 			return InlineAudio{}, errors.New("audio/pcm requires format.type audio/pcm and an integer sample_rate from 8000 to 48000")
 		}
 		clip.SampleRate = int(rate.Int())
@@ -81,13 +83,33 @@ func ParseInlineAudio(part gjson.Result) (InlineAudio, error) {
 			return InlineAudio{}, errors.New("audio/pcm requires complete 16-bit samples and at most 20 minutes")
 		}
 	case "audio/wav", "audio/mpeg", "audio/mp4", "audio/webm", "audio/ogg":
-		if format := part.Get("format.type"); format.Exists() && format.String() != mime {
+		if format := part.Get("format.type"); format.Exists() && strings.ToLower(strings.TrimSpace(format.String())) != mime {
 			return InlineAudio{}, errors.New("audio format does not match audio_url")
 		}
 	default:
 		return InlineAudio{}, errors.New("unsupported audio_url media type")
 	}
 	return clip, nil
+}
+
+// normalizeAudioMIME extracts the lowercase media type from a data URL header
+// while validating any optional semicolon-delimited codec parameters.
+func normalizeAudioMIME(raw string) (string, bool) {
+	base, params, hasParams := strings.Cut(raw, ";")
+	mime := strings.ToLower(strings.TrimSpace(base))
+	if mime == "" || base != strings.TrimSpace(base) {
+		return "", false
+	}
+	if !hasParams {
+		return mime, true
+	}
+	for param := range strings.SplitSeq(params, ";") {
+		key, val, ok := strings.Cut(strings.TrimSpace(param), "=")
+		if !ok || strings.TrimSpace(key) == "" || strings.TrimSpace(val) == "" {
+			return "", false
+		}
+	}
+	return mime, true
 }
 
 // validAudioBase64 checks the alphabet and final quantum of a standard
@@ -124,8 +146,9 @@ func (a InlineAudio) Tokens(perSecond int) (int, string) {
 }
 
 // seconds returns zero when metadata is absent or incomplete. PCM, WAV and
-// MPEG headers give byte rates, while Ogg Opus uses the final granule at
-// 48 kHz. No decoder runs on the request path.
+// MPEG headers give byte rates, MP4 inspects leading or trailing moov boxes,
+// and Ogg Opus uses the final granule at 48 kHz. No decoder runs on the
+// request path.
 func (a InlineAudio) seconds() float64 {
 	if a.SampleRate > 0 {
 		return float64(a.size()) / float64(2*a.SampleRate)
@@ -133,11 +156,8 @@ func (a InlineAudio) seconds() float64 {
 	if a.MIME == "" {
 		return 0
 	}
-	// Bound the read to a whole number of base64 quanta so truncated prefixes
-	// never require padding or allocation proportional to the entire recording.
-	prefix := a.Data[:min(len(a.Data), base64.StdEncoding.EncodedLen(audioMetadataWindow))]
-	head, err := base64.StdEncoding.DecodeString(prefix)
-	if err != nil {
+	head, ok := decodeAudioWindow(a.Data, false)
+	if !ok {
 		return 0
 	}
 	switch a.MIME {
@@ -146,7 +166,17 @@ func (a InlineAudio) seconds() float64 {
 	case "audio/mpeg":
 		return mpegDuration(head, a.size())
 	case "audio/mp4":
-		return movieDuration(head)
+		if seconds := movieDuration(head); seconds > 0 {
+			return seconds
+		}
+		if a.size() > len(head) {
+			// Non-faststart MP4 and M4A recordings place moov after mdat; inspect the
+			// quantum-aligned tail window when the leading header has no movie box.
+			if tail, tailOK := decodeAudioWindow(a.Data, true); tailOK {
+				return movieTailDuration(tail)
+			}
+		}
+		return 0
 	case "audio/webm":
 		return webmDuration(head)
 	case "audio/ogg":
@@ -155,8 +185,8 @@ func (a InlineAudio) seconds() float64 {
 		}
 		// Only a complete terminal page supplies the duration for this stream.
 		// An intermediate granule underestimates long or truncated recordings.
-		tail, err := base64.StdEncoding.DecodeString(a.Data[max(0, len(a.Data)-base64.StdEncoding.EncodedLen(audioMetadataWindow)):])
-		if err != nil {
+		tail, tailOK := decodeAudioWindow(a.Data, true)
+		if !tailOK {
 			return 0
 		}
 		start := strings.LastIndex(string(tail), "OggS")
@@ -165,6 +195,34 @@ func (a InlineAudio) seconds() float64 {
 		}
 	}
 	return 0
+}
+
+// decodeAudioWindow decodes at most audioMetadataWindow bytes from the start
+// or quantum-aligned end of a standard padded or unpadded base64 payload.
+// Callers supply base64 text without a data URL header; invalid quanta return
+// false without allocating a full-recording buffer.
+func decodeAudioWindow(data string, tail bool) ([]byte, bool) {
+	raw := strings.TrimRight(data, "=")
+	if len(raw) < 2 || len(raw)%4 == 1 {
+		return nil, false
+	}
+	window := base64.StdEncoding.EncodedLen(audioMetadataWindow)
+	slice := raw
+	if len(raw) > window {
+		if tail {
+			// Align the suffix start to a four-character base64 quantum so every
+			// decoded byte retains its original container alignment.
+			start := (len(raw) - window) &^ 3
+			slice = raw[start:]
+		} else {
+			slice = raw[:window]
+		}
+	}
+	decoded, err := base64.RawStdEncoding.DecodeString(slice)
+	if err != nil {
+		return nil, false
+	}
+	return decoded, true
 }
 
 // waveDuration reads byte rate and data length from aligned RIFF chunks.
@@ -240,31 +298,112 @@ func mpegDuration(data []byte, size int) float64 {
 }
 
 // movieDuration reads the movie timescale and duration from the first moov
-// box. Unsupported or truncated box layouts return zero without advancing
-// past the input window.
+// box in an aligned ISO BMFF prefix. Unsupported or truncated box layouts
+// return zero without advancing past the input window.
 func movieDuration(data []byte) float64 {
 	for len(data) >= 8 {
-		size := int(binary.BigEndian.Uint32(data))
-		if size < 8 {
+		size := uint64(binary.BigEndian.Uint32(data))
+		header := 8
+		if size == 1 {
+			if len(data) < 16 {
+				return 0
+			}
+			size = binary.BigEndian.Uint64(data[8:16])
+			header = 16
+		}
+		if size < uint64(header) {
 			return 0
 		}
 		if string(data[4:8]) == "moov" {
-			data = data[8:min(size, len(data))]
-			break
+			end := len(data)
+			if size < uint64(end) {
+				end = int(size)
+			}
+			return parseMoovDuration(data[header:end])
 		}
-		if size > len(data) {
+		if size > uint64(len(data)) {
 			return 0
 		}
-		data = data[size:]
+		data = data[int(size):]
 	}
-	if len(data) < 28 || string(data[4:8]) != "mvhd" {
+	return 0
+}
+
+// movieTailDuration locates a trailing moov box inside an unaligned tail
+// window that begins mid-mdat. Candidate headers must stay within tail and
+// contain aligned child boxes leading to a valid mvhd header.
+func movieTailDuration(tail []byte) float64 {
+	search := tail
+	offset := 0
+	for {
+		idx := bytes.Index(search, []byte("moov"))
+		if idx < 0 {
+			return 0
+		}
+		pos := offset + idx
+		if pos >= 4 {
+			size := int(binary.BigEndian.Uint32(tail[pos-4 : pos]))
+			if size >= 36 && pos-4+size <= len(tail) {
+				if seconds := parseMoovDuration(tail[pos+4 : pos-4+size]); seconds > 0 {
+					return seconds
+				}
+			}
+		}
+		offset = pos + 4
+		if offset >= len(tail) {
+			return 0
+		}
+		search = tail[offset:]
+	}
+}
+
+// parseMoovDuration walks aligned child boxes inside a moov payload until it
+// finds and decodes the mvhd movie header box.
+func parseMoovDuration(moov []byte) float64 {
+	for len(moov) >= 8 {
+		size := int(binary.BigEndian.Uint32(moov))
+		if size < 8 {
+			return 0
+		}
+		if string(moov[4:8]) == "mvhd" {
+			return parseMVHDDuration(moov[:min(size, len(moov))])
+		}
+		if size > len(moov) {
+			return 0
+		}
+		moov = moov[size:]
+	}
+	return 0
+}
+
+// parseMVHDDuration decodes version 0 (32-bit) and version 1 (64-bit) ISO BMFF
+// mvhd boxes into seconds, returning zero for invalid timescales or unknown
+// all-ones sentinel durations.
+func parseMVHDDuration(box []byte) float64 {
+	if len(box) < 28 || string(box[4:8]) != "mvhd" {
 		return 0
 	}
-	rate := binary.BigEndian.Uint32(data[20:])
-	if rate == 0 || data[8] != 0 {
+	switch box[8] {
+	case 0:
+		rate := binary.BigEndian.Uint32(box[20:24])
+		duration := binary.BigEndian.Uint32(box[24:28])
+		if rate == 0 || duration == math.MaxUint32 {
+			return 0
+		}
+		return float64(duration) / float64(rate)
+	case 1:
+		if len(box) < 40 {
+			return 0
+		}
+		rate := binary.BigEndian.Uint32(box[28:32])
+		duration := binary.BigEndian.Uint64(box[32:40])
+		if rate == 0 || duration == math.MaxUint64 {
+			return 0
+		}
+		return float64(duration) / float64(rate)
+	default:
 		return 0
 	}
-	return float64(binary.BigEndian.Uint32(data[24:])) / float64(rate)
 }
 
 // webmDuration reads Segment Info from the metadata prefix. WebM stores a
@@ -386,15 +525,16 @@ func VisitAudio(items gjson.Result, visit func(int, InlineAudio)) {
 	}
 	items.ForEach(func(_, item gjson.Result) bool {
 		parts(item.Get("content"))
-		switch item.Get("type").String() {
-		case "video_read_call_output":
+		itemType := item.Get("type").String()
+		switch {
+		case itemType == "video_read_call_output":
 			audio := item.Get("output.audio")
 			if audio.IsObject() {
 				if clip, err := ParseInlineAudio(audio); err == nil {
 					visit(audio.Get("audio_url").Index, clip)
 				}
 			}
-		case "function_call_output", "custom_tool_call_output":
+		case IsResponsesStructuredToolOutputItem(itemType):
 			parts(item.Get("output"))
 		}
 		return true

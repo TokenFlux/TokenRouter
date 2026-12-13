@@ -63,6 +63,8 @@ func TestNeedsToolContinuationSignals(t *testing.T) {
 		{name: "tool_search_output", body: map[string]any{"input": []any{map[string]any{"type": "tool_search_output"}}}, want: true},
 		{name: "custom_tool_call_output", body: map[string]any{"input": []any{map[string]any{"type": "custom_tool_call_output"}}}, want: true},
 		{name: "mcp_tool_call_output", body: map[string]any{"input": []any{map[string]any{"type": "mcp_tool_call_output"}}}, want: true},
+		{name: "video_read_call_output", body: map[string]any{"input": []any{map[string]any{"type": "video_read_call_output"}}}, want: true},
+		{name: "video_metadata_call_output", body: map[string]any{"input": []any{map[string]any{"type": "video_metadata_call_output"}}}, want: true},
 		{name: "item_reference", body: map[string]any{"input": []any{map[string]any{"type": "item_reference"}}}, want: true},
 		{name: "tools", body: map[string]any{"tools": []any{map[string]any{"type": "function"}}}, want: true},
 		{name: "tools_empty", body: map[string]any{"tools": []any{}}, want: false},
@@ -90,6 +92,8 @@ func TestHasFunctionCallOutput(t *testing.T) {
 		"tool_search_output",
 		"custom_tool_call_output",
 		"mcp_tool_call_output",
+		"video_read_call_output",
+		"video_metadata_call_output",
 	} {
 		require.True(t, HasFunctionCallOutput(map[string]any{
 			"input": []any{map[string]any{"type": typ}},
@@ -112,6 +116,9 @@ func TestHasToolCallContext(t *testing.T) {
 		"tool_search_call",
 		"custom_tool_call",
 		"mcp_tool_call",
+		"video_read_call",
+		"video_metadata_call",
+		"clock_call",
 	} {
 		require.True(t, AnalyzeToolContinuationSignals(map[string]any{
 			"input": []any{map[string]any{"type": typ, "call_id": "call_1"}},

@@ -85,7 +85,7 @@ func (b *responsesAttemptBridge) TryGroupFallback(cause error) (handled, retry b
 	}
 	// The destination may deny a mode the original group allowed. Reject
 	// before binding new funding or allowing the next provider to see the body.
-	if key.Group.OpenAIPersistentDisabled && requeststate.ResponsesFeatures(b.Context()).Persistent {
+	if requeststate.ResponsesFeatures(b.Context()).Persistent && !key.Group.AllowsOpenAIPersistent() {
 		gatewayhttp.MarkOpsClientBusinessLimited(b.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)
 		gatewayhttp.DefaultOpenAIErrorOutput().StreamError(b.c, http.StatusForbidden, "permission_error", "Persistent reasoning is disabled for this group", false)
 		return true, false

@@ -9,6 +9,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
@@ -54,9 +55,14 @@ type entryAttemptRecords struct {
 	turns   map[int]entryTurnRecord // local turn identity and ordinal range
 }
 
-// entryTurnRecord fixes a logical turn's context and provider-attempt ordinal range.
+// entryTurnRecord fixes a logical turn's context, validated Responses feature
+// flags, and provider-attempt ordinal range.
 type entryTurnRecord struct {
 	context context.Context // shared logical request capture
+	// features and hasFeatures bind validated per-turn Responses requirements to
+	// this local turn number until finish removes the turn mapping.
+	features    openai.ResponsesFeatures // validated turn feature requirements
+	hasFeatures bool                     // explicit turn feature presence
 	// firstAttempt excludes dispatches recorded before this provider attempt began.
 	// It is captured once and retained until finish removes the local turn mapping.
 	firstAttempt int // first eligible dispatch ordinal
@@ -162,7 +168,32 @@ func (a *entryAttemptRecords) context(base context.Context, turn int) context.Co
 	base = timing.WithModeReader(base, func(context.Context) string { return mode })
 	base = telemetry.CopyRequestCapture(base, ctx)
 	base = requeststate.CopyCostHoldHandle(base, ctx)
+	if tracked.hasFeatures {
+		base = requeststate.WithResponsesFeatures(base, tracked.features)
+	}
 	return telemetry.CopyProtocolConversionScope(base, ctx)
+}
+
+// setFeatures records the validated Responses feature requirements for turn so
+// subsequent admission, routing, and reauthorization callbacks read that turn's
+// exact flags without cross-turn shared pointers.
+func (a *entryAttemptRecords) setFeatures(turn int, features openai.ResponsesFeatures) {
+	if turn < 1 {
+		turn = 1
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	tracked, exists := a.turns[turn]
+	if !exists {
+		a.session.mu.Lock()
+		ctx := a.session.newTurn(time.Now())
+		a.session.next = ctx
+		a.session.mu.Unlock()
+		tracked = captureEntryTurn(ctx)
+	}
+	tracked.features = features
+	tracked.hasFeatures = true
+	a.turns[turn] = tracked
 }
 
 // finish records the current attempt and either retains or finishes its logical

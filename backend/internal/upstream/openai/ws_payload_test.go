@@ -129,3 +129,26 @@ func TestApplyOpenAIWSRetryPayloadStrategy_AttemptSixKeepsSemanticFields(t *test
 	require.Contains(t, payload, "parallel_tool_calls")
 	require.Contains(t, payload, "text")
 }
+
+// TestOpenAIWSRawPayloadVideoToolContinuation exercises raw WebSocket payload
+// continuation checks on client video tool outputs. Uncovered video outputs
+// must trigger continuation requirements while matching call items satisfy
+// coverage and survive historical replay sanitization.
+func TestOpenAIWSRawPayloadVideoToolContinuation(t *testing.T) {
+	uncovered := []byte(`{"type":"response.create","model":"gpt-6.3-astra","store":false,"input":[{"type":"video_read_call_output","call_id":"call_vid_1","output":{"frames":[]}}]}`)
+	require.True(t, OpenAIWSRawPayloadHasToolCallOutput(uncovered))
+	items, exists, err := BuildOpenAIWSReplayInputSequence(nil, false, uncovered, false)
+	require.NoError(t, err)
+	require.True(t, exists)
+	require.True(t, OpenAIWSRawItemsHasFunctionCallOutput(items))
+	require.False(t, OpenAIWSRawItemsHaveToolCallContextForOutputs(items))
+
+	history := []json.RawMessage{
+		json.RawMessage(`{"type":"video_read_call","call_id":"call_vid_1","video_id":"vid_1"}`),
+		json.RawMessage(`{"type":"video_metadata_call","call_id":"call_vid_unpaired","video_id":"vid_2"}`),
+	}
+	sanitized := SanitizeOpenAIWSHistoricalReplayToolCalls(history, items)
+	require.Len(t, sanitized, 1)
+	combined := CombineOpenAIWSReplayItems(sanitized, items)
+	require.True(t, OpenAIWSRawItemsHaveToolCallContextForOutputs(combined))
+}

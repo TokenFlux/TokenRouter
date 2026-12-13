@@ -89,3 +89,49 @@ func TestResolveMarketplaceGroupsBatchAndProtocolUnions(t *testing.T) {
 	require.Empty(t, empty)
 	require.Equal(t, 2, repo.batchCalls)
 }
+
+// TestResolveMarketplaceGroupsVideoReadProtocolsHonorsOverrides checks client
+// video_read protocol advertisement across profile reference models and
+// explicit tool_call disabling overrides.
+func TestResolveMarketplaceGroupsVideoReadProtocolsHonorsOverrides(t *testing.T) {
+	no := false
+	repo := &attributeRepoFixture{groups: map[int64]*ModelAttributeConfig{
+		1: {
+			Status: StatusActive,
+			Rules: []ModelAttributeRule{
+				{Models: []string{"astra-proxy"}, ReferenceModel: "gpt-6.3-astra"},
+			},
+		},
+		2: {
+			Status: StatusActive,
+			Rules: []ModelAttributeRule{
+				{Models: []string{"gpt-6.3-astra"}, Attributes: modelcatalog.Attributes{ToolCall: &no}},
+			},
+		},
+	}}
+	service := ModelAttributeService{Repo: repo, Catalog: ModelAttributeCatalog{View: testkit.OfflineView}}
+	groups := map[int64][]RequestableModel{
+		1: {{
+			ID: "astra-alias",
+			AttributeTargets: []modelrules.Target{
+				{Platform: "openai", ProviderType: "apikey", Model: "astra-proxy", BaseURL: "https://relay.example/v1", ClientProtocol: "openai_responses", UpstreamProtocol: "openai_responses"},
+				{Platform: "openai", ProviderType: "apikey", Model: "astra-proxy", BaseURL: "https://relay.example/v1", ClientProtocol: "openai_responses_websocket", UpstreamProtocol: "openai_responses"},
+				{Platform: "openai", ProviderType: "apikey", Model: "astra-proxy", BaseURL: "https://relay.example/v1", ClientProtocol: "openai_chat_completions", UpstreamProtocol: "openai_chat_completions"},
+			},
+		}},
+		2: {{
+			ID: "gpt-6.3-astra",
+			AttributeTargets: []modelrules.Target{
+				{Platform: "openai", ProviderType: "apikey", Model: "gpt-6.3-astra", ClientProtocol: "openai_responses", UpstreamProtocol: "openai_responses"},
+			},
+		}},
+	}
+	resolved, err := service.ResolveMarketplaceGroups(context.Background(), groups)
+	require.NoError(t, err)
+	require.Equal(
+		t,
+		[]capability.ProtocolID{capability.ProtocolOpenAIResponses, capability.ProtocolResponsesWebSocket},
+		resolved[1]["astra-alias"].VideoReadProtocols,
+	)
+	require.Empty(t, resolved[2]["gpt-6.3-astra"].VideoReadProtocols)
+}

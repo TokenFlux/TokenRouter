@@ -13,6 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/requestcontext"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -41,10 +42,15 @@ type keyLimitEntry struct {
 	// presentation on scenario exits.
 	// acquired: successful Key reservations; active: held Key slots;
 	// attempts: provider execution calls; authorized: later-turn checks;
-	// closed: selected WebSocket close status.
-	acquired, active, attempts, authorized, closed int
-	target                                         *keyLimitTarget    // fixture provider execution target
-	abortLease                                     context.CancelFunc // current Key lease abort callback
+	// acquired: successful Key reservations; active: held Key slots;
+	// attempts: provider execution calls; authorized: later-turn checks.
+	acquired, active, attempts, authorized int
+	// closed and closeReason record client presentation selected by Close or
+	// CloseError during entry and later-turn admission scenarios.
+	closed      int                // selected WebSocket close status
+	closeReason string             // selected WebSocket close reason text
+	target      *keyLimitTarget    // fixture provider execution target
+	abortLease  context.CancelFunc // current Key lease abort callback
 }
 
 // quietEntryLog discards structured diagnostics while tests observe admission
@@ -85,6 +91,14 @@ type codexCaptureTarget struct {
 type codexCaptureEntry struct {
 	*keyLimitEntry                     // embedded base fixture entry
 	captureTarget  *codexCaptureTarget // target capturing Run first-frame bytes
+}
+
+// fixtureCloseError carries a client close status and reason back through
+// RunEntry's CloseInfo lookup during turn-callback rejection tests.
+type fixtureCloseError struct {
+	status int    // WebSocket close code
+	reason string // client-visible close reason
+	cause  error  // wrapped underlying admission error
 }
 
 // With discards supplied diagnostic fields and returns the fixture's quiet
@@ -197,9 +211,13 @@ func (p *keyLimitEntry) Platform() string { return "openai" }
 func (p *keyLimitEntry) Eligibility(context.Context) error { return nil }
 
 // AuthorizeTurn counts later-turn verification and admits the fixture's
-// unchanged identity.
-func (p *keyLimitEntry) AuthorizeTurn(context.Context) error {
+// unchanged identity unless persistent revocation mode sees inherited
+// Persistent features on turn two's context.
+func (p *keyLimitEntry) AuthorizeTurn(ctx context.Context) error {
 	p.authorized++
+	if p.mode == "persistent_revoked" && requeststate.ResponsesFeatures(ctx).Persistent {
+		return ErrPersistentReasoningDisabled
+	}
 	return nil
 }
 
@@ -221,6 +239,10 @@ func (p *keyLimitEntry) Guardian(ctx context.Context, _ []byte, _ string) contex
 // exercise response ownership storage.
 func (p *keyLimitEntry) ValidateOwner(context.Context, string) (bool, error) { return true, nil }
 
+// Isolate admits continuation and session hashes in entry fixtures that do not
+// exercise cross-group session isolation storage.
+func (p *keyLimitEntry) Isolate(context.Context, string, string) error { return nil }
+
 // BindSticky accepts fixture affinity writes without invoking an external
 // session store.
 func (p *keyLimitEntry) BindSticky(context.Context, string, int64) error { return nil }
@@ -229,8 +251,28 @@ func (p *keyLimitEntry) BindSticky(context.Context, string, int64) error { retur
 // marker.
 func (p *keyLimitEntry) ClearCyber() {}
 
-// Close records the selected status for assertions on later-turn rejection.
-func (p *keyLimitEntry) Close(status int, _ string) { p.closed = status }
+// Error returns the wrapped cause message or the fixture close reason text.
+func (e fixtureCloseError) Error() string {
+	if e.cause != nil {
+		return e.cause.Error()
+	}
+	return e.reason
+}
+
+// Unwrap returns the underlying error carried by this close instruction.
+func (e fixtureCloseError) Unwrap() error { return e.cause }
+
+// Close records the selected status and reason for assertions on entry rejection.
+func (p *keyLimitEntry) Close(status int, reason string) {
+	p.closed = status
+	p.closeReason = reason
+}
+
+// CloseError wraps the supplied status, reason, and cause so CloseInfo can
+// deliver the selected close presentation when Run returns the error.
+func (p *keyLimitEntry) CloseError(status int, reason string, err error) error {
+	return fixtureCloseError{status: status, reason: reason, cause: err}
+}
 
 // SessionPreempted excludes replacement-session handling from these scripted
 // Key admission scenarios.
@@ -248,10 +290,12 @@ func (p *keyLimitEntry) EndedByClient(error) bool { return false }
 // reservation behavior.
 func (p *keyLimitEntry) ReportFailure(error) bool { return false }
 
-// CloseInfo recognizes the fixture's Key RPM failure as a 1013 close
-// instruction. Other errors return no instruction, keeping this stub specific
-// to the later-turn allowance-rejection path.
+// CloseInfo extracts close instructions produced by CloseError or recognizes
+// the fixture's Key RPM failure as a 1013 close instruction.
 func (p *keyLimitEntry) CloseInfo(err error) EntryClose {
+	if closeErr, ok := errors.AsType[fixtureCloseError](err); ok {
+		return EntryClose{Status: closeErr.status, Reason: closeErr.reason, Present: true}
+	}
 	if errors.Is(err, apikey.ErrKeyRPMExceeded) {
 		return EntryClose{Status: 1013, Reason: err.Error(), Present: true}
 	}
@@ -346,7 +390,7 @@ func (*keyLimitTarget) LogFailure(error) {}
 // live, while lost-lease mode waits for that detached context's internal abort.
 // These paths assert counters and callback-visible state rather than performing
 // upstream transport I/O.
-func (target *keyLimitTarget) Run(ctx context.Context, _ ClientSocket, _ []byte, hooks *EntryHooks) error {
+func (target *keyLimitTarget) Run(ctx context.Context, _ ClientSocket, first []byte, hooks *EntryHooks) error {
 	p := target.root
 	p.attempts++
 	require.Equal(p.t, 1, p.active)
@@ -387,11 +431,20 @@ func (target *keyLimitTarget) Run(ctx context.Context, _ ClientSocket, _ []byte,
 		require.Equal(p.t, 1, p.active, "故障转移期间持有本轮预占")
 		return errKeyLimitRetry
 	}
-	hooks.AfterTurn(TurnCapture{Turn: 1})
+	turnOneCapture := TurnCapture{Turn: 1}
+	if p.mode == "persistent_revoked" {
+		turnOneCapture.RequestBody = first
+		turnOneCapture.Result = &forward.OpenAIResult{LocalWarmup: true, RequestID: "resp_1"}
+	}
+	hooks.AfterTurn(turnOneCapture)
 	require.Zero(p.t, p.active, "空闲连接应释放 Key 槽")
 	require.NoError(p.t, ctx.Err(), "正常释放一轮不能取消会话")
 	if p.mode == "retry" {
 		return nil
+	}
+	if p.mode == "persistent_revoked" {
+		_, reqErr := hooks.BeforeRequest(2, []byte(`{"type":"response.create","previous_response_id":"resp_1","input":[{"type":"message","role":"user","content":"next"}]}`), "gpt-6.3-astra", "resp_1")
+		require.NoError(p.t, reqErr)
 	}
 	if err := hooks.BeforeTurn(2); err != nil {
 		return err
@@ -542,8 +595,10 @@ func (p *keyLimitEntry) PolicyDenied() {
 	p.denied = true
 }
 
-// TestEntryPersistentDenial covers the official Codex indicator and the
-// public API format. Both must close before the first reservation or dial.
+// TestEntryPersistentDenial covers the official Codex indicator, the public
+// API format, malformed validation rejection, and later-turn revocation. Group
+// policy denials must mark PolicyDenied with the persistent denial message,
+// while payload validation errors must close without marking PolicyDenied.
 func TestEntryPersistentDenial(t *testing.T) {
 	for _, frame := range []string{
 		`{"type":"response.create","model":"gpt-6.3-astra","reasoning":{"effort":"disabled"}}`,
@@ -554,7 +609,37 @@ func TestEntryPersistentDenial(t *testing.T) {
 		RunEntry(t.Context(), p, in, nil, []byte(frame))
 		require.True(t, p.denied)
 		require.Equal(t, 1008, p.closed)
+		require.Equal(t, PersistentReasoningDisabledReason, p.closeReason)
 		require.Zero(t, p.acquired)
 		require.Zero(t, p.attempts)
 	}
+
+	// Client validation errors (such as background:true with persistent mode) must
+	// not record local PolicyDenied telemetry.
+	invalid := &keyLimitEntry{t: t}
+	RunEntry(
+		t.Context(),
+		invalid,
+		EntryInput{Key: &EntryKey{ID: 1, Group: &EntryGroup{}}, Codex: true},
+		nil,
+		[]byte(`{"type":"response.create","model":"gpt-6.3-astra","background":true,"reasoning":{"effort":"disabled"}}`),
+	)
+	require.False(t, invalid.denied)
+	require.Equal(t, 1008, invalid.closed)
+	require.Contains(t, invalid.closeReason, "background mode is unavailable")
+
+	// Revoking group persistent permission before turn two must close with the
+	// persistent policy message and mark PolicyDenied rather than generic auth loss.
+	revoked := &keyLimitEntry{t: t, mode: "persistent_revoked"}
+	revoked.target = &keyLimitTarget{root: revoked}
+	RunEntry(
+		t.Context(),
+		revoked,
+		EntryInput{Key: &EntryKey{ID: 1, Group: &EntryGroup{}}, Codex: true},
+		nil,
+		[]byte(`{"type":"response.create","model":"gpt-6.3-astra","input":[{"type":"configuration_update","reasoning":{"effort":"disabled"}}]}`),
+	)
+	require.True(t, revoked.denied)
+	require.Equal(t, 1008, revoked.closed)
+	require.Equal(t, PersistentReasoningDisabledReason, revoked.closeReason)
 }

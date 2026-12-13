@@ -297,7 +297,7 @@ func (s *OpenAIAuxiliary) prepareNativeInputTokensReplay(
 		return body, nil
 	}
 	rawModel := strings.TrimSpace(gjson.GetBytes(body, "model").String())
-	effort := requeststate.ExtractRoutingReasoningEffort(body, protocol.ProtocolOpenAIResponses)
+	effort := requeststate.ExtractRoutingReasoningEffortForContext(ctx, body, protocol.ProtocolOpenAIResponses)
 	billingModel := gatewayprovider.ExecutionModelPolicy(provider).WithEffort(effort).ForwardModel(rawModel, "")
 	upstreamModel := gatewayprovider.ExecutionModelPolicy(provider).NormalizeOpenAI(billingModel)
 	var attrService *routing.ModelAttributeService

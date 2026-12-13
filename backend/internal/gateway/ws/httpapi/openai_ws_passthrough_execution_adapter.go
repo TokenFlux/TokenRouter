@@ -151,7 +151,8 @@ func (p *wsPassthroughAdapter) StripOutboundEffort(ctx context.Context, routingM
 	if !gatewayprovider.ExecutionModelPolicy(p.provider).WithEffort(effort).ShouldStripWireEffort(ctx, sourceModel) {
 		return body
 	}
-	return requeststate.StripWireReasoningEffort(body, protocol.ProtocolResponsesWebSocket)
+	stripCtx := requeststate.WithResponsesFeatures(ctx, openaicore.ResponsesFeatures{Codex: p.Codex})
+	return requeststate.StripWireReasoningEffortForContext(stripCtx, body, protocol.ProtocolResponsesWebSocket)
 }
 
 // IsLite reports whether this client frame requests Responses Lite handling.

@@ -124,13 +124,14 @@ func (h *OpenAITextHandler) ChatCompletions(c *gin.Context) {
 	// Responses-shaped Cursor requests enter here before conversion. Enforce
 	// the same file boundary and reject controls a Chat response cannot express.
 	if gjson.GetBytes(body, "input").Exists() {
-		if status, kind, message := bindResponsesFeatures(c, apiKey, body, false); status != 0 {
-			h.backend.PolicyDenied(c)
-			h.errorResponse(c, status, kind, message)
+		if outcome := bindResponsesFeatures(c, apiKey, body, false); outcome.status != 0 {
+			if outcome.policyDenied {
+				h.backend.PolicyDenied(c)
+			}
+			h.errorResponse(c, outcome.status, outcome.kind, outcome.message)
 			return
 		}
 		if requeststate.ResponsesFeatures(c.Request.Context()).Native() {
-			h.backend.PolicyDenied(c)
 			h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Use /v1/responses for native Responses features")
 			return
 		}

@@ -381,6 +381,6 @@ func TestAuthorizeTurnPersistentRevocation(t *testing.T) {
 		CheckFunding: func(context.Context, *apikey.APIKey, *billing.UserSubscription, string, bool) error { return nil },
 	}}
 	ctx := requeststate.WithResponsesFeatures(t.Context(), openai.ResponsesFeatures{Persistent: true})
-	require.ErrorContains(t, adapter.AuthorizeTurn(ctx), "persistent reasoning")
+	require.ErrorIs(t, adapter.AuthorizeTurn(ctx), gatewayws.ErrPersistentReasoningDisabled)
 	require.NoError(t, adapter.AuthorizeTurn(t.Context()))
 }

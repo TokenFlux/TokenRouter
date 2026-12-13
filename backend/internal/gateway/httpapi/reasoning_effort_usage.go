@@ -21,14 +21,14 @@ import (
 // retained.
 
 // BindRequestedReasoningEffort stores canonical client effort before provider
-// policy rewrites. Missing requests or unrecognized effort leave context
-// unchanged; the model argument is unused, so only the supplied body determines
-// the recorded value.
+// policy rewrites, reusing any admitted Responses selection on the request
+// context. Missing requests or unrecognized effort leave context unchanged; the
+// model argument is unused.
 func BindRequestedReasoningEffort(c *gin.Context, body []byte, model string) {
 	if c == nil || c.Request == nil {
 		return
 	}
-	effort := requeststate.CanonicalRequestedReasoningEffort(body)
+	effort := requeststate.RequestedReasoningEffortForContext(c.Request.Context(), body)
 	if effort == nil {
 		return
 	}

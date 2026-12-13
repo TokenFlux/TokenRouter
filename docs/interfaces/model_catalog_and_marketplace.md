@@ -95,7 +95,7 @@
 
 模型属性与协议展示：
 
-- 模型项的 `video_read_protocols` 列出支持[客户端视频读取工具](openai_upstream.md#responses_native_features)的入口，按映射后实际模型与协议判定。前端按当前协议展示，不把工具标为视频文件上传模态。
+- 模型项的 `video_read_protocols` 列出支持[客户端视频读取工具](openai_upstream.md#responses_native_features)的入口，按映射后路线的有效属性解析（尊重 `reference_model` 继承与 `tool_call:false` 覆盖）。前端按当前协议展示，不把工具标为视频文件上传模态。
 - 模型项携带 `attributes`（有效显示名、长度、模态与能力），`input_modalities` 和 `output_modalities` 保留为兼容字段。未知字段不按价格或名称猜测，仅旧接口缺少 `attributes` 时前端回退历史模态推断；属性读取失败不影响价格展示。
 - `protocols` 取自 `RequestableModel.Protocols`（与 `model_protocols` 同源），普通聊天模型的协议标签过滤 `deepseek_*` 独立工具协议。`native_protocols` 表示承接该模型的每个提供商对该协议都无需转换；只要任一提供商需要转换，就不算原生。
 - 当分组 `allowed_protocols` 与组内可调度 DeepSeek API Key 提供商同时启用某个独立工具协议时，模型广场在该分组下合成独立工具卡片（`deepseek-search`、`deepseek-fetch`、`deepseek-ocr`、`deepseek-tts`、`deepseek-asr`），展示经分组倍率换算的操作单价与协议端点；这些合成标识不注入 `/v1/models` 或分组常规模型列表。
@@ -338,7 +338,7 @@ v2 目录按提供商和完整型号解析服务记录，通过 `canonical_id` �
 
 ### 平台执行规则
 
-- OpenAI：使用目录 effort 集合；GPT-5.2/5.4 采样参数在 effort 为 `none` 时可用，GPT-6 Chat 工具能力按型号与 effort 设条件。Codex OAuth 禁用采样与输出参数但保留输出容量，Spark 当前仅文本输入，GPT-5.6 Sol/Terra/Luna OAuth Compact 在最终型号确定后将 `max` 编码为 `xhigh`。
+- OpenAI：使用目录 effort 集合；GPT-5.2/5.4 采样参数在 effort 为 `none` 时可用，GPT-6 Chat 工具能力按型号与 effort 设条件，`gpt-6.3-astra` 原生 Responses 路线声明托管时钟、客户端 `video_read` 与持续推理执行规则并随 `tool_call` / `reasoning` 覆盖收窄。Codex OAuth 禁用采样与输出参数但保留输出容量，Spark 当前仅文本输入，GPT-5.6 Sol/Terra/Luna OAuth Compact 在最终型号确定后将 `max` 编码为 `xhigh`。
 - Claude：thinking 预算、开关和档位取自服务条目，温度按 thinking 状态处理，分别表达 adaptive、手动 budget 与 Sonnet 5.5 的 `between_tools`。Bedrock 型号缓存 TTL、tool search 与 adaptive 编码在 `provider/modelrules/bedrock.go`，新增须同步更新清单与报文测试。
 - Grok：Grok 4.7 读取 `xhigh`，Build 0.1 等不可调推理型号显示空集合；Composer reasoning 清理和 4.20 系列 logprobs 规则单独执行。
 - GLM 与 DeepSeek：GLM-5.2/5.3 使用叠加管理员覆盖后的档位集合，兼容别名在最终集合内转换，Messages 编码在读取该能力后执行。DeepSeek 的 `temperature` 与 `top_p` 按 thinking 状态处理。

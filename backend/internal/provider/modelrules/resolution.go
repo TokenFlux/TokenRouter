@@ -49,15 +49,19 @@ type ExecutionRules struct {
 	// BudgetPadding reserves output tokens above positive thinking budgets;
 	// ConversionDialect forwards it so encoders cap budgets at OutputLimit-BudgetPadding.
 	BudgetPadding int `json:"budget_padding,omitempty"`
-	// ImageGenerationTool, OutputParameter, ToolSearch, and Verbosity retain nil
-	// when no control rule is declared. Populated booleans distinguish declared
-	// support from a declared restriction in the serialized execution metadata.
+	// ImageGenerationTool, OutputParameter, ToolSearch, Verbosity,
+	// HostedClockTool, VideoReadTool, and PersistentReasoning retain nil when no
+	// control rule is declared. Populated booleans distinguish declared support
+	// from a declared restriction in the serialized execution metadata.
 	ImageGenerationTool *bool    `json:"image_generation_tool,omitempty"` // image generation tool support
 	ClampOutput         bool     `json:"clamp_output,omitempty"`          // clamp supplied output token parameters
 	OutputParameter     *bool    `json:"output_parameter,omitempty"`      // output token parameter support
 	CacheTTL            []string `json:"cache_ttl,omitempty"`             // registered cache duration labels
 	ToolSearch          *bool    `json:"tool_search,omitempty"`           // tool search control support
 	Verbosity           *bool    `json:"verbosity,omitempty"`             // output verbosity parameter support
+	HostedClockTool     *bool    `json:"hosted_clock_tool,omitempty"`     // hosted Responses clock tool support
+	VideoReadTool       *bool    `json:"video_read_tool,omitempty"`       // client Responses video_read tool support
+	PersistentReasoning *bool    `json:"persistent_reasoning,omitempty"`  // Responses persistent reasoning support
 }
 
 // Resolution contains a route's model attributes, field sources, and
@@ -212,6 +216,23 @@ func (v View) resolve(route Target, override modelcatalog.Attributes, reference 
 	if target.ProviderModels != nil {
 		result.patch(target.ProviderModels.AdapterRestrictions(route.Model, result.Attributes), "adapter")
 	}
+	if result.Attributes.ToolCall != nil && !*result.Attributes.ToolCall {
+		// Disabled tool calling overrides inherited Responses tool rules so profile
+		// or adapter restrictions suppress hosted clock and client video_read tools.
+		if result.Rules.HostedClockTool != nil {
+			result.Rules.HostedClockTool = new(false)
+		}
+		if result.Rules.VideoReadTool != nil {
+			result.Rules.VideoReadTool = new(false)
+		}
+	}
+	if result.Attributes.Reasoning != nil && !*result.Attributes.Reasoning {
+		// Disabled reasoning suppresses declared persistent reasoning support so
+		// admission and capability checks honor administrator overrides.
+		if result.Rules.PersistentReasoning != nil {
+			result.Rules.PersistentReasoning = new(false)
+		}
+	}
 	// A reference explicitly borrows all its model fields. For direct overrides,
 	// a restriction on an unrelated inherited field should not produce a warning.
 	if (reference != "" || override != (modelcatalog.Attributes{})) && !reflect.DeepEqual(configured, result.Attributes) &&
@@ -340,7 +361,94 @@ func (r Resolution) Clone() Resolution {
 	r.Rules.OutputParameter = clonePointer(r.Rules.OutputParameter)
 	r.Rules.ToolSearch = clonePointer(r.Rules.ToolSearch)
 	r.Rules.Verbosity = clonePointer(r.Rules.Verbosity)
+	r.Rules.HostedClockTool = clonePointer(r.Rules.HostedClockTool)
+	r.Rules.VideoReadTool = clonePointer(r.Rules.VideoReadTool)
+	r.Rules.PersistentReasoning = clonePointer(r.Rules.PersistentReasoning)
 	return r
+}
+
+// SupportsResponsesAudio reports whether the resolved route accepts Responses
+// input_audio attachments. Explicit InputModalities decide when present;
+// unknown attributes permit custom relays while rejecting first-party OpenAI
+// models that have no declared audio input.
+func (r Resolution) SupportsResponsesAudio() bool {
+	if r.Attributes.InputModalities != nil {
+		return slices.Contains(*r.Attributes.InputModalities, "audio")
+	}
+	return r.Target.ServiceID() != "openai"
+}
+
+// SupportsResponsesPersistent reports whether the resolved route supports
+// Persistent reasoning and timing_history items. Disabled reasoning or an
+// explicit false rule rejects the route, while unknown rules permit custom
+// relays without inferring support on first-party OpenAI models.
+func (r Resolution) SupportsResponsesPersistent() bool {
+	if r.Attributes.Reasoning != nil && !*r.Attributes.Reasoning {
+		return false
+	}
+	if r.Rules.PersistentReasoning != nil {
+		return *r.Rules.PersistentReasoning
+	}
+	return r.Target.ServiceID() != "openai"
+}
+
+// SupportsResponsesHostedClock reports whether the resolved route accepts
+// hosted clock tool declarations. Disabled tool calling or an explicit false
+// rule rejects the route, while unknown rules permit custom relays without
+// inferring support on first-party OpenAI models.
+func (r Resolution) SupportsResponsesHostedClock() bool {
+	if r.Attributes.ToolCall != nil && !*r.Attributes.ToolCall {
+		return false
+	}
+	if r.Rules.HostedClockTool != nil {
+		return *r.Rules.HostedClockTool
+	}
+	return r.Target.ServiceID() != "openai"
+}
+
+// SupportsResponsesVideoRead reports whether the resolved route accepts client
+// video_read tools and outputs. Disabled tool calling or an explicit false
+// rule rejects the route, while unknown rules permit custom relays without
+// inferring support on first-party OpenAI models.
+func (r Resolution) SupportsResponsesVideoRead() bool {
+	if r.Attributes.ToolCall != nil && !*r.Attributes.ToolCall {
+		return false
+	}
+	if r.Rules.VideoReadTool != nil {
+		return *r.Rules.VideoReadTool
+	}
+	return r.Target.ServiceID() != "openai"
+}
+
+// AdvertisesResponsesVideoRead reports whether a public route entry explicitly
+// advertises client video_read support over OpenAI Responses HTTP or WebSocket.
+// Unknown custom relays and routes with disabled tool calling return false so
+// public listings reflect only verified or reference-inherited tool support.
+func (r Resolution) AdvertisesResponsesVideoRead() bool {
+	if r.Target.Platform != "openai" {
+		return false
+	}
+	if r.Target.ClientProtocol != "openai_responses" && r.Target.ClientProtocol != "openai_responses_websocket" {
+		return false
+	}
+	if r.Target.UpstreamProtocol != "openai_responses" && r.Target.UpstreamProtocol != "openai_responses_websocket" {
+		return false
+	}
+	if r.Attributes.ToolCall != nil && !*r.Attributes.ToolCall {
+		return false
+	}
+	return r.Rules.VideoReadTool != nil && *r.Rules.VideoReadTool
+}
+
+// isOpenAIResponsesProtocol reports whether protocol uses the native OpenAI
+// Responses request item representation across HTTP, WebSocket, or Compact.
+func isOpenAIResponsesProtocol(protocol string) bool {
+	switch protocol {
+	case "openai_responses", "openai_responses_websocket", "openai_responses_compact":
+		return true
+	default:
+		return false
+	}
 }
 
 // clonePointer detaches optional scalar rule values before returning cached resolutions.

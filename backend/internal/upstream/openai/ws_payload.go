@@ -481,7 +481,7 @@ func OpenAIWSRawItemsHasPrefix(items []json.RawMessage, prefix []json.RawMessage
 // item types in raw replay items.
 func OpenAIWSRawItemsHasFunctionCallOutput(items []json.RawMessage) bool {
 	for _, item := range items {
-		if wire.IsCodexToolCallOutputItemType(gjson.GetBytes(item, "type").String()) {
+		if wire.IsResponsesCallOutputItemType(gjson.GetBytes(item, "type").String()) {
 			return true
 		}
 	}
@@ -507,11 +507,11 @@ func OpenAIWSRawItemsHaveToolCallContextForOutputs(items []json.RawMessage) bool
 		itemType := gjson.GetBytes(item, "type").String()
 		callID := strings.TrimSpace(gjson.GetBytes(item, "call_id").String())
 		switch {
-		case wire.IsCodexToolCallContextItemType(itemType):
+		case wire.IsResponsesCallContextItemType(itemType):
 			if callID != "" {
 				contextCallIDs[callID] = struct{}{}
 			}
-		case wire.IsCodexToolCallOutputItemType(itemType):
+		case wire.IsResponsesCallOutputItemType(itemType):
 			if callID == "" {
 				return false
 			}
@@ -549,7 +549,7 @@ func SanitizeOpenAIWSHistoricalReplayToolCalls(
 	outputCallIDs := make(map[string]struct{})
 	collectOutputCallIDs := func(items []json.RawMessage) {
 		for _, item := range items {
-			if !wire.IsCodexToolCallOutputItemType(gjson.GetBytes(item, "type").String()) {
+			if !wire.IsResponsesCallOutputItemType(gjson.GetBytes(item, "type").String()) {
 				continue
 			}
 			if callID := strings.TrimSpace(gjson.GetBytes(item, "call_id").String()); callID != "" {
@@ -562,7 +562,7 @@ func SanitizeOpenAIWSHistoricalReplayToolCalls(
 
 	sanitized := make([]json.RawMessage, 0, len(previousItems))
 	for _, item := range previousItems {
-		if wire.IsCodexToolCallContextItemType(gjson.GetBytes(item, "type").String()) {
+		if wire.IsResponsesCallContextItemType(gjson.GetBytes(item, "type").String()) {
 			callID := strings.TrimSpace(gjson.GetBytes(item, "call_id").String())
 			if _, paired := outputCallIDs[callID]; !paired {
 				continue
@@ -587,14 +587,14 @@ func OpenAIWSRawPayloadHasToolCallOutput(payload []byte) bool {
 	}
 	if input.IsArray() {
 		for _, item := range input.Array() {
-			if wire.IsCodexToolCallOutputItemType(item.Get("type").String()) {
+			if wire.IsResponsesCallOutputItemType(item.Get("type").String()) {
 				return true
 			}
 		}
 		return false
 	}
 	if input.Type == gjson.JSON {
-		return wire.IsCodexToolCallOutputItemType(input.Get("type").String())
+		return wire.IsResponsesCallOutputItemType(input.Get("type").String())
 	}
 	return false
 }

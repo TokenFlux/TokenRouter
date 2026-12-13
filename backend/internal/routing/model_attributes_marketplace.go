@@ -26,8 +26,9 @@ import (
 // MarketplaceModelAttributes contains overall and per-protocol available ranges
 // for one publicly requestable model.
 type MarketplaceModelAttributes struct {
-	Presentation modelcatalog.Presentation                           // overall available attribute range
-	Protocols    map[capability.ProtocolID]modelcatalog.Presentation // client protocol attribute ranges
+	Presentation       modelcatalog.Presentation                           // overall available attribute range
+	Protocols          map[capability.ProtocolID]modelcatalog.Presentation // client protocol attribute ranges
+	VideoReadProtocols []capability.ProtocolID                             // client protocols advertising video_read tools
 }
 
 // ResolveMarketplaceGroups batch-loads visible group profiles and resolves both
@@ -63,7 +64,7 @@ func (s *ModelAttributeService) ResolveMarketplaceGroups(ctx context.Context, gr
 	language := locale.FromContext(ctx)
 	for _, id := range ids {
 		models := make(map[string]MarketplaceModelAttributes, len(groups[id]))
-		cache := make(map[modelrules.TargetKey]modelcatalog.Attributes)
+		cache := make(map[modelrules.TargetKey]modelrules.Resolution)
 		for _, model := range groups[id] {
 			resolved := s.resolveModelRoutes(view, configs[id], model, language, candidates, cache)
 			presentation := modelcatalog.Union(resolved.values)
@@ -73,7 +74,11 @@ func (s *ModelAttributeService) ResolveMarketplaceGroups(ctx context.Context, gr
 			for protocol, values := range resolved.byProtocol {
 				protocols[protocol] = modelcatalog.Union(values)
 			}
-			models[model.ID] = MarketplaceModelAttributes{Presentation: presentation, Protocols: protocols}
+			models[model.ID] = MarketplaceModelAttributes{
+				Presentation:       presentation,
+				Protocols:          protocols,
+				VideoReadProtocols: resolved.videoReadProtocols,
+			}
 		}
 		result[id] = models
 	}

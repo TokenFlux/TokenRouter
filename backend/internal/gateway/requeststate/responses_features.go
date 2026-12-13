@@ -15,9 +15,13 @@ import (
 type responsesFeaturesKey struct{}
 
 // WithResponsesFeatures binds one turn's requirements, including a zero value
-// that clears an inherited requirement. Callers derive each retry from the
-// same admitted turn until a new request has been validated.
+// that clears an inherited requirement. Nil contexts default to
+// context.Background(), and callers derive each retry from the same admitted
+// turn until a new request has been validated.
 func WithResponsesFeatures(ctx context.Context, features openai.ResponsesFeatures) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return context.WithValue(ctx, responsesFeaturesKey{}, features)
 }
 

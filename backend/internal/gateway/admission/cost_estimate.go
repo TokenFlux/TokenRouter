@@ -232,7 +232,7 @@ func hasPositiveCacheReadPricing(resolved *pricing.ResolvedPricing) bool {
 // Non-audio requests need no map. Unreadable metadata uses the shared fallback
 // and logs only the reason, never the URL, audio bytes or user-provided text.
 func audioEstimates(body []byte) map[int]int {
-	if !bytes.Contains(body, []byte("audio")) && !bytes.Contains(body, []byte(`\u`)) {
+	if !openai.HasKeywordOrASCIIEscape(body, "audio") {
 		return nil
 	}
 	root := wirejson.ParseView(body)

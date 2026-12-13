@@ -16,22 +16,42 @@ import (
 // The effective group controls persistent reasoning before effort rewriting,
 // provider selection and any opportunity for a fallback to lose input.
 
+// responsesAdmissionOutcome reports an optional HTTP rejection from
+// bindResponsesFeatures while distinguishing payload validation errors from
+// administrator group-policy denials.
+type responsesAdmissionOutcome struct {
+	status       int    // nonzero HTTP rejection status
+	kind         string // OpenAI error type label
+	message      string // client-safe rejection description
+	policyDenied bool   // true only when group policy rejected a valid request
+}
+
 // bindResponsesFeatures validates a parsed request and records immutable
-// selection facts. A nonzero status instructs the caller to reject locally
-// using the endpoint's existing error and observation machinery.
-func bindResponsesFeatures(c *gin.Context, key *apikey.APIKey, body []byte, codex bool) (int, string, string) {
+// selection facts and pre-policy client effort on the request context. A
+// nonzero outcome status instructs the caller to reject locally, marking
+// PolicyDenied only when policyDenied is true.
+func bindResponsesFeatures(c *gin.Context, key *apikey.APIKey, body []byte, codex bool) responsesAdmissionOutcome {
 	features, err := openai.InspectResponses(body, codex)
 	if err != nil {
-		return http.StatusBadRequest, "invalid_request_error", err.Error()
+		return responsesAdmissionOutcome{
+			status:  http.StatusBadRequest,
+			kind:    "invalid_request_error",
+			message: err.Error(),
+		}
 	}
 	ctx := c.Request.Context()
-	if features.Persistent {
-		if key != nil && key.Group != nil && key.Group.OpenAIPersistentDisabled {
-			return http.StatusForbidden, "permission_error", "Persistent reasoning is disabled for this group"
+	if features.Persistent && key != nil && !key.Group.AllowsOpenAIPersistent() {
+		return responsesAdmissionOutcome{
+			status:       http.StatusForbidden,
+			kind:         "permission_error",
+			message:      "Persistent reasoning is disabled for this group",
+			policyDenied: true,
 		}
-		ctx = requeststate.WithRequestedReasoningEffort(ctx, openai.PersistentEffort)
+	}
+	if requested := requeststate.RequestedResponsesEffortFromSelection(body, features.Reasoning); requested != nil {
+		ctx = requeststate.WithRequestedReasoningEffort(ctx, *requested)
 	}
 	features.Lite = (media.ImageIntentPolicy{}).IsOpenAIResponsesLiteHeader(c.GetHeader(media.ResponsesLiteHeader))
 	c.Request = c.Request.WithContext(requeststate.WithResponsesFeatures(ctx, features))
-	return 0, "", ""
+	return responsesAdmissionOutcome{}
 }

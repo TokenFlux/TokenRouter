@@ -237,3 +237,19 @@ func (g *GroupConfig) AllowsClaudeCodeClient(detected protocol.ClaudeCodeClientT
 	}
 	return protocol.AllowsClaudeCodeClient(g.ClaudeCodeOnly, g.ClaudeCodeAllowedClients, detected)
 }
+
+// AllowsOpenAIPersistent reports whether this group permits OpenAI Responses
+// persistent reasoning. Nil and zero-value groups return true so fixtures stay
+// permissive unless persistent mode has been disabled.
+func (g *GroupConfig) AllowsOpenAIPersistent() bool {
+	return g == nil || !g.OpenAIPersistentDisabled
+}
+
+// SetOpenAIPersistentEnabled updates the group's OpenAI Responses persistent
+// reasoning permission from positive database or API configuration values.
+func (g *GroupConfig) SetOpenAIPersistentEnabled(enabled bool) {
+	if g == nil {
+		return
+	}
+	g.OpenAIPersistentDisabled = !enabled
+}

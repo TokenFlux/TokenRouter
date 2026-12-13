@@ -1124,23 +1124,23 @@ func responseHeaderValue(headers map[string][]string, name string) string {
 // reasoning override, establish the same anchor before normalization so
 // admission cannot inspect the pinned root and then forward an updated mode.
 func (s *IngressSession) parseContinuation(body []byte, turn int, parent string, bridge bool) (ClientPayload, error) {
-	if s.Hooks == nil || parent == "" {
+	if s.Hooks == nil || s.Hooks.Chain == nil || parent == "" {
 		return s.Port.Parse(body, true, turn)
 	}
-	last, _ := s.Hooks.Decoder.lookup(parent)
+	last, _ := s.Hooks.Chain.Lookup(parent)
 	previous := payloadString(body, "previous_response_id")
 	if previous != "" {
 		// The bridge only holds the latest replay sequence. Mixing another
 		// branch's permission with that sequence could silently switch reasoning.
 		if bridge && previous != parent {
-			requested, _ := s.Hooks.Decoder.lookup(previous)
-			if last.effective != requested.effective {
+			requested, _ := s.Hooks.Chain.Lookup(previous)
+			if last.Effective != requested.Effective {
 				return ClientPayload{}, s.Port.CloseError(1008, "reasoning history unavailable for this response, replay the full input", nil)
 			}
 		}
 		return s.Port.Parse(body, true, turn)
 	}
-	if last.effective == "" {
+	if last.Effective == "" {
 		return s.Port.Parse(body, true, turn)
 	}
 	var infer bool

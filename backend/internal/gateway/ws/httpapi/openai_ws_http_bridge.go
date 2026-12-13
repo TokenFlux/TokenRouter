@@ -445,7 +445,7 @@ func (c *openAIWSToolCallReplayCollector) addItem(item gjson.Result) {
 		return
 	}
 	kind := item.Get("type").String()
-	if !openai.IsCodexToolCallContextItemType(kind) && !openai.IsResponsesTimingOrVideoItem(kind) {
+	if !openai.IsResponsesCallContextItemType(kind) && !openai.IsResponsesTimingOrVideoItem(kind) {
 		return
 	}
 	key := replayIdentity(item, raw)
@@ -713,7 +713,7 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 			body = liteBody
 		}
 	}
-	effort := requeststate.ExtractRoutingReasoningEffort(body, protocolcore.ProtocolResponsesWebSocket)
+	effort := requeststate.ExtractRoutingReasoningEffortForContext(ctx, body, protocolcore.ProtocolResponsesWebSocket)
 	// Always synchronize ctx with this turn's effort so an effort-free later turn
 	// clears an earlier turn's effort rather than inheriting it.
 	ctx = requeststate.WithRoutingReasoningEffort(ctx, effort)

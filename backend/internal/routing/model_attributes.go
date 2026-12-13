@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -169,10 +170,11 @@ type EffectiveModelAttributes = modelcatalog.Presentation
 type resolvedModelAttributes struct {
 	// values and byProtocol refer to the same resolved attribute values. Consumers
 	// aggregate them into detached presentations before returning data to callers.
-	values      []modelcatalog.Attributes                           // all distinct route attributes
-	byProtocol  map[capability.ProtocolID][]modelcatalog.Attributes // values grouped by client protocol
-	searchTerms []string                                            // translated model search texts
-	resolution  *locale.Resolution                                  // resolved display name language
+	values             []modelcatalog.Attributes                           // all distinct route attributes
+	byProtocol         map[capability.ProtocolID][]modelcatalog.Attributes // values grouped by client protocol
+	videoReadProtocols []capability.ProtocolID                             // sorted client protocols advertising video_read
+	searchTerms        []string                                            // translated model search texts
+	resolution         *locale.Resolution                                  // resolved display name language
 }
 
 // ModelAttributeService saves group profiles and resolves their overrides for
@@ -414,7 +416,7 @@ func (s *ModelAttributeService) ResolveGroups(ctx context.Context, groups map[in
 func (s *ModelAttributeService) resolveModels(view modelrules.View, config *ModelAttributeConfig, models []RequestableModel, language string) map[string]EffectiveModelAttributes {
 	candidates := s.identityCandidates()
 	result := map[string]EffectiveModelAttributes{}
-	resolvedTargets := make(map[modelrules.TargetKey]modelcatalog.Attributes)
+	resolvedTargets := make(map[modelrules.TargetKey]modelrules.Resolution)
 	for _, model := range models {
 		resolved := s.resolveModelRoutes(view, config, model, language, candidates, resolvedTargets)
 		attrs, different := modelcatalog.Common(resolved.values)
@@ -432,7 +434,7 @@ func (s *ModelAttributeService) resolveModels(view modelrules.View, config *Mode
 // from upstream names or the request ID. Protocol buckets reference these same
 // localized values so their summaries cannot observe a different metadata version
 // or apply a different administrator override from the overall model summary.
-func (s *ModelAttributeService) resolveModelRoutes(view modelrules.View, config *ModelAttributeConfig, model RequestableModel, language string, candidates func(string) []string, resolvedTargets map[modelrules.TargetKey]modelcatalog.Attributes) resolvedModelAttributes {
+func (s *ModelAttributeService) resolveModelRoutes(view modelrules.View, config *ModelAttributeConfig, model RequestableModel, language string, candidates func(string) []string, resolvedTargets map[modelrules.TargetKey]modelrules.Resolution) resolvedModelAttributes {
 	routes := model.AttributeTargets
 	// Older callers can supply model names without route metadata. Derive
 	// name-only targets so those display queries still resolve their configured
@@ -463,11 +465,12 @@ func (s *ModelAttributeService) resolveModelRoutes(view modelrules.View, config 
 		// address lets equivalent relay routes share attributes while route
 		// deduplication stays exact.
 		attributeKey := key.ForAttributes()
-		base, found := resolvedTargets[attributeKey]
+		entry, found := resolvedTargets[attributeKey]
 		if !found {
-			base = s.resolve(view, config, target, candidates).Attributes
-			resolvedTargets[attributeKey] = base
+			entry = s.resolve(view, config, target, candidates)
+			resolvedTargets[attributeKey] = entry
 		}
+		base := entry.Attributes
 		if base.DisplayNameLocalization != nil {
 			searchTerms = append(searchTerms, locale.SearchTexts(base.DisplayNameLocalization.Content, func(text string) []string { return []string{text} })...)
 			value, actual := base.DisplayNameLocalization.Resolve(language)
@@ -481,8 +484,12 @@ func (s *ModelAttributeService) resolveModelRoutes(view modelrules.View, config 
 		if target.ClientProtocol != "" {
 			protocol := capability.ProtocolID(target.ClientProtocol)
 			resolved.byProtocol[protocol] = append(resolved.byProtocol[protocol], base)
+			if entry.AdvertisesResponsesVideoRead() && !slices.Contains(resolved.videoReadProtocols, protocol) {
+				resolved.videoReadProtocols = append(resolved.videoReadProtocols, protocol)
+			}
 		}
 	}
+	slices.Sort(resolved.videoReadProtocols)
 	resolved.searchTerms = searchTerms
 	resolved.resolution = resolution
 	return resolved

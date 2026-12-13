@@ -261,7 +261,7 @@ func (e *UnifiedTextExecutor) prepare(c *gin.Context, target *gatewayadapter.Exe
 	// Synchronize routing effort and route plan after a platform effort policy
 	// rewrite so attempt resolution and pricing evaluate the effective effort.
 	if policyChanged {
-		effectiveEffort := requeststate.ExtractRoutingReasoningEffort(result, source)
+		effectiveEffort := requeststate.ExtractRoutingReasoningEffortForContext(c.Request.Context(), result, source)
 		updatedCtx := requeststate.WithRoutingReasoningEffort(c.Request.Context(), effectiveEffort)
 		if plan, ok := requeststate.RoutePlanFromContext(updatedCtx); ok {
 			updatedCtx = requeststate.WithRoutePlan(updatedCtx, plan.WithReasoningEffort(effectiveEffort))

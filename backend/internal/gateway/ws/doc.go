@@ -31,8 +31,9 @@
 //     pooled response events and retains completion observations.
 //   - client*.go and deadline.go: handles client closure, frame filtering, and
 //     per-phase upstream timeouts.
-//   - turn*.go and usage*.go: orders terminal delivery, captures request
-//     metadata, and classifies retry errors.
+//   - turn*.go, response_chain.go, and usage*.go: orders terminal delivery,
+//     tracks bounded continuation overrides, captures request metadata, and
+//     classifies retry errors.
 //   - request_records.go: retains logical request IDs across attempts and
 //     finishes incomplete turns on connection exit.
 //   - preemption.go: replaces scoped ownership and observes remote-token loss

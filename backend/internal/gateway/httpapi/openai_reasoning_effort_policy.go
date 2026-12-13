@@ -92,7 +92,11 @@ func ApplyOpenAIReasoningEffortPolicyForRequest(c *gin.Context, apiKey *apikey.A
 	if !ok {
 		return body, false, nil
 	}
-	return requeststate.ApplyOpenAIReasoningEffortPolicyForModel(body, maxEffort, mappings, overLimit, model)
+	var ctx context.Context
+	if c != nil && c.Request != nil {
+		ctx = c.Request.Context()
+	}
+	return requeststate.ApplyOpenAIReasoningEffortPolicyForContext(ctx, body, maxEffort, mappings, overLimit, model)
 }
 
 // ApplyAnthropicReasoningEffortPolicyForRequest binds requested effort and

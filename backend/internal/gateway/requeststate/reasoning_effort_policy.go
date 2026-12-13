@@ -108,7 +108,7 @@ func withOpenAIReasoningEffortPolicyForModel(ctx context.Context, maxEffort stri
 // ApplyOpenAIReasoningEffortPolicyFromContext applies captured policy to the
 // supplied body and reports its rewrite result. Missing or nil context returns
 // the same slice with false and no error; a bound policy retains its captured
-// model scope.
+// model scope and any Responses Codex or inheritance markers on ctx.
 func ApplyOpenAIReasoningEffortPolicyFromContext(ctx context.Context, body []byte) ([]byte, bool, error) {
 	if ctx == nil {
 		return body, false, nil
@@ -117,7 +117,7 @@ func ApplyOpenAIReasoningEffortPolicyFromContext(ctx context.Context, body []byt
 	if !ok {
 		return body, false, nil
 	}
-	return ApplyOpenAIReasoningEffortPolicyForModel(body, policy.maxEffort, policy.mappings, policy.overLimit, policy.requestModel)
+	return ApplyOpenAIReasoningEffortPolicyForContext(ctx, body, policy.maxEffort, policy.mappings, policy.overLimit, policy.requestModel)
 }
 
 // ApplyOpenAIReasoningEffortPolicy maps explicit effort before capping or
@@ -129,9 +129,17 @@ func ApplyOpenAIReasoningEffortPolicy(body []byte, maxEffort string, mappings []
 }
 
 // ApplyOpenAIReasoningEffortPolicyForModel maps supported explicit field
-// spellings and then applies a recognized group ceiling. Nonblank requestModel
-// supplies mapping scope; otherwise the current body model is used, and absent
-// or nonstring effort fields stay unchanged.
+// spellings and then applies a recognized group ceiling without request-context
+// Codex disambiguation.
+func ApplyOpenAIReasoningEffortPolicyForModel(body []byte, maxEffort string, mappings []routing.ReasoningEffortMapping, overLimit, requestModel string) ([]byte, bool, error) {
+	return ApplyOpenAIReasoningEffortPolicyForContext(context.Background(), body, maxEffort, mappings, overLimit, requestModel)
+}
+
+// ApplyOpenAIReasoningEffortPolicyForContext maps supported explicit field
+// spellings and then applies a recognized group ceiling while honoring Codex
+// identity and inherited continuation markers bound on ctx. Nonblank
+// requestModel supplies mapping scope; otherwise the current body model is
+// used, and absent or nonstring effort fields stay unchanged.
 //
 // The latest explicit configuration update selects the active effort when
 // present. Each active field receives a scoped mapping before rank and ceiling
@@ -141,7 +149,11 @@ func ApplyOpenAIReasoningEffortPolicy(body []byte, maxEffort string, mappings []
 // fields continue, allowing successful edits to be returned together. Omitted
 // effort is never synthesized, and an unrecognized ceiling without mappings
 // leaves the body untouched.
-func ApplyOpenAIReasoningEffortPolicyForModel(body []byte, maxEffort string, mappings []routing.ReasoningEffortMapping, overLimit, requestModel string) ([]byte, bool, error) {
+func ApplyOpenAIReasoningEffortPolicyForContext(ctx context.Context, body []byte, maxEffort string, mappings []routing.ReasoningEffortMapping, overLimit, requestModel string) ([]byte, bool, error) {
+	features := ResponsesFeatures(ctx)
+	if features.InheritedEffort {
+		return body, false, nil
+	}
 	maxRank, hasMax := routing.ReasoningEffortRank(maxEffort)
 	if len(body) == 0 || (!hasMax && len(mappings) == 0) {
 		return body, false, nil
@@ -163,7 +175,7 @@ func ApplyOpenAIReasoningEffortPolicyForModel(body []byte, maxEffort string, map
 	}
 	// Codex pins the initial effort for cache reuse. Apply group policy only
 	// to the latest selection so historical updates never change retroactively.
-	selected := openai.SelectedReasoning(body, false)
+	selected := openai.SelectedReasoning(body, features.Codex)
 	if selected.Persistent() {
 		return body, false, nil
 	}

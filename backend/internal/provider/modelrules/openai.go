@@ -8,17 +8,11 @@ import (
 )
 
 // openai.go defines OpenAI model and authentication rules for Chat, Responses,
-// Compact and Images. Author-level sampling controls also apply through
-// canonical model references, while OAuth restrictions require the selected
-// OpenAI account route. Native first-party Chat selection uses the exact model
-// restriction for ordinary function tools on GPT-6.2.
-
-// SupportsAstraTools reports explicit support for the Responses clock and
-// client video tools on a final model identity. Public aliases are resolved
-// before this check. Unknown relay identities have no advertised capability.
-func (t Target) SupportsAstraTools() bool {
-	return t.Platform == "openai" && normalize(t.Model) == "gpt-6.3-astra"
-}
+// Compact and Images. Author-level sampling and native Responses feature rules
+// also apply through canonical and profile model references, while OAuth
+// restrictions require the selected OpenAI account route. Native first-party
+// Chat selection uses the exact model restriction for ordinary function tools
+// on GPT-6.2.
 
 // applyOpenAIEncoding selects payload controls for the final OpenAI author identity.
 func (r *Resolution) applyOpenAIEncoding(model string, patch *modelcatalog.Attributes, conditions modelcatalog.ParameterConditions) {
@@ -48,6 +42,23 @@ func (r *Resolution) applyOpenAIEncoding(model string, patch *modelcatalog.Attri
 		conditions["temperature"] = modelcatalog.ParameterCondition{Efforts: []string{"none"}}
 		conditions["top_p"] = modelcatalog.ParameterCondition{Efforts: []string{"none"}}
 		patch.TopP = new(true)
+	}
+	if model == "gpt-6.3-astra" {
+		// GPT-6.3 Astra supports hosted clock, client video_read, persistent
+		// reasoning, and inline audio only on native Responses encodings; seed base
+		// modalities when catalog data is absent so empty views resolve consistently.
+		if t.UpstreamProtocol == "" || isOpenAIResponsesProtocol(t.UpstreamProtocol) {
+			r.Rules.HostedClockTool = new(true)
+			r.Rules.VideoReadTool = new(true)
+			r.Rules.PersistentReasoning = new(true)
+			if r.Attributes.InputModalities == nil {
+				patch.InputModalities = new([]string{"text", "image", "audio", "pdf"})
+			}
+		} else {
+			r.Rules.HostedClockTool = new(false)
+			r.Rules.VideoReadTool = new(false)
+			r.Rules.PersistentReasoning = new(false)
+		}
 	}
 	if t.UpstreamProtocol == "openai_chat_completions" && (t.ServiceID() == "openai" || t.usesCanonicalIdentity()) {
 		// Tool capability can differ between Chat and Responses for one

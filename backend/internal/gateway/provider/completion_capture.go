@@ -263,7 +263,7 @@ func CaptureOpenAI(ctx context.Context, in *OpenAICapture) *completion.Input {
 		NativeCompactionV2:       in.NativeCompactionV2,
 		PricingAt:                in.PricingAt,
 		PricingUsageFields:       in.PricingUsageFields,
-		RequestedReasoningEffort: requeststate.CanonicalRequestedReasoningEffort(in.RequestBody),
+		RequestedReasoningEffort: requeststate.RequestedReasoningEffortForContext(ctx, in.RequestBody),
 	}
 	if out.Result != nil && out.Result.Timings == nil {
 		if observed := timing.PerformanceFromContext(ctx); observed != nil {

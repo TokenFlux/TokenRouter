@@ -65,7 +65,7 @@ type TurnCapture struct {
 // IngressHooks supplies admission and completion callbacks called by the
 // sequential ingress loop.
 type IngressHooks struct {
-	Decoder RequestUsageDecoder // shared response-chain reasoning index
+	Chain *ResponseChain // shared response-chain reasoning index
 	// TurnStarted, BeforeTurn, BeforeRequest, and AfterTurn are optional
 	// synchronous hooks. Run ignores absent callbacks, while each execution path
 	// chooses its timing for observed, admitted, and completed turns.

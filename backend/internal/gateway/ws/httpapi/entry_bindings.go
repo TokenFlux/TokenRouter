@@ -170,7 +170,7 @@ func (p openAIWSHTTPBackend) Access(c *gin.Context) (*gatewayws.EntryKey, bool) 
 	}
 	if key.Group != nil {
 		out.Group = &gatewayws.EntryGroup{
-			OpenAIPersistentDisabled:    key.Group.OpenAIPersistentDisabled,
+			OpenAIPersistentDisabled:    !key.Group.AllowsOpenAIPersistent(),
 			MaxReasoningEffort:          key.Group.MaxReasoningEffort,
 			MaxReasoningEffortOverLimit: key.Group.MaxReasoningEffortOverLimit,
 			ReasoningEffortMappings:     append([]routing.ReasoningEffortMapping(nil), key.Group.ReasoningEffortMappings...),
@@ -458,8 +458,8 @@ func (p *openAIWSEntryAdapter) AuthorizeTurn(ctx context.Context) error {
 	if key == nil || key.Group == nil || !key.Group.AllowsClientProtocol(protocol.ProtocolResponsesWebSocket) {
 		return errors.New("responses websocket protocol is not allowed by group")
 	}
-	if key.Group.OpenAIPersistentDisabled && requeststate.ResponsesFeatures(ctx).Persistent {
-		return errors.New("persistent reasoning is disabled for this group")
+	if requeststate.ResponsesFeatures(ctx).Persistent && !key.Group.AllowsOpenAIPersistent() {
+		return gatewayws.ErrPersistentReasoningDisabled
 	}
 	funding, err := admission.ResolveFundingFromKey(ctx, key, p.bindings.Subscriptions, true)
 	if err != nil {
@@ -869,7 +869,7 @@ func (t *openAIWSEntryTarget) Run(ctx context.Context, client gatewayws.ClientSo
 		return errors.New("unsupported websocket HTTP frame adapter")
 	}
 	old := &gatewayws.OpenAIIngressHooks{
-		Decoder:                     hooks.Decoder,
+		Chain:                       hooks.Chain,
 		ContextForTurn:              hooks.ContextForTurn,
 		ClientLifecycleContext:      hooks.ClientLifecycleContext,
 		InitialRequestModel:         hooks.InitialRequestModel,

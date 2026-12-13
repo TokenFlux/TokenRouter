@@ -205,7 +205,7 @@ func stripOpenAIWireEffortIfMatched(ctx context.Context, c *gin.Context, provide
 	if !gatewayprovider.ExecutionModelPolicy(provider).ShouldStripWireEffort(ctx, model) {
 		return body
 	}
-	return requeststate.StripWireReasoningEffort(body, wireProtocol)
+	return requeststate.StripWireReasoningEffortForContext(ctx, body, wireProtocol)
 }
 
 // applyDeepSeekOutboundUserID delegates DeepSeek per-user digest injection

@@ -114,9 +114,11 @@ func (h *OpenAITokensHandler) ResponsesInputTokens(c *gin.Context) {
 	}
 	reqModel := strings.TrimSpace(modelResult.String())
 	codex := openai.IsCodexOfficialClientByHeaders(c.GetHeader("User-Agent"), c.GetHeader("originator"))
-	if status, kind, message := bindResponsesFeatures(c, apiKey, body, codex); status != 0 {
-		h.backend.PolicyDenied(c)
-		h.errorResponse(c, status, kind, message)
+	if outcome := bindResponsesFeatures(c, apiKey, body, codex); outcome.status != 0 {
+		if outcome.policyDenied {
+			h.backend.PolicyDenied(c)
+		}
+		h.errorResponse(c, outcome.status, outcome.kind, outcome.message)
 		return
 	}
 	prevField := wirejson.ParseView(body).Get("previous_response_id")

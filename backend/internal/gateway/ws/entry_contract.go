@@ -146,7 +146,7 @@ type EntryCyberSnapshot struct {
 // EntryHooks supplies the callback sequence used by one selected provider
 // attempt.
 type EntryHooks struct {
-	Decoder RequestUsageDecoder // connection-scoped continuation and reasoning state
+	Chain *ResponseChain // connection-scoped continuation and reasoning state
 	// ContextForTurn shares one logical request's telemetry capture across
 	// retries. The turn number is local to this selected provider attempt.
 	ContextForTurn func(int) context.Context // logical turn context resolver
@@ -495,6 +495,12 @@ type EntryLogger interface {
 	Debug(string, ...EntryField)
 	// Error records an error message with the supplied structured log fields.
 	Error(string, ...EntryField)
+}
+
+// AllowsOpenAIPersistent reports whether this entry group permits OpenAI
+// Responses persistent reasoning. Nil groups return true.
+func (g *EntryGroup) AllowsOpenAIPersistent() bool {
+	return g == nil || !g.OpenAIPersistentDisabled
 }
 
 // EntryString builds a string field for the structured entry logger adapter.

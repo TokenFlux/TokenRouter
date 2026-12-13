@@ -3,7 +3,6 @@ package provider
 import (
 	"context"
 	"log/slog"
-	"slices"
 	"strings"
 	"time"
 
@@ -285,20 +284,20 @@ func CheckResolvedResponsesFeatures(ctx context.Context, target *ExecutionProvid
 		return apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "OAuth Responses Lite cannot forward hosted clock or video_read tools")
 	}
 
-	// A relay may implement additional model IDs. Respect explicit negative
-	// capabilities there without assuming an unknown relay shares OpenAI's catalog.
-	attrs := resolved.Attributes
-	if features.Audio && attrs.InputModalities != nil && !slices.Contains(*attrs.InputModalities, "audio") {
+	// Evaluate each native Responses requirement through the resolved route
+	// rules so catalog modalities, reference models, and administrator overrides
+	// govern first-party OpenAI models and custom relays consistently.
+	if features.Audio && !resolved.SupportsResponsesAudio() {
 		return apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "The upstream model does not accept audio input")
 	}
-	if features.Persistent && attrs.Reasoning != nil && !*attrs.Reasoning {
+	if (features.Persistent || features.TimingHistory) && !resolved.SupportsResponsesPersistent() {
 		return apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "The upstream model does not support persistent reasoning")
 	}
-	if (features.Video || features.HostedClock) && attrs.ToolCall != nil && !*attrs.ToolCall {
+	if features.HostedClock && !resolved.SupportsResponsesHostedClock() {
 		return apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "The upstream model does not support the requested Responses tool")
 	}
-	if resolved.Target.ServiceID() == "openai" && !resolved.Target.SupportsAstraTools() {
-		return apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "The mapped OpenAI model does not support the requested native Responses features")
+	if features.Video && !resolved.SupportsResponsesVideoRead() {
+		return apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "The upstream model does not support the requested Responses tool")
 	}
 	return nil
 }

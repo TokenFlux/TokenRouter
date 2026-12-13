@@ -1,13 +1,26 @@
 package ws
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
-// policy_error.go carries generic-policy rejection status through WebSocket
-// error chains.
-// Provider custom error-code rules can require a generic client failure while
-// internal diagnostics retain the upstream status. GenericPolicyError carries
-// that classification through the WebSocket error chain, where HTTP adapters
-// choose the final event and close presentation.
+// policy_error.go carries local group-policy and generic-policy rejection
+// classifications through WebSocket error chains.
+// Group feature revocations during turn reauthentication must report local
+// policy denial rather than credential or billing expiration, while provider
+// custom error-code rules can require a generic client failure that retains the
+// upstream status internally. HTTP adapters inspect these markers when choosing
+// final Ops attribution, events, and close frames.
+
+// PersistentReasoningDisabledReason is the client-facing close reason emitted
+// when a group policy disables OpenAI Responses persistent reasoning.
+const PersistentReasoningDisabledReason = "Persistent reasoning is disabled for this group"
+
+// ErrPersistentReasoningDisabled marks a local group policy denial when
+// persistent reasoning is disabled on initial admission or later turn
+// reauthentication.
+var ErrPersistentReasoningDisabled = errors.New("persistent reasoning is disabled for this group")
 
 // GenericPolicyError identifies a provider status excluded by custom error-code
 // rules.

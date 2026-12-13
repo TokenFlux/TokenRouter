@@ -538,12 +538,13 @@ func estimateCountingInputItems(codec tokenizer.Codec, items []wireCountingInput
 			total += int(wirejson.ParseView(item.Output).Get("frames.#").Int()) * protocolopenai.InlineMediaTokens
 			continue
 		}
-		// Audio in a tool result contributes duration tokens through VisitAudio.
-		// Exclude those blocks from text tokenization while retaining the other
-		// blocks in the same order, including caller-defined output objects.
+		// Audio in a tool result contributes duration tokens through VisitAudio,
+		// while inline data-URI images keep only their header prefix. Exclude raw
+		// binary media payloads from text tokenization while retaining remaining
+		// blocks in their original order.
 		output := item.Output
-		if item.Type == "function_call_output" || item.Type == "custom_tool_call_output" {
-			output = withoutToolAudio(output)
+		if protocolopenai.IsResponsesStructuredToolOutputItem(item.Type) {
+			output = withoutToolInlineMedia(output)
 		}
 		outputText, err := decodeCountingItemOutputText(output)
 		if err != nil {
@@ -611,11 +612,12 @@ func estimateCountingInputItems(codec tokenizer.Codec, items []wireCountingInput
 	return total, nil
 }
 
-// withoutToolAudio excludes inline audio parts from a structured tool result.
-// Only top-level array members are content blocks. The caller supplies validated
-// JSON and retains the original output for the separate duration pass.
-func withoutToolAudio(raw jsontext.Value) jsontext.Value {
-	if !bytes.Contains(raw, []byte("input_audio")) && !bytes.Contains(raw, []byte(`\u`)) {
+// withoutToolInlineMedia excludes inline audio parts and strips data-URI image
+// payloads from a structured tool result array. The caller supplies validated
+// JSON and retains the original output for the separate audio duration pass.
+func withoutToolInlineMedia(raw jsontext.Value) jsontext.Value {
+	if !protocolopenai.HasKeywordOrASCIIEscape(raw, "input_audio") &&
+		!protocolopenai.HasKeywordOrASCIIEscape(raw, "data:") {
 		return raw
 	}
 	parts := wirejson.ParseView(raw)
@@ -624,13 +626,21 @@ func withoutToolAudio(raw jsontext.Value) jsontext.Value {
 	}
 	var out jsontext.Value
 	parts.ForEach(func(_, part gjson.Result) bool {
-		if part.Get("type").String() == "input_audio" {
+		partType := part.Get("type").String()
+		if partType == "input_audio" {
 			return true
 		}
 		if len(out) == 0 {
 			out = append(out, '[')
 		} else {
 			out = append(out, ',')
+		}
+		if partType == "input_image" {
+			imageURL := part.Get("image_url").String()
+			if trimmed := estimateOpenAIInputImageText(imageURL); trimmed != strings.TrimSpace(imageURL) {
+				out = append(out, trimDataURIImagePart(part.Raw, trimmed)...)
+				return true
+			}
 		}
 		out = append(out, part.Raw...)
 		return true
@@ -639,6 +649,51 @@ func withoutToolAudio(raw jsontext.Value) jsontext.Value {
 		return nil
 	}
 	return append(out, ']')
+}
+
+// trimDataURIImagePart rewrites the top-level image_url string inside one
+// input_image part to headerText while preserving member ordering and siblings.
+func trimDataURIImagePart(partRaw string, headerText string) []byte {
+	var buf bytes.Buffer
+	dec := jsontext.NewDecoder(strings.NewReader(partRaw), jsontext.AllowInvalidUTF8(true))
+	enc := jsontext.NewEncoder(&buf, jsontext.AllowInvalidUTF8(true))
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '{' {
+		return []byte(partRaw)
+	}
+	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+		return []byte(partRaw)
+	}
+	for dec.PeekKind() != '}' {
+		kTok, kErr := dec.ReadToken()
+		if kErr != nil {
+			return []byte(partRaw)
+		}
+		key := kTok.String()
+		if err := enc.WriteToken(jsontext.String(key)); err != nil {
+			return []byte(partRaw)
+		}
+		val, vErr := dec.ReadValue()
+		if vErr != nil {
+			return []byte(partRaw)
+		}
+		if key == "image_url" {
+			if err := enc.WriteToken(jsontext.String(headerText)); err != nil {
+				return []byte(partRaw)
+			}
+			continue
+		}
+		if err := enc.WriteValue(val); err != nil {
+			return []byte(partRaw)
+		}
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return []byte(partRaw)
+	}
+	if err := enc.WriteToken(jsontext.EndObject); err != nil {
+		return []byte(partRaw)
+	}
+	return bytes.TrimSpace(buf.Bytes())
 }
 
 // decodeCountingItemOutputText extracts string tool output or retains non-null
@@ -710,213 +765,28 @@ func compactCountingJSONString(raw []byte) (string, error) {
 }
 
 // Responses sums estimated tokens for instructions, input, tool definitions,
-// and tool choice using the model-selected codec. Tools use their wire JSON,
-// nonempty tool choice must be valid JSON, and tokenizer or encoding errors
-// stop the estimate.
-//
-// Structured input adds fixed framing costs and counts its recognized text and
-// identity fields, while other valid JSON is compacted before counting.
-// Instructions and serialized additions are trimmed before tokenization. The
-// result is a local approximation rather than an upstream usage observation; a
-// negative final accumulator returns zero, with no broader overflow guarantee.
+// and tool choice by projecting Request into EstimateCountingPayload. Tools use
+// their wire JSON, nonempty tool choice must be valid JSON, and tokenizer or
+// encoding errors stop the estimate.
 func Responses(req Request) (int, error) {
-	codec, err := openAIInputTokensCodecForModel(req.Model)
-	if err != nil {
-		return 0, err
+	payload := CountingPayload{
+		Model:              req.Model,
+		Instructions:       req.Instructions,
+		Input:              req.Input,
+		ToolChoice:         req.ToolChoice,
+		PreviousResponseID: strings.TrimSpace(req.PreviousResponseID),
 	}
-
-	total := 0
-	addCount := func(text string) error {
-		text = strings.TrimSpace(text)
-		if text == "" {
-			return nil
-		}
-		n, err := codec.Count(text)
-		if err != nil {
-			return err
-		}
-		total += n
-		return nil
-	}
-
-	if err := addCount(req.Instructions); err != nil {
-		return 0, err
-	}
-	inputTokens, err := estimateOpenAIInputTokensForInput(codec, req.Input)
-	if err != nil {
-		return 0, err
-	}
-	total += inputTokens
-
-	for _, tool := range req.Tools {
-		raw, err := wirejson.Marshal(tool)
-		if err != nil {
-			return 0, err
-		}
-		if err := addCount(string(raw)); err != nil {
-			return 0, err
-		}
-	}
-	if len(req.ToolChoice) > 0 {
-		compacted, err := compactOpenAIInputTokensJSON(req.ToolChoice)
-		if err != nil {
-			return 0, err
-		}
-		if err := addCount(compacted); err != nil {
-			return 0, err
-		}
-	}
-
-	// Suppress a negative final accumulator as zero so callers do not report
-	// a negative estimate; earlier positive overflow cases have no separate check here.
-	if total < 0 {
-		return 0, nil
-	}
-	return total, nil
-}
-
-// estimateOpenAIInputTokensForInput selects the counting representation for
-// one raw input value. Blank input contributes zero, a decoded string is
-// counted directly, and a decoded input-item array uses the structured
-// estimator.
-//
-// When neither recognized shape decodes, compact valid JSON contributes its
-// textual token count. Invalid JSON returns the compaction error. The
-// plain-string path retains its decoded whitespace, whereas item text is
-// trimmed by its own counting helper; the representation therefore determines
-// both framing overhead and the whitespace counted.
-func estimateOpenAIInputTokensForInput(codec tokenizer.Codec, raw json.RawMessage) (int, error) {
-	// The legacy item view stores output as text. Media payloads need the
-	// raw counter so client video frames never become base64 text tokens.
-	if bytes.Contains(raw, []byte("video_read_call_output")) || bytes.Contains(raw, []byte("input_audio")) || bytes.Contains(raw, []byte(`\u`)) {
-		n, err := estimateCountingInputValue(codec, raw)
-		if err != nil {
-			return 0, err
-		}
-		return n + audioContextTokens(raw), nil
-	}
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return 0, nil
-	}
-
-	var plainText string
-	if err := json.Unmarshal(raw, &plainText); err == nil {
-		return codec.Count(plainText)
-	}
-
-	var items []protocolopenai.ResponsesInputItem
-	if err := json.Unmarshal(raw, &items); err == nil {
-		return estimateOpenAIInputTokensForInputItems(codec, items)
-	}
-
-	// Count unfamiliar valid JSON in its compact textual form so accepted input
-	// shapes still contribute content while malformed JSON remains a reported error.
-	compacted, err := compactOpenAIInputTokensJSON(raw)
-	if err != nil {
-		return 0, err
-	}
-	return codec.Count(compacted)
-}
-
-// estimateOpenAIInputTokensForInputItems sums fixed item overhead with
-// recognized metadata and content text. Roles, non-message types, names,
-// arguments, outputs, and call or item identifiers contribute trimmed text
-// under the supplied codec.
-//
-// String content adds text directly; decoded part arrays additionally add each
-// part's overhead and choose text, image URL header, or an unfamiliar type
-// label. Other valid content JSON is compacted and counted. These
-// representation choices retain a deterministic local approximation for tool
-// and multimodal inputs, while tokenizer or JSON errors end the estimate.
-func estimateOpenAIInputTokensForInputItems(codec tokenizer.Codec, items []protocolopenai.ResponsesInputItem) (int, error) {
-	total := 0
-	countText := func(text string) error {
-		text = strings.TrimSpace(text)
-		if text == "" {
-			return nil
-		}
-		n, err := codec.Count(text)
-		if err != nil {
-			return err
-		}
-		total += n
-		return nil
-	}
-
-	for _, item := range items {
-		// Add framing cost even when an input item has no countable text.
-		total += openAIResponsesInputItemTokenOverhead
-		if err := countText(item.Role); err != nil {
-			return 0, err
-		}
-		if item.Type != "" && item.Type != "message" {
-			if err := countText(item.Type); err != nil {
+	if len(req.Tools) > 0 {
+		payload.Tools = make([]jsontext.Value, len(req.Tools))
+		for i, tool := range req.Tools {
+			raw, err := wirejson.Marshal(tool)
+			if err != nil {
 				return 0, err
 			}
-		}
-		if err := countText(item.Name); err != nil {
-			return 0, err
-		}
-		if err := countText(item.Arguments); err != nil {
-			return 0, err
-		}
-		if err := countText(item.Output); err != nil {
-			return 0, err
-		}
-		if err := countText(item.CallID); err != nil {
-			return 0, err
-		}
-		if err := countText(item.ID); err != nil {
-			return 0, err
-		}
-
-		if len(bytes.TrimSpace(item.Content)) == 0 {
-			continue
-		}
-
-		var contentText string
-		if err := json.Unmarshal(item.Content, &contentText); err == nil {
-			if err := countText(contentText); err != nil {
-				return 0, err
-			}
-			continue
-		}
-
-		var parts []protocolopenai.ResponsesContentPart
-		if err := json.Unmarshal(item.Content, &parts); err == nil {
-			for _, part := range parts {
-				// Count each part's framing before its recognized textual contribution.
-				total += openAIResponsesContentPartOverhead
-				switch part.Type {
-				case "input_text", "output_text", "text":
-					if err := countText(part.Text); err != nil {
-						return 0, err
-					}
-				case "input_image":
-					if err := countText(estimateOpenAIInputImageText(part.ImageURL)); err != nil {
-						return 0, err
-					}
-				default:
-					if err := countText(part.Type); err != nil {
-						return 0, err
-					}
-				}
-			}
-			continue
-		}
-
-		// Retain unfamiliar valid content as compact JSON text; dropping the whole
-		// value would omit its contribution merely because it uses another shape.
-		compacted, err := compactOpenAIInputTokensJSON(item.Content)
-		if err != nil {
-			return 0, err
-		}
-		if err := countText(compacted); err != nil {
-			return 0, err
+			payload.Tools[i] = jsontext.Value(raw)
 		}
 	}
-
-	return total, nil
+	return EstimateCountingPayload(payload)
 }
 
 // estimateOpenAIInputImageText returns trimmed URL text for image estimation.
@@ -934,20 +804,6 @@ func estimateOpenAIInputImageText(imageURL string) string {
 		}
 	}
 	return trimmed
-}
-
-// compactOpenAIInputTokensJSON returns valid JSON with insignificant
-// whitespace removed for textual counting. Blank input returns an empty string
-// successfully; nonblank invalid JSON returns the decoder's compaction error.
-func compactOpenAIInputTokensJSON(raw json.RawMessage) (string, error) {
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return "", nil
-	}
-	var buf bytes.Buffer
-	if err := json.Compact(&buf, raw); err != nil {
-		return "", err
-	}
-	return buf.String(), nil
 }
 
 // openAIInputTokensCodecForModel loads the codec chosen by the estimator's
@@ -983,7 +839,7 @@ func EncodingForModel(model string) tokenizer.Encoding {
 // The context rate is independent of the billing rate. Missing metadata uses
 // the shared clip allowance without exposing any audio content to logs.
 func audioContextTokens(input []byte) int {
-	if !bytes.Contains(input, []byte("audio")) && !bytes.Contains(input, []byte(`\u`)) {
+	if !protocolopenai.HasKeywordOrASCIIEscape(input, "audio") {
 		return 0
 	}
 	total := 0

@@ -110,7 +110,7 @@ HTTP Responses（标准流与透传流）额外兼容以下第三方事件形态
 
 1. 入口按实际输入检查权限、文件来源和工具要求。缺少 `input` 或值为 `null` 时，OAuth 兼容的数组型 `prompt` 与 `input` 受同样约束。非空值（包括 `[]`）优先，模板对象不按历史数组解析。
 2. 管理员分组字段 `openai_persistent_enabled` 默认开启，更新省略时保持原值。禁用后拒绝当前选择持续推理的请求（HTTP 403，WS 1008），已有连接在后续轮次重新鉴权。固定档位上限和映射单独生效。
-3. 原生 HTTP、WS 和保留 Responses 语义的 WS 转 HTTP 桥按提供商映射后的型号复核。OpenAI 原厂仅接收 `gpt-6.3-astra` 的这些能力请求。自定义中转尊重明确的输入模态、推理和工具限制，未知能力由中转决定。OAuth Lite 跳过托管时钟和视频工具，Codex 命名空间仍按 Lite 处理。仅因能力不匹配耗尽候选时返回 `400 MODEL_CAPABILITY_UNSUPPORTED`，已绑定的 WS 在不兼容轮次以 `1008` 关闭。
+3. 原生 HTTP、WS 和保留 Responses 语义的 WS 转 HTTP 桥按提供商映射后的型号及合并后的路由属性（含 `reference_model` 与管理员覆盖）复核：音频检查输入模态，持续推理、托管时钟与客户端视频工具按解析后的执行规则与 `reasoning` / `tool_call` 状态判定。OpenAI 原厂默认仅在 `gpt-6.3-astra` 原生 Responses 路线上启用持续推理、托管时钟与客户端视频工具；自定义中转尊重明确的负面模态、推理与工具限制，未知能力交由中转决定。OAuth Lite 跳过托管时钟和视频工具，Codex 命名空间仍按 Lite 处理。仅因能力不匹配耗尽候选时返回 `400 MODEL_CAPABILITY_UNSUPPORTED`，已绑定的 WS 在不兼容轮次以 `1008` 关闭。
 4. 同一 WS 连接内，增量续接通过 `previous_response_id` 继承对应已完成响应的推理更新。当前轮的明确更新优先于继承值，固定在请求根部的初始档位不覆盖先前更新。重新鉴权、选路和用量记录使用同一选择。HTTP 桥和连接池对缺少调用上下文的工具结果按各自续接规则提前确认父响应。独立请求不继承其他分支的设置。桥接历史与所选分支的推理更新冲突时要求客户端重放完整输入。
 5. 音视频 `file_id`、外部音频 URL、服务端视频读取和上述新能力的 `background:true` 在本地拒绝。图片及普通文档沿用各自规则。
 6. 重放保留时间条目、时钟与视频调用的原始关联 ID、帧和压缩信息。到期的 `response.incomplete` 保留 `reasoning_deadline_exceeded` 与已报告用量，费用口径见[对话费用保护](../domains/routing_and_billing.md#chat_cost_guard)。

@@ -406,9 +406,11 @@ func wsIngressHooks(h *gatewayws.OpenAIIngressHooks) *gatewayws.IngressHooks {
 		return nil
 	}
 	return &gatewayws.IngressHooks{
-		Decoder:     h.Decoder,
-		TurnStarted: h.TurnStarted, BeforeTurn: h.BeforeTurn,
-		BeforeRequest: h.BeforeRequest, AfterTurn: h.AfterTurn,
+		Chain:         h.Chain,
+		TurnStarted:   h.TurnStarted,
+		BeforeTurn:    h.BeforeTurn,
+		BeforeRequest: h.BeforeRequest,
+		AfterTurn:     h.AfterTurn,
 	}
 }
 

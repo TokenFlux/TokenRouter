@@ -115,16 +115,33 @@ func (r *Resolution) applyPlatform() {
 func (r *Resolution) applyAdapter() {
 	t := r.Target
 	patch := modelcatalog.Attributes{}
-	if t.ClientProtocol != "" && t.UpstreamProtocol != "" && t.ClientProtocol != t.UpstreamProtocol && !strings.Contains(t.ClientProtocol, "images_") && !strings.Contains(t.ClientProtocol, "videos_") {
+	if t.ClientProtocol != "" && t.UpstreamProtocol != "" && t.ClientProtocol != t.UpstreamProtocol &&
+		(!isOpenAIResponsesProtocol(t.ClientProtocol) || !isOpenAIResponsesProtocol(t.UpstreamProtocol)) &&
+		!strings.Contains(t.ClientProtocol, "images_") && !strings.Contains(t.ClientProtocol, "videos_") {
 		// Text protocol conversion has a narrower representation than a catalog
-		// modality declaration. Restrict known lists after configuration so
-		// unsupported audio, video, and PDF choices disappear.
+		// modality declaration, whereas native Responses HTTP, WebSocket, and Compact
+		// routes preserve the same item envelope. Restrict known lists after
+		// configuration so unsupported audio, video, and PDF choices disappear on
+		// lossy conversions.
 		allowed := []string{"text", "image"}
 		if r.Attributes.InputModalities != nil {
 			patch.InputModalities = modelcatalog.IntersectStrings(r.Attributes.InputModalities, &allowed)
 		}
 		if r.Attributes.OutputModalities != nil {
 			patch.OutputModalities = modelcatalog.IntersectStrings(r.Attributes.OutputModalities, &allowed)
+		}
+	}
+	if t.UpstreamProtocol != "" && !isOpenAIResponsesProtocol(t.UpstreamProtocol) {
+		// Non-Responses upstream wire protocols cannot carry hosted clock, client
+		// video_read, or persistent reasoning items even when borrowed by reference.
+		if r.Rules.HostedClockTool != nil {
+			r.Rules.HostedClockTool = new(false)
+		}
+		if r.Rules.VideoReadTool != nil {
+			r.Rules.VideoReadTool = new(false)
+		}
+		if r.Rules.PersistentReasoning != nil {
+			r.Rules.PersistentReasoning = new(false)
 		}
 	}
 	if strings.Contains(t.ClientProtocol, "images_") && t.Platform == "openai" && (t.ProviderType == "oauth" || t.ProviderType == "setup-token") {

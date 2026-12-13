@@ -5,6 +5,7 @@ import (
 	"database/sql"
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
+	"github.com/TokenFlux/TokenRouter/ent/group"
 	keycore "github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/identity/contact"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -15,6 +16,52 @@ import (
 // by Key repository reads. Unselected fields stay at their entity zero values,
 // and several returned slices and pointers retain entity storage until
 // authentication snapshot conversion performs its own copying.
+
+// keyAuthGroupSelectFields lists the ordinary-group SQL columns projected by
+// GetByKeyForAuth before groupEntityToKeyView builds the hydrated authentication
+// group view. Columns with non-zero database defaults (such as
+// openai_persistent_enabled) must remain in this list so zero-value entity
+// defaults cannot invert persisted policy.
+var keyAuthGroupSelectFields = []string{
+	group.FieldID,
+	group.FieldName,
+	group.FieldSchedulerType,
+	group.FieldAdvancedSchedulerOverrides,
+	group.FieldIsExclusive,
+	group.FieldStatus,
+	group.FieldRateMultiplier,
+	group.FieldAllowImageGeneration,
+	group.FieldRoutingPolicy,
+	group.FieldClaudeCodeOnly,
+	group.FieldClaudeCodeAllowedClients,
+	group.FieldFallbackGroupID,
+	group.FieldFallbackGroupIDOnInvalidRequest,
+	group.FieldModelRoutingEnabled,
+	group.FieldModelRouting,
+	group.FieldMcpXMLInject,
+	group.FieldSupportedModelScopes,
+	group.FieldAllowedProtocols,
+	group.FieldProtocolFallbacks,
+	group.FieldResponsesImagePolicy,
+	group.FieldAllowLive,
+	group.FieldForceOpenaiFast,
+	group.FieldOpenaiFastPolicy,
+	group.FieldOpenaiFastAllowedTiers,
+	group.FieldOpenaiFastDisallowedAction,
+	group.FieldAnthropicFastPolicy,
+	group.FieldAnthropicContext1mPolicy,
+	group.FieldAnthropicCacheBreakpointPolicy,
+	group.FieldAnthropicCacheBreakpointMode,
+	group.FieldAnthropicCacheTTLPolicy,
+	group.FieldDefaultMappedModel,
+	group.FieldModelsListConfig,
+	group.FieldRpmLimit,
+	group.FieldOpenaiPersistentEnabled,
+	group.FieldMaxReasoningEffort,
+	group.FieldMaxReasoningEffortOverLimit,
+	group.FieldReasoningEffortMappings,
+	group.FieldSessionIsolationEnabled,
+}
 
 // SQLExecutor supplies the SQL operations used by Key count and presentation
 // reads.
@@ -81,7 +128,7 @@ func groupEntityToKeyView(g *dbent.Group) *routing.Group {
 		return nil
 	}
 	routingPolicy := routing.DecodeGroupRoutingPolicy(g.RoutingPolicy)
-	return &routing.Group{
+	out := &routing.Group{
 		ID:                              g.ID,
 		Name:                            g.Name,
 		Localization:                    g.Localization,
@@ -127,11 +174,12 @@ func groupEntityToKeyView(g *dbent.Group) *routing.Group {
 		ModelsListConfig:                g.ModelsListConfig,
 		AvailabilityProbeConfig:         g.AvailabilityProbeConfig,
 		RPMLimit:                        g.RpmLimit,
-		OpenAIPersistentDisabled:        !g.OpenaiPersistentEnabled,
 		MaxReasoningEffort:              g.MaxReasoningEffort,
 		MaxReasoningEffortOverLimit:     g.MaxReasoningEffortOverLimit,
 		ReasoningEffortMappings:         g.ReasoningEffortMappings,
 		CreatedAt:                       g.CreatedAt,
 		UpdatedAt:                       g.UpdatedAt,
 	}
+	out.SetOpenAIPersistentEnabled(g.OpenaiPersistentEnabled)
+	return out
 }

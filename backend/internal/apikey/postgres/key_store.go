@@ -482,47 +482,7 @@ func (r *KeyStore) GetByKeyForAuth(ctx context.Context, key string) (*keycore.AP
 			})
 		}).
 		WithGroup(func(q *dbent.GroupQuery) {
-			q.Select(
-				group.FieldID,
-				group.FieldName,
-
-				group.FieldSchedulerType,
-				group.FieldAdvancedSchedulerOverrides,
-				group.FieldIsExclusive,
-				group.FieldStatus,
-				group.FieldRateMultiplier,
-				group.FieldAllowImageGeneration,
-				group.FieldRoutingPolicy,
-				group.FieldClaudeCodeOnly,
-				group.FieldClaudeCodeAllowedClients,
-				group.FieldFallbackGroupID,
-				group.FieldFallbackGroupIDOnInvalidRequest,
-				group.FieldModelRoutingEnabled,
-				group.FieldModelRouting,
-				group.FieldMcpXMLInject,
-				group.FieldSupportedModelScopes,
-				group.FieldAllowedProtocols,
-				group.FieldProtocolFallbacks,
-				group.FieldResponsesImagePolicy,
-				group.FieldAllowLive,
-				group.FieldForceOpenaiFast,
-				group.FieldOpenaiFastPolicy,
-				group.FieldOpenaiFastAllowedTiers,
-				group.FieldOpenaiFastDisallowedAction,
-				group.FieldAnthropicFastPolicy,
-				group.FieldAnthropicContext1mPolicy,
-				group.FieldAnthropicCacheBreakpointPolicy,
-				group.FieldAnthropicCacheBreakpointMode,
-				group.FieldAnthropicCacheTTLPolicy,
-				group.FieldDefaultMappedModel,
-				group.FieldModelsListConfig,
-				group.FieldRpmLimit,
-				group.FieldOpenaiPersistentEnabled,
-				group.FieldMaxReasoningEffort,
-				group.FieldMaxReasoningEffortOverLimit,
-				group.FieldReasoningEffortMappings,
-				group.FieldSessionIsolationEnabled,
-			)
+			q.Select(keyAuthGroupSelectFields...)
 		}).
 		WithCompositeGroups(func(q *dbent.APIKeyCompositeGroupQuery) {
 			q.Order(dbent.Asc(apikeycompositegroup.FieldSortOrder), dbent.Asc(apikeycompositegroup.FieldID)).

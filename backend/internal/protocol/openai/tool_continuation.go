@@ -24,9 +24,9 @@ import (
 // reject recovery using the appropriate result.
 
 // ToolContinuationSignals records decoded-array observations used by WebSocket
-// continuation inference. FunctionCallOutput field names cover all four
-// recognized Codex output types, and their flags have independent evidence
-// rules.
+// continuation inference. FunctionCallOutput field names cover all recognized
+// Responses call outputs (Codex tools, hosted clock, and client video), and
+// their flags have independent evidence rules.
 type ToolContinuationSignals struct {
 	// HasFunctionCallOutput records any recognized output, while
 	// HasFunctionCallOutputMissingCallID marks an output with no nonblank string
@@ -76,40 +76,24 @@ type ToolCallOutputContextCoverage struct {
 	ContextCoversAllCallIDs bool // every observed output ID matched
 }
 
-// IsCodexToolCallContextItemType recognizes the supported call-context labels
-// after trimming surrounding whitespace.
+// IsCodexToolCallContextItemType recognizes the Codex call-context labels
+// eligible for local ID normalization after trimming surrounding whitespace.
 func IsCodexToolCallContextItemType(typ string) bool {
-	switch strings.TrimSpace(typ) {
-	case "tool_call",
-		"function_call",
-		"local_shell_call",
-		"tool_search_call",
-		"custom_tool_call",
-		"mcp_tool_call":
-		return true
-	default:
-		return false
-	}
+	traits, ok := lookupResponsesItem(strings.TrimSpace(typ))
+	return ok && traits.codexLocal && traits.call
 }
 
-// IsCodexToolCallOutputItemType recognizes the four supported output labels
-// after trimming surrounding whitespace.
+// IsCodexToolCallOutputItemType recognizes the four Codex tool-output labels
+// eligible for local ID normalization after trimming surrounding whitespace.
 func IsCodexToolCallOutputItemType(typ string) bool {
-	switch strings.TrimSpace(typ) {
-	case "function_call_output",
-		"tool_search_output",
-		"custom_tool_call_output",
-		"mcp_tool_call_output":
-		return true
-	default:
-		return false
-	}
+	traits, ok := lookupResponsesItem(strings.TrimSpace(typ))
+	return ok && traits.codexLocal && traits.output
 }
 
 // NeedsToolContinuation reports a nonblank string previous ID, nonempty
-// decoded tools/choice, or exact Codex call/output/reference labels in an
-// input array. Unsupported input shapes contribute no item signal; this
-// classification does not validate a continuation chain.
+// decoded tools/choice, or paired Responses call, output, or item_reference
+// entries in an input array. Unsupported input shapes contribute no item
+// signal; this classification does not validate a continuation chain.
 func NeedsToolContinuation(reqBody map[string]any) bool {
 	if reqBody == nil {
 		return false
@@ -133,7 +117,7 @@ func NeedsToolContinuation(reqBody map[string]any) bool {
 			continue
 		}
 		itemType, _ := itemMap["type"].(string)
-		if IsCodexToolCallItemType(itemType) || itemType == "item_reference" {
+		if traits, known := lookupResponsesItem(itemType); (known && (traits.call || traits.output)) || itemType == "item_reference" {
 			return true
 		}
 	}
@@ -171,12 +155,12 @@ func AnalyzeToolContinuationSignals(reqBody map[string]any) ToolContinuationSign
 		}
 		itemType, _ := itemMap["type"].(string)
 		switch {
-		case IsCodexToolCallContextItemType(itemType):
+		case IsResponsesCallContextItemType(itemType):
 			callID, _ := itemMap["call_id"].(string)
 			if strings.TrimSpace(callID) != "" {
 				signals.HasToolCallContext = true
 			}
-		case IsCodexToolCallOutputItemType(itemType):
+		case IsResponsesCallOutputItemType(itemType):
 			signals.HasFunctionCallOutput = true
 			callID, _ := itemMap["call_id"].(string)
 			callID = strings.TrimSpace(callID)
@@ -323,7 +307,7 @@ func AnalyzeToolCallOutputContextCoverageBytes(body []byte) ToolCallOutputContex
 		}
 		itemType := item.Get("type").String()
 		switch {
-		case IsCodexToolCallOutputItemType(itemType), itemType == "video_read_call_output", itemType == "video_metadata_call_output", itemType == "clock_call_output":
+		case IsResponsesCallOutputItemType(itemType):
 			coverage.HasFunctionCallOutput = true
 			callID := strings.TrimSpace(item.Get("call_id").String())
 			if callID == "" {
@@ -334,7 +318,7 @@ func AnalyzeToolCallOutputContextCoverageBytes(body []byte) ToolCallOutputContex
 				outputCallIDs = make(map[string]struct{})
 			}
 			outputCallIDs[callID] = struct{}{}
-		case IsCodexToolCallContextItemType(itemType), itemType == "video_read_call", itemType == "video_metadata_call", itemType == "clock_call":
+		case IsResponsesCallContextItemType(itemType):
 			callID := strings.TrimSpace(item.Get("call_id").String())
 			if callID == "" {
 				return
@@ -464,7 +448,7 @@ func ValidateFunctionCallOutputContext(reqBody map[string]any) FunctionCallOutpu
 }
 
 // HasFunctionCallOutput delegates decoded-array signal collection and reports
-// any recognized Codex output type. Nil requests and unsupported input
+// any recognized Responses call output type. Nil requests and unsupported input
 // containers return false; the result is presence evidence, independent of IDs
 // or matching context.
 func HasFunctionCallOutput(reqBody map[string]any) bool {

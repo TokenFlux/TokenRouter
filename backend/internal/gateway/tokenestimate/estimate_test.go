@@ -576,5 +576,11 @@ func TestAudioInToolResults(t *testing.T) {
 		require.InDelta(t, userCount, one, 8)
 		require.Equal(t, 10, count(audio+","+audio)-one)
 		require.Greater(t, count(audio+`,{"type":"input_text","text":"Includes narration."}`), one)
+
+		// Large inline image data URLs inside structured tool results must strip
+		// their base64 payload instead of tokenizing binary data as text.
+		smallImg := count(`{"type":"input_image","image_url":"data:image/png;base64,abcd"}`)
+		largeImg := count(`{"type":"input_image","image_url":"data:image/png;base64,` + strings.Repeat("abcd", 4096) + `"}`)
+		require.Equal(t, smallImg, largeImg)
 	}
 }

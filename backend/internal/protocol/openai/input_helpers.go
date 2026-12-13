@@ -122,23 +122,11 @@ func NormalizeCompatSeedJSON(v json.RawMessage) string {
 	return string(out)
 }
 
-// IsCodexToolCallItemType recognizes the call and output labels used by Codex
-// pairing and continuation logic. Matching is exact and includes the listed
-// function, shell, search, custom, and MCP forms; callers trim labels when needed.
+// IsCodexToolCallItemType recognizes the call and output labels subject to
+// local Codex ID and tool-name normalization. Matching is exact and includes
+// the registered function, shell, search, custom, and MCP forms; callers trim
+// labels when needed, while hosted timing and video items remain excluded.
 func IsCodexToolCallItemType(typ string) bool {
-	switch typ {
-	case "function_call",
-		"tool_call",
-		"local_shell_call",
-		"tool_search_call",
-		"custom_tool_call",
-		"mcp_tool_call",
-		"function_call_output",
-		"mcp_tool_call_output",
-		"custom_tool_call_output",
-		"tool_search_output":
-		return true
-	default:
-		return false
-	}
+	traits, ok := lookupResponsesItem(typ)
+	return ok && traits.codexLocal
 }

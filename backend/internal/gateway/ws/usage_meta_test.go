@@ -117,14 +117,15 @@ func TestWSModeTransition(t *testing.T) {
 // A later fixed setting replaces only its own branch, including the captured
 // pre-policy label, and a new conversation retains no inherited mode.
 func TestReasoningHistoryBranches(t *testing.T) {
-	decoder := RequestUsageDecoder{Codex: true, history: &responseHistory{byID: make(map[string]reasoningOverride)}}
+	chain := NewResponseChain(true)
+	decoder := RequestUsageDecoder{Codex: true, Chain: chain}
 	start := []byte(`{"reasoning":{"effort":"low"},"input":[{"type":"configuration_update","reasoning":{"effort":"disabled"}}]}`)
-	decoder.record("resp_1", start, new("persistent"))
+	chain.Record("resp_1", start, new("persistent"))
 	delta := []byte(`{"previous_response_id":"resp_1","reasoning":{"effort":"low"},"input":[{"role":"user","content":"continue"}]}`)
-	decoder.record("resp_2", delta, decoder.RequestedReasoningEffort(delta))
+	chain.Record("resp_2", delta, decoder.RequestedReasoningEffort(delta))
 	branch := []byte(`{"previous_response_id":"resp_1","reasoning":{"effort":"low"},
   "input":[{"type":"configuration_update","reasoning":{"effort":"medium"}}]}`)
-	decoder.record("resp_3", branch, new("high"))
+	chain.Record("resp_3", branch, new("high"))
 	follow := []byte(`{"previous_response_id":"resp_3","reasoning":{"effort":"low"}}`)
 	require.Equal(t, new("high"), decoder.RequestedReasoningEffort(follow))
 	require.Equal(t, new("medium"), decoder.ReasoningEffort(follow))

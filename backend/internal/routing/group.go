@@ -112,6 +112,18 @@ func (g *Group) AllowsClaudeCodeClient(detected protocol.ClaudeCodeClientType) b
 	return (*accessview.GroupConfig)(g).AllowsClaudeCodeClient(detected)
 }
 
+// AllowsOpenAIPersistent reports whether this group permits OpenAI Responses
+// persistent reasoning. Nil and zero-value groups return true.
+func (g *Group) AllowsOpenAIPersistent() bool {
+	return (*accessview.GroupConfig)(g).AllowsOpenAIPersistent()
+}
+
+// SetOpenAIPersistentEnabled updates the group's OpenAI Responses persistent
+// reasoning permission from positive database or API configuration values.
+func (g *Group) SetOpenAIPersistentEnabled(enabled bool) {
+	(*accessview.GroupConfig)(g).SetOpenAIPersistentEnabled(enabled)
+}
+
 // EffectiveClaudeCodeAllowedClients returns a detached copy of the group's
 // permitted Claude Code client surfaces. Nil groups and uninitialized nil
 // allowlists default to all five official surfaces.

@@ -937,10 +937,12 @@ func (s *Marketplace) buildPublicModelsWithQuoter(
 		var inputModalities, outputModalities []string
 		var presentation *EffectiveModelAttributes
 		var protocolAttributes map[capability.ProtocolID]modelcatalog.Presentation
+		var videoProtocols []capability.ProtocolID
 		if s.options.Attributes != nil {
 			if value, ok := attributes[modelDef.ID]; ok {
 				presentation = &value.Presentation
 				protocolAttributes = value.Protocols
+				videoProtocols = value.VideoReadProtocols
 				attrs := value.Presentation
 				if attrs.DisplayName != nil {
 					modelDef.DisplayName = *attrs.DisplayName
@@ -953,16 +955,17 @@ func (s *Marketplace) buildPublicModelsWithQuoter(
 				}
 			}
 		} else {
-			// Legacy modality metadata is used only when no attribute reader is
-			// installed, keeping a failed authoritative read from silently changing
-			// display data sources.
+			// Legacy modality metadata and default model rules are used only when no
+			// attribute reader is installed, keeping a failed authoritative read from
+			// silently changing display data sources.
 			inputModalities, outputModalities = s.ModelModalities(modelDef)
+			videoProtocols = videoReadProtocols(modelDef.AttributeTargets)
 		}
 
 		models = append(models, ModelMarketplaceModel{
 			ID:                 modelDef.ID,
 			Attributes:         presentation,
-			VideoReadProtocols: videoReadProtocols(modelDef.AttributeTargets),
+			VideoReadProtocols: videoProtocols,
 			ProtocolAttributes: protocolAttributes,
 			DisplayName:        modelDef.DisplayName,
 			Pricing:            pricing,
@@ -1329,24 +1332,19 @@ func (s *Marketplace) appendDeepSeekToolModels(
 	return out
 }
 
-// videoReadProtocols lists entries whose upstream can request client video
-// frames. Resolve the actual mapped model per route so a public alias can
-// advertise a tool without implying raw video upload support.
+// videoReadProtocols lists entries whose upstream route resolves client
+// video_read support under default model rules when no attribute service is
+// installed.
 func videoReadProtocols(targets []modelrules.Target) []capability.ProtocolID {
+	var view modelrules.View
 	var entries []capability.ProtocolID
 	for _, target := range targets {
+		if !view.Resolve(target, modelcatalog.Attributes{}).AdvertisesResponsesVideoRead() {
+			continue
+		}
 		client := capability.ProtocolID(target.ClientProtocol)
-		upstream := capability.ProtocolID(target.UpstreamProtocol)
-		if !target.SupportsAstraTools() {
-			continue
-		}
-		if client != capability.ProtocolOpenAIResponses && client != capability.ProtocolResponsesWebSocket {
-			continue
-		}
-		if upstream == capability.ProtocolOpenAIResponses || upstream == capability.ProtocolResponsesWebSocket {
-			if !slices.Contains(entries, client) {
-				entries = append(entries, client)
-			}
+		if !slices.Contains(entries, client) {
+			entries = append(entries, client)
 		}
 	}
 	slices.Sort(entries)

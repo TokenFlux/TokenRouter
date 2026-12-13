@@ -526,19 +526,7 @@ func (s *Compatible) selectProviderWithSchedulerForRouting(
 		if err == nil && selection != nil && selection.Provider != nil {
 			return
 		}
-		// Only ordinary pool exhaustion can become this request error. Storage
-		// failures remain authoritative even when an earlier candidate lacked tools.
-		if requeststate.ChatFunctionToolsRequired(ctx) && (err == nil || errors.Is(err, schedulercore.ErrNoAvailableProviders)) {
-			if failure := capabilities.chatToolFailure(); failure != nil {
-				err = failure
-				return
-			}
-		}
-		if err != nil && (!requeststate.ResponsesFeatures(ctx).Native() || errors.Is(err, schedulercore.ErrNoAvailableProviders)) {
-			if local := capabilities.failure(); local != nil {
-				err = local
-			}
-		}
+		err = capabilities.resolveExhaustionError(ctx, err)
 	}()
 	if forced, ok := apikey.ForcePlatformFromContext(ctx); ok && strings.TrimSpace(forced) != "" {
 		platform = forced
