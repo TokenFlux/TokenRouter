@@ -1,0 +1,10 @@
+[
+  {"model":"gpt-image-2.5-flare","size":"1024x1024","quality":"medium","tokens":439,"hold":1.0664,"observed":439,"actual":1.0612},
+  {"model":"gpt-image-2.6-flare","size":"1024x1024","quality":"low","tokens":824,"hold":1.9904,"observed":824,"actual":1.9852},
+  {"model":"gpt-image-2.6-flare","size":"1024x1024","quality":"medium","tokens":1449,"hold":3.4904,"observed":1449,"actual":3.4852},
+  {"model":"gpt-image-2.6-flare","size":"1024x1024","quality":"high","tokens":1756,"hold":4.2272,"observed":1756,"actual":4.2220},
+  {"model":"gpt-image-2.6-flare","size":"1024x1024","quality":"auto","tokens":1449,"hold":3.4904,"observed":824,"actual":1.9852},
+  {"model":"gpt-image-2.6-flare","size":"auto","quality":"medium","tokens":1449,"hold":3.4904,"observed":1449,"actual":3.4852},
+  {"model":"gpt-image-2.6-flare","size":"3840x2160","quality":"medium","tokens":2855,"hold":6.8648,"observed":2855,"actual":6.8596},
+  {"model":"gpt-image-2.6-sunburst","size":"3840x2160","quality":"medium","tokens":2855,"hold":6.8648,"observed":2855,"actual":6.8596}
+]

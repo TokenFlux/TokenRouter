@@ -1,0 +1,150 @@
+{
+  "gpt-image-2": {
+    "version": 1,
+    "default_quality": "medium",
+    "default_size": "1024x1024",
+    "reference_tokens": 1100,
+    "min_prompt_tokens": 32,
+    "thinking_tokens": {
+      "minimal": 256,
+      "low": 256,
+      "medium": 1024,
+      "high": 2048,
+      "xhigh": 2048,
+      "max": 2048,
+      "default": 512
+    },
+    "algorithm": "grid",
+    "grid": {
+      "low": 16,
+      "medium": 48,
+      "high": 96
+    }
+  },
+  "gpt-image-2.5": {
+    "version": 1,
+    "default_quality": "medium",
+    "default_size": "1024x1024",
+    "reference_tokens": 1100,
+    "min_prompt_tokens": 32,
+    "thinking_tokens": {
+      "minimal": 256,
+      "low": 256,
+      "medium": 1024,
+      "high": 2048,
+      "xhigh": 2048,
+      "max": 2048,
+      "default": 512
+    },
+    "algorithm": "grid",
+    "grid": {
+      "low": 16,
+      "medium": 24,
+      "high": 48,
+      "xhigh": 64,
+      "max": 96
+    }
+  },
+  "gpt-image-2.6": {
+    "version": 1,
+    "default_quality": "medium",
+    "default_size": "1024x1024",
+    "reference_tokens": 1100,
+    "min_prompt_tokens": 32,
+    "thinking_tokens": {
+      "minimal": 256,
+      "low": 256,
+      "medium": 1024,
+      "high": 2048,
+      "xhigh": 2048,
+      "max": 2048,
+      "default": 512
+    },
+    "algorithm": "grid",
+    "grid": {
+      "low": 16,
+      "medium": 24,
+      "high": 48,
+      "xhigh": 64,
+      "max": 96
+    },
+    "multipliers": {
+      "low": 4.2,
+      "medium": 3.3
+    }
+  },
+  "nano-banana-pro": {
+    "version": 1,
+    "default_quality": "medium",
+    "default_size": "1K",
+    "reference_tokens": 560,
+    "min_prompt_tokens": 32,
+    "thinking_tokens": {
+      "minimal": 256,
+      "low": 256,
+      "medium": 1024,
+      "high": 2048,
+      "xhigh": 2048,
+      "max": 2048,
+      "default": 512
+    },
+    "reference_tokens_512": 560,
+    "algorithm": "tier",
+    "tiers": {
+      "1K": 1120,
+      "2K": 1120,
+      "4K": 2000
+    }
+  },
+  "gemini-nano-banana-3": {
+    "version": 1,
+    "default_quality": "medium",
+    "default_size": "1K",
+    "reference_tokens": 1120,
+    "min_prompt_tokens": 32,
+    "thinking_tokens": {
+      "minimal": 256,
+      "low": 256,
+      "medium": 1024,
+      "high": 2048,
+      "xhigh": 2048,
+      "max": 2048,
+      "default": 512
+    },
+    "reference_tokens_512": 560,
+    "algorithm": "tier",
+    "tiers": {
+      "1K": 1120,
+      "2K": 1680,
+      "4K": 3780,
+      "8K": 11340
+    }
+  },
+  "gpt-image-1": {
+    "version": 1,
+    "default_quality": "medium",
+    "default_size": "1024x1024",
+    "reference_tokens": 1100,
+    "min_prompt_tokens": 32,
+    "thinking_tokens": {
+      "minimal": 256,
+      "low": 256,
+      "medium": 1024,
+      "high": 2048,
+      "xhigh": 2048,
+      "max": 2048,
+      "default": 512
+    },
+    "algorithm": "preset",
+    "presets": {
+      "low": 272,
+      "medium": 1056,
+      "high": 4160
+    },
+    "rectangular_presets": {
+      "low": 408,
+      "medium": 1584,
+      "high": 6240
+    }
+  }
+}

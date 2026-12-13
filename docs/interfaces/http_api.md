@@ -213,6 +213,8 @@ POST /api/v1/creative/runs/{id}/outputs/{index}/ack
 
 - 工作区隔离：除 `/creative/models` 和 `/creative/capabilities` 外，均须传 `X-Creative-Workspace-ID`（规范化小写 UUID）。缺失返回 `400 CREATIVE_WORKSPACE_REQUIRED`，格式错误返回 `400 CREATIVE_WORKSPACE_INVALID`，归属不符统一返回 `404 CREATIVE_RUN_NOT_FOUND`。
 - 能力与活动列表：`GET /creative/capabilities` 返回 `max_prompt_chars`、`max_asset_bytes`、`max_total_input_bytes`、`max_mask_bytes` 及允许的 PNG、JPEG、WebP MIME。`GET /creative/runs/active` 用不透明 cursor 分页返回全部活动任务，不受历史页大小限制。
+- 预估参数：`GET /creative/models` 在 token 价卡的 `pricing.token_estimation` 中提供 `version=1`、`algorithm`（`grid`、`tier` 或 `preset`）、尺寸与画质默认值、输入与思考基准及对应算法的参数表。客户端只消费该对象，提交时由服务端独立选择规则。Grok Imagine 的 token 价卡不在目录中，提交返回 `400 CREATIVE_TOKEN_PRICING_UNSUPPORTED`。
+- 用量来源：任务创建、列表与详情响应的任务对象可带 `usage_source`（`upstream` 或 `estimated`）。无来源时省略，不根据历史计数推断。详见[生图 Token 预估与用量来源](../domains/creative_studio.md#生图-token-预估与用量来源)。
 - 表单字段与输出格式：`POST /creative/runs` 接受 `multipart/form-data`，支持素材及 `image_size`、`width`、`height`、`aspect_ratio`、`quality`、`style`、`input_fidelity`、`background`、`output_format`、`output_compression`、`frame_count`、`frame_duration_ms`、`thinking_level`。旧 `response_mime_type` 字段仍被拒绝；输出 metadata 的 `mime_type`、`width`、`height` 与 `frame_count` 记录实际解析结果。
 - 平台能力校验：参数按 `/creative/models` 校验，每任务固定生成一张图。OpenAI 支持 `generate`、`edit`、`inpaint`；Gemini 和 Grok 支持 `generate`、`edit`（Grok 编辑最多 3 张源图，Gemini 不接受单独 mask）。素材仅接受上传文件，拒绝远程 URL。
 - 幂等键：提交可带 `Idempotency-Key`。同用户、同工作区、同键且请求体相同返回原任务（`idempotent_replay=true`）；请求体不同返回 `409 CREATIVE_IDEMPOTENCY_CONFLICT`；不同工作区可用同名键各自创建。

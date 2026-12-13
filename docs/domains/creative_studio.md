@@ -93,7 +93,7 @@ TokenRouter 创作台（Creative Studio）提供面向个人用户的图片生�
 - 体积上限：单张源图不超过 `max_asset_bytes`（默认 32 MiB），mask 不超过 4 MiB，总输入（全部源图 + mask）不超过 `max_total_input_bytes`（默认 64 MiB）。服务端按上限多读 1 字节判断是否超限。
 - MIME 与参考图数量：仅接受 `image/png`、`image/jpeg`、`image/webp`，缺失或非法时按字节魔数嗅探。`edit` 至少 1 张源图，数量上限由目录 `max_reference_images` 决定（Grok 3、Gemini 3.1 14、OpenAI GPT Image 16）。
 - 蒙版校验：`inpaint` 仅 OpenAI 协议支持，须带源图与 PNG mask 且 mask 尺寸须与首张源图一致；非 `inpaint` 携带 mask 直接拒绝。
-- 任务响应字段：任务 ID 为 `crun_` + 16 字节随机 hex，返回 `id`、`status`、`operation`、`model`、`requested_model`、`group_id`、`pricing_mode`、`requested_output_count`、`image_size`、`aspect_ratio`、`output_format`、`frame_count`、`frame_duration_ms`、`estimated_cost`、`hold_amount`、`actual_cost`、嵌套 `usage`（`input_tokens`/`output_tokens`/`cache_read_tokens`/`image_input_tokens`/`image_output_tokens`/`image_cache_read_tokens`）、`error_code`、`error_message` 与时间戳。
+- 任务响应字段：任务 ID 为 `crun_` + 16 字节随机 hex，返回 `id`、`status`、`operation`、`model`、`requested_model`、`group_id`、`pricing_mode`、`requested_output_count`、`image_size`、`aspect_ratio`、`output_format`、`frame_count`、`frame_duration_ms`、`estimated_cost`、`hold_amount`、`actual_cost`、可选的 `usage_source`、嵌套 `usage`（`input_tokens`/`output_tokens`/`cache_read_tokens`/`image_input_tokens`/`image_output_tokens`/`image_cache_read_tokens`）、`error_code`、`error_message` 与时间戳。
 - 输出元数据与重放：`outputs` 数组包含 `output_index`、`status`、`mime_type`、`width`、`height`、`frame_count`、`byte_size`、`transient_expires_at`、`acked_at`、`error_code`、`error_message`；幂等重放响应额外附带 `idempotent_replay=true`。
 
 主要业务错误码：
@@ -102,6 +102,7 @@ TokenRouter 创作台（Creative Studio）提供面向个人用户的图片生�
 | --- | --- | --- |
 | 400 | `CREATIVE_WORKSPACE_REQUIRED` / `CREATIVE_WORKSPACE_INVALID` | 缺失或非法的 `X-Creative-Workspace-ID` |
 | 400 | `CREATIVE_INVALID_PARAMS` / `CREATIVE_INVALID_MODEL` / `CREATIVE_MASK_REQUIRED` / `CREATIVE_MASK_SIZE_MISMATCH` | 参数缺失非法、模型含通配符或不可用、mask 缺失或尺寸不符 |
+| 400 | `CREATIVE_TOKEN_PRICING_UNSUPPORTED` | Grok Imagine 配置了无法估算的 token 价卡 |
 | 402 | `CREATIVE_INSUFFICIENT_BALANCE` | 余额不足以完成预占 |
 | 403 | `CREATIVE_GROUP_FORBIDDEN` / `CREATIVE_CONTENT_BLOCKED` / 分组不可用 | Claude Code 专用分组、内容审核命中、用户无权访问分组 |
 | 404 | `CREATIVE_DISABLED` / `CREATIVE_RUN_NOT_FOUND` | 功能已关闭，或任务不存在/工作区不匹配 |
@@ -153,7 +154,7 @@ worker 执行与准入顺序：
 1. 预留任务并校验租约，读取用户最新并发配置，通过用户并发槽位做一次非阻塞准入；用户槽位满时保持 `queued`、不计尝试次数并按约 1 秒短延迟重排。
 2. 检查任务是否已 `cancelled`，随后委托网关共享生图执行器（`gateway/media.RunImages` 与 `gateway/provider/imageforward`）在组内选号、预占提供商并发槽位并执行同轮 `excluded` 切号与号池重试。若组内所有兼容提供商暂时无空闲槽位，任务保持 `queued`、不计尝试次数、不改计费预占并短延迟重排。
 3. 选定提供商后幂等推进 `running`，调用上游前回调持久化本次实际 `provider_id` 与 `provider`（凭据按本次提供商实时读取），并发起上游生图请求与健康状态观测。
-4. 上游成功后，原子记录成功元数据、输出元数据、实测 token 用量、重算后的 `actual_base_amount_usd` 与 `settle` outbox，再保存 Redis 输出并推进结算。
+4. 上游成功后，原子记录成功元数据、输出元数据、结算 token 用量及来源、重算后的 `actual_base_amount_usd` 与 `settle` outbox，再保存 Redis 输出并推进结算。
 
 重试与错误边界：
 
@@ -188,7 +189,20 @@ worker 执行与准入顺序：
 | --- | --- | --- | --- |
 | `image` | 按尺寸档位（`512`/`1K`/`2K`/`4K`/`8K`，`WxH` 像素尺寸在 `1K`..`4K` 按最长边 `max(width, height)` 折算，最长边超过 4096 且像素面积超过 4K 上限时归入 `8K`；`auto` 按 `2K` 预占）查单张价；GIF 乘请求帧数 | 按成功输出数计算；`auto` 按实测生成图像素宽高重算档位多退少补，GIF 按实际验证帧数重算 | 高峰因子固定 `1`；`image_count=1`，`image_frame_count` 记动画帧数 |
 | `per_request` | 按显式默认单次价计 1 次 | 成功输出计 1 次单次价 | 高峰因子固定 `1`；静态图与 GIF 均按单次请求计费 |
-| `token` | 按模型家族基准估算文字输入、源图输入与当前尺寸/画质图像输出 token（`quality=auto` 预占取 `high` 上界，GIF 按请求帧数缩放图像输出 token） | 按上游实测 6 桶多模态 token（文字/图像输入、文字/图像输出、文字/图像缓存读）计算 | 预占与结算均叠加分组高峰因子；中转上游出图成功（`image_count > 0`）但 6 桶 token 全为 0 时回退确定性基准估算并记 `creative.token_usage_missing_fallback_applied` 告警 |
+| `token` | 按下方模型规则估算，页面与预占使用相同参数 | 上游用量优先，全零时估算 | 预占与结算均叠加分组高峰因子，GIF 按请求帧数近似估算图片输出 |
+
+### 生图 Token 预估与用量来源
+
+| 模型 | 图片输出预估 | 输入与附加项 |
+| --- | --- | --- |
+| GPT Image 2、2.5、2.6 | 按[官方计算器](https://developers.openai.com/api/docs/guides/image-generation#calculating-costs)的版本和画质选网格，短边按宽高比取最近整数，正中间取偶数。网格面积乘像素修正系数后向上取整，2.6 再乘画质系数并向上取整 | 参考图与蒙版单独计入图片输入。`complexity` 不加价，GIF 只重复单帧图片输出 |
+| GPT Image 1 系列 | 按方形或矩形及画质选预设 | 文本与参考图按请求计一次 |
+| Gemini 与 Nano Banana | 按[官方模型分辨率表](https://ai.google.dev/gemini-api/docs/pricing)查图片输出。漏报用量时以像素面积估计实际档位，避免把 2048×512 等宽图误判为 2K。超出型号支持档位时沿用请求档位 | Pro 每张参考图按 560 token 预估，思考用量按档位另计 |
+| Grok Imagine | 创作台仅接受按张或按次价卡 | token 价卡不进用户目录，直接提交在创建任务和冻结前拒绝。普通网关不受影响 |
+
+1. **展示与预占。** 服务端按已解析的上游型号选择规则，公开别名不决定算法。浏览器使用 `pricing.token_estimation` 和生效单价就地计算，规则缺失或版本不支持时提示刷新。GPT 的自动画质和自动尺寸分别按 `medium` 和 `1024x1024` 估算，发给提供商时保留 `auto`。自动选择可能产生补扣。
+2. **用量归集。** token 任务的六个用量桶中任一个为正即保留整份上游报告，标记 `usage_source=upstream`。不对缺少的单个桶补估。成功出图且全部为零时，优先按实际输出尺寸估算，尺寸不可读时使用请求参数，标记 `estimated` 并记录 `creative.token_usage_missing_fallback_applied`。历史未知来源和非 token 任务不返回来源标识。
+3. **结果恢复。** 来源、计数和实际基础金额随上游成功事实一起提交。恢复时直接读取持久化结果，不重新估算。已排队但尚无结果的任务使用当前估算规则，保留原冻结。旧 Grok token 任务缺用量且无可用规则时保留原资金快照并记录 `creative.token_estimation_unavailable`，不伪造 token 计数。
 
 ### 资金动作与边界处理
 
@@ -197,11 +211,11 @@ worker 执行与准入顺序：
 | `creative_hold:{run_id}` | 创建任务时 | `auto` 模式先预留订阅额度、仅冻结未覆盖的钱包余额；免费分组（估价 0）跳过 |
 | `creative_capture:{run_id}` | 上游成功结算时 | 按 `RecordProviderOutcome` 持久化的实际基础费用捕获；低于预占则释放多余订阅与余额冻结，高于预占则补扣余额 |
 | `creative_release:{run_id}` | 失败、内部取消或未执行丢失时 | 幂等释放全部未使用预占；指纹冲突按已释放处理，避免无限重试 |
-| `creative_settle:{run_id}` | 写入 `usage_logs` 时 | `BillingMode` 取任务持久化的 `image`/`per_request`/`token`，同步写入标准化计费档位 `image_size`（`512`/`1K`/`2K`/`4K`/`8K`）、输入输出尺寸与来源明细（`image_input_size`/`image_output_size`/`image_size_source`/`image_size_breakdown`）、实测 token 6 桶、`ImageCount`、`ProviderStatsCost` 与提供商本地消费限额累计 |
+| `creative_settle:{run_id}` | 写入 `usage_logs` 时 | `BillingMode` 取任务持久化的 `image`/`per_request`/`token`，同步写入标准化计费档位 `image_size`（`512`/`1K`/`2K`/`4K`/`8K`）、输入输出尺寸与来源明细（`image_input_size`/`image_output_size`/`image_size_source`/`image_size_breakdown`）、结算 token 6 桶、`ImageCount`、`ProviderStatsCost` 与提供商本地消费限额累计 |
 
 关键计费边界：
 
-- 超额补扣与多退少补：实际基础费用高于预占（`image` 模式 `auto` 实测出图落入 `4K` 档位、GIF 实际帧数高于请求，或 `token` 模式实测用量超出预估，含零预占边界）时启用 `TaskOverageChargeBalance`，先耗尽保存的订阅与余额预占，剩余基础费用按任务保存的余额倍率补扣。订阅不超扣，余额不足记为欠费且结果照常交付；余额、Key 用量、提供商消费限额、去重表与预记标记同事务更新，失败整体回滚。恢复时直接使用库内已持久化的实测 token、实际宽高、实际帧数与 `actual_base_amount_usd`，不重调上游。
+- 超额补扣与多退少补：实际基础费用高于预占（`image` 模式 `auto` 实测出图落入 `4K` 档位、GIF 实际帧数高于请求，或 `token` 模式实测用量超出预估，含零预占边界）时启用 `TaskOverageChargeBalance`，先耗尽保存的订阅与余额预占，剩余基础费用按任务保存的余额倍率补扣。订阅不超扣，余额不足记为欠费且结果照常交付；余额、Key 用量、提供商消费限额、去重表与预记标记同事务更新，失败整体回滚。恢复时直接使用库内已持久化的结算 token、实际宽高、实际帧数与 `actual_base_amount_usd`，不重调上游。
 - 终态与异常计费：provider 已成功但进入 `result_lost`（已捕获）或竞态 `cancelled` 时，均保持按实际成功输出计费并写用量；payload 过期导致 provider 未执行的 `result_lost` 释放预占。
 
 ## Redis 临时数据
@@ -271,7 +285,7 @@ worker 执行与准入顺序：
 ### 路由守卫与画布交互
 
 - 入口与守卫：`/creative` 要求登录并带 `requiresCreative` 守卫（`creative_enabled === false` 时用户跳 `/dashboard`、管理员跳 `/admin/settings`），侧栏由 `creative_enabled !== false` 控制。目录为空时提示功能关闭或分组未配置图片生成。
-- 无限画布布局：顶部居中工具条、左上设置菜单、右上历史入口三块同高浮层；底部居中输入框按当前模型的 `size_mode` 动态切换尺寸控件（`custom_dimensions` 提供快捷预设与 16px 步进对齐的自定义宽高输入，`pixel_presets` 提供离散像素尺寸，`resolution_and_aspect` 提供分辨率档位与比例），其余离散参数项（输出格式、背景、画质、复杂度、风格、参考图保真度与思考档位）统一使用带前置图标的 `param-chip` 胶囊按钮（支持 `complexities` 的模型默认选中 `high`）；`token` 计费分组实时显示基于提示词、参考图、尺寸与画质的动态预估价及预冻结上限说明。输入框上方仅对当前会话内产生失败或未恢复过期的任务展示单次可关闭的失败诊断横幅（支持一键展开历史对应任务，页面打开时不回放历史旧失败记录），空画布中央展示上传入口与示例提示词。
+- 无限画布布局：顶部居中工具条、左上设置菜单、右上历史入口三块同高浮层；底部居中输入框按当前模型的 `size_mode` 动态切换尺寸控件（`custom_dimensions` 提供快捷预设与 16px 步进对齐的自定义宽高输入，`pixel_presets` 提供离散像素尺寸，`resolution_and_aspect` 提供分辨率档位与比例），其余离散参数项（输出格式、背景、画质、复杂度、风格、参考图保真度与思考档位）统一使用带前置图标的 `param-chip` 胶囊按钮（支持 `complexities` 的模型默认选中 `high`）；`token` 计费分组实时显示基于提示词、参考图、尺寸与画质的动态预估价，自动参数和 GIF 额外提示费用可能有偏差。输入框上方仅对当前会话内产生失败或未恢复过期的任务展示单次可关闭的失败诊断横幅（支持一键展开历史对应任务，页面打开时不回放历史旧失败记录），空画布中央展示上传入口与示例提示词。
 - 视图与拖放：空白拖拽平移；普通滚轮/双指滚动跟手平移，`ctrlKey` 触控板捏合以光标缩放，移动端原生双指以中点缩放/平移，缩放范围 `0.2` 至 `3`。图片可点选、拖动、删除；支持从系统拖入 PNG/JPEG/WebP（绕过裁剪存为源素材）或从历史拖入本地缩略图（复用已有输出素材），多图自落点斜向错开。
 - 历史侧栏与任务行：默认收起在右上角；`md` 起停靠画布右侧并将顶部工具条、空画布指南与输入框居中于左侧剩余区域；窄屏带遮罩覆盖并在导入画布后自动收起。任务行模型名下显两行提示词摘要，`failed`/`result_lost` 任务直接展示结构化失败原因分类标题，展开后呈现本地化修复建议、脱敏上游原因与一键“填入输入框修改”按钮（模型下线保留当前模型，超能力参数回默认）及成功输出导入/下载；进行中任务仅显加载态，无素材操作与取消按钮。
 - 生成输入与蒙版：文生图无需选图；图生图与局部重绘以当前选中图为源图，画布工具含上传、下载选中、框选、局部重绘画笔组与删除选中。局部重绘笔迹绘于独立 mask 画布（半透明紫色），导出为白底透明 PNG 并拉伸回源图自然尺寸。
@@ -292,7 +306,7 @@ worker 执行与准入顺序：
 - 数据库对象仓库：IndexedDB `tokenrouter-creative-studio`（v1）含 `assets`（源图/输出 Blob）、`scenes`（画布 JSON 快照，以 `asset://<key>` 占位，恢复时缺失图跳过并重建 `runId + outputIndex -> 画布对象` 映射）和 `settings`（模型/参数/提示词草稿及 `run:<runId>` 最近 200 条提交快照）。
 - 快照刷盘与安全边界：画布恢复完成前不执行外部上板或覆写快照，变更防抖约 1 秒并在页面隐藏/卸载时刷盘；图片绝不以 base64 进入 localStorage。
 - 工作区与清空：`localStorage` 的 `creative:workspaceId` 存高熵 UUID 供同源标签共享；清空本机数据会删除 IndexedDB 并旋转工作区 ID，旧历史立即隐藏，新任务进入新工作区。
-- 历史参数来源：操作、尺寸、比例、输出格式、GIF 帧数与帧间隔、输出实际宽高、计费模式、实测费用与 token 用量、错误诊断码取服务端字段（旧记录缺省字段回退本机快照）；提示词、分组名、参考图张数及扩展提交项（画质、复杂度、风格、参考图保真度、背景、压缩率、思考强度）取本机 IndexedDB `run:<runId>`（发请求前采样、创建成功后写入，读写失败仅记日志；缺失记录显示“本机没有这次任务的提示词记录”）。
+- 历史参数来源：操作、尺寸、比例、输出格式、GIF 帧数与帧间隔、输出实际宽高、计费模式、结算费用、token 用量与估算来源标识、错误诊断码取服务端字段（旧记录缺省字段回退本机快照）；提示词、分组名、参考图张数及扩展提交项（画质、复杂度、风格、参考图保真度、背景、压缩率、思考强度）取本机 IndexedDB `run:<runId>`（发请求前采样、创建成功后写入，读写失败仅记日志；缺失记录显示“本机没有这次任务的提示词记录”）。
 - 丢失条件：自动恢复仅适用于服务端 `succeeded`、未 ack 且 transient 未过期的输出；已 ack、已过期或本地写入失败且无 Blob 的输出显示“素材缺失”。本地配额不足提示下载备份；清理站点数据将清空全部素材并新建工作区，无跨设备同步。
 
 ## 配置

@@ -35,7 +35,8 @@ import (
 // makes their provider work billable. Output updates use the transaction
 // client, and an error in any row or outbox write rolls the complete
 // transaction back. The caller saves image bytes only after this durable
-// metadata operation succeeds.
+// metadata operation succeeds. Usage provenance is written with the counters
+// so a replay cannot replace an estimate with a supposed upstream reading.
 func (r *creativeRunRepository) RecordProviderOutcome(ctx context.Context, id string, providerID int64, outputs []creative.CreativeRunOutput, now time.Time, outcome ...creative.CreativeOutcomeMetadata) error {
 	tx, err := r.client.Tx(ctx)
 	if err != nil {
@@ -66,6 +67,9 @@ func (r *creativeRunRepository) RecordProviderOutcome(ctx context.Context, id st
 		}
 		if trimmedTier := creative.TruncateCreativeUTF8Bytes(strings.TrimSpace(meta.ServiceTier), 32); trimmedTier != "" {
 			change.SetServiceTier(trimmedTier)
+		}
+		if meta.UsageSource != "" {
+			change.SetUsageSource(meta.UsageSource)
 		}
 		change.SetInputTokens(meta.InputTokens)
 		change.SetOutputTokens(meta.OutputTokens)

@@ -877,6 +877,7 @@ func creativeRunEntityToService(entity *dbent.CreativeRun) *creative.CreativeRun
 		ImageInputTokens:            entity.ImageInputTokens,
 		ImageOutputTokens:           entity.ImageOutputTokens,
 		ImageCacheReadTokens:        entity.ImageCacheReadTokens,
+		UsageSource:                 creative.CreativeDerefString(entity.UsageSource),
 		ActualBaseAmountUSD:         entity.ActualBaseAmountUsd,
 		ErrorCode:                   entity.ErrorCode,
 		ErrorMessage:                entity.ErrorMessage,

@@ -734,6 +734,20 @@ describe('useCreativeStudio', () => {
     })
 
     /**
+     * An administrator can change a price card after the page loads. The
+     * pricing rejection should explain the configuration issue in the UI locale.
+     */
+    it('displays the localized pricing rejection for a stale catalog', async () => {
+      const { studio } = await setupStudio()
+      mockedApi.createCreativeRun.mockRejectedValueOnce({
+        reason: 'CREATIVE_TOKEN_PRICING_UNSUPPORTED',
+        message: 'Grok Imagine requires image or per-request pricing in Creative Studio',
+      })
+      expect(await studio.createRun({ sourceBlobs: [], maskBlob: null })).toBe(false)
+      expect(studio.error.value).toBe('creative.error.unsupportedTokenPricing')
+    })
+
+    /**
      * Creation fails twice before succeeding and then receives another new
      * submission. Retries through acceptance must share the same key, while the
      * subsequent submission receives a different one.

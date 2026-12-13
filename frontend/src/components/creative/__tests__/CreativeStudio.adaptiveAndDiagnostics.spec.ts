@@ -1,3 +1,4 @@
+import rules from '../../../../../backend/internal/creative/testdata/token_rules.json'
 import { defineComponent, h, nextTick, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -117,6 +118,7 @@ const GPT_IMAGE_26: CreativeModelOption = {
   background_options: ['auto', 'transparent', 'opaque'],
   pricing: {
     pricing_mode: 'token',
+    token_estimation: rules['gpt-image-2.6'],
     input_price_per_1m: 5,
     output_price_per_1m: 40,
     image_input_price_per_1m: 8,
@@ -154,6 +156,7 @@ const GPT_IMAGE_25: CreativeModelOption = {
   background_options: ['auto', 'transparent', 'opaque'],
   pricing: {
     pricing_mode: 'token',
+    token_estimation: rules['gpt-image-2.5'],
     input_price_per_1m: 5,
     output_price_per_1m: 40,
     image_input_price_per_1m: 8,
@@ -219,7 +222,7 @@ describe('Creative Studio adaptive parameters, token pricing, and diagnostics', 
     localStorage.clear()
     refreshUser.mockResolvedValue(undefined)
     mockedApi.getCreativeModels.mockResolvedValue([
-      GPT_IMAGE_26,
+      structuredClone(GPT_IMAGE_26),
       GPT_IMAGE_25,
       DALLE_3,
       GEMINI_BANANA,
@@ -247,6 +250,53 @@ describe('Creative Studio adaptive parameters, token pricing, and diagnostics', 
     vi.useRealTimers()
     vi.restoreAllMocks()
     vi.clearAllMocks()
+  })
+
+  /**
+   * Automatic size and quality share one estimate while submission retains the
+   * original controls. An unsupported version replaces the amount with a
+   * refresh hint instead of silently displaying an outdated estimate.
+   */
+  it('keeps automatic controls on the wire and suppresses an unsupported estimate', async () => {
+    let studio!: ReturnType<typeof useCreativeStudio>
+    const wrapper = mount(
+      defineComponent({
+        setup() {
+          studio = useCreativeStudio()
+          return () => h(CreativeComposer, { studio })
+        },
+      }),
+      { global: { stubs: { Icon: true, ModelIcon: true, 'i18n-t': true } } },
+    )
+    try {
+      await studio.loadModels()
+      studio.selectOption(creativeOptionKey(GPT_IMAGE_26))
+      studio.prompt.value = 'A red mug'
+      studio.quality.value = 'auto'
+      studio.imageSize.value = 'auto'
+      await nextTick()
+      expect(studio.estimatedCost.value).toBeCloseTo(0.04363, 8)
+      const price = wrapper.get('[data-testid="creative-composer-cost"]')
+      price.element.parentElement!.dispatchEvent(new Event('mouseenter'))
+      await nextTick()
+      expect(wrapper.text()).toContain('creative.panel.tokenAutoNote')
+      expect(wrapper.text()).toContain('creative.panel.tokenPricingNote')
+      expect(await studio.createRun({ sourceBlobs: [], maskBlob: null })).toBe(true)
+      const form = mockedApi.createCreativeRun.mock.calls[0]![0]
+      expect(form.get('image_size')).toBe('auto')
+      expect(form.get('quality')).toBe('auto')
+      expect(form.has('width')).toBe(false)
+      studio.selectedOption.value!.pricing!.token_estimation = {
+        ...rules['gpt-image-2.6'],
+        version: 99,
+      }
+      await nextTick()
+      expect(wrapper.get('[data-testid="creative-composer-cost-unavailable"]').text()).toContain(
+        'creative.panel.estimateUnavailable',
+      )
+    } finally {
+      wrapper.unmount()
+    }
   })
 
   /**
@@ -622,7 +672,8 @@ describe('Creative Studio adaptive parameters, token pricing, and diagnostics', 
   /**
    * Failed history entries carry categorized error codes, sanitized upstream
    * text, and observed multimodal token usage. Expanding a failed row must
-   * render the diagnostic card, token summary, and one-click composer reuse button.
+   * render the diagnostic card and token summary. The fallback label requires
+   * explicit provenance and the reuse button still restores the original inputs.
    */
   it('renders structured failure diagnostic card, token usage, and one-click parameter reuse in history', async () => {
     const failedRun: CreativeRun = {
@@ -689,6 +740,12 @@ describe('Creative Studio adaptive parameters, token pricing, and diagnostics', 
         'creative.result.tokenUsage',
       )
 
+      expect(wrapper.text()).not.toContain('creative.result.estimatedUsage')
+      mockStudio.runHistory.value[0]!.usage_source = 'estimated'
+      await nextTick()
+      expect(wrapper.get('[data-testid="creative-run-token-usage"]').text()).toContain(
+        'creative.result.estimatedUsage',
+      )
       const tags = wrapper.findAll('.history-param-tag').map((el) => el.text())
       expect(tags.some((text) => text.includes('WEBP'))).toBe(true)
       expect(tags.some((text) => text.includes('85%'))).toBe(true)

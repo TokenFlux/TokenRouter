@@ -567,64 +567,68 @@ func init() {
 	creativerunDescPlanGroupRateMultiplierEnabled := creativerunFields[32].Descriptor()
 	// creativerun.DefaultPlanGroupRateMultiplierEnabled holds the default value on creation for the plan_group_rate_multiplier_enabled field.
 	creativerun.DefaultPlanGroupRateMultiplierEnabled = creativerunDescPlanGroupRateMultiplierEnabled.Default.(bool)
+	// creativerunDescUsageSource is the schema descriptor for usage_source field.
+	creativerunDescUsageSource := creativerunFields[33].Descriptor()
+	// creativerun.UsageSourceValidator is a validator for the "usage_source" field. It is called by the builders before save.
+	creativerun.UsageSourceValidator = creativerunDescUsageSource.Validators[0].(func(string) error)
 	// creativerunDescInputTokens is the schema descriptor for input_tokens field.
-	creativerunDescInputTokens := creativerunFields[33].Descriptor()
+	creativerunDescInputTokens := creativerunFields[34].Descriptor()
 	// creativerun.DefaultInputTokens holds the default value on creation for the input_tokens field.
 	creativerun.DefaultInputTokens = creativerunDescInputTokens.Default.(int)
 	// creativerunDescOutputTokens is the schema descriptor for output_tokens field.
-	creativerunDescOutputTokens := creativerunFields[34].Descriptor()
+	creativerunDescOutputTokens := creativerunFields[35].Descriptor()
 	// creativerun.DefaultOutputTokens holds the default value on creation for the output_tokens field.
 	creativerun.DefaultOutputTokens = creativerunDescOutputTokens.Default.(int)
 	// creativerunDescCacheReadTokens is the schema descriptor for cache_read_tokens field.
-	creativerunDescCacheReadTokens := creativerunFields[35].Descriptor()
+	creativerunDescCacheReadTokens := creativerunFields[36].Descriptor()
 	// creativerun.DefaultCacheReadTokens holds the default value on creation for the cache_read_tokens field.
 	creativerun.DefaultCacheReadTokens = creativerunDescCacheReadTokens.Default.(int)
 	// creativerunDescImageInputTokens is the schema descriptor for image_input_tokens field.
-	creativerunDescImageInputTokens := creativerunFields[36].Descriptor()
+	creativerunDescImageInputTokens := creativerunFields[37].Descriptor()
 	// creativerun.DefaultImageInputTokens holds the default value on creation for the image_input_tokens field.
 	creativerun.DefaultImageInputTokens = creativerunDescImageInputTokens.Default.(int)
 	// creativerunDescImageOutputTokens is the schema descriptor for image_output_tokens field.
-	creativerunDescImageOutputTokens := creativerunFields[37].Descriptor()
+	creativerunDescImageOutputTokens := creativerunFields[38].Descriptor()
 	// creativerun.DefaultImageOutputTokens holds the default value on creation for the image_output_tokens field.
 	creativerun.DefaultImageOutputTokens = creativerunDescImageOutputTokens.Default.(int)
 	// creativerunDescImageCacheReadTokens is the schema descriptor for image_cache_read_tokens field.
-	creativerunDescImageCacheReadTokens := creativerunFields[38].Descriptor()
+	creativerunDescImageCacheReadTokens := creativerunFields[39].Descriptor()
 	// creativerun.DefaultImageCacheReadTokens holds the default value on creation for the image_cache_read_tokens field.
 	creativerun.DefaultImageCacheReadTokens = creativerunDescImageCacheReadTokens.Default.(int)
 	// creativerunDescErrorCode is the schema descriptor for error_code field.
-	creativerunDescErrorCode := creativerunFields[40].Descriptor()
+	creativerunDescErrorCode := creativerunFields[41].Descriptor()
 	// creativerun.ErrorCodeValidator is a validator for the "error_code" field. It is called by the builders before save.
 	creativerun.ErrorCodeValidator = creativerunDescErrorCode.Validators[0].(func(string) error)
 	// creativerunDescReleaseTargetStatus is the schema descriptor for release_target_status field.
-	creativerunDescReleaseTargetStatus := creativerunFields[42].Descriptor()
+	creativerunDescReleaseTargetStatus := creativerunFields[43].Descriptor()
 	// creativerun.DefaultReleaseTargetStatus holds the default value on creation for the release_target_status field.
 	creativerun.DefaultReleaseTargetStatus = creativerunDescReleaseTargetStatus.Default.(string)
 	// creativerun.ReleaseTargetStatusValidator is a validator for the "release_target_status" field. It is called by the builders before save.
 	creativerun.ReleaseTargetStatusValidator = creativerunDescReleaseTargetStatus.Validators[0].(func(string) error)
 	// creativerunDescAttemptCount is the schema descriptor for attempt_count field.
-	creativerunDescAttemptCount := creativerunFields[43].Descriptor()
+	creativerunDescAttemptCount := creativerunFields[44].Descriptor()
 	// creativerun.DefaultAttemptCount holds the default value on creation for the attempt_count field.
 	creativerun.DefaultAttemptCount = creativerunDescAttemptCount.Default.(int)
 	// creativerunDescAllowanceReserved is the schema descriptor for allowance_reserved field.
-	creativerunDescAllowanceReserved := creativerunFields[44].Descriptor()
+	creativerunDescAllowanceReserved := creativerunFields[45].Descriptor()
 	// creativerun.DefaultAllowanceReserved holds the default value on creation for the allowance_reserved field.
 	creativerun.DefaultAllowanceReserved = creativerunDescAllowanceReserved.Default.(bool)
 	// creativerunDescProvisioningPhase is the schema descriptor for provisioning_phase field.
-	creativerunDescProvisioningPhase := creativerunFields[45].Descriptor()
+	creativerunDescProvisioningPhase := creativerunFields[46].Descriptor()
 	// creativerun.DefaultProvisioningPhase holds the default value on creation for the provisioning_phase field.
 	creativerun.DefaultProvisioningPhase = creativerunDescProvisioningPhase.Default.(string)
 	// creativerun.ProvisioningPhaseValidator is a validator for the "provisioning_phase" field. It is called by the builders before save.
 	creativerun.ProvisioningPhaseValidator = creativerunDescProvisioningPhase.Validators[0].(func(string) error)
 	// creativerunDescSettlementAttemptCount is the schema descriptor for settlement_attempt_count field.
-	creativerunDescSettlementAttemptCount := creativerunFields[47].Descriptor()
+	creativerunDescSettlementAttemptCount := creativerunFields[48].Descriptor()
 	// creativerun.DefaultSettlementAttemptCount holds the default value on creation for the settlement_attempt_count field.
 	creativerun.DefaultSettlementAttemptCount = creativerunDescSettlementAttemptCount.Default.(int)
 	// creativerunDescReleaseAttemptCount is the schema descriptor for release_attempt_count field.
-	creativerunDescReleaseAttemptCount := creativerunFields[48].Descriptor()
+	creativerunDescReleaseAttemptCount := creativerunFields[49].Descriptor()
 	// creativerun.DefaultReleaseAttemptCount holds the default value on creation for the release_attempt_count field.
 	creativerun.DefaultReleaseAttemptCount = creativerunDescReleaseAttemptCount.Default.(int)
 	// creativerunDescVersion is the schema descriptor for version field.
-	creativerunDescVersion := creativerunFields[51].Descriptor()
+	creativerunDescVersion := creativerunFields[52].Descriptor()
 	// creativerun.DefaultVersion holds the default value on creation for the version field.
 	creativerun.DefaultVersion = creativerunDescVersion.Default.(int64)
 	creativerunoutboxFields := schema.CreativeRunOutbox{}.Fields()

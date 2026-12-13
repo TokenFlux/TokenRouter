@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import samples from '../../../../backend/internal/creative/testdata/token_estimates.json'
+import rules from '../../../../backend/internal/creative/testdata/token_rules.json'
 import type { CreativeModelOption } from '@/api/creative'
 import {
   classifyImageBillingTier,
@@ -56,6 +58,7 @@ function makeTokenModel(overrides: Partial<CreativeModelOption> = {}): CreativeM
     background_options: ['auto', 'transparent', 'opaque'],
     pricing: {
       pricing_mode: 'token',
+      token_estimation: rules['gpt-image-2.5'],
       input_price_per_1m: 5,
       output_price_per_1m: 40,
       image_input_price_per_1m: 8,
@@ -195,96 +198,155 @@ describe('creativePricingAndGeometry', () => {
   })
 
   /**
-   * Token-priced GPT Image 2.5 tasks scale output tokens with pixel area, quality,
-   * and reference image count, while submission holds assume high quality for auto.
-   * Computed USD estimates must reflect both display medium defaults and upper-bound holds.
+   * These receipts also exercise the Go estimator. Public alias names deliberately
+   * hide the model family so only catalog parameters can produce the right
+   * estimate, even when the provider chose a different automatic quality.
    */
-  it('estimates multimodal token buckets and live USD costs across auto and custom dimensions', () => {
-    const model = makeTokenModel()
-    const baseInput = {
-      option: model,
-      prompt: 'minimalist ceramic mug',
+  it.each(samples)('prices $model $size $quality from the shared quote', (sample) => {
+    const option = makeTokenModel({
+      model: 'private-deployment',
+      pricing: {
+        pricing_mode: 'token',
+        token_estimation: sample.model.startsWith('gpt-image-2.5')
+          ? rules['gpt-image-2.5']
+          : rules['gpt-image-2.6'],
+        input_price_per_1m: 400,
+        image_output_price_per_1m: 2400,
+      },
+    })
+    const input = {
+      option,
+      prompt: 'A red mug',
       operation: 'generate',
-      imageSize: '1024x1024',
-      customWidth: 1024,
-      customHeight: 1024,
+      imageSize: sample.size,
+      customWidth: 2048,
+      customHeight: 2048,
+      quality: sample.quality,
+      thinkingLevel: '',
+      outputFormat: 'png',
+      frameCount: 9,
+      referenceCount: 4,
+    }
+    expect(estimateCreativeTokenBuckets(input)).toEqual({
+      inputTokens: 32,
+      outputTokens: sample.tokens,
+      imageInputTokens: 0,
+      imageOutputTokens: sample.tokens,
+    })
+    expect(estimateCreativeCostUSD(input)).toBeCloseTo(sample.hold, 10)
+  })
+
+  /**
+   * The browser must match the server on ties in both orientations and on
+   * staged rounding. Animated edits repeat only the frame output contribution.
+   */
+  it('applies grid rounding, frame counts, input allowances and tier tables', () => {
+    const input = {
+      option: makeTokenModel(),
+      prompt: 'a mug',
+      operation: 'inpaint',
+      imageSize: 'auto',
+      customWidth: 2048,
+      customHeight: 2048,
+      quality: 'auto',
+      thinkingLevel: '',
+      outputFormat: 'png',
+      frameCount: 1,
+      referenceCount: 1,
+    }
+    const pricing = input.option.pricing!
+    expect(estimateCreativeTokenBuckets(input)).toEqual({
+      inputTokens: 2232,
+      outputTokens: 439,
+      imageInputTokens: 2200,
+      imageOutputTokens: 439,
+    })
+    pricing.token_estimation = rules['gpt-image-2.6']
+    for (const [imageSize, quality, expected] of [
+      ['2048x896', 'medium', 763],
+      ['896x2048', 'medium', 763],
+      ['1024x800', 'low', 572],
+      ['1024x1024', 'xhigh', 3122],
+      ['1024x1024', 'max', 7024],
+    ] as const) {
+      expect(
+        estimateCreativeTokenBuckets({ ...input, imageSize, quality })?.imageOutputTokens,
+      ).toBe(expected)
+    }
+    expect(
+      estimateCreativeTokenBuckets({
+        ...input,
+        operation: 'edit',
+        outputFormat: 'gif',
+        frameCount: 3,
+      }),
+    ).toEqual({
+      inputTokens: 1132,
+      imageInputTokens: 1100,
+      outputTokens: 4347,
+      imageOutputTokens: 4347,
+    })
+    pricing.token_estimation = rules['gpt-image-1']
+    expect(
+      estimateCreativeTokenBuckets({ ...input, imageSize: '1536x1024' })?.imageOutputTokens,
+    ).toBe(1584)
+    pricing.token_estimation = rules['nano-banana-pro']
+    expect(
+      estimateCreativeTokenBuckets({
+        ...input,
+        imageSize: '4K',
+        operation: 'edit',
+        thinkingLevel: 'high',
+      }),
+    ).toEqual({
+      inputTokens: 592,
+      imageInputTokens: 560,
+      outputTokens: 4048,
+      imageOutputTokens: 2000,
+    })
+    pricing.token_estimation = rules['gemini-nano-banana-3']
+    expect(estimateCreativeTokenBuckets({ ...input, imageSize: '8K' })?.imageOutputTokens).toBe(
+      11340,
+    )
+    expect(estimateCreativeTokenBuckets({ ...input, imageSize: '4K' })?.imageOutputTokens).toBe(
+      3780,
+    )
+  })
+
+  /**
+   * Mixed client and server versions can omit estimation parameters. Keep
+   * unavailable prices separate from valid zero prices and never guess a grid.
+   */
+  it('suppresses absent or unsupported rules and preserves free rates', () => {
+    const option = makeTokenModel()
+    const input = {
+      option,
+      prompt: 'test',
+      operation: 'generate',
+      imageSize: 'auto',
+      customWidth: 0,
+      customHeight: 0,
       quality: 'auto',
       thinkingLevel: '',
       outputFormat: 'png',
       frameCount: 1,
       referenceCount: 0,
     }
+    const pricing = option.pricing!
+    pricing.input_price_per_1m = 0
+    pricing.image_output_price_per_1m = 0
+    expect(estimateCreativeCostUSD(input)).toBe(0)
+    pricing.token_estimation = { ...rules['gpt-image-2'], version: 99 }
+    expect(estimateCreativeCostUSD(input)).toBeNull()
+    delete pricing.token_estimation
+    expect(estimateCreativeCostUSD(input)).toBeNull()
+  })
 
-    const displayBuckets = estimateCreativeTokenBuckets(baseInput, false)
-    const holdBuckets = estimateCreativeTokenBuckets(baseInput, true)
-    expect(displayBuckets.imageOutputTokens).toBe(1756)
-    expect(holdBuckets.imageOutputTokens).toBe(7024)
-
-    const displayCost = estimateCreativeCostUSD(baseInput, false)!
-    const holdCost = estimateCreativeCostUSD(baseInput, true)!
-    expect(displayCost).toBeCloseTo((32 * 5 + 1756 * 30) / 1_000_000, 8)
-    expect(holdCost).toBeCloseTo((32 * 5 + 7024 * 30) / 1_000_000, 8)
-    expect(holdCost).toBeGreaterThan(displayCost)
-
-    const edit2KCost = estimateCreativeCostUSD(
-      {
-        ...baseInput,
-        operation: 'edit',
-        imageSize: '2048x2048',
-        customWidth: 2048,
-        customHeight: 2048,
-        referenceCount: 2,
-      },
-      false,
-    )!
-    expect(edit2KCost).toBeGreaterThan(displayCost * 3)
-
-    const banana3Model = makeTokenModel({
-      model: 'gemini-nano-banana-3',
-      display_name: 'Nano Banana 3',
-      size_mode: 'resolution_and_aspect',
-      custom_size: null,
-      pixel_sizes: [],
-      image_sizes: ['1K', '2K', '4K', '8K'],
-      pricing: {
-        pricing_mode: 'token',
-        input_price_per_1m: 1.5,
-        output_price_per_1m: 7.5,
-        image_output_price_per_1m: 30,
-      },
-    })
-    const banana3Buckets = estimateCreativeTokenBuckets(
-      {
-        ...baseInput,
-        option: banana3Model,
-        imageSize: '4K',
-        thinkingLevel: 'medium',
-      },
-      false,
-    )
-    expect(banana3Buckets.imageOutputTokens).toBe(3780)
-
-    const banana38KBuckets = estimateCreativeTokenBuckets(
-      {
-        ...baseInput,
-        option: banana3Model,
-        imageSize: '8K',
-        thinkingLevel: 'medium',
-      },
-      false,
-    )
-    expect(banana38KBuckets.imageOutputTokens).toBe(11340)
-    expect(classifyImageBillingTier('8K')).toBe('8K')
-    expect(classifyImageBillingTier('8192x8192')).toBe('8K')
-    expect(classifyImageBillingTier('8192x2048')).toBe('4K')
-
-    // generate mode ignores canvas referenceCount, and custom_size bounds filter quick presets.
-    const generateWithSelectedCanvas = estimateCreativeTokenBuckets(
-      { ...baseInput, operation: 'generate', referenceCount: 4 },
-      false,
-    )
-    expect(generateWithSelectedCanvas.imageInputTokens).toBe(0)
-
+  /**
+   * A narrowed size specification can exclude advertised presets, including
+   * automatic geometry. Keep only sizes that can be submitted directly.
+   */
+  it('filters out presets outside the selected limits', () => {
     const narrowedModel = makeTokenModel({
       pixel_sizes: ['auto', '1024x1024', '2048x1152', '3840x2160'],
       custom_size: {

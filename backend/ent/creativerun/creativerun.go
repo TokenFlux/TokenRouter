@@ -84,6 +84,8 @@ const (
 	FieldBalanceRateMultiplier = "balance_rate_multiplier"
 	// FieldPlanGroupRateMultiplierEnabled holds the string denoting the plan_group_rate_multiplier_enabled field in the database.
 	FieldPlanGroupRateMultiplierEnabled = "plan_group_rate_multiplier_enabled"
+	// FieldUsageSource holds the string denoting the usage_source field in the database.
+	FieldUsageSource = "usage_source"
 	// FieldInputTokens holds the string denoting the input_tokens field in the database.
 	FieldInputTokens = "input_tokens"
 	// FieldOutputTokens holds the string denoting the output_tokens field in the database.
@@ -170,6 +172,7 @@ var Columns = []string{
 	FieldSubscriptionRateMultiplier,
 	FieldBalanceRateMultiplier,
 	FieldPlanGroupRateMultiplierEnabled,
+	FieldUsageSource,
 	FieldInputTokens,
 	FieldOutputTokens,
 	FieldCacheReadTokens,
@@ -285,6 +288,8 @@ var (
 	DefaultBalanceRateMultiplier float64
 	// DefaultPlanGroupRateMultiplierEnabled holds the default value on creation for the "plan_group_rate_multiplier_enabled" field.
 	DefaultPlanGroupRateMultiplierEnabled bool
+	// UsageSourceValidator is a validator for the "usage_source" field. It is called by the builders before save.
+	UsageSourceValidator func(string) error
 	// DefaultInputTokens holds the default value on creation for the "input_tokens" field.
 	DefaultInputTokens int
 	// DefaultOutputTokens holds the default value on creation for the "output_tokens" field.
@@ -495,6 +500,11 @@ func ByBalanceRateMultiplier(opts ...sql.OrderTermOption) OrderOption {
 // ByPlanGroupRateMultiplierEnabled orders the results by the plan_group_rate_multiplier_enabled field.
 func ByPlanGroupRateMultiplierEnabled(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldPlanGroupRateMultiplierEnabled, opts...).ToFunc()
+}
+
+// ByUsageSource orders the results by the usage_source field.
+func ByUsageSource(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldUsageSource, opts...).ToFunc()
 }
 
 // ByInputTokens orders the results by the input_tokens field.

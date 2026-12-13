@@ -20,7 +20,8 @@ import (
 // indexes, foreign-key actions, and definition fragments, while separate runner
 // calls exercise re-entry and two concurrent callers on the already migrated
 // shared pool. Historical data transformations are exercised by the dedicated
-// migration fixtures rather than inferred from these catalog checks.
+// migration fixtures. A temporary table verifies that reapplying the usage
+// source migration preserves both known and unknown provenance.
 
 // TestMigrationsRunner_ConcurrentInstancesSerializeOnSessionLock calls the
 // runner from two goroutines sharing the migrated fixture pool. It waits for
@@ -69,6 +70,10 @@ func TestMigrationsRunner_IsIdempotent_AndSchemaIsUpToDate(t *testing.T) {
 	var applied int
 	require.NoError(t, tx.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM schema_migrations").Scan(&applied))
 	require.GreaterOrEqual(t, applied, 7, "expected schema_migrations to contain applied migrations")
+
+	// Existing tasks cannot reveal whether an upstream relay supplied the
+	// saved token counts. Leave the source nullable across runner re-entry.
+	requireColumn(t, tx, "creative_runs", "usage_source", "character varying", 16, true)
 
 	// User stores read username and notes from these columns.
 	requireColumn(t, tx, "users", "username", "character varying", 100, false)
@@ -504,4 +509,37 @@ SELECT EXISTS (
 `, table, column).Scan(&exists)
 	require.NoError(t, err, "query information_schema.columns for %s.%s", table, column)
 	require.False(t, exists, "expected %s.%s to be absent", table, column)
+}
+
+// TestCreativeUsageSourceMigration replays the provenance migration on rows
+// with identical positive counts. Neither prior usage nor a completed bill
+// establishes provenance, and replay must preserve an explicit source.
+func TestCreativeUsageSourceMigration(t *testing.T) {
+	tx := testTx(t)
+	ctx := t.Context()
+	// Shadow the migrated table inside this connection. Only the columns
+	// relevant to historical token provenance participate in the SQL fixture.
+	_, err := tx.ExecContext(ctx, `CREATE TEMP TABLE creative_runs (
+        id integer PRIMARY KEY, image_output_tokens integer, actual_cost numeric
+    ) ON COMMIT DROP`)
+	require.NoError(t, err)
+	_, err = tx.ExecContext(ctx, `INSERT INTO creative_runs VALUES (1, 439, 1.0612), (2, 439, NULL)`)
+	require.NoError(t, err)
+	migration, err := migrations.FS.ReadFile("340_creative_run_usage_source.sql")
+	require.NoError(t, err)
+	_, err = tx.ExecContext(ctx, string(migration))
+	require.NoError(t, err)
+	_, err = tx.ExecContext(ctx, `UPDATE creative_runs SET usage_source='estimated' WHERE id=2`)
+	require.NoError(t, err)
+	_, err = tx.ExecContext(ctx, string(migration))
+	require.NoError(t, err)
+	var preserved int
+	require.NoError(t, tx.QueryRowContext(ctx, `SELECT count(*) FROM creative_runs
+        WHERE image_output_tokens=439 AND (
+            (id=1 AND actual_cost=1.0612 AND usage_source IS NULL) OR
+            (id=2 AND actual_cost IS NULL AND usage_source='estimated')
+        )`).Scan(&preserved))
+	require.Equal(t, 2, preserved)
+	_, err = tx.ExecContext(ctx, `UPDATE creative_runs SET usage_source='unknown'`)
+	require.ErrorContains(t, err, "check constraint")
 }

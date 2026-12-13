@@ -520,8 +520,9 @@ export function useCreativeStudio() {
   )
 
   /**
-   * buildCostEstimateInput packages current reactive controls for live display
-   * and upper-bound hold calculations.
+   * buildCostEstimateInput packages the controls used by the live quote. The
+   * preview preserves automatic choices so that only the estimator substitutes
+   * defaults, leaving the provider request unchanged.
    */
   function buildCostEstimateInput() {
     return {
@@ -540,16 +541,10 @@ export function useCreativeStudio() {
   }
 
   /**
-   * estimatedCost computes the live unit, per-request, or multimodal token cost
-   * preview for the current form state, returning null when no model is selected.
+   * estimatedCost tracks the submission estimate. Missing or unsupported token
+   * rules yield null so the composer can distinguish unavailable and free prices.
    */
-  const estimatedCost = computed(() => estimateCreativeCostUSD(buildCostEstimateInput(), false))
-
-  /**
-   * estimatedHoldCost computes the upper-bound token hold amount frozen at
-   * submission when quality is auto in token pricing mode.
-   */
-  const estimatedHoldCost = computed(() => estimateCreativeCostUSD(buildCostEstimateInput(), true))
+  const estimatedCost = computed(() => estimateCreativeCostUSD(buildCostEstimateInput()))
 
   /**
    * canGenerate checks model, operation, geometry bounds, format compatibility,
@@ -2013,13 +2008,22 @@ export function useCreativeStudio() {
 
   /**
    * creativeErrorMessage chooses a workspace-specific message for unavailable
-   * local storage. Other failures use their string message when present,
+   * local storage and translates a rejected Grok price card for a user
+   * whose catalog went stale. Other failures use their message when present,
    * otherwise the supplied translation key supplies the operation-specific user
    * feedback.
    */
   function creativeErrorMessage(e: unknown, fallbackKey: string): string {
     if (e instanceof LocalStoreError && e.type === 'unavailable') {
       return t('creative.error.workspaceUnavailable')
+    }
+    if (
+      e &&
+      typeof e === 'object' &&
+      'reason' in e &&
+      e.reason === 'CREATIVE_TOKEN_PRICING_UNSUPPORTED'
+    ) {
+      return t('creative.error.unsupportedTokenPricing')
     }
     return extractErrorMessage(e) || t(fallbackKey)
   }
@@ -2093,7 +2097,6 @@ export function useCreativeStudio() {
     thinkingLevelOptions,
     maxReferenceImages,
     estimatedCost,
-    estimatedHoldCost,
     canGenerate,
     loadModels,
     selectOption,

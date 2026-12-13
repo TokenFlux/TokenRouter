@@ -567,14 +567,21 @@
             <p v-if="tokenRatesSummaryText" class="tabular-nums opacity-90">
               {{ tokenRatesSummaryText }}
             </p>
-            <p v-if="estimatedHoldText">
-              {{
-                t('creative.panel.tokenPricingNote', {
-                  hold: prefixBalanceSymbol(estimatedHoldText),
-                })
-              }}
+            <p>{{ t('creative.panel.tokenPricingNote') }}</p>
+            <p v-if="studio.quality.value === 'auto' || studio.imageSize.value === 'auto'">
+              {{ t('creative.panel.tokenAutoNote') }}
+            </p>
+            <p v-if="studio.outputFormat.value === 'gif'">
+              {{ t('creative.panel.tokenGifNote') }}
             </p>
           </div>
+        </span>
+        <span
+          v-else-if="studio.pricingMode.value === 'token'"
+          class="composer-cost"
+          data-testid="creative-composer-cost-unavailable"
+        >
+          {{ t('creative.panel.estimateUnavailable') }}
         </span>
         <button
           ref="sendButtonRef"
@@ -718,11 +725,10 @@ function formatDisplayCost(cost: number | null): string | null {
 }
 
 /**
- * estimatedCostText and estimatedHoldText format live unit or token cost
- * previews and upper-bound reservation holds.
+ * estimatedCostText formats the single live price. A missing rule keeps the
+ * amount absent so the composer can show the unavailable message instead.
  */
 const estimatedCostText = computed(() => formatDisplayCost(studio.estimatedCost.value))
-const estimatedHoldText = computed(() => formatDisplayCost(studio.estimatedHoldCost.value))
 
 /**
  * estimatedCostKeypath selects the localized price template matching image,

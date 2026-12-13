@@ -6,19 +6,19 @@ import (
 )
 
 // token_pricing.go defines Creative Studio pricing modes, multimodal token
-// benchmark estimation, and display/reservation quote structures.
+// cost arithmetic and the public display and reservation quote structures.
 // Creative Studio supports fixed per-image pricing, fixed per-request pricing,
 // and multimodal token pricing aligned with the API gateway. Because funds
 // must be reserved before asynchronous queue admission while actual upstream
 // token counts arrive only after provider execution, token-priced tasks use a
-// deterministic model-family benchmark to reserve an upper-bound base USD hold
+// model-specific estimate shared with the browser to reserve a base USD hold
 // and later capture the observed token cost with unused hold refunded.
 //
-// The same benchmark estimator also powers fallback settlement when an
-// upstream relay strips usage metadata from a successful token-priced image
-// response, ensuring consistent six-bucket token partitioning where
-// ImageInputTokens, ImageCacheReadTokens, and ImageOutputTokens remain subsets
-// of InputTokens, CacheReadTokens, and OutputTokens.
+// A relay can strip all usage from a successful response. The worker then
+// estimates the counts and records their source. Image input includes cached
+// images, so pricing first removes image cache hits before partitioning
+// uncached input. Image output remains a subset of total output, leaving only
+// the difference to be charged as text or thinking tokens.
 
 const (
 	// Creative pricing modes identify the unit used to reserve and settle a run
@@ -27,20 +27,21 @@ const (
 	CreativePricingModePerRequest = "per_request" // fixed single-unit charge per completed run
 	CreativePricingModeToken      = "token"       // six-bucket multimodal token usage pricing
 
-	// Token estimation bounds keep short prompts nonzero and match vendor image
-	// tile budgets across OpenAI and Gemini image generation families.
-	minEstimatedPromptTextTokens = 32   // minimum estimated uncached prompt text tokens
-	openAIReferenceImageTokens   = 1100 // estimated input tokens per OpenAI reference or mask
-	geminiReferenceImageTokens   = 1120 // estimated input tokens per standard Gemini reference
-	gemini512ReferenceTokens     = 560  // estimated input tokens per 512-tier Gemini reference
-	minScaledGPTImage2Tokens     = 64   // floor for small custom-dimension output token scaling
-	tokensPerMillion             = 1e6  // conversion factor from per-token to per-1M display rates
+	// These labels identify the origin of token counts recorded with a provider outcome.
+	CreativeUsageSourceUpstream  = "upstream"  // provider reported positive counts
+	CreativeUsageSourceEstimated = "estimated" // worker reconstructed missing counts
+
+	// Public prices use millions of tokens while the settlement rates apply per token.
+	tokensPerMillion = 1e6 // conversion factor from per-token to per-1M display rates
 )
 
 // CreativeModelPricingPublic exposes normalized user-effective pricing metadata
 // for one admitted group/model entry in GET /api/v1/creative/models.
 type CreativeModelPricingPublic struct {
-	PricingMode string `json:"pricing_mode"` // image, per_request, or token
+	// TokenEstimation accompanies token prices so clients can quote aliases without
+	// knowing the private provider mapping or inferring a family from display names.
+	TokenEstimation *CreativeTokenEstimation `json:"token_estimation,omitempty"`
+	PricingMode     string                   `json:"pricing_mode"` // image, per_request, or token
 	// UnitPrice carries the default user-effective USD price per image or per
 	// request when PricingMode is image or per_request.
 	UnitPrice *float64 `json:"unit_price,omitempty"` // USD per unit
@@ -82,22 +83,6 @@ type CreativeModelPricingQuote struct {
 	UnitPrice    float64                    // base USD unit price for image or per_request
 	ImagePrices  map[string]float64         // base USD per-image prices keyed by size label
 	TokenRates   *CreativeTokenPricingRates // base per-token rates when Mode is token
-}
-
-// CreativeTokenEstimateInput supplies normalized request dimensions and
-// controls to the deterministic multimodal token benchmark estimator.
-type CreativeTokenEstimateInput struct {
-	Model         string // public or resolved upstream image model identifier
-	Prompt        string // trimmed prompt text
-	ImageSize     string // selected tier, preset, WxH string, or auto
-	Width         int    // explicit pixel width when already parsed
-	Height        int    // explicit pixel height when already parsed
-	Quality       string // requested quality tier or auto
-	ThinkingLevel string // requested Gemini reasoning effort level
-	SourceCount   int    // number of reference images excluding mask
-	HasMask       bool   // true when an inpaint mask image is attached
-	OutputCount   int    // requested generated image count
-	FrameCount    int    // requested GIF frame count (0 or 1 for static images)
 }
 
 // CreativeRunTokenUsagePublic summarizes observed or fallback multimodal token
@@ -186,43 +171,6 @@ func (q CreativeModelPricingQuote) ToPublic(groupRateMultiplier float64) *Creati
 	return out
 }
 
-// EstimateCreativeTokens computes benchmark six-bucket multimodal token counts
-// for one creative request. When reserveUpperBound is true, auto or omitted
-// quality uses the high quality tier so reservation holds cover worst-case
-// auto generation; false selects medium quality for UI display and missing-usage
-// relay fallback settlement.
-func EstimateCreativeTokens(input CreativeTokenEstimateInput, reserveUpperBound bool) CreativeTokenUsage {
-	textPromptTokens := estimatePromptTextTokens(input.Prompt)
-	model := normalizeModelTokenFamily(input.Model)
-
-	refImages := max(0, input.SourceCount)
-	if input.HasMask {
-		refImages++
-	}
-	perRefTokens := openAIReferenceImageTokens
-	if isGeminiTokenModel(model) {
-		if strings.EqualFold(strings.TrimSpace(input.ImageSize), "512") {
-			perRefTokens = gemini512ReferenceTokens
-		} else {
-			perRefTokens = geminiReferenceImageTokens
-		}
-	}
-	imageInputTokens := refImages * perRefTokens
-
-	imageOutPerUnit := estimateSingleImageOutputTokens(model, input, reserveUpperBound)
-	outUnits := max(1, input.OutputCount)
-	totalImageOutput := imageOutPerUnit * outUnits
-	thinkingOutput := estimateThinkingOutputTokens(input.ThinkingLevel)
-
-	return CreativeTokenUsage{
-		InputTokens:       textPromptTokens + imageInputTokens,
-		OutputTokens:      totalImageOutput + thinkingOutput,
-		ImageInputTokens:  imageInputTokens,
-		ImageOutputTokens: totalImageOutput,
-		HasUsage:          true,
-	}
-}
-
 // imageInputRate returns the USD rate for each uncached image token.
 // An omitted rate inherits the text input amount for both the public quote
 // and the estimated hold. A configured zero keeps this subset free.
@@ -277,180 +225,4 @@ func EstimateCreativeTokenBaseCostUSD(rates *CreativeTokenPricingRates, usage Cr
 		return 0
 	}
 	return total
-}
-
-// estimatePromptTextTokens approximates BPE prompt tokens from ASCII and
-// non-ASCII rune counts while enforcing a 32-token floor.
-func estimatePromptTextTokens(prompt string) int {
-	trimmed := strings.TrimSpace(prompt)
-	if trimmed == "" {
-		return minEstimatedPromptTextTokens
-	}
-	asciiCount := 0
-	nonASCIICount := 0
-	for _, r := range trimmed {
-		if r <= 0x7f {
-			asciiCount++
-		} else {
-			nonASCIICount++
-		}
-	}
-	// Approximate 4 ASCII characters per token and ~1.5 non-ASCII characters per token.
-	approx := (asciiCount+3)/4 + (nonASCIICount*2+2)/3
-	return max(minEstimatedPromptTextTokens, approx)
-}
-
-// normalizeModelTokenFamily strips optional vendor prefixes and lowercases the
-// model identifier for family benchmark matching.
-func normalizeModelTokenFamily(model string) string {
-	trimmed := strings.ToLower(strings.TrimSpace(model))
-	trimmed = strings.TrimPrefix(trimmed, "models/")
-	if idx := strings.LastIndex(trimmed, "/"); idx >= 0 && idx+1 < len(trimmed) {
-		trimmed = trimmed[idx+1:]
-	}
-	return trimmed
-}
-
-// isGeminiTokenModel reports whether normalized model belongs to a Gemini or
-// Nano Banana image generation family.
-func isGeminiTokenModel(model string) bool {
-	return strings.HasPrefix(model, "gemini-") || strings.Contains(model, "nano-banana")
-}
-
-// estimateSingleImageOutputTokens selects benchmark image output tokens for one
-// generated output according to model family, pixel area/tier, quality, and GIF frames.
-func estimateSingleImageOutputTokens(model string, input CreativeTokenEstimateInput, reserveUpperBound bool) int {
-	quality := strings.ToLower(strings.TrimSpace(input.Quality))
-	if quality == "" || quality == "auto" {
-		if reserveUpperBound {
-			quality = "high"
-		} else {
-			quality = "medium"
-		}
-	}
-	size := strings.TrimSpace(input.ImageSize)
-
-	switch {
-	case strings.HasPrefix(model, "gpt-image-2"):
-		base := 1756
-		switch quality {
-		case "low":
-			base = 196
-		case "high", "xhigh", "max":
-			base = 7024
-		}
-		area := 1536 * 1024
-		if input.Width > 0 && input.Height > 0 {
-			area = input.Width * input.Height
-		} else if w, h, ok := ParsePixelDimensions(size); ok {
-			area = w * h
-		}
-		// Scale 1024x1024 benchmark output tokens linearly by pixel area.
-		scaled := int(math.Ceil(float64(base) * float64(area) / float64(1024*1024)))
-		tokens := max(minScaledGPTImage2Tokens, scaled)
-		if input.FrameCount > 1 {
-			tokens *= input.FrameCount
-		}
-		return tokens
-
-	case strings.HasPrefix(model, "gpt-image-1"), strings.HasPrefix(model, "chatgpt-image"):
-		rectangular := strings.EqualFold(size, "1536x1024") ||
-			strings.EqualFold(size, "1024x1536") ||
-			(reserveUpperBound && (size == "" || strings.EqualFold(size, "auto")))
-		if !rectangular {
-			if w, h, ok := ParsePixelDimensions(size); ok && w != h {
-				rectangular = true
-			}
-		}
-		switch quality {
-		case "low":
-			if rectangular {
-				return 408
-			}
-			return 272
-		case "high", "xhigh", "max":
-			if rectangular {
-				return 6240
-			}
-			return 4160
-		default:
-			if rectangular {
-				return 1584
-			}
-			return 1056
-		}
-
-	case strings.HasPrefix(model, "gemini-2.5-flash-image"):
-		return 1290
-
-	case strings.HasPrefix(model, "gemini-3-pro-image"),
-		strings.Contains(model, "nano-banana-pro"):
-		if strings.EqualFold(size, "4K") {
-			return 2000
-		}
-		return 1120
-
-	case strings.Contains(model, "nano-banana-3"):
-		switch strings.ToUpper(size) {
-		case "2K":
-			return 1680
-		case "4K":
-			return 3780
-		case "8K":
-			return 11340
-		default:
-			return 1120
-		}
-
-	case strings.Contains(model, "nano-banana-2.1"):
-		switch strings.ToUpper(size) {
-		case "2K":
-			return 1680
-		case "4K":
-			return 3780
-		default:
-			return 1120
-		}
-
-	case isGeminiTokenModel(model):
-		switch strings.ToUpper(size) {
-		case "512":
-			return 747
-		case "2K":
-			return 1680
-		case "4K":
-			return 2520
-		case "8K":
-			return 11340
-		default:
-			return 1120
-		}
-
-	default:
-		switch quality {
-		case "low":
-			return 408
-		case "high", "xhigh", "max":
-			return 4160
-		default:
-			return 1584
-		}
-	}
-}
-
-// estimateThinkingOutputTokens adds a bounded reasoning-token allowance when a
-// model enables thinking levels during image generation.
-func estimateThinkingOutputTokens(thinkingLevel string) int {
-	switch strings.ToLower(strings.TrimSpace(thinkingLevel)) {
-	case "", "none":
-		return 0
-	case "minimal", "low":
-		return 256
-	case "medium":
-		return 1024
-	case "high", "xhigh", "max":
-		return 2048
-	default:
-		return 512
-	}
 }

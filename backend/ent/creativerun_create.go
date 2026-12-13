@@ -441,6 +441,20 @@ func (_c *CreativeRunCreate) SetNillablePlanGroupRateMultiplierEnabled(v *bool) 
 	return _c
 }
 
+// SetUsageSource sets the "usage_source" field.
+func (_c *CreativeRunCreate) SetUsageSource(v string) *CreativeRunCreate {
+	_c.mutation.SetUsageSource(v)
+	return _c
+}
+
+// SetNillableUsageSource sets the "usage_source" field if the given value is not nil.
+func (_c *CreativeRunCreate) SetNillableUsageSource(v *string) *CreativeRunCreate {
+	if v != nil {
+		_c.SetUsageSource(*v)
+	}
+	return _c
+}
+
 // SetInputTokens sets the "input_tokens" field.
 func (_c *CreativeRunCreate) SetInputTokens(v int) *CreativeRunCreate {
 	_c.mutation.SetInputTokens(v)
@@ -1103,6 +1117,11 @@ func (_c *CreativeRunCreate) check() error {
 	if _, ok := _c.mutation.PlanGroupRateMultiplierEnabled(); !ok {
 		return &ValidationError{Name: "plan_group_rate_multiplier_enabled", err: errors.New(`ent: missing required field "CreativeRun.plan_group_rate_multiplier_enabled"`)}
 	}
+	if v, ok := _c.mutation.UsageSource(); ok {
+		if err := creativerun.UsageSourceValidator(v); err != nil {
+			return &ValidationError{Name: "usage_source", err: fmt.Errorf(`ent: validator failed for field "CreativeRun.usage_source": %w`, err)}
+		}
+	}
 	if _, ok := _c.mutation.InputTokens(); !ok {
 		return &ValidationError{Name: "input_tokens", err: errors.New(`ent: missing required field "CreativeRun.input_tokens"`)}
 	}
@@ -1323,6 +1342,10 @@ func (_c *CreativeRunCreate) createSpec() (*CreativeRun, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.PlanGroupRateMultiplierEnabled(); ok {
 		_spec.SetField(creativerun.FieldPlanGroupRateMultiplierEnabled, field.TypeBool, value)
 		_node.PlanGroupRateMultiplierEnabled = value
+	}
+	if value, ok := _c.mutation.UsageSource(); ok {
+		_spec.SetField(creativerun.FieldUsageSource, field.TypeString, value)
+		_node.UsageSource = &value
 	}
 	if value, ok := _c.mutation.InputTokens(); ok {
 		_spec.SetField(creativerun.FieldInputTokens, field.TypeInt, value)
@@ -1971,6 +1994,24 @@ func (u *CreativeRunUpsert) SetPlanGroupRateMultiplierEnabled(v bool) *CreativeR
 // UpdatePlanGroupRateMultiplierEnabled sets the "plan_group_rate_multiplier_enabled" field to the value that was provided on create.
 func (u *CreativeRunUpsert) UpdatePlanGroupRateMultiplierEnabled() *CreativeRunUpsert {
 	u.SetExcluded(creativerun.FieldPlanGroupRateMultiplierEnabled)
+	return u
+}
+
+// SetUsageSource sets the "usage_source" field.
+func (u *CreativeRunUpsert) SetUsageSource(v string) *CreativeRunUpsert {
+	u.Set(creativerun.FieldUsageSource, v)
+	return u
+}
+
+// UpdateUsageSource sets the "usage_source" field to the value that was provided on create.
+func (u *CreativeRunUpsert) UpdateUsageSource() *CreativeRunUpsert {
+	u.SetExcluded(creativerun.FieldUsageSource)
+	return u
+}
+
+// ClearUsageSource clears the value of the "usage_source" field.
+func (u *CreativeRunUpsert) ClearUsageSource() *CreativeRunUpsert {
+	u.SetNull(creativerun.FieldUsageSource)
 	return u
 }
 
@@ -2998,6 +3039,27 @@ func (u *CreativeRunUpsertOne) SetPlanGroupRateMultiplierEnabled(v bool) *Creati
 func (u *CreativeRunUpsertOne) UpdatePlanGroupRateMultiplierEnabled() *CreativeRunUpsertOne {
 	return u.Update(func(s *CreativeRunUpsert) {
 		s.UpdatePlanGroupRateMultiplierEnabled()
+	})
+}
+
+// SetUsageSource sets the "usage_source" field.
+func (u *CreativeRunUpsertOne) SetUsageSource(v string) *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.SetUsageSource(v)
+	})
+}
+
+// UpdateUsageSource sets the "usage_source" field to the value that was provided on create.
+func (u *CreativeRunUpsertOne) UpdateUsageSource() *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.UpdateUsageSource()
+	})
+}
+
+// ClearUsageSource clears the value of the "usage_source" field.
+func (u *CreativeRunUpsertOne) ClearUsageSource() *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.ClearUsageSource()
 	})
 }
 
@@ -4255,6 +4317,27 @@ func (u *CreativeRunUpsertBulk) SetPlanGroupRateMultiplierEnabled(v bool) *Creat
 func (u *CreativeRunUpsertBulk) UpdatePlanGroupRateMultiplierEnabled() *CreativeRunUpsertBulk {
 	return u.Update(func(s *CreativeRunUpsert) {
 		s.UpdatePlanGroupRateMultiplierEnabled()
+	})
+}
+
+// SetUsageSource sets the "usage_source" field.
+func (u *CreativeRunUpsertBulk) SetUsageSource(v string) *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.SetUsageSource(v)
+	})
+}
+
+// UpdateUsageSource sets the "usage_source" field to the value that was provided on create.
+func (u *CreativeRunUpsertBulk) UpdateUsageSource() *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.UpdateUsageSource()
+	})
+}
+
+// ClearUsageSource clears the value of the "usage_source" field.
+func (u *CreativeRunUpsertBulk) ClearUsageSource() *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.ClearUsageSource()
 	})
 }
 

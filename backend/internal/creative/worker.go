@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
-	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -59,8 +58,8 @@ var ErrCreativeExecutionPending = errors.New("creative execution is pending conc
 // platform execution.
 type CreativeOutput = upstream.ImageOutput
 
-// CreativeTokenUsage captures multimodal token buckets observed during one
-// successful upstream creative image generation exchange.
+// CreativeTokenUsage captures observed or estimated multimodal token counts
+// for a single generation request and all its outputs.
 type CreativeTokenUsage struct {
 	// InputTokens and CacheReadTokens partition aggregate prompt tokens into
 	// uncached and cached counts, while ImageInputTokens and ImageCacheReadTokens
@@ -72,7 +71,7 @@ type CreativeTokenUsage struct {
 	ImageInputTokens     int  // image-modality subset of input tokens
 	ImageOutputTokens    int  // image-modality subset of output tokens
 	ImageCacheReadTokens int  // image-modality subset of cache-read tokens
-	HasUsage             bool // true when upstream reported usage metadata
+	HasUsage             bool // true for populated usage metadata
 }
 
 // CreativeExecuteResult contains the selected provider's image outputs, final
@@ -443,7 +442,9 @@ func (w *CreativeRunWorker) runOnce(ctx context.Context, stop <-chan struct{}) e
 // releases both capacities before durable result recording. Confirmed result
 // persistence is retried from in-memory bytes, while an already recorded
 // provider fact defers settlement to recovery instead of submitting generation
-// again.
+// again. Only a completely absent token report triggers estimation. The
+// result transaction preserves provenance alongside usage before capture.
+// Existing recorded results bypass estimation even after an algorithm update.
 func (w *CreativeRunWorker) Process(ctx context.Context, runID string) (CreativeProcessResult, error) {
 	run, err := w.repo.GetCreativeRunByRunID(ctx, runID)
 	if err != nil {
@@ -634,36 +635,39 @@ func (w *CreativeRunWorker) Process(ctx context.Context, runID string) (Creative
 		})
 	}
 	settledUsage := result.Usage
-	if NormalizeCreativePricingMode(current.PricingMode) == CreativePricingModeToken &&
-		len(results) > 0 && !settledUsage.HasPositiveTokens() {
-		// Some third-party relays strip token usage from successful image payloads.
-		// Fall back to deterministic benchmark token counts and emit a warning so
-		// token-priced groups settle generated work rather than charging zero.
-		modelForEstimate := result.UpstreamModel
-		if modelForEstimate == "" {
-			modelForEstimate = current.Model
+	usageSource := ""
+	tokenPriced := NormalizeCreativePricingMode(current.PricingMode) == CreativePricingModeToken
+	if tokenPriced && settledUsage.HasPositiveTokens() {
+		usageSource = CreativeUsageSourceUpstream
+	} else if tokenPriced && len(results) > 0 {
+		// Relays may strip all usage. Never combine an estimate with even a
+		// partial report because the same tokens could then be billed twice.
+		// If the provider omits the model, the prepared route can still
+		// resolve a public alias to its original estimation family.
+		model := result.UpstreamModel
+		if model == "" {
+			model = execution.UpstreamModel
 		}
-		settledUsage = EstimateCreativeTokens(CreativeTokenEstimateInput{
-			Model:         modelForEstimate,
-			Prompt:        payload.Prompt,
-			ImageSize:     payload.ImageSize,
-			Quality:       payload.Quality,
-			ThinkingLevel: payload.ThinkingLevel,
-			SourceCount:   payload.SourceCount,
-			HasMask:       payload.HasMask,
-			OutputCount:   len(results),
-			FrameCount:    payload.FrameCount,
-		}, false)
-		w.warn("creative.token_usage_missing_fallback_applied",
-			"run_id", runID,
-			"user_id", current.UserID,
-			"group_id", current.GroupID,
-			"model", current.Model,
-			"upstream_model", result.UpstreamModel,
-			"provider_id", result.ProviderID,
-		)
+		rule := tokenEstimationFor(model, current.Model)
+		if rule != nil {
+			settledUsage = rule.estimateDelivered(payload, results)
+			usageSource = CreativeUsageSourceEstimated
+			w.warn("creative.token_usage_missing_fallback_applied",
+				"run_id", runID,
+				"user_id", current.UserID,
+				"group_id", current.GroupID,
+				"model", current.Model,
+				"upstream_model", result.UpstreamModel,
+				"provider_id", result.ProviderID,
+			)
+		} else {
+			// A Grok job queued before pricing checks has no valid benchmark.
+			// Preserve its original funding snapshot instead of inventing tokens.
+			w.warn("creative.token_estimation_unavailable", "run_id", runID)
+		}
 	}
 	outcomeMeta := CreativeOutcomeMetadata{
+		UsageSource:          usageSource,
 		UpstreamModel:        result.UpstreamModel,
 		ServiceTier:          result.ServiceTier,
 		InputTokens:          settledUsage.InputTokens,
@@ -673,8 +677,7 @@ func (w *CreativeRunWorker) Process(ctx context.Context, runID string) (Creative
 		ImageOutputTokens:    settledUsage.ImageOutputTokens,
 		ImageCacheReadTokens: settledUsage.ImageCacheReadTokens,
 	}
-	if NormalizeCreativePricingMode(current.PricingMode) == CreativePricingModeToken &&
-		w.service != nil && w.service.ResolveActualBaseCost != nil {
+	if usageSource != "" && w.service != nil && w.service.ResolveActualBaseCost != nil {
 		if baseCost, ok := w.service.ResolveActualBaseCost(
 			ctx,
 			current,
@@ -1124,6 +1127,10 @@ func (w *CreativeRunWorker) RunOnce(ctx context.Context) error {
 // resolve to a tier whose unit price differs from the creation-time hold.
 // Unpriced lookups, undecodable output dimensions, or unchanged unit rates
 // return zero and false so settlement retains the reserved snapshot.
+//
+// The highest detected output tier determines the fixed rate. Static outputs
+// count once each. For an animation the decoded frame count replaces the
+// requested count, including when a static request produced an animation.
 func resolveCreativeImageAutoBaseCost(
 	ctx context.Context,
 	resultsSvc *Results,
@@ -1148,20 +1155,18 @@ func resolveCreativeImageAutoBaseCost(
 			continue
 		}
 		successUnits++
-		if out.Mime == "image/gif" {
-			info, err := protocol.ParseGIFMetadata(out.Bytes)
-			if err != nil {
-				continue
-			}
-			hasGIF = true
-			totalFrames += info.FrameCount
-			if info.Width > 0 && info.Height > 0 {
-				outputSizes = append(outputSizes, FormatPixelDimensions(info.Width, info.Height))
-			}
+		// A malformed animation has no trusted size or frame count. The
+		// delivery validator handles rejection before any outcome is persisted.
+		width, height, frames, err := out.geometry()
+		if err != nil {
 			continue
 		}
-		if w, h, err := CreativeImageDimensions(out.Bytes, out.Mime); err == nil && w > 0 && h > 0 {
-			outputSizes = append(outputSizes, FormatPixelDimensions(w, h))
+		if out.Mime == "image/gif" {
+			hasGIF = true
+			totalFrames += frames
+		}
+		if width > 0 && height > 0 {
+			outputSizes = append(outputSizes, FormatPixelDimensions(width, height))
 		}
 	}
 	if successUnits == 0 {
@@ -1183,6 +1188,7 @@ func resolveCreativeImageAutoBaseCost(
 	}
 	actualBase := math.Max(unitPrice, 0) * float64(max(units, 0))
 	reservedBase := math.Max(run.BaseUnitPrice, 0) * float64(max(units, 0))
+	// Ignore floating point noise below persisted settlement precision.
 	if math.Abs(actualBase-reservedBase) <= 1e-12 {
 		return 0, false
 	}

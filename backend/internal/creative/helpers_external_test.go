@@ -1612,6 +1612,7 @@ func (r *creativeFakeRunRepo) RecordProviderOutcome(ctx context.Context, id stri
 		if meta.ServiceTier != "" {
 			run.ServiceTier = meta.ServiceTier
 		}
+		run.UsageSource = meta.UsageSource
 		run.InputTokens = meta.InputTokens
 		run.OutputTokens = meta.OutputTokens
 		run.CacheReadTokens = meta.CacheReadTokens

@@ -9,7 +9,8 @@ import (
 )
 
 // result_delivery.go records billable provider outcomes before saving
-// generated images for temporary delivery.
+// generated images for temporary delivery. Output geometry also supplies
+// missing-usage estimates before the provider result is committed.
 // A generated image becomes billable provider work before its bytes become
 // available for client retrieval. Delivery first records provider identity,
 // success timing, output metadata, and settlement recovery through
@@ -51,6 +52,9 @@ type ProviderOutput struct {
 // atomically with provider outcome recording so crash recovery settles
 // identical capture amounts.
 type CreativeOutcomeMetadata struct {
+	// UsageSource identifies measured or estimated token counts. Other billing
+	// modes leave it empty even when a provider includes diagnostic counters.
+	UsageSource          string   // origin of token usage
 	UpstreamModel        string   // actual upstream model identifier when observed
 	ServiceTier          string   // observed or forwarded billing service tier
 	InputTokens          int      // uncached aggregate prompt tokens
@@ -126,24 +130,9 @@ func (d ResultDelivery) Record(ctx context.Context, id string, providerID int64,
 			code = OutputDeliveryPending
 			message = ""
 		}
-		frameCount := 0
-		width := 0
-		height := 0
-		if output.Success && output.Mime == "image/gif" {
-			info, err := protocol.ParseGIFMetadata(output.Bytes)
-			if err != nil {
-				return ErrCreativeTransientFailed.WithCause(err)
-			}
-			frameCount = info.FrameCount
-			width = info.Width
-			height = info.Height
-		} else if output.Success {
-			// Best-effort header decoding records actual pixel dimensions for image
-			// usage evidence while tolerating synthetic byte stubs in delivery unit tests.
-			if w, h, dimErr := CreativeImageDimensions(output.Bytes, output.Mime); dimErr == nil {
-				width = w
-				height = h
-			}
+		width, height, frameCount, err := output.geometry()
+		if err != nil {
+			return ErrCreativeTransientFailed.WithCause(err)
 		}
 		mime := output.Mime
 		size := int64(len(output.Bytes))
@@ -251,4 +240,25 @@ func (d ResultDelivery) now() time.Time {
 		return d.Now()
 	}
 	return time.Now()
+}
+
+// geometry returns decoded pixel dimensions and the observed animation count.
+// A failed output contributes no geometry. Static headers are best effort so
+// a missing dimension can fall back to the request during estimation, while
+// an invalid GIF must fail delivery because frame counts affect settlement.
+func (output ProviderOutput) geometry() (int, int, int, error) {
+	if !output.Success {
+		return 0, 0, 0, nil
+	}
+	if output.Mime == "image/gif" {
+		info, err := protocol.ParseGIFMetadata(output.Bytes)
+		if err != nil {
+			return 0, 0, 0, err
+		}
+		return info.Width, info.Height, info.FrameCount, nil
+	}
+	// Static image headers can be absent on compatible relays. Retain the
+	// provider work even when only the requested geometry is available.
+	width, height, _ := CreativeImageDimensions(output.Bytes, output.Mime)
+	return width, height, 0, nil
 }

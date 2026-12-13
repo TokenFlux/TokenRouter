@@ -7697,6 +7697,7 @@ type CreativeRunMutation struct {
 	balance_rate_multiplier             *float64
 	addbalance_rate_multiplier          *float64
 	plan_group_rate_multiplier_enabled  *bool
+	usage_source                        *string
 	input_tokens                        *int
 	addinput_tokens                     *int
 	output_tokens                       *int
@@ -9457,6 +9458,55 @@ func (m *CreativeRunMutation) ResetPlanGroupRateMultiplierEnabled() {
 	m.plan_group_rate_multiplier_enabled = nil
 }
 
+// SetUsageSource sets the "usage_source" field.
+func (m *CreativeRunMutation) SetUsageSource(s string) {
+	m.usage_source = &s
+}
+
+// UsageSource returns the value of the "usage_source" field in the mutation.
+func (m *CreativeRunMutation) UsageSource() (r string, exists bool) {
+	v := m.usage_source
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUsageSource returns the old "usage_source" field's value of the CreativeRun entity.
+// If the CreativeRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreativeRunMutation) OldUsageSource(ctx context.Context) (v *string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUsageSource is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUsageSource requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUsageSource: %w", err)
+	}
+	return oldValue.UsageSource, nil
+}
+
+// ClearUsageSource clears the value of the "usage_source" field.
+func (m *CreativeRunMutation) ClearUsageSource() {
+	m.usage_source = nil
+	m.clearedFields[creativerun.FieldUsageSource] = struct{}{}
+}
+
+// UsageSourceCleared returns if the "usage_source" field was cleared in this mutation.
+func (m *CreativeRunMutation) UsageSourceCleared() bool {
+	_, ok := m.clearedFields[creativerun.FieldUsageSource]
+	return ok
+}
+
+// ResetUsageSource resets all changes to the "usage_source" field.
+func (m *CreativeRunMutation) ResetUsageSource() {
+	m.usage_source = nil
+	delete(m.clearedFields, creativerun.FieldUsageSource)
+}
+
 // SetInputTokens sets the "input_tokens" field.
 func (m *CreativeRunMutation) SetInputTokens(i int) {
 	m.input_tokens = &i
@@ -10621,7 +10671,7 @@ func (m *CreativeRunMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *CreativeRunMutation) Fields() []string {
-	fields := make([]string, 0, 57)
+	fields := make([]string, 0, 58)
 	if m.created_at != nil {
 		fields = append(fields, creativerun.FieldCreatedAt)
 	}
@@ -10726,6 +10776,9 @@ func (m *CreativeRunMutation) Fields() []string {
 	}
 	if m.plan_group_rate_multiplier_enabled != nil {
 		fields = append(fields, creativerun.FieldPlanGroupRateMultiplierEnabled)
+	}
+	if m.usage_source != nil {
+		fields = append(fields, creativerun.FieldUsageSource)
 	}
 	if m.input_tokens != nil {
 		fields = append(fields, creativerun.FieldInputTokens)
@@ -10871,6 +10924,8 @@ func (m *CreativeRunMutation) Field(name string) (ent.Value, bool) {
 		return m.BalanceRateMultiplier()
 	case creativerun.FieldPlanGroupRateMultiplierEnabled:
 		return m.PlanGroupRateMultiplierEnabled()
+	case creativerun.FieldUsageSource:
+		return m.UsageSource()
 	case creativerun.FieldInputTokens:
 		return m.InputTokens()
 	case creativerun.FieldOutputTokens:
@@ -10994,6 +11049,8 @@ func (m *CreativeRunMutation) OldField(ctx context.Context, name string) (ent.Va
 		return m.OldBalanceRateMultiplier(ctx)
 	case creativerun.FieldPlanGroupRateMultiplierEnabled:
 		return m.OldPlanGroupRateMultiplierEnabled(ctx)
+	case creativerun.FieldUsageSource:
+		return m.OldUsageSource(ctx)
 	case creativerun.FieldInputTokens:
 		return m.OldInputTokens(ctx)
 	case creativerun.FieldOutputTokens:
@@ -11291,6 +11348,13 @@ func (m *CreativeRunMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetPlanGroupRateMultiplierEnabled(v)
+		return nil
+	case creativerun.FieldUsageSource:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUsageSource(v)
 		return nil
 	case creativerun.FieldInputTokens:
 		v, ok := value.(int)
@@ -11794,6 +11858,9 @@ func (m *CreativeRunMutation) ClearedFields() []string {
 	if m.FieldCleared(creativerun.FieldActualCost) {
 		fields = append(fields, creativerun.FieldActualCost)
 	}
+	if m.FieldCleared(creativerun.FieldUsageSource) {
+		fields = append(fields, creativerun.FieldUsageSource)
+	}
 	if m.FieldCleared(creativerun.FieldActualBaseAmountUsd) {
 		fields = append(fields, creativerun.FieldActualBaseAmountUsd)
 	}
@@ -11849,6 +11916,9 @@ func (m *CreativeRunMutation) ClearField(name string) error {
 		return nil
 	case creativerun.FieldActualCost:
 		m.ClearActualCost()
+		return nil
+	case creativerun.FieldUsageSource:
+		m.ClearUsageSource()
 		return nil
 	case creativerun.FieldActualBaseAmountUsd:
 		m.ClearActualBaseAmountUsd()
@@ -11989,6 +12059,9 @@ func (m *CreativeRunMutation) ResetField(name string) error {
 		return nil
 	case creativerun.FieldPlanGroupRateMultiplierEnabled:
 		m.ResetPlanGroupRateMultiplierEnabled()
+		return nil
+	case creativerun.FieldUsageSource:
+		m.ResetUsageSource()
 		return nil
 	case creativerun.FieldInputTokens:
 		m.ResetInputTokens()

@@ -610,6 +610,26 @@ func (_u *CreativeRunUpdate) SetNillablePlanGroupRateMultiplierEnabled(v *bool) 
 	return _u
 }
 
+// SetUsageSource sets the "usage_source" field.
+func (_u *CreativeRunUpdate) SetUsageSource(v string) *CreativeRunUpdate {
+	_u.mutation.SetUsageSource(v)
+	return _u
+}
+
+// SetNillableUsageSource sets the "usage_source" field if the given value is not nil.
+func (_u *CreativeRunUpdate) SetNillableUsageSource(v *string) *CreativeRunUpdate {
+	if v != nil {
+		_u.SetUsageSource(*v)
+	}
+	return _u
+}
+
+// ClearUsageSource clears the value of the "usage_source" field.
+func (_u *CreativeRunUpdate) ClearUsageSource() *CreativeRunUpdate {
+	_u.mutation.ClearUsageSource()
+	return _u
+}
+
 // SetInputTokens sets the "input_tokens" field.
 func (_u *CreativeRunUpdate) SetInputTokens(v int) *CreativeRunUpdate {
 	_u.mutation.ResetInputTokens()
@@ -1172,6 +1192,11 @@ func (_u *CreativeRunUpdate) check() error {
 			return &ValidationError{Name: "status", err: fmt.Errorf(`ent: validator failed for field "CreativeRun.status": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.UsageSource(); ok {
+		if err := creativerun.UsageSourceValidator(v); err != nil {
+			return &ValidationError{Name: "usage_source", err: fmt.Errorf(`ent: validator failed for field "CreativeRun.usage_source": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.ErrorCode(); ok {
 		if err := creativerun.ErrorCodeValidator(v); err != nil {
 			return &ValidationError{Name: "error_code", err: fmt.Errorf(`ent: validator failed for field "CreativeRun.error_code": %w`, err)}
@@ -1362,6 +1387,12 @@ func (_u *CreativeRunUpdate) sqlSave(ctx context.Context) (_node int, err error)
 	}
 	if value, ok := _u.mutation.PlanGroupRateMultiplierEnabled(); ok {
 		_spec.SetField(creativerun.FieldPlanGroupRateMultiplierEnabled, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.UsageSource(); ok {
+		_spec.SetField(creativerun.FieldUsageSource, field.TypeString, value)
+	}
+	if _u.mutation.UsageSourceCleared() {
+		_spec.ClearField(creativerun.FieldUsageSource, field.TypeString)
 	}
 	if value, ok := _u.mutation.InputTokens(); ok {
 		_spec.SetField(creativerun.FieldInputTokens, field.TypeInt, value)
@@ -2089,6 +2120,26 @@ func (_u *CreativeRunUpdateOne) SetNillablePlanGroupRateMultiplierEnabled(v *boo
 	return _u
 }
 
+// SetUsageSource sets the "usage_source" field.
+func (_u *CreativeRunUpdateOne) SetUsageSource(v string) *CreativeRunUpdateOne {
+	_u.mutation.SetUsageSource(v)
+	return _u
+}
+
+// SetNillableUsageSource sets the "usage_source" field if the given value is not nil.
+func (_u *CreativeRunUpdateOne) SetNillableUsageSource(v *string) *CreativeRunUpdateOne {
+	if v != nil {
+		_u.SetUsageSource(*v)
+	}
+	return _u
+}
+
+// ClearUsageSource clears the value of the "usage_source" field.
+func (_u *CreativeRunUpdateOne) ClearUsageSource() *CreativeRunUpdateOne {
+	_u.mutation.ClearUsageSource()
+	return _u
+}
+
 // SetInputTokens sets the "input_tokens" field.
 func (_u *CreativeRunUpdateOne) SetInputTokens(v int) *CreativeRunUpdateOne {
 	_u.mutation.ResetInputTokens()
@@ -2664,6 +2715,11 @@ func (_u *CreativeRunUpdateOne) check() error {
 			return &ValidationError{Name: "status", err: fmt.Errorf(`ent: validator failed for field "CreativeRun.status": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.UsageSource(); ok {
+		if err := creativerun.UsageSourceValidator(v); err != nil {
+			return &ValidationError{Name: "usage_source", err: fmt.Errorf(`ent: validator failed for field "CreativeRun.usage_source": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.ErrorCode(); ok {
 		if err := creativerun.ErrorCodeValidator(v); err != nil {
 			return &ValidationError{Name: "error_code", err: fmt.Errorf(`ent: validator failed for field "CreativeRun.error_code": %w`, err)}
@@ -2871,6 +2927,12 @@ func (_u *CreativeRunUpdateOne) sqlSave(ctx context.Context) (_node *CreativeRun
 	}
 	if value, ok := _u.mutation.PlanGroupRateMultiplierEnabled(); ok {
 		_spec.SetField(creativerun.FieldPlanGroupRateMultiplierEnabled, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.UsageSource(); ok {
+		_spec.SetField(creativerun.FieldUsageSource, field.TypeString, value)
+	}
+	if _u.mutation.UsageSourceCleared() {
+		_spec.ClearField(creativerun.FieldUsageSource, field.TypeString)
 	}
 	if value, ok := _u.mutation.InputTokens(); ok {
 		_spec.SetField(creativerun.FieldInputTokens, field.TypeInt, value)

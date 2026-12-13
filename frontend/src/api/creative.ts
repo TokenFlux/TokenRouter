@@ -51,11 +51,42 @@ export interface CreativeCustomSizeSpec {
 }
 
 /**
+ * CreativeTokenEstimation supplies the resolved route's calculation parameters.
+ * Only a supported version permits a local quote. Clients never need the
+ * upstream deployment identifier to estimate a public alias.
+ */
+export interface CreativeTokenEstimation {
+  version: number // Supported wire calculation version.
+  algorithm: string // Grid, tier or preset.
+  default_size: string // Geometry for automatic output.
+  default_quality: string // Quality for automatic output.
+  reference_tokens: number // Tokens per reference or mask.
+  /** A 512 resolution request uses this input allowance only when the route provides it. */
+  reference_tokens_512?: number
+  min_prompt_tokens: number // Minimum text token count.
+  thinking_tokens: Record<string, number> // Reasoning allowance by level.
+  /** Grid models specify a long edge per quality and optional billing
+   * multipliers applied after the first upward rounding of the base count.
+   */
+  grid?: Record<string, number> // Long grid edge by quality.
+  multipliers?: Record<string, number> // Post-rounding quality multipliers.
+  /** Tier models supply output counts indexed by nominal resolution independently of the selected aspect ratio. */
+  tiers?: Record<string, number>
+  /** Preset models select counts by quality. A separate rectangular table
+   * overrides the regular values when the two output dimensions differ.
+   */
+  presets?: Record<string, number> // Standard quality token counts.
+  rectangular_presets?: Record<string, number> // Non-square quality token counts.
+}
+
+/**
  * CreativeModelPricing summarizes user-effective group rates for fixed unit
  * charges or per-million multimodal token rates.
  */
 export interface CreativeModelPricing {
   pricing_mode: CreativePricingMode // Active billing unit mode for this route.
+  /** Token quotes require these rules. An absent or unsupported rule leaves the local estimate unavailable. */
+  token_estimation?: CreativeTokenEstimation
   unit_price?: number // Default USD price per image or per request.
   image_prices?: Record<string, number> // Tier-keyed USD per-image rates.
   input_price_per_1m?: number // USD per 1M text input tokens.
@@ -235,6 +266,10 @@ export interface CreativeRun {
   hold_amount?: number // Reserved task credit.
   actual_cost?: number | null // Actual deducted cost.
   usage?: CreativeRunTokenUsage | null // Observed or fallback multimodal token counts.
+  /** Historical rows have unknown provenance. Show the estimation label only
+   * when the provider outcome explicitly identifies fallback token counts.
+   */
+  usage_source?: 'upstream' | 'estimated' | null
   error_code?: string // Recorded error code.
   error_message?: string // Recorded error message.
   created_at?: number // Creation time, Unix seconds.

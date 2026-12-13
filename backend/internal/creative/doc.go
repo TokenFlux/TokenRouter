@@ -13,6 +13,6 @@
 //   - model_*.go, image_dimensions.go, operation_protocol.go: model settings, group policy, size-mode geometry, and operation protocols.
 //   - executor.go, execution_*.go: execution preparation, output normalization, and retry classification.
 //   - worker.go, runtime.go, queue.go: queue consumption and worker lifecycle.
-//   - billing.go, token_pricing.go, results.go, result_delivery.go: funding, dual-mode pricing, settlement, and temporary output delivery.
+//   - billing.go, token_*.go, results.go, result_delivery.go: funding, token estimation, pricing, settlement, and temporary output delivery.
 //   - runtime_settings.go, settings_participant.go: runtime configuration parsing, administrator projections, and validation.
 package creative

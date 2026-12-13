@@ -235,18 +235,21 @@ type CreativeRun struct {
 	// AllowanceReserved records whether reservation pre-counted task allowances.
 	// Capture and release pass it to billing and clear the stored marker after
 	// completing the corresponding funds action.
-	AllowanceReserved          bool     // funding allowance reservation marker
-	BaseUnitPrice              float64  // USD per unit or estimated base hold
-	SubscriptionRateMultiplier float64  // saved subscription price multiplier
-	BalanceRateMultiplier      float64  // saved balance price multiplier
-	PlanGroupRateEnabled       bool     // plan group multiplier enabled flag
-	InputTokens                int      // observed uncached aggregate prompt tokens
-	OutputTokens               int      // observed aggregate output tokens
-	CacheReadTokens            int      // observed aggregate cache-read tokens
-	ImageInputTokens           int      // observed image-modality input subset
-	ImageOutputTokens          int      // observed image-modality output subset
-	ImageCacheReadTokens       int      // observed image-modality cached subset
-	ActualBaseAmountUSD        *float64 // persisted completed unmultiplied base USD
+	AllowanceReserved          bool    // funding allowance reservation marker
+	BaseUnitPrice              float64 // USD per unit or estimated base hold
+	SubscriptionRateMultiplier float64 // saved subscription price multiplier
+	BalanceRateMultiplier      float64 // saved balance price multiplier
+	PlanGroupRateEnabled       bool    // plan group multiplier enabled flag
+	// UsageSource is empty for historical and fixed-price outcomes. A token
+	// result records whether its counters were measured or estimated.
+	UsageSource          string   // token count origin
+	InputTokens          int      // uncached aggregate prompt tokens
+	OutputTokens         int      // aggregate output tokens
+	CacheReadTokens      int      // aggregate cache-read tokens
+	ImageInputTokens     int      // image-modality input subset
+	ImageOutputTokens    int      // image-modality output subset
+	ImageCacheReadTokens int      // image-modality cached subset
+	ActualBaseAmountUSD  *float64 // persisted completed unmultiplied base USD
 
 	ErrorCode           *string // optional public failure classification
 	ErrorMessage        *string // optional formatted public failure text
@@ -643,7 +646,10 @@ type CreativeRunPublic struct {
 	// ActualCost retains the task cost pointer during conversion. Callers keep
 	// that amount immutable while sharing this response with the task record.
 	ActualCost *float64                     `json:"actual_cost,omitempty"` // USD
-	Usage      *CreativeRunTokenUsagePublic `json:"usage,omitempty"`       // optional observed token counts
+	Usage      *CreativeRunTokenUsagePublic `json:"usage,omitempty"`       // optional settlement token counts
+	// UsageSource is omitted when the provider result has no known token
+	// provenance, including historical rows and fixed-price tasks.
+	UsageSource string `json:"usage_source,omitempty"`
 	// optional public failure classification
 	ErrorCode string `json:"error_code,omitempty"`
 	// optional formatted public failure text
@@ -882,7 +888,10 @@ func CanTransitionCreativeRun(from, to string) bool {
 // CreativeRunToPublic converts task and output metadata with Unix-second
 // timestamps and a MIME-derived format. Nil input returns nil, missing
 // HoldAmount uses EstimatedCost, output records are newly allocated, and
-// ActualCost retains its supplied pointer.
+// ActualCost retains its supplied pointer. Preserve the recorded usage source
+// independently of token counts because historical positive counts may have
+// come from a relay or from missing-usage estimation. Inferring provenance
+// from these counts would label some historical estimates as measurements.
 func CreativeRunToPublic(run *CreativeRun, outputs []*CreativeRunOutput) *CreativeRunPublic {
 	if run == nil {
 		return nil
@@ -908,6 +917,7 @@ func CreativeRunToPublic(run *CreativeRun, outputs []*CreativeRunOutput) *Creati
 		EstimatedCost:        run.EstimatedCost,
 		HoldAmount:           holdAmount,
 		ActualCost:           run.ActualCost,
+		UsageSource:          run.UsageSource,
 		ErrorCode:            CreativeDerefString(run.ErrorCode),
 		ErrorMessage:         CreativeDerefString(run.ErrorMessage),
 		// Public timestamps use whole Unix seconds so HTTP metadata

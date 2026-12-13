@@ -213,6 +213,9 @@
                             output: formatTokens(run.usage?.output_tokens ?? 0),
                           })
                         }}
+                        <span v-if="run.usage_source === 'estimated'" class="block">
+                          {{ t('creative.result.estimatedUsage') }}
+                        </span>
                       </p>
                     </div>
                     <div

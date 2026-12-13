@@ -39,9 +39,18 @@ const (
 	MaxCreativeGeminiInlineBytes = 20 << 20
 )
 
-// ErrCreativeContentBlocked identifies a returned content denial that blocks
-// submission before hidden Key creation and task funds reservation are attempted.
-var ErrCreativeContentBlocked = infraerrors.New(infraerrors.CategoryForbidden, "CREATIVE_CONTENT_BLOCKED", "creative content failed moderation")
+var (
+	// ErrCreativeTokenPricingUnsupported prevents a Grok image request from
+	// reserving arbitrary token costs when its card needs a fixed image price.
+	ErrCreativeTokenPricingUnsupported = infraerrors.BadRequest(
+		"CREATIVE_TOKEN_PRICING_UNSUPPORTED",
+		"Grok Imagine requires image or per-request pricing in Creative Studio",
+	)
+
+	// ErrCreativeContentBlocked identifies a returned content denial that blocks
+	// submission before hidden Key creation and task funds reservation are attempted.
+	ErrCreativeContentBlocked = infraerrors.New(infraerrors.CategoryForbidden, "CREATIVE_CONTENT_BLOCKED", "creative content failed moderation")
+)
 
 type (
 	// UserAccess supplies current user group-binding permission for
@@ -644,10 +653,12 @@ func (s *Public) ResolveModelPricingQuote(ctx context.Context, group *GroupView,
 	}, true
 }
 
-// ResolveCreativePricing returns pricing mode, base unit or upper-bound token
+// ResolveCreativePricing returns pricing mode, base unit or estimated token
 // hold amount, separate funding-source rates, and estimated user task cost.
 // Missing quotes fail before reservation, while an explicit zero quote remains
-// valid.
+// valid. An unsupported Grok token card fails before any managed key or
+// task is provisioned. Only estimate parameters substitute for auto controls,
+// so provider dispatch retains the validated request.
 //
 // In token mode, active group peak-hour multipliers scale both subscription and
 // balance rates (matching gateway completion.RatesForMode), and PlanGroupRateEnabled
@@ -703,8 +714,11 @@ func (s *Public) ResolveCreativePricing(ctx context.Context, userID int64, valid
 				subscriptionRate *= peak
 			}
 		}
-		reserveTokens := EstimateCreativeTokens(CreativeTokenEstimateInput{
-			Model:         validated.FinalModel,
+		rule := tokenEstimationFor(validated.FinalModel, validated.Model)
+		if rule == nil {
+			return nil, ErrCreativeTokenPricingUnsupported
+		}
+		reserveTokens := rule.Estimate(CreativeTokenEstimateInput{
 			Prompt:        validated.Prompt,
 			ImageSize:     validated.ImageSize,
 			Width:         validated.Width,
@@ -715,7 +729,7 @@ func (s *Public) ResolveCreativePricing(ctx context.Context, userID int64, valid
 			HasMask:       validated.Mask != nil,
 			OutputCount:   validated.OutputCount,
 			FrameCount:    validated.FrameCount,
-		}, true)
+		})
 		baseUnitPrice = EstimateCreativeTokenBaseCostUSD(quote.TokenRates, reserveTokens)
 		estimatedCost = baseUnitPrice * effective
 

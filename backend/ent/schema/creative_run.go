@@ -151,9 +151,12 @@ func (CreativeRun) Fields() []ent.Field {
 		// plan-rate choice. False sets DisablePlanGroupRateMultiplier while the
 		// recorded base price and source-specific factors remain available.
 		field.Bool("plan_group_rate_multiplier_enabled").Default(true),
+		// Older results and fixed-price tasks carry no source. Only the worker
+		// recording token-priced provider work can distinguish estimates from usage.
+		field.String("usage_source").MaxLen(16).Optional().Nillable(),
 		// input_tokens, output_tokens, cache_read_tokens, image_input_tokens,
 		// image_output_tokens, image_cache_read_tokens, and actual_base_amount_usd
-		// persist observed multimodal token usage and the pre-multiplier base USD
+		// persist measured or estimated multimodal token usage and the pre-multiplier base USD
 		// amount inside RecordProviderOutcome so SettleRun replays identically.
 		// Uncached aggregate prompt tokens.
 		field.Int("input_tokens").Default(0),
