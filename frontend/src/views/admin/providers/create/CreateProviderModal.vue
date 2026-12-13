@@ -4552,6 +4552,6 @@ const handleCookieAuth = async (sessionKey: string) => {
 
 <style scoped>
 .provider-choice-badge {
-  @apply rounded-compact bg-surface-strong px-2 py-0.5 text-xs font-medium text-gray-600 dark:text-gray-300;
+  @apply rounded-compact bg-surface-badge px-2 py-0.5 text-xs font-medium text-gray-600 dark:text-gray-300;
 }
 </style>

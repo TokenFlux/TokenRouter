@@ -773,7 +773,7 @@ watch(
               </span>
               <span
                 v-else
-                class="inline-flex items-center gap-1 rounded-compact bg-surface-strong px-1.5 py-0.5 text-xs font-medium text-gray-700 dark:text-dark-300"
+                class="inline-flex items-center gap-1 rounded-compact bg-surface-badge px-1.5 py-0.5 text-xs font-medium text-gray-700 dark:text-dark-300"
               >
                 {{ t('admin.ops.providerAvailability.unavailable') }}
               </span>

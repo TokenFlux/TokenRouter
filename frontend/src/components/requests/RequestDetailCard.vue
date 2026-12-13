@@ -273,7 +273,7 @@ function shouldShowUsageConversion(usage: UsageEntry): boolean {
           </span>
           <span
             v-if="item.method"
-            class="rounded-compact bg-surface-strong px-1.5 py-0.5 font-mono text-xs font-medium text-gray-600 dark:text-dark-200"
+            class="rounded-compact bg-surface-badge px-1.5 py-0.5 font-mono text-xs font-medium text-gray-600 dark:text-dark-200"
             >{{ item.method }}</span
           >
           <span class="min-w-0 break-all font-mono text-sm text-gray-900 dark:text-dark-50">{{

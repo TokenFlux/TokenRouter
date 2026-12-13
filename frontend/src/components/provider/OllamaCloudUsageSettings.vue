@@ -18,7 +18,7 @@
         :class="
           state.configured
             ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
-            : 'bg-surface-strong text-gray-600 dark:text-gray-300'
+            : 'bg-surface-badge text-gray-600 dark:text-gray-300'
         "
       >
         {{

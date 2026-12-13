@@ -65,7 +65,7 @@
               row.id
             }}</span>
             <span
-              class="shrink-0 rounded-compact bg-surface-strong px-2 py-0.5 text-xs font-medium text-gray-600 dark:text-dark-300"
+              class="shrink-0 rounded-compact bg-surface-badge px-2 py-0.5 text-xs font-medium text-gray-600 dark:text-dark-300"
               >{{ typeNames[row.answer.type] }}</span
             >
           </div>

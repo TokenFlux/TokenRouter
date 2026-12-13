@@ -177,7 +177,7 @@
                     }}</span>
                     <span
                       v-if="!config.isSelected"
-                      class="inline-flex items-center rounded-full bg-surface-strong px-2 py-0.5 text-xs font-medium text-gray-600 dark:text-gray-300"
+                      class="inline-flex items-center rounded-full bg-surface-badge px-2 py-0.5 text-xs font-medium text-gray-600 dark:text-gray-300"
                     >
                       {{ t('admin.users.publicGroupDisabled') }}
                     </span>

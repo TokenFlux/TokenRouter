@@ -20,7 +20,7 @@
           data-testid="dashboard-contact-link"
         >
           <div
-            class="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-control bg-surface-strong text-gray-600 transition-transform group-hover:scale-105 dark:text-dark-300"
+            class="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-control bg-surface-badge text-gray-600 transition-transform group-hover:scale-105 dark:text-dark-300"
           >
             <Icon name="link" size="md" />
           </div>
@@ -47,7 +47,7 @@
           @click="copyToClipboard(entry.value)"
         >
           <div
-            class="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-control bg-surface-strong text-gray-600 transition-transform group-hover:scale-105 dark:text-dark-300"
+            class="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-control bg-surface-badge text-gray-600 transition-transform group-hover:scale-105 dark:text-dark-300"
           >
             <Icon name="chat" size="md" />
           </div>

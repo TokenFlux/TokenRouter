@@ -64,7 +64,7 @@
             <tr v-for="rule in rules" :key="rule.id" class="hover:bg-surface-hover">
               <td class="whitespace-nowrap px-3 py-2">
                 <span
-                  class="inline-flex h-5 w-5 items-center justify-center rounded-compact bg-surface-strong text-xs font-medium text-gray-700 dark:text-gray-300"
+                  class="inline-flex h-5 w-5 items-center justify-center rounded-compact bg-surface-badge text-xs font-medium text-gray-700 dark:text-gray-300"
                 >
                   {{ rule.priority }}
                 </span>

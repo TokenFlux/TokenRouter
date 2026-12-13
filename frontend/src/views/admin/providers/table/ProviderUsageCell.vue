@@ -481,7 +481,7 @@
         <div
           class="flex flex-wrap items-center justify-end gap-1.5 text-xs text-gray-500 dark:text-gray-400 lg:justify-start"
         >
-          <span class="whitespace-nowrap rounded-compact bg-surface-strong px-1.5 py-0.5">
+          <span class="whitespace-nowrap rounded-compact bg-surface-badge px-1.5 py-0.5">
             {{ qoderQuotaCreditsLabel }}
           </span>
           <span
@@ -492,7 +492,7 @@
           </span>
           <span
             v-if="usageInfo.qoder_quota.snapshot_from_provider"
-            class="whitespace-nowrap rounded-compact bg-surface-strong px-1.5 py-0.5"
+            class="whitespace-nowrap rounded-compact bg-surface-badge px-1.5 py-0.5"
           >
             cached
           </span>

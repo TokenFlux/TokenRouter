@@ -160,7 +160,7 @@
             >
             <span
               v-if="row.request_type != null && row.request_type > 0"
-              class="inline-flex items-center rounded-compact bg-surface-strong px-2 py-0.5 text-xs font-medium text-gray-800 dark:text-gray-200"
+              class="inline-flex items-center rounded-compact bg-surface-badge px-2 py-0.5 text-xs font-medium text-gray-800 dark:text-gray-200"
               >{{ formatRequestType(row.request_type) }}</span
             >
           </div>

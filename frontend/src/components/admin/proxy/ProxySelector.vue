@@ -90,7 +90,7 @@
                 <!-- Provider count badge -->
                 <span
                   v-if="proxy.provider_count !== undefined"
-                  class="inline-flex flex-shrink-0 items-center rounded-compact bg-surface-strong px-1.5 py-0.5 text-xs text-gray-600 dark:text-gray-400"
+                  class="inline-flex flex-shrink-0 items-center rounded-compact bg-surface-badge px-1.5 py-0.5 text-xs text-gray-600 dark:text-gray-400"
                 >
                   {{ proxy.provider_count }}
                 </span>

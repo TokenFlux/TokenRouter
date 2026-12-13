@@ -241,7 +241,7 @@
             class="mt-3 flex items-center gap-2 rounded-control bg-surface px-3 py-2 ring-1 ring-gray-200 dark:ring-dark-600"
           >
             <span
-              class="rounded-compact bg-surface-strong px-1.5 py-0.5 font-mono text-xs font-bold text-gray-700 dark:text-gray-200"
+              class="rounded-compact bg-surface-badge px-1.5 py-0.5 font-mono text-xs font-bold text-gray-700 dark:text-gray-200"
             >
               {{ detail.method }}
             </span>

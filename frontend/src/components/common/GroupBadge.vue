@@ -160,13 +160,16 @@ const labelText = computed(() => {
 })
 
 /**
- * labelClass keeps ordinary rate labels compact and applies expiry colors to
- * subscription labels. When daysRemaining is supplied, subscription labels retain
- * padding and strengthen their warning colors near expiration.
+ * labelClass gives ordinary rates a neutral fill on unbranded groups and a
+ * translucent overlay on branded groups so the parent color shows through.
+ * Dark mode uses the same white overlay for both. When daysRemaining is
+ * supplied, subscription labels retain padding and strengthen their warning
+ * colors near expiration.
  */
 const labelClass = computed(() => {
   if (props.daysRemaining === null || props.daysRemaining === undefined) {
-    return 'self-baseline px-1 rounded-compact text-xs font-semibold leading-4 bg-black/10 dark:bg-white/10'
+    const background = brandName.value ? 'bg-black/10' : 'bg-surface-badge'
+    return `self-baseline px-1 rounded-compact text-xs font-semibold leading-4 ${background} dark:bg-white/10`
   }
 
   const base = 'self-baseline px-1.5 py-0.5 rounded-compact text-xs font-semibold'

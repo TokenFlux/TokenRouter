@@ -98,7 +98,7 @@
 
           <template #cell-group_count="{ row }">
             <span
-              class="inline-flex items-center rounded-compact bg-surface-strong px-2 py-0.5 text-xs font-medium text-gray-800 dark:text-gray-300"
+              class="inline-flex items-center rounded-compact bg-surface-badge px-2 py-0.5 text-xs font-medium text-gray-800 dark:text-gray-300"
             >
               {{ (row.group_ids || []).length }}
               {{ t('admin.pricing.groupsUnit', 'groups') }}
@@ -107,7 +107,7 @@
 
           <template #cell-pricing_count="{ row }">
             <span
-              class="inline-flex items-center rounded-compact bg-surface-strong px-2 py-0.5 text-xs font-medium text-gray-800 dark:text-gray-300"
+              class="inline-flex items-center rounded-compact bg-surface-badge px-2 py-0.5 text-xs font-medium text-gray-800 dark:text-gray-300"
             >
               {{ (row.model_pricing || []).length }}
               {{ t('admin.pricing.pricingUnit', 'pricing rules') }}

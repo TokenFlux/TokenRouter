@@ -129,7 +129,7 @@
               :class="[
                 'badge',
                 value
-                  ? 'border border-black/8 bg-surface-strong text-gray-800 dark:border-dark-600 dark:text-dark-100'
+                  ? 'border border-black/8 bg-surface-badge text-gray-800 dark:border-dark-600 dark:text-dark-100'
                   : 'badge-gray',
               ]"
             >

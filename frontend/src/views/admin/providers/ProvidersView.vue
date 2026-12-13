@@ -118,7 +118,7 @@
                           @click="openBulkEditFilteredFromMenu"
                         >
                           <span
-                            class="provider-tools-menu-icon bg-surface-strong text-gray-600 dark:text-dark-200"
+                            class="provider-tools-menu-icon bg-surface-badge text-gray-600 dark:text-dark-200"
                           >
                             <Icon name="edit" size="sm" />
                           </span>
@@ -190,7 +190,7 @@
                         </button>
                         <button class="dropdown-item-sm gap-3" @click="openTLSFingerprintProfiles">
                           <span
-                            class="provider-tools-menu-icon bg-surface-strong text-gray-600 dark:text-dark-200"
+                            class="provider-tools-menu-icon bg-surface-badge text-gray-600 dark:text-dark-200"
                           >
                             <Icon name="lock" size="sm" />
                           </span>

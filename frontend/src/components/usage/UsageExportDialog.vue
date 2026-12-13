@@ -311,7 +311,7 @@
             </h4>
             <span
               v-if="tasksTotal > 0"
-              class="rounded-compact bg-surface-strong px-2 py-0.5 text-xs font-medium tabular-nums text-gray-600 dark:text-dark-200"
+              class="rounded-compact bg-surface-badge px-2 py-0.5 text-xs font-medium tabular-nums text-gray-600 dark:text-dark-200"
             >
               {{ tasksTotal }}
             </span>
@@ -380,12 +380,12 @@
                     #{{ task.id }}
                   </span>
                   <span
-                    class="rounded-compact bg-surface-strong px-1.5 py-0.5 font-mono text-xs text-gray-600 dark:text-dark-200"
+                    class="rounded-compact bg-surface-badge px-1.5 py-0.5 font-mono text-xs text-gray-600 dark:text-dark-200"
                   >
                     {{ task.filters.timezone }}
                   </span>
                   <span
-                    class="rounded-compact bg-surface-strong px-1.5 py-0.5 text-xs text-gray-600 dark:text-dark-300"
+                    class="rounded-compact bg-surface-badge px-1.5 py-0.5 text-xs text-gray-600 dark:text-dark-300"
                   >
                     {{ taskFilterSummaryLabel(task.filters) }}
                   </span>
@@ -970,7 +970,7 @@ function statusBadgeClass(status: UsageExportTaskStatus): string {
     case 'failed':
       return 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300'
     default:
-      return 'bg-surface-strong text-gray-600 dark:text-dark-300'
+      return 'bg-surface-badge text-gray-600 dark:text-dark-300'
   }
 }
 

@@ -148,6 +148,7 @@ export default {
           subtle: 'rgb(var(--surface-subtle-rgb) / <alpha-value>)',
           hover: 'rgb(var(--surface-hover-rgb) / <alpha-value>)',
           strong: 'rgb(var(--surface-strong-rgb) / <alpha-value>)',
+          badge: 'rgb(var(--surface-badge-rgb) / <alpha-value>)',
           inverse: 'rgb(var(--surface-inverse-rgb) / <alpha-value>)',
           selected: 'rgb(var(--surface-selected-rgb) / <alpha-value>)',
         },

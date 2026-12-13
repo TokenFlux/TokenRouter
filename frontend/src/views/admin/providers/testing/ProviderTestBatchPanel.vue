@@ -345,7 +345,7 @@ const stateToneClass = (state: ProviderBatchRowState | undefined) => {
     case 'queued':
       return 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
     default:
-      return 'bg-surface-strong text-gray-600 dark:text-dark-300'
+      return 'bg-surface-badge text-gray-600 dark:text-dark-300'
   }
 }
 

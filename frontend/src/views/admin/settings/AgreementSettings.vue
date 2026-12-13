@@ -62,7 +62,7 @@
           <div class="space-y-4">
             <div class="flex min-w-0 items-center gap-3">
               <span
-                class="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-control bg-surface-strong text-gray-700 dark:text-dark-200"
+                class="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-control bg-surface-badge text-gray-700 dark:text-dark-200"
               >
                 <Icon
                   :name="

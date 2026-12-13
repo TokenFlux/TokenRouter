@@ -52,7 +52,7 @@
         />
         <span
           v-if="group.status !== 'active'"
-          class="shrink-0 rounded-compact bg-surface-strong px-1.5 py-0.5 text-xs font-medium text-gray-600 dark:text-dark-200"
+          class="shrink-0 rounded-compact bg-surface-badge px-1.5 py-0.5 text-xs font-medium text-gray-600 dark:text-dark-200"
         >
           {{ t('common.inactive') }}
         </span>

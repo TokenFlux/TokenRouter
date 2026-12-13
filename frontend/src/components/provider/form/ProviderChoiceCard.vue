@@ -16,7 +16,7 @@
       :class="
         selected
           ? platformSolidClass(accent ?? '')
-          : 'bg-surface-strong text-gray-500 dark:text-gray-400'
+          : 'bg-surface-badge text-gray-500 dark:text-gray-400'
       "
     >
       <PlatformIcon v-if="platform" :platform="platform" size="sm" />

@@ -5,7 +5,7 @@
       :key="preset.url"
       type="button"
       data-testid="grok-base-url-preset"
-      class="rounded-control bg-surface-strong px-3 py-1 text-xs text-gray-700 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:text-gray-300 dark:hover:text-white"
+      class="rounded-control bg-surface-badge px-3 py-1 text-xs text-gray-700 transition-colors hover:bg-surface-hover hover:text-gray-900 dark:text-gray-300 dark:hover:text-white"
       @click="emit('select', preset.url)"
     >
       {{ presetLabel(preset) }} ({{ displayUrl(preset.url) }})

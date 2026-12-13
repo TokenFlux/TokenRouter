@@ -377,7 +377,7 @@
                   <span
                     v-for="tag in routeTags(route)"
                     :key="tag"
-                    class="rounded-compact bg-surface-strong px-2 py-0.5 text-xs text-gray-600 dark:text-dark-200"
+                    class="rounded-compact bg-surface-badge px-2 py-0.5 text-xs text-gray-600 dark:text-dark-200"
                     >{{ tag }}</span
                   >
                 </div>

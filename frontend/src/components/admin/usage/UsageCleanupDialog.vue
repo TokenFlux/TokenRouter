@@ -110,7 +110,7 @@
                   'rounded-compact px-2 py-0.5 font-medium tabular-nums',
                   exceedsDefaultRangeLimit
                     ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200'
-                    : 'bg-surface-strong text-gray-700 dark:text-dark-100',
+                    : 'bg-surface-badge text-gray-700 dark:text-dark-100',
                 ]"
               >
                 {{ t('admin.usage.cleanup.daySpanBadge', { days: selectedDayCount }) }}
@@ -277,7 +277,7 @@
             </h4>
             <span
               v-if="tasksTotal > 0"
-              class="rounded-compact bg-surface-strong px-2 py-0.5 text-xs font-medium tabular-nums text-gray-600 dark:text-dark-200"
+              class="rounded-compact bg-surface-badge px-2 py-0.5 text-xs font-medium tabular-nums text-gray-600 dark:text-dark-200"
             >
               {{ tasksTotal }}
             </span>
@@ -345,7 +345,7 @@
                   </span>
                   <span
                     v-if="taskFilterChips(task.filters).length === 0"
-                    class="rounded-compact bg-surface-strong px-1.5 py-0.5 text-xs text-gray-600 dark:text-dark-300"
+                    class="rounded-compact bg-surface-badge px-1.5 py-0.5 text-xs text-gray-600 dark:text-dark-300"
                   >
                     {{ t('admin.usage.cleanup.scopeAllRecords') }}
                   </span>
@@ -353,7 +353,7 @@
                     <span
                       v-for="chip in taskFilterChips(task.filters)"
                       :key="`${task.id}-${chip.key}`"
-                      class="rounded-compact bg-surface-strong px-1.5 py-0.5 text-xs text-gray-600 dark:text-dark-200"
+                      class="rounded-compact bg-surface-badge px-1.5 py-0.5 text-xs text-gray-600 dark:text-dark-200"
                     >
                       {{ chip.label }}: {{ chip.value }}
                     </span>
@@ -900,9 +900,9 @@ function statusClass(status: string): string {
     running: 'bg-primary-500/10 text-primary-700 dark:bg-primary-500/15 dark:text-primary-400',
     succeeded: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300',
     failed: 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300',
-    canceled: 'bg-surface-strong text-gray-600 dark:text-dark-300',
+    canceled: 'bg-surface-badge text-gray-600 dark:text-dark-300',
   }
-  return map[status] || 'bg-surface-strong text-gray-600 dark:text-dark-300'
+  return map[status] || 'bg-surface-badge text-gray-600 dark:text-dark-300'
 }
 
 // formatInstantDisplay formats a server RFC3339 timestamp in selectedTimezone for task

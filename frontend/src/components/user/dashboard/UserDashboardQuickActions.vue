@@ -14,7 +14,7 @@
         class="group flex w-full items-center gap-3 rounded-control bg-surface-subtle p-3 text-left transition duration-normal hover:bg-surface-hover"
       >
         <div
-          class="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-control bg-surface-strong text-gray-600 transition-transform group-hover:scale-105 dark:text-dark-300"
+          class="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-control bg-surface-badge text-gray-600 transition-transform group-hover:scale-105 dark:text-dark-300"
         >
           <Icon name="key" size="md" />
         </div>

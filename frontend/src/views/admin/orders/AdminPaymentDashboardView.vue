@@ -240,7 +240,7 @@ function methodColor(type: string): string {
 // neutral style.
 function rankClass(idx: number): string {
   if (idx === 0) return 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400'
-  if (idx === 1) return 'bg-surface-strong text-gray-600 dark:text-gray-300'
+  if (idx === 1) return 'bg-surface-badge text-gray-600 dark:text-gray-300'
   if (idx === 2) return 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400'
   return 'bg-surface-subtle text-gray-500 dark:text-gray-400'
 }

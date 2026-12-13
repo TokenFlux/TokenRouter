@@ -22,7 +22,7 @@
         <div
           :class="[
             'rounded-control p-1.5',
-            provider.enabled && enabled ? 'bg-green-100 dark:bg-green-900/30' : 'bg-surface-strong',
+            provider.enabled && enabled ? 'bg-green-100 dark:bg-green-900/30' : 'bg-surface-badge',
           ]"
         >
           <Icon
@@ -53,7 +53,7 @@
               updating ? 'cursor-wait opacity-60' : '',
               isSelected(pt.value)
                 ? 'border-black/30 bg-surface text-gray-900 dark:border-dark-400 dark:bg-surface-subtle dark:text-white'
-                : 'border-transparent bg-surface-strong text-gray-400 dark:text-gray-500',
+                : 'border-transparent bg-surface-badge text-gray-400 dark:text-gray-500',
             ]"
           >
             {{ pt.label }}

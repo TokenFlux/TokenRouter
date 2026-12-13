@@ -1772,7 +1772,7 @@ const getRequestTypeBadgeClass = (row: AdminUsageLog): string => {
     return 'bg-violet-100 text-violet-800 dark:bg-violet-900 dark:text-violet-200'
   if (requestType === 'stream')
     return 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200'
-  if (requestType === 'sync') return 'bg-surface-strong text-gray-800 dark:text-dark-100'
+  if (requestType === 'sync') return 'bg-surface-badge text-gray-800 dark:text-dark-100'
   return 'bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200'
 }
 

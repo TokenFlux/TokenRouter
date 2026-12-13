@@ -190,7 +190,7 @@ const limitOptions = [
 // rank positions.
 const RANK_BADGE_CLASSES = [
   'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-400',
-  'bg-surface-strong text-gray-600 dark:text-gray-300',
+  'bg-surface-badge text-gray-600 dark:text-gray-300',
   'bg-orange-100 text-orange-700 dark:bg-orange-500/20 dark:text-orange-400',
 ]
 

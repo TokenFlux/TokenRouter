@@ -182,7 +182,7 @@
                 :class="[
                   'badge',
                   value.startsWith('socks5')
-                    ? 'border border-black/8 bg-surface-strong text-gray-800 dark:border-dark-600 dark:text-dark-100'
+                    ? 'border border-black/8 bg-surface-badge text-gray-800 dark:border-dark-600 dark:text-dark-100'
                     : 'badge-gray',
                 ]"
               >
@@ -285,7 +285,7 @@
               </button>
               <span
                 v-else
-                class="inline-flex items-center rounded-compact bg-surface-strong px-2 py-0.5 text-xs font-medium text-gray-800 dark:text-gray-300"
+                class="inline-flex items-center rounded-compact bg-surface-badge px-2 py-0.5 text-xs font-medium text-gray-800 dark:text-gray-300"
               >
                 {{ t('admin.groups.providersCount', { count: 0 }) }}
               </span>

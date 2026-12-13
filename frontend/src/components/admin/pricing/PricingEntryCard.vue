@@ -57,7 +57,7 @@
               entry.price_multiplier !== undefined &&
               entry.price_multiplier !== ''
             "
-            class="flex-shrink-0 rounded-compact bg-surface-strong px-2 py-0.5 text-xs font-medium text-gray-600 dark:text-gray-300"
+            class="flex-shrink-0 rounded-compact bg-surface-badge px-2 py-0.5 text-xs font-medium text-gray-600 dark:text-gray-300"
           >
             {{ entry.price_multiplier }}x
           </span>

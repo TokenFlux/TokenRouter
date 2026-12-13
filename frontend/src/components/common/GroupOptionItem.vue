@@ -186,7 +186,7 @@ const ratePillClass = computed(() => {
    * Groups with no configured display brand use a neutral multiplier pill, leaving
    * amber available to identify the separate peak schedule badge.
    */
-  return 'bg-surface-strong text-gray-700 dark:text-gray-200'
+  return 'bg-surface-badge text-gray-700 dark:text-gray-200'
 })
 </script>
 

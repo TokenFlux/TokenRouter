@@ -140,7 +140,7 @@ const tierBadgeClass = computed(() => {
   const tier = (creds?.tier_id || '').toString().trim().toLowerCase()
   if (tier === 'aistudio_paid')
     return 'bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-300'
-  if (tier === 'aistudio_free') return 'bg-surface-strong text-gray-600 dark:text-dark-200'
+  if (tier === 'aistudio_free') return 'bg-surface-badge text-gray-600 dark:text-dark-200'
   return 'bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-300'
 })
 

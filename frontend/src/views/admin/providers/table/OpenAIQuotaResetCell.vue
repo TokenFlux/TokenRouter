@@ -22,7 +22,7 @@
     <div v-if="primaryResetCreditExpiry" class="space-y-1">
       <div class="flex flex-wrap items-center gap-1">
         <span
-          class="inline-flex max-w-full items-center rounded-compact bg-surface-strong px-1.5 py-0.5 text-xs leading-4 text-gray-600 tabular-nums dark:text-gray-300"
+          class="inline-flex max-w-full items-center rounded-compact bg-surface-badge px-1.5 py-0.5 text-xs leading-4 text-gray-600 tabular-nums dark:text-gray-300"
           :title="
             t('admin.providers.openaiQuotaReset.expiresAtFull', {
               time: formatResetCreditExpiry(primaryResetCreditExpiry, 'full'),

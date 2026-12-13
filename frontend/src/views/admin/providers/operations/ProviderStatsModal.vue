@@ -29,7 +29,7 @@
             'rounded-full px-2.5 py-1 text-xs font-semibold',
             provider.status === 'active'
               ? 'bg-green-100 text-green-700 dark:bg-green-500/20 dark:text-green-400'
-              : 'bg-surface-strong text-gray-600 dark:text-dark-300',
+              : 'bg-surface-badge text-gray-600 dark:text-dark-300',
           ]"
         >
           {{ provider.status }}

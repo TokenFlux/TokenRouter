@@ -51,7 +51,7 @@
               @click="selectVariable(item.token)"
             >
               <code
-                class="shrink-0 rounded-compact bg-surface-strong px-1.5 py-0.5 font-mono text-gray-800 dark:text-dark-100"
+                class="shrink-0 rounded-compact bg-surface-badge px-1.5 py-0.5 font-mono text-gray-800 dark:text-dark-100"
                 >{{ item.token }}</code
               >
               <span class="truncate text-gray-500 dark:text-dark-400">{{
