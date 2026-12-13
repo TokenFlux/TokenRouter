@@ -1,6 +1,6 @@
 ---
 name: code-comments
-description: "Write English comments when writing, modifying, or reviewing handwritten code, including initially uncommented code. Require coverage and lengths by explanatory role; explain behavior and design choices from verified facts, and review the whole file for clarity."
+description: "Maintain English comments and docstrings. Use only when about to write or edit handwritten code or its comments, including previously uncommented code, or when the user explicitly requests a comment audit. Skip code browsing, Q&A, diagnosis, design discussions, and general code review."
 ---
 
 # Code Comments
@@ -124,6 +124,6 @@ Read or reuse [examples.md](references/examples.md) for tier choices and final r
 2. Enumerate required items, including currently uncommented ones; assign roles and verify coverage, placement, words, sentences, and paragraphs. Count shared field rules once.
 3. Verify facts and exceptions against implementation and consumers. Identify each local explanation's added fact and each repeated passage's distinct purpose. Recheck unclear guarantees with the evidence/probe rules above.
 4. Check that paragraphs advance their question and compact definitions stay compact. Each file overview must begin with its actual filename and state its responsibility before background; reject vague summaries and declaration inventories. Consistent filename-led grammar is expected. Similar lengths are a signal to inspect padding, not a reason to vary accurate wording; synonym cycling does not improve explanations.
-5. Fix stale comments and inspect placement after formatting. Any missing, short, misplaced, unsupported, or inaccurate required explanation leaves validation incomplete. Fix within scope; report remaining items and reasons. Read-only reviews report without editing.
+5. Fix stale comments and inspect placement after formatting. Any missing, short, misplaced, unsupported, or inaccurate required explanation leaves validation incomplete. Fix within scope; report remaining items and reasons. For a read-only comment audit, report findings without editing.
 
 Lead reports with readability and material gaps, grouping minor presentation issues. Package tests and formatting do not establish comment quality. Keep comment-only work scoped to comments; prose changes need documentation checks, not unrelated test suites. Use [evaluation.md](references/evaluation.md) only when comparing revisions of this skill.
