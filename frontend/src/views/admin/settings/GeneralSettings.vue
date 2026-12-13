@@ -56,18 +56,21 @@
               id="usage-ranking-show-total-tokens"
               v-model="form.usage_ranking_show_total_tokens"
               :label="t('admin.settings.usageRanking.totalTokens')"
+              :hint="t('admin.settings.usageRanking.totalTokensHint')"
               :disabled="form.usage_ranking_sort_by === 'total_tokens'"
             />
             <SettingToggleRow
               id="usage-ranking-show-requests"
               v-model="form.usage_ranking_show_requests"
               :label="t('admin.settings.usageRanking.requests')"
+              :hint="t('admin.settings.usageRanking.requestsHint')"
               :disabled="form.usage_ranking_sort_by === 'requests'"
             />
             <SettingToggleRow
               id="usage-ranking-show-actual-cost"
               v-model="form.usage_ranking_show_actual_cost"
               :label="t('admin.settings.usageRanking.actualCost')"
+              :hint="t('admin.settings.usageRanking.actualCostHint')"
               :disabled="form.usage_ranking_sort_by === 'actual_cost'"
             />
           </SettingsSection>
@@ -284,13 +287,22 @@
           v-model="form.default_locale"
           :options="availableLocales.map((item) => ({ value: item.code, label: item.name }))"
         />
+        <p class="input-hint">{{ t('admin.settings.site.defaultLanguageHint') }}</p>
       </div>
-      <div v-for="key in ['site_name', 'site_title', 'site_subtitle']" :key="key">
+      <div
+        v-for="(hint, key) in {
+          site_name: t('admin.settings.site.siteNameHint'),
+          site_title: t('admin.settings.site.siteTitleHint'),
+          site_subtitle: t('admin.settings.site.siteSubtitleHint'),
+        }"
+        :key="key"
+      >
         <LocalizedEditor
           :label="t(`localization.fields.${key}`)"
           v-model="form.site_texts[key]"
           :default-source-locale="getLocale()"
         />
+        <p class="input-hint">{{ hint }}</p>
       </div>
       <div>
         <p class="input-label">{{ t('admin.settings.site.siteLogo') }}</p>
@@ -428,11 +440,15 @@
               </label>
               <input
                 :id="`custom-endpoint-${epIndex}-url`"
+                :aria-describedby="`custom-endpoint-${epIndex}-url-hint`"
                 v-model="ep.endpoint"
                 type="url"
                 class="input font-mono text-sm"
                 :placeholder="t('admin.settings.site.customEndpoints.endpointUrlPlaceholder')"
               />
+              <p :id="`custom-endpoint-${epIndex}-url-hint`" class="input-hint">{{
+                t('admin.settings.site.customEndpoints.endpointUrlHint')
+              }}</p>
             </div>
           </div>
         </template>
@@ -588,9 +604,13 @@
               </label>
               <Select
                 :id="`custom-menu-${menuIndex}-visibility`"
+                :aria-describedby="`custom-menu-${menuIndex}-visibility-hint`"
                 v-model="item.visibility"
                 :options="customMenuVisibilityOptions"
               />
+              <p :id="`custom-menu-${menuIndex}-visibility-hint`" class="input-hint">{{
+                t('admin.settings.customMenu.visibilityHint')
+              }}</p>
             </div>
             <div class="sm:col-span-2">
               <p class="input-label">{{ t('admin.settings.customMenu.iconSvg') }}</p>
@@ -600,6 +620,7 @@
                 mode="svg"
                 size="sm"
                 :upload-label="t('admin.settings.customMenu.uploadSvg')"
+                :hint="t('admin.settings.customMenu.iconSvgHint')"
                 :remove-label="t('admin.settings.customMenu.removeSvg')"
                 @update:model-value="(v: string) => (item.icon_svg = v)"
               />
@@ -759,6 +780,7 @@
           :default-source-locale="getLocale()"
           :rows="2"
         />
+        <p class="input-hint">{{ t('admin.settings.homeFooter.extraTextHint') }}</p>
       </div>
     </SettingsSection>
   </SettingsCard>

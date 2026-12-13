@@ -47,10 +47,14 @@
               }}</label>
               <input
                 id="backup-s3-endpoint"
+                aria-describedby="backup-s3-endpoint-hint"
                 v-model="s3Form.endpoint"
                 class="input font-mono text-sm"
                 placeholder="https://<account_id>.r2.cloudflarestorage.com"
               />
+              <p id="backup-s3-endpoint-hint" class="input-hint">{{
+                t('admin.backup.s3.endpointHint')
+              }}</p>
             </div>
             <div>
               <label for="backup-s3-region" class="input-label">{{
@@ -58,16 +62,28 @@
               }}</label>
               <input
                 id="backup-s3-region"
+                aria-describedby="backup-s3-region-hint"
                 v-model="s3Form.region"
                 class="input"
                 placeholder="auto"
               />
+              <p id="backup-s3-region-hint" class="input-hint">{{
+                t('admin.backup.s3.regionHint')
+              }}</p>
             </div>
             <div>
               <label for="backup-s3-bucket" class="input-label">{{
                 t('admin.backup.s3.bucket')
               }}</label>
-              <input id="backup-s3-bucket" v-model="s3Form.bucket" class="input" />
+              <input
+                id="backup-s3-bucket"
+                aria-describedby="backup-s3-bucket-hint"
+                v-model="s3Form.bucket"
+                class="input"
+              />
+              <p id="backup-s3-bucket-hint" class="input-hint">{{
+                t('admin.backup.s3.bucketHint')
+              }}</p>
             </div>
             <div>
               <label for="backup-s3-prefix" class="input-label">{{
@@ -75,10 +91,14 @@
               }}</label>
               <input
                 id="backup-s3-prefix"
+                aria-describedby="backup-s3-prefix-hint"
                 v-model="s3Form.prefix"
                 class="input"
                 placeholder="backups/"
               />
+              <p id="backup-s3-prefix-hint" class="input-hint">{{
+                t('admin.backup.s3.prefixHint')
+              }}</p>
             </div>
             <div>
               <label for="backup-s3-access-key-id" class="input-label">{{
@@ -86,9 +106,13 @@
               }}</label>
               <input
                 id="backup-s3-access-key-id"
+                aria-describedby="backup-s3-access-key-id-hint"
                 v-model="s3Form.access_key_id"
                 class="input font-mono text-sm"
               />
+              <p id="backup-s3-access-key-id-hint" class="input-hint">{{
+                t('admin.backup.s3.accessKeyIdHint')
+              }}</p>
             </div>
             <div>
               <label for="backup-s3-secret-access-key" class="input-label">{{
@@ -96,17 +120,22 @@
               }}</label>
               <input
                 id="backup-s3-secret-access-key"
+                aria-describedby="backup-s3-secret-access-key-hint"
                 v-model="s3Form.secret_access_key"
                 type="password"
                 class="input font-mono text-sm"
                 :placeholder="s3SecretConfigured ? t('admin.backup.s3.secretConfigured') : ''"
               />
+              <p id="backup-s3-secret-access-key-hint" class="input-hint">{{
+                t('admin.backup.s3.secretAccessKeyHint')
+              }}</p>
             </div>
           </div>
           <SettingToggleRow
             id="backup-s3-force-path-style"
             v-model="s3Form.force_path_style"
             :label="t('admin.backup.s3.forcePathStyle')"
+            :hint="t('admin.backup.s3.forcePathStyleHint')"
           />
           <div>
             <p class="input-label">{{ t('admin.backup.s3.uploadMode') }}</p>
@@ -145,6 +174,7 @@
           id="backup-schedule-enabled"
           v-model="scheduleForm.enabled"
           :label="t('admin.backup.schedule.enabled')"
+          :hint="t('admin.backup.schedule.enabledHint')"
         />
         <Collapse :open="scheduleForm.enabled">
           <SettingsSubpanel>

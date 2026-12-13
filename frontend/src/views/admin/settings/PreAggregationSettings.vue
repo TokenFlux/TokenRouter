@@ -24,6 +24,7 @@
           :id="`${uid}-usage-enabled`"
           v-model="form.usage.enabled"
           :label="t('admin.settings.preAggregation.usage')"
+          :hint="t('admin.settings.preAggregation.usageHint')"
           :disabled="!state.availability.usage_available || saving"
         >
           <template v-if="!state.availability.usage_available" #hint>
@@ -37,9 +38,11 @@
           field
           :label-for="`${uid}-usage-interval`"
           :label="t('admin.settings.preAggregation.interval')"
+          :hint="t('admin.settings.preAggregation.intervalHint')"
         >
           <input
             :id="`${uid}-usage-interval`"
+            :aria-describedby="`${uid}-usage-interval-hint`"
             v-model.number="form.usage.interval_seconds"
             type="number"
             min="30"
@@ -89,6 +92,7 @@
           :id="`${uid}-ops-enabled`"
           v-model="form.ops.enabled"
           :label="t('admin.settings.preAggregation.ops')"
+          :hint="t('admin.settings.preAggregation.opsHint')"
           :disabled="!state.availability.ops_available || saving"
         >
           <template v-if="!state.availability.ops_available" #hint>
@@ -125,10 +129,12 @@
           field
           :label-for="`${uid}-backfill-days`"
           :label="t('admin.settings.preAggregation.backfillDays')"
+          :hint="backfillHint"
         >
           <div class="flex gap-2">
             <input
               :id="`${uid}-backfill-days`"
+              :aria-describedby="`${uid}-backfill-days-hint`"
               v-model.number="backfillDays"
               type="number"
               min="1"
@@ -139,6 +145,7 @@
             <button
               type="button"
               class="btn btn-secondary shrink-0"
+              :aria-describedby="`${uid}-backfill-days-hint`"
               :disabled="backfilling || !canBackfill"
               @click="startBackfill"
             >
@@ -265,6 +272,22 @@ const canBackfill = computed(() =>
   Boolean(state.value?.availability.manual_backfill_available && form.usage.enabled),
 )
 
+// The server checks the saved switch on submission, so a newly enabled
+// draft still needs the save reminder before the administrator starts a job.
+const backfillHint = computed(() => {
+  const current = state.value
+  if (!current?.availability.manual_backfill_available) {
+    return t('admin.settings.preAggregation.backfillUnavailable')
+  }
+  if (!form.usage.enabled || !current.settings.usage.enabled) {
+    return t('admin.settings.preAggregation.backfillRequiresUsage')
+  }
+  return t('admin.settings.preAggregation.backfillDaysHint', {
+    maxDays: current.availability.manual_backfill_max_days,
+  })
+})
+
+// The coverage range needs both boundaries from the same server observation to be meaningful.
 const usageCoverage = computed(() => {
   const status = state.value?.usage_status
   if (!status?.coverage_start || !status.live_watermark) {

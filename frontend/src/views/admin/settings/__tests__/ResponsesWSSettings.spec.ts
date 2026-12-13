@@ -1,6 +1,9 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ResponsesWSSettings from '../ResponsesWSSettings.vue'
+import { responsesWsKeys } from '../responsesWsFields'
+import en from '@/i18n/locales/en/admin/settings'
+import zh from '@/i18n/locales/zh/admin/settings'
 import {
   createSettingsSaveRegistry,
   settingsSaveRegistryKey,
@@ -8,7 +11,7 @@ import {
 
 /**
  * ResponsesWSSettings.spec.ts mounts the WebSocket editor with the page save
- * registry to check override patches, default restoration, and failed writes.
+ * registry to check field descriptions, override patches, default restoration, and failed writes.
  * Assertions inspect submitted API payloads and dirty state together so the
  * tests protect what the shared save action observes.
  */
@@ -59,6 +62,25 @@ beforeEach(() => {
 })
 
 describe('Responses WS online settings', () => {
+  // The editor resolves a hint from each parameter key, including collapsed fields.
+  // Both catalogs must have text and the rendered numeric inputs must reference it.
+  it('provides localized descriptions for every WebSocket parameter', async () => {
+    for (const catalog of [en, zh]) {
+      for (const key of responsesWsKeys) {
+        expect(catalog.settings.responsesWS.hints[key]).toMatch(/\S/)
+      }
+    }
+
+    const { wrapper } = await setup()
+    const inputs = wrapper.findAll('input[type="number"]')
+    expect(inputs.length).toBeGreaterThan(0)
+    for (const input of inputs) {
+      const key = input.attributes('id').replace('responses-ws-input-', '')
+      const hint = wrapper.get(`#${input.attributes('aria-describedby')}`)
+      expect(hint.text()).toBe(`admin.settings.responsesWS.hints.${key}`)
+    }
+  })
+
   // An administrator changes a byte-limit input displayed in MiB after initial hydration.
   // Saving submits the converted field alone and marks the refreshed editor clean.
   it('submits only edited fields and converts MiB to bytes', async () => {

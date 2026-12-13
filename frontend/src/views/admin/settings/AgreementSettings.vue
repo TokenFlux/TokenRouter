@@ -105,12 +105,16 @@
                   </span>
                   <input
                     :id="`login-agreement-${index}-slug`"
+                    :aria-describedby="`login-agreement-${index}-slug-hint`"
                     v-model="doc.id"
                     type="text"
                     class="min-w-0 flex-1 border-0 bg-transparent px-3 text-sm text-ink outline-none placeholder:text-ink-muted focus:ring-0"
                     placeholder="usage-policy"
                   />
                 </div>
+                <p :id="`login-agreement-${index}-slug-hint`" class="input-hint">{{
+                  t('admin.settings.loginAgreement.documentSlugHint')
+                }}</p>
               </div>
             </div>
             <!--

@@ -174,6 +174,7 @@
           id="advanced-scheduler-sticky-escape-enabled"
           v-model="form.advanced_scheduler_sticky_escape_enabled"
           :label="t('admin.settings.scheduling.stickyEscapeEnabled')"
+          :hint="t('admin.settings.scheduling.stickyEscapeEnabledHint')"
         />
         <Collapse :open="form.advanced_scheduler_sticky_escape_enabled">
           <SettingsSubpanel>
@@ -373,12 +374,16 @@
             </label>
             <input
               :id="`advanced-scheduler-weight-${field.key}`"
+              :aria-describedby="`advanced-scheduler-weight-${field.key}-hint`"
               v-model="form[field.key]"
               class="input"
               inputmode="decimal"
               :placeholder="field.placeholder"
               type="text"
             />
+            <p :id="`advanced-scheduler-weight-${field.key}-hint`" class="input-hint">{{
+              field.hint
+            }}</p>
           </div>
         </div>
       </SettingsSection>
@@ -402,9 +407,11 @@
         field
         label-for="openai-quota-auto-pause-5h"
         :label="t('admin.settings.openaiQuotaAutoPause.default5h')"
+        :hint="t('admin.settings.openaiQuotaAutoPause.thresholdHint')"
       >
         <input
           id="openai-quota-auto-pause-5h"
+          aria-describedby="openai-quota-auto-pause-5h-hint"
           v-model.number="openAIQuotaAutoPause5hPercent"
           type="number"
           min="0"
@@ -423,6 +430,7 @@
       >
         <input
           id="openai-quota-auto-pause-7d"
+          aria-describedby="openai-quota-auto-pause-7d-hint"
           v-model.number="openAIQuotaAutoPause7dPercent"
           type="number"
           min="0"
@@ -677,11 +685,15 @@
                 </label>
                 <textarea
                   :id="`prompt-replacement-pattern-${ruleIndex}`"
+                  :aria-describedby="`prompt-replacement-pattern-${ruleIndex}-hint`"
                   v-model="rule.pattern"
                   rows="3"
                   class="input font-mono text-xs"
                   :placeholder="t('admin.settings.userPromptReplacement.patternPlaceholder')"
                 />
+                <p :id="`prompt-replacement-pattern-${ruleIndex}-hint`" class="input-hint">{{
+                  t('admin.settings.userPromptReplacement.patternHint')
+                }}</p>
               </div>
               <div>
                 <label :for="`prompt-replacement-group-${ruleIndex}`" class="input-label">
@@ -689,12 +701,16 @@
                 </label>
                 <input
                   :id="`prompt-replacement-group-${ruleIndex}`"
+                  :aria-describedby="`prompt-replacement-group-${ruleIndex}-hint`"
                   v-model.number="rule.target_group"
                   type="number"
                   min="0"
                   step="1"
                   class="input"
                 />
+                <p :id="`prompt-replacement-group-${ruleIndex}-hint`" class="input-hint">{{
+                  t('admin.settings.userPromptReplacement.targetGroupHint')
+                }}</p>
               </div>
               <div>
                 <label :for="`prompt-replacement-type-${ruleIndex}`" class="input-label">
@@ -702,9 +718,13 @@
                 </label>
                 <Select
                   :id="`prompt-replacement-type-${ruleIndex}`"
+                  :aria-describedby="`prompt-replacement-type-${ruleIndex}-hint`"
                   v-model="rule.replacement_type"
                   :options="userPromptReplacementTypeOptions"
                 />
+                <p :id="`prompt-replacement-type-${ruleIndex}-hint`" class="input-hint">{{
+                  t('admin.settings.userPromptReplacement.replacementTypeHint')
+                }}</p>
               </div>
             </div>
             <div class="grid gap-4 md:grid-cols-3">
@@ -714,11 +734,15 @@
                 </label>
                 <input
                   :id="`prompt-replacement-static-${ruleIndex}`"
+                  :aria-describedby="`prompt-replacement-static-${ruleIndex}-hint`"
                   v-model="rule.static_text"
                   type="text"
                   class="input"
                   :placeholder="t('admin.settings.userPromptReplacement.staticTextPlaceholder')"
                 />
+                <p :id="`prompt-replacement-static-${ruleIndex}-hint`" class="input-hint">{{
+                  t('admin.settings.userPromptReplacement.staticTextHint')
+                }}</p>
               </div>
               <div v-if="rule.replacement_type !== 'static'">
                 <label :for="`prompt-replacement-timezone-${ruleIndex}`" class="input-label">
@@ -726,12 +750,16 @@
                 </label>
                 <Select
                   :id="`prompt-replacement-timezone-${ruleIndex}`"
+                  :aria-describedby="`prompt-replacement-timezone-${ruleIndex}-hint`"
                   v-model="rule.timezone"
                   :options="userPromptReplacementTimezoneOptions"
                   searchable
                   creatable
                   :creatable-prefix="t('admin.settings.userPromptReplacement.useTimezone')"
                 />
+                <p :id="`prompt-replacement-timezone-${ruleIndex}-hint`" class="input-hint">{{
+                  t('admin.settings.userPromptReplacement.timezoneHint')
+                }}</p>
               </div>
               <div v-if="rule.replacement_type === 'current_time'">
                 <label :for="`prompt-replacement-format-${ruleIndex}`" class="input-label">
@@ -739,11 +767,15 @@
                 </label>
                 <input
                   :id="`prompt-replacement-format-${ruleIndex}`"
+                  :aria-describedby="`prompt-replacement-format-${ruleIndex}-hint`"
                   v-model="rule.time_format"
                   type="text"
                   class="input font-mono text-sm"
                   placeholder="2006-01-02"
                 />
+                <p :id="`prompt-replacement-format-${ruleIndex}-hint`" class="input-hint">{{
+                  t('admin.settings.userPromptReplacement.timeFormatHint')
+                }}</p>
               </div>
             </div>
           </div>

@@ -73,6 +73,7 @@
                   <div class="relative">
                     <input
                       :id="`web-search-api-key-${pIdx}`"
+                      :aria-describedby="`web-search-api-key-${pIdx}-hint`"
                       v-model="provider.api_key"
                       :type="apiKeyVisible[pIdx] ? 'text' : 'password'"
                       class="input"
@@ -112,6 +113,9 @@
                       </button>
                     </div>
                   </div>
+                  <p :id="`web-search-api-key-${pIdx}-hint`" class="input-hint">{{
+                    t('admin.settings.webSearchEmulation.apiKeyHint')
+                  }}</p>
                 </div>
                 <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
@@ -189,20 +193,23 @@
                     {{ t('admin.settings.webSearchEmulation.resetUsage') }}
                   </button>
                 </div>
-                <div class="flex items-end gap-3">
-                  <div class="min-w-0 flex-1">
-                    <p class="input-label">
-                      {{ t('admin.settings.webSearchEmulation.proxy') }}
-                    </p>
-                    <ProxySelector v-model="provider.proxy_id" :proxies="webSearchProxies" />
+                <div>
+                  <div class="flex items-end gap-3">
+                    <div class="min-w-0 flex-1">
+                      <p class="input-label">
+                        {{ t('admin.settings.webSearchEmulation.proxy') }}
+                      </p>
+                      <ProxySelector v-model="provider.proxy_id" :proxies="webSearchProxies" />
+                    </div>
+                    <button
+                      type="button"
+                      class="btn btn-secondary btn-sm h-9 whitespace-nowrap"
+                      @click="openTestDialog()"
+                    >
+                      {{ t('admin.settings.webSearchEmulation.test') }}
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    class="btn btn-secondary btn-sm h-9 whitespace-nowrap"
-                    @click="openTestDialog()"
-                  >
-                    {{ t('admin.settings.webSearchEmulation.test') }}
-                  </button>
+                  <p class="input-hint">{{ t('admin.settings.webSearchEmulation.proxyHint') }}</p>
                 </div>
               </div>
             </Collapse>

@@ -1,5 +1,5 @@
 // overview.ts supplies English labels for administrator dashboards, users, and
-// groups. These namespaces cover activity summaries, account changes, group
+// groups. These namespaces cover activity summaries, backup settings, group
 // permissions, and form validation so related administration pages resolve their
 // labels through the assembled administrator catalog.
 
@@ -138,13 +138,22 @@ export default {
       descriptionSuffix: ')',
       enabled: 'Enable S3 Storage',
       endpoint: 'Endpoint',
+      endpointHint: 'Enter the S3 API endpoint. Specify the bucket name separately below.',
       region: 'Region',
+      regionHint: 'Enter the bucket region. Leave blank to use auto.',
       bucket: 'Bucket',
+      bucketHint: 'Enter the name of an existing bucket for backups.',
       prefix: 'Key Prefix',
+      prefixHint: 'Use a common prefix such as backups/ to group backup files.',
       accessKeyId: 'Access Key ID',
+      accessKeyIdHint: 'Use an access key ID with access to this bucket.',
       secretAccessKey: 'Secret Access Key',
+      secretAccessKeyHint:
+        'Use the secret paired with the access key ID. Leave blank to keep the saved secret.',
       secretConfigured: 'Already configured, leave empty to keep',
       forcePathStyle: 'Force Path Style',
+      forcePathStyleHint:
+        'Put the bucket name in the URL path. Enable this if the storage service cannot use bucket names as subdomains.',
       uploadMode: 'Backup Upload Mode',
       uploadModeMultipart: 'Low-memory Multipart',
       uploadModeSpooled: 'Compatibility Spool',
@@ -159,6 +168,8 @@ export default {
       title: 'Scheduled Backup',
       description: 'Configure automatic scheduled backups',
       enabled: 'Enable Scheduled Backup',
+      enabledHint:
+        'Back up the selected data on the schedule below. You can still create manual backups when this is off.',
       cronExpr: 'Cron Expression',
       cronHint: 'e.g. "0 2 * * *" means every day at 2:00 AM',
       retainDays: 'Backup Expire Days',
@@ -168,7 +179,8 @@ export default {
     },
     operations: {
       title: 'Backup Records',
-      description: 'Create manual backups and manage existing backup records',
+      description:
+        'Expiration applies to the manual backup you create here. Enter 0 for no expiration date.',
       createBackup: 'Create Backup',
       backing: 'Backing up...',
       backupCreated: 'Backup created successfully',

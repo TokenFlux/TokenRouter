@@ -34,16 +34,19 @@
             <label for="smtp-host" class="input-label">{{ t('admin.settings.smtp.host') }}</label>
             <input
               id="smtp-host"
+              aria-describedby="smtp-host-hint"
               v-model="form.smtp_host"
               type="text"
               class="input"
               :placeholder="t('admin.settings.smtp.hostPlaceholder')"
             />
+            <p id="smtp-host-hint" class="input-hint">{{ t('admin.settings.smtp.hostHint') }}</p>
           </div>
           <div>
             <label for="smtp-port" class="input-label">{{ t('admin.settings.smtp.port') }}</label>
             <input
               id="smtp-port"
+              aria-describedby="smtp-port-hint"
               v-model.number="form.smtp_port"
               type="number"
               min="1"
@@ -51,6 +54,7 @@
               class="input"
               :placeholder="t('admin.settings.smtp.portPlaceholder')"
             />
+            <p id="smtp-port-hint" class="input-hint">{{ t('admin.settings.smtp.portHint') }}</p>
           </div>
           <div>
             <label for="smtp-username" class="input-label">{{
@@ -58,11 +62,15 @@
             }}</label>
             <input
               id="smtp-username"
+              aria-describedby="smtp-username-hint"
               v-model="form.smtp_username"
               type="text"
               class="input"
               :placeholder="t('admin.settings.smtp.usernamePlaceholder')"
             />
+            <p id="smtp-username-hint" class="input-hint">{{
+              t('admin.settings.smtp.usernameHint')
+            }}</p>
           </div>
           <div>
             <label for="smtp-password" class="input-label">{{
@@ -98,11 +106,15 @@
             }}</label>
             <input
               id="smtp-from-email"
+              aria-describedby="smtp-from-email-hint"
               v-model="form.smtp_from_email"
               type="email"
               class="input"
               :placeholder="t('admin.settings.smtp.fromEmailPlaceholder')"
             />
+            <p id="smtp-from-email-hint" class="input-hint">{{
+              t('admin.settings.smtp.fromEmailHint')
+            }}</p>
           </div>
           <div>
             <LocalizedEditor
@@ -111,6 +123,7 @@
               v-model="form.localized_settings.smtp_from_name"
               :default-source-locale="getLocale()"
             />
+            <p class="input-hint">{{ t('admin.settings.smtp.fromNameHint') }}</p>
           </div>
         </div>
         <SettingToggleRow
@@ -136,6 +149,7 @@
           <div class="flex gap-2">
             <input
               id="test-email-address"
+              aria-describedby="test-email-address-hint"
               v-model="testEmailAddress"
               type="email"
               class="input"
@@ -161,6 +175,9 @@
               }}
             </button>
           </div>
+          <p id="test-email-address-hint" class="input-hint">{{
+            t('admin.settings.testEmail.recipientEmailHint')
+          }}</p>
         </div>
       </SettingsSection>
     </SettingsCard>
@@ -193,6 +210,7 @@
         id="balance-low-notify-enabled"
         v-model="form.balance_low_notify_enabled"
         :label="t('admin.settings.balanceNotify.enabled')"
+        :hint="t('admin.settings.balanceNotify.enabledHint')"
       />
       <Collapse :open="form.balance_low_notify_enabled" unmount-on-hide>
         <SettingsSubpanel>
@@ -243,6 +261,7 @@
         id="provider-quota-notify-enabled"
         v-model="form.provider_quota_notify_enabled"
         :label="t('admin.settings.quotaNotify.enabled')"
+        :hint="t('admin.settings.quotaNotify.enabledHint')"
       />
       <Collapse :open="form.provider_quota_notify_enabled" unmount-on-hide>
         <SettingsSubpanel>

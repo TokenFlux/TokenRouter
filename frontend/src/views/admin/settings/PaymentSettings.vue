@@ -34,6 +34,7 @@
               v-model="form.localized_settings.payment_product_name_prefix"
               :default-source-locale="getLocale()"
             />
+            <p class="input-hint">{{ t('admin.settings.payment.productNamePrefixHint') }}</p>
           </div>
           <div>
             <LocalizedEditor
@@ -42,6 +43,7 @@
               v-model="form.localized_settings.payment_product_name_suffix"
               :default-source-locale="getLocale()"
             />
+            <p class="input-hint">{{ t('admin.settings.payment.productNameSuffixHint') }}</p>
           </div>
           <div>
             <p class="input-label">{{ t('admin.settings.payment.preview') }}</p>
@@ -82,6 +84,7 @@
             </label>
             <input
               id="payment-min-amount"
+              aria-describedby="payment-min-amount-hint"
               :value="form.payment_min_amount || ''"
               type="number"
               :step="baseCurrencyAmountStep"
@@ -92,6 +95,9 @@
                 form.payment_min_amount = parseFloat(($event.target as HTMLInputElement).value) || 0
               "
             />
+            <p id="payment-min-amount-hint" class="input-hint">{{
+              t('admin.settings.payment.minAmountHint')
+            }}</p>
           </div>
           <div>
             <label for="payment-max-amount" class="input-label">
@@ -99,6 +105,7 @@
             </label>
             <input
               id="payment-max-amount"
+              aria-describedby="payment-max-amount-hint"
               :value="form.payment_max_amount || ''"
               type="number"
               :step="baseCurrencyAmountStep"
@@ -109,6 +116,9 @@
                 form.payment_max_amount = parseFloat(($event.target as HTMLInputElement).value) || 0
               "
             />
+            <p id="payment-max-amount-hint" class="input-hint">{{
+              t('admin.settings.payment.maxAmountHint')
+            }}</p>
           </div>
           <div>
             <label for="payment-daily-limit" class="input-label">
@@ -116,6 +126,7 @@
             </label>
             <input
               id="payment-daily-limit"
+              aria-describedby="payment-daily-limit-hint"
               :value="form.payment_daily_limit || ''"
               type="number"
               :step="baseCurrencyAmountStep"
@@ -127,6 +138,9 @@
                   parseFloat(($event.target as HTMLInputElement).value) || 0
               "
             />
+            <p id="payment-daily-limit-hint" class="input-hint">{{
+              t('admin.settings.payment.dailyLimitHint')
+            }}</p>
           </div>
           <div>
             <label for="payment-balance-recharge-multiplier" class="input-label">
@@ -587,6 +601,7 @@
                 />
               </template>
             </LocalizedEditor>
+            <p class="input-hint">{{ t('admin.settings.payment.helpImageHint') }}</p>
           </div>
           <div>
             <LocalizedEditor

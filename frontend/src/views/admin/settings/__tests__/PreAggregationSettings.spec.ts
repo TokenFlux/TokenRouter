@@ -10,8 +10,8 @@ import {
 /**
  * PreAggregationSettings.spec.ts exercises the aggregation card through mounted controls
  * and the settings save registry. API and toast replacements expose saved configuration,
- * dirty-state behavior during refresh, and backfill acceptance while the component uses
- * its normal reactive draft and lifecycle loading.
+ * dirty-state behavior during refresh, and backfill acceptance. The rendered descriptions
+ * distinguish deployment restrictions from changes that still need to be saved.
  */
 
 // Hoisted API and toast spies let mounted lifecycle requests and registered
@@ -63,7 +63,7 @@ vi.mock('@/stores', () => ({
 
 vi.mock('vue-i18n', () => ({
   useI18n: () => ({
-    t: (key: string) => key,
+    t: (key: string, params?: { maxDays: number }) => (params ? `${key} ${params.maxDays}` : key),
     locale: { value: 'zh-CN' },
   }),
 }))
@@ -88,6 +88,58 @@ describe('PreAggregationSettings', () => {
     })
     return { wrapper, saveRegistry }
   }
+
+  // Each switch and numeric input must reference its own visible explanation.
+  // A custom deployment limit must reach the backfill text alongside the input bound.
+  it('为预聚合控件关联说明并展示部署允许的回填天数', async () => {
+    const config = structuredClone(response)
+    config.availability.manual_backfill_max_days = 14
+    getSettings.mockResolvedValueOnce(config)
+    const { wrapper } = mountWithSaveRegistry()
+    await flushPromises()
+
+    const controls = wrapper.findAll('[role="switch"], input[type="number"]')
+    const hints = controls.map((control) => {
+      const id = control.attributes('aria-describedby')
+      return wrapper.get(`p.input-hint[id="${id}"]`).text()
+    })
+    expect(hints).toEqual([
+      'admin.settings.preAggregation.usageHint',
+      'admin.settings.preAggregation.intervalHint',
+      'admin.settings.preAggregation.opsHint',
+      'admin.settings.preAggregation.backfillDaysHint 14',
+    ])
+  })
+
+  // An administrator enables aggregation locally while the server still has it off.
+  // The reminder must remain until a successful save allows backfill on the server.
+  it('启用使用记录聚合后提示先保存再回填', async () => {
+    const config = structuredClone(response)
+    config.settings.usage.enabled = false
+    getSettings.mockResolvedValueOnce(config)
+    const { wrapper, saveRegistry } = mountWithSaveRegistry()
+    await flushPromises()
+
+    const hint = wrapper.get('[id$="-backfill-days-hint"]')
+    expect(hint.text()).toContain('backfillRequiresUsage')
+    await wrapper.get('[id$="-usage-enabled"]').trigger('click')
+    expect(hint.text()).toContain('backfillRequiresUsage')
+    await saveRegistry.saveDirty()
+    expect(hint.text()).toContain('backfillDaysHint')
+  })
+
+  // The deployment can forbid manual jobs even while periodic usage aggregation runs.
+  // A disabled backfill control must explain that deployment restriction.
+  it('部署未开放手动回填时显示禁用原因', async () => {
+    const config = structuredClone(response)
+    config.availability.manual_backfill_available = false
+    getSettings.mockResolvedValueOnce(config)
+    const { wrapper } = mountWithSaveRegistry()
+    await flushPromises()
+
+    expect(wrapper.get('[id$="-backfill-days"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[id$="-backfill-days-hint"]').text()).toContain('backfillUnavailable')
+  })
 
   /**
    * The mounted card loads server defaults before both switches and the interval are

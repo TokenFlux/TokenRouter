@@ -83,15 +83,33 @@ export default {
         min_idle_per_provider: 'Connections kept ready while idle.',
         max_idle_per_provider: '0 keeps no idle connections.',
         max_ingress_connections_per_api_key: '0 means unlimited.',
+        client_first_message_timeout_seconds:
+          'Close the connection if the client takes longer than this to send its first request.',
         ingress_inter_turn_idle_timeout_seconds: '0 means unlimited.',
+        client_read_limit_bytes: 'Reject larger client messages. Changes apply to new connections.',
         http_bridge_threshold_bytes:
           'Larger requests go to the upstream over HTTP. The group must allow this conversion.',
+        dial_timeout_seconds:
+          'Allow this long to open a new upstream connection and complete the handshake.',
+        read_timeout_seconds:
+          'Limit the wait for each upstream message. A full response can take longer.',
+        write_timeout_seconds: 'Limit how long the gateway can spend writing one message upstream.',
         dynamic_max_conns_by_provider_concurrency_enabled:
           "Each provider's limit is its concurrency times the matching factor, up to the per-provider maximum. Providers with unlimited concurrency use that maximum.",
+        oauth_max_conns_factor:
+          "Multiply the OAuth provider's concurrency by this factor to size its pool.",
+        apikey_max_conns_factor:
+          "Multiply the API key provider's concurrency by this factor to size its pool.",
         pool_target_utilization:
           'Between 0 and 1. The pool prepares requests ÷ target utilization connections, so lower values keep more spare connections.',
+        prewarm_cooldown_ms:
+          'Space out warmup attempts for the same provider to avoid bursts of new connections.',
         ingress_previous_response_recovery_enabled:
           'When the upstream cannot find the previous response, retry once without its ID. Requests that carry tool call output return the error.',
+        sticky_session_ttl_seconds:
+          'Remember the preferred provider for later requests in the same session.',
+        sticky_response_id_ttl_seconds:
+          'Keep the response ID linked to the provider so later requests can continue from that response.',
       },
     },
 
@@ -121,9 +139,15 @@ export default {
       title: 'Pre-aggregation',
       description: 'Manage usage and operations aggregation jobs and coverage status.',
       usage: 'Usage aggregation',
+      usageHint:
+        'Build hourly and daily usage summaries for faster reports. When off, queries use raw records. Billing is unaffected.',
       ops: 'Operations aggregation',
+      opsHint:
+        'Summarize traffic, errors and latency for faster historical queries. Live monitoring and alerts still use raw data.',
       enabled: 'Enable job',
       interval: 'Refresh interval (seconds)',
+      intervalHint:
+        'Set the usage update interval to 30–3600 seconds. Shorter intervals keep data fresher and increase database load.',
       coverage: 'Coverage',
       phase: 'Phase',
       lastSuccess: 'Last success',
@@ -136,6 +160,11 @@ export default {
       saveFailed: 'Failed to save pre-aggregation settings',
       backfill: 'Manual backfill',
       backfillDays: 'Recent days',
+      backfillRequiresUsage:
+        'Enable and save usage aggregation before backfilling historical usage.',
+      backfillUnavailable: 'Manual backfill of historical usage is disabled for this deployment.',
+      backfillDaysHint:
+        'Rebuild usage summaries in the background for up to the last {maxDays} days.',
       startBackfill: 'Start backfill',
       backfillAccepted: 'Backfill job accepted',
       backfillFailed: 'Failed to start backfill',
@@ -165,8 +194,12 @@ export default {
       fields: 'Visible Fields',
       fieldsHint: 'Hidden fields are also omitted from the user API response.',
       totalTokens: 'Total Tokens',
+      totalTokensHint:
+        'Show total tokens per user. Turning this off also hides input, output and cache details in the ranking API.',
       requests: 'Requests',
+      requestsHint: 'Show the request count attributed to each user in the selected period.',
       actualCost: 'Actual Cost',
+      actualCostHint: "Show each user's actual spending for the selected period.",
       sortOptions: {
         totalTokens: 'Total Tokens',
         requests: 'Requests',
@@ -371,6 +404,8 @@ export default {
       enable: 'Enable CAPTCHA',
       enableHint: 'Require human verification on login, registration and related flows',
       provider: 'Provider',
+      providerHint:
+        'Only one service can be active at a time. Configure the matching credentials when switching.',
       providerTurnstile: 'Cloudflare Turnstile',
       providerTencent: 'Tencent Captcha',
       providerAliyun: 'Aliyun Captcha 2.0',
@@ -398,6 +433,7 @@ export default {
       cloudCredentialsHint:
         'SecretId and SecretKey authorize server-side DescribeCaptchaResult requests.',
       appId: 'CaptchaAppId',
+      appIdHint: 'Enter the numeric ID of the CAPTCHA app that issued the AppSecretKey.',
       appSecretKey: 'AppSecretKey',
       cloudSecretId: 'Tencent Cloud SecretId',
       cloudSecretKey: 'Tencent Cloud SecretKey',
@@ -520,8 +556,10 @@ export default {
       enable: 'Enable OIDC Login',
       enableHint: 'Show OIDC login on the login/register pages',
       providerName: 'Provider Name',
+      providerNameHint: 'Show this name on the sign-in button so users can identify the provider.',
       providerNamePlaceholder: 'for example Keycloak',
       clientId: 'Client ID',
+      clientIdHint: 'Enter the client ID assigned to this site by the identity provider.',
       clientIdPlaceholder: 'OIDC client id',
       clientSecret: 'Client Secret',
       clientSecretPlaceholder: '********',
@@ -529,17 +567,26 @@ export default {
       clientSecretConfiguredPlaceholder: '********',
       clientSecretConfiguredHint: 'Secret configured. Leave empty to keep the current value.',
       issuerUrl: 'Issuer URL',
+      issuerUrlHint: 'Enter the issuer URL that matches the iss claim in ID tokens.',
       issuerUrlPlaceholder: 'https://id.example.com/realms/main',
       discoveryUrl: 'Discovery URL',
+      discoveryUrlHint:
+        'The gateway reads provider metadata here. Leave blank to derive the address from the issuer URL.',
       discoveryUrlPlaceholder: 'Optional, leave empty to auto-derive from issuer',
       authorizeUrl: 'Authorize URL',
+      authorizeUrlHint: 'Users sign in and grant access here. Leave blank for automatic discovery.',
       authorizeUrlPlaceholder: 'Optional, can be discovered automatically',
       tokenUrl: 'Token URL',
+      tokenUrlHint:
+        'The server exchanges the authorization code for tokens here. Leave blank for automatic discovery.',
       tokenUrlPlaceholder: 'Optional, can be discovered automatically',
       userinfoUrl: 'UserInfo URL',
-      userinfoUrlPlaceholder: 'Optional, can be discovered automatically',
+      userinfoUrlHint: 'The server uses the access token to fetch the user profile here.',
+      userinfoUrlPlaceholder: 'https://id.example.com/userinfo',
       jwksUrl: 'JWKS URL',
-      jwksUrlPlaceholder: 'Optional, required when strict ID token validation is enabled',
+      jwksUrlHint:
+        'Provide the public signing keys for ID token checks. Set this URL or make it available through discovery.',
+      jwksUrlPlaceholder: 'https://id.example.com/.well-known/jwks.json',
       scopes: 'Scopes',
       scopesPlaceholder: 'openid email profile',
       scopesHint: 'Must include openid',
@@ -552,17 +599,33 @@ export default {
       frontendRedirectUrlPlaceholder: '/auth/oidc/callback',
       frontendRedirectUrlHint: 'Frontend route used after backend callback',
       tokenAuthMethod: 'Token Auth Method',
+      tokenAuthMethodHint:
+        'Match the authentication method registered for this client at the token endpoint.',
       clockSkewSeconds: 'Clock Skew (seconds)',
+      clockSkewSecondsHint: 'Allow 0 to 600 seconds of clock drift when checking token timestamps.',
       allowedSigningAlgs: 'Allowed Signing Algs',
+      allowedSigningAlgsHint:
+        'Only accept ID tokens signed with these algorithms. Separate names with commas.',
       allowedSigningAlgsPlaceholder: 'RS256,ES256,PS256',
       usePkce: 'Use PKCE',
+      usePkceHint:
+        'Bind the authorization code to this sign-in attempt using S256. The identity provider must support PKCE.',
       validateIdToken: 'Validate ID Token',
+      validateIdTokenHint:
+        'Check the ID token signature, issuer, audience and expiry. Sign-in stops if validation fails.',
       requireEmailVerified: 'Require Email Verified',
+      requireEmailVerifiedHint:
+        'For sign-in with an unlinked OIDC identity, require the provider to confirm that the email is verified.',
       userinfoEmailPath: 'UserInfo Email Path',
+      userinfoEmailPathHint:
+        'Read email here first. Leave blank to check common fields such as email.',
       userinfoEmailPathPlaceholder: 'for example data.email',
       userinfoIdPath: 'UserInfo ID Path',
+      userinfoIdPathHint: 'Choose a stable, unique user ID. Leave blank to check sub first.',
       userinfoIdPathPlaceholder: 'for example data.id',
       userinfoUsernamePath: 'UserInfo Username Path',
+      userinfoUsernamePathHint:
+        'Set the username field path. Leave blank to check preferred_username first.',
       userinfoUsernamePathPlaceholder: 'for example data.username',
     },
     defaults: {
@@ -654,8 +717,10 @@ export default {
         'Providers with subscription capabilities receive a subscription-priority score; providers without that signal remain neutral.',
       stickyEscapeTitle: 'Sticky health escape',
       stickyEscapeDescription:
-        'When a bound provider exceeds the error-rate or TTFT threshold, this request may switch providers while preserving the original sticky binding.',
+        'Allow another provider to handle a request when the bound provider exceeds the error rate or time to first token threshold.',
       stickyEscapeEnabled: 'Enable forced sticky switching',
+      stickyEscapeEnabledHint:
+        'High latency only redirects the current request. After a switch due to errors, a successful replacement provider takes over the session.',
       stickyEscapeTTFT: 'TTFT switch threshold (ms)',
       stickyEscapeTTFTHint:
         "When the bound provider's recent smoothed time to first token exceeds this many milliseconds, this request may pick another provider. Latency samples that have not been refreshed for a long time are ignored. Leave blank to use the config or default value.",
@@ -676,15 +741,26 @@ export default {
         'Blank values use config or built-in defaults. Non-blank settings take precedence and apply to every advanced group.',
       defaultPlaceholder: 'config/default: {value}',
       topKLabel: 'Top-K',
+      topKHint: 'Sample by weight from the K highest-scoring candidates.',
       priorityWeight: 'Priority',
+      priorityWeightHint: 'Favor providers with lower priority numbers.',
       loadWeight: 'Load',
+      loadWeightHint: 'Favor providers using less of their concurrency.',
       queueWeight: 'Queue',
+      queueWeightHint: 'Favor shorter request queues.',
       errorRateWeight: 'Error rate',
+      errorRateWeightHint: 'Favor lower recent error rates.',
       ttftWeight: 'TTFT',
+      ttftWeightHint: 'Favor providers with a shorter time to first token.',
       resetWeight: 'Reset window',
+      resetWeightHint: 'Favor providers whose quota resets sooner.',
       quotaHeadroomWeight: 'Quota headroom',
+      quotaHeadroomWeightHint: 'Favor providers with more quota remaining.',
       previousResponseWeight: 'Previous response sticky',
+      previousResponseWeightHint:
+        'With sticky weighting, boost the provider that handled the previous response.',
       sessionStickyWeight: 'Session sticky',
+      sessionStickyWeightHint: 'With sticky weighting, boost the provider bound to this session.',
       advancedHelp: {
         trigger: 'View advanced scheduler scoring and selection',
         title: 'How advanced scheduling works',
@@ -795,18 +871,25 @@ export default {
       empty: 'No replacement rules configured',
       namePlaceholder: 'Rule name',
       pattern: 'Search Regex',
+      patternHint:
+        'Match user messages with a Go regular expression. Use parentheses to capture the text to replace.',
       patternPlaceholder:
         '(?s)(<environment_context\\b[^>]*>.*?<timezone>)([^<]*)(</timezone>.*?</environment_context>)',
       targetGroup: 'Target Group',
+      targetGroupHint: 'Use 0 for the entire match or 1 and above for a capture group.',
       replacementType: 'Replacement Type',
+      replacementTypeHint: 'Insert fixed text or a value based on the target time zone.',
       typeStatic: 'Static Text',
       typeTimezoneName: 'Timezone Name',
       typeCurrentTime: 'Current Time',
       staticText: 'Static Text',
+      staticTextHint: 'Insert the text literally. Leave blank to remove the selected text.',
       staticTextPlaceholder: 'Replacement text',
       timezone: 'Target Timezone',
+      timezoneHint: 'Enter an IANA time zone such as Asia/Shanghai.',
       useTimezone: 'Use timezone',
       timeFormat: 'Time Format',
+      timeFormatHint: 'Use a Go time layout such as 2006-01-02 15:04:05.',
     },
     webSearchEmulation: {
       title: 'Web Search Emulation',
@@ -819,6 +902,7 @@ export default {
       addProvider: 'Add Provider',
       providerType: 'Provider Type',
       apiKey: 'API Key',
+      apiKeyHint: 'Use a key issued by this search service. Leave blank to keep the saved key.',
       apiKeyPlaceholder: 'Enter API Key',
       apiKeyConfigured: 'Configured',
       showApiKey: 'Show',
@@ -835,6 +919,7 @@ export default {
       resetUsageConfirm: 'Reset usage counter for this provider?',
       resetUsageSuccess: 'Usage counter reset',
       proxy: 'Proxy',
+      proxyHint: 'Search requests use this proxy only when the upstream provider has no proxy.',
       removeProvider: 'Remove',
       noProviders: 'No search providers configured',
       test: 'Test',
@@ -863,10 +948,14 @@ export default {
       siteName: 'Site Name',
       siteNamePlaceholder: 'TokenRouter',
       siteNameHint: 'Displayed in emails and page titles',
+      siteTitleHint: 'Use this as the main heading on the built-in homepage.',
       siteSubtitle: 'Site Subtitle',
       siteSubtitlePlaceholder: 'Subscription to API Conversion Platform',
-      siteSubtitleHint: 'Displayed on login and register pages',
+      siteSubtitleHint:
+        'Shown under the main heading on the built-in homepage and on the sign-in and registration pages.',
       siteCopyTitle: 'Site Copy',
+      defaultLanguageHint:
+        'Use this language when neither the user nor the browser has a language preference.',
       siteCopyDescription: 'Configure localized site name, site title, and site subtitle.',
       siteNameZh: 'Site Name (Chinese)',
       siteNameZhPlaceholder: 'TokenRouter',
@@ -910,6 +999,7 @@ export default {
         name: 'Name',
         namePlaceholder: 'e.g., OpenAI Compatible',
         endpointUrl: 'Endpoint URL',
+        endpointUrlHint: 'Enter the full API URL users can copy from the API Keys page.',
         endpointUrlPlaceholder: 'https://api2.example.com',
         descriptionLabel: 'Description',
         descriptionPlaceholder: 'e.g., Supports OpenAI format requests',
@@ -964,11 +1054,13 @@ export default {
       url: 'Page URL',
       urlPlaceholder: 'https://example.com/page',
       iconSvg: 'SVG Icon',
+      iconSvgHint: 'Upload an SVG to display next to the menu name in the sidebar.',
       iconSvgPlaceholder: '<svg>...</svg>',
       iconPreview: 'Icon Preview',
       uploadSvg: 'Upload SVG',
       removeSvg: 'Remove',
       visibility: 'Visible To',
+      visibilityHint: 'Choose who can see this link in the sidebar.',
       visibilityUser: 'Regular Users',
       visibilityAdmin: 'Administrators',
       add: 'Add Menu Item',
@@ -1003,8 +1095,14 @@ export default {
       exchangeRateCurrencyInvalid:
         'Exchange rate currency must be a 3-letter ISO code different from base currency {baseCurrency}.',
       minAmount: 'Minimum Amount',
+      minAmountHint:
+        'Minimum amount per balance top-up before fees. Leave blank or enter 0 for no minimum.',
       maxAmount: 'Maximum Amount',
+      maxAmountHint:
+        'Maximum amount per balance top-up before fees. Leave blank or enter 0 for no maximum.',
       dailyLimit: 'Daily Limit',
+      dailyLimitHint:
+        "Limit each user's daily purchases. Resets at midnight UTC. Leave blank or enter 0 for no limit.",
       balanceRechargeMultiplier: 'Balance Recharge Multiplier',
       balanceRechargeMultiplierHint:
         'Multiplies the recharge principal in the pricing base currency to calculate credited {unitName}. Credited balance stays consistent across settlement currencies.',
@@ -1058,6 +1156,7 @@ export default {
       balancePaymentDisabled: 'Disable Balance Recharge',
       noLimit: 'Empty = no limit',
       helpImage: 'Help Image',
+      helpImageHint: 'Show this image in payment help. You can set one image per language.',
       helpImagePlaceholder: 'Upload or enter image URL',
       helpTextHint: 'Markdown is supported, including links, bold text, and lists.',
       helpTextPlaceholder: 'Enter help text...',
@@ -1185,7 +1284,10 @@ export default {
       limitsUseGlobal: 'Use global',
       limitsNoLimit: 'No limit',
       productNamePrefix: 'Product Name Prefix',
+      productNamePrefixHint:
+        'Add your site or brand name before the product name on payment orders.',
       productNameSuffix: 'Product Name Suffix',
+      productNameSuffixHint: 'Append text such as a unit to the product name on payment orders.',
       preview: 'Preview',
       loadBalanceStrategy: 'Load Balance Strategy',
       loadBalanceStrategyHint:
@@ -1260,6 +1362,8 @@ export default {
       title: 'Balance Low Notification',
       description: 'Send email notification when user balance falls below threshold',
       enabled: 'Enable Balance Low Notification',
+      enabledHint:
+        'Email users when a charge takes their balance below the threshold. Users can unsubscribe.',
       threshold: 'Default Threshold',
       thresholdHint: 'Used when user has not set a custom value',
       thresholdPlaceholder: 'Enter amount',
@@ -1271,6 +1375,8 @@ export default {
       title: 'Provider Quota Notification',
       description: 'Notify admins when provider quota usage reaches alert threshold',
       enabled: 'Enable Provider Quota Notification',
+      enabledHint:
+        "Email the enabled recipients below when a provider's remaining quota reaches its alert threshold.",
       emails: 'Notification Emails',
       emailsHint: 'Leave empty to disable notifications',
       addEmail: 'Add Email',
@@ -1288,10 +1394,14 @@ export default {
       testConnection: 'Test Connection',
       testing: 'Testing...',
       host: 'SMTP Host',
+      hostHint: 'Enter the outgoing mail server hostname without a protocol or port.',
       hostPlaceholder: 'smtp.gmail.com',
       port: 'SMTP Port',
+      portHint: 'Use the port your mail provider specifies for the selected encryption mode.',
       portPlaceholder: '587',
       username: 'SMTP Username',
+      usernameHint:
+        'Enter the account used to sign in to the mail server, usually a full email address.',
       usernamePlaceholder: "your-email{'@'}gmail.com",
       password: 'SMTP Password',
       passwordPlaceholder: '********',
@@ -1299,8 +1409,12 @@ export default {
       passwordConfiguredPlaceholder: '********',
       passwordConfiguredHint: 'Password configured. Leave empty to keep the current value.',
       fromEmail: 'From Email',
+      fromEmailHint:
+        'Use a sender address your mail provider allows. Recipients see it in the From field.',
       fromEmailPlaceholder: "noreply{'@'}example.com",
       fromName: 'From Name',
+      fromNameHint:
+        'Display this name beside the sender address. You can set a different name for each email language.',
       fromNamePlaceholder: 'TokenRouter',
       useTls: 'Use TLS',
       useTlsHint: 'Enable TLS encryption for SMTP connection',
@@ -1309,6 +1423,7 @@ export default {
       title: 'Send Test Email',
       description: 'Send a test email to verify your SMTP configuration',
       recipientEmail: 'Recipient Email',
+      recipientEmailHint: 'Send a test message here using the SMTP settings currently in the form.',
       recipientEmailPlaceholder: "test{'@'}example.com",
       sendTestEmail: 'Send Test Email',
       sending: 'Sending...',
@@ -1321,12 +1436,17 @@ export default {
       description:
         'Customize notification email subjects and HTML content for each event and locale.',
       event: 'Event',
+      eventHint: 'Choose the event that sends the email. Each event has its own template.',
       locale: 'Locale',
+      localeHint: 'Edit only this language version of the selected event.',
       localeEn: 'English',
       localeZh: 'Chinese',
       subject: 'Subject',
+      subjectHint: 'The subject shown in the inbox can include the placeholders listed below.',
       subjectPlaceholder: 'Enter the email subject',
       html: 'HTML Template',
+      htmlHint:
+        'Edit the message body. Preview the layout with sample values in place of placeholders.',
       htmlPlaceholder: 'Edit the email HTML template',
       placeholders: 'Available Placeholders',
       placeholdersHelp:
@@ -1470,10 +1590,16 @@ export default {
         'After GitHub or Google email OAuth is enabled, the system reads a verified email, signs in matching users, and sends missing users through local registration completion.',
       githubHint:
         'GitHub OAuth App needs read:user user:email scopes. Use the backend callback URL below.',
+      clientIdHint: 'Use the client ID from the OAuth app registered for this site.',
       secretConfiguredPlaceholder: 'Secret configured. Leave empty to keep the current value.',
+      clientSecretHint:
+        'The server uses this secret to obtain access tokens. Leave blank to keep the saved value.',
       backendCallbackUrl: 'Backend Callback URL',
+      backendCallbackUrlHint: "Register this full URL as the OAuth app's callback URL.",
       generateAndCopy: 'Generate and copy',
       frontendCallbackUrl: 'Frontend Callback URL',
+      frontendCallbackUrlHint:
+        'After authorization, the server redirects the browser to this path on your site.',
       googleHint:
         'Google OAuth client needs openid email profile scopes and the backend callback URL registered in credentials.',
       googleGuide:
@@ -1503,7 +1629,7 @@ export default {
       groupIndex: 'Group #{index}',
       title: 'Footer settings',
       description:
-        'Configure homepage footer link groups and extra text (e.g. ICP number). When empty, the footer only shows the copyright line.',
+        'Each group needs a title and at least one link with a name and URL. With no valid groups, the homepage shows the default quick links.',
       useDefault: 'Use default template',
       addGroup: 'Add group',
       removeGroup: 'Remove group',
@@ -1515,6 +1641,8 @@ export default {
       linkUrl: 'URL',
       linkUrlPlaceholder: 'https://... or /models',
       extraText: 'Footer text',
+      extraTextHint:
+        'Appears below the copyright notice. Enter multiple lines if needed. Blank lines are ignored.',
       extraTextPlaceholder: 'e.g. ICP number or custom copyright, multiline supported',
     },
     loginAgreement: {
@@ -1538,6 +1666,8 @@ export default {
       documentTitle: 'Document title',
       documentTitlePlaceholder: 'Example: Terms of Service',
       documentSlug: 'Route slug',
+      documentSlugHint:
+        'Use a unique combination of lowercase letters, numbers, hyphens or underscores. Changing it changes the document URL.',
       documentContent: 'Markdown content',
       documentContentPlaceholder: 'Write the final Markdown content here.',
       documentsRequired: 'At least one document is required when login agreement is enabled.',
@@ -1573,6 +1703,7 @@ export default {
       pcAppHint:
         'Desktop browsers sign in through WeChat Open Platform QR login. This can coexist with Official Account or Mobile App.',
       pcAppId: 'PC App ID',
+      pcAppIdHint: 'Use the website app ID from WeChat Open Platform.',
       pcAppIdPlaceholder: 'WeChat Open Platform PC App ID',
       pcAppSecret: 'PC App Secret',
       pcAppSecretPlaceholder: 'WeChat Open Platform PC App Secret',
@@ -1580,11 +1711,13 @@ export default {
       mpHint:
         'Only available inside the WeChat browser. It is shown as unavailable outside WeChat.',
       mpAppId: 'Official Account App ID',
+      mpAppIdHint: 'Use the official account app ID for authorization inside WeChat.',
       mpAppSecret: 'Official Account App Secret',
       mobile: 'Mobile App',
       mobileHint:
         'Native mobile clients start authorization through the WeChat SDK. The web UI does not launch this flow directly.',
       mobileAppId: 'Mobile App ID',
+      mobileAppIdHint: "Use the mobile app ID configured in the native client's WeChat SDK.",
       mobileAppSecret: 'Mobile App Secret',
       unionIdHint:
         'When PC App is enabled together with Official Account or Mobile App, they should belong to the same WeChat Open Platform account so UnionID can merge identities reliably.',

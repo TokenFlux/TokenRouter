@@ -313,6 +313,7 @@
               block
               @update:model-value="selectCaptchaProvider($event as CaptchaProviderSelection)"
             />
+            <p class="input-hint">{{ t('admin.settings.captcha.providerHint') }}</p>
           </div>
 
           <!-- Cloudflare Turnstile -->
@@ -379,12 +380,16 @@
                   </label>
                   <input
                     id="tencent-captcha-app-id"
+                    aria-describedby="tencent-captcha-app-id-hint"
                     v-model="form.tencent_captcha_app_id"
                     type="text"
                     inputmode="numeric"
                     class="input font-mono text-sm"
                     placeholder="123456789"
                   />
+                  <p id="tencent-captcha-app-id-hint" class="input-hint">{{
+                    t('admin.settings.tencentCaptcha.appIdHint')
+                  }}</p>
                 </div>
                 <div>
                   <label for="tencent-captcha-app-secret" class="input-label">

@@ -29,7 +29,7 @@
         :disabled="disabled"
         :value="modelValue"
         :placeholder="placeholder"
-        :aria-describedby="field.hint ? `${inputId}-hint` : undefined"
+        :aria-describedby="`${inputId}-hint`"
         @input="emit('update:modelValue', ($event.target as HTMLInputElement).value)"
       />
       <span
@@ -38,7 +38,7 @@
         >{{ t(`admin.settings.responsesWS.units.${field.unit}`) }}</span
       >
     </div>
-    <p v-if="field.hint" :id="`${inputId}-hint`" class="input-hint">
+    <p :id="`${inputId}-hint`" class="input-hint">
       {{ t(`admin.settings.responsesWS.hints.${field.key}`) }}
     </p>
   </div>
@@ -51,9 +51,10 @@ import Icon from '@/components/icons/Icon.vue'
 import type { ResponsesWSNumberField } from './responsesWsFields'
 
 /**
- * ResponsesWSNumberField.vue renders one numeric WebSocket override with a unit label
- * and an optional reset action. The parent supplies values in display units and
- * interprets the emitted raw string, including an empty value that removes the override.
+ * ResponsesWSNumberField.vue renders one numeric WebSocket override with a translated
+ * hint, an optional unit label, and a reset action for active overrides. The parent
+ * supplies values in display units and interprets the emitted raw string, including
+ * an empty value that removes the override.
  */
 // field supplies display metadata, modelValue supplies the editable override, and placeholder
 // supplies its effective value. overridden enables removal, while disabled prevents edits

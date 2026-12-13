@@ -51,10 +51,14 @@
             </label>
             <Select
               id="email-template-event"
+              aria-describedby="email-template-event-hint"
               v-model="selectedEvent"
               :options="emailTemplateEventSelectOptions"
               :disabled="writingTemplate || eventOptions.length === 0"
             />
+            <p id="email-template-event-hint" class="input-hint">{{
+              t('admin.settings.emailTemplates.eventHint')
+            }}</p>
           </div>
           <div>
             <label class="input-label" for="email-template-locale">
@@ -62,10 +66,14 @@
             </label>
             <Select
               id="email-template-locale"
+              aria-describedby="email-template-locale-hint"
               v-model="selectedLocale"
               :options="emailTemplateLocaleSelectOptions"
               :disabled="writingTemplate || localeOptions.length === 0"
             />
+            <p id="email-template-locale-hint" class="input-hint">{{
+              t('admin.settings.emailTemplates.localeHint')
+            }}</p>
           </div>
         </div>
 
@@ -131,12 +139,16 @@
               </label>
               <input
                 id="email-template-subject"
+                aria-describedby="email-template-subject-hint"
                 v-model="subject"
                 type="text"
                 class="input"
                 :disabled="!canEdit"
                 :placeholder="t('admin.settings.emailTemplates.subjectPlaceholder')"
               />
+              <p id="email-template-subject-hint" class="input-hint">{{
+                t('admin.settings.emailTemplates.subjectHint')
+              }}</p>
             </div>
 
             <div>
@@ -145,12 +157,16 @@
               </label>
               <textarea
                 id="email-template-html"
+                aria-describedby="email-template-html-hint"
                 v-model="html"
                 rows="18"
                 class="input min-h-[28rem] resize-y font-mono text-sm leading-6"
                 :disabled="!canEdit"
                 :placeholder="t('admin.settings.emailTemplates.htmlPlaceholder')"
               ></textarea>
+              <p id="email-template-html-hint" class="input-hint">{{
+                t('admin.settings.emailTemplates.htmlHint')
+              }}</p>
             </div>
 
             <div

@@ -24,7 +24,6 @@ export interface ResponsesWSNumberField {
   max?: number // Optional maximum display value.
   step: string // HTML numeric stepping constraint.
   unit?: 'seconds' | 'ms' | 'mib' // Localized display unit suffix.
-  hint?: boolean // Enables translated explanatory text.
 }
 
 /** ResponsesWSGroup arranges parameters into a section with optional toggle-dependent fields. */
@@ -47,10 +46,10 @@ export const responsesWsGroups: ResponsesWSGroup[] = [
     advanced: false,
     hint: true,
     fields: [
-      { key: 'max_conns_per_provider', scale: 1, min: 1, step: '1', hint: true },
-      { key: 'queue_limit_per_conn', scale: 1, min: 1, step: '1', hint: true },
-      { key: 'min_idle_per_provider', scale: 1, min: 0, step: '1', hint: true },
-      { key: 'max_idle_per_provider', scale: 1, min: 0, step: '1', hint: true },
+      { key: 'max_conns_per_provider', scale: 1, min: 1, step: '1' },
+      { key: 'queue_limit_per_conn', scale: 1, min: 1, step: '1' },
+      { key: 'min_idle_per_provider', scale: 1, min: 0, step: '1' },
+      { key: 'max_idle_per_provider', scale: 1, min: 0, step: '1' },
     ],
   },
   {
@@ -58,7 +57,7 @@ export const responsesWsGroups: ResponsesWSGroup[] = [
     advanced: false,
     hint: true,
     fields: [
-      { key: 'max_ingress_connections_per_api_key', scale: 1, min: 0, step: '1', hint: true },
+      { key: 'max_ingress_connections_per_api_key', scale: 1, min: 0, step: '1' },
       { key: 'client_first_message_timeout_seconds', scale: 1, min: 1, step: '1', unit: 'seconds' },
       {
         key: 'ingress_inter_turn_idle_timeout_seconds',
@@ -66,7 +65,6 @@ export const responsesWsGroups: ResponsesWSGroup[] = [
         min: 0,
         step: '1',
         unit: 'seconds',
-        hint: true,
       },
     ],
   },
@@ -81,7 +79,6 @@ export const responsesWsGroups: ResponsesWSGroup[] = [
         min: 1,
         step: 'any',
         unit: 'mib',
-        hint: true,
       },
     ],
   },
@@ -109,7 +106,7 @@ export const responsesWsGroups: ResponsesWSGroup[] = [
     key: 'prewarm',
     advanced: true,
     fields: [
-      { key: 'pool_target_utilization', scale: 1, min: 1e-6, max: 1, step: 'any', hint: true },
+      { key: 'pool_target_utilization', scale: 1, min: 1e-6, max: 1, step: 'any' },
       { key: 'prewarm_cooldown_ms', scale: 1, min: 0, step: '1', unit: 'ms' },
     ],
   },

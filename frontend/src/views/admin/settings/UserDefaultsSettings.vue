@@ -134,6 +134,7 @@
                 </label>
                 <input
                   :id="`auth-source-${authSource.source}-balance`"
+                  :aria-describedby="`auth-source-${authSource.source}-balance-hint`"
                   v-model.number="authSourceDefaults[authSource.source].balance"
                   type="number"
                   step="0.01"
@@ -141,6 +142,9 @@
                   class="input"
                   placeholder="0.00"
                 />
+                <p :id="`auth-source-${authSource.source}-balance-hint`" class="input-hint">{{
+                  t('admin.settings.defaults.defaultBalanceHint')
+                }}</p>
               </div>
               <div>
                 <label :for="`auth-source-${authSource.source}-concurrency`" class="input-label">
@@ -148,12 +152,16 @@
                 </label>
                 <input
                   :id="`auth-source-${authSource.source}-concurrency`"
+                  :aria-describedby="`auth-source-${authSource.source}-concurrency-hint`"
                   v-model.number="authSourceDefaults[authSource.source].concurrency"
                   type="number"
                   min="1"
                   class="input"
                   placeholder="5"
                 />
+                <p :id="`auth-source-${authSource.source}-concurrency-hint`" class="input-hint">{{
+                  t('admin.settings.defaults.defaultConcurrencyHint')
+                }}</p>
               </div>
             </div>
             <SettingToggleRow

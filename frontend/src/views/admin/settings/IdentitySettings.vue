@@ -113,16 +113,21 @@
               <label for="github-oauth-client-id" class="input-label">Client ID</label>
               <input
                 id="github-oauth-client-id"
+                aria-describedby="github-oauth-client-id-hint"
                 v-model="form.github_oauth_client_id"
                 type="text"
                 class="input font-mono text-sm"
                 placeholder="GitHub OAuth Client ID"
               />
+              <p id="github-oauth-client-id-hint" class="input-hint">{{
+                t('admin.settings.emailOAuth.clientIdHint')
+              }}</p>
             </div>
             <div>
               <label for="github-oauth-client-secret" class="input-label">Client Secret</label>
               <input
                 id="github-oauth-client-secret"
+                aria-describedby="github-oauth-client-secret-hint"
                 v-model="form.github_oauth_client_secret"
                 type="password"
                 class="input font-mono text-sm"
@@ -132,6 +137,9 @@
                     : 'GitHub OAuth Client Secret'
                 "
               />
+              <p id="github-oauth-client-secret-hint" class="input-hint">{{
+                t('admin.settings.emailOAuth.clientSecretHint')
+              }}</p>
             </div>
           </div>
           <div>
@@ -141,6 +149,7 @@
             <div class="flex gap-2">
               <input
                 id="github-oauth-redirect-url"
+                aria-describedby="github-oauth-redirect-url-hint"
                 v-model="form.github_oauth_redirect_url"
                 type="url"
                 class="input font-mono text-sm"
@@ -154,10 +163,13 @@
                 {{ t('admin.settings.emailOAuth.generateAndCopy') }}
               </button>
             </div>
-            <p v-if="githubOAuthRedirectUrlSuggestion" class="input-hint">
-              <code class="select-all break-all font-mono">{{
-                githubOAuthRedirectUrlSuggestion
-              }}</code>
+            <p id="github-oauth-redirect-url-hint" class="input-hint">
+              {{ t('admin.settings.emailOAuth.backendCallbackUrlHint') }}
+              <code
+                v-if="githubOAuthRedirectUrlSuggestion"
+                class="select-all break-all font-mono"
+                >{{ githubOAuthRedirectUrlSuggestion }}</code
+              >
             </p>
           </div>
           <div>
@@ -166,11 +178,15 @@
             </label>
             <input
               id="github-oauth-frontend-redirect-url"
+              aria-describedby="github-oauth-frontend-redirect-url-hint"
               v-model="form.github_oauth_frontend_redirect_url"
               type="text"
               class="input font-mono text-sm"
               placeholder="/auth/oauth/callback"
             />
+            <p id="github-oauth-frontend-redirect-url-hint" class="input-hint">{{
+              t('admin.settings.emailOAuth.frontendCallbackUrlHint')
+            }}</p>
           </div>
         </SettingsSubpanel>
       </Collapse>
@@ -193,16 +209,21 @@
               <label for="google-oauth-client-id" class="input-label">Client ID</label>
               <input
                 id="google-oauth-client-id"
+                aria-describedby="google-oauth-client-id-hint"
                 v-model="form.google_oauth_client_id"
                 type="text"
                 class="input font-mono text-sm"
                 placeholder="Google OAuth Client ID"
               />
+              <p id="google-oauth-client-id-hint" class="input-hint">{{
+                t('admin.settings.emailOAuth.clientIdHint')
+              }}</p>
             </div>
             <div>
               <label for="google-oauth-client-secret" class="input-label">Client Secret</label>
               <input
                 id="google-oauth-client-secret"
+                aria-describedby="google-oauth-client-secret-hint"
                 v-model="form.google_oauth_client_secret"
                 type="password"
                 class="input font-mono text-sm"
@@ -212,6 +233,9 @@
                     : 'Google OAuth Client Secret'
                 "
               />
+              <p id="google-oauth-client-secret-hint" class="input-hint">{{
+                t('admin.settings.emailOAuth.clientSecretHint')
+              }}</p>
             </div>
           </div>
           <div>
@@ -221,6 +245,7 @@
             <div class="flex gap-2">
               <input
                 id="google-oauth-redirect-url"
+                aria-describedby="google-oauth-redirect-url-hint"
                 v-model="form.google_oauth_redirect_url"
                 type="url"
                 class="input font-mono text-sm"
@@ -234,10 +259,13 @@
                 {{ t('admin.settings.emailOAuth.generateAndCopy') }}
               </button>
             </div>
-            <p v-if="googleOAuthRedirectUrlSuggestion" class="input-hint">
-              <code class="select-all break-all font-mono">{{
-                googleOAuthRedirectUrlSuggestion
-              }}</code>
+            <p id="google-oauth-redirect-url-hint" class="input-hint">
+              {{ t('admin.settings.emailOAuth.backendCallbackUrlHint') }}
+              <code
+                v-if="googleOAuthRedirectUrlSuggestion"
+                class="select-all break-all font-mono"
+                >{{ googleOAuthRedirectUrlSuggestion }}</code
+              >
             </p>
           </div>
           <div>
@@ -246,11 +274,15 @@
             </label>
             <input
               id="google-oauth-frontend-redirect-url"
+              aria-describedby="google-oauth-frontend-redirect-url-hint"
               v-model="form.google_oauth_frontend_redirect_url"
               type="text"
               class="input font-mono text-sm"
               placeholder="/auth/oauth/callback"
             />
+            <p id="google-oauth-frontend-redirect-url-hint" class="input-hint">{{
+              t('admin.settings.emailOAuth.frontendCallbackUrlHint')
+            }}</p>
           </div>
           <SettingToggleRow
             id="google-one-tap-enabled"
@@ -317,12 +349,16 @@
                 </label>
                 <input
                   id="wechat-connect-open-app-id"
+                  aria-describedby="wechat-connect-open-app-id-hint"
                   v-model="form.wechat_connect_open_app_id"
                   data-testid="wechat-connect-open-app-id"
                   type="text"
                   class="input font-mono text-sm"
                   :placeholder="t('admin.settings.wechatConnect.pcAppIdPlaceholder')"
                 />
+                <p id="wechat-connect-open-app-id-hint" class="input-hint">{{
+                  t('admin.settings.wechatConnect.pcAppIdHint')
+                }}</p>
               </div>
               <div>
                 <label for="wechat-connect-open-app-secret" class="input-label">
@@ -330,6 +366,7 @@
                 </label>
                 <input
                   id="wechat-connect-open-app-secret"
+                  aria-describedby="wechat-connect-open-app-secret-hint"
                   v-model="form.wechat_connect_open_app_secret"
                   data-testid="wechat-connect-open-app-secret"
                   type="password"
@@ -340,6 +377,11 @@
                       : t('admin.settings.wechatConnect.pcAppSecretPlaceholder')
                   "
                 />
+                <p id="wechat-connect-open-app-secret-hint" class="input-hint">{{
+                  form.wechat_connect_open_app_secret_configured
+                    ? t('admin.settings.wechatConnect.appSecretConfiguredHint')
+                    : t('admin.settings.wechatConnect.appSecretHint')
+                }}</p>
               </div>
             </div>
           </Collapse>
@@ -360,12 +402,16 @@
                 </label>
                 <input
                   id="wechat-connect-mp-app-id"
+                  aria-describedby="wechat-connect-mp-app-id-hint"
                   v-model="form.wechat_connect_mp_app_id"
                   data-testid="wechat-connect-mp-app-id"
                   type="text"
                   class="input font-mono text-sm"
                   :placeholder="t('admin.settings.wechatConnect.mpAppId')"
                 />
+                <p id="wechat-connect-mp-app-id-hint" class="input-hint">{{
+                  t('admin.settings.wechatConnect.mpAppIdHint')
+                }}</p>
               </div>
               <div>
                 <label for="wechat-connect-mp-app-secret" class="input-label">
@@ -373,6 +419,7 @@
                 </label>
                 <input
                   id="wechat-connect-mp-app-secret"
+                  aria-describedby="wechat-connect-mp-app-secret-hint"
                   v-model="form.wechat_connect_mp_app_secret"
                   data-testid="wechat-connect-mp-app-secret"
                   type="password"
@@ -383,6 +430,11 @@
                       : t('admin.settings.wechatConnect.mpAppSecret')
                   "
                 />
+                <p id="wechat-connect-mp-app-secret-hint" class="input-hint">{{
+                  form.wechat_connect_mp_app_secret_configured
+                    ? t('admin.settings.wechatConnect.appSecretConfiguredHint')
+                    : t('admin.settings.wechatConnect.appSecretHint')
+                }}</p>
               </div>
             </div>
           </Collapse>
@@ -403,12 +455,16 @@
                 </label>
                 <input
                   id="wechat-connect-mobile-app-id"
+                  aria-describedby="wechat-connect-mobile-app-id-hint"
                   v-model="form.wechat_connect_mobile_app_id"
                   data-testid="wechat-connect-mobile-app-id"
                   type="text"
                   class="input font-mono text-sm"
                   :placeholder="t('admin.settings.wechatConnect.mobileAppId')"
                 />
+                <p id="wechat-connect-mobile-app-id-hint" class="input-hint">{{
+                  t('admin.settings.wechatConnect.mobileAppIdHint')
+                }}</p>
               </div>
               <div>
                 <label for="wechat-connect-mobile-app-secret" class="input-label">
@@ -416,6 +472,7 @@
                 </label>
                 <input
                   id="wechat-connect-mobile-app-secret"
+                  aria-describedby="wechat-connect-mobile-app-secret-hint"
                   v-model="form.wechat_connect_mobile_app_secret"
                   data-testid="wechat-connect-mobile-app-secret"
                   type="password"
@@ -426,6 +483,11 @@
                       : t('admin.settings.wechatConnect.mobileAppSecret')
                   "
                 />
+                <p id="wechat-connect-mobile-app-secret-hint" class="input-hint">{{
+                  form.wechat_connect_mobile_app_secret_configured
+                    ? t('admin.settings.wechatConnect.appSecretConfiguredHint')
+                    : t('admin.settings.wechatConnect.appSecretHint')
+                }}</p>
               </div>
             </div>
           </Collapse>
@@ -736,6 +798,7 @@
                 v-model="form.localized_settings.oidc_connect_provider_name"
                 :default-source-locale="getLocale()"
               />
+              <p class="input-hint">{{ t('admin.settings.oidc.providerNameHint') }}</p>
             </div>
             <div>
               <label for="oidc-client-id" class="input-label">
@@ -743,11 +806,15 @@
               </label>
               <input
                 id="oidc-client-id"
+                aria-describedby="oidc-client-id-hint"
                 v-model="form.oidc_connect_client_id"
                 type="text"
                 class="input font-mono text-sm"
                 :placeholder="t('admin.settings.oidc.clientIdPlaceholder')"
               />
+              <p id="oidc-client-id-hint" class="input-hint">{{
+                t('admin.settings.oidc.clientIdHint')
+              }}</p>
             </div>
             <div>
               <label for="oidc-client-secret" class="input-label">
@@ -781,11 +848,15 @@
               }}</label>
               <input
                 id="oidc-issuer-url"
+                aria-describedby="oidc-issuer-url-hint"
                 v-model="form.oidc_connect_issuer_url"
                 type="url"
                 class="input font-mono text-sm"
                 :placeholder="t('admin.settings.oidc.issuerUrlPlaceholder')"
               />
+              <p id="oidc-issuer-url-hint" class="input-hint">{{
+                t('admin.settings.oidc.issuerUrlHint')
+              }}</p>
             </div>
             <div>
               <label for="oidc-discovery-url" class="input-label">{{
@@ -793,11 +864,15 @@
               }}</label>
               <input
                 id="oidc-discovery-url"
+                aria-describedby="oidc-discovery-url-hint"
                 v-model="form.oidc_connect_discovery_url"
                 type="url"
                 class="input font-mono text-sm"
                 :placeholder="t('admin.settings.oidc.discoveryUrlPlaceholder')"
               />
+              <p id="oidc-discovery-url-hint" class="input-hint">{{
+                t('admin.settings.oidc.discoveryUrlHint')
+              }}</p>
             </div>
             <div>
               <label for="oidc-authorize-url" class="input-label">{{
@@ -805,11 +880,15 @@
               }}</label>
               <input
                 id="oidc-authorize-url"
+                aria-describedby="oidc-authorize-url-hint"
                 v-model="form.oidc_connect_authorize_url"
                 type="url"
                 class="input font-mono text-sm"
                 :placeholder="t('admin.settings.oidc.authorizeUrlPlaceholder')"
               />
+              <p id="oidc-authorize-url-hint" class="input-hint">{{
+                t('admin.settings.oidc.authorizeUrlHint')
+              }}</p>
             </div>
             <div>
               <label for="oidc-token-url" class="input-label">{{
@@ -817,11 +896,15 @@
               }}</label>
               <input
                 id="oidc-token-url"
+                aria-describedby="oidc-token-url-hint"
                 v-model="form.oidc_connect_token_url"
                 type="url"
                 class="input font-mono text-sm"
                 :placeholder="t('admin.settings.oidc.tokenUrlPlaceholder')"
               />
+              <p id="oidc-token-url-hint" class="input-hint">{{
+                t('admin.settings.oidc.tokenUrlHint')
+              }}</p>
             </div>
             <div>
               <label for="oidc-userinfo-url" class="input-label">{{
@@ -829,11 +912,15 @@
               }}</label>
               <input
                 id="oidc-userinfo-url"
+                aria-describedby="oidc-userinfo-url-hint"
                 v-model="form.oidc_connect_userinfo_url"
                 type="url"
                 class="input font-mono text-sm"
                 :placeholder="t('admin.settings.oidc.userinfoUrlPlaceholder')"
               />
+              <p id="oidc-userinfo-url-hint" class="input-hint">{{
+                t('admin.settings.oidc.userinfoUrlHint')
+              }}</p>
             </div>
             <div>
               <label for="oidc-jwks-url" class="input-label">{{
@@ -841,11 +928,15 @@
               }}</label>
               <input
                 id="oidc-jwks-url"
+                aria-describedby="oidc-jwks-url-hint"
                 v-model="form.oidc_connect_jwks_url"
                 type="url"
                 class="input font-mono text-sm"
                 :placeholder="t('admin.settings.oidc.jwksUrlPlaceholder')"
               />
+              <p id="oidc-jwks-url-hint" class="input-hint">{{
+                t('admin.settings.oidc.jwksUrlHint')
+              }}</p>
             </div>
             <div>
               <label for="oidc-scopes" class="input-label">{{
@@ -912,10 +1003,14 @@
               </label>
               <Select
                 id="oidc-token-auth-method"
+                aria-describedby="oidc-token-auth-method-hint"
                 v-model="form.oidc_connect_token_auth_method"
                 :options="oidcTokenAuthMethodOptions"
                 class="font-mono text-sm"
               />
+              <p id="oidc-token-auth-method-hint" class="input-hint">{{
+                t('admin.settings.oidc.tokenAuthMethodHint')
+              }}</p>
             </div>
             <div>
               <label for="oidc-clock-skew" class="input-label">
@@ -923,12 +1018,16 @@
               </label>
               <input
                 id="oidc-clock-skew"
+                aria-describedby="oidc-clock-skew-hint"
                 v-model.number="form.oidc_connect_clock_skew_seconds"
                 type="number"
                 min="0"
                 max="600"
                 class="input"
               />
+              <p id="oidc-clock-skew-hint" class="input-hint">{{
+                t('admin.settings.oidc.clockSkewSecondsHint')
+              }}</p>
             </div>
             <div>
               <label for="oidc-allowed-signing-algs" class="input-label">
@@ -936,11 +1035,15 @@
               </label>
               <input
                 id="oidc-allowed-signing-algs"
+                aria-describedby="oidc-allowed-signing-algs-hint"
                 v-model="form.oidc_connect_allowed_signing_algs"
                 type="text"
                 class="input font-mono text-sm"
                 :placeholder="t('admin.settings.oidc.allowedSigningAlgsPlaceholder')"
               />
+              <p id="oidc-allowed-signing-algs-hint" class="input-hint">{{
+                t('admin.settings.oidc.allowedSigningAlgsHint')
+              }}</p>
             </div>
             <div>
               <label for="oidc-userinfo-email-path" class="input-label">
@@ -948,11 +1051,15 @@
               </label>
               <input
                 id="oidc-userinfo-email-path"
+                aria-describedby="oidc-userinfo-email-path-hint"
                 v-model="form.oidc_connect_userinfo_email_path"
                 type="text"
                 class="input font-mono text-sm"
                 :placeholder="t('admin.settings.oidc.userinfoEmailPathPlaceholder')"
               />
+              <p id="oidc-userinfo-email-path-hint" class="input-hint">{{
+                t('admin.settings.oidc.userinfoEmailPathHint')
+              }}</p>
             </div>
             <div>
               <label for="oidc-userinfo-id-path" class="input-label">
@@ -960,11 +1067,15 @@
               </label>
               <input
                 id="oidc-userinfo-id-path"
+                aria-describedby="oidc-userinfo-id-path-hint"
                 v-model="form.oidc_connect_userinfo_id_path"
                 type="text"
                 class="input font-mono text-sm"
                 :placeholder="t('admin.settings.oidc.userinfoIdPathPlaceholder')"
               />
+              <p id="oidc-userinfo-id-path-hint" class="input-hint">{{
+                t('admin.settings.oidc.userinfoIdPathHint')
+              }}</p>
             </div>
             <div>
               <label for="oidc-userinfo-username-path" class="input-label">
@@ -972,11 +1083,15 @@
               </label>
               <input
                 id="oidc-userinfo-username-path"
+                aria-describedby="oidc-userinfo-username-path-hint"
                 v-model="form.oidc_connect_userinfo_username_path"
                 type="text"
                 class="input font-mono text-sm"
                 :placeholder="t('admin.settings.oidc.userinfoUsernamePathPlaceholder')"
               />
+              <p id="oidc-userinfo-username-path-hint" class="input-hint">{{
+                t('admin.settings.oidc.userinfoUsernamePathHint')
+              }}</p>
             </div>
           </div>
 
@@ -984,18 +1099,21 @@
             id="oidc-use-pkce"
             v-model="form.oidc_connect_use_pkce"
             :label="t('admin.settings.oidc.usePkce')"
+            :hint="t('admin.settings.oidc.usePkceHint')"
             testid="oidc-connect-use-pkce"
           />
           <SettingToggleRow
             id="oidc-validate-id-token"
             v-model="form.oidc_connect_validate_id_token"
             :label="t('admin.settings.oidc.validateIdToken')"
+            :hint="t('admin.settings.oidc.validateIdTokenHint')"
             testid="oidc-connect-validate-id-token"
           />
           <SettingToggleRow
             id="oidc-require-email-verified"
             v-model="form.oidc_connect_require_email_verified"
             :label="t('admin.settings.oidc.requireEmailVerified')"
+            :hint="t('admin.settings.oidc.requireEmailVerifiedHint')"
           />
         </SettingsSubpanel>
       </Collapse>
