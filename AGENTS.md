@@ -57,7 +57,3 @@ Use the repository's [project-doc](.agents/skills/project-doc/SKILL.md) skill fi
 - After pushing, check CI results. CI runs full lint, unit, integration, frontend, build, and script checks. CI also checks integration tests and downstream users of changed packages.
 - For full local acceptance, run `make verify`. It runs the same checks as CI and requires Docker. Run `make security` for security scans.
 - If a test fails or a check is interrupted, fix the cause and rerun verification. Explain skipped tests and mark their scope as unverified.
-
-## Plan mode
-
-- When using Codex plan mode, save the finalized plan verbatim under `.agents/plans/` before implementation. Append progress to the end of that file during execution. Keep plan files local and exclude them from commits.

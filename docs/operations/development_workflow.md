@@ -396,7 +396,7 @@ make security
 
 ### 本地文件与文档维护
 
-- 本地排除文件：`SYNC.md` 与 `refactor/` 受 `.gitignore` 保护不提交；Codex 计划模式按项目指令将计划保存至 `.agents/plans/`（不纳入提交）。勿覆盖来源不明的工作区修改。
+- `.gitignore` 已排除 `SYNC.md` 与 `refactor/`，请勿提交这些本地文件。勿覆盖来源不明的工作区修改。
 - Project Doc 同步：按[工程文档目录](../index.md)评估文档影响，遵循 `project-doc` 上下文复用规则。架构、领域不变量、接口或运维流程变更时同步更新正文、目录与锚点；局部实现细节不单独成文，README 保持精简入口。
 
 ## 同步上游
