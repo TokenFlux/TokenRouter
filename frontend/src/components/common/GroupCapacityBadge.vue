@@ -52,8 +52,8 @@ import { computed } from 'vue'
 /**
  * GroupCapacityBadge.vue shows used and maximum concurrency, session, and request
  * counts for a group. Concurrency remains visible when its limit is zero, while
- * session and RPM badges require positive limits; layout can wrap horizontally in
- * marketplace options.
+ * session and RPM badges require positive limits. Group management stacks the
+ * counters vertically, and group options can display them in a wrapping row.
  */
 
 /**
@@ -110,6 +110,6 @@ function capacityClass(used: number, max: number): string {
   if (used > 0) {
     return 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400'
   }
-  return 'bg-surface-strong text-gray-600 dark:text-dark-300'
+  return 'badge-gray text-gray-600 dark:text-dark-300'
 }
 </script>
