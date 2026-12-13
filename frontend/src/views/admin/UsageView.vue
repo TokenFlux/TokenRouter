@@ -178,6 +178,7 @@
           :loading="loading"
           :columns="visibleColumns"
           compact-user-column
+          show-hidden-rates
           :show-ip-geo-toolbar="false"
           :show-protocol-conversion="true"
           :server-side-sort="true"

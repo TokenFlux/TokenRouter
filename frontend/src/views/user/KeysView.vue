@@ -226,6 +226,7 @@
                   v-if="row.group"
                   :name="row.group.display_name || row.group.name"
                   :display-brand="row.group.display_brand"
+                  :show-rate="!row.group.hide_rate_multiplier"
                   :rate-multiplier="row.group.rate_multiplier"
                   :user-rate-multiplier="userGroupRates[row.group.id]"
                 />
@@ -1515,6 +1516,7 @@ import {
   compositeGroupChipClass,
   concurrencyTone,
   formatKeyResetCountdown,
+  type KeyGroupSelectOption as GroupOption,
   resolveKeyGroupWithModels,
   visibleCompositeGroups,
 } from './keys/keysPresentation'
@@ -1544,17 +1546,6 @@ const formatDateTimeLocal = (isoDate: string): string => {
   const pad = (n: number) => n.toString().padStart(2, '0')
   // Omit seconds and milliseconds to match the datetime-local control's precision.
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
-}
-
-// GroupOption combines a routing-group identity with labels and rates used by the selector.
-interface GroupOption {
-  search_terms?: string[] // Additional group search aliases.
-  value: number // Routing-group numeric identity.
-  label: string // Group display name.
-  description: string | null // Optional group description text.
-  displayBrand: string | null // Optional badge brand identifier.
-  rate: number // Default group billing multiplier.
-  userRate: number | null // Account-specific multiplier when present.
 }
 
 // Route scope, account presentation, clipboard support, and onboarding state connect key-

@@ -1057,10 +1057,10 @@
                 getUsageServiceTierLabel(tooltipData?.service_tier, t)
               }}</span>
             </div>
-            <div class="flex items-center justify-between gap-6">
+            <div v-if="showUsageRate" class="flex items-center justify-between gap-6">
               <span class="text-gray-400">{{ t('usage.rate') }}</span>
               <span class="font-semibold text-blue-400"
-                >{{ formatMultiplier(tooltipData?.rate_multiplier || 1) }}x</span
+                >{{ formatMultiplier(tooltipData?.rate_multiplier ?? 1) }}x</span
               >
             </div>
             <div v-if="showStandardCost" class="flex items-center justify-between gap-6">
@@ -1328,6 +1328,8 @@ interface Props {
   serverSideSort?: boolean // server sorting event flag
   defaultSortKey?: string // initial sorted column key
   defaultSortOrder?: 'asc' | 'desc' // initial sort direction value
+  // Only the administrator usage page may show rates hidden by the recorded group.
+  showHiddenRates?: boolean
   showProviderBilling?: boolean // provider charge visibility flag
   // showStandardCost controls detailed standard charge visibility; user pages disable it
   // when presenting only actual user charges.
@@ -1357,6 +1359,7 @@ const props = withDefaults(defineProps<Props>(), {
   serverSideSort: false,
   defaultSortKey: '',
   defaultSortOrder: 'asc',
+  showHiddenRates: false,
   showProviderBilling: true,
   showStandardCost: true,
   showUpstreamEndpoint: true,
@@ -1516,6 +1519,15 @@ const tooltipReady = ref(false)
 const tooltipRef = ref<HTMLElement | null>(null)
 const tooltipPosition = ref<TooltipPosition>({ x: 0, y: 0, arrowY: 0, placement: 'overlay' })
 const tooltipData = ref<AdminUsageLog | null>(null)
+
+// showUsageRate follows the group recorded for this request. When that group
+// cannot be resolved, only administrators can see the historical rate.
+const showUsageRate = computed(() => {
+  const row = tooltipData.value
+  if (!row) return false
+  if (props.showHiddenRates) return true
+  return row.group ? !row.group.hide_rate_multiplier : row.group_id == null
+})
 
 // tokenTooltipVisible, tokenTooltipReady, tokenTooltipRef, tokenTooltipPosition, and
 // tokenTooltipData coordinate the token panel: selection and mounting precede measured

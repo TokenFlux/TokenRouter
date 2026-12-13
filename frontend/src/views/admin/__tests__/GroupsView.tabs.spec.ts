@@ -149,9 +149,9 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-// Both editor modes start with visible marketplace tags. Saving and reopening carries each
+// Both editor modes start with visible discounts and user rates. Saving and reopening carries each
 // independent switch through payload and hydration, while edits retain unrelated compatibility settings.
-it.each(['create', 'edit'] as const)('%s 保存并重新打开模型广场标签开关', async (mode) => {
+it.each(['create', 'edit'] as const)('%s 保存并重新打开优惠和用户倍率显示开关', async (mode) => {
   const policy = {
     ...defaultRoutingPolicy(),
     features_config: { web_search_emulation: { anthropic: true } },
@@ -189,9 +189,9 @@ it.each(['create', 'edit'] as const)('%s 保存并重新打开模型广场标签
   })
 })
 
-// A failed group update leaves the marketplace display draft open for retry.
-// The selected hidden tags remain in the form after the request is rejected.
-it('保存失败后保留模型广场标签开关的草稿', async () => {
+// A failed group update leaves the display draft open for retry.
+// Both discount and user rate preferences survive the rejected request.
+it('保存失败后保留优惠和用户倍率显示开关的草稿', async () => {
   const wrapper = await open('edit', 'mixed')
   const discount = wrapper.get('[data-setting="show_marketplace_max_discount"]')
   const multiplier = wrapper.get('[data-setting="show_marketplace_rate_multiplier"]')

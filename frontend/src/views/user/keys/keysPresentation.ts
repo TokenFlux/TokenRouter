@@ -7,6 +7,8 @@ import { resolveProviderBrand } from '@/utils/providerBrand'
  * keysPresentation.ts provides pure group-option formatting, composite-chip
  * slicing, concurrency occupancy styling, and reset countdown formatting shared
  * across KeysView and its inline group-selector and client-import dialogs.
+ * Group choices retain their identity and search terms even when the group's
+ * billing rates are hidden from the user.
  */
 
 /**
@@ -19,8 +21,10 @@ export type KeyGroupSelectOption = {
   search_terms?: string[] | null // Optional search keywords from group metadata.
   description?: string | null // Optional group description.
   displayBrand: string | null // Trimmed brand identifier or null.
-  rate: number // Base group rate multiplier.
-  userRate: number | null // User-specific rate override or null.
+  // rate and userRate are omitted together for groups that hide multipliers,
+  // so a personal override cannot reintroduce the crossed-out base rate.
+  rate?: number // Base group rate multiplier.
+  userRate?: number | null // User-specific rate override or null.
 }
 
 /**
@@ -31,7 +35,8 @@ export const COMPOSITE_GROUP_PREVIEW_LIMIT = 4
 
 /**
  * buildKeyGroupOptions projects Group records and user rate overrides into
- * selectable options for the key form and inline group dropdown.
+ * selectable options for the key form and inline group dropdown. Visible
+ * groups preserve explicit zero overrides as distinct from missing rates.
  */
 export function buildKeyGroupOptions(
   source: Group[],
@@ -43,8 +48,9 @@ export function buildKeyGroupOptions(
     search_terms: group.search_terms,
     description: group.description,
     displayBrand: group.display_brand?.trim() || null,
-    rate: group.rate_multiplier,
-    userRate: userGroupRates[group.id] ?? null,
+    ...(group.hide_rate_multiplier
+      ? {}
+      : { rate: group.rate_multiplier, userRate: userGroupRates[group.id] ?? null }),
   }))
 }
 

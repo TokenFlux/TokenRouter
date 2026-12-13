@@ -653,8 +653,9 @@ export default {
       marketplace: '模型广场展示',
       showMaxDiscount: '显示「最高优惠」标签',
       showMaxDiscountHint: '在模型广场的分组标题处显示最高优惠，有有效折扣时展示。',
-      showRateMultiplier: '显示「倍率」标签',
-      showRateMultiplierHint: '在模型广场的分组标题处显示分组倍率。',
+      showRateMultiplier: '向用户显示倍率',
+      showRateMultiplierHint:
+        '关闭后，模型广场、分组标签、使用记录和用户导出的 CSV 都会隐藏该分组的倍率和用户专属倍率。实际计费不变。',
       showRuntimeMetrics: '展示模型运行数据',
       showRuntimeMetricsHint:
         '允许用户在模型广场按需查看该分组下各模型的性能曲线（默认关闭，仅统计已完成的用户请求，不暴露请求量）。',

@@ -507,6 +507,43 @@ describe('admin UsageTable tooltip', () => {
     expect(wrapper.get('[data-testid="long-context-billing-marker"]').text()).toBe('L')
   })
 
+  // The recorded group can hide its rate independently of the charge. User
+  // tooltips respect that preference, while administrator inspection still
+  // exposes the multiplier and a visible zero rate stays zero.
+  it.each([
+    { group: { hide_rate_multiplier: true }, admin: false, rate: 2.5, expected: '' },
+    { group: undefined, admin: false, rate: 2.5, expected: '' },
+    { group: { hide_rate_multiplier: true }, admin: true, rate: 2.5, expected: '2.50x' },
+    { group: {}, admin: false, rate: 0, expected: '0.0x' },
+  ])(
+    'applies the recorded group rate preference in cost details %#',
+    async ({ group, admin, rate, expected }) => {
+      const wrapper = mount(UsageTable, {
+        props: {
+          data: [{ ...baseImageRow, group_id: 42, group, rate_multiplier: rate }],
+          columns: [],
+          showProviderBilling: admin,
+          showHiddenRates: admin,
+        },
+        global: {
+          stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true },
+        },
+      })
+      await wrapper.findAll('.group.relative').at(-1)!.trigger('mouseenter')
+      await nextTick()
+      const panel = wrapper.get('[data-testid="cost-detail-tooltip"]')
+      expect(panel.text()).toContain('User billed')
+      expect(panel.text()).toContain('$0.400000')
+      if (expected) {
+        expect(panel.text()).toContain(expected)
+      } else {
+        expect(panel.text()).not.toContain('Rate')
+        expect(panel.text()).not.toContain('2.50x')
+      }
+      wrapper.unmount()
+    },
+  )
+
   // A usage record contains service tier, user costs, and provider pricing. The test
   // protects the cost tooltip labels and separately formatted user and provider amounts.
   it('shows service tier and billing breakdown in cost tooltip', async () => {

@@ -3,6 +3,8 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { nextTick } from 'vue'
 
 import type { ApiKey } from '@/api/keys.types'
+import GroupBadge from '@/components/common/GroupBadge.vue'
+import GroupOptionItem from '@/components/common/GroupOptionItem.vue'
 import enDashboard from '@/i18n/locales/en/dashboard'
 import KeysView from '../KeysView.vue'
 
@@ -353,16 +355,6 @@ const IconStub = {
   template: '<span data-test="icon">{{ name }}</span>',
 }
 
-// GroupOptionItemStub exposes whether capacity data reaches the user group row while
-// rendering its name for ordinary selection assertions.
-const GroupOptionItemStub = {
-  name: 'GroupOptionItem',
-  inheritAttrs: false,
-  props: ['name', 'capacity'],
-  template:
-    '<span data-test="group-option-item" :data-has-capacity="capacity ? \'true\' : \'false\'">{{ name }}</span>',
-}
-
 // TfCliImportDialogStub exposes the selected key name when visible so overflow-menu tests
 // verify page-to-dialog identity without starting local discovery.
 const TfCliImportDialogStub = {
@@ -399,8 +391,6 @@ const mountView = async (settle = true) => {
         UseKeyModal: true,
         TfCliImportDialog: TfCliImportDialogStub,
         EndpointPopover: true,
-        GroupBadge: true,
-        GroupOptionItem: GroupOptionItemStub,
         Teleport: true,
       },
     },
@@ -1015,6 +1005,42 @@ describe('user KeysView column settings', () => {
     expect(select?.props('options')[0].label).toBe('English group')
   })
 
+  // Two groups have personal rates but only one allows display. The key badge,
+  // inline menu and creation choices must hide both rates together while the
+  // other group still shows its explicit zero override.
+  it('按分组隐藏密钥标签和选择器中的基础倍率与个人倍率', async () => {
+    const hidden = { id: 42, name: 'Private', rate_multiplier: 2, hide_rate_multiplier: true }
+    const visible = { id: 43, name: 'Standard', rate_multiplier: 1.5 }
+    listKeys.mockResolvedValueOnce({
+      items: [{ ...createApiKey(), group_id: hidden.id, group: hidden }],
+      total: 1,
+      page: 1,
+      page_size: 20,
+      pages: 1,
+    })
+    getAvailableGroups.mockResolvedValue([hidden, visible])
+    getUserGroupRates.mockResolvedValue({ 42: 0.75, 43: 0 })
+    const wrapper = await mountView()
+    expect(wrapper.getComponent(GroupBadge).text()).toBe('Private')
+    await wrapper.get('[title="keys.clickToChangeGroup"]').trigger('click')
+    const options = wrapper.findAllComponents(GroupOptionItem)
+    expect(options[0].text()).toContain('Private')
+    expect(options[0].text()).not.toContain('2x')
+    expect(options[0].text()).not.toContain('0.75x')
+    expect(options[1].text()).toContain('1.5x')
+    expect(options[1].text()).toContain('0x')
+
+    await getButtonByText(wrapper, 'Create API Key').trigger('click')
+    await flushPromises()
+    const select = wrapper
+      .findAllComponents({ name: 'Select' })
+      .find((item) => item.attributes('data-tour') === 'key-form-group')!
+    expect(select.props('options')[0]).not.toHaveProperty('rate')
+    expect(select.props('options')[0]).not.toHaveProperty('userRate')
+    expect(select.props('options')[1]).toMatchObject({ rate: 1.5, userRate: 0 })
+    wrapper.unmount()
+  })
+
   // A user-visible group response also contains provider capacity observations. The test
   // protects omission of that capacity data from inline and form selector presentations.
   it('用户侧分组选择器不展示或投影容量数据', async () => {
@@ -1044,9 +1070,7 @@ describe('user KeysView column settings', () => {
 
     await wrapper.get('[title="keys.clickToChangeGroup"]').trigger('click')
     await nextTick()
-    expect(wrapper.get('[data-test="group-option-item"]').attributes('data-has-capacity')).toBe(
-      'false',
-    )
+    expect(wrapper.getComponent(GroupOptionItem).props('capacity')).toBeUndefined()
 
     await getButtonByText(wrapper, 'Create API Key').trigger('click')
     await nextTick()

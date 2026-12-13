@@ -249,7 +249,9 @@ func usageExportHeaders(scope, locale, balanceUnit string) []string {
 	}
 }
 
-// fillUserRow populates the 19 user-facing CSV columns into w.recordBuf.
+// fillUserRow populates the 19 user-facing CSV columns in w.recordBuf.
+// The rate cell stays empty for hidden groups and for records whose group
+// ID cannot be resolved. Ungrouped records keep their original multiplier.
 func (w *usageExportCSVWriter) fillUserRow(log *UsageLog) {
 	keyName := ""
 	if log.APIKey != nil {
@@ -267,7 +269,17 @@ func (w *usageExportCSVWriter) fillUserRow(log *UsageLog) {
 	w.recordBuf[9] = strconv.Itoa(log.OutputTokens)
 	w.recordBuf[10] = strconv.Itoa(log.CacheReadTokens)
 	w.recordBuf[11] = strconv.Itoa(log.CacheCreationTokens)
-	w.recordBuf[12] = strconv.FormatFloat(log.RateMultiplier, 'f', -1, 64)
+	showRate := log.GroupID == nil
+	if log.Group != nil {
+		showRate = !log.Group.RoutingPolicy.FeaturesConfig.HideRateMultiplier()
+	}
+	if showRate {
+		w.recordBuf[12] = strconv.FormatFloat(log.RateMultiplier, 'f', -1, 64)
+	} else {
+		// Clear the reused cell so a hidden row cannot inherit a previous
+		// group's rate, even across batch boundaries.
+		w.recordBuf[12] = ""
+	}
 	w.recordBuf[13] = fmt.Sprintf("%.8f", log.ActualCost)
 	w.recordBuf[14] = fmt.Sprintf("%.8f", log.TotalCost)
 	w.recordBuf[15] = formatOptionalInt(log.Timings.TTFTMs())

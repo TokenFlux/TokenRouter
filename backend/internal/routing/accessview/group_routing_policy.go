@@ -18,8 +18,8 @@ import (
 // through unchanged, so a caller supplying a pointer or another collection type
 // retains responsibility for its mutation and sharing.
 
-// GroupFeaturesConfig holds group feature switches read by gateway and
-// marketplace consumers while keeping unknown compatibility keys open.
+// GroupFeaturesConfig holds gateway options and user-facing display preferences
+// while keeping unknown compatibility keys open.
 type GroupFeaturesConfig map[string]any
 
 // GroupRoutingPolicy contains group model rewrites, restrictions, and feature
@@ -42,10 +42,19 @@ type GroupRoutingPolicy struct {
 	AllowedModels []string `json:"allowed_models"`
 
 	Features string `json:"features"` // retained legacy feature text
-	// FeaturesConfig stores feature options read by gateway and marketplace consumers.
+	// FeaturesConfig stores gateway options and user-facing display preferences.
 	// Snapshot copies isolate the map and recognized nested value shapes through
 	// DeepCopyFeaturesConfig.
 	FeaturesConfig GroupFeaturesConfig `json:"features_config"`
+}
+
+// HideRateMultiplier reports whether user-facing views should suppress group
+// and personal rates. Only an explicit boolean true under the original
+// marketplace key hides them, so older groups keep their display defaults.
+// @project-doc docs/interfaces/model_catalog_and_marketplace.md#marketplace_visibility
+func (f GroupFeaturesConfig) HideRateMultiplier() bool {
+	hide, _ := f["hide_marketplace_rate_multiplier"].(bool)
+	return hide
 }
 
 // JSONSchemaDefinition describes recognized group feature keys for management
@@ -53,7 +62,7 @@ type GroupRoutingPolicy struct {
 func (GroupFeaturesConfig) JSONSchemaDefinition() map[string]any {
 	return map[string]any{
 		"type":        []string{"object", "null"},
-		"description": "Group feature toggles consumed by gateway compatibility handlers and the model marketplace. Unknown keys are preserved.",
+		"description": "Group feature toggles for gateway compatibility and user-facing displays. Unknown keys are preserved.",
 		"properties": map[string]any{
 			"marketplace_runtime_metrics": map[string]any{
 				"type":        []string{"object", "null"},
@@ -72,7 +81,7 @@ func (GroupFeaturesConfig) JSONSchemaDefinition() map[string]any {
 			},
 			"hide_marketplace_rate_multiplier": map[string]any{
 				"type":        "boolean",
-				"description": "When true, hides the group rate multiplier badge on the model marketplace group header (default false).",
+				"description": "Hide group and personal multipliers in the marketplace, group labels, usage details and user CSV exports. Billing is unaffected. Defaults to false.",
 			},
 			"web_search_emulation": map[string]any{
 				"type":        []string{"object", "null"},

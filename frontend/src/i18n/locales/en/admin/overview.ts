@@ -675,8 +675,9 @@ export default {
       showMaxDiscount: 'Show maximum discount tag',
       showMaxDiscountHint:
         'Show the maximum discount in the marketplace group header when a discount is available.',
-      showRateMultiplier: 'Show multiplier tag',
-      showRateMultiplierHint: 'Show the group multiplier in the marketplace group header.',
+      showRateMultiplier: 'Show multipliers to users',
+      showRateMultiplierHint:
+        'Turn off to hide group and personal multipliers in the marketplace, group labels, usage details and user CSV exports. Billing stays the same.',
       showRuntimeMetrics: 'Show model runtime metrics',
       showRuntimeMetricsHint:
         'Let visitors load on-demand performance charts for models in this group. Disabled by default; hides request counts.',

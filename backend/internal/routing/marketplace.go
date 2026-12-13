@@ -498,7 +498,6 @@ func (s *Marketplace) ListVisible(ctx context.Context, access MarketplaceAccess,
 		// Missing or non-boolean display options keep tags visible so historical
 		// feature maps continue to produce the default marketplace header.
 		hideMaxDiscount, _ := group.RoutingPolicy.FeaturesConfig["hide_marketplace_max_discount"].(bool)
-		hideRateMultiplier, _ := group.RoutingPolicy.FeaturesConfig["hide_marketplace_rate_multiplier"].(bool)
 		runtimeMetrics := EnabledMarketplaceRuntimeMetrics(group.RoutingPolicy.FeaturesConfig)
 		out = append(out, ModelMarketplaceGroup{
 			SearchTerms: GroupSearchTexts(group), Resolution: resolution,
@@ -511,7 +510,7 @@ func (s *Marketplace) ListVisible(ctx context.Context, access MarketplaceAccess,
 			SortOrder:                  group.SortOrder,
 			RateMultiplier:             group.RateMultiplier,
 			HideMaxDiscount:            hideMaxDiscount,
-			HideRateMultiplier:         hideRateMultiplier,
+			HideRateMultiplier:         group.RoutingPolicy.FeaturesConfig.HideRateMultiplier(),
 			RuntimeMetrics:             runtimeMetrics,
 			OfficialPriceRatio:         officialPriceRatio,
 			OfficialPriceRMBEquivalent: officialPriceRMBEquivalent,

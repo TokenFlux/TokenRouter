@@ -98,13 +98,11 @@ func makeMockUsageLogRow(id, userID int64, createdAt time.Time) []driver.Value {
 	}
 }
 
-// TestExportBatchReaderCacheEvictionPreservesCurrentBatchAssociations hydrates
-// two consecutive batches whose combined unique IDs exceed maxAssocCacheEntries.
-// Evicting stale entries when loading new IDs preserves cached APIKey, User,
-// Provider, and Group display views referenced in the current batch and keeps
-// those active IDs warm in the per-task cache afterward.
-func TestExportBatchReaderCacheEvictionPreservesCurrentBatchAssociations(t *testing.T) {
-	ctx := context.Background()
+// newExportTestStore shares a single in-memory SQLite database between Ent
+// and the export reader. Each test owns its schema and closes the client
+// after all association queries finish.
+func newExportTestStore(t *testing.T) *Store {
+	t.Helper()
 	db, err := sql.Open("sqlite", "file:"+t.Name()+"?mode=memory&cache=shared")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
@@ -114,6 +112,39 @@ func TestExportBatchReaderCacheEvictionPreservesCurrentBatchAssociations(t *test
 	drv := entsql.OpenDB(dialect.SQLite, db)
 	client := enttest.NewClient(t, enttest.WithOptions(dbent.Driver(drv)))
 	t.Cleanup(func() { _ = client.Close() })
+	return &Store{client: client, sql: db}
+}
+
+// TestUserExportLoadsRecordedGroup reads a group independently of any key
+// association. Its display policy must reach the user CSV writer while
+// administrator-only identity and provider views stay unloaded.
+func TestUserExportLoadsRecordedGroup(t *testing.T) {
+	ctx := context.Background()
+	store := newExportTestStore(t)
+	group, err := store.client.Group.Create().
+		SetName("Hidden").
+		SetRoutingPolicy([]byte(`{"features_config":{"hide_marketplace_rate_multiplier":true}}`)).
+		Save(ctx)
+	require.NoError(t, err)
+	reader, ok := store.NewExportBatchReader(usage.UsageExportScopeUser).(*exportBatchReader)
+	require.True(t, ok)
+	rows := []usage.UsageLog{{GroupID: &group.ID, UserID: 1, ProviderID: 1}}
+	require.NoError(t, reader.hydrateExportBatch(ctx, rows))
+	require.NotNil(t, rows[0].Group)
+	require.True(t, rows[0].Group.RoutingPolicy.FeaturesConfig.HideRateMultiplier())
+	require.Empty(t, reader.userCache)
+	require.Empty(t, reader.providerCache)
+}
+
+// TestExportBatchReaderCacheEvictionPreservesCurrentBatchAssociations hydrates
+// two consecutive batches whose combined unique IDs exceed maxAssocCacheEntries.
+// Evicting stale entries when loading new IDs preserves cached APIKey, User,
+// Provider, and Group display views referenced in the current batch and keeps
+// those active IDs warm in the per-task cache afterward.
+func TestExportBatchReaderCacheEvictionPreservesCurrentBatchAssociations(t *testing.T) {
+	ctx := context.Background()
+	store := newExportTestStore(t)
+	client := store.client
 
 	var (
 		userIDs     = make([]int64, 4)
@@ -157,7 +188,6 @@ func TestExportBatchReaderCacheEvictionPreservesCurrentBatchAssociations(t *test
 		groupIDs[i] = g.ID
 	}
 
-	store := &Store{client: client, sql: db}
 	reader, ok := store.NewExportBatchReader(usage.UsageExportScopeAdmin).(*exportBatchReader)
 	require.True(t, ok)
 	reader.maxAssocCacheEntries = 2

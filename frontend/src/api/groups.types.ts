@@ -114,6 +114,8 @@ export interface Group {
   description: string | null // Human-readable record description.
   display_brand?: string // Displayed provider brand.
   rate_multiplier: number // Applied billing multiplier.
+  // User views hide both the base rate and any personal override when true.
+  hide_rate_multiplier?: boolean
   capacity?: MarketplaceGroupCapacity // Aggregated group load.
   // This default controls requests per user within the group, subject to user-group
   // overrides. The effective group gate runs before the independent user RPM gate;

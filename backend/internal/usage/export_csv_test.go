@@ -93,6 +93,41 @@ func TestUsageExportCSVWriterUserColumnsAndFormulaNeutralization(t *testing.T) {
 	require.Equal(t, "40.0", row[18])
 }
 
+// TestExportRateVisibility writes mixed groups through the same row buffer.
+// Hidden and unresolved groups leave a blank rate for users while visible
+// zero rates, charges and administrator rates survive serialization.
+func TestExportRateVisibility(t *testing.T) {
+	hidden := &GroupView{ID: 42}
+	hidden.RoutingPolicy.FeaturesConfig = map[string]any{"hide_marketplace_rate_multiplier": true}
+	visible := &GroupView{ID: 43}
+	rows := []UsageLog{
+		{GroupID: &visible.ID, Group: visible, RateMultiplier: 1.25},
+		{GroupID: &hidden.ID, Group: hidden, RateMultiplier: 2.5, ActualCost: 5},
+		{GroupID: &visible.ID, Group: visible, RateMultiplier: 0},
+		{GroupID: &hidden.ID, RateMultiplier: 2.5},
+	}
+	var buf bytes.Buffer
+	writer, err := newUsageExportCSVWriter(&buf, UsageExportScopeUser, UsageExportLocaleEN, "Credits", time.UTC)
+	require.NoError(t, err)
+	require.NoError(t, writer.WriteBatch(rows))
+	records, err := csv.NewReader(&buf).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, records, 5)
+	require.Equal(t, "1.25", records[1][12])
+	require.Empty(t, records[2][12])
+	require.Equal(t, "5.00000000", records[2][13])
+	require.Equal(t, "0", records[3][12])
+	require.Empty(t, records[4][12])
+
+	writer, err = newUsageExportCSVWriter(&buf, UsageExportScopeAdmin, UsageExportLocaleEN, "Credits", time.UTC)
+	require.NoError(t, err)
+	require.NoError(t, writer.WriteBatch(rows))
+	records, err = csv.NewReader(&buf).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, records, 5)
+	require.Equal(t, "2.500", records[2][22])
+}
+
 // TestUsageExportCSVWriterAdminColumnsAndDetailedTiming verifies that admin CSV
 // output emits 38 Chinese headers, formats 4-significant-digit multipliers,
 // serializes Detailed Timing in DTO field order, and suppresses Provider billed

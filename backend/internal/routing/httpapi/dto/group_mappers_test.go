@@ -37,6 +37,21 @@ func TestGroupMapperExposesOpenAIFastOnlyToAdmins(t *testing.T) {
 	require.NotContains(t, string(adminJSON), `"free_openai_fast"`)
 }
 
+// TestGroupRateVisibility checks groups with and without a saved display
+// preference. The response conveys the user's visibility rule without exposing
+// the routing policy or changing the administrator's editable rate.
+func TestGroupRateVisibility(t *testing.T) {
+	group := &routing.Group{ID: 7, RateMultiplier: 1.25}
+	require.False(t, GroupFromRouting(group).HideRateMultiplier)
+
+	group.RoutingPolicy.FeaturesConfig = map[string]any{"hide_marketplace_rate_multiplier": true}
+	body, err := json.Marshal(GroupFromRouting(group, "en"))
+	require.NoError(t, err)
+	require.Contains(t, string(body), `"hide_rate_multiplier":true`)
+	require.NotContains(t, string(body), "routing_policy")
+	require.Equal(t, 1.25, GroupFromServiceAdmin(group).RateMultiplier)
+}
+
 // GroupFromService clones the routing fixture before producing its user DTO.
 // Nil inputs remain nil through the delegated helpers, so tests can use the
 // same entry for absent groups.

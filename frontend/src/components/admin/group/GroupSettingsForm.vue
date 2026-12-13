@@ -91,6 +91,13 @@
           </div>
         </div>
         <SettingToggleRow
+          :id="`${idPrefix}-rate-visibility`"
+          v-model="showRateMultiplier"
+          :label="t('admin.groups.settings.showRateMultiplier')"
+          :hint="t('admin.groups.settings.showRateMultiplierHint')"
+          setting="show_marketplace_rate_multiplier"
+        />
+        <SettingToggleRow
           :id="`${idPrefix}-exclusive`"
           v-model="form.is_exclusive"
           :label="t('admin.groups.form.exclusive')"
@@ -107,13 +114,6 @@
           :label="t('admin.groups.settings.showMaxDiscount')"
           :hint="t('admin.groups.settings.showMaxDiscountHint')"
           setting="show_marketplace_max_discount"
-        />
-        <SettingToggleRow
-          :id="`${idPrefix}-marketplace-rate-multiplier`"
-          v-model="showMarketplaceRateMultiplier"
-          :label="t('admin.groups.settings.showRateMultiplier')"
-          :hint="t('admin.groups.settings.showRateMultiplierHint')"
-          setting="show_marketplace_rate_multiplier"
         />
         <SettingToggleRow
           :id="`${idPrefix}-marketplace-runtime-metrics`"
@@ -807,9 +807,8 @@ const savedProbeProtocolLabel = computed(
     )?.name ?? form.value.availability_probe_protocol,
 )
 
-// showMarketplaceMaxDiscount and showMarketplaceRateMultiplier translate stored hide flags
-// into display switches. Missing flags show the tags for existing groups; each setter copies
-// the feature map and replaces the policy through the parent-owned draft's patch event.
+// showMarketplaceMaxDiscount controls the marketplace discount badge independently
+// of the group's user-facing rate visibility.
 const showMarketplaceMaxDiscount = computed({
   get: () => form.value.routing_policy.features_config.hide_marketplace_max_discount !== true,
   set: (show: boolean) => {
@@ -822,7 +821,10 @@ const showMarketplaceMaxDiscount = computed({
     }
   },
 })
-const showMarketplaceRateMultiplier = computed({
+
+// showRateMultiplier retains the original storage key so saved marketplace
+// preferences apply to all user views. Existing groups default to visible.
+const showRateMultiplier = computed({
   get: () => form.value.routing_policy.features_config.hide_marketplace_rate_multiplier !== true,
   set: (show: boolean) => {
     form.value.routing_policy = {

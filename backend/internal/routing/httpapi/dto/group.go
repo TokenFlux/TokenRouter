@@ -32,6 +32,9 @@ type Group struct {
 	Description            string                               `json:"description"`                       // group display description
 	DisplayBrand           string                               `json:"display_brand"`                     // configured display brand
 	RateMultiplier         float64                              `json:"rate_multiplier"`                   // group user price factor
+	// HideRateMultiplier suppresses both the group rate and any personal
+	// override on user-facing surfaces. Omission keeps both eligible for display.
+	HideRateMultiplier bool `json:"hide_rate_multiplier,omitempty"`
 	// Capacity is attached by capacity-aware group responses; absent
 	// observations leave it nil and omit the JSON member.
 	Capacity    *GroupCapacity `json:"capacity,omitempty"` // optional current group capacity
