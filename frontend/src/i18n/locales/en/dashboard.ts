@@ -42,6 +42,17 @@ export default {
       latency: 'Avg latency',
       todayCost: 'Spent today',
     },
+    subscription: {
+      daily: 'Daily quota',
+      weekly: 'Weekly quota',
+      monthly: 'Monthly quota',
+      usage: '{period} {percent} used',
+      exhausted: '{period} exhausted',
+      usedUp: 'Exhausted',
+      remaining: '{amount} left',
+      periodEnds: 'Period ends {time}',
+      viewAll: 'View all',
+    },
     topModels: {
       title: 'Top Models',
       subtitle: 'By {metric}',

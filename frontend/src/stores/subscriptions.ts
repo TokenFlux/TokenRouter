@@ -40,8 +40,11 @@ export const useSubscriptionStore = defineStore('subscriptions', () => {
   // clears the store or the caller stops polling.
   let pollerInterval: ReturnType<typeof setInterval> | null = null
 
-  // hasActiveSubscriptions derives the presence of usable subscriptions from the current
-  // displayed records for account consumers.
+  // initialLoading keeps a successful empty list distinguishable from the
+  // unresolved first request, so later refreshes leave account shortcuts visible.
+  const initialLoading = computed(() => loading.value && !loaded.value)
+  // hasActiveSubscriptions includes active grants even when a quota window
+  // has already been exhausted.
   const hasActiveSubscriptions = computed(() => activeSubscriptions.value.length > 0)
 
   // fetchActiveSubscriptions returns cached data within sixty seconds or obtains a
@@ -150,6 +153,7 @@ export const useSubscriptionStore = defineStore('subscriptions', () => {
   return {
     activeSubscriptions,
     loading,
+    initialLoading,
     hasActiveSubscriptions,
     fetchActiveSubscriptions,
     startPolling,

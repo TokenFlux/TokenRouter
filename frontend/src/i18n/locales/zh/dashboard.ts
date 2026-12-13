@@ -42,6 +42,17 @@ export default {
       latency: '平均耗时',
       todayCost: '今日消费',
     },
+    subscription: {
+      daily: '日额度',
+      weekly: '周额度',
+      monthly: '月额度',
+      usage: '{period}已用 {percent}',
+      exhausted: '{period}已用完',
+      usedUp: '已用完',
+      remaining: '剩余 {amount}',
+      periodEnds: '本期至 {time}',
+      viewAll: '查看全部',
+    },
     topModels: {
       title: '模型排行',
       subtitle: '按{metric}',
