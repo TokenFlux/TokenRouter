@@ -10,7 +10,7 @@
       class="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold transition-colors"
       :class="
         done
-          ? 'bg-gray-900 text-white dark:bg-dark-50 dark:text-dark-900'
+          ? 'badge-success'
           : 'border border-gray-300 bg-surface text-gray-600 dark:border-dark-500 dark:text-gray-300'
       "
     >

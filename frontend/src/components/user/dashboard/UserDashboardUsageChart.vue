@@ -17,8 +17,8 @@
         class="metric-card card flex min-w-0 flex-col gap-1 overflow-hidden p-4 text-left transition-colors duration-fast sm:gap-3"
         :class="
           metric === item.key
-            ? 'border-black/30 dark:border-dark-400'
-            : 'hover:border-black/20 dark:hover:border-dark-500'
+            ? 'border-black/[0.22] dark:border-dark-400/80'
+            : 'hover:border-black/15 dark:hover:border-dark-500'
         "
         @click="selectMetric(item.key)"
       >

@@ -287,13 +287,18 @@ describe('CreateProviderModal OpenAI provider options', () => {
   // The draft switches from API Key configuration to Antigravity. Credential
   // visibility must follow the new platform instead of retaining the previous
   // authentication category controls, while AI Credits overage forwarding stays
-  // under the request tab.
+  // under the request tab. The progress indicator should mark only the
+  // current step as the draft moves into authorization.
   it('shows only OAuth credentials for Antigravity after switching from API Key', async () => {
     const wrapper = mountModal()
     await selectButtonByText(wrapper, 'OpenAI')
     await selectButtonByText(wrapper, 'API Key')
+    expect(wrapper.find('[aria-current="step"]').exists()).toBe(false)
     await selectButtonByText(wrapper, 'Antigravity')
     await flushPromises()
+    expect(wrapper.get('[aria-current="step"]').text()).toContain(
+      'admin.providers.oauth.authMethod',
+    )
     expect(wrapper.find('#create-antigravity-project-id').exists()).toBe(true)
     expect(
       wrapper
@@ -311,6 +316,10 @@ describe('CreateProviderModal OpenAI provider options', () => {
     await flushPromises()
     expect(createProviderMock).not.toHaveBeenCalled()
     expect(wrapper.findComponent(OAuthAuthorizationFlowStub).exists()).toBe(true)
+    expect(wrapper.findAll('[aria-current="step"]')).toHaveLength(1)
+    expect(wrapper.get('[aria-current="step"]').text()).toContain(
+      'admin.providers.oauth.antigravity.title',
+    )
   })
 
   // An untouched OpenAI API Key draft submits the catalog defaults. The
