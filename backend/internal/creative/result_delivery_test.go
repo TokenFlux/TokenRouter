@@ -58,10 +58,10 @@ type deliveryContractRepo struct {
 	code                  string // last observed delivery error code
 }
 
-// LoadOutput returns the configured error with no bytes for every fixture
+// OpenOutput returns the configured error with no bytes for every fixture
 // lookup. Lost tests use unavailable and missing sentinels to compare
 // retryable uncertainty with confirmed byte absence.
-func (s *deliveryContractStore) LoadOutput(context.Context, string, int) ([]byte, error) {
+func (s *deliveryContractStore) OpenOutput(context.Context, string, int) (*CreativeOutputContent, error) {
 	return nil, s.loadErr
 }
 

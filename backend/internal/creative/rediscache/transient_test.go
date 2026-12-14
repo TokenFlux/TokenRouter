@@ -1,7 +1,9 @@
 package rediscache
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"testing"
 	"time"
 
@@ -16,6 +18,31 @@ import (
 // ownership through the Redis adapter. Virtual TTL advancement removes
 // temporary data, while direct aging of one active score permits a replacement
 // reservation whose new token fences the former acknowledgment.
+
+// cancelOutputWrite simulates loss of the worker lease after the first
+// successful staging write, before publication.
+type cancelOutputWrite struct {
+	cancel context.CancelFunc // test-owned lease cancellation
+}
+
+// DialHook preserves the test client connection settings.
+func (cancelOutputWrite) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+// ProcessPipelineHook leaves unrelated pipeline commands unchanged.
+func (cancelOutputWrite) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return next
+}
+
+// ProcessHook cancels only after Redis has accepted the chunk.
+func (h cancelOutputWrite) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		err := next(ctx, cmd)
+		if err == nil && (cmd.Name() == "eval" || cmd.Name() == "evalsha") {
+			h.cancel()
+		}
+		return err
+	}
+}
 
 // newCreativeTestRedis starts a test-owned miniredis server and client for
 // adapter fixtures. RunT owns server cleanup, while the helper registers
@@ -75,14 +102,16 @@ func TestCreativeTransientStoreRoundTrip(t *testing.T) {
 	require.Equal(t, []byte("mask"), mask)
 
 	require.NoError(t, store.SaveOutput(ctx, runID, 0, []byte("out0"), time.Minute))
-	output, err := store.LoadOutput(ctx, runID, 0)
+	output, err := store.OpenOutput(ctx, runID, 0)
 	require.NoError(t, err)
-	require.Equal(t, []byte("out0"), output)
+	outputBytes, err := io.ReadAll(output.Content)
+	require.NoError(t, err)
+	require.Equal(t, []byte("out0"), outputBytes)
 
 	// Deleting an output twice succeeds.
 	require.NoError(t, store.DeleteOutput(ctx, runID, 0))
 	require.NoError(t, store.DeleteOutput(ctx, runID, 0))
-	_, err = store.LoadOutput(ctx, runID, 0)
+	_, err = store.OpenOutput(ctx, runID, 0)
 	require.Error(t, err)
 
 	// Task cleanup removes the remaining payload, mask, and inputs.
@@ -113,7 +142,7 @@ func TestCreativeTransientStoreExpiry(t *testing.T) {
 
 	_, err := store.LoadPayload(ctx, runID)
 	require.ErrorIs(t, err, creative.ErrCreativeTransientFailed)
-	_, err = store.LoadOutput(ctx, runID, 0)
+	_, err = store.OpenOutput(ctx, runID, 0)
 	require.ErrorIs(t, err, creative.ErrCreativeTransientFailed)
 }
 
@@ -227,4 +256,55 @@ func TestCreativeQueueLeaseFencingOldWorkerCannotAck(t *testing.T) {
 	require.NotEqual(t, first.LeaseToken, second.LeaseToken)
 	require.ErrorIs(t, queue.Ack(ctx, runID, first.LeaseToken), creative.ErrCreativeLeaseLost)
 	require.NoError(t, queue.Ack(ctx, runID, second.LeaseToken))
+}
+
+// TestOutputChunkReplay uses the same offsets after a missed reply. A gap,
+// expiry or short write must not make a partial image visible.
+func TestOutputChunkReplay(t *testing.T) {
+	server, rdb := newCreativeTestRedis(t)
+	ctx := t.Context()
+	key, tmp := "creative:output:test:0", "creative:output:test:0:saving:nonce"
+	deadline := time.Now().Add(time.Minute).UnixMilli()
+	for range 2 {
+		n, err := writeOutputChunk.Run(ctx, rdb, []string{tmp}, 0, []byte("abc"), deadline).Int64()
+		require.NoError(t, err)
+		require.EqualValues(t, 3, n)
+	}
+	n, err := publishOutput.Run(ctx, rdb, []string{tmp, key}, 6).Int64()
+	require.NoError(t, err)
+	require.Zero(t, n)
+	require.False(t, server.Exists(key))
+	require.Positive(t, server.TTL(tmp))
+	n, err = writeOutputChunk.Run(ctx, rdb, []string{tmp}, 4, []byte("def"), deadline).Int64()
+	require.NoError(t, err)
+	require.EqualValues(t, -1, n)
+	server.FastForward(2 * time.Minute)
+	n, err = writeOutputChunk.Run(ctx, rdb, []string{tmp}, 3, []byte("def"), deadline).Int64()
+	require.NoError(t, err)
+	require.EqualValues(t, -1, n)
+	require.False(t, server.Exists(tmp))
+	store := newCreativeTestTransientStore(rdb)
+	data := bytes.Repeat([]byte{0x59}, creative.CreativeOutputChunkBytes+3)
+	require.NoError(t, store.SaveOutput(ctx, "test", 0, data, time.Minute))
+	require.Equal(t, []string{key}, server.Keys())
+	result, err := store.OpenOutput(ctx, "test", 0)
+	require.NoError(t, err)
+	actual, err := io.ReadAll(result.Content)
+	require.NoError(t, err)
+	require.True(t, bytes.Equal(data, actual))
+}
+
+// TestOutputCancellationCleansStaging verifies cleanup can outlive a cancelled
+// worker and cannot replace a previously published output with partial bytes.
+func TestOutputCancellationCleansStaging(t *testing.T) {
+	server, client := newCreativeTestRedis(t)
+	store := newCreativeTestTransientStore(client)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	require.NoError(t, store.SaveOutput(ctx, "test", 0, []byte("first"), time.Minute))
+	client.AddHook(cancelOutputWrite{cancel: cancel})
+	err := store.SaveOutput(ctx, "test", 0, make([]byte, creative.CreativeOutputChunkBytes+1), time.Minute)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, []string{"creative:output:test:0"}, server.Keys())
+	require.Equal(t, "first", client.Get(t.Context(), "creative:output:test:0").Val())
 }

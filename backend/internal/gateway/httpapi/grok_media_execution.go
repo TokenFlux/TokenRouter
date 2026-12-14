@@ -25,6 +25,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
+	upstreamopenai "github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
 // grok_media_execution.go executes Grok image and video requests and captures
@@ -221,6 +222,9 @@ func (s *GrokExecutor) ForwardGrokMedia(
 			WriteOpenAIPassthroughResponseHeaders(dst, src, s.Output.Headers)
 		},
 	}
+	if endpoint == grok.GrokMediaEndpointImagesGenerations || endpoint == grok.GrokMediaEndpointImagesEdits {
+		target.ImageResponse = upstream.NewImageResponse(s.Output.Options.ImageLimits)
+	}
 	var sink upstream.OutputSink
 	if c != nil {
 		sink = ResponseSink{Writer: c.Writer}
@@ -238,6 +242,12 @@ func (s *GrokExecutor) ForwardGrokMedia(
 		return handledResult, err
 	}
 	if err != nil {
+		if failure, ok := errors.AsType[*upstream.ImageFailure](err); ok {
+			SetOpsUpstreamError(c, target.ImageResponse.HTTPStatus, failure.Message, target.ImageResponse.Detail(failure.Stage))
+			report := upstreamopenai.ImageFailureResponse(failure)
+			WriteOpenAIImagesUpstreamErrorResponse(c, report)
+			return nil, report
+		}
 		// An empty HTTP success has supplied no image units or client body; retain
 		// its response evidence as failover data so another provider can satisfy generation.
 		if missing, ok := errors.AsType[*grok.MissingImageOutput](err); ok {

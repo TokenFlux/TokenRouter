@@ -3,6 +3,7 @@ package creative
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"time"
 )
@@ -40,12 +41,25 @@ type Queries struct {
 	Observe func(string, ...any) // optional query diagnostic callback
 }
 
-// CreativeOutputContent contains image bytes and their response MIME type.
+// CreativeOutputContent carries a lazy reader tied to the caller's context.
+// Checking Size never fetches any of the underlying image bytes.
 type CreativeOutputContent struct {
-	// Content retains the bytes returned by transient storage. Copy that storage
-	// before modifying it when the bound store shares data with another consumer.
-	Content     []byte // transient image response bytes
-	ContentType string // selected output response MIME
+	Content     io.Reader // streaming bytes for one request
+	Size        int64     // verified storage length, including legacy output keys
+	ContentType string    // MIME from durable metadata
+}
+
+// openCreativeOutput checks that a published output matches its recorded length.
+// Legacy records without byte_size can still use the observed nonempty length.
+func openCreativeOutput(ctx context.Context, store CreativeTransientStore, runID string, output *CreativeRunOutput) (*CreativeOutputContent, error) {
+	content, err := store.OpenOutput(ctx, runID, output.OutputIndex)
+	if err != nil {
+		return nil, err
+	}
+	if content == nil || content.Size <= 0 || output.ByteSize != nil && *output.ByteSize > 0 && content.Size != *output.ByteSize {
+		return nil, ErrCreativeTransientCorrupt
+	}
+	return content, nil
 }
 
 // queries creates a query facade sharing Public stores, clock, and callbacks.
@@ -187,7 +201,7 @@ func (s *Queries) ListRuns(ctx context.Context, scope CreativeRunScope, filter C
 // without that downgrade; other read errors request the downgrade and return
 // result loss. Other terminal task states remain unchanged by
 // MarkRunResultLost. Content uses the trimmed stored MIME when present,
-// otherwise application/octet-stream, and retains the bytes returned by
+// otherwise application/octet-stream, and reads bytes lazily from
 // transient storage.
 func (s *Queries) GetOutputContent(ctx context.Context, scope CreativeRunScope, runID string, outputIndex int) (*CreativeOutputContent, error) {
 	normalizedScope, err := NormalizeCreativeRunScope(scope)
@@ -230,7 +244,7 @@ func (s *Queries) GetOutputContent(ctx context.Context, scope CreativeRunScope, 
 	if s.TransientStore == nil {
 		return nil, ErrCreativeTransientFailed
 	}
-	data, err := s.TransientStore.LoadOutput(ctx, runID, outputIndex)
+	content, err := openCreativeOutput(ctx, s.TransientStore, runID, output)
 	if err != nil {
 		if errors.Is(err, ErrCreativeTransientUnavailable) {
 			return nil, ErrCreativeTransientFailed
@@ -248,7 +262,8 @@ func (s *Queries) GetOutputContent(ctx context.Context, scope CreativeRunScope, 
 	if output.MimeType != nil && strings.TrimSpace(*output.MimeType) != "" {
 		contentType = strings.TrimSpace(*output.MimeType)
 	}
-	return &CreativeOutputContent{Content: data, ContentType: contentType}, nil
+	content.ContentType = contentType
+	return content, nil
 }
 
 // MarkRunResultLost transitions a supplied succeeded task to result_lost with

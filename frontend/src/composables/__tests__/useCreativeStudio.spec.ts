@@ -1066,6 +1066,33 @@ describe('useCreativeStudio', () => {
       expect(mockedApi.ackCreativeRunOutput).toHaveBeenCalledWith('run-1', 1, currentWorkspaceId())
     })
 
+    /** A short HTTP 200 body must not replace or acknowledge a complete remote image. */
+    it('输出字节数不符时只重试下载，完整落盘后才确认', async () => {
+      const { studio } = await setupStudio()
+      mockedApi.getCreativeRuns.mockResolvedValue({
+        items: [
+          makeRun({
+            id: 'run-1',
+            status: 'succeeded',
+            outputs: [{ output_index: 0, status: 'succeeded', byte_size: 4 }],
+          }),
+        ],
+        total: 1,
+      })
+      mockedApi.getCreativeRunOutputContent
+        .mockResolvedValueOnce(new Blob(['ab']))
+        .mockResolvedValueOnce(new Blob(['abcd']))
+      await studio.createRun({ sourceBlobs: [], maskBlob: null })
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(mockedStore.saveAsset).not.toHaveBeenCalled()
+      expect(mockedApi.ackCreativeRunOutput).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(300)
+      expect(mockedApi.getCreativeRunOutputContent).toHaveBeenCalledTimes(2)
+      expect(mockedStore.saveAsset.mock.calls[0][0].blob.size).toBe(4)
+      expect(mockedApi.ackCreativeRunOutput).toHaveBeenCalledTimes(1)
+      expect(mockedApi.createCreativeRun).toHaveBeenCalledTimes(1)
+    })
+
     /**
      * A successful output already carries a server acknowledgement timestamp.
      * Recovery must skip both content download and acknowledgement when the local

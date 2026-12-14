@@ -849,6 +849,34 @@ func TestForwardGrokMediaImagesGenerationRejectsEmptySuccessfulResponse(t *testi
 	require.Empty(t, recorder.Body.String())
 }
 
+// TestGrokImagesIndependentLimits rejects a post-200 image overflow before
+// empty-result failover, while preserving the upstream status in diagnostics.
+func TestGrokImagesIndependentLimits(t *testing.T) {
+	grok.ConfigureOverrides(grok.Overrides{AllowUnsafeURLOverrides: true})
+	t.Cleanup(func() { grok.ConfigureOverrides(grok.Overrides{}) })
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	body := []byte(`{"model":"grok-imagine-image","prompt":"fixture"}`)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", bytes.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+	provider := &gatewayprovider.ExecutionProvider{Record: providercore.Record{
+		LoadLocation: time.LoadLocation, ID: 66, Name: "grok", Platform: capability.PlatformGrok, Type: capability.ProviderTypeAPIKey, Concurrency: 1,
+		Credentials: map[string]any{"api_key": "fixture", "base_url": "https://xai.test/v1"},
+	}}
+	tr := &auxiliaryHTTPRecorder{resp: &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"data":[{"b64_json":"c2FtcGxl"}]}`))}}
+	svc := newResponsesFixture(responsesFixtureInputs{transport: tr})
+	svc.Grok.Attributes = grokMediaFixtureAttributes()
+	svc.Grok.Output.Options.ImageLimits.ResponseBytes = 16
+	_, err := svc.Grok.ForwardGrokMedia(t.Context(), c, provider, grok.GrokMediaEndpointImagesGenerations, "", body, "application/json")
+	require.Error(t, err)
+	require.Equal(t, 502, rec.Code)
+	require.Contains(t, rec.Body.String(), "image_response_too_large")
+	status, ok := GetOpsUpstreamStatusCode(c)
+	require.True(t, ok)
+	require.Equal(t, 200, status)
+	require.Len(t, tr.requests, 1)
+}
+
 // TestForwardGrokMediaAppliesProviderModelMappingAfterEndpointNormalization
 // varies media endpoints and provider model mappings. It checks request JSON,
 // result model, billing model and upstream model after mapping composes with

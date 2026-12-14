@@ -731,6 +731,14 @@ func (s *runSession) prepareAttemptContext(ctx context.Context, platform string)
 	return out
 }
 
+// upstreamStatus keeps local failures distinct from the actual provider status.
+func (d attemptDiagnostics) upstreamStatus() int {
+	if d.ObservedStatus > 0 {
+		return d.ObservedStatus
+	}
+	return d.StatusCode
+}
+
 // appendOpsAttemptEvent appends a zero-prompt-retention upstream error event for
 // Ops error timeline tracking.
 func (s *runSession) appendOpsAttemptEvent(
@@ -750,7 +758,8 @@ func (s *runSession) appendOpsAttemptEvent(
 		Platform:           prov.Record.Platform,
 		ProviderID:         prov.Record.ID,
 		ProviderName:       prov.Record.Name,
-		UpstreamStatusCode: diag.StatusCode,
+		UpstreamStatusCode: diag.upstreamStatus(),
+		Detail:             diag.Detail,
 		UpstreamRequestID:  diag.RequestID,
 		UpstreamURL:        diag.UpstreamURL,
 		Kind:               kind,
@@ -839,8 +848,8 @@ func (s *runSession) enqueueOpsErrorLog(recovered bool) {
 		requestedModel = s.run.Model
 	}
 	var upstreamStatusPtr *int
-	if s.lastDiag.StatusCode > 0 {
-		st := s.lastDiag.StatusCode
+	if s.lastDiag.upstreamStatus() > 0 {
+		st := s.lastDiag.upstreamStatus()
 		upstreamStatusPtr = &st
 	}
 	var upstreamMsgPtr *string
@@ -850,6 +859,10 @@ func (s *runSession) enqueueOpsErrorLog(recovered bool) {
 	routingMs := s.routingLatencyMs
 	upstreamMs := s.upstreamLatencyMs
 
+	var detail *string
+	if s.lastDiag.Detail != "" {
+		detail = &s.lastDiag.Detail
+	}
 	entry := &ops.OpsInsertErrorLogInput{
 		RequestID:            s.run.RunID,
 		UserID:               userID,
@@ -875,7 +888,7 @@ func (s *runSession) enqueueOpsErrorLog(recovered bool) {
 		ErrorOwner:           "provider",
 		UpstreamStatusCode:   upstreamStatusPtr,
 		UpstreamErrorMessage: upstreamMsgPtr,
-		UpstreamErrorDetail:  nil,
+		UpstreamErrorDetail:  detail,
 		UpstreamErrors:       s.upstreamErrors,
 		RoutingLatencyMs:     &routingMs,
 		UpstreamLatencyMs:    &upstreamMs,

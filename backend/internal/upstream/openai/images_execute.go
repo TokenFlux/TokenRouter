@@ -8,6 +8,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
@@ -171,18 +172,20 @@ func (ImagesExecutor) Execute(ctx context.Context, input upstream.AttemptInput, 
 		resp.Body = io.NopCloser(bytes.NewReader(body))
 		return result, t.HTTPError(resp, body)
 	}
+	t.Options.Response = t.Options.response()
+	t.Options.Response.Observe(resp)
 	mediaType, _, mediaErr := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	streamJSON := input.Stream && (mediaErr != nil || mediaType != "text/event-stream")
 	var jsonBody []byte
 	if streamJSON {
-		jsonBody, err = t.Options.ReadBody(resp.Body)
+		jsonBody, err = t.Options.read(resp)
 	}
 	// The sink was captured before heartbeat wrapping. Stop and restore the
 	// waiting writer before sink initialization reads headers or presents errors.
 	stopKeepalive()
 	// Cancellation and deadlines stop execution rather than invalidate JSON.
 	// Keep their error chain available to diagnostics and outer cancellation policy.
-	if err != nil &&
+	if _, local := errors.AsType[*upstream.ImageFailure](err); !local && err != nil &&
 		!errors.Is(err, context.Canceled) &&
 		!errors.Is(err, context.DeadlineExceeded) {
 		err = imagesProtocolError("Failed to read upstream image JSON response: " + logredact.SanitizeUpstreamQueries(err.Error()))
@@ -221,15 +224,6 @@ func (ImagesExecutor) Execute(ctx context.Context, input upstream.AttemptInput, 
 			if err == nil {
 				usage, result.ObservedImages, result.ImageOutputSizes, err = WriteImagesJSONStreaming(jsonBody, resp, output, t.Options, eventName)
 			}
-			if imageErr, ok := errors.AsType[*OpenAIImagesUpstreamError](err); ok {
-				imageErr.UpstreamRequestID = result.RequestID
-				if t.Options.ObserveError != nil {
-					t.Options.ObserveError(resp.StatusCode, imageErr.Message, "")
-				}
-				if t.Options.WriteHTTPError != nil {
-					t.Options.WriteHTTPError(imageErr)
-				}
-			}
 		} else if t.OAuth {
 			usage, result.ObservedImages, result.ImageOutputSizes, err = ReadImagesOAuthStreaming(resp, output, t.Options, started, t.ResponseFormat, t.StreamPrefix, input.ResponseModel)
 		} else {
@@ -242,7 +236,30 @@ func (ImagesExecutor) Execute(ctx context.Context, input upstream.AttemptInput, 
 	} else {
 		usage, result.ObservedImages, result.ImageOutputSizes, err = ReadImagesNonStreaming(resp, sink, t.Options)
 	}
-	if !t.OAuth && !streamJSON {
+	local, localFailure := errors.AsType[*upstream.ImageFailure](err)
+	// Successful exchanges that exceed a local budget must never re-enter
+	// provider failure policy. A previously committed stream needs one terminal event.
+	if localFailure {
+		report := ImageFailureResponse(local)
+		err = report
+		report.UpstreamRequestID = result.RequestID
+		if t.Options.ObserveError != nil {
+			t.Options.ObserveError(resp.StatusCode, report.Message, t.Options.Response.Detail(local.Stage))
+		}
+		// With only waiting heartbeats committed the HTTP presenter still owns
+		// framing and the terminal marker used by the gateway's fallback writer.
+		if output != nil && observed.semantic {
+			if t.Options.ObserveStreamError != nil {
+				t.Options.ObserveStreamError(report)
+			}
+			if !observed.failed {
+				output.NextEvent(false, true)
+				_ = WriteImagesStreamEvent(output, t.Options, output.Writer, "error", BuildOpenAIImagesStreamErrorBodyFromUpstream(report))
+			}
+		} else if t.Options.WriteHTTPError != nil {
+			t.Options.WriteHTTPError(report)
+		}
+	} else if !t.OAuth || streamJSON {
 		if imageErr, ok := errors.AsType[*OpenAIImagesUpstreamError](err); ok {
 			imageErr.UpstreamRequestID = result.RequestID
 			if t.Options.ObserveError != nil {
@@ -270,7 +287,7 @@ func (ImagesExecutor) Execute(ctx context.Context, input upstream.AttemptInput, 
 	}
 	// Responses failure policy may retry before image output. Images JSON failures
 	// remain terminal because a successful HTTP exchange may already have generated images.
-	if err != nil && !streamJSON && t.OAuth && result.ObservedImages <= 0 {
+	if !localFailure && err != nil && !streamJSON && t.OAuth && result.ObservedImages <= 0 {
 		err = t.ResponseError(resp, before, err)
 	}
 	return result, err
@@ -318,4 +335,13 @@ func (s *imagesObservedSink) Emit(event upstream.OutputEvent) error {
 		s.failed = true
 	}
 	return err
+}
+
+// ImageFailureResponse translates a deterministic, non-retryable image result failure.
+func ImageFailureResponse(failure *upstream.ImageFailure) *OpenAIImagesUpstreamError {
+	code := strings.ToLower(failure.Code)
+	if failure.Code == upstream.InvalidImageResponseCode {
+		code = "invalid_upstream_response"
+	}
+	return &OpenAIImagesUpstreamError{ResultFailure: failure, StatusCode: http.StatusBadGateway, ErrorType: "upstream_error", Code: code, Message: failure.Message}
 }

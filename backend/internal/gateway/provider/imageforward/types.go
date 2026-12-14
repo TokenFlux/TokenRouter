@@ -1,7 +1,6 @@
 package imageforward
 
 import (
-	"bytes"
 	"context"
 	"net/http"
 
@@ -14,22 +13,19 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
-	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
-// types.go defines HTTP-independent image execution dependencies, buffered
-// sinks, and attempt diagnostics shared between gateway services and Creative Studio.
+// types.go defines HTTP-independent image execution dependencies and attempt diagnostics shared between gateway services and Creative Studio.
 // Separating protocol execution, failover state, provider health updates, and
 // Ops error collection from Gin HTTP contexts lets asynchronous tasks reuse the
 // same multi-provider resilience rules without forging synthetic HTTP writers.
 //
-// BufferedSink implements upstream.OutputSink in memory so native OpenAI and
-// Grok media executors run unmodified while keeping retry windows open across
-// provider switches. Diagnostics accumulate sanitized per-attempt observations
-// under zero-prompt-retention rules before asynchronous Ops persistence.
+// Image consumers borrow validated documents only during the native exchange.
+// Diagnostics retain no prompt or media bytes.
 
 // RequestBuilderServices supplies URL resolution, outbound allowlist checks,
 // TLS profile lookup, and OAuth Responses carrier construction.
@@ -45,6 +41,7 @@ type RequestBuilderServices interface {
 // Dependencies holds shared Gin-free execution, scheduling, health, error-rule,
 // and Ops services used by Runner across image generation attempts.
 type Dependencies struct {
+	ImageLimits protocol.ImageLimits // configured file and response limits
 	// ImageResponses builds an authenticated OpenAI OAuth /v1/responses request
 	// carrying the hosted image_generation tool payload.
 	ImageResponses func(context.Context, *gatewayprovider.ExecutionProvider, []byte, string) (*http.Request, error)
@@ -87,18 +84,12 @@ type InitialSelection struct {
 	Release       func()                           // idempotent initial provider slot release
 }
 
-// BufferedSink captures upstream status, headers, and body bytes in memory for
-// non-HTTP media execution callers.
-type BufferedSink struct {
-	Status    int          // captured response HTTP status code
-	Headers   http.Header  // captured response headers
-	Committed bool         // true after Begin records output metadata
-	Body      bytes.Buffer // accumulated response payload bytes
-}
-
 // attemptDiagnostics retains sanitized error metadata and Ops observations from
 // a single provider exchange without storing user prompts or media payloads.
 type attemptDiagnostics struct {
+	ObservedStatus int    // real upstream status when the gateway synthesized a failure
+	Detail         string // numeric-only diagnostics
+
 	StatusCode   int                         // observed HTTP status or 0 for transport/semantic errors
 	ErrorCode    string                      // upstream or semantic protocol error code
 	ErrorType    string                      // upstream protocol error category
@@ -115,44 +106,6 @@ type attemptDiagnostics struct {
 	Usage        creative.CreativeTokenUsage // normalized six-bucket multimodal token usage counters
 	ServiceTier  string                      // upstream billing service tier reported on response
 	ModelVersion string                      // upstream model version identifier when returned
-}
-
-// Reset clears captured status, headers, and buffered bytes before another
-// provider attempt reuses this sink.
-func (s *BufferedSink) Reset() {
-	if s == nil {
-		return
-	}
-	s.Status = 0
-	s.Headers = nil
-	s.Committed = false
-	s.Body.Reset()
-}
-
-// Begin records response status and clones headers into memory.
-func (s *BufferedSink) Begin(head upstream.OutputHead) error {
-	s.Committed = true
-	s.Status = head.Status
-	if head.Header != nil {
-		s.Headers = head.Header.Clone()
-	}
-	return nil
-}
-
-// Emit appends borrowed event payload bytes into the sink's owned buffer.
-func (s *BufferedSink) Emit(event upstream.OutputEvent) error {
-	if len(event.Data) > 0 {
-		_, _ = s.Body.Write(event.Data)
-	}
-	return nil
-}
-
-// Bytes returns the buffered response payload slice.
-func (s *BufferedSink) Bytes() []byte {
-	if s == nil {
-		return nil
-	}
-	return s.Body.Bytes()
 }
 
 // providerProxyURL returns the configured proxy URL string for an execution

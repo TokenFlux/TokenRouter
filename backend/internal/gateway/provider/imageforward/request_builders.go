@@ -5,17 +5,17 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"mime/multipart"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/tidwall/gjson"
-
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	geminiwire "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	gemininative "github.com/TokenFlux/TokenRouter/internal/upstream/gemini"
@@ -601,36 +601,43 @@ func ParseOpenAIShapedImageOutputs(
 	body []byte,
 	fetchImage func(context.Context, string) (string, error),
 ) ([]creative.CreativeOutput, error) {
-	if !gjson.ValidBytes(body) {
-		return nil, creative.CreativeImageResultError(creative.CreativeErrorCodeInvalidImageOutput, "Upstream service returned malformed image JSON.")
+	response := upstream.NewImageResponse(protocol.ImageLimits{})
+	doc, raw, err := response.InspectImages(body)
+	if err != nil || raw != nil {
+		return nil, creative.CreativeImageResultError(creative.CreativeErrorCodeInvalidImageResponse, "")
 	}
-	data := gjson.GetBytes(body, "data")
-	if !data.IsArray() || len(data.Array()) == 0 {
-		return nil, creative.CreativeImageResultError(creative.CreativeErrorCodeInvalidImageOutput, "Upstream service returned an empty image data list.")
-	}
-	for _, item := range data.Array() {
-		b64 := strings.TrimSpace(item.Get("b64_json").String())
-		if b64 == "" {
+	return consumeImageOutputs(ctx, doc, response, fetchImage)
+}
+
+// consumeImageOutputs borrows verified item spans until the first usable
+// file is decoded. A failed generation is never resubmitted for a download.
+func consumeImageOutputs(ctx context.Context, doc *upstream.ImageDocument, response *upstream.ImageResponse, fetchImage func(context.Context, string) (string, error)) ([]creative.CreativeOutput, error) {
+	for _, item := range doc.Items {
+		if len(item.Encoded) == 0 {
 			continue
 		}
-		decoded, err := upstream.DecodeBase64Image(b64)
-		if err != nil || len(decoded.Bytes) == 0 {
+		decoded, err := response.Decode(item.Encoded)
+		if err != nil {
+			if failure, ok := errors.AsType[*upstream.ImageFailure](err); ok && failure.Code == upstream.ImageOutputTooLarge {
+				return nil, err
+			}
 			continue
 		}
 		return []creative.CreativeOutput{{Index: 0, Bytes: decoded.Bytes, Mime: decoded.Mime}}, nil
 	}
-	for _, item := range data.Array() {
-		rawURL := strings.TrimSpace(item.Get("url").String())
-		if rawURL == "" {
+	for _, item := range doc.Items {
+		if len(item.URL) == 0 {
 			continue
 		}
+		rawURL := string(item.URL)
 		if fetchImage != nil {
-			// Retry temporary CDN download failures up to three times without
-			// repeating the billable image generation POST.
 			for attempt := 0; attempt < 3 && ctx.Err() == nil; attempt++ {
 				encoded, err := fetchImage(ctx, rawURL)
 				if err == nil {
-					decoded, decodeErr := upstream.DecodeBase64Image(encoded)
+					decoded, decodeErr := response.Decode([]byte(encoded))
+					if failure, ok := errors.AsType[*upstream.ImageFailure](decodeErr); ok && failure.Code == upstream.ImageOutputTooLarge {
+						return nil, decodeErr
+					}
 					if decodeErr == nil && len(decoded.Bytes) > 0 {
 						return []creative.CreativeOutput{{Index: 0, Bytes: decoded.Bytes, Mime: decoded.Mime}}, nil
 					}
@@ -645,9 +652,9 @@ func ParseOpenAIShapedImageOutputs(
 				}
 			}
 		}
-		return nil, creative.CreativeImageResultError(creative.CreativeErrorCodeImageDownloadFailed, "")
+		return nil, upstream.ImageDownloadFailure()
 	}
-	return nil, creative.CreativeImageResultError(creative.CreativeErrorCodeInvalidImageOutput, "")
+	return nil, upstream.InvalidImageOutput("Upstream image data could not be decoded")
 }
 
 // fileExtensionForMIME maps image MIME types to standard multipart filename suffixes.

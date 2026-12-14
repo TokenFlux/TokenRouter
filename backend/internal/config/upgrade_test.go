@@ -29,7 +29,7 @@ func TestUpgradeConfigFilePreservesBackup(t *testing.T) {
 	}}
 	doc, err := upgradeConfigFile(file, true, env)
 	require.NoError(t, err)
-	require.Equal(t, "2", configPath(doc.Content[0], "config_version").Value)
+	require.Equal(t, "3", configPath(doc.Content[0], "config_version").Value)
 	raw, err := os.ReadFile(file)
 	require.NoError(t, err)
 	require.Contains(t, string(raw), "${DATABASE_PASSWORD}")
@@ -62,7 +62,7 @@ func TestUpgradeConfigFileMountFallback(t *testing.T) {
 	require.NoError(t, err)
 	raw, err := os.ReadFile(file)
 	require.NoError(t, err)
-	require.Contains(t, string(raw), "config_version: 2")
+	require.Contains(t, string(raw), "config_version: 3")
 	require.FileExists(t, file+".v1.bak")
 }
 
@@ -93,16 +93,16 @@ func TestUpgradeConfigFileMissingAndBackupCollision(t *testing.T) {
 // Version diagnostics must not expose neighboring secret values when parsing fails,
 // and empty or comment-only sources remain valid legacy migration inputs.
 func TestParseConfigDocumentVersions(t *testing.T) {
-	for _, raw := range []string{"config_version: 0", "config_version: -1", "config_version: 1.5", "config_version: '2'", "config_version: 3", "CONFIG_VERSION: 3", "null", "[]", "a: 1\na: 2", "a: 1\n---\nb: 2"} {
+	for _, raw := range []string{"config_version: 0", "config_version: -1", "config_version: 1.5", "config_version: '2'", "config_version: 4", "CONFIG_VERSION: 4", "null", "[]", "a: 1\na: 2", "a: 1\n---\nb: 2"} {
 		t.Run(raw, func(t *testing.T) {
 			_, _, err := parseConfigDocument([]byte(raw), "config.yaml")
 			require.Error(t, err)
 		})
 	}
-	for _, raw := range []string{"config_version: 2", "config_version: 0x2", "config_version: +2"} {
+	for _, raw := range []string{"config_version: 3", "config_version: 0x3", "config_version: +3"} {
 		_, version, err := parseConfigDocument([]byte(raw), "config.yaml")
 		require.NoError(t, err)
-		require.Equal(t, 2, version)
+		require.Equal(t, 3, version)
 	}
 	for _, raw := range []string{"", "# comment\n", "{}"} {
 		_, version, err := parseConfigDocument([]byte(raw), "config.yaml")
@@ -119,12 +119,12 @@ func TestParseConfigDocumentVersions(t *testing.T) {
 // using the source itself as an output is rejected before a write occurs.
 func TestMigrateConfigOutputsCopy(t *testing.T) {
 	source := filepath.Join(t.TempDir(), "config.yaml")
-	raw := []byte("config_version: 2\n# preserve\nserver: {port: 8081}\n")
+	raw := []byte("config_version: 3\n# preserve\nserver: {port: 8081}\n")
 	require.NoError(t, os.WriteFile(source, raw, 0o600))
 	var stdout, stderr bytes.Buffer
 	require.NoError(t, MigrateConfig(source, "-", &stdout, &stderr))
 	require.Equal(t, raw, stdout.Bytes())
-	require.Contains(t, stderr.String(), "already at config_version 2")
+	require.Contains(t, stderr.String(), "already at config_version 3")
 	out := filepath.Join(t.TempDir(), "copy.yaml")
 	require.NoError(t, MigrateConfig(source, out, &stdout, &stderr))
 	copied, err := os.ReadFile(out)
@@ -181,7 +181,7 @@ func TestUpgradeCommentOnlyFile(t *testing.T) {
 	raw, err := os.ReadFile(file)
 	require.NoError(t, err)
 	require.Contains(t, string(raw), "operator deployment notes")
-	require.Contains(t, string(raw), "config_version: 2")
+	require.Contains(t, string(raw), "config_version: 3")
 }
 
 // TestUpgradeInvalidTransformedFlagsLeavesSourceUntouched supplies malformed historical booleans.
@@ -232,14 +232,14 @@ func TestUpgradeMergedVersionsPreserveSource(t *testing.T) {
 		source  string // version marker YAML
 		wantErr bool   // expected version rejection
 	}{
-		{name: "current merge", source: "<<: {config_version: 2}\n"},
-		{name: "nested merge", source: "<<: {<<: {config_version: 2}}\n"},
-		{name: "sequence precedence", source: "<<: [{config_version: 2}, {config_version: 3}]\n"},
-		{name: "explicit precedence", source: "<<: {config_version: 3}\nconfig_version: 2\n"},
-		{name: "scalar alias", source: "<<: {config_version: &version 2}\nconfig_version: *version\n"},
-		{name: "future merge", source: "<<: {config_version: 3}\n", wantErr: true},
+		{name: "current merge", source: "<<: {config_version: 3}\n"},
+		{name: "nested merge", source: "<<: {<<: {config_version: 3}}\n"},
+		{name: "sequence precedence", source: "<<: [{config_version: 3}, {config_version: 4}]\n"},
+		{name: "explicit precedence", source: "<<: {config_version: 4}\nconfig_version: 3\n"},
+		{name: "scalar alias", source: "<<: {config_version: &version 3}\nconfig_version: *version\n"},
+		{name: "future merge", source: "<<: {config_version: 4}\n", wantErr: true},
 		{name: "string merge", source: "<<: {config_version: '2'}\n", wantErr: true},
-		{name: "float merge", source: "<<: {config_version: 2.0}\n", wantErr: true},
+		{name: "float merge", source: "<<: {config_version: 3.0}\n", wantErr: true},
 		{name: "zero merge", source: "<<: {config_version: 0}\n", wantErr: true},
 		{name: "uppercase merge", source: "<<: {CONFIG_VERSION: 2}\n", wantErr: true},
 	} {
@@ -301,8 +301,8 @@ func TestUpgradePreservesConfigSymlink(t *testing.T) {
 			require.Equal(t, raw, backup)
 			upgraded, err := os.ReadFile(target)
 			require.NoError(t, err)
-			require.Contains(t, string(upgraded), "config_version: 2")
-			require.NoError(t, os.WriteFile(target, []byte("config_version: 2\nserver:\n  port: 9191\n"), 0o640))
+			require.Contains(t, string(upgraded), "config_version: 3")
+			require.NoError(t, os.WriteFile(target, []byte("config_version: 3\nserver:\n  port: 9191\n"), 0o640))
 			loaded, err := loadFrom(file, true, upgradeEnvironment{}, true)
 			require.NoError(t, err)
 			require.Equal(t, 9191, loaded.Server.Port)
@@ -317,7 +317,7 @@ func TestWriteConfigFileRejectsDanglingSymlink(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "config.yaml")
 	require.NoError(t, os.Symlink("missing.yaml", file))
-	require.ErrorIs(t, WriteConfigFile(file, []byte("config_version: 2\n")), os.ErrNotExist)
+	require.ErrorIs(t, WriteConfigFile(file, []byte("config_version: 3\n")), os.ErrNotExist)
 	link, err := os.Readlink(file)
 	require.NoError(t, err)
 	require.Equal(t, "missing.yaml", link)
@@ -348,4 +348,26 @@ func TestUpgradeIgnoresStaleTemporaryFiles(t *testing.T) {
 	loaded, err := loadFrom(file, true, upgradeEnvironment{}, true)
 	require.NoError(t, err)
 	require.Equal(t, 9090, loaded.Server.Port)
+}
+
+// TestUpgradeImageBudgets checks v2 backup, offline migration and independent defaults.
+func TestUpgradeImageBudgets(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "config.yaml")
+	original := []byte("config_version: 2\ngateway:\n  upstream_response_max_bytes: 8388608\nauth:\n  jwt:\n    secret: " + strings.Repeat("a", 32) + "\n")
+	require.NoError(t, os.WriteFile(file, original, 0o600))
+	var output, report bytes.Buffer
+	require.NoError(t, MigrateConfig(file, "-", &output, &report))
+	require.Contains(t, output.String(), "config_version: 3")
+	cfg, err := loadFrom(file, true, upgradeEnvironment{}, false)
+	require.NoError(t, err)
+	require.EqualValues(t, 8<<20, cfg.Gateway.UpstreamResponseMaxBytes)
+	require.EqualValues(t, 264<<20, cfg.Gateway.Images.MaxOutputBytes)
+	require.EqualValues(t, 356<<20, cfg.Gateway.Images.ResponseMaxBytes)
+	backup, err := os.ReadFile(file + ".v2.bak")
+	require.NoError(t, err)
+	require.Equal(t, original, backup)
+	require.NoError(t, os.WriteFile(file, backup, 0o600))
+	_, version, err := parseConfigDocument(backup, file)
+	require.NoError(t, err)
+	require.Equal(t, 2, version)
 }

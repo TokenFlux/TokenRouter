@@ -1460,6 +1460,15 @@ func (s *creativeFakeTransient) SaveOutput(ctx context.Context, runID string, in
 	return nil
 }
 
+// OpenOutput supplies a snapshot of the in-memory output without a Redis lookup.
+func (s *creativeFakeTransient) OpenOutput(ctx context.Context, id string, index int) (*creative.CreativeOutputContent, error) {
+	data, err := s.LoadOutput(ctx, id, index)
+	if err != nil {
+		return nil, err
+	}
+	return &creative.CreativeOutputContent{Size: int64(len(data)), Content: bytes.NewReader(data)}, nil
+}
+
 // LoadOutput returns retained output bytes or the legacy transient-failed error
 // for absence. Existing empty bytes succeed here, and callers share the
 // returned storage with the supplied save slice.

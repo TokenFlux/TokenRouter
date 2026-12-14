@@ -10,6 +10,7 @@ import (
 	"image"
 	"image/color"
 	"image/gif"
+	"io"
 	"testing"
 	"time"
 
@@ -263,9 +264,11 @@ func TestCreativeGIFActualFramesSettlement(t *testing.T) {
 			require.Equal(t, 1, files)
 			require.Equal(t, test.actual, frames)
 			require.InDelta(t, test.wantCost, cost, 1e-10)
-			storedBytes, err := transient.LoadOutput(ctx, run.RunID, 0)
+			storedBytes, err := transient.OpenOutput(ctx, run.RunID, 0)
 			require.NoError(t, err)
-			require.Equal(t, data, storedBytes)
+			outputBytes, err := io.ReadAll(storedBytes.Content)
+			require.NoError(t, err)
+			require.Equal(t, data, outputBytes)
 		})
 	}
 }

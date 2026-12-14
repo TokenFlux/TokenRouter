@@ -1,6 +1,7 @@
 package openai
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -44,43 +45,29 @@ func WriteImagesJSONStreaming(
 	options ImageResponseOptions,
 	eventName string,
 ) (wire.ForwardUsage, int, []string, error) {
-	root, err := validateImagesJSONResponse(body)
+	doc, err := options.inspect(body)
 	if err != nil {
 		return wire.ForwardUsage{}, 0, nil, err
 	}
-	images := root.Get("data").Array()
-	sizes := make([]string, 0, len(images))
-	for _, image := range images {
-		size := image.Get("size").String()
+	usage, _ := wire.ExtractNativeImageUsage(body)
+	sizes := make([]string, 0, len(doc.Items))
+	defaultSize := gjson.GetBytes(body, "size").String()
+	for _, item := range doc.Items {
+		size := gjson.GetBytes(item.Raw, "size").String()
 		if size == "" {
-			size = root.Get("size").String()
+			size = defaultSize
 		}
 		if size != "" {
 			sizes = append(sizes, size)
 		}
 	}
-	usage, _ := wire.ExtractNativeImageUsage(body)
-	createdAt := root.Get("created").Int()
+	createdAt := gjson.GetBytes(body, "created").Int()
 	if createdAt <= 0 {
-		// Images timestamps use Unix seconds when the upstream omits creation time.
 		createdAt = time.Now().Unix()
 	}
-	// Resolve delivery bytes after observing the complete upstream document. All
-	// downloads finish before the first completion, so a later URL failure cannot
-	// leave a successful prefix followed by a missing image.
-	if options.RequireBase64 {
-		retained := int64(0)
-		for index, image := range images {
-			normalized, err := imageStreamBase64(image, options.FetchImage)
-			if err != nil {
-				return usage, len(images), sizes, err
-			}
-			retained += int64(len(normalized))
-			if retained > imageResponseReadLimit(options) {
-				return usage, len(images), sizes, imagesProtocolError("Converted image results exceed the response size limit")
-			}
-			images[index] = gjson.ParseBytes(normalized)
-		}
+	payloads, err := imageCompletions(doc, options, eventName, createdAt)
+	if err != nil {
+		return usage, len(doc.Items), sizes, err
 	}
 	options.ResponseHeaders(c.Writer.Header(), resp.Header)
 	c.Writer.Header().Del("Content-Length")
@@ -93,11 +80,7 @@ func WriteImagesJSONStreaming(
 	clientDisconnected := false
 	// All images were observed before output began. Stop delivery on failure
 	// while returning the whole document's count and usage for completion.
-	for index, image := range images {
-		payload, err := imagesJSONCompletedPayload(root, image, eventName, createdAt, index == len(images)-1)
-		if err != nil {
-			return usage, len(images), sizes, imagesProtocolError("Failed to encode upstream image completion")
-		}
+	for _, payload := range payloads {
 		if !TryWriteImagesStreamEvent(c, options, flusher, &clientDisconnected, nil, eventName, payload) {
 			break
 		}
@@ -110,46 +93,89 @@ func WriteImagesJSONStreaming(
 			flusher.Flush()
 		}
 	}
-	return usage, len(images), sizes, nil
+	return usage, len(doc.Items), sizes, nil
 }
 
-// imagesJSONCompletedPayload combines one image's fields with response metadata
-// and its completion label. Image metadata overrides response defaults, and a
-// positive createdAt supplies the shared Unix timestamp. Raw JSON fields keep
-// URL and Base64 representations intact while the caller chooses the event family.
-//
-// Only the final image receives the response usage object, because it describes
-// the full generation rather than each image independently. Large image fields
-// are marshaled once into this event instead of building a second JSON response
-// that would be parsed again for accounting.
-func imagesJSONCompletedPayload(
-	root, image gjson.Result,
-	eventName string,
-	createdAt int64,
-	final bool,
-) ([]byte, error) {
-	// Raw fields stay JSON values during assembly, so optional metadata retains
-	// its upstream type and image strings are escaped once by the final marshal.
-	payload := map[string]any{"type": eventName, "created_at": createdAt}
-	for _, field := range []string{"background", "output_format", "quality", "size", "model"} {
-		value := image.Get(field)
-		if !value.Exists() {
-			value = root.Get(field)
+// imageCompletions resolves all URLs and validates the full series before
+// delivery. Keep Base64 outside the metadata marshal to avoid two additional
+// document-sized copies. Each event owns a compact JSON string value.
+func imageCompletions(doc *upstream.ImageDocument, options ImageResponseOptions, eventName string, createdAt int64) ([][]byte, error) {
+	budget := options.response()
+	remaining := budget.ResponseLimitBytes
+	payloads := make([][]byte, 0, len(doc.Items))
+	for index, item := range doc.Items {
+		meta := map[string]any{"type": eventName, "created_at": createdAt}
+		for _, key := range []string{"background", "output_format", "quality", "size", "model", "url", "revised_prompt"} {
+			value := gjson.GetBytes(item.Raw, key)
+			if key == "url" || key == "revised_prompt" {
+				if value.Type != gjson.String || value.Str == "" {
+					continue
+				}
+			} else if !value.Exists() {
+				value = gjson.GetBytes(doc.Body, key)
+			}
+			if value.Exists() {
+				meta[key] = json.RawMessage(value.Raw)
+			}
 		}
-		if value.Exists() {
-			payload[field] = json.RawMessage(value.Raw)
+		if index == len(doc.Items)-1 {
+			if usage := gjson.GetBytes(doc.Body, "usage"); usage.IsObject() {
+				meta["usage"] = json.RawMessage(usage.Raw)
+			}
 		}
-	}
-	for _, field := range []string{"url", "b64_json", "revised_prompt"} {
-		if value := image.Get(field); value.Type == gjson.String && value.Str != "" {
-			payload[field] = json.RawMessage(value.Raw)
+		encoded := item.Encoded
+		if len(encoded) == 0 && options.RequireBase64 {
+			if options.FetchImage == nil {
+				return nil, upstream.ImageDownloadFailure()
+			}
+			fetched, err := options.FetchImage(string(item.URL))
+			if err != nil || strings.TrimSpace(fetched) == "" {
+				return nil, upstream.ImageDownloadFailure()
+			}
+			encoded = []byte(fetched)
+			if _, err := budget.CheckEncoded(encoded); err != nil {
+				return nil, err
+			}
 		}
+		header, err := json.Marshal(meta)
+		if err != nil {
+			return nil, imagesProtocolError("Failed to encode upstream image completion")
+		}
+		payload := header
+		if len(encoded) > 0 {
+			const prefix = `,"b64_json":`
+			// Untrusted strings still require JSON quoting, including escaped line breaks.
+			length := int64(len(header)) + int64(len(prefix)) + int64(len(encoded)) + 2
+			if length > remaining {
+				return nil, upstream.ImageOverflow("convert")
+			}
+			payload = make([]byte, 0, int(length))
+			payload = append(payload, header[:len(header)-1]...)
+			payload = append(payload, prefix...)
+			if bytes.IndexFunc(encoded, needsImageEscape) < 0 {
+				payload = append(payload, '"')
+				payload = append(payload, encoded...)
+				payload = append(payload, '"')
+			} else {
+				quoted, err := json.Marshal(string(encoded))
+				if err != nil {
+					return nil, err
+				}
+				payload = append(payload, quoted...)
+			}
+			payload = append(payload, '}')
+		}
+		remaining -= int64(len(payload))
+		if remaining < 0 {
+			return nil, upstream.ImageOverflow("convert")
+		}
+		payloads = append(payloads, payload)
 	}
-	if value := root.Get("usage"); final && value.IsObject() {
-		payload["usage"] = json.RawMessage(value.Raw)
-	}
-	return json.Marshal(payload)
+	return payloads, nil
 }
+
+// needsImageEscape excludes control, escape and non-ASCII characters from raw insertion.
+func needsImageEscape(r rune) bool { return r < ' ' || r > '~' || r == '"' || r == '\\' }
 
 // imagesProtocolError classifies invalid native responses as terminal image
 // failures. The image loop ends these failures before another generation can run.
@@ -173,38 +199,4 @@ func validImagesDataItem(image gjson.Result) bool {
 		(!encoded.Exists() || encoded.Type == gjson.String || encoded.Type == gjson.Null) &&
 		(!url.Exists() || url.Type == gjson.String || url.Type == gjson.Null) &&
 		(strings.TrimSpace(encoded.Str) != "" || strings.TrimSpace(url.Str) != "")
-}
-
-// validateImagesJSONResponse validates a complete native Images response before
-// delivery or successful accounting. JSON errors, upstream error envelopes, empty
-// output arrays, invalid image entries, and malformed usage return terminal errors.
-//
-// Every entry is checked before callers observe any image as successful. This
-// keeps streaming conversion and buffered delivery on the same acceptance rule,
-// including a late malformed entry following an otherwise valid first image.
-// The returned JSON view retains the original fields for downstream formatting.
-func validateImagesJSONResponse(body []byte) (gjson.Result, error) {
-	if !gjson.ValidBytes(body) {
-		return gjson.Result{}, imagesProtocolError("Upstream image response contains invalid JSON")
-	}
-	root := gjson.ParseBytes(body)
-	if !root.IsObject() {
-		return gjson.Result{}, imagesProtocolError("Upstream image response must be a JSON object")
-	}
-	if value := root.Get("error"); value.Exists() && value.Type != gjson.Null {
-		return gjson.Result{}, OpenAIImagesUpstreamErrorFromGJSON(value, "")
-	}
-	data := root.Get("data")
-	if !data.IsArray() || len(data.Array()) == 0 {
-		return gjson.Result{}, imagesProtocolError("Upstream image JSON response must contain a nonempty data array")
-	}
-	for _, image := range data.Array() {
-		if !validImagesDataItem(image) {
-			return gjson.Result{}, imagesProtocolError("Upstream image data entries require a string url or b64_json")
-		}
-	}
-	if usage := root.Get("usage"); usage.Exists() && usage.Type != gjson.Null && !usage.IsObject() {
-		return gjson.Result{}, imagesProtocolError("Upstream image usage must be a JSON object")
-	}
-	return root, nil
 }

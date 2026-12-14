@@ -449,7 +449,7 @@ func (s *Results) SucceedRun(ctx context.Context, runID string, providerID int64
 // configuration error.
 func (s *Results) CreativeDelivery() ResultDelivery {
 	outcomes, _ := s.Repo.(ProviderOutcomeStore)
-	return ResultDelivery{Now: s.Now, Repo: s.Repo, Outcomes: outcomes, Store: s.TransientStore, TTL: s.TransientTTL}
+	return ResultDelivery{Now: s.Now, Repo: s.Repo, Outcomes: outcomes, Store: s.TransientStore, TTL: s.TransientTTL, Observe: s.Observe}
 }
 
 // SettleRun captures confirmed provider image work and completes its delivery

@@ -208,7 +208,7 @@ func loadFrom(path string, exists bool, env upgradeEnvironment, allowMissingJWTS
 }
 
 // pruneRetiredConfigSections strips retired top-level sections from an
-// alias-expanded copy of doc so existing version 2 configuration files keep
+// alias-expanded copy of doc so existing current-version configuration files keep
 // loading without failing unknown-key or unset-reference checks. When doc has
 // no retired sections, it returns doc unchanged without modifying the disk file.
 func pruneRetiredConfigSections(doc *yaml.Node, path string) (*yaml.Node, error) {

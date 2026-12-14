@@ -11,6 +11,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // TestGenerateImagesLocalWireAndLastOutput returns two inline image spellings
@@ -196,4 +199,18 @@ func TestParseImageOutputsSkipsThoughtImagesAndRejectsErrorEnvelope(t *testing.T
 	require.Nil(t, outputs)
 	require.Error(t, err)
 	require.Equal(t, 502, truncatedStatus)
+}
+
+// TestGeminiImageResultFailure keeps size and syntax failures outside HTTP recovery.
+func TestGeminiImageResultFailure(t *testing.T) {
+	for _, tc := range []struct{ body, code string }{
+		{`{"candidates":[`, upstream.InvalidImageResponseCode},
+		{`{"candidates":[{"content":{"parts":[{"inline_data":{"data":"YWJjZA=="}}]}}]}`, upstream.ImageOutputTooLarge},
+		{`{"candidates":[{"content":{"parts":[{"inlineData":{"data":"????"}}]}}]}`, upstream.InvalidImageOutputCode},
+	} {
+		_, err := parseImageOutputs([]byte(tc.body), nil, upstream.NewImageResponse(protocol.ImageLimits{OutputBytes: 3}))
+		var failure *upstream.ImageFailure
+		require.ErrorAs(t, err, &failure)
+		require.Equal(t, tc.code, failure.Code)
+	}
 }

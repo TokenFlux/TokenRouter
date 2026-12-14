@@ -5,6 +5,7 @@ import (
 	"context"
 	"image"
 	"image/png"
+	"io"
 	"testing"
 	"time"
 
@@ -623,7 +624,9 @@ func TestCreativeFullChainSmoke(t *testing.T) {
 	// Retrieve the generated output bytes.
 	content, err := svc.GetOutputContent(ctx, scope, runID, 0)
 	require.NoError(t, err)
-	require.Equal(t, []byte("smoke-image-bytes"), content.Content)
+	outputBytes, err := io.ReadAll(content.Content)
+	require.NoError(t, err)
+	require.Equal(t, []byte("smoke-image-bytes"), outputBytes)
 	require.Equal(t, "image/png", content.ContentType)
 
 	// Check acknowledgment metadata before reading Redis directly so the
@@ -631,7 +634,7 @@ func TestCreativeFullChainSmoke(t *testing.T) {
 	// temporary output bytes.
 	require.NoError(t, svc.AckOutput(ctx, scope, runID, 0))
 	require.Equal(t, creative.CreativeRunOutputStatusAcked, repo.outputs[runID][0].Status)
-	_, err = store.LoadOutput(ctx, runID, 0)
+	_, err = store.OpenOutput(ctx, runID, 0)
 	require.Error(t, err, "ack 后临时输出必须已删除")
 
 	// The reread reports expiry because the output is acknowledged,

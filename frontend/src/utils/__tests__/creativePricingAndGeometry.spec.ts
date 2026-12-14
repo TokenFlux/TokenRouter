@@ -136,6 +136,21 @@ describe('creativePricingAndGeometry', () => {
    * generic safety prose and delivery expiry codes while keeping distinct model messages.
    */
   it('normalizes legacy moderation diagnostic codes and hides redundant server fallback prose', () => {
+    expect(
+      formatCreativeDiagnosticDetail('IMAGE_RESPONSE_TOO_LARGE', 'Upstream response too large'),
+    ).toBe('')
+    expect(
+      formatCreativeDiagnosticDetail(
+        'IMAGE_OUTPUT_TOO_LARGE',
+        'Generated image exceeds the file size limit',
+      ),
+    ).toBe('')
+    expect(
+      formatCreativeDiagnosticDetail(
+        'INVALID_IMAGE_RESPONSE',
+        'Upstream image response contains invalid JSON',
+      ),
+    ).toBe('')
     const adobeSafetyMsg =
       "内容审核未通过：您的提示词或参考图可能涉及 Adobe 内容政策不允许的元素（受版权保护的角色等）。 / Content blocked by Adobe's safety policy."
     const normalizedCode = resolveEffectiveDiagnosticCode(

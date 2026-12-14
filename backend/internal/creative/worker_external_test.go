@@ -181,7 +181,7 @@ func TestCreativeWorkerRetryableError(t *testing.T) {
 // image-result error twice. The task stays terminal failed with its specific
 // code, one provider call, no retry increment, and one release.
 func TestCreativeWorkerImageResultFailure(t *testing.T) {
-	for _, code := range []string{"IMAGE_DOWNLOAD_FAILED", "INVALID_IMAGE_RESPONSE"} {
+	for _, code := range []string{"IMAGE_DOWNLOAD_FAILED", "INVALID_IMAGE_RESPONSE", "INVALID_IMAGE_OUTPUT", "IMAGE_RESPONSE_TOO_LARGE", "IMAGE_OUTPUT_TOO_LARGE"} {
 		t.Run(code, func(t *testing.T) {
 			f := newCreativeWorkerFixture()
 			runID := "crun_image_result_failure"

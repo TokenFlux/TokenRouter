@@ -15,6 +15,9 @@ import (
 // ownership and renewal lifetime. Temporary payload and media operations keep
 // plaintext and byte content outside persistent run rows.
 
+// CreativeOutputChunkBytes bounds one transient transfer in either direction.
+const CreativeOutputChunkBytes = 4 << 20
+
 // These queue errors distinguish an empty reserve, duplicate admission, lost
 // ownership, and malformed task identity so workers can select acknowledgment,
 // requeue, or recovery handling for the returned operation result.
@@ -126,10 +129,10 @@ type CreativeTransientStore interface {
 	// and TTL. Nonpositive TTL uses the store default, while callers record an
 	// aligned metadata deadline for public delivery checks.
 	SaveOutput(ctx context.Context, runID string, index int, data []byte, ttl time.Duration) error
-	// LoadOutput returns image bytes or distinguishes missing, corrupt, and
+	// OpenOutput returns an exact length and lazy reader, distinguishing missing, corrupt, and
 	// unavailable storage. Confirmed absence can classify delivery loss, while a
 	// storage outage remains an error for result recovery.
-	LoadOutput(ctx context.Context, runID string, index int) ([]byte, error)
+	OpenOutput(ctx context.Context, runID string, index int) (*CreativeOutputContent, error)
 	// DeleteOutput removes one transient image key after receipt or cleanup.
 	// Missing keys succeed, allowing repeated acknowledgment and later cleanup to
 	// retry a previously failed deletion safely.

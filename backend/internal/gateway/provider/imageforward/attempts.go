@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -37,7 +36,7 @@ import (
 // attempts.go executes single-provider OpenAI, Gemini, and Grok image exchanges
 // without Gin HTTP dependencies, applying shared health, cooldown, and error policy.
 // Each platform attempt runs through the same native media executors and error
-// resolvers used by the API gateway, feeding a BufferedSink in memory while
+// resolvers used by the API gateway, consuming borrowed image fields while
 // updating provider health, OAuth image-tool cooldowns, Agent Identity recovery,
 // and administrator error-passthrough rules.
 //
@@ -280,12 +279,21 @@ func (d *Dependencies) executeOpenAIAttempt(
 		},
 	}
 
-	sink := &BufferedSink{}
+	response := upstream.NewImageResponse(d.ImageLimits)
 	responseOpts := openai.ImageResponseOptions{
 		ExpectedGIF:    expectedGIF,
 		ExpectedImages: 1,
-		ReadLimit:      func() int64 { return 128 << 20 },
-		ReadBody:       func(reader io.Reader) ([]byte, error) { return upstream.ReadLimitedBody(reader, 128<<20) },
+		Response:       response,
+		Consume: func(doc *upstream.ImageDocument) error {
+			outputs, err := consumeImageOutputs(ctx, doc, response, imageDownload.FetchBase64)
+			if err != nil {
+				return err
+			}
+			diag.Outputs = outputs
+			diag.ModelVersion = strings.TrimSpace(gjson.GetBytes(doc.Body, "model").String())
+			diag.ServiceTier = strings.TrimSpace(gjson.GetBytes(doc.Body, "service_tier").String())
+			return nil
+		},
 		FetchImage: func(rawURL string) (string, error) {
 			return imageDownload.FetchBase64(ctx, rawURL)
 		},
@@ -427,7 +435,7 @@ func (d *Dependencies) executeOpenAIAttempt(
 	attemptResult, execErr := (openai.ImagesExecutor{}).Execute(
 		ctx,
 		upstream.AttemptInput{Protocol: protocolID, ResponseModel: requestedModel, Stream: false, Target: mediaTarget},
-		sink,
+		nil,
 	)
 	if retryAgent {
 		return d.executeOpenAIAttempt(requeststate.WithAgentTaskRecovery(ctx), target, run, payload, upstreamModel)
@@ -436,7 +444,7 @@ func (d *Dependencies) executeOpenAIAttempt(
 		diag.RequestID = strings.TrimSpace(attemptResult.RequestID)
 	}
 	if execErr != nil {
-		if diag.FailoverErr != nil || diag.TerminalErr != nil {
+		if diag.FailoverErr != nil || diag.TerminalErr != nil || diag.resultFailure(execErr, response) {
 			return diag
 		}
 		if errors.Is(execErr, context.Canceled) || errors.Is(execErr, context.DeadlineExceeded) {
@@ -453,12 +461,9 @@ func (d *Dependencies) executeOpenAIAttempt(
 			if imageErr.SynthesizedFromModelText {
 				diag.ErrorCode = creative.CreativeErrorCodeModelNoImage
 			} else if imageErr.Code == "invalid_upstream_response" {
-				lowerMsg := strings.ToLower(diag.RawMessage)
-				if strings.Contains(lowerMsg, "download") || strings.Contains(lowerMsg, "fetch") || strings.Contains(lowerMsg, "url") {
-					diag.ErrorCode = creative.CreativeErrorCodeImageDownloadFailed
-				} else {
-					diag.ErrorCode = creative.CreativeErrorCodeInvalidImageOutput
-				}
+				diag.ObservedStatus = response.HTTPStatus
+				diag.Detail = response.Detail("parse")
+				diag.ErrorCode = creative.CreativeErrorCodeInvalidImageResponse
 			}
 			// Upstream already returned HTTP 200 before body decoding or GIF URL
 			// validation failed; match API gateway media semantics by stopping
@@ -472,23 +477,11 @@ func (d *Dependencies) executeOpenAIAttempt(
 		return diag
 	}
 
-	outputs, parseErr := ParseOpenAIShapedImageOutputs(ctx, sink.Bytes(), imageDownload.FetchBase64)
-	if parseErr != nil {
-		diag.TerminalErr = parseErr
-		return diag
-	}
-	diag.Outputs = outputs
 	diag.Usage = normalizeAttemptTokenUsage(attemptResult, true)
-	rawServiceTier := strings.TrimSpace(attemptResult.ServiceTier)
-	if rawServiceTier == "" && gjson.ValidBytes(sink.Bytes()) {
-		rawServiceTier = strings.TrimSpace(gjson.GetBytes(sink.Bytes(), "service_tier").String())
-	}
+	rawServiceTier := requeststate.FirstNonEmpty(attemptResult.ServiceTier, diag.ServiceTier)
 	// Creative Studio never requests elevated service tiers; cap observed billing
 	// tiers to the requested standard rank so upstream relays cannot force Fast rates.
 	diag.ServiceTier = completion.ResolveBillingServiceTier("", rawServiceTier).Billing
-	if gjson.ValidBytes(sink.Bytes()) {
-		diag.ModelVersion = strings.TrimSpace(gjson.GetBytes(sink.Bytes(), "model").String())
-	}
 	return diag
 }
 
@@ -731,7 +724,9 @@ func (d *Dependencies) executeGeminiAttempt(
 
 	var transportStatus int
 	var transportMsg string
+	response := upstream.NewImageResponse(d.ImageLimits)
 	options := gemininative.ImageOptions{
+		Response:    response,
 		Mode:        gemininative.CredentialMode(target.Record.Type),
 		Model:       upstreamModel,
 		ProjectID:   target.View().GetCredential("project_id"),
@@ -785,6 +780,9 @@ func (d *Dependencies) executeGeminiAttempt(
 		diag.UpstreamURL = logredact.SafeUpstreamURL(exchange.TargetURL)
 	}
 	if err != nil {
+		if diag.resultFailure(err, response) {
+			return diag
+		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			diag.Retryable = true
 			diag.RawMessage = ctxErr.Error()
@@ -958,7 +956,7 @@ func (d *Dependencies) executeGrokAttempt(
 	}
 
 	proxyURL := providerProxyURL(target)
-	sink := &BufferedSink{}
+	response := upstream.NewImageResponse(d.ImageLimits)
 	protocolID := protocol.ProtocolImagesGenerations
 	if endpoint == grok.GrokMediaEndpointImagesEdits {
 		protocolID = protocol.ProtocolImagesEdits
@@ -995,10 +993,12 @@ func (d *Dependencies) executeGrokAttempt(
 			}
 			return false, nil
 		},
-		ReadBody: func(reader io.Reader) ([]byte, error) {
-			return upstream.ReadLimitedBody(reader, 128<<20)
+		ImageResponse: response,
+		ConsumeImage: func(doc *upstream.ImageDocument) error {
+			outputs, err := consumeImageOutputs(ctx, doc, response, nil)
+			diag.Outputs = outputs
+			return err
 		},
-		CountImages:   wireopenai.CountOpenAIResponseImageOutputsFromJSONBytes,
 		TransformBody: func(data []byte) []byte { return data },
 		CopyHeaders:   func(http.Header, http.Header) {},
 	}
@@ -1006,10 +1006,10 @@ func (d *Dependencies) executeGrokAttempt(
 	result, execErr := (grok.MediaExecutor{}).Execute(
 		ctx,
 		upstream.AttemptInput{Protocol: protocolID, Body: body, ResponseModel: upstreamModel, Target: grokTarget},
-		sink,
+		nil,
 	)
 	if execErr != nil {
-		if diag.FailoverErr != nil || diag.TerminalErr != nil {
+		if diag.FailoverErr != nil || diag.TerminalErr != nil || diag.resultFailure(execErr, response) {
 			return diag
 		}
 		if missing, ok := errors.AsType[*grok.MissingImageOutput](execErr); ok {
@@ -1034,15 +1034,6 @@ func (d *Dependencies) executeGrokAttempt(
 	}
 
 	mediaBytes := result.MediaBody
-	if len(mediaBytes) == 0 {
-		mediaBytes = sink.Bytes()
-	}
-	outputs, parseErr := ParseOpenAIShapedImageOutputs(ctx, mediaBytes, nil)
-	if parseErr != nil {
-		diag.TerminalErr = parseErr
-		return diag
-	}
-	diag.Outputs = outputs
 	usage, hasUsage := wireopenai.ExtractOpenAIUsageFromJSONBytes(mediaBytes)
 	if hasUsage {
 		uncachedInput := max(usage.InputTokens-usage.CacheReadInputTokens-usage.CacheCreationInputTokens, 0)
@@ -1211,4 +1202,20 @@ func isUserInputErrorCode(code string) bool {
 	default:
 		return false
 	}
+}
+
+// resultFailure handles deterministic failures before retry and health policy.
+// A successful upstream HTTP exchange can still be a local 502.
+func (diag *attemptDiagnostics) resultFailure(err error, response *upstream.ImageResponse) bool {
+	failure, ok := errors.AsType[*upstream.ImageFailure](err)
+	if !ok {
+		return false
+	}
+	diag.ObservedStatus = response.HTTPStatus
+	diag.StatusCode = http.StatusBadGateway
+	diag.RawMessage = failure.Message
+	diag.ErrorCode = failure.Code
+	diag.Detail = response.Detail(failure.Stage)
+	diag.TerminalErr = creative.ClassifyCreativeUpstreamFailure(diag.StatusCode, failure.Code, "upstream_error", failure.Message, "", false)
+	return true
 }

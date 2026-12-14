@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	schedulerpolicy "github.com/TokenFlux/TokenRouter/internal/scheduler/policy"
 )
 
@@ -37,7 +38,7 @@ const (
 	ConnectionPoolIsolationProviderProxy = "provider_proxy"
 
 	// DefaultUpstreamResponseReadMaxBytes limits non-streaming upstream response bodies.
-	// The 128 MiB limit accommodates large base64-encoded image responses.
+	// The dedicated Images endpoints use the independent image limits.
 	// Override it with gateway.upstream_response_max_bytes.
 	DefaultUpstreamResponseReadMaxBytes int64 = 128 * 1024 * 1024
 
@@ -144,7 +145,9 @@ type GatewayGrokConfig struct {
 
 // GatewayImagesConfig sets image-specific streaming intervals and concurrent-request admission limits.
 type GatewayImagesConfig struct {
-	Concurrency ImageConcurrencyConfig `yaml:"concurrency"` // gateway images concurrency settings
+	MaxOutputBytes   int64                  `yaml:"max_output_bytes"`   // single decoded file
+	ResponseMaxBytes int64                  `yaml:"response_max_bytes"` // whole image document or retained event budget
+	Concurrency      ImageConcurrencyConfig `yaml:"concurrency"`        // gateway images concurrency settings
 	// NonstreamKeepaliveIntervalSeconds supplies keepalive seconds for nonstreaming
 	// image JSON responses. Zero disables that behavior, and the setting remains
 	// separate from image SSE keepalive timing.
@@ -864,6 +867,17 @@ func (c *Config) validateGateway() error {
 			return fmt.Errorf("gateway.transport.connection_pool_isolation must be one of: %s/%s/%s",
 				ConnectionPoolIsolationProxy, ConnectionPoolIsolationProvider, ConnectionPoolIsolationProviderProxy)
 		}
+	}
+	images := c.Gateway.Images
+	if images.MaxOutputBytes <= 0 || images.MaxOutputBytes > 512<<20 {
+		return fmt.Errorf("gateway.images.max_output_bytes must fit a positive Redis string of at most 512 MiB")
+	}
+	if images.ResponseMaxBytes <= 0 || images.ResponseMaxBytes >= int64(math.MaxInt) {
+		return fmt.Errorf("gateway.images.response_max_bytes must be positive with space for overflow detection")
+	}
+	minimum := (images.MaxOutputBytes+2)/3*4 + protocol.ImageEnvelopeBytes
+	if images.ResponseMaxBytes < minimum {
+		return fmt.Errorf("gateway.images.response_max_bytes must be at least %d for the configured Base64 output and metadata", minimum)
 	}
 	if c.Gateway.Images.Concurrency.MaxConcurrentRequests < 0 {
 		return fmt.Errorf("gateway.images.concurrency.max_concurrent_requests must be non-negative")

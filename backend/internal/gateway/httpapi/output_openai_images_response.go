@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"io"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -10,6 +9,7 @@ import (
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	upstreamopenai "github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
@@ -27,7 +27,7 @@ import (
 // disabled response-header handling preserves the upstream content type where
 // the native reader supports that option.
 //
-// ReadBody applies the shared bounded response reader. ClassifyReadError reads
+// Response binds the dedicated bounded image reader. ClassifyReadError reads
 // c.Request.Context() when invoked, so current HTTP cancellation is distinguished
 // from transport failure. Replacing c.Request changes the context consulted by
 // later classification. EmptyOutput supplies a same-provider-retryable 502
@@ -41,20 +41,7 @@ func (p *OpenAIResponseOutput) ImageOptions(c *gin.Context) upstreamopenai.Image
 
 		PreserveContentType: p.Options.Configured && !p.Options.ResponseHeadersEnabled,
 
-		ReadLimit: func() int64 { return p.Options.ReadLimit },
-
-		ReadBody: func(r io.Reader) ([]byte, error) {
-			// Buffered image overflow can follow an SSE heartbeat. Use image-aware
-			// presentation so the size-limit failure ends the already selected format.
-			return ReadUpstreamResponseBody(r, p.Options.ReadLimit, c, func(c *gin.Context) {
-				WriteOpenAIImagesUpstreamErrorResponse(c, &upstreamopenai.OpenAIImagesUpstreamError{
-					StatusCode: http.StatusBadGateway,
-					ErrorType:  "upstream_error",
-					Message:    "Upstream response too large",
-				})
-			})
-		},
-
+		Response: upstream.NewImageResponse(p.Options.ImageLimits),
 		ClassifyReadError: func(err error) error {
 			// Consult the current HTTP request context even when upstream execution is
 			// detached, so that request's cancellation prevents treating its read failure

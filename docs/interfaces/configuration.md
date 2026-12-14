@@ -6,7 +6,7 @@
 
 - [配置分层](#配置分层)：确定配置项所属层级和生效方式。
 - [进程配置来源](#configuration_sources)：文件查找顺序、加载管线和各模块启动参数。
-  - [配置版本与自动升级](#config_versioning)：v1 到 v2 升级、备份写回与离线迁移命令。
+  - [配置版本与自动升级](#config_versioning)：v1、v2 到 v3 升级、备份写回与离线迁移命令。
   - [显式环境引用](#config_env_references)：`${VAR}` 语法、告警规则和环境变量清单。
   - [站点链接与客户端 API 地址](#site_link_addresses)：`frontend_url`、OAuth 回调与 `api_base_url` 的分工。
   - [已退役和改名的键](#retired_and_renamed_keys)：v2 移除或改名的配置项速查。
@@ -39,14 +39,16 @@
 1. `CONFIG_FILE` 非空时只选该路径，即使文件尚不存在。
 2. 否则依次查找 `DATA_DIR`（非空时）、`/app/data`、当前目录、`./config`、`/etc/tokenrouter` 下的 `config.yaml`。
 3. 仅找到 `/etc/sub2api/config.yaml` 时拒绝启动，提示迁移至新路径或设置 `CONFIG_FILE`。
-4. 无配置文件且无旧环境变量时使用代码默认值，不创建文件；无配置文件但存在旧配置变量时，升级器在默认路径创建 v2 文件。
+4. 无配置文件且无旧环境变量时使用代码默认值，不创建文件；无配置文件但存在旧配置变量时，升级器在默认路径创建 v3 文件。
 
 加载管线依次执行：版本检测与自动升级 -> 未知键检查 -> 显式引用展开 -> 字段解码 -> 规范化 -> 校验。未知键导致启动失败，并在已知时给出改名或删除提示。密码、密钥和代理凭据不写入迁移报告，报告只记录键名、变量名和处理原因。
 
 <a id="config_versioning"></a>
 ### 配置版本与自动升级
 
-顶层 `config_version` 为独立于应用版本的正整数，当前版本为 `2`。版本检测遵循 YAML 合并键和别名的有效值，显式键优先于合并值；缺少该字段的旧文件视为 v1；字符串、浮点数、零、负数或高于当前支持的版本均拒绝启动。
+顶层 `config_version` 为独立于应用版本的正整数，当前版本为 `3`。版本检测遵循 YAML 合并键和别名的有效值，显式键优先于合并值；缺少该字段的旧文件视为 v1；字符串、浮点数、零、负数或高于当前支持的版本均拒绝启动。
+
+v1 先经过 v2 结构转换。v2 升 v3 时保留已有通用响应限制，图片使用独立默认值，详见[图片响应容量](#image_response_limits)。
 
 v1 自动升级行为：
 
@@ -61,12 +63,12 @@ v1 标量与写回约束：
 - 只读文件与离线迁移：不可写的旧配置导致启动失败，并在错误中给出离线命令：
 
 ```bash
-./tokenrouter -migrate-config -config /path/config.yaml -out /path/config.v2.yaml
+./tokenrouter -migrate-config -config /path/config.yaml -out /path/config.v3.yaml
 ```
 
-使用与原部署相同的环境变量执行该命令，再用输出文件替换挂载文件。`-out -` 输出到 stdout；源文件不变且不建备份；已有 v2 文件按原始字节输出；源和目标不可指向同一文件；迁移报告写入 stderr。
+使用与原部署相同的环境变量执行该命令，再用输出文件替换挂载文件。`-out -` 输出到 stdout；源文件不变且不建备份；已有 v3 文件按原始字节输出；源和目标不可指向同一文件；迁移报告写入 stderr。
 
-回退到旧二进制前必须先停止新进程并恢复原配置备份，旧二进制无法识别 v2 键名和 `${VAR}`。完整部署准备见[配置文件版本 2 升级说明](../operations/upgrade_notes.md#config_version_2)。
+回退到旧二进制前必须先停止新进程并恢复原配置备份，旧二进制无法读取更高的配置版本。完整部署准备见[配置文件版本 3 升级说明](../operations/upgrade_notes.md#config_version_3)。
 
 <a id="config_env_references"></a>
 ### 显式环境引用
@@ -82,7 +84,7 @@ v1 标量与写回约束：
 变量名只允许英文字母、数字和下划线，且首字符不能为数字；单值可含多个引用或混合普通文本。展开后保持字符串类型，再交由字段解码器转换整数、布尔和逗号分隔列表（如 `0123` 等密码保持原文）。报错只提示字段和变量名，不输出值。
 
 ```yaml
-config_version: 2
+config_version: 3
 database:
   password: ${DATABASE_PASSWORD}
 ```
@@ -106,7 +108,7 @@ database:
 ### 网关、时区与流保活
 
 - 静态参数与策略边界：网关请求体上限、等待、切换上限和完成执行器参数在启动时加载。提示词替换与错误规则各自独立维护；错误规则的写入、回源和发布在进程内有序协调，缓存一致性见[网关错误响应策略](gateway_error_policy.md#缓存一致性)。
-- 时区：应用时区由 `timezone` 决定（默认 `Asia/Shanghai`），无效 IANA 名称导致启动失败。`TZ` 仅作为首次自动安装输入和标准运行时变量，v2 文件加载不隐式覆盖 `timezone`。
+- 时区：应用时区由 `timezone` 决定（默认 `Asia/Shanghai`），无效 IANA 名称导致启动失败。`TZ` 仅作为首次自动安装输入和标准运行时变量，当前文件加载不隐式覆盖 `timezone`。
 - 文本 SSE 保活：
 
 | 配置键 | 默认值与范围 | 行为说明 |
@@ -115,6 +117,18 @@ database:
 | `gateway.streaming.data_idle_timeout_seconds` | 默认 `180` 秒，允许 `30` 到 `300` 秒，`0` 关闭 | 收到上游响应头后，按上游活动与 handler 字节写入中较晚时间判断正文停滞，超限后停发心跳。等待上游响应头期间受传输层响应头超时和首输出保护限制，不因该上限中断心跳（读取器自行处理超时）。 |
 
 排队心跳和图片专用配置各自保留。提前提交 200 的条件、错误格式和心跳计数见[SSE 保活](../architecture/gateway_request_lifecycle.md#sse_keepalive)。
+
+<a id="image_response_limits"></a>
+### 图片响应容量
+
+| 进程配置 | 默认值 | 生效范围 |
+| --- | --- | --- |
+| `gateway.images.max_output_bytes` | 264 MiB | 单张图片文件，正整数且不超过 Redis String 的 512 MiB 上限 |
+| `gateway.images.response_max_bytes` | 356 MiB | 解压后的整份 JSON、单个 SSE 数据事件、聚合结果及格式转换后的载荷 |
+
+创作台三类上游和 Images 生成、编辑共用以上限制。多个输出共享响应预算。启动校验要求响应上限至少为 `4 × ceil(文件上限 / 3) + 4 MiB`，并为超限检测多留一个可寻址字节。修改后重启生效。
+
+通用 `gateway.upstream_response_max_bytes` 继续约束其他缓冲响应。上传、蒙版、远程图片下载与并发设置各自独立。容量评估见[部署指南](../guides/deployment/index.md)。
 
 ### 请求记录与使用记录导出
 
@@ -217,12 +231,12 @@ MCP OAuth 公开地址沿用 `frontend_url`（数据库非空优先，其次 `si
 
 | 旧键、旧路径或旧机制 | 当前状态与替代方案 |
 | --- | --- |
-| 环境变量隐式覆盖与 `TIMEZONE` | v2 仅支持 YAML 中 `${VAR}` 显式引用；应用时区改用 `timezone`（`TZ` 仅作自动安装输入和标准运行时变量） |
+| 环境变量隐式覆盖与 `TIMEZONE` | v2 起仅支持 YAML 中 `${VAR}` 显式引用；应用时区改用 `timezone`（`TZ` 仅作自动安装输入和标准运行时变量） |
 | `/etc/sub2api/config.yaml` 默认查找路径 | 仅存在该文件时拒绝启动，须移至 `/etc/tokenrouter/config.yaml` 等新路径或设置 `CONFIG_FILE` |
 | 模型目录旧键与 Wei-Shaw/BerriAI 公共旧地址、`/app/resources/` 打包路径、`litellm_provider` | v1 自动迁至 `model_catalog.catalog_url`（models.dev v2）和 `model_pricing_supplements.json`；本地 JSON 改用 `provider` |
 | 高级调度旧进程键、`openai_advanced_scheduler_*`、`advanced_scheduler_enabled` | 进程默认迁至 `scheduling.advanced`，运行时改用 `advanced_scheduler_*`；旧管理字段返回已弃用错误，无全局高级调度开关 |
-| Responses WS 旧总开关、认证类型开关、强制 HTTP、新旧模式选择、协议版本开关，以及 HTTP 转 WS 预热/重试退避/批量刷新/存储恢复/日志采样 | v1 升级删除，v2 出现即拒绝；客户端 WS 准入改由分组协议控制，连接池在线参数归 `responses_ws` / `gateway.openai.responses_ws` |
-| `batch_image` 整段配置与 `BATCH_IMAGE_*` 环境变量 | 已下线；v1 升级时丢弃旧键，v2 配置文件保留顶层 `batch_image` 时启动阶段在内存忽略并输出告警（不改写磁盘文件），`BATCH_IMAGE_*` 环境变量按已退役变量输出告警 |
+| Responses WS 旧总开关、认证类型开关、强制 HTTP、新旧模式选择、协议版本开关，以及 HTTP 转 WS 预热/重试退避/批量刷新/存储恢复/日志采样 | v1 升级删除，v2 起出现即拒绝；客户端 WS 准入改由分组协议控制，连接池在线参数归 `responses_ws` / `gateway.openai.responses_ws` |
+| `batch_image` 整段配置与 `BATCH_IMAGE_*` 环境变量 | 已下线；v1 升级时丢弃旧键，v3 配置文件保留顶层 `batch_image` 时启动阶段在内存忽略并输出告警（不改写磁盘文件），`BATCH_IMAGE_*` 环境变量按已退役变量输出告警 |
 | `grok_cross_client_model_map_enabled` | 已移除，管理设置传入返回 400（改用手动模型映射） |
 | 站点名称、标题和副标题的 `_zh`、`_en` 字段 | 已移除，管理接口写入返回 `REMOVED_SETTING_FIELD`（改用 `site_texts`） |
 
@@ -235,7 +249,7 @@ setup 与主服务共用配置文件查找规则（含 `CONFIG_FILE` 与 `/etc/t
 1. 测试 PostgreSQL 和 Redis 连接（使用实际值）。
 2. 执行数据库迁移。
 3. 仅在空数据库中创建初始管理员（不创建默认分组；已有管理员或普通用户时不覆盖密码）。
-4. 以 `0600` 权限写入 v2 配置文件并创建 `.installed` 锁。
+4. 以 `0600` 权限写入 v3 配置文件并创建 `.installed` 锁。
 
 凭据写入与 JWT 密钥引导：
 

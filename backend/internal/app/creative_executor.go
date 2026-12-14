@@ -65,6 +65,7 @@ func provideCreativeExecutor(
 	var runner *imageforward.Runner
 	if targets != nil {
 		deps := imageforward.Dependencies{
+			ImageLimits:      imageLimits(cfg),
 			ImageResponses:   targets.ImageResponses,
 			Requests:         targets.Requests,
 			Credentials:      targets.Credentials,
@@ -94,6 +95,7 @@ func provideCreativeExecutor(
 	}
 
 	out := &creative.Executor{
+		MaxOutputBytes:      imageLimits(cfg).OutputBytes,
 		Timeout:             timeout,
 		Attributes:          attributes,
 		AllowMixedPlatforms: true,

@@ -218,7 +218,7 @@ func TestForwardImagesJSONBodyKeepalive(t *testing.T) {
 						if outcome == "too_large" {
 							// Keep the first fragment below the bound so overflow occurs only
 							// after the reader has waited through another heartbeat interval.
-							svc.Output.Options.ReadLimit = 128
+							svc.Output.Options.ImageLimits.ResponseBytes = 128
 						}
 						provider := newOpenAIImagesAPIKeyProvider()
 						provider.Record.Type = kind

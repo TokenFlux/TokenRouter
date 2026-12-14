@@ -1,5 +1,5 @@
-config_version: 2
-# config.example.yaml documents version 2 startup configuration. Copy it to the
+config_version: 3
+# config.example.yaml documents startup configuration. Copy it to the
 # selected CONFIG_FILE or data directory and supply the referenced password.
 # File values override code defaults; environment variables have no implicit
 # override role after installation. Changes to process settings require restart.
@@ -475,6 +475,10 @@ gateway:
     live:
       max_session_duration_seconds: 3600
   images:
+    # Per decoded image (264 MiB) and shared JSON/SSE response budget (356 MiB).
+    # The latter must accommodate one Base64 file plus 4 MiB of metadata.
+    max_output_bytes: 276824064
+    response_max_bytes: 373293056
     # Keepalive interval for non-streaming image JSON responses (seconds); zero
     # disables it. The first heartbeat commits HTTP status 200.
     nonstream_keepalive_interval_seconds: 0
@@ -503,7 +507,7 @@ gateway:
     max_bytes: 2048
     # Log upstream error response body summary (safe/truncated; does not log request content)
     enabled: true
-  # Max bytes to read for non-stream upstream responses (default: 8MB)
+  # Non-Images buffered responses (8 MiB example override, 128 MiB built-in default)
   upstream_response_max_bytes: 8388608
   gemini:
     # Enable Gemini upstream response header debug logs (default: false)

@@ -230,7 +230,8 @@ worker 执行与准入顺序：
 
 ### 输出交付、队列协调与后台清理
 
-- 输出写入事务顺序：先在 PostgreSQL 单事务记录供应商成功时间、实际提供商、输出元数据（含 `transient_expires_at` 上限）和 `settle` outbox，再保存 Redis 输出（最多 3 次、间隔 1 秒、总预算 5 秒；进程停止或失租立即中止）。
+- 输出写入事务顺序：先在 PostgreSQL 单事务记录供应商成功时间、实际提供商、输出元数据（含 `transient_expires_at` 上限）和 `settle` outbox，再保存 Redis 输出（最多 3 次、间隔 1 秒、不超过 4 MiB 时总预算 5 秒，更大时 60 秒；进程停止或失租立即中止）。
+- 大图传输：按 4 MiB 分段定偏移写入独立的带过期时间临时键，核对完整长度后原子发布为原格式 Redis String。重试不延长原有截止时间。结算只核对键长度和已知的 `byte_size`，下载分段取回。
 - 输出丢失与恢复：保存重试耗尽或确认丢失时，按成功图片计一次费并转 `result_lost`，不重调模型；Redis 读取故障时任务保持待恢复；仅输出可读且结算完成后才进入 `succeeded`。
 - 队列与租约：`creative:queue:*` 含 ready 列表、delayed/active 有序集合、inflight 键（TTL 7 天）和锁键（TTL 300 秒），入队与预留经 Lua 原子执行。每次领取生成 lease token，失租 worker 立即取消执行 context 并停止写任何状态。
 - 后台 worker 池：`creative.queue_worker_enabled` 默认开启，启动 `creative_worker_count`（默认 128）个 worker、1 个 delayed mover、1 个 stale active recovery 和 2 个 reconciler（outbox 与 transient）；worker 数量可通过管理端热更新，见[HTTP 接口](../interfaces/http_api.md)。
@@ -247,7 +248,7 @@ worker 执行与准入顺序：
 
 ## 提供商说明
 
-创作台与网关共用生图执行层，超时 `creative.execute_timeout_seconds`（默认 300 秒），单张输出上限 96 MiB 并按 sha256 去重；上游响应同步驱动健康冷却/恢复、用户侧错误 EWMA 豁免、错误透传匹配及零正文留存的 Ops 错误入队（`inbound_endpoint="/v1/creative/runs"`）：
+创作台与网关共用生图执行层，超时 `creative.execute_timeout_seconds`（默认 300 秒），遵守[图片响应容量](../interfaces/configuration.md#image_response_limits)并按 sha256 去重；上游响应同步驱动健康冷却/恢复、用户侧错误 EWMA 豁免、错误透传匹配及零正文留存的 Ops 错误入队（`inbound_endpoint="/v1/creative/runs"`）：
 
 | 平台 | 端点与协议 | 尺寸模式与原生参数 | 输出解析与限制 |
 | --- | --- | --- | --- |
@@ -267,7 +268,10 @@ worker 执行与准入顺序：
 | `RATE_LIMITED` | 同轮所有可用提供商均处于限流或配额耗尽状态 | 同轮先切号，耗尽后按预算延迟重排 |
 | `UPSTREAM_UNAVAILABLE` | 上游服务超时、网络中断或 5xx 故障 | 同轮先切号，耗尽后按预算延迟重排 |
 | `IMAGE_DOWNLOAD_FAILED` | 上游已生成临时图片 URL 但回填下载失败 | 终止任务并释放预占，不重复调用生图 |
-| `INVALID_IMAGE_OUTPUT` | 上游返回的图片或 GIF 字节损坏、超限或无法解码 | 终止任务并释放预占，不重复调用生图 |
+| `IMAGE_RESPONSE_TOO_LARGE` | 上游响应、事件或聚合载荷超限 | 释放预占，不重复调用 |
+| `IMAGE_OUTPUT_TOO_LARGE` | 单张图片文件超限 | 释放预占，不重复调用 |
+| `INVALID_IMAGE_RESPONSE` | 上游 JSON 语法或图片响应结构无效 | 释放预占，不重复调用 |
+| `INVALID_IMAGE_OUTPUT` | 图片或 GIF 字节损坏或无法解码 | 终止任务并释放预占，不重复调用生图 |
 
 写入 `creative_runs.error_message` 的诊断文本依次经错误透传规则匹配、凭据与内部地址脱敏、HTML/JSON/堆栈拦截及用户 `prompt` 片段剥离（截断至 280 Unicode 码点）；携带第三方中转品牌（如 Adobe、Azure）的通用拦截文案收敛为中性说明，前端按 `error_code` 展示本地化排障建议。
 
@@ -292,7 +296,7 @@ worker 执行与准入顺序：
 
 ### 输出取回、余额同步与幂等
 
-- 轮询与取回：每 3 秒经 `GET /creative/runs/active` 游标同步进行中任务，历史页仅拉元数据与批量输出状态，终态从 `pollStates` 清理。`succeeded` 任务拉取未 ack 输出（300 秒超时、网络/5xx 指数退避），先写 IndexedDB 再调 ack 并自动上画布。
+- 轮询与取回：每 3 秒经 `GET /creative/runs/active` 游标同步进行中任务，历史页仅拉元数据与批量输出状态，终态从 `pollStates` 清理。`succeeded` 任务拉取未 ack 输出（300 秒超时、网络/5xx 指数退避），验证非空 Blob 和已知的 `byte_size` 后写 IndexedDB，再调 ack 并自动上画布。短读只重试下载。
 - 刷新恢复与容错：进入页面或手动刷新对未 ack 的 `succeeded` 输出走同一取回流程（本地已有只重试 ack）。单输出 410/`result_lost` 或本地写入失败仅标该输出缺失；ack 失败保留本地素材待后续重试。
 - 余额与幂等重试：任务新增、状态变化或移出活动列表时，串行刷新共享用户资料以更新顶栏余额与冻结额（排序与 ack 变化不触发，与图片下载独立，失败仅记日志）。创建失败重试复用同一 `Idempotency-Key`，成功后重置。
 

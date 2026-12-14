@@ -158,7 +158,7 @@ internal/protocol/openai internal/routing internal/routing/capability internal/r
 internal/server/httpx internal/server/middleware internal/settings`, Tests: `internal/config internal/gateway/media
 internal/testutil/rediscontainer internal/testutil/sqlite internal/upstream/grok
 internal/upstream/openai`},
-		"internal/config": {Production: `internal/config/... internal/identity/authconfig internal/scheduler/policy
+		"internal/config": {Production: `internal/config/... internal/identity/authconfig internal/protocol internal/scheduler/policy
 internal/server/clientip/policy internal/server/httpconfig`, Tests: ""},
 		"internal/creative": {Production: `internal/provider/modelrules internal/server/adminapi internal/modelcatalog ent/... internal/provider internal/provider/provider internal/billing internal/billing/pricing
 internal/creative/... internal/identity/httpapi/authctx internal/infra/postgres/... internal/infra/redis/... internal/infra/telemetry/... internal/pkg/

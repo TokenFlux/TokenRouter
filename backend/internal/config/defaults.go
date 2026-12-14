@@ -1,11 +1,13 @@
 package config
 
-// defaults.go initializes version 2 startup defaults on a fresh Config value
+import "github.com/TokenFlux/TokenRouter/internal/protocol"
+
+// defaults.go initializes startup defaults on a fresh Config value
 // before YAML node decoding. Constructing typed defaults in one place populates
 // omitted keys without activating implicit environment bindings or altering
 // explicit file-presence tracking for client-IP and OIDC flags.
 
-// defaultConfig constructs a Config populated with current version 2 defaults.
+// defaultConfig constructs a Config populated with current defaults.
 // Call before decoding the selected YAML document so omitted keys retain their
 // startup defaults without marking explicit file-presence flags.
 func defaultConfig() Config {
@@ -433,6 +435,8 @@ func defaultConfig() Config {
 	cfg.Provider.UsageMonitor.Concurrency = 4
 	cfg.Provider.UsageMonitor.ProbeTimeoutSeconds = 20
 	cfg.Provider.UsageMonitor.RoundTimeoutSeconds = 300
+	cfg.Gateway.Images.MaxOutputBytes = protocol.DefaultImageOutputBytes
+	cfg.Gateway.Images.ResponseMaxBytes = protocol.DefaultImageResponseBytes
 	cfg.Gateway.Images.Concurrency.Enabled = false
 	cfg.Gateway.Images.Concurrency.MaxConcurrentRequests = 0
 	cfg.Gateway.Images.Concurrency.OverflowMode = ImageConcurrencyOverflowModeReject
@@ -541,7 +545,7 @@ func defaultConfig() Config {
 	cfg.Scheduling.Advanced.StickyEscapeErrorRate = 0.5
 	cfg.Scheduling.Advanced.StickyEscapeTTFTMs = 15000
 
-	// Register OAuth client secrets and login defaults for sparse version 2 files.
+	// Register OAuth client secrets and login defaults for sparse files.
 	// Explicit references resolve before this instance decodes the selected document.
 	cfg.Auth.OAuth.GitHub = EmailOAuthProviderConfig{}
 	cfg.Auth.OAuth.Google = EmailOAuthProviderConfig{}

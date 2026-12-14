@@ -4,8 +4,8 @@
 // Start here:
 //   - config.go: resolves configuration files, runs upfront Normalize, and
 //     orchestrates startup Validate checks.
-//   - defaults.go: initializes version 2 startup defaults on typed Config values.
-//   - upgrade.go: migrates version 1 files and environment inputs to version 2.
+//   - defaults.go: initializes current startup defaults on typed Config values.
+//   - upgrade.go: migrates legacy files to version 3 and imports v1 environment inputs.
 //
 // File groups:
 //   - server.go, auth.go, gateway.go, runtime_domains.go, plugins.go: domain

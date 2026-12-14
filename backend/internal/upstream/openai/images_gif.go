@@ -39,6 +39,16 @@ import (
 // matching dimensions across all-GIF results and is removed for mixed formats
 // or differing sizes; static-only responses retain their original metadata.
 func ValidateGIFImagesResponse(body []byte, expected bool, fetch func(string) (string, error)) ([]byte, int, error) {
+	return validateGIFImagesResponse(body, ImageResponseOptions{ExpectedGIF: expected, FetchImage: fetch})
+}
+
+// validateGIFImagesResponse charges expanded GIF metadata against the caller's envelope.
+func validateGIFImagesResponse(body []byte, options ImageResponseOptions) ([]byte, int, error) {
+	expected, fetch := options.ExpectedGIF, options.FetchImage
+	budget := options.response()
+	if int64(len(body)) > budget.ResponseLimitBytes {
+		return nil, 0, upstream.ImageOverflow("convert")
+	}
 	items := gjson.GetBytes(body, "data").Array()
 	frames, animated := 0, false
 	gifCount := 0
@@ -63,17 +73,20 @@ func ValidateGIFImagesResponse(body []byte, expected bool, fetch func(string) (s
 				var err error
 				encoded, err = fetch(rawURL)
 				if err != nil {
-					return nil, frames, imagesProtocolError("Failed to download GIF output")
+					return nil, frames, upstream.ImageDownloadFailure()
 				}
 			}
 		}
-		decoded, err := upstream.DecodeBase64Image(encoded)
-		if err != nil || decoded.Mime != "image/gif" {
-			return nil, frames, imagesProtocolError("Upstream did not return valid GIF output")
+		decoded, err := budget.Decode([]byte(encoded))
+		if err != nil {
+			return nil, frames, err
+		}
+		if decoded.Mime != "image/gif" {
+			return nil, frames, upstream.InvalidImageOutput("Upstream did not return valid GIF output")
 		}
 		metadata, err := protocol.ParseGIFMetadata(decoded.Bytes)
 		if err != nil {
-			return nil, frames, imagesProtocolError("Upstream returned an incomplete GIF")
+			return nil, frames, upstream.InvalidImageOutput("Upstream returned an incomplete GIF")
 		}
 		animated = true
 		gifCount++
@@ -93,8 +106,8 @@ func ValidateGIFImagesResponse(body []byte, expected bool, fetch func(string) (s
 				return nil, frames, err
 			}
 		}
-		if len(body) > 128<<20 {
-			return nil, frames, imagesProtocolError("Expanded GIF results exceed the response size limit")
+		if int64(len(body)) > budget.ResponseLimitBytes {
+			return nil, frames, upstream.ImageOverflow("convert")
 		}
 		// Decoded container dimensions and format are authoritative for GIFs,
 		// including data URLs whose absent upstream format previously defaulted to PNG.
@@ -139,8 +152,8 @@ func ValidateGIFImagesResponse(body []byte, expected bool, fetch func(string) (s
 		return nil, frames, err
 	}
 	// Expanded encoded bytes and their metadata share the native response limit.
-	if len(body) > 128<<20 {
-		return nil, frames, imagesProtocolError("Expanded GIF results exceed the response size limit")
+	if int64(len(body)) > budget.ResponseLimitBytes {
+		return nil, frames, upstream.ImageOverflow("convert")
 	}
 	return body, frames, nil
 }

@@ -266,6 +266,18 @@ export default {
           title: 'Failed to retrieve generated image',
           hint: 'The upstream image URL could not be downloaded. No charge was applied; submit the task again.',
         },
+        IMAGE_RESPONSE_TOO_LARGE: {
+          title: 'Image response exceeds the platform limit',
+          hint: 'No charge was applied. Choose a lower resolution or a supported compressed format.',
+        },
+        IMAGE_OUTPUT_TOO_LARGE: {
+          title: 'Generated image file is too large',
+          hint: 'The file exceeds the single-image limit. No charge was applied. Try a lower resolution or a compressed format.',
+        },
+        INVALID_IMAGE_RESPONSE: {
+          title: 'Invalid upstream image response',
+          hint: 'The service could not read the image result. No charge was applied. Contact an administrator if this persists.',
+        },
         INVALID_IMAGE_OUTPUT: {
           title: 'Corrupted image response',
           hint: 'The returned image data failed format verification. No charge was applied; please retry.',

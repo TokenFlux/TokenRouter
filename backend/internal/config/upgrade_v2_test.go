@@ -76,7 +76,7 @@ func TestUpgradeV2GoldenExample(t *testing.T) {
 	require.NoError(t, err)
 	expected, err := os.ReadFile("testdata/upgrade/v2_example.yaml")
 	require.NoError(t, err)
-	require.Equal(t, string(expected), string(actual))
+	require.Equal(t, strings.Replace(string(expected), "config_version: 2", "config_version: 3", 1), string(actual))
 }
 
 // TestUpgradeV2SemanticCases covers coupled settings and sensitive environment imports.
@@ -497,10 +497,12 @@ func TestUpgradeV2WeChatLegacyModes(t *testing.T) {
 
 // TestUpgradeV2CurrentKeysHaveSources audits the migration in the reverse direction.
 // Each decoded leaf must originate in the frozen v1 schema, a consolidation rule,
-// an explicitly imported module setting, or the declared list of v2-native keys,
+// an explicitly imported module setting, or the declared list of version-specific keys,
 // preventing accidental orphan fields.
 func TestUpgradeV2CurrentKeysHaveSources(t *testing.T) {
 	sources := map[string]bool{
+		"gateway.images.max_output_bytes":            true,
+		"gateway.images.response_max_bytes":          true,
 		"config_version":                             true,
 		"usage.export_tasks.enabled":                 true,
 		"usage.export_tasks.dir":                     true,

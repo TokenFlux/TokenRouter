@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tidwall/gjson"
+
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -24,9 +26,11 @@ import (
 // MediaTarget provides a prepared media request and synchronous
 // response-processing callbacks.
 type MediaTarget struct {
-	ProviderID int64 // selected provider identifier
+	ImageResponse *upstream.ImageResponse             // exclusive to generation and edit endpoints
+	ConsumeImage  func(*upstream.ImageDocument) error // synchronous task consumer
+	ProviderID    int64                               // selected provider identifier
 	// Endpoint controls the image-count check independently of the accepted input
-	// protocol; configure CountImages for image generation or editing.
+	// protocol; image adapters supply ImageResponse or a probe counter.
 	Endpoint GrokMediaEndpoint // selected media operation
 	// Request owns the exchange context and body; the separate Execute context does
 	// not replace this prepared request's cancellation policy.
@@ -48,7 +52,7 @@ type MediaTarget struct {
 	BeforeResponse func(*http.Response) (bool, error) // optional response policy
 	// ReadBody consumes the accepted response using the caller's size policy;
 	// returned bytes stay available for image checks, transformation and output.
-	ReadBody func(io.Reader) ([]byte, error) // required response reader
+	ReadBody func(io.Reader) ([]byte, error) // fallback reader for video and probes
 	// CountImages examines original response bytes before TransformBody runs and
 	// decides whether image output is sufficient.
 	CountImages func([]byte) int // image output counter
@@ -106,7 +110,7 @@ func (*MissingImageOutput) Error() string { return "xAI upstream returned no ima
 func (MediaExecutor) Execute(ctx context.Context, input upstream.AttemptInput, sink upstream.OutputSink) (result upstream.AttemptResult, failure error) {
 	defer func() { result.Finish(ctx, failure) }()
 	target, ok := input.Target.(*MediaTarget)
-	if !ok || target == nil || target.Request == nil || target.Do == nil || target.ReadBody == nil {
+	if !ok || target == nil || target.Request == nil || target.Do == nil || (target.ReadBody == nil && target.ImageResponse == nil) {
 		return result, errors.New("grok media target is not configured")
 	}
 	switch input.Protocol {
@@ -141,14 +145,40 @@ func (MediaExecutor) Execute(ctx context.Context, input upstream.AttemptInput, s
 			return result, err
 		}
 	}
-	data, err := target.ReadBody(resp.Body)
+	var data []byte
+	if target.ImageResponse != nil {
+		data, err = target.ImageResponse.Read(resp)
+	} else {
+		data, err = target.ReadBody(resp.Body)
+	}
 	if err != nil {
 		return result, err
 	}
 	if target.Endpoint == GrokMediaEndpointImagesGenerations || target.Endpoint == GrokMediaEndpointImagesEdits {
 		// Count the untransformed response before committing output so caller policy
 		// can switch providers when the image payload is empty.
-		result.ObservedImages = target.CountImages(data)
+		if target.ImageResponse != nil {
+			doc, envelope, inspectErr := target.ImageResponse.InspectImages(data)
+			if inspectErr != nil {
+				// Preserve the gateway's valid empty-result policy. A malformed
+				// envelope or overflow cannot be treated as an empty, retryable output.
+				if target.ConsumeImage == nil && gjson.ValidBytes(data) && gjson.GetBytes(data, "data.#").Raw == "0" {
+					return result, &MissingImageOutput{Body: data, Headers: resp.Header.Clone()}
+				}
+				return result, inspectErr
+			}
+			if envelope != nil {
+				return result, upstream.InvalidImageResponse("Upstream returned an image error envelope")
+			}
+			if target.ConsumeImage != nil {
+				if err := target.ConsumeImage(doc); err != nil {
+					return result, err
+				}
+			}
+			result.ObservedImages = len(doc.Items)
+		} else {
+			result.ObservedImages = target.CountImages(data)
+		}
 		if result.ObservedImages <= 0 {
 			return result, &MissingImageOutput{Body: data, Headers: resp.Header.Clone()}
 		}

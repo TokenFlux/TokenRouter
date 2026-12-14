@@ -142,7 +142,8 @@ OpenAI API Key 的图片生成与编辑分别由 `credentials.images_generations
 
 - 每次尝试从原始请求重建载荷；JSON 顶层重复键先收拢去重再改写，嵌套字段与大整数保留原值。
 - 客户端断开脱钩：Images 流式与非流式请求均与客户端取消信号脱钩，由上游响应超时回收，避免中途断开丢弃已产生成本的结算。
-- 保活心跳：`stream=true` 在每次上游发送前启动 SSE 注释心跳（`gateway.images.stream_keepalive_interval_seconds`，默认 10 秒，`0` 关闭）；非流式 OAuth 图片在等待上游期间发送 JSON 空白心跳（不计为实际图片产出）。
+- 保活心跳：`stream=true` 在每次上游发送前启动 SSE 注释心跳（`gateway.images.stream_keepalive_interval_seconds`，默认 10 秒，`0` 关闭）；非流式图片按 `gateway.images.nonstream_keepalive_interval_seconds` 发送 JSON 空白心跳（默认关闭，不计为实际图片产出）。
+- [图片容量](configuration.md#image_response_limits)：正文、事件和转换结果均有界，超限或确定性解码失败不重提生图。未提交响应时返回 JSON 502，已提交 SSE 时以单个错误事件结束。
 - JSON 转 SSE：先校验完整文档与非空 `data[]`，URL 项自动安全下载补齐 `b64_json`（不依赖 `images_url_to_b64_json`），总 usage 随末张图发出后发送 `data: [DONE]`。
 - SSE 转 JSON：汇总去重完成图片；客户端要求 `url` 而仅获 Base64 时返回 data URL。
 - 计数与错误处理：HTTP 200 含 `error`、空结果或完成张数不足均判失败；完成事件按实际图片内容去重计数（忽略预览帧），缺 `output_tokens_details` 时输出 token 归为图片输出。已输出内容或心跳后遇错时下发 `error` 事件且不发 `[DONE]`，保留已观测图片与用量且不重提生图。
@@ -159,7 +160,7 @@ API Key 提供商设置 `extra.images_url_to_b64_json=true`（默认关闭）后
 
 - 创作台请求路由：`generate` 走 `/v1/images/generations`（JSON），`edit` / `inpaint` 走 `/v1/images/edits`（multipart，mask 限同尺寸 ≤4 MiB PNG）。
 - 创作台默认参数：非 `auto` 且非像素宽高时优先按 `media.image_size_mode` 换算出站 `size`，默认 PNG、`n=1`，仅 DALL-E 附 `response_format=b64_json`。
-- 创作台图片下载：缺少 `b64_json` 时强制走安全下载器获取字节（不依赖 `images_url_to_b64_json`），最多重试 3 次、间隔 1 秒。失败返回 `IMAGE_DOWNLOAD_FAILED`，无有效图片返回 `INVALID_IMAGE_RESPONSE`，均结束任务并释放预占，不重排生图，错误消息不泄露签名 URL。
+- 创作台图片下载：缺少 `b64_json` 时强制走安全下载器获取字节（不依赖 `images_url_to_b64_json`），最多重试 3 次、间隔 1 秒。失败返回 `IMAGE_DOWNLOAD_FAILED`，响应结构、文件损坏和超限按[创作台错误分类](../domains/creative_studio.md#提供商说明)区分，均结束任务并释放预占，不重排生图，错误消息不泄露签名 URL。
 - OAuth 生图主控模型：OAuth 生图、编辑、后台图片测试及 Responses 顶层图片模型转换使用 `extra.codex_image_responses_model` 承载文本（缺省用 `gpt-6-luna`；API Key 转换默认 `gpt-5.4-mini`）。
 - 主控模型拒绝处理：上游 HTTP 400 明确拒绝主控模型时返回 `image_main_model_unsupported` 并直接结束请求，不写图片冷却，也不自动切换主控模型。
 

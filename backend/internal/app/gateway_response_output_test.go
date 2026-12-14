@@ -48,6 +48,12 @@ func TestResolveUpstreamResponseReadLimit(t *testing.T) {
 	t.Run("use configured value", func(t *testing.T) {
 		cfg := &config.Config{}
 		cfg.Gateway.UpstreamResponseMaxBytes = 1234
-		require.Equal(t, int64(1234), provideOpenAIResponseOutput(cfg, nil, nil, nil, nil, nil, nil, nil, nil, nil).Options.ReadLimit)
+		cfg.Gateway.Images.MaxOutputBytes = 32 << 20
+		cfg.Gateway.Images.ResponseMaxBytes = 50 << 20
+		output := provideOpenAIResponseOutput(cfg, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+		require.Equal(t, int64(1234), output.Options.ReadLimit)
+		require.EqualValues(t, 32<<20, output.Options.ImageLimits.OutputBytes)
+		require.EqualValues(t, 50<<20, output.Options.ImageLimits.ResponseBytes)
+		require.Equal(t, output.Options.ImageLimits.OutputBytes, provideCreativeExecutor(cfg, nil, nil, nil, nil, nil).MaxOutputBytes)
 	})
 }

@@ -58,6 +58,7 @@ type OpenAIResponsesImageResult struct {
 // OpenAIImagesUpstreamError holds image failure evidence for client
 // presentation and provider retry decisions.
 type OpenAIImagesUpstreamError struct {
+	ResultFailure *upstream.ImageFailure // local validation failure, excluded from provider retry policy
 	// StatusCode is presented unchanged when positive; ClientStatusCode uses HTTP
 	// 502 for a nonpositive value, while retry eligibility reads this stored value.
 	StatusCode int
@@ -82,6 +83,14 @@ type OpenAIImagesUpstreamError struct {
 // OpenAIImagesSelfBuiltRequestContextKey identifies gateway-built image
 // requests with controlled tool choice and declarations.
 type OpenAIImagesSelfBuiltRequestContextKey struct{}
+
+// Unwrap preserves the local typed error for non-HTTP image consumers.
+func (e *OpenAIImagesUpstreamError) Unwrap() error {
+	if e == nil || e.ResultFailure == nil {
+		return nil
+	}
+	return e.ResultFailure
+}
 
 // Error formats the available code or error type together with the image
 // failure message. A nil receiver returns an empty string; missing labels and
@@ -152,9 +161,9 @@ func (e *OpenAIImagesUpstreamError) ClientMessage() string {
 }
 
 // IsOpenAIImagesRetryableUpstreamError reports whether a nonnil image error has
-// status 500 or greater.
+// status 500 or greater and originates from the provider.
 func IsOpenAIImagesRetryableUpstreamError(err *OpenAIImagesUpstreamError) bool {
-	return err != nil && err.StatusCode >= http.StatusInternalServerError
+	return err != nil && err.ResultFailure == nil && err.StatusCode >= http.StatusInternalServerError
 }
 
 // OpenAIImagesSSEErrorStatus maps trimmed, lowercased SSE error type and code

@@ -7,6 +7,7 @@ import (
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -34,7 +35,7 @@ func provideOpenAIResponseOutput(cfg *config.Config, health *provideradapter.Ope
 		Redact: identity.Redact, Health: health, GrokHealth: grok, Observer: observer, Headers: headers, Turns: turns,
 		Corrector: openai.NewCodexToolCorrector(), ProxyCircuit: circuit, Responses: responses,
 		ResponseTTL: choices.OpenAIHTTPResponseStickyTTL,
-		Options:     gatewayhttp.OpenAIResponseOptions{ReadLimit: config.DefaultUpstreamResponseReadMaxBytes},
+		Options:     gatewayhttp.OpenAIResponseOptions{ImageLimits: imageLimits(cfg), ReadLimit: config.DefaultUpstreamResponseReadMaxBytes},
 	}
 	if cfg != nil {
 		v := cfg.Gateway
@@ -53,6 +54,16 @@ func provideOpenAIResponseOutput(cfg *config.Config, health *provideradapter.Ope
 		}
 	}
 	return output
+}
+
+// imageLimits projects the independent image budgets into both execution paths.
+func imageLimits(cfg *config.Config) protocol.ImageLimits {
+	var limits protocol.ImageLimits
+	if cfg != nil {
+		limits.OutputBytes = cfg.Gateway.Images.MaxOutputBytes
+		limits.ResponseBytes = cfg.Gateway.Images.ResponseMaxBytes
+	}
+	return limits.Resolved()
 }
 
 // provideOpenAIResponseState constructs shared HTTP and WS continuation state

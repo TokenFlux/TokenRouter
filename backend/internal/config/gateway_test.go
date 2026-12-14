@@ -932,3 +932,29 @@ func TestLoadIgnoresRetiredOpenAIWSFallbackCooldown(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 10, cfg.Gateway.OpenAI.ResponsesWS.DialTimeoutSeconds)
 }
+
+// TestImageResponseCapacity checks overflow and exact padded Base64 boundaries.
+func TestImageResponseCapacity(t *testing.T) {
+	for _, tc := range []struct {
+		file, response int64
+		valid          bool
+	}{
+		{0, 356 << 20, false},
+		{1, 0, false},
+		{math.MaxInt64, math.MaxInt64, false},
+		{1, math.MaxInt64, false},
+		{4, 4<<20 + 7, false},
+		{4, 4<<20 + 8, true},
+	} {
+		cfg := defaultConfig()
+		cfg.Auth.JWT.Secret = strings.Repeat("a", 32)
+		cfg.Gateway.Images.MaxOutputBytes = tc.file
+		cfg.Gateway.Images.ResponseMaxBytes = tc.response
+		err := cfg.Validate()
+		if tc.valid {
+			require.NoError(t, err)
+		} else {
+			require.ErrorContains(t, err, "gateway.images.")
+		}
+	}
+}

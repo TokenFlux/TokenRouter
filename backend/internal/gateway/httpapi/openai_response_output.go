@@ -12,6 +12,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -34,6 +35,7 @@ const OpenAIResponseDefaultMaxLineSize = 500 * 1024 * 1024
 // Configured enables their settings; error-body capture also reads its logging
 // limit directly.
 type OpenAIResponseOptions struct {
+	ImageLimits protocol.ImageLimits // dedicated to generation and editing
 	// ImageStreamDataIntervalTimeout and ImageStreamKeepaliveInterval configure
 	// image reader timers together. Image helpers disable either timer when
 	// options are unconfigured or its own value is nonpositive.

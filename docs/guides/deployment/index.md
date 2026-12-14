@@ -16,7 +16,7 @@ Compose 用户保留现有的 YAML 和 `.env`，用原来的服务名升级镜�
 
 ### 运行模式的变化
 
-所有部署统一执行余额、订阅、Key 配额检查和正常计费。旧的环境变量 `RUN_MODE`、YAML 的 `run_mode` 和 `SIMPLE_MODE_CONFIRM` 已经没有作用，v1 升级会删除这些 YAML 键，残留环境变量会告警；v2 文件不再接受这些未知键。升级前，为需要继续调用的用户准备好余额或有效订阅；原来简易部署里的请求，升级后同样按正常规则计费。
+所有部署统一执行余额、订阅、Key 配额检查和正常计费。旧的环境变量 `RUN_MODE`、YAML 的 `run_mode` 和 `SIMPLE_MODE_CONFIRM` 已经没有作用，v1 升级会删除这些 YAML 键，残留环境变量会告警；当前版本不接受这些未知键。升级前，为需要继续调用的用户准备好余额或有效订阅；原来简易部署里的请求，升级后同样按正常规则计费。
 
 已有的余额、订阅、管理员并发和历史用量保持原值，不会追补历史费用。新安装的管理员默认并发为 5。`GET /api/v1/auth/me` 不再返回 `run_mode`，外部调用方需要去掉对这个字段的依赖。
 
@@ -276,7 +276,7 @@ go build -tags embed -o tokenrouter ./cmd/server
 
 ### 创建管理员
 
-初始管理员只能通过 setup 向导创建（第一次启动时访问 `http://<host>:8080`）。v2 配置不包含初始管理员字段；自动安装使用 `ADMIN_EMAIL` 和 `ADMIN_PASSWORD`。
+初始管理员只能通过 setup 向导创建（第一次启动时访问 `http://<host>:8080`）。v3 配置不包含初始管理员字段；自动安装使用 `ADMIN_EMAIL` 和 `ADMIN_PASSWORD`。
 
 如果在第一次启动前就创建了 `config.yaml`，服务会认为已经配置完成，跳过 setup 向导、直接进入正常模式；这时 `users` 表是空的，第一次登录会返回 `invalid email or password`。所以建议直接运行程序，让向导生成配置：
 
@@ -285,7 +285,7 @@ go build -tags embed -o tokenrouter ./cmd/server
 ./tokenrouter
 ```
 
-向导会引导你完成数据库、Redis 和管理员账号的配置，并写出带 `config_version: 2` 和稳定加密密钥的 `config.yaml`。
+向导会引导你完成数据库、Redis 和管理员账号的配置，并写出带 `config_version: 3` 和稳定加密密钥的 `config.yaml`。
 
 如果已经手动创建了 `config.yaml`，第一次启动前先把它临时移走，触发向导，完成后再恢复：
 
@@ -306,7 +306,7 @@ cp ../deploy/config.example.yaml ./config.yaml
 ```
 
 ```yaml
-config_version: 2
+config_version: 3
 server:
   host: "0.0.0.0"
   port: 8080
@@ -335,7 +335,7 @@ billing:
   fallback_rate_multiplier: 1.0
 ```
 
-密码通过文件中的显式引用读取；不要再用 `GATEWAY_*` 等环境变量覆盖应用配置。旧文件首次启动会备份到 `config.yaml.v1.bak` 并自动升级。只读挂载使用 `tokenrouter -migrate-config -config <源文件> -out <输出文件>`，随后替换挂载。回退二进制前恢复旧配置和原部署环境，详见[配置文件版本 2](../../operations/upgrade_notes.md#config_version_2)。
+密码通过文件中的显式引用读取；不要再用 `GATEWAY_*` 等环境变量覆盖应用配置。旧文件首次启动会按原版本备份到 `config.yaml.v1.bak` 或 `config.yaml.v2.bak` 并自动升级。只读挂载使用 `tokenrouter -migrate-config -config <源文件> -out <输出文件>`，随后替换挂载。回退二进制前恢复旧配置和原部署环境，详见[配置文件版本 3](../../operations/upgrade_notes.md#config_version_3)。
 
 ## 常用配置
 
@@ -390,7 +390,9 @@ gateway:
 
 网关的防护建议：
 
-- `gateway.upstream_response_max_bytes`：限制非流式上游响应的读取大小（默认 `128MiB`），防止异常响应占用过多内存。
+- [图片响应容量](../../interfaces/configuration.md#image_response_limits)由 `gateway.images.max_output_bytes` 和 `gateway.images.response_max_bytes` 独立确定，创作台及 Images API 共用。同步长耗时请求优先使用支持 SSE 的客户端。
+- 按实际大图并发和未确认图片积压量配置 Go 与 Redis 内存。单张 8K 正方形 RGBA PNG 可达约 256 MiB，Redis 同时容纳 8 张时仅图片数据就超过 2 GiB。Compose 默认 1536 MiB 的 Redis 容量不足以支持这一负载，还要给队列、缓存、分配器及持久化预留空间。压测后调整 Redis 容器和 maxmemory，或使用现有 Images 并发配置与创作台 worker 数控制负载。
+- `gateway.upstream_response_max_bytes`：限制 Images 以外的非流式上游响应读取大小（默认 `128MiB`），防止异常响应占用过多内存。
 - `egress.proxy_probe.response_max_bytes`：限制代理探测响应的读取大小（默认 `1MB`）。
 - `gateway.gemini.debug_response_headers`：默认 `false`，排查问题时短时间开启即可，常开会给高频请求带来日志开销。
 - `/auth/register`、`/auth/login`、`/auth/login/2fa`、`/auth/send-verify-code` 在服务端也有限流，Redis 故障时拒绝请求。

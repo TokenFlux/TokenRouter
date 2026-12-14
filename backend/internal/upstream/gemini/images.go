@@ -5,12 +5,15 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/gemini/codeassist"
@@ -82,7 +85,8 @@ type ImageRequestInput struct {
 // ImageOptions supplies image endpoint selection, credentials, transport, and
 // failure callbacks.
 type ImageOptions struct {
-	Mode CredentialMode // selected image credential family
+	Response *upstream.ImageResponse // independent image limits and numeric observations
+	Mode     CredentialMode          // selected image credential family
 	// Model identifies the upstream model; ProjectID identifies its Code Assist
 	// project.
 	Model, ProjectID string
@@ -195,74 +199,86 @@ func BuildImageRequest(input ImageRequestInput) wire.ImageGenerateRequest {
 // Existing inlineData takes precedence over inline_data, while a blank MIME
 // type falls back to image/png when base64 image bytes decode cleanly.
 func ParseImageOutputs(body []byte, httpError func(int, string) error) ([]upstream.ImageOutput, error) {
-	if len(bytes.TrimSpace(body)) == 0 || !gjson.ValidBytes(body) {
-		return nil, httpError(http.StatusBadGateway, "gemini upstream returned malformed or truncated JSON")
+	outputs, err := parseImageOutputs(body, httpError, upstream.NewImageResponse(protocol.ImageLimits{}))
+	if failure, ok := errors.AsType[*upstream.ImageFailure](err); ok {
+		return nil, httpError(http.StatusBadGateway, failure.Message)
 	}
-	if errObj := gjson.GetBytes(body, "error"); errObj.Exists() && !gjson.GetBytes(body, "candidates").Exists() {
-		status := int(errObj.Get("code").Int())
+	return outputs, err
+}
+
+// parseImageOutputs visits non-thought images from the end. A later malformed
+// part must not displace an earlier usable result or retain every decoded file.
+func parseImageOutputs(body []byte, httpError func(int, string) error, response *upstream.ImageResponse) ([]upstream.ImageOutput, error) {
+	root, err := upstream.ImageJSONFields(body, "candidates", "error")
+	if err != nil {
+		return nil, upstream.InvalidImageResponse("gemini upstream returned malformed or truncated JSON")
+	}
+	if raw := root["error"]; raw != nil && root["candidates"] == nil {
+		obj := gjson.ParseBytes(raw)
+		status := int(obj.Get("code").Int())
 		if status < 400 || status >= 600 {
 			status = http.StatusBadGateway
 		}
-		msg := strings.TrimSpace(errObj.Get("message").String())
+		msg := strings.TrimSpace(obj.Get("message").String())
 		if msg == "" {
 			msg = "gemini upstream returned an error envelope"
 		}
 		return nil, httpError(status, msg)
 	}
-	parts := gjson.GetBytes(body, "candidates.0.content.parts")
+	candidates, _ := upstream.ImageJSONArray(root["candidates"])
+	var parts [][]byte
+	if len(candidates) > 0 {
+		candidate, _ := upstream.ImageJSONFields(candidates[0], "content")
+		content, _ := upstream.ImageJSONFields(candidate["content"], "parts")
+		parts, _ = upstream.ImageJSONArray(content["parts"])
+	}
 	var textParts []string
-	var outputs []upstream.ImageOutput
-	if parts.IsArray() && len(parts.Array()) > 0 {
-		outputs = make([]upstream.ImageOutput, 0, len(parts.Array()))
-		for _, part := range parts.Array() {
-			if part.Get("thought").Bool() {
-				continue
-			}
-			if txt := strings.TrimSpace(part.Get("text").String()); txt != "" {
-				textParts = append(textParts, txt)
-			}
-			inline := part.Get("inlineData")
-			if !inline.Exists() {
-				inline = part.Get("inline_data")
-			}
-			if !inline.Exists() {
-				continue
-			}
-			raw := strings.TrimSpace(inline.Get("data").String())
-			if raw == "" {
-				continue
-			}
-			// Skip an undecodable or empty inline source so a malformed later part
-			// cannot displace the last usable image already accepted from earlier parts.
-			decoded, err := upstream.DecodeBase64Image(raw)
-			if err != nil || len(decoded.Bytes) == 0 {
-				continue
-			}
-			mime := strings.TrimSpace(inline.Get("mimeType").String())
-			if mime == "" {
-				mime = strings.TrimSpace(inline.Get("mime_type").String())
-			}
-			if mime == "" {
-				mime = decoded.Mime
-			}
-			outputs = append(outputs, upstream.ImageOutput{Index: len(outputs), Bytes: decoded.Bytes, Mime: mime})
+	var invalid error
+	for _, rawPart := range slices.Backward(parts) {
+		part, _ := upstream.ImageJSONFields(rawPart, "thought", "text", "inlineData", "inline_data")
+		if gjson.ParseBytes(part["thought"]).Bool() {
+			continue
 		}
-	}
-	if len(outputs) == 0 {
-		if semanticErr := classifyMissingImageSemanticError(body, textParts); semanticErr != nil {
-			return nil, semanticErr
+		if txt := upstream.ImageJSONString(part["text"]); len(txt) > 0 {
+			textParts = append(textParts, string(txt))
 		}
-		if !parts.IsArray() || len(parts.Array()) == 0 {
-			return nil, httpError(http.StatusBadGateway, "gemini upstream returned no content parts")
+		raw := part["inlineData"]
+		if raw == nil {
+			raw = part["inline_data"]
 		}
-		return nil, httpError(http.StatusBadGateway, "gemini upstream returned no image output")
+		if raw == nil {
+			continue
+		}
+		inline, _ := upstream.ImageJSONFields(raw, "data", "mimeType", "mime_type")
+		encoded := upstream.ImageJSONString(inline["data"])
+		decoded, err := response.Decode(encoded)
+		if err != nil {
+			if failure, ok := errors.AsType[*upstream.ImageFailure](err); ok && failure.Code == upstream.ImageOutputTooLarge {
+				return nil, err
+			}
+			invalid = err
+			continue
+		}
+		mime := string(upstream.ImageJSONString(inline["mimeType"]))
+		if mime == "" {
+			mime = string(upstream.ImageJSONString(inline["mime_type"]))
+		}
+		if mime == "" {
+			mime = decoded.Mime
+		}
+		return []upstream.ImageOutput{{Bytes: decoded.Bytes, Mime: mime}}, nil
 	}
-	// Retain the final non-thought image part and reset its output index to zero.
-	outputs = outputs[len(outputs)-1:]
-	for index := range outputs {
-		outputs[index].Index = index
+	if invalid != nil {
+		return nil, invalid
 	}
-	return outputs, nil
+	slices.Reverse(textParts)
+	if semantic := classifyMissingImageSemanticError(body, textParts); semantic != nil {
+		return nil, semantic
+	}
+	if len(parts) == 0 {
+		return nil, upstream.InvalidImageResponse("gemini upstream returned no content parts")
+	}
+	return nil, upstream.InvalidImageResponse("gemini upstream returned no image output")
 }
 
 // classifyMissingImageSemanticError inspects promptFeedback, candidate finish
@@ -478,7 +494,19 @@ func GenerateImagesDetailed(ctx context.Context, request wire.ImageGenerateReque
 			result.RequestID = strings.TrimSpace(resp.Header.Get("x-request-id"))
 		}
 	}
-	respBody, err := upstream.ReadLimitedBody(resp.Body, 128<<20)
+	response := options.Response
+	if response == nil {
+		response = upstream.NewImageResponse(protocol.ImageLimits{})
+	}
+	var respBody []byte
+	if resp.StatusCode >= 400 {
+		respBody, err = upstream.ReadLimitedBody(resp.Body, 128<<20)
+	} else {
+		respBody, err = response.Read(resp)
+	}
+	if _, ok := errors.AsType[*upstream.ImageFailure](err); ok {
+		return result, err
+	}
 	if err != nil {
 		return result, options.HTTPError(0, err.Error())
 	}
@@ -494,14 +522,17 @@ func GenerateImagesDetailed(ctx context.Context, request wire.ImageGenerateReque
 	// internal envelope; REST and service-account responses already carry the
 	// selected generation payload.
 	if options.Mode == OAuthCredential && projectID != "" {
-		respBody, err = UnwrapGeminiResponse(respBody)
-		if err != nil {
-			return result, options.HTTPError(http.StatusBadGateway, err.Error())
+		envelope, parseErr := upstream.ImageJSONFields(respBody, "response")
+		if parseErr != nil {
+			return result, parseErr
+		}
+		if nested := envelope["response"]; len(nested) > 0 && nested[0] == '{' {
+			respBody = nested
 		}
 	}
 	result.Usage = ExtractGeminiUsage(respBody)
 	result.ModelVersion = strings.TrimSpace(gjson.GetBytes(respBody, "modelVersion").String())
-	outputs, parseErr := ParseImageOutputs(respBody, options.HTTPError)
+	outputs, parseErr := parseImageOutputs(respBody, options.HTTPError, response)
 	result.Outputs = outputs
 	return result, parseErr
 }

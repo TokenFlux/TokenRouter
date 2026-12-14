@@ -621,7 +621,15 @@ func (h *CreativeHandler) GetOutputContent(c *gin.Context) {
 	}
 	c.Header("Cache-Control", "private, no-store")
 	c.Header("X-Content-Type-Options", "nosniff")
-	c.Data(http.StatusOK, content.ContentType, content.Content)
+	c.Header("Content-Type", content.ContentType)
+	c.Header("Content-Length", strconv.FormatInt(content.Size, 10))
+	// A late read failure must terminate the binary response without a JSON
+	// trailer. A short Content-Length is retried by the browser, never acked.
+	if _, err := io.CopyN(c.Writer, content.Content, content.Size); err != nil && !c.Writer.Written() {
+		c.Writer.Header().Del("Content-Length")
+		c.Writer.Header().Del("Content-Type")
+		response.ErrorFrom(c, creative.ErrCreativeTransientFailed)
+	}
 }
 
 // AckOutput acknowledges the authenticated workspace output named by the route

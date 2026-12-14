@@ -18,6 +18,13 @@
 
 ## 未发布与近期升级
 
+<a id="config_version_3"></a>
+### 配置文件版本 3 与大图交付
+
+1. 升级前检查[图片容量配置](../interfaces/configuration.md#image_response_limits)和实例内存。原有 `gateway.upstream_response_max_bytes` 不再约束 Images；要保持较小图片预算，需在 v3 配置中显式设置两个图片上限。已有并发策略不变。
+2. 可写 v2 文件自动备份为 `config.yaml.v2.bak` 后升至 v3，v1 文件按原版本备份并连续迁移。只读挂载使用[离线迁移](../interfaces/configuration.md#config_versioning)。无需修改数据库结构，原有输出键仍可下载。
+3. 用测试上游核对图片大小、实际 HTTP 状态和逻辑错误码。回退前排空生图及交付任务，停机，恢复匹配旧版本的配置备份、部署环境和前端资源。
+
 ### 迁移 341 OpenAI 持续推理权限
 
 1. `341_group_openai_persistent.sql` 为存量和新建分组默认允许持续推理。限制高成本请求的分组应在恢复流量前复核独立开关，固定推理上限不限制此模式。

@@ -18,15 +18,15 @@ func TestValidateImagesJSONResponse(t *testing.T) {
 		`{"data":[{"b64_json":" "}]}`,
 		`{"data":[{"b64_json":"image"}],"usage":[]}`,
 	} {
-		_, err := validateImagesJSONResponse([]byte(body))
+		_, err := (ImageResponseOptions{}).inspect([]byte(body))
 		require.Error(t, err, body)
 	}
 	for _, body := range []string{
 		`{"created":123,"data":[{"b64_json":"image"}]}`,
 		`{"error":null,"data":[{"url":"https://example.invalid/image.png"}],"usage":null}`,
 	} {
-		root, err := validateImagesJSONResponse([]byte(body))
+		root, err := (ImageResponseOptions{}).inspect([]byte(body))
 		require.NoError(t, err)
-		require.Len(t, root.Get("data").Array(), 1)
+		require.Len(t, root.Items, 1)
 	}
 }

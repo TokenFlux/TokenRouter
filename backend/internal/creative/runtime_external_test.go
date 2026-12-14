@@ -688,12 +688,9 @@ func (r *parallelCreativeRunRepo) CompleteProviderOutcome(ctx context.Context, i
 	return r.creativeFakeRunRepo.CompleteProviderOutcome(ctx, id, cost, lost, now)
 }
 
-// LoadOutput reads the base fake output under the SaveOutput mutex and copies
-// returned bytes before unlock. Callers own that copied slice, while the
-// returned error remains the base fake lookup result.
-func (s *parallelCreativeTransient) LoadOutput(ctx context.Context, runID string, index int) ([]byte, error) {
+// OpenOutput snapshots the immutable slice under the save mutex.
+func (s *parallelCreativeTransient) OpenOutput(ctx context.Context, id string, index int) (*creative.CreativeOutputContent, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	data, err := s.creativeFakeTransient.LoadOutput(ctx, runID, index)
-	return append([]byte(nil), data...), err
+	return s.creativeFakeTransient.OpenOutput(ctx, id, index)
 }

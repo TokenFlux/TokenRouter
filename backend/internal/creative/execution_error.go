@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // execution_error.go classifies creative upstream failures into stable public
@@ -29,15 +30,18 @@ import (
 // These stable error codes classify creative generation failures for client
 // diagnostics, localized UI guidance, and worker retry suppression.
 const (
-	CreativeErrorCodeContentPolicyBlocked = "CONTENT_POLICY_BLOCKED"          // upstream safety, moderation, or prohibited-content block
-	CreativeErrorCodeCopyrightBlocked     = "COPYRIGHT_OR_RECITATION_BLOCKED" // recitation, copyright, brand, or likeness restriction
-	CreativeErrorCodeModelNoImage         = "MODEL_NO_IMAGE_RETURNED"         // model returned text or NO_IMAGE without image bytes
-	CreativeErrorCodeUnsupportedImage     = "UNSUPPORTED_IMAGE_INPUT"         // reference image or mask MIME, dimensions, or format rejected
-	CreativeErrorCodeInvalidParams        = "INVALID_REQUEST_PARAMS"          // unsupported parameter combination rejected by upstream
-	CreativeErrorCodeRateLimited          = "RATE_LIMITED"                    // all eligible providers exhausted by 429 rate limits
-	CreativeErrorCodeUpstreamUnavailable  = "UPSTREAM_UNAVAILABLE"            // all eligible providers exhausted by 5xx or transport failures
-	CreativeErrorCodeImageDownloadFailed  = "IMAGE_DOWNLOAD_FAILED"           // temporary generated image URL could not be downloaded
-	CreativeErrorCodeInvalidImageOutput   = "INVALID_IMAGE_OUTPUT"            // generated payload contained missing or undecodable image bytes
+	CreativeErrorCodeContentPolicyBlocked  = "CONTENT_POLICY_BLOCKED"          // upstream safety, moderation, or prohibited-content block
+	CreativeErrorCodeCopyrightBlocked      = "COPYRIGHT_OR_RECITATION_BLOCKED" // recitation, copyright, brand, or likeness restriction
+	CreativeErrorCodeModelNoImage          = "MODEL_NO_IMAGE_RETURNED"         // model returned text or NO_IMAGE without image bytes
+	CreativeErrorCodeUnsupportedImage      = "UNSUPPORTED_IMAGE_INPUT"         // reference image or mask MIME, dimensions, or format rejected
+	CreativeErrorCodeInvalidParams         = "INVALID_REQUEST_PARAMS"          // unsupported parameter combination rejected by upstream
+	CreativeErrorCodeRateLimited           = "RATE_LIMITED"                    // all eligible providers exhausted by 429 rate limits
+	CreativeErrorCodeUpstreamUnavailable   = "UPSTREAM_UNAVAILABLE"            // all eligible providers exhausted by 5xx or transport failures
+	CreativeErrorCodeImageDownloadFailed   = upstream.ImageDownloadFailed      // temporary generated image URL could not be downloaded
+	CreativeErrorCodeImageResponseTooLarge = upstream.ImageResponseTooLarge    // encoded document or event exceeded its budget
+	CreativeErrorCodeImageOutputTooLarge   = upstream.ImageOutputTooLarge      // decoded file exceeded its budget
+	CreativeErrorCodeInvalidImageResponse  = upstream.InvalidImageResponseCode // malformed response envelope
+	CreativeErrorCodeInvalidImageOutput    = upstream.InvalidImageOutputCode   // generated payload contained missing or undecodable image bytes
 
 	maxCreativeDiagnosticRunes = 280 // maximum persisted diagnostic message length in runes
 	minPromptFragmentRunes     = 4   // minimum split clause length stripped as an echoed prompt fragment
@@ -145,7 +149,7 @@ func ClassifyCreativeUpstreamFailure(
 		CreativeErrorCodeUnsupportedImage,
 		CreativeErrorCodeInvalidParams,
 		CreativeErrorCodeImageDownloadFailed,
-		CreativeErrorCodeInvalidImageOutput:
+		CreativeErrorCodeInvalidImageResponse, CreativeErrorCodeImageResponseTooLarge, CreativeErrorCodeImageOutputTooLarge, CreativeErrorCodeInvalidImageOutput:
 		retryable = false
 	}
 
@@ -174,10 +178,8 @@ func selectCreativeDiagnosticCode(statusCode int, upstreamCode, upstreamType, ra
 		CreativeErrorCodeRateLimited,
 		CreativeErrorCodeUpstreamUnavailable,
 		CreativeErrorCodeImageDownloadFailed,
-		CreativeErrorCodeInvalidImageOutput:
+		CreativeErrorCodeInvalidImageResponse, CreativeErrorCodeImageResponseTooLarge, CreativeErrorCodeImageOutputTooLarge, CreativeErrorCodeInvalidImageOutput:
 		return upperCode
-	case "INVALID_IMAGE_RESPONSE":
-		return CreativeErrorCodeInvalidImageOutput
 	}
 
 	lowerCode := strings.ToLower(strings.TrimSpace(upstreamCode))
@@ -337,6 +339,12 @@ func DefaultCreativeErrorMessage(code string, statusCode int) string {
 		return "The image model channel is temporarily rate limited. Held quota has been released; try again shortly."
 	case CreativeErrorCodeImageDownloadFailed:
 		return "The generated image could not be retrieved from upstream storage. Held quota has been released."
+	case CreativeErrorCodeImageResponseTooLarge:
+		return "Upstream image response exceeds the platform size limit."
+	case CreativeErrorCodeImageOutputTooLarge:
+		return "Generated image exceeds the file size limit."
+	case CreativeErrorCodeInvalidImageResponse:
+		return "Invalid upstream image response."
 	case CreativeErrorCodeInvalidImageOutput:
 		return "The upstream service returned an incomplete or unreadable image payload. Held quota has been released."
 	default:

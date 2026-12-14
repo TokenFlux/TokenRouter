@@ -20,6 +20,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -702,4 +703,49 @@ func TestRunnerCapsUnrequestedServiceTierAndStopsAfterPost200GIFDownloadFailure(
 	require.NoError(t, complexityErr)
 	require.Equal(t, []int64{301, 303}, transport.calls)
 	require.Equal(t, int64(303), complexityRes.ProviderID)
+}
+
+// TestCreativeImageResultDiagnostics reproduces a post-200 size failure
+// without retrying generation or retaining any of the source document.
+func TestCreativeImageResultDiagnostics(t *testing.T) {
+	target := gatewayprovider.NewExecutionProvider(&providercore.Record{LoadLocation: time.LoadLocation, ID: 301, Name: "fixture", Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Status: "active", Schedulable: true, Concurrency: 1, Credentials: map[string]any{"api_key": "offline", "base_url": "https://offline.test/v1", "images_generations_mode": "non_streaming"}})
+	const model = "nano-banana-3"
+	const doc = `{"data":[{"b64_json":"iVBORw0KGgo="}]}`
+	for _, tc := range []struct {
+		name, body, code string
+		cap, file        int64
+	}{
+		{"exact", doc, "", int64(len(doc)), 8},
+		{"document", doc, "IMAGE_RESPONSE_TOO_LARGE", int64(len(doc)) - 1, 8},
+		{"file", doc, "IMAGE_OUTPUT_TOO_LARGE", 512, 7},
+		{"malformed", doc[:len(doc)-1], "INVALID_IMAGE_RESPONSE", 512, 8},
+		{"invalid_base64", `{"data":[{"b64_json":"!!!!"}]}`, "INVALID_IMAGE_OUTPUT", 512, 8},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := &fakeImageTransport{handlers: map[int64]func(*http.Request) (*http.Response, error){
+				301: func(*http.Request) (*http.Response, error) {
+					return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, ContentLength: -1, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+				},
+			}}
+			d := Dependencies{Requests: fakeImageRequests{}, Credentials: &providercore.OpenAIExecutionCredentials{}, Transport: tr, ImageLimits: protocol.ImageLimits{OutputBytes: tc.file, ResponseBytes: tc.cap}}
+			diag := d.executeOpenAIAttempt(t.Context(), target, creative.CreativeRun{Model: model, Operation: creative.CreativeOperationGenerate, ImageSize: "8K"}, creative.CreativeRunPayload{Prompt: "sensitive fixture", ImageSize: "8K", AspectRatio: "16:9"}, model)
+			require.Len(t, tr.calls, 1)
+			require.Nil(t, diag.FailoverErr)
+			require.False(t, diag.Retryable)
+			if tc.code == "" {
+				require.NoError(t, diag.TerminalErr)
+				require.Len(t, diag.Outputs, 1)
+				return
+			}
+			var result *creative.CreativeUpstreamError
+			require.ErrorAs(t, diag.TerminalErr, &result)
+			require.Equal(t, tc.code, result.Code)
+			require.False(t, result.Retryable)
+			require.Equal(t, 502, diag.StatusCode)
+			require.Equal(t, 200, diag.upstreamStatus())
+			require.Contains(t, diag.Detail, "bytes_read")
+			require.NotContains(t, diag.Detail, "sensitive")
+			require.NotContains(t, diag.Detail, "iVBOR")
+		})
+	}
 }

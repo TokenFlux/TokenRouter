@@ -671,3 +671,64 @@ func TestImagesExecuteDeliveryFailureKeepsObservations(t *testing.T) {
 		require.Empty(t, sink.chunks)
 	}
 }
+
+// TestImagesOverflowPresentation verifies a committed stream gets one terminal
+// event and that a buffered failure cannot enter OAuth retry policy.
+func TestImagesOverflowPresentation(t *testing.T) {
+	for _, oauth := range []bool{false, true} {
+		for _, stream := range []bool{false, true} {
+			for _, sse := range []bool{false, true} {
+				t.Run(fmt.Sprintf("oauth_%t/stream_%t/sse_%t", oauth, stream, sse), func(t *testing.T) {
+					options := imagesTestResponseOptions()
+					options.ReadBody = nil
+					options.Response = upstream.NewImageResponse(protocol.ImageLimits{ResponseBytes: 128, OutputBytes: 64})
+					var diagnostics string
+					var errorsWritten int
+					options.ObserveError = func(status int, _ string, detail string) { require.Equal(t, 200, status); diagnostics = detail }
+					options.WriteHTTPError = func(e *OpenAIImagesUpstreamError) bool {
+						require.Equal(t, 502, e.StatusCode)
+						require.Equal(t, "image_response_too_large", e.Code)
+						errorsWritten++
+						return true
+					}
+					body := strings.Repeat("x", 300)
+					ct := "application/json"
+					if sse {
+						ct = "text/event-stream"
+						body = "data: " + body + "\n\n"
+						if stream {
+							preview := "data: {\"type\":\"image_generation.partial_image\",\"b64_json\":\"YQ==\"}\n\n"
+							if oauth {
+								preview = "data: {\"type\":\"response.image_generation_call.partial_image\",\"partial_image_b64\":\"YQ==\"}\n\n"
+							}
+							body = preview + body
+							options.Response.ResponseLimitBytes = 256
+						}
+					}
+					sink := &imagesContractSink{}
+					target := &ImagesTarget{
+						OAuth: oauth, StreamPrefix: "image_generation", Options: options, Request: httptest.NewRequest(http.MethodPost, "/images", nil),
+						Do: func(*http.Request) (*http.Response, error) {
+							return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {ct}}, Body: io.NopCloser(strings.NewReader(body)), ContentLength: -1}, nil
+						},
+						ResponseError: func(*http.Response, int, error) error { t.Fatal("local overflow entered retry policy"); return nil },
+					}
+					_, err := (ImagesExecutor{}).Execute(t.Context(), upstream.AttemptInput{Protocol: protocol.ProtocolImagesGenerations, Stream: stream, Target: target}, sink)
+					var failure *upstream.ImageFailure
+					require.ErrorAs(t, err, &failure)
+					require.Equal(t, upstream.ImageResponseTooLarge, failure.Code)
+					require.Contains(t, diagnostics, `"upstream_status_code":200`)
+					require.NotContains(t, diagnostics, "xxxx")
+					wire := strings.Join(sink.chunks, "")
+					require.NotContains(t, wire, "[DONE]")
+					if sse && stream {
+						require.Zero(t, errorsWritten)
+						require.Equal(t, 1, strings.Count(wire, "event: error"))
+					} else {
+						require.Equal(t, 1, errorsWritten)
+					}
+				})
+			}
+		}
+	}
+}

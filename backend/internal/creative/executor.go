@@ -86,6 +86,7 @@ type Selection struct {
 // Executor prepares current group rules and provider capacity for creative
 // execution attempts.
 type Executor struct {
+	MaxOutputBytes int64 // per-file limit shared with the platform adapters
 	// shared model attribute resolution service
 	Attributes *routing.ModelAttributeService
 	// required current group rules reader
@@ -103,6 +104,7 @@ type Executor struct {
 // preparedExecution retains a selected provider and fixed upstream model for
 // one attempt.
 type preparedExecution struct {
+	maxOutputBytes int64 // execution snapshot of the output budget
 	// selection retains callbacks while model fixes the validated upstream name.
 	// The worker owns provider capacity separately and keeps both values stable
 	// until the target returns or its execution context is cancelled.
@@ -241,7 +243,7 @@ func (e *Executor) Prepare(ctx context.Context, run CreativeRun) (*CreativeExecu
 			UpstreamModel:  model,
 			ReferenceModel: referenceModel,
 			ReleaseFunc:    selection.Release,
-			Target:         NewExecutionTarget(selection, model, e.Timeout),
+			Target:         newExecutionTarget(selection, model, e.Timeout, e.MaxOutputBytes),
 		}, nil
 	}
 	if lastErr != nil {
@@ -301,10 +303,15 @@ func PreferredPlatformsForModel(model, thinkingLevel string, hints ...string) []
 // selection callbacks and captured attributes stable until execution
 // completes.
 func NewExecutionTarget(selection *Selection, model string, timeout time.Duration) ExecutionTarget {
+	return newExecutionTarget(selection, model, timeout, CreativeMaxOutputBytes)
+}
+
+// newExecutionTarget freezes attempt limits before dispatch.
+func newExecutionTarget(selection *Selection, model string, timeout time.Duration, limit int64) ExecutionTarget {
 	if timeout <= 0 {
 		timeout = 5 * time.Minute
 	}
-	return &preparedExecution{selection: selection, model: model, timeout: timeout}
+	return &preparedExecution{selection: selection, model: model, timeout: timeout, maxOutputBytes: limit}
 }
 
 // Execute invokes the prepared upstream model and returns one normalized image
@@ -394,7 +401,7 @@ func (t *preparedExecution) Execute(ctx context.Context, run CreativeRun, payloa
 		if attemptResult == nil {
 			return nil, CreativeNonRetryableError("creative executor returned no result")
 		}
-		outputs, normErr := NormalizeCreativeOutputs(attemptResult.Outputs)
+		outputs, normErr := normalizeCreativeOutputs(attemptResult.Outputs, t.maxOutputBytes)
 		if normErr != nil {
 			return nil, normErr
 		}
@@ -424,7 +431,7 @@ func (t *preparedExecution) Execute(ctx context.Context, run CreativeRun, payloa
 	}
 	outputs, err := s.Execute(ctx, run, payload, model)
 	if err == nil {
-		outputs, err = NormalizeCreativeOutputs(outputs)
+		outputs, err = normalizeCreativeOutputs(outputs, t.maxOutputBytes)
 	}
 	if err == nil && run.FrameCount > 0 && (len(outputs) != 1 || outputs[0].Mime != "image/gif") {
 		err = CreativeImageResultError("INVALID_IMAGE_RESPONSE", "platform did not return GIF output")

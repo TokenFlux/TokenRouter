@@ -17,10 +17,10 @@ import "github.com/TokenFlux/TokenRouter/internal/protocol"
 // decoding take place in the platform adapters before normalization. Callers
 // keep the retained bytes stable while result delivery consumes them.
 
-// CreativeMaxOutputBytes caps each decoded execution image at ninety-six MiB
+// CreativeMaxOutputBytes is the default decoded file budget
 // so lossless 8K RGBA outputs remain deliverable before the worker records
 // successful delivery metadata.
-const CreativeMaxOutputBytes = 96 << 20
+const CreativeMaxOutputBytes = protocol.DefaultImageOutputBytes
 
 // NormalizeCreativeOutputs returns the first nonempty distinct image with
 // index zero, or a nonretryable error when no image survives. The returned
@@ -32,6 +32,14 @@ const CreativeMaxOutputBytes = 96 << 20
 // even when an earlier candidate is usable. Hash equality removes repeated
 // byte content regardless of its supplied MIME label or original index.
 func NormalizeCreativeOutputs(outputs []CreativeOutput) ([]CreativeOutput, error) {
+	return normalizeCreativeOutputs(outputs, CreativeMaxOutputBytes)
+}
+
+// normalizeCreativeOutputs enforces the same limit for adapter and callback outputs.
+func normalizeCreativeOutputs(outputs []CreativeOutput, limit int64) ([]CreativeOutput, error) {
+	if limit <= 0 {
+		limit = CreativeMaxOutputBytes
+	}
 	if len(outputs) == 0 {
 		return nil, CreativeNonRetryableError("platform returned no image output")
 	}
@@ -45,8 +53,8 @@ func NormalizeCreativeOutputs(outputs []CreativeOutput) ([]CreativeOutput, error
 		// result, so a later
 		// oversized image cannot escape the worker size limit behind an
 		// earlier one.
-		if len(output.Bytes) > CreativeMaxOutputBytes {
-			return nil, CreativeNonRetryableError("creative output %d exceeds size limit %d bytes", output.Index, CreativeMaxOutputBytes)
+		if int64(len(output.Bytes)) > limit {
+			return nil, CreativeImageResultError(CreativeErrorCodeImageOutputTooLarge, "")
 		}
 		// Provider indexes and MIME labels can differ for identical
 		// bytes. Use the

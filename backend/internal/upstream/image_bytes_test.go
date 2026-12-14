@@ -1,10 +1,17 @@
 package upstream
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/base64"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 // TestImageByteDefaultsRemainCompatible supplies an unpadded standard-base64
@@ -16,4 +23,71 @@ func TestImageByteDefaultsRemainCompatible(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, data, decoded.Bytes)
 	require.Equal(t, "image/png", decoded.Mime)
+}
+
+// TestImageResponseRead distinguishes complete, overflowing and interrupted bodies.
+func TestImageResponseRead(t *testing.T) {
+	for _, size := range []int{7, 8, 9} {
+		for _, declared := range []int64{-1, int64(size)} {
+			response := NewImageResponse(protocol.ImageLimits{ResponseBytes: 8})
+			src := strings.NewReader(strings.Repeat("a", size))
+			data, err := response.Read(&http.Response{Body: io.NopCloser(src), ContentLength: declared, StatusCode: 200})
+			if size <= 8 {
+				require.NoError(t, err)
+				require.Len(t, data, size)
+				require.EqualValues(t, size, response.BytesRead)
+				continue
+			}
+			var overflow *ImageFailure
+			require.ErrorAs(t, err, &overflow)
+			require.Equal(t, ImageResponseTooLarge, overflow.Code)
+			require.Nil(t, data)
+			if declared > 0 {
+				require.Equal(t, size, src.Len())
+			} else {
+				require.EqualValues(t, 9, response.BytesRead)
+			}
+			require.Contains(t, response.Detail(overflow.Stage), `"upstream_status_code":200`)
+		}
+	}
+	r := NewImageResponse(protocol.ImageLimits{ResponseBytes: 8})
+	_, err := r.Read(&http.Response{Body: io.NopCloser(strings.NewReader("abc")), ContentLength: 8})
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	var compressed bytes.Buffer
+	zw := gzip.NewWriter(&compressed)
+	_, err = zw.Write(bytes.Repeat([]byte{'x'}, 256))
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	length := int64(compressed.Len())
+	zr, err := gzip.NewReader(&compressed)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, zr.Close()) }()
+	r = NewImageResponse(protocol.ImageLimits{ResponseBytes: 64})
+	_, err = r.Read(&http.Response{Body: zr, ContentLength: length, Uncompressed: true})
+	require.ErrorContains(t, err, "too large")
+	require.EqualValues(t, 65, r.BytesRead)
+}
+
+// TestImageResponseDecode exercises padded and raw payloads at the decoded boundary.
+func TestImageResponseDecode(t *testing.T) {
+	r := NewImageResponse(protocol.ImageLimits{OutputBytes: 11})
+	for _, codec := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding} {
+		for _, n := range []int{10, 11, 12} {
+			data := bytes.Repeat([]byte{'x'}, n)
+			text := codec.EncodeToString(data)
+			file, err := r.Decode([]byte(text[:4] + "\r\n" + text[4:]))
+			if n <= 11 {
+				require.NoError(t, err)
+				require.Equal(t, data, file.Bytes)
+			} else {
+				var failure *ImageFailure
+				require.ErrorAs(t, err, &failure)
+				require.Equal(t, ImageOutputTooLarge, failure.Code)
+			}
+		}
+	}
+	for _, raw := range []string{"", "=", "!!!!", "YQ==!", "YQ==YQ==", "YQ="} {
+		_, err := r.Decode([]byte(raw))
+		require.Error(t, err, raw)
+	}
 }

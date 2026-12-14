@@ -36,8 +36,8 @@ func TestLoadDefaultIdempotencyConfig(t *testing.T) {
 }
 
 // TestLoadBatchImageRetiredSettings supplies retired batch_image sections and
-// environment variables across version 1 and version 2 configuration files.
-// Loading ignores the retired section in memory without rewriting version 2
+// environment variables across version 1 and version 3 configuration files.
+// Loading ignores the retired section in memory without rewriting version 3
 // files on disk, even when legacy interpolation placeholders remain unset.
 func TestLoadBatchImageRetiredSettings(t *testing.T) {
 	for _, tc := range []struct {
@@ -50,8 +50,8 @@ func TestLoadBatchImageRetiredSettings(t *testing.T) {
 			content: "batch_image:\n  enabled: true\n  queue_enabled: true\n  vertex_enabled: true\n  vertex_managed_gcs_bucket: gs://invalid-bucket\n",
 		},
 		{
-			name:      "v2",
-			content:   "config_version: 2\nauth:\n  jwt:\n    secret: \"" + strings.Repeat("a", 32) + "\"\nbatch_image:\n  queue:\n    ready_key: \"\"\n  vertex:\n    project_id: \"${BATCH_IMAGE_UNSET_PROJECT}\"\n    managed_gcs_bucket: \"gs://invalid-bucket\"\n",
+			name:      "v3",
+			content:   "config_version: 3\nauth:\n  jwt:\n    secret: \"" + strings.Repeat("a", 32) + "\"\nbatch_image:\n  queue:\n    ready_key: \"\"\n  vertex:\n    project_id: \"${BATCH_IMAGE_UNSET_PROJECT}\"\n    managed_gcs_bucket: \"gs://invalid-bucket\"\n",
 			keepBytes: true,
 		},
 	} {

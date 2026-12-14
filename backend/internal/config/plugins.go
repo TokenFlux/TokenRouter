@@ -36,7 +36,7 @@ type PluginsConfig struct {
 	DevDirs []string `yaml:"dev_dirs"`
 }
 
-// defaultPluginsConfig constructs version 2 startup defaults for plugin execution and distribution.
+// defaultPluginsConfig constructs startup defaults for plugin execution and distribution.
 func defaultPluginsConfig() PluginsConfig {
 	return PluginsConfig{
 		Enabled:           true,

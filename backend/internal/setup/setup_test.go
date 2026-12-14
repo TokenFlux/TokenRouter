@@ -273,7 +273,7 @@ func TestWriteConfigFileUsesRuntimeDefaults(t *testing.T) {
 	t.Setenv("CONFIG_FILE", GetConfigFilePath())
 	loaded, err := config.Load()
 	require.NoError(t, err)
-	require.Equal(t, 2, loaded.ConfigVersion)
+	require.Equal(t, 3, loaded.ConfigVersion)
 	require.Equal(t, 5, loaded.UserDefaults.Concurrency)
 	require.Equal(t, cfg.SecretEncryptionKey, loaded.Security.SecretEncryptionKey)
 	require.NoFileExists(t, GetConfigFilePath()+".v1.bak")
