@@ -279,7 +279,8 @@ func (b *geminiMessageAttemptBridge) Complete(textflow.AttemptState) {
 		if protocolModel == "" {
 			protocolModel = b.result.Model
 		}
-		b.result.ReasoningEffort = gatewaycapture.DefaultEffortForThinkingEnabled(protocolModel)
+		res := gatewaycapture.ExecutionModelResolution(b.c.Request.Context(), b.provider, protocolModel, nil)
+		b.result.ReasoningEffort = gatewaycapture.DefaultEffortForThinkingEnabledWithResolution(res, protocolModel)
 	}
 
 	clientSessionID := gatewayhttp.ExtractClientSessionID(b.c)

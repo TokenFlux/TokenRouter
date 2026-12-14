@@ -43,22 +43,10 @@ func (r *Resolution) applyOpenAIEncoding(model string, patch *modelcatalog.Attri
 		conditions["top_p"] = modelcatalog.ParameterCondition{Efforts: []string{"none"}}
 		patch.TopP = new(true)
 	}
-	if model == "gpt-6.3-astra" {
-		// GPT-6.3 Astra supports hosted clock, client video_read, persistent
-		// reasoning, and inline audio only on native Responses encodings; seed base
-		// modalities when catalog data is absent so empty views resolve consistently.
-		if t.UpstreamProtocol == "" || isOpenAIResponsesProtocol(t.UpstreamProtocol) {
-			r.Rules.HostedClockTool = new(true)
-			r.Rules.VideoReadTool = new(true)
-			r.Rules.PersistentReasoning = new(true)
-			if r.Attributes.InputModalities == nil {
-				patch.InputModalities = new([]string{"text", "image", "audio", "pdf"})
-			}
-		} else {
-			r.Rules.HostedClockTool = new(false)
-			r.Rules.VideoReadTool = new(false)
-			r.Rules.PersistentReasoning = new(false)
-		}
+	if model == "gpt-6.3-astra" && (t.UpstreamProtocol == "" || isOpenAIResponsesProtocol(t.UpstreamProtocol)) && r.Attributes.InputModalities == nil {
+		// Seed baseline GPT-6.3 Astra input modalities when catalog metadata is
+		// absent so standalone views retain inline audio support on native Responses.
+		patch.InputModalities = new([]string{"text", "image", "audio", "pdf"})
 	}
 	if t.UpstreamProtocol == "openai_chat_completions" && (t.ServiceID() == "openai" || t.usesCanonicalIdentity()) {
 		// Tool capability can differ between Chat and Responses for one
@@ -127,6 +115,24 @@ func removeEffort(options *[]modelcatalog.ReasoningOption, effort string) []mode
 		result = append(result, option)
 	}
 	return result
+}
+
+// ResponsesForModel returns fallback native Responses capabilities for
+// registered OpenAI models when catalog or supplement data omits those fields.
+func ResponsesForModel(platform, model string) *modelcatalog.ResponsesCapabilities {
+	if platform != "" && platform != "openai" {
+		return nil
+	}
+	switch strings.TrimPrefix(normalize(model), "openai/") {
+	case "gpt-6.3-astra":
+		return &modelcatalog.ResponsesCapabilities{
+			PersistentReasoning: new(true),
+			HostedClock:         new(true),
+			VideoRead:           new(true),
+		}
+	default:
+		return nil
+	}
 }
 
 // openaiMedia returns fallback media parameters for registered OpenAI image

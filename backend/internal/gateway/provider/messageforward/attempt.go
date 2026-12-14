@@ -24,6 +24,7 @@ import (
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	claude "github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 )
@@ -343,10 +344,21 @@ func (a *attempt) Transport() {
 	logging.LegacyPrintf("service.gateway", "[Forward] Using provider: ID=%d Name=%s Platform=%s Type=%s TLSFingerprint=%v Proxy=%s", a.provider.Record.ID, a.provider.Record.Name, a.provider.Record.Platform, a.provider.Record.Type, a.profile, a.proxyURL)
 }
 
+// resolveMessagesResolution returns the cached or freshly resolved Messages
+// model-attribute Resolution for target and model so thinking and search
+// filters honor profile reference_model targets.
+func (r *Runtime) resolveMessagesResolution(ctx context.Context, target *gatewayprovider.ExecutionProvider, model string) *modelrules.Resolution {
+	if r == nil {
+		return gatewayprovider.ExecutionModelResolution(ctx, target, model, nil, "anthropic_messages")
+	}
+	return gatewayprovider.ExecutionModelResolution(ctx, target, model, r.dependencies.Attributes, "anthropic_messages")
+}
+
 // FilterSearchHistory delegates model-specific web search history filtering for
 // prepared request bytes.
 func (a *attempt) FilterSearchHistory(body []byte, model string) []byte {
-	return searchtools.FilterWebSearchHistoryBlocks(body, modelidentity.ResolveThinkingProtocol(model) == modelidentity.ThinkingProtocolPassbackRequired)
+	res := a.s.resolveMessagesResolution(a.ctx, a.provider, model)
+	return searchtools.FilterWebSearchHistoryBlocks(body, modelidentity.ThinkingProtocolForResolution(res, model) == modelidentity.ThinkingProtocolPassbackRequired)
 }
 
 // FilterThinking delegates model-specific thinking block filtering for prepared
@@ -355,8 +367,9 @@ func (a *attempt) FilterSearchHistory(body []byte, model string) []byte {
 // outside standard Claude retry filtering (passback-required or unknown
 // families) and unrecorded namespaces skip the second pass untouched.
 func (a *attempt) FilterThinking(body []byte, model string) []byte {
-	filtered := gatewayprovider.FilterThinkingBlocks(body, model)
-	if a.s == nil || a.s.rejectedSignatures == nil || a.provider == nil || !modelidentity.ShouldApplyRetryFilters(model) {
+	res := a.s.resolveMessagesResolution(a.ctx, a.provider, model)
+	filtered := gatewayprovider.FilterThinkingBlocksWithResolution(body, res, model)
+	if a.s == nil || a.s.rejectedSignatures == nil || a.provider == nil || !modelidentity.ShouldApplyRetryFiltersForResolution(res, model) {
 		return filtered
 	}
 	var apiKeyID int64
@@ -377,13 +390,15 @@ func (a *attempt) FilterThinking(body []byte, model string) []byte {
 // PassbackThinking reports whether the selected model requires thinking block
 // passback.
 func (a *attempt) PassbackThinking(model string) bool {
-	return modelidentity.ResolveThinkingProtocol(model) == modelidentity.ThinkingProtocolPassbackRequired
+	res := a.s.resolveMessagesResolution(a.ctx, a.provider, model)
+	return modelidentity.ThinkingProtocolForResolution(res, model) == modelidentity.ThinkingProtocolPassbackRequired
 }
 
 // NormalizeThinking delegates Chinese-model thinking normalization and its
 // changed-body flag.
 func (a *attempt) NormalizeThinking(body []byte, model string) ([]byte, bool) {
-	return gatewayprovider.NormalizeChineseLLMThinking(body, model)
+	res := a.s.resolveMessagesResolution(a.ctx, a.provider, model)
+	return gatewayprovider.NormalizeChineseLLMThinkingWithResolution(body, res, model)
 }
 
 // ReadErrorBody reads bounded diagnostics from the retained response without
@@ -489,7 +504,7 @@ func (a *attempt) Log(value string) {
 // Hooks synchronously observe wire bytes, acceptance, response inspection, and
 // stream usage; the executor owns successful response closure before returning.
 func (a *attempt) Execute(ctx context.Context, in forwardcore.MessageExecution) (upstream.AttemptResult, error) {
-	exchange := a.s.exchangeOptions(a.c, a.state, a.provider, a.token, a.tokenType, in.Model, in.Stream, in.Mimic, a.proxyURL, a.profile, in.ReplaceBody)
+	exchange := a.s.exchangeOptions(ctx, a.c, a.state, a.provider, a.token, a.tokenType, in.Model, in.Stream, in.Mimic, a.proxyURL, a.profile, in.ReplaceBody)
 	target := &claude.Target{
 		ProviderID:      a.provider.Record.ID,
 		Model:           in.Model,

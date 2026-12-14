@@ -70,6 +70,7 @@ export default {
       reasoning_options: '推理调节方式',
       interleaved: '推理历史字段',
       conditions: '参数使用条件',
+      responses: 'Responses 原生能力',
     },
     modalities: {
       text: '文本',
@@ -115,6 +116,12 @@ export default {
     anyState: '任意状态',
     thinkingOn: '推理开启时',
     thinkingOff: '推理关闭时',
+    responsesSection: 'Responses 原生能力',
+    responsesFields: {
+      persistent_reasoning: '持续推理',
+      hosted_clock: '托管时钟工具',
+      video_read: '客户端视频读取工具',
+    },
     media: '媒体参数',
     mediaFields: {
       image_operations: '图片操作',

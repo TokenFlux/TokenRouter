@@ -63,7 +63,7 @@ func (a *anthropicPassthroughAdapter) CachePolicy(ctx context.Context, body []by
 // response options. The hooks observe this attempt synchronously, and the
 // executor closes the successful exchange response before returning.
 func (a *anthropicPassthroughAdapter) ExecutePassthrough(ctx context.Context, in *forwardcore.APIKeyInput, h forwardcore.MessageHooks) (upstream.AttemptResult, error) {
-	options := a.s.passthroughExchange(a.c, a.state, a.provider, a.token, a.proxyURL, in)
+	options := a.s.passthroughExchange(ctx, a.c, a.state, a.provider, a.token, a.proxyURL, in)
 	target := &claude.Target{
 		ProviderID: a.provider.Record.ID, Model: in.RequestModel, Passthrough: true, Exchange: options,
 		Response:  a.s.responseOptions(a.c, a.state, a.provider, in.RequestModel, true),

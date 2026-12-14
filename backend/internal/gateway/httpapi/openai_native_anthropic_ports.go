@@ -18,6 +18,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolanthropic "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
@@ -83,12 +84,26 @@ func (p *openAINativeAnthropicAdapter) PrepareModel(ctx context.Context, body []
 	return gatewayprovider.PrepareModelAttributeParameters(ctx, p.provider, model, body, p.s.modelAttributes(), "anthropic_messages")
 }
 
+// requestContext returns the active Gin HTTP request context or Background when
+// invoked from unit-test harnesses without an attached HTTP request.
+func (p *openAINativeAnthropicAdapter) requestContext() context.Context {
+	if p != nil && p.c != nil && p.c.Request != nil {
+		return p.c.Request.Context()
+	}
+	return context.Background()
+}
+
 // ThinkingFallback returns supplied effort or the model's enabled-thinking
 // display default. The provider helper retains a present pointer, including
 // empty text; a derived value affects usage attribution rather than rewriting
 // this body.
 func (p *openAINativeAnthropicAdapter) ThinkingFallback(effort *string, body []byte, model string) *string {
-	return gatewayprovider.ApplyThinkingEnabledFallback(effort, body, model)
+	var attrs *routing.ModelAttributeService
+	if p != nil && p.s != nil {
+		attrs = p.s.modelAttributes()
+	}
+	res := gatewayprovider.ExecutionModelResolution(p.requestContext(), p.provider, model, attrs, "anthropic_messages")
+	return gatewayprovider.ApplyThinkingEnabledFallbackWithResolution(effort, body, res, model)
 }
 
 // StripEmpty delegates removal of empty Anthropic text blocks from request
@@ -102,7 +117,12 @@ func (p *openAINativeAnthropicAdapter) StripEmpty(body []byte) []byte {
 // upstream and emulated search blocks; other models select the filter's
 // synthetic-block-only rule, with failures handled by that helper.
 func (p *openAINativeAnthropicAdapter) FilterSearch(body []byte, model string) []byte {
-	return searchtools.FilterWebSearchHistoryBlocks(body, modelidentity.ResolveThinkingProtocol(model) == modelidentity.ThinkingProtocolPassbackRequired)
+	var attrs *routing.ModelAttributeService
+	if p != nil && p.s != nil {
+		attrs = p.s.modelAttributes()
+	}
+	res := gatewayprovider.ExecutionModelResolution(p.requestContext(), p.provider, model, attrs, "anthropic_messages")
+	return searchtools.FilterWebSearchHistoryBlocks(body, modelidentity.ThinkingProtocolForResolution(res, model) == modelidentity.ThinkingProtocolPassbackRequired)
 }
 
 // CachePolicy applies group Anthropic prompt-cache breakpoint placement,

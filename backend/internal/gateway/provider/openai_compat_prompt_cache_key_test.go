@@ -35,28 +35,34 @@ func TestShouldAutoInjectPromptCacheKeyForCompat(t *testing.T) {
 	require.False(t, ShouldAutoInjectPromptCacheKeyForCompat("gpt-4o"))
 }
 
-// TestShouldAutoInjectPromptCacheKeyForCompat_GPT6AstraForms compares exact
-// Astra with vendor prefixes, alternate spellings, version suffixes, and other
-// families. Only the exact listed Astra identity qualifies among those forms.
+// TestShouldAutoInjectPromptCacheKeyForCompat_GPT6AstraForms compares bare
+// GPT-6 and GPT-6.x minor releases against vendor-prefixed names, multi-digit
+// major numbers, and other families. Bare GPT-6 family models qualify while
+// vendor-qualified or unrelated models remain excluded.
 func TestShouldAutoInjectPromptCacheKeyForCompat_GPT6AstraForms(t *testing.T) {
 	for _, model := range []string{
+		"gpt-6",
 		"gpt-6-astra",
-		"openai/gpt-6-astra",
-		"OPENAI/GPT-6_ASTRA",
-		"provider/gpt-6-astra",
+		"gpt-6-terra",
+		"gpt-6.1",
+		"gpt-6.1-sol",
+		"gpt-6.2-astra",
+		"gpt-6.2-sol",
+		"gpt-6.3-astra",
+		"gpt-6-astra-2026-09-01",
+		"gpt-6.8-luna",
 	} {
-		require.Equal(t, model == "gpt-6-astra", ShouldAutoInjectPromptCacheKeyForCompat(model), model)
+		require.True(t, ShouldAutoInjectPromptCacheKeyForCompat(model), model)
 	}
 
 	for _, model := range []string{
-		"gpt-6-terra",
-		"gpt-6.1",
-		"gpt-6-astra-preview",
-		"gpt-6-astra-unrelated-name",
-		"gpt-6-astra-2026-09-01",
-		"gpt-6-astra-2026-09-01-extra",
-		"gpt-6-astra-v",
-		"gpt-6-astra-v1.beta",
+		"openai/gpt-6-astra",
+		"OPENAI/GPT-6_ASTRA",
+		"provider/gpt-6-astra",
+		"openai/gpt-6.3-astra",
+		"gpt-60",
+		"gpt-6.",
+		"gpt-6.x-astra",
 		"claude-sonnet-4-5",
 		"gpt-4o",
 	} {

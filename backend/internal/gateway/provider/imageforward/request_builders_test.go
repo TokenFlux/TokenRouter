@@ -14,6 +14,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/creative"
+	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 )
 
@@ -185,4 +186,46 @@ func TestBuildGeminiGrokAndOutputDecoding(t *testing.T) {
 	require.Equal(t, "8192x8192", ResolveOpenAIWireSize("8K", "1:1", "gemini-nano-banana-3"))
 	require.Equal(t, "8192x4608", ResolveOpenAIWireSize("8K", "16:9", "gemini-nano-banana-3"))
 	require.Equal(t, "2880x2880", ResolveOpenAIWireSize("4K", "1:1", "gpt-image-2"))
+}
+
+// TestResolveOpenAIWireSizePrefersMediaCapabilities verifies that resolved
+// MediaCapabilities.ImageSizeMode governs OpenAI wire geometry before model-name
+// prefix heuristics run, while nil media attributes retain legacy prefix behavior.
+func TestResolveOpenAIWireSizePrefersMediaCapabilities(t *testing.T) {
+	customMode := modelcatalog.ImageSizeModeCustomDimensions
+	presetMode := modelcatalog.ImageSizeModePixelPresets
+	proportionalMode := modelcatalog.ImageSizeModeResolutionAndAspect
+
+	require.Equal(
+		t,
+		"3840x2160",
+		ResolveOpenAIWireSize("4K", "16:9", "custom-image-alias", &modelcatalog.MediaCapabilities{ImageSizeMode: &customMode}),
+	)
+	require.Equal(
+		t,
+		"1536x1024",
+		ResolveOpenAIWireSize("2K", "16:9", "custom-preset-alias", &modelcatalog.MediaCapabilities{
+			ImageSizeMode: &presetMode,
+			ImageSizes:    []string{"auto", "1024x1024", "1536x1024", "1024x1536"},
+		}),
+	)
+	require.Equal(
+		t,
+		"4096x4096",
+		ResolveOpenAIWireSize("4K", "1:1", "gpt-image-2-proxy", &modelcatalog.MediaCapabilities{ImageSizeMode: &proportionalMode}),
+	)
+	require.Equal(
+		t,
+		"2880x2880",
+		ResolveOpenAIWireSize("4K", "1:1", "gpt-image-2-proxy", nil),
+	)
+
+	body, _, err := BuildOpenAIRequest(
+		creative.CreativeRun{Operation: creative.CreativeOperationGenerate, ImageSize: "4K", AspectRatio: "16:9"},
+		creative.CreativeRunPayload{Prompt: "panorama"},
+		"custom-image-alias",
+		&modelcatalog.MediaCapabilities{ImageSizeMode: &customMode},
+	)
+	require.NoError(t, err)
+	require.Equal(t, "3840x2160", gjson.GetBytes(body, "size").String())
 }

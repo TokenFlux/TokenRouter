@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	testassert "github.com/TokenFlux/TokenRouter/internal/testutil/assertion"
 )
 
@@ -906,3 +907,56 @@ func TestNormalizeGLMOpenAIReasoningEffort(t *testing.T) {
 // thinkingStringPointer returns separately allocated effort pointer storage
 // for test assertions.
 func thinkingStringPointer(value string) *string { return &value }
+
+// TestThinkingHelpersWithResolutionHonorReferenceModels exercises request
+// prefiltering, enabled effort fallback, MiniMax adaptive conversion, and GLM
+// 5.3 native low-effort retention through resolved reference identities on
+// opaque relay aliases.
+func TestThinkingHelpersWithResolutionHonorReferenceModels(t *testing.T) {
+	in := []byte(passbackThinkingBody)
+	claudeRes := &modelrules.Resolution{
+		Target: modelrules.Target{Model: "relay-claude", AttributeModel: "anthropic/claude-opus-4-7"},
+		Rules:  modelrules.ExecutionRules{SignatureMode: "anthropic", ThinkingMode: "adaptive"},
+	}
+	filtered := FilterThinkingBlocksWithResolution(in, claudeRes, "relay-claude")
+	require.NotContains(t, string(filtered), `"type":"thinking"`)
+
+	dsRes := &modelrules.Resolution{
+		Target: modelrules.Target{Model: "relay-ds", AttributeModel: "deepseek/deepseek-v4-pro"},
+		Rules:  modelrules.ExecutionRules{SignatureMode: "passback"},
+	}
+	require.True(t, bytes.Equal(in, FilterThinkingBlocksWithResolution(in, dsRes, "relay-ds")))
+	require.Nil(t, DefaultEffortForThinkingEnabledWithResolution(dsRes, "relay-ds"))
+
+	minimaxRes := &modelrules.Resolution{
+		Target: modelrules.Target{Model: "relay-mm", AttributeModel: "minimax/MiniMax-M3.1-Flash"},
+		Rules:  modelrules.ExecutionRules{SignatureMode: "passback", ThinkingMode: "adaptive"},
+	}
+	normalizedMM, changedMM := NormalizeChineseLLMThinkingWithResolution(
+		[]byte(`{"thinking":{"type":"enabled","budget_tokens":4096},"messages":[]}`),
+		minimaxRes,
+		"relay-mm",
+	)
+	require.True(t, changedMM)
+	require.Equal(t, "adaptive", gjson.GetBytes(normalizedMM, "thinking.type").String())
+	defaultMMEffort := DefaultEffortForThinkingEnabledWithResolution(minimaxRes, "relay-mm")
+	require.NotNil(t, defaultMMEffort)
+	require.Equal(t, "high", *defaultMMEffort)
+
+	glm53Res := &modelrules.Resolution{
+		Target: modelrules.Target{Model: "relay-glm53", AttributeModel: "zhipuai/glm-5.3"},
+		Rules:  modelrules.ExecutionRules{SignatureMode: "passback", ThinkingMode: "glm53"},
+	}
+	glmLowInput := `{"model":"relay-glm53","reasoning_effort":"low","messages":[]}`
+	gotGLM, appliedGLM := NormalizeGLMOpenAIReasoningEffortWithResolution([]byte(glmLowInput), glm53Res, "relay-glm53")
+	require.False(t, appliedGLM)
+	require.Equal(t, glmLowInput, string(gotGLM))
+
+	gotGLMXHigh, appliedGLMXHigh := NormalizeGLMOpenAIReasoningEffortWithResolution(
+		[]byte(`{"model":"relay-glm53","reasoning_effort":"xhigh","messages":[]}`),
+		glm53Res,
+		"relay-glm53",
+	)
+	require.True(t, appliedGLMXHigh)
+	require.Equal(t, "max", gjson.GetBytes(gotGLMXHigh, "reasoning_effort").String())
+}

@@ -467,7 +467,7 @@ internal/upstream/zhipu/...`, Tests: ""},
 		// Catalogue readers and offline capability fixtures receive permissions only
 		// in the production or test files that consume them.
 		{Scope: "internal/modelcatalog", Imports: "internal/provider/modelrules", Files: "testkit/catalog.go"},
-		{Scope: "internal/gateway/provider", Imports: "internal/modelcatalog", Files: "selection/candidate_policy_test.go model_qualification_test.go model_display.go model_attributes.go responses_effort.go grok_codec_test.go model_attributes_test.go googleforward/gemini_attempts_external_test.go grokforward/contracts.go grokforward/responses.go modelidentity/thinking.go"},
+		{Scope: "internal/gateway/provider", Imports: "internal/modelcatalog", Files: "selection/candidate_policy_test.go model_qualification_test.go model_display.go model_attributes.go responses_effort.go grok_codec_test.go model_attributes_test.go googleforward/gemini_attempts_external_test.go grokforward/contracts.go grokforward/responses.go imageforward/attempts.go imageforward/request_builders.go imageforward/request_builders_test.go modelidentity/thinking.go"},
 		{Scope: "internal/gateway/provider", Imports: "internal/modelcatalog/testkit", Files: "grok_codec_test.go model_attributes_test.go creative_catalog_test.go imageforward/runner_test.go model_qualification_test.go selection/candidate_policy_test.go selection/probes_test.go googleforward/gemini_attempts_external_test.go googleforward/helpers_external_test.go"},
 		{Scope: "internal/provider/httpapi", Imports: "internal/modelcatalog/testkit", Files: "management_catalog_test.go provider_probe_scenario_test.go"},
 		// Token persistence tests round-trip real ciphertext through the migrated store and identity service.

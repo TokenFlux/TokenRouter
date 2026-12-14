@@ -71,6 +71,7 @@ export default {
       reasoning_options: 'Reasoning controls',
       interleaved: 'Reasoning history field',
       conditions: 'Parameter conditions',
+      responses: 'Responses native capabilities',
     },
     modalities: {
       text: 'Text',
@@ -116,6 +117,12 @@ export default {
     anyState: 'Any state',
     thinkingOn: 'While thinking is enabled',
     thinkingOff: 'While thinking is disabled',
+    responsesSection: 'Responses native capabilities',
+    responsesFields: {
+      persistent_reasoning: 'Persistent reasoning',
+      hosted_clock: 'Hosted clock tool',
+      video_read: 'Client video_read tool',
+    },
     media: 'Media parameters',
     mediaFields: {
       image_operations: 'Image operations',

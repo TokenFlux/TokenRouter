@@ -78,17 +78,19 @@ func (r *Resolution) applyMessagesEncoding(conditions modelcatalog.ParameterCond
 	}
 	// Claude sampling and adaptive thinking belong to its Messages encoding;
 	// intermediaries carrying that model need the same payload constraints as author endpoints.
-	if strings.HasPrefix(model, "claude-") {
+	if strings.HasPrefix(canonicalClaudeModelName(model), "claude-") {
 		conditions["temperature"] = modelcatalog.ParameterCondition{Thinking: new(false)}
 		r.Rules.ThinkingMode = claudeThinkingMode(model, r.Attributes)
 	}
 	if signature != "" {
 		r.Rules.SignatureMode = signature
 	}
-	// MiniMax Messages uses adaptive thinking while its catalog attributes retain
-	// the supported controls available to conversion and request parameter validation.
+	// MiniMax Messages uses adaptive thinking and GLM 5.3 uses glm53 thinking
+	// even when served or referenced through non-native relay aliases.
 	if strings.HasPrefix(model, "minimax-m") {
 		r.Rules.ThinkingMode = "adaptive"
+	} else if model == "glm-5.3" {
+		r.Rules.ThinkingMode = "glm53"
 	}
 }
 
@@ -128,12 +130,13 @@ func (t Target) modelEncodingIdentity() (string, string) {
 // names use Anthropic signatures, and unrecognized identities return no
 // protocol-specific choice.
 func thinkingSignatureMode(model string) string {
+	canonicalClaude := canonicalClaudeModelName(model)
 	switch {
 	case strings.HasPrefix(model, "deepseek-"), strings.HasPrefix(model, "kimi-"), strings.HasPrefix(model, "moonshot-"), strings.HasPrefix(model, "glm-"), model == "k3", model == "k3-256k", strings.HasPrefix(model, "minimax-m"):
 		return "passback"
 	case strings.Contains(model, "-thinking") && (strings.HasPrefix(model, "qwen-") || strings.HasPrefix(model, "qwen2-") || strings.HasPrefix(model, "qwen3-") || strings.HasPrefix(model, "qwen4-")):
 		return "passback"
-	case strings.HasPrefix(model, "claude-"), strings.HasPrefix(model, "opus-"), strings.HasPrefix(model, "sonnet-"), strings.HasPrefix(model, "haiku-"):
+	case strings.HasPrefix(canonicalClaude, "claude-"), strings.HasPrefix(model, "opus-"), strings.HasPrefix(model, "sonnet-"), strings.HasPrefix(model, "haiku-"):
 		return "anthropic"
 	default:
 		return ""

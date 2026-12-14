@@ -130,26 +130,41 @@ func CompatibleEligibilityReason(ctx context.Context, provider *ExecutionProvide
 	return ""
 }
 
-// CheckNativeChatFunctionTools rejects ordinary function tools on first-party
-// GPT-6.2 Chat. The caller supplies an already resolved attempt and its final
-// model. A conversion that was selected by group and provider policy is outside
-// this check, so skipping a native candidate cannot create a new conversion.
+// CheckNativeChatFunctionTools rejects ordinary function tools on OpenAI Chat
+// routes whose resolved ToolCall capability is disabled or on first-party
+// GPT-6.2 Chat models that lack an explicit positive override. Custom relays
+// with unknown or positive tool support remain eligible, and skipping a native
+// candidate never synthesizes a new protocol conversion.
 func CheckNativeChatFunctionTools(ctx context.Context, target *ExecutionProvider, model string) error {
 	if !requeststate.ChatFunctionToolsRequired(ctx) || target == nil || !target.View().IsOpenAI() ||
-		target.Route.Protocol() != protocolcore.ProtocolOpenAIChatCompletions || !modelrules.OpenAIChatFunctionToolsUnsupported(model) {
+		target.Route.Protocol() != protocolcore.ProtocolOpenAIChatCompletions {
 		return nil
 	}
-	// The same model ID can belong to a relay that implements Chat function
-	// tools itself. Use the selected endpoint's service identity for the check.
-	identity := modelrules.Target{
-		Platform:     target.Record.Platform,
-		ProviderType: target.Record.Type,
-		BaseURL:      ExecutionProtocolTarget(target).BaseURL(),
+	resolved, err := ResolveModelAttributes(ctx, target, model, nil, string(protocolcore.ProtocolOpenAIChatCompletions))
+	if err != nil {
+		return err
 	}
-	if identity.ServiceID() != "openai" {
-		return nil
+	state := modelrules.RequestState{}
+	if effort := strings.ToLower(strings.TrimSpace(requeststate.RoutingReasoningEffortFromContext(ctx))); effort != "" {
+		state.Effort = &effort
+		thinking := effort != "none"
+		state.Thinking = &thinking
 	}
-	return apperror.BadRequest(NativeChatFunctionToolsUnsupported, "Function tools are not supported for this model on /v1/chat/completions. Use /v1/responses instead.")
+	resolved = resolved.ForRequest(state)
+	if resolved.Attributes.ToolCall != nil && !*resolved.Attributes.ToolCall {
+		return apperror.BadRequest(NativeChatFunctionToolsUnsupported, "Function tools are not supported for this model on /v1/chat/completions. Use /v1/responses instead.")
+	}
+	effectiveModel := model
+	if resolved.ReferenceModel != "" {
+		effectiveModel = resolved.ReferenceModel
+	}
+	// First-party GPT-6.2 Chat accepts custom tools while rejecting ordinary
+	// function tools unless an explicit administrator or provider override enables tool_call.
+	if resolved.Target.ServiceID() == "openai" && modelrules.OpenAIChatFunctionToolsUnsupported(effectiveModel) &&
+		(resolved.Attributes.ToolCall == nil || !*resolved.Attributes.ToolCall || !isExplicitAttributeSource(resolved.Sources["tool_call"])) {
+		return apperror.BadRequest(NativeChatFunctionToolsUnsupported, "Function tools are not supported for this model on /v1/chat/completions. Use /v1/responses instead.")
+	}
+	return nil
 }
 
 // OpenAIQuotaPause evaluates current OpenAI quota observations against

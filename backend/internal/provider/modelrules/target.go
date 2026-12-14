@@ -137,10 +137,10 @@ func (t Target) ServiceID() string {
 	if t.CatalogProvider != "" {
 		return t.CatalogProvider
 	}
-	// A failed address parse supplies no host for service recognition. Continue
-	// with platform, authentication, and site defaults to determine the
-	// metadata lookup identity.
-	u, _ := url.Parse(t.BaseURL)
+	// A failed address parse supplies no host for service recognition. Trim
+	// surrounding whitespace first so padded custom relay URLs do not fail URL
+	// parsing and fall back to an official service default.
+	u, _ := url.Parse(strings.TrimSpace(t.BaseURL))
 	host := ""
 	if u != nil {
 		host = strings.ToLower(u.Hostname())

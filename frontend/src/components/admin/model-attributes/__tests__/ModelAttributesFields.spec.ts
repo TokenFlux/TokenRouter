@@ -229,4 +229,56 @@ describe('推理与媒体参数', () => {
 
     wrapper.unmount()
   })
+
+  // Native Responses tri-state selectors display inherited defaults, emit explicit true and false
+  // overrides independently, and delete the responses object once every child field returns to
+  // inheritance.
+  it('支持编辑原生 Responses 三态能力并在全部回到继承时移除空对象', async () => {
+    const wrapper = mount(ModelCapabilityFields, {
+      props: {
+        modelValue: {},
+        inherited: {
+          responses: {
+            persistent_reasoning: true,
+            hosted_clock: true,
+            video_read: false,
+          },
+        },
+      },
+      global: { stubs: { Select: true } },
+    })
+
+    const findSelect = (labelKey: string) =>
+      wrapper
+        .findAllComponents(Select)
+        .find((component) => component.attributes('aria-label') === labelKey)!
+
+    const persistentSelect = findSelect(
+      'admin.modelAttributes.responsesFields.persistent_reasoning',
+    )
+    const videoReadSelect = findSelect('admin.modelAttributes.responsesFields.video_read')
+    expect(persistentSelect.props('options')[0].label).toBe(
+      'admin.modelAttributes.inheritValue(admin.modelAttributes.supported)',
+    )
+    expect(videoReadSelect.props('options')[0].label).toBe(
+      'admin.modelAttributes.inheritValue(admin.modelAttributes.unsupported)',
+    )
+
+    videoReadSelect.vm.$emit('update:modelValue', 'true')
+    expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual({
+      responses: { video_read: true },
+    })
+
+    await wrapper.setProps({ modelValue: { responses: { video_read: true } } })
+    persistentSelect.vm.$emit('update:modelValue', 'false')
+    expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual({
+      responses: { video_read: true, persistent_reasoning: false },
+    })
+
+    await wrapper.setProps({ modelValue: { responses: { video_read: true } } })
+    videoReadSelect.vm.$emit('update:modelValue', '')
+    expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual({})
+
+    wrapper.unmount()
+  })
 })

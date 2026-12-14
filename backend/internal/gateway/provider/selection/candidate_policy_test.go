@@ -414,3 +414,56 @@ func TestNativeResponsesRelayAttributes(t *testing.T) {
 	route.Attributes.InputModalities = &[]string{"text", "audio"}
 	require.NoError(t, gatewayadapter.CheckResolvedResponsesFeatures(ctx, &target, route))
 }
+
+// TestChatFunctionToolSelectionHonorsResolvedToolCallAttributes evaluates
+// CheckNativeChatFunctionTools with profile rules disabling or conditionally
+// gating tool_call on Chat Completions routes, as well as explicit positive
+// overrides on first-party GPT-6.2 routes.
+func TestChatFunctionToolSelectionHonorsResolvedToolCallAttributes(t *testing.T) {
+	const chat = capability.ProtocolOpenAIChatCompletions
+	group := &routing.Group{ID: 91, Hydrated: true, Status: routing.StatusActive, AllowedProtocols: []capability.ProtocolID{chat}}
+	yes, no := true, false
+	attrs := &candidateAttributeRepo{config: &routing.ModelAttributeConfig{
+		Status: "active",
+		Rules: []routing.ModelAttributeRule{
+			{
+				Models:     []string{"no-tools-relay"},
+				Attributes: modelcatalog.Attributes{ToolCall: &no},
+			},
+			{
+				Models: []string{"conditional-tools-relay"},
+				Attributes: modelcatalog.Attributes{
+					ToolCall:               &yes,
+					DefaultReasoningEffort: new("high"),
+					Conditions: &modelcatalog.ParameterConditions{
+						"tool_call": {Efforts: []string{"none"}},
+					},
+				},
+			},
+			{
+				Models:     []string{"gpt-6.2-astra"},
+				Attributes: modelcatalog.Attributes{ToolCall: &yes},
+			},
+		},
+	}}
+	service := &routing.ModelAttributeService{Repo: attrs, Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}
+	base := routing.WithModelAttributes(requeststate.WithClientProtocol(requeststate.WithGroup(t.Context(), group), chat), service)
+	functions := requeststate.WithChatFunctionTools(base)
+
+	relay := mixedGroupProvider(1, capability.PlatformOpenAI, "*", group.ID)
+	relay.Record.Credentials["base_url"] = "https://relay.example/v1"
+	relay.Record.Credentials[providercore.UpstreamProtocolsKey] = []string{string(chat)}
+	routedRelay, err := gatewayadapter.ProviderForProtocolAttempt(functions, &relay)
+	require.NoError(t, err)
+
+	require.Equal(t, gatewayadapter.NativeChatFunctionToolsUnsupported, apperror.Reason(gatewayadapter.CheckNativeChatFunctionTools(functions, routedRelay, "no-tools-relay")))
+	require.Equal(t, gatewayadapter.NativeChatFunctionToolsUnsupported, apperror.Reason(gatewayadapter.CheckNativeChatFunctionTools(functions, routedRelay, "conditional-tools-relay")))
+	noneEffort := requeststate.WithRoutingReasoningEffort(functions, "none")
+	require.NoError(t, gatewayadapter.CheckNativeChatFunctionTools(noneEffort, routedRelay, "conditional-tools-relay"))
+
+	official := mixedGroupProvider(2, capability.PlatformOpenAI, "gpt-6.2-astra", group.ID)
+	official.Record.Credentials[providercore.UpstreamProtocolsKey] = []string{string(chat)}
+	routedOfficial, err := gatewayadapter.ProviderForProtocolAttempt(functions, &official)
+	require.NoError(t, err)
+	require.NoError(t, gatewayadapter.CheckNativeChatFunctionTools(functions, routedOfficial, "gpt-6.2-astra"))
+}

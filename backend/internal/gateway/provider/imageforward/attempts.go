@@ -19,6 +19,7 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
+	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	wireopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -147,7 +148,15 @@ func (d *Dependencies) executeOpenAIAttempt(
 		endpoint = upstream.OpenAIImagesEditsEndpoint
 		protocolID = protocol.ProtocolImagesEdits
 	}
-	body, contentType, err := BuildOpenAIRequest(run, payload, upstreamModel)
+	var media *modelcatalog.MediaCapabilities
+	if target != nil && target.Capabilities != nil && target.Capabilities.Target.Model == upstreamModel {
+		media = target.Capabilities.Attributes.Media
+	} else if d.Attributes != nil {
+		if resolved, resolveErr := gatewayprovider.ResolveModelAttributes(ctx, target, upstreamModel, d.Attributes, string(protocolID)); resolveErr == nil {
+			media = resolved.Attributes.Media
+		}
+	}
+	body, contentType, err := BuildOpenAIRequest(run, payload, upstreamModel, media)
 	if err != nil {
 		diag.TerminalErr = creative.CreativeNonRetryableError("encode openai image request: %v", err)
 		return diag

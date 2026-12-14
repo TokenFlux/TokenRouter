@@ -49,19 +49,15 @@ type ExecutionRules struct {
 	// BudgetPadding reserves output tokens above positive thinking budgets;
 	// ConversionDialect forwards it so encoders cap budgets at OutputLimit-BudgetPadding.
 	BudgetPadding int `json:"budget_padding,omitempty"`
-	// ImageGenerationTool, OutputParameter, ToolSearch, Verbosity,
-	// HostedClockTool, VideoReadTool, and PersistentReasoning retain nil when no
-	// control rule is declared. Populated booleans distinguish declared support
-	// from a declared restriction in the serialized execution metadata.
+	// ImageGenerationTool, OutputParameter, ToolSearch, and Verbosity retain nil
+	// when no control rule is declared. Populated booleans distinguish declared
+	// support from a declared restriction in the serialized execution metadata.
 	ImageGenerationTool *bool    `json:"image_generation_tool,omitempty"` // image generation tool support
 	ClampOutput         bool     `json:"clamp_output,omitempty"`          // clamp supplied output token parameters
 	OutputParameter     *bool    `json:"output_parameter,omitempty"`      // output token parameter support
 	CacheTTL            []string `json:"cache_ttl,omitempty"`             // registered cache duration labels
 	ToolSearch          *bool    `json:"tool_search,omitempty"`           // tool search control support
 	Verbosity           *bool    `json:"verbosity,omitempty"`             // output verbosity parameter support
-	HostedClockTool     *bool    `json:"hosted_clock_tool,omitempty"`     // hosted Responses clock tool support
-	VideoReadTool       *bool    `json:"video_read_tool,omitempty"`       // client Responses video_read tool support
-	PersistentReasoning *bool    `json:"persistent_reasoning,omitempty"`  // Responses persistent reasoning support
 }
 
 // Resolution contains a route's model attributes, field sources, and
@@ -171,7 +167,7 @@ func (v View) resolve(route Target, override modelcatalog.Attributes, reference 
 			model = target.AttributeModel
 		}
 	}
-	if target.Platform == "antigravity" && model == "claude-sonnet-4-5-thinking" {
+	if target.Platform == "antigravity" && NormalizeAntigravityModel(model) == "claude-sonnet-4-5-thinking" {
 		// This registered thinking alias shares Sonnet 4.5 metadata while the
 		// target keeps the alias required for outbound Antigravity model routing.
 		model = "claude-sonnet-4-5"
@@ -188,6 +184,15 @@ func (v View) resolve(route Target, override modelcatalog.Attributes, reference 
 		result.Sources[field] = "models.dev"
 	}
 	maps.Copy(result.Sources, entry.AttributeSources)
+	if result.Attributes.Responses != nil {
+		responsesSource := result.Sources["responses"]
+		if responsesSource == "" {
+			responsesSource = "models.dev"
+		}
+		for _, field := range result.Attributes.Responses.FieldNames() {
+			result.Sources["responses."+field] = responsesSource
+		}
+	}
 	if result.Attributes.Media != nil {
 		mediaSource := result.Sources["media"]
 		if mediaSource == "" {
@@ -211,28 +216,13 @@ func (v View) resolve(route Target, override modelcatalog.Attributes, reference 
 		delete(result.Sources, "default_reasoning_effort")
 		result.Sources["reasoning_options"] = result.Sources["reasoning"]
 	}
-	configured := result.Attributes
+	result.refreshClaudeThinkingMode()
+	configured := result.Attributes.Clone()
 	result.applyAdapter()
 	if target.ProviderModels != nil {
 		result.patch(target.ProviderModels.AdapterRestrictions(route.Model, result.Attributes), "adapter")
 	}
-	if result.Attributes.ToolCall != nil && !*result.Attributes.ToolCall {
-		// Disabled tool calling overrides inherited Responses tool rules so profile
-		// or adapter restrictions suppress hosted clock and client video_read tools.
-		if result.Rules.HostedClockTool != nil {
-			result.Rules.HostedClockTool = new(false)
-		}
-		if result.Rules.VideoReadTool != nil {
-			result.Rules.VideoReadTool = new(false)
-		}
-	}
-	if result.Attributes.Reasoning != nil && !*result.Attributes.Reasoning {
-		// Disabled reasoning suppresses declared persistent reasoning support so
-		// admission and capability checks honor administrator overrides.
-		if result.Rules.PersistentReasoning != nil {
-			result.Rules.PersistentReasoning = new(false)
-		}
-	}
+	result.applyResponsesRestrictions()
 	// A reference explicitly borrows all its model fields. For direct overrides,
 	// a restriction on an unrelated inherited field should not produce a warning.
 	if (reference != "" || override != (modelcatalog.Attributes{})) && !reflect.DeepEqual(configured, result.Attributes) &&
@@ -261,12 +251,18 @@ func (v View) lookup(target Target, model string) modelcatalog.Entry {
 }
 
 // patch merges supplied attributes and assigns their populated fields to
-// source. Media receives per-field source labels, including explicit empty
-// choices; callers initialize Sources before invoking this mutation.
+// source. Responses and Media receive per-field source labels, including
+// explicit empty choices; callers initialize Sources before invoking this
+// mutation.
 func (r *Resolution) patch(attrs modelcatalog.Attributes, source string) {
 	for _, field := range attrs.FieldNames() {
-		if field != "media" {
+		if field != "media" && field != "responses" {
 			r.Sources[field] = source
+		}
+	}
+	if attrs.Responses != nil {
+		for _, field := range attrs.Responses.FieldNames() {
+			r.Sources["responses."+field] = source
 		}
 	}
 	if attrs.Media != nil {
@@ -277,6 +273,65 @@ func (r *Resolution) patch(attrs modelcatalog.Attributes, source string) {
 	r.Attributes = modelcatalog.Merge(r.Attributes, attrs)
 }
 
+// applyResponsesRestrictions narrows enabled Responses capabilities to false
+// when the upstream protocol cannot carry native Responses items or when outer
+// reasoning or tool_call capabilities are disabled. Unpopulated fields remain
+// unset so non-Responses models keep clean attribute summaries while conflicting
+// overrides retain ConfiguredAttributes for preview diagnostics.
+func (r *Resolution) applyResponsesRestrictions() {
+	if r.Attributes.Responses == nil {
+		return
+	}
+	nonNativeUpstream := r.Target.UpstreamProtocol != "" && !isOpenAIResponsesProtocol(r.Target.UpstreamProtocol)
+	reasoningDisabled := r.Attributes.Reasoning != nil && !*r.Attributes.Reasoning
+	toolCallDisabled := r.Attributes.ToolCall != nil && !*r.Attributes.ToolCall
+
+	var restrictedPatch modelcatalog.ResponsesCapabilities
+	restricted := false
+	if (nonNativeUpstream || reasoningDisabled) &&
+		r.Attributes.Responses.PersistentReasoning != nil && *r.Attributes.Responses.PersistentReasoning {
+		restrictedPatch.PersistentReasoning = new(false)
+		restricted = true
+	}
+	if (nonNativeUpstream || toolCallDisabled) &&
+		r.Attributes.Responses.HostedClock != nil && *r.Attributes.Responses.HostedClock {
+		restrictedPatch.HostedClock = new(false)
+		restricted = true
+	}
+	if (nonNativeUpstream || toolCallDisabled) &&
+		r.Attributes.Responses.VideoRead != nil && *r.Attributes.Responses.VideoRead {
+		restrictedPatch.VideoRead = new(false)
+		restricted = true
+	}
+	if restricted {
+		r.patch(modelcatalog.Attributes{Responses: &restrictedPatch}, "adapter")
+	}
+}
+
+// refreshClaudeThinkingMode updates Claude ThinkingMode after provider and
+// administrator attribute overrides so newly configured reasoning_options or
+// disabled reasoning flags adjust encoding mode without requiring hardcoded IDs.
+func (r *Resolution) refreshClaudeThinkingMode() {
+	t := r.Target
+	author, model := t.modelEncodingIdentity()
+	canonicalClaude := canonicalClaudeModelName(model)
+	claudeAccess := t.servicePlatform() == "anthropic" &&
+		(strings.HasPrefix(canonicalClaude, "claude-") || t.ProviderType == "bedrock" || t.ProviderType == "service_account")
+	claudeMessages := t.UpstreamProtocol == "anthropic_messages" &&
+		strings.HasPrefix(canonicalClaude, "claude-") &&
+		(!t.usesCanonicalIdentity() || (author == "anthropic" && thinkingSignatureMode(model) == "anthropic"))
+	if !claudeAccess && !claudeMessages {
+		return
+	}
+	if r.Attributes.Reasoning != nil && !*r.Attributes.Reasoning {
+		r.Rules.ThinkingMode = ""
+		return
+	}
+	if mode := claudeThinkingMode(model, r.Attributes); mode != "" {
+		r.Rules.ThinkingMode = mode
+	}
+}
+
 // ForRequest evaluates attribute conditions against the request's reasoning
 // state and returns a copy of the attributes. Source labels, rules, and target
 // references remain shared with the receiver and are treated as read-only.
@@ -284,10 +339,11 @@ func (r *Resolution) patch(attrs modelcatalog.Attributes, source string) {
 // Missing thinking state uses adaptive-mode defaults for Claude Messages and enabled
 // thinking for DeepSeek. The retained canonical identity supplies these defaults
 // for OpenCode aliases. Profile references use their target model for these
-// conditions while retaining the outbound Target. Missing effort defaults to none for the registered
-// GPT-5.2 and GPT-5.4 identities. Every supplied condition must match its
-// request state; a mismatch disables that parameter without changing the
-// display attributes retained by the receiver.
+// conditions while retaining the outbound Target. Missing effort prefers the
+// resolved DefaultReasoningEffort declaration before falling back to none for
+// the registered GPT-5.2 and GPT-5.4 identities. Every supplied condition must
+// match its request state; a mismatch disables that parameter without changing
+// the display attributes retained by the receiver.
 func (r Resolution) ForRequest(state RequestState) Resolution {
 	target := r.Target
 	if r.ReferenceModel != "" {
@@ -321,10 +377,11 @@ func (r Resolution) ForRequest(state RequestState) Resolution {
 			effort := ""
 			if state.Effort != nil {
 				effort = *state.Effort
+			} else if r.Attributes.DefaultReasoningEffort != nil && *r.Attributes.DefaultReasoningEffort != "" {
+				effort = *r.Attributes.DefaultReasoningEffort
 			} else if slices.Contains([]string{"gpt-5.2", "gpt-5.4"}, strings.TrimPrefix(model, "openai/")) {
-				// These registered models use none when effort is omitted.
-				// Evaluate their sampling conditions using that default,
-				// allowing the same fields as an explicit none request.
+				// These registered models use none when effort is omitted and
+				// no catalog or override default effort is populated.
 				effort = "none"
 			}
 			allowed = allowed && slices.Contains(condition.Efforts, effort)
@@ -361,9 +418,6 @@ func (r Resolution) Clone() Resolution {
 	r.Rules.OutputParameter = clonePointer(r.Rules.OutputParameter)
 	r.Rules.ToolSearch = clonePointer(r.Rules.ToolSearch)
 	r.Rules.Verbosity = clonePointer(r.Rules.Verbosity)
-	r.Rules.HostedClockTool = clonePointer(r.Rules.HostedClockTool)
-	r.Rules.VideoReadTool = clonePointer(r.Rules.VideoReadTool)
-	r.Rules.PersistentReasoning = clonePointer(r.Rules.PersistentReasoning)
 	return r
 }
 
@@ -372,6 +426,9 @@ func (r Resolution) Clone() Resolution {
 // unknown attributes permit custom relays while rejecting first-party OpenAI
 // models that have no declared audio input.
 func (r Resolution) SupportsResponsesAudio() bool {
+	if r.Target.UpstreamProtocol != "" && !isOpenAIResponsesProtocol(r.Target.UpstreamProtocol) {
+		return false
+	}
 	if r.Attributes.InputModalities != nil {
 		return slices.Contains(*r.Attributes.InputModalities, "audio")
 	}
@@ -379,43 +436,55 @@ func (r Resolution) SupportsResponsesAudio() bool {
 }
 
 // SupportsResponsesPersistent reports whether the resolved route supports
-// Persistent reasoning and timing_history items. Disabled reasoning or an
-// explicit false rule rejects the route, while unknown rules permit custom
-// relays without inferring support on first-party OpenAI models.
+// Persistent reasoning and timing_history items. Non-Responses upstream routes,
+// disabled reasoning, or an explicit false capability reject the route, while
+// unknown capabilities permit custom relays without inferring support on
+// first-party OpenAI models.
 func (r Resolution) SupportsResponsesPersistent() bool {
+	if r.Target.UpstreamProtocol != "" && !isOpenAIResponsesProtocol(r.Target.UpstreamProtocol) {
+		return false
+	}
 	if r.Attributes.Reasoning != nil && !*r.Attributes.Reasoning {
 		return false
 	}
-	if r.Rules.PersistentReasoning != nil {
-		return *r.Rules.PersistentReasoning
+	if r.Attributes.Responses != nil && r.Attributes.Responses.PersistentReasoning != nil {
+		return *r.Attributes.Responses.PersistentReasoning
 	}
 	return r.Target.ServiceID() != "openai"
 }
 
 // SupportsResponsesHostedClock reports whether the resolved route accepts
-// hosted clock tool declarations. Disabled tool calling or an explicit false
-// rule rejects the route, while unknown rules permit custom relays without
-// inferring support on first-party OpenAI models.
+// hosted clock tool declarations. Non-Responses upstream routes, disabled tool
+// calling, or an explicit false capability reject the route, while unknown
+// capabilities permit custom relays without inferring support on first-party
+// OpenAI models.
 func (r Resolution) SupportsResponsesHostedClock() bool {
+	if r.Target.UpstreamProtocol != "" && !isOpenAIResponsesProtocol(r.Target.UpstreamProtocol) {
+		return false
+	}
 	if r.Attributes.ToolCall != nil && !*r.Attributes.ToolCall {
 		return false
 	}
-	if r.Rules.HostedClockTool != nil {
-		return *r.Rules.HostedClockTool
+	if r.Attributes.Responses != nil && r.Attributes.Responses.HostedClock != nil {
+		return *r.Attributes.Responses.HostedClock
 	}
 	return r.Target.ServiceID() != "openai"
 }
 
 // SupportsResponsesVideoRead reports whether the resolved route accepts client
-// video_read tools and outputs. Disabled tool calling or an explicit false
-// rule rejects the route, while unknown rules permit custom relays without
-// inferring support on first-party OpenAI models.
+// video_read tools and outputs. Non-Responses upstream routes, disabled tool
+// calling, or an explicit false capability reject the route, while unknown
+// capabilities permit custom relays without inferring support on first-party
+// OpenAI models.
 func (r Resolution) SupportsResponsesVideoRead() bool {
+	if r.Target.UpstreamProtocol != "" && !isOpenAIResponsesProtocol(r.Target.UpstreamProtocol) {
+		return false
+	}
 	if r.Attributes.ToolCall != nil && !*r.Attributes.ToolCall {
 		return false
 	}
-	if r.Rules.VideoReadTool != nil {
-		return *r.Rules.VideoReadTool
+	if r.Attributes.Responses != nil && r.Attributes.Responses.VideoRead != nil {
+		return *r.Attributes.Responses.VideoRead
 	}
 	return r.Target.ServiceID() != "openai"
 }
@@ -423,7 +492,8 @@ func (r Resolution) SupportsResponsesVideoRead() bool {
 // AdvertisesResponsesVideoRead reports whether a public route entry explicitly
 // advertises client video_read support over OpenAI Responses HTTP or WebSocket.
 // Unknown custom relays and routes with disabled tool calling return false so
-// public listings reflect only verified or reference-inherited tool support.
+// public listings reflect only verified, configured, or reference-inherited
+// tool support.
 func (r Resolution) AdvertisesResponsesVideoRead() bool {
 	if r.Target.Platform != "openai" {
 		return false
@@ -437,7 +507,7 @@ func (r Resolution) AdvertisesResponsesVideoRead() bool {
 	if r.Attributes.ToolCall != nil && !*r.Attributes.ToolCall {
 		return false
 	}
-	return r.Rules.VideoReadTool != nil && *r.Rules.VideoReadTool
+	return r.Attributes.Responses != nil && r.Attributes.Responses.VideoRead != nil && *r.Attributes.Responses.VideoRead
 }
 
 // isOpenAIResponsesProtocol reports whether protocol uses the native OpenAI

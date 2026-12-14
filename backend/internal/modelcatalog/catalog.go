@@ -159,18 +159,19 @@ type sourceModel struct {
 	Name          string             `json:"name"`               // catalog model display name
 	Canonical     string             `json:"canonical_model_id"` // declared public author identity
 	// Reasoning, DefaultReasoningEffort, ReasoningOptions, Interleaved, ToolCall,
-	// StructuredOutput, Temperature, Attachment, and Media retain supplied false
-	// values and empty choices. Nil means the catalog has no declaration for that
-	// capability.
-	Reasoning              *bool              `json:"reasoning"`                          // model reasoning capability flag
-	DefaultReasoningEffort *string            `json:"default_reasoning_effort,omitempty"` // default reasoning effort level
-	ReasoningOptions       *[]ReasoningOption `json:"reasoning_options"`                  // configurable reasoning control declarations
-	Interleaved            *Interleaved       `json:"interleaved"`                        // reasoning output format declaration
-	ToolCall               *bool              `json:"tool_call"`                          // tool call capability flag
-	StructuredOutput       *bool              `json:"structured_output"`                  // structured output capability flag
-	Temperature            *bool              `json:"temperature"`                        // temperature parameter capability flag
-	Attachment             *bool              `json:"attachment"`                         // attachment input capability flag
-	Media                  *MediaCapabilities `json:"media,omitempty"`                    // media generation parameter declarations
+	// StructuredOutput, Temperature, Attachment, Responses, and Media retain
+	// supplied false values and empty choices. Nil means the catalog has no
+	// declaration for that capability.
+	Reasoning              *bool                  `json:"reasoning"`                          // model reasoning capability flag
+	DefaultReasoningEffort *string                `json:"default_reasoning_effort,omitempty"` // default reasoning effort level
+	ReasoningOptions       *[]ReasoningOption     `json:"reasoning_options"`                  // configurable reasoning control declarations
+	Interleaved            *Interleaved           `json:"interleaved"`                        // reasoning output format declaration
+	ToolCall               *bool                  `json:"tool_call"`                          // tool call capability flag
+	StructuredOutput       *bool                  `json:"structured_output"`                  // structured output capability flag
+	Temperature            *bool                  `json:"temperature"`                        // temperature parameter capability flag
+	Attachment             *bool                  `json:"attachment"`                         // attachment input capability flag
+	Responses              *ResponsesCapabilities `json:"responses,omitempty"`                // native OpenAI Responses capability declarations
+	Media                  *MediaCapabilities     `json:"media,omitempty"`                    // media generation parameter declarations
 	// Limit contains source token counts. entry converts zero limits to unknown
 	// attribute values and rejects negative limits before validating the record.
 	Limit struct {
@@ -515,6 +516,7 @@ func (m sourceModel) entry(id, provider string) (Entry, error) {
 		StructuredOutput:       m.StructuredOutput,
 		Temperature:            m.Temperature,
 		Attachment:             m.Attachment,
+		Responses:              m.Responses,
 		Media:                  m.Media,
 	}
 	if m.Name != "" {

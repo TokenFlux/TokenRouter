@@ -617,6 +617,7 @@ func (s *runSession) supportsCandidateRoute(
 	if resolved.Attributes.OutputModalities == nil || !slices.Contains(*resolved.Attributes.OutputModalities, "image") {
 		return false
 	}
+	target.Capabilities = &resolved
 	if outputFormat == "gif" || s.run.FrameCount > 0 {
 		opProto := creative.OperationProtocol(target.Record.Platform, s.run.Operation)
 		if gatewayprovider.RequireImageGIF(target, opProto, resolved.Attributes) != nil {

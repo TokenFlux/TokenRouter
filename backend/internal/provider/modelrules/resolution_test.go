@@ -448,3 +448,196 @@ func TestCatalogMediaPrecedenceAndCrossProtocolReference(t *testing.T) {
 	require.Equal(t, new(false), nativeGemini.Attributes.Media.OutputCompression)
 	require.NotNil(t, nativeGemini.ConfiguredAttributes)
 }
+
+// TestResponsesCapabilitiesSeedingPrecedenceAndAdapterClipping resolves native
+// Responses runtime flags across platform defaults, local catalog supplements,
+// non-Responses protocols, and disabled outer tool_call or reasoning flags. It
+// verifies source labels, runtime support helpers, and preview conflict capture.
+func TestResponsesCapabilitiesSeedingPrecedenceAndAdapterClipping(t *testing.T) {
+	body, err := modelcatalog.Offline()
+	require.NoError(t, err)
+	catalog, err := modelcatalog.ParseV2(body)
+	require.NoError(t, err)
+	view := NewView(catalog.Publication())
+
+	astra := view.Resolve(Target{
+		Platform:         "openai",
+		ProviderType:     "apikey",
+		Model:            "gpt-6.3-astra",
+		ClientProtocol:   "openai_responses",
+		UpstreamProtocol: "openai_responses",
+	}, modelcatalog.Attributes{})
+	require.NotNil(t, astra.Attributes.Responses)
+	require.Equal(t, new(true), astra.Attributes.Responses.PersistentReasoning)
+	require.Equal(t, new(true), astra.Attributes.Responses.HostedClock)
+	require.Equal(t, new(true), astra.Attributes.Responses.VideoRead)
+	require.Equal(t, "platform", astra.Sources["responses.persistent_reasoning"])
+	require.Equal(t, "platform", astra.Sources["responses.hosted_clock"])
+	require.Equal(t, "platform", astra.Sources["responses.video_read"])
+	require.True(t, astra.SupportsResponsesPersistent())
+	require.True(t, astra.SupportsResponsesHostedClock())
+	require.True(t, astra.SupportsResponsesVideoRead())
+	require.True(t, astra.AdvertisesResponsesVideoRead())
+	require.Nil(t, astra.ConfiguredAttributes)
+
+	nonResponses := view.Resolve(Target{
+		Platform:         "openai",
+		ProviderType:     "apikey",
+		Model:            "gpt-6.3-astra",
+		ClientProtocol:   "openai_chat_completions",
+		UpstreamProtocol: "openai_chat_completions",
+	}, modelcatalog.Attributes{})
+	require.Equal(t, new(false), nonResponses.Attributes.Responses.PersistentReasoning)
+	require.Equal(t, new(false), nonResponses.Attributes.Responses.HostedClock)
+	require.Equal(t, new(false), nonResponses.Attributes.Responses.VideoRead)
+	require.Equal(t, "adapter", nonResponses.Sources["responses.persistent_reasoning"])
+	require.Equal(t, "adapter", nonResponses.Sources["responses.hosted_clock"])
+	require.Equal(t, "adapter", nonResponses.Sources["responses.video_read"])
+	require.False(t, nonResponses.AdvertisesResponsesVideoRead())
+	require.Nil(t, nonResponses.ConfiguredAttributes)
+
+	nonResponsesOverride := view.Resolve(Target{
+		Platform:         "openai",
+		ProviderType:     "apikey",
+		Model:            "gpt-5.4",
+		ClientProtocol:   "openai_chat_completions",
+		UpstreamProtocol: "openai_chat_completions",
+	}, modelcatalog.Attributes{Responses: &modelcatalog.ResponsesCapabilities{VideoRead: new(true)}})
+	require.Equal(t, new(false), nonResponsesOverride.Attributes.Responses.VideoRead)
+	require.NotNil(t, nonResponsesOverride.ConfiguredAttributes)
+	require.Equal(t, new(true), nonResponsesOverride.ConfiguredAttributes.Responses.VideoRead)
+
+	noTools := view.Resolve(Target{
+		Platform:         "openai",
+		ProviderType:     "apikey",
+		Model:            "gpt-6.3-astra",
+		ClientProtocol:   "openai_responses",
+		UpstreamProtocol: "openai_responses",
+	}, modelcatalog.Attributes{ToolCall: new(false), Responses: &modelcatalog.ResponsesCapabilities{HostedClock: new(true), VideoRead: new(true)}})
+	require.True(t, noTools.SupportsResponsesPersistent())
+	require.False(t, noTools.SupportsResponsesHostedClock())
+	require.False(t, noTools.SupportsResponsesVideoRead())
+	require.Equal(t, "adapter", noTools.Sources["responses.hosted_clock"])
+	require.Equal(t, "adapter", noTools.Sources["responses.video_read"])
+	require.NotNil(t, noTools.ConfiguredAttributes)
+	require.Equal(t, new(true), noTools.ConfiguredAttributes.Responses.HostedClock)
+
+	noReasoning := view.Resolve(Target{
+		Platform:         "openai",
+		ProviderType:     "apikey",
+		Model:            "gpt-6.3-astra",
+		ClientProtocol:   "openai_responses",
+		UpstreamProtocol: "openai_responses",
+	}, modelcatalog.Attributes{Reasoning: new(false), Responses: &modelcatalog.ResponsesCapabilities{PersistentReasoning: new(true)}})
+	require.False(t, noReasoning.SupportsResponsesPersistent())
+	require.True(t, noReasoning.SupportsResponsesHostedClock())
+	require.True(t, noReasoning.SupportsResponsesVideoRead())
+	require.Equal(t, "adapter", noReasoning.Sources["responses.persistent_reasoning"])
+	require.NotNil(t, noReasoning.ConfiguredAttributes)
+	require.Equal(t, new(true), noReasoning.ConfiguredAttributes.Responses.PersistentReasoning)
+
+	require.NoError(t, catalog.ApplyAttributeSupplement("openai/gpt-6.3-astra", []byte(`{"provider":"openai","attributes":{"responses":{"hosted_clock":false}}}`)))
+	supplemented := NewView(catalog.Publication()).Resolve(Target{
+		Platform:         "openai",
+		ProviderType:     "apikey",
+		Model:            "gpt-6.3-astra",
+		ClientProtocol:   "openai_responses",
+		UpstreamProtocol: "openai_responses",
+	}, modelcatalog.Attributes{})
+	require.False(t, supplemented.SupportsResponsesHostedClock())
+	require.Equal(t, "local_supplement", supplemented.Sources["responses.hosted_clock"])
+	require.True(t, supplemented.SupportsResponsesPersistent())
+	require.Equal(t, "platform", supplemented.Sources["responses.persistent_reasoning"])
+}
+
+// TestForRequestUsesDefaultReasoningEffortAndDerivedClaudeThinking evaluates
+// omitted request effort against configured DefaultReasoningEffort and resolves
+// uncatalogued Claude models declaring toggle or effort controls. Configured
+// defaults must govern conditional parameters, and control-driven adaptive
+// thinking must update when profiles override reasoning options.
+func TestForRequestUsesDefaultReasoningEffortAndDerivedClaudeThinking(t *testing.T) {
+	custom := View{}.Resolve(
+		Target{Platform: "openai", ProviderType: "apikey", BaseURL: "https://relay.example/v1", Model: "custom-reasoner"},
+		modelcatalog.Attributes{
+			Temperature:            new(true),
+			DefaultReasoningEffort: new("none"),
+			Conditions: &modelcatalog.ParameterConditions{
+				"temperature": {Efforts: []string{"none"}},
+			},
+		},
+	)
+	require.Equal(t, new(true), custom.ForRequest(RequestState{}).Attributes.Temperature)
+	require.Equal(t, new(false), custom.ForRequest(RequestState{Effort: new("high")}).Attributes.Temperature)
+
+	body, err := modelcatalog.Offline()
+	require.NoError(t, err)
+	catalog, err := modelcatalog.Parse(body)
+	require.NoError(t, err)
+	view := NewView(catalog.Publication())
+	highDefault := view.Resolve(
+		Target{Platform: "openai", Model: "gpt-5.4"},
+		modelcatalog.Attributes{DefaultReasoningEffort: new("high")},
+	)
+	require.Equal(t, new(false), highDefault.ForRequest(RequestState{}).Attributes.Temperature)
+
+	adaptiveControls := []modelcatalog.ReasoningOption{
+		{Type: "toggle"},
+		{Type: "effort", Values: []*string{new("low"), new("high")}},
+	}
+	for _, model := range []string{"claude-opus-4-9", "us.anthropic.claude-opus-4-9", "claude-sonnet-6@default"} {
+		resolved := view.Resolve(
+			Target{Platform: "anthropic", ProviderType: "apikey", Model: model, UpstreamProtocol: "anthropic_messages"},
+			modelcatalog.Attributes{Reasoning: new(true), ReasoningOptions: &adaptiveControls},
+		)
+		require.Equal(t, "adaptive", resolved.Rules.ThinkingMode, model)
+	}
+	budgetControls := []modelcatalog.ReasoningOption{{Type: "budget_tokens", Min: new(1024), Max: new(8192)}}
+	budgetClaude := view.Resolve(
+		Target{Platform: "anthropic", ProviderType: "apikey", Model: "claude-opus-4-9", UpstreamProtocol: "anthropic_messages"},
+		modelcatalog.Attributes{Reasoning: new(true), ReasoningOptions: &budgetControls},
+	)
+	require.Equal(t, "budget", budgetClaude.Rules.ThinkingMode)
+
+	disabledClaude := view.Resolve(
+		Target{Platform: "anthropic", ProviderType: "apikey", Model: "claude-opus-4-7", UpstreamProtocol: "anthropic_messages"},
+		modelcatalog.Attributes{Reasoning: new(false)},
+	)
+	require.Empty(t, disabledClaude.Rules.ThinkingMode)
+
+	sonnet55 := view.Resolve(
+		Target{Platform: "anthropic", ProviderType: "apikey", Model: "claude-sonnet-5-5@20260901", UpstreamProtocol: "anthropic_messages"},
+		modelcatalog.Attributes{Reasoning: new(true), ReasoningOptions: &adaptiveControls},
+	)
+	require.Equal(t, "adaptive_between_tools", sonnet55.Rules.ThinkingMode)
+}
+
+// TestAntigravityResourcePathNormalization resolves Antigravity Claude and
+// Gemini models spelled with Google resource prefixes. Normalized identities
+// must classify adaptive Claude variants and apply non-Claude converted output
+// ceilings identically to bare model names.
+func TestAntigravityResourcePathNormalization(t *testing.T) {
+	require.Equal(t, "claude-opus-4-7", NormalizeAntigravityModel("models/claude-opus-4-7"))
+	require.Equal(t, "gemini-3-pro-high", NormalizeAntigravityModel("publishers/google/models/gemini-3-pro-high"))
+	require.True(t, IsAntigravityAdaptiveClaudeModel("models/claude-opus-4-6-thinking"))
+	require.True(t, IsAntigravityGeminiThinkingModel("publishers/google/models/gemini-3-pro-high"))
+
+	body, err := modelcatalog.Offline()
+	require.NoError(t, err)
+	catalog, err := modelcatalog.Parse(body)
+	require.NoError(t, err)
+	view := NewView(catalog.Publication())
+	claude := view.Resolve(Target{
+		Platform:       "antigravity",
+		Model:          "models/claude-opus-4-6",
+		ClientProtocol: "anthropic_messages",
+	}, modelcatalog.Attributes{})
+	require.Equal(t, 64000, *claude.Attributes.OutputLimit)
+	require.Equal(t, 24576, claude.Rules.AdaptiveThinkingBudget)
+
+	gemini := view.Resolve(Target{
+		Platform:       "antigravity",
+		Model:          "publishers/google/models/gemini-2.5-flash",
+		ClientProtocol: "anthropic_messages",
+	}, modelcatalog.Attributes{})
+	require.Equal(t, AntigravityNonClaudeOutputLimit, *gemini.Attributes.OutputLimit)
+}

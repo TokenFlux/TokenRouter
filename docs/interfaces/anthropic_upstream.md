@@ -155,7 +155,7 @@ Bedrock 先执行提供商模型映射，再解析区域。已登记的 Claude �
 - 直通与标准恢复分离：API Key 直通路径与标准路径的恢复策略独立，API Key 直通不做 400 请求体降级，也不触发上游接受回调。
 - 指纹存储兼容：Redis 的 `fingerprint:` 与 `masked_session:` 键格式、TTL、UA 升级与遮罩规则保持向后兼容。
 - 流缓冲与关停排空：流处理池化复用 64 KiB Scanner 缓冲，并在提取 usage 前归一化兼容 `cached_tokens` 别名；输出层分别记录 HTTP 提交与正文交付，仅发心跳时保留重试窗口（见[SSE 保活](../architecture/gateway_request_lifecycle.md#sse_keepalive)）。进程停止时等待在途同步尝试释放响应体，超时时不报告已排空。
-- Thinking 协议族与工具名还原：`gateway/provider/modelidentity` 将模型归为官方严格校验、第三方原样回传与未知模型保守处理三条独立分支（严格校验预过滤时 `thinking` 校验非空 `signature`、`redacted_thinking` 校验非空 `data`）；OAuth 工具名混淆在响应与 SSE 侧仅针对非空映射的 `tool_use.name` 还原，保持 `thinking` 与 `signature` 字节原样不变。
+- Thinking 协议族与工具名还原：`gateway/provider/modelidentity` 及请求思考预处理复用已解析的路由 `Resolution`（含 `reference_model` 继承的编码规则与目标家族），将模型归为官方严格校验、第三方原样回传与未知模型保守处理三条独立分支（严格校验预过滤时 `thinking` 校验非空 `signature`、`redacted_thinking` 校验非空 `data`）；OAuth 工具名混淆在响应与 SSE 侧仅针对非空映射的 `tool_use.name` 还原，保持 `thinking` 与 `signature` 字节原样不变。
 - Vertex 与执行回报：Vertex 交换使用 `upstream/vertex` 与 `upstream/internal/googleauth`，缓存协调见[Vertex 服务账号与对象流](gemini_upstream.md#vertex_service_account_execution)。
 - 执行结果语义：单次执行独立上报已观测用量（含明确零值）、语义输出、终态与旧版 TTFT，结算资格由完成器按入口规则判断。
 

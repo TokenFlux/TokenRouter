@@ -150,6 +150,25 @@
     </ModelAttributeDisclosure>
     <ModelAttributeDisclosure
       class="mt-4"
+      :title="t('admin.modelAttributes.responsesSection')"
+      :meta="configuredText(Object.keys(modelValue.responses ?? {}).length)"
+    >
+      <div class="grid gap-4 sm:grid-cols-3">
+        <div v-for="field in responsesCapabilityFields" :key="field">
+          <label class="input-label">{{
+            t(`admin.modelAttributes.responsesFields.${field}`)
+          }}</label>
+          <Select
+            :aria-label="t(`admin.modelAttributes.responsesFields.${field}`)"
+            :model-value="String(modelValue.responses?.[field] ?? '')"
+            :options="responsesBooleanOptions(field)"
+            @update:model-value="setResponses(field, $event === '' ? undefined : $event === 'true')"
+          />
+        </div>
+      </div>
+    </ModelAttributeDisclosure>
+    <ModelAttributeDisclosure
+      class="mt-4"
       :title="t('admin.modelAttributes.media')"
       :meta="configuredText(Object.keys(modelValue.media ?? {}).length)"
     >
@@ -329,23 +348,26 @@ import {
   mediaLimitFields,
   mediaListFields,
   reasoningEfforts,
+  responsesCapabilityFields,
   type ConditionalCapability,
   type CustomImageSizeCapabilities,
   type MediaCapabilities,
   type ModelAttributes,
   type ParameterCondition,
   type ReasoningOption,
+  type ResponsesCapabilities,
+  type ResponsesCapabilityField,
 } from '@/api/modelAttributes.types'
 
-// ModelCapabilityFields.vue edits detailed reasoning, conditional, and media capability
-// overrides. Omitted keys inherit values, while explicit empty reasoning options mark an
-// unadjustable model. A local custom-mode flag distinguishes an empty editing panel from that
+// ModelCapabilityFields.vue edits detailed reasoning, conditional, native Responses, and media
+// capability overrides. Omitted keys inherit values, while explicit empty reasoning options mark
+// an unadjustable model. A local custom-mode flag distinguishes an empty editing panel from that
 // saved empty representation.
 //
 // Updates copy nested records and emit a complete attribute object to the parent. Effort
 // selections are stored in canonical choice order, reasoning variants replace entries by type,
-// and cleared nested fields remove empty media overrides. Condition edits remove empty child
-// conditions while retaining the conditions record, so each control follows its own
+// and cleared nested fields remove empty Responses or media overrides. Condition edits remove
+// empty child conditions while retaining the conditions record, so each control follows its own
 // configured-value representation.
 
 // props supplies parent-owned editor values and display controls consumed by the fields below.
@@ -477,6 +499,24 @@ const customSizeAllowAutoOptions = computed(() => {
   ]
 })
 
+// responsesBooleanOptions builds inheritance and explicit support choices for a native Responses
+// capability field, displaying the resolved inherited boolean state when available.
+function responsesBooleanOptions(field: ResponsesCapabilityField) {
+  const inheritedValue = props.inherited?.responses?.[field]
+  return [
+    {
+      value: '',
+      label: inheritText(
+        inheritedValue === undefined
+          ? undefined
+          : t(`admin.modelAttributes.${inheritedValue ? 'supported' : 'unsupported'}`),
+      ),
+    },
+    { value: 'true', label: t('admin.modelAttributes.supported') },
+    { value: 'false', label: t('admin.modelAttributes.unsupported') },
+  ]
+}
+
 // mediaBooleanOptions builds inheritance and explicit boolean choices for a media flag field.
 function mediaBooleanOptions(field: 'input_fidelity' | 'output_compression') {
   const inheritedValue = props.inherited?.media?.[field]
@@ -596,6 +636,17 @@ function setCondition(
   const conditions = { ...props.modelValue.conditions, [field]: condition }
   if (!Object.keys(condition).length) delete conditions[field]
   set('conditions', conditions)
+}
+// setResponses updates a copied Responses capability object and publishes it through set.
+// Undefined removes the selected field, and clearing the final field removes the enclosing
+// responses override record.
+function setResponses<K extends keyof ResponsesCapabilities>(
+  key: K,
+  value: ResponsesCapabilities[K],
+) {
+  const responses = { ...props.modelValue.responses, [key]: value }
+  if (value === undefined) delete responses[key]
+  set('responses', Object.keys(responses).length ? responses : undefined)
 }
 // setMedia updates a copied media capability object and publishes it through set. Undefined
 // removes the selected media field, and clearing the final field removes the complete media

@@ -37,6 +37,14 @@ export interface CustomImageSizeCapabilities {
   max_aspect_ratio?: number // Maximum major-to-minor edge ratio.
 }
 
+// ResponsesCapabilities describes optional native OpenAI Responses runtime capabilities
+// configurable per model route.
+export interface ResponsesCapabilities {
+  persistent_reasoning?: boolean // Responses persistent reasoning support.
+  hosted_clock?: boolean // Hosted Responses clock tool support.
+  video_read?: boolean // Client Responses video_read tool support.
+}
+
 // MediaCapabilities describes supported media operations, output formats, and generation
 // limits.
 export interface MediaCapabilities {
@@ -83,6 +91,7 @@ export interface ModelAttributes {
         field: 'reasoning_content' | 'reasoning_details' // Upstream reasoning field.
       } // Interleaved reasoning representation.
   conditions?: Partial<Record<ConditionalCapability, ParameterCondition>> // Conditional capability requirements.
+  responses?: ResponsesCapabilities // Native OpenAI Responses capabilities.
   media?: MediaCapabilities // Media generation capabilities.
   attachment?: boolean // Attachment input support.
   route_differences?: boolean // Differing route capabilities.
@@ -176,6 +185,17 @@ export const mediaListFields = [
   'video_operations',
   'video_parameters',
 ] as const
+
+// responsesCapabilityFields lists the boolean native OpenAI Responses capabilities edited in
+// model attribute forms and rendered in attribute summaries.
+export const responsesCapabilityFields = [
+  'persistent_reasoning',
+  'hosted_clock',
+  'video_read',
+] as const
+
+// ResponsesCapabilityField names a boolean capability inside ModelAttributes.responses.
+export type ResponsesCapabilityField = (typeof responsesCapabilityFields)[number]
 
 // mediaLimitFields identifies numeric media generation limits displayed and edited by
 // model capability forms.

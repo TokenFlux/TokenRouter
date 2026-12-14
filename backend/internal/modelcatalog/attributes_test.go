@@ -48,9 +48,11 @@ func TestAttributeSupplementTracksAllFields(t *testing.T) {
 		"temperature": false,
 		"attachment": false,
 		"top_p": false,
+		"default_reasoning_effort": "none",
 		"reasoning_options": [],
 		"interleaved": true,
 		"conditions": {},
+		"responses": {},
 		"media": {}
 	}`), &supplement))
 	fields := []string{
@@ -67,9 +69,11 @@ func TestAttributeSupplementTracksAllFields(t *testing.T) {
 		"temperature",
 		"attachment",
 		"top_p",
+		"default_reasoning_effort",
 		"reasoning_options",
 		"interleaved",
 		"conditions",
+		"responses",
 		"media",
 	}
 	filled := fillAttributeSupplement(Entry{}, supplement)
@@ -254,6 +258,56 @@ func TestMergeMediaEmptyOverrides(t *testing.T) {
 	require.Empty(t, result.Media.ImageSizes)
 	require.Equal(t, valuePointer(3), result.Media.MaxReferenceImages)
 	require.Equal(t, []string{"1K", "2K"}, base.Media.ImageSizes)
+}
+
+// TestResponsesSupplementMergeFillAndCommon exercises native Responses
+// capability flags across catalog supplementation, partial Merge overrides,
+// FillMissingResponses fallback seeding, and Common route intersection. Explicit
+// false flags must survive fallback seeding and win over unknown route values,
+// while unknown intersections stay nil.
+func TestResponsesSupplementMergeFillAndCommon(t *testing.T) {
+	catalog, err := Parse([]byte(`{"providers":{"openai":{"models":{"gpt-6.3-astra":{"name":"GPT-6.3 Astra","responses":{"hosted_clock":false}}}}}}`))
+	require.NoError(t, err)
+	require.NoError(t, catalog.ApplyAttributeSupplement("gpt-6.3-astra", []byte(`{"provider":"openai","attributes":{"responses":{"persistent_reasoning":true,"hosted_clock":true,"video_read":true}}}`)))
+	attrs, found := catalog.LookupAttributes("gpt-6.3-astra", []string{"openai"})
+	require.True(t, found)
+	require.NotNil(t, attrs.Responses)
+	require.Equal(t, valuePointer(true), attrs.Responses.PersistentReasoning)
+	require.Equal(t, valuePointer(false), attrs.Responses.HostedClock)
+	require.Equal(t, valuePointer(true), attrs.Responses.VideoRead)
+
+	filled, fields := FillMissingResponses(
+		&ResponsesCapabilities{HostedClock: valuePointer(false)},
+		&ResponsesCapabilities{PersistentReasoning: valuePointer(true), HostedClock: valuePointer(true), VideoRead: valuePointer(true)},
+	)
+	require.Equal(t, []string{"persistent_reasoning", "video_read"}, fields)
+	require.Equal(t, valuePointer(true), filled.PersistentReasoning)
+	require.Equal(t, valuePointer(false), filled.HostedClock)
+	require.Equal(t, valuePointer(true), filled.VideoRead)
+
+	merged := Merge(
+		Attributes{Responses: filled},
+		Attributes{Responses: &ResponsesCapabilities{VideoRead: valuePointer(false)}},
+	)
+	require.Equal(t, valuePointer(true), merged.Responses.PersistentReasoning)
+	require.Equal(t, valuePointer(false), merged.Responses.HostedClock)
+	require.Equal(t, valuePointer(false), merged.Responses.VideoRead)
+
+	common, different := Common([]Attributes{
+		{Responses: &ResponsesCapabilities{PersistentReasoning: valuePointer(true), HostedClock: valuePointer(false), VideoRead: valuePointer(true)}},
+		{Responses: &ResponsesCapabilities{PersistentReasoning: valuePointer(true)}},
+	})
+	require.True(t, different)
+	require.NotNil(t, common.Responses)
+	require.Equal(t, valuePointer(true), common.Responses.PersistentReasoning)
+	require.Equal(t, valuePointer(false), common.Responses.HostedClock)
+	require.Nil(t, common.Responses.VideoRead)
+
+	unknownCommon, _ := Common([]Attributes{
+		{Responses: &ResponsesCapabilities{VideoRead: valuePointer(true)}},
+		{},
+	})
+	require.Nil(t, unknownCommon.Responses)
 }
 
 // TestCommonOwnsNestedValues aggregates one route and two equal routes before

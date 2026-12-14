@@ -95,7 +95,7 @@
 
 模型属性与协议展示：
 
-- 模型项的 `video_read_protocols` 列出支持[客户端视频读取工具](openai_upstream.md#responses_native_features)的入口，按映射后路线的有效属性解析（尊重 `reference_model` 继承与 `tool_call:false` 覆盖）。前端按当前协议展示，不把工具标为视频文件上传模态。
+- 模型项的 `video_read_protocols` 列出支持[客户端视频读取工具](openai_upstream.md#responses_native_features)的入口，按映射后路线的有效属性 `responses.video_read` 解析（尊重显式 `responses` 覆盖、`reference_model` 继承与 `tool_call:false` 裁剪）。前端按当前协议展示，不把工具标为视频文件上传模态。
 - 模型项携带 `attributes`（有效显示名、长度、模态与能力），`input_modalities` 和 `output_modalities` 保留为兼容字段。未知字段不按价格或名称猜测，仅旧接口缺少 `attributes` 时前端回退历史模态推断；属性读取失败不影响价格展示。
 - `protocols` 取自 `RequestableModel.Protocols`（与 `model_protocols` 同源），普通聊天模型的协议标签过滤 `deepseek_*` 独立工具协议。`native_protocols` 表示承接该模型的每个提供商对该协议都无需转换；只要任一提供商需要转换，就不算原生。
 - 当分组 `allowed_protocols` 与组内可调度 DeepSeek API Key 提供商同时启用某个独立工具协议时，模型广场在该分组下合成独立工具卡片（`deepseek-search`、`deepseek-fetch`、`deepseek-ocr`、`deepseek-tts`、`deepseek-asr`），展示经分组倍率换算的操作单价与协议端点；这些合成标识不注入 `/v1/models` 或分组常规模型列表。
@@ -306,15 +306,15 @@ v2 目录按提供商和完整型号解析服务记录，通过 `canonical_id` �
 
 `modelrules.View.Resolve` 按以下顺序合并单条路线属性（省略字段继承下层，显式 `false` 与空数组保留）：
 
-1. 实际服务的目录数据及本地补充（含 `modalities.output` 图片格式子类型、`default_reasoning_effort` 及 `media` 尺寸模式与参数集合；未识别第三方 OpenAI 兼容中继在无官方服务身份时可匹配裸型号的原厂公共媒体属性，已识别官方服务入口保持各自服务隔离）。
-2. `provider/modelrules` 模型家族缺省补齐（`FillMissingMedia` 仅填充目录缺失的媒体能力字段，不覆盖目录已声明的非空属性）。
+1. 实际服务的目录数据及本地补充（含 `modalities.output` 图片格式子类型、`default_reasoning_effort`、`responses` 原生三态能力及 `media` 尺寸模式与参数集合；未识别第三方 OpenAI 兼容中继在无官方服务身份时可匹配裸型号的原厂公共媒体属性，已识别官方服务入口保持各自服务隔离）。
+2. `provider/modelrules` 模型家族缺省补齐（`FillMissingResponses` 与 `FillMissingMedia` 仅填充目录缺失的原生 Responses 与媒体能力字段，不覆盖目录或补充文件已声明的非空属性）。
 3. 提供商声明的字段。
 4. 分组属性配置的显式覆盖（匹配最终上游模型，支持 `reference_model` 跨协议引用目标模型属性；可限定平台、认证类型、服务模式、站点、入口协议和上游协议，精确优先于通配，同类按配置顺序取首条）。
-5. 协议与认证线路能力裁剪（如 OAuth 图片端点移除 `input_fidelity`，非 OpenAI Images 路线移除 `inpaint` 与 GIF）。
+5. 协议与认证线路能力裁剪（如非原生 Responses 上游路线或外层 `tool_call=false` / `reasoning=false` 将冲突的 `responses` 能力裁为 `false`，OAuth 图片端点移除 `input_fidelity`，非 OpenAI Images 路线移除 `inpaint` 与 GIF，并在预览中保留冲突前配置值）。
 
 解析与快照规则：
 
-- `reasoning` 与 `reasoning_options` 分开保存（选项缺失表示未知，空集合表示无可用控制）；`conditions` 表达 `temperature`、`top_p`、`tool_call` 对 effort 或 thinking 的条件。
+- `reasoning` 与 `reasoning_options` 分开保存（选项缺失表示未知，空集合表示无可用控制）；`responses` 仅包含 `persistent_reasoning`、`hosted_clock`、`video_read` 三项三态布尔能力；`conditions` 表达 `temperature`、`top_p`、`tool_call` 对 effort 或 thinking 的条件，请求未显式传 effort 时优先按 `default_reasoning_effort` 求值。
 - 转换器继续校验编码能力，冲突时预览同时显示配置值与可执行值。`Resolution` 返回字段来源与执行规则供协议适配器使用；属性查询只读内存目录，不发网络请求。
 - 服务身份由平台、认证类型、`provider_mode`、站点及已识别官方地址确定：Bedrock 按出站区域 ID 查 `amazon-bedrock`，Anthropic Vertex 按转换日期 ID 查 `google-vertex-anthropic`，Gemini Vertex 查 `google-vertex`。
 - Kimi 区分国内/国际/PayG/Coding，GLM 区分 `zhipuai`/`zai` 及各自 Coding，MiniMax 区分 `minimax-cn`/`minimax` 及各自 M Plan（`-coding-plan`），自定义中继查完整型号与公共资料。供应商前缀、日期与档位后缀参与匹配，Google 资源路径查询时规范化而出站 ID 保持实际路由。
@@ -338,8 +338,8 @@ v2 目录按提供商和完整型号解析服务记录，通过 `canonical_id` �
 
 ### 平台执行规则
 
-- OpenAI：使用目录 effort 集合；GPT-5.2/5.4 采样参数在 effort 为 `none` 时可用，GPT-6 Chat 工具能力按型号与 effort 设条件，`gpt-6.3-astra` 原生 Responses 路线声明托管时钟、客户端 `video_read` 与持续推理执行规则并随 `tool_call` / `reasoning` 覆盖收窄。Codex OAuth 禁用采样与输出参数但保留输出容量，Spark 当前仅文本输入，GPT-5.6 Sol/Terra/Luna OAuth Compact 在最终型号确定后将 `max` 编码为 `xhigh`。
-- Claude：thinking 预算、开关和档位取自服务条目，温度按 thinking 状态处理，分别表达 adaptive、手动 budget 与 Sonnet 5.5 的 `between_tools`。Bedrock 型号缓存 TTL、tool search 与 adaptive 编码在 `provider/modelrules/bedrock.go`，新增须同步更新清单与报文测试。
+- OpenAI：使用目录 effort 集合；条件参数在请求省略 effort 时优先读取 `default_reasoning_effort`（GPT-5.2/5.4 未配置时回退 `none`），GPT-6 Chat 工具能力按型号与 effort 设条件，`gpt-6.3-astra` 作为 `platform` 默认种子提供 `responses.{persistent_reasoning,hosted_clock,video_read}` 并在非原生 Responses 上游或 `tool_call=false` / `reasoning=false` 时自动裁剪。Codex OAuth 禁用采样与输出参数但保留输出容量，Spark 当前仅文本输入，GPT-5.6 Sol/Terra/Luna OAuth Compact 在最终型号确定后将 `max` 编码为 `xhigh`。
+- Claude：thinking 预算、开关和档位取自服务条目或属性覆盖，温度按 thinking 状态处理；声明 `toggle` 或 `effort` 且不含 `budget_tokens` 的 Claude 型号自动推导为 `adaptive`（`claude-sonnet-5-5` 保持 `adaptive_between_tools`，`reasoning: false` 清空思考模式，未知属性不按前缀臆测）。Bedrock 型号缓存 TTL、tool search 与 adaptive 编码在 `provider/modelrules/bedrock.go`，新增须同步更新清单与报文测试。
 - Grok：Grok 4.7 读取 `xhigh`，Build 0.1 等不可调推理型号显示空集合；Composer reasoning 清理和 4.20 系列 logprobs 规则单独执行。
 - GLM 与 DeepSeek：GLM-5.2/5.3 使用叠加管理员覆盖后的档位集合，兼容别名在最终集合内转换，Messages 编码在读取该能力后执行。DeepSeek 的 `temperature` 与 `top_p` 按 thinking 状态处理。
 - Qoder：路由与能力来自账号模型快照。`provider/qodermodel` 将原始路由和别名索引到同一项，按提供商和快照版本隔离缓存；同一路由键在不同账号上可有不同名称与限制。动态档位不绑定固定厂商身份，全来源缺输入上限时出站报文默认用 200000；转换器仅声明文本与工具能力。

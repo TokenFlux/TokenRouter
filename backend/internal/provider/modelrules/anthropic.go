@@ -17,7 +17,7 @@ func (r *Resolution) applyAnthropicAccess(model string, conditions modelcatalog.
 	if t.ProviderType == "bedrock" {
 		r.Rules = BedrockExecutionRules(model)
 	}
-	if strings.HasPrefix(model, "claude-") || t.ProviderType == "bedrock" || t.ProviderType == "service_account" {
+	if strings.HasPrefix(canonicalClaudeModelName(model), "claude-") || t.ProviderType == "bedrock" || t.ProviderType == "service_account" {
 		conditions["temperature"] = modelcatalog.ParameterCondition{Thinking: new(false)}
 		r.Rules.SignatureMode = "anthropic"
 		if mode := claudeThinkingMode(model, r.Attributes); mode != "" {
@@ -26,18 +26,21 @@ func (r *Resolution) applyAnthropicAccess(model string, conditions modelcatalog.
 	}
 }
 
-// claudeThinkingMode selects a registered Claude thinking encoding from
-// known reasoning controls and the full model name. Unknown reasoning
-// declarations return no encoding; budget controls take precedence over
-// adaptive identity selection.
+// claudeThinkingMode selects a Claude thinking encoding from resolved reasoning
+// controls and the full model name. Wholly unknown reasoning declarations or
+// explicitly disabled reasoning return no encoding; budget controls take
+// precedence over adaptive inference.
 //
 // A budget option with effort choices selects adaptive_or_budget, while a
-// budget option alone selects budget. When budget controls are absent, only
-// registered adaptive identities select an encoding. Vertex date suffixes are
-// removed for that encoding selection after their full identities have
-// already determined catalog metadata.
+// budget option alone selects budget. Without budget controls, special variant
+// encodings such as claude-sonnet-5-5 take precedence, models declaring toggle
+// or effort controls infer adaptive automatically, and known adaptive identities
+// remain covered when only a boolean reasoning flag was supplied.
 func claudeThinkingMode(model string, attrs modelcatalog.Attributes) string {
 	if attrs.Reasoning == nil && attrs.ReasoningOptions == nil {
+		return ""
+	}
+	if attrs.Reasoning != nil && !*attrs.Reasoning {
 		return ""
 	}
 	if attrs.HasReasoningOption("budget_tokens") {
@@ -46,16 +49,31 @@ func claudeThinkingMode(model string, attrs modelcatalog.Attributes) string {
 		}
 		return "budget"
 	}
-	// Vertex date and default identities have already selected separate
-	// metadata. Strip the date marker here to choose their shared message
-	// encoding from the registered family.
-	identity, _, _ := strings.Cut(model, "@")
-	switch identity {
-	case "claude-sonnet-5-5":
+	identity := canonicalClaudeModelName(model)
+	if identity == "claude-sonnet-5-5" {
 		return "adaptive_between_tools"
-	case "claude-opus-4-7", "claude-opus-4-8", "claude-opus-5", "claude-opus-5-5", "claude-sonnet-5", "claude-haiku-5-5":
+	}
+	if attrs.HasReasoningOption("toggle") || attrs.HasReasoningOption("effort") {
+		return "adaptive"
+	}
+	switch identity {
+	case "claude-opus-4-7", "claude-opus-4-8", "claude-opus-5", "claude-opus-5-5", "claude-sonnet-5", "claude-haiku-5-5", "claude-fable-5", "claude-fable-5-1":
 		return "adaptive"
 	default:
 		return ""
 	}
+}
+
+// canonicalClaudeModelName strips Vertex @date markers and Bedrock service or
+// regional routing prefixes after full-identity catalog lookup has completed.
+func canonicalClaudeModelName(model string) string {
+	identity, _, _ := strings.Cut(normalize(model), "@")
+	identity = strings.TrimPrefix(identity, "amazon-bedrock/")
+	for _, prefix := range []string{"us.", "eu.", "apac.", "jp.", "au.", "us-gov.", "global."} {
+		if stripped, found := strings.CutPrefix(identity, prefix); found {
+			identity = stripped
+			break
+		}
+	}
+	return strings.TrimPrefix(identity, "anthropic.")
 }

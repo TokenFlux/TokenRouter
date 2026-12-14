@@ -568,7 +568,8 @@ func (b *messageAttemptBridge) Complete(textflow.AttemptState) {
 		if protocolModel == "" {
 			protocolModel = usageResult.Model
 		}
-		usageResult.ReasoningEffort = gatewaycapture.DefaultEffortForThinkingEnabled(protocolModel)
+		res := gatewaycapture.ExecutionModelResolution(b.c.Request.Context(), b.provider, protocolModel, nil)
+		usageResult.ReasoningEffort = gatewaycapture.DefaultEffortForThinkingEnabledWithResolution(res, protocolModel)
 	}
 
 	clientSessionID := gatewayhttp.ExtractClientSessionID(b.c)

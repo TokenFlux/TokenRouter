@@ -215,7 +215,12 @@ func (s *OpenAIResponsesExecutor) Forward(ctx context.Context, c *gin.Context, p
 	reasoningEffort := requeststate.ResponsesEffort(body, isCodexCLI)
 	// The mapped model guides enabled-thinking display effort after request
 	// transformation; this usage fallback does not add another outgoing reasoning control.
-	reasoningEffort = gatewayprovider.ApplyThinkingEnabledFallback(reasoningEffort, body, reqModel)
+	reasoningEffort = gatewayprovider.ApplyThinkingEnabledFallbackWithResolution(
+		reasoningEffort,
+		body,
+		gatewayprovider.ExecutionModelResolution(ctx, provider, reqModel, s.modelAttributes()),
+		reqModel,
+	)
 	reasoningEffortValue := ""
 	if reasoningEffort != nil {
 		reasoningEffortValue = *reasoningEffort

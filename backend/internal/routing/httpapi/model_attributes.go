@@ -10,6 +10,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/server/adminapi"
 	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
@@ -250,7 +251,8 @@ func (h *ModelAttributeHandler) Defaults(c *gin.Context) {
 }
 
 // Model returns default attributes for a trimmed model query through the
-// catalog lookup callback. Empty model text returns MODEL_REQUIRED; unknown
+// catalog lookup callback, filling registered Responses platform defaults when
+// absent from catalog data. Empty model text returns MODEL_REQUIRED; unknown
 // attributes keep the lookup callback's result and are returned through the
 // success envelope.
 func (h *ModelAttributeHandler) Model(c *gin.Context) {
@@ -259,7 +261,11 @@ func (h *ModelAttributeHandler) Model(c *gin.Context) {
 		httpx.ErrorFrom(c, apperror.BadRequest("MODEL_REQUIRED", "model is required"))
 		return
 	}
-	httpx.Success(c, h.service.Catalog.Lookup(model))
+	attrs := h.service.Catalog.Lookup(model)
+	if fallback := modelrules.ResponsesForModel("", model); fallback != nil {
+		attrs.Responses, _ = modelcatalog.FillMissingResponses(attrs.Responses, fallback)
+	}
+	httpx.Success(c, attrs)
 }
 
 // Models returns catalog model identities using the prepared index when

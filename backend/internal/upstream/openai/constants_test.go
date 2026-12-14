@@ -61,18 +61,24 @@ func TestGPT6CodexInstructions(t *testing.T) {
 	}{
 		{"gpt-6", instructionsGPT6Astra},
 		{"gpt-6-astra", instructionsGPT6Astra},
+		{"gpt-6.2-astra", instructionsGPT6Astra},
+		{"gpt-6.3-astra", instructionsGPT6Astra},
+		{"openai/gpt-6.3-astra-high", instructionsGPT6Astra},
 		{" OpenAI/GPT-6-ASTRA-2026-09-01 ", instructionsGPT6Astra},
 		{"gpt-6.1-sol", instructionsGPT61Sol},
+		{"gpt-6.2-sol", instructionsGPT61Sol},
 		{"openai/gpt-6.1-sol-high", instructionsGPT61Sol},
 		{"openai/gpt-6.1_sol-openai-compact", instructionsGPT61Sol},
 		{"gpt-6-astral", instructionsGPT55},
 		{"gpt-6-sol", instructionsGPT55},
 		{"gpt-6.1-terra", instructionsGPT61Terra},
+		{"gpt-6.3-terra", instructionsGPT61Terra},
 		{" OpenAI/GPT-6.1-TERRA-HIGH ", instructionsGPT61Terra},
 		{"gpt-6.1-terra-minimal", instructionsGPT61Terra},
 		{"gpt-6.1-terra-openai-compact", instructionsGPT61Terra},
 		{"gpt-6.1-terra-preview", instructionsGPT55},
 		{"gpt-6.1-sol-preview", instructionsGPT55},
+		{"gpt-6.8-luna", instructionsGPT55},
 	}
 	for _, tc := range cases {
 		t.Run(tc.model, func(t *testing.T) {
@@ -94,5 +100,30 @@ func TestGPT6CodexInstructions(t *testing.T) {
 				t.Fatal("OAuth transform changed explicit instructions")
 			}
 		})
+	}
+}
+
+// TestIsOpenAICodexModelIncludesGPT6MinorVariants checks GPT-6 minor releases
+// against malformed suffixes and unrelated model families. Valid GPT-6.x names
+// must classify as Codex models without matching gpt-60 or non-GPT-6 prefixes.
+func TestIsOpenAICodexModelIncludesGPT6MinorVariants(t *testing.T) {
+	for _, model := range []string{
+		"gpt-6",
+		"gpt-6-astra",
+		"gpt-6.1-sol",
+		"gpt-6.2-astra",
+		"gpt-6.2-sol",
+		"gpt-6.3-astra",
+		"gpt-6.3-terra",
+		"gpt-6.8-luna",
+	} {
+		if !IsOpenAICodexModel(model) {
+			t.Fatalf("expected IsOpenAICodexModel(%q) to be true", model)
+		}
+	}
+	for _, model := range []string{"gpt-60", "gpt-6.", "gpt-6.x-astra", "gpt-4o"} {
+		if IsOpenAICodexModel(model) {
+			t.Fatalf("expected IsOpenAICodexModel(%q) to be false", model)
+		}
 	}
 }

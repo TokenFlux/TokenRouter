@@ -927,12 +927,14 @@ function routeTags(route: ResolvedAttributes) {
 }
 
 // attributeFieldLabel translates an attribute source field using its matching field namespace.
-// Media fields use the media labels, and unknown fields remain visible under their raw property
-// name.
+// Media and Responses fields use their respective namespaces, and unknown fields remain visible
+// under their raw property name.
 function attributeFieldLabel(field: string) {
   const key = field.startsWith('media.')
     ? `admin.modelAttributes.mediaFields.${field.slice(6)}`
-    : `admin.modelAttributes.fields.${field}`
+    : field.startsWith('responses.')
+      ? `admin.modelAttributes.responsesFields.${field.slice(10)}`
+      : `admin.modelAttributes.fields.${field}`
   return te(key) ? t(key) : field
 }
 

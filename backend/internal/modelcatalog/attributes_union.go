@@ -62,6 +62,7 @@ func Union(values []Attributes) Presentation {
 		attrs.InputModalities = unionModalities(attrs.InputModalities, value.InputModalities)
 		attrs.OutputModalities = unionModalities(attrs.OutputModalities, value.OutputModalities)
 		attrs.ReasoningOptions = unionReasoning(attrs.ReasoningOptions, value.ReasoningOptions)
+		attrs.Responses = unionResponses(attrs.Responses, value.Responses)
 		attrs.Media = unionMedia(attrs.Media, value.Media)
 	}
 	result.Attributes = attrs.Clone()
@@ -160,6 +161,32 @@ func unionReasoning(a, b *[]ReasoningOption) *[]ReasoningOption {
 		} else if !slices.ContainsFunc(result, func(prior ReasoningOption) bool { return reflect.DeepEqual(prior, option) }) {
 			result = append(result, option)
 		}
+	}
+	return &result
+}
+
+// unionResponses summarizes native Responses capability evidence across routes,
+// treating missing declarations as unknown fields so a lone false route does
+// not imply universal rejection while positive support wins.
+func unionResponses(a, b *ResponsesCapabilities) *ResponsesCapabilities {
+	if a == nil && b == nil {
+		return nil
+	}
+	// Missing Responses metadata contributes unknown boolean evidence on that
+	// route rather than explicit rejection.
+	if a == nil {
+		a = &ResponsesCapabilities{}
+	}
+	if b == nil {
+		b = &ResponsesCapabilities{}
+	}
+	result := ResponsesCapabilities{
+		PersistentReasoning: unionBool(a.PersistentReasoning, b.PersistentReasoning),
+		HostedClock:         unionBool(a.HostedClock, b.HostedClock),
+		VideoRead:           unionBool(a.VideoRead, b.VideoRead),
+	}
+	if result == (ResponsesCapabilities{}) {
+		return nil
 	}
 	return &result
 }

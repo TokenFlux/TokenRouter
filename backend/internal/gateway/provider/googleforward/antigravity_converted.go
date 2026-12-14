@@ -409,7 +409,7 @@ func (s *Antigravity) ForwardConverted(
 		}
 	}
 
-	reasoningEffort := extractConvertedGeminiEffort(source, dialect.StripEffort, info.Effort, body, mappedModel, originalModel)
+	reasoningEffort := extractConvertedGeminiEffort(source, dialect.StripEffort, info.Effort, body, mappedModel, originalModel, targetProvider.Capabilities)
 	imageInputSize := s.extractImageInputSize(geminiBody)
 	imageSize := media.NormalizeImageSizeTier(imageInputSize)
 	imageCount := max(c.imageCount(originalModel, mappedModel), result.ObservedImages)

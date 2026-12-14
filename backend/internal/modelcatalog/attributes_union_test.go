@@ -13,9 +13,9 @@ import (
 // distinct from a universally unsupported capability.
 func TestUnionAvailableRange(t *testing.T) {
 	values := []Attributes{
-		{InputModalities: valuePointer([]string{"text"}), OutputModalities: valuePointer([]string{"text"}), Context: valuePointer(100), ToolCall: valuePointer(false), Temperature: valuePointer(false), Media: &MediaCapabilities{ImageSizes: []string{}, InputFidelity: valuePointer(false)}},
-		{InputModalities: valuePointer([]string{"text", "image"}), OutputModalities: valuePointer([]string{"image"}), Context: valuePointer(200), ToolCall: valuePointer(true), Attachment: valuePointer(false), Media: &MediaCapabilities{ImageSizes: []string{"1K", "2K"}, MaxOutputCount: valuePointer(4)}},
-		{OutputModalities: valuePointer([]string{}), Temperature: valuePointer(false)},
+		{InputModalities: valuePointer([]string{"text"}), OutputModalities: valuePointer([]string{"text"}), Context: valuePointer(100), ToolCall: valuePointer(false), Temperature: valuePointer(false), Responses: &ResponsesCapabilities{PersistentReasoning: valuePointer(false), HostedClock: valuePointer(false), VideoRead: valuePointer(false)}, Media: &MediaCapabilities{ImageSizes: []string{}, InputFidelity: valuePointer(false)}},
+		{InputModalities: valuePointer([]string{"text", "image"}), OutputModalities: valuePointer([]string{"image"}), Context: valuePointer(200), ToolCall: valuePointer(true), Attachment: valuePointer(false), Responses: &ResponsesCapabilities{PersistentReasoning: valuePointer(true), HostedClock: valuePointer(false), VideoRead: valuePointer(false)}, Media: &MediaCapabilities{ImageSizes: []string{"1K", "2K"}, MaxOutputCount: valuePointer(4)}},
+		{OutputModalities: valuePointer([]string{}), Temperature: valuePointer(false), Responses: &ResponsesCapabilities{VideoRead: valuePointer(false)}},
 	}
 	got := Union(values)
 	require.Equal(t, []string{"text", "image"}, *got.InputModalities)
@@ -24,6 +24,10 @@ func TestUnionAvailableRange(t *testing.T) {
 	require.True(t, *got.ToolCall)
 	require.Nil(t, got.Attachment)
 	require.Nil(t, got.Temperature)
+	require.NotNil(t, got.Responses)
+	require.Equal(t, valuePointer(true), got.Responses.PersistentReasoning)
+	require.Nil(t, got.Responses.HostedClock)
+	require.Equal(t, valuePointer(false), got.Responses.VideoRead)
 	require.Nil(t, got.Media.InputFidelity)
 	require.Equal(t, []string{"1K", "2K"}, got.Media.ImageSizes)
 	require.Equal(t, 4, *got.Media.MaxOutputCount)

@@ -81,6 +81,16 @@ type CustomImageSizeCapabilities struct {
 	MaxAspectRatio float64 `json:"max_aspect_ratio,omitempty"` // maximum major-to-minor edge ratio
 }
 
+// ResponsesCapabilities declares optional native OpenAI Responses runtime
+// features supported by a model route.
+type ResponsesCapabilities struct {
+	// PersistentReasoning, HostedClock, and VideoRead inherit when nil, while
+	// explicit true and false values override lower-priority layers during Merge.
+	PersistentReasoning *bool `json:"persistent_reasoning,omitempty"` // Responses persistent reasoning support
+	HostedClock         *bool `json:"hosted_clock,omitempty"`         // hosted Responses clock tool support
+	VideoRead           *bool `json:"video_read,omitempty"`           // client Responses video_read tool support
+}
+
 // MediaCapabilities contains media operations and parameters implemented by
 // the adapters.
 type MediaCapabilities struct {
@@ -543,6 +553,30 @@ func commonConditions(a, b *ParameterConditions) (*ParameterConditions, []string
 		return nil, nil
 	}
 	return &result, unavailable
+}
+
+// commonResponses combines native Responses capability flags across routes,
+// treating absent declarations as unknown fields so explicit false rejections
+// survive while wholly unknown intersections return nil.
+func commonResponses(a, b *ResponsesCapabilities) *ResponsesCapabilities {
+	if a == nil && b == nil {
+		return nil
+	}
+	if a == nil {
+		a = &ResponsesCapabilities{}
+	}
+	if b == nil {
+		b = &ResponsesCapabilities{}
+	}
+	result := ResponsesCapabilities{
+		PersistentReasoning: commonBool(a.PersistentReasoning, b.PersistentReasoning),
+		HostedClock:         commonBool(a.HostedClock, b.HostedClock),
+		VideoRead:           commonBool(a.VideoRead, b.VideoRead),
+	}
+	if result == (ResponsesCapabilities{}) {
+		return nil
+	}
+	return &result
 }
 
 // commonMedia combines known media choices and limits through the same

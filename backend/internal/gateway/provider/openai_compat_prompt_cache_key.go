@@ -35,12 +35,33 @@ import (
 const compatPromptCacheKeyPrefix = "compat_cc_"
 
 // ShouldAutoInjectPromptCacheKeyForCompat recognizes automatic-key model
-// identities after trimming and case folding. Exact gpt-6-astra, gpt-5
-// prefixes, and names containing codex qualify; other GPT-6 spellings and
-// vendor-prefixed Astra names do not.
+// identities after trimming and case folding. Bare GPT-5 and GPT-6/GPT-6.x
+// family identifiers and names containing codex qualify; vendor-prefixed relay
+// spellings and underscore aliases do not.
 func ShouldAutoInjectPromptCacheKeyForCompat(model string) bool {
 	trimmed := strings.TrimSpace(strings.ToLower(model))
-	return trimmed == "gpt-6-astra" || strings.HasPrefix(trimmed, "gpt-5") || strings.Contains(trimmed, "codex")
+	return isGPT6CompatModel(trimmed) || strings.HasPrefix(trimmed, "gpt-5") || strings.Contains(trimmed, "codex")
+}
+
+// isGPT6CompatModel reports whether a lowercase, unprefixed model name belongs
+// to the GPT-6 or GPT-6.<minor> family without matching numeric lookalikes such
+// as "gpt-60".
+func isGPT6CompatModel(model string) bool {
+	if model == "gpt-6" || strings.HasPrefix(model, "gpt-6-") {
+		return model != "gpt-6-"
+	}
+	afterDot, ok := strings.CutPrefix(model, "gpt-6.")
+	if !ok || afterDot == "" {
+		return false
+	}
+	digits := 0
+	for digits < len(afterDot) && afterDot[digits] >= '0' && afterDot[digits] <= '9' {
+		digits++
+	}
+	if digits == 0 {
+		return false
+	}
+	return digits == len(afterDot) || (afterDot[digits] == '-' && digits+1 < len(afterDot))
 }
 
 // DeriveCompatPromptCacheKey hashes opening Chat content and selected request

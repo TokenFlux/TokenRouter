@@ -25,6 +25,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/gemini"
@@ -306,7 +307,7 @@ func (s *Gemini) ForwardConverted(
 			}
 			upstreamHeaders = resp.Header.Clone()
 
-			reasoningEffort = extractConvertedGeminiEffort(source, dialect.StripEffort, exchange.Info().Effort, body, mappedModel, originalModel)
+			reasoningEffort = extractConvertedGeminiEffort(source, dialect.StripEffort, exchange.Info().Effort, body, mappedModel, originalModel, targetProvider.Capabilities)
 
 			if resp.StatusCode >= http.StatusBadRequest {
 				return nil, s.handleConvertedHTTPFailure(respCtx, c, targetProvider, source, originalModel, mappedModel, requestID, resp)
@@ -684,14 +685,19 @@ func extractConvertedGeminiEffort(
 	preStripEffort string,
 	body []byte,
 	mappedModel, originalModel string,
+	res ...*modelrules.Resolution,
 ) *string {
+	var resolved *modelrules.Resolution
+	if len(res) > 0 {
+		resolved = res[0]
+	}
 	switch source {
 	case protocol.ProtocolOpenAIResponses:
 		eff := forward.ExtractEffort(body, false, capability.NormalizeRecordedOpenAIEffortForModel, mappedModel, originalModel)
-		return gatewayprovider.ApplyThinkingEnabledFallback(eff, body, mappedModel)
+		return gatewayprovider.ApplyThinkingEnabledFallbackWithResolution(eff, body, resolved, mappedModel)
 	case protocol.ProtocolOpenAIChatCompletions:
 		eff := forward.ExtractEffort(body, true, capability.NormalizeRecordedOpenAIEffortForModel, mappedModel, originalModel)
-		return gatewayprovider.ApplyThinkingEnabledFallback(eff, body, mappedModel)
+		return gatewayprovider.ApplyThinkingEnabledFallbackWithResolution(eff, body, resolved, mappedModel)
 	default:
 		if stripEffort && preStripEffort != "" {
 			return protocol.NormalizeClaudeOutputEffort(preStripEffort)

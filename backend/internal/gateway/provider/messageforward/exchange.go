@@ -28,7 +28,7 @@ import (
 // exchangeOptions binds one provider exchange to Messages builders, transport,
 // diagnostics, and retry settings. Callback readers borrow target and attempt
 // state during execution; replace receives request bodies selected by recovery.
-func (r *Runtime) exchangeOptions(output HTTPBoundary, state *AttemptState, target *gatewayadapter.ExecutionProvider, token, tokenType, model string, stream, mimic bool, proxy string, profile *tlsfingerprint.Profile, replace func([]byte) error) anthropic.ExchangeOptions {
+func (r *Runtime) exchangeOptions(reqCtx context.Context, output HTTPBoundary, state *AttemptState, target *gatewayadapter.ExecutionProvider, token, tokenType, model string, stream, mimic bool, proxy string, profile *tlsfingerprint.Profile, replace func([]byte) error) anthropic.ExchangeOptions {
 	options := anthropic.ExchangeOptions{
 		ProviderID: target.Record.ID, ProviderName: target.Record.Name, Platform: target.Record.Platform,
 		Stream: stream, MaxAttempts: maxRetryAttempts, MaxElapsed: maxRetryElapsed,
@@ -56,9 +56,11 @@ func (r *Runtime) exchangeOptions(output HTTPBoundary, state *AttemptState, targ
 	}
 	options.BudgetEnabled = func(ctx context.Context) bool { return r.dependencies.Settings.IsBudgetRectifierEnabled(ctx) }
 	options.ShouldRetry = func(status int) bool { return forward.ShouldRetry(target.View().IsOAuth(), status) }
-	options.FilterThinking = func(body []byte) []byte { return gatewayadapter.FilterThinkingBlocksForRetry(body, model) }
+	options.FilterThinking = func(body []byte) []byte {
+		return gatewayadapter.FilterThinkingBlocksForRetryWithResolution(body, r.resolveMessagesResolution(reqCtx, target, model), model)
+	}
 	options.RectifyThinking = func(body, errBody []byte) ([]byte, bool, func()) {
-		repaired, removed := gatewayadapter.FilterThinkingBlocksForRetryFromError(body, errBody, model)
+		repaired, removed := gatewayadapter.FilterThinkingBlocksForRetryFromErrorWithResolution(body, errBody, r.resolveMessagesResolution(reqCtx, target, model), model)
 		if bytes.Equal(repaired, body) {
 			return body, false, nil
 		}
@@ -74,7 +76,9 @@ func (r *Runtime) exchangeOptions(output HTTPBoundary, state *AttemptState, targ
 		}
 		return repaired, true, commit
 	}
-	options.FilterTools = func(body []byte) []byte { return gatewayadapter.FilterSignatureSensitiveBlocksForRetry(body, model) }
+	options.FilterTools = func(body []byte) []byte {
+		return gatewayadapter.FilterSignatureSensitiveBlocksForRetryWithResolution(body, r.resolveMessagesResolution(reqCtx, target, model), model)
+	}
 	options.Observe = func(notice anthropic.ExchangeNotice) {
 		output.Observe(forward.Notice{
 			Platform: notice.Platform, ProviderID: notice.ProviderID, ProviderName: notice.ProviderName,
@@ -99,8 +103,8 @@ func (r *Runtime) exchangeOptions(output HTTPBoundary, state *AttemptState, targ
 // building and retains shared exchange settings. Parsed inputs synchronize body
 // replacement into Parsed and input.Body, which stay mutable through the
 // exchange.
-func (r *Runtime) passthroughExchange(output HTTPBoundary, state *AttemptState, target *gatewayadapter.ExecutionProvider, token, proxy string, input *forward.APIKeyInput) anthropic.ExchangeOptions {
-	options := r.exchangeOptions(output, state, target, token, "apikey", input.RequestModel, input.RequestStream, false, proxy, nil, func(body []byte) error {
+func (r *Runtime) passthroughExchange(reqCtx context.Context, output HTTPBoundary, state *AttemptState, target *gatewayadapter.ExecutionProvider, token, proxy string, input *forward.APIKeyInput) anthropic.ExchangeOptions {
+	options := r.exchangeOptions(reqCtx, output, state, target, token, "apikey", input.RequestModel, input.RequestStream, false, proxy, nil, func(body []byte) error {
 		if input.Parsed != nil {
 			if err := input.Parsed.ReplaceBody(body); err != nil {
 				return err
@@ -137,7 +141,7 @@ func (r *Runtime) passthroughExchange(output HTTPBoundary, state *AttemptState, 
 // signature recovery. API key targets require both rectifier switches and may
 // use configured patterns; other targets use the standard signature switch.
 func (r *Runtime) shouldRectify(ctx context.Context, target *gatewayadapter.ExecutionProvider, body []byte, model string) bool {
-	if !modelidentity.ShouldRectifyThinkingSignatureError(model) {
+	if !modelidentity.ShouldRectifyThinkingSignatureErrorForResolution(r.resolveMessagesResolution(ctx, target, model), model) {
 		return false
 	}
 	if target.Record.Type == capability.ProviderTypeAPIKey {

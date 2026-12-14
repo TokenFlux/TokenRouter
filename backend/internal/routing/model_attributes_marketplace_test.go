@@ -91,10 +91,10 @@ func TestResolveMarketplaceGroupsBatchAndProtocolUnions(t *testing.T) {
 }
 
 // TestResolveMarketplaceGroupsVideoReadProtocolsHonorsOverrides checks client
-// video_read protocol advertisement across profile reference models and
-// explicit tool_call disabling overrides.
+// video_read protocol advertisement across profile reference models, explicit
+// responses.video_read overrides, and outer tool_call disabling rules.
 func TestResolveMarketplaceGroupsVideoReadProtocolsHonorsOverrides(t *testing.T) {
-	no := false
+	yes, no := true, false
 	repo := &attributeRepoFixture{groups: map[int64]*ModelAttributeConfig{
 		1: {
 			Status: StatusActive,
@@ -106,6 +106,18 @@ func TestResolveMarketplaceGroupsVideoReadProtocolsHonorsOverrides(t *testing.T)
 			Status: StatusActive,
 			Rules: []ModelAttributeRule{
 				{Models: []string{"gpt-6.3-astra"}, Attributes: modelcatalog.Attributes{ToolCall: &no}},
+			},
+		},
+		3: {
+			Status: StatusActive,
+			Rules: []ModelAttributeRule{
+				{Models: []string{"custom-video-model"}, Attributes: modelcatalog.Attributes{Responses: &modelcatalog.ResponsesCapabilities{VideoRead: &yes}}},
+			},
+		},
+		4: {
+			Status: StatusActive,
+			Rules: []ModelAttributeRule{
+				{Models: []string{"gpt-6.3-astra"}, Attributes: modelcatalog.Attributes{Responses: &modelcatalog.ResponsesCapabilities{VideoRead: &no}}},
 			},
 		},
 	}}
@@ -125,6 +137,19 @@ func TestResolveMarketplaceGroupsVideoReadProtocolsHonorsOverrides(t *testing.T)
 				{Platform: "openai", ProviderType: "apikey", Model: "gpt-6.3-astra", ClientProtocol: "openai_responses", UpstreamProtocol: "openai_responses"},
 			},
 		}},
+		3: {{
+			ID: "custom-video-model",
+			AttributeTargets: []modelrules.Target{
+				{Platform: "openai", ProviderType: "apikey", Model: "custom-video-model", BaseURL: "https://relay.example/v1", ClientProtocol: "openai_responses", UpstreamProtocol: "openai_responses"},
+				{Platform: "openai", ProviderType: "apikey", Model: "custom-video-model", BaseURL: "https://relay.example/v1", ClientProtocol: "openai_chat_completions", UpstreamProtocol: "openai_chat_completions"},
+			},
+		}},
+		4: {{
+			ID: "gpt-6.3-astra",
+			AttributeTargets: []modelrules.Target{
+				{Platform: "openai", ProviderType: "apikey", Model: "gpt-6.3-astra", ClientProtocol: "openai_responses", UpstreamProtocol: "openai_responses"},
+			},
+		}},
 	}
 	resolved, err := service.ResolveMarketplaceGroups(context.Background(), groups)
 	require.NoError(t, err)
@@ -134,4 +159,10 @@ func TestResolveMarketplaceGroupsVideoReadProtocolsHonorsOverrides(t *testing.T)
 		resolved[1]["astra-alias"].VideoReadProtocols,
 	)
 	require.Empty(t, resolved[2]["gpt-6.3-astra"].VideoReadProtocols)
+	require.Equal(
+		t,
+		[]capability.ProtocolID{capability.ProtocolOpenAIResponses},
+		resolved[3]["custom-video-model"].VideoReadProtocols,
+	)
+	require.Empty(t, resolved[4]["gpt-6.3-astra"].VideoReadProtocols)
 }

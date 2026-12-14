@@ -6,22 +6,22 @@ import (
 )
 
 // attributes_clone.go copies nested model attributes and applies populated
-// media patch fields.
+// Responses and media patch fields.
 // Request attributes contain nested slices and pointers that consumers may
 // change after resolving a route. Copying each populated value keeps those
 // changes separate from the catalog and from other requests, including empty
 // lists that record an administrator's cleared capability.
 //
-// Media patches distinguish leaving a field unset from replacing it with an
-// empty list. Their intermediate result can borrow values from either input,
-// and Merge detaches those values before exposing its result. Source tracking
-// uses populated field names so an explicit clear receives the patch's source
-// label just as a populated list does.
+// Responses and media patches distinguish leaving a field unset from replacing
+// it with an explicit boolean or empty list. Their intermediate results can
+// borrow values from either input, and Merge detaches those values before
+// exposing its result. Source tracking uses populated field names so an
+// explicit clear receives the patch's source label just as a positive choice does.
 
 // Clone returns independently mutable attributes, including nested conditions,
-// media options, reasoning choices, and string translations. Nil values and
-// populated empty slices retain their distinct meanings for inheritance and
-// explicit administrator overrides.
+// Responses flags, media options, reasoning choices, and string translations.
+// Nil values and populated empty slices retain their distinct meanings for
+// inheritance and explicit administrator overrides.
 func (a Attributes) Clone() Attributes {
 	a.DisplayName = clonePointer(a.DisplayName)
 	a.Context = clonePointer(a.Context)
@@ -70,6 +70,13 @@ func (a Attributes) Clone() Attributes {
 		}
 		a.Conditions = &conditions
 	}
+	if a.Responses != nil {
+		responses := *a.Responses
+		responses.PersistentReasoning = clonePointer(responses.PersistentReasoning)
+		responses.HostedClock = clonePointer(responses.HostedClock)
+		responses.VideoRead = clonePointer(responses.VideoRead)
+		a.Responses = &responses
+	}
 	if a.Media != nil {
 		media := *a.Media
 		media.VideoOperations = slices.Clone(media.VideoOperations)
@@ -106,6 +113,57 @@ func clonePointer[T any](value *T) *T {
 		return nil
 	}
 	return valuePointer(*value)
+}
+
+// mergeResponses overlays populated native Responses capability flags from
+// patch onto base while keeping nil patch fields inherited from base.
+// Nil inputs return the other pointer directly until Merge clones the result.
+func mergeResponses(base, patch *ResponsesCapabilities) *ResponsesCapabilities {
+	if patch == nil {
+		return base
+	}
+	if base == nil {
+		return patch
+	}
+	result := *base
+	if patch.PersistentReasoning != nil {
+		result.PersistentReasoning = patch.PersistentReasoning
+	}
+	if patch.HostedClock != nil {
+		result.HostedClock = patch.HostedClock
+	}
+	if patch.VideoRead != nil {
+		result.VideoRead = patch.VideoRead
+	}
+	return &result
+}
+
+// FillMissingResponses copies only unset Responses capability flags from
+// fallback into base and returns detached capabilities together with the JSON
+// names of fields newly populated from fallback. Explicit false booleans on
+// base remain authoritative and block fallback values.
+func FillMissingResponses(base, fallback *ResponsesCapabilities) (*ResponsesCapabilities, []string) {
+	if fallback == nil {
+		if base == nil {
+			return nil, nil
+		}
+		cloned := (Attributes{Responses: base}).Clone()
+		return cloned.Responses, nil
+	}
+	known := map[string]struct{}{}
+	if base != nil {
+		for _, field := range base.FieldNames() {
+			known[field] = struct{}{}
+		}
+	}
+	var filled []string
+	for _, field := range fallback.FieldNames() {
+		if _, exists := known[field]; !exists {
+			filled = append(filled, field)
+		}
+	}
+	merged := Merge(Attributes{Responses: fallback}, Attributes{Responses: base})
+	return merged.Responses, filled
 }
 
 // mergeMedia applies populated media fields, keeping inherited fields from
@@ -306,8 +364,27 @@ func (a Attributes) FieldNames() []string {
 	if a.Conditions != nil {
 		names = append(names, "conditions")
 	}
+	if a.Responses != nil {
+		names = append(names, "responses")
+	}
 	if a.Media != nil {
 		names = append(names, "media")
+	}
+	return names
+}
+
+// FieldNames returns populated native Responses capability JSON names for
+// per-field source tracking while leaving nil pointers inherited.
+func (r ResponsesCapabilities) FieldNames() []string {
+	var names []string
+	if r.PersistentReasoning != nil {
+		names = append(names, "persistent_reasoning")
+	}
+	if r.HostedClock != nil {
+		names = append(names, "hosted_clock")
+	}
+	if r.VideoRead != nil {
+		names = append(names, "video_read")
 	}
 	return names
 }

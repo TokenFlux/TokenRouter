@@ -99,6 +99,7 @@ const IMAGE_INPUT_PATTERNS = [
   /gpt-4o/,
   /gpt-4\.1/,
   /gpt-5/,
+  /gpt-6(?:$|[.-])/,
   /o3/,
   /o4/,
   /qwen-vl/,

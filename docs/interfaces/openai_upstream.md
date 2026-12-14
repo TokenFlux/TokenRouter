@@ -83,7 +83,7 @@ Messages 转 OpenAI 的提示缓存摘要按提供商与 API Key 隔离命名空
 - 提供商统一使用 `credentials.upstream_protocols` 声明原生能力，完整矩阵见[统一协议能力](protocol_capabilities.md#account_native_protocols)。API Key 可分别勾选 Responses、Chat、Embeddings、Images 生成/编辑、Responses WS、Compact 和 Alpha Search；OAuth 随 PAT/Agent Identity 收窄，不开放 Messages、Chat 和原生 Images。
 - 分组通过 `allowed_protocols` 控制客户端入口（新建分组默认开放 Messages、Responses、Chat），通过 `protocol_fallbacks` 指定单步转换目标；提供商具备原协议时直接转发。
 - `extra.openai_responses_continuation_supported` 与压缩开关独立管理，不计入文本协议集合，创建、更新、复制和批量编辑不会自动探测协议。OpenAI API Key 默认关闭该开关，仅显式设为 `true` 时允许原生 HTTP `/v1/responses`、`/v1/responses/compact` 与 `/v1/responses/input_tokens` 携带 `previous_response_id`（OpenCode 原生 `openai_responses` 仅在显式设为 `false` 时拒绝，OpenAI OAuth HTTP 固定不支持）；未开启或不支持的绑定提供商直接返回 HTTP `400 invalid_request_error`（`CONTINUATION_UNSUPPORTED`），不切往其他凭据。
-- Chat 函数工具限制：Chat 请求携带普通 `function` 或旧式 `functions` 工具时，模型映射后跳过 `gpt-6.2-astra` 和 `gpt-6.2-sol` 的原厂 Chat 路线（同名中转支持时仍可选中；纯文本或仅含 `custom` 工具仍可走原厂 Chat）。跳过原厂不会隐式触发对该候选的协议转换；因工具不兼容耗尽候选时返回 `400 invalid_request_error`，提示改用 `/v1/responses`。
+- Chat 函数工具限制：Chat 请求携带普通 `function` 或旧式 `functions` 工具时，按模型映射后的 `openai_chat_completions` 路线解析 `tool_call` 属性（结合请求或默认推理 effort 求值）：显式解析为 `false` 的路线以及未配置正向覆盖的原厂 `gpt-6.2-astra` / `gpt-6.2-sol` Chat 路线均跳过（同名自定义中转及显式 `tool_call: true` 覆盖照常可选；纯文本或仅含 `custom` 工具仍可走原厂 Chat）。跳过原厂不会隐式触发对该候选的协议转换；因工具不兼容耗尽候选时返回 `400 invalid_request_error`，提示改用 `/v1/responses`。
 
 ### 报文、流生命周期与 usage 兼容
 
@@ -110,7 +110,7 @@ HTTP Responses（标准流与透传流）额外兼容以下第三方事件形态
 
 1. 入口按实际输入检查权限、文件来源和工具要求。缺少 `input` 或值为 `null` 时，OAuth 兼容的数组型 `prompt` 与 `input` 受同样约束。非空值（包括 `[]`）优先，模板对象不按历史数组解析。
 2. 管理员分组字段 `openai_persistent_enabled` 默认开启，更新省略时保持原值。禁用后拒绝当前选择持续推理的请求（HTTP 403，WS 1008），已有连接在后续轮次重新鉴权。固定档位上限和映射单独生效。
-3. 原生 HTTP、WS 和保留 Responses 语义的 WS 转 HTTP 桥按提供商映射后的型号及合并后的路由属性（含 `reference_model` 与管理员覆盖）复核：音频检查输入模态，持续推理、托管时钟与客户端视频工具按解析后的执行规则与 `reasoning` / `tool_call` 状态判定。OpenAI 原厂默认仅在 `gpt-6.3-astra` 原生 Responses 路线上启用持续推理、托管时钟与客户端视频工具；自定义中转尊重明确的负面模态、推理与工具限制，未知能力交由中转决定。OAuth Lite 跳过托管时钟和视频工具，Codex 命名空间仍按 Lite 处理。仅因能力不匹配耗尽候选时返回 `400 MODEL_CAPABILITY_UNSUPPORTED`，已绑定的 WS 在不兼容轮次以 `1008` 关闭。
+3. 原生 HTTP、WS 和保留 Responses 语义的 WS 转 HTTP 桥按提供商映射后的型号及合并后的路由属性（含 `supplement_file`、`reference_model` 与管理员覆盖）复核：音频检查输入模态，持续推理、托管时钟与客户端视频工具统一读取合并后的 `attributes.responses`（`persistent_reasoning`、`hosted_clock`、`video_read`，受非原生 Responses 协议与外层 `reasoning=false` / `tool_call=false` 自动裁剪）。OpenAI 平台规则为 `gpt-6.3-astra` 提供这三项默认种子，其余原厂型号默认不支持但可通过补充文件或属性档案按需开启；自定义中转尊重显式 `false` 拒绝与外层模态/推理/工具限制，未声明时交由中转决定（模型广场 `video_read_protocols` 仅展示显式或引用声明为 `true` 的路线）。OAuth Lite 跳过托管时钟和视频工具，Codex 命名空间仍按 Lite 处理。仅因能力不匹配耗尽候选时返回 `400 MODEL_CAPABILITY_UNSUPPORTED`，已绑定的 WS 在不兼容轮次以 `1008` 关闭。
 4. 同一 WS 连接内，增量续接通过 `previous_response_id` 继承对应已完成响应的推理更新。当前轮的明确更新优先于继承值，固定在请求根部的初始档位不覆盖先前更新。重新鉴权、选路和用量记录使用同一选择。HTTP 桥和连接池对缺少调用上下文的工具结果按各自续接规则提前确认父响应。独立请求不继承其他分支的设置。桥接历史与所选分支的推理更新冲突时要求客户端重放完整输入。
 5. 音视频 `file_id`、外部音频 URL、服务端视频读取和上述新能力的 `background:true` 在本地拒绝。图片及普通文档沿用各自规则。
 6. 重放保留时间条目、时钟与视频调用的原始关联 ID、帧和压缩信息。到期的 `response.incomplete` 保留 `reasoning_deadline_exceeded` 与已报告用量，费用口径见[对话费用保护](../domains/routing_and_billing.md#chat_cost_guard)。
@@ -146,7 +146,7 @@ API Key 提供商设置 `extra.images_url_to_b64_json=true`（默认关闭）后
 
 ### 创作台与 OAuth 主控模型
 
-- 创作台请求：`generate` 走 `/v1/images/generations`（JSON），`edit` / `inpaint` 走 `/v1/images/edits`（multipart，inpaint mask 须为同尺寸且不超过 4 MiB 的 PNG）。默认 PNG、`n=1`（GPT Image 2.6 支持 GIF）；仅 DALL-E 附带 `response_format=b64_json`。
+- 创作台请求：`generate` 走 `/v1/images/generations`（JSON），`edit` / `inpaint` 走 `/v1/images/edits`（multipart，inpaint mask 须为同尺寸且不超过 4 MiB 的 PNG）。出站 `size` 在非 `auto` 且非显式像素宽高时优先按已解析 `media.image_size_mode`（`custom_dimensions`、`pixel_presets`、`resolution_and_aspect`）换算，缺少媒体属性时再回退型号前缀规则。默认 PNG、`n=1`（GPT Image 2.6 支持 GIF）；仅 DALL-E 附带 `response_format=b64_json`。
 - 创作台图片下载：缺少 `b64_json` 时强制走安全下载器获取字节（不依赖 `images_url_to_b64_json`），最多重试 3 次、间隔 1 秒。失败返回 `IMAGE_DOWNLOAD_FAILED`，无有效图片返回 `INVALID_IMAGE_RESPONSE`，均结束任务并释放预占，不重排生图，错误消息不泄露签名 URL。
 - OAuth 生图主控模型：OpenAI OAuth 生图、编辑、后台图片测试及 Responses 顶层图片模型转换，使用 `extra.codex_image_responses_model` 作为文本承载模型（缺省或空值用 `gpt-6-luna`；API Key 转换默认 `gpt-5.4-mini`）。上游 HTTP 400 明确拒绝主控模型时，返回 `image_main_model_unsupported` 并直接结束请求，不写图片冷却也不自动切换主控模型。
 
@@ -225,7 +225,7 @@ TokenRouter 同时支持原生 Remote Compaction V2 与旧版 `/responses/compac
 ### TTFT、Codex 基础指令与 Responses Lite
 
 - TTFT 统计：HTTP/SSE、Chat/Messages/Gemini 转换和文本 WS 使用全局 `ttft_mode`（首包取首个非心跳事件，首字取首个有效内容），不影响 HTTP 提交、首输出超时与重试判定，也不为非流式、图片或纯 usage 终态补造时间。
-- 默认 `instructions`：OpenAI OAuth 按最终上游模型（含提供商映射与 Compact 覆盖）补齐默认指令。`gpt-6` / `gpt-6-astra*` 用 Astra 提示词，`gpt-6.1-sol` / `gpt-6.1-terra` 用各自提示词（识别推理档位、`-openai-compact` 与供应商前缀），其余按 Codex / GPT-5.1 / GPT-5.2 匹配并回退 GPT-5.5。OAuth passthrough 允许省略 `instructions`，非空字符串原样保留，空白或非字符串在本地拒绝。
+- 默认 `instructions`：OpenAI OAuth 按最终上游模型（含提供商映射与 Compact 覆盖）补齐默认指令。`gpt-6` 及 `gpt-6` / `gpt-6.x` Astra 变体用 Astra 提示词，`gpt-6.x` Sol 与 Terra 变体用各自提示词（识别推理档位、`-openai-compact`、日期后缀与供应商前缀），其余 `gpt-6.x` 与其他型号按 Codex / GPT-5.1 / GPT-5.2 匹配并回退 GPT-5.5。OAuth passthrough 允许省略 `instructions`，非空字符串原样保留，空白或非字符串在本地拒绝。
 - Responses Lite：仅由 HTTP 头 `X-OpenAI-Internal-Codex-Responses-Lite: true` 或 WS `client_metadata` 标记识别（不看模型名）。所有带 Lite 标记的 OpenAI 请求强制 `parallel_tool_calls=false`；OAuth 额外设置 `reasoning.context=all_turns` 并将私有 namespace 工具移入 `input.additional_tools`。OAuth Lite 若已在 `input` 的 developer 消息提供非空指令，允许省略顶层 `instructions`。
 - 预检计数与回退：Anthropic `count_tokens` 与 Gemini `:countTokens` 在 OpenAI 提供商调用 Responses `input_tokens` 端点，遇自定义非官方 `base_url`、OAuth 缺少 scope、端点不存在或代理返回 HTML 403 时回退本地估算并返回成功（不冷却或标错提供商）。原生 `/v1/responses/input_tokens` 携带 `previous_response_id` 时先校验前缀与用户归属，再绑定支持 HTTP continuation 的来源提供商向其上游端点原样转发该字段；未开启 continuation 或上游返回 404/不支持时直接返回 HTTP `400 invalid_request_error`，避免仅按当前轮增量给出偏小计数。
 

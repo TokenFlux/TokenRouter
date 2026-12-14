@@ -114,6 +114,17 @@ describe('resolveModelCapabilities', () => {
   })
 
   /**
+   * Bare GPT-6 and GPT-6.x minor releases infer vision input under ordinary token pricing,
+   * while multi-digit model numbers such as gpt-60 remain plain text models.
+   */
+  it('按模型 ID 识别 GPT-6 与 GPT-6.x 家族视觉输入且不误判 gpt-60', () => {
+    for (const model of ['gpt-6', 'gpt-6.1-sol', 'gpt-6.2-astra', 'gpt-6.3-astra', 'gpt-6.8-sol']) {
+      expect(resolveModelCapabilities(model, textPricing).input).toEqual(['text', 'image'])
+    }
+    expect(resolveModelCapabilities('gpt-60', textPricing).input).toEqual(['text'])
+  })
+
+  /**
    * Image billing is supplied for a Gemini image model name. The resolver selects image
    * output and retains text input under the generative-model inference rules.
    */

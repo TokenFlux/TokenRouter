@@ -27,9 +27,10 @@ import (
 // Platform token defaults supply converted Antigravity thinking/output limits
 // and the initial Ollama output parameter cap.
 const (
-	AntigravityAdaptiveBudget     = 24576 // tokens
-	AntigravityDefaultOutputLimit = 64000 // tokens
-	OllamaDefaultOutputLimit      = 65535 // tokens
+	AntigravityAdaptiveBudget       = 24576 // tokens
+	AntigravityDefaultOutputLimit   = 64000 // tokens
+	AntigravityNonClaudeOutputLimit = 65000 // tokens
+	OllamaDefaultOutputLimit        = 65535 // tokens
 )
 
 // applyPlatform patches attributes and encoding rules for the detected
@@ -44,7 +45,7 @@ const (
 // @project-doc docs/interfaces/model_catalog_and_marketplace.md#model_attributes
 func (r *Resolution) applyPlatform() {
 	t := r.Target
-	_, model := t.modelEncodingIdentity()
+	author, model := t.modelEncodingIdentity()
 	patch := modelcatalog.Attributes{}
 	conditions := modelcatalog.ParameterConditions{}
 	r.applyModelEncoding(&patch, conditions)
@@ -85,6 +86,25 @@ func (r *Resolution) applyPlatform() {
 		}
 	}
 	r.patch(patch, "platform")
+	responsesPlatform := ""
+	if t.usesCanonicalIdentity() {
+		responsesPlatform = author
+		if responsesPlatform == "" {
+			responsesPlatform = "unverified"
+		}
+	}
+	if fallback := ResponsesForModel(responsesPlatform, model); fallback != nil {
+		mergedResponses, filled := modelcatalog.FillMissingResponses(r.Attributes.Responses, fallback)
+		r.Attributes.Responses = mergedResponses
+		if len(filled) > 0 {
+			if _, exists := r.Sources["responses"]; !exists {
+				r.Sources["responses"] = "platform"
+			}
+			for _, field := range filled {
+				r.Sources["responses."+field] = "platform"
+			}
+		}
+	}
 	// Fill only unset media fields from registered family defaults so catalog
 	// and supplement declarations remain authoritative while unbundled models
 	// still obtain baseline media parameters.
@@ -129,19 +149,6 @@ func (r *Resolution) applyAdapter() {
 		}
 		if r.Attributes.OutputModalities != nil {
 			patch.OutputModalities = modelcatalog.IntersectStrings(r.Attributes.OutputModalities, &allowed)
-		}
-	}
-	if t.UpstreamProtocol != "" && !isOpenAIResponsesProtocol(t.UpstreamProtocol) {
-		// Non-Responses upstream wire protocols cannot carry hosted clock, client
-		// video_read, or persistent reasoning items even when borrowed by reference.
-		if r.Rules.HostedClockTool != nil {
-			r.Rules.HostedClockTool = new(false)
-		}
-		if r.Rules.VideoReadTool != nil {
-			r.Rules.VideoReadTool = new(false)
-		}
-		if r.Rules.PersistentReasoning != nil {
-			r.Rules.PersistentReasoning = new(false)
 		}
 	}
 	if strings.Contains(t.ClientProtocol, "images_") && t.Platform == "openai" && (t.ProviderType == "oauth" || t.ProviderType == "setup-token") {

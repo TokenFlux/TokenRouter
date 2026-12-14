@@ -116,8 +116,10 @@ func CodexBaseInstructionsForModel(model string) string {
 }
 
 // gpt6CodexInstructions returns the embedded prompt and whether a lowercase
-// name belongs to a supported GPT-6 family. The match remains true for empty
-// embedded text so passthrough still requires instructions for that model.
+// name belongs to a supported GPT-6 or GPT-6.x family. Astra, Sol, and Terra
+// variants across 6.1, 6.2, 6.3, and later minor versions select their family
+// instructions, while other GPT-6.x variants return an empty prompt with
+// matched=true so OAuth passthrough still enforces or synthesizes instructions.
 func gpt6CodexInstructions(model string) (string, bool) {
 	// Normalize GPT-6 spellings in this lookup so callers keep the original
 	// name for existing GPT-5 and Codex matching.
@@ -128,26 +130,66 @@ func gpt6CodexInstructions(model string) (string, bool) {
 		model = strings.ReplaceAll(model, "--", "-")
 	}
 
+	rest, hasMinor, ok := parseGPT6VersionSuffix(model)
+	if !ok {
+		return "", false
+	}
 	switch {
-	case isGPT61InstructionModel(model, "gpt-6.1-sol"):
-		return instructionsGPT61Sol, true
-	case isGPT61InstructionModel(model, "gpt-6.1-terra"):
-		return instructionsGPT61Terra, true
-	case model == "gpt-6", model == "gpt-6-astra", strings.HasPrefix(model, "gpt-6-astra-"):
+	case !hasMinor && rest == "":
 		return instructionsGPT6Astra, true
+	case rest == "astra", strings.HasPrefix(rest, "astra-"):
+		return instructionsGPT6Astra, true
+	case hasMinor && isGPT6VariantSuffix(rest, "sol"):
+		return instructionsGPT61Sol, true
+	case hasMinor && isGPT6VariantSuffix(rest, "terra"):
+		return instructionsGPT61Terra, true
+	case hasMinor:
+		return "", true
+	case isGPT6VariantSuffix(rest, "sol"), isGPT6VariantSuffix(rest, "terra"), isGPT6VariantSuffix(rest, "luna"):
+		return "", true
 	default:
 		return "", false
 	}
 }
 
-// isGPT61InstructionModel reports whether a normalized name selects the prompt
-// for the supplied GPT-6.1 base model. It recognizes the effort and Compact
-// suffixes used by sub2api for identification, independently of effort validation.
-func isGPT61InstructionModel(model, base string) bool {
-	if model == base {
+// parseGPT6VersionSuffix parses "gpt-6", "gpt-6-<rest>", and
+// "gpt-6.<minor>[-<rest>]" names, reporting the trailing variant segment,
+// whether a numeric minor version was present, and whether model belongs to a
+// syntactically valid GPT-6 prefix.
+func parseGPT6VersionSuffix(model string) (rest string, hasMinor bool, ok bool) {
+	if model == "gpt-6" {
+		return "", false, true
+	}
+	if suffix, found := strings.CutPrefix(model, "gpt-6-"); found {
+		return suffix, false, suffix != ""
+	}
+	afterDot, found := strings.CutPrefix(model, "gpt-6.")
+	if !found || afterDot == "" {
+		return "", false, false
+	}
+	digits := 0
+	for digits < len(afterDot) && afterDot[digits] >= '0' && afterDot[digits] <= '9' {
+		digits++
+	}
+	if digits == 0 {
+		return "", false, false
+	}
+	if digits == len(afterDot) {
+		return "", true, true
+	}
+	if afterDot[digits] != '-' || digits+1 >= len(afterDot) {
+		return "", false, false
+	}
+	return afterDot[digits+1:], true, true
+}
+
+// isGPT6VariantSuffix reports whether rest names variant directly or appends a
+// recognized effort or Compact suffix to variant.
+func isGPT6VariantSuffix(rest, variant string) bool {
+	if rest == variant {
 		return true
 	}
-	suffix, ok := strings.CutPrefix(model, base+"-")
+	suffix, ok := strings.CutPrefix(rest, variant+"-")
 	if !ok {
 		return false
 	}
