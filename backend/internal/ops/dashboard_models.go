@@ -14,8 +14,7 @@ import "time"
 // Ops queries.
 type OpsDashboardFilter struct {
 	// StartTime and EndTime select a half-open observation range. Services require
-	// nonzero, ordered endpoints and allow equality; dashboard current rates
-	// separately cover the minute ending at EndTime.
+	// nonzero, ordered endpoints and allow equality.
 	StartTime time.Time // inclusive observation range start
 	EndTime   time.Time // exclusive observation range end
 
@@ -39,15 +38,9 @@ type OpsDashboardFilter struct {
 // OpsRateSummary carries current, peak, and selected-window mean values for one
 // rate.
 type OpsRateSummary struct {
-	// Current normally averages the minute ending at EndTime. GetDashboardOverview
-	// substitutes the selected-window average when a deadline degrades optional
-	// queries and the current rate is nonpositive.
-	Current float64 `json:"current"`
-	// Peak normally uses the highest minute count converted to a rate.
-	// GetDashboardOverview can substitute the larger current or average rate after
-	// a deadline leaves no positive peak.
-	Peak float64 `json:"peak"`
-	Avg  float64 `json:"avg"` // selected-window average metric rate
+	Current float64  `json:"current"` // last minute clipped to the selected window
+	Peak    *float64 `json:"peak"`    // highest minute rate, nil on historical query timeout
+	Avg     float64  `json:"avg"`     // entire selected window including idle periods
 }
 
 // OpsPercentiles carries nullable integer-millisecond summaries for duration or

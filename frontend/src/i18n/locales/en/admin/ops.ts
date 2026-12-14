@@ -93,6 +93,7 @@ export default {
     retryFailed: 'Retry failed',
     tpsK: 'TPS (K)',
     top: 'Top:',
+    partialBucket: '* Based on the selected portion of this interval',
     throughputTrend: 'Throughput Trend',
     switchRateTrend: 'Avg Provider Switches',
     latencyHistogram: 'Request Duration Distribution',
@@ -796,7 +797,8 @@ export default {
     tooltips: {
       totalRequests:
         'Total number of requests (including both successful and failed requests) in the selected time window.',
-      throughputTrend: 'Requests/QPS + Tokens/TPS in the selected window.',
+      throughputTrend:
+        'QPS measures requests per second. TPS includes input, output and cached tokens. Intervals marked * use only the seconds inside the selected range.',
       switchRateTrend:
         'Trend of provider switches / total requests over the last 5 hours (avg switches).',
       latencyHistogram: 'Request duration distribution (ms) for successful requests.',

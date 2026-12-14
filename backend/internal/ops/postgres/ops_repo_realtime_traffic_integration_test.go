@@ -13,13 +13,15 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 )
 
-// TestQueryPeakRatesGlobalSevenDayUsesCoveringIndexOnlyScan seeds multi-month
+// ops_repo_realtime_traffic_integration_test.go exercises the raw rate query on PostgreSQL.
+
+// TestQueryTrafficRatesGlobalSevenDayUsesCoveringIndexOnlyScan seeds multi-month
 // usage_logs and ops_error_logs rows, vacuums visibility maps, and runs both
-// queryPeakRates and EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT) on a global
+// queryTrafficRates and EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT) on a global
 // seven-day window. It verifies exact QPS/TPS maxima, exclusion of system
 // group_probe rows, and an Index Only Scan on idx_usage_logs_ranking_cover
 // with zero heap fetches.
-func TestQueryPeakRatesGlobalSevenDayUsesCoveringIndexOnlyScan(t *testing.T) {
+func TestQueryTrafficRatesGlobalSevenDayUsesCoveringIndexOnlyScan(t *testing.T) {
 	ctx := t.Context()
 	base := time.Date(2043, 3, 1, 0, 0, 0, 0, time.UTC)
 	seedStart := base.Add(-45 * 24 * time.Hour)
@@ -139,12 +141,12 @@ INSERT INTO ops_error_logs (
 	require.NoError(t, err)
 
 	repo := NewOpsRepository(integrationDB)
-	qpsPeak, tpsPeak, err := repo.queryPeakRates(ctx, &ops.OpsDashboardFilter{}, windowStart, windowEnd)
+	qps, tps, err := repo.queryTrafficRates(ctx, &ops.OpsDashboardFilter{}, windowStart, windowEnd)
 	require.NoError(t, err)
-	require.InDelta(t, 0.3, qpsPeak, 0.0001)
-	require.InDelta(t, 40.0, tpsPeak, 0.0001)
+	require.InDelta(t, 0.3, *qps.Peak, 0.0001)
+	require.InDelta(t, 40.0, *tps.Peak, 0.0001)
 
-	sqlText, args := buildPeakRatesSQL(&ops.OpsDashboardFilter{}, windowStart, windowEnd)
+	sqlText, args := buildTrafficRatesSQL(&ops.OpsDashboardFilter{}, windowStart, windowEnd)
 	rows, err := integrationDB.QueryContext(ctx, "EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT) "+sqlText, args...)
 	require.NoError(t, err)
 	defer func() { _ = rows.Close() }()
@@ -157,7 +159,7 @@ INSERT INTO ops_error_logs (
 	}
 	require.NoError(t, rows.Err())
 	plan := strings.Join(lines, "\n")
-	t.Logf("Global 7d queryPeakRates EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT):\n%s", plan)
+	t.Logf("Global 7d queryTrafficRates EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT):\n%s", plan)
 
 	require.Contains(t, plan, "Index Only Scan using idx_usage_logs_ranking_cover on usage_logs")
 	require.Contains(t, plan, "Heap Fetches: 0")

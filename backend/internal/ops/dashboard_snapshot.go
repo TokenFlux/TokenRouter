@@ -20,8 +20,8 @@ import (
 // remaining calls finish.
 //
 // The service cache holds generations for thirty seconds and uses supplied
-// time/platform/group/bucket selections, with time endpoints formatted to whole
-// seconds. Query-mode and ignored-status policy are resolved inside component
+// time/platform/group/bucket selections, with exact UTC time endpoints.
+// Query-mode and ignored-status policy are resolved inside component
 // calls and are absent from the key. Concurrent cache misses are independent
 // loads. Cache insertion and reads copy supported snapshot fields through
 // querycache.Clone, whose internal or unsupported references retain their
@@ -50,9 +50,7 @@ type DashboardSnapshot struct {
 // opsDashboardSnapshotV2CacheKey encodes the supplied selections used to reuse
 // dashboard snapshots.
 type opsDashboardSnapshotV2CacheKey struct {
-	// StartTime and EndTime use UTC RFC3339 text at second precision. Queries
-	// retain their supplied time values, so ranges with equal formatted seconds
-	// can reuse the same key despite fractional differences.
+	// Keep fractional bounds distinct while equivalent instants share a key.
 	StartTime string `json:"start_time"` // UTC RFC3339 start key
 	EndTime   string `json:"end_time"`   // UTC RFC3339 end key
 	Platform  string `json:"platform"`   // supplied platform filter text
@@ -76,7 +74,7 @@ type opsDashboardSnapshotV2CacheKey struct {
 // queries. An error cancels the errgroup context, and Wait joins all queries
 // before returning the error without publication. Concurrent misses each
 // perform their own queries. Keys omit QueryMode and IgnoredStatusCodes and use
-// second-resolution endpoints. Get and Set clone supported snapshot fields
+// nanosecond-resolution endpoints. Get and Set clone supported snapshot fields
 // under querycache.Clone rules; time.Time retains internal location data, and
 // unsupported shared references stay immutable.
 func (s *OpsService) CachedDashboardSnapshot(ctx context.Context, filter *OpsDashboardFilter, bucketSeconds int) (*DashboardSnapshot, bool, error) {
@@ -87,8 +85,8 @@ func (s *OpsService) CachedDashboardSnapshot(ctx context.Context, filter *OpsDas
 	// pointer, so its JSON encoding has no unsupported payload kind. Query policy
 	// is resolved later.
 	keyRaw, _ := json.Marshal(opsDashboardSnapshotV2CacheKey{
-		StartTime:    filter.StartTime.UTC().Format(time.RFC3339),
-		EndTime:      filter.EndTime.UTC().Format(time.RFC3339),
+		StartTime:    filter.StartTime.UTC().Format(time.RFC3339Nano),
+		EndTime:      filter.EndTime.UTC().Format(time.RFC3339Nano),
 		Platform:     filter.Platform,
 		GroupID:      filter.GroupID,
 		BucketSecond: bucketSeconds,

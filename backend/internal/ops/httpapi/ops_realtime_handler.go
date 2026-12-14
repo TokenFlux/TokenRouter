@@ -280,8 +280,8 @@ func (h *OpsHandler) GetRealtimeTrafficSummary(c *gin.Context) {
 			EndTime:   endTime,
 			Platform:  platform,
 			GroupID:   groupID,
-			QPS:       ops.OpsRateSummary{},
-			TPS:       ops.OpsRateSummary{},
+			QPS:       ops.OpsRateSummary{Peak: new(float64)},
+			TPS:       ops.OpsRateSummary{Peak: new(float64)},
 		}
 		response.Success(c, gin.H{
 			"enabled":   false,

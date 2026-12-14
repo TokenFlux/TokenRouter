@@ -24,8 +24,7 @@ type OpsRealtimeTrafficSummary struct {
 
 	// StartTime and EndTime describe the selected half-open range, which
 	// PostgreSQL requires to be positive and no wider than one hour. Current rates
-	// separately cover the minute ending at EndTime, and can extend before
-	// StartTime for a shorter range.
+	// cover at most the final minute of this interval.
 	StartTime time.Time `json:"start_time"` // inclusive traffic observation start
 	EndTime   time.Time `json:"end_time"`   // exclusive traffic observation end
 

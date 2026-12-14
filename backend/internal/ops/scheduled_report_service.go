@@ -760,12 +760,20 @@ func opsSummaryReportEmailVariables(report *opsScheduledReport, now time.Time, o
 	variables["report_ttft_p99"] = formatOpsReportMilliseconds(overview.TTFT.P99)
 	variables["report_tokens"] = formatOpsReportInteger(overview.TokenConsumed)
 	variables["report_qps_current"] = fmt.Sprintf("%.1f", overview.QPS.Current)
-	variables["report_qps_peak"] = fmt.Sprintf("%.1f", overview.QPS.Peak)
+	variables["report_qps_peak"] = formatOpsReportPeak(overview.QPS.Peak)
 	variables["report_qps_avg"] = fmt.Sprintf("%.1f", overview.QPS.Avg)
 	variables["report_tps_current"] = fmt.Sprintf("%.1f", overview.TPS.Current)
-	variables["report_tps_peak"] = fmt.Sprintf("%.1f", overview.TPS.Peak)
+	variables["report_tps_peak"] = formatOpsReportPeak(overview.TPS.Peak)
 	variables["report_tps_avg"] = fmt.Sprintf("%.1f", overview.TPS.Avg)
 	return variables
+}
+
+// formatOpsReportPeak distinguishes a missing observation from an idle minute.
+func formatOpsReportPeak(value *float64) string {
+	if value == nil {
+		return "-"
+	}
+	return fmt.Sprintf("%.1f", *value)
 }
 
 // formatOpsReportInteger inserts comma separators into a signed decimal count
@@ -948,8 +956,8 @@ func buildOpsSummaryEmailHTML(title string, start, end time.Time, overview *OpsD
   <li><b>Latency</b>: p50=%s, p99=%s</li>
   <li><b>TTFT</b>: p50=%s, p99=%s</li>
   <li><b>Tokens</b>: %d</li>
-  <li><b>QPS</b>: current=%.1f, peak=%.1f, avg=%.1f</li>
-  <li><b>TPS</b>: current=%.1f, peak=%.1f, avg=%.1f</li>
+  <li><b>QPS</b>: current=%.1f, peak=%s, avg=%.1f</li>
+  <li><b>TPS</b>: current=%.1f, peak=%s, avg=%.1f</li>
 </ul>
 `,
 		htmlEscape(strings.TrimSpace(title)),
@@ -971,10 +979,10 @@ func buildOpsSummaryEmailHTML(title string, start, end time.Time, overview *OpsD
 		htmlEscape(ttftP99),
 		overview.TokenConsumed,
 		overview.QPS.Current,
-		overview.QPS.Peak,
+		formatOpsReportPeak(overview.QPS.Peak),
 		overview.QPS.Avg,
 		overview.TPS.Current,
-		overview.TPS.Peak,
+		formatOpsReportPeak(overview.TPS.Peak),
 		overview.TPS.Avg,
 	)
 }

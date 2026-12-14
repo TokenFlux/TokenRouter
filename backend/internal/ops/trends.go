@@ -22,11 +22,11 @@ type OpsThroughputTrendPoint struct {
 	// retry_exhausted_failover, or failover_on_400. The query counts those attempt
 	// events independently of the request observation total.
 	SwitchCount int64 `json:"switch_count"` // recorded failover attempt count
-	// QPS and TPS divide RequestCount and TokenConsumed by the full normalized
-	// bucket duration in seconds. Repository formatting rounds each rate to one
-	// decimal, including partially selected buckets.
-	QPS float64 `json:"qps"` // requests per second
-	TPS float64 `json:"tps"` // tokens per second
+	// Partial marks a bucket clipped by either end of the requested range.
+	// Rates use the covered seconds, including any idle time within that span.
+	Partial bool    `json:"partial,omitempty"`
+	QPS     float64 `json:"qps"` // requests per second
+	TPS     float64 `json:"tps"` // tokens per second
 }
 
 // OpsThroughputPlatformBreakdownItem carries traffic and usage-token totals for
@@ -54,7 +54,7 @@ type OpsThroughputTrendResponse struct {
 	// Points is ordered by BucketStart and includes zero-valued buckets inserted
 	// for missing observations. Its first and last buckets can extend beyond the
 	// selected interval.
-	Points []*OpsThroughputTrendPoint `json:"points"` // ordered complete throughput buckets
+	Points []*OpsThroughputTrendPoint `json:"points"` // ordered throughput buckets
 
 	// ByPlatform is returned when platform is empty and no positive group is
 	// selected. TopGroups is returned for a selected platform with no positive

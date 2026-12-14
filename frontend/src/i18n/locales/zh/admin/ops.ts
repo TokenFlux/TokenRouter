@@ -92,6 +92,7 @@ export default {
     retryFailed: '重试失败',
     tpsK: 'TPS（千）',
     top: '最高：',
+    partialBucket: '* 仅按所选范围内的秒数计算',
     throughputTrend: '吞吐趋势',
     switchRateTrend: '平均提供商切换趋势',
     latencyHistogram: '请求时长分布',
@@ -778,7 +779,8 @@ export default {
     },
     tooltips: {
       totalRequests: '当前时间窗口内的总请求数和Token消耗量。',
-      throughputTrend: '当前窗口内的请求/QPS 与 token/TPS 趋势。',
+      throughputTrend:
+        'QPS 为每秒请求数，TPS 包括输入、输出和缓存 Token。带 * 的时段只覆盖部分时间，速率按实际覆盖时长计算。',
       switchRateTrend: '近5小时内提供商切换次数 / 请求总数的趋势（平均切换次数）。',
       latencyHistogram: '成功请求的请求时长分布（毫秒）。',
       errorTrend: '错误趋势（SLA 口径排除业务限制；上游错误率排除 429/529）。',

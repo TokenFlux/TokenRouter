@@ -67,12 +67,12 @@ export interface OpsDashboardOverview {
 
   qps: {
     current: number // Current observed rate.
-    peak: number // Peak observed rate.
+    peak: number | null // Null when the historical peak query timed out.
     avg: number // Average observed rate.
   } // Requests per second.
   tps: {
     current: number // Current observed rate.
-    peak: number // Peak observed rate.
+    peak: number | null // Null when the historical peak query timed out.
     avg: number // Average observed rate.
   } // Tokens per second.
 
@@ -100,6 +100,7 @@ export interface OpsPercentiles {
  */
 export interface OpsThroughputTrendPoint {
   bucket_start: string // Recorded bucket start.
+  partial?: boolean // Only a portion of this bucket lies inside the selected window.
   request_count: number // Recorded request count.
   token_consumed: number // Recorded token consumed.
   switch_count?: number // Recorded switch count.

@@ -61,8 +61,8 @@ func TestOpsSummaryReportEmailVariables(t *testing.T) {
 		TokenConsumed:                121550190,
 		Duration:                     OpsPercentiles{P50: &latencyP50, P99: &latencyP99},
 		TTFT:                         OpsPercentiles{P50: &ttftP50, P99: &ttftP99},
-		QPS:                          OpsRateSummary{Current: 0, Peak: 1.2, Avg: 0},
-		TPS:                          OpsRateSummary{Current: 0, Peak: 133421.2, Avg: 1406.8},
+		QPS:                          OpsRateSummary{Current: 0, Peak: new(1.2), Avg: 0},
+		TPS:                          OpsRateSummary{Current: 0, Peak: new(133421.2), Avg: 1406.8},
 	}
 
 	variables := opsSummaryReportEmailVariables(report, now, overview, "en")
@@ -185,4 +185,16 @@ func TestFormatOpsReportIntegerGroupsDigits(t *testing.T) {
 	require.Equal(t, "2,374", formatOpsReportInteger(2374))
 	require.Equal(t, "-1,234", formatOpsReportInteger(-1234))
 	require.Equal(t, "42", formatOpsReportInteger(42))
+}
+
+// TestOpsSummaryReportMissingPeak covers both delivery templates during a rate timeout.
+func TestOpsSummaryReportMissingPeak(t *testing.T) {
+	overview := &OpsDashboardOverview{QPS: OpsRateSummary{Peak: new(float64)}, TPS: OpsRateSummary{Avg: 100}}
+	now := time.Now()
+	variables := opsSummaryReportEmailVariables(&opsScheduledReport{ReportType: "daily_summary", TimeRange: 24 * time.Hour}, now, overview, "en")
+	require.Equal(t, "0.0", variables["report_qps_peak"])
+	require.Equal(t, "-", variables["report_tps_peak"])
+	html := buildOpsSummaryEmailHTML("Summary", now.Add(-time.Hour), now, overview)
+	require.Contains(t, html, "current=0.0, peak=-, avg=100.0")
+	require.Contains(t, html, "current=0.0, peak=0.0, avg=0.0")
 }

@@ -167,30 +167,26 @@ func TestOpsHourlyMetricsCoverageRequiresEveryBucket(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-// TestQueryPeakRatesUsesBareStatusAndRankingCoverPredicate executes the raw
-// peak-rate query against sqlmock. It protects the covering-index predicate on
-// usage_logs without non-indexed request_source references, bare status_code
-// comparison on ops_error_logs, and 60-second rate rounding.
-func TestQueryPeakRatesUsesBareStatusAndRankingCoverPredicate(t *testing.T) {
-	var capturedSQL string
-	db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherFunc(func(expectedSQL, actualSQL string) error {
-		capturedSQL = actualSQL
-		return sqlmock.QueryMatcherRegexp.Match(expectedSQL, actualSQL)
-	})))
+// TestDashboardRatesPeakTimeout verifies that only the final minute is
+// retried and idle observations survive the unavailable peak measurement.
+func TestDashboardRatesPeakTimeout(t *testing.T) {
+	db, mock := newSQLMock(t)
+	start := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	end := start.Add(5 * time.Minute)
+	tail := end.Add(-time.Minute)
+	mock.ExpectQuery("WITH usage_buckets").WithArgs(start, end, start, end).WillReturnError(context.DeadlineExceeded)
+	mock.ExpectQuery("WITH usage_buckets").WithArgs(tail, end, tail, end).WillReturnRows(
+		sqlmock.NewRows([]string{"requests", "tokens", "qps", "tps", "peak_qps", "peak_tps"}).AddRow(0, 0, 0, 0, 0, 0))
+	repo := NewOpsRepository(db)
+	qps, tps, err := repo.dashboardRates(t.Context(), &ops.OpsDashboardFilter{}, start, end, 300, 30000)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	repo := &Store{db: db}
-	start := time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC)
-	end := start.Add(7 * 24 * time.Hour)
+	require.Equal(t, ops.OpsRateSummary{Avg: 1}, qps)
+	require.Equal(t, ops.OpsRateSummary{Avg: 100}, tps)
 
-	mock.ExpectQuery(`FROM usage_logs ul[\s\S]+WHERE ul\.created_at >= \$1 AND ul\.created_at < \$2\s+AND ul\.user_id IS NOT NULL[\s\S]+FROM ops_error_logs[\s\S]+AND status_code >= 400`).
-		WithArgs(start, end, start, end).
-		WillReturnRows(sqlmock.NewRows([]string{"max_req_per_min", "max_tokens_per_min"}).AddRow(int64(150), int64(3600)))
-
-	qpsPeak, tpsPeak, err := repo.queryPeakRates(context.Background(), &ops.OpsDashboardFilter{}, start, end)
-	require.NoError(t, err)
-	require.NotContains(t, capturedSQL, "request_source")
-	require.InDelta(t, 2.5, qpsPeak, 0.0001)
-	require.InDelta(t, 60.0, tpsPeak, 0.0001)
+	// Cancellation is terminal and must not trigger a fresh read.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, _, err = repo.dashboardRates(ctx, &ops.OpsDashboardFilter{}, start, end, 300, 30000)
+	require.ErrorIs(t, err, context.Canceled)
 	require.NoError(t, mock.ExpectationsWereMet())
 }

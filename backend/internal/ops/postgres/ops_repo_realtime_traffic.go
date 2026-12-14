@@ -9,32 +9,12 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 )
 
-// ops_repo_realtime_traffic.go queries realtime request and token rates from
-// usage records and final-client errors.
-// Realtime traffic combines usage rows and final-client errors into minute
-// buckets, retaining minutes that occur in either source through a full outer
-// join. Average rates divide total observed counts by the complete requested
-// duration, while peaks divide the largest filtered minute bucket by sixty
-// seconds even when a boundary minute is partial.
-//
-// Current rates are fetched separately for the minute ending at EndTime, which
-// can reach earlier than StartTime for a shorter direct request. Those
-// additional statements can observe different committed data from the summary
-// query. Valid windows are positive and at most one hour, QueryMode is ignored,
-// and all reported rates are rounded to one decimal place before the response
-// is built.
+// ops_repo_realtime_traffic.go measures QPS and TPS for realtime and historical
+// dashboards. Both use the same end-aligned minutes and half-open filters.
+// A single query keeps the latest minute, peaks and raw totals in one snapshot.
 
-// GetRealtimeTrafficSummary returns raw current, peak, and average
-// request/token rates for a positive UTC window of at most one hour. A required
-// store and filter supply nonzero ordered endpoints; equal endpoints are
-// rejected by the positive-window check.
-//
-// The aggregate query joins source minute buckets before selecting peaks,
-// including every final-client status at least 400 under the base error filters.
-// Average denominators include the whole requested duration. Peaks use sixty
-// seconds even for partial boundary buckets; current rates use an independent
-// prior-minute read ending at EndTime. Any required query failure rejects the
-// result, QueryMode is ignored, and GroupID retains the caller pointer.
+// GetRealtimeTrafficSummary reads a positive raw window of at most one hour.
+// @project-doc docs/operations/ops_monitoring_and_alerting.md#traffic_rates
 func (r *Store) GetRealtimeTrafficSummary(ctx context.Context, filter *ops.OpsDashboardFilter) (*ops.OpsRealtimeTrafficSummary, error) {
 	if r == nil || r.db == nil {
 		return nil, fmt.Errorf("nil ops repository")
@@ -45,119 +25,86 @@ func (r *Store) GetRealtimeTrafficSummary(ctx context.Context, filter *ops.OpsDa
 	if filter.StartTime.IsZero() || filter.EndTime.IsZero() {
 		return nil, fmt.Errorf("start_time/end_time required")
 	}
-
-	start := filter.StartTime.UTC()
-	end := filter.EndTime.UTC()
-	if start.After(end) {
-		return nil, fmt.Errorf("start_time must be <= end_time")
-	}
-
-	window := end.Sub(start)
-	if window <= 0 {
+	start, end := filter.StartTime.UTC(), filter.EndTime.UTC()
+	if !start.Before(end) {
 		return nil, fmt.Errorf("invalid time window")
 	}
-	// Bound raw realtime summaries to one elapsed hour.
-	if window > time.Hour {
+	if end.Sub(start) > time.Hour {
 		return nil, fmt.Errorf("window too large")
 	}
-
-	usageJoin, usageWhere, usageArgs, next := buildUsageWhere(filter, start, end, 1)
-	errorWhere, errorArgs, _ := buildErrorWhere(filter, start, end, next)
-
-	// Join success/token and final-error buckets by their minute so an error-only
-	// or usage-only minute still contributes to totals and peak selection.
-	q := `
-WITH usage_buckets AS (
-  SELECT
-    date_trunc('minute', ul.created_at) AS bucket,
-    COALESCE(COUNT(*), 0) AS success_count,
-    COALESCE(SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens), 0) AS token_sum
-  FROM (SELECT * FROM usage_logs WHERE request_source = 'user') ul
-  ` + usageJoin + `
-  ` + usageWhere + `
-  GROUP BY 1
-),
-error_buckets AS (
-  SELECT
-    date_trunc('minute', created_at) AS bucket,
-    COALESCE(COUNT(*), 0) AS error_count
-  FROM ops_error_logs
-  ` + errorWhere + `
-    AND COALESCE(status_code, 0) >= 400
-  GROUP BY 1
-),
-combined AS (
-  SELECT
-    COALESCE(u.bucket, e.bucket) AS bucket,
-    COALESCE(u.success_count, 0) AS success_count,
-    COALESCE(u.token_sum, 0) AS token_sum,
-    COALESCE(e.error_count, 0) AS error_count,
-    COALESCE(u.success_count, 0) + COALESCE(e.error_count, 0) AS request_total
-  FROM usage_buckets u
-  FULL OUTER JOIN error_buckets e ON u.bucket = e.bucket
-)
-SELECT
-  COALESCE(SUM(success_count), 0) AS success_total,
-  COALESCE(SUM(error_count), 0) AS error_total,
-  COALESCE(SUM(token_sum), 0) AS token_total,
-  COALESCE(MAX(request_total), 0) AS peak_requests_per_min,
-  COALESCE(MAX(token_sum), 0) AS peak_tokens_per_min
-FROM combined`
-
-	args := append(usageArgs, errorArgs...)
-	var successCount int64
-	var errorTotal int64
-	var tokenConsumed int64
-	var peakRequestsPerMin int64
-	var peakTokensPerMin int64
-	if err := r.db.QueryRowContext(ctx, q, args...).Scan(
-		&successCount,
-		&errorTotal,
-		&tokenConsumed,
-		&peakRequestsPerMin,
-		&peakTokensPerMin,
-	); err != nil {
-		return nil, err
-	}
-
-	// Average rates use elapsed requested seconds including idle time, whereas
-	// minute peaks below retain their fixed sixty-second denominator.
-	windowSeconds := window.Seconds()
-	// Use a one-second denominator if the converted window is unusable.
-	if windowSeconds <= 0 {
-		windowSeconds = 1
-	}
-
-	requestCountTotal := successCount + errorTotal
-	qpsAvg := roundTo1DP(float64(requestCountTotal) / windowSeconds)
-	tpsAvg := roundTo1DP(float64(tokenConsumed) / windowSeconds)
-
-	// Fetch current rates with separate statements for EndTime's prior minute;
-	// direct windows shorter than a minute can include earlier observations here.
-	qpsCurrent, tpsCurrent, err := r.queryCurrentRates(ctx, filter, end)
+	qps, tps, err := r.queryTrafficRates(ctx, filter, start, end)
 	if err != nil {
 		return nil, err
 	}
-
-	// Convert each largest minute count to a per-second peak using a full sixty
-	// seconds, including filtered partial-minute buckets.
-	qpsPeak := roundTo1DP(float64(peakRequestsPerMin) / 60.0)
-	tpsPeak := roundTo1DP(float64(peakTokensPerMin) / 60.0)
-
 	return &ops.OpsRealtimeTrafficSummary{
 		StartTime: start,
 		EndTime:   end,
 		Platform:  strings.TrimSpace(filter.Platform),
 		GroupID:   filter.GroupID,
-		QPS: ops.OpsRateSummary{
-			Current: qpsCurrent,
-			Peak:    qpsPeak,
-			Avg:     qpsAvg,
-		},
-		TPS: ops.OpsRateSummary{
-			Current: tpsCurrent,
-			Peak:    tpsPeak,
-			Avg:     tpsAvg,
-		},
+		QPS:       qps,
+		TPS:       tps,
 	}, nil
+}
+
+// queryTrafficRates rounds after aggregation. A missing last bucket is idle,
+// even if an earlier minute had traffic.
+func (r *Store) queryTrafficRates(ctx context.Context, filter *ops.OpsDashboardFilter, start, end time.Time) (ops.OpsRateSummary, ops.OpsRateSummary, error) {
+	query, args := buildTrafficRatesSQL(filter, start, end)
+	var requests, tokens int64
+	var currentQPS, currentTPS, peakQPS, peakTPS float64
+	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&requests, &tokens, &currentQPS, &currentTPS, &peakQPS, &peakTPS); err != nil {
+		return ops.OpsRateSummary{}, ops.OpsRateSummary{}, err
+	}
+	seconds := end.Sub(start).Seconds()
+	summary := func(total int64, current, peak float64) ops.OpsRateSummary {
+		return ops.OpsRateSummary{
+			Current: roundTo1DP(current),
+			Peak:    new(roundTo1DP(peak)),
+			Avg:     roundTo1DP(safeDivideFloat64(float64(total), seconds)),
+		}
+	}
+	return summary(requests, currentQPS, peakQPS), summary(tokens, currentTPS, peakTPS), nil
+}
+
+// buildTrafficRatesSQL anchors both sources to the exclusive upper bound. Only
+// the oldest bin can be partial. The attribution constraint makes a nonnull user
+// equivalent to user traffic and lets PostgreSQL use the ranking covering index.
+func buildTrafficRatesSQL(filter *ops.OpsDashboardFilter, start, end time.Time) (string, []any) {
+	usageJoin, usageWhere, usageArgs, next := buildUsageWhere(filter, start, end, 1)
+	errorWhere, errorArgs, _ := buildErrorWhere(filter, start, end, next)
+	q := `
+WITH usage_buckets AS (
+  SELECT
+    date_bin(interval '1 minute', ul.created_at, $2::timestamptz) AS bucket,
+    COUNT(*) AS req_cnt,
+    COALESCE(SUM(ul.input_tokens + ul.output_tokens + ul.cache_creation_tokens + ul.cache_read_tokens), 0) AS token_cnt
+  FROM usage_logs ul
+  ` + usageJoin + `
+  ` + usageWhere + `
+    AND ul.user_id IS NOT NULL
+  GROUP BY 1
+),
+error_buckets AS (
+  SELECT date_bin(interval '1 minute', created_at, $2::timestamptz) AS bucket, COUNT(*) AS err_cnt
+  FROM ops_error_logs
+  ` + errorWhere + `
+    AND status_code >= 400
+  GROUP BY 1
+),
+combined AS (
+  SELECT bucket,
+         COALESCE(req_cnt, 0) + COALESCE(err_cnt, 0) AS requests,
+         COALESCE(token_cnt, 0) AS tokens,
+         EXTRACT(EPOCH FROM (bucket + interval '1 minute' - GREATEST(bucket, $1::timestamptz)))::float8 AS seconds
+  FROM usage_buckets FULL OUTER JOIN error_buckets USING (bucket)
+)
+SELECT
+  COALESCE(SUM(requests), 0),
+  COALESCE(SUM(tokens), 0),
+  COALESCE(MAX(requests / seconds) FILTER (WHERE bucket = $2::timestamptz - interval '1 minute'), 0),
+  COALESCE(MAX(tokens / seconds) FILTER (WHERE bucket = $2::timestamptz - interval '1 minute'), 0),
+  COALESCE(MAX(requests / seconds), 0),
+  COALESCE(MAX(tokens / seconds), 0)
+FROM combined`
+	return q, append(usageArgs, errorArgs...)
 }

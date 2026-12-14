@@ -15,18 +15,9 @@ import (
 // Throughput charts combine usage observations, final client failures, and
 // saved switch events as separate quantities. Tokens come from usage rows,
 // request totals add usage and failed client observations, and switches count
-// selected attempt-kind prefixes even when a request recovered. Each rate
-// divides by the complete bucket duration, so a partially selected bucket
-// retains that denominator.
-//
-// Raw SQL produces sparse buckets and later filling supplies a continuous
-// timeline. Five-minute SQL buckets use epoch arithmetic; minute and hour
-// date_trunc follow the SQL session timezone, while filling uses epoch-aligned
-// starts. Existing points survive only when their timestamp matches a generated
-// slot, so callers need compatible bucket alignment. Breakdown reads run after
-// the timeline query and may observe another database state. Every query uses
-// raw tables regardless of QueryMode, and provider/SLA error categories retain
-// different eligibility rules.
+// selected attempt-kind prefixes even when a request recovered. SQL and Go use
+// UTC-aligned bins. Only the portion inside the requested range contributes
+// to the denominator, including idle seconds within that portion.
 
 // GetThroughputTrend returns raw throughput buckets and a selection-dependent
 // breakdown for nonzero endpoints. It accepts one-minute, five-minute, or
@@ -36,12 +27,9 @@ import (
 //
 // Request totals add usage and final-error observations, tokens sum usage only,
 // and switch counts inspect saved attempt kinds independently of final status.
-// Rates divide by the entire bucket and round to one decimal, then missing
-// generated slots become zero points. An unrestricted selection loads
-// platforms; a platform without a positive group loads ten leading groups; a
-// positive group suppresses both. Breakdown errors reject the response after
-// the successful timeline read, and separate statements can observe different
-// writes.
+// Missing slots receive zero counts. Breakdown queries run separately for
+// platform and group drilldowns and can observe later writes.
+// @project-doc docs/operations/ops_monitoring_and_alerting.md#traffic_rates
 func (r *Store) GetThroughputTrend(ctx context.Context, filter *ops.OpsDashboardFilter, bucketSeconds int) (*ops.OpsThroughputTrendResponse, error) {
 	if r == nil || r.db == nil {
 		return nil, fmt.Errorf("nil ops repository")
@@ -69,8 +57,8 @@ func (r *Store) GetThroughputTrend(ctx context.Context, filter *ops.OpsDashboard
 	usageJoin, usageWhere, usageArgs, next := buildUsageWhere(filter, start, end, 1)
 	errorWhere, errorArgs, _ := buildErrorWhere(filter, start, end, next)
 
-	usageBucketExpr := opsBucketExprForUsage(bucketSeconds)
-	errorBucketExpr := opsBucketExprForError(bucketSeconds)
+	usageBucketExpr := opsTrendBucketSQL("ul.created_at", bucketSeconds)
+	errorBucketExpr := opsTrendBucketSQL("created_at", bucketSeconds)
 
 	// Count switch-event kind prefixes independently of request totals. Recovered
 	// client outcomes can still contribute failover attempts, while tokens remain
@@ -162,31 +150,18 @@ ORDER BY bucket ASC`
 			switchCount = switches.Int64
 		}
 
-		// Divide by the full normalized bucket seconds even at partially selected
-		// endpoints, then round QPS and TPS to one decimal.
-		denom := float64(bucketSeconds)
-		if denom <= 0 {
-			denom = 60
-		}
-		qps := roundTo1DP(float64(requests) / denom)
-		tps := roundTo1DP(float64(tokenConsumed) / denom)
-
 		points = append(points, &ops.OpsThroughputTrendPoint{
 			BucketStart:   bucket.UTC(),
 			RequestCount:  requests,
 			TokenConsumed: tokenConsumed,
 			SwitchCount:   switchCount,
-			QPS:           qps,
-			TPS:           tps,
 		})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 
-	// Fill epoch-aligned slots after the sparse raw query. This keeps idle
-	// intervals visible, reuses matching point pointers, and omits points with
-	// other alignment.
+	// Calculate clipped rates after filling so idle edge buckets are marked too.
 	points = fillOpsThroughputBuckets(start, end, bucketSeconds, points)
 
 	var byPlatform []*ops.OpsThroughputPlatformBreakdownItem
@@ -399,35 +374,10 @@ LIMIT $4`
 	return items, nil
 }
 
-// opsBucketExprForUsage returns a trusted usage timestamp grouping expression.
-// Five-minute buckets align to Unix epoch multiples; minute and hour truncation
-// follows the SQL session timezone, and unsupported values choose minutes.
-func opsBucketExprForUsage(bucketSeconds int) string {
-	switch bucketSeconds {
-	case 3600:
-		return "date_trunc('hour', ul.created_at)"
-	case 300:
-		// Epoch division creates five-minute absolute slots; formatting the returned
-		// timestamp in UTC does not depend on session hour boundaries.
-		return "to_timestamp(floor(extract(epoch from ul.created_at) / 300) * 300)"
-	default:
-		return "date_trunc('minute', ul.created_at)"
-	}
-}
-
-// opsBucketExprForError returns a trusted error timestamp grouping expression.
-// Five-minute buckets align to Unix epoch multiples; minute and hour date_trunc
-// uses the session timezone, and unsupported values choose minutes.
-func opsBucketExprForError(bucketSeconds int) string {
-	switch bucketSeconds {
-	case 3600:
-		return "date_trunc('hour', created_at)"
-	case 300:
-		// Epoch slots share the usage timeline's absolute five-minute alignment.
-		return "to_timestamp(floor(extract(epoch from created_at) / 300) * 300)"
-	default:
-		return "date_trunc('minute', created_at)"
-	}
+// opsTrendBucketSQL uses trusted timestamp columns and normalized widths.
+// A fixed epoch keeps both sources aligned with UTC even in fractional zones.
+func opsTrendBucketSQL(column string, bucketSeconds int) string {
+	return fmt.Sprintf("date_bin(interval '%d seconds', %s, timestamptz 'epoch')", bucketSeconds, column)
 }
 
 // opsBucketLabel formats a display duration for supplied seconds. Nonpositive
@@ -453,78 +403,40 @@ func opsBucketLabel(bucketSeconds int) string {
 	return fmt.Sprintf("%dm", m)
 }
 
-// opsFloorToBucketStart aligns nonnegative Unix seconds to the preceding
-// epoch-based slot and returns UTC. Nonpositive bucket size selects one minute;
-// Go remainder arithmetic rounds pre-epoch negative seconds toward zero instead
-// of mathematical floor.
+// opsFloorToBucketStart aligns the supported minute and hour widths to UTC.
 func opsFloorToBucketStart(t time.Time, bucketSeconds int) time.Time {
-	t = t.UTC()
-	if bucketSeconds <= 0 {
-		bucketSeconds = 60
-	}
-	secs := t.Unix()
-	// Use epoch-second remainder alignment for modern nonnegative observation
-	// times.
-	floored := secs - (secs % int64(bucketSeconds))
-	return time.Unix(floored, 0).UTC()
+	return t.UTC().Truncate(time.Duration(bucketSeconds) * time.Second)
 }
 
-// fillOpsThroughputBuckets returns throughput slots enclosing a positive
-// half-open range, inserting zero points for missing timestamps. Nonpositive
-// bucket size selects one minute. An unordered or empty range returns the
-// supplied slice itself; otherwise existing points are indexed by UTC Unix
-// seconds, with the last duplicate winning and nil entries ignored.
-//
-// Existing point pointers are reused in the new slice, so callers keep their
-// contents immutable while sharing either result. Points outside the generated
-// slots or with incompatible alignment are omitted. The first slot can precede
-// start, and subtracting one nanosecond from end excludes an exactly aligned
-// exclusive-end slot. Whole-bucket rates are left as supplied for reused
-// observations.
+// fillOpsThroughputBuckets takes ownership of sparse raw counts and produces
+// one point for each UTC bin intersecting the half-open interval. Each point
+// retains its aligned start, including the first partially selected bin.
 func fillOpsThroughputBuckets(start, end time.Time, bucketSeconds int, points []*ops.OpsThroughputTrendPoint) []*ops.OpsThroughputTrendPoint {
-	if bucketSeconds <= 0 {
-		bucketSeconds = 60
-	}
 	if !start.Before(end) {
 		return points
 	}
-
-	// Move the exclusive end back one nanosecond before selecting its last slot,
-	// so a range ending on a bucket start excludes that bucket.
-	endMinus := end.Add(-time.Nanosecond)
-	if endMinus.Before(start) {
-		return points
+	if bucketSeconds <= 0 {
+		bucketSeconds = 60
 	}
-
 	first := opsFloorToBucketStart(start, bucketSeconds)
-	last := opsFloorToBucketStart(endMinus, bucketSeconds)
 	step := time.Duration(bucketSeconds) * time.Second
-
-	// Index points by exact Unix-second bucket identity before generating slots.
-	// Later duplicates win and matched pointers stay shared with the caller's
-	// input.
 	existing := make(map[int64]*ops.OpsThroughputTrendPoint, len(points))
 	for _, p := range points {
-		if p == nil {
-			continue
+		if p != nil {
+			existing[p.BucketStart.Unix()] = p
 		}
-		existing[p.BucketStart.UTC().Unix()] = p
 	}
-
-	out := make([]*ops.OpsThroughputTrendPoint, 0, int(last.Sub(first)/step)+1)
-	for cursor := first; !cursor.After(last); cursor = cursor.Add(step) {
-		if p, ok := existing[cursor.Unix()]; ok && p != nil {
-			out = append(out, p)
-			continue
+	out := make([]*ops.OpsThroughputTrendPoint, 0, int(end.Sub(first)/step)+1)
+	for cursor := first; cursor.Before(end); cursor = cursor.Add(step) {
+		point := existing[cursor.Unix()]
+		if point == nil {
+			point = &ops.OpsThroughputTrendPoint{BucketStart: cursor}
 		}
-		out = append(out, &ops.OpsThroughputTrendPoint{
-			BucketStart:   cursor,
-			RequestCount:  0,
-			TokenConsumed: 0,
-			SwitchCount:   0,
-			QPS:           0,
-			TPS:           0,
-		})
+		covered := minTime(end, cursor.Add(step)).Sub(maxTime(start, cursor))
+		point.Partial = covered < step
+		point.QPS = roundTo1DP(float64(point.RequestCount) / covered.Seconds())
+		point.TPS = roundTo1DP(float64(point.TokenConsumed) / covered.Seconds())
+		out = append(out, point)
 	}
 	return out
 }
@@ -565,7 +477,7 @@ func (r *Store) GetErrorTrend(ctx context.Context, filter *ops.OpsDashboardFilte
 	start := filter.StartTime.UTC()
 	end := filter.EndTime.UTC()
 	where, args, _ := buildErrorWhere(filter, start, end, 1)
-	bucketExpr := opsBucketExprForError(bucketSeconds)
+	bucketExpr := opsTrendBucketSQL("created_at", bucketSeconds)
 	businessLimitedSQL := opsBusinessLimitedSQL("status_code", "upstream_status_code", "upstream_errors", "error_owner", "is_business_limited", filter.IgnoredStatusCodes)
 	slaCountableSQL := opsSLACountableSQL("status_code", "upstream_status_code", "upstream_errors", "error_owner", "is_business_limited", filter.IgnoredStatusCodes)
 

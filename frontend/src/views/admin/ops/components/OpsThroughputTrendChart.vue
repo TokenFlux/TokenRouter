@@ -114,7 +114,10 @@ const totalRequests = computed(() => sumNumbers(props.points.map((p) => p.reques
 const chartData = computed(() => {
   if (!props.points.length || totalRequests.value <= 0) return null
   return {
-    labels: props.points.map((p) => formatHistoryLabel(p.bucket_start, props.timeRange)),
+    labels: props.points.map((p) => {
+      const label = formatHistoryLabel(p.bucket_start, props.timeRange)
+      return p.partial ? `${label}*` : label
+    }),
     datasets: [
       {
         label: 'QPS',
@@ -173,6 +176,10 @@ const options = computed(() => {
         enabled: false,
         external: externalTooltipHandler,
         callbacks: {
+          afterTitle: (items: { dataIndex: number }[]) => {
+            const point = items[0] && props.points[items[0].dataIndex]
+            return point?.partial ? t('admin.ops.partialBucket') : ''
+          },
           label: (context: any) => {
             let label = context.dataset.label || ''
             if (label) label += ': '
