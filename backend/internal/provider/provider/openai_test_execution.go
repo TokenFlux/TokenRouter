@@ -93,9 +93,9 @@ type OpenAIProviderTestStore interface {
 }
 
 // Execute routes an OpenAI probe and emits events for its selected model. Blank
-// models use the platform test default, ordinary mapping applies first, and
-// legacy compact adds its separate mapping; compact modes use fixed payloads
-// before image or text selection.
+// models use the credential-specific default before ordinary provider mapping.
+// Legacy Compact then applies its own mapping. Both Compact modes use fixed
+// payloads before image or text selection.
 //
 // Automatic probe type follows declared final-model output, while explicit
 // image tests require the same capability and explicit text retains its route.
@@ -106,8 +106,10 @@ type OpenAIProviderTestStore interface {
 //
 // Text Agent Identity failures can recover the currently recorded task and
 // replay once, retaining the run's start-event state. Responses are closed
-// here; OAuth quota patches and 401/429 observations are best-effort state
+// here. OAuth quota patches and 401/429 observations are best-effort state
 // updates that can occur before a diagnostic probe failure is returned.
+//
+// @project-doc docs/operations/provider_maintenance.md#provider_probe_parameters
 func (s *OpenAIProviderTest) Execute(c *TestRun, value *providercore.Record, modelID string, prompt string, mode string, testTypes ...string) error {
 	ctx := c.Context
 	mode, requestedType, explicitType := providercore.ResolveProviderTestModeAndType(mode, testTypes...)
@@ -115,9 +117,15 @@ func (s *OpenAIProviderTest) Execute(c *TestRun, value *providercore.Record, mod
 		testTypes = []string{requestedType}
 	}
 
+	// ChatGPT and API-key endpoints expose different models. Choose the
+	// default before mapping so providers can override it like an explicit ID.
 	testModelID := modelID
-	if testModelID == "" {
-		testModelID = openai.DefaultTestModel
+	if strings.TrimSpace(testModelID) == "" {
+		if value.IsOpenAIOAuthLike() {
+			testModelID = openai.DefaultOAuthTestModel
+		} else {
+			testModelID = openai.DefaultTestModel
+		}
 	}
 
 	// Compact modes choose different model rules before fixed payload creation.

@@ -5,22 +5,21 @@ import (
 )
 
 // test_payload.go builds Responses and Chat Completions payloads for provider
-// text probes.
-// Provider text probes use one user prompt in the selected Responses or Chat
-// wire format. Blank prompts become hi, while Responses probes include the
-// shared Codex instructions and OAuth storage policy needed by the internal
-// ChatGPT endpoint.
+// text probes. Both formats send one user message. Responses probes select
+// instructions from the outgoing model and disable storage for the ChatGPT
+// OAuth endpoint. Chat probes request usage in the stream instead.
 
-// TestResponsesPayload builds a streaming Responses probe using modelID as
-// supplied. Prompt is trimmed and blank input becomes hi; OAuth disables
-// storage and both credential forms receive the shared embedded instructions.
+// TestResponsesPayload builds a streaming Responses probe for the final mapped
+// modelID. The payload retains its spelling and uses the same default instructions
+// as managed requests. A blank user prompt becomes hi and OAuth disables storage.
 func TestResponsesPayload(modelID string, prompt string, isOAuth bool) map[string]any {
 	testPrompt := strings.TrimSpace(prompt)
 	if testPrompt == "" {
 		testPrompt = "hi"
 	}
 	payload := map[string]any{
-		"model": modelID,
+		"model":        modelID,
+		"instructions": DefaultCodexSynthInstructions(modelID),
 		"input": []map[string]any{
 			{
 				"role": "user",
@@ -40,9 +39,6 @@ func TestResponsesPayload(modelID string, prompt string, isOAuth bool) map[strin
 	if isOAuth {
 		payload["store"] = false
 	}
-
-	// Both OAuth and API key probes use the shared instructions.
-	payload["instructions"] = DefaultInstructions
 
 	return payload
 }

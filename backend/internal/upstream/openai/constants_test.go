@@ -5,74 +5,77 @@ import (
 	"testing"
 )
 
-// firstLine returns the first line of trimmed embedded prompt text. Missing
-// newlines return the complete trimmed value, keeping failure output short for
-// both one-line and multiline fixtures.
-func firstLine(s string) string {
-	s = strings.TrimSpace(s)
-	if i := strings.IndexByte(s, '\n'); i >= 0 {
-		return s[:i]
-	}
-	return s
-}
-
-// TestCodexBaseInstructionsForModel checks Codex-containing names, dedicated
-// version prefixes, casing, whitespace, and unknown models. Every case must
-// return nonblank instructions with the expected embedded prompt heading.
+// TestCodexBaseInstructionsForModel checks legacy names and provider-qualified
+// aliases. Each lookup must preserve the entire embedded text, including
+// whitespace, even when multiple prompts start with the same sentence.
 func TestCodexBaseInstructionsForModel(t *testing.T) {
 	cases := []struct {
-		model    string // requested model name fixture
-		wantHead string // expected embedded prompt prefix
+		model string // requested model name
+		want  string // untrimmed embedded template
 	}{
-		{"gpt-5-codex", "You are Codex, based on GPT-5"},
-		{"gpt-5.3-codex", "You are Codex, based on GPT-5"},
-		{"gpt-5.3-codex-spark", "You are Codex, based on GPT-5"},
-		{"gpt-5.1-codex-max", "You are Codex, based on GPT-5"},
-		{"gpt-5.2-codex", "You are Codex, based on GPT-5"},
-		{"gpt-5.5", "You are Codex, a coding agent based on GPT-5"},
-		{" GPT-5.5 ", "You are Codex, a coding agent based on GPT-5"},
-		{"gpt-5.2", "You are GPT-5.2 running in the Codex CLI"},
-		{"gpt-5.1", "You are GPT-5.1 running in the Codex CLI"},
-		{"gpt-5", "You are Codex, a coding agent based on GPT-5"},   // Use the latest embedded prompt (GPT-5.5).
-		{"gpt-5.4", "You are Codex, a coding agent based on GPT-5"}, // No dedicated prompt.
-		{"gpt-5.3", "You are Codex, a coding agent based on GPT-5"}, // No dedicated prompt.
-		{"some-unknown-model", "You are Codex, a coding agent based on GPT-5"},
-		{"", "You are Codex, a coding agent based on GPT-5"}, // Unknown models use the latest embedded prompt.
+		{"gpt-5-codex", DefaultInstructions},
+		{"gpt-5.3-codex", DefaultInstructions},
+		{"gpt-5.3-codex-spark", DefaultInstructions},
+		{"gpt-5.1-codex-max", DefaultInstructions},
+		{"openai/gpt-5.2-codex", DefaultInstructions},
+		{"codex-auto-review", DefaultInstructions},
+		{" GPT-5.5 ", instructionsGPT55},
+		{"openai/gpt-5.2", instructionsGPT52},
+		{"codex-relay/openai/GPT-5.2-pro", instructionsGPT52},
+		{"openai/gpt-5.1", instructionsGPT51},
+		{"gpt-5.10", instructionsGPT55},
+		{"gpt-5.20", instructionsGPT55},
+		{"gpt-5.6", instructionsGPT55},
+		{"gpt-5.6-sol-preview", instructionsGPT55},
+		{"gpt-5", instructionsGPT55},
+		{"gpt-5.4", instructionsGPT55},
+		{"gpt-5.3", instructionsGPT55},
+		{"some-unknown-model", instructionsGPT55},
+		{"", instructionsGPT55},
 	}
 	for _, c := range cases {
-		got := strings.TrimSpace(CodexBaseInstructionsForModel(c.model))
-		if got == "" {
-			t.Errorf("model %q: got empty instructions", c.model)
-			continue
-		}
-		if !strings.HasPrefix(got, c.wantHead) {
-			t.Errorf("model %q: got prefix %q, want %q", c.model, firstLine(got), c.wantHead)
+		got := CodexBaseInstructionsForModel(c.model)
+		if got != c.want || strings.TrimSpace(got) == "" {
+			t.Errorf("model %q: expected the complete nonblank template", c.model)
 		}
 	}
 }
 
-// TestGPT6CodexInstructions exercises the OAuth transform with GPT-6 model
-// names. It checks that aliases receive the intended prompt, unsupported
-// variants retain the fallback, and explicit caller instructions survive.
-func TestGPT6CodexInstructions(t *testing.T) {
+// TestCodexOAuthModelInstructions exercises the OAuth transform with pinned
+// releases and aliases. Unknown versions use the fallback, and explicit caller
+// instructions survive model-specific synthesis unchanged.
+func TestCodexOAuthModelInstructions(t *testing.T) {
 	cases := []struct {
 		model string // model name sent upstream
 		want  string // expected instruction text
 	}{
+		{"gpt-5.6-sol", instructionsGPT56},
+		{"gpt-5.6-terra", instructionsGPT56},
+		{"gpt-5.6-luna", instructionsGPT56},
+		{"openai/gpt-5.6-luna-openai-compact", instructionsGPT56},
 		{"gpt-6", instructionsGPT6Astra},
 		{"gpt-6-astra", instructionsGPT6Astra},
-		{"gpt-6.2-astra", instructionsGPT6Astra},
-		{"gpt-6.3-astra", instructionsGPT6Astra},
-		{"openai/gpt-6.3-astra-high", instructionsGPT6Astra},
+		{"gpt-6.2-astra", instructionsGPT62Astra},
+		{"gpt-6.3-astra", instructionsGPT63Astra},
+		{"openai/gpt-6.3-astra-high", instructionsGPT63Astra},
+		{"openai/gpt-6.3-astra-2026-12-11-max-openai-compact", instructionsGPT63Astra},
 		{" OpenAI/GPT-6-ASTRA-2026-09-01 ", instructionsGPT6Astra},
 		{"gpt-6.1-sol", instructionsGPT61Sol},
-		{"gpt-6.2-sol", instructionsGPT61Sol},
+		{"gpt-6.2-sol", instructionsGPT62Sol},
+		{"openai/gpt-6.2-sol-2026-11-17", instructionsGPT62Sol},
 		{"openai/gpt-6.1-sol-high", instructionsGPT61Sol},
 		{"openai/gpt-6.1_sol-openai-compact", instructionsGPT61Sol},
 		{"gpt-6-astral", instructionsGPT55},
-		{"gpt-6-sol", instructionsGPT55},
+		{"gpt-6-sol", instructionsGPT6Sol},
+		{"gpt-6-luna", instructionsGPT6Luna},
+		{" OpenAI/GPT_6--LUNA low ", instructionsGPT6Luna},
 		{"gpt-6.1-terra", instructionsGPT61Terra},
-		{"gpt-6.3-terra", instructionsGPT61Terra},
+		{"gpt-6.1-terra-2026-10-26", instructionsGPT61Terra},
+		{"gpt-6.3-terra", instructionsGPT55},
+		{"gpt-6.4-astra", instructionsGPT55},
+		{"gpt-6.12-sol", instructionsGPT55},
+		{"gpt-6.3-astra-preview", instructionsGPT55},
+		{"gpt-6.2-sol-2026-02-30", instructionsGPT55},
 		{" OpenAI/GPT-6.1-TERRA-HIGH ", instructionsGPT61Terra},
 		{"gpt-6.1-terra-minimal", instructionsGPT61Terra},
 		{"gpt-6.1-terra-openai-compact", instructionsGPT61Terra},
@@ -103,13 +106,19 @@ func TestGPT6CodexInstructions(t *testing.T) {
 	}
 }
 
-// TestIsOpenAICodexModelIncludesGPT6MinorVariants checks GPT-6 minor releases
-// against malformed suffixes and unrelated model families. Valid GPT-6.x names
-// must classify as Codex models without matching gpt-60 or non-GPT-6 prefixes.
+// TestIsOpenAICodexModelIncludesGPT6MinorVariants covers passthrough separately
+// from prompt availability. New minor releases still reject blank instructions,
+// while unrelated model names and provider prefixes alone do not opt in.
 func TestIsOpenAICodexModelIncludesGPT6MinorVariants(t *testing.T) {
 	for _, model := range []string{
+		"openai/gpt-5.6-sol",
+		"gpt-5.6-terra",
+		"gpt-5.6-luna",
 		"gpt-6",
 		"gpt-6-astra",
+		"gpt-6-luna",
+		"gpt-6-sol-high",
+		"gpt-6-terra",
 		"gpt-6.1-sol",
 		"gpt-6.2-astra",
 		"gpt-6.2-sol",
@@ -120,8 +129,15 @@ func TestIsOpenAICodexModelIncludesGPT6MinorVariants(t *testing.T) {
 		if !IsOpenAICodexModel(model) {
 			t.Fatalf("expected IsOpenAICodexModel(%q) to be true", model)
 		}
+		reason := DetectOpenAIPassthroughInstructionsRejectReason(model, []byte(`{"instructions":" "}`))
+		if reason != "instructions_empty" {
+			t.Fatalf("model %q: expected blank instruction rejection, got %q", model, reason)
+		}
 	}
-	for _, model := range []string{"gpt-60", "gpt-6.", "gpt-6.x-astra", "gpt-4o"} {
+	for _, model := range []string{
+		"gpt-60", "gpt-6.", "gpt-6.x-astra", "gpt-6-astral",
+		"gpt-4o", "codex-relay/gpt-5.2", "gpt-5.6",
+	} {
 		if IsOpenAICodexModel(model) {
 			t.Fatalf("expected IsOpenAICodexModel(%q) to be false", model)
 		}

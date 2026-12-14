@@ -1721,6 +1721,65 @@ func TestProviderTestService_OpenAISuccessPersistsSnapshotFromHeaders(t *testing
 	require.Contains(t, recorder.Body.String(), "test_complete")
 }
 
+// TestOpenAIProbeModelInstructions captures automatically classified Responses
+// probes under both credential types. The offline catalog must support the
+// defaults, and a single provider mapping must select the outgoing instructions.
+func TestOpenAIProbeModelInstructions(t *testing.T) {
+	for _, tc := range []struct {
+		name      string         // probe scenario name
+		auth      string         // provider credential type
+		requested string         // optional test model
+		mapping   map[string]any // configured provider redirects
+		want      string         // expected upstream model
+	}{
+		{name: "api-key", auth: capability.ProviderTypeAPIKey, want: "gpt-5.4"},
+		{name: "oauth", auth: capability.ProviderTypeOAuth, want: "gpt-6-luna"},
+		{name: "explicit", auth: capability.ProviderTypeOAuth, requested: "gpt-6.2-sol", want: "gpt-6.2-sol"},
+		{
+			name:      "mapped-default",
+			auth:      capability.ProviderTypeOAuth,
+			requested: "  ",
+			mapping: map[string]any{
+				"gpt-6-luna":    "gpt-6.3-astra",
+				"gpt-6.3-astra": "gpt-6.1-sol",
+			},
+			want: "gpt-6.3-astra",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, _ := newTestContext()
+			upstream := &openAIProbeTransport{
+				resp: newJSONResponse(http.StatusOK, "data: {\"type\":\"response.completed\"}\n\n"),
+			}
+			svc := &provideradapter.OpenAIProviderTest{
+				Attributes:  probeModelAttributes,
+				Transport:   upstream,
+				ValidateURL: (egress.OperatorURLPolicy{}).Validate,
+			}
+			provider := &providercore.Record{
+				ID:          90,
+				Platform:    capability.PlatformOpenAI,
+				Type:        tc.auth,
+				Concurrency: 1,
+				Credentials: map[string]any{
+					"access_token":  "test-token",
+					"api_key":       "test-key",
+					"model_mapping": tc.mapping,
+				},
+			}
+			err := executeOpenAIProbe(t, svc, ctx, provider, tc.requested, "ping", "")
+			require.NoError(t, err)
+			require.Len(t, upstream.requests, 1)
+			require.Equal(t, tc.want, gjson.GetBytes(upstream.lastBody, "model").String())
+			require.Equal(t, "ping", gjson.GetBytes(upstream.lastBody, "input.0.content.0.text").String())
+			got := gjson.GetBytes(upstream.lastBody, "instructions").String()
+			if got == "" || got != openai.DefaultCodexSynthInstructions(tc.want) {
+				t.Fatalf("probe used the wrong instructions for %q", tc.want)
+			}
+		})
+	}
+}
+
 // TestProviderTestService_OpenAIOAuthTestDoesNotRedirectBareGPT56 probes an
 // explicitly supplied bare model name using a controlled completed stream. The
 // outgoing request retains that exact model and custom prompt after OAuth test

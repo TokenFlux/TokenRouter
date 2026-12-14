@@ -132,6 +132,7 @@
 - 来源与去重：手动测试、定时测试和分组探针显式传递来源；Grok 主动额度探测与 OpenAI Codex 快照探测在真正执行的共享调用内建立来源，缓存命中与 singleflight 等待者不重复记账。余额、模型目录、授权刷新和内容审核不进入该路径。记录仅含计数、金额、模型、端点和状态，不含提示词、响应正文、图片、音频或凭据。
 - 限额门禁：自动模型请求派发前检查提供商本地日、周、月及总消费限额，达限跳过；手动测试不受阻断以便诊断，费用继续累计。失败请求保留已观测用量，缺失费用显示未知。资金与去重细节见[系统模型调用成本](../domains/routing_and_billing.md#system_model_cost)。
 
+<a id="provider_probe_parameters"></a>
 ### 测试参数与协议解析
 
 - 分组探针固定协议：复用网关 `RoutePlan` 和分组单步转换规则，重新确认提供商仍启用该路线后按上游协议构包。Messages、Responses、Chat 执行文字探测；Gemini 原生按输出属性选择文字或图片；图片生成要求图片能力；SystemOne 执行决策探测；Grok 支持 Responses 与图片生成，解析到原生 Chat 的候选不可用于指定协议探针。
@@ -141,6 +142,7 @@
 - Kimi、Zhipu、DeepSeek 测试：仅测试 `upstream_protocols` 中已启用的原生端点，集合为空直接报错。`protocol=chat_completions|anthropic|responses` 指定单个已启用文本协议（未启用则在请求前失败）；DeepSeek 另支持单独指定已启用的 `deepseek_{search,fetch,ocr,tts,asr}`（免填模型 ID，默认发送内置示例 PNG/WAV 或查询词，也可经 `deepseek_tool` 上传测试文件并接收 TTS `audio` 播放事件）。省略 `protocol`（含「全部已启用协议」与定时测试）时依次验证已启用的文本协议；仅当未启用任何文本协议时才回退探测首个已启用的 DeepSeek 独立工具端点。
 - 自定义中继复用：测试复用自定义 Base URL、代理、TLS 指纹和受保护 Header Override。自定义 Anthropic 中继在模型同步等 OpenAI 格式请求中仅去除末尾 `/anthropic`，保留 host 和前缀路径。
 - `test_type` 与提示词：连接测试显式传入 `test_type=text|image` 和自定义 `prompt`。文字测试不因模型名含图片标记切端点，图片测试走 OpenAI、Gemini 或 Grok 图片端点（不支持平台直接报错）。
+- OpenAI 连接测试省略模型时，OAuth 使用 `gpt-6-luna`，API Key 使用 `gpt-5.4`。默认和显式型号都先经过一次提供商映射，普通 Responses 文字探针按最终型号选择 [Codex 基础指令](../interfaces/openai_upstream.md#codex_instructions)。OAuth 额度快照探针固定使用 `codex-auto-review`，独立于连接测试的默认型号和映射。
 - 缺省类型与 Compact：OpenAI `compact` 与 `legacy_compact` 仅发固定载荷；省略 `test_type` 时按最终模型输出属性选择，输出未知则要求显式指定或补齐属性。
 - 图片响应校验：图片与文字结果分别经 SSE 图片和内容事件返回。OpenAI API Key 与 Grok 接受 `b64_json` 和图片链接（OpenAI 仅允许 `https` 或 `data:image/`）；OpenAI 原生 JSON 先经共享校验，HTTP 200 错误体、空数组、损坏条目或无展示链接均判失败并附截断正文。
 

@@ -222,10 +222,13 @@ TokenRouter 同时支持原生 Remote Compaction V2 与旧版 `/responses/compac
 - 复用键：上游 WS URL、代理 URL、TLS profile、握手 beta feature 和指纹身份头共同决定连接兼容性；普通复用与预热优先匹配相同 `x-codex-routing-hint`，池满或排队时可复用其他兼容连接；显式续接按连接 ID 查找，路由提示变化仍可续接。
 - 排队上限：提供商总排队上限为「有效连接上限 × `queue_limit_per_conn`」，强制续接另受单连接排队上限约束。取消、超时或池关闭会释放名额并唤醒等待者，多余空闲连接由后台任务在锁外关闭。
 
+<a id="codex_instructions"></a>
 ### TTFT、Codex 基础指令与 Responses Lite
 
 - TTFT 统计：HTTP/SSE、Chat/Messages/Gemini 转换和文本 WS 使用全局 `ttft_mode`（首包取首个非心跳事件，首字取首个有效内容），不影响 HTTP 提交、首输出超时与重试判定，也不为非流式、图片或纯 usage 终态补造时间。
-- 默认 `instructions`：OpenAI OAuth 按最终上游模型（含提供商映射与 Compact 覆盖）补齐默认指令。`gpt-6` 及 `gpt-6` / `gpt-6.x` Astra 变体用 Astra 提示词，`gpt-6.x` Sol 与 Terra 变体用各自提示词（识别推理档位、`-openai-compact`、日期后缀与供应商前缀），其余 `gpt-6.x` 与其他型号按 Codex / GPT-5.1 / GPT-5.2 匹配并回退 GPT-5.5。OAuth passthrough 允许省略 `instructions`，非空字符串原样保留，空白或非字符串在本地拒绝。
+- 默认 `instructions` 按提供商映射和 Compact 覆盖后的最终型号选择。Compact 重试换模型时只替换网关补入的指令，保留客户端原文。匹配时忽略供应商路径前缀，识别有效日期、推理档位和 `-openai-compact` 后缀，出站模型 ID、计费与能力查询仍用完整名称。
+- 提示词按版本匹配。GPT-6.3 Astra、6.2 Astra / Sol、6.1 Sol / Terra 和 6 Astra / Sol / Luna 各自读取对应模板，`gpt-6` 使用初代 Astra。GPT-5.6 Sol / Terra / Luna 共用模板。旧版 Codex 型号优先使用 Codex 基础指令，其余 GPT-5.1、GPT-5.2 使用对应模板。未知型号或空模板回退 GPT-5.5。
+- OAuth 透传对 Codex 型号、上述 GPT-5.6 与 GPT-6 型号、兼容别名 `gpt-6-terra` 和其他数字小版本 `gpt-6.x` 校验指令。省略时可自动补齐，非空字符串原样保留，空白或非字符串在本地拒绝。新小版本沿用校验规则，只有明确登记的型号才使用专属模板。
 - Responses Lite：仅由 HTTP 头 `X-OpenAI-Internal-Codex-Responses-Lite: true` 或 WS `client_metadata` 标记识别（不看模型名）。所有带 Lite 标记的 OpenAI 请求强制 `parallel_tool_calls=false`；OAuth 额外设置 `reasoning.context=all_turns` 并将私有 namespace 工具移入 `input.additional_tools`。OAuth Lite 若已在 `input` 的 developer 消息提供非空指令，允许省略顶层 `instructions`。
 - 预检计数与回退：Anthropic `count_tokens` 与 Gemini `:countTokens` 在 OpenAI 提供商调用 Responses `input_tokens` 端点，遇自定义非官方 `base_url`、OAuth 缺少 scope、端点不存在或代理返回 HTML 403 时回退本地估算并返回成功（不冷却或标错提供商）。原生 `/v1/responses/input_tokens` 携带 `previous_response_id` 时先校验前缀与用户归属，再绑定支持 HTTP continuation 的来源提供商向其上游端点原样转发该字段；未开启 continuation 或上游返回 404/不支持时直接返回 HTTP `400 invalid_request_error`，避免仅按当前轮增量给出偏小计数。
 

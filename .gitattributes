@@ -23,3 +23,6 @@ Dockerfile text eol=lf
 
 # 协议测试 SSE 夹具保留原始 CRLF 与行尾空白
 backend/internal/protocol/testkit/testdata/**/*.sse -text -whitespace
+
+# Preserve trailing spaces and final newlines in verbatim Codex prompt templates.
+backend/internal/upstream/openai/instructions*.txt text eol=lf whitespace=-blank-at-eol,-blank-at-eof
