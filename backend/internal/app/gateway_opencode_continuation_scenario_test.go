@@ -100,7 +100,7 @@ func TestOpenCodePublicResponsesContinuation(t *testing.T) {
 				resources := provideOpenAIHTTPResources(scheduler.NewConcurrencyService(nil), cfg)
 				endpoints := newGatewayHTTPEndpoints(gatewayHTTPFixtureInput{Source: source, Credentials: credentials, Choices: choices, Config: cfg, Funding: newFundingAdmissionFixture(eligibility, cfg), Keys: keys, Concurrency: resources.Concurrency, MaxSwitches: 2})
 				auth := provideAPIKeyAuth(keys, nil, cfg)
-				guards := gatewayhttp.NewRouteGuards(legacyRouteMiddleware(auth, keys, nil, nil, nil, cfg))
+				guards := gatewayhttp.NewRouteGuards(legacyRouteMiddleware(auth, keys, nil, nil, cfg))
 				router := gin.New()
 				router.POST("/v1/responses", gin.HandlerFunc(auth), guards.RequireGroupClientProtocol(protocol.ProtocolOpenAIResponses, gatewayhttp.GroupClientProtocolErrorOpenAI), endpoints.Responses)
 				send := func(body string) *httptest.ResponseRecorder {
@@ -241,7 +241,7 @@ func TestOpenAIAPIKeyPublicResponsesContinuationRequiresExplicitSwitch(t *testin
 			resources := provideOpenAIHTTPResources(scheduler.NewConcurrencyService(nil), cfg)
 			endpoints := newGatewayHTTPEndpoints(gatewayHTTPFixtureInput{Source: source, Credentials: credentials, Choices: choices, Config: cfg, Funding: newFundingAdmissionFixture(eligibility, cfg), Keys: keys, Concurrency: resources.Concurrency, MaxSwitches: 2})
 			auth := provideAPIKeyAuth(keys, nil, cfg)
-			guards := gatewayhttp.NewRouteGuards(legacyRouteMiddleware(auth, keys, nil, nil, nil, cfg))
+			guards := gatewayhttp.NewRouteGuards(legacyRouteMiddleware(auth, keys, nil, nil, cfg))
 			router := gin.New()
 			router.POST("/v1/responses", gin.HandlerFunc(auth), guards.RequireGroupClientProtocol(protocol.ProtocolOpenAIResponses, gatewayhttp.GroupClientProtocolErrorOpenAI), endpoints.Responses)
 			send := func(body string) *httptest.ResponseRecorder {
@@ -381,7 +381,7 @@ func TestOpenAIResponsesInputTokensContinuation(t *testing.T) {
 			endpoints := newGatewayHTTPEndpoints(gatewayHTTPFixtureInput{Source: source, Credentials: credentials, Choices: choices, Config: cfg, Funding: funding, Keys: keys, Concurrency: resources.Concurrency, MaxSwitches: 2})
 			tokensHandler := provideOpenAITokensHTTP(source.Auxiliary, funding, keys, concurrency, nil, cfg, nil, nil, nil, choices, gatewayprovider.NewRoutePlanner(nil))
 			auth := provideAPIKeyAuth(keys, nil, cfg)
-			guards := gatewayhttp.NewRouteGuards(legacyRouteMiddleware(auth, keys, nil, nil, nil, cfg))
+			guards := gatewayhttp.NewRouteGuards(legacyRouteMiddleware(auth, keys, nil, nil, cfg))
 			router := gin.New()
 			router.POST("/v1/responses", gin.HandlerFunc(auth), guards.RequireGroupClientProtocol(protocol.ProtocolOpenAIResponses, gatewayhttp.GroupClientProtocolErrorOpenAI), endpoints.Responses)
 			router.POST("/v1/responses/input_tokens", gin.HandlerFunc(auth), guards.RequireGroupClientProtocol(protocol.ProtocolOpenAIResponses, gatewayhttp.GroupClientProtocolErrorOpenAI), tokensHandler.ResponsesInputTokens)
@@ -540,7 +540,7 @@ func TestOpenAIResponsesContinuation_ClientDisconnectAfterResponseID(t *testing.
 		resources := provideOpenAIHTTPResources(scheduler.NewConcurrencyService(nil), cfg)
 		endpoints := newGatewayHTTPEndpoints(gatewayHTTPFixtureInput{Source: source, Credentials: credentials, Choices: choices, Config: cfg, Funding: newFundingAdmissionFixture(eligibility, cfg), Keys: keys, Concurrency: resources.Concurrency, MaxSwitches: 2})
 		auth := provideAPIKeyAuth(keys, nil, cfg)
-		guards := gatewayhttp.NewRouteGuards(legacyRouteMiddleware(auth, keys, nil, nil, nil, cfg))
+		guards := gatewayhttp.NewRouteGuards(legacyRouteMiddleware(auth, keys, nil, nil, cfg))
 		router := gin.New()
 		router.POST("/v1/responses", gin.HandlerFunc(auth), guards.RequireGroupClientProtocol(protocol.ProtocolOpenAIResponses, gatewayhttp.GroupClientProtocolErrorOpenAI), endpoints.Responses)
 
@@ -706,7 +706,7 @@ func TestOpenAIResponsesContinuation_ClientDisconnectAfterResponseID(t *testing.
 		resources := provideOpenAIHTTPResources(scheduler.NewConcurrencyService(nil), cfg)
 		endpoints := newGatewayHTTPEndpoints(gatewayHTTPFixtureInput{Source: source, Credentials: credentials, Choices: choices, Config: cfg, Funding: newFundingAdmissionFixture(eligibility, cfg), Keys: keys, Concurrency: resources.Concurrency, MaxSwitches: 2})
 		auth := provideAPIKeyAuth(keys, nil, cfg)
-		guards := gatewayhttp.NewRouteGuards(legacyRouteMiddleware(auth, keys, nil, nil, nil, cfg))
+		guards := gatewayhttp.NewRouteGuards(legacyRouteMiddleware(auth, keys, nil, nil, cfg))
 		router := gin.New()
 		router.POST("/v1/responses", gin.HandlerFunc(auth), guards.RequireGroupClientProtocol(protocol.ProtocolOpenAIResponses, gatewayhttp.GroupClientProtocolErrorOpenAI), endpoints.Responses)
 

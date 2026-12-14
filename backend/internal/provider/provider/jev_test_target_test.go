@@ -88,7 +88,7 @@ func TestJevDecisionImageProbe(t *testing.T) {
 	target := component.Target(&provider.Record{ID: 7, Platform: provider.PlatformJev, Type: provider.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test"}})
 	body := json.RawMessage(`{"state":"photo","questions":{"target":{"type":"box"}},"assets":{"photo":{"format":"png","data_base64":"aW1hZ2U="}}}`)
 	sink := &jevProbeEvents{}
-	require.NoError(t, target.Execute(t.Context(), provider.PreparedTestRequest{TestRequest: provider.TestRequest{SystemOne: body, SystemOneImages: "true"}}, sink))
+	require.NoError(t, target.Execute(t.Context(), provider.PreparedTestRequest{TestRequest: provider.TestRequest{Model: "jev-latest", SystemOne: body, SystemOneImages: "true"}}, sink))
 	require.Equal(t, "true", transport.request.Header.Get("TypeSafe-Danger-Zone-Images"))
 	require.Contains(t, string(transport.body), `"data_base64":"aW1hZ2U="`)
 	require.True(t, sink.events[len(sink.events)-1].Success)
@@ -103,7 +103,7 @@ func TestJevDecisionTestRejectsInvalidPayload(t *testing.T) {
 			transport := &jevProbeTransport{}
 			component := &JevProviderTest{Transport: transport, ValidateURL: func(url string) (string, error) { return url, nil }}
 			target := component.Target(&provider.Record{Platform: provider.PlatformJev, Type: provider.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "test"}})
-			require.Error(t, target.Execute(context.Background(), provider.PreparedTestRequest{TestRequest: provider.TestRequest{SystemOne: json.RawMessage(body)}}, &jevProbeEvents{}))
+			require.Error(t, target.Execute(context.Background(), provider.PreparedTestRequest{TestRequest: provider.TestRequest{Model: "jev-latest", SystemOne: json.RawMessage(body)}}, &jevProbeEvents{}))
 			require.Nil(t, transport.request)
 		})
 	}
@@ -122,7 +122,7 @@ func (s *jevProbeEvents) Emit(_ context.Context, event provider.TestEvent) error
 
 // TestJevProviderProbeUsesSystemOne runs both manual and automatic requests
 // with no structured body. Both must use the native endpoint, credentials, and
-// default model, then produce three events with test_start first, response text
+// selected model, then produce three events with test_start first, response text
 // second, and success on the final event.
 func TestJevProviderProbeUsesSystemOne(t *testing.T) {
 	for _, automatic := range []bool{false, true} {
@@ -130,7 +130,7 @@ func TestJevProviderProbeUsesSystemOne(t *testing.T) {
 		component := &JevProviderTest{Transport: transport, ValidateURL: func(url string) (string, error) { return url, nil }}
 		target := component.Target(&provider.Record{ID: 7, Platform: provider.PlatformJev, Type: provider.ProviderTypeAPIKey, Credentials: map[string]any{"api_key": "probe-key"}})
 		sink := &jevProbeEvents{}
-		require.NoError(t, target.Execute(context.Background(), provider.PreparedTestRequest{TestRequest: provider.TestRequest{Automatic: automatic}}, sink))
+		require.NoError(t, target.Execute(context.Background(), provider.PreparedTestRequest{TestRequest: provider.TestRequest{Model: "jev-latest", Automatic: automatic}}, sink))
 		require.Equal(t, "https://api.typesafe.ai/v1/systemone", transport.request.URL.String())
 		require.Equal(t, "Bearer probe-key", transport.request.Header.Get("Authorization"))
 		require.Contains(t, string(transport.body), `"model":"jev-latest"`)

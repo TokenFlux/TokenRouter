@@ -85,11 +85,6 @@ func (r *Resolution) applyOpenAIAccess(model string, patch *modelcatalog.Attribu
 		patch.Temperature, patch.TopP = new(false), new(false)
 		r.Rules.OutputParameter = new(false)
 		r.Rules.DropFields = []string{"max_output_tokens", "max_completion_tokens", "frequency_penalty", "presence_penalty"}
-		if model == "gpt-5.3-codex-spark" {
-			patch.InputModalities = new([]string{"text"})
-			patch.Attachment = new(false)
-			r.Rules.ImageGenerationTool = new(false)
-		}
 		if t.Endpoint == "compact" && slices.Contains([]string{"gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"}, model) {
 			// These registered Compact routes encode max effort as xhigh.
 			// Remove max from display choices and retain its request

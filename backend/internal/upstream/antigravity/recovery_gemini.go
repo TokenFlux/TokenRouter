@@ -12,15 +12,9 @@ import (
 	googlewire "github.com/TokenFlux/TokenRouter/internal/protocol/google"
 )
 
-// recovery_gemini.go recovers Gemini failures using alternate models or
-// cleaned thought signatures.
-// Gemini recovery first considers a configured alternate model for a
-// missing-model failure, then considers signature cleanup for a selected bad
-// request. The injected request bytes remain the basis for both preparations,
-// with project/model routing rebuilt around each candidate body.
-//
+// recovery_gemini.go retries signature failures on the original model.
 // Captured initial failures are read and closed before reconstruction.
-// Successful alternate or signature responses replace the selected response,
+// Successful signature responses replace the selected response,
 // while the separately retained error-body and content-type observations can
 // remain from the initial failure. Failed signature retries update those
 // observations together with their rebuilt response. Preparation errors and
@@ -32,10 +26,8 @@ import (
 // observations for Gemini recovery.
 type GeminiRecoveryInput struct {
 	ProviderID int64 // selected recovery provider identifier
-	// ProviderName labels diagnostics; ProjectID supplies envelope project
-	// identity; Model selects the mapped route; Action selects the API operation;
-	// AccessToken supplies bearer authentication.
-	ProviderName, ProjectID, Model, Action, AccessToken string
+	// ProviderName labels diagnostics. ProjectID and Model retain the original route.
+	ProviderName, ProjectID, Model string
 	// Body supplies prepared inner Gemini JSON for retry preparation; callbacks
 	// can return replacement bytes, and callers keep supplied storage stable
 	// during recovery.
@@ -53,20 +45,8 @@ type GeminiRecoveryOptions struct {
 	// on nil error; failed bodies are captured and successful bodies return open.
 	// The callback cleans up responses returned together with errors.
 	Retry func([]byte) (*http.Response, error)
-	// Do sends the direct alternate-model request; nil-error results require a
-	// nonnil response, and unsuccessful returned bodies are closed by recovery.
-	Do func(*http.Request) (*http.Response, error)
-	// FallbackEnabled permits missing-model recovery; SignatureEnabled permits
-	// signature cleanup. Both receive ctx and are required when their respective
-	// selected failure conditions are considered.
-	FallbackEnabled, SignatureEnabled func(context.Context) bool
-	// FallbackModel supplies the alternate route when missing-model recovery is
-	// enabled; blank or unchanged identity skips that direct retry.
-	FallbackModel func(context.Context) string
-	// IsModelNotFound recognizes the captured initial failure before
-	// alternate-model selection; required whenever enabled fallback considers a
-	// failed response.
-	IsModelNotFound func(int, []byte) bool
+	// SignatureEnabled permits retry after cleaning invalid signatures.
+	SignatureEnabled func(context.Context) bool
 	// CleanSignatures rewrites injected request bytes for an eligible signature
 	// retry; required when the request contains the exact camelCase signature
 	// key.
@@ -104,9 +84,7 @@ type GeminiRecoveryResult struct {
 // open for the caller, while a propagated failure closes the selected body
 // through deferred cleanup.
 //
-// Missing-model recovery uses an optional prepared alternate body and the
-// default NewAPIRequest route, then signature recovery checks captured error
-// text and exact request-key presence. Successful replacements can retain
+// Signature retries inspect captured error text. Successful replacements can retain
 // earlier ErrorBody and ContentType values, so response status determines
 // whether those observations still describe the selected result. Failed
 // signature responses are captured, closed, and rebuilt. Preparation errors
@@ -135,46 +113,7 @@ func RecoverGemini(ctx context.Context, input GeminiRecoveryInput, resp *http.Re
 	respBody = options.ReadErrorBody(resp)
 	_ = resp.Body.Close()
 	resp.Body = io.NopCloser(bytes.NewReader(respBody))
-	projectID, mappedModel, injectedBody, upstreamAction, accessToken := input.ProjectID, input.Model, input.Body, input.Action, input.AccessToken
-	// Try a distinct configured alternate model after initial missing-model
-	// classification, leaving the captured failure selected when direct retry
-	// construction or dispatch does not succeed.
-	if options.FallbackEnabled(ctx) &&
-		options.IsModelNotFound(resp.StatusCode, respBody) {
-		fallbackModel := options.FallbackModel(ctx)
-		if fallbackModel != "" && fallbackModel != mappedModel {
-			logger.LegacyPrintf("service.antigravity_gateway", "[Antigravity] Model not found (%s), retrying with fallback model %s (provider: %s)", mappedModel, fallbackModel, input.ProviderName)
-
-			fallbackBody := injectedBody
-			if options.Prepare != nil {
-				var err error
-				fallbackBody, err = options.Prepare(fallbackModel, injectedBody)
-				if err != nil {
-					return result, err
-				}
-			}
-			fallbackWrapped, err := WrapV1InternalRequest(projectID, fallbackModel, fallbackBody)
-			if err == nil {
-				fallbackReq, err := NewAPIRequest(ctx, upstreamAction, accessToken, fallbackWrapped)
-				if err == nil {
-					fallbackResp, err := options.Do(fallbackReq)
-					// A successful alternate replaces the selected failure after closing
-					// its current body. An unsuccessful direct response closes here while
-					// the captured initial failure remains selected.
-					if err == nil && fallbackResp.StatusCode < 400 {
-						_ = resp.Body.Close()
-						resp = fallbackResp
-					} else if fallbackResp != nil {
-						_ = fallbackResp.Body.Close()
-					}
-				}
-			}
-		}
-	}
-
-	// Inspect captured signature-error text after alternate-model handling and
-	// require the exact camelCase request key before cleanup, so unrelated bad
-	// requests retain their selected failure.
+	projectID, mappedModel, injectedBody := input.ProjectID, input.Model, input.Body
 	signatureCheckBody := respBody
 	if unwrapped, unwrapErr := (&ResponseAdapter{}).UnwrapV1InternalResponse(respBody); unwrapErr == nil && len(unwrapped) > 0 {
 		signatureCheckBody = unwrapped

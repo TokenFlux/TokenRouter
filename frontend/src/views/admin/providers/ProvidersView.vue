@@ -620,6 +620,7 @@
       :show="activeModal?.kind === 'schedule'"
       :provider-id="activeModal?.kind === 'schedule' ? activeModal.provider.id : null"
       :model-options="scheduleModelOptions"
+      :tools-only="scheduledToolsOnly"
       @close="closeSchedulePanel"
     />
     <ProviderActionMenu
@@ -761,6 +762,7 @@ import ProviderTestModal from '@/views/admin/providers/testing/ProviderTestModal
 import ProviderStatsModal from '@/views/admin/providers/operations/ProviderStatsModal.vue'
 import AdvancedSchedulerScoreModal from '@/views/admin/providers/operations/AdvancedSchedulerScoreModal.vue'
 import CodexInviteResetModal from '@/views/admin/providers/operations/CodexInviteResetModal.vue'
+import { hasNonToolTestProtocol, providerTestProtocolPlan } from './testing/providerTestProtocols'
 import ScheduledTestsPanel from '@/views/admin/providers/testing/ScheduledTestsPanel.vue'
 import type { SelectOption } from '@/components/common/Select.vue'
 import ProviderStatusIndicator from '@/views/admin/providers/table/ProviderStatusIndicator.vue'
@@ -839,6 +841,13 @@ type ProviderActiveModal =
 // includeProxyOnExport and scheduleModelOptions hold companion dialog drafts.
 const activeModal = ref<ProviderActiveModal | null>(null)
 const includeProxyOnExport = ref(true)
+// scheduledToolsOnly follows the same native endpoint selection as manual tests.
+const scheduledToolsOnly = computed(() => {
+  if (activeModal.value?.kind !== 'schedule' || activeModal.value.provider.platform !== 'deepseek')
+    return false
+  const plan = providerTestProtocolPlan(activeModal.value.provider)
+  return plan.options.length > 0 && !hasNonToolTestProtocol(plan)
+})
 const scheduleModelOptions = ref<SelectOption[]>([])
 
 // closeActiveModal dismisses the active page dialog and clears its bound target.

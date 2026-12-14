@@ -54,11 +54,6 @@ func (codexNormalizePort) ScopeIdentity(body []byte) ([]byte, bool, error) {
 // ImagePolicy returns default permissions with no bridge or strip action.
 func (codexNormalizePort) ImagePolicy(context.Context, []byte) ImagePolicy { return ImagePolicy{} }
 
-// StripSparkImages reports no image stripping.
-func (codexNormalizePort) StripSparkImages(body []byte, _ string) ([]byte, bool, error) {
-	return body, false, nil
-}
-
 // ImageIntent reports no image intent and preserves body.
 func (codexNormalizePort) ImageIntent(_, _ string, body []byte) ([]byte, bool, bool) {
 	return body, false, false

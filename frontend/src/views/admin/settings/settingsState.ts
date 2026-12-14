@@ -327,11 +327,6 @@ export function createSettingsForm() {
     google_oauth_redirect_url: '',
     google_oauth_frontend_redirect_url: '/auth/oauth/callback',
     // Model fallback
-    enable_model_fallback: false,
-    fallback_model_anthropic: 'claude-3-5-sonnet-20241022',
-    fallback_model_openai: 'gpt-4o',
-    fallback_model_gemini: 'gemini-2.5-pro',
-    fallback_model_antigravity: 'gemini-2.5-pro',
     grok_default_text_model: 'grok-4.5',
     grok_default_base_url_mode: 'cli',
     // Identity patch (Claude -> Gemini)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -349,34 +348,6 @@ func TransformRequest(ctx context.Context, prepared *Prelude, profile Profile, p
 		if gatewayprovider.ApplyCodexImageGenerationBridgeInstructions(decoded) {
 			markDecodedModified()
 			logging.LegacyPrintf("service.openai_gateway", "[OpenAI] Added Codex image_generation bridge instructions")
-		}
-	}
-
-	imageToolsDisabled := attributes.Rules.ImageGenerationTool != nil && !*attributes.Rules.ImageGenerationTool
-	// When resolved model rules disable image tools and exclude image input,
-	// validate the prepared Spark request before tool stripping can hide its
-	// declarations.
-	if imageToolsDisabled && attributes.Attributes.InputModalities != nil && !slices.Contains(*attributes.Attributes.InputModalities, "image") && openai.OpenAIRequestBodyMayContainImageInput(body) {
-		decoded, decodeErr := ensureReqBody()
-		if decodeErr != nil {
-			return nil, decodeErr
-		}
-		if err := gatewayprovider.ValidateCodexSparkInput(decoded, upstreamModel); err != nil {
-			p.Reject(Rejection{Status: 400, Type: "invalid_request_error", Message: err.Error(), Param: "input", ObserveUpstream: true})
-			return nil, err
-		}
-	}
-
-	// Resolved platform rules can disallow image tools after group admission and
-	// bridge preparation; remove declarations from the current map before OAuth
-	// serialization.
-	if imageToolsDisabled && gatewayprovider.ImageIntent().OpenAIRequestBodyHasImageGenerationDeclaration(body) {
-		decoded, decodeErr := ensureReqBody()
-		if decodeErr != nil {
-			return nil, decodeErr
-		}
-		if openai.StripCodexSparkImageGenerationTools(decoded) {
-			markDecodedModified()
 		}
 	}
 

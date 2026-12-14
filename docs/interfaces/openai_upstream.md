@@ -297,7 +297,6 @@ TokenRouter 同时支持原生 Remote Compaction V2 与旧版 `/responses/compac
 - 上游窗口与倍率：OAuth 5 小时/7 天窗口与自动暂停保存在提供商运行状态中；OpenAI 不采集上游声明倍率，提供商本地 `rate_multiplier` 仅用于内部成本统计与额度累计。
 - 额度只读与刷新入口：`GET /admin/openai/providers/:id/quota` 为只读；`POST /admin/openai/providers/:id/quota/refresh` 刷新上游并写入展示快照 `extra.codex_reset_credit_snapshot`。
 - 刷新快照覆盖规则：正数重置次数须含到期明细才覆盖旧快照，前端自动过滤过期项，刷新不触发调度 outbox。
-- Spark 模型限流：按最终型号识别 `gpt-5.3-codex-spark`，独立额度耗尽时仅冷却对应模型。账户级配额窗口仍按全局规则处理。
 
 ## 失败与诊断
 

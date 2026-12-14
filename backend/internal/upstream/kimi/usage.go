@@ -26,10 +26,6 @@ import (
 // response handling to usageclient; optional reset text is normalized
 // separately from the observed amounts.
 
-// DefaultTestModel selects the Kimi model used for provider connection probes.
-// Model probes run independently of coding and balance queries.
-const DefaultTestModel = "kimi-k2.5"
-
 // KimiCodingUsageAdapter reads coding-plan windows as normalized percentage
 // limits for provider queries.
 type KimiCodingUsageAdapter struct{}

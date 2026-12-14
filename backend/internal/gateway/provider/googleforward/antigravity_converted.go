@@ -16,7 +16,6 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
-	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
@@ -26,7 +25,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/google"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
-	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
@@ -49,8 +47,7 @@ import (
 // return MODEL_CAPABILITY_UNSUPPORTED so outer attempt loops skip scheduler
 // penalties. Rejected claude-* exchanges run RecoverClaudeIR while gemini-*
 // exchanges run RecoverGemini, preserving the initial Exchange across same-model
-// recovery while switching onto the fallback model's Exchange after successful
-// 404 model fallback, and provider health policy evaluates at most once across
+// recovery. Provider health policy evaluates at most once across
 // HTTP and HTTP 200 SSE stream failures.
 
 // ForwardConverted converts one Anthropic Messages, OpenAI Responses, or OpenAI
@@ -340,29 +337,9 @@ func (s *Antigravity) ForwardConverted(
 					res.Resp,
 				), nil
 			}
-			recoveredResp, recoveredEx, recoverErr := s.recoverAntigravityConvertedGemini(
-				modelCtx,
-				c,
-				targetProvider,
-				source,
-				originalModel,
-				mappedModel,
-				projectID,
-				accessToken,
-				customIdentityPrompt,
-				exchange,
-				body,
-				reqState,
-				geminiBody,
-				retry,
-				params,
-				res.Resp,
-			)
+			recoveredResp, recoverErr := s.recoverAntigravityConvertedGemini(modelCtx, targetProvider, mappedModel, projectID, exchange, geminiBody, retry, params, res.Resp)
 			if recoverErr != nil {
 				return nil, s.handleAntigravityConvertedTransportError(c, source, originalModel, recoverErr)
-			}
-			if recoveredEx != nil {
-				target.Converted.Exchange = recoveredEx
 			}
 			return recoveredResp, nil
 		},
@@ -485,86 +462,16 @@ func (s *Antigravity) recoverAntigravityConvertedClaude(
 	})
 }
 
-// recoverAntigravityConvertedGemini delegates missing-model fallback and
-// thoughtSignature cleanup on gemini-* Antigravity exchanges to RecoverGemini.
-// Successful 404 fallback attempts return the fallback model's convert.Exchange
-// so response conversion seals carriers and stores CallMemory under the fallback
-// model's scope, whereas same-model signature retries return a nil exchange and
-// rewrite inner Gemini thoughtSignature fields via jsontext before envelope wrapping.
-func (s *Antigravity) recoverAntigravityConvertedGemini(
-	ctx context.Context,
-	c *attempt,
-	targetProvider *gatewayprovider.ExecutionProvider,
-	source protocol.ProtocolID,
-	originalModel, mappedModel, projectID, accessToken, customIdentityPrompt string,
-	exchange *convert.Exchange,
-	clientBody []byte,
-	reqState modelrules.RequestState,
-	injectedGeminiBody []byte,
-	retry *antigravity.RetryAdapter,
-	params antigravity.RetryInput,
-	resp *http.Response,
-) (*http.Response, *convert.Exchange, error) {
-	var fallbackExchange *convert.Exchange
+// recoverAntigravityConvertedGemini retries invalid thought signatures on the same exchange.
+func (s *Antigravity) recoverAntigravityConvertedGemini(ctx context.Context, targetProvider *gatewayprovider.ExecutionProvider, mappedModel, projectID string, exchange *convert.Exchange, injectedGeminiBody []byte, retry *antigravity.RetryAdapter, params antigravity.RetryInput, resp *http.Response) (*http.Response, error) {
 	var droppedTokens int
 	recovered, err := antigravity.RecoverGemini(ctx, antigravity.GeminiRecoveryInput{
 		ProviderID:   targetProvider.Record.ID,
 		ProviderName: targetProvider.Record.Name,
 		ProjectID:    projectID,
 		Model:        mappedModel,
-		Action:       "streamGenerateContent",
-		AccessToken:  accessToken,
 		Body:         injectedGeminiBody,
 	}, resp, antigravity.GeminiRecoveryOptions{
-		Prepare: func(candidateModel string, candidateBody []byte) ([]byte, error) {
-			if candidateModel == "" || candidateModel == mappedModel {
-				fallbackExchange = nil
-				return candidateBody, nil
-			}
-			fbAttrs, attrErr := gatewayprovider.ResolveModelAttributes(ctx, targetProvider, candidateModel, s.Attributes, "gemini_generate_content")
-			if attrErr != nil {
-				return nil, attrErr
-			}
-			fbDialect := gatewayprovider.ConversionDialect(ctx, targetProvider, fbAttrs.ForRequest(reqState), protocol.ProtocolGeminiGenerateContent)
-			if !fbDialect.StripEffort && gatewayprovider.ExecutionModelPolicy(targetProvider).ShouldStripWireEffort(ctx, originalModel) {
-				fbDialect.StripEffort = true
-			}
-			fbScope := session.GeminiToolScope{
-				APIKeyID:   c.APIKeyID(),
-				ProviderID: targetProvider.Record.ID,
-				Model:      candidateModel,
-			}
-			fbEx, exErr := convert.NewExchange(clientBody, convert.Options{
-				Route: convert.Route{
-					Client:   source,
-					Upstream: protocol.ProtocolGeminiGenerateContent,
-					Dialect:  fbDialect,
-				},
-				ClientModel: originalModel,
-				Runtime:     convert.DefaultRuntime(),
-				Calls:       s.CallMemory(fbScope),
-			})
-			if exErr != nil {
-				return nil, exErr
-			}
-			fbRaw, encErr := fbEx.UpstreamRequest()
-			if encErr != nil {
-				return nil, encErr
-			}
-			fbPatched, patchErr := antigravity.InjectIdentityPatchToGeminiRequestWithPrompt(fbRaw, customIdentityPrompt)
-			if patchErr != nil {
-				return nil, patchErr
-			}
-			// Keep the identity-patched fallback Gemini bytes emitted by
-			// codec/generatecontent when CleanGeminiRequest fails so 404 fallback
-			// wrapping still proceeds.
-			if fbCleaned, cleanErr := antigravity.CleanGeminiRequest(fbPatched); cleanErr == nil {
-				fbPatched = fbCleaned
-			}
-			fallbackExchange = fbEx
-			telemetry.ReplaceProtocolConversion(ctx, upstream.ExchangeConversion(fbEx))
-			return fbPatched, nil
-		},
 		Retry: func(retryBody []byte) (*http.Response, error) {
 			// The wrapper has been built successfully. Bind the token replacements
 			// to this dispatch before the transport captures its attempt snapshot.
@@ -577,20 +484,9 @@ func (s *Antigravity) recoverAntigravityConvertedGemini(
 			}
 			return value.Resp, nil
 		},
-		Do: retry.Options.Do,
-		FallbackEnabled: func(rCtx context.Context) bool {
-			return s.Routing != nil && s.Routing.IsModelFallbackEnabled(rCtx)
-		},
 		SignatureEnabled: func(rCtx context.Context) bool {
 			return s.Gateway != nil && s.Gateway.IsSignatureRectifierEnabled(rCtx)
 		},
-		FallbackModel: func(rCtx context.Context) string {
-			if s.Routing == nil {
-				return ""
-			}
-			return s.Routing.GetFallbackModel(rCtx, capability.PlatformAntigravity)
-		},
-		IsModelNotFound: upstream.IsModelNotFoundOrBare404,
 		CleanSignatures: func(rawBody []byte) []byte {
 			cleaned, count := replaceGeminiThoughtSignaturesLossless(rawBody, gemini.DummyThoughtSignature)
 			droppedTokens = count
@@ -600,16 +496,7 @@ func (s *Antigravity) recoverAntigravityConvertedGemini(
 		ErrorDetail:   s.getUpstreamErrorDetail,
 		Observe:       retry.Options.Observe,
 	})
-	if err != nil {
-		return nil, nil, err
-	}
-	if recovered.Response != nil &&
-		recovered.Response != resp &&
-		recovered.Response.StatusCode < http.StatusBadRequest &&
-		fallbackExchange != nil {
-		return recovered.Response, fallbackExchange, nil
-	}
-	return recovered.Response, nil, nil
+	return recovered.Response, err
 }
 
 // classifyAntigravityConvertedStreamFailure evaluates provider health and

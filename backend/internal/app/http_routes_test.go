@@ -49,7 +49,7 @@ var (
 	routeProtocol = gatewayhttp.RouteProtocol
 
 	// Protocol checks use stateless adapters that read the current request.
-	testRouteGuards                      = gatewayhttp.NewRouteGuards(legacyRouteMiddleware(nil, nil, nil, nil, nil, &config.Config{}))
+	testRouteGuards                      = gatewayhttp.NewRouteGuards(legacyRouteMiddleware(nil, nil, nil, nil, &config.Config{}))
 	requireGroupClientProtocol           = testRouteGuards.RequireGroupClientProtocol
 	extendedRouteProtocol                = gatewayhttp.ExtendedRouteProtocol
 	requireGeminiGenerateContentProtocol = testRouteGuards.RequireGeminiGenerateContentProtocol

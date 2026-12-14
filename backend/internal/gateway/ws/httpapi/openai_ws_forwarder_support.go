@@ -157,10 +157,7 @@ func openAIWSErrorPolicyStatus(payload []byte) int {
 }
 
 // handleOpenAIWSTerminalTransientFailure returns terminal identity and applied
-// provider policy. Only response.failed resolves policy status; other labels
-// retain zero and ErrorPolicyNone. For 429, handshake headers are retained
-// only when canonicalModel is Spark and the provider is OAuth-like. Other
-// semantic 429 cases discard handshake headers before the health helper runs.
+// provider policy. Semantic 429 frames ignore unrelated handshake headers.
 func (s *OpenAIWebSocketExecutor) handleOpenAIWSTerminalTransientFailure(ctx context.Context, provider *gatewayprovider.ExecutionProvider, canonicalModel string, headers http.Header, payload []byte) openAIWSTerminalPolicyDecision {
 	eventType, _, _ := openai.ParseWSEventEnvelope(payload)
 	result := openAIWSTerminalPolicyDecision{
@@ -173,20 +170,14 @@ func (s *OpenAIWebSocketExecutor) handleOpenAIWSTerminalTransientFailure(ctx con
 	result.StatusCode = openAIWSErrorPolicyStatus(payload)
 	if result.StatusCode != 0 {
 		if result.StatusCode == http.StatusTooManyRequests {
-			// Reuse handshake quota headers when the requested model is Spark and the
-			// provider is OAuth-like; other semantic 429 cases lack those matching windows.
-			headers = gatewayprovider.OpenAISemantic429Headers(provider, canonicalModel, headers)
+			headers = nil
 		}
 		result.Decision = s.applyOpenAIWSEventErrorPolicy(ctx, provider, canonicalModel, result.StatusCode, headers, payload)
 	}
 	return result
 }
 
-// handleOpenAIWSErrorEventTransientFailure applies provider policy for
-// standalone error frames. Other labels return ErrorPolicyNone. A 429 retains
-// handshake headers only when canonicalModel is Spark and the provider is
-// OAuth-like; the shared policy helper then returns the health decision used
-// by downstream presentation.
+// handleOpenAIWSErrorEventTransientFailure applies error-frame policy.
 func (s *OpenAIWebSocketExecutor) handleOpenAIWSErrorEventTransientFailure(ctx context.Context, provider *gatewayprovider.ExecutionProvider, canonicalModel string, headers http.Header, payload []byte) providercore.UpstreamErrorDecision {
 	eventType, _, _ := openai.ParseWSEventEnvelope(payload)
 	if eventType != "error" {
@@ -194,9 +185,7 @@ func (s *OpenAIWebSocketExecutor) handleOpenAIWSErrorEventTransientFailure(ctx c
 	}
 	status := openAIWSErrorPolicyStatus(payload)
 	if status == http.StatusTooManyRequests {
-		// Handshake quota headers describe Spark OAuth-like rate windows; retain
-		// them for that model and drop them for other semantic 429 provider cases.
-		headers = gatewayprovider.OpenAISemantic429Headers(provider, canonicalModel, headers)
+		headers = nil
 	}
 	return s.applyOpenAIWSEventErrorPolicy(ctx, provider, canonicalModel, status, headers, payload)
 }
@@ -350,15 +339,4 @@ func openAIWSGenericPolicyCloseError(statusCode int) error {
 		coderws.StatusInternalError,
 		"Upstream gateway error", ws.NewGenericPolicyError(statusCode),
 	)
-}
-
-// stripCodexSparkImageGenerationToolFromRawPayload removes image-generation
-// declarations for a Spark model. Other models return the supplied bytes with
-// a false changed flag; callers replace their body only after a successful
-// changed result.
-func stripCodexSparkImageGenerationToolFromRawPayload(payload []byte, model string) ([]byte, bool, error) {
-	if !gatewayprovider.IsCodexSparkModel(model) {
-		return payload, false, nil
-	}
-	return gatewayprovider.StripOpenAIImageGenerationToolsFromRawPayload(payload)
 }

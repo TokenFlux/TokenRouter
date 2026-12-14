@@ -63,10 +63,6 @@ const (
 	// overrides are applied consistently.
 	CLICurrentVersion = "2.1.333"
 
-	// DefaultTestModel supplies the model used by provider probes when they have
-	// no more specific test model configured.
-	DefaultTestModel = "claude-sonnet-4-5-20250929"
-
 	// ClaudeAPIURL and ClaudeAPICountTokensURL identify the default Messages
 	// endpoints, including the beta query marker used during their request
 	// construction.

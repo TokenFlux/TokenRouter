@@ -23,9 +23,6 @@ import (
 // onboarding operations via GET /v1internal/{operationName}.
 
 const (
-	// DefaultTestModel supplies the preselected Gemini model used by provider
-	// connection tests when their caller has not selected another test model.
-	DefaultTestModel = "gemini-2.0-flash"
 
 	// DefaultIDEType, DefaultPlatform, DefaultPluginType, and DefaultOnboardTierID
 	// match the official google-gemini/gemini-cli Code Assist setup metadata.

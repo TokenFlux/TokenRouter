@@ -1494,11 +1494,6 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 		USDExchangeRate:                      float64ValueOrDefault(req.USDExchangeRate, previousSettings.USDExchangeRate),
 		MarketplaceAvailabilityWindowDays:    intValueOrDefault(req.MarketplaceAvailabilityWindowDays, previousSettings.MarketplaceAvailabilityWindowDays),
 		MarketplaceAvailabilityBucketMinutes: intValueOrDefault(req.MarketplaceAvailabilityBucketMinutes, previousSettings.MarketplaceAvailabilityBucketMinutes),
-		EnableModelFallback:                  req.EnableModelFallback,
-		FallbackModelAnthropic:               req.FallbackModelAnthropic,
-		FallbackModelOpenAI:                  req.FallbackModelOpenAI,
-		FallbackModelGemini:                  req.FallbackModelGemini,
-		FallbackModelAntigravity:             req.FallbackModelAntigravity,
 		GrokDefaultTextModel: func() string {
 			if req.GrokDefaultTextModel != nil {
 				return strings.TrimSpace(*req.GrokDefaultTextModel)

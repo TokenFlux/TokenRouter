@@ -16,7 +16,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolgemini "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/google"
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/antigravity"
 )
@@ -211,7 +210,7 @@ func (a *geminiExecutionAdapter) Failover(status int, body []byte, retry bool) e
 // ended.
 func (a *geminiExecutionAdapter) ClientCanceled() bool { return a.c.RequestContext().Err() != nil }
 
-// Recover delegates missing-model and signature recovery with current route and
+// Recover delegates signature recovery with current route and
 // gateway switches. A successful result replaces the saved response; retained
 // error bytes and content type may still describe an earlier failure.
 func (a *geminiExecutionAdapter) Recover(ctx context.Context, in forwardcore.GeminiExecution) (forwardcore.GeminiRecovery, error) {
@@ -227,21 +226,9 @@ func (a *geminiExecutionAdapter) Recover(ctx context.Context, in forwardcore.Gem
 			return value.Resp, nil
 		},
 
-		Do: a.retry.Options.Do,
-
-		FallbackEnabled: func(ctx context.Context) bool {
-			return a.s.Routing != nil && a.s.Routing.IsModelFallbackEnabled(ctx)
-		},
-
 		SignatureEnabled: func(ctx context.Context) bool {
 			return a.s.Gateway != nil && a.s.Gateway.IsSignatureRectifierEnabled(ctx)
 		},
-
-		FallbackModel: func(ctx context.Context) string {
-			return a.s.Routing.GetFallbackModel(ctx, capability.PlatformAntigravity)
-		},
-
-		IsModelNotFound: upstream.IsModelNotFoundOrBare404,
 
 		CleanSignatures: func(body []byte) []byte {
 			return protocolgemini.CleanNativeThoughtSignatures(body, protocolgemini.DummyThoughtSignature)
@@ -255,8 +242,6 @@ func (a *geminiExecutionAdapter) Recover(ctx context.Context, in forwardcore.Gem
 		ProviderName: a.provider.Record.Name,
 		ProjectID:    in.ProjectID,
 		Model:        in.Model,
-		Action:       in.UpstreamAction,
-		AccessToken:  a.token,
 		Body:         in.InjectedBody,
 	}, a.response, opts)
 	if err == nil {

@@ -23,8 +23,8 @@ import (
 // Each endpoint can emit content and status events, but completion is
 // suppressed until every selected endpoint succeeds. Chat owns its start event;
 // tests without Chat commit one start before the other endpoints run. Model
-// preparation applies one mapping for Messages and Responses, while Chat
-// delegates its original supplied model to the fixed executor. Messages and
+// preparation applies one provider mapping to all three endpoints.
+// Messages and
 // Responses run through the native exchange shared with OpenCode probes, which
 // sends stateless Kimi and DeepSeek Responses and attempts provider error
 // persistence after an authentication failure.
@@ -32,15 +32,14 @@ import (
 // ExecuteAdaptive tests one selected text or standalone DeepSeek tool protocol,
 // or every enabled text protocol (falling back to the first enabled DeepSeek
 // tool on tool-only providers). Disabled or empty selections fail before an
-// upstream request. Blank Messages and Responses models retain the OpenAI probe
-// default; Chat uses the platform target's supplied defaultModel.
+// upstream request.
 //
 // Chat, Messages, and Responses execute in order and stop on the first
 // failure. Completion suppression prevents intermediate stream readers from
 // marking the whole probe successful. Chat owns its start event, while a
 // selection without Chat emits one before its first request. The original run
 // owns cancellation, output errors, and the final completion event.
-func (s *NativeProtocolTest) ExecuteAdaptive(c *TestRun, value *providercore.Record, modelID string, prompt string, defaultModel string, selected protocol.ProtocolID) error {
+func (s *NativeProtocolTest) ExecuteAdaptive(c *TestRun, value *providercore.Record, modelID string, prompt string, selected protocol.ProtocolID) error {
 	authToken := strings.TrimSpace(value.GetOpenAIProtocolAPIKey())
 	if authToken == "" {
 		return (TestStreamOutput{}).Error(c, "No API key available")
@@ -90,11 +89,10 @@ func (s *NativeProtocolTest) ExecuteAdaptive(c *TestRun, value *providercore.Rec
 		return nil
 	}
 
-	testModelID := strings.TrimSpace(modelID)
-	if testModelID == "" {
-		testModelID = openai.DefaultTestModel
+	testModelID := mappedTestModel(value, strings.TrimSpace(modelID))
+	if strings.TrimSpace(testModelID) == "" {
+		return (TestStreamOutput{}).Error(c, "model_id is required for provider tests")
 	}
-	testModelID = mappedTestModel(value, testModelID)
 	if c.ProtocolRoute.ClientProtocol != "" {
 		if _, err := resolveProbeType(c.Context, s.Attributes, value, c.GroupID, testModelID, string(selected), providercore.ProviderTestTypeText); err != nil {
 			return (TestStreamOutput{}).Error(c, err.Error())
@@ -108,7 +106,7 @@ func (s *NativeProtocolTest) ExecuteAdaptive(c *TestRun, value *providercore.Rec
 		(TestStreamOutput{}).SendEvent(c, providercore.TestEvent{Type: "test_start", Model: testModelID})
 	}
 	if slices.Contains(enabled, protocol.ProtocolOpenAIChatCompletions) {
-		if err := s.executeChat(c, value, modelID, prompt, defaultModel); err != nil {
+		if err := s.Execute(c, value, testModelID, prompt); err != nil {
 			return err
 		}
 	}

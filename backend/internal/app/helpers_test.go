@@ -3494,7 +3494,6 @@ func newGatewayRoutesTestRouterWithGroup(cfg *config.Config, group *routing.Grou
 		nil,
 		nil,
 		nil,
-		nil,
 		cfg,
 	)
 
@@ -3921,7 +3920,7 @@ func legacyBackendModeReader(s *admission.BackendMode) routeidentity.BackendMode
 // Settings is unused; the checks inspect the loaded key, its group assignment,
 // and the composite no-group marker, and record client-business and ingress
 // rejection observations.
-func legacyRouteMiddleware(auth keyhttp.APIKeyAuthMiddleware, keys *apikey.APIKeyService, subscriptions *billing.SubscriptionService, ops *opscore.OpsService, settings *routing.RuntimeSettings, cfg *config.Config) gatewayhttp.RouteMiddleware {
+func legacyRouteMiddleware(auth keyhttp.APIKeyAuthMiddleware, keys *apikey.APIKeyService, subscriptions *billing.SubscriptionService, ops *opscore.OpsService, cfg *config.Config) gatewayhttp.RouteMiddleware {
 	var native *apikey.APIKeyService
 	if keys != nil {
 		native = keys
@@ -3965,7 +3964,6 @@ func RegisterGatewayRoutes(
 	apiKeyService *apikey.APIKeyService,
 	subscriptionService *billing.SubscriptionService,
 	opsService *opscore.OpsService,
-	settingService *routing.RuntimeSettings,
 	cfg *config.Config,
 ) {
 	// Build enabled text receivers around one request activity so route
@@ -4037,7 +4035,7 @@ func RegisterGatewayRoutes(
 	if h.PublicUsage != nil {
 		publicUsage = h.PublicUsage.Usage
 	}
-	gatewayhttp.RegisterGatewayRoutes(r, gatewayhttp.RouteEndpoints{CountTokens: countTokensHTTP, GeminiNative: geminiNativeHTTP, OpenAIText: openAITextHTTP, OpenAITokens: openAITokensHTTP, ResponsesWS: responsesWSHTTP.ResponsesWebSocket, Models: modelsHTTP, Messages: messagesHTTP, Media: mediaHTTP, Auxiliary: auxiliaryHTTP, Live: liveHTTP, Search: searchHTTP, PublicUsage: publicUsage}, legacyRouteMiddleware(apiKeyAuth, apiKeyService, subscriptionService, opsService, settingService, cfg))
+	gatewayhttp.RegisterGatewayRoutes(r, gatewayhttp.RouteEndpoints{CountTokens: countTokensHTTP, GeminiNative: geminiNativeHTTP, OpenAIText: openAITextHTTP, OpenAITokens: openAITokensHTTP, ResponsesWS: responsesWSHTTP.ResponsesWebSocket, Models: modelsHTTP, Messages: messagesHTTP, Media: mediaHTTP, Auxiliary: auxiliaryHTTP, Live: liveHTTP, Search: searchHTTP, PublicUsage: publicUsage}, legacyRouteMiddleware(apiKeyAuth, apiKeyService, subscriptionService, opsService, cfg))
 }
 
 // CheckKey returns billing-service unavailability for every token-count fixture
@@ -5865,7 +5863,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	// Leave legacyRouteMiddleware's Ops argument nil so its typed-nil concrete
 	// ErrorLogQueue stays inactive while router-level OpsErrorLoggerMiddleware
 	// dispatches captured entries to the caller's OpsQueue interface.
-	middleware := legacyRouteMiddleware(auth, keys, nil, nil, readers.Routing, cfg)
+	middleware := legacyRouteMiddleware(auth, keys, nil, nil, cfg)
 	middleware.GoogleAPIKeyAuth = gin.HandlerFunc(auth)
 	// Bind readers.Attributes into request context so group ModelAttributeRules
 	// and IR ConversionDialect share the active catalog and profile view.
@@ -6129,7 +6127,6 @@ func buildProtocolLabAntigravityExecutor(
 		Store:      store,
 		Transport:  transport,
 		Gateway:    readers.Gateway,
-		Routing:    readers.Routing,
 		Sticky:     cache,
 		ToolCalls:  toolCalls,
 		Enter:      activity.Enter,

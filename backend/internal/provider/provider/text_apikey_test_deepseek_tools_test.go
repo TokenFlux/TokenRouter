@@ -51,7 +51,7 @@ func (s *deepSeekTestStoreStub) SetError(_ context.Context, id int64, msg string
 
 // LoadTestTarget returns the NativeProtocolTest target for the active fixture.
 func (l deepSeekTestLoaderStub) LoadTestTarget(context.Context, providercore.TestRequest) (providercore.TestTarget, error) {
-	return l.native.Target(l.record, "deepseek-chat"), nil
+	return l.native.Target(l.record), nil
 }
 
 // TestNativeProtocolTestDeepSeekToolsSingleSelect exercises explicit protocol
@@ -311,5 +311,5 @@ func TestNativeProtocolTestAdaptiveSkipsToolsWhenTextEnabledAndProbesToolOnly(t 
 	})
 	routedRun := NewTestRun(routedCtx, nil, routeSink)
 	defer routedRun.Cancel()
-	require.NoError(t, nativeWithStrictAttrs.ExecuteAdaptive(routedRun, toolOnlyRecord, "", "", "", protocol.ProtocolDeepSeekOCR))
+	require.NoError(t, nativeWithStrictAttrs.ExecuteAdaptive(routedRun, toolOnlyRecord, "", "", protocol.ProtocolDeepSeekOCR))
 }

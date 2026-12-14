@@ -54,7 +54,7 @@ func (t jevTestTarget) Information() provider.TestTargetInfo {
 }
 
 // Execute submits native SystemOne questions and emits the decision response as
-// test content. An empty model selects jev-latest before provider mapping, and
+// test content. The provider mapping applies once, and
 // absent structured input creates a minimal Noul probe using the prepared
 // prompt.
 //
@@ -75,11 +75,7 @@ func (t jevTestTarget) Execute(ctx context.Context, request provider.PreparedTes
 	if err != nil {
 		return output.Error(run, "Invalid Jev base URL")
 	}
-	model := request.Model
-	if model == "" {
-		model = "jev-latest"
-	}
-	model = mappedTestModel(t.record, model)
+	model := mappedTestModel(t.record, request.Model)
 	if request.ProtocolRoute.ClientProtocol != "" && t.executor.Attributes != nil {
 		if _, err := t.executor.Attributes(ctx, t.record, request.GroupID, model, string(request.ProtocolRoute.UpstreamProtocol)); err != nil {
 			return output.Error(run, err.Error())

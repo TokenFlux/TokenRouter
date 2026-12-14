@@ -284,12 +284,6 @@ type UpdateSettingsRequest struct {
 	AuthSourceDefaultDingTalkGrantOnFirstBind *bool                                     `json:"auth_source_default_dingtalk_grant_on_first_bind"` // DingTalk first-identity-bind grant application switch
 	ForceEmailOnThirdPartySignup              *bool                                     `json:"force_email_on_third_party_signup"`                // third-party signup email completion switch
 
-	EnableModelFallback      bool   `json:"enable_model_fallback"`      // global fallback model selection switch
-	FallbackModelAnthropic   string `json:"fallback_model_anthropic"`   // Anthropic fallback model identifier
-	FallbackModelOpenAI      string `json:"fallback_model_openai"`      // OpenAI fallback model identifier
-	FallbackModelGemini      string `json:"fallback_model_gemini"`      // Gemini fallback model identifier
-	FallbackModelAntigravity string `json:"fallback_model_antigravity"` // Antigravity fallback model identifier
-
 	// GrokDefaultTextModel and GrokDefaultBaseURLMode keep prior values when nil.
 	// A supplied string is trimmed before gateway preparation validates its model
 	// and endpoint selection rules for later requests.

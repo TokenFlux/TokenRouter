@@ -171,13 +171,6 @@ func (p *wsRequestAdapter) StripImages(body []byte) ([]byte, bool, error) {
 	return gatewayprovider.StripOpenAIImageGenerationToolsFromRawPayload(body)
 }
 
-// StripSparkImages removes incompatible image declarations for the resolved
-// Spark model. Other models return the body unchanged with false; the core has
-// already resolved provider model before selecting this check.
-func (p *wsRequestAdapter) StripSparkImages(body []byte, model string) ([]byte, bool, error) {
-	return stripCodexSparkImageGenerationToolFromRawPayload(body, model)
-}
-
 // ImageIntent returns the routing-model inspection body with broad and
 // explicit image decisions. The underlying helper substitutes a differing
 // provider model only for inspection; callers keep the actual upstream request
@@ -239,7 +232,7 @@ func (p *wsRequestAdapter) WriteBlocked(ctx context.Context, body []byte) {
 func (p *wsRequestAdapter) Log(message string) { gatewayprovider.LogOpenAIWSModeInfo("%s", message) }
 
 // ModelAttributes applies turn attributes after stripping tools excluded by
-// explicit policy or Spark encoding. This ordering keeps removed declarations
+// explicit policy. This ordering keeps removed declarations
 // from requiring capabilities and leaves final injected tools to billing validation.
 func (p *wsRequestAdapter) ModelAttributes(ctx context.Context, turn int, model string, body []byte) ([]byte, error) {
 	policy := p.ImagePolicy(ctx, body)
@@ -249,10 +242,6 @@ func (p *wsRequestAdapter) ModelAttributes(ctx context.Context, turn int, model 
 		if err != nil {
 			return nil, err
 		}
-	}
-	body, _, err = p.StripSparkImages(body, model)
-	if err != nil {
-		return nil, err
 	}
 	return p.wsPassthroughAdapter.ModelAttributes(ctx, turn, model, body)
 }

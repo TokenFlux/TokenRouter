@@ -31,13 +31,21 @@
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">
-                {{ t('admin.scheduledTests.model') }}
+                {{
+                  t(
+                    props.toolsOnly
+                      ? 'admin.scheduledTests.standaloneTool'
+                      : 'admin.scheduledTests.model',
+                  )
+                }}
               </label>
               <Select
+                v-if="!props.toolsOnly"
                 v-model="newPlan.model_id"
                 :options="modelOptions"
                 :placeholder="t('admin.scheduledTests.model')"
-                :searchable="modelOptions.length > 5"
+                creatable
+                searchable
               />
             </div>
             <div>
@@ -112,7 +120,11 @@
             </button>
             <button
               @click="handleCreate"
-              :disabled="!newPlan.model_id || !newPlan.cron_expression || creating"
+              :disabled="
+                (!props.toolsOnly && !newPlan.model_id.trim()) ||
+                !newPlan.cron_expression ||
+                creating
+              "
               class="btn btn-primary"
             >
               <Icon
@@ -156,7 +168,14 @@
               <!-- Model -->
               <div class="min-w-0">
                 <div class="text-sm font-medium text-gray-900 dark:text-gray-100">
-                  {{ plan.model_id }}
+                  {{
+                    plan.model_id ||
+                    t(
+                      props.toolsOnly
+                        ? 'admin.scheduledTests.standaloneTool'
+                        : 'admin.scheduledTests.selectModel',
+                    )
+                  }}
                 </div>
                 <div class="mt-0.5 font-mono text-xs text-gray-500 dark:text-gray-400">
                   {{ plan.cron_expression }}
@@ -166,6 +185,7 @@
               <!-- Enabled Toggle -->
               <div class="flex items-center gap-1.5" @click.stop>
                 <Toggle
+                  :disabled="!props.toolsOnly && !plan.model_id.trim()"
                   :model-value="plan.enabled"
                   @update:model-value="(val: boolean) => handleToggleEnabled(plan, val)"
                 />
@@ -245,13 +265,21 @@
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">
-                  {{ t('admin.scheduledTests.model') }}
+                  {{
+                    t(
+                      props.toolsOnly
+                        ? 'admin.scheduledTests.standaloneTool'
+                        : 'admin.scheduledTests.model',
+                    )
+                  }}
                 </label>
                 <Select
+                  v-if="!props.toolsOnly"
                   v-model="editForm.model_id"
                   :options="modelOptions"
                   :placeholder="t('admin.scheduledTests.model')"
-                  :searchable="modelOptions.length > 5"
+                  creatable
+                  searchable
                 />
               </div>
               <div>
@@ -320,7 +348,11 @@
               </button>
               <button
                 @click="handleEdit"
-                :disabled="!editForm.model_id || !editForm.cron_expression || updating"
+                :disabled="
+                  (!props.toolsOnly && !editForm.model_id.trim()) ||
+                  !editForm.cron_expression ||
+                  updating
+                "
                 class="btn btn-primary"
               >
                 <Icon
@@ -507,6 +539,7 @@ const appStore = useAppStore()
 const props = defineProps<{
   show: boolean // parent-controlled panel visibility
   providerId: number | null // provider identifier or empty selection
+  toolsOnly?: boolean // Standalone tools need no inference model.
   modelOptions: SelectOption[] // available scheduled model choices
 }>()
 
@@ -622,7 +655,12 @@ const loadPlans = async () => {
  * reloading plans.
  */
 const handleCreate = async () => {
-  if (!props.providerId || !newPlan.model_id || !newPlan.cron_expression) return
+  if (
+    !props.providerId ||
+    (!props.toolsOnly && !newPlan.model_id.trim()) ||
+    !newPlan.cron_expression
+  )
+    return
   creating.value = true
   try {
     const maxResults = Number(newPlan.max_results) || 100
@@ -691,7 +729,12 @@ const cancelEdit = () => {
  * available for correction.
  */
 const handleEdit = async () => {
-  if (!editingPlanId.value || !editForm.model_id || !editForm.cron_expression) return
+  if (
+    !editingPlanId.value ||
+    (!props.toolsOnly && !editForm.model_id.trim()) ||
+    !editForm.cron_expression
+  )
+    return
   updating.value = true
   try {
     const updated = await adminAPI.scheduledTests.update(editingPlanId.value, {

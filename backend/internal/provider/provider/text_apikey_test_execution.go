@@ -17,18 +17,9 @@ import (
 )
 
 // text_apikey_test_execution.go constructs and executes fixed-protocol Kimi,
-// Zhipu, and DeepSeek API-key probes with a mapped test model. Kimi, Zhipu, and
-// DeepSeek API-key probes derive a platform default model when the supplied
-// name is blank, then apply one provider mapping. The selected group route or
-// record protocol selects Messages, Responses, or Chat request construction and
-// matching stream parsing, with allowed header overrides applied after
-// authentication.
+// Zhipu, DeepSeek and MiniMax probes using the final model chosen by the caller.
 
-// Execute runs a fixed native-protocol probe for an API-key record. The
-// platform target supplies defaultModel for a blank request model; one
-// provider mapping follows that selection. Missing keys or models fail before
-// an upstream request.
-//
+// Execute sends one fixed-protocol request. The caller already resolved aliases.
 // The selected operation resolves its own endpoint and sampling attributes.
 // Messages, Responses, and Chat use their existing payloads and stream
 // readers, while platform continuation policy controls Responses storage
@@ -39,7 +30,6 @@ func (s *NativeProtocolTest) Execute(
 	value *providercore.Record,
 	modelID string,
 	prompt string,
-	defaultModel string,
 ) error {
 	if value == nil || value.Type != capability.ProviderTypeAPIKey {
 		return (TestStreamOutput{}).Error(c, "Text protocol tests require an API Key provider")
@@ -49,10 +39,6 @@ func (s *NativeProtocolTest) Execute(
 		return (TestStreamOutput{}).Error(c, "No API key available")
 	}
 	testModelID := strings.TrimSpace(modelID)
-	if testModelID == "" {
-		testModelID = defaultModel
-	}
-	testModelID = mappedTestModel(value, testModelID)
 	if testModelID == "" {
 		return (TestStreamOutput{}).Error(c, "No test model available")
 	}
@@ -156,20 +142,6 @@ func (s *NativeProtocolTest) Execute(
 	default:
 		return (TestStreamOutput{}).ChatCompletions(c, resp.Body)
 	}
-}
-
-// executeChat delegates adaptive Chat coverage to the fixed Execute path. That
-// path supplies model defaults, authentication, allowed header overrides,
-// proxy, and TLS options; adaptive callers suppress its intermediate completion
-// event.
-func (s *NativeProtocolTest) executeChat(
-	c *TestRun,
-	value *providercore.Record,
-	modelID string,
-	prompt string,
-	defaultModel string,
-) error {
-	return s.Execute(c, value, modelID, prompt, defaultModel)
 }
 
 // responsesProbeURL returns the platform-specific Responses endpoint under the

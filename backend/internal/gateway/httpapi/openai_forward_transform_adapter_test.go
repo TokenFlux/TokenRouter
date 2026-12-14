@@ -196,13 +196,11 @@ func TestLegacyPythonAliasContinuation(t *testing.T) {
 }
 
 // TestLegacyCodexPromptMarkers supplies the listed legacy instruction and
-// developer markers. It checks suppression of duplicate image and Spark
+// developer markers. It checks suppression of duplicate image
 // instructions and recognition of the Messages bridge marker.
 func TestLegacyCodexPromptMarkers(t *testing.T) {
 	body := map[string]any{"instructions": "<sub2api-codex-image-generation>existing", "tools": []any{map[string]any{"type": "image_generation"}}}
-	require.False(t, openai.ApplyCodexImageGenerationBridgeInstructions(body, false))
-	body["instructions"] = "<sub2api-codex-spark-image-unsupported>existing"
-	require.False(t, openai.ApplyCodexSparkImageUnsupportedInstructions(body))
+	require.False(t, openai.ApplyCodexImageGenerationBridgeInstructions(body))
 	require.True(t, gatewayprovider.IsOpenAICompatMessagesBridgeBody([]byte(`{"input":[{"role":"developer","content":"<sub2api-claude-code-todo-guard>existing"}]}`)))
 }
 

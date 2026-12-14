@@ -35,11 +35,6 @@ func TestViewResolvePlatformCapabilities(t *testing.T) {
 			require.Equal(t, new(false), result.Attributes.EffortSupport("max"))
 			require.Equal(t, "xhigh", result.Rules.EffortAliases["max"])
 		}},
-		{"spark", Target{Platform: "openai", ProviderType: "oauth", Model: "gpt-5.3-codex-spark"}, func(t *testing.T, result Resolution) {
-			require.Equal(t, []string{"text"}, *result.Attributes.InputModalities)
-			require.Equal(t, new(false), result.Rules.ImageGenerationTool)
-			require.Equal(t, 32000, *result.Attributes.OutputLimit)
-		}},
 		{"astra chat", Target{Platform: "openai", Model: "gpt-6-astra", UpstreamProtocol: "openai_chat_completions"}, func(t *testing.T, result Resolution) {
 			require.Equal(t, new(false), result.Attributes.ToolCall)
 		}},

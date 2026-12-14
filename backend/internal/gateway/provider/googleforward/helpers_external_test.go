@@ -437,7 +437,6 @@ func newAntigravityFixture(d antigravityDependencies) *googleforward.Antigravity
 	}
 	if d.settingService != nil {
 		r.Gateway = d.settingService.Gateway
-		r.Routing = d.settingService.Routing
 	}
 	return r
 }

@@ -156,7 +156,7 @@ func BuildQoderTestPayload(
 
 // Execute prepares a Qoder COSY connection probe via BuildQoderTestPayload and
 // emits its stream events through TestStreamOutput.Qoder. It rejects non-COSY
-// records, defaults blank model and prompt, and obtains a site session; PAT
+// records, defaults a blank prompt, and obtains a site session; PAT
 // credentials invalidate a supporting session cache before acquisition.
 //
 // Saved model mapping selects the final allowed account route before payload
@@ -171,22 +171,9 @@ func (s *QoderProviderTest) Execute(c *TestRun, value *providercore.Record, mode
 
 	ctx := c.Context
 	testModelID := strings.TrimSpace(modelID)
-	snapshot, err := value.QoderCatalog(time.Now())
+	_, err := value.QoderCatalog(time.Now())
 	if err != nil {
 		return (TestStreamOutput{}).Error(c, err.Error())
-	}
-	if testModelID == "" {
-		for _, model := range snapshot.Models {
-			if model.Enabled && (testModelID == "" || model.Default) && value.IsModelSupported(model.Key, ModelDefaults(), ModelRules(value)) {
-				testModelID = model.Key
-				if model.Default {
-					break
-				}
-			}
-		}
-		if testModelID == "" {
-			return (TestStreamOutput{}).Error(c, "The Qoder account has no enabled models")
-		}
 	}
 	if !value.IsModelSupported(testModelID, ModelDefaults(), ModelRules(value)) {
 		return (TestStreamOutput{}).Error(c, "The selected model is unavailable for this Qoder provider")

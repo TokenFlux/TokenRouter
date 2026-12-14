@@ -301,16 +301,6 @@ func OpenAICapacityShedClientMessage(upstreamMsg string, body []byte) string {
 	return "Upstream service is temporarily overloaded, please retry later"
 }
 
-// OpenAISemantic429Headers returns borrowed headers for exact Spark models on
-// OAuth-like targets. Other targets or models return nil, so in-stream health
-// classification receives these headers only for that qualified path.
-func OpenAISemantic429Headers(target *ExecutionProvider, model string, headers http.Header) http.Header {
-	if IsCodexSparkModel(model) && target != nil && target.View().IsOpenAIOAuthLike() {
-		return headers
-	}
-	return nil
-}
-
 // OpenAIStreamFailureRetryable permits recognized capacity events or eligible
 // pool-mode semantic errors. Nil targets fail; capacity can retry outside pool
 // mode, while other failures require configured pool statuses or

@@ -245,12 +245,6 @@ type Snapshot struct {
 	MarketplaceAvailabilityWindowDays    int                                  // days
 	MarketplaceAvailabilityBucketMinutes int                                  // minutes
 
-	EnableModelFallback      bool   `json:"enable_model_fallback"`      // global fallback model selection switch
-	FallbackModelAnthropic   string `json:"fallback_model_anthropic"`   // Anthropic fallback model identifier
-	FallbackModelOpenAI      string `json:"fallback_model_openai"`      // OpenAI fallback model identifier
-	FallbackModelGemini      string `json:"fallback_model_gemini"`      // Gemini fallback model identifier
-	FallbackModelAntigravity string `json:"fallback_model_antigravity"` // Antigravity fallback model identifier
-
 	EnableIdentityPatch bool   `json:"enable_identity_patch"` // Claude-to-Gemini identity patch switch
 	IdentityPatchPrompt string `json:"identity_patch_prompt"` // configured identity replacement prompt
 

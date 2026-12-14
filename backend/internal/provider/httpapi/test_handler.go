@@ -46,8 +46,7 @@ type TestProviderRequest struct {
 	// SystemOne retains the supplied JSON bytes for decision preparation.
 	// TestService restricts any nonempty value to providers with native SystemOne support.
 	SystemOne json.RawMessage `json:"systemone" jsonschema:"Optional raw SystemOne decision request JSON payload (accepted only for providers with native SystemOne support)."` // structured decision test input
-	// ModelID is forwarded to the selected target for mapping and default model
-	// selection. Blank input therefore follows that platform's test-model rule.
+	// ModelID is required except for standalone DeepSeek tools.
 	ModelID string `json:"model_id"` // requested test model identifier
 	// Prompt is forwarded to the selected target, whose text or image executor
 	// chooses its empty-prompt payload. OpenAI compaction modes construct fixed
@@ -83,7 +82,7 @@ func NewTestHandler(tests *provider.TestService, recover func(context.Context, i
 }
 
 // Test binds a decimal provider ID and optional JSON body before synchronous
-// SSE execution. EOF admits platform defaults, bodies exceeding 16 MiB return
+// SSE execution. EOF submits an empty selection, bodies exceeding 16 MiB return
 // 413, malformed JSON returns 400, and a nonempty test_type takes precedence
 // over test_mode. A failed test returns before recovery.
 //
@@ -107,7 +106,7 @@ func (h *TestHandler) Test(c *gin.Context) {
 	}
 
 	var req TestProviderRequest
-	// EOF leaves the request at its zero values for platform default selection.
+	// EOF leaves the request at its zero values for shared validation.
 	// Other binding failures stop before the service can prepare an upstream target.
 	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
 		if _, exceeded := errors.AsType[*http.MaxBytesError](err); exceeded {

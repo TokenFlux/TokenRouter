@@ -219,12 +219,6 @@ type SystemSettings struct {
 	MarketplaceAvailabilityWindowDays    int                                      `json:"marketplace_availability_window_days"`    // days
 	MarketplaceAvailabilityBucketMinutes int                                      `json:"marketplace_availability_bucket_minutes"` // minutes
 
-	EnableModelFallback      bool   `json:"enable_model_fallback"`      // global fallback model selection switch
-	FallbackModelAnthropic   string `json:"fallback_model_anthropic"`   // Anthropic fallback model identifier
-	FallbackModelOpenAI      string `json:"fallback_model_openai"`      // OpenAI fallback model identifier
-	FallbackModelGemini      string `json:"fallback_model_gemini"`      // Gemini fallback model identifier
-	FallbackModelAntigravity string `json:"fallback_model_antigravity"` // Antigravity fallback model identifier
-
 	GrokDefaultTextModel   string `json:"grok_default_text_model"`    // default model for model-omitted requests
 	GrokDefaultBaseURLMode string `json:"grok_default_base_url_mode"` // unconfigured Grok endpoint selection mode
 

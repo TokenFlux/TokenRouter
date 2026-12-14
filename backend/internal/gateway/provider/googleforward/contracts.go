@@ -268,8 +268,7 @@ type Antigravity struct {
 	Transport httpclient.UpstreamTransport
 	// request-time gateway policy reader
 	Gateway *gateway.RuntimeSettings
-	Routing *routing.RuntimeSettings // request-time model route settings
-	Sticky  session.GatewayCache     // session provider binding cache
+	Sticky  session.GatewayCache // session provider binding cache
 	// ToolCalls and toolCalls store destination-scoped tool-call replay bindings
 	// across turns. A non-nil ToolCalls pointer shares process-wide capacity with
 	// sibling Google runtimes, whereas nil falls back to the embedded zero-value

@@ -31,8 +31,6 @@ type RuntimeReaders struct {
 	Provider *provider.RuntimeSettings
 	// cached provider quota settings
 	Quota *provider.QuotaSettingsCache
-	// routing dynamic policy reader
-	Routing *routing.RuntimeSettings
 	// moderation dynamic policy reader
 	Moderation *moderation.RuntimeSettings
 	// published search configuration reader

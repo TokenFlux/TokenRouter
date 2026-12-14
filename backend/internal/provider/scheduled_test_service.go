@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -33,6 +34,8 @@ type ScheduledTestService struct {
 // ScheduledTestOptions supplies time and cron calculation for plan management
 // calls.
 type ScheduledTestOptions struct {
+	// ReadProvider checks tool-only eligibility when a plan has no model.
+	ReadProvider func(context.Context, int64) (*Record, error)
 	// Now and NextRun are required by CreatePlan and UpdatePlan. Now supplies the
 	// calculation origin, and NextRun validates the expression and computes its
 	// next execution time before either operation writes the plan.
@@ -61,6 +64,12 @@ func NewScheduledTestService(
 // NextRunAt is replaced and nonpositive MaxResults becomes fifty before storage.
 // Those input changes remain visible if persistence fails.
 func (s *ScheduledTestService) CreatePlan(ctx context.Context, plan *ScheduledTestPlan) (*ScheduledTestPlan, error) {
+	plan.ModelID = strings.TrimSpace(plan.ModelID)
+	if plan.ModelID == "" {
+		if err := s.checkToolOnly(ctx, plan.ProviderID); err != nil {
+			return nil, err
+		}
+	}
 	nextRun, err := s.options.NextRun(plan.CronExpression, s.options.Now())
 	if err != nil {
 		return nil, fmt.Errorf("invalid cron expression: %w", err)
@@ -88,6 +97,12 @@ func (s *ScheduledTestService) ListPlansByProvider(ctx context.Context, provider
 // caller-owned plan. MaxResults is passed through unchanged, and the calculated
 // input timestamp remains visible to the caller if the repository update fails.
 func (s *ScheduledTestService) UpdatePlan(ctx context.Context, plan *ScheduledTestPlan) (*ScheduledTestPlan, error) {
+	plan.ModelID = strings.TrimSpace(plan.ModelID)
+	if plan.ModelID == "" {
+		if err := s.checkToolOnly(ctx, plan.ProviderID); err != nil {
+			return nil, err
+		}
+	}
 	nextRun, err := s.options.NextRun(plan.CronExpression, s.options.Now())
 	if err != nil {
 		return nil, fmt.Errorf("invalid cron expression: %w", err)
@@ -95,6 +110,20 @@ func (s *ScheduledTestService) UpdatePlan(ctx context.Context, plan *ScheduledTe
 	plan.NextRunAt = &nextRun
 
 	return s.planRepo.Update(ctx, plan)
+}
+
+// checkToolOnly prevents an empty model from silently selecting an inference endpoint.
+func (s *ScheduledTestService) checkToolOnly(ctx context.Context, id int64) error {
+	if s.options.ReadProvider != nil {
+		value, err := s.options.ReadProvider(ctx, id)
+		if err != nil {
+			return err
+		}
+		if value != nil && allowsModelFreeProbe(value.RoutingSnapshot(), "") {
+			return nil
+		}
+	}
+	return fmt.Errorf("model_id is required for scheduled tests")
 }
 
 // DeletePlan removes a stored plan through the plan repository. The PostgreSQL

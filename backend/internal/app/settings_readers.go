@@ -9,7 +9,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/promotion"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
-	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/server/runtimeconfig"
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
@@ -56,12 +55,6 @@ func provideAuditSettings(store *settings.Store) *audit.RetentionSettings {
 // missing-setting sentinel.
 func provideIdentitySettings(store *settings.Store) *identity.RuntimeSettings {
 	return identity.NewRuntimeSettings(store, settings.ErrSettingNotFound)
-}
-
-// provideRoutingSettings binds routing runtime policy to shared settings
-// storage.
-func provideRoutingSettings(store *settings.Store) *routing.RuntimeSettings {
-	return routing.NewRuntimeSettings(store)
 }
 
 // provideBackendMode binds cached backend admission policy and warning

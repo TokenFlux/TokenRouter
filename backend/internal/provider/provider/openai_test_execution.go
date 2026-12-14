@@ -84,8 +84,7 @@ type OpenAIProviderTestStore interface {
 	providercore.OpenAIPlanWriter // observed subscription plan writer
 }
 
-// Execute routes an OpenAI probe and emits events for its selected model. Blank
-// models use the credential-specific default before ordinary provider mapping.
+// Execute routes an OpenAI probe and emits events for its selected model.
 // Legacy Compact then applies its own mapping. Both Compact modes use fixed
 // payloads before image or text selection.
 //
@@ -108,17 +107,7 @@ func (s *OpenAIProviderTest) Execute(c *TestRun, value *providercore.Record, mod
 		testTypes = []string{requestedType}
 	}
 
-	// ChatGPT and API-key endpoints expose different models. Choose the
-	// default before mapping so providers can override it like an explicit ID.
-	testModelID := modelID
-	if strings.TrimSpace(testModelID) == "" {
-		if value.IsOpenAIOAuthLike() {
-			testModelID = openai.DefaultOAuthTestModel
-		} else {
-			testModelID = openai.DefaultTestModel
-		}
-	}
-
+	testModelID := strings.TrimSpace(modelID)
 	// Compact modes choose different model rules before fixed payload creation.
 	// Native V2 uses the ordinary mapped target, while legacy compact applies its
 	// configured compact mapping afterward.

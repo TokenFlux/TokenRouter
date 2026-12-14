@@ -2,6 +2,7 @@ package provider
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -214,103 +215,20 @@ func TestBuildUsageInfo_ModelWithNilQuotaInfo(t *testing.T) {
 	require.Empty(t, info.AntigravityQuotaDetails, "models with nil QuotaInfo should be skipped from details too")
 }
 
-// TestBuildUsageInfo_FiveHourPriorityOrder supplies the first and third
-// priority models with differing balances. It checks the first model's
-// floating utilization and a parsed reset pointer for the compatibility
-// window.
-func TestBuildUsageInfo_FiveHourPriorityOrder(t *testing.T) {
-	fetcher := &AntigravityQuota{}
-
-	// priorityModels = ["claude-sonnet-4-20250514", "claude-sonnet-4",
-	// "gemini-2.5-pro"]
-	// FiveHour uses the first available priority model's quota.
-	modelsResp := &antigravity.FetchAvailableModelsResponse{
-		Models: map[string]antigravity.ModelInfo{
-			"gemini-2.5-pro": {
-				QuotaInfo: &antigravity.ModelQuotaInfo{
-					RemainingFraction: 0.40,
-					ResetTime:         "2026-03-08T18:00:00Z",
-				},
-			},
-			"claude-sonnet-4-20250514": {
-				QuotaInfo: &antigravity.ModelQuotaInfo{
-					RemainingFraction: 0.80,
-					ResetTime:         "2026-03-08T12:00:00Z",
-				},
-			},
-		},
-	}
-
-	info := fetcher.BuildUsageInfo(modelsResp, "", "", nil)
-
-	require.NotNil(t, info.FiveHour, "FiveHour should be set when a priority model exists")
-	// claude-sonnet-4-20250514 takes precedence over the other priority models.
-	expectedUtilization := (1.0 - 0.80) * 100 // 20
-	// Allow floating representation error in the converted percentage.
-	require.InDelta(t, expectedUtilization, info.FiveHour.Utilization, 0.01)
-	require.NotNil(t, info.FiveHour.ResetsAt, "ResetsAt should be parsed from ResetTime")
-}
-
-// TestBuildUsageInfo_FiveHourFallbackToClaude4 omits the first priority model
-// but supplies the second and third. It checks the second model’s utilization
-// determines the compatibility FiveHour view.
-func TestBuildUsageInfo_FiveHourFallbackToClaude4(t *testing.T) {
-	fetcher := &AntigravityQuota{}
-
-	// The absent first candidate lets claude-sonnet-4 take precedence over the
-	// supplied third candidate, so display selection does not depend on map order.
-	modelsResp := &antigravity.FetchAvailableModelsResponse{
-		Models: map[string]antigravity.ModelInfo{
-			"claude-sonnet-4": {
-				QuotaInfo: &antigravity.ModelQuotaInfo{
-					RemainingFraction: 0.60,
-					ResetTime:         "2026-03-08T14:00:00Z",
-				},
-			},
-			"gemini-2.5-pro": {
-				QuotaInfo: &antigravity.ModelQuotaInfo{
-					RemainingFraction: 0.30,
-				},
-			},
-		},
-	}
-
-	info := fetcher.BuildUsageInfo(modelsResp, "", "", nil)
-
+// TestCompatibilityFiveHour verifies future model names and paired reset evidence.
+func TestCompatibilityFiveHour(t *testing.T) {
+	models := &antigravity.FetchAvailableModelsResponse{Models: map[string]antigravity.ModelInfo{
+		"gemini-17.8-pro":    {QuotaInfo: &antigravity.ModelQuotaInfo{RemainingFraction: 0.25, ResetTime: "2027-03-08T18:00:00Z"}},
+		"claude-sonnet-19-5": {QuotaInfo: &antigravity.ModelQuotaInfo{RemainingFraction: 0.75, ResetTime: "2027-03-08T12:00:00Z"}},
+	}}
+	info := (&AntigravityQuota{}).BuildUsageInfo(models, "", "", nil)
 	require.NotNil(t, info.FiveHour)
-	expectedUtilization := (1.0 - 0.60) * 100 // 40
-	// Allow floating representation error in the converted percentage.
-	require.InDelta(t, expectedUtilization, info.FiveHour.Utilization, 0.01)
-}
-
-// TestBuildUsageInfo_FiveHourFallbackToGemini supplies the third priority
-// model beside an unrelated model. It checks the third model’s utilization
-// populates FiveHour when earlier candidates are absent.
-func TestBuildUsageInfo_FiveHourFallbackToGemini(t *testing.T) {
-	fetcher := &AntigravityQuota{}
-
-	// Only the third priority model, gemini-2.5-pro, is available.
-	modelsResp := &antigravity.FetchAvailableModelsResponse{
-		Models: map[string]antigravity.ModelInfo{
-			"gemini-2.5-pro": {
-				QuotaInfo: &antigravity.ModelQuotaInfo{
-					RemainingFraction: 0.30,
-				},
-			},
-			"other-model": {
-				QuotaInfo: &antigravity.ModelQuotaInfo{
-					RemainingFraction: 0.90,
-				},
-			},
-		},
-	}
-
-	info := fetcher.BuildUsageInfo(modelsResp, "", "", nil)
-
-	require.NotNil(t, info.FiveHour)
-	expectedUtilization := (1.0 - 0.30) * 100 // 70
-	// Allow floating representation error in the converted percentage.
-	require.InDelta(t, expectedUtilization, info.FiveHour.Utilization, 0.01)
+	require.Equal(t, 75.0, info.FiveHour.Utilization)
+	require.Equal(t, "2027-03-08T18:00:00Z", info.FiveHour.ResetsAt.Format(time.RFC3339))
+	a := &AntigravityModelQuota{Utilization: 42, ResetTime: "2027-03-08T11:00:00Z"}
+	b := &AntigravityModelQuota{Utilization: 42, ResetTime: "2027-03-08T12:00:00+02:00"}
+	require.Equal(t, b, mergeAntigravityQuotaSlot(a, b))
+	require.Nil(t, compatibilityFiveHour(&AntigravityQuotaSummary{Gemini: &AntigravityQuotaGroup{Weekly: a}}))
 }
 
 // TestBuildUsageInfo_FiveHourNoPriorityModel supplies quota only for an

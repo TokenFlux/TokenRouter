@@ -10,14 +10,14 @@ import (
 
 // antigravity_test_target.go emits typed test events for a selected
 // Antigravity OAuth probe. Explicit image tests fail before probing; text
-// probes use a default model when omitted, publish any returned text, and
+// probes use the selected model, publish any returned text, and
 // finish through TestRun so sink errors and cancellation are retained for the
 // caller.
 
 // AntigravityProviderTest reports OAuth probe results as test events.
 type AntigravityProviderTest struct {
 	// Probe executes the selected record with prepared test arguments. A nil
-	// callback emits a test error after model defaulting instead of starting a
+	// callback emits a test error instead of starting a
 	// request.
 	Probe func(context.Context, *provider.Record, provider.PreparedTestRequest) (*antigravity.TestConnectionResult, error)
 }
@@ -47,8 +47,7 @@ func (t antigravityTestTarget) Information() provider.TestTargetInfo {
 }
 
 // Execute emits one Antigravity text probe and returns its test-run result.
-// Explicit image tests emit an unsupported error; an omitted model uses
-// claude-sonnet-4-5. The run is cancelled on return, and Result includes any
+// Explicit image tests emit an unsupported error; the selected model is required. The run is cancelled on return, and Result includes any
 // recorded sink error even when the probe itself succeeds.
 func (t antigravityTestTarget) Execute(ctx context.Context, request provider.PreparedTestRequest, sink provider.TestEventSink) error {
 	image, explicit := provider.ProviderTestTypeFromArgs(request.TestType)
@@ -61,9 +60,6 @@ func (t antigravityTestTarget) Execute(ctx context.Context, request provider.Pre
 	// test_start.
 	if explicit && image == provider.ProviderTestTypeImage {
 		return run.Result((TestStreamOutput{}).Error(run, "Image tests are not supported for this Antigravity provider type"))
-	}
-	if request.Model == "" {
-		request.Model = "claude-sonnet-4-5"
 	}
 	if t.executor.Probe == nil {
 		return run.Result((TestStreamOutput{}).Error(run, "Antigravity gateway service not configured"))

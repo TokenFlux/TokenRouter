@@ -103,7 +103,9 @@
           class="inline-flex items-center gap-1 rounded-compact bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-700 dark:bg-amber-900/30 dark:text-amber-400"
         >
           <Icon name="bolt" size="xs" />
-          {{ formatScopeName(item.model) }}
+          <span class="max-w-32 truncate" :title="item.model">{{
+            formatScopeName(item.model)
+          }}</span>
           <span class="text-xs opacity-70">{{ formatCountdown(item.reset_at) }}</span>
         </span>
         <!-- Ordinary model cooldown. -->
@@ -112,7 +114,9 @@
           class="inline-flex items-center gap-1 rounded-compact bg-purple-100 px-1.5 py-0.5 text-xs font-medium text-purple-700 dark:bg-purple-900/30 dark:text-purple-400"
         >
           <Icon name="exclamationTriangle" size="xs" :stroke-width="2" />
-          {{ formatScopeName(item.model) }}
+          <span class="max-w-32 truncate" :title="item.model">{{
+            formatScopeName(item.model)
+          }}</span>
           <span class="text-xs opacity-70">{{ formatCountdown(item.reset_at) }}</span>
         </span>
         <!-- Tooltip -->
@@ -279,46 +283,9 @@ const activeModelStatuses = computed<ProviderModelStatusItem[]>(() => {
   return items
 })
 
-/**
- * formatScopeName returns a compact alias for recognized model and legacy scope identifiers.
- * Unknown identifiers remain unchanged so newly reported model scopes still have a readable
- * label in status details.
- */
-const formatScopeName = (scope: string): string => {
-  const aliases: Record<string, string> = {
-    // Claude model aliases.
-    'claude-fable-5-1': 'CFable51',
-    'claude-fable-5': 'CFable5',
-    'claude-opus-4-6': 'COpus46',
-    'claude-opus-4-6-thinking': 'COpus46T',
-    'claude-opus-4-7': 'COpus47',
-    'claude-opus-4-8': 'COpus48',
-    'claude-opus-5': 'COpus5',
-    'claude-sonnet-4-6': 'CSon46',
-    'claude-sonnet-4-5': 'CSon45',
-    'claude-sonnet-4-5-thinking': 'CSon45T',
-    'claude-sonnet-5': 'CSon5',
-    // Gemini 2.5 model aliases.
-    'gemini-2.5-flash': 'G25F',
-    'gemini-2.5-flash-lite': 'G25FL',
-    'gemini-2.5-flash-thinking': 'G25FT',
-    'gemini-2.5-pro': 'G25P',
-    'gemini-2.5-flash-image': 'G25I',
-    // Gemini 3.5 model aliases.
-    'gemini-3.5-flash': 'G35F',
-    // Gemini 3 model aliases.
-    'gemini-3-flash': 'G3F',
-    'gemini-3.1-pro-high': 'G3PH',
-    'gemini-3.1-pro-low': 'G3PL',
-    'gemini-3-pro-image': 'G3PI',
-    'gemini-3.1-flash-image': 'G31FI',
-    'gemini-nano-banana-2.1': 'GNB21',
-    'gemini-nano-banana-3': 'GNB3',
-    // Other model aliases.
-    'gpt-oss-120b-medium': 'GPT120',
-    tab_flash_lite_preview: 'TabFL',
-    // Retain legacy scope identifiers so saved cooldown records remain recognizable beside the
-    // model-specific names returned by current responses.
+// Legacy scopes describe quota categories rather than versioned model IDs.
+const legacyScopes = new Map(
+  Object.entries({
     claude: 'Claude',
     claude_sonnet: 'CSon',
     claude_opus: 'COpus',
@@ -327,8 +294,25 @@ const formatScopeName = (scope: string): string => {
     gemini_image: 'GImg',
     gemini_flash: 'GFlash',
     gemini_pro: 'GPro',
+    tab_flash_lite_preview: 'TabFL',
+  }),
+)
+
+// formatScopeName preserves variants and leaves opaque custom IDs untouched.
+const formatScopeName = (scope: string): string => {
+  const title = (part: string) => part.charAt(0).toUpperCase() + part.slice(1)
+  const claude = /^claude-([a-z]+)-(\d+)(?:[-.](\d{1,2}))?(?:-\d{8})?((?:-[a-z]\w*)*)$/i.exec(scope)
+  if (claude) {
+    const [, family, major, minor, suffix] = claude
+    return [
+      title(family),
+      minor ? major + '.' + minor : major,
+      ...suffix.split('-').filter(Boolean).map(title),
+    ].join(' ')
   }
-  return aliases[scope] || scope
+  const gemini = /^gemini-(\d+(?:\.\d+)?)-([a-z][\w-]*)$/i.exec(scope)
+  if (gemini) return ['Gemini', gemini[1], ...gemini[2].split('-').map(title)].join(' ')
+  return legacyScopes.get(scope) ?? scope
 }
 
 /**

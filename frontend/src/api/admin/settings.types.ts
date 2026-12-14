@@ -419,11 +419,6 @@ export interface SystemSettings extends AuthSourceDefaultFields {
   google_oauth_client_secret_configured: boolean // Google OAuth client secret configured.
   google_oauth_redirect_url: string // Google OAuth redirect URL.
   google_oauth_frontend_redirect_url: string // Google OAuth frontend redirect URL.
-  enable_model_fallback: boolean // Enable model fallback.
-  fallback_model_anthropic: string // Fallback model anthropic.
-  fallback_model_openai: string // Fallback model openai.
-  fallback_model_gemini: string // Fallback model gemini.
-  fallback_model_antigravity: string // Fallback model antigravity.
   grok_default_text_model: string // Grok default text model.
   grok_default_base_url_mode: string // Grok default base URL mode.
   /**
@@ -720,11 +715,6 @@ export interface UpdateSettingsRequest extends AuthSourceDefaultFields {
   google_oauth_client_secret?: string // Google OAuth client secret.
   google_oauth_redirect_url?: string // Google OAuth redirect URL.
   google_oauth_frontend_redirect_url?: string // Google OAuth frontend redirect URL.
-  enable_model_fallback?: boolean // Enable model fallback.
-  fallback_model_anthropic?: string // Fallback model anthropic.
-  fallback_model_openai?: string // Fallback model openai.
-  fallback_model_gemini?: string // Fallback model gemini.
-  fallback_model_antigravity?: string // Fallback model antigravity.
   grok_default_text_model?: string // Grok default text model.
   grok_default_base_url_mode?: string // Grok default base URL mode.
   provider_scheduling_thresholds?: ProviderSchedulingThresholdsMap // Provider scheduling thresholds.

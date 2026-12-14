@@ -103,7 +103,6 @@ func provideAntigravityForward(store gatewayadapter.ExecutionProviderStore, toke
 		Store:      store,
 		Transport:  transport,
 		Gateway:    readers.Gateway,
-		Routing:    readers.Routing,
 		Sticky:     sticky,
 		ToolCalls:  toolCalls,
 		Enter:      activity.Enter,

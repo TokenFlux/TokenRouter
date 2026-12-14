@@ -40,9 +40,6 @@ const (
 	QuotaWindow5h                      // five-hour usage observation slot
 	QuotaWindowWeekly                  // weekly usage observation slot
 
-	// DefaultTestModel selects the model used by Zhipu connection probes,
-	// independently of coding quota-window queries.
-	DefaultTestModel = "glm-4.7"
 )
 
 // QuotaWindowKind identifies the observation slot selected by a coding quota

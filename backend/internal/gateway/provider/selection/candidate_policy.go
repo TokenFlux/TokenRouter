@@ -381,10 +381,9 @@ func candidateOutputEligibility(ctx context.Context, value *gatewayadapter.Execu
 		explicit = gatewayadapter.GroupResponsesExplicitToolPolicy(gatewayadapter.ResponsesPolicyGroup(ctx, group), explicit)
 		protocol := target.Route.Protocol()
 		// Grok and non-Responses converters remove hosted image tools. Provider or
-		// group stripping and model execution rules likewise remove the declared operation.
+		// group stripping likewise removes the declared operation.
 		retained := target.Record.Platform != capability.PlatformGrok && (protocol == "" || protocol == capability.ProtocolOpenAIResponses || protocol == capability.ProtocolResponsesWebSocket)
-		disabled := resolution.Rules.ImageGenerationTool != nil && !*resolution.Rules.ImageGenerationTool
-		if retained && explicit != provider.CodexImagePolicyStrip && !disabled {
+		if retained && explicit != provider.CodexImagePolicyStrip {
 			models := tools.Models
 			// Managed HTTP conversion moves an image-only main model into the first
 			// unspecified tool before applying the hosted default to any remaining tools.

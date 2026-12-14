@@ -924,20 +924,6 @@ func TestEnsureOpenAIResponsesImageGenerationTool_NoTools(t *testing.T) {
 	require.Equal(t, "png", tool["output_format"])
 }
 
-// TestEnsureOpenAIResponsesImageGenerationTool_SkipsSpark attempts image-tool
-// injection on an exact Spark model request. It reports no modification and
-// leaves the tools field absent.
-func TestEnsureOpenAIResponsesImageGenerationTool_SkipsSpark(t *testing.T) {
-	reqBody := map[string]any{
-		"model": "gpt-5.3-codex-spark",
-		"input": "draw a cat",
-	}
-
-	modified := EnsureOpenAIResponsesImageGenerationTool(reqBody)
-	require.False(t, modified)
-	require.NotContains(t, reqBody, "tools")
-}
-
 // TestEnsureOpenAIResponsesImageGenerationTool_AppendsToExistingTools starts
 // with a web-search tool on a non-Spark request. Injection keeps that
 // declaration and appends one hosted image tool with png output.
@@ -1161,23 +1147,6 @@ func TestApplyCodexImageGenerationBridgeInstructions_AppendsBridgeOnce(t *testin
 	require.False(t, modified)
 }
 
-// TestApplyCodexImageGenerationBridgeInstructions_SkipsSpark supplies a hosted
-// image tool on an exact Spark request. The bridge instruction helper reports
-// no change and retains the existing instruction text.
-func TestApplyCodexImageGenerationBridgeInstructions_SkipsSpark(t *testing.T) {
-	reqBody := map[string]any{
-		"model":        "gpt-5.3-codex-spark",
-		"instructions": "existing instructions",
-		"tools": []any{
-			map[string]any{"type": "image_generation", "output_format": "png"},
-		},
-	}
-
-	modified := ApplyCodexImageGenerationBridgeInstructions(reqBody)
-	require.False(t, modified)
-	require.Equal(t, "existing instructions", reqBody["instructions"])
-}
-
 // TestApplyCodexImageGenerationBridgeInstructions_SkipsWithoutImageTool
 // supplies existing instructions with a web-search declaration alone. The
 // image bridge helper reports no change and retains the exact instruction
@@ -1193,154 +1162,6 @@ func TestApplyCodexImageGenerationBridgeInstructions_SkipsWithoutImageTool(t *te
 	modified := ApplyCodexImageGenerationBridgeInstructions(reqBody)
 	require.False(t, modified)
 	require.Equal(t, "existing instructions", reqBody["instructions"])
-}
-
-// TestValidateCodexSparkInputRejectsInputImage supplies Responses text and
-// image parts to an exact Spark model. Validation returns an error whose text
-// identifies unsupported image input.
-func TestValidateCodexSparkInputRejectsInputImage(t *testing.T) {
-	reqBody := map[string]any{
-		"model": "gpt-5.3-codex-spark",
-		"input": []any{
-			map[string]any{
-				"role": "user",
-				"content": []any{
-					map[string]any{"type": "input_text", "text": "describe"},
-					map[string]any{"type": "input_image", "image_url": "data:image/png;base64,aGVsbG8="},
-				},
-			},
-		},
-	}
-
-	err := ValidateCodexSparkInput(reqBody, "gpt-5.3-codex-spark")
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "does not support image input")
-}
-
-// TestValidateCodexSparkInputRejectsChatImageURL supplies a Chat message
-// containing text and an image_url object to Spark. Validation rejects that
-// alternate image representation with an error.
-func TestValidateCodexSparkInputRejectsChatImageURL(t *testing.T) {
-	reqBody := map[string]any{
-		"model": "gpt-5.3-codex-spark",
-		"messages": []any{
-			map[string]any{
-				"role": "user",
-				"content": []any{
-					map[string]any{"type": "text", "text": "describe"},
-					map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64,aGVsbG8="}},
-				},
-			},
-		},
-	}
-
-	err := ValidateCodexSparkInput(reqBody, "gpt-5.3-codex-spark")
-	require.Error(t, err)
-}
-
-// TestValidateCodexSparkInputAllowsTextOnly supplies a Spark request
-// containing a text part and no image. Validation returns no error for that
-// supported input shape.
-func TestValidateCodexSparkInputAllowsTextOnly(t *testing.T) {
-	reqBody := map[string]any{
-		"model": "gpt-5.3-codex-spark",
-		"input": []any{
-			map[string]any{
-				"role": "user",
-				"content": []any{
-					map[string]any{"type": "input_text", "text": "hello"},
-				},
-			},
-		},
-	}
-
-	require.NoError(t, ValidateCodexSparkInput(reqBody, "gpt-5.3-codex-spark"))
-}
-
-// TestApplyCodexOAuthTransform_AddsSparkImageUnsupportedInstructions supplies
-// Spark with existing instruction text and plain input. Transformation appends
-// Spark-specific image guidance and leaves the ordinary hosted-image bridge
-// marker absent.
-func TestApplyCodexOAuthTransform_AddsSparkImageUnsupportedInstructions(t *testing.T) {
-	reqBody := map[string]any{
-		"model":        "gpt-5.3-codex-spark",
-		"instructions": "existing instructions",
-		"input":        "hello",
-	}
-
-	result := ApplyCodexOAuthTransform(reqBody, true, false)
-	require.True(t, result.Modified)
-
-	instructions, ok := reqBody["instructions"].(string)
-	require.True(t, ok)
-	require.Contains(t, instructions, "existing instructions")
-	require.Contains(t, instructions, openai.CodexSparkImageUnsupportedMarker)
-	require.Contains(t, instructions, "does not support image generation")
-	require.Contains(t, instructions, "switch to a non-Spark Codex model")
-	require.NotContains(t, instructions, openai.CodexImageGenerationBridgeMarker)
-}
-
-// TestApplyCodexOAuthTransform_DoesNotAddSparkImageUnsupportedForNonSpark uses
-// ordinary GPT text input and existing instructions. The resulting
-// instructions do not contain the Spark-only image capability marker.
-func TestApplyCodexOAuthTransform_DoesNotAddSparkImageUnsupportedForNonSpark(t *testing.T) {
-	reqBody := map[string]any{
-		"model":        "gpt-5.4",
-		"instructions": "existing instructions",
-		"input":        "hello",
-	}
-
-	ApplyCodexOAuthTransform(reqBody, true, false)
-	instructions, ok := reqBody["instructions"].(string)
-	require.True(t, ok)
-	require.NotContains(t, instructions, openai.CodexSparkImageUnsupportedMarker)
-}
-
-// TestApplyCodexOAuthTransform_StripsImageGenerationToolForSpark supplies
-// Spark with function and hosted image tools. Transformation reports
-// modification, removes image-generation capability, and retains the named
-// function declaration.
-func TestApplyCodexOAuthTransform_StripsImageGenerationToolForSpark(t *testing.T) {
-	reqBody := map[string]any{
-		"model": "gpt-5.3-codex-spark",
-		"input": "hello",
-		"tools": []any{
-			map[string]any{"type": "function", "name": "shell"},
-			map[string]any{"type": "image_generation", "output_format": "png"},
-		},
-	}
-
-	result := ApplyCodexOAuthTransform(reqBody, true, false)
-	require.True(t, result.Modified)
-	require.False(t, openai.HasOpenAIImageGenerationTool(reqBody))
-
-	tools, ok := reqBody["tools"].([]any)
-	require.True(t, ok)
-	require.Len(t, tools, 1)
-	first, ok := tools[0].(map[string]any)
-	require.True(t, ok)
-	require.Equal(t, "function", first["type"])
-	require.Equal(t, "shell", first["name"])
-}
-
-// TestApplyCodexOAuthTransform_StripsImageGenerationToolForSparkAlias supplies
-// the exact Spark model with a sole hosted image tool. Transformation removes
-// image capability and omits the now-empty tools field.
-func TestApplyCodexOAuthTransform_StripsImageGenerationToolForSparkAlias(t *testing.T) {
-	reqBody := map[string]any{
-		"model": "gpt-5.3-codex-spark",
-		"input": "hello",
-		"tools": []any{
-			map[string]any{"type": "image_generation", "output_format": "png"},
-		},
-	}
-
-	result := ApplyCodexOAuthTransform(reqBody, true, false)
-	require.True(t, result.Modified)
-	require.False(t, openai.HasOpenAIImageGenerationTool(reqBody))
-	// An empty tool list is omitted.
-	_, hasTools := reqBody["tools"]
-	require.False(t, hasTools)
 }
 
 // TestStripOpenAIImageGenerationTools_StripsNamespaceFormats mixes hosted

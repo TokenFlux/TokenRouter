@@ -27,16 +27,6 @@ func TestExplicitMessagesEffortPreserved(t *testing.T) {
 	require.Equal(t, "xhigh", OpenAICompatAnthropicReasoningEffort(nil, "gpt-5.4", "xhigh"))
 }
 
-// TestSparkIdentityIsExact supplies a padded uppercase Spark identifier
-// alongside effort-suffixed and vendor-prefixed variants. Exact normalized
-// identity matches, while the additional suffix and prefix prevent
-// recognition.
-func TestSparkIdentityIsExact(t *testing.T) {
-	require.True(t, IsCodexSparkModel(" GPT-5.3-CODEX-SPARK "))
-	require.False(t, IsCodexSparkModel("gpt-5.3-codex-spark-high"))
-	require.False(t, IsCodexSparkModel("vendor/gpt-5.3-codex-spark"))
-}
-
 // TestExtractAnthropicOutputEffortBytesAndValueReconciliation reads raw
 // output_config.effort bytes and reconciles explicit max effort against
 // converted values. Extracted max effort preserves canonical max when catalog

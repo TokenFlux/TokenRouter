@@ -431,6 +431,14 @@ func (s *TestService) execute(ctx context.Context, request TestRequest, sink Tes
 	if request.Protocol != "" && kind != ProviderTestTypeImage && !testProtocolAllowed(info, native, request.Protocol) {
 		return s.fail(ctx, sink, fmt.Sprintf("Test protocol %s is not supported for this provider", request.Protocol))
 	}
+	request.Model = strings.TrimSpace(request.Model)
+	selected := TestProtocolID(request.Protocol)
+	if request.ProtocolRoute.UpstreamProtocol != "" {
+		selected = request.ProtocolRoute.UpstreamProtocol
+	}
+	if request.Model == "" && !allowsModelFreeProbe(info.ProviderSnapshot, selected) {
+		return s.fail(ctx, sink, "model_id is required for provider tests")
+	}
 	prepared := PreparedTestRequest{TestRequest: request, TestType: kind, ExplicitType: explicit}
 	// Kimi, Zhipu, and DeepSeek target execution consumes Route together with
 	// its configured protocol. Choose that combination after eligibility
@@ -449,6 +457,27 @@ func (s *TestService) execute(ctx context.Context, request TestRequest, sink Tes
 		prepared.Route = TestRouteDefault
 	}
 	return target.Execute(ctx, prepared, sink)
+}
+
+// allowsModelFreeProbe admits only standalone tool operations. An unspecified
+// protocol selects a tool only when there is no text endpoint to probe.
+func allowsModelFreeProbe(info ProviderSnapshot, selected capability.ProtocolID) bool {
+	if info.Platform != PlatformDeepseek {
+		return false
+	}
+	tool := false
+	for _, wire := range info.EnabledProtocols {
+		if selected != "" && wire != selected {
+			continue
+		}
+		switch wire {
+		case capability.ProtocolOpenAIChatCompletions, capability.ProtocolAnthropicMessages, capability.ProtocolOpenAIResponses:
+			return false
+		case capability.ProtocolDeepSeekSearch, capability.ProtocolDeepSeekFetch, capability.ProtocolDeepSeekOCR, capability.ProtocolDeepSeekTTS, capability.ProtocolDeepSeekASR:
+			tool = true
+		}
+	}
+	return tool
 }
 
 // TestProtocolID maps exact administrator protocol spellings to native

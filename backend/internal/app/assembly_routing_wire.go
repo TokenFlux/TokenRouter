@@ -21,7 +21,6 @@ import (
 // administration and binds group storage for creative execution.
 var routingAssemblyProviders = wire.NewSet(
 	wire.Bind(new(creativeprovider.ExecutionGroups), new(*routingpostgres.GroupStore)),
-	provideRoutingSettings,
 	provideAdminModelCatalog,
 	provideRequestableCatalogue,
 	provideMarketplace,

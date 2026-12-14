@@ -27,10 +27,6 @@ import (
 // pay-as-you-go keys misconfigured as M Plan, and rate-limited requests map to
 // shared usage errors instead of empty quota failures.
 
-// DefaultTestModel selects the MiniMax model used for provider connection
-// probes independently of M Plan quota queries.
-const DefaultTestModel = "MiniMax-M3.1-Flash"
-
 // MinimaxCodingUsageAdapter reads MiniMax M Plan quota windows as normalized
 // percentage limits for provider queries and periodic monitoring.
 type MinimaxCodingUsageAdapter struct{}

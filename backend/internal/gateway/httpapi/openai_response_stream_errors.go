@@ -409,8 +409,7 @@ func (p *OpenAIResponseOutput) TerminalProviderEffects(
 		providerHeaders := headers
 		if statusCode == http.StatusTooManyRequests {
 			// A streaming 429 for ordinary models must not inherit the HTTP 200 global quota snapshot.
-			// OAuth and Setup Token Spark quota failures need the explicit reset window.
-			providerHeaders = gatewayprovider.OpenAISemantic429Headers(provider, model, headers)
+			providerHeaders = nil
 		}
 		return statusCode, gatewayprovider.ApplyOpenAIResponseHealth(ctx, p.Health, provider, statusCode, providerHeaders, payload, false, model).StopScheduling
 	default:

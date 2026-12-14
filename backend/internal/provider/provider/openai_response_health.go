@@ -21,7 +21,7 @@ import (
 // and self-built image denials have separate handling before general policy.
 //
 // Explicit pool and custom-code choices precede image, model, temporary-rule,
-// and Spark cooldown observations. Default 429 handling can be suppressed
+// and cooldown observations. Default 429 handling can be suppressed
 // after the more precise model branches, and default health processing
 // receives a clone with model observation cleared to avoid applying that
 // branch again. Runtime blocks are shared with scheduling, while changed
@@ -58,7 +58,7 @@ type OpenAIResponseHealthInput struct {
 	// block.
 	Models []string
 	// SuppressDefaultRateLimit skips the ordinary image-limit and default 429
-	// paths. Model and Spark observations still run before the later default-429
+	// paths. Model observations still run before the later default-429
 	// suppression.
 	SuppressDefaultRateLimit bool
 	// ContentRejected, RequestScoped, SelfBuiltImage, and Transient describe
@@ -88,7 +88,7 @@ type OpenAIResponseHealthInput struct {
 //
 // Request rejection and request-scoped policy precede account access and
 // self-built image handling. Explicit custom or pool decisions then take
-// precedence over image, model, temporary-rule, and Spark observations, with
+// precedence over image, model, and temporary-rule observations, with
 // suppression affecting the later default 429 path. The default observation
 // clears its model flag because model health has already run.
 //
@@ -205,10 +205,6 @@ func (s *OpenAIResponseHealth) Apply(ctx context.Context, provider *providercore
 		if len(canonicalModel) == 0 || strings.TrimSpace(canonicalModel[0]) == "" {
 			s.Runtime.BlockProviderScheduling(provider, time.Time{}, "upstream_disable")
 		}
-		return decision
-	}
-	if statusCode == http.StatusTooManyRequests && s.Health != nil && len(canonicalModel) > 0 &&
-		s.Health.Models.ObserveSparkRateLimitForEffort(stateCtx, providercore.CloneRecord(provider), canonicalModel[0], observation.Effort, statusCode, headers, responseBody, observation.Thinking) {
 		return decision
 	}
 	if suppressDefaultRateLimitState && statusCode == http.StatusTooManyRequests {

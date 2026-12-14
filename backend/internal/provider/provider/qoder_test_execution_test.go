@@ -217,7 +217,7 @@ func TestQoderProviderTest_Execute(t *testing.T) {
 			name:           "cn site skips userinfo probe and accepts EOF after parsed usage or text event without DONE",
 			site:           "cn",
 			pat:            "",
-			modelID:        "",
+			modelID:        "ultimate",
 			sseBody:        "data: {\"body\":\"{\\\"choices\\\":[{\\\"delta\\\":{\\\"content\\\":\\\"ok\\\"}}]}\"}\n\ndata: {\"body\":\"{\\\"usage\\\":{\\\"prompt_tokens\\\":5,\\\"completion_tokens\\\":1}}\"}\n\n",
 			wantErr:        false,
 			wantUserInfo:   0,

@@ -32,7 +32,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit/mockupstream"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
-	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/bedrock"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
@@ -6962,8 +6961,7 @@ func runAntigravityClientValidationSuite(t *testing.T, clients []labClientSpec, 
 
 // runAntigravityRecoveryPipelinesSuite exercises RecoverClaudeIR (thinking-only,
 // thinking+tools, and non-adaptive budget rectification) and RecoverGemini
-// (same-model signature cleanup, 404 fallback model switch with two-turn
-// CallMemory persistence, and cross-family 404 fallback carrier sealing). All
+// (signature cleanup targeting the same model). All
 // recovery retries run end to end through the assembled gateway router.
 func runAntigravityRecoveryPipelinesSuite(t *testing.T, agSpecs []labProviderKindSpec) {
 	t.Helper()
@@ -7230,128 +7228,6 @@ func runAntigravityRecoveryPipelinesSuite(t *testing.T, agSpecs []labProviderKin
 			logs := lab.UsageLogs()
 			require.Len(t, logs, 1)
 			require.Equal(t, final.Attempts[1].ProtocolConversion, logs[0].ProtocolConversion)
-		})
-
-		t.Run("model_404_fallback_switches_exchange_and_persists_two_turn_call_memory", func(t *testing.T) {
-			var mu sync.Mutex
-			var envs []protocolLabAntigravityRequest
-			upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				raw, rErr := io.ReadAll(r.Body)
-				require.NoError(t, rErr)
-				captured, envErr := unwrapAntigravityV1InternalEnvelope(r.URL.Path, r.URL.RawQuery, r.Header, raw)
-				require.NoError(t, envErr)
-				require.Empty(t, testkit.ValidateRequestRules(protocol.ProtocolGeminiGenerateContent, captured.InnerBody, agSpecs[1].validation))
-
-				mu.Lock()
-				idx := len(envs)
-				envs = append(envs, captured)
-				mu.Unlock()
-
-				if captured.Model == "gemini-3.1-pro-high" {
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(http.StatusNotFound)
-					_, _ = io.WriteString(w, `{"error":{"code":404,"message":"Model gemini-3.1-pro-high was not found","status":"NOT_FOUND"}}`)
-					return
-				}
-				w.Header().Set("Content-Type", "text/event-stream")
-				if idx == 1 {
-					_, _ = io.WriteString(w, "data: {\"responseId\":\"ag_fb_t1\",\"modelVersion\":\"gemini-2.5-pro\",\"response\":{\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"up_fb_call_1\",\"name\":\"lookup_order\",\"args\":{\"order\":\"A1\"}},\"thoughtSignature\":\"CpEBCgIIAxgB\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":14,\"candidatesTokenCount\":6,\"totalTokenCount\":20}}}\n\n")
-					return
-				}
-				_, _ = io.WriteString(w, "data: {\"responseId\":\"ag_fb_t2\",\"modelVersion\":\"gemini-2.5-pro\",\"response\":{\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Order A1 shipped via fallback\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":26,\"candidatesTokenCount\":5,\"totalTokenCount\":31}}}\n\n")
-			}))
-			defer upSrv.Close()
-
-			prov := makeLabProviderSpec(101, 0, upSrv.URL, agSpecs[1])
-			prov.Models = []string{"gemini-3.1-pro-high", "gemini-2.5-pro"}
-			prov.ModelMapping["gemini-3.1-pro-high"] = "gemini-3.1-pro-high"
-			lab := newProtocolLabRouter(t, labOptions{
-				Providers: []labProvider{prov},
-				Settings: map[string]string{
-					routing.SettingKeyEnableModelFallback:      "true",
-					routing.SettingKeyFallbackModelAntigravity: "gemini-2.5-pro",
-				},
-			})
-			gwSrv := httptest.NewServer(lab)
-			defer gwSrv.Close()
-
-			t1Req := []byte(`{"model":"gemini-3.1-pro-high","stream":true,"tools":[{"type":"function","name":"lookup_order","parameters":{"type":"object","properties":{"order":{"type":"string"}}}}],"input":"Check order A1"}`)
-			st1, _, resp1 := sendLabClientRequest(t, gwSrv, protocolLabClients[1], t1Req)
-			require.Equal(t, http.StatusOK, st1, string(resp1))
-			frames1, err := readAllSSEFrames(resp1)
-			require.NoError(t, err)
-
-			t2Raw, err := testkit.SimulateNextTurn(protocol.ProtocolOpenAIResponses, testkit.TurnInput{
-				PrevRequest:              t1Req,
-				ResponseFrames:           frames1,
-				SynthesizeMissingOutputs: true,
-				FollowUpUserText:         "confirm shipment",
-			})
-			require.NoError(t, err)
-			st2, _, resp2 := sendLabClientRequest(t, gwSrv, protocolLabClients[1], prepareLabStreamRequestBody(protocol.ProtocolOpenAIResponses, t2Raw))
-			require.Equal(t, http.StatusOK, st2, string(resp2))
-			require.Contains(t, string(resp2), "Order A1 shipped via fallback")
-
-			mu.Lock()
-			gotEnvs := slices.Clone(envs)
-			mu.Unlock()
-			require.Len(t, gotEnvs, 4)
-			require.Equal(t, "gemini-3.1-pro-high", gotEnvs[0].Model)
-			require.Equal(t, "gemini-2.5-pro", gotEnvs[1].Model)
-			require.Equal(t, "gemini-3.1-pro-high", gotEnvs[2].Model)
-			require.Equal(t, "gemini-2.5-pro", gotEnvs[3].Model)
-			// Turn 2's fallback attempt on gemini-2.5-pro must recall up_fb_call_1 and CpEBCgIIAxgB from fbScope CallMemory.
-			require.Equal(t, "up_fb_call_1", gjson.GetBytes(gotEnvs[3].InnerBody, "contents.1.parts.0.functionCall.id").String())
-			require.Equal(t, "CpEBCgIIAxgB", gjson.GetBytes(gotEnvs[3].InnerBody, "contents.1.parts.0.thoughtSignature").String())
-			require.Len(t, lab.UsageLogs(), 2)
-		})
-
-		t.Run("model_404_cross_family_fallback_to_claude_seals_antigravity_claude_carrier", func(t *testing.T) {
-			upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				raw, rErr := io.ReadAll(r.Body)
-				require.NoError(t, rErr)
-				captured, envErr := unwrapAntigravityV1InternalEnvelope(r.URL.Path, r.URL.RawQuery, r.Header, raw)
-				require.NoError(t, envErr)
-
-				if captured.Model == "gemini-3.1-pro-high" {
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(http.StatusNotFound)
-					_, _ = io.WriteString(w, `{"error":{"code":404,"message":"Model gemini-3.1-pro-high was not found","status":"NOT_FOUND"}}`)
-					return
-				}
-				require.Equal(t, "claude-sonnet-4-5", captured.Model)
-				w.Header().Set("Content-Type", "text/event-stream")
-				_, _ = io.WriteString(w, "data: {\"responseId\":\"ag_cf_ok\",\"modelVersion\":\"claude-sonnet-4-5\",\"response\":{\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"claude fallback reasoning\",\"thought\":true,\"thoughtSignature\":\"sig_claude_fb_1\"},{\"text\":\"cross-family-fallback-ok\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":15,\"candidatesTokenCount\":5,\"thoughtsTokenCount\":3,\"totalTokenCount\":23}}}\n\n")
-			}))
-			defer upSrv.Close()
-
-			prov := makeLabProviderSpec(101, 0, upSrv.URL, agSpecs[1])
-			prov.Models = []string{"gemini-3.1-pro-high", "claude-sonnet-4-5"}
-			prov.ModelMapping["gemini-3.1-pro-high"] = "gemini-3.1-pro-high"
-			lab := newProtocolLabRouter(t, labOptions{
-				Providers: []labProvider{prov},
-				Settings: map[string]string{
-					routing.SettingKeyEnableModelFallback:      "true",
-					routing.SettingKeyFallbackModelAntigravity: "claude-sonnet-4-5",
-				},
-			})
-			gwSrv := httptest.NewServer(lab)
-			defer gwSrv.Close()
-
-			st, _, respBytes := sendLabClientRequest(
-				t,
-				gwSrv,
-				protocolLabClients[1],
-				[]byte(`{"model":"gemini-3.1-pro-high","stream":false,"input":"cross family fallback"}`),
-			)
-			require.Equal(t, http.StatusOK, st, string(respBytes))
-			require.Contains(t, string(respBytes), "cross-family-fallback-ok")
-			carrierStr := gjson.GetBytes(respBytes, "output.0.encrypted_content").String()
-			parsed, ok := ir.ParseCarrier(carrierStr)
-			require.True(t, ok, "expected valid trc1 carrier, got %q", carrierStr)
-			require.Equal(t, ir.SchemeAntigravityClaude, parsed.Scheme)
-			require.Equal(t, "sig_claude_fb_1", parsed.Data)
-			require.Equal(t, "claude fallback reasoning", parsed.Text)
 		})
 	})
 }

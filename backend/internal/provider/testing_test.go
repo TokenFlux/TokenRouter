@@ -96,7 +96,7 @@ func TestDecisionTestingRequiresSystemOne(t *testing.T) {
 		t.Run(platform, func(t *testing.T) {
 			called := false
 			kind := ProviderTestTypeDecision
-			request := TestRequest{Type: &kind, SystemOne: []byte(`{"state":["ready"],"questions":{"x":{"type":"noul","instructions":"Ready?"}}}`)}
+			request := TestRequest{Model: "decision-model", Type: &kind, SystemOne: []byte(`{"state":["ready"],"questions":{"x":{"type":"noul","instructions":"Ready?"}}}`)}
 			loader := &testLoaderStub{target: testTargetStub{info: TestTargetInfo{ProviderSnapshot: ProviderSnapshot{Platform: platform, Type: ProviderTypeAPIKey}}, run: func(_ context.Context, got PreparedTestRequest, _ TestEventSink) error {
 				called = true
 				require.Equal(t, TestRouteDefault, got.Route)
@@ -228,7 +228,7 @@ func TestTestingCancelsExecutionOnFirstWriteFailure(t *testing.T) {
 		// surface the guard error even when execution omits it.
 		return nil
 	}}}
-	require.ErrorIs(t, NewTestService(loader, TestOptions{}).Test(context.Background(), TestRequest{}, sink), failed)
+	require.ErrorIs(t, NewTestService(loader, TestOptions{}).Test(context.Background(), TestRequest{Model: "chosen"}, sink), failed)
 	require.Len(t, sink.emitted, 1)
 }
 
@@ -298,7 +298,7 @@ func TestTestingRejectsProtocolOutsideProviderCapability(t *testing.T) {
 				executed = true
 				return nil
 			}}}
-			err := NewTestService(loader, TestOptions{}).Test(context.Background(), TestRequest{ProviderID: 1, Protocol: tc.protocol}, &testSinkStub{})
+			err := NewTestService(loader, TestOptions{}).Test(context.Background(), TestRequest{ProviderID: 1, Model: "chosen", Protocol: tc.protocol}, &testSinkStub{})
 			require.Equal(t, tc.allowed, err == nil)
 			require.Equal(t, tc.allowed, executed)
 		})
@@ -306,5 +306,14 @@ func TestTestingRejectsProtocolOutsideProviderCapability(t *testing.T) {
 
 	kind := ProviderTestTypeImage
 	loader := &testLoaderStub{target: testTargetStub{info: TestTargetInfo{ProviderSnapshot: ProviderSnapshot{Platform: PlatformGemini, Type: ProviderTypeAPIKey}}, run: func(context.Context, PreparedTestRequest, TestEventSink) error { return nil }}}
-	require.NoError(t, NewTestService(loader, TestOptions{}).Test(context.Background(), TestRequest{ProviderID: 1, Type: &kind, Protocol: APIProtocolResponses}, &testSinkStub{}))
+	require.NoError(t, NewTestService(loader, TestOptions{}).Test(context.Background(), TestRequest{ProviderID: 1, Model: "chosen", Type: &kind, Protocol: APIProtocolResponses}, &testSinkStub{}))
+}
+
+// TestScheduledPlanModelRequired guards both management write paths before persistence.
+func TestScheduledPlanModelRequired(t *testing.T) {
+	svc := NewScheduledTestService(nil, nil, ScheduledTestOptions{})
+	for _, write := range []func(context.Context, *ScheduledTestPlan) (*ScheduledTestPlan, error){svc.CreatePlan, svc.UpdatePlan} {
+		_, err := write(t.Context(), &ScheduledTestPlan{ModelID: "  ", Enabled: true})
+		require.ErrorContains(t, err, "model_id")
+	}
 }

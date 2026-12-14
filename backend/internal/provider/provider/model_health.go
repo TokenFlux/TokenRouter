@@ -2,9 +2,7 @@ package provider
 
 import (
 	"context"
-	"net/http"
 	"strings"
-	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -13,7 +11,7 @@ import (
 )
 
 // model_health.go resolves failed model identities and forwards
-// unavailable-model and Spark limit observations to health services. OpenAI
+// unavailable-model observations to health services. OpenAI
 // and Grok inputs already name the mapped target, while Antigravity can still
 // resolve a request model through its thinking-aware rules; other platforms
 // use the provider mapping.
@@ -22,8 +20,7 @@ import (
 // target, preventing a blank cooldown key from replacing a known request
 // identity. Observe passes that key with model-not-found and plan-gating
 // classifications to the health service, and checks image recognition against
-// both input and resolved names. Spark rate-limit handling uses the same key
-// resolution with the current attempt's thinking setting.
+// both input and resolved names.
 
 // ModelHealth translates model identities and platform errors into provider
 // health observations.
@@ -110,19 +107,4 @@ func (s *ModelHealth) ObserveForEffort(ctx context.Context, value *provider.Reco
 		image = s.ImageOutput(ctx, value, key)
 	}
 	return s.Health.ApplyModelUnavailable(ctx, value, status, provider.ModelFailureObservation{NotFound: upstream.IsModelNotFoundError(status, body), CodexPlanGated: openai.IsCodexPlanGatedModelError(status, body), ModelKey: key, ImageModel: image, ImagesEndpoint: imagesEndpoint})
-}
-
-// ObserveSparkRateLimit passes the resolved model key without an explicit
-// effort override and Spark classification to Health.
-func (s *ModelHealth) ObserveSparkRateLimit(ctx context.Context, value *provider.Record, model string, status int, headers http.Header, body []byte, thinking *bool) bool {
-	return s.ObserveSparkRateLimitForEffort(ctx, value, model, "", status, headers, body, thinking)
-}
-
-// ObserveSparkRateLimitForEffort passes the effort-aware resolved model key
-// and Spark classification to Health and returns whether it handled the limit.
-// Callers supply this attempt's model, effort, thinking setting, headers, and
-// body for reset classification.
-func (s *ModelHealth) ObserveSparkRateLimitForEffort(ctx context.Context, value *provider.Record, model, effort string, status int, headers http.Header, body []byte, thinking *bool) bool {
-	key := s.LimitKeyForEffort(value, model, effort, thinking)
-	return s.Health.ApplySparkRateLimit(ctx, value, key, status, openai.IsCodexSparkModel(model), func() (provider.OpenAI429Disposition, *time.Time) { return ClassifyOpenAI429(headers, body) })
 }

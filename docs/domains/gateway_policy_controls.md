@@ -93,7 +93,7 @@
 
 - OAuth 与隐私门禁：`require_oauth_only` 排除 API Key 等非 OAuth 提供商；`require_privacy_set` 要求上游隐私状态已确认。OpenAI 与 Antigravity 隐私检查和设置可在创建、刷新或维护流程触发，热路径读取已验证状态，刷新成败以刷新结果为准。
 - 客户端判定与传输选择：OpenAI 客户端访问判定在 HTTP、Live 和自动探针共用同一套规则（按需读取 Header，TLS 路由只传匹配结果）；WS 传输选择共用唯一 egress 决策，并在调用时读取配置和动态客户端放行设置。
-- 提供商模型白名单：缺失或为空时允许任意模型 ID（含统一目录未收录型号）；非空时在提供商映射后校验最终模型，支持末尾通配符和 `*`。Spark、OAuth、站点及端点资格分别检查，OAuth 和 API Key 透传模式同样执行这些规则。
+- 提供商模型白名单：缺失或为空时允许任意模型 ID（含统一目录未收录型号）；非空时在提供商映射后校验最终模型，支持末尾通配符和 `*`。OAuth、站点及端点资格分别检查，OAuth 和 API Key 透传模式同样执行这些规则。
 - 会话隔离与防伪造：不同提供商、团队和用户上下文彼此隔离不复用。OAuth passthrough、Claude Code 客户端形态限制和客户端白名单须与提供商类型及请求指纹联合校验，客户端仅伪造 User-Agent 无法通过官方客户端判定。
 
 Claude Code 官方客户端形态准入在分组与提供商两层共用五类标准形态（指纹识别规则见 [Claude 请求指纹](../interfaces/anthropic_upstream.md#claude_billing_fingerprint)）：

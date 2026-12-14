@@ -1112,7 +1112,7 @@ func (s *marketplaceSettingRepoStub) GetMultiple(_ context.Context, keys []strin
 
 // TestMarketplaceUsesRouteAttributes supplies an OAuth Responses route behind
 // a public alias and resolves attributes from the offline catalog. Assembly
-// returns that route's text input and disabled temperature capability.
+// returns that route's catalog modalities and disabled temperature capability.
 func TestMarketplaceUsesRouteAttributes(t *testing.T) {
 	attrs := &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}
 	service := routing.NewMarketplace(nil, nil, nil, routing.RequestableResolver{}, nil, nil, nil, routing.MarketplaceOptions{Attributes: attrs.ResolveMarketplaceGroups})
@@ -1120,7 +1120,7 @@ func TestMarketplaceUsesRouteAttributes(t *testing.T) {
 	result := service.BuildPublicModels(context.Background(), &routing.Group{ID: 1}, []routing.MarketplaceModelDef{{ID: "alias", UpstreamModels: []string{target.Model}, AttributeTargets: []modelrules.Target{target}}})
 	require.Len(t, result, 1)
 	require.NotNil(t, result[0].Attributes)
-	require.Equal(t, []string{"text"}, *result[0].Attributes.InputModalities)
+	require.Equal(t, []string{"text", "image", "pdf"}, *result[0].Attributes.InputModalities)
 	require.False(t, *result[0].Attributes.Temperature)
 }
 

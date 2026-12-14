@@ -143,7 +143,6 @@ func (p openAIForwardTransformAdapter) CompactModel(model string) string {
 func (p openAIForwardTransformAdapter) CodexTransform(body map[string]any, options openai.CodexOAuthTransformOptions) openai.CodexTransformResult {
 	if p.provider != nil && p.provider.Capabilities != nil {
 		options.Attributes = &p.provider.Capabilities.Attributes
-		options.Rules = &p.provider.Capabilities.Rules
 	}
 	return gatewayadapter.ApplyCodexOAuthTransformWithOptions(body, options)
 }

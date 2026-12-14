@@ -50,7 +50,7 @@ func TestGroupProbeProtocolRoutes(t *testing.T) {
 				require.Equal(t, route, request.ProtocolRoute)
 				return nil
 			}}}
-			err := NewTestService(loader, TestOptions{}).Test(t.Context(), TestRequest{ProtocolRoute: route}, &testSinkStub{})
+			err := NewTestService(loader, TestOptions{}).Test(t.Context(), TestRequest{Model: "chosen", ProtocolRoute: route}, &testSinkStub{})
 			require.Equal(t, tc.allowed, err == nil)
 			require.Equal(t, tc.allowed, executed)
 			snapshot.EnabledProtocols = nil

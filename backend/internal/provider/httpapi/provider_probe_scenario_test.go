@@ -632,9 +632,8 @@ func TestProviderTestServiceKimiZhipuDeepSeekUsesConfiguredProtocol(t *testing.T
 				ID: 3, Platform: capability.PlatformDeepseek, Type: capability.ProviderTypeAPIKey, Concurrency: 1,
 				Credentials: map[string]any{"api_key": "deepseek-key", "api_protocol": providercore.APIProtocolResponses, "base_url": "https://relay.example"},
 			},
-			wantPath: "/v1/responses",
-			// Responses providers use the OpenAI probe and its default model when none is supplied.
-			wantModel:  openai.DefaultTestModel,
+			wantPath:   "/v1/responses",
+			wantModel:  "deepseek-custom",
 			wantHeader: "Authorization",
 		},
 	}
@@ -645,7 +644,7 @@ func TestProviderTestServiceKimiZhipuDeepSeekUsesConfiguredProtocol(t *testing.T
 			upstream := &textAPIKeyTestHTTP{}
 			service := newTextAPIKeyProtocolTestCore(repo.GetByID, upstream)
 			recorder := httptest.NewRecorder()
-			require.Error(t, service.Test(t.Context(), providercore.TestRequest{ProviderID: test.provider.ID, Prompt: "hi", Mode: providercore.ProviderTestModeDefault, Type: func() *string { kind := providercore.ProviderTestTypeText; return &kind }()}, NewTestEventSink(recorder)))
+			require.Error(t, service.Test(t.Context(), providercore.TestRequest{ProviderID: test.provider.ID, Model: test.wantModel, Prompt: "hi", Mode: providercore.ProviderTestModeDefault, Type: func() *string { kind := providercore.ProviderTestTypeText; return &kind }()}, NewTestEventSink(recorder)))
 
 			require.NotNil(t, upstream.request)
 			require.Equal(t, "relay.example", upstream.request.URL.Hostname())
@@ -791,11 +790,8 @@ func TestProviderTestService_TestProviderConnection_GrokExplicitImageUsesMediaEn
 	require.Contains(t, recorder.Body.String(), "data:image/png;base64,aGVsbG8=")
 }
 
-// TestProviderTestService_TestProviderConnection_GrokDefaultsEmptyModelTo45
-// probes Grok OAuth with empty model input and a mapping for the default name.
-// Default selection occurs after mapping, so the outgoing model stays the
-// current default.
-func TestProviderTestService_TestProviderConnection_GrokDefaultsEmptyModelTo45(t *testing.T) {
+// TestGrokProbeRequiresModel checks rejection before any upstream exchange.
+func TestGrokProbeRequiresModel(t *testing.T) {
 	provider := &providercore.Record{
 		ID:          16,
 		Name:        "grok-oauth-default-model",
@@ -808,8 +804,6 @@ func TestProviderTestService_TestProviderConnection_GrokDefaultsEmptyModelTo45(t
 			"access_token":  "grok-access-token",
 			"refresh_token": "grok-refresh-token",
 			"expires_at":    time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339),
-			// The default model is selected after provider mapping, so this mapping key is skipped for empty input.
-			"model_mapping": map[string]any{"grok-4.5": "grok-4.3"},
 		},
 	}
 	repo := &grokTestStoreFixture{providersByID: map[int64]*providercore.Record{provider.ID: provider}}
@@ -830,9 +824,9 @@ func TestProviderTestService_TestProviderConnection_GrokDefaultsEmptyModelTo45(t
 
 	err := executeGrokProviderTest(t, svc, provider, recorder, "", "", providercore.ProviderTestModeDefault)
 
-	require.NoError(t, err)
-	require.Equal(t, xai.DefaultResponsesModel, gjson.GetBytes(upstream.lastBody, "model").String())
-	require.Contains(t, recorder.Body.String(), `"model":"grok-4.5"`)
+	require.ErrorContains(t, err, "model_id")
+	require.Empty(t, upstream.lastBody)
+	require.NotContains(t, recorder.Body.String(), "test_start")
 }
 
 // TestProviderTestService_Grok429PersistsRateLimitReset returns Grok 429 with
@@ -1703,7 +1697,7 @@ func TestProviderTestService_OpenAISuccessPersistsSnapshotFromHeaders(t *testing
 
 // TestOpenAIProbeModelInstructions captures automatically classified Responses
 // probes under both credential types. The offline catalog must support the
-// defaults, and a single provider mapping must select the outgoing instructions.
+// selected models, and a single provider mapping must select the outgoing instructions.
 func TestOpenAIProbeModelInstructions(t *testing.T) {
 	for _, tc := range []struct {
 		name      string         // probe scenario name
@@ -1712,13 +1706,13 @@ func TestOpenAIProbeModelInstructions(t *testing.T) {
 		mapping   map[string]any // configured provider redirects
 		want      string         // expected upstream model
 	}{
-		{name: "api-key", auth: capability.ProviderTypeAPIKey, want: "gpt-5.4"},
-		{name: "oauth", auth: capability.ProviderTypeOAuth, want: "gpt-6-luna"},
+		{name: "api-key", auth: capability.ProviderTypeAPIKey, requested: "gpt-5.4", want: "gpt-5.4"},
+		{name: "oauth", auth: capability.ProviderTypeOAuth, requested: "gpt-6-luna", want: "gpt-6-luna"},
 		{name: "explicit", auth: capability.ProviderTypeOAuth, requested: "gpt-6.2-sol", want: "gpt-6.2-sol"},
 		{
-			name:      "mapped-default",
+			name:      "mapped-selection",
 			auth:      capability.ProviderTypeOAuth,
-			requested: "  ",
+			requested: "  gpt-6-luna  ",
 			mapping: map[string]any{
 				"gpt-6-luna":    "gpt-6.3-astra",
 				"gpt-6.3-astra": "gpt-6.1-sol",
@@ -2828,7 +2822,7 @@ func TestProviderTestService_QoderPATRebuildsSessionForConnectionTest(t *testing
 		UserInfo: &qoderProviderTestOAuthClientStub{},
 	}
 
-	err := executeQoderTest(t, ctx, svc, provider, "", "", "")
+	err := executeQoderTest(t, ctx, svc, provider, "auto", "", "")
 
 	require.NoError(t, err)
 	require.Equal(t, []int64{provider.ID}, tokenSource.invalidated)
@@ -2836,7 +2830,7 @@ func TestProviderTestService_QoderPATRebuildsSessionForConnectionTest(t *testing
 
 // TestProviderTestService_QoderProbesUserInfoBeforeStream probes a COSY session
 // with a controlled user-info client before completion. The client receives the
-// session token and streaming uses the default auto model selector.
+// session token and streaming uses the explicit auto model selector.
 func TestProviderTestService_QoderProbesUserInfoBeforeStream(t *testing.T) {
 	ctx, recorder := newQoderProviderTestContext()
 	provider := &providercore.Record{
@@ -2857,7 +2851,7 @@ func TestProviderTestService_QoderProbesUserInfoBeforeStream(t *testing.T) {
 		UserInfo: oauthClient,
 	}
 
-	err := executeQoderTest(t, ctx, svc, provider, "", "", "")
+	err := executeQoderTest(t, ctx, svc, provider, "auto", "", "")
 
 	require.NoError(t, err)
 	require.Equal(t, "session-token", oauthClient.token)
@@ -2887,7 +2881,7 @@ func TestProviderTestService_QoderWrappedErrorIsVisible(t *testing.T) {
 		UserInfo: &qoderProviderTestOAuthClientStub{},
 	}
 
-	err := executeQoderTest(t, ctx, svc, provider, "", "", "")
+	err := executeQoderTest(t, ctx, svc, provider, "auto", "", "")
 
 	require.Error(t, err)
 	body := recorder.Body.String()
@@ -2919,7 +2913,7 @@ func TestProviderTestService_QoderReasoningOnlyDoesNotEmitContent(t *testing.T) 
 		UserInfo: &qoderProviderTestOAuthClientStub{},
 	}
 
-	err := executeQoderTest(t, ctx, svc, provider, "", "", "")
+	err := executeQoderTest(t, ctx, svc, provider, "auto", "", "")
 
 	require.NoError(t, err)
 	body := recorder.Body.String()
@@ -2967,7 +2961,7 @@ func TestProviderTestService_QoderUsesHTTPUpstreamForProxyAndTLS(t *testing.T) {
 		Profiles:  &egressadapter.TLSProfiles{},
 	}
 
-	err := executeQoderTest(t, ctx, svc, provider, "", "", "")
+	err := executeQoderTest(t, ctx, svc, provider, "auto", "", "")
 
 	require.NoError(t, err)
 	require.Contains(t, recorder.Body.String(), `"text":"OK"`)
@@ -3016,7 +3010,7 @@ func TestProviderTestService_QoderDefaultUserInfoProbeUsesHTTPUpstream(t *testin
 		Profiles:  &egressadapter.TLSProfiles{},
 	}
 
-	err := executeQoderTest(t, ctx, svc, provider, "", "", "")
+	err := executeQoderTest(t, ctx, svc, provider, "auto", "", "")
 
 	require.NoError(t, err)
 	require.Contains(t, recorder.Body.String(), `"text":"OK"`)
@@ -3062,7 +3056,7 @@ func TestProviderTestService_QoderUserInfoProbeRedactsSensitiveErrorBody(t *test
 		UserInfo:  nil,
 	}
 
-	err := executeQoderTest(t, ctx, svc, provider, "", "", "")
+	err := executeQoderTest(t, ctx, svc, provider, "auto", "", "")
 
 	require.Error(t, err)
 	body := recorder.Body.String()
@@ -3850,4 +3844,24 @@ func executeQoderTest(t *testing.T, output *qoderTestOutputFixture, executor *pr
 // capability data while unknown identities retain an absent output declaration.
 func probeModelAttributes(_ context.Context, value *providercore.Record, _ int64, model, protocol string) (modelrules.Resolution, error) {
 	return testkit.OfflineView().Resolve(value.ModelAttributeTarget(model, protocol), modelcatalog.Attributes{}), nil
+}
+
+// TestExplicitProbeModelAcrossProtocols ensures that no branch repeats mapping or substitutes its own model.
+func TestExplicitProbeModelAcrossProtocols(t *testing.T) {
+	for _, platform := range []string{capability.PlatformKimi, capability.PlatformDeepseek} {
+		t.Run(platform, func(t *testing.T) {
+			value := adaptiveNativeProtocolTestProvider(406, platform)
+			value.Credentials["model_mapping"] = map[string]any{"alias": "chosen", "chosen": "wrong"}
+			svc, transport := adaptiveNativeProtocolTestService(value, adaptiveTextAPIKeyChatTestResponse(), adaptiveTextAPIKeyAnthropicTestResponse(), adaptiveTextAPIKeyResponsesTestResponse())
+			c, _ := newTestContext()
+			require.ErrorContains(t, executeOpenAIProbeRequest(t, svc, c, value.ID, "  ", "", providercore.ProviderTestModeDefault), "model_id")
+			require.Empty(t, transport.requests)
+			c, _ = newTestContext()
+			require.NoError(t, executeOpenAIProbeRequest(t, svc, c, value.ID, "alias", "", providercore.ProviderTestModeDefault))
+			require.Len(t, transport.bodies, 3)
+			for _, body := range transport.bodies {
+				require.Equal(t, "chosen", gjson.GetBytes(body, "model").String())
+			}
+		})
+	}
 }

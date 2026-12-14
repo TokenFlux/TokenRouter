@@ -21,11 +21,6 @@ import (
 // Connection probes choose a default before provider mapping. Quota probes
 // use a fixed model so connection-test overrides cannot redirect them.
 const (
-	// DefaultTestModel supplies API-key and compatible provider probes.
-	DefaultTestModel = "gpt-5.4"
-
-	// DefaultOAuthTestModel targets the ChatGPT Codex Responses endpoint.
-	DefaultOAuthTestModel = "gpt-6-luna"
 
 	// CodexUsageProbeModel identifies the OAuth quota header probe.
 	CodexUsageProbeModel = "codex-auto-review"

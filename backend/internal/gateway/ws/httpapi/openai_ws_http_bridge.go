@@ -1223,10 +1223,8 @@ func (s *OpenAIWebSocketExecutor) proxyOpenAIWSHTTPBridgeTurn(
 			} else if !requestScopedError {
 				defaultFailover = s.shouldFailoverOpenAIWSError(provider, policyStatus, upstreamMessage)
 				semanticHeaders := resp.Header
-				// Semantic 429 retains handshake quota headers only for Spark OAuth-like
-				// providers; other models receive no unrelated handshake quota in health handling.
 				if policyStatus == http.StatusTooManyRequests {
-					semanticHeaders = gatewayprovider.OpenAISemantic429Headers(provider, mappedModel, semanticHeaders)
+					semanticHeaders = nil
 				}
 				decision = gatewayprovider.ApplyOpenAIResponseHealth(ctx, s.Output.Health, provider, policyStatus, semanticHeaders, upstreamMessage, false, mappedModel)
 			}

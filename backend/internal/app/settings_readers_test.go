@@ -28,10 +28,9 @@ func TestSettingsReadersSharePublishedState(t *testing.T) {
 	gatewayRuntime := provideGatewaySettings(store)
 	provider := provideProviderSettings(store)
 	quota := provideQuotaSettings(store)
-	routing := provideRoutingSettings(store)
 	moderation := provideModerationSettings(store)
 	searchRuntime := search.NewConfigService(store, nil, nil, search.NewRegistry())
-	readers := provideGatewayRuntimeReaders(store, gatewayRuntime, provider, quota, routing, moderation, searchRuntime, nil)
+	readers := provideGatewayRuntimeReaders(store, gatewayRuntime, provider, quota, moderation, searchRuntime, nil)
 	t.Cleanup(func() {
 		// User-Agent resolvers are process-global callbacks installed by assembly.
 		// Clear both after this scenario so later tests can bind their own settings instances independently.
@@ -42,7 +41,6 @@ func TestSettingsReadersSharePublishedState(t *testing.T) {
 	require.Same(t, gatewayRuntime, readers.Gateway)
 	require.Same(t, provider, readers.Provider)
 	require.Same(t, quota, readers.Quota)
-	require.Same(t, routing, readers.Routing)
 	require.Same(t, moderation, readers.Moderation)
 	require.Same(t, searchRuntime, readers.Search)
 	require.Same(t, store, readers.Scheduler)

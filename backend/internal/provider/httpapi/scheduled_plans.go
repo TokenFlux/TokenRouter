@@ -14,7 +14,7 @@ import (
 // result-history requests.
 // Scheduled provider tests expose plan and result values directly as JSON on
 // successful administration calls. Creation enables a plan by default, update
-// retains values for omitted optional booleans and empty strings, and the
+// retains values for omitted fields and empty cron expressions, and the
 // provider service validates cron expressions and computes the next execution
 // time before storage.
 
@@ -46,14 +46,14 @@ type createScheduledTestPlanRequest struct {
 // updateScheduledTestPlanRequest supplies selected mutable fields for an
 // existing provider-test plan.
 type updateScheduledTestPlanRequest struct {
-	// ModelID and CronExpression replace stored values only when nonempty.
+	// ModelID distinguishes omission from clearing. Empty cron keeps its old value.
 	// MaxResults replaces its stored value only when positive, while Enabled and
 	// AutoRecover replace theirs whenever supplied pointers are nonnil.
-	ModelID        string `json:"model_id"`        // selected test model edit
-	CronExpression string `json:"cron_expression"` // selected recurring schedule edit
-	Enabled        *bool  `json:"enabled"`         // optional plan enablement edit
-	MaxResults     int    `json:"max_results"`     // retained result count edit
-	AutoRecover    *bool  `json:"auto_recover"`    // optional test recovery edit
+	ModelID        *string `json:"model_id"`        // selected test model edit
+	CronExpression string  `json:"cron_expression"` // selected recurring schedule edit
+	Enabled        *bool   `json:"enabled"`         // optional plan enablement edit
+	MaxResults     int     `json:"max_results"`     // retained result count edit
+	AutoRecover    *bool   `json:"auto_recover"`    // optional test recovery edit
 }
 
 // NewScheduledTestHandler borrows recurring plan and result administration for
@@ -136,8 +136,8 @@ func (h *ScheduledTestHandler) Update(c *gin.Context) {
 		return
 	}
 
-	if req.ModelID != "" {
-		existing.ModelID = req.ModelID
+	if req.ModelID != nil {
+		existing.ModelID = *req.ModelID
 	}
 	if req.CronExpression != "" {
 		existing.CronExpression = req.CronExpression

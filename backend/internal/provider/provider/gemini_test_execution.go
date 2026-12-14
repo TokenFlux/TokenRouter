@@ -60,7 +60,7 @@ type GeminiProviderTest struct {
 }
 
 // Execute prepares and streams a Gemini text or image probe for one provider.
-// A blank model uses the platform test default. API-key and service-account
+// API-key and service-account
 // models apply exact saved mappings; standalone OAuth keeps the supplied name.
 // Routed group probes apply the shared provider mapping for every credential type. Transport
 // responses are closed on return, and non-200 bodies become test errors before
@@ -69,9 +69,6 @@ func (s *GeminiProviderTest) Execute(c *TestRun, value *providercore.Record, mod
 	ctx := c.Context
 
 	testModelID := modelID
-	if testModelID == "" {
-		testModelID = geminicli.DefaultTestModel
-	}
 
 	// Routed probes apply the same one-hop provider rules used during selection,
 	// including wildcard aliases and OAuth mappings. Standalone tests retain their

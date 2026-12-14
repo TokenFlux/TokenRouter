@@ -63,7 +63,7 @@ type AnthropicProviderTest struct {
 }
 
 // Execute selects the provider's Anthropic transport and emits probe events for
-// the selected model. An empty model uses the Claude test default, and API-key
+// the selected model. API-key
 // records apply one provider mapping before request preparation.
 //
 // Bedrock and service-account records delegate to their dedicated request
@@ -76,9 +76,6 @@ func (s *AnthropicProviderTest) Execute(c *TestRun, value *providercore.Record, 
 	ctx := c.Context
 
 	testModelID := modelID
-	if testModelID == "" {
-		testModelID = claude.DefaultTestModel
-	}
 
 	// Apply the API-key mapping before sampling and payload construction, so the
 	// test observes the configured upstream target under the same alias rules as

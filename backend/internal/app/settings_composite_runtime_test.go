@@ -466,7 +466,7 @@ func TestSettingsFieldOwnership(t *testing.T) {
 		delete(owners, name)
 		count++
 	}
-	require.Equal(t, 292, count, "HTTP 字段变化需要同步字段登记")
+	require.Equal(t, 287, count, "HTTP 字段变化需要同步字段登记")
 	require.Empty(t, owners, "参与者不应声明不存在的输入字段")
 }
 
@@ -1475,8 +1475,6 @@ func TestUpdateSettingsNormalizedModuleFields(t *testing.T) {
 		{field: "default_subscriptions", stored: `[{"plan_id":17}]`, storedValue: []any{map[string]any{"plan_id": float64(17)}}, emptyValue: []any{}, emptyStored: "[]"},
 		{field: "balance_low_notify_enabled", stored: "true", storedValue: true, emptyValue: false, emptyStored: "false", pointerField: true},
 		{field: "balance_low_notify_threshold", stored: "3.00000000", storedValue: float64(3), emptyValue: float64(0), emptyStored: "0.00000000", pointerField: true},
-		{field: "enable_model_fallback", stored: "true", storedValue: true, emptyValue: false, emptyStored: "false"},
-		{field: "fallback_model_openai", stored: "gpt-fallback", storedValue: "gpt-fallback", emptyValue: "", emptyResponse: "gpt-4o", emptyStored: ""},
 		{field: "site_name", stored: "Example Gateway", storedValue: "Example Gateway", emptyValue: "", emptyResponse: "TokenRouter", emptyStored: ""},
 		{field: "min_claude_code_version", stored: "1.2.3", storedValue: "1.2.3", emptyValue: "", emptyStored: ""},
 		{field: "backend_mode_enabled", stored: "true", storedValue: true, emptyValue: false, emptyStored: "false"},

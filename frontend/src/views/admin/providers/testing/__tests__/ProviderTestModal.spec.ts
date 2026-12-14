@@ -230,6 +230,8 @@ describe('ProviderTestModal', () => {
     const wrapper = mountModal({ id: 42, name: 'Jev', platform: 'jev', type: 'apikey' })
     await wrapper.setProps({ show: true })
     await flushPromises()
+    expect(wrapper.get('[data-testid="provider-test-start"]').attributes('disabled')).toBeDefined()
+    await chooseModel(wrapper, 'jev-latest')
     expect(wrapper.find('[data-testid="provider-test-prompt"]').exists()).toBe(false)
     expect(wrapper.getComponent('[data-testid="provider-test-protocol"]').props('disabled')).toBe(
       true,
@@ -315,6 +317,8 @@ describe('ProviderTestModal', () => {
     const wrapper = mountModal({ id: 42, name: 'Jev', platform: 'jev', type: 'apikey' })
     await wrapper.setProps({ show: true })
     await flushPromises()
+    expect(wrapper.get('[data-testid="provider-test-start"]').attributes('disabled')).toBeDefined()
+    await chooseModel(wrapper, 'jev-latest')
     const jsonButton = wrapper.findAll('[role="radio"]').find((button) => button.text() === 'JSON')!
     await jsonButton.trigger('click')
     await wrapper.get('[data-testid="systemone-state"]').setValue('false')
@@ -381,6 +385,8 @@ describe('ProviderTestModal', () => {
     const wrapper = mountModal({ id: 42, name: 'Jev', platform: 'jev', type: 'apikey' })
     await wrapper.setProps({ show: true })
     await flushPromises()
+    expect(wrapper.get('[data-testid="provider-test-start"]').attributes('disabled')).toBeDefined()
+    await chooseModel(wrapper, 'jev-latest')
     await wrapper.get('[data-testid="provider-test-start"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-testid="decision-answer-available"]').text()).toContain('0.00%')

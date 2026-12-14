@@ -95,11 +95,6 @@ export function createGatewaySettingsValidation(
 export function buildGatewaySettingsPayload(
   form: Pick<
     SettingsForm,
-    | 'enable_model_fallback'
-    | 'fallback_model_anthropic'
-    | 'fallback_model_openai'
-    | 'fallback_model_gemini'
-    | 'fallback_model_antigravity'
     | 'grok_default_text_model'
     | 'grok_default_base_url_mode'
     | 'enable_identity_patch'
@@ -148,11 +143,6 @@ export function buildGatewaySettingsPayload(
   >,
 ): Pick<
   UpdateSettingsRequest,
-  | 'enable_model_fallback'
-  | 'fallback_model_anthropic'
-  | 'fallback_model_openai'
-  | 'fallback_model_gemini'
-  | 'fallback_model_antigravity'
   | 'grok_default_text_model'
   | 'grok_default_base_url_mode'
   | 'enable_identity_patch'
@@ -198,12 +188,6 @@ export function buildGatewaySettingsPayload(
 > {
   const { normalizeUserPromptReplacementConfigForSave } = actions
   return {
-    enable_model_fallback: form.enable_model_fallback,
-    fallback_model_anthropic: form.fallback_model_anthropic,
-    fallback_model_openai: form.fallback_model_openai,
-    fallback_model_gemini: form.fallback_model_gemini,
-    fallback_model_antigravity: form.fallback_model_antigravity,
-
     // An empty model input supplies the built-in Grok model to the settings endpoint,
     // giving requests that permit omitted model names a concrete default to select.
     grok_default_text_model: form.grok_default_text_model.trim() || 'grok-4.5',

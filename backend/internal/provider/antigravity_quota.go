@@ -19,8 +19,8 @@ import (
 //
 // Only models with quota contribute capability details. Integer model
 // utilization truncates the remaining-fraction conversion without clamping,
-// while the compatibility FiveHour view keeps a floating value from the first
-// eligible model in a fixed priority list. Capability pointers and MIME maps
+// while the compatibility window follows the most utilized five-hour slot.
+// Capability pointers and MIME maps
 // remain borrowed from the response until CloneUsageInfo is used.
 // Deprecated-model redirects are copied independently, reset text is retained
 // raw per model, and parsed FiveHour countdown can be negative. Callers keep
@@ -255,8 +255,7 @@ func NormalizeAntigravityTier(raw string) string {
 // independently of the response.
 //
 // Models without quota are omitted from both quota and capability maps. Model
-// percentage truncates without clamping, while FiveHour selects its first
-// eligible fixed-priority model and keeps floating utilization. Capability
+// percentage truncates without clamping. Capability
 // pointers and MIME maps remain borrowed; redirects and credit structs are
 // newly allocated scalar data. Reset parsing failure retains utilization with
 // unknown timing, and parsed countdowns can be negative. Credit numeric
@@ -330,28 +329,13 @@ func (f *AntigravityQuota) BuildUsageInfoWithSummary(
 		}
 	}
 
-	// Select the first quota-bearing fixed-priority model for compatibility
-	// FiveHour display. Its floating utilization remains distinct from truncated
-	// per-model percentages, and unmatched models cannot populate this view.
-	priorityModels := []string{"claude-sonnet-4-20250514", "claude-sonnet-4", "gemini-2.5-pro"}
-	for _, modelName := range priorityModels {
-		if modelInfo, ok := modelsResp.Models[modelName]; ok && modelInfo.QuotaInfo != nil {
-			utilization := (1.0 - modelInfo.QuotaInfo.RemainingFraction) * 100
-			progress := &UsageProgress{
-				Utilization: utilization,
-			}
-			// Keep utilization when reset parsing fails, leaving unknown timing rather
-			// than discarding the selected model. Parsed countdowns retain their signed
-			// whole seconds even after an upstream reset has passed.
-			if modelInfo.QuotaInfo.ResetTime != "" {
-				if resetTime, err := time.Parse(time.RFC3339, modelInfo.QuotaInfo.ResetTime); err == nil {
-					progress.ResetsAt = &resetTime
-					progress.RemainingSeconds = int(time.Until(resetTime).Seconds())
-				}
-			}
-			info.FiveHour = progress
-			break
+	if slot := compatibilityFiveHour(info.AntigravityQuotaSummary); slot != nil {
+		progress := &UsageProgress{Utilization: float64(slot.Utilization)}
+		if reset, err := time.Parse(time.RFC3339, slot.ResetTime); err == nil {
+			progress.ResetsAt = &reset
+			progress.RemainingSeconds = int(reset.Sub(now).Seconds())
 		}
+		info.FiveHour = progress
 	}
 
 	// Credit getters scan one numeric value and suppress parse failure to zero,
@@ -471,48 +455,23 @@ func buildAntigravityQuotaSummary(
 		}
 	}
 
-	// Fill missing 5-hour windows from per-model fetchAvailableModels quotas so
-	// accounts or endpoints without retrieveUserQuotaSummary still display grouped
-	// Gemini and Claude/GPT 5-hour bars.
-	for modelName, quota := range modelQuotas {
-		if quota == nil {
-			continue
-		}
-		lowerName := strings.ToLower(strings.TrimSpace(modelName))
-		switch {
-		case strings.Contains(lowerName, "gemini") && summaryResp == nil:
-			geminiGroup.FiveHour = mergeAntigravityQuotaSlot(geminiGroup.FiveHour, &AntigravityModelQuota{
-				Utilization: clampPercentage(quota.Utilization),
-				ResetTime:   quota.ResetTime,
-			})
-		case (strings.Contains(lowerName, "claude") || strings.Contains(lowerName, "gpt")) && summaryResp == nil:
-			claudeGPTGroup.FiveHour = mergeAntigravityQuotaSlot(claudeGPTGroup.FiveHour, &AntigravityModelQuota{
-				Utilization: clampPercentage(quota.Utilization),
-				ResetTime:   quota.ResetTime,
-			})
-		}
-	}
-	if summaryResp != nil {
-		if geminiGroup.FiveHour == nil && geminiGroup.Weekly == nil {
-			for modelName, quota := range modelQuotas {
-				if quota != nil && strings.Contains(strings.ToLower(modelName), "gemini") {
-					geminiGroup.FiveHour = mergeAntigravityQuotaSlot(geminiGroup.FiveHour, &AntigravityModelQuota{
-						Utilization: clampPercentage(quota.Utilization),
-						ResetTime:   quota.ResetTime,
-					})
-				}
+	// A weekly observation alone does not establish a five-hour reset.
+	// Fall back to model quotas only when no structured window is available.
+	if geminiGroup.FiveHour == nil && geminiGroup.Weekly == nil && claudeGPTGroup.FiveHour == nil && claudeGPTGroup.Weekly == nil {
+		for name, quota := range modelQuotas {
+			if quota == nil {
+				continue
 			}
-		}
-		if claudeGPTGroup.FiveHour == nil && claudeGPTGroup.Weekly == nil {
-			for modelName, quota := range modelQuotas {
-				lowerName := strings.ToLower(modelName)
-				if quota != nil && (strings.Contains(lowerName, "claude") || strings.Contains(lowerName, "gpt")) {
-					claudeGPTGroup.FiveHour = mergeAntigravityQuotaSlot(claudeGPTGroup.FiveHour, &AntigravityModelQuota{
-						Utilization: clampPercentage(quota.Utilization),
-						ResetTime:   quota.ResetTime,
-					})
-				}
+			var group *AntigravityQuotaGroup
+			switch classifyAntigravitySummaryFamily("", name, "") {
+			case "gemini":
+				group = geminiGroup
+			case "claude_gpt":
+				group = claudeGPTGroup
+			default:
+				continue
 			}
+			group.FiveHour = mergeAntigravityQuotaSlot(group.FiveHour, &AntigravityModelQuota{Utilization: clampPercentage(quota.Utilization), ResetTime: quota.ResetTime})
 		}
 	}
 
@@ -598,23 +557,34 @@ func classifyAntigravitySummaryWindow(
 	return ""
 }
 
-// mergeAntigravityQuotaSlot retains the higher utilization and the lexically
-// earliest nonblank reset timestamp across two observations for one window.
+// compatibilityFiveHour projects the most constrained observed five-hour window.
+func compatibilityFiveHour(summary *AntigravityQuotaSummary) *AntigravityModelQuota {
+	if summary == nil {
+		return nil
+	}
+	var slot *AntigravityModelQuota
+	for _, group := range []*AntigravityQuotaGroup{summary.Gemini, summary.ClaudeGPT} {
+		if group != nil {
+			slot = mergeAntigravityQuotaSlot(slot, group.FiveHour)
+		}
+	}
+	return slot
+}
+
+// mergeAntigravityQuotaSlot keeps reset evidence paired with utilization.
+// Prefer the earliest valid reset only to break a utilization tie.
 func mergeAntigravityQuotaSlot(existing, next *AntigravityModelQuota) *AntigravityModelQuota {
-	if existing == nil {
+	if existing == nil || next != nil && next.Utilization > existing.Utilization {
 		return next
 	}
-	if next == nil {
-		return existing
+	if next != nil && next.Utilization == existing.Utilization {
+		a, aErr := time.Parse(time.RFC3339, existing.ResetTime)
+		b, bErr := time.Parse(time.RFC3339, next.ResetTime)
+		if bErr == nil && (aErr != nil || b.Before(a)) || bErr != nil && aErr != nil && next.ResetTime < existing.ResetTime {
+			return next
+		}
 	}
-	merged := *existing
-	if next.Utilization > merged.Utilization {
-		merged.Utilization = next.Utilization
-	}
-	if next.ResetTime != "" && (merged.ResetTime == "" || next.ResetTime < merged.ResetTime) {
-		merged.ResetTime = next.ResetTime
-	}
-	return &merged
+	return existing
 }
 
 // clampPercentage bounds an integer utilization observation to [0, 100].

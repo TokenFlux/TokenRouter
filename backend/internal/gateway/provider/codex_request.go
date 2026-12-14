@@ -14,8 +14,7 @@ import (
 // codex_request.go prepares Codex request compatibility hints and inserts
 // Claude Code task guidance into Responses input.
 // Codex OAuth transformation uses gateway image-intent and Messages-bridge
-// hints while the upstream transformer owns request encoding. Exact Spark
-// identity disables image paths, and hosted image generation is distinguished
+// hints while the upstream transformer owns request encoding. Hosted image generation is distinguished
 // from client image functions and namespaces. Guard markers and Anthropic
 // cache-key prefixes identify bridge requests for compatibility handling.
 //
@@ -55,12 +54,6 @@ func ApplyCodexOAuthTransformWithOptions(reqBody map[string]any, opts openai.Cod
 	return openai.ApplyCodexOAuthTransformWithOptions(reqBody, opts)
 }
 
-// IsCodexSparkModel reports whether the model has the normalized exact Spark
-// identity.
-func IsCodexSparkModel(model string) bool {
-	return openai.IsCodexSparkModel(model)
-}
-
 // StripOpenAIImageGenerationToolsFromRawPayload detects image declarations
 // before delegating raw-body stripping. The upstream helper returns
 // replacement bytes, its changed flag, and errors; callers keep the input
@@ -69,35 +62,28 @@ func StripOpenAIImageGenerationToolsFromRawPayload(payload []byte) ([]byte, bool
 	return openai.StripOpenAIImageGenerationToolsFromRawPayload(payload, ImageIntent().OpenAIRequestBodyHasImageGenerationDeclaration(payload))
 }
 
-// ValidateCodexSparkInput rejects recognized image input when model is exact
-// Spark after normalization. Other models and text-only input pass, with the
-// upstream validator defining accepted Chat and Responses image shapes.
-func ValidateCodexSparkInput(reqBody map[string]any, model string) error {
-	return openai.ValidateCodexSparkInput(reqBody, model, IsCodexSparkModel(model))
-}
-
 // EnsureOpenAIResponsesImageGenerationTool adds a hosted image tool to mutable
-// non-Spark requests when image capability is absent. Existing client image
+// requests when image capability is absent. Existing client image
 // functions, namespace declarations, or hosted tools prevent duplication; the
 // returned boolean reports modification.
 func EnsureOpenAIResponsesImageGenerationTool(reqBody map[string]any) bool {
-	return openai.EnsureOpenAIResponsesImageGenerationTool(reqBody, IsCodexSparkModel(openai.FirstNonEmptyString(reqBody["model"])))
+	return openai.EnsureOpenAIResponsesImageGenerationTool(reqBody)
 }
 
 // EnsureOpenAIResponsesImageGenerationToolChoiceAuto adds auto selection for a
-// hosted image tool when tool_choice is absent. Spark, client image functions,
+// hosted image tool when tool_choice is absent. Client image functions,
 // and existing choices retain their configuration; the request map is mutated
 // on success.
 func EnsureOpenAIResponsesImageGenerationToolChoiceAuto(reqBody map[string]any) bool {
-	return openai.EnsureOpenAIResponsesImageGenerationToolChoiceAuto(reqBody, IsCodexSparkModel(openai.FirstNonEmptyString(reqBody["model"])))
+	return openai.EnsureOpenAIResponsesImageGenerationToolChoiceAuto(reqBody)
 }
 
 // ApplyCodexImageGenerationBridgeInstructions adds hosted-image guidance to
-// eligible non-Spark requests and reports modification. Existing bridge
+// eligible requests and reports modification. Existing bridge
 // markers, client image functions, or absent image tools retain current
 // instructions.
 func ApplyCodexImageGenerationBridgeInstructions(reqBody map[string]any) bool {
-	return openai.ApplyCodexImageGenerationBridgeInstructions(reqBody, IsCodexSparkModel(openai.FirstNonEmptyString(reqBody["model"])))
+	return openai.ApplyCodexImageGenerationBridgeInstructions(reqBody)
 }
 
 // ApplyCodexClientMetadata fills missing installation metadata from the

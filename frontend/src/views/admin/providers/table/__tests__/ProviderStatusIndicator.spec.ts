@@ -62,7 +62,7 @@ function makeProvider(overrides: Partial<Provider>): Provider {
 
 describe('ProviderStatusIndicator', () => {
   // A Sonnet 5 model has an active rate limit. The status badge uses the
-  // compact CSon5 alias instead of displaying the full model identifier.
+  // compact Sonnet 5 alias instead of displaying the full model identifier.
   it('Claude Sonnet 5 模型限流时显示短别名', () => {
     const wrapper = mount(ProviderStatusIndicator, {
       props: {
@@ -84,19 +84,22 @@ describe('ProviderStatusIndicator', () => {
       },
     })
 
-    expect(wrapper.text()).toContain('CSon5')
+    expect(wrapper.text()).toContain('Sonnet 5')
     expect(wrapper.text()).not.toContain('claude-sonnet-5')
   })
 
-  // An Opus 5 model has an active rate limit. The status badge uses the
-  // compact COpus5 alias instead of displaying the full model identifier.
-  it('Claude Opus 5 模型限流时显示短别名', () => {
+  // Future versions and unknown scope IDs use the same rendering path.
+  it.each([
+    ['claude-opus-12-7', 'Opus 12.7'],
+    ['gemini-12.8-pro', 'Gemini 12.8 Pro'],
+    ['custom/special', 'custom/special'],
+  ])('formats %s and preserves the full ID', (model, label) => {
     const wrapper = mount(ProviderStatusIndicator, {
       props: {
         provider: makeProvider({
           extra: {
             model_rate_limits: {
-              'claude-opus-5': {
+              [model]: {
                 rate_limited_at: '2026-07-28T00:00:00Z',
                 rate_limit_reset_at: '2099-07-28T00:00:00Z',
               },
@@ -110,8 +113,8 @@ describe('ProviderStatusIndicator', () => {
         },
       },
     })
-    expect(wrapper.text()).toContain('COpus5')
-    expect(wrapper.text()).not.toContain('claude-opus-5')
+    expect(wrapper.text()).toContain(label)
+    expect(wrapper.get('[title="' + model + '"]').text()).toBe(label)
   })
 
   // A Grok provider has quota and legacy temporary-unschedulable timestamps.
@@ -170,7 +173,7 @@ describe('ProviderStatusIndicator', () => {
     })
 
     expect(wrapper.find('icon-stub[name="bolt"]').exists()).toBe(true)
-    expect(wrapper.text()).toContain('CSon45')
+    expect(wrapper.text()).toContain('Sonnet 4.5')
   })
 
   // An Antigravity model is limited without overages enabled. The model alias
@@ -199,7 +202,7 @@ describe('ProviderStatusIndicator', () => {
       },
     })
 
-    expect(wrapper.text()).toContain('CSon45')
+    expect(wrapper.text()).toContain('Sonnet 4.5')
     expect(wrapper.find('icon-stub[name="bolt"]').exists()).toBe(false)
   })
 
@@ -231,7 +234,7 @@ describe('ProviderStatusIndicator', () => {
 
     expect(wrapper.text()).toContain('2d 20h')
     expect(wrapper.text()).toContain(
-      'admin.providers.status.modelRateLimitedUntil:{"model":"CSon45","time":"2099/03/15 00:00"}',
+      'admin.providers.status.modelRateLimitedUntil:{"model":"Sonnet 4.5","time":"2099/03/15 00:00"}',
     )
     expect(wrapper.find('.whitespace-nowrap').exists()).toBe(true)
   })
@@ -297,7 +300,7 @@ describe('ProviderStatusIndicator', () => {
       },
     })
 
-    expect(wrapper.text()).toContain('CSon45')
+    expect(wrapper.text()).toContain('Sonnet 4.5')
     expect(wrapper.find('icon-stub[name="bolt"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('admin.providers.status.creditsExhausted')
   })

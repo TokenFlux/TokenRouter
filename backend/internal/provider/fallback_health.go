@@ -17,8 +17,7 @@ import (
 // the rate-limit writer. The production writer can replace an existing
 // provider-wide reset and publishes the resulting state separately. A logged
 // write failure leaves the earlier runtime notification independent of stored
-// health. This default policy is also read by model-specific Spark handling,
-// which makes its own choice when the policy is disabled.
+// health.
 
 // Fallback duration values govern reset-less 429 handling; the default is five
 // seconds and the maximum accepted policy spans two hours.
@@ -77,7 +76,7 @@ func (s *HealthService) Fallback429Cooldown(ctx context.Context, provider *Recor
 				return 0, false
 			}
 			seconds := ClampRateLimit429CooldownSeconds(settings.CooldownSeconds)
-			// Provider and Spark callers use these policy seconds as a deadline offset.
+			// Callers use these policy seconds as a deadline offset.
 			return time.Duration(seconds) * time.Second, true
 		}
 		s.options.Warn("rate_limit_429_settings_read_failed", "provider_id", provider.ID, "error", err)

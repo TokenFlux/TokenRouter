@@ -49,15 +49,14 @@ type ExecutionRules struct {
 	// BudgetPadding reserves output tokens above positive thinking budgets;
 	// ConversionDialect forwards it so encoders cap budgets at OutputLimit-BudgetPadding.
 	BudgetPadding int `json:"budget_padding,omitempty"`
-	// ImageGenerationTool, OutputParameter, ToolSearch, and Verbosity retain nil
+	// OutputParameter, ToolSearch, and Verbosity retain nil
 	// when no control rule is declared. Populated booleans distinguish declared
 	// support from a declared restriction in the serialized execution metadata.
-	ImageGenerationTool *bool    `json:"image_generation_tool,omitempty"` // image generation tool support
-	ClampOutput         bool     `json:"clamp_output,omitempty"`          // clamp supplied output token parameters
-	OutputParameter     *bool    `json:"output_parameter,omitempty"`      // output token parameter support
-	CacheTTL            []string `json:"cache_ttl,omitempty"`             // registered cache duration labels
-	ToolSearch          *bool    `json:"tool_search,omitempty"`           // tool search control support
-	Verbosity           *bool    `json:"verbosity,omitempty"`             // output verbosity parameter support
+	ClampOutput     bool     `json:"clamp_output,omitempty"`     // clamp supplied output token parameters
+	OutputParameter *bool    `json:"output_parameter,omitempty"` // output token parameter support
+	CacheTTL        []string `json:"cache_ttl,omitempty"`        // registered cache duration labels
+	ToolSearch      *bool    `json:"tool_search,omitempty"`      // tool search control support
+	Verbosity       *bool    `json:"verbosity,omitempty"`        // output verbosity parameter support
 }
 
 // Resolution contains a route's model attributes, field sources, and
@@ -434,7 +433,6 @@ func (r Resolution) Clone() Resolution {
 	r.Rules.EffortAliases = maps.Clone(r.Rules.EffortAliases)
 	r.Rules.DropFields = slices.Clone(r.Rules.DropFields)
 	r.Rules.CacheTTL = slices.Clone(r.Rules.CacheTTL)
-	r.Rules.ImageGenerationTool = clonePointer(r.Rules.ImageGenerationTool)
 	r.Rules.OutputParameter = clonePointer(r.Rules.OutputParameter)
 	r.Rules.ToolSearch = clonePointer(r.Rules.ToolSearch)
 	r.Rules.Verbosity = clonePointer(r.Rules.Verbosity)

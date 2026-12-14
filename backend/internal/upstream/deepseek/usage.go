@@ -26,10 +26,6 @@ import (
 // the supplied transport snapshot, so provider orchestration determines the
 // destination policy and later monitoring decisions.
 
-// DefaultTestModel selects the DeepSeek model used by provider connection
-// probes. The probe exercises model access independently of balance queries.
-const DefaultTestModel = "deepseek-chat"
-
 // DeepseekBalanceUsageAdapter reads DeepSeek wallet balances through the
 // configured usage-query transport.
 type DeepseekBalanceUsageAdapter struct{}

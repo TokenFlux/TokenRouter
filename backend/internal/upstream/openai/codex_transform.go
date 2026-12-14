@@ -11,7 +11,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
-	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 )
 
 // codex_transform.go normalizes Codex OAuth requests, tool history,
@@ -55,8 +54,6 @@ const (
 	// consumers.
 	CodexImageGenerationBridgeMarker = "<tokenrouter-codex-image-generation>"
 	CodexImageGenerationBridgeText   = CodexImageGenerationBridgeMarker + "\nWhen the user asks for raster image generation or editing, use the OpenAI Responses native `image_generation` tool attached to this request. The local Codex client may not expose an `image_gen` namespace, but that does not mean image generation is unavailable. Do not ask the user to switch to CLI fallback solely because `image_gen` is absent.\n</tokenrouter-codex-image-generation>"
-	CodexSparkImageUnsupportedMarker = "<tokenrouter-codex-spark-image-unsupported>"
-	CodexSparkImageUnsupportedText   = CodexSparkImageUnsupportedMarker + "\nThe current model is gpt-5.3-codex-spark, which does not support image generation, image editing, image input, the `image_generation` tool, or Codex `image_gen`/`$imagegen` workflows. If the user asks for image generation or image editing, clearly explain this model limitation and ask them to switch to a non-Spark Codex model such as gpt-5.3-codex or gpt-5.4. Do not claim that the local environment merely lacks image_gen tooling, and do not suggest CLI fallback as the primary fix while the model remains Spark.\n</tokenrouter-codex-spark-image-unsupported>"
 )
 
 // Endpoint field lists are shared transformation policy; request writers read
@@ -115,9 +112,6 @@ type CodexOAuthTransformOptions struct {
 	// unsupported-field removal; the transform reads this pointer without copying
 	// it.
 	Attributes *modelcatalog.Attributes
-	// Rules replaces resolved model execution rules when supplied; a disabled
-	// image-tool rule selects the fixed Spark guidance and declaration cleanup.
-	Rules *modelrules.ExecutionRules
 	// IsMessagesBridge identifies cache-key compatibility handling and is required
 	// when prompt_cache_key is a string; the gateway wrapper installs its detector.
 	IsMessagesBridge func(map[string]any) bool
@@ -233,9 +227,7 @@ func TrimOpenAIResponsesKnownCallIDPrefix(id string) string {
 // aliases and choice validation are applied. Alias failure can leave earlier
 // mutations in place. Compact removes store/stream, ordinary execution forces
 // inline streaming, and input-array processing reports Modified even when
-// filtering produces equivalent values. Model rules can disable image tools and
-// insert the fixed Spark guidance text, including when an override supplies
-// that rule for another model.
+// filtering produces equivalent values.
 func ApplyCodexOAuthTransformWithOptions(reqBody map[string]any, opts CodexOAuthTransformOptions) CodexTransformResult {
 	result := CodexTransformResult{}
 	if protocolopenai.NormalizeOpenAIOAuthResponsesCompatibilityFields(reqBody) {
@@ -380,21 +372,6 @@ func ApplyCodexOAuthTransformWithOptions(reqBody map[string]any, opts CodexOAuth
 	if !opts.SkipDefaultInstructions && ApplyInstructions(reqBody, opts.IsCodexCLI) {
 		result.Modified = true
 	}
-	rules := (modelrules.View{}).Resolve(modelrules.Target{Platform: "openai", ProviderType: "oauth", Model: normalizedModel}, modelcatalog.Attributes{}).Rules
-	if opts.Rules != nil {
-		rules = *opts.Rules
-	}
-	imageToolsDisabled := rules.ImageGenerationTool != nil && !*rules.ImageGenerationTool
-	if imageToolsDisabled && ApplyCodexSparkImageUnsupportedInstructions(reqBody) {
-		result.Modified = true
-	}
-	// The resolved disabled-image rule selects hosted/namespace cleanup
-	// independently of literal model spelling; the inserted guidance text remains
-	// the fixed Spark wording.
-	if imageToolsDisabled && StripCodexSparkImageGenerationTools(reqBody) {
-		result.Modified = true
-	}
-
 	// Normalize legacy tool-role and message-text shapes before reference
 	// filtering, so pairing and item-ID rules see their final Responses input
 	// representations.
@@ -731,12 +708,6 @@ func StringifyCodexContentText(value any) string {
 	}
 }
 
-// IsCodexSparkModel recognizes the exact Spark model name after trimming and
-// case folding.
-func IsCodexSparkModel(model string) bool {
-	return strings.EqualFold(strings.TrimSpace(model), "gpt-5.3-codex-spark")
-}
-
 // HasOpenAIImageGenerationTool finds hosted or namespace image declarations in
 // top-level tools or Lite input.
 func HasOpenAIImageGenerationTool(reqBody map[string]any) bool {
@@ -936,14 +907,6 @@ func StripOpenAIImageGenerationToolsFromRawPayload(payload []byte, hasDeclaratio
 	return rebuilt, true, nil
 }
 
-// StripCodexSparkImageGenerationTools delegates removal of hosted/namespace
-// image declarations and selecting choices. The caller determines whether model
-// policy needs that cleanup. Client image function-name detection is a separate
-// rule and is not part of the delegated declaration predicate.
-func StripCodexSparkImageGenerationTools(reqBody map[string]any) bool {
-	return StripOpenAIImageGenerationTools(reqBody)
-}
-
 // HasOpenAIInputImage probes decoded Responses input and Chat messages for
 // recognized image shapes.
 func HasOpenAIInputImage(reqBody map[string]any) bool {
@@ -973,16 +936,6 @@ func HasOpenAIInputImageValue(value any) bool {
 		return HasOpenAIInputImageValue(v["content"])
 	}
 	return false
-}
-
-// ValidateCodexSparkInput rejects recognized image input when the supplied
-// spark decision is true. Otherwise it returns nil. The model name is trimmed
-// for the error message, while the caller determines model capability.
-func ValidateCodexSparkInput(reqBody map[string]any, model string, spark bool) error {
-	if !spark || !HasOpenAIInputImage(reqBody) {
-		return nil
-	}
-	return fmt.Errorf("model %q does not support image input", strings.TrimSpace(model))
 }
 
 // NormalizeOpenAIResponsesImageGenerationTools migrates format/compression
@@ -1162,7 +1115,7 @@ func NormalizeOpenAIResponseJSONSchema(schema map[string]any) bool {
 }
 
 // EnsureOpenAIResponsesImageGenerationTool adds one PNG hosted image
-// declaration to a nonempty request when the supplied spark decision is false.
+// declaration to a nonempty request.
 // Existing client image functions and hosted/namespace capabilities, including
 // Lite input declarations, prevent insertion.
 //
@@ -1171,11 +1124,8 @@ func NormalizeOpenAIResponseJSONSchema(schema map[string]any) bool {
 // representation. Missing or malformed top-level tools become a new list;
 // supported lists receive an append and retain their objects. Callers classify
 // model policy and serialize mutation of the decoded request.
-func EnsureOpenAIResponsesImageGenerationTool(reqBody map[string]any, spark bool) bool {
+func EnsureOpenAIResponsesImageGenerationTool(reqBody map[string]any) bool {
 	if len(reqBody) == 0 {
-		return false
-	}
-	if spark {
 		return false
 	}
 	// Recognize client function, namespace, and hosted declarations before
@@ -1209,8 +1159,7 @@ func EnsureOpenAIResponsesImageGenerationTool(reqBody map[string]any, spark bool
 }
 
 // EnsureOpenAIResponsesImageGenerationToolChoiceAuto adds auto selection for a
-// declared hosted/namespace image capability when the supplied spark decision
-// is false. A client image function or a present tool_choice, including null,
+// declared hosted/namespace image capability. A client image function or a present tool_choice, including null,
 // prevents insertion.
 //
 // Hosted capability can come from top-level declarations or Lite input.
@@ -1218,11 +1167,8 @@ func EnsureOpenAIResponsesImageGenerationTool(reqBody map[string]any, spark bool
 // here; the separate choice normalizer handles declaration availability. The
 // request map is mutated on success, and callers classify the model before
 // invoking this selection rule.
-func EnsureOpenAIResponsesImageGenerationToolChoiceAuto(reqBody map[string]any, spark bool) bool {
+func EnsureOpenAIResponsesImageGenerationToolChoiceAuto(reqBody map[string]any) bool {
 	if len(reqBody) == 0 || HasCodexImageGenerationFunctionTool(reqBody) || !HasOpenAIImageGenerationTool(reqBody) {
-		return false
-	}
-	if spark {
 		return false
 	}
 	if _, ok := reqBody["tool_choice"]; ok {
@@ -1234,7 +1180,7 @@ func EnsureOpenAIResponsesImageGenerationToolChoiceAuto(reqBody map[string]any, 
 
 // ApplyCodexImageGenerationBridgeInstructions appends fixed guidance when
 // hosted/namespace image capability exists, a client image function is absent,
-// and the supplied spark decision is false. Current or legacy marker substrings
+// exists. Current or legacy marker substrings
 // anywhere in instructions suppress insertion.
 //
 // A nonblank string keeps its text after trailing whitespace is removed, then
@@ -1242,11 +1188,8 @@ func EnsureOpenAIResponsesImageGenerationToolChoiceAuto(reqBody map[string]any, 
 // the fixed text directly. This combines caller guidance with endpoint image
 // execution while recognizing both marker versions; it does not authenticate
 // the marker or inspect the selected model itself.
-func ApplyCodexImageGenerationBridgeInstructions(reqBody map[string]any, spark bool) bool {
+func ApplyCodexImageGenerationBridgeInstructions(reqBody map[string]any) bool {
 	if len(reqBody) == 0 || HasCodexImageGenerationFunctionTool(reqBody) || !HasOpenAIImageGenerationTool(reqBody) {
-		return false
-	}
-	if spark {
 		return false
 	}
 
@@ -1264,34 +1207,6 @@ func ApplyCodexImageGenerationBridgeInstructions(reqBody map[string]any, spark b
 	}
 
 	reqBody["instructions"] = existing + "\n\n" + CodexImageGenerationBridgeText
-	return true
-}
-
-// ApplyCodexSparkImageUnsupportedInstructions appends fixed Spark
-// image-limitation guidance to a nonempty decoded request. Current or legacy
-// marker substrings anywhere in instructions suppress duplicate insertion.
-// Existing nonblank string text is retained after trailing whitespace cleanup.
-//
-// Blank or non-string instructions become the fixed guidance text. The helper
-// does not inspect model identity, so a disabled-image rule override can invoke
-// it for a different model while the text still names Spark. Callers decide
-// eligibility and serialize mutation of the instruction field.
-func ApplyCodexSparkImageUnsupportedInstructions(reqBody map[string]any) bool {
-	if len(reqBody) == 0 {
-		return false
-	}
-	// Recognize either literal guidance marker before appending, so a request
-	// carrying the legacy spelling does not acquire a second current guidance block.
-	existing, _ := reqBody["instructions"].(string)
-	if strings.Contains(existing, CodexSparkImageUnsupportedMarker) || strings.Contains(existing, "<sub2api-codex-spark-image-unsupported>") {
-		return false
-	}
-	existing = strings.TrimRight(existing, " \t\r\n")
-	if strings.TrimSpace(existing) == "" {
-		reqBody["instructions"] = CodexSparkImageUnsupportedText
-		return true
-	}
-	reqBody["instructions"] = existing + "\n\n" + CodexSparkImageUnsupportedText
 	return true
 }
 

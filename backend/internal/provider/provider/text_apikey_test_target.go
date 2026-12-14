@@ -16,19 +16,18 @@ import (
 // textAPIKeyTestTarget retains Kimi, Zhipu, and DeepSeek probe dependencies and
 // the record selected for execution.
 type textAPIKeyTestTarget struct {
-	defaultModel string              // platform-selected default test model
-	executor     *NativeProtocolTest // shared Kimi/Zhipu/DeepSeek probe dependencies
+	executor *NativeProtocolTest // shared Kimi/Zhipu/DeepSeek probe dependencies
 	// record retains the provider's authentication and selected protocols. Keep it
 	// stable until the prepared probe and information reads finish.
 	record *provider.Record
 }
 
-// Target binds a provider record and its platform-selected default model to
+// Target binds a provider record to
 // the shared protocol executor. The returned handle borrows the record;
 // callers keep its credentials, protocol selection, and endpoint configuration
 // stable until execution finishes.
-func (s *NativeProtocolTest) Target(value *provider.Record, defaultModel string) provider.TestTarget {
-	return textAPIKeyTestTarget{executor: s, record: value, defaultModel: defaultModel}
+func (s *NativeProtocolTest) Target(value *provider.Record) provider.TestTarget {
+	return textAPIKeyTestTarget{executor: s, record: value}
 }
 
 // Information returns the Kimi, Zhipu, and DeepSeek record's routing snapshot
@@ -54,24 +53,24 @@ func (t textAPIKeyTestTarget) Execute(ctx context.Context, request provider.Prep
 	if request.ProtocolRoute.UpstreamProtocol != "" {
 		// Group routing already chose one enabled endpoint. Narrow adaptive execution
 		// to that endpoint so the record's other protocols cannot add requests.
-		return run.Result(t.executor.ExecuteAdaptive(run, t.record, request.Model, request.Prompt, t.defaultModel, request.ProtocolRoute.UpstreamProtocol))
+		return run.Result(t.executor.ExecuteAdaptive(run, t.record, request.Model, request.Prompt, request.ProtocolRoute.UpstreamProtocol))
 	}
 	selected := provider.TestProtocolID(request.Protocol)
 	if isDeepSeekToolTestProtocol(selected) || (selected == "" && !hasEnabledTextProtocol(t.record.UpstreamProtocols())) {
 		// Standalone DeepSeek tool selections and tool-only providers bypass fixed
 		// text-route inference so ExecuteAdaptive probes the enabled tool endpoint.
-		return run.Result(t.executor.ExecuteAdaptive(run, t.record, request.Model, request.Prompt, t.defaultModel, selected))
+		return run.Result(t.executor.ExecuteAdaptive(run, t.record, request.Model, request.Prompt, selected))
 	}
 	switch request.Route {
 	case provider.TestRouteTextAPIKeyAdaptive:
 		// Adaptive preparation distinguishes an omitted protocol from a selected one.
 		// Pass that selection through so the executor can reject disabled protocols
 		// before any upstream request.
-		err = t.executor.ExecuteAdaptive(run, t.record, request.Model, request.Prompt, t.defaultModel, selected)
+		err = t.executor.ExecuteAdaptive(run, t.record, request.Model, request.Prompt, selected)
 	case provider.TestRouteTextAPIKeyResponses:
 		err = t.executor.Responses.Execute(run, t.record, request.Model, request.Prompt, request.Mode, request.TestType)
 	default:
-		err = t.executor.Execute(run, t.record, request.Model, request.Prompt, t.defaultModel)
+		err = t.executor.Execute(run, t.record, mappedTestModel(t.record, request.Model), request.Prompt)
 	}
 	return run.Result(err)
 }
