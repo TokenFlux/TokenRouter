@@ -37,6 +37,7 @@ OpenAI 正式支持 `oauth` 和 `apikey` 两类提供商：
 
 ### 客户端身份与 Codex 设备指纹
 
+- 版本管理：Codex CLI 身份与浏览器回退 UA 共用生产版本，管理员覆盖优先。各平台生产身份独立于协议实验室的客户端锁文件，运行时不查询最新发布版本。
 - 默认身份：OAuth 出站 `originator` 须与最终 User-Agent 首段配对。客户端未提供可识别的官方身份或修复失败时，统一回退为 `codex-tui`（PAT、探测、Alpha Search、HTTP 与 WS 一致）。历史 `codex_cli_rs` 仅作兼容识别。
 - 安全边界：Header override、代理、base URL 和 TLS 配置受[上游传输安全](../operations/upstream_transport_security.md)约束，无法覆盖受保护认证头或绕过目标校验。
 - 指纹模式：OAuth 提供商的 `extra.codex_fingerprint_mode` 缺省或无效时按 `off` 处理，手动选项如下：

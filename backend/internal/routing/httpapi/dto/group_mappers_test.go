@@ -17,6 +17,7 @@ import (
 func TestGroupMapperExposesOpenAIFastOnlyToAdmins(t *testing.T) {
 	group := &routing.Group{
 		ID: 7, Name: "fast", Status: billing.StatusActive,
+		DefaultImageModel:          "configured-image",
 		ForceOpenAIFast:            true,
 		OpenAIFastAllowedTiers:     []string{routing.GroupOpenAIFastTierPriority},
 		OpenAIFastDisallowedAction: routing.GroupOpenAIFastDisallowedActionDowngrade,
@@ -24,6 +25,7 @@ func TestGroupMapperExposesOpenAIFastOnlyToAdmins(t *testing.T) {
 
 	userJSON, err := json.Marshal(GroupFromService(group))
 	require.NoError(t, err)
+	require.NotContains(t, string(userJSON), "default_image_model")
 	require.NotContains(t, string(userJSON), "force_openai_fast")
 	require.NotContains(t, string(userJSON), "openai_fast_allowed_tiers")
 	require.NotContains(t, string(userJSON), "openai_fast_disallowed_action")
@@ -31,6 +33,7 @@ func TestGroupMapperExposesOpenAIFastOnlyToAdmins(t *testing.T) {
 
 	adminJSON, err := json.Marshal(GroupFromServiceAdmin(group))
 	require.NoError(t, err)
+	require.Contains(t, string(adminJSON), `"default_image_model":"configured-image"`)
 	require.Contains(t, string(adminJSON), `"force_openai_fast":true`)
 	require.Contains(t, string(adminJSON), `"openai_fast_allowed_tiers":["priority"]`)
 	require.Contains(t, string(adminJSON), `"openai_fast_disallowed_action":"downgrade"`)

@@ -43,7 +43,6 @@ func GroupFromRoutingBase(g *routing.Group) Group {
 		AllowedProtocols:                g.EffectiveAllowedProtocols(),
 		ProtocolFallbacks:               g.ProtocolFallbacks,
 		ResponsesImagePolicy:            g.ResponsesImagePolicy,
-		DefaultImageModel:               g.DefaultImageModel,
 		AllowMessagesDispatch:           g.AllowsClientProtocol(protocol.ProtocolAnthropicMessages),
 		AllowLive:                       g.AllowLive,
 		RequireOAuthOnly:                g.RequireOAuthOnly,
@@ -69,6 +68,7 @@ func AdminGroupFromRouting[A any](g *routing.Group) *AdminGroup[A] {
 		return nil
 	}
 	out := &AdminGroup[A]{
+		DefaultImageModel:              g.DefaultImageModel,
 		Localization:                   routing.GroupLocalization(routing.GroupContent(g)),
 		Group:                          GroupFromRoutingBase(g),
 		ForceOpenAIFast:                g.ForceOpenAIFast,

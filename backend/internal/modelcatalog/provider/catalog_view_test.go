@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -58,4 +59,35 @@ func TestPublishedCatalogViewsTrackSupplementsAndPreserveOldData(t *testing.T) {
 	require.NotEmpty(t, failedStatus.LastError)
 	require.Equal(t, 100, *failedIndex.Search(modelcatalog.AttributeQuery{Search: "one", Limit: 1}).Items[0].Attributes.InputLimit)
 	require.InDelta(t, 0.000002, oldPrices.GetModelPricing("one").InputCostPerToken, 1e-12)
+}
+
+// TestImageMatrixRefresh follows a changed upstream rate through the retained
+// alias, without rewriting the previously published snapshot.
+func TestImageMatrixRefresh(t *testing.T) {
+	body, err := modelcatalog.Offline()
+	require.NoError(t, err)
+	remote := &catalogRemoteFixture{body: body}
+	service := NewService(Options{DataDir: t.TempDir(), RemoteURL: "https://models.dev/catalog.json"}, remote)
+	require.NoError(t, service.ForceUpdate())
+	before := service.PricingView()
+	const alias = "grok-imagine-image-quality"
+	old := before.GetModelPricing(alias).ImagePrices["1K"]
+	var catalog map[string]struct {
+		ID     string                     `json:"id"`
+		Models map[string]json.RawMessage `json:"models"`
+	}
+	require.NoError(t, json.Unmarshal(body, &catalog))
+	const id = "grok-imagine-image-2.0"
+	var model map[string]any
+	require.NoError(t, json.Unmarshal(catalog["xai"].Models[id], &model))
+	output := map[string]any{"price": old + 0.1, "unit": "image", "overrides": []any{map[string]any{"price": 0.08, "when": map[string]any{"all": []any{map[string]any{"resolution": map[string]string{"equals": "2k"}}, map[string]any{"quality": map[string]string{"equals": "low"}}}}}}}
+	model["cost"] = map[string]any{"image": map[string]any{"output": output}}
+	catalog["xai"].Models[id], err = json.Marshal(model)
+	require.NoError(t, err)
+	remote.body, err = json.Marshal(map[string]any{"xai": catalog["xai"]})
+	require.NoError(t, err)
+	require.NoError(t, service.ForceUpdate())
+	require.Equal(t, old+0.1, service.GetModelPricing(alias).ImagePrices["1K"])
+	require.Equal(t, old, before.GetModelPricing(alias).ImagePrices["1K"])
+	require.NotContains(t, service.GetModelPricing(id).ImagePricesByQuality, "medium")
 }

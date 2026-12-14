@@ -25,10 +25,10 @@ func CLIVersion() string {
 }
 
 // IsSupportedCLIVersion delegates strict release-version validation against
-// CLICurrentVersion. It accepts complete three-part releases at or above that
+// cliMinimumVersion. It accepts complete three-part releases at or above that
 // pin and rejects prerelease, build metadata, and shortened version spellings.
 func IsSupportedCLIVersion(version string) bool {
-	return clientmeta.IsSupportedClaudeCLIVersion(version, CLICurrentVersion)
+	return clientmeta.IsSupportedClaudeCLIVersion(version, cliMinimumVersion)
 }
 
 // resolveCLIVersion trims and validates an operational override, returning the
@@ -45,7 +45,7 @@ func resolveCLIVersion(raw string) string {
 		slog.Warn("ignoring invalid Claude CLI version override; falling back to the built-in pin",
 			"key", "provider.anthropic.claude_cli_version",
 			"builtin", CLICurrentVersion,
-			"requirement", "strict three-part semver, not older than the built-in pin")
+			"requirement", "strict three-part semver at or above the configured compatibility floor")
 		return CLICurrentVersion
 	}
 	return version

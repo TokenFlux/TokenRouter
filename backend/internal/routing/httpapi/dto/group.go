@@ -72,7 +72,6 @@ type Group struct {
 	// restricted conversion choices.
 	ProtocolFallbacks    map[protocol.ProtocolID][]protocol.ProtocolID `json:"protocol_fallbacks"`     // ordered per-entry conversion restrictions
 	ResponsesImagePolicy string                                        `json:"responses_image_policy"` // Responses image tool policy
-	DefaultImageModel    string                                        `json:"default_image_model"`    // Empty inherits the default image model.
 	// AllowMessagesDispatch reflects membership of Messages in AllowedProtocols
 	// for internal compatibility consumers and is excluded from serialized Group
 	// responses.
@@ -125,7 +124,8 @@ type GroupCapacity struct {
 // administrator settings include internal provider selection and scheduling
 // information.
 type AdminGroup[A any] struct {
-	Localization            routing.GroupLocalization `json:"localization"` // editable localized group content
+	DefaultImageModel       string                    `json:"default_image_model"` // Empty inherits the default image model.
+	Localization            routing.GroupLocalization `json:"localization"`        // editable localized group content
 	Group                                             // user-visible shared group fields
 	OpenAIPersistentEnabled bool                      `json:"openai_persistent_enabled"` // independent persistent reasoning permission
 	// ForceOpenAIFast mirrors the legacy forced-priority setting. The effective

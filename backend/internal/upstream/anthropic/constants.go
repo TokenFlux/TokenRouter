@@ -61,7 +61,9 @@ const (
 	// CLICurrentVersion is the built-in three-part CLI version.
 	// Use CLIVersion for outbound headers and billing markers so environment
 	// overrides are applied consistently.
-	CLICurrentVersion = "2.1.333"
+	CLICurrentVersion = "2.1.346"
+	// cliMinimumVersion is the compatibility floor for explicit deployment overrides.
+	cliMinimumVersion = "2.1.333"
 
 	// ClaudeAPIURL and ClaudeAPICountTokensURL identify the default Messages
 	// endpoints, including the beta query marker used during their request

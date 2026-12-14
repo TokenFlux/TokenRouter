@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 )
 
 // client_settings.go reads and caches outbound client identities and the Claude
@@ -33,7 +35,7 @@ const (
 	openAICodexUserAgentDBTimeout        = 5 * time.Second
 	// DefaultOpenAICodexUserAgent supplies the fixed outbound Codex identity used
 	// when no usable persisted override can be read or published.
-	DefaultOpenAICodexUserAgent     = "codex-tui/0.144.1 (Ubuntu 22.4.0; x86_64) xterm-256color (codex-tui; 0.144.1)"
+	DefaultOpenAICodexUserAgent     = clientmeta.CodexBrowserUserAgent
 	openAIAllowCodexPluginCacheTTL  = 60 * time.Second
 	openAIAllowCodexPluginErrorTTL  = 5 * time.Second
 	openAIAllowCodexPluginDBTimeout = 5 * time.Second

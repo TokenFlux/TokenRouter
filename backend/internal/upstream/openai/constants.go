@@ -18,13 +18,9 @@ import (
 // availability. Only explicitly registered versions share text, even when two
 // releases use the same variant name.
 
-// Connection probes choose a default before provider mapping. Quota probes
-// use a fixed model so connection-test overrides cannot redirect them.
-const (
-
-	// CodexUsageProbeModel identifies the OAuth quota header probe.
-	CodexUsageProbeModel = "codex-auto-review"
-)
+// CodexUsageProbeModel is specific to OAuth quota discovery. Connection tests
+// receive an explicit model and do not apply provider mappings here.
+const CodexUsageProbeModel = "codex-auto-review"
 
 // These prompts come from openai/codex rust-v0.177.4. The first three files
 // store codex-rs/core/gpt_{5_codex,5_1,5_2}_prompt.md. The remaining files

@@ -14,6 +14,7 @@ func TestIsSupportedCLIVersion(t *testing.T) {
 		version string // candidate CLI version
 		want    bool   // expected comparison value
 	}{
+		{"兼容下限", cliMinimumVersion, true},
 		{"内置基线本身", CLICurrentVersion, true},
 		{"高于基线的补丁位", "2.1.350", true},
 		{"高于基线的次版本", "2.2.0", true},
@@ -49,6 +50,7 @@ func TestResolveCLIVersion(t *testing.T) {
 		want string // expected comparison value
 	}{
 		{"未配置时用内置基线", "", CLICurrentVersion},
+		{"显式旧版仍可使用", cliMinimumVersion, cliMinimumVersion},
 		{"只有空白等同未配置", "   ", CLICurrentVersion},
 		{"合法覆盖生效", "2.1.350", "2.1.350"},
 		{"两侧空白被裁掉", "  2.1.350  ", "2.1.350"},

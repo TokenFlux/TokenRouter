@@ -22,15 +22,8 @@ import (
 // thirty-second timeout. Resolved-address validation applies to that ordinary
 // path when private hosts are disallowed.
 
-// Usage query defaults supply NewUsageClient's OAuth endpoint and the
-// User-Agent selected for queries with no nonempty fingerprint.UserAgent.
-const (
-	defaultClaudeUsageURL = "https://api.anthropic.com/api/oauth/usage"
-
-	// defaultUsageUserAgent supplies the query identity when a fingerprint omits
-	// UserAgent; this value is independent of the initialized CLI request defaults.
-	defaultUsageUserAgent = "claude-code/2.1.7"
-)
+// defaultClaudeUsageURL is the OAuth usage endpoint.
+const defaultClaudeUsageURL = "https://api.anthropic.com/api/oauth/usage"
 
 // UsageClient queries Claude OAuth usage through a selected HTTP transport.
 // UsageURL, AllowPrivateHosts, and DoTLS select its endpoint and transport;
@@ -99,7 +92,7 @@ func (s *UsageClient) FetchUsageWithOptions(ctx context.Context, opts *UsageFetc
 	// Use a nonempty provider UA for the usage query's HTTP identity, with
 	// the query-specific default selected when the fingerprint supplies no usable
 	// value.
-	userAgent := defaultUsageUserAgent
+	userAgent := "claude-code/" + CLIVersion()
 	if opts.Fingerprint != nil && opts.Fingerprint.UserAgent != "" {
 		userAgent = opts.Fingerprint.UserAgent
 	}

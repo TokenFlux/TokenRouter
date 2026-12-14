@@ -24,8 +24,7 @@ import (
 // suppressed until every selected endpoint succeeds. Chat owns its start event;
 // tests without Chat commit one start before the other endpoints run. Model
 // preparation applies one provider mapping to all three endpoints.
-// Messages and
-// Responses run through the native exchange shared with OpenCode probes, which
+// Messages and Responses share the OpenCode native exchange, which
 // sends stateless Kimi and DeepSeek Responses and attempts provider error
 // persistence after an authentication failure.
 

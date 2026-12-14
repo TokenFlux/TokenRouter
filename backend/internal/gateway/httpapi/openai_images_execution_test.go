@@ -1494,8 +1494,8 @@ func TestOpenAIGatewayServiceParseOpenAIImagesRequest_MultipartEditWithMaskAndNa
 }
 
 // TestOpenAIGatewayServiceParseOpenAIImagesRequest_PromptOnlyDefaultsRemainBasic
-// parses a generation prompt without explicit model or size. The default
-// image model is retained while the request requires basic capability.
+// parses a generation prompt without explicit model or size. Model selection
+// is deferred until the group is known and the request stays basic.
 func TestOpenAIGatewayServiceParseOpenAIImagesRequest_PromptOnlyDefaultsRemainBasic(t *testing.T) {
 	body := []byte(`{"prompt":"draw a cat"}`)
 

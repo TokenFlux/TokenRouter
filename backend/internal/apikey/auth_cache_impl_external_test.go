@@ -163,9 +163,10 @@ func TestAPIKeyAuthSnapshotGroupFastPolicyByKeyType(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			group := &routing.Group{
-				ID:               3,
-				OpenAIFastPolicy: "force_off",
-				ForceOpenAIFast:  true,
+				ID:                3,
+				DefaultImageModel: "image-override",
+				OpenAIFastPolicy:  "force_off",
+				ForceOpenAIFast:   true,
 			}
 			key := &apikey.APIKey{User: &identity.User{ID: 2}, Group: group}
 			if composite {
@@ -191,9 +192,11 @@ func TestAPIKeyAuthSnapshotGroupFastPolicyByKeyType(t *testing.T) {
 			if composite {
 				require.Zero(t, calls)
 				require.Equal(t, "force_off", restored.CompositeGroups[0].Group.OpenAIFastPolicy)
+				require.Equal(t, "image-override", restored.CompositeGroups[0].Group.DefaultImageModel)
 			} else {
 				require.Equal(t, 1, calls)
 				require.Equal(t, "force_ultrafast", restored.Group.OpenAIFastPolicy)
+				require.Equal(t, "image-override", restored.Group.DefaultImageModel)
 			}
 			require.Equal(t, "force_off", group.OpenAIFastPolicy)
 		})

@@ -149,7 +149,7 @@ Bedrock 先执行提供商模型映射，再解析区域。已登记的 Claude �
 
 校验与出站指纹同步规则：
 
-- 基线版本与跨信号一致性：内置 CLI 基线版本为 `2.1.333`（Stainless SDK `0.129.0`）。`User-Agent` 子形态与 `cc_entrypoint` 同时给出明确类别但不一致时判为伪造；`cc_entrypoint=unknown` 时由 `User-Agent` 决定形态。
+- 基线版本与跨信号一致性：生产默认 CLI 版本与手动覆盖最低兼容版本独立维护。OAuth 用量查询优先使用提供商指纹，缺失时跟随运行时 CLI 版本。`User-Agent` 子形态与 `cc_entrypoint` 同时给出明确类别但不一致时判为伪造；`cc_entrypoint=unknown` 时由 `User-Agent` 决定形态。
 - 缓存指纹格式净化：OAuth 提供商缓存指纹仅接受 `<product>/<major>.<minor>.<patch>`，拒绝本地构建后缀、超长值与主版本异常的哨兵值；历史非法缓存值在读取时修正并保留原 `ClientID`。
 - 无计费块系统提示词：客户端设 `CLAUDE_CODE_ATTRIBUTION_HEADER=0` 省略计费归因块时，校验器除匹配官方短提示词模板外，还识别多段官方系统提示词的固定首段前缀。
 - Auto mode 安全监视器：兼容旧版 `## HARD BLOCK` 标题布局与带 `<category>` 标签的 `**HARD BLOCK**` 布局，扫描全部文本 `system` 块校验固定前缀、最小长度与全套结构标记，允许前后附带独立会话上下文块。

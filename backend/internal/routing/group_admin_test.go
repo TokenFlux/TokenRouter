@@ -619,3 +619,23 @@ func TestPersistentGroupDefaults(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, group.OpenAIPersistentDisabled)
 }
+
+// TestDefaultImageModelInheritance distinguishes omission, an explicit
+// selection and clearing, without persisting the release default in a group.
+func TestDefaultImageModelInheritance(t *testing.T) {
+	_, svc, _ := newGroupCopyCharacterization(t)
+	group, err := svc.CreateGroup(t.Context(), &CreateGroupInput{Name: "images", RateMultiplier: 1, SortOrder: new(0)})
+	require.NoError(t, err)
+	require.Empty(t, group.DefaultImageModel)
+	require.Equal(t, DefaultImageModel, group.EffectiveImageModel())
+	for _, tc := range []struct {
+		model *string
+		want  string
+	}{{new("  via/image  "), "via/image"}, {nil, "via/image"}, {new(""), DefaultImageModel}} {
+		group, err = svc.UpdateGroup(t.Context(), 1701, &UpdateGroupInput{DefaultImageModel: tc.model})
+		require.NoError(t, err)
+		require.Equal(t, tc.want, group.EffectiveImageModel())
+	}
+	_, err = svc.UpdateGroup(t.Context(), 1701, &UpdateGroupInput{DefaultImageModel: new("image-*")})
+	require.Error(t, err)
+}

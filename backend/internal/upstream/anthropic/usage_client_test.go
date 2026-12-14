@@ -34,6 +34,7 @@ type ClaudeUsageServiceSuite struct {
 // usageRequestCapture holds credential Headers observed by the usage test
 // server.
 type usageRequestCapture struct {
+	agent         string // Outbound versioned usage identity.
 	authorization string // observed bearer Header
 	anthropicBeta string // observed OAuth beta
 }
@@ -55,6 +56,7 @@ func (s *ClaudeUsageServiceSuite) TestFetchUsage_Success() {
 	var captured usageRequestCapture
 
 	s.srv = newLocalTestServer(s.T(), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		captured.agent = r.UserAgent()
 		captured.authorization = r.Header.Get("Authorization")
 		captured.anthropicBeta = r.Header.Get("anthropic-beta")
 
@@ -80,6 +82,7 @@ func (s *ClaudeUsageServiceSuite) TestFetchUsage_Success() {
 	require.Equal(s.T(), 34.0, resp.SevenDay.Utilization, "SevenDay utilization mismatch")
 	require.Equal(s.T(), 56.0, resp.SevenDaySonnet.Utilization, "SevenDaySonnet utilization mismatch")
 
+	require.Equal(s.T(), "claude-code/"+CLIVersion(), captured.agent)
 	require.Equal(s.T(), "Bearer at", captured.authorization, "Authorization header mismatch")
 	require.Equal(s.T(), "oauth-2025-04-20", captured.anthropicBeta, "anthropic-beta header mismatch")
 }

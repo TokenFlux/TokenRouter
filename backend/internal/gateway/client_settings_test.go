@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
 	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
@@ -122,4 +123,11 @@ func TestSettingService_MigrateGrokDefaultTextModel(t *testing.T) {
 		require.NoError(t, svc.MigrateGrokDefaultTextModel(context.Background()))
 		require.Empty(t, repo.sets)
 	})
+}
+
+// TestCodexFallbackIdentitiesStayPaired prevents version drift in browser and
+// native fallbacks without tying production pins to a CLI test package.
+func TestCodexFallbackIdentitiesStayPaired(t *testing.T) {
+	require.Equal(t, clientmeta.CodexCLIUserAgent+" ("+clientmeta.CodexDefaultOriginator+"; "+clientmeta.CodexCLIVersion+")", DefaultOpenAICodexUserAgent)
+	require.Contains(t, clientmeta.CodexCLIUserAgent, clientmeta.CodexDefaultOriginator+"/"+clientmeta.CodexCLIVersion)
 }

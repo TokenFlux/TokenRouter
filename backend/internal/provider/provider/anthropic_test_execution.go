@@ -63,8 +63,7 @@ type AnthropicProviderTest struct {
 }
 
 // Execute selects the provider's Anthropic transport and emits probe events for
-// the selected model. API-key
-// records apply one provider mapping before request preparation.
+// the selected model. API-key records apply one provider mapping before request preparation.
 //
 // Bedrock and service-account records delegate to their dedicated request
 // paths. Ordinary OAuth reads the stored access token, while API keys use a

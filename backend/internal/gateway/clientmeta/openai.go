@@ -33,6 +33,11 @@ const (
 
 	// CodexDefaultOriginator is the default Codex TUI identity.
 	CodexDefaultOriginator = "codex-tui"
+
+	// CodexCLIVersion is the production fallback, independent of clientlab.
+	CodexCLIVersion       = "0.177.4"
+	CodexCLIUserAgent     = CodexDefaultOriginator + "/" + CodexCLIVersion + " (Ubuntu 22.4.0; x86_64) xterm-256color"
+	CodexBrowserUserAgent = CodexCLIUserAgent + " (" + CodexDefaultOriginator + "; " + CodexCLIVersion + ")"
 )
 
 // Codex recognition tables distinguish embedded compatibility markers from

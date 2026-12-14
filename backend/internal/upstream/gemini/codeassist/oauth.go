@@ -64,7 +64,8 @@ const (
 
 	// GeminiCLIUserAgent supplies the client identity sent with Code Assist and
 	// Resource Manager requests and wrapped internal generation requests.
-	GeminiCLIUserAgent = "GeminiCLI/0.63.0 (linux; x64)"
+	GeminiCLIVersion   = "0.73.0"
+	GeminiCLIUserAgent = "GeminiCLI/" + GeminiCLIVersion + " (linux; x64)"
 )
 
 // OAuthConfig carries the client credential pair and requested authorization
