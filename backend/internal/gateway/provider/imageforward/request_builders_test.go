@@ -228,4 +228,21 @@ func TestResolveOpenAIWireSizePrefersMediaCapabilities(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.Equal(t, "3840x2160", gjson.GetBytes(body, "size").String())
+
+	// Legacy DALL-E reference_model aliases with empty OutputFormats and false
+	// OutputCompression emit response_format="b64_json" instead of output_format.
+	legacyBody, _, err := BuildOpenAIRequest(
+		creative.CreativeRun{Operation: creative.CreativeOperationGenerate, ImageSize: "1024x1024"},
+		creative.CreativeRunPayload{Prompt: "vintage poster", Style: "vivid"},
+		"custom-dalle3-alias",
+		&modelcatalog.MediaCapabilities{
+			ImageSizeMode:     &presetMode,
+			ImageSizes:        []string{"1024x1024", "1792x1024", "1024x1792"},
+			OutputFormats:     []string{},
+			OutputCompression: new(false),
+		},
+	)
+	require.NoError(t, err)
+	require.Equal(t, "b64_json", gjson.GetBytes(legacyBody, "response_format").String())
+	require.False(t, gjson.GetBytes(legacyBody, "output_format").Exists())
 }

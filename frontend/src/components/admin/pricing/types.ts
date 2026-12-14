@@ -330,8 +330,19 @@ function hasConfiguredPrice(val: number | string | null | undefined): boolean {
   return val !== null && val !== undefined && val !== ''
 }
 
+// CatalogPricingDefaults summarizes catalog cache-write and max-effort defaults used for editor
+// mode selection and placeholder hints before explicit card amounts are entered.
+export interface CatalogPricingDefaults {
+  cache_write_price?: number | null // uniform catalog cache-write rate
+  cache_write_5m_price?: number | null // five-minute catalog cache-write rate
+  cache_write_1h_price?: number | null // hourly catalog cache-write rate
+  cache_write_30m_price?: number | null // thirty-minute catalog cache-write rate
+  cache_write_12h_price?: number | null // twelve-hour catalog cache-write rate
+  max_reasoning_effort_multiplier?: number | null // catalog max-effort billing multiplier
+}
+
 // resolveCacheWritePricingMode selects the initial cache-write UI mode from configured card
-// amounts, falling back to model or platform naming when no cache-write field is populated.
+// amounts, consulting resolved catalog defaults before falling back to platform or model naming.
 export function resolveCacheWritePricingMode(
   source: {
     cache_write_price?: number | string | null // uniform write amount
@@ -342,6 +353,7 @@ export function resolveCacheWritePricingMode(
     models?: string[] // optional model patterns
   },
   platform?: string,
+  catalogDefaults?: CatalogPricingDefaults | null,
 ): CacheWritePricingMode {
   if (
     hasConfiguredPrice(source.cache_write_30m_price) ||
@@ -358,10 +370,28 @@ export function resolveCacheWritePricingMode(
   if (hasConfiguredPrice(source.cache_write_price)) {
     return 'uniform'
   }
+  if (catalogDefaults) {
+    if (
+      hasConfiguredPrice(catalogDefaults.cache_write_30m_price) ||
+      hasConfiguredPrice(catalogDefaults.cache_write_12h_price)
+    ) {
+      return '30m_12h'
+    }
+    if (
+      hasConfiguredPrice(catalogDefaults.cache_write_5m_price) ||
+      hasConfiguredPrice(catalogDefaults.cache_write_1h_price)
+    ) {
+      return '5m_1h'
+    }
+    if (hasConfiguredPrice(catalogDefaults.cache_write_price)) {
+      return 'uniform'
+    }
+  }
   const normalizedPlatform = (platform || '').trim().toLowerCase()
   if (normalizedPlatform === 'openai') return '30m_12h'
   if (normalizedPlatform === 'anthropic' || normalizedPlatform === 'kimi') return '5m_1h'
-  const firstModel = (source.models?.[0] || '').trim().toLowerCase()
+  const rawFirstModel = (source.models?.[0] || '').trim().toLowerCase()
+  const firstModel = rawFirstModel.slice(rawFirstModel.lastIndexOf('/') + 1)
   if (/^(gpt-|chatgpt-|o1|o3|o4|codex)/.test(firstModel)) return '30m_12h'
   if (/^(claude-|fable-|kimi)/.test(firstModel)) return '5m_1h'
   return 'uniform'

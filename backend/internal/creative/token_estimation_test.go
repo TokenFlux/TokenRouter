@@ -165,3 +165,20 @@ func TestDeliveredTokenFallback(t *testing.T) {
 	payload.ImageSize = "auto"
 	require.Equal(t, 2*3*1449, rule.estimateDelivered(payload, outputs).ImageOutputTokens)
 }
+
+// TestTokenEstimationForPrefersResolvedReferenceModel checks that custom public
+// and upstream image aliases inherit the exact estimation family of their
+// configured reference_model instead of falling back to the generic preset.
+func TestTokenEstimationForPrefersResolvedReferenceModel(t *testing.T) {
+	geminiRef := tokenEstimationFor("google/gemini-3.1-flash-image", "relay-upstream-v1", "studio-pro-draw")
+	require.NotNil(t, geminiRef)
+	require.Equal(t, "tier", geminiRef.Algorithm)
+	require.Equal(t, 2520, geminiRef.Tiers["4K"])
+
+	gpt26Ref := tokenEstimationFor("gpt-image-2.6", "relay-upstream-v1", "studio-pro-draw")
+	require.NotNil(t, gpt26Ref)
+	require.Equal(t, "grid", gpt26Ref.Algorithm)
+	require.Equal(t, 4.2, gpt26Ref.Multipliers["low"])
+
+	require.Nil(t, tokenEstimationFor("xai/grok-imagine-image-2.0", "relay-upstream-v1", "studio-pro-draw"))
+}

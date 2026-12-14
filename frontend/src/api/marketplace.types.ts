@@ -126,6 +126,7 @@ export interface MarketplaceModel {
   // Protocol attributes reuse those resolved routes for each client protocol.
   protocol_attributes?: Partial<Record<ProtocolID, ModelAttributePresentation>> // Capabilities by client protocol.
   id: string // Record string identifier.
+  author?: string // Optional verified canonical model author identifier.
   display_name: string // Human-readable display name.
   pricing: MarketplaceModelPricing // Public model prices.
   // input_modalities and output_modalities come from pricing metadata. When either

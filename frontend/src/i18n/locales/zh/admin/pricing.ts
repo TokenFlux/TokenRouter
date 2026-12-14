@@ -559,6 +559,7 @@ export default {
       fastMultiplier: 'Fast / Priority 倍率',
       ultrafastMultiplier: 'Ultrafast 倍率',
       maxReasoningEffortMultiplier: 'Max 推理倍率',
+      defaultMaxReasoningMultiplier: '默认 {multiplier}',
       fable51DefaultMaxReasoningMultiplier: '默认 3',
       multiplierPlaceholder: '沿用默认',
       inputMultiplier: '输入倍率',

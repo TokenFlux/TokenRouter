@@ -58,20 +58,27 @@ type CreativeTokenEstimateInput struct {
 }
 
 // tokenEstimationFor chooses the parameters shared by discovery, admission and
-// missing-usage settlement. A provider may expose a public alias or map a known
-// model onto a private deployment name. Prefer a recognized upstream family,
-// then try the public name before assigning the generic preset for custom models.
+// missing-usage settlement. Candidates are inspected in preference order (such
+// as resolved reference_model, upstream model, and requested public alias) so
+// the first recognized image family supplies the quote before opaque custom
+// models fall back to the generic preset.
 //
 // Grok Imagine has no supported token benchmark. A nil result lets the caller
 // reject that price card without affecting fixed image or request prices.
-func tokenEstimationFor(upstream, requested string) *CreativeTokenEstimation {
-	model := normalizedImageFamily(upstream)
-	if !strings.HasPrefix(model, "gpt-image-") && !strings.HasPrefix(model, "chatgpt-image") &&
-		!strings.HasPrefix(model, "gemini-") && !strings.Contains(model, "nano-banana") &&
-		!strings.HasPrefix(model, "grok-imagine") {
-		// Opaque deployment identifiers do not convey image economics. A known
-		// public model can still supply the correct family for this route.
-		model = normalizedImageFamily(requested)
+func tokenEstimationFor(candidates ...string) *CreativeTokenEstimation {
+	model := ""
+	for _, candidate := range candidates {
+		normalized := normalizedImageFamily(candidate)
+		if normalized == "" {
+			continue
+		}
+		if model == "" {
+			model = normalized
+		}
+		if isRecognizedImageEstimationFamily(normalized) {
+			model = normalized
+			break
+		}
 	}
 	if strings.HasPrefix(model, "grok-imagine") {
 		return nil
@@ -145,6 +152,16 @@ func normalizedImageFamily(name string) string {
 		}
 	}
 	return name
+}
+
+// isRecognizedImageEstimationFamily reports whether a normalized bare model ID
+// matches a built-in OpenAI, Gemini, Nano Banana, or Grok Imagine estimation family.
+func isRecognizedImageEstimationFamily(model string) bool {
+	return strings.HasPrefix(model, "gpt-image-") ||
+		strings.HasPrefix(model, "chatgpt-image") ||
+		strings.HasPrefix(model, "gemini-") ||
+		strings.Contains(model, "nano-banana") ||
+		strings.HasPrefix(model, "grok-imagine")
 }
 
 // Estimate returns the uncached multimodal buckets for a single request.

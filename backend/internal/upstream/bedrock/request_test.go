@@ -8,6 +8,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	claude "github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
+	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 )
 
 // TestPrepareBedrockRequestBody_BasicFields supplies model and streaming
@@ -1122,4 +1123,30 @@ func TestBuildBedrockURL(t *testing.T) {
 		url := BuildBedrockURL("us-east-1", "us.anthropic.claude-sonnet-4-6", true)
 		assert.Equal(t, "https://bedrock-runtime.us-east-1.amazonaws.com/model/us.anthropic.claude-sonnet-4-6/invoke-with-response-stream", url)
 	})
+}
+
+// TestBedrockHelpersHonorResolvedExecutionRulesAndFable52 verifies that Fable
+// 5.2, in. regional prefixes, and explicit ExecutionRules overrides control
+// cache TTL, tool search, and adaptive Fable budget stripping consistently.
+func TestBedrockHelpersHonorResolvedExecutionRulesAndFable52(t *testing.T) {
+	assert.True(t, IsBedrockClaude45OrNewer("us.anthropic.claude-fable-5-2"))
+	assert.True(t, IsBedrockClaude45OrNewer("in.anthropic.claude-opus-5"))
+	assert.True(t, IsBedrockFable5("us.anthropic.claude-fable-5-2"))
+	assert.False(t, BedrockModelSupportsToolSearch("us.anthropic.claude-fable-5-2"))
+
+	override := modelrules.ExecutionRules{
+		ThinkingMode: "adaptive",
+		CacheTTL:     []string{"5m", "1h"},
+		ToolSearch:   new(false),
+	}
+	assert.True(t, IsBedrockClaude45OrNewer("us.anthropic.claude-fable-future", override))
+	assert.True(t, IsBedrockFable5("us.anthropic.claude-fable-future", override))
+
+	sanitized := SanitizeBedrockThinking(
+		[]byte(`{"thinking":{"type":"adaptive","budget_tokens":4096}}`),
+		"us.anthropic.claude-fable-future",
+		override,
+	)
+	assert.Equal(t, "adaptive", gjson.GetBytes(sanitized, "thinking.type").String())
+	assert.False(t, gjson.GetBytes(sanitized, "thinking.budget_tokens").Exists())
 }

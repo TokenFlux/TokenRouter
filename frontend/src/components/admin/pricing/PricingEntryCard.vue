@@ -606,7 +606,7 @@ import ModelTagInput from './ModelTagInput.vue'
 import TimePricingSection from './TimePricingSection.vue'
 import type { PricingFormEntry, IntervalFormEntry, CacheWritePricingMode } from './types'
 import { perTokenToMTok, getPlatformTagClass, resolveCacheWritePricingMode } from './types'
-import type { BillingMode } from '@/api/admin/pricing'
+import type { BillingMode, ModelDefaultPricing } from '@/api/admin/pricing'
 import pricingAPI from '@/api/admin/pricing'
 
 // PricingEntryCard.vue edits one model pricing entry and its optional intervals and schedules.
@@ -682,13 +682,64 @@ const imageInputPricePlaceholder = computed(() =>
   t('admin.pricing.form.imageInputPricePlaceholder', '留空使用文本输入价格，填 0 免费'),
 )
 
-// maxReasoningEffortMultiplierPlaceholder selects the Fable 5.1 default hint when any model
-// pattern matches that configured family expression.
-const maxReasoningEffortMultiplierPlaceholder = computed(() =>
-  props.entry.models.some((model) => /fable(?:-5-1|-5\.1|5\.1|51)(?!\d)/i.test(model))
-    ? t('admin.pricing.form.fable51DefaultMaxReasoningMultiplier', '默认 3')
-    : t('admin.pricing.form.multiplierPlaceholder', '沿用默认'),
-)
+// catalogDefaults, loadedCatalogModel, and catalogRequestSeq track lazy catalog default
+// lookups for the expanded card's primary concrete model so cache-write tabs and max-effort
+// multiplier placeholders reflect backend catalog data without querying collapsed rows.
+const catalogDefaults = ref<ModelDefaultPricing | null>(null)
+const loadedCatalogModel = ref('')
+let catalogRequestSeq = 0
+
+// primaryCatalogModel selects the first concrete non-wildcard model tag on custom token cards.
+const primaryCatalogModel = computed(() => {
+  if (props.entry.reference_mode || props.entry.billing_mode !== 'token') return ''
+  for (const raw of props.entry.models) {
+    const trimmed = raw.trim()
+    if (trimmed && !trimmed.includes('*') && !trimmed.includes('?')) {
+      return trimmed
+    }
+  }
+  return ''
+})
+
+// fetchCatalogDefaults queries backend model defaults once for model, guarding against out-of-order
+// completions when the administrator edits model tags rapidly and swallowing lookup errors so
+// manual price entry stays unblocked.
+async function fetchCatalogDefaults(model: string): Promise<ModelDefaultPricing | null> {
+  const trimmed = model.trim()
+  if (!trimmed || trimmed.includes('*') || trimmed.includes('?')) return null
+  const seq = ++catalogRequestSeq
+  loadedCatalogModel.value = trimmed
+  try {
+    const result = await Promise.resolve(pricingAPI.getModelDefaultPricing(trimmed))
+    if (seq !== catalogRequestSeq) {
+      return result && result.found ? result : null
+    }
+    const foundResult = result && result.found ? result : null
+    catalogDefaults.value = foundResult
+    return foundResult
+  } catch {
+    if (seq === catalogRequestSeq) {
+      catalogDefaults.value = null
+    }
+    return null
+  }
+}
+
+// maxReasoningEffortMultiplierPlaceholder displays the catalog default max-effort multiplier
+// when the model declares one in backend defaults, falling back to the generic inherit hint.
+const maxReasoningEffortMultiplierPlaceholder = computed(() => {
+  const defaultMultiplier = catalogDefaults.value?.max_reasoning_effort_multiplier
+  if (
+    typeof defaultMultiplier === 'number' &&
+    Number.isFinite(defaultMultiplier) &&
+    defaultMultiplier > 0
+  ) {
+    return t('admin.pricing.form.defaultMaxReasoningMultiplier', {
+      multiplier: defaultMultiplier,
+    })
+  }
+  return t('admin.pricing.form.multiplierPlaceholder', '沿用默认')
+})
 
 // effectiveFastMultiplier prefers the current Fast field, while preservingLegacyFreeFast marks
 // a legacy zero that remains visible until edited.
@@ -719,6 +770,22 @@ const effectiveCacheWrite5mPrice = computed(
 )
 
 watch(
+  [() => collapsed.value, primaryCatalogModel],
+  ([isCollapsed, model]) => {
+    if (!model) {
+      catalogRequestSeq++
+      loadedCatalogModel.value = ''
+      catalogDefaults.value = null
+      return
+    }
+    if (!isCollapsed && loadedCatalogModel.value !== model) {
+      void fetchCatalogDefaults(model)
+    }
+  },
+  { immediate: true },
+)
+
+watch(
   () => [
     props.entry.cache_write_price,
     props.entry.cache_write_5m_price,
@@ -727,6 +794,7 @@ watch(
     props.entry.cache_write_12h_price,
     props.entry.models,
     props.platform,
+    catalogDefaults.value,
   ],
   () => {
     const explicitMode: CacheWritePricingMode | null =
@@ -745,7 +813,11 @@ watch(
       return
     }
     if (!manualCacheWriteMode.value) {
-      cacheWriteMode.value = resolveCacheWritePricingMode(props.entry, props.platform)
+      cacheWriteMode.value = resolveCacheWritePricingMode(
+        props.entry,
+        props.platform,
+        catalogDefaults.value,
+      )
     }
   },
 )
@@ -943,12 +1015,12 @@ function removeInterval(idx: number) {
   emit('update', { ...props.entry, intervals })
 }
 
-// onModelsUpdate publishes model tags and optionally fills their first added model's default
-// token prices. Existing values in the eight inspected token-price fields suppress lookup, and a
-// missing quote leaves the current entry available for manual editing. Quote amounts are
-// converted to the form's million-token units.
+// onModelsUpdate publishes model tags, refreshes catalog default hints for the first newly added
+// concrete model, and fills initial token prices when all eight inspected token-price fields are
+// still empty. A missing quote leaves the current entry available for manual editing, and filled
+// quote amounts are converted to the form's million-token units.
 //
-// The request is not canceled or checked against a later model edit. Its successful response
+// Out-of-order hint updates are guarded by fetchCatalogDefaults, while a successful initial fill
 // merges with the current entry and restores the model array passed to this invocation; lookup
 // failures are consumed.
 async function onModelsUpdate(newModels: string[]) {
@@ -972,42 +1044,35 @@ async function onModelsUpdate(newModels: string[]) {
     e.cache_write_30m_price != null ||
     e.cache_write_12h_price != null ||
     e.cache_read_price != null
-  if (hasPrice) return
-
-  // Use the first newly added model as the catalog reference for the initial token price
-  // values.
-  try {
-    const result = await pricingAPI.getModelDefaultPricing(addedModels[0])
-    if (result.found && !props.entry.reference_mode) {
-      const has30m12h = result.cache_write_30m_price != null || result.cache_write_12h_price != null
-      const has5m1h =
-        !has30m12h && (result.cache_write_5m_price != null || result.cache_write_1h_price != null)
-      manualCacheWriteMode.value = false
-      cacheWriteMode.value = has30m12h ? '30m_12h' : has5m1h ? '5m_1h' : 'uniform'
-      emit('update', {
-        ...props.entry,
-        models: newModels,
-        input_price: perTokenToMTok(result.input_price ?? null),
-        output_price: perTokenToMTok(result.output_price ?? null),
-        cache_write_price:
-          !has30m12h && !has5m1h ? perTokenToMTok(result.cache_write_price ?? null) : null,
-        cache_write_5m_price: has5m1h
-          ? perTokenToMTok(result.cache_write_5m_price ?? result.cache_write_price ?? null)
-          : null,
-        cache_write_1h_price: has5m1h ? perTokenToMTok(result.cache_write_1h_price ?? null) : null,
-        cache_write_30m_price: has30m12h
-          ? perTokenToMTok(result.cache_write_30m_price ?? null)
-          : null,
-        cache_write_12h_price: has30m12h
-          ? perTokenToMTok(result.cache_write_12h_price ?? null)
-          : null,
-        cache_read_price: perTokenToMTok(result.cache_read_price ?? null),
-        image_output_price: perTokenToMTok(result.image_output_price ?? null),
-      })
-    }
-  } catch {
-    // Catalog lookup is optional; keeping the draft after failure lets administrators continue
-    // entering the model and prices manually.
+  // Use the first newly added model as the catalog reference for both default hints and initial
+  // token price values when none of the eight token fields has been populated yet.
+  const result = await fetchCatalogDefaults(addedModels[0])
+  if (result && !hasPrice && !props.entry.reference_mode) {
+    const has30m12h = result.cache_write_30m_price != null || result.cache_write_12h_price != null
+    const has5m1h =
+      !has30m12h && (result.cache_write_5m_price != null || result.cache_write_1h_price != null)
+    manualCacheWriteMode.value = false
+    cacheWriteMode.value = has30m12h ? '30m_12h' : has5m1h ? '5m_1h' : 'uniform'
+    emit('update', {
+      ...props.entry,
+      models: newModels,
+      input_price: perTokenToMTok(result.input_price ?? null),
+      output_price: perTokenToMTok(result.output_price ?? null),
+      cache_write_price:
+        !has30m12h && !has5m1h ? perTokenToMTok(result.cache_write_price ?? null) : null,
+      cache_write_5m_price: has5m1h
+        ? perTokenToMTok(result.cache_write_5m_price ?? result.cache_write_price ?? null)
+        : null,
+      cache_write_1h_price: has5m1h ? perTokenToMTok(result.cache_write_1h_price ?? null) : null,
+      cache_write_30m_price: has30m12h
+        ? perTokenToMTok(result.cache_write_30m_price ?? null)
+        : null,
+      cache_write_12h_price: has30m12h
+        ? perTokenToMTok(result.cache_write_12h_price ?? null)
+        : null,
+      cache_read_price: perTokenToMTok(result.cache_read_price ?? null),
+      image_output_price: perTokenToMTok(result.image_output_price ?? null),
+    })
   }
 }
 </script>

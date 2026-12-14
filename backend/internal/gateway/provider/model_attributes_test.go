@@ -2537,3 +2537,30 @@ func TestConversionDialect_CrossProtocolMessagesThinkingRealCatalogModels(t *tes
 		}
 	}
 }
+
+// TestConversionDialectOpenAIRelayReplaySchemeUsesCanonicalAuthor checks that
+// custom OpenAI API-key relays strip OpenAI continuity envelopes when resolved
+// catalog or reference authorship belongs to another vendor while preserving
+// OpenAI continuity for verified OpenAI references and opaque custom names.
+func TestConversionDialectOpenAIRelayReplaySchemeUsesCanonicalAuthor(t *testing.T) {
+	view := testkit.OfflineView()
+	relayTarget := modelrules.Target{
+		Platform:         "openai",
+		ProviderType:     "apikey",
+		BaseURL:          "https://relay.example/v1",
+		Model:            "custom-relay-model",
+		UpstreamProtocol: "openai_responses",
+	}
+
+	claudeRef := view.ResolveReference(relayTarget, "claude-opus-4-7", modelcatalog.Attributes{})
+	require.Empty(t, ConversionDialect(context.Background(), nil, claudeRef, protocol.ProtocolOpenAIResponses).ReplayScheme)
+
+	qwenRef := view.ResolveReference(relayTarget, "alibaba/qwen4-max", modelcatalog.Attributes{})
+	require.Empty(t, ConversionDialect(context.Background(), nil, qwenRef, protocol.ProtocolOpenAIResponses).ReplayScheme)
+
+	gptRef := view.ResolveReference(relayTarget, "gpt-5.4", modelcatalog.Attributes{})
+	require.Equal(t, ir.SchemeOpenAI, ConversionDialect(context.Background(), nil, gptRef, protocol.ProtocolOpenAIResponses).ReplayScheme)
+
+	opaque := view.Resolve(relayTarget, modelcatalog.Attributes{})
+	require.Equal(t, ir.SchemeOpenAI, ConversionDialect(context.Background(), nil, opaque, protocol.ProtocolOpenAIResponses).ReplayScheme)
+}

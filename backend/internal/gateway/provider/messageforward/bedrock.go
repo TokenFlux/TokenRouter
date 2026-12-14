@@ -85,8 +85,9 @@ func (r *Runtime) bedrock(
 	// sanitization so Claude 4.5+ routes retain 1h while older non-TTL Bedrock
 	// models strip unsupported TTL fields.
 	body = gatewayprovider.ApplyAnthropicCachePolicy(ctx, provider, body, gatewayprovider.AnthropicCachePolicyOptions{
-		Origin: gatewayprovider.AnthropicCacheOriginNative,
-		Models: []string{mappedModel, reqModel},
+		Origin:     gatewayprovider.AnthropicCacheOriginNative,
+		Models:     []string{mappedModel, reqModel},
+		Resolution: &attributes,
 	})
 	if mappedModel != reqModel {
 		logging.LegacyPrintf("service.gateway", "[Bedrock] Model mapping: %s -> %s (provider: %s)", reqModel, mappedModel, provider.Record.Name)
@@ -312,15 +313,41 @@ func (r *Runtime) PrepareBedrockCompatibility(ctx context.Context, headers http.
 	if err != nil || policy == nil || !policy.IsBedrockCCCompatEnabled(target.Record.Platform) {
 		return body
 	}
+	resolvedModel := model
+	if target != nil {
+		modelPolicy := gatewayprovider.ExecutionModelPolicy(target).WithContext(ctx)
+		if target.View().IsBedrock() {
+			if mapped, ok := modelPolicy.Bedrock(model); ok && mapped != "" {
+				resolvedModel = mapped
+			}
+		} else if mapped := modelPolicy.UpstreamModel(ctx, model); mapped != "" {
+			resolvedModel = mapped
+		}
+	}
+	var rules []modelrules.ExecutionRules
+	session := routing.ModelAttributesFromContext(ctx)
+	if session == nil && r.dependencies.Attributes != nil {
+		session = r.dependencies.Attributes.NewSession()
+	}
+	if session != nil {
+		if resolved, resolveErr := session.Resolve(ctx, *groupID, modelrules.Target{
+			Platform:         "anthropic",
+			ProviderType:     "bedrock",
+			Model:            resolvedModel,
+			UpstreamProtocol: "anthropic_messages",
+		}); resolveErr == nil {
+			rules = []modelrules.ExecutionRules{resolved.Rules}
+		}
+	}
 	// Apply the group compatibility body sequence before recomputing its
 	// beta header so fields, thinking blocks, and tool identities use the
 	// Bedrock representation together.
 	body = bedrock.SanitizeBedrockCCFields(body)
-	body = bedrock.SanitizeBedrockThinking(body, model)
+	body = bedrock.SanitizeBedrockThinking(body, resolvedModel, rules...)
 	body = bedrock.SanitizeBedrockToolUseIDs(body)
-	body = bedrock.SanitizeBedrockCCBetaTokens(body, model)
+	body = bedrock.SanitizeBedrockCCBetaTokens(body, resolvedModel, rules...)
 	if beta := headers.Get("anthropic-beta"); beta != "" {
-		filtered := bedrock.ResolveBedrockBetaTokens(beta, body, model)
+		filtered := bedrock.ResolveBedrockBetaTokens(beta, body, resolvedModel, rules...)
 		// Preserve blocked group beta tokens so downstream bedrockBetaTokens
 		// still rejects client requests that explicitly asked for them.
 		groupSettings := gatewayprovider.GroupAnthropicSettings(ctx)

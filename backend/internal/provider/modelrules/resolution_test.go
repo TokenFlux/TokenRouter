@@ -641,3 +641,148 @@ func TestAntigravityResourcePathNormalization(t *testing.T) {
 	}, modelcatalog.Attributes{})
 	require.Equal(t, AntigravityNonClaudeOutputLimit, *gemini.Attributes.OutputLimit)
 }
+
+// TestViewResolvesSupplementedMediaTopPBedrockCatalogAndReferenceAuthors
+// verifies catalog-projected top_p sources, Bedrock 4.0 versus 4.5+ explicit
+// cache TTL rules, supplemented media lookups across platforms, and author-level
+// encoding inheritance for profile reference models.
+func TestViewResolvesSupplementedMediaTopPBedrockCatalogAndReferenceAuthors(t *testing.T) {
+	body, err := modelcatalog.Offline()
+	require.NoError(t, err)
+	catalog, err := modelcatalog.ParseV2(body)
+	require.NoError(t, err)
+	var supplements map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(modelcatalog.Supplements(), &supplements))
+	for model, raw := range supplements {
+		if model == "_billing_defaults" {
+			continue
+		}
+		require.NoError(t, catalog.ApplyAttributeSupplement(model, raw))
+	}
+	for model, raw := range supplements {
+		if model == "_billing_defaults" {
+			continue
+		}
+		for _, alias := range catalog.FirstPartyAliases(model) {
+			require.NoError(t, catalog.ApplyAttributeSupplement(alias, raw))
+		}
+	}
+	view := NewView(catalog.Publication())
+
+	// Catalog top_p declarations retain models.dev provenance instead of being
+	// overwritten by platform patches, while temperature=false models preserve
+	// catalog top_p=false directly.
+	gpt55 := view.Resolve(Target{Platform: "openai", ProviderType: "apikey", Model: "gpt-5.5"}, modelcatalog.Attributes{})
+	require.Equal(t, new(true), gpt55.Attributes.TopP)
+	require.Equal(t, "models.dev", gpt55.Sources["top_p"])
+	require.Equal(t, "openai", gpt55.CanonicalAuthor)
+
+	dsPro := view.Resolve(Target{Platform: "deepseek", ProviderType: "apikey", Model: "deepseek-v4-pro"}, modelcatalog.Attributes{})
+	require.Equal(t, new(true), dsPro.Attributes.TopP)
+	require.Equal(t, "models.dev", dsPro.Sources["top_p"])
+	require.Equal(t, "deepseek", dsPro.CanonicalAuthor)
+
+	gpt6 := view.Resolve(Target{Platform: "openai", ProviderType: "apikey", Model: "gpt-6-astra"}, modelcatalog.Attributes{})
+	require.Equal(t, new(false), gpt6.Attributes.TopP)
+	require.Equal(t, "models.dev", gpt6.Sources["top_p"])
+
+	// Bedrock catalog derivation activates explicit 1h CacheTTL on 4.5+ entries
+	// (including claude-fable-5-2 and in.anthropic.*), while keeping pre-4.5
+	// 5m-only entries free of explicit wire ttl labels.
+	fable52 := view.Resolve(Target{Platform: "anthropic", ProviderType: "bedrock", Model: "us.anthropic.claude-fable-5-2"}, modelcatalog.Attributes{})
+	require.Equal(t, "adaptive", fable52.Rules.ThinkingMode)
+	require.Equal(t, []string{"5m", "1h"}, fable52.Rules.CacheTTL)
+	require.Equal(t, new(false), fable52.Rules.ToolSearch)
+	require.Equal(t, "anthropic", fable52.CanonicalAuthor)
+
+	indiaOpus := view.Resolve(Target{Platform: "anthropic", ProviderType: "bedrock", Model: "in.anthropic.claude-opus-5"}, modelcatalog.Attributes{})
+	require.Equal(t, "adaptive", indiaOpus.Rules.ThinkingMode)
+	require.Equal(t, []string{"5m", "1h"}, indiaOpus.Rules.CacheTTL)
+	require.Equal(t, new(true), indiaOpus.Rules.ToolSearch)
+
+	pre45 := view.Resolve(Target{Platform: "anthropic", ProviderType: "bedrock", Model: "us.anthropic.claude-sonnet-4-20250514-v1:0"}, modelcatalog.Attributes{})
+	require.Equal(t, "budget", pre45.Rules.ThinkingMode)
+	require.Empty(t, pre45.Rules.CacheTTL)
+	require.Nil(t, pre45.Rules.ToolSearch)
+
+	// Custom relay aliases referencing public author models inherit CanonicalAuthor
+	// and author-specific encoding rules across bare and qualified references.
+	claudeRelay := view.ResolveReference(
+		Target{Platform: "anthropic", ProviderType: "apikey", BaseURL: "https://relay.example", Model: "relay-opus", UpstreamProtocol: "anthropic_messages"},
+		"anthropic/claude-opus-4-7",
+		modelcatalog.Attributes{},
+	)
+	require.Equal(t, "anthropic", claudeRelay.CanonicalAuthor)
+	require.Equal(t, "anthropic", claudeRelay.Rules.SignatureMode)
+	require.Equal(t, "adaptive", claudeRelay.Rules.ThinkingMode)
+
+	dsRelay := view.ResolveReference(
+		Target{Platform: "openai", ProviderType: "apikey", BaseURL: "https://relay.example/v1", Model: "relay-ds", UpstreamProtocol: "openai_chat_completions"},
+		"deepseek-v4-pro",
+		modelcatalog.Attributes{},
+	)
+	require.Equal(t, "deepseek", dsRelay.CanonicalAuthor)
+	require.Equal(t, new(false), dsRelay.ForRequest(RequestState{}).Attributes.Temperature)
+	require.Equal(t, new(true), dsRelay.ForRequest(RequestState{}).Attributes.TopP)
+
+	// Supplement-backed media registrations cover every supported OpenAI, Grok,
+	// Gemini, Vertex, and cross-platform OpenAI-compatible image/video route.
+	gptImage1Presets := []string{"auto", "1024x1024", "1536x1024", "1024x1536"}
+	gptImage2Presets := []string{
+		"auto", "1024x1024", "1536x1024", "1024x1536",
+		"2048x2048", "2048x1152", "1152x2048", "3840x2160", "2160x3840",
+	}
+	for _, tc := range []struct {
+		target     Target   // route inputs for media capability lookup
+		mode       string   // expected image geometry selection mode
+		sizes      []string // expected supported image sizes or pixel presets
+		references int      // expected reference image limit
+	}{
+		{Target{Platform: "openai", Model: "gpt-image-1"}, "pixel_presets", gptImage1Presets, 16},
+		{Target{Platform: "openai", Model: "gpt-image-1-mini"}, "pixel_presets", gptImage1Presets, 16},
+		{Target{Platform: "openai", Model: "gpt-image-1.5"}, "pixel_presets", gptImage1Presets, 16},
+		{Target{Platform: "openai", Model: "chatgpt-image-latest"}, "pixel_presets", gptImage1Presets, 16},
+		{Target{Platform: "openai", Model: "dall-e-2"}, "pixel_presets", []string{"256x256", "512x512", "1024x1024"}, 1},
+		{Target{Platform: "openai", Model: "dall-e-3"}, "pixel_presets", []string{"1024x1024", "1792x1024", "1024x1792"}, 0},
+		{Target{Platform: "openai", Model: "gpt-image-2"}, "custom_dimensions", gptImage2Presets, 16},
+		{Target{Platform: "openai", Model: "gpt-image-2.6"}, "custom_dimensions", gptImage2Presets, 16},
+		{Target{Platform: "grok", Model: "grok-imagine-image"}, "resolution_and_aspect", []string{"1K", "2K"}, 3},
+		{Target{Platform: "grok", Model: "grok-imagine-image-quality"}, "resolution_and_aspect", []string{"1K", "2K"}, 3},
+		{Target{Platform: "grok", Model: "grok-imagine-image-2.0"}, "resolution_and_aspect", []string{"1K", "2K"}, 3},
+		{Target{Platform: "gemini", Model: "gemini-2.5-flash-image"}, "resolution_and_aspect", []string{"1K"}, 3},
+		{Target{Platform: "gemini", ProviderType: "service_account", Model: "gemini-2.5-flash-image"}, "resolution_and_aspect", []string{"1K"}, 3},
+		{Target{Platform: "gemini", Model: "gemini-3.1-flash-lite-image"}, "resolution_and_aspect", []string{"1K"}, 14},
+		{Target{Platform: "gemini", Model: "gemini-3.1-flash-image"}, "resolution_and_aspect", []string{"512", "1K", "2K", "4K"}, 14},
+		{Target{Platform: "gemini", Model: "gemini-3.1-flash-image-preview"}, "resolution_and_aspect", []string{"512", "1K", "2K", "4K"}, 14},
+		{Target{Platform: "gemini", Model: "gemini-nano-banana-2.1"}, "resolution_and_aspect", []string{"1K", "2K", "4K"}, 14},
+		{Target{Platform: "gemini", Model: "gemini-nano-banana-3"}, "resolution_and_aspect", []string{"1K", "2K", "4K", "8K"}, 14},
+		{Target{Platform: "gemini", Model: "gemini-3-pro-image"}, "resolution_and_aspect", []string{"1K", "2K", "4K"}, 14},
+		{Target{Platform: "gemini", Model: "gemini-3-pro-image-preview"}, "resolution_and_aspect", []string{"1K", "2K", "4K"}, 14},
+		{Target{Platform: "gemini", Model: "gemini-2.0-flash-exp-image-generation"}, "resolution_and_aspect", []string{"1K"}, 1},
+		{Target{Platform: "openai", Model: "gemini-3.1-flash-image"}, "resolution_and_aspect", []string{"512", "1K", "2K", "4K"}, 14},
+	} {
+		t.Run(tc.target.Platform+"_"+tc.target.ProviderType+"_"+tc.target.Model, func(t *testing.T) {
+			media := view.Resolve(tc.target, modelcatalog.Attributes{}).Attributes.Media
+			require.NotNil(t, media)
+			require.NotNil(t, media.ImageSizeMode)
+			require.Equal(t, tc.mode, *media.ImageSizeMode)
+			require.Equal(t, tc.sizes, media.ImageSizes)
+			require.Equal(t, tc.references, *media.MaxReferenceImages)
+		})
+	}
+	require.Equal(t, []string{"low", "medium"}, view.Resolve(Target{Platform: "grok", Model: "grok-imagine-image-2.0"}, modelcatalog.Attributes{}).Attributes.Media.Qualities)
+	require.Equal(t, []string{"auto", "low", "medium", "high", "xhigh", "max"}, view.Resolve(Target{Platform: "openai", Model: "gpt-image-2.6"}, modelcatalog.Attributes{}).Attributes.Media.Qualities)
+	require.Equal(t, []string{"low", "medium", "high"}, view.Resolve(Target{Platform: "openai", Model: "gpt-image-2.6"}, modelcatalog.Attributes{}).Attributes.Media.Complexities)
+	require.Equal(t, []string{"low", "medium", "high"}, view.Resolve(Target{Platform: "openai", Model: "gpt-image-2.6-sunburst"}, modelcatalog.Attributes{}).Attributes.Media.Complexities)
+	require.Equal(t, []string{"low", "medium", "high"}, view.Resolve(Target{Platform: "openai", Model: "gpt-image-2.6-flare"}, modelcatalog.Attributes{}).Attributes.Media.Complexities)
+	require.Equal(t, []string{}, view.Resolve(Target{Platform: "openai", Model: "gpt-image-2.5"}, modelcatalog.Attributes{}).Attributes.Media.Complexities)
+	require.Equal(t, []string{}, view.Resolve(Target{Platform: "openai", Model: "gpt-image-1.5"}, modelcatalog.Attributes{}).Attributes.Media.Complexities)
+	require.Equal(t, []string{"png", "jpeg", "webp", "gif"}, view.Resolve(Target{Platform: "openai", Model: "gpt-image-2.6"}, modelcatalog.Attributes{}).Attributes.Media.OutputFormats)
+	require.Equal(t, new(false), view.Resolve(Target{Platform: "openai", Model: "gpt-image-2"}, modelcatalog.Attributes{}).Attributes.Media.InputFidelity)
+	require.Equal(t, 16, view.Resolve(Target{Platform: "openai", Model: "gpt-image-2"}, modelcatalog.Attributes{}).Attributes.Media.CustomSize.Step)
+	require.Equal(t, []string{"vivid", "natural"}, view.Resolve(Target{Platform: "openai", Model: "dall-e-3"}, modelcatalog.Attributes{}).Attributes.Media.Styles)
+	require.Equal(t, []string{"auto", "opaque", "transparent"}, view.Resolve(Target{Platform: "gemini", Model: "gemini-nano-banana-3"}, modelcatalog.Attributes{}).Attributes.Media.BackgroundOptions)
+	require.Equal(t, []string{"generate", "edit", "extend"}, view.Resolve(Target{Platform: "grok", Model: "grok-imagine-video-1.5"}, modelcatalog.Attributes{}).Attributes.Media.VideoOperations)
+	require.Nil(t, view.Resolve(Target{Platform: "gemini", Model: "gemini-3-pro-image-future"}, modelcatalog.Attributes{}).Attributes.Media)
+	require.Nil(t, view.Resolve(Target{Platform: "grok", Model: "grok-imagine-image-future"}, modelcatalog.Attributes{}).Attributes.Media)
+}

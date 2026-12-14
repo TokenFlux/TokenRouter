@@ -2,26 +2,35 @@ package modelrules
 
 import "strings"
 
-// bedrock.go selects execution rules for registered Bedrock Claude identities.
-// Bedrock Claude identifiers can include a catalog provider and an inference
-// region before the model name. Encoding rules are selected from complete
-// registered identities after removing those routing prefixes, so unregistered
-// versions retain unknown cache, tool search, and thinking settings.
+// bedrock.go selects fallback execution rules and normalizes routing prefixes
+// for registered Bedrock Claude identities. Catalog-backed resolutions derive
+// cache TTL and thinking mode from amazon-bedrock catalog entries, while
+// standalone callers without a catalog view consult BedrockExecutionRules for
+// complete registered identities so unregistered versions retain empty rules.
 
-// BedrockExecutionRules returns registered cache, tool search, and thinking
-// encodings for a Bedrock model. Unknown identities return empty rules; add
-// matching request fixtures when registering a supported encoding.
-func BedrockExecutionRules(model string) ExecutionRules {
-	model = strings.TrimPrefix(normalize(model), "amazon-bedrock/")
-	// Regional and global inference IDs address the same registered encoding.
-	// Strip one recognized routing prefix while keeping model version suffixes for exact selection.
-	for _, prefix := range []string{"us.", "eu.", "apac.", "jp.", "au.", "us-gov.", "global."} {
+// bedrockRoutingPrefixes lists AWS Bedrock regional and global inference-profile
+// prefixes stripped before matching underlying Anthropic model identities.
+var bedrockRoutingPrefixes = []string{"us.", "eu.", "apac.", "in.", "jp.", "au.", "us-gov.", "global."}
+
+// stripBedrockModelPrefixes removes the catalog provider qualifier, at most one
+// recognized regional or global inference prefix, and the anthropic vendor
+// namespace while leaving custom slashes and version suffixes intact.
+func stripBedrockModelPrefixes(model string) string {
+	model = strings.TrimPrefix(model, "amazon-bedrock/")
+	for _, prefix := range bedrockRoutingPrefixes {
 		if name, found := strings.CutPrefix(model, prefix); found {
 			model = name
 			break
 		}
 	}
-	model = strings.TrimPrefix(model, "anthropic.")
+	return strings.TrimPrefix(model, "anthropic.")
+}
+
+// BedrockExecutionRules returns registered cache, tool search, and thinking
+// encodings for a Bedrock model when no catalog resolution was supplied.
+// Unknown identities return empty rules.
+func BedrockExecutionRules(model string) ExecutionRules {
+	model = stripBedrockModelPrefixes(normalize(model))
 	result := ExecutionRules{}
 	switch model {
 	case "claude-opus-4-5", "claude-opus-4-5-20251101-v1:0", "claude-sonnet-4-5", "claude-sonnet-4-5-20250929-v1:0":
@@ -30,7 +39,7 @@ func BedrockExecutionRules(model string) ExecutionRules {
 	case "claude-opus-4-6", "claude-opus-4-6-v1", "claude-sonnet-4-6":
 		result.ThinkingMode = "adaptive_or_budget"
 		result.ToolSearch = new(true)
-	case "claude-opus-4-7", "claude-opus-4-8", "claude-opus-5", "claude-opus-5-5", "claude-sonnet-5":
+	case "claude-opus-4-7", "claude-opus-4-7-v1", "claude-opus-4-8", "claude-opus-5", "claude-opus-5-5", "claude-sonnet-5":
 		result.ThinkingMode = "adaptive"
 		result.ToolSearch = new(true)
 	case "claude-sonnet-5-5":
@@ -42,7 +51,7 @@ func BedrockExecutionRules(model string) ExecutionRules {
 	case "claude-haiku-5-5":
 		result.ThinkingMode = "adaptive"
 		result.ToolSearch = new(false)
-	case "claude-fable-5", "claude-fable-5-1":
+	case "claude-fable-5", "claude-fable-5-1", "claude-fable-5-2":
 		result.ThinkingMode = "adaptive"
 		result.ToolSearch = new(false)
 	default:

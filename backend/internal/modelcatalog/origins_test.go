@@ -184,7 +184,43 @@ func TestClassifyModelOriginSubscriptionIdentity(t *testing.T) {
 				entry := classifyModelOrigin(Entry{Provider: provider, Model: "future-model", Canonical: lab + "/future-model"}, nil)
 				require.True(t, entry.FirstParty)
 				require.Equal(t, subscription, entry.subscriptionEndpoint)
+				require.Equal(t, lab, entry.Author())
 			})
 		}
+	}
+}
+
+// TestQualifyPublicModelIdentity attributes verified public families to their
+// canonical authors while leaving dynamic tiers and opaque custom names empty.
+func TestQualifyPublicModelIdentity(t *testing.T) {
+	for input, want := range map[string]string{
+		"Qwen4-Max":                 "alibaba/qwen4-max",
+		"qwq-32b":                   "alibaba/qwq-32b",
+		"deepseek-v4-pro":           "deepseek/deepseek-v4-pro",
+		"deepseek-flash":            "deepseek/deepseek-flash",
+		"GLM-5.3":                   "zhipuai/glm-5.3",
+		"zai/glm-5.3":               "zhipuai/glm-5.3",
+		"Kimi-K3.1-Pro":             "moonshotai/kimi-k3.1-pro",
+		"MiniMax-M3.1-Flash":        "minimax/minimax-m3.1-flash",
+		"Step-5-Preview":            "stepfun/step-5-preview",
+		"claude-fable-5-2":          "anthropic/claude-fable-5-2",
+		"gpt-6.3-astra":             "openai/gpt-6.3-astra",
+		"dall-e-3":                  "openai/dall-e-3",
+		"o3-pro":                    "openai/o3-pro",
+		"gemini-3.1-flash-image":    "google/gemini-3.1-flash-image",
+		"grok-imagine-image-2.0":    "xai/grok-imagine-image-2.0",
+		"doubao-seed-2.0-pro":       "bytedance-seed/doubao-seed-2.0-pro",
+		"jev-latest":                "typesafe/jev-latest",
+		"auto":                      "",
+		"ultimate":                  "",
+		"sonus":                     "",
+		"cantus":                    "",
+		"new-model":                 "",
+		"openai/custom-alias":       "",
+		"local-gpt-6":               "",
+		"geminify":                  "",
+		"anthropic/nested/bad-path": "",
+	} {
+		require.Equal(t, want, QualifyPublicModelIdentity(input), input)
 	}
 }

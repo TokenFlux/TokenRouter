@@ -10,11 +10,10 @@ import (
 // platform.go combines service policies with model encoding rules and protocol
 // adapter restrictions for resolved routes.
 // Model metadata and request encoding rules have different sources. Catalog
-// and supplement attributes describe the complete model and take precedence
-// over code-level media registrations. Model encoding rules select sampling
-// conditions and payload restrictions, while service policies supply
-// authentication restrictions, converted thinking limits, and fill-missing
-// media defaults before administrator overrides can replace attribute fields.
+// and supplement attributes supply full model and media capabilities, model
+// encoding rules select sampling conditions and payload restrictions, and
+// service policies apply authentication constraints and converted thinking
+// limits before administrator overrides can replace attribute fields.
 //
 // Adapter restrictions apply after those overrides because the chosen
 // converter still determines which modalities and media parameters it can
@@ -38,22 +37,22 @@ const (
 // retaining the target's outbound model and resolved protocol identifiers.
 //
 // Model encoding rules run before service authentication and endpoint variants
-// select their own sampling, thinking, signature, and media behavior. Platform
+// select their own sampling, thinking, and signature behavior. Platform
 // attribute sources are recorded when the patch is merged; later administrator
 // overrides can replace them before adapter restrictions run. Nonpositive
 // Ollama caps leave the output clamping rule disabled.
 // @project-doc docs/interfaces/model_catalog_and_marketplace.md#model_attributes
-func (r *Resolution) applyPlatform() {
+func (r *Resolution) applyPlatform(entry modelcatalog.Entry, hasReference bool) {
 	t := r.Target
-	author, model := t.modelEncodingIdentity()
+	author, model := t.encodingIdentity(r.CanonicalAuthor, hasReference)
 	patch := modelcatalog.Attributes{}
 	conditions := modelcatalog.ParameterConditions{}
-	r.applyModelEncoding(&patch, conditions)
+	r.applyModelEncoding(author, model, hasReference, &patch, conditions)
 	switch t.servicePlatform() {
 	case "openai":
 		r.applyOpenAIAccess(model, &patch)
 	case "anthropic":
-		r.applyAnthropicAccess(model, conditions)
+		r.applyAnthropicAccess(model, entry, conditions)
 	case "antigravity":
 		r.antigravityPatch(&patch)
 	case "kimi":
@@ -68,7 +67,7 @@ func (r *Resolution) applyPlatform() {
 	case "minimax":
 		r.Rules.SignatureMode = "passback"
 	}
-	r.applyMessagesEncoding(conditions)
+	r.applyMessagesEncoding(author, model, conditions)
 	if len(conditions) > 0 {
 		patch.Conditions = &conditions
 	}
@@ -102,21 +101,6 @@ func (r *Resolution) applyPlatform() {
 			}
 			for _, field := range filled {
 				r.Sources["responses."+field] = "platform"
-			}
-		}
-	}
-	// Fill only unset media fields from registered family defaults so catalog
-	// and supplement declarations remain authoritative while unbundled models
-	// still obtain baseline media parameters.
-	if fallback := MediaForModel(t.servicePlatform(), model); fallback != nil {
-		mergedMedia, filled := modelcatalog.FillMissingMedia(r.Attributes.Media, fallback)
-		r.Attributes.Media = mergedMedia
-		if len(filled) > 0 {
-			if _, exists := r.Sources["media"]; !exists {
-				r.Sources["media"] = "platform"
-			}
-			for _, field := range filled {
-				r.Sources["media."+field] = "platform"
 			}
 		}
 	}

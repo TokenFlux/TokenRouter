@@ -3,7 +3,11 @@ import { flushPromises, mount } from '@vue/test-utils'
 
 import PricingEntryCard from '../PricingEntryCard.vue'
 import pricingAPI from '@/api/admin/pricing'
-import { createDefaultTimePricingForm, type PricingFormEntry } from '../types'
+import {
+  createDefaultTimePricingForm,
+  resolveCacheWritePricingMode,
+  type PricingFormEntry,
+} from '../types'
 
 // PricingEntryCard.spec.ts checks legacy and current service-tier multipliers and mode-specific
 // price card fields. Mounted components or pure helper calls exercise the real owning
@@ -15,7 +19,18 @@ vi.mock('vue-i18n', async () => {
   return {
     ...actual,
     useI18n: () => ({
-      t: (_key: string, fallback?: string) => fallback || _key,
+      t: (key: string, fallback?: unknown) => {
+        if (typeof fallback === 'string') return fallback
+        if (
+          key === 'admin.pricing.form.defaultMaxReasoningMultiplier' &&
+          fallback &&
+          typeof fallback === 'object' &&
+          'multiplier' in fallback
+        ) {
+          return `默认 ${(fallback as { multiplier: unknown }).multiplier}`
+        }
+        return key
+      },
     }),
   }
 })
@@ -283,6 +298,47 @@ it('auto-fills 5m/1h cache-write rates from model catalog defaults', async () =>
     expect(current.cache_write_1h_price).toBe(6)
     expect(current.cache_write_price).toBeNull()
     expect(wrapper.find('[data-testid="cache-write-5m-input"]').exists()).toBe(true)
+  } finally {
+    spy.mockRestore()
+  }
+})
+
+// Expanding a card with an existing model tag loads catalog defaults lazily, driving both the
+// cache-write tier tab on cross-vendor OpenAI relays and the max-reasoning multiplier placeholder
+// (including newly released Fable 5.2) without hardcoded frontend model regexes.
+it('derives cache-write mode and max-reasoning multiplier placeholder from catalog defaults on expand', async () => {
+  expect(
+    resolveCacheWritePricingMode({ models: ['relay-claude-alias'] }, 'openai', {
+      cache_write_5m_price: 0.00000375,
+      cache_write_1h_price: 0.000006,
+    }),
+  ).toBe('5m_1h')
+
+  const spy = vi.spyOn(pricingAPI, 'getModelDefaultPricing').mockResolvedValue({
+    found: true,
+    cache_write_5m_price: 0.00000375,
+    cache_write_1h_price: 0.000006,
+    max_reasoning_effort_multiplier: 3,
+  })
+  try {
+    const wrapper = mount(PricingEntryCard, {
+      props: {
+        entry: makeEntry({ models: ['claude-fable-5-2'] }),
+        platform: 'openai',
+        enableTierMultipliers: true,
+      },
+      global: { stubs: { Icon: true, IntervalRow: true, ModelTagInput: true, Select: true } },
+    })
+    // Collapsed cards do not query catalog defaults until expanded.
+    expect(spy).not.toHaveBeenCalled()
+
+    await wrapper.get('[data-icon-trigger]').trigger('click')
+    await flushPromises()
+    expect(spy).toHaveBeenCalledWith('claude-fable-5-2')
+    expect(wrapper.find('[data-testid="cache-write-5m-input"]').exists()).toBe(true)
+    expect(
+      wrapper.get('[data-testid="max-reasoning-effort-multiplier"]').attributes('placeholder'),
+    ).toBe('默认 3')
   } finally {
     spy.mockRestore()
   }

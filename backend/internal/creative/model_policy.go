@@ -281,6 +281,13 @@ func (q *creativeModelQuery) resolve(ctx context.Context, model string, display 
 				if route.Model == "" {
 					route.Model = finalModel
 				}
+				if route.ReferenceModel == "" {
+					if resolved.ReferenceModel != "" {
+						route.ReferenceModel = resolved.ReferenceModel
+					} else if resolved.Target.AttributeModel != "" {
+						route.ReferenceModel = resolved.Target.AttributeModel
+					}
+				}
 				if !slices.Contains(route.Operations, operation) {
 					route.Operations = append(route.Operations, operation)
 				}

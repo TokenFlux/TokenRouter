@@ -15,7 +15,7 @@ import (
 // on GPT-6.2.
 
 // applyOpenAIEncoding selects payload controls for the final OpenAI author identity.
-func (r *Resolution) applyOpenAIEncoding(model string, patch *modelcatalog.Attributes, conditions modelcatalog.ParameterConditions) {
+func (r *Resolution) applyOpenAIEncoding(model string, hasReference bool, patch *modelcatalog.Attributes, conditions modelcatalog.ParameterConditions) {
 	t := r.Target
 	// OpenAI rules describe Chat and Responses payloads. A Messages route has
 	// no registered representation for these model controls.
@@ -29,26 +29,28 @@ func (r *Resolution) applyOpenAIEncoding(model string, patch *modelcatalog.Attri
 		// text.verbosity from their request bodies.
 		r.Rules.Verbosity = new(false)
 	}
-	if (t.ServiceID() == "openai" || t.usesCanonicalIdentity()) && r.Attributes.Temperature != nil && !*r.Attributes.Temperature {
-		// OpenAI model metadata with unavailable temperature also restricts
-		// top_p. Both author routes and qualified intermediary identities
-		// therefore remove the same sampling fields from their requests.
+	authorVerified := t.ServiceID() == "openai" || t.usesCanonicalIdentity() || hasReference
+	if authorVerified && r.Attributes.Temperature != nil && !*r.Attributes.Temperature && r.Attributes.TopP == nil {
+		// OpenAI model metadata lacking an explicit top_p declaration disables top_p
+		// alongside unavailable temperature so author routes and references drop both.
 		patch.TopP = new(false)
 	}
-	if (t.ServiceID() == "openai" || t.usesCanonicalIdentity()) && slices.Contains([]string{"gpt-5.2", "gpt-5.4"}, model) {
+	if authorVerified && slices.Contains([]string{"gpt-5.2", "gpt-5.4"}, model) {
 		// These registered sampling controls depend on none effort. Keep
 		// their request condition so ForRequest evaluates the same model
 		// with each supplied reasoning state.
 		conditions["temperature"] = modelcatalog.ParameterCondition{Efforts: []string{"none"}}
 		conditions["top_p"] = modelcatalog.ParameterCondition{Efforts: []string{"none"}}
-		patch.TopP = new(true)
+		if r.Attributes.TopP == nil {
+			patch.TopP = new(true)
+		}
 	}
 	if model == "gpt-6.3-astra" && (t.UpstreamProtocol == "" || isOpenAIResponsesProtocol(t.UpstreamProtocol)) && r.Attributes.InputModalities == nil {
 		// Seed baseline GPT-6.3 Astra input modalities when catalog metadata is
 		// absent so standalone views retain inline audio support on native Responses.
 		patch.InputModalities = new([]string{"text", "image", "audio", "pdf"})
 	}
-	if t.UpstreamProtocol == "openai_chat_completions" && (t.ServiceID() == "openai" || t.usesCanonicalIdentity()) {
+	if t.UpstreamProtocol == "openai_chat_completions" && authorVerified {
 		// Tool capability can differ between Chat and Responses for one
 		// model. Apply the registered Chat restriction here so route
 		// attributes retain that protocol distinction.
@@ -130,92 +132,6 @@ func ResponsesForModel(platform, model string) *modelcatalog.ResponsesCapabiliti
 			HostedClock:         new(true),
 			VideoRead:           new(true),
 		}
-	default:
-		return nil
-	}
-}
-
-// openaiMedia returns fallback media parameters for registered OpenAI image
-// models when catalog or supplement data omits those fields.
-func openaiMedia(model string) *modelcatalog.MediaCapabilities {
-	switch {
-	case model == "dall-e-2":
-		return &modelcatalog.MediaCapabilities{
-			ImageOperations:    []string{"generate", "edit", "inpaint"},
-			ImageSizeMode:      new(modelcatalog.ImageSizeModePixelPresets),
-			ImageSizes:         []string{"256x256", "512x512", "1024x1024"},
-			Complexities:       []string{},
-			OutputFormats:      []string{},
-			OutputCompression:  new(false),
-			MaxReferenceImages: new(1),
-			InputFidelity:      new(false),
-			InputFidelities:    []string{},
-		}
-	case model == "dall-e-3":
-		return &modelcatalog.MediaCapabilities{
-			ImageOperations:    []string{"generate"},
-			ImageSizeMode:      new(modelcatalog.ImageSizeModePixelPresets),
-			ImageSizes:         []string{"1024x1024", "1792x1024", "1024x1792"},
-			Qualities:          []string{"standard", "hd"},
-			Complexities:       []string{},
-			Styles:             []string{"vivid", "natural"},
-			OutputFormats:      []string{},
-			OutputCompression:  new(false),
-			MaxReferenceImages: new(0),
-			InputFidelity:      new(false),
-			InputFidelities:    []string{},
-		}
-	case slices.Contains([]string{"gpt-image-1", "gpt-image-1-mini", "gpt-image-1.5", "chatgpt-image-latest"}, model):
-		return &modelcatalog.MediaCapabilities{
-			ImageOperations:    []string{"generate", "edit", "inpaint"},
-			ImageSizeMode:      new(modelcatalog.ImageSizeModePixelPresets),
-			ImageSizes:         []string{"auto", "1024x1024", "1536x1024", "1024x1536"},
-			Qualities:          []string{"auto", "low", "medium", "high"},
-			Complexities:       []string{},
-			BackgroundOptions:  []string{"auto", "transparent", "opaque"},
-			OutputFormats:      []string{"png", "jpeg", "webp"},
-			OutputCompression:  new(true),
-			MaxReferenceImages: new(16),
-			InputFidelity:      new(true),
-			InputFidelities:    []string{"low", "high"},
-		}
-	case strings.HasPrefix(model, "gpt-image-2"):
-		// GPT Image 2 family accepts arbitrary 16-pixel dimension multiples up to
-		// 4K pixel area, while its false input_fidelity flag removes that field
-		// from Responses image tools.
-		result := &modelcatalog.MediaCapabilities{
-			ImageOperations: []string{"generate", "edit", "inpaint"},
-			ImageSizeMode:   new(modelcatalog.ImageSizeModeCustomDimensions),
-			ImageSizes: []string{
-				"auto", "1024x1024", "1536x1024", "1024x1536",
-				"2048x2048", "2048x1152", "1152x2048", "3840x2160", "2160x3840",
-			},
-			CustomSize: &modelcatalog.CustomImageSizeCapabilities{
-				AllowAuto:      new(true),
-				Step:           16,
-				MinWidth:       480,
-				MaxWidth:       3840,
-				MinHeight:      480,
-				MaxHeight:      3840,
-				MinPixels:      655360,
-				MaxPixels:      8294400,
-				MaxAspectRatio: 3,
-			},
-			Qualities:          []string{"auto", "low", "medium", "high"},
-			Complexities:       []string{},
-			BackgroundOptions:  []string{"auto", "transparent", "opaque"},
-			OutputFormats:      []string{"png", "jpeg", "webp"},
-			OutputCompression:  new(true),
-			MaxReferenceImages: new(16),
-			InputFidelity:      new(false),
-			InputFidelities:    []string{},
-		}
-		if strings.HasPrefix(model, "gpt-image-2.6") {
-			result.Qualities = []string{"auto", "low", "medium", "high", "xhigh", "max"}
-			result.Complexities = []string{"low", "medium", "high"}
-			result.OutputFormats = []string{"png", "jpeg", "webp", "gif"}
-		}
-		return result
 	default:
 		return nil
 	}

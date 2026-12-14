@@ -63,8 +63,10 @@ type catalogModelV2 struct {
 
 // catalogCapabilitiesV2 retains declared controls while permitting future fields.
 type catalogCapabilitiesV2 struct {
-	Temperature      *bool `json:"temperature"`       // temperature control support
-	StructuredOutput *bool `json:"structured_output"` // schema output support
+	Temperature      *bool           `json:"temperature"`       // temperature control support
+	TopP             *bool           `json:"top_p"`             // top_p control support
+	StructuredOutput *bool           `json:"structured_output"` // schema output support
+	Cache            json.RawMessage `json:"cache"`             // prompt cache capability declaration
 	Tools            struct {
 		Supported *bool `json:"supported"` // model tool support
 	} `json:"tools"` // tool declarations
@@ -235,6 +237,7 @@ func projectV2Model(raw catalogModelV2, service string) (sourceModel, error) {
 	capabilities := raw.Capabilities
 	protocol, interleaved := projectV2API(raw.API)
 	model := sourceModel{
+		ExplicitCacheTTL: projectV2ExplicitCacheTTL(capabilities.Cache),
 		Protocol:         protocol,
 		Operation:        operation,
 		Name:             raw.Name,
@@ -243,6 +246,7 @@ func projectV2Model(raw catalogModelV2, service string) (sourceModel, error) {
 		ToolCall:         capabilities.Tools.Supported,
 		StructuredOutput: capabilities.StructuredOutput,
 		Temperature:      capabilities.Temperature,
+		TopP:             capabilities.TopP,
 		Limit:            raw.Limit,
 		Interleaved:      interleaved,
 	}
@@ -354,6 +358,36 @@ func projectV2API(raw json.RawMessage) (string, *Interleaved) {
 		}
 	}
 	return "", nil
+}
+
+// projectV2ExplicitCacheTTL extracts unique explicit prompt-cache TTL labels
+// from a v2 cache capability declaration. Boolean, null, implicit-only, or
+// malformed cache fields return nil so callers receive TTL values only when an
+// explicit cache object declares them.
+func projectV2ExplicitCacheTTL(raw json.RawMessage) []string {
+	if len(raw) == 0 || raw[0] != '{' {
+		return nil
+	}
+	var cache struct {
+		Explicit json.RawMessage `json:"explicit"` // boolean or explicit cache settings
+	}
+	if json.Unmarshal(raw, &cache) != nil || len(cache.Explicit) == 0 || cache.Explicit[0] != '{' {
+		return nil
+	}
+	var explicit struct {
+		TTL []string `json:"ttl"` // advertised explicit cache lifetimes
+	}
+	if json.Unmarshal(cache.Explicit, &explicit) != nil || len(explicit.TTL) == 0 {
+		return nil
+	}
+	var out []string
+	for _, value := range explicit.TTL {
+		label := strings.ToLower(strings.TrimSpace(value))
+		if label != "" && !slices.Contains(out, label) {
+			out = append(out, label)
+		}
+	}
+	return out
 }
 
 // isVertexAnthropic identifies a declared Vertex Anthropic Messages offering.

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -16,6 +17,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
+	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 )
 
 // request_patch.go prepares Grok request fields, tools, and replay history for
@@ -426,28 +428,14 @@ func (m BodyCodec) PatchGrokResponsesBodyBase(body []byte, upstreamModel string)
 			}
 		}
 	}
-	// Apply the 4.5 parameter exclusions after capability normalization so the
-	// selected deployment receives neither penalty spelling nor its unsupported
-	// stop control.
-	if strings.EqualFold(upstreamModel, "grok-4.5") {
-		for _, unsupportedField := range []string{"presence_penalty", "presencePenalty", "frequency_penalty", "frequencyPenalty", "stop"} {
-			if gjson.GetBytes(out, unsupportedField).Exists() {
-				out, err = sjson.DeleteBytes(out, unsupportedField)
-				if err != nil {
-					return nil, err
-				}
-			}
-		}
-	}
-	// The recognized 4.20 family drops both logprob controls together; keeping one
-	// would still leave the unsupported request feature populated.
-	if m.GrokModelRejectsLogprobs(upstreamModel) {
-		for _, unsupportedField := range []string{"logprobs", "top_logprobs"} {
-			if gjson.GetBytes(out, unsupportedField).Exists() {
-				out, err = sjson.DeleteBytes(out, unsupportedField)
-				if err != nil {
-					return nil, err
-				}
+	// Apply shared modelrules Grok parameter exclusions after capability
+	// normalization so direct upstream patching and gateway DropFields enforce
+	// one set of model-level parameter bans.
+	for _, unsupportedField := range modelrules.GrokDropFields(upstreamModel) {
+		if gjson.GetBytes(out, unsupportedField).Exists() {
+			out, err = sjson.DeleteBytes(out, unsupportedField)
+			if err != nil {
+				return nil, err
 			}
 		}
 	}
@@ -482,14 +470,10 @@ func (m BodyCodec) PatchGrokResponsesBodyBase(body []byte, upstreamModel string)
 	return out, nil
 }
 
-// GrokModelRejectsLogprobs recognizes the 4.20 prefix after the final model
-// qualifier.
+// GrokModelRejectsLogprobs reports whether model's shared GrokDropFields entry
+// bans logprob request controls.
 func (m BodyCodec) GrokModelRejectsLogprobs(model string) bool {
-	model = strings.ToLower(strings.TrimSpace(model))
-	if slash := strings.LastIndex(model, "/"); slash >= 0 {
-		model = strings.TrimSpace(model[slash+1:])
-	}
-	return strings.HasPrefix(model, "grok-4.20")
+	return slices.Contains(modelrules.GrokDropFields(model), "logprobs")
 }
 
 // SanitizeGrokResponsesModelCapabilities removes reasoning controls when the

@@ -78,6 +78,8 @@ func (a *grokForwardAdapter) options() grokforward.Options {
 		result, err := gatewayprovider.ResolveModelAttributes(ctx, a.provider, model, a.s.Attributes, "openai_responses")
 		if err != nil {
 			WriteOpenAIModelAttributeError(a.c, err, a.c != nil && a.c.Writer.Written())
+		} else if a.provider != nil {
+			a.provider.Capabilities = &result
 		}
 		return result.Attributes, err
 	}, Codec: grok.BodyCodec{
@@ -89,8 +91,8 @@ func (a *grokForwardAdapter) options() grokforward.Options {
 		var res modelrules.Resolution
 		// Fall back to zero resolution when optional attribute lookup is absent or fails
 		// so Grok provider tool support still governs client-tool lowering.
-		if resolved, err := gatewayprovider.ResolveModelAttributes(ctx, a.provider, model, a.s.Attributes, "openai_responses"); err == nil {
-			res = resolved.ForRequest(gatewayprovider.ModelRequestState(body))
+		if cached := gatewayprovider.ExecutionModelResolution(ctx, a.provider, model, a.s.Attributes, "openai_responses"); cached != nil {
+			res = cached.ForRequest(gatewayprovider.ModelRequestState(body))
 		}
 		return gatewayprovider.ConversionDialect(ctx, a.provider, res, protocol.ProtocolOpenAIResponses)
 	}, PrepareNativeReplay: func(ctx context.Context, model string, body []byte) ([]byte, error) {
@@ -106,6 +108,19 @@ func (a *grokForwardAdapter) options() grokforward.Options {
 			protocol.ProtocolOpenAIResponses,
 			protocol.ProtocolOpenAIResponses,
 		)
+		return rewritten, err
+	}, ApplyModelParameters: func(ctx context.Context, model string, body []byte) ([]byte, error) {
+		if ctx == nil && a.c != nil && a.c.Request != nil {
+			ctx = a.c.Request.Context()
+		}
+		res := gatewayprovider.ExecutionModelResolution(ctx, a.provider, model, a.s.Attributes, "openai_responses")
+		if res == nil {
+			return body, nil
+		}
+		rewritten, err := gatewayprovider.ApplyModelAttributeParameters(body, *res)
+		if err != nil {
+			WriteOpenAIModelAttributeError(a.c, err, a.c != nil && a.c.Writer.Written())
+		}
 		return rewritten, err
 	}}
 }

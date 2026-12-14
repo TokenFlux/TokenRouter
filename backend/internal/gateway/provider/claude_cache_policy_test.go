@@ -12,6 +12,7 @@ import (
 	billingcore "github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
@@ -284,5 +285,30 @@ func TestApplyAnthropicCachePolicy_Matrix(t *testing.T) {
 			EnforceLimit: true,
 		})
 		require.NotContains(t, string(out), "cache_control")
+	})
+
+	t.Run("custom relay alias with claude reference_model qualifies while passback reference stays excluded", func(t *testing.T) {
+		ctx := withPolicy(routing.GroupAnthropicCacheBreakpointPolicyInjectIfMissing, routing.GroupAnthropicCacheBreakpointModeExplicit, routing.GroupAnthropicCacheTTLPolicy1h, false)
+		claudeResolution := &modelrules.Resolution{
+			Target:          modelrules.Target{Platform: "anthropic", ProviderType: "apikey", Model: "relay-opus-alias"},
+			ReferenceModel:  "claude-opus-4-7",
+			CanonicalAuthor: "anthropic",
+			Rules:           modelrules.ExecutionRules{SignatureMode: "anthropic"},
+		}
+		relayBody := []byte(`{"model":"relay-opus-alias","messages":[{"role":"user","content":[{"type":"text","text":"hello"}]}]}`)
+		out := ApplyAnthropicCachePolicy(ctx, apiKeyTarget, relayBody, AnthropicCachePolicyOptions{
+			Origin:     AnthropicCacheOriginNative,
+			Models:     []string{"relay-opus-alias"},
+			Resolution: claudeResolution,
+		})
+		require.Equal(t, "1h", gjson.GetBytes(out, "messages.0.content.0.cache_control.ttl").String())
+
+		glmResolution := &modelrules.Resolution{
+			Target:          modelrules.Target{Platform: "anthropic", ProviderType: "apikey", Model: "relay-glm-alias"},
+			ReferenceModel:  "glm-5.3",
+			CanonicalAuthor: "zhipuai",
+			Rules:           modelrules.ExecutionRules{SignatureMode: "passback"},
+		}
+		require.False(t, IsClaudeCachePolicyEligibleWithResolution(ctx, apiKeyTarget, glmResolution, "relay-glm-alias"))
 	})
 }

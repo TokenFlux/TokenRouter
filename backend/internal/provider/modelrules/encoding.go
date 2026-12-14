@@ -23,16 +23,15 @@ import (
 
 // applyModelEncoding adds model payload rules before service and administrator
 // patches. OpenCode requires a qualified canonical author and a supported text
-// protocol; other routes retain their native service's model rules, including
-// metadata queries whose protocol has not been selected yet.
+// protocol; other routes retain their native service or explicit profile
+// reference rules, including metadata queries whose protocol is unselected.
 //
 // Conditions describe display capabilities until ForRequest evaluates a request.
 // This method keeps authentication and endpoint policies outside the model rule
 // selection, so a canonical OpenAI identity cannot acquire Codex OAuth field
 // removal or Compact effort aliases through an intermediary.
-func (r *Resolution) applyModelEncoding(patch *modelcatalog.Attributes, conditions modelcatalog.ParameterConditions) {
+func (r *Resolution) applyModelEncoding(author, model string, hasReference bool, patch *modelcatalog.Attributes, conditions modelcatalog.ParameterConditions) {
 	t := r.Target
-	author, model := t.modelEncodingIdentity()
 	// Intermediary encodings are selected explicitly; model constraints cannot be
 	// inferred for a different wire shape or a route with no selected protocol.
 	if t.usesCanonicalIdentity() && !slices.Contains([]string{"openai_chat_completions", "openai_responses", "anthropic_messages"}, t.UpstreamProtocol) {
@@ -40,11 +39,11 @@ func (r *Resolution) applyModelEncoding(patch *modelcatalog.Attributes, conditio
 	}
 	switch author {
 	case "openai":
-		r.applyOpenAIEncoding(model, patch, conditions)
+		r.applyOpenAIEncoding(model, hasReference, patch, conditions)
 	case "grok":
 		r.applyGrokEncoding(model, patch)
 	case "deepseek":
-		r.applyDeepSeekEncoding(model, patch, conditions)
+		r.applyDeepSeekEncoding(model, hasReference, patch, conditions)
 	}
 }
 
@@ -55,12 +54,11 @@ func (r *Resolution) applyModelEncoding(patch *modelcatalog.Attributes, conditio
 // remains the canonical name throughout these checks, so an intermediary alias
 // cannot lose the author model's adaptive mode. Service rules run first because
 // compatible Messages encoding may refine their default thinking representation.
-func (r *Resolution) applyMessagesEncoding(conditions modelcatalog.ParameterConditions) {
+func (r *Resolution) applyMessagesEncoding(author, model string, conditions modelcatalog.ParameterConditions) {
 	t := r.Target
 	if t.UpstreamProtocol != "anthropic_messages" {
 		return
 	}
-	author, model := t.modelEncodingIdentity()
 	signature := thinkingSignatureMode(model)
 	if t.usesCanonicalIdentity() {
 		switch author {
@@ -94,17 +92,17 @@ func (r *Resolution) applyMessagesEncoding(conditions modelcatalog.ParameterCond
 	}
 }
 
-// modelEncodingIdentity returns the author family and model used for payload
-// rules and request defaults. Targets whose rules come from canonical references
-// use the qualified AttributeModel; unknown authors and missing qualifications
-// empty values.
+// encodingIdentity returns the author family and normalized model name used for
+// payload rules and request defaults. Targets whose rules come from OpenCode
+// canonical references require a qualified AttributeModel; unknown authors and
+// missing qualifications return empty values.
 //
 // Native routes retain service-based selection, Google resource normalization,
-// and service-prefix removal. Qualification is interpreted locally and never
-// changes Target.Platform, catalog service identity, or the outbound Model.
-// These returned names select model rules only, so callers must continue using
-// the original target for authentication, quotas, addresses, and media policy.
-func (t Target) modelEncodingIdentity() (string, string) {
+// and service-prefix removal. On unidentified custom relays, explicit
+// "<author>/<model>" qualification or a profile reference's verified catalog
+// author selects the author's model rules without altering Target.Platform,
+// catalog service identity, or the outbound Model.
+func (t Target) encodingIdentity(canonicalAuthor string, hasReference bool) (string, string) {
 	model := normalize(t.Model)
 	if t.usesCanonicalIdentity() {
 		// A qualified reference supplies author evidence independently of the
@@ -116,11 +114,23 @@ func (t Target) modelEncodingIdentity() (string, string) {
 		}
 		return family, name
 	}
-	if t.Platform == "gemini" || t.Platform == "antigravity" {
+	if t.Platform == "gemini" || t.Platform == "antigravity" ||
+		(t.Platform == "openai" && t.ServiceID() == "") {
 		model = googleResourceModel(model)
 	}
 	if t.ServiceID() != "" {
 		model = strings.TrimPrefix(model, t.ServiceID()+"/")
+		return t.servicePlatform(), model
+	}
+	if prefix, bare, qualified := strings.Cut(model, "/"); qualified && bare != "" && !strings.Contains(bare, "/") {
+		if family := serviceRuleFamily(prefix); family != "" {
+			return family, bare
+		}
+	}
+	if hasReference && canonicalAuthor != "" {
+		if family := serviceRuleFamily(canonicalAuthor); family != "" {
+			return family, model
+		}
 	}
 	return t.servicePlatform(), model
 }

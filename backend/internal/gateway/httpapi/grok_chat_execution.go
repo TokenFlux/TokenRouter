@@ -239,6 +239,10 @@ func (s *GrokExecutor) ConvertedResponses(
 	if err != nil {
 		return nil, true, fmt.Errorf("patch grok responses bridge request: %w", err)
 	}
+	responsesBody, err = gatewayprovider.ApplyModelAttributeParameters(responsesBody, attributes)
+	if err != nil {
+		return nil, true, fmt.Errorf("apply grok responses bridge model parameters: %w", err)
+	}
 
 	// Capture tool intent before PatchGrokResponsesBody drops orphan tool controls
 	// so Free-tier cache routing distinguishes tool-free turns from explicit tools.

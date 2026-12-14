@@ -29,6 +29,7 @@ type MarketplaceModelAttributes struct {
 	Presentation       modelcatalog.Presentation                           // overall available attribute range
 	Protocols          map[capability.ProtocolID]modelcatalog.Presentation // client protocol attribute ranges
 	VideoReadProtocols []capability.ProtocolID                             // client protocols advertising video_read tools
+	Author             string                                              // unanimous verified canonical author ID
 }
 
 // ResolveMarketplaceGroups batch-loads visible group profiles and resolves both
@@ -78,6 +79,7 @@ func (s *ModelAttributeService) ResolveMarketplaceGroups(ctx context.Context, gr
 				Presentation:       presentation,
 				Protocols:          protocols,
 				VideoReadProtocols: resolved.videoReadProtocols,
+				Author:             resolved.author,
 			}
 		}
 		result[id] = models

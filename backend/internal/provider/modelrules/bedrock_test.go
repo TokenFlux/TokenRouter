@@ -23,9 +23,11 @@ func TestBedrockExecutionRules(t *testing.T) {
 		{"us.anthropic.claude-sonnet-4-5-20250929-v1:0", "budget", true},
 		{"eu.anthropic.claude-opus-4-6-v1", "adaptive_or_budget", true},
 		{"global.anthropic.claude-opus-4-7", "adaptive", true},
+		{"in.anthropic.claude-opus-4-7-v1", "adaptive", true},
 		{"us.anthropic.claude-haiku-4-5-20251001-v1:0", "budget", false},
 		{"anthropic.claude-sonnet-5-5", "adaptive_between_tools", true},
 		{"anthropic.claude-fable-5-1", "adaptive", false},
+		{"us.anthropic.claude-fable-5-2", "adaptive", false},
 	} {
 		rules := BedrockExecutionRules(tc.model)
 		require.Equal(t, tc.mode, rules.ThinkingMode)

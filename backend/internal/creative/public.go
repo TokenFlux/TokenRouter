@@ -714,7 +714,7 @@ func (s *Public) ResolveCreativePricing(ctx context.Context, userID int64, valid
 				subscriptionRate *= peak
 			}
 		}
-		rule := tokenEstimationFor(validated.FinalModel, validated.Model)
+		rule := tokenEstimationFor(validated.ReferenceModel, validated.FinalModel, validated.Model)
 		if rule == nil {
 			return nil, ErrCreativeTokenPricingUnsupported
 		}

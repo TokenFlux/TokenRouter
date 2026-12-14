@@ -35,4 +35,15 @@ describe('modelAuthor', () => {
       expect(modelAuthor(modelId)).toBeNull()
     },
   )
+
+  // Custom aliases backed by a verified catalog or reference_model author receive
+  // the catalog author's display label before falling back to ID regexes.
+  it.each([
+    ['flagship-coding-alias', 'anthropic', 'Anthropic'],
+    ['seedance-pro', 'bytedance-seed', 'ByteDance'],
+    ['mimo-pro', 'xiaomi', 'Xiaomi'],
+    ['nemotron-lightning', 'nvidia', 'NVIDIA'],
+  ])('attributes %s via catalog author %s to %s', (modelId, catalogAuthor, expected) => {
+    expect(modelAuthor(modelId, catalogAuthor)).toBe(expected)
+  })
 })

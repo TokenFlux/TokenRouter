@@ -19,6 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
@@ -387,13 +388,21 @@ func (s *runSession) CompleteGeneration(ctx context.Context, _ gatewaymedia.Gene
 	if strings.TrimSpace(s.currentDiag.ModelVersion) != "" && upstreamModel == "" {
 		upstreamModel = strings.TrimSpace(s.currentDiag.ModelVersion)
 	}
+	var referenceModel string
+	if prov != nil && prov.Capabilities != nil {
+		referenceModel = prov.Capabilities.ReferenceModel
+		if referenceModel == "" {
+			referenceModel = prov.Capabilities.Target.AttributeModel
+		}
+	}
 	s.completedResult = &creative.CreativeExecuteResult{
-		Outputs:       s.currentDiag.Outputs,
-		ProviderID:    prov.Record.ID,
-		Platform:      prov.Record.Platform,
-		UpstreamModel: upstreamModel,
-		ServiceTier:   s.currentDiag.ServiceTier,
-		Usage:         s.currentDiag.Usage,
+		Outputs:        s.currentDiag.Outputs,
+		ProviderID:     prov.Record.ID,
+		Platform:       prov.Record.Platform,
+		UpstreamModel:  upstreamModel,
+		ReferenceModel: referenceModel,
+		ServiceTier:    s.currentDiag.ServiceTier,
+		Usage:          s.currentDiag.Usage,
 	}
 }
 
@@ -459,7 +468,21 @@ func (s *runSession) candidatePlatforms() []string {
 	if modelHint == "" {
 		modelHint = s.run.Model
 	}
-	base := creative.PreferredPlatformsForModel(modelHint, s.payload.ThinkingLevel)
+	var referenceHint, authorHint string
+	if s.runner != nil && s.runner.Deps.Attributes != nil && s.group != nil {
+		session := routing.ModelAttributesFromContext(s.ctx)
+		if session == nil {
+			session = s.runner.Deps.Attributes.NewSession()
+		}
+		if resolved, resolveErr := session.Resolve(s.ctx, s.group.ID, modelrules.Target{
+			Platform: capability.PlatformOpenAI,
+			Model:    modelHint,
+		}); resolveErr == nil {
+			referenceHint = resolved.ReferenceModel
+			authorHint = resolved.CanonicalAuthor
+		}
+	}
+	base := creative.PreferredPlatformsForModel(modelHint, s.payload.ThinkingLevel, referenceHint, authorHint)
 	if s.run.Operation == creative.CreativeOperationInpaint || outputFormat == "gif" || s.run.FrameCount > 0 {
 		// Masked inpainting and animated GIF generation are supported only on
 		// OpenAI-protocol image routes.

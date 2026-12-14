@@ -92,7 +92,7 @@ Responses、Chat 或 Gemini GenerateContent 转换为 Anthropic Messages 以及�
 - 断点线格式：新写入的断点默认使用省略 `ttl` 的 `{"type":"ephemeral"}`。有效 TTL 动作为 `5m` 时删除 `ephemeral` 断点上的 `ttl` 字段（匹配 Anthropic、Vertex、各版本 Bedrock 与兼容中继的通用 5m 默认值）；有效动作为 `1h` 时写入 `"ttl": "1h"`。
 - 显式与顶层配额：`explicit` 模式依次在 `tools`、`system` 与末尾可缓存 `messages` 块放置断点，跳过 `thinking`、`redacted_thinking` 与空白文本块，并遵守 4 断点上限与混合 1h/5m 前缀排序规则；`top_level` 模式在根对象写入 `cache_control`，`EnforceCacheControlLimit` 将其计入 4 槽上限。
 - OAuth 伪装协同：Anthropic OAuth 伪装（`Mimic`）在策略执行前注入系统与工具断点，策略层依据伪装前客户端是否自带 `cache_control` 判定 `inject_if_missing` 与 `rewrite`。
-- 模型与平台资格：按最终映射后的上游模型判断资格；GLM、Kimi、DeepSeek、MiniMax、Qwen Thinking 等原样回传家族及 Kimi、Zhipu、DeepSeek 等非 Claude 平台保持原有 `cache_control` 不变。Bedrock 在策略之后继续按型号能力剥离旧型号不支持的 `ttl` 字段。
+- 模型与平台资格：结合最终映射后的上游模型与已解析的 `Resolution`（含 `reference_model` 继承的 `SignatureMode` 与原厂归属）判断资格；配置了 Claude `reference_model` 的自定义中继别名同样命中分组缓存断点与 TTL 策略，而 GLM、Kimi、DeepSeek、MiniMax、Qwen Thinking 等原样回传家族及 Kimi、Zhipu、DeepSeek 等非 Claude 平台保持原有 `cache_control` 不变。Bedrock 转发与分组兼容预处理均消费 `Resolution.Rules`，在策略之后按型号能力剥离旧型号不支持的 `ttl` 字段。
 - 快照与计费：分组缓存策略与 Key 级 `force_claude_1h_cache` 均随认证快照下发（见[提供商调度与缓存一致性](../architecture/provider_scheduling_and_cache.md#认证快照)）。计费严格按上游实际返回的 `5m` / `1h` 缓存写入用量分档结算，不改写响应或内部计费桶；如需将 `1h` 写入按 `5m` 费率计费，在关联的共享价格配置中配置对应单价（见[缓存写入分档](../domains/routing_and_billing.md#cache_write_pricing)）。历史 `usage_logs.cache_ttl_overridden` 列保留用于只读展示，新请求固定为 `false`。
 
 <a id="bedrock_region_routing"></a>

@@ -64,17 +64,20 @@ type ValidatedCreativeParams struct {
 	// FinalModel is the first eligible upstream name in the chosen platform
 	// route used for creation capabilities and pricing. The worker resolves its
 	// actually selected provider model during preparation.
-	FinalModel    string               // resolved upstream image model
-	Operation     string               // normalized creative operation name
-	Prompt        string               // trimmed plaintext submitted prompt
-	PromptHash    string               // SHA-256 prompt digest
-	ImageSize     string               // normalized image size tier
-	AspectRatio   string               // normalized image shape option
-	Quality       string               // normalized image quality option
-	Background    string               // normalized image background option
-	ThinkingLevel string               // normalized image reasoning option
-	OutputCount   int                  // validated requested image count
-	Sources       []CreativeInputImage // normalized source image values
+	FinalModel string // resolved upstream image model
+	// ReferenceModel retains any profile reference or canonical author model
+	// resolved during validation so token quotes match custom relay aliases.
+	ReferenceModel string               // resolved profile reference model identity
+	Operation      string               // normalized creative operation name
+	Prompt         string               // trimmed plaintext submitted prompt
+	PromptHash     string               // SHA-256 prompt digest
+	ImageSize      string               // normalized image size tier
+	AspectRatio    string               // normalized image shape option
+	Quality        string               // normalized image quality option
+	Background     string               // normalized image background option
+	ThinkingLevel  string               // normalized image reasoning option
+	OutputCount    int                  // validated requested image count
+	Sources        []CreativeInputImage // normalized source image values
 	// Mask is present for validated inpaint input and carries PNG bytes whose
 	// dimensions match the first source. Other creation operations reject a
 	// supplied mask.
@@ -450,6 +453,7 @@ func (s *Public) ValidateCreateParams(ctx context.Context, userID int64, params 
 		Platform:          route.Platform,
 		Model:             model,
 		FinalModel:        finalModel,
+		ReferenceModel:    route.ReferenceModel,
 		Operation:         operation,
 		Prompt:            prompt,
 		PromptHash:        promptHash,

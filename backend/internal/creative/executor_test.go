@@ -153,3 +153,29 @@ func TestCreativeExecutorPolicyReadFailureStopsSelection(t *testing.T) {
 	_, err := executor.Prepare(context.Background(), CreativeRun{GroupID: 12, Model: "gpt-image-1"})
 	require.ErrorContains(t, err, "policy is unavailable")
 }
+
+// TestPreferredPlatformsForModelHonorsReferenceHintsAndPublisherPaths verifies
+// that Vertex publisher paths, resolved reference_model IDs, and canonical
+// author hints select the native execution platform first in mixed groups.
+func TestPreferredPlatformsForModelHonorsReferenceHintsAndPublisherPaths(t *testing.T) {
+	require.Equal(
+		t,
+		[]string{PlatformGemini, PlatformOpenAI, PlatformGrok},
+		PreferredPlatformsForModel("projects/p/locations/global/publishers/google/models/gemini-3.1-flash-image", ""),
+	)
+	require.Equal(
+		t,
+		[]string{PlatformGemini, PlatformOpenAI, PlatformGrok},
+		PreferredPlatformsForModel("custom-banana-alias", "", "gemini-nano-banana-3", "google"),
+	)
+	require.Equal(
+		t,
+		[]string{PlatformGrok, PlatformOpenAI, PlatformGemini},
+		PreferredPlatformsForModel("custom-grok-draw", "", "grok-imagine-image-2.0", "xai"),
+	)
+	require.Equal(
+		t,
+		[]string{PlatformOpenAI, PlatformGemini, PlatformGrok},
+		PreferredPlatformsForModel("custom-gpt-draw", "", "gpt-image-2.6", "openai"),
+	)
+}

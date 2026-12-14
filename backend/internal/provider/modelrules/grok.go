@@ -7,9 +7,28 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 )
 
-// grok.go defines Grok model parameters across text, image and video routes. The
-// selected upstream protocol determines which text controls can be sent, and
-// full model names select the registered media sizes and operations.
+// grok.go defines xAI Grok request encoding restrictions for text routes. The
+// selected upstream protocol determines whether OpenAI-shaped field exclusions
+// apply, while GrokDropFields shares model-specific parameter bans between
+// attribute resolution and upstream request patching.
+
+// GrokDropFields returns the request parameter names rejected by a specific xAI
+// Grok model family. Qualified paths are reduced to their final model segment
+// before matching, and models without extra parameter bans return nil.
+func GrokDropFields(model string) []string {
+	normalized := normalize(model)
+	if slash := strings.LastIndex(normalized, "/"); slash >= 0 {
+		normalized = normalized[slash+1:]
+	}
+	switch {
+	case strings.HasPrefix(normalized, "grok-4.20"):
+		return []string{"logprobs", "top_logprobs"}
+	case normalized == "grok-4.5":
+		return []string{"presence_penalty", "presencePenalty", "frequency_penalty", "frequencyPenalty", "stop"}
+	default:
+		return nil
+	}
+}
 
 // applyGrokEncoding selects payload controls for the final Grok author identity.
 func (r *Resolution) applyGrokEncoding(model string, patch *modelcatalog.Attributes) {
@@ -25,33 +44,7 @@ func (r *Resolution) applyGrokEncoding(model string, patch *modelcatalog.Attribu
 	if slices.Contains([]string{"grok-composer", "grok-composer-2.5-fast", "composer-2.5"}, model) {
 		patch.ReasoningOptions = new([]modelcatalog.ReasoningOption{})
 	}
-	if strings.HasPrefix(model, "grok-4.20") {
-		r.Rules.DropFields = append(r.Rules.DropFields, "logprobs", "top_logprobs")
+	if dropped := GrokDropFields(model); len(dropped) > 0 {
+		r.Rules.DropFields = append(r.Rules.DropFields, dropped...)
 	}
-	if model == "grok-4.5" {
-		r.Rules.DropFields = append(r.Rules.DropFields, "presence_penalty", "presencePenalty", "frequency_penalty", "frequencyPenalty", "stop")
-	}
-}
-
-// grokMedia returns fallback media parameters for registered Grok image and
-// video models when catalog or supplement data omits those fields.
-func grokMedia(model string) *modelcatalog.MediaCapabilities {
-	result := &modelcatalog.MediaCapabilities{}
-	if slices.Contains([]string{"grok-imagine-video", "grok-imagine-video-1.5", "grok-imagine-video-1.5-preview", "grok-imagine-video-2"}, model) {
-		result.VideoOperations = []string{"generate", "edit", "extend"}
-		result.VideoParameters = []string{"resolution", "duration", "aspect_ratio"}
-		return result
-	}
-	if !slices.Contains([]string{"grok-imagine", "grok-imagine-edit", "grok-imagine-image", "grok-imagine-image-pro", "grok-imagine-image-quality", "grok-imagine-image-2.0"}, model) {
-		return nil
-	}
-	result.ImageOperations = []string{"generate", "edit"}
-	result.ImageSizeMode = new(modelcatalog.ImageSizeModeResolutionAndAspect)
-	result.ImageSizes = []string{"1K", "2K"}
-	result.AspectRatios = []string{"1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "2:1", "1:2", "19.5:9", "9:19.5", "20:9", "9:20", "21:9", "5:2", "auto"}
-	result.MaxReferenceImages = new(3)
-	if model == "grok-imagine-image-2.0" {
-		result.Qualities = []string{"low", "medium"}
-	}
-	return result
 }

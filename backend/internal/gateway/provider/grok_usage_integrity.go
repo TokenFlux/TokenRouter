@@ -25,13 +25,24 @@ func HasBillableGrokChatUsage(usage openai.ForwardUsage) bool {
 		usage.CacheReadInputTokens > 0
 }
 
-// RequiresBillableGrokChatUsage recognizes Grok platform targets or any
-// supplied Grok model identity. Model checks trim whitespace, ignore case, and
-// inspect the final slash-separated component, covering namespaced models sent
-// through compatible providers.
+// RequiresBillableGrokChatUsage recognizes Grok platform targets, routes
+// resolved to the xAI author or a Grok reference_model, or any supplied Grok
+// model identity. Model checks trim whitespace, ignore case, and inspect the
+// final slash-separated component for compatible providers.
 func RequiresBillableGrokChatUsage(provider *ExecutionProvider, models ...string) bool {
-	if provider != nil && provider.Record.Platform == capability.PlatformGrok {
-		return true
+	if provider != nil {
+		if provider.Record.Platform == capability.PlatformGrok {
+			return true
+		}
+		if provider.Capabilities != nil {
+			if provider.Capabilities.CanonicalAuthor == "xai" {
+				return true
+			}
+			models = append([]string{
+				provider.Capabilities.ReferenceModel,
+				provider.Capabilities.Target.AttributeModel,
+			}, models...)
+		}
 	}
 	for _, model := range models {
 		normalized := strings.ToLower(strings.TrimSpace(model))

@@ -321,7 +321,7 @@ func ConversionDialect(ctx context.Context, target *ExecutionProvider, result mo
 		ProviderID:          providerID,
 		Tools:               conversionTools(target, routeTarget.ServiceID(), platform, providerType, upstream),
 		ToolNameMaxBytes:    toolNameMaxBytes,
-		ReplayScheme:        conversionReplayScheme(routeTarget, result.Rules.SignatureMode, platform, shortModel, antigravityModel, upstream),
+		ReplayScheme:        conversionReplayScheme(routeTarget, result.CanonicalAuthor, result.ReferenceModel, result.Rules.SignatureMode, platform, shortModel, antigravityModel, upstream),
 		ReasoningHistory:    reasoningHistory,
 		SchemaDialect:       schemaDialect,
 		Reasoning:           reasoning,
@@ -497,6 +497,8 @@ func conversionTools(
 // AttributeModel rather than guessing an issuer from outbound alias names.
 func conversionReplayScheme(
 	route modelrules.Target,
+	resolvedAuthor string,
+	referenceModel string,
 	signatureMode string,
 	platform string,
 	shortModel string,
@@ -545,10 +547,24 @@ func conversionReplayScheme(
 		if serviceID == "openai" {
 			return ir.SchemeOpenAI
 		}
-		// Custom-URL OpenAI API Key relays without a recognized third-party host retain
-		// OpenAI continuity only when the outbound model is not a known non-OpenAI family.
-		if platform == "openai" && serviceID == "" && !isForeignOpenAIModel(shortModel) {
-			return ir.SchemeOpenAI
+		// Custom-URL OpenAI API Key relays without a recognized third-party host
+		// prefer verified catalog/reference authorship ("openai" keeps OpenAI
+		// continuity; any other verified author strips it) before falling back to
+		// family-prefix exclusions for uncatalogued deployment names.
+		if platform == "openai" && serviceID == "" {
+			if resolvedAuthor == "openai" {
+				return ir.SchemeOpenAI
+			}
+			if resolvedAuthor != "" {
+				return ""
+			}
+			effectiveModel := shortModel
+			if strings.TrimSpace(referenceModel) != "" {
+				effectiveModel = shortGoogleModel(referenceModel)
+			}
+			if !isForeignOpenAIModel(effectiveModel) {
+				return ir.SchemeOpenAI
+			}
 		}
 		return ""
 
@@ -638,6 +654,9 @@ func isClaudeFamilyModel(model string) bool {
 // known passback or non-OpenAI vendor family. Unrecognized custom deployment
 // names return false so OpenAI API-key relays retain OpenAI encrypted continuity.
 func isForeignOpenAIModel(model string) bool {
+	if _, bare, qualified := strings.Cut(model, "/"); qualified && bare != "" && !strings.Contains(bare, "/") {
+		model = bare
+	}
 	switch {
 	case isClaudeFamilyModel(model),
 		strings.HasPrefix(model, "gemini-"),

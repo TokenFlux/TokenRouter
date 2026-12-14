@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/provider/qodermodel"
 )
 
@@ -282,25 +283,10 @@ func parseCatalogEfforts(raw json.RawMessage) ([]string, string, error) {
 	return result, defaultEffort, nil
 }
 
-// qoderPublicIdentity qualifies explicit model names by their author family.
-// Dynamic product tiers and opaque brand names retain no catalog identity;
-// their backing model and monetary price cannot be inferred from a route key.
+// qoderPublicIdentity qualifies explicit model names through the shared
+// modelcatalog author-family registry. Dynamic product tiers and opaque brand
+// names retain no catalog identity; their backing model and monetary price
+// cannot be inferred from a route key.
 func qoderPublicIdentity(alias string) string {
-	families := []struct{ prefix, author string }{
-		{"qwen", "alibaba"},
-		{"deepseek-", "deepseek"},
-		{"glm-", "zhipuai"},
-		{"kimi-", "moonshotai"},
-		{"minimax-", "minimax"},
-		{"step-", "stepfun"},
-		{"claude-", "anthropic"},
-		{"gpt-", "openai"},
-		{"gemini-", "google"},
-	}
-	for _, family := range families {
-		if strings.HasPrefix(alias, family.prefix) && strings.ContainsAny(alias[len(family.prefix):], "0123456789") {
-			return family.author + "/" + alias
-		}
-	}
-	return ""
+	return modelcatalog.QualifyPublicModelIdentity(alias)
 }

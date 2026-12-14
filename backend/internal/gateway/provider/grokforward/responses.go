@@ -50,6 +50,7 @@ import (
 // successful result keeps caller, billing, and vendor model identities
 // separate.
 func Forward(ctx context.Context, p Ports, o Options, in Input) (*forwardcore.OpenAIResult, error) {
+	rawInputBody := in.Body
 	body, originalModel, reqStream, startTime := in.Body, in.OriginalModel, in.Stream, in.StartedAt
 
 	if in.ProviderType != "oauth" && in.ProviderType != "apikey" {
@@ -87,6 +88,13 @@ func Forward(ctx context.Context, p Ports, o Options, in Input) (*forwardcore.Op
 				p.InvalidRequest(prepErr.Error(), "input")
 			}
 			return nil, prepErr
+		}
+		body = rewritten
+	}
+	if !in.Compact && o.ApplyModelParameters != nil {
+		rewritten, paramErr := o.ApplyModelParameters(ctx, upstreamModel, body)
+		if paramErr != nil {
+			return nil, paramErr
 		}
 		body = rewritten
 	}
@@ -129,12 +137,12 @@ func Forward(ctx context.Context, p Ports, o Options, in Input) (*forwardcore.Op
 	// to the stable tool prefix. Use the original body when Claude Code session identity
 	// would otherwise be lost during metadata stripping.
 	cacheIdentityBody := patchedBody
-	if grok.ExtractClaudeCodeSessionIDFromPayload(body) != "" {
-		cacheIdentityBody = body
+	if grok.ExtractClaudeCodeSessionIDFromPayload(rawInputBody) != "" {
+		cacheIdentityBody = rawInputBody
 	}
 	cacheIdentity := p.CacheIdentity(cacheIdentityBody, upstreamModel)
 	mixedCacheIntentBody := append([]byte(nil), patchedBody...)
-	patchedBody, err = grok.ApplyGrokResponsesCacheIdentity(patchedBody, body, cacheIdentity, in.OAuth)
+	patchedBody, err = grok.ApplyGrokResponsesCacheIdentity(patchedBody, rawInputBody, cacheIdentity, in.OAuth)
 	if err != nil {
 		return nil, fmt.Errorf("apply grok prompt cache identity: %w", err)
 	}

@@ -185,7 +185,7 @@ func (d *Dependencies) executeOpenAIAttempt(
 			diag.TerminalErr = creative.CreativeNonRetryableError("parse image request for OAuth bridge: %v", parseErr)
 			return diag
 		}
-		responsesBody, buildErr := openai.BuildOpenAIImagesResponsesRequest(parsed, upstreamModel, mainModel)
+		responsesBody, buildErr := openai.BuildOpenAIImagesResponsesRequest(parsed, upstreamModel, mainModel, media)
 		if buildErr != nil {
 			diag.TerminalErr = creative.CreativeNonRetryableError("build OAuth image tool request: %v", buildErr)
 			return diag

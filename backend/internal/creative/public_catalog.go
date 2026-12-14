@@ -11,7 +11,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 )
 
 // public_catalog.go lists user-accessible Creative Studio models, discovers
@@ -64,9 +63,10 @@ type creativeModelRoute struct {
 	// common attributes per operation
 	OperationAttributes map[string]modelcatalog.Attributes
 	// Platform names the chosen platform; Model is its first resolved
-	// upstream image name.
-	Platform, Model string
-	Operations      []string // admitted operations by platform
+	// upstream image name; ReferenceModel carries any resolved reference or
+	// canonical author model identity for token estimation.
+	Platform, Model, ReferenceModel string
+	Operations                      []string // admitted operations by platform
 }
 
 // mappedCatalogModel returns trimmed nonblank provider mapping or the supplied
@@ -201,7 +201,7 @@ func (s *Public) ListModels(ctx context.Context, userID int64) (*CreativeModelsR
 			}
 			publicPricing := quote.ToPublic(effectiveRate)
 			if publicPricing.PricingMode == CreativePricingModeToken {
-				publicPricing.TokenEstimation = tokenEstimationFor(finalModel, model)
+				publicPricing.TokenEstimation = tokenEstimationFor(routes[model].ReferenceModel, finalModel, model)
 				if publicPricing.TokenEstimation == nil {
 					continue
 				}
@@ -430,8 +430,6 @@ func CreativeCapabilitiesForModel(platform, model string, attributes ...modelcat
 		if len(result.ThinkingLevels) > 0 && result.DefaultThinkingLevel == "" {
 			result.DefaultThinkingLevel = CreativeDefaultOption(result.ThinkingLevels, "minimal")
 		}
-	} else {
-		media = modelrules.MediaForModel(platform, model)
 	}
 	if media == nil {
 		return result

@@ -66,6 +66,9 @@ type Resolution struct {
 	// ReferenceModel identifies the profile target supplying effective attributes.
 	// Target continues to describe the actual outbound model and execution route.
 	ReferenceModel string `json:"reference_model,omitempty"`
+	// CanonicalAuthor identifies the verified model developer from the catalog
+	// entry or profile reference; unattributed custom relays leave it empty.
+	CanonicalAuthor string `json:"canonical_author,omitempty"`
 	// ConfiguredAttributes preserves the effective profile inputs when the wire
 	// adapter constrains them. Preview exposes both values to explain a conflict.
 	ConfiguredAttributes *modelcatalog.Attributes `json:"configured_attributes,omitempty"`
@@ -179,11 +182,27 @@ func (v View) resolve(route Target, override modelcatalog.Attributes, reference 
 		// known service endpoint.
 		entry = v.catalog.LookupRoute("", "", model)
 	}
+	result.CanonicalAuthor = entry.Author()
+	if result.CanonicalAuthor == "" && reference != "" {
+		if qualified := modelcatalog.QualifyPublicModelIdentity(reference); qualified != "" {
+			result.CanonicalAuthor, _, _ = strings.Cut(qualified, "/")
+		}
+	}
 	result.Attributes = entry.Attributes.Clone()
 	for _, field := range result.Attributes.FieldNames() {
 		result.Sources[field] = "models.dev"
 	}
 	maps.Copy(result.Sources, entry.AttributeSources)
+	// OpenAI API-compatible routes without OAuth credentials can forward third-party
+	// image or video models whose public author media defaults live outside the
+	// default openai service entry.
+	if result.Attributes.Media == nil && v.lookupModel == nil &&
+		target.Platform == "openai" && target.ProviderType != "oauth" && target.ProviderType != "setup-token" {
+		if media, source := v.catalog.PublicMedia(googleResourceModel(normalize(model))); media != nil {
+			result.Attributes.Media = media
+			result.Sources["media"] = source
+		}
+	}
 	if result.Attributes.Responses != nil {
 		responsesSource := result.Sources["responses"]
 		if responsesSource == "" {
@@ -202,7 +221,7 @@ func (v View) resolve(route Target, override modelcatalog.Attributes, reference 
 			result.Sources["media."+field] = mediaSource
 		}
 	}
-	result.applyPlatform()
+	result.applyPlatform(entry, reference != "")
 	if target.ProviderModels != nil {
 		result.patch(providerAttrs, "provider")
 	}
@@ -243,7 +262,8 @@ func (v View) lookup(target Target, model string) modelcatalog.Entry {
 	if model != "" && v.lookupModel != nil {
 		return modelcatalog.Entry{Attributes: v.lookupModel(model)}
 	}
-	if target.Platform == "gemini" || target.Platform == "antigravity" {
+	if target.Platform == "gemini" || target.Platform == "antigravity" ||
+		(target.Platform == "openai" && target.ServiceID() == "") {
 		model = googleResourceModel(normalize(model))
 	}
 	service := target.ServiceID()
@@ -313,7 +333,7 @@ func (r *Resolution) applyResponsesRestrictions() {
 // disabled reasoning flags adjust encoding mode without requiring hardcoded IDs.
 func (r *Resolution) refreshClaudeThinkingMode() {
 	t := r.Target
-	author, model := t.modelEncodingIdentity()
+	author, model := t.encodingIdentity(r.CanonicalAuthor, r.ReferenceModel != "")
 	canonicalClaude := canonicalClaudeModelName(model)
 	claudeAccess := t.servicePlatform() == "anthropic" &&
 		(strings.HasPrefix(canonicalClaude, "claude-") || t.ProviderType == "bedrock" || t.ProviderType == "service_account")
@@ -349,7 +369,7 @@ func (r Resolution) ForRequest(state RequestState) Resolution {
 	if r.ReferenceModel != "" {
 		target.Model = r.ReferenceModel
 	}
-	author, model := target.modelEncodingIdentity()
+	author, model := target.encodingIdentity(r.CanonicalAuthor, r.ReferenceModel != "")
 	r.Attributes = r.Attributes.Clone()
 	if state.Thinking == nil {
 		// Conditional parameters need the adapter's default thinking state when

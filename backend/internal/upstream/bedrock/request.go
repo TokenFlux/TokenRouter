@@ -55,7 +55,7 @@ var (
 	// BedrockCrossRegionPrefixes identifies known inference-profile prefixes for
 	// base-ID lookup and vendor-ID recognition; date and version suffixes remain
 	// on the resulting identity.
-	BedrockCrossRegionPrefixes = []string{"us.", "eu.", "apac.", "jp.", "au.", "us-gov.", "global."}
+	BedrockCrossRegionPrefixes = []string{"us.", "eu.", "apac.", "in.", "jp.", "au.", "us-gov.", "global."}
 
 	// BedrockSupportedBetaTokens lists beta tokens allowed in Invoke requests.
 	// Sources: AWS Bedrock documentation and litellm anthropic_beta_headers_config.json.
@@ -377,10 +377,10 @@ func RemoveCustomFieldFromTools(body []byte) []byte {
 	return body
 }
 
-// IsBedrockClaude45OrNewer reports whether the resolved catalogue rules
-// contain cache TTL entries.
-func IsBedrockClaude45OrNewer(modelID string) bool {
-	return len(modelrules.BedrockExecutionRules(modelID).CacheTTL) > 0
+// IsBedrockClaude45OrNewer reports whether the supplied or fallback catalogue
+// rules contain explicit cache TTL entries.
+func IsBedrockClaude45OrNewer(modelID string, rules ...modelrules.ExecutionRules) bool {
+	return len(bedrockExecutionRules(modelID, rules).CacheTTL) > 0
 }
 
 // SanitizeBedrockCacheControl removes scope and disallowed TTL fields from
@@ -590,11 +590,11 @@ func ContainsStringInJSONArray(result gjson.Result, target string) bool {
 	return false
 }
 
-// BedrockModelSupportsToolSearch reports a present true catalogue tool-search
-// capability for modelID.
-func BedrockModelSupportsToolSearch(modelID string) bool {
-	rules := modelrules.BedrockExecutionRules(modelID)
-	return rules.ToolSearch != nil && *rules.ToolSearch
+// BedrockModelSupportsToolSearch reports a present true tool-search capability
+// from the supplied rule override or fallback catalogue lookup for modelID.
+func BedrockModelSupportsToolSearch(modelID string, rules ...modelrules.ExecutionRules) bool {
+	resolved := bedrockExecutionRules(modelID, rules)
+	return resolved.ToolSearch != nil && *resolved.ToolSearch
 }
 
 // FilterBedrockBetaTokens translates, allowlists, and deduplicates tokens in
@@ -671,16 +671,16 @@ func ContainsAnyBedrockBetaToken(tokens []string, targets ...string) bool {
 	return false
 }
 
-// IsBedrockOpus47OrNewer combines catalogue adaptive-thinking mode with an
-// Opus substring in modelID.
-func IsBedrockOpus47OrNewer(modelID string) bool {
-	return modelrules.BedrockExecutionRules(modelID).ThinkingMode == "adaptive" && strings.Contains(strings.ToLower(modelID), "opus")
+// IsBedrockOpus47OrNewer combines resolved or fallback adaptive-thinking mode
+// with an Opus substring in modelID.
+func IsBedrockOpus47OrNewer(modelID string, rules ...modelrules.ExecutionRules) bool {
+	return bedrockExecutionRules(modelID, rules).ThinkingMode == "adaptive" && strings.Contains(strings.ToLower(modelID), "opus")
 }
 
-// IsBedrockFable5 combines catalogue adaptive-thinking mode with a Fable
-// substring in modelID.
-func IsBedrockFable5(modelID string) bool {
-	return modelrules.BedrockExecutionRules(modelID).ThinkingMode == "adaptive" && strings.Contains(strings.ToLower(modelID), "fable")
+// IsBedrockFable5 combines resolved or fallback adaptive-thinking mode with a
+// Fable substring in modelID.
+func IsBedrockFable5(modelID string, rules ...modelrules.ExecutionRules) bool {
+	return bedrockExecutionRules(modelID, rules).ThinkingMode == "adaptive" && strings.Contains(strings.ToLower(modelID), "fable")
 }
 
 // SanitizeBedrockThinking adjusts existing object-valued thinking for the
@@ -688,12 +688,11 @@ func IsBedrockFable5(modelID string) bool {
 // preserves the body, and cleanup modification errors are discarded.
 //
 // Adaptive modes convert enabled to adaptive and remove its explicit budget.
-// Already adaptive Fable input also loses budget through the
-// catalogue-specific predicate; other already adaptive input keeps it.
-// Remaining enabled modes receive the default budget only when its field is
-// absent, so an explicit zero remains present. The first supplied rule
-// overrides the main thinking-mode lookup, while the Fable predicate still
-// uses catalogue resolution.
+// Already adaptive Fable input also loses budget through the resolved Fable
+// predicate; other already adaptive input keeps it. Remaining enabled modes
+// receive the default budget only when its field is absent, so an explicit zero
+// remains present. The first supplied rule overrides both the main thinking-mode
+// lookup and the Fable adaptive predicate.
 func SanitizeBedrockThinking(body []byte, modelID string, rules ...modelrules.ExecutionRules) []byte {
 	thinking := gjson.GetBytes(body, "thinking")
 	if !thinking.Exists() || !thinking.IsObject() {
@@ -713,7 +712,7 @@ func SanitizeBedrockThinking(body []byte, modelID string, rules ...modelrules.Ex
 		if thinkingType == "enabled" {
 			body, _ = sjson.SetBytes(body, "thinking.type", "adaptive")
 		}
-		if thinkingType == "enabled" || thinkingType == "adaptive" && IsBedrockFable5(modelID) {
+		if thinkingType == "enabled" || thinkingType == "adaptive" && IsBedrockFable5(modelID, rules...) {
 			body, _ = sjson.DeleteBytes(body, "thinking.budget_tokens")
 		}
 		return body

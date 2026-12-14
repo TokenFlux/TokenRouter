@@ -11,6 +11,7 @@ import (
 	"io"
 	"maps"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -91,12 +92,13 @@ type Entry struct {
 	// Cost, Tiers, and Fast can share pointers and slices with a published
 	// catalog entry. Lookup and Rows copy attribute data; consumers that change
 	// prices also copy these price values, as Index.Search does.
-	Cost          Cost               `json:"-"` // base catalog token prices
-	Tiers         []CostTier         `json:"-"` // ordered context price tiers
-	Fast          *Cost              `json:"-"` // optional fast mode prices
-	ServicePrices []ServicePrice     `json:"-"` // supported directory service-tier rates
-	VideoPrices   map[string]float64 `json:"-"` // USD per output second by resolution
-	ImagePrices   map[string]float64 `json:"-"` // USD per image by size
+	Cost             Cost               `json:"-"` // base catalog token prices
+	Tiers            []CostTier         `json:"-"` // ordered context price tiers
+	Fast             *Cost              `json:"-"` // optional fast mode prices
+	ServicePrices    []ServicePrice     `json:"-"` // supported directory service-tier rates
+	VideoPrices      map[string]float64 `json:"-"` // USD per output second by resolution
+	ImagePrices      map[string]float64 `json:"-"` // USD per image by size
+	ExplicitCacheTTL []string           `json:"-"` // declared explicit cache TTL labels
 	// FirstParty records known endpoint authorship, subject to an explicit
 	// Canonical identity. Bare-name selection uses it to prefer an author's record.
 	FirstParty       bool `json:"-"`
@@ -150,18 +152,19 @@ type sourceProvider struct {
 
 // sourceModel decodes the attributes and source-unit prices of one catalog record.
 type sourceModel struct {
-	VideoPrices   map[string]float64 `json:"-"`                  // USD per output second by resolution
-	ImagePrices   map[string]float64 `json:"-"`                  // USD per output image by size
-	Protocol      string             `json:"-"`                  // resolved primary upstream protocol
-	ServicePrices []ServicePrice     `json:"-"`                  // normalized service-tier rates
-	Operation     json.RawMessage    `json:"type"`               // optional operation metadata
-	Provider      json.RawMessage    `json:"provider"`           // optional model-specific SDK declaration
-	Name          string             `json:"name"`               // catalog model display name
-	Canonical     string             `json:"canonical_model_id"` // declared public author identity
+	ExplicitCacheTTL []string           `json:"-"`                  // declared explicit cache TTL labels
+	VideoPrices      map[string]float64 `json:"-"`                  // USD per output second by resolution
+	ImagePrices      map[string]float64 `json:"-"`                  // USD per output image by size
+	Protocol         string             `json:"-"`                  // resolved primary upstream protocol
+	ServicePrices    []ServicePrice     `json:"-"`                  // normalized service-tier rates
+	Operation        json.RawMessage    `json:"type"`               // optional operation metadata
+	Provider         json.RawMessage    `json:"provider"`           // optional model-specific SDK declaration
+	Name             string             `json:"name"`               // catalog model display name
+	Canonical        string             `json:"canonical_model_id"` // declared public author identity
 	// Reasoning, DefaultReasoningEffort, ReasoningOptions, Interleaved, ToolCall,
-	// StructuredOutput, Temperature, Attachment, Responses, and Media retain
-	// supplied false values and empty choices. Nil means the catalog has no
-	// declaration for that capability.
+	// StructuredOutput, Temperature, TopP, Attachment, Responses, and Media
+	// retain supplied false values and empty choices. Nil means the catalog has
+	// no declaration for that capability.
 	Reasoning              *bool                  `json:"reasoning"`                          // model reasoning capability flag
 	DefaultReasoningEffort *string                `json:"default_reasoning_effort,omitempty"` // default reasoning effort level
 	ReasoningOptions       *[]ReasoningOption     `json:"reasoning_options"`                  // configurable reasoning control declarations
@@ -169,6 +172,7 @@ type sourceModel struct {
 	ToolCall               *bool                  `json:"tool_call"`                          // tool call capability flag
 	StructuredOutput       *bool                  `json:"structured_output"`                  // structured output capability flag
 	Temperature            *bool                  `json:"temperature"`                        // temperature parameter capability flag
+	TopP                   *bool                  `json:"top_p"`                              // top_p parameter capability flag
 	Attachment             *bool                  `json:"attachment"`                         // attachment input capability flag
 	Responses              *ResponsesCapabilities `json:"responses,omitempty"`                // native OpenAI Responses capability declarations
 	Media                  *MediaCapabilities     `json:"media,omitempty"`                    // media generation parameter declarations
@@ -515,6 +519,7 @@ func (m sourceModel) entry(id, provider string) (Entry, error) {
 		ToolCall:               m.ToolCall,
 		StructuredOutput:       m.StructuredOutput,
 		Temperature:            m.Temperature,
+		TopP:                   m.TopP,
 		Attachment:             m.Attachment,
 		Responses:              m.Responses,
 		Media:                  m.Media,
@@ -525,7 +530,7 @@ func (m sourceModel) entry(id, provider string) (Entry, error) {
 	if err := attrs.Validate(); err != nil {
 		return Entry{}, err
 	}
-	e := Entry{Model: id, Provider: provider, Canonical: m.Canonical, Source: "models.dev", Attributes: attrs, Cost: m.Cost.Cost, Tiers: m.Cost.Tiers, ServicePrices: m.ServicePrices, VideoPrices: m.VideoPrices, ImagePrices: m.ImagePrices}
+	e := Entry{Model: id, Provider: provider, Canonical: m.Canonical, Source: "models.dev", Attributes: attrs, Cost: m.Cost.Cost, Tiers: m.Cost.Tiers, ServicePrices: m.ServicePrices, VideoPrices: m.VideoPrices, ImagePrices: m.ImagePrices, ExplicitCacheTTL: slices.Clone(m.ExplicitCacheTTL)}
 	// The compatibility field names a fixed context threshold. Materialize that
 	// threshold for tier consumers when the catalog has supplied no explicit
 	// tier list.
@@ -592,6 +597,7 @@ func (c *Catalog) Lookup(candidates []string) (Entry, bool) {
 		if entry, ok := c.Entries[normalize(candidate)]; ok {
 			entry.Attributes = entry.Attributes.Clone()
 			entry.AttributeSources = maps.Clone(entry.AttributeSources)
+			entry.ExplicitCacheTTL = slices.Clone(entry.ExplicitCacheTTL)
 			return entry, true
 		}
 	}
@@ -715,7 +721,9 @@ func (v Publication) ServiceOfferings(service string) map[string]Offering {
 // LookupRoute retrieves attributes for a service, an optional public author and
 // a normalized model identity. A provider-qualified name stays scoped to that
 // provider. Missing service entries can use public metadata for the named author.
-// Returned entries borrow the catalog publication and must be cloned before editing.
+// Hosted entries linked by Canonical inherit missing media parameters from their
+// public author record, and returned entries borrow the catalog publication
+// unless cloned before editing.
 func (v Publication) LookupRoute(service, author, model string) Entry {
 	c := v.catalog
 	if c == nil || model == "" {
@@ -724,13 +732,20 @@ func (v Publication) LookupRoute(service, author, model string) Entry {
 	model = normalize(model)
 	if prefix, _, qualified := strings.Cut(model, "/"); qualified && c.Providers[prefix] {
 		if entry, found := c.Lookup([]string{model}); found && entry.Provider == prefix {
-			return entry
+			return c.withPublicAuthorMedia(entry)
 		}
 		return c.publicEntries[model]
 	}
 	if service == "" {
 		if entry, found := c.Lookup([]string{model}); found {
-			return entry
+			return c.withPublicAuthorMedia(entry)
+		}
+		if qualified := QualifyPublicModelIdentity(model); qualified != "" {
+			if entry, found := c.publicEntries[qualified]; found {
+				entry.Attributes = entry.Attributes.Clone()
+				entry.AttributeSources = maps.Clone(entry.AttributeSources)
+				return entry
+			}
 		}
 		attrs, _ := c.LookupAttributes(model, nil)
 		return Entry{Attributes: attrs}
@@ -741,10 +756,10 @@ func (v Publication) LookupRoute(service, author, model string) Entry {
 		}
 	}
 	if entry, exists := c.Lookup([]string{service + "/" + model}); exists && entry.Provider == service {
-		return entry
+		return c.withPublicAuthorMedia(entry)
 	}
 	if entry, exists := c.Lookup([]string{model}); exists && entry.Provider == service {
-		return entry
+		return c.withPublicAuthorMedia(entry)
 	}
 	// This service has no exact record for the model. Read public author
 	// metadata so limits from another provider's service cannot become this
@@ -755,4 +770,63 @@ func (v Publication) LookupRoute(service, author, model string) Entry {
 		}
 	}
 	return Entry{}
+}
+
+// PublicMedia returns cloned media capabilities and media source labels from
+// the model's public author metadata when available. Provider-qualified names
+// belonging to non-author services return nil so relay aliases do not borrow
+// unrelated media presets while OpenAI-compatible relays can inherit author
+// image and video parameters.
+func (v Publication) PublicMedia(model string) (*MediaCapabilities, string) {
+	if v.catalog == nil || strings.TrimSpace(model) == "" {
+		return nil, ""
+	}
+	entry := v.LookupRoute("", "", model)
+	if entry.Attributes.Media == nil {
+		return nil, ""
+	}
+	source := entry.AttributeSources["media"]
+	if source == "" {
+		if entry.Source == "local_supplement" {
+			source = "local_supplement"
+		} else {
+			source = "models.dev"
+		}
+	}
+	return entry.Attributes.Clone().Media, source
+}
+
+// withPublicAuthorMedia fills unset media capability fields on a service entry
+// from the linked canonical author's public entry. Service-specific limits,
+// modalities, prices, and populated media fields remain authoritative.
+func (c *Catalog) withPublicAuthorMedia(entry Entry) Entry {
+	if c == nil || entry.Canonical == "" {
+		return entry
+	}
+	pub, exists := c.publicEntries[normalize(entry.Canonical)]
+	if !exists || pub.Attributes.Media == nil {
+		return entry
+	}
+	merged, filled := FillMissingMedia(entry.Attributes.Media, pub.Attributes.Media)
+	if len(filled) == 0 {
+		return entry
+	}
+	entry.Attributes = entry.Attributes.Clone()
+	entry.Attributes.Media = merged
+	entry.AttributeSources = maps.Clone(entry.AttributeSources)
+	if entry.AttributeSources == nil {
+		entry.AttributeSources = map[string]string{}
+	}
+	source := pub.AttributeSources["media"]
+	if source == "" {
+		if pub.Source == "local_supplement" {
+			source = "local_supplement"
+		} else {
+			source = "models.dev"
+		}
+	}
+	if _, hasMediaSource := entry.AttributeSources["media"]; !hasMediaSource {
+		entry.AttributeSources["media"] = source
+	}
+	return entry
 }

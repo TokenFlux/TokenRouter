@@ -150,6 +150,7 @@ type ModelMarketplaceModel struct {
 	// borrow callback storage and remain read-only while the response is encoded.
 	ProtocolAttributes map[capability.ProtocolID]modelcatalog.Presentation // per-protocol display attribute ranges
 	ID                 string                                              // public request model ID
+	Author             string                                              // unanimous verified canonical author ID
 	// DisplayName uses the resolved attribute's non-nil display-name value,
 	// including an explicitly empty string. Otherwise public assembly retains the
 	// label supplied in the model definition.
@@ -938,11 +939,13 @@ func (s *Marketplace) buildPublicModelsWithQuoter(
 		var presentation *EffectiveModelAttributes
 		var protocolAttributes map[capability.ProtocolID]modelcatalog.Presentation
 		var videoProtocols []capability.ProtocolID
+		var author string
 		if s.options.Attributes != nil {
 			if value, ok := attributes[modelDef.ID]; ok {
 				presentation = &value.Presentation
 				protocolAttributes = value.Protocols
 				videoProtocols = value.VideoReadProtocols
+				author = value.Author
 				attrs := value.Presentation
 				if attrs.DisplayName != nil {
 					modelDef.DisplayName = *attrs.DisplayName
@@ -964,6 +967,7 @@ func (s *Marketplace) buildPublicModelsWithQuoter(
 
 		models = append(models, ModelMarketplaceModel{
 			ID:                 modelDef.ID,
+			Author:             author,
 			Attributes:         presentation,
 			VideoReadProtocols: videoProtocols,
 			ProtocolAttributes: protocolAttributes,

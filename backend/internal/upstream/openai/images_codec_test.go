@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -65,4 +66,22 @@ func TestBuildOpenAIImagesResponsesRequestGIF(t *testing.T) {
 	require.Equal(t, int64(4), gjson.GetBytes(body, "tools.0.frame_count").Int())
 	require.Equal(t, int64(260), gjson.GetBytes(body, "tools.0.frame_duration_ms").Int())
 	require.False(t, gjson.GetBytes(body, "tools.0.partial_images").Exists())
+}
+
+// TestBuildOpenAIImagesResponsesRequestHonorsMediaMaxOutputCount checks that
+// single-output MediaCapabilities suppress n even when the outbound tool model
+// uses a custom relay alias instead of literal dall-e-3.
+func TestBuildOpenAIImagesResponsesRequestHonorsMediaMaxOutputCount(t *testing.T) {
+	parsed := &upstream.ImageRequest{
+		Endpoint: upstream.OpenAIImagesGenerationsEndpoint,
+		Model:    "custom-single-image-alias",
+		Prompt:   "poster",
+		N:        3,
+	}
+	singleMedia := &modelcatalog.MediaCapabilities{MaxOutputCount: new(1)}
+	body, err := BuildOpenAIImagesResponsesRequest(parsed, parsed.Model, "gpt-6-luna", singleMedia)
+	require.NoError(t, err)
+	require.False(t, gjson.GetBytes(body, "tools.0.n").Exists())
+	require.False(t, ShouldPassOpenAIImagesNForMedia("custom-single-image-alias", 3, singleMedia))
+	require.True(t, ShouldPassOpenAIImagesNForMedia("custom-multi-image-alias", 3, &modelcatalog.MediaCapabilities{MaxOutputCount: new(4)}))
 }

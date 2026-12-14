@@ -6,6 +6,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
+	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
@@ -45,6 +46,10 @@ type AnthropicCachePolicyOptions struct {
 	// Models supplies ordered upstream-then-client model identifiers; the first
 	// nonblank entry determines Claude model eligibility.
 	Models []string
+	// Resolution optionally supplies an already resolved model attribute record
+	// so custom aliases with reference_model or canonical authors match Claude
+	// cache eligibility without another catalog lookup.
+	Resolution *modelrules.Resolution
 	// ClientHadCacheControl optionally records whether the incoming request
 	// carried any cache_control before OAuth mimicry injected system or tool
 	// markers. Nil causes inject_if_missing to inspect the supplied body.
@@ -90,6 +95,20 @@ func WithAPIKeyForceClaude1hCache(ctx context.Context, enabled bool) context.Con
 // Key relays, while strict Anthropic models, Claude-named deployments, and
 // native Anthropic OAuth, Setup Token, Bedrock, or Vertex credentials qualify.
 func IsClaudeCachePolicyEligible(target *ExecutionProvider, models ...string) bool {
+	return IsClaudeCachePolicyEligibleWithResolution(context.Background(), target, nil, models...)
+}
+
+// IsClaudeCachePolicyEligibleWithResolution reports whether target, an optional
+// resolved route, and ordered model candidates qualify for Claude prompt-cache
+// breakpoint injection and TTL rewriting. When res is nil, cached capabilities
+// on target or a request attribute session in ctx are consulted for the first
+// nonblank model candidate before falling back to model-name inspection.
+func IsClaudeCachePolicyEligibleWithResolution(
+	ctx context.Context,
+	target *ExecutionProvider,
+	res *modelrules.Resolution,
+	models ...string,
+) bool {
 	if target == nil {
 		return false
 	}
@@ -106,15 +125,27 @@ func IsClaudeCachePolicyEligible(target *ExecutionProvider, models ...string) bo
 			break
 		}
 	}
-	if primaryModel != "" {
-		switch modelidentity.ResolveThinkingProtocol(primaryModel) {
+	if res == nil {
+		res = ExecutionModelResolution(ctx, target, primaryModel, nil, "anthropic_messages")
+	}
+	if res != nil || primaryModel != "" {
+		primaryCandidates := []string(nil)
+		if primaryModel != "" {
+			primaryCandidates = []string{primaryModel}
+		}
+		switch modelidentity.ThinkingProtocolForResolution(res, primaryCandidates...) {
 		case modelidentity.ThinkingProtocolAnthropicStrict:
 			return true
 		case modelidentity.ThinkingProtocolPassbackRequired:
 			return false
 		case modelidentity.ThinkingProtocolUnknown:
 		}
-		if strings.Contains(strings.ToLower(primaryModel), "claude") {
+		if res != nil && res.CanonicalAuthor == "anthropic" {
+			return true
+		}
+		effectiveModel := modelidentity.EffectiveThinkingModel(res, primaryCandidates...)
+		if strings.Contains(strings.ToLower(effectiveModel), "claude") ||
+			strings.Contains(strings.ToLower(primaryModel), "claude") {
 			return true
 		}
 	}
@@ -137,9 +168,15 @@ func IsClaudeCachePolicyEligible(target *ExecutionProvider, models ...string) bo
 // group; follow_request honors the API Key's 1h preference.
 // @project-doc docs/interfaces/anthropic_upstream.md#claude_cache_ttl_policy
 func ResolveAnthropicCacheTTLAction(ctx context.Context, target *ExecutionProvider, models ...string) string {
-	if !IsClaudeCachePolicyEligible(target, models...) {
+	if !IsClaudeCachePolicyEligibleWithResolution(ctx, target, nil, models...) {
 		return ""
 	}
+	return resolveEligibleAnthropicCacheTTLAction(ctx)
+}
+
+// resolveEligibleAnthropicCacheTTLAction selects the effective TTL rewrite
+// label after target and model eligibility has already been confirmed.
+func resolveEligibleAnthropicCacheTTLAction(ctx context.Context) string {
 	switch GroupAnthropicSettings(ctx).CacheTTLPolicy {
 	case routing.GroupAnthropicCacheTTLPolicy5m:
 		return routing.GroupAnthropicCacheTTLPolicy5m
@@ -180,7 +217,7 @@ func ApplyAnthropicCachePolicy(
 	if len(body) == 0 {
 		return body
 	}
-	if !IsClaudeCachePolicyEligible(target, opts.Models...) {
+	if !IsClaudeCachePolicyEligibleWithResolution(ctx, target, opts.Resolution, opts.Models...) {
 		if opts.EnforceLimit {
 			return anthropic.EnforceCacheControlLimit(body)
 		}
@@ -188,7 +225,7 @@ func ApplyAnthropicCachePolicy(
 	}
 
 	settings := GroupAnthropicSettings(ctx)
-	ttlAction := ResolveAnthropicCacheTTLAction(ctx, target, opts.Models...)
+	ttlAction := resolveEligibleAnthropicCacheTTLAction(ctx)
 	applyBreakpoints := shouldApplyAnthropicCacheBreakpoints(settings.CacheBreakpointPolicy, body, opts)
 
 	if applyBreakpoints {

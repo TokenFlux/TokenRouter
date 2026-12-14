@@ -61,8 +61,9 @@ func (r *Runtime) buildRequest(ctx context.Context, output HTTPBoundary, state *
 	// pass.
 	if state == nil || !state.CachePolicyApplied {
 		body = gatewayadapter.ApplyAnthropicCachePolicy(ctx, target, body, gatewayadapter.AnthropicCachePolicyOptions{
-			Origin: gatewayadapter.AnthropicCacheOriginNative,
-			Models: []string{model},
+			Origin:     gatewayadapter.AnthropicCacheOriginNative,
+			Models:     []string{model},
+			Resolution: &attributes,
 		})
 	}
 	if target.Record.Platform == capability.PlatformAnthropic && target.Record.Type == capability.ProviderTypeServiceAccount {
@@ -150,8 +151,9 @@ func (r *Runtime) buildPassthroughRequest(ctx context.Context, output HTTPBounda
 	// passthrough builders when not already applied by the outer passthrough flow.
 	if state == nil || !state.CachePolicyApplied {
 		body = gatewayadapter.ApplyAnthropicCachePolicy(ctx, target, body, gatewayadapter.AnthropicCachePolicyOptions{
-			Origin: gatewayadapter.AnthropicCacheOriginNative,
-			Models: []string{model},
+			Origin:     gatewayadapter.AnthropicCacheOriginNative,
+			Models:     []string{model},
+			Resolution: &attributes,
 		})
 	}
 	options := r.requestOptions(ctx, output, state, target, model, "apikey", false)

@@ -331,6 +331,7 @@ func (a *convertedAttempt) Build(ctx context.Context, body []byte, model string,
 			body = gatewayprovider.ApplyAnthropicCachePolicy(ctx, a.provider, body, gatewayprovider.AnthropicCachePolicyOptions{
 				Origin:       gatewayprovider.AnthropicCacheOriginConverted,
 				Models:       []string{model, a.originalModel},
+				Resolution:   &attributes,
 				EnforceLimit: true,
 			})
 		}

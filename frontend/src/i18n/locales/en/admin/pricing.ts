@@ -600,6 +600,7 @@ export default {
       fastMultiplier: 'Fast / Priority Multiplier',
       ultrafastMultiplier: 'Ultrafast Multiplier',
       maxReasoningEffortMultiplier: 'Max reasoning multiplier',
+      defaultMaxReasoningMultiplier: 'Default {multiplier}',
       fable51DefaultMaxReasoningMultiplier: 'Default 3',
       multiplierPlaceholder: 'Use default',
       inputMultiplier: 'Input multiplier',

@@ -262,6 +262,19 @@ func UsesOpenAILegacyResponseFormat(model string) bool {
 	return strings.HasPrefix(lower, "dall-e") || strings.Contains(lower, "/dall-e")
 }
 
+// UsesOpenAILegacyResponseFormatForMedia reports whether an OpenAI Images route
+// requires response_format="b64_json" instead of output_format. Explicit empty
+// OutputFormats paired with disabled OutputCompression on resolved
+// MediaCapabilities identifies legacy DALL-E payloads across reference_model
+// aliases before falling back to UsesOpenAILegacyResponseFormat.
+func UsesOpenAILegacyResponseFormatForMedia(model string, media *modelcatalog.MediaCapabilities) bool {
+	if media != nil && media.OutputFormats != nil && len(media.OutputFormats) == 0 &&
+		media.OutputCompression != nil && !*media.OutputCompression {
+		return true
+	}
+	return UsesOpenAILegacyResponseFormat(model)
+}
+
 // ResolveRequestedOutputFormat returns the normalized lowercase output format
 // ("png", "jpeg", "webp", or "gif") from payload or run MIME metadata.
 func ResolveRequestedOutputFormat(run creative.CreativeRun, payload creative.CreativeRunPayload) string {
@@ -286,9 +299,13 @@ func BuildOpenAIRequest(run creative.CreativeRun, payload creative.CreativeRunPa
 	if aspectRatio == "" {
 		aspectRatio = run.AspectRatio
 	}
+	var media *modelcatalog.MediaCapabilities
+	if len(mediaCaps) > 0 {
+		media = mediaCaps[0]
+	}
 	wireSize := ResolveOpenAIWireSize(imageSize, aspectRatio, upstreamModel, mediaCaps...)
 	outputFormat := ResolveRequestedOutputFormat(run, payload)
-	legacyDallE := UsesOpenAILegacyResponseFormat(upstreamModel)
+	legacyDallE := UsesOpenAILegacyResponseFormatForMedia(upstreamModel, media)
 
 	if run.Operation == creative.CreativeOperationGenerate {
 		bodyMap := map[string]any{

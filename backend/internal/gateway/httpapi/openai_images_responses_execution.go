@@ -17,6 +17,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -46,8 +47,12 @@ import (
 // Responses conversion with the supplied tool and main models. Missing parsed
 // input, either prompt or main model, or required editing images returns a
 // validation error before an upstream request is built.
-func buildOpenAIImagesResponsesRequest(parsed *gatewaymedia.ImageRequest, toolModel, mainModel string) ([]byte, error) {
-	return openai.BuildOpenAIImagesResponsesRequest(gatewaymedia.NativeImageRequest(parsed), toolModel, mainModel)
+func buildOpenAIImagesResponsesRequest(
+	parsed *gatewaymedia.ImageRequest,
+	toolModel, mainModel string,
+	media ...*modelcatalog.MediaCapabilities,
+) ([]byte, error) {
+	return openai.BuildOpenAIImagesResponsesRequest(gatewaymedia.NativeImageRequest(parsed), toolModel, mainModel, media...)
 }
 
 // handleOpenAIImagesErrorResponse presents or classifies an HTTP image
@@ -225,8 +230,12 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesOAuth(
 		return nil, err
 	}
 
+	var resolvedMedia *modelcatalog.MediaCapabilities
+	if provider != nil && provider.Capabilities != nil {
+		resolvedMedia = provider.Capabilities.Attributes.Media
+	}
 	mainModel := gatewayprovider.ExecutionProtocolRecord(provider).CodexImageResponsesModel()
-	responsesBody, err := buildOpenAIImagesResponsesRequest(parsed, upstreamModel, mainModel)
+	responsesBody, err := buildOpenAIImagesResponsesRequest(parsed, upstreamModel, mainModel, resolvedMedia)
 	if err != nil {
 		return nil, err
 	}

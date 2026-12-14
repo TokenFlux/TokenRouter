@@ -10,6 +10,7 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -498,8 +499,13 @@ func IsOpenAIImagesSelfBuiltRequest(ctx context.Context) bool {
 // declares image_generation as its selected tool. Response readers still
 // classify replies that produce text instead of an image.
 // Optional numeric fields retain supplied zero values through their pointers; n
-// is sent only for eligible multi-image models.
-func BuildOpenAIImagesResponsesRequest(parsed *upstream.ImageRequest, toolModel, mainModel string) ([]byte, error) {
+// is sent only for eligible multi-image models, honoring optional resolved
+// media capabilities before falling back to ShouldPassOpenAIImagesN.
+func BuildOpenAIImagesResponsesRequest(
+	parsed *upstream.ImageRequest,
+	toolModel, mainModel string,
+	media ...*modelcatalog.MediaCapabilities,
+) ([]byte, error) {
 	if parsed == nil {
 		return nil, fmt.Errorf("parsed images request is required")
 	}
@@ -550,9 +556,13 @@ func BuildOpenAIImagesResponsesRequest(parsed *upstream.ImageRequest, toolModel,
 	tool := []byte(`{"type":"image_generation","action":"","model":""}`)
 	tool, _ = sjson.SetBytes(tool, "action", action)
 	tool, _ = sjson.SetBytes(tool, "model", strings.TrimSpace(toolModel))
-	// The model-specific count rule suppresses n for single-image requests and
-	// dall-e-3 while leaving other supplied multi-image counts for upstream validation.
-	if ShouldPassOpenAIImagesN(toolModel, parsed.N) {
+	var resolvedMedia *modelcatalog.MediaCapabilities
+	if len(media) > 0 {
+		resolvedMedia = media[0]
+	}
+	// Suppress n for single-image requests and single-output models declared via
+	// resolved MediaCapabilities or the dall-e-3 fallback rule.
+	if ShouldPassOpenAIImagesNForMedia(toolModel, parsed.N, resolvedMedia) {
 		tool, _ = sjson.SetBytes(tool, "n", parsed.N)
 	}
 
@@ -643,6 +653,19 @@ func ShouldPassOpenAIImagesN(model string, n int) bool {
 		return false
 	}
 	return !strings.EqualFold(strings.TrimSpace(model), "dall-e-3")
+}
+
+// ShouldPassOpenAIImagesNForMedia reports whether an image tool payload should
+// include n. Counts of one or less are omitted; a resolved MaxOutputCount
+// capability governs when present, and otherwise ShouldPassOpenAIImagesN applies.
+func ShouldPassOpenAIImagesNForMedia(model string, n int, media *modelcatalog.MediaCapabilities) bool {
+	if n <= 1 {
+		return false
+	}
+	if media != nil && media.MaxOutputCount != nil {
+		return *media.MaxOutputCount > 1
+	}
+	return ShouldPassOpenAIImagesN(model, n)
 }
 
 // ExtractOpenAIImagesFromResponsesCompleted reads image_generation_call results

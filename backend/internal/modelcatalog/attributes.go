@@ -168,6 +168,9 @@ func (c *Catalog) ApplyAttributeSupplement(model string, body json.RawMessage) e
 	}
 	if !exists {
 		entry = Entry{Model: model, Provider: supplement.Provider, Source: "local_supplement"}
+		if supplement.Provider != "" {
+			entry = classifyModelOrigin(entry, nil)
+		}
 	}
 	entry = fillAttributeSupplement(entry, *supplement.Attributes)
 	c.Entries[key] = entry
@@ -181,7 +184,7 @@ func (c *Catalog) ApplyAttributeSupplement(model string, body json.RawMessage) e
 				c.publicEntries = map[string]Entry{}
 			}
 			c.publicEntries[key] = Entry{
-				Model: key, Provider: lab, Canonical: key,
+				Model: key, Provider: lab, Canonical: key, FirstParty: true,
 				Source: "local_supplement", Attributes: entry.Attributes, AttributeSources: entry.AttributeSources,
 			}
 		}

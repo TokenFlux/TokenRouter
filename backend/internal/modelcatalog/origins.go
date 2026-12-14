@@ -17,6 +17,47 @@ import "strings"
 // Subscription service identity is recorded independently of authorship so
 // bare lookups can prefer ordinary APIs while keeping plan records queryable.
 
+// publicModelFamilyRules lists verified public model-family prefixes shared by
+// Qoder discovery and bare public-entry lookups; order places specific product
+// prefixes ahead of shorter family roots.
+var publicModelFamilyRules = []publicModelFamilyRule{
+	{"chatgpt-image", "openai", true},
+	{"gpt-image", "openai", false},
+	{"dall-e", "openai", false},
+	{"gpt", "openai", false},
+	{"o1", "openai", false},
+	{"o3", "openai", false},
+	{"o4", "openai", false},
+	{"claude", "anthropic", false},
+	{"gemini-nano-banana", "google", true},
+	{"gemini", "google", true},
+	{"gemma", "google", false},
+	{"imagen", "google", false},
+	{"veo", "google", false},
+	{"grok-imagine", "xai", true},
+	{"grok", "xai", false},
+	{"deepseek", "deepseek", true},
+	{"glm", "zhipuai", false},
+	{"kimi", "moonshotai", false},
+	{"moonshot", "moonshotai", false},
+	{"minimax", "minimax", false},
+	{"qwen", "alibaba", false},
+	{"qwq", "alibaba", false},
+	{"qvq", "alibaba", false},
+	{"step", "stepfun", false},
+	{"doubao", "bytedance-seed", false},
+	{"seed", "bytedance-seed", false},
+	{"seedance", "bytedance-seed", false},
+	{"seedream", "bytedance-seed", false},
+	{"hunyuan", "tencent", false},
+	{"mimo", "xiaomi", false},
+	{"mistral", "mistral", true},
+	{"codestral", "mistral", true},
+	{"llama", "meta", false},
+	{"nemotron", "nvidia", false},
+	{"jev", "typesafe", true},
+}
+
 // originRule identifies a catalog provider's author and its unlinked offerings.
 type originRule struct {
 	lab string // canonical model author
@@ -28,6 +69,14 @@ type originRule struct {
 	// subscription marks plan-specific offerings whose bare aliases yield to
 	// ordinary author APIs. Qualified lookups retain each service's full record.
 	subscription bool
+}
+
+// publicModelFamilyRule maps a verified public model-family prefix to its
+// canonical author lab and whether an unnumbered product suffix is accepted.
+type publicModelFamilyRule struct {
+	prefix        string // lowercase model family prefix
+	author        string // canonical author lab identifier
+	allowDateless bool   // permits exact or hyphenated unnumbered product names
 }
 
 // classifyModelOrigin assigns authorship and inferred public identity to one
@@ -192,4 +241,54 @@ func matchesOriginPrefix(model, prefix string) bool {
 		return true
 	}
 	return strings.ContainsRune("-_/.:0123456789", rune(suffix[0]))
+}
+
+// Author returns the canonical model developer identifier when the entry
+// carries a verified canonical reference or belongs to a first-party author
+// record. Unattributed relay or unverified entries return an empty string.
+func (e Entry) Author() string {
+	if e.Canonical != "" {
+		if lab, model, ok := strings.Cut(normalize(e.Canonical), "/"); ok && lab != "" && model != "" {
+			return catalogProviderOrigin(lab).lab
+		}
+	}
+	if e.FirstParty && e.Provider != "" {
+		return catalogProviderOrigin(normalize(e.Provider)).lab
+	}
+	return ""
+}
+
+// QualifyPublicModelIdentity returns "<author>/<model>" for a bare or
+// author-qualified public model name matching a verified author family. Dynamic
+// tier labels and opaque custom aliases without a recognized family return an
+// empty string so callers never guess pricing or ownership from arbitrary IDs.
+func QualifyPublicModelIdentity(model string) string {
+	normalized := normalize(model)
+	if normalized == "" {
+		return ""
+	}
+	if prefix, bare, qualified := strings.Cut(normalized, "/"); qualified {
+		if bare == "" || strings.Contains(bare, "/") {
+			return ""
+		}
+		origin := catalogProviderOrigin(prefix)
+		if (origin.allowUnlinked || len(origin.prefixes) > 0) && QualifyPublicModelIdentity(bare) == origin.lab+"/"+bare {
+			return origin.lab + "/" + bare
+		}
+		return ""
+	}
+	for _, rule := range publicModelFamilyRules {
+		if !matchesOriginPrefix(normalized, rule.prefix) {
+			continue
+		}
+		suffix := normalized[len(rule.prefix):]
+		numbered := strings.ContainsAny(normalized, "0123456789") &&
+			(len(suffix) > 1 || strings.ContainsAny(rule.prefix, "0123456789"))
+		dateless := rule.allowDateless &&
+			(len(suffix) > 1 || (suffix == "" && strings.Contains(rule.prefix, "-")))
+		if numbered || dateless {
+			return rule.author + "/" + normalized
+		}
+	}
+	return ""
 }

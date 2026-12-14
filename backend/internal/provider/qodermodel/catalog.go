@@ -184,11 +184,16 @@ func (c *Catalog) Lookup(name string) (Model, bool) {
 }
 
 // LookupAttributes supplies the confirmed catalog identity and populated account
-// fields for one model. Opaque service tiers have no public identity. An
-// absent model can still acquire attributes from an explicit profile reference.
+// fields for one model. Persisted observations lacking an explicit Identity
+// qualify recognized public aliases on demand, while opaque service tiers retain
+// no public identity and absent models can still use explicit profile references.
 func (c *Catalog) LookupAttributes(name string) (string, modelcatalog.Attributes, bool) {
 	model, found := c.models[strings.ToLower(strings.TrimSpace(name))]
-	return model.Identity, model.Attributes(), found
+	identity := model.Identity
+	if identity == "" && model.Alias != "" {
+		identity = modelcatalog.QualifyPublicModelIdentity(model.Alias)
+	}
+	return identity, model.Attributes(), found
 }
 
 // AdapterRestrictions returns the patch imposed by Qoder's text converter.

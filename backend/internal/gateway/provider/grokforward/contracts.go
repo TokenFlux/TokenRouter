@@ -62,6 +62,10 @@ type Options struct {
 	// PrepareNativeReplay unpacks matching xai trc1 envelopes or strips foreign
 	// and cross-account envelopes for the resolved upstream model.
 	PrepareNativeReplay func(context.Context, string, []byte) ([]byte, error)
+	// ApplyModelParameters enforces resolved model attribute constraints
+	// (DropFields, sampling prohibitions, effort aliases, and Grok effort
+	// normalization) before body patching.
+	ApplyModelParameters func(context.Context, string, []byte) ([]byte, error)
 }
 
 type (

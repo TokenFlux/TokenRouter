@@ -920,7 +920,7 @@ const featuredModels = computed<HomeFeaturedModel[]>(() => {
       if (model) {
         resolved.push({
           model,
-          author: modelAuthor(model.id),
+          author: modelAuthor(model.id, model.author),
           discountOff: formatFeaturedDiscountOff(group.official_price_ratio),
         })
         break

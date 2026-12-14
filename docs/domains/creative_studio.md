@@ -55,7 +55,7 @@ TokenRouter 创作台（Creative Studio）提供面向个人用户的图片生�
 `GET /creative/models` 返回当前用户可绑定、启用图片入口且可解析有效计费方案（`token`、`image` 或 `per_request`）的分组与模型组合：
 
 - 能力字段：包含分组、模型、`display_name`、操作、`size_mode`（`resolution_and_aspect` / `pixel_presets` / `custom_dimensions`）、分档尺寸 `image_sizes`、固定像素预设 `pixel_sizes`、自定义尺寸边界 `custom_size`、结构化价格 `pricing`（同时保留 `price_512`/`price_1k`/`price_2k`/`price_4k`/`price_8k` 兼容按张与按次分档单价）、`aspect_ratios`、`qualities`、`complexities`、`styles`、`input_fidelities`、`output_formats`、`output_formats_by_operation`、`output_compression`、`supports_output_compression`、`background_options`、`thinking_levels`、`default_thinking_level`、`max_output_count`（固定 1）与 `max_reference_images`。
-- 能力来源与渲染：目录优先读取 `modelcatalog`（`models.dev` v2、自定义补充与内嵌官方补充），`provider/modelrules` 仅补齐目录未声明的媒体缺省项，再叠加提供商属性与分组 `model_attribute_configs` 覆盖。前端直接按服务端下发的 `size_mode` 与参数集合渲染控件，不按模型名硬编码。
+- 能力来源与渲染：目录读取 `modelcatalog`（`models.dev` v2、自定义补充与内嵌官方补充）中的 `media` 声明，再叠加提供商属性与分组 `model_attribute_configs`（含 `reference_model`）覆盖及协议适配器裁剪。前端直接按服务端下发的 `size_mode` 与参数集合渲染控件，不按模型名硬编码。
 - 输出格式与压缩：默认 `png`，按 `output_formats_by_operation` 开放模型支持的 `png`/`jpeg`/`webp`/`gif`。`supports_output_compression=true` 时 `jpeg` 与 `webp` 接受 `0..100` 的 `output_compression`；`background="transparent"` 仅兼容 `png` 与 `webp`，与 `jpeg`、`gif` 互斥并在提交时拒绝。GIF 仅在存在 OpenAI 协议 GIF 路线时对 `generate` 与静态参考图 `edit` 开放，`inpaint` 不开放 GIF。
 - 旧版格式字段兼容：`output_formats` 保留跨操作格式并集，任一操作支持 GIF 时附带 `gif_frame_count` 与 `gif_frame_duration_ms` 范围。输出元数据 `mime_type`、`width`、`height` 与 `frame_count` 以实际生成结果为准。
 - 价格与混合分组：`pricing.pricing_mode` 标识生效计费模式（`token`、`image` 或 `per_request`），`price_512` 对应 512 分辨率档位（价卡 `512` 分层价优先，缺省回退价卡默认单价或目录 `1K` 单价）；完整型号在价卡与目录均无价格时过滤出目录并在提交时拒绝，手动零价按免费生效。分组内混合多平台健康提供商时，目录汇总各平台支持的操作与格式并集，具体请求在执行期筛到兼容提供商（`inpaint` 与 `gif` 仅调度 OpenAI 协议提供商，`generate` 与 `edit` 可在组内跨平台故障转移）。
@@ -123,7 +123,7 @@ TokenRouter 创作台（Creative Studio）提供面向个人用户的图片生�
 
 - 协议映射：OpenAI/Grok 的 `generate` 走 Images 生成，`edit`/`inpaint` 走 Images 编辑；Gemini 走原生 `GenerateContent`。Responses 图片策略不阻断 Images 内部适配。
 - 分组隔离：Claude Code 专用分组不进目录，提交在创建托管 Key 与预占前返回 `CREATIVE_GROUP_FORBIDDEN`。创作台不走客户端限制回退；worker 只用任务持久化的分组与 `provider`，原组受限时停止执行。已创建任务的读取、下载与清理继续按原资源权限放行。
-- 供应商选择与混合分组：单平台路线在创建任务时记录目录对应的 `provider`；同一分组内多平台健康路线并存时，目录与新建任务将 `provider` 留空，执行期按本次 `operation`、`output_format` 与尺寸约束筛选组内兼容候选（Gemini 与 Nano Banana 型号优先调度原生 `gemini` 协议以保留 `512` 档位与思考参数，耗尽后再跨协议切号），选定实际提供商后持久化 `provider_id` 与 `provider`。迁移 278 已回填历史任务，未绑定的旧排队任务在准备时按候选能力选取。
+- 供应商选择与混合分组：单平台路线在创建任务时记录目录对应的 `provider`；同一分组内多平台健康路线并存时，目录与新建任务将 `provider` 留空，执行期按本次 `operation`、`output_format` 与尺寸约束筛选组内兼容候选（优先结合已解析的 `reference_model`、原厂归属及规范化后的模型名排序首选原生协议，使 Gemini、Nano Banana 及其引用别名优先调度原生 `gemini` 协议以保留 `512` 档位与思考参数，耗尽后再跨协议切号），选定实际提供商后持久化 `provider_id` 与 `provider`。迁移 278 已回填历史任务，未绑定的旧排队任务在准备时按候选能力选取。
 - 价格与策略快照：策略与价格分别读取，已提交任务保留创建时的价格与资金快照，不因执行前策略复核重算历史金额。
 - 分组白名单阶段：按 `requested`、`group_mapped` 或 `upstream` 阶段检查；开启限制且名单为空时拒绝全部型号；关闭分组策略后，草稿在重新启用前保持停用。
 
@@ -200,7 +200,7 @@ worker 执行与准入顺序：
 | Gemini 与 Nano Banana | 按[官方模型分辨率表](https://ai.google.dev/gemini-api/docs/pricing)查图片输出。漏报用量时以像素面积估计实际档位，避免把 2048×512 等宽图误判为 2K。超出型号支持档位时沿用请求档位 | Pro 每张参考图按 560 token 预估，思考用量按档位另计 |
 | Grok Imagine | 创作台仅接受按张或按次价卡 | token 价卡不进用户目录，直接提交在创建任务和冻结前拒绝。普通网关不受影响 |
 
-1. **展示与预占。** 服务端按已解析的上游型号选择规则，公开别名不决定算法。浏览器使用 `pricing.token_estimation` 和生效单价就地计算，规则缺失或版本不支持时提示刷新。GPT 的自动画质和自动尺寸分别按 `medium` 和 `1024x1024` 估算，发给提供商时保留 `auto`。自动选择可能产生补扣。
+1. **展示与预占。** 服务端按「已解析的 `reference_model`（或规范原厂身份） -> 实际发送上游型号 -> 请求公开型号」顺序选择首个已登记生图家族规则，未命中已知家族的自定义型号才回退通用画质预设。浏览器使用 `pricing.token_estimation` 和生效单价就地计算，规则缺失或版本不支持时提示刷新。GPT 的自动画质和自动尺寸分别按 `medium` 和 `1024x1024` 估算，发给提供商时保留 `auto`。自动选择可能产生补扣。
 2. **用量归集。** token 任务的六个用量桶中任一个为正即保留整份上游报告，标记 `usage_source=upstream`。不对缺少的单个桶补估。成功出图且全部为零时，优先按实际输出尺寸估算，尺寸不可读时使用请求参数，标记 `estimated` 并记录 `creative.token_usage_missing_fallback_applied`。历史未知来源和非 token 任务不返回来源标识。
 3. **结果恢复。** 来源、计数和实际基础金额随上游成功事实一起提交。恢复时直接读取持久化结果，不重新估算。已排队但尚无结果的任务使用当前估算规则，保留原冻结。旧 Grok token 任务缺用量且无可用规则时保留原资金快照并记录 `creative.token_estimation_unavailable`，不伪造 token 计数。
 

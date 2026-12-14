@@ -169,6 +169,7 @@ type ModelMarketplaceModel struct {
 	// quote remain available.
 	Attributes       *routing.EffectiveModelAttributes `json:"attributes,omitempty"`        // optional effective display attributes
 	ID               string                            `json:"id"`                          // client request model ID
+	Author           string                            `json:"author,omitempty"`            // optional verified canonical author ID
 	DisplayName      string                            `json:"display_name"`                // resolved model display name
 	Pricing          ModelMarketplacePricing           `json:"pricing"`                     // public group model quote
 	InputModalities  []string                          `json:"input_modalities,omitempty"`  // legacy input modality labels
@@ -306,6 +307,7 @@ func ModelMarketplaceGroupsFromRouting(groups []routing.ModelMarketplaceGroup) [
 		for _, model := range group.Models {
 			models = append(models, ModelMarketplaceModel{
 				ID:                 model.ID,
+				Author:             model.Author,
 				DisplayName:        model.DisplayName,
 				Pricing:            modelMarketplacePricingFromRouting(model.Pricing),
 				InputModalities:    model.InputModalities,

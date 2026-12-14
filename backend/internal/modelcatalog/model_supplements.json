@@ -70,6 +70,144 @@
     },
     "verified_at": "2026-11-18"
   },
+  "google/gemini-3-pro-image-preview": {
+    "provider": "google",
+    "source_url": "https://ai.google.dev/gemini-api/docs/image-generation",
+    "attributes": {
+      "display_name": "Nano Banana Pro Preview",
+      "reasoning": true,
+      "attachment": true,
+      "temperature": true,
+      "tool_call": false,
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "output_modalities": [
+        "text",
+        "image"
+      ],
+      "context": 65536,
+      "output_limit": 32768,
+      "media": {
+        "image_operations": [
+          "generate",
+          "edit"
+        ],
+        "image_size_mode": "resolution_and_aspect",
+        "image_sizes": [
+          "1K",
+          "2K",
+          "4K"
+        ],
+        "aspect_ratios": [
+          "1:1",
+          "1:4",
+          "4:1",
+          "1:8",
+          "8:1",
+          "2:3",
+          "3:2",
+          "3:4",
+          "4:3",
+          "4:5",
+          "5:4",
+          "9:16",
+          "16:9",
+          "21:9"
+        ],
+        "max_reference_images": 14
+      }
+    },
+    "verified_at": "2026-11-18"
+  },
+  "google/gemini-3.1-flash-image-preview": {
+    "provider": "google",
+    "source_url": "https://ai.google.dev/gemini-api/docs/image-generation",
+    "attributes": {
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "output_modalities": [
+        "text",
+        "image"
+      ],
+      "media": {
+        "image_operations": [
+          "generate",
+          "edit"
+        ],
+        "image_size_mode": "resolution_and_aspect",
+        "image_sizes": [
+          "512",
+          "1K",
+          "2K",
+          "4K"
+        ],
+        "aspect_ratios": [
+          "1:1",
+          "1:4",
+          "4:1",
+          "1:8",
+          "8:1",
+          "2:3",
+          "3:2",
+          "3:4",
+          "4:3",
+          "4:5",
+          "5:4",
+          "9:16",
+          "16:9",
+          "21:9"
+        ],
+        "max_reference_images": 14
+      }
+    },
+    "verified_at": "2026-11-18"
+  },
+  "google/gemini-2.0-flash-exp-image-generation": {
+    "provider": "google",
+    "source_url": "https://ai.google.dev/gemini-api/docs/image-generation",
+    "attributes": {
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "output_modalities": [
+        "text",
+        "image"
+      ],
+      "media": {
+        "image_operations": [
+          "generate",
+          "edit"
+        ],
+        "image_size_mode": "resolution_and_aspect",
+        "image_sizes": [
+          "1K"
+        ],
+        "aspect_ratios": [
+          "1:1",
+          "1:4",
+          "4:1",
+          "1:8",
+          "8:1",
+          "2:3",
+          "3:2",
+          "3:4",
+          "4:3",
+          "4:5",
+          "5:4",
+          "9:16",
+          "16:9",
+          "21:9"
+        ],
+        "max_reference_images": 1
+      }
+    },
+    "verified_at": "2026-11-18"
+  },
   "google/gemini-2.5-flash-image": {
     "provider": "google",
     "source_url": "https://ai.google.dev/gemini-api/docs/image-generation",
@@ -768,7 +906,9 @@
           "png"
         ],
         "output_compression": false,
-        "max_reference_images": 1
+        "max_reference_images": 1,
+        "input_fidelity": false,
+        "input_fidelities": []
       }
     }
   },
@@ -812,7 +952,11 @@
         "output_formats": [
           "png"
         ],
-        "output_compression": false
+        "output_compression": false,
+        "max_reference_images": 0,
+        "max_output_count": 1,
+        "input_fidelity": false,
+        "input_fidelities": []
       }
     }
   },
@@ -1088,6 +1232,188 @@
       }
     }
   },
+  "xai/grok-imagine": {
+    "provider": "xai",
+    "source_url": "https://docs.x.ai/developers/model-capabilities/images/generation",
+    "verified_at": "2026-11-18",
+    "attributes": {
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "output_modalities": [
+        "image"
+      ],
+      "media": {
+        "image_operations": [
+          "generate",
+          "edit"
+        ],
+        "image_size_mode": "resolution_and_aspect",
+        "image_sizes": [
+          "1K",
+          "2K"
+        ],
+        "aspect_ratios": [
+          "1:1",
+          "16:9",
+          "9:16",
+          "4:3",
+          "3:4",
+          "3:2",
+          "2:3",
+          "2:1",
+          "1:2",
+          "19.5:9",
+          "9:19.5",
+          "20:9",
+          "9:20",
+          "21:9",
+          "5:2",
+          "auto"
+        ],
+        "max_reference_images": 3
+      }
+    }
+  },
+  "xai/grok-imagine-edit": {
+    "provider": "xai",
+    "source_url": "https://docs.x.ai/developers/model-capabilities/images/generation",
+    "verified_at": "2026-11-18",
+    "attributes": {
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "output_modalities": [
+        "image"
+      ],
+      "media": {
+        "image_operations": [
+          "generate",
+          "edit"
+        ],
+        "image_size_mode": "resolution_and_aspect",
+        "image_sizes": [
+          "1K",
+          "2K"
+        ],
+        "aspect_ratios": [
+          "1:1",
+          "16:9",
+          "9:16",
+          "4:3",
+          "3:4",
+          "3:2",
+          "2:3",
+          "2:1",
+          "1:2",
+          "19.5:9",
+          "9:19.5",
+          "20:9",
+          "9:20",
+          "21:9",
+          "5:2",
+          "auto"
+        ],
+        "max_reference_images": 3
+      }
+    }
+  },
+  "xai/grok-imagine-image-pro": {
+    "provider": "xai",
+    "source_url": "https://docs.x.ai/developers/model-capabilities/images/generation",
+    "verified_at": "2026-11-18",
+    "attributes": {
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "output_modalities": [
+        "image"
+      ],
+      "media": {
+        "image_operations": [
+          "generate",
+          "edit"
+        ],
+        "image_size_mode": "resolution_and_aspect",
+        "image_sizes": [
+          "1K",
+          "2K"
+        ],
+        "aspect_ratios": [
+          "1:1",
+          "16:9",
+          "9:16",
+          "4:3",
+          "3:4",
+          "3:2",
+          "2:3",
+          "2:1",
+          "1:2",
+          "19.5:9",
+          "9:19.5",
+          "20:9",
+          "9:20",
+          "21:9",
+          "5:2",
+          "auto"
+        ],
+        "max_reference_images": 3
+      }
+    }
+  },
+  "xai/grok-imagine-image-quality": {
+    "provider": "xai",
+    "source_url": "https://docs.x.ai/developers/pricing",
+    "verified_at": "2026-11-18",
+    "attributes": {
+      "display_name": "Grok Imagine Image Quality",
+      "reasoning": false,
+      "attachment": true,
+      "temperature": false,
+      "tool_call": false,
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "output_modalities": [
+        "image"
+      ],
+      "context": 16000,
+      "media": {
+        "image_operations": [
+          "generate",
+          "edit"
+        ],
+        "image_size_mode": "resolution_and_aspect",
+        "image_sizes": [
+          "1K",
+          "2K"
+        ],
+        "aspect_ratios": [
+          "1:1",
+          "16:9",
+          "9:16",
+          "4:3",
+          "3:4",
+          "3:2",
+          "2:3",
+          "2:1",
+          "1:2",
+          "19.5:9",
+          "9:19.5",
+          "20:9",
+          "9:20",
+          "21:9",
+          "5:2",
+          "auto"
+        ],
+        "max_reference_images": 3
+      }
+    }
+  },
   "xai/grok-imagine-image-2.0": {
     "provider": "xai",
     "source_url": "https://docs.x.ai/developers/model-capabilities/images/generation",
@@ -1137,7 +1463,21 @@
       "720p": 0.07
     },
     "source_url": "https://docs.x.ai/developers/pricing",
-    "verified_at": "2026-10-01"
+    "verified_at": "2026-10-01",
+    "attributes": {
+      "media": {
+        "video_operations": [
+          "generate",
+          "edit",
+          "extend"
+        ],
+        "video_parameters": [
+          "resolution",
+          "duration",
+          "aspect_ratio"
+        ]
+      }
+    }
   },
   "grok-imagine-video-1.5": {
     "provider": "xai",
@@ -1148,7 +1488,84 @@
       "1080p": 0.25
     },
     "source_url": "https://docs.x.ai/developers/pricing",
-    "verified_at": "2026-10-01"
+    "verified_at": "2026-10-01",
+    "attributes": {
+      "media": {
+        "video_operations": [
+          "generate",
+          "edit",
+          "extend"
+        ],
+        "video_parameters": [
+          "resolution",
+          "duration",
+          "aspect_ratio"
+        ]
+      }
+    }
+  },
+  "xai/grok-imagine-video-1.5-lite": {
+    "provider": "xai",
+    "source_url": "https://docs.x.ai/developers/model-capabilities/videos/generation",
+    "verified_at": "2026-11-18",
+    "attributes": {
+      "media": {
+        "video_operations": [
+          "generate",
+          "edit",
+          "extend"
+        ],
+        "video_parameters": [
+          "resolution",
+          "duration",
+          "aspect_ratio"
+        ]
+      }
+    }
+  },
+  "xai/grok-imagine-video-1.5-preview": {
+    "provider": "xai",
+    "source_url": "https://docs.x.ai/developers/model-capabilities/videos/generation",
+    "verified_at": "2026-11-18",
+    "attributes": {
+      "output_modalities": [
+        "video"
+      ],
+      "media": {
+        "video_operations": [
+          "generate",
+          "edit",
+          "extend"
+        ],
+        "video_parameters": [
+          "resolution",
+          "duration",
+          "aspect_ratio"
+        ]
+      }
+    }
+  },
+  "xai/grok-imagine-video-2": {
+    "provider": "xai",
+    "source_url": "https://docs.x.ai/developers/model-capabilities/videos/generation",
+    "verified_at": "2026-11-18",
+    "attributes": {
+      "output_modalities": [
+        "video"
+      ],
+      "media": {
+        "video_operations": [
+          "generate",
+          "edit",
+          "extend"
+        ],
+        "video_parameters": [
+          "resolution",
+          "duration",
+          "aspect_ratio"
+        ]
+      }
+    }
   },
   "_billing_defaults": {
     "web_search_price_per_call": 0.01,
