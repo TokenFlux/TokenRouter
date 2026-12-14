@@ -15,6 +15,7 @@ import { resolveRollingRange } from '@/utils/dateRange'
 const {
   list,
   getStats,
+  getPerformanceTrend,
   getSnapshotV2,
   getById,
   getModelStats,
@@ -31,6 +32,7 @@ const {
   return {
     list: vi.fn(),
     getStats: vi.fn(),
+    getPerformanceTrend: vi.fn().mockResolvedValue({ points: [] }),
     getSnapshotV2: vi.fn(),
     getById: vi.fn(),
     getModelStats: vi.fn(),
@@ -69,6 +71,7 @@ vi.mock('@/api/admin', () => ({
     usage: {
       list,
       getStats,
+      getPerformanceTrend,
     },
     dashboard: {
       getSnapshotV2,
@@ -265,6 +268,7 @@ describe('admin UsageView 路由筛选', () => {
       total_actual_cost: 0,
       average_duration_ms: 0,
     })
+    getPerformanceTrend.mockReset().mockResolvedValue({ points: [] })
     getSnapshotV2.mockReset().mockResolvedValue({ trend: [], models: [], groups: [] })
     getModelStats.mockReset().mockResolvedValue({ models: [] })
     getById.mockReset()
@@ -275,6 +279,57 @@ describe('admin UsageView 路由筛选', () => {
   afterEach(() => {
     Object.keys(routeQuery).forEach((key) => delete routeQuery[key])
     vi.useRealTimers()
+  })
+
+  // A late failure from the previous scope must not overwrite a newer success.
+  it('性能趋势共享一次请求，跟随筛选、刷新和请求 ID 隐藏', async () => {
+    const pending = Promise.withResolvers<{ points: [] }>()
+    getPerformanceTrend.mockReturnValueOnce(pending.promise)
+    const wrapper = mountRouteFilteredUsageView()
+    await vi.advanceTimersByTimeAsync(125)
+    expect(getPerformanceTrend).toHaveBeenCalledTimes(1)
+    const [initial, options] = getPerformanceTrend.mock.calls[0]
+    expect(initial).toMatchObject({ granularity: 'hour', request_source: 'all' })
+    const vm = wrapper.vm as any
+    const filters = {
+      user_id: 2,
+      team_id: 3,
+      api_key_id: 4,
+      group_id: 5,
+      provider_id: 6,
+      model: 'model-a',
+      request_source: 'system',
+      request_type: 'stream',
+      billing_mode: 'token',
+      billing_type: 0,
+      native_compaction_v2: false,
+    }
+    Object.assign(vm.filters, filters)
+    vm.granularity = 'day'
+    vm.applyFilters()
+    await flushPromises()
+    expect(options.signal.aborted).toBe(true)
+    expect(getPerformanceTrend.mock.calls[1][0]).toMatchObject({ ...filters, granularity: 'day' })
+    pending.reject(new Error('superseded'))
+    await flushPromises()
+    expect(vm.performanceFailed).toBe(false)
+    getPerformanceTrend.mockRejectedValueOnce(new Error('unavailable'))
+    vm.refreshData()
+    await flushPromises()
+    expect(getPerformanceTrend.mock.calls[2][0].nocache).toBe(1)
+    expect(vm.performanceFailed).toBe(true)
+    expect(wrapper.findComponent({ name: 'TokenUsageTrend' }).exists()).toBe(true)
+    vm.filters.request_id = 'request-123'
+    vm.applyFilters()
+    await flushPromises()
+    expect(getPerformanceTrend).toHaveBeenCalledTimes(3)
+    expect(wrapper.find('[data-testid="usage-performance-charts"]').exists()).toBe(false)
+    vm.filters.request_id = undefined
+    vm.resetFilters()
+    await flushPromises()
+    expect(getPerformanceTrend).toHaveBeenCalledTimes(4)
+    expect(wrapper.find('[data-testid="usage-performance-charts"]').exists()).toBe(true)
+    wrapper.unmount()
   })
 
   // Endpoint selection changes while an earlier raw-source request is pending. The test

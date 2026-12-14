@@ -4012,6 +4012,11 @@ func (r *stubUsageLogRepo) GetDashboardPublicStats(ctx context.Context, start, e
 	return nil, errors.New("not implemented")
 }
 
+// GetPerformanceTrend rejects timing aggregation in the list-only fixture.
+func (r *stubUsageLogRepo) GetPerformanceTrend(context.Context, usagecore.PerformanceTrendQuery) (*usagecore.PerformanceTrend, error) {
+	return nil, errors.New("not implemented")
+}
+
 // GetUsageTrendWithUsageFilters rejects unified trend aggregation with the
 // fixture's unimplemented-operation error.
 func (r *stubUsageLogRepo) GetUsageTrendWithUsageFilters(ctx context.Context, startTime, endTime time.Time, granularity string, filters usagecore.UsageLogFilters) ([]usagecore.TrendDataPoint, error) {

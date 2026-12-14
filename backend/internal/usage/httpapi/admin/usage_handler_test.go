@@ -55,11 +55,12 @@ type cleanupRepoStub struct {
 // adminUsageRepoCapture captures list and statistics input and supplies
 // configured usage rows.
 type adminUsageRepoCapture struct {
-	usage.UsageLogRepository                             // unused usage repository method slots
-	listParams               pagination.PaginationParams // captured list pagination and sort
-	listFilters              usage.UsageLogFilters       // captured usage list selectors
-	statsFilters             usage.UsageLogFilters       // captured usage statistics selectors
-	logs                     []usage.UsageLog            // configured shared usage record rows
+	usage.UsageLogRepository                               // unused usage repository method slots
+	listParams               pagination.PaginationParams   // captured list pagination and sort
+	listFilters              usage.UsageLogFilters         // captured usage list selectors
+	trendQueries             []usage.PerformanceTrendQuery // calls surviving the service cache
+	statsFilters             usage.UsageLogFilters         // captured usage statistics selectors
+	logs                     []usage.UsageLog              // configured shared usage record rows
 }
 
 // searchUsersAdminStub captures account suggestion filters and supplies
@@ -639,6 +640,7 @@ func newAdminUsageRequestTypeTestRouter(repo *adminUsageRepoCapture) *gin.Engine
 	router := gin.New()
 	router.GET("/admin/usage", handler.List)
 	router.GET("/admin/usage/stats", handler.Stats)
+	router.GET("/admin/usage/performance-trend", handler.PerformanceTrend)
 	return router
 }
 
@@ -930,4 +932,54 @@ func TestAdminUsageListSortDefaults(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Equal(t, "created_at", repo.listParams.SortBy)
 	require.Equal(t, "desc", repo.listParams.SortOrder)
+}
+
+// GetPerformanceTrend records the uncached query and returns a measured zero.
+func (s *adminUsageRepoCapture) GetPerformanceTrend(_ context.Context, q usage.PerformanceTrendQuery) (*usage.PerformanceTrend, error) {
+	s.trendQueries = append(s.trendQueries, q)
+	zero := 0.0
+	return &usage.PerformanceTrend{Points: []usage.PerformanceTrendPoint{{Bucket: "2026-09-01", AvgDurationMs: &zero, DurationSampleCount: 1}}}, nil
+}
+
+// TestAdminUsagePerformanceTrend checks filter parity, nullable output,
+// request precedence and independent timezone, granularity and bypass keys.
+func TestAdminUsagePerformanceTrend(t *testing.T) {
+	repo := &adminUsageRepoCapture{}
+	router := newAdminUsageRequestTypeTestRouter(repo)
+	read := func(params string, status int) string {
+		t.Helper()
+		url := "/admin/usage/performance-trend?start_date=2026-09-01T00:00:00Z&end_date=2026-09-02T00:00:00Z" +
+			"&user_id=4&team_id=7&group_id=8&provider_id=9&api_key_id=11&model=m&request_source=system" +
+			"&request_type=stream&stream=false&billing_type=0&native_compaction_v2=false" + params
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, url, nil))
+		require.Equal(t, status, rec.Code, rec.Body.String())
+		return rec.Body.String()
+	}
+	const params = "&billing_mode=token&granularity=day&timezone=Asia/Singapore"
+	body := read(params, http.StatusOK)
+	require.Contains(t, body, `"avg_ttft_ms":null`)
+	require.Contains(t, body, `"avg_duration_ms":0`)
+	require.Contains(t, body, `"duration_sample_count":1`)
+	read(params, http.StatusOK)
+	require.Len(t, repo.trendQueries, 1)
+	q := repo.trendQueries[0]
+	require.Equal(t, "day", q.Granularity)
+	require.Equal(t, "Asia/Singapore", q.Timezone)
+	f := q.Filters
+	require.Equal(t, []int64{4, 7, 8, 9, 11}, []int64{f.UserID, f.TeamID, f.GroupID, f.ProviderID, f.APIKeyID})
+	require.Equal(t, "system", f.RequestSource)
+	require.Equal(t, usage.ModelSourceRequested, f.ModelFilterSource)
+	require.Equal(t, "m", f.Model)
+	require.Equal(t, "token", f.BillingMode)
+	require.Zero(t, *f.BillingType)
+	require.False(t, *f.NativeCompactionV2)
+	require.Equal(t, int16(usage.RequestTypeStream), *f.RequestType)
+	require.Nil(t, f.Stream)
+	read(params+"&nocache=1", http.StatusOK)
+	read("&billing_mode=image&granularity=day&timezone=Asia/Singapore", http.StatusOK)
+	read("&billing_mode=token&granularity=hour&timezone=Asia/Singapore", http.StatusOK)
+	read("&billing_mode=token&granularity=day&timezone=UTC", http.StatusOK)
+	read("&granularity=month", http.StatusBadRequest)
+	require.Len(t, repo.trendQueries, 5)
 }

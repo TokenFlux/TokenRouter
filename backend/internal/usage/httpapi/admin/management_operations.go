@@ -323,6 +323,18 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		BrowserPath: "/admin/usage",
 		Input:       adminapi.Arguments("/api/v1/admin/usage", []string{"api_key_id", "billing_mode", "billing_type", "end_date", "exact_total", "group_id", "model", "native_compaction_v2", "page", "page_size", "provider_id", "request_id", "request_source", "request_type", "sort_by", "sort_order", "start_date", "stream", "team_id", "timezone", "user_id"}, nil),
 	}),
+	"usage.performance_trend.list": adminapi.Define(adminapi.Operation{
+		ID:          "usage.performance_trend.list",
+		Module:      "usage",
+		Title:       "Usage performance trend",
+		Description: "Returns average first-event or first-output latency, total duration, output tokens per second and independent sample counts by local hour or day. Uses usage statistics filters and defaults to all request sources. Set nocache to bypass the shared snapshot.",
+		Method:      "GET",
+		Path:        "/api/v1/admin/usage/performance-trend",
+		ReadOnly:    true,
+		Response:    "json",
+		BrowserPath: "/admin/usage",
+		Input:       adminapi.Arguments("/api/v1/admin/usage/performance-trend", []string{"api_key_id", "billing_mode", "billing_type", "end_date", "granularity", "group_id", "model", "native_compaction_v2", "nocache", "period", "provider_id", "request_source", "request_type", "start_date", "stream", "team_id", "timezone", "user_id"}, nil),
+	}),
 	"usage.search_api_keys.list": adminapi.Define(adminapi.Operation{
 		ID:     "usage.search_api_keys.list",
 		Module: "usage",

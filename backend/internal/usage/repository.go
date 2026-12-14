@@ -81,6 +81,8 @@ type UsageLogRepository interface {
 	// requested data-source choice. Callers supply retention bounds for raw usage
 	// totals; the PostgreSQL reader uses its calendar separately for today's tokens.
 	GetDashboardPublicStats(ctx context.Context, start, end time.Time, useAggregates bool) (*DashboardPublicStats, error)
+	// GetPerformanceTrend aggregates valid measurements separately over a bounded usage scope.
+	GetPerformanceTrend(ctx context.Context, query PerformanceTrendQuery) (*PerformanceTrend, error)
 	// GetUsageTrendWithFilters returns usage buckets over the supplied half-open
 	// range with the base scalar selectors. Nil request selectors leave them
 	// unrestricted; richer scopes use GetUsageTrendWithUsageFilters.

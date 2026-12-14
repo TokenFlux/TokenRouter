@@ -248,3 +248,28 @@ export function getGranularityForRange(start: string, end: string): 'hour' | 'da
     ? 'hour'
     : 'day'
 }
+
+// enumerateMetricBucketKeys walks the local calendar through the last visible
+// bucket, keeping gaps between samples while omitting future dates.
+export function enumerateMetricBucketKeys(
+  range: { startAt: Date; endAt: Date; granularity: 'hour' | 'day' },
+  now: Date = new Date(),
+): string[] {
+  const keys: string[] = []
+  const limit = Math.min(range.endAt.getTime(), now.getTime() + 1)
+  const cursor = new Date(range.startAt)
+  if (range.granularity === 'hour') {
+    cursor.setMinutes(0, 0, 0)
+    while (cursor.getTime() < limit) {
+      keys.push(`${formatLocalDate(cursor)} ${pad2(cursor.getHours())}:00`)
+      cursor.setHours(cursor.getHours() + 1)
+    }
+  } else {
+    cursor.setHours(0, 0, 0, 0)
+    while (cursor.getTime() < limit) {
+      keys.push(formatLocalDate(cursor))
+      cursor.setDate(cursor.getDate() + 1)
+    }
+  }
+  return keys
+}

@@ -24,16 +24,18 @@ var ErrUsageLogNotFound = infraerrors.NotFound("USAGE_LOG_NOT_FOUND", "usage log
 // UsageService exposes recorded usage queries through persistence and a
 // short-lived statistics snapshot cache.
 type UsageService struct {
-	statsQueryCache *querycache.Cache  // administrator statistics snapshot cache
-	usageRepo       UsageLogRepository // recorded usage persistence dependency
+	performanceQueryCache *querycache.Cache  // administrator performance series
+	statsQueryCache       *querycache.Cache  // administrator statistics snapshot cache
+	usageRepo             UsageLogRepository // recorded usage persistence dependency
 }
 
 // NewUsageService binds recorded-usage queries and creates a thirty-second
 // statistics cache backed by usageRepo.
 func NewUsageService(usageRepo UsageLogRepository) *UsageService {
 	return &UsageService{
-		statsQueryCache: querycache.NewCache(30 * time.Second),
-		usageRepo:       usageRepo,
+		performanceQueryCache: querycache.NewCache(30 * time.Second),
+		statsQueryCache:       querycache.NewCache(30 * time.Second),
+		usageRepo:             usageRepo,
 	}
 }
 

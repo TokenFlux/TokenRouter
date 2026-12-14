@@ -24,7 +24,7 @@
                 <Select
                   v-model="granularity"
                   :options="granularityOptions"
-                  @change="loadChartData"
+                  @change="loadChartData()"
                 />
               </div>
             </div>
@@ -71,11 +71,21 @@
             :filters="breakdownFilters"
           />
           <TokenUsageTrend
+            compact-header
             :trend-data="trendData"
             :loading="chartsLoading"
             :granularity="granularity"
           />
         </div>
+        <UsagePerformanceCharts
+          v-if="!filters.request_id"
+          :points="performancePoints"
+          :loading="performanceLoading"
+          :failed="performanceFailed"
+          :start-date="startDate"
+          :end-date="endDate"
+          :granularity="granularity"
+        />
       </div>
       <!-- Tabs and filters share one card; each data section uses its own surface below. -->
       <div class="card" data-testid="admin-usage-filters-card">
@@ -291,6 +301,7 @@ import AppLayout from '@/components/layout/AppLayout.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import Select from '@/components/common/Select.vue'
 import DateRangePicker from '@/components/common/DateRangePicker.vue'
+import UsagePerformanceCharts from '@/components/admin/usage/UsagePerformanceCharts.vue'
 import UsageStatsCards from '@/components/admin/usage/UsageStatsCards.vue'
 import UsageFilters from '@/components/admin/usage/UsageFilters.vue'
 import UsageTable from '@/components/admin/usage/UsageTable.vue'
@@ -316,7 +327,11 @@ import type {
   EndpointStat,
 } from '@/api/usage.types'
 import type { AdminUser } from '@/api/admin/users.types'
-import type { AdminUsageStatsResponse, AdminUsageQueryParams } from '@/api/admin/usage'
+import type {
+  AdminUsageStatsResponse,
+  AdminUsageQueryParams,
+  PerformanceTrendPoint,
+} from '@/api/admin/usage'
 import type { UsageExportFilterLabel } from '@/types/ui'
 import {
   getGranularityForRange,
@@ -367,6 +382,12 @@ const cleanupFilterLabels = ref<UsageExportFilterLabel[]>([])
 const { activeExportCount, handleDialogTasksChanged, handleDialogActiveIdsChanged } =
   useUsageExportIndicator('admin', showExportDialog)
 const trendData = ref<TrendDataPoint[]>([])
+// The two performance cards share one request independently of the dashboard snapshot.
+const performancePoints = ref<PerformanceTrendPoint[]>([])
+const performanceLoading = ref(true)
+const performanceFailed = ref(false)
+let performanceController: AbortController | undefined
+let initialChartsTimer: number | undefined
 const requestedModelStats = ref<ModelStat[]>([])
 const upstreamModelStats = ref<ModelStat[]>([])
 const mappingModelStats = ref<ModelStat[]>([])
@@ -847,6 +868,41 @@ const loadModelStats = async (source: ModelDistributionSource, force = false) =>
   }
 }
 
+// loadPerformanceTrend keeps chart failures local and ignores late responses
+// after changing filters, switching to request lookup, or leaving the page.
+const loadPerformanceTrend = async (force: boolean) => {
+  performanceController?.abort()
+  if (filters.value.request_id) return
+  const controller = new AbortController()
+  performanceController = controller
+  performanceLoading.value = true
+  performanceFailed.value = false
+  const requestType = filters.value.request_type
+  const stream = requestType ? requestTypeToLegacyStream(requestType) : filters.value.stream
+  try {
+    const result = await adminAPI.usage.getPerformanceTrend(
+      {
+        ...breakdownFilters.value,
+        start_date: startDate.value,
+        end_date: endDate.value,
+        granularity: granularity.value,
+        model: filters.value.model,
+        stream: stream ?? undefined,
+        billing_mode: filters.value.billing_mode,
+        ...(force ? { nocache: 1 } : {}),
+      },
+      { signal: controller.signal },
+    )
+    if (!controller.signal.aborted) performancePoints.value = result.points
+  } catch {
+    if (controller.signal.aborted) return
+    performancePoints.value = []
+    performanceFailed.value = true
+  } finally {
+    if (!controller.signal.aborted) performanceLoading.value = false
+  }
+}
+
 // loadChartData retrieves trend and group distribution together unless request-ID filtering
 // hides charts. Each request captures a new sequence so an older successful response cannot
 // replace a later selection.
@@ -855,7 +911,9 @@ const loadModelStats = async (source: ModelDistributionSource, force = false) =>
 // displayed chart arrays, including failures from superseded requests. Model statistics are
 // excluded from the snapshot because their source selector has a separate loader and cache
 // lifecycle.
-const loadChartData = async () => {
+const loadChartData = async (force = false) => {
+  window.clearTimeout(initialChartsTimer)
+  void loadPerformanceTrend(force)
   if (filters.value.request_id) return
   // Capture chart ownership before awaiting the snapshot so only the latest
   // request publishes successful arrays and releases loading.
@@ -933,7 +991,7 @@ const refreshData = () => {
   loadLogs()
   loadStats(true)
   loadModelStats(modelDistributionSource.value, true)
-  loadChartData()
+  loadChartData(true)
   if (activeTab.value === 'errors') loadAdminErrors()
   // UserTokenRanking reloads automatically when startDate/endDate props change; invoke
   // reload explicitly only when endpoints stayed unchanged to avoid duplicate requests.
@@ -1323,8 +1381,8 @@ onMounted(() => {
   loadStats()
   loadModelStats(modelDistributionSource.value, true)
   // Defer the initial trend and group snapshot briefly after starting table and summary
-  // retrieval; the scheduled callback is not canceled on unmount.
-  window.setTimeout(() => {
+  // retrieval. An earlier filter change supersedes this scheduled request.
+  initialChartsTimer = window.setTimeout(() => {
     void loadChartData()
   }, 120)
   loadSavedColumns()
@@ -1340,6 +1398,8 @@ watch(endpointDistributionSource, (source) => {
 // Release page-owned request controllers and the outside-click listener when leaving this
 // view so pending cancelable work cannot retain those resources.
 onUnmounted(() => {
+  window.clearTimeout(initialChartsTimer)
+  performanceController?.abort()
   statsReqSeq += 1
   endpointReqSeq += 1
   statsAbortController?.abort()

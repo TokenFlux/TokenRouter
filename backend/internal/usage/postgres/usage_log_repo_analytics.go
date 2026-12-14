@@ -117,6 +117,26 @@ func (split usageAnalyticsDailySplit) args() []any {
 	return []any{split.hourlyHeadEnd, split.hourlyTailStart, split.dailyStartDate, split.dailyEndDate}
 }
 
+// supportsHourlyRebucketing checks every offset period, including transitions
+// inside the range. A fractional offset can split a stored UTC hour.
+func supportsHourlyRebucketing(start, end time.Time, location *time.Location) bool {
+	for cursor := start; cursor.Before(end); {
+		local := cursor.In(location)
+		_, offset := local.Zone()
+		// Zone offsets use seconds; 3600 seconds form one hour.
+		if offset%3600 != 0 {
+			return false
+		}
+		_, next := local.ZoneBounds()
+		if next.IsZero() || !next.Before(end) {
+			break
+		}
+		cursor = next
+	}
+
+	return true
+}
+
 // resolveUsageAnalyticsWindow derives a covered middle and raw edges for [start,
 // end). Disabled settings, invalid ranges, absent coverage, or unusable
 // watermarks return false so callers can choose raw records; state-query

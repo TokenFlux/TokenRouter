@@ -30,6 +30,7 @@ const (
 	AnalyticsAutomaticProgress                                   // advance automatic coverage and cursor
 	AnalyticsManualProgress                                      // conditionally advance the observed manual request
 	AnalyticsModelMetricsProgress                                // advance group-model metrics coverage and cursor
+	AnalyticsPerformanceProgress                                 // advance usage performance coverage
 )
 
 // ErrAnalyticsRequestSuperseded tells a backfill worker that the administrator
@@ -87,6 +88,9 @@ func ApplyAnalyticsStateChange(current UsageAnalyticsAggregationState, change An
 			next.CoverageStart = desired.CoverageStart
 			next.BackfillCursor = desired.BackfillCursor
 		}
+		if next.PerformanceCoverageStart == nil {
+			next.PerformanceCoverageStart = desired.PerformanceCoverageStart
+		}
 		if next.ModelMetricsCoverageStart == nil {
 			next.ModelMetricsCoverageStart = desired.ModelMetricsCoverageStart
 			next.ModelMetricsBackfillCursor = desired.ModelMetricsBackfillCursor
@@ -98,6 +102,13 @@ func ApplyAnalyticsStateChange(current UsageAnalyticsAggregationState, change An
 		next.LastErrorAt = desired.LastErrorAt
 		next.LastDurationMS = desired.LastDurationMS
 	case AnalyticsAutomaticProgress:
+		// Newly built hours already have timing sums. Advance only when this
+		// chunk touches known coverage, never across pre-upgrade gaps.
+		if next.PerformanceCoverageStart != nil && current.BackfillCursor != nil &&
+			current.BackfillCursor.Equal(*next.PerformanceCoverageStart) && desired.BackfillCursor != nil &&
+			desired.BackfillCursor.Before(*current.BackfillCursor) {
+			next.PerformanceCoverageStart = desired.BackfillCursor
+		}
 		next.CoverageStart = desired.CoverageStart
 		next.BackfillCursor = desired.BackfillCursor
 		next.SourceOldestAt = desired.SourceOldestAt
@@ -113,6 +124,8 @@ func ApplyAnalyticsStateChange(current UsageAnalyticsAggregationState, change An
 		next.CoverageStart = desired.CoverageStart
 		next.BackfillCursor = desired.BackfillCursor
 		setOutcome()
+	case AnalyticsPerformanceProgress:
+		next.PerformanceCoverageStart = desired.PerformanceCoverageStart
 	case AnalyticsModelMetricsProgress:
 		next.ModelMetricsCoverageStart = desired.ModelMetricsCoverageStart
 		next.ModelMetricsBackfillCursor = desired.ModelMetricsBackfillCursor

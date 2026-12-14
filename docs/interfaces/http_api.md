@@ -271,6 +271,11 @@ RequestLogger
 
 管理员用量统计 `GET /api/v1/admin/usage/stats` 的可选参数 `endpoint_source` 接受 `inbound`、`upstream`、`path`；省略、空值或 `all` 返回全部端点维度，其他值返回 400。摘要字段始终返回，缓存按端点来源分别保存。
 
+管理员性能趋势 `GET /api/v1/admin/usage/performance-trend` 复用用量统计的范围、时区、身份、模型、请求来源与类型、计费和原生压缩筛选。默认包含全部来源，`granularity` 支持 `hour`（默认）和 `day`。不提供请求 ID 查找或端点拆分。缓存按筛选、时区和粒度隔离 30 秒，`nocache=1` 可绕过。
+
+- `points` 按本地时间升序返回有记录的 `bucket`，小时格式为 `YYYY-MM-DD HH:00`，日格式为 `YYYY-MM-DD`。无流量时段省略，未观测的指标均值为 `null`，实测零值保留。
+- `avg_ttft_ms` 按各记录冻结的首包或首字模式统计，`avg_duration_ms` 统计含非流式的上游尝试耗时，`avg_tps` 对[单次输出速度](#response_errors)求算术平均。各自分母为 `ttft_sample_count`、`duration_sample_count` 和 `tps_sample_count`，均值保留一位小数。
+
 <a id="announcement_api"></a>
 ### 公告接口
 

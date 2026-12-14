@@ -1116,3 +1116,44 @@ func NewPreAggregationSettingsService(repo p.Repository, cfg *Options) *p.PreAgg
 	}
 	return p.NewPreAggregationSettingsService(repo, options)
 }
+
+// BackfillUsagePerformanceHour reuses the fixture's injected hourly writer.
+func (s *modelMetricsAggregationRepoTestStub) BackfillUsagePerformanceHour(ctx context.Context, start, end time.Time) error {
+	return s.hourlyCallback(ctx, start, end)
+}
+
+// TestPerformanceBackfillResumesAfterFailure guards persisted progress and the
+// separate coverage of pre-existing cost and marketplace data.
+func TestPerformanceBackfillResumesAfterFailure(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	oldest := now.Add(-36 * time.Hour)
+	repo := &modelMetricsAggregationRepoTestStub{usageAnalyticsAggregationRepoTestStub: &usageAnalyticsAggregationRepoTestStub{
+		state: UsageAnalyticsAggregationState{
+			PerformanceCoverageStart: &now, CoverageStart: &oldest,
+			ModelMetricsCoverageStart: &oldest, BackfillCursor: &oldest, LiveWatermark: now,
+		},
+	}}
+	next := now
+	attempts := 0
+	repo.hourlyCallback = func(_ context.Context, start, end time.Time) error {
+		require.Equal(t, next, end)
+		require.Equal(t, time.Hour, end.Sub(start))
+		attempts++
+		if attempts == 2 {
+			return errors.New("interrupted hour")
+		}
+		next = start
+		return nil
+	}
+	svc := &DashboardAggregationService{analyticsRepo: repo}
+	state := repo.state
+	for _, hours := range []int{1, 25, 36} {
+		require.True(t, svc.runPerformanceHistoricalBackfill(t.Context(), &state, now, oldest))
+		require.Equal(t, now.Add(-time.Duration(hours)*time.Hour), *repo.state.PerformanceCoverageStart)
+		require.Equal(t, oldest, *repo.state.CoverageStart)
+		require.Equal(t, oldest, *repo.state.BackfillCursor)
+		require.Equal(t, oldest, *repo.state.ModelMetricsCoverageStart)
+		require.Equal(t, now, repo.state.LiveWatermark)
+	}
+	require.False(t, svc.runPerformanceHistoricalBackfill(t.Context(), &state, now, oldest))
+}

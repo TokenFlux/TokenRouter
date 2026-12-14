@@ -1,10 +1,13 @@
 <template>
   <div class="card p-4">
-    <h3 class="mb-4 text-sm font-semibold text-gray-900 dark:text-white">
+    <h3
+      class="text-sm font-semibold text-gray-900 dark:text-white"
+      :class="{ 'mb-4': !compactHeader || loading || !chartData }"
+    >
       {{ t('admin.dashboard.tokenUsageTrend') }}
     </h3>
     <ChartSkeleton v-if="loading" variant="plot" />
-    <div v-else-if="trendData.length > 0 && chartData" class="h-48">
+    <div v-else-if="chartData" :class="compactHeader ? 'h-52' : 'h-48'">
       <Line :data="chartData" :options="lineOptions" />
     </div>
     <EmptyState
@@ -34,12 +37,17 @@ import {
 import { Line } from 'vue-chartjs'
 import ChartSkeleton from '@/components/common/ChartSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import {
+  usageTrendLabel,
+  usageTrendLegend,
+  usageTrendLine,
+  usageTrendTimeAxis,
+} from './usageTrendStyle'
 import { useBalanceDisplay } from '@/composables/useBalanceDisplay'
 import {
   useChartTheme,
   CHART_SERIES_COLORS,
   CHART_TICK_FONT_SIZE,
-  CHART_LEGEND_FONT_SIZE,
 } from '@/composables/useChartTheme'
 import { externalTooltipHandler, hideExternalTooltip } from '@/utils/chartExternalTooltip'
 import type { TrendDataPoint } from '@/api/usage.types'
@@ -87,10 +95,13 @@ const props = withDefaults(
     // Includes standard cost in the tooltip footer by default; disabling it leaves the
     // actual charge visible.
     showStandardCost?: boolean
+    // Let the canvas legend provide the header gap on the admin usage grid.
+    compactHeader?: boolean
   }>(),
   {
     granularity: 'day',
     showStandardCost: true,
+    compactHeader: false,
   },
 )
 
@@ -103,29 +114,10 @@ const chartColors = computed(() => ({
   ...CHART_SERIES_COLORS,
 }))
 
-// formatHourLabel extracts hours and minutes for compact hourly axis labels. Inputs
-// lacking the expected time separator retain their supplied text, while tooltip titles
-// independently read the complete bucket date from trendData.
-const formatHourLabel = (value: string): string => {
-  const match = value.match(/(?:T|\s)(\d{2}:\d{2})/)
-  return match?.[1] || value
-}
-
-// formatDayLabel extracts a padded month and day for daily axis labels. Inputs that do
-// not match the supported numeric date prefix retain their text; tooltip titles still
-// use the complete date from the matching bucket.
-const formatDayLabel = (value: string): string => {
-  const match = value.match(/^(?:\d{4}[-/])?(\d{1,2})[-/](\d{1,2})/)
-  if (!match) return value
-  return `${match[1].padStart(2, '0')}-${match[2].padStart(2, '0')}`
-}
-
 // chartLabels applies the selected abbreviation to every supplied bucket in order,
 // keeping labels aligned with dataset values and tooltip indices.
 const chartLabels = computed(() =>
-  props.trendData.map((point) =>
-    props.granularity === 'hour' ? formatHourLabel(point.date) : formatDayLabel(point.date),
-  ),
+  props.trendData.map((point) => usageTrendLabel(point.date, props.granularity)),
 )
 
 // chartData builds token counts and a percentage series from the supplied buckets. An
@@ -146,34 +138,22 @@ const chartData = computed(() => {
       {
         label: 'Input',
         data: props.trendData.map((d) => d.input_tokens),
-        borderColor: chartColors.value.input,
-        backgroundColor: `${chartColors.value.input}20`,
-        fill: true,
-        tension: 0.3,
+        ...usageTrendLine(chartColors.value.input),
       },
       {
         label: 'Output',
         data: props.trendData.map((d) => d.output_tokens),
-        borderColor: chartColors.value.output,
-        backgroundColor: `${chartColors.value.output}20`,
-        fill: true,
-        tension: 0.3,
+        ...usageTrendLine(chartColors.value.output),
       },
       {
         label: 'Cache Creation',
         data: props.trendData.map((d) => d.cache_creation_tokens),
-        borderColor: chartColors.value.cacheCreation,
-        backgroundColor: `${chartColors.value.cacheCreation}20`,
-        fill: true,
-        tension: 0.3,
+        ...usageTrendLine(chartColors.value.cacheCreation),
       },
       {
         label: 'Cache Read',
         data: props.trendData.map((d) => d.cache_read_tokens),
-        borderColor: chartColors.value.cacheRead,
-        backgroundColor: `${chartColors.value.cacheRead}20`,
-        fill: true,
-        tension: 0.3,
+        ...usageTrendLine(chartColors.value.cacheRead),
       },
       {
         label: 'Cached Input %',
@@ -183,10 +163,7 @@ const chartData = computed(() => {
           const inputSideTokens = d.input_tokens + d.cache_creation_tokens + d.cache_read_tokens
           return inputSideTokens > 0 ? (d.cache_read_tokens / inputSideTokens) * 100 : 0
         }),
-        borderColor: chartColors.value.cacheHitRate,
-        backgroundColor: `${chartColors.value.cacheHitRate}20`,
-        fill: false,
-        tension: 0.3,
+        ...usageTrendLine(chartColors.value.cacheHitRate, false),
         yAxisID: 'yPercent',
       },
     ],
@@ -203,18 +180,7 @@ const lineOptions = computed(() => ({
     mode: 'index' as const,
   },
   plugins: {
-    legend: {
-      position: 'top' as const,
-      labels: {
-        color: chartColors.value.text,
-        usePointStyle: true,
-        pointStyle: 'circle',
-        padding: 15,
-        font: {
-          size: CHART_LEGEND_FONT_SIZE,
-        },
-      },
-    },
+    legend: usageTrendLegend(chartColors.value.text),
     tooltip: {
       enabled: false,
       external: externalTooltipHandler,
@@ -243,20 +209,7 @@ const lineOptions = computed(() => ({
     },
   },
   scales: {
-    x: {
-      grid: {
-        color: chartColors.value.grid,
-      },
-      ticks: {
-        color: chartColors.value.text,
-        autoSkip: true,
-        maxRotation: props.granularity === 'hour' ? 0 : 50,
-        minRotation: props.granularity === 'hour' ? 0 : 0,
-        font: {
-          size: CHART_TICK_FONT_SIZE,
-        },
-      },
-    },
+    x: usageTrendTimeAxis(props.granularity, chartColors.value),
     y: {
       grid: {
         color: chartColors.value.grid,

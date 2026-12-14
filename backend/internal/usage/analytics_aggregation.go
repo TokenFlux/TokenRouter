@@ -35,6 +35,9 @@ type UsageAnalyticsAggregationState struct {
 	// SourceOldestAt remains nil until a retained raw timestamp is found;
 	// automatic backfill skips work when the raw source is empty.
 	SourceOldestAt *time.Time // oldest recorded source instant
+	// PerformanceCoverageStart is also the next exclusive reverse-scan bound.
+	// Existing hourly rows can predate the timing columns.
+	PerformanceCoverageStart *time.Time // earliest continuous performance hour
 	// ModelMetricsCoverageStart and ModelMetricsBackfillCursor track coverage
 	// and reverse backfill progress for usage_group_model_metrics_hourly
 	// independently so existing deployments catch up without rebuilding

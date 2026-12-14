@@ -810,24 +810,15 @@ func (r *Store) GetUserStatsWithFilters(ctx context.Context, filters UsageLogFil
 	return r.getStatsWithFilters(ctx, filters, false)
 }
 
-// getStatsWithFilters assembles a summary and optional endpoint details for
-// caller-authorized selectors. Raw filters give RequestType precedence over
-// Stream, and optional times form half-open restrictions; absent times leave the
-// summary's retained source open-ended.
-//
-// Compatible analytics supplies the whole summary or raw SQL replaces it.
-// Endpoint windows separately default to epoch and now, and EndpointSource
-// selects empty/all or one recognized detail. Their failures become empty lists,
-// with non-cancellation errors logged, while summary failure aborts the
-// response. Pool queries execute concurrently and transaction executors
-// serially; returned provider cost stays allocated even when zero.
-func (r *Store) getStatsWithFilters(ctx context.Context, filters UsageLogFilters, includeRawEndpointDetails bool) (*UsageStats, error) {
+// usageStatsScope builds the raw relation and predicates shared by the
+// administrator summary and its performance series.
+func (r *Store) usageStatsScope(ctx context.Context, filters UsageLogFilters) (string, string, []any, error) {
 	conditions := make([]string, 0, 9)
 	args := make([]any, 0, 9)
 
 	source, scopeCondition, args, scopeErr := r.buildUsageLogScopeSource(ctx, args, filters.UserID, filters.IncludeOwnedTeam, "")
 	if scopeErr != nil {
-		return nil, scopeErr
+		return "", "", nil, scopeErr
 	}
 	if scopeCondition != "" {
 		conditions = append(conditions, scopeCondition)
@@ -873,6 +864,25 @@ func (r *Store) getStatsWithFilters(ctx context.Context, filters UsageLogFilters
 		args = append(args, *filters.EndTime)
 	}
 
+	return source, buildWhere(conditions), args, nil
+}
+
+// getStatsWithFilters assembles a summary and optional endpoint details for
+// caller-authorized selectors. Raw filters give RequestType precedence over
+// Stream, and optional times form half-open restrictions; absent times leave the
+// summary's retained source open-ended.
+//
+// Compatible analytics supplies the whole summary or raw SQL replaces it.
+// Endpoint windows separately default to epoch and now, and EndpointSource
+// selects empty/all or one recognized detail. Their failures become empty lists,
+// with non-cancellation errors logged, while summary failure aborts the
+// response. Pool queries execute concurrently and transaction executors
+// serially; returned provider cost stays allocated even when zero.
+func (r *Store) getStatsWithFilters(ctx context.Context, filters UsageLogFilters, includeRawEndpointDetails bool) (*UsageStats, error) {
+	source, where, args, scopeErr := r.usageStatsScope(ctx, filters)
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
 	query := fmt.Sprintf(`
 		SELECT
 			COUNT(*) as total_requests,
@@ -888,7 +898,7 @@ func (r *Store) getStatsWithFilters(ctx context.Context, filters UsageLogFilters
 			COUNT(*) FILTER (WHERE system_usage->>'cost_state' IN ('unknown','partial'))
 		FROM %s
 		%s
-	`, source, buildWhere(conditions))
+	`, source, where)
 
 	stats := &UsageStats{}
 	var totalProviderCost float64

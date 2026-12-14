@@ -196,21 +196,22 @@ func TestUsageAnalyticsAggregationStatePersistsManualCursor(t *testing.T) {
 			"live_watermark", "coverage_start", "backfill_cursor", "source_oldest_at",
 			"model_metrics_coverage_start", "model_metrics_backfill_cursor",
 			"manual_backfill_start", "manual_backfill_cursor", "phase", "last_run_at",
-			"last_success_at", "last_error_at", "last_error", "last_duration_ms",
+			"last_success_at", "last_error_at", "last_error", "last_duration_ms", "performance_coverage_start",
 		}).AddRow(
 			live, coverage, automaticCursor, oldest, coverage, automaticCursor, manualStart, manualCursor,
-			"backfill", lastRun, lastSuccess, nil, "", int64(25),
+			"backfill", lastRun, lastSuccess, nil, "", int64(25), coverage,
 		))
 
 	state, err := repo.GetUsageAnalyticsAggregationState(context.Background())
 	require.NoError(t, err)
+	require.Equal(t, coverage, *state.PerformanceCoverageStart)
 	require.Equal(t, manualStart, *state.ManualBackfillStart)
 	require.Equal(t, manualCursor, *state.ManualBackfillCursor)
 
 	mock.ExpectExec("INSERT INTO usage_analytics_aggregation_state").
 		WithArgs(
 			live, coverage, automaticCursor, oldest, coverage, automaticCursor, manualStart, manualCursor,
-			"backfill", lastRun, lastSuccess, nil, "", int64(25),
+			"backfill", lastRun, lastSuccess, nil, "", int64(25), coverage,
 		).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	require.NoError(t, repo.SaveUsageAnalyticsAggregationState(context.Background(), state))

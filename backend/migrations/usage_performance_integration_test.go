@@ -18,10 +18,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/migrations"
 )
 
-// TestUsagePerformanceMigration preserves populated heap and partition storage while
-// retiring historical latency. Lock contention must roll back within the configured
-// budget, and retrying after the lock releases must apply the same migration.
-func TestUsagePerformanceMigration(t *testing.T) {
+// newUsagePerformanceMigrationDB provides an isolated PostgreSQL database
+// for upgrading populated timing snapshots and their hourly rollups.
+func newUsagePerformanceMigrationDB(t *testing.T) (*sql.DB, *tcpostgres.PostgresContainer) {
+	t.Helper()
 	ctx := context.Background()
 	pg, err := tcpostgres.Run(ctx, "postgres:18.1-alpine3.23", tcpostgres.WithDatabase("performance"), tcpostgres.WithUsername("postgres"), tcpostgres.WithPassword("postgres"), tcpostgres.BasicWaitStrategies())
 	// Run may return a container alongside a startup error. Register cleanup
@@ -42,6 +42,15 @@ func TestUsagePerformanceMigration(t *testing.T) {
 	db, err := sql.Open("postgres", dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	return db, pg
+}
+
+// TestUsagePerformanceMigration preserves populated heap and partition storage while
+// retiring historical latency. Lock contention must roll back within the configured
+// budget, and retrying after the lock releases must apply the same migration.
+func TestUsagePerformanceMigration(t *testing.T) {
+	ctx := t.Context()
+	db, pg := newUsagePerformanceMigrationDB(t)
 	content, err := migrations.FS.ReadFile("298_unify_usage_performance.sql")
 	require.NoError(t, err)
 
@@ -151,4 +160,34 @@ func performanceRelationFiles(t *testing.T, conn *sql.Conn, schema string) map[s
 	}
 	require.NoError(t, rows.Err())
 	return result
+}
+
+// TestPerformanceTrendUpgrade preserves existing analytics and starts timing
+// coverage independently. Replaying the runner must preserve later progress.
+func TestPerformanceTrendUpgrade(t *testing.T) {
+	ctx := t.Context()
+	db, _ := newUsagePerformanceMigrationDB(t)
+	const file = "346_usage_performance_trend.sql"
+	content, err := migrations.FS.ReadFile(file)
+	require.NoError(t, err)
+	change := fstest.MapFS{file: &fstest.MapFile{Data: content}}
+	_, err = db.ExecContext(ctx, `
+		CREATE TABLE usage_analytics_hourly (total_cost numeric, total_duration_ms bigint);
+		INSERT INTO usage_analytics_hourly VALUES (4.25,1200);
+		CREATE TABLE usage_analytics_aggregation_state (coverage_start timestamptz);
+		INSERT INTO usage_analytics_aggregation_state VALUES ('2026-09-01T00:00:00Z')`)
+	require.NoError(t, err)
+	require.NoError(t, postgres.ApplyMigrations(ctx, db, change))
+	var ready bool
+	require.NoError(t, db.QueryRowContext(ctx, `
+		SELECT total_cost=4.25 AND total_duration_ms=1200 AND ttft_sum_ms=0 AND tps_sum=0
+			AND ttft_sample_count=0 AND tps_sample_count=0 AND performance_coverage_start IS NULL
+			AND coverage_start='2026-09-01T00:00:00Z'
+		FROM usage_analytics_hourly CROSS JOIN usage_analytics_aggregation_state`).Scan(&ready))
+	require.True(t, ready)
+	_, err = db.ExecContext(ctx, "UPDATE usage_analytics_aggregation_state SET performance_coverage_start=coverage_start")
+	require.NoError(t, err)
+	require.NoError(t, postgres.ApplyMigrations(ctx, db, change))
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT performance_coverage_start=coverage_start FROM usage_analytics_aggregation_state").Scan(&ready))
+	require.True(t, ready)
 }

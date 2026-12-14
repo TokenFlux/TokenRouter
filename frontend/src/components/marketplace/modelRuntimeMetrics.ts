@@ -53,10 +53,6 @@ const pad = (value: number): string => String(value).padStart(2, '0')
 export const formatLocalDayKey = (date: Date): string =>
   `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 
-// formatLocalHourKey formats a Date as local YYYY-MM-DD HH:00.
-export const formatLocalHourKey = (date: Date): string =>
-  `${formatLocalDayKey(date)} ${pad(date.getHours())}:00`
-
 // formatLocalQueryTime formats local wall-clock time as YYYY-MM-DDTHH:mm:ss for
 // query parameters paired with the browser's IANA timezone.
 export const formatLocalQueryTime = (date: Date): string =>
@@ -145,31 +141,8 @@ export const resolveCustomMetricsRange = (
   }
 }
 
-// enumerateMetricBucketKeys returns ordered local bucket labels up to the
-// earlier of range.endAt and now so idle intervals still appear as gaps on the
-// chart axis while future buckets stay omitted.
-export const enumerateMetricBucketKeys = (
-  range: RuntimeMetricsRange,
-  now: Date = new Date(),
-): string[] => {
-  const keys: string[] = []
-  const limit = Math.min(range.endAt.getTime(), now.getTime() + 1)
-  if (range.granularity === 'hour') {
-    const cursor = new Date(range.startAt)
-    cursor.setMinutes(0, 0, 0)
-    while (cursor.getTime() < limit) {
-      keys.push(formatLocalHourKey(cursor))
-      cursor.setHours(cursor.getHours() + 1)
-    }
-    return keys
-  }
-  let cursor = startOfLocalDay(range.startAt)
-  while (cursor.getTime() < limit) {
-    keys.push(formatLocalDayKey(cursor))
-    cursor = addLocalDays(cursor, 1)
-  }
-  return keys
-}
+// Shared with the administrator usage charts to preserve gaps on the same calendar.
+export { enumerateMetricBucketKeys } from '@/utils/dateRange'
 
 // alignMetricBuckets maps server points onto a continuous bucket sequence,
 // leaving absent buckets as null values so charts never plot idle intervals as zero.

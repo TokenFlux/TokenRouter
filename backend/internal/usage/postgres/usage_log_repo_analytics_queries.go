@@ -87,6 +87,53 @@ func buildUsageAnalyticsQueryFromWindowWithOwnedTeam(filters UsageLogFilters, wi
 		// timestamp typing for hourly bounds, preventing an earlier-hour scan.
 		args = append(args, window.dailySplit().args()...)
 	}
+	rawUsageSource, where, args := usageAnalyticsScope(filters, args, ownedTeamID)
+	metricColumns := `
+		user_id, billing_user_id, team_id, api_key_id, group_id, requested_model,
+		request_type, stream, billing_type, billing_mode, platform, inbound_endpoint, request_source,
+		total_requests, input_tokens, output_tokens, cache_creation_tokens,
+		cache_read_tokens, total_cost, actual_cost, provider_cost,
+		total_duration_ms, duration_count, incomplete_cost_requests`
+	parts := make([]string, 0, 4)
+	if useDaily {
+		parts = append(parts, `
+			SELECT bucket_date::timestamp AT TIME ZONE 'UTC' AS occurred_at, `+metricColumns+`
+			FROM usage_analytics_daily
+			WHERE bucket_date >= $8::date AND bucket_date < $9::date`)
+	}
+	hourlyRange := "bucket_start >= $3 AND bucket_start < $4"
+	if useDaily {
+		hourlyRange = "((bucket_start >= $3 AND bucket_start < $6) OR (bucket_start >= $7 AND bucket_start < $4))"
+	}
+	parts = append(parts, `
+		SELECT bucket_start AS occurred_at, `+metricColumns+`
+		FROM usage_analytics_hourly
+		WHERE `+hourlyRange)
+	parts = append(parts, `
+		SELECT
+			ul.created_at AS occurred_at,
+`+usageAnalyticsRawDimensionsSQL+`
+			1, ul.input_tokens, ul.output_tokens, ul.cache_creation_tokens,
+			ul.cache_read_tokens, ul.total_cost, ul.actual_cost,
+			COALESCE(ul.provider_stats_cost, ul.total_cost) * COALESCE(ul.provider_rate_multiplier, 1),
+			COALESCE(ul.duration_ms, 0), CASE WHEN ul.duration_ms IS NULL THEN 0 ELSE 1 END,
+			CASE WHEN ul.system_usage->>'cost_state' IN ('unknown','partial') THEN 1 ELSE 0 END
+		FROM `+rawUsageSource+`
+		LEFT JOIN groups g ON g.id = ul.group_id
+		LEFT JOIN providers a ON a.id = ul.provider_id
+		WHERE (ul.created_at >= $1 AND ul.created_at < $3)
+		   OR (ul.created_at >= $5 AND ul.created_at < $2)`)
+
+	return usageAnalyticsQuery{
+		cte:   "WITH combined AS NOT MATERIALIZED (" + strings.Join(parts, " UNION ALL ") + ")",
+		where: where,
+		args:  args,
+	}
+}
+
+// usageAnalyticsScope binds dimension predicates shared by all reports that
+// combine normalized raw records with stored hourly or daily totals.
+func usageAnalyticsScope(filters UsageLogFilters, args []any, ownedTeamID int64) (string, string, []any) {
 	rawUsageSource := "usage_logs ul"
 	conditions := make([]string, 0, 10)
 	addCondition := func(format string, value any) {
@@ -146,47 +193,7 @@ func buildUsageAnalyticsQueryFromWindowWithOwnedTeam(filters UsageLogFilters, wi
 	}
 
 	conditions, args = appendRequestSourceCondition(conditions, args, filters.RequestSource, "")
-	metricColumns := `
-		user_id, billing_user_id, team_id, api_key_id, group_id, requested_model,
-		request_type, stream, billing_type, billing_mode, platform, inbound_endpoint, request_source,
-		total_requests, input_tokens, output_tokens, cache_creation_tokens,
-		cache_read_tokens, total_cost, actual_cost, provider_cost,
-		total_duration_ms, duration_count, incomplete_cost_requests`
-	parts := make([]string, 0, 4)
-	if useDaily {
-		parts = append(parts, `
-			SELECT bucket_date::timestamp AT TIME ZONE 'UTC' AS occurred_at, `+metricColumns+`
-			FROM usage_analytics_daily
-			WHERE bucket_date >= $8::date AND bucket_date < $9::date`)
-	}
-	hourlyRange := "bucket_start >= $3 AND bucket_start < $4"
-	if useDaily {
-		hourlyRange = "((bucket_start >= $3 AND bucket_start < $6) OR (bucket_start >= $7 AND bucket_start < $4))"
-	}
-	parts = append(parts, `
-		SELECT bucket_start AS occurred_at, `+metricColumns+`
-		FROM usage_analytics_hourly
-		WHERE `+hourlyRange)
-	parts = append(parts, `
-		SELECT
-			ul.created_at AS occurred_at,
-`+usageAnalyticsRawDimensionsSQL+`
-			1, ul.input_tokens, ul.output_tokens, ul.cache_creation_tokens,
-			ul.cache_read_tokens, ul.total_cost, ul.actual_cost,
-			COALESCE(ul.provider_stats_cost, ul.total_cost) * COALESCE(ul.provider_rate_multiplier, 1),
-			COALESCE(ul.duration_ms, 0), CASE WHEN ul.duration_ms IS NULL THEN 0 ELSE 1 END,
-			CASE WHEN ul.system_usage->>'cost_state' IN ('unknown','partial') THEN 1 ELSE 0 END
-		FROM `+rawUsageSource+`
-		LEFT JOIN groups g ON g.id = ul.group_id
-		LEFT JOIN providers a ON a.id = ul.provider_id
-		WHERE (ul.created_at >= $1 AND ul.created_at < $3)
-		   OR (ul.created_at >= $5 AND ul.created_at < $2)`)
-
-	return usageAnalyticsQuery{
-		cte:   "WITH combined AS NOT MATERIALIZED (" + strings.Join(parts, " UNION ALL ") + ")",
-		where: buildWhere(conditions),
-		args:  args,
-	}
+	return rawUsageSource, buildWhere(conditions), args
 }
 
 // getUsageStatsFromAnalytics returns combined totals when filters provide a

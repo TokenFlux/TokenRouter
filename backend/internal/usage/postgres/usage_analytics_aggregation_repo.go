@@ -170,7 +170,8 @@ func (r *AggregationStore) aggregateUsageAnalyticsRangeInTx(ctx context.Context,
 			requested_model, request_type, stream, billing_type, billing_mode,
 			platform, inbound_endpoint, request_source, total_requests, input_tokens, output_tokens,
 			cache_creation_tokens, cache_read_tokens, total_cost, actual_cost,
-			provider_cost, total_duration_ms, duration_count, incomplete_cost_requests, computed_at
+			provider_cost, total_duration_ms, duration_count, incomplete_cost_requests,
+			ttft_sum_ms, ttft_sample_count, tps_sum, tps_sample_count, computed_at
 		)
 		SELECT
 			date_trunc('hour', ul.created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
@@ -186,10 +187,11 @@ func (r *AggregationStore) aggregateUsageAnalyticsRangeInTx(ctx context.Context,
 			COALESCE(SUM(COALESCE(ul.duration_ms, 0)), 0),
 			COUNT(ul.duration_ms),
 			COUNT(*) FILTER (WHERE ul.system_usage->>'cost_state' IN ('unknown','partial')),
+			COALESCE(SUM(metrics.ttft_ms), 0), COUNT(metrics.ttft_ms),
+			COALESCE(SUM(metrics.tps), 0), COUNT(metrics.tps),
 			NOW()
 		FROM usage_logs ul
-		LEFT JOIN groups g ON g.id = ul.group_id
-		LEFT JOIN providers a ON a.id = ul.provider_id
+`+usagePerformanceLateralSQL()+`
 		WHERE ul.created_at >= $1 AND ul.created_at < $2
 		GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14
 	`, hourStart, scanEnd); err != nil {
@@ -312,21 +314,22 @@ func truncateUsageAnalyticsDay(value time.Time) time.Time {
 func (r *AggregationStore) GetUsageAnalyticsAggregationState(ctx context.Context) (*usage.UsageAnalyticsAggregationState, error) {
 	state := &usage.UsageAnalyticsAggregationState{}
 	var coverageStart, backfillCursor, sourceOldest, modelMetricsCoverage, modelMetricsCursor, manualStart, manualCursor sql.NullTime
-	var lastRun, lastSuccess, lastErrorAt sql.NullTime
+	var lastRun, lastSuccess, lastErrorAt, performanceCoverage sql.NullTime
 	err := scanSingleRow(ctx, r.sql, `
 		SELECT live_watermark, coverage_start, backfill_cursor, source_oldest_at,
 		       model_metrics_coverage_start, model_metrics_backfill_cursor,
 		       manual_backfill_start, manual_backfill_cursor,
-		       phase, last_run_at, last_success_at, last_error_at, last_error, last_duration_ms
+		       phase, last_run_at, last_success_at, last_error_at, last_error, last_duration_ms, performance_coverage_start
 		FROM usage_analytics_aggregation_state WHERE id = 1
 	`, nil, &state.LiveWatermark, &coverageStart, &backfillCursor, &sourceOldest,
 		&modelMetricsCoverage, &modelMetricsCursor,
 		&manualStart, &manualCursor, &state.Phase, &lastRun, &lastSuccess, &lastErrorAt,
-		&state.LastError, &state.LastDurationMS)
+		&state.LastError, &state.LastDurationMS, &performanceCoverage)
 	if err != nil {
 		return nil, err
 	}
 	state.CoverageStart = nullableTimePointer(coverageStart)
+	state.PerformanceCoverageStart = nullableTimePointer(performanceCoverage)
 	state.BackfillCursor = nullableTimePointer(backfillCursor)
 	state.SourceOldestAt = nullableTimePointer(sourceOldest)
 	state.ModelMetricsCoverageStart = nullableTimePointer(modelMetricsCoverage)
@@ -353,8 +356,8 @@ func (r *AggregationStore) SaveUsageAnalyticsAggregationState(ctx context.Contex
 			id, live_watermark, coverage_start, backfill_cursor, source_oldest_at,
 			model_metrics_coverage_start, model_metrics_backfill_cursor,
 			manual_backfill_start, manual_backfill_cursor, phase, last_run_at,
-			last_success_at, last_error_at, last_error, last_duration_ms, updated_at
-		) VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW())
+			last_success_at, last_error_at, last_error, last_duration_ms, performance_coverage_start, updated_at
+		) VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NOW())
 		ON CONFLICT (id) DO UPDATE SET
 			live_watermark = EXCLUDED.live_watermark,
 			coverage_start = EXCLUDED.coverage_start,
@@ -370,11 +373,12 @@ func (r *AggregationStore) SaveUsageAnalyticsAggregationState(ctx context.Contex
 			last_error_at = EXCLUDED.last_error_at,
 			last_error = EXCLUDED.last_error,
 			last_duration_ms = EXCLUDED.last_duration_ms,
+			performance_coverage_start = EXCLUDED.performance_coverage_start,
 			updated_at = NOW()
 	`, state.LiveWatermark.UTC(), state.CoverageStart, state.BackfillCursor, state.SourceOldestAt,
 		state.ModelMetricsCoverageStart, state.ModelMetricsBackfillCursor,
 		state.ManualBackfillStart, state.ManualBackfillCursor, state.Phase, state.LastRunAt,
-		state.LastSuccessAt, state.LastErrorAt, state.LastError, state.LastDurationMS)
+		state.LastSuccessAt, state.LastErrorAt, state.LastError, state.LastDurationMS, state.PerformanceCoverageStart)
 	return err
 }
 

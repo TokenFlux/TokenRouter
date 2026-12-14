@@ -44,6 +44,7 @@ func RegisterUsageRoutes(admin *gin.RouterGroup, endpoint *UsageHandler) {
 	{
 		adminapi.Register(usage, ManagementOperations["usage.list"], endpoint.List)
 		adminapi.Register(usage, ManagementOperations["usage.stats.list"], endpoint.Stats)
+		adminapi.Register(usage, ManagementOperations["usage.performance_trend.list"], endpoint.PerformanceTrend)
 		adminapi.Register(usage, ManagementOperations["usage.search_users.list"], endpoint.SearchUsers)
 		adminapi.Register(usage, ManagementOperations["usage.search_api_keys.list"], endpoint.SearchAPIKeys)
 		adminapi.Register(usage, ManagementOperations["usage.cleanup_tasks.list"], endpoint.ListCleanupTasks)
