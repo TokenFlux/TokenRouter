@@ -26,6 +26,7 @@ import (
 // MarketplaceModelAttributes contains overall and per-protocol available ranges
 // for one publicly requestable model.
 type MarketplaceModelAttributes struct {
+	serviceTiers       map[modelrules.TargetKey]*[]string                  // private route pricing evidence
 	Presentation       modelcatalog.Presentation                           // overall available attribute range
 	Protocols          map[capability.ProtocolID]modelcatalog.Presentation // client protocol attribute ranges
 	VideoReadProtocols []capability.ProtocolID                             // client protocols advertising video_read tools
@@ -77,6 +78,7 @@ func (s *ModelAttributeService) ResolveMarketplaceGroups(ctx context.Context, gr
 			}
 			models[model.ID] = MarketplaceModelAttributes{
 				Presentation:       presentation,
+				serviceTiers:       resolved.serviceTiers,
 				Protocols:          protocols,
 				VideoReadProtocols: resolved.videoReadProtocols,
 				Author:             resolved.author,

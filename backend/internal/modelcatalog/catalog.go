@@ -173,6 +173,7 @@ type sourceModel struct {
 	StructuredOutput       *bool                  `json:"structured_output"`                  // structured output capability flag
 	Temperature            *bool                  `json:"temperature"`                        // temperature parameter capability flag
 	TopP                   *bool                  `json:"top_p"`                              // top_p parameter capability flag
+	ServiceTiers           *[]string              `json:"service_tier,omitempty"`             // Explicit service tiers. Nil means unknown.
 	Attachment             *bool                  `json:"attachment"`                         // attachment input capability flag
 	Responses              *ResponsesCapabilities `json:"responses,omitempty"`                // native OpenAI Responses capability declarations
 	Media                  *MediaCapabilities     `json:"media,omitempty"`                    // media generation parameter declarations
@@ -520,6 +521,7 @@ func (m sourceModel) entry(id, provider string) (Entry, error) {
 		StructuredOutput:       m.StructuredOutput,
 		Temperature:            m.Temperature,
 		TopP:                   m.TopP,
+		ServiceTiers:           m.ServiceTiers,
 		Attachment:             m.Attachment,
 		Responses:              m.Responses,
 		Media:                  m.Media,

@@ -17,6 +17,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
+	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -433,4 +434,50 @@ func TestApplyOpenAIFastPolicyToBody_GroupBlockReturnsTypedError(t *testing.T) {
 	require.True(t, errors.As(err, &blocked))
 	require.Contains(t, blocked.Message, "openai service_tier=priority is not allowed for this group")
 	require.Equal(t, string(body), string(updated)) // body not mutated on block
+}
+
+// TestDeclaredTiersHTTPAndWS checks all origins of unsupported acceleration.
+func TestDeclaredTiersHTTPAndWS(t *testing.T) {
+	const model = "gpt-6.3-astra"
+	for _, origin := range []string{"client", "group", "key"} {
+		for _, action := range []string{"block", "filter", "downgrade"} {
+			t.Run(origin+"/"+action, func(t *testing.T) {
+				svc := newFastPolicyContract(t)
+				svc.Prices = fastModeTestResolver()
+				group := &routing.Group{ID: 1, Status: billingcore.StatusActive, Hydrated: true, OpenAIFastPolicy: "follow_request", OpenAIFastAllowedTiers: []string{"priority", "ultrafast"}, OpenAIFastDisallowedAction: action}
+				key := "follow_request"
+				payload := map[string]string{"type": "response.create", "model": model}
+				switch origin {
+				case "client":
+					payload["service_tier"] = "ultrafast"
+				case "group":
+					group.OpenAIFastPolicy = "force_ultrafast"
+				case "key":
+					key = "force_ultrafast"
+				}
+				body, err := json.Marshal(payload)
+				require.NoError(t, err)
+				ctx := routing.WithModelAttributes(requeststate.WithGroup(fastModeTestContext(key, model), group), &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}})
+				target := &gatewayprovider.ExecutionProvider{Record: providercore.Record{Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}
+				httpBody, httpErr := tierpolicy.ApplyBody(body, svc.Input(ctx, target, model))
+				wsBody, blocked, err := gatewayws.ApplyServiceTierFrame(body, model, svc.Input(ctx, target, model))
+				require.NoError(t, err)
+				if action == "block" {
+					require.Error(t, httpErr)
+					require.NotNil(t, blocked)
+					return
+				}
+				require.NoError(t, httpErr)
+				require.Nil(t, blocked)
+				for _, out := range [][]byte{httpBody, wsBody} {
+					tier := gjson.GetBytes(out, "service_tier")
+					if action == "filter" {
+						require.False(t, tier.Exists())
+					} else {
+						require.Equal(t, "priority", tier.String())
+					}
+				}
+			})
+		}
+	}
 }

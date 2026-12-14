@@ -57,6 +57,7 @@ func Union(values []Attributes) Presentation {
 		attrs.ToolCall = unionBool(attrs.ToolCall, value.ToolCall)
 		attrs.StructuredOutput = unionBool(attrs.StructuredOutput, value.StructuredOutput)
 		attrs.Temperature = unionBool(attrs.Temperature, value.Temperature)
+		attrs.ServiceTiers = unionModalities(attrs.ServiceTiers, value.ServiceTiers)
 		attrs.TopP = unionBool(attrs.TopP, value.TopP)
 		attrs.Attachment = unionBool(attrs.Attachment, value.Attachment)
 		attrs.InputModalities = unionModalities(attrs.InputModalities, value.InputModalities)

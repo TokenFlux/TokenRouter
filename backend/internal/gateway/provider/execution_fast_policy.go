@@ -68,10 +68,21 @@ func GroupAnthropicSettings(ctx context.Context) routing.GroupAnthropicPolicySet
 // tierpolicy.Resolve. The callbacks read their context and provider when
 // invoked, so callers keep those request inputs stable during a decision.
 func (s *ExecutionFastPolicy) Input(ctx context.Context, value *ExecutionProvider, model string) tierpolicy.DecisionInput {
+	var tiers *[]string
+	if value != nil && value.View().IsOpenAI() && ExecutionProtocolRecord(value).ModelAttributeTarget(model, string(value.Route.Protocol())).ServiceID() == "openai" {
+		var service *routing.ModelAttributeService
+		if s.Readers != nil {
+			service = s.Readers.Attributes
+		}
+		if resolution := ExecutionModelResolution(ctx, value, model, service); resolution != nil {
+			tiers = resolution.Attributes.ServiceTiers
+		}
+	}
 	return tierpolicy.DecisionInput{
-		Model:  model,
-		Group:  GroupFastSettings(ctx, value),
-		OpenAI: value != nil && value.View().IsOpenAI(),
+		ServiceTiers: tiers,
+		Model:        model,
+		Group:        GroupFastSettings(ctx, value),
+		OpenAI:       value != nil && value.View().IsOpenAI(),
 		KeyPolicy: func() string {
 			return APIKeyFastModePolicy(ctx)
 		},

@@ -30,7 +30,7 @@ import (
 // contribute no accelerated token pricing even when their transport uses
 // Responses.
 func MarketplaceTierPolicy() routing.MarketplaceTierPolicy {
-	return func(target modelrules.Target, openAISettings routing.GroupOpenAIFastSettings, anthropicSettings routing.GroupAnthropicPolicySettings) pricing.ServiceTierSupport {
+	return func(target modelrules.Target, supported *[]string, openAISettings routing.GroupOpenAIFastSettings, anthropicSettings routing.GroupAnthropicPolicySettings) pricing.ServiceTierSupport {
 		source := capability.ProtocolID(target.ClientProtocol)
 		wire := capability.ProtocolID(target.UpstreamProtocol)
 		if source == "" {
@@ -59,7 +59,7 @@ func MarketplaceTierPolicy() routing.MarketplaceTierPolicy {
 		}
 		switch wire {
 		case capability.ProtocolOpenAIResponses, capability.ProtocolOpenAIChatCompletions, capability.ProtocolResponsesWebSocket, capability.ProtocolResponsesCompact:
-			return marketplaceOpenAITiers(target, openAISettings, source)
+			return marketplaceOpenAITiers(target, supported, openAISettings, source)
 		default:
 			return pricing.ServiceTierSupport{}
 		}
@@ -103,17 +103,18 @@ func marketplaceMessagesFast(target modelrules.Target, anthropicSettings routing
 // Keep each accepted output because group forcing or downgrade rules can
 // rewrite one requested tier into another. A blocked or removed field
 // contributes no non-standard rate.
-func marketplaceOpenAITiers(target modelrules.Target, groupSettings routing.GroupOpenAIFastSettings, source capability.ProtocolID) pricing.ServiceTierSupport {
+func marketplaceOpenAITiers(target modelrules.Target, supported *[]string, groupSettings routing.GroupOpenAIFastSettings, source capability.ProtocolID) pricing.ServiceTierSupport {
 	openAI := target.Platform == capability.PlatformOpenAI
 	if !openAI {
 		// Group OpenAI acceleration settings apply only to OpenAI providers.
 		groupSettings = routing.GroupOpenAIFastSettings{Policy: routing.GroupOpenAIFastPolicyFollowRequest}
 	}
 	input := tierpolicy.DecisionInput{
-		Model:     target.Model,
-		Group:     groupSettings,
-		OpenAI:    openAI,
-		KeyPolicy: func() string { return apikey.APIKeyFastModePolicyFollowRequest },
+		ServiceTiers: supported,
+		Model:        target.Model,
+		Group:        groupSettings,
+		OpenAI:       openAI,
+		KeyPolicy:    func() string { return apikey.APIKeyFastModePolicyFollowRequest },
 	}
 	tiers := []string{""}
 	if source != capability.ProtocolGeminiGenerateContent {

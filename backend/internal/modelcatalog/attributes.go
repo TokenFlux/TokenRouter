@@ -48,6 +48,7 @@ type Attributes struct {
 	Temperature             *bool                  `json:"temperature,omitempty"`               // temperature parameter capability flag
 	Attachment              *bool                  `json:"attachment,omitempty"`                // attachment input capability flag
 	TopP                    *bool                  `json:"top_p,omitempty"`                     // top_p parameter capability flag
+	ServiceTiers            *[]string              `json:"service_tier,omitempty"`              // Explicit service tiers. Nil means unknown.
 	DefaultReasoningEffort  *string                `json:"default_reasoning_effort,omitempty"`  // catalog default reasoning effort level
 	ReasoningOptions        *[]ReasoningOption     `json:"reasoning_options,omitempty"`         // configurable reasoning control choices
 	Interleaved             *Interleaved           `json:"interleaved,omitempty"`               // interleaved reasoning representation choice
@@ -111,6 +112,9 @@ func Merge(base, patch Attributes) Attributes {
 	}
 	if patch.Attachment != nil {
 		base.Attachment = patch.Attachment
+	}
+	if patch.ServiceTiers != nil {
+		base.ServiceTiers = patch.ServiceTiers
 	}
 	if patch.TopP != nil {
 		base.TopP = patch.TopP
@@ -279,6 +283,7 @@ func Common(values []Attributes) (Attributes, bool) {
 		result.StructuredOutput = commonBool(result.StructuredOutput, value.StructuredOutput)
 		result.Temperature = commonBool(result.Temperature, value.Temperature)
 		result.Attachment = commonBool(result.Attachment, value.Attachment)
+		result.ServiceTiers = IntersectStrings(result.ServiceTiers, value.ServiceTiers)
 		result.TopP = commonBool(result.TopP, value.TopP)
 		result.ReasoningOptions = commonReasoningOptions(result.ReasoningOptions, value.ReasoningOptions)
 		if result.DefaultReasoningEffort == nil || value.DefaultReasoningEffort == nil || *result.DefaultReasoningEffort != *value.DefaultReasoningEffort {

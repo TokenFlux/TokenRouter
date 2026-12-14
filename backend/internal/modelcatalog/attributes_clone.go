@@ -32,6 +32,9 @@ func (a Attributes) Clone() Attributes {
 	a.StructuredOutput = clonePointer(a.StructuredOutput)
 	a.Temperature = clonePointer(a.Temperature)
 	a.Attachment = clonePointer(a.Attachment)
+	if a.ServiceTiers != nil {
+		a.ServiceTiers = valuePointer(slices.Clone(*a.ServiceTiers))
+	}
 	a.TopP = clonePointer(a.TopP)
 	a.DefaultReasoningEffort = clonePointer(a.DefaultReasoningEffort)
 	a.Interleaved = clonePointer(a.Interleaved)
@@ -348,6 +351,9 @@ func (a Attributes) FieldNames() []string {
 	}
 	if a.Attachment != nil {
 		names = append(names, "attachment")
+	}
+	if a.ServiceTiers != nil {
+		names = append(names, "service_tier")
 	}
 	if a.TopP != nil {
 		names = append(names, "top_p")

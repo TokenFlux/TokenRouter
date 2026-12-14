@@ -2,6 +2,7 @@ package modelrules
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
@@ -11,8 +12,30 @@ import (
 // Compact and Images. Author-level sampling and native Responses feature rules
 // also apply through canonical and profile model references, while OAuth
 // restrictions require the selected OpenAI account route. Native first-party
-// Chat selection uses the exact model restriction for ordinary function tools
-// on GPT-6.2.
+// Chat function tools depend on effective effort and verified model identity.
+
+// gptGeneration reads the numeric generation of an already verified OpenAI
+// model. Never use the result for catalog lookup, pricing, or name rewriting.
+func gptGeneration(model string) (int, int) {
+	id, ok := strings.CutPrefix(model, "gpt-")
+	if !ok || strings.Contains(id, "/") {
+		return 0, 0
+	}
+	version, _, _ := strings.Cut(id, "-")
+	major, minor, dotted := strings.Cut(version, ".")
+	ma, err := strconv.Atoi(major)
+	if err != nil {
+		return 0, 0
+	}
+	if !dotted {
+		return ma, 0
+	}
+	mi, err := strconv.Atoi(minor)
+	if err != nil {
+		return 0, 0
+	}
+	return ma, mi
+}
 
 // applyOpenAIEncoding selects payload controls for the final OpenAI author identity.
 func (r *Resolution) applyOpenAIEncoding(model string, hasReference bool, patch *modelcatalog.Attributes, conditions modelcatalog.ParameterConditions) {
@@ -50,28 +73,31 @@ func (r *Resolution) applyOpenAIEncoding(model string, hasReference bool, patch 
 		// absent so standalone views retain inline audio support on native Responses.
 		patch.InputModalities = new([]string{"text", "image", "audio", "pdf"})
 	}
-	if t.UpstreamProtocol == "openai_chat_completions" && authorVerified {
-		// Tool capability can differ between Chat and Responses for one
-		// model. Apply the registered Chat restriction here so route
-		// attributes retain that protocol distinction.
-		switch model {
-		case "gpt-6-astra", "gpt-6.1-sol":
-			patch.ToolCall = new(false)
-		case "gpt-6-sol", "gpt-6-luna":
-			conditions["tool_call"] = modelcatalog.ParameterCondition{Efforts: []string{"none"}}
-		}
+	if t.UpstreamProtocol != "openai_chat_completions" || !authorVerified {
+		return
 	}
-}
-
-// OpenAIChatFunctionToolsUnsupported identifies models whose first-party Chat
-// endpoint cannot accept ordinary function tools. Callers resolve the outgoing
-// model and confirm the first-party endpoint before applying the restriction.
-func OpenAIChatFunctionToolsUnsupported(model string) bool {
-	switch normalize(model) {
-	case "gpt-6.2-astra", "gpt-6.2-sol":
-		return true
-	default:
-		return false
+	// Author declarations apply to identified service routes and explicit
+	// references. An opaque relay never inherits a rule just by model spelling.
+	major, minor := gptGeneration(model)
+	if major < 5 || major == 5 && minor < 4 {
+		return
+	}
+	// Explicitly documented exclusions also work in a detached rule view.
+	switch model {
+	case "gpt-6.1-terra", "gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol":
+		patch.ToolCall = new(false)
+		return
+	}
+	if r.CanonicalAuthor != "openai" && !t.usesCanonicalIdentity() && r.Attributes.ReasoningOptions == nil {
+		return
+	}
+	if none := r.Attributes.EffortSupport("none"); none != nil && !*none {
+		patch.ToolCall = new(false)
+		return
+	}
+	conditions["tool_call"] = modelcatalog.ParameterCondition{Efforts: []string{"none"}}
+	if major == 5 && minor == 4 && r.Attributes.DefaultReasoningEffort == nil {
+		patch.DefaultReasoningEffort = new("none")
 	}
 }
 

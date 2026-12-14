@@ -224,6 +224,11 @@ func (v View) resolve(route Target, override modelcatalog.Attributes, reference 
 	if target.ProviderModels != nil {
 		result.patch(providerAttrs, "provider")
 	}
+	// An explicit tool declaration can replace the inherited Chat constraint.
+	// Keep unrelated sampling conditions intact.
+	if target.UpstreamProtocol == "openai_chat_completions" && (override.ToolCall != nil || providerAttrs.ToolCall != nil) && result.Attributes.Conditions != nil && result.Sources["conditions"] == "platform" {
+		delete(*result.Attributes.Conditions, "tool_call")
+	}
 	result.patch(override, "config")
 	if result.Attributes.Reasoning != nil && !*result.Attributes.Reasoning {
 		// Disabled reasoning takes precedence over inherited adjustable

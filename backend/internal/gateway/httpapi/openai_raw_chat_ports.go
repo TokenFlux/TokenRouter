@@ -55,6 +55,10 @@ func (p *openAIRawChatAdapter) Error(status int, kind, message string) {
 // permission error; the runner stops before upstream sending on that returned
 // error.
 func (p *openAIRawChatAdapter) FastRaw(ctx context.Context, m string, b []byte) ([]byte, error) {
+	if err := gatewayprovider.CheckNativeChatFunctionTools(ctx, p.provider, m); err != nil {
+		WriteForwardChatError(p.c, http.StatusBadRequest, "invalid_request_error", err.Error())
+		return nil, err
+	}
 	updated, err := tierpolicy.ApplyBody(b, p.s.FastPolicy.Input(ctx, p.provider, m))
 	if blocked, ok := errors.AsType[*tierpolicy.BlockedError](err); ok {
 		MarkOpsClientBusinessLimited(p.c, OpsClientBusinessLimitedReasonLocalPolicyDenied)

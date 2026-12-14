@@ -126,11 +126,8 @@ func CompatibleEligibilityReason(ctx context.Context, provider *ExecutionProvide
 	return ""
 }
 
-// CheckNativeChatFunctionTools rejects ordinary function tools on OpenAI Chat
-// routes whose resolved ToolCall capability is disabled or on first-party
-// GPT-6.2 Chat models that lack an explicit positive override. Custom relays
-// with unknown or positive tool support remain eligible, and skipping a native
-// candidate never synthesizes a new protocol conversion.
+// CheckNativeChatFunctionTools consumes the final route's effort-dependent
+// tool capability. A rejection never triggers implicit protocol conversion.
 func CheckNativeChatFunctionTools(ctx context.Context, target *ExecutionProvider, model string) error {
 	if !requeststate.ChatFunctionToolsRequired(ctx) || target == nil || !target.View().IsOpenAI() ||
 		target.Route.Protocol() != protocolcore.ProtocolOpenAIChatCompletions {
@@ -148,16 +145,6 @@ func CheckNativeChatFunctionTools(ctx context.Context, target *ExecutionProvider
 	}
 	resolved = resolved.ForRequest(state)
 	if resolved.Attributes.ToolCall != nil && !*resolved.Attributes.ToolCall {
-		return apperror.BadRequest(NativeChatFunctionToolsUnsupported, "Function tools are not supported for this model on /v1/chat/completions. Use /v1/responses instead.")
-	}
-	effectiveModel := model
-	if resolved.ReferenceModel != "" {
-		effectiveModel = resolved.ReferenceModel
-	}
-	// First-party GPT-6.2 Chat accepts custom tools while rejecting ordinary
-	// function tools unless an explicit administrator or provider override enables tool_call.
-	if resolved.Target.ServiceID() == "openai" && modelrules.OpenAIChatFunctionToolsUnsupported(effectiveModel) &&
-		(resolved.Attributes.ToolCall == nil || !*resolved.Attributes.ToolCall || !isExplicitAttributeSource(resolved.Sources["tool_call"])) {
 		return apperror.BadRequest(NativeChatFunctionToolsUnsupported, "Function tools are not supported for this model on /v1/chat/completions. Use /v1/responses instead.")
 	}
 	return nil

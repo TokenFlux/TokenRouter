@@ -28,9 +28,9 @@ func TestMarketplaceTierPolicyUsesGroupRules(t *testing.T) {
 		AllowedTiers: []string{routing.GroupOpenAIFastTierPriority, routing.GroupOpenAIFastTierUltrafast},
 	}
 	anthropicDefault := routing.GroupAnthropicPolicySettings{}
-	require.Equal(t, pricing.ServiceTierSupport{}, policy(target, forceOff, anthropicDefault))
+	require.Equal(t, pricing.ServiceTierSupport{}, policy(target, nil, forceOff, anthropicDefault))
 	target.ProviderType = capability.ProviderTypeAPIKey
-	require.Equal(t, pricing.ServiceTierSupport{Fast: true, Ultrafast: true}, policy(target, followRequest, anthropicDefault))
+	require.Equal(t, pricing.ServiceTierSupport{Fast: true, Ultrafast: true}, policy(target, nil, followRequest, anthropicDefault))
 	for _, action := range []string{
 		routing.GroupOpenAIFastDisallowedActionBlock,
 		routing.GroupOpenAIFastDisallowedActionDowngrade,
@@ -41,17 +41,19 @@ func TestMarketplaceTierPolicyUsesGroupRules(t *testing.T) {
 			AllowedTiers:     []string{routing.GroupOpenAIFastTierPriority},
 			DisallowedAction: action,
 		}
-		require.Equal(t, pricing.ServiceTierSupport{Fast: true}, policy(target, priorityOnly, anthropicDefault), action)
+		require.Equal(t, pricing.ServiceTierSupport{Fast: true}, policy(target, nil, priorityOnly, anthropicDefault), action)
 	}
+	require.Equal(t, pricing.ServiceTierSupport{Fast: true}, policy(target, &[]string{"priority"}, followRequest, anthropicDefault))
+	require.Empty(t, policy(target, &[]string{}, followRequest, anthropicDefault))
 	target.Platform = capability.PlatformGrok
-	require.Equal(t, pricing.ServiceTierSupport{Fast: true, Ultrafast: true}, policy(target, forceOff, anthropicDefault))
-	require.Equal(t, pricing.ServiceTierSupport{Fast: true, Ultrafast: true}, policy(target, routing.GroupOpenAIFastSettings{
+	require.Equal(t, pricing.ServiceTierSupport{Fast: true, Ultrafast: true}, policy(target, nil, forceOff, anthropicDefault))
+	require.Equal(t, pricing.ServiceTierSupport{Fast: true, Ultrafast: true}, policy(target, nil, routing.GroupOpenAIFastSettings{
 		Policy:           routing.GroupOpenAIFastPolicyFollowRequest,
 		AllowedTiers:     []string{},
 		DisallowedAction: routing.GroupOpenAIFastDisallowedActionBlock,
 	}, anthropicDefault))
 	target.ClientProtocol = string(capability.ProtocolAlphaSearch)
-	require.Equal(t, pricing.ServiceTierSupport{}, policy(target, followRequest, anthropicDefault))
+	require.Equal(t, pricing.ServiceTierSupport{}, policy(target, nil, followRequest, anthropicDefault))
 }
 
 // TestMarketplaceAnthropicFastUsesGroupPolicyAndProviderHeader projects real
@@ -75,22 +77,22 @@ func TestMarketplaceAnthropicFastUsesGroupPolicyAndProviderHeader(t *testing.T) 
 	routeWithoutFast := makeTarget("another-beta")
 
 	// Default group Anthropic Fast policy is filter, hiding Fast.
-	require.False(t, policy(routeWithFast, emptyOpenAI, routing.GroupAnthropicPolicySettings{}).Fast)
-	require.False(t, policy(routeWithFast, emptyOpenAI, routing.GroupAnthropicPolicySettings{FastPolicy: routing.GroupAnthropicFastPolicyFilter}).Fast)
-	require.False(t, policy(routeWithFast, emptyOpenAI, routing.GroupAnthropicPolicySettings{FastPolicy: routing.GroupAnthropicFastPolicyBlock}).Fast)
+	require.False(t, policy(routeWithFast, nil, emptyOpenAI, routing.GroupAnthropicPolicySettings{}).Fast)
+	require.False(t, policy(routeWithFast, nil, emptyOpenAI, routing.GroupAnthropicPolicySettings{FastPolicy: routing.GroupAnthropicFastPolicyFilter}).Fast)
+	require.False(t, policy(routeWithFast, nil, emptyOpenAI, routing.GroupAnthropicPolicySettings{FastPolicy: routing.GroupAnthropicFastPolicyBlock}).Fast)
 
 	// follow_request and force_fast expose Fast unless provider overrides exclude it.
 	follow := routing.GroupAnthropicPolicySettings{FastPolicy: routing.GroupAnthropicFastPolicyFollowRequest}
 	forceFast := routing.GroupAnthropicPolicySettings{FastPolicy: routing.GroupAnthropicFastPolicyForceFast}
-	require.True(t, policy(routeWithFast, emptyOpenAI, follow).Fast)
-	require.True(t, policy(routeWithFast, emptyOpenAI, forceFast).Fast)
-	require.False(t, policy(routeWithoutFast, emptyOpenAI, follow).Fast)
+	require.True(t, policy(routeWithFast, nil, emptyOpenAI, follow).Fast)
+	require.True(t, policy(routeWithFast, nil, emptyOpenAI, forceFast).Fast)
+	require.False(t, policy(routeWithoutFast, nil, emptyOpenAI, follow).Fast)
 
 	oauthRoute := makeTarget("")
 	oauthRoute.ProviderType = capability.ProviderTypeOAuth
 	oauthRoute.FastBetaHeaderSet = false
-	require.False(t, policy(oauthRoute, emptyOpenAI, routing.GroupAnthropicPolicySettings{}).Fast)
-	require.True(t, policy(oauthRoute, emptyOpenAI, follow).Fast)
+	require.False(t, policy(oauthRoute, nil, emptyOpenAI, routing.GroupAnthropicPolicySettings{}).Fast)
+	require.True(t, policy(oauthRoute, nil, emptyOpenAI, follow).Fast)
 
 	// Gemini GenerateContent converted routes expose Fast/Ultrafast only when the group forces them.
 	gemOpenAI := modelrules.Target{
@@ -100,19 +102,19 @@ func TestMarketplaceAnthropicFastUsesGroupPolicyAndProviderHeader(t *testing.T) 
 		ClientProtocol:   string(capability.ProtocolGeminiGenerateContent),
 		UpstreamProtocol: string(capability.ProtocolOpenAIResponses),
 	}
-	require.Equal(t, pricing.ServiceTierSupport{}, policy(gemOpenAI, routing.GroupOpenAIFastSettings{
+	require.Equal(t, pricing.ServiceTierSupport{}, policy(gemOpenAI, nil, routing.GroupOpenAIFastSettings{
 		Policy:       routing.GroupOpenAIFastPolicyFollowRequest,
 		AllowedTiers: []string{routing.GroupOpenAIFastTierPriority, routing.GroupOpenAIFastTierUltrafast},
 	}, routing.GroupAnthropicPolicySettings{}))
-	require.Equal(t, pricing.ServiceTierSupport{Fast: true}, policy(gemOpenAI, routing.GroupOpenAIFastSettings{
+	require.Equal(t, pricing.ServiceTierSupport{Fast: true}, policy(gemOpenAI, nil, routing.GroupOpenAIFastSettings{
 		Policy: routing.GroupOpenAIFastPolicyForcePriority,
 	}, routing.GroupAnthropicPolicySettings{}))
-	require.Equal(t, pricing.ServiceTierSupport{Ultrafast: true}, policy(gemOpenAI, routing.GroupOpenAIFastSettings{
+	require.Equal(t, pricing.ServiceTierSupport{Ultrafast: true}, policy(gemOpenAI, nil, routing.GroupOpenAIFastSettings{
 		Policy: routing.GroupOpenAIFastPolicyForceUltrafast,
 	}, routing.GroupAnthropicPolicySettings{}))
 
 	gemAnthropic := routeWithFast
 	gemAnthropic.ClientProtocol = string(capability.ProtocolGeminiGenerateContent)
-	require.False(t, policy(gemAnthropic, emptyOpenAI, follow).Fast)
-	require.True(t, policy(gemAnthropic, emptyOpenAI, forceFast).Fast)
+	require.False(t, policy(gemAnthropic, nil, emptyOpenAI, follow).Fast)
+	require.True(t, policy(gemAnthropic, nil, emptyOpenAI, forceFast).Fast)
 }

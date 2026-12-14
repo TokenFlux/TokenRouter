@@ -168,6 +168,8 @@ type EffectiveModelAttributes = modelcatalog.Presentation
 // resolvedModelAttributes retains localized values shared by overall and protocol
 // summaries within one group profile and catalogue publication.
 type resolvedModelAttributes struct {
+	serviceTiers map[modelrules.TargetKey]*[]string // declared tiers by complete route
+
 	// values and byProtocol refer to the same resolved attribute values. Consumers
 	// aggregate them into detached presentations before returning data to callers.
 	values             []modelcatalog.Attributes                           // all distinct route attributes
@@ -482,6 +484,12 @@ func (s *ModelAttributeService) resolveModelRoutes(view modelrules.View, config 
 			}
 		}
 		base := entry.Attributes
+		if base.ServiceTiers != nil && target.ServiceID() == "openai" {
+			if resolved.serviceTiers == nil {
+				resolved.serviceTiers = make(map[modelrules.TargetKey]*[]string)
+			}
+			resolved.serviceTiers[key] = base.ServiceTiers
+		}
 		if base.DisplayNameLocalization != nil {
 			searchTerms = append(searchTerms, locale.SearchTexts(base.DisplayNameLocalization.Content, func(text string) []string { return []string{text} })...)
 			value, actual := base.DisplayNameLocalization.Resolve(language)

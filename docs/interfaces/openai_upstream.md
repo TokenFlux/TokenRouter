@@ -90,7 +90,7 @@ Messages 转 OpenAI 的提示缓存摘要按提供商与 API Key 隔离命名空
 - HTTP 续接开关（`extra.openai_responses_continuation_supported`，与压缩独立）：
   - API Key 默认关闭（仅显式 `true` 放行 HTTP `previous_response_id`），OpenCode 仅显式 `false` 拒绝，OAuth HTTP 固定不支持。
   - 不支持续接时直接返回 `400 CONTINUATION_UNSUPPORTED`，不触发换号。
-- Chat 函数工具限制：携带 `function`/`functions` 时按映射后路线与 effort 求值 `tool_call`；显式 `false` 或未覆盖的原厂 `gpt-6.2-astra`/`sol` 跳过该候选且不隐式转协议（自定义中转与 `custom` 工具可选），耗尽返回 `400` 提示改用 `/v1/responses`。
+- Chat 函数工具限制：对已确认原厂 GPT-5.4 起的原生 Chat 路线，普通函数工具仅允许有效推理档位为 `none` 且型号支持该档。更严格的协议限制及显式管理员能力按[模型属性](model_catalog_and_marketplace.md#model_attributes)解析。缺省无法确认时跳过候选，耗尽返回 400 提示使用 Responses。保留自定义中继能力与 `custom` 工具，不隐式转换协议。
 
 ### 报文、流生命周期与 usage 兼容
 
@@ -189,8 +189,8 @@ API Key 提供商设置 `extra.images_url_to_b64_json=true`（默认关闭）后
 
 1. 分组 `force_priority` 或 `force_ultrafast` 先选定待检查的档位，其他分组策略沿用请求档位。仅 OpenAI 提供商应用分组加速设置。
 2. 分组 `force_off` 移除加速档位并结束判定。
-3. 校验加速档是否在 `openai_fast_allowed_tiers` 内；未允许时：`block` 返回 403 / WS `policy_violation`，`filter` 移除 `service_tier`，`downgrade` 将 `ultrafast` 降为已允许的 `priority`（否则移除）并结束。
-4. 其余情况再应用 Key 策略。Key 的 `force_on` 保留分组强制的 Ultrafast，`force_ultrafast` 需要 OpenAI 上游和声明 Ultrafast 的模型价格。Key 新引入的档位随后接受分组允许档位检查。
+3. 将分组允许集合与最终原厂型号的目录 `service_tier` 声明取交集，未声明时维持中继与价格兼容行为；未允许时：`block` 返回 403 / WS `policy_violation`，`filter` 移除 `service_tier`，`downgrade` 将 `ultrafast` 降为已允许的 `priority`（否则移除）并结束。
+4. 其余情况再应用 Key 策略。Key 的 `force_on` 保留分组强制的 Ultrafast，`force_ultrafast` 需要 OpenAI 上游和声明 Ultrafast 的模型价格。Key 新引入的档位同样执行分组与模型交集检查。明确不支持时按分组策略处理，价格倍率无法覆盖能力限制。
 
 公开分组接口不暴露这些管理字段。模型广场复用同一判定，自动隐藏分组禁用的加速档报价。认证快照缓存与失效见[提供商调度与缓存一致性](../architecture/provider_scheduling_and_cache.md)。
 

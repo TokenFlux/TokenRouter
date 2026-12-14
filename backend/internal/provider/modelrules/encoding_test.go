@@ -108,3 +108,29 @@ func TestCanonicalEncodingKeepsOAuthRulesOnOAuthRoutes(t *testing.T) {
 	require.Contains(t, result.Rules.DropFields, "max_output_tokens")
 	require.Equal(t, "xhigh", result.Rules.EffortAliases["max"])
 }
+
+// TestFutureGPTChatRules exercises new generations with independently declared
+// effort choices. Opaque relays keep their own capability contract.
+func TestFutureGPTChatRules(t *testing.T) {
+	for _, tc := range []struct {
+		model   string
+		none    bool
+		omitted bool
+	}{
+		{"gpt-5.4-mini", true, true}, {"gpt-5.5", true, false}, {"gpt-6.1-terra", false, false}, {"gpt-19.18-planet", true, false},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			view := ViewFromLookup(func(string) modelcatalog.Attributes {
+				return modelcatalog.Attributes{ToolCall: new(true), ReasoningOptions: &[]modelcatalog.ReasoningOption{{Type: "effort", Values: []*string{new("none"), new("high")}}}}
+			})
+			route := Target{Platform: "openai", ProviderType: "apikey", Model: tc.model, UpstreamProtocol: "openai_chat_completions"}
+			result := view.Resolve(route, modelcatalog.Attributes{})
+			require.Equal(t, new(false), result.ForRequest(RequestState{Effort: new("high")}).Attributes.ToolCall)
+			require.Equal(t, &tc.none, result.ForRequest(RequestState{Effort: new("none")}).Attributes.ToolCall)
+			require.Equal(t, &tc.omitted, result.ForRequest(RequestState{}).Attributes.ToolCall)
+			require.Equal(t, new(true), view.Resolve(route, modelcatalog.Attributes{ToolCall: new(true)}).ForRequest(RequestState{Effort: new("high")}).Attributes.ToolCall)
+			route.BaseURL = "https://relay.example/v1"
+			require.Equal(t, new(true), view.Resolve(route, modelcatalog.Attributes{}).ForRequest(RequestState{Effort: new("high")}).Attributes.ToolCall)
+		})
+	}
+}

@@ -314,6 +314,7 @@ v2 目录按提供商和完整型号解析服务记录，通过 `canonical_id` �
 
 解析与快照规则：
 
+- 服务档位 `service_tier` 未声明表示未知，空集合表示无加速能力。按最终路线分别计算可用档位，模型广场汇总可执行路线的并集。Chat 函数工具与推理条件见 [OpenAI 上游](openai_upstream.md#原生协议配置与工具约束)。
 - `reasoning` 与 `reasoning_options` 分开保存（缺失为未知，空集为无可用控制）；`responses` 含 `persistent_reasoning`、`hosted_clock`、`video_read` 三态布尔值；`conditions` 表达 `temperature`、`top_p`、`tool_call` 对推理状态的条件（省略 effort 时优先按 `default_reasoning_effort` 求值）。
 - 转换器继续校验编码能力，冲突时预览同时显示配置值与可执行值。`Resolution` 返回字段来源与执行规则供协议适配器使用；属性查询只读内存目录，不发网络请求。
 - 服务身份由平台、认证类型、`provider_mode`、站点及已识别官方地址确定：Bedrock 按出站区域 ID 查 `amazon-bedrock`，Anthropic Vertex 按转换日期 ID 查 `google-vertex-anthropic`，Gemini Vertex 查 `google-vertex`。

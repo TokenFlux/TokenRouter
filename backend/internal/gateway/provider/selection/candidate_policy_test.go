@@ -29,15 +29,15 @@ import (
 // hosted image tools, and GIF restrictions while distinguishing a locally
 // unsupported route from an available alternative.
 
-// TestChatFunctionToolSelectionSkipsNativeGPT62 verifies candidate exhaustion
+// TestNativeChatFunctionToolsWithReasoning verifies candidate exhaustion
 // and alternative selection in both scheduler modes. A relay or a configured
 // bridge can still be selected, while official native Chat handles text.
-func TestChatFunctionToolSelectionSkipsNativeGPT62(t *testing.T) {
+func TestNativeChatFunctionToolsWithReasoning(t *testing.T) {
 	const chat = capability.ProtocolOpenAIChatCompletions
 	const responses = capability.ProtocolOpenAIResponses
 	const alias = "client-model"
 	for _, mode := range []routing.GroupSchedulerType{routing.GroupSchedulerTypeBasic, routing.GroupSchedulerTypeAdvanced} {
-		for _, model := range []string{"gpt-6.2-astra", "gpt-6.2-sol"} {
+		for _, model := range []string{"gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.1-terra", "gpt-5.6-sol", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4"} {
 			t.Run(string(mode)+"/"+model, func(t *testing.T) {
 				group := &routing.Group{
 					ID: 91, Hydrated: true, Status: routing.StatusActive, SchedulerType: mode,
@@ -55,7 +55,8 @@ func TestChatFunctionToolSelectionSkipsNativeGPT62(t *testing.T) {
 				base := requeststate.WithClientProtocol(requeststate.WithGroup(t.Context(), group), chat)
 				plan := gatewayadapter.NewRoutePlanner(nil).PlanRoute(base, group, &group.ID, alias)
 				base = requeststate.WithRoutePlan(base, plan)
-				functions := requeststate.WithChatFunctionTools(base)
+				base = routing.WithModelAttributes(base, &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}})
+				functions := requeststate.WithRoutingReasoningEffort(requeststate.WithChatFunctionTools(base), "high")
 
 				selectProvider := func(ctx context.Context, records ...gatewayadapter.ExecutionProvider) (*gatewayadapter.SelectionResult, error) {
 					selector := NewCompatible(CompatibleDependencies{Reads: Reads{Providers: &mixedGroupProviders{values: records}}}, DefaultOptions())

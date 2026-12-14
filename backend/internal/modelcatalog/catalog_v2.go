@@ -63,6 +63,7 @@ type catalogModelV2 struct {
 
 // catalogCapabilitiesV2 retains declared controls while permitting future fields.
 type catalogCapabilitiesV2 struct {
+	ServiceTiers     *[]string       `json:"service_tier"`      // allowed service tiers when explicitly declared
 	Temperature      *bool           `json:"temperature"`       // temperature control support
 	TopP             *bool           `json:"top_p"`             // top_p control support
 	StructuredOutput *bool           `json:"structured_output"` // schema output support
@@ -247,6 +248,7 @@ func projectV2Model(raw catalogModelV2, service string) (sourceModel, error) {
 		StructuredOutput: capabilities.StructuredOutput,
 		Temperature:      capabilities.Temperature,
 		TopP:             capabilities.TopP,
+		ServiceTiers:     capabilities.ServiceTiers,
 		Limit:            raw.Limit,
 		Interleaved:      interleaved,
 	}
