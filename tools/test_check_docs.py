@@ -153,6 +153,25 @@ class CheckDocsTest(unittest.TestCase):
             self.assertEqual(len(errors), 1)
             self.assertIn('docs/architecture/orphan.md', errors[0])
 
+    def test_overlong_paragraph_fails_while_guides_exempt(self):
+        """Paragraphs or bullets reaching MAX_PARAGRAPH_CHARS fail Project Doc checks.
+
+        External guides under docs/guides/ remain exempt from paragraph limits.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            create_minimal_repo(root)
+            long_bullet = '- ' + ('rule ' * 60)
+            write_text(
+                root,
+                'docs/architecture/flow.md',
+                f'# Flow\n\n<a id="request_flow"></a>\n## Request flow\n\n{long_bullet}\n',
+            )
+            write_text(root, 'docs/guides/manual.md', f'# Manual\n\n{long_bullet}\n')
+            errors = check_docs.check_repository(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn('paragraph length', errors[0])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -162,4 +162,4 @@ Caddy 核心不内置通用限速，应由 CDN/WAF、限速模块或宿主机防
 - 应用层职责：降低合法连接到达 Go 进程后的资源放大效应；拒绝风暴期间避免高基数指标，不逐请求写数据库安全日志。
 - 网络边缘职责：容量型攻击、TLS 洪泛、带宽打满和大规模分布式来源必须由 CDN、WAF、云防火墙与源站隔离拦截，应用端口不直接暴露公网。
 
-相关文档：[HTTP 接口](../interfaces/http_api.md)、[配置](../interfaces/configuration.md)、[网关请求生命周期](../architecture/gateway_request_lifecycle.md)、[可观测性与数据生命周期](observability_and_data_lifecycle.md)、[运维目录](index.md)。
+相关文档：[HTTP](../interfaces/http_api.md)、[配置](../interfaces/configuration.md)、[管线](../architecture/gateway_request_lifecycle.md)、[可观测性](observability_and_data_lifecycle.md)、[目录](index.md)。

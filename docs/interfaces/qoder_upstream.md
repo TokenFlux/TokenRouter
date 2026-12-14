@@ -31,8 +31,11 @@
 
 ## 客户端协议
 
-- 原生协议与选路：Qoder Cosy 原生协议为 `qoder_chat`。分组开放 Messages、Responses、Chat 或 Gemini GenerateContent 且提供商启用 `qoder_chat` 时，按分组 `protocol_fallbacks` 选路：映射表缺项自动匹配 `qoder_chat`；显式列出目标时须包含 `qoder_chat`；设为 `[]` 仅允许原生协议，Qoder 不参与该入口调度。
-- 门禁与不支持子能力：分组协议开关见[统一协议能力](protocol_capabilities.md#group_protocol_routes)；关闭全部文本协议时「使用 Key」提示无可用协议，并在选号和计费前返回对应协议 `403`。协议开关不影响站点、模型路由、思考控制或资格；Responses 子路径与 WebSocket 不属于 Qoder 能力。
+- 原生协议与选路：Qoder Cosy 原生协议为 `qoder_chat`。分组开放 Messages、Responses、Chat 或 Gemini GenerateContent 且提供商启用 `qoder_chat` 时，按分组 `protocol_fallbacks` 选路：
+  - 映射表缺项时自动匹配 `qoder_chat`。
+  - 显式列出目标时须包含 `qoder_chat`。
+  - 设为 `[]` 仅允许原生协议，Qoder 不参与该入口调度。
+- 门禁与子能力边界：分组协议开关见[统一协议能力](protocol_capabilities.md#group_protocol_routes)；关闭全部文本协议时「使用 Key」提示无可用协议，选号与计费前返回 `403`。Responses 子路径与 WebSocket 不属于 Qoder 能力。
 
 <a id="qoder_account_catalog"></a>
 ## 模型别名与映射
@@ -49,10 +52,14 @@
 
 ### 协议基线与思考控制
 
-- 协议基线：桌面客户端 `0.5.14` 内嵌运行时 `1.1.86-hotfix.5.3`。模型查询与推理使用 `Cosy-ClientType: 10`，场景和业务产品为 `app`；运行时版本填入 OpenAPI User-Agent、`Cosy-Version`、签名 `cosyVersion` 与推理 `business.version`（桌面外壳版本不替代）。
+- 桌面客户端与客户端类型：基线为桌面客户端 `0.5.14` 与内嵌运行时 `1.1.86-hotfix.5.3`；模型查询与推理使用 `Cosy-ClientType: 10`，场景和业务产品均为 `app`。
+- 运行时版本透传：内嵌运行时版本写入 OpenAPI User-Agent、`Cosy-Version`、签名 `cosyVersion` 与推理 `business.version`（不用桌面外壳版本替代）。
 - 档位映射规则：控制能力取自账号模型的 `thinking_config`、`efforts`、`supports_disabled` 与默认值，保留 `low`、`medium`、`high`、`xhigh`、`max`。缺省用模型默认；明确关闭优先于启用，不支持关闭的模型收到关闭请求返回 HTTP `400`（不触发上游故障转移或监控）。
 - 档位提升：支持的强度原样发送，缺失中间档位提升至最近更高可用档位，超范围或正数 budget 取最高可用档位；仅开关型模型只发开关。
-- 入口字段读取：Chat 优先 `reasoning_effort`，Responses 优先 `reasoning.effort`，Messages 读 `output_config.effort`、`thinking.type` 与 `thinking.budget_tokens`，Gemini 读 `thinkingConfig.thinkingLevel` 与 `thinkingConfig.thinkingBudget`。
+- 入口字段读取：
+  - Chat 优先读 `reasoning_effort`，Responses 优先读 `reasoning.effort`。
+  - Messages 读 `output_config.effort`、`thinking.type` 与 `thinking.budget_tokens`。
+  - Gemini 读 `thinkingConfig.thinkingLevel` 与 `thinkingConfig.thinkingBudget`。
 - 无效值与默认回退：无效强度不构成明确控制（其余有效字段仍生效，否则用模型默认）；`enabled`/`adaptive` 无 budget 时用模型默认，分组属性可缩小可用档位。
 
 ### 上下文窗口
@@ -67,11 +74,14 @@
 
 ### 执行边界与无状态历史
 
-- 模块归属：`provider/qodermodel` 维护单账号模型索引与原生能力约束（按最终路由键、客户端协议与 `qoder_chat` 匹配属性）；`protocol/qoder`、`protocol/codec/qoderchat` 与 `protocol/convert` 完成四类客户端文本请求的 IR 归一化、能力拒绝与包裹式流解码；`upstream/qoder` 实现桌面协议、签名、会话历史与合并响应读取器。
+- 目录与协议模块：`provider/qodermodel` 维护单账号模型索引与原生能力约束（按最终路由键、客户端协议与 `qoder_chat` 匹配属性）；`protocol/qoder`、`protocol/codec/qoderchat` 与 `protocol/convert` 完成四类文本请求的 IR 归一化、能力拒绝与包裹式流解码。
+- 上游执行模块：`upstream/qoder` 实现桌面协议、签名、会话历史与合并响应读取器。
 - 本机凭据导入隔离：本机凭据读取隔离在 `upstream/qoder/localauth`（仅用于手动导入与 opt-in 测试，macOS 读站点 `auth.v1.dat`、`auth.machine-id` 与 Keychain 并校验版本与站点，旧 CLI 文件可显式导入；仅在内存中解密，正常服务不读本机登录资料）。
-- 完整历史与 Responses 限制：四个文本入口（含带 `input` 的 Cursor Chat 与归一化后的旧式 Responses `messages`）均由客户端提交完整历史。Responses 来源仅接受省略 `store` 或 `store:false`；传入 `store:true`、`previous_response_id`、`conversation`、孤立或无 ID 工具结果或 `item_reference` 直接在本地返回 HTTP `400`。
+- 无状态完整历史：四个文本入口（含带 `input` 的 Cursor Chat 与归一化后的旧式 Responses `messages`）均由客户端提交完整历史。
+- Responses 状态字段限制：仅接受省略 `store` 或 `store:false`；传入 `store:true`、`previous_response_id`、`conversation`、孤立或无 ID 工具结果或 `item_reference` 直接在本地返回 HTTP `400`。
 - 会话键与工具轮次：多轮工具调用须在当轮 `input` 中同时提交原始消息、函数调用与结果。响应 ID 标识当次输出与使用记录，Redis 粘性仅绑定实际请求会话键，网关归一化 `x-anthropic-billing-header` 中的易变 `cch` 指纹且只为原生会话匹配保留指纹与用量。
-- 规范报文与连续性：推理用新版规范 `content`（用户多块或带缓存标记文本保留离散数组，助手与工具结果用字符串，不生成旧 `contents` 副本），`chat_context.text` 与 `originalContent` 用字符串，`aliyun_user_type` 留空。响应侧先还原 Qoder 工具别名再由 `ToolMap` 恢复客户端工具身份，无令牌明文推理封装为 `trc1:plain` 信封。
+- 规范报文结构：推理使用新版规范 `content`（用户多块或带缓存标记文本保留离散数组，助手与工具结果用字符串，不生成旧 `contents` 副本），`chat_context.text` 与 `originalContent` 用字符串，`aliyun_user_type` 留空。
+- 工具还原与推理信封：响应侧先还原 Qoder 工具别名再按客户端工具映射恢复原始工具身份，无令牌明文推理封装为 `trc1:plain` 信封。
 - 缓存标记与流式写出：自动缓存标记写到输出副本以防污染后续指纹；流式读取器在首个语义帧到达前暂存非语义前导帧以保留切号窗口，随后逐帧写出并 Flush，不聚合整条 SSE。
 
 ### 工具、用量与取消策略
@@ -79,7 +89,7 @@
 - 工具门禁：能力取本轮生效的推理开关和档位。分组禁用工具调用时，四个文本入口移除可选工具声明并保留历史调用与结果；强制调用或指定函数在联系上游前返回 HTTP `400`（`allowed_tools` 按原顺序转发子集，`required` 遵循同一校验），本地拒绝不计入提供商成功率。
 - 缓存用量口径：遵循[客户端用量与缓存](protocol_capabilities.md#client_usage_cache)（OpenAI 总输入含全部输入桶，Messages 分离普通输入与缓存；`cacheable_tokens` 非缓存写入，Qoder 当前不生成非零写入桶，序列化器仅保留调用方提供的真实计数）。
 - 流内报错部分结算：流式已开始服务且观测到 usage 后上游再报错，返回部分结果与错误：按已观测用量结算一次、返回失败反馈并回滚会话（不标成功，不估算缺失用量）；未开始服务或无用量观测不做部分结算。
-- 并行与文本工具解析：`codec/qoderchat` 同时解析结构化 `tool_calls`/事件封套与 XML、JSON、DSML 文本编码工具调用，经 `ir.Sequencer` 顺序化并行槽位；补全的默认类型 `function` 不作为工具调用身份，缺少 ID、索引和名称的参数片段不写入任意工具，单工具参数片段继续追加而不拆块。
+- 并行与文本工具解析：流解码同时解析结构化 `tool_calls`/事件封套与 XML、JSON、DSML 文本编码工具调用，顺序化并行调用槽位；补全的默认类型 `function` 不作为工具调用身份，缺少 ID、索引和名称的参数片段不写入任意工具，单工具参数片段继续追加而不拆块。
 - 取消与超时：拿到凭据后、发起推理前检查客户端是否已取消。已进入上游的流式请求与客户端取消脱钩，在 15 分钟执行预算内收集尾部 usage；非流式正常传播取消。响应体由平台执行关闭，提供商与用户租约由编排层释放。
 
 ### 授权与凭据缓存
@@ -104,7 +114,7 @@ Qoder 共用统一价格解析规则（有目录价的公开别名正常计价�
 
 Qoder 上游月度 Credits 仅作提供商容量参考，与 TokenRouter 用户余额、订阅独立：
 
-- 新版查询协议：`device_token` 用 Bearer 查所选站 OpenAPI `/sash/api/v2/me/usage`。`displayMode=qoder` 为 Credits 视图，要求显式布尔值 `isQuotaExceeded` 与 `isPlanQuotaProrated`（有效期与范围标签兼容蛇形与驼峰，缺必填或结构非法保留旧快照与冷却）。
+- 新版查询协议：`device_token` 用 Bearer 查所选站 OpenAPI `/sash/api/v2/me/usage`。`displayMode=qoder` 要求显式布尔值 `isQuotaExceeded` 与 `isPlanQuotaProrated`（兼容蛇形与驼峰，缺必填或结构非法保留旧快照与冷却）。
 - 企业页与旧查询：`displayMode=enterprise` 为外部托管用量页，不判零余额或耗尽，浏览器仅展示 HTTPS 校验地址。旧提供商查 Gateway `/api/v2/quota/usage`（国际站、CN PAT、旧 `qodercn20` 用 COSY 签名，导入的 CN COSY 用 Bearer；CN 可附带组织 ID）。
 - 余额汇总与停调：通用 Credits 仅合计 `userQuota`、`addOnQuota` 与 `orgResourcePackage`；`dedicatedResourcePackages` 单独保存名称、余额、有效期与范围标签，存在可用专属 Credits 时不因通用余额耗尽而停调整个提供商（具体路由资格仍由目录与实际错误决定）。
 - 快照降级：成功查询将额度与账号身份写入 `provider.extra.qoder_quota_snapshot`；查询失败时仅在站点、账号与组织匹配时展示上次快照（同账号刷新令牌仍有效；升级前缺身份快照在首次成功查询后恢复降级展示）。
@@ -116,4 +126,7 @@ Qoder 上游月度 Credits 仅作提供商容量参考，与 TokenRouter 用户�
 - 可重试上游故障（权益拒绝 `112`、Agent 限制、`429`、`5xx`）在写出首个流式分块前换号；流式输出开始后只返回流协议错误，不换号。错误码 `112` 属于模型或提供商权益拒绝，与令牌无关，不触发令牌刷新。
 - 管理端提供商导入导出完整保留 `qoder`/`cosy` 提供商及其凭据用于备份和迁移。
 
-相关文档：[上游提供商能力矩阵](upstream_provider_matrix.md)、[网关请求生命周期](../architecture/gateway_request_lifecycle.md)、[路由与结算](../domains/routing_and_billing.md)、[HTTP 接口](http_api.md)、[接口目录](index.md)。
+相关文档：
+
+- [上游提供商能力矩阵](upstream_provider_matrix.md)、[网关请求生命周期](../architecture/gateway_request_lifecycle.md)、[路由与结算](../domains/routing_and_billing.md)
+- [HTTP 接口](http_api.md)、[接口目录](index.md)

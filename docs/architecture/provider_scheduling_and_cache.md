@@ -1,6 +1,6 @@
 # 提供商调度与缓存一致性
 
-本文说明网关如何构建调度快照、筛选和评分候选提供商、维护粘性与等待队列，以及 Redis 和 outbox 如何传播失效与恢复一致。单个平台的凭据格式见接口分类的平台文档，分组定价见[路由与结算](../domains/routing_and_billing.md)，错误响应见[网关错误响应策略](../interfaces/gateway_error_policy.md)。
+本文说明调度快照构建、候选筛选与评分、粘性与等待队列，以及 Redis 与 outbox 的失效恢复机制。平台凭据见接口文档，定价见[路由与结算](../domains/routing_and_billing.md)，错误响应见[网关错误响应策略](../interfaces/gateway_error_policy.md)。
 
 ## 章节导航
 
@@ -48,10 +48,12 @@
 
 参数约束和边界规则：
 
-- 场景预设与优先级模式：`groups.advanced_scheduler_overrides` 支持可选 `preset`（`coding_agent_sticky`、`low_latency_lb`、`primary_standby`、`custom`）和 `priority_mode`（`tiered_spillover` 或 `weighted`）。分组未覆盖时继承网关运行时设置 `advanced_scheduler_priority_mode`，两层都未设置时为 `tiered_spillover`；`scheduling.advanced` 不提供该项。
+- 场景预设：`groups.advanced_scheduler_overrides` 支持可选 `preset`（`coding_agent_sticky`、`low_latency_lb`、`primary_standby`、`custom`）。
+- 优先级模式：`priority_mode` 取 `tiered_spillover` 或 `weighted`；分组未覆盖时继承运行时设置 `advanced_scheduler_priority_mode`，两层均未设时取 `tiered_spillover`（`scheduling.advanced` 不含该项）。
 - EWMA 与逃逸配置：错误率和 TTFT 两个 EWMA alpha 范围均为 `0 < alpha <= 1`。sticky escape 的开关、TTFT 阈值和错误率阈值按三层优先级合并。启用逃逸且错误率阈值在 `(0, 0.5]` 内时，连续 2 次失败即可触发健康逃逸。
 - 时间衰减与反馈清洗：空闲超过 15 秒后错误率按 180 秒半衰期指数衰减，空闲满 5 分钟重置连续失败计数，TTFT 新鲜度则在空闲 30 秒后按 600 秒半衰期回归中性。客户端校验或策略拒绝（如非故障转移 `400`、`413`、`422`）不计入失败样本，同提供商池重试在同一请求内最多记 1 次失败样本。
-- 反馈归属与模型维度延迟：请求完成时按最终分组解析出的 alpha 回写运行时统计，并同时按客户端模型、分组映射模型和提供商映射模型记录有界 TTFT EWMA（最多 4096 项），优先读取同模型延迟并在缺失时回退提供商级延迟。脏提供商统计通过单协程节流管道写入 Redis 散列 `sched:v6:runtime_feedback`（15 分钟 TTL），进程启动时按时间戳合并恢复，停机时排空并执行收尾刷盘。
+- 模型维度延迟：请求完成时按最终分组 alpha 回写统计，并按客户端模型、分组映射模型和提供商映射模型记录有界 TTFT EWMA（最多 4096 项），优先读同模型延迟、缺失时回退提供商级延迟。
+- 运行时统计刷盘：脏统计经单协程节流写入 Redis 散列 `sched:v6:runtime_feedback`（15 分钟 TTL），启动时按时间戳合并恢复，停机时排空并收尾刷盘。
 - 全零权重与溢出保护：7 项基础权重全为 0 仍合法，粘性加成继续生效，并列候选按 `providers.priority` 和 `provider_id` 稳定排序。管理端保存与实时分流预览均校验合并权重之和有限；基础分组在线上选路时忽略 `advanced_scheduler_overrides`，但可在管理端模拟预览草稿参数。
 
 ### 高级调度流程
@@ -59,7 +61,9 @@
 基础调度按优先级、最近使用、负载、粘性和等待选择提供商，与高级调度互不影响。高级调度（`calculation_version = "v2"`）在硬过滤完成后按四步执行：
 
 1. 硬过滤：检查分组、强制平台、模型、能力、提供商状态、限流、代理、privacy、配额、窗口费用和 RPM。
-2. 候选池分层：样本数满 3 且衰减错误率达 `35%`（或连续失败达 3 次）的节点在组内存在健康节点时进入 `degraded_probation` 隔离池，全部节点降级时则全员保持 `active`。当优先级权重为正且 `priority_mode = tiered_spillover` 时，按数值优先级从低到高逐梯队激活，直至纳入存在物理并发余量且负载低于 `85%`（或未知负载）的健康梯队，其余高数值优先级节点标为 `standby_deferred` 热备。
+2. 候选池分层：
+   - 健康隔离：样本满 3 且衰减错误率达 `35%`（或连续失败达 3 次）的节点，在组内存在健康节点时进入 `degraded_probation` 隔离池；全部降级时全员保持 `active`。
+   - 梯队溢出：优先级权重为正且 `priority_mode = tiered_spillover` 时，按数值优先级从低到高逐梯队激活，直至纳入有物理并发余量且负载 `< 85%`（或未知负载）的健康梯队，更高数值梯队标为 `standby_deferred` 热备。
 3. 评分与抽样：综合优先级、负载、队列、衰减错误率、相对死区归一化 TTFT、窗口重置、平台配额余量和可选粘性打分，并乘以健康乘子 `(1 - error_rate)^2`。Top-K 仅从 `active` 池截取，并按尺度无关底垫做加权无放回抽样。
 4. 槽位复核与回写：逐个申请物理并发槽并执行快照或数据库复核。若主力梯队因陈旧快照失格、物理并发满载或会话数触顶而未能取得槽位，立即探测热备梯队，全部满槽时再进入等待计划（并在临时逃逸或待确认健康逃逸时跳过等待获槽后的立即粘性覆盖）。已降级节点存在组内备选时跳过同号池重试（`RetryLimit = 0`），直接换号。
 
@@ -75,7 +79,7 @@
 
 粘性与展示规则：
 
-- 硬粘性与自愈重绑：关闭粘性加权时，已有硬会话粘性优先生效。OpenAI previous response 不能跨提供商时保持硬绑定，可跨提供商时作加权信号；非 OpenAI 平台标为 `ignored`。并发槽满或新鲜 TTFT 超阈值触发的逃逸仅作用于当前请求并保留原绑定；由错误率或连续失败触发的健康逃逸，在替代节点成功服务后自动将会话重绑至健康节点。
+- 硬粘性与自愈重绑：关闭粘性加权时硬粘性优先；OpenAI previous response 不可跨商时硬绑定、可跨商时作加权（其他平台标 `ignored`）。满槽或 TTFT 超阈值的逃逸仅作用于当次请求，错误率或连续失败触发的健康逃逸在替代节点成功后自动重绑。
 - 粘性加权语义：开启粘性加权时，会话或上一响应所在健康提供商保留在 `active` 抽样池并获得经健康乘子缩放的评分加成，与其余 Top-K 候选共同抽样，不强制排首位，Top-K 全忙时进入等待而不越出 Top-K 兜底。window-cost 和 RPM 的 sticky-only 区间仍允许原绑定提供商参与评分。
 - 管理端评分预览：仅对高级分组显示，列表摘要分直接对齐当前筛选分组（或首个高级分组）的组内得分，与生产选号共用同一评分函数和无凭据输入。预览分仅供参考，实际命中仍取决于请求时硬过滤。
 
@@ -131,13 +135,13 @@ Codex 自动审查请求与父线程的关联，仅在同时满足三项条件�
 
 特殊模式与 EWMA 展示规则：
 
-- 池状态与信号：每个候选携带 `pool_state`（`active`、`standby_deferred`、`degraded_probation`）。当存在隔离或热备延迟节点时，策略信号额外输出 `health_pool_isolation` 与 `priority_tier_spillover`。开启订阅优先且存在可用 ChatGPT 订阅提供商时，仅按订阅池计算排名、Top-K 和概率。
+- 池状态与信号：候选带 `pool_state`（`active`、`standby_deferred`、`degraded_probation`），含隔离或热备节点时输出 `health_pool_isolation` 与 `priority_tier_spillover`；开启订阅优先且有可用 ChatGPT 订阅节点时仅按订阅池算排名与概率。
 - 粘性模式展示：开启粘性加权时诊断概率即含加成的 Top-K 抽样概率；关闭粘性加权且硬粘性可用时，保留原排名和 `in_top_k`，选择模式标 `sticky_forced_first`（命中者概率为 1，其余为 0）。发生粘性逃逸时，原绑定提供商按普通候选执行 window-cost 与 RPM 门禁。
-- 延迟死区与缺测惩罚：正实测 TTFT 采用相对死区跨度 `max(max_ttft - min_ttft, max(1500ms, 0.40 × min_ttft))` 抑制微小抖动，并按新鲜度向中性值 `0.5` 平滑回归；实测 `0ms` 保持精确极差归一化。样本数满 3 且衰减错误率达 `20%` 但尚无首字延迟样本的节点，TTFT 因子记为 `0.0`；其余未观测节点使用中性值 `0.5`。
+- 延迟死区与缺测惩罚：正实测 TTFT 用相对死区 `max(max_ttft - min_ttft, max(1500ms, 0.40 × min_ttft))` 抑制抖动并按新鲜度回归 `0.5`，`0ms` 保持精确极差归一化；样本满 3 且衰减错误率达 `20%` 但缺 TTFT 样本记 `0.0`，其余未观测取 `0.5`。
 - 缺测文案与参数来源：诊断将未观测错误率标为"0%（未观测）"，存在衰减差异时同时展示衰减后错误率与原始 EWMA；缺失的负载、无失败 TTFT、窗口重置或平台额度标为"未观测，使用中性值"。负载分母取 `EffectiveLoadFactor()`，参数逐字段标明来源。
-- 候选对比口径：每个候选的 `factors` 与目标的 `metrics` 由同一个指标构造函数生成，取值逐项一致。两个候选的最终分差可精确拆成三部分：各评分项贡献之差、健康乘子项 `(1 - h_对比)·S_对比 - (1 - h_当前)·S_当前`（`S` 为未乘乘子的贡献和）、粘性加成之差。管理端差距拆解依赖这一等式，新增评分项时需同时进入 `factors`。
+- 候选对比口径：候选 `factors` 与目标 `metrics` 同源构造；两候选分差精确拆为各评分项贡献差、健康乘子项 `(1 - h_对比)·S_对比 - (1 - h_当前)·S_当前`（`S` 为未乘乘子贡献和）与粘性加成差三部分，新增评分项须同步进入 `factors`。
 - 模型缺失诊断：直接读取持久配置的提供商池（忽略临时限流、过载和停调），复核分组、协议路线和模型范围，不以调度快照为空断定模型不存在。查询限定当前分组，无分组时不读池；未解析模型按 `PricingConfigService.ResolveRoutingModel` 解析。
-- 兼容路由一致性：OpenAI 兼容选择、诊断和 WS 复核共用 `ModelPolicy.SupportsCompatibleRouting`，透传提供商同样遵守白名单、映射（含 `effort_model_mapping`，随精简调度元数据进入快照，规则见[提供商组合映射](../domains/routing_and_billing.md#provider_effort_model_mapping)）和默认模型目录。
+- 兼容路由一致性：OpenAI 兼容选择、诊断与 WS 复核共用兼容路由判定；透传提供商同样遵守白名单、默认目录与映射（含随轻量元数据进入快照的 `effort_model_mapping`，见[提供商组合映射](../domains/routing_and_billing.md#provider_effort_model_mapping)）。
 
 <a id="scheduler_snapshot_consistency"></a>
 ## 快照一致性
@@ -154,7 +158,7 @@ Codex 自动审查请求与父线程的关联，仅在同时满足三项条件�
 
 编码器区分 `nil` 与空集合，完整快照与轻量快照共享以下字段边界：
 
-- 通用字段与脱敏：完整与轻量快照均保留 `upstream_protocols`、认证方式、`responses_ws_connection_mode`、代理关联 ID、Coding Plan 监控身份摘要、`claude_code_only` 与 `claude_code_allowed_clients`，以及 OpenCode 模式、已接受目录和人工模型协议覆盖。
+- 通用字段与脱敏：完整与轻量快照均保留 `upstream_protocols`、认证方式、`responses_ws_connection_mode`、代理 ID、Coding Plan 身份摘要、`claude_code_only`、`claude_code_allowed_clients`，以及 OpenCode 模式、已接受目录和人工协议覆盖。
 - 凭据边界：轻量快照保留 `api_key` 与非敏感策略字段，排除 OAuth、会话和云签名密钥；调度核心仅读无凭据数据，执行凭据由 provider 模块受控提供。
 - 协议过滤时机：评分前按最终映射模型解析原生协议，换号、fresh 复核和数据库复核均重检，自动探针同步检查模型协议启用状态；转发目标只留在本次副本，不污染共享缓存。
 - Gemini 轻量字段：配额预检在补全凭据前执行，轻量快照必须保留 `provider_type`、`oauth_type` 和 `tier_id`。第三方提供商跳过本地官方预检，官方按保存等级选配额，缺失字段会退回默认档位。
@@ -189,7 +193,7 @@ Codex 自动审查请求与父线程的关联，仅在同时满足三项条件�
 特殊平台与评分边界：
 
 - Bedrock 路由筛选：统一解析型号、来源区域和全局推理开关，找不到核实有效路由的提供商不进入候选；模型目录与持久可用性诊断共用同一规则，见 [Bedrock 模型与来源区域](../interfaces/anthropic_upstream.md#bedrock_region_routing)。
-- OpenAI/Grok 扩展信号：硬过滤后才比较优先级、近期使用、负载、排队、错误率、延迟、重置窗口或配额余量。OpenAI 和 Grok 仅在请求需要时补充 Responses transport、WebSocket、旧版 `/responses/compact`、原生 `remote_compaction_v2`、previous response、订阅和额度信号。
+- OpenAI/Grok 扩展信号：硬过滤后比较优先级、近期使用、负载、排队、错误率、延迟、重置窗口与配额余量；OpenAI 与 Grok 按请求按需补充 Responses transport、WS、旧版 `/responses/compact`、原生 `remote_compaction_v2`、previous response、订阅与额度信号。
 - 压缩能力门禁：原生 `remote_compaction_v2` 走普通 Responses 路由，独立读取管理员 `openai_native_compaction_v2_mode`，不受历史探测和旧版 Compact 开关影响。
 - 压缩两态与复核：压缩资格只有启用和关闭两态（关闭排除，启用仍须满足普通 Responses 能力），调度元数据保留两种压缩开关和文本路由配置；快照显示关闭时仍允许最终数据库复核（防止管理员重开后因旧快照漏选），数据库确认关闭则不可调度。
 - 计费与排序解耦：评分只看调度信号，上游声明倍率、OAuth 参考倍率和 `upstream_cost` 权重不参与排序；提供商本地 `rate_multiplier` 和共享价格配置的上游计费模型来源仅用于结算。新增评分项在硬资格之后生效，缺测按中性值处理。
@@ -246,7 +250,13 @@ Codex 自动审查请求与父线程的关联，仅在同时满足三项条件�
 
 认证缓存版本见[快照一致性](#scheduler_snapshot_consistency)。旧版快照自动回源重建，普通分组和复合 Key 绑定均保留[持续推理权限](../interfaces/openai_upstream.md#responses_native_features)。
 
-- 认证与策略字段：`APIKeyAuthSnapshot` 保存 Key 限额与速率、IP 规则、模型映射、`force_claude_1h_cache`、用户/团队归属，以及普通分组的路由元数据、`ClaudeCodeOnly` 与 `ClaudeCodeAllowedClients`（保留空数组与 `null` 区别）、归一化后的生效 `OpenAIFastPolicy`、允许加速档位 `OpenAIFastAllowedTiers`（保留空数组与 `null` 区别）、`OpenAIFastDisallowedAction`、`AnthropicFastPolicy`、`AnthropicContext1MPolicy`、`AnthropicCacheBreakpointPolicy`、`AnthropicCacheBreakpointMode` 与 `AnthropicCacheTTLPolicy`；复合分组绑定保存路由元数据并直接复制存储的客户端形态限制、加速策略、档位限制与 Anthropic 特性策略。
+`APIKeyAuthSnapshot` 保存的字段与策略边界如下：
+
+| 快照分区 | 保存内容 |
+| --- | --- |
+| Key 与归属 | Key 限额与速率、IP 规则、模型映射、`force_claude_1h_cache`、用户与团队归属 |
+| 普通分组策略 | 路由元数据、`ClaudeCodeOnly`、`ClaudeCodeAllowedClients`（保留空数组与 `null` 区别）、归一化生效 `OpenAIFastPolicy`、`OpenAIFastAllowedTiers`（保留空数组与 `null` 区别）、`OpenAIFastDisallowedAction`、`AnthropicFastPolicy`、`AnthropicContext1MPolicy`、`AnthropicCacheBreakpointPolicy`、`AnthropicCacheBreakpointMode`、`AnthropicCacheTTLPolicy` |
+| 复合分组绑定 | 路由元数据，以及直接复制自存储的客户端形态限制、加速策略、档位限制与 Anthropic 特性策略 |
 - 分组价卡归属：认证快照不保存 `ModelPricing`。分组价卡（上下文区间、Fast/Ultrafast、Max 推理和分时规则）由 `PricingConfigService` 进程内缓存独立维护，详见[分组模型价卡与倍率继承](../domains/routing_and_billing.md#group_model_pricing)。
 - 分组失效：分组更新事务提交后触发按分组失效，与认证模块的 TTL、jitter、负缓存、发布订阅及 outbox 延迟二次失效协同。
 

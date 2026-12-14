@@ -62,8 +62,8 @@ fmt-frontend:
 fmt-frontend-check:
 	$(PNPM) run format:check
 
-# lint runs static verification for both backend and frontend source.
-lint: lint-go lint-frontend lint-plugin-sdk
+# lint runs static verification for Project Doc and both implementation languages.
+lint: check-docs lint-go lint-frontend lint-plugin-sdk
 
 # lint-go checks architecture and Go sources with the integration build tag.
 # This includes ordinary and integration files; test-embed covers embedded-resource files.

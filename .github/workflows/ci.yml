@@ -64,6 +64,7 @@ jobs:
           version: ${{ steps.golangci.outputs.version }}
           install-only: true
           skip-cache: true
+      - run: make check-docs
       - run: make lint-go
       - run: make test-tools
       - name: Check formatting of changed Go files

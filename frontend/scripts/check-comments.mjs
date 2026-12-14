@@ -4,8 +4,8 @@ import { parseSource, runSourceCheck, sourceLocation } from './source-analysis.m
 
 // check-comments.mjs checks explanatory comment language and handwritten file
 // overview names across frontend source languages. Parser tokens distinguish
-// comments from user text and test inputs. Declaration coverage and explanation
-// quality remain manual review responsibilities under the repository comment skill.
+// comments from user text and test inputs, while contract and rationale quality
+// remain code review responsibilities.
 
 // CHINESE_PROSE identifies Han characters in comment tokens; license notices and
 // generated source headers retain their upstream wording under repository rules.

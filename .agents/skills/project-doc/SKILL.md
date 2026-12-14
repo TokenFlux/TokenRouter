@@ -1,61 +1,47 @@
 ---
 name: project-doc
-description: Build, read, maintain, and audit a layered engineering documentation library kept in sync with code for people and coding agents. Use when creating or restoring the library, organizing or migrating existing documentation, updating docs with code changes, checking documentation against code, following a repository's Project Doc workflow, reading docs/index.md, or encountering an @project-doc code anchor.
+description: Read, maintain, and audit TokenRouter's layered engineering documentation library (docs/) and @project-doc code anchors in sync with code. Use when starting a repository task (reading docs/index.md), following category indexes, encountering or updating @project-doc code anchors, evaluating cross-module documentation impact during edits, or auditing documentation against code.
 ---
 
 # Project Doc
 
-Maintain the documentation library alongside the code. Record durable engineering knowledge that requires reading multiple parts of the codebase to understand. Keep indexes, prose, code anchors, and the current implementation consistent.
+Maintain `docs/` alongside the code as TokenRouter's durable, cross-module engineering knowledge base. Keep indexes, prose, `@project-doc` code anchors, and implementation consistent.
 
-## Starting a task
+## Task routing
 
-1. Determine whether the request is read-only or authorizes file changes. For read-only tasks, report discrepancies between documentation and code; leave repairs for an authorized task.
-2. Identify the repository root and follow its existing agent instructions.
-3. Find the documentation root and root `index.md` declared by project instructions. If none is declared, prefer an existing documentation root with a clear purpose, then `docs/`.
-4. If the library exists, read or reuse the root `index.md` under "Reading and context reuse" below before analyzing business code. Follow its "Read when" guidance to the relevant category's `index.md`.
-5. When encountering `@project-doc`, read or reuse the target section under the same rules before interpreting, reviewing, or changing the code containing the anchor.
-6. If `<doc_root>/.project_doc_bootstrap.md` exists, read it and resume from its recorded next step. Preserve completed work.
-
-If project instructions declare a Project Doc gate but both the root index and bootstrap memo are missing, stop repository work and report the incomplete setup. Creating the whole library for the first time requires an explicit user request.
+1. Determine whether the task is read-only or authorizes edits. In read-only tasks, report doc/code discrepancies without modifying files.
+2. Read all of `docs/index.md` on the session's first task in this repository (or reuse it under "Reading and context reuse"), then follow its "读取时机" routing to the matching category `index.md` (`architecture/`, `domains/`, `interfaces/`, `operations/`, or `decisions/`) and target sections before changing business code.
+3. When encountering `@project-doc docs/<path>.md#<section_id>` in source code, read or reuse that target section and its direct prerequisites before interpreting or modifying the anchored code.
 
 ## Reading and context reuse
 
-- Read the entire root `index.md` on the session's first task in a repository. Reuse that content for later tasks, subtasks, file edits, and delivery. Reread only under the conditions in the next two rules. Apply the same reuse rule to skill instructions, reference protocols, category indexes, and document bodies.
-- Reuse requires enough content in the current context or compacted summary: routing categories, paths, reading conditions, and constraints for the current operation. Remembering only that a file was read, or retaining only its name, counts as missing content. Reread missing indexes or sections; reread the entire root index if its routing has been lost. Apply these conditions after context compaction.
-- Refresh affected content when a relevant file is known to have changed externally, the repository or documentation root changes, routing conflicts with actual files, or the user requests a refresh. Use changes made in this turn directly while they remain in context. Determine whether files changed from these known events; checking timestamps or hashes before every operation wastes reads.
-- When the task expands into an unread area, follow the known routing to that category and the necessary sections. Continue reusing the root and other categories already read.
-- Reuse reduces repeated reading. Continue assessing documentation impact, maintaining consistency, and performing necessary verification. Keep reuse state in conversation context. Repository caches, read-file lists, and "no impact" statements create extra maintenance work.
+- Reuse `docs/index.md`, category indexes, and document sections already read in the current session while their actual routing rules and constraints remain in context (remembering only a filename counts as missing content).
+- Reread affected indexes or sections after context compaction, when a file changed externally, when routing conflicts with actual files, or when the task expands into an unread area.
 
-## Choosing a workflow
+## What to record vs. exclude
 
-- For initial creation or recovery, read [references/bootstrap_workflow.md](references/bootstrap_workflow.md), [references/library_protocol.md](references/library_protocol.md), and [references/anchor_protocol.md](references/anchor_protocol.md), then use the templates in `assets/`.
-- For maintenance alongside code, read [references/library_protocol.md](references/library_protocol.md). When encountering, adding, moving, or deleting anchors, also read [references/anchor_protocol.md](references/anchor_protocol.md).
-- For a consistency audit, read the library and anchor protocols, then check indexes, prose, code, and references. Fix issues when authorized; otherwise report them.
-- For answers based on documentation, read or reuse the root index, matching category indexes, and necessary sections.
+Record durable knowledge that requires reading multiple files or modules to reconstruct:
+- Cross-module invariants, state transitions, transaction/concurrency ordering, and cache/snapshot version boundaries.
+- External API, protocol conversion, billing/quota, security, and fallback/error contracts.
+- Operational, migration, and recovery rules (put historical version upgrade steps in `docs/operations/upgrade_notes.md`, ADRs in `docs/decisions/`).
 
-## Maintaining consistency
+**Negative scope — do NOT record (and prune when editing adjacent prose):**
+- **Single-page or single-component local UI details**: column order of a specific table, local Tailwind spacing/widths (`px-6`, `w-64`), or layout choices evident from one `.vue` template (`docs/architecture/frontend_ui_conventions.md` covers global design tokens, shared component contracts, and `check:ui` rules only).
+- **Package-private symbols or wiring**: helper names, private structs, `app`/Wire bindings, or single-package refactoring details evident from reading local code.
+- **Prose restatements of declarative data**: per-model capability lists, prices, or enum tables already self-described in `model_supplements.json`, fixtures, or config examples (document resolution rules and gateway exceptions instead).
+- **PR-diff narration**: describe current state directly; never write "no longer..." or "changed from..." in current-state documents.
 
-1. Identify potentially affected documents from the task's code paths, symbols, configuration, tests, and anchors.
-2. Read or reuse the target sections and the adjacent material needed to understand them under "Reading and context reuse."
-3. Determine the conventions the code should follow from the implementation, callers, tests, configuration, history, and user goals.
-4. Use [references/library_protocol.md](references/library_protocol.md) to decide whether to add a section, create a document, update, move, merge, delete, or leave content unchanged.
-5. When changes are authorized, maintain code, document bodies, indexes at every level, anchors, and ordinary links in the same change.
-6. Use existing repository tools, `rg`, focused reads, and Git diff to check the affected documentation structure and references. Limit final checks to the task's scope. Reserve index rereads and whole-library audits for dedicated audit tasks. Run the tests required by code changes as usual.
-7. Report which documents changed. If no documents are affected, state in the response that documentation impact was assessed.
+## Library and anchor rules
 
-## Invariants
+- **Membership & naming**: Files under `docs/` outside `docs/guides/` and `docs/legal/` belong to Project Doc, use lowercase `snake_case.md` names, and appear in **exactly one** canonical index (`docs/index.md` for root docs, `<category>/index.md` for category docs) formatted as `- [Title](file.md)：一句话范围。读取时机：...`.
+- **Single source of truth & structure**: Keep one canonical home per rule or volatile constant and cross-link it. Lead multi-case or staged sections with a compact table, flow diagram, or numbered list; keep prose paragraphs and bullets under 250 characters (enforced by `check_docs.py`).
+- **Code anchors**:
+  - Target headings declare a unique `snake_case` HTML ID immediately above the heading: `<a id="section_id"></a>`.
+  - Handwritten subsystem entry points or invariant owners carry a single-line comment beside the symbol (never bunched at file headers, and skipped in generated files, lockfiles, JSON, SQL migrations, and ordinary unit tests):
+    `// @project-doc docs/<category>/<file>.md#<section_id>` (wrapped in the file's comment syntax).
+- **Atomic maintenance**: When authorized edits change documented contracts or move/rename/delete anchored code or sections, update code, prose, indexes, relative links, and `@project-doc` anchors in the same change. Confirm intent with the user if a consequential doc/code conflict is ambiguous.
 
-- Follow "Reading and context reuse" for the initial full root-index read and subsequent reuse. Read category indexes and prose as needed.
-- The root index routes readers to categories. Each category index lists every document in that category and when to read it.
-- Code anchors target sections with stable IDs written as `<a id="..."></a>`. Heading-generated slugs change with wording and can break anchors.
-- Ordinary documents describe the current state. Record important historical decisions as ADRs, and preserve superseded decisions with status `superseded`.
-- Document knowledge that requires looking beyond local code. Keep local implementation details, mechanical refactoring, generated code, temporary plans, and facts apparent from a single symbol in code or plan files.
-- When documentation and code disagree, verify intent before deciding which to change. Ask the user if a consequential ambiguity remains unresolved.
-- Report issues in read-only tasks and wait for authorization to repair them. During documentation maintenance, limit behavior changes to the user's authorized scope.
-- Create project-specific validation scripts, CI, and documentation-impact declarations only when explicitly requested.
+## Verification
 
-## Integration requirements
-
-During initial creation, install the project-level skill gate described in [references/bootstrap_workflow.md](references/bootstrap_workflow.md). It requires agents to confirm that the current session can invoke `project-doc` before any repository operation and to stop immediately if it cannot. A file with that name on disk does not establish that the session has loaded the skill.
-
-When building or auditing the library, check for a missing or outdated gate. Repair it in write tasks and report it in read-only tasks.
+- Run `make check-docs` (`python3 tools/check_docs.py`; pass `--stats` to inspect paragraph density) whenever Project Doc files, headings, `<a id="...">` tags, or `@project-doc` anchors change.
+- Mention updated documents naturally in your delivery summary when docs changed; skip boilerplate "documentation impact was assessed" statements when no docs are affected.

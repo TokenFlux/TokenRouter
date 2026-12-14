@@ -27,6 +27,7 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 SKIP_DIRS = {'.git', 'node_modules', '.agents', '__pycache__', 'dist', 'bin'}
 EXCLUDED_DOC_PREFIXES = ('docs/guides/', 'docs/legal/')
+MAX_PARAGRAPH_CHARS = 250
 
 # Regular expressions extract stable HTML anchors, Markdown headings, relative
 # links, and comment-line @project-doc markers with snake_case identifiers.
@@ -267,7 +268,7 @@ def check_repository(root):
 
     indexed_members = collect_indexed_docs(docs_by_path)
 
-    # Verify canonical Project Doc membership for files outside guides/ and legal/.
+    # Verify canonical Project Doc membership and paragraph density outside guides/ and legal/.
     for rel_path in sorted(docs_by_path):
         if rel_path.startswith(EXCLUDED_DOC_PREFIXES):
             continue
@@ -278,6 +279,13 @@ def check_repository(root):
             errors.append(f'{rel_path}: not listed in docs/index.md or its category index.md')
         elif len(owners) > 1:
             errors.append(f'{rel_path}: listed in multiple canonical indexes ({", ".join(owners)})')
+        doc_text = (root / rel_path).read_text(encoding='utf-8')
+        for start_line, para in iter_doc_paragraphs(doc_text):
+            if len(para) >= MAX_PARAGRAPH_CHARS:
+                errors.append(
+                    f'{rel_path}:{start_line}: paragraph length {len(para)} >= {MAX_PARAGRAPH_CHARS} chars; '
+                    'split into a table or shorter bullets'
+                )
 
     # Verify all relative links and fragments inside docs/**/*.md.
     for rel_path, info in sorted(docs_by_path.items()):
@@ -333,6 +341,29 @@ def check_repository(root):
     return sorted(errors)
 
 
+def iter_doc_paragraphs(text):
+    """iter_doc_paragraphs yields (start_line, paragraph_text) outside tables and code."""
+    current = []
+    start_line = 1
+    for line_no, line in iter_non_code_lines(text):
+        stripped = line.strip()
+        if not stripped or stripped.startswith(('#', '|', '>', '<a ')):
+            if current:
+                yield start_line, ' '.join(current)
+                current = []
+        elif stripped.startswith(('- ', '* ')) or re.match(r'^\d+\.\s', stripped):
+            if current:
+                yield start_line, ' '.join(current)
+                current = []
+            yield line_no, stripped
+        else:
+            if not current:
+                start_line = line_no
+            current.append(stripped)
+    if current:
+        yield start_line, ' '.join(current)
+
+
 def collect_readability_stats(root):
     """collect_readability_stats reports paragraph density metrics for Project Doc."""
     docs_root = root / 'docs'
@@ -343,25 +374,9 @@ def collect_readability_stats(root):
             continue
         text = path.read_text(encoding='utf-8')
         lines = text.splitlines()
-        paragraphs = []
-        current = []
-        for _, line in iter_non_code_lines(text):
-            stripped = line.strip()
-            if not stripped or stripped.startswith(('#', '|', '>', '<a ')):
-                if current:
-                    paragraphs.append(' '.join(current))
-                    current = []
-            elif stripped.startswith(('- ', '* ')) or re.match(r'^\d+\.\s', stripped):
-                if current:
-                    paragraphs.append(' '.join(current))
-                    current = []
-                paragraphs.append(stripped)
-            else:
-                current.append(stripped)
-        if current:
-            paragraphs.append(' '.join(current))
+        paragraphs = [para for _, para in iter_doc_paragraphs(text)]
         over_180 = sum(1 for para in paragraphs if len(para) >= 180)
-        over_250 = sum(1 for para in paragraphs if len(para) >= 250)
+        over_250 = sum(1 for para in paragraphs if len(para) >= MAX_PARAGRAPH_CHARS)
         rows.append((rel_path, len(lines), over_180, over_250))
     return rows
 

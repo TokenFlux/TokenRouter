@@ -31,7 +31,7 @@ import (
 // and displayName, keeping unrelated envelope and model metadata available to
 // clients.
 
-// @project-doc docs/domains/api_key_model_redirects.md#model_list_projection
+// @project-doc docs/domains/api_key_routing.md#model_list_projection
 // GeminiV1BetaListModels writes locally requestable Gemini model resources
 // for the authenticated Key. It uses Google-shaped errors for missing
 // authentication or denied ordinary-group protocol permission. Catalogue read

@@ -63,21 +63,25 @@ class PlanTest(unittest.TestCase):
         result = flat(['.agents/skills/tr-release/scripts/sdk_release.py'])
         self.assertIn("python3 -m unittest discover -s .agents/skills/tr-release/scripts -p test_*.py", result)
 
-    def test_document_change_only_checks_whitespace(self):
-        """A documentation-only change needs the shared whitespace check.
+    def test_document_change_checks_whitespace_and_project_doc(self):
+        """A documentation-only change checks whitespace, indexes, links, and anchors.
 
-        No language-specific tool is selected when the changed path contains no
+        No Go or frontend toolchain is selected when the changed path contains no
         executable source, build configuration, or locale data.
         """
-        self.assertEqual(commands(['docs/index.md']), [['git', 'diff', '--check', BASE]])
+        self.assertEqual(commands(['docs/index.md']), [
+            ['git', 'diff', '--check', BASE],
+            ['python3', 'tools/check_docs.py'],
+        ])
 
     def test_go_change_lints_and_tests_changed_package(self):
-        """A Go source change selects formatting, architecture, lint, and package tests.
+        """A Go source change selects doc anchor, formatting, architecture, lint, and package tests.
 
         Both committed and working-tree formatting are checked, and architecture
         rescans external source inputs without cached results. Node and pnpm remain unnecessary.
         """
         result = flat(['backend/internal/apikey/service.go'])
+        self.assertIn('python3 tools/check_docs.py', result)
         self.assertIn('python3 tools/format_go.py --check --base ' + BASE, result)
         self.assertIn('python3 tools/format_go.py --check', result)
         self.assertIn('env GOWORK=off go test -count=1 ./...', result)
@@ -126,6 +130,7 @@ class PlanTest(unittest.TestCase):
         parser and formatter fixtures run through their explicit entry point.
         """
         result = flat(['frontend/src/main.ts'])
+        self.assertIn('python3 tools/check_docs.py', result)
         self.assertIn('pnpm --dir frontend run lint:check', result)
         self.assertIn('pnpm --dir frontend run typecheck', result)
         self.assertIn('pnpm --dir frontend run test:tools', result)

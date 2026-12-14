@@ -51,33 +51,33 @@
 
 - API 记录按领域维护在 `api/*.types.ts` 或 `api/admin/*.types.ts`（含 `settings.types.ts`、`ops.types.ts`、`providers.types.ts`），对应客户端文件导出或透传；已定义在实现文件中的局部类型跟随实现，调用方直接导入实际所有者。
 - 公共响应和分页类型位于 `api/common.types.ts`，纯 UI 记录位于 `types/ui.ts`。模型属性常量与类型共置，运行时消费者使用普通 import，仅类型消费者使用 `import type`。
-- 允许的类型循环（须用 `import type`，保留 HTTP 字段与可空性）：`api/identity.types.ts` 与 `api/subscriptions.types.ts`（`User`、`UserSubscription`），以及 `api/admin/providers.types.ts` 与 `api/admin/proxies.types.ts`（代理记录、提供商平台与类型）。
+- 允许的类型循环（须用 `import type`，保留 HTTP 字段与可空性）：`api/identity.types.ts` <-> `api/subscriptions.types.ts`，以及 `api/admin/providers.types.ts` <-> `api/admin/proxies.types.ts`。
 
 静态依赖门禁（`frontend/scripts/check-imports.mjs`）：
 
 - `api/` 不得依赖 `views/`、`components/`、`stores/`、`router/`、`composables/` 或 `pluginHost/`。
 - `components/` 不得依赖 `views/` 或 `pluginHost/` 实现；共享 `composables/` 不得依赖组件实现。
 - `pluginHost/` 可组合 API、store 和共享组件，不得导入 `views/`。
-- 13 个页面私有目录（`views/admin/{plugins,providers,groups,settings,risk-control,ops,orders,affiliates,mcp,proxies}/`、`views/user/{payment,keys}/`、`views/home/`）仅允许目录内部文件、登记的页面所有者及准确路由入口导入；跨模块测试例外按准确文件与目标登记。
+- 13 个页面私有目录（`views/admin/*/` 共 10 个、`views/user/{payment,keys}/`、`views/home/`，清单见目录归属表）仅允许内部文件、登记页面所有者及路由入口导入；测试例外逐文件登记。
 
 运行时动态依赖与工具边界：
 
-- `i18n/index.ts` 发布语言后动态加载 `router/title`、`router/index`、`stores/app`、`stores/auth`、`stores/adminSettings`、`stores/plugins` 刷新标题并派发事件；持久化账户语言时按需加载 `api/client` 串行写入偏好（按语言代次与用户身份）。此动态时序不属 API 向页面依赖例外。
+- `i18n/index.ts` 切语言后动态加载 `router/{title,index}` 与 `stores/{app,auth,adminSettings,plugins}` 刷新标题并派发事件；保存账户语言时按需加载 `api/client` 按代次与身份串行写入（不属 API 逆向依赖例外）。
 - 共享工具中含响应式缓存与浏览器 I/O，提取纯规则前需先阅读调用方。
 
 插件管理目录 `views/admin/plugins/` 规则：
 
-- 路由入口：`PluginsView.vue`（`/admin/plugins`，`query.view` 区分已安装、可更新、发现）、`PluginDetailView.vue`（`/admin/plugins/:pluginId`，`query.tab` 区分概览、配置、额度、日志、版本）、`PluginSourcesView.vue`（`/admin/plugins/sources`）。
+- 路由入口：`PluginsView.vue`（`/admin/plugins`，`view`：已安装/可更新/发现）、`PluginDetailView.vue`（`:pluginId`，`tab`：概览/配置/额度/日志/版本）与 `PluginSourcesView.vue`（`sources`）。
 - 历史参数兼容：旧 `?tab=market` 和 `?tab=indexes` 由路由守卫重定向至发现视图和来源页。
 - 来源与详情判定：仅当安装记录属于 `query.source` 指定来源时视为已安装；无 `source` 时按安装记录来源读取目录条目，上传和开发目录安装无目录条目。共享字段渲染与权限展示保留在 `components/plugin/`。
 - 写操作与表单：管理器按写操作串行触发 step-up，成败后均回读安装与菜单状态，避免将网络错误误判为未写入。配置和额度为详情页独立标签，各自保存并在失败时保留草稿；安装审阅固定索引身份和版本，切换版本清除既有权限确认；更新失败保留目标与恢复诊断。
 
 ## 插件页面与共享运行时
 
-- 菜单与路由：`stores/plugins.ts` 按账号、角色、语言缓存 UI 描述并每 5 分钟刷新；侧栏在自定义菜单后追加对应 audience 的插件菜单（沿用 SVG 清洗），标题按插件 ID、audience 和完整静态路径匹配。路径为 `/ext/:pluginId`（普通）和 `/admin/ext/:pluginId`（管理），子路径无开头斜杠，根页面为空字符串。
+- 菜单与路由：`stores/plugins.ts` 按账号、角色、语言缓存 UI 描述（5 分钟刷新）；侧栏追加经 SVG 清洗的对应 audience 菜单，标题按插件 ID、audience 与静态路径匹配。路径为 `/ext/:pluginId` 与 `/admin/ext/:pluginId`（子路径无前导斜杠，根页为空串）。
 - 宿主加载：`pluginHost/` 首次加载前发布共享 Vue 和 SDK，按资源 URL 与完整性摘要复用加载。`views/plugin/PluginPageView.vue` 管当前选择、单次重试和错误边界，每挂载实例提供独立 HostApi 和确认弹窗，退出页面拒绝新调用并取消待确认决定。
 - 资源清理：资源保留订阅独立于页面生命周期，登出、禁用和描述变化时仍清理旧资源，详见[插件前端宿主](plugin_system.md#frontend_host)。
-- SDK 打包与 Docker 上下文：宿主按源码路径引用本地 Web SDK 类型，Vite 仅将共享错误类和常量映射到运行时源码；生产插件外置 SDK 和 Vue。根目录及 deploy Docker 构建在前端安装依赖前复制 Web SDK 源码，后端编译前复制 Go SDK；独立 `backend/Dockerfile` 同样使用仓库根目录作为构建上下文。
+- SDK 打包与 Docker 上下文：宿主按源码路径引用 Web SDK 类型，Vite 仅映射共享错误类与常量，生产插件外置 SDK 与 Vue；根与 deploy Docker 构建在装依赖/编译前分别复制 Web 与 Go SDK，`backend/Dockerfile` 同样以仓库根为上下文。
 
 ## 启动与验证约束
 

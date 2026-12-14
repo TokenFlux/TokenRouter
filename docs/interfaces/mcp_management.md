@@ -1,6 +1,6 @@
 # MCP 管理接口
 
-TokenRouter 在主 HTTP 服务的 `/mcp` 提供 Streamable HTTP MCP，支持专用访问令牌和管理员 OAuth 应用授权。本文说明操作目录、授权、执行和浏览器接续。普通管理接口业务规则见 [HTTP 接口](http_api.md)，管理员身份与 TOTP 见[身份与租户](../domains/identity_and_tenancy.md)。
+TokenRouter 在 `/mcp` 提供 Streamable HTTP MCP，支持专用访问令牌与管理员 OAuth 应用授权。普通管理接口规则见 [HTTP 接口](http_api.md)，管理员身份与 TOTP 见[身份与租户](../domains/identity_and_tenancy.md)。
 
 ## 章节导航
 
@@ -15,15 +15,22 @@ TokenRouter 在主 HTTP 服务的 `/mcp` 提供 Streamable HTTP MCP，支持专�
 <a id="operation_catalog"></a>
 ## 操作目录
 
-各模块的 `management_operations.go` 声明稳定的操作 ID、说明、HTTP 方法、路径、输入 schema、读写属性和交互要求；包初始化时经 `server/adminapi.Define` 注册，HTTP 经 `adminapi.Register` 挂载同一描述及原 handler。
+各领域模块在管理操作目录中声明稳定的操作 ID、说明、HTTP 方法、路径、输入 schema、读写属性与交互要求，并与 HTTP 管理路由共享同一份描述和处理器。
 
-- 按实际路由装配：路由装配完成后按实际存在的路由构造目录，`/api/v1/admin/*` 缺少描述时启动失败，管理用 `/api/v1/pages` 显式登记。未挂载的接口不会暴露；操作 ID 独立于 handler 名称，改名保持已有权限含义。
-- 请求结构体与参数：复用 HTTP handler 解码的 Go 类型，`binding:"required"` 决定必填，指针允许显式 `null`，动态 map 保持开放键空间，业务校验仍由原 handler 和服务执行。查询参数单独声明为字符串（带正则校验的动态参数如 `attr[<id>]` 通过 `ArgumentsWithQueryPatterns` 声明 `patternProperties`），路径参数按名称提交；新增结构体字段自动进入 schema，手工读取的查询参数须同步登记。
-- 枚举、自定义解码与显式 null 约定：`string` 与 `*string` 字段上的 `oneof=` 都会生成枚举（`string` 上 `omitempty` 位于 `oneof` 前时保留空串，`*string` 由 `null` 或省略表示缺省）。实现自定义 `UnmarshalJSON` 或承载已知键的动态 map（如 `GroupFeaturesConfig`、`optionalBillingPrice`、`NullableFloat64Patch`、`NullableTimeField`、`nullableInt64Patch`、`DataPayload`、`Interleaved`）通过 `JSONSchemaDefinition() map[string]any` 直接提供标准 JSON Schema，避免退化为无类型占位符；依赖原始 JSON 成员存在性区分默认值的接口需补充声明（例如告警规则允许 `enabled:null` 表示 `false`，省略则由 handler 默认启用）。
+- 按实际路由装配：路由装配后按实际挂载路由构造目录，`/api/v1/admin/*` 缺少描述时启动失败，管理用 `/api/v1/pages` 显式登记。未挂载接口不暴露；操作 ID 独立于函数名，改名保持既有权限语义。
+- 请求参数映射：
+
+| 参数来源 | Schema 与校验规则 |
+| --- | --- |
+| 请求体结构体与 map | 必填项由 `binding:"required"` 决定，指针允许显式 `null`，动态 map 保持开放键空间；业务校验仍由原接口执行，新增字段自动进入 schema |
+| 查询与路径参数 | 查询参数声明为字符串（带正则校验的动态参数如 `attr[<id>]` 生成 `patternProperties`），手工读取的查询参数须同步登记；路径参数按名称提交 |
+| 枚举与自定义解码 | `string` 与 `*string` 上的 `oneof=` 均生成枚举（`omitempty` 在前时保留空串，指针用 `null` 或省略表缺省）；自定义 JSON 解码或具名动态 map 通过 `JSONSchemaDefinition()` 提供精确 JSON Schema，禁止无类型占位符 |
+| 成员存在性默认值 | 依赖原始 JSON 键是否存在区分默认值的字段须显式补充说明（如告警规则 `enabled:null` 表 `false`，省略默认启用） |
+
 - `request_source` 筛选：使用记录列表、统计、清理、后台导出及用量趋势、模型、分组、组合快照支持与 HTTP 相同的 `request_source`（`system` 汇总全部系统模型调用，或选 `group_probe`、`provider_test`、`scheduled_test`、`quota_probe`）。
 - `request_source` 默认口径：使用记录列表和统计默认包含全部来源；仪表盘图表默认统计用户流量，显式传 `all` 才合并系统请求。
-- 新增接口规范：在所属模块补充描述并使用共享注册函数。读写属性按业务填写（POST 查询可声明为只读，连接测试等触发真实上游动作的归执行工具），有限 SSE 声明终态事件，特殊交互填写浏览器入口。契约测试（`internal/app/mcp_catalog_scenario_test.go` 与 `tests/integration/mcp/redaction_scenario_test.go`）自动校验路由覆盖、重复 ID、查询参数 AST 对账、无占位符自定义 schema、前端 `BrowserPath` 和模块译名，以及管理 DTO 脱敏分类，禁止未知接口自动获得通用调用入口。
-- 导出与升级标记：目录同时供 MCP 发现、管理页权限选择和 OpenAPI 导出（前端模块译名为展示文本，权限仍用后端 ID）。WebSocket 原路由以 `http_upgrade` 声明升级要求，OpenAPI 输出 101 响应；`x-tokenrouter-mcp-alias` 标明 MCP 等效查询操作。
+- 新增接口规范：按实际副作用填写读写属性（只读 `POST` 查询可标只读，触发真实上游调用的连接测试归执行工具），有限 SSE 声明终态事件，特殊交互填写浏览器入口。契约测试自动核对路由覆盖、ID 唯一性、查询参数对账、无占位符 schema、模块译名及响应 DTO 脱敏分类，阻止未知接口自动暴露。
+- 导出与升级标记：目录同时供 MCP 发现、权限配置和 OpenAPI 导出（权限始终绑定后端操作 ID）。WebSocket 路由以 `http_upgrade` 声明升级要求并在 OpenAPI 输出 101 响应；`x-tokenrouter-mcp-alias` 标明 MCP 等效查询操作。
 - 响应 schema：JSON 响应提供共享 HTTP envelope schema 并展开具体 DTO 字段（动态 map 保持开放，由操作说明解释）；`response_schema` 描述原 HTTP 结果，MCP 外层补充执行状态和关联 ID，并按凭据设置决定是否遮蔽响应字段。
 
 <a id="access_tokens"></a>
@@ -43,7 +50,7 @@ TokenRouter 在主 HTTP 服务的 `/mcp` 提供 Streamable HTTP MCP，支持专�
 - 生成与存储：令牌由 32 字节随机数加 `tr_mcp_` 前缀构成。PostgreSQL `mcp_access_tokens` 保存认证用 SHA-256 摘要、AES-256-GCM 密文、显示前缀和管理元数据；页面默认 30 天有效期（可清空为不过期）；撤销保留记录且不可恢复。
 - 完整令牌复制：创建后返回完整值，所属管理员可按需复制（列表与认证不读密文）。复制接口解密后核对摘要，返回 `Cache-Control: no-store` 并记录 `admin.mcp.tokens.copy` 审计；停用和过期令牌仍可复制，撤销后拒绝读取。
 - 固定加密密钥：创建和复制要求固定的 `security.secret_encryption_key`（与现有加密组件共用），各实例须同密钥并随备份保存，缺固定配置拒绝创建和复制。换密钥后旧密文无法解密，普通认证继续走摘要。
-- 乐观并发与 TOTP：更新可携带 `expected_updated_at`，SQL 同次写入比对配置时间，不匹配返回 `MCP_TOKEN_CHANGED`。管理页编辑和启停均携带该值，各行独立记录忙状态防旧表单覆盖。需 TOTP 的操作依次请求、验证和重试；取消验证释放该项忙状态再处理下一排队项。
+- 乐观并发与 TOTP：更新可携带 `expected_updated_at`，SQL 同次写入比对配置时间，不匹配返回 `MCP_TOKEN_CHANGED`；受 step-up 保护的变更仍要求近期 TOTP 验证。
 - 权限校验：每次请求读取当前令牌和所属用户，检查启用状态、有效期、撤销状态和管理员角色，操作执行前及进入原路由时再次检权；已提交撤销、降权和收窄影响后续请求（在途业务遵循原 handler 取消规则）。
 - 权限集合与预设：权限保存为具体操作 ID 集合，升级新增接口不自动扩权；经 MCP 创建或编辑其他自有令牌时，权限不得超出调用令牌现有范围。管理页提供只读查询、网关配置与运维、用户与订阅管理、全部管理操作四套预设，按当时目录展开并可逐项调整。
 - 认证隔离：专用令牌仅经 `/mcp` 的 `Authorization: Bearer` 提交，不能直接访问普通管理 REST 接口；完整令牌复制、浏览器确认和文件下载要求所属管理员 JWT 会话。
@@ -73,7 +80,7 @@ OAuth 直接复用站点的 `frontend_url`（后台非空值优先，未填用�
 - 授权码与 Resource：强制 S256 PKCE，公布 RFC 9207 `iss` 并在已验证成功或错误回调中返回。授权和换票须匹配 `resource`；刷新省略 `resource` 时继承凭据族绑定值，提交不同值拒绝。
 - Scope 约定：`mcp` scope 表接入资格，实际可调操作由持久授权的具体 ID 决定；`offline_access` 由授权服务器公布，资源发现不将其作为必需权限；支持 `refresh_token` 的客户端获得可轮换刷新凭据。
 - DCR 客户端：支持 `none`、`client_secret_basic` 和 `client_secret_post`，提交的 `grant_types` 须全部受服务端支持。
-- CIMD 认证与授权类型：使用 `none`；提供 `token_endpoint_auth_methods_supported` 时取交集且须含 `none`（缺省用旧单值字段，兼容 ChatGPT 同时公布 `private_key_jwt` 与 `none`）。`grant_types` 取交集，非空须含 `authorization_code`，声明 `refresh_token` 才支持刷新。
+- CIMD 认证与授权：认证固定 `none`（`token_endpoint_auth_methods_supported` 交集须含 `none`，缺省读旧单值字段）；`grant_types` 交集须含 `authorization_code`，声明 `refresh_token` 才签发刷新凭据。
 - CIMD 安全校验：文档 `client_id` 须与 URL 精确一致，读取禁代理和重定向，DNS 解析与实际拨号排除内网、回环和保留地址；显示名称为未验证文本。
 - 回调一致性：回调须匹配注册信息，允许规范中的本机回环 HTTP 回调。短期授权请求保存首次验证的完整回调地址；客户端只有一个已注册回调时可省 `redirect_uri`（浏览器仍展示已解析地址）；决定授权时复检该地址是否仍被允许，CIMD 回调变化不能替换待授权回调；授权码保留原请求是否提交 `redirect_uri` 以执行对应换票校验。
 
@@ -83,11 +90,11 @@ OAuth 直接复用站点的 `frontend_url`（后台非空值优先，未填用�
 - 授权弹窗与 TOTP：首次默认勾选安全只读预设；已有应用展示当前权限，新增操作不自动加入。批准遵循近期 TOTP 策略，拒绝不要求 step-up；弹窗在请求、账户或可见状态变化后丢弃旧响应并阻止旧请求再触发 TOTP 重试；确认请求只能消费一次，客户端不能代批。
 - 有效期与轮换：授权码 5 分钟，access token 15 分钟，refresh token 每次使用后轮换并续期 30 天；应用授权默认无固定期限，连续 30 天未刷新须重新连接。授权与 token 原文分开存储，不提供浏览器复制。重用已消费的 refresh token 会撤销整个凭据族，不影响其他应用和手工令牌。
 - 撤销语义：客户端撤销校验客户端与凭据归属，应用停用或管理员暂不可访问时仍可撤销，成功后使该族 access/refresh token 失效。未知凭据返回 HTTP 200；数据库读写或事务提交失败返回 OAuth `temporarily_unavailable` 和 HTTP 503，客户端应视凭据仍在并重试。
-- 稳定 ID 与并发隔离：请求、限流、内部 dispatch、确认及文件同时用来源类型和稳定 ID 区分手工令牌与 OAuth（旧 Redis 记录缺来源视为手工令牌）。刷新不改变授权 ID 或配置版本；改权限使旧浏览器确认失效；后续请求和下载复查授权、用户状态和管理员角色。同客户端重新授权更新存量授权并撤销旧凭据族；已永久撤销记录保留历史，新连接创建新记录。
+- 稳定 ID 与并发隔离：请求、限流、分发、确认及文件均按来源与稳定 ID 区分手工令牌和 OAuth（旧 Redis 缺来源按手工令牌处理）。刷新不改授权 ID 或配置版本，改权限使旧确认失效；同客户端重授权更新存量记录并撤销旧凭据族，已永久撤销记录保留历史。
 
 ### 存储、密钥与限流
 
-- 模块与表结构：`identity/provider` 负责 OAuth 2.1 协议校验、MCP resource、CIMD 和浏览器授权编排，`identity/postgres` 负责事务与持久化。迁移 302 新增 OAuth 表，独立签名密钥持久化在 `security_secrets`。
+- 数据表与签名密钥：迁移 302 新增 OAuth 2.1 应用与凭据表，独立签名密钥持久化在 `security_secrets`。
 - 临时文件加密密钥：未配置固定 TOTP 加密密钥时，从持久签名密钥经独立 HKDF 上下文派生临时文件 AES 密钥（重启后可解密有效 Redis 文件）；已配固定 TOTP 密钥的部署沿用该密钥。
 - 事务与清理：换票时管理员角色、账户和删除状态查询复用当前事务，避免连接池等待。授权码消费、刷新轮换和重新授权在事务中完成，重放拒绝提交撤销，其他失败回滚。清理任务每小时删除过期请求和完全过期凭据族，与换票同序加应用及凭据族锁并在锁内复检到期；已消费刷新记录保留至整族过期以检测重放。
 - 限流与配额：按可信代理解析后的客户端 IP 与共享 Redis 计数，每 IP 每分钟公开注册 10 次、授权 30 次、换票和撤销各 60 次。请求体上限 32 KiB，授权查询上限 16 KiB。数据库和限流故障拒绝准入，响应禁止缓存，日志和审计省略凭据与授权决定正文。
@@ -103,23 +110,23 @@ OAuth 直接复用站点的 `frontend_url`（后台非空值优先，未填用�
 | `execute_operation` | 执行授权动作，或发起必要的浏览器接续 |
 
 - 执行参数：支持 `operation_id`、`path`、`query`、`body`，按需附带 `idempotency_key`、`confirmation_id`、`file_id`。省略 JSON body 与显式 `null` 保持区别；`file_id` 可代替上传的 JSON body，两者互斥。
-- 特殊探测操作：主动提供商用量查询与 Grok 配额探测可能恢复状态或调整限流，归 `execute_operation`；`providers.usage.passive.list`（`GET /api/v1/admin/providers/:id/usage/passive`）只读 Anthropic OAuth/SetupToken 已采集数据，其他平台保留原不支持错误。
+- 特殊探测操作：主动提供商用量查询与 Grok 配额探测可能改写健康或限流状态，归 `execute_operation`；`providers.usage.passive.list`（`GET /api/v1/admin/providers/:id/usage/passive`）只读 Anthropic OAuth/SetupToken 已采集数据。
 - 安全分发：目录决定方法和路径，拒绝可改变路由的路径分隔符、转义和未知参数，调用方不能指定目标主机或认证头。内部 HTTP 经私有 context 携带令牌身份，原管理员中间件复核最终路由后再执行限流、审计、强认证和业务处理。
-- 结果与失败语义：结果含关联 ID、HTTP 状态和原数据；JSON 与有限 SSE 数值保留十进制表示（大整数不浮点舍入）。文本与结构化结果同源，业务错误以 MCP `isError` 返回；`succeeded` 只表示 API 调用完成（备份等后台任务需另查状态）。不自动重试写操作，无跨接口回滚；响应中断时写操作返回 `outcome_unknown`。
+- 结果与失败语义：返回关联 ID、HTTP 状态与原数据，JSON 与有限 SSE 数值保留十进制（大整数不浮点舍入），业务错误标 MCP `isError`。`succeeded` 仅表接口调用完成；写操作不自动重试、无跨接口回滚，响应中断返回 `outcome_unknown`。
 - 工具结果脱敏（`redact_tool_results`）：编辑手工令牌或 OAuth 应用时可开启，新建和已有凭据默认关闭，保存后自下次调用生效；更新时省略或传 `null` 保留原值。关闭保留原接口字段；开启后对内联 JSON（含业务错误）和有限 SSE 事件应用 MCP 字段规则。浏览器确认预览和审计各有独立脱敏规则；凭据导出仍走受保护文件。
-- 幂等与核心审计：已声明幂等的接口接收 `idempotency_key` 并走原协调器，未声明接口拒绝该参数。审计异步尽力写入，附加 `mcp_token_id`、`mcp_operation_id` 和 `mcp_source`（空值表手工令牌，`oauth` 表应用授权，标识 `oauth:<id>`）；关键词可搜显示前缀并由管理页跳转；上传文件审计正文整体省略。
-- 接续审计筛选：浏览器确认、状态查看和文件下载也记录关联令牌与操作并保留 JWT 认证方式。令牌审计入口默认按显示前缀和 MCP 认证查询，切换为「全部」可同时查看智能体执行与管理员接续记录，链接筛选回填控件并随路由重同步。
+- 幂等与核心审计：仅声明幂等的接口接受 `idempotency_key`。审计异步写入并附加 `mcp_token_id`、`mcp_operation_id`、`mcp_source`（空值表手工令牌，`oauth` 表应用授权 `oauth:<id>`），支持按显示前缀搜索，上传文件审计省略正文。
+- 接续审计筛选：浏览器确认、状态查看和文件下载同时记录关联令牌与操作并保留 JWT 认证方式，审计查询可按认证来源区分智能体执行与管理员浏览器接续。
 
 <a id="browser_confirmation"></a>
 ## 浏览器确认
 
 综合设置、身份与权限变更、凭据导出、MCP 令牌管理等操作在目录中标记为敏感，默认先返回 `confirmation_required` 和确认链接，业务尚未执行。
 
-- 跳过确认开关（`skip_browser_confirmation`）：按单令牌配置，默认关闭，与权限一同持久化且每次重读。开启后授权内敏感操作可直接执行（权限检查、受保护文件和浏览器授权仍生效）；存在已启用的近期 TOTP 要求时仍须浏览器确认。发现返回按当前令牌计算的 `requires_confirmation`，直接执行审计标 `mcp_confirmation_skipped`。
+- 跳过确认开关（`skip_browser_confirmation`）：按单令牌持久化且每次重读，默认关闭。开启后已授权敏感操作可直接执行（审计标 `mcp_confirmation_skipped`），但命中已启用近期 TOTP 要求的操作仍须浏览器确认；发现结果返回实时 `requires_confirmation`。
 - 条件强认证与版本绑定：目录 `step_up_when` 用参数 schema 表达条件（例如用户创建和编辑仅 `body.role=admin` 需近期验证），执行按实参判断并记入确认记录，发现阶段提示可能需确认、`describe_operation` 给出条件。直接执行绑定已读配置版本，关开关或改令牌后尚未进入原路由的旧请求被拒。
 - 确认记录与摘要：保存于 Redis（10 分钟 TTL），含管理员、令牌、配置版本、操作描述、精确请求摘要和脱敏预览。数字保留十进制表示，公开配置空值、零值和布尔值保留原类型；摘要绑定原始参数，脱敏预览不使不同凭据或价格上限共用批准。
 - 预览格式与截断：服务端格式化预览并由页面直显（防浏览器解析改变大整数）；省略超过 256 KiB 的输入，紧凑 JSON 超 16 KiB 截断并标记后再缩进。敏感原文由后续重试重新提交，普通 HTTP 审计走独立脱敏。
-- 浏览器批准与消费：管理员登录后，确认链接在 MCP 管理页直接打开弹窗展示说明和脱敏预览；取消或关闭仅移除 URL 参数，提交或等近期 TOTP 时弹窗保持打开。工具携带 `confirmation_id` 重提相同参数，服务端复核权限、摘要、版本及近期验证后原子消费；已消费、过期、参数/目录/令牌配置变化均拒绝。
+- 浏览器批准与消费：管理员登录后在 MCP 管理页查看说明与脱敏预览并批准。工具携带 `confirmation_id` 重提相同参数，服务端复核权限、摘要、版本及近期 TOTP 验证后原子消费；已消费、过期或参数/目录/令牌配置变化均拒绝。
 - 批准边界与状态查询：确认 URL 本身无权限，MCP 内部身份及管理 API Key 不能代浏览器批准；需直输 TOTP 的审计清空接续到原操作日志页。拥有 `mcp.confirmations.get` 且仍有所确认操作权限的令牌可查自己发起的确认状态（同管理员其他令牌不可读），仅返脱敏预览，不返会话标识或参数摘要。
 
 <a id="files_and_interaction"></a>
@@ -127,12 +134,14 @@ OAuth 直接复用站点的 `frontend_url`（后台非空值优先，未填用�
 
 ### 字段脱敏规则
 
-普通 JSON 保留原 DTO 脱敏；开启 `redact_tool_results` 后，MCP 追加遮蔽敏感键：
+普通 JSON 保留原 DTO 脱敏；开启 `redact_tool_results` 后，MCP 追加遮蔽敏感键，按以下分类保留非凭据字段（真实凭据不因数字或布尔值放行，处理不改写原响应或将数字字符串转数值）：
 
-- 明确保留字段：已登记的 token 数量、限制、价格、配置开关、凭据存在标记及 API Key 管理元数据按明确字段名和 JSON 类型保留；`null` 保留为空值（如定价区间 `max_tokens:null` 表无上限）。元数据对象和数组继续递归检查内部凭据，异常类型不放行。
-- 跨协议归一化：字段归一化兼容大小写和分隔符，多协议同名时分别登记允许结构（如 OpenAI `prompt_tokens_details` 对象与 Gemini `promptTokensDetails` 数组均保持可读，内部凭据仍遮蔽）。
-- 特定保留类型：审计 `extra.mcp_token_id`、协议转换损失计数 `replay_token_dropped`、`image_cache_read_tokens`、`cache_read_input_image_token_cost`、`ollama_max_tokens_cap` 和 `api_key_group_id` 保留数字类型；提供商 `session_token_present`、`antigravity_force_token_refresh` 和 `openai_apikey_responses_websockets_v2_enabled` 保留布尔类型；`anthropic_apikey_auth_scheme`、`antigravity_force_token_refresh_{at,reason}` 保留字符串类型；Grok 配额快照 `tokens` 在指定路径保留对象类型并继续递归检查内部凭据。
-- 歧义名称路径约束：`key`、`code`、`public_key`、`api_keys`、`aliyun_captcha_access_key_id`、`authorization` 另须匹配操作和字段路径，默认价格项标识、用户属性键、运维锁名、协议授权类别、高级调度评分诊断项键、插件索引 Ed25519 公钥钉扎与目录不兼容码、Qoder 模型目录键、上游用量批量错误码、配额重置状态码、风控用户关联密钥展示名、阿里云验证码 AccessKey ID 配置、HTTP 错误码和 SSE 错误事件码可读，凭据或其他嵌套位置继续遮蔽。真实凭据不因值为数字或布尔放行；处理不改原响应或确认参数，不将数字字符串转数值。
+| 脱敏分类 | 保留范围与约束 |
+| --- | --- |
+| 通用白名单与 `null` | 已登记的 token 计数、限额、价格、开关、凭据存在标记及 API Key 管理元数据按字段名与 JSON 类型保留；`null` 原样保留（如 `max_tokens:null`），对象与数组继续递归遮蔽内部凭据 |
+| 跨协议同名结构 | 归一化大小写与分隔符，按协议分别登记合法结构（如 OpenAI `prompt_tokens_details` 对象与 Gemini `promptTokensDetails` 数组均保留，内部凭据照常遮蔽） |
+| 特定保留类型 | 数字：`extra.mcp_token_id`、`replay_token_dropped`、`image_cache_read_tokens`、`cache_read_input_image_token_cost`、`ollama_max_tokens_cap`、`api_key_group_id`；布尔：`session_token_present`、`antigravity_force_token_refresh`、`openai_apikey_responses_websockets_v2_enabled`；字符串：`anthropic_apikey_auth_scheme`、`antigravity_force_token_refresh_{at,reason}`；对象：指定路径下的 Grok 配额快照 `tokens`（递归检查内部凭据） |
+| 歧义键路径限定 | `key`、`code`、`public_key`、`api_keys`、`aliyun_captcha_access_key_id`、`authorization` 须同时匹配操作与字段路径，仅放行默认价格项标识、用户属性键、运维锁名、协议授权类别、高级调度评分项键、插件索引 Ed25519 公钥钉扎与目录不兼容码、Qoder 模型目录键、上游用量批量错误码、配额重置状态码、风控关联密钥展示名、阿里云验证码 AccessKey ID、HTTP 错误码和 SSE 错误事件码 |
 
 ### 受保护文件与上传
 

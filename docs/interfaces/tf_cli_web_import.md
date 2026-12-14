@@ -7,7 +7,7 @@
 <a id="session_fragment"></a>
 ## 会话片段
 
-`tf login --from-web` 打开 `/keys#tfcli=1.<port>.<base64url-secret>`。`frontend/src/router/index.ts` 在创建 Router、运行登录守卫之前，调用 `initializeTfCliImportSession()`：
+`tf login --from-web` 打开 `/keys#tfcli=1.<port>.<base64url-secret>`。前端在路由初始化、运行登录守卫之前解析并清理会话片段：
 
 - 任何 `#tfcli=` fragment 都立即用 `history.replaceState` 删掉，格式错误的值也一样。
 - 只接受 Keys 路径、`43110` 到 `43119` 的端口，以及 16 字节、规范格式、不带 padding 的 base64url secret。
@@ -19,7 +19,8 @@
 
 页面只访问 `http://127.0.0.1:43110` 到 `43119`。发现服务使用 `GET /ping`：有 session 时带上随机的 challenge，并用 Web Crypto 校验 tf 返回的 HMAC。导入使用 `POST /import`，只有在发现阶段的证明有效时，才发送 `X-TF-Session-Proof`。
 
-"已验证当前 tf 会话"的意思仅仅是会话证明校验通过。proof 不能证明网页、API Key、本机程序的来源，也不能证明之后的网关结果，同样不提供时效性和防重放。没有 session、proof 不匹配或 Web Crypto 不可用时，仍然可以导入，但发送前要显示未验证的警告。已经验证过、但导入时 proof 过期或计算失败的，这一次不发送 Key；页面先降为未验证状态，再要求用户确认。
+- 会话证明边界：“已验证当前 tf 会话”仅表示 challenge-HMAC 校验通过，不证明网页、API Key 或本机进程来源，也不提供时效性、防重放或网关连通保证。
+- 降级与确认：无 session、proof 不匹配或无 Web Crypto 时仍可导入，但发送前须展示未验证警告；已验证会话在提交时过期或计算失败则本次不发 Key，先降为未验证并要求重新确认。
 
 回环请求固定使用 CORS、`credentials: omit`、`cache: no-store`、`redirect: error`、`referrerPolicy: no-referrer` 和 `targetAddressSpace: loopback`。发现阶段的总预算是 30 秒。`OPTIONS` 预检由浏览器自动完成，前端不需要手动发送。
 
@@ -46,8 +47,7 @@ TokenRouter 默认不限制 `local-network-access`。如果反向代理自己设
 
 ## 验证
 
-- `tfCliImport.spec.ts`：fragment、过期、固定的 HMAC 向量、验证降级、请求选项和 proof。
-- `TfCliImportDialog.spec.ts`、`KeysView.spec.ts`、`KeyActionMenu.spec.ts`：发送确认、状态文案、字段映射和菜单入口。
-- `security_headers_test.go`：十个精确的 CSP Origin，以及与默认策略的同步。
+- 会话与回环协议：覆盖 fragment 解析与立即清理、10 分钟过期、固定 HMAC 向量、验证降级、回环 fetch 安全选项及 `X-TF-Session-Proof` 附带条件。
+- 交互与安全头：覆盖双重确认、状态文案、普通/复合 Key 字段映射，以及默认与运行时补全 CSP 中十个精确回环 Origin 的一致性。
 
-相关文档：[接口目录](index.md)、[配置](configuration.md)、[复合 API Key](../domains/composite_api_keys.md)。
+相关文档：[接口目录](index.md)、[配置](configuration.md)、[API Key 复合选组与模型重定向](../domains/api_key_routing.md)。

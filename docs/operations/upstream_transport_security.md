@@ -33,12 +33,15 @@
 <a id="upstream_client_pool"></a>
 ## 连接池隔离
 
-共享 HTTP 客户端、浏览器伪装 req 客户端与按提供商隔离的上游池均位于 `infra/httpclient`，各自维护独立命名空间、隔离键和复用策略，不合并。常规 OAuth、OIDC Discovery、JWKS 与资源下载统一通过标准库 `GetClient` 或 `UpstreamPool` 发起；`imroc/req/v3` 共享池默认禁用跨请求 CookieJar，仅限 `claude.ai` Cookie 授权与 `chatgpt.com` 网页隐私接口两处 Cloudflare 浏览器端点使用，并由架构检查锁死文件白名单。OpenAI 代理 H2 回退状态归 `egress` 的 `TransportPolicy`，Grok CLI 身份与小范围可重放 403 回退归 `upstream/grok`。
+共享 HTTP 客户端、浏览器指纹客户端与按提供商隔离的上游池均位于 `infra/httpclient`，各自维护独立命名空间、隔离键与复用策略：
+
+- 客户端池分工：常规 OAuth、OIDC Discovery、JWKS 与下载走标准库 `GetClient` 或 `UpstreamPool`；`imroc/req/v3` 默认禁跨请求 CookieJar，由架构门禁锁定仅用于 `claude.ai` Cookie 授权与 `chatgpt.com` 隐私两处 Cloudflare 端点。
+- 回退状态归属：OpenAI 代理 H2 回退状态归 `egress` 传输策略，Grok CLI 身份与小范围可重放 403 回退归 `upstream/grok`。
 
 - 占用释放：`UpstreamPool.Do` 在请求失败时立即释放占用，成功时将释放绑定至响应体 `Close`（重复关闭仅扣减一次），调用方必须关闭响应体。
 - 请求级重定向隔离：每次执行先克隆缓存客户端、设置本次 `CheckRedirect`（`nil` 恢复默认）再交平台适配（可覆盖重定向但不得修改共享 transport）。回调不入缓存，禁重定向、逐跳公网校验和普通请求可按隔离键共用连接而不受预热顺序影响。
 - 隔离键与逐出：连接池按 `proxy`、`provider` 或 `provider_proxy` 外加 TLS profile 等传输身份隔离，设有最大条目数、空闲过期和逐出策略。配置变更须关闭或逐出旧 transport，仅改后续隔离键不会释放已有连接。
-- 建连超时：普通与 TLS 指纹传输默认限制 DNS/TCP 建连 10 秒、TLS 握手 10 秒、TCP keepalive 间隔 30 秒。SOCKS5/SOCKS5H 覆盖 `Transport.DialContext`，其 forward dialer 须施加相同上限并响应请求 context。`ResponseHeaderTimeout` 从建连完成后起算。
+- 建连超时：普通与 TLS 指纹传输默认限制 DNS/TCP 建连 10 秒、TLS 握手 10 秒、TCP keepalive 30 秒；SOCKS5/SOCKS5H 的 forward dialer 施加相同上限并响应 context，`ResponseHeaderTimeout` 自建连完成后起算。
 - HTTP/2 与空闲 PING：普通 HTTP/2 通过标准库 `http.Protocols` 和 `http.HTTP2Config` 配置；TLS 指纹连接经 `x/net/http2.Transport` 裸连接拨号并核验协商 ALPN 为 `h2`。两路径空闲 PING 间隔与响应超时均为 15 秒。
 - 协议回退边界：直连、HTTP 与 SOCKS 均支持 TLS profile；HTTPS 代理存在独立 transport 限制。代理不支持 HTTP/2 时（如 OpenAI）可做受控 HTTP/1 回退，仅改变传输协商，不放宽目标 allowlist、认证或提供商归属。
 
@@ -62,15 +65,16 @@ URL 格式、scheme、allowlist 和字面量地址校验归 `egress`，DNS 查�
 | Images URL 回填下载 | 带请求级公网限制，无论全局 `allow_private_hosts` 为何，初次请求与每次重定向均拒绝本地/私网字面量及解析 IP，同时保留原重定向次数限制；普通请求不继承此标记 |
 
 - DNS rebinding 边界：校验与实际连接执行两次独立解析，且代理可能自行解析 DNS，因此不能完全防住 DNS rebinding。
-- 上游域名与下载信任：默认官方 host 含 Kimi/Moonshot、Zhipu/Z.ai 和 DeepSeek。上游用量周期监控仅直连这些官方 host；自定义中继即使可用于手动请求，后台周期任务也仅在开启 allowlist 且明确命中时访问。上游返回的任意 URL 均不直接信任；服务端凭据代理下载（如 Grok 视频内容）须校验任务归属与最终目标。
+- 上游域名与下载信任：默认官方 host 含 Kimi/Moonshot、Zhipu/Z.ai 与 DeepSeek（周期用量监控仅直连官方 host，自定义中继仅在开启 allowlist 且命中时访问）。上游返回 URL 均不盲信；服务端凭据代理下载（如 Grok 视频）须校验任务归属与最终目标。
 
 ## Header 与凭据
 
-- 生效范围：Header override 对 Anthropic、OpenAI、Gemini、Kimi、Zhipu、DeepSeek、Jev、OpenCode 的 API Key 提供商，以及 Grok 的 API Key 和 OAuth 提供商生效。保存时规范化请求头名与 `{{...}}` 模板占位符，拒绝重复头名、未闭合括号或未知变量，读取历史数据时再次过滤。
-- 动态变量与空值跳过：支持从请求认证、路由与观测快照单遍渲染用户、付款主体、团队、API Key、生效分组、请求 ID、客户端 IP、模型名和提供商标识，并提供基于实例 HKDF 密钥、按提供商隔离的 32 位匿名稳定哈希（`user.hash`、`payer.hash`、`team.hash`、`api_key.hash`）。保留占位邮箱不会输出到 `user.email`。任意引用变量在当前上下文无值（含个人密钥引用团队变量，或测试连接、模型同步、用量查询等无终端用户的后台探测）时，整条请求头跳过不发送。
+- 生效范围：Header override 对 Anthropic、OpenAI、Gemini、Kimi、Zhipu、DeepSeek、Jev、OpenCode 的 API Key 提供商及 Grok（API Key/OAuth）生效；保存时规范化头名与 `{{...}}` 占位符，拒绝重复头名、未闭合括号或未知变量，读取时再次过滤。
+- 动态变量与匿名哈希：单遍渲染用户、付款主体、团队、API Key、生效分组、请求 ID、客户端 IP、模型名与提供商标识，并提供基于实例 HKDF 密钥、按提供商隔离的 32 位稳定哈希（`{user,payer,team,api_key}.hash`）；保留占位邮箱不输出至 `user.email`。
+- 空值跳过规则：任意引用变量在当前上下文无值（如个人密钥引用团队变量，或测试连接、模型同步、用量查询等无终端用户的后台探测）时，整条请求头跳过不发送。
 - 禁改名单：`Authorization`、API Key（`x-api-key`、`x-goog-api-key`）、`Proxy-Authorization`、`Host`、`Cookie`、会话隔离头、hop-by-hop 头和 transport 控制头均在禁止名单内，无法被覆盖。
 - OpenAI 路由提示头：`x-codex-routing-hint` 由网关独占控制。构包时先清除调用方和提供商覆盖中任意大小写的该头，再仅对 OAuth 请求按最终模型和有效服务层级生成，API Key 路径不透传。
-- 隔离与应用顺序：提供商资格判断归 `provider`，名称、模板与渲染后 wire 值校验归 `egress`。读取覆写表返回独立副本且不改动共享缓存。构建器先写入平台认证、客户端身份与会话头，再应用允许的 override，最后收口受控凭据（如 OpenCode Bearer 与 Gemini `x-goog-api-key`）。新转发路径须复用同一过滤和应用函数，禁止直接遍历原始 credentials。
+- 隔离与应用顺序：资格判断归 `provider`，头名、模板与 wire 值校验归 `egress`（读取返回独立副本）。构包依次写平台认证与会话头、允许的 override、收口受控凭据（如 OpenCode Bearer 与 Gemini `x-goog-api-key`）；新路径须复用该过滤函数，禁直扫 credentials。
 - 日志脱敏：代理 URL、API Key、OAuth token、AWS/Google 凭据和 TLS 采集内容均不出现在普通错误、Ops body 或前端公开设置中；错误日志仅记代理/TLS/profile ID、目标 host、阶段及脱敏分类。
 - OpenAI 代理断流隔离：`egress.ProxyStreamCircuit` 按代理 ID 维护有界隔离状态。同一复用连接短时间并发断流合并计 1 次；默认 1 分钟内 2 次独立失败触发 10 分钟隔离，单次成功即清零。网关仍决定适用提供商及首次无容量时的二次 fail-open；代理隔离与提供商永久禁用相互独立。
 

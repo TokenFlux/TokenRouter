@@ -59,7 +59,7 @@
 
 - OpenAI WebSocket 的 `error` 和 `response.failed` 事件携带 `cyber_policy` 时，服务层先解析用量并落存风控证据，再走重试/故障转移或返回分支（与 `rate_limit_error` 同现时同样保留证据）。
 - WS `AfterTurn` 按该标记执行风控、用量与会话阻断，并在当轮结束后清除标记，避免污染下一轮。
-- 会话阻断（`gateway/session.CyberBlocks`）：查找时先查手动会话键，再在来源 scope 内做转录前缀匹配（候选超限时仍返回阻断，不把截断集合当放行依据）。Redis 故障时 fail-open，兼容读取旧单键缓存。
+- 会话阻断：查找时先查手动会话键，再在来源 scope 内做转录前缀匹配（候选超限时仍返回阻断，不把截断集合当放行依据）。Redis 故障时 fail-open，兼容读取旧单键缓存。
 
 ## 记录与数据保护
 

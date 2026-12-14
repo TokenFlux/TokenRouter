@@ -13,7 +13,9 @@
 
 ## 支持等级
 
-后端常量定义 12 个平台（`anthropic`、`openai`、`gemini`、`antigravity`、`grok`、`qoder`、`kimi`、`zhipu`、`deepseek`、`minimax`、`jev`、`opencode`）与 7 类提供商（`oauth`、`setup-token`、`apikey`、`upstream`、`bedrock`、`service_account`、`cosy`）：
+系统定义 12 个平台（`anthropic`、`openai`、`gemini`、`antigravity`、`grok`、`qoder`、`kimi`、`zhipu`、`deepseek`、`minimax`、`jev`、`opencode`）。
+
+7 类提供商（`oauth`、`setup-token`、`apikey`、`upstream`、`bedrock`、`service_account`、`cosy`）按以下支持等级划分：
 
 - 正式支持：管理端提供创建或授权流程，运行时具备完整的凭据、转发与维护实现。
 - 兼容保留：通用创建或导入层可保存，但平台能力不完整，管理端不推荐。
@@ -57,12 +59,15 @@ API Key 上游用量查询摘要（详情见 [API Key 上游用量查询](upstre
 补充约定：
 
 - 旧输入缺省按 `payg + chat_completions` 转换，旧 `adaptive` 转全部原生项，非法值返回 `400 CN_PROVIDER_PROTOCOL_INVALID`。自定义协议地址存 `api_base_urls`，用量查询与模型同步各自使用独立地址。
-- OpenCode（`payg`/`go`）见 [OpenCode 上游](opencode_upstream.md)；Jev 公开入口 `POST /v1/systemone` 见 [Jev 与 SystemOne](jev_upstream.md)；其余平台文档见[Anthropic](anthropic_upstream.md)、[OpenAI](openai_upstream.md)、[Gemini](gemini_upstream.md)、[Antigravity](antigravity_upstream.md)、[Grok](grok_upstream.md)、[Qoder](qoder_upstream.md)。
+- 新兴与原生桌面平台：OpenCode（`payg`/`go`）见 [OpenCode 上游](opencode_upstream.md)，Jev `POST /v1/systemone` 见 [Jev 与 SystemOne](jev_upstream.md)，Qoder 见 [Qoder 原生上游](qoder_upstream.md)。
+- 国际主流平台：[Anthropic](anthropic_upstream.md)、[OpenAI](openai_upstream.md)、[Gemini](gemini_upstream.md)、[Antigravity](antigravity_upstream.md)、[Grok](grok_upstream.md)。
 
 <a id="public_gateway_protocols"></a>
 ## 公开网关协议
 
-26 个客户端入口由分组 `allowed_protocols` 控制，另 1 个上游专用项仅配置在提供商侧，完整目录见[统一协议能力](protocol_capabilities.md#protocol_catalog)。原生协议优先，其次按分组自动模式或有序 `protocol_fallbacks` 做单步转换（空数组仅走原生）。HTTP 与 SSE 共用一项，Responses WebSocket 独立。
+26 个客户端入口由分组 `allowed_protocols` 控制，另 1 个上游专用项仅配在提供商侧，完整清单见[统一协议能力](protocol_capabilities.md#protocol_catalog)。
+
+选路优先使用原生协议，其次按自动模式或有序 `protocol_fallbacks` 做单步转换（`[]` 仅走原生）；HTTP 与 SSE 共用控制项，Responses WebSocket 独立。
 
 | 协议族或入口 | 支持情况 | 参考文档 |
 | --- | --- | --- |
@@ -101,4 +106,5 @@ API Key 上游用量查询摘要（详情见 [API Key 上游用量查询](upstre
 
 Antigravity 的 `apikey` 与历史 `upstream` 接入已移除，协议目录仅列 OAuth（存量静态提供商由迁移 286 停用，历史记录保留原 ID）。如需接中转网关，按对方协议创建 Anthropic 或 Gemini API Key 提供商并填写完整前缀 URL。
 
-相关文档：[提供商调度与缓存一致性](../architecture/provider_scheduling_and_cache.md)、[网关策略控制](../domains/gateway_policy_controls.md)、[提供商维护](../operations/provider_maintenance.md)、[上游传输安全](../operations/upstream_transport_security.md)。
+- 相关架构与领域文档：[提供商调度与缓存一致性](../architecture/provider_scheduling_and_cache.md)、[网关策略控制](../domains/gateway_policy_controls.md)。
+- 相关运维文档：[提供商维护](../operations/provider_maintenance.md)、[上游传输安全](../operations/upstream_transport_security.md)。

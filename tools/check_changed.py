@@ -128,6 +128,9 @@ def plan(files, base, go_packages=go_test_packages):
     the dependency graph recorded by the working tree's frozen lockfile.
     """
     commands = [('.', ['git', 'diff', '--check', base])]
+    if any(f.startswith(('docs/', 'backend/', 'frontend/', 'deploy/', 'plugin-sdk/'))
+           or f == 'tools/check_docs.py' for f in files):
+        commands.append(('.', ['python3', 'tools/check_docs.py']))
     sdk_web = any(f.startswith('plugin-sdk/web/')
                   or f == 'plugin-sdk/prettier.config.mjs' for f in files)
     sdk_go = any(f.startswith('plugin-sdk/go/') for f in files)

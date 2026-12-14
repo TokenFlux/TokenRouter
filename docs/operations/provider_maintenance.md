@@ -17,7 +17,7 @@
 
 ### 后台刷新与热路径协同
 
-后台刷新分页扫描需要维护的提供商，按平台规则筛选候选，并对每个提供商施加独立的并发上限、QPS 上限、单次尝试超时、每轮总超时和有上限的退避。OAuth、Setup Token 和 Qoder COSY 各自维护候选条件；API Key、Bedrock 和 Service Account 通常由请求路径或签名逻辑管理，不一定持有 refresh token。
+后台分页扫描待维护提供商，按平台规则筛选并施加独立并发、QPS、单次尝试超时、单轮总超时与有界退避。OAuth、Setup Token 和 Qoder COSY 各自维护候选条件；API Key、Bedrock 和 Service Account 由请求路径或签名管理。
 
 - 启动与分页：循环启动后立即执行第一轮，周期设有下限。扫描按严格 ID 升序分页，未处理完的页不推进游标，到达最后一页后游标归零。
 - 准入隔离：周期刷新与 Grok 管理对账共用每平台准入上限，但两者的连续失败状态互相独立。
@@ -87,7 +87,7 @@
 - 多协议与原生探针：Kimi、Zhipu、DeepSeek 各自注册默认模型，固定与多协议探测复用原生协议请求、流读取和 401 错误写入。多协议探测中 Messages 和 Responses 空模型沿用 OpenAI 默认值，Chat 用各平台默认值。
 - OpenCode 探针：从提供商快照一次确定最终模型和协议而不重复映射，流式协议复用原生交换，SystemOne 沿用 Jev 决策交换。单次 `TestRun` 保留分组、客户端协议、取消与输出错误。
 - 实时模型同步：跟踪在途调用并在停止时取消等待，构造时不访问上游。已保存记录仅使用保存配置，临时凭据预览不持久化；单次查询返回模型与目录建议，人工覆盖留在配置表单。模型预览与提供商测试共用探针任务范围，持久化提供商串行处理。
-- Qoder 模型目录：由管理员在已保存提供商上手动同步，启动、凭据刷新和日常推理仅复用已保存目录。查询失败保留上次同身份快照，有效空列表清空候选。模型属性随同步展示，白名单草稿由管理员保存；目录中消失的名称留在白名单内，显式映射目标可指定自定义路由，见[Qoder 原生上游](../interfaces/qoder_upstream.md#模型别名与映射)。
+- Qoder 模型目录：在已保存提供商上手动同步，启动、刷新与推理仅复用保存快照（失败保留同身份快照，有效空列表清空候选）。同步展示模型属性，白名单草稿需手动保存；下架名称留在白名单内，显式映射可自定义路由（见[Qoder 原生上游](../interfaces/qoder_upstream.md#模型别名与映射)）。
 - 调度诊断与执行目标：高级调度诊断以只读安全数据调用 `scheduler` 同一评分算法。执行目标由提供商记录和路线计划组成，复制时保持自引用关联与 map 隔离。
 
 ## 状态与临时不可调度
@@ -135,14 +135,15 @@
 <a id="provider_probe_parameters"></a>
 ### 测试参数与协议解析
 
-- 分组探针固定协议：复用网关 `RoutePlan` 和分组单步转换规则，重新确认提供商仍启用该路线后按上游协议构包。Messages、Responses、Chat 执行文字探测；Gemini 原生按输出属性选择文字或图片；图片生成要求图片能力；SystemOne 执行决策探测；Grok 支持 Responses 与图片生成，解析到原生 Chat 的候选不可用于指定协议探针。
+- 分组探针固定协议：复用网关选路与分组单步转换规则，确认提供商仍启用该路线后按上游协议构包。Messages/Responses/Chat 测文字，Gemini 按输出属性选文字或图片，图片生成需图片能力，SystemOne 走决策探测，Grok 支持 Responses 与生图（原生 Chat 不可用于指定协议探针）。
 - 属性会话一致性：指定协议探针的候选筛选、能力判断和采样参数共用同一次属性会话，分组配置读取失败即终止请求。图片声明不会把文字入口改到图片端点，多协议 API Key 测试仅执行解析出的单个端点。未指定协议的旧配置维持自动行为，手动测试的 `protocol` 参数保持提供商协议选择含义。
 - `group_id` 与模型属性：单次、批量和决策测试均可传 `group_id` 选择模型属性（弹窗默认列表筛选分组或首个所属分组），省略或未分组用默认属性。管理测试仅做提供商映射，分组后台探针按分组映射后的最终上游型号读属性，属性读取失败即终止请求。
 - 平台端点与属性匹配：OpenAI API Key 和 Grok 图片能力按图片生成端点查属性，自动文字探针按实际文字端点查询并匹配协议限定规则。OpenAI 属性查询与发送共用协议选择（显式测试协议优先于文字路由）；Grok 自动图片探针读所选分组属性，显式文字测试保持 Responses。
-- Kimi、Zhipu、DeepSeek 测试：仅测试 `upstream_protocols` 中已启用的原生端点，集合为空直接报错。`protocol=chat_completions|anthropic|responses` 指定单个已启用文本协议（未启用则在请求前失败）；DeepSeek 另支持单独指定已启用的 `deepseek_{search,fetch,ocr,tts,asr}`（免填模型 ID，默认发送内置示例 PNG/WAV 或查询词，也可经 `deepseek_tool` 上传测试文件并接收 TTS `audio` 播放事件）。省略 `protocol`（含「全部已启用协议」与定时测试）时依次验证已启用的文本协议；仅当未启用任何文本协议时才回退探测首个已启用的 DeepSeek 独立工具端点。
+- Kimi、Zhipu、DeepSeek 文本协议测试：仅测 `upstream_protocols` 中已启用的原生端点（空集直接报错）；`protocol=chat_completions|anthropic|responses` 指定单个已启用文本协议（未启用则在发请求前失败）。
+- DeepSeek 工具与缺省顺序：支持指定已启用的 `deepseek_{search,fetch,ocr,tts,asr}`（免填模型，默认发内置 PNG/WAV 或查询词，或经 `deepseek_tool` 传文件并收 TTS `audio` 事件）；省略 `protocol` 先测已启用文本协议，无文本协议才回退首个独立工具端点。
 - 自定义中继复用：测试复用自定义 Base URL、代理、TLS 指纹和受保护 Header Override。自定义 Anthropic 中继在模型同步等 OpenAI 格式请求中仅去除末尾 `/anthropic`，保留 host 和前缀路径。
 - `test_type` 与提示词：连接测试显式传入 `test_type=text|image` 和自定义 `prompt`。文字测试不因模型名含图片标记切端点，图片测试走 OpenAI、Gemini 或 Grok 图片端点（不支持平台直接报错）。
-- OpenAI 连接测试省略模型时，OAuth 使用 `gpt-6-luna`，API Key 使用 `gpt-5.4`。默认和显式型号都先经过一次提供商映射，普通 Responses 文字探针按最终型号选择 [Codex 基础指令](../interfaces/openai_upstream.md#codex_instructions)。OAuth 额度快照探针固定使用 `codex-auto-review`，独立于连接测试的默认型号和映射。
+- OpenAI 默认型号：省略模型时 OAuth 用 `gpt-6-luna`、API Key 用 `gpt-5.4`，经映射后选 [Codex 指令](../interfaces/openai_upstream.md#codex_instructions)；OAuth 额度探针固定 `codex-auto-review`（不走测试映射）。
 - 缺省类型与 Compact：OpenAI `compact` 与 `legacy_compact` 仅发固定载荷；省略 `test_type` 时按最终模型输出属性选择，输出未知则要求显式指定或补齐属性。
 - 图片响应校验：图片与文字结果分别经 SSE 图片和内容事件返回。OpenAI API Key 与 Grok 接受 `b64_json` 和图片链接（OpenAI 仅允许 `https` 或 `data:image/`）；OpenAI 原生 JSON 先经共享校验，HTTP 200 错误体、空数组、损坏条目或无展示链接均判失败并附截断正文。
 
@@ -158,7 +159,7 @@
 - OpenAI 测试模式：API Key 文字测试可选 Responses 或 Chat Completions，OAuth 用 Codex Responses。API Key 生图测试读取端点模式，仅流式时传 `stream=true`、`partial_images=0` 并共用流聚合读取器，手动与定时测试一致且失败不换模式重发。
 - 调度传播：调度数据保留原生协议集合、认证方式、两种压缩开关和 continuation 设置，随提供商失效机制传播；国产供应商不写回旧 OpenAI 文本路由镜像。
 - 历史键清理：通用上游声明倍率探测已停用，所有写入路径丢弃 `upstream_billing_probe` 与 `upstream_billing_probe_enabled`（不影响 Ollama Cloud、endpoint capability 或其他额度状态）。
-- 失败降级与 API Key 展示：实时探测失败时保留上次成功快照并同时展示当前错误，旧数据不标为实时；配额耗尽或能力变化时失效相关调度数据。API Key 上游用量查询仅用于管理员展示，不影响调度、自动暂停、倍率、本地配额或结算；国产供应商可选周期监控会写快照并触发临时停调，详见[API Key 上游用量查询](../interfaces/upstream_usage.md)。
+- 失败降级与 API Key 展示：实时探测失败保留上次快照并展示当前错误（不标为实时），配额耗尽或能力变化时失效调度数据。API Key 用量仅作展示；国产供应商可选周期监控会写快照并触发临时停调（见[API Key 上游用量查询](../interfaces/upstream_usage.md)）。
 
 ## OAuth 用量查询
 
@@ -173,7 +174,7 @@
 ### 条件写回与身份隔离
 
 - 查询后错误恢复：仅清理与观测一致的凭据、代理、状态和原错误，单条条件更新提交后再尽力发布 outbox，防止迟到恢复撤销管理员新设禁用或错误。批量查询中缺失提供商与查询失败共用同一结果写锁。
-- Qoder、OpenAI、Anthropic 条件写：Qoder 与 OpenAI 写回比对平台、类型、状态、凭据、代理和影子归属；Qoder 清除限流额外比对原限流与 overload 窗口，快照与健康各自提交和通知。Anthropic 主动查询回写被动 Extra 时比对身份，窗口列另比对旧结束时间，两步各自提交（观测 Extra 仅同步单提供商快照，窗口列尽力发布 outbox）。
+- Qoder、OpenAI、Anthropic 条件写：Qoder 与 OpenAI 比对平台、类型、状态、凭据、代理和影子归属（Qoder 清限流另比对原限流与 overload 窗口）。Anthropic 回写被动 Extra 比对身份、窗口列另比对旧结束时间，两步独立提交并分别同步单提供商快照与 outbox。
 - 缓存与持久化身份隔离：Qoder、Antigravity、Anthropic 内存缓存与共享返回带进程内来源标识，身份变更不复用旧缓存并隔离负缓存。Qoder 持久化额度快照携带站点、账号和组织身份摘要，上游失败时仅展示身份匹配的上次快照。
 
 ### Ollama Cloud 用量维护

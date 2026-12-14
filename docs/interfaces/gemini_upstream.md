@@ -1,6 +1,8 @@
 # Gemini 上游
 
-本文记录 Gemini 平台的提供商类型、认证凭据、v1beta 原生与兼容协议转换、会话状态、SSE 生命周期、配额错误处理及 Vertex 规则。动态模型清单见[统一模型目录](model_catalog_and_marketplace.md#model_catalog_resolution)，同协议族的 Antigravity 见[Antigravity 上游](antigravity_upstream.md)。
+本文记录 Gemini 平台的提供商类型、认证凭据、v1beta 原生与兼容协议转换、会话状态、SSE 生命周期、配额错误处理及 Vertex 规则。
+
+动态模型清单见[统一模型目录](model_catalog_and_marketplace.md#model_catalog_resolution)，同协议族的 Antigravity 见[Antigravity 上游](antigravity_upstream.md)。
 
 ## 章节导航
 
@@ -26,8 +28,13 @@ Gemini 正式支持三类提供商（其余通用导入类型无正式转发实�
 
 - 原生协议集合：三类提供商均支持 `gemini_generate_content`（见[统一协议能力](protocol_capabilities.md)）。
 - 凭据与 project 解析：手动 project 优先级、历史凭据字段与按模型选择 location 在调用时从提供商记录解析；服务账号 JSON 校验与 project 提取只在 `upstream/vertex` 执行。提供商测试与在线转发共用该按需解析逻辑。
-- Code Assist 项目发现与免重登补填：换码阶段依次尝试 `loadCodeAssist`（携带可选 `cloudaicompanionProject` 与 `metadata.duetProject`）、`onboardUser`（默认兜底 `legacy-tier`，长任务经 `GET /v1internal/{name}` 轮询）及 Cloud Resource Manager ACTIVE 项目回退。遇到缺少 `project_id`、`SERVICE_DISABLED` 或 `VALIDATION_REQUIRED` 时，会话在原 TTL 内按 `session_id + state + sha256(code)` 缓存已换取令牌，管理员补填 GCP Project ID 或完成验证后可直接重试换码；`UNSUPPORTED_CLIENT` 与 `TOS_VIOLATION` 立即销毁会话并返回诊断说明。
-- 第三方 API Key 差异：无 Google 等级，不写 `tier_id`，不参与按洛杉矶日界计算的本地 RPD/RPM 预检与用量窗口；收到 `429` 时走通用冷却，不按 Google 日配额重置解析；普通重试、传输故障换号与 `Retry-After` 上限（8 秒）交由外层网关接管（`ExternalRetry`），不走 Google 官方账号本地 5 次退避重试与 GCP 项目配置 `400` 换号。
+- Code Assist 项目发现顺序：
+  - 优先调用 `loadCodeAssist`（携带可选 `cloudaicompanionProject` 与 `metadata.duetProject`）。
+  - 未命中时调用 `onboardUser`（默认兜底 `legacy-tier`，长任务经 `GET /v1internal/{name}` 轮询），仍缺失时回退查询 Cloud Resource Manager ACTIVE 项目。
+- 免重登补填：遇缺 `project_id`、`SERVICE_DISABLED` 或 `VALIDATION_REQUIRED` 时，按 `session_id + state + sha256(code)` 在会话 TTL 内缓存令牌供补填或验证后重试。
+- 致命拒绝：`UNSUPPORTED_CLIENT` 与 `TOS_VIOLATION` 立即销毁会话并返回诊断。
+- 第三方 API Key 配额边界：无 Google 等级、不写 `tier_id`，不参与按洛杉矶日界计算的本地 RPD/RPM 预检与用量窗口；收到 `429` 时走通用冷却，不按 Google 日配额重置解析。
+- 第三方 API Key 重试委派：普通重试、传输故障换号与 `Retry-After` 上限（8 秒）交由外层网关接管，不走 Google 官方账号本地 5 次退避重试与 GCP 项目配置 `400` 换号。
 - 非 Google 账户差异：OpenCode 等非 Google 提供商仅复用 Gemini 报文处理，不走 Google 项目换号、`countTokens` 估算兜底与本地重试；健康状态用共享错误策略与 Retry-After，同提供商重试最多等 8 秒（普通重试受外层预算限制，签名修复单独有界执行）。
 - OAuth 刷新：刷新支持重试并兼容历史 client 元数据；token provider 在过期前提前刷新，并通过并发锁避免同一提供商重复刷新。
 
@@ -37,13 +44,23 @@ Gemini 正式支持三类提供商（其余通用导入类型无正式转发实�
 ### 路由与转换入口
 
 - 原生路由与目录：Gemini SDK/CLI 使用 `/v1beta/models`、`/v1beta/models/{model}` 与 `{model}:{action}`，按 Google 规范处理。前两个 GET 资源由分组可请求目录过滤生成（仅保留 Gemini 协议模型并补本地元数据），不向上游拉取目录。
-- 原生入口与出站转换：POST 动作（`generateContent`、`streamGenerateContent`、`countTokens`）受分组 `gemini_generate_content` 协议开关控制，GET 模型列表不受影响（见[统一协议能力](protocol_capabilities.md#group_protocol_routes)）；强制平台路径与复合 Key 分别校验分组权限和模型范围。候选提供商走原生 `gemini_generate_content` 时先经 `PrepareNativeReplay` 解封或剥离历史 `trc1:` 信封；解析为 Responses、Chat、Messages 或 Qoder 目标协议时，网关从 URL 注入客户端模型与流式模式并走对应合并转换通道，未提交错误返回 Google JSON 错误，已提交流返回 data-only Google SSE 错误。
-- 跨协议 `:countTokens`：请求体若包含 `generateContentRequest` 或 `generate_content_request` 外壳先解包并剔除内嵌 `model` 字段。目标为 Anthropic（非 Bedrock）或官方 OpenAI 地址时调用对应上游计数接口（OpenAI OAuth 缺少计数权限时回退本地估算）；目标为自定义 `base_url` 的 OpenAI 中转、OpenCode、Grok、Kimi、Zhipu、DeepSeek 或 MiniMax 时执行本地估算；目标为 Bedrock 或 Qoder 时返回 Google `404 NOT_FOUND`。所有计数响应统一返回 `{"totalTokens": N}` 且不产生计费结算记录。
+- 原生入口协议门禁：POST 动作（`generateContent`、`streamGenerateContent`、`countTokens`）受分组 `gemini_generate_content` 控制，GET 目录不受影响（见[统一协议能力](protocol_capabilities.md#group_protocol_routes)）。
+- 权限与原生重放：强制平台路径与复合 Key 分别校验分组权限和模型范围；候选走原生 `gemini_generate_content` 时出站前解封或剥离历史 `trc1:` 信封。
+- 出站跨协议转换：目标为 Responses、Chat、Messages 或 Qoder 时从 URL 注入客户端模型与流式模式并走合并转换通道，未提交错误返回 Google JSON，已提交流返回 data-only Google SSE 错误。
+- 跨协议 `:countTokens`：若请求体含 `generateContentRequest` 或 `generate_content_request` 外壳则先解包并剔除内嵌 `model`，统一返回 `{"totalTokens": N}` 且不产生计费结算记录：
+
+| 目标上游 | `:countTokens` 处理方式 |
+| --- | --- |
+| Anthropic（非 Bedrock）、官方 OpenAI 地址 | 调用对应上游计数接口（OpenAI OAuth 缺少计数权限时回退本地估算） |
+| 自定义 `base_url` OpenAI 中转、OpenCode、Grok、Kimi、Zhipu、DeepSeek、MiniMax | 执行本地估算 |
+| Bedrock、Qoder | 返回 Google `404 NOT_FOUND` |
+
 - 入站兼容转换：Messages、Responses 与 Chat（含带顶层 `input` 的 Cursor 请求）统一经 `protocol/convert` 单跳编码为 Gemini 请求并由合并读取器转回原协议；`/v1/messages/count_tokens` 清空重放方案与占位签名后包装为 `countTokens` 请求。
 - Responses 转换细节：支持非流式与 SSE，保留模型、reasoning、工具调用、usage、结束原因与首 Token 指标；仅发心跳失败可换号，产出非心跳协议数据后按 SSE 协议报错结束，不换号也不追加普通 JSON。
 - 传输与重试边界：API Key、OAuth 与 Vertex Service Account 在认证头、base URL、project/location 与错误结构上的差异在转换后保持保留。每次 failover 重选提供商并重建载荷；真实协议输出关闭重试窗口，排队与空闲心跳不关闭。
 - Antigravity 隔离：`/antigravity/v1beta/*` 强制选择 Antigravity 提供商，见[Antigravity 上游](antigravity_upstream.md)。
-- 协议与平台归属：通用报文归 `protocol/gemini`，Google 错误归 `protocol/google`，跨协议转换归 `protocol/convert` 与 `protocol/codec/generatecontent`（按方言区分标准透传、Gemini 与 Antigravity 的 schema、工具配对、签名与预算规则）；激活诊断归 `upstream/gemini/codeassist`，HTTP 交换与重试归 `upstream/gemini`，状态映射归 `gateway/httpapi`。
+- 协议模块归属：通用报文归 `protocol/gemini`，Google 错误归 `protocol/google`，跨协议转换归 `protocol/convert` 与 `protocol/codec/generatecontent`（按方言区分标准透传、Gemini 与 Antigravity 的 schema、工具配对、签名与预算规则）。
+- 平台模块归属：Code Assist 激活诊断归 `upstream/gemini/codeassist`，HTTP 交换与重试归 `upstream/gemini`，状态映射归 `gateway/httpapi`。
 
 ### Thinking 与采样控制
 
@@ -61,11 +78,12 @@ Gemini 正式支持三类提供商（其余通用导入类型无正式转发实�
 
 - 模型链与目录：可请求模型由分组与实际可调度提供商能力决定（不含默认常量或无提供商支持的目标）。模型名依次经 Key 重定向、分组映射与提供商映射，Vertex 或 AI Studio 上游标识可与计费模型不同。
 - 通用目录与白名单：通用候选来自[统一模型目录](model_catalog_and_marketplace.md#model_catalog_resolution)；白名单为空允许任意型号（格式、认证与协议仍各自检查），默认测试型号用于探测。
-- Schema 清理：兼容层维护 thinking、tool/schema、图片、usage、finish reason 与 thought signature。工具 schema 递归删 Gemini 不支持字段；INTEGER 整数 `exclusiveMinimum` 转为加 1 后的 `minimum`（保留更严格下界），无法等价转换的独占下界直接删除。
+- Schema 清理：兼容层维护 thinking、工具 schema、图片、usage、终态与 thought signature。工具 schema 递归剥离不支持字段；INTEGER `exclusiveMinimum` 转为加 1 的 `minimum`（保留更严下界），无法等价转换的独占下界直接删除。
 - 会话连续性：跨轮次依赖 signature、session 或缓存连续性时优先粘性复用原提供商；换号时重评续接，不把另一提供商内部状态当作通用上下文。
-- 推理连续性信封：带签名的思考部件（及带签名的普通文本尾随空思考块）封装为 `trc1:gemini`，无签名摘要封装为 `trc1:plain`，Chat 客户端丢弃签名输出 `reasoning_content`（见[推理连续性](../architecture/protocol_conversion.md#reasoning_continuity)）；回传时解封同方案（含 Antigravity `gemini-*`）签名，省略异源信封、裸令牌与无签名思考。
-- 调用关联记忆（`CallMemory`）：`session.GeminiToolCalls` 按「API Key + 提供商 + 映射后上游模型」隔离作用域缓存客户端调用 ID 与原始 Gemini ID、方案及调用签名（1 小时 TTL、`16384` 条与 `32 MiB` 上限，已观测无签名调用记空令牌）。
-- 调用重放与签名重试：同方案命中非空上游 ID 时共用原 ID 并回填签名（无上游 ID 则省略客户端自造 ID 并按序提交结果）；每步首调用在已知无签名或未命中时补占位签名，后续已知无签名并行调用保持无签名。遇签名 `400` 时清空方案且不传 `CallMemory` 同号重试一次，保留原 `Exchange` 封装新令牌。
+- 推理连续性信封：带签名思考部件（含带签名文本尾随空思考块）封装为 `trc1:gemini`，无签名摘要封装为 `trc1:plain`，Chat 输出 `reasoning_content`（见[推理连续性](../architecture/protocol_conversion.md#reasoning_continuity)）。
+- 信封回传解封：历史回传时解封同方案（含 Antigravity `gemini-*`）签名，省略异源信封、裸令牌与无签名思考。
+- 调用关联缓存：按「API Key + 提供商 + 映射后上游模型」隔离作用域缓存客户端调用 ID 与原始 Gemini ID、方案及调用签名（1 小时 TTL、`16384` 条与 `32 MiB` 上限，已观测无签名调用记空令牌）。
+- 调用重放与签名重试：同方案命中非空上游 ID 时共用原 ID 并回填签名（无上游 ID 则省略客户端自造 ID 并按序提交结果）；每步首调用在已知无签名或未命中时补占位签名，后续已知无签名并行调用保持无签名。遇签名 `400` 时清空方案并跳过关联缓存在同号重试一次，重新封装新令牌。
 - 生图计费：原生和 Claude 兼容生图按上游实际返回的 `inlineData`/`inline_data` 图片 part 数计费（自定义别名同效）。流式取单个 payload 观测到的最大张数，避免累积 SSE 重复计费；仅在未观测到内联图片时回退按请求或映射后模型名判断是否生图模型。
 
 ## 配额、调度与错误处理
@@ -79,7 +97,7 @@ Gemini 正式支持三类提供商（其余通用导入类型无正式转发实�
 <a id="gemini_stream_lifecycle"></a>
 ## SSE 生命周期
 
-Gemini REST、OAuth、Vertex 与 Antigravity 的原生 Gemini 输出，以及 Messages、Chat、Responses 的流式转换和非流式 SSE 汇总，共用统一读取器（`upstream.ReadGeminiStream`）；普通 JSON 上游不经过此读取器。
+Gemini REST、OAuth、Vertex 与 Antigravity 的原生 Gemini 输出，以及 Messages、Chat、Responses 的流式转换和非流式 SSE 汇总共用统一 SSE 读取器；普通 JSON 上游不经过此读取器。
 
 ### 帧读取与保活
 
@@ -89,7 +107,8 @@ Gemini REST、OAuth、Vertex 与 Antigravity 的原生 Gemini 输出，以及 Me
 
 ### 候选终态与超时
 
-- 多候选终态：按最终请求 `candidateCount`（默认 1）跟踪各候选索引，单个候选完成不提前结束其他候选。全部预期候选完成或出现明确 `promptFeedback.blockReason` 时建立终态。有效内容之后的 `[DONE]` 视为兼容完成信号但不下发；仅含用量、心跳或 DONE 判为空流。工具调用、安全阻止与 `MAX_TOKENS` 保留原语义。
+- 多候选终态：按最终请求 `candidateCount`（默认 1）跟踪各候选索引，单个候选完成不提前结束其他候选；全部预期候选完成或出现明确 `promptFeedback.blockReason` 时建立终态。
+- 完成信号与空流判定：有效内容之后的 `[DONE]` 视为兼容完成信号但不下发；仅含用量、心跳或 DONE 判为空流。工具调用、安全阻止与 `MAX_TOKENS` 保留原语义。
 - 空闲超时：等待响应头由传输层超时控制；收到响应头后，`stream_data_interval_timeout` 限制相邻上游字节间隔（默认 180 秒，`0` 禁用），上游心跳刷新该时钟，本地下游心跳不刷新。
 - 用量尾帧与收尾：有效终态后停止下游心跳，继续收用量尾帧至 EOF、DONE 或固定 5 秒上限。尾部中断或超时记 `gemini.stream_tail_incomplete` 并保留已完成结果与已有用量，明确上游业务错误仍返回失败。结束时关闭响应体并等待读协程退出。
 
@@ -104,9 +123,10 @@ Gemini REST、OAuth、Vertex 与 Antigravity 的原生 Gemini 输出，以及 Me
 <a id="gemini_native_execution"></a>
 ## 原生执行与提供商授权
 
-- 执行边界：单次交换、协议输出与关闭响应体归 `upstream/gemini`，原生 `ForwardNative` 与跨协议合并入口 `ExchangeConverted`（Code Assist 非流式经缓冲读取器折叠 SSE）分开处理输入净化，不修改提供商持久化数据；转换流仅暂存非语义前导帧，各入口保持独立断开处理。
+- 执行边界：单次交换、协议输出与关闭响应体归 `upstream/gemini`。原生转发与跨协议合并入口（Code Assist 非流式经缓冲读取器折叠 SSE）分开处理输入净化，不修改提供商持久化数据；转换流仅暂存非语义前导帧，各入口保持独立断开处理。
 - 结果上报：单次执行分别返回已观测 usage（含明确零值）、语义输出、旧版 TTFT、内联图片张数与失败分类；`countTokens` 本地估算单独携带，不计入实际 usage 与资金记录；图片回退判断与结算条件由调用方处理。
-- 授权与清理：`code_assist` 与 `ai_studio` 两类 OAuth 编排、project/tier 发现、同会话免重登令牌缓存、token 回填与刷新资格归 `provider`，协议交换、`GetOperation` 轮询与 Resource Manager 查询归 `upstream/gemini/codeassist`。动态 OAuth 配置在调用时读取，缓存键与刷新 CAS 兼容；关停超时且有限重试未结束时不报告已排空。
+- 授权编排：`code_assist` 与 `ai_studio` 两类 OAuth 编排、project/tier 发现、同会话免重登令牌缓存、token 回填与刷新资格归 `provider`；协议交换、长任务轮询与 Resource Manager 查询归 `upstream/gemini/codeassist`。
+- 动态配置与排空：动态 OAuth 配置在调用时读取，缓存键与刷新 CAS 兼容；关停超时且有限重试未结束时不报告已排空。
 - 创作台复用：创作台图片调用使用原生实现（`protocol/gemini` 保留显式图片报文结构），任务状态机、清理与资金由 `creative` 用例负责。Gemini 不依赖 Vertex 包，原生执行通过传入 URL 与认证参数复用同一协议输出。
 
 <a id="vertex_service_account_execution"></a>

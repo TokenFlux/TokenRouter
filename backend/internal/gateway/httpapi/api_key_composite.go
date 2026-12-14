@@ -65,7 +65,7 @@ type CompositeModelResponseWriter struct {
 // and client-model telemetry together, preserving the association between the
 // chosen group, its internal model, and the client's prefixed name. Callers stop
 // admission on error because parameter or body rewriting may already have occurred.
-// @project-doc docs/domains/composite_api_keys.md#group_selection
+// @project-doc docs/domains/api_key_routing.md#group_selection
 func ResolveCompositeAPIKeyRequest(c *gin.Context, apiKeyService *apikey.APIKeyService, apiKey *apikey.APIKey) (*apikey.APIKey, error) {
 	if apiKey == nil || !apiKey.IsComposite {
 		return apiKey, nil

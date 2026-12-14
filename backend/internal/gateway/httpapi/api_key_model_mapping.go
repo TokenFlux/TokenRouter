@@ -49,7 +49,7 @@ type ApiKeyModelResponseWriter struct {
 // uninstalled; tool rewrite errors are ignored so the protocol handler can
 // validate the remaining request. Callers run this after prefix selection so
 // a key alias cannot change which composite group was chosen.
-// @project-doc docs/domains/api_key_model_redirects.md#redirect_order
+// @project-doc docs/domains/api_key_routing.md#redirect_order
 func ApplyAPIKeyModelRedirect(c *gin.Context, apiKey *apikey.APIKey) {
 	if c == nil || c.Request == nil || apiKey == nil || len(apiKey.ModelMapping) == 0 {
 		return

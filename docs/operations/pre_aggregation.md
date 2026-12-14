@@ -24,7 +24,7 @@
 ```
 
 - `usage.interval_seconds` 范围 30 到 3600 秒。
-- 部署配置定义不可被运行时设置绕过的硬上限（修改后需重启）：`dashboard_aggregation`（含 `enabled`、`interval_seconds`、`lookback_seconds`、`backfill_enabled`、`backfill_max_days` 与 `retention`）和 `ops.enabled` / `ops.aggregation.enabled`。另外数据库开关 `ops_monitoring_enabled` 关闭也会阻止 Ops 聚合。
+- 部署硬上限（需重启）：`dashboard_aggregation`（`enabled`、`{interval,lookback}_seconds`、`backfill_{enabled,max_days}`、`retention`）与 `ops.{enabled,aggregation.enabled}`；`ops_monitoring_enabled` 关亦停 Ops 聚合。
 - 管理接口位于 `/api/v1/admin/settings`：
   - `GET /pre-aggregation`：返回规范化设置、部署能力及 `usage_status`、`ops_status`。
   - `PUT /pre-aggregation`：完整替换 Usage 与 Ops 运行时设置（不局部合并）。
@@ -58,7 +58,7 @@
 
 手工回填使用独立目标与游标，共用同一任务锁与预算。状态行按字段所有权隔离：手工请求只改目标与游标，实时任务只改水位与结果，后台推进/清除手工游标时做 CAS 校验，避免覆盖新提交的手工请求（聚合 SQL 执行期间不持行锁）。
 
-关键状态字段：`phase`（`disabled`/`idle`/`live`/`backfill`/`error`/`unavailable`）、`live_watermark`、`lag_seconds`、`coverage_start`、`source_oldest_at` 及 `last_*`。仅看 `phase=idle` 不能证明目标时间范围已完整覆盖。
+状态字段：`phase`（`disabled`/`idle`/`live`/`backfill`/`error`/`unavailable`）、`live_watermark`、`lag_seconds`、`coverage_start`、`source_oldest_at` 与 `last_*`；`phase=idle` 不代表目标范围已覆盖。
 
 ## 运维聚合
 
@@ -78,14 +78,15 @@
 1. `coverage_start` 之前的头部：读 `usage_logs`。
 2. 连续覆盖内的完整 UTC 日：读 `usage_analytics_daily`。
 3. 聚合区间两端不足一整天的部分：读 `usage_analytics_hourly`。
-4. 从 `floorUTC(min(end, live_watermark))`（即 `min(end, live_watermark).UTC().Truncate(time.Hour)`）到 `end` 的尾部：读 `usage_logs`。`end` 晚于水位时覆盖当前活跃小时或水位落后的未聚合窗口，`end` 不晚于水位时补齐历史查询末尾不足 1 小时的片段。
+4. `min(end, live_watermark)` 向下取整至 UTC 整点到 `end` 的尾部：读 `usage_logs`（`end` 晚于水位时覆盖当前活跃或未聚合窗口，不晚于水位时补齐末尾不足 1 小时片段）。
 
 具体场景与边界：
 
-- 时区与趋势重分桶：普通 Usage 趋势（含总览趋势、Top API Key 与 Top 用户趋势）合并 `usage_analytics_hourly` 与原始首尾后，按 `occurred_at` 转换到目标时区分组。团队报表（团队总览与成员按日序列）在区间内遇到半小时或 45 分钟等非整点 UTC 偏移时，因本地午夜会切开 UTC 小时桶，直接读 `usage_logs`。
-- 当日首桶与实时指标：当日首个完整 UTC 小时桶尚未被水位闭合时（含刚跨过该桶整点，但 `live_watermark` 已进入今日且落后 `end` 不超过 15 分钟的正常延迟窗口），用户仪表盘、批量 Key/用户今日费用与管理端分组今日费用按 `[todayStart, end)` 读 `usage_logs`，累计、昨日与 30 天总额继续走聚合表。水位尚未进入今日或落后超过 15 分钟时，这些入口整单回退原始查询。最近 5 分钟 RPM/TPM 始终读 `usage_logs`。
+- 时区与趋势重分桶：普通 Usage 趋势（总览、Top API Key、Top 用户）合并小时表与原始首尾后按 `occurred_at` 转目标时区分组。团队总览与成员按日序列遇到半小时或 45 分钟等非整点 UTC 偏移时，因本地午夜切开 UTC 小时桶，直接读 `usage_logs`。
+- 当日首桶与实时指标：当日首桶未闭合但 `live_watermark` 已入今日且落后 `end` 不超 15 分钟时，仪表盘、批量 Key/用户与分组今日费用按 `[todayStart, end)` 读 `usage_logs`，累计、昨日与 30 天总额仍走聚合表。
+- 水位落后回退与近实时窗口：`live_watermark` 尚未进入今日或落后超过 15 分钟时，上述今日费用入口整单回退原始表；最近 5 分钟 RPM/TPM 始终读 `usage_logs`。
 - 复用入口：团队总览/成员趋势、公开 `/usage` 累计与今日摘要、管理端分组费用汇总、管理员用户消费排行与 Top 趋势均复用组合源。用户排行按 `billing_user_id` 汇总（团队 Key 归付款主体 Team Owner，缺失回退 `user_id`）再关联 `users` 取最新用户名/邮箱，不把身份字段固化进聚合表。
-- 模型广场运行指标组合查询：按 `model_metrics_coverage_start` 与 `live_watermark` 读取 `usage_group_model_metrics_hourly`，并分别以独立 2 秒预算补查未覆盖首尾原始表。首段未覆盖跨度超过 24 小时时跳过原始头段扫描，等待后台回填补齐；首尾查询因本地 2 秒超时中止（含 `lib/pq` 返回的语句取消错误）且调用方未取消时，记录限频告警并降级返回已加载的聚合结果。
+- 模型广场运行指标：按 `model_metrics_coverage_start` 与 `live_watermark` 读 `usage_group_model_metrics_hourly`，并以独立 2 秒预算补查未覆盖首尾原始表（首段缺口超 24 小时跳过扫描待后台回填；本地 2 秒超时且调用方未取消时记录限频告警并降级返回已加载聚合结果）。
 - 直接走 raw（非故障）：聚合关闭、覆盖不足 1 完整小时、按提供商/request ID/非请求模型筛选、目标统计无聚合实现。聚合 SQL 报错时透明重试完整 raw 查询（同操作告警限每分钟 1 次），不混加部分聚合与 raw 结果。
 
 ### Ops 查询路由
@@ -114,4 +115,4 @@
 
 新增聚合维度必须同步更新表唯一键、小时/日 UPSERT、查询构造器、覆盖测试、清理/备份表组和迁移，避免静默回退 raw 或错误合并数据。
 
-相关文档：[可观测性与数据生命周期](observability_and_data_lifecycle.md)、[路由与结算](../domains/routing_and_billing.md)、[配置](../interfaces/configuration.md)、[部署与数据库迁移](deployment_and_migrations.md)、[运维目录](index.md)。
+相关文档：[可观测性](observability_and_data_lifecycle.md)、[路由结算](../domains/routing_and_billing.md)、[配置](../interfaces/configuration.md)、[迁移](deployment_and_migrations.md)、[目录](index.md)。

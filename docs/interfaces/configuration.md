@@ -21,10 +21,10 @@
 
 | 层 | 典型示例 | 来源 | 生效方式 |
 | --- | --- | --- | --- |
-| 进程基础设施配置 | server、database、Redis、日志、CORS、JWT、worker 与队列、连接池、硬性安全开关 | `config.Config`（默认值加版本化 YAML，环境变量须显式引用） | 启动时读取，修改需重启 |
+| 进程基础设施配置 | server、database、Redis、日志、CORS、JWT、worker 与队列、连接池、硬性安全开关 | 版本化 YAML（代码默认值 + 显式 `${VAR}` 环境引用） | 启动时读取，修改需重启 |
 | 引导和持久安全密钥 | 初始数据库与 Redis、初始管理员、JWT secret、安装锁 | setup 流程、`config.yaml`、`security_secrets` | 仅在首次安装或启动引导阶段 |
-| 数据库运行时设置 | 注册、OAuth、SMTP、面板限流、step-up、部分调度和超时参数、展示与功能开关 | `settings.Store` 加各模块运行时读取器 | 通过 getter、缓存快照或更新回调按实现热生效 |
-| 领域配置 | 用户、团队、API Key、分组、价格配置、提供商、套餐、支付实例 | 对应 Ent schema 与 service | 事务提交后使领域缓存失效 |
+| 数据库运行时设置 | 注册、OAuth、SMTP、面板限流、step-up、部分调度和超时参数、展示与功能开关 | `settings` 表与各领域运行时读取器 | 通过读取器、缓存快照或更新回调热生效 |
+| 领域配置 | 用户、团队、API Key、分组、价格配置、提供商、套餐、支付实例 | 领域专用数据表与服务 | 事务提交后使领域缓存失效 |
 | 前端构建和开发配置 | API base、WS base、dev proxy、dev port | Vite `VITE_*` | 构建或 dev server 启动时注入 |
 
 同一概念跨多层出现时须明确最终权威。例如进程配置 `server.client_ip.trust_forwarded_headers` 仅提供启动默认值，数据库设置可在运行时覆盖安全客户端 IP 策略，读取方使用运行时快照。相反，数据库地址与 Redis 连接池不支持后台热切换。
@@ -32,7 +32,7 @@
 <a id="configuration_sources"></a>
 ## 进程配置来源
 
-`config.load` 基于类型化默认结构体直接解码展开后的 YAML 语法树：配置文件值优先于代码默认值，环境变量只有通过 `${VAR}` 显式引用才参与常规加载，不按大写下划线名称隐式覆盖，映射类型字段保留键名原始大小写与字面量点号。
+配置加载器基于类型化默认结构直接解码展开后的 YAML 语法树：配置文件值优先于代码默认值，环境变量仅通过 `${VAR}` 显式引用参与常规加载，不按大写下划线名称隐式覆盖；映射类型字段保留键名原始大小写与字面量点号。
 
 配置文件查找顺序：
 
@@ -94,16 +94,18 @@ database:
 
 仍由环境变量提供的输入：
 
-- 启动前置路径：`CONFIG_FILE`、`DATA_DIR`。
-- 安装开关：`AUTO_SETUP`、`SKIP_SETUP`。
-- 首次自动安装（存储）：`DATABASE_HOST/PORT/USER/PASSWORD/DBNAME/SSLMODE`、`REDIS_HOST/PORT/USERNAME/PASSWORD/DB/ENABLE_TLS`。
-- 首次自动安装（服务与密钥）：`ADMIN_EMAIL`、`ADMIN_PASSWORD`、`SERVER_HOST`、`SERVER_PORT`、`SERVER_MODE`、`JWT_SECRET`、`JWT_EXPIRE_HOUR`、`TOTP_ENCRYPTION_KEY`、`TZ`、`SETUP_MIGRATION_TIMEOUT_SECONDS`（安装向导监听地址同样使用 `SERVER_HOST`、`SERVER_PORT`）。
-- 运行时标准输入：`HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`、`GIN_MODE`、`GOMEMLIMIT`、`SystemRoot`、`TZ`。
-- 配置文件显式引用的变量。应用时区以 `timezone` 为准，`TIMEZONE` 不再用于常规加载或安装。
+| 类别 | 环境变量与约束 |
+| --- | --- |
+| 启动前置路径 | `CONFIG_FILE`、`DATA_DIR` |
+| 安装开关 | `AUTO_SETUP`、`SKIP_SETUP` |
+| 首次自动安装（存储） | `DATABASE_HOST/PORT/USER/PASSWORD/DBNAME/SSLMODE`、`REDIS_HOST/PORT/USERNAME/PASSWORD/DB/ENABLE_TLS` |
+| 首次自动安装（服务与密钥） | `ADMIN_EMAIL`、`ADMIN_PASSWORD`、`SERVER_HOST`、`SERVER_PORT`、`SERVER_MODE`、`JWT_SECRET`、`JWT_EXPIRE_HOUR`、`TOTP_ENCRYPTION_KEY`、`TZ`、`SETUP_MIGRATION_TIMEOUT_SECONDS`（安装向导监听地址同样用 `SERVER_HOST`、`SERVER_PORT`） |
+| 运行时标准变量 | `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`、`GIN_MODE`、`GOMEMLIMIT`、`SystemRoot`、`TZ` |
+| 显式引用与时区边界 | 配置文件 `${VAR}` 引用的任意变量；应用时区以 `timezone` 为准，`TIMEZONE` 不参与常规加载或安装 |
 
 ### 网关、时区与流保活
 
-- 静态参数与策略边界：网关请求体上限、等待、切换上限和完成执行器参数在启动时加载。用户提示词替换由 `gateway/promptpolicy` 持有，错误规则由 `gateway/errorpolicy` 持有；错误规则写入、回源和发布在进程内有序协调，缓存一致性见[网关错误响应策略](gateway_error_policy.md#缓存一致性)。
+- 静态参数与策略边界：网关请求体上限、等待、切换上限和完成执行器参数在启动时加载。提示词替换与错误规则各自独立维护；错误规则的写入、回源和发布在进程内有序协调，缓存一致性见[网关错误响应策略](gateway_error_policy.md#缓存一致性)。
 - 时区：应用时区由 `timezone` 决定（默认 `Asia/Shanghai`），无效 IANA 名称导致启动失败。`TZ` 仅作为首次自动安装输入和标准运行时变量，v2 文件加载不隐式覆盖 `timezone`。
 - 文本 SSE 保活：
 
@@ -141,15 +143,18 @@ database:
 
 ### 模型目录与价格补充
 
-- 目录同步：`model_catalog.catalog_url` 默认 `https://models.dev/experimental/v2.0/api.json`，`model_catalog.check_interval_minutes` 默认 `10` 分钟，自动同步价格和模型属性。加载时自动将 models.dev 官方旧路径 `/catalog.json`、`/api.json` 映射至 v2 并保留原模型类型筛选；自定义镜像地址原样保留，须返回 v2 提供商目录。
+- 目录同步：`model_catalog.catalog_url` 默认 `https://models.dev/experimental/v2.0/api.json`，`model_catalog.check_interval_minutes` 默认 `10` 分钟，自动同步价格与模型属性。
+- 旧路径映射：models.dev 官方旧路径 `/catalog.json`、`/api.json` 加载时自动映射至 v2 并保留模型类型筛选；自定义镜像地址原样保留，须返回 v2 提供商目录。
 - v1 目录迁移：v1 升级自动将已知 Wei-Shaw、BerriAI 旧公共价格地址迁至 models.dev 并补上新下载域名，自定义地址不变；旧的相对资源路径和 `/app/resources/` 路径仅在原文件不存在时迁至同目录 `model_pricing_supplements.json`；旧目录缓存不再加载也不删除。
-- 补充文件：官方补充经 `go:embed` 编入二进制（同条目含价格字段和 `attributes`）；`model_catalog.supplement_file` 默认空，指定同格式自定义补充。
+- 补充文件：官方补充内嵌于二进制（同条目含价格字段与 `attributes`）；`model_catalog.supplement_file` 默认为空，用于指定同格式自定义补充。
 - 字段覆盖优先级：
   1. 目录已有字段（包含零价）最高。
   2. 自定义补充文件次之。
   3. 内嵌官方补充兜底，填补有明确来源的缺失模型价格、媒体单价、生图文本输出价和明确商业规则。媒体尺寸表等复合字段整块择源，不跨来源合并。
 - 校验与容错：补充文件须为 JSON 对象，顶层 `null`、非对象条目或非法价格字段会拒绝整次更新并保留已发布目录。自定义文件不存在时跳过该层；修改和删除在下一次周期检查或手动更新生效（含远程 304 或远程地址为空）。首次启动遇到损坏文件时仍发布带内嵌补充的离线目录并记录错误。
-- `_billing_defaults`：保留节点，支持 `web_search_price_per_call`、`search_price_per_1k`、`audio_realtime_price_per_min`、`audio_tts_price_per_million_chars`、`audio_stt_price_per_hour`、`deepseek_search_price_per_1k`、`deepseek_fetch_price_per_1k`、`deepseek_ocr_price_per_1k_pages`、`deepseek_tts_price_per_10k_chars`、`deepseek_asr_price_per_hour`。自定义按字段叠加到内嵌默认价上，管理员价格配置优先（`0` 表示免费），该节点不出现在模型、价格候选和属性列表中。
+- `_billing_defaults` 保留节点：按字段叠加到内嵌默认附加单价上，管理员价格配置优先（`0` 表示免费），不出现在模型、价格候选与属性列表中；支持以下 10 项字段：
+  - 搜索与语音：`web_search_price_per_call`、`search_price_per_1k`、`audio_realtime_price_per_min`、`audio_tts_price_per_million_chars`、`audio_stt_price_per_hour`。
+  - DeepSeek 工具：`deepseek_search_price_per_1k`、`deepseek_fetch_price_per_1k`、`deepseek_ocr_price_per_1k_pages`、`deepseek_tts_price_per_10k_chars`、`deepseek_asr_price_per_hour`。
 - 字段兼容：本地 JSON 使用 `provider` 并兼容读取 `litellm_provider`（并存时以 `provider` 为准，含空值与 `null`）；报价来源由 `source` 和 `price_sources` 区分。
 - 模型属性档案：`rules` JSONB 同时用于展示、客户端导出和请求参数处理，支持可选路线匹配条件，完整解析顺序见[模型属性配置](model_catalog_and_marketplace.md#model_attributes)。
 
@@ -187,7 +192,7 @@ database:
 
 ### 产品名称兼容
 
-- 默认标识：新安装默认使用 `tokenrouter` 作为数据库名、日志服务名、日志文件名和仪表盘缓存前缀。显式配置的数据库连接、日志路径和缓存前缀原样保留，升级不会重命名库或搬迁数据。依赖旧默认库名的部署升级前须设置 `DATABASE_DBNAME=sub2api`，Compose 部署还须保留原 `POSTGRES_USER` 和 `POSTGRES_DB`。
+- 默认标识：新安装默认用 `tokenrouter` 作数据库名、日志名与仪表盘缓存前缀；显式配置原样保留，升级不重命名库。依赖旧默认库名升级须设 `DATABASE_DBNAME=sub2api`（Compose 保留原 `POSTGRES_USER`、`POSTGRES_DB`）。
 - 迁移 283：仅当站点名称、站点标题、发件人名称和支付商品前缀去掉首尾空白后恰好等于旧产品名时，改为 TokenRouter。自定义值、历史订单、邮件记录和已绑定 TOTP 密钥保持不变；新绑定 TOTP 显示 TokenRouter，旧绑定继续用原密钥验证。
 
 <a id="site_link_addresses"></a>
@@ -223,7 +228,7 @@ MCP OAuth 公开地址沿用 `frontend_url`（数据库非空优先，其次 `si
 
 ## 首次初始化
 
-setup 使用与主服务一致的配置文件查找规则（含 `CONFIG_FILE` 和 `/etc/tokenrouter`）。新文件写往 `CONFIG_FILE` 或数据目录 `config.yaml`，安装锁 `.installed` 位于数据目录。配置文件或安装锁只要存在其一即关闭初始化入口（`SKIP_SETUP` 为部署者手动跳过开关），确保删除单个文件无法远程强制重装。
+setup 与主服务共用配置文件查找规则（含 `CONFIG_FILE` 与 `/etc/tokenrouter`）。新文件写往 `CONFIG_FILE` 或数据目录 `config.yaml`，安装锁 `.installed` 位于数据目录；两者任一存在即关闭初始化入口（`SKIP_SETUP` 可手动跳过），删单文件无法远程触发重装。
 
 交互式或 `AUTO_SETUP` 流程依次执行：
 
@@ -234,8 +239,8 @@ setup 使用与主服务一致的配置文件查找规则（含 `CONFIG_FILE` �
 
 凭据写入与 JWT 密钥引导：
 
-- 安装凭据格式：`AUTO_SETUP` 使用的 `DATABASE_*`、`REDIS_*`、`ADMIN_*`、`SERVER_*`、`JWT_*` 和 `TZ` 仅用于生成初始文件，非空数据库密码、Redis 密码、JWT 和加密密钥写为环境引用，未提供的 JWT 或加密密钥随机生成并持久化。HTTP 和 CLI 安装将输入存为字面量并生成稳定加密密钥。
-- JWT secret 持久化：主服务通过 `LoadForBootstrap` 仅在引导阶段允许 `auth.jwt.secret` 暂空，引导时从 `security_secrets` 读取已有密钥或原子生成新密钥，再执行完整配置校验。配置文件值与库内持久化密钥不一致时以数据库为准，避免重启或升级导致既有会话失效。
+- 安装凭据格式：`AUTO_SETUP` 的 `DATABASE_*`、`REDIS_*`、`ADMIN_*`、`SERVER_*`、`JWT_*`、`TZ` 仅用于生成初始文件；非空密码与密钥写为环境引用，缺失密钥随机生成并持久化。HTTP/CLI 安装保存字面量并生成稳定加密密钥。
+- JWT secret 持久化：主服务仅在引导阶段允许 `auth.jwt.secret` 暂空，从 `security_secrets` 读取已有密钥或原子生成新密钥后再执行完整校验。文件值与数据库持久化密钥不一致时以数据库为准，避免重启或升级导致既有会话失效。
 
 <a id="runtime_settings"></a>
 ## 数据库运行时设置
@@ -254,31 +259,32 @@ setup 使用与主服务一致的配置文件查找规则（含 `CONFIG_FILE` �
 
 - 原子保存：`PUT /api/v1/admin/settings` 先进入实例内更新保护，再校验整理系统设置、认证默认值和支付设置并执行单次原子批量写入。提交前失败不发布任何状态或通知。
 - 提交后应用失败：若必要运行时应用失败，返回 `SETTINGS_APPLY_FAILED` 且 metadata 标明 `persisted=true` 与失败模块，不假回滚也不自动重写重试。
-- 专用入口与通知：专用设置按"校验 -> 批量原子写入 -> 刷新缓存 -> 调用 `Store.NotifyUpdated`"执行。单实例内同步通知订阅者，注销函数幂等（阻止未领取回调，已领取可完成一次）。
+- 专用入口与通知：专用设置按"校验 -> 批量原子写入 -> 刷新缓存 -> 触发更新通知"执行。单实例内同步通知订阅者，注销操作幂等（阻止未领取回调，已领取可完成一次）。
 - 版本与公开读取：版本字段按应用版本赋值且 JSON 可省略；运营内容维护持久化 `revision`，事务内冲突返回 409（综合设置读取保存原始快照供各模块校验）。公开 API、HTML 注入和 CSP 一次批量查询，OAuth secret 不进入前端。
-- 部分更新：`UpdatePaymentConfig` 区分"省略（保留原值）"与"显式清空（空切片、空 map、空串或 `false`）"，分阶段写入时后阶段缺省值不覆盖前阶段已持久化配置。
+- 部分更新：支付配置部分更新区分"省略（保留原值）"与"显式清空（空切片、空 map、空串或 `false`）"，分阶段写入时后阶段缺省值不覆盖前阶段已持久化配置。
 - 敏感字段与容错：敏感字段在管理页返回掩码或空串，提交省略或空白保留原值。写库失败保持内存快照不变；写库成功但通知失败记录可观测错误，靠 TTL 或重载恢复。验证码设置一次批量读取，保证同请求一致。
 
 <a id="bstats_reporting"></a>
 ### bStats 安装统计
 
-- 开关与热生效：位于"系统设置 -> 功能开关"bStats 卡片，由综合设置 GET/PUT 读写，省略保留原值，保存后热生效。`bstats_enabled` 默认开启，`bstats_log_errors`、`bstats_log_sent_data`、`bstats_log_response_status_text` 默认关闭。
+- 开关与热生效：由综合设置 GET/PUT 读写，省略保留原值，保存后热生效。`bstats_enabled` 默认开启，`bstats_log_errors`、`bstats_log_sent_data`、`bstats_log_response_status_text` 默认关闭。
 - 启停行为：关闭时取消并等待在途上报，重开后重新执行首次随机延迟；仅改日志选项不重置调度，关闭统计也不清空日志选项。
-- 标识与预算：使用 bStats `server-implementation` 平台，项目 ID 固定为 `35120`。`bstats_server_uuid` 在首次启用时生成随机 UUIDv4 并持久化（不经管理或公开接口暴露，重启升级复用，随备份恢复）。读写或校验失败时暂停统计，不阻塞启动，启动与首次初始化各自最多等待 5 秒（调用方更短截止时间优先）。
-- 上报范围：仅含随机实例标识、操作系统及版本、CPU 架构与核数、TokenRouter 与 Go 版本（`tokenrouter_version`、`go_version` 两个 Simple pie 图表）及协议元数据，国家分布由 bStats 按连接来源推导。账户、API Key、域名、提示词、请求记录、用量和支付数据均不上报；开启报文日志会把含 UUID 的完整报文写入服务端日志。
-- 调度时序：参考官方 [MetricsBase v3.2.1](https://github.com/Bastian/bstats-metrics/blob/v3.2.1/base/src/main/java/org/bstats/MetricsBase.java)（含同版本 `MetricsConfig`、`SimplePie`，MIT 许可见 `backend/internal/bstats/LICENSE`）。首次延迟 `[3,6)` 分钟，第二次再延迟 `[0,30)` 分钟，此后每 30 分钟执行。
-- 传输约束：HTTP 请求超时 10 秒，失败不即时重试，无手动触发或自定义频率；实现带 Go context 取消、有界响应读取和禁止重定向。
+- 标识与预算：使用 bStats `server-implementation` 平台（项目 ID `35120`）。首次启用生成随机 UUIDv4 `bstats_server_uuid` 并持久化（不对外暴露，随备份恢复）；失败暂停统计且不阻塞启动，启动与初始化各限时 5 秒。
+- 上报范围：仅含随机 UUID、OS 版本、CPU 架构与核数、`tokenrouter_version`、`go_version`（两个 Simple pie 图表）及协议元数据，国家由 bStats 按连接来源推导。账户、Key、域名、提示词、用量与支付均不上报；开报文日志会将含 UUID 报文写入服务端日志。
+- 协议参考：遵循官方 [MetricsBase v3.2.1](https://github.com/Bastian/bstats-metrics/blob/v3.2.1/base/src/main/java/org/bstats/MetricsBase.java)（MIT 见 `backend/internal/bstats/LICENSE`）。
+- 调度与传输：首次延迟 `[3,6)` 分钟，第二次再延迟 `[0,30)` 分钟，此后每 30 分钟执行；HTTP 超时 10 秒、禁止重定向、有界读体、支持取消，失败不即时重试，无手动触发。
 
 ### 用户可见文案
 
-站点文案使用 `site_texts`，其他独立运营文案通过 `localized_settings` 提交，详见[用户侧国际化](user_localization.md#content_owners)。`default_locale` 初始为 `en`；管理接口拒绝站点名称、标题和副标题的 `_zh`、`_en` 写入，返回 `REMOVED_SETTING_FIELD`。
+站点文案用 `site_texts`，独立运营文案用 `localized_settings`，见[用户侧国际化](user_localization.md#content_owners)。`default_locale` 初始 `en`；站点名、标题和副标题拒绝 `_zh`、`_en` 写入，返回 `REMOVED_SETTING_FIELD`。
 
 ### 社交分享
 
 - 文案与回退：分享标题和简介通过 `site_texts.site_share_title`、`site_texts.site_share_description` 维护（沿用译文核对和版本冲突规则）。标题留空依次回退首页标题、站点名称，简介留空回退副标题。
 - 封面上传：`site_share_image` 接受 data URL，支持 PNG、JPEG、WebP，上限 2 MiB、每边上限 4096 像素；选图仅改草稿，保存设置才发布。
 - 存储与脱敏：校验后与派生只读 `site_share_image_meta` 同事务保存；省略保留现值，空字符串移除。封面随数据库备份恢复，无需独立文件目录；公开设置与 HTML 仅含文案、图片地址、格式和尺寸，不含 Base64。图片接口见 [HTTP 接口](http_api.md#social_share_image)。
-- HTML 元标签：内嵌前端在原始 HTML 输出 Twitter Card（有封面用 `summary_large_image`，否则 `summary`）与 Open Graph 标签，按语言缓存并在响应时补齐绝对地址和含地址差异的 ETag，保存后失效缓存。地址优先取数据库 `frontend_url`，其次 `site.frontend_url`，均空时取请求来源（仅显式可信代理可经转发头改来源）。
+- HTML 元标签：内嵌前端输出 Twitter Card（有封面用 `summary_large_image`，否则 `summary`）与 Open Graph 标签，按语言缓存并在响应时补齐绝对地址与含地址差异的 ETag，保存后失效缓存。
+- 地址解析顺序：优先取数据库 `frontend_url`，其次 `site.frontend_url`，均空时取请求来源（仅显式可信代理可经转发头改写来源）。
 - 开发与托管：Vite 开发服务器同样注入（未配前端地址时用本地开发端口）；独立静态托管须由服务端完成相同注入，前端 JS 补写无法替代。社交平台缓存旧预览不随保存立即刷新。
 
 ### 注册、邮箱和登录
@@ -298,8 +304,8 @@ Turnstile、腾讯天御和阿里云验证码 2.0 三者互斥，同时只能启
 - 脱敏与审计：公开设置只返回启用状态、站点和渲染所需非敏感参数；管理响应对 secret 只返回"已配置"标记，提交空白保留原值；审计只记写入行为，不记密钥内容。
 - CSP 自动补全：默认 CSP 与运行时对自定义旧策略的增强共同维护以下来源：
   - 腾讯与阿里云 Web SDK 所需脚本、连接、iframe、worker 和样式来源（阿里云静态资源允许 `https://*.alicdn.com`）。
-  - Google GIS：`script-src` 仅加 `https://accounts.google.com/gsi/client`，`frame-src` 和 `connect-src` 加 `https://accounts.google.com/gsi/`，`style-src` 加 `https://accounts.google.com/gsi/style`。
-  - tf CLI 网页导入：`connect-src` 仅放行 `http://127.0.0.1:43110` 到 `43119` 这十个精确 Origin，禁止扩大为端口通配符或局域网；默认策略、旧策略增强和 `deploy/config.example.yaml` 须同步更新，详见 [tf CLI 网页导入](tf_cli_web_import.md)。
+  - Google GIS（`https://accounts.google.com/gsi/`）：`script-src` 仅放行 `.../client`，`style-src` 放行 `.../style`，`frame-src` 与 `connect-src` 放行该根路径。
+  - tf CLI 网页导入：`connect-src` 仅放行 `http://127.0.0.1:43110`..`43119` 十个精确 Origin，禁止端口通配符或局域网；默认策略、旧策略增强与 `deploy/config.example.yaml` 须同步，见 [tf CLI 网页导入](tf_cli_web_import.md)。
 
 <a id="notification_delivery"></a>
 ### 通知与 SMTP
@@ -315,30 +321,29 @@ Turnstile、腾讯天御和阿里云验证码 2.0 三者互斥，同时只能启
 <a id="search_configuration"></a>
 ### 搜索配置发布
 
-`search.ConfigService` 持有唯一配置缓存、singleflight 和当前 Manager 注册表（编排与额度规则见[搜索编排](../domains/search_orchestration.md)）。
+联网搜索配置服务持有唯一配置缓存、singleflight 和当前搜索管理器注册表（编排与额度规则见[搜索编排](../domains/search_orchestration.md)）。
 
-- 发布一致性：保存成功推进进程内发布代次（不落库、不写 Redis），阻止较早开始的回源或 Manager 构建覆盖新配置。保存、读取、展示和 provider 配置均深拷贝可变指针和 slice，隔离调用方修改。
-- 密钥与代理：空 `api_key` 保留已存密钥；专用管理 GET/PUT 返回含 `api_key` 的配置与用量，`SanitizeWebSearchConfig` 生成去密钥副本。管理测试不扣额度；代理无法解析时跳过该供应商，不回退直连；提供商代理优先于搜索供应商代理。配置变更只影响 Brave 和 Tavily，不影响 Grok 和 AlphaSearch 原生搜索。
+- 发布一致性：保存成功推进进程内发布代次（不落库、不写 Redis），阻止较早开始的回源或注册表构建覆盖新配置。保存、读取、展示和 provider 配置均深拷贝可变指针和 slice，隔离调用方修改。
+- 密钥与代理：空 `api_key` 保留原值；专用管理 GET/PUT 返回含 `api_key` 的配置与用量，其余路径使用脱敏副本。管理测试不扣额度；代理不可解析时跳过该商（不回退直连），提供商代理优先于搜索供应商代理；配置仅作用于 Brave 与 Tavily，不影响 Grok 与 AlphaSearch。
 
 ### 首页、创作台和用量排行
 
-- `home_featured_models`：首页"已支持的 AI 模型"精选模型 ID 列表（JSON 数组，最多 12 项，按顺序展示），候选来自公开模型广场分组。经公开设置和 SSR 下发，为空或全解析失败时回退按服务商类别聚合的默认卡片。热更新、无需迁移（缺键视为空列表），更新省略保留原值，写入前去空白、去重并拒绝超长列表。
-- `creative_model_settings` 格式：创作台全局生图模型白名单 JSON 数组（`{group_id, model, operations}`），允许 `generate`、`edit`、`inpaint`（OpenAI 三项，Gemini 和 Grok 仅 `generate`、`edit`），默认 `[]`，无需迁移。
-- `creative_model_settings` 校验：PUT 省略保留旧值，传 `[]` 清空；校验正整数 `group_id`、非空 `model`、至少一项能力及 `(group_id, model)` 唯一，按当前可调度候选裁剪不支持操作（无剩余能力则删条目，无法解析的历史配置暂留）。损坏 JSON 或读失败按 `[]` 处理并记日志；无外键，失效分组或提供商恢复后重新生效。
-- 用量排行键与归属：由 `usage_ranking_enabled`、`usage_ranking_sort_by`、`usage_ranking_show_total_tokens`、`usage_ranking_show_requests`、`usage_ranking_show_actual_cost` 和 `usage_ranking_limit` 控制（存 `settings` 表，每次查询前批量读取，无需迁移重启）。排行 `user_id` 为付款主体（团队 Key 按 `billing_user_id` 归属 Team Owner，用量明细 `user_id` 仍为实际成员）。
-- 用量排行默认与约束：缺键默认开启、按 `total_tokens` 排序、三项全显、上限 `20`。排序键限 `total_tokens`、`requests`、`actual_cost`，且排序指标必须开启展示。
-- 用量排行裁剪与入榜：关闭总开关后隐藏用户入口且 `GET /api/v1/usage/ranking` 查询前返回 `403`（管理员消费排行不受影响）。关闭某显示字段时服务端直接省略对应行字段与总计（关 Token 时一并省略输入、输出和缓存明细）。明细与预聚合查询均按排序指标大于零入榜，其余指标与付款主体 ID 作稳定并列序。
+| 设置键 | 默认值与更新语义 | 校验与运行行为 |
+| --- | --- | --- |
+| `home_featured_models` | 默认 `[]`（热更新、无需迁移，省略保留） | 首页精选模型 ID 有序 JSON 数组（最多 12 项，来自公开市场分组），写入去空白、去重并拒绝超长；为空或全解析失败回退按服务商类别聚合卡片 |
+| `creative_model_settings` | 默认 `[]`（省略保留、`[]` 清空，损坏 JSON 按 `[]`） | 创作台白名单 `{group_id, model, operations}`（允许 `generate`/`edit`/`inpaint`，Gemini/Grok 无 `inpaint`）；校验 `(group_id, model)` 唯一并按可调度候选裁剪操作（无剩余删条目，历史不可解析项暂留，无外键） |
+| `usage_ranking_enabled`、`usage_ranking_sort_by`、`usage_ranking_show_total_tokens`、`usage_ranking_show_requests`、`usage_ranking_show_actual_cost`、`usage_ranking_limit` | 缺键默认开启、按 `total_tokens` 排序、三项全显、上限 `20`（每次查询前批量读取） | `user_id` 按付款主体（团队 Key 归 Team Owner，明细仍为成员）；排序限 `total_tokens`/`requests`/`actual_cost` 且须开启展示。关闭总开关时 `GET /api/v1/usage/ranking` 返回 `403`；关闭指标时省略对应列与总计（关 Token 一并省输入/输出/缓存），按排序指标 `> 0` 入榜 |
 
 ### 高级调度参数
 
 高级调度配置分三层，优先级固定为 `group_override > global_runtime > process_default`：
 
 1. 领域分组配置：分组的 `scheduler_type` 明确选 `basic` 或 `advanced`；另可配稀疏对象 `advanced_scheduler_overrides`（仅在 `scheduler_type=advanced` 生效）。
-2. 数据库全局运行时参数（"网关设置 - 通用设置"）：由 `scheduler.SettingsRuntime` 以 5 秒 TTL 和 singleflight 读取，返回独立 map，批量读取失败降级逐键读取。数值留空继承进程默认值；无 `advanced_scheduler_enabled` 全局开关，缺参不改变分组模式。包含以下键：
+2. 数据库全局运行时参数：以 5 秒 TTL 与 singleflight 读取并返回独立副本，批量读取失败时降级逐键读取。数值留空继承进程默认值；无 `advanced_scheduler_enabled` 全局开关，缺参不改分组模式：
    - `advanced_scheduler_priority_mode`：优先级策略默认值，可选 `tiered_spillover` 或 `weighted`，留空继承 `tiered_spillover`，其它值保存时返回 `400`。
    - `advanced_scheduler_sticky_weighted_enabled`、`advanced_scheduler_subscription_priority_enabled`、`advanced_scheduler_lb_top_k`。
    - `advanced_scheduler_weight_*`、`advanced_scheduler_ewma_*_alpha`、`advanced_scheduler_sticky_escape_*`（含开关和阈值，支持热更新）。
-3. 进程配置默认值（`scheduling.advanced`）：含 `lb_top_k`、`score_weights`、`ewma_error_rate_alpha`、`ewma_ttft_alpha` 和粘性逃逸阈值。要求 `0 < alpha <= 1`，TTFT 阈值为正数，错误率阈值在 `0` 到 `1` 之间（`0` 表示任何正错误率均触发逃逸）。
+3. 进程配置默认值（`scheduling.advanced`）：含 `lb_top_k`、`score_weights`、`ewma_error_rate_alpha`、`ewma_ttft_alpha` 与粘性逃逸阈值；要求 `0 < alpha <= 1`、TTFT 阈值 `> 0`、错误率阈值 `[0, 1]`（`0` 表任意正错误率触发逃逸）。
 
 分组稀疏覆盖（`advanced_scheduler_overrides`）与诊断规则：
 
@@ -348,20 +353,23 @@ Turnstile、腾讯天御和阿里云验证码 2.0 三者互斥，同时只能启
 
 ### Responses 长连接参数
 
-"网关设置 -> OpenAI -> 长连接与连接池"支持在线调整连接数、超时、消息大小和会话记录期限。数据库 `responses_ws` 保存覆盖对象，未覆盖字段回退进程配置 `gateway.openai.responses_ws`，来源和热更新时机见 [Responses 长连接与在线参数](openai_upstream.md#responses_ws_runtime)。
+数据库 `responses_ws` 保存连接数、超时、消息大小与会话记录期限的在线覆盖对象，未覆盖字段回退进程配置 `gateway.openai.responses_ws`，来源和热更新时机见 [Responses 长连接与在线参数](openai_upstream.md#responses_ws_runtime)。
 
 客户端 WS 准入由分组协议统一控制，连接池自身的预热与逐轮恢复继续按在线参数执行。
 
 ### 对话费用保护参数
 
-"网关设置 -> 通用 -> 对话费用保护"通过 `settings` 表提供四个全局运行时键：`chat_cost_guard_enabled`、`chat_cost_guard_max_request_cost`、`chat_cost_guard_overdraft_tolerance` 与 `chat_cost_guard_estimate_multiplier`。由 `billing.CostGuardSettingsRuntime` 以 60 秒 TTL、5 秒错误缓存 TTL 和 singleflight 读取，保存成功后按代次发布到进程缓存；无需数据库迁移，更新省略保留原值。默认值、估算与预占规则见[对话费用保护与并发软预占](../domains/routing_and_billing.md#chat_cost_guard)。
+- 配置键：`settings` 表提供 `chat_cost_guard_enabled`、`chat_cost_guard_max_request_cost`、`chat_cost_guard_overdraft_tolerance`、`chat_cost_guard_estimate_multiplier`（无需迁移，省略保留原值）。
+- 缓存与计费规则：进程缓存以 60 秒 TTL、5 秒错误 TTL 与 singleflight 读取，保存成功后按代次发布；默认值、估算与预占规则见[对话费用保护与并发软预占](../domains/routing_and_billing.md#chat_cost_guard)。
 
 ### 平台相关设置
 
-- Grok 运行时设置：`grok_default_text_model` 仅用于允许省略模型的请求，不改写已有模型名；`grok_default_base_url_mode`（可选 CLI 代理、公共 API、`us-east-1`、`us-west-2`、`eu-west-1`）仅在提供商未配手动端点时生效，支持热更新，手动 URL 优先，媒体和 Voice 使用各自官方端点。
-- Grok 密码登录开关：`provider.grok.password_auth_enabled` 为重启生效的进程配置，默认关闭，控制邮箱密码转 SSO 或 OAuth 的敏感入口。
-- Grok 免费额度软门禁：`scheduling.grok_free_quota`（重启生效、启动校验）含 `free_quota_soft_gate_enabled`、`free_quota_token_limit`、`free_quota_soft_gate_percent`、`free_quota_window_hours` 和 `free_quota_stats_cache_seconds`。统计缓存未命中或查询故障按 fail-open 处理，OAuth state 一次性消费、凭据持久化和 URL 信任检查照常执行。
-- `provider_scheduling_thresholds`：整体替换的 JSON map，允许 OpenAI、Anthropic、Grok、Kimi 和 Zhipu 的 `1` 到 `100` 整数（`100` 关闭该平台自动停调，提供商可在自身凭据覆盖）。管理设置部分更新省略该字段时保留数据库值和进程缓存，前端初始默认值不当作更新提交。
+| 配置键 | 层级与生效方式 | 行为与约束 |
+| --- | --- | --- |
+| `grok_default_text_model`、`grok_default_base_url_mode` | 数据库运行时（热更新） | 默认模型仅用于允许省略模型的请求；端点模式（CLI 代理、公共 API、`us-east-1`、`us-west-2`、`eu-west-1`）仅在未配手动 URL 时生效，媒体与 Voice 用各自官方端点 |
+| `provider.grok.password_auth_enabled` | 进程配置（重启生效） | 默认 `false`，控制邮箱密码转 SSO 或 OAuth 的敏感入口 |
+| `scheduling.grok_free_quota` | 进程配置（重启生效、启动校验） | 含 `free_quota_soft_gate_enabled`、`free_quota_token_limit`、`free_quota_soft_gate_percent`、`free_quota_window_hours`、`free_quota_stats_cache_seconds`；统计未命中或查询故障 fail-open，OAuth state 单次消费与 URL 信任检查照常执行 |
+| `provider_scheduling_thresholds` | 数据库运行时（整体替换 JSON map） | 允许 OpenAI、Anthropic、Grok、Kimi、Zhipu 的 `1`..`100` 整数（`100` 关闭平台自动停调，提供商凭据可覆盖）；部分更新省略时保留数据库值与进程缓存 |
 
 ## 领域配置
 
@@ -393,8 +401,8 @@ Vite 在构建和 dev server 启动时读取：
 ## 新增配置检查清单
 
 1. 确定唯一权威层级：进程配置、bootstrap、数据库运行时设置、领域实体或前端构建变量。
-2. 进程字段须补齐 `yaml` 结构体标签、代码默认值、规范化、未知键检查覆盖、`Validate` 和部署样例。
-3. 明确 YAML 点分键、单位和默认值；改名、移动、删除或变更语义时递增 `CurrentConfigVersion` 并补充升级步骤、对照表与迁移测试（新增带默认值的键无需递增版本）。
+2. 进程字段须补齐 `yaml` 标签、代码默认值、规范化、未知键检查、启动校验和部署样例。
+3. 明确 YAML 点分键、单位和默认值；改名、移动、删除或变更语义时递增 `config_version` 并补充升级步骤、对照表与迁移测试（新增带默认值的键无需递增版本）。
 4. 写明是否热生效、运行时快照更新时机、缓存失效方式及故障策略（fail-open 或 fail-close）。
 5. 敏感字段须实现只写、掩码和日志脱敏，禁止进入 `VITE_*` 或普通设置响应。
 6. 同步更新升级、显式引用、未知键、校验、setup 往返、设置读取器、HTTP 及部署冒烟测试。

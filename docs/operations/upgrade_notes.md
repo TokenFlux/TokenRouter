@@ -1,6 +1,6 @@
 # 版本升级说明
 
-本文记录跨版本升级中需要特别注意的停机窗口、配置迁移、验证项与回退限制。迁移执行机制和通用兼容规则见[部署与数据库迁移](deployment_and_migrations.md)；当前生效的认证缓存版本与调度缓存命名空间以[提供商调度与缓存一致性](../architecture/provider_scheduling_and_cache.md)为准，本文历史条目中提到的缓存版本仅代表当时迁移的值。
+本文记录跨版本升级的停机窗口、配置迁移、验证项与回退限制。迁移执行与兼容规则见[部署与数据库迁移](deployment_and_migrations.md)；现行缓存命名空间以[提供商调度与缓存一致性](../architecture/provider_scheduling_and_cache.md)为准（历史条目中的版本号仅指当时迁移值）。
 
 ## 章节导航
 
@@ -21,7 +21,7 @@
 ### 迁移 341 OpenAI 持续推理权限
 
 1. `341_group_openai_persistent.sql` 为存量和新建分组默认允许持续推理。限制高成本请求的分组应在恢复流量前复核独立开关，固定推理上限不限制此模式。
-2. 升级后核对[认证缓存重建](../architecture/provider_scheduling_and_cache.md#scheduler_snapshot_consistency)、模型目录及[原生 Responses 路线](../interfaces/openai_upstream.md#responses_native_features)。使用外部音视频文件 ID 或后台任务的客户端需改用支持的输入方式。
+2. 核对[认证缓存](../architecture/provider_scheduling_and_cache.md#scheduler_snapshot_consistency)、目录与[原生 Responses](../interfaces/openai_upstream.md#responses_native_features)；音视频文件 ID 或后台任务改用支持输入。
 3. 回退旧程序无需删除新增列。旧程序无法执行持续推理禁用策略，应先限制受影响的流量。
 
 ### 迁移 340 创作台生图预估与用量来源
@@ -40,62 +40,64 @@
 <a id="remove_batch_image_support"></a>
 ### 迁移 338：批量图片协议与子系统下线
 
-- 变更要点：
-  - `338_remove_batch_image_support.sql` 从 `groups.allowed_protocols` 与 `groups.protocol_fallbacks` 剥离 `image_batches`、按剩余图片协议重算 `groups.allow_image_generation` 并写入 `scheduler_outbox` 的 `group_changed` 事件，从 `providers.credentials->'upstream_protocols'` 剥离 `gemini_batch_generate_content` 与 `vertex_batch_prediction` 并写入 `scheduler_outbox` 的 `provider_changed` 事件，删除 `batch_image_events`、`batch_image_items`、`batch_image_jobs` 三张表，以及 `groups.allow_batch_image_generation`、`pricing_configs.batch_image_discount_multiplier`、`pricing_configs.batch_image_hold_multiplier` 三列。历史 `usage_logs` 记录保持原样。
-  - `/v1/images/batches` 及其全部子路径（含无 `/v1` 前缀别名）返回 `404`；统一协议目录缩减至 27 项（26 个客户端入口与 1 个上游专用项 `qoder_chat`）。分组与价格配置管理接口、MCP 操作及计费设置面板同步移除批量图片相关字段，提供商 `tokenrouter-data` v2 归档导入自动剥离升级前导出的 Gemini/Vertex 批处理协议项，API Key 认证缓存快照版本同步递增以触发自动回源重建（当前版本以[提供商调度与缓存一致性](../architecture/provider_scheduling_and_cache.md#认证快照)为准）。
-  - 启动配置兼容：v1 配置升级时丢弃 `batch_image.*` 旧键；v2 配置文件若仍保留顶层 `batch_image` 段，进程加载时在内存裁剪并输出启动告警，不修改磁盘文件；`BATCH_IMAGE_*` 环境变量按已退役变量告警（见[已退役和改名的键](../interfaces/configuration.md#retired_and_renamed_keys)）。
-- 升级与回退：停机迁移前确认旧实例无在途批量图片作业并备份 PostgreSQL；迁移不触碰外部 GCS 存储桶与 Redis `batch_image:queue:*` 旧键，存量 GCS 作业对象与配置中的 `batch_image:` 块可在升级后按需清理。由于任务表与列已删除，回退旧版本须按通用规则停止新进程并恢复升级前数据库备份。
+- 分组与协议剥离：`338_remove_batch_image_support.sql` 从分组协议与回退剥离 `image_batches`、重算 `allow_image_generation` 并写 `group_changed` outbox。
+- 提供商与表列删除：剥离提供商 `gemini_batch_generate_content`、`vertex_batch_prediction`（写 `provider_changed` outbox），删除 `batch_image_{events,items,jobs}` 表及分组/价卡三列；`usage_logs` 不变。
+- 路由与管理面：`/v1/images/batches`（含无 `/v1` 别名）返回 `404`，协议目录缩至 27 项（26 客户端 + `qoder_chat`），管理 API/MCP/计费面板移除对应项。
+- 导入与缓存：`tokenrouter-data` v2 导入剥离旧批处理协议，认证缓存升版重建（见[认证快照](../architecture/provider_scheduling_and_cache.md#认证快照)）。
+- 配置兼容：v1 升级丢弃 `batch_image.*`；v2 残留顶层 `batch_image` 段在内存裁剪并告警（不改磁盘）；`BATCH_IMAGE_*` 按退役变量告警（见[已退役和改名的键](../interfaces/configuration.md#retired_and_renamed_keys)）。
+- 升级与回退：停机前排空在途批量图片作业并备份 PG；外部 GCS 桶、Redis `batch_image:queue:*` 与配置 `batch_image:` 块可按需清理。回退旧版本须停新进程并恢复升级前数据库备份。
 
 ### 迁移 333：分组级 Anthropic 提示词缓存策略并移除全局与提供商 TTL 覆写
 
-- 变更要点：
-  - `333_group_anthropic_cache_policy.sql` 为 `groups` 新增 `anthropic_cache_breakpoint_policy`（`VARCHAR(24) NOT NULL DEFAULT 'passthrough'`，允许 `passthrough` / `converted_only` / `inject_if_missing` / `rewrite`）、`anthropic_cache_breakpoint_mode`（`VARCHAR(16) NOT NULL DEFAULT 'explicit'`，允许 `explicit` / `top_level`）与 `anthropic_cache_ttl_policy`（`VARCHAR(20) NOT NULL DEFAULT 'follow_request'`，允许 `follow_request` / `5m` / `1h`），并删除系统设置表中的 `enable_anthropic_cache_ttl_1h_injection`、`rewrite_message_cache_control`，同时清理 `providers.extra` 中的 `cache_ttl_override_enabled` 与 `cache_ttl_override_target`。
-  - 网关移除响应侧与完成器侧的 5m/1h 计费分档覆写，新请求按上游实际返回的 5m/1h 缓存写入桶结算。`usage_logs.cache_ttl_overridden` 列保留用于只读展示历史记录，新请求固定为 `false`。
-  - API Key 认证缓存快照版本提升至 `51`，升级后旧快照自动回源重建。
-- 升级与回退：原有全局 `enable_anthropic_cache_ttl_1h_injection`、`rewrite_message_cache_control` 与提供商 `cache_ttl_override_*` 不会自动折算为分组策略。升级后所有分组默认 `passthrough` / `explicit` / `follow_request`，需按需在「分组编辑 -> 请求策略 -> Anthropic 特性策略」中配置（例如为 OpenAI Responses/Chat 转 Claude 启用 `converted_only`）。如需对强制 1h 写入按 5m 费率计费，请为对应分组关联的共享价格配置显式设置 `cache_write_1h_price`。若需撤销表结构或恢复已清理的旧配置键，按通用规则停止新版本并恢复升级前数据库备份。
+- 分组断点策略：`333_group_anthropic_cache_policy.sql` 为 `groups` 新增 `anthropic_cache_breakpoint_policy`（默认 `'passthrough'`，含 `converted_only`/`inject_if_missing`/`rewrite`）与 `anthropic_cache_breakpoint_mode`（`'explicit'`/`'top_level'`）。
+- TTL 列与旧项清理：新增 `groups.anthropic_cache_ttl_policy`（默认 `'follow_request'`，含 `'5m'`/`'1h'`），删除系统设置 `enable_anthropic_cache_ttl_1h_injection`、`rewrite_message_cache_control` 及 `providers.extra.cache_ttl_override_{enabled,target}`。
+- 结算与缓存：移除 5m/1h 计费覆写改按上游实返桶结算（`usage_logs.cache_ttl_overridden` 保留历史只读，新请求为 `false`）；认证缓存升至 `51`。
+- 升级与回退：旧全局/提供商覆写不自动迁移，升级后按需配置分组策略（如 OpenAI 转 Claude 设 `converted_only`；强制 1h 按 5m 计费需显式设 `cache_write_1h_price`）。撤销表结构或恢复旧键须恢复升级前数据库备份。
 
 ### 迁移 330 与 331：价格配置 Ultrafast 倍率、移除 Flex 档位与分组级 Anthropic 策略
 
-- 变更要点：
-  - `330_pricing_ultrafast_replace_flex.sql` 移除 `pricing_config_model_pricing.flex_multiplier`（含历史检查约束）并新增正数可空列 `ultrafast_multiplier`。价格配置编辑页、默认价格查询与模型广场同步将 Flex 替换为 Ultrafast；OpenAI 网关拒绝客户端提交 `service_tier: "flex"`（返回 400），历史 `usage_logs` 中已记录的 `flex` 字符串仍可安全展示。
-  - `331_group_anthropic_policy_remove_global_tier_policies.sql` 为 `groups` 新增 `anthropic_fast_policy`（`VARCHAR(20) NOT NULL DEFAULT 'filter'`，允许 `follow_request` / `force_fast` / `filter` / `block`）与 `anthropic_context_1m_policy`（`VARCHAR(20) NOT NULL DEFAULT 'pass'`，允许 `pass` / `filter` / `block`），并删除系统设置表中的全局 `openai_fast_policy_settings` 与 `beta_policy_settings` 记录。管理端移除全局 `/api/v1/admin/settings/beta-policy` 接口与设置页对应卡片，OpenAI 与 Anthropic 的加速/Beta 策略统一在「分组编辑 -> 请求策略」配置。
-  - API Key 认证缓存快照版本提升至 `50`，升级后旧快照自动回源重建。
-- 升级与回退：原有全局 `openai_fast_policy_settings` 与 `beta_policy_settings` 不会自动转换到各分组；升级后所有分组默认对 Anthropic Fast Mode 执行 `filter`、对 1M 上下文执行 `pass`，需按需在分组「请求策略」中调整。若需撤销表结构或恢复已删除的全局策略记录，按通用规则停止新版本并恢复升级前数据库备份。
+- Ultrafast 替换 Flex：`330_pricing_ultrafast_replace_flex.sql` 删 `flex_multiplier` 并加可空正数 `ultrafast_multiplier`（`pricing_config_model_pricing`）；OpenAI 网关拒 `service_tier: "flex"`（`400`），历史 `flex` 记录仍展示。
+- 分组 Anthropic 策略：`331_group_anthropic_policy_remove_global_tier_policies.sql` 为 `groups` 加 `anthropic_fast_policy`（默认 `'filter'`，含 `follow_request`/`force_fast`/`block`）与 `anthropic_context_1m_policy`（默认 `'pass'`，含 `filter`/`block`）。
+- 全局项移除与回退：删除 `openai_fast_policy_settings`、`beta_policy_settings` 及 `/api/v1/admin/settings/beta-policy`，认证缓存升至 `50`。旧全局策略不自动迁入分组，升级后按需调整；撤销结构或恢复旧记录须恢复升级前数据库备份。
 
 ### 迁移 329：分组 OpenAI 加速档位白名单与禁用动作
 
-- 变更要点：`329_group_openai_fast_tiers.sql` 为 `groups` 新增 `openai_fast_allowed_tiers`（`JSONB NOT NULL DEFAULT '["priority"]'`，仅在首次创建列时为既有 `openai_fast_policy = 'force_ultrafast'` 的分组回填 `["priority","ultrafast"]`）与 `openai_fast_disallowed_action`（`VARCHAR(20) NOT NULL DEFAULT 'downgrade'`，含枚举检查约束）。新老分组默认仅开放 `priority`（Fast）并在命中 `ultrafast` 时自动降级为 `priority`，需要开放 `ultrafast` 的分组可在「请求策略 -> OpenAI Fast」中手动开启；API Key 认证缓存快照版本随本次结构扩展提升至 `49`，升级后旧快照自动回源重建。
-- 升级与回退：新增列带默认值且为 `force_ultrafast` 分组自动补齐允许集合，升级无需额外停机操作；若需撤销表结构变更，按通用规则恢复升级前数据库备份。
+- 变更影响：`329_group_openai_fast_tiers.sql` 新增 `groups.openai_fast_allowed_tiers`（默认 `["priority"]`，`force_ultrafast` 分组回填含 `ultrafast`）与 `openai_fast_disallowed_action`（默认 `'downgrade'`），认证缓存升至 `49`。
+- 升级与回退：分组默认仅放行 `priority` 并降级 `ultrafast`，需开放 `ultrafast` 时在请求策略手动开启；无需额外停机，撤销表结构须恢复升级前数据库备份。
 
 ### 迁移 327：DeepSeek 独立 OCR / TTS / ASR 端点与计费配置
 
-- 变更要点：`327_deepseek_ocr_tts_asr_support.sql` 为 `pricing_configs` 新增 `deepseek_ocr_price_per_1k_pages`（默认继承目录 `$0.225/千页`）、`deepseek_tts_price_per_10k_chars`（默认继承目录 `$0.45/万字符`）与 `deepseek_asr_price_per_hour`（默认继承目录 `$0.116/小时`）三项可空单价列，并为存量活跃且 `upstream_protocols` 已包含 `deepseek_search` 或 `deepseek_fetch` 的 DeepSeek API Key 提供商回填 `deepseek_ocr`、`deepseek_tts` 与 `deepseek_asr`（仅开启文本协议的第三方兼容中转保持原状）。迁移不修改已有分组的 `allowed_protocols`，管理员可按需在分组协议控制中放行 `POST /v1/tools/ocr`、`POST /v1/tools/tts` 或 `POST /v1/tools/asr`，放行且组内存在对应可调度提供商时模型广场自动展示对应工具计费卡片。
-- 升级与回退：新增列均可空且保持向后兼容，未写入新配置前支持单版本二进制回退；若需撤销表结构或提供商协议回填，按通用规则恢复升级前数据库备份。
+- 价卡新增列：`327_deepseek_ocr_tts_asr_support.sql` 为 `pricing_configs` 新增可空 `deepseek_ocr_price_per_1k_pages`（`$0.225/千页`）、`deepseek_tts_price_per_10k_chars`（`$0.45/万字符`）与 `deepseek_asr_price_per_hour`（`$0.116/小时`）。
+- 协议回填：为存量活跃且已含 `deepseek_{search,fetch}` 的 DeepSeek API Key 提供商回填 `deepseek_{ocr,tts,asr}`（纯文本中转保持不变）。
+- 升级与回退：`groups.allowed_protocols` 不变，按需放行 `POST /v1/tools/{ocr,tts,asr}` 后模型广场自动展示工具价卡。未写新配置前支持单版本二进制回退；撤销表结构或回填须恢复升级前数据库备份。
 
 ### 迁移 325：支付金额列精度收敛至 `DECIMAL(22,4)`
 
-- 变更要点：`325_widen_payment_monetary_precision.sql` 将 `payment_orders`（`amount`、`pay_amount`、`fee_fixed`、`fee_rate_amount`、`fee_amount`、`refund_amount`）和 `subscription_plans`（`price`、`original_price`）中精度低于 `22` 或小数位低于 `4` 的列扩宽至 `DECIMAL(22,4)`。该迁移让已执行过 `v0.8.2` 版 `DECIMAL(20,4)` 迁移 `323` 的实例收敛到统一列类型，对已由新版 `323` 或手工调整为 `DECIMAL(22,4)` 的实例为空操作。
-- 升级与回退：迁移 runner 已为 `323_payment_currency_exchange_rates.sql` 登记 `v0.8.2` 与新版双校验和兼容，已升级至 `v0.8.2` 的实例可直接前向升级，无需修改 `schema_migrations`。`DECIMAL(22,4)` 保留原 `DECIMAL(20,2)` 的全部 18 位整数范围并兼容旧二进制读取；若需回退列类型，按通用规则恢复升级前数据库备份。
+- 变更影响：`325_widen_payment_monetary_precision.sql` 将 `payment_orders`（`amount`、`pay_amount`、`fee_{fixed,rate_amount,amount}`、`refund_amount`）与 `subscription_plans`（`price`、`original_price`）扩至 `DECIMAL(22,4)`（收敛 `v0.8.2` 的 `DECIMAL(20,4)`）。
+- 升级与回退：runner 兼容 `323_payment_currency_exchange_rates.sql` 的 `v0.8.2` 与新版双校验和，可直接升级；`DECIMAL(22,4)` 保留原 18 位整数范围并兼容旧二进制读取，回退列类型须恢复数据库备份。
 
 ### 迁移 324：DeepSeek 独立 Search/Fetch、Alpha Search 与计费配置
 
-- 变更要点：`324_deepseek_search_fetch_support.sql` 为 `pricing_configs` 新增 `deepseek_search_price_per_1k`、`deepseek_fetch_price_per_1k`（可空，默认继承目录 `$0.75/1K`）与 `deepseek_model_tool_billing_enabled`（默认 `false`），并为存量活跃且原 `upstream_protocols` 非空的 DeepSeek API Key 提供商回填 `openai_alpha_search`、`deepseek_search` 与 `deepseek_fetch`。迁移不修改已有分组的 `allowed_protocols`，管理员可按需在分组协议控制中放行 `POST /v1/tools/search`、`POST /v1/tools/fetch` 或 `POST /v1/alpha/search`。
-- 升级与回退：升级后若需要对 DeepSeek 模型 API 内的服务端联网工具叠加按次费用，可在管理后台「价格管理 -> 计费设置 -> DeepSeek」中开启开关并调整单价。新增列具备默认值且保持向后兼容，未写入新配置前支持单版本二进制回退；若需撤销表结构或提供商协议回填，按通用规则恢复升级前数据库备份。
+- 价卡新增列：`324_deepseek_search_fetch_support.sql` 为 `pricing_configs` 新增可空 `deepseek_{search,fetch}_price_per_1k`（默认 `$0.75/1K`）与 `deepseek_model_tool_billing_enabled`（默认 `false`）。
+- 协议回填：为 `upstream_protocols` 非空的活跃 DeepSeek API Key 提供商回填 `openai_alpha_search`、`deepseek_search` 与 `deepseek_fetch`。
+- 升级与回退：`groups.allowed_protocols` 不变，按需放行 `POST /v1/tools/{search,fetch}`、`/v1/alpha/search` 并开启服务端联网工具计费。未写新配置前支持单版本二进制回退；撤销结构或回填须恢复数据库备份。
 
 ### 迁移 323：支付计价基准币种与多币种结算汇率
 
-- 变更要点：`323_payment_currency_exchange_rates.sql` 将 `payment_orders` 与 `subscription_plans` 的金额和费用列从 `DECIMAL(20,2)` 扩展至 `DECIMAL(22,4)`（适配 `KWD` 等三位小数 ISO 币种并保留原有 18 位整数范围），并向 `settings` 幂等写入默认 `PAYMENT_BASE_CURRENCY = 'CNY'`。当基准币种为 `CNY`、存量库配有正数 `SUBSCRIPTION_USD_TO_CNY_RATE` 且尚无 `PAYMENT_EXCHANGE_RATES` 时，自动将该汇率迁入 `PAYMENT_EXCHANGE_RATES` 的 `USD` 项，并将 `subscription_plans` 中未填写 `currency` 的历史套餐回填为 `USD`。未启用旧汇率项的站点保持原套餐币种留空（继承 `PAYMENT_BASE_CURRENCY`）。
-- 升级与回退：升级后若站点同时启用异币种收款实例（如 `CNY` 基准站接入 `USD` 结算的 Infini、Stripe 或 Airwallex），需在管理后台「系统设置 -> 支付设置 -> 多币种结算汇率」补充对应外币汇率，否则异币种支付方式会在结账页置灰并拦截下单（见[多币种计价与渠道结算](../domains/payments_and_entitlements.md#multi_currency_pricing)）。迁移保留原 `SUBSCRIPTION_USD_TO_CNY_RATE` 键值，且后端所有配置写入口（综合设置、支付配置 API 与 MCP）在更新基准币种或汇率表时自动同步或清空该键，扩展后的 `DECIMAL(22,4)` 列兼容旧二进制 `float64` 读取，未写入三位小数金额时支持单版本二进制回退；已跑过 `v0.8.2` 版 `DECIMAL(20,4)` 迁移的站点由 runner 校验和兼容放行并由迁移 `325` 收敛至 `DECIMAL(22,4)`。若需回退列类型或已写入三位小数数据，按通用规则恢复升级前数据库备份。
+- 列扩宽与基准币种：`323_payment_currency_exchange_rates.sql` 将订单与套餐金额列从 `DECIMAL(20,2)` 扩至 `DECIMAL(22,4)`（适配 `KWD` 等三位小数并保留 18 位整数），幂等设 `PAYMENT_BASE_CURRENCY = 'CNY'`。
+- 存量汇率迁移：基准为 `CNY`、配有正数 `SUBSCRIPTION_USD_TO_CNY_RATE` 且无 `PAYMENT_EXCHANGE_RATES` 时，迁入汇率表 `USD` 项并将空币种套餐回填为 `USD`（否则留空继承基准币种）。
+- 升级配置：启用异币种收款实例（如 `CNY` 基准配 `USD` Infini/Stripe/Airwallex）须补齐外币汇率，否则结账页置灰拦截下单（见[多币种计价](../domains/payments_and_entitlements.md#multi_currency_pricing)）。
+- 兼容与回退：设置、支付 API 与 MCP 写入口自动同步 `SUBSCRIPTION_USD_TO_CNY_RATE`；未写三位小数时支持单版本二进制 `float64` 回退（`v0.8.2` 校验和由 runner 放行并经 `325` 收敛），回退列类型或三位小数数据须恢复数据库备份。
 
 ### 迁移 322：使用记录来源归属约束校验
 
-- 变更要点：`322_validate_usage_source_attribution.sql` 执行 `ALTER TABLE usage_logs VALIDATE CONSTRAINT usage_logs_source_attribution_check`，以 `SHARE UPDATE EXCLUSIVE` 锁校验迁移 304 新增的来源归属约束，供全局峰值查询仅按 `user_id IS NOT NULL` 走覆盖索引扫描。存量大表升级时需预留全表扫描耗时。
-- 验证与回退：升级完成后确认 `pg_constraint.convalidated=true`；若存量库存在历史脏数据导致校验失败，对照 `backend/migrations/304_system_model_usage.sql` 中 `usage_logs_source_attribution_check` 的完整 `CHECK` 谓词排查并修正异常行（包含 `request_source`、`user_id`、`billing_user_id`、`api_key_id`、`system_usage`，以及系统记录要求为空或为零的 `team_id`、`subscription_id` 和用户扣费字段）后重新启动迁移即可，已通过校验的表结构兼容旧二进制回退。
+- 变更影响：`322_validate_usage_source_attribution.sql` 以 `SHARE UPDATE EXCLUSIVE` 锁校验 `usage_logs_source_attribution_check`，供峰值查询按 `user_id IS NOT NULL` 走覆盖索引；大表需预留扫描耗时。
+- 升级与回退：确认 `pg_constraint.convalidated=true`（兼容旧二进制回退）；若脏数据失败，对照 `304_system_model_usage.sql` 的 `CHECK` 谓词修正归属、系统标记及须为空或零的团队/订阅/扣费列后重跑。
 
 ### 迁移 320：价格配置免费 Fast 开关下线
 
-- 变更要点：`320_drop_pricing_config_free_openai_fast.sql` 删除 `pricing_configs.free_openai_fast` 列，管理端价格配置 API、MCP 操作与计费设置面板移除该字段；模型广场同步改为按分组内候选路由能力与 `openai_fast_policy` 裁剪 `Fast`、`Flex`、`Ultrafast` 展示档位（见[服务档位展示](../interfaces/model_catalog_and_marketplace.md#marketplace_service_tiers)）。
-- 升级与回退：升级前若开启过 `free_openai_fast`，升级后 OpenAI `priority` / `fast` 请求按价卡或目录的生效 Fast 费率结算；如需为特定分组免除 Fast 加价，可在关联的价格配置中为对应型号显式设置 `fast_multiplier: 1`。回退旧二进制前须恢复升级前数据库备份。
+- 变更影响：`320_drop_pricing_config_free_openai_fast.sql` 删 `pricing_configs.free_openai_fast` 并移除管理项；模型广场按候选路由与 `openai_fast_policy` 裁剪档位（见[档位展示](../interfaces/model_catalog_and_marketplace.md#marketplace_service_tiers)）。
+- 升级与回退：原开启 `free_openai_fast` 的请求改按生效 Fast 费率结算（需免加价可在价格配置设 `fast_multiplier: 1`）；回退旧二进制前须恢复升级前数据库备份。
 
 ### 迁移 318、319：Ops 错误状态码
 
@@ -105,13 +107,13 @@
 <a id="ir_protocol_conversion"></a>
 ### 未发布：协议转换引擎统一为 IR 管线（无数据库迁移）
 
-- 转换引擎替换：四个文本协议跨协议转换、Antigravity 与 Qoder 转换，以及同协议 Responses 客户端工具轻量适配（OpenAI API Key、Grok、DeepSeek 与 WS HTTP 桥）统一切换至 `internal/protocol/convert` 与 `internal/protocol/codec/*`（见[协议转换与中间表示](../architecture/protocol_conversion.md)）。
-- 无运行时回退开关：旧 `internal/protocol/bridge` 与成对串联转换代码随同一版本删除；不设运行时配置项、环境变量或请求头引擎开关，升级与回退均按单实例前后端同版本整体切换执行。
-- 旧会话裸签名边界：升级前旧引擎写入客户端历史的裸签名或密文（如曾写入 Messages `thinking.signature` 的 Grok 或 OpenAI `encrypted_content`）不含 `trc1:` 前缀，升级后首轮跨协议请求将其标为 `unknown` 并在本地丢弃、补齐合法消息结构，请求正常完成但不延续该段历史推理（同协议透传路径继续原样转发裸令牌）。
-- 旧会话推理缓存与直连边界：升级前生成且仅含 `encrypted_content`（`summary` 为空）的历史 Responses 推理条目，升级后转往 Chat 上游时不再从 Redis 取回旧明文推理，表现等同于此前缓存未命中（新无令牌推理改由 `trc1:plain` 信封携带）。包含 `trc1:` 信封的会话历史若绕过网关直连官方 API 会被拒绝校验，与此前含异源裸令牌时的边界一致。
-- 首轮提示缓存命中：存量长会话在升级后的首轮请求中，若遇到降级工具名变化、消息块原序保留或确定性 JSON 成员序列化差异，上游前缀可能出现一次提示缓存未命中；后续轮次对相同输入生成逐字节确定的请求体，恢复稳定命中。
-- 数据库、Redis 与进程内状态：无 PostgreSQL schema 迁移，`config.yaml` 版本和字段以及 `TokenUsage`、`usage_logs` 各缓存分档计费口径不变；Redis 存量 `reasoning_content:` 前缀旧键停止读写并随原有 7 天 TTL 自然过期，无需手工清理；进程内 `GeminiToolCalls`（1 小时 TTL）与 WS 连接内 `ToolMap` 重启后清空并随新请求自动建立。
-- 回退限制：停止新进程并切回上一版前后端二进制即可回退。旧版二进制不识别 `trc1:` 信封；升级期间已写入 `trc1:` 信封的活跃跨协议或混合分组会话在回退后会被当作无法校验的裸签名或密文处理，按各上游既有容错触发一次签名剥离重试或需由客户端新开会话，不会损坏数据库或 Redis 数据。
+- 引擎替换：跨协议转换、Antigravity/Qoder 及同协议 Responses 工具适配（OpenAI API Key、Grok、DeepSeek、WS HTTP 桥）切至 `internal/protocol/{convert,codec/*}`（见[协议转换](../architecture/protocol_conversion.md)）。
+- 无运行时回退开关：旧 `internal/protocol/bridge` 与成对串联代码随本版删除，无配置项、环境变量或请求头开关，升级与回退均按前后端整体切换执行。
+- 旧会话裸签名边界：旧引擎写入历史的裸签名或密文（无 `trc1:` 前缀）在首轮跨协议请求标为 `unknown` 并本地剥离，请求正常完成但不延续旧推理；同协议透传仍原样转发裸令牌。
+- 旧会话推理缓存与直连边界：仅含 `encrypted_content`（`summary` 为空）的旧 Responses 推理转 Chat 时不再读 Redis（新无令牌推理改走 `trc1:plain`）；含 `trc1:` 信封的历史绕过网关直连官方 API 会被拒。
+- 首轮提示缓存命中：存量长会话升级后首轮若遇降级工具名、消息块原序或确定性 JSON 序列化差异，可能出现一次缓存未命中；后续相同输入生成逐字节确定请求体并恢复命中。
+- 存储与进程内状态：无 PG 迁移，`config.yaml`、`TokenUsage` 与 `usage_logs` 计费口径不变；Redis `reasoning_content:` 旧键随 7 天 TTL 自然过期；进程内 `GeminiToolCalls`（1 小时 TTL）与 WS `ToolMap` 重启后按新请求重建。
+- 回退限制：停新进程切回旧版二进制即可（不损 DB/Redis）。旧版不识 `trc1:` 信封，升级期写入 `trc1:` 的跨协议或混合分组会话回退后按未知裸签名触发一次剥离重试或需客户端新开会话。
 
 客户端与运维可感知的行为差异摘要如下：
 
@@ -135,8 +137,8 @@
 
 ### 迁移 316：5m 缓存写入独立字段与畸形用量诊断
 
-- 变更要点：`316_cache_write_5m_and_anomaly.sql` 为四张价格配置表新增可空 `cache_write_5m_price`，并为 `usage_logs` 新增可空 `cache_write_anomaly` JSONB 列。存量 `cache_write_price` 保持统一写入价语义（同时填了 `cache_write_price` 与 `cache_write_1h_price` 的旧价卡行为不变）。
-- 验证与回退：前后端整体升级后，核对价卡编辑器的 `统一 / 5m & 1h / 30m & 12h` 模式与使用记录 TTL 标签展示。回退旧版前先将使用了 `cache_write_5m_price` 的条目改回统一价或恢复升级前数据库备份，规则见[缓存写入分档](../domains/routing_and_billing.md#cache_write_pricing)。
+- 变更影响：`316_cache_write_5m_and_anomaly.sql` 为四张价卡表新增可空 `cache_write_5m_price`、为 `usage_logs` 新增 `cache_write_anomaly` JSONB；存量 `cache_write_price` 保持统一价语义。
+- 升级与回退：整体升级后核对价卡 `统一 / 5m & 1h / 30m & 12h` 模式与用量 TTL 标签；回退前将用了 `cache_write_5m_price` 的条目改回统一价或恢复备份（见[缓存写入分档](../domains/routing_and_billing.md#cache_write_pricing)）。
 
 ### 迁移 315：API Key 强制开启 Ultrafast
 
@@ -158,7 +160,7 @@
   - 保留配置中所有 `${VAR}` 所需的容器变量；未被文件引用的旧应用变量不再覆盖配置，启动时告警；v2 中的未知/旧键会直接阻断启动。
   - 新安装改用代码连接池默认值（DB 最大连接 256/最大空闲 128、Redis 最小空闲 128、compact-model 覆盖为空）；存量升级首次导入当时值。
   - 已生成 v2 的 Apple Container 部署如 `database.host`/`redis.host` 仍为旧 IP，需备份后改为 `${DATABASE_HOST}`/`${REDIS_HOST}` 再重启；若此前升级误将留空 `server.mode` 写成 `debug` 或改变了微信登录模式，对照 v1 备份修正。
-  - `ALIPAY_MOBILE_PRECREATE_DEEP_LINK` 与 `GEMINI_CLI_OAUTH_CLIENT_SECRET` 已删除；完整键名见 [config.example.yaml](../../deploy/config.example.yaml)，升级与引用规则见[配置版本](../interfaces/configuration.md#config_versioning)。
+  - 删除 `ALIPAY_MOBILE_PRECREATE_DEEP_LINK` 与 `GEMINI_CLI_OAUTH_CLIENT_SECRET`；见[配置样例](../../deploy/config.example.yaml)与[配置版本](../interfaces/configuration.md#config_versioning)。
 - 回退限制：停止新进程，用 `config.yaml.v1.bak` 恢复旧配置并保留旧环境变量后再启动旧二进制（旧版不认识 v2 键和 `${VAR}`）。
 
 ### 迁移 311：订阅退款暂停
@@ -191,7 +193,7 @@
 ### 迁移 304：系统模型使用记录
 
 - 停机要求：必须先停旧后端再迁移。迁移允许 `usage_logs` 的用户/Key 列为空（旧扫描器无法读取系统记录），新增 `NOT VALID` 归属 CHECK 与系统记录部分索引，并重建小时/日聚合主键（需预留停机窗口）。
-- 验证与回退：上线抽检分组探针和手动测试的归属与提供商限额累计（确认用户资金不变）；升级跨过迁移 322 时会自动执行 `ALTER TABLE usage_logs VALIDATE CONSTRAINT usage_logs_source_attribution_check`，停留在早于 322 的版本可按需手工执行。回退需恢复升级前备份或先切兼容版本。
+- 验证与回退：抽检分组探针和手动测试的归属与提供商限额累计（确认用户资金不变）；跨过迁移 322 自动校验 `usage_logs_source_attribution_check`（早于 322 可手工校验）。回退需恢复备份或切兼容版本。
 
 ### 迁移 303：模型配置引用
 
@@ -201,7 +203,8 @@
 <a id="batch_image_protocol_admission"></a>
 ### 批量图片配置统一与用户页面移除（无数据库迁移，已由迁移 338 取代）
 
-- 变更要点：当时移除 `/batch-image` 与 `/docs/batch-image` 用户页并保留 `/v1/images/batches` API，`batch_image.enabled`、`queue_enabled`、`vertex_enabled` 及对应环境变量退役，改由分组 `allowed_protocols` 的 `image_batches` 与提供商原生协议控制准入。后续迁移 `338` 已将 `/v1/images/batches` 全部路由、三项协议、任务表及顶层 `batch_image` 配置整体下线（见[迁移 338](#remove_batch_image_support)）。
+- 变更影响：当时移除 `/batch-image` 与 `/docs/batch-image` 页面并保留 `/v1/images/batches`，退役 `batch_image.{enabled,queue_enabled,vertex_enabled}` 及环境变量，改由分组 `image_batches` 与提供商协议准入。
+- 后续取代：迁移 `338` 已将 `/v1/images/batches` 全部路由、三项协议、任务表及顶层 `batch_image` 配置整体下线（见[迁移 338](#remove_batch_image_support)）。
 
 <a id="custom_video_pricing"></a>
 ### 迁移 299：自定义视频分辨率与长视频计费
@@ -276,13 +279,15 @@ WHERE p.platform = 'openai'
 <a id="antigravity_static_retirement"></a>
 ### 迁移 286：Antigravity 静态提供商停用
 
-停旧后端备份后升级。迁移将未删除的 Antigravity `apikey`/`upstream` 设为 `status=inactive`、`schedulable=false` 并写调度 outbox，保留 ID、凭据和历史用量。需继续接中转网关时，改建对应协议的 Anthropic 或 Gemini API Key 提供商（Base URL 填完整前缀如 `https://gateway.example/antigravity`）。
+- 停机迁移：停旧后端备份后升级；将未删的 Antigravity `apikey`/`upstream` 置为 `status=inactive`、`schedulable=false` 并写调度 outbox，保留 ID、凭据和历史用量。
+- 替代接入：需继续接中转网关时，改建对应协议的 Anthropic 或 Gemini API Key 提供商（Base URL 填完整前缀如 `https://gateway.example/antigravity`）。
 
 <a id="provider_name_migration"></a>
 ### 迁移 282：提供商名称统一（Account -> Provider）
 
 - 停机要求：等待在途结束并停旧后端，备份 PostgreSQL、Redis 与配置；回退需同时恢复三者与旧前端。
-- SQL 迁移：`282_rename_accounts_to_providers.sql` 原地改名表、列、索引与序列（锁等待 10 秒、语句上限 120 秒，冲突全回滚；不回填 `usage_logs` 或重建索引）。管理端 API 切至 `/api/v1/admin/providers`（无旧接口兼容），启动配置自动兼容旧键名。JSON 导出标识仍为 `tokenrouter-data` v2，集合名改为 `providers`（拒绝旧 `accounts` 集合）。
+- SQL 迁移：`282_rename_accounts_to_providers.sql` 原地改名表、列、索引与序列（锁等待 10 秒、语句上限 120 秒，冲突全回滚，不回填 `usage_logs`）。
+- 接口与归档：管理端 API 切至 `/api/v1/admin/providers`（无旧路径兼容），启动配置兼容旧键名；`tokenrouter-data` v2 导出集合改为 `providers` 并拒绝旧 `accounts`。
 - Redis 键迁移：新实例开放流量前分批迁移并发、会话、限流、停调与窗口键（保留类型与剩余 TTL），中断后按 `migration:provider-names:v1` 续跑；目标键冲突会停止启动并保留双方数据。
 
 ## 更早历史迁移速查表

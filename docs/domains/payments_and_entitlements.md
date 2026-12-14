@@ -79,11 +79,13 @@
 
 折算、拦截与限额归一遵循以下规则：
 
-- 缺汇率拦截：计价币种与渠道结算币种相同时直接按目标币种精度取整，不依赖汇率表。跨币种结算缺少任一侧正数汇率时，买方结账页置灰该支付方式并提示缺失币种，后端 `CreateOrder` 在落库和调用上游前返回 `400 PAYMENT_CURRENCY_RATE_MISSING`。切换 `PAYMENT_BASE_CURRENCY` 但未同时提交新汇率表时，系统自动清空旧基准下的外币汇率，防止将旧基准汇率误当作新基准使用。
+- 缺汇率拦截：计价币种与渠道结算币种相同时直接按目标币种精度取整，不依赖汇率表。跨币种结算缺少任一侧正数汇率时，买方结账页置灰该方式并提示缺失币种，后端下单在落库和调用上游前返回 `400 PAYMENT_CURRENCY_RATE_MISSING`。
+- 切换基准保护：切换 `PAYMENT_BASE_CURRENCY` 但未同时提交新汇率表时，自动清空旧基准下的外币汇率，防止误将旧基准汇率当作新基准使用。
 - 极小金额保护：正数计价本金折算后若按结算币种精度四舍五入为 `0`，或跨币种余额订单发起极小比例部分退款导致渠道应退金额四舍五入为 `0`，均直接返回 `400 INVALID_AMOUNT`。
 - 金额上界保护：余额下单本金、渠道实付金额（含手续费）及订阅套餐价格（含原价）均须小于 1 万亿（`1000000000000`），超出时在落库前返回 `400 INVALID_AMOUNT` 或套餐价格校验错误。
-- 快照与标题：`plan_snapshot.currency` 始终记录解析后的计价币种，`provider_snapshot` 同步保存 `pricing_currency`、`pricing_amount`、`settlement_base_amount`、`exchange_rate`、`base_currency` 和 `base_amount`。余额订单未自定义前后缀时，默认商品标题使用折算后的结算本金与结算币种，与上游收银台账单一致。
-- 跨币种每日限额：全局 `DAILY_RECHARGE_LIMIT` 按 `PAYMENT_BASE_CURRENCY` 核算。当日已付订单优先累加快照中同基准币种的 `base_amount`；缺少同基准快照的历史或改基准前订单按订单币种与当前汇率折算回基准币种，缺失对应汇率时返回 `400 PAYMENT_CURRENCY_RATE_MISSING` 拒绝下单。
+- 币种快照：`plan_snapshot.currency` 记解析后计价币种，`provider_snapshot` 保存 `pricing_currency`、`pricing_amount`、`settlement_base_amount`、`exchange_rate`、`base_currency` 与 `base_amount`。
+- 默认标题：余额订单未自定义前后缀时，默认商品标题使用折算后的结算本金与结算币种，与上游收银台账单一致。
+- 跨币种每日限额：`DAILY_RECHARGE_LIMIT` 按 `PAYMENT_BASE_CURRENCY` 核算；当日已付订单优先累加同基准快照 `base_amount`，缺少同基准快照的历史订单按订单币种与当前汇率折算回基准币种，缺汇率时返回 `400 PAYMENT_CURRENCY_RATE_MISSING`。
 
 <a id="personal_recharge_multiplier"></a>
 ## 用户专属充值倍率
@@ -169,9 +171,9 @@ Webhook 路由不使用用户 JWT，依靠提供商验签、订单绑定和金�
 
 ### 易支付（EasyPay）验签、兼容与查单
 
-易支付 MD5 协议直接拼接参数值，浏览器下单 URL 带有签名。`EasyPay.VerifyNotification` 验签前执行严格校验：
+易支付 MD5 协议直接拼接参数值，浏览器下单 URL 带有签名。回调在验签前执行严格校验：
 
-- 字段白名单：仅允许 `pid`、`trade_no`、`out_trade_no`、`type`、`name`、`money`、`trade_status`、`param`、`sign`、`sign_type`，以及 V1 扩展字段 `api_trade_no`、`addtime`、`endtime`、`buyer`、`timestamp`。白名单外字段和重复字段均拒绝，空值字段同样参与检查。
+- 字段白名单：仅允许 `pid`、`trade_no`、`out_trade_no`、`type`、`name`、`money`、`trade_status`、`param`、`sign`、`sign_type` 及 V1 字段 `api_trade_no`、`addtime`、`endtime`、`buyer`、`timestamp`；未知、重复或非法空值字段均受检拒绝。
 - 内容校验：`pid`、`trade_no`、`out_trade_no`、`type`、`money`、`trade_status` 必须非空；除自由文本的商品名外，其余字段（含可选字段和 `param`）含 `&`、`=`、控制字符或首尾空白时拒绝。
 - 格式与解码：`type` 仅允许小写字母、数字、下划线和连字符，`pid` 须匹配验签实例，`money` 须为有限正数；所有参数按协议解码一次后验签。
 - 二次查单：成功通知用验签的同一商户实例按 `out_trade_no` 查单，确认已支付、金额按 CNY 分一致且交易号相同，再与本地订单快照核对商户、金额和已有交易号。
@@ -184,7 +186,7 @@ Webhook 路由不使用用户 JWT，依靠提供商验签、订单绑定和金�
 
 结果页与查单错误处理：
 
-- 结果页地址：`CanonicalizeReturnURL` 拒绝 userinfo 及主机名中的 `&`、`=`，以校验后的 scheme、host 和 `/payment/result` 重建 URL，再拼接 `order_id`、`out_trade_no`、`resume_token` 和 `status`。参数仅用于找回和展示，确认依赖上游查单与回调验签。
+- 结果页地址：规范化时拒绝 userinfo 及主机名中的 `&`、`=`，以校验后的 scheme、host 和 `/payment/result` 重建 URL 并拼接 `order_id`、`out_trade_no`、`resume_token` 与 `status`；参数仅用于找回展示，确认依赖查单与回调验签。
 - 统一入口：主动 verify、查单、后台 reconcile 与回调共用同一状态迁移和履约函数，加余额只在履约函数中发生。
 - V1 查单兼容与脱敏：易支付查单在单次 POST 的 URL query 和表单中同时提交相同参数。传输失败输出固定错误文本，仅保留取消和超时标识，不把可能包含商户密钥的底层错误带入调用方错误链。
 - 查单结果语义：HTTP 与业务状态均成功才解析订单；已支付需有效金额和真实交易号，返回的商户和订单号如存在须匹配。查单失败、未支付或字段冲突时拒绝成功通知待渠道重试。渠道明确返回订单不存在时：连接测试视为可达，取消和过期视为未付款（兼容未打开收银台的弹窗订单），成功回调仍拒绝。
@@ -205,7 +207,7 @@ Webhook 路由不使用用户 JWT，依靠提供商验签、订单绑定和金�
 
 - 回调接受 GET query 和 POST form，白名单为 `pid`、`out_trade_no`、`trade_no`、`money`、`type`、`trade_status`、`name`、`param`、`sign`、`sign_type`。重复字段、未知字段、含分隔符或控制字符的值（含商品名）在验签前拒绝。
 - 付款确认要求 `pid`、MD5 签名、`type=alipay`、`trade_status=TRADE_SUCCESS`，并通过收银台状态接口二次核对已付款和法币金额；运行时再核对本地商户、币种、交易号和金额快照。
-- 主动查单使用已保存 `trade_id`，经 HTTPS 读取 `/pay/checkout-counter-resp/{trade_id}`（金额与币种）和 `/pay/check-status/{trade_id}`（状态：1 和 4 为待付款，2 为已付，3 为过期，未知状态和查询失败保持未确认）。后台对账同样扫描未过期的 EPUSDT 待付款订单。
+- 主动查单：按已保存 `trade_id` 经 HTTPS 读取 `/pay/checkout-counter-resp/{trade_id}`（金额与币种）和 `/pay/check-status/{trade_id}`（1 和 4 待付款、2 已付、3 过期，未知或查询失败保持未确认）；后台对账同样扫描未过期订单。
 
 未确认恢复与失败边界：
 
@@ -228,7 +230,7 @@ Webhook 路由不使用用户 JWT，依靠提供商验签、订单绑定和金�
 金额核对、迟到恢复与保护边界：
 
 - 溢付容忍与快照校验：链上买方实际转账可能略高于账单金额。查单与 `order.completed`、`order.late_payment` 先用十进制核验 `amount_confirmed >= order_amount > 0`，通过后按 `order_amount` 进入核心容差核对，并要求非空匹配快照保存的 `key_id` 与币种。
-- 迟到付款开关（`acceptLatePayment`）：实例级布尔开关，默认开启。开启时，足额 `order.late_payment` 回调，以及 `status` 为 `expired` 或 `partial_paid` 但已足额确认的查单会将过期订单迁入 `PAID` 并履约。关闭或欠付时返回 200 确认接收且不发放权益，避免与 Infini 后台的异常付款自动退款叠加。
+- 迟到付款开关（`acceptLatePayment`，默认开启）：开启时，足额 `order.late_payment` 回调及 `status` 为 `expired` 或 `partial_paid` 且已足额确认的查单会将过期订单迁入 `PAID` 并履约；关闭或欠付时返回 200 且不发放权益，避免叠加 Infini 后台自动退款。
 - 未确认恢复与失败边界：明确的参数或鉴权拒绝直接将订单置为 `FAILED`；409 冲突、5xx 或未确认响应返回 `PAYMENT_CREATE_UNCONFIRMED` 保留待确认订单。缺少上游 `order_id` 时无法按商户号查单，自动取消与超时关闭保持 fail-closed，需等待签名回调或管理员强制过期。
 - 配置锁定与退款限制：存在未完成订单时禁止修改 `keyId`、`privateKey`、`webhookSecret`、`apiBase` 和 `currency`。自动退款在配置层和适配器层统一拒绝。
 
@@ -237,8 +239,8 @@ Webhook 路由不使用用户 JWT，依靠提供商验签、订单绑定和金�
 余额与订阅订单采用各自的幂等键，保证重复回调、主动查单、人工重试和后台对账不重复发放：
 
 - 余额订单：通过订单专属 `recharge_code` 复用兑换的原子权益调整。代码不存在时创建，存在未使用时继续兑换，已使用时仅补完后续步骤。订单级返利有独立审计去重，兑换层在这条路径跳过返利。权益和返利均完成后，lease 持有者条件更新订单为 `COMPLETED`。
-- 订阅订单：调用 `AssignOrExtendSubscription` 并写入 `source_order_id`。事务内先锁用户行，再查来源订单和同套餐最新订阅；已有该来源订单的订阅时直接复用。同套餐尚未过期时，新订阅从上一份的 `expires_at` 开始，状态为 `pending`，两份订阅按时间衔接。
-- 过期扫描任务：`payment.OrderExpiry` 启动后立即执行首轮，之后按固定周期运行，执行前抢占任务锁（Redis 不可用时回退数据库），单轮总预算 30 秒（超时不代表已排空）。`Start` 和 `Stop` 可重复调用，停止后无法重启，context 取消后不再进入下一项或下一阶段。
+- 订阅订单：发放或顺延订阅时写入 `source_order_id`。事务内先锁用户行，再查来源订单和同套餐最新订阅；已有该来源订单的订阅时直接复用。同套餐尚未过期时，新订阅从上一份的 `expires_at` 开始，状态为 `pending`，两份订阅按时间衔接。
+- 过期扫描任务：启动后立即执行首轮并按固定周期运行，执行前抢占任务锁（Redis 不可用时回退数据库），单轮总预算 30 秒（超时不代表已排空）。启停调用幂等，停止后无法重启，上下文取消后立即停止进入下一项或下一阶段。
 - 审计与通知：审计记录下单后的重要动作、操作者和详情。通知邮件在完成后异步派发，发送失败不回滚已发放权益，通过完成状态和审计动作去重。
 
 ## 退款
@@ -282,7 +284,8 @@ Webhook 路由不使用用户 JWT，依靠提供商验签、订单绑定和金�
 - 状态定义：开始时间已到的有效记录为 `active`，未来排队为 `pending`，人工撤销或软删除为 `revoked`，退款暂停且未过期的原订阅显示为 `suspended`。
 - 消费条件：当前时间在 `[starts_at, expires_at)` 内、所有有限额度窗口均有余量，且请求属于套餐覆盖分组。
 - 分组覆盖：套餐分组为空不限分组，非空限定允许消费的分组集合，列表以 `groups_restricted` 和带名称的 `applicable_groups` 展示。仅 API Key 显式绑定订阅时，可选分组收窄为用户权限与套餐集合的交集（团队 Key 用 Team Owner 订阅）；自动结算和只用余额的 Key 保持原范围。
-- 已删除分组兼容：保存套餐时核验 `group_ids` 仍存在，指向已删除分组返回 `GROUP_NOT_FOUND` 不落库。删除分组只清理分组授权和提供商关联，不删套餐里的旧 ID；订阅列表读取时过滤确认已删除的分组（查询失败保留仅 ID 条目），管理端编辑套餐时丢弃已删除分组及倍率覆盖并在保存时修正。不带 `group_ids` 的部分更新保留原分组选择，不做分组查询。
+- 分组保存核验：保存套餐时核验 `group_ids` 仍存在，指向已删除分组返回 `GROUP_NOT_FOUND` 不落库；不带 `group_ids` 的部分更新保留原分组选择，不做分组查询。
+- 软删除分组清理：删除分组只清理授权与提供商关联，不删套餐旧 ID；订阅列表过滤已确认删除的分组（查询失败保留仅 ID 条目），管理端编辑套餐时丢弃已删分组及倍率覆盖并在保存时修正。
 
 <a id="subscription_quota_windows"></a>
 ### 周期额度窗口
@@ -302,7 +305,7 @@ Webhook 路由不使用用户 JWT，依靠提供商验签、订单绑定和金�
 - 多层累计：事务结算将订阅消费同时累计到所有已配置的有限窗口，低层尾段刷新只恢复短周期可用量，外层累计值仍是新请求的硬准入上限。
 - 普通请求超额封顶：预检放行并成功完成后，若最终费用超出指定订阅剩余额度，事务将订阅用量封顶在可用额度，超出基础用量按余额倍率从付款主体余额扣除（余额不足可为负数欠费）。该欠费仅结算已放行或在途并发请求，之后绑定该订阅的新请求仍按 `used >= limit` 拒绝（即使余额充足）。
 - 批量任务预占例外：批量任务提交上游前的额度预占不适用上述封顶，指定订阅无法完整覆盖时回滚并拒绝。
-- 规则一致与缓存：预检、额度进度展示、数据库事务归一化和任务预占取消退回（1 日历日、7 天、30 天窗口）共用同一时区和尾段规则。结算在数据库事务内锁定累计用量，读缓存仅用于热路径预检，提交后按各入口顺序失效缓存和认证；`InvalidateSubCache` 目前为空兼容入口。
+- 规则一致与缓存：预检、额度进度展示、数据库事务归一化和任务预占取消退回（1 日历日、7 天、30 天窗口）共用同一时区和尾段规则。结算在数据库事务内锁定累计用量，读缓存仅用于热路径预检，提交后按各入口顺序失效缓存和认证快照。
 - 时间链并发：同用户同套餐连续订阅构成时间链。管理端延长、撤销、有效期调整和重置均在事务内先锁用户再读最新链；并发延长累加不覆盖，有效期调整加入外层事务随外层回滚；调整或恢复撤销记录时保持后续 `pending` 不重叠并重算链位置。`source_order_id` 是支付发放幂等键；人工、注册默认和兑换码发放各自通过事务和锁防重。
 
 <a id="subscription_self_revoke"></a>
@@ -354,6 +357,7 @@ Webhook 路由不使用用户 JWT，依靠提供商验签、订单绑定和金�
 - 取消、超时和退款不覆盖并发发生的实际付款；状态不确定时先向上游查单。
 - 权益变更后失效 Billing 与 API Key 认证缓存，并为状态、金额和操作者写入审计记录。
 
-实现入口：[下单](../../backend/internal/payment/checkout.go)、[状态与履约](../../backend/internal/payment/fulfillment.go)、[退款](../../backend/internal/payment/refund_workflow.go)、[退款存储](../../backend/internal/payment/postgres/refund.go)、[HTTP](../../backend/internal/payment/httpapi/user.go)、[装配](../../backend/internal/app/payment_refund.go)。
-
-相关资料：[支付配置与运营指南](../guides/payments/configuration.md)、[外部支付集成 API](../guides/payments/admin_integration_api.md)。相关 Project Doc：[路由与结算](routing_and_billing.md)、[推广与返利](promotions_and_affiliates.md)、[身份与租户](identity_and_tenancy.md)、[领域目录](index.md)。
+- 下单与履约入口：[下单](../../backend/internal/payment/checkout.go)、[状态与履约](../../backend/internal/payment/fulfillment.go)、[HTTP](../../backend/internal/payment/httpapi/user.go)。
+- 退款实现入口：[退款](../../backend/internal/payment/refund_workflow.go)、[退款存储](../../backend/internal/payment/postgres/refund.go)、[装配](../../backend/internal/app/payment_refund.go)。
+- 运营与集成指南：[支付配置与运营指南](../guides/payments/configuration.md)、[外部支付集成 API](../guides/payments/admin_integration_api.md)。
+- 相关文档：[路由与结算](routing_and_billing.md)、[推广与返利](promotions_and_affiliates.md)、[身份与租户](identity_and_tenancy.md)、[领域目录](index.md)。

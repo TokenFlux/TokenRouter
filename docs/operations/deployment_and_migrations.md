@@ -17,8 +17,8 @@
 项目按单后端进程加单前端实例部署，前后端同版本整体升级；独立静态服务器托管前端时同样须与后端同步切换。
 
 - 构建流水线：标准发布只构建一次前端静态资源，再并行交叉编译各平台 Go 二进制（内嵌前端），最后统一归档并由 Linux `amd64`/`arm64` 产物组装多架构镜像。发布矩阵见 [release workflow](../../.github/workflows/release.yml)。
-- 前端与 Go 版本：源码镜像前端阶段校验 `.node-version`（默认 `26.12.1`，覆盖 `NODE_IMAGE` 仍须通过版本检查），经 npm 按 `packageManager` 安装 pnpm 并在冻结安装前复制 workspace 配置。Go 构建统一使用 `1.27.5`（后端、工具模块及 Dockerfile），标准库安全修复须重编部署。
-- Dockerfile 分工：根 Dockerfile 供开发 Compose 和 `deploy/build_image.sh` 使用，前端阶段复制 `backend/internal/pkg/locale/manifest.json` 与 `error_messages.json` 到 `/app/backend/internal/pkg/locale/`；`backend/Dockerfile` 仅编后端，`Dockerfile.goreleaser` 封装预编译二进制。
+- 前端与 Go 版本：源码镜像前端阶段校验 `.node-version`（`26.12.1`，覆盖 `NODE_IMAGE` 仍须过检），按 `packageManager` 装 pnpm 并在冻结安装前复制 workspace 配置；Go 统一 `1.27.5`，标准库安全修复须重编部署。
+- Dockerfile：根文件供开发与 `deploy/build_image.sh`，复制 `locale/{manifest,error_messages}.json` 至 `/app/backend/internal/pkg/locale/`；`backend/Dockerfile` 仅编后端，`Dockerfile.goreleaser` 装预编二进制。
 - 部署资产筛选：`.goreleaser.yaml` 显式列出归档部署资产（不含开发 Compose、构建脚本、入口脚本或夹具），安装器复制归档内非隐藏部署文件。镜像构建上下文下的 `deploy/` 仅保留 `docker-entrypoint.sh`，详见[部署文件目录](../../deploy/README.md)。
 
 | 方式 | 入口 | 依赖与说明 |
@@ -32,7 +32,7 @@
 - 依赖与数据目录：应用依赖 PostgreSQL 和 Redis。`/app/data`（`DATA_DIR`）存配置、安装锁与本地运维产物；数据库、Redis 与对象存储生命周期独立，仅备份数据目录不算完成系统备份。
 - 部署手册：逐步操作见[中文部署指南](../guides/deployment/index.md)、[Docker 镜像说明](../../deploy/DOCKER.md)与 [Apple Container 指南](../guides/deployment/apple_container.md)。
 - Compose 健康检查：所有 Compose 变体的应用健康检查均设 120 秒启动宽限期；内置 PostgreSQL 的三个变体以 `pg_isready` 加 SQL 探活，设 60 秒宽限期和 18 次重试（部署测试防漂移）。
-- 旧接口停用：旧 data management 接口已下线，`backup` 兼容入口固定返回 `DATA_MANAGEMENT_DEPRECATED`（不连 Unix Socket 或 gRPC），旧脚本与 systemd 模板已移除；遗留识别见 [datamanagementd 停用说明](../guides/deployment/datamanagementd.md)。
+- 旧接口停用：data management 接口已下线，`backup` 兼容入口固定返回 `DATA_MANAGEMENT_DEPRECATED`（不连 Socket/gRPC），旧脚本与 unit 已移除（见[停用说明](../guides/deployment/datamanagementd.md)）。
 
 <a id="product_name_compatibility"></a>
 ## 产品名称与升级兼容
@@ -60,7 +60,7 @@
 <a id="migration_execution"></a>
 ## 迁移执行
 
-`backend/migrations/*.sql` 通过 `go:embed` 编入二进制，文件名即迁移身份，按字典序串行执行（通过固定 PostgreSQL advisory lock 互斥）。`schema_migrations` 记录文件名、去首尾空白后的 SHA-256 与执行时间；已有文件校验和不匹配时启动失败，仅 runner 显式列出的历史兼容文件放行。
+`backend/migrations/*.sql` 经 `go:embed` 编入二进制，文件名即身份，通过固定 PostgreSQL advisory lock 按字典序串行执行。`schema_migrations` 记录去首尾空白的 SHA-256 与执行时间；校验和不匹配即拒启动（runner 显式历史兼容项除外）。
 
 | 模式 | 文件命名 | 执行与约束 |
 | --- | --- | --- |
@@ -68,7 +68,7 @@
 | 非事务迁移 | `<编号>_<描述>_notx.sql` | 事务外逐条执行，仅允许带 `IF NOT EXISTS`/`IF EXISTS` 的 `CREATE/DROP INDEX CONCURRENTLY`，禁止 `BEGIN`/`COMMIT`/`ROLLBACK`；每条语句须可安全重跑 |
 
 - Atlas 兼容基线：首次检测到旧 `schema_migrations` 且缺少 Atlas 记录时，以当前最新迁移建立 `atlas_schema_revisions` 基线；SQL 文件仍是唯一 schema 来源。
-- 前向约束：已进入任何环境的迁移禁止修改、删除或改名，修正一律新增迁移。不放可执行 Down 段（runner 不解析 Goose Up/Down 标记）。普通迁移尽量幂等，并用英文注释说明变更原因与兼容窗口。schema、回填、查询与 Ent schema 改动须纳入同一次升级，特殊停机与回退限制写入[版本升级说明](upgrade_notes.md)。
+- 前向约束：已发布迁移禁修改、删除或改名，修正一律新增迁移；不写 Down 段（不解析 Goose 标记）。普通迁移尽量幂等并以英文注释说明兼容窗口；schema、回填与 Ent 须同次升级，停机与回退限制写入[版本升级说明](upgrade_notes.md)。
 
 ## 新增与同步迁移
 
@@ -108,7 +108,7 @@ MCP 入口复用网页监听端口，反向代理须放行 `/mcp`。浏览器确
 ### MCP OAuth 部署
 
 - 迁移与启用：迁移 302 创建 OAuth 客户端、应用授权、短期请求与凭据表。单实例同步升级前后端，已配有效 `frontend_url` 即可直接使用（无需新环境变量）；缺失或无效时在系统设置补全即可生效，无需重启，手工 Token 表保持原结构。
-- 统一公开入口：`frontend_url` 对应入口必须将 `/mcp`、`/mcp/oauth/*` 和 `/.well-known/oauth-*` 转发至后端，并提供 `/admin/mcp/authorize` 页面（前后端物理分离时同样统一入口）。嵌入式构建自动保留这些路径；跨域浏览器接入按 CORS 放行 Origin 并暴露 `WWW-Authenticate`。
+- 统一公开入口：`frontend_url` 入口须将 `/mcp`、`/mcp/oauth/*` 与 `/.well-known/oauth-*` 转发至后端，并提供 `/admin/mcp/authorize` 页面（前后端分离同此）。嵌入式构建自动保留上述路径；跨域按 CORS 放行 Origin 并暴露 `WWW-Authenticate`。
 - 密钥与备份：备份涵盖 OAuth 表及 `security_secrets` 中独立的 `mcp_oauth_secret`（重启持久保留；固定 TOTP 密钥缺省时 MCP 临时文件加密密钥从该值派生，已设 TOTP 密钥则沿用原加密）。
 - 变更与回退：变更前端 origin 后旧凭据失效须重连；回退至不支持 OAuth 版本保留新增表。ChatGPT 联调需要公网 HTTPS 部署，不能以本地协议夹具替代。
 

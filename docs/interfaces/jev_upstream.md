@@ -13,7 +13,7 @@
 
 ### 提供商与入口
 
-- 提供商身份：`platform=jev`、`type=apikey`，品牌标识为 `typesafe`。`credentials.api_key` 保存 TypeSafe 或兼容上游 API Key，`base_url` 缺省为 `https://api.typesafe.ai`。出站使用 Bearer 认证，地址校验、代理与请求头覆写由共享传输组件处理。
+- 提供商身份：`platform=jev`、`type=apikey`，品牌标识 `typesafe`。`credentials.api_key` 存 API Key，`base_url` 默认 `https://api.typesafe.ai`；出站用 Bearer 认证并经共享传输层做地址校验、代理与头覆写。
 - 协议与入口：客户端入口为 `POST /v1/systemone`，除 Jev 外也可路由至声明该模型支持 SystemOne 的 OpenCode 提供商（见[OpenCode 上游](opencode_upstream.md)）。Jev 默认启用 `systemone`，须在分组中开放入口；提供商协议集合为空时关闭新请求。
 - 请求模式：支持同步 JSON 与 `multipart/form-data`，问题类型覆盖 `noul`、`choice`、`score`、`box`；传入 `stream=true` 返回 `400`。
 
@@ -54,6 +54,9 @@
 - 决策测试与探测：手动测试、定时测试与分组探测共用 Jev 执行器（定时与分组探测发最小 Noul 请求）。手动测试默认 `jev-latest`，支持文本/JSON 状态、PNG/JPEG 上传（校验大小与宽高，阻止未引用或残留引用提交）及四类问题，单模型与批量共用问题集。
 - 测试结果面板：与文字/图片测试共用弹窗及结果/JSON/日志面板，按提交快照渲染卡片（Noul 显正反概率，Choice 标选并排序，Score 显连续分、等级概率与 legend，Box 显定位框、四坐标与置信度或「未提供」，无效/缺失用量显未知；修改输入后标明展示的是上次结果）。
 - 管理测试接口：传 `test_type=decision` 与 `systemone={state, questions, assets?}`，`model_id` 经提供商映射覆盖模型；后台图片/Box 测试显式附带 `TypeSafe-Danger-Zone-Images: true`，预览名与目标关联不进上游 JSON。
-- 余额查询与品牌：TypeSafe 公开 API 与官方 SDK 无余额查询接口（核验日期：2026-10-11），Jev 余额查询默认关闭（兼容中继可配已有适配器）。`TypeSafe` 品牌用于分组品牌选项、模型图标（取自官方文档 favicon）、市场筛选与 SystemOne 展示；分组展示品牌优先 `display_brand`、空值回退分组名，执行平台取提供商配置。
-
-参考：[图片](https://docs.typesafe.ai/images)、[Box](https://docs.typesafe.ai/primitives/box)、[TypeSafe API](https://docs.typesafe.ai/api)、[TypeSafe SDK](https://github.com/typesafe-ai/typesafe-sdk-js/blob/main/src/client.ts)、[官方模型与价格](https://docs.typesafe.ai/models)、[models.dev Jev](https://models.dev/models/typesafe/jev-latest/)。
+- 余额查询边界：TypeSafe 公开 API 与官方 SDK 无余额查询接口（核验日期：2026-10-11），Jev 余额查询默认关闭（兼容中继可配置已有适配器）。
+- 品牌展示：`TypeSafe` 品牌用于分组品牌选项、模型图标（取自官方文档 favicon）、市场筛选与 SystemOne 展示；分组展示品牌优先 `display_brand`、空值回退分组名，执行平台取提供商配置。
+- 参考资料：
+  - [图片](https://docs.typesafe.ai/images)、[Box](https://docs.typesafe.ai/primitives/box)、[TypeSafe API](https://docs.typesafe.ai/api)
+  - [TypeSafe SDK](https://github.com/typesafe-ai/typesafe-sdk-js/blob/main/src/client.ts)
+  - [官方模型与价格](https://docs.typesafe.ai/models)、[models.dev Jev](https://models.dev/models/typesafe/jev-latest/)

@@ -28,7 +28,7 @@
 | 操作审计 | `audit_logs` 及支付、迁移专项审计表 | 记录管理员和敏感业务操作 | 保留期与访问范围独立于普通系统日志 |
 
 - 模块归属：`usage`、`audit`、`ops` 分别维护各自的记录、用例和存储；网关负责上游用量解析、请求 ID 选择、结算和完成队列；资金去重归档归 `billing`。
-- 日志级别解析：标准库日志与 `LegacyPrintf` 优先识别开头显式前缀（`[DEBUG]`/`[INFO]`/`[WARN]`/`[ERROR]` 或 `debug:`/`info:`/`warn:`/`error:`），无前缀时再按英文关键词推断。显式前缀覆盖插值参数中的错误词，旧式消息应保留前缀以免改变 stdout/stderr 分流或 Ops 收录范围。
+- 日志级别解析：标准库桥接与旧式格式化日志优先识别开头前缀（`[DEBUG]`/`[INFO]`/`[WARN]`/`[ERROR]` 或 `debug:`/`info:`/`warn:`/`error:`），无前缀时按英文关键词推断；保留前缀可避免插值词改变分流或 Ops 收录。
 - 展示数据边界：用量记录关联的用户、Key 和提供商仅用于展示。网关完成记录保留客户端模型展示覆盖，仅影响 `requested_model`，不改变实际模型、映射链和计费输入。
 - 账本对账边界：结算失败时保留的用量日志仍含计算成本，但以 `actual_cost=0` 标明未扣费。金额排查以结算事务和账本为准，再用 `request_id`、用户、Key、提供商和时间窗关联观测数据；清理分析记录不会退款或修复错误结算。
 
@@ -46,7 +46,7 @@
 - 请求 ID 与别名：入口生成的 `request_id` 贯穿各类诊断记录，供应商与调用方 ID 存为外部别名，访问权限由认证主体与归属决定。`billing_key` 兼容历史资金去重值，界面展示 `request_id`，详见[请求 ID 与请求查询](request_lookup.md)。
 - 性能数据来源：`usage_logs.timings` 是使用记录性能的唯一持久化来源，完成任务冻结对应尝试观测并与 usage 一次写入，供列表、导出、TTFT/TPS 和聚合读取（不受 Ops 开关或访问日志采样影响），字段见 [HTTP 接口](../interfaces/http_api.md#response_errors)。
 - 请求摘要：`request_records` 保存请求起止时间、状态、上游尝试、完成结果及无 usage 请求的失败阶段计时（鉴权失败、准入拒绝、排队超时、连接失败）。A 失败后 B 产生 usage 时，A 留失败记录、B 经 usage 关联性能，摘要不复制完整成功快照。
-- 协议转换诊断：命中协议转换、工具降级或 `trc1:` 重放的请求在可空列 `usage_logs.protocol_conversion` 与尝试摘要中保存有界模式和 `LossKind` 计数，不含提示词或令牌原文，纯原生透传保持 `NULL` 且仅对管理员开放（详见[信息丢失上报](../architecture/protocol_conversion.md#loss_accounting)）。
+- 协议转换诊断：跨协议转换、工具降级或 `trc1:` 重放在 `usage_logs.protocol_conversion` 与尝试摘要记有界模式与 `LossKind`（无原文，透传 `NULL`，管理员可见，见[丢失上报](../architecture/protocol_conversion.md#loss_accounting)）。
 - 访问日志：`http.access` 保留状态、访问耗时、路由、大小、身份和错误上下文，不附加完整阶段快照；`ops_system_logs.extra` 不参与计时查询。
 - 写入语义：入队仅代表待处理，数据库回执才算确认写入。批写超时未返回时记为结果未知，详情查询后续通过 usage 关联确认。队列拒绝、任务异常和最终写失败仅保留诊断，不补建 usage 也不重做结算；进程崩溃或数据库持续不可用可能丢失尚未落库的内存观测。
 - 脱敏规则：凭据、Authorization、Cookie、refresh token、支付密钥、对象存储 secret、完整上游 body 与用户提示词均不直接落日志。上游错误仅透传安全字段，系统日志 sink 落库前再整理限长；审计脱敏覆盖提供商与支付敏感字段清单。
@@ -62,7 +62,7 @@
 | 请求摘要 | 按 ID 在内存合并，批写失败逐条重试 | 缓冲满时同步写；正常关闭排空，异常退出丢待写快照，见[请求记录与写入](request_lookup.md#request_storage) |
 | Usage record worker | 有界队列；记录深度、成败、丢弃和同步降级计数 | 默认拥塞降级同步写，也支持 `sample`/`drop`；池停机窗口使用独立提交状态，计费任务在调用侧同步执行 |
 | Ops 错误采集队列 | 入队前脱敏，按批窗、worker、条数和字节上限写库；Cyber 专项记录复用此队列；纯规则分类不接收 Gin Context，认证失败的 Key 不算主体 | 过载丢弃；停止先禁入队再等待已取出批次完成 |
-| Ops system log sink | 仅索引选定等级与组件并批量写入 PostgreSQL | 满队不阻塞请求（计入 `dropped`）；连续写库失败按 2 秒至 60 秒指数退避（退避期丢弃并计 `dropped`，单次成功即恢复）；`Start`/`Stop` 幂等且停后不可重启，超时不算排空 |
+| Ops system log sink | 仅索引选定等级与组件并批量写入 PostgreSQL | 满队不阻塞请求（计入 `dropped`）；连续写库失败按 2 秒至 60 秒指数退避（退避期丢弃并计 `dropped`，单次成功即恢复）；启停幂等且停后不可重启，超时不算排空 |
 | 指标、聚合、告警、报告与清理 | 各自维护周期、开关、leader lock 与 job heartbeat | 互斥任务优先 Redis 锁（部分故障回退 PG advisory lock），争抢失败跳过本轮 |
 | Usage cleanup | 持久状态 `pending`/`running`/`succeeded`/`failed`/`canceled`，分批删除 | 进程中断后超龄 `running` 任务可重新抢占继续执行 |
 | Usage export | 持久状态含 `expired`；创建经事务锁原子校验活动配额；按 `(created_at, id)` 降序流式写根目录受限临时 CSV 并原子重命名 | 单任务超时直标终态 `failed` 避免占满 worker；优雅停机中断重置回 `pending`，异常退出超龄 `running` 重新从头生成，半成品不外露 |
@@ -76,9 +76,9 @@
 
 原始 `usage_logs`、Ops 事件与系统指标是权威数据源，小时/日预聚合及缓存仅作读优化，覆盖不足时回退原始表；聚合结果绝不参与余额或订阅扣减。
 
-- 系统请求口径：管理员用量默认含用户请求与系统模型请求，支持 `request_source` 筛选（`system` 指全部系统来源，`all` 或省略为全部），汇总返回已知成本与 `incomplete_cost_requests`（含费用未知和部分成本）。系统请求仅管理员可见（列表、统计、导出、清理共用筛选），计入提供商成本，排除出用户消费排行与 Ops 流量指标。
+- 系统请求口径：管理员用量默认含用户与系统模型请求，支持 `request_source` 筛选（`system` 为系统来源，`all` 或省略为全部），汇总返回已知成本与 `incomplete_cost_requests`。系统请求仅管理员可见，计入提供商成本，不入用户消费排行与 Ops 流量指标。
 - 统计维度与缓存：付款主体与行为主体、用户费用与提供商成本、各模型分别统计。各数据集独立持有缓存 key、TTL、singleflight 与 stale refresh，返回独立副本；`pkg/querycache` 仅管缓存，ETag、304 与响应头归 HTTP 层。
-- 同查询合并：管理用量统计、仪表盘图表和组合快照经 `GetOrLoadContext` 合并相同查询。各等待者独立响应取消与截止时间，最后等待者离开即取消底层查询（继承首个调用的上下文值）；无等待者立即移出合并表，已取消查询的迟到结果丢弃。快照加载使用预解析参数，Gin Context 留在 HTTP 协程。
+- 同查询合并：管理用量统计、仪表盘图表和组合快照按缓存键合并相同并发查询。各等待者独立响应取消与截止时间，最后等待者离开即取消底层查询（继承首个调用的上下文值）；无等待者立即移出合并表，已取消查询的迟到结果丢弃。快照加载使用预解析参数，Gin Context 留在 HTTP 协程。
 - 日历与时区：日期解析在缺省或无效用户时区时回退服务端时区；纯日期结束值按日历加一天作排他上界（跨夏令时可为 23 或 25 小时），带偏移的明确时间不加一天。公开查询、排行与仪表盘各自保持默认窗口。用量存储与仪表盘共用日历对象（事务派生继承）按命名时区做日分组；多维聚合先用 UTC 桶再按查询时区重分桶；团队日统计用团队日历。
 - 水位与实时视图：预聚合仅在闭合时间桶推进 watermark，当前活跃桶不作最终历史；回填、重算或清理后须失效相关缓存并核对覆盖区间。实时 Ops 视图来自短窗口、计数器和 WebSocket，适合排障而非长期审计；页面无数据时需区分监控关闭、筛选条件、覆盖不足、采集丢弃、超时或无流量。
 
@@ -108,18 +108,14 @@
 
 ## 创作台数据生命周期
 
-创作台分离保存任务元数据与临时素材，详情见[创作台](../domains/creative_studio.md)与[数据归属](../architecture/system_architecture.md#数据归属)：
-
-- 素材不入库：原图、mask、生成图和 prompt 明文仅存 Redis 临时键（默认 TTL 30 分钟），不在 PostgreSQL、数据库备份或普通日志中，恢复数据库不恢复图片。
-- 确认与补偿：客户端确认保存后先写 `acked` 元数据再删临时输出键，删除失败由 transient cleanup reconciler 周期重试；取消与失败路径保持 `release_pending` 直至补偿完成。
-- 核心指标：重点监控 `provider_succeeded`、`settlement_pending`、`release_pending` 数量、outbox 延迟、lease lost、结算/释放重试、`result_lost` 及 transient cleanup 失败。
-- 资金与用量独立：hold、capture、release 幂等记录与 `usage_logs` 按常规资金和统计留存规则处理，不随临时素材 TTL 消失。
+- 临时素材与备份：原图、mask、生成图与 prompt 仅存 Redis（TTL 30 分钟），不入 PG、备份或日志；资金幂等与 `usage_logs` 按常规留存（见[创作台](../domains/creative_studio.md)、[数据归属](../architecture/system_architecture.md#数据归属)）。
+- 核心观测指标：重点监控 `provider_succeeded`、`settlement_pending`、`release_pending` 积压量、outbox 延迟、lease lost、结算/释放重试、`result_lost` 及临时素材补偿清理（transient cleanup reconciler）失败计数。
 
 ## 备份与恢复范围
 
 `backup` 将 PostgreSQL dump 流式写至本地或 S3 兼容存储，配置、记录、定时和恢复均受维护锁保护。新建备份统一命名为 `tr_YYYYMMDD_HHMMSS.sql.gz`（固定 `tr` 前缀）；下载与恢复读取记录中保存的名称与对象键，历史 `sub2api` 前缀备份继续可访问。
 
-- 默认排除组：默认策略排除 `backupContentTableDataGroups` 的四类数据（须手动勾选）：`usage_records`、Ops 日志、专项审计历史与 `runtime_data`。`completed` 仅代表所选内容写入完成。
+- 默认排除组：默认策略排除四类可选表组（须手动勾选）：`usage_records`、Ops 日志、专项审计历史与 `runtime_data`。`completed` 仅代表所选内容写入完成。
 - 运行态排除项：提供商余额提醒状态与 `usage_export_tasks` 属 `runtime_data`（配置留在提供商 Extra）。本地 `exports/usage` CSV 不在 dump 中，恢复后缺文件的完成任务下载返回已过期。
 - `usage_records` 组：同时包含 `usage_logs`、聚合表、`billing_usage_entries`、`usage_billing_dedup` 及归档。恢复后如需保留历史结算明细或请求去重证据须勾选并评估体积。
 - 始终包含的插件数据：`plugin_indexes`、`plugin_installations`、`plugin_kv` 和 `plugin_ledger` 始终包含（台账承载幂等证据）。恢复数据库须同步恢复固定 TOTP 加密密钥；本地插件包不在 dump 中（上传来源留原归档，索引来源按已接受摘要重下）。
@@ -133,4 +129,4 @@
 - 加密与保留清理：敏感 S3 配置落库须配置稳定加密密钥，拒绝临时生成密钥。保留清理同时删除产物和记录，失败保留可诊断状态。
 - 本地文件与恢复状态：本地备份经受根目录约束句柄核对真实目标（允许根目录内符号链接，拒绝逃逸链接，配置路径不扩权）。`running` 记录登记失败则不启动恢复；数据库已提交而终态记录写入失败时不回滚库变更，详见[备份与维护执行](deployment_and_migrations.md#maintenance_execution)。
 
-相关文档：[运维监控与告警](ops_monitoring_and_alerting.md)、[路由与结算](../domains/routing_and_billing.md)、[部署与数据库迁移](deployment_and_migrations.md)、[配置](../interfaces/configuration.md)、[运维目录](index.md)。
+相关文档：[运维监控与告警](ops_monitoring_and_alerting.md)、[路由与结算](../domains/routing_and_billing.md)、[迁移](deployment_and_migrations.md)、[配置](../interfaces/configuration.md)、[运维目录](index.md)。
