@@ -51,7 +51,8 @@ OpenAI 正式支持 `oauth` 和 `apikey` 两类提供商：
 - 回合 ID 与透传改写：`session` 和 `full` 模式下每请求生成新 turn ID，同次请求的 HTTP 头、`client_metadata` 与内嵌 turn metadata 共用该 ID（内部重试不重算）；透传大请求体仅局部改写 `client_metadata`，旧版 `/responses/compact` 不受影响。
 - 设备 ID 优先级：管理员手动配置的 device ID 优先于派生值。
 
-### 会话头优先级
+<a id="openai_session_identity"></a>
+### 会话头优先级与提示缓存键
 
 手动粘性会话头按以下顺序读取，均缺失时回退到 `prompt_cache_key`（WS 会话日志沿用相同顺序）：
 
@@ -60,6 +61,10 @@ OpenAI 正式支持 `oauth` 和 `apikey` 两类提供商：
 3. `conversation_id`
 4. OpenCode 会话头
 5. CodeBuddy 会话头
+
+Chat 转 Responses 时，只有缺少显式会话标识和 `prompt_cache_key` 的标准 Chat 请求才可自动派生缓存键。派生保留映射后的模型、推理强度、工具选择、工具和旧版函数声明。API Key 提供商按调用方 API Key 隔离自动派生的键。
+
+自动键与本地 Chat 会话哈希采用相同的消息边界。按顺序采集开头连续的 `system` 和 `developer` 指令，遇到其他角色即结束指令前缀，并独立采集首条 `user` 消息。后续指令仍参与转发，不改变自动键。
 
 Messages 转 OpenAI 的提示缓存摘要按提供商与 API Key 隔离命名空间，取最长有效前缀并按 TTL 过期，替换时先写新链再删旧链（纯内存、无后台清理）。
 

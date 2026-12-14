@@ -704,9 +704,8 @@ func TestForwardAsChatCompletions_TransportErrorFailsOver(t *testing.T) {
 }
 
 // TestForwardAsChatCompletions_APIKeyAutoDerivesStableIsolatedPromptCacheKey
-// compares appended history on one key with the same history on another. It
-// checks stable first-key seeds and session headers, plus distinct other-key
-// values.
+// verifies that later instructions preserve the outgoing key and session
+// header within one tenant while different tenants remain isolated.
 func TestForwardAsChatCompletions_APIKeyAutoDerivesStableIsolatedPromptCacheKey(t *testing.T) {
 	response := func() *http.Response {
 		return &http.Response{
@@ -726,8 +725,16 @@ func TestForwardAsChatCompletions_APIKeyAutoDerivesStableIsolatedPromptCacheKey(
 			},
 		},
 	}
-	firstBody := []byte(`{"model":"gpt-5.4","messages":[{"role":"system","content":"be concise"},{"role":"user","content":"hello"}],"stream":false}`)
-	appendedBody := []byte(`{"model":"gpt-5.4","messages":[{"role":"system","content":"be concise"},{"role":"user","content":"hello"},{"role":"assistant","content":"hi"},{"role":"user","content":"continue"}],"stream":false}`)
+	const opening = `{"model":"gpt-5.4","messages":[
+		{"role":"system","content":"be concise"},
+		{"role":"developer","content":"answer in English"},
+		{"role":"user","content":"hello"}`
+	firstBody := []byte(opening + `],"stream":false}`)
+	appendedBody := []byte(opening + `,
+		{"role":"assistant","content":"hi"},
+		{"role":"system","content":"this turn only"},
+		{"role":"developer","content":"reply in JSON"},
+		{"role":"user","content":"continue"}],"stream":false}`)
 
 	forward := func(apiKeyID int64, body []byte) {
 		rec := httptest.NewRecorder()
