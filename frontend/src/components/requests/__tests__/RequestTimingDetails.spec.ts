@@ -1,155 +1,116 @@
-import { describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
+import { finishMotion, mockMotionEnvironment } from '@/__tests__/helpers/motion'
 import RequestTimingDetails from '../RequestTimingDetails.vue'
 
-// RequestTimingDetails.spec.ts tests compact timing presentation for missing observations,
-// failed admission, and stream-mode uncertainty. Component mounts use persisted timing
-// fixtures and optional caller rows so assertions cover rendered grouping and display
-// precedence.
-
+// RequestTimingDetails.spec.ts tests actual teleported inspection, compact clock
+// selection, payload grouping, stream filtering and keyboard dismissal.
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+enableAutoUnmount(afterEach)
+afterEach(() => vi.restoreAllMocks())
 
-describe('request timing grid', () => {
-  // A failed admission contains measured zero alongside an unavailable slot observation.
-  // The test protects displaying zero and naming the unacquired slot under the request-end
-  // heading.
-  it('marks a failed admission at the slot row and keeps measured zero', () => {
+describe('usage timing inspector', () => {
+  it('mounts the chart on demand and groups equal measured sizes and transport flags', async () => {
+    const wrapper = mount(RequestTimingDetails, {
+      props: {
+        timing: {
+          upstream_started_ms: 54,
+          upstream_finished_ms: 5311,
+          request_raw_bytes: 2048,
+          request_decoded_bytes: 2048,
+          upstream_request_bytes: 2048,
+          request_compressed: 0,
+          upstream_attempt_count: 2,
+          upstream_connection_reused: true,
+          upstream_wrote_request_error: true,
+        },
+      },
+      global: { stubs: { Teleport: true } },
+    })
+    expect(wrapper.find('[data-testid="timing-detail-tooltip"]').exists()).toBe(false)
+    await wrapper.get('[data-icon-trigger]').trigger('mouseenter')
+    expect(wrapper.find('[data-testid="timing-detail-tooltip"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('requests.timing.upstreamEnd')
+    expect(wrapper.text()).toContain('5.31s')
+    expect(wrapper.text().match(/2\.0KB/g)).toHaveLength(1)
+    expect(wrapper.text()).toContain('requests.timing.sameSize')
+    expect(wrapper.text()).toContain('requests.timing.compressedNo')
+    expect(wrapper.text()).toContain('requests.timing.phases.beforeRetry')
+    expect(wrapper.text()).toContain('usage.timingReused')
+    expect(wrapper.text()).toContain('usage.timingWriteError')
+  })
+
+  it('centers the trigger and keeps the chart intact until hover dismissal finishes', async () => {
+    mockMotionEnvironment()
+    const wrapper = mount(RequestTimingDetails, {
+      attachTo: document.body,
+      props: { timing: { upstream_started_ms: 10, upstream_finished_ms: 500 } },
+      global: { stubs: { transition: false } },
+    })
+    const trigger = wrapper.get('[data-icon-trigger]')
+    expect(trigger.classes()).toContain('self-center')
+    await trigger.trigger('mouseenter')
+    const button = wrapper.get('button[aria-haspopup="dialog"]')
+    const panel = document.getElementById(button.attributes('aria-controls'))!
+    const chart = panel.querySelector('[data-testid="timing-detail-tooltip"]')!
+    await finishMotion(panel)
+    await trigger.trigger('mouseleave')
+    expect(button.attributes('aria-expanded')).toBe('false')
+    expect(panel.contains(chart)).toBe(true)
+    expect(panel.hasAttribute('inert')).toBe(true)
+    await trigger.trigger('mouseenter')
+    await finishMotion(panel)
+    expect(panel.contains(chart)).toBe(true)
+    await trigger.trigger('mouseleave')
+    await finishMotion(panel)
+    expect(panel.contains(chart)).toBe(false)
+  })
+
+  it('supports keyboard entry and dismissal and clears selection after closing', async () => {
+    const wrapper = mount(RequestTimingDetails, {
+      attachTo: document.body,
+      props: { timing: { upstream_started_ms: 10, upstream_finished_ms: 500 } },
+      global: { stubs: { transition: false } },
+    })
+    const button = wrapper.get('button[aria-haspopup="dialog"]')
+    await button.trigger('keydown', { key: 'ArrowDown' })
+    await nextTick()
+    const panel = document.getElementById(button.attributes('aria-controls'))!
+    expect(panel.contains(document.activeElement)).toBe(true)
+    panel.querySelector<HTMLButtonElement>('[data-phase="gateway"]')!.click()
+    await nextTick()
+    expect(panel.querySelector('[data-testid="timing-measurements"]')).toBeTruthy()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await nextTick()
+    expect(button.attributes('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(button.element)
+    await finishMotion(panel)
+    await button.trigger('click')
+    expect(panel.querySelector('[data-testid="timing-measurements"]')).toBeNull()
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    await nextTick()
+    expect(button.attributes('aria-expanded')).toBe('false')
+  })
+
+  it('shows incomplete admission details with measured zeros and suppresses inapplicable events', async () => {
     const wrapper = mount(RequestTimingDetails, {
       props: {
         timing: {
           timing_admitted: 0,
-          timing_stream: 1,
-          user_slot_wait_ms: 0,
           request_body_read_ms: 3,
+          user_slot_wait_ms: 0,
+          timing_stream: 0,
+          first_visible_output_ms: 1200,
         },
-      },
-    })
-    expect(wrapper.text()).toContain('requests.timing.untilEnd')
-    expect(wrapper.text()).not.toContain('requests.timing.beforeSlot')
-    expect(wrapper.text()).not.toContain('requests.timing.totalIsSlot')
-    expect(wrapper.text()).toContain('0ms')
-    expect(wrapper.text()).toContain('requests.timing.notAdmitted')
-    wrapper.unmount()
-  })
-
-  // Historical input contains a retired SSE timing observation. The test protects ignoring
-  // that observation and retaining current event labels without inventing admission status
-  // from old fields.
-  it('does not recover retired SSE timing from historical records', () => {
-    const wrapper = mount(RequestTimingDetails, {
-      props: { timing: { upstream_first_sse_data_ms: 1500 }, stream: true },
-    })
-    expect(wrapper.text()).not.toContain('1.50s')
-    expect(wrapper.text()).not.toContain('requests.timing.beforeSlot')
-    expect(wrapper.text()).not.toContain('requests.timing.notAdmitted')
-    expect(wrapper.text()).toContain('requests.timingNames.first_visible_output_ms')
-    wrapper.unmount()
-  })
-
-  // A synchronous request contains a stream-only event observation. The test protects
-  // hiding that event while retaining a recorded stage applicable to synchronous request
-  // timing.
-  it('hides stream-only stages for synchronous requests', () => {
-    const wrapper = mount(RequestTimingDetails, {
-      props: {
-        timing: { timing_stream: 0, first_visible_output_ms: 1200, upstream_wrote_request_ms: 40 },
         stream: true,
       },
+      global: { stubs: { Teleport: true } },
     })
+    await wrapper.get('button[aria-haspopup]').trigger('click')
+    expect(wrapper.text()).toContain('requests.timing.notAdmitted')
+    expect(wrapper.text()).toContain('0ms')
     expect(wrapper.text()).not.toContain('requests.timingNames.first_visible_output_ms')
-    expect(wrapper.text()).not.toContain('1.20s')
-    expect(wrapper.text()).toContain('40ms')
-    wrapper.unmount()
-  })
-
-  // Successful admission records its component durations and slot observation. The test
-  // protects the before-slot heading and the label explaining the relationship between
-  // their total and slot timing.
-  it('titles the durations with their total before the slot row', () => {
-    const wrapper = mount(RequestTimingDetails, {
-      props: {
-        timing: {
-          timing_admitted: 1,
-          request_body_read_ms: 12,
-          preprocess_ms: 4,
-          user_slot_wait_ms: 0,
-          provider_slot_wait_ms: 104,
-          provider_slot_acquired_ms: 120,
-        },
-      },
-    })
-    expect(wrapper.text()).toContain('requests.timing.beforeSlot')
-    expect(wrapper.text()).toContain('requests.timing.totalIsSlot')
-    wrapper.unmount()
-  })
-
-  // Neither the timing record nor the caller supplies stream mode. The test protects
-  // retaining stream-only observations instead of treating the omitted boolean as a
-  // synchronous request.
-  it('keeps stream-only stages when neither the record nor the caller knows the mode', () => {
-    const wrapper = mount(RequestTimingDetails, {
-      props: { timing: { first_visible_output_ms: 1060 } },
-    })
-    expect(wrapper.text()).toContain('requests.timingNames.first_visible_output_ms')
-    expect(wrapper.text()).toContain('1.06s')
-    wrapper.unmount()
-  })
-
-  // The caller supplies an additional measurement row through the component slot. The test
-  // protects placing that content before the standard timing event groups in rendered
-  // order.
-  it('renders caller rows before the timing groups', () => {
-    const wrapper = mount(RequestTimingDetails, {
-      props: { timing: { upstream_wrote_request_ms: 40 } },
-      slots: { default: '<span>size</span><span>8KB</span>' },
-    })
-    const text = wrapper.text()
-    expect(text.indexOf('8KB')).toBeLessThan(text.indexOf('requests.timing.events'))
-    wrapper.unmount()
-  })
-
-  // A timing record carries admission stages, preprocess sub-stages, post-slot attempt
-  // preparation, and timeline milestones. The test protects nesting preprocess sub-stages
-  // inside Stage 1 before Stage 2 post-slot preparation and Stage 3 timeline events.
-  it('nests preprocess substages before post-slot preparation and timeline milestones', () => {
-    const wrapper = mount(RequestTimingDetails, {
-      props: {
-        timing: {
-          request_decoded_bytes: 2048,
-          upstream_request_bytes: 4096,
-          request_compressed: 1,
-          request_body_read_ms: 0,
-          preprocess_ms: 16,
-          user_slot_wait_ms: 0,
-          provider_slot_wait_ms: 0,
-          request_body_decode_ms: 2,
-          bootstrap_ms: 14,
-          provider_prepare_ms: 18,
-          provider_slot_acquired_ms: 16,
-          upstream_wrote_request_ms: 34,
-          upstream_first_response_byte_ms: 534,
-        },
-      },
-    })
-    const text = wrapper.text()
-    expect(text).toContain('requests.decodedSize')
-    expect(text).toContain('2.0KB')
-    expect(text).toContain('requests.upstreamRequestSize')
-    expect(text).toContain('4.0KB')
-    expect(text).toContain('requests.requestCompressed')
-    expect(text).toContain('requests.timing.compressedYes')
-    expect(text).toContain('1. requests.timing.beforeSlot')
-    expect(text).toContain('requests.timing.preprocessSteps')
-    expect(text).toContain('2. requests.timing.afterSlot')
-    expect(text).toContain('3. requests.timing.events')
-    expect(text).toContain('+500ms')
-    expect(text.indexOf('requests.timing.preprocessSteps')).toBeLessThan(
-      text.indexOf('requests.timingNames.user_slot_wait_ms'),
-    )
-    expect(text.indexOf('requests.timing.afterSlot')).toBeLessThan(
-      text.indexOf('requests.timing.events'),
-    )
-    expect(text).not.toContain('requests.timingNames.moderation_external_ms')
-    wrapper.unmount()
+    expect(wrapper.text()).not.toContain('requests.timingNames.provider_slot_wait_ms')
   })
 })

@@ -428,18 +428,11 @@
                 >{{ formatDuration(row.duration_ms) }}</span
               >
             </div>
-            <button
+            <RequestTimingDetails
               v-if="row.detailed_timing"
-              type="button"
-              class="group relative flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-surface-subtle text-gray-400 transition-colors hover:bg-surface-hover hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 dark:text-gray-500 dark:hover:text-white"
-              :aria-label="t('usage.detailedTiming')"
-              :title="t('usage.detailedTiming')"
-              @mouseenter="showTimingTooltip($event, row)"
-              @mouseleave="hideTimingTooltip"
-              @click.stop="toggleTimingTooltip($event, row)"
-            >
-              <Icon name="infoCircle" size="xs" />
-            </button>
+              :timing="row.detailed_timing"
+              :stream="row.stream"
+            />
           </div>
         </template>
 
@@ -702,77 +695,6 @@
             v-else-if="tokenTooltipPosition.placement === 'left'"
             class="tooltip-caret -right-1 -translate-y-1/2 border-r border-t"
             :style="{ top: tokenTooltipPosition.arrowY + 'px' }"
-          ></div>
-        </div>
-      </div>
-    </MotionTransition>
-  </Teleport>
-
-  <!-- Timing details render in a portal; pointer hover opens inspection and click pins it for touch use. -->
-  <Teleport to="body">
-    <MotionTransition name="fade">
-      <div
-        v-if="timingTooltipVisible"
-        :inert="!timingTooltipVisible || undefined"
-        ref="timingTooltipRef"
-        data-testid="timing-detail-tooltip"
-        class="pointer-events-none fixed z-teleport-tooltip"
-        :class="{ invisible: !timingTooltipReady }"
-        :style="{
-          left: timingTooltipPosition.x + 'px',
-          top: timingTooltipPosition.y + 'px',
-        }"
-      >
-        <div
-          class="w-max max-w-[calc(100vw-1.5rem)] break-words whitespace-normal tooltip-panel rounded-control px-3 py-2.5 text-xs shadow-xl md:whitespace-nowrap"
-        >
-          <div class="text-xs font-semibold text-gray-300 mb-1.5">
-            {{ t('usage.detailedTiming') }}
-          </div>
-          <RequestTimingDetails
-            v-if="timingTooltipData"
-            :timing="timingTooltipData.detailed_timing ?? {}"
-            :stream="timingTooltipData.stream"
-          >
-            <span class="text-gray-400">{{ t('usage.timingRequestSize') }}</span>
-            <span class="font-medium tabular-nums text-right">{{
-              formatRequestSize(
-                timingTooltipData.detailed_timing?.request_raw_bytes ??
-                  timingTooltipData.detailed_timing?.request_content_length,
-              )
-            }}</span>
-            <span class="text-gray-400">{{ t('usage.timingAttempts') }}</span>
-            <span class="font-medium tabular-nums text-right">{{
-              timingTooltipData.detailed_timing?.upstream_attempt_count ?? '-'
-            }}</span>
-          </RequestTimingDetails>
-          <div
-            v-if="
-              timingTooltipData?.detailed_timing?.upstream_connection_reused ||
-              timingTooltipData?.detailed_timing?.upstream_wrote_request_error
-            "
-            class="mt-1.5 flex flex-wrap gap-x-2 text-xs"
-          >
-            <span
-              v-if="timingTooltipData.detailed_timing?.upstream_connection_reused"
-              class="text-emerald-400"
-              >{{ t('usage.timingReused') }}</span
-            >
-            <span
-              v-if="timingTooltipData.detailed_timing?.upstream_wrote_request_error"
-              class="text-rose-400"
-              >{{ t('usage.timingWriteError') }}</span
-            >
-          </div>
-          <div
-            v-if="timingTooltipPosition.placement === 'right'"
-            class="tooltip-caret -left-1 -translate-y-1/2 border-b border-l"
-            :style="{ top: timingTooltipPosition.arrowY + 'px' }"
-          ></div>
-          <div
-            v-else-if="timingTooltipPosition.placement === 'left'"
-            class="tooltip-caret -right-1 -translate-y-1/2 border-r border-t"
-            :style="{ top: timingTooltipPosition.arrowY + 'px' }"
           ></div>
         </div>
       </div>
@@ -1237,7 +1159,6 @@ import { COPY_FEEDBACK_MS } from '@/constants/ui'
 import { formatDateTime, formatReasoningEffort, reasoningEffortValuesEqual } from '@/utils/format'
 import { formatCacheTokens, formatMultiplier } from '@/utils/formatters'
 import { formatTokenPricePerMillion } from '@/utils/usagePricing'
-import { formatRequestSize } from '@/utils/requestTiming'
 import { getUsageServiceTierLabel } from '@/utils/usageServiceTier'
 import { resolveUsageRequestType } from '@/utils/usageRequestType'
 import { formatUsageTps } from '@/utils/usageTps'
@@ -1292,12 +1213,8 @@ import type { Column } from '@/components/common/table/types'
 // flags determine which details are exposed; user billing and provider charges use their
 // own amount formatters.
 //
-// Floating cost, token, timing, and protocol-conversion panels render outside table cells to
-// escape scrolling-container clipping. Their row identities are checked after Vue updates
-// before positioning, so a superseded opening cannot position another row's panel. Timing and
-// protocol conversion additionally support pinned inspection on touch screens. Viewport
-// measurements choose a side placement when space permits and clamp overlays when neither
-// side fits.
+// Timing inspection owns its interactive HelpTooltip. The other panels measure
+// the selected row after rendering to avoid positioning stale content in the table.
 
 // providerBilled multiplies the provider statistics cost by the provider rate. A missing
 // statistics cost uses total cost, a missing multiplier uses one, and NaN produces zero for
@@ -1650,19 +1567,6 @@ function formatCacheWriteAnomalyText(
   return t('admin.usage.cacheWriteAnomalyExceeds', { raw })
 }
 
-// timingTooltipVisible, timingTooltipReady, timingTooltipRef, timingTooltipPosition, and
-// timingTooltipData coordinate the timing panel: selection and mounting precede measured
-// positioning, then readiness reveals its content.
-const timingTooltipVisible = ref(false)
-const timingTooltipReady = ref(false)
-const timingTooltipRef = ref<HTMLElement | null>(null)
-const timingTooltipPosition = ref<TooltipPosition>({ x: 0, y: 0, arrowY: 0, placement: 'overlay' })
-const timingTooltipData = ref<AdminUsageLog | null>(null)
-// timingTooltipAnchor identifies the click target exempt from outside-click dismissal,
-// while timingTooltipPinned keeps inspection open after pointer exit.
-const timingTooltipAnchor = ref<HTMLElement | null>(null)
-const timingTooltipPinned = ref(false)
-
 // conversionTooltipVisible, conversionTooltipReady, conversionTooltipRef,
 // conversionTooltipPosition, and conversionTooltipData coordinate the administrator
 // protocol-conversion floating panel across render measurement and viewport clamping.
@@ -1676,7 +1580,7 @@ const conversionTooltipPosition = ref<TooltipPosition>({
   placement: 'overlay',
 })
 const conversionTooltipData = ref<AdminUsageLog | null>(null)
-// conversionTooltipAnchor and conversionTooltipPinned mirror timing-panel touch pinning so
+// conversionTooltipAnchor and conversionTooltipPinned support touch inspection so
 // administrators can tap a conversion badge to keep its loss breakdown open.
 const conversionTooltipAnchor = ref<HTMLElement | null>(null)
 const conversionTooltipPinned = ref(false)
@@ -1886,80 +1790,9 @@ const hideTokenTooltip = () => {
   tokenTooltipData.value = null
 }
 
-// updateTimingTooltip opens timing details only for a row carrying detailed timing
-// observations. It records the triggering anchor and row before rendering the panel and
-// measuring its dimensions.
-//
-// After nextTick, visibility, row identity, and the mounted element must still match the
-// pending opening. A close or another row selection therefore prevents stale positioning.
-// Accepted measurements set the panel coordinates and readiness; the caller separately
-// decides whether this timing inspection remains pinned during pointer movement.
-const updateTimingTooltip = async (event: MouseEvent, row: AdminUsageLog) => {
-  if (!row.detailed_timing) return
-  // Keep the timing row and anchor together across rendering; visibility and row
-  // checks reject obsolete measurements before position and readiness publish.
-  const target = event.currentTarget as HTMLElement
-  const rect = target.getBoundingClientRect()
-  timingTooltipAnchor.value = target
-  timingTooltipData.value = row
-  timingTooltipReady.value = false
-  timingTooltipVisible.value = true
-  await nextTick()
-
-  if (!timingTooltipVisible.value || timingTooltipData.value !== row || !timingTooltipRef.value)
-    return
-  timingTooltipPosition.value = calculateTooltipPosition(
-    rect,
-    timingTooltipRef.value.getBoundingClientRect(),
-  )
-  timingTooltipReady.value = true
-}
-
-// showTimingTooltip starts the timing-panel opening flow for the supplied usage row.
-const showTimingTooltip = (event: MouseEvent, row: AdminUsageLog) => {
-  void updateTimingTooltip(event, row)
-}
-
-// closeTimingTooltip closes timing details and clears the selected row, anchor, readiness,
-// and pinned state.
-const closeTimingTooltip = () => {
-  timingTooltipVisible.value = false
-  timingTooltipReady.value = false
-  timingTooltipData.value = null
-  timingTooltipAnchor.value = null
-  timingTooltipPinned.value = false
-}
-
-// hideTimingTooltip closes transient timing inspection after pointer exit. A pinned panel
-// stays open so touch or click users can inspect its content until a separate close action.
-const hideTimingTooltip = () => {
-  if (timingTooltipPinned.value) return
-  closeTimingTooltip()
-}
-
-// toggleTimingTooltip closes an already pinned panel for the same row or pins a new
-// opening. It awaits timing-panel positioning after pinning so the click interaction
-// survives hover exit.
-const toggleTimingTooltip = async (event: MouseEvent, row: AdminUsageLog) => {
-  if (timingTooltipVisible.value && timingTooltipPinned.value && timingTooltipData.value === row) {
-    closeTimingTooltip()
-    return
-  }
-  timingTooltipPinned.value = true
-  await updateTimingTooltip(event, row)
-}
-
-// handleTimingTooltipDocumentClick ignores clicks contained by the current timing or
-// protocol-conversion anchor and closes pinned inspection panels on outside clicks.
-const handleTimingTooltipDocumentClick = (event: MouseEvent) => {
+// Clicks outside the conversion badge close its pinned panel.
+const handleConversionDocumentClick = (event: MouseEvent) => {
   const target = event.target
-  const inTimingAnchor =
-    timingTooltipAnchor.value &&
-    target instanceof Node &&
-    timingTooltipAnchor.value.contains(target)
-  if (!inTimingAnchor) {
-    closeTimingTooltip()
-  }
   const inConversionAnchor =
     conversionTooltipAnchor.value &&
     target instanceof Node &&
@@ -2033,12 +1866,12 @@ const toggleConversionTooltip = async (event: MouseEvent, row: AdminUsageLog) =>
 }
 
 onMounted(() => {
-  document.addEventListener('click', handleTimingTooltipDocumentClick)
+  document.addEventListener('click', handleConversionDocumentClick)
 })
 
-// Remove the document-level timing listener when this table unmounts so later clicks
+// Remove the document-level conversion listener when this table unmounts so later clicks
 // cannot operate on its stored anchor state.
 onUnmounted(() => {
-  document.removeEventListener('click', handleTimingTooltipDocumentClick)
+  document.removeEventListener('click', handleConversionDocumentClick)
 })
 </script>

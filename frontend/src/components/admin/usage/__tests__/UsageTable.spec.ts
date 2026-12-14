@@ -1,4 +1,4 @@
-import { nextMotionFrame } from '@/__tests__/helpers/motion'
+import { finishMotion, nextMotionFrame } from '@/__tests__/helpers/motion'
 // ipGeoMocks controls per-address cache state and batch results so table cases can
 // assert lookup payloads and failure events.
 const ipGeoMocks = vi.hoisted(() => ({
@@ -33,6 +33,7 @@ import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 
 import UsageTable from '../UsageTable.vue'
+import RequestTimeline from '@/components/requests/RequestTimeline.vue'
 
 // UsageTable.spec.ts tests billing, identity, tooltip positioning, and IP lookup
 // behavior in usage rows. Table-slot stubs expose actual cell content, while clipboard
@@ -84,8 +85,7 @@ const messages: Record<string, string> = {
   'keys.copied': 'Copied',
   'keys.copyToClipboard': 'Copy to clipboard',
   'usage.detailedTiming': 'Detailed Timing',
-  'usage.timingRequestSize': 'Request size',
-  'usage.timingAttempts': 'Attempts',
+  'usage.latencyDuration': 'Upstream time',
   'usage.timingReused': 'Reused conn',
   'usage.timingWriteError': 'Write error',
   'common.copyFailed': 'Copy failed',
@@ -385,6 +385,8 @@ describe('admin UsageTable detailed timing tooltip', () => {
               bootstrap_ms: 14,
               provider_prepare_ms: 21,
               provider_slot_acquired_ms: 120,
+              upstream_started_ms: 150,
+              upstream_finished_ms: 1520,
               upstream_got_conn_ms: 200,
               upstream_get_conn_ms: 180,
               upstream_wrote_request_ms: 420,
@@ -400,34 +402,39 @@ describe('admin UsageTable detailed timing tooltip', () => {
         columns: [{ key: 'latency', label: 'Latency' }],
       },
       global: {
-        stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true },
+        stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, RequestIdLink: true },
       },
     })
 
-    const timingButton = wrapper.get('button[title="Detailed Timing"]')
-    await timingButton.trigger('mouseenter')
+    const timingButton = wrapper.get('button[aria-label="Detailed Timing"]')
+    expect(wrapper.text()).toContain('Upstream time')
+    await wrapper.get('[data-icon-trigger]').trigger('mouseenter')
     await nextTick()
 
-    expect(wrapper.text()).toContain('requests.timingNames.provider_slot_acquired_ms')
-    expect(wrapper.text()).toContain('2.00MB')
-    expect(wrapper.text()).toContain('7.97MB')
-    expect(wrapper.text()).toContain('8.00MB')
-    expect(wrapper.text()).toContain('requests.timing.compressedYes')
-    expect(wrapper.text()).toContain('requests.timing.preprocessSteps')
-    expect(wrapper.text()).toContain('requests.timing.afterSlot')
-    expect(wrapper.text()).toContain('requests.timingNames.bootstrap_ms')
-    expect(wrapper.text()).toContain('requests.timingNames.provider_prepare_ms')
-    expect(wrapper.text()).toContain('120ms')
-    expect(wrapper.text()).toContain('requests.timingNames.upstream_first_event_ms')
-    expect(wrapper.text()).toContain('1.02s')
-    expect(wrapper.text()).not.toContain('requests.timing.durations')
-    expect(wrapper.text()).toContain('2')
+    expect(timingButton.attributes('aria-expanded')).toBe('true')
+    const timeline = wrapper.getComponent(RequestTimeline)
+    expect(timeline.text()).toContain('requests.timing.upstreamEnd')
+    expect(timeline.text()).toContain('1.52s')
+    expect(timeline.text()).toContain('2.00MB')
+    expect(timeline.text()).toContain('7.97MB')
+    expect(timeline.text()).toContain('8.00MB')
+    expect(timeline.text()).toContain('requests.timing.compressedYes')
+    await timeline.get('[data-phase="beforeRetry"]').trigger('click')
+    expect(timeline.text()).toContain('requests.timingNames.provider_slot_acquired_ms')
+    expect(timeline.text()).toContain('requests.timingNames.bootstrap_ms')
+    expect(timeline.text()).toContain('requests.timingNames.provider_prepare_ms')
+    expect(timeline.text()).toContain('120ms')
+    await timeline.get('[data-phase="receive"]').trigger('click')
+    expect(timeline.text()).toContain('requests.timingNames.upstream_first_event_ms')
+    expect(timeline.text()).toContain('1.02s')
+    wrapper.unmount()
   })
 
   // A timing panel is opened by a touch-style click. The test protects keeping it visible
   // after pointer exit and closing it on the next toggle.
   it('keeps the timing tooltip open after a mobile-style click until toggled again', async () => {
     const wrapper = mount(UsageTable, {
+      attachTo: document.body,
       props: {
         data: [
           {
@@ -439,22 +446,29 @@ describe('admin UsageTable detailed timing tooltip', () => {
         columns: [{ key: 'latency', label: 'Latency' }],
       },
       global: {
-        stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true },
+        stubs: {
+          DataTable: DataTableStub,
+          EmptyState: true,
+          Icon: true,
+          RequestIdLink: true,
+          transition: false,
+        },
       },
     })
 
-    const timingButton = wrapper.get('button[title="Detailed Timing"]')
+    const timingButton = wrapper.get('button[aria-label="Detailed Timing"]')
     await timingButton.trigger('click')
-    await nextTick()
-    expect(wrapper.find('[data-testid="timing-detail-tooltip"]').exists()).toBe(true)
+    const panel = document.getElementById(timingButton.attributes('aria-controls'))!
+    await finishMotion(panel)
+    expect(wrapper.findComponent(RequestTimeline).exists()).toBe(true)
 
-    await timingButton.trigger('mouseleave')
-    expect(wrapper.find('[data-testid="timing-detail-tooltip"]').exists()).toBe(true)
+    await wrapper.get('[data-icon-trigger]').trigger('mouseleave')
+    expect(timingButton.attributes('aria-expanded')).toBe('true')
 
     await timingButton.trigger('click')
-    await nextTick()
-    await nextMotionFrame()
-    expect(wrapper.find('[data-testid="timing-detail-tooltip"]').exists()).toBe(false)
+    await finishMotion(panel)
+    expect(wrapper.findComponent(RequestTimeline).exists()).toBe(false)
+    wrapper.unmount()
   })
 })
 

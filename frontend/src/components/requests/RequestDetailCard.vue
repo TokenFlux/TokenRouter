@@ -503,7 +503,7 @@ function shouldShowUsageConversion(usage: UsageEntry): boolean {
             <RequestTimeline
               v-if="attempt.failure_timings"
               class="mt-3 sm:ml-9"
-              :timing="attempt.failure_timings"
+              :timing="{ ...attempt.failure_timings, attempt_number: attempt.number }"
             />
           </li>
         </ol>

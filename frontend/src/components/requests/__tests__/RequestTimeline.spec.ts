@@ -2,38 +2,100 @@ import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import RequestTimeline from '../RequestTimeline.vue'
 
-// RequestTimeline.spec.ts tests ordering and scaling of request timing events alongside
-// failed admission display. Persisted timing fixtures exercise the real timeline component
-// and shared breakdown logic through rendered labels, rows, and width styles.
-
+// RequestTimeline.spec.ts tests the relationship between proportional intervals,
+// keyboard-accessible phase labels, observed details and the payload summary.
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 
+const timing = {
+  request_raw_bytes: 1048576,
+  request_decoded_bytes: 4194304,
+  upstream_request_bytes: 4198400,
+  request_compressed: 1,
+  request_body_read_ms: 2,
+  preprocess_ms: 8,
+  user_slot_wait_ms: 0,
+  provider_slot_wait_ms: 0,
+  request_body_decode_ms: 6,
+  session_ms: 2,
+  provider_prepare_ms: 15,
+  provider_slot_acquired_ms: 10,
+  upstream_started_ms: 25,
+  upstream_get_conn_ms: 25,
+  upstream_got_conn_ms: 110,
+  upstream_wrote_request_ms: 200,
+  upstream_first_response_byte_ms: 900,
+  upstream_finished_ms: 948,
+}
+
 describe('request timeline', () => {
-  // Recorded offsets arrive out of order with a whole-request duration. The test protects
-  // chronological rows, the closing total row, and bar scale relative to that duration.
-  it('orders recorded offsets and closes with the request total', () => {
-    const wrapper = mount(RequestTimeline, {
-      props: {
-        timing: {
-          upstream_first_response_byte_ms: 900,
-          upstream_started_ms: 100,
-          timing_stream: 1,
-        },
-        duration: 1800,
-      },
-    })
-    const rows = wrapper.findAll('li').map((row) => row.text())
-    expect(rows).toEqual([
-      'requests.timingNames.upstream_started_ms100ms',
-      'requests.timingNames.upstream_first_response_byte_ms900ms',
-      'requests.totalDuration1.80s',
+  it('renders one scaled strip and distinguishes the longest interval from its end offset', () => {
+    const wrapper = mount(RequestTimeline, { props: { timing, duration: 1000 } })
+    const segments = wrapper.findAll<HTMLButtonElement>('[data-segment]')
+    expect(segments.map((segment) => segment.element.style.width)).toEqual([
+      '2.5%',
+      '17.5%',
+      '70%',
+      '10%',
     ])
-    expect(wrapper.find('li span span').attributes('style')).toContain('width: 5.5')
+    expect(wrapper.text()).toContain('requests.totalDuration')
+    expect(wrapper.text()).toContain('700ms · 70%')
+    expect(wrapper.text()).not.toContain('requests.timingNames.upstream_first_response_byte_ms')
+    expect(wrapper.text()).toContain('1.00MB')
+    expect(wrapper.text().match(/4\.00MB/g)).toHaveLength(2)
+    expect(wrapper.text()).not.toContain('requests.timing.sameSize')
+    expect(wrapper.text()).toContain('requests.timing.compressedYes')
+    expect(wrapper.text().indexOf('requests.requestSize')).toBeGreaterThan(
+      wrapper.text().indexOf('requests.timing.phases.receive'),
+    )
+    wrapper.unmount()
   })
 
-  // Admission failed before any event offset was recorded and total duration is absent. The
-  // test protects the request-end admission label and omitting empty event and total rows.
-  it('omits the total row and names a failed admission', () => {
+  it('links hover, selection, nested preparation steps and raw events in a single detail panel', async () => {
+    const wrapper = mount(RequestTimeline, { props: { timing, duration: 1000 } })
+    const gateway = wrapper.get('[data-phase="gateway"]')
+    const send = wrapper.get('[data-segment="send"]')
+    await gateway.trigger('mouseenter')
+    expect(send.classes()).toContain('opacity-90')
+    await gateway.trigger('mouseleave')
+    expect(send.classes()).not.toContain('opacity-90')
+    await gateway.trigger('click')
+    expect(wrapper.get('[data-segment="gateway"]').attributes('aria-expanded')).toBe('true')
+    const text = wrapper.get('[data-testid="timing-measurements"]').text()
+    expect(text).toContain('requests.timingNames.provider_prepare_ms')
+    expect(text).toContain('requests.timingNames.request_body_decode_ms')
+    expect(text.indexOf('requests.timingNames.request_body_decode_ms')).toBeLessThan(
+      text.indexOf('requests.timingNames.user_slot_wait_ms'),
+    )
+    expect(text).toContain('0ms')
+    await send.trigger('click')
+    expect(gateway.attributes('aria-expanded')).toBe('false')
+    expect(wrapper.findAll('[data-testid="timing-measurements"]')).toHaveLength(1)
+    expect(wrapper.text()).not.toContain('requests.timingNames.provider_prepare_ms')
+    expect(wrapper.text()).toContain('85ms')
+    expect(wrapper.text()).toContain('90ms')
+    expect(wrapper.text()).toContain('requests.timingNames.upstream_wrote_request_ms')
+    await wrapper.get('[data-phase="send"]').trigger('click')
+    expect(wrapper.find('[data-testid="timing-measurements"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('keeps sub-percent intervals selectable and preserves late events outside the request range', async () => {
+    const wrapper = mount(RequestTimeline, {
+      props: {
+        timing: { upstream_started_ms: 1, upstream_finished_ms: 12000 },
+        duration: 10000,
+      },
+    })
+    expect(wrapper.get<HTMLButtonElement>('[data-segment="gateway"]').element.style.width).toBe(
+      '0.01%',
+    )
+    await wrapper.get('[data-phase="exchange"]').trigger('click')
+    expect(wrapper.text()).toContain('requests.timing.outside')
+    expect(wrapper.text()).toContain('12.00s')
+    wrapper.unmount()
+  })
+
+  it('shows an unsuccessful admission directly, without suggesting upstream work', () => {
     const wrapper = mount(RequestTimeline, {
       props: {
         timing: {
@@ -45,73 +107,28 @@ describe('request timeline', () => {
         },
       },
     })
-    expect(wrapper.text()).toContain('requests.timing.untilEnd')
+    expect(wrapper.text()).toContain('requests.timing.notAdmitted')
     expect(wrapper.text()).toContain('37ms')
+    expect(wrapper.text()).toContain('0ms')
     expect(wrapper.text()).not.toContain('requests.totalDuration')
-    expect(wrapper.find('ol').exists()).toBe(false)
+    expect(wrapper.find('[data-segment]').exists()).toBe(false)
+    wrapper.unmount()
   })
 
-  // A timing record carries an observed request payload size in bytes. The test protects
-  // rendering the request-size label and formatted binary unit in the summary row.
-  it('renders the recorded request body size', () => {
+  it('shows partial legacy observations and never substitutes retired SSE fields', () => {
     const wrapper = mount(RequestTimeline, {
       props: {
         timing: {
           request_content_length: 8360000,
-          upstream_started_ms: 100,
+          upstream_first_sse_data_ms: 1500,
+          first_visible_output_ms: 1060,
         },
-        duration: 1000,
       },
     })
-    expect(wrapper.text()).toContain('requests.requestSize')
     expect(wrapper.text()).toContain('7.97MB')
-  })
-
-  // A compressed request supplies wire bytes, decoded bytes, outbound bytes, admission
-  // durations, preprocess sub-stages, and post-slot preparation. The timeline renders
-  // numbered chronological stages 1 -> 2 -> 3 without altering event bar rows.
-  it('orders pre-slot preprocess steps, post-slot preparation, and timeline bars', () => {
-    const wrapper = mount(RequestTimeline, {
-      props: {
-        timing: {
-          request_raw_bytes: 1048576,
-          request_decoded_bytes: 4194304,
-          request_compressed: 1,
-          upstream_request_bytes: 4198400,
-          request_body_read_ms: 2,
-          preprocess_ms: 8,
-          user_slot_wait_ms: 0,
-          provider_slot_wait_ms: 0,
-          request_body_decode_ms: 6,
-          session_ms: 2,
-          provider_prepare_ms: 15,
-          provider_slot_acquired_ms: 10,
-          upstream_started_ms: 25,
-        },
-        duration: 500,
-      },
-    })
-    const text = wrapper.text()
-    expect(text).toContain('requests.requestSize')
-    expect(text).toContain('1.00MB')
-    expect(text).toContain('requests.decodedSize')
-    expect(text).toContain('4.00MB')
-    expect(text).toContain('requests.requestCompressed')
-    expect(text).toContain('requests.timing.compressedYes')
-    expect(text).toContain('requests.upstreamRequestSize')
-    expect(text).toContain('1. requests.timing.beforeSlot')
-    expect(text).toContain('requests.timing.preprocessSteps')
-    expect(text).toContain('2. requests.timing.afterSlot')
-    expect(text).toContain('3. requests.timing.events')
-    expect(text.indexOf('1. requests.timing.beforeSlot')).toBeLessThan(
-      text.indexOf('2. requests.timing.afterSlot'),
-    )
-    expect(text.indexOf('2. requests.timing.afterSlot')).toBeLessThan(
-      text.indexOf('3. requests.timing.events'),
-    )
-    expect(text).toContain('requests.timingNames.request_body_decode_ms')
-    expect(text).toContain('6ms')
-    expect(text).toContain('requests.timingNames.provider_prepare_ms')
-    expect(text).toContain('15ms')
+    expect(wrapper.text()).toContain('1.06s')
+    expect(wrapper.text()).not.toContain('1.50s')
+    expect(wrapper.text()).not.toContain('requests.timing.notAdmitted')
+    wrapper.unmount()
   })
 })

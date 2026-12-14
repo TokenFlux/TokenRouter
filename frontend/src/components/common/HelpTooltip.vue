@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useFloatingMotion } from '@/composables/useFloatingMotion'
+import { useLeavingPresence } from '@/composables/useLeavingPresence'
 import MotionTransition from '@/components/common/MotionTransition.vue'
 import Icon from '@/components/icons/Icon.vue'
 import {
@@ -44,6 +45,7 @@ const props = withDefaults(
     tooltipId?: string // Caller-supplied panel identifier.
     placement?: 'top' | 'bottom' // Preferred vertical panel side.
     widthClass?: string // Panel width class list.
+    unmountOnHide?: boolean // Mount slot content on open and release it after fade-out.
 
     // Shows the panel close button; other enabled dismissal paths remain available
     // when the button is hidden.
@@ -99,6 +101,8 @@ const ancestorBlocked = useFloatingMotion(
   updatePosition,
 )
 const show = computed(() => requestedShow.value && !ancestorBlocked.value)
+// Keep the last measured contents in the inert shell until its fade completes.
+const { present, afterLeave } = useLeavingPresence(() => !props.unmountOnHide || show.value)
 
 // attachGlobalListeners subscribes to outside dismissal, Escape, and viewport
 // movement only while a mounted tooltip panel is visible.
@@ -401,7 +405,7 @@ onBeforeUnmount(() => {
         The transparent before pseudo-element bridges the gap between tooltip and
         trigger so pointer movement can stay inside their interaction area.
       -->
-      <MotionTransition name="fade" persisted>
+      <MotionTransition name="fade" persisted @after-leave="afterLeave">
         <div
           ref="tooltip"
           :id="panelId"
@@ -442,7 +446,7 @@ onBeforeUnmount(() => {
             >
               <Icon name="x" size="xs" class="h-3.5 w-3.5" />
             </button>
-            <slot>{{ content }}</slot>
+            <slot v-if="present">{{ content }}</slot>
           </div>
           <!-- In dark mode the caret outlines its two outward edges to join the panel border. -->
           <div

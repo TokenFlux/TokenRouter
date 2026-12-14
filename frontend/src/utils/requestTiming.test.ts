@@ -3,6 +3,7 @@ import {
   formatRequestSize,
   formatRequestTimingForExport,
   formatTimingMs,
+  requestTimeline,
   timingBreakdown,
   timingValue,
 } from './requestTiming'
@@ -163,5 +164,174 @@ describe('request timing breakdown', () => {
       formatRequestTimingForExport({ user_slot_wait_ms: 0, provider_slot_acquired_ms: 118235 }),
     ).toBe('user_slot_wait_ms=0ms; provider_slot_acquired_ms=118235ms')
     expect(formatRequestTimingForExport()).toBe('')
+  })
+})
+
+describe('request timeline intervals', () => {
+  // The same upstream attempt is rendered with two different clocks at its end.
+  const timing = {
+    timing_admitted: 1,
+    request_body_read_ms: 0,
+    preprocess_ms: 46,
+    request_body_decode_ms: 2,
+    moderation_extract_ms: 1,
+    user_slot_wait_ms: 0,
+    provider_slot_wait_ms: 0,
+    provider_prepare_ms: 5,
+    provider_slot_acquired_ms: 46,
+    upstream_started_ms: 54,
+    upstream_get_conn_ms: 54,
+    upstream_got_conn_ms: 312,
+    upstream_wrote_request_ms: 419,
+    upstream_first_response_byte_ms: 4340,
+    upstream_first_event_ms: 4340,
+    first_downstream_flush_ms: 4340,
+    upstream_first_output_ms: 5022,
+    first_visible_output_ms: 5022,
+    upstream_last_output_ms: 5292,
+    upstream_completed_ms: 5292,
+    upstream_finished_ms: 5311,
+  }
+
+  it('partitions elapsed time once and associates concurrent observations with an interval', () => {
+    const view = requestTimeline(timing, 5320)
+    expect(view.endpoint).toBe('totalDuration')
+    expect(view.segments.map(({ phase, duration }) => [phase, duration])).toEqual([
+      ['gateway', 54],
+      ['send', 365],
+      ['waitByte', 3921],
+      ['waitContent', 682],
+      ['output', 270],
+      ['finish', 28],
+    ])
+    expect(view.longest?.percent).toBeCloseTo(73.7, 1)
+    expect(view.segments[0].steps).toContainEqual({
+      key: 'request_body_decode_ms',
+      value: 2,
+      nested: true,
+    })
+    expect(view.segments[1].events.map((event) => event.key)).toEqual([
+      'upstream_get_conn_ms',
+      'upstream_got_conn_ms',
+      'upstream_wrote_request_ms',
+    ])
+    expect(view.segments[1].steps).toEqual([
+      { key: 'acquireConnection', value: 258 },
+      { key: 'sendRequest', value: 107 },
+    ])
+    expect(view.segments[2].events.map((event) => event.key)).toEqual([
+      'upstream_first_response_byte_ms',
+      'upstream_first_event_ms',
+      'first_downstream_flush_ms',
+    ])
+    expect(view.segments.flatMap((segment) => segment.events)).toEqual(view.events)
+    const usage = requestTimeline(timing)
+    expect(usage.endpoint).toBe('timing.upstreamEnd')
+    expect(usage.total).toBe(5311)
+    expect(usage.segments[5].duration).toBe(19)
+  })
+
+  it('associates same-millisecond boundaries with their own zero-duration stages', () => {
+    const { segments } = requestTimeline({
+      upstream_started_ms: 1,
+      upstream_get_conn_ms: 1,
+      upstream_got_conn_ms: 1,
+      upstream_wrote_request_ms: 1,
+      upstream_first_response_byte_ms: 100,
+      upstream_first_output_ms: 100,
+      upstream_last_output_ms: 100,
+      upstream_finished_ms: 100,
+    })
+    expect(segments.map((segment) => segment.duration)).toEqual([1, 0, 99, 0, 0, 0])
+    expect(segments[1].steps.map((step) => step.value)).toEqual([0, 0])
+    expect(segments[4].events.map((event) => event.key)).toEqual(['upstream_last_output_ms'])
+    expect(segments[5].events.map((event) => event.key)).toEqual(['upstream_finished_ms'])
+  })
+
+  it('applies upstream and client stream modes independently', () => {
+    const buffered = requestTimeline(
+      { ...timing, timing_stream: 0, upstream_stream: true },
+      null,
+      true,
+    )
+    expect(buffered.segments.map((segment) => segment.phase)).toContain('output')
+    expect(buffered.events.some((event) => event.key === 'first_visible_output_ms')).toBe(false)
+    const sync = requestTimeline(
+      { ...timing, timing_stream: 1, upstream_stream: false },
+      5320,
+      false,
+    )
+    expect(sync.segments.map((segment) => segment.phase)).toEqual([
+      'gateway',
+      'send',
+      'waitByte',
+      'receive',
+    ])
+    expect(sync.segments[3].duration).toBe(980)
+    expect(sync.events.some((event) => event.key === 'first_visible_output_ms')).toBe(true)
+    expect(sync.events.some((event) => event.key === 'upstream_first_event_ms')).toBe(false)
+  })
+
+  it('keeps retry waits and previous work before the current attempt', () => {
+    const result = requestTimeline({ ...timing, attempt_number: 2, retry_provider_slot_wait_ms: 3 })
+    expect(result.segments[0]).toMatchObject({ phase: 'beforeRetry', duration: 54 })
+    expect(result.segments[0].steps).toContainEqual({
+      key: 'retry_provider_slot_wait_ms',
+      value: 3,
+      nested: false,
+    })
+    expect(result.segments[2].duration).toBe(3921)
+    const failed = requestTimeline({ upstream_started_ms: 50, failed_at_ms: 150 })
+    expect(failed.endpoint).toBe('timing.failedAt')
+    expect(failed.total).toBe(150)
+  })
+
+  it('combines missing boundaries and keeps partial ranges explicit', () => {
+    const { segments, endpoint } = requestTimeline({
+      upstream_started_ms: 4,
+      upstream_first_response_byte_ms: 19,
+    })
+    expect(segments.map((segment) => segment.phase)).toEqual(['gateway', 'toByte'])
+    expect(segments[1].duration).toBe(15)
+    expect(endpoint).toBe('timing.observedUntil')
+    expect(
+      requestTimeline({ upstream_wrote_request_ms: 10, upstream_first_response_byte_ms: 20 }, 50)
+        .segments[0],
+    ).toMatchObject({ phase: 'unknown', duration: 10 })
+    expect(requestTimeline({ request_raw_bytes: 0 }).total).toBeNull()
+    expect(requestTimeline({ upstream_started_ms: 0, upstream_finished_ms: 0 }).segments).toEqual(
+      [],
+    )
+    expect(
+      requestTimeline({ upstream_started_ms: 0, upstream_wrote_request_ms: 0 }, 20).segments[1]
+        .duration,
+    ).toBe(0)
+  })
+
+  it('bounds geometry without discarding late or reversed observations', () => {
+    const view = requestTimeline({ ...timing, upstream_first_response_byte_ms: 300 }, 5200)
+    expect(view.segments.reduce((sum, segment) => sum + segment.duration, 0)).toBe(5200)
+    expect(view.segments.reduce((sum, segment) => sum + segment.percent, 0)).toBeCloseTo(100)
+    expect(view.segments.every((segment) => segment.duration >= 0)).toBe(true)
+    expect(
+      view.events.find((event) => event.key === 'upstream_first_response_byte_ms')?.value,
+    ).toBe(300)
+    expect(view.events.find((event) => event.key === 'upstream_finished_ms')).toMatchObject({
+      outside: true,
+      value: 5311,
+    })
+    expect(view.segments.flatMap((segment) => segment.events)).toEqual(view.events)
+  })
+
+  it('compares raw bytes even when the display values round to the same size', () => {
+    const view = requestTimeline({
+      request_raw_bytes: 2048,
+      request_decoded_bytes: 2049,
+      upstream_request_bytes: 2048,
+    })
+    expect(view.sizes).toEqual([
+      { bytes: 2048, labels: ['requestSize', 'upstreamRequestSize'] },
+      { bytes: 2049, labels: ['decodedSize'] },
+    ])
   })
 })

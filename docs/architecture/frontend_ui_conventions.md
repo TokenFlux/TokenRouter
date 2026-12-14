@@ -362,6 +362,7 @@
 
 - 全局过渡类：置 `@layer` 外防裁剪，含 `fade`/`fade-slow`、`dropdown-fade`/`pop-float`（上展用 `--dropdown-shift`）、`modal`/`pop-fade`（`0.98` 缩放）；`top`/`left`/`bottom` 不过渡，带定位 `transform` 的提示仅用 `fade`。
 - `MotionTransition`：透传 Vue Transition 属性，退出时给旧节点设 `inert`；仅暂禁校验失败的表单控件防打断原生校验，避免其他控件闪灰。`v-show` 须传 `persisted`。菜单点击捕获层关闭时即删，面板等退出完再删。
+- `HelpTooltip` 默认保留内容。按需挂载的复杂浮层使用 `unmount-on-hide`，由浮层在淡出完成后卸载默认插槽，避免关闭时内容先消失导致面板高度突变。淡出期间重开保留原内容。
 - 浮层跟随与外部点击：`Select`、`HelpTooltip` 等经 `useFloatingMotion` 跟随折叠/隐藏/`inert` 祖先自动关闭。`Select`、日期选择器和 `FilterDropdown` 在 `document` 捕获阶段监听外部点击，兼容弹窗内停止冒泡的场景。
 - 折叠与展开：`Collapse`（`open`/`lazy`/`unmountOnHide`/`animate=false`/`appear`/`after-enter`/`after-leave`）以 Grid 自适应高度、收起设 `inert`；表格明细用 `ExpandableTableRow`，`<details>` 改用 `Disclosure`，定位跳过动画。
 - 分段与内容显现：`vSegmented` 驱动 `::before` 滑块并经 `ResizeObserver` 自适应，不增焦点；`vContentReveal` 对主区、认证区和公开页按 `route.path` 做 150ms 淡入（忽略 query/hash）。
