@@ -190,7 +190,9 @@ jobs:
           key: ${{ steps.go.outputs.cache-key }}
 
   scripts:
-    runs-on: macos-15
+    # Exercise Apple's Bash 3.2 and BSD tools outside the ARM64 runner queue.
+    # Apple Container commands use fixtures and need no native ARM64 runtime.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v6
       - run: make test-scripts

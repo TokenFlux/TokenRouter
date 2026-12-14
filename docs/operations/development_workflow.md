@@ -298,7 +298,7 @@ make -C backend generate
 | `go-integration` | 安装 PostgreSQL 18 客户端，再执行 `make test-integration` |
 | `frontend` | `make lint-frontend`、`make test-frontend` |
 | `build` | `make build`、`make test-embed` |
-| `scripts` | 在 macOS 上执行 `make test-scripts`，覆盖系统自带的 Bash 3.2 |
+| `scripts` | 在 macOS 15 Intel 执行器上运行 `make test-scripts`，覆盖系统自带的 Bash 3.2 和 BSD 工具。Apple Container 命令使用测试替身，无需原生 ARM64 运行时 |
 | `installer` | `make test-installer`，Linux 安装器依赖 Bash 4+ 和 `sha256sum` |
 
 - CI 缓存：`setup-go` 分 `lint`、`test`、`build` 三组（键含组名、`go.sum`、`.golangci-version` 与 SHA），`main` push 保存，`go-integration` 与 `protocol-lab` 复用 `test` 组；Node 缓存归 `setup-node`。
