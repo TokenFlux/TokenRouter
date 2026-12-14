@@ -13,6 +13,7 @@ import (
 	"entgo.io/ent/schema/field"
 	"github.com/TokenFlux/TokenRouter/ent/creativerun"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 )
 
 // CreativeRunCreate is the builder for creating a CreativeRun entity.
@@ -238,6 +239,12 @@ func (_c *CreativeRunCreate) SetNillableRequestedOutputCount(v *int) *CreativeRu
 	if v != nil {
 		_c.SetRequestedOutputCount(*v)
 	}
+	return _c
+}
+
+// SetImagePricing sets the "image_pricing" field.
+func (_c *CreativeRunCreate) SetImagePricing(v *pricing.ImageUsage) *CreativeRunCreate {
+	_c.mutation.SetImagePricing(v)
 	return _c
 }
 
@@ -1279,6 +1286,10 @@ func (_c *CreativeRunCreate) createSpec() (*CreativeRun, *sqlgraph.CreateSpec) {
 		_spec.SetField(creativerun.FieldRequestedOutputCount, field.TypeInt, value)
 		_node.RequestedOutputCount = value
 	}
+	if value, ok := _c.mutation.ImagePricing(); ok {
+		_spec.SetField(creativerun.FieldImagePricing, field.TypeJSON, value)
+		_node.ImagePricing = value
+	}
 	if value, ok := _c.mutation.ImageSize(); ok {
 		_spec.SetField(creativerun.FieldImageSize, field.TypeString, value)
 		_node.ImageSize = value
@@ -1742,6 +1753,24 @@ func (u *CreativeRunUpsert) UpdateRequestedOutputCount() *CreativeRunUpsert {
 // AddRequestedOutputCount adds v to the "requested_output_count" field.
 func (u *CreativeRunUpsert) AddRequestedOutputCount(v int) *CreativeRunUpsert {
 	u.Add(creativerun.FieldRequestedOutputCount, v)
+	return u
+}
+
+// SetImagePricing sets the "image_pricing" field.
+func (u *CreativeRunUpsert) SetImagePricing(v *pricing.ImageUsage) *CreativeRunUpsert {
+	u.Set(creativerun.FieldImagePricing, v)
+	return u
+}
+
+// UpdateImagePricing sets the "image_pricing" field to the value that was provided on create.
+func (u *CreativeRunUpsert) UpdateImagePricing() *CreativeRunUpsert {
+	u.SetExcluded(creativerun.FieldImagePricing)
+	return u
+}
+
+// ClearImagePricing clears the value of the "image_pricing" field.
+func (u *CreativeRunUpsert) ClearImagePricing() *CreativeRunUpsert {
+	u.SetNull(creativerun.FieldImagePricing)
 	return u
 }
 
@@ -2745,6 +2774,27 @@ func (u *CreativeRunUpsertOne) AddRequestedOutputCount(v int) *CreativeRunUpsert
 func (u *CreativeRunUpsertOne) UpdateRequestedOutputCount() *CreativeRunUpsertOne {
 	return u.Update(func(s *CreativeRunUpsert) {
 		s.UpdateRequestedOutputCount()
+	})
+}
+
+// SetImagePricing sets the "image_pricing" field.
+func (u *CreativeRunUpsertOne) SetImagePricing(v *pricing.ImageUsage) *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.SetImagePricing(v)
+	})
+}
+
+// UpdateImagePricing sets the "image_pricing" field to the value that was provided on create.
+func (u *CreativeRunUpsertOne) UpdateImagePricing() *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.UpdateImagePricing()
+	})
+}
+
+// ClearImagePricing clears the value of the "image_pricing" field.
+func (u *CreativeRunUpsertOne) ClearImagePricing() *CreativeRunUpsertOne {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.ClearImagePricing()
 	})
 }
 
@@ -4023,6 +4073,27 @@ func (u *CreativeRunUpsertBulk) AddRequestedOutputCount(v int) *CreativeRunUpser
 func (u *CreativeRunUpsertBulk) UpdateRequestedOutputCount() *CreativeRunUpsertBulk {
 	return u.Update(func(s *CreativeRunUpsert) {
 		s.UpdateRequestedOutputCount()
+	})
+}
+
+// SetImagePricing sets the "image_pricing" field.
+func (u *CreativeRunUpsertBulk) SetImagePricing(v *pricing.ImageUsage) *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.SetImagePricing(v)
+	})
+}
+
+// UpdateImagePricing sets the "image_pricing" field to the value that was provided on create.
+func (u *CreativeRunUpsertBulk) UpdateImagePricing() *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.UpdateImagePricing()
+	})
+}
+
+// ClearImagePricing clears the value of the "image_pricing" field.
+func (u *CreativeRunUpsertBulk) ClearImagePricing() *CreativeRunUpsertBulk {
+	return u.Update(func(s *CreativeRunUpsert) {
+		s.ClearImagePricing()
 	})
 }
 

@@ -124,7 +124,7 @@ func (r *SystemRecorder) price(ctx context.Context, row *UsageLog) {
 	count := max(1, row.ImageCount)
 	input := billing.CostInput{
 		Ctx: ctx, Model: model, GroupID: row.GroupID,
-		Tokens: tokens, RequestCount: count, SizeTier: systemString(row.ImageSize),
+		ImageUsage: row.ImageUsage, Tokens: tokens, RequestCount: count, SizeTier: systemString(row.ImageSize),
 		RateMultiplier: 1, PricingAt: row.CreatedAt,
 		ServiceTier:             systemString(row.ServiceTier),
 		ReasoningEffort:         systemString(row.ReasoningEffort),
@@ -180,7 +180,7 @@ func (r *SystemRecorder) price(ctx context.Context, row *UsageLog) {
 			groupID = *row.GroupID
 		}
 		providerCost, providerMode := r.Resolver.ResolveProviderStatsWithMode(ctx, billing.ProviderStatsCostInput{
-			PricingAt:  row.CreatedAt,
+			ImageUsage: row.ImageUsage, PricingAt: row.CreatedAt,
 			ProviderID: row.ProviderID, GroupID: groupID,
 			DisableCatalogFallback: r.RequiresExplicitPricing != nil && r.RequiresExplicitPricing(row.Platform, model),
 			UpstreamModel:          model, RequestedModel: row.RequestedModel, MappedModel: row.SystemUsage.MappedModel,
@@ -404,4 +404,11 @@ func (r *SystemRecorder) calculate(ctx context.Context, row *UsageLog, input bil
 		input.Resolved = resolved
 	}
 	return r.Calculator.CalculateCostUnified(input)
+}
+
+// RecordImageSelection captures only the per-image pricing dimensions available
+// before a system probe is sent. A served quality can supersede the estimate.
+func (row *UsageLog) RecordImageSelection(operation, size, quality string, count int) {
+	image := purepricing.ImageSelection(operation, size, quality, "", count)
+	row.ImageUsage = &image
 }

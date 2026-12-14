@@ -92,13 +92,15 @@ type Entry struct {
 	// Cost, Tiers, and Fast can share pointers and slices with a published
 	// catalog entry. Lookup and Rows copy attribute data; consumers that change
 	// prices also copy these price values, as Index.Search does.
-	Cost             Cost               `json:"-"` // base catalog token prices
-	Tiers            []CostTier         `json:"-"` // ordered context price tiers
-	Fast             *Cost              `json:"-"` // optional fast mode prices
-	ServicePrices    []ServicePrice     `json:"-"` // supported directory service-tier rates
-	VideoPrices      map[string]float64 `json:"-"` // USD per output second by resolution
-	ImagePrices      map[string]float64 `json:"-"` // USD per image by size
-	ExplicitCacheTTL []string           `json:"-"` // declared explicit cache TTL labels
+	Cost                 Cost                          `json:"-"` // base catalog token prices
+	Tiers                []CostTier                    `json:"-"` // ordered context price tiers
+	Fast                 *Cost                         `json:"-"` // optional fast mode prices
+	ServicePrices        []ServicePrice                `json:"-"` // supported directory service-tier rates
+	VideoPrices          map[string]float64            `json:"-"` // USD per output second by resolution
+	ImagePrices          map[string]float64            `json:"-"` // USD per image by size
+	ImagePricesByQuality map[string]map[string]float64 `json:"-"` // Per-image output rates by quality and resolution.
+	InputPricePerImage   *float64                      `json:"-"` // Per source image, independent of tokens.
+	ExplicitCacheTTL     []string                      `json:"-"` // declared explicit cache TTL labels
 	// FirstParty records known endpoint authorship, subject to an explicit
 	// Canonical identity. Bare-name selection uses it to prefer an author's record.
 	FirstParty       bool `json:"-"`
@@ -152,15 +154,17 @@ type sourceProvider struct {
 
 // sourceModel decodes the attributes and source-unit prices of one catalog record.
 type sourceModel struct {
-	ExplicitCacheTTL []string           `json:"-"`                  // declared explicit cache TTL labels
-	VideoPrices      map[string]float64 `json:"-"`                  // USD per output second by resolution
-	ImagePrices      map[string]float64 `json:"-"`                  // USD per output image by size
-	Protocol         string             `json:"-"`                  // resolved primary upstream protocol
-	ServicePrices    []ServicePrice     `json:"-"`                  // normalized service-tier rates
-	Operation        json.RawMessage    `json:"type"`               // optional operation metadata
-	Provider         json.RawMessage    `json:"provider"`           // optional model-specific SDK declaration
-	Name             string             `json:"name"`               // catalog model display name
-	Canonical        string             `json:"canonical_model_id"` // declared public author identity
+	ExplicitCacheTTL     []string                      `json:"-"`                  // declared explicit cache TTL labels
+	VideoPrices          map[string]float64            `json:"-"`                  // USD per output second by resolution
+	ImagePrices          map[string]float64            `json:"-"`                  // USD per output image by size
+	ImagePricesByQuality map[string]map[string]float64 `json:"-"`                  // Per-image output rates by quality and resolution.
+	InputPricePerImage   *float64                      `json:"-"`                  // Per source image, independent of tokens.
+	Protocol             string                        `json:"-"`                  // resolved primary upstream protocol
+	ServicePrices        []ServicePrice                `json:"-"`                  // normalized service-tier rates
+	Operation            json.RawMessage               `json:"type"`               // optional operation metadata
+	Provider             json.RawMessage               `json:"provider"`           // optional model-specific SDK declaration
+	Name                 string                        `json:"name"`               // catalog model display name
+	Canonical            string                        `json:"canonical_model_id"` // declared public author identity
 	// Reasoning, DefaultReasoningEffort, ReasoningOptions, Interleaved, ToolCall,
 	// StructuredOutput, Temperature, TopP, Attachment, Responses, and Media
 	// retain supplied false values and empty choices. Nil means the catalog has
@@ -532,7 +536,7 @@ func (m sourceModel) entry(id, provider string) (Entry, error) {
 	if err := attrs.Validate(); err != nil {
 		return Entry{}, err
 	}
-	e := Entry{Model: id, Provider: provider, Canonical: m.Canonical, Source: "models.dev", Attributes: attrs, Cost: m.Cost.Cost, Tiers: m.Cost.Tiers, ServicePrices: m.ServicePrices, VideoPrices: m.VideoPrices, ImagePrices: m.ImagePrices, ExplicitCacheTTL: slices.Clone(m.ExplicitCacheTTL)}
+	e := Entry{Model: id, Provider: provider, Canonical: m.Canonical, Source: "models.dev", Attributes: attrs, Cost: m.Cost.Cost, Tiers: m.Cost.Tiers, ServicePrices: m.ServicePrices, VideoPrices: m.VideoPrices, ImagePrices: m.ImagePrices, ImagePricesByQuality: m.ImagePricesByQuality, InputPricePerImage: m.InputPricePerImage, ExplicitCacheTTL: slices.Clone(m.ExplicitCacheTTL)}
 	// The compatibility field names a fixed context threshold. Materialize that
 	// threshold for tier consumers when the catalog has supplied no explicit
 	// tier list.

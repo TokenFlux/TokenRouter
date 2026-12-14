@@ -34,7 +34,7 @@ import (
 func ModelsDevPrices(catalog *modelcatalog.Catalog) map[string]json.RawMessage {
 	result := map[string]json.RawMessage{}
 	for key, entry := range catalog.Entries {
-		if entry.Cost.Input == nil && entry.Cost.Output == nil && entry.Cost.ImageInput == nil && entry.Cost.ImageOutput == nil && entry.Cost.PerImage == nil && len(entry.ImagePrices) == 0 && len(entry.VideoPrices) == 0 {
+		if entry.Cost.Input == nil && entry.Cost.Output == nil && entry.Cost.ImageInput == nil && entry.Cost.ImageOutput == nil && entry.Cost.PerImage == nil && len(entry.ImagePricesByQuality) == 0 && len(entry.ImagePrices) == 0 && len(entry.VideoPrices) == 0 {
 			continue
 		}
 		fields := modelsDevPriceFields(entry, entry.Cost)
@@ -99,6 +99,12 @@ func modelsDevPriceFields(entry modelcatalog.Entry, cost modelcatalog.Cost) map[
 		provider = "minimax"
 	}
 	fields := map[string]any{"source": "models.dev", "provider": provider, "mode": "chat"}
+	if len(entry.ImagePricesByQuality) > 0 {
+		fields["image_prices_by_quality"] = entry.ImagePricesByQuality
+	}
+	if entry.InputPricePerImage != nil {
+		fields["input_price_per_image"] = *entry.InputPricePerImage
+	}
 	if len(entry.ImagePrices) > 0 {
 		fields["image_prices"] = entry.ImagePrices
 	}
@@ -106,7 +112,7 @@ func modelsDevPriceFields(entry modelcatalog.Entry, cost modelcatalog.Cost) map[
 		fields["video_prices"] = entry.VideoPrices
 	}
 	if cost.ImageOutput != nil && entry.Attributes.OutputOnly("image") ||
-		cost.Input == nil && cost.Output == nil && (cost.PerImage != nil || len(entry.ImagePrices) > 0) {
+		cost.Input == nil && cost.Output == nil && (cost.PerImage != nil || len(entry.ImagePrices) > 0 || len(entry.ImagePricesByQuality) > 0) {
 		fields["mode"] = "image_generation"
 	}
 	if entry.Attributes.InputModalities != nil {

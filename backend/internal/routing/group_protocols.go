@@ -2,6 +2,7 @@ package routing
 
 import (
 	"slices"
+	"strings"
 
 	infraerrors "github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -77,6 +78,10 @@ func NormalizeGroupProtocolPolicy(group *Group, legacy *LegacyGroupProtocolPatch
 	}
 	if group.ProtocolFallbacks == nil {
 		group.ProtocolFallbacks = map[protocol.ProtocolID][]protocol.ProtocolID{}
+	}
+	group.DefaultImageModel = strings.TrimSpace(group.DefaultImageModel)
+	if strings.ContainsAny(group.DefaultImageModel, "*\r\n\x00") {
+		return infraerrors.BadRequest("INVALID_DEFAULT_IMAGE_MODEL", "default_image_model must name a concrete model")
 	}
 	policy, err := capability.NormalizeResponsesImagePolicy(group.ResponsesImagePolicy)
 	if err != nil {

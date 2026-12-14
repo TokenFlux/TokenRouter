@@ -100,6 +100,7 @@ type GroupConfig struct {
 	// permitted targets and order.
 	ProtocolFallbacks    map[protocol.ProtocolID][]protocol.ProtocolID
 	ResponsesImagePolicy string // Responses image-tool policy selection
+	DefaultImageModel    string // Empty inherits the default image model.
 	// AllowMessagesDispatch is retained for persisted compatibility. Group
 	// administration derives it from AllowedProtocols so complete protocol
 	// selections govern Messages admission.

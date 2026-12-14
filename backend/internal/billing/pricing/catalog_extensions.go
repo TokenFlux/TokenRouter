@@ -34,6 +34,9 @@ const BillingDefaultsKey = "_billing_defaults"
 // presence. Nil supplies no additional rule; catalog validation requires a
 // finite positive value for each supplied factor.
 type CatalogRules struct {
+	ImagePricesByQuality map[string]MediaPrices `json:"image_prices_by_quality,omitempty"` // Output USD per quality and resolution.
+	InputPricePerImage   *float64               `json:"input_price_per_image,omitempty"`   // USD per submitted source.
+
 	ServiceTierPrices []CatalogServicePrice `json:"service_tier_prices,omitempty"` // directory tier adjustments
 	// ImagePrices holds USD-per-image amounts under exact 512, 1K, 2K, and 4K keys.
 	// Present zero is free; absent dimensions stay unpriced during catalog lookup.
@@ -125,6 +128,11 @@ func copyOptional[T any](value *T) *T {
 // source rule.
 func (r CatalogRules) Clone() CatalogRules {
 	r.ImagePrices = maps.Clone(r.ImagePrices)
+	r.InputPricePerImage = copyOptional(r.InputPricePerImage)
+	r.ImagePricesByQuality = maps.Clone(r.ImagePricesByQuality)
+	for q, table := range r.ImagePricesByQuality {
+		r.ImagePricesByQuality[q] = maps.Clone(table)
+	}
 	r.VideoPrices = maps.Clone(r.VideoPrices)
 	r.ServiceTierPrices = slices.Clone(r.ServiceTierPrices)
 	for i := range r.ServiceTierPrices {
@@ -154,8 +162,21 @@ func (r CatalogRules) Validate() error {
 	if _, err := NormalizeVideoPrices(r.VideoPrices); err != nil {
 		return err
 	}
+	if r.InputPricePerImage != nil && !validAmount(*r.InputPricePerImage) {
+		return fmt.Errorf("invalid input_price_per_image")
+	}
+	for quality, table := range r.ImagePricesByQuality {
+		if quality == "" || len(table) == 0 {
+			return fmt.Errorf("invalid image_prices_by_quality.%s", quality)
+		}
+		for size, price := range table {
+			if tier, ok := ClassifyImageBillingTier(size); !ok || tier != size || !validAmount(price) {
+				return fmt.Errorf("invalid image_prices_by_quality.%s.%s", quality, size)
+			}
+		}
+	}
 	for key, price := range r.ImagePrices {
-		valid := key == "512" || key == "1K" || key == "2K" || key == "4K" || key == "8K"
+		valid := key == "512" || key == "1K" || key == "1.5K" || key == "2K" || key == "4K" || key == "8K"
 		if !valid || !validAmount(price) {
 			return fmt.Errorf("invalid image_prices.%s", key)
 		}

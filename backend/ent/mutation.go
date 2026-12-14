@@ -56,6 +56,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/ent/userdisabledpublicgroup"
 	"github.com/TokenFlux/TokenRouter/ent/usersubscription"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
@@ -7673,6 +7674,7 @@ type CreativeRunMutation struct {
 	operation                           *string
 	requested_output_count              *int
 	addrequested_output_count           *int
+	image_pricing                       **pricing.ImageUsage
 	image_size                          *string
 	aspect_ratio                        *string
 	response_mime_type                  *string
@@ -8684,6 +8686,55 @@ func (m *CreativeRunMutation) AddedRequestedOutputCount() (r int, exists bool) {
 func (m *CreativeRunMutation) ResetRequestedOutputCount() {
 	m.requested_output_count = nil
 	m.addrequested_output_count = nil
+}
+
+// SetImagePricing sets the "image_pricing" field.
+func (m *CreativeRunMutation) SetImagePricing(pu *pricing.ImageUsage) {
+	m.image_pricing = &pu
+}
+
+// ImagePricing returns the value of the "image_pricing" field in the mutation.
+func (m *CreativeRunMutation) ImagePricing() (r *pricing.ImageUsage, exists bool) {
+	v := m.image_pricing
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldImagePricing returns the old "image_pricing" field's value of the CreativeRun entity.
+// If the CreativeRun object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreativeRunMutation) OldImagePricing(ctx context.Context) (v *pricing.ImageUsage, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldImagePricing is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldImagePricing requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldImagePricing: %w", err)
+	}
+	return oldValue.ImagePricing, nil
+}
+
+// ClearImagePricing clears the value of the "image_pricing" field.
+func (m *CreativeRunMutation) ClearImagePricing() {
+	m.image_pricing = nil
+	m.clearedFields[creativerun.FieldImagePricing] = struct{}{}
+}
+
+// ImagePricingCleared returns if the "image_pricing" field was cleared in this mutation.
+func (m *CreativeRunMutation) ImagePricingCleared() bool {
+	_, ok := m.clearedFields[creativerun.FieldImagePricing]
+	return ok
+}
+
+// ResetImagePricing resets all changes to the "image_pricing" field.
+func (m *CreativeRunMutation) ResetImagePricing() {
+	m.image_pricing = nil
+	delete(m.clearedFields, creativerun.FieldImagePricing)
 }
 
 // SetImageSize sets the "image_size" field.
@@ -10671,7 +10722,7 @@ func (m *CreativeRunMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *CreativeRunMutation) Fields() []string {
-	fields := make([]string, 0, 58)
+	fields := make([]string, 0, 59)
 	if m.created_at != nil {
 		fields = append(fields, creativerun.FieldCreatedAt)
 	}
@@ -10728,6 +10779,9 @@ func (m *CreativeRunMutation) Fields() []string {
 	}
 	if m.requested_output_count != nil {
 		fields = append(fields, creativerun.FieldRequestedOutputCount)
+	}
+	if m.image_pricing != nil {
+		fields = append(fields, creativerun.FieldImagePricing)
 	}
 	if m.image_size != nil {
 		fields = append(fields, creativerun.FieldImageSize)
@@ -10892,6 +10946,8 @@ func (m *CreativeRunMutation) Field(name string) (ent.Value, bool) {
 		return m.Operation()
 	case creativerun.FieldRequestedOutputCount:
 		return m.RequestedOutputCount()
+	case creativerun.FieldImagePricing:
+		return m.ImagePricing()
 	case creativerun.FieldImageSize:
 		return m.ImageSize()
 	case creativerun.FieldAspectRatio:
@@ -11017,6 +11073,8 @@ func (m *CreativeRunMutation) OldField(ctx context.Context, name string) (ent.Va
 		return m.OldOperation(ctx)
 	case creativerun.FieldRequestedOutputCount:
 		return m.OldRequestedOutputCount(ctx)
+	case creativerun.FieldImagePricing:
+		return m.OldImagePricing(ctx)
 	case creativerun.FieldImageSize:
 		return m.OldImageSize(ctx)
 	case creativerun.FieldAspectRatio:
@@ -11236,6 +11294,13 @@ func (m *CreativeRunMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetRequestedOutputCount(v)
+		return nil
+	case creativerun.FieldImagePricing:
+		v, ok := value.(*pricing.ImageUsage)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetImagePricing(v)
 		return nil
 	case creativerun.FieldImageSize:
 		v, ok := value.(string)
@@ -11849,6 +11914,9 @@ func (m *CreativeRunMutation) ClearedFields() []string {
 	if m.FieldCleared(creativerun.FieldProviderID) {
 		fields = append(fields, creativerun.FieldProviderID)
 	}
+	if m.FieldCleared(creativerun.FieldImagePricing) {
+		fields = append(fields, creativerun.FieldImagePricing)
+	}
 	if m.FieldCleared(creativerun.FieldIdempotencyKey) {
 		fields = append(fields, creativerun.FieldIdempotencyKey)
 	}
@@ -11907,6 +11975,9 @@ func (m *CreativeRunMutation) ClearField(name string) error {
 		return nil
 	case creativerun.FieldProviderID:
 		m.ClearProviderID()
+		return nil
+	case creativerun.FieldImagePricing:
+		m.ClearImagePricing()
 		return nil
 	case creativerun.FieldIdempotencyKey:
 		m.ClearIdempotencyKey()
@@ -12011,6 +12082,9 @@ func (m *CreativeRunMutation) ResetField(name string) error {
 		return nil
 	case creativerun.FieldRequestedOutputCount:
 		m.ResetRequestedOutputCount()
+		return nil
+	case creativerun.FieldImagePricing:
+		m.ResetImagePricing()
 		return nil
 	case creativerun.FieldImageSize:
 		m.ResetImageSize()
@@ -15821,6 +15895,7 @@ type GroupMutation struct {
 	appendallowed_protocols                 []protocol.ProtocolID
 	protocol_fallbacks                      *map[protocol.ProtocolID][]protocol.ProtocolID
 	responses_image_policy                  *string
+	default_image_model                     *string
 	allow_live                              *bool
 	openai_fast_policy                      *string
 	openai_fast_allowed_tiers               *[]string
@@ -17292,6 +17367,42 @@ func (m *GroupMutation) ResetResponsesImagePolicy() {
 	m.responses_image_policy = nil
 }
 
+// SetDefaultImageModel sets the "default_image_model" field.
+func (m *GroupMutation) SetDefaultImageModel(s string) {
+	m.default_image_model = &s
+}
+
+// DefaultImageModel returns the value of the "default_image_model" field in the mutation.
+func (m *GroupMutation) DefaultImageModel() (r string, exists bool) {
+	v := m.default_image_model
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDefaultImageModel returns the old "default_image_model" field's value of the Group entity.
+// If the Group object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GroupMutation) OldDefaultImageModel(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDefaultImageModel is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDefaultImageModel requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDefaultImageModel: %w", err)
+	}
+	return oldValue.DefaultImageModel, nil
+}
+
+// ResetDefaultImageModel resets all changes to the "default_image_model" field.
+func (m *GroupMutation) ResetDefaultImageModel() {
+	m.default_image_model = nil
+}
+
 // SetAllowLive sets the "allow_live" field.
 func (m *GroupMutation) SetAllowLive(b bool) {
 	m.allow_live = &b
@@ -18456,7 +18567,7 @@ func (m *GroupMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *GroupMutation) Fields() []string {
-	fields := make([]string, 0, 50)
+	fields := make([]string, 0, 51)
 	if m.created_at != nil {
 		fields = append(fields, group.FieldCreatedAt)
 	}
@@ -18543,6 +18654,9 @@ func (m *GroupMutation) Fields() []string {
 	}
 	if m.responses_image_policy != nil {
 		fields = append(fields, group.FieldResponsesImagePolicy)
+	}
+	if m.default_image_model != nil {
+		fields = append(fields, group.FieldDefaultImageModel)
 	}
 	if m.allow_live != nil {
 		fields = append(fields, group.FieldAllowLive)
@@ -18673,6 +18787,8 @@ func (m *GroupMutation) Field(name string) (ent.Value, bool) {
 		return m.ProtocolFallbacks()
 	case group.FieldResponsesImagePolicy:
 		return m.ResponsesImagePolicy()
+	case group.FieldDefaultImageModel:
+		return m.DefaultImageModel()
 	case group.FieldAllowLive:
 		return m.AllowLive()
 	case group.FieldOpenaiFastPolicy:
@@ -18782,6 +18898,8 @@ func (m *GroupMutation) OldField(ctx context.Context, name string) (ent.Value, e
 		return m.OldProtocolFallbacks(ctx)
 	case group.FieldResponsesImagePolicy:
 		return m.OldResponsesImagePolicy(ctx)
+	case group.FieldDefaultImageModel:
+		return m.OldDefaultImageModel(ctx)
 	case group.FieldAllowLive:
 		return m.OldAllowLive(ctx)
 	case group.FieldOpenaiFastPolicy:
@@ -19035,6 +19153,13 @@ func (m *GroupMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetResponsesImagePolicy(v)
+		return nil
+	case group.FieldDefaultImageModel:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDefaultImageModel(v)
 		return nil
 	case group.FieldAllowLive:
 		v, ok := value.(bool)
@@ -19450,6 +19575,9 @@ func (m *GroupMutation) ResetField(name string) error {
 		return nil
 	case group.FieldResponsesImagePolicy:
 		m.ResetResponsesImagePolicy()
+		return nil
+	case group.FieldDefaultImageModel:
+		m.ResetDefaultImageModel()
 		return nil
 	case group.FieldAllowLive:
 		m.ResetAllowLive()
@@ -48651,6 +48779,7 @@ type UsageLogMutation struct {
 	addcache_creation_30m_tokens *int
 	cache_creation_12h_tokens    *int
 	addcache_creation_12h_tokens *int
+	image_pricing                **pricing.ImageUsage
 	cache_write_anomaly          *map[string]interface{}
 	protocol_conversion          *map[string]interface{}
 	input_cost                   *float64
@@ -50406,6 +50535,55 @@ func (m *UsageLogMutation) ResetCacheCreation12hTokens() {
 	m.cache_creation_12h_tokens = nil
 	m.addcache_creation_12h_tokens = nil
 	delete(m.clearedFields, usagelog.FieldCacheCreation12hTokens)
+}
+
+// SetImagePricing sets the "image_pricing" field.
+func (m *UsageLogMutation) SetImagePricing(pu *pricing.ImageUsage) {
+	m.image_pricing = &pu
+}
+
+// ImagePricing returns the value of the "image_pricing" field in the mutation.
+func (m *UsageLogMutation) ImagePricing() (r *pricing.ImageUsage, exists bool) {
+	v := m.image_pricing
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldImagePricing returns the old "image_pricing" field's value of the UsageLog entity.
+// If the UsageLog object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UsageLogMutation) OldImagePricing(ctx context.Context) (v *pricing.ImageUsage, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldImagePricing is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldImagePricing requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldImagePricing: %w", err)
+	}
+	return oldValue.ImagePricing, nil
+}
+
+// ClearImagePricing clears the value of the "image_pricing" field.
+func (m *UsageLogMutation) ClearImagePricing() {
+	m.image_pricing = nil
+	m.clearedFields[usagelog.FieldImagePricing] = struct{}{}
+}
+
+// ImagePricingCleared returns if the "image_pricing" field was cleared in this mutation.
+func (m *UsageLogMutation) ImagePricingCleared() bool {
+	_, ok := m.clearedFields[usagelog.FieldImagePricing]
+	return ok
+}
+
+// ResetImagePricing resets all changes to the "image_pricing" field.
+func (m *UsageLogMutation) ResetImagePricing() {
+	m.image_pricing = nil
+	delete(m.clearedFields, usagelog.FieldImagePricing)
 }
 
 // SetCacheWriteAnomaly sets the "cache_write_anomaly" field.
@@ -52234,7 +52412,7 @@ func (m *UsageLogMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *UsageLogMutation) Fields() []string {
-	fields := make([]string, 0, 62)
+	fields := make([]string, 0, 63)
 	if m.image_frame_count != nil {
 		fields = append(fields, usagelog.FieldImageFrameCount)
 	}
@@ -52327,6 +52505,9 @@ func (m *UsageLogMutation) Fields() []string {
 	}
 	if m.cache_creation_12h_tokens != nil {
 		fields = append(fields, usagelog.FieldCacheCreation12hTokens)
+	}
+	if m.image_pricing != nil {
+		fields = append(fields, usagelog.FieldImagePricing)
 	}
 	if m.cache_write_anomaly != nil {
 		fields = append(fields, usagelog.FieldCacheWriteAnomaly)
@@ -52491,6 +52672,8 @@ func (m *UsageLogMutation) Field(name string) (ent.Value, bool) {
 		return m.CacheCreation30mTokens()
 	case usagelog.FieldCacheCreation12hTokens:
 		return m.CacheCreation12hTokens()
+	case usagelog.FieldImagePricing:
+		return m.ImagePricing()
 	case usagelog.FieldCacheWriteAnomaly:
 		return m.CacheWriteAnomaly()
 	case usagelog.FieldProtocolConversion:
@@ -52624,6 +52807,8 @@ func (m *UsageLogMutation) OldField(ctx context.Context, name string) (ent.Value
 		return m.OldCacheCreation30mTokens(ctx)
 	case usagelog.FieldCacheCreation12hTokens:
 		return m.OldCacheCreation12hTokens(ctx)
+	case usagelog.FieldImagePricing:
+		return m.OldImagePricing(ctx)
 	case usagelog.FieldCacheWriteAnomaly:
 		return m.OldCacheWriteAnomaly(ctx)
 	case usagelog.FieldProtocolConversion:
@@ -52911,6 +53096,13 @@ func (m *UsageLogMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetCacheCreation12hTokens(v)
+		return nil
+	case usagelog.FieldImagePricing:
+		v, ok := value.(*pricing.ImageUsage)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetImagePricing(v)
 		return nil
 	case usagelog.FieldCacheWriteAnomaly:
 		v, ok := value.(map[string]interface{})
@@ -53540,6 +53732,9 @@ func (m *UsageLogMutation) ClearedFields() []string {
 	if m.FieldCleared(usagelog.FieldCacheCreation12hTokens) {
 		fields = append(fields, usagelog.FieldCacheCreation12hTokens)
 	}
+	if m.FieldCleared(usagelog.FieldImagePricing) {
+		fields = append(fields, usagelog.FieldImagePricing)
+	}
 	if m.FieldCleared(usagelog.FieldCacheWriteAnomaly) {
 		fields = append(fields, usagelog.FieldCacheWriteAnomaly)
 	}
@@ -53652,6 +53847,9 @@ func (m *UsageLogMutation) ClearField(name string) error {
 		return nil
 	case usagelog.FieldCacheCreation12hTokens:
 		m.ClearCacheCreation12hTokens()
+		return nil
+	case usagelog.FieldImagePricing:
+		m.ClearImagePricing()
 		return nil
 	case usagelog.FieldCacheWriteAnomaly:
 		m.ClearCacheWriteAnomaly()
@@ -53798,6 +53996,9 @@ func (m *UsageLogMutation) ResetField(name string) error {
 		return nil
 	case usagelog.FieldCacheCreation12hTokens:
 		m.ResetCacheCreation12hTokens()
+		return nil
+	case usagelog.FieldImagePricing:
+		m.ResetImagePricing()
 		return nil
 	case usagelog.FieldCacheWriteAnomaly:
 		m.ResetCacheWriteAnomaly()

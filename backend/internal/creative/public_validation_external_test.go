@@ -99,7 +99,7 @@ func TestValidateCreateParams(t *testing.T) {
 		validated, err := svc.ValidateCreateParams(context.Background(), 7, &params)
 		require.NoError(t, err)
 		require.Equal(t, "auto", validated.AspectRatio)
-		require.Equal(t, "medium", validated.Quality)
+		require.Equal(t, "auto", validated.Quality)
 
 		svc = newCreativeTestService()
 		configureOpenAICreativeTestService(svc)

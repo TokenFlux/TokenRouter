@@ -351,8 +351,6 @@ func TestDependencyBoundaries(t *testing.T) {
 		{"internal/apikey/postgres/key_store.go", modulePath + "/internal/billing/postgres/extra", false},
 		{"internal/apikey/postgres/new.go", modulePath + "/internal/billing/postgres", false},
 		{"internal/apikey/postgres/helpers/new_test.go", modulePath + "/internal/billing/postgres", false},
-		{"internal/provider/health_spark.go", "net/http", true},
-		{"internal/provider/health_spark.go", "net/http/httptest", false},
 		{"internal/provider/new.go", "net/http", false},
 		{"internal/gateway/clientmeta/claude_validator_test.go", "os", true},
 		{"internal/gateway/clientmeta/new_test.go", "os", false},

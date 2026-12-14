@@ -305,13 +305,14 @@ type Public struct {
 // CreativePricingSnapshot records selected pricing mode, base unit/estimated
 // hold amount, source multipliers, and estimated user cost at task creation.
 type CreativePricingSnapshot struct {
-	PricingMode                string  // image, per_request, or token
-	BillingModel               string  // resolved pricing model identity
-	BaseUnitPrice              float64 // USD per image/request, or estimated token base USD
-	SubscriptionRateMultiplier float64 // saved subscription price multiplier
-	BalanceRateMultiplier      float64 // saved balance price multiplier
-	PlanGroupRateEnabled       bool    // plan group multiplier enabled flag
-	EstimatedCost              float64 // USD
+	ImageUsage                 *billing.ImageUsage // Frozen quality and source prices.
+	PricingMode                string              // image, per_request, or token
+	BillingModel               string              // resolved pricing model identity
+	BaseUnitPrice              float64             // USD per image/request, or estimated token base USD
+	SubscriptionRateMultiplier float64             // saved subscription price multiplier
+	BalanceRateMultiplier      float64             // saved balance price multiplier
+	PlanGroupRateEnabled       bool                // plan group multiplier enabled flag
+	EstimatedCost              float64             // USD
 }
 
 // warn sends a creative request event and attributes to Observe synchronously.
@@ -432,27 +433,27 @@ func (s *Public) CreateRun(ctx context.Context, scope CreativeRunScope, params C
 	holdAmount := pricing.EstimatedCost
 	run, err := s.Repo.CreateCreativeRun(ctx, CreateCreativeRunParams{
 		FrameCount: validated.FrameCount, FrameDurationMS: validated.FrameDurationMS,
-		RunID:                      runID,
-		UserID:                     userID,
-		WorkspaceID:                scope.WorkspaceID,
-		GroupID:                    validated.Group.ID,
-		APIKeyID:                   managedKey,
-		Model:                      validated.Model,
-		RequestedModel:             params.Model,
-		PricingMode:                pricing.PricingMode,
-		BillingModel:               pricing.BillingModel,
-		Operation:                  validated.Operation,
-		Platform:                   validated.Platform,
-		RequestedOutputCount:       validated.OutputCount,
-		ImageSize:                  validated.ImageSize,
-		AspectRatio:                validated.AspectRatio,
-		ResponseMIMEType:           creativeRequestedMIME(validated.OutputFormat),
-		PromptHash:                 validated.PromptHash,
-		RequestFingerprint:         validated.Fingerprint,
-		IdempotencyKey:             CreativeStringPtr(idempotencyKey),
-		EstimatedCost:              pricing.EstimatedCost,
-		HoldAmount:                 holdAmount,
-		BaseUnitPrice:              pricing.BaseUnitPrice,
+		RunID:                runID,
+		UserID:               userID,
+		WorkspaceID:          scope.WorkspaceID,
+		GroupID:              validated.Group.ID,
+		APIKeyID:             managedKey,
+		Model:                validated.Model,
+		RequestedModel:       params.Model,
+		PricingMode:          pricing.PricingMode,
+		BillingModel:         pricing.BillingModel,
+		Operation:            validated.Operation,
+		Platform:             validated.Platform,
+		RequestedOutputCount: validated.OutputCount,
+		ImageSize:            validated.ImageSize,
+		AspectRatio:          validated.AspectRatio,
+		ResponseMIMEType:     creativeRequestedMIME(validated.OutputFormat),
+		PromptHash:           validated.PromptHash,
+		RequestFingerprint:   validated.Fingerprint,
+		IdempotencyKey:       CreativeStringPtr(idempotencyKey),
+		EstimatedCost:        pricing.EstimatedCost,
+		HoldAmount:           holdAmount,
+		ImageUsage:           pricing.ImageUsage, BaseUnitPrice: pricing.BaseUnitPrice,
 		SubscriptionRateMultiplier: pricing.SubscriptionRateMultiplier,
 		BalanceRateMultiplier:      pricing.BalanceRateMultiplier,
 		PlanGroupRateEnabled:       pricing.PlanGroupRateEnabled,
@@ -697,6 +698,7 @@ func (s *Public) ResolveCreativePricing(ctx context.Context, userID int64, valid
 	mode := NormalizeCreativePricingMode(quote.Mode)
 	baseUnitPrice := 0.0
 	estimatedCost := 0.0
+	var image *billing.ImageUsage
 
 	switch mode {
 	case CreativePricingModeToken:
@@ -739,11 +741,35 @@ func (s *Public) ResolveCreativePricing(ctx context.Context, userID int64, valid
 
 	default:
 		resolvedUnitPrice := lookupCreativeImageUnitPrice(ctx, s, group, pricingModel, validated.ImageSize, quote)
+		if len(quote.ImagePricesByQuality) > 0 || quote.InputPricePerImage != nil {
+			selection := pricing.ImageSelection(validated.Operation, validated.ImageSize, validated.Quality, "", len(validated.Sources))
+			if len(quote.ImagePricesByQuality) > 0 {
+				selection.OutputRates = map[string]float64{}
+				for q, row := range quote.ImagePricesByQuality {
+					if amount, ok := row[selection.Resolution]; ok {
+						selection.OutputRates[q] = amount
+					}
+				}
+				var found bool
+				resolvedUnitPrice, found = selection.OutputRates[selection.Quality]
+				if !found {
+					return nil, billing.ErrImageTaskPricingMissing
+				}
+			}
+			if quote.InputPricePerImage != nil {
+				selection.InputUnit = *quote.InputPricePerImage
+			}
+			image = &selection
+		}
 		baseUnitPrice = resolvedUnitPrice
 		estimatedCost = resolvedUnitPrice * float64(validated.OutputCount) * float64(max(1, validated.FrameCount)) * effective
 	}
 
+	if image != nil {
+		estimatedCost += float64(image.Inputs) * image.InputUnit * effective
+	}
 	return &CreativePricingSnapshot{
+		ImageUsage:                 image,
 		PricingMode:                mode,
 		BillingModel:               pricingModel,
 		BaseUnitPrice:              baseUnitPrice,

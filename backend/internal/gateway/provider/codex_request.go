@@ -67,7 +67,7 @@ func StripOpenAIImageGenerationToolsFromRawPayload(payload []byte) ([]byte, bool
 // functions, namespace declarations, or hosted tools prevent duplication; the
 // returned boolean reports modification.
 func EnsureOpenAIResponsesImageGenerationTool(reqBody map[string]any) bool {
-	return openai.EnsureOpenAIResponsesImageGenerationTool(reqBody)
+	return openai.EnsureOpenAIResponsesImageGenerationTool(reqBody) != nil
 }
 
 // EnsureOpenAIResponsesImageGenerationToolChoiceAuto adds auto selection for a

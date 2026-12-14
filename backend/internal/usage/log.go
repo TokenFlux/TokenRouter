@@ -30,8 +30,9 @@ type ProtocolConversion = telemetry.ProtocolConversion
 // UsageLog is the completed-request analysis row with attribution, measured
 // usage, cost and loaded display relations.
 type UsageLog struct {
-	RequestSource string       // customer or system request source
-	SystemUsage   *SystemUsage // optional internal execution evidence
+	ImageUsage    *billing.ImageUsage // Optional per-image quality and source evidence.
+	RequestSource string              // customer or system request source
+	SystemUsage   *SystemUsage        // optional internal execution evidence
 	// Timings owns the frozen observations of the exchange producing this usage.
 	// Completion clones it before asynchronous processing and never mutates its values.
 	Timings *timing.Performance

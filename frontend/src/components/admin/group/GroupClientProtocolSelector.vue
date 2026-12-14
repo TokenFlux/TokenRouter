@@ -116,11 +116,24 @@
         {{ t(`admin.protocols.imagePolicyOptions.${imagePolicy ?? 'inherit'}.description`) }}
       </p>
     </div>
+    <div class="space-y-2">
+      <label :for="idPrefix + '-image-model'" class="input-label">{{
+        t('admin.protocols.defaultImageModel')
+      }}</label>
+      <Input
+        :id="idPrefix + '-image-model'"
+        :model-value="defaultImageModel ?? ''"
+        :placeholder="profile?.default_image_model"
+        @update:model-value="emit('update:defaultImageModel', String($event))"
+      />
+      <p class="input-hint">{{ t('admin.protocols.defaultImageModelHint') }}</p>
+    </div>
   </SettingsSection>
 </template>
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import Input from '@/components/common/Input.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import Select from '@/components/common/Select.vue'
 import SettingsSection from '@/components/common/settings/SettingsSection.vue'
@@ -159,6 +172,7 @@ const props = withDefaults(
     // imagePolicy selects the group Responses image handling rule. An omitted value displays
     // the inherited policy in this selector.
     imagePolicy?: CodexImageToolMode
+    defaultImageModel?: string // Explicit group selection, blank for inheritance.
   }>(),
   { idPrefix: 'group-protocol' },
 )
@@ -170,6 +184,7 @@ const emit = defineEmits<{
   'update:fallbacks': [
     value: Partial<Record<ProtocolID, ProtocolID[]>>, // replacement field value
   ] // replacement parent-owned field value
+  'update:defaultImageModel': [value: string] // New group model or empty for inheritance.
   'update:imagePolicy': [
     value: CodexImageToolMode, // replacement field value
   ] // replacement parent-owned field value

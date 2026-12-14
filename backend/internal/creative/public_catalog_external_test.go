@@ -408,7 +408,7 @@ func TestCreativeListModelsFallbacks(t *testing.T) {
 	// Grok defaults include 1K/2K and generate/edit.
 	require.Len(t, byGroup[23], 1)
 	grok2 := byModel(byGroup[23], "grok-imagine-image-2.0")
-	require.Equal(t, []string{"low", "medium"}, grok2.Qualities)
+	require.Equal(t, []string{"auto", "low", "medium"}, grok2.Qualities)
 	require.Contains(t, grok2.AspectRatios, "21:9")
 	require.Contains(t, grok2.AspectRatios, "5:2")
 	require.Contains(t, grok2.AspectRatios, "auto")

@@ -15,6 +15,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/ent/creativerun"
 	"github.com/TokenFlux/TokenRouter/ent/predicate"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 )
 
 // CreativeRunUpdate is the builder for updating CreativeRun entities.
@@ -318,6 +319,18 @@ func (_u *CreativeRunUpdate) SetNillableRequestedOutputCount(v *int) *CreativeRu
 // AddRequestedOutputCount adds value to the "requested_output_count" field.
 func (_u *CreativeRunUpdate) AddRequestedOutputCount(v int) *CreativeRunUpdate {
 	_u.mutation.AddRequestedOutputCount(v)
+	return _u
+}
+
+// SetImagePricing sets the "image_pricing" field.
+func (_u *CreativeRunUpdate) SetImagePricing(v *pricing.ImageUsage) *CreativeRunUpdate {
+	_u.mutation.SetImagePricing(v)
+	return _u
+}
+
+// ClearImagePricing clears the value of the "image_pricing" field.
+func (_u *CreativeRunUpdate) ClearImagePricing() *CreativeRunUpdate {
+	_u.mutation.ClearImagePricing()
 	return _u
 }
 
@@ -1305,6 +1318,12 @@ func (_u *CreativeRunUpdate) sqlSave(ctx context.Context) (_node int, err error)
 	if value, ok := _u.mutation.AddedRequestedOutputCount(); ok {
 		_spec.AddField(creativerun.FieldRequestedOutputCount, field.TypeInt, value)
 	}
+	if value, ok := _u.mutation.ImagePricing(); ok {
+		_spec.SetField(creativerun.FieldImagePricing, field.TypeJSON, value)
+	}
+	if _u.mutation.ImagePricingCleared() {
+		_spec.ClearField(creativerun.FieldImagePricing, field.TypeJSON)
+	}
 	if value, ok := _u.mutation.ImageSize(); ok {
 		_spec.SetField(creativerun.FieldImageSize, field.TypeString, value)
 	}
@@ -1828,6 +1847,18 @@ func (_u *CreativeRunUpdateOne) SetNillableRequestedOutputCount(v *int) *Creativ
 // AddRequestedOutputCount adds value to the "requested_output_count" field.
 func (_u *CreativeRunUpdateOne) AddRequestedOutputCount(v int) *CreativeRunUpdateOne {
 	_u.mutation.AddRequestedOutputCount(v)
+	return _u
+}
+
+// SetImagePricing sets the "image_pricing" field.
+func (_u *CreativeRunUpdateOne) SetImagePricing(v *pricing.ImageUsage) *CreativeRunUpdateOne {
+	_u.mutation.SetImagePricing(v)
+	return _u
+}
+
+// ClearImagePricing clears the value of the "image_pricing" field.
+func (_u *CreativeRunUpdateOne) ClearImagePricing() *CreativeRunUpdateOne {
+	_u.mutation.ClearImagePricing()
 	return _u
 }
 
@@ -2844,6 +2875,12 @@ func (_u *CreativeRunUpdateOne) sqlSave(ctx context.Context) (_node *CreativeRun
 	}
 	if value, ok := _u.mutation.AddedRequestedOutputCount(); ok {
 		_spec.AddField(creativerun.FieldRequestedOutputCount, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.ImagePricing(); ok {
+		_spec.SetField(creativerun.FieldImagePricing, field.TypeJSON, value)
+	}
+	if _u.mutation.ImagePricingCleared() {
+		_spec.ClearField(creativerun.FieldImagePricing, field.TypeJSON)
 	}
 	if value, ok := _u.mutation.ImageSize(); ok {
 		_spec.SetField(creativerun.FieldImageSize, field.TypeString, value)

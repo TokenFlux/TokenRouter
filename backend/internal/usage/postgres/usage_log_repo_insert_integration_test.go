@@ -57,6 +57,7 @@ func TestResponseModelBatchRoundTrip(t *testing.T) {
 			log.UpstreamResponseModel = &value
 			log.UpstreamModelMismatch = &mismatch
 			if mismatch {
+				log.ImageUsage = &billing.ImageUsage{Operation: "edit", Resolution: "1.5K", Inputs: 2, Quality: "medium", Source: "estimated"}
 				log.CacheWriteAnomaly = &billing.CacheWriteAnomaly{
 					Kind:          "partial_breakdown",
 					ReportedTotal: 311,
@@ -83,9 +84,10 @@ func TestResponseModelBatchRoundTrip(t *testing.T) {
 		log, err := scanUsageLog(integrationDB.QueryRowContext(ctx, "SELECT "+usageLogSelectColumns+" FROM usage_logs WHERE id=$1", state.ID))
 		require.NoError(t, err)
 		want := prepared[key].args
-		require.Equal(t, want[len(want)-7], nullString(log.UpstreamResponseModel))
-		require.Equal(t, want[len(want)-6], log.UpstreamModelMismatch)
+		require.Equal(t, want[len(want)-8], nullString(log.UpstreamResponseModel))
+		require.Equal(t, want[len(want)-7], log.UpstreamModelMismatch)
 		if log.UpstreamModelMismatch != nil && *log.UpstreamModelMismatch {
+			require.Equal(t, &billing.ImageUsage{Operation: "edit", Resolution: "1.5K", Inputs: 2, Quality: "medium", Source: "estimated"}, log.ImageUsage)
 			require.Equal(t, &billing.CacheWriteAnomaly{
 				Kind:          "partial_breakdown",
 				ReportedTotal: 311,

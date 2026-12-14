@@ -41,6 +41,9 @@ export default {
     restricted: '限制转换目标（按顺序）',
     nativeOnly: '仅原生，不转换',
     imagePolicy: '对话中的图片生成（Responses）',
+    defaultImageModel: '默认图片模型',
+    defaultImageModelHint:
+      '图片生成、编辑或 Responses 图片工具未指定模型时使用。留空继承网关默认值。',
     imagePolicyHint: '控制对话请求中的生图工具，不影响独立的图片生成、编辑接口。',
     imagePolicyOptions: {
       inherit: {

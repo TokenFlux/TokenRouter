@@ -94,7 +94,7 @@ func makeMockUsageLogRow(id, userID int64, createdAt time.Time) []driver.Value {
 		nil, 0, 0, 0, nil, nil, nil, nil, nil, 0,
 		nil, nil, nil, nil, nil, nil, false, false, nil, nil,
 		nil, nil, nil, nil, nil, createdAt, nil, false, "openai", nil,
-		nil, usage.SourceUser, nil, nil, nil,
+		nil, usage.SourceUser, nil, nil, nil, nil,
 	}
 }
 

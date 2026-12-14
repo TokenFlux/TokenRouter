@@ -53,6 +53,7 @@ Grok 平台名固定为 `grok`，正式支持两类提供商（其余通用类�
 - 参考图字段兼容：JSON 图片编辑与视频生成可在 `image`、`images`、`reference_images` 和 `mask` 提供参考图；标准 xAI 用 `url`，兼容旧 `image_url` 并在转发前归一为 `url`（并存时优先非空 `url`），multipart 上传文件转为 `url` data URL。
 - 创作台 `generate`：走 `/v1/images/generations`。
 - 创作台 `edit`：走 xAI JSON `POST /v1/images/edits`（不用 OpenAI multipart），单图用 `image: {"type":"image_url","url":"data:image/png;base64,..."}`，多图用 `images` 数组（最多 3 张源图）。
+- 图片按请求分辨率标识计价，显式小数档位独立于像素尺寸分档。质量 `auto` 或缺省原样发送，生成与编辑分别预估为 low 与 medium，明确回执优先。旧型号可显式引用固定质量目录价。输入图片按实际提交张数另计，见[媒体单价](model_catalog_and_marketplace.md#媒体单价与特例规则)。
 - 创作台字段保留：`edit` 保留 `model`、`prompt`、`resolution`、`aspect_ratio`，固定 `response_format: "b64_json"` 并从 `data[].b64_json` 解析输出。
 
 ### 媒体提供商资格与错误

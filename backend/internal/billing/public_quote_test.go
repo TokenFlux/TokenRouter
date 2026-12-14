@@ -32,7 +32,7 @@ func (s *mutableUnversionedPriceSource) GetEffectiveBillingSettings(context.Cont
 // model distinguishable as unpriced.
 func TestPublicQuotePreservesExactImagePrices(t *testing.T) {
 	calculator := NewCalculator(defaultCatalogStub{entries: map[string]*pricing.CatalogModelPricing{
-		"grok-imagine-image-quality": {CatalogRules: pricing.CatalogRules{ImagePrices: map[string]float64{"1K": 0.05}}, TokenPricingAbsent: true},
+		"grok-imagine-image-quality": {CatalogRules: pricing.CatalogRules{ImagePrices: map[string]float64{"1K": 0.04}}, TokenPricingAbsent: true},
 		"custom-image":               {OutputCostPerImage: 0.1, ImagePricePresent: true, TokenPricingAbsent: true, Mode: "image_generation"},
 		"free-image":                 {ImagePricePresent: true, TokenPricingAbsent: true, Mode: "image_generation"},
 	}}, CalculatorOptions{})
@@ -41,7 +41,7 @@ func TestPublicQuotePreservesExactImagePrices(t *testing.T) {
 		model string  // quoted image model
 		price float64 // expected USD unit price
 	}{
-		{"grok-imagine-image-quality", 0.05},
+		{"grok-imagine-image-quality", 0.04},
 		{"custom-image", 0.1},
 		{"free-image", 0},
 	} {
@@ -295,4 +295,28 @@ func TestGroupPublicQuoterRefreshesUnversionedSettingsPerCall(t *testing.T) {
 	})
 	require.Empty(t, second.ContextIntervals)
 	require.InDelta(t, v2In, second.InputPricePerToken, 1e-12)
+}
+
+// TestQualityPriceUnits verifies publication and settlement with independent
+// output and input prices, including an explicit free image card.
+func TestQualityPriceUnits(t *testing.T) {
+	const model = "future-image"
+	raw := &pricing.CatalogModelPricing{CatalogRules: pricing.CatalogRules{ImagePricesByQuality: map[string]pricing.MediaPrices{
+		"low": {"1K": 0.15, "1.5K": 0.17}, "medium": {"1K": 0.21, "1.5K": 0.29},
+	}, InputPricePerImage: new(0.03)}, TokenPricingAbsent: true, Mode: "image_generation"}
+	calculator := NewCalculator(defaultCatalogStub{entries: map[string]*pricing.CatalogModelPricing{model: raw}}, CalculatorOptions{})
+	resolver := NewPriceResolver(nil, calculator, nil, nil)
+	image := pricing.ImageSelection("edit", "1.5K", "auto", "", 2)
+	input := CostInput{Ctx: t.Context(), Model: model, ImageUsage: &image, RequestCount: 2, SizeTier: "1.5K", RateMultiplier: 2, Resolver: resolver}
+	quote := resolver.PublicQuote(t.Context(), PublicQuoteInput{PricingInput: PricingInput{Model: model}, RateMultiplier: 2})
+	require.Equal(t, 0.58, quote.ImagePricesByQuality["medium"]["1.5K"])
+	require.Equal(t, new(0.06), quote.InputPricePerImage)
+	cost, err := calculator.CalculateCostUnified(input)
+	require.NoError(t, err)
+	require.InDelta(t, 1.28, cost.ActualCost, 1e-12)
+	input.GroupID = new(int64(42))
+	input.Resolver = NewPriceResolver(mediaPriceCards{card: &ModelPricingEntry{BillingMode: pricing.BillingModeImage, PerRequestPrice: new(0.0)}}, calculator, nil, nil)
+	cost, err = calculator.CalculateCostUnified(input)
+	require.NoError(t, err)
+	require.Zero(t, cost.TotalCost)
 }

@@ -743,7 +743,7 @@ func TestViewResolvesSupplementedMediaTopPBedrockCatalogAndReferenceAuthors(t *t
 		{Target{Platform: "openai", Model: "gpt-image-2.6"}, "custom_dimensions", gptImage2Presets, 16},
 		{Target{Platform: "grok", Model: "grok-imagine-image"}, "resolution_and_aspect", []string{"1K", "2K"}, 3},
 		{Target{Platform: "grok", Model: "grok-imagine-image-quality"}, "resolution_and_aspect", []string{"1K", "2K"}, 3},
-		{Target{Platform: "grok", Model: "grok-imagine-image-2.0"}, "resolution_and_aspect", []string{"1K", "2K"}, 3},
+		{Target{Platform: "grok", Model: "grok-imagine-image-2.0"}, "resolution_and_aspect", []string{"1K", "1.5K", "2K"}, 3},
 		{Target{Platform: "gemini", Model: "gemini-2.5-flash-image"}, "resolution_and_aspect", []string{"1K"}, 3},
 		{Target{Platform: "gemini", ProviderType: "service_account", Model: "gemini-2.5-flash-image"}, "resolution_and_aspect", []string{"1K"}, 3},
 		{Target{Platform: "gemini", Model: "gemini-3.1-flash-lite-image"}, "resolution_and_aspect", []string{"1K"}, 14},
@@ -765,7 +765,7 @@ func TestViewResolvesSupplementedMediaTopPBedrockCatalogAndReferenceAuthors(t *t
 			require.Equal(t, tc.references, *media.MaxReferenceImages)
 		})
 	}
-	require.Equal(t, []string{"low", "medium"}, view.Resolve(Target{Platform: "grok", Model: "grok-imagine-image-2.0"}, modelcatalog.Attributes{}).Attributes.Media.Qualities)
+	require.Equal(t, []string{"auto", "low", "medium"}, view.Resolve(Target{Platform: "grok", Model: "grok-imagine-image-2.0"}, modelcatalog.Attributes{}).Attributes.Media.Qualities)
 	require.Equal(t, []string{"auto", "low", "medium", "high", "xhigh", "max"}, view.Resolve(Target{Platform: "openai", Model: "gpt-image-2.6"}, modelcatalog.Attributes{}).Attributes.Media.Qualities)
 	require.Equal(t, []string{"low", "medium", "high"}, view.Resolve(Target{Platform: "openai", Model: "gpt-image-2.6"}, modelcatalog.Attributes{}).Attributes.Media.Complexities)
 	require.Equal(t, []string{"low", "medium", "high"}, view.Resolve(Target{Platform: "openai", Model: "gpt-image-2.6-sunburst"}, modelcatalog.Attributes{}).Attributes.Media.Complexities)

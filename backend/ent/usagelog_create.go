@@ -19,6 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/ent/user"
 	"github.com/TokenFlux/TokenRouter/ent/usersubscription"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 )
 
 // UsageLogCreate is the builder for creating a UsageLog entity.
@@ -428,6 +429,12 @@ func (_c *UsageLogCreate) SetNillableCacheCreation12hTokens(v *int) *UsageLogCre
 	if v != nil {
 		_c.SetCacheCreation12hTokens(*v)
 	}
+	return _c
+}
+
+// SetImagePricing sets the "image_pricing" field.
+func (_c *UsageLogCreate) SetImagePricing(v *pricing.ImageUsage) *UsageLogCreate {
+	_c.mutation.SetImagePricing(v)
 	return _c
 }
 
@@ -1305,6 +1312,10 @@ func (_c *UsageLogCreate) createSpec() (*UsageLog, *sqlgraph.CreateSpec) {
 		_spec.SetField(usagelog.FieldCacheCreation12hTokens, field.TypeInt, value)
 		_node.CacheCreation12hTokens = &value
 	}
+	if value, ok := _c.mutation.ImagePricing(); ok {
+		_spec.SetField(usagelog.FieldImagePricing, field.TypeJSON, value)
+		_node.ImagePricing = value
+	}
 	if value, ok := _c.mutation.CacheWriteAnomaly(); ok {
 		_spec.SetField(usagelog.FieldCacheWriteAnomaly, field.TypeJSON, value)
 		_node.CacheWriteAnomaly = value
@@ -2132,6 +2143,24 @@ func (u *UsageLogUpsert) AddCacheCreation12hTokens(v int) *UsageLogUpsert {
 // ClearCacheCreation12hTokens clears the value of the "cache_creation_12h_tokens" field.
 func (u *UsageLogUpsert) ClearCacheCreation12hTokens() *UsageLogUpsert {
 	u.SetNull(usagelog.FieldCacheCreation12hTokens)
+	return u
+}
+
+// SetImagePricing sets the "image_pricing" field.
+func (u *UsageLogUpsert) SetImagePricing(v *pricing.ImageUsage) *UsageLogUpsert {
+	u.Set(usagelog.FieldImagePricing, v)
+	return u
+}
+
+// UpdateImagePricing sets the "image_pricing" field to the value that was provided on create.
+func (u *UsageLogUpsert) UpdateImagePricing() *UsageLogUpsert {
+	u.SetExcluded(usagelog.FieldImagePricing)
+	return u
+}
+
+// ClearImagePricing clears the value of the "image_pricing" field.
+func (u *UsageLogUpsert) ClearImagePricing() *UsageLogUpsert {
+	u.SetNull(usagelog.FieldImagePricing)
 	return u
 }
 
@@ -3361,6 +3390,27 @@ func (u *UsageLogUpsertOne) UpdateCacheCreation12hTokens() *UsageLogUpsertOne {
 func (u *UsageLogUpsertOne) ClearCacheCreation12hTokens() *UsageLogUpsertOne {
 	return u.Update(func(s *UsageLogUpsert) {
 		s.ClearCacheCreation12hTokens()
+	})
+}
+
+// SetImagePricing sets the "image_pricing" field.
+func (u *UsageLogUpsertOne) SetImagePricing(v *pricing.ImageUsage) *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetImagePricing(v)
+	})
+}
+
+// UpdateImagePricing sets the "image_pricing" field to the value that was provided on create.
+func (u *UsageLogUpsertOne) UpdateImagePricing() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateImagePricing()
+	})
+}
+
+// ClearImagePricing clears the value of the "image_pricing" field.
+func (u *UsageLogUpsertOne) ClearImagePricing() *UsageLogUpsertOne {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearImagePricing()
 	})
 }
 
@@ -4846,6 +4896,27 @@ func (u *UsageLogUpsertBulk) UpdateCacheCreation12hTokens() *UsageLogUpsertBulk 
 func (u *UsageLogUpsertBulk) ClearCacheCreation12hTokens() *UsageLogUpsertBulk {
 	return u.Update(func(s *UsageLogUpsert) {
 		s.ClearCacheCreation12hTokens()
+	})
+}
+
+// SetImagePricing sets the "image_pricing" field.
+func (u *UsageLogUpsertBulk) SetImagePricing(v *pricing.ImageUsage) *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.SetImagePricing(v)
+	})
+}
+
+// UpdateImagePricing sets the "image_pricing" field to the value that was provided on create.
+func (u *UsageLogUpsertBulk) UpdateImagePricing() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.UpdateImagePricing()
+	})
+}
+
+// ClearImagePricing clears the value of the "image_pricing" field.
+func (u *UsageLogUpsertBulk) ClearImagePricing() *UsageLogUpsertBulk {
+	return u.Update(func(s *UsageLogUpsert) {
+		s.ClearImagePricing()
 	})
 }
 

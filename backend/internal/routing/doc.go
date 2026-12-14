@@ -10,6 +10,5 @@
 // requestable*.go cover attributes and eligibility. pricing*.go cover shared
 // settings, card lookup, and cache publication. marketplace.go,
 // marketplace_metrics.go, and availability_window.go assemble public quotes,
-// on-demand runtime metrics, and probe windows, and admin*.go plus
-// runtime_settings.go handle administrative catalogs and stored routing settings.
+// on-demand runtime metrics, and probe windows, and admin*.go handles administrative catalogs and stored routing settings.
 package routing

@@ -15,9 +15,9 @@ import (
 	billingcore "github.com/TokenFlux/TokenRouter/internal/billing"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
-	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -457,7 +457,7 @@ func TestDeclaredTiersHTTPAndWS(t *testing.T) {
 				}
 				body, err := json.Marshal(payload)
 				require.NoError(t, err)
-				ctx := routing.WithModelAttributes(requeststate.WithGroup(fastModeTestContext(key, model), group), &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}})
+				ctx := routing.WithModelAttributes(requeststate.WithGroup(fastModeTestContext(key, model), group), gatewaytestkit.RuntimeReaders(nil).Attributes)
 				target := &gatewayprovider.ExecutionProvider{Record: providercore.Record{Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey}}
 				httpBody, httpErr := tierpolicy.ApplyBody(body, svc.Input(ctx, target, model))
 				wsBody, blocked, err := gatewayws.ApplyServiceTierFrame(body, model, svc.Input(ctx, target, model))

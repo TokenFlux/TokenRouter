@@ -1000,7 +1000,14 @@ func PrepareModelAttributeParameters(ctx context.Context, value *ExecutionProvid
 		}
 		toolModel := strings.TrimSpace(tool.Get("model").String())
 		if toolModel == "" {
-			toolModel = "gpt-image-2"
+			toolModel, err = DefaultImageToolModel(ctx, value)
+			if err != nil {
+				return nil, err
+			}
+			body, err = sjson.SetBytes(body, "tools."+strconv.Itoa(index)+".model", toolModel)
+			if err != nil {
+				return nil, err
+			}
 		}
 		image, err := ResolveModelAttributes(ctx, value, toolModel, service, protocols...)
 		if err != nil {
@@ -1082,6 +1089,31 @@ func PrepareGrokResponses(ctx context.Context, provider *ExecutionProvider, mode
 	return codec.PatchGrokResponsesBody(body, model)
 }
 
+// DefaultImageToolModel selects an omitted hosted tool identity using the
+// admitted group and the current provider. Explicit tool IDs are never
+// replaced by the text driver. Mapping happens once, before validation.
+func DefaultImageToolModel(ctx context.Context, value *ExecutionProvider) (string, error) {
+	group, _ := requeststate.GroupFromContext(ctx)
+	requested := group.EffectiveImageModel()
+	policy := routing.BuildGroupPolicyView(group)
+	mapped := policy.ResolveModel(requested)
+	model := mapped
+	if value != nil {
+		model = ExecutionModelPolicy(value).OpenAIUpstream(mapped, false)
+	}
+	check := mapped
+	switch policy.RestrictionSource() {
+	case routing.BillingModelSourceRequested:
+		check = requested
+	case routing.BillingModelSourceUpstream:
+		check = model
+	}
+	if policy.IsModelRestricted(check) {
+		return "", apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "Default image model is not allowed for this group")
+	}
+	return model, nil
+}
+
 // ValidateResponsesImageModels checks every selected hosted image model on one route.
 // Empty identities select the hosted default. Callers retain a request
 // attribute session so candidate filtering and outgoing preparation share overrides.
@@ -1091,7 +1123,11 @@ func ValidateResponsesImageModels(ctx context.Context, value *ExecutionProvider,
 	}
 	for _, model := range models {
 		if model == "" {
-			model = "gpt-image-2"
+			var err error
+			model, err = DefaultImageToolModel(ctx, value)
+			if err != nil {
+				return err
+			}
 		}
 		resolution, err := ResolveModelAttributes(ctx, value, model, service, protocols...)
 		if err != nil {
@@ -1116,12 +1152,23 @@ func ResolveResponsesImageBilling(ctx context.Context, value *ExecutionProvider,
 	if value != nil && value.Route.Protocol() != "" {
 		protocol = string(value.Route.Protocol())
 	}
-	if err := ValidateResponsesImageModels(ctx, value, media.ResponsesImageModels(body), service, protocol); err != nil {
-		return media.OpenAIResponsesImageBillingConfig{}, err
-	}
+	models := media.ResponsesImageModels(body)
 	confirmed := ""
 	if value != nil && value.Capabilities != nil && value.Capabilities.Attributes.OutputOnly("image") {
 		confirmed = value.Capabilities.Target.Model
+	}
+	if len(models) > 0 && models[0] == "" {
+		if confirmed == "" {
+			var err error
+			confirmed, err = DefaultImageToolModel(ctx, value)
+			if err != nil {
+				return media.OpenAIResponsesImageBillingConfig{}, err
+			}
+		}
+		models[0] = confirmed
+	}
+	if err := ValidateResponsesImageModels(ctx, value, models, service, protocol); err != nil {
+		return media.OpenAIResponsesImageBillingConfig{}, err
 	}
 	config, err := ImageIntent().ResolveOpenAIResponsesImageBillingConfigDetailedFromBody(body, confirmed)
 	if err != nil || config.Model == "" {

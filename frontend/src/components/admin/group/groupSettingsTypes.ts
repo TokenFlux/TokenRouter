@@ -63,6 +63,7 @@ export interface GroupSettingsDraft {
   // protocol_fallbacks stores conversion targets by client protocol. Missing keys use automatic
   // conversion, while empty arrays request native handling.
   protocol_fallbacks: Partial<Record<ProtocolID, ProtocolID[]>>
+  default_image_model: string // Blank inherits the gateway image model.
   responses_image_policy: CodexImageToolMode // Responses image policy
   claude_code_only: boolean // Claude Code restriction
   // claude_code_allowed_clients selects the permitted official Claude Code launch surfaces when

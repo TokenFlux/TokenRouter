@@ -395,9 +395,13 @@ func candidateOutputEligibility(ctx context.Context, value *gatewayadapter.Execu
 			if err == nil {
 				for _, gifModel := range tools.GIFModels {
 					if gifModel == "" {
-						gifModel = "gpt-image-2"
 						if source == capability.ProtocolOpenAIResponses && !target.View().IsOpenAIPassthroughEnabled() && resolution.Attributes.OutputOnly("image") {
 							gifModel = model
+						} else {
+							gifModel, err = gatewayadapter.DefaultImageToolModel(ctx, target)
+							if err != nil {
+								break
+							}
 						}
 					}
 					gifResolution, resolveErr := gatewayadapter.ResolveModelAttributes(ctx, target, gifModel, nil)

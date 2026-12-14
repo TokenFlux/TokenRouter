@@ -145,6 +145,9 @@ func BuildHoldCommand(run *CreativeRun, requestID string, actualBaseAmount float
 		baseAmount = math.Max(run.BaseUnitPrice, 0)
 	default:
 		baseAmount = math.Max(run.BaseUnitPrice, 0) * float64(max(run.RequestedOutputCount, 0)) * float64(max(1, run.FrameCount))
+		if run.ImageUsage != nil {
+			baseAmount += float64(run.ImageUsage.Inputs) * run.ImageUsage.InputUnit
+		}
 	}
 	groupID := run.GroupID
 	cmd := &billing.TaskFundsCommand{
@@ -270,6 +273,9 @@ func (funding Funding) Capture(ctx context.Context, run *CreativeRun, successCou
 				units = run.ActualFrameCount
 			}
 			actualBase = math.Max(run.BaseUnitPrice, 0) * float64(max(units, 0))
+			if run.ImageUsage != nil && units > 0 {
+				actualBase += float64(run.ImageUsage.Inputs) * run.ImageUsage.InputUnit
+			}
 			allowOverage = run.ActualFrameCount > 0
 		}
 	}

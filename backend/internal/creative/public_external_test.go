@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	billingtestkit "github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
@@ -675,4 +676,26 @@ func TestCreativeGrokPricing(t *testing.T) {
 			require.Empty(t, run.UsageSource)
 		})
 	}
+}
+
+// TestCreativeQualityReservation freezes the selected resolution's rates and
+// charges source images once in both the displayed estimate and the hold.
+func TestCreativeQualityReservation(t *testing.T) {
+	table := map[string]pricing.MediaPrices{"low": {"1.5K": 0.05}, "medium": {"1.5K": 0.07}}
+	public := &creative.Public{ModelPricing: func(context.Context, *creative.GroupView, string, []string) (creative.CreativeModelPricingQuote, bool) {
+		return creative.CreativeModelPricingQuote{Mode: "image", ImagePricesByQuality: table, InputPricePerImage: new(0.01)}, true
+	}}
+	params := &creative.ValidatedCreativeParams{Group: &creative.GroupView{ID: 1, RateMultiplier: 2}, Operation: "edit", Quality: "auto", Model: "future", FinalModel: "future", ImageSize: "1.5K", Sources: make([]creative.CreativeInputImage, 2), OutputCount: 1}
+	quote, err := public.ResolveCreativePricing(t.Context(), 1, params)
+	require.NoError(t, err)
+	require.InDelta(t, 0.18, quote.EstimatedCost, 1e-10)
+	require.NotNil(t, quote.ImageUsage)
+	table["medium"]["1.5K"] = 1
+	require.Equal(t, 0.07, quote.ImageUsage.OutputRates["medium"])
+	hold, err := creative.BuildHoldCommand(&creative.CreativeRun{RunID: "image-quote", APIKeyID: 5, PricingMode: "image", RequestedOutputCount: 1, ImageUsage: quote.ImageUsage, BaseUnitPrice: quote.BaseUnitPrice, EstimatedCost: quote.EstimatedCost}, "hold", 0)
+	require.NoError(t, err)
+	require.InDelta(t, 0.09, hold.BaseAmountUSD, 1e-10)
+	params.ImageSize = "4K"
+	_, err = public.ResolveCreativePricing(t.Context(), 1, params)
+	require.ErrorIs(t, err, billing.ErrImageTaskPricingMissing)
 }

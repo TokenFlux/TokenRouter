@@ -136,10 +136,11 @@ type GrokMediaRequestInfo struct {
 	Size        string // supplied image size
 	SizeTier    string // normalized image billing tier
 	AspectRatio string // supplied aspect ratio
-	// ImageResolution retains canonical 1k/2k image values;
+	// ImageResolution retains canonical 1k/1.5k/2k image values;
 	// AssignGrokMediaResolution also retains the supplied label for video billing
 	// because the same label can be used by either media endpoint.
 	ImageResolution string // recognized image resolution
+	Quality         string // requested quality, including auto
 	// Resolution is normalized through the injected video callback even when image
 	// requests provide no separate video resolution value.
 	Resolution string // normalized video billing resolution
@@ -359,6 +360,7 @@ func (m MediaCodec) ParseGrokMediaJSONRequest(body []byte, info *GrokMediaReques
 	}
 	info.Model = strings.TrimSpace(gjson.GetBytes(body, "model").String())
 	info.Prompt = strings.TrimSpace(gjson.GetBytes(body, "prompt").String())
+	info.Quality = strings.TrimSpace(gjson.GetBytes(body, "quality").String())
 	info.Size = strings.TrimSpace(gjson.GetBytes(body, "size").String())
 	info.AspectRatio = strings.TrimSpace(gjson.GetBytes(body, "aspect_ratio").String())
 	m.AssignGrokMediaResolution(strings.TrimSpace(gjson.GetBytes(body, "resolution").String()), info)
@@ -493,6 +495,8 @@ func (m MediaCodec) ParseGrokMediaMultipartRequest(contentType string, body []by
 			info.Model = value
 		case "prompt":
 			info.Prompt = value
+		case "quality":
+			info.Quality = value
 		case "size":
 			info.Size = value
 		case "aspect_ratio":
@@ -593,6 +597,9 @@ func (m MediaCodec) PrepareGrokMediaForwardBody(endpoint GrokMediaEndpoint, body
 	}
 	if info.Size != "" {
 		payload["size"] = info.Size
+	}
+	if info.Quality != "" {
+		payload["quality"] = info.Quality
 	}
 	if info.ImageResolution != "" {
 		payload["resolution"] = info.ImageResolution
@@ -930,7 +937,7 @@ func (m MediaCodec) AssignGrokMediaResolution(value string, info *GrokMediaReque
 	}
 }
 
-// GrokImagineImageResolution canonicalizes trimmed case-insensitive 1k or 2k
+// GrokImagineImageResolution canonicalizes trimmed case-insensitive 1k, 1.5k or 2k
 // image resolution. Other values return empty, allowing callers to derive
 // geometry from size or retain the value for separate video-resolution
 // normalization.
@@ -938,6 +945,8 @@ func (m MediaCodec) GrokImagineImageResolution(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "1k":
 		return "1k"
+	case "1.5k":
+		return "1.5k"
 	case "2k":
 		return "2k"
 	default:
@@ -1039,4 +1048,23 @@ func NormalizeImagineAspectRatio(aspectRatio string) string {
 		}
 	}
 	return ""
+}
+
+// ServedImageQuality reads an explicit receipt. Mixed or incomplete item
+// evidence cannot be used to reprice the entire batch.
+func ServedImageQuality(body []byte) string {
+	for _, field := range []string{"quality", "usage.quality"} {
+		if quality := strings.ToLower(strings.TrimSpace(gjson.GetBytes(body, field).String())); quality == "low" || quality == "medium" {
+			return quality
+		}
+	}
+	var selected string
+	for _, item := range gjson.GetBytes(body, "data").Array() {
+		quality := strings.ToLower(strings.TrimSpace(item.Get("quality").String()))
+		if quality != "low" && quality != "medium" || selected != "" && quality != selected {
+			return ""
+		}
+		selected = quality
+	}
+	return selected
 }

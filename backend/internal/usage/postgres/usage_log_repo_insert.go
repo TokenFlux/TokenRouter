@@ -133,6 +133,7 @@ var (
 		{name: "request_source", dataType: "text"},
 		{name: "system_usage", dataType: "jsonb"},
 		{name: "cache_write_anomaly", dataType: "jsonb"},
+		{name: "image_pricing", dataType: "jsonb"},
 		{name: "protocol_conversion", dataType: "jsonb"},
 	}
 
@@ -1224,6 +1225,12 @@ func prepareUsageLogInsert(log *usage.UsageLog) usageLogInsertPrepared {
 			anomalyArg = anomalyJSON
 		}
 	}
+	var imagePricingArg any
+	if log.ImageUsage != nil {
+		if raw, err := json.Marshal(log.ImageUsage); err == nil {
+			imagePricingArg = raw
+		}
+	}
 	var conversionArg any
 	if normalizedConv := telemetry.NormalizeProtocolConversion(log.ProtocolConversion); normalizedConv != nil {
 		if convJSON, err := json.Marshal(normalizedConv); err == nil {
@@ -1325,6 +1332,7 @@ func prepareUsageLogInsert(log *usage.UsageLog) usageLogInsertPrepared {
 			log.EffectiveRequestSource(),
 			systemArg,
 			anomalyArg,
+			imagePricingArg,
 			conversionArg,
 		},
 	}

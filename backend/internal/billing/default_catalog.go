@@ -79,7 +79,7 @@ func (s *Calculator) DefaultModelPrice(model, platform, mode string) pricing.Def
 		result.PriceStatus = "priced"
 		return result
 	}
-	knownImage := raw != nil && len(raw.ImagePrices) > 0
+	knownImage := raw != nil && (len(raw.ImagePrices) > 0 || len(raw.ImagePricesByQuality) > 0)
 	imageModel := mode == "image" || pricing.HasExplicitImageGenerationPricing(raw)
 	// Chat metadata can mention a per-image amount while retaining token pricing;
 	// select image display units when catalog media tables or image/token-absence
@@ -113,6 +113,17 @@ func (s *Calculator) DefaultModelPrice(model, platform, mode string) pricing.Def
 			if _, has8K := raw.ImagePrices[pricing.ImageBillingSize8K]; has8K {
 				candidateSizes = append(candidateSizes, pricing.ImageBillingSize8K)
 			}
+		}
+		if raw.InputPricePerImage != nil {
+			add("input_price_per_image", *raw.InputPricePerImage, "USD/image")
+		}
+		if len(raw.ImagePricesByQuality) > 0 {
+			for _, q := range slices.Sorted(maps.Keys(raw.ImagePricesByQuality)) {
+				for _, sz := range slices.Sorted(maps.Keys(raw.ImagePricesByQuality[q])) {
+					add(q+"."+sz, raw.ImagePricesByQuality[q][sz], "USD/image")
+				}
+			}
+			candidateSizes = nil
 		}
 		for _, size := range candidateSizes {
 			price, ok := pricing.DefaultImagePrice(raw, size)

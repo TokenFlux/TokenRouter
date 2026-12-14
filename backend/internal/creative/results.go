@@ -887,8 +887,15 @@ func (s *Results) RecordCreativeUsageLog(ctx context.Context, run *CreativeRun, 
 		ImageInputSize:        CreativeStringPtr(sizeRes.InputSize),
 		ImageOutputSize:       CreativeStringPtr(sizeRes.OutputSize),
 		ImageSizeSource:       CreativeStringPtr(sizeRes.Source),
-		ImageSizeBreakdown:    sizeRes.Breakdown,
-		CreatedAt:             createdAt,
+		ImageUsage:            run.ImageUsage, ImageSizeBreakdown: sizeRes.Breakdown,
+		CreatedAt: createdAt,
+	}
+	if run.ImageUsage != nil {
+		image := run.ImageUsage
+		usageLog.ImageSize = CreativeStringPtr(image.Resolution)
+		usageLog.ImageSizeBreakdown = map[string]int{image.Resolution: successCount}
+		usageLog.ImageInputCost = image.InputUnit * float64(image.Inputs)
+		usageLog.ImageOutputCost = max(totalCost-usageLog.ImageInputCost, 0)
 	}
 	if s.EnrichUsageLog != nil {
 		s.EnrichUsageLog(ctx, run, usageLog)

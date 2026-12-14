@@ -28,6 +28,9 @@ import (
 // Group scheduler names select basic or advanced provider ordering after
 // admission checks complete.
 const (
+	// DefaultImageModel is inherited by groups without an explicit selection.
+	DefaultImageModel = "gpt-image-2.6-sunburst"
+
 	// GroupSchedulerTypeBasic selects basic provider ordering.
 	GroupSchedulerTypeBasic GroupSchedulerType = "basic"
 	// GroupSchedulerTypeAdvanced selects the shared advanced scoring rules.
@@ -215,4 +218,13 @@ func CloneGroup(g *Group) *Group {
 // result.
 func GroupAllowsResponsesImages(group *Group) bool {
 	return group == nil || group.ResponsesImagePolicy != "" || group.AllowImageGeneration
+}
+
+// EffectiveImageModel resolves inheritance only after admission has selected a group.
+// @project-doc docs/domains/gateway_policy_controls.md#group_routing_policy
+func (g *Group) EffectiveImageModel() string {
+	if g != nil && strings.TrimSpace(g.DefaultImageModel) != "" {
+		return strings.TrimSpace(g.DefaultImageModel)
+	}
+	return DefaultImageModel
 }

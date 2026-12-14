@@ -183,6 +183,8 @@ type CostBreakdown struct {
 // respective Fast units. Both sets include the caller's rate multiplier;
 // configured effort and time controls are carried separately.
 type ModelDisplayPricing struct {
+	ImagePricesByQuality           map[string]MediaPrices // Per-output units for each quality and resolution.
+	InputPricePerImage             *float64               // Per-source image unit.
 	CacheWrite5mPricePerToken      *float64               // USD per five-minute write token
 	CacheWrite1hPricePerToken      *float64               // USD per hourly cache-write token
 	CacheWrite30mPricePerToken     *float64               // USD per thirty-minute write token

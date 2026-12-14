@@ -300,6 +300,7 @@ func (s *GroupAdmin) CreateGroup(ctx context.Context, input *CreateGroupInput) (
 		AllowedProtocols:                allowedClientProtocols,
 		ProtocolFallbacks:               input.ProtocolFallbacks,
 		ResponsesImagePolicy:            input.ResponsesImagePolicy,
+		DefaultImageModel:               input.DefaultImageModel,
 		AllowLive:                       input.AllowLive,
 		ForceOpenAIFast:                 input.ForceOpenAIFast,
 		OpenAIFastPolicy:                fastPolicy,
@@ -772,6 +773,9 @@ func (s *GroupAdmin) UpdateGroup(ctx context.Context, id int64, input *UpdateGro
 	}
 	if input.ProtocolFallbacks != nil {
 		group.ProtocolFallbacks = input.ProtocolFallbacks
+	}
+	if input.DefaultImageModel != nil {
+		group.DefaultImageModel = *input.DefaultImageModel
 	}
 	if input.ResponsesImagePolicy != "" {
 		group.ResponsesImagePolicy = input.ResponsesImagePolicy

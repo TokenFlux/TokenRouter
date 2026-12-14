@@ -178,6 +178,7 @@ export function createGroupFormDraft(): GroupFormDraft {
     scheduler_type: 'basic' as GroupSchedulerType,
     advanced_scheduler_overrides: {},
     protocol_fallbacks: {},
+    default_image_model: '',
     responses_image_policy: 'inherit',
     allowed_protocols: [],
     rate_multiplier: 1.0,
@@ -281,6 +282,7 @@ export function hydrateGroupFormDraft(form: GroupFormDraft, group: AdminGroup) {
   form.unavailable_fallback_group_id = group.unavailable_fallback_group_id
   form.allowed_protocols = effectiveGroupClientProtocols(group.allowed_protocols)
   form.protocol_fallbacks = sanitizeGroupProtocolFallbacks(group.protocol_fallbacks)
+  form.default_image_model = group.default_image_model ?? ''
   form.responses_image_policy = group.responses_image_policy ?? 'inherit'
   form.allow_live = group.allowed_protocols?.includes('openai_live') ?? false
   const fastPolicy = normalizeGroupOpenAIFastPolicy(
@@ -570,6 +572,7 @@ export function buildCreateGroupRequest(
     claude_code_allowed_clients: claudeCodeAllowedClients,
     allowed_protocols: effectiveGroupClientProtocols(form.allowed_protocols),
     protocol_fallbacks: sanitizeGroupProtocolFallbacks(form.protocol_fallbacks),
+    default_image_model: form.default_image_model.trim(),
     responses_image_policy: form.responses_image_policy,
     display_brand: normalizeDisplayBrand(form.display_brand),
     routing_policy: form.routing_policy,
@@ -627,6 +630,7 @@ export function buildUpdateGroupRequest(
     claude_code_allowed_clients: claudeCodeAllowedClients,
     allowed_protocols: effectiveGroupClientProtocols(form.allowed_protocols),
     protocol_fallbacks: sanitizeGroupProtocolFallbacks(form.protocol_fallbacks),
+    default_image_model: form.default_image_model.trim(),
     responses_image_policy: form.responses_image_policy,
     display_brand: normalizeDisplayBrand(form.display_brand),
     routing_policy: form.routing_policy,

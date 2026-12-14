@@ -456,6 +456,27 @@ function videoPricingRows(pricing: MarketplaceModelPricing): PricingRow[] {
 // Negative, missing, and nonfinite values are omitted. Rows keep the fixed
 // resolution order and per-image unit without time or reasoning multipliers.
 function imagePricingRows(pricing: MarketplaceModelPricing): PricingRow[] {
+  const rows: PricingRow[] = []
+  if (pricing.input_price_per_image !== undefined)
+    rows.push({
+      key: 'input_image',
+      label: t('marketplace.sourceImage'),
+      value: formatPerImage(pricing.input_price_per_image),
+    })
+  if (pricing.image_prices_by_quality) {
+    for (const [quality, prices] of Object.entries(pricing.image_prices_by_quality)) {
+      for (const [size, price] of Object.entries(prices).sort(
+        ([a], [b]) => parseFloat(a) - parseFloat(b),
+      )) {
+        rows.push({
+          key: quality + size,
+          label: size + ' · ' + quality,
+          value: formatPerImage(price),
+        })
+      }
+    }
+    return rows
+  }
   const values = [
     { key: '1k', label: '1K', price: pricing.image_price_1k },
     { key: '2k', label: '2K', price: pricing.image_price_2k },
@@ -463,19 +484,21 @@ function imagePricingRows(pricing: MarketplaceModelPricing): PricingRow[] {
     { key: '8k', label: '8K', price: pricing.image_price_8k },
   ]
 
-  return values.flatMap((item) => {
-    if (typeof item.price !== 'number' || !Number.isFinite(item.price) || item.price < 0) {
-      return []
-    }
+  return rows.concat(
+    values.flatMap((item) => {
+      if (typeof item.price !== 'number' || !Number.isFinite(item.price) || item.price < 0) {
+        return []
+      }
 
-    return [
-      {
-        key: item.key,
-        label: item.label,
-        value: formatPerImage(item.price),
-      },
-    ]
-  })
+      return [
+        {
+          key: item.key,
+          label: item.label,
+          value: formatPerImage(item.price),
+        },
+      ]
+    }),
+  )
 }
 
 // Quote availability gates the whole disclosure; interval indexes refer to the

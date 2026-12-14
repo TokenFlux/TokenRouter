@@ -37,8 +37,9 @@ import (
 // MediaAccess supplies authenticated Key and group facts used by media HTTP
 // entry.
 type MediaAccess struct {
-	HasGroup bool  // hydrated group view present
-	ID       int64 // authenticated API Key identifier
+	DefaultImageModel string // Effective image model of the admitted group.
+	HasGroup          bool   // hydrated group view present
+	ID                int64  // authenticated API Key identifier
 	// GroupID identifies the current group. It can be nil for unresolved
 	// composite video lookup until the saved task owner restores a bound
 	// Key view.
@@ -303,6 +304,12 @@ func (h *MediaHandler) Images(c *gin.Context) {
 	if err != nil {
 		h.ports.Error(c, 400, "invalid_request_error", err.Error())
 		return
+	}
+	if parsed.Model == "" {
+		parsed.Model = access.DefaultImageModel
+		if parsed.Model == "" {
+			parsed.Model = routing.DefaultImageModel
+		}
 	}
 	requestModel := parsed.Model
 	_, mapping := h.ports.Plan(c, requestModel, true)

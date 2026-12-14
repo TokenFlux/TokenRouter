@@ -1369,6 +1369,16 @@ func RequestedOutputCountLTE(v int) predicate.CreativeRun {
 	return predicate.CreativeRun(sql.FieldLTE(FieldRequestedOutputCount, v))
 }
 
+// ImagePricingIsNil applies the IsNil predicate on the "image_pricing" field.
+func ImagePricingIsNil() predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldIsNull(FieldImagePricing))
+}
+
+// ImagePricingNotNil applies the NotNil predicate on the "image_pricing" field.
+func ImagePricingNotNil() predicate.CreativeRun {
+	return predicate.CreativeRun(sql.FieldNotNull(FieldImagePricing))
+}
+
 // ImageSizeEQ applies the EQ predicate on the "image_size" field.
 func ImageSizeEQ(v string) predicate.CreativeRun {
 	return predicate.CreativeRun(sql.FieldEQ(FieldImageSize, v))

@@ -3,6 +3,8 @@ package creative
 import (
 	"math"
 	"strings"
+
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 )
 
 // token_pricing.go defines Creative Studio pricing modes, multimodal token
@@ -38,6 +40,9 @@ const (
 // CreativeModelPricingPublic exposes normalized user-effective pricing metadata
 // for one admitted group/model entry in GET /api/v1/creative/models.
 type CreativeModelPricingPublic struct {
+	ImagePricesByQuality map[string]pricing.MediaPrices `json:"image_prices_by_quality,omitempty"` // Per output image.
+	InputPricePerImage   *float64                       `json:"input_price_per_image,omitempty"`   // Per submitted source.
+
 	// TokenEstimation accompanies token prices so clients can quote aliases without
 	// knowing the private provider mapping or inferring a family from display names.
 	TokenEstimation *CreativeTokenEstimation `json:"token_estimation,omitempty"`
@@ -78,6 +83,9 @@ type CreativeTokenPricingRates struct {
 // CreativeModelPricingQuote carries the resolved unmultiplied pricing mode and
 // base rates for one group and billing model identity.
 type CreativeModelPricingQuote struct {
+	ImagePricesByQuality map[string]pricing.MediaPrices // Output amount by selected quality and resolution.
+	InputPricePerImage   *float64                       // Per submitted source.
+
 	Mode         string                     // image, per_request, or token
 	BillingModel string                     // resolved billing model identity
 	UnitPrice    float64                    // base USD unit price for image or per_request
@@ -161,6 +169,10 @@ func (q CreativeModelPricingQuote) ToPublic(groupRateMultiplier float64) *Creati
 	default:
 		unit := q.UnitPrice * rate
 		out.UnitPrice = &unit
+		if len(q.ImagePricesByQuality) > 0 || q.InputPricePerImage != nil {
+			prices := &pricing.CatalogModelPricing{CatalogRules: pricing.CatalogRules{ImagePricesByQuality: q.ImagePricesByQuality, InputPricePerImage: q.InputPricePerImage}}
+			out.ImagePricesByQuality, out.InputPricePerImage = pricing.ImageRateTable(prices, rate)
+		}
 		if len(q.ImagePrices) > 0 {
 			out.ImagePrices = make(map[string]float64, len(q.ImagePrices))
 			for label, base := range q.ImagePrices {

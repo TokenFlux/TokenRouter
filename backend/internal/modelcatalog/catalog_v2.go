@@ -319,6 +319,22 @@ func projectV2Model(raw catalogModelV2, service string) (sourceModel, error) {
 	if err != nil {
 		return sourceModel{}, err
 	}
+	if raw.Cost.Image.Input.Unit == "image" {
+		model.InputPricePerImage = raw.Cost.Image.Input.Price
+		if err := validateCost(Cost{PerImage: model.InputPricePerImage}); err != nil {
+			return sourceModel{}, err
+		}
+	}
+	if rate := raw.Cost.Image.Output; rate.Unit == "image" && len(rate.Overrides) > 0 {
+		// A conditional base amount is never an unconditional per-image price.
+		model.Cost.PerImage = nil
+		if len(model.ImagePrices) == 0 {
+			model.ImagePricesByQuality, err = projectImageQualityPrices(rate)
+			if err != nil {
+				return sourceModel{}, err
+			}
+		}
+	}
 	model.ServicePrices, err = projectV2ServicePrices(raw, service)
 	return model, err
 }
@@ -530,7 +546,7 @@ func projectV2MediaPrices(rate catalogRateV2, unit, defaultResolution string) (m
 		}
 		label := strings.ToLower(resolution.Equals)
 		if unit == "image" {
-			if !slices.Contains([]string{"512", "1k", "2k", "4k"}, label) {
+			if !slices.Contains([]string{"512", "1k", "1.5k", "2k", "4k", "8k"}, label) {
 				continue
 			}
 			label = strings.ToUpper(label)
@@ -797,4 +813,50 @@ func normalizeV2Tier(tier string) string {
 	default:
 		return ""
 	}
+}
+
+// projectImageQualityPrices compiles only exact quality and resolution pairs.
+// The low 1K base is the single omitted cell of the xAI v2 rate matrix;
+// partially understood override sets cannot safely expose a flat unit price.
+func projectImageQualityPrices(rate catalogRateV2) (map[string]map[string]float64, error) {
+	table := map[string]map[string]float64{}
+	for _, rule := range rate.Overrides {
+		var terms []map[string]struct {
+			Equals string `json:"equals"`
+		}
+		if len(rule.When) != 1 || json.Unmarshal(rule.When["all"], &terms) != nil || len(terms) != 2 || rule.Price == nil {
+			return nil, nil
+		}
+		var quality, size string
+		for _, term := range terms {
+			if len(term) != 1 {
+				return nil, nil
+			}
+			if q, ok := term["quality"]; ok {
+				quality = strings.ToLower(q.Equals)
+			}
+			if r, ok := term["resolution"]; ok {
+				size = strings.ToUpper(r.Equals)
+			}
+		}
+		if quality == "" || size == "" {
+			return nil, nil
+		}
+		if table[quality] == nil {
+			table[quality] = map[string]float64{}
+		}
+		if _, dup := table[quality][size]; dup {
+			return nil, fmt.Errorf("duplicate image rate %s/%s", quality, size)
+		}
+		if err := validateCost(Cost{PerImage: rule.Price}); err != nil {
+			return nil, err
+		}
+		table[quality][size] = *rule.Price
+	}
+	if rate.Price != nil && table["low"] != nil {
+		if _, set := table["low"]["1K"]; !set {
+			table["low"]["1K"] = *rate.Price
+		}
+	}
+	return table, nil
 }

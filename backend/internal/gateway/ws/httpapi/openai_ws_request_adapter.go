@@ -137,7 +137,16 @@ func (p *wsRequestAdapter) BridgeImages(normalized []byte) ([]byte, error) {
 	bridgeModified := false
 	// Apply tool, choice, schema and instruction changes before a single encode,
 	// keeping numeric JSON values intact and returning original bytes when all agree.
-	if gatewayprovider.EnsureOpenAIResponsesImageGenerationTool(payloadMap) {
+	if tool := openai.EnsureOpenAIResponsesImageGenerationTool(payloadMap); tool != nil {
+		ctx := p.attributeContext
+		if ctx == nil {
+			ctx = p.request.Request.Context()
+		}
+		model, err := gatewayprovider.DefaultImageToolModel(ctx, p.provider)
+		if err != nil {
+			return nil, err
+		}
+		tool["model"] = model
 		bridgeModified = true
 		gatewayprovider.LogOpenAIWSModeInfo("ingress_ws_codex_image_tool_injected provider_id=%d", p.provider.Record.ID)
 	}

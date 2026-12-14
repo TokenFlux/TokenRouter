@@ -12,6 +12,7 @@ import (
 	"entgo.io/ent/dialect/sql"
 	"github.com/TokenFlux/TokenRouter/ent/creativerun"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 )
 
 // CreativeRun is the model entity for the CreativeRun schema.
@@ -57,6 +58,8 @@ type CreativeRun struct {
 	Operation string `json:"operation,omitempty"`
 	// RequestedOutputCount holds the value of the "requested_output_count" field.
 	RequestedOutputCount int `json:"requested_output_count,omitempty"`
+	// ImagePricing holds the value of the "image_pricing" field.
+	ImagePricing *pricing.ImageUsage `json:"image_pricing,omitempty"`
 	// ImageSize holds the value of the "image_size" field.
 	ImageSize string `json:"image_size,omitempty"`
 	// AspectRatio holds the value of the "aspect_ratio" field.
@@ -143,7 +146,7 @@ func (*CreativeRun) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
-		case creativerun.FieldSubscriptionHoldAllocations:
+		case creativerun.FieldImagePricing, creativerun.FieldSubscriptionHoldAllocations:
 			values[i] = new([]byte)
 		case creativerun.FieldPlanGroupRateMultiplierEnabled, creativerun.FieldAllowanceReserved:
 			values[i] = new(sql.NullBool)
@@ -291,6 +294,14 @@ func (_m *CreativeRun) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field requested_output_count", values[i])
 			} else if value.Valid {
 				_m.RequestedOutputCount = int(value.Int64)
+			}
+		case creativerun.FieldImagePricing:
+			if value, ok := values[i].(*[]byte); !ok {
+				return fmt.Errorf("unexpected type %T for field image_pricing", values[i])
+			} else if value != nil && len(*value) > 0 {
+				if err := json.Unmarshal(*value, &_m.ImagePricing); err != nil {
+					return fmt.Errorf("unmarshal field image_pricing: %w", err)
+				}
 			}
 		case creativerun.FieldImageSize:
 			if value, ok := values[i].(*sql.NullString); !ok {
@@ -637,6 +648,9 @@ func (_m *CreativeRun) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("requested_output_count=")
 	builder.WriteString(fmt.Sprintf("%v", _m.RequestedOutputCount))
+	builder.WriteString(", ")
+	builder.WriteString("image_pricing=")
+	builder.WriteString(fmt.Sprintf("%v", _m.ImagePricing))
 	builder.WriteString(", ")
 	builder.WriteString("image_size=")
 	builder.WriteString(_m.ImageSize)

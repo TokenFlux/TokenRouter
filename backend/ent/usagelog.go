@@ -18,6 +18,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/ent/user"
 	"github.com/TokenFlux/TokenRouter/ent/usersubscription"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 )
 
 // UsageLog is the model entity for the UsageLog schema.
@@ -87,6 +88,8 @@ type UsageLog struct {
 	CacheCreation30mTokens *int `json:"cache_creation_30m_tokens,omitempty"`
 	// CacheCreation12hTokens holds the value of the "cache_creation_12h_tokens" field.
 	CacheCreation12hTokens *int `json:"cache_creation_12h_tokens,omitempty"`
+	// ImagePricing holds the value of the "image_pricing" field.
+	ImagePricing *pricing.ImageUsage `json:"image_pricing,omitempty"`
 	// CacheWriteAnomaly holds the value of the "cache_write_anomaly" field.
 	CacheWriteAnomaly map[string]interface{} `json:"cache_write_anomaly,omitempty"`
 	// ProtocolConversion holds the value of the "protocol_conversion" field.
@@ -245,7 +248,7 @@ func (*UsageLog) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
-		case usagelog.FieldSystemUsage, usagelog.FieldCacheWriteAnomaly, usagelog.FieldProtocolConversion, usagelog.FieldBillingAllocations, usagelog.FieldTimings, usagelog.FieldImageSizeBreakdown:
+		case usagelog.FieldSystemUsage, usagelog.FieldImagePricing, usagelog.FieldCacheWriteAnomaly, usagelog.FieldProtocolConversion, usagelog.FieldBillingAllocations, usagelog.FieldTimings, usagelog.FieldImageSizeBreakdown:
 			values[i] = new([]byte)
 		case usagelog.FieldUpstreamModelMismatch, usagelog.FieldLongContextBillingApplied, usagelog.FieldStream, usagelog.FieldCacheTTLOverridden:
 			values[i] = new(sql.NullBool)
@@ -482,6 +485,14 @@ func (_m *UsageLog) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.CacheCreation12hTokens = new(int)
 				*_m.CacheCreation12hTokens = int(value.Int64)
+			}
+		case usagelog.FieldImagePricing:
+			if value, ok := values[i].(*[]byte); !ok {
+				return fmt.Errorf("unexpected type %T for field image_pricing", values[i])
+			} else if value != nil && len(*value) > 0 {
+				if err := json.Unmarshal(*value, &_m.ImagePricing); err != nil {
+					return fmt.Errorf("unmarshal field image_pricing: %w", err)
+				}
 			}
 		case usagelog.FieldCacheWriteAnomaly:
 			if value, ok := values[i].(*[]byte); !ok {
@@ -881,6 +892,9 @@ func (_m *UsageLog) String() string {
 		builder.WriteString("cache_creation_12h_tokens=")
 		builder.WriteString(fmt.Sprintf("%v", *v))
 	}
+	builder.WriteString(", ")
+	builder.WriteString("image_pricing=")
+	builder.WriteString(fmt.Sprintf("%v", _m.ImagePricing))
 	builder.WriteString(", ")
 	builder.WriteString("cache_write_anomaly=")
 	builder.WriteString(fmt.Sprintf("%v", _m.CacheWriteAnomaly))

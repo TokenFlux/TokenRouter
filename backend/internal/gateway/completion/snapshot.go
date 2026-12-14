@@ -77,6 +77,9 @@ func SnapshotResult(in *Result) *Result {
 	out.Timings = in.Timings.Clone()
 	out.ProtocolConversion = in.ProtocolConversion.Clone()
 	out.ImageOutputSizes = slices.Clone(in.ImageOutputSizes)
+	if in.ImageUsage != nil {
+		out.ImageUsage = new(*in.ImageUsage)
+	}
 	out.ImageSizeBreakdown = maps.Clone(in.ImageSizeBreakdown)
 	if in.AudioUsage != nil {
 		v := *in.AudioUsage

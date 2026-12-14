@@ -305,8 +305,7 @@ func (s *Antigravity) ForwardConverted(
 		},
 	}
 
-	var target *antigravity.Target
-	target = &antigravity.Target{
+	target := &antigravity.Target{
 		ProviderID: targetProvider.Record.ID,
 		Model:      mappedModel,
 		Mode:       antigravity.ModeConvertedResponse,

@@ -191,7 +191,7 @@ func ParsePricingEntries(rawData map[string]json.RawMessage) (map[string]*Catalo
 		}
 		// Metadata and cache-only patches do not establish a model price here; retain
 		// them outside the usable-price map unless token or media amounts exist.
-		if entry.InputCostPerToken == nil && entry.OutputCostPerToken == nil && entry.OutputCostPerImage == nil && entry.OutputCostPerImageToken == nil && entry.InputCostPerImageToken == nil && len(entry.ImagePrices) == 0 && len(entry.VideoPrices) == 0 {
+		if entry.InputCostPerToken == nil && entry.OutputCostPerToken == nil && entry.OutputCostPerImage == nil && entry.OutputCostPerImageToken == nil && entry.InputCostPerImageToken == nil && len(entry.ImagePricesByQuality) == 0 && len(entry.ImagePrices) == 0 && len(entry.VideoPrices) == 0 {
 			continue
 		}
 

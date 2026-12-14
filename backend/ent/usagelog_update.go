@@ -20,6 +20,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/ent/user"
 	"github.com/TokenFlux/TokenRouter/ent/usersubscription"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 )
 
 // UsageLogUpdate is the builder for updating UsageLog entities.
@@ -650,6 +651,18 @@ func (_u *UsageLogUpdate) AddCacheCreation12hTokens(v int) *UsageLogUpdate {
 // ClearCacheCreation12hTokens clears the value of the "cache_creation_12h_tokens" field.
 func (_u *UsageLogUpdate) ClearCacheCreation12hTokens() *UsageLogUpdate {
 	_u.mutation.ClearCacheCreation12hTokens()
+	return _u
+}
+
+// SetImagePricing sets the "image_pricing" field.
+func (_u *UsageLogUpdate) SetImagePricing(v *pricing.ImageUsage) *UsageLogUpdate {
+	_u.mutation.SetImagePricing(v)
+	return _u
+}
+
+// ClearImagePricing clears the value of the "image_pricing" field.
+func (_u *UsageLogUpdate) ClearImagePricing() *UsageLogUpdate {
+	_u.mutation.ClearImagePricing()
 	return _u
 }
 
@@ -1591,6 +1604,12 @@ func (_u *UsageLogUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if _u.mutation.CacheCreation12hTokensCleared() {
 		_spec.ClearField(usagelog.FieldCacheCreation12hTokens, field.TypeInt)
+	}
+	if value, ok := _u.mutation.ImagePricing(); ok {
+		_spec.SetField(usagelog.FieldImagePricing, field.TypeJSON, value)
+	}
+	if _u.mutation.ImagePricingCleared() {
+		_spec.ClearField(usagelog.FieldImagePricing, field.TypeJSON)
 	}
 	if value, ok := _u.mutation.CacheWriteAnomaly(); ok {
 		_spec.SetField(usagelog.FieldCacheWriteAnomaly, field.TypeJSON, value)
@@ -2589,6 +2608,18 @@ func (_u *UsageLogUpdateOne) ClearCacheCreation12hTokens() *UsageLogUpdateOne {
 	return _u
 }
 
+// SetImagePricing sets the "image_pricing" field.
+func (_u *UsageLogUpdateOne) SetImagePricing(v *pricing.ImageUsage) *UsageLogUpdateOne {
+	_u.mutation.SetImagePricing(v)
+	return _u
+}
+
+// ClearImagePricing clears the value of the "image_pricing" field.
+func (_u *UsageLogUpdateOne) ClearImagePricing() *UsageLogUpdateOne {
+	_u.mutation.ClearImagePricing()
+	return _u
+}
+
 // SetCacheWriteAnomaly sets the "cache_write_anomaly" field.
 func (_u *UsageLogUpdateOne) SetCacheWriteAnomaly(v map[string]interface{}) *UsageLogUpdateOne {
 	_u.mutation.SetCacheWriteAnomaly(v)
@@ -3557,6 +3588,12 @@ func (_u *UsageLogUpdateOne) sqlSave(ctx context.Context) (_node *UsageLog, err 
 	}
 	if _u.mutation.CacheCreation12hTokensCleared() {
 		_spec.ClearField(usagelog.FieldCacheCreation12hTokens, field.TypeInt)
+	}
+	if value, ok := _u.mutation.ImagePricing(); ok {
+		_spec.SetField(usagelog.FieldImagePricing, field.TypeJSON, value)
+	}
+	if _u.mutation.ImagePricingCleared() {
+		_spec.ClearField(usagelog.FieldImagePricing, field.TypeJSON)
 	}
 	if value, ok := _u.mutation.CacheWriteAnomaly(); ok {
 		_spec.SetField(usagelog.FieldCacheWriteAnomaly, field.TypeJSON, value)

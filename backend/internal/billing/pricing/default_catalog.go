@@ -77,7 +77,7 @@ func DefaultBillingMode(model, mode string, raw *CatalogModelPricing) string {
 		return "video"
 	}
 	imageModel := mode == "image" || HasExplicitImageGenerationPricing(raw)
-	if raw != nil && len(raw.ImagePrices) > 0 || HasImageUnitPrice(raw) && (imageModel || raw.TokenPricingAbsent) {
+	if raw != nil && (len(raw.ImagePrices) > 0 || len(raw.ImagePricesByQuality) > 0) || HasImageUnitPrice(raw) && (imageModel || raw.TokenPricingAbsent) {
 		return "image"
 	}
 	if value, err := ResolveModelPricing(model, raw); err == nil && value != nil {

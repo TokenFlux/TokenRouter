@@ -8,19 +8,16 @@
     "source": "test_fixture"
   },
   "grok-imagine-image-quality": {
-    "image_prices": {
-      "1K": 0.05,
-      "2K": 0.07,
-      "4K": 0.07
-    },
+    "image_prices": {"1K": 0.04, "1.5K": 0.05, "2K": 0.06},
+    "input_price_per_image": 0.01,
     "source": "test_fixture"
   },
   "grok-imagine-image-2.0": {
-    "image_prices": {
-      "1K": 0.06,
-      "2K": 0.08,
-      "4K": 0.08
+    "image_prices_by_quality": {
+      "low": {"1K": 0.04, "1.5K": 0.05, "2K": 0.06},
+      "medium": {"1K": 0.06, "1.5K": 0.07, "2K": 0.08}
     },
+    "input_price_per_image": 0.01,
     "source": "test_fixture"
   },
   "grok-imagine-video": {

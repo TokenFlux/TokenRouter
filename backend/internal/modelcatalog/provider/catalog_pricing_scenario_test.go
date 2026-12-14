@@ -1121,3 +1121,36 @@ func TestV2ScalarServiceTierPricesScaleImages(t *testing.T) {
 	require.NotNil(t, ultrafastQuote.Ultrafast)
 	require.InDelta(t, 120e-6, ultrafastQuote.Ultrafast.ImageOutput, 1e-12)
 }
+
+// TestOfflineImageMatrix exercises the real embedded v2 catalog and supplemental
+// aliases, including a multi-output edit billed once for each submitted source.
+func TestOfflineImageMatrix(t *testing.T) {
+	service := newOfflinePricingFixture(t)
+	for _, model := range []string{"grok-imagine-image-2.0", "xai/grok-imagine-image-2.0"} {
+		raw := service.GetModelPricing(model)
+		require.NotNil(t, raw)
+		require.Equal(t, new(0.01), raw.InputPricePerImage)
+		require.Equal(t, map[string]billingpricing.MediaPrices{
+			"low":    {"1K": 0.04, "1.5K": 0.05, "2K": 0.06},
+			"medium": {"1K": 0.06, "1.5K": 0.07, "2K": 0.08},
+		}, raw.ImagePricesByQuality)
+		image := billingpricing.ImageSelection("edit", "1.5k", "auto", "", 2)
+		cost, err := billingpricing.CatalogImageCost(raw, image, 3, 2)
+		require.NoError(t, err)
+		require.InDelta(t, 0.46, cost.ActualCost, 1e-10)
+		require.Equal(t, "estimated", image.Source)
+		image = billingpricing.ImageSelection("edit", "1.5k", "auto", "low", 2)
+		cost, err = billingpricing.CatalogImageCost(raw, image, 3, 1)
+		require.NoError(t, err)
+		require.InDelta(t, 0.17, cost.TotalCost, 1e-10)
+		require.Equal(t, "response", image.Source)
+		image.Resolution = "4K"
+		_, err = billingpricing.CatalogImageCost(raw, image, 1, 1)
+		require.ErrorIs(t, err, billingpricing.ErrModelPricingUnavailable)
+	}
+	raw := service.GetModelPricing("grok-imagine-image-quality")
+	require.NotNil(t, raw)
+	require.Equal(t, 0.04, raw.ImagePrices["1K"])
+	require.Equal(t, 0.06, raw.ImagePrices["2K"])
+	require.Equal(t, new(0.01), raw.InputPricePerImage)
+}

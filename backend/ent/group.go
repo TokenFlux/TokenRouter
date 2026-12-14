@@ -80,6 +80,8 @@ type Group struct {
 	ProtocolFallbacks map[protocol.ProtocolID][]protocol.ProtocolID `json:"protocol_fallbacks,omitempty"`
 	// ResponsesImagePolicy holds the value of the "responses_image_policy" field.
 	ResponsesImagePolicy string `json:"responses_image_policy,omitempty"`
+	// DefaultImageModel holds the value of the "default_image_model" field.
+	DefaultImageModel string `json:"default_image_model,omitempty"`
 	// Allows Live access through this OpenAI group
 	AllowLive bool `json:"allow_live,omitempty"`
 	// Group acceleration policy: follow_request/force_priority/force_ultrafast/force_off
@@ -247,7 +249,7 @@ func (*Group) scanValues(columns []string) ([]any, error) {
 			values[i] = new(sql.NullFloat64)
 		case group.FieldID, group.FieldFallbackGroupID, group.FieldFallbackGroupIDOnInvalidRequest, group.FieldUnavailableFallbackGroupID, group.FieldSortOrder, group.FieldRpmLimit:
 			values[i] = new(sql.NullInt64)
-		case group.FieldName, group.FieldDescription, group.FieldStatus, group.FieldDuplicateOperationID, group.FieldSchedulerType, group.FieldDisplayBrand, group.FieldResponsesImagePolicy, group.FieldOpenaiFastPolicy, group.FieldOpenaiFastDisallowedAction, group.FieldAnthropicFastPolicy, group.FieldAnthropicContext1mPolicy, group.FieldAnthropicCacheBreakpointPolicy, group.FieldAnthropicCacheBreakpointMode, group.FieldAnthropicCacheTTLPolicy, group.FieldDefaultMappedModel, group.FieldMaxReasoningEffort, group.FieldMaxReasoningEffortOverLimit:
+		case group.FieldName, group.FieldDescription, group.FieldStatus, group.FieldDuplicateOperationID, group.FieldSchedulerType, group.FieldDisplayBrand, group.FieldResponsesImagePolicy, group.FieldDefaultImageModel, group.FieldOpenaiFastPolicy, group.FieldOpenaiFastDisallowedAction, group.FieldAnthropicFastPolicy, group.FieldAnthropicContext1mPolicy, group.FieldAnthropicCacheBreakpointPolicy, group.FieldAnthropicCacheBreakpointMode, group.FieldAnthropicCacheTTLPolicy, group.FieldDefaultMappedModel, group.FieldMaxReasoningEffort, group.FieldMaxReasoningEffortOverLimit:
 			values[i] = new(sql.NullString)
 		case group.FieldCreatedAt, group.FieldUpdatedAt, group.FieldDeletedAt:
 			values[i] = new(sql.NullTime)
@@ -467,6 +469,12 @@ func (_m *Group) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field responses_image_policy", values[i])
 			} else if value.Valid {
 				_m.ResponsesImagePolicy = value.String
+			}
+		case group.FieldDefaultImageModel:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field default_image_model", values[i])
+			} else if value.Valid {
+				_m.DefaultImageModel = value.String
 			}
 		case group.FieldAllowLive:
 			if value, ok := values[i].(*sql.NullBool); !ok {
@@ -781,6 +789,9 @@ func (_m *Group) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("responses_image_policy=")
 	builder.WriteString(_m.ResponsesImagePolicy)
+	builder.WriteString(", ")
+	builder.WriteString("default_image_model=")
+	builder.WriteString(_m.DefaultImageModel)
 	builder.WriteString(", ")
 	builder.WriteString("allow_live=")
 	builder.WriteString(fmt.Sprintf("%v", _m.AllowLive))

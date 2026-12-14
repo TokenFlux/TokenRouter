@@ -48,7 +48,7 @@ func TestImagePolicyExplicitModeAndDuplicateFields(t *testing.T) {
 
 // TestImagePolicyUsesExistingModelAndSizeRules supplies GPT and Grok image
 // models, a normalized edit URL and image billing hints. It checks
-// native-tool default model, selected size evidence and retention of
+// absence of inferred model, selected size evidence and retention of
 // unknown input-size spelling.
 func TestImagePolicyUsesExistingModelAndSizeRules(t *testing.T) {
 	p := imagePolicyFixture()
@@ -58,7 +58,7 @@ func TestImagePolicyUsesExistingModelAndSizeRules(t *testing.T) {
 	require.True(t, p.IsImageGenerationEndpoint("https://api.openai.com/v1/images/edits/?x=1"))
 	cfg, err := p.ResolveOpenAIResponsesImageBillingConfigDetailedFromBody([]byte(`{"model":"text","tools":[{"type":"image_generation","size":"1536x1024"}]}`), "")
 	require.NoError(t, err)
-	require.Equal(t, "gpt-image-2", cfg.Model)
+	require.Empty(t, cfg.Model)
 	require.Equal(t, NormalizeImageSizeTier("1536x1024"), cfg.SizeTier)
 	require.Equal(t, "1536x1024", cfg.InputSize)
 	cfg, err = p.ResolveOpenAIResponsesImageBillingConfigDetailed(map[string]any{"model": "custom-image", "size": "future-size"}, "fallback")

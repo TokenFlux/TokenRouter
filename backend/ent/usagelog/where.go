@@ -1840,6 +1840,16 @@ func CacheCreation12hTokensNotNil() predicate.UsageLog {
 	return predicate.UsageLog(sql.FieldNotNull(FieldCacheCreation12hTokens))
 }
 
+// ImagePricingIsNil applies the IsNil predicate on the "image_pricing" field.
+func ImagePricingIsNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldIsNull(FieldImagePricing))
+}
+
+// ImagePricingNotNil applies the NotNil predicate on the "image_pricing" field.
+func ImagePricingNotNil() predicate.UsageLog {
+	return predicate.UsageLog(sql.FieldNotNull(FieldImagePricing))
+}
+
 // CacheWriteAnomalyIsNil applies the IsNil predicate on the "cache_write_anomaly" field.
 func CacheWriteAnomalyIsNil() predicate.UsageLog {
 	return predicate.UsageLog(sql.FieldIsNull(FieldCacheWriteAnomaly))

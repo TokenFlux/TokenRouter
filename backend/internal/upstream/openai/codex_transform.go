@@ -1114,8 +1114,8 @@ func NormalizeOpenAIResponseJSONSchema(schema map[string]any) bool {
 	return modified
 }
 
-// EnsureOpenAIResponsesImageGenerationTool adds one PNG hosted image
-// declaration to a nonempty request.
+// EnsureOpenAIResponsesImageGenerationTool returns the newly injected PNG image
+// declaration, or nil when the request needs no injection.
 // Existing client image functions and hosted/namespace capabilities, including
 // Lite input declarations, prevent insertion.
 //
@@ -1124,18 +1124,18 @@ func NormalizeOpenAIResponseJSONSchema(schema map[string]any) bool {
 // representation. Missing or malformed top-level tools become a new list;
 // supported lists receive an append and retain their objects. Callers classify
 // model policy and serialize mutation of the decoded request.
-func EnsureOpenAIResponsesImageGenerationTool(reqBody map[string]any) bool {
+func EnsureOpenAIResponsesImageGenerationTool(reqBody map[string]any) map[string]any {
 	if len(reqBody) == 0 {
-		return false
+		return nil
 	}
 	// Recognize client function, namespace, and hosted declarations before
 	// injection; each can already provide image capability despite a different
 	// wire shape.
 	if HasCodexImageGenerationFunctionTool(reqBody) {
-		return false
+		return nil
 	}
 	if HasOpenAIImageGenerationTool(reqBody) {
-		return false
+		return nil
 	}
 
 	tool := map[string]any{
@@ -1146,16 +1146,16 @@ func EnsureOpenAIResponsesImageGenerationTool(reqBody map[string]any) bool {
 	rawTools, ok := reqBody["tools"]
 	if !ok || rawTools == nil {
 		reqBody["tools"] = []any{tool}
-		return true
+		return tool
 	}
 
 	tools, ok := rawTools.([]any)
 	if !ok {
 		reqBody["tools"] = []any{tool}
-		return true
+		return tool
 	}
 	reqBody["tools"] = append(tools, tool)
-	return true
+	return tool
 }
 
 // EnsureOpenAIResponsesImageGenerationToolChoiceAuto adds auto selection for a

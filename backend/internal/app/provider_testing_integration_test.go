@@ -30,6 +30,7 @@ import (
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/qoder"
+	"github.com/TokenFlux/TokenRouter/migrations"
 )
 
 // provider_testing_integration_test.go verifies persisted credentials and dispatch through
@@ -351,5 +352,41 @@ func TestQoderAttributeRoutesAcrossPreviewProbeAndGateway(t *testing.T) {
 		require.Equal(t, preview[0].Target.Model, gjson.GetBytes(payload, "model_config.key").String())
 		require.EqualValues(t, *preview[0].Attributes.InputLimit, gjson.GetBytes(payload, "model_config.max_input_tokens").Int())
 		require.EqualValues(t, *preview[0].Attributes.InputLimit, gjson.GetBytes(payload, "parameters.context_length").Int())
+	}
+}
+
+// TestProbeSelectionMigration exercises an upgrade with existing schedules,
+// tool-only credentials and retained history. Replaying the SQL is safe.
+func TestProbeSelectionMigration(t *testing.T) {
+	f := newDatabaseFixture(t)
+	ctx := t.Context()
+	raw, err := migrations.FS.ReadFile("343_retire_model_defaults.sql")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, model string
+		wires       []string
+		enabled     bool
+	}{
+		{"empty", " \t", []string{"openai_chat_completions"}, false},
+		{"explicit", "saved", []string{"openai_responses"}, true},
+		{"mixed", "", []string{"deepseek_ocr", "anthropic_messages"}, false},
+		{"tool", "", []string{"deepseek_ocr"}, true},
+	} {
+		record, err := f.client.Provider.Create().SetName(tc.name).SetPlatform(provider.PlatformDeepseek).SetType(provider.ProviderTypeAPIKey).SetCredentials(map[string]any{"upstream_protocols": tc.wires}).Save(ctx)
+		require.NoError(t, err)
+		var planID int64
+		require.NoError(t, f.db.QueryRowContext(ctx, "INSERT INTO scheduled_test_plans(provider_id,model_id,next_run_at) VALUES ($1,$2,NOW()) RETURNING id", record.ID, tc.model).Scan(&planID))
+		_, err = f.db.ExecContext(ctx, "INSERT INTO scheduled_test_results(plan_id) VALUES ($1)", planID)
+		require.NoError(t, err)
+		for range 2 {
+			_, err = f.db.ExecContext(ctx, string(raw))
+			require.NoError(t, err)
+		}
+		var enabled, due bool
+		var saved string
+		require.NoError(t, f.db.QueryRowContext(ctx, "SELECT enabled,next_run_at IS NOT NULL,model_id FROM scheduled_test_plans p JOIN scheduled_test_results r ON r.plan_id=p.id WHERE p.id=$1", planID).Scan(&enabled, &due, &saved))
+		require.Equal(t, tc.enabled, enabled, tc.name)
+		require.Equal(t, tc.enabled, due, tc.name)
+		require.Equal(t, tc.model, saved)
 	}
 }

@@ -236,6 +236,7 @@ func (s *Recorder) BuildRecordUsageLog(
 		Stream:                 result.Stream,
 		DurationMs:             &durationMs,
 
+		ImageUsage:         result.ImageUsage,
 		ImageCount:         result.ImageCount,
 		ImageFrameCount:    result.ImageFrameCount,
 		ImageSize:          OptionalTrimmedStringPtr(result.ImageSize),
@@ -434,6 +435,7 @@ func (s *Recorder) RecordOpenAI(ctx context.Context, input *Input) error {
 		ImageInputTokens:     result.Usage.ImageInputTokens,
 		ImageCacheReadTokens: result.Usage.ImageCacheReadTokens,
 		ImageOutputTokens:    result.Usage.ImageOutputTokens,
+		ImageUsage:           result.ImageUsage,
 		ImageCount:           result.ImageCount,
 		ImageFrameCount:      result.ImageFrameCount,
 		ImageSize:            OptionalTrimmedStringPtr(result.ImageSize),

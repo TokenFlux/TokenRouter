@@ -217,6 +217,8 @@ func (Group) Fields() []ent.Field {
 		// and global policy; enabled, disabled, and block select the other
 		// supported handling modes.
 		field.String("responses_image_policy").Default("inherit"),
+		// Empty inherits the runtime image model and never freezes a release default.
+		field.String("default_image_model").Default(""),
 		// allow_live mirrors the Live entry in allowed_protocols.
 		// NormalizeGroupProtocolPolicy writes this compatibility value alongside
 		// the other derived protocol permissions before repository persistence.

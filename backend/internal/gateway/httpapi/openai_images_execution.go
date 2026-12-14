@@ -114,7 +114,7 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesAPIKey(
 	tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult,
 ) (*forwardcore.OpenAIResult, error) {
 	startTime := time.Now()
-	requestModel, upstreamModel, err := gatewaymedia.ResolveImageModels(parsed.Model, groupMappedModel, "", func(model string) string {
+	requestModel, upstreamModel, err := gatewaymedia.ResolveImageModels(parsed.Model, groupMappedModel, func(model string) string {
 		return gatewayprovider.ExecutionModelPolicy(provider).OpenAIUpstream(model, false)
 	})
 	if err != nil {

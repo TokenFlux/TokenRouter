@@ -22,7 +22,7 @@ import (
 // duplicate fields agree with gjson lookup. Map inputs instead delegate
 // their ordinary tool qualification to injected platform rules. Billing
 // configuration follows its own precedence: the first native image tool, a
-// confirmed converted image identity, then the registered native tool default.
+// confirmed converted image identity, or an empty result.
 // Those billing choices retain raw size evidence alongside a normalized
 // tier and do not validate execution permission.
 
@@ -593,14 +593,13 @@ func (p ImageIntentPolicy) OpenAIAnyToolChoiceSelectsExplicitImageGeneration(cho
 // size falls back to the body size.
 //
 // A missing tool model uses confirmedImageModel supplied by route conversion.
-// If that identity is also absent, a native tool uses gpt-image-2. With neither
+// With neither
 // evidence source the result stays empty. Callers validate the selected model's
 // capabilities separately; unknown sizes retain their raw spelling while tier
 // normalization uses the existing billing default.
 func (p ImageIntentPolicy) ResolveOpenAIResponsesImageBillingConfigDetailed(reqBody map[string]any, confirmedImageModel string) (OpenAIResponsesImageBillingConfig, error) {
 	imageModel := ""
 	imageSize := ""
-	hasImageTool := false
 	if reqBody != nil {
 		rawTools, _ := reqBody["tools"].([]any)
 		for _, rawTool := range rawTools {
@@ -608,7 +607,6 @@ func (p ImageIntentPolicy) ResolveOpenAIResponsesImageBillingConfigDetailed(reqB
 			if !ok || strings.TrimSpace(p.rules.FirstString(toolMap["type"])) != "image_generation" {
 				continue
 			}
-			hasImageTool = true
 			imageModel = strings.TrimSpace(p.rules.FirstString(toolMap["model"]))
 			imageSize = strings.TrimSpace(p.rules.FirstString(toolMap["size"]))
 			break
@@ -619,12 +617,9 @@ func (p ImageIntentPolicy) ResolveOpenAIResponsesImageBillingConfigDetailed(reqB
 	}
 
 	// Conversion can retain a confirmed image identity alongside its text driver.
-	// Prefer that identity before the registered default for an unspecified native tool.
+	// Admission supplies any missing native tool identity.
 	if imageModel == "" {
 		imageModel = strings.TrimSpace(confirmedImageModel)
-	}
-	if imageModel == "" && hasImageTool {
-		imageModel = "gpt-image-2"
 	}
 	sizeTier := NormalizeImageSizeTier(imageSize)
 	return OpenAIResponsesImageBillingConfig{
@@ -652,14 +647,13 @@ func (p ImageIntentPolicy) ResolveOpenAIResponsesImageBillingConfigFromBody(body
 // size uses body size, and the first root members follow gjson lookup.
 //
 // A missing tool model uses the caller's confirmed converted image identity,
-// then the registered gpt-image-2 default when a native tool exists. A text
+// which includes any applicable group selection. A text
 // driver's model field supplies no image identity. Invalid or empty bodies
 // retain only confirmedImageModel and the default size tier; callers perform
 // final route capability validation before sending the selected operation.
 func (p ImageIntentPolicy) ResolveOpenAIResponsesImageBillingConfigDetailedFromBody(body []byte, confirmedImageModel string) (OpenAIResponsesImageBillingConfig, error) {
 	imageModel := ""
 	imageSize := ""
-	hasImageTool := false
 	if len(body) > 0 && gjson.ValidBytes(body) {
 		tools := gjson.GetBytes(body, "tools")
 		if tools.IsArray() {
@@ -667,7 +661,6 @@ func (p ImageIntentPolicy) ResolveOpenAIResponsesImageBillingConfigDetailedFromB
 				if p.OpenAIJSONString(item.Get("type")) != "image_generation" {
 					return true
 				}
-				hasImageTool = true
 				imageModel = p.OpenAIJSONString(item.Get("model"))
 				imageSize = p.OpenAIJSONString(item.Get("size"))
 				return false
@@ -678,12 +671,9 @@ func (p ImageIntentPolicy) ResolveOpenAIResponsesImageBillingConfigDetailedFromB
 		}
 	}
 	// Conversion can retain a confirmed image identity alongside its text driver.
-	// Prefer that identity before the registered default for an unspecified native tool.
+	// Admission supplies any missing native tool identity.
 	if imageModel == "" {
 		imageModel = strings.TrimSpace(confirmedImageModel)
-	}
-	if imageModel == "" && hasImageTool {
-		imageModel = "gpt-image-2"
 	}
 	return OpenAIResponsesImageBillingConfig{
 		Model:     imageModel,

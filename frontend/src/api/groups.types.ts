@@ -143,6 +143,7 @@ export interface Group {
   // Consumers retain the returned order when displaying or editing the group's conversion
   // preferences.
   protocol_fallbacks?: Partial<Record<ProtocolID, ProtocolID[]>> // Ordered protocol fallback choices.
+  default_image_model?: string // Blank inherits the gateway image model.
   responses_image_policy?: 'inherit' | 'enabled' | 'disabled' | 'block' // Responses image admission policy.
   allowed_protocols: ProtocolID[] // Admitted client protocol identifiers.
   // Deprecated OpenAI Messages compatibility switch; consumers use allowed_protocols when
@@ -299,6 +300,7 @@ export interface CreateGroupRequest {
   models_list_config?: ModelsListConfig // Explicit model list configuration.
   availability_probe_config?: GroupAvailabilityProbeConfig // Group availability probe settings.
   protocol_fallbacks?: Partial<Record<ProtocolID, ProtocolID[]>> // Ordered protocol fallback choices.
+  default_image_model?: string // Blank inherits the gateway image model.
   responses_image_policy?: 'inherit' | 'enabled' | 'disabled' | 'block' // Responses image admission policy.
   allowed_protocols?: ProtocolID[] // Admitted client protocol identifiers.
   allow_messages_dispatch?: boolean // Messages dispatch compatibility switch.
@@ -360,6 +362,7 @@ export interface UpdateGroupRequest {
   models_list_config?: ModelsListConfig // Explicit model list configuration.
   availability_probe_config?: GroupAvailabilityProbeConfig // Group availability probe settings.
   protocol_fallbacks?: Partial<Record<ProtocolID, ProtocolID[]>> // Ordered protocol fallback choices.
+  default_image_model?: string // Blank inherits the gateway image model.
   responses_image_policy?: 'inherit' | 'enabled' | 'disabled' | 'block' // Responses image admission policy.
   allowed_protocols?: ProtocolID[] // Admitted client protocol identifiers.
   allow_messages_dispatch?: boolean // Messages dispatch compatibility switch.

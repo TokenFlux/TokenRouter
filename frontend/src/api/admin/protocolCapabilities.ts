@@ -65,6 +65,7 @@ export interface ProtocolCatalog {
     protocols: ProtocolID[] // Protocol identifier list.
     defaults: ProtocolID[] // Default protocol choices.
     fallback_targets: Partial<Record<ProtocolID, ProtocolID[]>> // Permitted target protocol map.
+    default_image_model?: string // Inherited model placeholder for image requests.
     default_fallbacks: Partial<Record<ProtocolID, ProtocolID[]>> // Default target protocol map.
   }[] // Group capability profiles.
 }

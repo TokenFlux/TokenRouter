@@ -601,9 +601,8 @@ func ParseOpenAIImageDimensions(_ textproto.MIMEHeader) (int, int) {
 	return 0, 0
 }
 
-// ApplyOpenAIImagesDefaults sets a nonpositive output count to one and a blank
-// model to gpt-image-2. Nil requests are ignored; existing nonblank models are
-// trimmed while explicit-selection flags retain parsed evidence.
+// ApplyOpenAIImagesDefaults normalizes counts and explicit model names.
+// Group inheritance belongs to admission, after the effective group is known.
 func ApplyOpenAIImagesDefaults(req *ImageRequest) {
 	if req == nil {
 		return
@@ -611,11 +610,7 @@ func ApplyOpenAIImagesDefaults(req *ImageRequest) {
 	if req.N <= 0 {
 		req.N = 1
 	}
-	if strings.TrimSpace(req.Model) != "" {
-		req.Model = strings.TrimSpace(req.Model)
-		return
-	}
-	req.Model = "gpt-image-2"
+	req.Model = strings.TrimSpace(req.Model)
 }
 
 // NormalizeOpenAIImagesEndpointPath selects a supported endpoint by substring
@@ -666,7 +661,7 @@ func IsOpenAINativeImageOption(name string) bool {
 }
 
 // ParseImageRequest collects image request evidence from JSON or recognized
-// multipart input and applies count and model defaults. It returns a new
+// multipart input and preserves omitted model identity. It returns a new
 // request whose Body borrows the caller's bytes; keep that storage stable
 // while the request is retained.
 //

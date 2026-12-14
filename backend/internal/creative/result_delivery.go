@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
@@ -52,6 +53,7 @@ type ProviderOutput struct {
 // atomically with provider outcome recording so crash recovery settles
 // identical capture amounts.
 type CreativeOutcomeMetadata struct {
+	ImageUsage *pricing.ImageUsage // Observed quality and frozen price inputs.
 	// UsageSource identifies measured or estimated token counts. Other billing
 	// modes leave it empty even when a provider includes diagnostic counters.
 	UsageSource          string   // origin of token usage

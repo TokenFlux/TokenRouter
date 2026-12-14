@@ -43,7 +43,7 @@ var supplementFields = map[string]string{
 	"cache_creation_input_token_cost_30m":       "cache_write_30m",
 	"cache_creation_input_token_cost_12h":       "cache_write_12h",
 	"input_cost_per_image_token":                "image_input", "output_cost_per_image_token": "image_output", "output_cost_per_image": "image",
-	"image_prices": "image_prices", "video_prices": "video_prices",
+	"image_prices_by_quality": "image_prices_by_quality", "input_price_per_image": "input_price_per_image", "image_prices": "image_prices", "video_prices": "video_prices",
 	"fast_multiplier": "fast_multiplier", "ultrafast_multiplier": "ultrafast_multiplier",
 	"max_reasoning_effort_multiplier": "max_reasoning_effort_multiplier",
 	"cache_write_multiplier":          "cache_write_multiplier", "cache_write_1h_multiplier": "cache_write_1h_multiplier",
@@ -236,6 +236,31 @@ func mergePricingSupplement(raw map[string]json.RawMessage, model string, entry 
 	}
 	if fields == nil {
 		return fmt.Errorf("invalid pricing supplement %s: expected an object", model)
+	}
+	if ref := fields["image_price_reference"]; len(ref) > 0 {
+		var target struct {
+			Model   string
+			Quality string
+		}
+		if err := json.Unmarshal(ref, &target); err != nil || target.Model == "" || target.Quality == "" || target.Model == model {
+			return fmt.Errorf("invalid image price reference for %s", model)
+		}
+		delete(fields, "image_price_reference")
+		var table struct {
+			Prices map[string]json.RawMessage `json:"image_prices_by_quality"`
+			Input  json.RawMessage            `json:"input_price_per_image"`
+		}
+		if source := raw[target.Model]; len(source) > 0 {
+			if err := json.Unmarshal(source, &table); err != nil {
+				return err
+			}
+			if row := table.Prices[target.Quality]; len(row) > 0 {
+				fields["image_prices"] = row
+				if len(table.Input) > 0 {
+					fields["input_price_per_image"] = table.Input
+				}
+			}
+		}
 	}
 	fields["source"] = json.RawMessage(`"local_supplement"`)
 	base, exists := raw[model]

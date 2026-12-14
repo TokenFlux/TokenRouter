@@ -29,7 +29,7 @@ Jev 的三个官方请求型号在同一条目里声明价格和属性。models.
 
 ## 计价维度
 
-价格统一使用美元。旧 token 字段单位为美元/token；`image_prices` 的 512/1K/2K/4K/8K 键为美元/张，`video_prices` 的 480p/720p/1080p 键为美元/秒。不同单位不能替代；缺失尺寸不按固定倍率补价。旧 `output_cost_per_image` 表示不分尺寸的单张价，仍可读取。
+价格统一使用美元。旧 token 字段单位为美元/token；`image_prices` 的 512/1K/1.5K/2K/4K/8K 键为美元/张，`video_prices` 的 480p/720p/1080p 键为美元/秒。不同单位不能替代；缺失尺寸不按固定倍率补价。旧 `output_cost_per_image` 表示不分尺寸的单张价，仍可读取。
 
 `fast_multiplier`、`ultrafast_multiplier`、`max_reasoning_effort_multiplier` 描述明确倍率；`cache_write_multiplier` 和 `cache_write_1h_multiplier` 仅在对应缓存单价缺失时由输入价派生，显式零价优先。`time_pricing` 使用现有价格配置的时区、每日时段和倍率结构。未声明规则时不根据型号产生加价或折扣。
 
@@ -37,7 +37,7 @@ Jev 的三个官方请求型号在同一条目里声明价格和属性。models.
 
 当前分发数据保留 OpenAI Web Search、xAI TTS 和 REST STT 的操作价。统一搜索次数无法表达 X Search 按帖子和档案的收费方式，通用实时音频时长也不足以覆盖不同语音型号，因此这两类操作不提供统一默认金额。部署者可以明确配置自己的售价。
 
-Gemini 生图目录的 `cost.output` 是图片 token 价，补充只提供独立文本输出价及公布的尺寸单价。GPT Image 1/mini/1.5 补齐目录缺少的媒体价格桶。xAI 图片和视频只登记已核实的输出尺寸单价；`grok-imagine-image-2.0` 的自动质量随生成/编辑变化，现有计价输入没有质量维度，因此不分发该型号的统一默认单价。输入媒体、质量等尚未进入现有用量结构的维度不会伪装成输出价格。
+Gemini 生图目录的 `cost.output` 是图片 token 价，补充只提供独立文本输出价及公布的尺寸单价。GPT Image 1/mini/1.5 补齐目录缺少的媒体价格桶。xAI 按张价采用 v2 目录的质量与分辨率条件及独立输入图单价。固定质量重定向通过补充引用目标行。能力和单价互不推断，缺失的组合保持缺价。
 
 ## 维护
 

@@ -439,6 +439,7 @@
         v-model="form.allowed_protocols"
         v-model:fallbacks="form.protocol_fallbacks"
         v-model:image-policy="form.responses_image_policy"
+        v-model:default-image-model="form.default_image_model"
       />
       <SettingsSection>
         <SettingToggleRow

@@ -298,7 +298,9 @@ func resolveCreativeModelPricing(
 		if !hasDefault {
 			return creative.CreativeModelPricingQuote{}, false
 		}
+		table, sourcePrice := pricing.ImageRateTable(resolved, trimmedModel)
 		return creative.CreativeModelPricingQuote{
+			ImagePricesByQuality: table, InputPricePerImage: sourcePrice,
 			Mode:         creative.CreativePricingModeImage,
 			BillingModel: trimmedModel,
 			UnitPrice:    defaultUnit,
@@ -450,6 +452,7 @@ func resolveCreativeProviderQuota(
 			upstreamModel = strings.TrimSpace(run.Model)
 		}
 		statsCost, _ := pricing.ResolveProviderStatsWithMode(ctx, billing.ProviderStatsCostInput{
+			ImageUsage:     run.ImageUsage,
 			PricingAt:      run.CreatedAt,
 			ProviderID:     *run.ProviderID,
 			GroupID:        run.GroupID,
@@ -517,6 +520,7 @@ func enrichCreativeUsageLog(
 			upstreamModel = strings.TrimSpace(run.Model)
 		}
 		statsCost, _ := pricing.ResolveProviderStatsWithMode(ctx, billing.ProviderStatsCostInput{
+			ImageUsage:     run.ImageUsage,
 			PricingAt:      run.CreatedAt,
 			ProviderID:     *run.ProviderID,
 			GroupID:        run.GroupID,

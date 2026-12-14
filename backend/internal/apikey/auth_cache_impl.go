@@ -37,7 +37,7 @@ import (
 // KeyApiKeyAuthSnapshotVersion identifies the serialized fields accepted by
 // positive-cache reconstruction, requiring older snapshots to reload
 // authentication data.
-const KeyApiKeyAuthSnapshotVersion = 54
+const KeyApiKeyAuthSnapshotVersion = 55
 
 // KeyApiKeyAuthCacheConfig stores captured local, shared and negative cache
 // lifetime choices.
@@ -794,6 +794,7 @@ func KeyAuthGroupSnapshotFromGroup(group *routing.Group) *APIKeyAuthGroupSnapsho
 		MCPXMLInject:                    group.MCPXMLInject,
 		ProtocolFallbacks:               protocol.CloneFallbacks(group.ProtocolFallbacks),
 		ResponsesImagePolicy:            group.ResponsesImagePolicy,
+		DefaultImageModel:               group.DefaultImageModel,
 		SupportedModelScopes:            slices.Clone(group.SupportedModelScopes),
 		AllowedProtocols:                cloneGroupClientProtocols(group.AllowedProtocols),
 		AllowLive:                       group.AllowLive,
@@ -846,6 +847,7 @@ func KeyGroupFromAuthSnapshot(snapshot *APIKeyAuthGroupSnapshot) *routing.Group 
 		MCPXMLInject:                    snapshot.MCPXMLInject,
 		ProtocolFallbacks:               protocol.CloneFallbacks(snapshot.ProtocolFallbacks),
 		ResponsesImagePolicy:            snapshot.ResponsesImagePolicy,
+		DefaultImageModel:               snapshot.DefaultImageModel,
 		SupportedModelScopes:            slices.Clone(snapshot.SupportedModelScopes),
 		AllowedProtocols:                cloneGroupClientProtocols(snapshot.AllowedProtocols),
 		AllowLive:                       snapshot.AllowLive,

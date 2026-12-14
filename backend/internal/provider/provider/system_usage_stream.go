@@ -13,6 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/deepseek"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/gemini"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 	upstreamopenai "github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/qoder"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
@@ -50,6 +51,7 @@ type systemUsageObserver struct {
 	openAI        bool                // input includes cache subcategories
 	tokens        upstream.TokenUsage // latest normalized protocol counters
 	imageInput    int                 // observed image input subset
+	servedQuality string              // Quality explicitly observed on a media receipt.
 	imageCount    int                 // observed completed image quantity
 	responseTier  string              // observed upstream billing tier
 	responseModel string              // observed upstream model identity
@@ -309,6 +311,7 @@ func (o *systemUsageObserver) frame(raw []byte) {
 		o.imageCount = max(o.imageCount, count)
 	}
 	if o.image && data.Get("data").IsArray() {
+		o.servedQuality = grok.ServedImageQuality(raw)
 		o.imageCount = len(data.Get("data").Array())
 	}
 	if typeName == "image_generation.completed" || typeName == "response.image_generation_call.completed" {
@@ -432,6 +435,10 @@ func (o *systemUsageObserver) apply(row *usage.UsageLog, canceled error) {
 	row.ImageInputTokens = max(o.imageInput, 0)
 	row.ImageOutputTokens = max(o.tokens.ImageOutputTokens, 0)
 	row.ImageCount = o.imageCount
+	if row.ImageUsage != nil && o.servedQuality != "" {
+		row.ImageUsage.Quality = o.servedQuality
+		row.ImageUsage.Source = "response"
+	}
 	if o.responseTier != "" {
 		row.ServiceTier = &o.responseTier
 	}

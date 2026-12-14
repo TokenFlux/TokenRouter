@@ -272,6 +272,11 @@ func (s *Public) ValidateCreateParams(ctx context.Context, userID int64, params 
 	if len(capabilities.Qualities) > 0 {
 		if quality == "" {
 			quality = CreativeDefaultOption(capabilities.Qualities, "medium")
+			if capabilities.SizeMode == modelcatalog.ImageSizeModeResolutionAndAspect {
+				if automatic, ok := CreativeCanonicalOption("auto", capabilities.Qualities); ok {
+					quality = automatic
+				}
+			}
 		} else if canonicalQuality, ok := CreativeCanonicalOption(quality, capabilities.Qualities); ok {
 			quality = canonicalQuality
 		} else {

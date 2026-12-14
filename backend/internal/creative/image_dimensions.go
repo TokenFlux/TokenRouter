@@ -175,7 +175,7 @@ func ExecutionRouteSupportsImageSize(media *modelcatalog.MediaCapabilities, imag
 // token persisted by pre-upgrade creative runs.
 func isLegacyImageTierLabel(value string) bool {
 	switch strings.ToUpper(strings.TrimSpace(value)) {
-	case "512", "1K", "2K", "4K", "8K":
+	case "512", "1K", "1.5K", "2K", "4K", "8K":
 		return true
 	default:
 		return false

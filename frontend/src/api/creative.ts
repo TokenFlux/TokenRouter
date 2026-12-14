@@ -88,6 +88,8 @@ export interface CreativeModelPricing {
   /** Token quotes require these rules. An absent or unsupported rule leaves the local estimate unavailable. */
   token_estimation?: CreativeTokenEstimation
   unit_price?: number // Default USD price per image or per request.
+  image_prices_by_quality?: Record<string, Record<string, number>> // Output rate by quality and size.
+  input_price_per_image?: number // USD per submitted source image.
   image_prices?: Record<string, number> // Tier-keyed USD per-image rates.
   input_price_per_1m?: number // USD per 1M text input tokens.
   output_price_per_1m?: number // USD per 1M text or thinking output tokens.

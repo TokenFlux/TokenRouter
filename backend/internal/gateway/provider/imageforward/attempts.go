@@ -69,7 +69,7 @@ func (d *Dependencies) ExecuteSingle(
 		platform = target.Record.Platform
 	}
 	return &creative.CreativeExecuteResult{
-		Outputs:       diag.Outputs,
+		ServedImageQuality: diag.ServedImageQuality, Outputs: diag.Outputs,
 		ProviderID:    providerID,
 		Platform:      platform,
 		UpstreamModel: upstreamModel,
@@ -995,6 +995,7 @@ func (d *Dependencies) executeGrokAttempt(
 		},
 		ImageResponse: response,
 		ConsumeImage: func(doc *upstream.ImageDocument) error {
+			diag.ServedImageQuality = grok.ServedImageQuality(doc.Body)
 			outputs, err := consumeImageOutputs(ctx, doc, response, nil)
 			diag.Outputs = outputs
 			return err

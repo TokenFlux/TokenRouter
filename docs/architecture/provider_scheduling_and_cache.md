@@ -151,7 +151,7 @@ Codex 自动审查请求与父线程的关联，仅在同时满足三项条件�
 | --- | --- | --- |
 | 调度快照与状态 | `sched:v7:` | 包含 buckets、outbox watermark、provider、meta、last_used、active、ready、ver、epoch、retired、group lifecycle lock、runtime_feedback（异步检查点预热） |
 | Bucket 重建锁 | `sched:v4:lock:` | 随机 owner token 校验释放，防止旧持有者误删继任者锁；key、类型和 TTL 跨版本不变 |
-| API Key 认证缓存 | 版本 `54`（`KeyApiKeyAuthSnapshotVersion`） | 含 Key 属性、归属身份、模型映射、分组路由、Claude Code 允许客户端形态列表、OpenAI 加速策略与允许档位，以及 Anthropic Fast Mode、1M 上下文与提示词缓存策略（分组价卡独立缓存），见[认证快照](#认证快照) |
+| API Key 认证缓存 | 版本 `55`（`KeyApiKeyAuthSnapshotVersion`） | 含 Key 属性、归属身份、模型映射、分组路由、Claude Code 允许客户端形态列表、OpenAI 加速策略与允许档位，以及 Anthropic Fast Mode、1M 上下文与提示词缓存策略（分组价卡独立缓存），见[认证快照](#认证快照) |
 
 ### 轻量快照与字段约束
 
@@ -247,7 +247,7 @@ Codex 自动审查请求与父线程的关联，仅在同时满足三项条件�
 
 ### 快照字段与分组定价边界
 
-认证缓存版本见[快照一致性](#scheduler_snapshot_consistency)。旧版快照自动回源重建，普通分组和复合 Key 绑定均保留[持续推理权限](../interfaces/openai_upstream.md#responses_native_features)。
+认证缓存版本见[快照一致性](#scheduler_snapshot_consistency)。旧版快照自动回源重建，普通分组和复合 Key 绑定均保留默认图片模型配置与[持续推理权限](../interfaces/openai_upstream.md#responses_native_features)。
 
 `APIKeyAuthSnapshot` 保存的字段与策略边界如下：
 

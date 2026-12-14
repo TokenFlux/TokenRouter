@@ -98,6 +98,7 @@ type CreateGroupInput struct {
 	// ResponsesImagePolicy is normalized after admission input is validated. Blank
 	// input selects the capability package's default image policy.
 	ResponsesImagePolicy string // Responses image handling policy
+	DefaultImageModel    string // Empty inherits the default image model.
 	// AllowMessagesDispatch retains legacy request input. Creation derives the
 	// stored flag from final protocol admission, including the default text
 	// selection when AllowedProtocols is omitted.
@@ -276,7 +277,8 @@ type UpdateGroupInput struct {
 	ProtocolFallbacks map[protocol.ProtocolID][]protocol.ProtocolID // ordered protocol conversion targets
 	// ResponsesImagePolicy retains the current policy when empty. A nonempty value
 	// is validated and normalized before the group update is saved.
-	ResponsesImagePolicy string // Responses image handling policy
+	ResponsesImagePolicy string  // Responses image handling policy
+	DefaultImageModel    *string // Empty inherits the default image model.
 	// AllowMessagesDispatch patches Messages admission when the complete selection
 	// is omitted. Nil retains it, and a supplied authoritative protocol list takes
 	// precedence over this compatibility switch.

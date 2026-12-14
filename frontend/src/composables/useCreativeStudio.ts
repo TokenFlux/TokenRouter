@@ -264,7 +264,7 @@ export function useCreativeStudio() {
    * quality, complexity, background, style, inputFidelity, and thinkingLevel are
    * optional model parameters normalized to empty strings when unsupported.
    */
-  const quality = ref('medium')
+  const quality = ref('')
   const complexity = ref('')
   const background = ref('auto')
   const style = ref('')
@@ -748,7 +748,8 @@ export function useCreativeStudio() {
     if (qualities.length === 0) {
       quality.value = ''
     } else if (!qualities.includes(quality.value)) {
-      quality.value = qualities.includes('medium') ? 'medium' : (qualities[0] ?? '')
+      const preferred = option.size_mode === 'resolution_and_aspect' ? 'auto' : 'medium'
+      quality.value = qualities.includes(preferred) ? preferred : (qualities[0] ?? '')
     }
 
     const complexities = option.complexities ?? []

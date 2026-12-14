@@ -23,11 +23,12 @@ import (
 const (
 	// These normalized image tier labels are shared by dimension classification,
 	// catalog size lookup, and recorded billing size evidence.
-	ImageBillingSize512 = "512" // explicit 512-tier media resolution label
-	ImageBillingSize1K  = "1K"  // longest edge at most 1024 pixels
-	ImageBillingSize2K  = "2K"  // longest edge above 1024 through 2048 pixels
-	ImageBillingSize4K  = "4K"  // longest edge above 2048 within the 4K pixel budget
-	ImageBillingSize8K  = "8K"  // explicit 8K label or pixel area above max4KImageBillingPixels
+	ImageBillingSize512      = "512"  // explicit 512-tier media resolution label
+	ImageBillingSize1K       = "1K"   // longest edge at most 1024 pixels
+	ImageBillingSize1Point5K = "1.5K" // explicit intermediate resolution only
+	ImageBillingSize2K       = "2K"   // longest edge above 1024 through 2048 pixels
+	ImageBillingSize4K       = "4K"   // longest edge above 2048 within the 4K pixel budget
+	ImageBillingSize8K       = "8K"   // explicit 8K label or pixel area above max4KImageBillingPixels
 
 	// max4KImageBillingPixels separates 4K panoramic aspect ratios (such as
 	// 5440x3060, 8192x2048, or 11264x1408, all at most ~17.1 MP) from true 8K
@@ -80,6 +81,8 @@ func ClassifyImageBillingTier(size string) (string, bool) {
 		return ImageBillingSize512, true
 	case "1k":
 		return ImageBillingSize1K, true
+	case "1.5k":
+		return ImageBillingSize1Point5K, true
 	case "2k":
 		return ImageBillingSize2K, true
 	case "4k":
@@ -262,12 +265,14 @@ func ImageTierRank(tier string) int {
 		return 1
 	case ImageBillingSize1K:
 		return 2
-	case ImageBillingSize2K:
+	case ImageBillingSize1Point5K:
 		return 3
-	case ImageBillingSize4K:
+	case ImageBillingSize2K:
 		return 4
-	case ImageBillingSize8K:
+	case ImageBillingSize4K:
 		return 5
+	case ImageBillingSize8K:
+		return 6
 	default:
 		return 0
 	}

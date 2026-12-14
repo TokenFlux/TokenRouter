@@ -112,19 +112,6 @@ type capturedGeminiFuncDecl struct {
 	Parameters  jsontext.Value `json:"parameters"`  // cleaned schema JSON
 }
 
-// capturedResponsesOutputItem decodes one output entry from a buffered OpenAI Responses reply.
-type capturedResponsesOutputItem struct {
-	Type             string `json:"type"`              // Responses output item category
-	CallID           string `json:"call_id"`           // client tool call identifier
-	Name             string `json:"name"`              // invoked tool function name
-	EncryptedContent string `json:"encrypted_content"` // sealed continuity carrier token
-}
-
-// capturedResponsesEnvelope decodes output items from a buffered OpenAI Responses reply.
-type capturedResponsesEnvelope struct {
-	Output []capturedResponsesOutputItem `json:"output"` // ordered Responses output items
-}
-
 // antigravityCustomPromptSettingStub overrides configured gateway and routing
 // runtime settings keys while delegating unset keys to antigravitySettingRepoStub.
 type antigravityCustomPromptSettingStub struct {

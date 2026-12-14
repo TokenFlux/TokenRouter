@@ -1180,12 +1180,9 @@
   "grok-imagine-image-quality": {
     "provider": "xai",
     "mode": "image_generation",
-    "image_prices": {
-      "1K": 0.05,
-      "2K": 0.07
-    },
-    "source_url": "https://docs.x.ai/developers/pricing",
-    "verified_at": "2026-11-18",
+    "image_price_reference": {"model": "xai/grok-imagine-image-2.0", "quality": "low"},
+    "source_url": "https://docs.grok.com/developers/migration/imagine-image-quality-nov-2",
+    "verified_at": "2026-12-15",
     "attributes": {
       "display_name": "Grok Imagine Image Quality",
       "reasoning": false,
@@ -1416,8 +1413,8 @@
   },
   "xai/grok-imagine-image-2.0": {
     "provider": "xai",
-    "source_url": "https://docs.x.ai/developers/model-capabilities/images/generation",
-    "verified_at": "2026-11-18",
+    "source_url": "https://docs.grok.com/developers/models/grok-imagine-image-2.0",
+    "verified_at": "2026-12-15",
     "attributes": {
       "media": {
         "image_operations": [
@@ -1427,6 +1424,7 @@
         "image_size_mode": "resolution_and_aspect",
         "image_sizes": [
           "1K",
+          "1.5K",
           "2K"
         ],
         "aspect_ratios": [
@@ -1448,6 +1446,7 @@
           "auto"
         ],
         "qualities": [
+          "auto",
           "low",
           "medium"
         ],

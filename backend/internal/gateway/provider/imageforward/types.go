@@ -90,22 +90,23 @@ type attemptDiagnostics struct {
 	ObservedStatus int    // real upstream status when the gateway synthesized a failure
 	Detail         string // numeric-only diagnostics
 
-	StatusCode   int                         // observed HTTP status or 0 for transport/semantic errors
-	ErrorCode    string                      // upstream or semantic protocol error code
-	ErrorType    string                      // upstream protocol error category
-	RawMessage   string                      // extracted upstream diagnostic text before prompt scrubbing
-	Retryable    bool                        // whether queue-level retries may run if failover exhausts
-	UserError    bool                        // true when failure stems from prompt, media, or parameter input
-	UpstreamURL  string                      // query-stripped outbound endpoint URL
-	RequestID    string                      // upstream request correlation header
-	SkipOps      bool                        // administrator passthrough rule requested skip_monitoring
-	ExcludeSLA   bool                        // administrator passthrough rule requested exclude_from_sla
-	FailoverErr  error                       // non-nil when gateway/media.RunImages should switch providers
-	TerminalErr  error                       // terminal classified CreativeUpstreamError when switching declines
-	Outputs      []creative.CreativeOutput   // decoded generated image outputs from succeeded attempt
-	Usage        creative.CreativeTokenUsage // normalized six-bucket multimodal token usage counters
-	ServiceTier  string                      // upstream billing service tier reported on response
-	ModelVersion string                      // upstream model version identifier when returned
+	StatusCode         int                         // observed HTTP status or 0 for transport/semantic errors
+	ErrorCode          string                      // upstream or semantic protocol error code
+	ErrorType          string                      // upstream protocol error category
+	RawMessage         string                      // extracted upstream diagnostic text before prompt scrubbing
+	Retryable          bool                        // whether queue-level retries may run if failover exhausts
+	UserError          bool                        // true when failure stems from prompt, media, or parameter input
+	UpstreamURL        string                      // query-stripped outbound endpoint URL
+	RequestID          string                      // upstream request correlation header
+	SkipOps            bool                        // administrator passthrough rule requested skip_monitoring
+	ExcludeSLA         bool                        // administrator passthrough rule requested exclude_from_sla
+	FailoverErr        error                       // non-nil when gateway/media.RunImages should switch providers
+	TerminalErr        error                       // terminal classified CreativeUpstreamError when switching declines
+	ServedImageQuality string                      // Quality reported on an image receipt.
+	Outputs            []creative.CreativeOutput   // decoded generated image outputs from succeeded attempt
+	Usage              creative.CreativeTokenUsage // normalized six-bucket multimodal token usage counters
+	ServiceTier        string                      // upstream billing service tier reported on response
+	ModelVersion       string                      // upstream model version identifier when returned
 }
 
 // providerProxyURL returns the configured proxy URL string for an execution

@@ -24,6 +24,7 @@ export default {
     videoPricing: 'Video Pricing',
     perSecond: '/ second',
     defaultVideoPrice: 'Other resolutions',
+    sourceImage: 'Input image',
     perImage: '/ image',
     defaultRequestPrice: 'Per request',
     unitCalls: 'Calls',

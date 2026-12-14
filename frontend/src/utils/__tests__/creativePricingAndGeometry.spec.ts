@@ -379,3 +379,34 @@ describe('creativePricingAndGeometry', () => {
     expect(resolvePixelPresetChoices(narrowedModel)).toEqual(['1024x1024', '2048x1152'])
   })
 })
+
+// Auto uses edit pricing for source images and keeps the intermediate tier independent.
+it('quotes resolution and quality separately and charges each source once', () => {
+  const option = makeTokenModel({
+    pricing: {
+      pricing_mode: 'image',
+      image_prices_by_quality: { low: { '1.5K': 0.05 }, medium: { '1.5K': 0.07 } },
+      input_price_per_image: 0.01,
+    },
+  })
+  const input = {
+    option,
+    operation: 'edit',
+    quality: 'auto',
+    referenceCount: 2,
+    imageSize: '1.5K',
+    prompt: '',
+    thinkingLevel: '',
+    customWidth: 0,
+    customHeight: 0,
+    outputFormat: 'png',
+    frameCount: 1,
+  }
+  expect(classifyImageBillingTier('1.5k')).toBe('1.5K')
+  expect(estimateCreativeCostUSD(input)).toBeCloseTo(0.09)
+  expect(estimateCreativeCostUSD({ ...input, quality: 'low' })).toBeCloseTo(0.07)
+  expect(
+    estimateCreativeCostUSD({ ...input, operation: 'generate', referenceCount: 0 }),
+  ).toBeCloseTo(0.05)
+  expect(estimateCreativeCostUSD({ ...input, imageSize: '4K' })).toBeNull()
+})

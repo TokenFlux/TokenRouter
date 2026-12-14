@@ -467,6 +467,20 @@ func (_u *GroupUpdate) SetNillableResponsesImagePolicy(v *string) *GroupUpdate {
 	return _u
 }
 
+// SetDefaultImageModel sets the "default_image_model" field.
+func (_u *GroupUpdate) SetDefaultImageModel(v string) *GroupUpdate {
+	_u.mutation.SetDefaultImageModel(v)
+	return _u
+}
+
+// SetNillableDefaultImageModel sets the "default_image_model" field if the given value is not nil.
+func (_u *GroupUpdate) SetNillableDefaultImageModel(v *string) *GroupUpdate {
+	if v != nil {
+		_u.SetDefaultImageModel(*v)
+	}
+	return _u
+}
+
 // SetAllowLive sets the "allow_live" field.
 func (_u *GroupUpdate) SetAllowLive(v bool) *GroupUpdate {
 	_u.mutation.SetAllowLive(v)
@@ -1251,6 +1265,9 @@ func (_u *GroupUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.ResponsesImagePolicy(); ok {
 		_spec.SetField(group.FieldResponsesImagePolicy, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.DefaultImageModel(); ok {
+		_spec.SetField(group.FieldDefaultImageModel, field.TypeString, value)
 	}
 	if value, ok := _u.mutation.AllowLive(); ok {
 		_spec.SetField(group.FieldAllowLive, field.TypeBool, value)
@@ -2083,6 +2100,20 @@ func (_u *GroupUpdateOne) SetNillableResponsesImagePolicy(v *string) *GroupUpdat
 	return _u
 }
 
+// SetDefaultImageModel sets the "default_image_model" field.
+func (_u *GroupUpdateOne) SetDefaultImageModel(v string) *GroupUpdateOne {
+	_u.mutation.SetDefaultImageModel(v)
+	return _u
+}
+
+// SetNillableDefaultImageModel sets the "default_image_model" field if the given value is not nil.
+func (_u *GroupUpdateOne) SetNillableDefaultImageModel(v *string) *GroupUpdateOne {
+	if v != nil {
+		_u.SetDefaultImageModel(*v)
+	}
+	return _u
+}
+
 // SetAllowLive sets the "allow_live" field.
 func (_u *GroupUpdateOne) SetAllowLive(v bool) *GroupUpdateOne {
 	_u.mutation.SetAllowLive(v)
@@ -2897,6 +2928,9 @@ func (_u *GroupUpdateOne) sqlSave(ctx context.Context) (_node *Group, err error)
 	}
 	if value, ok := _u.mutation.ResponsesImagePolicy(); ok {
 		_spec.SetField(group.FieldResponsesImagePolicy, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.DefaultImageModel(); ok {
+		_spec.SetField(group.FieldDefaultImageModel, field.TypeString, value)
 	}
 	if value, ok := _u.mutation.AllowLive(); ok {
 		_spec.SetField(group.FieldAllowLive, field.TypeBool, value)

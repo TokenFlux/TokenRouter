@@ -27,7 +27,11 @@ import (
 
 // OpenAIResult holds OpenAI-compatible execution observations and private WebSocket replay state.
 type OpenAIResult struct {
-	RequestAttempt telemetry.RequestAttemptRef `json:"-"` // originating diagnostic dispatch reference
+	ImageOperation     string                      // generation or edit for resolution-based billing
+	ImageQuality       string                      // requested image quality
+	ServedImageQuality string                      // independently reported output quality
+	ImageInputCount    int                         // submitted images per operation
+	RequestAttempt     telemetry.RequestAttemptRef `json:"-"` // originating diagnostic dispatch reference
 	// LocalWarmup marks a locally completed warmup. Gateway turn completion skips
 	// its normal usage and scheduling feedback, and SucceededForScheduling returns false.
 	LocalWarmup bool `json:"-"`

@@ -550,6 +550,9 @@ func BuildGrokRequest(run creative.CreativeRun, payload creative.CreativeRunPayl
 		}
 	}
 	resolution := "2k"
+	if strings.EqualFold(imageSize, "1.5K") {
+		resolution = "1.5k"
+	}
 	if pricing.NormalizeImageBillingTierOrDefault(imageSize) == pricing.ImageBillingSize1K || strings.EqualFold(imageSize, "512") {
 		resolution = "1k"
 	}

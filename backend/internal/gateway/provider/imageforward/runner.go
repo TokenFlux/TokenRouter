@@ -396,7 +396,7 @@ func (s *runSession) CompleteGeneration(ctx context.Context, _ gatewaymedia.Gene
 		}
 	}
 	s.completedResult = &creative.CreativeExecuteResult{
-		Outputs:        s.currentDiag.Outputs,
+		ServedImageQuality: s.currentDiag.ServedImageQuality, Outputs: s.currentDiag.Outputs,
 		ProviderID:     prov.Record.ID,
 		Platform:       prov.Record.Platform,
 		UpstreamModel:  upstreamModel,

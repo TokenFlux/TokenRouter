@@ -1,5 +1,7 @@
 package pricing
 
+import "strings"
+
 // media.go calculates image and video charges and selects catalog media unit
 // prices.
 // Image costs use USD per generated image, while video costs use USD per output
@@ -13,6 +15,20 @@ package pricing
 // price. Unknown image sizes select 2K; video labels retain custom dimensions
 // and use 480p only when omitted. Callers validate the selected amount before
 // using it for a charge.
+
+// ImageUsage retains the pricing dimensions of a completed per-image request.
+// Only normalized scalars are recorded; no input image data survives.
+type ImageUsage struct {
+	// Studio freezes the rates for its chosen resolution before reserving funds.
+	// Immediate operations use the request's resolved price instead.
+	OutputRates map[string]float64 `json:"output_rates,omitempty"`
+	InputUnit   float64            `json:"input_unit,omitempty"`
+	Operation   string             `json:"operation"`
+	Quality     string             `json:"quality"`
+	Source      string             `json:"source"`
+	Inputs      int                `json:"inputs"`
+	Resolution  string             `json:"resolution"`
+}
 
 // CalculateImageCost multiplies unitPrice by imageCount and the supplied rate.
 // A nonpositive count returns an empty breakdown; a negative rate becomes zero.
@@ -89,6 +105,9 @@ func DefaultImagePrice(price *CatalogModelPricing, size string) (float64, bool) 
 	if price == nil {
 		return 0, false
 	}
+	if len(price.ImagePricesByQuality) > 0 {
+		return QualityPrice(price.ImagePricesByQuality, size, "low")
+	}
 	tier := NormalizeImageBillingTierOrDefault(size)
 	if value, ok := price.ImagePrices[tier]; ok {
 		return value, true
@@ -127,4 +146,84 @@ func DefaultVideoPrice(price *CatalogModelPricing, resolution string) (float64, 
 	}
 	value, ok := prices[NormalizeVideoBillingResolutionOrDefault(resolution)]
 	return value, ok
+}
+
+// ImageSelection prefers served quality, then explicit input, then the
+// operation's auto behavior. The selected quality never replaces the wire value.
+func ImageSelection(operation, size, requested, served string, inputs int) ImageUsage {
+	quality := strings.ToLower(strings.TrimSpace(requested))
+	source := "request"
+	switch strings.ToLower(strings.TrimSpace(served)) {
+	case "low", "medium":
+		quality, source = strings.ToLower(strings.TrimSpace(served)), "response"
+	default:
+		if quality == "" || quality == "auto" {
+			quality, source = "low", "estimated"
+			if operation == "edit" {
+				quality = "medium"
+			}
+		}
+	}
+	size = strings.ToUpper(strings.TrimSpace(size))
+	if size == "" || size == "AUTO" {
+		size = ImageBillingSize1K
+	}
+	return ImageUsage{Operation: operation, Quality: quality, Inputs: max(inputs, 0), Source: source, Resolution: size}
+}
+
+// QualityPrice requires an exact matrix cell. Missing rows are never free.
+func QualityPrice(table map[string]MediaPrices, size, quality string) (float64, bool) {
+	price, ok := table[quality][strings.ToUpper(strings.TrimSpace(size))]
+	return price, ok
+}
+
+// CatalogImageCost charges source images once and output images by count.
+// Size-only aliases retain their pinned quality even for edits.
+func CatalogImageCost(raw *CatalogModelPricing, image ImageUsage, count int, rate float64) (*CostBreakdown, error) {
+	if count <= 0 {
+		return &CostBreakdown{}, nil
+	}
+	if raw == nil {
+		return nil, ErrModelPricingUnavailable
+	}
+	var price float64
+	var ok bool
+	if len(raw.ImagePricesByQuality) > 0 {
+		price, ok = QualityPrice(raw.ImagePricesByQuality, image.Resolution, image.Quality)
+	} else {
+		price, ok = DefaultImagePrice(raw, image.Resolution)
+	}
+	if !ok || !validAmount(price) {
+		return nil, ErrModelPricingUnavailable
+	}
+	cost := CalculateImageCost(price, count, rate)
+	cost.ImageOutputCost = cost.TotalCost
+	if image.Inputs > 0 && raw.InputPricePerImage != nil {
+		cost.ImageInputCost = float64(image.Inputs) * *raw.InputPricePerImage
+		cost.TotalCost += cost.ImageInputCost
+		cost.ActualCost = cost.TotalCost * max(rate, 0)
+	}
+	return cost, nil
+}
+
+// ImageRateTable returns user-effective units, preserving explicit zero rates.
+func ImageRateTable(raw *CatalogModelPricing, rate float64) (map[string]MediaPrices, *float64) {
+	if raw == nil {
+		return nil, nil
+	}
+	var input *float64
+	if raw.InputPricePerImage != nil {
+		input = new(*raw.InputPricePerImage * rate)
+	}
+	if len(raw.ImagePricesByQuality) == 0 {
+		return nil, input
+	}
+	result := make(map[string]MediaPrices, len(raw.ImagePricesByQuality))
+	for quality, prices := range raw.ImagePricesByQuality {
+		result[quality] = MediaPrices{}
+		for size, amount := range prices {
+			result[quality][size] = amount * rate
+		}
+	}
+	return result, input
 }

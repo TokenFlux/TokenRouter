@@ -74,14 +74,16 @@ type systemUsageBody struct {
 // systemRequestMetadata holds non-content routing and pricing scalars extracted
 // from one outbound internal test or probe request before execution.
 type systemRequestMetadata struct {
-	model        string // outbound or logical model identity
-	stream       bool   // outbound streaming mode flag
-	size         string // requested image dimension tier
-	tier         string // requested service billing tier
-	effort       string // requested reasoning effort tier
-	imageModel   string // hosted image tool model identity
-	deepSeekTool string // standalone DeepSeek tool kind or empty
-	ttsChars     int    // requested DeepSeek TTS input rune count
+	quality, resolution string // Requested media SKU.
+	inputs              int    // Submitted edit sources.
+	model               string // outbound or logical model identity
+	stream              bool   // outbound streaming mode flag
+	size                string // requested image dimension tier
+	tier                string // requested service billing tier
+	effort              string // requested reasoning effort tier
+	imageModel          string // hosted image tool model identity
+	deepSeekTool        string // standalone DeepSeek tool kind or empty
+	ttsChars            int    // requested DeepSeek TTS input rune count
 }
 
 // Do executes a plain request with internal accounting when attribution exists.
@@ -155,6 +157,17 @@ func (t *SystemUsageTransport) exchange(req *http.Request, id int64, send func(*
 	}
 	if scope.GroupID > 0 {
 		row.GroupID = &scope.GroupID
+	}
+	if row.Platform == "grok" && strings.Contains(request.URL.Path, "/images/") {
+		op := "generate"
+		if strings.HasSuffix(request.URL.Path, "/edits") {
+			op = "edit"
+		}
+		if dims.resolution != "" {
+			size = dims.resolution
+		}
+		row.RecordImageSelection(op, size, dims.quality, dims.inputs)
+		size = row.ImageUsage.Resolution
 	}
 	if size != "" {
 		row.ImageSize = &size
@@ -408,6 +421,8 @@ func systemRequestDimensions(req *http.Request, fallback string) systemRequestMe
 		effort = gjson.GetBytes(raw, "reasoning_effort").String()
 	}
 	return systemRequestMetadata{
+		quality: gjson.GetBytes(raw, "quality").String(), resolution: gjson.GetBytes(raw, "resolution").String(),
+		inputs:       len(gjson.GetBytes(raw, "images").Array()) + len(gjson.GetBytes(raw, "image").Array()),
 		model:        model,
 		stream:       gjson.GetBytes(raw, "stream").Bool() || strings.Contains(req.URL.Path, "streamGenerateContent"),
 		size:         gjson.GetBytes(raw, "size").String(),

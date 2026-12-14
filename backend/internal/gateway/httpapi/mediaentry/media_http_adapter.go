@@ -64,7 +64,11 @@ func mediaAccessView(key *apikey.APIKey) *gatewayhttp.MediaAccess {
 		v := *key.GroupID
 		group = &v
 	}
-	return &gatewayhttp.MediaAccess{HasGroup: key.Group != nil, ID: key.ID, GroupID: group, Composite: key.IsComposite, ImagesAllowed: key.Group != nil && key.Group.AllowImageGeneration}
+	imageModel := key.Group.EffectiveImageModel()
+	if mapped, ok := key.ResolveModelMapping(imageModel); ok {
+		imageModel = mapped
+	}
+	return &gatewayhttp.MediaAccess{DefaultImageModel: imageModel, HasGroup: key.Group != nil, ID: key.ID, GroupID: group, Composite: key.IsComposite, ImagesAllowed: key.Group != nil && key.Group.AllowImageGeneration}
 }
 
 // Access reads the authenticated middleware Key and converts its media

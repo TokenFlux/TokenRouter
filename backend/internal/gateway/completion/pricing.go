@@ -177,8 +177,8 @@ func (s *Recorder) CalculateImageCost(
 			Model:   resolvedModel,
 			GroupID: &gid,
 
-			Tokens:         tokens,
-			RequestCount:   imageBillingUnits(result, resolved),
+			Tokens:     tokens,
+			ImageUsage: result.ImageUsage, RequestCount: imageBillingUnits(result, resolved),
 			SizeTier:       sizeTier,
 			RateMultiplier: multiplier,
 			PricingAt:      pricingAt,
@@ -194,7 +194,7 @@ func (s *Recorder) CalculateImageCost(
 		return cost
 	}
 
-	cost, err := s.billingService.CalculateImageCost(resolvedModel, sizeTier, imageBillingUnits(result, nil), multiplier)
+	cost, err := s.billingService.CalculateImageUsage(resolvedModel, sizeTier, imageBillingUnits(result, nil), multiplier, result.ImageUsage)
 	if err != nil {
 		// Missing catalogue image pricing retains image mode for the measured output
 		// row, leaving the actual charge at zero and reporting the failed price lookup.
@@ -620,7 +620,7 @@ func (s *Recorder) CalculateOpenAIImageCost(ctx context.Context, billingModel st
 	if resolved != nil {
 		cost, err := s.billingService.CalculateCostUnified(CostInput{
 			Ctx: ctx, Model: billingModel, GroupID: apiKey.GroupID,
-			RequestCount: imageBillingUnits(result, resolved), SizeTier: sizeTier, RateMultiplier: multiplier,
+			ImageUsage: result.ImageUsage, RequestCount: imageBillingUnits(result, resolved), SizeTier: sizeTier, RateMultiplier: multiplier,
 			Resolver: s.resolver, Resolved: resolved,
 		})
 		if err != nil {
@@ -631,7 +631,7 @@ func (s *Recorder) CalculateOpenAIImageCost(ctx context.Context, billingModel st
 		}
 		return cost, nil
 	}
-	cost, err := s.billingService.CalculateImageCost(lookupModel, sizeTier, imageBillingUnits(result, nil), multiplier)
+	cost, err := s.billingService.CalculateImageUsage(lookupModel, sizeTier, imageBillingUnits(result, nil), multiplier, result.ImageUsage)
 	if err != nil {
 		// Retain image mode beside the catalogue failure so the recorder can classify
 		// measured media while choosing whether this pricing error allows zero charging.

@@ -119,7 +119,7 @@ func ParseImageRequest(endpoint, contentType string, body []byte, validateModel 
 	ApplyNativeImageRequest(req, value)
 	req.SizeTier = NormalizeImageSizeTier(req.Size)
 	req.RequiredCapability = ClassifyImageCapability(req)
-	if validateModel {
+	if validateModel && req.Model != "" {
 		if err := req.ValidateRoutingModel(req.Model); err != nil {
 			return nil, err
 		}
@@ -330,26 +330,12 @@ func ApplyNativeImageRequest(target *ImageRequest, value *upstreamcore.ImageRequ
 	target.BodyHash = value.BodyHash
 }
 
-// ResolveImageModels returns validated routed and upstream image models
-// from request and mapping evidence. A nonblank trimmed groupMapped value
-// takes precedence over the trimmed request; absent choice uses fallback,
-// which is validated before the required resolve callback runs.
-//
-// The callback receives the selected routed spelling, and its returned
-// upstream name is validated separately before both values are returned.
-// This preserves the two identities for selection and provider execution
-// rather than collapsing provider mapping into the client-facing model. Any
-// failed validation returns an error and no usable model pair.
-func ResolveImageModels(requested, groupMapped, fallback string, resolve func(string) string) (string, string, error) {
+// ResolveImageModels validates the resolved request and mapped provider model.
+// The admitted group supplies missing identities before this call.
+func ResolveImageModels(requested, groupMapped string, resolve func(string) string) (string, string, error) {
 	model := strings.TrimSpace(requested)
 	if mapped := strings.TrimSpace(groupMapped); mapped != "" {
 		model = mapped
-	}
-	// When request and mapping supply no usable name, validate the fallback
-	// before invoking provider resolution so that callback receives an
-	// nonempty execution identity.
-	if model == "" {
-		model = fallback
 	}
 	if err := ValidateImageModel(model); err != nil {
 		return "", "", err

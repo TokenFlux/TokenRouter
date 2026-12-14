@@ -97,6 +97,7 @@ func (CreativeRun) Fields() []ent.Field {
 		// Requested image count.
 		field.Int("requested_output_count").Default(1),
 		// Selected resolution tier or pixel dimension input.
+		field.JSON("image_pricing", &billing.ImageUsage{}).Optional(),
 		field.String("image_size").MaxLen(32).Default("1K"),
 		// Requested aspect ratio.
 		field.String("aspect_ratio").MaxLen(16).Default(""),

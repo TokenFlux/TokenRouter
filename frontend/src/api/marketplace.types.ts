@@ -112,6 +112,8 @@ export interface MarketplaceModelPricing {
   // Request-time token price modifiers; the unit prices above represent the unmodified 1x
   // amounts.
   time_pricing?: MarketplaceTimePricing // Time-based token pricing.
+  image_prices_by_quality?: Record<string, Record<string, number>> // Output rate by quality and size.
+  input_price_per_image?: number // USD per submitted source image.
   image_price_1k?: number // Image price 1k.
   image_price_2k?: number // Image price 2k.
   image_price_4k?: number // Image price 4k.

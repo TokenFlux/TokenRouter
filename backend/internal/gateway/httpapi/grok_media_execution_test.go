@@ -803,7 +803,7 @@ func TestForwardGrokMediaImagesGenerationNormalizesImagineAlias(t *testing.T) {
 	require.Equal(t, "grok-imagine", result.Model)
 	require.Equal(t, "grok-imagine", result.BillingModel)
 	require.Equal(t, 1, result.ImageCount)
-	require.Equal(t, pricing.ImageBillingSize2K, result.ImageSize)
+	require.Equal(t, pricing.ImageBillingSize1K, result.ImageSize)
 }
 
 // TestForwardGrokMediaImagesGenerationRejectsEmptySuccessfulResponse returns

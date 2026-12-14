@@ -431,7 +431,6 @@ internal/upstream/zhipu/...`, Tests: ""},
 
 	ioFileExceptions = map[string]string{
 		"internal/mcp/httpapi/oauth_integration_test.go":     "database/sql",
-		"internal/provider/health_spark.go":                  "net/http",
 		"internal/backup/backup_external_test.go":            "database/sql",
 		"internal/gateway/httpapi/live_test.go":              "database/sql",
 		"internal/moderation/helpers_test.go":                "database/sql",

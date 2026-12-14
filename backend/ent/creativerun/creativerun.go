@@ -52,6 +52,8 @@ const (
 	FieldOperation = "operation"
 	// FieldRequestedOutputCount holds the string denoting the requested_output_count field in the database.
 	FieldRequestedOutputCount = "requested_output_count"
+	// FieldImagePricing holds the string denoting the image_pricing field in the database.
+	FieldImagePricing = "image_pricing"
 	// FieldImageSize holds the string denoting the image_size field in the database.
 	FieldImageSize = "image_size"
 	// FieldAspectRatio holds the string denoting the aspect_ratio field in the database.
@@ -156,6 +158,7 @@ var Columns = []string{
 	FieldServiceTier,
 	FieldOperation,
 	FieldRequestedOutputCount,
+	FieldImagePricing,
 	FieldImageSize,
 	FieldAspectRatio,
 	FieldResponseMimeType,

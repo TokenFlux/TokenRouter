@@ -782,6 +782,7 @@
   ],
   "groups": [
     {
+      "default_image_model": "gpt-image-2.6-sunburst",
       "probe_protocols": [
         "anthropic_messages",
         "openai_responses",

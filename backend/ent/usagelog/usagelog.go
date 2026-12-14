@@ -76,6 +76,8 @@ const (
 	FieldCacheCreation30mTokens = "cache_creation_30m_tokens"
 	// FieldCacheCreation12hTokens holds the string denoting the cache_creation_12h_tokens field in the database.
 	FieldCacheCreation12hTokens = "cache_creation_12h_tokens"
+	// FieldImagePricing holds the string denoting the image_pricing field in the database.
+	FieldImagePricing = "image_pricing"
 	// FieldCacheWriteAnomaly holds the string denoting the cache_write_anomaly field in the database.
 	FieldCacheWriteAnomaly = "cache_write_anomaly"
 	// FieldProtocolConversion holds the string denoting the protocol_conversion field in the database.
@@ -230,6 +232,7 @@ var Columns = []string{
 	FieldCacheCreation1hTokens,
 	FieldCacheCreation30mTokens,
 	FieldCacheCreation12hTokens,
+	FieldImagePricing,
 	FieldCacheWriteAnomaly,
 	FieldProtocolConversion,
 	FieldInputCost,

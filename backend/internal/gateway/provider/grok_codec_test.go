@@ -795,3 +795,21 @@ func TestGrokVideoCustomResolutionAndLongDuration(t *testing.T) {
 	require.Equal(t, "768p", info.Resolution)
 	require.Equal(t, 999, info.DurationSeconds)
 }
+
+// TestGrokQualityAndResolutionRoundTrip retains the caller's auto selection
+// and prices the same intermediate tier after multipart conversion.
+func TestGrokQualityAndResolutionRoundTrip(t *testing.T) {
+	codec := GrokMediaCodec()
+	var data bytes.Buffer
+	w := multipart.NewWriter(&data)
+	for name, value := range map[string]string{"model": "grok-imagine-image-2.0", "quality": "auto", "resolution": "1.5K", "image": "https://images.example/a.png"} {
+		require.NoError(t, w.WriteField(name, value))
+	}
+	require.NoError(t, w.Close())
+	info := codec.ParseGrokMediaRequest(w.FormDataContentType(), data.Bytes())
+	require.Equal(t, "1.5k", info.ImageResolution)
+	require.Equal(t, "auto", info.Quality)
+	require.Len(t, info.InputImageURLs, 1)
+	require.Equal(t, "medium", grok.ServedImageQuality([]byte(`{"data":[{"quality":"medium"}]}`)))
+	require.Empty(t, grok.ServedImageQuality([]byte(`{"data":[{"quality":"medium"},{"quality":"low"}]}`)))
+}

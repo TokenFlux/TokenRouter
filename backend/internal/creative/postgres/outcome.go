@@ -77,6 +77,9 @@ func (r *creativeRunRepository) RecordProviderOutcome(ctx context.Context, id st
 		change.SetImageInputTokens(meta.ImageInputTokens)
 		change.SetImageOutputTokens(meta.ImageOutputTokens)
 		change.SetImageCacheReadTokens(meta.ImageCacheReadTokens)
+		if meta.ImageUsage != nil {
+			change.SetImagePricing(meta.ImageUsage)
+		}
 		if meta.ActualBaseAmountUSD != nil {
 			change.SetActualBaseAmountUsd(*meta.ActualBaseAmountUSD)
 		}

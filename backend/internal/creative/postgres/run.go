@@ -119,6 +119,9 @@ func (r *creativeRunRepository) CreateCreativeRun(ctx context.Context, params cr
 		SetBalanceRateMultiplier(params.BalanceRateMultiplier).
 		SetPlanGroupRateMultiplierEnabled(params.PlanGroupRateEnabled).
 		SetProvisioningPhase(creative.CreativeProvisioningPhaseCreated)
+	if params.ImageUsage != nil {
+		builder.SetImagePricing(params.ImageUsage)
+	}
 	if params.WorkspaceID != "" {
 		builder.SetWorkspaceID(params.WorkspaceID)
 	}
@@ -852,6 +855,7 @@ func creativeRunEntityToService(entity *dbent.CreativeRun) *creative.CreativeRun
 		ServiceTier:                 entity.ServiceTier,
 		Operation:                   entity.Operation,
 		RequestedOutputCount:        entity.RequestedOutputCount,
+		ImageUsage:                  entity.ImagePricing,
 		ImageSize:                   entity.ImageSize,
 		FrameCount:                  entity.FrameCount,
 		FrameDurationMS:             entity.FrameDurationMs,

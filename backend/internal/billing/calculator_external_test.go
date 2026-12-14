@@ -916,7 +916,7 @@ func TestComputeTokenBreakdown_GptImage2ImageEditIssue4386(t *testing.T) {
 
 // TestCalculateImageCost prices three images using the registered
 // quality-model size fixture. Base and unit-factor actual totals must both
-// equal three times its supplied 0.05 USD per-image amount.
+// equal three times its supplied 0.04 USD per-image amount.
 func TestCalculateImageCost(t *testing.T) {
 	svc := newTestCalculator()
 
@@ -926,8 +926,8 @@ func TestCalculateImageCost(t *testing.T) {
 	}
 
 	// Allow float residue in the selected media-unit charge comparisons.
-	require.InDelta(t, 0.05*3, cost.TotalCost, 1e-10)
-	require.InDelta(t, 0.05*3, cost.ActualCost, 1e-10)
+	require.InDelta(t, 0.04*3, cost.TotalCost, 1e-10)
+	require.InDelta(t, 0.04*3, cost.ActualCost, 1e-10)
 }
 
 // TestCalculateVideoCostBillsPerSecond compares one-second and fifteen-second
@@ -990,8 +990,8 @@ func TestCalculateGrokImagineImageCostUsesDefaultRateCard(t *testing.T) {
 	// Allow float residue in the selected media-unit charge comparisons.
 	require.InDelta(t, 0.02, standard1K.TotalCost, 1e-10)
 	require.InDelta(t, 0.02, standard2K.TotalCost, 1e-10)
-	require.InDelta(t, 0.05, quality1K.TotalCost, 1e-10)
-	require.InDelta(t, 0.07, quality2K.TotalCost, 1e-10)
+	require.InDelta(t, 0.04, quality1K.TotalCost, 1e-10)
+	require.InDelta(t, 0.06, quality2K.TotalCost, 1e-10)
 }
 
 // TestCalculateGrokImagineVideoCostUsesDefaultRateCard queries one-second

@@ -128,6 +128,7 @@ func migrateSnapshotPricingFields(value any) {
 		// an explicit empty array stays distinct from nil. Populate absent legacy
 		// fixture group nodes with nil to match round-trip serialization.
 		if _, ok := node["openai_fast_policy"]; ok {
+			node["default_image_model"] = ""
 			node["openai_fast_allowed_tiers"] = nil
 			node["claude_code_allowed_clients"] = nil
 		}

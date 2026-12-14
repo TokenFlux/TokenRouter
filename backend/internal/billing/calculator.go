@@ -57,6 +57,7 @@ type CacheWriteSettlement = purepricing.CacheWriteSettlement
 // CostInput combines reported usage with model, funding-rate and schedule
 // inputs.
 type CostInput struct {
+	ImageUsage *purepricing.ImageUsage // Per-image dimensions for catalog billing.
 	// Ctx is passed to price resolution when Resolver exists and Resolved is
 	// absent. The configuration reader requires a usable context for that lookup.
 	Ctx   context.Context // shared price lookup context
@@ -247,6 +248,18 @@ func (s *Calculator) CalculateCostUnified(input CostInput) (*CostBreakdown, erro
 	// Image charging needs one selected size amount, so update a shallow result
 	// copy and remove its request tiers; per-request selection retains those
 	// tiers.
+	if input.ImageUsage != nil && (resolved.ConfigPricing == nil || resolved.Mode == purepricing.BillingModeImage) {
+		if _, custom := purepricing.ConfiguredImageUnitPrice(resolved, input.SizeTier); !custom {
+			model := input.Model
+			if resolved.LookupModel != nil {
+				model = *resolved.LookupModel
+			}
+			raw := s.RawModelPricing(model)
+			if raw != nil && (len(raw.ImagePricesByQuality) > 0 || raw.InputPricePerImage != nil) {
+				return purepricing.CatalogImageCost(raw, *input.ImageUsage, input.RequestCount, input.RateMultiplier)
+			}
+		}
+	}
 	if resolved.Mode == purepricing.BillingModeImage {
 		price, err := s.resolvedImageUnitPrice(input.Model, input.SizeTier, resolved)
 		if err != nil {
@@ -456,7 +469,7 @@ func (s *Calculator) imageDisplayPricing(model string, rateMultiplier float64) (
 // finite multiplier; the helper reads pricing inputs without changing them.
 func (s *Calculator) imageDisplayPricingWithResolved(model string, rateMultiplier float64, resolved *ResolvedPricing) (ModelDisplayPricing, bool) {
 	raw := s.RawModelPricing(model)
-	knownImage := raw != nil && len(raw.ImagePrices) > 0
+	knownImage := raw != nil && (len(raw.ImagePrices) > 0 || len(raw.ImagePricesByQuality) > 0)
 	if resolved == nil && !knownImage && !hasExplicitImageGenerationPricing(raw) && (raw == nil || !raw.TokenPricingAbsent) {
 		return ModelDisplayPricing{}, false
 	}
@@ -487,6 +500,10 @@ func (s *Calculator) imageDisplayPricingWithResolved(model string, rateMultiplie
 	result := buildImageDisplayPricing(prices[0], prices[1], prices[2])
 	result.ImagePrice8K = prices[3]
 	result.ImagePriceSizes = sizes
+	if resolved == nil || resolved.ConfigPricing == nil {
+		result.ImagePricesByQuality, result.InputPricePerImage = purepricing.ImageRateTable(raw, rateMultiplier)
+		found = found || len(result.ImagePricesByQuality) > 0
+	}
 	return result, found
 }
 

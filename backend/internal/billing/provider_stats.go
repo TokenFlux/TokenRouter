@@ -42,6 +42,7 @@ type ProviderStatsSource interface {
 // ProviderStatsCostInput supplies model identity, usage, and forwarded
 // modifiers for provider cost.
 type ProviderStatsCostInput struct {
+	ImageUsage *purepricing.ImageUsage // Actual billed output variant and source count.
 	// PricingAt fixes the observation instant for configured provider-stats time
 	// schedules and catalog calendar rates. A zero instant disables configured
 	// card time pricing while letting catalog lookup use the calculator clock.
@@ -155,6 +156,12 @@ func (r *PriceResolver) ResolveProviderStatsWithMode(ctx context.Context, input 
 	}
 	if r.calculator == nil || input.DisableCatalogFallback {
 		return nil, ""
+	}
+	if input.ImageUsage != nil {
+		cost, err := purepricing.CatalogImageCost(r.calculator.RawModelPricing(input.UpstreamModel), *input.ImageUsage, input.RequestCount, 1)
+		if err == nil {
+			return &cost.TotalCost, purepricing.BillingModeImage
+		}
 	}
 	// Loaded configuration supplied no custom cost. Catalog calculation
 	// uses the upstream identity and forwarded modifiers as the

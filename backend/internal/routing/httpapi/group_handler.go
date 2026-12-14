@@ -105,6 +105,7 @@ type CreateGroupRequest struct {
 	// inheritance from provider and global settings for Responses image
 	// handling.
 	ResponsesImagePolicy string `json:"responses_image_policy"` // Responses image tool policy
+	DefaultImageModel    string `json:"default_image_model"`    // Empty inherits the default image model.
 	// LegacyAllowedClientProtocols is selected when AllowedProtocols is absent;
 	// a supplied complete protocol set takes precedence over this compatibility
 	// input.
@@ -248,7 +249,8 @@ type UpdateGroupRequest struct {
 	// ResponsesImagePolicy retains the stored setting for an empty string;
 	// supply inherit to select provider/global inheritance when clearing a prior
 	// policy.
-	ResponsesImagePolicy string `json:"responses_image_policy"` // Responses image tool policy
+	ResponsesImagePolicy string  `json:"responses_image_policy"` // Responses image tool policy
+	DefaultImageModel    *string `json:"default_image_model"`    // Empty inherits the default image model.
 	// LegacyAllowedClientProtocols is selected when AllowedProtocols is absent;
 	// a supplied complete protocol set takes precedence over this compatibility
 	// input.
@@ -571,6 +573,7 @@ func (h *GroupHandler) Create(c *gin.Context) {
 		AllowedProtocols:                req.AllowedProtocols,
 		ProtocolFallbacks:               req.ProtocolFallbacks,
 		ResponsesImagePolicy:            req.ResponsesImagePolicy,
+		DefaultImageModel:               req.DefaultImageModel,
 		AllowMessagesDispatch:           req.AllowMessagesDispatch,
 		AllowLive:                       req.AllowLive,
 		ForceOpenAIFast:                 req.ForceOpenAIFast,
@@ -717,6 +720,7 @@ func (h *GroupHandler) Update(c *gin.Context) {
 		AllowedProtocols:                req.AllowedProtocols,
 		ProtocolFallbacks:               req.ProtocolFallbacks,
 		ResponsesImagePolicy:            req.ResponsesImagePolicy,
+		DefaultImageModel:               req.DefaultImageModel,
 		AllowMessagesDispatch:           req.AllowMessagesDispatch,
 		AllowLive:                       req.AllowLive,
 		ForceOpenAIFast:                 req.ForceOpenAIFast,

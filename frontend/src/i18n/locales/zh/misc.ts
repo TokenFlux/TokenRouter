@@ -23,6 +23,7 @@ export default {
     videoPricing: '视频计费',
     perSecond: '/ 秒',
     defaultVideoPrice: '其他分辨率',
+    sourceImage: '输入图片',
     perImage: '/ 张',
     defaultRequestPrice: '按次计费',
     unitCalls: '调用计费',

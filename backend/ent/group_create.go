@@ -381,6 +381,20 @@ func (_c *GroupCreate) SetNillableResponsesImagePolicy(v *string) *GroupCreate {
 	return _c
 }
 
+// SetDefaultImageModel sets the "default_image_model" field.
+func (_c *GroupCreate) SetDefaultImageModel(v string) *GroupCreate {
+	_c.mutation.SetDefaultImageModel(v)
+	return _c
+}
+
+// SetNillableDefaultImageModel sets the "default_image_model" field if the given value is not nil.
+func (_c *GroupCreate) SetNillableDefaultImageModel(v *string) *GroupCreate {
+	if v != nil {
+		_c.SetDefaultImageModel(*v)
+	}
+	return _c
+}
+
 // SetAllowLive sets the "allow_live" field.
 func (_c *GroupCreate) SetAllowLive(v bool) *GroupCreate {
 	_c.mutation.SetAllowLive(v)
@@ -868,6 +882,10 @@ func (_c *GroupCreate) defaults() error {
 		v := group.DefaultResponsesImagePolicy
 		_c.mutation.SetResponsesImagePolicy(v)
 	}
+	if _, ok := _c.mutation.DefaultImageModel(); !ok {
+		v := group.DefaultDefaultImageModel
+		_c.mutation.SetDefaultImageModel(v)
+	}
 	if _, ok := _c.mutation.AllowLive(); !ok {
 		v := group.DefaultAllowLive
 		_c.mutation.SetAllowLive(v)
@@ -1041,6 +1059,9 @@ func (_c *GroupCreate) check() error {
 	}
 	if _, ok := _c.mutation.ResponsesImagePolicy(); !ok {
 		return &ValidationError{Name: "responses_image_policy", err: errors.New(`ent: missing required field "Group.responses_image_policy"`)}
+	}
+	if _, ok := _c.mutation.DefaultImageModel(); !ok {
+		return &ValidationError{Name: "default_image_model", err: errors.New(`ent: missing required field "Group.default_image_model"`)}
 	}
 	if _, ok := _c.mutation.AllowLive(); !ok {
 		return &ValidationError{Name: "allow_live", err: errors.New(`ent: missing required field "Group.allow_live"`)}
@@ -1292,6 +1313,10 @@ func (_c *GroupCreate) createSpec() (*Group, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.ResponsesImagePolicy(); ok {
 		_spec.SetField(group.FieldResponsesImagePolicy, field.TypeString, value)
 		_node.ResponsesImagePolicy = value
+	}
+	if value, ok := _c.mutation.DefaultImageModel(); ok {
+		_spec.SetField(group.FieldDefaultImageModel, field.TypeString, value)
+		_node.DefaultImageModel = value
 	}
 	if value, ok := _c.mutation.AllowLive(); ok {
 		_spec.SetField(group.FieldAllowLive, field.TypeBool, value)
@@ -1936,6 +1961,18 @@ func (u *GroupUpsert) SetResponsesImagePolicy(v string) *GroupUpsert {
 // UpdateResponsesImagePolicy sets the "responses_image_policy" field to the value that was provided on create.
 func (u *GroupUpsert) UpdateResponsesImagePolicy() *GroupUpsert {
 	u.SetExcluded(group.FieldResponsesImagePolicy)
+	return u
+}
+
+// SetDefaultImageModel sets the "default_image_model" field.
+func (u *GroupUpsert) SetDefaultImageModel(v string) *GroupUpsert {
+	u.Set(group.FieldDefaultImageModel, v)
+	return u
+}
+
+// UpdateDefaultImageModel sets the "default_image_model" field to the value that was provided on create.
+func (u *GroupUpsert) UpdateDefaultImageModel() *GroupUpsert {
+	u.SetExcluded(group.FieldDefaultImageModel)
 	return u
 }
 
@@ -2711,6 +2748,20 @@ func (u *GroupUpsertOne) SetResponsesImagePolicy(v string) *GroupUpsertOne {
 func (u *GroupUpsertOne) UpdateResponsesImagePolicy() *GroupUpsertOne {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateResponsesImagePolicy()
+	})
+}
+
+// SetDefaultImageModel sets the "default_image_model" field.
+func (u *GroupUpsertOne) SetDefaultImageModel(v string) *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetDefaultImageModel(v)
+	})
+}
+
+// UpdateDefaultImageModel sets the "default_image_model" field to the value that was provided on create.
+func (u *GroupUpsertOne) UpdateDefaultImageModel() *GroupUpsertOne {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateDefaultImageModel()
 	})
 }
 
@@ -3695,6 +3746,20 @@ func (u *GroupUpsertBulk) SetResponsesImagePolicy(v string) *GroupUpsertBulk {
 func (u *GroupUpsertBulk) UpdateResponsesImagePolicy() *GroupUpsertBulk {
 	return u.Update(func(s *GroupUpsert) {
 		s.UpdateResponsesImagePolicy()
+	})
+}
+
+// SetDefaultImageModel sets the "default_image_model" field.
+func (u *GroupUpsertBulk) SetDefaultImageModel(v string) *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.SetDefaultImageModel(v)
+	})
+}
+
+// UpdateDefaultImageModel sets the "default_image_model" field to the value that was provided on create.
+func (u *GroupUpsertBulk) UpdateDefaultImageModel() *GroupUpsertBulk {
+	return u.Update(func(s *GroupUpsert) {
+		s.UpdateDefaultImageModel()
 	})
 }
 

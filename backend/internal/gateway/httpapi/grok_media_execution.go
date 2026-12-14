@@ -46,8 +46,10 @@ import (
 // grokMediaUsageMetadata holds endpoint-specific observations used to build
 // completion results.
 type grokMediaUsageMetadata struct {
-	ResponseID string              // upstream video task identity
-	Usage      openai.ForwardUsage // observed token usage
+	ImageOperation     string              // Image endpoint choice.
+	ServedImageQuality string              // Explicit quality reported by the service.
+	ResponseID         string              // upstream video task identity
+	Usage              openai.ForwardUsage // observed token usage
 	// Model and BillingModel are filled by accepted video-status billing data.
 	// Nonempty values replace the request-derived identities in ForwardGrokMedia's
 	// status result; other endpoints retain their request identities.
@@ -290,7 +292,9 @@ func (s *GrokExecutor) ForwardGrokMedia(
 
 		Duration: time.Since(startTime),
 
-		ImageCount:      usage.ImageCount,
+		ImageCount:     usage.ImageCount,
+		ImageOperation: usage.ImageOperation, ImageQuality: requestInfo.Quality,
+		ServedImageQuality: usage.ServedImageQuality, ImageInputCount: len(requestInfo.InputImageURLs) + len(requestInfo.Uploads),
 		ImageFrameCount: usage.ImageFrameCount,
 
 		ImageSize: usage.ImageSize,
@@ -478,7 +482,18 @@ func grokMediaUsageFromResponse(endpoint grok.GrokMediaEndpoint, requestInfo gro
 	switch endpoint {
 	case grok.GrokMediaEndpointImagesGenerations, grok.GrokMediaEndpointImagesEdits:
 		meta.ImageCount = openai.CountOpenAIResponseImageOutputsFromJSONBytes(responseBody)
-		meta.ImageSize = requestInfo.SizeTier
+		meta.ImageOperation = "generate"
+		if endpoint == grok.GrokMediaEndpointImagesEdits {
+			meta.ImageOperation = "edit"
+		}
+		meta.ServedImageQuality = grok.ServedImageQuality(responseBody)
+		meta.ImageSize = strings.ToUpper(requestInfo.ImageResolution)
+		if meta.ImageSize == "" {
+			meta.ImageSize = "1K"
+			if requestInfo.Size != "" {
+				meta.ImageSize = requestInfo.SizeTier
+			}
+		}
 		meta.ImageInputSize = requestInfo.Size
 		meta.ImageOutputSizes = openai.CollectOpenAIResponseImageOutputSizesFromJSONBytes(responseBody)
 	case grok.GrokMediaEndpointVideosGenerations, grok.GrokMediaEndpointVideosEdits, grok.GrokMediaEndpointVideosExtensions:
