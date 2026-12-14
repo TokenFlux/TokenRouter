@@ -54,7 +54,7 @@ const (
 
 // CodexImageResponsesModel returns the provider's OAuth image text driver.
 // Missing, blank, or non-string stored values use the platform default. The
-// override belongs to the selected provider, including credential shadows.
+// override belongs to the selected provider.
 func (r *Record) CodexImageResponsesModel() string {
 	if r != nil && r.IsOpenAIOAuthLike() {
 		if model, ok := r.Extra[CodexImageResponsesModelKey].(string); ok {

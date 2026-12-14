@@ -15,8 +15,7 @@ import (
 // responses for OpenAI Agent Identity requests. Agent Identity requests
 // authenticate a runtime and its registered task with a signed assertion.
 // Provider credentials hold the signing key and task identifier; registration
-// returns a task for the coordinator to persist, while response redaction can
-// resolve a shadow back to the credential owner.
+// returns a task for the coordinator to persist.
 
 // AgentIdentityKey parses the Ed25519 private key and trimmed runtime and task
 // IDs. A nil record, invalid key, or missing runtime ID returns an error; an
@@ -79,23 +78,10 @@ func AgentIdentityHeaders(ctx context.Context, value *provider.Record, ensure fu
 
 // RedactAgentIdentityBody removes Agent Identity credential values from an
 // upstream body. It returns the input for empty bodies or other authentication
-// modes; a failed shadow resolution retains the supplied record for the
-// redaction check.
-func RedactAgentIdentityBody(ctx context.Context, read func(context.Context, int64) (*provider.Record, error), value *provider.Record, body []byte) []byte {
-	if value == nil || len(body) == 0 {
+// modes.
+func RedactAgentIdentityBody(value *provider.Record, body []byte) []byte {
+	if value == nil || len(body) == 0 || !value.IsOpenAIAgentIdentity() {
 		return body
 	}
-	credential := value
-	if value.IsCredentialShadow() {
-		// A failed parent lookup leaves the shadow as the candidate, so best-effort
-		// logging redaction can continue without turning the lookup error into a
-		// request failure.
-		if resolved, err := provider.ResolveCredentialRecord(ctx, read, value); err == nil && resolved != nil {
-			credential = resolved
-		}
-	}
-	if credential == nil || !credential.IsOpenAIAgentIdentity() {
-		return body
-	}
-	return openai.RedactAgentIdentityBody(body, credential.GetCredential)
+	return openai.RedactAgentIdentityBody(body, value.GetCredential)
 }

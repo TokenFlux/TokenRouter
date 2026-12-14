@@ -412,7 +412,7 @@ func TestAdminService_BulkUpdateProviders_PartialFailureIDs(t *testing.T) {
 			2: errors.New("bind failed"),
 		},
 	}
-	svc := newProviderEditorForTest(repo, shadowGroupsFixture{&bulkGroupsFixture{group: &routing.Group{ID: 10, Name: "g10"}}})
+	svc := newProviderEditorForTest(repo, editorGroupsFixture{&bulkGroupsFixture{group: &routing.Group{ID: 10, Name: "g10"}}})
 
 	groupIDs := []int64{10}
 	schedulable := false
@@ -495,7 +495,7 @@ func TestAdminServiceBulkUpdateAllowsMixedProviderPlatforms(t *testing.T) {
 			10: {{ID: 99, Platform: capability.PlatformAnthropic}},
 		},
 	}
-	svc := newProviderEditorForTest(repo, shadowGroupsFixture{&bulkGroupsFixture{group: &routing.Group{ID: 10, Name: "target-group"}}})
+	svc := newProviderEditorForTest(repo, editorGroupsFixture{&bulkGroupsFixture{group: &routing.Group{ID: 10, Name: "target-group"}}})
 
 	groupIDs := []int64{10}
 	input := &providercore.BulkUpdateProvidersInput{
@@ -1210,7 +1210,7 @@ func (r *ollamaManagedExtraUpdateRepo) Update(_ context.Context, provider *provi
 // continuation capability survives.
 func TestUpdateProviderLegacyPatchOverridesEchoedNewShape(t *testing.T) {
 	ctx := context.Background()
-	repo := newSparkShadowRepoStub()
+	repo := newEditorRepoStub()
 	provider := &providercore.Record{
 		Name:     "openai-provider",
 		Platform: capability.PlatformOpenAI,
@@ -1257,7 +1257,7 @@ func TestUpdateProviderLegacyPatchOverridesEchoedNewShape(t *testing.T) {
 // the deprecated field is removed.
 func TestUpdateProviderDeprecatedProbeOnlyPreservesConfiguration(t *testing.T) {
 	ctx := context.Background()
-	repo := newSparkShadowRepoStub()
+	repo := newEditorRepoStub()
 	provider := &providercore.Record{
 		Name: "manual", Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey,
 		Credentials: map[string]any{"api_key": "test"},
@@ -1474,349 +1474,6 @@ func TestUpdateProvider_FixedWeeklyResetClearsLegacyRollingUsage(t *testing.T) {
 	require.InDelta(t, 0.0, updated.GetQuotaWeeklyUsed(), 1e-9)
 	require.Equal(t, currentWeekStart.Format(time.RFC3339), updated.Extra["quota_weekly_start"])
 	require.False(t, updated.IsWeeklyQuotaPeriodExpired())
-}
-
-// TestUpdateProvider_ShadowAllowsModelMappingAndGroupUpdate edits a Spark
-// shadow's model mapping and groups. Both selected settings are saved, while
-// the returned shadow still carries no independent access token.
-func TestUpdateProvider_ShadowAllowsModelMappingAndGroupUpdate(t *testing.T) {
-	ctx := context.Background()
-	repo := newSparkShadowRepoStub()
-	groupRepo := &sparkShadowValidatingGroupRepoStub{existing: map[int64]bool{7: true}}
-	svc := newProviderEditorForTest(repo, shadowGroupsFixture{groupRepo})
-	parentID := int64(1)
-	parent := &providercore.Record{
-		ID:       parentID,
-		Name:     "p",
-		Platform: capability.PlatformOpenAI,
-		Type:     capability.ProviderTypeOAuth,
-		Status:   billingcore.StatusActive,
-		Credentials: map[string]any{
-			"access_token":       "parent-token",
-			"chatgpt_account_id": "org-parent",
-		},
-	}
-	require.NoError(t, repo.Create(ctx, parent))
-	shadow := &providercore.Record{
-		Name:             "s",
-		Platform:         capability.PlatformOpenAI,
-		Type:             capability.ProviderTypeOAuth,
-		Status:           billingcore.StatusActive,
-		ParentProviderID: &parentID,
-		QuotaDimension:   providercore.QuotaDimensionSpark,
-		Credentials:      map[string]any{},
-	}
-	require.NoError(t, repo.Create(ctx, shadow))
-
-	groupIDs := []int64{7}
-	updated, err := svc.UpdateProvider(ctx, shadow.ID, &providercore.UpdateProviderInput{
-		Credentials: map[string]any{
-			"model_mapping": map[string]any{
-				"gpt-5.3-codex-spark": "gpt-5.3-codex-spark",
-			},
-		},
-		GroupIDs: &groupIDs,
-	})
-
-	require.NoError(t, err)
-	require.Equal(t, []int64{7}, repo.groupsOf[shadow.ID])
-	require.Equal(t, map[string]any{"gpt-5.3-codex-spark": "gpt-5.3-codex-spark"}, updated.Credentials["model_mapping"])
-	require.Empty(t, updated.GetOpenAIAccessToken(), "影子提供商不可持有母提供商 access_token")
-}
-
-// TestBulkUpdateProviders_RejectsProxyChangeOnShadow targets a Spark shadow
-// with a shared proxy patch. The batch returns HTTP 400, and the saved shadow
-// retains its parent's original proxy.
-func TestBulkUpdateProviders_RejectsProxyChangeOnShadow(t *testing.T) {
-	ctx := context.Background()
-	repo := newSparkShadowRepoStub()
-	svc := newProviderEditorForTest(repo)
-	parentProxy := int64(7)
-	parent := &providercore.Record{
-		Name: "p", Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth,
-		Status: billingcore.StatusActive, ProxyID: &parentProxy,
-		Credentials: map[string]any{"chatgpt_account_id": "o"},
-	}
-	require.NoError(t, repo.Create(ctx, parent))
-	shadow, err := svc.CreateShadow(ctx, parent.ID, providercore.ShadowOptions{Name: "s"})
-	require.NoError(t, err)
-
-	newProxy := int64(42)
-	_, err = svc.BulkUpdateProviders(ctx, &providercore.BulkUpdateProvidersInput{
-		ProviderIDs: []int64{shadow.ID},
-		ProxyID:     &newProxy,
-	})
-	require.Error(t, err, "批量给影子改 proxy 必须被拒")
-	require.Equal(t, http.StatusBadRequest, httpx.ErrorCode(err), "应 400")
-	require.NotNil(t, repo.providers[shadow.ID].ProxyID)
-	require.Equal(t, parentProxy, *repo.providers[shadow.ID].ProxyID, "影子 proxy 必须保持继承母提供商")
-}
-
-// TestUpdateProvider_RejectsTypeChangeOnShadow tries to convert a Spark shadow
-// away from OAuth. The differing type is rejected and remains unchanged, while
-// supplying the same OAuth type succeeds.
-func TestUpdateProvider_RejectsTypeChangeOnShadow(t *testing.T) {
-	ctx := context.Background()
-	repo := newSparkShadowRepoStub()
-	svc := newProviderEditorForTest(repo)
-	parent := &providercore.Record{
-		Name: "type-parent", Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth,
-		Status: billingcore.StatusActive, Credentials: map[string]any{"chatgpt_account_id": "org-t"},
-	}
-	require.NoError(t, repo.Create(ctx, parent))
-	shadow, err := svc.CreateShadow(ctx, parent.ID, providercore.ShadowOptions{Name: "type-shadow"})
-	require.NoError(t, err)
-
-	_, err = svc.UpdateProvider(ctx, shadow.ID, &providercore.UpdateProviderInput{Type: capability.ProviderTypeAPIKey})
-	require.Error(t, err)
-	require.Equal(t, http.StatusBadRequest, httpx.ErrorCode(err), "改影子 type 应 400")
-	require.Equal(t, capability.ProviderTypeOAuth, repo.providers[shadow.ID].Type, "影子 type 必须保持 oauth")
-
-	_, err = svc.UpdateProvider(ctx, shadow.ID, &providercore.UpdateProviderInput{Type: capability.ProviderTypeOAuth})
-	require.NoError(t, err, "传入相同 type 应允许")
-}
-
-// TestBulkUpdateProviders_RejectsCredentialWriteToShadow targets a Spark shadow
-// with a shared access-token patch. The batch returns HTTP 400, and the
-// fixture's shadow continues to hold no authentication token.
-func TestBulkUpdateProviders_RejectsCredentialWriteToShadow(t *testing.T) {
-	ctx := context.Background()
-	repo := newSparkShadowRepoStub()
-	svc := newProviderEditorForTest(repo)
-	parent := &providercore.Record{
-		Name: "bulk-parent", Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth,
-		Status: billingcore.StatusActive, Credentials: map[string]any{"chatgpt_account_id": "org-b", "access_token": "t"},
-	}
-	require.NoError(t, repo.Create(ctx, parent))
-	shadow, err := svc.CreateShadow(ctx, parent.ID, providercore.ShadowOptions{Name: "bulk-shadow"})
-	require.NoError(t, err)
-
-	_, err = svc.BulkUpdateProviders(ctx, &providercore.BulkUpdateProvidersInput{
-		ProviderIDs: []int64{shadow.ID},
-		Credentials: map[string]any{"access_token": "leaked"},
-	})
-	require.Error(t, err, "批量给影子写凭据必须被拒")
-	require.Equal(t, http.StatusBadRequest, httpx.ErrorCode(err), "应 400")
-
-	require.Empty(t, repo.providers[shadow.ID].GetOpenAIAccessToken(), "影子 access_token 必须保持为空 —— 批量写入未生效")
-}
-
-// TestUpdateProvider_PropagatesProxyToShadow changes a parent's proxy after
-// creating its Spark shadow. The saved shadow's proxy identifier matches the
-// updated parent selection after administration completes propagation.
-func TestUpdateProvider_PropagatesProxyToShadow(t *testing.T) {
-	ctx := context.Background()
-	repo := newSparkShadowRepoStub()
-	svc := newProviderEditorForTest(repo)
-
-	oldProxy := int64(7)
-	parent := &providercore.Record{
-		Name:        "proxy-parent",
-		Platform:    capability.PlatformOpenAI,
-		Type:        capability.ProviderTypeOAuth,
-		Status:      billingcore.StatusActive,
-		ProxyID:     &oldProxy,
-		Credentials: map[string]any{"chatgpt_account_id": "org-proxy"},
-	}
-	require.NoError(t, repo.Create(ctx, parent))
-
-	shadow, err := svc.CreateShadow(ctx, parent.ID, providercore.ShadowOptions{Name: "proxy-shadow"})
-	require.NoError(t, err)
-	shadowID := shadow.ID
-
-	newProxy := int64(42)
-	_, err = svc.UpdateProvider(ctx, parent.ID, &providercore.UpdateProviderInput{ProxyID: &newProxy})
-	require.NoError(t, err)
-
-	storedShadow, ok := repo.providers[shadowID]
-	require.True(t, ok)
-	require.NotNil(t, storedShadow.ProxyID)
-	require.Equal(t, newProxy, *storedShadow.ProxyID)
-}
-
-// TestUpdateProvider_RejectsCredentialWriteToShadow submits access and refresh
-// tokens to an existing Spark shadow. Authentication writes fail with HTTP 400,
-// tokens remain empty, and an ordinary priority edit still succeeds.
-func TestUpdateProvider_RejectsCredentialWriteToShadow(t *testing.T) {
-	ctx := context.Background()
-	repo := newSparkShadowRepoStub()
-	svc := newProviderEditorForTest(repo)
-
-	parent := &providercore.Record{
-		Name:        "cred-parent",
-		Platform:    capability.PlatformOpenAI,
-		Type:        capability.ProviderTypeOAuth,
-		Status:      billingcore.StatusActive,
-		Credentials: map[string]any{"access_token": "parent-secret", "refresh_token": "parent-rt"},
-	}
-	require.NoError(t, repo.Create(ctx, parent))
-
-	shadow, err := svc.CreateShadow(ctx, parent.ID, providercore.ShadowOptions{Name: "cred-shadow"})
-	require.NoError(t, err)
-	require.Empty(t, shadow.GetOpenAIAccessToken(), "前提:影子创建后不持有 access_token")
-	require.Empty(t, shadow.GetOpenAIRefreshToken(), "前提:影子创建后不持有 refresh_token")
-
-	_, err = svc.UpdateProvider(ctx, shadow.ID, &providercore.UpdateProviderInput{
-		Credentials: map[string]any{"access_token": "leaked", "refresh_token": "leaked-rt"},
-	})
-	require.Error(t, err, "对影子写入凭据必须被拒绝")
-
-	require.Equal(t, http.StatusBadRequest, httpx.ErrorCode(err), "应映射为 400 而非 500")
-
-	storedShadow, ok := repo.providers[shadow.ID]
-	require.True(t, ok)
-	require.Empty(t, storedShadow.GetOpenAIAccessToken(), "影子 access_token 必须保持为空 —— 凭据未被写入")
-	require.Empty(t, storedShadow.GetOpenAIRefreshToken(), "影子 refresh_token 必须保持为空 —— 凭据未被写入")
-
-	newPriority := 5
-	_, err = svc.UpdateProvider(ctx, shadow.ID, &providercore.UpdateProviderInput{Priority: &newPriority})
-	require.NoError(t, err, "影子的非凭据字段更新应正常")
-}
-
-// TestBulkUpdateProviders_PropagatesProxyToShadow bulk-edits the parent's proxy
-// using a store that records no shared row mutation. The separate propagation
-// write still updates the saved Spark shadow's proxy.
-func TestBulkUpdateProviders_PropagatesProxyToShadow(t *testing.T) {
-	ctx := context.Background()
-	repo := newSparkShadowRepoStub()
-	svc := newProviderEditorForTest(repo)
-
-	oldProxy := int64(7)
-	parent := &providercore.Record{
-		Name:        "bulk-parent",
-		Platform:    capability.PlatformOpenAI,
-		Type:        capability.ProviderTypeOAuth,
-		Status:      billingcore.StatusActive,
-		ProxyID:     &oldProxy,
-		Credentials: map[string]any{"chatgpt_account_id": "org-bulk"},
-	}
-	require.NoError(t, repo.Create(ctx, parent))
-
-	shadow, err := svc.CreateShadow(ctx, parent.ID, providercore.ShadowOptions{Name: "bulk-shadow"})
-	require.NoError(t, err)
-	shadowID := shadow.ID
-
-	newProxy := int64(99)
-	_, err = svc.BulkUpdateProviders(ctx, &providercore.BulkUpdateProvidersInput{
-		ProviderIDs: []int64{parent.ID},
-		ProxyID:     &newProxy,
-	})
-	require.NoError(t, err)
-
-	storedShadow, ok := repo.providers[shadowID]
-	require.True(t, ok)
-	require.NotNil(t, storedShadow.ProxyID)
-	require.Equal(t, newProxy, *storedShadow.ProxyID)
-}
-
-// TestUpdateProvider_RejectsParentTypeChangeWithShadow tries to convert a
-// parent that still owns a Spark shadow. The incompatible type fails with HTTP
-// 400, and an unchanged OAuth type remains accepted.
-func TestUpdateProvider_RejectsParentTypeChangeWithShadow(t *testing.T) {
-	ctx := context.Background()
-	repo := newSparkShadowRepoStub()
-	svc := newProviderEditorForTest(repo)
-	parent := &providercore.Record{
-		Name: "p", Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth,
-		Status: billingcore.StatusActive, Credentials: map[string]any{"chatgpt_account_id": "o"},
-	}
-	require.NoError(t, repo.Create(ctx, parent))
-	_, err := svc.CreateShadow(ctx, parent.ID, providercore.ShadowOptions{Name: "s"})
-	require.NoError(t, err)
-
-	_, err = svc.UpdateProvider(ctx, parent.ID, &providercore.UpdateProviderInput{Type: capability.ProviderTypeAPIKey})
-	require.Error(t, err)
-	require.Equal(t, http.StatusBadRequest, httpx.ErrorCode(err), "母提供商有影子时改 type 出 oauth 应 400")
-	require.Equal(t, capability.ProviderTypeOAuth, repo.providers[parent.ID].Type, "母提供商 type 必须保持 oauth")
-
-	_, err = svc.UpdateProvider(ctx, parent.ID, &providercore.UpdateProviderInput{Type: capability.ProviderTypeOAuth})
-	require.NoError(t, err, "传入相同 type(no-op)应允许")
-}
-
-// TestUpdateProvider_IgnoresProxyChangeOnShadow submits an independent proxy
-// selection to a Spark shadow. The ordinary edit succeeds while the saved proxy
-// remains the selection inherited from its parent.
-func TestUpdateProvider_IgnoresProxyChangeOnShadow(t *testing.T) {
-	ctx := context.Background()
-	repo := newSparkShadowRepoStub()
-	svc := newProviderEditorForTest(repo)
-	parentProxy := int64(7)
-	parent := &providercore.Record{
-		Name: "p", Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth,
-		Status: billingcore.StatusActive, ProxyID: &parentProxy,
-		Credentials: map[string]any{"chatgpt_account_id": "o"},
-	}
-	require.NoError(t, repo.Create(ctx, parent))
-	shadow, err := svc.CreateShadow(ctx, parent.ID, providercore.ShadowOptions{Name: "s"})
-	require.NoError(t, err)
-	require.NotNil(t, repo.providers[shadow.ID].ProxyID)
-	require.Equal(t, parentProxy, *repo.providers[shadow.ID].ProxyID, "前提:影子继承母 proxy=7")
-
-	newProxy := int64(42)
-	_, err = svc.UpdateProvider(ctx, shadow.ID, &providercore.UpdateProviderInput{ProxyID: &newProxy})
-	require.NoError(t, err, "影子的非 proxy 字段更新仍应成功")
-	require.NotNil(t, repo.providers[shadow.ID].ProxyID)
-	require.Equal(t, parentProxy, *repo.providers[shadow.ID].ProxyID, "影子 proxy 不应被独立改动,恒继承母提供商")
-}
-
-// TestUpdateProvider_ShadowEmptyCredentialsClearsModelMapping edits a Spark
-// shadow with an explicitly empty credential map. Both returned and stored
-// credentials become empty, clearing the previously configured model mapping.
-func TestUpdateProvider_ShadowEmptyCredentialsClearsModelMapping(t *testing.T) {
-	ctx := context.Background()
-	repo := newSparkShadowRepoStub()
-	svc := newProviderEditorForTest(repo)
-	parentID := int64(1)
-	shadow := &providercore.Record{
-		Name:             "s",
-		Platform:         capability.PlatformOpenAI,
-		Type:             capability.ProviderTypeOAuth,
-		Status:           billingcore.StatusActive,
-		ParentProviderID: &parentID,
-		QuotaDimension:   providercore.QuotaDimensionSpark,
-		Credentials: map[string]any{
-			"model_mapping": map[string]any{
-				"gpt-5.3-codex-spark": "gpt-5.3-codex-spark",
-			},
-		},
-	}
-	require.NoError(t, repo.Create(ctx, shadow))
-
-	updated, err := svc.UpdateProvider(ctx, shadow.ID, &providercore.UpdateProviderInput{
-		Credentials: map[string]any{},
-	})
-
-	require.NoError(t, err)
-	require.Empty(t, updated.Credentials)
-	require.Empty(t, repo.providers[shadow.ID].Credentials)
-}
-
-// TestUpdateProvider_ShadowRejectsAuthCredentials edits a Spark shadow with an
-// access-token value. Administration returns HTTP 400 and leaves the fixture's
-// shadow credential map empty after rejecting the authentication write.
-func TestUpdateProvider_ShadowRejectsAuthCredentials(t *testing.T) {
-	ctx := context.Background()
-	repo := newSparkShadowRepoStub()
-	svc := newProviderEditorForTest(repo)
-	parentID := int64(1)
-	shadow := &providercore.Record{
-		Name:             "s",
-		Platform:         capability.PlatformOpenAI,
-		Type:             capability.ProviderTypeOAuth,
-		Status:           billingcore.StatusActive,
-		ParentProviderID: &parentID,
-		QuotaDimension:   providercore.QuotaDimensionSpark,
-		Credentials:      map[string]any{},
-	}
-	require.NoError(t, repo.Create(ctx, shadow))
-
-	_, err := svc.UpdateProvider(ctx, shadow.ID, &providercore.UpdateProviderInput{
-		Credentials: map[string]any{"access_token": "leak"},
-	})
-
-	require.Error(t, err)
-	require.Equal(t, http.StatusBadRequest, httpx.ErrorCode(err))
-	require.Empty(t, repo.providers[shadow.ID].Credentials)
 }
 
 // TestUpdateProviderPreservesDisabledDeepSeekUserIDAcrossPartialExtraEdit

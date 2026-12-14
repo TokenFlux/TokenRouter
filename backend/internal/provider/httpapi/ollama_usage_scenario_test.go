@@ -224,7 +224,7 @@ func (f *ollamaManagementFixture) ListProviders(context.Context, int, int, strin
 // encryption-key enrichment.
 func newOllamaManagementHandler(source *ollamaManagementFixture, usage *providercore.OllamaCloudUsageService) *ManagementHandler {
 	runtime := providercore.NewRuntimeStatusReader(providercore.RuntimeStatusOptions{})
-	presenter := NewRuntimePresenter(runtime, source, usage)
+	presenter := NewRuntimePresenter(runtime, usage)
 	return NewManagementHandler(source, ManagementOptions{
 		List:             providercore.NewManagementList(source, runtime, nil, usage),
 		RuntimePresenter: presenter,

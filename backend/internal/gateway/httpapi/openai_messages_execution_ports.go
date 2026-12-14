@@ -109,7 +109,7 @@ func IsOpenAICompatMessagesBridgeContext(c *gin.Context) bool {
 // Prepare resolves this attempt's provider and resets model, endpoint and
 // reverse-tool observations before preparing identity. It replaces provider
 // state on successful route resolution even if later identity preparation
-// fails. The returned profile carries platform, credential and shadow state.
+// fails. The returned profile carries platform and credential state.
 //
 // Native Anthropic and adaptive protocol routes choose NativeMessages
 // dispatch, while raw-Chat model policy or a resolved other-platform Chat preference
@@ -128,10 +128,8 @@ func (p *openAIMessagesExecutionAdapter) Prepare(ctx context.Context) (openaiexe
 		SetActualOpenAIUpstreamEndpoint(p.c, "/v1/chat/completions")
 	}
 	SetCodexToolNameReverse(p.c, nil)
-	if _, err := PrepareCodexIdentity(ctx, p.c, p.s.Requests.Providers, provider); err != nil {
-		return openaiexecution.MessagesProfile{}, openaiexecution.DispatchResponses, err
-	}
-	profile := openaiexecution.MessagesProfile{Profile: openAIForwardProfile(provider), ID: provider.Record.ID, GrokOAuth: provider.View().IsGrokOAuth(), Shadow: provider.View().IsShadow()}
+	PrepareCodexIdentity(p.c, provider)
+	profile := openaiexecution.MessagesProfile{Profile: openAIForwardProfile(provider), ID: provider.Record.ID, GrokOAuth: provider.View().IsGrokOAuth()}
 	route := openaiexecution.DispatchResponses
 	if gatewayprovider.ExecutionProtocolTarget(provider).IsAnthropicProtocol() || gatewayprovider.ExecutionProtocolTarget(provider).IsAdaptiveAPIProtocol() {
 		route = openaiexecution.DispatchAnthropic

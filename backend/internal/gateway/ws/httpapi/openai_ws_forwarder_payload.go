@@ -173,7 +173,8 @@ func (s *OpenAIWebSocketExecutor) buildOpenAIWSHeaders(
 			},
 			ApplyFingerprint: func(headers http.Header) { gatewayhttp.ApplyStagedCodexFingerprintHeaders(c, provider.View(), headers) },
 			ProviderHeaders: func(ctx context.Context, headers http.Header) error {
-				return gatewayprovider.CredentialChatGPTHeaders(ctx, s.Requests.Providers, headers, provider)
+				provideradapter.SetChatGPTAccountHeaders(headers, provider.View())
+				return nil
 			},
 			Originator:      func() string { return gatewayhttp.ResolveOpenAIUpstreamOriginator(c, isCodexCLI, routerMatch...) },
 			OverrideHeaders: gatewayprovider.BindExecutionHeadersWithModel(ctx, provider, routingModel),

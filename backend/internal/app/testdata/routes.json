@@ -465,7 +465,6 @@
   "POST /api/v1/admin/providers/:id/revert-proxy-fallback",
   "POST /api/v1/admin/providers/:id/schedulable",
   "POST /api/v1/admin/providers/:id/set-privacy",
-  "POST /api/v1/admin/providers/:id/shadow",
   "POST /api/v1/admin/providers/:id/test",
   "POST /api/v1/admin/providers/:id/upstream-usage/query",
   "POST /api/v1/admin/providers/batch",

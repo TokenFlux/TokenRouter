@@ -20,7 +20,7 @@ import (
 // Provider list responses pair paginated configuration with loaded runtime
 // observations and a JSON-derived entity tag. The list use case owns database
 // sorting and optional scheduler scoring, while this handler converts its
-// loaded states, enriches parent hints and hashes the exact response items.
+// loaded states and hashes the exact response items.
 // Search normalization also becomes part of the tag input.
 //
 // Conditional requests compare against that assembled response after the list
@@ -34,7 +34,7 @@ import (
 const providerListGroupUngroupedQueryValue = "ungrouped"
 
 // List queries a paginated provider selection and presents loaded runtime
-// observations with parent hints. Search is trimmed and truncated to one
+// observations. Search is trimmed and truncated to one
 // hundred bytes, group=ungrouped maps to its sentinel, and negative or
 // malformed group identifiers return 400. Optional scheduler scoring is
 // requested by its separate query flag.
@@ -92,7 +92,6 @@ func (h *ManagementHandler) List(c *gin.Context) {
 	for i, state := range listing.Items {
 		result[i] = h.runtimePresenter.Project(state)
 	}
-	h.runtimePresenter.EnrichShadowParents(c.Request.Context(), result)
 
 	etag := BuildProvidersListETag(result, total, page, pageSize, platform, providerType, status, search, lite)
 	if etag != "" {

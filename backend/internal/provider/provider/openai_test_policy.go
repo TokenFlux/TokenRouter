@@ -40,9 +40,6 @@ type OpenAIProbePolicy struct {
 	// outbound agent. A nonblank matched router agent wins before forced
 	// replacement.
 	ForceCLI bool
-	// Read resolves a shadow's credential owner when an automatic OAuth probe has
-	// no supplied agent. Lookup errors abort preparation.
-	Read func(context.Context, int64) (*provider.Record, error)
 	// AllowClaudeCode optionally reads dynamic allowance when the record requires
 	// Codex CLI. An absent callback adds no Claude Code client exemption.
 	AllowClaudeCode func(context.Context) bool
@@ -73,7 +70,7 @@ type OpenAIProbePolicy struct {
 // Prepare validates an automatic probe's client identity before executor
 // credential lookup. Manual runs return immediately, while an unavailable
 // automatic policy returns a configuration error. An empty OAuth agent is
-// obtained from the credential owner or the canonical Codex value.
+// obtained from the provider or the canonical Codex value.
 //
 // Preparation replaces originator according to the final inbound agent, obtains
 // its router match, and evaluates configured client restrictions with dynamic
@@ -90,18 +87,8 @@ func (p *OpenAIProbePolicy) Prepare(run *TestRun, value *provider.Record) error 
 	}
 	userAgent := strings.TrimSpace(run.GetHeader("User-Agent"))
 	if userAgent == "" && value.IsOpenAIOAuth() {
-		credential := value
-		if value.IsCredentialShadow() {
-			resolved, err := provider.ResolveCredentialRecord(run.Context, p.Read, value)
-			if err != nil {
-				return err
-			}
-			credential = resolved
-		}
-		userAgent = strings.TrimSpace(credential.GetOpenAIUserAgent())
-		// An OAuth record lacking a credential-owner agent still needs a recognized
-		// probe identity before client restriction checks, so select canonical Codex
-		// after that lookup.
+		userAgent = strings.TrimSpace(value.GetOpenAIUserAgent())
+		// Client restrictions need a recognized agent even without a configured override.
 		if userAgent == "" {
 			userAgent = openai.CodexCanonicalUserAgent()
 		}

@@ -25,7 +25,7 @@ import (
 // provider_openai_tokens.go assembles OpenAI authorization, quota management,
 // and cached execution credentials. These consumers share token refresh and
 // cached provider reads. Agent identity changes invalidate shared WS
-// connections, quota actions have an early stop hook, and optional parent or
+// connections, quota actions have an early stop hook, and optional
 // token sources are exposed according to the dependencies supplied during
 // assembly.
 
@@ -86,18 +86,24 @@ func provideOpenAIQuota(admin *provider.Admin, store *postgres.ProviderStore, pr
 				return provideradapter.RegisterAgentIdentityTask(ctx, value, "https://auth.openai.com/api/accounts")
 			},
 			Persist: func(ctx context.Context, value *provider.Record, credentials map[string]any) error {
-				_, err := provider.PersistCredentials(ctx, store, value, credentials, slog.Warn)
+				_, err := provider.PersistCredentials(ctx, store, value, credentials)
 				return err
 			},
 			Invalidate: connections.InvalidateProvider,
 		},
 	}
-	return provider.NewOpenAIQuotaService(provider.OpenAIQuotaOptions{
+	options := provider.OpenAIQuotaOptions{
 		Configured: func() bool { return admin != nil && transport != nil },
-		Read:       admin.GetProvider, Token: token.GetAccessToken, Client: factory.Client,
+		Token:      token.GetAccessToken, Client: factory.Client,
 		SaveExtra: store.UpdateExtra, RedeemID: openai.GenerateOpenAIQuotaRedeemRequestID,
 		Warn: slog.Warn, Info: slog.Info,
-	})
+	}
+	// Reset checks the provider before transport readiness. A missing reader
+	// must stay nil so LoadProvider can reject it without invoking a nil Admin.
+	if admin != nil {
+		options.Read = admin.GetProvider
+	}
+	return provider.NewOpenAIQuotaService(options)
 }
 
 // provideOpenAITokens constructs cached token lookup with refresh metrics and
@@ -125,15 +131,9 @@ func provideOpenAITokens(store *postgres.ProviderStore, cache provider.AccessTok
 	}
 }
 
-// provideOpenAIExecutionCredentials binds parent lookup and platform token
-// readers when available. Missing store or token sources leave their callbacks
-// unset, allowing the execution credential service to distinguish the
-// capabilities supplied by assembly.
-func provideOpenAIExecutionCredentials(store *postgres.ProviderStore, openai *provider.OpenAITokenSource, grok *provider.GrokTokenSource) *provider.OpenAIExecutionCredentials {
+// provideOpenAIExecutionCredentials binds the available platform token readers.
+func provideOpenAIExecutionCredentials(openai *provider.OpenAITokenSource, grok *provider.GrokTokenSource) *provider.OpenAIExecutionCredentials {
 	out := &provider.OpenAIExecutionCredentials{}
-	if store != nil {
-		out.Parent = store.GetByID
-	}
 	if openai != nil {
 		out.OpenAI = openai.GetAccessToken
 	}

@@ -68,17 +68,13 @@ export function buildProviderBasePatch(draft: ProviderFormDraft): ProviderEditPa
 // applyProviderProtocolPatch writes the editable protocol set into a prepared patch.
 // Callers invoke it after loading the native catalog with fallback options for the
 // provider; an undefined draft selects fallback options while an explicit empty
-// array stays empty, and shadow providers bypass normalization so parent-owned
-// forwarding configuration remains untouched.
+// array stays empty.
 export function applyProviderProtocolPatch(
   provider: Provider,
   patch: ProviderEditPatch,
   selected: ProtocolID[] | undefined,
   fallback: ProtocolID[],
 ) {
-  // Shadow providers inherit forwarding configuration; skip protocol and legacy-field
-  // normalization so their model-only credential patch retains its narrow scope.
-  if (provider.parent_provider_id) return
   const credentials: Record<string, unknown> = {
     ...(patch.credentials ?? provider.credentials ?? {}),
     upstream_protocols: selected ?? fallback,
@@ -193,34 +189,12 @@ export function applyOpenAICompactModelMapping(
   }
 }
 
-// applyOpenAIModelMappingCredentials writes OpenAI model rules while preserving the
-// Spark shadow-provider boundary. Shadow providers persist request mappings without
-// a final whitelist because their parent owns credential admission, whereas normal
-// providers write both independent model restrictions and compact mappings.
+// applyOpenAIModelMappingCredentials writes model restrictions and compact mappings.
 export function applyOpenAIModelMappingCredentials(
   draft: ProviderFormDraft,
   credentials: Record<string, unknown>,
-  provider: Provider,
 ) {
-  const { modelMappings, modelRestrictionMode, allowedModels, stripEffortOnEffortModelMapping } =
-    draft
-  // Parent-owned Spark credentials accept request mappings only here; ordinary providers
-  // additionally serialize the separate final whitelist with their credential update.
-  if (provider.parent_provider_id != null) {
-    const modelMapping = buildModelMappingObject(
-      modelRestrictionMode.value,
-      allowedModels.value,
-      modelMappings.value,
-    )
-    if (modelMapping) {
-      credentials.model_mapping = modelMapping
-    } else {
-      delete credentials.model_mapping
-    }
-    applyEffortModelMapping(modelMappings.value, stripEffortOnEffortModelMapping.value, credentials)
-  } else {
-    applyPersistedModelRestriction(draft, credentials)
-  }
+  applyPersistedModelRestriction(draft, credentials)
 
   applyOpenAICompactModelMapping(draft, credentials)
 }

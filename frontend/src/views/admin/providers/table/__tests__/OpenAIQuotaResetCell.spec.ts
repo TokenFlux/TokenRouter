@@ -4,8 +4,8 @@ import OpenAIQuotaResetCell from '../OpenAIQuotaResetCell.vue'
 import type { Provider } from '@/api/admin/providers.types'
 import { refreshOpenAIQuota } from '@/api/admin/providers'
 
-// OpenAIQuotaResetCell.spark_shadow.spec.ts checks quota query controls and
-// reset-credit snapshots for OpenAI parent and shadow providers. Cached
+// OpenAIQuotaResetCell.spec.ts checks quota query controls and
+// reset-credit snapshots for OpenAI providers. Cached
 // expiration details distinguish usable credits from unknown counts, while
 // live query results remain visible when persistence fails.
 
@@ -58,23 +58,8 @@ beforeEach(() => {
 })
 
 describe('OpenAIQuotaResetCell — fork 查询-only 语义', () => {
-  // An OpenAI shadow provider has a nonempty parent identifier. Its quota cell
-  // exposes one query button with the load tooltip and no reset action.
-  it('影子提供商(parent_provider_id 非空)只展示查询按钮，不展示重置入口', () => {
-    const provider = makeProvider({ parent_provider_id: 100 })
-    const wrapper = mount(OpenAIQuotaResetCell, { props: { provider } })
-
-    const buttons = wrapper.findAll('button')
-    expect(buttons).toHaveLength(1)
-    expect(buttons[0].attributes('title')).toBe('admin.providers.openaiQuotaReset.countTooltipLoad')
-    wrapper.unmount()
-  })
-
-  // An OpenAI provider has no parent identifier. Its quota cell still exposes
-  // only the query button with the load tooltip, matching the shadow row's
-  // action scope.
-  it('普通提供商(无 parent_provider_id)同样只展示查询按钮', () => {
-    const provider = makeProvider({ parent_provider_id: null })
+  it('普通提供商只展示查询按钮', () => {
+    const provider = makeProvider({})
     const wrapper = mount(OpenAIQuotaResetCell, { props: { provider } })
 
     const buttons = wrapper.findAll('button')
@@ -139,7 +124,7 @@ describe('OpenAIQuotaResetCell — fork 查询-only 语义', () => {
       cache_persisted: false,
     })
     const wrapper = mount(OpenAIQuotaResetCell, {
-      props: { provider: makeProvider({ parent_provider_id: null }) },
+      props: { provider: makeProvider({}) },
     })
 
     await wrapper.get('button').trigger('click')

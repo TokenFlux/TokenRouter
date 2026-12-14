@@ -175,9 +175,9 @@ RequestLogger
 
 ### 提供商管理、测试与调度诊断
 
-- 分组关联：创建、编辑、批量创建/更新和可选分组导入均使用显式 `group_ids`，可关联任意分组。通用备份不含分组关系，未指定分组不自动绑定默认分组；Spark 影子未指定分组时可继承母提供商已有分组（母提供商无分组则影子同样无分组）。OAuth-only、隐私和实际协议能力继续约束资格。
+- 分组关联：创建、编辑、批量创建/更新和可选分组导入均使用显式 `group_ids`，可关联任意分组。通用备份不含分组关系，未指定分组不自动绑定默认分组。OAuth-only、隐私和实际协议能力继续约束资格。
 - 严格 JSON 绑定：提供商写入、备份、Codex 导入及 OAuth/PAT/SSO 创建入口对 `confirm_mixed_channel_risk`、`skip_default_group_bind` 等未知结构字段返回 400 且无确认旁路；`credentials`、`extra` 等动态 map 照常接收并由领域层校验。
-- 批量删除：`POST /api/v1/admin/providers/batch-delete` 去重并剔除非正整数 `provider_ids` 后最多 5 路并发删除；同批含父提供商与影子时仅删根一次并映射级联结果。响应按固定顺序返回 `success_ids`、`failed_ids` 与错误明细，单项失败不取消其余项。
+- 批量删除：`POST /api/v1/admin/providers/batch-delete` 去重并剔除非正整数 `provider_ids` 后最多 5 路并发删除。响应按固定顺序返回 `success_ids`、`failed_ids` 与错误明细，单项失败不取消其余项。
 - 连接测试（`POST /api/v1/admin/providers/:id/test`，SSE）：
 
 | 参数或维度 | 约束与行为 |

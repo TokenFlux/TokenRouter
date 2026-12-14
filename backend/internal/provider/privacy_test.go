@@ -8,24 +8,12 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // privacyLifecycleStore counts conditional write attempts after upstream privacy
 // callbacks return, allowing lifecycle tests to detect canceled observations.
 type privacyLifecycleStore struct {
 	writes atomic.Int32 // conditional write attempt count
-}
-
-// TestForceOpenAIPrivacy_SkipsShadow supplies a credential shadow to a service
-// with no privacy callbacks or stores configured. It checks that the force call
-// returns an empty result for that fixture.
-func TestForceOpenAIPrivacy_SkipsShadow(t *testing.T) {
-	svc := NewPrivacyService(nil, nil, PrivacyOptions{})
-	pid := int64(1)
-	shadow := &Record{ID: 2, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, ParentProviderID: &pid}
-	require.Equal(t, "", svc.ForceOpenAIPrivacy(context.Background(), shadow), "影子隐私设置应跳过")
 }
 
 // applyAntigravitySubscriptionResult builds shallow credential and Extra copies

@@ -113,7 +113,7 @@ type OpenAITokenMetricsStore struct {
 
 // OpenAITokenCacheKey returns the OpenAI-prefixed decimal provider-ID cache
 // identity. Supply a nonnil credential-owner record; the builder accepts zero
-// and other supplied IDs and does not resolve shadow parents.
+// and other supplied IDs.
 func OpenAITokenCacheKey(provider *Record) string {
 	return "openai:provider:" + strconv.FormatInt(provider.ID, 10)
 }
@@ -172,7 +172,7 @@ func (p *OpenAITokenSource) EnsureMetrics() {
 
 // GetAccessToken returns an OpenAI OAuth token from cache, refresh results or
 // stored credentials. Supply a nonnil context, initialized observers and a
-// stable credential-owner record; callers resolve shadows first and initialize
+// stable credential-owner record; callers initialize
 // Metrics before concurrent calls.
 //
 // A nonblank cache hit returns before expiry validation. On a miss, PAT mode

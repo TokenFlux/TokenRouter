@@ -47,24 +47,6 @@ type CreateProviderInput struct {
 	AutoPauseOnExpired *bool
 }
 
-// ShadowOptions selects independent scheduling and membership settings for a
-// credential shadow.
-type ShadowOptions struct {
-	// Name selects the shadow display label after trimming. Empty text uses the
-	// parent's name followed by the Spark suffix.
-	Name string
-	// Priority selects the shadow's global scheduling priority. Nonpositive input
-	// inherits the parent's current priority during shadow construction.
-	Priority int
-	// Concurrency selects the shadow's provider slots. Nonpositive input inherits
-	// the parent's current concurrency during shadow construction.
-	Concurrency int
-	// GroupIDs selects shadow memberships. Empty input inherits parent
-	// memberships; supplied groups are validated when the optional group reader is
-	// configured.
-	GroupIDs []int64
-}
-
 // UpdateProviderInput selects configuration fields for a single provider edit.
 type UpdateProviderInput struct {
 	// PatchCredentials prepares a merged credential validation view. A nonnil
@@ -84,20 +66,16 @@ type UpdateProviderInput struct {
 	// Notes replaces the administrator note when supplied. Trimmed empty text
 	// clears the note; nil leaves the existing note unchanged.
 	Notes *string
-	// Type selects authentication conversion when nonempty. Shadows retain their
-	// saved type, and parents with shadows reject a different non-OAuth type.
+	// Type selects authentication conversion when nonempty.
 	Type string
-	// Credentials selects replacement settings or an internal key patch. Ordinary
-	// empty input skips replacement; an empty shadow map clears model mapping
-	// when PatchCredentials is false.
+	// Credentials selects replacement settings or an internal key patch. Empty input skips replacement.
 	Credentials map[string]any
 	// Extra selects configuration replacement or a key patch. Without PatchExtra,
 	// nil skips replacement, an empty map clears configuration, and
 	// deprecated-only input is ignored. Configuration-aware storage retains
 	// dedicated usage and maintenance fields.
 	Extra map[string]any
-	// ProxyID selects a parent proxy change. Zero clears it, nil leaves it
-	// unchanged, and ordinary shadow edits retain the inherited proxy.
+	// ProxyID selects a proxy change. Zero clears it, nil leaves it unchanged.
 	ProxyID *int64
 	// Concurrency selects a slot change when nonnil. Zero is a supplied value,
 	// with Grok OAuth nonpositive normalization still applied.
@@ -138,8 +116,7 @@ type BulkUpdateProvidersInput struct {
 	// Name supplies the shared display-name change when nonempty. An empty string
 	// omits the column from the bulk storage patch.
 	Name string
-	// ProxyID selects a shared proxy change when supplied. Zero clears proxies;
-	// including a shadow rejects the batch before storage is called.
+	// ProxyID selects a shared proxy change when supplied. Zero clears proxies.
 	ProxyID *int64
 	// Concurrency selects a shared slot change when supplied. Bulk storage
 	// receives zero directly; this path does not apply Grok's creation default.
@@ -164,7 +141,7 @@ type BulkUpdateProvidersInput struct {
 	GroupIDs *[]int64
 	// Credentials supplies keys merged into each target's latest stored
 	// credentials. Normalization can modify or replace this map before target
-	// validation finishes; shadows and unsupported protocol combinations fail
+	// validation finishes; unsupported protocol combinations fail
 	// before the shared write.
 	Credentials map[string]any
 	// Extra supplies keys merged into each target's latest stored settings.

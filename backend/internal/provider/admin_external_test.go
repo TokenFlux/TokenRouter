@@ -2,7 +2,6 @@ package provider_test
 
 import (
 	"context"
-	"net/http"
 	"testing"
 	"time"
 
@@ -12,7 +11,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/pagination"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
-	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
 
 // openAICodexExtraListRepo observes possible rate-limit writes during ordinary
@@ -91,61 +89,4 @@ func TestAdminService_ListProviders_ExhaustedCodexExtraDoesNotSetRateLimit(t *te
 		t.Fatalf("不应在提供商列表查询时将 codex extra 持久化为运行时限流状态: %v", persisted)
 	case <-time.After(2 * time.Second):
 	}
-}
-
-// TestResetProviderQuota_RejectsShadow creates a parent and its Spark shadow
-// before requesting quota resets. The shadow reset returns HTTP 400, while
-// resetting the parent passes its credential-ownership check.
-func TestResetProviderQuota_RejectsShadow(t *testing.T) {
-	ctx := context.Background()
-	repo := newSparkShadowRepoStub()
-	svc := newProviderEditorForTest(repo)
-	parent := &provider.Record{
-		Name: "rq-parent", Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Status: billing.StatusActive,
-		Credentials: map[string]any{"chatgpt_account_id": "o"},
-	}
-	require.NoError(t, repo.Create(ctx, parent))
-	shadow, err := svc.CreateShadow(ctx, parent.ID, provider.ShadowOptions{Name: "rq-shadow"})
-	require.NoError(t, err)
-
-	err = svc.ResetProviderQuota(ctx, shadow.ID)
-	require.Error(t, err)
-	require.Equal(t, http.StatusBadRequest, httpx.ErrorCode(err), "影子 reset-quota 应 400")
-
-	require.NoError(t, svc.ResetProviderQuota(ctx, parent.ID), "母提供商 reset-quota 应放行")
-}
-
-// TestDeleteProvider_CascadeToShadow deletes a parent after creating its Spark
-// shadow. Both provider identifiers disappear from the fixture record map when
-// administrative cascade deletion completes successfully.
-func TestDeleteProvider_CascadeToShadow(t *testing.T) {
-	ctx := context.Background()
-	repo := newSparkShadowRepoStub()
-	svc := newProviderEditorForTest(repo)
-
-	parent := &provider.Record{
-		Name:        "cascade-parent",
-		Platform:    capability.PlatformOpenAI,
-		Type:        capability.ProviderTypeOAuth,
-		Status:      billing.StatusActive,
-		Credentials: map[string]any{"chatgpt_account_id": "org-cascade"},
-	}
-	require.NoError(t, repo.Create(ctx, parent))
-
-	shadow, err := svc.CreateShadow(ctx, parent.ID, provider.ShadowOptions{Name: "cascade-shadow"})
-	require.NoError(t, err)
-	shadowID := shadow.ID
-
-	_, ok := repo.providers[parent.ID]
-	require.True(t, ok)
-	_, ok = repo.providers[shadowID]
-	require.True(t, ok)
-
-	require.NoError(t, svc.DeleteProvider(ctx, parent.ID))
-
-	_, ok = repo.providers[parent.ID]
-	require.False(t, ok, "parent provider should be deleted")
-
-	_, ok = repo.providers[shadowID]
-	require.False(t, ok, "shadow provider should be cascade-deleted")
 }

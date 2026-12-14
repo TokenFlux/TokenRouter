@@ -809,10 +809,7 @@ func RunEntry(ctx context.Context, p EntryPorts, in EntryInput, client ClientSoc
 				// the group's requested or mapped source to override the result's initial
 				// billing candidate.
 				result.BillingModel = EntryBillingModel(result, turnGroupMapping, turnModel, result.UpstreamModel)
-				// Ordinary OAuth targets accept header quota observations here. Shadow
-				// targets use their separate quota refresh path, so the parent-like headers
-				// are not written to the shadow snapshot.
-				if provider.Type == "oauth" && !provider.Shadow {
+				if provider.Type == "oauth" {
 					selection.Target.UpdateUsage(ctx, result.ResponseHeaders)
 				}
 				scheduleModel := strings.TrimSpace(result.UpstreamModel)

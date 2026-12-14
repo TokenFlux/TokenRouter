@@ -16,18 +16,18 @@ import (
 // windows are checked first, followed by other Codex reset headers and then
 // the response body.
 //
-// Same-provider recovery is available for nonshadow OpenAI OAuth-like records
+// Same-provider recovery is available for OpenAI OAuth-like records
 // only when runtime state permits scheduling and no quota signal has won.
 // Checking retry eligibility can create the runtime recovery window on first
 // observation, so it is a stateful admission check. The gateway controls
 // actual retry attempts and uses the resulting window deadline to bound them.
 
 // CanRetryOpenAI429 checks same-provider recovery eligibility for a transient
-// OpenAI OAuth-like failure. Nil state, unsupported records, shadows, and
+// OpenAI OAuth-like failure. Nil state, unsupported records, and
 // active scheduling blocks reject recovery; an eligible check can start the
 // runtime retry window.
 func CanRetryOpenAI429(state *provider.RuntimeBlockState, value *provider.Record, headers http.Header, body []byte) bool {
-	if state == nil || value == nil || !value.IsOpenAIOAuthLike() || value.IsShadow() ||
+	if state == nil || value == nil || !value.IsOpenAIOAuthLike() ||
 		state.Blocked(value.ID, func() string { return provider.RefreshCredentialIdentity(value) }) {
 		return false
 	}

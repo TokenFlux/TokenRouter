@@ -67,60 +67,6 @@ func TestShouldRefreshOpenAICodexSnapshot(t *testing.T) {
 	}
 }
 
-// TestShouldRefreshOpenAICodexSnapshot_SparkShadowIgnoresWSv2 varies
-// stale/fresh shadow timestamps and a complete ordinary non-WS view. It checks
-// shadow age eligibility without WS and ordinary capability gating for
-// timestamp-only refresh.
-func TestShouldRefreshOpenAICodexSnapshot_SparkShadowIgnoresWSv2(t *testing.T) {
-	t.Parallel()
-
-	now := time.Now()
-	usage := &UsageInfo{
-		FiveHour: &UsageProgress{Utilization: 0},
-		SevenDay: &UsageProgress{Utilization: 0},
-	}
-	staleAt := now.Add(-(OAuthUsageOpenAIProbeCacheTTL + time.Minute)).Format(time.RFC3339)
-	freshAt := now.Add(-time.Minute).Format(time.RFC3339)
-	parentID := int64(7001)
-
-	// A complete shadow snapshot still needs refreshing once its timestamp
-	// expires.
-	shadowStale := &Record{
-		Platform:         capability.PlatformOpenAI,
-		Type:             capability.ProviderTypeOAuth,
-		ParentProviderID: &parentID,
-		QuotaDimension:   QuotaDimensionSpark,
-		Extra:            map[string]any{"codex_usage_updated_at": staleAt},
-	}
-	if !ShouldRefreshOpenAICodexSnapshot(shadowStale, usage, now) {
-		t.Fatal("expected stale spark shadow (no WSv2) to trigger refresh")
-	}
-
-	// A shadow snapshot within the TTL can be reused.
-	shadowFresh := &Record{
-		Platform:         capability.PlatformOpenAI,
-		Type:             capability.ProviderTypeOAuth,
-		ParentProviderID: &parentID,
-		QuotaDimension:   QuotaDimensionSpark,
-		Extra:            map[string]any{"codex_usage_updated_at": freshAt},
-	}
-	if ShouldRefreshOpenAICodexSnapshot(shadowFresh, usage, now) {
-		t.Fatal("expected fresh spark shadow to skip refresh (TTL not elapsed)")
-	}
-
-	// Regular providers without upstream WS capability do not trigger this probe
-	// on expiration alone.
-	normalNoWS := &Record{
-		Credentials: map[string]any{"upstream_protocols": []string{"openai_responses"}},
-		Platform:    capability.PlatformOpenAI,
-		Type:        capability.ProviderTypeOAuth,
-		Extra:       map[string]any{"codex_usage_updated_at": staleAt},
-	}
-	if ShouldRefreshOpenAICodexSnapshot(normalNoWS, usage, now) {
-		t.Fatal("expected non-WSv2 normal provider to skip codex probe refresh")
-	}
-}
-
 // UpdateUsageExtraIfUnchanged captures supplied version and patch, signals
 // entry, then waits for explicit release. Tests use one call with initialized
 // open channels and inspect captures only after entry.

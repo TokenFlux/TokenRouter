@@ -114,13 +114,10 @@ func (p openAIForwardPreludeAdapter) ClearMappings() {
 	SetCodexToolNameReverse(p.c, nil)
 }
 
-// PrepareIdentity prepares Codex identity for this selected attempt provider
-// and request. The configured provider reader supplies any parent identity
-// information; errors return to PreparePrelude before client compatibility
-// transformations proceed.
+// PrepareIdentity stages the provider before client compatibility transformations.
 func (p openAIForwardPreludeAdapter) PrepareIdentity(ctx context.Context) error {
-	_, err := PrepareCodexIdentity(ctx, p.c, p.s.Requests.Providers, p.provider)
-	return err
+	PrepareCodexIdentity(p.c, p.provider)
+	return nil
 }
 
 // MatchTLS resolves this provider's TLS routing match from the inbound

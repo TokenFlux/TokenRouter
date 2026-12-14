@@ -1626,8 +1626,6 @@ func (r *agentIdentityForwardRepo) UpdateCredentials(_ context.Context, _ int64,
 // storage and credentials remain fixture dependencies. It creates default
 // credentials when absent and uses an offline attribute catalog.
 //
-// When provider storage is supplied, the selected credentials object receives a
-// live parent lookup callback, including an object supplied by the caller.
 // OpenAI and Grok output observers share runtime health state, while Codex
 // usage uses its own write throttle. Tests keep retained dependency data stable
 // and coordinate request completion before replacing these references.
@@ -1637,15 +1635,6 @@ func newAuxiliaryFixture(v auxiliaryFixtureInputs) *OpenAIAuxiliary {
 	credentials := v.credentials
 	if credentials == nil {
 		credentials = &providercore.OpenAIExecutionCredentials{}
-	}
-	// Install parent lookup on the selected credentials object before
-	// constructing requests; a supplied resolver remains shared and
-	// therefore exposes this fixture callback to its caller.
-	if v.store != nil {
-		credentials.Parent = func(ctx context.Context, id int64) (*providercore.Record, error) {
-			a, err := v.store.GetByID(ctx, id)
-			return gatewayprovider.ExecutionRecord(a), err
-		}
 	}
 	identity := gatewayprovider.NewExecutionAgentIdentity(&providercore.OpenAITaskCoordinator{}, v.store, nil, nil)
 	turns := &CodexTurnStateHeaders{Origins: gatewaysession.NewCodexTurnOrigins(time.Now), TTL: func() time.Duration { return time.Hour }}

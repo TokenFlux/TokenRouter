@@ -1161,19 +1161,9 @@ func newTeamLinkedProvider(id int64, teamID string) gatewayprovider.ExecutionPro
 }
 
 // newTeamLinkedFixture creates trigger, matching teammates, another team, API
-// Key, shadow, and errored records for fanout. Fresh credential maps let each
+// Key and errored records for fanout. Fresh credential maps let each
 // scenario modify provider classification before calling health.
 func newTeamLinkedFixture() []gatewayprovider.ExecutionProvider {
-	parentID := int64(1)
-	shadow := gatewayprovider.ExecutionProvider{
-		Record: providercore.Record{
-			LoadLocation: time.LoadLocation, ID: 5,
-			Platform:         capability.PlatformOpenAI,
-			Type:             capability.ProviderTypeOAuth,
-			Status:           billing.StatusActive,
-			ParentProviderID: &parentID,
-		},
-	}
 	apikey := newTeamLinkedProvider(4, "team-A")
 	apikey.Record.Type = capability.ProviderTypeAPIKey
 	erroredSibling := newTeamLinkedProvider(7, "team-A")
@@ -1183,7 +1173,6 @@ func newTeamLinkedFixture() []gatewayprovider.ExecutionProvider {
 		newTeamLinkedProvider(2, "team-A"),
 		newTeamLinkedProvider(3, "team-B"),
 		apikey,
-		shadow,
 		newTeamLinkedProvider(6, "team-A"),
 		erroredSibling,
 	}

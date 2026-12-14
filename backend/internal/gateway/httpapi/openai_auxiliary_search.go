@@ -97,9 +97,7 @@ func (s *OpenAIAuxiliary) ForwardAlphaSearch(
 	if provider.Record.Platform == capability.PlatformDeepseek {
 		return s.forwardDeepSeekAlphaSearch(ctx, c, provider, body, tlsRouterMatch...)
 	}
-	if _, err := PrepareCodexIdentity(ctx, c, s.Requests.Providers, provider); err != nil {
-		return nil, err
-	}
+	PrepareCodexIdentity(c, provider)
 	modelResult := gjson.GetBytes(body, "model")
 	requestedModel := strings.TrimSpace(modelResult.String())
 	if modelResult.Type != gjson.String || requestedModel == "" {
@@ -188,12 +186,7 @@ func (s *OpenAIAuxiliary) ForwardAlphaSearch(
 			})
 		},
 		UpdateQuota: func(headers http.Header) {
-			// Shadow quota state comes from its dedicated usage
-			// query, so these response headers update only the
-			// selected nonshadow provider's Codex snapshot here.
-			if !provider.View().IsShadow() {
-				s.CodexUsage.Headers(ctx, provider.Record.ID, headers)
-			}
+			s.CodexUsage.Headers(ctx, provider.Record.ID, headers)
 		},
 		Headers: func(dst, src http.Header) {
 			WriteOpenAIPassthroughResponseHeaders(dst, src, s.Output.Headers)
@@ -433,12 +426,7 @@ func (s *OpenAIAuxiliary) forwardAlphaSearchViaResponsesWebSearch(
 			})
 		},
 		UpdateQuota: func(headers http.Header) {
-			// Shadow quota state comes from its dedicated usage
-			// query, so these response headers update only the
-			// selected nonshadow provider's Codex snapshot here.
-			if !provider.View().IsShadow() {
-				s.CodexUsage.Headers(ctx, provider.Record.ID, headers)
-			}
+			s.CodexUsage.Headers(ctx, provider.Record.ID, headers)
 		},
 		Headers: func(dst, src http.Header) {
 			WriteOpenAIPassthroughResponseHeaders(dst, src, s.Output.Headers)

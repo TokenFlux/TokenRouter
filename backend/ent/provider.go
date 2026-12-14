@@ -77,10 +77,6 @@ type Provider struct {
 	SessionWindowEnd *time.Time `json:"session_window_end,omitempty"`
 	// SessionWindowStatus holds the value of the "session_window_status" field.
 	SessionWindowStatus *string `json:"session_window_status,omitempty"`
-	// Parent provider id for a linked spark shadow (NULL = normal).
-	ParentProviderID *int64 `json:"parent_provider_id,omitempty"`
-	// 'global' (default) or 'spark' (shadow reads codex_bengalfox).
-	QuotaDimension provider.QuotaDimension `json:"quota_dimension,omitempty"`
 	// Edges holds the relations/edges for other nodes in the graph.
 	// The values are being populated by the ProviderQuery when eager-loading is set.
 	Edges        ProviderEdges `json:"edges"`
@@ -93,17 +89,13 @@ type ProviderEdges struct {
 	Groups []*Group `json:"groups,omitempty"`
 	// Proxy holds the value of the proxy edge.
 	Proxy *Proxy `json:"proxy,omitempty"`
-	// Parent holds the value of the parent edge.
-	Parent *Provider `json:"parent,omitempty"`
-	// Children holds the value of the children edge.
-	Children []*Provider `json:"children,omitempty"`
 	// UsageLogs holds the value of the usage_logs edge.
 	UsageLogs []*UsageLog `json:"usage_logs,omitempty"`
 	// ProviderGroups holds the value of the provider_groups edge.
 	ProviderGroups []*ProviderGroup `json:"provider_groups,omitempty"`
 	// loadedTypes holds the information for reporting if a
 	// type was loaded (or requested) in eager-loading or not.
-	loadedTypes [6]bool
+	loadedTypes [4]bool
 }
 
 // GroupsOrErr returns the Groups value or an error if the edge
@@ -126,30 +118,10 @@ func (e ProviderEdges) ProxyOrErr() (*Proxy, error) {
 	return nil, &NotLoadedError{edge: "proxy"}
 }
 
-// ParentOrErr returns the Parent value or an error if the edge
-// was not loaded in eager-loading, or loaded but was not found.
-func (e ProviderEdges) ParentOrErr() (*Provider, error) {
-	if e.Parent != nil {
-		return e.Parent, nil
-	} else if e.loadedTypes[2] {
-		return nil, &NotFoundError{label: provider.Label}
-	}
-	return nil, &NotLoadedError{edge: "parent"}
-}
-
-// ChildrenOrErr returns the Children value or an error if the edge
-// was not loaded in eager-loading.
-func (e ProviderEdges) ChildrenOrErr() ([]*Provider, error) {
-	if e.loadedTypes[3] {
-		return e.Children, nil
-	}
-	return nil, &NotLoadedError{edge: "children"}
-}
-
 // UsageLogsOrErr returns the UsageLogs value or an error if the edge
 // was not loaded in eager-loading.
 func (e ProviderEdges) UsageLogsOrErr() ([]*UsageLog, error) {
-	if e.loadedTypes[4] {
+	if e.loadedTypes[2] {
 		return e.UsageLogs, nil
 	}
 	return nil, &NotLoadedError{edge: "usage_logs"}
@@ -158,7 +130,7 @@ func (e ProviderEdges) UsageLogsOrErr() ([]*UsageLog, error) {
 // ProviderGroupsOrErr returns the ProviderGroups value or an error if the edge
 // was not loaded in eager-loading.
 func (e ProviderEdges) ProviderGroupsOrErr() ([]*ProviderGroup, error) {
-	if e.loadedTypes[5] {
+	if e.loadedTypes[3] {
 		return e.ProviderGroups, nil
 	}
 	return nil, &NotLoadedError{edge: "provider_groups"}
@@ -175,9 +147,9 @@ func (*Provider) scanValues(columns []string) ([]any, error) {
 			values[i] = new(sql.NullBool)
 		case provider.FieldRateMultiplier:
 			values[i] = new(sql.NullFloat64)
-		case provider.FieldID, provider.FieldProxyID, provider.FieldProxyFallbackOriginID, provider.FieldConcurrency, provider.FieldLoadFactor, provider.FieldPriority, provider.FieldParentProviderID:
+		case provider.FieldID, provider.FieldProxyID, provider.FieldProxyFallbackOriginID, provider.FieldConcurrency, provider.FieldLoadFactor, provider.FieldPriority:
 			values[i] = new(sql.NullInt64)
-		case provider.FieldName, provider.FieldNotes, provider.FieldPlatform, provider.FieldType, provider.FieldStatus, provider.FieldErrorMessage, provider.FieldTempUnschedulableReason, provider.FieldSessionWindowStatus, provider.FieldQuotaDimension:
+		case provider.FieldName, provider.FieldNotes, provider.FieldPlatform, provider.FieldType, provider.FieldStatus, provider.FieldErrorMessage, provider.FieldTempUnschedulableReason, provider.FieldSessionWindowStatus:
 			values[i] = new(sql.NullString)
 		case provider.FieldCreatedAt, provider.FieldUpdatedAt, provider.FieldDeletedAt, provider.FieldLastUsedAt, provider.FieldExpiresAt, provider.FieldRateLimitedAt, provider.FieldRateLimitResetAt, provider.FieldOverloadUntil, provider.FieldTempUnschedulableUntil, provider.FieldSessionWindowStart, provider.FieldSessionWindowEnd:
 			values[i] = new(sql.NullTime)
@@ -396,19 +368,6 @@ func (_m *Provider) assignValues(columns []string, values []any) error {
 				_m.SessionWindowStatus = new(string)
 				*_m.SessionWindowStatus = value.String
 			}
-		case provider.FieldParentProviderID:
-			if value, ok := values[i].(*sql.NullInt64); !ok {
-				return fmt.Errorf("unexpected type %T for field parent_provider_id", values[i])
-			} else if value.Valid {
-				_m.ParentProviderID = new(int64)
-				*_m.ParentProviderID = value.Int64
-			}
-		case provider.FieldQuotaDimension:
-			if value, ok := values[i].(*sql.NullString); !ok {
-				return fmt.Errorf("unexpected type %T for field quota_dimension", values[i])
-			} else if value.Valid {
-				_m.QuotaDimension = provider.QuotaDimension(value.String)
-			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -430,16 +389,6 @@ func (_m *Provider) QueryGroups() *GroupQuery {
 // QueryProxy queries the "proxy" edge of the Provider entity.
 func (_m *Provider) QueryProxy() *ProxyQuery {
 	return NewProviderClient(_m.config).QueryProxy(_m)
-}
-
-// QueryParent queries the "parent" edge of the Provider entity.
-func (_m *Provider) QueryParent() *ProviderQuery {
-	return NewProviderClient(_m.config).QueryParent(_m)
-}
-
-// QueryChildren queries the "children" edge of the Provider entity.
-func (_m *Provider) QueryChildren() *ProviderQuery {
-	return NewProviderClient(_m.config).QueryChildren(_m)
 }
 
 // QueryUsageLogs queries the "usage_logs" edge of the Provider entity.
@@ -593,14 +542,6 @@ func (_m *Provider) String() string {
 		builder.WriteString("session_window_status=")
 		builder.WriteString(*v)
 	}
-	builder.WriteString(", ")
-	if v := _m.ParentProviderID; v != nil {
-		builder.WriteString("parent_provider_id=")
-		builder.WriteString(fmt.Sprintf("%v", *v))
-	}
-	builder.WriteString(", ")
-	builder.WriteString("quota_dimension=")
-	builder.WriteString(fmt.Sprintf("%v", _m.QuotaDimension))
 	builder.WriteByte(')')
 	return builder.String()
 }

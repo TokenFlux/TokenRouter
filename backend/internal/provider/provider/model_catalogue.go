@@ -116,9 +116,6 @@ type ModelCatalogue struct {
 	// preparation and OAuth factories without this callback use their existing
 	// platform-root rules.
 	DefaultGrokBaseURL func(context.Context) string
-	// Read resolves OpenAI shadow credential owners. The manifest builder
-	// propagates lookup failures before it creates authenticated request headers.
-	Read func(context.Context, int64) (*providercore.Record, error)
 	// EnsureTask prepares Agent Identity authentication for OAuth manifests.
 	// Configure it before selecting a record that signs task assertions.
 	EnsureTask func(context.Context, *providercore.Record, string) error
@@ -474,26 +471,19 @@ func (s *ModelCatalogue) buildOpenAIUpstreamModelsRequest(ctx context.Context, v
 }
 
 // buildOpenAIOAuthUpstreamModelsRequest creates the Codex manifest request
-// using the credential owner of an OAuth record. Shadows resolve before
-// authentication and account headers, while the configured manifest path is
-// retained and client_version is replaced.
+// using the configured manifest path and the current Codex version.
 //
 // Agent Identity records obtain a signed assertion through EnsureTask; other
 // records supply a stored access token. The credential owner's User-Agent
 // determines Codex originator and version, and identity enforcement follows
-// permitted overrides. This keeps shadow transport configuration separate from
-// the parent identity that authenticates the model query.
+// permitted overrides.
 func (s *ModelCatalogue) buildOpenAIOAuthUpstreamModelsRequest(ctx context.Context, value *providercore.Record) (*http.Request, error) {
-	credentialProvider, err := providercore.ResolveCredentialRecord(ctx, s.Read, value)
-	if err != nil {
-		return nil, newUpstreamModelSyncConfigError("Failed to resolve OpenAI provider credentials", err)
-	}
-	if credentialProvider == nil {
+	if value == nil {
 		return nil, newUpstreamModelSyncConfigError("OpenAI provider credentials are unavailable", nil)
 	}
-	if !credentialProvider.IsOpenAIOAuth() {
+	if !value.IsOpenAIOAuth() {
 		return nil, newUpstreamModelSyncUnsupportedError(
-			fmt.Sprintf("Unsupported OpenAI provider type for upstream model sync: %s", credentialProvider.Type), nil,
+			fmt.Sprintf("Unsupported OpenAI provider type for upstream model sync: %s", value.Type), nil,
 		)
 	}
 
@@ -510,8 +500,8 @@ func (s *ModelCatalogue) buildOpenAIOAuthUpstreamModelsRequest(ctx context.Conte
 		return nil, newUpstreamModelSyncConfigError("Invalid OpenAI Codex model list request", err)
 	}
 
-	if credentialProvider.IsOpenAIAgentIdentity() {
-		authHeaders, authErr := s.agentHeaders(ctx, credentialProvider)
+	if value.IsOpenAIAgentIdentity() {
+		authHeaders, authErr := s.agentHeaders(ctx, value)
 		if authErr != nil {
 			return nil, newUpstreamModelSyncUpstreamError("Failed to build OpenAI Agent Identity authentication", authErr)
 		}
@@ -521,21 +511,21 @@ func (s *ModelCatalogue) buildOpenAIOAuthUpstreamModelsRequest(ctx context.Conte
 			}
 		}
 	} else {
-		accessToken := strings.TrimSpace(credentialProvider.GetOpenAIAccessToken())
+		accessToken := strings.TrimSpace(value.GetOpenAIAccessToken())
 		if accessToken == "" {
 			return nil, newUpstreamModelSyncConfigError("No OpenAI access token is available", nil)
 		}
 		req.Header.Set("Authorization", "Bearer "+accessToken)
 	}
 
-	identity := openai.ResolveCodexOutboundIdentity(credentialProvider.GetOpenAIUserAgent())
+	identity := openai.ResolveCodexOutboundIdentity(value.GetOpenAIUserAgent())
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Originator", identity.Originator)
 	req.Header.Set("User-Agent", identity.UserAgent)
 	req.Header.Set("Version", identity.Version)
-	SetChatGPTAccountHeaders(req.Header, credentialProvider)
-	ApplyProviderHeaderOverrides(credentialProvider, req.Header)
-	openai.EnforceCodexIdentityHeadersWithUA(req.Header, credentialProvider.GetOpenAIUserAgent())
+	SetChatGPTAccountHeaders(req.Header, value)
+	ApplyProviderHeaderOverrides(value, req.Header)
+	openai.EnforceCodexIdentityHeadersWithUA(req.Header, value.GetOpenAIUserAgent())
 	return req, nil
 }
 

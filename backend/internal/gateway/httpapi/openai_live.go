@@ -235,7 +235,8 @@ func (s *OpenAILiveExecutor) createUpstreamLiveCall(ctx context.Context, provide
 			return s.Requests.Identity.Headers(ctx, provider, token)
 		},
 		ProviderHeaders: func(ctx context.Context, headers http.Header) error {
-			return gatewayprovider.CredentialChatGPTHeaders(ctx, s.Requests.Providers, headers, provider)
+			provideradapter.SetChatGPTAccountHeaders(headers, provider.View())
+			return nil
 		},
 		Routing: func(ctx context.Context, headers http.Header) {
 			s.applyLiveUpstreamRouting(ctx, provider, headers, tlsRouterMatch)
@@ -355,9 +356,7 @@ func (s *OpenAILiveExecutor) liveSidebandHeaders(
 	if err != nil {
 		return nil, err
 	}
-	if err := gatewayprovider.CredentialChatGPTHeaders(ctx, s.Requests.Providers, headers, provider); err != nil {
-		return nil, err
-	}
+	provideradapter.SetChatGPTAccountHeaders(headers, provider.View())
 	attestation, err := s.decryptLiveAttestation(record)
 	if err != nil {
 		return nil, err

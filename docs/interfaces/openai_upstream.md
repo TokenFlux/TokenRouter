@@ -30,7 +30,7 @@ OpenAI 正式支持 `oauth` 和 `apikey` 两类提供商：
 
 - 令牌与刷新：OAuth 授权会话、刷新锁和共享令牌缓存由 `provider` 统一管理；每次上游调用实时读取最新的代理、TLS 与 Codex UA，不在调用层缓存副本。
 - Agent Identity：任务锁、锁内复查与凭据登记由 `provider` 协调，请求签名与脱敏在网关适配层完成，上游交换与加解密归 `upstream/openai`。
-- 影子提供商与 setup-token：Spark 影子提供商在执行时读取母提供商凭据，普通提供商不触发额外查询；`setup-token` 不参与自动刷新。
+- 凭据归属：网关请求、账户配额查询与测试使用所选提供商自身的凭据。`setup-token` 不参与自动刷新。
 - 额度恢复预算：请求完成后的额度恢复有独立 8 秒超时，不受客户端断连影响，进程退出时取消并等待结束。
 - OAuth 套餐来源：ID token 中的个人 `chatgpt_plan_type` 是个人套餐的权威来源。
 - 套餐到期时间合并：`accounts/check` 仅在账户 ID 与 `chatgpt_account_id` 一致时合并 `entitlement.expires_at`，否则改读 `/backend-api/subscriptions` 的 `active_until`；套餐取自 `accounts/check` 时到期取同条记录。
@@ -48,7 +48,7 @@ OpenAI 正式支持 `oauth` 和 `apikey` 两类提供商：
 | `full` | 将所有客户端统一到同一 thread |
 
 - 回合 ID 与透传改写：`session` 和 `full` 模式下每请求生成新 turn ID，同次请求的 HTTP 头、`client_metadata` 与内嵌 turn metadata 共用该 ID（内部重试不重算）；透传大请求体仅局部改写 `client_metadata`，旧版 `/responses/compact` 不受影响。
-- 设备 ID 优先级与继承：管理员手动配置的 device ID 优先于派生值；Spark 影子提供商继承母提供商的模式、device ID 与种子。
+- 设备 ID 优先级：管理员手动配置的 device ID 优先于派生值。
 
 ### 会话头优先级
 
@@ -297,7 +297,7 @@ TokenRouter 同时支持原生 Remote Compaction V2 与旧版 `/responses/compac
 - 上游窗口与倍率：OAuth 5 小时/7 天窗口与自动暂停保存在提供商运行状态中；OpenAI 不采集上游声明倍率，提供商本地 `rate_multiplier` 仅用于内部成本统计与额度累计。
 - 额度只读与刷新入口：`GET /admin/openai/providers/:id/quota` 为只读；`POST /admin/openai/providers/:id/quota/refresh` 刷新上游并写入展示快照 `extra.codex_reset_credit_snapshot`。
 - 刷新快照覆盖规则：正数重置次数须含到期明细才覆盖旧快照，前端自动过滤过期项，刷新不触发调度 outbox。
-- 影子提供商额度快照：Spark 影子提供商查询母提供商额度，但展示快照写在自身记录上。
+- Spark 模型限流：按最终型号识别 `gpt-5.3-codex-spark`，独立额度耗尽时仅冷却对应模型。账户级配额窗口仍按全局规则处理。
 
 ## 失败与诊断
 

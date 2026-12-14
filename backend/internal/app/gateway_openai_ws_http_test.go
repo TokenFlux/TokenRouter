@@ -1101,16 +1101,14 @@ func TestOpenAIResponsesWebSocket_FailoverOnUpstreamUsageLimitEvent(t *testing.T
 		nil, rateLimitSvc,
 
 		nil,
-		nil, completionInput11, newOpenAIExecutionCredentialsForTest(providerRepo,
-
-			nil), nil,
+		nil, completionInput11, newOpenAIExecutionCredentialsForTest(nil), nil,
 		nil,
 		nil,
 
 		nil,
 		nil, responseHeaderFilterForTest(cfg), nil, nil, nil,
 	)
-	gatewaySvc.Recorder = newHTTPCompletionFixture(cfg, nil, completionInput10, billingCacheSvc, completionInput11, nil, completionHealth{rateLimitSvc.Core}, true)
+	gatewaySvc.Recorder = newHTTPCompletionFixture(cfg, nil, completionInput10, billingCacheSvc, completionInput11, nil, completionHealth{rateLimitSvc.Core})
 
 	cache := &httptestkit.ConcurrencyHooks{
 		AcquireUserSlotFn: func(ctx context.Context, userID int64, maxConcurrency int, requestID string) (bool, error) {
@@ -1324,10 +1322,9 @@ func TestOpenAIResponsesWebSocket_FirstOutputTimeoutWithoutDownstreamReusesClien
 	completionInput13 := &providercore.DeferredService{}
 	gatewaySvc, gatewaySvcChoices, gatewaySvcCredentialPort := newOpenAIExecutionAndSelectionFixture(
 		providerRepo, nil, cfg, nil, nil, rateLimitSvc,
-		nil, nil, completionInput13, newOpenAIExecutionCredentialsForTest(providerRepo,
-			nil), nil, nil, nil, nil, nil, responseHeaderFilterForTest(cfg), nil, nil, nil,
+		nil, nil, completionInput13, newOpenAIExecutionCredentialsForTest(nil), nil, nil, nil, nil, nil, responseHeaderFilterForTest(cfg), nil, nil, nil,
 	)
-	gatewaySvc.Recorder = newHTTPCompletionFixture(cfg, nil, completionInput12, billingCacheSvc, completionInput13, nil, completionHealth{rateLimitSvc.Core}, true)
+	gatewaySvc.Recorder = newHTTPCompletionFixture(cfg, nil, completionInput12, billingCacheSvc, completionInput13, nil, completionHealth{rateLimitSvc.Core})
 
 	cache := &httptestkit.ConcurrencyHooks{
 		AcquireUserSlotFn: func(context.Context, int64, int, string) (bool, error) { return true, nil },
@@ -1551,16 +1548,14 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 		nil, nil,
 
 		nil,
-		nil, completionInput15, newOpenAIExecutionCredentialsForTest(providerRepo,
-
-			nil), nil,
+		nil, completionInput15, newOpenAIExecutionCredentialsForTest(nil), nil,
 		nil,
 		pricingConfigSvc,
 
 		nil,
 		nil, responseHeaderFilterForTest(cfg), nil, nil, nil,
 	)
-	gatewaySvc.Recorder = newHTTPCompletionFixture(cfg, usageRepo, completionInput14, billingCacheSvc, completionInput15, pricingConfigSvc, nil, true)
+	gatewaySvc.Recorder = newHTTPCompletionFixture(cfg, usageRepo, completionInput14, billingCacheSvc, completionInput15, pricingConfigSvc, nil)
 
 	cache := &httptestkit.ConcurrencyHooks{
 		AcquireUserSlotFn: func(ctx context.Context, userID int64, maxConcurrency int, requestID string) (bool, error) {
@@ -1792,9 +1787,9 @@ func newOpenAIWSPassthroughHandlerHarness(t *testing.T, upstreamURL string) *ope
 	completionInput16 := billingtestkit.Calculator(nil, nil)
 	completionInput17 := &providercore.DeferredService{}
 	gatewaySvc, gatewaySvcChoices, gatewaySvcCredentialPort := newOpenAIExecutionAndSelectionFixture(
-		providerRepo, gatewayCache, cfg, nil, nil, nil, nil, nil, completionInput17, newOpenAIExecutionCredentialsForTest(providerRepo, nil), nil, nil, nil, settingSvc, nil, responseHeaderFilterForTest(cfg), nil, nil, nil,
+		providerRepo, gatewayCache, cfg, nil, nil, nil, nil, nil, completionInput17, newOpenAIExecutionCredentialsForTest(nil), nil, nil, nil, settingSvc, nil, responseHeaderFilterForTest(cfg), nil, nil, nil,
 	)
-	gatewaySvc.Recorder = newHTTPCompletionFixture(cfg, usageRepo, completionInput16, billingCacheSvc, completionInput17, nil, nil, true)
+	gatewaySvc.Recorder = newHTTPCompletionFixture(cfg, usageRepo, completionInput16, billingCacheSvc, completionInput17, nil, nil)
 
 	concurrencyCache := &httptestkit.ConcurrencyHooks{
 		AcquireUserSlotFn:     func(context.Context, int64, int, string) (bool, error) { return true, nil },
@@ -2382,9 +2377,9 @@ func TestOpenAIResponsesWebSocket_BidirectionalContinuationWithHTTP(t *testing.T
 	calc := billingtestkit.Calculator(nil, nil)
 	deferredSvc := &providercore.DeferredService{}
 	gatewaySvc, gatewaySvcChoices, gatewaySvcCredentialPort := newOpenAIExecutionAndSelectionFixture(
-		providerRepo, gatewayCache, cfg, nil, nil, nil, &mixedHTTPTransport{}, nil, deferredSvc, newOpenAIExecutionCredentialsForTest(providerRepo, nil), nil, nil, nil, nil, nil, responseHeaderFilterForTest(cfg), nil, nil, nil,
+		providerRepo, gatewayCache, cfg, nil, nil, nil, &mixedHTTPTransport{}, nil, deferredSvc, newOpenAIExecutionCredentialsForTest(nil), nil, nil, nil, nil, nil, responseHeaderFilterForTest(cfg), nil, nil, nil,
 	)
-	gatewaySvc.Recorder = newHTTPCompletionFixture(cfg, usageRepo, calc, billingCacheSvc, deferredSvc, nil, nil, true)
+	gatewaySvc.Recorder = newHTTPCompletionFixture(cfg, usageRepo, calc, billingCacheSvc, deferredSvc, nil, nil)
 
 	concurrencyCache := &httptestkit.ConcurrencyHooks{
 		AcquireUserSlotFn:     func(context.Context, int64, int, string) (bool, error) { return true, nil },
@@ -2552,9 +2547,9 @@ func TestOpenAIResponsesWebSocket_LocalWarmupBindsOwnerWithoutProviderAffinity(t
 	calc := billingtestkit.Calculator(nil, nil)
 	deferredSvc := &providercore.DeferredService{}
 	gatewaySvc, gatewaySvcChoices, gatewaySvcCredentialPort := newOpenAIExecutionAndSelectionFixture(
-		providerRepo, gatewayCache, cfg, nil, nil, nil, &mixedHTTPTransport{}, nil, deferredSvc, newOpenAIExecutionCredentialsForTest(providerRepo, nil), nil, nil, nil, nil, nil, responseHeaderFilterForTest(cfg), nil, nil, nil,
+		providerRepo, gatewayCache, cfg, nil, nil, nil, &mixedHTTPTransport{}, nil, deferredSvc, newOpenAIExecutionCredentialsForTest(nil), nil, nil, nil, nil, nil, responseHeaderFilterForTest(cfg), nil, nil, nil,
 	)
-	gatewaySvc.Recorder = newHTTPCompletionFixture(cfg, usageRepo, calc, billingCacheSvc, deferredSvc, nil, nil, true)
+	gatewaySvc.Recorder = newHTTPCompletionFixture(cfg, usageRepo, calc, billingCacheSvc, deferredSvc, nil, nil)
 
 	concurrencyCache := &httptestkit.ConcurrencyHooks{
 		AcquireUserSlotFn:     func(context.Context, int64, int, string) (bool, error) { return true, nil },

@@ -222,23 +222,6 @@ type OpenAICodexPATCreateRequest struct {
 	Extra map[string]any `json:"extra"` // additional provider configuration values
 }
 
-// CreateShadowRequest supplies display, scheduling and group configuration for
-// a Spark credential shadow.
-type CreateShadowRequest struct {
-	// Name is trimmed by shadow creation. Blank input selects the parent name
-	// followed by the Spark suffix before the administrator applies its name limit.
-	Name string `json:"name"` // provider display name
-	// Priority and Concurrency inherit the parent's respective values when
-	// nonpositive. Positive supplied values reach administrative shadow validation
-	// before the child is stored.
-	Priority    int `json:"priority"`    // scheduler priority value
-	Concurrency int `json:"concurrency"` // provider request capacity
-	// GroupIDs replaces the association selection when nonempty. Empty input
-	// inherits loaded parent associations when available, otherwise leaving the
-	// shadow ungrouped.
-	GroupIDs []int64 `json:"group_ids"` // associated routing groups
-}
-
 // OpenAIAdminOperations supplies provider configuration reads and mutations
 // needed by OpenAI administration.
 type OpenAIAdminOperations interface {
@@ -257,11 +240,6 @@ type OpenAIAdminOperations interface {
 	// omitted fields and sensitive-value retention follow administration's
 	// configuration-write rules.
 	UpdateProvider(context.Context, int64, *providercore.UpdateProviderInput) (*providercore.Record, error)
-	// CreateShadow validates the parent and creates a Spark provider that resolves
-	// credentials through that parent. Supplied group and scheduling choices
-	// follow administrative shadow rules, and the handler returns its shallow
-	// redacted view.
-	CreateShadow(context.Context, int64, providercore.ShadowOptions) (*providercore.Record, error)
 }
 
 // OpenAIHTTPOptions supplies proxy lookup and platform client defaults for
@@ -539,38 +517,6 @@ func (h *OpenAIOAuthHandler) RefreshQuota(c *gin.Context) {
 	}
 	output := OpenAIQuotaRefreshResponse{OpenAIQuotaUsage: value.OpenAIQuotaUsage, CachePersisted: value.CachePersisted}
 	response.Success(c, output)
-}
-
-// CreateShadow strictly binds scheduling and group options for the
-// path-selected parent provider. Administration validates parent eligibility
-// and creates the credential shadow; success returns a shallow redacted view
-// with its parent relationship.
-// POST /api/v1/admin/providers/:id/shadow
-func (h *OpenAIOAuthHandler) CreateShadow(c *gin.Context) {
-	parentID, err := strconv.ParseInt(c.Param("id"), 10, 64)
-	if err != nil {
-		response.BadRequest(c, "Invalid provider ID")
-		return
-	}
-
-	var req CreateShadowRequest
-	if err := response.BindJSONStrict(c, &req); err != nil {
-		response.BadRequest(c, "Invalid request: "+err.Error())
-		return
-	}
-
-	shadow, err := h.Admin.CreateShadow(c.Request.Context(), parentID, providercore.ShadowOptions{
-		Name:        req.Name,
-		Priority:    req.Priority,
-		Concurrency: req.Concurrency,
-		GroupIDs:    req.GroupIDs,
-	})
-	if err != nil {
-		response.ErrorFrom(c, err)
-		return
-	}
-
-	response.Success(c, dto.ProviderFromRecordShallow(shadow))
 }
 
 // ResetQuota consumes an OpenAI reset credit and returns the quota-action

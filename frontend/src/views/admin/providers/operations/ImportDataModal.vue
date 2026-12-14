@@ -356,8 +356,7 @@ const isValidDataPayload = (payload: unknown): payload is AdminDataPayload => {
 
 /**
  * mergeDataPayloads returns the original payload when there is exactly one input. Multiple
- * inputs concatenate provider and proxy records, generate a new export timestamp, and sum
- * finite skipped-shadow counts without deduplicating records.
+ * inputs concatenate provider and proxy records in order and use a new export timestamp.
  */
 const mergeDataPayloads = (payloads: AdminDataPayload[]): AdminDataPayload => {
   const [firstPayload] = payloads
@@ -369,10 +368,6 @@ const mergeDataPayloads = (payloads: AdminDataPayload[]): AdminDataPayload => {
     exported_at: new Date().toISOString(),
     proxies: payloads.flatMap((item) => item.proxies),
     providers: payloads.flatMap((item) => item.providers),
-    skipped_shadows: payloads.reduce((sum, item) => {
-      const count = Number(item.skipped_shadows || 0)
-      return Number.isFinite(count) ? sum + count : sum
-    }, 0),
   }
 }
 

@@ -3,7 +3,6 @@ package provider
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"testing"
 	"time"
@@ -12,15 +11,7 @@ import (
 
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
-	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
-
-// updateExtraSpyRepo records whether global Codex snapshot persistence reached
-// its storage callback.
-type updateExtraSpyRepo struct {
-	*openAI429SnapshotRepo      // embedded quota observation writer
-	updateExtraCalled      bool // snapshot write attempt observed
-}
 
 // openAI429SnapshotRepo captures provider limits, quota patches, and observed
 // plan writes for tests.
@@ -51,54 +42,6 @@ type rateLimit429ProviderRepoStub struct {
 	rateLimitCalls           int       // observed cooldown write count
 	lastRateLimitID          int64     // latest limited provider identifier
 	lastRateLimitReset       time.Time // latest provider cooldown deadline
-}
-
-// TestPersistOpenAI429PlanType_SkipsShadow supplies the same observed plan to a
-// shadow and ordinary OAuth record. Only the ordinary record must receive that
-// plan in its credentials.
-func TestPersistOpenAI429PlanType_SkipsShadow(t *testing.T) {
-	ctx := context.Background()
-	body := []byte(`{"error":{"type":"usage_limit_reached","plan_type":"pro"}}`)
-	parentID := int64(1)
-
-	t.Run("shadow_skipped", func(t *testing.T) {
-		repo := &openAI429SnapshotRepo{}
-		shadow := &providercore.Record{Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Credentials: map[string]any{}, ParentProviderID: &parentID}
-		providercore.PersistOpenAIObservedPlan(ctx, repo, shadow, openai.ParseUsageLimitPlanType(body), slog.Info, slog.Warn)
-		require.Empty(t, shadow.Credentials, "影子不可被写入 plan_type 凭据")
-	})
-
-	t.Run("normal_provider_writes", func(t *testing.T) {
-		repo := &openAI429SnapshotRepo{}
-		normal := &providercore.Record{ID: 9, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Credentials: map[string]any{}}
-		providercore.PersistOpenAIObservedPlan(ctx, repo, normal, openai.ParseUsageLimitPlanType(body), slog.Info, slog.Warn)
-		require.Equal(t, "pro", normal.Credentials["plan_type"], "普通提供商应写入 plan_type(反向对照,证明 body 有效、写路径通)")
-	})
-}
-
-// TestPersistOpenAICodexSnapshot_SkipsShadow supplies global Codex headers to
-// shadow and ordinary records. Snapshot storage must skip the shadow while
-// reaching the ordinary record's Extra writer.
-func TestPersistOpenAICodexSnapshot_SkipsShadow(t *testing.T) {
-	headers := http.Header{}
-	headers.Set("x-codex-primary-used-percent", "50")
-	parentID := int64(1)
-
-	t.Run("shadow_skipped", func(t *testing.T) {
-		spy := &updateExtraSpyRepo{openAI429SnapshotRepo: &openAI429SnapshotRepo{}}
-		s := newOpenAI429Observer(spy)
-		shadow := &providercore.Record{Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, ParentProviderID: &parentID}
-		s.PersistCodexSnapshot(context.Background(), shadow, headers)
-		require.False(t, spy.updateExtraCalled, "影子不应写 codex_* 头快照")
-	})
-
-	t.Run("normal_provider_writes", func(t *testing.T) {
-		spy := &updateExtraSpyRepo{openAI429SnapshotRepo: &openAI429SnapshotRepo{}}
-		s := newOpenAI429Observer(spy)
-		normal := &providercore.Record{ID: 9, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth}
-		s.PersistCodexSnapshot(context.Background(), normal, headers)
-		require.True(t, spy.updateExtraCalled, "普通提供商应写 codex_* 头快照(反向对照)")
-	})
 }
 
 // TestHandle429_OpenAIPersistsCodexSnapshotImmediately supplies exhausted short
@@ -153,44 +96,6 @@ func TestHandle429_OpenAISyncsObservedPlanType(t *testing.T) {
 	require.Equal(t, "free", repo.bulkUpdatedPayload.Credentials["plan_type"])
 	require.Equal(t, "free", provider.Credentials["plan_type"])
 	require.Equal(t, provider.ID, repo.rateLimitedID)
-}
-
-// TestHandle429_SkipsSparkShadow compares a Spark shadow and ordinary OAuth
-// provider under exhausted global headers. The shadow must receive no provider
-// limit or Extra snapshot, while the ordinary record is limited.
-func TestHandle429_SkipsSparkShadow(t *testing.T) {
-	headers := http.Header{}
-	headers.Set("x-codex-primary-used-percent", "100")
-	headers.Set("x-codex-primary-reset-after-seconds", "604800")
-	headers.Set("x-codex-primary-window-minutes", "10080")
-	headers.Set("x-codex-secondary-used-percent", "100")
-	headers.Set("x-codex-secondary-reset-after-seconds", "18000")
-	headers.Set("x-codex-secondary-window-minutes", "300")
-
-	parentID := int64(900)
-	shadowRepo := &openAI429SnapshotRepo{}
-	shadowSvc := newOpenAI429Observer(shadowRepo)
-	shadow := &providercore.Record{
-		ID:               901,
-		Platform:         capability.PlatformOpenAI,
-		Type:             capability.ProviderTypeOAuth,
-		ParentProviderID: &parentID,
-		QuotaDimension:   providercore.QuotaDimensionSpark,
-	}
-
-	shadowSvc.Observe429(context.Background(), shadow, headers, nil)
-
-	require.Zero(t, shadowRepo.rateLimitedID, "spark shadow must not be SetRateLimited from /responses global 429")
-	require.Empty(t, shadowRepo.updatedExtra, "spark shadow must not get a codex snapshot from /responses 429")
-
-	// Ordinary OpenAI OAuth providers still use the global 429 window.
-	normalRepo := &openAI429SnapshotRepo{}
-	normalSvc := newOpenAI429Observer(normalRepo)
-	normal := &providercore.Record{ID: 902, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth}
-
-	normalSvc.Observe429(context.Background(), normal, headers, nil)
-
-	require.Equal(t, normal.ID, normalRepo.rateLimitedID, "normal OpenAI OAuth provider should still be rate limited")
 }
 
 // TestHandle429_FallbackUsesDBSeconds supplies a 429 without reset data and a
@@ -292,12 +197,6 @@ func TestHandle429_FallbackUsesDefaultSecondsWhenSettingServiceMissing(t *testin
 	require.Equal(t, 1, providerRepo.rateLimitCalls)
 	require.Equal(t, int64(44), providerRepo.lastRateLimitID)
 	require.True(t, !providerRepo.lastRateLimitReset.Before(before.Add(5*time.Second)) && !providerRepo.lastRateLimitReset.After(after.Add(5*time.Second)))
-}
-
-// UpdateExtra records that the observer attempted a quota snapshot write.
-func (r *updateExtraSpyRepo) UpdateExtra(_ context.Context, _ int64, _ map[string]any) error {
-	r.updateExtraCalled = true
-	return nil
 }
 
 // SetRateLimited captures the provider ID targeted by the cooldown write.

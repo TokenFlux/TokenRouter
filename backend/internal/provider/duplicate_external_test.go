@@ -21,7 +21,7 @@ import (
 // duplicateProviderRepoStub records group-aware creation and operation-key
 // recovery for duplicate tests.
 type duplicateProviderRepoStub struct {
-	*sparkShadowRepoStub // underlying shadow record fixture
+	*editorRepoStub // underlying provider record fixture
 	// atomicCreateErr stops group-aware fixture creation before any write. The
 	// failure test uses it to assert that no duplicate record is added.
 	atomicCreateErr  error
@@ -32,8 +32,8 @@ type duplicateProviderRepoStub struct {
 // for duplicate fixtures.
 func newDuplicateProviderRepoStub() *duplicateProviderRepoStub {
 	return &duplicateProviderRepoStub{
-		sparkShadowRepoStub: newSparkShadowRepoStub(),
-		providerGroupsOf:    make(map[int64][]providercore.GroupMembership),
+		editorRepoStub:   newEditorRepoStub(),
+		providerGroupsOf: make(map[int64][]providercore.GroupMembership),
 	}
 }
 
@@ -257,31 +257,6 @@ func TestDuplicateProviderCopiesConfigurationAndResetsRuntimeState(t *testing.T)
 	require.Equal(t, 120, storedSource.Extra["quota_monthly_used"])
 	require.Equal(t, "2026-07-01T00:00:00Z", storedSource.Extra["quota_monthly_start"])
 	require.Equal(t, "2026-08-01T00:00:00Z", storedSource.Extra["quota_monthly_reset_at"])
-}
-
-// TestDuplicateProviderRejectsCredentialShadow attempts duplication of a linked
-// Spark shadow. The call returns the shadow-specific bad-request reason and
-// leaves the fixture with its existing record count.
-func TestDuplicateProviderRejectsCredentialShadow(t *testing.T) {
-	ctx := context.Background()
-	repo := newDuplicateProviderRepoStub()
-	svc := newProviderEditorForTest(repo)
-	parentID := int64(99)
-	shadow := &providercore.Record{
-		Name:             "shadow",
-		Platform:         capability.PlatformOpenAI,
-		Type:             capability.ProviderTypeOAuth,
-		ParentProviderID: &parentID,
-		QuotaDimension:   providercore.QuotaDimensionSpark,
-	}
-	require.NoError(t, repo.Create(ctx, shadow))
-
-	_, err := svc.DuplicateProvider(ctx, shadow.ID, "admin:1", "")
-
-	require.Error(t, err)
-	require.Equal(t, http.StatusBadRequest, httpx.ErrorCode(err))
-	require.Equal(t, "PROVIDER_DUPLICATE_SHADOW_UNSUPPORTED", apperror.Reason(err))
-	require.Len(t, repo.providers, 1)
 }
 
 // TestDuplicateProviderRejectsRotatingOrUnknownCredentialTypes tries OAuth,

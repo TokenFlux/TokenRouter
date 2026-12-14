@@ -336,10 +336,7 @@
                 <span
                   v-if="providerDisplayEmail(row)"
                   class="text-xs text-gray-500 dark:text-gray-400 truncate max-w-[200px]"
-                  :title="
-                    providerDisplayEmail(row) +
-                    (row.parent_chatgpt_account_id ? ' · ' + row.parent_chatgpt_account_id : '')
-                  "
+                  :title="providerDisplayEmail(row)"
                 >
                   {{ providerDisplayEmail(row) }}
                 </span>
@@ -362,10 +359,8 @@
                     :type="row.type"
                     :auth-mode="getOpenAIAuthMode(row)"
                     :plan-type="getProviderPlanType(row)"
-                    :privacy-mode="row.extra?.privacy_mode || row.parent_privacy_mode"
-                    :subscription-expires-at="
-                      row.credentials?.subscription_expires_at || row.parent_subscription_expires_at
-                    "
+                    :privacy-mode="row.extra?.privacy_mode"
+                    :subscription-expires-at="row.credentials?.subscription_expires_at"
                   />
                 </div>
               </div>
@@ -643,7 +638,6 @@
       @reset-quota="handleResetQuota"
       @set-privacy="handleSetPrivacy"
       @invite-reset="handleInviteReset"
-      @create-spark-shadow="handleCreateSparkShadow"
       @delete="handleDelete"
     />
     <SyncFromCrsModal
@@ -686,17 +680,6 @@
       :cancel-text="t('common.cancel')"
       :danger="true"
       @confirm="confirmDelete"
-      @cancel="closeActiveModal"
-    />
-    <ConfirmDialog
-      :show="activeModal?.kind === 'createShadow'"
-      :title="t('admin.providers.createSparkShadow')"
-      :message="
-        t('admin.providers.createSparkShadowConfirm', {
-          name: activeModal?.kind === 'createShadow' ? activeModal.provider.name : undefined,
-        })
-      "
-      @confirm="confirmCreateSparkShadow"
       @cancel="closeActiveModal"
     />
     <ConfirmDialog
@@ -844,7 +827,6 @@ type ProviderActiveModal =
   | { kind: 'schedule'; provider: Provider }
   | { kind: 'tempUnsched'; provider: Provider }
   | { kind: 'delete'; provider: Provider }
-  | { kind: 'createShadow'; provider: Provider }
   | { kind: 'bulkEdit'; target?: ProviderBulkEditTarget }
   | { kind: 'sync' }
   | { kind: 'importData' }
@@ -1236,8 +1218,7 @@ const visibleSelectedProviders = computed(() =>
 )
 
 // isAnyModalOpen reports whether any page dialog is open, pausing automatic
-// interval refreshes across every modal kind including shadow confirmation and
-// scheduler diagnostics.
+// interval refreshes across every modal kind.
 const isAnyModalOpen = computed(() => activeModal.value !== null)
 
 // syncProviderRefs replaces matching provider references held by the active
@@ -1425,13 +1406,13 @@ function grok45ResponsesPlanIsHeavy(snapshot: Record<string, any> | undefined): 
 }
 
 // getProviderPlanType selects the subscription label displayed for a provider
-// row. Non-Grok rows prefer their own plan credential and then the parent plan.
+// row. Non-Grok rows use their own plan credential.
 // Grok rows prioritize a specific credential tier, while the broad SuperGrokPro
 // credential requires billing or fresh Grok 4.5 quota evidence to choose its
 // display label.
 //
 // When that evidence supports Heavy, the row displays SuperGrok Heavy.
-// Otherwise billing, usage snapshots, extra metadata, and parent values supply
+// Otherwise billing, usage snapshots and extra metadata supply
 // the remaining ordered choices, retaining unknown nonblank plan strings.
 function getProviderPlanType(row: any): string | undefined {
   if (!row) return undefined
@@ -1463,13 +1444,12 @@ function getProviderPlanType(row: any): string | undefined {
       legacyQuota?.subscription_tier,
       extra.subscription_tier,
       row.credentials?.plan_type,
-      row.parent_plan_type,
     )
   }
   if (row.platform === 'antigravity') {
     return resolveAntigravityPlanType(row, usageBatchByProviderId.value[String(row.id)])
   }
-  return firstNonBlankString(row.credentials?.plan_type, row.parent_plan_type)
+  return firstNonBlankString(row.credentials?.plan_type)
 }
 
 // getOpenAIAuthMode returns a nonblank authentication mode for OpenAI OAuth
@@ -1482,12 +1462,8 @@ function getOpenAIAuthMode(row: any): string | undefined {
 }
 
 // providerDisplayEmail chooses the email shown in the provider name cell.
-// Provider extra metadata takes precedence over credentials, then a shadow
-// provider can use its parent email before returning an empty string.
 function providerDisplayEmail(row: any): string {
-  return (
-    row.extra?.email_address || row.extra?.email || row.credentials?.email || row.parent_email || ''
-  )
+  return row.extra?.email_address || row.extra?.email || row.credentials?.email || ''
 }
 
 // providerHomepageUrl returns the origin of a sanitized API-key forwarding
@@ -2094,8 +2070,7 @@ const openExportDataDialog = () => {
 // handleExportData downloads the selected providers or current filtered result
 // after step-up authorization. It prevents duplicate starts, obtains the export
 // payload, creates a JSON download, and releases its object URL after
-// triggering the link. Backend-reported skipped shadows produce a warning
-// instead of the ordinary success message.
+// triggering the link.
 //
 // Step-up cancellation closes silently, blocked authorization produces its
 // specific message, and other failures display the returned error. The
@@ -2117,16 +2092,7 @@ const handleExportData = async () => {
     )
     const timestamp = formatExportTimestamp()
     downloadJsonBlob(dataPayload, `tokenrouter-provider-${timestamp}.json`)
-    // The backend omits Spark shadows from credential exports because their
-    // parent supplies credentials; report how many selected providers are
-    // absent from the downloaded payload.
-    if (dataPayload.skipped_shadows && dataPayload.skipped_shadows > 0) {
-      appStore.showWarning(
-        t('admin.providers.dataExportedSkippedShadows', { count: dataPayload.skipped_shadows }),
-      )
-    } else {
-      appStore.showSuccess(t('admin.providers.dataExported'))
-    }
+    appStore.showSuccess(t('admin.providers.dataExported'))
   } catch (error: any) {
     if (isStepUpCancelled(error)) {
       // Cancellation is the administrator declining verification, so close the export flow without displaying an additional request-error notification.
@@ -2333,29 +2299,6 @@ const onRevertFallback = async (a: Provider) => {
   } catch (error: any) {
     console.error('Failed to revert proxy fallback:', error)
     appStore.showError(error?.response?.data?.message || t('admin.providers.revertProxyFailed'))
-  }
-}
-// handleCreateSparkShadow selects a parent provider and opens shadow-creation
-// confirmation.
-const handleCreateSparkShadow = (a: Provider) => {
-  activeModal.value = { kind: 'createShadow', provider: a }
-}
-// confirmCreateSparkShadow creates a named Spark shadow for the selected parent
-// provider. Missing selection does nothing; success clears the dialog target
-// and reloads rows, while failure leaves confirmation available for retry.
-const confirmCreateSparkShadow = async () => {
-  if (activeModal.value?.kind !== 'createShadow') return
-  const a = activeModal.value.provider
-  try {
-    await adminAPI.providers.createSparkShadow(a.id, { name: `${a.name} (Spark)` })
-    activeModal.value = null
-    appStore.showSuccess(t('admin.providers.createSparkShadowSuccess'))
-    reload()
-  } catch (error: any) {
-    console.error('Failed to create spark shadow:', error)
-    appStore.showError(
-      error?.response?.data?.message || t('admin.providers.createSparkShadowFailed'),
-    )
   }
 }
 // handleDelete selects a provider and opens its deletion confirmation dialog.

@@ -42,9 +42,7 @@ type ProviderManagement interface {
 	// confirmation after success; proxy selection validation and durable changes
 	// belong to the implementation.
 	RevertProviderProxyFallback(context.Context, int64) error
-	// GetProvidersByIDs reads the requested records for batch operations and
-	// parent presentation. Callers handle incomplete results according to their
-	// operation; the returned record ownership follows the store implementation.
+	// GetProvidersByIDs reads the requested records for batch operations.
 	GetProvidersByIDs(context.Context, []int64) ([]*providercore.Record, error)
 	// CreateProvider validates supplied creation settings and persists a new
 	// provider. The returned record is passed to privacy and presentation
@@ -69,8 +67,6 @@ type ProviderManagement interface {
 	// record for runtime enrichment or credential maintenance.
 	GetProvider(context.Context, int64) (*providercore.Record, error)
 	// DeleteProvider deletes a provider and its store-managed dependent records.
-	// Batch deletion arranges selected parent relationships before calling this
-	// operation; successful handler responses follow the store return.
 	DeleteProvider(context.Context, int64) error
 }
 

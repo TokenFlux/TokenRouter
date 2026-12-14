@@ -168,7 +168,7 @@ func TestOpenCodePublicNativeHTTP(t *testing.T) {
 				recording.Options.DefaultMultiplier = 1
 				recording.Dependencies.Calculator = calculator
 				recording.Dependencies.Prices = prices
-				recorders := GatewayCompletionRecorders{Forward: recording.Core(nil, false), OpenAI: recording.Core(nil, true)}
+				recorders := GatewayCompletionRecorders{Forward: recording.Core(nil), OpenAI: recording.Core(nil)}
 				auth := provideAPIKeyAuth(keys, nil, cfg)
 				middleware := provideGatewayRouteMiddleware(auth, keys, nil, nil, cfg, nil, nil, nil, nil)
 				guards := gatewayhttp.NewRouteGuards(middleware)

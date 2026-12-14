@@ -15,10 +15,6 @@ import (
 // required for conditional recovery.
 type RefreshCooldownVersion struct {
 	CredentialVersion // observed credential comparison state
-	// ParentProviderID copies the observed parent value so later changes to
-	// that pointer cannot change this cooldown comparison's captured parent.
-	ParentProviderID *int64
-	QuotaDimension   string // observed provider quota dimension
 	// Until and Reason identify the exact pause observed before cleanup.
 	// Storage compares both alongside authentication identity, and a changed
 	// window makes post actions suppress publication of their stale record.
@@ -26,7 +22,7 @@ type RefreshCooldownVersion struct {
 	Reason string     // observed temporary pause reason
 }
 
-// ObserveRefreshCooldown captures identity, parent, quota dimension and the
+// ObserveRefreshCooldown captures identity and the
 // current temporary pause for conditional cleanup. Nil input yields a zero
 // version; copied pointers and supported credential containers detach the
 // observation from later updates.
@@ -36,7 +32,6 @@ func ObserveRefreshCooldown(value *Record) RefreshCooldownVersion {
 	}
 	return RefreshCooldownVersion{
 		CredentialVersion: ObserveCredentialVersion(value),
-		ParentProviderID:  clonePointer(value.ParentProviderID), QuotaDimension: value.QuotaDimension,
-		Until: clonePointer(value.TempUnschedulableUntil), Reason: value.TempUnschedulableReason,
+		Until:             clonePointer(value.TempUnschedulableUntil), Reason: value.TempUnschedulableReason,
 	}
 }

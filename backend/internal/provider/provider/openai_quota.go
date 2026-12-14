@@ -22,8 +22,7 @@ import (
 // Agent Identity authentication returns both the assertion and the task that
 // signed it, allowing the upstream quota client to recover that same task
 // through the shared coordinator. Unpersisted records use this factory's
-// fallback mutex, and response redaction can resolve the credential owner
-// through TaskOptions.Read. The provider quota service owns snapshot
+// fallback mutex, and response redaction reads the selected record. The provider quota service owns snapshot
 // persistence and recovery decisions after the client reports its
 // observations.
 
@@ -113,7 +112,7 @@ func (f *OpenAIQuotaFactory) Client(ctx context.Context, value *provider.Record,
 		return f.ensureTask(ctx, value, taskID)
 	}
 	options.Redact = func(ctx context.Context, body []byte) []byte {
-		return RedactAgentIdentityBody(ctx, f.TaskOptions.Read, value, body)
+		return RedactAgentIdentityBody(value, body)
 	}
 	// Bound logged upstream details to a 240-byte prefix after the quota client's
 	// redaction callback, retaining the status and provider identity for

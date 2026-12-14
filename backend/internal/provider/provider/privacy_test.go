@@ -42,29 +42,6 @@ type privacyProviderWriter struct {
 	writes atomic.Int32 // attempted privacy write count
 }
 
-// TestEnsureOpenAIPrivacySkipsShadow supplies a shadow with an access token so
-// eligibility reaches the shadow rule. The privacy client factory must remain
-// unused and Ensure must return an empty mode.
-func TestEnsureOpenAIPrivacySkipsShadow(t *testing.T) {
-	pid := int64(100)
-	shadow := &providercore.Record{
-		ID:               200,
-		Platform:         capability.PlatformOpenAI,
-		Type:             capability.ProviderTypeOAuth,
-		ParentProviderID: &pid,
-
-		Credentials: map[string]any{"access_token": "shadow-passthrough-token"},
-	}
-	privacyCalled := false
-	svc := providercore.NewPrivacyService(nil, nil, PrivacyOptions(func(proxyURL string) (*req.Client, error) {
-		privacyCalled = true
-		return nil, errors.New("should not reach factory for shadow provider")
-	}, openai.PrivacyEndpoints{}))
-	got := svc.EnsureOpenAIPrivacy(context.Background(), shadow)
-	require.Equal(t, "", got)
-	require.False(t, privacyCalled, "privacyClientFactory 不应被影子提供商触发")
-}
-
 // TestAdminService_EnsureOpenAIPrivacy_RetriesNonSuccessModes starts with
 // failed or Cloudflare-blocked privacy state. Ensure must attempt the factory
 // once and return failed state when that factory reports an error.

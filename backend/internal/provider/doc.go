@@ -20,8 +20,7 @@
 //     queries, and administration.
 //   - archive*.go, codex_import*.go, crs_*.go: import/export, credential
 //     matching, and CRS synchronization.
-//   - shadow.go, duplicate.go: shared shadow credentials and provider
-//     duplication.
+//   - duplicate.go: provider duplication.
 //   - credential*.go, token*.go: credential identity, sanitization, cache
 //     invalidation, and refresh policy.
 //   - refresh*.go, background*.go, managed*.go: refresh coordination,

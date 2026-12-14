@@ -1073,9 +1073,7 @@ var (
 		{Name: "session_window_start", Type: field.TypeTime, Nullable: true, SchemaType: map[string]string{"postgres": "timestamptz"}},
 		{Name: "session_window_end", Type: field.TypeTime, Nullable: true, SchemaType: map[string]string{"postgres": "timestamptz"}},
 		{Name: "session_window_status", Type: field.TypeString, Nullable: true, Size: 20},
-		{Name: "quota_dimension", Type: field.TypeEnum, Enums: []string{"global", "spark"}, Default: "global"},
 		{Name: "proxy_id", Type: field.TypeInt64, Nullable: true},
-		{Name: "parent_provider_id", Type: field.TypeInt64, Nullable: true},
 	}
 	// ProvidersTable holds the schema information for the "providers" table.
 	ProvidersTable = &schema.Table{
@@ -1085,15 +1083,9 @@ var (
 		ForeignKeys: []*schema.ForeignKey{
 			{
 				Symbol:     "providers_proxies_proxy",
-				Columns:    []*schema.Column{ProvidersColumns[30]},
+				Columns:    []*schema.Column{ProvidersColumns[29]},
 				RefColumns: []*schema.Column{ProxiesColumns[0]},
 				OnDelete:   schema.SetNull,
-			},
-			{
-				Symbol:     "providers_providers_children",
-				Columns:    []*schema.Column{ProvidersColumns[31]},
-				RefColumns: []*schema.Column{ProvidersColumns[0]},
-				OnDelete:   schema.Restrict,
 			},
 		},
 		Indexes: []*schema.Index{
@@ -1115,7 +1107,7 @@ var (
 			{
 				Name:    "provider_proxy_id",
 				Unique:  false,
-				Columns: []*schema.Column{ProvidersColumns[30]},
+				Columns: []*schema.Column{ProvidersColumns[29]},
 			},
 			{
 				Name:    "provider_priority",
@@ -1161,11 +1153,6 @@ var (
 				Name:    "provider_deleted_at",
 				Unique:  false,
 				Columns: []*schema.Column{ProvidersColumns[3]},
-			},
-			{
-				Name:    "provider_parent_provider_id",
-				Unique:  false,
-				Columns: []*schema.Column{ProvidersColumns[31]},
 			},
 		},
 	}
@@ -2346,7 +2333,6 @@ func init() {
 		Table: "promo_code_usages",
 	}
 	ProvidersTable.ForeignKeys[0].RefTable = ProxiesTable
-	ProvidersTable.ForeignKeys[1].RefTable = ProvidersTable
 	ProvidersTable.Annotation = &entsql.Annotation{
 		Table: "providers",
 	}

@@ -289,39 +289,6 @@ func TestBuildSchedulerMetadataProvider_KeepsModelRateLimits(t *testing.T) {
 	require.Nil(t, got.Extra["unused_large_field"])
 }
 
-// TestBuildSchedulerMetadataProvider_KeepsSparkShadowRoutingIdentity supplies
-// shadow-parent identity, quota dimension and ordinary/compact model
-// mappings. It checks retained routing associations while filtering the
-// fixture access token.
-func TestBuildSchedulerMetadataProvider_KeepsSparkShadowRoutingIdentity(t *testing.T) {
-	parentID := int64(100)
-	provider := providercore.Record{
-		ID:               200,
-		Platform:         capability.PlatformOpenAI,
-		Type:             capability.ProviderTypeOAuth,
-		ParentProviderID: &parentID,
-		QuotaDimension:   providercore.QuotaDimensionSpark,
-		Credentials: map[string]any{
-			"model_mapping": map[string]any{
-				"gpt-5.3-codex-spark": "gpt-5.3-codex-spark",
-			},
-			"compact_model_mapping": map[string]any{
-				"gpt-5.4": "gpt-5.4-openai-compact",
-			},
-			"access_token": "drop-me",
-		},
-	}
-
-	got := buildSchedulerMetadataProvider(provider)
-
-	require.NotNil(t, got.ParentProviderID)
-	require.Equal(t, parentID, *got.ParentProviderID)
-	require.Equal(t, providercore.QuotaDimensionSpark, got.QuotaDimension)
-	require.Equal(t, map[string]any{"gpt-5.3-codex-spark": "gpt-5.3-codex-spark"}, got.Credentials["model_mapping"])
-	require.Equal(t, map[string]any{"gpt-5.4": "gpt-5.4-openai-compact"}, got.Credentials["compact_model_mapping"])
-	require.Nil(t, got.Credentials["access_token"])
-}
-
 // TestBuildSchedulerMetadataProvider_KeepsExplicitModelScopeForPassthrough
 // enables each passthrough flag with a restrictive model map and whitelist.
 // It checks the unsupported model remains rejected after filtered metadata is

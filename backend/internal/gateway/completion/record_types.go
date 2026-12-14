@@ -166,10 +166,7 @@ type ProviderSnapshot struct {
 	// ResetForbiddenCounterOnSuccess clears accumulated forbidden evidence after
 	// a result is accepted, independently of the model's pricing policy.
 	ResetForbiddenCounterOnSuccess bool
-	// CredentialProviderID names a shadow's credential parent. The parent's OAuth
-	// credentials determine how to interpret a default tier echoed by the upstream.
-	CredentialProviderID *int64
-	Notification         *billing.QuotaNotifyProvider // captured quota notification settings
+	Notification                   *billing.QuotaNotifyProvider // captured quota notification settings
 }
 
 // KeySnapshot captures funding bindings and actor identity separately from the payer.
@@ -315,16 +312,8 @@ type RateReader interface {
 	Resolve(context.Context, int64, int64, float64) float64
 }
 
-// ProviderReader resolves the credential owner used by OpenAI billing policy.
-type ProviderReader interface {
-	// CredentialProvider returns the selected provider or its credential parent for
-	// OpenAI tier resolution. A nil result uses ordinary tier comparison. Lookup
-	// errors stop RecordOpenAI before cost calculation and settlement.
-	CredentialProvider(context.Context, ProviderSnapshot) (*ProviderSnapshot, error)
-}
 type (
-	// HealthObserver clears recorded OpenAI forbidden-response evidence on observed
-	// usage from an eligible executing provider before later completion validation.
+	// HealthObserver clears forbidden-response evidence for an eligible provider.
 	HealthObserver interface {
 		// ResetOpenAI403Counter clears the provider's accumulated forbidden
 		// counter. RecordOpenAI calls it when a result exists and the captured
@@ -429,9 +418,6 @@ type Dependencies struct {
 	// Rates resolves a balance-funded user override; nil retains the group's base
 	// rate, and captured subscription plans select their applicable rates separately.
 	Rates RateReader // balance user-group multiplier reader
-	// Providers resolves a credential parent for OpenAI tier eligibility; nil uses
-	// the captured executing provider, while reader errors stop completion before settlement.
-	Providers ProviderReader // OpenAI credential owner reader
 	// Health resets forbidden evidence for OpenAI/Kimi, Zhipu, and DeepSeek
 	// usage when configured; nil skips the reset, and validation or later
 	// pricing errors can still follow it.
@@ -473,7 +459,6 @@ type Recorder struct {
 	store             Store                         // financial transaction store
 	subscriptions     SubscriptionReader            // automatic subscription reader
 	rates             RateReader                    // balance multiplier reader
-	providers         ProviderReader                // OpenAI credential owner reader
 	health            HealthObserver                // provider forbidden-counter reset
 	models            ModelCandidates               // OpenAI billing identity selector
 	logs              LogWriter                     // analysis row persistence writer
@@ -510,7 +495,6 @@ func NewRecorder(d Dependencies, o RecorderOptions) *Recorder {
 		store:             d.Funds,
 		subscriptions:     d.Subscriptions,
 		rates:             d.Rates,
-		providers:         d.Providers,
 		health:            d.Health,
 		models:            d.Models,
 		logs:              d.Logs,

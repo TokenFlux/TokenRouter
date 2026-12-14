@@ -165,45 +165,18 @@ func (s *compatiblePicker) isProviderTransportCompatible(provider *gatewayprovid
 	return s.service.isOpenAIProviderTransportCompatible(provider, requiredTransport)
 }
 
-// lookupShadowParentProvider returns a successfully read snapshot parent or
-// uses the repository result. Missing services or repositories return nil;
-// repository errors are discarded while their record value passes to
-// parent-health checks.
-func (s *compatiblePicker) lookupShadowParentProvider(ctx context.Context, id int64) *gatewayprovider.ExecutionProvider {
-	if s == nil || s.service == nil {
-		return nil
-	}
-	if s.service.schedulerSnapshot != nil {
-		// Missing or failed parent snapshots need a repository check before shadow
-		// health can be decided; a cache miss alone cannot establish parent unavailability.
-		if provider, err := readSnapshotProvider(ctx, s.service.schedulerSnapshot, id); err == nil && provider != nil {
-			return provider
-		}
-	}
-	if s.service.providerRepo == nil {
-		return nil
-	}
-	// Parent health evaluates the repository's record result even when that read
-	// reports an error. A nil result rejects the shadow through the shared gate.
-	provider, _ := s.service.providerRepo.GetByID(ctx, id)
-	return provider
-}
-
 // isProviderRequestCompatibleReason returns the first compatible request
 // rejection with its boolean result. A bound service supplies candidate policy
-// and shadow-parent protocol checks; the target then faces request privacy,
+// checks. The target then faces request privacy,
 // runtime, proxy, and quota eligibility.
 //
-// Parent health, compatible model support, applicable final upstream group
+// Compatible model support, applicable final upstream group
 // restrictions, and endpoint/image capabilities complete the check. The
 // provider-layer model comes from RoutingModel when present, keeping the client
 // name available for error reporting. A successful result returns true and an
 // empty reason, so ranking can operate on the candidates that passed these
 // gates.
 func (s *compatiblePicker) isProviderRequestCompatibleReason(ctx context.Context, provider *gatewayprovider.ExecutionProvider, req schedulercore.PlatformSelectionInput) (bool, string) {
-	if s != nil && s.service != nil && !s.service.shadowProtocolsAllowed(ctx, provider) {
-		return false, "parent_protocol_unavailable"
-	}
 	if !gatewayprovider.ExecutionModelPolicy(provider).AllowsProtocol(ctx, "") {
 		return false, "protocol_unavailable"
 	}
@@ -231,11 +204,6 @@ func (s *compatiblePicker) isProviderRequestCompatibleReason(ctx context.Context
 		return false, reason
 	}
 
-	if !providercore.ParentHealthyForShadow(gatewayprovider.ExecutionRecord(provider), func(id int64) *providercore.Record {
-		return gatewayprovider.ExecutionRecord(s.lookupShadowParentProvider(ctx, id))
-	}) {
-		return false, "shadow_parent_unhealthy"
-	}
 	if !gatewayprovider.ExecutionModelPolicy(provider).SupportsCompatibleRouting(ctx, requestRoutingModel(req)) {
 		return false, "model_not_supported"
 	}

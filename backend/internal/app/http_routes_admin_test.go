@@ -144,11 +144,9 @@ func TestAdminImageStorageRoutesAreRemoved(t *testing.T) {
 	}
 }
 
-// TestAdminUpstreamBillingProbeRoutesAreRemoved registers provider
-// administration with its current handlers. It checks five retired
-// multiplier-probe patterns are absent and their concrete request paths return
-// ordinary NotFound responses.
-func TestAdminUpstreamBillingProbeRoutesAreRemoved(t *testing.T) {
+// TestRetiredProviderRoutesReturnNotFound checks the actual administrative routes.
+func TestRetiredProviderRoutesReturnNotFound(t *testing.T) {
+	require.NotContains(t, providerhttp.ManagementOperations, "providers.shadow.create")
 	router := gin.New()
 	admin := router.Group("/api/v1/admin")
 	h := &routeTestHandlers{Admin: &routeTestAdminHandlers{
@@ -169,6 +167,7 @@ func TestAdminUpstreamBillingProbeRoutesAreRemoved(t *testing.T) {
 		routePath   string // retired registration pattern
 		requestPath string // concrete request path
 	}{
+		{method: http.MethodPost, routePath: "/api/v1/admin/providers/:id/shadow", requestPath: "/api/v1/admin/providers/42/shadow"},
 		{method: http.MethodGet, routePath: "/api/v1/admin/providers/upstream-billing-probe/settings", requestPath: "/api/v1/admin/providers/upstream-billing-probe/settings"},
 		{method: http.MethodPut, routePath: "/api/v1/admin/providers/upstream-billing-probe/settings", requestPath: "/api/v1/admin/providers/upstream-billing-probe/settings"},
 		{method: http.MethodPost, routePath: "/api/v1/admin/providers/upstream-billing-probe/batch", requestPath: "/api/v1/admin/providers/upstream-billing-probe/batch"},

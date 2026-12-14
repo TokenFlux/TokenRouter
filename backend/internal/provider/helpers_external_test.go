@@ -24,22 +24,15 @@ import (
 // exposes stored pointers for batch reads, so tests distinguish prospective
 // edits from changes to retained records or recorded patch history.
 
-// sparkShadowValidatingGroupRepoStub supplies existence results for selected
-// routing group identifiers.
-type sparkShadowValidatingGroupRepoStub struct {
-	routing.GroupRepository                // unused routing repository methods
-	existing                map[int64]bool // configured group existence values
-}
-
-// shadowGroupsFixture converts routing groups into provider administration
+// editorGroupsFixture converts routing groups into provider administration
 // group references.
-type shadowGroupsFixture struct {
+type editorGroupsFixture struct {
 	routing.GroupRepository // underlying routing fixture reads
 }
 
-// sparkShadowRepoStub retains shadow records, membership selections, and
+// editorRepoStub retains provider records, membership selections, and
 // generated fixture identifiers.
-type sparkShadowRepoStub struct {
+type editorRepoStub struct {
 	providercore.AdminStore // unused administrative store methods
 	// providers and providersByID share each stored clone address. Create and
 	// Update write both indexes, while Delete removes both; nextID supplies
@@ -102,62 +95,52 @@ func newProviderEditorForTest(repo providercore.AdminStore, groupPorts ...provid
 	}
 	quota, _ := repo.(providercore.ProviderQuotaResetter)
 	duplicates, _ := repo.(providercore.DuplicateStore)
-	return providercore.NewAdmin(repo, providercore.AdminOptions{Duplicates: duplicates, Groups: groups, Quotas: quota, ShadowModels: provideradapter.DefaultSparkShadowModels, Creation: providercore.CreationOptions{Now: time.Now, LoadLocation: time.LoadLocation, NewSeed: uuid.NewString}, Credentials: provideradapter.CreateCredentialHooks(nil, nil)})
-}
-
-// ExistsByIDs returns each requested fixture group's configured existence value
-// in a new map.
-func (s *sparkShadowValidatingGroupRepoStub) ExistsByIDs(_ context.Context, ids []int64) (map[int64]bool, error) {
-	out := make(map[int64]bool, len(ids))
-	for _, id := range ids {
-		out[id] = s.existing[id]
-	}
-	return out, nil
+	return providercore.NewAdmin(repo, providercore.AdminOptions{Duplicates: duplicates, Groups: groups, Quotas: quota, Creation: providercore.CreationOptions{Now: time.Now, LoadLocation: time.LoadLocation, NewSeed: uuid.NewString}, Credentials: provideradapter.CreateCredentialHooks(nil, nil)})
 }
 
 // GetGroup converts the underlying routing lookup into a provider group
 // reference. A nil routing record remains nil, and the lookup error is returned
 // alongside the converted result.
-func (g shadowGroupsFixture) GetGroup(ctx context.Context, id int64) (*providercore.GroupReference, error) {
+func (g editorGroupsFixture) GetGroup(ctx context.Context, id int64) (*providercore.GroupReference, error) {
 	v, err := g.GetByID(ctx, id)
-	return shadowGroupReferenceFixture(v), err
+	return editorGroupReferenceFixture(v), err
 }
 
 // ActiveGroups converts every active routing fixture group and ignores the
 // platform argument. A nil slice stays nil, and the underlying error accompanies
 // any available converted records.
-func (g shadowGroupsFixture) ActiveGroups(ctx context.Context, platform string) ([]providercore.GroupReference, error) {
+func (g editorGroupsFixture) ActiveGroups(ctx context.Context, platform string) ([]providercore.GroupReference, error) {
 	rows, err := g.ListActive(ctx)
 	if rows == nil {
 		return nil, err
 	}
 	out := make([]providercore.GroupReference, len(rows))
 	for i := range rows {
-		out[i] = *shadowGroupReferenceFixture(&rows[i])
+		out[i] = *editorGroupReferenceFixture(&rows[i])
 	}
 	return out, err
 }
 
 // ValidateGroups delegates membership validation to routing using the embedded
 // fixture repository.
-func (g shadowGroupsFixture) ValidateGroups(ctx context.Context, ids []int64) error {
+func (g editorGroupsFixture) ValidateGroups(ctx context.Context, ids []int64) error {
 	return routing.ValidateGroupIDs(ctx, g.GroupRepository, ids)
 }
 
-// shadowGroupReferenceFixture converts routing identity and OAuth policy to a
+// editorGroupReferenceFixture converts routing identity and OAuth policy to a
 // provider reference. Nil input returns nil; available input produces a new
 // reference with the fields used by management.
-func shadowGroupReferenceFixture(v *routing.Group) *providercore.GroupReference {
+func editorGroupReferenceFixture(v *routing.Group) *providercore.GroupReference {
 	if v == nil {
 		return nil
 	}
 	return &providercore.GroupReference{ID: v.ID, Name: v.Name, RequireOAuthOnly: v.RequireOAuthOnly}
 }
 
-// newSparkShadowRepoStub creates empty shadow record indexes and membership
+// newEditorRepoStub creates empty provider record indexes and membership
 // storage for tests.
-func newSparkShadowRepoStub() *sparkShadowRepoStub {
-	return &sparkShadowRepoStub{
+func newEditorRepoStub() *editorRepoStub {
+	return &editorRepoStub{
 		nextID:        0,
 		providers:     make(map[int64]*providercore.Record),
 		groupsOf:      make(map[int64][]int64),
@@ -168,12 +151,12 @@ func newSparkShadowRepoStub() *sparkShadowRepoStub {
 // Create assigns the next fixture ID and stores one supported-container clone
 // in both indexes. The assigned ID changes the supplied record, while stored
 // JSON containers are isolated by CloneRecord.
-func (s *sparkShadowRepoStub) Create(_ context.Context, provider *providercore.Record) error {
+func (s *editorRepoStub) Create(_ context.Context, provider *providercore.Record) error {
 	s.nextID++
 	provider.ID = s.nextID
 	cp := *providercore.CloneRecord(provider)
 	// Both lookup paths point at this one saved clone. Update and Delete keep
-	// the indexes aligned so shadow tests observe the same provider through
+	// the indexes aligned so editing tests observe the same provider through
 	// either read path.
 	s.providers[provider.ID] = &cp
 	s.providersByID[provider.ID] = &cp
@@ -183,7 +166,7 @@ func (s *sparkShadowRepoStub) Create(_ context.Context, provider *providercore.R
 // GetByID reads a supported-container record clone for an existing fixture ID.
 // Missing IDs return ErrProviderNotFound, and callers can mutate copied JSON
 // containers without changing the retained fixture record.
-func (s *sparkShadowRepoStub) GetByID(_ context.Context, id int64) (*providercore.Record, error) {
+func (s *editorRepoStub) GetByID(_ context.Context, id int64) (*providercore.Record, error) {
 	acc, ok := s.providers[id]
 	if !ok {
 		return nil, providercore.ErrProviderNotFound
@@ -191,24 +174,10 @@ func (s *sparkShadowRepoStub) GetByID(_ context.Context, id int64) (*providercor
 	return providercore.CloneRecord(acc), nil
 }
 
-// ListShadowsByParent returns cloned Spark children of the selected parent. The
-// parent link and Spark quota dimension must both match; an empty match leaves
-// the returned slice nil.
-func (s *sparkShadowRepoStub) ListShadowsByParent(_ context.Context, parentID int64) ([]*providercore.Record, error) {
-	var result []*providercore.Record
-	for _, acc := range s.providers {
-		if acc.ParentProviderID != nil && *acc.ParentProviderID == parentID && acc.QuotaDimension == providercore.QuotaDimensionSpark {
-			cp := *providercore.CloneRecord(acc)
-			result = append(result, &cp)
-		}
-	}
-	return result, nil
-}
-
 // BindGroups appends the submitted memberships to this fixture's retained
 // selection. It does not model replacement, so tests using it inspect added
 // bindings rather than production removal behavior.
-func (s *sparkShadowRepoStub) BindGroups(_ context.Context, providerID int64, groupIDs []int64) error {
+func (s *editorRepoStub) BindGroups(_ context.Context, providerID int64, groupIDs []int64) error {
 	s.groupsOf[providerID] = append(s.groupsOf[providerID], groupIDs...)
 	return nil
 }
@@ -216,7 +185,7 @@ func (s *sparkShadowRepoStub) BindGroups(_ context.Context, providerID int64, gr
 // ListSchedulableByGroupID reads records associated with the fixture group and
 // performs no runtime eligibility filtering. Returned records are value copies
 // with their referenced fields still shared with fixture storage.
-func (s *sparkShadowRepoStub) ListSchedulableByGroupID(_ context.Context, groupID int64) ([]providercore.Record, error) {
+func (s *editorRepoStub) ListSchedulableByGroupID(_ context.Context, groupID int64) ([]providercore.Record, error) {
 	var result []providercore.Record
 	for accID, groups := range s.groupsOf {
 		if slices.Contains(groups, groupID) {
@@ -230,7 +199,7 @@ func (s *sparkShadowRepoStub) ListSchedulableByGroupID(_ context.Context, groupI
 
 // ExistsByID reports whether the fixture's primary record index contains the
 // provider.
-func (s *sparkShadowRepoStub) ExistsByID(_ context.Context, id int64) (bool, error) {
+func (s *editorRepoStub) ExistsByID(_ context.Context, id int64) (bool, error) {
 	_, ok := s.providers[id]
 	return ok, nil
 }
@@ -238,22 +207,22 @@ func (s *sparkShadowRepoStub) ExistsByID(_ context.Context, id int64) (bool, err
 // Update replaces both fixture indexes with a supported-container clone of an
 // existing provider. Missing records return ErrProviderNotFound, and the two
 // indexes share the same saved clone address.
-func (s *sparkShadowRepoStub) Update(_ context.Context, provider *providercore.Record) error {
+func (s *editorRepoStub) Update(_ context.Context, provider *providercore.Record) error {
 	if _, ok := s.providers[provider.ID]; !ok {
 		return providercore.ErrProviderNotFound
 	}
 	cp := *providercore.CloneRecord(provider)
 	// Both lookup paths point at this one saved clone. Update and Delete keep
-	// the indexes aligned so shadow tests observe the same provider through
+	// the indexes aligned so editing tests observe the same provider through
 	// either read path.
 	s.providers[provider.ID] = &cp
 	s.providersByID[provider.ID] = &cp
 	return nil
 }
 
-// Delete removes the provider identifier from both retained shadow fixture
+// Delete removes the provider identifier from both retained provider fixture
 // indexes.
-func (s *sparkShadowRepoStub) Delete(_ context.Context, id int64) error {
+func (s *editorRepoStub) Delete(_ context.Context, id int64) error {
 	// Remove both indexes together in this fixture path so a batch lookup cannot
 	// return a provider that a direct lookup already regards as deleted.
 	delete(s.providers, id)
@@ -263,26 +232,26 @@ func (s *sparkShadowRepoStub) Delete(_ context.Context, id int64) error {
 
 // BatchUpdateLastUsed accepts test activity writes without changing retained
 // fixture records.
-func (s *sparkShadowRepoStub) BatchUpdateLastUsed(_ context.Context, _ map[int64]time.Time) error {
+func (s *editorRepoStub) BatchUpdateLastUsed(_ context.Context, _ map[int64]time.Time) error {
 	return nil
 }
 
-// ListByGroup returns no provider records for this shadow fixture's unused list
+// ListByGroup returns no provider records for this provider fixture's unused list
 // path.
-func (s *sparkShadowRepoStub) ListByGroup(_ context.Context, _ int64) ([]providercore.Record, error) {
+func (s *editorRepoStub) ListByGroup(_ context.Context, _ int64) ([]providercore.Record, error) {
 	return nil, nil
 }
 
 // ListWithFilters supplies no page or pagination result for this fixture's
 // unused list path.
-func (s *sparkShadowRepoStub) ListWithFilters(_ context.Context, _ pagination.PaginationParams, _, _, _, _ string, _ int64, _ string) ([]providercore.Record, *pagination.PaginationResult, error) {
+func (s *editorRepoStub) ListWithFilters(_ context.Context, _ pagination.PaginationParams, _, _, _, _ string, _ int64, _ string) ([]providercore.Record, *pagination.PaginationResult, error) {
 	return nil, nil, nil
 }
 
 // GetByIDs returns clones for existing fixture identifiers in the supplied
 // request order. Missing IDs are skipped, and repeated IDs produce repeated
 // copied records for batch tests.
-func (s *sparkShadowRepoStub) GetByIDs(_ context.Context, ids []int64) ([]*providercore.Record, error) {
+func (s *editorRepoStub) GetByIDs(_ context.Context, ids []int64) ([]*providercore.Record, error) {
 	var out []*providercore.Record
 	for _, id := range ids {
 		if value, ok := s.providersByID[id]; ok {
@@ -293,15 +262,13 @@ func (s *sparkShadowRepoStub) GetByIDs(_ context.Context, ids []int64) ([]*provi
 }
 
 // BulkUpdate reports zero affected rows and leaves fixture records unchanged.
-// Administrative proxy propagation still uses individual writes, allowing tests
-// to observe that separate shadow synchronization path.
-func (*sparkShadowRepoStub) BulkUpdate(context.Context, []int64, providercore.ProviderBulkUpdate) (int64, error) {
+func (*editorRepoStub) BulkUpdate(context.Context, []int64, providercore.ProviderBulkUpdate) (int64, error) {
 	return 0, nil
 }
 
 // ResetQuotaUsedAndClearRateLimitCooldown accepts the quota reset used by
-// parent eligibility tests.
-func (*sparkShadowRepoStub) ResetQuotaUsedAndClearRateLimitCooldown(context.Context, int64) error {
+// administrative tests.
+func (*editorRepoStub) ResetQuotaUsedAndClearRateLimitCooldown(context.Context, int64) error {
 	return nil
 }
 

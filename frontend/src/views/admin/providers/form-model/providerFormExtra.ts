@@ -575,11 +575,7 @@ export function applyProviderExtraPatch(
     }
   }
 
-  if (
-    provider.platform === 'openai' &&
-    provider.type === 'oauth' &&
-    provider.parent_provider_id == null
-  ) {
+  if (provider.platform === 'openai' && provider.type === 'oauth') {
     const currentCredentials =
       (updatePayload.credentials as Record<string, unknown>) ||
       (provider.credentials as Record<string, unknown>) ||

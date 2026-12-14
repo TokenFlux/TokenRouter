@@ -150,8 +150,7 @@ func (OpenAICodexPATCreateInput) String() string { return "OpenAI PAT provider c
 // tracking begins; the authorization service later enforces exact OpenAI OAuth
 // type.
 //
-// Credential shadows are rejected before exchange, because their parent owns
-// writable credentials. Accepted exchange and the following update share
+// Accepted exchange and the following update share
 // authorization activity tracking, with PAT cleanup applied after inherited
 // fields are merged. This update supplies no expected credential version or
 // refresh lease; callers coordinate independent credential writers or use the
@@ -170,12 +169,6 @@ func (s *OpenAIProviderImport) RefreshProvider(ctx context.Context, providerID i
 
 	if !provider.IsOAuth() {
 		return nil, &OpenAIProviderInputError{Message: "Cannot refresh non-OAuth provider credentials"}
-	}
-
-	// Spark shadows use parent credentials, so refresh requests must target the parent.
-	// Reject the shadow before the upstream exchange would cause a write that its credential guard rejects.
-	if provider.IsCredentialShadow() {
-		return nil, &OpenAIProviderInputError{Message: "Cannot refresh spark shadow provider; its credentials are managed by the parent provider"}
 	}
 
 	ctx, finish, activityErr := s.Authorization.activity.begin(ctx, ErrProbeStopped)

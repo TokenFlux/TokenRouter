@@ -230,16 +230,6 @@ type PlatformSelectionPorts struct {
 	SetSticky func(context.Context, *int64, string, int64, time.Duration) error
 	// group privacy eligibility check
 	PrivacyAllowed func(context.Context, *int64, *FlowProvider) bool
-	// shadow protocol qualification check
-	ShadowAllowed func(context.Context, *FlowProvider) bool
-	// shadow parent health check
-	ParentHealthy func(*FlowProvider, func(int64) *FlowProvider) bool
-	// cached parent record lookup
-	ParentLookup func(context.Context) func(int64) *FlowProvider
-	// ReadProviderDB is optional in basic load selection; absent or failed reads
-	// can leave nil parent records for ParentHealthy to reject.
-	// current parent database reader
-	ReadProviderDB func(context.Context, int64) (*FlowProvider, error)
 	// NeedsGroupCheck returns true only with a usable group ID, permitting basic
 	// selection to dereference it for GroupModelRestricted.
 	NeedsGroupCheck func(context.Context, *int64) bool // upstream group gate required

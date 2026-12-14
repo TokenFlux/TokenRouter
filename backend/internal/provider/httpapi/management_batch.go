@@ -16,7 +16,7 @@ import (
 // ManagementBatch.
 
 // BatchDelete normalizes the supplied IDs into positive unique numeric order
-// before deletion. The batch use case coordinates selected parent trees and
+// before deletion. The batch use case deletes selected providers and
 // reports partial failures through successful HTTP batch results.
 // POST /api/v1/admin/providers/batch-delete
 func (h *ManagementHandler) BatchDelete(c *gin.Context) {

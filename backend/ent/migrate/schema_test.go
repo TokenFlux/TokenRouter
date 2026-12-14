@@ -52,20 +52,6 @@ func TestPaymentOrdersOutTradeNoPartialUniqueIndex(t *testing.T) {
 	require.Equal(t, (&entsql.IndexAnnotation{Where: "out_trade_no <> ''"}).Where, idx.Annotation.Where)
 }
 
-// TestProvidersParentProviderForeignKey inspects the generated parent-provider
-// relationship. It requires one nonunique child column, one referenced ID
-// column, and restrictive parent deletion, checking the foreign key independently
-// of partial shadow-index enforcement.
-func TestProvidersParentProviderForeignKey(t *testing.T) {
-	fk := findForeignKeyByColumn(t, ProvidersTable, "parent_provider_id")
-	require.Len(t, fk.Columns, 1)
-	require.Equal(t, "parent_provider_id", fk.Columns[0].Name)
-	require.False(t, fk.Columns[0].Unique, "active-shadow uniqueness is enforced by the partial uq_providers_spark_shadow_per_parent index")
-	require.Len(t, fk.RefColumns, 1)
-	require.Equal(t, "id", fk.RefColumns[0].Name)
-	require.Equal(t, entschema.Restrict, fk.OnDelete)
-}
-
 // findForeignKeyBySymbol returns the generated table foreign key with symbol.
 // A missing symbol stops the calling test through require.Failf. The returned
 // pointer belongs to the table's shared metadata.
@@ -95,23 +81,5 @@ func findIndexByName(t *testing.T, table *entschema.Table, name string) *entsche
 	}
 
 	require.Failf(t, "missing index", "table %s should include index %s", table.Name, name)
-	return nil
-}
-
-// findForeignKeyByColumn returns the first generated foreign key containing column.
-// It searches every column in each key and stops the calling test when none
-// matches. The result remains part of the table's shared metadata.
-func findForeignKeyByColumn(t *testing.T, table *entschema.Table, column string) *entschema.ForeignKey {
-	t.Helper()
-
-	for _, fk := range table.ForeignKeys {
-		for _, col := range fk.Columns {
-			if col.Name == column {
-				return fk
-			}
-		}
-	}
-
-	require.Failf(t, "missing foreign key", "table %s should include foreign key for column %s", table.Name, column)
 	return nil
 }

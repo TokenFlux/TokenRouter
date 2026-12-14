@@ -53,7 +53,7 @@ func (r *ProviderStore) Create(ctx context.Context, record *provider.Record) err
 // map before saving, including when a later database step fails.
 //
 // Optional scalar pointers select fields to set, while the schema supplies
-// defaults for omitted values and quota dimension is normalized. This helper
+// defaults for omitted values. This helper
 // uses the supplied client's transaction ownership and performs no group or
 // event write. The caller therefore coordinates associations and publication
 // around this mutable record result.
@@ -112,11 +112,6 @@ func CreateRecord(ctx context.Context, client *dbent.Client, record *provider.Re
 	}
 	if record.SessionWindowStatus != "" {
 		builder.SetSessionWindowStatus(record.SessionWindowStatus)
-	}
-
-	builder.SetQuotaDimension(dbprovider.QuotaDimension(record.QuotaDimensionOrDefault()))
-	if record.ParentProviderID != nil {
-		builder.SetParentProviderID(*record.ParentProviderID)
 	}
 
 	created, err := builder.Save(ctx)
@@ -557,8 +552,6 @@ func RecordFromEntity(m *dbent.Provider) *provider.Record {
 		SessionWindowStart:      m.SessionWindowStart,
 		SessionWindowEnd:        m.SessionWindowEnd,
 		SessionWindowStatus:     derefString(m.SessionWindowStatus),
-		ParentProviderID:        m.ParentProviderID,
-		QuotaDimension:          string(m.QuotaDimension),
 	}
 	record.PrepareQoderCatalog()
 	return record

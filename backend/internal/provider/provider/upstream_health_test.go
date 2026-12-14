@@ -1584,45 +1584,6 @@ func TestRateLimitService_HandleUpstreamError_OAuth401SetsTempUnschedulable(t *t
 	})
 }
 
-// TestRateLimitService_HandleUpstreamError_SparkShadow401RedirectsToParent
-// supplies a shadow that has no refresh token. Its parent must receive
-// temporary suspension and cached-token invalidation while no permanent shadow
-// error is written.
-func TestRateLimitService_HandleUpstreamError_SparkShadow401RedirectsToParent(t *testing.T) {
-	repo := &unauthorizedHealthStore{}
-	repo.providersByID = map[int64]*providercore.Record{}
-	invalidator := &unauthorizedTokenRecorder{}
-	service := newUnauthorizedObserver(repo, invalidator)
-
-	const parentID = int64(500)
-	mother := &providercore.Record{
-		ID:          parentID,
-		Platform:    capability.PlatformOpenAI,
-		Type:        capability.ProviderTypeOAuth,
-		Credentials: map[string]any{"refresh_token": "rt-mother"},
-	}
-	repo.providersByID[parentID] = mother
-
-	shadowParent := parentID
-	shadow := &providercore.Record{
-		ID:               501,
-		Platform:         capability.PlatformOpenAI,
-		Type:             capability.ProviderTypeOAuth,
-		ParentProviderID: &shadowParent,
-		QuotaDimension:   providercore.QuotaDimensionSpark,
-		// The shadow has no refresh_token of its own.
-	}
-
-	shouldDisable := service.ApplyUpstreamError(context.Background(), shadow, HealthObservation{Status: 401, Body: []byte("unauthorized")}).StopScheduling
-
-	require.True(t, shouldDisable)
-	require.Equal(t, 0, repo.setErrorCalls, "spark shadow must not be permanently disabled on a parent-token 401")
-	require.Equal(t, 1, repo.tempCalls)
-	require.Equal(t, parentID, repo.lastTempID, "temp-unschedulable must target the credential owner (parent)")
-	require.Len(t, invalidator.providers, 1)
-	require.Equal(t, parentID, invalidator.providers[0].ID, "token cache invalidation must target the parent")
-}
-
 // TestRateLimitService_HandleUpstreamError_OAuth401InvalidatorError injects
 // failure in cached-token invalidation for a refreshable OAuth record. Handling
 // must still suspend temporarily and leave credential persistence unused.
@@ -1920,9 +1881,7 @@ func newUnauthorizedObserver(repo *unauthorizedHealthStore, invalidator *unautho
 	return &UpstreamHealth{Core: providercore.NewHealthService(repo, nil, options)}
 }
 
-// GetByID returns a CloneRecord result for the requested credential owner.
-// Missing map entries return nil without an error, allowing the health core to
-// handle an absent parent record.
+// GetByID returns a copy of a stored provider or nil for a missing ID.
 func (s *unauthorizedHealthStore) GetByID(_ context.Context, id int64) (*providercore.Record, error) {
 	return providercore.CloneRecord(s.providersByID[id]), nil
 }

@@ -9,8 +9,7 @@ import (
 // openai_refresher.go adapts OpenAI authorization to background credential
 // refresh eligibility and update assembly.
 // Background refresh uses the same provider-ID cache identity as request-side
-// OpenAI token retrieval. Shadows retain credentials with their parent and are
-// excluded from adapter eligibility. PATs and records lacking a nonblank
+// OpenAI token retrieval. PATs and records lacking a nonblank
 // refresh token do not request expiry-based exchange.
 //
 // A missing or invalid expiry becomes a refresh signal only while the record
@@ -40,20 +39,16 @@ type OpenAITokenRefresher struct {
 
 // CacheKey returns the provider-ID OpenAI token identity also used for refresh
 // locking. Supply a nonnil record for the intended credential owner; this
-// method passes its ID through without resolving shadows or validating
+// method passes its ID through without validating
 // provider eligibility.
 func (r *OpenAITokenRefresher) CacheKey(provider *Record) string {
 	return OpenAITokenCacheKey(provider)
 }
 
-// CanRefresh reports OpenAI OAuth eligibility after rejecting credential
-// shadows. Supply a nonnil record; this classification does not inspect
+// CanRefresh reports OpenAI OAuth eligibility. This classification does not inspect
 // refresh-token presence or expiry, which NeedsRefresh evaluates separately
 // before a background exchange.
 func (r *OpenAITokenRefresher) CanRefresh(provider *Record) bool {
-	if provider.IsCredentialShadow() {
-		return false
-	}
 	return provider.Platform == PlatformOpenAI && provider.Type == ProviderTypeOAuth
 }
 
@@ -63,7 +58,7 @@ func (r *OpenAITokenRefresher) CanRefresh(provider *Record) bool {
 //
 // Missing or invalid expiry uses the record's current rate-limit state as the
 // refresh signal, so metadata gaps alone do not request an exchange. Platform
-// and shadow eligibility remain with CanRefresh, which the coordinator
+// eligibility remains with CanRefresh, which the coordinator
 // evaluates separately. The supplied record remains an observation throughout
 // this decision, and no exchange or state mutation occurs here.
 func (r *OpenAITokenRefresher) NeedsRefresh(provider *Record, refreshWindow time.Duration) bool {

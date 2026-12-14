@@ -246,3 +246,26 @@ func TestSchedulerCacheGroupLifecycleLeaseOwnerAndTTLIntegration(t *testing.T) {
 func NewSchedulerCache(rdb *redis.Client) *schedulerCache {
 	return &schedulerCache{NewSnapshotCache(rdb, codec.ProviderCodec{})}
 }
+
+// TestSchedulerIgnoresRetiredProviderSnapshots checks both bucket selection
+// and direct provider reads used when resuming an old affinity binding.
+func TestSchedulerIgnoresRetiredProviderSnapshots(t *testing.T) {
+	ctx := t.Context()
+	rdb := testRedis(t)
+	cache := NewSchedulerCache(rdb)
+	bucket := scheduler.SchedulerBucket{GroupID: 1701, Platform: capability.PlatformOpenAI, Mode: scheduler.SchedulerModeSingle}
+	const old = `{"ID":1702,"ParentProviderID":1703,"QuotaDimension":"spark","Status":"active","Schedulable":true}`
+	require.NoError(t, rdb.MSet(ctx,
+		"sched:v6:provider:1702", old, "sched:v6:meta:1702", old,
+		schedulerBucketKey("sched:v6:ready:", bucket), "1",
+		schedulerBucketKey("sched:v6:active:", bucket), "1",
+	).Err())
+	require.NoError(t, rdb.ZAdd(ctx, schedulerBucketKey("sched:v6:", bucket)+":v1", redis.Z{Member: "1702"}).Err())
+	providers, found, err := cache.GetSnapshot(ctx, bucket)
+	require.NoError(t, err)
+	require.False(t, found)
+	require.Empty(t, providers)
+	value, err := cache.GetProvider(ctx, 1702)
+	require.NoError(t, err)
+	require.Nil(t, value)
+}

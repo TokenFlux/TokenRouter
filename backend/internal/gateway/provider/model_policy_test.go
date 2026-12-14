@@ -794,11 +794,9 @@ func TestNormalizeOpenAIModelForUpstream(t *testing.T) {
 // platform and credential configurations with both thinking states. Support,
 // upstream, listing, and limit-key results agree for every listed model.
 func TestPreparedModelPolicyParity(t *testing.T) {
-	parent := int64(10)
 	records := []*providercore.Record{
 		{Platform: "openai", Type: "apikey", Credentials: map[string]any{"model_mapping": map[string]any{"draw-*": "gpt-image-2"}, "model_whitelist": []string{"gpt-image-2", "gpt-5.6-sol"}}},
 		{Platform: "openai", Type: "oauth"},
-		{Platform: "openai", Type: "oauth", ParentProviderID: &parent},
 		{Platform: "anthropic", Type: "oauth", Credentials: map[string]any{"model_mapping": map[string]any{"alias": "claude-sonnet-4-6"}}},
 		{Platform: "anthropic", Type: "service_account"},
 		{Platform: "anthropic", Type: "bedrock", Credentials: map[string]any{"aws_region": "us-west-2"}},

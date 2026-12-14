@@ -18,7 +18,7 @@ import (
 //
 // Session rejection delegates the window calculation to the shared Anthropic
 // helper, and Codex observations use the snapshot builder's raw/normalized
-// measurement patch. Shadow records skip direct Codex persistence; nonnil
+// measurement patch. Nonnil
 // snapshots can supply a timestamp even when measurements are absent. These
 // auxiliary window and Extra operations log failures independently, keeping
 // their observation outcome separate from the response already handled by the
@@ -54,12 +54,12 @@ func (s *HealthService) UpdateRejectedSessionWindow(ctx context.Context, value *
 }
 
 // PersistCodexObservation attempts the builder's Codex Extra patch for a
-// nonshadow record and stable snapshot. Missing inputs or health storage return
+// record and stable snapshot. Missing inputs or health storage return
 // early; configure SessionWindows for usable patches. Nonnil snapshots include
 // a chosen observation timestamp even when measurements are absent, and write
 // failures are logged.
 func (s *HealthService) PersistCodexObservation(ctx context.Context, value *Record, snapshot *openaiprotocol.OpenAICodexUsageSnapshot) {
-	if s == nil || s.providerRepo == nil || value == nil || value.IsShadow() || snapshot == nil {
+	if s == nil || s.providerRepo == nil || value == nil || snapshot == nil {
 		return
 	}
 	updates := BuildCodexUsageExtraUpdates(snapshot, s.options.Now())

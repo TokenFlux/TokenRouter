@@ -17,7 +17,6 @@ import (
 //
 // An existing task is reused unless the caller asks to replace that same
 // observed task ID; a different newly stored ID wins the second check.
-// Eligible credential shadows resolve to their parent before lock selection.
 // Registration produces a new ID, Persist stores and installs the updated
 // credentials, and connection invalidation follows a successful return.
 // Optional reread errors leave the captured record usable, and this local
@@ -31,7 +30,7 @@ const OpenAIAuthModeAgentIdentity = "agentIdentity"
 // OpenAITaskOptions supplies provider lookup, task registration, credential
 // persistence and connection invalidation callbacks.
 type OpenAITaskOptions struct {
-	// Read is required for credential shadows and optional for regular records.
+	// Read optionally rechecks the current task under the provider lock.
 	// Positive provider IDs are reread under their selected mutex when this callback exists.
 	Read func(context.Context, int64) (*Record, error)
 	// Register performs the upstream task exchange when no reusable task survives
@@ -42,7 +41,7 @@ type OpenAITaskOptions struct {
 	// Ensure copies from that record after success before invalidating its connections.
 	Persist func(context.Context, *Record, map[string]any) error
 	// Invalidate is optional and discards connections after successful persistence.
-	// It receives the resolved credential owner's ID, including for a shadow request.
+	// It receives the resolved credential owner's ID.
 	Invalidate func(int64)
 	// FallbackMutex is required whenever work reaches locking. Nonpositive IDs
 	// use it directly; positive IDs select a mutex published by the shared coordinator.
@@ -82,8 +81,7 @@ func openAITaskCopyCredentials(values map[string]any) map[string]any {
 
 // Ensure registers or replaces a task for an Agent Identity record and
 // persists its credentials before optional connection invalidation. Nil or
-// ineligible records return nil. A shadow already classified as Agent Identity
-// requires a valid parent resolved through Read.
+// ineligible records return nil.
 //
 // A nonempty task is reused when expectedTaskID is empty or differs from that
 // task. The stored task ID is trimmed; expectedTaskID is compared as supplied.
@@ -107,17 +105,7 @@ func (s *OpenAITaskCoordinator) Ensure(ctx context.Context, options OpenAITaskOp
 		return nil
 	}
 	credProvider := value
-	if value.IsCredentialShadow() {
-		resolved, err := ResolveCredentialRecord(ctx, options.Read, value)
-		if err != nil {
-			return err
-		}
-		credProvider = resolved
-	}
-	if credProvider == nil || !credProvider.IsOpenAIAgentIdentity() {
-		return errors.New("agent identity credentials are unavailable")
-	}
-	currentTaskID := strings.TrimSpace(credProvider.GetCredential("task_id"))
+	currentTaskID := strings.TrimSpace(value.GetCredential("task_id"))
 	if currentTaskID != "" && (expectedTaskID == "" || currentTaskID != expectedTaskID) {
 		return nil
 	}
@@ -142,16 +130,9 @@ func (s *OpenAITaskCoordinator) Ensure(ctx context.Context, options OpenAITaskOp
 	// persisted task wins replacement, while read failures retain the captured credentials.
 	if options.Read != nil && credProvider.ID > 0 {
 		if refreshed, refreshErr := options.Read(ctx, credProvider.ID); refreshErr == nil && refreshed != nil {
-			if refreshed.IsCredentialShadow() {
-				if resolved, resolveErr := ResolveCredentialRecord(ctx, options.Read, refreshed); resolveErr == nil && resolved != nil {
-					refreshed = resolved
-				}
-			}
 			if refreshed.IsOpenAIAgentIdentity() {
 				credProvider = refreshed
-				if !value.IsCredentialShadow() {
-					value.Credentials = openAITaskCopyCredentials(credProvider.Credentials)
-				}
+				value.Credentials = openAITaskCopyCredentials(credProvider.Credentials)
 			}
 		}
 	}
@@ -171,7 +152,7 @@ func (s *OpenAITaskCoordinator) Ensure(ctx context.Context, options OpenAITaskOp
 	if err := options.Persist(ctx, credProvider, credentials); err != nil {
 		return err
 	}
-	if !value.IsCredentialShadow() && value != credProvider {
+	if value != credProvider {
 		value.Credentials = openAITaskCopyCredentials(credProvider.Credentials)
 	}
 	if options.Invalidate != nil {

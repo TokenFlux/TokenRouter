@@ -364,7 +364,7 @@
               :groups="groups"
               data-tour="provider-form-groups"
             />
-            <div v-if="!isSparkShadow">
+            <div>
               <span class="input-label">{{ t('admin.providers.proxy') }}</span>
               <ProxySelector v-model="form.proxy_id" :proxies="proxies" />
             </div>
@@ -678,7 +678,6 @@
 
         <template #request>
           <ProviderProtocolSelector
-            v-if="!provider.parent_provider_id"
             v-model="upstreamProtocols"
             v-model:image-modes="imageModes"
             :platform="provider.platform"
@@ -838,7 +837,7 @@
                 :hint="t('admin.providers.openai.oauthPassthroughDesc')"
               />
               <SettingToggleRow
-                v-if="provider.type === 'oauth' && !isSparkShadow"
+                v-if="provider.type === 'oauth'"
                 id="edit-openai-flatten-namespaces"
                 v-model="openaiFlattenNamespacesEnabled"
                 :label="t('admin.providers.openai.flattenNamespaces')"
@@ -897,36 +896,34 @@
                   />
                 </SettingsSubpanel>
               </Collapse>
-              <template v-if="!isSparkShadow">
-                <SettingRow
-                  id="edit-codex-fingerprint-mode"
-                  label-for="edit-codex-fingerprint-mode-select"
-                  :label="t('admin.providers.openai.codexFingerprintMode')"
-                  :hint="t('admin.providers.openai.codexFingerprintModeDesc')"
-                  field
-                >
-                  <Select
-                    id="edit-codex-fingerprint-mode-select"
-                    v-model="codexFingerprintMode"
-                    data-testid="edit-codex-fingerprint-mode-select"
-                    :options="codexFingerprintModeOptions"
-                  />
-                </SettingRow>
-                <SettingRow
-                  id="edit-openai-plan-type"
-                  label-for="edit-openai-plan-type-select"
-                  :label="t('admin.providers.openai.planType')"
-                  :hint="t('admin.providers.openai.planTypeDesc')"
-                  field
-                >
-                  <Select
-                    id="edit-openai-plan-type-select"
-                    v-model="editPlanType"
-                    data-testid="openai-plan-type-select"
-                    :options="planTypeOptions"
-                  />
-                </SettingRow>
-              </template>
+              <SettingRow
+                id="edit-codex-fingerprint-mode"
+                label-for="edit-codex-fingerprint-mode-select"
+                :label="t('admin.providers.openai.codexFingerprintMode')"
+                :hint="t('admin.providers.openai.codexFingerprintModeDesc')"
+                field
+              >
+                <Select
+                  id="edit-codex-fingerprint-mode-select"
+                  v-model="codexFingerprintMode"
+                  data-testid="edit-codex-fingerprint-mode-select"
+                  :options="codexFingerprintModeOptions"
+                />
+              </SettingRow>
+              <SettingRow
+                id="edit-openai-plan-type"
+                label-for="edit-openai-plan-type-select"
+                :label="t('admin.providers.openai.planType')"
+                :hint="t('admin.providers.openai.planTypeDesc')"
+                field
+              >
+                <Select
+                  id="edit-openai-plan-type-select"
+                  v-model="editPlanType"
+                  data-testid="openai-plan-type-select"
+                  :options="planTypeOptions"
+                />
+              </SettingRow>
             </SettingsSection>
 
             <CodexImageToolModeSelector v-model="codexImageToolMode" />
@@ -1195,9 +1192,7 @@ import { firstModelMappingRowError, type QoderSite } from '@/composables/useMode
 // Opening the dialog or replacing its provider restores the server values. CN endpoint
 // watchers remain suppressed through the next Vue tick so stored custom addresses survive
 // hydration. Submission checks redacted-secret presence without manufacturing replacement
-// secrets, loads protocol defaults only for independent providers, and reports the updated
-// response before requesting closure. Shadow providers keep the restricted credential
-// update selected by their model editor.
+// secrets, loads protocol defaults and reports the updated response before requesting closure.
 
 // draft owns the persistent form refs used by the template and serializers. UI request
 // progress and loaded option lists stay in this component for its mounted lifetime.
@@ -1356,14 +1351,10 @@ const { t } = useI18n()
 // update results in this dialog.
 const appStore = useAppStore()
 
-// isSparkShadow reports whether forwarding credentials and proxy selection belong to a
-// parent provider, hiding independent proxy editing.
-const isSparkShadow = computed(() => props.provider?.parent_provider_id != null)
-
 // showClaudeCodeClientRestriction gates provider-level Claude Code surface
-// controls to non-shadow Anthropic providers and API Key providers with Anthropic Messages enabled.
+// controls to Anthropic providers and API Key providers with Anthropic Messages enabled.
 const showClaudeCodeClientRestriction = computed(() => {
-  if (!props.provider || props.provider.parent_provider_id) return false
+  if (!props.provider) return false
   const authMode = String(
     props.provider.credentials?.auth_mode ?? props.provider.credentials?.openai_auth_mode ?? '',
   )
@@ -2104,15 +2095,14 @@ const handleClose = () => {
 }
 
 // submitUpdateProvider submits a validated patch and reports the server response.
-// Independent providers load the protocol catalog before normalizing credentials; shadows
-// bypass that work because their parent owns forwarding configuration. Success publishes
+// Load the protocol catalog before normalizing credentials. Success publishes
 // the updated provider before requesting closure. API failures show an error and leave the
 // dialog open. The submitting flag covers catalog loading and persistence and is reset in
 // finally for either outcome.
 const submitUpdateProvider = async (providerID: number, updatePayload: ProviderEditPatch) => {
   submitting.value = true
   try {
-    if (props.provider && !props.provider.parent_provider_id) {
+    if (props.provider) {
       // Catalog defaults are resolved before credential normalization; awaiting them keeps
       // unknown selections from being replaced by an uninitialized option list.
       await loadProtocolCatalog()
@@ -2154,11 +2144,7 @@ const submitUpdateProvider = async (providerID: number, updatePayload: ProviderE
         updatePayload.extra = nextExtra
       }
     }
-    if (
-      props.provider?.platform === 'openai' &&
-      props.provider.type === 'apikey' &&
-      !props.provider.parent_provider_id
-    ) {
+    if (props.provider?.platform === 'openai' && props.provider.type === 'apikey') {
       updatePayload.credentials = { ...updatePayload.credentials, ...imageModes.value }
     }
     const updatedProvider = await adminAPI.providers.update(providerID, updatePayload)
@@ -2437,21 +2423,17 @@ const handleSubmit = async () => {
       updatePayload.credentials = newCredentials
     }
     if (supportsOAuthLikeModelRestriction.value) {
-      // Spark shadows begin with an empty credential patch so inherited parent secrets and
-      // unrelated authentication fields cannot accompany their editable model mappings.
       const currentCredentials =
-        props.provider.platform === 'openai' && isSparkShadow.value
-          ? {}
-          : (updatePayload.credentials as Record<string, unknown>) ||
-            (props.provider.credentials as Record<string, unknown>) ||
-            {}
+        (updatePayload.credentials as Record<string, unknown>) ||
+        (props.provider.credentials as Record<string, unknown>) ||
+        {}
       const newCredentials: Record<string, unknown> = { ...currentCredentials }
 
       if (props.provider.platform === 'qoder') {
         applyQoderModelRestriction(draft, newCredentials)
         newCredentials.site = qoderSite.value
       } else if (props.provider.platform === 'openai') {
-        applyOpenAIModelMappingCredentials(draft, newCredentials, props.provider)
+        applyOpenAIModelMappingCredentials(draft, newCredentials)
       } else {
         applyPersistedModelRestriction(draft, newCredentials)
       }

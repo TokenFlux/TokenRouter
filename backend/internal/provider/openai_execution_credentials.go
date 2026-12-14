@@ -12,10 +12,7 @@ import (
 // openai_execution_credentials.go resolves authentication values and modes for
 // OpenAI-compatible provider execution.
 // OpenAI-compatible execution can use a rotating OAuth token, a stored setup
-// token, an API key or an Agent Identity signature. A Spark shadow holds model
-// configuration while its parent owns authentication, so credential resolution
-// first substitutes the validated parent record before choosing a source or
-// authentication kind.
+// token, an API key or an Agent Identity signature.
 //
 // Configured OAuth sources provide their successful results directly and own
 // cache or refresh behavior; stored credentials supply the path when a source
@@ -25,12 +22,9 @@ import (
 // its own token reader and API-key field, keeping platform authentication
 // selection with the resolved credential record.
 
-// OpenAIExecutionCredentials binds parent resolution and OAuth token sources
+// OpenAIExecutionCredentials binds OAuth token sources
 // for compatible request authentication.
 type OpenAIExecutionCredentials struct {
-	// Parent is required for shadow records and reads their credential owner.
-	// Ordinary records bypass this callback and retain their supplied identity.
-	Parent func(context.Context, int64) (*Record, error)
 	// OpenAI is optional and owns cache or refresh behavior for ordinary OAuth
 	// dispatch. A successful callback result is returned without further validation.
 	OpenAI func(context.Context, *Record) (string, error)
@@ -39,10 +33,7 @@ type OpenAIExecutionCredentials struct {
 	Grok func(context.Context, *Record) (string, error)
 }
 
-// Resolve returns an execution token and authentication kind after
-// substituting a shadow's credential parent. Supply a nonnil record; shadow
-// resolution requires a nonnil receiver and Parent reader, and rejects a
-// missing, shadow or non-OpenAI-OAuth parent.
+// Resolve returns an execution token and authentication kind for a nonnil provider.
 //
 // OAuth dispatch recognizes Agent Identity first, returning an empty token and
 // agentIdentity for later signing. Grok uses Grok when configured, while other
@@ -52,15 +43,6 @@ type OpenAIExecutionCredentials struct {
 // are rejected. API keys are trimmed and return apikey; required missing
 // stored values and unsupported types return errors.
 func (s *OpenAIExecutionCredentials) Resolve(ctx context.Context, provider *Record) (string, string, error) {
-	// Shadow IDs identify model configuration, while the parent owns tokens;
-	// use the parent's record for every subsequent authentication-kind and source decision.
-	if provider.IsShadow() {
-		credProvider, err := ResolveCredentialRecord(ctx, s.Parent, provider)
-		if err != nil {
-			return "", "", err
-		}
-		provider = credProvider
-	}
 	switch provider.Type {
 	case capability.ProviderTypeOAuth:
 		if provider.IsOpenAIAgentIdentity() {

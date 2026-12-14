@@ -12,9 +12,8 @@ import (
 
 // usage_observation.go conditionally persists usage and privacy observations
 // against the identity captured before the remote request. Their SQL
-// predicates compare platform, provider type, status, credentials, proxy,
-// shadow parent, and quota dimension; clearing health additionally compares
-// all recorded rate-limit and overload windows.
+// predicates compare platform, provider type, status, credentials and proxy.
+// Clearing health also compares all recorded rate-limit and overload windows.
 //
 // Extra changes delegate to the JSONB patch transaction and turn a version
 // conflict into an unapplied result. Rate-limit changes write health through
@@ -38,10 +37,10 @@ func usageObservationPredicate(v provider.UsageObservationVersion, offset int, h
 	if err != nil {
 		return "", nil, err
 	}
-	values := []any{v.Platform, v.Type, v.Status, string(payload), v.ProxyID, v.ParentProviderID, v.QuotaDimension}
-	condition := fmt.Sprintf("platform=$%d AND type=$%d AND status=$%d AND credentials=$%d::jsonb AND proxy_id IS NOT DISTINCT FROM $%d AND parent_provider_id IS NOT DISTINCT FROM $%d AND quota_dimension=$%d", offset, offset+1, offset+2, offset+3, offset+4, offset+5, offset+6)
+	values := []any{v.Platform, v.Type, v.Status, string(payload), v.ProxyID}
+	condition := fmt.Sprintf("platform=$%d AND type=$%d AND status=$%d AND credentials=$%d::jsonb AND proxy_id IS NOT DISTINCT FROM $%d", offset, offset+1, offset+2, offset+3, offset+4)
 	if health {
-		condition += fmt.Sprintf(" AND rate_limited_at IS NOT DISTINCT FROM $%d AND rate_limit_reset_at IS NOT DISTINCT FROM $%d AND overload_until IS NOT DISTINCT FROM $%d", offset+7, offset+8, offset+9)
+		condition += fmt.Sprintf(" AND rate_limited_at IS NOT DISTINCT FROM $%d AND rate_limit_reset_at IS NOT DISTINCT FROM $%d AND overload_until IS NOT DISTINCT FROM $%d", offset+5, offset+6, offset+7)
 		values = append(values, v.RateLimitedAt, v.RateLimitResetAt, v.OverloadUntil)
 	}
 	return condition, values, nil

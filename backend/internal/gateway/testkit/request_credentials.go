@@ -13,7 +13,7 @@ import (
 )
 
 // request_credentials.go builds Grok provider and credential-reader fixtures
-// for gateway tests. The setup can bind parent-store reads, Grok token
+// for gateway tests. The setup can bind provider reads, Grok token
 // acquisition, and runtime quarantine state; supplied credential source objects
 // receive those callbacks directly before the fixture is used.
 
@@ -54,11 +54,10 @@ func RequestCredentials(store gatewayadapter.ExecutionProviderStore, source *pro
 	}
 	recovery := &provider.GrokCredentialRecovery{Runtime: blocks, Warn: slog.Warn}
 	if store != nil {
-		source.Parent = func(ctx context.Context, id int64) (*provider.Record, error) {
+		recovery.Read = func(ctx context.Context, id int64) (*provider.Record, error) {
 			value, err := store.GetByID(ctx, id)
 			return gatewayadapter.ExecutionRecord(value), err
 		}
-		recovery.Read = source.Parent
 		recovery.State, _ = store.(provider.GrokCredentialStateWriter)
 	}
 	if tokens != nil {

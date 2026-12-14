@@ -579,6 +579,6 @@ func newManagementListFixtureHandler(source *managementListFixture) *ManagementH
 		}
 		return policy.ResolveEffective(7, policy.ScoreWeights{Priority: 1, Load: 1, Queue: 0.7, ErrorRate: 0.8, TTFT: 0.5, Previous: 5, SessionSticky: 3}, policy.RuntimeSettings{}, overrides)
 	}))
-	presenter := NewRuntimePresenter(runtime, source, nil)
+	presenter := NewRuntimePresenter(runtime, nil)
 	return NewManagementHandler(source, ManagementOptions{List: provider.NewManagementList(source, runtime, scores, nil), RuntimePresenter: presenter})
 }

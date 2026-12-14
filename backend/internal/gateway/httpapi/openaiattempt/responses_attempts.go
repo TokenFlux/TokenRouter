@@ -606,16 +606,12 @@ func (b *responsesAttemptBridge) Failed() {
 
 // Success reports the observed scheduling outcome, updates eligible OAuth quota
 // headers, and rebinds health-escaped session affinity when upstream forwarding
-// succeeded. Nonshadow OpenAI OAuth results update the Codex snapshot; shadow
-// providers skip that header path. The result's SucceededForScheduling decision
+// succeeded. The result's SucceededForScheduling decision
 // and optional TTFT latency drive feedback independently of completion
 // recording.
 func (b *responsesAttemptBridge) Success() {
 	if b.result != nil {
-		// Shadow credentials obtain quota state through their separate
-		// usage query; ordinary nonshadow OAuth results can update this
-		// selected provider's snapshot from response headers.
-		if b.provider.View().IsOpenAI() && b.provider.Record.Type == capability.ProviderTypeOAuth && !b.provider.View().IsShadow() && b.bindings.Selection.UpdateCodexUsageSnapshotFromHeaders != nil {
+		if b.provider.View().IsOpenAI() && b.provider.Record.Type == capability.ProviderTypeOAuth && b.bindings.Selection.UpdateCodexUsageSnapshotFromHeaders != nil {
 			b.bindings.Selection.UpdateCodexUsageSnapshotFromHeaders(b.c.Request.Context(), b.provider.Record.ID, b.result.ResponseHeaders)
 		}
 		succeeded := b.result.SucceededForScheduling()

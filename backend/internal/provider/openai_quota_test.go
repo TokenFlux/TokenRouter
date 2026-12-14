@@ -10,7 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 )
 
 // quotaLifecycleClient blocks serial requests to test cancellation and stop
@@ -57,6 +57,62 @@ func (*quotaLifecycleClient) GetJSONRaw(context.Context, string, map[string]stri
 // state.
 func (*quotaLifecycleClient) PostJSON(context.Context, string, map[string]any) (map[string]any, error) {
 	return nil, errors.New("unexpected quota reset")
+}
+
+// TestOpenAIQuotaQueryChecksConfigurationBeforeLookup ensures an unavailable
+// quota service cannot expose a provider lookup error or invoke an unusable reader.
+func TestOpenAIQuotaQueryChecksConfigurationBeforeLookup(t *testing.T) {
+	for _, configured := range []func() bool{nil, func() bool { return false }} {
+		reads := 0
+		service := NewOpenAIQuotaService(OpenAIQuotaOptions{
+			Configured: configured,
+			Read: func(context.Context, int64) (*Record, error) {
+				reads++
+				return nil, ErrProviderNotFound
+			},
+		})
+		_, err := service.QueryUsage(t.Context(), 42)
+		require.Equal(t, "OPENAI_QUOTA_NOT_CONFIGURED", apperror.Reason(err))
+		require.Zero(t, reads)
+	}
+}
+
+// TestOpenAIQuotaResetLookupOrder verifies reset errors retain lookup priority
+// and client preparation uses the same record that passed the initial lookup.
+func TestOpenAIQuotaResetLookupOrder(t *testing.T) {
+	record := &Record{
+		ID: 42, Platform: PlatformOpenAI, Type: ProviderTypeOAuth,
+		Credentials: map[string]any{"chatgpt_account_id": "fixture", "access_token": "stored"},
+	}
+	reads := 0
+	configured := false
+	clientErr := errors.New("stop before consumption")
+	service := NewOpenAIQuotaService(OpenAIQuotaOptions{
+		Configured: func() bool { return configured },
+		Read: func(_ context.Context, id int64) (*Record, error) {
+			reads++
+			if id != record.ID {
+				return nil, ErrProviderNotFound
+			}
+			return record, nil
+		},
+		Client: func(_ context.Context, selected *Record, token string) (OpenAIQuotaClient, error) {
+			require.Same(t, record, selected)
+			require.Equal(t, "stored", token)
+			return nil, clientErr
+		},
+	})
+	_, err := service.ResetCredit(t.Context(), 99)
+	require.ErrorIs(t, err, ErrProviderNotFound)
+	require.Equal(t, 1, reads)
+	_, err = service.ResetCredit(t.Context(), record.ID)
+	require.Equal(t, "OPENAI_QUOTA_NOT_CONFIGURED", apperror.Reason(err))
+	require.Equal(t, 2, reads)
+
+	configured = true
+	_, err = service.ResetCredit(t.Context(), record.ID)
+	require.ErrorIs(t, err, clientErr)
+	require.Equal(t, 3, reads)
 }
 
 // TestOpenAIQuotaLifecycleCancelsAndWaits starts a blocked query then shuts
@@ -133,269 +189,4 @@ func TestOpenAIQuotaLifecycleReportsUnfinishedRequest(t *testing.T) {
 	close(client.release)
 	require.ErrorIs(t, <-finished, context.Canceled)
 	require.Equal(t, err, service.StopContext(context.Background()))
-}
-
-// TestBuildCodexSparkWindowExtraUpdates_ContainsCodexKeys supplies a shorter
-// primary and longer secondary Spark observation. It checks both ordinary
-// Codex percentage keys and values, and rejects codex_spark_ spelling in all
-// emitted keys.
-func TestBuildCodexSparkWindowExtraUpdates_ContainsCodexKeys(t *testing.T) {
-	now := time.Now().UTC()
-	usage := &openai.OpenAIQuotaUsage{
-		AdditionalRateLimits: []openai.OpenAIAdditionalRateLimit{
-			{
-				MeteredFeature: "codex_bengalfox",
-				RateLimit: &openai.OpenAIRateLimit{
-					PrimaryWindow: &openai.OpenAIRateLimitWindow{
-						UsedPercent:        0.42,
-						LimitWindowSeconds: 18000, // 300 min = 5 h
-						ResetAfterSeconds:  3600,
-					},
-					SecondaryWindow: &openai.OpenAIRateLimitWindow{
-						UsedPercent:        0.15,
-						LimitWindowSeconds: 604800, // 7 d
-						ResetAfterSeconds:  86400,
-					},
-				},
-			},
-		},
-	}
-
-	updates := BuildCodexSparkWindowExtraUpdates(usage, now)
-	require.NotNil(t, updates, "expected non-nil updates for valid codex_bengalfox entry")
-
-	// Publish the shared Codex window keys on the shadow record.
-	require.Contains(t, updates, "codex_5h_used_percent")
-	require.Contains(t, updates, "codex_7d_used_percent")
-
-	// Reject separate Spark key spelling because ordinary Codex display/scheduling
-	// readers consume the shared fields. This assertion checks all output keys
-	// but does not assert each reset timestamp value.
-	for k := range updates {
-		require.False(t, strings.Contains(k, "codex_spark_"),
-			"unexpected Method-Z prefix in key: %s", k)
-	}
-
-	// Values follow the window duration: primary is five hours, secondary is
-	// seven days.
-	// Allow floating representation error in the observed percentages.
-	require.InDelta(t, 0.42, updates["codex_5h_used_percent"], 1e-9)
-	require.InDelta(t, 0.15, updates["codex_7d_used_percent"], 1e-9)
-}
-
-// TestBuildCodexSparkWindowExtraUpdates_NilUsage supplies nil usage to the
-// Spark converter. It checks conversion returns nil, keeping that absent
-// observation visible to callers of the Extra builder.
-func TestBuildCodexSparkWindowExtraUpdates_NilUsage(t *testing.T) {
-	require.Nil(t, BuildCodexSparkWindowExtraUpdates(nil, time.Now()))
-}
-
-// TestBuildCodexSparkWindowExtraUpdates_NoBengalfox supplies only an unrelated
-// metered feature. It checks the converter returns no patch when the specific
-// Spark feature observation is unavailable.
-func TestBuildCodexSparkWindowExtraUpdates_NoBengalfox(t *testing.T) {
-	usage := &openai.OpenAIQuotaUsage{
-		AdditionalRateLimits: []openai.OpenAIAdditionalRateLimit{
-			{MeteredFeature: "other_feature", RateLimit: &openai.OpenAIRateLimit{}},
-		},
-	}
-	require.Nil(t, BuildCodexSparkWindowExtraUpdates(usage, time.Now()))
-}
-
-// TestBuildCodexSparkWindowExtraUpdates_CompleteMaps supplies swapped, partial,
-// and duplicate feature observations at a fixed clock. It checks the complete
-// normalized patch, including minute truncation, zero values, clamped dates,
-// caller time zone, and selection of the first matching feature.
-func TestBuildCodexSparkWindowExtraUpdates_CompleteMaps(t *testing.T) {
-	// UTC+8 with fractional seconds checks the supplied Spark clock and
-	// whole-second RFC3339 output for both selected windows.
-	now := time.Date(2026, 10, 14, 13, 2, 3, 456000000, time.FixedZone("UTC+8", 8*60*60))
-	shortLong := &openai.OpenAIRateLimit{
-		PrimaryWindow: &openai.OpenAIRateLimitWindow{
-			UsedPercent:        12.0,
-			LimitWindowSeconds: 18000,
-			ResetAfterSeconds:  3600,
-			ResetAt:            1,
-		},
-		SecondaryWindow: &openai.OpenAIRateLimitWindow{
-			UsedPercent:        88.0,
-			LimitWindowSeconds: 604800,
-			ResetAfterSeconds:  86400,
-			ResetAt:            2,
-		},
-	}
-	later := &openai.OpenAIRateLimit{
-		PrimaryWindow: &openai.OpenAIRateLimitWindow{
-			UsedPercent:        99.0,
-			LimitWindowSeconds: 18000,
-			ResetAfterSeconds:  5,
-		},
-	}
-	tests := []struct {
-		name  string                   // descriptive fixture name
-		usage *openai.OpenAIQuotaUsage // supplied quota observation
-		want  map[string]any           // complete expected patch
-	}{
-		{
-			name: "nil usage",
-		},
-		{
-			name: "unrelated feature",
-			usage: &openai.OpenAIQuotaUsage{
-				AdditionalRateLimits: []openai.OpenAIAdditionalRateLimit{
-					{MeteredFeature: "other_feature", RateLimit: shortLong},
-				},
-			},
-		},
-		{
-			name: "nil first match ignores later match",
-			usage: &openai.OpenAIQuotaUsage{
-				AdditionalRateLimits: []openai.OpenAIAdditionalRateLimit{
-					{MeteredFeature: "codex_bengalfox"},
-					{MeteredFeature: "codex_bengalfox", RateLimit: shortLong},
-				},
-			},
-		},
-		{
-			name: "empty first match ignores later match",
-			usage: &openai.OpenAIQuotaUsage{
-				AdditionalRateLimits: []openai.OpenAIAdditionalRateLimit{
-					{MeteredFeature: "codex_bengalfox", RateLimit: &openai.OpenAIRateLimit{}},
-					{MeteredFeature: "codex_bengalfox", RateLimit: shortLong},
-				},
-			},
-		},
-		{
-			name: "swapped windows truncate durations and use supplied clock",
-			usage: &openai.OpenAIQuotaUsage{
-				FetchedAt: 1,
-				AdditionalRateLimits: []openai.OpenAIAdditionalRateLimit{
-					{
-						MeteredFeature: "codex_bengalfox",
-						RateLimit: &openai.OpenAIRateLimit{
-							PrimaryWindow: &openai.OpenAIRateLimitWindow{
-								UsedPercent:        88.0,
-								LimitWindowSeconds: 604859,
-								ResetAfterSeconds:  86400,
-								ResetAt:            1,
-							},
-							SecondaryWindow: &openai.OpenAIRateLimitWindow{
-								UsedPercent:        12.0,
-								LimitWindowSeconds: 18059,
-								ResetAfterSeconds:  3600,
-								ResetAt:            2,
-							},
-						},
-					},
-				},
-			},
-			want: map[string]any{
-				"codex_5h_used_percent":        12.0,
-				"codex_5h_reset_after_seconds": 3600,
-				"codex_5h_window_minutes":      300,
-				"codex_5h_reset_at":            "2026-10-14T14:02:03+08:00",
-				"codex_7d_used_percent":        88.0,
-				"codex_7d_reset_after_seconds": 86400,
-				"codex_7d_window_minutes":      10080,
-				"codex_7d_reset_at":            "2026-10-15T13:02:03+08:00",
-				"codex_usage_updated_at":       "2026-10-14T13:02:03+08:00",
-			},
-		},
-		{
-			name: "first populated match supplies paired fields",
-			usage: &openai.OpenAIQuotaUsage{
-				FetchedAt: 2,
-				AdditionalRateLimits: []openai.OpenAIAdditionalRateLimit{
-					{MeteredFeature: "other_feature", RateLimit: later},
-					{MeteredFeature: "codex_bengalfox", RateLimit: shortLong},
-					{MeteredFeature: "codex_bengalfox", RateLimit: later},
-				},
-			},
-			want: map[string]any{
-				"codex_5h_used_percent":        12.0,
-				"codex_5h_reset_after_seconds": 3600,
-				"codex_5h_window_minutes":      300,
-				"codex_5h_reset_at":            "2026-10-14T14:02:03+08:00",
-				"codex_7d_used_percent":        88.0,
-				"codex_7d_reset_after_seconds": 86400,
-				"codex_7d_window_minutes":      10080,
-				"codex_7d_reset_at":            "2026-10-15T13:02:03+08:00",
-				"codex_usage_updated_at":       "2026-10-14T13:02:03+08:00",
-			},
-		},
-		{
-			name: "present zero window emits zero fields",
-			usage: &openai.OpenAIQuotaUsage{
-				AdditionalRateLimits: []openai.OpenAIAdditionalRateLimit{
-					{
-						MeteredFeature: "codex_bengalfox",
-						RateLimit: &openai.OpenAIRateLimit{
-							PrimaryWindow: &openai.OpenAIRateLimitWindow{},
-						},
-					},
-				},
-			},
-			want: map[string]any{
-				"codex_5h_used_percent":        0.0,
-				"codex_5h_reset_after_seconds": 0,
-				"codex_5h_window_minutes":      0,
-				"codex_5h_reset_at":            "2026-10-14T13:02:03+08:00",
-				"codex_usage_updated_at":       "2026-10-14T13:02:03+08:00",
-			},
-		},
-		{
-			name: "partial secondary negative reset clamps absolute date",
-			usage: &openai.OpenAIQuotaUsage{
-				AdditionalRateLimits: []openai.OpenAIAdditionalRateLimit{
-					{
-						MeteredFeature: "codex_bengalfox",
-						RateLimit: &openai.OpenAIRateLimit{
-							SecondaryWindow: &openai.OpenAIRateLimitWindow{
-								UsedPercent:        0.0,
-								LimitWindowSeconds: 18000,
-								ResetAfterSeconds:  -15,
-							},
-						},
-					},
-				},
-			},
-			want: map[string]any{
-				"codex_5h_used_percent":        0.0,
-				"codex_5h_reset_after_seconds": -15,
-				"codex_5h_window_minutes":      300,
-				"codex_5h_reset_at":            "2026-10-14T13:02:03+08:00",
-				"codex_usage_updated_at":       "2026-10-14T13:02:03+08:00",
-			},
-		},
-		{
-			name: "negative partial minute remains present as zero",
-			usage: &openai.OpenAIQuotaUsage{
-				AdditionalRateLimits: []openai.OpenAIAdditionalRateLimit{
-					{
-						MeteredFeature: "codex_bengalfox",
-						RateLimit: &openai.OpenAIRateLimit{
-							PrimaryWindow: &openai.OpenAIRateLimitWindow{
-								UsedPercent:        12.0,
-								LimitWindowSeconds: -59,
-								ResetAfterSeconds:  -3,
-							},
-						},
-					},
-				},
-			},
-			want: map[string]any{
-				"codex_5h_used_percent":        12.0,
-				"codex_5h_reset_after_seconds": -3,
-				"codex_5h_window_minutes":      0,
-				"codex_5h_reset_at":            "2026-10-14T13:02:03+08:00",
-				"codex_usage_updated_at":       "2026-10-14T13:02:03+08:00",
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, BuildCodexSparkWindowExtraUpdates(tt.usage, now))
-		})
-	}
 }

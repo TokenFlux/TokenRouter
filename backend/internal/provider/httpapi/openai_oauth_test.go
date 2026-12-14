@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -26,9 +25,7 @@ import (
 // The canceled-client case deliberately uses a consumption fixture that ignores
 // cancellation, representing an accepted upstream result before cleanup. Query
 // and write fixtures likewise record context state rather than enforcing
-// network behavior. Shadow creation tests use controlled administrative results
-// and strict binding, so their assertions establish HTTP presentation and error
-// mapping rather than parent eligibility or durable creation.
+// network behavior.
 
 // openAIQuotaWorkflowStub records serial quota-stage calls and context
 // observations with configured outcomes. Returned usage and reset pointers are
@@ -79,13 +76,6 @@ type openAIQuotaResetEnvelope struct {
 // common success envelope.
 type openAIQuotaRefreshEnvelope struct {
 	Data OpenAIQuotaRefreshResponse `json:"data"` // decoded typed HTTP action outcome
-}
-
-// openAIShadowFixture returns controlled shadow output while its other embedded
-// administrator methods remain unused.
-type openAIShadowFixture struct {
-	OpenAIAdminOperations       // unused embedded administrator operations
-	createSparkShadowErr  error // configured shadow creation failure
 }
 
 // TestOpenAIResetQuotaRecoversProviderBeforeRefreshingCache runs a successful
@@ -233,97 +223,6 @@ func TestNewOpenAIOAuthHandlerKeepsNilQuotaCapabilitiesGuarded(t *testing.T) {
 	require.Nil(t, handler.Recovery)
 }
 
-// TestCreateShadow_ReturnsCreatedShadow submits shadow scheduling and group
-// input for a numeric parent path. The response retains the requested name and
-// identifies that parent together with the Spark quota dimension.
-func TestCreateShadow_ReturnsCreatedShadow(t *testing.T) {
-	stub := &openAIShadowFixture{}
-	h := NewOpenAIOAuthHandler(nil, stub, nil, nil, OpenAIHTTPOptions{})
-
-	router := gin.New()
-	router.POST("/api/v1/admin/providers/:id/shadow", h.CreateShadow)
-
-	body := `{"name":"p-spark","priority":50,"concurrency":2,"group_ids":[10,20]}`
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/providers/42/shadow", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	router.ServeHTTP(rec, req)
-
-	require.Equal(t, http.StatusOK, rec.Code)
-
-	var resp map[string]any
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-
-	data, ok := resp["data"].(map[string]any)
-	require.True(t, ok, "response should have data field")
-
-	// The response identifies the parent selected by the path parameter.
-	pid, ok := data["parent_provider_id"].(float64)
-	require.True(t, ok, "parent_provider_id should be present")
-	require.Equal(t, float64(42), pid)
-
-	require.Equal(t, providercore.QuotaDimensionSpark, data["quota_dimension"])
-
-	require.Equal(t, "p-spark", data["name"])
-}
-
-// TestCreateShadow_InvalidID submits a shadow request against a nonnumeric
-// parent path. HTTP returns 400 before the otherwise configured shadow fixture
-// can supply a creation result.
-func TestCreateShadow_InvalidID(t *testing.T) {
-	h := NewOpenAIOAuthHandler(nil, &openAIShadowFixture{}, nil, nil, OpenAIHTTPOptions{})
-
-	router := gin.New()
-	router.POST("/api/v1/admin/providers/:id/shadow", h.CreateShadow)
-
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/providers/not-a-number/shadow",
-		strings.NewReader(`{"name":"x"}`))
-	req.Header.Set("Content-Type", "application/json")
-	router.ServeHTTP(rec, req)
-
-	require.Equal(t, http.StatusBadRequest, rec.Code)
-}
-
-// TestCreateShadow_ServiceError injects an unclassified shadow-creation failure
-// from administration. The handler maps that failure to HTTP 500 through the
-// shared error response helper.
-func TestCreateShadow_ServiceError(t *testing.T) {
-	stub := &openAIShadowFixture{createSparkShadowErr: errors.New("database unavailable")}
-	h := NewOpenAIOAuthHandler(nil, stub, nil, nil, OpenAIHTTPOptions{})
-
-	router := gin.New()
-	router.POST("/api/v1/admin/providers/:id/shadow", h.CreateShadow)
-
-	body := `{"name":"p-spark","priority":50}`
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/providers/42/shadow", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	router.ServeHTTP(rec, req)
-
-	// An unclassified service error maps to HTTP 500 through ErrorFrom.
-	require.GreaterOrEqual(t, rec.Code, http.StatusBadRequest)
-	require.Equal(t, http.StatusInternalServerError, rec.Code)
-}
-
-// TestCreateShadow_BadBody submits malformed JSON to a numeric shadow-creation
-// route. Strict request binding rejects it with 400 before administration
-// receives any usable creation input.
-func TestCreateShadow_BadBody(t *testing.T) {
-	h := NewOpenAIOAuthHandler(nil, &openAIShadowFixture{}, nil, nil, OpenAIHTTPOptions{})
-
-	router := gin.New()
-	router.POST("/api/v1/admin/providers/:id/shadow", h.CreateShadow)
-
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/providers/42/shadow",
-		strings.NewReader(`{not valid json`))
-	req.Header.Set("Content-Type", "application/json")
-	router.ServeHTTP(rec, req)
-
-	require.Equal(t, http.StatusBadRequest, rec.Code)
-}
-
 // ResetCredit records a serial logical consumption call and returns its
 // configured result and error. It ignores context cancellation, allowing the
 // canceled-client test to model consumption that has already succeeded.
@@ -447,28 +346,4 @@ func recoveredOpenAIProviderStub() *openAIResetAdminServiceStub {
 		Status:      billing.StatusActive,
 		Schedulable: false,
 	}}
-}
-
-// CreateShadow returns its configured error or a fixed shadow record derived
-// from selected options. Group and parent pointers remain fixture values; this
-// substitute returns creation output without validating actual parent
-// eligibility.
-func (s *openAIShadowFixture) CreateShadow(ctx context.Context, parentID int64, opts providercore.ShadowOptions) (*providercore.Record, error) {
-	if s.createSparkShadowErr != nil {
-		return nil, s.createSparkShadowErr
-	}
-	pid := parentID
-	return &providercore.Record{
-		ID:               9001,
-		Name:             opts.Name,
-		Platform:         capability.PlatformOpenAI,
-		Type:             capability.ProviderTypeOAuth,
-		Priority:         opts.Priority,
-		Concurrency:      opts.Concurrency,
-		GroupIDs:         opts.GroupIDs,
-		ParentProviderID: &pid,
-		QuotaDimension:   providercore.QuotaDimensionSpark,
-		Credentials:      map[string]any{},
-		Extra:            map[string]any{},
-	}, nil
 }

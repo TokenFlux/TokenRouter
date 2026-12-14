@@ -19,11 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
-// Batch deletion must map root-provider outcomes back to selected credential
-// shadows while admitting unrelated roots concurrently. management_batch.go is
-// exercised through ManagementBatch with sorted result assertions, duplicate
-// and invalid IDs, and selected parent relationships supplied by a controlled
-// store.
+// Batch deletion handles independent provider outcomes, duplicate IDs and invalid IDs.
 //
 // The deletion fixture publishes active counters under a mutex before waiting
 // on a short delay or cancellation. Completed attempts update their slices
@@ -31,8 +27,7 @@ import (
 // controlled overlap supports the concurrency assertions while leaving durable
 // deletion and actual database cascade behavior to their owning store tests.
 
-// batchDeleteAdminService records synchronized deletion overlap and supplies
-// selected parent relationships for batches.
+// batchDeleteAdminService records synchronized deletion overlap.
 type batchDeleteAdminService struct {
 	ProviderManagement // unused embedded administrator operations
 
@@ -93,44 +88,6 @@ func TestProviderHandlerBatchDeleteReturnsStablePerProviderResults(t *testing.T)
 	require.Equal(t, "delete failed", payload.Data.Errors[0].Error)
 	require.LessOrEqual(t, adminSvc.maxActive, 5)
 	require.Greater(t, adminSvc.maxActive, 1)
-}
-
-// TestProviderHandlerBatchDeleteDoesNotRaceSelectedShadowWithParent selects a
-// parent, its shadow and an unrelated provider together. Root deletion calls
-// occur for parent and unrelated IDs, while the response maps successful parent
-// deletion back to the selected shadow.
-func TestProviderHandlerBatchDeleteDoesNotRaceSelectedShadowWithParent(t *testing.T) {
-	parentID := int64(1)
-	adminSvc := &batchDeleteAdminService{
-		providersByID: map[int64]*providercore.Record{
-			1: {ID: 1},
-			2: {ID: 2, ParentProviderID: &parentID},
-			3: {ID: 3},
-		},
-	}
-	router := setupProviderBatchDeleteRouter(adminSvc)
-
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(
-		http.MethodPost,
-		"/api/v1/admin/providers/batch-delete",
-		bytes.NewBufferString(`{"provider_ids":[1,2,3]}`),
-	)
-	req.Header.Set("Content-Type", "application/json")
-	router.ServeHTTP(rec, req)
-
-	require.Equal(t, http.StatusOK, rec.Code)
-
-	var payload struct {
-		Data struct { // decoded HTTP result object
-			SuccessIDs []int64 `json:"success_ids"` // ordered successful provider identifiers
-			FailedIDs  []int64 `json:"failed_ids"`  // ordered failed provider identifiers
-		} `json:"data"`
-	}
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
-	require.Equal(t, []int64{1, 2, 3}, payload.Data.SuccessIDs)
-	require.Empty(t, payload.Data.FailedIDs)
-	require.ElementsMatch(t, []int64{1, 3}, adminSvc.deletedIDs)
 }
 
 // TestProviderHandlerBatchDeleteRejectsEmptyNormalizedIDs submits a nonempty
@@ -201,10 +158,7 @@ func TestProviderHandlerBatchRefreshSupportsQoderCosy(t *testing.T) {
 	require.Equal(t, "new-refresh", adminSvc.updateProviderInput.Credentials["refresh_token"])
 }
 
-// GetProvidersByIDs returns configured borrowed records when its map is
-// present, skipping missing entries. Without that map it creates ID-only
-// records, letting deletion tests choose whether parent relationships are
-// available.
+// GetProvidersByIDs returns existing records or ID-only fixtures by default.
 func (s *batchDeleteAdminService) GetProvidersByIDs(_ context.Context, ids []int64) ([]*providercore.Record, error) {
 	providers := make([]*providercore.Record, 0, len(ids))
 	for _, id := range ids {
@@ -255,9 +209,7 @@ func (s *batchDeleteAdminService) DeleteProvider(ctx context.Context, id int64) 
 }
 
 // setupProviderBatchDeleteRouter mounts only normalized batch deletion with the
-// supplied fixture administrator. Production ManagementBatch handles parent
-// selection and concurrency; unrelated HTTP dependencies remain unused by this
-// narrow request route.
+// supplied administrator. ManagementBatch controls concurrency.
 func setupProviderBatchDeleteRouter(adminSvc *batchDeleteAdminService) *gin.Engine {
 	router := gin.New()
 	handler := NewManagementHandler(adminSvc, ManagementOptions{Batch: providercore.NewManagementBatch(adminSvc, nil)})

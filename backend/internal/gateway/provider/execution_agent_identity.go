@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
@@ -16,18 +15,14 @@ import (
 
 // execution_agent_identity.go prepares signed authorization and associates
 // task credential updates with execution targets.
-// Agent Identity authorization signs with a registered task belonging to the
-// credential owner, including a Spark parent. The provider coordinator
-// serializes task work and rereads current credentials; this adapter binds
-// execution-record copies to their loaded targets so persistence and signing
-// see the corresponding request state.
+// The provider coordinator serializes task registration and rereads current
+// credentials. This adapter ties the result back to the execution target.
 //
 // Registration and credential storage can fail at separate steps, leaving
 // different observed or attempted in-memory values. Header creation returns
 // the signing task ID when recovery needs it, and connection invalidation is
-// passed to the coordinator after successful persistence. Redaction uses known
-// credential values and remains conditional on resolving the owner, so parent
-// lookup failure is not a credential-redaction guarantee.
+// passed to the coordinator after successful persistence. Response redaction
+// uses the selected provider's credentials.
 
 // agentIdentityWSConnectionInvalidator discards connections tied to a
 // provider's replaced signing task.
@@ -39,8 +34,7 @@ type agentIdentityWSConnectionInvalidator interface {
 // ExecutionAgentIdentity adapts shared task registration and signed
 // authentication for execution targets.
 type ExecutionAgentIdentity struct {
-	// store supplies shadow-parent reads and persistence for registered task IDs.
-	// Ordinary task reuse can proceed without it, while parent resolution requires it.
+	// store supplies provider reads and persistence for registered task IDs.
 	store ExecutionProviderStore
 	// coordinator is shared by execution, usage, and probes, keeping positive
 	// provider task locks common across those consumers within this process.
@@ -129,24 +123,14 @@ func (s *ExecutionAgentIdentity) Ensure(ctx context.Context, provider *Execution
 }
 
 // Headers returns signed Agent Identity authorization or a Bearer header
-// containing token. Nil targets return an error; shadow targets resolve their
-// credential parent first, and signed authorization ensures a usable task
-// before signing.
+// containing token. Signed authorization ensures a usable task before signing.
 func (s *ExecutionAgentIdentity) Headers(ctx context.Context, provider *ExecutionProvider, token string) (http.Header, error) {
 	if provider == nil {
 		return nil, errors.New("provider is nil")
 	}
-	credProvider := provider
-	if provider.View().IsShadow() {
-		resolved, err := CredentialProvider(ctx, s.store, provider)
-		if err != nil {
-			return nil, err
-		}
-		credProvider = resolved
-	}
 	headers := make(http.Header)
-	if credProvider != nil && credProvider.View().IsOpenAIAgentIdentity() {
-		agentHeaders, err := buildAgentIdentityAuthenticationHeaders(ctx, s.coordinator, s.register, s.store, s, &s.taskMu, credProvider)
+	if provider.View().IsOpenAIAgentIdentity() {
+		agentHeaders, err := buildAgentIdentityAuthenticationHeaders(ctx, s.coordinator, s.register, s.store, s, &s.taskMu, provider)
 		if err != nil {
 			return nil, err
 		}
@@ -190,29 +174,20 @@ func buildAgentIdentityAuthenticationHeadersWithTask(ctx context.Context, coordi
 }
 
 // RefreshHeaders clones supplied headers and refreshes authorization when the
-// target's credential owner uses Agent Identity. Nil or ordinary targets
-// return cloned headers, shadow resolution errors propagate, and other header
-// values retain their copied storage.
+// target uses Agent Identity. Nil or ordinary targets
+// return cloned headers.
 func (s *ExecutionAgentIdentity) RefreshHeaders(ctx context.Context, provider *ExecutionProvider, headers http.Header) (http.Header, error) {
 	if provider == nil {
 		return upstream.CloneHeader(headers), nil
 	}
-	credProvider := provider
-	if provider.View().IsShadow() {
-		resolved, err := CredentialProvider(ctx, s.store, provider)
-		if err != nil {
-			return nil, err
-		}
-		credProvider = resolved
-	}
-	if !credProvider.View().IsOpenAIAgentIdentity() {
+	if !provider.View().IsOpenAIAgentIdentity() {
 		return upstream.CloneHeader(headers), nil
 	}
 	refreshed := upstream.CloneHeader(headers)
 	if refreshed == nil {
 		refreshed = make(http.Header)
 	}
-	authHeaders, err := buildAgentIdentityAuthenticationHeaders(ctx, s.coordinator, s.register, s.store, s, &s.taskMu, credProvider)
+	authHeaders, err := buildAgentIdentityAuthenticationHeaders(ctx, s.coordinator, s.register, s.store, s, &s.taskMu, provider)
 	if err != nil {
 		return nil, err
 	}
@@ -220,72 +195,19 @@ func (s *ExecutionAgentIdentity) RefreshHeaders(ctx context.Context, provider *E
 	return refreshed, nil
 }
 
-// Recover derives an expected task ID from a successfully resolved shadow
-// parent when none was supplied, then invokes Ensure. Parent read failures are
-// ignored for that derivation, leaving Ensure to evaluate the original target.
+// Recover refreshes a rejected task under the provider lock.
 func (s *ExecutionAgentIdentity) Recover(ctx context.Context, provider *ExecutionProvider, expectedTaskID string) error {
-	// Recovery can begin with an absent observed task. A successfully loaded parent
-	// supplies that comparison seed; failed reads leave it for Ensure to handle.
-	if provider != nil && provider.View().IsShadow() {
-		if resolved, err := CredentialProvider(ctx, s.store, provider); err == nil && resolved != nil && strings.TrimSpace(expectedTaskID) == "" {
-			expectedTaskID = strings.TrimSpace(resolved.View().GetCredential("task_id"))
-		}
-	}
 	return s.Ensure(ctx, provider, expectedTaskID)
 }
 
-// UsesAgentIdentity checks the target's credential owner for Agent Identity
-// mode. Nil targets and failed shadow resolution return false; resolving a
-// parent requires the service's configured store.
+// UsesAgentIdentity checks the selected provider authentication mode.
 func (s *ExecutionAgentIdentity) UsesAgentIdentity(ctx context.Context, provider *ExecutionProvider) bool {
-	if provider == nil {
-		return false
-	}
-	credProvider := provider
-	if provider.View().IsShadow() {
-		resolved, err := CredentialProvider(ctx, s.store, provider)
-		if err != nil {
-			// Parent lookup supplied no usable mode evidence. Report false here so the
-			// caller does not attempt signing with an unresolved shadow credential owner.
-			return false
-		}
-		credProvider = resolved
-	}
-	return credProvider != nil && credProvider.View().IsOpenAIAgentIdentity()
+	return provider != nil && provider.View().IsOpenAIAgentIdentity()
 }
 
-// RedactExecutionAgentBody replaces known Agent Identity credential values
-// using the resolved credential owner. Nil targets or empty bodies return
-// unchanged; failed shadow lookup retains the original target for
-// classification, so this helper cannot guarantee redaction when credentials
-// are unavailable.
-func RedactExecutionAgentBody(ctx context.Context, repo ExecutionProviderStore, provider *ExecutionProvider, body []byte) []byte {
-	if provider == nil || len(body) == 0 {
-		return body
-	}
-	credProvider := provider
-	// Use parent values when available because shadows keep routing data locally;
-	// a failed lookup leaves the supplied target for the subsequent mode check.
-	if provider != nil && provider.View().IsShadow() {
-		if resolved, err := CredentialProvider(ctx, repo, provider); err == nil && resolved != nil {
-			credProvider = resolved
-		}
-	}
-	if credProvider == nil || !credProvider.View().IsOpenAIAgentIdentity() {
-		return body
-	}
-	return openai.RedactAgentIdentityBody(body, credProvider.View().GetCredential)
-}
-
-// Redact applies known-value credential redaction when UsesAgentIdentity
-// recognizes the target's credential owner. Unrecognized targets and failed
-// parent resolution return the body unchanged, so callers retain their other
-// error-sanitization rules.
-func (s *ExecutionAgentIdentity) Redact(ctx context.Context, provider *ExecutionProvider, body []byte) []byte {
-	if !s.UsesAgentIdentity(ctx, provider) {
-		return body
-	}
-	return RedactExecutionAgentBody(ctx, s.store, provider, body)
+// Redact removes known credential values from Agent Identity responses.
+func (s *ExecutionAgentIdentity) Redact(_ context.Context, provider *ExecutionProvider, body []byte) []byte {
+	return provideradapter.RedactAgentIdentityBody(provider.View(), body)
 }
 
 // InvalidateAgentIdentityWSConnections invokes the configured connection

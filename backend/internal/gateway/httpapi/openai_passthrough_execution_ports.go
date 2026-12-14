@@ -57,10 +57,10 @@ type openAIPassthroughExecutionAdapter struct {
 	*openAIMessagesExecutionAdapter
 }
 
-// Profile describes the selected provider and shadow state for passthrough
+// Profile describes the selected provider for passthrough
 // execution.
 func (p *openAIPassthroughExecutionAdapter) Profile() forward.MessagesProfile {
-	return forward.MessagesProfile{Profile: openAIForwardProfile(p.provider), ID: p.provider.Record.ID, Shadow: p.provider.View().IsShadow()}
+	return forward.MessagesProfile{Profile: openAIForwardProfile(p.provider), ID: p.provider.Record.ID}
 }
 
 // CompactPath reports whether this request uses the legacy Responses Compact

@@ -45,8 +45,7 @@ type EffortModelMapping map[string]map[string]string
 // ModelMappingDefaults supplies platform route candidates and optional default
 // mappings used by provider model selection.
 type ModelMappingDefaults struct {
-	// Models supplies finite route candidates and Spark quota models. A nil function
-	// leaves platform enumeration empty and gives Spark shadows an empty scope.
+	// Models supplies finite platform route candidates.
 	Models func(*Record) []string
 	// Antigravity supplies defaults for Antigravity records without usable saved
 	// mappings. Explicit string mappings bypass it, its returned map is copied

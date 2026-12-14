@@ -17,8 +17,7 @@ import (
 
 // rate_limit_observation.go translates upstream quota signals into provider
 // cooldown and session-window observations. Provider cooldowns use different
-// quota signals across platforms, and Spark shadows have their own scope. The
-// observer skips shadows before plan or header writes and can defer an OpenAI
+// quota signals across platforms. The observer can defer an OpenAI
 // OAuth observation to the same-provider recovery window.
 //
 // Kimi, Zhipu, and DeepSeek balance and coding-window handling precede generic
@@ -45,7 +44,7 @@ type RateLimitObserver struct {
 }
 
 // Observe429 records reset and quota observations for a nonnil provider after
-// shadow and retry exclusions. Configure Health for the selected observation
+// retry exclusions. Configure Health for the selected observation
 // paths; optional OpenAI retry policy can return before any plan, snapshot, or
 // cooldown write.
 //
@@ -56,12 +55,6 @@ type RateLimitObserver struct {
 // its session window, which can use a distinct five-hour reset. Missing or
 // invalid reset text delegates to configured fallback cooldown rules.
 func (s *RateLimitObserver) Observe429(ctx context.Context, provider *providercore.Record, headers http.Header, responseBody []byte) {
-	// Spark shadow quotas come from codex_bengalfox in /wham/usage.
-	// x-codex-* and usage_limit_reached in /responses describe global windows and cannot pause a funded shadow.
-	// Usage queries maintain shadow snapshots; scheduling checks enforce their quota limits.
-	if provider.IsShadow() {
-		return
-	}
 	if provider.Platform == capability.PlatformOpenAI && provider.IsOpenAIOAuthLike() {
 		if s.RetryOpenAI != nil && s.RetryOpenAI(provider, headers, responseBody) {
 			return
@@ -188,10 +181,9 @@ func (s *RateLimitObserver) Observe429(ctx context.Context, provider *providerco
 }
 
 // PersistCodexSnapshot passes parsed Codex quota headers to Health for snapshot
-// persistence. Nil observers, health services, records, or headers are skipped,
-// and shadow records remain excluded from these global header observations.
+// persistence. Nil observers, health services, records, or headers are skipped.
 func (s *RateLimitObserver) PersistCodexSnapshot(ctx context.Context, value *providercore.Record, headers http.Header) {
-	if s == nil || s.Health == nil || value == nil || headers == nil || value.IsShadow() {
+	if s == nil || s.Health == nil || value == nil || headers == nil {
 		return
 	}
 	s.Health.PersistCodexObservation(ctx, value, openaiupstream.ParseCodexRateLimitHeaders(headers))

@@ -91,11 +91,8 @@ func PrepareModelRules(record *Record, defaults ModelMappingDefaults, rules Mode
 	var platformModels []string
 	if defaults.Models != nil {
 		platformModels = defaults.Models(record)
-		// Spark scope construction also asks for platform models. Reuse this read so
-		// its whitelist intersection and candidate enumeration see the same names.
-		defaults.Models = func(*Record) []string { return platformModels }
 	}
-	scope := record.effectiveModelScope(defaults, mapping)
+	scope := record.effectiveModelScope(mapping)
 	for pattern := range scope {
 		pattern = strings.TrimSpace(pattern)
 		result.exact[modelWhitelistKey(pattern)] = struct{}{}

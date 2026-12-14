@@ -2,7 +2,6 @@ package provider
 
 import (
 	"context"
-	"log/slog"
 
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 )
@@ -76,7 +75,7 @@ func (s executionCredentialFields) UpdateCredentials(ctx context.Context, id int
 }
 
 // PersistExecutionCredentials applies the provider module's credential-copying
-// and shadow rules to an execution target. Nil storage or targets are ignored;
+// rules to an execution target. Nil storage or targets are ignored;
 // changed credentials remain on the target even if persistence fails, and
 // callers synchronize target access.
 func PersistExecutionCredentials(ctx context.Context, repo ExecutionProviderStore, value *ExecutionProvider, credentials map[string]any) error {
@@ -89,8 +88,8 @@ func PersistExecutionCredentials(ctx context.Context, repo ExecutionProviderStor
 	if updater, ok := repo.(providerCredentialsUpdater); ok {
 		store = executionCredentialFields{executionCredentialStore: executionCredentialStore{source: repo, original: value}, updater: updater}
 	}
-	view := &provider.Record{ID: value.Record.ID, Platform: value.Record.Platform, Type: value.Record.Type, ParentProviderID: value.Record.ParentProviderID, QuotaDimension: value.Record.QuotaDimension}
-	changed, err := provider.PersistCredentials(ctx, store, view, credentials, slog.Warn)
+	view := &provider.Record{ID: value.Record.ID, Platform: value.Record.Platform, Type: value.Record.Type}
+	changed, err := provider.PersistCredentials(ctx, store, view, credentials)
 	// PersistCredentials reports in-memory mutation separately from its error, so
 	// copy changed credentials even when the storage operation has failed.
 	if changed {

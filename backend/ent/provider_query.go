@@ -30,8 +30,6 @@ type ProviderQuery struct {
 	predicates         []predicate.Provider
 	withGroups         *GroupQuery
 	withProxy          *ProxyQuery
-	withParent         *ProviderQuery
-	withChildren       *ProviderQuery
 	withUsageLogs      *UsageLogQuery
 	withProviderGroups *ProviderGroupQuery
 	modifiers          []func(*sql.Selector)
@@ -108,50 +106,6 @@ func (_q *ProviderQuery) QueryProxy() *ProxyQuery {
 			sqlgraph.From(provider.Table, provider.FieldID, selector),
 			sqlgraph.To(proxy.Table, proxy.FieldID),
 			sqlgraph.Edge(sqlgraph.M2O, false, provider.ProxyTable, provider.ProxyColumn),
-		)
-		fromU = sqlgraph.SetNeighbors(_q.driver.Dialect(), step)
-		return fromU, nil
-	}
-	return query
-}
-
-// QueryParent chains the current query on the "parent" edge.
-func (_q *ProviderQuery) QueryParent() *ProviderQuery {
-	query := (&ProviderClient{config: _q.config}).Query()
-	query.path = func(ctx context.Context) (fromU *sql.Selector, err error) {
-		if err := _q.prepareQuery(ctx); err != nil {
-			return nil, err
-		}
-		selector := _q.sqlQuery(ctx)
-		if err := selector.Err(); err != nil {
-			return nil, err
-		}
-		step := sqlgraph.NewStep(
-			sqlgraph.From(provider.Table, provider.FieldID, selector),
-			sqlgraph.To(provider.Table, provider.FieldID),
-			sqlgraph.Edge(sqlgraph.M2O, true, provider.ParentTable, provider.ParentColumn),
-		)
-		fromU = sqlgraph.SetNeighbors(_q.driver.Dialect(), step)
-		return fromU, nil
-	}
-	return query
-}
-
-// QueryChildren chains the current query on the "children" edge.
-func (_q *ProviderQuery) QueryChildren() *ProviderQuery {
-	query := (&ProviderClient{config: _q.config}).Query()
-	query.path = func(ctx context.Context) (fromU *sql.Selector, err error) {
-		if err := _q.prepareQuery(ctx); err != nil {
-			return nil, err
-		}
-		selector := _q.sqlQuery(ctx)
-		if err := selector.Err(); err != nil {
-			return nil, err
-		}
-		step := sqlgraph.NewStep(
-			sqlgraph.From(provider.Table, provider.FieldID, selector),
-			sqlgraph.To(provider.Table, provider.FieldID),
-			sqlgraph.Edge(sqlgraph.O2M, false, provider.ChildrenTable, provider.ChildrenColumn),
 		)
 		fromU = sqlgraph.SetNeighbors(_q.driver.Dialect(), step)
 		return fromU, nil
@@ -397,8 +351,6 @@ func (_q *ProviderQuery) Clone() *ProviderQuery {
 		predicates:         append([]predicate.Provider{}, _q.predicates...),
 		withGroups:         _q.withGroups.Clone(),
 		withProxy:          _q.withProxy.Clone(),
-		withParent:         _q.withParent.Clone(),
-		withChildren:       _q.withChildren.Clone(),
 		withUsageLogs:      _q.withUsageLogs.Clone(),
 		withProviderGroups: _q.withProviderGroups.Clone(),
 		// clone intermediate query.
@@ -426,28 +378,6 @@ func (_q *ProviderQuery) WithProxy(opts ...func(*ProxyQuery)) *ProviderQuery {
 		opt(query)
 	}
 	_q.withProxy = query
-	return _q
-}
-
-// WithParent tells the query-builder to eager-load the nodes that are connected to
-// the "parent" edge. The optional arguments are used to configure the query builder of the edge.
-func (_q *ProviderQuery) WithParent(opts ...func(*ProviderQuery)) *ProviderQuery {
-	query := (&ProviderClient{config: _q.config}).Query()
-	for _, opt := range opts {
-		opt(query)
-	}
-	_q.withParent = query
-	return _q
-}
-
-// WithChildren tells the query-builder to eager-load the nodes that are connected to
-// the "children" edge. The optional arguments are used to configure the query builder of the edge.
-func (_q *ProviderQuery) WithChildren(opts ...func(*ProviderQuery)) *ProviderQuery {
-	query := (&ProviderClient{config: _q.config}).Query()
-	for _, opt := range opts {
-		opt(query)
-	}
-	_q.withChildren = query
 	return _q
 }
 
@@ -551,11 +481,9 @@ func (_q *ProviderQuery) sqlAll(ctx context.Context, hooks ...queryHook) ([]*Pro
 	var (
 		nodes       = []*Provider{}
 		_spec       = _q.querySpec()
-		loadedTypes = [6]bool{
+		loadedTypes = [4]bool{
 			_q.withGroups != nil,
 			_q.withProxy != nil,
-			_q.withParent != nil,
-			_q.withChildren != nil,
 			_q.withUsageLogs != nil,
 			_q.withProviderGroups != nil,
 		}
@@ -591,19 +519,6 @@ func (_q *ProviderQuery) sqlAll(ctx context.Context, hooks ...queryHook) ([]*Pro
 	if query := _q.withProxy; query != nil {
 		if err := _q.loadProxy(ctx, query, nodes, nil,
 			func(n *Provider, e *Proxy) { n.Edges.Proxy = e }); err != nil {
-			return nil, err
-		}
-	}
-	if query := _q.withParent; query != nil {
-		if err := _q.loadParent(ctx, query, nodes, nil,
-			func(n *Provider, e *Provider) { n.Edges.Parent = e }); err != nil {
-			return nil, err
-		}
-	}
-	if query := _q.withChildren; query != nil {
-		if err := _q.loadChildren(ctx, query, nodes,
-			func(n *Provider) { n.Edges.Children = []*Provider{} },
-			func(n *Provider, e *Provider) { n.Edges.Children = append(n.Edges.Children, e) }); err != nil {
 			return nil, err
 		}
 	}
@@ -717,71 +632,6 @@ func (_q *ProviderQuery) loadProxy(ctx context.Context, query *ProxyQuery, nodes
 	}
 	return nil
 }
-func (_q *ProviderQuery) loadParent(ctx context.Context, query *ProviderQuery, nodes []*Provider, init func(*Provider), assign func(*Provider, *Provider)) error {
-	ids := make([]int64, 0, len(nodes))
-	nodeids := make(map[int64][]*Provider)
-	for i := range nodes {
-		if nodes[i].ParentProviderID == nil {
-			continue
-		}
-		fk := *nodes[i].ParentProviderID
-		if _, ok := nodeids[fk]; !ok {
-			ids = append(ids, fk)
-		}
-		nodeids[fk] = append(nodeids[fk], nodes[i])
-	}
-	if len(ids) == 0 {
-		return nil
-	}
-	query.Where(provider.IDIn(ids...))
-	neighbors, err := query.All(ctx)
-	if err != nil {
-		return err
-	}
-	for _, n := range neighbors {
-		nodes, ok := nodeids[n.ID]
-		if !ok {
-			return fmt.Errorf(`unexpected foreign-key "parent_provider_id" returned %v`, n.ID)
-		}
-		for i := range nodes {
-			assign(nodes[i], n)
-		}
-	}
-	return nil
-}
-func (_q *ProviderQuery) loadChildren(ctx context.Context, query *ProviderQuery, nodes []*Provider, init func(*Provider), assign func(*Provider, *Provider)) error {
-	fks := make([]driver.Value, 0, len(nodes))
-	nodeids := make(map[int64]*Provider)
-	for i := range nodes {
-		fks = append(fks, nodes[i].ID)
-		nodeids[nodes[i].ID] = nodes[i]
-		if init != nil {
-			init(nodes[i])
-		}
-	}
-	if len(query.ctx.Fields) > 0 {
-		query.ctx.AppendFieldOnce(provider.FieldParentProviderID)
-	}
-	query.Where(predicate.Provider(func(s *sql.Selector) {
-		s.Where(sql.InValues(s.C(provider.ChildrenColumn), fks...))
-	}))
-	neighbors, err := query.All(ctx)
-	if err != nil {
-		return err
-	}
-	for _, n := range neighbors {
-		fk := n.ParentProviderID
-		if fk == nil {
-			return fmt.Errorf(`foreign-key "parent_provider_id" is nil for node %v`, n.ID)
-		}
-		node, ok := nodeids[*fk]
-		if !ok {
-			return fmt.Errorf(`unexpected referenced foreign-key "parent_provider_id" returned %v for node %v`, *fk, n.ID)
-		}
-		assign(node, n)
-	}
-	return nil
-}
 func (_q *ProviderQuery) loadUsageLogs(ctx context.Context, query *UsageLogQuery, nodes []*Provider, init func(*Provider), assign func(*Provider, *UsageLog)) error {
 	fks := make([]driver.Value, 0, len(nodes))
 	nodeids := make(map[int64]*Provider)
@@ -873,9 +723,6 @@ func (_q *ProviderQuery) querySpec() *sqlgraph.QuerySpec {
 		}
 		if _q.withProxy != nil {
 			_spec.Node.AddColumnOnce(provider.FieldProxyID)
-		}
-		if _q.withParent != nil {
-			_spec.Node.AddColumnOnce(provider.FieldParentProviderID)
 		}
 	}
 	if ps := _q.predicates; len(ps) > 0 {

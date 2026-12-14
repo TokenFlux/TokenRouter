@@ -351,12 +351,6 @@ func (r *crsDeprecatedExtraProviderRepo) GetByCRSAccountID(_ context.Context, cr
 	return r.providers[crsID], nil
 }
 
-// ListShadowsByParent returns no shadow providers for these CRS synchronization
-// fixtures.
-func (r *crsDeprecatedExtraProviderRepo) ListShadowsByParent(_ context.Context, _ int64) ([]*providercore.Record, error) {
-	return nil, nil
-}
-
 // runCRSOpenAIDeprecatedExtraSync serves the supplied source collection through
 // local CRS login and export routes. It registers server cleanup, runs
 // synchronization against repo, and fails the test on synchronization errors.

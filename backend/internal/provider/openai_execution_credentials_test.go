@@ -6,12 +6,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
-// OpenAI setup-token execution uses stored access tokens, while Spark shadows
-// obtain their credentials from a validated parent. These cases verify the
+// openai_execution_credentials_test.go checks OAuth and setup token sources, the
 // selected token and authentication kind, missing-token errors and rejection
 // of setup-token records from the two tested foreign platforms.
 
@@ -50,40 +48,23 @@ func TestOpenAIGatewayServiceGetAccessTokenSetupToken(t *testing.T) {
 	}
 }
 
-// TestGetAccessToken_SparkShadowResolvesToParent supplies a credential-free
-// shadow and a parent reader for an OpenAI OAuth record. Resolve returns the
-// stored parent token and oauth kind when no rotating token source is
-// configured.
-func TestGetAccessToken_SparkShadowResolvesToParent(t *testing.T) {
-	ctx := context.Background()
-
-	parentID := int64(100)
-	parent := Record{
-		ID:       parentID,
-		Platform: capability.PlatformOpenAI,
-		Type:     capability.ProviderTypeOAuth,
-		Status:   billing.StatusActive,
-		Credentials: map[string]any{
-			"access_token": "parent-access-token",
-		},
-	}
-	shadow := Record{
-		ID:               200,
-		Platform:         capability.PlatformOpenAI,
-		Type:             capability.ProviderTypeOAuth,
-		ParentProviderID: &parentID,
-		// Credentials are intentionally absent on the shadow.
-	}
-
-	svc := &OpenAIExecutionCredentials{Parent: func(ctx context.Context, id int64) (*Record, error) {
-		require.Equal(t, parentID, id)
-		return &parent, nil
+// TestOpenAIOAuthExecutionUsesSelectedProvider checks the stored and refreshed
+// token paths for an OAuth provider configured for Spark.
+func TestOpenAIOAuthExecutionUsesSelectedProvider(t *testing.T) {
+	value := &Record{ID: 55, Platform: PlatformOpenAI, Type: ProviderTypeOAuth, Credentials: map[string]any{
+		"access_token": "stored", "model_whitelist": []string{"gpt-5.3-codex-spark"},
 	}}
-
-	// This fixture keeps the shadow empty and omits a token source so the result
-	// identifies the parent reader's stored credential rather than a refresh callback.
-	token, tokenType, err := svc.Resolve(ctx, &shadow)
+	source := &OpenAIExecutionCredentials{}
+	token, kind, err := source.Resolve(t.Context(), value)
 	require.NoError(t, err)
-	require.Equal(t, "parent-access-token", token)
-	require.Equal(t, "oauth", tokenType)
+	require.Equal(t, "stored", token)
+	require.Equal(t, "oauth", kind)
+	source.OpenAI = func(_ context.Context, selected *Record) (string, error) {
+		require.Same(t, value, selected)
+		return "refreshed", nil
+	}
+	token, kind, err = source.Resolve(t.Context(), value)
+	require.NoError(t, err)
+	require.Equal(t, "refreshed", token)
+	require.Equal(t, "oauth", kind)
 }

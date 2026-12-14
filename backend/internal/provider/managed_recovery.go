@@ -49,7 +49,7 @@ type ManagedRecoveryStep uint8
 // health for conditional updates.
 type ManagedRecoveryVersion struct {
 	// UsageObservationVersion captures identity and global health inputs through
-	// ObserveUsageVersion. That helper copies direct proxy, parent and window
+	// ObserveUsageVersion. That helper copies direct proxy and window
 	// pointers plus supported credential collections; unsupported nested values
 	// remain shared.
 	UsageObservationVersion        // identity and global observations

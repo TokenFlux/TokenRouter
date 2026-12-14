@@ -11,9 +11,7 @@ import (
 // SQL update leaves a newer pause intact, then a successful clear attempts an
 // outbox event and invokes configured snapshot synchronization.
 //
-// The predicate includes parent selection and quota dimension, because
-// recovery must refer to the same provider role as the exchange. Failure to
-// enqueue the event is logged after the health update rather than returned as
+// Failure to enqueue the event is logged after the health update rather than returned as
 // a failed clear. Post actions use the true result to clear their local pause
 // before later scheduler publication.
 
@@ -27,7 +25,7 @@ import (
 // returns true. Callers use that result to update their local health fields
 // before publishing any exchanged record.
 func (r *ProviderStore) ClearRefreshCooldownIfUnchanged(ctx context.Context, v provider.RefreshCooldownVersion) (bool, error) {
-	where, args, err := usageObservationPredicate(provider.UsageObservationVersion{CredentialVersion: v.CredentialVersion, ParentProviderID: v.ParentProviderID, QuotaDimension: v.QuotaDimension}, 4, false)
+	where, args, err := usageObservationPredicate(provider.UsageObservationVersion{CredentialVersion: v.CredentialVersion}, 4, false)
 	if err != nil {
 		return false, err
 	}

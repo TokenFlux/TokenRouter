@@ -13,8 +13,7 @@ import (
 // codex_usage_observer.go dispatches throttled writes of Codex quota-header
 // snapshots into provider Extra. Codex quota headers become Extra snapshots
 // for display and quota evaluation. Observing a snapshot does not itself
-// install a provider rate limit; the caller decides whether the record,
-// including a quota shadow, should contribute an observation.
+// install a provider rate limit; the caller decides whether the record should contribute an observation.
 //
 // The observer builds a value patch before reserving the shared write
 // throttle, then dispatches persistence with an independent five-second

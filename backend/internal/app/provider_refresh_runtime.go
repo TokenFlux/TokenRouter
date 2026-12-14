@@ -117,7 +117,7 @@ func provideBackgroundRefresh(store *providerpostgres.ProviderStore, refresh *pr
 		PrepareFailure: prepare, ClearRefreshRequest: post.ClearRefreshRequest,
 		PostActions: post.Run, SyncCleanup: post.SyncWithCleanup,
 		Persist: func(ctx context.Context, value *provider.Record, credentials map[string]any) error {
-			_, err := provider.PersistCredentials(ctx, store, value, credentials, slog.Warn)
+			_, err := provider.PersistCredentials(ctx, store, value, credentials)
 			return err
 		},
 	}

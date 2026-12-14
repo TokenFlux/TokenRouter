@@ -25,12 +25,12 @@ type (
 		// BillingModel is the charge model; UpstreamModel is the vendor model.
 		ExistingInstructions, OriginalModel, NormalizedModel, BillingModel, UpstreamModel string
 	}
-	// MessagesProfile identifies provider credentials and shadow mode for conversion.
+	// MessagesProfile identifies provider credentials for conversion.
 	MessagesProfile struct {
 		Profile       // platform and credential capabilities
 		ID      int64 // selected provider identifier
-		// GrokOAuth identifies Grok OAuth credentials; Shadow identifies a shadow provider.
-		GrokOAuth, Shadow bool
+		// GrokOAuth identifies Grok OAuth credentials.
+		GrokOAuth bool
 	}
 	// ChatProfile combines selected provider capabilities with resolved Chat dispatch observations.
 	ChatProfile struct {

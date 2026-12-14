@@ -141,8 +141,7 @@ type rateLimitedRefreshExecutor struct {
 // cancellation is not separately checked before that callback.
 //
 // The persistence marker uses a nonnil coordinated result map or a nil direct
-// persistence error. A permissive shadow executor can return that map despite
-// skipping storage; production OpenAI refresh eligibility excludes shadows.
+// persistence error.
 // An otherwise successful detected rotation receives SyncCleanup when only its
 // inner deadline expires. Outer cancellation returns its error after cleanup
 // when the success marker was set. Shared configuration, uncertain state and
@@ -225,13 +224,6 @@ func (s RefreshAttempts) Run(
 				shortCircuit = true
 			} else {
 				credentialsPersisted = result.NewCredentials != nil
-				// Successful nonshadow maps were versioned
-				// and saved by the coordinator. The
-				// production refresher excludes shadows,
-				// whose generic coordinator result can
-				// contain a map even though that branch
-				// skipped persistence.
-				_ = result.NewCredentials
 			}
 		} else {
 			// Missing coordinated components select direct

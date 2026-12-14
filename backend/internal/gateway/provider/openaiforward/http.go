@@ -67,10 +67,9 @@ type HTTPInput struct {
 	// DefaultInstructions identifies the gateway prompt prepared for the initial
 	// model. Compact recovery uses it to retain any client and tool guidance.
 	DefaultInstructions string
-	// Stream chooses streaming output; OAuth enables usage snapshots; Shadow
-	// suppresses OAuth snapshots; Grok identifies the platform branch.
-	Stream, OAuth, Shadow, Grok bool
-	StartedAt                   time.Time // forwarding duration origin
+	// OAuth enables usage snapshots. Grok selects platform handling.
+	Stream, OAuth, Grok bool
+	StartedAt           time.Time // forwarding duration origin
 }
 
 // Result contains output observations passed to gateway completion processing.
@@ -313,7 +312,7 @@ func readHTTPAttemptResponse(ctx context.Context, resp *http.Response, body []by
 	}
 
 	bindResponseOnce(responseID)
-	if input.OAuth && !input.Shadow && o.UpdateUsageSnapshot != nil {
+	if input.OAuth && o.UpdateUsageSnapshot != nil {
 		o.UpdateUsageSnapshot(ctx, resp.Header)
 	}
 	// Readers may finish without token observations; supply an empty usage value

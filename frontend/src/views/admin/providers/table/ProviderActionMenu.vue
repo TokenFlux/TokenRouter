@@ -61,7 +61,6 @@
             <Icon name="copy" size="sm" class="text-sky-500" />
             {{ t('admin.providers.duplicateProvider') }}
           </button>
-          <!-- Linked shadow records use parent credentials, so their menu excludes reauthorization and token-refresh actions owned by the credential-bearing parent. -->
           <template v-if="supportsReauth">
             <button
               @click="
@@ -86,17 +85,6 @@
               {{ t('admin.providers.refreshToken') }}
             </button>
           </template>
-          <button
-            v-if="isOpenAIOAuthParent"
-            @click="
-              $emit('create-spark-shadow', provider);
-              $emit('close');
-            "
-            class="dropdown-item text-amber-600"
-          >
-            <Icon name="sparkles" size="sm" />
-            {{ t('admin.providers.createSparkShadow') }}
-          </button>
           <button
             v-if="supportsPrivacy"
             @click="
@@ -174,7 +162,7 @@ import type { Provider } from '@/api/admin/providers.types'
 /**
  * ProviderActionMenu.vue offers maintenance actions for the selected provider and delegates
  * execution to its parent through emitted events. Platform, authentication type, refresh-token
- * presence, spending limits, and linked shadow status determine which actions are presented.
+ * presence and spending limits determine which actions are presented.
  * The parent supplies viewport position, while the menu owns Escape and backdrop dismissal.
  */
 
@@ -196,7 +184,7 @@ const props = defineProps<{
 }>()
 /**
  * emit delegates test, statistics, scheduling, duplication, authorization, credential, quota,
- * privacy, invitation, shadow creation, and deletion actions to the parent.
+ * privacy, invitation, and deletion actions to the parent.
  */
 const emit = defineEmits([
   'close',
@@ -211,7 +199,6 @@ const emit = defineEmits([
   'reset-quota',
   'set-privacy',
   'invite-reset',
-  'create-spark-shadow',
   'delete',
 ])
 /**
@@ -220,7 +207,7 @@ const emit = defineEmits([
  */
 const { t } = useI18n()
 const canDuplicate = computed(() => {
-  if (!props.provider || props.provider.parent_provider_id != null) return false
+  if (!props.provider) return false
   return ['apikey', 'upstream', 'bedrock', 'service_account'].includes(props.provider.type)
 })
 /**
@@ -266,8 +253,7 @@ const hasRecoverableState = computed(() => {
   )
 })
 /**
- * OAuth platform predicates and shadow identity determine whether credential, privacy,
- * invitation, and Spark-shadow maintenance applies to this selected row.
+ * OAuth platform predicates select credential, privacy and invitation actions.
  */
 const isAntigravityOAuth = computed(
   () => props.provider?.platform === 'antigravity' && props.provider?.type === 'oauth',
@@ -277,39 +263,24 @@ const isOpenAIOAuth = computed(
 )
 
 /**
- * isShadow identifies linked providers whose parent owns credentials, excluding their
- * credential refresh, reauthorization, and privacy actions from this menu.
- */
-const isShadow = computed(() => props.provider?.parent_provider_id != null)
-/**
  * Reauthorization and refresh predicates include supported OAuth types and Qoder Cosy records
- * with a recorded refresh token, excluding linked shadows.
+ * with a recorded refresh token.
  */
 const supportsReauth = computed(
-  () =>
-    (props.provider?.type === 'oauth' || props.provider?.type === 'setup-token') && !isShadow.value,
+  () => props.provider?.type === 'oauth' || props.provider?.type === 'setup-token',
 )
 const supportsTokenRefresh = computed(
   () =>
     supportsReauth.value ||
     (props.provider?.platform === 'qoder' &&
       props.provider?.type === 'cosy' &&
-      props.provider.credentials_status?.has_refresh_token === true &&
-      !isShadow.value),
+      props.provider.credentials_status?.has_refresh_token === true),
 )
 
 /**
- * isOpenAIOAuthParent selects OpenAI OAuth parent rows for Spark shadow creation.
- * Providers already linked to a parent do not offer that creation action.
+ * supportsPrivacy enables privacy changes for Antigravity or OpenAI OAuth records.
  */
-const isOpenAIOAuthParent = computed(() => isOpenAIOAuth.value && !isShadow.value)
-/**
- * supportsPrivacy enables privacy changes for Antigravity or OpenAI OAuth records when their
- * credentials belong to this provider rather than a parent.
- */
-const supportsPrivacy = computed(
-  () => (isAntigravityOAuth.value || isOpenAIOAuth.value) && !isShadow.value,
-)
+const supportsPrivacy = computed(() => isAntigravityOAuth.value || isOpenAIOAuth.value)
 /**
  * hasQuotaLimit enables local quota reset for API-key and Bedrock records with any positive
  * total, daily, weekly, or monthly spending limit.

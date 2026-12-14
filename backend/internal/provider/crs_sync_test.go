@@ -7,7 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/provider/transfer"
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // crsExporterStub returns a preconfigured CRS export payload for sync tests.
@@ -15,10 +14,10 @@ type crsExporterStub struct {
 	response *transfer.CRSExportResponse // configured export payload
 }
 
-// crsProviderStoreStub extends crsShadowStore with CRS account ID lookups for
+// crsProviderStoreStub extends crsMemoryStore with CRS account ID lookups for
 // SyncFromCRS and PreviewFromCRS unit tests.
 type crsProviderStoreStub struct {
-	*crsShadowStore // embedded shadow and configuration store
+	*crsMemoryStore // embedded configuration store
 }
 
 // TestBuildSelectedSet supplies absent, empty, populated, and duplicate
@@ -139,47 +138,6 @@ func TestShouldCreateProvider(t *testing.T) {
 	}
 }
 
-// TestGuardCRSShadowParentInvariant adds a Spark shadow to an OpenAI OAuth
-// parent after checking unrestricted target conversion. It asserts incompatible
-// platform/type targets are rejected while OpenAI OAuth remains accepted; this
-// exercises the guard directly.
-func TestGuardCRSShadowParentInvariant(t *testing.T) {
-	ctx := context.Background()
-	repo := newCRSShadowStore()
-
-	mother := &Record{Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth}
-	require.NoError(t, repo.Create(ctx, mother))
-	parentID := mother.ID
-
-	// Without shadows, platform and credential type may change.
-	require.NoError(t, GuardCRSShadowParentInvariant(ctx, repo, mother, capability.PlatformOpenAI, capability.ProviderTypeAPIKey))
-	require.NoError(t, GuardCRSShadowParentInvariant(ctx, repo, mother, capability.PlatformAnthropic, capability.ProviderTypeOAuth))
-
-	// Add a shadow before checking the restrictions.
-	shadow := &Record{
-		Platform:         capability.PlatformOpenAI,
-		Type:             capability.ProviderTypeOAuth,
-		ParentProviderID: &parentID,
-		QuotaDimension:   QuotaDimensionSpark,
-	}
-	require.NoError(t, repo.Create(ctx, shadow))
-
-	// Reject conversion to an OpenAI API Key provider.
-	err := GuardCRSShadowParentInvariant(ctx, repo, mother, capability.PlatformOpenAI, capability.ProviderTypeAPIKey)
-	require.Error(t, err, "must reject converting a shadow parent to openai api_key")
-	require.Contains(t, err.Error(), "spark-shadow parent")
-
-	// Reject an Anthropic target even when its type remains OAuth.
-	require.Error(t, GuardCRSShadowParentInvariant(ctx, repo, mother, capability.PlatformAnthropic, capability.ProviderTypeOAuth),
-		"must reject moving a shadow parent to a non-OpenAI platform even if type stays oauth")
-
-	// Reject a Gemini API Key target.
-	require.Error(t, GuardCRSShadowParentInvariant(ctx, repo, mother, capability.PlatformGemini, capability.ProviderTypeAPIKey))
-
-	// Allow OpenAI OAuth resynchronization while shadows exist.
-	require.NoError(t, GuardCRSShadowParentInvariant(ctx, repo, mother, capability.PlatformOpenAI, capability.ProviderTypeOAuth))
-}
-
 // Fetch returns the stub's configured CRS export payload without network I/O.
 func (s crsExporterStub) Fetch(context.Context, string, string, string) (*transfer.CRSExportResponse, error) {
 	return s.response, nil
@@ -220,7 +178,7 @@ func TestSyncFromCRSOpenAIResponsesPreservesCallerCredentialsMap(t *testing.T) {
 		{ID: "resp-2", Kind: "openai-responses", Name: "two", IsActive: false, Schedulable: true, Credentials: versionedBase},
 	}
 
-	repo := crsProviderStoreStub{crsShadowStore: newCRSShadowStore()}
+	repo := crsProviderStoreStub{crsMemoryStore: newCRSMemoryStore()}
 	syncer := NewCRSSync(repo, nil, crsExporterStub{response: export}, CRSOptions{})
 	res, err := syncer.SyncFromCRS(context.Background(), SyncFromCRSInput{})
 	require.NoError(t, err)

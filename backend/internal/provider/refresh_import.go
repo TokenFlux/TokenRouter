@@ -22,7 +22,7 @@ import (
 // supplied.
 
 // RefreshImported exchanges once for an imported persisted identity and
-// conditionally saves the returned credentials. Nil record, credential shadow or
+// conditionally saves the returned credentials. Nil record or
 // nil exchange is a successful skip; reached registration needs a nonnil context
 // and consistent refresh lock key.
 //
@@ -39,7 +39,7 @@ import (
 // copied; unsupported mutable values retain CloneValues sharing and need caller
 // stability.
 func (api *OAuthRefreshAPI) RefreshImported(ctx context.Context, value *Record, key string, exchange func(context.Context, *Record) map[string]any) error {
-	if value == nil || value.IsCredentialShadow() || exchange == nil {
+	if value == nil || exchange == nil {
 		return nil
 	}
 	if api == nil || api.providerRepo == nil {

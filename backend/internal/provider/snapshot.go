@@ -28,12 +28,9 @@ type ProviderSnapshot struct {
 	// callers replace it with platform defaults when their execution policy supplies them.
 	ModelPolicy ModelRoutingSnapshot `json:"-"`
 	ID          int64                // provider record identifier
-	// ParentProviderID retains optional parent identity. RoutingSnapshot copies
-	// its value so editing this pointer does not change the source record's parent.
-	ParentProviderID *int64 // optional credential parent identifier
-	Platform         string // configured upstream platform identity
-	Type             string // configured provider authentication type
-	AuthMode         string // resolved protocol authentication mode
+	Platform    string               // configured upstream platform identity
+	Type        string               // configured provider authentication type
+	AuthMode    string               // resolved protocol authentication mode
 	// ModelProtocols maps exact final models to their single declared protocol.
 	// Nil means protocol choice is model independent; a nonnil table rejects
 	// models it does not list. RoutingSnapshot gives each snapshot its own copy.
@@ -62,7 +59,7 @@ type ResolvedModelRoute struct {
 }
 
 // RoutingSnapshot copies selection fields with protocols resolved from the
-// record's configuration. Nil records return a zero snapshot; parent, expiry,
+// record's configuration. Nil records return a zero snapshot. Expiry
 // and protocol values are detached. Every platform captures its saved aliases
 // without adapter defaults. Keep the source record stable during capture so its identity and protocol
 // fields describe the same configuration.
@@ -82,10 +79,6 @@ func (r *Record) RoutingSnapshot() ProviderSnapshot {
 		ResolveModelMapping(r, ModelMappingDefaults{}),
 		ResolveEffortModelMapping(r),
 	)
-	if r.ParentProviderID != nil {
-		id := *r.ParentProviderID
-		snapshot.ParentProviderID = &id
-	}
 	if r.ExpiresAt != nil {
 		at := *r.ExpiresAt
 		snapshot.ExpiresAt = &at

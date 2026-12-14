@@ -11,7 +11,7 @@ import (
 
 // The background OpenAI refresher separates provider eligibility from its
 // decision to exchange a near-expiry token. These cases check refresh-token
-// presence, exclusion of credential shadows and the supported OpenAI OAuth
+// presence and the supported OpenAI OAuth
 // type while leaving actual exchanges and persistence to other tests.
 
 // TestOpenAITokenRefresher_NeedsRefresh_SkipsProviderWithoutRefreshToken
@@ -42,18 +42,6 @@ func TestOpenAITokenRefresher_NeedsRefresh_SkipsProviderWithoutRefreshToken(t *t
 		},
 	}
 	require.True(t, refresher.NeedsRefresh(withRT, 5*time.Minute))
-}
-
-// TestOpenAITokenRefresherSkipsShadow compares a credential shadow with a
-// regular OpenAI OAuth record. CanRefresh rejects the shadow despite its
-// matching platform and type, while the regular record remains eligible.
-func TestOpenAITokenRefresherSkipsShadow(t *testing.T) {
-	pid := int64(100)
-	r := &OpenAITokenRefresher{}
-	// Credential shadows are excluded even when their platform and type match.
-	require.False(t, r.CanRefresh(&Record{ID: 200, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, ParentProviderID: &pid}))
-	// A regular OpenAI OAuth provider is eligible; NeedsRefresh separately checks its refresh token.
-	require.True(t, r.CanRefresh(&Record{ID: 100, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Credentials: map[string]any{"refresh_token": "RT"}}))
 }
 
 // TestOpenAITokenRefresher_CanRefresh supplies OpenAI OAuth and API-key

@@ -6,12 +6,10 @@ import (
 	"time"
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
-// compatible_policy.go applies group model restrictions and shadow-parent
-// protocol checks during compatible selection.
+// compatible_policy.go applies group model restrictions during compatible selection.
 // Group model restrictions can target the client name, the group-mapped name,
 // or each provider's final upstream name. Compatible selection checks the first
 // two before candidate choice, then uses provider mapping and Compact rules for
@@ -85,18 +83,4 @@ func (s *Compatible) NeedsUpstreamGroupRestriction(ctx context.Context, groupID 
 		return false
 	}
 	return ch.RestrictionSource() == routing.BillingModelSourceUpstream
-}
-
-// shadowProtocolsAllowed checks a Spark shadow's parent protocol policy for the
-// request. Nil or ordinary providers and requests without a client protocol
-// pass; a shadow with no usable parent fails the protocol check.
-func (s *Compatible) shadowProtocolsAllowed(ctx context.Context, provider *gatewayprovider.ExecutionProvider) bool {
-	if provider == nil || !provider.View().IsShadow() {
-		return true
-	}
-	if source, _ := requeststate.ClientProtocolFromContext(ctx); source == "" {
-		return true
-	}
-	parent := s.parentProviderLookup(ctx)(*provider.Record.ParentProviderID)
-	return parent != nil && gatewayprovider.ExecutionModelPolicy(parent).AllowsProtocol(ctx, "")
 }

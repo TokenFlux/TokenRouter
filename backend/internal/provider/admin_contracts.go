@@ -68,10 +68,6 @@ type AdminStore interface {
 	// ListSchedulableUngroupedByPlatform reads eligible ungrouped providers for
 	// one selected platform.
 	ListSchedulableUngroupedByPlatform(context.Context, string) ([]Record, error)
-	// ListShadowsByParent reads the parent's credential shadows. Returned entries
-	// are nonnil because administration reads each child ID before deleting it;
-	// an empty selection can return nil successfully.
-	ListShadowsByParent(context.Context, int64) ([]*Record, error)
 	// Delete removes the selected provider record through the administrative
 	// store.
 	Delete(context.Context, int64) error
@@ -120,17 +116,12 @@ type (
 	// AdminOptions binds storage extensions and callbacks for provider
 	// administration.
 	AdminOptions struct {
-		// ShadowModels supplies the mapping installed on new Spark shadows.
-		// Configure this callback before CreateShadow constructs a shadow's
-		// credential settings.
-		ShadowModels func() map[string]any
 		// Duplicates saves copied providers with their memberships. Nil makes
 		// DuplicateProvider return a configuration error after construction and
 		// before submitting its write.
 		Duplicates DuplicateStore
 		// Groups validates selected IDs during edits and bulk updates. Nonempty
-		// selections require it; shadow creation validates supplied groups when
-		// this dependency is configured.
+		// selections require it.
 		Groups AdminGroups
 		// Proxies optionally loads associations for credential validation. Nil
 		// skips lookup, and failed lookups leave the prospective record's
@@ -150,7 +141,7 @@ type (
 		// while skipping the upstream privacy request.
 		Privacy *PrivacyService
 		// Quotas supplies the combined billing reset. Configure this dependency before
-		// ResetProviderQuota reaches an eligible parent provider after its lookup.
+		// ResetProviderQuota reaches an eligible provider after its lookup.
 		Quotas ProviderQuotaResetter
 		// RuntimeBlocker optionally removes process scheduling blocks after storage
 		// cleanup calls succeed. Nil skips that process-local action while storage
@@ -216,16 +207,6 @@ type DuplicateStore interface {
 	// opens itself; an already transaction-bound store leaves commit or rollback
 	// to its outer owner.
 	CreateWithProviderGroups(context.Context, *Record, []GroupMembership) error
-}
-
-// ShadowProxyStore supplies shadow records and configuration writes for proxy
-// propagation.
-type ShadowProxyStore interface {
-	// ListShadowsByParent reads the parent's credential shadows for synchronized
-	// proxy changes.
-	ListShadowsByParent(context.Context, int64) ([]*Record, error)
-	// Update saves a shadow record through the supplied store's update path.
-	Update(context.Context, *Record) error
 }
 
 // NewAdmin binds administrative storage and the supplied service callbacks. It

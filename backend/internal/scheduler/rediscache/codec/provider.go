@@ -70,8 +70,6 @@ type providerWire struct {
 	SessionWindowStart  *time.Time // optional session window start
 	SessionWindowEnd    *time.Time // optional session window end
 	SessionWindowStatus string     // stored session window status
-	ParentProviderID    *int64     // optional shadow parent identity
-	QuotaDimension      string     // provider quota accounting dimension
 	// Proxy reuses the caller's proxy pointer while encoding; JSON decoding
 	// creates the stored proxy representation for the returned record.
 	Proxy *egress.Proxy // stored execution proxy data
@@ -203,8 +201,6 @@ func recordToWire(value *provider.Record, seen map[*provider.Record]*providerWir
 	out.SessionWindowStart = value.SessionWindowStart
 	out.SessionWindowEnd = value.SessionWindowEnd
 	out.SessionWindowStatus = value.SessionWindowStatus
-	out.ParentProviderID = value.ParentProviderID
-	out.QuotaDimension = value.QuotaDimension
 	out.Proxy = value.Proxy
 	out.GroupIDs = value.GroupIDs
 
@@ -285,8 +281,6 @@ func recordFromWire(value *providerWire) *provider.Record {
 	out.SessionWindowStart = value.SessionWindowStart
 	out.SessionWindowEnd = value.SessionWindowEnd
 	out.SessionWindowStatus = value.SessionWindowStatus
-	out.ParentProviderID = value.ParentProviderID
-	out.QuotaDimension = value.QuotaDimension
 	out.Proxy = value.Proxy
 	out.GroupIDs = value.GroupIDs
 

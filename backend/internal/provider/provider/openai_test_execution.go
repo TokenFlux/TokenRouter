@@ -28,8 +28,7 @@ import (
 // selection requires declared image output, and API-key text requests can
 // select Chat while OAuth uses Codex Responses.
 //
-// Shadow requests resolve their credential owner for authentication while
-// keeping the selected record's transport identity. Agent Identity task
+// Agent Identity task
 // recovery can replay text and compact attempts once without emitting another
 // start event. Quota headers can produce Extra observations on failed
 // requests, and 429 reconciliation persists a reset before recovering an
@@ -44,9 +43,7 @@ type OpenAIProviderTest struct {
 	// Attributes supplies capabilities for the mapped probe target. A missing
 	// callback leaves automatic and image probes without required output evidence.
 	Attributes ModelAttributeLookup
-	// Store optionally receives probe observations, but credential-shadow lookup
-	// requires its GetByID method. State write errors are ignored by best-effort
-	// paths.
+	// Store optionally receives best-effort probe observations.
 	Store       OpenAIProviderTestStore
 	Transport   QoderTransport               // provider-aware probe HTTP sender
 	ValidateURL func(string) (string, error) // configured API-key root validator
@@ -66,13 +63,8 @@ type OpenAIProviderTest struct {
 	Prepare func(*TestRun, *providercore.Record) error
 }
 
-// OpenAIProviderTestStore loads credential owners and stores probe quota and
-// health observations.
+// OpenAIProviderTestStore persists probe quota and health observations.
 type OpenAIProviderTestStore interface {
-	// GetByID loads the provider needed for credential-owner resolution or returns
-	// a lookup error. Shadow probe preparation propagates that error before
-	// sending an authenticated upstream request.
-	GetByID(context.Context, int64) (*providercore.Record, error)
 	// UpdateExtra stores a quota observation patch under the selected provider ID.
 	// Probe paths treat errors as best effort and can still merge observed values
 	// into their local record.
@@ -99,8 +91,7 @@ type OpenAIProviderTestStore interface {
 //
 // Automatic probe type follows declared final-model output, while explicit
 // image tests require the same capability and explicit text retains its route.
-// OAuth and shadows resolve their credential owner for authentication, keeping
-// the selected record's proxy, concurrency, and state-write ID. API-key text
+// API-key text
 // routes use the requested protocol when supplied for OpenAI, otherwise their
 // resolved configuration.
 //
@@ -165,40 +156,31 @@ func (s *OpenAIProviderTest) Execute(c *TestRun, value *providercore.Record, mod
 		return s.ExecuteImageOAuth(c, ctx, value, testModelID, imagePrompt)
 	}
 
-	credentialProvider := value
-	if value.IsCredentialShadow() {
-		resolved, err := providercore.ResolveCredentialRecord(ctx, s.read, value)
-		if err != nil {
-			return (TestStreamOutput{}).Error(c, err.Error())
-		}
-		credentialProvider = resolved
-	}
-
 	var authToken string
 	var apiURL string
 	var isOAuth bool
 
-	if credentialProvider.IsOAuth() {
+	if value.IsOAuth() {
 		isOAuth = true
 		// Agent Identity derives a signed Authorization assertion for each request.
 		// Token absence therefore rejects bearer authentication while permitting the
 		// task-signing path to continue.
-		if !credentialProvider.IsOpenAIAgentIdentity() {
-			authToken = credentialProvider.GetOpenAIAccessToken()
+		if !value.IsOpenAIAgentIdentity() {
+			authToken = value.GetOpenAIAccessToken()
 		}
-		if authToken == "" && !credentialProvider.IsOpenAIAgentIdentity() {
+		if authToken == "" && !value.IsOpenAIAgentIdentity() {
 			return (TestStreamOutput{}).Error(c, "No access token available")
 		}
 
 		apiURL = "https://chatgpt.com/backend-api/codex/responses"
-	} else if credentialProvider.Type == "apikey" {
+	} else if value.Type == "apikey" {
 		// The protocol-family key accessor also supports Chinese OpenAI-compatible providers.
-		authToken = credentialProvider.GetOpenAIProtocolAPIKey()
+		authToken = value.GetOpenAIProtocolAPIKey()
 		if authToken == "" {
 			return (TestStreamOutput{}).Error(c, "No API key available")
 		}
 
-		baseURL := credentialProvider.OpenAIBaseURL((providercore.ProtocolTarget{Record: credentialProvider}).IsAdaptiveAPIProtocol())
+		baseURL := value.OpenAIBaseURL((providercore.ProtocolTarget{Record: value}).IsAdaptiveAPIProtocol())
 		if baseURL == "" {
 			baseURL = "https://api.openai.com"
 		}
@@ -246,8 +228,8 @@ func (s *OpenAIProviderTest) Execute(c *TestRun, value *providercore.Record, mod
 	req = req.WithContext(upstream.WithHTTPUpstreamProfile(req.Context(), upstream.HTTPUpstreamProfileOpenAI))
 
 	req.Header.Set("Content-Type", "application/json")
-	if credentialProvider.IsOpenAIAgentIdentity() {
-		authHeaders, authErr := s.agentHeaders(ctx, credentialProvider)
+	if value.IsOpenAIAgentIdentity() {
+		authHeaders, authErr := s.agentHeaders(ctx, value)
 		if authErr != nil {
 			return (TestStreamOutput{}).Error(c, "Failed to build Agent Identity authentication")
 		}
@@ -265,12 +247,12 @@ func (s *OpenAIProviderTest) Execute(c *TestRun, value *providercore.Record, mod
 		req.Header.Set("accept", "text/event-stream")
 		req.Header.Set("OpenAI-Beta", "responses=experimental")
 		req.Header.Set("Originator", openai.ResolveCodexOutboundIdentity("").Originator)
-		if customUA := strings.TrimSpace(credentialProvider.GetOpenAIUserAgent()); customUA != "" {
+		if customUA := strings.TrimSpace(value.GetOpenAIUserAgent()); customUA != "" {
 			req.Header.Set("User-Agent", customUA)
 		} else {
 			req.Header.Set("User-Agent", openai.CodexCanonicalUserAgent())
 		}
-		SetChatGPTAccountHeaders(req.Header, credentialProvider)
+		SetChatGPTAccountHeaders(req.Header, value)
 	}
 	s.ApplyRouting(c, value, req, isOAuth)
 	if value.Type == capability.ProviderTypeOAuth {
@@ -283,7 +265,7 @@ func (s *OpenAIProviderTest) Execute(c *TestRun, value *providercore.Record, mod
 	// Routing has selected client identity before permitted provider overrides
 	// run. Apply the shared header filter here so blocked authentication and
 	// session headers cannot replace probe credentials.
-	ApplyProviderHeaderOverrides(credentialProvider, req.Header)
+	ApplyProviderHeaderOverrides(value, req.Header)
 
 	proxyURL := ""
 	if value.ProxyID != nil && value.Proxy != nil {
@@ -313,10 +295,10 @@ func (s *OpenAIProviderTest) Execute(c *TestRun, value *providercore.Record, mod
 		// even when reading fails. The upstream status remains the probe's reported
 		// failure.
 		body, _ := io.ReadAll(resp.Body)
-		body = RedactAgentIdentityBody(ctx, s.read, credentialProvider, body)
-		if !c.TaskRecoveryTried && credentialProvider.IsOpenAIAgentIdentity() && openai.IsAgentTaskInvalidHTTPResponse(resp.StatusCode, body) {
-			expectedTaskID := credentialProvider.GetCredential("task_id")
-			if err := s.EnsureTask(ctx, credentialProvider, expectedTaskID); err != nil {
+		body = RedactAgentIdentityBody(value, body)
+		if !c.TaskRecoveryTried && value.IsOpenAIAgentIdentity() && openai.IsAgentTaskInvalidHTTPResponse(resp.StatusCode, body) {
+			expectedTaskID := value.GetCredential("task_id")
+			if err := s.EnsureTask(ctx, value, expectedTaskID); err != nil {
 				return (TestStreamOutput{}).Error(c, fmt.Sprintf("Agent Identity task recovery failed: %s", err.Error()))
 			}
 			// Set the replay guard before reentering Execute. A repeated task rejection
@@ -419,8 +401,7 @@ func (s *OpenAIProviderTest) executeChat(
 }
 
 // executeNativeCompaction probes Responses with the supplied ordinarily mapped
-// model and fixed compaction payload. OAuth shadows use their credential owner,
-// while transport and observations retain the selected record ID.
+// model and fixed compaction payload.
 //
 // Remote-compaction negotiation is restored after permitted header overrides.
 // Agent Identity task rejection can replay once and retains the start-event
@@ -430,25 +411,17 @@ func (s *OpenAIProviderTest) executeChat(
 // probe leaves administrator capability settings unchanged.
 func (s *OpenAIProviderTest) executeNativeCompaction(c *TestRun, value *providercore.Record, testModelID string) error {
 	ctx := c.Context
-	credentialProvider := value
-	if value.IsShadow() {
-		resolved, err := providercore.ResolveCredentialRecord(ctx, s.read, value)
-		if err != nil {
-			return (TestStreamOutput{}).Error(c, "Failed to resolve provider credentials")
-		}
-		credentialProvider = resolved
-	}
 
 	authToken := ""
 	apiURL := ""
 	isOAuth := false
 	switch {
-	case credentialProvider.IsOAuth():
+	case value.IsOAuth():
 		isOAuth = true
-		if !credentialProvider.IsOpenAIAgentIdentity() {
-			authToken = credentialProvider.GetOpenAIAccessToken()
+		if !value.IsOpenAIAgentIdentity() {
+			authToken = value.GetOpenAIAccessToken()
 		}
-		if authToken == "" && !credentialProvider.IsOpenAIAgentIdentity() {
+		if authToken == "" && !value.IsOpenAIAgentIdentity() {
 			return (TestStreamOutput{}).Error(c, "No access token available")
 		}
 		apiURL = "https://chatgpt.com/backend-api/codex/responses"
@@ -492,8 +465,8 @@ func (s *OpenAIProviderTest) executeNativeCompaction(c *TestRun, value *provider
 	req.Header.Set("Accept", "text/event-stream")
 	// Reapply this negotiation header after provider overrides below.
 	openai.EnsureRemoteCompactionV2Header(req.Header)
-	if credentialProvider.IsOpenAIAgentIdentity() {
-		authHeaders, authErr := s.agentHeaders(ctx, credentialProvider)
+	if value.IsOpenAIAgentIdentity() {
+		authHeaders, authErr := s.agentHeaders(ctx, value)
 		if authErr != nil {
 			return (TestStreamOutput{}).Error(c, "Failed to build Agent Identity authentication")
 		}
@@ -517,7 +490,7 @@ func (s *OpenAIProviderTest) executeNativeCompaction(c *TestRun, value *provider
 
 	if isOAuth {
 		req.Host = "chatgpt.com"
-		SetChatGPTAccountHeaders(req.Header, credentialProvider)
+		SetChatGPTAccountHeaders(req.Header, value)
 		if fingerprintIDs := testCodexFingerprint(value, req.Header); fingerprintIDs != nil {
 			openai.ApplyCodexFingerprintHeaders(req.Header, fingerprintIDs)
 		}
@@ -545,10 +518,10 @@ func (s *OpenAIProviderTest) executeNativeCompaction(c *TestRun, value *provider
 	// Compaction or error inspection operates on that prefix before returning the
 	// probe result.
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	body = RedactAgentIdentityBody(ctx, s.read, credentialProvider, body)
-	if !c.TaskRecoveryTried && credentialProvider.IsOpenAIAgentIdentity() && openai.IsAgentTaskInvalidHTTPResponse(resp.StatusCode, body) {
-		expectedTaskID := credentialProvider.GetCredential("task_id")
-		if err := s.EnsureTask(ctx, credentialProvider, expectedTaskID); err != nil {
+	body = RedactAgentIdentityBody(value, body)
+	if !c.TaskRecoveryTried && value.IsOpenAIAgentIdentity() && openai.IsAgentTaskInvalidHTTPResponse(resp.StatusCode, body) {
+		expectedTaskID := value.GetCredential("task_id")
+		if err := s.EnsureTask(ctx, value, expectedTaskID); err != nil {
 			return (TestStreamOutput{}).Error(c, fmt.Sprintf("Agent Identity task recovery failed: %s", err.Error()))
 		}
 		// Set the run's replay guard before retrying compact execution, preventing a
@@ -599,8 +572,7 @@ func (s *OpenAIProviderTest) executeNativeCompaction(c *TestRun, value *provider
 }
 
 // executeLegacyCompact probes the compact endpoint with an already
-// legacy-mapped model and fixed payload. OAuth shadows resolve authentication
-// through their credential owner, while API-key roots are validated and receive
+// legacy-mapped model and fixed payload. API-key roots are validated and receive
 // the compact path suffix.
 //
 // Agent Identity task rejection can recover and replay once with the same run's
@@ -610,26 +582,18 @@ func (s *OpenAIProviderTest) executeNativeCompaction(c *TestRun, value *provider
 // is written by this method.
 func (s *OpenAIProviderTest) executeLegacyCompact(c *TestRun, value *providercore.Record, testModelID string) error {
 	ctx := c.Context
-	credentialProvider := value
-	if value.IsShadow() {
-		resolved, err := providercore.ResolveCredentialRecord(ctx, s.read, value)
-		if err != nil {
-			return (TestStreamOutput{}).Error(c, "Failed to resolve provider credentials")
-		}
-		credentialProvider = resolved
-	}
 
 	authToken := ""
 	apiURL := ""
 	isOAuth := false
 
 	switch {
-	case credentialProvider.IsOAuth():
+	case value.IsOAuth():
 		isOAuth = true
-		if !credentialProvider.IsOpenAIAgentIdentity() {
-			authToken = credentialProvider.GetOpenAIAccessToken()
+		if !value.IsOpenAIAgentIdentity() {
+			authToken = value.GetOpenAIAccessToken()
 		}
-		if authToken == "" && !credentialProvider.IsOpenAIAgentIdentity() {
+		if authToken == "" && !value.IsOpenAIAgentIdentity() {
 			return (TestStreamOutput{}).Error(c, "No access token available")
 		}
 		apiURL = "https://chatgpt.com/backend-api/codex/responses" + "/compact"
@@ -669,8 +633,8 @@ func (s *OpenAIProviderTest) executeLegacyCompact(c *TestRun, value *providercor
 
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	if credentialProvider.IsOpenAIAgentIdentity() {
-		authHeaders, authErr := s.agentHeaders(ctx, credentialProvider)
+	if value.IsOpenAIAgentIdentity() {
+		authHeaders, authErr := s.agentHeaders(ctx, value)
 		if authErr != nil {
 			return (TestStreamOutput{}).Error(c, "Failed to build Agent Identity authentication")
 		}
@@ -694,7 +658,7 @@ func (s *OpenAIProviderTest) executeLegacyCompact(c *TestRun, value *providercor
 
 	if isOAuth {
 		req.Host = "chatgpt.com"
-		SetChatGPTAccountHeaders(req.Header, credentialProvider)
+		SetChatGPTAccountHeaders(req.Header, value)
 		// Automatic routing can replace the initially selected User-Agent. Rebuild
 		// its Codex companion headers before this compact request reaches transport.
 		openai.EnforceCodexIdentityHeaders(req.Header)
@@ -720,10 +684,10 @@ func (s *OpenAIProviderTest) executeLegacyCompact(c *TestRun, value *providercor
 	// Compaction or error inspection operates on that prefix before returning the
 	// probe result.
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	body = RedactAgentIdentityBody(ctx, s.read, credentialProvider, body)
-	if !c.TaskRecoveryTried && credentialProvider.IsOpenAIAgentIdentity() && openai.IsAgentTaskInvalidHTTPResponse(resp.StatusCode, body) {
-		expectedTaskID := credentialProvider.GetCredential("task_id")
-		if err := s.EnsureTask(ctx, credentialProvider, expectedTaskID); err != nil {
+	body = RedactAgentIdentityBody(value, body)
+	if !c.TaskRecoveryTried && value.IsOpenAIAgentIdentity() && openai.IsAgentTaskInvalidHTTPResponse(resp.StatusCode, body) {
+		expectedTaskID := value.GetCredential("task_id")
+		if err := s.EnsureTask(ctx, value, expectedTaskID); err != nil {
 			return (TestStreamOutput{}).Error(c, fmt.Sprintf("Agent Identity task recovery failed: %s", err.Error()))
 		}
 		// Set the run's replay guard before retrying compact execution, preventing a
@@ -972,9 +936,7 @@ func (s *OpenAIProviderTest) ExecuteImageAPIKey(c *TestRun, ctx context.Context,
 }
 
 // ExecuteImageOAuth builds a Codex Responses image-tool request with provider
-// or shadow-owner authentication. It uses the selected record's proxy,
-// concurrency, and TLS choices while account headers follow the credential
-// owner.
+// authentication, proxy, concurrency and TLS settings.
 //
 // The selected provider supplies the image driver and the outbound agent is paired
 // with Codex identity before sending. Failed statuses return a redacted
@@ -982,19 +944,11 @@ func (s *OpenAIProviderTest) ExecuteImageAPIKey(c *TestRun, ctx context.Context,
 // results before previews are emitted. No result is a probe failure, and this
 // path closes the response without task-recovery replay.
 func (s *OpenAIProviderTest) ExecuteImageOAuth(c *TestRun, ctx context.Context, value *providercore.Record, modelID, prompt string) error {
-	credentialProvider := value
-	if value.IsShadow() {
-		resolved, err := providercore.ResolveCredentialRecord(ctx, s.read, value)
-		if err != nil {
-			return (TestStreamOutput{}).Error(c, "Failed to resolve provider credentials")
-		}
-		credentialProvider = resolved
-	}
 	authToken := ""
-	if !credentialProvider.IsOpenAIAgentIdentity() {
-		authToken = credentialProvider.GetOpenAIAccessToken()
+	if !value.IsOpenAIAgentIdentity() {
+		authToken = value.GetOpenAIAccessToken()
 	}
-	if authToken == "" && !credentialProvider.IsOpenAIAgentIdentity() {
+	if authToken == "" && !value.IsOpenAIAgentIdentity() {
 		return (TestStreamOutput{}).Error(c, "No access token available")
 	}
 
@@ -1025,8 +979,8 @@ func (s *OpenAIProviderTest) ExecuteImageOAuth(c *TestRun, ctx context.Context, 
 	}
 	req = req.WithContext(upstream.WithHTTPUpstreamProfile(req.Context(), upstream.HTTPUpstreamProfileOpenAI))
 	req.Host = "chatgpt.com"
-	if credentialProvider.IsOpenAIAgentIdentity() {
-		authHeaders, authErr := s.agentHeaders(ctx, credentialProvider)
+	if value.IsOpenAIAgentIdentity() {
+		authHeaders, authErr := s.agentHeaders(ctx, value)
 		if authErr != nil {
 			return (TestStreamOutput{}).Error(c, "Failed to build Agent Identity authentication")
 		}
@@ -1042,13 +996,13 @@ func (s *OpenAIProviderTest) ExecuteImageOAuth(c *TestRun, ctx context.Context, 
 	req.Header.Set("Accept", "text/event-stream")
 	req.Header.Set("OpenAI-Beta", "responses=experimental")
 	req.Header.Set("originator", openai.ResolveCodexOutboundIdentity("").Originator)
-	if customUA := strings.TrimSpace(credentialProvider.GetOpenAIUserAgent()); customUA != "" {
+	if customUA := strings.TrimSpace(value.GetOpenAIUserAgent()); customUA != "" {
 		req.Header.Set("User-Agent", customUA)
 	} else {
 		req.Header.Set("User-Agent", openai.CodexCanonicalUserAgent())
 	}
 	s.ApplyRouting(c, value, req, true)
-	SetChatGPTAccountHeaders(req.Header, credentialProvider)
+	SetChatGPTAccountHeaders(req.Header, value)
 	// Routing can replace the initial User-Agent. Pair its Codex companion
 	// headers with that final value before preparing transport for this image
 	// probe.
@@ -1072,7 +1026,7 @@ func (s *OpenAIProviderTest) ExecuteImageOAuth(c *TestRun, ctx context.Context, 
 		// bytes on read failure, then redact Agent Identity values before extracting
 		// the message.
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-		body = RedactAgentIdentityBody(ctx, s.read, credentialProvider, body)
+		body = RedactAgentIdentityBody(value, body)
 		if driverErr := openai.OpenAIImagesMainModelError(resp.StatusCode, body, mainModel, parsed.Model); driverErr != nil {
 			return (TestStreamOutput{}).Error(c, driverErr.Message)
 		}
@@ -1087,7 +1041,7 @@ func (s *OpenAIProviderTest) ExecuteImageOAuth(c *TestRun, ctx context.Context, 
 	if err != nil {
 		return (TestStreamOutput{}).Error(c, fmt.Sprintf("Failed to read image response: %s", err.Error()))
 	}
-	body = RedactAgentIdentityBody(ctx, s.read, credentialProvider, body)
+	body = RedactAgentIdentityBody(value, body)
 
 	results, _, _, _, _, err := openai.CollectOpenAIImagesFromResponsesBody(body, time.Now)
 	if err != nil {
@@ -1111,11 +1065,6 @@ func (s *OpenAIProviderTest) ExecuteImageOAuth(c *TestRun, ctx context.Context, 
 
 	(TestStreamOutput{}).SendEvent(c, providercore.TestEvent{Type: "test_complete", Success: true})
 	return nil
-}
-
-// read loads a provider record through the configured probe store.
-func (s *OpenAIProviderTest) read(ctx context.Context, id int64) (*providercore.Record, error) {
-	return s.Store.GetByID(ctx, id)
 }
 
 // agentHeaders obtains signed authentication through EnsureTask and returns its

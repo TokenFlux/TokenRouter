@@ -465,7 +465,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Module: "providers",
 		Title:  "Batch Delete",
 		Description: "BatchDelete normalizes the supplied IDs into positive unique numeric order before deletion. " +
-			"The batch use case coordinates selected parent trees and reports partial failures through " +
+			"The batch use case deletes selected providers and reports partial failures through " +
 			"successful HTTP batch results. Omitted body fields follow the HTTP handler defaults; " +
 			"explicit null and empty collections retain their documented meanings.",
 		Method:      "POST",
@@ -775,8 +775,8 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Module:  "providers",
 		Title:   "List provider records",
 		TitleZH: "查询提供商",
-		Description: "List queries a paginated provider selection and presents loaded runtime observations with " +
-			"parent hints. Search is trimmed and truncated to one hundred bytes, group=ungrouped maps to " +
+		Description: "List queries a paginated provider selection and presents loaded runtime observations. " +
+			"Search is trimmed and truncated to one hundred bytes, group=ungrouped maps to " +
 			"its sentinel, and negative or malformed group identifiers return 400. Optional scheduler " +
 			"scoring is requested by its separate query flag.  The ETag hashes the assembled item view, " +
 			"pagination and selected query values after loading. A matching conditional header returns " +
@@ -1040,21 +1040,6 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Response:    adminapi.ResponseBrowser,
 		BrowserPath: "/admin/providers",
 		Input:       adminapi.Arguments("/api/v1/admin/providers/setup-token-cookie-auth", []string{}, (*ClaudeCookieAuthRequest)(nil)),
-	}),
-	"providers.shadow.create": adminapi.Define(adminapi.Operation{
-		ID:     "providers.shadow.create",
-		Module: "providers",
-		Title:  "Create Shadow",
-		Description: "CreateShadow strictly binds scheduling and group options for the path-selected parent " +
-			"provider. Administration validates parent eligibility and creates the credential shadow; " +
-			"success returns a shallow redacted view with its parent relationship. Omitted body fields " +
-			"follow the HTTP handler defaults; explicit null and empty collections retain their " +
-			"documented meanings.",
-		Method:      "POST",
-		Path:        "/api/v1/admin/providers/:id/shadow",
-		Response:    "json",
-		BrowserPath: "/admin/providers",
-		Input:       adminapi.Arguments("/api/v1/admin/providers/:id/shadow", []string{}, (*CreateShadowRequest)(nil)),
 	}),
 	"providers.stats.list": adminapi.Define(adminapi.Operation{
 		ID:     "providers.stats.list",

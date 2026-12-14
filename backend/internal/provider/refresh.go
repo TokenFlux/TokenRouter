@@ -206,8 +206,7 @@ func (api *OAuthRefreshAPI) RefreshWithAttemptSnapshot(ctx context.Context, valu
 // current state after the single exchange; reread failures and reached request
 // eligibility failures are still reported. Grok persistence is followed by cache
 // deletion and durable readback; uncertain persistence or readback is contained.
-// A nil credential map still yields Refreshed=true, and credential shadows skip
-// durable persistence. Locks and activity registration remain owned until result
+// A nil credential map still yields Refreshed=true. Locks and activity registration remain owned until result
 // handling and deferred cleanup complete.
 func (api *OAuthRefreshAPI) refreshIfNeeded(
 	ctx context.Context,
@@ -410,7 +409,7 @@ func (api *OAuthRefreshAPI) refreshIfNeeded(
 			// later field in the exchanged working
 			// record.
 			freshProvider = durableProvider
-		} else if !freshProvider.IsCredentialShadow() {
+		} else {
 			writer, ok := api.providerRepo.(CredentialRefreshWriter)
 			if !ok {
 				return nil, fmt.Errorf("%w: conditional credential writer is not configured", ErrRefreshCredentialPersist)
@@ -438,11 +437,6 @@ func (api *OAuthRefreshAPI) refreshIfNeeded(
 				return &OAuthRefreshResult{Provider: current}, nil
 			}
 			freshProvider.Credentials = CloneValues(newCredentials)
-		} else {
-			// A shadow inherits parent authentication. Leave its durable credentials
-			// untouched while reporting the exchanged map from a permissive executor;
-			// the production OpenAI refresher excludes this target before exchange.
-			api.options.Warn("skip persisting credentials to spark shadow provider", "provider_id", freshProvider.ID, "parent_id", *freshProvider.ParentProviderID)
 		}
 	}
 

@@ -46,8 +46,6 @@ const (
 	ConfigSchedulable                                        // administrator scheduling switch
 	ConfigExpiresAt                                          // provider expiration timestamp
 	ConfigAutoPauseOnExpired                                 // expiration scheduling policy
-	ConfigParentProviderID                                   // credential parent identity
-	ConfigQuotaDimension                                     // provider usage dimension
 )
 
 // ConfigurationFields selects administrator-owned values during a locked
@@ -188,12 +186,6 @@ func ApplyConfigurationChange(current, desired *Record, change ConfigurationChan
 	}
 	if change.Fields&ConfigAutoPauseOnExpired != 0 {
 		out.AutoPauseOnExpired = desired.AutoPauseOnExpired
-	}
-	if change.Fields&ConfigParentProviderID != 0 {
-		out.ParentProviderID = desired.ParentProviderID
-	}
-	if change.Fields&ConfigQuotaDimension != 0 {
-		out.QuotaDimension = desired.QuotaDimension
 	}
 	out.GroupIDs = desired.GroupIDs
 	out.Credentials = CloneValues(out.Credentials)

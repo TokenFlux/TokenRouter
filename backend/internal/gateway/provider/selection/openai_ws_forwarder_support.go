@@ -19,7 +19,7 @@ import (
 // and returns an acquired slot or wait plan.
 // A previous Responses identifier binds continuation to the provider that created
 // its state. Response lookup is group-scoped and uses the already resolved
-// routing model; provider mapping, endpoint capability, privacy, parent health,
+// routing model; provider mapping, endpoint capability, privacy,
 // and optional database rechecks decide whether that binding can serve this
 // request.
 //
@@ -223,10 +223,10 @@ func (s *Compatible) ResolveProviderIDByPreviousResponseIDForScheduler(
 // paths.
 //
 // The target must support continuation transport, protocol, model, capability,
-// quota, shadow health, privacy, and applicable upstream group restrictions.
+// quota, privacy, and applicable upstream group restrictions.
 // Paired snapshot and repository readers repeat relevant checks on the latest
 // database record and use that target afterward. Missing records, unschedulable
-// targets, unhealthy parents, database runtime blocks, and disabled Compact
+// targets, database runtime blocks, and disabled Compact
 // trigger best-effort deletion; request-specific compatibility failures can
 // leave the binding intact.
 func (s *Compatible) resolveProviderByPreviousResponseIDForCapability(
@@ -284,14 +284,6 @@ func (s *Compatible) resolveProviderByPreviousResponseIDForCapability(
 	if (hasOpenAIProviderGroupMetadata(provider) && !s.openAIProviderMatchesSchedulingGroup(provider, groupID)) || !s.openAIProviderPassesPrivacyRequirement(ctx, groupID, provider) {
 		return 0, nil, "", nil
 	}
-	if !s.shadowProtocolsAllowed(ctx, provider) || !providercore.ParentHealthyForShadow(gatewayprovider.ExecutionRecord(provider), func(id int64) *providercore.Record {
-		return gatewayprovider.ExecutionRecord(s.parentProviderLookup(ctx)(id))
-	}) {
-		// The shadow cannot use this parent's credentials or protocol policy for
-		// continuation. Clear affinity best-effort until selection can establish a usable parent.
-		_ = store.DeleteResponseProvider(ctx, derefGroupID(groupID), responseID)
-		return 0, nil, "", nil
-	}
 	if !gatewayprovider.ExecutionModelPolicy(provider).SupportsCompatibleRouting(ctx, routingModel) {
 		return 0, nil, "", nil
 	}
@@ -317,14 +309,6 @@ func (s *Compatible) resolveProviderByPreviousResponseIDForCapability(
 			return 0, nil, "", nil
 		}
 		if (hasOpenAIProviderGroupMetadata(latest) && !s.openAIProviderMatchesSchedulingGroup(latest, groupID)) || !s.openAIProviderPassesPrivacyRequirement(ctx, groupID, latest) {
-			return 0, nil, "", nil
-		}
-		if !s.shadowProtocolsAllowed(ctx, latest) || !providercore.ParentHealthyForShadow(gatewayprovider.ExecutionRecord(latest), func(id int64) *providercore.Record {
-			return gatewayprovider.ExecutionRecord(s.parentProviderLookup(ctx)(id))
-		}) {
-			// Fresh target checks still require usable parent credentials and protocol
-			// policy. Remove this shadow's response affinity when that relationship fails validation.
-			_ = store.DeleteResponseProvider(ctx, derefGroupID(groupID), responseID)
 			return 0, nil, "", nil
 		}
 		if !gatewayprovider.ExecutionModelPolicy(latest).SupportsCompatibleRouting(ctx, routingModel) {

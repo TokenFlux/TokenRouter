@@ -199,7 +199,7 @@ Kimi、Zhipu、DeepSeek 等 Anthropic 兼容提供商实际并非 Claude 模型�
 - 长上下文定价与提供商能力无关。价格配置存在有效 token 区间时按总输入命中区间且不叠加模型内置倍率，不受 `long_context_pricing_enabled` 开关影响；无有效区间时由该开关控制是否应用内置阈值和输入/输出倍率（默认开启）。
 - 总输入口径：总输入量 = 输入 + 缓存创建 + 缓存读取，达标后整次请求输入与输出侧分别乘对应倍率。
 - 目录换算与补充：目录 `input/output_cost_per_token_above_*k_tokens` 加载时换算为阈值和倍率，条目手填任一 `long_context_*`（含 `0`）优先覆盖；本地补充仅填缺失维度且不覆盖目录现价，非法字段或非对象条目拒绝整次目录更新，覆盖文件不参与定价。
-- 一致性与开关边界：模型广场上下文区间价与同分组倍率下的 `ActualCost` 一致；普通提供商与 Spark 影子提供商同条件同价；提供商 `extra` 中的旧 OpenAI 长上下文开关不参与判断；`long_context_billing_applied` 仅在实际增费时为真。
+- 一致性与开关边界：模型广场上下文区间价与同分组倍率下的 `ActualCost` 一致；提供商 `extra` 中的旧 OpenAI 长上下文开关不参与判断；`long_context_billing_applied` 仅在实际增费时为真。
 
 ### 提供商成本
 

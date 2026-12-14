@@ -26,7 +26,7 @@ import (
 // thresholds run before model-window checks so their rejection reasons remain
 // distinct from model cooldowns. Compatible providers then evaluate mapped
 // model rules, quota pauses, Grok team and Free OAuth limits, credential
-// blocks, proxy quarantine, shadow parent health, cost/RPM windows, and
+// blocks, proxy quarantine, cost/RPM windows, and
 // upstream group restrictions; non-compatible targets apply the generic
 // selector's model, window, and group rules.
 
@@ -99,7 +99,7 @@ func (s *Diagnostics) prepareEligibilityContext(ctx context.Context, group *rout
 // scheduling thresholds precede ModelPolicy.Schedulable so they are not
 // misreported as model cooldowns. Compatible and generic branches then check
 // model support, quota pauses, Grok team and Free OAuth limits, runtime blocks,
-// proxy quarantine, shadow health, window-cost/RPM gates, and upstream group
+// proxy quarantine, window-cost/RPM gates, and upstream group
 // restrictions without mutating provider state.
 func (s *Diagnostics) diagnosticPlatformFilterReason(
 	ctx context.Context,
@@ -168,12 +168,6 @@ func (s *Diagnostics) diagnosticPlatformFilterReason(
 			}
 			if s.openAIGateway.isOpenAIProxyStreamQuarantined(ctx, provider) {
 				return "proxy_stream_quarantined"
-			}
-			scheduler := &compatiblePicker{service: s.openAIGateway}
-			if !providercore.ParentHealthyForShadow(gatewayprovider.ExecutionRecord(provider), func(id int64) *providercore.Record {
-				return gatewayprovider.ExecutionRecord(scheduler.lookupShadowParentProvider(ctx, id))
-			}) {
-				return "shadow_parent_unhealthy"
 			}
 			if group != nil {
 				groupID := group.ID

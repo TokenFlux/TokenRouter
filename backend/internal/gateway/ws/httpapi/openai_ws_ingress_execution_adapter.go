@@ -88,9 +88,7 @@ func (s *OpenAIWebSocketExecutor) executeWSIngressAdapter(
 	// A provider retry reuses Gin; clear its old reverse tool map before preparing
 	// the new provider so response restoration cannot reuse another target's aliases.
 	gatewayhttp.SetCodexToolNameReverse(c, nil)
-	if _, err := gatewayhttp.PrepareCodexIdentity(ctx, c, s.Requests.Providers, provider); err != nil {
-		return err
-	}
+	gatewayhttp.PrepareCodexIdentity(c, provider)
 	if err := validateOpenAIWSBearerToken(provider, token); err != nil {
 		return err
 	}

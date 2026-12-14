@@ -2733,12 +2733,6 @@ func (s *stubProviderRepo) BindGroups(ctx context.Context, providerID int64, gro
 	return errors.New("not implemented")
 }
 
-// ListShadowsByParent rejects shadow lookup with the fixture's
-// unimplemented-operation error.
-func (s *stubProviderRepo) ListShadowsByParent(ctx context.Context, parentID int64) ([]*gatewayprovider.ExecutionProvider, error) {
-	return nil, errors.New("not implemented")
-}
-
 // ListSchedulable rejects scheduling enumeration with the fixture's
 // unimplemented-operation error.
 func (s *stubProviderRepo) ListSchedulable(ctx context.Context) ([]gatewayprovider.ExecutionProvider, error) {

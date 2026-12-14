@@ -237,7 +237,7 @@ func (s *OpenAIResponsesExecutor) Forward(ctx context.Context, c *gin.Context, p
 		ImageBillingModel: imageBillingModel, ImageSizeTier: imageSizeTier, ImageInputSize: imageInputSize,
 		ImageMainModelAdapted: transformed.ImageMainModelAdapted,
 		DefaultInstructions:   transformed.DefaultInstructions,
-		Stream:                reqStream, OAuth: provider.View().IsOAuth(), Shadow: provider.View().IsShadow(), Grok: provider.View().IsGrok(), StartedAt: startTime,
+		Stream:                reqStream, OAuth: provider.View().IsOAuth(), Grok: provider.View().IsGrok(), StartedAt: startTime,
 	}
 	exchange := openai.HTTPExchangeOptions{
 		StartedAt:          startTime,

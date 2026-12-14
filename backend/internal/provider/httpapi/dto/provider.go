@@ -21,8 +21,7 @@ import (
 // false or zero. Cost, session, RPM, TLS, cache and quota controls appear under
 // their own eligibility predicates; some effective defaults are displayed even
 // when a neighboring limit is disabled. Loaded relationships are added by the
-// full mapper, while parent account fields are enriched separately for
-// credential shadows.
+// full mapper.
 
 // Provider is the redacted administrator view of provider configuration, stored
 // health and relationships.
@@ -249,29 +248,6 @@ type Provider struct {
 	QuotaNotifyTotalEnabled *bool `json:"quota_notify_total_enabled,omitempty"`
 	// total notification threshold value
 	QuotaNotifyTotalThreshold *float64 `json:"quota_notify_total_threshold,omitempty"`
-
-	// ParentProviderID identifies a credential shadow's parent. RuntimePresenter
-	// later resolves matching parents to fill the parent account and privacy
-	// display fields; this mapper initially leaves those fields empty.
-	// credential parent provider identifier
-	ParentProviderID *int64 `json:"parent_provider_id,omitempty"`
-	// shadow quota dimension selector
-	QuotaDimension string `json:"quota_dimension,omitempty"`
-
-	// ParentEmail, ParentPlanType, ParentPrivacyMode, ParentSubscriptionExpiresAt
-	// and ParentChatGPTAccountID are filled together by RuntimePresenter from a
-	// successfully loaded parent. Missing parents and failed parent queries leave
-	// these display fields unchanged.
-	// parent account email hint
-	ParentEmail string `json:"parent_email,omitempty"`
-	// parent subscription plan label
-	ParentPlanType string `json:"parent_plan_type,omitempty"`
-	// parent privacy observation mode
-	ParentPrivacyMode string `json:"parent_privacy_mode,omitempty"`
-	// parent subscription expiry text
-	ParentSubscriptionExpiresAt string `json:"parent_subscription_expires_at,omitempty"`
-	// parent upstream account identifier
-	ParentChatGPTAccountID string `json:"parent_chatgpt_account_id,omitempty"`
 
 	Proxy *Proxy `json:"proxy,omitempty"` // selected proxy display details
 	// ProviderGroups and Groups are populated by ProviderFromRecord from loaded

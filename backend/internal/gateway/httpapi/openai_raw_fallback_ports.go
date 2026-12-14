@@ -128,14 +128,13 @@ func (s *OpenAITextExecutor) newConvertedRawChatAdapter(
 	}
 }
 
-// Profile describes the selected provider, Grok OAuth mode, and shadow flag for
+// Profile describes the selected provider and Grok OAuth mode for
 // the merged Chat conversion runner.
 func (p *openAIConvertedRawChatAdapter) Profile() openaiexecution.MessagesProfile {
 	return openaiexecution.MessagesProfile{
 		Profile:   openAIForwardProfile(p.provider),
 		ID:        p.provider.Record.ID,
 		GrokOAuth: p.provider.View().IsGrokOAuth(),
-		Shadow:    p.provider.View().IsShadow(),
 	}
 }
 

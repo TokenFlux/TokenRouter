@@ -3,7 +3,6 @@ package httpapi
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -177,24 +176,11 @@ func (p openAIForwardTransformAdapter) ClearFingerprint() {
 	StageCodexFingerprintIDs(p.c, nil)
 }
 
-// Fingerprint resolves the credential provider and applies installation
-// metadata before deriving request-header fingerprint IDs. Credential
-// resolution errors return before mutation; later body edits combine their
-// change flags, and the returned IDs belong to the caller's subsequent header
-// stage.
-//
-// Request headers may be absent, in which case the provider fingerprint helper
-// receives nil. This method returns the same derived IDs used to update body
-// metadata, allowing the caller to apply that identity to the outgoing
-// headers. The writable map is borrowed for synchronous edits, and caller
-// staging keeps those IDs attached to this attempt.
+// Fingerprint applies installation metadata and derives one set of fingerprint
+// IDs for the current attempt's body and headers. Missing request headers are
+// passed through as nil.
 func (p openAIForwardTransformAdapter) Fingerprint(ctx context.Context, body map[string]any) (*openai.FingerprintIDs, bool, error) {
-	provider, err := gatewayadapter.CredentialProvider(ctx, p.s.Requests.Providers, p.provider)
-	if err != nil {
-		return nil, false, fmt.Errorf("resolve Codex fingerprint provider: %w", err)
-	}
-	// Resolve credential identity before editing metadata, then use one derived
-	// fingerprint for body metadata and the caller's later outgoing header stage.
+	provider := p.provider
 	changed := gatewayadapter.ApplyCodexClientMetadata(body, provider)
 	var headers http.Header
 	if p.c != nil && p.c.Request != nil {

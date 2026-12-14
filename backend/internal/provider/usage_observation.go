@@ -3,16 +3,15 @@ package provider
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 )
 
 // usage_observation.go captures usage observation versions and constructs
 // cache identities for conditional health updates.
-// Usage observations can complete after credentials, shadow ownership or health
+// Usage observations can complete after credentials or health
 // windows have changed. Captured versions supply identity and old-window
 // comparisons to conditional writers, while cache identities select observations
-// belonging to the current provider credentials and quota dimension.
+// belonging to the current provider credentials.
 
 // Observation errors distinguish a superseded provider identity from missing
 // conditional storage support so callers can leave older results unapplied.
@@ -26,11 +25,6 @@ var (
 // by ObserveUsageVersion before asynchronous work can outlive that observation.
 type UsageObservationVersion struct {
 	CredentialVersion // captured credential and provider identity
-	// ParentProviderID and QuotaDimension identify the observed shadow quota owner.
-	// Conditional writers compare this identity so a query for one parent or
-	// dimension cannot publish for another.
-	ParentProviderID *int64 // observed shadow parent ID
-	QuotaDimension   string // observed quota dimension name
 	// RateLimitedAt, RateLimitResetAt and OverloadUntil retain windows read before
 	// querying. Conditional recovery compares them to keep later health
 	// observations from being cleared by an earlier completed query.
@@ -61,8 +55,7 @@ type UsageObservationWriter interface {
 	ClearUsageRateLimitIfUnchanged(context.Context, UsageObservationVersion) (bool, error)
 }
 
-// ObserveUsageVersion captures credential identity, shadow parent, quota
-// dimension and health timestamps from the supplied record. Nil input returns an
+// ObserveUsageVersion captures credential identity and health timestamps from the supplied record. Nil input returns an
 // empty version; captured pointers and supported credential collections are
 // copied.
 func ObserveUsageVersion(value *Record) UsageObservationVersion {
@@ -71,21 +64,14 @@ func ObserveUsageVersion(value *Record) UsageObservationVersion {
 	}
 	return UsageObservationVersion{
 		CredentialVersion: ObserveCredentialVersion(value),
-		ParentProviderID:  clonePointer(value.ParentProviderID), QuotaDimension: value.QuotaDimension,
-		RateLimitedAt: clonePointer(value.RateLimitedAt), RateLimitResetAt: clonePointer(value.RateLimitResetAt), OverloadUntil: clonePointer(value.OverloadUntil),
+		RateLimitedAt:     clonePointer(value.RateLimitedAt), RateLimitResetAt: clonePointer(value.RateLimitResetAt), OverloadUntil: clonePointer(value.OverloadUntil),
 	}
 }
 
-// UsageCacheIdentity returns the credential digest, status, parent ID and quota
-// dimension used to separate cached usage observations. Nil input returns empty,
-// and an absent parent contributes zero.
+// UsageCacheIdentity separates observations by credential identity and status.
 func UsageCacheIdentity(value *Record) string {
 	if value == nil {
 		return ""
 	}
-	parent := int64(0)
-	if value.ParentProviderID != nil {
-		parent = *value.ParentProviderID
-	}
-	return fmt.Sprintf("%s/%s/%d/%s", RefreshCredentialIdentity(value), value.Status, parent, value.QuotaDimension)
+	return RefreshCredentialIdentity(value) + "/" + value.Status
 }

@@ -109,7 +109,7 @@ func (r *Record) UpstreamProtocolsForLegacy(legacyMode string) []capability.Prot
 }
 
 // NormalizeProviderProtocols validates and stores a canonical native selection
-// in the supplied record before persistence. Nil records and credential shadows
+// in the supplied record before persistence. Nil records
 // are skipped. Explicit arrays are checked for representation, then every
 // selected identifier is checked against platform, type, and authentication
 // options, with duplicates rejected and empty selections retained.
@@ -125,7 +125,7 @@ func (r *Record) UpstreamProtocolsForLegacy(legacyMode string) []capability.Prot
 // DEEPSEEK_USER_ID_SETTING_INVALID before protocol normalization mutates the record.
 // @project-doc docs/interfaces/protocol_capabilities.md#account_native_protocols
 func NormalizeProviderProtocols(provider *Record) error {
-	if provider == nil || provider.IsCredentialShadow() {
+	if provider == nil {
 		return nil
 	}
 	if err := ValidateOpenCodeCredentials(provider); err != nil {

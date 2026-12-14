@@ -336,7 +336,7 @@ func RunConvertedRawChat(
 		return p.SourceErrorResponse(ctx, source, resp, chatBody, billingModel)
 	}
 
-	if profile.Grok && profile.GrokOAuth && !profile.Shadow {
+	if profile.Grok && profile.GrokOAuth {
 		p.UpdateGrokUsage(ctx, upstreamModel, resp.Header, resp.StatusCode)
 	}
 

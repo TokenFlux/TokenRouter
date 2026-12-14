@@ -559,7 +559,6 @@ func (p *openAIWSEntryAdapter) Select(ctx context.Context, previous, hash, model
 		out.Provider = &gatewayws.EntryProvider{
 			ProviderSnapshot: provider.ProviderSnapshot{ID: a.Record.ID, Platform: a.Record.Platform, Type: a.Record.Type, Concurrency: a.Record.Concurrency, RequestIDHeader: provider.UpstreamRequestIDHeaderName(a.View())},
 			Name:             a.Record.Name,
-			Shadow:           a.View().IsShadow(),
 		}
 		out.Target = &openAIWSEntryTarget{root: p, provider: a, selection: selection}
 	}

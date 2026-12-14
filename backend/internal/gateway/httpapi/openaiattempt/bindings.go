@@ -115,7 +115,7 @@ type SelectionPorts struct {
 		previousResponseCanMove bool,
 		platformOverride ...string,
 	) (*gatewaycapture.SelectionResult, scheduler.PlatformDecision, error)
-	// UpdateCodexUsageSnapshotFromHeaders observes successful nonshadow
+	// UpdateCodexUsageSnapshotFromHeaders observes successful
 	// OAuth response headers. It updates provider quota snapshots
 	// independently of generation completion settlement.
 	UpdateCodexUsageSnapshotFromHeaders func(ctx context.Context, providerID int64, headers http.Header)

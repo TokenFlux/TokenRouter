@@ -53,33 +53,6 @@ func TestOpenAIHTTP429StillUsesQuotaResetHeaders(t *testing.T) {
 	require.True(t, svc.Runtime.Blocked(provider.ID, func() string { return providercore.RefreshCredentialIdentity(provider) }), "HTTP 429 保留上游配额重置边界")
 }
 
-// TestOpenAI429FastPath_SkipsSparkShadow compares a Spark shadow and ordinary
-// OAuth record under exhausted global quota headers. The ordinary provider must
-// receive a runtime block while the shadow's provider block remains absent.
-func TestOpenAI429FastPath_SkipsSparkShadow(t *testing.T) {
-	svc := &OpenAIResponseHealth{Runtime: providercore.NewRuntimeBlockState(time.Now)}
-	parentID := int64(800)
-	shadow := &providercore.Record{
-		LoadLocation: time.LoadLocation, ID: 801,
-		Platform:         capability.PlatformOpenAI,
-		Type:             capability.ProviderTypeOAuth,
-		ParentProviderID: &parentID,
-		QuotaDimension:   providercore.QuotaDimensionSpark,
-	}
-	normal := &providercore.Record{LoadLocation: time.LoadLocation, ID: 802, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth}
-
-	headers := http.Header{}
-	headers.Set("x-codex-primary-used-percent", "100")
-	headers.Set("x-codex-primary-reset-after-seconds", "18000")
-	headers.Set("x-codex-primary-window-minutes", "300")
-
-	svc.markOAuth429(context.Background(), shadow, headers, nil)
-	svc.markOAuth429(context.Background(), normal, headers, nil)
-
-	require.False(t, svc.Runtime.Blocked(shadow.ID, func() string { return providercore.RefreshCredentialIdentity(shadow) }), "spark shadow must not be runtime-blocked by /responses global 429")
-	require.True(t, svc.Runtime.Blocked(normal.ID, func() string { return providercore.RefreshCredentialIdentity(normal) }), "normal OpenAI OAuth provider with an exhausted 5h window must be paused")
-}
-
 // Now returns the stored test time or the real clock when its nanosecond value
 // is zero. Atomic loading permits runtime queries to read a time supplied by
 // Set.

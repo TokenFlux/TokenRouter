@@ -79,12 +79,10 @@ type EntryInput struct {
 	MaxProviderSwitches    int             // allowed provider replacement count
 }
 
-// EntryProvider supplies selected provider eligibility, display name, and
-// shadow status.
+// EntryProvider supplies selected provider eligibility and display name.
 type EntryProvider struct {
 	provider.ProviderSnapshot        // selected provider eligibility snapshot
 	Name                      string // selected provider display name
-	Shadow                    bool   // OAuth shadow provider marker
 }
 
 // EntrySelection carries the selected provider target and its admission

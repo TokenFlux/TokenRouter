@@ -17,14 +17,8 @@ import (
 // failure does not cancel unrelated tasks. Cancellation still reaches the
 // service calls through their shared context.
 //
-// Deletion first resolves which selected providers belong to another selected
-// parent. Each selected tree is deleted through its highest available selected
-// ancestor, allowing the store's cascade to remove shadows before their owner.
-// Deletion outcomes are expanded back to requested descendants and sorted for
-// display. Refresh records missing IDs first, then worker outcomes as each
-// acquires the result mutex; error clearing collects outcomes under its own lock.
 
-// ManagementBatchStore supplies provider creation, lookup, editing, and cascade
+// ManagementBatchStore supplies provider creation, lookup, editing, and
 // deletion for batches.
 type ManagementBatchStore interface {
 	// CreateProvider validates and saves one nonnil provider configuration. It
@@ -39,15 +33,10 @@ type ManagementBatchStore interface {
 	// provider. Callers supply nonnil input; raw nonnil patches require a
 	// configuration-aware writer that merges selected keys against current storage.
 	UpdateProvider(context.Context, int64, *UpdateProviderInput) (*Record, error)
-	// GetProvidersByIDs reads the selected records before refresh or cascade
+	// GetProvidersByIDs reads the selected records before refresh or
 	// deletion.
 	GetProvidersByIDs(context.Context, []int64) ([]*Record, error)
-	// DeleteProvider removes a provider after deleting its credential shadows.
-	// Child lookup or deletion errors stop the cascade before the parent call,
-	// so a failed root operation can leave a partially deleted tree. Deletes use
-	// separate storage calls whose transaction completion belongs to the
-	// underlying store or its outer owner. Batch callers apply that root outcome
-	// to every selected descendant assigned to it.
+	// DeleteProvider removes one provider and its memberships.
 	DeleteProvider(context.Context, int64) error
 }
 
@@ -83,12 +72,10 @@ type ManagementBatchResult struct {
 	Warnings []ManagementBatchWarning // successful provider warning messages
 }
 
-// ManagementDeleteResult lists requested provider outcomes after selected-tree
+// ManagementDeleteResult lists requested provider outcomes after batch
 // deletion completes.
 type ManagementDeleteResult struct {
-	// Total counts selected IDs. Success and Failed count their expanded root
-	// outcomes, and SuccessIDs, FailedIDs, and Errors are sorted after all root
-	// workers finish.
+	// Results are sorted by provider ID after all workers finish.
 	Total, // requested provider identifier count
 	Success, // successfully deleted selection count
 	Failed int // failed selected provider count
@@ -119,26 +106,14 @@ func NewManagementBatch(store ManagementBatchStore, managed *ManagedRefreshServi
 	return &ManagementBatch{store: store, managed: managed, creation: options}
 }
 
-// DeleteNormalized deletes selected provider trees with up to five concurrent
-// root operations. Callers supply positive, deduplicated IDs. Missing records
-// receive individual failures, and selected descendants are assigned to their
-// highest selected ancestor present in the lookup result.
-//
-// Each root deletion outcome is applied to its selected descendants. A cycle
-// stops ancestor traversal at the original selected ID; the caller's data still
-// determines the resulting roots. Workers record failures rather than
-// cancelling other trees, then successful IDs, failed IDs, and failure messages
-// are sorted by provider ID.
+// DeleteNormalized deletes positive, deduplicated IDs with up to five workers.
+// Missing providers and per-item failures do not cancel other deletions.
 func (s *ManagementBatch) DeleteNormalized(ctx context.Context, providerIDs []int64) (*ManagementDeleteResult, error) {
 	providers, err := s.store.GetProvidersByIDs(ctx, providerIDs)
 	if err != nil {
 		return nil, err
 	}
 
-	requestedIDs := make(map[int64]struct{}, len(providerIDs))
-	for _, providerID := range providerIDs {
-		requestedIDs[providerID] = struct{}{}
-	}
 	providersByID := make(map[int64]*Record, len(providers))
 	for _, provider := range providers {
 		if provider != nil {
@@ -146,8 +121,7 @@ func (s *ManagementBatch) DeleteNormalized(ctx context.Context, providerIDs []in
 		}
 	}
 
-	rootIDs := make([]int64, 0, len(providerIDs))
-	dependentIDs := make(map[int64][]int64)
+	existingIDs := make([]int64, 0, len(providerIDs))
 	failedIDs := make([]int64, 0)
 	errorsByProvider := make([]ManagementBatchFailure, 0)
 	for _, providerID := range providerIDs {
@@ -160,43 +134,9 @@ func (s *ManagementBatch) DeleteNormalized(ctx context.Context, providerIDs []in
 			})
 			continue
 		}
-
-		// Resolve selected ancestors before launching deletes so a selected
-		// shadow shares its selected parent's result rather than being deleted
-		// independently in parallel.
-		rootID := providerID
-		visited := map[int64]struct{}{providerID: {}}
-		for {
-			current := providersByID[rootID]
-			if current == nil || current.ParentProviderID == nil {
-				break
-			}
-			parentID := *current.ParentProviderID
-			if _, selected := requestedIDs[parentID]; !selected {
-				break
-			}
-			if _, exists := providersByID[parentID]; !exists {
-				break
-			}
-			// Stop traversal when the selected relation cycles. Return to this
-			// request's provider ID so malformed ancestry cannot keep root
-			// resolution looping indefinitely.
-			if _, cyclic := visited[parentID]; cyclic {
-				rootID = providerID
-				break
-			}
-			visited[parentID] = struct{}{}
-			rootID = parentID
-		}
-
-		if rootID != providerID {
-			dependentIDs[rootID] = append(dependentIDs[rootID], providerID)
-			continue
-		}
-		rootIDs = append(rootIDs, providerID)
+		existingIDs = append(existingIDs, providerID)
 	}
 
-	// Bound concurrent parent-tree deletes while each store call cascades shadows.
 	const maxConcurrency = 5
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(maxConcurrency)
@@ -204,28 +144,21 @@ func (s *ManagementBatch) DeleteNormalized(ctx context.Context, providerIDs []in
 	var mu sync.Mutex
 	successIDs := make([]int64, 0, len(providerIDs))
 
-	// A failed tree deletion is an individual outcome. Returning nil keeps the
-	// worker group processing other roots while the mutex protects expanded
-	// descendant results.
-	for _, id := range rootIDs {
-		providerID := id
+	for _, providerID := range existingIDs {
 		g.Go(func() error {
 			err := s.store.DeleteProvider(gctx, providerID)
 
 			mu.Lock()
 			defer mu.Unlock()
-			affectedIDs := append([]int64{providerID}, dependentIDs[providerID]...)
 			if err != nil {
-				for _, affectedID := range affectedIDs {
-					failedIDs = append(failedIDs, affectedID)
-					errorsByProvider = append(errorsByProvider, ManagementBatchFailure{
-						ProviderID: affectedID,
-						Error:      err.Error(),
-					})
-				}
+				failedIDs = append(failedIDs, providerID)
+				errorsByProvider = append(errorsByProvider, ManagementBatchFailure{
+					ProviderID: providerID,
+					Error:      err.Error(),
+				})
 				return nil
 			}
-			successIDs = append(successIDs, affectedIDs...)
+			successIDs = append(successIDs, providerID)
 			return nil
 		})
 	}

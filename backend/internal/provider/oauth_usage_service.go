@@ -66,7 +66,7 @@ type OAuthUsageOptions struct {
 	// Constructor defaults to a no-op; diagnostics do not imply rollback of
 	// earlier accepted persistence.
 	Warn func(string, ...any)
-	// OpenAI retains optional regular/shadow probe callbacks. Their own methods
+	// OpenAI retains optional quota probe callbacks. Their own methods
 	// define cancellation, local merge, admission age, and detached
 	// conditional-write behavior.
 	OpenAI OpenAIUsageOptions

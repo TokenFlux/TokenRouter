@@ -12,7 +12,7 @@ import (
 
 // health_team_linked.go propagates OpenAI workspace deactivation to matching
 // account records with process-local deduplication.
-// OpenAI workspace deactivation affects other non-shadow OpenAI records with
+// OpenAI workspace deactivation affects other OpenAI records with
 // the same saved ChatGPT account ID. Propagation claims a process-local team key before
 // querying, so a failed lookup still delays another attempt until the
 // deduplication interval expires.
@@ -90,7 +90,7 @@ func NewTeamLinkedHealth(store TeamLinkedStore, options TeamLinkedOptions) *Team
 }
 
 // HandleWorkspaceDeactivated propagates a confirmed workspace deactivation to
-// other non-shadow records with the same trimmed ChatGPT account ID. Nil services
+// other records with the same trimmed ChatGPT account ID. Nil services
 // or stores, ineligible triggers, missing IDs, and a live deduplication claim
 // skip propagation. The triggering provider's ordinary 402 handling
 // remains with its caller.
@@ -129,7 +129,7 @@ func (s *TeamLinkedHealth) HandleWorkspaceDeactivated(ctx context.Context, provi
 	var targets []*Record
 	for i := range providers {
 		acc := &providers[i]
-		if acc.ID == provider.ID || acc.IsShadow() || strings.TrimSpace(acc.GetChatGPTAccountID()) != teamID {
+		if acc.ID == provider.ID || strings.TrimSpace(acc.GetChatGPTAccountID()) != teamID {
 			continue
 		}
 		targets = append(targets, acc)

@@ -160,8 +160,6 @@ func buildSchedulerMetadataProvider(provider providercore.Record) providercore.R
 		SessionWindowStart:       provider.SessionWindowStart,
 		SessionWindowEnd:         provider.SessionWindowEnd,
 		SessionWindowStatus:      provider.SessionWindowStatus,
-		ParentProviderID:         provider.ParentProviderID,
-		QuotaDimension:           provider.QuotaDimension,
 		ProviderGroups:           filterSchedulerProviderGroups(provider.ProviderGroups),
 		GroupIDs:                 filterSchedulerGroupIDs(provider.GroupIDs, provider.ProviderGroups),
 		Credentials:              filterSchedulerCredentials(provider.Credentials),

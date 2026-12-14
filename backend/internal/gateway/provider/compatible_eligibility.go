@@ -26,8 +26,7 @@ import (
 // OpenAI quota thresholds come from the request's execution hints, while Grok
 // windows use provider-owned rules. Context hints are replaced by value when
 // thresholds are bound, so a derived attempt can use different thresholds
-// while keeping its parent context intact. Parent credential health for Spark
-// remains a separate lookup, and protocol-specific WS/Compact routes can
+// while keeping its parent context intact. Protocol-specific WS/Compact routes can
 // qualify without ordinary HTTP text support.
 
 const (
@@ -44,9 +43,7 @@ func AllowsCompatibleCompact(provider *ExecutionProvider) bool {
 }
 
 // CompatibleProviderEligible reports whether CompatibleEligibilityReason
-// returns no rejection for this request. Selection callers additionally check
-// a Spark parent's credential health; that storage lookup is separate from
-// these target-local eligibility rules.
+// returns no rejection for this request.
 func CompatibleProviderEligible(ctx context.Context, provider *ExecutionProvider, platform string, requestedModel string, requireCompact bool, requiredCapability providercore.OpenAIEndpointCapability) bool {
 	return CompatibleEligibilityReason(ctx, provider, platform, requestedModel, requireCompact, requiredCapability) == ""
 }
@@ -59,8 +56,7 @@ func CompatibleProviderEligible(ctx context.Context, provider *ExecutionProvider
 // A schedulable provider failing the first model policy stage is reported as
 // model_rate_limited, even if protocol policy caused the failure. Quota pause
 // reasons identify their observed window when available. Diagnostics use this
-// ordered result to explain selection, and callers retain the separate parent
-// credential-health check for shadows.
+// ordered result to explain selection.
 // @project-doc docs/architecture/provider_scheduling_and_cache.md#advanced_scheduler_selection
 func CompatibleEligibilityReason(ctx context.Context, provider *ExecutionProvider, platform string, requestedModel string, requireCompact bool, requiredCapability providercore.OpenAIEndpointCapability) string {
 	platform = strings.TrimSpace(platform)

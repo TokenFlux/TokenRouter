@@ -6,7 +6,6 @@ import (
 	"errors"
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
-	dbprovider "github.com/TokenFlux/TokenRouter/ent/provider"
 	acctcore "github.com/TokenFlux/TokenRouter/internal/provider"
 )
 
@@ -175,9 +174,6 @@ func (r *ProviderStore) updateLockedProvider(ctx context.Context, client *dbent.
 	if provider.Notes == nil {
 		builder.ClearNotes()
 	}
-
-	builder.SetQuotaDimension(dbprovider.QuotaDimension(provider.QuotaDimensionOrDefault()))
-	builder.SetNillableParentProviderID(provider.ParentProviderID)
 
 	return builder.Save(ctx)
 }

@@ -9,7 +9,7 @@ import (
 // oauth_usage_openai.go builds OpenAI usage displays and conditionally
 // persists refreshed Codex quota observations.
 // OpenAI usage display begins with stored Codex windows and can augment them
-// with a regular or shadow quota probe. Missing windows, active rate limiting,
+// with a quota probe. Missing windows, active rate limiting,
 // or eligible stale observations request probing, while separate row
 // timestamps throttle sequential attempts before any upstream result is known.
 //
@@ -22,17 +22,13 @@ import (
 // finishes; five-second cancellation bounds cooperative persistence, while an
 // uncooperative writer can still make shutdown report unfinished work.
 
-// OpenAIUsageOptions supplies regular and shadow quota observations for
+// OpenAIUsageOptions supplies quota observations for
 // display refresh.
 type OpenAIUsageOptions struct {
 	// Probe optionally fetches ordinary quota fields for a stable borrowed record.
 	// Error is returned by direct probing but suppressed by GetOpenAIUsage while
 	// its stored display remains available.
 	Probe func(context.Context, *Record) (map[string]any, error)
-	// Shadow optionally fetches row-owned fields through parent credentials.
-	// GetOpenAIUsage suppresses its query errors and only merges nonempty accepted
-	// updates after checking the tracked context.
-	Shadow func(context.Context, int64, time.Time) (map[string]any, error)
 }
 
 // GetOpenAIUsage builds stored Codex display and optional local statistics
@@ -40,11 +36,8 @@ type OpenAIUsageOptions struct {
 // view; other records and mutable Extra stay caller-owned and stable through
 // callbacks.
 //
-// Probe admission reserves the row timestamp before optional regular/shadow
-// work, including force. Probe errors normally retain stored windows rather
-// than become method errors; successful shadow updates check cancellation
-// before merging, while ordinary probing checks cancellation in its nested
-// operation and that error is suppressed here. Successful updates mutate local
+// Probe admission reserves the row timestamp before optional work, including force.
+// Probe errors retain stored windows. Successful updates mutate local
 // Extra and can schedule conditional persistence. Local statistics
 // independently attach short/weekly totals, creating zero-utilization windows
 // when observations are absent. Callers synchronize the record and provide
@@ -72,36 +65,15 @@ func (s *OAuthUsageService) GetOpenAIUsage(ctx context.Context, provider *Record
 	// sequential upstream retries. Successful updates merge locally, while probe
 	// failure leaves the stored observation available to display.
 	if (force || ShouldRefreshOpenAICodexSnapshot(provider, usage, now)) && s.ShouldProbeOpenAICodexSnapshot(provider.ID, now, force) {
-		if provider.IsShadow() {
-			// Keep shadow updates on this row even when the
-			// callback obtains quota using parent credentials.
-			// Optional callback failure leaves stored windows
-			// available without publishing a new snapshot from this
-			// branch.
-			if s.options.OpenAI.Shadow != nil {
-				if updates, err := s.options.OpenAI.Shadow(ctx, provider.ID, now); err == nil && len(updates) > 0 {
-					if err := ctx.Err(); err != nil {
-						return nil, err
-					}
-					provider.Extra = MergeUsageExtra(provider.Extra, updates)
-					s.PersistOpenAICodexProbeSnapshot(provider, updates)
-					if usage.UpdatedAt == nil {
-						usage.UpdatedAt = &now
-					}
-					ApplyExtraToUsage(usage, provider.Extra, now, s.options.Now)
-				}
+		// Accept only successful ordinary updates, suppressing probe/cancellation
+		// errors here so stored windows can still carry local totals. The nested
+		// probe owns its conditional detached persistence before this local merge.
+		if updates, err := s.ProbeOpenAICodexSnapshot(ctx, provider); err == nil && len(updates) > 0 {
+			provider.Extra = MergeUsageExtra(provider.Extra, updates)
+			if usage.UpdatedAt == nil {
+				usage.UpdatedAt = &now
 			}
-		} else {
-			// Accept only successful ordinary updates, suppressing probe/cancellation
-			// errors here so stored windows can still carry local totals. The nested
-			// probe owns its conditional detached persistence before this local merge.
-			if updates, err := s.ProbeOpenAICodexSnapshot(ctx, provider); err == nil && len(updates) > 0 {
-				provider.Extra = MergeUsageExtra(provider.Extra, updates)
-				if usage.UpdatedAt == nil {
-					usage.UpdatedAt = &now
-				}
-				ApplyExtraToUsage(usage, provider.Extra, now, s.options.Now)
-			}
+			ApplyExtraToUsage(usage, provider.Extra, now, s.options.Now)
 		}
 	}
 
@@ -138,8 +110,7 @@ func (s *OAuthUsageService) GetOpenAIUsage(ctx context.Context, provider *Record
 // platform/capability freshness checks.
 //
 // Only a complete non-rate-limited view delegates to timestamp staleness:
-// ordinary OpenAI OAuth needs Responses WS capability, while shadow rows
-// bypass that capability gate. A missing or invalid eligible timestamp is
+// OpenAI OAuth needs Responses WS capability. A missing or invalid eligible timestamp is
 // stale, and age at the ten-minute boundary requests refresh. This selection
 // requests work only; ShouldProbeOpenAICodexSnapshot separately controls
 // admission and force can bypass that timing gate.
@@ -160,8 +131,7 @@ func ShouldRefreshOpenAICodexSnapshot(provider *Record, usage *UsageInfo, now ti
 }
 
 // isOpenAICodexSnapshotStale reports freshness for stable OpenAI OAuth
-// records. Ordinary rows without Responses WS return false, while shadow rows
-// use the same stored observation timestamp without that gate.
+// records with Responses WS support.
 //
 // Missing Extra, absent update time, or timestamp parse failure is stale for
 // an eligible record. A valid time becomes stale at the ten-minute age
@@ -172,10 +142,8 @@ func isOpenAICodexSnapshotStale(provider *Record, now time.Time) bool {
 	if provider == nil || !provider.IsOpenAIOAuth() {
 		return false
 	}
-	// Require Responses WS capability for ordinary timestamp-only refresh, while
-	// shadow quota comes from account usage and can expire without that transport.
 	// Independent missing-window/rate-limit conditions are handled by the caller.
-	if !provider.IsShadow() && !provider.SupportsResponsesWS() {
+	if !provider.SupportsResponsesWS() {
 		return false
 	}
 	if provider.Extra == nil {

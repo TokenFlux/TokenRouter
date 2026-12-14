@@ -360,22 +360,19 @@ func credentialBlocked(value *gatewayhttp.RequestCredentialExecutor, target *gat
 
 // newRequestCredentialsFixture binds shared runtime blocking, token
 // resolution, and credential recovery for request tests. Optional storage
-// supplies parent/current reads and conditional state capability; optional
+// supplies provider reads and conditional state capability; optional
 // tokens supply acquisition and invalidation callbacks.
 func newRequestCredentialsFixture(store gatewayprovider.ExecutionProviderStore, tokens *providercore.GrokTokenSource) *gatewayhttp.RequestCredentialExecutor {
 	blocks := providercore.NewRuntimeBlockState(time.Now)
 	recovery := &providercore.GrokCredentialRecovery{Runtime: blocks, Warn: slog.Warn}
 	source := &providercore.OpenAIExecutionCredentials{}
 	if store != nil {
-		source.Parent = func(ctx context.Context, id int64) (*providercore.Record, error) {
-			value, err := store.GetByID(ctx, id)
-			return gatewayprovider.ExecutionRecord(value), err
-		}
 		recovery.Read = func(ctx context.Context, id int64) (*providercore.Record, error) {
 			if held, ok := ctx.Value(credentialMutationHoldKey{}).(*credentialMutationHold); ok {
 				return held.read(ctx)
 			}
-			return source.Parent(ctx, id)
+			value, err := store.GetByID(ctx, id)
+			return gatewayprovider.ExecutionRecord(value), err
 		}
 		recovery.State, _ = store.(providercore.GrokCredentialStateWriter)
 	}

@@ -53,7 +53,7 @@
 - EWMA 与逃逸配置：错误率和 TTFT 两个 EWMA alpha 范围均为 `0 < alpha <= 1`。sticky escape 的开关、TTFT 阈值和错误率阈值按三层优先级合并。启用逃逸且错误率阈值在 `(0, 0.5]` 内时，连续 2 次失败即可触发健康逃逸。
 - 时间衰减与反馈清洗：空闲超过 15 秒后错误率按 180 秒半衰期指数衰减，空闲满 5 分钟重置连续失败计数，TTFT 新鲜度则在空闲 30 秒后按 600 秒半衰期回归中性。客户端校验或策略拒绝（如非故障转移 `400`、`413`、`422`）不计入失败样本，同提供商池重试在同一请求内最多记 1 次失败样本。
 - 模型维度延迟：请求完成时按最终分组 alpha 回写统计，并按客户端模型、分组映射模型和提供商映射模型记录有界 TTFT EWMA（最多 4096 项），优先读同模型延迟、缺失时回退提供商级延迟。
-- 运行时统计刷盘：脏统计经单协程节流写入 Redis 散列 `sched:v6:runtime_feedback`（15 分钟 TTL），启动时按时间戳合并恢复，停机时排空并收尾刷盘。
+- 运行时统计刷盘：脏统计经单协程节流写入 Redis 散列 `sched:v7:runtime_feedback`（15 分钟 TTL），启动时按时间戳合并恢复，停机时排空并收尾刷盘。
 - 全零权重与溢出保护：7 项基础权重全为 0 仍合法，粘性加成继续生效，并列候选按 `providers.priority` 和 `provider_id` 稳定排序。管理端保存与实时分流预览均校验合并权重之和有限；基础分组在线上选路时忽略 `advanced_scheduler_overrides`，但可在管理端模拟预览草稿参数。
 
 ### 高级调度流程
@@ -119,10 +119,9 @@ Codex 自动审查请求与父线程的关联，仅在同时满足三项条件�
 
 诊断范围与只读保证：
 
-- 检查项覆盖：使用不分页的分组全集统计排除原因，复用分组 OAuth-only 与协议准入、模型映射与白名单、模型运行时封禁、API Key/Bedrock 额度、窗口费用、RPM、只读自动停调阈值、代理流隔离、OpenAI/Grok 配额自动暂停、Grok 团队冷却与免费层缓存、影子母提供商健康及分组上游白名单。
+- 检查项覆盖：使用不分页的分组全集统计排除原因，复用分组 OAuth-only 与协议准入、模型映射与白名单、模型运行时封禁、API Key/Bedrock 额度、窗口费用、RPM、只读自动停调阈值、代理流隔离、OpenAI/Grok 配额自动暂停、Grok 团队冷却与免费层缓存及分组上游白名单。
 - 严格只读：不拿并发槽、不注册会话、不写粘性、不持久化停调、不启动后台配额刷新，也不修改运行时统计。
 - 未评估信号：依赖请求输入的门禁（endpoint、transport、Compact、媒体）返回 `not_evaluated`，提供商级 Claude Code 客户端形态限制在内部探测与调度诊断中默认旁路，实际请求在完整上下文中按已识别的客户端形态补检。
-- Spark 影子资格：调度、诊断与 WS 复核共用 `ParentHealthyForShadow` 规则，要求母提供商存在、仍为 OpenAI OAuth，且凭据未因状态、到期或临时停调失效；母提供商全局限流、过载和手动调度开关不影响影子。Spark 影子默认模型表由 OpenAI Codex 别名表生成独立恒等映射。
 
 单次候选池的评分公式（`calculation_version = "v2"`）：
 
@@ -150,7 +149,7 @@ Codex 自动审查请求与父线程的关联，仅在同时满足三项条件�
 
 | 缓存对象 | 命名空间 / 版本 | 关键说明 |
 | --- | --- | --- |
-| 调度快照与状态 | `sched:v6:` | 包含 buckets、outbox watermark、provider、meta、last_used、active、ready、ver、epoch、retired、group lifecycle lock、runtime_feedback（异步检查点预热） |
+| 调度快照与状态 | `sched:v7:` | 包含 buckets、outbox watermark、provider、meta、last_used、active、ready、ver、epoch、retired、group lifecycle lock、runtime_feedback（异步检查点预热） |
 | Bucket 重建锁 | `sched:v4:lock:` | 随机 owner token 校验释放，防止旧持有者误删继任者锁；key、类型和 TTL 跨版本不变 |
 | API Key 认证缓存 | 版本 `54`（`KeyApiKeyAuthSnapshotVersion`） | 含 Key 属性、归属身份、模型映射、分组路由、Claude Code 允许客户端形态列表、OpenAI 加速策略与允许档位，以及 Anthropic Fast Mode、1M 上下文与提示词缓存策略（分组价卡独立缓存），见[认证快照](#认证快照) |
 

@@ -5,7 +5,7 @@ import "context"
 // credential_persistence.go persists ordinary credential replacements through
 // field-specific or whole-record storage.
 // Ordinary credential writes can use a field-specific store or a whole-record
-// store, while Spark shadows keep credentials with their parent.
+// store.
 // PersistCredentials replaces the caller record before storage and reports that
 // mutation even when the write fails; refresh comparison is supplied separately
 // by CredentialRefreshWriter.
@@ -30,22 +30,15 @@ type CredentialFieldsUpdater interface {
 }
 
 // PersistCredentials replaces value.Credentials and writes it through the store,
-// preferring CredentialFieldsUpdater when implemented. A nil store, nil record,
-// or credential shadow returns false without a write.
+// preferring CredentialFieldsUpdater when implemented. A nil store or nil record returns false without a write.
 //
 // The true result reports that the input record was changed, including when
 // persistence returns an error. Nil credentials become an empty object, and
 // CloneValues detaches its supported containers while retaining unsupported
 // values. Callers synchronize access to value and keep borrowed values stable;
 // refresh exchanges use CredentialRefreshWriter for identity comparisons.
-func PersistCredentials(ctx context.Context, store CredentialUpdateStore, value *Record, credentials map[string]any, warn func(string, ...any)) (bool, error) {
+func PersistCredentials(ctx context.Context, store CredentialUpdateStore, value *Record, credentials map[string]any) (bool, error) {
 	if store == nil || value == nil {
-		return false, nil
-	}
-	if value.IsCredentialShadow() {
-		if warn != nil {
-			warn("skip persisting credentials to spark shadow provider", "provider_id", value.ID, "parent_id", *value.ParentProviderID)
-		}
 		return false, nil
 	}
 	value.Credentials = CloneValues(credentials)

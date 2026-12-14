@@ -15,8 +15,7 @@ import (
 
 // provider.go defines upstream credentials, scheduling state, and membership
 // in client-facing groups. Scheduling also reads persistent activation,
-// expiry, and cooldown state, while Spark shadows reference a parent for
-// credentials and retain a separate quota dimension and scheduling switch.
+// expiry, and cooldown state.
 
 // Provider declares upstream credentials, egress settings, and persistent scheduling state.
 type Provider struct {
@@ -40,10 +39,7 @@ func (Provider) Mixin() []ent.Mixin {
 	}
 }
 
-// Fields declares credentials, configuration, scheduling state, and shadow
-// identity. Generated inserts use empty credential and metadata maps,
-// active and schedulable state, three concurrent slots, and global quota;
-// provider services validate platform-specific configuration before persistence.
+// Fields declares credentials, configuration and scheduling state.
 func (Provider) Fields() []ent.Field {
 	return []ent.Field{
 		// Administrator provider display name.
@@ -179,10 +175,7 @@ func (Provider) Fields() []ent.Field {
 			SchemaType(map[string]string{dialect.Postgres: "timestamptz"}),
 
 		// temp_unschedulable_until and temp_unschedulable_reason retain temporary
-		// exclusion state. Record.IsSchedulable rejects a future deadline, and
-		// credential shadows also consult the parent deadline before sharing
-		// its credentials and transport.
-		// Recorded temporary-exclusion deadline.
+		// exclusion state. Record.IsSchedulable rejects a future deadline.
 		field.Time("temp_unschedulable_until").
 			Optional().
 			Nillable().
@@ -213,23 +206,10 @@ func (Provider) Fields() []ent.Field {
 			Optional().
 			Nillable().
 			MaxLen(20),
-
-		// parent_provider_id and quota_dimension identify a linked Spark shadow.
-		// The shadow resolves credentials through its parent while maintaining
-		// its own Spark quota and scheduling state; migration 176 enforces
-		// one undeleted shadow per parent.
-		// Optional credential-parent identifier.
-		field.Int64("parent_provider_id").Optional().Nillable().
-			Comment("Parent provider id for a linked spark shadow (NULL = normal)."),
-		// Global-or-Spark quota selection.
-		field.Enum("quota_dimension").Values("global", "spark").Default("global").
-			Comment("'global' (default) or 'spark' (shadow reads codex_bengalfox)."),
 	}
 }
 
-// Edges declares group membership, optional egress, shadow ancestry, and
-// usage relationships. Membership uses a join entity, and the parent edge
-// restricts hard deletion while child-provider references remain.
+// Edges declares group membership, optional egress and usage relationships.
 func (Provider) Edges() []ent.Edge {
 	return []ent.Edge{
 		// provider_groups stores many-to-many membership, allowing one provider
@@ -239,22 +219,11 @@ func (Provider) Edges() []ent.Edge {
 		edge.To("proxy", Proxy.Type).
 			Field("proxy_id").
 			Unique(),
-		// The nullable parent_provider_id backs the parent/children relationship.
-		// Restrict prevents a hard parent deletion while referencing children
-		// remain; migration 176 supplies active shadow uniqueness separately.
-		edge.To("children", Provider.Type).
-			Annotations(entsql.OnDelete(entsql.Restrict)).
-			From("parent").
-			Field("parent_provider_id").
-			Unique(),
 		edge.To("usage_logs", UsageLog.Type),
 	}
 }
 
-// Indexes declares provider filtering and scheduling lookup indexes for
-// Ent. Production SQL migrations supply partial scheduling indexes and
-// the one-shadow-per-parent constraint, so these declarations do not
-// describe every deployed index.
+// Indexes declares lookup indexes. SQL migrations supply partial scheduling indexes.
 func (Provider) Indexes() []ent.Index {
 	return []ent.Index{
 		index.Fields("platform"),
@@ -270,6 +239,5 @@ func (Provider) Indexes() []ent.Index {
 		index.Fields("platform", "priority"),
 		index.Fields("priority", "status"),
 		index.Fields("deleted_at"),
-		index.Fields("parent_provider_id"),
 	}
 }

@@ -30,18 +30,10 @@ import (
 // openai_request_builders_test.go verifies authenticated Responses headers and image-worker request construction.
 //
 // Outgoing Responses requests derive authentication and session identity from
-// the selected OAuth credential, including shadow-provider sources. Builder
+// the selected OAuth credential. Builder
 // tests inspect headers and payloads at construction time, covering staged
 // fingerprints, Compact routing, caller identity repair, and trusted OpenCode
 // conversation forwarding.
-
-// codexProviderIdentityRepoStub supplies one execution provider for shadow
-// identity lookup.
-type codexProviderIdentityRepoStub struct {
-	gatewayprovider.ExecutionProviderStore // unused embedded repository methods
-
-	provider *gatewayprovider.ExecutionProvider // returned shadow identity source
-}
 
 // TestOpenAIAgentIdentityPassthroughKeepsSessionAndPromptCacheHeaders compares
 // Agent Assertion and OAuth passthrough requests. It checks authentication
@@ -250,53 +242,6 @@ func TestBuildUpstreamRequestOpenAIPassthrough_OffModeKeepsIsolatedSession(t *te
 	assert.NotEmpty(t, req.Header.Get("session_id"))
 	assert.NotEqual(t, openai.ResolveConvergedSessionID(testCodexFingerprintSeed), req.Header.Get("session_id"), "off 模式不得收敛 session_id")
 	assert.Empty(t, req.Header.Get("x-codex-window-id"))
-}
-
-// GetByID returns the fixed execution provider for shadow-source identity
-// resolution. The fixture ignores the requested ID and retains pointer
-// identity. Callers read the supplied provider as the shared fixture value.
-func (s *codexProviderIdentityRepoStub) GetByID(_ context.Context, _ int64) (*gatewayprovider.ExecutionProvider, error) {
-	return s.provider, nil
-}
-
-// TestCodexProviderIdentitySourceResolvesShadowAndOverwritesFailoverContext
-// prepares a shadow provider followed by a different OAuth provider. It checks
-// parent identity selection, parent-scoped session construction, and
-// replacement of the previously bound HTTP identity source.
-func TestCodexProviderIdentitySourceResolvesShadowAndOverwritesFailoverContext(t *testing.T) {
-	recorder := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(recorder)
-	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
-
-	parentID := int64(11)
-	parent := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: parentID, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Credentials: map[string]any{
-		"chatgpt_account_id": "team-provider",
-		"chatgpt_user_id":    "user-1",
-	}}}
-	shadow := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 111, ParentProviderID: &parentID, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth}}
-	service := newResponsesFixture(responsesFixtureInputs{providers: &codexProviderIdentityRepoStub{provider: parent}})
-
-	resolved, err := PrepareCodexIdentity(context.Background(), c, service.Requests.Providers, shadow)
-	require.NoError(t, err)
-	require.Same(t, parent.View(), resolved)
-	require.Same(t, parent.View(), CodexIdentityRecord(c, shadow.View()))
-
-	req, err := service.Requests.Build(
-		context.Background(), c, shadow,
-		[]byte(`{"model":"gpt-5.6-codex","stream":true,"prompt_cache_key":"client-session"}`),
-		"token", true, "client-session", true,
-	)
-	require.NoError(t, err)
-	require.Equal(t, openai.IsolateOpenAIUpstreamSessionID(0, provideradapter.CodexIdentityNamespace(parent.View()), "client-session"), req.Header.Get("session_id"))
-
-	next := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 19, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Credentials: map[string]any{
-		"chatgpt_account_id": "other-provider",
-		"chatgpt_user_id":    "user-2",
-	}}}
-	resolved, err = PrepareCodexIdentity(context.Background(), c, service.Requests.Providers, next)
-	require.NoError(t, err)
-	require.Same(t, next.View(), resolved)
-	require.Same(t, next.View(), CodexIdentityRecord(c, shadow.View()))
 }
 
 // TestBuildUpstreamRequestNamespacesCodexIdentityByOAuthProvider builds
@@ -924,4 +869,20 @@ func TestOpenAIRequests_DeepSeekResponsesUserSwitch(t *testing.T) {
 			require.False(t, gjson.GetBytes(out, "user").Exists())
 		})
 	}
+}
+
+// TestCodexAttemptIdentityFollowsFailover verifies a new provider replaces
+// the staged identity without inheriting fingerprints from a failed attempt.
+func TestCodexAttemptIdentityFollowsFailover(t *testing.T) {
+	c := newFingerprintStageTestContext(t)
+	first := newFingerprintExecutionProvider(2201, nil)
+	next := newFingerprintExecutionProvider(2202, nil)
+	PrepareCodexIdentity(c, first)
+	ids := &openai.FingerprintIDs{ProviderID: first.Record.ID}
+	StageCodexFingerprintIDs(c, ids)
+	require.Same(t, first.View(), CodexIdentityRecord(c, nil))
+	require.Same(t, ids, StagedCodexFingerprintIDs(c, first.View()))
+	PrepareCodexIdentity(c, next)
+	require.Same(t, next.View(), CodexIdentityRecord(c, first.View()))
+	require.Nil(t, StagedCodexFingerprintIDs(c, next.View()))
 }

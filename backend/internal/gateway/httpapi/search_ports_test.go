@@ -99,7 +99,7 @@ func TestSearchNativePortsCompleteEachRequestOnce(t *testing.T) {
 				BillingDefaults: pricing.OperationPrices{SearchPricePer1k: &searchPrice},
 			})
 			fixture.Dependencies.Calculator = billing.NewCalculator(catalogue, billing.CalculatorOptions{})
-			recorder := fixture.Core(nil, false)
+			recorder := fixture.Core(nil)
 			// Leave Workers nil so mandatory recording finishes inline before HTTP
 			// returns; the following per-request counters can then observe completed
 			// funds and usage writes.

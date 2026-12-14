@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"context"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -11,18 +10,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
-// codex_attempt_identity.go stages credential-source identity and
-// provider-matched fingerprints for Codex attempts. Codex request identity
-// follows the provider whose credentials an attempt uses, including the parent
-// of a shadow provider. Successful later preparation replaces staged identity
-// so session isolation and body metadata are derived from its credential
-// source. Resolution errors return before publishing new identity.
-//
-// Fingerprint IDs are a separate staged object used by both headers and body
-// rewriting. Nil staging clears earlier IDs, and reads accept an object only
-// when its provider matches the current record or that record's credential parent.
-// This check prevents one attempt's IDs from being applied to a different
-// provider after failover, while shadow requests can share their parent's identity.
+// codex_attempt_identity.go stages the current provider identity and fingerprint
+// for an outbound attempt. Provider ID checks keep a retry on another provider
+// from using the previous attempt's headers or body metadata.
 
 // Codex context keys keep credential-source records and fingerprint IDs separate
 // so each attempt can replace one staging value through its own preparation step.
@@ -46,28 +36,12 @@ type (
 	}
 )
 
-// PrepareCodexIdentity resolves shadow credentials for each attempt and replaces the previous identity.
-// A nil provider yields a nil record through ExecutionProvider.View. Shadow
-// resolution uses reader and returns errors before context staging changes;
-// success stores the selected record pointer when a Gin context is supplied.
-// Callers stop preparation on error because an earlier staged source can still
-// remain in that context.
-func PrepareCodexIdentity(ctx context.Context, c *gin.Context, reader gatewayadapter.ExecutionProviderReader, value *gatewayadapter.ExecutionProvider) (*provider.Record, error) {
-	source := value
-	if value != nil && value.View().IsShadow() {
-		// A shadow executes with its parent's credentials. Resolve that source
-		// before publishing identity so headers and session isolation name the credential owner.
-		resolved, err := gatewayadapter.CredentialProvider(ctx, reader, value)
-		if err != nil {
-			return nil, err
-		}
-		source = resolved
-	}
-	record := source.View()
+// PrepareCodexIdentity replaces any identity left by an earlier attempt.
+func PrepareCodexIdentity(c *gin.Context, value *gatewayadapter.ExecutionProvider) {
+	record := value.View()
 	if c != nil {
 		c.Set(codexIdentityStateKey, codexIdentityState{source: record})
 	}
-	return record, nil
 }
 
 // CodexIdentityRecord returns the staged credential source or the supplied fallback.
@@ -96,13 +70,7 @@ func StageCodexFingerprintIDs(c *gin.Context, ids *openai.FingerprintIDs) {
 }
 
 // StagedCodexFingerprintIDs returns staged IDs eligible for the supplied Codex provider.
-// Missing or unusable state returns nil. Eligibility requires matching ProviderID
-// or ParentProviderID, and the returned pointer is the same object installed by staging.
-//
-// Codex protocol eligibility is checked before fingerprint ownership. A shadow
-// can execute with its parent's credentials, so IDs derived for that parent
-// remain eligible for the shadow. A record matching neither provider nor parent
-// ID receives nil, making upstream header and body helpers leave its identity alone.
+// Missing state or a different provider ID returns nil.
 func StagedCodexFingerprintIDs(c *gin.Context, value *provider.Record) *openai.FingerprintIDs {
 	if c == nil || value == nil || !value.UsesOpenAICodexProtocol() {
 		return nil
@@ -116,9 +84,7 @@ func StagedCodexFingerprintIDs(c *gin.Context, value *provider.Record) *openai.F
 		return nil
 	}
 	ids := state.ids
-	// Shadow providers can use fingerprint IDs derived from their credential parent.
-	// Reject other provider IDs so a later attempt cannot inherit an unrelated identity.
-	if ids.ProviderID != value.ID && (value.ParentProviderID == nil || *value.ParentProviderID != ids.ProviderID) {
+	if ids.ProviderID != value.ID {
 		return nil
 	}
 	return ids

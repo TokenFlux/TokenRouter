@@ -214,7 +214,7 @@ func (s *managementCreateFixture) ForceAntigravityPrivacy(context.Context, *prov
 // routes are configured for this fixture, whose empty privacy observations keep
 // follow-up effects controlled.
 func newManagementCreateFixtureHandler(source *managementCreateFixture) *ManagementHandler {
-	presenter := NewRuntimePresenter(providercore.NewRuntimeStatusReader(providercore.RuntimeStatusOptions{}), source, nil)
+	presenter := NewRuntimePresenter(providercore.NewRuntimeStatusReader(providercore.RuntimeStatusOptions{}), nil)
 	batch := providercore.NewManagementBatch(source, nil, providercore.ManagementCreationOptions{Privacy: source})
 	return NewManagementHandler(source, ManagementOptions{Presenter: presenter, Privacy: source, Batch: batch})
 }
@@ -477,7 +477,7 @@ func newMutationHandler(source *managementMutationFixture, invalidator providerc
 		options.Invalidate = invalidator.InvalidateToken
 	}
 	managed := providercore.NewManagedRefreshService(options)
-	presenter := NewRuntimePresenter(providercore.NewRuntimeStatusReader(providercore.RuntimeStatusOptions{}), source, nil)
+	presenter := NewRuntimePresenter(providercore.NewRuntimeStatusReader(providercore.RuntimeStatusOptions{}), nil)
 	batch := providercore.NewManagementBatch(source, managed, providercore.ManagementCreationOptions{Privacy: source})
 	return NewManagementHandler(source, ManagementOptions{Managed: managed, Presenter: presenter, RuntimePresenter: presenter, Privacy: source, Batch: batch})
 }

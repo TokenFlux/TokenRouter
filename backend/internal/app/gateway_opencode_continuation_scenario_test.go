@@ -91,7 +91,7 @@ func TestOpenCodePublicResponsesContinuation(t *testing.T) {
 				funds := &gatewaytestkit.SettlementStore{}
 				recording := gatewaytestkit.NewRecording(logs, funds, nil, false)
 				recording.Options.DefaultMultiplier = 1
-				source.Recorder = recording.Core(nil, true)
+				source.Recorder = recording.Core(nil)
 				user := &identity.User{ID: 7, Balance: 100, Status: "active"}
 				keys := testkit.NewService(&openCodeHTTPKeys{key: &apikey.APIKey{ID: 8, Key: "client-secret", Status: "active", UserID: user.ID, User: user, GroupID: &groupID, Group: group, BillingMode: "balance"}}, nil, nil, nil, nil, nil, cfg)
 				t.Cleanup(keys.Stop)
@@ -232,7 +232,7 @@ func TestOpenAIAPIKeyPublicResponsesContinuationRequiresExplicitSwitch(t *testin
 			funds := &gatewaytestkit.SettlementStore{}
 			recording := gatewaytestkit.NewRecording(logs, funds, nil, false)
 			recording.Options.DefaultMultiplier = 1
-			source.Recorder = recording.Core(nil, true)
+			source.Recorder = recording.Core(nil)
 			user := &identity.User{ID: 9, Balance: 100, Status: "active"}
 			keys := testkit.NewService(&openCodeHTTPKeys{key: &apikey.APIKey{ID: 10, Key: "client-key", Status: "active", UserID: user.ID, User: user, GroupID: &groupID, Group: group, BillingMode: "balance"}}, nil, nil, nil, nil, nil, cfg)
 			t.Cleanup(keys.Stop)
@@ -369,7 +369,7 @@ func TestOpenAIResponsesInputTokensContinuation(t *testing.T) {
 			funds := &gatewaytestkit.SettlementStore{}
 			recording := gatewaytestkit.NewRecording(logs, funds, nil, false)
 			recording.Options.DefaultMultiplier = 1
-			source.Recorder = recording.Core(nil, true)
+			source.Recorder = recording.Core(nil)
 			user := &identity.User{ID: 11, Balance: 100, Status: "active"}
 			keys := testkit.NewService(&openCodeHTTPKeys{key: &apikey.APIKey{ID: 12, Key: "count-client-key", Status: "active", UserID: user.ID, User: user, GroupID: &groupID, Group: group, BillingMode: "balance"}}, nil, nil, nil, nil, nil, cfg)
 			t.Cleanup(keys.Stop)
@@ -530,7 +530,7 @@ func TestOpenAIResponsesContinuation_ClientDisconnectAfterResponseID(t *testing.
 		funds := &gatewaytestkit.SettlementStore{}
 		recording := gatewaytestkit.NewRecording(logs, funds, nil, false)
 		recording.Options.DefaultMultiplier = 1
-		source.Recorder = recording.Core(nil, true)
+		source.Recorder = recording.Core(nil)
 
 		user := &identity.User{ID: 7, Balance: 100, Status: "active"}
 		keys := testkit.NewService(&openCodeHTTPKeys{key: &apikey.APIKey{ID: 8, Key: "client-secret", Status: "active", UserID: user.ID, User: user, GroupID: &groupID, Group: group, BillingMode: "balance"}}, nil, nil, nil, nil, nil, cfg)
@@ -696,7 +696,7 @@ func TestOpenAIResponsesContinuation_ClientDisconnectAfterResponseID(t *testing.
 		funds := &gatewaytestkit.SettlementStore{}
 		recording := gatewaytestkit.NewRecording(logs, funds, nil, false)
 		recording.Options.DefaultMultiplier = 1
-		source.Recorder = recording.Core(nil, true)
+		source.Recorder = recording.Core(nil)
 
 		user := &identity.User{ID: 9, Balance: 100, Status: "active"}
 		keys := testkit.NewService(&openCodeHTTPKeys{key: &apikey.APIKey{ID: 10, Key: "client-secret-2", Status: "active", UserID: user.ID, User: user, GroupID: &groupID, Group: group, BillingMode: "balance"}}, nil, nil, nil, nil, nil, cfg)

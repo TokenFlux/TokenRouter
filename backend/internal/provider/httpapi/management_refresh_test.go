@@ -17,7 +17,6 @@ import (
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
-	"github.com/TokenFlux/TokenRouter/internal/server/httpx"
 )
 
 // Manual refresh results can arrive after an administrator changes provider
@@ -119,25 +118,6 @@ func TestRefreshSingleProviderRoutesGrokThroughGrokOAuthService(t *testing.T) {
 	require.Equal(t, "SUPER_GROK", adminSvc.updatedCredentials["subscription_tier"])
 	require.Equal(t, "ACTIVE", adminSvc.updatedCredentials["entitlement_status"])
 	require.Equal(t, adminSvc.updatedCredentials, updated.Credentials)
-}
-
-// TestRefreshSingleProvider_RejectsShadow supplies an OpenAI OAuth credential
-// shadow to an otherwise empty managed service. Validation returns the shadow
-// rejection as 400 before any unconfigured exchange dependency can be reached.
-func TestRefreshSingleProvider_RejectsShadow(t *testing.T) {
-	h := providercore.NewManagedRefreshService(providercore.ManagedRefreshOptions{}) // Shadow validation returns before using dependencies.
-	parentID := int64(5)
-	shadow := &providercore.Record{
-		ID:               9,
-		Platform:         capability.PlatformOpenAI,
-		Type:             capability.ProviderTypeOAuth, // OAuth eligibility passes so the shadow check is exercised.
-		ParentProviderID: &parentID,
-		QuotaDimension:   providercore.QuotaDimensionSpark,
-	}
-
-	_, _, err := h.Refresh(context.Background(), shadow)
-	require.Error(t, err, "影子刷新应被早拒")
-	require.Equal(t, http.StatusBadRequest, httpx.ErrorCode(err))
 }
 
 // TestApplyOAuthCredentialsDiscardsDeprecatedLongContextBillingExtra submits

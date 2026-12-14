@@ -5,15 +5,11 @@ import { flushPromises, mount } from '@vue/test-utils'
 import ProvidersView from '../ProvidersView.vue'
 import ProviderActionMenu from '@/views/admin/providers/table/ProviderActionMenu.vue'
 import PlatformTypeBadge from '@/components/common/PlatformTypeBadge.vue'
-import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 
-// ProvidersView.sparkShadow.spec.ts checks provider action wiring, inherited
-// shadow metadata, and Grok plan labels. Page mounts use observable child
-// events and row slots to verify API dispatch, confirmation behavior, safe
-// homepage links, and refreshed snapshot presentation.
+// ProvidersView.actions.spec.ts checks duplicate actions, safe homepage links and Grok plan labels.
 
-// Provider action spies capture duplicate and shadow requests alongside list
+// Provider action spies capture duplicate requests alongside list
 // reloads and notifications, so event wiring is observable without creating
 // accounts.
 const {
@@ -23,7 +19,6 @@ const {
   getAllProxies,
   getAllGroups,
   duplicateProvider,
-  createSparkShadow,
   showSuccess,
   showError,
 } = vi.hoisted(() => ({
@@ -33,7 +28,6 @@ const {
   getAllProxies: vi.fn(),
   getAllGroups: vi.fn(),
   duplicateProvider: vi.fn(),
-  createSparkShadow: vi.fn(),
   showSuccess: vi.fn(),
   showError: vi.fn(),
 }))
@@ -45,7 +39,6 @@ vi.mock('@/api/admin', () => ({
       listWithEtag,
       getBatchTodayStats,
       duplicate: duplicateProvider,
-      createSparkShadow,
       delete: vi.fn(),
       batchClearError: vi.fn(),
       batchRefresh: vi.fn(),
@@ -119,7 +112,7 @@ const mountView = () =>
     },
   })
 
-describe('admin ProvidersView — 外审 F2:spark 影子创建接线', () => {
+describe('admin ProvidersView — 复制提供商', () => {
   beforeEach(() => {
     localStorage.clear()
     for (const fn of [
@@ -129,7 +122,6 @@ describe('admin ProvidersView — 外审 F2:spark 影子创建接线', () => {
       getAllProxies,
       getAllGroups,
       duplicateProvider,
-      createSparkShadow,
       showSuccess,
       showError,
     ]) {
@@ -141,7 +133,6 @@ describe('admin ProvidersView — 外审 F2:spark 影子创建接线', () => {
     getAllProxies.mockResolvedValue([])
     getAllGroups.mockResolvedValue([])
     duplicateProvider.mockResolvedValue({ id: 998, name: 'parent-acc (Copy)' })
-    createSparkShadow.mockResolvedValue({ id: 999, name: 'parent-acc (Spark)' })
   })
 
   afterEach(() => {
@@ -215,55 +206,6 @@ describe('admin ProvidersView — 外审 F2:spark 影子创建接线', () => {
     consoleError.mockRestore()
     wrapper.unmount()
   })
-
-  // A menu event requests a Spark shadow for its parent account. Confirming
-  // the displayed dialog calls the shadow endpoint with the derived name and
-  // reports success.
-  it('ProviderActionMenu 的 create-spark-shadow 事件触发 createSparkShadow API + 成功提示', async () => {
-    const wrapper = mountView()
-    await flushPromises()
-
-    const menu = wrapper.findComponent(ProviderActionMenu)
-    expect(menu.exists()).toBe(true)
-
-    menu.vm.$emit('create-spark-shadow', { id: 42, name: 'parent-acc' })
-    await flushPromises()
-
-    // Resolve the visible confirmation before checking dispatch, because the
-    // menu event alone only prepares the shadow creation request.
-    const dialog = wrapper.findAllComponents(ConfirmDialog).find((d) => d.props('show'))
-    expect(dialog).toBeTruthy()
-    dialog?.vm.$emit('confirm')
-    await flushPromises()
-
-    expect(createSparkShadow).toHaveBeenCalledTimes(1)
-    expect(createSparkShadow).toHaveBeenCalledWith(42, { name: 'parent-acc (Spark)' })
-    expect(showSuccess).toHaveBeenCalledWith('admin.providers.createSparkShadowSuccess')
-    wrapper.unmount()
-  })
-
-  // A Spark shadow request opens a confirmation dialog for the parent.
-  // Cancelling that dialog leaves the creation endpoint uncalled and closes
-  // the attempted operation.
-  it('用户取消确认时不调用 API', async () => {
-    const wrapper = mountView()
-    await flushPromises()
-
-    wrapper
-      .findComponent(ProviderActionMenu)
-      .vm.$emit('create-spark-shadow', { id: 42, name: 'parent-acc' })
-    await flushPromises()
-
-    // Cancel the visible confirmation before checking dispatch so the test
-    // covers the dialog event wired by the page.
-    const dialog = wrapper.findAllComponents(ConfirmDialog).find((d) => d.props('show'))
-    expect(dialog).toBeTruthy()
-    dialog?.vm.$emit('cancel')
-    await flushPromises()
-
-    expect(createSparkShadow).not.toHaveBeenCalled()
-    wrapper.unmount()
-  })
 })
 
 // mountViewWithRow renders provider name and platform slots using supplied
@@ -334,7 +276,6 @@ describe('admin ProvidersView — 提供商行展示', () => {
       getAllProxies,
       getAllGroups,
       duplicateProvider,
-      createSparkShadow,
       showSuccess,
       showError,
     ]) {
@@ -357,45 +298,6 @@ describe('admin ProvidersView — 提供商行展示', () => {
     vi.useRealTimers()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
-  })
-
-  // A shadow row supplies its parent's email, plan, privacy, and expiration
-  // metadata. The page displays the inherited email and passes the
-  // corresponding values to its platform badge.
-  it('影子行 email 单元格显示 parent_email，PlatformTypeBadge 接收 parent_plan_type/parent_privacy_mode', async () => {
-    const shadowProvider = {
-      id: 100,
-      name: '影子提供商',
-      platform: 'openai',
-      type: 'oauth',
-      parent_provider_id: 1,
-      parent_email: 'parent@example.com',
-      parent_plan_type: 'plus',
-      parent_privacy_mode: 'false',
-      parent_subscription_expires_at: '2027-01-01T00:00:00Z',
-      parent_chatgpt_account_id: 'chatgpt-abc123',
-    }
-
-    listProviders.mockResolvedValue({
-      items: [shadowProvider],
-      total: 1,
-      page: 1,
-      page_size: 20,
-      pages: 1,
-    })
-
-    const wrapper = mountViewWithRow()
-    await flushPromises()
-
-    expect(wrapper.text()).toContain('parent@example.com')
-
-    const badge = wrapper.findComponent(PlatformTypeBadge)
-    expect(badge.exists()).toBe(true)
-    expect(badge.props('planType')).toBe('plus')
-    expect(badge.props('privacyMode')).toBe('false')
-    expect(badge.props('subscriptionExpiresAt')).toBe('2027-01-01T00:00:00Z')
-
-    wrapper.unmount()
   })
 
   // Rows include API Key and OAuth accounts with safe, credential-bearing,
@@ -650,7 +552,6 @@ describe('admin ProvidersView — 提供商行展示', () => {
         platform: 'grok',
         type: 'oauth',
         credentials: { subscription_tier: {}, plan_type: 2 },
-        parent_plan_type: [],
         extra: {
           grok_billing_snapshot: { plan: [] },
           grok_usage_snapshot: { subscription_tier: 1 },

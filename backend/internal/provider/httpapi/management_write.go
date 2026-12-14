@@ -95,7 +95,7 @@ type UpdateProviderRequest struct {
 	Type string `json:"type" binding:"omitempty,oneof=oauth setup-token apikey upstream bedrock service_account cosy"`
 	// Credentials follows administrative merge rules for redacted edits. Omitted
 	// sensitive keys inherit stored values, and an empty map skips ordinary
-	// credential replacement; shadows have their own allowed-field rules.
+	// credential replacement.
 	Credentials map[string]any `json:"credentials" jsonschema:"Partial credential and protocol settings; omitted sensitive keys retain stored secrets. Supports api_key, base_url, api_base_urls, upstream_protocols, provider_mode, model_mapping, effort_model_mapping, effort_model_mapping_strip_effort, compact_model_mapping, model_whitelist, header_overrides, images_generations_mode, images_edits_mode, opencode_model_protocols, opencode_catalog_protocols, openai_workload_capabilities, temp_unschedulable_*, and custom_error_codes_*."` // redacted authorization configuration edit
 	// Extra is interpreted as selected provider configuration. Omission leaves
 	// settings unchanged; explicit empty input can clear configuration, while a

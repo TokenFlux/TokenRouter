@@ -235,32 +235,6 @@ function buildProvider() {
   } as any
 }
 
-// buildOpenAISparkShadowProvider builds a shadow response containing parent secrets for
-// omission assertions.
-function buildOpenAISparkShadowProvider() {
-  const provider = buildProvider()
-  return {
-    ...provider,
-    id: 4,
-    name: 'OpenAI Spark Shadow',
-    type: 'oauth',
-    parent_provider_id: 1,
-    credentials: {
-      access_token: 'parent-access-token',
-      refresh_token: 'parent-refresh-token',
-      api_key: 'sk-parent',
-      base_url: 'https://api.openai.com',
-      model_mapping: {
-        'gpt-5.3-codex-spark': 'gpt-5.3-codex-spark',
-      },
-      compact_model_mapping: {
-        'gpt-5.3-codex-spark': 'gpt-5.3-codex-spark-compact',
-      },
-    },
-    group_ids: [],
-  } as any
-}
-
 // buildOpenAIOAuthProvider builds an OAuth response with a subscription tier and self-
 // mapping.
 function buildOpenAIOAuthProvider() {
@@ -1270,41 +1244,10 @@ describe('EditProviderModal', () => {
     expect(updateProviderMock.mock.calls[0]?.[1]?.credentials?.base_url).toBe('https://api.x.ai/v1')
   })
 
-  // A Spark shadow displays credentials inherited from its parent. Saving a group edit
-  // retains only its allowed mapping fields and omits inherited secrets and protocol normalization.
-  it('only submits model mapping credentials when saving an OpenAI spark shadow provider', async () => {
-    const provider = buildOpenAISparkShadowProvider()
-    updateProviderMock.mockReset()
-    checkMixedChannelRiskMock.mockReset()
-    checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
-    updateProviderMock.mockResolvedValue(provider)
-
-    const wrapper = mountModal(provider)
-
-    expect(wrapper.find('[data-testid="openai-plan-type-select"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="edit-codex-fingerprint-mode-select"]').exists()).toBe(false)
-
-    await wrapper.get('[data-testid="set-shadow-group"]').trigger('click')
-    await wrapper.get('form#edit-provider-form').trigger('submit.prevent')
-    await flushPromises()
-
-    expect(updateProviderMock).toHaveBeenCalledTimes(1)
-    const payload = updateProviderMock.mock.calls[0]?.[1]
-    expect(payload?.group_ids).toEqual([7])
-    expect(payload?.credentials).toEqual({
-      model_mapping: {
-        'gpt-5.3-codex-spark': 'gpt-5.3-codex-spark',
-      },
-      compact_model_mapping: {
-        'gpt-5.3-codex-spark': 'gpt-5.3-codex-spark-compact',
-      },
-    })
-  })
-
-  // A non-shadow OpenAI OAuth account exposes a manual subscription tier. The mounted
+  // A OpenAI OAuth account exposes a manual subscription tier. The mounted
   // selector restores the saved tier and submits the administrator's updated override in
   // credentials.
-  it('loads and submits a manual plan type for a non-shadow OpenAI OAuth provider', async () => {
+  it('loads and submits a manual plan type for a OpenAI OAuth provider', async () => {
     const provider = buildOpenAIOAuthProvider()
     updateProviderMock.mockResolvedValue(provider)
 

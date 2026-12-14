@@ -66,7 +66,7 @@ func newTestGatewayHandler(t *testing.T, group *routing.Group, providers []*gate
 		responseHeaderFilterForTest(nil),
 	)
 	// Bind a completion recorder directly for the warmup scenario.
-	gwSvc.Recorder = newHTTPCompletionFixture(nil, nil, nil, nil, nil, nil, nil, false)
+	gwSvc.Recorder = newHTTPCompletionFixture(nil, nil, nil, nil, nil, nil, nil)
 
 	cfg := &config.Config{}
 	billingCacheSvc := newBillingEligibilityFixture(cfg)

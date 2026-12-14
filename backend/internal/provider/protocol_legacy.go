@@ -153,7 +153,7 @@ func ApplyLegacyProtocolPatch(provider *Record, credentials, extra map[string]an
 //
 // Legacy key presence disables this preservation to let later normalization
 // interpret that client's selection. Retained slices, endpoint maps, and nested
-// incoming values remain shared. Normalization replaces a nonshadow candidate's
+// incoming values remain shared. Normalization replaces a candidate's
 // protocol slice, while endpoint maps and other nested values can remain shared
 // afterward; copy them before independent mutation. This helper examines
 // credential keys; ApplyLegacyProtocolPatch handles Extra text-route intent

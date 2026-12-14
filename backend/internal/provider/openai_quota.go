@@ -13,10 +13,7 @@ import (
 // openai_quota.go queries OpenAI quota, consumes reset credits, and builds
 // persisted quota observations.
 // OpenAI quota requests bind account identity and client transport before
-// reading usage or consuming a reset credit. Credential shadows read through a
-// separately loaded parent, while reset consumption rejects the initially
-// loaded shadow row and then prepares the request through another provider
-// read.
+// reading usage or consuming a reset credit.
 //
 // Usage querying combines the main response with optional credit details:
 // explicit detail count wins, and a present detail list can replace the main
@@ -45,15 +42,8 @@ const (
 	openaiQuotaResetCreditsKey = "codex_reset_credit_snapshot"
 )
 
-// OpenAI quota errors distinguish unsupported shadow consumption from service
-// shutdown, allowing callers to retain the correct admission failure category.
-var (
-	// ErrSparkShadowResetNotSupported reports reset consumption on a credential
-	// shadow.
-	ErrSparkShadowResetNotSupported = apperror.New(409, "SPARK_SHADOW_RESET_NOT_SUPPORTED", "spark shadow provider does not support credit reset; reset the parent provider")
-	// ErrOpenAIQuotaStopped reports rejected work after quota service shutdown.
-	ErrOpenAIQuotaStopped = apperror.New(503, "OPENAI_QUOTA_STOPPED", "openai quota service is stopped")
-)
+// ErrOpenAIQuotaStopped reports rejected work after quota service shutdown.
+var ErrOpenAIQuotaStopped = apperror.New(503, "OPENAI_QUOTA_STOPPED", "openai quota service is stopped")
 
 // OpenAIQuotaClient supplies account-scoped JSON queries and credit
 // consumption requests.
@@ -73,9 +63,7 @@ type OpenAIQuotaClient interface {
 // PreparedOpenAIQuota retains the resolved record, token, and account request
 // client.
 type PreparedOpenAIQuota struct {
-	// Provider is the reader's borrowed effective record, possibly a resolved
-	// parent. Keep its mutable identity and transport inputs stable through client
-	// requests.
+	// Provider is borrowed. Keep its identity and transport inputs stable through requests.
 	Provider *Record `json:"-"`
 	Token    string  `json:"-"` // prepared account access text
 	// Client is supplied for the effective record and must remain usable through
@@ -87,9 +75,8 @@ type PreparedOpenAIQuota struct {
 // OpenAIQuotaOptions supplies provider lookup, authentication, transport,
 // persistence, and diagnostics.
 type OpenAIQuotaOptions struct {
-	// Configured is required by preparation and reports service admission
-	// configuration. False rejects before provider reads; keep callback
-	// configuration stable through use.
+	// Configured gates usage queries before lookup. Credit resets give lookup
+	// errors priority, then check configuration before preparing the client.
 	Configured func() bool
 	// Read is required by lookup and returns a borrowed record. Nil successful
 	// result becomes NotFound, and callers retain record stability during
@@ -389,12 +376,7 @@ func (s *OpenAIQuotaService) queryResetCreditDetails(ctx context.Context, provid
 }
 
 // ResetCredit consumes one credit using caller/shutdown cancellation and a
-// generated request ID. Initial credential shadows are rejected before
-// preparation; reached RedeemID, client, and Info dependencies are required.
-//
-// Provider preparation rereads the row after the initial shadow guard, so
-// those reads do not form an atomic admission snapshot. One ID is generated
-// per call with no local retry or deduplication across calls. Post failure
+// unique request ID per call without local retries. Post failure
 // propagates, and successful upstream consumption is followed by JSON
 // conversion before returning its result. Conversion failure can therefore
 // occur after the credit action; this method performs no rollback, runtime
@@ -410,17 +392,15 @@ func (s *OpenAIQuotaService) ResetCredit(ctx context.Context, providerID int64) 
 	}
 	defer done()
 
+	// Reset must report a missing provider even when transport is unavailable.
 	provider, err := s.LoadProvider(ctx, providerID)
 	if err != nil {
 		return nil, err
 	}
-	// Reject consumption on the initially loaded shadow because its quota queries
-	// use parent credentials. Preparation rereads afterward, so this guard does
-	// not freeze identity against a concurrent row change.
-	if provider.IsCredentialShadow() {
-		return nil, ErrSparkShadowResetNotSupported
+	if err := s.checkConfiguration(); err != nil {
+		return nil, err
 	}
-	providerCtx, err := s.PrepareProvider(ctx, providerID)
+	providerCtx, err := s.prepareLoadedProvider(ctx, provider)
 	if err != nil {
 		return nil, err
 	}
@@ -451,44 +431,32 @@ func (s *OpenAIQuotaService) ResetCredit(ctx context.Context, providerID int64) 
 	return &result, nil
 }
 
-// PrepareProvider resolves an OpenAI OAuth row and a usable account client.
-// Configured and Read dependencies must exist, and a successful Client
-// callback is required after identity/token validation.
-//
-// Credential shadows load their parent, rejecting nested shadows and non-OAuth
-// parents, then use that parent record for identity, token, and transport.
-// Account or organization identity must be nonblank. Agent Identity bypasses
-// token acquisition; other rows prefer optional Token output and fall back to
-// stored access text when blank. Returned record/client remain borrowed, with
-// callers keeping them stable through requests. Preparation itself is
-// untracked, so direct callers own its lifetime and shutdown coordination.
+// PrepareProvider checks query configuration before accessing the provider.
+// Direct callers own the lifetime of the borrowed record and client.
 func (s *OpenAIQuotaService) PrepareProvider(ctx context.Context, providerID int64) (*PreparedOpenAIQuota, error) {
-	if s == nil || s.Options.Configured == nil || !s.Options.Configured() {
-		return nil, apperror.InternalServer("OPENAI_QUOTA_NOT_CONFIGURED", "openai quota service is not configured")
+	if err := s.checkConfiguration(); err != nil {
+		return nil, err
 	}
 	provider, err := s.LoadProvider(ctx, providerID)
 	if err != nil {
 		return nil, err
 	}
+	return s.prepareLoadedProvider(ctx, provider)
+}
+
+// checkConfiguration validates quota service readiness without touching storage.
+func (s *OpenAIQuotaService) checkConfiguration() error {
+	if s == nil || s.Options.Configured == nil || !s.Options.Configured() {
+		return apperror.InternalServer("OPENAI_QUOTA_NOT_CONFIGURED", "openai quota service is not configured")
+	}
+	return nil
+}
+
+// prepareLoadedProvider uses the same record for identity, token and client
+// selection once both lookup and configuration checks have succeeded.
+func (s *OpenAIQuotaService) prepareLoadedProvider(ctx context.Context, provider *Record) (*PreparedOpenAIQuota, error) {
 	if !provider.IsOpenAIOAuth() {
 		return nil, apperror.BadRequest("OPENAI_QUOTA_UNSUPPORTED_PROVIDER", "only OpenAI OAuth providers support quota reset")
-	}
-
-	// Resolve the parent before choosing account identity, token, and client so
-	// the query uses one effective credential owner rather than mixing shadow
-	// credentials with parent transport inputs.
-	if provider.IsCredentialShadow() {
-		parent, resolveErr := s.LoadProvider(ctx, *provider.ParentProviderID)
-		if resolveErr != nil {
-			return nil, apperror.Newf(502, "OPENAI_QUOTA_SHADOW_RESOLVE_FAILED", "failed to resolve shadow provider: %v", resolveErr)
-		}
-		if parent.IsCredentialShadow() {
-			return nil, apperror.Newf(502, "OPENAI_QUOTA_SHADOW_RESOLVE_FAILED", "spark shadow parent %d is itself a shadow", parent.ID)
-		}
-		if !parent.IsOpenAIOAuth() {
-			return nil, apperror.Newf(502, "OPENAI_QUOTA_SHADOW_RESOLVE_FAILED", "spark shadow parent %d is not OpenAI OAuth", parent.ID)
-		}
-		provider = parent
 	}
 
 	if strings.TrimSpace(provider.GetChatGPTAccountID()) == "" && strings.TrimSpace(provider.GetCredential("organization_id")) == "" {
@@ -496,10 +464,10 @@ func (s *OpenAIQuotaService) PrepareProvider(ctx context.Context, providerID int
 	}
 
 	// Agent Identity delegates authentication to its client. Ordinary OAuth uses
-	// supplied token acquisition before stored text, keeping both choices on the
-	// effective parent record after shadow resolution.
+	// supplied token acquisition before stored text.
 	token := ""
 	if !provider.IsOpenAIAgentIdentity() && s.Options.Token != nil {
+		var err error
 		token, err = s.Options.Token(ctx, provider)
 		if err != nil {
 			return nil, err
@@ -535,72 +503,6 @@ func (s *OpenAIQuotaService) LoadProvider(ctx context.Context, providerID int64)
 		return nil, apperror.NotFound("PROVIDER_NOT_FOUND", "provider not found")
 	}
 	return provider, nil
-}
-
-// BuildCodexSparkWindowExtraUpdates extracts shared Codex fields from the
-// first codex_bengalfox additional limit. Nil usage, no matching entry, or nil
-// rate limits on that first match returns nil, ignoring any later duplicate
-// match.
-//
-// Window duration is truncated to whole minutes before shared normalization
-// decides FiveHour and SevenDay placement. Relative seconds derive absolute
-// reset text in supplied now's time zone, while the update timestamp retains
-// that same RFC 3339 offset. Negative reset counts remain in relative fields
-// but absolute timing clamps them to zero through CodexResetAtRFC3339. Scalar
-// output uses ordinary codex_* keys read by shadow display/scheduling. Callers
-// keep usage stable and provide representable reset intervals; this
-// constructor does not persist or merge its observation.
-func BuildCodexSparkWindowExtraUpdates(usage *openai.OpenAIQuotaUsage, now time.Time) map[string]any {
-	if usage == nil {
-		return nil
-	}
-	var spark *openai.OpenAIRateLimit
-	for i := range usage.AdditionalRateLimits {
-		a := usage.AdditionalRateLimits[i]
-		if a.MeteredFeature == "codex_bengalfox" {
-			spark = a.RateLimit
-			break
-		}
-	}
-	if spark == nil {
-		return nil
-	}
-
-	// Preserve paired percent/reset/duration observations before normalization so
-	// a longer primary window can map to SevenDay and a shorter secondary to
-	// FiveHour without losing their associated reset timing.
-	snap := &openai.OpenAICodexUsageSnapshot{}
-	if w := spark.PrimaryWindow; w != nil {
-		p := w.UsedPercent
-		snap.PrimaryUsedPercent = &p
-		ra := int(w.ResetAfterSeconds)
-		snap.PrimaryResetAfterSeconds = &ra
-		// Drop partial minutes before shared duration-based window classification.
-		wm := int(w.LimitWindowSeconds / 60)
-		snap.PrimaryWindowMinutes = &wm
-	}
-	if w := spark.SecondaryWindow; w != nil {
-		p := w.UsedPercent
-		snap.SecondaryUsedPercent = &p
-		ra := int(w.ResetAfterSeconds)
-		snap.SecondaryResetAfterSeconds = &ra
-		// Drop partial minutes before shared duration-based window classification.
-		wm := int(w.LimitWindowSeconds / 60)
-		snap.SecondaryWindowMinutes = &wm
-	}
-
-	normalized := snap.Normalize()
-	if normalized == nil {
-		return nil
-	}
-
-	updates := make(map[string]any)
-	addCodexNormalizedWindowExtraUpdates(updates, normalized, now)
-	if len(updates) == 0 {
-		return nil
-	}
-	updates["codex_usage_updated_at"] = now.Format(time.RFC3339)
-	return updates
 }
 
 // StopContext rejects later tracked quota operations, cancels active work, and

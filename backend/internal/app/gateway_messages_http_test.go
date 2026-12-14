@@ -286,7 +286,7 @@ func newGatewaySessionLimitFixture(t *testing.T, providerType string, failover b
 			CacheCreationPricePerToken: 3e-6,
 		},
 	})
-	gateway.Recorder = recording.Core(nil, false)
+	gateway.Recorder = recording.Core(nil)
 
 	h := newMessageEndpointsFixture(gateway, messages, newFundingAdmissionFixture(billingCache, cfg), gatewayhttp.NewConcurrencyHelper(scheduler.NewConcurrencyService(&fakeConcurrencyCache{}, scheduler.Diagnostics{
 		Logf:  logging.LegacyPrintf,

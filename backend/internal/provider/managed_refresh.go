@@ -29,7 +29,7 @@ import (
 type ManagedCredentialStore interface {
 	// GetProvider reads a current provider after conditional publication
 	// conflicts. Read errors propagate; the service then checks returned
-	// credential kind and shadow ownership before exposing that record as a
+	// credential kind before exposing that record as a
 	// discarded-exchange result.
 	GetProvider(context.Context, int64) (*Record, error)
 	// UpdateProviderExtra attempts a separate Extra merge for administrative
@@ -139,7 +139,7 @@ func NewManagedRefreshService(options ManagedRefreshOptions) *ManagedRefreshServ
 }
 
 // Refresh validates an administrative OAuth, Setup Token or Qoder COSY target
-// before delegation. Credential shadows are rejected. Configure Coordinate and
+// before delegation. Configure Coordinate and
 // CacheKey; the coordinator owns claim/reload behavior and invokes the internal
 // refresh callback with its chosen record.
 func (s *ManagedRefreshService) Refresh(ctx context.Context, value *Record) (*Record, string, error) {
@@ -252,7 +252,7 @@ func (s *ManagedRefreshService) refresh(ctx context.Context, value *Record) (*Re
 }
 
 // current reloads the administrative record after a discarded exchange result.
-// Nil, non-OAuth/non-Qoder or credential-shadow records return
+// Nil, or non-OAuth/non-Qoder records return
 // ErrRefreshProviderStateChanged; otherwise it returns the current record with
 // empty warning, including its current status and platform.
 func (s *ManagedRefreshService) current(ctx context.Context, id int64) (*Record, string, error) {
@@ -260,7 +260,7 @@ func (s *ManagedRefreshService) current(ctx context.Context, id int64) (*Record,
 	if err != nil {
 		return nil, "", err
 	}
-	if current == nil || (!current.IsOAuth() && !current.IsQoderCosy()) || current.IsCredentialShadow() {
+	if current == nil || (!current.IsOAuth() && !current.IsQoderCosy()) {
 		return nil, "", ErrRefreshProviderStateChanged
 	}
 	return current, "", nil

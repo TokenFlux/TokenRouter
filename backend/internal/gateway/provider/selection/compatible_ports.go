@@ -25,7 +25,7 @@ import (
 //
 // The adapter binds shared concurrency, performance statistics, sticky state,
 // and the advanced picker's Grok quota cache to scheduler.PlatformSelector.
-// Protocol, privacy, parent health, model, and transport callbacks read their
+// Protocol, privacy, model, and transport callbacks read their
 // associated target at the stage the core requests. Credential hydration and
 // result conversion use the same lookup, carrying release handles and wait
 // plans back to the gateway after selection.
@@ -79,18 +79,6 @@ func (s *compatiblePicker) platformSelectorForContext(reqCtx context.Context) (*
 		SetSticky: s.service.setStickySessionProviderID,
 		PrivacyAllowed: func(ctx context.Context, id *int64, a *schedulercore.FlowProvider) bool {
 			return s.service.openAIProviderPassesPrivacyRequirement(ctx, id, scope.oldProvider(a))
-		},
-		ShadowAllowed: func(ctx context.Context, a *schedulercore.FlowProvider) bool {
-			return s.service.shadowProtocolsAllowed(ctx, scope.oldProvider(a))
-		},
-		ParentHealthy: func(a *schedulercore.FlowProvider, lookup func(int64) *schedulercore.FlowProvider) bool {
-			return provider.ParentHealthyForShadow(gatewayprovider.ExecutionRecord(scope.oldProvider(a)), func(id int64) *provider.Record {
-				return gatewayprovider.ExecutionRecord(scope.oldProvider(lookup(id)))
-			})
-		},
-		ParentLookup: func(ctx context.Context) func(int64) *schedulercore.FlowProvider {
-			lookup := s.service.parentProviderLookup(ctx)
-			return func(id int64) *schedulercore.FlowProvider { return scope.provider(lookup(id)) }
 		},
 		NeedsGroupCheck: s.service.NeedsUpstreamGroupRestriction,
 		GroupModelRestricted: func(ctx context.Context, id int64, a *schedulercore.FlowProvider, model string, compact bool) bool {
@@ -202,12 +190,6 @@ func (s *compatiblePicker) platformSelectorForContext(reqCtx context.Context) (*
 			}
 			return noAvailableOpenAISelectionErrorForPool(ctx, s.service.providerRepo, groupID, platform, resolvePolicy, requested, model, compact, details, converted...)
 		},
-	}
-	if available && s.service.providerRepo != nil {
-		ports.ReadProviderDB = func(ctx context.Context, id int64) (*schedulercore.FlowProvider, error) {
-			v, err := s.service.providerRepo.GetByID(ctx, id)
-			return scope.provider(v), err
-		}
 	}
 	var concurrency *schedulercore.ConcurrencyService
 	if available {

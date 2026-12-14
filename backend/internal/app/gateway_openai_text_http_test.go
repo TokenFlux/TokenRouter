@@ -251,7 +251,7 @@ func TestGatewayHandlerPreCancelledCompatibleRequestsDoNotSelectProvider(t *test
 		schedulerSnapshot, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, responseHeaderFilterForTest(nil),
 	)
 	gatewayService.Recorder = newHTTPCompletionFixture(nil, nil,
-		nil, nil, nil, nil, nil, false)
+		nil, nil, nil, nil, nil)
 
 	cfg := &config.Config{}
 	billingCacheService := newBillingEligibilityFixture(cfg)
@@ -1820,11 +1820,10 @@ func TestOpenAIRejectCyberSessionBlocked_OnlyChecksRiskControlGroups(t *testing.
 	cache := &cyberSessionBlockHandlerCacheStub{blocked: true}
 	gatewaySvc, gatewaySvcChoices, gatewaySvcCredentialPort := newOpenAIExecutionAndSelectionFixture(
 		nil, cache, nil, nil, nil, nil,
-		nil, nil, nil, newOpenAIExecutionCredentialsForTest(nil,
-			nil), nil, nil, nil, gatewaytestkit.RuntimeReaders(settingRepo), nil, responseHeaderFilterForTest(nil), nil, nil, nil,
+		nil, nil, nil, newOpenAIExecutionCredentialsForTest(nil), nil, nil, nil, gatewaytestkit.RuntimeReaders(settingRepo), nil, responseHeaderFilterForTest(nil), nil, nil, nil,
 	)
 	gatewaySvc.Recorder = newHTTPCompletionFixture(nil, nil, nil,
-		nil, nil, nil, nil, true)
+		nil, nil, nil, nil)
 
 	moderationSvc := newHTTPModeration(t, settingRepo, nil)
 	moderationSvc.Start()
@@ -2036,16 +2035,14 @@ func TestOpenAIResponses_APIKeyPassthroughPool5xxRetriesThenExhaustsMaxSwitches(
 		nil, nil,
 
 		upstream,
-		nil, completionInput5, newOpenAIExecutionCredentialsForTest(providerRepo,
-
-			nil), nil,
+		nil, completionInput5, newOpenAIExecutionCredentialsForTest(nil), nil,
 		nil,
 		nil,
 
 		nil,
 		nil, responseHeaderFilterForTest(cfg), nil, nil, nil,
 	)
-	gatewaySvc.Recorder = newHTTPCompletionFixture(cfg, nil, completionInput4, billingCacheSvc, completionInput5, nil, nil, true)
+	gatewaySvc.Recorder = newHTTPCompletionFixture(cfg, nil, completionInput4, billingCacheSvc, completionInput5, nil, nil)
 
 	h := newGatewayHTTPEndpointsFromDeps(
 		gatewaySvc, gatewaySvcCredentialPort, scheduler.NewConcurrencyService(nil, scheduler.Diagnostics{
@@ -2148,16 +2145,14 @@ func TestOpenAIResponses_APIKeyPassthroughPoolAuthFailureRetriesThenSwitchesToHe
 				nil, rateLimitSvc,
 
 				upstream,
-				nil, completionInput7, newOpenAIExecutionCredentialsForTest(providerRepo,
-
-					nil), nil,
+				nil, completionInput7, newOpenAIExecutionCredentialsForTest(nil), nil,
 				nil,
 				nil,
 
 				nil,
 				nil, responseHeaderFilterForTest(cfg), nil, nil, nil,
 			)
-			gatewaySvc.Recorder = newHTTPCompletionFixture(cfg, nil, completionInput6, billingCacheSvc, completionInput7, nil, completionHealth{rateLimitSvc.Core}, true)
+			gatewaySvc.Recorder = newHTTPCompletionFixture(cfg, nil, completionInput6, billingCacheSvc, completionInput7, nil, completionHealth{rateLimitSvc.Core})
 
 			h := newGatewayHTTPEndpointsFromDeps(
 				gatewaySvc, gatewaySvcCredentialPort, scheduler.NewConcurrencyService(nil, scheduler.Diagnostics{
@@ -2239,16 +2234,14 @@ func TestOpenAIResponses_APIKeyPassthroughSSERateLimitUsesConfiguredPoolRetry(t 
 		nil, nil,
 
 		upstream,
-		nil, completionInput9, newOpenAIExecutionCredentialsForTest(providerRepo,
-
-			nil), nil,
+		nil, completionInput9, newOpenAIExecutionCredentialsForTest(nil), nil,
 		nil,
 		nil,
 
 		nil,
 		nil, responseHeaderFilterForTest(cfg), nil, nil, nil,
 	)
-	gatewaySvc.Recorder = newHTTPCompletionFixture(cfg, nil, completionInput8, billingCacheSvc, completionInput9, nil, nil, true)
+	gatewaySvc.Recorder = newHTTPCompletionFixture(cfg, nil, completionInput8, billingCacheSvc, completionInput9, nil, nil)
 
 	h := newGatewayHTTPEndpointsFromDeps(
 		gatewaySvc, gatewaySvcCredentialPort, scheduler.NewConcurrencyService(nil, scheduler.Diagnostics{
@@ -2478,9 +2471,7 @@ func newOpenAIResponsesFailoverTestHandler(t *testing.T, upstream httpclient.Ups
 
 		upstream,
 		nil,
-		nil, newOpenAIExecutionCredentialsForTest(providerRepo,
-
-			nil), nil,
+		nil, newOpenAIExecutionCredentialsForTest(nil), nil,
 		nil,
 		nil,
 
@@ -2495,7 +2486,7 @@ func newOpenAIResponsesFailoverTestHandler(t *testing.T, upstream httpclient.Ups
 
 		nil,
 
-		nil, nil, true)
+		nil, nil)
 
 	billingService := newBillingEligibilityFixture(cfg)
 	billingService.Start()
@@ -2882,7 +2873,7 @@ func TestMixedGroupTextHTTP(t *testing.T) {
 				funds := &gatewaytestkit.SettlementStore{}
 				recording := gatewaytestkit.NewRecording(logs, funds, nil, false)
 				recording.Options.DefaultMultiplier = 1
-				source.Recorder = recording.Core(nil, true)
+				source.Recorder = recording.Core(nil)
 				native := &gatewayhttp.UnifiedTextExecutor{OpenAI: source.Responses, Anthropic: gatewayhttp.NewMessagesExecutor(messageforward.NewRuntime(messageforward.Dependencies{Credentials: &providercore.MessageCredentialSource{}, Transport: transport, Deferred: &providercore.DeferredService{}, Search: searchtools.NewEmulator(mixedHTTPNoSearch{}, nil, nil, nil, nil, nil)}, messageforward.Options{Configured: true, AllowInsecureHTTP: true, ResponseReadLimit: 1 << 20}), nil), Gemini: &gatewayhttp.GeminiExecutor{Runtime: &googleforward.Gemini{Transport: transport, Options: googleforward.Options{Configured: true, AllowInsecureHTTP: true, ResponseReadLimit: 1 << 20}}}}
 				eligibility := newBillingEligibilityFixture(cfg)
 				t.Cleanup(eligibility.Stop)

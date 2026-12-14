@@ -81,7 +81,7 @@ func provideOAuthUsageStats(store *usagepostgres.Store, cache *provider.OAuthUsa
 // query activity. Qoder shared session builds can outlive a canceled query
 // waiter and remain owned by the separate token provider. This assembly leaves
 // that provider's StopContext unbound.
-func provideOAuthUsageCore(store *providerpostgres.ProviderStore, usageStore *usagepostgres.Store, cache *provider.OAuthUsageCache, stats *provider.LocalUsageStatistics, gemini *provider.GeminiQuotaService, antigravity *provider.AntigravityQuota, grokView *provider.GrokQuotaView, grok *provider.GrokQuotaService, openAI *provider.OpenAIQuotaService, fetcher provideradapter.ClaudeUsageClient, fingerprints anthropic.FingerprintCache, profiles *egressprovider.TLSProfiles, transport httpclient.UpstreamTransport, settings *provider.QuotaSettingsCache, connections *openaiws.OpenAIWSConnections, manager *lifecycle.Manager, coordinator *provider.OpenAITaskCoordinator, system *provideradapter.SystemUsageTransport) *provider.OAuthUsageService {
+func provideOAuthUsageCore(store *providerpostgres.ProviderStore, usageStore *usagepostgres.Store, cache *provider.OAuthUsageCache, stats *provider.LocalUsageStatistics, gemini *provider.GeminiQuotaService, antigravity *provider.AntigravityQuota, grokView *provider.GrokQuotaView, grok *provider.GrokQuotaService, fetcher provideradapter.ClaudeUsageClient, fingerprints anthropic.FingerprintCache, profiles *egressprovider.TLSProfiles, transport httpclient.UpstreamTransport, settings *provider.QuotaSettingsCache, connections *openaiws.OpenAIWSConnections, manager *lifecycle.Manager, coordinator *provider.OpenAITaskCoordinator, system *provideradapter.SystemUsageTransport) *provider.OAuthUsageService {
 	if system != nil {
 		transport = system
 	}
@@ -92,7 +92,7 @@ func provideOAuthUsageCore(store *providerpostgres.ProviderStore, usageStore *us
 			return provideradapter.RegisterAgentIdentityTask(ctx, value, "https://auth.openai.com/api/accounts")
 		},
 		Persist: func(ctx context.Context, value *provider.Record, credentials map[string]any) error {
-			_, err := provider.PersistCredentials(ctx, store, value, credentials, slog.Warn)
+			_, err := provider.PersistCredentials(ctx, store, value, credentials)
 			return err
 		},
 		Invalidate: connections.InvalidateProvider,
@@ -116,13 +116,6 @@ func provideOAuthUsageCore(store *providerpostgres.ProviderStore, usageStore *us
 		},
 		OpenAI: provider.OpenAIUsageOptions{
 			Probe: requests.ProbeOpenAI,
-			Shadow: func(ctx context.Context, id int64, now time.Time) (map[string]any, error) {
-				value, err := openAI.QueryUsage(ctx, id)
-				if err != nil {
-					return nil, err
-				}
-				return provider.BuildCodexSparkWindowExtraUpdates(value, now), nil
-			},
 		},
 		OpenAIQuotaPause: func(ctx context.Context, value *provider.Record, info *provider.UsageInfo) {
 			if value != nil && info != nil && value.IsOpenAI() {

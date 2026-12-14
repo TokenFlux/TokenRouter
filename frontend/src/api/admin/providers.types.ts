@@ -335,18 +335,6 @@ export interface Provider {
   current_window_cost?: number | null // Current window spending amount.
   active_sessions?: number | null // Currently active session count.
   current_rpm?: number | null // Requests counted this minute.
-
-  // Spark quota shadow provider relationships.
-  parent_provider_id?: number | null // Credential-owning parent provider identifier.
-  quota_dimension?: string // Shadow quota dimension.
-  // parent_email, parent_plan_type, parent_privacy_mode, parent_subscription_expires_at,
-  // and parent_chatgpt_account_id describe the credential-owning parent account; these
-  // optional details are populated when the listed provider is a shadow.
-  parent_email?: string // Parent provider account email.
-  parent_plan_type?: string // Parent subscription plan type.
-  parent_privacy_mode?: string // Parent account privacy mode.
-  parent_subscription_expires_at?: string // Parent subscription expires timestamp.
-  parent_chatgpt_account_id?: string // Parent ChatGPT account identifier.
 }
 
 // ProviderSchedulerGroupScore reports the provider's scheduling scores for a particular
@@ -779,7 +767,7 @@ export interface UpdateProviderRequest {
   notes?: string | null
   type?: ProviderType // Record kind discriminator.
   // Omitted sensitive keys inherit stored credentials during redacted edits; an
-  // empty map skips ordinary replacement. Spark shadows apply their separate allowed-field rules.
+  // empty map skips ordinary replacement.
   credentials?: Record<string, unknown>
   // Omission retains configuration and an explicit empty map requests clearing;
   // a deprecated-only object is normalized to omission before the administrative update.
@@ -809,9 +797,6 @@ export interface AdminDataPayload {
   exported_at: string // Backup export timestamp.
   proxies: AdminDataProxy[] // Exported proxy records.
   providers: AdminDataProvider[] // Exported provider records.
-  // Spark shadows excluded from export because they own no credentials and their
-  // scheduling configuration is outside the backup scope.
-  skipped_shadows?: number // Excluded shadow provider count.
 }
 
 // AdminDataProxy serializes proxy connectivity under a portable backup reference key.
@@ -1389,13 +1374,4 @@ export interface BatchOperationResult {
     provider_id: number // Provider record identifier.
     warning: string // Server advisory message.
   }> // Per-item advisory messages.
-}
-
-// SparkShadowCreatePayload supplies selected display, scheduling and group
-// settings for a parent's shadow provider.
-export interface SparkShadowCreatePayload {
-  name?: string // Human-readable display name.
-  priority?: number // Configured selection priority.
-  concurrency?: number // Concurrent request limit.
-  group_ids?: number[] // Recorded group ids.
 }

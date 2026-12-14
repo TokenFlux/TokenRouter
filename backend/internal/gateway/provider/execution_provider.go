@@ -178,16 +178,14 @@ func ExecutionModelPolicy(value *ExecutionProvider) ModelPolicy {
 	return out
 }
 
-// ExecutionProtocolRecord returns the platform, type, credentials, extras, and
-// parent reference used by protocol policy. Nil targets return nil; nested
-// values are borrowed from Record, so callers keep them stable while consumers
-// read.
+// ExecutionProtocolRecord borrows the protocol configuration from the selected
+// target. Callers keep its credentials and extras stable during evaluation.
 func ExecutionProtocolRecord(value *ExecutionProvider) *provider.Record {
 	if value == nil {
 		return nil
 	}
 	v := &value.Record
-	return &provider.Record{Platform: v.Platform, Type: v.Type, Credentials: v.Credentials, Extra: v.Extra, ParentProviderID: v.ParentProviderID}
+	return &provider.Record{Platform: v.Platform, Type: v.Type, Credentials: v.Credentials, Extra: v.Extra}
 }
 
 // ExecutionProtocolTarget combines the reduced provider view with the
@@ -252,16 +250,14 @@ func ExecutionRuntimeConfig(value *ExecutionProvider) *provider.RuntimeConfig {
 	return &provider.RuntimeConfig{Extra: v.Extra, Concurrency: v.Concurrency, SessionWindowStart: v.SessionWindowStart, SessionWindowEnd: v.SessionWindowEnd}
 }
 
-// ExecutionCompletionRecord selects provider identity, credentials, extras,
-// rate multiplier, and parent fields for completion capture. Nil targets
-// return nil; nested values are borrowed until completion capture creates its
-// worker-owned snapshot.
+// ExecutionCompletionRecord borrows provider identity, credentials, extras and
+// the cost multiplier until completion capture builds the worker-owned snapshot.
 func ExecutionCompletionRecord(value *ExecutionProvider) *provider.Record {
 	if value == nil {
 		return nil
 	}
 	v := &value.Record
-	return &provider.Record{ID: v.ID, Name: v.Name, Platform: v.Platform, Type: v.Type, Credentials: v.Credentials, Extra: v.Extra, RateMultiplier: v.RateMultiplier, ParentProviderID: v.ParentProviderID}
+	return &provider.Record{ID: v.ID, Name: v.Name, Platform: v.Platform, Type: v.Type, Credentials: v.Credentials, Extra: v.Extra, RateMultiplier: v.RateMultiplier}
 }
 
 // ExecutionTLSSelection reads the target's TLS enablement and direct profile,

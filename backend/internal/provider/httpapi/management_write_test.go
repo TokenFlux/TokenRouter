@@ -81,7 +81,7 @@ type failOnceMarkSucceededRepo struct {
 // the supplied fixture.
 func TestProviderCreateWithoutAutomaticGrokProbeServiceStillSucceeds(t *testing.T) {
 	source := newGrokImportAdminService()
-	presenter := NewRuntimePresenter(providercore.NewRuntimeStatusReader(providercore.RuntimeStatusOptions{}), source, nil)
+	presenter := NewRuntimePresenter(providercore.NewRuntimeStatusReader(providercore.RuntimeStatusOptions{}), nil)
 	handler := NewManagementHandler(source, ManagementOptions{Presenter: presenter, Privacy: source})
 
 	router := gin.New()
@@ -452,7 +452,7 @@ func setupDuplicateProviderRouter(t *testing.T, svc ProviderManagement, coordina
 		c.Set(string(authctx.ContextKeyUser), authctx.AuthSubject{UserID: 77})
 		c.Next()
 	})
-	handler := NewManagementHandler(svc, ManagementOptions{Presenter: NewRuntimePresenter(providercore.NewRuntimeStatusReader(providercore.RuntimeStatusOptions{}), svc, nil)})
+	handler := NewManagementHandler(svc, ManagementOptions{Presenter: NewRuntimePresenter(providercore.NewRuntimeStatusReader(providercore.RuntimeStatusOptions{}), nil)})
 	if len(coordinators) > 0 {
 		handler.BindIdempotency(coordinators[0])
 	}

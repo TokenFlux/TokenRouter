@@ -7,7 +7,7 @@ import "github.com/TokenFlux/TokenRouter/internal/egress"
 // CRS exports retain upstream account collection names even though
 // TokenRouter stores providers. Each collection selects the destination
 // platform and authentication type in CRSSync, and string source IDs become
-// synchronization metadata used to find existing root providers.
+// synchronization metadata used to find existing providers.
 //
 // The response shapes retain plaintext credential and Extra maps for the
 // importing service to inspect and normalize. Claude's authType chooses OAuth

@@ -17,8 +17,6 @@ import (
 // Image dimensions are normalized before cost calculation so decoded output
 // sizes can determine the billing tier. normalizeResult mutates the captured
 // result, then emits a downgrade event using the executing provider's identity.
-// That identity can differ from the credential parent used to decide the OpenAI
-// tier exception, so callers supply both observations separately.
 
 // ServiceTierBillingResolution records normalized request, response, and charge
 // tiers selected for a completed attempt.
@@ -83,11 +81,10 @@ func ServiceTierCostRank(tier string) (rank int, known bool) {
 // for image usage, except that OpenAI video usage skips that image path.
 //
 // The generic path can derive the requested tier from Anthropic Speed. OpenAI
-// uses billing-provider OAuth eligibility, while downgrade events name the
-// executing observedProvider. Only accepted downgrades replace ServiceTier and an
+// uses the executing provider's OAuth eligibility. Only accepted downgrades replace ServiceTier and an
 // existing Anthropic Speed; other resolutions retain the result's pointer and
 // raw speed evidence. Callers own the captured result during these mutations.
-func (s *Recorder) normalizeResult(r *Result, a *ProviderSnapshot, openAI bool, observedProvider *ProviderSnapshot, requestID string) ServiceTierBillingResolution {
+func (s *Recorder) normalizeResult(r *Result, a *ProviderSnapshot, openAI bool, requestID string) ServiceTierBillingResolution {
 	if r == nil {
 		return ServiceTierBillingResolution{}
 	}
@@ -125,9 +122,9 @@ func (s *Recorder) normalizeResult(r *Result, a *ProviderSnapshot, openAI bool, 
 		if openAI {
 			event.Component = "service.openai_gateway"
 		}
-		if observedProvider != nil {
-			event.ProviderID = observedProvider.ID
-			event.Platform = observedProvider.Platform
+		if a != nil {
+			event.ProviderID = a.ID
+			event.Platform = a.Platform
 		}
 		s.observeEvent(event)
 	}

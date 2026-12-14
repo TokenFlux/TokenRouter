@@ -13,18 +13,12 @@ import (
 
 // admin.go queries provider records and performs administrative deletion,
 // recovery, scheduling, and quota-reset operations.
-// Provider deletion and manual recovery can finish some writes before a later
-// operation fails. Administration therefore exposes the storage error while
-// leaving completed shadow deletions or recovery steps in place, and callers
-// can reload the record to inspect its remaining state. List queries pass
-// filtering and sorting to storage before returning provider records.
+// Manual recovery can leave completed steps in place after a later error.
+// List queries pass filtering and sorting to storage.
 //
 // Recovery completes storage cleanup calls before removing the process
 // scheduling block. The supplied store or its outer transaction owner controls
-// when those writes become durable. Deletion removes shadows before their
-// parent so a surviving shadow cannot retain a deleted credential owner. Quota
-// reset delegates its combined write to billing and rejects shadows, whose spending
-// belongs to the parent credential identity.
+// when those writes become durable.
 
 var (
 	// Administration reuses billing's missing-provider error and defines distinct
@@ -92,26 +86,8 @@ func (s *Admin) GetProvidersByIDs(ctx context.Context, ids []int64) ([]*Record, 
 	return providers, nil
 }
 
-// DeleteProvider removes a provider after deleting its credential shadows. A
-// failed shadow lookup prevents all deletion, and a failed shadow deletion
-// stops the cascade before the parent is removed.
-//
-// Each deletion is a separate storage call. Production storage commits locally
-// opened transactions, while an already transaction-bound store leaves
-// completion to its outer owner. Earlier child removals can remain applied
-// after a later failure. The parent deletion error is returned directly.
+// DeleteProvider removes the provider through the administrative store.
 func (s *Admin) DeleteProvider(ctx context.Context, id int64) error {
-	// Remove each credential dependent before its owner. If a child deletion fails,
-	// retain the parent so remaining shadows can still resolve its credentials.
-	shadows, err := s.providerRepo.ListShadowsByParent(ctx, id)
-	if err != nil {
-		return fmt.Errorf("list spark shadows for cascade delete: %w", err)
-	}
-	for _, shadow := range shadows {
-		if err := s.providerRepo.Delete(ctx, shadow.ID); err != nil {
-			return fmt.Errorf("cascade delete spark shadow %d: %w", shadow.ID, err)
-		}
-	}
 	return s.providerRepo.Delete(ctx, id)
 }
 
@@ -165,17 +141,15 @@ func (s *Admin) SetProviderSchedulable(ctx context.Context, id int64, schedulabl
 }
 
 // ResetProviderQuota delegates quota and cooldown reset to the injected billing
-// writer. Credential shadows are rejected because their parent owns the quota;
-// lookup errors stop the operation before billing is called.
+// writer.
 func (s *Admin) ResetProviderQuota(ctx context.Context, id int64) error {
-	provider, err := s.providerRepo.GetByID(ctx, id)
-	if err != nil {
+	if _, err := s.providerRepo.GetByID(ctx, id); err != nil {
 		return err
 	}
-
-	if provider.IsCredentialShadow() {
-		return apperror.New(apperror.CategoryBadRequest, "SPARK_SHADOW_NO_QUOTA_RESET",
-			"cannot reset quota for a spark shadow provider; manage it on the parent provider")
-	}
 	return s.options.Quotas.ResetQuotaUsedAndClearRateLimitCooldown(ctx, id)
+}
+
+// RevertProviderProxyFallback restores the proxy saved before automatic fallback.
+func (s *Admin) RevertProviderProxyFallback(ctx context.Context, id int64) error {
+	return s.providerRepo.RevertProxyFallback(ctx, id)
 }

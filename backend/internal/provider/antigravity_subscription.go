@@ -87,17 +87,12 @@ func ObservedAntigravityPlanType(info *UsageInfo) string {
 
 // PersistAntigravityObservedPlan updates stored and in-memory plan_type
 // credentials for an independent Antigravity provider when planType is nonblank
-// and differs case-insensitively from the current value. Nil stores, shadow
+// and differs case-insensitively from the current value. Nil stores,
 // providers, blank plans, and storage errors leave the caller record unchanged.
 func PersistAntigravityObservedPlan(ctx context.Context, repo OpenAIPlanWriter, provider *Record, planType string, info, warn func(string, ...any)) {
 	if repo == nil || provider == nil || provider.Platform != PlatformAntigravity {
 		return
 	}
-	// Credential shadows inherit plan metadata from their parent provider.
-	if provider.IsCredentialShadow() {
-		return
-	}
-
 	planType = strings.TrimSpace(planType)
 	if planType == "" {
 		return

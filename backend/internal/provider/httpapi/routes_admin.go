@@ -190,9 +190,6 @@ func RegisterProviderRoutes(admin *gin.RouterGroup, endpoints ProviderRouteEndpo
 		// Antigravity default model mapping.
 		adminapi.Register(providers, ManagementOperations["providers.antigravity.default_model_mapping.list"], endpoints.ProviderManagement.GetAntigravityDefaultModelMapping)
 
-		// Spark shadow providers.
-		adminapi.Register(providers, ManagementOperations["providers.shadow.create"], endpoints.OpenAIOAuth.CreateShadow)
-
 		// Claude OAuth routes
 		adminapi.Register(providers, ManagementOperations["providers.generate_auth_url.create"], endpoints.OAuth.GenerateAuthURL)
 		adminapi.Register(providers, ManagementOperations["providers.generate_setup_token_url.create"], endpoints.OAuth.GenerateSetupTokenURL)

@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	dbent "github.com/TokenFlux/TokenRouter/ent"
-	dbprovider "github.com/TokenFlux/TokenRouter/ent/provider"
 	_ "github.com/TokenFlux/TokenRouter/ent/runtime"
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	keypostgres "github.com/TokenFlux/TokenRouter/internal/apikey/postgres"
@@ -534,12 +533,6 @@ func mustCreateProvider(t *testing.T, client *dbent.Client, a *providercore.Reco
 	}
 	if !a.UpdatedAt.IsZero() {
 		create.SetUpdatedAt(a.UpdatedAt)
-	}
-	if a.ParentProviderID != nil {
-		create.SetParentProviderID(*a.ParentProviderID)
-	}
-	if a.QuotaDimension != "" {
-		create.SetQuotaDimension(dbprovider.QuotaDimension(a.QuotaDimension))
 	}
 
 	created, err := create.Save(ctx)

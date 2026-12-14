@@ -3722,38 +3722,6 @@ func (c *ProviderClient) QueryProxy(_m *Provider) *ProxyQuery {
 	return query
 }
 
-// QueryParent queries the parent edge of a Provider.
-func (c *ProviderClient) QueryParent(_m *Provider) *ProviderQuery {
-	query := (&ProviderClient{config: c.config}).Query()
-	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
-		id := _m.ID
-		step := sqlgraph.NewStep(
-			sqlgraph.From(provider.Table, provider.FieldID, id),
-			sqlgraph.To(provider.Table, provider.FieldID),
-			sqlgraph.Edge(sqlgraph.M2O, true, provider.ParentTable, provider.ParentColumn),
-		)
-		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
-		return fromV, nil
-	}
-	return query
-}
-
-// QueryChildren queries the children edge of a Provider.
-func (c *ProviderClient) QueryChildren(_m *Provider) *ProviderQuery {
-	query := (&ProviderClient{config: c.config}).Query()
-	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
-		id := _m.ID
-		step := sqlgraph.NewStep(
-			sqlgraph.From(provider.Table, provider.FieldID, id),
-			sqlgraph.To(provider.Table, provider.FieldID),
-			sqlgraph.Edge(sqlgraph.O2M, false, provider.ChildrenTable, provider.ChildrenColumn),
-		)
-		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
-		return fromV, nil
-	}
-	return query
-}
-
 // QueryUsageLogs queries the usage_logs edge of a Provider.
 func (c *ProviderClient) QueryUsageLogs(_m *Provider) *UsageLogQuery {
 	query := (&UsageLogClient{config: c.config}).Query()

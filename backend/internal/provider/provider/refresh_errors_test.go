@@ -2711,7 +2711,7 @@ func backgroundAttemptOptions(repo providercore.CredentialUpdateStore, tuning *p
 		PrepareFailure:      func(*providercore.Record) func(time.Time, string) { return func(time.Time, string) {} },
 		ClearRefreshRequest: post.ClearRefreshRequest, PostActions: post.Run, SyncCleanup: post.SyncWithCleanup,
 		Persist: func(ctx context.Context, value *providercore.Record, credentials map[string]any) error {
-			_, err := providercore.PersistCredentials(ctx, repo, value, credentials, slog.Warn)
+			_, err := providercore.PersistCredentials(ctx, repo, value, credentials)
 			return err
 		},
 	}
@@ -3381,7 +3381,7 @@ func newRefreshAttemptFixture(repo *tokenRefreshProviderRepo, tuning *providerco
 		PrepareFailure:      func(*providercore.Record) func(time.Time, string) { return func(time.Time, string) {} },
 		ClearRefreshRequest: post.ClearRefreshRequest, PostActions: post.Run, SyncCleanup: post.SyncWithCleanup,
 		Persist: func(ctx context.Context, value *providercore.Record, credentials map[string]any) error {
-			_, err := providercore.PersistCredentials(ctx, repo, value, credentials, slog.Warn)
+			_, err := providercore.PersistCredentials(ctx, repo, value, credentials)
 			return err
 		},
 	}}
@@ -3391,7 +3391,7 @@ func newRefreshAttemptFixture(repo *tokenRefreshProviderRepo, tuning *providerco
 // under the fixture mutex. Matches count recovery and clear deadline and reason
 // together, while missing or changed rows return false before mutation.
 //
-// ObserveRefreshCooldown includes authentication, parent and quota identity,
+// ObserveRefreshCooldown includes authentication identity,
 // plus the captured pause deadline and reason. Comparing that complete value
 // prevents cleanup from clearing a different stored window. Comparison, the
 // accepted-clear counter, and both row-field assignments stay under one lock,

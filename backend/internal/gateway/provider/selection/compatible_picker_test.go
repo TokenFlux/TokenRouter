@@ -20,7 +20,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
-	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	routingtestkit "github.com/TokenFlux/TokenRouter/internal/routing/testkit"
@@ -942,14 +941,12 @@ func TestAllowsOpenAICompatibleCompact(t *testing.T) {
 	}
 }
 
-// TestSparkRoutingByModel varies normal and shadow providers with explicit
-// Spark model scopes and a usable parent. Compatibility follows the configured
-// model identity, with empty model requests skipping model filtering.
+// TestSparkRoutingByModel checks Spark mapping and whitelist admission on ordinary OAuth providers.
 func TestSparkRoutingByModel(t *testing.T) {
 	ctx := context.Background()
 	sparkModel := "gpt-5.3-codex-spark"
 	normalModel := "gpt-5.3-codex"
-	sparkCreds := map[string]any{"model_mapping": provideradapter.DefaultSparkShadowModels()}
+	sparkCreds := map[string]any{"model_mapping": map[string]any{sparkModel: sparkModel}}
 
 	newScheduler := func(snapshot map[int64]*gatewayprovider.ExecutionProvider) *compatiblePicker {
 		return &compatiblePicker{
@@ -961,8 +958,6 @@ func TestSparkRoutingByModel(t *testing.T) {
 		}
 	}
 	sparkReq := schedulercore.PlatformSelectionInput{RequestedModel: sparkModel, Platform: capability.PlatformOpenAI}
-	normalReq := schedulercore.PlatformSelectionInput{RequestedModel: normalModel, Platform: capability.PlatformOpenAI}
-
 	t.Run("normal_provider_with_spark_mapping_accepts_spark", func(t *testing.T) {
 		acc := &gatewayprovider.ExecutionProvider{Record: providercore.Record{LoadLocation: time.LoadLocation, ID: 1, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Status: billing.StatusActive, Schedulable: true, Credentials: sparkCreds}}
 		require.True(t, newScheduler(nil).isProviderRequestCompatible(ctx, acc, sparkReq),
@@ -977,185 +972,6 @@ func TestSparkRoutingByModel(t *testing.T) {
 		require.False(t, newScheduler(nil).isProviderRequestCompatible(ctx, acc, sparkReq),
 			"普通提供商未配 spark → 拒 spark（按配置而非类型）")
 	})
-
-	t.Run("shadow_with_spark_mapping_accepts_spark_rejects_non_spark", func(t *testing.T) {
-		pid := int64(100)
-		parent := &gatewayprovider.ExecutionProvider{Record: providercore.Record{Credentials: map[string]any{"model_whitelist": []string{"*"}}, LoadLocation: time.LoadLocation, ID: 100, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Status: billing.StatusActive, Schedulable: true}}
-		shadow := &gatewayprovider.ExecutionProvider{Record: providercore.Record{
-			LoadLocation: time.LoadLocation, ID: 200, ParentProviderID: &pid, QuotaDimension: providercore.QuotaDimensionSpark,
-			Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Status: billing.StatusActive, Schedulable: true, Concurrency: 1, Credentials: sparkCreds,
-		}}
-		s := newScheduler(map[int64]*gatewayprovider.ExecutionProvider{100: parent})
-		require.True(t, s.isProviderRequestCompatible(ctx, shadow, sparkReq), "影子配 spark + 健康母 → 接 spark")
-		require.False(t, s.isProviderRequestCompatible(ctx, shadow, normalReq), "影子（仅 spark mapping）→ 拒非 spark")
-	})
-
-	t.Run("empty_model_shadow_is_eligible_under_a2", func(t *testing.T) {
-		// An empty model skips model filtering, allowing shadow and ordinary providers.
-		pid := int64(100)
-		parent := &gatewayprovider.ExecutionProvider{Record: providercore.Record{Credentials: map[string]any{"model_whitelist": []string{"*"}}, LoadLocation: time.LoadLocation, ID: 100, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Status: billing.StatusActive, Schedulable: true}}
-		shadow := &gatewayprovider.ExecutionProvider{Record: providercore.Record{
-			LoadLocation: time.LoadLocation, ID: 200, ParentProviderID: &pid, QuotaDimension: providercore.QuotaDimensionSpark,
-			Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Status: billing.StatusActive, Schedulable: true, Concurrency: 1, Credentials: sparkCreds,
-		}}
-		emptyReq := schedulercore.PlatformSelectionInput{RequestedModel: "", Platform: capability.PlatformOpenAI}
-		s := newScheduler(map[int64]*gatewayprovider.ExecutionProvider{100: parent})
-		require.True(t, s.isProviderRequestCompatible(ctx, shadow, emptyReq),
-			"空 model 时影子可被选中（有意的纯 A2 行为：类型门移除后无 opt-in 排除）")
-	})
-}
-
-// TestParentHealthSchedulerIntegration varies the shadow parent's active state,
-// manual scheduling flag, and global cooldown. The parent-health rule rejects
-// inactive credentials while retaining shadow eligibility for independent
-// parent scheduling restrictions.
-func TestParentHealthSchedulerIntegration(t *testing.T) {
-	ctx := context.Background()
-	pid := int64(78100)
-	sparkModel := "gpt-5.3-codex-spark"
-
-	shadow := &gatewayprovider.ExecutionProvider{
-		Record: providercore.Record{
-			Credentials: map[string]any{"model_whitelist": []string{"*"}}, LoadLocation: time.LoadLocation, ID: 78200,
-			ParentProviderID: &pid,
-			QuotaDimension:   providercore.QuotaDimensionSpark,
-			Platform:         capability.PlatformOpenAI,
-			Type:             capability.ProviderTypeOAuth,
-			Status:           billing.StatusActive,
-			Schedulable:      true,
-			Concurrency:      1,
-		},
-	}
-
-	req := schedulercore.PlatformSelectionInput{
-		RequestedModel: sparkModel,
-		Platform:       capability.PlatformOpenAI,
-	}
-
-	makeScheduler := func(parent *gatewayprovider.ExecutionProvider) *compatiblePicker {
-		snapshotCache := &openAISnapshotCacheStub{
-			providersByID: map[int64]*gatewayprovider.ExecutionProvider{parent.Record.ID: parent},
-		}
-		snapshotSvc := schedulercore.NewSnapshotService(snapshotCache, nil, nil, nil, nil)
-		svc := newCompatibleSelectionForTest(CompatibleDependencies{
-			Reads:  Reads{Snapshot: schedulerredis.NewSnapshotReader(snapshotSvc)},
-			Shared: Shared{},
-		}, &config.Config{})
-
-		return &compatiblePicker{service: svc}
-	}
-
-	t.Run("unhealthy_parent_status_error_rejects_shadow", func(t *testing.T) {
-		unhealthyParent := &gatewayprovider.ExecutionProvider{
-			Record: providercore.Record{
-				Credentials: map[string]any{"model_whitelist": []string{"*"}}, LoadLocation: time.LoadLocation, ID: 78100,
-				Platform:    capability.PlatformOpenAI,
-				Type:        capability.ProviderTypeOAuth,
-				Status:      providercore.StatusError, // Inactive parent credentials reject the shadow.
-				Schedulable: true,
-			},
-		}
-		require.False(t, unhealthyParent.View().IsSchedulable(), "前提：Status=error 的母提供商不可调度")
-		scheduler := makeScheduler(unhealthyParent)
-		require.False(t, scheduler.isProviderRequestCompatible(ctx, shadow, req),
-			"母提供商不可调度时，影子提供商必须被调度器拒绝")
-	})
-
-	t.Run("manual_schedulable_false_parent_does_not_reject_shadow", func(t *testing.T) {
-		// Manually pausing the parent leaves its credentials usable by the shadow.
-		manualPausedParent := &gatewayprovider.ExecutionProvider{
-			Record: providercore.Record{
-				Credentials: map[string]any{"model_whitelist": []string{"*"}}, LoadLocation: time.LoadLocation, ID: 78100,
-				Platform:    capability.PlatformOpenAI,
-				Type:        capability.ProviderTypeOAuth,
-				Status:      billing.StatusActive,
-				Schedulable: false,
-			}, // Manually paused.
-		}
-		require.False(t, manualPausedParent.View().IsSchedulable(), "前提：手动暂停的母提供商自身不可调度")
-		scheduler := makeScheduler(manualPausedParent)
-		require.True(t, scheduler.isProviderRequestCompatible(ctx, shadow, req),
-			"母提供商手动暂停不应连坐影子(凭据仍可用)")
-	})
-
-	t.Run("global_rate_limited_parent_does_not_reject_shadow", func(t *testing.T) {
-		// The parent's global 429 cooldown is independent of Spark shadow eligibility.
-		resetAt := time.Now().Add(1 * time.Hour)
-		rateLimitedParent := &gatewayprovider.ExecutionProvider{
-			Record: providercore.Record{
-				Credentials: map[string]any{"model_whitelist": []string{"*"}}, LoadLocation: time.LoadLocation, ID: 78100,
-				Platform:         capability.PlatformOpenAI,
-				Type:             capability.ProviderTypeOAuth,
-				Status:           billing.StatusActive,
-				Schedulable:      true,
-				RateLimitResetAt: &resetAt,
-			},
-		}
-		require.False(t, rateLimitedParent.View().IsSchedulable(), "前提：global 限流母提供商自身不可调度")
-		scheduler := makeScheduler(rateLimitedParent)
-		require.True(t, scheduler.isProviderRequestCompatible(ctx, shadow, req),
-			"母提供商 global 限流不应连坐 spark 影子")
-	})
-
-	t.Run("healthy_parent_accepts_shadow_control", func(t *testing.T) {
-		healthyParent := &gatewayprovider.ExecutionProvider{
-			Record: providercore.Record{
-				Credentials: map[string]any{"model_whitelist": []string{"*"}}, LoadLocation: time.LoadLocation, ID: 78100,
-				Platform:    capability.PlatformOpenAI,
-				Type:        capability.ProviderTypeOAuth,
-				Status:      billing.StatusActive,
-				Schedulable: true,
-			},
-		}
-		require.True(t, healthyParent.View().IsSchedulable(), "前提：健康母提供商必须可调度")
-		scheduler := makeScheduler(healthyParent)
-		require.True(t, scheduler.isProviderRequestCompatible(ctx, shadow, req),
-			"健康母提供商时，影子提供商必须被调度器接受（对照组）")
-	})
-}
-
-// TestParentHealthSchedulerFallsBackToRepoWhenSnapshotMissesParent omits the
-// parent snapshot and disables snapshot-service database fallback. The picker
-// obtains its healthy parent through the repository, protecting the separate
-// shadow-health lookup recovery path.
-func TestParentHealthSchedulerFallsBackToRepoWhenSnapshotMissesParent(t *testing.T) {
-	ctx := context.Background()
-	parentID := int64(79100)
-	parent := gatewayprovider.ExecutionProvider{
-		Record: providercore.Record{
-			Credentials: map[string]any{"model_whitelist": []string{"*"}}, LoadLocation: time.LoadLocation, ID: parentID,
-			Platform:    capability.PlatformOpenAI,
-			Type:        capability.ProviderTypeOAuth,
-			Status:      billing.StatusActive,
-			Schedulable: true,
-		},
-	}
-	shadow := &gatewayprovider.ExecutionProvider{
-		Record: providercore.Record{
-			Credentials: map[string]any{"model_whitelist": []string{"*"}}, LoadLocation: time.LoadLocation, ID: 79200,
-			ParentProviderID: &parentID,
-			QuotaDimension:   providercore.QuotaDimensionSpark,
-			Platform:         capability.PlatformOpenAI,
-			Type:             capability.ProviderTypeOAuth,
-			Status:           billing.StatusActive,
-			Schedulable:      true,
-			Concurrency:      1,
-		},
-	}
-
-	repo := schedulerTestOpenAIProviderRepo{providers: []gatewayprovider.ExecutionProvider{parent}}
-	scheduler := &compatiblePicker{service: newCompatibleSelectionForTest(CompatibleDependencies{
-		Reads: Reads{
-			Providers: repo,
-			Snapshot:  schedulerredis.NewSnapshotReader(schedulercore.NewSnapshotService(&openAISnapshotCacheStub{}, nil, hydrationProviderSource{source: repo}, nil, &schedulercore.SnapshotOptions{DbFallbackEnabled: false})),
-		},
-		Shared: Shared{},
-	}, &config.Config{})}
-
-	require.True(t, scheduler.isProviderRequestCompatible(ctx, shadow, schedulercore.PlatformSelectionInput{
-		RequestedModel: "gpt-5.3-codex-spark",
-		Platform:       capability.PlatformOpenAI,
-	}), "快照缺失母提供商且调度快照 DB fallback 关闭时，应回退 repo 解析健康母提供商")
 }
 
 // newSchedulerTestSubscriptionPriorityConfig supplies Top-K one and
@@ -4658,6 +4474,50 @@ func TestSystemOneSelectionHonorsProtocol(t *testing.T) {
 					result.ReleaseFunc()
 				}
 			}
+		})
+	}
+}
+
+// TestDeletedProviderAffinityFallsBack exercises stale session and response
+// bindings after the bound provider has been soft-deleted. Only the remaining
+// provider may serve the model, even if a stale cache still lists both.
+func TestDeletedProviderAffinityFallsBack(t *testing.T) {
+	const model = "gpt-5.3-codex-spark"
+	for _, mode := range []routing.GroupSchedulerType{routing.GroupSchedulerTypeBasic, routing.GroupSchedulerTypeAdvanced} {
+		t.Run(string(mode), func(t *testing.T) {
+			group := &routing.Group{ID: 91, Hydrated: true, Status: routing.StatusActive, SchedulerType: mode}
+			ctx := requeststate.WithGroup(t.Context(), group)
+			deleted := mixedGroupProvider(101, capability.PlatformOpenAI, model, group.ID)
+			deleted.Record.Type = capability.ProviderTypeOAuth
+			deleted.Record.Credentials = map[string]any{"model_whitelist": []string{model}}
+			remaining := deleted
+			remaining.Record.ID = 102
+			remaining.Record.Priority = 5
+			snapshot := &openAISnapshotCacheStub{
+				snapshotProviders: []*gatewayprovider.ExecutionProvider{&deleted, &remaining},
+				providersByID:     map[int64]*gatewayprovider.ExecutionProvider{101: &deleted, 102: &remaining},
+			}
+			cache := &schedulerTestGatewayCache{sessionBindings: map[string]int64{"openai:stale_session": 101}}
+			selector := newCompatibleSelectionForTest(CompatibleDependencies{
+				Reads: Reads{
+					Providers: schedulerTestOpenAIProviderRepo{providers: []gatewayprovider.ExecutionProvider{remaining}},
+					Snapshot:  schedulerredis.NewSnapshotReader(schedulercore.NewSnapshotService(snapshot, nil, nil, nil, nil)),
+				},
+				Shared: Shared{
+					Concurrency: schedulercore.NewConcurrencyService(schedulerTestConcurrencyCache{}, schedulercore.Diagnostics{Logf: logging.LegacyPrintf, Event: logging.Event}),
+					Health:      gatewaytestkit.NewHealthObserver(gatewaytestkit.HealthInput{}),
+					Cache:       cache,
+				},
+			}, &config.Config{})
+			require.NoError(t, selector.ResponseStateStore().BindResponseProvider(ctx, group.ID, "resp_retired", 101, time.Hour))
+			selected, _, err := selector.SelectProviderWithScheduler(ctx, &group.ID, "resp_retired", "stale_session", model, nil, egress.OpenAIUpstreamTransportAny, false)
+			require.NoError(t, err)
+			require.NotNil(t, selected)
+			if selected.ReleaseFunc != nil {
+				defer selected.ReleaseFunc()
+			}
+			require.NotNil(t, selected.Provider)
+			require.Equal(t, int64(102), selected.Provider.Record.ID)
 		})
 	}
 }

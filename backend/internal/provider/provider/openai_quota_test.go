@@ -11,11 +11,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -36,24 +34,11 @@ import (
 	openaiupstream "github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
-// sparkShadowUsageTestRepo retains parent and shadow fixtures and captures
-// conditional usage patches.
-type sparkShadowUsageTestRepo struct {
-	providercore.OAuthUsageReader // unimplemented usage repository methods
-	// providers retains the initializer's parent and shadow pointers. GetByID
-	// returns those same records for synchronous reads and delayed version
-	// comparisons, so tests keep them stable during observation writes.
-	providers map[int64]*providercore.Record // shared parent and shadow records
-	// updateExtraCh optionally captures shallow quota patches. Nil skips capture,
-	// and tests buffer it for writes that can complete asynchronously.
-	updateExtraCh chan map[string]any
-}
-
 // quotaReadFixture supplies provider records to the production quota test
 // service.
 type quotaReadFixture interface {
 	// GetProvider loads the requested provider for quota preparation or returns a
-	// lookup error. The service resolves shadow ownership and authentication after
+	// lookup error. The service resolves authentication after
 	// this configured fixture read succeeds.
 	GetProvider(context.Context, int64) (*providercore.Record, error)
 }
@@ -134,116 +119,6 @@ type stubQuotaHTTPResponse struct {
 	// transport creates this response body.
 	status int
 	body   string // scripted quota response JSON text
-}
-
-// TestGetOpenAIUsage_SparkShadow_WritesExtraAndReturnsNonEmptyWindows queries
-// Spark-specific quota using its parent's credentials. The returned short and
-// weekly windows must be nonempty, and the shadow's conditional Extra writer
-// must receive Spark utilization.
-func TestGetOpenAIUsage_SparkShadow_WritesExtraAndReturnsNonEmptyWindows(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-
-	pid := int64(100)
-	shadow := &providercore.Record{
-		ID:               200,
-		ParentProviderID: &pid,
-		Platform:         capability.PlatformOpenAI,
-		Type:             capability.ProviderTypeOAuth,
-		Status:           providercore.StatusActive,
-		QuotaDimension:   providercore.QuotaDimensionSpark,
-	}
-	parent := &providercore.Record{
-		ID:       100,
-		Platform: capability.PlatformOpenAI,
-		Type:     capability.ProviderTypeOAuth,
-		Status:   providercore.StatusActive,
-		Credentials: map[string]any{
-			"chatgpt_account_id": "org-spark-parent",
-		},
-	}
-
-	// Share the repository between parent resolution and shadow usage persistence.
-	updateExtraCh := make(chan map[string]any, 1)
-	repo := &sparkShadowUsageTestRepo{
-		// Stored snapshots are independent of request-local mutations.
-		providers: map[int64]*providercore.Record{
-			200: providercore.CloneRecord(shadow),
-			100: providercore.CloneRecord(parent),
-		},
-		updateExtraCh: updateExtraCh,
-	}
-
-	tokenCache := &stubQuotaTokenCache{tokens: map[string]string{
-		providercore.OpenAITokenCacheKey(parent): "fake-access-token",
-	}}
-	tokenProvider := newOpenAITokenSourceForTest(repo, tokenCache, nil)
-
-	// The stub captures the account header and returns Spark-specific quota windows.
-	resp := openai.OpenAIQuotaUsage{
-		AdditionalRateLimits: []openai.OpenAIAdditionalRateLimit{
-			{
-				MeteredFeature: "codex_bengalfox",
-				RateLimit: &openai.OpenAIRateLimit{
-					// Five-hour primary window (18,000 seconds).
-					PrimaryWindow: &openai.OpenAIRateLimitWindow{
-						UsedPercent:        42.5,
-						ResetAfterSeconds:  3600,
-						LimitWindowSeconds: 18000,
-					},
-					// Seven-day secondary window (604,800 seconds).
-					SecondaryWindow: &openai.OpenAIRateLimitWindow{
-						UsedPercent:        10.0,
-						ResetAfterSeconds:  86400,
-						LimitWindowSeconds: 604800,
-					},
-				},
-			},
-		},
-	}
-	payload, err := json.Marshal(resp)
-	require.NoError(t, err)
-
-	upstream := &stubQuotaHTTPUpstream{responseBody: string(payload)}
-	quotaFactory := &OpenAIQuotaFactory{Transport: upstream}
-	quotaService := providercore.NewOpenAIQuotaService(providercore.OpenAIQuotaOptions{
-		Configured: func() bool { return true },
-		Read: func(ctx context.Context, id int64) (*providercore.Record, error) {
-			value, err := repo.GetByID(ctx, id)
-			return providercore.CloneRecord(value), err
-		},
-		Client: quotaFactory.Client, Token: tokenProvider.GetAccessToken, Warn: slog.Warn, Info: slog.Info,
-	})
-	svc := providercore.NewOAuthUsageService(repo, nil, nil, providercore.OAuthUsageOptions{OpenAI: providercore.OpenAIUsageOptions{
-		Shadow: func(ctx context.Context, id int64, now time.Time) (map[string]any, error) {
-			value, err := quotaService.QueryUsage(ctx, id)
-			if err != nil {
-				return nil, err
-			}
-			return providercore.BuildCodexSparkWindowExtraUpdates(value, now), nil
-		},
-	}})
-
-	usage, err := svc.GetOpenAIUsage(ctx, shadow, true /* force */)
-	require.NoError(t, err)
-
-	require.Equal(t, "org-spark-parent", upstream.capturedProviderID,
-		"QueryUsage must use parent's chatgpt-account-id for spark shadow providers")
-
-	select {
-	case updates := <-updateExtraCh:
-		require.Contains(t, updates, "codex_5h_used_percent",
-			"persisted extra must contain codex_5h_used_percent")
-		require.InDelta(t, 42.5, updates["codex_5h_used_percent"], 0.01,
-			"codex_5h_used_percent must match the upstream value")
-	case <-time.After(2 * time.Second):
-		t.Fatal("UpdateExtra was not called within timeout — spark shadow persist did not happen")
-	}
-
-	require.NotNil(t, usage.FiveHour,
-		"returned UsageInfo.FiveHour must be non-nil (rebuild from merged Extra must happen)")
-	require.NotNil(t, usage.SevenDay,
-		"returned UsageInfo.SevenDay must be non-nil (rebuild from merged Extra must happen)")
 }
 
 // TestQueryUsageResetCreditCountPrecedence combines usage counts with explicit,
@@ -627,31 +502,6 @@ func TestOpenAIQuotaServiceRejectsUnsupportedProvider(t *testing.T) {
 	require.False(t, strings.Contains(err.Error(), "sk-test"))
 }
 
-// TestResetCreditShadowRejected supplies a Spark shadow with no usable
-// transport dependencies. The shadow guard must return the structured conflict
-// before upstream client preparation can run.
-func TestResetCreditShadowRejected(t *testing.T) {
-	pid := int64(100)
-	shadow := &providercore.Record{
-		ID:               200,
-		ParentProviderID: &pid,
-		Platform:         capability.PlatformOpenAI,
-		Type:             capability.ProviderTypeOAuth,
-		QuotaDimension:   providercore.QuotaDimensionSpark,
-	}
-	repo := &stubQuotaProviderRepo{
-		providers: map[int64]*providercore.Record{200: shadow},
-	}
-	// A nil transport would produce a configuration error if the shadow guard were bypassed.
-	svc := newQuotaForTest(stubQuotaAdminService{repo: repo}, nil, nil, nil, nil)
-
-	_, err := svc.ResetCredit(context.Background(), 200)
-	require.ErrorIs(t, err, providercore.ErrSparkShadowResetNotSupported,
-		"shadow ResetCredit should return ErrSparkShadowResetNotSupported, got: %v", err)
-	require.Equal(t, http.StatusConflict, httpx.ErrorCode(err),
-		"shadow ResetCredit 应映射为 409 Conflict 而非 500")
-}
-
 // TestResetCreditAgentIdentityUsesAssertionAndRecoversInvalidTaskOnce rejects
 // the first assertion-authenticated reset with invalid_task_id. One
 // registration and one replay must use a new assertion, persist the new task,
@@ -772,47 +622,6 @@ func TestResetCreditAgentIdentityReusesConcurrentlyRecoveredTask(t *testing.T) {
 	require.Zero(t, registerCalls)
 	require.Equal(t, "task-reset-old", decodeAgentAssertionTask(t, assertions[0]))
 	require.Equal(t, "task-reset-concurrent", decodeAgentAssertionTask(t, assertions[1]))
-}
-
-// TestPrepareProviderShadowResolve supplies a credentialless shadow and a
-// cached parent token. Quota preparation must return the parent's account
-// identity after shadow resolution without requiring a token exchange.
-func TestPrepareProviderShadowResolve(t *testing.T) {
-	ctx := context.Background()
-	pid := int64(100)
-
-	// The shadow deliberately has no chatgpt_account_id.
-	shadow := &providercore.Record{
-		ID:               200,
-		ParentProviderID: &pid,
-		Platform:         capability.PlatformOpenAI,
-		Type:             capability.ProviderTypeOAuth,
-		Status:           billing.StatusActive,
-		QuotaDimension:   providercore.QuotaDimensionSpark,
-	}
-	parent := &providercore.Record{
-		ID:       100,
-		Platform: capability.PlatformOpenAI,
-		Type:     capability.ProviderTypeOAuth,
-		Status:   billing.StatusActive,
-		Credentials: map[string]any{
-			"chatgpt_account_id": "org-parent123",
-		},
-	}
-	repo := &stubQuotaProviderRepo{providers: map[int64]*providercore.Record{200: shadow, 100: parent}}
-
-	tokenCache := &stubQuotaTokenCache{tokens: map[string]string{
-		providercore.OpenAITokenCacheKey(parent): "fake-access-token",
-	}}
-	tokenProvider := newOpenAITokenSourceForTest(repo, tokenCache, nil)
-
-	upstream := &stubQuotaHTTPUpstream{}
-	svc := newQuotaForTest(stubQuotaAdminService{repo: repo}, upstream, tokenProvider, nil, nil)
-
-	providerCtx, err := svc.PrepareProvider(ctx, 200)
-	require.NoError(t, err, "shadow resolve should succeed; got error: %v", err)
-	require.Equal(t, "org-parent123", providerCtx.Provider.GetChatGPTAccountID(),
-		"prepareProvider should use parent's chatgpt_account_id after shadow resolve")
 }
 
 // TestQueryUsageAgentIdentityUsesAssertionWithoutOAuthToken supplies runtime
@@ -1042,77 +851,6 @@ func TestResetCreditGetByIDError_FailsClosed(t *testing.T) {
 		"error reached prepareProvider config-check — guard did not fail-closed; got: %v", err)
 }
 
-// TestQueryUsageShadowResolve_EndToEnd sends a shadow query with a cached
-// parent token. The transport must receive the parent's account header while
-// returning a nonnil quota result.
-func TestQueryUsageShadowResolve_EndToEnd(t *testing.T) {
-	ctx := context.Background()
-	pid := int64(100)
-
-	shadow := &providercore.Record{
-		ID: 200, ParentProviderID: &pid,
-		Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth,
-		Status: billing.StatusActive, QuotaDimension: providercore.QuotaDimensionSpark,
-	}
-	parent := &providercore.Record{
-		ID: 100, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth, Status: billing.StatusActive,
-		Credentials: map[string]any{"chatgpt_account_id": "org-e2e-parent"},
-	}
-	repo := &stubQuotaProviderRepo{providers: map[int64]*providercore.Record{200: shadow, 100: parent}}
-
-	tokenCache := &stubQuotaTokenCache{tokens: map[string]string{
-		providercore.OpenAITokenCacheKey(parent): "fake-token-e2e",
-	}}
-	tokenProvider := newOpenAITokenSourceForTest(repo, tokenCache, nil)
-
-	payload, err := json.Marshal(openai.OpenAIQuotaUsage{})
-	require.NoError(t, err)
-	upstream := &stubQuotaHTTPUpstream{responseBody: string(payload)}
-
-	svc := newQuotaForTest(stubQuotaAdminService{repo: repo}, upstream, tokenProvider, nil, nil)
-	usage, err := svc.QueryUsage(ctx, 200)
-	require.NoError(t, err)
-	require.NotNil(t, usage)
-	require.Equal(t, "org-e2e-parent", upstream.capturedProviderID,
-		"upstream should receive parent's chatgpt-account-id; got: %s", upstream.capturedProviderID)
-}
-
-// GetByID returns the stored provider pointer under an exact fixture ID.
-// Missing IDs return a fixture error; callers share that record with the
-// sequential test setup.
-func (r *sparkShadowUsageTestRepo) GetByID(_ context.Context, id int64) (*providercore.Record, error) {
-	if acc, ok := r.providers[id]; ok {
-		return acc, nil
-	}
-	return nil, fmt.Errorf("provider %d not found", id)
-}
-
-// UpdateExtra sends a shallow quota-patch copy to the optional capture channel.
-// Nil channels skip capture, and tests buffer configured channels so snapshot
-// persistence can finish before assertions read them.
-func (r *sparkShadowUsageTestRepo) UpdateExtra(_ context.Context, _ int64, updates map[string]any) error {
-	if r.updateExtraCh != nil {
-		copied := make(map[string]any, len(updates))
-		maps.Copy(copied, updates)
-		// Publish a complete copied patch to the buffered assertion channel, allowing
-		// the asynchronous usage write to finish before the test consumes its
-		// observation.
-		r.updateExtraCh <- copied
-	}
-	return nil
-}
-
-// UpdateUsageExtraIfUnchanged compares the current shadow's complete usage
-// version before capturing a patch. Missing or mismatched rows return false,
-// while a match delegates to UpdateExtra under the observed ID.
-func (r *sparkShadowUsageTestRepo) UpdateUsageExtraIfUnchanged(ctx context.Context, version providercore.UsageObservationVersion, updates map[string]any) (bool, error) {
-	current := r.providers[version.ID]
-	if current == nil || !reflect.DeepEqual(providercore.ObserveUsageVersion(current), version) {
-		return false, nil
-	}
-	return true, r.UpdateExtra(ctx, version.ID, updates)
-}
-
 // newQuotaForTest builds production quota querying with a retained client
 // factory and nonnil reader. Proxy-capable readers supply its proxy callback,
 // optional tokens supply bearer lookup, and missing transport makes the
@@ -1145,7 +883,7 @@ func bindQuotaRepositoryForTest(value *quotaFixture, repo *stubQuotaProviderRepo
 		return RegisterAgentIdentityTask(ctx, record, baseURL)
 	}
 	value.factory.TaskOptions.Persist = func(ctx context.Context, record *providercore.Record, credentials map[string]any) error {
-		_, err := providercore.PersistCredentials(ctx, repo, record, credentials, slog.Warn)
+		_, err := providercore.PersistCredentials(ctx, repo, record, credentials)
 		return err
 	}
 }

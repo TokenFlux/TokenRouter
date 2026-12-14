@@ -311,7 +311,7 @@ func isSingleProviderViewOperation(operation string) bool {
 	case "providers.get", "providers.create", "providers.duplicate.create", "providers.update",
 		"providers.recover_state.create", "providers.clear_rate_limit.create", "providers.set_privacy.create",
 		"providers.refresh.create", "providers.apply_oauth_credentials.create", "providers.schedulable.create",
-		"providers.reset_quota.create", "providers.clear_error.create", "providers.shadow.create",
+		"providers.reset_quota.create", "providers.clear_error.create",
 		"grok.oauth.create_from_oauth.create", "grok.providers.refresh.create",
 		"openai.providers.refresh.create", "openai.create_from_oauth.create", "openai.create_from_codex_pat.create":
 		return true

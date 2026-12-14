@@ -3,9 +3,9 @@ import { mount } from '@vue/test-utils'
 import ProviderActionMenu from '../ProviderActionMenu.vue'
 import type { Provider } from '@/api/admin/providers.types'
 
-// ProviderActionMenu.spark_shadow.spec.ts checks provider action menu
+// ProviderActionMenu.spec.ts checks provider action menu
 // eligibility and emitted row identities. Teleported controls distinguish
-// parent and shadow accounts, token-based credentials, and Qoder refresh
+// OAuth accounts, token-based credentials, and Qoder refresh
 // availability while action assertions verify the provider attached to menu
 // events.
 
@@ -19,9 +19,9 @@ vi.mock('vue-i18n', async () => {
   }
 })
 
-// makeProvider builds an OpenAI OAuth parent account with no limit timestamps.
+// makeProvider builds an OpenAI OAuth account with no limit timestamps.
 // Overrides are applied last so menu tests can replace platform, credential
-// type, parent identity, and credential availability.
+// type and credential availability.
 function makeProvider(overrides: Partial<Provider>): Provider {
   return {
     id: 1,
@@ -65,7 +65,7 @@ const getBodyText = () => document.body.textContent ?? ''
 // mounting and release their wrapper when assertions finish.
 const getBodyButtons = () => Array.from(document.body.querySelectorAll('button'))
 
-describe('ProviderActionMenu — spark shadow 按钮可见性', () => {
+describe('ProviderActionMenu — 操作可见性', () => {
   // An API Key provider opens the action menu. Delete is the final button, and
   // clicking it emits the current provider followed by one close event.
   it('删除位于菜单末尾，传递当前提供商并关闭菜单', async () => {
@@ -87,7 +87,7 @@ describe('ProviderActionMenu — spark shadow 按钮可见性', () => {
   // A Gemini OAuth provider opens advanced scheduler scoring from its menu.
   // The emitted score event carries that provider's ID and name to the page.
   it('点击高级调度评分入口会携带提供商触发事件', async () => {
-    const provider = makeProvider({ platform: 'gemini', type: 'oauth', parent_provider_id: null })
+    const provider = makeProvider({ platform: 'gemini', type: 'oauth' })
     const wrapper = mount(ProviderActionMenu, {
       props: { show: true, provider, position },
       attachTo: document.body,
@@ -108,14 +108,11 @@ describe('ProviderActionMenu — spark shadow 按钮可见性', () => {
     wrapper.unmount()
   })
 
-  // An Anthropic API Key provider has no parent account. Its open menu
-  // includes the duplicate action, allowing independent key credentials to be
-  // copied through page wiring.
+  // Static API Key credentials support duplication.
   it('普通提供商显示「复制提供商」按钮', () => {
     const provider = makeProvider({
       platform: 'anthropic',
       type: 'apikey',
-      parent_provider_id: null,
     })
     const wrapper = mount(ProviderActionMenu, {
       props: { show: true, provider, position },
@@ -125,26 +122,13 @@ describe('ProviderActionMenu — spark shadow 按钮可见性', () => {
     wrapper.unmount()
   })
 
-  // An OpenAI shadow account opens its action menu. The duplicate action is
-  // hidden because this row represents credentials inherited from its parent
-  // provider.
-  it('影子提供商隐藏「复制提供商」按钮', () => {
-    const provider = makeProvider({ platform: 'openai', type: 'oauth', parent_provider_id: 42 })
-    const wrapper = mount(ProviderActionMenu, {
-      props: { show: true, provider, position },
-      attachTo: document.body,
-    })
-    expect(getBodyText()).not.toContain('admin.providers.duplicateProvider')
-    wrapper.unmount()
-  })
-
-  // An OpenAI parent account uses OAuth or setup-token credentials. The
+  // An OpenAI account uses OAuth or setup-token credentials. The
   // duplicate action is absent for both types, preventing the menu from
   // offering copies of rotating token accounts.
   it.each(['oauth', 'setup-token'] as const)(
     '%s 提供商隐藏「复制提供商」按钮，避免共享可轮换令牌',
     (type) => {
-      const provider = makeProvider({ platform: 'openai', type, parent_provider_id: null })
+      const provider = makeProvider({ platform: 'openai', type })
       const wrapper = mount(ProviderActionMenu, {
         props: { show: true, provider, position },
         attachTo: document.body,
@@ -161,7 +145,6 @@ describe('ProviderActionMenu — spark shadow 按钮可见性', () => {
     const provider = makeProvider({
       platform: 'anthropic',
       type: 'apikey',
-      parent_provider_id: null,
     })
     const wrapper = mount(ProviderActionMenu, {
       props: { show: true, provider, position },
@@ -182,69 +165,9 @@ describe('ProviderActionMenu — spark shadow 按钮可见性', () => {
     wrapper.unmount()
   })
 
-  // An OpenAI OAuth provider has no parent identifier. Its menu exposes the
-  // Spark shadow creation action for the page to create a linked child
-  // account.
-  it('OpenAI OAuth 母提供商（无 parent_provider_id）显示「创建 spark 影子」按钮', () => {
-    const provider = makeProvider({ platform: 'openai', type: 'oauth', parent_provider_id: null })
-    const wrapper = mount(ProviderActionMenu, {
-      props: { show: true, provider, position },
-      attachTo: document.body,
-    })
-    expect(getBodyText()).toContain('admin.providers.createSparkShadow')
-    wrapper.unmount()
-  })
-
-  // An OpenAI OAuth row already refers to a parent provider. Its menu hides
-  // Spark shadow creation so another shadow is not offered from a shadow row.
-  it('影子提供商（parent_provider_id 非 null）隐藏「创建 spark 影子」按钮', () => {
-    const provider = makeProvider({ platform: 'openai', type: 'oauth', parent_provider_id: 42 })
-    const wrapper = mount(ProviderActionMenu, {
-      props: { show: true, provider, position },
-      attachTo: document.body,
-    })
-    expect(getBodyText()).not.toContain('admin.providers.createSparkShadow')
-    wrapper.unmount()
-  })
-
-  // An Antigravity OAuth provider has no parent identifier. Spark shadow
-  // creation remains absent because the operation is specific to OpenAI parent
-  // accounts in this menu.
-  it('非 OpenAI 提供商隐藏「创建 spark 影子」按钮', () => {
-    const provider = makeProvider({
-      platform: 'antigravity',
-      type: 'oauth',
-      parent_provider_id: null,
-    })
-    const wrapper = mount(ProviderActionMenu, {
-      props: { show: true, provider, position },
-      attachTo: document.body,
-    })
-    expect(getBodyText()).not.toContain('admin.providers.createSparkShadow')
-    wrapper.unmount()
-  })
-
-  // A shadow account opens its menu with inherited credentials.
-  // Reauthorization, token refresh, and privacy actions remain hidden instead
-  // of appearing as editable child-account operations.
-  it('影子提供商隐藏凭据/隐私类操作(重授权/刷新token/隐私)— 外审 G4', () => {
-    const provider = makeProvider({ platform: 'openai', type: 'oauth', parent_provider_id: 42 })
-    const wrapper = mount(ProviderActionMenu, {
-      props: { show: true, provider, position },
-      attachTo: document.body,
-    })
-    const body = getBodyText()
-    expect(body).not.toContain('admin.providers.reAuthorize')
-    expect(body).not.toContain('admin.providers.refreshToken')
-    expect(body).not.toContain('admin.providers.setPrivacy')
-    wrapper.unmount()
-  })
-
-  // An OpenAI OAuth parent opens its menu without a parent identifier.
-  // Reauthorization and privacy actions remain visible for the account that
-  // owns its credentials.
-  it('普通 OpenAI OAuth 母提供商仍显示凭据/隐私类操作', () => {
-    const provider = makeProvider({ platform: 'openai', type: 'oauth', parent_provider_id: null })
+  // OpenAI OAuth accounts expose reauthorization and privacy actions.
+  it('OpenAI OAuth 提供商显示凭据/隐私类操作', () => {
+    const provider = makeProvider({ platform: 'openai', type: 'oauth' })
     const wrapper = mount(ProviderActionMenu, {
       props: { show: true, provider, position },
       attachTo: document.body,
@@ -262,7 +185,6 @@ describe('ProviderActionMenu — spark shadow 按钮可见性', () => {
     const provider = makeProvider({
       platform: 'qoder',
       type: 'cosy',
-      parent_provider_id: null,
       credentials_status: { has_refresh_token: true },
     })
     const wrapper = mount(ProviderActionMenu, {
@@ -282,7 +204,6 @@ describe('ProviderActionMenu — spark shadow 按钮可见性', () => {
     const provider = makeProvider({
       platform: 'qoder',
       type: 'cosy',
-      parent_provider_id: null,
       credentials_status: { has_pat: true },
     })
     const wrapper = mount(ProviderActionMenu, {
@@ -290,33 +211,6 @@ describe('ProviderActionMenu — spark shadow 按钮可见性', () => {
       attachTo: document.body,
     })
     expect(getBodyText()).not.toContain('admin.providers.refreshToken')
-    wrapper.unmount()
-  })
-
-  // An eligible OpenAI parent activates Spark shadow creation from the
-  // teleported menu. The emitted event contains the parent ID and OpenAI
-  // platform for the page handler.
-  it('点击按钮触发 create-spark-shadow 事件并携带 provider', async () => {
-    const provider = makeProvider({ platform: 'openai', type: 'oauth', parent_provider_id: null })
-    const wrapper = mount(ProviderActionMenu, {
-      props: { show: true, provider, position },
-      attachTo: document.body,
-    })
-
-    // The action lives under document.body after Teleport, so querying wrapper
-    // descendants would miss the control used by the administrator.
-    const sparkBtn = getBodyButtons().find((b) =>
-      b.textContent?.includes('admin.providers.createSparkShadow'),
-    )
-    expect(sparkBtn).toBeDefined()
-
-    sparkBtn!.click()
-    await wrapper.vm.$nextTick()
-
-    const emitted = wrapper.emitted('create-spark-shadow')
-    expect(emitted).toBeTruthy()
-    expect(emitted![0][0]).toMatchObject({ id: provider.id, platform: 'openai' })
-
     wrapper.unmount()
   })
 })

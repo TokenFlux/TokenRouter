@@ -548,9 +548,7 @@ func RunPassthrough(ctx context.Context, in PassthroughInput, p PassthroughPorts
 		p.BindOwner(ctx, responseID)
 	}
 
-	if !profile.Shadow {
-		p.UpdateCodexUsage(ctx, resp.Header)
-	}
+	p.UpdateCodexUsage(ctx, resp.Header)
 
 	// Successful reading can leave token usage absent; return empty quantities
 	// with response identity and timing so completion receives a consistent

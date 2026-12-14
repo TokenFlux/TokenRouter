@@ -273,7 +273,7 @@ func (s *Compatible) candidateEligibilityReason(ctx context.Context, value *gate
 }
 
 // basicCandidateEligibilityReason retains the basic scheduler's ordinary
-// checks. A Chat tool observation also needs the group, runtime and parent
+// checks. A Chat tool observation also needs the group and runtime
 // gates that the basic scheduler normally evaluates after this callback.
 func (s *Compatible) basicCandidateEligibilityReason(ctx context.Context, value *gatewayadapter.ExecutionProvider, platform, model string, compact bool, required provider.OpenAIEndpointCapability) string {
 	reason := s.candidateEligibilityReason(ctx, value, platform, model, compact, required)
@@ -283,11 +283,6 @@ func (s *Compatible) basicCandidateEligibilityReason(ctx context.Context, value 
 	state, _ := ctx.Value(candidatePolicyKey{}).(candidatePolicy)
 	if !s.openAIProviderPassesPrivacyRequirement(ctx, state.groupID, value) {
 		return "privacy_not_set"
-	}
-	if !s.shadowProtocolsAllowed(ctx, value) || !provider.ParentHealthyForShadow(gatewayadapter.ExecutionRecord(value), func(id int64) *provider.Record {
-		return gatewayadapter.ExecutionRecord(s.parentProviderLookup(ctx)(id))
-	}) {
-		return "shadow_parent_unhealthy"
 	}
 	if s.isOpenAIProviderRequestRuntimeBlocked(ctx, value, model) {
 		return "runtime_blocked"

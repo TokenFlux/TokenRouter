@@ -67,7 +67,7 @@ func (s *Recorder) RecordAnthropic(ctx context.Context, input *Input, opts *Pric
 	user := input.User
 	provider := input.Provider
 	subscription := input.Subscription
-	s.normalizeResult(result, provider, false, provider, input.RequestID)
+	s.normalizeResult(result, provider, false, input.RequestID)
 
 	funding := s.resolvePreliminaryFunding(ctx, apiKey, subscription, user.ID)
 	subscription = funding.subscription
@@ -282,8 +282,7 @@ func (s *Recorder) BuildRecordUsageLog(
 // a nonnil eligible provider can have forbidden evidence reset before later validation.
 // Callers own the input result during normalization or use Record to snapshot it.
 //
-// Credential-parent evidence identifies OAuth default-tier echoes while
-// attribution uses the executing provider. A nonzero PricingAt fixes this turn's
+// The executing provider determines OAuth tier handling and usage attribution. A nonzero PricingAt fixes this turn's
 // price instant; otherwise the recorder clock supplies it. Cache read and write
 // buckets are subtracted once from total input, with a zero floor for excess cache
 // counts. Missing-price errors retain a mode-tagged zero cost, whereas other price
@@ -307,15 +306,7 @@ func (s *Recorder) RecordOpenAI(ctx context.Context, input *Input) error {
 	if apiKey == nil || user == nil || provider == nil {
 		return errors.New("openai usage input requires api key, user, and provider")
 	}
-	billingProvider := provider
-	if s.providers != nil {
-		var err error
-		billingProvider, err = s.providers.CredentialProvider(ctx, *provider)
-		if err != nil {
-			return err
-		}
-	}
-	s.normalizeResult(result, billingProvider, true, provider, input.RequestID)
+	s.normalizeResult(result, provider, true, input.RequestID)
 
 	// Cache reads and writes overlap inclusive OpenAI input; subtract both once,
 	// using EffectiveCacheWriteTotal when outer cache_write_tokens was omitted,

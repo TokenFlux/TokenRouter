@@ -12,7 +12,7 @@ import (
 )
 
 // Team propagation filters a fixture containing two eligible teammates
-// alongside the trigger, another team, an API key, a shadow, and an errored
+// alongside the trigger, another team, an API key and an errored
 // sibling. The fake store exposes successful writes and runtime callbacks
 // separately, including continuation after one teammate's write fails.
 
@@ -92,17 +92,9 @@ func newTeamLinkedProvider(id int64, teamID string) Record {
 }
 
 // newTeamLinkedFixture supplies seven records spanning eligible teammates and
-// the trigger, account, type, shadow, and status exclusions exercised by
+// the trigger, account, type and status exclusions exercised by
 // propagation tests.
 func newTeamLinkedFixture() []Record {
-	parentID := int64(1)
-	shadow := Record{
-		ID:               5,
-		Platform:         capability.PlatformOpenAI,
-		Type:             capability.ProviderTypeOAuth,
-		Status:           StatusActive,
-		ParentProviderID: &parentID,
-	}
 	apikey := newTeamLinkedProvider(4, "team-A")
 	apikey.Type = capability.ProviderTypeAPIKey
 	erroredSibling := newTeamLinkedProvider(7, "team-A")
@@ -112,7 +104,6 @@ func newTeamLinkedFixture() []Record {
 		newTeamLinkedProvider(2, "team-A"),
 		newTeamLinkedProvider(3, "team-B"),
 		apikey,
-		shadow,
 		newTeamLinkedProvider(6, "team-A"),
 		erroredSibling,
 	}

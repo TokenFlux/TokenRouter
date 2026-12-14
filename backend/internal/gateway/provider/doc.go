@@ -9,7 +9,7 @@
 //   - request_credentials.go: request credentials and failed recovery.
 //
 // File groups:
-//   - execution_*.go, credential_target.go, request_credentials.go,
+//   - execution_*.go, request_credentials.go,
 //     runtime_readers.go, and selection.go: targets, credentials, and selection results.
 //   - model_*.go, compact_models.go, and compatible_eligibility.go: mapping, catalog display, and request eligibility.
 //   - completion_*.go: completion snapshots and usage capture.

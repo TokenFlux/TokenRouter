@@ -67,18 +67,16 @@ func TestAdminCatalogResponseWireVariants(t *testing.T) {
 }
 
 // TestAvailableModelsUsesUnifiedCatalog varies platform, whitelist, mapping,
-// shadow and site configuration against a controlled catalogue. Configured
+// whitelist and site configuration against a controlled catalogue. Configured
 // candidates retain nonempty display names, while listed exclusions stay absent
 // from the administrator response.
 func TestAvailableModelsUsesUnifiedCatalog(t *testing.T) {
-	parent := int64(1)
 	for _, tc := range []struct {
 		// name: catalogue scenario description; platform: configured upstream
 		// platform identifier; kind: configured authentication kind
 		name, platform, kind string
 		credentials          map[string]any // configured provider model rules
 		extra                map[string]any // configured provider feature values
-		parent               *int64         // optional credential-parent provider identifier
 		// includes: expected included model identifiers; excludes: expected excluded
 		// model identifiers
 		includes, excludes []string
@@ -90,7 +88,7 @@ func TestAvailableModelsUsesUnifiedCatalog(t *testing.T) {
 		{name: "mapping", platform: "openai", kind: "apikey", credentials: map[string]any{"model_mapping": map[string]any{"alias": "unknown-target"}}, includes: []string{"alias", "unknown-target"}, excludes: []string{"catalog-model"}},
 		{name: "empty whitelist", platform: "openai", kind: "apikey", credentials: map[string]any{"model_whitelist": []string{}, "model_mapping": map[string]any{"alias": "alias"}}, includes: []string{"alias"}, excludes: []string{"catalog-model"}},
 		{name: "wildcard", platform: "openai", kind: "apikey", credentials: map[string]any{"model_whitelist": []string{"gpt-*"}}, excludes: []string{"gpt-5.4", "catalog-model"}},
-		{name: "spark", platform: "openai", kind: "oauth", parent: &parent, includes: []string{"gpt-5.3-codex-spark"}, excludes: []string{"gpt-5.4", "catalog-model"}},
+		{name: "spark", platform: "openai", kind: "oauth", credentials: map[string]any{"model_whitelist": []string{"gpt-5.3-codex-spark"}}, includes: []string{"gpt-5.3-codex-spark"}, excludes: []string{"gpt-5.4", "catalog-model"}},
 		{name: "code assist", platform: "gemini", kind: "oauth", credentials: map[string]any{"oauth_type": "code_assist"}, excludes: []string{"gemini-new-model", "catalog-model"}},
 		{name: "qoder cn", platform: "qoder", kind: "cosy", credentials: map[string]any{"site": "cn"}, includes: []string{"qwen3.8-max"}, excludes: []string{"claude-opus-4-6", "catalog-model"}},
 		{name: "qoder global", platform: "qoder", kind: "cosy", credentials: map[string]any{"site": "global"}, includes: []string{"ultimate"}, excludes: []string{"qwen3.6-flash", "catalog-model"}},
@@ -99,7 +97,7 @@ func TestAvailableModelsUsesUnifiedCatalog(t *testing.T) {
 		{name: "deepseek", platform: "deepseek", kind: "apikey", excludes: []string{"catalog-model"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			svc := &availableModelsAdminService{managementMutationFixture: newManagementMutationFixture(), provider: providercore.Record{ID: 42, Platform: tc.platform, Type: tc.kind, Credentials: tc.credentials, Extra: tc.extra, ParentProviderID: tc.parent}}
+			svc := &availableModelsAdminService{managementMutationFixture: newManagementMutationFixture(), provider: providercore.Record{ID: 42, Platform: tc.platform, Type: tc.kind, Credentials: tc.credentials, Extra: tc.extra}}
 			if tc.platform == "qoder" {
 				attachQoderHTTPFixtureCatalog(&svc.provider)
 			}

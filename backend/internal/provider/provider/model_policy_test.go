@@ -1494,12 +1494,9 @@ func TestUnrestrictedModels(t *testing.T) {
 	}
 }
 
-// TestSparkModelScope supplies an OpenAI OAuth shadow with independent Spark
-// scope. It must reject unknown models and report restricted scope while
-// admitting the finite native Spark model.
+// TestSparkModelScope checks that explicit provider whitelists apply to Spark.
 func TestSparkModelScope(t *testing.T) {
-	parent := int64(1)
-	value := &acct.Record{Platform: "openai", Type: "oauth", ParentProviderID: &parent}
+	value := &acct.Record{Platform: "openai", Type: "oauth", Credentials: map[string]any{"model_whitelist": []string{"gpt-5.3-codex-spark"}}}
 	require.False(t, value.HasUnrestrictedModelScope(ModelDefaults()))
 	require.False(t, value.IsModelSupported("unknown-new-model", ModelDefaults(), ModelRules(value)))
 	require.True(t, value.IsModelSupported("gpt-5.3-codex-spark", ModelDefaults(), ModelRules(value)))

@@ -522,9 +522,7 @@ func TestOpenAIGatewayHandlerImages_ServerErrorFailsOverAndReturnsClearErrorWhen
 
 		upstream,
 		nil,
-		nil, newOpenAIExecutionCredentialsForTest(providerRepo,
-
-			nil), nil,
+		nil, newOpenAIExecutionCredentialsForTest(nil), nil,
 		nil,
 		nil,
 
@@ -539,7 +537,7 @@ func TestOpenAIGatewayHandlerImages_ServerErrorFailsOverAndReturnsClearErrorWhen
 
 		nil,
 
-		nil, nil, true)
+		nil, nil)
 
 	billingService := newBillingEligibilityFixture(cfg)
 	billingService.Start()

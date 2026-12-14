@@ -36,8 +36,6 @@
   "SessionWindowStart": null,
   "SessionWindowEnd": null,
   "SessionWindowStatus": "",
-  "ParentProviderID": null,
-  "QuotaDimension": "",
   "Proxy": null,
   "ProviderGroups": null,
   "GroupIDs": [

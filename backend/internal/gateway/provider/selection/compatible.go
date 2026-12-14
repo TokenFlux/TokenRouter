@@ -26,7 +26,7 @@ import (
 //
 // Snapshot candidates receive fresh eligibility checks and, when a repository
 // is paired with the snapshot, a database recheck before execution. The later
-// record supplies membership, privacy, parent health, runtime, and model data.
+// record supplies membership, privacy, runtime, and model data.
 // Hydration finishes credential preparation for snapshot-only selection;
 // failure after an acquired slot invokes the caller's release handle. Sticky
 // state and threshold observations stay bound to the application instances.
@@ -353,8 +353,7 @@ func (s *Compatible) tryAcquireProviderSlot(ctx context.Context, providerID int6
 // candidate checks, or nil when unavailable. A configured snapshot causes a new
 // full read by provider ID; otherwise the supplied target is checked directly.
 //
-// Eligibility combines protocol, model, request group, platform quotas, shadow
-// parent policy and health, credential or model blocks, scheduling thresholds,
+// Eligibility combines protocol, model, request group, platform quotas, credential or model blocks, scheduling thresholds,
 // and proxy quarantine. Read failures reject this candidate so the scheduler
 // can continue with others. The returned pointer is the checked record, letting
 // later stages retain its current configuration.
@@ -379,11 +378,6 @@ func (s *Compatible) resolveFreshSchedulableOpenAIProvider(ctx context.Context, 
 	if s.candidateEligibilityReason(ctx, fresh, platform, requestedModel, requireCompact, requiredCapability) != "" {
 		return nil
 	}
-	if !s.shadowProtocolsAllowed(ctx, fresh) || !providercore.ParentHealthyForShadow(gatewayprovider.ExecutionRecord(fresh), func(id int64) *providercore.Record {
-		return gatewayprovider.ExecutionRecord(s.parentProviderLookup(ctx)(id))
-	}) {
-		return nil
-	}
 	if s.isOpenAIProviderRequestRuntimeBlocked(ctx, fresh, requestedModel) {
 		return nil
 	}
@@ -400,29 +394,14 @@ func (s *Compatible) resolveFreshSchedulableOpenAIProvider(ctx context.Context, 
 	return fresh
 }
 
-// parentProviderLookup returns a repository callback for shadow parent health
-// checks. Missing repositories return nil; each read returns its record value
-// and discards the error, leaving parent health to evaluate that value or nil.
-func (s *Compatible) parentProviderLookup(ctx context.Context) func(int64) *gatewayprovider.ExecutionProvider {
-	return func(id int64) *gatewayprovider.ExecutionProvider {
-		if s.providerRepo == nil {
-			return nil
-		}
-		// Parent health consumes the reader's record result, including nil when
-		// unavailable. The lookup error is discarded because the shared gate evaluates that result.
-		a, _ := s.providerRepo.GetByID(ctx, id)
-		return a
-	}
-}
-
 // recheckSelectedOpenAIProviderFromDB returns the target that passes the
 // selected-provider revalidation, or nil on rejection. With snapshots and a
 // repository, it reads the latest database record before applying membership,
-// privacy, platform eligibility, shadow policy, runtime blocks, thresholds, and
+// privacy, platform eligibility, runtime blocks, thresholds, and
 // quarantine.
 //
 // When those paired readers are absent, it checks the supplied record's
-// membership, privacy, candidate eligibility, thresholds, shadow policy and
+// membership, privacy, candidate eligibility, thresholds and
 // health, and proxy state directly. Database read failure rejects the
 // candidate. A successful database branch returns latest so cached credentials
 // and memberships cannot replace the verified target.
@@ -443,11 +422,6 @@ func (s *Compatible) recheckSelectedOpenAIProviderFromDB(ctx context.Context, pr
 			return nil
 		}
 		if s.isOpenAIProviderBlockedBySchedulingThreshold(ctx, provider) {
-			return nil
-		}
-		if !s.shadowProtocolsAllowed(ctx, provider) || !providercore.ParentHealthyForShadow(gatewayprovider.ExecutionRecord(provider), func(id int64) *providercore.Record {
-			return gatewayprovider.ExecutionRecord(s.parentProviderLookup(ctx)(id))
-		}) {
 			return nil
 		}
 		if s.isOpenAIProxyStreamQuarantined(ctx, provider) {
@@ -472,11 +446,6 @@ func (s *Compatible) recheckSelectedOpenAIProviderFromDB(ctx context.Context, pr
 		return nil
 	}
 	if s.candidateEligibilityReason(ctx, latest, platform, requestedModel, requireCompact, requiredCapability) != "" {
-		return nil
-	}
-	if !s.shadowProtocolsAllowed(ctx, latest) || !providercore.ParentHealthyForShadow(gatewayprovider.ExecutionRecord(latest), func(id int64) *providercore.Record {
-		return gatewayprovider.ExecutionRecord(s.parentProviderLookup(ctx)(id))
-	}) {
 		return nil
 	}
 	if s.isOpenAIProviderRequestRuntimeBlocked(ctx, latest, requestedModel) {

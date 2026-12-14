@@ -142,7 +142,7 @@ func TestProviderManagementRejectsRetiredGroupInputs(t *testing.T) {
 }
 
 // TestProviderImportsRejectRetiredGroupInputs submits retired group fields to
-// batch, archive, Codex, PAT, OAuth, shadow and Grok import routes. Every route
+// batch, archive, Codex, PAT, OAuth and Grok import routes. Every route
 // returns 400 before its empty dependency can perform creation or exchange.
 func TestProviderImportsRejectRetiredGroupInputs(t *testing.T) {
 	router := gin.New()
@@ -151,11 +151,10 @@ func TestProviderImportsRejectRetiredGroupInputs(t *testing.T) {
 	router.POST("/codex", (&CodexImportHandler{}).ImportCodexSession)
 	router.POST("/pat", (&OpenAIOAuthHandler{}).CreateProviderFromCodexPAT)
 	router.POST("/oauth", (&OpenAIOAuthHandler{}).CreateProviderFromOAuth)
-	router.POST("/shadow/:id", (&OpenAIOAuthHandler{}).CreateShadow)
 	router.POST("/grok/oauth", (&GrokOAuthHandler{}).CreateProviderFromOAuth)
 	router.POST("/grok/sso", (&GrokOAuthHandler{}).CreateProvidersFromSSO)
 	for _, field := range []string{"confirm_mixed_channel_risk", "skip_default_group_bind"} {
-		for _, path := range []string{"/archive", "/codex", "/pat", "/oauth", "/shadow/1", "/grok/oauth", "/grok/sso", "/batch"} {
+		for _, path := range []string{"/archive", "/codex", "/pat", "/oauth", "/grok/oauth", "/grok/sso", "/batch"} {
 			t.Run(path+field, func(t *testing.T) {
 				body := `{"` + field + `":null}`
 				if path == "/batch" {

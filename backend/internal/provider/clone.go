@@ -243,7 +243,6 @@ func copyRecordInto(out, record *Record, seen map[*Record]*Record) {
 	out.TempUnschedulableUntil = clonePointer(record.TempUnschedulableUntil)
 	out.SessionWindowStart = clonePointer(record.SessionWindowStart)
 	out.SessionWindowEnd = clonePointer(record.SessionWindowEnd)
-	out.ParentProviderID = clonePointer(record.ParentProviderID)
 	out.GroupIDs = slices.Clone(record.GroupIDs)
 	if record.Proxy != nil {
 		proxy := *record.Proxy

@@ -10,7 +10,7 @@ import (
 )
 
 // record_test.go verifies core provider identity, load-factor precedence,
-// credential integer parsing, shadow linkage, and quota-gated schedulability.
+// credential integer parsing, and quota-gated schedulability.
 
 // TestHasGeminiThirdPartyBaseURL compares a custom host, a missing URL, and
 // Google's official host under the third-party marker. Only the parsed custom
@@ -279,21 +279,6 @@ func TestProviderIsSchedulable_QuotaExceeded(t *testing.T) {
 			require.Equal(t, tt.want, tt.provider.IsSchedulable())
 		})
 	}
-}
-
-// TestProviderSparkShadowHelpers compares an ordinary provider with a
-// parent-linked Spark record. Shadow and credential-shadow flags follow the
-// parent link, while quota dimension defaults to global or retains Spark.
-func TestProviderSparkShadowHelpers(t *testing.T) {
-	pid := int64(100)
-	normal := &Record{ID: 100}
-	require.False(t, normal.IsShadow())
-	require.False(t, normal.IsCredentialShadow())
-	require.Equal(t, QuotaDimensionGlobal, normal.QuotaDimensionOrDefault())
-	shadow := &Record{ID: 200, ParentProviderID: &pid, QuotaDimension: QuotaDimensionSpark}
-	require.True(t, shadow.IsShadow())
-	require.True(t, shadow.IsCredentialShadow())
-	require.Equal(t, QuotaDimensionSpark, shadow.QuotaDimensionOrDefault())
 }
 
 // TestProvider_GetCredentialAsInt64 supplies supported numeric forms, trimmed

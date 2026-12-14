@@ -246,10 +246,8 @@ describe('ImportDataModal', () => {
     })
   })
 
-  // Two selected export files contain distinct providers, proxies, and
-  // skipped counts. Submission combines their records in file order and adds
-  // the skipped counts.
-  it('选择多个 JSON 文件时合并提供商、代理和跳过计数', async () => {
+  // Preserve record order and ignore informational counts in older v2 archives.
+  it('选择多个 JSON 文件时按顺序合并提供商和代理', async () => {
     const wrapper = mountModal()
     const input = wrapper.find('input[type="file"]')
     importData.mockResolvedValue({ ...successResult, provider_created: 2 })
@@ -281,9 +279,9 @@ describe('ImportDataModal', () => {
         version: 2,
         providers: [{ name: 'provider-a' }, { name: 'provider-b' }],
         proxies: [{ proxy_key: 'proxy-b' }],
-        skipped_shadows: 3,
       }),
     })
+    expect(importData.mock.calls[0][0].data).not.toHaveProperty('skipped_shadows')
   })
 
   // A valid export file arrives through the drop target. Submitting

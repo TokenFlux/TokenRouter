@@ -15,25 +15,15 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
-	providerpostgres "github.com/TokenFlux/TokenRouter/internal/provider/postgres"
 	"github.com/TokenFlux/TokenRouter/internal/requestlog"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
-// gateway_completion_billing.go constructs gateway completion recorders and
-// resolves credential ownership for provider statistics.
+// gateway_completion_billing.go constructs gateway completion recorders.
 // Messages and OpenAI completion use separate rate readers with shared pricing,
-// funds, and usage storage. OpenAI additionally resolves credential-parent
-// providers and clears forbidden counters, while both recorders send settlement
+// funds, and usage storage. OpenAI also clears forbidden counters. Both recorders send settlement
 // side effects through the application task tracker.
-//
-// Credential resolution starts from the completion snapshot identifier and
-// parent reference. When the resolver returns that input record, the existing
-// snapshot is returned intact so fields absent from the temporary record
-// remain available. A resolved parent receives its own projected snapshot.
-// Lookup errors stop the conversion, preventing statistics from silently using
-// a different credential owner after an unsuccessful read.
 
 // GatewayCompletionRecorders holds the two recorders bound to platform attempt
 // runtimes.
@@ -41,12 +31,6 @@ type GatewayCompletionRecorders struct {
 	// Forward and OpenAI are passed unchanged into their respective attempt
 	// bindings. Each uses the matching rate cache supplied by gatewayBillingRates.
 	Forward, OpenAI *completion.Recorder // Forward: Messages completion recorder; OpenAI: compatible completion recorder
-}
-
-// completionProviders resolves credential ownership for OpenAI completion
-// provider statistics.
-type completionProviders struct {
-	store *providerpostgres.ProviderStore // credential parent reader
 }
 
 // completionHealth connects successful OpenAI completion to provider forbidden-
@@ -71,7 +55,6 @@ func ProvideGatewayCompletionRecorders(
 	deferred *provider.DeferredService,
 	notifications *billing.BalanceNotifyService,
 	keys *apikey.APIKeyService,
-	providers *providerpostgres.ProviderStore,
 	health *providerHealthRuntime,
 	tasks *lifecycle.Tasks,
 	cfg *config.Config,
@@ -109,25 +92,8 @@ func ProvideGatewayCompletionRecorders(
 	}
 	forward := common(rates.Forward)
 	openai := common(rates.OpenAI)
-	openai.Providers = completionProviders{store: providers}
 	openai.Health = completionHealth{core: health.Health}
 	return GatewayCompletionRecorders{Forward: completion.NewRecorder(forward, options), OpenAI: completion.NewRecorder(openai, options)}
-}
-
-// CredentialProvider resolves the credential-owning provider for a completion
-// snapshot. When resolution returns the input record, it returns the supplied
-// snapshot; a parent record is converted through ProjectCompletionProvider, and
-// lookup errors stop the conversion.
-func (p completionProviders) CredentialProvider(ctx context.Context, in completion.ProviderSnapshot) (*completion.ProviderSnapshot, error) {
-	original := &provider.Record{ID: in.ID, Platform: in.Platform, Type: in.Type, ParentProviderID: in.CredentialProviderID}
-	value, err := provider.ResolveCredentialRecord(ctx, p.store.GetByID, original)
-	if err != nil {
-		return nil, err
-	}
-	if value == original {
-		return &in, nil
-	}
-	return gatewayprovider.ProjectCompletionProvider(value), nil
 }
 
 // ResetOpenAI403Counter delegates successful-completion counter reset to

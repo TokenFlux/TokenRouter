@@ -258,7 +258,7 @@ func (s *OpenAIResponseHealth) recordActivity(value *providercore.Record) {
 	}
 }
 
-// markOAuth429 installs a runtime cooldown for a nonshadow OpenAI OAuth-like
+// markOAuth429 installs a runtime cooldown for a OpenAI OAuth-like
 // record. A transient failure inside the recovery window leaves scheduling
 // available, while a quota reset bypasses that retry opportunity.
 //
@@ -268,7 +268,7 @@ func (s *OpenAIResponseHealth) recordActivity(value *providercore.Record) {
 // admission observes cooldown state rather than opening another window
 // immediately. Runtime must be configured for this update.
 func (s *OpenAIResponseHealth) markOAuth429(ctx context.Context, value *providercore.Record, headers http.Header, body []byte) {
-	if s == nil || value == nil || !value.IsOpenAIOAuthLike() || value.IsShadow() {
+	if s == nil || value == nil || !value.IsOpenAIOAuthLike() {
 		return
 	}
 	disposition, reset := ClassifyOpenAI429(headers, body)
@@ -305,11 +305,11 @@ func (s *OpenAIResponseHealth) RetryOAuth429(value *providercore.Record, status 
 	return CanRetryOpenAI429(s.Runtime, value, headers, body)
 }
 
-// RetryDeadline returns the runtime recovery deadline for a nonshadow OpenAI
+// RetryDeadline returns the runtime recovery deadline for a OpenAI
 // OAuth-like record. Nil receivers, unsupported records, and absent retry
 // windows return zero time; reading the deadline does not create a window.
 func (s *OpenAIResponseHealth) RetryDeadline(value *providercore.Record) time.Time {
-	if s == nil || value == nil || !value.IsOpenAIOAuthLike() || value.IsShadow() {
+	if s == nil || value == nil || !value.IsOpenAIOAuthLike() {
 		return time.Time{}
 	}
 	return s.Runtime.RetryDeadline(value.ID)

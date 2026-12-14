@@ -15,7 +15,7 @@ import (
 )
 
 // admin_edit.go validates and applies single-provider and bulk configuration
-// edits, including shadow proxy and group updates.
+// edits, including proxy and group updates.
 // Provider edits combine user-selected configuration with credentials and
 // observations that may change after the initial read. UpdateProvider validates
 // a prospective record, then describes the selected fields in
@@ -23,8 +23,7 @@ import (
 // latest locked record. Internal credential and Extra patches retain their raw
 // key sets for that merge.
 //
-// Configuration saving, parent-to-shadow proxy propagation, and group
-// replacement are separate operations. A later error can leave the earlier
+// Configuration and group replacement are separate writes. A later error can leave earlier
 // changes committed. Bulk editing validates protocol changes for each target
 // before submitting shared scalar and JSON updates, then reports membership
 // failures per requested ID. Service-managed snapshots and quota counters
@@ -33,15 +32,14 @@ import (
 
 // UpdateProvider validates an edit and saves its selected configuration fields.
 // Callers supply a nonnil input. In ordinary edits, empty credential maps skip
-// replacement, while explicit empty shadow credentials clear model mapping.
+// replacement.
 // Extra distinguishes omission, explicit empty replacement, and deprecated-only
 // input.
 //
 // Configuration-aware stores merge selected fields and omitted secrets against
 // their latest locked record. ExpectedCredentials and nonnil raw maintenance
 // patches require that writer capability. A plain Update adapter receives the
-// prospective configuration record. Proxy propagation and group binding follow
-// as separate calls; a later error can leave prior writes applied, with
+// prospective configuration record. Group binding follows separately; a later error can leave prior writes applied, with
 // transaction completion controlled by the supplied store or its outer owner.
 func (s *Admin) UpdateProvider(ctx context.Context, id int64, input *UpdateProviderInput) (*Record, error) {
 	provider, err := s.providerRepo.GetByID(ctx, id)
@@ -113,36 +111,6 @@ func (s *Admin) UpdateProvider(ctx context.Context, id int64, input *UpdateProvi
 		}
 	}
 	previousOllamaUsageIdentity := OllamaCloudUsageIdentity(provider)
-	// Enforce shadow identity rules on the shared update path so editing,
-	// reauthorization, refresh, and batch callers cannot bypass creation checks.
-	if provider.IsCredentialShadow() {
-		// A shadow resolves authentication through its parent. Reject other
-		// credential keys here so refresh and reauthorization cannot attach a
-		// separate identity.
-		if !IsAllowedSparkShadowCredentialsUpdate(input.Credentials) {
-			return nil, infraerrors.Newf(infraerrors.CategoryBadRequest, "SPARK_SHADOW_NO_CREDENTIALS",
-				"spark shadow providers do not hold auth credentials; only model mapping can be configured on the shadow provider")
-		}
-		// Shadows retain their persisted type. Supported Spark creation uses
-		// OAuth, whose authentication rules select ChatGPT headers and WebSocket
-		// handling during forwarding.
-		if input.Type != "" && input.Type != provider.Type {
-			return nil, infraerrors.Newf(infraerrors.CategoryBadRequest, "SPARK_SHADOW_IMMUTABLE_TYPE",
-				"spark shadow provider type cannot be changed; it must remain an OpenAI OAuth shadow")
-		}
-	} else if input.Type != "" && input.Type != provider.Type && input.Type != ProviderTypeOAuth {
-		// A parent with shadows rejects a different non-OAuth type. Same-type
-		// edits retain the persisted type; remove the shadows before converting
-		// an OAuth parent to another authentication type.
-		shadows, serr := s.providerRepo.ListShadowsByParent(ctx, id)
-		if serr != nil {
-			return nil, serr
-		}
-		if len(shadows) > 0 {
-			return nil, infraerrors.New(infraerrors.CategoryBadRequest, "SPARK_SHADOW_PARENT_IMMUTABLE_TYPE",
-				"cannot change provider type while it has a spark shadow; delete the shadow first")
-		}
-	}
 	wasOveragesEnabled := provider.IsOveragesEnabled()
 	var change ConfigurationChange
 
@@ -158,14 +126,7 @@ func (s *Admin) UpdateProvider(ctx context.Context, id int64, input *UpdateProvi
 		provider.Notes = NormalizeProviderNotes(input.Notes)
 		change.Fields |= ConfigNotes
 	}
-	if provider.IsCredentialShadow() && input.Credentials != nil {
-		provider.Credentials = SanitizeSparkShadowCredentials(input.Credentials)
-		// Validate effort-scoped mappings on Spark shadows after allowlist
-		// filtering so malformed effort labels cannot persist on shadow rows.
-		if err := NormalizeEffortModelMappingCredentials(provider.Credentials); err != nil {
-			return nil, err
-		}
-	} else if len(input.Credentials) > 0 {
+	if len(input.Credentials) > 0 {
 		incomingCredentials := PreserveProtocolCredentials(provider.Credentials, input.Credentials)
 		if IsOpenAIAPIKeyProvider(provider) {
 			// Normalize submitted compatibility aliases before merging saved
@@ -280,10 +241,7 @@ func (s *Admin) UpdateProvider(ctx context.Context, id int64, input *UpdateProvi
 	if input.Extra == nil {
 		provider.Extra = PrepareCodexFingerprintExtraForUpdate(provider, provider.Extra, s.options.Creation.NewSeed)
 	}
-	// Parent-owned proxy selection is propagated after saving the parent. Leave
-	// shadow proxy requests out of the field selection so independent edits
-	// retain inheritance.
-	if input.ProxyID != nil && !provider.IsCredentialShadow() {
+	if input.ProxyID != nil {
 		if *input.ProxyID == 0 {
 			provider.ProxyID = nil
 		} else {
@@ -401,7 +359,7 @@ func (s *Admin) UpdateProvider(ctx context.Context, id int64, input *UpdateProvi
 	change.ExtraPatch = extraPatch
 	change.ExpectedCredentials = expected
 	change.NormalizeProtocols = true
-	change.PreserveSensitive = !provider.IsCredentialShadow()
+	change.PreserveSensitive = true
 	change.CredentialInput = credentialInput
 	change.ProtocolExtra = input.Extra
 	change.ComputeResetAt = computeResetAt
@@ -409,10 +367,10 @@ func (s *Admin) UpdateProvider(ctx context.Context, id int64, input *UpdateProvi
 	if input.PatchCredentials {
 		change.CredentialPatch = CloneValues(credentialInput)
 	}
-	if (provider.IsCredentialShadow() && input.Credentials != nil) || len(input.Credentials) > 0 {
+	if len(input.Credentials) > 0 {
 		change.Fields |= ConfigCredentials
 	}
-	if input.ProxyID != nil && !provider.IsCredentialShadow() {
+	if input.ProxyID != nil {
 		change.Fields |= ConfigProxyID
 	}
 	if shouldReplaceExtra {
@@ -430,23 +388,14 @@ func (s *Admin) UpdateProvider(ctx context.Context, id int64, input *UpdateProvi
 			change.PreserveExtraKeys = append(change.PreserveExtraKeys, DeepSeekUserIDEnabledExtraKey)
 		}
 	}
-	// Submit configuration before propagating proxies or replacing memberships.
+	// Submit configuration before replacing memberships.
 	// A configured ConfigurationWriter merges against the latest row; storage's
 	// transaction owner determines whether the completed call has committed.
 	if err := WriteConfiguration(ctx, s.providerRepo, provider, change); err != nil {
 		return nil, err
 	}
 
-	// Propagate the parent's proxy synchronously after its configuration write.
-	// Shadow updates cannot change the proxy and do not trigger propagation.
-	if input.ProxyID != nil && !provider.IsCredentialShadow() {
-		if err := s.propagateProxyToShadows(ctx, id, provider.ProxyID); err != nil {
-			return nil, err
-		}
-	}
-
-	// Replace memberships after configuration and any shadow proxy writes. A
-	// binding error stops this method without compensating earlier calls;
+	// Replace memberships after configuration. A binding error stops this method without compensating earlier calls;
 	// storage's transaction owner still controls their commit or rollback.
 	if input.GroupIDs != nil {
 		if err := s.providerRepo.BindGroups(ctx, provider.ID, *input.GroupIDs); err != nil {
@@ -527,9 +476,7 @@ func (s *Admin) UpdateProviderExtra(ctx context.Context, id int64, updates map[s
 // filter resolution installs ProviderIDs before later validation completes.
 // Extra retains completed normalization even when a later validation fails.
 //
-// The shared configuration write precedes shadow proxy propagation and
-// per-provider group binding. A propagation error returns after configuration
-// has been written, subject to storage's transaction completion; membership
+// The shared configuration write precedes group binding. Membership
 // errors are reported individually while other bindings continue. Credentials
 // and Extra merge by key, and a nonpositive administrative LoadFactor is omitted
 // from the storage patch.
@@ -578,7 +525,7 @@ func (s *Admin) BulkUpdateProviders(ctx context.Context, input *BulkUpdateProvid
 	hasOpenAIConfigPatch := HasOpenAIConfigurationPatch(input.Credentials, input.Extra)
 	_, hasBalanceAlertPatch := input.Extra[UpstreamBalanceAlertExtraKey]
 	_, hasDeepSeekUserIDPatch := input.Extra[DeepSeekUserIDEnabledExtraKey]
-	if len(input.Credentials) > 0 || input.ProxyID != nil || hasOpenAIConfigPatch || hasBalanceAlertPatch || hasDeepSeekUserIDPatch {
+	if len(input.Credentials) > 0 || hasOpenAIConfigPatch || hasBalanceAlertPatch || hasDeepSeekUserIDPatch {
 		loaded, err := s.providerRepo.GetByIDs(ctx, input.ProviderIDs)
 		if err != nil {
 			return nil, err
@@ -649,30 +596,6 @@ func (s *Admin) BulkUpdateProviders(ctx context.Context, input *BulkUpdateProvid
 			return nil, err
 		}
 	}
-	// A common credential patch would give a shadow a separate authentication
-	// identity. Reject every such target before the shared write can affect its
-	// parent.
-	if len(input.Credentials) > 0 {
-		for _, acc := range cachedTargets {
-			if acc != nil && acc.IsCredentialShadow() {
-				return nil, infraerrors.Newf(infraerrors.CategoryBadRequest, "SPARK_SHADOW_NO_CREDENTIALS",
-					"spark shadow provider %d cannot hold credentials; manage credentials on the parent provider", acc.ID)
-			}
-		}
-	}
-
-	// Shared proxy patches cannot independently alter a shadow's inherited
-	// proxy. Reject a shadow target before saving; parent-targeted changes
-	// propagate afterward.
-	if input.ProxyID != nil {
-		for _, acc := range cachedTargets {
-			if acc != nil && acc.IsCredentialShadow() {
-				return nil, infraerrors.Newf(infraerrors.CategoryBadRequest, "SPARK_SHADOW_PROXY_INHERITED",
-					"spark shadow provider %d proxy is inherited from its parent and cannot be set in bulk; manage it on the parent provider", acc.ID)
-			}
-		}
-	}
-
 	if input.RateMultiplier != nil {
 		if *input.RateMultiplier < 0 {
 			return nil, errors.New("rate_multiplier must be >= 0")
@@ -771,26 +694,11 @@ func (s *Admin) BulkUpdateProviders(ctx context.Context, input *BulkUpdateProvid
 		repoUpdates.Schedulable = input.Schedulable
 	}
 
-	// Submit shared configuration before proxy propagation and membership writes.
+	// Submit shared configuration before membership writes.
 	// This method does not compensate that call after a later failure; a store
 	// participating in an outer transaction leaves rollback to its owner.
 	if _, err := s.providerRepo.BulkUpdate(ctx, input.ProviderIDs, repoUpdates); err != nil {
 		return nil, err
-	}
-
-	// Parent proxy selection has saved already. Propagate it synchronously so
-	// credential shadows resolve the same proxy; stop on failure while
-	// retaining earlier writes.
-	if repoUpdates.ProxyID != nil {
-		var effectiveProxyID *int64
-		if *repoUpdates.ProxyID != 0 {
-			effectiveProxyID = repoUpdates.ProxyID
-		}
-		for _, providerID := range input.ProviderIDs {
-			if err := s.propagateProxyToShadows(ctx, providerID, effectiveProxyID); err != nil {
-				return nil, err
-			}
-		}
 	}
 
 	// Membership writes can fail independently after shared configuration
@@ -906,4 +814,17 @@ func (s *Admin) resolveBulkUpdateTargetIDs(ctx context.Context, filters *BulkUpd
 		}
 		page++
 	}
+}
+
+// ValidateGroupIDs delegates a nonempty selection to the configured group
+// reader. Empty selections succeed immediately, while a nonempty selection with
+// no group reader returns a configuration error.
+func (s *Admin) ValidateGroupIDs(ctx context.Context, ids []int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	if s.options.Groups == nil {
+		return errors.New("group repository not configured")
+	}
+	return s.options.Groups.ValidateGroups(ctx, ids)
 }

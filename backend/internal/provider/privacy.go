@@ -175,8 +175,7 @@ func (s *PrivacyService) proxyURL(ctx context.Context, value *Record) (string, b
 // observation and synchronize local Extra mutation. Requests that reach
 // registration require a nonnil context; stored-mode reuse precedes registration.
 //
-// Ensure reuses acceptable modes, and force bypasses them. OpenAI administrative
-// calls skip credential shadows; refresh eligibility belongs to its caller.
+// Ensure reuses acceptable modes, and force bypasses them.
 // Registered work captures identity before the upstream request and checks
 // cancellation before writing. A persistence error can return the observed mode;
 // local Extra changes follow successful writes, with OpenAI ensure and refresh
@@ -186,11 +185,6 @@ func (s *PrivacyService) apply(ctx context.Context, value *Record, platform stri
 		return ""
 	}
 	if platform == PlatformOpenAI {
-		// Credential shadows share their parent's OpenAI account. Administrative
-		// maintenance skips them; the refresh caller owns its separate eligibility check.
-		if operation != privacyRefresh && value.IsCredentialShadow() {
-			return ""
-		}
 		if s.options.OpenAI == nil {
 			return ""
 		}
@@ -241,7 +235,7 @@ func (s *PrivacyService) apply(ctx context.Context, value *Record, platform stri
 		return ""
 	}
 	// Persist against the identity captured before the request. A changed token,
-	// proxy, status, parent, or quota dimension invalidates that observation's write.
+	// proxy or status invalidates that observation's write.
 	applied, writeErr := s.store.UpdatePrivacyModeIfUnchanged(ctx, observed, mode)
 	err = writeErr
 	// An identity conflict discards this mode rather than reporting an observation
@@ -298,7 +292,7 @@ func (s *PrivacyService) apply(ctx context.Context, value *Record, platform stri
 }
 
 // EnsureOpenAIPrivacy requests an OpenAI OAuth mode when the stored value needs
-// retry. Credential shadows are skipped. The returned observation may survive a
+// retry. The returned observation may survive a
 // write error, and this method leaves local Extra application to its caller.
 // Requests that reach registration require a nonnil ctx; keep v stable through
 // observation and conditional persistence.
@@ -307,7 +301,7 @@ func (s *PrivacyService) EnsureOpenAIPrivacy(ctx context.Context, v *Record) str
 }
 
 // ForceOpenAIPrivacy requests a fresh OpenAI OAuth mode even when one is stored.
-// Credential shadows are skipped. A successful conditional write updates local
+// A successful conditional write updates local
 // Extra; a write error can return the observed mode without local application.
 // Supply a nonnil ctx for registered work and keep v stable during the request.
 // Synchronize access to v.Extra when the successful write is applied locally.
@@ -334,8 +328,7 @@ func (s *PrivacyService) ForceAntigravityPrivacy(ctx context.Context, v *Record)
 }
 
 // RefreshOpenAIPrivacy retries eligible OpenAI OAuth privacy observations after
-// token refresh and reports write results through background callbacks. The caller
-// checks credential-shadow eligibility beforehand. This method discards the
+// token refresh and reports write results through background callbacks. This method discards the
 // returned mode and leaves local Extra unchanged. Supply a nonnil ctx when a
 // request needs registration and keep v stable until observation and writing finish.
 func (s *PrivacyService) RefreshOpenAIPrivacy(ctx context.Context, v *Record) {

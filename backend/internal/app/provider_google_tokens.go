@@ -84,7 +84,7 @@ func provideGeminiTokens(store *postgres.ProviderStore, cache provider.AccessTok
 			return provideradapter.VertexServiceAccountAccessToken(ctx, cache, value)
 		},
 		Persist: func(ctx context.Context, value *provider.Record, credentials map[string]any) error {
-			_, err := provider.PersistCredentials(ctx, store, value, credentials, slog.Warn)
+			_, err := provider.PersistCredentials(ctx, store, value, credentials)
 			return err
 		},
 		Refresh: func(ctx context.Context, value *provider.Record, window time.Duration) (*provider.OAuthRefreshResult, error) {
@@ -112,7 +112,7 @@ func provideAntigravityTokens(store *postgres.ProviderStore, cache provider.Acce
 		SetTempUnschedulable: store.SetTempUnschedulable,
 		FillProject:          authorization.FillProjectID,
 		Persist: func(ctx context.Context, value *provider.Record, credentials map[string]any) error {
-			_, err := provider.PersistCredentials(ctx, store, value, credentials, slog.Warn)
+			_, err := provider.PersistCredentials(ctx, store, value, credentials)
 			return err
 		},
 		Refresh: func(ctx context.Context, value *provider.Record, window time.Duration) (*provider.OAuthRefreshResult, error) {

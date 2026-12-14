@@ -82,7 +82,7 @@ func (s *PlatformSelector) selectBasicOnlyRoutes(ctx context.Context, groupID *i
 // checked against current group membership and request eligibility before
 // Recheck.
 //
-// Provider/group invalidation, shadow-parent failure, runtime blocking, failed
+// Provider/group invalidation, runtime blocking, failed
 // recheck, and upstream group restriction request best-effort binding
 // deletion. A request-specific BasicEligible or privacy miss leaves the stored
 // binding available for another request. Successful rechecks refresh lifetime
@@ -117,7 +117,7 @@ func (s *PlatformSelector) tryBasicSticky(ctx context.Context, groupID *int64, p
 	}
 
 	// Provider or group invalidation starts the binding-deletion paths below.
-	// Shadow, runtime, recheck, and upstream-group failures also request deletion
+	// Runtime, recheck, and upstream-group failures also request deletion
 	// best effort; a failed delete cannot make this attempt eligible.
 	if s.ports.ClearSticky(provider, routingModel) || !s.ports.MatchesGroup(provider, groupID) {
 		_ = s.ports.DeleteSticky(ctx, groupID, sessionHash)
@@ -128,10 +128,6 @@ func (s *PlatformSelector) tryBasicSticky(ctx context.Context, groupID *int64, p
 		return nil
 	}
 	if !s.ports.PrivacyAllowed(ctx, groupID, provider) {
-		return nil
-	}
-	if !s.ports.ShadowAllowed(ctx, provider) || !s.ports.ParentHealthy(provider, s.ports.ParentLookup(ctx)) {
-		_ = s.ports.DeleteSticky(ctx, groupID, sessionHash)
 		return nil
 	}
 	if s.ports.RuntimeBlocked(provider, routingModel) {
@@ -358,8 +354,7 @@ func (s *PlatformSelector) selectBasicRoutes(ctx context.Context, groupID *int64
 			if err == nil {
 				clearSticky := s.ports.ClearSticky(provider, routingModel) || !s.ports.MatchesGroup(provider, groupID)
 				// ClearSticky and current membership can disqualify affinity before
-				// acquisition. The following failed-recheck, group, runtime, model, and
-				// parent paths also delete best effort and continue ordinary selection.
+				// acquisition. The following failed-recheck, group, runtime and model paths also delete best effort and continue ordinary selection.
 				if clearSticky {
 					_ = s.ports.DeleteSticky(ctx, groupID, sessionHash)
 				}
@@ -372,8 +367,6 @@ func (s *PlatformSelector) selectBasicRoutes(ctx context.Context, groupID *int64
 					} else if s.ports.RuntimeBlocked(provider, routingModel) {
 						_ = s.ports.DeleteSticky(ctx, groupID, sessionHash)
 					} else if needsUpstreamCheck && s.ports.GroupModelRestricted(ctx, *groupID, provider, routingModel, requireCompact) {
-						_ = s.ports.DeleteSticky(ctx, groupID, sessionHash)
-					} else if !s.ports.ShadowAllowed(ctx, provider) || !s.ports.ParentHealthy(provider, s.ports.ParentLookup(ctx)) {
 						_ = s.ports.DeleteSticky(ctx, groupID, sessionHash)
 					} else {
 						result, err := s.ports.Acquire(ctx, providerID, provider.Concurrency)
@@ -408,21 +401,6 @@ func (s *PlatformSelector) selectBasicRoutes(ctx context.Context, groupID *int64
 		}
 	}
 
-	parentCacheL2 := make(map[int64]*FlowProvider)
-	parentLookupL2 := func(id int64) *FlowProvider {
-		if a, ok := parentCacheL2[id]; ok {
-			return a
-		}
-		if s.ports.ReadProviderDB == nil {
-			return nil
-		}
-		// Memoize the returned parent record for this invocation, including nil on
-		// read failure. Shadow eligibility can then reject a missing parent without
-		// repeated database probes.
-		a, _ := s.ports.ReadProviderDB(ctx, id)
-		parentCacheL2[id] = a
-		return a
-	}
 	baseCandidateCount := 0
 	filterStats := PlatformFilterStats{Pool: len(providers)}
 	candidates := make([]*FlowProvider, 0, len(providers))
@@ -441,10 +419,6 @@ func (s *PlatformSelector) selectBasicRoutes(ctx context.Context, groupID *int64
 		}
 		if !s.ports.PrivacyAllowed(ctx, groupID, acc) {
 			filterStats.Exclude("privacy_not_set")
-			continue
-		}
-		if !s.ports.ShadowAllowed(ctx, acc) || !s.ports.ParentHealthy(acc, parentLookupL2) {
-			filterStats.Exclude("shadow_parent_unhealthy")
 			continue
 		}
 		if s.ports.RuntimeBlocked(acc, routingModel) {

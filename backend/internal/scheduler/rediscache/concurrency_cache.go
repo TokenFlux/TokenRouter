@@ -93,7 +93,7 @@ const (
 
 	// runtimeFeedbackCheckpointKey stores provider-indexed EWMA error and model
 	// latency checkpoints for warm recovery across process restarts.
-	runtimeFeedbackCheckpointKey = "sched:v6:runtime_feedback"
+	runtimeFeedbackCheckpointKey = schedulerSnapshotPrefix + "runtime_feedback"
 )
 
 // Maintenance scripts prune ordinary sets during periodic reconciliation and

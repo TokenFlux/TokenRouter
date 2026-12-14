@@ -70,8 +70,6 @@ export default {
       'The exported data contains sensitive provider and proxy information. Store it securely.',
     dataExportConfirm: 'Confirm Export',
     dataExported: 'Data exported successfully',
-    dataExportedSkippedShadows:
-      'Data exported. Skipped {count} spark shadow provider(s): their scheduling config is not included in the backup; recreate and re-tune them after restore.',
     dataExportFailed: 'Failed to export data',
     dataImportTitle: 'Import Data',
     dataImportHint:
@@ -480,7 +478,6 @@ export default {
         grok_free_quota_exceeded: 'Grok free quota exceeded',
         runtime_blocked: 'Provider runtime block is active',
         proxy_stream_quarantined: 'Proxy streaming is quarantined',
-        shadow_parent_unhealthy: 'Shadow parent provider is unhealthy',
         group_upstream_restricted: 'Group upstream model restriction',
         quota_exceeded: 'Provider quota exceeded',
         window_cost_exceeded: 'Window cost limit exceeded',
@@ -843,11 +840,6 @@ export default {
     revertProxy: 'Revert proxy',
     revertProxySuccess: 'Successfully reverted to original proxy',
     revertProxyFailed: 'Failed to revert proxy',
-    createSparkShadow: 'Create Spark Shadow',
-    createSparkShadowConfirm:
-      'Create a spark shadow provider linked to "{name}"? It shares the parent\'s credentials and serves only spark models.',
-    createSparkShadowSuccess: 'Spark shadow provider created',
-    createSparkShadowFailed: 'Failed to create spark shadow provider',
     duplicateProvider: 'Duplicate Provider',
     duplicateSuccess:
       'Provider duplicated as "{name}" and paused. Review its credentials before enabling it.',
@@ -2311,8 +2303,6 @@ export default {
       resetTooltipReady: 'Consume 1 reset credit to immediately restore the window',
       resetTooltipNeedQuery: 'Click Credits first to load the available count',
       resetTooltipNoCredits: 'No reset credits available',
-      resetTooltipShadow:
-        'Spark shadow providers cannot reset credits; reset on the parent provider',
       noCreditsAvailable: 'No reset credits available',
       resetSuccess: 'Reset {windows} window(s)',
       confirmTitle: 'Confirm Weekly Limit Reset',

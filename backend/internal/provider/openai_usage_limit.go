@@ -17,8 +17,7 @@ import (
 // only the fallback choice requires a positive interval.
 //
 // The same response can contribute plan metadata through a separate durable
-// update. Credential shadows skip that write because their effective metadata
-// comes from the parent. Stored plan comparison trims existing text and
+// update. Stored plan comparison trims existing text and
 // ignores case, while accepted incoming text is retained as supplied.
 // Persistence precedes local credential mutation, but a nil-error bulk write
 // is accepted regardless of affected count. Callers keep mutable observations
@@ -95,8 +94,7 @@ func OpenAI429ResetTime(snapshot *openai.OpenAICodexUsageSnapshot, clock func() 
 }
 
 // PersistOpenAIObservedPlan writes observed plan text before changing a
-// caller-owned record. Missing repository/record, other platform, credential
-// shadow, or exactly empty input skips work; reached info/warn callbacks are
+// caller-owned record. Missing repository/record, other platform, or exactly empty input skips work; reached info/warn callbacks are
 // required.
 //
 // Comparison trims current credential text and ignores case against the
@@ -110,13 +108,6 @@ func PersistOpenAIObservedPlan(ctx context.Context, repo OpenAIPlanWriter, provi
 	if repo == nil || provider == nil || provider.Platform != capability.PlatformOpenAI {
 		return
 	}
-	// Skip the shadow row before writing because its credentials are inherited
-	// from the parent. Its own observed plan must not become a competing local
-	// credential owner through this update.
-	if provider.IsCredentialShadow() {
-		return
-	}
-
 	if planType == "" {
 		return
 	}

@@ -85,15 +85,12 @@ func SnapshotResult(in *Result) *Result {
 	return &out
 }
 
-// SnapshotProvider separates provider quota-notification and credential-owner
-// metadata for completion. Nil returns nil; the parent ID and notification's
-// Dimensions slice receive independent storage while scalar observations are copied.
+// SnapshotProvider copies provider metadata and detaches notification dimensions.
 func SnapshotProvider(in *ProviderSnapshot) *ProviderSnapshot {
 	if in == nil {
 		return nil
 	}
 	out := *in
-	out.CredentialProviderID = cloneInt64(in.CredentialProviderID)
 	if in.Notification != nil {
 		v := *in.Notification
 		v.Dimensions = slices.Clone(v.Dimensions)

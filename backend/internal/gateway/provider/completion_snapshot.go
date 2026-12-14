@@ -55,9 +55,7 @@ func (CompletionModels) Candidates(model string, alternates ...string) []string 
 }
 
 // ProjectCompletionProvider extracts provider classification, multiplier,
-// credential-owner identity, and quota-notification data for completion. Nil
-// input returns nil, and SnapshotProvider separates the optional parent ID and
-// notification collections before returning.
+// and quota notifications. SnapshotProvider detaches notification collections.
 func ProjectCompletionProvider(v *provider.Record) *completion.ProviderSnapshot {
 	if v == nil {
 		return nil
@@ -73,7 +71,6 @@ func ProjectCompletionProvider(v *provider.Record) *completion.ProviderSnapshot 
 		OAuthLike:                      v.IsOpenAIOAuthLike(),
 		QuotaEligible:                  v.IsAPIKeyOrBedrock(),
 		HasQuotaLimit:                  v.HasAnyQuotaLimit(),
-		CredentialProviderID:           v.ParentProviderID,
 		Notification:                   provideradapter.QuotaNotification(&provider.Record{ID: v.ID, Name: v.Name, Platform: v.Platform, Type: v.Type, Extra: v.Extra}),
 	}
 	return completion.SnapshotProvider(out)

@@ -23,16 +23,15 @@ import (
 // Synchronization commits each source item separately and reports partial
 // outcomes. Platform expiry representations and base-URL cleanup precede
 // merging, source null credentials are omitted, and local Ollama state
-// survives only unchanged supported API-key identity. Spark shadows keep their
-// parent's OpenAI OAuth kind before incompatible updates are accepted.
-// Post-import exchange and OpenAI shadow proxy inheritance follow provider
-// write acceptance; their failures leave that item counted. Preview classifies
+// survives only unchanged supported API-key identity. Post-import exchange
+// failures leave the accepted item counted. Preview classifies
 // global ID membership before actual import checks.
 
-// CRSProviderStore supplies source identity lookup and provider/shadow
+// CRSProviderStore supplies source identity lookup and provider
 // configuration writes for import.
 type CRSProviderStore interface {
-	ShadowProxyStore // provider configuration and shadow operations
+	// Update saves configuration on stores without a configuration writer.
+	Update(context.Context, *Record) error
 	// Create saves the assembled source provider and supplies its persisted
 	// ID.
 	// CRSSync counts a nil-error creation before later optional OAuth
@@ -43,7 +42,7 @@ type CRSProviderStore interface {
 	// across
 	// categories. A nil record permits selected creation; an existing
 	// record
-	// reaches update and shadow-parent checks even when creation is
+	// reaches update even when creation is
 	// unselected.
 	GetByCRSAccountID(context.Context, string) (*Record, error)
 	// ListCRSAccountIDs returns source-ID mappings used to classify preview
@@ -93,7 +92,7 @@ type CRSOptions struct {
 // CRSSync imports six source categories with separate per-item provider and
 // proxy effects.
 type CRSSync struct {
-	providerRepo CRSProviderStore // provider import and shadow storage
+	providerRepo CRSProviderStore // provider import storage
 	proxyRepo    CRSProxyStore    // active proxy matching storage
 	exporter     CRSExporter      // remote CRS export query dependency
 	options      CRSOptions       // normalized clock and maintenance callbacks
@@ -158,15 +157,14 @@ type CRSPreviewProvider struct {
 // crsCategorySpec defines per-category validation, credential normalization,
 // Extra assembly, and post-write maintenance for CRS imports.
 type crsCategorySpec struct {
-	platform               string                               // target TokenRouter platform
-	fixedType              string                               // target credential type when fixed
-	resolveAuthType        func(string) (string, string)        // source authType -> targetType, skipReason
-	requiredCredential     string                               // required nonblank source credential key
-	copySourceExtra        bool                                 // copy source Extra map before sync stamps
-	prepareCredentials     func(map[string]any)                 // mutate sanitized credential copy in place
-	prepareExtra           func(crsSourceEntry, map[string]any) // add category-specific Extra fields
-	refreshOAuth           func(string) bool                    // report whether targetType triggers OAuth refresh
-	propagateShadowProxies bool                                 // propagate updated parent proxy to Spark shadows
+	platform           string                               // target TokenRouter platform
+	fixedType          string                               // target credential type when fixed
+	resolveAuthType    func(string) (string, string)        // source authType -> targetType, skipReason
+	requiredCredential string                               // required nonblank source credential key
+	copySourceExtra    bool                                 // copy source Extra map before sync stamps
+	prepareCredentials func(map[string]any)                 // mutate sanitized credential copy in place
+	prepareExtra       func(crsSourceEntry, map[string]any) // add category-specific Extra fields
+	refreshOAuth       func(string) bool                    // report whether targetType triggers OAuth refresh
 }
 
 // crsSourceEntry normalizes one exported CRS item across all six source
@@ -216,43 +214,15 @@ func (s *CRSSync) refreshOAuthToken(ctx context.Context, value *Record) {
 	}
 }
 
-// GuardCRSShadowParentInvariant rejects conversion of a provider with Spark
-// shadows away from OpenAI OAuth. Nil existing records and OpenAI OAuth targets
-// succeed immediately; other targets require a successful shadow lookup.
-//
-// CRS source IDs are global across categories, so one source can select a
-// parent created under another platform/type. Both target dimensions are
-// checked before update to keep shared shadow credentials resolvable. A lookup
-// error or present shadow returns an item failure; callers remove shadows
-// before an incompatible conversion.
-func GuardCRSShadowParentInvariant(ctx context.Context, repo ShadowProxyStore, existing *Record, newPlatform, newType string) error {
-	if existing == nil {
-		return nil
-	}
-	// An OpenAI OAuth target remains a valid shadow parent, so no shadow
-	// lookup is needed.
-	if newPlatform == PlatformOpenAI && newType == ProviderTypeOAuth {
-		return nil
-	}
-	shadows, err := repo.ListShadowsByParent(ctx, existing.ID)
-	if err != nil {
-		return fmt.Errorf("check spark shadows for crs update: %w", err)
-	}
-	if len(shadows) > 0 {
-		return fmt.Errorf("cannot change a spark-shadow parent provider to %s/%s; it must stay OpenAI OAuth (delete the shadow first)", newPlatform, newType)
-	}
-	return nil
-}
-
 // SyncFromCRS fetches six source categories and returns ordered per-item
 // outcomes with partial success. Export errors stop the operation; later
-// preparation, lookup, proxy, shadow, or provider-write failures affect their
+// preparation, lookup, proxy, or provider-write failures affect their
 // item while remaining entries continue. Selection limits new creation and
 // permits every existing-row update.
 //
 // Items passing the initial credential checks resolve source proxies before
 // creation selection and provider persistence. An accepted proxy can remain
-// after a later lookup, shadow check, or provider write fails.
+// after a later lookup or provider write fails.
 // Credentials/Extra merge supported stored containers, omit source null
 // credential values, never mutate caller-owned source maps, and restore managed
 // Ollama state only for unchanged supported identity. A nil imported proxy
@@ -260,8 +230,7 @@ func GuardCRSShadowParentInvariant(ctx context.Context, repo ShadowProxyStore, e
 // fields.
 //
 // OAuth post-import refresh runs after accepted writes and leaves their counts
-// unchanged. OpenAI OAuth parent updates also attempt shadow proxy inheritance
-// after configuration acceptance, logging that failure separately. Counts
+// unchanged. Counts
 // describe accepted repository calls, not an atomic transaction over the
 // export; earlier item effects remain when later items fail or their
 // context-dependent operations are rejected.
@@ -417,16 +386,6 @@ func (s *CRSSync) syncCRSItem(
 		return
 	}
 
-	// Global source IDs can target a parent created as OpenAI OAuth; verify Spark
-	// shadows before replacing its platform or credential type.
-	if gerr := GuardCRSShadowParentInvariant(ctx, s.providerRepo, existing, spec.platform, targetType); gerr != nil {
-		item.Action = "failed"
-		item.Error = gerr.Error()
-		result.Failed++
-		result.Items = append(result.Items, item)
-		return
-	}
-
 	existing.Extra = CloneValues(extra)
 	existing.Name = CRSDefaultName(entry.name, entry.id)
 	existing.Platform = spec.platform
@@ -450,13 +409,6 @@ func (s *CRSSync) syncCRSItem(
 
 	if spec.refreshOAuth != nil && spec.refreshOAuth(targetType) {
 		s.refreshOAuthToken(ctx, existing)
-	}
-	// Propagate an updated OpenAI OAuth parent's proxy to its Spark shadows after
-	// the parent configuration write succeeds, logging failures separately.
-	if spec.propagateShadowProxies {
-		if perr := PropagateProviderProxyToShadows(ctx, s.providerRepo, existing.ID, existing.ProxyID); perr != nil {
-			s.options.Warn("crs_sync_propagate_proxy_to_shadows_failed", "provider_id", existing.ID, "error", perr)
-		}
 	}
 
 	item.Action = "updated"
@@ -531,8 +483,7 @@ func collectCRSSourceEntries(exported *transfer.CRSExportResponse) []crsSourceEn
 				extra["email"] = crsEmail
 			}
 		},
-		refreshOAuth:           func(string) bool { return true },
-		propagateShadowProxies: true,
+		refreshOAuth: func(string) bool { return true },
 	}
 	openAIResponsesSpec := crsCategorySpec{
 		platform:           PlatformOpenAI,
@@ -792,7 +743,7 @@ func CRSShouldCreateProvider(crsID string, selectedSet map[string]struct{}) bool
 //
 // Preview shares global source-ID membership with synchronization and defaults
 // blank Claude auth type to OAuth, but it skips credential, selection, proxy,
-// and shadow conversion validation. Unsupported auth types can appear here and
+// and conversion validation. Unsupported auth types can appear here and
 // later be skipped during import. The result contains display identity and
 // target kind, leaving credentials in the fetched export.
 func (s *CRSSync) PreviewFromCRS(ctx context.Context, input SyncFromCRSInput) (*PreviewFromCRSResult, error) {

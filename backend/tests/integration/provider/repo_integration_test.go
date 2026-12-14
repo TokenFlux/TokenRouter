@@ -1875,47 +1875,6 @@ func (s *ProviderRepoSuite) TestGetByCRSAccountID_EmptyString() {
 	s.Require().Nil(got)
 }
 
-// TestGetByCRSAccountID_ExcludesSparkShadow stores a CRS identifier on a Spark
-// shadow associated with a parent. Lookup returns nil, keeping that shadow
-// outside regular-provider CRS matching.
-func (s *ProviderRepoSuite) TestGetByCRSAccountID_ExcludesSparkShadow() {
-	crsID := "crs-shadow-only-99"
-	parent := mustCreateProvider(s.T(), s.client, &providercore.Record{
-		Name: "crs-mother", Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth,
-	})
-	mustCreateProvider(s.T(), s.client, &providercore.Record{
-		Name: "crs-shadow", Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth,
-		ParentProviderID: &parent.ID,
-		QuotaDimension:   providercore.QuotaDimensionSpark,
-		Extra:            map[string]any{"crs_account_id": crsID},
-	})
-
-	got, err := s.repo.GetByCRSAccountID(s.ctx, crsID)
-	s.Require().NoError(err)
-	s.Require().Nil(got, "spark 影子即便带 crs_account_id 也不应被 CRS 命中")
-}
-
-// TestListCRSAccountIDs_ExcludesSparkShadow assigns a CRS identifier to a
-// persisted Spark shadow. The returned identifier map omits that shadow's value
-// from the synchronization candidates.
-func (s *ProviderRepoSuite) TestListCRSAccountIDs_ExcludesSparkShadow() {
-	parent := mustCreateProvider(s.T(), s.client, &providercore.Record{
-		Name: "crs-list-mother", Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth,
-	})
-	shadowCRSID := "crs-list-shadow-77"
-	mustCreateProvider(s.T(), s.client, &providercore.Record{
-		Name: "crs-list-shadow", Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth,
-		ParentProviderID: &parent.ID,
-		QuotaDimension:   providercore.QuotaDimensionSpark,
-		Extra:            map[string]any{"crs_account_id": shadowCRSID},
-	})
-
-	ids, err := s.repo.ListCRSAccountIDs(s.ctx)
-	s.Require().NoError(err)
-	_, ok := ids[shadowCRSID]
-	s.Require().False(ok, "影子的 crs_account_id 不应进入 CRS 映射")
-}
-
 // TestBulkUpdate assigns the same new priority to two providers through one
 // bulk request. It reports at least one affected row, and both provider reads
 // expose priority ninety-nine.
