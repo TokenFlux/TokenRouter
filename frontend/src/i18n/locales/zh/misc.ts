@@ -325,11 +325,11 @@ export default {
     allGroups: '全部分组',
     restrictedGroups: '受限分组',
     revoke: '撤销套餐',
-    revokeTitle: '撤销已耗尽套餐',
+    revokeTitle: '确认撤销当前套餐？',
     revokeConfirmWithReplacement:
-      '该套餐的最高层额度已耗尽。撤销后当前套餐会立即失效，下一份待生效套餐会立即启用，并自动将明确使用此订阅的 API Key 改绑到接续套餐。此操作不退款，且您无法自行恢复。',
+      '当前套餐将立即失效，您将放弃剩余额度和有效期。下一份套餐会立即生效，绑定当前套餐的 API Key 将自动切换过去。撤销不退款，您也无法自行恢复。',
     revokeConfirmWithoutReplacement:
-      '该套餐的最高层额度已耗尽。撤销后当前套餐会立即失效，且没有待生效套餐可以接续；明确使用此订阅的 API Key 将无法继续使用订阅结算。此操作不退款，且您无法自行恢复。',
+      '当前套餐将立即失效，您将放弃剩余额度和有效期。您没有待生效的同款套餐，绑定当前套餐的 API Key 将无法继续使用。撤销不退款，您也无法自行恢复。',
     revokeSuccessWithReplacement: '套餐已撤销，{count} 个 API Key 已改绑到接续套餐。',
     revokeSuccess: '套餐已成功撤销，改绑 API Key 数量：0。',
     revokeFailed: '撤销套餐失败，套餐状态或额度可能已变化，请刷新后重试。',

@@ -5,22 +5,22 @@ import { createI18n } from 'vue-i18n'
 import { createRouter, createMemoryHistory } from 'vue-router'
 import SubscriptionsView from '../SubscriptionsView.vue'
 
-// SubscriptionsView.spec.ts checks plan-chain grouping and exhausted-subscription revocation
+// SubscriptionsView.spec.ts checks plan-chain grouping and self-service revocation
 // through the production page. Real stores and routing surround mocked subscription
 // requests, while a controllable confirmation shell verifies eligibility, required
 // confirmation, and duplicate-submit prevention.
 
 // Subscription request mocks independently control list retrieval, active-store refresh, and
-// the exhausted-subscription mutation used by confirmation scenarios.
+// the self-revocation mutation used by confirmation scenarios.
 const mockGetMySubscriptions = vi.fn()
 const mockGetActiveSubscriptions = vi.fn()
-const mockRevokeExhaustedSubscription = vi.fn()
+const mockRevokeOwnSubscription = vi.fn()
 
 vi.mock('@/api/subscriptions', () => ({
   default: {
     getMySubscriptions: (...args: unknown[]) => mockGetMySubscriptions(...args),
     getActiveSubscriptions: (...args: unknown[]) => mockGetActiveSubscriptions(...args),
-    revokeExhaustedSubscription: (...args: unknown[]) => mockRevokeExhaustedSubscription(...args),
+    revokeOwnSubscription: (...args: unknown[]) => mockRevokeOwnSubscription(...args),
   },
 }))
 
@@ -61,7 +61,7 @@ function createTestI18n() {
           daysRemaining: '{days} days remaining',
           windowNotActive: 'Window not active',
           revoke: 'Revoke plan',
-          revokeTitle: 'Revoke exhausted plan',
+          revokeTitle: 'Revoke the current plan?',
           revokeConfirmWithReplacement: 'Queued pack will start immediately.',
           revokeConfirmWithoutReplacement: 'No queued pack will replace this plan.',
           revokeSuccessWithReplacement: 'Plan revoked and {count} API key(s) rebound.',
@@ -121,7 +121,7 @@ describe('SubscriptionsView', () => {
   beforeEach(() => {
     mockGetMySubscriptions.mockReset()
     mockGetActiveSubscriptions.mockReset().mockResolvedValue([])
-    mockRevokeExhaustedSubscription.mockReset()
+    mockRevokeOwnSubscription.mockReset()
   })
 
   // Active and pending records share one plan while another plan has its own active record.
@@ -239,10 +239,8 @@ describe('SubscriptionsView', () => {
     expect(text).toMatch(/Queued 1|userSubscriptions\.queuedPacks/)
   })
 
-  // Lower quota windows are exhausted while the highest configured window still has
-  // capacity. The test protects revocation visibility only after that highest window also
-  // reaches its limit.
-  it('shows revoke only when the highest configured quota is exhausted', async () => {
+  // The list controls eligibility even when both values round to the same display amount.
+  it('uses the server decision at the 90 percent boundary', async () => {
     const now = Date.now()
     const subscription = {
       id: 9,
@@ -256,7 +254,8 @@ describe('SubscriptionsView', () => {
       weekly_limit_usd: 10,
       weekly_usage_usd: 10,
       monthly_limit_usd: 100,
-      monthly_usage_usd: 99,
+      monthly_usage_usd: 90,
+      can_self_revoke: false,
       daily_window_start: new Date(now - 30 * 60 * 1000).toISOString(),
       weekly_window_start: new Date(now - 30 * 60 * 1000).toISOString(),
       monthly_window_start: new Date(now - 30 * 60 * 1000).toISOString(),
@@ -284,10 +283,19 @@ describe('SubscriptionsView', () => {
     expect(wrapper.find('[data-testid="revoke-subscription"]').exists()).toBe(false)
 
     await wrapper.unmount()
-    mockGetMySubscriptions.mockResolvedValue([{ ...subscription, monthly_usage_usd: 100 }])
-    const exhaustedWrapper = await mountView()
+    mockGetMySubscriptions.mockResolvedValue([
+      { ...subscription, monthly_usage_usd: 90.0000000001, can_self_revoke: true },
+      { ...subscription, id: 10, status: 'pending' },
+    ])
+    const eligibleWrapper = await mountView()
     await flushPromises()
-    expect(exhaustedWrapper.find('[data-testid="revoke-subscription"]').exists()).toBe(true)
+    expect(eligibleWrapper.text()).toContain('>90%')
+    await eligibleWrapper.get('[data-testid="revoke-subscription"]').trigger('click')
+    expect(eligibleWrapper.get('[data-testid="revoke-dialog-message"]').text()).toContain(
+      'Queued pack will start immediately.',
+    )
+    await eligibleWrapper.get('[data-testid="revoke-dialog-cancel"]').trigger('click')
+    expect(mockRevokeOwnSubscription).not.toHaveBeenCalled()
   })
 
   // A revocation request remains pending after user confirmation. The test protects the
@@ -309,6 +317,7 @@ describe('SubscriptionsView', () => {
         weekly_usage_usd: 0,
         monthly_limit_usd: 50,
         monthly_usage_usd: 50,
+        can_self_revoke: true,
         daily_window_start: null,
         weekly_window_start: null,
         monthly_window_start: new Date(now - 30 * 60 * 1000).toISOString(),
@@ -337,7 +346,7 @@ describe('SubscriptionsView', () => {
         | null /* Replacement record identity; null indicates that the server activated no queued subscription after revocation. */
       rebound_api_key_count: number /* Number of rebound API keys. */
     }) => void
-    mockRevokeExhaustedSubscription.mockReturnValue(
+    mockRevokeOwnSubscription.mockReturnValue(
       new Promise((resolve) => {
         resolveRevoke = resolve
       }),
@@ -351,14 +360,14 @@ describe('SubscriptionsView', () => {
 
     await wrapper.get('[data-testid="revoke-dialog-confirm"]').trigger('click')
     await wrapper.vm.$nextTick()
-    expect(mockRevokeExhaustedSubscription).toHaveBeenCalledTimes(1)
-    expect(mockRevokeExhaustedSubscription).toHaveBeenCalledWith(12)
+    expect(mockRevokeOwnSubscription).toHaveBeenCalledTimes(1)
+    expect(mockRevokeOwnSubscription).toHaveBeenCalledWith(12)
     expect(
       wrapper.get('[data-testid="revoke-dialog-confirm"]').attributes('disabled'),
     ).toBeDefined()
 
     await wrapper.get('[data-testid="revoke-dialog-confirm"]').trigger('click')
-    expect(mockRevokeExhaustedSubscription).toHaveBeenCalledTimes(1)
+    expect(mockRevokeOwnSubscription).toHaveBeenCalledTimes(1)
     resolveRevoke({
       revoked_subscription_id: 12,
       replacement_subscription_id: null,

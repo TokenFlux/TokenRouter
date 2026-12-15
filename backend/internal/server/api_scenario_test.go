@@ -673,7 +673,8 @@ func TestAPIContracts(t *testing.T) {
 						Status:          billing.SubscriptionStatusActive,
 						DailyUsageUSD:   1.23,
 						WeeklyUsageUSD:  2.34,
-						MonthlyUsageUSD: 3.45,
+						MonthlyLimitUSD: ptr(3.3),
+						MonthlyUsageUSD: 2.9700000001,
 						AssignedBy:      ptr(int64(999)),
 						AssignedAt:      deps.now,
 						Notes:           "admin-note",
@@ -701,10 +702,11 @@ func TestAPIContracts(t *testing.T) {
 						"monthly_window_start": null,
 						"daily_limit_usd": null,
 						"weekly_limit_usd": null,
-						"monthly_limit_usd": null,
+						"monthly_limit_usd": 3.3,
 						"daily_usage_usd": 1.23,
 						"weekly_usage_usd": 2.34,
-						"monthly_usage_usd": 3.45,
+						"monthly_usage_usd": 2.9700000001,
+						"can_self_revoke": true,
 						"created_at": "2025-01-02T03:04:05Z",
 						"updated_at": "2025-01-02T03:04:05Z"
 					}
@@ -774,7 +776,7 @@ func TestAPIContracts(t *testing.T) {
 					ExpiresAt:          time.Date(2099, 1, 2, 3, 4, 5, 0, time.UTC),
 					Status:             billing.SubscriptionStatusActive,
 					MonthlyLimitUSD:    &limit,
-					MonthlyUsageUSD:    limit,
+					MonthlyUsageUSD:    9.01,
 					MonthlyWindowStart: ptr(time.Now().Add(-time.Hour)),
 					CreatedAt:          deps.now,
 					UpdatedAt:          deps.now,
@@ -794,7 +796,7 @@ func TestAPIContracts(t *testing.T) {
 			}`,
 		},
 		{
-			name: "POST /api/v1/subscriptions/501/revoke quota available",
+			name: "POST /api/v1/subscriptions/501/revoke exactly 90 percent",
 			setup: func(t *testing.T, deps *contractDeps) {
 				t.Helper()
 				limit := 10.0
@@ -817,7 +819,7 @@ func TestAPIContracts(t *testing.T) {
 			wantStatus: http.StatusConflict,
 			wantJSON: `{
 				"code": 409,
-				"message": "subscription still has available quota",
+				"message": "self-revocation requires more than 90% usage of the longest capped quota window",
 				"reason": "SUBSCRIPTION_QUOTA_NOT_EXHAUSTED"
 			}`,
 		},

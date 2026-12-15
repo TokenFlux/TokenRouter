@@ -5,6 +5,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/shopspring/decimal"
+
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 )
 
@@ -43,6 +45,9 @@ const (
 	SubscriptionWeeklyWindow  = 7 * 24 * time.Hour  // seven-day elapsed duration
 	SubscriptionMonthlyWindow = 30 * 24 * time.Hour // thirty-day elapsed duration
 )
+
+// selfRevokeUsageRatio is an exclusive threshold for the longest capped window.
+var selfRevokeUsageRatio = decimal.NewFromFloat(0.90)
 
 // APIKeyBillingContext carries the Key's selected funding mode, source and
 // subscription availability.
@@ -597,55 +602,37 @@ func (s *UserSubscription) AvailableQuotaUSD() float64 {
 	)
 }
 
-// HighestQuotaExhausted reports consumption of the highest configured positive
-// finite quota for self-revocation. Monthly takes precedence over weekly and
-// then daily; the first qualifying limit decides, so an available outer limit
-// blocks lower exhausted windows. Nil grants or no qualifying limit return
-// false.
-//
-// Zero, negative, NaN and infinite limits do not qualify here. Usage at the
-// selected limit is already exhausted, while status, ownership and window
-// maintenance remain service checks before revocation. Lower windows cannot
-// authorize revocation while the selected outer quota still has remaining
-// amount.
+// MeetsSelfRevokeThreshold checks the longest capped window after quota
+// maintenance. A shorter window can reset while the outer one still has room.
+// The caller checks grant ownership and active status separately.
 // @project-doc docs/domains/payments_and_entitlements.md#subscription_self_revoke
-func (s *UserSubscription) HighestQuotaExhausted() bool {
+func (s *UserSubscription) MeetsSelfRevokeThreshold() bool {
 	if s == nil {
 		return false
 	}
 	for _, quota := range []struct {
-		// limit, used and ok keep each period's amount pair with its finite-positive
-		// eligibility. HighestQuotaExhausted visits these records in monthly,
-		// weekly, daily precedence order.
-		limit float64 // candidate finite quota amount
-		used  float64 // corresponding period consumption amount
-		ok    bool    // positive finite limit eligibility
+		limit *float64 // optional period ceiling
+		used  float64  // usage in the same period
 	}{
-		{limit: ValueOrZeroLimit(s.MonthlyLimitUSD), used: s.MonthlyUsageUSD, ok: FinitePositiveSubscriptionLimit(s.MonthlyLimitUSD)},
-		{limit: ValueOrZeroLimit(s.WeeklyLimitUSD), used: s.WeeklyUsageUSD, ok: FinitePositiveSubscriptionLimit(s.WeeklyLimitUSD)},
-		{limit: ValueOrZeroLimit(s.DailyLimitUSD), used: s.DailyUsageUSD, ok: FinitePositiveSubscriptionLimit(s.DailyLimitUSD)},
+		{s.MonthlyLimitUSD, s.MonthlyUsageUSD},
+		{s.WeeklyLimitUSD, s.WeeklyUsageUSD},
+		{s.DailyLimitUSD, s.DailyUsageUSD},
 	} {
-		if quota.ok {
-			return quota.used >= quota.limit
+		if !FinitePositiveSubscriptionLimit(quota.limit) {
+			continue
 		}
+		if math.IsNaN(quota.used) || math.IsInf(quota.used, 0) {
+			return false
+		}
+		// Compare in decimal so 2.97 of 3.30 stays exactly on the boundary.
+		threshold := decimal.NewFromFloat(*quota.limit).Mul(selfRevokeUsageRatio)
+		return decimal.NewFromFloat(quota.used).GreaterThan(threshold)
 	}
 	return false
 }
 
-// ValueOrZeroLimit returns a pointed-to limit unchanged or zero when absent.
-// It performs no positivity or finite-value validation; HighestQuotaExhausted
-// separately decides which configured windows qualify for its ordered test.
-func ValueOrZeroLimit(value *float64) float64 {
-	if value == nil {
-		return 0
-	}
-	return *value
-}
-
 // FinitePositiveSubscriptionLimit reports a present positive limit that is
-// neither NaN nor infinite. HighestQuotaExhausted uses this stricter predicate
-// for self-revocation; ordinary outer-window protection uses
-// PositiveSubscriptionLimit and can accept positive infinity.
+// neither NaN nor infinite. Self-revocation excludes infinite limits.
 func FinitePositiveSubscriptionLimit(limit *float64) bool {
 	return PositiveSubscriptionLimit(limit) && !math.IsNaN(*limit) && !math.IsInf(*limit, 0)
 }

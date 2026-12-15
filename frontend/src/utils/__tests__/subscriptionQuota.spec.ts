@@ -1,17 +1,30 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  formatQuotaUsagePercent,
   getExpirationDateRelation,
   getRemainingExpiryDuration,
-  highestQuotaExhausted,
 } from '../subscriptionQuota'
 
 /**
- * subscriptionQuota.spec.ts tests subscription expiry labels and highest-window
- * quota exhaustion. Date fixtures cover local calendar relationships, invalid
- * inputs, exact expiry, and upward rounding, while quota fixtures exercise
- * monthly-to-daily precedence and nonfinite or absent limits.
+ * subscriptionQuota.spec.ts tests percentage labels near whole numbers and expiry
+ * labels across local calendar boundaries, invalid inputs, and upward rounding.
  */
+
+describe('subscription quota usage', () => {
+  // Tiny differences around whole percentages must remain visible after rounding.
+  it.each([
+    [2.97, 3.3, '90%'],
+    [2.9700000001, 3.3, '>90%'],
+    [89.9999, 100, '<90%'],
+    [90.5, 100, '90.5%'],
+    [99.9999, 100, '<100%'],
+    [100, 100, '100%'],
+    [0, null, ''],
+  ] as const)('formats %s of %s as %s', (used, limit, expected) => {
+    expect(formatQuotaUsagePercent(used, limit)).toBe(expected)
+  })
+})
 
 describe('subscription expiry timing', () => {
   /**
@@ -98,101 +111,5 @@ describe('subscription expiry timing', () => {
       unit: 'days',
       days: 2,
     })
-  })
-})
-
-describe('highest subscription quota exhaustion', () => {
-  /**
-   * Monthly quota is configured alongside exhausted or available shorter windows.
-   * Monthly usage determines the result, including exhaustion exactly when it reaches
-   * the monthly limit.
-   */
-  it('checks monthly quota before lower windows', () => {
-    expect(
-      highestQuotaExhausted({
-        monthly_limit_usd: 100,
-        monthly_usage_usd: 99,
-        weekly_limit_usd: 10,
-        weekly_usage_usd: 10,
-        daily_limit_usd: 1,
-        daily_usage_usd: 1,
-      }),
-    ).toBe(false)
-    expect(
-      highestQuotaExhausted({
-        monthly_limit_usd: 100,
-        monthly_usage_usd: 100,
-        weekly_limit_usd: 10,
-        weekly_usage_usd: 0,
-        daily_limit_usd: 1,
-        daily_usage_usd: 0,
-      }),
-    ).toBe(true)
-  })
-
-  /**
-   * Higher quota windows are absent while weekly or daily limits remain configured.
-   * Exhaustion selects the first available lower window and compares its own usage to
-   * its limit.
-   */
-  it('falls back to weekly and daily quotas when higher windows are absent', () => {
-    expect(
-      highestQuotaExhausted({
-        monthly_limit_usd: null,
-        monthly_usage_usd: 100,
-        weekly_limit_usd: 10,
-        weekly_usage_usd: 10,
-        daily_limit_usd: 1,
-        daily_usage_usd: 0,
-      }),
-    ).toBe(true)
-    expect(
-      highestQuotaExhausted({
-        monthly_limit_usd: null,
-        monthly_usage_usd: 100,
-        weekly_limit_usd: null,
-        weekly_usage_usd: 10,
-        daily_limit_usd: 1,
-        daily_usage_usd: 1,
-      }),
-    ).toBe(true)
-  })
-
-  /**
-   * Shorter windows are exhausted, or all candidate limits are zero, missing, or
-   * infinite. The helper leaves overall exhaustion false until a finite positive
-   * highest window is exhausted.
-   */
-  it('does not mark unlimited or lower-only exhaustion as revocable', () => {
-    expect(
-      highestQuotaExhausted({
-        monthly_limit_usd: null,
-        monthly_usage_usd: 0,
-        weekly_limit_usd: 10,
-        weekly_usage_usd: 9,
-        daily_limit_usd: 1,
-        daily_usage_usd: 1,
-      }),
-    ).toBe(false)
-    expect(
-      highestQuotaExhausted({
-        monthly_limit_usd: 0,
-        monthly_usage_usd: 10,
-        weekly_limit_usd: 0,
-        weekly_usage_usd: 10,
-        daily_limit_usd: null,
-        daily_usage_usd: 1,
-      }),
-    ).toBe(false)
-    expect(
-      highestQuotaExhausted({
-        monthly_limit_usd: Number.POSITIVE_INFINITY,
-        monthly_usage_usd: Number.POSITIVE_INFINITY,
-        weekly_limit_usd: null,
-        weekly_usage_usd: 0,
-        daily_limit_usd: null,
-        daily_usage_usd: 0,
-      }),
-    ).toBe(false)
   })
 })

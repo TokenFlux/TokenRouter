@@ -334,11 +334,11 @@ export default {
     allGroups: 'All groups',
     restrictedGroups: 'Restricted groups',
     revoke: 'Revoke plan',
-    revokeTitle: 'Revoke exhausted plan',
+    revokeTitle: 'Revoke the current plan?',
     revokeConfirmWithReplacement:
-      'This plan has exhausted its highest quota. Revoking it will take effect immediately, activate the next queued pack, and automatically rebind keys explicitly using this subscription. This action is not refundable and cannot be undone by you.',
+      'This plan will end immediately. You will lose any unused quota and remaining time. The next queued plan will start right away, and API keys bound to this plan will switch to it automatically. You will not receive a refund or be able to restore the plan yourself.',
     revokeConfirmWithoutReplacement:
-      'This plan has exhausted its highest quota. Revoking it will end access immediately. There is no queued pack to replace it, and keys explicitly using this subscription will no longer be able to use subscription billing. This action is not refundable and cannot be undone by you.',
+      'This plan will end immediately. You will lose any unused quota and remaining time. No replacement is queued, so API keys bound to this plan will stop working. You will not receive a refund or be able to restore the plan yourself.',
     revokeSuccessWithReplacement: 'Plan revoked and {count} API key(s) rebound to the next pack.',
     revokeSuccess: 'Plan revoked successfully. API keys rebound: 0.',
     revokeFailed:

@@ -1,9 +1,9 @@
 import { apiClient } from './client'
-import type { UserSubscription } from '@/api/subscriptions.types'
+import type { SubscriptionListItem, UserSubscription } from '@/api/subscriptions.types'
 
 /**
  * subscriptions.ts retrieves the signed-in user's subscription lists and submits
- * exhausted-subscription revocation. The revocation result exposes the revoked
+ * self-service revocation. The revocation result exposes the revoked
  * record, any successor and rebound-key count, allowing callers to refresh
  * subscription and API-key state after the operation.
  */
@@ -19,11 +19,10 @@ export interface RevokeSubscriptionResponse {
 }
 
 /**
- * getMySubscriptions retrieves list of current user's subscriptions and returns
- * the server result.
+ * getMySubscriptions includes the current self-service actions for each grant.
  */
-export async function getMySubscriptions(): Promise<UserSubscription[]> {
-  const response = await apiClient.get<UserSubscription[]>('/subscriptions')
+export async function getMySubscriptions(): Promise<SubscriptionListItem[]> {
+  const response = await apiClient.get<SubscriptionListItem[]>('/subscriptions')
   return response.data
 }
 
@@ -37,12 +36,12 @@ export async function getActiveSubscriptions(): Promise<UserSubscription[]> {
 }
 
 /**
- * revokeExhaustedSubscription requests revocation of the current user's
- * exhausted subscription. The response includes a successor and rebound-key
+ * revokeOwnSubscription requests revocation of the current user's
+ * eligible subscription. The response includes a successor and rebound-key
  * count when the server transfers keys with explicit subscription bindings to a
  * continuation package.
  */
-export async function revokeExhaustedSubscription(
+export async function revokeOwnSubscription(
   subscriptionId: number,
 ): Promise<RevokeSubscriptionResponse> {
   const response = await apiClient.post<RevokeSubscriptionResponse>(
@@ -54,5 +53,5 @@ export async function revokeExhaustedSubscription(
 export default {
   getMySubscriptions,
   getActiveSubscriptions,
-  revokeExhaustedSubscription,
+  revokeOwnSubscription,
 }

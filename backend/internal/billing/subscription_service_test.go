@@ -18,7 +18,8 @@ import (
 	sqlitetest "github.com/TokenFlux/TokenRouter/internal/testutil/sqlite"
 )
 
-// Grant timeline and window tests use in-memory records to expose issued
+// subscription_service_test.go checks grant timelines, quota windows and revocation.
+// In-memory records expose issued
 // dates, reset flags and self-revoke rereads. Two scenarios carry real Ent
 // transactions while fixture writes remain in memory; their assertions
 // establish context reuse independently of PostgreSQL locking or rollback.
@@ -1668,11 +1669,11 @@ func TestValidateAndCheckLimits_DailyCardDoesNotAllowSecondQuotaAfterMidnight(t 
 	require.Equal(t, dailyLimit+0.01, sub.DailyUsageUSD, "热路径不应清零日卡已用额度")
 }
 
-// TestRevokeOwnExhaustedSubscriptionRejectsNonEligibleSubscriptions changes
+// TestRevokeOwnSubscriptionRejectsNonEligibleSubscriptions changes
 // one fixture's ownership, future state, deletion or quota eligibility across
 // supplied cases. Each expected error must occur while its target remains in
 // the fixture map.
-func TestRevokeOwnExhaustedSubscriptionRejectsNonEligibleSubscriptions(t *testing.T) {
+func TestRevokeOwnSubscriptionRejectsNonEligibleSubscriptions(t *testing.T) {
 	for _, tt := range []struct {
 		name string // self-revoke eligibility case label
 		user int64  // requesting fixture user identity
@@ -1687,15 +1688,20 @@ func TestRevokeOwnExhaustedSubscriptionRejectsNonEligibleSubscriptions(t *testin
 			sub.Status = billing.SubscriptionStatusPending
 			sub.StartsAt = time.Now().UTC().Add(time.Hour)
 		}, want: billing.ErrSubscriptionNotActive},
+		{name: "suspended above threshold", user: 7, mutate: func(sub *billing.UserSubscription) {
+			sub.Status = billing.SubscriptionStatusSuspended
+			sub.MonthlyLimitUSD = quotaPointer(100)
+			sub.MonthlyUsageUSD = 99
+		}, want: billing.ErrSubscriptionNotActive},
 		{name: "already revoked subscription", user: 7, mutate: func(sub *billing.UserSubscription) {
 			revokedAt := time.Now().UTC().Add(-time.Minute)
 			sub.DeletedAt = &revokedAt
 		}, want: billing.ErrSubscriptionNotActive},
-		{name: "quota still available", user: 7, mutate: func(sub *billing.UserSubscription) {
+		{name: "exactly 90 percent used", user: 7, mutate: func(sub *billing.UserSubscription) {
 			sub.MonthlyLimitUSD = quotaPointer(100)
-			sub.MonthlyUsageUSD = 99
-		}, want: billing.ErrSubscriptionQuotaAvailable},
-		{name: "unlimited subscription", user: 7, want: billing.ErrSubscriptionQuotaAvailable},
+			sub.MonthlyUsageUSD = 90
+		}, want: billing.ErrSelfRevokeThreshold},
+		{name: "unlimited subscription", user: 7, want: billing.ErrSelfRevokeThreshold},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := &revokeSubscriptionRepoStub{SubscriptionRepository: billingtestkit.NewSubscriptionRepository()}
@@ -1706,22 +1712,21 @@ func TestRevokeOwnExhaustedSubscriptionRejectsNonEligibleSubscriptions(t *testin
 			repo.Seed(sub)
 			svc := newSubscriptionServiceForTest(repo)
 
-			_, err := svc.RevokeOwnExhaustedSubscription(context.Background(), tt.user, sub.ID)
+			_, err := svc.RevokeOwnSubscription(context.Background(), tt.user, sub.ID)
 			require.ErrorIs(t, err, tt.want)
 			require.Contains(t, repo.ByID, sub.ID)
 		})
 	}
 }
 
-// TestRevokeOwnExhaustedSubscriptionAdvancesQueuedPack supplies an exhausted
-// active grant followed by two pending slots. Revocation must remove the
-// target, choose the first successor and shift that successor near now while
-// keeping later adjacency.
-func TestRevokeOwnExhaustedSubscriptionAdvancesQueuedPack(t *testing.T) {
+// TestRevokeOwnSubscriptionAdvancesQueuedPack supplies an active
+// grant with a small unused balance followed by two pending slots. Revocation
+// must activate the first successor and keep later slots adjacent.
+func TestRevokeOwnSubscriptionAdvancesQueuedPack(t *testing.T) {
 	repo := &revokeSubscriptionRepoStub{SubscriptionRepository: billingtestkit.NewSubscriptionRepository()}
 	active := revokeSubscriptionFixture()
 	active.MonthlyLimitUSD = quotaPointer(10)
-	active.MonthlyUsageUSD = 10
+	active.MonthlyUsageUSD = 9.99
 	pending := revokeSubscriptionFixture()
 	pending.ID = 2
 	pending.StartsAt = active.ExpiresAt
@@ -1739,7 +1744,7 @@ func TestRevokeOwnExhaustedSubscriptionAdvancesQueuedPack(t *testing.T) {
 	repo.Seed(later)
 	svc := newSubscriptionServiceForTest(repo)
 
-	result, err := svc.RevokeOwnExhaustedSubscription(context.Background(), active.UserID, active.ID)
+	result, err := svc.RevokeOwnSubscription(context.Background(), active.UserID, active.ID)
 	require.NoError(t, err)
 	require.Equal(t, active.ID, result.RevokedSubscriptionID)
 	require.NotNil(t, result.ReplacementSubscriptionID)
@@ -1759,11 +1764,11 @@ func TestRevokeOwnExhaustedSubscriptionAdvancesQueuedPack(t *testing.T) {
 	require.Equal(t, advanced.ExpiresAt, advancedLater.StartsAt)
 }
 
-// TestRevokeOwnExhaustedSubscriptionRechecksResetQuota supplies exhausted
+// TestRevokeOwnSubscriptionRechecksResetQuota supplies exhausted
 // monthly use with an eligible stale anchor and long remaining lifetime.
 // Stored fixture reset must clear usage, and self-revoke must reread that
 // available quota and keep the target.
-func TestRevokeOwnExhaustedSubscriptionRechecksResetQuota(t *testing.T) {
+func TestRevokeOwnSubscriptionRechecksResetQuota(t *testing.T) {
 	repo := &resettingRevokeSubscriptionRepoStub{
 		revokeSubscriptionRepoStub: &revokeSubscriptionRepoStub{SubscriptionRepository: billingtestkit.NewSubscriptionRepository()},
 	}
@@ -1776,8 +1781,8 @@ func TestRevokeOwnExhaustedSubscriptionRechecksResetQuota(t *testing.T) {
 	repo.Seed(sub)
 	svc := newSubscriptionServiceForTest(repo)
 
-	_, err := svc.RevokeOwnExhaustedSubscription(context.Background(), sub.UserID, sub.ID)
-	require.ErrorIs(t, err, billing.ErrSubscriptionQuotaAvailable)
+	_, err := svc.RevokeOwnSubscription(context.Background(), sub.UserID, sub.ID)
+	require.ErrorIs(t, err, billing.ErrSelfRevokeThreshold)
 	require.Contains(t, repo.ByID, sub.ID)
 	require.Zero(t, repo.ByID[sub.ID].MonthlyUsageUSD)
 }

@@ -11,6 +11,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/timezone"
 )
 
+// subscription_external_test.go checks quota reset timing and self-revocation eligibility.
+
 // TestUserSubscriptionNeedsDailyReset_DailyCardKeepsOneTimeQuota gives a
 // one-day lifetime with an established daily anchor and usage. Crossing the
 // next midnight must keep reset eligibility false for that one-time allowance.
@@ -309,12 +311,9 @@ func TestUserSubscriptionWindowActivation_MixedWeeklyMonthlyTailActivatesOnlyWee
 	require.False(t, activation.Monthly, "月额度没有更高层保护，不应在尾段激活")
 }
 
-// TestUserSubscriptionHighestQuotaExhaustedUsesHighestConfiguredWindow
-// combines outer/lower quota exhaustion, absent limits and positive infinity.
-// It checks monthly-then-weekly-then-daily precedence, with available outer
-// quotas, all-absent limits and the supplied infinite limit denying the
-// predicate.
-func TestUserSubscriptionHighestQuotaExhaustedUsesHighestConfiguredWindow(t *testing.T) {
+// TestUserSubscriptionSelfRevokeThreshold covers window precedence and
+// decimal boundaries at the precision stored by PostgreSQL.
+func TestUserSubscriptionSelfRevokeThreshold(t *testing.T) {
 	tests := []struct {
 		name string // named quota scenario label
 		// monthly, weekly, daily and monthlyUse, weeklyUse, dailyUse are copied into
@@ -328,13 +327,18 @@ func TestUserSubscriptionHighestQuotaExhaustedUsesHighestConfiguredWindow(t *tes
 		dailyUse   float64  // USD
 		want       bool     // expected quota eligibility result
 	}{
-		{name: "monthly exhausted", monthly: quotaPointer(100), monthlyUse: 100, weekly: quotaPointer(10), weeklyUse: 10, daily: quotaPointer(1), dailyUse: 1, want: true},
-		{name: "monthly available blocks lower exhausted windows", monthly: quotaPointer(100), monthlyUse: 99, weekly: quotaPointer(10), weeklyUse: 10, daily: quotaPointer(1), dailyUse: 1, want: false},
-		{name: "weekly exhausted when monthly absent", weekly: quotaPointer(10), weeklyUse: 10, daily: quotaPointer(1), dailyUse: 1, want: true},
-		{name: "weekly available blocks daily exhausted", weekly: quotaPointer(10), weeklyUse: 9, daily: quotaPointer(1), dailyUse: 1, want: false},
-		{name: "daily exhausted when it is the only limit", daily: quotaPointer(1), dailyUse: 1, want: true},
-		{name: "unlimited has no revocable quota", daily: nil, want: false},
-		{name: "non-finite quota is not revocable", monthly: quotaPointer(math.Inf(1)), monthlyUse: math.Inf(1), want: false},
+		{name: "monthly exhausted", monthly: quotaPointer(100), monthlyUse: 100, want: true},
+		{name: "monthly below threshold blocks lower exhausted windows", monthly: quotaPointer(100), monthlyUse: 89.99, weekly: quotaPointer(10), weeklyUse: 10, daily: quotaPointer(1), dailyUse: 1},
+		{name: "monthly exactly 90 percent", monthly: quotaPointer(100), monthlyUse: 90, weekly: quotaPointer(10), weeklyUse: 10},
+		{name: "decimal exactly 90 percent", monthly: quotaPointer(3.3), monthlyUse: 2.97},
+		{name: "decimal just above 90 percent", monthly: quotaPointer(3.3), monthlyUse: 2.9700000001, want: true},
+		{name: "weekly above threshold when month unlimited", monthly: quotaPointer(0), weekly: quotaPointer(10), weeklyUse: 9.1, want: true},
+		{name: "weekly at threshold blocks daily exhausted", weekly: quotaPointer(10), weeklyUse: 9, daily: quotaPointer(1), dailyUse: 1},
+		{name: "daily only with a small remainder", daily: quotaPointer(1), dailyUse: 0.99, want: true},
+		{name: "unlimited has no revocable quota"},
+		{name: "non-finite quota", monthly: quotaPointer(math.Inf(1)), monthlyUse: math.Inf(1)},
+		{name: "non-finite usage", monthly: quotaPointer(10), monthlyUse: math.Inf(1), daily: quotaPointer(1), dailyUse: 1},
+		{name: "invalid usage", weekly: quotaPointer(1), weeklyUse: math.NaN()},
 	}
 
 	for _, tt := range tests {
@@ -343,7 +347,7 @@ func TestUserSubscriptionHighestQuotaExhaustedUsesHighestConfiguredWindow(t *tes
 			sub.MonthlyLimitUSD, sub.MonthlyUsageUSD = tt.monthly, tt.monthlyUse
 			sub.WeeklyLimitUSD, sub.WeeklyUsageUSD = tt.weekly, tt.weeklyUse
 			sub.DailyLimitUSD, sub.DailyUsageUSD = tt.daily, tt.dailyUse
-			require.Equal(t, tt.want, sub.HighestQuotaExhausted())
+			require.Equal(t, tt.want, sub.MeetsSelfRevokeThreshold())
 		})
 	}
 }

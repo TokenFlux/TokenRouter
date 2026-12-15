@@ -30,6 +30,11 @@ export interface UserSubscription {
   plan?: SubscriptionPlan // Expanded purchased subscription plan.
 }
 
+// SubscriptionListItem includes the owner's current revocation eligibility.
+export interface SubscriptionListItem extends UserSubscription {
+  can_self_revoke: boolean // Rechecked by the server when the owner confirms.
+}
+
 // AssignSubscriptionRequest selects the account and plan for an administrator
 // subscription grant.
 export interface AssignSubscriptionRequest {

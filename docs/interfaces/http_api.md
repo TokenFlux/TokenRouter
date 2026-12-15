@@ -250,11 +250,11 @@ RequestLogger
 <a id="subscription_self_revoke_api"></a>
 ### 订阅自助撤销
 
-`POST /api/v1/subscriptions/:id/revoke` 需要用户 JWT，提供带额度条件的自助撤销：
+`GET /api/v1/subscriptions` 在每条记录中返回布尔字段 `can_self_revoke`，按当前状态和重置后的周期用量计算。用户端据此展示撤销入口。提交 `POST /api/v1/subscriptions/:id/revoke` 需要用户 JWT，服务端重新校验资格。
 
-- 准入与事务：仅接受当前用户本人、处于 `active` 且最高层有限额度已用完的订阅。成功时在事务内撤销当前记录，让同套餐下一份 pending 订阅提前生效，并自动改绑指向原订阅的 Key。
+- 准入与事务：仅接受本人处于 `active` 且最长有限额度周期用量超过 90% 的订阅。周期选择、接续和 Key 改绑见[用户自助撤销](../domains/payments_and_entitlements.md#subscription_self_revoke)。
 - 响应结构：`data` 为 `{ revoked_subscription_id, replacement_subscription_id, rebound_api_key_count }`；无接续订阅时 `replacement_subscription_id` 为 `null`，改绑数为 `0`。
-- 错误与边界：订阅不存在或不属于当前用户返回 `SUBSCRIPTION_NOT_FOUND`；非 `active` 返回 `409 SUBSCRIPTION_NOT_ACTIVE`；最高层额度仍有余或不限额返回 `409 SUBSCRIPTION_QUOTA_NOT_EXHAUSTED`。撤销不退款，用户端无恢复接口。
+- 错误与边界：订阅不存在或不属于当前用户返回 `SUBSCRIPTION_NOT_FOUND`，非 `active` 返回 `409 SUBSCRIPTION_NOT_ACTIVE`，用量未超过门槛或不限额返回 `409 SUBSCRIPTION_QUOTA_NOT_EXHAUSTED`。撤销不退款，用户端无恢复接口。
 
 <a id="usage_export_tasks_api"></a>
 ### 使用记录后台导出与统计筛选

@@ -1,17 +1,14 @@
 import type { UserSubscription } from '@/api/subscriptions.types'
 
 /**
- * subscriptionQuota.ts derives subscription expiry labels and exhaustion state from
- * supplied dates and quota windows. Duration helpers use elapsed milliseconds with
+ * subscriptionQuota.ts formats quota usage and derives expiry labels and one-time
+ * daily quota status from subscription dates. Duration helpers use elapsed milliseconds with
  * separate rounding rules: detailed parts discard incomplete minutes, while compact
  * expiry labels round remaining minutes or days upward. Invalid dates and elapsed
  * targets return null where no remaining duration exists.
  *
  * Calendar labels compare local calendar components represented as UTC midnights, so a
  * daylight-saving transition does not turn tomorrow into a fractional-day comparison.
- * Quota exhaustion selects the highest configured positive finite window in monthly,
- * weekly, daily order. Usage in a shorter window cannot override the selected longer
- * window's exhaustion result.
  */
 
 /**
@@ -19,6 +16,22 @@ import type { UserSubscription } from '@/api/subscriptions.types'
  * remaining-time calculations, distinct from local calendar-day comparison.
  */
 const ONE_DAY_MS = 24 * 60 * 60 * 1000
+
+/**
+ * formatQuotaUsagePercent keeps a rounded label from implying an exact whole
+ * percent at a boundary such as 90% or 100%. Eligibility comes from the server.
+ */
+export function formatQuotaUsagePercent(used: number, limit: number | null): string {
+  if (!limit || limit <= 0) return ''
+  const percent = Math.min((used / limit) * 100, 100)
+  const displayPercent = Number(percent.toFixed(2))
+  // Allow for binary rounding in the division and multiplication.
+  const tolerance = 2 * Number.EPSILON * percent
+  if (Number.isInteger(displayPercent) && Math.abs(percent - displayPercent) > tolerance) {
+    return `${percent > displayPercent ? '>' : '<'}${displayPercent}%`
+  }
+  return `${displayPercent}%`
+}
 
 /**
  * ExpirationDateRelation identifies expiry relative to now and its local calendar date.
@@ -179,41 +192,4 @@ export function getRemainingExpiryDuration(
     hours: Math.floor(totalMinutes / 60),
     minutes: totalMinutes % 60,
   }
-}
-
-/**
- * highestQuotaExhausted checks usage against the highest configured positive finite
- * limit. Windows are considered in monthly, weekly, then daily order, and a missing or
- * nonpositive limit lets the next window participate.
- *
- * Once a window is selected, its usage alone decides exhaustion with an inclusive
- * comparison. This means an exhausted daily allocation does not report overall
- * exhaustion when a positive monthly limit remains available. If no window qualifies,
- * the function returns false; it does not independently validate the selected usage
- * amount.
- */
-export function highestQuotaExhausted(
-  subscription: Pick<
-    UserSubscription,
-    | 'monthly_limit_usd'
-    | 'monthly_usage_usd'
-    | 'weekly_limit_usd'
-    | 'weekly_usage_usd'
-    | 'daily_limit_usd'
-    | 'daily_usage_usd'
-  >,
-): boolean {
-  const windows = [
-    { limit: subscription.monthly_limit_usd, used: subscription.monthly_usage_usd },
-    { limit: subscription.weekly_limit_usd, used: subscription.weekly_usage_usd },
-    { limit: subscription.daily_limit_usd, used: subscription.daily_usage_usd },
-  ]
-  /**
-   * Select the longest configured positive finite quota window first because shorter
-   * exhausted windows can reset while that window remains available.
-   */
-  const highest = windows.find(
-    (window) => window.limit != null && Number.isFinite(window.limit) && window.limit > 0,
-  )
-  return highest != null && highest.limit != null && highest.used >= highest.limit
 }

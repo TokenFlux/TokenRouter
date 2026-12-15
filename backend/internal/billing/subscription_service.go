@@ -52,7 +52,7 @@ var (
 	ErrSubscriptionNotRevoked      = apperror.Conflict("SUBSCRIPTION_NOT_REVOKED", "subscription is not revoked")
 	ErrSubscriptionRestoreConflict = apperror.Conflict("SUBSCRIPTION_RESTORE_CONFLICT", "subscription already exists for this user and plan")
 	ErrSubscriptionNotActive       = apperror.Conflict("SUBSCRIPTION_NOT_ACTIVE", "subscription is not active")
-	ErrSubscriptionQuotaAvailable  = apperror.Conflict("SUBSCRIPTION_QUOTA_NOT_EXHAUSTED", "subscription still has available quota")
+	ErrSelfRevokeThreshold         = apperror.Conflict("SUBSCRIPTION_QUOTA_NOT_EXHAUSTED", "self-revocation requires more than 90% usage of the longest capped quota window")
 	ErrInvalidInput                = apperror.BadRequest("INVALID_INPUT", "at least one of resetDaily, resetWeekly, or resetMonthly must be true")
 	ErrDailyLimitExceeded          = apperror.TooManyRequests("DAILY_LIMIT_EXCEEDED", "daily usage limit exceeded")
 	ErrWeeklyLimitExceeded         = apperror.TooManyRequests("WEEKLY_LIMIT_EXCEEDED", "weekly usage limit exceeded")
@@ -718,29 +718,29 @@ func (s *SubscriptionService) revokeSubscriptionLocked(ctx context.Context, subs
 	})
 }
 
-// RevokeOwnExhaustedSubscription rejects nonpositive identities, then
-// delegates user-owned exhausted-grant revocation through selected transaction
+// RevokeOwnSubscription rejects nonpositive identities, then
+// delegates quota-based self-revocation through selected transaction
 // work. The inner method handles locks, maintenance, reread, deletion, chain
 // shift and optional Key rebind; an outer transaction retains commit/rollback
 // ownership.
-func (s *SubscriptionService) RevokeOwnExhaustedSubscription(ctx context.Context, userID, subscriptionID int64) (*SelfRevokeSubscriptionResult, error) {
+func (s *SubscriptionService) RevokeOwnSubscription(ctx context.Context, userID, subscriptionID int64) (*SelfRevokeSubscriptionResult, error) {
 	if userID <= 0 || subscriptionID <= 0 {
 		return nil, ErrSubscriptionNotFound
 	}
 	var result *SelfRevokeSubscriptionResult
 	err := s.transactions.Within(ctx, func(txCtx context.Context) error {
 		var e error
-		result, e = s.revokeOwnExhaustedSubscriptionInTx(txCtx, userID, subscriptionID)
+		result, e = s.revokeOwnSubscriptionInTx(txCtx, userID, subscriptionID)
 		return e
 	})
 	return result, err
 }
 
-// revokeOwnExhaustedSubscriptionInTx revokes a present owned grant after
+// revokeOwnSubscriptionInTx revokes a present owned grant after
 // checking current active status and its highest finite quota. It first reads
 // ownership/deletion, then obtains user/subscription locks and evaluates the
 // initial snapshot. Window activation and conditional reset run before a
-// stored reread rechecks ownership, status and exhausted quota.
+// stored reread rechecks ownership, status and the usage threshold.
 //
 // The supplied chain selects the earliest still-pending entry starting at or
 // after the target expiry as a replacement. Delete precedes shifting later
@@ -749,7 +749,7 @@ func (s *SubscriptionService) RevokeOwnExhaustedSubscription(ctx context.Context
 // recover preceding writes. Locks are delegated, returned IDs describe the
 // callback result, and joined callers publish cache effects after their own
 // successful commit.
-func (s *SubscriptionService) revokeOwnExhaustedSubscriptionInTx(ctx context.Context, userID, subscriptionID int64) (*SelfRevokeSubscriptionResult, error) {
+func (s *SubscriptionService) revokeOwnSubscriptionInTx(ctx context.Context, userID, subscriptionID int64) (*SelfRevokeSubscriptionResult, error) {
 	sub, err := s.userSubRepo.GetByIDIncludeDeleted(ctx, subscriptionID)
 	if err != nil || sub == nil || sub.UserID != userID {
 		return nil, ErrSubscriptionNotFound
@@ -783,8 +783,8 @@ func (s *SubscriptionService) revokeOwnExhaustedSubscriptionInTx(ctx context.Con
 	if sub.EffectiveStatus(now) != SubscriptionStatusActive {
 		return nil, ErrSubscriptionNotActive
 	}
-	if !sub.HighestQuotaExhausted() {
-		return nil, ErrSubscriptionQuotaAvailable
+	if !sub.MeetsSelfRevokeThreshold() {
+		return nil, ErrSelfRevokeThreshold
 	}
 
 	chain, err := s.userSubRepo.ListByUserIDAndPlanID(ctx, sub.UserID, sub.PlanID)

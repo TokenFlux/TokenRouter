@@ -20,6 +20,7 @@ import (
 	identitypostgres "github.com/TokenFlux/TokenRouter/internal/identity/postgres"
 )
 
+// entitlement_transactions_integration_test.go verifies grant changes and rollback in PostgreSQL.
 // Entitlement grants are checked inside caller-owned PostgreSQL transactions,
 // including users and plans whose creation remains uncommitted. Context-bound
 // services and explicitly transaction-bound adapters read those fixture rows
@@ -130,6 +131,58 @@ func TestValidityChangeParticipatesInOuterTransaction(t *testing.T) {
 	outside, err = client.UserSubscription.Get(ctx, sub.ID)
 	require.NoError(t, err)
 	require.True(t, outside.ExpiresAt.Equal(expires))
+}
+
+// TestSelfRevokeDecimalBoundaryAndRebind checks the stored ten-place usage
+// against a fractional limit and follows the bound key across the transition.
+func TestSelfRevokeDecimalBoundaryAndRebind(t *testing.T) {
+	ctx := t.Context()
+	client := committedEntitlementClient(t)
+	user, err := client.User.Create().SetEmail("self-revoke@example.com").SetPasswordHash("hash").Save(ctx)
+	require.NoError(t, err)
+	plan, err := client.SubscriptionPlan.Create().SetName("monthly").SetPrice(10).SetValidityDays(30).Save(ctx)
+	require.NoError(t, err)
+	now := time.Now().UTC().Truncate(time.Second)
+	expires := now.Add(29 * 24 * time.Hour)
+	active, err := client.UserSubscription.Create().
+		SetUserID(user.ID).SetPlanID(plan.ID).SetAssignedAt(now).
+		SetStartsAt(now.Add(-time.Hour)).SetExpiresAt(expires).SetStatus(billing.SubscriptionStatusActive).
+		SetMonthlyWindowStart(now).SetMonthlyLimitUsd(3.3).SetMonthlyUsageUsd(2.97).Save(ctx)
+	require.NoError(t, err)
+	next, err := client.UserSubscription.Create().
+		SetUserID(user.ID).SetPlanID(plan.ID).SetAssignedAt(now).
+		SetStartsAt(expires).SetExpiresAt(expires.Add(30 * 24 * time.Hour)).
+		SetMonthlyLimitUsd(3.3).SetStatus(billing.SubscriptionStatusPending).Save(ctx)
+	require.NoError(t, err)
+	key, err := client.APIKey.Create().SetUserID(user.ID).SetName("self-revoke").SetKey("test-self-revoke").
+		SetBillingMode(billing.APIKeyBillingModeSubscription).SetPreferredSubscriptionID(active.ID).Save(ctx)
+	require.NoError(t, err)
+	repo := billingpostgres.NewUserSubscriptionRepository(client)
+	svc := billing.NewSubscriptionService(subscriptionContractEmptyGroups{}, repo, billingpostgres.NewSubscriptionMutations(client))
+
+	_, err = svc.RevokeOwnSubscription(ctx, user.ID, active.ID)
+	require.ErrorIs(t, err, billing.ErrSelfRevokeThreshold)
+	queued, err := repo.GetByID(ctx, next.ID)
+	require.NoError(t, err)
+	require.True(t, queued.StartsAt.Equal(expires))
+
+	// One unit of stored usage above 90% permits the same operation.
+	err = client.UserSubscription.UpdateOneID(active.ID).SetMonthlyUsageUsd(2.9700000001).Exec(ctx)
+	require.NoError(t, err)
+	result, err := svc.RevokeOwnSubscription(ctx, user.ID, active.ID)
+	require.NoError(t, err)
+	require.Equal(t, &next.ID, result.ReplacementSubscriptionID)
+	require.Equal(t, 1, result.ReboundAPIKeyCount)
+	rebound, err := client.APIKey.Get(ctx, key.ID)
+	require.NoError(t, err)
+	require.Equal(t, &next.ID, rebound.PreferredSubscriptionID)
+	successor, err := repo.GetByID(ctx, next.ID)
+	require.NoError(t, err)
+	require.Equal(t, billing.SubscriptionStatusActive, successor.EffectiveStatus(time.Now()))
+	revoked, err := repo.GetByIDIncludeDeleted(ctx, active.ID)
+	require.NoError(t, err)
+	require.NotNil(t, revoked.DeletedAt)
+	require.Equal(t, 2.9700000001, revoked.MonthlyUsageUSD)
 }
 
 // CreateUsage inserts a redemption usage row through the embedded repository,
