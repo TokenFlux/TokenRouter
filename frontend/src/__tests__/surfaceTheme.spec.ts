@@ -312,6 +312,15 @@ describe('surface theme', () => {
     expect(menuItemTokens).not.toContain('rounded-control')
   })
 
+  // A trailing checkmark changes the width of a flexible label. Native button
+  // centering would shift the label on selection and center each wrapped line.
+  it.each(['.dropdown-item', '.dropdown-item-sm', '.menu-item'])(
+    'keeps %s labels left-aligned with or without a trailing checkmark',
+    (selector) => {
+      expect(cssRules(parsedStyle, selector).flatMap(applyTokens)).toContain('text-left')
+    },
+  )
+
   // Semantic ink utilities must resolve through root RGB channel variables and
   // define each dual-theme tier once so content, chrome, helper, and muted copy align.
   it.each(INK_TIERS)(

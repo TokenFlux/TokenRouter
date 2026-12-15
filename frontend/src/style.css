@@ -1099,11 +1099,12 @@
 
   /*
    * Regular and compact menu items share concentric rounded-compact inset geometry,
-   * neutral ink, and hover fill; vertical padding selects density inside the menu.
+   * neutral ink, and hover fill. Override button centering so a trailing checkmark
+   * can resize the label without moving its leading edge.
    */
   .dropdown-item,
   .dropdown-item-sm {
-    @apply flex w-full items-center gap-2 rounded-compact px-2.5 text-sm;
+    @apply flex w-full items-center gap-2 rounded-compact px-2.5 text-left text-sm;
     @apply text-ink-ui;
     @apply hover:bg-surface-hover;
     @apply cursor-pointer transition-colors;

@@ -120,7 +120,7 @@
 ### 通用菜单、提示与画布浮层
 
 - 下拉容器几何：紧凑菜单统一用 `rounded-control`（8px）配 `p-1.5`，选项行用 `rounded-compact`（6px）。`.dropdown` 默认 `absolute`（固定定位补 `fixed`，多组补 `p-0`）；行内菜单 `.action-menu` 默认 `fixed`，宽度在调用处指定。
-- 菜单项样式：常规项用 `.dropdown-item` / `.dropdown-item-sm`，多分组浮层用 `.dropdown p-0` + `.menu-section` + `.menu-item`（危险操作 `.menu-item-danger`）。
+- 菜单项样式：常规项用 `.dropdown-item` / `.dropdown-item-sm`，多分组浮层用 `.dropdown p-0` + `.menu-section` + `.menu-item`（危险操作 `.menu-item-danger`）。菜单文字统一左对齐，尾部对勾显隐时保持文字起点不变。
 - 单选下拉态：`Select`、`FilterOptions`、`LocaleSwitcher` 等单选菜单常态无底色，选中项用 `font-medium text-primary-700 dark:text-primary-500` 配尾部对勾，悬停统一 `hover:bg-surface-hover`。
 - 顶栏导航按钮：`.header-nav-link` 在 `md` 起显文字（`font-medium` + `text-ink-ui` 浅 `#2D4F68`/深 `#DEE0E2`，激活变品牌色无底色），`md` 以下为 36px 图标；侧栏开关 `lg` 以下为 36px 方块，纯图标用 `.header-status-icon-button`。
 - 信息提示浮层：深底提示（`HelpTooltip`、表格悬停明细等）统一用 `.tooltip-panel`（浅色 `gray-900` 白字；深色 `dark-900` 底、`dark-100` 字、`dark-600` 描边），内部分隔线用 `dark-600`。
