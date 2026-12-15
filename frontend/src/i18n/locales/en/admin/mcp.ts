@@ -134,6 +134,7 @@ export default {
     active: 'Active',
     expired: 'Expired',
     revoked: 'Revoked',
+    showRevoked: 'Show revoked',
     revoke: 'Revoke',
     revokeMessage: 'Revoke “{name}”? This token and its protected file links will stop working.',
     empty: 'No MCP access tokens',

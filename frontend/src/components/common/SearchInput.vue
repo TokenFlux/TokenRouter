@@ -7,6 +7,7 @@
       :value="modelValue"
       type="text"
       class="input input-has-icon"
+      :aria-label="ariaLabel"
       :placeholder="placeholder"
       @input="handleInput"
     />
@@ -27,6 +28,7 @@ import Icon from '@/components/icons/Icon.vue'
 const props = withDefaults(
   defineProps<{
     modelValue: string // Parent-owned current field value.
+    ariaLabel?: string // Accessible name for the input inside the icon wrapper.
     placeholder?: string // Empty field placeholder text.
     debounceMs?: number // Search notification delay milliseconds.
   }>(),

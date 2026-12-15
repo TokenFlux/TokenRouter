@@ -36,6 +36,7 @@
 
 | 领域 | 页面私有归属 | 共享组件或工具归属 |
 | --- | --- | --- |
+| 凭据列表 | API 密钥页和 MCP 管理页各自维护筛选条件、接入范围和创建流程 | `components/keys/CredentialListToolbar.vue` 统一搜索、筛选和操作区。搜索内容即时写回，服务端查询使用防抖后的搜索事件 |
 | 范围切换 | 各列表页按需接入 | `components/common/ScopeSelector.vue`（桌面显示图标+当前范围，窄屏带无障碍名称的图标按钮）；`components/team/ScopeDropdown.vue` 维护个人/团队密钥 URL 状态，MCP 管理页复用同控件切换手工令牌与已授权应用 |
 | 导航与模型索引 | 侧栏仅负责渲染 | `components/layout/navigationItems.ts` 唯一定义角色入口、功能开关、自定义菜单和插件菜单，`components/layout/search/` 负责搜索排序；模型广场和全局搜索共用 `utils/marketplaceCatalog.ts` 的分组排序、品牌来源与按模型去重索引（见[全局搜索](frontend_ui_conventions.md#global_search)） |
 | 系统设置 | `views/admin/SettingsView.vue` 为入口，`views/admin/settings/` 持领域面板、控制器、草稿、校验与保存编排 | 根页 setup 建领域控制器，bulk 分区共享 `form`；联网搜索持独立草稿按序保存；管理员 API Key 与支付提供商走即时接口；面板隐藏与卸载遵循[设置表单](frontend_ui_conventions.md#settings_form) |

@@ -126,7 +126,11 @@ function page() {
         },
         BaseDialog: false,
         Teleport: true,
-        MotionTransition: { props: ['name'], template: '<slot />' },
+        MotionTransition: {
+          props: ['name', 'persisted'],
+          emits: ['afterLeave'],
+          template: '<slot />',
+        },
         ConfirmDialog: true,
         TotpStepUpDialog: { name: 'TotpStepUpDialog', props: ['controller'], template: '<div />' },
         McpAuthorizeDialog: {
@@ -138,7 +142,6 @@ function page() {
         Icon: true,
         DateTimePicker: true,
         Select: true,
-        Toggle: true,
         EndpointPopover: true,
       },
     },
@@ -218,7 +221,7 @@ describe('MCP token management', () => {
     await clickText(wrapper, 'common.cancel')
     await flushPromises()
     expect(routerReplace).toHaveBeenCalledWith({ query: { retained: 'yes' } })
-    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    expect(wrapper.find('[role="dialog"][aria-modal="true"]').exists()).toBe(false)
     expect(api.approveConfirmation).not.toHaveBeenCalled()
     wrapper.unmount()
   })
@@ -230,7 +233,7 @@ describe('MCP token management', () => {
     api.getConfirmation.mockRejectedValueOnce(new Error('Confirmation unavailable'))
     const wrapper = page()
     await flushPromises()
-    const modal = wrapper.get('[role="dialog"]')
+    const modal = wrapper.get('[role="dialog"][aria-modal="true"]')
     expect(modal.get('[role="alert"]').text()).toBe('Confirmation unavailable')
     expect(modal.text()).not.toContain('admin.mcp.approve')
     expect(wrapper.get('[data-test="page-actions"]').text()).not.toContain(
@@ -274,14 +277,14 @@ describe('MCP token management', () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     await flushPromises()
     expect(routerReplace).not.toHaveBeenCalled()
-    expect(wrapper.get('[role="dialog"]').text()).toContain('common.processing')
+    expect(wrapper.get('[role="dialog"][aria-modal="true"]').text()).toContain('common.processing')
     api.approveConfirmation.mockResolvedValue(undefined)
     api.getConfirmation.mockResolvedValue({ ...review, state: 'approved' })
     controller.onVerified()
     await flushPromises()
     expect(api.approveConfirmation).toHaveBeenCalledTimes(2)
     expect(api.approveConfirmation).toHaveBeenLastCalledWith('approve-review')
-    const modal = wrapper.get('[role="dialog"]')
+    const modal = wrapper.get('[role="dialog"][aria-modal="true"]')
     expect(modal.text()).toContain('admin.mcp.approved')
     expect(modal.findAll('button').some((button) => button.text() === 'admin.mcp.approve')).toBe(
       false,
@@ -304,7 +307,7 @@ describe('MCP token management', () => {
       })
       const wrapper = page()
       await flushPromises()
-      const modal = wrapper.get('[role="dialog"]')
+      const modal = wrapper.get('[role="dialog"][aria-modal="true"]')
       expect(modal.get('[role="status"]').text()).toBe(`admin.mcp.${state}`)
       expect(modal.findAll('button').some((button) => button.text() === 'admin.mcp.approve')).toBe(
         false,
@@ -667,6 +670,107 @@ describe('MCP token management', () => {
     },
   )
 
+  // The MCP configuration action occupies the same toolbar position as API key
+  // column settings. Application grants are created by the connecting client.
+  it('groups refresh, connection, scope and creation in API key order', async () => {
+    const wrapper = page()
+    await flushPromises()
+    const refresh = wrapper.get('button[title="common.refresh"]').element
+    const connection = wrapper.get('button[title="admin.mcp.connection"]').element
+    const scope = wrapper.get('[data-test="scope-dropdown-trigger"]')
+    expect(refresh.nextElementSibling).toBe(connection)
+    expect(connection.nextElementSibling?.contains(scope.element)).toBe(true)
+    expect(scope.element.parentElement?.nextElementSibling?.textContent).toContain(
+      'admin.mcp.create',
+    )
+    await scope.trigger('click')
+    await wrapper.get('[data-test="scope-option-applications"]').trigger('click')
+    expect(wrapper.text()).not.toContain('admin.mcp.create')
+    wrapper.unmount()
+  })
+
+  // Permanent revocation moves a row out of the default list. History keeps its audit
+  // link, while disabled and expired rows remain available for editing without opting in.
+  it.each(['manual', 'oauth'])('shows revoked %s rows only on request', async (source) => {
+    const oauth = source === 'oauth'
+    const list = oauth ? api.listOAuthGrants : api.listTokens
+    const revoke = oauth ? api.revokeOAuthGrant : api.revokeToken
+    const row = rowFixture(1, oauth ? 'oauth' : '')
+    const remaining = [
+      { ...rowFixture(2, row.source), enabled: false },
+      { ...rowFixture(3, row.source), expires_at: '2020-01-01T00:00:00Z' },
+    ]
+    list
+      .mockResolvedValueOnce([row, ...remaining])
+      .mockResolvedValue([
+        { ...row, enabled: false, revoked_at: '2026-10-24T00:00:00Z' },
+        ...remaining,
+      ])
+    const wrapper = page()
+    await flushPromises()
+    if (oauth) {
+      await wrapper.get('[data-test="scope-dropdown-trigger"]').trigger('click')
+      await wrapper.get('[data-test="scope-option-applications"]').trigger('click')
+    }
+    await clickText(wrapper, 'common.more')
+    await clickText(wrapper, 'admin.mcp.revoke')
+    wrapper.getComponent({ name: 'ConfirmDialog' }).vm.$emit('confirm')
+    await flushPromises()
+    expect(revoke).toHaveBeenCalledWith(row.id)
+    expect(wrapper.text()).not.toContain(row.name)
+    expect(wrapper.text()).toContain('Assistant 2')
+    expect(wrapper.text()).toContain('Assistant 3')
+
+    await wrapper.get('input[aria-label]').setValue(row.name)
+    expect(wrapper.text()).not.toContain(row.name)
+    const filter = wrapper.get('button[aria-label="common.filter"]')
+    await filter.trigger('click')
+    const history = wrapper.get('[role="switch"][aria-label="admin.mcp.showRevoked"]')
+    expect(history.attributes('aria-checked')).toBe('false')
+    await history.trigger('click')
+    expect(history.attributes('aria-checked')).toBe('true')
+    expect(filter.text()).toBe('1')
+    await filter.trigger('click')
+    expect(wrapper.text()).toContain(row.name)
+    expect(wrapper.text()).toContain('admin.mcp.revoked')
+    expect(wrapper.text()).not.toContain('Assistant 2')
+    expect(wrapper.text()).not.toContain('admin.mcp.oauth.reconnect')
+    expect(wrapper.text()).not.toContain('common.edit')
+    expect(wrapper.find('button[aria-label="keys.copyToClipboard"]').exists()).toBe(false)
+    await clickText(wrapper, 'common.more')
+    expect(wrapper.getComponent({ name: 'RouterLink' }).props('to').query.q).toBe(row.prefix)
+    expect(wrapper.find('button[role="menuitem"]').exists()).toBe(false)
+    await filter.trigger('click')
+    await wrapper.get('[data-testid="filter-reset"]').trigger('click')
+    expect(filter.text()).toBe('')
+    expect(wrapper.text()).not.toContain(row.name)
+    expect(wrapper.find('[role="menu"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  // A failed readback must not restore a revoked application's actions or remove
+  // a manual token that happens to use the same numeric identifier.
+  it('removes a revoked application even when refreshing the list fails', async () => {
+    api.listTokens.mockResolvedValue([{ ...rowFixture(1), name: 'Manual token' }])
+    api.listOAuthGrants
+      .mockResolvedValueOnce([rowFixture(1, 'oauth')])
+      .mockRejectedValueOnce(new Error('Refresh failed'))
+    const wrapper = page()
+    await flushPromises()
+    await wrapper.get('[data-test="scope-dropdown-trigger"]').trigger('click')
+    await wrapper.get('[data-test="scope-option-applications"]').trigger('click')
+    await clickText(wrapper, 'common.more')
+    await clickText(wrapper, 'admin.mcp.revoke')
+    wrapper.getComponent({ name: 'ConfirmDialog' }).vm.$emit('confirm')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Refresh failed')
+    expect(wrapper.text()).not.toContain('Assistant 1')
+    await wrapper.get('[data-test="scope-dropdown-trigger"]').trigger('click')
+    await wrapper.get('[data-test="scope-option-tokens"]').trigger('click')
+    expect(wrapper.text()).toContain('Manual token')
+    wrapper.unmount()
+  })
+
   // The table displays a prefix while the copy endpoint returns its complete credential.
   // Copying must use the fetched value and keep reusable secrets out of rendered rows.
   it('copies the full credential on demand and keeps row metadata masked', async () => {
@@ -875,9 +979,9 @@ it('edits an application through its independent authorization endpoint', async 
   await wrapper.get('[data-test="scope-dropdown-trigger"]').trigger('click')
   await wrapper.get('[data-test="scope-option-applications"]').trigger('click')
   await clickText(wrapper, 'common.edit')
-  const redact = wrapper.getComponent('[aria-label="admin.mcp.redactToolResults"]')
-  expect(redact.attributes('modelvalue')).toBe('true')
-  redact.vm.$emit('update:modelValue', false)
+  const redact = wrapper.get('[role="switch"][aria-label="admin.mcp.redactToolResults"]')
+  expect(redact.attributes('aria-checked')).toBe('true')
+  await redact.trigger('click')
   await wrapper.get('input[required]').setValue('My application')
   await wrapper.get('form').trigger('submit')
   await flushPromises()

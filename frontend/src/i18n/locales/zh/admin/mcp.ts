@@ -126,6 +126,7 @@ export default {
     active: '已启用',
     expired: '已过期',
     revoked: '已撤销',
+    showRevoked: '显示已撤销',
     revoke: '撤销',
     revokeMessage: '撤销“{name}”吗？此令牌及其受保护的文件链接将停止工作。',
     empty: '还没有 MCP 访问令牌',

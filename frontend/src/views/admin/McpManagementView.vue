@@ -25,59 +25,47 @@
       </template>
       <template #filters>
         <div class="flex flex-col gap-2">
-          <div class="flex flex-col gap-2 lg:flex-row lg:items-start lg:justify-between">
-            <div class="input-icon-wrap min-w-0 w-full sm:w-72">
-              <Icon name="search" size="md" class="input-icon text-gray-400" />
-              <input
-                v-model="search"
-                class="input input-has-icon"
-                :placeholder="
-                  t(activeTab === 'applications' ? 'admin.mcp.oauth.search' : 'admin.mcp.search')
-                "
-                :aria-label="
-                  t(activeTab === 'applications' ? 'admin.mcp.oauth.search' : 'admin.mcp.search')
-                "
-              />
-            </div>
-            <div class="flex shrink-0 justify-end gap-2">
+          <CredentialListToolbar
+            v-model="search"
+            :placeholder="
+              t(activeTab === 'applications' ? 'admin.mcp.oauth.search' : 'admin.mcp.search')
+            "
+            :active-filter-count="showRevoked ? 1 : 0"
+            :loading="loading"
+            :create-label="activeTab === 'tokens' ? t('admin.mcp.create') : undefined"
+            :create-disabled="loading || !operations.length"
+            @reset="showRevoked = false"
+            @refresh="load"
+            @create="openEditor()"
+          >
+            <template #filters>
+              <label
+                class="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-compact px-2.5 text-sm font-medium text-ink-ui hover:bg-surface-hover"
+              >
+                <Icon name="history" size="sm" />
+                <span class="flex-1">{{ t('admin.mcp.showRevoked') }}</span>
+                <Toggle v-model="showRevoked" size="sm" :aria-label="t('admin.mcp.showRevoked')" />
+              </label>
+            </template>
+            <template #actions>
               <button
-                class="btn btn-secondary btn-icon"
-                type="button"
-                :disabled="loading"
-                :title="t('admin.mcp.refresh')"
-                :aria-label="t('admin.mcp.refresh')"
-                @click="load"
-                ><Icon name="refresh" size="sm" :class="loading ? 'animate-spin' : ''"
-              /></button>
-              <button
-                class="btn btn-secondary btn-icon whitespace-nowrap sm:w-auto sm:px-3 sm:py-1.5"
+                class="btn btn-secondary shrink-0 btn-icon"
                 type="button"
                 :title="t('admin.mcp.connection')"
                 :aria-label="t('admin.mcp.connection')"
                 @click="connectionOpen = true"
               >
-                <Icon name="link" size="sm" /><span class="hidden sm:inline">{{
-                  t('admin.mcp.connection')
-                }}</span>
+                <Icon name="link" size="sm" />
               </button>
               <ScopeSelector
                 v-model="activeTab"
                 :options="sourceOptions"
                 :label="t('admin.mcp.oauth.switchSource')"
               />
-              <button
-                v-if="activeTab === 'tokens'"
-                class="btn btn-primary"
-                type="button"
-                :disabled="loading || !operations.length"
-                @click="openEditor()"
-              >
-                <Icon name="plus" size="sm" class="mr-2" />{{ t('admin.mcp.create') }}
-              </button>
-            </div>
-          </div>
+            </template>
+          </CredentialListToolbar>
           <EndpointPopover
-            class="-mb-2"
+            class="-mb-2 [overflow-wrap:anywhere]"
             api-base-url=""
             :custom-endpoints="[{ name: t('admin.mcp.endpoint'), endpoint, description: '' }]"
             :show-speed-test="false"
@@ -95,20 +83,20 @@
           row-key="id"
         >
           <template #cell-name="{ row }">
-            <div class="font-medium text-gray-900 dark:text-gray-100">{{ row.name }}</div>
+            <div class="font-medium text-gray-900 dark:text-white">{{ row.name }}</div>
           </template>
           <template #cell-prefix="{ value, row }">
             <div class="flex items-center gap-2">
               <span
                 v-if="row.source === 'oauth'"
-                class="max-w-64 break-all text-xs text-gray-500 dark:text-gray-400"
+                class="max-w-[50vw] whitespace-normal text-xs text-gray-500 [overflow-wrap:anywhere] sm:max-w-64 dark:text-gray-400"
                 >{{ row.client_id }}</span
               >
               <code v-else class="code text-xs">{{ value }}…</code>
               <button
                 v-if="!row.revoked_at && row.source !== 'oauth'"
                 type="button"
-                class="rounded-compact p-1 transition-colors"
+                class="rounded-control p-1 transition-colors enabled:hover:bg-surface-hover"
                 :class="
                   copiedTokenID === row.id
                     ? 'text-green-500'
@@ -159,13 +147,14 @@
               formatTime(value, t('admin.mcp.never'))
             }}</span></template
           >
-          <template #cell-connection_expires_at="{ value, row }"
-            ><span class="whitespace-nowrap tabular-nums">{{
+          <template #cell-connection_expires_at="{ value, row }">
+            <span v-if="row.revoked_at">—</span>
+            <span v-else class="whitespace-nowrap tabular-nums">{{
               value && row.resource === oauthStatus?.resource && Date.parse(value) > Date.now()
                 ? formatTime(value, '')
                 : t('admin.mcp.oauth.reconnect')
-            }}</span></template
-          >
+            }}</span>
+          </template>
           <template #cell-last_used_at="{ value }"
             ><span class="whitespace-nowrap tabular-nums">{{
               formatTime(value, t('admin.mcp.unused'))
@@ -177,7 +166,7 @@
                 v-if="!row.revoked_at"
                 type="button"
                 :disabled="busyTokens.has(tokenKey(row))"
-                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 dark:text-dark-300 transition-colors enabled:hover:bg-surface-hover enabled:hover:text-gray-900 dark:enabled:hover:text-white"
+                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors enabled:hover:bg-surface-hover enabled:hover:text-gray-900 dark:enabled:hover:text-white"
                 @click="openEditor(row)"
                 ><Icon name="edit" size="sm" /><span class="text-xs">{{
                   t('common.edit')
@@ -203,7 +192,7 @@
               </button>
               <button
                 type="button"
-                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 dark:text-dark-300 transition-colors enabled:hover:bg-surface-hover enabled:hover:text-gray-900 dark:enabled:hover:text-white"
+                class="flex flex-col items-center gap-0.5 rounded-control p-1.5 text-gray-500 transition-colors enabled:hover:bg-surface-hover enabled:hover:text-gray-900 dark:enabled:hover:text-white"
                 :class="{
                   'bg-surface-hover text-gray-900 dark:text-white':
                     !!actionToken && tokenKey(actionToken) === tokenKey(row),
@@ -605,6 +594,7 @@ import DateTimePicker from '@/components/common/DateTimePicker.vue'
 import McpPermissionPicker from './mcp/McpPermissionPicker.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import Icon from '@/components/icons/Icon.vue'
+import CredentialListToolbar from '@/components/keys/CredentialListToolbar.vue'
 import EndpointPopover from '@/components/keys/EndpointPopover.vue'
 import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue'
 import { useStepUp, isStepUpCancelled, StepUpCancelledError } from '@/composables/useStepUp'
@@ -685,6 +675,7 @@ const confirmationOpen = computed(
 const loading = ref(false)
 const error = ref('')
 const search = ref('')
+const showRevoked = ref(false)
 const editorOpen = ref(false)
 const connectionOpen = ref(route.query.connection === '1')
 const editingID = ref<number | null>(null)
@@ -725,11 +716,16 @@ let sensitiveTail: Promise<void> = Promise.resolve()
 // retains the browser gateway address for manual tokens when no origin is configured.
 const endpoint = computed(() => oauthStatus.value?.resource || buildGatewayUrl('/mcp'))
 const fileID = computed(() => (typeof route.query.file_id === 'string' ? route.query.file_id : ''))
-const visibleTokens = computed(() =>
-  (activeTab.value === 'applications' ? applications.value : tokens.value).filter((token) =>
-    `${token.name} ${token.prefix}`.toLowerCase().includes(search.value.toLowerCase()),
-  ),
-)
+// Disabled and expired credentials remain editable. Only permanent revocations are history.
+const visibleTokens = computed(() => {
+  const rows = activeTab.value === 'applications' ? applications.value : tokens.value
+  const query = search.value.toLowerCase()
+  return rows.filter(
+    (token) =>
+      (showRevoked.value || !token.revoked_at) &&
+      `${token.name} ${token.prefix}`.toLowerCase().includes(query),
+  )
+})
 const columns = computed<Column[]>(() => [
   {
     key: 'name',
@@ -913,8 +909,8 @@ function handleMenuEscape(event: KeyboardEvent) {
   if (event.key === 'Escape') closeActionMenu()
 }
 
-// Switching lists dismisses row menus whose numeric identifiers may exist in both sources.
-watch(activeTab, closeActionMenu)
+// Dismiss the menu when its row can leave the visible list.
+watch([activeTab, showRevoked, search], closeActionMenu)
 
 // The Escape listener exists only while the teleported menu is visible and is removed again during disposal.
 watch(actionToken, (token) => {
@@ -1036,9 +1032,8 @@ async function toggleToken(token: MCPToken, enabled: boolean) {
   }
 }
 
-// revoke permanently disables the token selected in the confirmation dialog. Failure retains
-// that selection and displays the server error; success closes the dialog and refreshes the
-// owner's list.
+// revoke removes the obsolete row after a successful write so a failed refresh cannot
+// leave an actionable credential on screen. The next snapshot supplies its audit history.
 async function revoke() {
   const token = revoking.value
   if (!token || busyTokens.value.has(tokenKey(token))) return
@@ -1047,6 +1042,8 @@ async function revoke() {
     await runSensitive(() =>
       (token.source === 'oauth' ? api.revokeOAuthGrant : api.revokeToken)(token.id),
     )
+    const rows = token.source === 'oauth' ? applications : tokens
+    rows.value = rows.value.filter((row) => row.id !== token.id)
     revoking.value = null
     await load()
   } catch (err) {
