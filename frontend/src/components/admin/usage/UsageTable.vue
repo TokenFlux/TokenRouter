@@ -146,7 +146,7 @@
         <template #cell-endpoint="{ row }">
           <!-- Override DataTable's td whitespace-nowrap so long upstream paths wrap inside max-w instead of overlapping adjacent columns. -->
           <div class="flex max-w-[320px] items-center gap-1.5 whitespace-normal text-xs">
-            <div class="min-w-0 flex-1 space-y-1">
+            <div class="min-w-0 space-y-1">
               <div class="break-all text-gray-700 dark:text-gray-300">
                 <span class="font-medium text-gray-500 dark:text-gray-400"
                   >{{ t('usage.inbound') }}:</span
@@ -326,63 +326,65 @@
         </template>
 
         <template #cell-cost="{ row }">
-          <div class="text-sm">
-            <div class="flex items-center gap-1.5">
-              <span
-                v-if="row.system_usage?.cost_state === 'unknown'"
-                class="text-gray-500 dark:text-gray-400"
-              >
-                {{ t('usage.costUnknown') }}
-              </span>
-              <!-- System costs and customer charges share amount styling while retaining their recorded USD or configured balance unit. -->
-              <span
-                v-else
-                class="font-medium text-green-600 dark:text-green-400"
-                :title="row.system_usage ? t('usage.providerCost') : undefined"
-              >
-                {{
-                  row.system_usage
-                    ? formatDetailedUsdAmount(providerBilled(row))
-                    : formatDetailedBalance(row.actual_cost)
-                }}
-              </span>
-              <!-- L identifies applied long-context billing; the recorded multiplier determines its charge rather than a fixed doubling. -->
-              <span
-                v-if="row.long_context_billing_applied"
-                data-testid="long-context-billing-marker"
-                class="inline-flex items-center rounded-compact px-1 py-px text-xs font-semibold leading-tight bg-amber-100 text-amber-700 ring-1 ring-inset ring-amber-200 dark:bg-amber-500/20 dark:text-amber-300 dark:ring-amber-500/30"
-                >L</span
-              >
-              <!-- Cost details -->
-              <div
-                class="group relative"
-                @mouseenter="showTooltip($event, row)"
-                @mouseleave="hideTooltip"
-              >
-                <div
-                  class="flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-surface-subtle transition-colors group-hover:bg-surface-hover"
+          <div class="flex items-center gap-1.5">
+            <div class="space-y-0.5 text-sm">
+              <div class="flex items-center gap-1.5">
+                <span
+                  v-if="row.system_usage?.cost_state === 'unknown'"
+                  class="text-gray-500 dark:text-gray-400"
                 >
-                  <Icon
-                    name="infoCircle"
-                    size="xs"
-                    class="text-gray-400 group-hover:text-gray-900 dark:text-gray-500 dark:group-hover:text-white"
-                  />
-                </div>
+                  {{ t('usage.costUnknown') }}
+                </span>
+                <!-- System costs and customer charges share amount styling while retaining their recorded USD or configured balance unit. -->
+                <span
+                  v-else
+                  class="font-medium text-green-600 dark:text-green-400"
+                  :title="row.system_usage ? t('usage.providerCost') : undefined"
+                >
+                  {{
+                    row.system_usage
+                      ? formatDetailedUsdAmount(providerBilled(row))
+                      : formatDetailedBalance(row.actual_cost)
+                  }}
+                </span>
+                <!-- L identifies applied long-context billing; the recorded multiplier determines its charge rather than a fixed doubling. -->
+                <span
+                  v-if="row.long_context_billing_applied"
+                  data-testid="long-context-billing-marker"
+                  class="inline-flex items-center rounded-compact px-1 py-px text-xs font-semibold leading-tight bg-amber-100 text-amber-700 ring-1 ring-inset ring-amber-200 dark:bg-amber-500/20 dark:text-amber-300 dark:ring-amber-500/30"
+                  >L</span
+                >
+              </div>
+              <div
+                v-if="row.system_usage?.cost_state === 'partial'"
+                class="text-xs text-gray-500 dark:text-gray-400"
+              >
+                {{ t('usage.costPartial') }}
+              </div>
+              <div
+                v-else-if="
+                  !row.system_usage && showProviderBilling && row.provider_rate_multiplier != null
+                "
+                class="text-xs text-orange-500 dark:text-orange-400"
+              >
+                A {{ formatDetailedUsdAmount(providerBilled(row)) }}
               </div>
             </div>
+            <!-- Cost details -->
             <div
-              v-if="row.system_usage?.cost_state === 'partial'"
-              class="mt-0.5 text-xs text-gray-500 dark:text-gray-400"
+              class="group relative"
+              @mouseenter="showTooltip($event, row)"
+              @mouseleave="hideTooltip"
             >
-              {{ t('usage.costPartial') }}
-            </div>
-            <div
-              v-else-if="
-                !row.system_usage && showProviderBilling && row.provider_rate_multiplier != null
-              "
-              class="mt-0.5 text-xs text-orange-500 dark:text-orange-400"
-            >
-              A {{ formatDetailedUsdAmount(providerBilled(row)) }}
+              <div
+                class="flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-surface-subtle transition-colors group-hover:bg-surface-hover"
+              >
+                <Icon
+                  name="infoCircle"
+                  size="xs"
+                  class="text-gray-400 group-hover:text-gray-900 dark:text-gray-500 dark:group-hover:text-white"
+                />
+              </div>
             </div>
           </div>
         </template>
