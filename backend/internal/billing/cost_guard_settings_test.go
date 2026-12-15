@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"maps"
 	"sync/atomic"
 	"testing"
 
@@ -12,6 +11,8 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/settings"
 )
+
+// cost_guard_settings_test.go tests guard settings, unit resolution and publication.
 
 // costGuardSettingsReaderStub simulates persisted settings reads for
 // CostGuardSettingsRuntime unit tests.
@@ -22,13 +23,17 @@ type costGuardSettingsReaderStub struct {
 }
 
 // GetMultiple returns a snapshot of the stubbed settings map or its injected error.
-func (s *costGuardSettingsReaderStub) GetMultiple(_ context.Context, _ []string) (map[string]string, error) {
+func (s *costGuardSettingsReaderStub) GetMultiple(_ context.Context, keys []string) (map[string]string, error) {
 	s.calls.Add(1)
 	if s.err != nil {
 		return nil, s.err
 	}
 	out := make(map[string]string, len(s.values))
-	maps.Copy(out, s.values)
+	for _, key := range keys {
+		if value, ok := s.values[key]; ok {
+			out[key] = value
+		}
+	}
 	return out, nil
 }
 
@@ -75,6 +80,8 @@ func TestCostGuardSettingsRuntimeCacheAndPublish(t *testing.T) {
 			SettingKeyChatCostGuardEnabled:            "true",
 			SettingKeyChatCostGuardOverdraftTolerance: "10",
 			SettingKeyChatCostGuardEstimateMultiplier: "1.2",
+			SettingKeyBalanceUnitName:                 "积分",
+			"balance_unit_name_localized":             `{"source":"积分","source_locale":"zh-Hans","translations":{"en":{"value":"Credits","source_revision":1}},"source_revision":1}`,
 		},
 	}
 	rt := NewCostGuardSettingsRuntime(reader, nil)
@@ -84,9 +91,11 @@ func TestCostGuardSettingsRuntimeCacheAndPublish(t *testing.T) {
 	got2 := rt.Get(ctx)
 	require.Equal(t, int64(1), reader.calls.Load())
 	require.InDelta(t, 10.0, got1.OverdraftTolerance, 1e-8)
+	require.Equal(t, "Credits", got1.BalanceUnitName)
 	require.Equal(t, got1, got2)
 
 	published := ChatCostGuardSettings{
+		BalanceUnitName:    "Points",
 		Enabled:            false,
 		MaxRequestCost:     50,
 		OverdraftTolerance: 20,

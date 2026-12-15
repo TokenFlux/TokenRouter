@@ -123,13 +123,16 @@ func EntryLocalRoutingReason(model string) string {
 }
 
 // EntryLocalRoutingErrorReason chooses the missing-price message when err wraps
-// the pricing sentinel. Other failures use the model eligibility message; the
+// the pricing sentinel or a compact cost reason after a full error event. The
 // caller separately wraps the cause to suppress provider health penalties.
 func EntryLocalRoutingErrorReason(model string, err error) string {
 	if errors.Is(err, pricing.ErrModelPricingUnavailable) {
 		return admission.ModelPricingUnavailableMessage
 	}
 	if admission.IsChatCostRejected(err) {
+		if denial, ok := errors.AsType[*admission.ChatCostRejection](err); ok {
+			return denial.CloseReason()
+		}
 		if msg := apperror.Message(err); msg != "" {
 			return msg
 		}

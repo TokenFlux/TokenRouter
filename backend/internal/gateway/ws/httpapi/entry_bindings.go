@@ -788,8 +788,12 @@ func (t *openAIWSEntryTarget) ResolveRouting(ctx context.Context, model string, 
 			sub = funding.Subscription
 		}
 		if err = gatewayhttp.CheckChatCostGuard(ctx, guard, telemetry.RequestIDValue(ctx), t.root.key, sub, resolved, billingModel, payload); err != nil {
-			if status, _, _, _ := gatewayhttp.BillingErrorDetails(err); status < http.StatusInternalServerError {
+			status, _, _, _ := gatewayhttp.BillingErrorDetails(err)
+			if status < http.StatusInternalServerError {
 				gatewayhttp.MarkOpsClientBusinessLimited(t.root.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)
+			}
+			if denial, ok := errors.AsType[*admission.ChatCostRejection](err); ok {
+				gatewayhttp.WriteResponsesWSCostRejection(ctx, t.root.call.Conn, status, denial)
 			}
 			return "", err
 		}

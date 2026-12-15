@@ -14,6 +14,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
@@ -78,6 +79,29 @@ func TestNativeGeminiForwardRejectsMissingPricing(t *testing.T) {
 				require.True(t, fixture.bridge.c.GetBool(gatewayhttp.OpsClientBusinessLimitedKey))
 			})
 		}
+	}
+}
+
+// TestNativeGeminiForwardRejectsEstimatedCost protects the native branch
+// which runs pricing separately from converted Gemini requests.
+func TestNativeGeminiForwardRejectsEstimatedCost(t *testing.T) {
+	for _, action := range []string{"generateContent", "streamGenerateContent"} {
+		fixture := newNativeGeminiPricingFixture(t, provider.PlatformGemini, action, routing.ModelPricingEntry{
+			Models: []string{"unpriced-gemini-model"}, BillingMode: pricing.BillingModePerRequest, PerRequestPrice: new(12.5),
+		})
+		settings := billing.NewCostGuardSettingsRuntime(nil, nil)
+		settings.Publish(billing.ChatCostGuardSettings{Enabled: true, EstimateMultiplier: 1, MaxRequestCost: 10, BalanceUnitName: "Credits"})
+		fixture.bridge.fixed.costGuard = admission.NewChatCostGuard(nil, settings)
+		out := fixture.bridge.Forward(text.AttemptState{})
+		require.ErrorIs(t, out.Err, billing.ErrRequestCostLimitExceeded)
+		require.True(t, out.Stop)
+		require.Zero(t, fixture.forwards)
+		require.Zero(t, fixture.reports)
+		require.Equal(t, 1, fixture.releases)
+		require.Equal(t, http.StatusBadRequest, fixture.response.Code)
+		require.Contains(t, fixture.response.Body.String(), "request_cost_limit_exceeded")
+		require.Contains(t, fixture.response.Body.String(), "Estimated request cost (12.50 Credits) exceeds the per-request limit (10.00 Credits).")
+		require.Contains(t, fixture.response.Body.String(), "No charges were incurred.")
 	}
 }
 

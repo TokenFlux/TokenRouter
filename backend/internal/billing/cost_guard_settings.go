@@ -13,6 +13,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
 	settingvalues "github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
@@ -20,7 +21,7 @@ import (
 // that control chat request cost estimation and in-flight holds.
 // Gateway pre-flight checks run on every chat request, so reading the settings
 // table directly on each call would add database load to the hot path.
-// CostGuardSettingsRuntime caches the four global knobs for one minute,
+// CostGuardSettingsRuntime caches the guard settings and English balance unit,
 // coalesces expired refreshes with singleflight under an independent five-second
 // timeout, and uses a publication generation counter so an in-flight refresh
 // cannot overwrite a newer administrative save.
@@ -54,6 +55,7 @@ const (
 // ChatCostGuardSettings holds the effective global runtime configuration for
 // chat request cost estimation and concurrent in-flight holds.
 type ChatCostGuardSettings struct {
+	BalanceUnitName    string  `json:"-"`                                   // English site unit for client rejections
 	Enabled            bool    `json:"chat_cost_guard_enabled"`             // enables balance/subscription precheck and holds
 	MaxRequestCost     float64 `json:"chat_cost_guard_max_request_cost"`    // global single-request cap, 0 disables
 	OverdraftTolerance float64 `json:"chat_cost_guard_overdraft_tolerance"` // allowed overdraft buffer for positive accounts
@@ -130,6 +132,7 @@ func ParseChatCostGuardSettings(values map[string]string) ChatCostGuardSettings 
 	if len(values) == 0 {
 		return cfg
 	}
+	cfg.BalanceUnitName = locale.ResolveSettingText(values, SettingKeyBalanceUnitName, "", "en")
 	if raw, ok := values[SettingKeyChatCostGuardEnabled]; ok {
 		cfg.Enabled = !settingvalues.IsExplicitFalse(raw)
 	}
@@ -151,10 +154,12 @@ func ParseChatCostGuardSettings(values map[string]string) ChatCostGuardSettings 
 	return cfg
 }
 
-// ChatCostGuardSettingKeys returns the four storage keys read together when
-// refreshing the runtime cost guard snapshot.
+// ChatCostGuardSettingKeys loads pricing controls and the localized unit in
+// a single snapshot so rejections require no extra settings reads.
 func ChatCostGuardSettingKeys() []string {
 	return []string{
+		SettingKeyBalanceUnitName,
+		locale.TextSettingKey(SettingKeyBalanceUnitName),
 		SettingKeyChatCostGuardEnabled,
 		SettingKeyChatCostGuardMaxRequestCost,
 		SettingKeyChatCostGuardOverdraftTolerance,

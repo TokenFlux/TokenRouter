@@ -17,6 +17,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
+// cost_guard_test.go exercises admission, hold handoff and rejection details.
+
 // stubCostHoldStore records in-memory bucket holds for ChatCostGuard unit tests.
 type stubCostHoldStore struct {
 	mu       sync.Mutex
@@ -74,12 +76,7 @@ func (s *stubCostHoldStore) Reserve(_ context.Context, bucket, requestID string,
 		b = make(map[string]float64)
 		s.holds[bucket] = b
 	}
-	var held float64
-	for id, v := range b {
-		if id != requestID {
-			held += v
-		}
-	}
+	held := s.heldLocked(bucket, requestID)
 	rem := max(limit-held, 0)
 	if allowPartial {
 		res := min(amount, rem)
@@ -95,6 +92,25 @@ func (s *stubCostHoldStore) Reserve(_ context.Context, bucket, requestID string,
 	}
 	b[requestID] = amount
 	return billing.CostHoldReserveResult{Allowed: true, Reserved: amount, HeldBefore: held}, nil
+}
+
+// HeldByOthers reads the other active fixture entries.
+func (s *stubCostHoldStore) HeldByOthers(_ context.Context, bucket, requestID string) (float64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.heldLocked(bucket, requestID), nil
+}
+
+// heldLocked excludes the current request from both lookup and reservation.
+func (s *stubCostHoldStore) heldLocked(bucket, requestID string) float64 {
+	b := s.holds[bucket]
+	var held float64
+	for id, v := range b {
+		if id != requestID {
+			held += v
+		}
+	}
+	return held
 }
 
 // Release deletes requestID from bucket and counts releases for assertions.
@@ -458,4 +474,73 @@ func TestAudioAdmissionDuration(t *testing.T) {
 	raw := []byte(`{"input":[{"type":"video_read_call_output","output":{"audio":{"audio_url":"data:audio/wav;base64,AA=="}}}]}`)
 	n, _ := EstimateBodyTokens(raw)
 	require.InDelta(t, 1000, n, 50)
+}
+
+// TestChatCostGuardClientDenials exercises the real admission path with
+// non-unit estimate, group and plan rates. Only the grant owner may receive
+// the dashboard suggestion, and the longest quota determines eligibility.
+func TestChatCostGuardClientDenials(t *testing.T) {
+	const (
+		subscription = "Insufficient remaining quota on the selected subscription. Estimated cost: 10.00 Credits. Remaining subscription quota: 0.035 Credits. Please shorten your conversation or switch to another subscription."
+		advice       = " You can also revoke this subscription from the dashboard."
+		quota        = "Insufficient quota for the estimated request cost. Estimated cost: 10.00 Credits. Available quota: 5.00 Credits. "
+	)
+	for _, tc := range []struct {
+		name, mode                string  // funding scenario
+		price, cap, balance, held float64 // base price, guard ceiling, wallet and active holds
+		teamMember, atThreshold   bool    // conditions that disallow the revoke hint
+		code, message             string  // exact wire values without the shared suffix
+	}{
+		{
+			name: "cap", mode: "auto", price: 2.5, cap: 10, code: "request_cost_limit_exceeded",
+			message: "Estimated request cost (12.50 Credits) exceeds the per-request limit (10.00 Credits). Please shorten your conversation or use a less expensive model.",
+		},
+		{
+			name: "wallet contention", mode: "balance", price: 1.7, balance: 10, held: 6.8, code: "concurrent_quota_exceeded",
+			message: "Insufficient available quota due to other ongoing requests. Estimated cost: 8.50 Credits. Currently available: 3.20 Credits. Please wait for other requests to finish and try again.",
+		},
+		{name: "automatic", mode: "auto", price: 2, balance: 5, code: "insufficient_estimated_quota", message: quota + "Please shorten your conversation, recharge your account, or purchase a subscription."},
+		{name: "wallet only", mode: "balance", price: 2, balance: 5, code: "insufficient_estimated_quota", message: quota + "Please shorten your conversation or recharge your account."},
+		{name: "selected subscription", mode: "subscription", price: 1, code: "insufficient_subscription_quota", message: subscription + advice},
+		{name: "team member", mode: "subscription", price: 1, teamMember: true, code: "insufficient_subscription_quota", message: subscription},
+		{name: "monthly exactly 90 percent", mode: "subscription", price: 1, atThreshold: true, code: "insufficient_subscription_quota", message: subscription},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			elig := billing.NewEligibility(&stubBalanceCache{balance: tc.balance}, nil, nil, func() billing.EligibilityOptions {
+				return billing.EligibilityOptions{}
+			}, nil)
+			store := &stubCostHoldStore{holds: map[string]map[string]float64{"u:7": {"other": tc.held}}}
+			settings := billing.NewCostGuardSettingsRuntime(nil, nil)
+			settings.Publish(billing.ChatCostGuardSettings{Enabled: true, EstimateMultiplier: 2, MaxRequestCost: tc.cap, BalanceUnitName: "Credits"})
+			guard := NewChatCostGuard(billing.NewCostHoldManager(store, elig, 0, nil), settings)
+			key := &apikey.APIKey{UserID: 7, User: &apikey.User{ID: 7}, GroupID: new(int64(5)), Group: &routing.Group{ID: 5, RateMultiplier: 2.5}, BillingMode: tc.mode}
+			if tc.teamMember {
+				key.TeamID = new(int64(42))
+				key.UserID = 8
+				key.ActorUser = &apikey.User{ID: 8}
+			}
+			input := ChatCostGuardInput{RequestID: "test", Key: key, BillingModel: "fixed-price", ResolvedPricing: &pricing.ResolvedPricing{
+				Mode: pricing.BillingModePerRequest, DefaultPerRequestPrice: tc.price, DefaultPerRequestPricePresent: true,
+			}}
+			if tc.mode == "subscription" {
+				now := time.Now()
+				input.Subscription = &billing.UserSubscription{
+					ID: 9, UserID: 7, Status: billing.SubscriptionStatusActive,
+					StartsAt: now.Add(-time.Hour), ExpiresAt: now.Add(24 * time.Hour),
+					Plan:            &billing.SubscriptionPlan{GroupRateMultipliers: map[int64]float64{5: 5}},
+					MonthlyLimitUSD: new(100.0), MonthlyUsageUSD: 95, MonthlyWindowStart: &now,
+					DailyLimitUSD: new(1.0), DailyUsageUSD: 0.965, DailyWindowStart: &now,
+				}
+				if tc.atThreshold {
+					input.Subscription.MonthlyUsageUSD = 90
+				}
+			}
+			err := guard.CheckAndHold(t.Context(), input)
+			require.True(t, IsChatCostRejected(err))
+			var denial *ChatCostRejection
+			require.ErrorAs(t, err, &denial)
+			require.Equal(t, tc.code, denial.Code)
+			require.Equal(t, tc.message+" No charges were incurred.", denial.Message)
+		})
+	}
 }

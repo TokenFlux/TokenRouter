@@ -11,6 +11,21 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
+// text_errors_test.go verifies billing classifications and retry instructions.
+
+// TestBillingErrorDetailsNoPreflightAssurance excludes ordinary admission,
+// rate limits, and service errors from the no-charge explanation.
+func TestBillingErrorDetailsNoPreflightAssurance(t *testing.T) {
+	for _, failure := range []error{
+		scheduler.ErrGroupRPMExceeded, scheduler.ErrUserRPMExceeded,
+		billing.ErrInsufficientBalance, billing.ErrPreferredSubscriptionInsufficient,
+		billing.ErrBillingServiceUnavailable, billing.ErrAPIKeyRateLimit5hExceeded,
+	} {
+		_, _, message, _ := BillingErrorDetails(failure)
+		require.NotContains(t, message, "No charges were incurred.")
+	}
+}
+
 // TestBillingErrorDetails_MapsGroupRPMExceededToTooManyRequests supplies the
 // group RPM limit error. It requires 429, the shared rate code and a positive
 // retry budget bounded by one minute.

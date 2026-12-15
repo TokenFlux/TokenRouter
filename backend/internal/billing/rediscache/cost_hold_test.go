@@ -12,6 +12,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 )
 
+// cost_hold_test.go verifies Redis reservation accounting and read-only inspection.
+
 // TestCostHoldStoreAutoRoundingKeepsCoveredRequest exercises a fractional
 // remainder after an earlier grant. A fully covered last hold must not
 // require positive wallet funds when Redis rounds the stored amount down.
@@ -95,6 +97,13 @@ func TestCostHoldStoreReserveAndRelease(t *testing.T) {
 	require.InDelta(t, 2.0, res.Reserved, 1e-8)
 	require.InDelta(t, 8.0, res.HeldBefore, 1e-8)
 
+	held, err := store.HeldByOthers(ctx, bucket, "req-1")
+	require.NoError(t, err)
+	require.Equal(t, 2.0, held)
+	held, err = store.HeldByOthers(ctx, bucket, "req-2")
+	require.NoError(t, err)
+	require.Equal(t, 8.0, held)
+
 	// Releasing req-1 frees 8.0 immediately and is idempotent on repeat calls.
 	require.NoError(t, store.Release(ctx, bucket, "req-1"))
 	require.NoError(t, store.Release(ctx, bucket, "req-1"))
@@ -106,6 +115,10 @@ func TestCostHoldStoreReserveAndRelease(t *testing.T) {
 
 	// Advancing the clock past TTL prunes stale entries inside the next Reserve call.
 	now = now.Add(6 * time.Minute)
+	held, err = store.HeldByOthers(ctx, bucket, "req-4")
+	require.NoError(t, err)
+	require.Zero(t, held)
+	require.Equal(t, int64(2), rdb.HLen(ctx, costHoldKey(bucket)).Val(), "inspection must not prune expired entries")
 	res, err = store.Reserve(ctx, bucket, "req-4", 10.0, 10.0, 5*time.Minute, false)
 	require.NoError(t, err)
 	require.True(t, res.Allowed)

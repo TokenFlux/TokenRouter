@@ -12,6 +12,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
@@ -92,6 +93,16 @@ func WriteAnthropicError(c *gin.Context, status int, errType, code, message stri
 // 403, logging an absent application message before returning generic billing
 // text.
 func BillingErrorDetails(err error) (status int, code, message string, retryAfter int) {
+	status, code, message, retryAfter = billingErrorDetails(err)
+	if rejection, ok := errors.AsType[*admission.ChatCostRejection](err); ok {
+		return status, rejection.Code, rejection.Message, retryAfter
+	}
+	return status, code, message, retryAfter
+}
+
+// billingErrorDetails determines status and retry behavior from the underlying
+// domain failure, independently of any cost-guard presentation.
+func billingErrorDetails(err error) (status int, code, message string, retryAfter int) {
 	if errors.Is(err, billing.ErrBillingServiceUnavailable) {
 		msg := apperror.Message(err)
 		if msg == "" {

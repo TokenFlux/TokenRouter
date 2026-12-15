@@ -348,8 +348,24 @@ RequestLogger
 | Gemini / Google | HTTP code、message、status | `PERMISSION_DENIED` |
 
 - 分组禁用客户端协议时，在提供商选择、计费、重试和 fallback 之前返回 403 并记录 `LocalPolicyDenied`。模型列表 GET 不受生成协议开关限制。
-- 对话费用保护：单次预估超上限返回 `400`（`request_cost_limit_exceeded`），仅因并发预占不足返回 `429`（`rate_limit_exceeded`），排除预占仍不足返回 `403`，见[对话费用保护](../domains/routing_and_billing.md#chat_cost_guard)。
 - 错误响应隐去上游凭据、代理 URL、原始 service account、数据库错误和未脱敏请求正文。流式响应一旦开始，无法再写普通 JSON 错误，只能按流协议结束或发送协议允许的错误事件。
+
+<a id="chat_cost_errors"></a>
+### 对话费用保护拒绝
+
+仅[对话费用保护](../domains/routing_and_billing.md#chat_cost_guard)在转发前拦截的下列四类请求使用英文金额提示，并以 `No charges were incurred.` 结尾。普通 RPM、其他资金准入、服务故障和已经转发的请求均不附加该提示。
+
+| HTTP | 错误码 | 提示内容 |
+| --- | --- | --- |
+| 400 | `request_cost_limit_exceeded` | 预估费用与单次上限，建议缩短对话或换用低价模型 |
+| 429 | `concurrent_quota_exceeded` | 预估费用与当前可用额度，建议等待其他请求结束后重试 |
+| 403 | `insufficient_estimated_quota` | 预估费用与可用额度，建议缩短对话或充值，自动结算另建议购买订阅 |
+| 403 | `insufficient_subscription_quota` | 预估费用与指定订阅剩余额度，建议缩短对话或切换订阅，符合条件的本人另提示可在面板撤销 |
+
+- 金额使用站点余额单位的英文显示名，缺少译文时回退到站点原文。默认两位小数，小额和相近的费用按需提高精度。不披露透支容忍值或估算系数。
+- OpenAI 与 Anthropic 在 `error.code` 返回错误码。已提交的 SSE 保留 HTTP 状态，Responses 使用 `response.failed` 的 `response.error`，Chat 与 Messages 使用 `event: error`。
+- Gemini 原生与转换路径保留 Google 数值 `error.code` 与 `status`，在 `error.details` 的 `google.rpc.ErrorInfo` 中提供大写 `reason` 和原码 `metadata.code`，流式为纯 data 帧。
+- Responses WebSocket 先发 `type: error` 文本事件，含 `status` 与完整 `error` 对象，再以 1008 关闭。关闭原因只含错误码和未扣费提示，保持在网关 120 字节限制内。
 
 ### 使用记录性能观测与计时
 

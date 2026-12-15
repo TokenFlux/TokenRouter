@@ -51,15 +51,25 @@ type OpenAIErrorOutput struct {
 // keepalives stop immediately after delivery. Writers without http.Flusher
 // skip emission after observation.
 func (h OpenAIErrorOutput) WriteAnthropicStreamingError(c *gin.Context, status int, kind, message string, started bool) {
+	h.writeAnthropicStreamingErrorWithCode(c, status, kind, "", message, started)
+}
+
+// writeAnthropicStreamingErrorWithCode preserves a supplied client reason in
+// the nested error object before and after stream commitment.
+func (h OpenAIErrorOutput) writeAnthropicStreamingErrorWithCode(c *gin.Context, status int, kind, code, message string, started bool) {
 	status, message = modelAttributeError(c, status, message)
 	if !started && !CommittedSSE(c) {
-		WriteAnthropicError(c, status, kind, "", message)
+		WriteAnthropicError(c, status, kind, code, message)
 		return
 	}
 	if h.markStream != nil {
 		h.markStream(c, kind, message, status)
 	}
-	payload, err := json.Marshal(gin.H{"type": "error", "error": gin.H{"type": kind, "message": message}})
+	detail := gin.H{"type": kind, "message": message}
+	if code != "" {
+		detail["code"] = code
+	}
+	payload, err := json.Marshal(gin.H{"type": "error", "error": detail})
 	// Retain a valid Anthropic error payload if marshaling fails so the active
 	// event stream still terminates with a parseable protocol error frame.
 	if err != nil {

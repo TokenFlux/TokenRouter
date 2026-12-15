@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// cost_hold_test.go verifies hold allocation, rollback and available quota on denial.
+
 // memoryCostHoldStore is an in-memory CostHoldStore test double that enforces
 // full and partial reservations and optional injected errors.
 type memoryCostHoldStore struct {
@@ -42,12 +44,7 @@ func (s *memoryCostHoldStore) Reserve(_ context.Context, bucket, requestID strin
 		b = make(map[string]float64)
 		s.entries[bucket] = b
 	}
-	var held float64
-	for id, v := range b {
-		if id != requestID {
-			held += v
-		}
-	}
+	held := s.heldLocked(bucket, requestID)
 	remaining := max(limit-held, 0)
 	if allowPartial {
 		reserved := min(amount, remaining)
@@ -63,6 +60,25 @@ func (s *memoryCostHoldStore) Reserve(_ context.Context, bucket, requestID strin
 	}
 	b[requestID] = amount
 	return CostHoldReserveResult{Allowed: true, Reserved: amount, HeldBefore: held}, nil
+}
+
+// HeldByOthers reads the other active fixture entries.
+func (s *memoryCostHoldStore) HeldByOthers(_ context.Context, bucket, requestID string) (float64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.heldLocked(bucket, requestID), nil
+}
+
+// heldLocked excludes the current request from both lookup and reservation.
+func (s *memoryCostHoldStore) heldLocked(bucket, requestID string) float64 {
+	b := s.entries[bucket]
+	var held float64
+	for id, v := range b {
+		if id != requestID {
+			held += v
+		}
+	}
+	return held
 }
 
 // Release removes requestID from bucket in memory.
@@ -130,6 +146,9 @@ func TestCostHoldManagerBalanceDistinguishesSingleVsConcurrentRejection(t *testi
 	})
 	require.Nil(t, lease2)
 	require.ErrorIs(t, err, ErrConcurrentCostLimitExceeded)
+	var rejection *CostHoldRejection
+	require.ErrorAs(t, err, &rejection)
+	require.InDelta(t, 1.99, rejection.Available, 1e-8, "exclude reserve, competing hold and overdraft credit")
 
 	// Releasing req-1 allows req-2 to acquire.
 	lease1.Release(ctx)
@@ -229,6 +248,11 @@ func TestCostHoldManagerAutoPricesEachGrant(t *testing.T) {
 	req.EstimatedCost = 6
 	lease, err := manager.Acquire(ctx, req)
 	require.ErrorIs(t, err, ErrInsufficientBalance)
+	var rejection *CostHoldRejection
+	require.ErrorAs(t, err, &rejection)
+	// (2/2 + 12/4 + 3/3) at the initial rate of two.
+	require.Equal(t, 10.0, rejection.Available)
+	require.Equal(t, 12.0, req.EstimatedCharge())
 	require.Nil(t, lease)
 	require.Zero(t, store.totalHeld("s:11"))
 	require.Zero(t, store.totalHeld("s:12"))
@@ -309,9 +333,14 @@ func TestCostHoldManagerAutoDistinguishesCombinedContention(t *testing.T) {
 	req.EstimatedCost = 4
 	_, err = manager.Acquire(ctx, req)
 	require.ErrorIs(t, err, ErrConcurrentCostLimitExceeded)
+	var rejection *CostHoldRejection
+	require.ErrorAs(t, err, &rejection)
+	require.Equal(t, 4.0, rejection.Available)
 	req.EstimatedCost = 5
 	_, err = manager.Acquire(ctx, req)
 	require.ErrorIs(t, err, ErrInsufficientBalance)
+	require.ErrorAs(t, err, &rejection)
+	require.Equal(t, 8.0, rejection.Available)
 	require.Equal(t, 4.0, store.totalHeld("s:12"))
 
 	req.EstimatedCost = 2
@@ -321,6 +350,27 @@ func TestCostHoldManagerAutoDistinguishesCombinedContention(t *testing.T) {
 	second.Release(ctx)
 	lease.Release(ctx)
 	require.Zero(t, store.totalHeld("s:12"))
+}
+
+// TestCostHoldManagerConcurrentWalletAndGrant checks wallet availability
+// when the grant shortfall alone determines that the request cannot fit.
+func TestCostHoldManagerConcurrentWalletAndGrant(t *testing.T) {
+	req := multiGrantHoldRequest()
+	req.EstimatedCost = 5
+	store := newMemoryCostHoldStore()
+	store.entries["s:12"] = map[string]float64{"other": 8}
+	store.entries["u:7"] = map[string]float64{"other": 1.5, req.RequestID: 1}
+	elig := newEligibilityForTest(&balanceEligibilityCacheStub{balance: 3}, nil, nil, &EligibilityOptions{})
+	manager := NewCostHoldManager(store, elig, 0, nil)
+	_, err := manager.Acquire(t.Context(), req)
+	require.ErrorIs(t, err, ErrConcurrentCostLimitExceeded)
+	var denial *CostHoldRejection
+	require.ErrorAs(t, err, &denial)
+	// (2/2 + 4/4 + 1.5/3) expressed in the first grant's units.
+	require.Equal(t, 5.0, denial.Available)
+	require.Equal(t, 2.5, store.totalHeld("u:7"))
+	require.Equal(t, 8.0, store.totalHeld("s:12"))
+	require.Zero(t, store.totalHeld("s:11"))
 }
 
 // TestCostHoldManagerAutoDegradedAndUnlimited checks that missing Redis

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -215,25 +216,50 @@ func WriteChatCostRejectedError(c *gin.Context, source protocol.ProtocolID, err 
 	if status < http.StatusInternalServerError {
 		MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
 	}
+	rejection, detailed := errors.AsType[*admission.ChatCostRejection](err)
 	if source == protocol.ProtocolGeminiGenerateContent {
-		WriteGoogleError(c, status, msg)
+		if !detailed {
+			WriteGoogleError(c, status, msg)
+			return
+		}
+		// Google reserves error.code for the HTTP number. Keep the canonical
+		// ErrorInfo reason and the exact gateway code in its string metadata.
+		body, _ := json.Marshal(gin.H{"error": gin.H{
+			"code": status, "message": msg, "status": HTTPStatusToGoogleStatus(status),
+			"details": []gin.H{{
+				"@type":  "type.googleapis.com/google.rpc.ErrorInfo",
+				"reason": strings.ToUpper(code), "domain": "tokenrouter",
+				"metadata": gin.H{"code": code},
+			}},
+		}})
+		writeGoogleErrorBody(c, status, body)
 		return
 	}
-	errType := "invalid_request_error"
-	switch status {
-	case http.StatusTooManyRequests:
-		errType = "rate_limit_error"
-	case http.StatusForbidden:
-		errType = "billing_error"
-	case http.StatusServiceUnavailable:
-		errType = "api_error"
-	}
+	errType := chatCostErrorType(status)
 	if source == protocol.ProtocolAnthropicMessages {
-		DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, status, errType, msg, c.Writer.Written())
+		var reason string
+		if detailed {
+			reason = rejection.Code
+		}
+		DefaultOpenAIErrorOutput().writeAnthropicStreamingErrorWithCode(c, status, errType, reason, msg, c.Writer.Written())
 	} else {
 		DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, status, errType, code, msg, c.Writer.Written(), false)
 	}
 	MarkResponseCommitted(c)
+}
+
+// chatCostErrorType classifies preflight failures for HTTP and WS clients.
+func chatCostErrorType(status int) string {
+	switch status {
+	case http.StatusTooManyRequests:
+		return "rate_limit_error"
+	case http.StatusForbidden:
+		return "billing_error"
+	case http.StatusServiceUnavailable:
+		return "api_error"
+	default:
+		return "invalid_request_error"
+	}
 }
 
 // extractEstimatedServiceTier reads an optional Fast/Ultrafast service-tier

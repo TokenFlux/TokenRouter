@@ -374,7 +374,7 @@ Turnstile、腾讯天御和阿里云验证码 2.0 三者互斥，同时只能启
 ### 对话费用保护参数
 
 - 配置键：`settings` 表提供 `chat_cost_guard_enabled`、`chat_cost_guard_max_request_cost`、`chat_cost_guard_overdraft_tolerance`、`chat_cost_guard_estimate_multiplier`（无需迁移，省略保留原值）。
-- 缓存与计费规则：进程缓存以 60 秒 TTL、5 秒错误 TTL 与 singleflight 读取，保存成功后按代次发布；默认值、估算与预占规则见[对话费用保护与并发软预占](../domains/routing_and_billing.md#chat_cost_guard)。
+- 缓存与计费规则：进程以 60 秒 TTL、5 秒错误 TTL 与 singleflight 批量读取四项配置和余额单位原文、译文，保存成功后按代次发布。网关使用英文单位快照，无需为每条拒绝消息查库。默认值、估算与预占规则见[对话费用保护与并发软预占](../domains/routing_and_billing.md#chat_cost_guard)。
 
 ### 平台相关设置
 

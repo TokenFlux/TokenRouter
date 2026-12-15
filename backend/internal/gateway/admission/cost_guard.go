@@ -3,7 +3,6 @@ package admission
 import (
 	"context"
 	"errors"
-	"fmt"
 	"math"
 	"time"
 
@@ -130,7 +129,7 @@ func (g *ChatCostGuard) CheckAndHold(ctx context.Context, input ChatCostGuardInp
 	estimatedCost := req.EstimatedCharge()
 	if cfg.MaxRequestCost > 0 && estimatedCost > cfg.MaxRequestCost {
 		handle.Release(ctx)
-		return fmt.Errorf("%w: %w", ErrChatCostRejected, billing.ErrRequestCostLimitExceeded)
+		return rejectChatCost(billing.ErrRequestCostLimitExceeded, input.Key, estimatedCost, cfg)
 	}
 	if g.holds == nil || estimatedCost <= 0 || math.IsNaN(estimatedCost) || math.IsInf(estimatedCost, 0) {
 		// Clear any hold left by an earlier failover attempt when this attempt is
@@ -142,7 +141,7 @@ func (g *ChatCostGuard) CheckAndHold(ctx context.Context, input ChatCostGuardInp
 	lease, err := g.holds.Acquire(ctx, req)
 	if err != nil {
 		handle.Release(ctx)
-		return fmt.Errorf("%w: %w", ErrChatCostRejected, err)
+		return rejectChatCost(err, input.Key, estimatedCost, cfg)
 	}
 	if lease != nil {
 		// Register per-bucket release callbacks so overlapping buckets retain the

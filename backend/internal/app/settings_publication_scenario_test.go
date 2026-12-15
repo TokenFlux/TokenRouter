@@ -16,6 +16,7 @@ import (
 	settingshttp "github.com/TokenFlux/TokenRouter/internal/settings/httpapi"
 )
 
+// settings_publication_scenario_test.go verifies publication from committed settings.
 // A backend-mode load started before an administrator update can finish after
 // the new value has been published. The scenario holds that earlier single-key
 // read until combined settings saves true, then checks both persisted settings
@@ -68,7 +69,8 @@ func TestSettingUpdateLateBackendModeLoad(t *testing.T) {
 	rules := provideGatewayAdminRules()
 	gatewaySettings := provideGatewaySettings(store)
 	shared := &schedulerSharedState{Settings: scheduler.NewSettingsRuntime(scheduler.Diagnostics{})}
-	source := provideCompositeRuntime(store, cfg, provideCompositeReadOptions(cfg, provideOAuthSettings(store, cfg), rules, defaults, nil), grants, nil, gatewaySettings, rules, defaults, backend, provideCostGuardSettingsRuntime(store), provideProviderSettings(store), provideQuotaSettings(store), provideForwardedSettings(store, cfg), shared, nil, nil, bstats.New(store, nil, nil))
+	costSettings := provideCostGuardSettingsRuntime(store)
+	source := provideCompositeRuntime(store, cfg, provideCompositeReadOptions(cfg, provideOAuthSettings(store, cfg), rules, defaults, nil), grants, nil, gatewaySettings, rules, defaults, backend, costSettings, provideProviderSettings(store), provideQuotaSettings(store), provideForwardedSettings(store, cfg), shared, nil, nil, bstats.New(store, nil, nil))
 	participants := staticSettingsParticipants(&payment.Runtime{}, grants, nil, defaults, rules)
 	participants[len(participants)-1] = payment.SettingsParticipant(nil)
 	registry, err := settings.NewRegistry(participants...)
@@ -79,10 +81,11 @@ func TestSettingUpdateLateBackendModeLoad(t *testing.T) {
 	// The entered/release signals select the ordering while done protects the final cached-value assertion.
 	go func() { backend.Enabled(context.Background()); close(done) }()
 	<-repo.entered
-	response := doUpdateSettings(t, handler, map[string]any{"backend_mode_enabled": true}, nil)
+	response := doUpdateSettings(t, handler, map[string]any{"backend_mode_enabled": true, "balance_unit_name": "Points"}, nil)
 	close(repo.release)
 	<-done
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	require.Equal(t, "true", repo.values[admission.BackendModeKey])
+	require.Equal(t, "Points", costSettings.Get(t.Context()).BalanceUnitName)
 	require.True(t, backend.Enabled(context.Background()), "旧回源覆盖管理员刚开启的 backend mode")
 }

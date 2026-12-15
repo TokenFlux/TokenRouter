@@ -11,6 +11,7 @@ import (
 	coderws "github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	gatewayws "github.com/TokenFlux/TokenRouter/internal/gateway/ws"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
@@ -88,6 +89,24 @@ func CloseResponsesWSFailure(c *gin.Context, conn *coderws.Conn, failoverErr *Re
 	// upgraded response retains its earlier switching-protocols status line.
 	mark(c, errorType, errorCode, message, intendedStatus)
 	CloseResponsesWS(conn, closeStatus, message)
+}
+
+// WriteResponsesWSCostRejection sends the full explanation for this turn
+// before the short policy close. The close remains available if delivery fails.
+func WriteResponsesWSCostRejection(ctx context.Context, conn *coderws.Conn, status int, denial *admission.ChatCostRejection) {
+	if conn == nil {
+		return
+	}
+	payload, err := json.Marshal(gin.H{
+		"event_id": "evt_" + denial.Code, "type": "error", "status": status,
+		"error": gin.H{"type": chatCostErrorType(status), "code": denial.Code, "message": denial.Message},
+	})
+	if err != nil {
+		return
+	}
+	writeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	_ = conn.Write(writeCtx, coderws.MessageText, payload)
 }
 
 // WriteResponsesWSModeration attempts a text error event for a blocking

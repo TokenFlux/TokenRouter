@@ -66,12 +66,9 @@ type AdminSettings struct {
 // retained as supplied.
 func PrepareAdminSettings(settings *AdminSettings) (map[string]string, error) {
 	updates := map[string]string{}
-	settings.BalanceUnitName = strings.TrimSpace(settings.BalanceUnitName)
+	settings.BalanceUnitName = NormalizeBalanceUnitName(settings.BalanceUnitName)
 	settings.BalanceUnitSymbol = strings.TrimSpace(settings.BalanceUnitSymbol)
 	settings.BalanceIconSVG = strings.TrimSpace(settings.BalanceIconSVG)
-	if settings.BalanceUnitName == "" {
-		settings.BalanceUnitName = "USD"
-	}
 	if settings.BalanceUnitSymbol == "" {
 		settings.BalanceUnitSymbol = "$"
 	}
@@ -123,16 +120,12 @@ func PrepareAdminSettings(settings *AdminSettings) (map[string]string, error) {
 // remain zero, and expiry reminders stay enabled unless the switch is
 // recognized as false.
 func ReadAdminSettings(settings map[string]string, defaultBalance func() float64) *AdminSettings {
-	balanceUnitName := strings.TrimSpace(settings[SettingKeyBalanceUnitName])
-	if balanceUnitName == "" {
-		balanceUnitName = "USD"
-	}
 	balanceUnitSymbol := strings.TrimSpace(settings[SettingKeyBalanceUnitSymbol])
 	if balanceUnitSymbol == "" {
 		balanceUnitSymbol = "$"
 	}
 	result := &AdminSettings{}
-	result.BalanceUnitName = balanceUnitName
+	result.BalanceUnitName = NormalizeBalanceUnitName(settings[SettingKeyBalanceUnitName])
 	result.BalanceUnitSymbol = balanceUnitSymbol
 	result.BalanceIconSVG = strings.TrimSpace(settings[SettingKeyBalanceIconSVG])
 	if balance, err := strconv.ParseFloat(settings[SettingKeyDefaultBalance], 64); err == nil {
@@ -179,7 +172,11 @@ func ReadBalanceUnitName(ctx context.Context, store interface {
 	GetValue(context.Context, string) (string, error)
 },
 ) string {
-	value := locale.ReadSettingText(ctx, store, SettingKeyBalanceUnitName, "USD")
+	return NormalizeBalanceUnitName(locale.ReadSettingText(ctx, store, SettingKeyBalanceUnitName, ""))
+}
+
+// NormalizeBalanceUnitName supplies the site default for an unset display unit.
+func NormalizeBalanceUnitName(value string) string {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		// Whitespace-only labels become empty after trimming; use the administrator

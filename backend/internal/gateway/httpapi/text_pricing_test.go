@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -28,6 +29,25 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
+
+// text_pricing_test.go checks preflight selection and protocol-specific cost failures.
+
+// pricingHoldFixture supplies a wallet and an occupied Redis bucket without
+// touching any other billing dependencies.
+type pricingHoldFixture struct {
+	billing.BillingCache
+	billing.CostHoldStore
+}
+
+// GetUserBalance provides a fixed funded wallet.
+func (pricingHoldFixture) GetUserBalance(context.Context, int64) (float64, error) {
+	return 5, nil
+}
+
+// Reserve models five units already held on the selected grant.
+func (pricingHoldFixture) Reserve(context.Context, string, string, float64, float64, time.Duration, bool) (billing.CostHoldReserveResult, error) {
+	return billing.CostHoldReserveResult{HeldBefore: 5}, nil
+}
 
 // TestTextModelPricingSources compares catalogue, manual zero, interval and
 // multiplier-only price cards. It requires admission for a usable base price
@@ -227,10 +247,8 @@ func TestChatCostGuardRejectsBeforeForward(t *testing.T) {
 			require.ErrorIs(t, err, billing.ErrRequestCostLimitExceeded)
 			require.Nil(t, result)
 			require.Equal(t, http.StatusBadRequest, recorder.Code)
-			require.Contains(t, recorder.Body.String(), "estimated request cost exceeds")
-			if path != "/v1/messages" {
-				require.Contains(t, recorder.Body.String(), "request_cost_limit_exceeded")
-			}
+			require.Equal(t, "request_cost_limit_exceeded", gjson.Get(recorder.Body.String(), "error.code").String())
+			require.Equal(t, "Estimated request cost (2.01 USD) exceeds the per-request limit (0.50 USD). Please shorten your conversation or use a less expensive model. No charges were incurred.", gjson.Get(recorder.Body.String(), "error.message").String())
 		})
 	}
 }
@@ -712,4 +730,88 @@ func TestUnifiedTextExecutorGenerateContent_IgnoresBodyModelAndAlignsProviderMap
 	)
 	require.Equal(t, "gpt-5.4", preflightModel)
 	require.Equal(t, preflightModel, finalBillingModel)
+}
+
+// TestChatCostRejectionProtocols exercises JSON and heartbeat-committed SSE
+// with actual admission failures. A second presentation must produce no bytes.
+func TestChatCostRejectionProtocols(t *testing.T) {
+	fixture := pricingHoldFixture{}
+	elig := billing.NewEligibility(fixture, nil, nil, func() billing.EligibilityOptions { return billing.EligibilityOptions{} }, nil)
+	settings := billing.NewCostGuardSettingsRuntime(nil, nil)
+	guard := admission.NewChatCostGuard(billing.NewCostHoldManager(fixture, elig, 0, nil), settings)
+	for _, tc := range []struct {
+		mode, code string  // requested funding and public reason
+		cap, limit float64 // single-request and grant ceilings
+		status     int     // intended HTTP status
+	}{
+		{"auto", "request_cost_limit_exceeded", 5, 0, 400},
+		{"balance", "insufficient_estimated_quota", 0, 0, 403},
+		{"subscription", "insufficient_subscription_quota", 0, 5, 403},
+		{"subscription", "concurrent_quota_exceeded", 0, 12, 429},
+	} {
+		settings.Publish(billing.ChatCostGuardSettings{Enabled: true, MaxRequestCost: tc.cap, EstimateMultiplier: 1, BalanceUnitName: "Points"})
+		key := &apikey.APIKey{UserID: 7, BillingMode: tc.mode}
+		grant := &billing.UserSubscription{ID: 3, UserID: 7, ExpiresAt: time.Now().Add(time.Hour), MonthlyLimitUSD: &tc.limit}
+		price := &pricing.ResolvedPricing{Mode: pricing.BillingModePerRequest, DefaultPerRequestPrice: 10, DefaultPerRequestPricePresent: true}
+		err := CheckChatCostGuard(t.Context(), guard, "request", key, grant, price, "flat", nil)
+		var denial *admission.ChatCostRejection
+		require.ErrorAs(t, err, &denial)
+		require.True(t, strings.HasSuffix(denial.Message, "No charges were incurred."))
+		if tc.status == 429 {
+			require.Contains(t, denial.Message, "Currently available: 7.00 Points.")
+		}
+		for _, route := range []struct {
+			source protocol.ProtocolID // actual inbound protocol
+			path   string              // request path
+		}{
+			{protocol.ProtocolOpenAIChatCompletions, "/v1/chat/completions"},
+			{protocol.ProtocolOpenAIResponses, "/v1/responses"},
+			{protocol.ProtocolAnthropicMessages, "/v1/messages"},
+			{protocol.ProtocolGeminiGenerateContent, "/v1beta/models/m:streamGenerateContent"},
+		} {
+			for _, stream := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s%s/stream=%v", tc.code, route.path, stream), func(t *testing.T) {
+					rec := httptest.NewRecorder()
+					c, _ := gin.CreateTestContext(rec)
+					c.Request = httptest.NewRequest(http.MethodPost, route.path, nil)
+					if stream {
+						c.Header("Content-Type", "text/event-stream")
+						c.Writer.Flush()
+					}
+					WriteChatCostRejectedError(c, route.source, err)
+					WriteChatCostRejectedError(c, route.source, err)
+					body := rec.Body.String()
+					require.Equal(t, 1, strings.Count(body, "No charges were incurred."))
+					field := "error"
+					if stream {
+						require.Equal(t, http.StatusOK, rec.Code)
+						if route.source == protocol.ProtocolOpenAIResponses {
+							require.Contains(t, body, "event: response.failed")
+							field = "response.error"
+						} else if route.source != protocol.ProtocolGeminiGenerateContent {
+							require.Contains(t, body, "event: error")
+						}
+						_, data, ok := strings.Cut(body, "data: ")
+						require.True(t, ok)
+						body = strings.TrimSpace(data)
+					} else {
+						require.Equal(t, tc.status, rec.Code)
+					}
+					require.True(t, gjson.Valid(body))
+					require.Equal(t, denial.Message, gjson.Get(body, field+".message").String())
+					if route.source == protocol.ProtocolGeminiGenerateContent {
+						require.Equal(t, int64(tc.status), gjson.Get(body, "error.code").Int())
+						require.Equal(t, HTTPStatusToGoogleStatus(tc.status), gjson.Get(body, "error.status").String())
+						require.Equal(t, strings.ToUpper(tc.code), gjson.Get(body, "error.details.0.reason").String())
+						require.Equal(t, tc.code, gjson.Get(body, "error.details.0.metadata.code").String())
+					} else {
+						require.Equal(t, tc.code, gjson.Get(body, field+".code").String())
+						if route.source == protocol.ProtocolAnthropicMessages {
+							require.Equal(t, "error", gjson.Get(body, "type").String())
+						}
+					}
+				})
+			}
+		}
+	}
 }

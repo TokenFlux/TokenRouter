@@ -43,7 +43,7 @@ const (
 // ARGV[3]: available ceiling including any allowed tolerance.
 // ARGV[4]: current Unix timestamp in seconds.
 // ARGV[5]: hold TTL in whole seconds.
-// ARGV[6]: "1" to reserve up to remaining headroom, "0" for all-or-nothing.
+// ARGV[6]: "1" for partial, "0" for all-or-nothing, "inspect" for a read-only sum.
 var reserveCostHoldScript = redis.NewScript(`
 		local entries = redis.call('HGETALL', KEYS[1])
 		local req_id = ARGV[1]
@@ -51,6 +51,7 @@ var reserveCostHoldScript = redis.NewScript(`
 		local limit = tonumber(ARGV[3])
 		local now = tonumber(ARGV[4])
 		local ttl = tonumber(ARGV[5])
+		local inspect = ARGV[6] == 'inspect'
 		local allow_partial = tonumber(ARGV[6])
 		local eps = 1e-9
 
@@ -62,12 +63,13 @@ var reserveCostHoldScript = redis.NewScript(`
 			local amt = tonumber(sep and string.sub(raw, 1, sep - 1) or '0') or 0
 			local exp = tonumber(sep and string.sub(raw, sep + 1) or '0') or 0
 			if exp <= now then
-				redis.call('HDEL', KEYS[1], id)
+				if not inspect then redis.call('HDEL', KEYS[1], id) end
 			elseif id ~= req_id then
 				held = held + amt
 			end
 		end
 
+		if inspect then return string.format('%.8f', held) end
 		local remaining = limit - held
 		if remaining < 0 then
 			remaining = 0
@@ -122,10 +124,6 @@ func (s *CostHoldStore) Reserve(ctx context.Context, bucket, requestID string, a
 		return billing.CostHoldReserveResult{}, fmt.Errorf("cost hold redis client is nil")
 	}
 	ttlSeconds := max(int(ttl/time.Second), costHoldMinTTLSeconds)
-	nowFn := s.now
-	if nowFn == nil {
-		nowFn = time.Now
-	}
 	partialFlag := 0
 	if allowPartial {
 		partialFlag = 1
@@ -135,7 +133,7 @@ func (s *CostHoldStore) Reserve(ctx context.Context, bucket, requestID string, a
 		requestID,
 		strconv.FormatFloat(amount, 'f', 8, 64),
 		strconv.FormatFloat(limit, 'f', 8, 64),
-		nowFn().Unix(),
+		s.nowUnix(),
 		ttlSeconds,
 		partialFlag,
 	).Slice()
@@ -163,6 +161,24 @@ func (s *CostHoldStore) Reserve(ctx context.Context, bucket, requestID string, a
 		Reserved:   reserved,
 		HeldBefore: heldBefore,
 	}, nil
+}
+
+// HeldByOthers counts only active reservations from different request IDs.
+// Inspection leaves all entries and the bucket TTL untouched.
+func (s *CostHoldStore) HeldByOthers(ctx context.Context, bucket, requestID string) (float64, error) {
+	if s == nil || s.rdb == nil {
+		return 0, fmt.Errorf("cost hold redis client is nil")
+	}
+	return reserveCostHoldScript.Run(ctx, s.rdb, []string{costHoldKey(bucket)},
+		requestID, 0, 0, s.nowUnix(), 0, "inspect").Float64()
+}
+
+// nowUnix uses the same expiry clock for reservations and inspection.
+func (s *CostHoldStore) nowUnix() int64 {
+	if s.now != nil {
+		return s.now().Unix()
+	}
+	return time.Now().Unix()
 }
 
 // Release removes requestID from bucket's hold hash. Missing keys or fields

@@ -285,11 +285,7 @@ func (b *nativeGeminiAttemptBridge) Forward(state textflow.AttemptState) textflo
 			sub, _ := gatewayhttp.SubscriptionFromContext(b.c)
 			if err = gatewayhttp.CheckChatCostGuard(requestCtx, b.binding().costGuard, gatewayhttp.ErrorRequestID(b.c), b.apiKey, sub, resolved, billingModel, b.body); err != nil {
 				if admission.IsChatCostRejected(err) {
-					status, _, msg, _ := gatewayhttp.BillingErrorDetails(err)
-					if status < http.StatusInternalServerError {
-						gatewayhttp.MarkOpsClientBusinessLimited(b.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)
-					}
-					gatewayhttp.WriteGoogleError(b.c, status, msg)
+					gatewayhttp.WriteChatCostRejectedError(b.c, protocol.ProtocolGeminiGenerateContent, err)
 				} else {
 					b.reqLog.Error("gemini.cost_guard_check_failed", zap.Error(err))
 					gatewayhttp.WriteGoogleError(b.c, http.StatusInternalServerError, "Failed to evaluate request cost guard")
