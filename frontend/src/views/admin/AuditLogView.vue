@@ -631,7 +631,6 @@ const methodOptions = computed(() => [
 const authMethodOptions = computed<FilterOption[]>(() => [
   { value: '', label: t('admin.audit.filters.all') },
   { value: 'jwt', label: 'JWT', icon: 'login' },
-  { value: 'admin_api_key', label: 'Admin API Key', icon: 'key' },
   { value: 'mcp_token', label: t('admin.mcp.authMethod'), icon: 'puzzle' },
 ])
 

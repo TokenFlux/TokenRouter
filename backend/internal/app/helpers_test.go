@@ -607,7 +607,7 @@ type mixedHTTPProviders struct {
 // routeTestAdminHandlers supplies administrator endpoint receivers to route
 // registration and inventory tests.
 type routeTestAdminHandlers struct {
-	// Administrator API key routes.
+	// Administration of gateway API keys.
 	APIKey *keyhttp.AdminAPIKeyHandler[routingdto.Group]
 	// Provider archive management routes.
 	ProviderArchive *routeprovider.ArchiveHandler
@@ -3872,7 +3872,6 @@ func registerSettingsRoutes(admin *gin.RouterGroup, h *routeTestHandlers) {
 	group := admin.Group("/settings")
 	routesettings.RegisterSettingsSettingsRoutes(group, &routesettings.Handler{}, &routesettings.PreAggregationHandler{})
 	routecreative.RegisterCreativeSettingsRoutes(group, &routecreative.SettingsHandler{})
-	routeidentity.RegisterIdentitySettingsRoutes(group, &routeidentity.AdminKeySettingsHandler{})
 	routeprovider.RegisterProviderSettingsRoutes(group, &routeprovider.RuntimeSettingsHandler{})
 	serverhttp.RegisterPanelSettingsRoutes(group, &serverhttp.PanelSettingsHandler{})
 	gatewayhttp.RegisterGatewaySettingsRoutes(group, &gatewayhttp.RuntimeSettingsHandler{})

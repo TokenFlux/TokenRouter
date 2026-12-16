@@ -137,16 +137,8 @@ func (h *AuditLogHandler) Get(c *gin.Context) {
 // Authorization and trace requirements:
 //  1. Verify a fresh TOTP code for each clear, regardless of the step-up window.
 //  2. Reject administrators who have not enabled TOTP.
-//  3. Reject admin API keys.
-//  4. Persist the actor, IP, user agent, and deleted count in the clearing transaction.
+//  3. Persist the actor, IP, user agent, and deleted count in the clearing transaction.
 func (h *AuditLogHandler) Clear(c *gin.Context) {
-	if c.GetString("auth_method") == audit.AuditAuthMethodAdminAPIKey {
-		response.ErrorWithDetails(c, http.StatusForbidden,
-			"Admin API key cannot clear audit logs; a two-factor verified admin session is required",
-			"STEP_UP_ADMIN_API_KEY_FORBIDDEN", nil)
-		return
-	}
-
 	subject, ok := authctx.GetAuthSubjectFromContext(c)
 	if !ok || subject.UserID <= 0 {
 		response.Unauthorized(c, "Unauthorized")

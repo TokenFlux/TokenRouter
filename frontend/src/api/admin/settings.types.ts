@@ -927,15 +927,6 @@ export interface EmailTemplatePreviewResponse {
 }
 
 /**
- * AdminApiKeyStatus reports whether an administrator API key exists and its
- * masked display value.
- */
-export interface AdminApiKeyStatus {
-  exists: boolean // Stored-key existence flag.
-  masked_key: string // Recorded masked key.
-}
-
-/**
  * OverloadCooldownSettings enables provider cooldown after overload responses
  * and sets its duration in minutes.
  */

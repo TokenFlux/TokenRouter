@@ -21,7 +21,7 @@ import (
 // Protocol endpoints return OAuth JSON directly, while browser administration
 // uses the existing authenticated envelope, permission catalogue, and audit chain.
 // A real administrator JWT session is required for every browser operation;
-// neither an MCP credential nor a management API key can approve an application.
+// an MCP credential cannot approve an application.
 //
 // Public exchange limits are independent from authenticated MCP request limits.
 // The resolved frontend origin supplies every discovery URL and audience. Browser

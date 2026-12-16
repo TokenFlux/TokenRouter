@@ -17,7 +17,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/promotion"
-	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // Signup captures selected limits and grants in the created account, while
@@ -1179,7 +1178,7 @@ func TestAuthService_VerifyTurnstileForRegister_NoSkipWhenEmailVerifyDisabled(t 
 // logging observers and the required flag, while account/session storage is
 // absent because callers exercise CAPTCHA entry points.
 func newAuthServiceForCaptchaRepoTest(repo *captchaSettingsStore, required bool, turnstileVerifier identity.TurnstileVerifier, tencentVerifier identity.TencentCaptchaVerifier) *identity.AuthService {
-	runtime := identity.NewRuntimeSettings(repo, settingscore.ErrSettingNotFound)
+	runtime := identity.NewRuntimeSettings(repo)
 	turnstile := identity.NewTurnstileService(runtime, turnstileVerifier)
 	turnstile.SetObserver(logging.LegacyPrintf)
 	tencent := identity.NewTencentCaptchaService(runtime, tencentVerifier)

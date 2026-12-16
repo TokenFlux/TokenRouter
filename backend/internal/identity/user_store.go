@@ -117,11 +117,6 @@ type UserRepository interface {
 	// multiple matches return a conflict; callers do not treat lookup success as
 	// password or provider proof.
 	GetByEmail(ctx context.Context, email string) (*User, error)
-	// GetFirstAdmin reads the lowest-ID active undeleted administrator in
-	// PostgreSQL. Missing state returns ErrUserNotFound; management-key
-	// authentication validates its credential separately before using this
-	// account as the administrator identity.
-	GetFirstAdmin(ctx context.Context) (*User, error)
 	// Update persists selected account columns and relations from a supplied
 	// snapshot. Balance and total-recharged fields are excluded, and nil input
 	// or an empty mask succeeds without a write; successful work refreshes
@@ -153,7 +148,7 @@ type UserRepository interface {
 	//
 	// The repository clears identity references/channels before the user delete,
 	// then completes its transaction according to actual client/context
-	// participation. Administrator management-key deletion belongs to a separate
+	// participation. User API key deletion belongs to a separate
 	// caller operation that can share its transaction. Callers retain returned
 	// errors and publish applicable authentication changes after the intended
 	// transaction completes.

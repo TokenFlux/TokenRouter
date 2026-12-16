@@ -9,7 +9,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
-	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // aliyunVerifierSpy records credential dispatch and supplies configured verification outcomes.
@@ -260,7 +259,7 @@ func TestAuthServiceVerifyActionCaptchaIfEnabledSkipsWhenOnlyTurnstile(t *testin
 // and an Aliyun spy. It also configures a Turnstile fixture and logging so tests
 // can exercise provider selection through the shared AuthService entry points.
 func newAliyunAuthServiceForTest(options *identity.AuthOptions, values map[string]string, verifier *aliyunVerifierSpy) *identity.AuthService {
-	runtime := identity.NewRuntimeSettings(&captchaSettingsStore{values: values}, settingscore.ErrSettingNotFound)
+	runtime := identity.NewRuntimeSettings(&captchaSettingsStore{values: values})
 	turnstile := identity.NewTurnstileService(runtime, &turnstileVerifierSpy{})
 	turnstile.SetObserver(logging.LegacyPrintf)
 	aliyun := identity.NewAliyunCaptchaService(runtime, verifier)

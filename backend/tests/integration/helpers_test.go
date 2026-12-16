@@ -70,7 +70,7 @@ func newIdentityAuthForTest(
 	}
 	if store != nil {
 		deps.Settings = authSettingsFixture{
-			RuntimeSettings: identity.NewRuntimeSettings(store, settings.ErrSettingNotFound),
+			RuntimeSettings: identity.NewRuntimeSettings(store),
 			GrantSettings: identity.NewGrantSettings(store, identity.GrantSettingsOptions{
 				DefaultBalance: options.Default.UserBalance, DefaultConcurrency: options.Default.UserConcurrency,
 			}),

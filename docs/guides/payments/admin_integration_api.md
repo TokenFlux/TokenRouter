@@ -1,6 +1,6 @@
 # 外部支付管理 API 集成
 
-本文档用于对接外部支付系统（如 `sub2apipay`）与 TokenRouter 的管理 API。其他操作手册见 [指南目录](../index.md)，接口规则见 [HTTP 接口 Project Doc](../../interfaces/http_api.md)。
+本文说明管理员如何核对外部支付订单、发放余额和处理补偿。其他操作手册见 [指南目录](../index.md)，接口规则见 [HTTP 接口 Project Doc](../../interfaces/http_api.md)。
 
 ## 目标
 
@@ -17,13 +17,9 @@
 
 ## 认证
 
-推荐使用以下请求头：
+以下示例供已登录的管理员手动操作。`ADMIN_JWT` 表示当前管理员会话的有效访问令牌，使用 `Authorization: Bearer` 请求头。管理接口不提供服务间访问凭据，不要将管理员会话交给外部支付服务或长期保存到脚本中。
 
-- `x-api-key: admin-<64hex>`
-- `Content-Type: application/json`
-- 幂等接口额外传入 `Idempotency-Key`
-
-管理员 JWT 也可访问管理路由，但服务间调用应使用管理 API Key。
+写请求使用 `Content-Type: application/json`。调用幂等接口时额外传入 `Idempotency-Key`。
 
 ## 一步完成创建并兑换
 
@@ -33,7 +29,7 @@
 
 请求头：
 
-- `x-api-key`
+- `Authorization: Bearer <管理员访问令牌>`
 - `Idempotency-Key`
 
 请求体示例：
@@ -58,7 +54,7 @@
 
 ```bash
 curl -X POST "${BASE}/api/v1/admin/redeem-codes/create-and-redeem" \
-  -H "x-api-key: ${KEY}" \
+  -H "Authorization: Bearer ${ADMIN_JWT}" \
   -H "Idempotency-Key: pay-cm1234567890-success" \
   -H "Content-Type: application/json" \
   -d '{
@@ -76,7 +72,7 @@ curl -X POST "${BASE}/api/v1/admin/redeem-codes/create-and-redeem" \
 
 ```bash
 curl -s "${BASE}/api/v1/admin/users/123" \
-  -H "x-api-key: ${KEY}"
+  -H "Authorization: Bearer ${ADMIN_JWT}"
 ```
 
 ## 余额调整
@@ -97,7 +93,7 @@ curl -s "${BASE}/api/v1/admin/users/123" \
 
 ```bash
 curl -X POST "${BASE}/api/v1/admin/users/123/balance" \
-  -H "x-api-key: ${KEY}" \
+  -H "Authorization: Bearer ${ADMIN_JWT}" \
   -H "Idempotency-Key: balance-subtract-cm1234567890" \
   -H "Content-Type: application/json" \
   -d '{

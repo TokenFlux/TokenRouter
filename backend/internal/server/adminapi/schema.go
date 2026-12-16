@@ -319,10 +319,9 @@ func (c *Catalog) OpenAPI() map[string]any {
 		"openapi":  "3.1.0",
 		"info":     map[string]any{"title": "TokenRouter management API", "version": "1"},
 		"paths":    paths,
-		"security": []map[string]any{{"adminSession": []string{}}, {"adminKey": []string{}}},
+		"security": []map[string]any{{"adminSession": []string{}}},
 		"components": map[string]any{"securitySchemes": map[string]any{
 			"adminSession": map[string]any{"type": "http", "scheme": "bearer", "bearerFormat": "JWT"},
-			"adminKey":     map[string]any{"type": "apiKey", "in": "header", "name": "x-api-key"},
 		}},
 	}
 }

@@ -4,7 +4,6 @@ import {
   isStepUpRequired,
   isStepUpBlocked,
   isStepUpCancelled,
-  stepUpBlockReason,
   StepUpCancelledError,
 } from '../useStepUp'
 
@@ -24,23 +23,11 @@ describe('useStepUp error classification', () => {
     expect(isStepUpRequired(null)).toBe(false)
   })
 
-  // Blocked prerequisite markers are supplied through both supported error fields
-  // alongside a retryable marker. Only missing TOTP setup and forbidden administrator-key
-  // errors must be classified as blocked.
+  // Missing TOTP setup can be reported in either field and cannot be retried.
   it('detects blocked (non-retryable) step-up errors', () => {
     expect(isStepUpBlocked({ code: 'STEP_UP_TOTP_NOT_ENABLED' })).toBe(true)
-    expect(isStepUpBlocked({ reason: 'STEP_UP_ADMIN_API_KEY_FORBIDDEN' })).toBe(true)
+    expect(isStepUpBlocked({ reason: 'STEP_UP_TOTP_NOT_ENABLED' })).toBe(true)
     expect(isStepUpBlocked({ code: 'STEP_UP_REQUIRED' })).toBe(false)
-  })
-
-  // A blocked error supplies its reason marker while an unrelated error supplies another
-  // code. The reason helper must expose the blocked marker and return empty for the
-  // unrelated value.
-  it('surfaces the block reason marker', () => {
-    expect(stepUpBlockReason({ reason: 'STEP_UP_ADMIN_API_KEY_FORBIDDEN' })).toBe(
-      'STEP_UP_ADMIN_API_KEY_FORBIDDEN',
-    )
-    expect(stepUpBlockReason({ code: 'OTHER' })).toBe('')
   })
 })
 

@@ -849,7 +849,7 @@ func (s *adminCreationSettingsStore) GetValue(_ context.Context, key string) (st
 // while the shared setting map supplies current values; recharge policy is
 // deliberately unavailable for creation scenarios.
 func newAdminCreationSettings(repo *adminCreationSettingsStore, opts identity.GrantSettingsOptions) *adminCreationSettings {
-	return &adminCreationSettings{identity.NewRuntimeSettings(repo, settingscore.ErrSettingNotFound), identity.NewGrantSettings(repo, opts)}
+	return &adminCreationSettings{identity.NewRuntimeSettings(repo), identity.NewGrantSettings(repo, opts)}
 }
 
 // IsAffiliateAdminRechargeEnabled panics because account-creation scenarios

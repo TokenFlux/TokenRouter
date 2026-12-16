@@ -485,7 +485,5 @@ export default {
     verifyFailed: 'Verification failed, please try again',
     notEnabled:
       'This operation requires two-factor authentication. Please enable TOTP in your profile first.',
-    adminApiKeyForbidden:
-      'Admin API keys cannot perform this operation. Use a two-factor verified admin session.',
   },
 }

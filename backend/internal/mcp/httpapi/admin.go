@@ -348,7 +348,7 @@ func (h *Handler) openAPI(c *gin.Context) {
 }
 
 // browserSession requires actual JWT authentication for human-only workflow endpoints.
-// Internal dispatch identities and administrator API keys cannot satisfy this
+// Internal dispatch identities cannot satisfy this
 // check even when their operation permission includes the corresponding route.
 func browserSession(c *gin.Context) bool {
 	principal, ok := authctx.GetPrincipal(c)

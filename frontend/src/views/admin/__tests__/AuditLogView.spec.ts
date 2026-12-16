@@ -32,7 +32,8 @@ function page() {
         FilterField: { template: '<div><slot /></div>' },
         DataTable: {
           props: ['data'],
-          template: '<div data-test="rows"><span v-for="row in data">{{ row.id }}</span></div>',
+          template:
+            '<div data-test="rows"><span v-for="row in data">{{ row.id }}<slot v-if="row.auth_method" name="cell-actor" :row="row" /></span></div>',
         },
         BaseDialog: true,
         ConfirmDialog: true,
@@ -81,6 +82,17 @@ describe('audit route filters', () => {
     route.query = {}
     await flushPromises()
     expect(checkedAuthMethod()).toBeNull()
+    wrapper.unmount()
+  })
+
+  // Historical actors remain identifiable after a credential type leaves the filter.
+  it('displays retired authentication methods without offering them as options', async () => {
+    route.query = {}
+    api.list.mockResolvedValueOnce({ items: [{ id: 3, auth_method: 'admin_api_key' }], total: 1 })
+    const wrapper = page()
+    await flushPromises()
+    expect(wrapper.get('[data-test="rows"]').text()).toContain('admin_api_key')
+    expect(wrapper.find('[role="option"][data-value="admin_api_key"]').exists()).toBe(false)
     wrapper.unmount()
   })
 

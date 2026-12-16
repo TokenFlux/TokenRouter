@@ -18,7 +18,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/audit"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/bstats"
 	"github.com/TokenFlux/TokenRouter/internal/config"
@@ -1935,20 +1934,6 @@ func TestUpdateSettingsEnableStepUpRejectsWithoutSession(t *testing.T) {
 	require.NotEqual(t, "true", repo.values[identity.SettingKeyStepUpEnabled])
 }
 
-// TestUpdateSettingsEnableStepUpRejectsAdminAPIKey requests step-up enablement
-// using an administrator API-Key marker. It checks Forbidden with the dedicated
-// admin-key rejection reason before the settings transition is accepted.
-func TestUpdateSettingsEnableStepUpRejectsAdminAPIKey(t *testing.T) {
-	h, _ := newStepUpSwitchTestHandler(t, map[string]string{})
-
-	rec := doUpdateSettings(t, h, map[string]any{"step_up_enabled": true}, func(c *gin.Context) {
-		c.Set("auth_method", audit.AuditAuthMethodAdminAPIKey)
-	})
-
-	require.Equal(t, http.StatusForbidden, rec.Code)
-	require.Contains(t, rec.Body.String(), "STEP_UP_ADMIN_API_KEY_FORBIDDEN")
-}
-
 // TestUpdateSettingsEnableStepUpFailsClosedWithoutUserService provides an
 // authenticated subject but omits the user service during step-up enablement.
 // It checks InternalServerError and retains a value other than true in storage.
@@ -1974,23 +1959,6 @@ func TestUpdateSettingsDisableStepUpRequiresStepUp(t *testing.T) {
 	rec := doUpdateSettings(t, h, map[string]any{"step_up_enabled": false}, nil)
 
 	require.Equal(t, http.StatusUnauthorized, rec.Code)
-	require.Equal(t, "true", repo.values[identity.SettingKeyStepUpEnabled])
-}
-
-// TestUpdateSettingsDisableStepUpRejectsAdminAPIKey requests step-up
-// disablement using an administrator API-Key marker. It checks Forbidden, the
-// dedicated rejection reason, and retained enabled state in storage.
-func TestUpdateSettingsDisableStepUpRejectsAdminAPIKey(t *testing.T) {
-	h, repo := newStepUpSwitchTestHandler(t, map[string]string{
-		identity.SettingKeyStepUpEnabled: "true",
-	})
-
-	rec := doUpdateSettings(t, h, map[string]any{"step_up_enabled": false}, func(c *gin.Context) {
-		c.Set("auth_method", audit.AuditAuthMethodAdminAPIKey)
-	})
-
-	require.Equal(t, http.StatusForbidden, rec.Code)
-	require.Contains(t, rec.Body.String(), "STEP_UP_ADMIN_API_KEY_FORBIDDEN")
 	require.Equal(t, "true", repo.values[identity.SettingKeyStepUpEnabled])
 }
 

@@ -273,14 +273,6 @@ func (s *userHandlerRepoStub) GetByEmail(context.Context, string) (*identitycore
 	return &cloned, nil
 }
 
-// GetFirstAdmin returns an outer copy of the fixture user without checking
-// role. The user is required, and nested references remain shared rather than
-// implementing an administrator search repository.
-func (s *userHandlerRepoStub) GetFirstAdmin(context.Context) (*identitycore.User, error) {
-	cloned := *s.user
-	return &cloned, nil
-}
-
 // Update stores an outer copy of the supplied user and ignores the field
 // selector. Nested data remains shared with that value, and fixture callers
 // coordinate mutation while profile operations use it.

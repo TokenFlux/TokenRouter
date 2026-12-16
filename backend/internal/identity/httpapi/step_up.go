@@ -19,11 +19,9 @@ import (
 // Authorization credential and finally a user-based key when both values are
 // absent.
 //
-// The verified principal supplies the credential kind when present.
-// Administrator API keys are refused before user lookup, while JWT requests
-// must identify a user with TOTP enabled and a current grant. Settings can
-// disable this check, but missing settings leave it active; grant lookup
-// failures produce a service-unavailable response.
+// Internal MCP calls require a confirmed session when step-up is enabled.
+// Missing settings leave enforcement active, and grant lookup failures
+// produce a service-unavailable response.
 
 // StepUpSessionKey selects the session identifier used to store and check TOTP
 // grants. A private principal overrides the compatibility session ID, even
@@ -81,17 +79,6 @@ func EnforceStepUp(c *gin.Context, grantChecker StepUpGrantChecker, userReader U
 		return true
 	}
 
-	adminAPIKey := c.GetString("auth_method") == "admin_api_key"
-	if principal, ok := authctx.GetPrincipal(c); ok {
-		// The private principal captures the verified credential kind, so later
-		// compatibility auth_method writes cannot change API-key admission here.
-		adminAPIKey = principal.CredentialKind == "admin_api_key"
-	}
-	if adminAPIKey {
-		AbortWithError(c, 403, "STEP_UP_ADMIN_API_KEY_FORBIDDEN",
-			"Admin API key cannot access this endpoint; a two-factor verified admin session is required")
-		return false
-	}
 	if principal, ok := authctx.GetPrincipal(c); ok && principal.CredentialKind == "mcp_token" && principal.SessionID == "" {
 		AbortWithError(c, 403, "STEP_UP_REQUIRED", "This operation requires browser confirmation with recent two-factor verification")
 		return false

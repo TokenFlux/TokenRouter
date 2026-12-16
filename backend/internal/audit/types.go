@@ -15,10 +15,8 @@ import (
 // the metadata supplied by the request handler.
 
 const (
-	// Authentication labels match the middleware's auth_method values and distinguish
-	// session-based administrators from API-key callers in stored records and filters.
-	AuditAuthMethodJWT         = "jwt"           // authenticated JWT session
-	AuditAuthMethodAdminAPIKey = "admin_api_key" // administrator API key
+	// AuditAuthMethodJWT identifies an authenticated panel session.
+	AuditAuthMethodJWT = "jwt"
 
 	// Body limits bound the raw data inspected by the redactor and the encoded text
 	// retained in the database. Middleware reads one extra byte to detect overflow.

@@ -88,11 +88,7 @@ Google One Tap 是 Google 登录的浏览器端凭据入口，身份类型仍为
 3. 核对声明中的 `token_version` 与当前凭据指纹（由规范化邮箱和 `password_hash` 推导），不一致时拒绝。
 4. 开启会话绑定时核对客户端绑定摘要 `bnd`，通过后将用户 ID、邮箱和角色写入 Gin 上下文。
 
-管理员路由接受两种凭据：
-
-- 管理员 JWT：照常校验用户状态和 `token_version`。
-- `x-api-key` 管理密钥：代表配置中的第一个实际管理员账户。敏感设置开启 step-up 后，管理密钥无法通过二次验证，须改用带有效 `sid` 的管理员 JWT。
-- WebSocket：可从约定子协议读取 JWT，同样核对当前用户。
+管理 REST 入口仅接受管理员 Bearer JWT。WebSocket 升级优先校验子协议里的非空 `jwt.<token>`，缺失时读取 Bearer JWT。两者都按上述流程核对当前账户和管理员角色，`x-api-key` 不参与身份选择。[MCP 管理接口](../interfaces/mcp_management.md#access_tokens)在服务端独立授权后分派请求。
 
 ## 会话生命周期
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,6 +69,15 @@ func TestAdminAuthJWTValidatesTokenVersion(t *testing.T) {
 	router.Use(identityhttp.AdminAuth(authService, userService, nil, nil))
 	router.GET("/t", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"ok": true})
+	})
+
+	t.Run("key_without_jwt_rejected", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/t", nil)
+		req.Header.Set("x-api-key", "admin-"+strings.Repeat("a", 64))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		require.Equal(t, http.StatusUnauthorized, w.Code)
+		require.Contains(t, w.Body.String(), "UNAUTHORIZED")
 	})
 
 	t.Run("token_version_mismatch_rejected", func(t *testing.T) {
@@ -175,13 +185,6 @@ func (s *stubUserRepo) GetByID(ctx context.Context, id int64) (*identity.User, e
 // absent avatar data, so this call exposes an unexpected dependency.
 func (s *stubUserRepo) GetByEmail(ctx context.Context, email string) (*identity.User, error) {
 	panic("unexpected GetByEmail call")
-}
-
-// GetFirstAdmin panics when authentication reaches this unsupported repository
-// operation in the fixture. The tests configure current-user ID lookup and
-// absent avatar data, so this call exposes an unexpected dependency.
-func (s *stubUserRepo) GetFirstAdmin(ctx context.Context) (*identity.User, error) {
-	panic("unexpected GetFirstAdmin call")
 }
 
 // Update panics when authentication reaches this unsupported repository

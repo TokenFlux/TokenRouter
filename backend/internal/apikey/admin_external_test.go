@@ -405,12 +405,6 @@ func (s *userRepoStubForGroupUpdate) GetByEmail(context.Context, string) (*ident
 	panic("unexpected")
 }
 
-// GetFirstAdmin panics when the administrator group fixture receives an
-// unsupported GetFirstAdmin call.
-func (s *userRepoStubForGroupUpdate) GetFirstAdmin(context.Context) (*identity.User, error) {
-	panic("unexpected")
-}
-
 // Update panics when the administrator group fixture receives an unsupported
 // Update call.
 func (s *userRepoStubForGroupUpdate) Update(context.Context, *identity.User, identity.UserUpdateFields) error {

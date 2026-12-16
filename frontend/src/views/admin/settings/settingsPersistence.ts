@@ -4,12 +4,7 @@ import { adminAPI } from '@/api'
 import type { SystemSettings, UpdateSettingsRequest } from '@/api/admin/settings'
 import { useAppStore } from '@/stores'
 import { useAdminSettingsStore } from '@/stores/adminSettings'
-import {
-  useStepUp,
-  isStepUpCancelled,
-  isStepUpBlocked,
-  stepUpBlockReason,
-} from '@/composables/useStepUp'
+import { useStepUp, isStepUpCancelled, isStepUpBlocked } from '@/composables/useStepUp'
 import { extractApiErrorMessage } from '@/utils/apiError'
 
 /**
@@ -157,11 +152,7 @@ export function useSettingsPersistence(actions: SettingsPersistenceActions) {
         return false
       }
       if (isStepUpBlocked(error)) {
-        appStore.showError(
-          stepUpBlockReason(error) === 'STEP_UP_ADMIN_API_KEY_FORBIDDEN'
-            ? t('stepUp.adminApiKeyForbidden')
-            : t('stepUp.notEnabled'),
-        )
+        appStore.showError(t('stepUp.notEnabled'))
         return false
       }
       // Enabling step-up requires the current administrator to configure TOTP;

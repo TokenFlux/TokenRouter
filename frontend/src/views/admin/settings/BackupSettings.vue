@@ -536,12 +536,7 @@ import type {
   BackupRecord,
   BackupStorageConfig,
 } from '@/api/admin/backup'
-import {
-  useStepUp,
-  isStepUpBlocked,
-  isStepUpCancelled,
-  stepUpBlockReason,
-} from '@/composables/useStepUp'
+import { useStepUp, isStepUpBlocked, isStepUpCancelled } from '@/composables/useStepUp'
 import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useDirtyTracker } from '@/composables/useDirtyTracker'
@@ -603,11 +598,7 @@ const backupStepUp = useStepUp()
  */
 function reportStepUpBlocked(error: unknown): boolean {
   if (!isStepUpBlocked(error)) return false
-  appStore.showError(
-    stepUpBlockReason(error) === 'STEP_UP_ADMIN_API_KEY_FORBIDDEN'
-      ? t('stepUp.adminApiKeyForbidden')
-      : t('stepUp.notEnabled'),
-  )
+  appStore.showError(t('stepUp.notEnabled'))
   return true
 }
 

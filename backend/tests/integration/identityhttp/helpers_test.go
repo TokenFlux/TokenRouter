@@ -1028,12 +1028,6 @@ func (r *oauthPendingFlowUserRepo) GetByEmail(ctx context.Context, email string)
 	return oauthPendingFlowServiceUser(entity), nil
 }
 
-// GetFirstAdmin rejects unsupported administrator lookup by panicking in this
-// test fixture.
-func (r *oauthPendingFlowUserRepo) GetFirstAdmin(context.Context) (*identitycore.User, error) {
-	panic("unexpected GetFirstAdmin call")
-}
-
 // Update ignores fields and writes the listed scalar snapshot values plus
 // supplied nonnil optional fields. Nil optional timestamps and TOTP-secret
 // pointers leave their stored columns unchanged; a successful save updates
@@ -2411,7 +2405,7 @@ func newAuthSettingsFixture(repo settings.Repository, cfg *config.Config) *authS
 	store := settings.New(repo)
 	oauth := identitycore.NewOAuthSettings(store, &identitycore.OAuthSettingsDefaults{LinuxDo: cfg.Auth.OAuth.LinuxDo, DingTalk: cfg.Auth.OAuth.DingTalk.IdentityDefaults(), OIDC: cfg.Auth.OAuth.OIDC, WeChat: cfg.Auth.OAuth.WeChat.IdentityDefaults(), GitHubOAuth: cfg.Auth.OAuth.GitHub, GoogleOAuth: cfg.Auth.OAuth.Google}, provider.ResolveSettingsOIDCMetadata)
 	grants := identitycore.NewGrantSettings(store, identitycore.GrantSettingsOptions{DefaultBalance: cfg.UserDefaults.Balance, DefaultConcurrency: cfg.UserDefaults.Concurrency})
-	value := &authSettingsFixture{RuntimeSettings: identitycore.NewRuntimeSettings(store, settings.ErrSettingNotFound), GrantSettings: grants, DisplaySettings: site.NewDisplaySettings(store, func() string { return cfg.Site.FrontendURL }), oauth: oauth, promotion: promotion.NewRuntimeSettings(store), backend: admission.NewBackendMode(store, nil)}
+	value := &authSettingsFixture{RuntimeSettings: identitycore.NewRuntimeSettings(store), GrantSettings: grants, DisplaySettings: site.NewDisplaySettings(store, func() string { return cfg.Site.FrontendURL }), oauth: oauth, promotion: promotion.NewRuntimeSettings(store), backend: admission.NewBackendMode(store, nil)}
 	value.public = site.NewPublicService(site.NewInputSource(store, site.PublicInputOptions{Auth: func(raw map[string]string) site.PublicAuth {
 		v := oauth.PublicSettingsFromValues(raw)
 		enabled, selfService := team.PublicSettings(raw, cfg.Team.Enabled, cfg.Team.SelfServiceEnabled)

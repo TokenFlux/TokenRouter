@@ -18,7 +18,7 @@ var ManagementOperations = map[string]*adminapi.Operation{
 		Title:  "Clear",
 		Description: "Clear deletes all audit records and persists a trace of the operation.  Authorization and " +
 			"trace requirements:  1. Verify a fresh TOTP code for each clear, regardless of the step-up " +
-			"window.  2. Reject administrators who have not enabled TOTP.  3. Reject admin API keys.  4. " +
+			"window.  2. Reject administrators who have not enabled TOTP.  3. " +
 			"Persist the actor, IP, user agent, and deleted count in the clearing transaction. Omitted " +
 			"body fields follow the HTTP handler defaults; explicit null and empty collections retain " +
 			"their documented meanings. Browser confirmation by the token owner is required.",

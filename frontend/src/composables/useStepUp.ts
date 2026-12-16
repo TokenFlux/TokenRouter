@@ -11,11 +11,9 @@ import { ref } from 'vue'
 // promise; controller disposal has no automatic settlement. Consumers mount the dialog and
 // handle error feedback around the returned action promise.
 
-// STEP_UP_REQUIRED and the blocked prerequisite markers classify API failures before the
-// controller decides whether to prompt.
+// These markers distinguish a required challenge from missing TOTP setup.
 const STEP_UP_REQUIRED = 'STEP_UP_REQUIRED'
 const STEP_UP_TOTP_NOT_ENABLED = 'STEP_UP_TOTP_NOT_ENABLED'
-const STEP_UP_ADMIN_API_KEY_FORBIDDEN = 'STEP_UP_ADMIN_API_KEY_FORBIDDEN'
 
 // StepUpCancelledError identifies a user-cancelled verification prompt for caller error
 // handling.
@@ -56,18 +54,9 @@ export function isStepUpRequired(err: unknown): boolean {
   return markerOf(err) === STEP_UP_REQUIRED
 }
 
-// isStepUpBlocked identifies missing TOTP setup or forbidden administrator API-key
-// verification.
+// isStepUpBlocked identifies missing TOTP setup, which a retry cannot resolve.
 export function isStepUpBlocked(err: unknown): boolean {
-  const m = markerOf(err)
-  return m === STEP_UP_TOTP_NOT_ENABLED || m === STEP_UP_ADMIN_API_KEY_FORBIDDEN
-}
-
-// stepUpBlockReason returns the first recognized step-up marker from an error. It
-// returns an empty string for unrelated markers, and callers use that distinction when
-// selecting verification failure text.
-export function stepUpBlockReason(err: unknown): string {
-  return markerOf(err)
+  return markerOf(err) === STEP_UP_TOTP_NOT_ENABLED
 }
 
 // StepUpController describes the dialog state and operations returned by useStepUp.
@@ -78,15 +67,10 @@ export type StepUpController = ReturnType<typeof useStepUp>
 // cancellation events. Callers serialize prompts because one resolver slot represents the
 // pending decision.
 //
-// A blocked action records its marker and propagates its error. A required action waits
-// for the current prompt, converts cancellation into StepUpCancelledError, and retries
-// once after approval. The retry executes outside the original catch, so repeated failures
-// propagate directly.
+// A required action waits for the prompt and retries once after approval.
+// Cancellation produces StepUpCancelledError. Other errors propagate directly.
 export function useStepUp() {
-  // visible exposes the dialog, blockedReason retains the latest blocked marker, and
-  // resolver stores one pending decision that callers settle through dialog events.
   const visible = ref(false)
-  const blockedReason = ref<string>('')
   let resolver: ((ok: boolean) => void) | null = null
 
   // prompt opens the verification dialog and returns its pending decision promise. Callers
@@ -118,8 +102,7 @@ export function useStepUp() {
   }
 
   // run executes a sensitive action and returns its result, prompting when the initial
-  // failure requests step-up verification. Blocked prerequisite failures update
-  // blockedReason and propagate unchanged; other unrelated failures also propagate.
+  // failure requests step-up verification. All other failures propagate unchanged.
   //
   // A required prompt waits for user approval before one retry. Cancellation throws
   // StepUpCancelledError, and the retry's failure propagates directly because it is
@@ -129,10 +112,6 @@ export function useStepUp() {
     try {
       return await action()
     } catch (err) {
-      if (isStepUpBlocked(err)) {
-        blockedReason.value = markerOf(err)
-        throw err
-      }
       if (!isStepUpRequired(err)) {
         throw err
       }
@@ -149,7 +128,6 @@ export function useStepUp() {
 
   return {
     visible,
-    blockedReason,
     prompt,
     onVerified,
     onCancel,

@@ -55,7 +55,6 @@ var identityAssemblyProviders = wire.NewSet(
 	provideOAuthSettings,
 	provideGrantSettings,
 	provideIdentitySettings,
-	identityhttp.NewAdminKeySettingsHandler,
 	providePanelUserHTTP,
 	provideJWTAuth,
 	provideAdminAuth,

@@ -2,15 +2,11 @@ package identity
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
-	"errors"
 	"fmt"
 	"strconv"
 )
 
-// runtime_settings.go reads authentication switches and account defaults and
-// manages the administrator API key.
+// runtime_settings.go reads authentication switches and account defaults.
 // Authentication feature checks interpret persisted text each time they run.
 // Most switches enable a feature only for the exact value true and select
 // disabled after a store failure, while numeric account limits use their own
@@ -19,17 +15,9 @@ import (
 //
 // CAPTCHA verification reads its switches and server credentials through one
 // GetMultiple call, keeping provider dispatch on one supplied batch value.
-// Administrator key management distinguishes an absent setting from other store
-// failures and returns a newly generated raw key after persistence succeeds.
-// Status reads apply a display mask; authentication reads the stored key
-// itself.
 
-// These keys name persistent identity switches, credentials and default account
-// limits; AdminAPIKeyPrefix identifies generated keys accepted by administrator
-// authentication.
+// These keys name persistent identity switches, credentials and account limits.
 const (
-	AdminAPIKeyPrefix                             = "admin-"
-	SettingKeyAdminAPIKey                         = "admin_api_key"
 	SettingKeyAliyunCaptchaAccessKeyID            = "aliyun_captcha_access_key_id"
 	SettingKeyAliyunCaptchaAccessKeySecret        = "aliyun_captcha_access_key_secret"
 	SettingKeyAliyunCaptchaEnabled                = "aliyun_captcha_enabled"
@@ -68,33 +56,16 @@ type RuntimeSettingsStore interface {
 	// Absent keys stay absent from the map, while a batch failure is returned
 	// before CAPTCHA callers can select their provider or credentials.
 	GetMultiple(context.Context, []string) (map[string]string, error)
-	// Set persists one supplied setting value and returns its storage result.
-	// Administrator key generation returns its raw credential only after this
-	// operation succeeds; persistence failures remain visible to that caller.
-	Set(context.Context, string, string) error
-	// Delete removes the requested stored identity setting and returns the result.
-	// Administrator key removal delegates to this operation; the store owns the
-	// database delete and any failure returned to the management caller.
-	Delete(context.Context, string) error
 }
 
-// RuntimeSettings interprets current registration, security, CAPTCHA and
-// administrator key settings.
+// RuntimeSettings interprets current registration, security and CAPTCHA settings.
 type RuntimeSettings struct {
-	// settingRepo is used for current reads and administrator credential writes.
-	// Configure it before calling getters other than the nil-tolerant API Key
-	// limit getter.
-	settingRepo RuntimeSettingsStore
-	// notFound identifies an absent key for administrator status and credential
-	// reads. Other read failures stay errors on those two methods.
-	notFound error
+	settingRepo RuntimeSettingsStore // current identity policy reader
 }
 
-// NewRuntimeSettings binds identity setting reads to the supplied store and
-// missing-value error. Configure a usable store before invoking its getters;
-// the instance retains both inputs and reads current values per operation.
-func NewRuntimeSettings(repo RuntimeSettingsStore, notFound error) *RuntimeSettings {
-	return &RuntimeSettings{settingRepo: repo, notFound: notFound}
+// NewRuntimeSettings binds identity policy reads to the supplied store.
+func NewRuntimeSettings(repo RuntimeSettingsStore) *RuntimeSettings {
+	return &RuntimeSettings{settingRepo: repo}
 }
 
 // IsRegistrationEnabled reads the current registration switch.
@@ -357,84 +328,6 @@ func (s *RuntimeSettings) GetTencentCaptchaConfig(ctx context.Context) TencentCa
 		return TencentCaptchaConfig{}
 	}
 	return config.Tencent
-}
-
-// GenerateAdminAPIKey creates and persists a random administrator credential.
-// Thirty-two random bytes become lowercase hex after AdminAPIKeyPrefix; the raw
-// key is returned only when the setting write succeeds, and persistence errors
-// are returned to the administrator. An io.ReadFull error in crypto/rand.Read
-// terminates the process before the setting write.
-func (s *RuntimeSettings) GenerateAdminAPIKey(ctx context.Context) (string, error) {
-	// Thirty-two random bytes produce sixty-four hexadecimal credential
-	// characters.
-	bytes := make([]byte, 32)
-	if _, err := rand.Read(bytes); err != nil {
-		return "", fmt.Errorf("generate random bytes: %w", err)
-	}
-
-	key := AdminAPIKeyPrefix + hex.EncodeToString(bytes)
-
-	// Persist the complete generated credential before returning it to management,
-	// so a failed setting write cannot be reported as a usable new administrator
-	// key.
-	if err := s.settingRepo.Set(ctx, SettingKeyAdminAPIKey, key); err != nil {
-		return "", fmt.Errorf("save admin api key: %w", err)
-	}
-
-	return key, nil
-}
-
-// GetAdminAPIKeyStatus reports whether an administrator credential is stored
-// and returns its display value. Missing settings and empty values report false
-// with no error; other read failures remain errors. Values longer than fourteen
-// bytes show their first ten and final four bytes around an ellipsis.
-func (s *RuntimeSettings) GetAdminAPIKeyStatus(ctx context.Context) (maskedKey string, exists bool, err error) {
-	key, err := s.settingRepo.GetValue(ctx, SettingKeyAdminAPIKey)
-	if err != nil {
-		if errors.Is(err, s.notFound) {
-			// A missing credential is a normal unconfigured state for management;
-			// report absent status while other storage failures still return errors.
-			return "", false, nil
-		}
-		return "", false, err
-	}
-	if key == "" {
-		return "", false, nil
-	}
-
-	// Longer credentials reveal the prefix and final four bytes for
-	// identification.
-	if len(key) > 14 {
-		maskedKey = key[:10] + "..." + key[len(key)-4:]
-	} else {
-		maskedKey = key
-	}
-
-	return maskedKey, true, nil
-}
-
-// GetAdminAPIKey reads the stored raw credential used for administrator
-// authentication.
-// The configured missing-setting error becomes an empty string with no error;
-// other failures remain errors, and stored text is returned unchanged.
-func (s *RuntimeSettings) GetAdminAPIKey(ctx context.Context) (string, error) {
-	key, err := s.settingRepo.GetValue(ctx, SettingKeyAdminAPIKey)
-	if err != nil {
-		if errors.Is(err, s.notFound) {
-			// A missing setting denotes an unconfigured management credential, so its
-			// absence is a usable empty result rather than a storage failure for
-			// callers.
-			return "", nil
-		}
-		return "", err
-	}
-	return key, nil
-}
-
-// DeleteAdminAPIKey removes the administrator credential through the configured
-// settings store.
-func (s *RuntimeSettings) DeleteAdminAPIKey(ctx context.Context) error {
-	return s.settingRepo.Delete(ctx, SettingKeyAdminAPIKey)
 }
 
 // IsRegistrationEmailNormalizationEnabled reads the current registration

@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/identity"
-	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 )
 
 // newTencentCaptchaTestService creates a Tencent fixture with the default site.
@@ -32,7 +31,7 @@ func newTencentCaptchaTestServiceWithRegion(verifier identity.TencentCaptchaVeri
 	if region != "" {
 		values[identity.SettingKeyTencentCaptchaRegion] = region
 	}
-	settings := identity.NewRuntimeSettings(&captchaSettingsStore{values: values}, settingscore.ErrSettingNotFound)
+	settings := identity.NewRuntimeSettings(&captchaSettingsStore{values: values})
 	return identity.NewTencentCaptchaService(settings, verifier)
 }
 
@@ -125,7 +124,7 @@ func TestTencentCaptchaServiceRejectsIncompleteConfiguration(t *testing.T) {
 	settings := identity.NewRuntimeSettings(&captchaSettingsStore{values: map[string]string{
 		identity.SettingKeyTencentCaptchaEnabled: "true",
 		identity.SettingKeyTencentCaptchaAppID:   "123456789",
-	}}, settingscore.ErrSettingNotFound)
+	}})
 	verifier := &tencentCaptchaVerifierStub{response: &identity.TencentCaptchaVerifyResponse{CaptchaCode: 1}}
 	svc := identity.NewTencentCaptchaService(settings, verifier)
 
@@ -139,7 +138,7 @@ func TestTencentCaptchaServiceRejectsIncompleteConfiguration(t *testing.T) {
 // read fail before provider validation. Authentication must return service
 // unavailable and leave the external verifier's call count at zero.
 func TestTencentCaptchaServiceFailsClosedOnSettingsReadError(t *testing.T) {
-	settings := identity.NewRuntimeSettings(&captchaSettingsStore{err: errors.New("settings unavailable")}, settingscore.ErrSettingNotFound)
+	settings := identity.NewRuntimeSettings(&captchaSettingsStore{err: errors.New("settings unavailable")})
 	verifier := &tencentCaptchaVerifierStub{response: &identity.TencentCaptchaVerifyResponse{CaptchaCode: 1}}
 	svc := identity.NewTencentCaptchaService(settings, verifier)
 

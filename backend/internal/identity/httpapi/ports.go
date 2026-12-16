@@ -25,17 +25,6 @@ type UserReader interface {
 	GetByID(context.Context, int64) (*identity.User, error)
 }
 
-// AdminUserReader also resolves the administrator represented by a configured
-// management key.
-type AdminUserReader interface {
-	UserReader // current account lookup
-	// GetFirstAdmin returns the account represented by the configured
-	// administrator key. Callers treat lookup errors as an unavailable
-	// administrator and use the returned role and concurrency for Gin
-	// authentication.
-	GetFirstAdmin(context.Context) (*identity.User, error)
-}
-
 // ActivityToucher records successful panel authentication for account activity
 // summaries.
 type ActivityToucher interface {
@@ -57,24 +46,12 @@ type SessionAuth interface {
 	// and still reject the current access-token request.
 	RevokeSessionFamily(context.Context, string) error
 }
-type (
-	// BindingSettings supplies the runtime switch for access-token network
-	// binding.
-	BindingSettings interface {
-		// IsSessionBindingEnabled reports whether access-token request fingerprints
-		// are checked.
-		IsSessionBindingEnabled(context.Context) bool
-	}
-	// AuthSettings combines binding configuration with the stored administrator
-	// management credential.
-	AuthSettings interface {
-		BindingSettings // network binding switch
-		// GetAdminAPIKey returns the configured administrator credential for exact
-		// comparison. Authentication treats an empty value as a mismatch and a read
-		// error as an internal failure.
-		GetAdminAPIKey(context.Context) (string, error)
-	}
-)
+
+// BindingSettings supplies the runtime switch for access-token network binding.
+type BindingSettings interface {
+	// IsSessionBindingEnabled reports whether access-token request fingerprints are checked.
+	IsSessionBindingEnabled(context.Context) bool
+}
 
 type (
 	// StepUpSettingReader supplies the runtime switch for sensitive-operation

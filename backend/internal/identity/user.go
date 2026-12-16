@@ -164,11 +164,10 @@ type NotifyEmailEntry = contact.Entry
 type Principal struct {
 	UserID int64  // authenticated local account identifier
 	Role   string // current global account role
-	// SessionID carries JWT session identity when present. Administrator API Key
-	// principals leave it empty, so sid-based step-up grants cannot use that
-	// credential. Confirmed MCP dispatches carry the approving browser session.
+	// SessionID identifies the JWT session or the browser session that
+	// approved an MCP dispatch. Unconfirmed dispatches have no session.
 	SessionID      string
-	CredentialKind string // jwt, admin_api_key, api_key, or mcp_token
+	CredentialKind string // jwt, api_key, or mcp_token
 }
 
 // IsAdmin reports whether the stored global role equals the administrator

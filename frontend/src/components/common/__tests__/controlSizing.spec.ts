@@ -154,7 +154,6 @@ describe('36px control sizing', () => {
         'xl:grid-cols-[minmax(0,1fr)_minmax(360px,440px)]',
       ],
     ],
-    ['views/admin/settings/AdminApiKeySettings.vue', ['btn', 'btn-primary', 'btn-sm', 'h-9']],
     [
       'views/admin/settings/IdentitySettings.vue',
       ['btn', 'btn-secondary', 'btn-sm', 'h-9', 'shrink-0'],

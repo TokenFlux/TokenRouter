@@ -239,10 +239,6 @@ type authSettingsFixture struct {
 // captchaSettingsStore counts runtime-setting reads and supplies configured
 // batch failures.
 type captchaSettingsStore struct {
-	// RuntimeSettingsStore supplies any method not overridden by this counting
-	// fixture. A nil embedded implementation panics if a test reaches those
-	// other capabilities.
-	identity.RuntimeSettingsStore
 	// mu protects values, err, getValueCalls and getMultipleCalls during
 	// selected reads. Tests complete direct configuration before concurrent
 	// reads and inspect counters after operations finish.
@@ -339,12 +335,6 @@ func (s *emailSyncRepoStub) GetByID(_ context.Context, _ int64) (*identity.User,
 // GetByEmail returns user-not-found for every mailbox lookup in this fixture.
 func (s *emailSyncRepoStub) GetByEmail(_ context.Context, _ string) (*identity.User, error) {
 	return nil, identity.ErrUserNotFound
-}
-
-// GetFirstAdmin returns a fixture error for an unexpected administrator
-// lookup.
-func (s *emailSyncRepoStub) GetFirstAdmin(context.Context) (*identity.User, error) {
-	return nil, fmt.Errorf("unexpected GetFirstAdmin call")
 }
 
 // Update records and retains the supplied account while increasing its call
@@ -601,12 +591,6 @@ func (s *emailNormalizationRepoStub) GetByIDIncludeDeleted(ctx context.Context, 
 // GetByEmail returns user-not-found for every exact-mailbox read in this
 // fixture.
 func (s *emailNormalizationRepoStub) GetByEmail(context.Context, string) (*identity.User, error) {
-	return nil, identity.ErrUserNotFound
-}
-
-// GetFirstAdmin returns user-not-found for administrator reads in this
-// normalization fixture.
-func (s *emailNormalizationRepoStub) GetFirstAdmin(context.Context) (*identity.User, error) {
 	return nil, identity.ErrUserNotFound
 }
 
@@ -914,12 +898,6 @@ func (s *userRepoStub) GetByEmail(ctx context.Context, email string) (*identity.
 		return s.user, nil
 	}
 	return nil, identity.ErrUserNotFound
-}
-
-// GetFirstAdmin panics when administrator-account discovery reaches the
-// authentication-account fixture.
-func (s *userRepoStub) GetFirstAdmin(ctx context.Context) (*identity.User, error) {
-	panic("unexpected GetFirstAdmin call")
 }
 
 // Update records and retains the supplied account, also publishing it under
@@ -1459,7 +1437,7 @@ func newAuthSettingsFixture(repo settingscore.Repository, cfg *config.Config) *a
 		grants.DefaultConcurrency = cfg.UserDefaults.Concurrency
 	}
 	return &authSettingsFixture{
-		RuntimeSettings: identity.NewRuntimeSettings(repo, settingscore.ErrSettingNotFound),
+		RuntimeSettings: identity.NewRuntimeSettings(repo),
 		GrantSettings:   identity.NewGrantSettings(repo, grants),
 		OAuthSettings:   identity.NewOAuthSettings(repo, defaults, identityprovider.ResolveSettingsOIDCMetadata),
 		DisplaySettings: site.NewDisplaySettings(repo, nil),

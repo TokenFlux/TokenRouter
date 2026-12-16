@@ -142,12 +142,7 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import Select from '@/components/common/Select.vue'
 import UserAttributeForm from '@/components/user/UserAttributeForm.vue'
 import Icon from '@/components/icons/Icon.vue'
-import {
-  useStepUp,
-  isStepUpBlocked,
-  isStepUpCancelled,
-  stepUpBlockReason,
-} from '@/composables/useStepUp'
+import { useStepUp, isStepUpBlocked, isStepUpCancelled } from '@/composables/useStepUp'
 import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue'
 import { MAX_USER_API_KEY_LIMIT } from '@/constants/user'
 
@@ -337,11 +332,7 @@ const handleUpdateUser = async () => {
       // Cancelled verification keeps the selected user's draft open for editing, so the
       // component suppresses the ordinary update-failure notification for that outcome.
     } else if (isStepUpBlocked(e)) {
-      appStore.showError(
-        stepUpBlockReason(e) === 'STEP_UP_ADMIN_API_KEY_FORBIDDEN'
-          ? t('stepUp.adminApiKeyForbidden')
-          : t('stepUp.notEnabled'),
-      )
+      appStore.showError(t('stepUp.notEnabled'))
     } else {
       appStore.showError(e?.message || t('admin.users.failedToUpdate'))
     }

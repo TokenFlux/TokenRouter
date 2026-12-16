@@ -54,7 +54,7 @@ func provideAuditSettings(store *settings.Store) *audit.RetentionSettings {
 // provideIdentitySettings binds identity runtime policy with the
 // missing-setting sentinel.
 func provideIdentitySettings(store *settings.Store) *identity.RuntimeSettings {
-	return identity.NewRuntimeSettings(store, settings.ErrSettingNotFound)
+	return identity.NewRuntimeSettings(store)
 }
 
 // provideBackendMode binds cached backend admission policy and warning

@@ -37,11 +37,6 @@ type captchaRuntimeFixture struct {
 	runtime *identity.RuntimeSettings // CAPTCHA runtime settings reader
 }
 
-// Get returns the missing-setting error for direct fixture record reads.
-func (r *oauthCaptchaSettingRepo) Get(context.Context, string) (*settingscore.Setting, error) {
-	return nil, settingscore.ErrSettingNotFound
-}
-
 // GetValue returns a configured CAPTCHA setting from the fixture map. Missing
 // keys return the repository sentinel used by RuntimeSettings to select its
 // unconfigured behavior for those values.
@@ -52,9 +47,6 @@ func (r *oauthCaptchaSettingRepo) GetValue(_ context.Context, key string) (strin
 	}
 	return value, nil
 }
-
-// Set acknowledges fixture writes while leaving the configured map unchanged.
-func (r *oauthCaptchaSettingRepo) Set(context.Context, string, string) error { return nil }
 
 // GetMultiple returns a new map containing configured requested keys from this
 // fixture. Unconfigured keys are omitted, allowing runtime readers to apply
@@ -68,23 +60,6 @@ func (r *oauthCaptchaSettingRepo) GetMultiple(_ context.Context, keys []string) 
 	}
 	return values, nil
 }
-
-// SetMultiple acknowledges bulk fixture writes while leaving configured
-// settings unchanged.
-func (r *oauthCaptchaSettingRepo) SetMultiple(context.Context, map[string]string) error {
-	return nil
-}
-
-// GetAll returns the fixture map directly for settings enumeration. Callers
-// observe shared map storage, so tests retaining this result keep the
-// configured values unchanged during their reads.
-func (r *oauthCaptchaSettingRepo) GetAll(context.Context) (map[string]string, error) {
-	return r.values, nil
-}
-
-// Delete acknowledges fixture deletion while retaining the configured map
-// entry.
-func (r *oauthCaptchaSettingRepo) Delete(context.Context, string) error { return nil }
 
 // VerifyTicket records the submitted proof and increments its fixture call
 // count. Every invocation returns Tencent success, so tests can isolate
@@ -110,7 +85,7 @@ func newOAuthCaptchaTestHandler(enabled bool) (*AuthenticationHandler, *oauthCap
 			identity.SettingKeyTencentCaptchaCloudSecretKey: "cloud-secret-key",
 		}
 	}
-	runtime := identity.NewRuntimeSettings(&oauthCaptchaSettingRepo{values: values}, settingscore.ErrSettingNotFound)
+	runtime := identity.NewRuntimeSettings(&oauthCaptchaSettingRepo{values: values})
 	settings := captchaRuntimeFixture{runtime: runtime}
 	verifier := &oauthCaptchaVerifier{}
 	auth := identity.NewAuthService(&identity.AuthDependencies{Settings: settings, Tencent: identity.NewTencentCaptchaService(runtime, verifier)}, nil)

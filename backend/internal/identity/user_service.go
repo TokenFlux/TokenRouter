@@ -227,18 +227,6 @@ func NewUserService(users UserRepository, settings ProfileSettings, auth UserAut
 	return &UserService{operationClock: clockFromOptional(clocks), userRepo: users, settingRepo: settings, authCacheInvalidator: auth, billingCache: balance, runBackground: background}
 }
 
-// GetFirstAdmin reads the repository's first current administrator for
-// management-key authentication. Repository errors are wrapped for the caller;
-// this read does not itself validate a submitted management credential or apply
-// step-up checks.
-func (s *UserService) GetFirstAdmin(ctx context.Context) (*User, error) {
-	admin, err := s.userRepo.GetFirstAdmin(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("get first admin: %w", err)
-	}
-	return admin, nil
-}
-
 // GetProfile loads account data, resolves its credential version and hydrates
 // the separate avatar view. User or avatar read errors abort the result, and
 // the returned object carries the mutable fields supplied by those loaders.

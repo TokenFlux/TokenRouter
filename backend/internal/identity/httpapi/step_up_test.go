@@ -10,7 +10,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/audit"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 )
@@ -42,25 +41,6 @@ type stubStepUpUserReader struct {
 // sensitive-operation checks.
 type stubStepUpSettingReader struct {
 	enabled bool // configured step-up switch value
-}
-
-// principalStepUpEnabled supplies enabled settings for verified-principal
-// precedence tests.
-type principalStepUpEnabled struct{}
-
-// TestEnforceStepUpRejectsAdminAPIKey supplies an administrator API-key
-// credential with otherwise valid TOTP and grant fixtures. It checks an
-// aborted HTTP 403 request and the credential-specific rejection code.
-func TestEnforceStepUpRejectsAdminAPIKey(t *testing.T) {
-	c, rec := newStepUpTestContext(t)
-	c.Set("auth_method", audit.AuditAuthMethodAdminAPIKey)
-
-	ok := EnforceStepUp(c, stubStepUpGrantChecker{granted: true}, stubStepUpUserReader{user: &identity.User{TotpEnabled: true}}, stepUpEnabled)
-
-	require.False(t, ok)
-	require.True(t, c.IsAborted())
-	require.Equal(t, http.StatusForbidden, rec.Code)
-	require.Contains(t, rec.Body.String(), "STEP_UP_ADMIN_API_KEY_FORBIDDEN")
 }
 
 // TestEnforceStepUpRequiresAuthSubject supplies enabled step-up and valid
@@ -178,31 +158,13 @@ func TestStepUpSessionKeyFallsBackWithoutCredential(t *testing.T) {
 	require.Equal(t, "u42", StepUpSessionKey(c, 42))
 }
 
-// TestEnforceStepUpDisabledSkipsAllChecks disables the runtime switch for a
-// user lacking TOTP and for an administrator API key. It checks successful
-// un-aborted admission in both cases.
+// TestEnforceStepUpDisabledSkipsAllChecks verifies that disabled enforcement
+// never attempts to read the user or grant.
 func TestEnforceStepUpDisabledSkipsAllChecks(t *testing.T) {
-	disabled := stubStepUpSettingReader{enabled: false}
-
-	t.Run("no totp, no grant", func(t *testing.T) {
-		c, _ := newStepUpTestContext(t)
-		c.Set(string(authctx.ContextKeyUser), authctx.AuthSubject{UserID: 1})
-
-		ok := EnforceStepUp(c, stubStepUpGrantChecker{granted: false}, stubStepUpUserReader{user: &identity.User{ID: 1, TotpEnabled: false}}, disabled)
-
-		require.True(t, ok)
-		require.False(t, c.IsAborted())
-	})
-
-	t.Run("admin api key", func(t *testing.T) {
-		c, _ := newStepUpTestContext(t)
-		c.Set("auth_method", audit.AuditAuthMethodAdminAPIKey)
-
-		ok := EnforceStepUp(c, stubStepUpGrantChecker{granted: false}, stubStepUpUserReader{user: nil, err: errors.New("should not be called")}, disabled)
-
-		require.True(t, ok)
-		require.False(t, c.IsAborted())
-	})
+	c, _ := newStepUpTestContext(t)
+	c.Set(string(authctx.ContextKeyUser), authctx.AuthSubject{UserID: 1})
+	require.True(t, EnforceStepUp(c, nil, nil, stubStepUpSettingReader{enabled: false}))
+	require.False(t, c.IsAborted())
 }
 
 // TestEnforceStepUpNilSettingsFailsClosed supplies no settings reader for an
@@ -232,19 +194,18 @@ func TestEnforceStepUpTypedNilSettingServiceFailsClosed(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, rec.Code)
 }
 
-// TestStepUpUsesVerifiedPrincipal overwrites compatibility credential and
-// session values after recording an API-key principal. It checks credential
-// rejection and that the forged compatibility session is not selected.
+// TestStepUpUsesVerifiedPrincipal verifies that compatibility values cannot
+// supply a browser session to an unconfirmed MCP dispatch.
 func TestStepUpUsesVerifiedPrincipal(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodPost, "/admin", nil)
-	authctx.SetPrincipal(c, identity.Principal{UserID: 1, Role: "admin", CredentialKind: "admin_api_key"}, 1, "admin@example.invalid")
+	authctx.SetPrincipal(c, identity.Principal{UserID: 1, Role: "admin", CredentialKind: "mcp_token"}, 1, "admin@example.invalid")
 	c.Set("auth_method", "jwt")
 	c.Set(authctx.ContextKeySessionID, "forged-display-session")
-	require.False(t, EnforceStepUp(c, nil, nil, principalStepUpEnabled{}))
+	require.False(t, EnforceStepUp(c, nil, nil, stepUpEnabled))
 	require.Equal(t, http.StatusForbidden, recorder.Code)
-	require.Contains(t, recorder.Body.String(), "STEP_UP_ADMIN_API_KEY_FORBIDDEN")
+	require.Contains(t, recorder.Body.String(), "STEP_UP_REQUIRED")
 	require.NotEqual(t, "forged-display-session", StepUpSessionKey(c, 1))
 }
 
@@ -288,7 +249,3 @@ func newStepUpTestContext(t *testing.T) (*gin.Context, *httptest.ResponseRecorde
 	c.Request = httptest.NewRequest(http.MethodPost, "/sensitive", nil)
 	return c, rec
 }
-
-// IsStepUpEnabled enables verification checks for the verified-principal
-// fixture cases.
-func (principalStepUpEnabled) IsStepUpEnabled(context.Context) bool { return true }

@@ -1008,7 +1008,7 @@ func IdentityNormalizeEmailAuthIdentitySubject(email string) string {
 // trigger error becomes the team transfer requirement. The external
 // transaction path leaves completion to its caller.
 func (r *UserStore) Delete(ctx context.Context, id int64) error {
-	// Reuse an injected transaction so administrator key deletion and
+	// Reuse an injected transaction so user API key deletion and
 	// account-reference removal can share one commit. This path leaves earlier
 	// writes and any rollback responsibility with that transaction owner.
 	if existingTx := dbent.TxFromContext(ctx); existingTx != nil {

@@ -120,11 +120,34 @@ func TestNativeRouteInventory(t *testing.T) {
 	require.ErrorContains(t, missingMetadata, "missing management operation")
 	sort.Strings(actual)
 	require.Equal(t, expected, actual)
-	// Retired administrative routes return 404; callers need to use current endpoints.
-	for _, legacy := range []string{"/api/v1/admin/accounts", "/api/v1/admin/accounts/1", "/api/v1/admin/openai/accounts/1/quota"} {
+	for _, id := range []string{"settings.admin_api_key.list", "settings.admin_api_key.delete", "settings.admin_api_key.regenerate.create"} {
+		_, ok := catalog.Get(id)
+		require.False(t, ok, id)
+	}
+	spec := catalog.OpenAPI()
+	require.Equal(t, []map[string]any{{"adminSession": []string{}}}, spec["security"])
+	components, ok := spec["components"].(map[string]any)
+	require.True(t, ok)
+	schemes, ok := components["securitySchemes"].(map[string]any)
+	require.True(t, ok)
+	require.Contains(t, schemes, "adminSession")
+	require.NotContains(t, schemes, "adminKey")
+	// Retired administrative routes must remain absent even for authenticated callers.
+	for _, legacy := range []struct {
+		method string // retired HTTP method
+		path   string // concrete request path
+	}{
+		{http.MethodGet, "/api/v1/admin/accounts"},
+		{http.MethodGet, "/api/v1/admin/accounts/1"},
+		{http.MethodGet, "/api/v1/admin/openai/accounts/1/quota"},
+		{http.MethodGet, "/api/v1/admin/settings/admin-api-key"},
+		{http.MethodDelete, "/api/v1/admin/settings/admin-api-key"},
+		{http.MethodPost, "/api/v1/admin/settings/admin-api-key/regenerate"},
+	} {
 		rec := httptest.NewRecorder()
-		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, legacy, nil))
-		require.Equal(t, 404, rec.Code, legacy)
+		r.ServeHTTP(rec, httptest.NewRequest(legacy.method, legacy.path, nil))
+		require.Equal(t, http.StatusNotFound, rec.Code, "%s %s", legacy.method, legacy.path)
+		require.NotContains(t, spec["paths"], legacy.path)
 	}
 }
 

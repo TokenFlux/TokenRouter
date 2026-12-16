@@ -111,8 +111,8 @@ SDK 使用 MIT 许可证，宿主使用 LGPL-3.0-or-later 许可证。
 
 `ANY /api/v1/plugins/:id/api/*path` 按 manifest 顺序匹配方法和精确或前缀路径，未声明端点返回 404。路径只解码一次，拒绝 dot segment、反斜杠、控制字符和重复分隔符，保留有意义的末尾 `/`。所有动态端点经过 Backend 模式门禁，不进入面板命令幂等协调器。
 
-- 鉴权与限流：`public` 可匿名，提供 `Authorization` 时走现有 JWT 校验并保留其失败规则；`user` 用用户 JWT；`admin` 用管理员中间件。公开端点先走公网 IP 限流，已认证请求再走用户面板限流。
-- 请求过滤：超限返 413；仅转发 `Accept`、`Accept-Language`、`Content-Type`、`If-None-Match`、`If-Modified-Since`、`User-Agent`、`X-Request-Id`、`X-Plugin-*`，剥离 `Authorization`、`Cookie`、管理密钥与代理头。
+- 鉴权与限流：`public` 可匿名，提供 `Authorization` 时走现有 JWT 校验并保留其失败规则；`user` 用用户 JWT；`admin` 要求管理员 JWT。公开端点先走公网 IP 限流，已认证请求再走用户面板限流。
+- 请求过滤：超限返 413；仅转发 `Accept`、`Accept-Language`、`Content-Type`、`If-None-Match`、`If-Modified-Since`、`User-Agent`、`X-Request-Id`、`X-Plugin-*`，剥离 `Authorization`、`Cookie`、`X-Api-Key` 与代理头。
 - 上下文与版本复核：`Caller` 传入已验证用户及当前用户名（匿名无 `Caller`）；`Locale` 原样传入宿主协商后的请求语言；`grant` 走私有 RPC 字段；客户端 IP 复用宿主安全地址解析器。取得租约后复核版本和 manifest 摘要，声明切换时返回 503 `PLUGIN_RESTARTING`。
 - 响应状态与体积：成功响应原样输出 body（不套宿主 envelope），状态码须在 200 至 599，body 上限 4 MiB。
 - 允许 MIME：须提供可解析的 `Content-Type`，允许 `application/json`、`text/plain`、`text/csv`、`image/png`、`image/jpeg`、`image/webp`、`image/gif`、`application/octet-stream` 及其参数。

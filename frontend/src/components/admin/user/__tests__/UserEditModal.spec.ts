@@ -49,7 +49,6 @@ vi.mock('@/composables/useStepUp', () => ({
   }), // Verification composable substitute.
   isStepUpBlocked: () => false, // Blocked-verification classification substitute.
   isStepUpCancelled: () => false, // Cancelled-verification classification substitute.
-  stepUpBlockReason: () => '', // Verification reason substitute.
 }))
 
 vi.mock('vue-i18n', async () => {

@@ -327,12 +327,6 @@ func (m *mockUserRepo) GetByEmail(context.Context, string) (*identity.User, erro
 	return &identity.User{}, nil
 }
 
-// GetFirstAdmin returns a fresh zero account for every fixture administrator
-// lookup.
-func (m *mockUserRepo) GetFirstAdmin(context.Context) (*identity.User, error) {
-	return &identity.User{}, nil
-}
-
 // Update records count and mask before selecting an optional update callback.
 // A callback owns its outcome and can bypass default publication; otherwise
 // an outer account copy replaces context-staged or base fixture state.

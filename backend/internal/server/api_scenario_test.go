@@ -2185,19 +2185,6 @@ func (r *stubUserRepo) GetByEmail(ctx context.Context, email string) (*identity.
 	return nil, identity.ErrUserNotFound
 }
 
-// GetFirstAdmin returns an outer copy of an active seeded administrator, or
-// ErrUserNotFound. If several qualify, map iteration determines the selected
-// record; nested user references remain shared with the fixture.
-func (r *stubUserRepo) GetFirstAdmin(ctx context.Context) (*identity.User, error) {
-	for _, user := range r.users {
-		if user.Role == identity.RoleAdmin && user.Status == billing.StatusActive {
-			clone := *user
-			return &clone, nil
-		}
-	}
-	return nil, identity.ErrUserNotFound
-}
-
 // Update rejects user updates with the profile fixture's
 // unimplemented-operation error.
 func (r *stubUserRepo) Update(ctx context.Context, user *identity.User, fields identity.UserUpdateFields) error {

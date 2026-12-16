@@ -61,20 +61,6 @@ const gatewayCard = computed(() => gatewayCards[props.gatewaySection])
 <template>
   <template v-if="tab === 'security'">
     <SettingsCard
-      :title="t('admin.settings.adminApiKey.title')"
-      :description="t('admin.settings.adminApiKey.description')"
-    >
-      <SettingsSection>
-        <SettingsNotice tone="warning">{{
-          t('admin.settings.adminApiKey.securityWarning')
-        }}</SettingsNotice>
-        <div class="flex items-center justify-between gap-4">
-          <Skeleton :width="144" :height="16" class="min-w-0" />
-          <Skeleton :width="84" :height="36" class="shrink-0 rounded-control" />
-        </div>
-      </SettingsSection>
-    </SettingsCard>
-    <SettingsCard
       :title="t('admin.settings.registration.title')"
       :description="t('admin.settings.registration.description')"
     >

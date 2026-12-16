@@ -18,8 +18,6 @@
 // apply credential and backend access checks. Passkey and TOTP handlers
 // implement strong-authentication HTTP operations.
 //
-// User and administrator handlers, user_attribute_handler.go, and
-// admin_key_settings.go serve profiles, attributes, and management-key
-// configuration. ports.go names the caller interfaces used by authentication
-// middleware.
+// User and administrator handlers serve profiles and attributes. ports.go
+// names the caller interfaces used by authentication middleware.
 package httpapi

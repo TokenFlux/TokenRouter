@@ -75,7 +75,6 @@ func provideAdminRouteMount(eAdminTLSFingerprintProfile *routeegress.TLSFingerpr
 	ePreAggregation *routesettings.PreAggregationHandler,
 	eCreativeSettings *routecreative.SettingsHandler,
 	eGatewaySettings *routegateway.RuntimeSettingsHandler,
-	eIdentitySettings *routeidentity.AdminKeySettingsHandler,
 	eProviderSettings *routeprovider.RuntimeSettingsHandler,
 	ePanelSettings *serverhttp.PanelSettingsHandler,
 	eAdminSystem *routeops.SystemHandler,
@@ -192,7 +191,6 @@ func provideAdminRouteMount(eAdminTLSFingerprintProfile *routeegress.TLSFingerpr
 				adminSettings := admin.Group("/settings")
 				routesettings.RegisterSettingsSettingsRoutes(adminSettings, eAdminSetting, ePreAggregation)
 				routecreative.RegisterCreativeSettingsRoutes(adminSettings, eCreativeSettings)
-				routeidentity.RegisterIdentitySettingsRoutes(adminSettings, eIdentitySettings)
 				routeprovider.RegisterProviderSettingsRoutes(adminSettings, eProviderSettings)
 				serverhttp.RegisterPanelSettingsRoutes(adminSettings, ePanelSettings)
 				routegateway.RegisterGatewaySettingsRoutes(adminSettings, eGatewaySettings)

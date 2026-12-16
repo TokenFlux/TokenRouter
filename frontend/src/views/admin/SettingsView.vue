@@ -91,14 +91,6 @@
         />
         <template v-else>
           <div
-            v-show="activeTab === 'security'"
-            v-content-reveal="activeTab === 'security'"
-            class="space-y-4"
-          >
-            <AdminApiKeySettings :controller="adminApiKey" />
-          </div>
-
-          <div
             v-show="activeTab === 'gateway'"
             v-content-reveal="activeTab === 'gateway'"
             :ref="navigation.gatewayContentStartRef"
@@ -280,13 +272,11 @@ import { useEmailSettings } from './settings/useEmailSettings'
 import { useSecuritySettings } from './settings/useSecuritySettings'
 import { useGeneralSettings } from './settings/useGeneralSettings'
 import { usePaymentSettings } from './settings/usePaymentSettings'
-import { useAdminApiKeySettings } from './settings/useAdminApiKeySettings'
 import { useUsersSettings } from './settings/useUsersSettings'
 import { useAgreementSettings } from './settings/useAgreementSettings'
 import { useFeaturesSettings } from './settings/useFeaturesSettings'
 import { useIdentitySettings } from './settings/useIdentitySettings'
 import { useWebSearchSettings } from './settings/useWebSearchSettings'
-import AdminApiKeySettings from './settings/AdminApiKeySettings.vue'
 import GatewayPolicySettings from './settings/GatewayPolicySettings.vue'
 import SecuritySettings from './settings/SecuritySettings.vue'
 import IdentitySettings from './settings/IdentitySettings.vue'
@@ -392,10 +382,6 @@ const email = useEmailSettings(form)
 const webSearch = useWebSearchSettings()
 
 const { webSearchConfig, loadWebSearchConfig, saveWebSearchConfig } = webSearch
-
-const adminApiKey = useAdminApiKeySettings()
-
-const { loadAdminApiKey } = adminApiKey
 
 /**
  * Bulk conversion and persistence use concrete domain actions, keeping validation separate from ordered endpoint writes.
@@ -593,16 +579,15 @@ async function saveAllSettings() {
 }
 
 /**
- * Start settings, catalog, key, and provider reads when the page mounts. The
+ * Start settings, catalog, and provider reads when the page mounts. The
  * bulk/search path records clean snapshots after normalization; other loaders
- * independently populate catalogs, API-key status, provider configuration, or
+ * independently populate catalogs, provider configuration, or
  * their own editable targets.
  */
 onMounted(() => {
   loadSettings()
   loadHomeFeaturedModelOptions()
   loadSubscriptionPlans()
-  loadAdminApiKey()
   loadOllamaCloudUsageSettings()
   loadOverloadCooldownSettings()
   loadOpenAI403CooldownSettings()

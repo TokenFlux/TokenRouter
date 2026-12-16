@@ -51,7 +51,6 @@ var (
 		"GET /api/v1/admin/redeem-codes/export":       "admin.redeem_codes.export",
 		"GET /api/v1/admin/backups/:id/download-url":  "admin.backups.download",
 		"GET /api/v1/admin/backups/:id/download":      "admin.backups.download",
-		"GET /api/v1/admin/settings/admin-api-key":    "admin.admin_api_key.read",
 		"GET /api/v1/admin/users/:id/api-keys":        "admin.users.api_keys.read",
 		"GET /api/v1/admin/groups/:id/api-keys":       "admin.groups.api_keys.read",
 		"GET /api/v1/admin/backups/s3-config":         "admin.backups.s3_config.read",
@@ -75,8 +74,6 @@ var (
 		"POST /api/v1/admin/backups/:id/restore":                  "admin.backups.restore",
 		"DELETE /api/v1/admin/backups/:id":                        "admin.backups.delete",
 		"PUT /api/v1/admin/backups/s3-config":                     "admin.backups.s3_config.update",
-		"POST /api/v1/admin/settings/admin-api-key/regenerate":    "admin.admin_api_key.regenerate",
-		"DELETE /api/v1/admin/settings/admin-api-key":             "admin.admin_api_key.delete",
 		"POST /api/v1/subscriptions/:id/revoke":                   audit.AuditActionUserSubscriptionRevoke,
 	}
 
@@ -303,13 +300,9 @@ func NewAuditLogMiddleware(auditService *audit.AuditLogService, redactor *audit.
 // wait for downstream body reads.
 func (b *restoredBody) Close() error { return b.closer.Close() }
 
-// MaskedRequestCredential returns a masked display credential from request headers.
-// A nonempty x-api-key takes precedence over Authorization; authorization schemes
-// are retained when separated by a space, and missing headers yield an empty string.
+// MaskedRequestCredential masks the panel Authorization credential. Gateway
+// headers are unrelated to the authenticated panel actor.
 func MaskedRequestCredential(c *gin.Context) string {
-	if apiKey := strings.TrimSpace(c.GetHeader("x-api-key")); apiKey != "" {
-		return "x-api-key " + audit.MaskAuditCredential(apiKey)
-	}
 	authHeader := strings.TrimSpace(c.GetHeader("Authorization"))
 	if authHeader == "" {
 		return ""

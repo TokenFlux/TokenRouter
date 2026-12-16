@@ -1327,13 +1327,6 @@ func (s *emailBindUserRepoStub) GetByEmail(_ context.Context, email string) (*id
 	return cloneEmailBindUser(user), nil
 }
 
-// GetFirstAdmin panics when a caller asks this fixture to select an
-// administrator. The preseeded account remains available through GetByID and
-// GetByEmail; administrator selection is an unsupported dependency.
-func (s *emailBindUserRepoStub) GetFirstAdmin(context.Context) (*identity.User, error) {
-	panic("unexpected GetFirstAdmin call")
-}
-
 // Update replaces the stored user and email index using a shallow copy of the
 // supplied nonnil account. A missing ID returns ErrUserNotFound, while the
 // supplied field mask is ignored by this fixture.

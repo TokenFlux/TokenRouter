@@ -74,7 +74,6 @@ vi.mock('@/composables/useStepUp', () => ({
   useStepUp: () => ({ run: (fn: () => unknown) => fn() }),
   isStepUpBlocked: () => false,
   isStepUpCancelled: () => false,
-  stepUpBlockReason: () => '',
 }))
 
 vi.mock('vue-i18n', () => ({

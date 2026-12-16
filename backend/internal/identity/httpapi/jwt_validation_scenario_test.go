@@ -223,7 +223,7 @@ func TestJWTValidationMiddlewareMatrix(t *testing.T) {
 					if probe.emptyBinding {
 						binding = &identity.SessionBinding{}
 					}
-					var settings identityhttp.AuthSettings = probe
+					var settings identityhttp.BindingSettings = probe
 					if probe.noSettings {
 						settings = nil
 					}
@@ -254,11 +254,14 @@ func TestJWTValidationMiddlewareMatrix(t *testing.T) {
 					})
 					req := httptest.NewRequest(http.MethodGet, "/protected/7", nil)
 					req.Header.Set("User-Agent", "matrix-agent")
+					if entry != "panel" {
+						// Unrelated gateway credentials must not alter administrator JWT admission.
+						req.Header.Set("x-api-key", "ignored-key")
+					}
 					if entry == "admin_websocket" {
 						req.Header.Set("Upgrade", "websocket")
 						req.Header.Set("Connection", "Upgrade")
 						req.Header.Set("Sec-WebSocket-Protocol", "tokenrouter-admin, jwt. access-token ")
-						req.Header.Set("x-api-key", "lower-priority-key")
 						req.Header.Set("Authorization", "Bearer lower-priority-token")
 					} else {
 						req.Header.Set("Authorization", "bEaReR  access-token ")
@@ -327,21 +330,6 @@ func (p *jwtValidationProbe) GetByID(_ context.Context, id int64) (*identity.Use
 	require.Equal(p.t, p.claims.UserID, id)
 	p.events = append(p.events, "user")
 	return p.user, p.userErr
-}
-
-// GetFirstAdmin panics if a JWT scenario reaches management-key account
-// selection. Each scenario supplies a JWT, including WebSocket requests with
-// lower-priority key headers, so this call identifies unintended credential
-// selection.
-func (p *jwtValidationProbe) GetFirstAdmin(context.Context) (*identity.User, error) {
-	panic("unexpected management-key account lookup")
-}
-
-// GetAdminAPIKey panics if JWT admission reads the management secret. WebSocket
-// fixtures also send an x-api-key header; its presence must not trigger this
-// read while a JWT subprotocol credential was selected.
-func (p *jwtValidationProbe) GetAdminAPIKey(context.Context) (string, error) {
-	panic("unexpected management-key settings lookup")
 }
 
 // IsSessionBindingEnabled records each settings read before returning the
