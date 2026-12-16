@@ -1019,7 +1019,9 @@ func PrepareModelAttributeParameters(ctx context.Context, value *ExecutionProvid
 		// Lifecycle streaming belongs to Responses, while frame controls belong
 		// to its image tool. Normalize only the tool so OAuth event delivery remains intact.
 		if strings.EqualFold(tool.Get("output_format").String(), "gif") || tool.Get("frame_count").Exists() || tool.Get("frame_duration_ms").Exists() {
-			parsed := &upstream.ImageRequest{OutputFormat: tool.Get("output_format").String(), Size: tool.Get("size").String(), HasMask: tool.Get("input_image_mask").Exists()}
+			parsed := &upstream.ImageRequest{HasMask: tool.Get("input_image_mask").Exists()}
+			parsed.OutputFormat = tool.Get("output_format").String()
+			parsed.Size = tool.Get("size").String()
 			for _, field := range []struct {
 				name   string // numeric image control name
 				target **int  // parsed optional integer destination

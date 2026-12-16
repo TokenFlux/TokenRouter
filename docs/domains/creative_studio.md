@@ -116,11 +116,11 @@ TokenRouter 创作台（Creative Studio）提供面向个人用户的图片生�
 
 1. 候选生成与目录校验：从提供商白名单、映射（源与目标）、平台执行规则、分组策略及已保存创作台配置汇总有限候选，通配符在这些有限候选中匹配。请求型号依次经分组映射、提供商映射与平台规范化，最终型号必须明确声明 image 输出（未知模态不按名称猜测，未知尺寸不生成档位）并通过协议与白名单检查。
 2. 提交校验与白名单保存：提交时直接验证用户选中的具体型号。含 `*` 或 `?` 的设置项视为无法解析，目录自动过滤、提交返回 `CREATIVE_INVALID_MODEL`。保存多项设置时同分组共用一次分组与提供商读取，综合设置更新保护覆盖此校验，无法解析的历史设置按原样保留。
-3. 执行前复核与模型固定：每次任务执行前深拷贝最新分组策略副本（读取失败停止本次执行，副本不改分组原数据）。调度器收原请求模型，执行器把已解析的分组模型交给所选提供商并复核实际发送上游模型的白名单，通过后固定执行模型，组包时不再重复映射；透传提供商同样按实际发送模型检查。
+3. 执行前复核与模型固定：预选仅保留提供商与并发槽。执行前深拷贝最新分组策略，读取失败停止执行。首选账号与换号均从原请求模型解析分组和提供商映射，按本次实际型号复核白名单、协议及操作能力，通过后固定执行模型。
 
 协议路由、分组隔离与快照规则：
 
-- 协议映射：目录、提交、首选与切号共用[生图路线](../interfaces/protocol_capabilities.md#group_protocol_routes)。分组只需开放能到达该上游的入口，并允许对应的一步转换。蒙版重绘仍要求 Images 编辑。内置 OAuth 图片工具独立于客户端 Responses 图片策略。
+- 协议映射：目录、提交、首选与切号共用[生图路线](../interfaces/protocol_capabilities.md#group_protocol_routes)。分组只需开放能到达该上游的入口，并允许对应的一步转换。按每条候选的客户端与上游协议解析模型属性，入口可达但操作不兼容时继续尝试其他已授权入口。蒙版重绘仍要求 Images 编辑。内置 OAuth 图片工具独立于客户端 Responses 图片策略。
 - 分组隔离：Claude Code 专用分组不进目录，提交在创建托管 Key 与预占前返回 `CREATIVE_GROUP_FORBIDDEN`。创作台不走客户端限制回退；worker 只用任务持久化的分组与 `provider`，原组受限时停止执行。已创建任务的读取、下载与清理继续按原资源权限放行。
 - 供应商选择与混合分组：单平台路线创建时即记录 `provider`；多平台混合分组创建时留空，执行期按 `operation`、`output_format` 与尺寸筛选兼容候选（结合 `reference_model` 与原厂归属优先调度原生协议以保留 Gemini `512` 档位与思考参数，耗尽再跨协议切号），选定后持久化 `provider_id` 与 `provider`。
 - 价格与策略快照：策略与价格分别读取，已提交任务保留创建时的价格与资金快照，不因执行前策略复核重算历史金额。
@@ -202,7 +202,7 @@ worker 执行与准入顺序：
 | Grok Imagine | 创作台仅接受按张或按次价卡 | token 价卡不进用户目录，直接提交在创建任务和冻结前拒绝。普通网关不受影响 |
 
 1. **展示与预占。** 服务端按「已解析的 `reference_model`（或规范原厂身份） -> 实际发送上游型号 -> 请求公开型号」顺序选择首个已登记生图家族规则，未命中已知家族的自定义型号才回退通用画质预设。浏览器使用 `pricing.token_estimation` 和生效单价就地计算，规则缺失或版本不支持时提示刷新。GPT 的自动画质和自动尺寸分别按 `medium` 和 `1024x1024` 估算，发给提供商时保留 `auto`。自动选择可能产生补扣。
-2. **用量归集。** token 任务的六个用量桶中任一个为正即保留整份上游报告，标记 `usage_source=upstream`。不对缺少的单个桶补估。成功出图且全部为零时，优先按实际输出尺寸估算，尺寸不可读时使用请求参数，标记 `estimated` 并记录 `creative.token_usage_missing_fallback_applied`。历史未知来源和非 token 任务不返回来源标识。
+2. **用量归集。** token 任务的六个用量桶中任一个为正即保留整份上游报告，标记 `usage_source=upstream`。不对缺少的单个桶补估。成功出图且全部为零时，使用同一次成功尝试的型号和参考模型，优先按实际输出尺寸估算，尺寸不可读时使用请求参数，标记 `estimated` 并记录 `creative.token_usage_missing_fallback_applied`。历史未知来源和非 token 任务不返回来源标识。
 3. **结果恢复。** 来源、计数和实际基础金额随上游成功事实一起提交。恢复时直接读取持久化结果，不重新估算。已排队但尚无结果的任务使用当前估算规则，保留原冻结。旧 Grok token 任务缺用量且无可用规则时保留原资金快照并记录 `creative.token_estimation_unavailable`，不伪造 token 计数。
 
 ### 资金动作与边界处理
@@ -258,7 +258,7 @@ worker 执行与准入顺序：
 | --- | --- | --- | --- |
 | `openai` | `generate` 走 `/v1/images/generations`（JSON）；`edit`/`inpaint` 走 `/v1/images/edits`（multipart，多源图 + mask） | `gpt-image-2/2.5/2.6*` 为 `custom_dimensions`（`auto` 或 16px 步进 `WxH`，单边 480 至 3840、总面积 655,360 至 8,294,400 px²、长宽比上限 3:1）；`gpt-image-1*` 与 `dall-e-2/3` 为 `pixel_presets`；支持 `output_format`（`png`/`jpeg`/`webp`/`gif`）、`output_compression`、`background`、`quality`、`gpt-image-2.6*` 的 `complexity`、`dall-e-3` 的 `style` 及非 OAuth `edit`/`inpaint` 的 `input_fidelity`；仅流式端点传 `stream=true` 与 `partial_images=0` | 提取多模态 token `usage`；优先解码 Base64，否则回填下载 URL（失败 `IMAGE_DOWNLOAD_FAILED`；GIF 或图像校验失败 `INVALID_IMAGE_OUTPUT`），下载与凭据隔离见 [OpenAI 上游](../interfaces/openai_upstream.md#images_url_backfill) |
 | `grok` | `generate` 走 `/v1/images/generations`；`edit` 走 JSON 格式 `/v1/images/edits` | `resolution_and_aspect`（分辨率档位 + 比例）与 `grok-imagine-image-2.0` 的 `quality`；单源图用 `image`，多源图用 `images` 数组（最多 3 张）；固定 `n=1` 与 `response_format: "b64_json"` | 提取 `usage`（若有）；识别内容安全拒绝并跳过账号健康惩罚；不支持 `inpaint` |
-| `gemini` | `generate` 与参考图 `edit` 统一走原生 `generateContent` | `resolution_and_aspect`（含 `512`/`1K`/`2K`/`4K`/`8K` 与扩展长宽比）及支持透明通道模型的 `background`（`TRANSPARENT`/`OPAQUE`）放入 `generationConfig.imageConfig`；支持思考的模型附 `thinkingConfig`（默认取目录 `default_thinking_level`）且 `includeThoughts=false`；API Key 用 `x-goog-api-key`，Vertex/OAuth 用 Bearer token | 提取 `usageMetadata` 多模态明细；取最后一个图片 part 为最终输出；精确分类 HTTP 200 下 `IMAGE_SAFETY`/`PROHIBITED_CONTENT`/`RECITATION`/`NO_IMAGE` 与纯文本拒答；不支持 `inpaint` |
+| `gemini` | `generate` 与参考图 `edit` 统一走原生 `generateContent` | `resolution_and_aspect`（含 `512`/`1K`/`2K`/`4K`/`8K` 与扩展长宽比）及支持透明通道模型的 `background`（`TRANSPARENT`/`OPAQUE`）放入 `generationConfig.imageConfig`；支持思考的模型附 `thinkingConfig`（默认取目录 `default_thinking_level`）且 `includeThoughts=false`；API Key 用 `x-goog-api-key`，Vertex/OAuth 用 Bearer token | 提取 `usageMetadata` 多模态明细；取首候选最后一张有效非思考图为最终输出；精确分类 HTTP 200 下 `IMAGE_SAFETY`/`PROHIBITED_CONTENT`/`RECITATION`/`NO_IMAGE` 与纯文本拒答；不支持 `inpaint` |
 
 用户侧失败诊断与零留存脱敏：
 

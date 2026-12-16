@@ -146,6 +146,7 @@ OpenAI API Key 的图片生成与编辑分别由 `credentials.images_generations
 
 图片处理的核心不变量：
 
+- Images 生成入口拒绝参考图和蒙版，编辑入口要求有效源图。JSON 与 multipart 共用操作限制。
 - Images multipart 单个具名分段最多 20 MiB。文件或字段超限返回 HTTP 413，解析器不得用截断的前缀执行审核或生成。
 
 - 每次尝试从原始请求重建载荷；JSON 顶层重复键先收拢去重再改写，嵌套字段与大整数保留原值。

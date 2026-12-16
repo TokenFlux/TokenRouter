@@ -103,7 +103,7 @@ modernc.org/sqlite github.com/lib/pq github.com/testcontainers/testcontainers-go
 github.com/cespare/xxhash/v2 github.com/coder/websocket github.com/coder/websocket/wsjson
 github.com/golang-jwt/jwt/v5 github.com/google/uuid github.com/imroc/req/v3
 github.com/redis/go-redis/v9 github.com/tidwall/gjson github.com/tidwall/sjson go.uber.org/zap
-golang.org/x/crypto/curve25519 golang.org/x/crypto/nacl/box golang.org/x/mod/semver
+golang.org/x/crypto/curve25519 golang.org/x/crypto/nacl/box golang.org/x/image/webp golang.org/x/mod/semver
 golang.org/x/net/html golang.org/x/sync/errgroup`, Tests: `github.com/stretchr/testify/assert github.com/stretchr/testify/require
 github.com/stretchr/testify/suite`},
 	}
@@ -444,6 +444,8 @@ internal/upstream/zhipu/...`, Tests: ""},
 	// File permissions bind imports to reviewed source files; neighboring files
 	// and target subpackages do not inherit these permissions.
 	filePermissions = []filePermission{
+		// Uploads and generated files share bounded WebP header decoding.
+		{Scope: "internal/upstream", Imports: "golang.org/x/image/webp", Files: "image_bytes.go"},
 		// Personal marketplace requests read the JWT subject through the shared identity context.
 		{Scope: "internal/routing/httpapi", Imports: "internal/identity/httpapi/authctx", Files: "marketplace.go marketplace_test.go group_handler_test.go"},
 		// The composite-key scenario reads the actual SystemOne envelope after

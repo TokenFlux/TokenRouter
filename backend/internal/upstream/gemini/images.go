@@ -97,8 +97,8 @@ func (e *ImageSemanticError) Error() string {
 // invoke httpError, while structured safety, recitation, no-image signals, or
 // text-only replies return an *ImageSemanticError.
 //
-// Existing inlineData takes precedence over inline_data, while a blank MIME
-// type falls back to image/png when base64 image bytes decode cleanly.
+// Existing inlineData takes precedence over inline_data. Validated file bytes
+// determine MIME and dimensions even when a provider reports conflicting metadata.
 func ParseImageOutputs(body []byte, httpError func(int, string) error) ([]upstream.ImageOutput, error) {
 	outputs, err := parseImageOutputs(body, httpError, upstream.NewImageResponse(protocol.ImageLimits{}))
 	if failure, ok := errors.AsType[*upstream.ImageFailure](err); ok {
@@ -150,9 +150,9 @@ func parseImageOutputs(body []byte, httpError func(int, string) error, response 
 		if raw == nil {
 			continue
 		}
-		inline, _ := upstream.ImageJSONFields(raw, "data", "mimeType", "mime_type")
+		inline, _ := upstream.ImageJSONFields(raw, "data")
 		encoded := upstream.ImageJSONString(inline["data"])
-		decoded, err := response.Decode(encoded)
+		decoded, err := response.DecodeOutput(encoded)
 		if err != nil {
 			if failure, ok := errors.AsType[*upstream.ImageFailure](err); ok && failure.Code == upstream.ImageOutputTooLarge {
 				return nil, err
@@ -160,14 +160,7 @@ func parseImageOutputs(body []byte, httpError func(int, string) error, response 
 			invalid = err
 			continue
 		}
-		mime := string(upstream.ImageJSONString(inline["mimeType"]))
-		if mime == "" {
-			mime = string(upstream.ImageJSONString(inline["mime_type"]))
-		}
-		if mime == "" {
-			mime = decoded.Mime
-		}
-		return []upstream.ImageOutput{{Bytes: decoded.Bytes, Mime: mime}}, nil
+		return []upstream.ImageOutput{decoded}, nil
 	}
 	if invalid != nil {
 		return nil, invalid

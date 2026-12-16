@@ -190,17 +190,17 @@ func (o ImageResponseOptions) consumeEvents(doc *upstream.ImageDocument, usage *
 }
 
 // decodeImageGIF validates the entire animation within one output budget.
-func decodeImageGIF(budget *upstream.ImageResponse, encoded []byte) (upstream.DecodedImage, protocol.GIFMetadata, error) {
+func decodeImageGIF(budget *upstream.ImageResponse, encoded []byte) (upstream.ImageOutput, protocol.GIFMetadata, error) {
 	decoded, err := budget.Decode(encoded)
 	if err != nil {
-		return upstream.DecodedImage{}, protocol.GIFMetadata{}, err
+		return upstream.ImageOutput{}, protocol.GIFMetadata{}, err
 	}
 	if decoded.Mime != "image/gif" {
-		return upstream.DecodedImage{}, protocol.GIFMetadata{}, upstream.InvalidImageOutput("Upstream did not return valid GIF output")
+		return upstream.ImageOutput{}, protocol.GIFMetadata{}, upstream.InvalidImageOutput("Upstream did not return valid GIF output")
 	}
 	metadata, err := protocol.ParseGIFMetadata(decoded.Bytes)
 	if err != nil {
-		return upstream.DecodedImage{}, protocol.GIFMetadata{}, upstream.InvalidImageOutput("Upstream returned an incomplete GIF")
+		return upstream.ImageOutput{}, protocol.GIFMetadata{}, upstream.InvalidImageOutput("Upstream returned an incomplete GIF")
 	}
 	return decoded, metadata, nil
 }

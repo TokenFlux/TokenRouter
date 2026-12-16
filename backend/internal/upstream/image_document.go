@@ -27,15 +27,15 @@ type ImageDocument struct {
 
 // ImageItem references one image in its original encoding.
 type ImageItem struct {
-	Encoded       []byte        // unescaped Base64 field
-	URL           []byte        // URL or data URI
-	Raw           []byte        // original JSON object
-	Size          string        // reported or validated dimensions
-	Quality       string        // reported quality
-	RevisedPrompt string        // reported prompt revision
-	GIF           bool          // explicit animation format
-	FrameCount    int           // validated animation frames
-	Decoded       *DecodedImage // GIF bytes already decoded for container validation
+	Encoded       []byte       // unescaped Base64 field
+	URL           []byte       // URL or data URI
+	Raw           []byte       // original JSON object
+	Size          string       // reported or validated dimensions
+	Quality       string       // reported quality
+	RevisedPrompt string       // reported prompt revision
+	GIF           bool         // explicit animation format
+	FrameCount    int          // validated animation frames
+	Decoded       *ImageOutput // GIF bytes already decoded for container validation
 }
 
 // ImageJSONFields selects the first occurrence of each requested member.

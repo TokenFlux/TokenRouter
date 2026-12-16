@@ -90,3 +90,30 @@ func TestCreativeCatalogImageRoute(t *testing.T) {
 		})
 	}
 }
+
+// TestCreativeCatalogTriesEveryAllowedEntry protects protocol-scoped aliases.
+// Enabling the native entry must not hide a valid route through Gemini.
+func TestCreativeCatalogTriesEveryAllowedEntry(t *testing.T) {
+	gemini, images := protocol.ProtocolGeminiGenerateContent, protocol.ProtocolImagesGenerations
+	record := &provider.Record{
+		Platform: "openai", Type: "apikey", Status: "active", Schedulable: true,
+		Credentials: map[string]any{"model_whitelist": []string{"canvas"}},
+	}
+	repo := &mediaAttributeRepo{config: &routing.ModelAttributeConfig{Status: "active", Rules: []routing.ModelAttributeRule{{
+		Models: []string{"canvas"}, ReferenceModel: "gpt-image-2",
+		Match: &routing.ModelAttributeMatch{ClientProtocol: string(gemini), UpstreamProtocol: string(images)},
+	}}}}
+	public := creative.Public{
+		Attributes:   &routing.ModelAttributeService{Repo: repo, Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}},
+		ProviderRepo: creativeCatalogRows{[]creative.CatalogProvider{CreativeCatalogProvider(record)}},
+	}
+	allows := func(p protocol.ProtocolID) bool { return p == gemini || p == images }
+	group := &creative.GroupView{ID: 12, Operations: creative.OperationsForGroup(true, allows), AllowsProtocol: allows}
+	models, err := public.CreativeModelsForGroup(t.Context(), group)
+	require.NoError(t, err)
+	require.Contains(t, models, "canvas")
+	group.ProtocolFallbacks = map[protocol.ProtocolID][]protocol.ProtocolID{gemini: {}}
+	models, err = public.CreativeModelsForGroup(t.Context(), group)
+	require.NoError(t, err)
+	require.Empty(t, models)
+}

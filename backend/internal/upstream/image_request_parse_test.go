@@ -50,8 +50,11 @@ func TestParseImageRequestNullableAnimationControls(t *testing.T) {
 				{"static", `"output_format":"png","frame_count":null,"frame_duration_ms":null`, 0, 0},
 			} {
 				t.Run(test.name, func(t *testing.T) {
-					body := `{"model":"gpt-image-2.6-flare","prompt":"fixture",` +
-						`"images":[{"image_url":"https://example.com/reference.png"}],` + test.fields + `}`
+					refs := ""
+					if endpoint == OpenAIImagesEditsEndpoint {
+						refs = `"images":[{"image_url":"https://example.com/reference.png"}],`
+					}
+					body := `{"model":"gpt-image-2.6-flare","prompt":"fixture",` + refs + test.fields + `}`
 					req, err := ParseImageRequest(endpoint, "application/json", []byte(body))
 					require.NoError(t, err)
 					if test.frames == 0 {
@@ -104,7 +107,7 @@ func TestParseImageRequestRejectsDuplicateAndCaseVariantControls(t *testing.T) {
 	)
 	parsed, err := ParseImageRequest(OpenAIImagesEditsEndpoint, validType, validBody)
 	require.NoError(t, err)
-	require.Len(t, parsed.Uploads, 2)
+	require.Len(t, parsed.References, 2)
 
 	for _, fields := range [][][2]string{
 		{{"model", "gpt-image-1-mini"}, {"model", "gpt-image-2"}, {"prompt", "edit"}},
@@ -253,4 +256,31 @@ func TestImageMultipartOverflow(t *testing.T) {
 	require.NoError(t, w.Close())
 	_, err = ParseImageRequest(OpenAIImagesEditsEndpoint, w.FormDataContentType(), body.Bytes())
 	require.ErrorIs(t, err, ErrImagePartTooLarge)
+}
+
+// TestImagesOperationBoundary checks both encodings before routing. Uploads
+// cannot turn a generation-only entry into an edit, even with a compatible target.
+func TestImagesOperationBoundary(t *testing.T) {
+	for _, field := range []string{"image", "image[]", "mask", "images", "reference_images"} {
+		t.Run(field, func(t *testing.T) {
+			var buf bytes.Buffer
+			w := multipart.NewWriter(&buf)
+			require.NoError(t, w.WriteField("prompt", "draw"))
+			part, err := w.CreateFormFile(field, "photo.png")
+			require.NoError(t, err)
+			_, err = part.Write([]byte("photo"))
+			require.NoError(t, err)
+			require.NoError(t, w.Close())
+			_, err = ParseImageRequest(OpenAIImagesGenerationsEndpoint, w.FormDataContentType(), buf.Bytes())
+			require.ErrorContains(t, err, "edits endpoint")
+		})
+	}
+	for _, raw := range []string{
+		`{"prompt":"draw","images":[{"image_url":"data:image/png;base64,YQ=="}]}`,
+		`{"prompt":"draw","mask":{"image_url":"https://example.com/mask.png"}}`,
+		`{"prompt":"draw","image":{"url":"https://example.com/source.png"}}`,
+	} {
+		_, err := ParseImageRequest(OpenAIImagesGenerationsEndpoint, "application/json", []byte(raw))
+		require.ErrorContains(t, err, "edits endpoint")
+	}
 }

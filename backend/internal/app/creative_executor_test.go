@@ -129,7 +129,7 @@ func TestCreativeExecutorForwardsModelAllowedByGroupScheduler(t *testing.T) {
 	choices := selection.NewCompatible(selection.CompatibleDependencies{
 		Reads: selection.Reads{Providers: providers, Groups: groups}, Shared: selection.Shared{GroupPolicies: policies},
 	}, selection.DefaultOptions())
-	executor := provideCreativeExecutor(nil, groups, &gatewayprovider.CreativeTargets{}, nil, choices, &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}})
+	executor := provideCreativeExecutor(nil, groups, &imageforward.Dependencies{}, nil, choices, &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}})
 	run := creative.CreativeRun{GroupID: group.ID, Model: "gpt-image-1", Operation: creative.CreativeOperationGenerate, ImageSize: "1K"}
 	prepared, err := executor.Prepare(ctx, run)
 	require.NoError(t, err)
@@ -167,7 +167,7 @@ func TestCreativeExecutorKeepsPersistedGroupWhenClientRestricted(t *testing.T) {
 	}
 	executor := provideCreativeExecutor(nil, creativePolicyGroups{group}, nil, nil, nil, nil)
 	selected := false
-	executor.OpenAI = func(context.Context, creative.CreativeRun) (*creative.Selection, error) {
+	executor.Select = func(context.Context, string, creative.CreativeRun) (*creative.Selection, error) {
 		selected = true
 		return nil, nil
 	}
@@ -205,7 +205,7 @@ func TestCreativeExecutionThroughAllowedImageEntry(t *testing.T) {
 			generic := selection.NewGeneric(selection.GenericDependencies{Reads: reads}, selection.DefaultOptions())
 			choices := selection.NewCompatible(selection.CompatibleDependencies{Reads: reads}, selection.DefaultOptions())
 			attrs := &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}
-			executor := provideCreativeExecutor(nil, groups, &gatewayprovider.CreativeTargets{}, generic, choices, attrs)
+			executor := provideCreativeExecutor(nil, groups, &imageforward.Dependencies{}, generic, choices, attrs)
 			run := creative.CreativeRun{GroupID: group.ID, Model: tc.model, Operation: tc.operation}
 			prepared, err := executor.Prepare(t.Context(), run)
 			require.NoError(t, err)

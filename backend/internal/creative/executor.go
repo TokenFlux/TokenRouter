@@ -12,21 +12,10 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
-// executor.go selects a creative provider and prepares an execution target
-// with validated model attributes.
-// A queued creative run keeps its public model name while provider selection
-// reads current group permissions. Preparation applies one group mapping, then
-// resolves the selected provider model and rechecks the upstream restriction
-// before fixing the model used by the execution target. A stored platform
-// confines the attempt to that platform; an unset platform orders candidate
-// platforms by model family across OpenAI, Gemini, and Grok.
-//
-// Provider capacity belongs to the selected execution returned to the worker.
-// Preparation releases acquired capacity when route validation fails, while
-// the worker releases an accepted selection after generation. Captured model
-// attributes and group context are carried into execution so validation and
-// the upstream request use the prepared route rather than remapping the public
-// name during the call.
+// executor.go admits an image provider slot for a queued creative task.
+// Preparation validates the current group and records the expected model.
+// The shared runner checks the group policy again with the loaded inputs
+// before dispatching either the initial provider or a failover candidate.
 
 // ExecutionGroup supplies current model policy and protocol settings for
 // provider selection.
@@ -36,51 +25,20 @@ type ExecutionGroup struct {
 	// AllowsProtocol checks which client entries remain available on this group.
 	AllowsProtocol func(protocol.ProtocolID) bool
 	// ConfigureContext binds the selected entry and forced platform for
-	// scheduling and execution.
+	// scheduling. Execution receives a fresh group snapshot.
 	ConfigureContext func(context.Context, OperationRoute, string) context.Context
 }
 
-// Selection binds one provider admission result to model resolution,
-// execution, and feedback.
+// Selection binds one provider admission to its model and execution callbacks.
+// Only an acquired selection transfers a slot to the worker.
 type Selection struct {
-	// ResolveModel, Execute, Release, and Report belong to the selected provider.
-	// Preparation fills attributes, attributeContext, and configureContext before
-	// publishing the execution target; callers keep this selection stable afterward.
-	// ResolveAttributes optionally resolves the selected model after admission;
-	// failures release the acquired slot and stop preparation with that error.
-	ResolveAttributes func(context.Context, string) (modelrules.Resolution, error)
-	// resolved selected model attributes
-	attributes       *modelrules.Resolution
-	attributeContext context.Context // captured model attribute session
-	// captured group request context callback
-	configureContext func(context.Context) context.Context
-	ProviderID       int64  // selected execution provider identifier
-	Platform         string // selected execution provider platform
-	// Acquired reports owned provider capacity; Waiting reports deferred admission.
-	// Prepare returns a pending signal for a waiting selection and transfers an
-	// acquired selection to either execution or rejected-route cleanup.
+	ProviderID        int64
+	Platform          string
 	Acquired, Waiting bool
-	// ResolveModel maps the group-mapped request to one upstream name after
-	// capacity admission. Prepare trims and validates that result before fixing
-	// the model passed to Execute.
-	ResolveModel func(context.Context, string) string
-	// Release returns acquired provider capacity. Preparation invokes it for
-	// rejected routes; accepted executions transfer that responsibility to
-	// the worker.
-	Release func() // optional acquired provider slot release
-	// Execute sends the prepared final model through this selected provider.
-	// It receives the execution timeout context and returns candidate image bytes
-	// for NormalizeCreativeOutputs before success feedback.
-	Execute func(context.Context, CreativeRun, CreativeRunPayload, string) ([]CreativeOutput, error)
-	// ExecuteAttempt optionally drives multi-provider failover execution directly
-	// and returns normalized outputs, final provider attribution, and observed
-	// multimodal token usage. When set, it supersedes Execute and Report because
-	// the failover runner owns per-attempt slot release and scheduler feedback.
-	ExecuteAttempt func(context.Context, CreativeRun, CreativeRunPayload, string) (*CreativeExecuteResult, error)
-	// Report optionally receives the fixed model and normalized execution success.
-	// Local validation failures before transport return without invoking
-	// this callback.
-	Report func(string, bool)
+	Release           func()
+	ResolveModel      func(context.Context, string) string
+	ResolveAttributes func(context.Context, string) (modelrules.Resolution, error)
+	ExecuteAttempt    func(context.Context, CreativeRun, CreativeRunPayload) (*CreativeExecuteResult, error)
 }
 
 // Executor prepares current group rules and provider capacity for creative
@@ -91,40 +49,22 @@ type Executor struct {
 	Attributes *routing.ModelAttributeService
 	// required current group rules reader
 	Group func(context.Context, int64) (*ExecutionGroup, error)
-	// OpenAI selects OpenAI; Grok selects Grok; Gemini selects Gemini providers.
-	// Nil callbacks omit that platform, while acquired selections transfer their
-	// Release obligation to a returned CreativeExecution or a rejected-route cleanup.
-	OpenAI, Grok, Gemini func(context.Context, CreativeRun) (*Selection, error)
-	// AllowMixedPlatforms permits Prepare to fall back across remaining group
-	// platforms when a saved Platform hint has no schedulable candidate.
-	AllowMixedPlatforms bool
-	Timeout             time.Duration // per-attempt execution time budget
+	// Select uses the allowed entry in ctx and the requested platform.
+	// A nil result skips an unavailable platform.
+	Select  func(context.Context, string, CreativeRun) (*Selection, error)
+	Timeout time.Duration // per-attempt execution time budget
 }
 
-// preparedExecution retains a selected provider and fixed upstream model for
-// one attempt.
+// preparedExecution holds the accepted slot's dispatch callback and limits.
 type preparedExecution struct {
-	maxOutputBytes int64 // execution snapshot of the output budget
-	// selection retains callbacks while model fixes the validated upstream name.
-	// The worker owns provider capacity separately and keeps both values stable
-	// until the target returns or its execution context is cancelled.
-	selection *Selection    // accepted provider selection pointer
-	model     string        // fixed validated upstream model
-	timeout   time.Duration // upstream execution time budget
+	execute        func(context.Context, CreativeRun, CreativeRunPayload) (*CreativeExecuteResult, error)
+	maxOutputBytes int64
+	timeout        time.Duration
 }
 
-// Prepare returns provider capacity and a target bound to a validated upstream
-// image model. Callers release the returned execution after its upstream call;
-// selections rejected during preparation are released here. Current group
-// reads must succeed before any platform selection starts.
-//
-// The scheduler receives the run public model, while provider model resolution
-// receives its single group-mapped value. The final upstream model must match
-// the attempted platform, support image output, and satisfy the upstream-stage
-// group restriction. Attribute resolution can override name-based image
-// recognition and its result is carried to execution. When no route succeeds,
-// the latest selection or route-validation error is returned; a waiting
-// selection supplies ErrCreativeExecutionPending.
+// Prepare checks group policy and acquires one eligible image provider. Rejected
+// slots are released immediately. If only waiting selections remain, the worker
+// requeues the task without consuming an execution attempt.
 // @project-doc docs/domains/creative_studio.md#creative_model_policy
 func (e *Executor) Prepare(ctx context.Context, run CreativeRun) (*CreativeExecution, error) {
 	if e == nil {
@@ -143,40 +83,17 @@ func (e *Executor) Prepare(ctx context.Context, run CreativeRun) (*CreativeExecu
 	if !allowed {
 		return nil, CreativeNonRetryableError("creative model %s is restricted by group %d", run.Model, run.GroupID)
 	}
-	var referenceHint, authorHint string
-	if session := routing.ModelAttributesFromContext(ctx); session != nil {
-		if resolved, resolveErr := session.Resolve(ctx, run.GroupID, modelrules.Target{Platform: PlatformOpenAI, Model: groupModel}); resolveErr == nil {
-			referenceHint = resolved.ReferenceModel
-			authorHint = resolved.CanonicalAuthor
-		}
-	}
-	platforms := PreferredPlatformsForModel(groupModel, "", referenceHint, authorHint)
-	if run.Platform != "" {
-		if e.AllowMixedPlatforms {
-			ordered := []string{run.Platform}
-			for _, candidate := range platforms {
-				if candidate != run.Platform {
-					ordered = append(ordered, candidate)
-				}
-			}
-			platforms = ordered
-		} else {
-			platforms = []string{run.Platform}
-		}
-	}
 	var lastErr error
 	waiting := false
-	for _, route := range OperationRoutes(platforms, run.Operation, group.AllowsProtocol) {
-		platform := route.Platform
-		selectProvider := map[string]func(context.Context, CreativeRun) (*Selection, error){PlatformOpenAI: e.OpenAI, PlatformGrok: e.Grok, PlatformGemini: e.Gemini}[platform]
-		if selectProvider == nil {
-			continue
+	for _, route := range ExecutionRoutes(ctx, run, groupModel, "", group.AllowsProtocol) {
+		if e.Select == nil {
+			break
 		}
 		selectionCtx := ctx
 		if group.ConfigureContext != nil {
 			selectionCtx = group.ConfigureContext(ctx, route, run.Operation)
 		}
-		selection, selectErr := selectProvider(selectionCtx, run)
+		selection, selectErr := e.Select(selectionCtx, route.Platform, run)
 		if selectErr != nil {
 			lastErr = selectErr
 			continue
@@ -184,57 +101,29 @@ func (e *Executor) Prepare(ctx context.Context, run CreativeRun) (*CreativeExecu
 		if selection == nil {
 			continue
 		}
-		// A waiting selection owns no execution slot. Preserve its
-		// pending signal for
-		// the worker short requeue path while continuing to try any
-		// later platforms.
 		if !selection.Acquired {
-			if selection.Waiting {
-				waiting = true
-			}
+			waiting = waiting || selection.Waiting
 			continue
 		}
 		model := strings.TrimSpace(selection.ResolveModel(selectionCtx, groupModel))
-		imageModel := false
+		var resolved modelrules.Resolution
 		if selection.ResolveAttributes != nil {
-			resolved, resolveErr := selection.ResolveAttributes(selectionCtx, model)
-			// Attribute resolution failed after admission acquired
-			// provider capacity.
-			// Return that capacity before propagating the error so
-			// a failed preparation
-			// does not retain a slot that the worker never receives.
-			if resolveErr != nil {
-				if selection.Release != nil {
-					selection.Release()
-				}
-				return nil, resolveErr
-			}
-			selection.attributes = &resolved
-			selection.attributeContext = routing.CopyModelAttributes(context.Background(), selectionCtx)
-			if resolved.Attributes.OutputModalities != nil {
-				imageModel = slices.Contains(*resolved.Attributes.OutputModalities, "image")
-			}
+			resolved, err = selection.ResolveAttributes(selectionCtx, model)
 		}
-		if group.ConfigureContext != nil {
-			selection.configureContext = func(ctx context.Context) context.Context { return group.ConfigureContext(ctx, route, run.Operation) }
-		}
-		// These route checks run after admission. Release a rejected
-		// provider before
-		// another platform is tried, because no returned execution can
-		// own its slot.
-		if selection.Platform != platform || !imageModel || !policy.allowsUpstream(model) {
+		if err != nil || model == "" || selection.Platform != route.Platform || !policy.allowsUpstream(model) ||
+			routing.RequireImageOperation(resolved.Attributes, route.Source, ImageOperationIntent(run.Operation)) != nil {
 			if selection.Release != nil {
 				selection.Release()
+			}
+			if err != nil {
+				return nil, err
 			}
 			lastErr = CreativeNonRetryableError("creative upstream model %s is unavailable for group %d", model, run.GroupID)
 			continue
 		}
-		var referenceModel string
-		if selection.attributes != nil {
-			referenceModel = selection.attributes.ReferenceModel
-			if referenceModel == "" {
-				referenceModel = selection.attributes.Target.AttributeModel
-			}
+		referenceModel := resolved.ReferenceModel
+		if referenceModel == "" {
+			referenceModel = resolved.Target.AttributeModel
 		}
 		return &CreativeExecution{
 			ProviderID:     selection.ProviderID,
@@ -242,7 +131,7 @@ func (e *Executor) Prepare(ctx context.Context, run CreativeRun) (*CreativeExecu
 			UpstreamModel:  model,
 			ReferenceModel: referenceModel,
 			ReleaseFunc:    selection.Release,
-			Target:         newExecutionTarget(selection, model, e.Timeout, e.MaxOutputBytes),
+			Target:         &preparedExecution{execute: selection.ExecuteAttempt, timeout: e.Timeout, maxOutputBytes: e.MaxOutputBytes},
 		}, nil
 	}
 	if waiting {
@@ -257,6 +146,28 @@ func (e *Executor) Prepare(ctx context.Context, run CreativeRun) (*CreativeExecu
 // IsRetryable returns the creative worker retry classification for the
 // supplied execution error.
 func (e *Executor) IsRetryable(err error) bool { return IsRetryableCreativeError(err) }
+
+// ExecutionRoutes orders authorized entries for both preparation and retries.
+// A saved platform is a preference within the currently compatible routes.
+func ExecutionRoutes(ctx context.Context, run CreativeRun, groupModel, thinkingLevel string, allows func(protocol.ProtocolID) bool) []OperationRoute {
+	if run.FrameCount > 0 || OutputFormatFromMIME(run.ResponseMIMEType) == "gif" {
+		return OperationRoutes([]string{PlatformOpenAI}, run.Operation, func(source protocol.ProtocolID) bool {
+			return source != protocol.ProtocolGeminiGenerateContent && (allows == nil || allows(source))
+		})
+	}
+	var reference, author string
+	if session := routing.ModelAttributesFromContext(ctx); session != nil {
+		if resolved, err := session.Resolve(ctx, run.GroupID, modelrules.Target{Platform: PlatformOpenAI, Model: groupModel}); err == nil {
+			reference, author = resolved.ReferenceModel, resolved.CanonicalAuthor
+		}
+	}
+	platforms := PreferredPlatformsForModel(groupModel, thinkingLevel, reference, author)
+	if index := slices.Index(platforms, run.Platform); index > 0 {
+		copy(platforms[1:], platforms[:index])
+		platforms[0] = run.Platform
+	}
+	return OperationRoutes(platforms, run.Operation, allows)
+}
 
 // PreferredPlatformsForModel orders candidate execution platforms so mixed
 // groups try a model family's native protocol first (such as Gemini
@@ -300,162 +211,32 @@ func PreferredPlatformsForModel(model, thinkingLevel string, hints ...string) []
 	return []string{PlatformOpenAI, PlatformGemini, PlatformGrok}
 }
 
-// NewExecutionTarget retains selection and model for a prepared execution
-// attempt. Nonpositive timeouts select five minutes; callers keep the
-// selection callbacks and captured attributes stable until execution
-// completes.
-func NewExecutionTarget(selection *Selection, model string, timeout time.Duration) ExecutionTarget {
-	return newExecutionTarget(selection, model, timeout, CreativeMaxOutputBytes)
-}
-
-// newExecutionTarget freezes attempt limits before dispatch.
-func newExecutionTarget(selection *Selection, model string, timeout time.Duration, limit int64) ExecutionTarget {
+// Execute applies the worker timeout and validates the final image once.
+// The runner owns provider selection, slot release, and scheduler feedback.
+func (t *preparedExecution) Execute(ctx context.Context, run CreativeRun, payload CreativeRunPayload) (*CreativeExecuteResult, error) {
+	if t == nil || t.execute == nil {
+		return nil, errors.New("creative execution handler is not configured")
+	}
+	timeout := t.timeout
 	if timeout <= 0 {
 		timeout = 5 * time.Minute
 	}
-	return &preparedExecution{selection: selection, model: model, timeout: timeout, maxOutputBytes: limit}
-}
-
-// Execute invokes the prepared upstream model and returns one normalized image
-// with its provider identifier. It requires a nonempty fixed model, an Execute
-// callback, and stable selection data; provider capacity cleanup
-// belongs to the caller holding CreativeExecution.
-//
-// Captured attribute and group contexts are restored before validating
-// selected-route sizes, reference count, quality, background, aspect ratio,
-// and thinking level. Generation receives a copy of run with one requested
-// output. The timeout covers the platform call, output normalization
-// determines success feedback, and earlier local validation failures return
-// before Report is invoked.
-func (t *preparedExecution) Execute(ctx context.Context, run CreativeRun, payload CreativeRunPayload) (*CreativeExecuteResult, error) {
-	if t == nil || t.selection == nil {
-		return nil, errors.New("creative execution context is not configured")
-	}
-	model := strings.TrimSpace(t.model)
-	if model == "" {
-		return nil, errors.New("creative execution upstream model is not configured")
-	}
-	run.RequestedOutputCount = 1
-	// Preparation captured attribute and group request data for the admitted route.
-	// Restore those inputs on the worker context so platform construction uses the
-	// same model rules while still inheriting worker cancellation.
-	if t.selection.attributeContext != nil {
-		ctx = routing.CopyModelAttributes(ctx, t.selection.attributeContext)
-	}
-	if t.selection.configureContext != nil {
-		ctx = t.selection.configureContext(ctx)
-	}
-	if resolved := t.selection.attributes; resolved != nil && t.selection.ExecuteAttempt == nil {
-		// Legacy single-target execution lacks Runner's per-candidate capability
-		// filter, so validate the sole target here before invoking Execute.
-		if media := resolved.Attributes.Media; media != nil {
-			if run.FrameCount > 0 && !slices.Contains(media.OutputFormats, "gif") {
-				return nil, CreativeNonRetryableError("GIF output is not supported by the selected model")
-			}
-			imageSize := payload.ImageSize
-			if imageSize == "" {
-				imageSize = run.ImageSize
-			}
-			if !ExecutionRouteSupportsImageSize(media, imageSize) {
-				return nil, CreativeNonRetryableError("image size is not supported by the selected route")
-			}
-			if media.MaxReferenceImages != nil && len(payload.Sources) > *media.MaxReferenceImages {
-				return nil, CreativeNonRetryableError("reference image count exceeds the selected route limit")
-			}
-			for _, item := range []struct {
-				value   string   // submitted optional media parameter
-				allowed []string // selected route parameter options
-			}{
-				{payload.Quality, media.Qualities},
-				{payload.Complexity, media.Complexities},
-				{payload.Background, media.BackgroundOptions},
-				{payload.AspectRatio, media.AspectRatios},
-				{payload.Style, media.Styles},
-				{payload.InputFidelity, media.InputFidelities},
-			} {
-				if item.value != "" && item.allowed != nil && !slices.Contains(item.allowed, item.value) {
-					return nil, CreativeNonRetryableError("image parameter is not supported by the selected route")
-				}
-			}
-		}
-		if payload.ThinkingLevel != "" {
-			if supported := resolved.Attributes.EffortSupport(payload.ThinkingLevel); supported != nil && !*supported {
-				return nil, CreativeNonRetryableError("reasoning effort is not supported by the selected route")
-			}
-		}
-	}
-	// The worker lease context remains the parent of the execution budget, so
-	// shutdown or lease cancellation also interrupts platform transport and result
-	// downloads covered by this attempt.
-	ctx, cancel := context.WithTimeout(ctx, t.timeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	s := t.selection
-	switch s.Platform {
-	case PlatformOpenAI, PlatformGrok, PlatformGemini:
-	default:
-		return nil, CreativeNonRetryableError("creative executor unsupported provider platform %s", s.Platform)
-	}
-	if s.ExecuteAttempt != nil {
-		attemptResult, err := s.ExecuteAttempt(ctx, run, payload, model)
-		if err != nil {
-			return nil, err
-		}
-		if attemptResult == nil {
-			return nil, CreativeNonRetryableError("creative executor returned no result")
-		}
-		outputs, normErr := normalizeCreativeOutputs(attemptResult.Outputs, t.maxOutputBytes)
-		if normErr != nil {
-			return nil, normErr
-		}
-		if run.FrameCount > 0 && (len(outputs) != 1 || outputs[0].Mime != "image/gif") {
-			return nil, CreativeImageResultError("INVALID_IMAGE_RESPONSE", "platform did not return GIF output")
-		}
-		attemptResult.Outputs = outputs
-		if attemptResult.ProviderID <= 0 {
-			attemptResult.ProviderID = s.ProviderID
-		}
-		if attemptResult.Platform == "" {
-			attemptResult.Platform = s.Platform
-		}
-		if attemptResult.UpstreamModel == "" {
-			attemptResult.UpstreamModel = model
-		}
-		if attemptResult.ReferenceModel == "" && s.attributes != nil {
-			attemptResult.ReferenceModel = s.attributes.ReferenceModel
-			if attemptResult.ReferenceModel == "" {
-				attemptResult.ReferenceModel = s.attributes.Target.AttributeModel
-			}
-		}
-		return attemptResult, nil
-	}
-	if s.Execute == nil {
-		return nil, errors.New("creative execution handler is not configured")
-	}
-	outputs, err := s.Execute(ctx, run, payload, model)
-	if err == nil {
-		outputs, err = normalizeCreativeOutputs(outputs, t.maxOutputBytes)
-	}
-	if err == nil && run.FrameCount > 0 && (len(outputs) != 1 || outputs[0].Mime != "image/gif") {
-		err = CreativeImageResultError("INVALID_IMAGE_RESPONSE", "platform did not return GIF output")
-	}
-	if s.Report != nil {
-		s.Report(model, err == nil)
-	}
+	run.RequestedOutputCount = 1
+	result, err := t.execute(ctx, run, payload)
 	if err != nil {
 		return nil, err
 	}
-	var referenceModel string
-	if s.attributes != nil {
-		referenceModel = s.attributes.ReferenceModel
-		if referenceModel == "" {
-			referenceModel = s.attributes.Target.AttributeModel
-		}
+	if result == nil {
+		return nil, CreativeNonRetryableError("creative executor returned no result")
 	}
-	return &CreativeExecuteResult{
-		Outputs:        outputs,
-		ProviderID:     s.ProviderID,
-		Platform:       s.Platform,
-		UpstreamModel:  model,
-		ReferenceModel: referenceModel,
-	}, nil
+	result.Outputs, err = normalizeCreativeOutputs(result.Outputs, t.maxOutputBytes)
+	if err != nil {
+		return nil, err
+	}
+	if run.FrameCount > 0 && result.Outputs[0].Mime != "image/gif" {
+		return nil, CreativeImageResultError("INVALID_IMAGE_RESPONSE", "platform did not return GIF output")
+	}
+	return result, nil
 }

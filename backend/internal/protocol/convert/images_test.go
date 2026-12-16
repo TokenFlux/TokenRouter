@@ -31,9 +31,9 @@ func TestImageExchangeHistory(t *testing.T) {
 	x, err := NewExchangeFromIR(req, Options{Route: Route{Client: protocol.ProtocolGeminiGenerateContent, Upstream: protocol.ProtocolImagesEdits}})
 	require.NoError(t, err)
 	req.Image.Quality = "mutated"
-	body, err := x.UpstreamRequest()
+	body, typ, err := x.UpstreamPayload()
 	require.NoError(t, err)
-	require.Contains(t, x.ContentType(), "multipart/form-data")
+	require.Contains(t, typ, "multipart/form-data")
 	require.Contains(t, string(body), "result")
 	for _, absent := range []string{"old\r\n", "private", "mutated"} {
 		require.NotContains(t, string(body), absent)

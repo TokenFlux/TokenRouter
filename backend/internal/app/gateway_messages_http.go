@@ -130,10 +130,11 @@ func provideGeminiNativeHTTP(
 	shared *messageHTTPBindings,
 	digest *session.DigestSessionStore,
 	runtime *textattempt.Runtime,
-	activity *gatewayRequestActivity, choices *selection.Generic,
+	activity *gatewayRequestActivity, choices *selection.Generic, resources *gatewayhttp.OpenAIHTTPResources,
 ) *gatewayhttp.GeminiNativeHandler {
 	result := gatewayhttp.NewBoundGeminiNativeHandler(
 		gatewayhttp.GeminiNativeOptions{
+			Images:      resources,
 			MaxSwitches: shared.options.MaxGeminiSwitches,
 		},
 		shared.bindings,

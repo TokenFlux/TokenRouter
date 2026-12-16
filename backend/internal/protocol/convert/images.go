@@ -23,16 +23,11 @@ func (x *Exchange) UpstreamPayload() ([]byte, string, error) {
 	if x.upstreamErr != nil {
 		return nil, "", x.upstreamErr
 	}
-	return x.upstreamBytes, x.ContentType(), nil
-}
-
-// ContentType returns the outbound request's media type and multipart boundary.
-func (x *Exchange) ContentType() string {
-	x.ensureUpstreamPrepared()
-	if x.contentType == "" {
-		return "application/json"
+	contentType := x.contentType
+	if contentType == "" {
+		contentType = "application/json"
 	}
-	return x.contentType
+	return x.upstreamBytes, contentType, nil
 }
 
 // imageProtocol recognizes the two public Images operations.
@@ -73,8 +68,17 @@ func encodeImageRequest(r *ir.Request, route Route) ([]byte, string, []ir.Loss, 
 		return nil, "", nil, errors.New("images route cannot preserve this reference or candidate count")
 	}
 	body, contentType, losses, err := images.EncodeRequest(r, route.Dialect)
-	if len(r.Messages) > 1 || len(r.System) > 0 || len(r.Messages) == 1 && len(r.Messages[0].Parts) > 1 && r.Messages[0].Parts[0].Kind != ir.PartText {
+	if len(r.Messages) > 1 || len(r.System) > 0 || len(r.Messages) == 1 && !singleImagePrompt(r.Messages[0].Parts) {
 		losses = append(losses, ir.Loss{Kind: ir.LossImageHistoryMerged, Path: "messages"})
+	}
+	if r.MaxOutputTokens != nil {
+		losses = append(losses, ir.Loss{Kind: ir.LossImageOptionDropped, Path: "max_output_tokens"})
+	}
+	if r.Reasoning != nil && r.Image.ThinkingLevel == "" {
+		losses = append(losses, ir.Loss{Kind: ir.LossImageOptionDropped, Path: "reasoning"})
+	}
+	if r.Output != nil {
+		losses = append(losses, ir.Loss{Kind: ir.LossImageOptionDropped, Path: "output"})
 	}
 	for i := range r.Tools {
 		losses = append(losses, ir.Loss{Kind: ir.LossHostedToolDropped, Path: fmt.Sprintf("tools[%d]", i)})
@@ -112,6 +116,20 @@ func encodeImageRequest(r *ir.Request, route Route) ([]byte, string, []ir.Loss, 
 		}
 	}
 	return body, contentType, losses, err
+}
+
+// singleImagePrompt matches the Images layout of one text followed by
+// ordered references. Multiple text fragments are joined into one prompt.
+func singleImagePrompt(parts []ir.Part) bool {
+	if len(parts) == 0 || parts[0].Kind != ir.PartText {
+		return false
+	}
+	for _, part := range parts[1:] {
+		if part.Kind == ir.PartText {
+			return false
+		}
+	}
+	return true
 }
 
 // ImageOutput prepares a complete delivery before HTTP commitment. Both modes

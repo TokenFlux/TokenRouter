@@ -50,7 +50,7 @@ var gatewayExecutionProviders = wire.NewSet(
 	provideOpenAIImages,
 	provideGatewayBillingRates,
 	provideCreativeExecutor,
-	provideCreativeTargets,
+	provideImageDependencies,
 	provideGeminiToolCalls,
 	provideGeminiForward,
 	provideGeminiExecutor,

@@ -216,7 +216,7 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesAPIKey(
 		Enter:   s.Enter,
 
 		ResponseFormat: parsed.ResponseFormat,
-		StreamPrefix:   openAIImagesStreamPrefix(parsed),
+		StreamPrefix:   upstreamopenai.OpenAIImagesStreamPrefix(parsed),
 
 		Do: func(req *http.Request) (*http.Response, error) {
 			upstreamStart := time.Now()

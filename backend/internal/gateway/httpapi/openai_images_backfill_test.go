@@ -21,6 +21,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	upstreamcore "github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -105,7 +106,7 @@ func TestBackfillOpenAIImagesB64JSON(t *testing.T) {
 		{
 			name:          "客户端显式要求 url 时不回填",
 			enabled:       true,
-			parsed:        &media.ImageRequest{ResponseFormat: "url"},
+			parsed:        &media.ImageRequest{ImageOptions: ir.ImageOptions{ResponseFormat: "url"}},
 			body:          `{"created":1,"data":[{"url":"https://cdn.example.com/a.png"}]}`,
 			upstream:      &auxiliaryHTTPRecorder{resp: b64BackfillImageResponse(http.StatusOK, "image/png", b64BackfillPNGBytes)},
 			wantB64:       []string{""},
@@ -348,7 +349,7 @@ func TestBackfillOpenAIImagesB64JSON_PreservesBillingMetadata(t *testing.T) {
 	resp := b64BackfillImageResponse(200, "application/json", []byte(body))
 	options := svc.Output.ImageOptions(c)
 	options.Backfill = func(body []byte) []byte {
-		return svc.backfillOpenAIImagesB64JSON(t.Context(), b64BackfillProvider(true), &media.ImageRequest{Size: "1024x1024"}, body)
+		return svc.backfillOpenAIImagesB64JSON(t.Context(), b64BackfillProvider(true), &media.ImageRequest{ImageOptions: ir.ImageOptions{Size: "1024x1024"}}, body)
 	}
 	usage, count, sizes, err := upstreamopenai.ReadImagesNonStreaming(resp, ResponseSink{Writer: c.Writer}, options)
 	require.NoError(t, err)

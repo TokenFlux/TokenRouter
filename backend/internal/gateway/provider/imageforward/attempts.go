@@ -15,7 +15,6 @@ import (
 	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
-	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
@@ -66,6 +65,18 @@ func (d *Dependencies) ExecuteIR(ctx context.Context, target *gatewayprovider.Ex
 		diag = d.executeGeminiAttempt(ctx, target, a)
 	case capability.PlatformGrok:
 		diag = d.executeGrokAttempt(ctx, target, a)
+	}
+	// A completed file closes both retry paths even if the transport failed
+	// while waiting for a trailing event. Preserve the error and receipt so
+	// HTTP settlement and the worker can handle unsuccessful delivery.
+	if diag.ObservedImages > 0 && (diag.FailoverErr != nil || diag.TerminalErr != nil) {
+		if failure, ok := errors.AsType[*creative.CreativeUpstreamError](diag.TerminalErr); ok {
+			failure.Retryable = false
+		} else {
+			diag.TerminalErr = creative.ClassifyCreativeUpstreamFailure(diag.StatusCode, diag.ErrorCode, diag.ErrorType, diag.RawMessage, a.prompt, false)
+		}
+		diag.FailoverErr = nil
+		diag.Retryable = false
 	}
 	diag.SentSize = a.size
 	diag.SentQuality = a.quality
@@ -196,16 +207,11 @@ func (d *Dependencies) executeOpenAIAttempt(
 	}
 
 	proxyURL := providerProxyURL(target)
-	imageDownload := openai.ImageBackfillOptions{
-		ValidateURL: d.Requests.ValidateBaseURL,
-		Do: func(req *http.Request) (*http.Response, error) {
-			req = req.WithContext(telemetry.WithoutRequestCapture(req.Context()))
-			return d.Transport.Do(req, proxyURL, target.Record.ID, target.Record.Concurrency)
-		},
-	}
+	imageDownload := d.imageDownloader(target)
 
 	response := upstream.NewImageResponse(d.ImageLimits)
 	responseOpts := openai.ImageResponseOptions{
+		StreamInterval: func() time.Duration { return d.StreamIdleTimeout },
 		ExpectedGIF:    expectedGIF,
 		ExpectedImages: 1,
 		Response:       response,
@@ -674,8 +680,7 @@ func (d *Dependencies) executeGeminiAttempt(
 	diag.RequestID = exchange.RequestID
 	diag.ModelVersion = exchange.ModelVersion
 	if len(exchange.Outputs) > 0 {
-		image := exchange.Outputs[0]
-		diag.acceptImage(upstream.DecodedImage{Bytes: image.Bytes, Mime: image.Mime}, upstream.ImageItem{}, 0)
+		diag.acceptImage(exchange.Outputs[0], upstream.ImageItem{}, 0)
 	}
 	var usage *ir.Usage
 	if exchange.Usage != nil {
@@ -881,7 +886,7 @@ func (d *Dependencies) executeGrokAttempt(
 		},
 		ImageResponse: response,
 		ConsumeImage: func(doc *upstream.ImageDocument) error {
-			err := diag.consumeImageOutputs(ctx, doc, response, nil)
+			err := diag.consumeImageOutputs(ctx, doc, response, d.imageDownloader(target).FetchBase64)
 			diag.ServedImageQuality = grok.ServedImageQuality(doc.Body)
 			if diag.Response != nil {
 				diag.Response.Parts[0].Media.Quality = diag.ServedImageQuality
@@ -1061,6 +1066,12 @@ func (diag *AttemptDiagnostics) resultFailure(err error, response *upstream.Imag
 	failure, ok := errors.AsType[*upstream.ImageFailure](err)
 	if !ok {
 		return false
+	}
+	// An invalid inline file never established a billable final image.
+	// Keep the usage evidence and terminal classification for diagnostics.
+	if failure.Code == upstream.InvalidImageOutputCode && diag.Response == nil {
+		diag.ObservedImages = 0
+		diag.ImageOutputSizes = nil
 	}
 	diag.ObservedStatus = response.HTTPStatus
 	diag.StatusCode = http.StatusBadGateway

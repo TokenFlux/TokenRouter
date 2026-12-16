@@ -2837,6 +2837,13 @@ func recordImageLoss(doc *trackedDoc, loss ir.Loss) error {
 			o.Background = ""
 		case "image.thinking_level":
 			o.ThinkingLevel = ""
+			doc.reasoning = nil
+		case "reasoning":
+			doc.reasoning = nil
+		case "max_output_tokens":
+			doc.maxOutputTokens = nil
+		case "output":
+			doc.output = nil
 		case "image.moderation":
 			o.Moderation = ""
 		case "image.input_fidelity":

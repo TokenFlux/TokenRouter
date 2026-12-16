@@ -39,14 +39,20 @@ type ImageConversion struct {
 // geminiImageIntent inspects only routing evidence. Native paths keep the full
 // request, even when it contains fields the cross-protocol codec cannot model.
 func geminiImageIntent(body []byte) protocol.ImageIntent {
-	in := protocol.ImageIntent{Count: 1, Infer: true}
+	in := protocol.ImageIntent{Count: 1}
+	var modalitiesSet, imageConfig bool
 	for _, key := range []string{"generationConfig", "generation_config"} {
 		cfg := gjson.GetBytes(body, key)
 		if !cfg.Exists() {
 			continue
 		}
 		for _, k := range []string{"responseModalities", "response_modalities"} {
-			for _, v := range cfg.Get(k).Array() {
+			modalities := cfg.Get(k)
+			if !modalities.Exists() {
+				continue
+			}
+			modalitiesSet = true
+			for _, v := range modalities.Array() {
 				if strings.EqualFold(v.String(), "IMAGE") {
 					in.Explicit = true
 				}
@@ -54,12 +60,19 @@ func geminiImageIntent(body []byte) protocol.ImageIntent {
 		}
 		for _, k := range []string{"imageConfig", "image_config"} {
 			if cfg.Get(k).IsObject() {
-				in.Explicit = true
+				imageConfig = true
 			}
 		}
 		for _, k := range []string{"candidateCount", "candidate_count"} {
 			in.Count = max(in.Count, int(cfg.Get(k).Int()))
 		}
+	}
+	// An explicit text or audio request must never be promoted to a billable
+	// image call. Only infer an omitted choice from a resolved image-only model.
+	in.Explicit = in.Explicit || !modalitiesSet && imageConfig
+	in.Infer = !modalitiesSet && !imageConfig
+	if !in.Infer && !in.Explicit {
+		return in
 	}
 	// Most text-only requests contain no image or file parts. Avoid
 	// constructing a second copy of the whole conversation on this hot path.

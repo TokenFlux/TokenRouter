@@ -104,6 +104,29 @@ type ImageResponseOptions struct {
 	Logf              func(string, ...any) // request diagnostic log callback
 }
 
+// idleImageBody enforces a gap between reads for buffered OAuth SSE.
+// The ordinary Images SSE reader enforces the same budget in its event loop.
+type idleImageBody struct {
+	io.ReadCloser
+	interval time.Duration
+	timer    *time.Timer
+}
+
+// Read times only the blocking read, so active streams can outlive the
+// configured gap. Closing the body unblocks a stalled HTTP transport.
+func (b *idleImageBody) Read(dst []byte) (int, error) {
+	if b.timer == nil {
+		b.timer = time.AfterFunc(b.interval, func() { _ = b.Close() })
+	} else {
+		b.timer.Reset(b.interval)
+	}
+	n, err := b.ReadCloser.Read(dst)
+	if !b.timer.Stop() {
+		return 0, upstream.InvalidImageResponse("Upstream image stream timed out")
+	}
+	return n, err
+}
+
 // WriteImagesStreamEvent writes an optional event line, marks image output
 // state, then writes and flushes the data frame. Pass a usable context and
 // flusher. A later failure can leave an event prefix or an already marked
@@ -182,6 +205,11 @@ func ReadImagesOAuthNonStreaming(
 	responseFormat string,
 	fallbackModel string,
 ) (wire.ForwardUsage, int, []string, error) {
+	if options.StreamInterval != nil {
+		if idle := options.StreamInterval(); idle > 0 {
+			resp.Body = &idleImageBody{ReadCloser: resp.Body, interval: idle}
+		}
+	}
 	body, err := options.read(resp)
 	if err != nil {
 		err = options.classify(err)

@@ -551,3 +551,31 @@ func TestImageOperationExhaustion(t *testing.T) {
 		}
 	}
 }
+
+// TestGeminiImageInferenceUsesQualifiedTarget exercises the model after
+// provider mapping with an image-output declaration scoped to Images.
+func TestGeminiImageInferenceUsesQualifiedTarget(t *testing.T) {
+	source, images := protocol.ProtocolGeminiGenerateContent, protocol.ProtocolImagesGenerations
+	group := &routing.Group{ID: 91, Hydrated: true, Status: routing.StatusActive, AllowedProtocols: []protocol.ProtocolID{source}}
+	value := mixedGroupProvider(1, capability.PlatformOpenAI, "canvas", group.ID)
+	value.Record.Credentials["model_mapping"] = map[string]any{"alias": "canvas"}
+	value.Record.Credentials[providercore.UpstreamProtocolsKey] = []string{string(images), string(protocol.ProtocolOpenAIResponses)}
+	repo := candidateAttributeRepo{config: &routing.ModelAttributeConfig{Status: "active", Rules: []routing.ModelAttributeRule{{
+		Models: []string{"canvas"}, Match: &routing.ModelAttributeMatch{UpstreamProtocol: string(images)},
+		Attributes: modelcatalog.Attributes{OutputModalities: new([]string{"image"})},
+	}}}}
+	ctx := requeststate.WithClientProtocol(requeststate.WithGroup(t.Context(), group), source)
+	ctx = requeststate.WithRoutePlan(ctx, gatewayadapter.NewRoutePlanner(nil).PlanRoute(ctx, group, &group.ID, "alias"))
+	ctx = routing.WithModelAttributes(ctx, &routing.ModelAttributeService{Repo: repo, Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}})
+	infer := requeststate.WithImageIntent(ctx, protocol.ImageIntent{Infer: true})
+	require.Empty(t, candidateOutputEligibility(infer, &value, "alias"))
+	target, err := gatewayadapter.ProviderForProtocolAttempt(infer, &value)
+	require.NoError(t, err)
+	require.Equal(t, images, target.Route.Protocol())
+	require.True(t, target.Route.Image())
+	require.Empty(t, value.Route.Protocol())
+	text, err := gatewayadapter.ProviderForProtocolAttempt(ctx, &value)
+	require.NoError(t, err)
+	require.Equal(t, protocol.ProtocolOpenAIResponses, text.Route.Protocol())
+	require.False(t, text.Route.Image())
+}

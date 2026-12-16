@@ -16,6 +16,8 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
@@ -59,51 +61,17 @@ var (
 // ImageRequest retains parsed image options and shared input storage for
 // gateway consumers.
 type ImageRequest struct {
-	Endpoint    string // normalized image endpoint path
-	ContentType string // trimmed input content type
-	Multipart   bool   // multipart input encoding indicator
-	Model       string // parsed or supplied model
-
-	Prompt string // trimmed supplied image prompt
-	Stream bool   // requested image streaming mode
-	N      int    // requested image output count
-	Size   string // supplied image size spelling
-
-	// SizeTier is assigned by gateway/media using billing size normalization.
-	// Native parsing leaves it empty while retaining Size for capability selection.
-	SizeTier       string // normalized image billing tier
-	ResponseFormat string // lowercase response encoding selection
-	Quality        string // supplied image quality setting
-	Complexity     string // supplied image complexity setting
-	Background     string // supplied image background setting
-	OutputFormat   string // supplied output image format
-	Moderation     string // supplied image moderation setting
-	InputFidelity  string // supplied input fidelity setting
-	Style          string // supplied image style setting
-	// FrameCount and FrameDurationMS retain optional animation controls. JSON null
-	// and omitted fields remain nil until NormalizeGIF supplies defaults for GIF
-	// output; static requests leave both fields unset.
-	FrameCount      *int // requested animation frame count
-	FrameDurationMS *int // milliseconds per animation frame
-	// OutputCompression and PartialImages retain optional integer settings, with
-	// nil representing absence. Gateway request conversion shares both pointers;
-	// copy their values before independent mutation. Their ranges are not validated here.
-	OutputCompression *int // requested output compression percentage
-	PartialImages     *int // requested partial image count
-	// HasMask records mask-field presence in JSON, including null, or a nonempty
-	// multipart mask upload. Even a null mask must not silently change the selected route.
-	HasMask bool // input mask presence evidence
-	// InputImageURLs appends nonblank JSON edit references in source order. Gateway
-	// request conversion shares this slice, so keep elements stable during reads.
-	InputImageURLs []string // shared edit reference URLs
-	MaskImageURL   string   // supplied edit mask URL
-	// Uploads retains multipart image parts and their separately read byte payloads.
-	// Gateway request conversion shares the slice and each upload's Data storage.
-	Uploads []ImageUpload // retained multipart image uploads
-	// MaskUpload retains a single nonempty multipart mask file; duplicate mask
-	// parts are rejected. Gateway request conversion shares this pointer and its
-	// Data bytes, so copy before independent mutation.
-	MaskUpload *ImageUpload // retained multipart mask upload
+	ir.ImageOptions           // canonical controls shared by JSON and multipart
+	Endpoint        string    // normalized native path
+	ContentType     string    // original request MIME type
+	Multipart       bool      // preserve native upload encoding
+	Model           string    // client model before provider mapping
+	Prompt          string    // validated instruction
+	Stream          bool      // client stream preference
+	SizeTier        string    // billing classification
+	HasMask         bool      // includes explicit mask control for GIF policy
+	References      []ir.Part // ordered references, borrowing upload bytes
+	Extra           ir.Extra  // unmodeled fields for conversion loss accounting
 	// Body borrows the original input slice supplied to ParseImageRequest.
 	// Keep its bytes stable while forwarding or retained request consumers use it.
 	Body     []byte // shared original request bytes
@@ -139,37 +107,31 @@ func (r *ImageRequest) ModerationBody() []byte {
 	return body
 }
 
-// moderationImages collects URL references, upload data URLs, and mask inputs
-// in that order. Nil requests return nil; blank URLs and uploads producing an
-// empty ModerationDataURL are omitted from the list. URL syntax is not
-// validated here.
+// moderationImages keeps the same reference order used for editing and
+// appends the optional mask last. Uploaded bytes remain borrowed until review.
 func (r *ImageRequest) moderationImages() []map[string]string {
-	if r == nil {
-		return nil
-	}
-	images := make([]map[string]string, 0, len(r.InputImageURLs)+len(r.Uploads)+1)
-	for _, imageURL := range r.InputImageURLs {
-		imageURL = strings.TrimSpace(imageURL)
-		if imageURL != "" {
-			images = append(images, map[string]string{"image_url": imageURL})
+	images := make([]map[string]string, 0, len(r.References)+1)
+	add := func(m *ir.Media) {
+		if m == nil {
+			return
+		}
+		var url string
+		switch m.Source {
+		case ir.MediaSourceURL:
+			url = m.Data
+		case ir.MediaSourceBase64:
+			url = protocol.ImageData{Encoded: m.Data}.DataURL(m.MIME)
+		case ir.MediaSourceBytes:
+			url = ImageUpload{ContentType: m.MIME, Data: m.Bytes}.ModerationDataURL()
+		}
+		if url != "" {
+			images = append(images, map[string]string{"image_url": url})
 		}
 	}
-	// Upload and mask data URLs use the image-only moderation encoder. Omit
-	// an empty encoder result while keeping nonblank URL references in the
-	// collected list.
-	for _, upload := range r.Uploads {
-		if dataURL := upload.ModerationDataURL(); dataURL != "" {
-			images = append(images, map[string]string{"image_url": dataURL})
-		}
+	for _, p := range r.References {
+		add(p.Media)
 	}
-	if maskURL := strings.TrimSpace(r.MaskImageURL); maskURL != "" {
-		images = append(images, map[string]string{"image_url": maskURL})
-	}
-	if r.MaskUpload != nil {
-		if dataURL := r.MaskUpload.ModerationDataURL(); dataURL != "" {
-			images = append(images, map[string]string{"image_url": dataURL})
-		}
-	}
+	add(r.Mask)
 	return images
 }
 
@@ -210,126 +172,26 @@ func (r *ImageRequest) StickySessionSeed() string {
 	return seed
 }
 
-// ParseOpenAIImagesJSONRequest fills a nonnil request from JSON paths after
-// the caller has selected its endpoint. Duplicate object keys and case-variant
-// protocol fields are rejected before field extraction. It records supplied
-// model and size presence before defaults, appends edit image references, and
-// can leave partial updates when validation fails.
-//
-// Stream requires a JSON boolean, while n, compression, and preview controls
-// require numbers and then use gjson integer conversion, including fractional
-// truncation. Animation controls accept integers or null; null leaves the
-// setting unspecified for later GIF defaults. Editing requires an image_url
-// reference; file_id-only images and any mask.file_id are rejected. This helper
-// performs object and path validation, leaving defaults to ParseImageRequest.
+// ParseOpenAIImagesJSONRequest uses the same JSON decoder as the IR
+// exchange. Preserve native request bytes separately for passthrough.
 func ParseOpenAIImagesJSONRequest(body []byte, req *ImageRequest) error {
 	if err := ValidateGIFJSONControls(body); err != nil {
 		return err
 	}
-	if err := wirejson.ValidateRequestObject(body); err != nil {
+	source := protocol.ProtocolImagesGenerations
+	if req.IsEdits() {
+		source = protocol.ProtocolImagesEdits
+	}
+	decoded, err := convert.DecodeRequest(source, body)
+	if err != nil {
 		return err
 	}
-	if modelResult := gjson.GetBytes(body, "model"); modelResult.Exists() {
-		req.Model = strings.TrimSpace(modelResult.String())
-	}
-	req.Prompt = strings.TrimSpace(gjson.GetBytes(body, "prompt").String())
-
-	if streamResult := gjson.GetBytes(body, "stream"); streamResult.Exists() {
-		if streamResult.Type != gjson.True && streamResult.Type != gjson.False {
-			return fmt.Errorf("invalid stream field type")
-		}
-		req.Stream = streamResult.Bool()
-	}
-
-	if nResult := gjson.GetBytes(body, "n"); nResult.Exists() {
-		if nResult.Type != gjson.Number {
-			return fmt.Errorf("invalid n field type")
-		}
-		// Numeric JSON counts use integer conversion, which truncates fractions
-		// before the positive-count check; multipart counts instead use integer
-		// text parsing.
-		req.N = int(nResult.Int())
-		if req.N <= 0 {
-			return fmt.Errorf("n must be greater than 0")
-		}
-	}
-
-	if sizeResult := gjson.GetBytes(body, "size"); sizeResult.Exists() {
-		req.Size = strings.TrimSpace(sizeResult.String())
-	}
-	req.ResponseFormat = strings.ToLower(strings.TrimSpace(gjson.GetBytes(body, "response_format").String()))
-	req.Quality = strings.TrimSpace(gjson.GetBytes(body, "quality").String())
-	req.Complexity = strings.TrimSpace(gjson.GetBytes(body, "complexity").String())
-	req.Background = strings.TrimSpace(gjson.GetBytes(body, "background").String())
-	req.OutputFormat = strings.TrimSpace(gjson.GetBytes(body, "output_format").String())
-	req.Moderation = strings.TrimSpace(gjson.GetBytes(body, "moderation").String())
-	req.InputFidelity = strings.TrimSpace(gjson.GetBytes(body, "input_fidelity").String())
-	req.Style = strings.TrimSpace(gjson.GetBytes(body, "style").String())
-	req.HasMask = gjson.GetBytes(body, "mask").Exists()
-	// Compression and partial-image controls retain integer-converted JSON numbers.
-	// Their ranges remain for upstream validation, and nil distinguishes
-	// omitted controls.
-	if outputCompression := gjson.GetBytes(body, "output_compression"); outputCompression.Exists() {
-		if outputCompression.Type != gjson.Number {
-			return fmt.Errorf("invalid output_compression field type")
-		}
-		v := int(outputCompression.Int())
-		req.OutputCompression = &v
-	}
-	if partialImages := gjson.GetBytes(body, "partial_images"); partialImages.Exists() {
-		if partialImages.Type != gjson.Number {
-			return fmt.Errorf("invalid partial_images field type")
-		}
-		v := int(partialImages.Int())
-		req.PartialImages = &v
-	}
-	for _, field := range []struct {
-		name   string // numeric animation field name
-		target **int  // parsed optional value destination
-	}{{"frame_count", &req.FrameCount}, {"frame_duration_ms", &req.FrameDurationMS}} {
-		raw := gjson.GetBytes(body, field.name)
-		// Native Images accepts null animation controls. Preserve their absent state
-		// so GIF normalization supplies defaults without adding animation to static requests.
-		if raw.Exists() && raw.Type != gjson.Null {
-			number, err := strconv.Atoi(raw.Raw)
-			if raw.Type != gjson.Number || err != nil {
-				return fmt.Errorf("%s must be an integer", field.name)
-			}
-			*field.target = &number
-		}
-	}
-	if req.IsEdits() {
-		images := gjson.GetBytes(body, "images")
-		if images.Exists() {
-			if !images.IsArray() {
-				return fmt.Errorf("invalid images field type")
-			}
-			// Editing references use URLs in this representation. A nonblank image_url
-			// takes precedence over file_id, whose unsupported form is checked only
-			// when no nonblank URL was appended for that item.
-			for _, item := range images.Array() {
-				if imageURL := strings.TrimSpace(item.Get("image_url").String()); imageURL != "" {
-					req.InputImageURLs = append(req.InputImageURLs, imageURL)
-					continue
-				}
-				if item.Get("file_id").Exists() {
-					return fmt.Errorf("images[].file_id is not supported (use images[].image_url instead)")
-				}
-			}
-		}
-		if maskImageURL := strings.TrimSpace(gjson.GetBytes(body, "mask.image_url").String()); maskImageURL != "" {
-			req.MaskImageURL = maskImageURL
-			req.HasMask = true
-		}
-		// A mask file_id cannot be resolved by this URL-based editing path.
-		// Reject its presence even when a mask image_url also appears in the request.
-		if gjson.GetBytes(body, "mask.file_id").Exists() {
-			return fmt.Errorf("mask.file_id is not supported (use mask.image_url instead)")
-		}
-		if len(req.InputImageURLs) == 0 {
-			return fmt.Errorf("images[].image_url is required")
-		}
-	}
+	req.Model, req.Stream = decoded.Model, decoded.Stream
+	req.ImageOptions = *decoded.Image
+	req.Extra = decoded.Extra
+	req.HasMask = req.Mask != nil
+	parts := decoded.Messages[0].Parts
+	req.Prompt, req.References = parts[0].Text, parts[1:]
 	return nil
 }
 
@@ -379,37 +241,27 @@ func ParseOpenAIImagesMultipartRequest(body []byte, contentType string, req *Ima
 		if len(data) > OpenAIImageMaxUploadPartSize {
 			return ErrImagePartTooLarge
 		}
-		fileName := strings.TrimSpace(part.FileName())
-		// File parts carry edit references or a nonempty mask. Preserve their
-		// decoded bytes with filename and content type metadata. Text parts use
-		// scalar parsing after the file-part path has been handled.
-		if fileName != "" {
+		if !req.IsEdits() && protocol.ImageEditField(name) {
+			return errors.New("image references and masks require the edits endpoint")
+		}
+		if fileName := strings.TrimSpace(part.FileName()); fileName != "" {
 			if err := validateOpenAIImageMultipartFileName(name, &maskPartSeen); err != nil {
 				return err
 			}
-			partContentType := strings.TrimSpace(part.Header.Get("Content-Type"))
-			if name == "mask" && len(data) > 0 {
-				req.HasMask = true
-
-				maskUpload := ImageUpload{
-					FieldName:   name,
-					FileName:    fileName,
-					ContentType: partContentType,
-					Data:        data,
+			if name == "mask" || name == "image" || strings.HasPrefix(name, "image[") {
+				if len(data) == 0 {
+					return errors.New("empty image upload")
 				}
-				req.MaskUpload = &maskUpload
-			}
-			if name == "image" || strings.HasPrefix(name, "image[") {
-				req.Uploads = append(req.Uploads, ImageUpload{
-					FieldName:   name,
-					FileName:    fileName,
-					ContentType: partContentType,
-					Data:        data,
-				})
+				media := ImageUpload{FieldName: name, FileName: fileName, ContentType: part.Header.Get("Content-Type"), Data: data}.media()
+				if name == "mask" {
+					req.Mask = media
+					req.HasMask = true
+				} else {
+					req.References = append(req.References, ir.Part{Kind: ir.PartMedia, Media: media})
+				}
 			}
 			continue
 		}
-
 		value := strings.TrimSpace(string(data))
 		if imageGIFControl(name) {
 			controls[name]++
@@ -485,7 +337,7 @@ func ParseOpenAIImagesMultipartRequest(body []byte, contentType string, req *Ima
 			}
 		}
 	}
-	if len(req.Uploads) == 0 && req.IsEdits() {
+	if len(req.References) == 0 && req.IsEdits() {
 		return fmt.Errorf("image file is required")
 	}
 	return nil
@@ -585,10 +437,10 @@ func ParseImageRequest(path, contentType string, body []byte) (*ImageRequest, er
 
 	contentType = strings.TrimSpace(contentType)
 	req := &ImageRequest{
-		Endpoint:    endpoint,
-		ContentType: contentType,
-		N:           1,
-		Body:        body,
+		Endpoint:     endpoint,
+		ContentType:  contentType,
+		ImageOptions: ir.ImageOptions{N: 1},
+		Body:         body,
 	}
 	if len(body) > 0 {
 		sum := sha256.Sum256(body)
@@ -607,9 +459,6 @@ func ParseImageRequest(path, contentType string, body []byte) (*ImageRequest, er
 	} else {
 		if len(body) == 0 {
 			return nil, fmt.Errorf("request body is empty")
-		}
-		if !gjson.ValidBytes(body) {
-			return nil, fmt.Errorf("failed to parse request body")
 		}
 		if parseErr := ParseOpenAIImagesJSONRequest(body, req); parseErr != nil {
 			return nil, parseErr

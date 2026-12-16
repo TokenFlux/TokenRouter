@@ -30,6 +30,8 @@ import (
 // routing, multimodal token usage extraction, and zero-retention prompt
 // scrubbing in Runner.Execute using offline HTTP transport stubs.
 
+const tinyPNGB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+
 // fakeImageRequests supplies deterministic endpoint URLs and URL validation for
 // offline imageforward failover scenarios.
 type fakeImageRequests struct{}
@@ -205,8 +207,8 @@ func TestRunnerFailsOverAcrossProvidersAndCapturesTokenUsage(t *testing.T) {
 		},
 	})
 
-	pngBytes := []byte("\x89PNG\r\n\x1a\nbackup-ok")
-	encodedPNG := base64.StdEncoding.EncodeToString(pngBytes)
+	pngBytes, decodeErr := base64.StdEncoding.DecodeString(tinyPNGB64)
+	require.NoError(t, decodeErr)
 	transport := &fakeImageTransport{
 		handlers: map[int64]func(*http.Request) (*http.Response, error){
 			101: func(*http.Request) (*http.Response, error) {
@@ -226,7 +228,7 @@ func TestRunnerFailsOverAcrossProvidersAndCapturesTokenUsage(t *testing.T) {
 						"input_tokens_details": {"text_tokens": 60, "image_tokens": 60, "cached_tokens": 20},
 						"output_tokens_details": {"image_tokens": 1756}
 					}
-				}`, encodedPNG)
+				}`, tinyPNGB64)
 				return &http.Response{
 					StatusCode: http.StatusOK,
 					Header:     http.Header{"Content-Type": []string{"application/json"}},
@@ -277,11 +279,7 @@ func TestRunnerFailsOverAcrossProvidersAndCapturesTokenUsage(t *testing.T) {
 		nil,
 		"gpt-image-2",
 		nil,
-		&InitialSelection{
-			Selection:     &gatewayprovider.SelectionResult{Provider: p1, Acquired: true},
-			UpstreamModel: "gpt-image-2",
-			Release:       func() { initialReleased++ },
-		},
+		&gatewayprovider.SelectionResult{Provider: p1, Acquired: true, ReleaseFunc: func() { initialReleased++ }},
 		run,
 		payload,
 	)
@@ -346,8 +344,6 @@ func TestRunnerMixedPlatformFailoverAndContentPolicyScrubbing(t *testing.T) {
 		},
 	})
 
-	pngBytes := []byte("\x89PNG\r\n\x1a\ngemini-ok")
-	encodedPNG := base64.StdEncoding.EncodeToString(pngBytes)
 	transport := &fakeImageTransport{
 		handlers: map[int64]func(*http.Request) (*http.Response, error){
 			201: func(*http.Request) (*http.Response, error) {
@@ -367,7 +363,7 @@ func TestRunnerMixedPlatformFailoverAndContentPolicyScrubbing(t *testing.T) {
 						"thoughtsTokenCount": 180,
 						"candidatesTokensDetails": [{"modality": "IMAGE", "tokenCount": 1120}]
 					}
-				}`, encodedPNG)
+				}`, tinyPNGB64)
 				return &http.Response{
 					StatusCode: http.StatusOK,
 					Header:     http.Header{"Content-Type": []string{"application/json"}},
@@ -416,10 +412,7 @@ func TestRunnerMixedPlatformFailoverAndContentPolicyScrubbing(t *testing.T) {
 		nil,
 		"gemini-3.1-flash-image",
 		nil,
-		&InitialSelection{
-			Selection:     &gatewayprovider.SelectionResult{Provider: openaiRelay, Acquired: true},
-			UpstreamModel: "gemini-3.1-flash-image",
-		},
+		&gatewayprovider.SelectionResult{Provider: openaiRelay, Acquired: true},
 		run,
 		creative.CreativeRunPayload{Prompt: "mountain sunrise", ImageSize: "1K", AspectRatio: "16:9"},
 	)
@@ -450,10 +443,7 @@ func TestRunnerMixedPlatformFailoverAndContentPolicyScrubbing(t *testing.T) {
 		nil,
 		"gemini-3.1-flash-image",
 		nil,
-		&InitialSelection{
-			Selection:     &gatewayprovider.SelectionResult{Provider: nativeGemini, Acquired: true},
-			UpstreamModel: "gemini-3.1-flash-image",
-		},
+		&gatewayprovider.SelectionResult{Provider: nativeGemini, Acquired: true},
 		run,
 		creative.CreativeRunPayload{Prompt: secretPrompt, ImageSize: "1K", AspectRatio: "16:9"},
 	)
@@ -475,7 +465,6 @@ func TestRunnerMixedPlatformFailoverAndContentPolicyScrubbing(t *testing.T) {
 // stop immediately without re-billing sibling providers, and OAuth candidates
 // lacking input_fidelity are skipped during failover.
 func TestRunnerCapsUnrequestedServiceTierAndStopsAfterPost200GIFDownloadFailure(t *testing.T) {
-	tinyPNGB64 := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
 	group := &routing.Group{
 		ID:               77,
 		Status:           "active",
@@ -573,10 +562,7 @@ func TestRunnerCapsUnrequestedServiceTierAndStopsAfterPost200GIFDownloadFailure(
 		nil,
 		"gpt-image-2.5",
 		nil,
-		&InitialSelection{
-			Selection:     &gatewayprovider.SelectionResult{Provider: p1, Acquired: true},
-			UpstreamModel: "gpt-image-2.5",
-		},
+		&gatewayprovider.SelectionResult{Provider: p1, Acquired: true},
 		creative.CreativeRun{
 			RunID:     "crun_tier_cap",
 			GroupID:   77,
@@ -599,10 +585,7 @@ func TestRunnerCapsUnrequestedServiceTierAndStopsAfterPost200GIFDownloadFailure(
 		nil,
 		"gpt-image-2.6-flare",
 		nil,
-		&InitialSelection{
-			Selection:     &gatewayprovider.SelectionResult{Provider: p1, Acquired: true},
-			UpstreamModel: "gpt-image-2.6-flare",
-		},
+		&gatewayprovider.SelectionResult{Provider: p1, Acquired: true},
 		creative.CreativeRun{
 			RunID:            "crun_gif_post200",
 			GroupID:          77,
@@ -647,10 +630,7 @@ func TestRunnerCapsUnrequestedServiceTierAndStopsAfterPost200GIFDownloadFailure(
 		nil,
 		"gpt-image-1",
 		nil,
-		&InitialSelection{
-			Selection:     &gatewayprovider.SelectionResult{Provider: p1, Acquired: true},
-			UpstreamModel: "gpt-image-1",
-		},
+		&gatewayprovider.SelectionResult{Provider: p1, Acquired: true},
 		creative.CreativeRun{
 			RunID:     "crun_edit_fidelity_failover",
 			GroupID:   77,
@@ -682,10 +662,7 @@ func TestRunnerCapsUnrequestedServiceTierAndStopsAfterPost200GIFDownloadFailure(
 		nil,
 		"gpt-image-2.6-flare",
 		nil,
-		&InitialSelection{
-			Selection:     &gatewayprovider.SelectionResult{Provider: p1, Acquired: true},
-			UpstreamModel: "gpt-image-2.6-flare",
-		},
+		&gatewayprovider.SelectionResult{Provider: p1, Acquired: true},
 		creative.CreativeRun{
 			RunID:     "crun_complexity_failover",
 			GroupID:   77,
@@ -710,16 +687,20 @@ func TestRunnerCapsUnrequestedServiceTierAndStopsAfterPost200GIFDownloadFailure(
 func TestCreativeImageResultDiagnostics(t *testing.T) {
 	target := gatewayprovider.NewExecutionProvider(&providercore.Record{LoadLocation: time.LoadLocation, ID: 301, Name: "fixture", Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Status: "active", Schedulable: true, Concurrency: 1, Credentials: map[string]any{"api_key": "offline", "base_url": "https://offline.test/v1", "images_generations_mode": "non_streaming"}})
 	const model = "nano-banana-3"
-	const doc = `{"data":[{"b64_json":"iVBORw0KGgo="}]}`
+	const doc = `{"data":[{"b64_json":"` + tinyPNGB64 + `"}]}`
+	fileBytes := int64(base64.StdEncoding.DecodedLen(len(tinyPNGB64)))
 	for _, tc := range []struct {
 		name, body, code string
 		cap, file        int64
 	}{
-		{"exact", doc, "", int64(len(doc)), 8},
-		{"document", doc, "IMAGE_RESPONSE_TOO_LARGE", int64(len(doc)) - 1, 8},
-		{"file", doc, "IMAGE_OUTPUT_TOO_LARGE", 512, 7},
+		{"exact", doc, "", int64(len(doc)), fileBytes},
+		{"document", doc, "IMAGE_RESPONSE_TOO_LARGE", int64(len(doc)) - 1, fileBytes},
+		{"file", doc, "IMAGE_OUTPUT_TOO_LARGE", 512, fileBytes - 1},
 		{"malformed", doc[:len(doc)-1], "INVALID_IMAGE_RESPONSE", 512, 8},
 		{"invalid_base64", `{"data":[{"b64_json":"!!!!"}]}`, "INVALID_IMAGE_OUTPUT", 512, 8},
+		{"not_an_image", `{"data":[{"b64_json":"SGVsbG8="}]}`, "INVALID_IMAGE_OUTPUT", 512, 8},
+		{"invalid_data_url", `{"data":[{"url":"data:image/png;base64,SGVsbG8="}]}`, "INVALID_IMAGE_OUTPUT", 512, 8},
+		{"truncated_png", `{"data":[{"b64_json":"` + tinyPNGB64[:len(tinyPNGB64)-4] + `"}]}`, "INVALID_IMAGE_OUTPUT", 512, fileBytes},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tr := &fakeImageTransport{handlers: map[int64]func(*http.Request) (*http.Response, error){
@@ -741,6 +722,7 @@ func TestCreativeImageResultDiagnostics(t *testing.T) {
 			var result *creative.CreativeUpstreamError
 			require.ErrorAs(t, diag.TerminalErr, &result)
 			require.Equal(t, tc.code, result.Code)
+			require.Zero(t, diag.ObservedImages)
 			require.False(t, result.Retryable)
 			require.Equal(t, 502, diag.StatusCode)
 			require.Equal(t, 200, diag.upstreamStatus())
@@ -748,5 +730,34 @@ func TestCreativeImageResultDiagnostics(t *testing.T) {
 			require.NotContains(t, diag.Detail, "sensitive")
 			require.NotContains(t, diag.Detail, "iVBOR")
 		})
+	}
+}
+
+// TestPreselectedProviderUsesCurrentGroupPolicy exercises the second group
+// read between slot admission and execution, including an upstream denial.
+func TestPreselectedProviderUsesCurrentGroupPolicy(t *testing.T) {
+	group := &routing.Group{ID: 12, Status: "active", AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent}}
+	target := gatewayprovider.NewExecutionProvider(&providercore.Record{
+		ID: 55, Platform: "openai", Type: "apikey", Status: "active", Schedulable: true,
+		Credentials: map[string]any{"model_mapping": map[string]any{"new-alias": "gpt-image-1"}, "model_whitelist": []string{"gpt-image-1", "gpt-image-2"}},
+	})
+	run := creative.CreativeRun{GroupID: group.ID, Model: "draw", Operation: "generate", ImageSize: "1024x1024"}
+	runner := NewRunner(Dependencies{Attributes: &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}})
+	for _, allowed := range []bool{false, true} {
+		released := 0
+		s := &runSession{
+			ctx: t.Context(), runner: runner, group: group, groupMappedModel: "new-alias",
+			run: run, request: ConstructIR(run, creative.CreativeRunPayload{Prompt: "test"}),
+			initial:       &gatewayprovider.SelectionResult{Provider: target, Acquired: true, ReleaseFunc: func() { released++ }},
+			allowUpstream: func(model string) bool { return allowed && model == "gpt-image-1" },
+		}
+		_, ok, err := s.SelectGeneration(t.Context(), map[int64]struct{}{})
+		require.NoError(t, err)
+		require.Equal(t, allowed, ok)
+		if allowed {
+			require.Equal(t, "gpt-image-1", s.currentModel)
+			s.currentRel()
+		}
+		require.Equal(t, 1, released)
 	}
 }

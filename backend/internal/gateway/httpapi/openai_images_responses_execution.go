@@ -43,18 +43,6 @@ import (
 // separate from already delivered output and positive partial-image
 // retention.
 
-// buildOpenAIImagesResponsesRequest delegates parsed image input to native
-// Responses conversion with the supplied tool and main models. Missing parsed
-// input, either prompt or main model, or required editing images returns a
-// validation error before an upstream request is built.
-func buildOpenAIImagesResponsesRequest(
-	parsed *gatewaymedia.ImageRequest,
-	toolModel, mainModel string,
-	media ...*modelcatalog.MediaCapabilities,
-) ([]byte, error) {
-	return openai.BuildOpenAIImagesResponsesRequest(parsed, toolModel, mainModel, media...)
-}
-
 // handleOpenAIImagesErrorResponse presents or classifies an HTTP image
 // failure using replayable response bytes. It records sanitized message
 // diagnostics and optional bounded body detail before the shared
@@ -161,13 +149,6 @@ func (s *OpenAIImagesExecutor) handleOpenAIImagesErrorResponse(
 	})
 }
 
-// openAIImagesStreamPrefix returns the event prefix used for image generation
-// or editing. A nil parsed request uses the generation prefix; callers reuse
-// the result across partial and completed client SSE events.
-func openAIImagesStreamPrefix(parsed *gatewaymedia.ImageRequest) string {
-	return openai.OpenAIImagesStreamPrefix(parsed)
-}
-
 // forwardOpenAIImagesOAuth builds and consumes one image-tool Responses
 // exchange for the selected target. Routed image and provider model names are
 // validated before attribute resolution, and missing routing input can use
@@ -217,7 +198,7 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesOAuth(
 		upstreamModel,
 		parsed.Endpoint,
 		provider.Record.Type,
-		len(parsed.Uploads),
+		len(parsed.References),
 	)
 	// Retain execution after client departure so native reading can finish observed
 	// image and usage evidence. A supplied server-abort signal still permits
@@ -235,7 +216,7 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesOAuth(
 		resolvedMedia = provider.Capabilities.Attributes.Media
 	}
 	mainModel := gatewayprovider.ExecutionProtocolRecord(provider).CodexImageResponsesModel()
-	responsesBody, err := buildOpenAIImagesResponsesRequest(parsed, upstreamModel, mainModel, resolvedMedia)
+	responsesBody, err := openai.BuildOpenAIImagesResponsesRequest(parsed, upstreamModel, mainModel, resolvedMedia)
 	if err != nil {
 		return nil, err
 	}
@@ -271,7 +252,7 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesOAuth(
 		Enter:   s.Enter,
 
 		ResponseFormat: parsed.ResponseFormat,
-		StreamPrefix:   openAIImagesStreamPrefix(parsed),
+		StreamPrefix:   openai.OpenAIImagesStreamPrefix(parsed),
 
 		Do: func(req *http.Request) (*http.Response, error) {
 			upstreamStart := time.Now()

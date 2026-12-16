@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
@@ -20,10 +22,12 @@ import (
 // image_conversion_scenario_test.go exercises public entry admission, image
 // intent, actual upstream wire shape and usage submission through the lab.
 
+const labImagePNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+
 // TestProtocolLabImageConversion verifies real HTTP through the two entry
 // families, including edit selection from an earlier model response.
 func TestProtocolLabImageConversion(t *testing.T) {
-	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+	const png = labImagePNG
 	for _, target := range []struct{ platform, kind, model string }{
 		{capability.PlatformGemini, capability.ProviderTypeAPIKey, "gemini-2.5-flash-image"},
 		{capability.PlatformOpenAI, capability.ProviderTypeAPIKey, "gpt-image-2"},
@@ -239,4 +243,63 @@ func TestProtocolLabImageRetryBoundary(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestProtocolLabImageAdmission shares one slot between native Images,
+// explicitly requested Gemini images, and image-only model inference.
+func TestProtocolLabImageAdmission(t *testing.T) {
+	const gemini = "/v1beta/models/art:generateContent"
+	const images = "/v1/images/generations"
+	const text = `{"contents":[{"parts":[{"text":"describe this"}]}],"generationConfig":{"responseModalities":["TEXT"]}}`
+	const inferred = `{"contents":[{"parts":[{"text":"draw"}]}]}`
+	const explicit = `{"contents":[{"parts":[{"text":"draw"}]}],"generation_config":{"response_modalities":["IMAGE"]}}`
+	var calls atomic.Int32
+	entered, release := make(chan struct{}), make(chan struct{})
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			close(entered)
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			case <-time.After(6 * time.Second):
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"data":[{"b64_json":"%s"}]}`, labImagePNG)
+	}))
+	defer s.Close()
+	lab := newProtocolLabRouter(t, labOptions{
+		Images:           config.GatewayImagesConfig{Concurrency: config.ImageConcurrencyConfig{Enabled: true, MaxConcurrentRequests: 1, OverflowMode: "reject"}},
+		AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolImagesGenerations, protocol.ProtocolGeminiGenerateContent},
+		Providers:        []labProvider{{ID: 101, Concurrency: 8, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, Model: "art", ModelMapping: map[string]string{"art": "gpt-image-2"}, BaseURL: s.URL, EnabledProtocols: []protocol.ProtocolID{protocol.ProtocolImagesGenerations}}},
+	})
+	send := func(path, body string) int {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer lab-api-key")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		lab.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	// The image endpoint is the only available target. An explicit non-image
+	// request must fail locally instead of incurring a charge.
+	require.GreaterOrEqual(t, send(gemini, text), 400)
+	require.Zero(t, calls.Load())
+	done := make(chan int, 1)
+	go func() { done <- send(images, `{"model":"art","prompt":"draw"}`) }()
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("initial image did not reach upstream")
+	}
+	require.Equal(t, http.StatusTooManyRequests, send(gemini, explicit))
+	require.Equal(t, http.StatusTooManyRequests, send(gemini, inferred))
+	require.Equal(t, int32(1), calls.Load())
+	unblock()
+	require.Equal(t, http.StatusOK, <-done)
+	require.Equal(t, http.StatusOK, send(gemini, inferred))
+	require.Equal(t, http.StatusOK, send(gemini, explicit))
+	require.Equal(t, int32(3), calls.Load())
 }

@@ -1,22 +1,16 @@
 package creative
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"image"
-	_ "image/jpeg"
-	_ "image/png"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
-
-	"golang.org/x/image/webp"
 
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
@@ -406,11 +400,11 @@ func (s *Public) ValidateCreateParams(ctx context.Context, userID int64, params 
 		if len(sources) == 0 || mask == nil {
 			return nil, ErrCreativeMaskRequired
 		}
-		maskWidth, maskHeight, err := CreativeImageDimensions(mask.Bytes, mask.Mime)
+		maskWidth, maskHeight, err := upstream.ImageDimensions(mask.Bytes, mask.Mime)
 		if err != nil {
 			return nil, ErrCreativeMaskRequired
 		}
-		sourceWidth, sourceHeight, err := CreativeImageDimensions(sources[0].Bytes, sources[0].Mime)
+		sourceWidth, sourceHeight, err := upstream.ImageDimensions(sources[0].Bytes, sources[0].Mime)
 		if err != nil {
 			return nil, ErrCreativeInvalidMime
 		}
@@ -660,31 +654,6 @@ func NormalizeCreativeImageInput(input CreativeInputImage, maxBytes int64) (Crea
 // SniffCreativeImageMime delegates short PNG, JPEG, and WebP signature
 // recognition for supplied bytes.
 func SniffCreativeImageMime(data []byte) string { return upstream.SniffImageMIME(data) }
-
-// CreativeImageDimensions reads dimensions with WebP config or registered
-// PNG/JPEG config decoders. Unsupported MIME returns an error, and malformed
-// headers retain decoder failures used by inpaint mask compatibility checks.
-func CreativeImageDimensions(data []byte, mime string) (int, int, error) {
-	if mime == "image/webp" {
-		cfg, err := webp.DecodeConfig(bytes.NewReader(data))
-		if err != nil {
-			return 0, 0, err
-		}
-		return cfg.Width, cfg.Height, nil
-	}
-	switch mime {
-	case "image/png", "image/jpeg":
-		// Blank imports register the JPEG and PNG decoders with
-		// image.DecodeConfig.
-		cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
-		if err != nil {
-			return 0, 0, err
-		}
-		return cfg.Width, cfg.Height, nil
-	default:
-		return 0, 0, fmt.Errorf("unsupported image mime %s", mime)
-	}
-}
 
 // BuildCreativeRequestFingerprint returns SHA-256 of the payload JSON or
 // empty on encoding failure. Callers use normalized request values before

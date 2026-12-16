@@ -32,6 +32,7 @@ import (
 // MessagesOutput supplies synchronous HTTP output and request observations.
 // Executors read identity, routing, body, and funding state through execution.Request.
 type MessagesOutput struct {
+	AcquireImage func() bool        // optional late admission for model-inferred Gemini images
 	Concurrency  *ConcurrencyHelper // shared HTTP capacity helper
 	ResponseSink                    // embedded synchronous output sink
 	HTTP         *gin.Context       // current Gin request context

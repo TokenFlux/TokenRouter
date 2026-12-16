@@ -44,44 +44,36 @@ import (
 func provideCreativeExecutor(
 	cfg *config.Config,
 	groups creativeprovider.ExecutionGroups,
-	targets *gatewayprovider.CreativeTargets,
+	targets *imageforward.Dependencies,
 	generic *selection.Generic,
 	choices *selection.Compatible,
 	attributes *routing.ModelAttributeService,
 ) *creative.Executor {
 	timeout := 5 * time.Minute
-	maxSwitches := 3
 	var headerHashKey []byte
 	if cfg != nil {
 		if cfg.Creative.ExecuteTimeoutSeconds > 0 {
 			timeout = time.Duration(cfg.Creative.ExecuteTimeoutSeconds) * time.Second
 		}
-		if cfg.Gateway.Failover.MaxProviderSwitches > 0 {
-			maxSwitches = cfg.Gateway.Failover.MaxProviderSwitches
-		}
 		headerHashKey = apikey.DeriveHeaderIdentityHashKey(cfg.Auth.JWT.Secret)
 	}
 	var runner *imageforward.Runner
 	if targets != nil {
-		deps := imageDependencies(cfg, targets, attributes)
+		deps := *targets
+		deps.Attributes = attributes
 		if choices != nil {
 			deps.SelectCompatible = choices
 		}
 		if generic != nil {
 			deps.SelectGeneric = generic
 		}
-		deps.MaxSwitches = maxSwitches
-		if targets.MaxSwitches > 0 {
-			deps.MaxSwitches = targets.MaxSwitches
-		}
 		runner = imageforward.NewRunner(deps)
 	}
 
 	out := &creative.Executor{
-		MaxOutputBytes:      imageLimits(cfg).OutputBytes,
-		Timeout:             timeout,
-		Attributes:          attributes,
-		AllowMixedPlatforms: true,
+		MaxOutputBytes: imageLimits(cfg).OutputBytes,
+		Timeout:        timeout,
+		Attributes:     attributes,
 	}
 	if groups != nil {
 		out.Group = func(ctx context.Context, id int64) (*creative.ExecutionGroup, error) {
@@ -109,13 +101,14 @@ func provideCreativeExecutor(
 			return nil, err
 		}
 		value := result.Provider
-		idempotentRelease := imageforward.WrapIdempotentRelease(result.ReleaseFunc)
+		initial := *result
+		initial.ReleaseFunc = imageforward.WrapIdempotentRelease(result.ReleaseFunc)
 		sel := &creative.Selection{
 			ProviderID: value.Record.ID,
 			Platform:   value.Record.Platform,
 			Acquired:   result.Acquired,
 			Waiting:    result.WaitPlan != nil,
-			Release:    idempotentRelease,
+			Release:    initial.ReleaseFunc,
 		}
 		sel.ResolveAttributes = func(ctx context.Context, model string) (modelrules.Resolution, error) {
 			target, routeErr := gatewayprovider.ProviderForProtocolAttempt(ctx, value)
@@ -131,7 +124,7 @@ func provideCreativeExecutor(
 			}
 			return policy.UpstreamModel(ctx, model)
 		}
-		sel.ExecuteAttempt = func(ctx context.Context, run creative.CreativeRun, payload creative.CreativeRunPayload, initialUpstreamModel string) (*creative.CreativeExecuteResult, error) {
+		sel.ExecuteAttempt = func(ctx context.Context, run creative.CreativeRun, payload creative.CreativeRunPayload) (*creative.CreativeExecuteResult, error) {
 			if runner == nil {
 				return nil, creative.CreativeNonRetryableError("creative image runner is not configured")
 			}
@@ -166,11 +159,7 @@ func provideCreativeExecutor(
 				allowUpstream,
 				groupMappedModel,
 				headerHashKey,
-				&imageforward.InitialSelection{
-					Selection:     result,
-					UpstreamModel: initialUpstreamModel,
-					Release:       idempotentRelease,
-				},
+				&initial,
 				run,
 				payload,
 			)
@@ -178,35 +167,31 @@ func provideCreativeExecutor(
 		return sel, err
 	}
 
-	if targets != nil && choices != nil {
-		out.OpenAI = func(ctx context.Context, run creative.CreativeRun) (*creative.Selection, error) {
-			id := run.GroupID
+	out.Select = func(ctx context.Context, platform string, run creative.CreativeRun) (*creative.Selection, error) {
+		id := run.GroupID
+		switch platform {
+		case capability.PlatformOpenAI, capability.PlatformGrok:
+			if targets == nil || choices == nil {
+				return nil, nil
+			}
 			ctx = media.WithImageGIFRequirement(ctx, run.FrameCount > 0 || creative.OutputFormatFromMIME(run.ResponseMIMEType) == "gif")
 			value, _, err := choices.SelectProviderWithSchedulerForImages(ctx, &id, "", run.Model, nil)
 			return project(value, err)
-		}
-		// Both platforms use the same image selector. Forced platform and the
-		// operation intent carry the appropriate media eligibility checks.
-		out.Grok = out.OpenAI
-	}
-	if generic != nil {
-		out.Gemini = func(ctx context.Context, run creative.CreativeRun) (*creative.Selection, error) {
-			if run.Operation == creative.CreativeOperationInpaint || run.FrameCount > 0 || creative.OutputFormatFromMIME(run.ResponseMIMEType) == "gif" {
-				return nil, nil
+		case capability.PlatformGemini:
+			if generic != nil {
+				return project(generic.SelectProviderWithLoadAwareness(ctx, &id, "", run.Model, nil))
 			}
-			id := run.GroupID
-			value, err := generic.SelectProviderWithLoadAwareness(ctx, &id, "", run.Model, nil)
-			return project(value, err)
 		}
+		return nil, nil
 	}
 	return out
 }
 
-// provideCreativeTargets connects Creative Studio execution to shared request
+// provideImageDependencies binds the gateway and Creative Studio to shared request
 // transport, credentials, provider health observers, error passthrough rules,
 // and the Ops batch error queue. Nil executors leave their optional callbacks
 // unset, and MaxSwitches defaults to three when unconfigured.
-func provideCreativeTargets(
+func provideImageDependencies(
 	cfg *config.Config,
 	auxiliary *gatewayhttp.OpenAIAuxiliary,
 	images *gatewayhttp.OpenAIImagesExecutor,
@@ -219,12 +204,13 @@ func provideCreativeTargets(
 	opsService *ops.OpsService,
 	opsQueue *ops.ErrorLogQueue,
 	activity *gatewayRequestActivity,
-) *gatewayprovider.CreativeTargets {
+) *imageforward.Dependencies {
 	maxSwitches := 3
 	if cfg != nil && cfg.Gateway.Failover.MaxProviderSwitches > 0 {
 		maxSwitches = cfg.Gateway.Failover.MaxProviderSwitches
 	}
-	out := &gatewayprovider.CreativeTargets{
+	out := &imageforward.Dependencies{
+		ImageLimits:  imageLimits(cfg),
 		Routes:       provideGrokRoutes(cfg, nil),
 		GeminiTokens: tokens,
 		GrokProber:   grokProber,
@@ -248,6 +234,7 @@ func provideCreativeTargets(
 	if images != nil {
 		out.ImageCooldown = images.Cooldown
 		if images.Output != nil {
+			out.StreamIdleTimeout = images.Output.ImageStreamInterval()
 			out.OpenAIHealth = images.Output.Health
 		}
 	}
@@ -261,36 +248,11 @@ func provideCreativeTargets(
 	return out
 }
 
-// imageDependencies binds shared transport and health policy for public and
-// creative attempts. Each caller owns its own selection and completion loop.
-func imageDependencies(cfg *config.Config, targets *gatewayprovider.CreativeTargets, attributes *routing.ModelAttributeService) imageforward.Dependencies {
-	return imageforward.Dependencies{
-		ImageLimits:    imageLimits(cfg),
-		ImageResponses: targets.ImageResponses,
-		Requests:       targets.Requests,
-		Credentials:    targets.Credentials,
-		Identity:       targets.Identity,
-		Transport:      targets.Transport,
-		Routes:         targets.Routes,
-		GeminiTokens:   targets.GeminiTokens,
-		Attributes:     attributes,
-		OpenAIHealth:   targets.OpenAIHealth,
-		ImageCooldown:  targets.ImageCooldown,
-		GrokHealth:     targets.GrokHealth,
-		GrokProber:     targets.GrokProber,
-		GeminiHealth:   targets.GeminiHealth,
-		ErrorRules:     targets.ErrorRules,
-		OpsService:     targets.OpsService,
-		OpsQueue:       targets.OpsQueue,
-
-		StopOAuth429: targets.StopOAuth429,
-		Enter:        targets.Enter,
-	}
-}
-
 // provideImageConversion binds the client-facing codec and heartbeat settings.
-func provideImageConversion(cfg *config.Config, targets *gatewayprovider.CreativeTargets, attributes *routing.ModelAttributeService) *gatewayhttp.ImageConversion {
-	out := &gatewayhttp.ImageConversion{Dependencies: imageDependencies(cfg, targets, attributes)}
+func provideImageConversion(cfg *config.Config, targets *imageforward.Dependencies, attributes *routing.ModelAttributeService) *gatewayhttp.ImageConversion {
+	deps := *targets
+	deps.Attributes = attributes
+	out := &gatewayhttp.ImageConversion{Dependencies: deps}
 	if cfg != nil {
 		out.Keepalive = time.Duration(cfg.Gateway.Images.StreamKeepaliveIntervalSeconds) * time.Second
 	}

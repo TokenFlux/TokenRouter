@@ -3,10 +3,17 @@ package upstream
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
 	"net/http"
+
+	"golang.org/x/image/webp"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
@@ -14,9 +21,8 @@ import (
 // image_bytes.go decodes base64 image payloads, detects supported image
 // signatures, and reads bounded response bodies.
 // Image responses may encode their bytes with or without base64 padding.
-// Incremental decoding selects the padding mode and detects PNG, JPEG, WebP or GIF from a
-// short signature check; unknown bytes retain the PNG default used by image
-// response consumers.
+// Base64 decoding detects a candidate MIME from file signatures. Final image
+// delivery additionally verifies dimensions and container boundaries.
 
 // Stable result failures occur after an accepted exchange. Never retry generation.
 const (
@@ -46,19 +52,14 @@ type ImageResponse struct {
 	HasUsage           bool   `json:"-"` // includes an explicitly reported zero snapshot
 }
 
-// DecodedImage holds decoded payload bytes and the MIME label selected for
-// them.
-type DecodedImage struct {
-	Bytes []byte // decoded image payload bytes
-	Mime  string // selected image MIME type
-}
-
-// ImageOutput carries one indexed image payload returned by a platform
-// executor.
+// ImageOutput carries one bounded decoded file. Size and FrameCount are
+// populated when its container has been checked for delivery.
 type ImageOutput struct {
-	Index int    // image response output index
-	Bytes []byte // returned image payload bytes
-	Mime  string // returned image MIME type
+	Index      int    // zero-based output index
+	Bytes      []byte // original file bytes
+	Mime       string // sniffed image MIME type
+	Size       string // measured width and height
+	FrameCount int    // validated GIF frames
 }
 
 // ReadLimitedBody reads at most limit bytes from a nonnil reader into new
@@ -75,7 +76,7 @@ func ReadLimitedBody(body io.Reader, limit int64) ([]byte, error) {
 }
 
 // DecodeBase64Image accepts both padded and raw standard Base64.
-func DecodeBase64Image(raw string) (DecodedImage, error) {
+func DecodeBase64Image(raw string) (ImageOutput, error) {
 	return NewImageResponse(protocol.ImageLimits{}).Decode([]byte(raw))
 }
 
@@ -87,10 +88,10 @@ func NewImageResponse(limits protocol.ImageLimits) *ImageResponse {
 
 // Decode decodes directly into one bounded file allocation. Encoded length
 // excludes CR/LF and padding; decoding still checks the complete final quantum.
-func (r *ImageResponse) Decode(encoded []byte) (DecodedImage, error) {
+func (r *ImageResponse) Decode(encoded []byte) (ImageOutput, error) {
 	length, err := r.CheckEncoded(encoded)
 	if err != nil {
-		return DecodedImage{}, err
+		return ImageOutput{}, err
 	}
 	codec := base64.RawStdEncoding
 	if bytes.HasSuffix(bytes.TrimRight(encoded, "\r\n"), []byte("=")) {
@@ -103,18 +104,64 @@ func (r *ImageResponse) Decode(encoded []byte) (DecodedImage, error) {
 	if err == nil {
 		count, tailErr := decoder.Read(extra[:])
 		if count != 0 || !errors.Is(tailErr, io.EOF) {
-			return DecodedImage{}, InvalidImageOutput("Upstream image data is not valid Base64")
+			return ImageOutput{}, InvalidImageOutput("Upstream image data is not valid Base64")
 		}
 	}
 	r.DecodedBytes = int64(n)
 	if err != nil || n == 0 {
-		return DecodedImage{}, InvalidImageOutput("Upstream image data is not valid Base64")
+		return ImageOutput{}, InvalidImageOutput("Upstream image data is not valid Base64")
 	}
-	mime := SniffImageMIME(dst)
-	if mime == "" {
-		mime = "image/png"
+	return ImageOutput{Bytes: dst, Mime: SniffImageMIME(dst)}, nil
+}
+
+// ImageDimensions reads a static image header without expanding its pixels.
+// Upload validation and output delivery share the same geometry decoders.
+func ImageDimensions(data []byte, mime string) (int, int, error) {
+	var cfg image.Config
+	var err error
+	switch mime {
+	case "image/webp":
+		cfg, err = webp.DecodeConfig(bytes.NewReader(data))
+	case "image/png", "image/jpeg":
+		cfg, _, err = image.DecodeConfig(bytes.NewReader(data))
+	default:
+		return 0, 0, fmt.Errorf("unsupported image mime %s", mime)
 	}
-	return DecodedImage{Bytes: dst, Mime: mime}, nil
+	return cfg.Width, cfg.Height, err
+}
+
+// DecodeOutput accepts only recognized files with a readable header and a
+// bounded container. It never allocates a pixel buffer. Static terminators
+// detect truncated transfers even when their headers have arrived intact.
+func (r *ImageResponse) DecodeOutput(encoded []byte) (ImageOutput, error) {
+	file, err := r.Decode(encoded)
+	if err != nil {
+		return ImageOutput{}, err
+	}
+	data := file.Bytes
+	complete := false
+	switch file.Mime {
+	case "image/png":
+		complete = bytes.HasSuffix(data, []byte("\x00\x00\x00\x00IEND\xaeB\x60\x82"))
+	case "image/jpeg":
+		complete = bytes.HasSuffix(data, []byte{0xff, 0xd9})
+	case "image/webp":
+		complete = uint64(binary.LittleEndian.Uint32(data[4:8]))+8 == uint64(len(data))
+	case "image/gif":
+		metadata, err := protocol.ParseGIFMetadata(data)
+		if err != nil {
+			return ImageOutput{}, InvalidImageOutput("Upstream returned an incomplete GIF")
+		}
+		file.Size = fmt.Sprintf("%dx%d", metadata.Width, metadata.Height)
+		file.FrameCount = metadata.FrameCount
+		return file, nil
+	}
+	width, height, err := ImageDimensions(data, file.Mime)
+	if !complete || err != nil || width <= 0 || height <= 0 {
+		return ImageOutput{}, InvalidImageOutput("Upstream returned invalid image data")
+	}
+	file.Size = fmt.Sprintf("%dx%d", width, height)
+	return file, nil
 }
 
 // CheckEncoded guards large passthrough values without decoding or rewriting them.

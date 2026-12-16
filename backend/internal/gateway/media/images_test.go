@@ -43,7 +43,7 @@ func TestImageRequestRoutingAndMultipart(t *testing.T) {
 	parsed, err := ParseImageRequest("/v1/images/edits", writer.FormDataContentType(), buf.Bytes(), true)
 	require.NoError(t, err)
 	require.True(t, parsed.IsEdits())
-	require.Len(t, parsed.Uploads, 1)
+	require.Len(t, parsed.References, 1)
 	require.Contains(t, string(parsed.ModerationBody()), "edit")
 	require.NotEmpty(t, parsed.StickySessionSeed())
 	require.Equal(t, 1, parsed.IR().ImageIntent().References)

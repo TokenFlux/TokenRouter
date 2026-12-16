@@ -7,6 +7,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // result_delivery.go records billable provider outcomes before saving
@@ -270,6 +271,6 @@ func (output ProviderOutput) geometry() (int, int, int, error) {
 	}
 	// Static image headers can be absent on compatible relays. Retain the
 	// provider work even when only the requested geometry is available.
-	width, height, _ := CreativeImageDimensions(output.Bytes, output.Mime)
+	width, height, _ := upstream.ImageDimensions(output.Bytes, output.Mime)
 	return width, height, 0, nil
 }

@@ -32,7 +32,9 @@ import (
 // and data URL, return decoded image bytes, and choose the edit path while
 // generation chooses its own endpoint.
 func TestExecuteCreativeGrokEditUsesJSONEditEndpoint(t *testing.T) {
-	encoded := base64.StdEncoding.EncodeToString([]byte("edited-image"))
+	const encoded = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+	edited, err := base64.StdEncoding.DecodeString(encoded)
+	require.NoError(t, err)
 	upstream := &auxiliaryHTTPRecorder{responses: []*http.Response{
 		{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(fmt.Sprintf(`{"data":[{"b64_json":%q}]}`, encoded)))},
 		{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(fmt.Sprintf(`{"data":[{"b64_json":%q}]}`, encoded)))},
@@ -62,7 +64,7 @@ func TestExecuteCreativeGrokEditUsesJSONEditEndpoint(t *testing.T) {
 	require.NoError(t, res.FailoverErr)
 	require.NoError(t, res.TerminalErr)
 	require.Len(t, res.Outputs, 1)
-	require.Equal(t, []byte("edited-image"), res.Outputs[0].Bytes)
+	require.Equal(t, edited, res.Outputs[0].Bytes)
 	require.Equal(t, "https://xai.test/v1/images/edits", upstream.lastReq.URL.String())
 	require.Equal(t, "application/json", upstream.lastReq.Header.Get("Content-Type"))
 	var editBody map[string]any

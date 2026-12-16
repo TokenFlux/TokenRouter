@@ -56,7 +56,8 @@ type nativeGeminiAttemptBridge struct {
 	stream            bool // native client streaming intent
 	// native HTTP capacity helper
 	geminiConcurrency *gatewayhttp.ConcurrencyHelper
-	useDigestFallback bool // digest affinity persistence enabled
+	acquireImage      func() bool // optional admission for inferred image-only models
+	useDigestFallback bool        // digest affinity persistence enabled
 	// geminiDigestChain stores the current digest chain; geminiPrefixHash
 	// stores its transcript prefix hash; geminiSessionUUID is the session
 	// identifier; matchedDigestChain names the previously matched chain.
@@ -266,6 +267,9 @@ func (b *nativeGeminiAttemptBridge) Forward(state textflow.AttemptState) textflo
 		gatewayhttp.WriteGoogleError(b.c, http.StatusInternalServerError, "Failed to check model pricing")
 		return textflow.Outcome{Err: routeErr, Stop: true}
 	}
+	if b.acquireImage != nil && attemptProvider.Route.Image() && !b.acquireImage() {
+		return textflow.Outcome{Stop: true, Err: errors.New("image generation concurrency limit exceeded")}
+	}
 	if !nativeRoute {
 		b.lastAttemptConverted = true
 		return b.forwardConvertedAttempt(requestCtx, attemptProvider)
@@ -362,7 +366,9 @@ func resolveGeminiAttemptTarget(
 	}
 	switch target.Record.Platform {
 	case capability.PlatformGemini, capability.PlatformAntigravity:
-		return target, true, nil
+		if !requeststate.ImageIntentFromContext(ctx).Infer {
+			return target, true, nil
+		}
 	}
 	resolved, err := gatewaycapture.ProviderForProtocolAttempt(ctx, target)
 	if err != nil {

@@ -11,9 +11,6 @@ import (
 // images.go attaches billing tiers to parsed image requests and retains
 // completed generation evidence even on partial delivery failures.
 
-// ImageUpload shares the multipart storage owned by the request.
-type ImageUpload = upstreamcore.ImageUpload
-
 // ImageRequest is the parsed native input, also used by the IR decoder.
 type ImageRequest = upstreamcore.ImageRequest
 

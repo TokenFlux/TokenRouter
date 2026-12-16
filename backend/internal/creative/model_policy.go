@@ -1,6 +1,7 @@
 package creative
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"sort"
@@ -213,9 +214,9 @@ func (q *creativeModelQuery) resolveModels(ctx context.Context, models []string)
 // wildcard names report unavailable with no error.
 //
 // Group mapping precedes provider mapping and staged restrictions. Each
-// provider operation must pass its protocol route, model input modalities, and
-// declared image_operations before attribute resolution, and final output
-// modalities must explicitly include image. Single-platform groups retain their
+// candidate entry resolves attributes using the exact protocol pair. The first
+// entry supporting image output and the operation contributes its capabilities.
+// Single-platform groups retain their
 // platform identifier, while mixed-platform groups leave Platform empty so
 // execution can fail over across all group-allowed platforms and filter
 // operation-specific adapters (such as inpaint or GIF) per attempt.
@@ -243,64 +244,50 @@ func (q *creativeModelQuery) resolve(ctx context.Context, model string, display 
 			if !q.policy.allowsUpstream(finalModel) {
 				continue
 			}
+			target := modelrules.Target{Platform: platform, Model: finalModel}
+			if aware, ok := provider.(interface {
+				AttributeTarget(string) modelrules.Target
+			}); ok {
+				target = aware.AttributeTarget(finalModel)
+			}
 			for _, operation := range q.group.Operations[platform] {
-				var source, upstream protocol.ProtocolID
 				for _, candidate := range OperationRoutes([]string{platform}, operation, q.group.AllowsProtocol) {
-					if selected, ok := provider.ResolveProtocol(candidate.Source, q.group.ProtocolFallbacks, ImageOperationIntent(operation)); ok {
-						source, upstream = candidate.Source, selected
-						break
+					source := candidate.Source
+					upstream, ok := provider.ResolveProtocol(source, q.group.ProtocolFallbacks, ImageOperationIntent(operation))
+					if !ok {
+						continue
 					}
-				}
-				if upstream == "" {
-					continue
-				}
-				target := modelrules.Target{Platform: platform, Model: finalModel}
-				if aware, ok := provider.(interface {
-					// AttributeTarget supplies
-					// provider-specific identity for
-					// selected model attributes.
-					AttributeTarget(string) modelrules.Target
-				}); ok {
-					target = aware.AttributeTarget(finalModel)
-				}
-				target.ClientProtocol = string(source)
-				target.UpstreamProtocol = string(upstream)
-				resolved, err := q.attributes.Resolve(ctx, q.group.ID, target)
-				if err != nil {
-					return creativeModelRoute{}, false, err
-				}
-				if err := routing.RequireImageOutput(resolved.Attributes); err != nil {
-					capabilityErr = err
-					continue
-				}
-				if !creativeAttributesAllowOperation(resolved.Attributes, operation) {
-					continue
-				}
-				if resolved.Attributes.Media != nil {
-					formats := normalizeRouteOutputFormats(
-						resolved.Attributes.Media.OutputFormats,
-						operation != CreativeOperationInpaint && source != protocol.ProtocolGeminiGenerateContent && provider.SupportsImageGIF(source),
-					)
-					resolved.Attributes = modelcatalog.Merge(resolved.Attributes, modelcatalog.Attributes{
-						Media: &modelcatalog.MediaCapabilities{OutputFormats: formats},
-					})
-				}
-				platformMatched = true
-				if route.Model == "" {
-					route.Model = finalModel
-				}
-				if route.ReferenceModel == "" {
-					if resolved.ReferenceModel != "" {
-						route.ReferenceModel = resolved.ReferenceModel
-					} else if resolved.Target.AttributeModel != "" {
-						route.ReferenceModel = resolved.Target.AttributeModel
+					target.ClientProtocol = string(source)
+					target.UpstreamProtocol = string(upstream)
+					resolved, err := q.attributes.Resolve(ctx, q.group.ID, target)
+					if err != nil {
+						return creativeModelRoute{}, false, err
 					}
+					if err := routing.RequireImageOutput(resolved.Attributes); err != nil {
+						capabilityErr = err
+						continue
+					}
+					if !creativeAttributesAllowOperation(resolved.Attributes, operation) {
+						continue
+					}
+					if resolved.Attributes.Media != nil {
+						formats := normalizeRouteOutputFormats(
+							resolved.Attributes.Media.OutputFormats,
+							operation != CreativeOperationInpaint && source != protocol.ProtocolGeminiGenerateContent && provider.SupportsImageGIF(source),
+						)
+						resolved.Attributes = modelcatalog.Merge(resolved.Attributes, modelcatalog.Attributes{
+							Media: &modelcatalog.MediaCapabilities{OutputFormats: formats},
+						})
+					}
+					platformMatched = true
+					route.Model = cmp.Or(route.Model, finalModel)
+					route.ReferenceModel = cmp.Or(route.ReferenceModel, resolved.ReferenceModel, resolved.Target.AttributeModel)
+					perOperation[operation] = append(perOperation[operation], resolved.Attributes)
+					values = append(values, resolved.Attributes)
+					// Prefer a validated native entry. One provider contributes once
+					// per operation, even if both client protocols can reach it.
+					break
 				}
-				if !slices.Contains(route.Operations, operation) {
-					route.Operations = append(route.Operations, operation)
-				}
-				perOperation[operation] = append(perOperation[operation], resolved.Attributes)
-				values = append(values, resolved.Attributes)
 			}
 		}
 		if platformMatched {
@@ -308,20 +295,16 @@ func (q *creativeModelQuery) resolve(ctx context.Context, model string, display 
 		}
 	}
 
-	if len(route.Operations) > 0 {
+	if len(perOperation) > 0 {
 		if len(matchedPlatforms) == 1 {
 			route.Platform = matchedPlatforms[0]
 		}
-		orderedOps := make([]string, 0, len(route.Operations))
-		for _, candidateOp := range CreativeOperationOrder {
-			if slices.Contains(route.Operations, candidateOp) {
-				orderedOps = append(orderedOps, candidateOp)
-			}
-		}
-		route.Operations = orderedOps
 		route.Attributes = creativeCommonAttributes(values)
-		for operation, attributes := range perOperation {
-			route.OperationAttributes[operation] = creativeCommonAttributes(attributes)
+		for _, operation := range CreativeOperationOrder {
+			if attributes := perOperation[operation]; len(attributes) > 0 {
+				route.Operations = append(route.Operations, operation)
+				route.OperationAttributes[operation] = creativeCommonAttributes(attributes)
+			}
 		}
 		return route, true, nil
 	}

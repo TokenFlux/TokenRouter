@@ -84,6 +84,7 @@ func (r *Runtime) Open(ctx context.Context, in execution.Request, sink upstream.
 			action:               in.Text.Action,
 			stream:               in.Stream,
 			geminiConcurrency:    output.Concurrency,
+			acquireImage:         output.AcquireImage,
 			useDigestFallback:    in.Text.UseDigestFallback,
 			geminiDigestChain:    in.Text.DigestChain,
 			geminiPrefixHash:     in.Text.PrefixHash,

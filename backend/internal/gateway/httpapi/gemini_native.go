@@ -54,6 +54,7 @@ var GeminiCLITmpDirRegex = regexp.MustCompile(`/\.gemini/tmp/([A-Fa-f0-9]{64})`)
 // GeminiNativeOptions retains native HTTP configuration supplied during
 // application assembly.
 type GeminiNativeOptions struct {
+	Images *OpenAIHTTPResources // process-wide image admission
 	// MaxSwitches records the configured Gemini switch count. The HTTP handler
 	// retains it while the supplied execution.Executor owns provider attempts.
 	MaxSwitches int
@@ -299,9 +300,33 @@ func (h *GeminiNativeHandler) GeminiV1BetaModels(c *gin.Context) {
 		}
 	}
 
+	var imageIntent protocol.ImageIntent
 	if action == "generateContent" || action == "streamGenerateContent" {
-		c.Request = c.Request.WithContext(requeststate.WithImageIntent(c.Request.Context(), geminiImageIntent(body)))
+		imageIntent = geminiImageIntent(body)
+		c.Request = c.Request.WithContext(requeststate.WithImageIntent(c.Request.Context(), imageIntent))
 	}
+	// Keep one image slot across all attempts. Explicit requests may queue
+	// before user admission. Inferred ones are only known after selection.
+	var releaseImage func()
+	acquireImage := func() bool {
+		if releaseImage != nil {
+			return true
+		}
+		var ok bool
+		releaseImage, ok = h.options.Images.acquireImageSlot(c.Request.Context(), imageIntent.Explicit)
+		if !ok {
+			WriteGoogleError(c, http.StatusTooManyRequests, imageConcurrencyLimitMessage)
+		}
+		return ok
+	}
+	if imageIntent.Explicit && !acquireImage() {
+		return
+	}
+	defer func() {
+		if releaseImage != nil {
+			releaseImage()
+		}
+	}()
 	// Capture Gemini thinkingLevel effort before planning so provider
 	// effort_model_mapping rules participate in route resolution and selection.
 	c.Request = c.Request.WithContext(requeststate.WithRoutingReasoningEffort(
@@ -493,6 +518,9 @@ func (h *GeminiNativeHandler) GeminiV1BetaModels(c *gin.Context) {
 		Log:           reqLog,
 		StreamStarted: &streamStarted,
 		Concurrency:   geminiConcurrency,
+	}
+	if imageIntent.Infer && h.options.Images != nil && h.options.Images.ImageOptions != nil && h.options.Images.ImageOptions.Enabled {
+		output.AcquireImage = acquireImage
 	}
 	// The bound executor is responsible for terminal client output. This admission
 	// adapter discards its result and error after supplying synchronous HTTP output.

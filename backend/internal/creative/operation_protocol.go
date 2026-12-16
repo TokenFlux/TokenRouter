@@ -22,7 +22,7 @@ type OperationRoute struct {
 func ImageOperationIntent(operation string) protocol.ImageIntent {
 	return protocol.ImageIntent{
 		Explicit: true,
-		Edit:     operation != CreativeOperationGenerate,
+		Edit:     operation == CreativeOperationEdit || operation == CreativeOperationInpaint,
 		Mask:     operation == CreativeOperationInpaint,
 		Count:    1,
 	}
@@ -51,10 +51,9 @@ func OperationRoutes(platforms []string, operation string, allows func(protocol.
 		if allows == nil || allows(first) {
 			routes = append(routes, OperationRoute{Platform: platform, Source: first})
 		}
-		// A native Gemini provider only has GenerateContent. An OpenAI
-		// provider may need the alternative source even when Images is open,
-		// because each source has its own permission for OAuth Responses.
-		if allows != nil && operation != CreativeOperationInpaint && allows(second) && (platform == PlatformOpenAI || !allows(first)) {
+		// Both entries can reach the same provider yet carry different
+		// model-attribute overrides or fallback restrictions.
+		if allows != nil && operation != CreativeOperationInpaint && allows(second) {
 			routes = append(routes, OperationRoute{Platform: platform, Source: second})
 		}
 	}

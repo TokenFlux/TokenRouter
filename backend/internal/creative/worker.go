@@ -163,7 +163,7 @@ type ExecutionTarget interface {
 	Execute(context.Context, CreativeRun, CreativeRunPayload) (*CreativeExecuteResult, error)
 }
 
-// CreativeExecution binds an admitted provider, fixed model, execution target,
+// CreativeExecution binds an admitted provider, expected model, execution target,
 // and release callback.
 type CreativeExecution struct {
 	// Platform, ProviderID, UpstreamModel, and Target identify the prepared attempt.
@@ -171,7 +171,7 @@ type CreativeExecution struct {
 	// with its user slot when generation ends or preparation exits early.
 	Platform       string          // prepared execution provider platform
 	ProviderID     int64           // prepared execution provider identifier
-	UpstreamModel  string          // fixed prepared upstream image model
+	UpstreamModel  string          // expected model before execution-time revalidation
 	ReferenceModel string          // resolved profile reference model identity
 	Target         ExecutionTarget // bound platform attempt execution
 	ReleaseFunc    func()          // optional admitted provider slot release
@@ -645,15 +645,11 @@ func (w *CreativeRunWorker) Process(ctx context.Context, runID string) (Creative
 	} else if tokenPriced && len(results) > 0 {
 		// Relays may strip all usage. Never combine an estimate with even a
 		// partial report because the same tokens could then be billed twice.
-		// If the provider omits the model, the prepared route can still
-		// resolve a public alias to its original estimation family.
-		model := result.UpstreamModel
-		if model == "" {
-			model = execution.UpstreamModel
-		}
-		referenceModel := result.ReferenceModel
-		if referenceModel == "" && execution != nil {
-			referenceModel = execution.ReferenceModel
+		// Use model and profile from the same attempt. A switch or remap may
+		// select a different estimation family after slot admission.
+		model, referenceModel := result.UpstreamModel, result.ReferenceModel
+		if model == "" && referenceModel == "" && (result.ProviderID == 0 || result.ProviderID == execution.ProviderID) {
+			model, referenceModel = execution.UpstreamModel, execution.ReferenceModel
 		}
 		rule := tokenEstimationFor(referenceModel, model, current.Model)
 		if rule != nil {

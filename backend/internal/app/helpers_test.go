@@ -899,6 +899,7 @@ type labProvider struct {
 // labOptions configures providers, group protocol routing, and timeouts for
 // newProtocolLabRouter.
 type labOptions struct {
+	Images              config.GatewayImagesConfig                            // optional image admission and stream budgets
 	Providers           []labProvider                                         // ordered provider candidates bound to the lab group
 	AllowedProtocols    []protocolcore.ProtocolID                             // optional group allowed_protocols override
 	ProtocolFallbacks   map[protocolcore.ProtocolID][]protocolcore.ProtocolID // optional group protocol_fallbacks map
@@ -3987,7 +3988,7 @@ func RegisterGatewayRoutes(
 	}
 	geminiNativeHTTP := h.GeminiNativeHTTP
 	if geminiNativeHTTP == nil && h.TextEnabled {
-		geminiNativeHTTP = provideGeminiNativeHTTP(shared, nil, runtime, activity, nil)
+		geminiNativeHTTP = provideGeminiNativeHTTP(shared, nil, runtime, activity, nil, nil)
 	}
 	commonOpenAI := provideOpenAIAttemptBindings(nil, nil, nil, nil, nil, nil, GatewayCompletionRecorders{}, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	openAIRuntime := provideOpenAITextAttemptRuntime(commonOpenAI)
@@ -5426,6 +5427,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	}
 
 	cfg := &config.Config{}
+	cfg.Gateway.Images = opts.Images
 	cfg.Billing.FallbackRateMultiplier = 1
 	cfg.Security.URLAllowlist.AllowInsecureHTTP = true
 	cfg.Security.URLAllowlist.AllowPrivateHosts = true
@@ -5736,7 +5738,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	})
 	qoderRuntime.BindAttemptActivity(activity.Enter)
 
-	imageTargets := provideCreativeTargets(cfg, source.Auxiliary, provideOpenAIImages(source.Text, activity), source.Grok, nil, geminiRuntime, nil, nil, nil, nil, nil, activity)
+	imageTargets := provideImageDependencies(cfg, source.Auxiliary, provideOpenAIImages(source.Text, activity), source.Grok, nil, geminiRuntime, nil, nil, nil, nil, nil, activity)
 	imageTargets.GrokProber = nil
 	unified := provideUnifiedTextExecutor(
 		source.Responses, messagesExec, geminiExec, antigravityExec,
@@ -5789,7 +5791,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		availability, genericChoices, nil, cache, prices, nil, unified, source.Auxiliary,
 	)
 	messagesHTTP := provideMessagesHTTP(msgBindings, msgRuntime, activity)
-	geminiNativeHTTP := provideGeminiNativeHTTP(msgBindings, digest, msgRuntime, activity, genericChoices)
+	geminiNativeHTTP := provideGeminiNativeHTTP(msgBindings, digest, msgRuntime, activity, genericChoices, resources)
 	countTokensHTTP := provideCountTokensHTTP(
 		planner, messagesExec, schedulerState, funding, nil, cfg, activity,
 		nil, availability, genericChoices, retryCooldown, source.Auxiliary, geminiExec, msgBindings,

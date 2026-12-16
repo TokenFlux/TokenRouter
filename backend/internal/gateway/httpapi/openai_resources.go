@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -16,6 +17,8 @@ import (
 // User admission returns cleanup bound to the arriving request context, while
 // image admission can bypass limiting or reject with the protocol's streaming
 // error format according to startup settings.
+
+const imageConcurrencyLimitMessage = "Image generation concurrency limit exceeded, please retry later"
 
 // OpenAIImageAdmissionOptions configures process-local admission for
 // image-generation requests. The limiter bypasses admission when disabled or
@@ -66,14 +69,20 @@ func (r *OpenAIHTTPResources) AcquireUser(c *gin.Context, userID int64, limit in
 // release. Callers invoke a returned release after image work ends; rejection
 // writes 429.
 func (r *OpenAIHTTPResources) AcquireImage(c *gin.Context, started bool) (func(), bool) {
-	if r == nil || r.Images == nil || r.ImageOptions == nil {
-		return nil, true
-	}
-	options := r.ImageOptions
-	release, ok := r.Images.Acquire(c.Request.Context(), options.Enabled, options.Limit, options.Wait, options.Timeout, options.MaxWaiting)
+	release, ok := r.acquireImageSlot(c.Request.Context(), true)
 	if ok {
 		return release, true
 	}
-	DefaultOpenAIErrorOutput().StreamError(c, http.StatusTooManyRequests, "rate_limit_error", "Image generation concurrency limit exceeded, please retry later", started)
+	DefaultOpenAIErrorOutput().StreamError(c, http.StatusTooManyRequests, "rate_limit_error", imageConcurrencyLimitMessage, started)
 	return nil, false
+}
+
+// acquireImageSlot shares one limit across Images, Responses and Gemini.
+// Late discovery must not queue while holding user and provider slots.
+func (r *OpenAIHTTPResources) acquireImageSlot(ctx context.Context, canWait bool) (func(), bool) {
+	if r == nil || r.Images == nil || r.ImageOptions == nil {
+		return nil, true
+	}
+	o := r.ImageOptions
+	return r.Images.Acquire(ctx, o.Enabled, o.Limit, canWait && o.Wait, o.Timeout, o.MaxWaiting)
 }

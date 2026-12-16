@@ -25,7 +25,10 @@ import (
 // post-authentication header override, selection of the last image, zero
 // indexing, and response/lifecycle release.
 func TestGenerateImagesLocalWireAndLastOutput(t *testing.T) {
-	first, last := []byte("\x89PNG\r\n\x1a\nfirst"), []byte("\x89PNG\r\n\x1a\nlast")
+	first, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC")
+	require.NoError(t, err)
+	last, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+	require.NoError(t, err)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, "/v1beta/models/gemini-image:generateContent", r.URL.Path)
 		require.Equal(t, "overridden-fixture", r.Header.Get("x-goog-api-key"))
@@ -206,7 +209,7 @@ func TestGeminiImageResultFailure(t *testing.T) {
 // wraps exactly the project-bearing OAuth variant and preserves large numbers.
 func TestGenerateImagesBearerRequest(t *testing.T) {
 	const payload = `{"contents":[{"parts":[{"text":"draw"}]}],"extra":9007199254740993}`
-	const result = `{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"iVBORw0KGgo="}}]}}]}`
+	const result = `{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"}}]}}]}`
 	for _, tc := range []struct {
 		name                  string
 		mode                  CredentialMode
@@ -260,4 +263,17 @@ func TestGenerateImagesBearerRequest(t *testing.T) {
 			require.Equal(t, 1, tokenCalls)
 		})
 	}
+}
+
+// TestGeminiFinalImageUsesFileMetadata rejects non-images even when they
+// decode as Base64, and skips a corrupt tail after a valid earlier candidate.
+func TestGeminiFinalImageUsesFileMetadata(t *testing.T) {
+	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+	const body = `{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/jpeg","data":"` + png + `"}},{"inline_data":{"data":"SGVsbG8="}}]}}]}`
+	outputs, err := parseImageOutputs([]byte(body), nil, upstream.NewImageResponse(protocol.ImageLimits{}))
+	require.NoError(t, err)
+	require.Len(t, outputs, 1)
+	require.Equal(t, png, base64.StdEncoding.EncodeToString(outputs[0].Bytes))
+	require.Equal(t, "image/png", outputs[0].Mime)
+	require.Equal(t, "1x1", outputs[0].Size)
 }

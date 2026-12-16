@@ -376,7 +376,10 @@ func TestCreativeTokenBillingGroup88LifecycleAndFallback(t *testing.T) {
 	// Second run: upstream relay strips usage (all token counts zero) despite returning an image.
 	fallbackCreated, err := svc.CreateRun(context.Background(), testCreativeScope(7), createParams, "token-fallback")
 	require.NoError(t, err)
+	// The prepared Gemini profile must not govern the winning OpenAI route.
+	fx.exec.preparedReference = "google/gemini-3.1-flash-image"
 	fx.exec.result = &creative.CreativeExecuteResult{
+		ProviderID: 56, Platform: creative.PlatformOpenAI,
 		UpstreamModel: "gpt-image-2.5",
 		Outputs: []creative.CreativeOutput{{
 			Index: 0,

@@ -8,6 +8,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
 // wire.go defines the JSON boundary of Images. The public multipart entry
@@ -20,7 +21,8 @@ type Codec struct {
 
 // wireReference contains a JSON edit source.
 type wireReference struct {
-	URL string `json:"image_url"`
+	FileID jsontext.Value `json:"file_id"`
+	URL    string         `json:"image_url"`
 }
 
 // wireRequest decodes controls without coercing extension numbers.
@@ -50,37 +52,63 @@ type wireRequest struct {
 // DecodeRequest accepts JSON input. Multipart transport is unpacked outside
 // the codec so retries do not reparse large uploads.
 func (c Codec) DecodeRequest(body []byte) (*ir.Request, error) {
+	if err := wirejson.ValidateRequestObject(body); err != nil {
+		return nil, err
+	}
 	var raw wireRequest
 	if err := json.Unmarshal(body, &raw, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(raw.Prompt) == "" {
-		return nil, errors.New("prompt is required")
+	o := &ir.ImageOptions{
+		Operation: "generate", N: 1, Size: strings.TrimSpace(raw.Size),
+		Quality: strings.TrimSpace(raw.Quality), Style: strings.TrimSpace(raw.Style),
+		Background: strings.TrimSpace(raw.Background), Complexity: strings.TrimSpace(raw.Complexity),
+		Moderation: strings.TrimSpace(raw.Moderation), InputFidelity: strings.TrimSpace(raw.InputFidelity),
+		OutputFormat: strings.TrimSpace(raw.OutputFormat), ResponseFormat: strings.ToLower(strings.TrimSpace(raw.ResponseFormat)),
+		OutputCompression: raw.OutputCompression, FrameCount: raw.FrameCount, FrameDurationMS: raw.FrameDurationMS, PartialImages: raw.PartialImages,
 	}
-	o := &ir.ImageOptions{Operation: "generate", N: 1, Size: raw.Size, Quality: raw.Quality, Style: raw.Style, Background: raw.Background, Complexity: raw.Complexity, Moderation: raw.Moderation, InputFidelity: raw.InputFidelity, OutputFormat: raw.OutputFormat, ResponseFormat: raw.ResponseFormat, OutputCompression: raw.OutputCompression, FrameCount: raw.FrameCount, FrameDurationMS: raw.FrameDurationMS, PartialImages: raw.PartialImages}
 	if raw.N != nil {
 		if *raw.N < 1 {
 			return nil, errors.New("n must be positive")
 		}
 		o.N = *raw.N
 	}
-	parts := []ir.Part{{Kind: ir.PartText, Text: raw.Prompt}}
+	parts := []ir.Part{{Kind: ir.PartText, Text: strings.TrimSpace(raw.Prompt)}}
 	if c.Protocol == protocol.ProtocolImagesEdits {
-		if len(raw.Images) == 0 {
-			return nil, errors.New("images are required")
-		}
 		o.Operation = "edit"
 		for _, ref := range raw.Images {
+			if strings.TrimSpace(ref.URL) == "" {
+				if ref.FileID != nil {
+					return nil, errors.New("images[].file_id is not supported (use images[].image_url instead)")
+				}
+				return nil, errors.New("images[].image_url is required")
+			}
 			parts = append(parts, ir.Part{Kind: ir.PartMedia, Media: ir.ImageReference(ref.URL)})
 		}
+		if len(raw.Images) == 0 {
+			return nil, errors.New("images[].image_url is required")
+		}
 		if raw.Mask != nil {
+			if raw.Mask.FileID != nil {
+				return nil, errors.New("mask.file_id is not supported (use mask.image_url instead)")
+			}
+			if strings.TrimSpace(raw.Mask.URL) == "" {
+				return nil, errors.New("mask.image_url is required")
+			}
 			o.Mask = ir.ImageReference(raw.Mask.URL)
 			o.Operation = "inpaint"
 		}
-	} else if len(raw.Images) > 0 || raw.Mask != nil {
-		return nil, errors.New("edit inputs require the edits endpoint")
+	} else {
+		if len(raw.Images) > 0 || raw.Mask != nil {
+			return nil, errors.New("image references and masks require the edits endpoint")
+		}
+		for key := range raw.Unknown {
+			if protocol.ImageEditField(key) {
+				return nil, errors.New("image references and masks require the edits endpoint")
+			}
+		}
 	}
-	req := &ir.Request{Model: raw.Model, Stream: raw.Stream, Image: o, Messages: []ir.Message{{Role: ir.RoleUser, Parts: parts}}}
+	req := &ir.Request{Model: strings.TrimSpace(raw.Model), Stream: raw.Stream, Image: o, Messages: []ir.Message{{Role: ir.RoleUser, Parts: parts}}}
 	if len(raw.Unknown) > 0 {
 		req.Extra = ir.Extra{Origin: c.Protocol, Members: raw.Unknown}
 	}

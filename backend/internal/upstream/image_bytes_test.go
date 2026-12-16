@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/base64"
+	"image"
+	"image/jpeg"
 	"io"
 	"net/http"
 	"strings"
@@ -89,5 +91,35 @@ func TestImageResponseDecode(t *testing.T) {
 	for _, raw := range []string{"", "=", "!!!!", "YQ==!", "YQ==YQ==", "YQ="} {
 		_, err := r.Decode([]byte(raw))
 		require.Error(t, err, raw)
+	}
+}
+
+// TestDecodeOutputChecksContainer distinguishes valid image headers from a
+// complete transfer while preserving measured animation metadata.
+func TestDecodeOutputChecksContainer(t *testing.T) {
+	const gif = "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAkQBACwAAAAAAQABAAACAkQBADs="
+	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+	const webp = "UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA"
+	var jpg bytes.Buffer
+	require.NoError(t, jpeg.Encode(&jpg, image.NewRGBA(image.Rect(0, 0, 1, 1)), nil))
+	r := NewImageResponse(protocol.ImageLimits{})
+	for _, tc := range []struct {
+		data, mime string
+		frames     int
+	}{
+		{png, "image/png", 0},
+		{gif, "image/gif", 2},
+		{webp, "image/webp", 0},
+		{base64.StdEncoding.EncodeToString(jpg.Bytes()), "image/jpeg", 0},
+	} {
+		img, err := r.DecodeOutput([]byte(tc.data))
+		require.NoError(t, err)
+		require.Equal(t, "1x1", img.Size)
+		require.Equal(t, tc.mime, img.Mime)
+		require.Equal(t, tc.frames, img.FrameCount)
+		_, err = r.DecodeOutput([]byte(tc.data[:len(tc.data)-4]))
+		var failure *ImageFailure
+		require.ErrorAs(t, err, &failure)
+		require.Equal(t, InvalidImageOutputCode, failure.Code)
 	}
 }

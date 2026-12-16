@@ -7,6 +7,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -20,9 +21,9 @@ import (
 func TestBuildOpenAIImagesResponsesRequestExplicitDriver(t *testing.T) {
 	for _, endpoint := range []string{upstream.OpenAIImagesGenerationsEndpoint, upstream.OpenAIImagesEditsEndpoint} {
 		parsed := &upstream.ImageRequest{
-			Endpoint: endpoint, Model: "gpt-image-2", Prompt: "draw a cat", N: 2,
-			InputImageURLs: []string{"https://example.com/source.png"},
-			MaskImageURL:   "https://example.com/mask.png",
+			Endpoint: endpoint, Model: "gpt-image-2", Prompt: "draw a cat",
+			References:   []ir.Part{{Kind: ir.PartMedia, Media: ir.ImageReference("https://example.com/source.png")}},
+			ImageOptions: ir.ImageOptions{N: 2, Mask: ir.ImageReference("https://example.com/mask.png")},
 		}
 		body, err := BuildOpenAIImagesResponsesRequest(parsed, "gpt-image-2", "gpt-6-luna")
 		require.NoError(t, err)
@@ -73,10 +74,10 @@ func TestBuildOpenAIImagesResponsesRequestGIF(t *testing.T) {
 // uses a custom relay alias instead of literal dall-e-3.
 func TestBuildOpenAIImagesResponsesRequestHonorsMediaMaxOutputCount(t *testing.T) {
 	parsed := &upstream.ImageRequest{
-		Endpoint: upstream.OpenAIImagesGenerationsEndpoint,
-		Model:    "custom-single-image-alias",
-		Prompt:   "poster",
-		N:        3,
+		Endpoint:     upstream.OpenAIImagesGenerationsEndpoint,
+		Model:        "custom-single-image-alias",
+		Prompt:       "poster",
+		ImageOptions: ir.ImageOptions{N: 3},
 	}
 	singleMedia := &modelcatalog.MediaCapabilities{MaxOutputCount: new(1)}
 	body, err := BuildOpenAIImagesResponsesRequest(parsed, parsed.Model, "gpt-6-luna", singleMedia)

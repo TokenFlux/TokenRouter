@@ -3,6 +3,7 @@ package imageforward
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
@@ -56,7 +57,8 @@ type GeminiSelector interface {
 // Dependencies holds shared Gin-free execution, scheduling, health, error-rule,
 // and Ops services used by Runner across image generation attempts.
 type Dependencies struct {
-	ImageLimits protocol.ImageLimits // configured file and response limits
+	StreamIdleTimeout time.Duration        // image stream read-gap limit, zero disables it
+	ImageLimits       protocol.ImageLimits // configured file and response limits
 	// ImageResponses builds an authenticated OpenAI OAuth /v1/responses request
 	// carrying the hosted image_generation tool payload.
 	ImageResponses func(context.Context, *gatewayprovider.ExecutionProvider, []byte, string) (*http.Request, error)
@@ -89,14 +91,6 @@ type Dependencies struct {
 	// activity tracking and returns its completion callback when non-nil.
 	Enter       func() (func(), error)
 	MaxSwitches int // maximum in-turn provider transitions (defaults to 3 when <= 0)
-}
-
-// InitialSelection carries the first provider admitted during worker preparation
-// into the failover loop so its slot is consumed and released on attempt zero.
-type InitialSelection struct {
-	Selection     *gatewayprovider.SelectionResult // initially admitted scheduler selection
-	UpstreamModel string                           // validated upstream model for initial provider
-	Release       func()                           // idempotent initial provider slot release
 }
 
 // AttemptDiagnostics carries the result of one provider exchange. Response,

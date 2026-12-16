@@ -285,6 +285,7 @@ type creativeFixtureTarget func(context.Context, creative.CreativeRun, creative.
 // creativeFakeExecutor returns configured outcomes and observes execution or
 // synchronous task mutations.
 type creativeFakeExecutor struct {
+	preparedReference string // model profile before an optional provider switch
 	// result and err are returned after calls increases and onExecute can mutate
 	// task state synchronously. execPrepareErr stops preparation before any
 	// target is returned, giving scenarios separate admission and execution
@@ -1746,8 +1747,9 @@ func (e *creativeFakeExecutor) Prepare(ctx context.Context, run creative.Creativ
 		Target: creativeFixtureTarget(func(ctx context.Context, run creative.CreativeRun, payload creative.CreativeRunPayload) (*creative.CreativeExecuteResult, error) {
 			return e.Execute(ctx, run, payload, nil)
 		}),
-		UpstreamModel: run.Model,
-		ReleaseFunc:   func() {},
+		UpstreamModel:  run.Model,
+		ReferenceModel: e.preparedReference,
+		ReleaseFunc:    func() {},
 	}, nil
 }
 

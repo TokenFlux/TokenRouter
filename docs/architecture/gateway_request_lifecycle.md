@@ -190,6 +190,10 @@ client_model
 - 调度快照可用性、粘性会话、优先级与负载、最近使用时间、并发槽和可等待队列。
 - 特殊端点能力（图片、Realtime/WS、Grok 付费媒体资格或站点特有模型能力）。
 
+启用 `gateway.images.concurrency` 时，Images、已有 Responses 生图入口与 Gemini 生图共享进程级图片槽位。显式生图在用户槽位前按配置排队或拒绝。仅在选定模型后识别的生图已持有其他槽位，容量不足时立即返回 429，避免反向等待。每个请求跨尝试最多持有一个图片槽位。
+
+跨协议生图读取 Images SSE 和聚合 OAuth 图片工具事件均受 `gateway.images.stream_data_idle_timeout_seconds` 约束。此值限制上游数据空闲间隔，持续收到数据可延长读取；客户端保活不重置上游空闲时间。
+
 模式与租约规则：
 
 - 排序与计费解耦：候选排序和高级评分只看调度信号，上游声明倍率、`upstream_cost` 权重和 OAuth 参考倍率不参与评分；提供商本地 `rate_multiplier` 与上游计费模型来源在选号与映射完成后用于结算。

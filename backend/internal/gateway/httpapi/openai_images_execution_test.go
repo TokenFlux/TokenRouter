@@ -37,6 +37,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providerimages "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -1229,11 +1230,10 @@ func TestOpenAISetupTokenImagesUsesOAuthResponsesPath(t *testing.T) {
 		},
 	}
 	parsed := &media.ImageRequest{
-		Endpoint:       upstreamcore.OpenAIImagesGenerationsEndpoint,
-		Model:          "gpt-image-2",
-		Prompt:         "draw a square",
-		N:              1,
-		ResponseFormat: "b64_json",
+		Endpoint:     upstreamcore.OpenAIImagesGenerationsEndpoint,
+		Model:        "gpt-image-2",
+		Prompt:       "draw a square",
+		ImageOptions: ir.ImageOptions{N: 1, ResponseFormat: "b64_json"},
 	}
 
 	result, err := svc.ForwardImages(context.Background(), c, provider, nil, parsed, "")
@@ -1317,7 +1317,7 @@ func TestOpenAIGatewayServiceParseOpenAIImagesRequest_MultipartEdit(t *testing.T
 	require.Equal(t, "replace background", parsed.Prompt)
 	require.Equal(t, "1536x1024", parsed.Size)
 	require.Equal(t, "2K", parsed.SizeTier)
-	require.Len(t, parsed.Uploads, 1)
+	require.Len(t, parsed.References, 1)
 }
 
 // TestOpenAIImagesRequestModerationBody_JSONEditIncludesInputImageURLs
@@ -1326,10 +1326,10 @@ func TestOpenAIGatewayServiceParseOpenAIImagesRequest_MultipartEdit(t *testing.T
 // representation.
 func TestOpenAIImagesRequestModerationBody_JSONEditIncludesInputImageURLs(t *testing.T) {
 	parsed := &media.ImageRequest{
-		Endpoint:       upstreamcore.OpenAIImagesEditsEndpoint,
-		Prompt:         "replace background",
-		InputImageURLs: []string{"https://example.com/source.png"},
-		MaskImageURL:   "https://example.com/mask.png",
+		Endpoint:     upstreamcore.OpenAIImagesEditsEndpoint,
+		Prompt:       "replace background",
+		References:   []ir.Part{{Kind: ir.PartMedia, Media: ir.ImageReference("https://example.com/source.png")}},
+		ImageOptions: ir.ImageOptions{Mask: ir.ImageReference("https://example.com/mask.png")},
 	}
 
 	input := moderation.ExtractContentModerationInput(moderation.ContentModerationProtocolOpenAIImages, parsed.ModerationBody())
@@ -1478,8 +1478,8 @@ func TestOpenAIGatewayServiceParseOpenAIImagesRequest_MultipartEditWithMaskAndNa
 	parsed, err := media.ParseImageRequest(c.Request.URL.Path, c.GetHeader("Content-Type"), body.Bytes(), true)
 	require.NoError(t, err)
 	require.NotNil(t, parsed)
-	require.Len(t, parsed.Uploads, 1)
-	require.NotNil(t, parsed.MaskUpload)
+	require.Len(t, parsed.References, 1)
+	require.NotNil(t, parsed.Mask)
 	require.True(t, parsed.HasMask)
 	require.Equal(t, "png", parsed.OutputFormat)
 	require.Equal(t, "high", parsed.InputFidelity)
@@ -1607,8 +1607,9 @@ func TestOpenAIGatewayServiceParseOpenAIImagesRequest_JSONEditURLs(t *testing.T)
 	parsed, err := media.ParseImageRequest(c.Request.URL.Path, c.GetHeader("Content-Type"), body, true)
 	require.NoError(t, err)
 	require.NotNil(t, parsed)
-	require.Equal(t, []string{"https://example.com/source.png"}, parsed.InputImageURLs)
-	require.Equal(t, "https://example.com/mask.png", parsed.MaskImageURL)
+	require.Len(t, parsed.References, 1)
+	require.Equal(t, "https://example.com/source.png", parsed.References[0].Media.Data)
+	require.Equal(t, "https://example.com/mask.png", parsed.Mask.Data)
 	require.Equal(t, "high", parsed.InputFidelity)
 	require.NotNil(t, parsed.OutputCompression)
 	require.Equal(t, 90, *parsed.OutputCompression)
@@ -3547,7 +3548,11 @@ func TestOpenAIImagesOAuthDriverSelection(t *testing.T) {
 		for _, stream := range []bool{false, true} {
 			for _, endpoint := range []string{"/v1/images/generations", "/v1/images/edits"} {
 				t.Run(fmt.Sprintf("%s/%t/%s", configured, stream, endpoint), func(t *testing.T) {
-					body := []byte(fmt.Sprintf(`{"model":"gpt-image-2","prompt":"draw a cat","stream":%t,"images":[{"image_url":"https://example.com/source.png"}]}`, stream))
+					refs := ""
+					if endpoint == upstreamcore.OpenAIImagesEditsEndpoint {
+						refs = `,"images":[{"image_url":"https://example.com/source.png"}]`
+					}
+					body := []byte(fmt.Sprintf(`{"model":"gpt-image-2","prompt":"draw a cat","stream":%t%s}`, stream, refs))
 					req := httptest.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))
 					req.Header.Set("Content-Type", "application/json")
 					rec := httptest.NewRecorder()

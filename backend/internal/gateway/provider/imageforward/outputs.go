@@ -3,17 +3,38 @@ package imageforward
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/creative"
+	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
 // outputs.go projects one image exchange into IR and Creative Studio results.
 // Both views borrow the same decoded file. Receipt counters survive a local
 // delivery error, so a failed download cannot trigger another generation.
+
+// imageDownloader binds only the selected proxy and public target policy.
+// Generated output downloads must not inherit generation credentials or
+// request-body capture. Inline data URLs need no transport.
+func (d *Dependencies) imageDownloader(target *gatewayprovider.ExecutionProvider) openai.ImageBackfillOptions {
+	if d == nil || d.Requests == nil || d.Transport == nil || target == nil {
+		return openai.ImageBackfillOptions{}
+	}
+	proxyURL := providerProxyURL(target)
+	return openai.ImageBackfillOptions{
+		ValidateURL: d.Requests.ValidateBaseURL,
+		Do: func(req *http.Request) (*http.Response, error) {
+			req = req.WithContext(telemetry.WithoutRequestCapture(req.Context()))
+			return d.Transport.Do(req, proxyURL, target.Record.ID, target.Record.Concurrency)
+		},
+	}
+}
 
 // consumeImageOutputs selects the first usable inline output before trying a
 // protected download. Only the download may be retried.
@@ -27,7 +48,7 @@ func (diag *AttemptDiagnostics) consumeImageOutputs(ctx context.Context, doc *up
 		if len(item.Encoded) == 0 {
 			continue
 		}
-		decoded, err := response.Decode(item.Encoded)
+		decoded, err := response.DecodeOutput(item.Encoded)
 		if err != nil {
 			if failure, ok := errors.AsType[*upstream.ImageFailure](err); ok && failure.Code == upstream.ImageOutputTooLarge {
 				return err
@@ -42,10 +63,11 @@ func (diag *AttemptDiagnostics) consumeImageOutputs(ctx context.Context, doc *up
 			continue
 		}
 		rawURL := string(item.URL)
+		inline := len(rawURL) >= len("data:") && strings.EqualFold(rawURL[:len("data:")], "data:")
 		for attempt := 0; fetchImage != nil && attempt < 3 && ctx.Err() == nil; attempt++ {
 			encoded, err := fetchImage(ctx, rawURL)
 			if err == nil {
-				decoded, decodeErr := response.Decode([]byte(encoded))
+				decoded, decodeErr := response.DecodeOutput([]byte(encoded))
 				if failure, ok := errors.AsType[*upstream.ImageFailure](decodeErr); ok && failure.Code == upstream.ImageOutputTooLarge {
 					return decodeErr
 				}
@@ -53,6 +75,11 @@ func (diag *AttemptDiagnostics) consumeImageOutputs(ctx context.Context, doc *up
 					diag.acceptImage(decoded, item, doc.CreatedAt)
 					return nil
 				}
+			}
+			// An inline data URL is the final file, so retrying it cannot
+			// recover malformed bytes or establish a billable download.
+			if inline {
+				return upstream.InvalidImageOutput("Invalid inline image URL")
 			}
 			if attempt < 2 {
 				select {
@@ -66,17 +93,17 @@ func (diag *AttemptDiagnostics) consumeImageOutputs(ctx context.Context, doc *up
 	return upstream.InvalidImageOutput("Upstream image data could not be decoded")
 }
 
-// acceptImage records one final image. A readable file header supersedes
-// advisory dimensions supplied by a provider or compatible relay.
-func (diag *AttemptDiagnostics) acceptImage(decoded upstream.DecodedImage, item upstream.ImageItem, createdAt int64) {
-	size := item.Size
-	if w, h, err := creative.CreativeImageDimensions(decoded.Bytes, decoded.Mime); err == nil && w > 0 && h > 0 {
-		size = creative.FormatPixelDimensions(w, h)
+// acceptImage uses verified media metadata. GIFs checked by the streaming
+// reader already carry their measured size and frame count on the item.
+func (diag *AttemptDiagnostics) acceptImage(decoded upstream.ImageOutput, item upstream.ImageItem, createdAt int64) {
+	if decoded.Size != "" {
+		item.Size = decoded.Size
+		item.FrameCount = decoded.FrameCount
 	}
 	diag.ServedImageQuality = strings.ToLower(strings.TrimSpace(item.Quality))
 	media := &ir.Media{
 		Type: ir.MediaImage, Source: ir.MediaSourceBytes, MIME: decoded.Mime, Bytes: decoded.Bytes,
-		Size: size, Quality: diag.ServedImageQuality, RevisedPrompt: item.RevisedPrompt, FrameCount: item.FrameCount,
+		Size: item.Size, Quality: diag.ServedImageQuality, RevisedPrompt: item.RevisedPrompt, FrameCount: item.FrameCount,
 	}
 	diag.Response = &ir.Response{
 		Model: diag.ModelVersion, CreatedAt: createdAt,
@@ -88,9 +115,12 @@ func (diag *AttemptDiagnostics) acceptImage(decoded upstream.DecodedImage, item 
 // observeImagesResult handles OpenAI and Grok receipts. Their prompt totals
 // include read and write tokens. Gemini has already separated those buckets.
 func (diag *AttemptDiagnostics) observeImagesResult(result upstream.AttemptResult) {
-	diag.ObservedImages = result.ObservedImages
-	diag.ImageOutputSizes = result.ImageOutputSizes
-	diag.ImageFrameCount = result.ImageFrameCount
+	// ExecuteIR accepts only single-output requests. A relay can repeat a
+	// completed image, including when its URL subsequently fails to download.
+	diag.ObservedImages = min(result.ObservedImages, 1)
+	if len(result.ImageOutputSizes) > 0 {
+		diag.ImageOutputSizes = result.ImageOutputSizes[:1]
+	}
 	var usage *ir.Usage
 	if result.HasUsage {
 		u := ir.UsageFromTokenUsage(result.Usage)
@@ -111,11 +141,9 @@ func (diag *AttemptDiagnostics) projectResult(usage *ir.Usage) {
 	diag.Response.ServiceTier = diag.ServiceTier
 	image := diag.Response.Parts[0].Media
 	diag.Outputs = []creative.CreativeOutput{{Bytes: image.Bytes, Mime: image.MIME}}
-	diag.ObservedImages = max(diag.ObservedImages, 1)
-	if image.MIME == "image/gif" && diag.ObservedImages == 1 {
-		image.FrameCount = diag.ImageFrameCount
-	}
-	if image.Size != "" && diag.ObservedImages == 1 {
+	diag.ObservedImages = len(diag.Outputs)
+	diag.ImageFrameCount = image.FrameCount
+	if image.Size != "" {
 		diag.ImageOutputSizes = []string{image.Size}
 	}
 }

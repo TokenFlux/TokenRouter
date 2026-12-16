@@ -3,6 +3,7 @@ package imageforward
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -17,19 +18,16 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
-	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // runner.go drives multi-provider image execution and same-turn failover across
 // OpenAI, Gemini, and Grok accounts using gateway/media.RunImages.
-// Asynchronous Creative Studio runs and synchronous gateway media flows share
-// this Gin-free orchestrator so transient 429 or 5xx responses exclude the
-// failing provider immediately within the same turn, including across
-// mixed-platform groups that combine OpenAI-compatible relays with native
-// Gemini or Grok accounts.
+// Creative Studio reuses the public gateway's failover loop and single-attempt
+// exchange, retaining its own provider-slot admission and worker feedback.
 //
 // Each candidate provider's resolved upstream model and media capabilities are
 // checked against group policy and requested operation/format before forwarding.
@@ -52,13 +50,12 @@ type runSession struct {
 	run              creative.CreativeRun        // persisted creative task metadata
 	payload          creative.CreativeRunPayload // transient prompt and input media payload
 	request          *ir.Request                 // immutable semantic input shared by provider attempts
-	// ctx, initial, initialConsumed, and sawSaturatedCandidate coordinate early
+	// ctx, initial, and sawSaturatedCandidate coordinate early
 	// lease cancellation, one-time consumption of the pre-admitted attempt-zero
 	// provider slot, and concurrency requeue signaling when all candidates are busy.
-	ctx                   context.Context   // execution lease context checked for early cancellation
-	initial               *InitialSelection // optional pre-admitted initial provider selection
-	initialConsumed       bool              // true once attempt zero consumes initial
-	sawSaturatedCandidate bool              // true when at least one eligible provider lacked a free slot
+	ctx                   context.Context                  // execution lease context checked for early cancellation
+	initial               *gatewayprovider.SelectionResult // optional pre-admitted initial provider selection
+	sawSaturatedCandidate bool                             // true when at least one eligible provider lacked a free slot
 
 	// currentSel, currentModel, currentRel, currentDiag, lastDiag, and
 	// hasLastDiag track per-attempt selection and failure observations across
@@ -111,7 +108,7 @@ func (r *Runner) Execute(
 	allowUpstream func(string) bool,
 	groupMappedModel string,
 	headerHashKey []byte,
-	initial *InitialSelection,
+	initial *gatewayprovider.SelectionResult,
 	run creative.CreativeRun,
 	payload creative.CreativeRunPayload,
 ) (*creative.CreativeExecuteResult, error) {
@@ -122,6 +119,9 @@ func (r *Runner) Execute(
 	if maxSwitches <= 0 {
 		maxSwitches = 3
 	}
+	// Bind one fresh attribute snapshot to the worker's current group policy.
+	// Selection and forwarding share it across retries of this execution.
+	ctx = routing.WithModelAttributes(ctx, r.Deps.Attributes)
 	session := &runSession{
 		ctx:              ctx,
 		runner:           r,
@@ -187,46 +187,31 @@ func (s *runSession) SelectGeneration(ctx context.Context, excluded map[int64]st
 	s.currentRel = nil
 	routes := s.candidateRoutes()
 
-	if !s.initialConsumed && s.initial != nil && s.initial.Selection != nil && s.initial.Selection.Provider != nil {
-		s.initialConsumed = true
-		prov := s.initial.Selection.Provider
-		if _, isExcluded := excluded[prov.Record.ID]; !isExcluded {
+	if initial := s.initial; initial != nil && initial.Provider != nil {
+		s.initial = nil
+		id := initial.Provider.Record.ID
+		if _, skipped := excluded[id]; !skipped {
 			for _, route := range routes {
-				if route.Platform != prov.Record.Platform {
-					continue
+				if selected, ok := s.admit(ctx, route, initial); ok {
+					return selected, true, nil
 				}
-				s.currentRoute = route
-				if !s.supportsCandidateRoute(ctx, prov, s.initial.UpstreamModel) {
-					continue
-				}
-				s.currentSel = s.initial.Selection
-				s.currentModel = s.initial.UpstreamModel
-				s.currentRel = WrapIdempotentRelease(s.initial.Release)
-				return gatewaymedia.GenerationSelection{
-					Provider:   gatewayprovider.ExecutionSnapshot(prov),
-					RetryLimit: prov.View().GetPoolModeRetryCount(),
-				}, true, nil
 			}
-			// Release the initial slot immediately when route validation rejects it
-			// before trying sibling providers in the group.
-			if s.initial.Release != nil {
-				s.initial.Release()
-			}
-			excluded[prov.Record.ID] = struct{}{}
+			excluded[id] = struct{}{}
 		}
-	}
-
-	localExcluded := make(map[int64]struct{}, len(excluded)+4)
-	for id := range excluded {
-		localExcluded[id] = struct{}{}
+		if initial.ReleaseFunc != nil {
+			initial.ReleaseFunc()
+		}
 	}
 
 	var lastSelectErr error
 	for _, route := range routes {
-		platform := route.Platform
+		// A rejection before dispatch may be specific to this entry's model
+		// profile. Only attempted providers stay excluded across all entries.
+		localExcluded := make(map[int64]struct{}, len(excluded)+4)
+		maps.Copy(localExcluded, excluded)
 		s.currentRoute = route
 		for {
-			sel, selectErr := s.selectForPlatform(ctx, platform, localExcluded)
+			sel, selectErr := s.selectForPlatform(ctx, route.Platform, localExcluded)
 			if selectErr != nil {
 				lastSelectErr = selectErr
 				break
@@ -242,23 +227,13 @@ func (s *runSession) SelectGeneration(ctx context.Context, excluded map[int64]st
 				localExcluded[providerID] = struct{}{}
 				continue
 			}
-			rel := WrapIdempotentRelease(sel.ReleaseFunc)
-			upstreamModel := s.resolveProviderUpstreamModel(ctx, platform, sel.Provider)
-			if upstreamModel == "" || !s.supportsCandidateRoute(ctx, sel.Provider, upstreamModel) {
-				if rel != nil {
-					rel()
-				}
-				localExcluded[providerID] = struct{}{}
-				excluded[providerID] = struct{}{}
-				continue
+			if selected, ok := s.admit(ctx, route, sel); ok {
+				return selected, true, nil
 			}
-			s.currentSel = sel
-			s.currentModel = upstreamModel
-			s.currentRel = rel
-			return gatewaymedia.GenerationSelection{
-				Provider:   gatewayprovider.ExecutionSnapshot(sel.Provider),
-				RetryLimit: sel.Provider.View().GetPoolModeRetryCount(),
-			}, true, nil
+			if sel.ReleaseFunc != nil {
+				sel.ReleaseFunc()
+			}
+			localExcluded[providerID] = struct{}{}
 		}
 	}
 	return gatewaymedia.GenerationSelection{}, false, lastSelectErr
@@ -395,12 +370,8 @@ func (s *runSession) CompleteGeneration(ctx context.Context, _ gatewaymedia.Gene
 		return
 	}
 	prov := s.currentSel.Provider
-	upstreamModel := s.currentModel
-	if strings.TrimSpace(s.currentDiag.ModelVersion) != "" && upstreamModel == "" {
-		upstreamModel = strings.TrimSpace(s.currentDiag.ModelVersion)
-	}
 	var referenceModel string
-	if prov != nil && prov.Capabilities != nil {
+	if prov.Capabilities != nil {
 		referenceModel = prov.Capabilities.ReferenceModel
 		if referenceModel == "" {
 			referenceModel = prov.Capabilities.Target.AttributeModel
@@ -410,7 +381,7 @@ func (s *runSession) CompleteGeneration(ctx context.Context, _ gatewaymedia.Gene
 		ServedImageQuality: s.currentDiag.ServedImageQuality, Outputs: s.currentDiag.Outputs,
 		ProviderID:     prov.Record.ID,
 		Platform:       prov.Record.Platform,
-		UpstreamModel:  upstreamModel,
+		UpstreamModel:  s.currentModel,
 		ReferenceModel: referenceModel,
 		ServiceTier:    s.currentDiag.ServiceTier,
 		Usage:          s.currentDiag.creativeUsage(),
@@ -474,48 +445,14 @@ func (s *runSession) EndGeneration(failure gatewaymedia.GenerationFailure) {
 // candidateRoutes returns authorized entry points for the requested
 // operation and output format, ordering any saved run.Platform hint first.
 func (s *runSession) candidateRoutes() []creative.OperationRoute {
-	outputFormat := ResolveRequestedOutputFormat(s.run, s.payload)
-	modelHint := s.groupMappedModel
-	if modelHint == "" {
-		modelHint = s.run.Model
-	}
-	var referenceHint, authorHint string
-	if s.runner != nil && s.runner.Deps.Attributes != nil && s.group != nil {
-		session := routing.ModelAttributesFromContext(s.ctx)
-		if session == nil {
-			session = s.runner.Deps.Attributes.NewSession()
+	var allows func(protocol.ProtocolID) bool
+	if s.group != nil {
+		if !s.group.IsActive() || s.group.ClaudeCodeOnly {
+			return nil
 		}
-		if resolved, resolveErr := session.Resolve(s.ctx, s.group.ID, modelrules.Target{
-			Platform: capability.PlatformOpenAI,
-			Model:    modelHint,
-		}); resolveErr == nil {
-			referenceHint = resolved.ReferenceModel
-			authorHint = resolved.CanonicalAuthor
-		}
+		allows = s.group.AllowsClientProtocol
 	}
-	base := creative.PreferredPlatformsForModel(modelHint, s.payload.ThinkingLevel, referenceHint, authorHint)
-	if s.run.Operation == creative.CreativeOperationInpaint || outputFormat == "gif" || s.run.FrameCount > 0 {
-		// Masked inpainting and animated GIF generation are supported only on
-		// OpenAI-protocol image routes.
-		base = []string{capability.PlatformOpenAI}
-	}
-	if s.run.Platform != "" && slices.Contains(base, s.run.Platform) {
-		ordered := make([]string, 0, len(base))
-		ordered = append(ordered, s.run.Platform)
-		for _, p := range base {
-			if p != s.run.Platform {
-				ordered = append(ordered, p)
-			}
-		}
-		base = ordered
-	}
-	if s.group == nil {
-		return creative.OperationRoutes(base, s.run.Operation, nil)
-	}
-	if !s.group.IsActive() || s.group.ClaudeCodeOnly {
-		return nil
-	}
-	return creative.OperationRoutes(base, s.run.Operation, s.group.AllowsClientProtocol)
+	return creative.ExecutionRoutes(s.ctx, s.run, s.groupMappedModel, s.payload.ThinkingLevel, allows)
 }
 
 // selectForPlatform queries the platform's load-aware scheduler excluding IDs
@@ -556,29 +493,36 @@ func (s *runSession) selectForPlatform(
 	}
 }
 
-// resolveProviderUpstreamModel maps groupMappedModel through target's execution
-// model policy and checks group upstream allowlist restrictions.
-func (s *runSession) resolveProviderUpstreamModel(
-	ctx context.Context,
-	platform string,
-	target *gatewayprovider.ExecutionProvider,
-) string {
-	if target == nil || target.Record.Platform != platform {
-		return ""
+// admit checks both a pre-acquired slot and a newly selected provider against
+// the current group mapping. A slot acquired during Prepare carries no authority
+// to use a model that is no longer allowed when execution starts.
+func (s *runSession) admit(ctx context.Context, route creative.OperationRoute, sel *gatewayprovider.SelectionResult) (gatewaymedia.GenerationSelection, bool) {
+	if sel.Provider.Record.Platform != route.Platform {
+		return gatewaymedia.GenerationSelection{}, false
 	}
-	evalCtx := s.prepareAttemptContext(ctx, platform)
+	s.currentRoute = route
+	ctx = s.prepareAttemptContext(ctx, route.Platform)
+	target, err := gatewayprovider.ProviderForProtocolAttempt(ctx, sel.Provider)
+	if err != nil {
+		return gatewaymedia.GenerationSelection{}, false
+	}
 	policy := gatewayprovider.ExecutionModelPolicy(target)
-	if !policy.Supports(evalCtx, s.groupMappedModel) {
-		return ""
+	if !policy.AllowsProtocol(ctx, s.groupMappedModel) || !policy.Supports(ctx, s.groupMappedModel) {
+		return gatewaymedia.GenerationSelection{}, false
 	}
-	upstreamModel := strings.TrimSpace(policy.UpstreamModel(evalCtx, s.groupMappedModel))
-	if upstreamModel == "" {
-		return ""
+	model := policy.UpstreamModel(ctx, s.groupMappedModel)
+	if model == "" || (s.allowUpstream != nil && !s.allowUpstream(model)) || !s.supportsCandidateRoute(ctx, target, model) {
+		return gatewaymedia.GenerationSelection{}, false
 	}
-	if s.allowUpstream != nil && !s.allowUpstream(upstreamModel) {
-		return ""
-	}
-	return upstreamModel
+	selected := *sel
+	selected.Provider = target
+	s.currentSel = &selected
+	s.currentModel = model
+	s.currentRel = WrapIdempotentRelease(sel.ReleaseFunc)
+	return gatewaymedia.GenerationSelection{
+		Provider:   gatewayprovider.ExecutionSnapshot(target),
+		RetryLimit: target.View().GetPoolModeRetryCount(),
+	}, true
 }
 
 // supportsCandidateRoute verifies that target and upstreamModel support image
@@ -588,9 +532,6 @@ func (s *runSession) supportsCandidateRoute(
 	target *gatewayprovider.ExecutionProvider,
 	upstreamModel string,
 ) bool {
-	if target == nil || strings.TrimSpace(upstreamModel) == "" {
-		return false
-	}
 	if s.run.Operation == creative.CreativeOperationInpaint && target.Record.Platform != capability.PlatformOpenAI {
 		return false
 	}
@@ -617,20 +558,14 @@ func (s *runSession) supportsCandidateRoute(
 		target.Record.Platform != capability.PlatformOpenAI && target.Record.Platform != capability.PlatformGemini {
 		return false
 	}
-	evalCtx := s.prepareAttemptContext(ctx, target.Record.Platform)
-	resolvedTarget, err := gatewayprovider.ProviderForProtocolAttempt(evalCtx, target)
-	if err != nil {
-		return false
-	}
-	target.Route = resolvedTarget.Route
 	if s.runner.Deps.Attributes == nil {
 		return true
 	}
-	resolved, err := gatewayprovider.ResolveModelAttributes(evalCtx, resolvedTarget, upstreamModel, s.runner.Deps.Attributes)
+	resolved, err := gatewayprovider.ResolveModelAttributes(ctx, target, upstreamModel, s.runner.Deps.Attributes)
 	if err != nil {
 		return false
 	}
-	if routing.RequireImageOperation(resolved.Attributes, s.currentRoute.Source, requeststate.ImageIntentFromContext(evalCtx)) != nil {
+	if routing.RequireImageOperation(resolved.Attributes, s.currentRoute.Source, requeststate.ImageIntentFromContext(ctx)) != nil {
 		return false
 	}
 	target.Capabilities = &resolved
@@ -702,8 +637,7 @@ func (s *runSession) supportsCandidateRoute(
 // prepareAttemptContext attaches group, forced platform, client protocol, task
 // access snapshot, and client model metadata to ctx for one attempt.
 func (s *runSession) prepareAttemptContext(ctx context.Context, platform string) context.Context {
-	out := routing.WithModelAttributes(ctx, s.runner.Deps.Attributes)
-	out = apikey.WithForcePlatform(out, platform)
+	out := apikey.WithForcePlatform(ctx, platform)
 	if s.group != nil {
 		out = requeststate.WithGroup(out, s.group)
 	}

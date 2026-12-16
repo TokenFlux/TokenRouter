@@ -15,33 +15,19 @@ func (r *ImageRequest) IR() *ir.Request {
 	if r == nil {
 		return nil
 	}
-	o := &ir.ImageOptions{
-		Operation: "generate", Size: r.Size, Quality: r.Quality, Complexity: r.Complexity, Style: r.Style,
-		Background: r.Background, OutputFormat: r.OutputFormat, InputFidelity: r.InputFidelity,
-		ResponseFormat: r.ResponseFormat, Moderation: r.Moderation, N: max(r.N, 1),
-		FrameCount: r.FrameCount, FrameDurationMS: r.FrameDurationMS, OutputCompression: r.OutputCompression, PartialImages: r.PartialImages,
-	}
+	opts := r.ImageOptions
+	opts.N = max(1, opts.N)
+	opts.Operation = "generate"
 	if r.IsEdits() {
-		o.Operation = "edit"
+		opts.Operation = "edit"
 	}
-	if r.MaskUpload != nil {
-		o.Mask = r.MaskUpload.media()
-	} else if r.MaskImageURL != "" {
-		o.Mask = ir.ImageReference(r.MaskImageURL)
+	if opts.Mask != nil {
+		opts.Operation = "inpaint"
 	}
-	if o.Mask != nil {
-		o.Operation = "inpaint"
-	}
-	parts := []ir.Part{{Kind: ir.PartText, Text: r.Prompt}}
-	for _, raw := range r.InputImageURLs {
-		if strings.TrimSpace(raw) != "" {
-			parts = append(parts, ir.Part{Kind: ir.PartMedia, Media: ir.ImageReference(raw)})
-		}
-	}
-	for _, u := range r.Uploads {
-		parts = append(parts, ir.Part{Kind: ir.PartMedia, Media: u.media()})
-	}
-	return &ir.Request{Model: r.Model, Stream: r.Stream, Image: o, Messages: []ir.Message{{Role: ir.RoleUser, Parts: parts}}}
+	parts := make([]ir.Part, 1, len(r.References)+1)
+	parts[0] = ir.Part{Kind: ir.PartText, Text: r.Prompt}
+	parts = append(parts, r.References...)
+	return &ir.Request{Model: r.Model, Stream: r.Stream, Image: &opts, Extra: r.Extra, Messages: []ir.Message{{Role: ir.RoleUser, Parts: parts}}}
 }
 
 // media keeps binary data in its original storage until target encoding.

@@ -1,6 +1,9 @@
 package moderation
 
 import (
+	"bytes"
+	"mime/multipart"
+	"net/textproto"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -44,22 +47,21 @@ func TestExtractContentModerationInput_AnthropicImageSourceOnlyParticipatesInMem
 // checks both encoded references and a separately built text-only log excerpt,
 // without exercising media persistence.
 func TestOpenAIImagesRequestModerationBody_MultipartEditIncludesUploadsInMemory(t *testing.T) {
-	parsed := &media.ImageRequest{
-		Endpoint: upstreamcore.OpenAIImagesEditsEndpoint,
-		Prompt:   "replace background",
-		Uploads: []upstreamcore.ImageUpload{{
-			FieldName:   "image",
-			FileName:    "source.png",
-			ContentType: "image/png",
-			Data:        []byte("fake-image-bytes"),
-		}},
-		MaskUpload: &upstreamcore.ImageUpload{
-			FieldName:   "mask",
-			FileName:    "mask.png",
-			ContentType: "image/png",
-			Data:        []byte("fake-mask-bytes"),
-		},
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	require.NoError(t, writer.WriteField("prompt", "replace background"))
+	for _, field := range []string{"image", "mask"} {
+		part, err := writer.CreatePart(textproto.MIMEHeader{
+			"Content-Disposition": {`form-data; name="` + field + `"; filename="input.png"`},
+			"Content-Type":        {"image/png"},
+		})
+		require.NoError(t, err)
+		_, err = part.Write([]byte("fake-" + field + "-bytes"))
+		require.NoError(t, err)
 	}
+	require.NoError(t, writer.Close())
+	parsed, err := media.ParseImageRequest(upstreamcore.OpenAIImagesEditsEndpoint, writer.FormDataContentType(), body.Bytes(), false)
+	require.NoError(t, err)
 
 	input := ExtractContentModerationInput(ContentModerationProtocolOpenAIImages, parsed.ModerationBody())
 

@@ -87,47 +87,58 @@ func ProviderForProtocolAttempt(ctx context.Context, value *ExecutionProvider) (
 	if value == nil {
 		return nil, fmt.Errorf("provider is nil")
 	}
-	intent := requeststate.ImageIntentFromContext(ctx)
-	if source, _ := requeststate.ClientProtocolFromContext(ctx); source == protocol.ProtocolGeminiGenerateContent && intent.Infer && !intent.Explicit {
-		// Inference is per attempt. A mixed-output model must retain the text
-		// route when the client only supplied inline image inputs.
-		plan, _ := requeststate.RoutePlanFromContext(ctx)
-		models := plan.Models()
-		model := models.GroupMappedModel
-		if model == "" {
-			model = models.RequestedModel
-		}
-		if model != "" {
-			mapped := ExecutionModelPolicy(value).UpstreamModel(ctx, model)
-			resolved, err := ResolveModelAttributes(ctx, value, mapped, nil)
-			if err != nil {
-				return nil, err
-			}
-			intent.Explicit = resolved.Attributes.OutputOnly("image")
-			ctx = requeststate.WithImageIntent(ctx, intent)
-		}
-	}
-	state := requeststate.RoutingStateFromContext(ctx)
 	snapshot := ExecutionSnapshot(value)
-	var (
-		attempt  requeststate.AttemptRoute
-		resolved bool
-		err      error
-	)
-	if effort, hasEffort := requeststate.RoutingReasoningEffortLookupFromContext(ctx); hasEffort {
-		attempt, resolved, err = state.ResolveAttemptForEffort(snapshot, value.Route, effort)
-	} else {
-		attempt, resolved, err = state.ResolveAttempt(snapshot, value.Route)
+	resolve := func(ctx context.Context) (*ExecutionProvider, error) {
+		state := requeststate.RoutingStateFromContext(ctx)
+		var (
+			attempt  requeststate.AttemptRoute
+			resolved bool
+			err      error
+		)
+		if effort, hasEffort := requeststate.RoutingReasoningEffortLookupFromContext(ctx); hasEffort {
+			attempt, resolved, err = state.ResolveAttemptForEffort(snapshot, value.Route, effort)
+		} else {
+			attempt, resolved, err = state.ResolveAttempt(snapshot, value.Route)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !resolved {
+			return value, nil
+		}
+		copied := *value
+		copied.Route = attempt
+		return &copied, nil
 	}
+
+	// An image-only override may be scoped to the target protocol. Resolve
+	// the candidate first so inference and forwarding consult the same route,
+	// including the mapped model and the group's one-step fallback policy.
+	intent := requeststate.ImageIntentFromContext(ctx)
+	source, _ := requeststate.ClientProtocolFromContext(ctx)
+	if source != protocol.ProtocolGeminiGenerateContent || !intent.Infer || intent.Explicit {
+		return resolve(ctx)
+	}
+	intent.Explicit = true
+	image, err := resolve(requeststate.WithImageIntent(ctx, intent))
+	if err != nil {
+		// Providers without an image route may still accept ordinary text.
+		return resolve(ctx)
+	}
+	candidate, planned := image.Route.Candidate()
+	if !planned {
+		return resolve(ctx)
+	}
+	model := requeststate.FirstNonEmpty(candidate.Models.GroupMappedModel, candidate.Models.RequestedModel)
+	mapped := ExecutionModelPolicy(image).UpstreamModel(ctx, model)
+	resolved, err := ResolveModelAttributes(ctx, image, mapped, nil)
 	if err != nil {
 		return nil, err
 	}
-	if !resolved {
-		return value, nil
+	if resolved.Attributes.OutputOnly("image") {
+		return image, nil
 	}
-	copied := *value
-	copied.Route = attempt
-	return &copied, nil
+	return resolve(ctx)
 }
 
 // IsImageAttempt distinguishes hosted image generation from a text request

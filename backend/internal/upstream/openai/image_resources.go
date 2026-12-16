@@ -249,11 +249,8 @@ func ResolveOpenAIImageBytes(
 	return DownloadOpenAIImageBytes(ctx, client, headers, downloadURL, errorBodyReadLimit)
 }
 
-// NormalizeOpenAIImageBase64 trims text, removes a data-URI prefix when usable,
-// and validates its rebuilt standard-Base64 spelling. It strips supplied
-// padding but computes replacement padding from the preceding length, so a
-// padded value requiring padding can be rejected; failed validation returns
-// empty text.
+// NormalizeOpenAIImageBase64 removes the optional data URL prefix and
+// supplies omitted standard Base64 padding before validation.
 func NormalizeOpenAIImageBase64(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -265,9 +262,9 @@ func NormalizeOpenAIImageBase64(raw string) string {
 		}
 	}
 	raw = strings.TrimSpace(raw)
-	// Replacement padding uses raw length before existing equals signs are
-	// removed, so a supplied padded value can fail the subsequent validation.
-	raw = strings.TrimRight(raw, "=") + strings.Repeat("=", (4-len(raw)%4)%4)
+	if !strings.HasSuffix(raw, "=") {
+		raw += strings.Repeat("=", (4-len(raw)%4)%4)
+	}
 	if raw == "" {
 		return ""
 	}
