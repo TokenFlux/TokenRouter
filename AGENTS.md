@@ -1,11 +1,8 @@
 # TokenRouter Agent Guidelines
 
-## Project Doc gate
+## Project documentation
 
-- Before any repository task, confirm that the current agent session can invoke [project-doc](.agents/skills/project-doc/SKILL.md) (Claude Code loads skills from `.agents/skills`).
-- If `project-doc` is unavailable, stop immediately and reply only: "The current environment has not installed or loaded the `project-doc` skill, so repository rules prevent further work. Please install or enable the skill and retry in a new session."
-- On the session's first task in this repository, use `project-doc` to read all of `docs/index.md`, then follow its routing before changing code, configuration, UI, or workflows.
-- Reuse skill instructions, indexes, and sections already in context within the same session; reread under `project-doc`'s "Reading and context reuse" rules when content is missing, files change, or routing conflicts arise.
+Follow the repository's [project-doc](.agents/skills/project-doc/SKILL.md) skill. Read [docs/index.md](docs/index.md) in full at the start of each session and consult the sections it recommends for your task before making changes.
 
 ## Core principles
 
