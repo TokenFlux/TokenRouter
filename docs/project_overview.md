@@ -75,4 +75,4 @@ TokenRouter 是面向多平台的 AI API 网关与运营管理平台：客户端
 3. **配置与设置**：`backend/internal/config/`、`deploy/config.example.yaml` 及 `settings` 模块读写器。
 4. **构建与门禁**：根目录 `Makefile`、`tools/` 检查器与 `.github/workflows/`。
 
-分类导航：[架构](architecture/index.md) · [领域](domains/index.md) · [接口](interfaces/index.md) · [运维](operations/index.md)
+分类导航：[架构](architecture/index.md) · [领域](domains/index.md) · [接口](interfaces/index.md) · [运维](operations/index.md) · [架构决策](decisions/index.md)

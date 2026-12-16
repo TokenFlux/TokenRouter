@@ -26,4 +26,4 @@
 
 ### 研发与验证工作流
 
-- [开发、验证与上游同步](development_workflow.md)：工具链版本、`arch-go` 依赖门禁、手写 Go 文件命名与声明顺序、Ent/Wire 代码生成、T1-T6 协议与集成测试分层、快检/CI、上游同步与 `tr-release` 发版。读取时机：配置本地环境、增改后端 Go 文件或 import 许可、编写测试、提交 PR、同步 upstream 或发布版本时读取。
+- [开发、验证与上游同步](development_workflow.md)：工具链、`arch-go` 依赖门禁、Go 文件组织、Ent/Wire 生成、集成测试、T1 至 T6 协议测试与转换定律、快检/CI、上游同步与 `tr-release` 发版。读取时机：配置本地环境、增改后端 Go 文件或 import 许可、编写测试、提交 PR、同步 upstream 或发布版本时读取。

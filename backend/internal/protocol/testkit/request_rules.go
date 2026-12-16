@@ -9,10 +9,15 @@ import (
 )
 
 // request_rules.go defines shared types, rule metadata registries, and protocol
-// dispatchers for strict wire-request validation (section 5.2.1). Both
+// dispatchers for strict wire-request validation. Both
 // mockupstream and conversion law tests (Q3 and M1) run these validators
 // directly over encoded JSON bytes to catch requests that real providers would
 // reject with HTTP 400.
+
+const (
+	// requestRulesReference covers diagnostics without a protocol-specific rule.
+	requestRulesReference = "docs/operations/development_workflow.md#protocol_conversion_laws"
+)
 
 var (
 	// openAIToolNamePattern enforces the ^[a-zA-Z0-9_-]{1,64}$ function and
@@ -28,7 +33,7 @@ var (
 	geminiToolNamePattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_.:-]{0,63}$`)
 
 	// requestRuleCatalog enumerates every registered strict request rule with its
-	// authoritative specification URL or repository regression commit.
+	// specification, project contract, or repository regression commit.
 	requestRuleCatalog = buildRequestRuleCatalog()
 )
 
@@ -38,7 +43,7 @@ type RequestRuleSpec struct {
 	RuleID      string              `json:"rule_id"`     // stable rule code such as "MSG-TOOL-PAIRING"
 	Protocol    protocol.ProtocolID `json:"protocol"`    // owning wire protocol
 	Description string              `json:"description"` // concise invariant statement
-	Reference   string              `json:"reference"`   // official API doc URL or commit/issue ID
+	Reference   string              `json:"reference"`   // specification, project contract, or regression reference
 }
 
 // RuleViolation reports one strict request rule failure at a JSON path.
@@ -47,7 +52,7 @@ type RuleViolation struct {
 	Protocol  protocol.ProtocolID `json:"protocol"`  // validated wire protocol
 	Path      string              `json:"path"`      // JSONPath location in request body
 	Message   string              `json:"message"`   // human-readable diagnostic message
-	Reference string              `json:"reference"` // specification URL or commit reference
+	Reference string              `json:"reference"` // specification, project contract, or regression reference
 }
 
 // RequestValidationOptions configures strictness and provider dialect rules when
@@ -83,6 +88,7 @@ func RegisteredRequestRules() []RequestRuleSpec {
 // ValidateRequestRules runs the strict wire-request validator for proto over raw
 // JSON bytes under opts and returns all detected violations in scan order.
 // Unsupported protocol identifiers return a REQ-UNSUPPORTED-PROTOCOL violation.
+// @project-doc docs/operations/development_workflow.md#protocol_conversion_laws
 func ValidateRequestRules(proto protocol.ProtocolID, body []byte, opts RequestValidationOptions) []RuleViolation {
 	switch proto {
 	case protocol.ProtocolAnthropicMessages:
@@ -99,7 +105,7 @@ func ValidateRequestRules(proto protocol.ProtocolID, body []byte, opts RequestVa
 			Protocol:  proto,
 			Path:      "$",
 			Message:   fmt.Sprintf("no strict request validator registered for protocol %q", proto),
-			Reference: "protocol-conversion-ir-refactor.md#5.2.1",
+			Reference: requestRulesReference,
 		}}
 	}
 }
@@ -149,7 +155,7 @@ func ruleReference(ruleID string) string {
 			return spec.Reference
 		}
 	}
-	return "protocol-conversion-ir-refactor.md#5.2.1"
+	return requestRulesReference
 }
 
 // buildRequestRuleCatalog initializes the complete strict request rule metadata table.
@@ -169,7 +175,7 @@ func buildRequestRuleCatalog() []RequestRuleSpec {
 		{RuleID: "RSP-CALL-PAIRING", Protocol: protocol.ProtocolOpenAIResponses, Description: "Every call item in input has a matching output item with identical call_id and kind, and vice versa.", Reference: "OpenAI Codex validate_request_body_invariants"},
 		{RuleID: "RSP-REASONING-FOLLOWER", Protocol: protocol.ProtocolOpenAIResponses, Description: "Every reasoning item in input is followed by its associated assistant output or tool call item.", Reference: "https://platform.openai.com/docs/guides/reasoning"},
 		{RuleID: "RSP-TOOL-NAME", Protocol: protocol.ProtocolOpenAIResponses, Description: "Function and custom tool names match ^[a-zA-Z0-9_-]{1,64}$ and function_call arguments are valid JSON.", Reference: "https://platform.openai.com/docs/api-reference/responses/create"},
-		{RuleID: "RSP-DIALECT-FUNCTION-ONLY", Protocol: protocol.ProtocolOpenAIResponses, Description: "Function-only dialect forbids unlowered custom, namespace, or tool_search declarations and items.", Reference: "protocol-conversion-ir-refactor.md#3.11"},
+		{RuleID: "RSP-DIALECT-FUNCTION-ONLY", Protocol: protocol.ProtocolOpenAIResponses, Description: "Function-only dialect forbids unlowered custom, namespace, or tool_search declarations and items.", Reference: "docs/architecture/protocol_conversion.md#tool_adaptation"},
 
 		{RuleID: "CHAT-JSON", Protocol: protocol.ProtocolOpenAIChatCompletions, Description: "Request body is a valid JSON object with non-empty model and messages array.", Reference: "https://platform.openai.com/docs/api-reference/chat/create"},
 		{RuleID: "CHAT-TOOL-PAIRING", Protocol: protocol.ProtocolOpenAIChatCompletions, Description: "Assistant tool_calls are immediately followed by matching tool messages for every call ID before the next non-tool turn.", Reference: "https://platform.openai.com/docs/guides/function-calling"},

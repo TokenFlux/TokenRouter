@@ -144,7 +144,7 @@
 - 存储与进程内状态：无 PG 迁移，`config.yaml`、`TokenUsage` 与 `usage_logs` 计费口径不变；Redis `reasoning_content:` 旧键随 7 天 TTL 自然过期；进程内 `GeminiToolCalls`（1 小时 TTL）与 WS `ToolMap` 重启后按新请求重建。
 - 回退限制：停新进程切回旧版二进制即可（不损 DB/Redis）。旧版不识 `trc1:` 信封，升级期写入 `trc1:` 的跨协议或混合分组会话回退后按未知裸签名触发一次剥离重试或需客户端新开会话。
 
-客户端与运维可感知的行为差异摘要如下：
+下表列出客户端与运维可感知的差异。完整编号和验收依据见[协议转换差异裁决](../decisions/protocol_conversion_ir_refactor.md#acceptance_differences)。
 
 | 类别 | 行为变化 | 客户端与运维影响 |
 | --- | --- | --- |

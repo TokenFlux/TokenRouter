@@ -10,6 +10,7 @@
 - [后端文件组织](#backend_file_layout)：新增、拆分、合并或改名后端 Go 文件和测试文件，或调整文件内声明顺序时读取。
 - [生成代码与迁移](#生成代码与迁移)：修改 Ent schema、Wire 或数据库时读取。
 - [验证策略](#验证策略)：实现完成、提交之前读取。
+- [协议转换测试与缺陷回归](#protocol_conversion_testing)：核对路线覆盖、测试定律、语料与客户端实验室时读取。
 - [提交与文档](#提交与文档)：形成提交、创建 Issue 或 PR、维护 Project Doc 时读取。
 - [同步上游](#同步上游)：引入 upstream 的 PR 或 commit 时读取。
 - [发布](#发布)：创建版本 tag 之前读取。
@@ -252,7 +253,9 @@ make -C backend generate
 | T3 | 跨协议转换矩阵 | `internal/protocol/convert`、`protocol/testkit` | 场景乘转换路线的严格请求规则、`Loss` 语义摘要对账、字节确定性、断流收尾、用量一致与多轮重放定律 | 每次 `make test-go` |
 | T4 | 录制语料回放与普查 | `internal/protocol/{codec/*,convert}`、`protocol/testkit/testdata/corpus` | 清洗入库的真实客户端请求与上游流通过全部定律、未建模字段普查快照（`golden/census`）及密钥与体积检查 | 每次 `make test-go` |
 | T5 | 网关路由场景测试 | `internal/app`（`TestProtocolLab*`、`TestStage7*`） | 完整网关路由配 `testkit/mockupstream`，验证 `routes.txt` 全路线选路、前导帧暂存切号、保活、中途断流、错误格式、转换与原生多轮切换及结算用量 | 每次 `make test-go` |
-| T6 | 客户端实验室 | `internal/app`（`TestClientLab*`、`client_lab*_scenario_test.go`）、`tools/clientlab` | 真实 Codex CLI、Claude Code、`pi` 与 DeepSeek Harness（`dsh`）子进程连入进程内网关，覆盖全量 `routes.txt` 路线（含 Antigravity 与 Qoder）、多轮代理工作流、推理/缓存/400 恢复与传输故障边界 | 路径触发 PR、每晚、手动（`make test-clientlab`） |
+| T6 | 客户端实验室 | `internal/app`（`TestClientLab*`、`client_lab*_scenario_test.go`）、`tools/clientlab` | 真实 Codex CLI、Claude Code、`pi` 与 DeepSeek Harness（`dsh`）子进程连入进程内网关，验证 CLI 可触发的路线、多轮工具调用、推理、缓存、400 恢复与传输故障 | 路径触发 PR、每晚、手动（`make test-clientlab`） |
+
+[路线清单](../../backend/internal/app/testdata/golden/routes.txt)区分目录路线和表外入口。[逐行覆盖报告](../../backend/internal/app/testdata/golden/stage7_routes_coverage.json)关联 T3、T5 与 T6 测试。独立 CLI 无法稳定触发的请求形态或辅助端点须记录 T6 豁免原因，仍由 T3 和 T5 验证。
 
 - 黄金快照：通过环境变量 `TOKENROUTER_UPDATE_GOLDEN=1` 控制 `testkit.Golden` 写回（不注册自定义 `-update` 参数，避免跨包 `go test` 因未知参数失败）。
 - T6 脚本模式：`make test-clientlab` 在 `tools/clientlab` 执行 `npm ci` 安装锁定 CLI，再以 `TOKENROUTER_CLIENTLAB=1` 跑默认确定性无外网 `scripted` 模式。
@@ -260,9 +263,31 @@ make -C backend generate
 - 语料录制与清洗：设置 `TOKENROUTER_CLIENTLAB_MODE=record` 把客户端原始请求写入 `.gitignore` 忽略的 `testdata/corpus/_incoming/`，再用 `cmd/corpus import` 脱敏入库并经 `verify` 检查密钥与 15 MiB 上限。
 - T6 线上金丝雀：`TOKENROUTER_CLIENTLAB_MODE=live` 经 `mockupstream` 代理真实供应商；测试强制校验 `TOKENROUTER_CLIENTLAB_CONTAINER=1`，仅允许在 `tools/clientlab/Dockerfile` 一次性非特权容器内运行。
 
+<a id="protocol_conversion_laws"></a>
+#### 协议转换定律与严格请求校验
+
+单协议往返只能证明编解码器彼此一致。严格请求校验器、流语法校验器和客户端模拟器独立读取报文，避免与被测编解码器共享同一个错误假设。T4 的脱敏录制和 T6 的真实客户端补充手写夹具未覆盖的报文形态。
+
+| 定律 | 在适用场景和路线上核对的条件 |
+| --- | --- |
+| Q1、Q2 | 请求解码后通过 IR 校验。同协议往返无损且 IR 相等，第二次编码与第一次编码逐字节相同 |
+| Q3、Q5 | 上游请求通过目标协议及方言的严格校验。相同输入重复转换，输出字节与损失列表均相同 |
+| Q4、S4 | 分别对请求和响应计算语义摘要。将每条 [`Loss`](../architecture/protocol_conversion.md#loss_accounting) 允许的变化作用于源摘要后，结果须与目标报文重新解码的摘要相同 |
+| S1、S2 | 上游流解码后满足[事件不变量](../architecture/protocol_conversion.md#ir_model)，有配对夹具时聚合结果与非流式响应语义一致 |
+| S3、S6 | 客户端流通过语法校验，聚合后的语义与缓冲输出、完整响应输出一致 |
+| S5、S7 | 改变 SSE 字节切分或文本增量边界不改变结果。逐帧截断并异常关闭，客户端仍能按错误语法收尾 |
+| S8 | 按[客户端用量口径](../interfaces/protocol_capabilities.md#client_usage_cache)检查输入桶只计算一次，并核对流式输出标记 |
+| M1 | 模拟客户端用首轮实际响应和工具结果构造下一轮请求。换协议、换账号或回到原生路径后，仍须通过目标校验 |
+
+Q3、M1 与脚本化上游共用[严格请求规则](../../backend/internal/protocol/testkit/request_rules.go)。校验器直接检查 Messages、Responses、Chat 和 GenerateContent 的 JSON，按方言启用额外约束。Qoder 单独校验上游载荷和无状态历史。
+
+每条规则记录稳定编号、说明和来源，违规报告给出 JSON 路径。例如仅支持普通函数的 Responses 方言要同时检查声明与历史条目，避免仅改写声明后仍发出上游无法识别的调用。具体规则见[工具适配](../architecture/protocol_conversion.md#tool_adaptation)。
+
+#### 缺陷回归
+
 线上或 T6 发现协议转换缺陷时，按以下顺序补充回归保护：
 
-1. 先把触发问题的请求或上游流整理成夹具：能用协议无关场景表达的放入 `scenarios/`，依赖真实报文细节的经清洗放入 `corpus/`。
+1. 能手写复现的请求、流或缓冲响应按场景名放入 [`wire/<protocol>/`](../../backend/internal/protocol/testkit/testdata/wire/)，依赖真实报文细节的录制经脱敏后放入 [`corpus/`](../../backend/internal/protocol/testkit/testdata/corpus/)。
 2. 上游拒绝请求时在 `protocol/testkit` 的严格请求校验器补充规则；客户端解析失败时在流语法校验器补充规则。
 3. 先运行测试确认现有定律在新夹具上失败，再修改实现代码。
 4. 除非问题确实无法用夹具加定律表达，否则不单独编写一次性的内联 JSON 断言。

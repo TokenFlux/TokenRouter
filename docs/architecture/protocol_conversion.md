@@ -1,6 +1,6 @@
 # 协议转换与中间表示
 
-本文记录 `protocol/ir`、`protocol/sse`、`protocol/codec/*` 与 `protocol/convert` 的转换架构、中间表示不变量、扩展约束、连续性信封和工具适配规则。分组准入与路线表见[统一协议能力](../interfaces/protocol_capabilities.md)。
+本文记录协议转换的运行契约。方案取舍与切换验收见[协议转换为何采用单一 IR](../decisions/protocol_conversion_ir_refactor.md)，分组准入与路线表见[统一协议能力](../interfaces/protocol_capabilities.md#group_protocol_routes)。
 
 线上流量经 `protocol/convert` 与 `protocol/codec/*` 完成跨协议转换、原生重放解封和同协议 Responses 工具适配，流控边界见[转发与流式输出](gateway_request_lifecycle.md#protocol_conversion_boundary)。
 
@@ -9,6 +9,7 @@
 ## 章节导航
 
 - [中间表示与不变量](#ir_model)：核对消息结构、用量分桶或流事件顺序时读取。
+- [文本协议映射](#text_protocol_mapping)：核对各协议的消息边界、工具配对与流式增量时读取。
 - [图像生成与编辑](#image_conversion)：生图意图、IR 载荷、跨协议损失与交付边界。
 - [扩展机制与防滥用规则](#extension_mechanisms)：处理协议特有条目、未知字段或普查快照时读取。
 - [信息丢失上报](#loss_accounting)：增改编码器取舍规则或语义摘要校验时读取。
@@ -23,8 +24,6 @@
 ## 中间表示与不变量
 
 `protocol/ir` 采用「消息加有序 `Part`」的单一规范结构，与供应商线格式解耦。单协议编解码器覆盖 `openai_chat_completions`、`anthropic_messages`、`openai_responses`、`gemini_generate_content`、Images 生成与编辑及仅用于上游侧的 `qoder_chat`。
-
-Responses 的平铺条目在解码时按角色归并成消息，Messages 的 `tool_result` 块与 Gemini `user` 轮中的 `functionResponse` 部件拆分为独立的 `tool` 角色消息。
 
 | 核心结构 | 职责与结构约束 |
 | --- | --- |
@@ -46,11 +45,32 @@ Responses 的平铺条目在解码时按角色归并成消息，Messages 的 `to
 6. 全流恰好以一个 `response_end` 或 `error` 收尾，终态前所有已打开 `Part` 均已闭合，终态后无后续事件。
 7. 上游异常中断时，`StreamDecoder.Close(cause)` 先闭合未完结 `Part`（工具调用标 `Incomplete: true`），再发出 `error`。
 
-流式解码的并行交错与缓冲折叠规则：
+解码器按上游提供的索引或条目标识关联交错到达的增量。
 
 - 并行工具顺序化：上游并行工具参数交错时，流解码器经 `ir.Sequencer` 缓冲非活动槽位事件，在当前 `Part` 闭合后按槽位升序释放。
 - Responses 条目关联：优先按非空 `item_id` 关联槽位（兼容跨条目复用 `output_index` 或未声明 `output_item.added` 的前置空占位），并在 `response.completed` 终态快照中补齐未流式输出的条目。
-- 缓冲折叠：缓冲响应与「上游强制流式、客户端请求非流式」统一经 `ir.Accumulator` 将规范事件流折叠为 `ir.Response` 后编码。
+
+<a id="text_protocol_mapping"></a>
+## 文本协议映射
+
+客户端编解码器解码请求、编码响应。上游编解码器编码请求、解码响应。两侧各自处理本协议的报文结构，`convert` 在两者之间处理方言、工具身份和重放令牌。
+
+| 协议 | 解码到 IR | 编码上游请求时的约束 |
+| --- | --- | --- |
+| Messages | 同一 `user` 消息按连续的 `tool_result` 和普通内容切段，分别形成 `tool` 与 `user` 消息，保留段序 | 系统与开发者指令归入 `system`，合并相邻同角色轮次。工具结果放在调用后紧邻的用户轮开头，图片留在结果块内 |
+| Responses | `instructions` 独立保留。连续的推理、可合并的助手消息与调用归入助手轮，连续的工具结果归入工具轮，保留条目 ID 和顺序 | 按顺序展开 `input`，区分条目 `id` 和配对用的 `call_id`。工具调用和结果须按种类与调用 ID 对应 |
+| Chat Completions | 将 `reasoning_content`、正文、拒答与工具调用分开，兼容旧式 `function_call` 和 `function` 消息 | 跨协议设置推理历史策略时合并相邻助手轮，让推理和工具调用同轮。按调用顺序紧接工具回复，附件移到后续用户轮并标明归属 |
+| Gemini GenerateContent | `model` 对应助手，用户轮中的 `functionResponse` 拆为工具结果。区分普通文本、`thought` 和各自携带的签名 | 指令归入 `systemInstruction`，连续结果按调用顺序配对，媒体作为同一用户轮的相邻部件。模型与流模式取自[客户端入口](../interfaces/gemini_upstream.md#gemini_protocol_dispatch) |
+| Qoder | 仅用作上游，解码结构化调用和文本编码的工具调用 | 客户端须提交完整历史。状态字段、孤立结果和能力拒绝条件见[无状态历史](../interfaces/qoder_upstream.md#qoder_execution_boundary) |
+
+目标协议要求的移位、重排、配对修复和附件迁移都按[原始坐标记账](#loss_accounting)。同协议直编保留本协议允许的结构，例如连续的 Chat 助手消息。跨协议默认值只在转换管线注入。
+
+流式转换还要保留客户端拼接增量所依赖的信息。
+
+- **Messages** 只给实际输出的块分配连续索引。签名在对应的 `content_block_stop` 前发出，异常时也先关闭活动块。
+- **Responses** 的 `sequence_number` 连续递增。连续文本与拒答共用消息条目，每个内容块递增 `content_index`。工具参数增量省略 `name`，防止客户端合并时覆盖已有名称。
+- **Chat** 按 `index` 跟踪调用，名称到达前暂存参数，后续空 ID 或空名称不能覆盖已有值。向客户端输出时首片声明身份，后续参数片仅携带索引和参数增量。
+- **Gemini** 区分相邻批次重发和同名并行调用。已闭合调用收到补签时按上游 ID 更新绑定，重复前缀、缺失 ID 和尾帧处理见[流生命周期](../interfaces/gemini_upstream.md#gemini_stream_lifecycle)。
 
 <a id="image_conversion"></a>
 ## 图像生成与编辑
@@ -97,7 +117,7 @@ Responses 的平铺条目在解码时按角色归并成消息，Messages 的 `to
 
 解码阶段零丢失，信息取舍只允许发生在 `convert` 的跨协议变换与目标协议编码器中。每次字段丢弃、结构近似、指令移位、块重排、工具配对修复或确定性 ID 改写，都会生成一条带 `LossKind`、IR 路径 `Path` 和可选 `Detail` 的 `ir.Loss`。
 
-请求变换若增删或移动了顶层工具与消息片段，`convert` 会把目标编码器产出的 `Loss.Path` 映射回原始客户端请求坐标。定律测试（Q4 与 S4）将上报的每条 `Loss` 依次作用到源端 `ir.Essence` 语义摘要上，验证变换结果与目标端重解码摘要完全一致，确保不存在未申报的静默丢弃或篡改。
+请求变换若增删或移动了顶层工具与消息片段，`convert` 会把目标编码器产出的 `Loss.Path` 映射回原始客户端请求坐标。[定律 Q4 与 S4](../operations/development_workflow.md#protocol_conversion_laws)用语义摘要检查是否存在未申报的变更。
 
 跨协议请求在同一提供商重试时，每次派发单独计数。Claude 签名、Gemini 思考签名和 Grok 密文被拒后，重试请求按实际删除或替换的非空令牌记录 `replay_token_dropped`。首次失败的尝试保留原计数。
 
@@ -133,7 +153,15 @@ Antigravity 恢复重试把工具历史转为文本时记录 `tool_history_inlin
 <a id="conversion_pipeline"></a>
 ## 转换引擎与管线
 
-`protocol/convert` 提供窄字节边界：`NewExchange` 接收客户端请求字节与路由选项，产出上游请求字节、流式转换器 `Stream` 和缓冲聚合器 `Buffer`。`clientCodec` 与 `upstreamCodec` 由 `convert` 定义并在 `registry.go` 显式登记，不使用 `init` 注册。
+每次跨协议文本请求尝试都从客户端原始字节和当次路由创建 `Exchange`。换号时重新解析目标协议与方言。响应回显读取原始请求快照，避免把降级后的工具声明、上游模型名和强制流式设置暴露给客户端。
+
+| 上游输入 | 客户端输出 | 转换方式 |
+| --- | --- | --- |
+| 完整 JSON | JSON | `Response` 解码完整响应，还原工具与推理状态后编码 |
+| SSE | SSE | `Stream` 增量解码，按客户端协议生成帧及输出标记 |
+| SSE | JSON | `Buffer` 复用流解码、工具还原和信封封装，使用 `ir.Accumulator` 折叠事件，成功关闭后编码完整响应 |
+
+读取器在正常结束时调用 `Close(nil)`，异常中断时调用 `Close(err)`。两种路径都会将响应侧已产生的损失汇入本次尝试。`Buffer` 遇到异常时返回错误，避免把截断内容交付为完整响应。网关负责 HTTP 提交、保活、重试和结算。
 
 ```mermaid
 flowchart LR
@@ -209,6 +237,10 @@ flowchart LR
 | `unknown` | 同协议路线 | 原样写出原始令牌文本 | 丢弃令牌并记 `replay_token_dropped`，文本按 `ReasoningHistory` 处理 |
 | 其他异源方案 | 不写出 | 无 | 同上 |
 
+调用级重放还需区分「从未见过该调用」和「见过该调用且上游没有签名」。后一种状态能让并行调用中已知无签名的后续调用保持原样。命中有效绑定时，调用与对应结果同步恢复上游 ID，避免结果指向错误的调用。
+
+跨协议转标准 Gemini 时，缺少可恢复的上游 ID 就省略客户端调用 ID。Antigravity 的两个模型族在这种情况下保留客户端 ID，以维持调用配对。计数和兼容重试清空 `ReplayScheme` 时忽略调用记忆。
+
 客户端携带跨协议历史在后续轮次落入原生透传路径时，由 `convert.PrepareNativeReplay` 在出站前原地处理请求字节：
 
 1. 先用 `bytes.Contains` 短路，再用流式 `jsontext.Decoder` 仅扫描协议推理令牌路径：
@@ -236,6 +268,8 @@ Responses 客户端支持 `custom` 自由语法工具、`namespace` 作用域工
 | `tool_search` | 降为固定 Schema 的 `tool_search` 代理函数，并将历史 `tool_search_output` 发现的声明提升入工具列表 | 将 `tool_search` 函数调用还原为 `ToolClientSearch` 调用 |
 | `namespace` | 按确定性规则扁平化为单层函数名（默认 `functions` 作用域还原裸名，超长名带哈希后缀截断至上限并做冲突检测） | 按 `ToolMap` 将扁平函数名拆分还原为原命名空间与工具名 |
 | Messages `tool_reference` | 同协议 Messages 保留块数组结构；跨协议发往非 Messages 上游时按 `ToolMap` 或目标名称规则同步改写工具名并内联为 `text` 部件（记录 `tool_lowered`），剥离孤立 `defer_loading`，且不将历史已移除工具反向注入当前轮 `tools` 声明 | 超长延迟工具名若发生截断清洗，按 `ToolMap` 将上游返回的函数调用名还原为客户端原始工具名 |
+
+声明、`tool_choice`、历史调用和关联结果使用同一套名称映射。工具名须符合目标字符集和字节上限。同版本内相同声明与历史生成相同名称，已从声明中删除的历史工具也要分配无冲突的重放名。
 
 `ToolMap` 支持序列化并保存降级后的工具声明切片 `LoweredTools`，可通过 `Options.Tools` 跨轮传入，满足 Responses WebSocket 首轮预热后次轮省略 `tools` 字段的续接需求。
 
