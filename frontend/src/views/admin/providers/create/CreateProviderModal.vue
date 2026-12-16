@@ -1152,6 +1152,7 @@
 
           <UpstreamUsageConfigEditor
             v-if="resolvedUpstreamUsageAdapter"
+            v-model:ge-token-balance-query-key="geTokenBalanceQueryKey"
             :enabled="upstreamUsageEnabled"
             :adapter="resolvedUpstreamUsageAdapter"
             :base-url="upstreamUsageBaseUrl"
@@ -1852,6 +1853,7 @@ import {
   applyProviderSchedulingThresholdCredentials,
   applyQoderModelRestriction as writeQoderModelRestriction,
   applyTempUnschedCredentials,
+  applyUpstreamUsageCredentials,
   buildTempUnschedRules,
 } from '../form-model/providerFormCredentials'
 import CodexImageToolModeSelector from '@/components/provider/CodexImageToolModeSelector.vue'
@@ -1995,6 +1997,7 @@ const {
   balanceAlert,
   upstreamUsageAdapter,
   upstreamUsageBaseUrl,
+  geTokenBalanceQueryKey,
   upstreamUsageWalletAccessToken,
   upstreamUsageWalletUserId,
   geminiProviderType,
@@ -3621,15 +3624,14 @@ const handleSubmit = async () => {
   }
   if (modeChoices.value.length > 0) credentials.provider_mode = providerMode.value
 
-  // New API wallet queries use a user access token; keep that secret in
-  // Credentials alongside the wallet user ID rather than exposing it through Extra.
-  if (upstreamUsageAdapter.value === 'new_api') {
-    if (upstreamUsageWalletAccessToken.value.trim()) {
-      credentials.new_api_user_access_token = upstreamUsageWalletAccessToken.value.trim()
-    }
-    if (upstreamUsageWalletUserId.value.trim()) {
-      credentials.new_api_user_id = upstreamUsageWalletUserId.value.trim()
-    }
+  const walletError = applyUpstreamUsageCredentials(
+    draft,
+    resolvedUpstreamUsageAdapter.value,
+    credentials,
+  )
+  if (walletError) {
+    failAt(t(walletError), 'getoken-balance-query-key')
+    return
   }
   if (form.platform === 'gemini') {
     credentials.provider_type = geminiProviderType.value

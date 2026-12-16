@@ -107,14 +107,16 @@ func TestRedactionScopesAmbiguousNames(t *testing.T) {
 func TestRedactionRetainsEditableConfiguration(t *testing.T) {
 	h := NewHandler(nil, nil, nil, nil, nil, Options{})
 	input := map[string]any{
-		"credentials": map[string]any{"base_url": "https://upstream.invalid", "api_key": "private"},
-		"extra":       map[string]any{"priority": float64(7), "refresh_token": "private"},
-		"has_api_key": true,
+		"credentials":                   map[string]any{"base_url": "https://upstream.invalid", "api_key": "private", "getoken_balance_query_key": "balance-secret"},
+		"extra":                         map[string]any{"priority": float64(7), "refresh_token": "private"},
+		"has_api_key":                   true,
+		"has_getoken_balance_query_key": true,
 	}
 	result := jsonTestValue[map[string]any](t, h.redact("providers.get", input, "response", 0))
 	credentials := jsonTestValue[map[string]any](t, result["credentials"])
 	require.Equal(t, "https://upstream.invalid", credentials["base_url"])
 	require.Equal(t, "***", credentials["api_key"])
+	require.Equal(t, "***", credentials["getoken_balance_query_key"])
 	credentials["base_url"] = "changed"
 	original := jsonTestValue[map[string]any](t, input["credentials"])
 	require.Equal(t, "https://upstream.invalid", original["base_url"])
@@ -123,6 +125,7 @@ func TestRedactionRetainsEditableConfiguration(t *testing.T) {
 	require.Equal(t, float64(7), extra["priority"])
 	require.Equal(t, "***", extra["refresh_token"])
 	require.Equal(t, true, result["has_api_key"])
+	require.Equal(t, true, result["has_getoken_balance_query_key"])
 }
 
 // TestRedactionBoundsDepthAndCopiesArrays places a credential beyond the traversal

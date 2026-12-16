@@ -1525,3 +1525,59 @@ func TestDerouterUsageQueryValidatesManagementHost(t *testing.T) {
 		})
 	}
 }
+
+// TestGeTokenUsageQuery isolates the selected balance key and destination
+// from model forwarding and previously saved New API wallet credentials.
+func TestGeTokenUsageQuery(t *testing.T) {
+	for _, tc := range []struct {
+		name, base, endpoint string
+		key                  any
+	}{
+		{"default", "", "https://www.getoken.tech/api/user/balance", " balance-key "},
+		{"override", "https://management.example.test/prefix/v1/", "https://management.example.test/prefix/api/user/balance", "balance-key"},
+		{"missing", "", "", nil},
+		{"empty", "", "", " "},
+		{"model key", "", "", " model-key "},
+		{"invalid type", "", "", 42},
+		{"invalid header", "", "", "balance\r\nkey"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			record := &acctcore.Record{
+				ID: 21, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey,
+				Credentials: map[string]any{
+					"api_key": "model-key", "base_url": "https://forward.example.test/v1",
+					acctcore.NewAPIUserAccessTokenCredentialKey: "other-wallet-token", acctcore.NewAPIUserIDCredentialKey: "42",
+					acctcore.GeTokenBalanceQueryCredentialKey: tc.key,
+				},
+				Extra: map[string]any{acctcore.UpstreamUsageQueryExtraKey: map[string]any{"adapter": "getoken", "base_url": tc.base}},
+			}
+			original := acctcore.CloneRecord(record)
+			upstream := &upstreamUsageHTTPStub{responses: []struct {
+				status int
+				body   string
+				err    error
+			}{{status: http.StatusOK, body: `{"data":{"balance":"8.25","currency":"USD"}}`}}}
+			service := newUsageContractService(&upstreamUsageProviderRepoStub{provider: record}, upstream, testUpstreamUsageConfig())
+			result, err := service.QueryProvider(context.Background(), record.ID)
+			require.Equal(t, original, record)
+			if tc.endpoint == "" {
+				require.ErrorIs(t, err, acctcore.ErrUpstreamUsageConfigInvalid)
+				require.Nil(t, result)
+				require.Empty(t, upstream.requests)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, acctcore.UpstreamUsageAdapterGeToken, result.Adapter)
+			require.Equal(t, 8.25, *result.Balance.Remaining)
+			require.True(t, acctcore.BalanceAlertSupported(record))
+			require.Len(t, upstream.requests, 1)
+			request := upstream.requests[0]
+			require.Equal(t, http.MethodGet, request.Method)
+			require.Equal(t, tc.endpoint, request.URL.String())
+			require.Equal(t, []string{"Bearer balance-key"}, request.Header.Values("Authorization"))
+			require.Empty(t, request.Header.Get("New-Api-User"))
+			require.True(t, upstreamcore.HTTPUpstreamRedirectsDisabled(request.Context()))
+			require.NotContains(t, string(mustJSONMarshal(t, result)), "balance-key")
+		})
+	}
+}

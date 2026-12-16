@@ -419,6 +419,14 @@ export default {
       status: { rateLimited: '已达到用量限制' },
       derouterBaseUrlHint:
         '使用提供商的 Account Key 查询可用余额（USD）。留空使用 https://cf-api.derouter.ai，也可填写管理接口的根地址。',
+      geTokenBaseUrlHint: '留空使用 https://www.getoken.tech 查询账户余额（USD）。',
+      geTokenBalanceQueryKey: 'GeToken 余额查询密钥',
+      geTokenKeyPlaceholder: '请输入余额查询密钥',
+      geTokenKeySaved: '已配置，留空保留原密钥',
+      geTokenKeyHint:
+        '在 GeToken「个人资料」中生成只读密钥。请勿填写模型 API Key。修改登录凭据后需重新生成。',
+      geTokenKeyRequired: '请填写 GeToken 余额查询密钥',
+      geTokenKeyMatchesModel: '请使用 GeToken 专用余额查询密钥，不能使用模型 API Key',
       walletAccessToken: 'New API 用户访问令牌（可选）',
       walletAccessTokenPlaceholder: '留空则尝试使用 API Key 钱包端点',
       walletAccessTokenHint:
@@ -431,6 +439,7 @@ export default {
         newApi: 'New API',
         zivv: 'Zivv',
         derouter: 'derouter.ai (Account Key)',
+        getoken: 'GeToken',
       },
       errors: {
         UPSTREAM_USAGE_UNAVAILABLE: '上游用量查询服务不可用',

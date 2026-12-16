@@ -20,8 +20,9 @@ import (
 // the selected adapter finishes reading it.
 type Request struct {
 	BaseURL string // configured usage-query root
-	// APIKey authenticates ordinary queries; WalletToken and WalletUserID
-	// select a New API wallet identity; ZhipuOrganization and ZhipuProject
+	// APIKey authenticates ordinary queries. WalletToken holds the selected
+	// adapter's GeToken balance key or New API user token. WalletUserID is
+	// specific to New API. ZhipuOrganization and ZhipuProject
 	// select team queries. Each adapter reads the identities relevant to
 	// its fixed format. APIKey: forwarding API credential; WalletToken:
 	// wallet access credential; WalletUserID: wallet user identifier;

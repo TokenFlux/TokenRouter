@@ -88,6 +88,7 @@ func buildCredentialFieldPolicyEntries() []credentialFieldPolicyEntry {
 		{key: "session_key", policy: CredentialFieldPolicy{Secret: true}},
 		{key: "cookie", policy: CredentialFieldPolicy{Secret: true, EphemeralLoginInput: true}},
 		{key: NewAPIUserAccessTokenCredentialKey, policy: CredentialFieldPolicy{Secret: true}},
+		{key: GeTokenBalanceQueryCredentialKey, policy: CredentialFieldPolicy{Secret: true}},
 		// Exchange-only login passwords and Web SSO inputs are redacted and stripped before storage.
 		{key: "password", policy: CredentialFieldPolicy{Secret: true, EphemeralLoginInput: true}},
 		{key: "sso_token", policy: CredentialFieldPolicy{Secret: true, EphemeralLoginInput: true}},

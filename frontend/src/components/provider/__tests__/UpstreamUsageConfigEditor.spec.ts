@@ -38,7 +38,7 @@ describe('UpstreamUsageConfigEditor', () => {
     })
     expect(wrapper.find('[data-testid="upstream-usage-enabled"]').element).toBeTruthy()
     expect(wrapper.find('[data-testid="upstream-usage-adapter"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="upstream-usage-adapter"]').text()).toBe('4')
+    expect(wrapper.find('[data-testid="upstream-usage-adapter"]').text()).toBe('5')
     await wrapper.find('[data-testid="upstream-usage-adapter"]').trigger('click')
     expect(wrapper.emitted('update:adapter')?.[0]).toEqual(['new_api'])
 
@@ -53,6 +53,34 @@ describe('UpstreamUsageConfigEditor', () => {
 
     await wrapper.setProps({ enabled: false })
     expect(wrapper.find('[data-testid="select"]').exists()).toBe(false)
+  })
+
+  // A GeToken balance key has its own password input and management root.
+  it('keeps GeToken separate from previously selected wallet credentials and addresses', async () => {
+    const wrapper = mount(UpstreamUsageConfigEditor, {
+      props: {
+        enabled: true,
+        adapter: 'new_api',
+        baseUrl: 'https://previous.example.test',
+        walletAccessToken: 'other-token',
+      },
+      global: { stubs: { Select: SelectStub } },
+    })
+    wrapper.findComponent(SelectStub).vm.$emit('update:modelValue', 'getoken')
+    expect(wrapper.emitted('update:adapter')?.at(-1)).toEqual(['getoken'])
+    expect(wrapper.emitted('update:baseUrl')?.at(-1)).toEqual([''])
+    await wrapper.setProps({ adapter: 'getoken', baseUrl: '' })
+    expect(wrapper.get('[data-testid="upstream-usage-base-url"]').attributes('placeholder')).toBe(
+      'https://www.getoken.tech',
+    )
+    expect(wrapper.find('[data-testid="upstream-usage-wallet-access-token"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="upstream-usage-wallet-user-id"]').exists()).toBe(false)
+    const key = wrapper.get('[data-testid="upstream-usage-getoken-key"]')
+    expect(key.attributes('type')).toBe('password')
+    expect((key.element as HTMLInputElement).value).toBe('')
+    await key.setValue('wallet-key')
+    expect(wrapper.emitted('update:geTokenBalanceQueryKey')?.at(-1)).toEqual(['wallet-key'])
+    wrapper.unmount()
   })
 
   // OpenCode Go is selected by platform and mode but queries a separate management

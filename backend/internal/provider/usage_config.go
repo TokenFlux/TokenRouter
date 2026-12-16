@@ -39,8 +39,7 @@ const (
 // EffectiveUpstreamUsageConfig resolves stored query choices over defaults for
 // the supplied provider. Nil input uses enabled Sub2API defaults, and Jev
 // defaults to disabled. A missing or nil configuration object inherits those
-// defaults. Derouter and OpenCode Go use their official management roots when
-// the query address is empty.
+// defaults. An empty query address inherits the adapter's management root when defined.
 //
 // Present fields require their expected types, and unknown fields are rejected.
 // Providers with a platform-selected adapter keep it even when a generic
@@ -234,12 +233,8 @@ func UpstreamUsageConfigMap(raw any) (map[string]any, bool) {
 // IsKnownUpstreamUsageAdapter reports whether name exactly matches a registered
 // query format.
 func IsKnownUpstreamUsageAdapter(name string) bool {
-	for _, registration := range usageAdapterCatalog {
-		if registration.Name == name {
-			return true
-		}
-	}
-	return false
+	_, ok := lookupUsageAdapter(name)
+	return ok
 }
 
 // PlatformUsageAdapter reports the query format selected by a provider's

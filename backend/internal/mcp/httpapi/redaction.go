@@ -94,7 +94,7 @@ func buildMCPMetadataFields() map[string]mcpMetadataKind {
 			apikey_max_conns_factor max_ingress_connections_per_api_key replay_token_dropped ollama_max_tokens_cap`,
 		metadataBoolean: `has_api_key has_access_token has_refresh_token has_id_token has_password
 			has_agent_private_key has_security_oauth_token has_machine_token has_session_key
-			has_new_api_user_access_token has_clearTextPassword has_aws_secret_access_key has_aws_session_token
+			has_new_api_user_access_token has_getoken_balance_query_key has_clearTextPassword has_aws_secret_access_key has_aws_session_token
 			has_private_key has_sso_token session_token_present antigravity_force_token_refresh
 			api_key_configured api_key_deleted clear_api_key api_key_acl_trust_forwarded_ip
 			password_auth_enabled password_reset_enabled password_configured totp_enabled totp_encryption_key_configured

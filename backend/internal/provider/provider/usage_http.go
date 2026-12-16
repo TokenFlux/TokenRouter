@@ -106,10 +106,8 @@ func usageHTTPRequest(value *provider.Record, query provider.UpstreamUsageQueryC
 	if options.ResolveTLS != nil {
 		profile = options.ResolveTLS(egress.TLSSelection{Enabled: value.IsTLSFingerprintEnabled(), DirectProfileID: value.GetTLSFingerprintProfileID()})
 	}
-	return &usagecontract.Request{
+	input := &usagecontract.Request{
 		BaseURL: validated, APIKey: apiKey,
-		WalletToken:       value.GetCredential(provider.NewAPIUserAccessTokenCredentialKey),
-		WalletUserID:      value.GetCredential(provider.NewAPIUserIDCredentialKey),
 		ZhipuOrganization: value.GetCredential("zhipu_organization"), ZhipuProject: value.GetCredential("zhipu_project"),
 		ApplyHeaders: func(headers http.Header) {
 			ApplyProviderHeaderOverrides(value, headers)
@@ -124,7 +122,17 @@ func usageHTTPRequest(value *provider.Record, query provider.UpstreamUsageQueryC
 		Do: func(request *http.Request) (*http.Response, error) {
 			return options.Do(request, proxyURL, value.ID, value.Concurrency, profile)
 		},
-	}, nil
+	}
+	// A provider may retain credentials for several adapters across edits.
+	// Only bind the selected wallet identity to this query.
+	switch query.Adapter {
+	case provider.UpstreamUsageAdapterGeToken:
+		input.WalletToken, _ = value.Credentials[provider.GeTokenBalanceQueryCredentialKey].(string)
+	case provider.UpstreamUsageAdapterNewAPI:
+		input.WalletToken = value.GetCredential(provider.NewAPIUserAccessTokenCredentialKey)
+		input.WalletUserID = value.GetCredential(provider.NewAPIUserIDCredentialKey)
+	}
+	return input, nil
 }
 
 // UpstreamUsageBaseURL returns the platform forwarding root used when a query

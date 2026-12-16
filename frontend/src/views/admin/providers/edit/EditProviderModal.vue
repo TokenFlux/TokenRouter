@@ -650,6 +650,10 @@
 
           <UpstreamUsageConfigEditor
             v-if="resolvedUpstreamUsageAdapter"
+            v-model:ge-token-balance-query-key="geTokenBalanceQueryKey"
+            :has-ge-token-balance-query-key="
+              provider.credentials_status?.has_getoken_balance_query_key
+            "
             :enabled="upstreamUsageEnabled"
             :adapter="resolvedUpstreamUsageAdapter"
             :base-url="upstreamUsageBaseUrl"
@@ -1078,6 +1082,7 @@ import {
   applyOpenAIModelMappingCredentials,
   applyOpenAICompactModelMapping,
   applyTempUnschedCredentials,
+  applyUpstreamUsageCredentials,
   applyProviderSchedulingThresholdCredentials,
   type ProviderEditPatch,
 } from '../form-model/providerFormCredentials'
@@ -1206,6 +1211,7 @@ const {
   balanceAlert,
   upstreamUsageAdapter,
   upstreamUsageBaseUrl,
+  geTokenBalanceQueryKey,
   upstreamUsageWalletAccessToken,
   upstreamUsageWalletUserId,
   geminiProviderType,
@@ -2274,15 +2280,15 @@ const handleSubmit = async () => {
         failAt(t('admin.providers.apiKeyIsRequired'), 'api-key')
         return
       }
-      // An empty wallet token means keep the server-stored secret, while the separately
-      // editable wallet user ID can be removed from credentials.
-      if (upstreamUsageWalletAccessToken.value.trim()) {
-        newCredentials.new_api_user_access_token = upstreamUsageWalletAccessToken.value.trim()
-      }
-      if (upstreamUsageWalletUserId.value.trim()) {
-        newCredentials.new_api_user_id = upstreamUsageWalletUserId.value.trim()
-      } else {
-        delete newCredentials.new_api_user_id
+      const walletError = applyUpstreamUsageCredentials(
+        draft,
+        resolvedUpstreamUsageAdapter.value,
+        newCredentials,
+        props.provider.credentials_status?.has_getoken_balance_query_key,
+      )
+      if (walletError) {
+        failAt(t(walletError), 'getoken-balance-query-key')
+        return
       }
 
       if (props.provider.platform === 'gemini') {

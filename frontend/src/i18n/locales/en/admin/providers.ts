@@ -548,6 +548,15 @@ export default {
       status: { rateLimited: 'Usage limit reached' },
       derouterBaseUrlHint:
         'Uses the provider Account Key to query available USD. Leave blank to use https://cf-api.derouter.ai, or enter a management base URL.',
+      geTokenBaseUrlHint: 'Leave blank to query your USD balance at https://www.getoken.tech.',
+      geTokenBalanceQueryKey: 'GeToken balance query key',
+      geTokenKeyPlaceholder: 'Enter your balance query key',
+      geTokenKeySaved: 'Configured. Leave blank to keep the saved key.',
+      geTokenKeyHint:
+        'Generate a read-only key in your GeToken profile. Do not use your model API key. Regenerate the key after changing your login credentials.',
+      geTokenKeyRequired: 'Enter your GeToken balance query key',
+      geTokenKeyMatchesModel:
+        'Use the dedicated GeToken balance query key. A model API key cannot be used here.',
       walletAccessToken: 'New API user access token (optional)',
       walletAccessTokenPlaceholder: 'Leave blank to try the API-key wallet endpoint',
       walletAccessTokenHint:
@@ -561,6 +570,7 @@ export default {
         newApi: 'New API',
         zivv: 'Zivv',
         derouter: 'derouter.ai (Account Key)',
+        getoken: 'GeToken',
       },
       errors: {
         UPSTREAM_USAGE_UNAVAILABLE: 'Upstream usage query service is unavailable',

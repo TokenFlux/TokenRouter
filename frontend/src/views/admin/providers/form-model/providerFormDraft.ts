@@ -123,6 +123,7 @@ export function createProviderFormDraft(mode: ProviderFormMode = 'edit') {
     savedBalanceAlert: ref(defaultUpstreamBalanceAlert()), // Hydrated balance alert policy.
     upstreamUsageAdapter: ref<UpstreamUsageAdapter>('sub2api'), // Usage query adapter selection.
     upstreamUsageBaseUrl: ref(''), // Usage management API address.
+    geTokenBalanceQueryKey: ref(''), // Write-only GeToken wallet key.
     // An empty management token leaves the saved credential intact on edit.
     upstreamUsageWalletAccessToken: ref(''), // Management access token input.
     upstreamUsageWalletUserId: ref(''), // Management account user identifier.
@@ -366,6 +367,7 @@ export function resetPlatformScopedDraft(
   draft.balanceAlert.value = defaultUpstreamBalanceAlert()
   draft.upstreamUsageAdapter.value = 'sub2api'
   draft.upstreamUsageBaseUrl.value = ''
+  draft.geTokenBalanceQueryKey.value = ''
   draft.upstreamUsageWalletAccessToken.value = ''
   draft.upstreamUsageWalletUserId.value = ''
 

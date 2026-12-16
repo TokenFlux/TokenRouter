@@ -41,6 +41,7 @@ import {
   type EndpointSlotAddresses,
 } from '@/components/provider/form/providerEndpoints'
 import { readUpstreamBalanceAlert } from '@/utils/upstreamBalanceAlert'
+import { isManualUpstreamUsageAdapter } from '@/utils/upstreamUsage'
 import { readCodexImageToolMode, readCodexImageResponsesModel } from '@/utils/codexImageToolMode'
 import { RESPONSES_WS_POOLED, readResponsesWSConnectionMode } from '@/utils/responsesWsConnection'
 import { normalizeOpenAICompactMode } from '@/utils/openaiLegacyConfiguration'
@@ -176,6 +177,7 @@ export function hydrateProviderFormDraft(
     savedBalanceAlert,
     upstreamUsageAdapter,
     upstreamUsageBaseUrl,
+    geTokenBalanceQueryKey,
     upstreamUsageWalletAccessToken,
     upstreamUsageWalletUserId,
     geminiProviderType,
@@ -478,6 +480,7 @@ export function hydrateProviderFormDraft(
   balanceAlert.value = { ...savedBalanceAlert.value }
   upstreamUsageAdapter.value = 'sub2api'
   upstreamUsageBaseUrl.value = ''
+  geTokenBalanceQueryKey.value = ''
   upstreamUsageWalletAccessToken.value = ''
   upstreamUsageWalletUserId.value = ''
   if (newProvider.type === 'apikey') {
@@ -487,11 +490,7 @@ export function hydrateProviderFormDraft(
         typeof rawUsageConfig.enabled === 'boolean'
           ? rawUsageConfig.enabled
           : newProvider.platform !== 'jev'
-      if (
-        rawUsageConfig.adapter === 'new_api' ||
-        rawUsageConfig.adapter === 'zivv' ||
-        rawUsageConfig.adapter === 'derouter'
-      ) {
+      if (isManualUpstreamUsageAdapter(rawUsageConfig.adapter)) {
         upstreamUsageAdapter.value = rawUsageConfig.adapter
       }
       if (typeof rawUsageConfig.base_url === 'string')

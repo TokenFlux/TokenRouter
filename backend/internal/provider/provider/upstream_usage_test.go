@@ -29,7 +29,7 @@ type usageTrackedBody struct {
 	closed        *atomic.Int64 // shared body-close attempt counter
 }
 
-// TestNativeUsageAdaptersLocalTLS queries nine native adapters through local
+// TestNativeUsageAdaptersLocalTLS queries native adapters through local
 // TLS endpoints with competing authorization overrides. Requests must select
 // fixed paths and real credentials, close every response body, and return
 // normalized secret-free results.
@@ -51,6 +51,7 @@ func TestNativeUsageAdaptersLocalTLS(t *testing.T) {
 		{"minimax coding", &minimax.MinimaxCodingUsageAdapter{}, "/anthropic", []string{"/v1/coding_plan/remains"}, []string{`{"model_remains":[{"model_name":"general","current_interval_remaining_percent":82,"current_weekly_remaining_percent":91}],"base_resp":{"status_code":0}}`}, []string{"Bearer key-secret"}, "limits"},
 		{"deepseek", &deepseek.DeepseekBalanceUsageAdapter{}, "/anthropic", []string{"/user/balance"}, []string{`{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"3.5"},{"currency":"USD","total_balance":"1.25"}]}`}, []string{"Bearer key-secret"}, "balance"},
 		{"sub2api", &usageprovider.Sub2APIUsageAdapter{}, "/v1", []string{"/v1/usage"}, []string{`{"isValid":true,"mode":"unrestricted","unit":"USD","planName":"payg","remaining":12.5,"balance":12.5}`}, []string{"Bearer key-secret"}, "balance"},
+		{"getoken", &usageprovider.GeTokenUsageAdapter{}, "/v1", []string{"/api/user/balance"}, []string{`{"data":{"balance":"5.75","currency":"USD"}}`}, []string{"Bearer balance-secret"}, "balance"},
 		{"derouter", &usageprovider.DerouterUsageAdapter{}, "", []string{"/balance"}, []string{`{"balance":"100.0000","locked_balance":"20.0000","available":"80.0000"}`}, []string{"Bearer key-secret"}, "balance"},
 		{"zivv", &usageprovider.ZivvUsageAdapter{}, "/v1", []string{"/v1/user/balance"}, []string{`{"balance":1,"currency":"USD","is_available":true,"key_limit":0,"key_used":0,"total_used":2}`}, []string{"Bearer key-secret"}, "balance"},
 		{"newapi", &usageprovider.NewAPIUsageAdapter{}, "/v1", []string{"/api/status", "/api/usage/token/", "/user/balance"}, []string{`{"success":true,"data":{"quota_display_type":"USD","quota_per_unit":500000}}`, `{"code":true,"data":{"object":"token_usage","name":"token","total_granted":632500000,"total_used":360000,"total_available":632140000,"unlimited_quota":false,"expires_at":1893456000}}`, `{"balance_infos":[{"currency":"USD","total_balance":"1264.28"}]}`}, []string{"", "Bearer key-secret", "Bearer key-secret"}, "balance"},
@@ -82,6 +83,9 @@ func TestNativeUsageAdaptersLocalTLS(t *testing.T) {
 				}
 				return resp, err
 			}}
+			if tt.name == "getoken" {
+				input.WalletToken = "balance-secret"
+			}
 			result, err := tt.adapter.Query(context.Background(), input)
 			require.NoError(t, err)
 			require.NotNil(t, result)
@@ -92,6 +96,7 @@ func TestNativeUsageAdaptersLocalTLS(t *testing.T) {
 			require.NoError(t, err)
 			require.NotContains(t, string(payload), "key-secret")
 			require.NotContains(t, string(payload), "wrong-secret")
+			require.NotContains(t, string(payload), "balance-secret")
 			if tt.name == "kimi coding" {
 				require.InDelta(t, 75, *result.Limits[0].Used, 1e-9)
 			}

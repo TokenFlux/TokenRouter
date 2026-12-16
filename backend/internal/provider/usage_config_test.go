@@ -61,6 +61,7 @@ func TestEffectiveUpstreamUsageConfigDefaultsAndNormalization(t *testing.T) {
 		{Name: UpstreamUsageAdapterNewAPI, Label: "New API"},
 		{Name: UpstreamUsageAdapterZivv, Label: "Zivv"},
 		{Name: UpstreamUsageAdapterDerouter, Label: "derouter.ai (Account Key)"},
+		{Name: UpstreamUsageAdapterGeToken, Label: "GeToken"},
 	}, UpstreamUsageAdapterOptions())
 }
 

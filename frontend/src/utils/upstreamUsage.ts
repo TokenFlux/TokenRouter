@@ -18,46 +18,56 @@ import type { Provider, UpstreamUsageAdapter } from '@/api/admin/providers.types
  * UpstreamUsageAdapterInfo describes how provider forms present one usage-query
  * adapter. It mirrors the backend adapter catalog's Automatic flag.
  */
-export interface UpstreamUsageAdapterInfo {
-  // automatic marks adapters chosen by platform and mode; forms hide the manual
-  // adapter selector and keep the saved relay preference untouched.
-  automatic: boolean
-  // baseUrl describes the editable management address. Null means the adapter
-  // queries a fixed vendor endpoint and forms show no address input. A missing
-  // placeholder uses the translated "reuse the forwarding address" text.
-  baseUrl: { placeholder?: string; hintKey: string } | null
-}
+export type UpstreamUsageAdapterInfo = {
+  // A null baseUrl hides the address field. An omitted defaultRoot inherits
+  // the forwarding address for relay adapters.
+  baseUrl: { defaultRoot?: string; hintKey: string } | null
+} & ({ automatic: true } | { automatic: false; labelKey: string })
 
-/**
- * RELAY_ADAPTER and FIXED_VENDOR_ADAPTER describe manually selected relay formats
- * that default to the provider forwarding address, and platform-selected vendor
- * adapters with fixed endpoints.
- */
-const RELAY_ADAPTER: UpstreamUsageAdapterInfo = {
-  automatic: false,
-  baseUrl: { hintKey: 'admin.providers.upstreamUsage.baseUrlHint' },
-}
+// RELAY_BASE_URL and FIXED_VENDOR_ADAPTER describe shared endpoint policies.
+const RELAY_BASE_URL = { hintKey: 'admin.providers.upstreamUsage.baseUrlHint' }
 const FIXED_VENDOR_ADAPTER: UpstreamUsageAdapterInfo = { automatic: true, baseUrl: null }
 
 /**
- * UPSTREAM_USAGE_ADAPTERS maps every adapter to its form presentation. Derouter and
- * OpenCode Go query dedicated management roots, which their placeholders show.
+ * UPSTREAM_USAGE_ADAPTERS maps each adapter to its form controls and shows
+ * dedicated management roots as placeholders.
  */
 export const UPSTREAM_USAGE_ADAPTERS: Record<UpstreamUsageAdapter, UpstreamUsageAdapterInfo> = {
-  sub2api: RELAY_ADAPTER,
-  new_api: RELAY_ADAPTER,
-  zivv: RELAY_ADAPTER,
+  sub2api: {
+    automatic: false,
+    labelKey: 'admin.providers.upstreamUsage.adapters.sub2api',
+    baseUrl: RELAY_BASE_URL,
+  },
+  new_api: {
+    automatic: false,
+    labelKey: 'admin.providers.upstreamUsage.adapters.newApi',
+    baseUrl: RELAY_BASE_URL,
+  },
+  zivv: {
+    automatic: false,
+    labelKey: 'admin.providers.upstreamUsage.adapters.zivv',
+    baseUrl: RELAY_BASE_URL,
+  },
   derouter: {
     automatic: false,
+    labelKey: 'admin.providers.upstreamUsage.adapters.derouter',
     baseUrl: {
-      placeholder: 'https://cf-api.derouter.ai',
+      defaultRoot: 'https://cf-api.derouter.ai',
       hintKey: 'admin.providers.upstreamUsage.derouterBaseUrlHint',
+    },
+  },
+  getoken: {
+    automatic: false,
+    labelKey: 'admin.providers.upstreamUsage.adapters.getoken',
+    baseUrl: {
+      defaultRoot: 'https://www.getoken.tech',
+      hintKey: 'admin.providers.upstreamUsage.geTokenBaseUrlHint',
     },
   },
   opencode_go: {
     automatic: true,
     baseUrl: {
-      placeholder: 'https://opencode.ai',
+      defaultRoot: 'https://opencode.ai',
       hintKey: 'admin.providers.upstreamUsage.openCodeBaseUrlHint',
     },
   },
@@ -66,6 +76,16 @@ export const UPSTREAM_USAGE_ADAPTERS: Record<UpstreamUsageAdapter, UpstreamUsage
   zhipu_coding: FIXED_VENDOR_ADAPTER,
   minimax_coding: FIXED_VENDOR_ADAPTER,
   deepseek_balance: FIXED_VENDOR_ADAPTER,
+}
+
+/** MANUAL_USAGE_ADAPTERS keeps the selector, draft hydration and cache identity in sync. */
+export const MANUAL_USAGE_ADAPTERS = Object.entries(UPSTREAM_USAGE_ADAPTERS).flatMap(
+  ([value, info]) => (info.automatic ? [] : [{ value, labelKey: info.labelKey }]),
+)
+
+/** isManualUpstreamUsageAdapter limits relay choices to administrator-selectable formats. */
+export function isManualUpstreamUsageAdapter(value: unknown): value is UpstreamUsageAdapter {
+  return MANUAL_USAGE_ADAPTERS.some((adapter) => adapter.value === value)
 }
 
 /** UpstreamUsageProvider contains the saved fields required to resolve query configuration. */
@@ -111,10 +131,7 @@ export function resolveUpstreamUsageConfig(
   } else {
     // Unrecognized saved relay values use the server's default query format;
     // fixed vendor adapters above ignore those manual preferences entirely.
-    adapter =
-      config?.adapter === 'new_api' || config?.adapter === 'zivv' || config?.adapter === 'derouter'
-        ? config.adapter
-        : 'sub2api'
+    adapter = isManualUpstreamUsageAdapter(config?.adapter) ? config.adapter : 'sub2api'
   }
   const supported = adapter !== null
   return {

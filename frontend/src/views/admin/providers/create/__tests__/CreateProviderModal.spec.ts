@@ -441,6 +441,36 @@ describe('CreateProviderModal OpenAI provider options', () => {
     wrapper.unmount()
   })
 
+  // GeToken requires a separate wallet key and stores it only in credentials.
+  it('rejects missing and reused GeToken keys before submitting a dedicated key', async () => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    await selectButtonByText(wrapper, 'API Key')
+    await wrapper.get('form#create-provider-form input[type="text"]').setValue('GeToken')
+    await wrapper.get('#create-provider-api-key').setValue('model-key')
+    await wrapper.get('[data-testid="upstream-usage-adapter"]').setValue('getoken')
+    const key = wrapper.get('[data-testid="upstream-usage-getoken-key"]')
+    const form = wrapper.get('form#create-provider-form')
+    for (const invalid of ['  ', ' model-key ']) {
+      await key.setValue(invalid)
+      await form.trigger('submit.prevent')
+      await flushPromises()
+      expect(createProviderMock).not.toHaveBeenCalled()
+    }
+    await key.setValue(' balance-key ')
+    await form.trigger('submit.prevent')
+    await flushPromises()
+    expect(createProviderMock).toHaveBeenCalledTimes(1)
+    const payload = createProviderMock.mock.calls[0][0]
+    expect(payload.credentials).toMatchObject({
+      api_key: 'model-key',
+      getoken_balance_query_key: 'balance-key',
+    })
+    expect(payload.extra.upstream_usage_query).toEqual({ enabled: true, adapter: 'getoken' })
+    expect(JSON.stringify(payload.extra)).not.toContain('balance-key')
+    wrapper.unmount()
+  })
+
   // A New API wallet query receives optional user credentials. The access
   // token and user identity must stay inside Credentials while Extra carries
   // the usage-query configuration.

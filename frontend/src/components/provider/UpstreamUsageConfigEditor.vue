@@ -25,13 +25,32 @@
             type="text"
             class="input"
             :placeholder="
-              baseUrlInfo.placeholder ?? t('admin.providers.upstreamUsage.baseUrlPlaceholder')
+              baseUrlInfo.defaultRoot ?? t('admin.providers.upstreamUsage.baseUrlPlaceholder')
             "
             data-testid="upstream-usage-base-url"
           />
           <p class="input-hint">{{ t(baseUrlInfo.hintKey) }}</p>
         </div>
-        <template v-if="adapter === 'new_api'">
+        <div v-if="adapter === 'getoken'" data-provider-field="getoken-balance-query-key">
+          <label :for="`${uid}-getoken-key`" class="input-label">{{
+            t('admin.providers.upstreamUsage.geTokenBalanceQueryKey')
+          }}</label>
+          <input
+            :id="`${uid}-getoken-key`"
+            v-model="geTokenBalanceQueryKey"
+            type="password"
+            class="input font-mono"
+            autocomplete="new-password"
+            :placeholder="
+              hasGeTokenBalanceQueryKey
+                ? t('admin.providers.upstreamUsage.geTokenKeySaved')
+                : t('admin.providers.upstreamUsage.geTokenKeyPlaceholder')
+            "
+            data-testid="upstream-usage-getoken-key"
+          />
+          <p class="input-hint">{{ t('admin.providers.upstreamUsage.geTokenKeyHint') }}</p>
+        </div>
+        <template v-else-if="adapter === 'new_api'">
           <div>
             <label class="input-label">{{
               t('admin.providers.upstreamUsage.walletAccessToken')
@@ -74,13 +93,17 @@ import { computed, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Select, { type SelectOption } from '@/components/common/Select.vue'
 import type { UpstreamUsageAdapter } from '@/api/admin/providers.types'
-import { UPSTREAM_USAGE_ADAPTERS } from '@/utils/upstreamUsage'
+import {
+  isManualUpstreamUsageAdapter,
+  MANUAL_USAGE_ADAPTERS,
+  UPSTREAM_USAGE_ADAPTERS,
+} from '@/utils/upstreamUsage'
 
 // UpstreamUsageConfigEditor.vue edits a provider usage-query adapter, management address,
-// and optional wallet credentials. Each input emits its own value to the parent form. The
+// and wallet credentials. Each input emits its own value to the parent form. The
 // parent passes the resolved adapter, and UPSTREAM_USAGE_ADAPTERS decides whether the
-// manual selector and the management address appear. New API exposes wallet
-// authentication independently from inference credentials.
+// manual selector and the management address appear. GeToken and New API keep
+// independent wallet credentials.
 
 // props exposes caller-owned inputs used by the template and derived state in this
 // component.
@@ -94,6 +117,7 @@ const props = withDefaults(
     // the manual relay choice.
     adapter: UpstreamUsageAdapter
     baseUrl: string // Independent management query address.
+    hasGeTokenBalanceQueryKey?: boolean // Stored key presence without its value.
     // New API replacement token; EditProviderModal keeps the server-stored secret when
     // this draft is empty.
     walletAccessToken?: string
@@ -103,10 +127,14 @@ const props = withDefaults(
     enabled: true,
     adapter: 'sub2api',
     baseUrl: '',
+    hasGeTokenBalanceQueryKey: false,
     walletAccessToken: '',
     walletUserId: '',
   },
 )
+
+// geTokenBalanceQueryKey holds only the administrator's replacement key.
+const geTokenBalanceQueryKey = defineModel<string>('geTokenBalanceQueryKey', { default: '' })
 
 // emit publishes typed draft changes and actions to the parent that owns this component.
 const emit = defineEmits<{
@@ -126,12 +154,9 @@ const uid = useId()
 
 // adapterOptions lists manually selectable usage formats with localized names while their
 // wire values remain stable for parent payload construction.
-const adapterOptions = computed<SelectOption[]>(() => [
-  { value: 'sub2api', label: t('admin.providers.upstreamUsage.adapters.sub2api') },
-  { value: 'new_api', label: t('admin.providers.upstreamUsage.adapters.newApi') },
-  { value: 'zivv', label: t('admin.providers.upstreamUsage.adapters.zivv') },
-  { value: 'derouter', label: t('admin.providers.upstreamUsage.adapters.derouter') },
-])
+const adapterOptions = computed<SelectOption[]>(() =>
+  MANUAL_USAGE_ADAPTERS.map(({ value, labelKey }) => ({ value, label: t(labelKey) })),
+)
 
 // adapterInfo and baseUrlInfo describe the controls the resolved adapter needs: the
 // manual selector for relay formats and the management address with its default.
@@ -150,8 +175,15 @@ const enabledModel = computed({
 const adapterModel = computed({
   get: () => props.adapter,
   set: (value: string | number | boolean | null) => {
-    if (value === 'sub2api' || value === 'new_api' || value === 'zivv' || value === 'derouter')
-      emit('update:adapter', value)
+    if (!isManualUpstreamUsageAdapter(value)) return
+    // A management override for another service must not receive this adapter's credential.
+    if (
+      props.baseUrl &&
+      baseUrlInfo.value?.defaultRoot !== UPSTREAM_USAGE_ADAPTERS[value].baseUrl?.defaultRoot
+    ) {
+      emit('update:baseUrl', '')
+    }
+    emit('update:adapter', value)
   },
 })
 

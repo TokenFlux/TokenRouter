@@ -110,6 +110,7 @@ func TestRedactCredentials_AllKnownSensitiveKeys(t *testing.T) {
 		"access_token", "refresh_token", "id_token",
 		"pat", "security_oauth_token", "machine_token",
 		"api_key", "session_key", "cookie", "new_api_user_access_token",
+		"getoken_balance_query_key",
 		"aws_secret_access_key", "aws_session_token",
 		"service_account_json", "service_account", "private_key",
 		"agent_private_key",

@@ -76,6 +76,7 @@ func TestMergePreservingSensitiveCreds_PreservesSensitiveWhenIncomingMissing(t *
 		"access_token":              "at-old",
 		"api_key":                   "sk-old",
 		"new_api_user_access_token": "wallet-old",
+		"getoken_balance_query_key": "balance-old",
 		"base_url":                  "https://old.example.com",
 	}
 	incoming := map[string]any{
@@ -89,6 +90,7 @@ func TestMergePreservingSensitiveCreds_PreservesSensitiveWhenIncomingMissing(t *
 	require.Equal(t, "at-old", out["access_token"])
 	require.Equal(t, "sk-old", out["api_key"])
 	require.Equal(t, "wallet-old", out["new_api_user_access_token"])
+	require.Equal(t, "balance-old", out["getoken_balance_query_key"])
 	require.Equal(t, "https://new.example.com", out["base_url"], "非敏感键由 incoming 决定")
 	require.Equal(t, map[string]any{"foo": "bar"}, out["model_mapping"])
 }

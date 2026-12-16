@@ -189,11 +189,9 @@ export interface Provider {
   notes?: string | null // Administrator record notes.
   platform: ProviderPlatform // Upstream service platform.
   type: ProviderType // Record kind discriminator.
-  // Response credentials are redacted: access_token / refresh_token / id_token / api_key
-  // / session_key / cookie / aws_secret_access_key / aws_session_token /
-  // service_account_json / service_account / private_key / new_api_user_access_token are
-  // omitted from the response; credentials_status.has_<key> reports whether each secret
-  // exists in the stored provider credentials instead.
+  // Responses omit sensitive credentials, including model keys, wallet tokens and
+  // getoken_balance_query_key. Each credentials_status.has_<key> flag indicates
+  // whether a secret is configured.
   credentials?: Record<string, unknown> // Upstream authentication fields.
   credentials_status?: Record<string, boolean> // Stored secret presence flags.
   ollama_cloud_usage?: OllamaCloudUsageState // Ollama usage refresh state.
@@ -562,6 +560,7 @@ export type UpstreamUsageAdapter =
   | 'new_api'
   | 'zivv'
   | 'derouter'
+  | 'getoken'
   | 'kimi_balance'
   | 'kimi_coding'
   | 'zhipu_coding'

@@ -20,11 +20,11 @@
 
 | 提供商类型 | 缺省 `upstream_usage_query` 时 | 适配器与根地址规则 |
 | --- | --- | --- |
-| 普通 API Key 提供商 | `enabled=true`，`adapter=sub2api` | 可选 `sub2api`、`new_api`、`zivv`、`derouter`，可设 `enabled=false` 关闭 |
+| 普通 API Key 提供商 | `enabled=true`，`adapter=sub2api` | 可选 `sub2api`、`new_api`、`zivv`、`derouter`、`getoken`，可设 `enabled=false` 关闭 |
 | Jev | 默认关闭 | 管理员可配置兼容中继的查询适配器 |
 | Kimi、Zhipu、DeepSeek、MiniMax、OpenCode | 按平台和 `provider_mode` 确定 | 忽略 `adapter` 字段，使用固定内置适配器；当前模式无查询协议时有效 `enabled` 固定为 `false` |
 
-- 查询根地址（`base_url`）：只能覆盖查询根地址，不能带用户信息、查询串或片段；后端照常校验 HTTPS、allowlist、私网地址和 URL 格式。留空时，`derouter` 用 `https://cf-api.derouter.ai`，`opencode_go` 用 `https://opencode.ai`，其他适配器复用转发地址。
+- 查询根地址（`base_url`）不能带用户信息、查询串或片段。后端校验 HTTPS、allowlist、私网地址和 URL 格式。留空时，`derouter`、`getoken` 和 `opencode_go` 使用各自的管理根地址，其他适配器复用转发地址。
 - 凭据隔离：API Key 始终从 `credentials` 读取，不出现在 `extra`、接口响应、审计请求体、浏览器缓存和日志中。用户无法配置任意路径、方法、Header 模板或脚本。
 - New API 钱包凭据：需要用户级认证时，可在 `credentials` 保存 `new_api_user_access_token` 和可选 `new_api_user_id`。该令牌仅用于查询钱包，不参与转发也不回显，响应只返回 `credentials_status.has_new_api_user_access_token`。
 
@@ -73,6 +73,14 @@
 
 - 金额校验：响应中的 `balance`、`locked_balance` 和 `available` 接受十进制字符串或 JSON 数字，三者须全部存在且为有限数值；`locked_balance` 非负，`available` 须在金额比较容差内等于 `balance - locked_balance`（缺失、null 或不一致导致查询失败）。
 - 归一化输出：结果为 `mode=balance`、`unit=USD`，`balance.remaining` 取 `available`（零余额和负余额按实返回），省略 `used` 和 `total`（锁定金额不代表历史消费）。协议来源：[derouter.ai 管理 API](https://derouter.ai/docs/api)。
+
+<a id="getoken_balance"></a>
+### GeToken
+
+在 GeToken「个人资料」生成只读余额查询密钥，保存至 `credentials.getoken_balance_query_key`。管理端仅返回 `credentials_status.has_getoken_balance_query_key`，编辑时留空保留已存密钥。更改 GeToken 登录凭据后需重新生成并更新密钥。
+
+- 请求使用 `GET /api/user/balance` 和 `Authorization: Bearer <余额查询密钥>`，默认根地址为 `https://www.getoken.tech`。缺少专用密钥或与模型 API Key 相同时不发请求，也不尝试其他凭据。HTTP 401 或 403 返回 `UPSTREAM_USAGE_WALLET_AUTH_FAILED`。
+- 响应须包含 `data.currency="USD"` 和有限的 `data.balance`（十进制字符串或数字）。按原值写入 `balance.remaining`，保留零和负数，省略 `used` 与 `total`。手动查询和低余额提醒使用同一结果。
 
 ### OpenCode Go
 
@@ -126,6 +134,7 @@ New API 的 `balance` 为钱包余额，`limits` 和 `subscription` 为当前 Ke
 
 - 展示隔离：上游余额/周期用量与本地今日统计、本地配额分区展示；上游查询失败、关闭或不支持时，本地统计和配额照常显示。
 - 统一资格判断：单查、批查与状态展示共用同一资格解析：支持非 Bedrock `apikey`（Zhipu/MiniMax `payg` 无端点除外），`extra.upstream_usage_query.enabled=false` 时关闭，缺省时 Jev 默认关闭、其余默认启用；关闭或不支持项在批量查询中自动跳过。
+- 地址隔离：在管理表单切换适配器时，若新旧适配器的默认管理根地址不同，清空查询地址覆盖，避免把凭据发送到先前服务。
 - 手动触发与缓存：列表加载、滚动和自动刷新均不请求上游，仅手动触发。成功结果按管理员、提供商 ID、`updated_at`、代理、Base URL、模式、适配器与规范化配置在 `sessionStorage` 缓存 5 分钟（不含凭据）；失败不缓存，配置变更即失效。
 - 防乱序与监控快照：请求完成时复核当前页面提供商及管理员身份，迟到结果不能覆盖已改配置。提供商带有有效 `extra.cn_usage_monitor_snapshot` 时，列表直接展示最近监控结果，不发起请求。
 

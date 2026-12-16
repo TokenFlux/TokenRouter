@@ -226,32 +226,33 @@ describe('admin ProvidersView upstream usage', () => {
     getAllGroups.mockResolvedValue([])
   })
 
-  // A derouter observation is cached under its selected adapter and restored
-  // on remount. Reopening the provider list reuses that result without sending
-  // another management query.
-  it('restores cached derouter account balances under the correct adapter identity', async () => {
-    const item = provider(1)
-    item.extra = { upstream_usage_query: { enabled: true, adapter: 'derouter' } }
-    listProviders.mockResolvedValue({ items: [item], total: 1, page: 1, page_size: 20, pages: 1 })
-    queryUpstreamUsage.mockResolvedValue({
-      ...result(1),
-      adapter: 'derouter',
-      provider: 'derouter',
-      balance: { remaining: 80 },
-    })
-    const first = mountView()
-    await flushPromises()
-    await first.get('[data-test="query-upstream"]').trigger('click')
-    await flushPromises()
-    expect(first.get('[data-test="upstream-remaining"]').text()).toBe('80')
-    expect(sessionStorage.key(0)).toContain('derouter')
-    first.unmount()
-    const second = mountView()
-    await flushPromises()
-    expect(second.get('[data-test="upstream-remaining"]').text()).toBe('80')
-    expect(queryUpstreamUsage).toHaveBeenCalledTimes(1)
-    second.unmount()
-  })
+  // Reopening the provider list restores a balance only under its selected adapter.
+  it.each(['derouter', 'getoken'])(
+    'restores cached %s balances under the correct adapter identity',
+    async (adapter) => {
+      const item = provider(1)
+      item.extra = { upstream_usage_query: { enabled: true, adapter } }
+      listProviders.mockResolvedValue({ items: [item], total: 1, page: 1, page_size: 20, pages: 1 })
+      queryUpstreamUsage.mockResolvedValue({
+        ...result(1),
+        adapter,
+        provider: adapter,
+        balance: { remaining: 80 },
+      })
+      const first = mountView()
+      await flushPromises()
+      await first.get('[data-test="query-upstream"]').trigger('click')
+      await flushPromises()
+      expect(first.get('[data-test="upstream-remaining"]').text()).toBe('80')
+      expect(sessionStorage.key(0)).toContain(adapter)
+      first.unmount()
+      const second = mountView()
+      await flushPromises()
+      expect(second.get('[data-test="upstream-remaining"]').text()).toBe('80')
+      expect(queryUpstreamUsage).toHaveBeenCalledTimes(1)
+      second.unmount()
+    },
+  )
 
   // An API Key row is mounted, queried, and reopened within the cache
   // lifetime. Reopening reuses the balance, an explicit query bypasses it, and

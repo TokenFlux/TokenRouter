@@ -469,6 +469,41 @@ describe('EditProviderModal', () => {
     wrapper.unmount()
   })
 
+  // A blank GeToken draft preserves a redacted key. Replacements are scoped to
+  // the selected adapter and must not appear in Extra or the next edit session.
+  it('preserves and replaces a GeToken balance key without exposing it', async () => {
+    const provider = buildProvider()
+    delete provider.credentials.api_key
+    provider.credentials_status = { has_api_key: true, has_getoken_balance_query_key: true }
+    provider.extra = { upstream_usage_query: { enabled: true, adapter: 'getoken' } }
+    updateProviderMock.mockResolvedValue(provider)
+    const wrapper = mountModal(provider)
+    await flushPromises()
+    await wrapper.get('[data-settings-tab-button="quota"]').trigger('click')
+    const field = '[data-testid="upstream-usage-getoken-key"]'
+    const key = wrapper.get(field)
+    expect((key.element as HTMLInputElement).value).toBe('')
+    expect(key.attributes('placeholder')).toBe('admin.providers.upstreamUsage.geTokenKeySaved')
+    await wrapper.get('form#edit-provider-form').trigger('submit.prevent')
+    await flushPromises()
+    const unchanged = updateProviderMock.mock.calls[0][1]
+    expect(unchanged.credentials).not.toHaveProperty('getoken_balance_query_key')
+    expect(unchanged.extra.upstream_usage_query).toEqual(provider.extra.upstream_usage_query)
+    await key.setValue(' replacement-key ')
+    await wrapper.get('form#edit-provider-form').trigger('submit.prevent')
+    await flushPromises()
+    const patch = updateProviderMock.mock.calls[1][1]
+    expect(patch.credentials.getoken_balance_query_key).toBe('replacement-key')
+    expect(patch.credentials).not.toHaveProperty('api_key')
+    expect(JSON.stringify(patch.extra)).not.toContain('replacement-key')
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ provider: { ...provider, id: 2 }, show: true })
+    await flushPromises()
+    await wrapper.get('[data-settings-tab-button="quota"]').trigger('click')
+    expect((wrapper.get(field).element as HTMLInputElement).value).toBe('')
+    wrapper.unmount()
+  })
+
   // Derouter usage queries have their own management endpoint. Saving the mounted Anthropic
   // editor retains forwarding credentials separately and sends query settings under the
   // usage configuration.

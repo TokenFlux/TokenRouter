@@ -275,3 +275,21 @@ func TestProviderMonthlyQuotaResponse(t *testing.T) {
 		}
 	}
 }
+
+// TestProviderFromRecordShallowGeToken exposes only the wallet key's presence.
+func TestProviderFromRecordShallowGeToken(t *testing.T) {
+	src := &provider.Record{
+		Now: time.Now, LoadLocation: time.LoadLocation,
+		ID: 22, Type: capability.ProviderTypeAPIKey, Platform: capability.PlatformOpenAI,
+		Credentials: map[string]any{"api_key": "model-secret", provider.GeTokenBalanceQueryCredentialKey: "balance-secret"},
+		Extra: map[string]any{provider.UpstreamUsageQueryExtraKey: map[string]any{
+			"enabled": true, "adapter": "getoken", "getoken_balance_query_key": "legacy-secret",
+		}},
+	}
+	got := ProviderFromRecordShallow(src)
+	require.Equal(t, map[string]any{"enabled": true, "adapter": "getoken"}, got.Extra[provider.UpstreamUsageQueryExtraKey])
+	require.True(t, got.CredentialsStatus["has_getoken_balance_query_key"])
+	raw, err := json.Marshal(got)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "-secret")
+}

@@ -86,7 +86,7 @@ func BalanceAlertSupported(p *Record) bool {
 	}
 	switch c.Adapter {
 	case UpstreamUsageAdapterSub2API, UpstreamUsageAdapterNewAPI, UpstreamUsageAdapterZivv,
-		UpstreamUsageAdapterDerouter, UpstreamUsageAdapterKimiBalance, UpstreamUsageAdapterDeepseekBalance:
+		UpstreamUsageAdapterDerouter, UpstreamUsageAdapterGeToken, UpstreamUsageAdapterKimiBalance, UpstreamUsageAdapterDeepseekBalance:
 		return true
 	default:
 		return false

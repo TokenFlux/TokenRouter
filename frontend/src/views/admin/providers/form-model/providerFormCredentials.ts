@@ -1,4 +1,9 @@
-import type { Provider, ProviderPlatform, UpdateProviderRequest } from '@/api/admin/providers.types'
+import type {
+  Provider,
+  ProviderPlatform,
+  UpdateProviderRequest,
+  UpstreamUsageAdapter,
+} from '@/api/admin/providers.types'
 import type { ProtocolID } from '@/api/protocols.types'
 import type { TempUnschedRuleForm } from '@/components/provider/TempUnschedRulesEditor.vue'
 import {
@@ -62,6 +67,33 @@ export function buildProviderBasePatch(draft: ProviderFormDraft): ProviderEditPa
     group_ids: form.group_ids,
     expires_at: form.expires_at ?? 0,
     auto_pause_on_expired: draft.autoPauseOnExpired.value,
+  }
+}
+
+// applyUpstreamUsageCredentials writes only the active adapter's wallet inputs.
+// An omitted secret preserves the saved value on edit. The New API user ID is
+// nonsecret, so an empty draft removes it from the replacement credentials.
+export function applyUpstreamUsageCredentials(
+  draft: ProviderFormDraft,
+  adapter: UpstreamUsageAdapter | null,
+  credentials: Record<string, unknown>,
+  hasGeTokenKey = false,
+) {
+  if (adapter === 'getoken' && draft.upstreamUsageEnabled.value) {
+    const key = draft.geTokenBalanceQueryKey.value.trim()
+    if (!key && !hasGeTokenKey) {
+      return 'admin.providers.upstreamUsage.geTokenKeyRequired'
+    }
+    if (key && key === credentials.api_key) {
+      return 'admin.providers.upstreamUsage.geTokenKeyMatchesModel'
+    }
+    if (key) credentials.getoken_balance_query_key = key
+  } else if (adapter === 'new_api') {
+    const token = draft.upstreamUsageWalletAccessToken.value.trim()
+    const userId = draft.upstreamUsageWalletUserId.value.trim()
+    if (token) credentials.new_api_user_access_token = token
+    if (userId) credentials.new_api_user_id = userId
+    else delete credentials.new_api_user_id
   }
 }
 
