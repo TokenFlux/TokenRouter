@@ -55,6 +55,8 @@ JSON 值最多 64 KiB，key 最多 256 字节并满足字符约束。每插件�
 
 `HostRequestError` 保留 status 与稳定 code。插件返回的 401 不触发宿主登录刷新或登出；原生宿主鉴权失败仍使用正常会话恢复。组件卸载或账号变更后，旧 HostApi 不再接受新请求。
 
-控件包括 TrButton、TrCard、TrInput、TrTextarea、TrSelect、TrToggle、TrDialog、TrTable、TrPagination、TrEmpty、TrSkeleton、TrIcon、TrBadge、TrCaptcha、TrAmount。使用公开 props 和宿主主题变量；品牌色使用 `--tr-color-primary`。TrCaptcha 输出不透明票据，服务端仍需调用 Captcha.Verify；在宿主确认关闭验证码时票据可以为空。
+控件包括 TrButton、TrCard、TrInput、TrTextarea、TrSelect、TrToggle、TrDialog、TrTable、TrPagination、TrEmpty、TrSkeleton、TrIcon、TrBadge、TrCaptcha、TrAmount。TrCaptcha 输出不透明票据，服务端仍需调用 Captcha.Verify。宿主确认关闭验证码时票据可以为空。
+
+使用公开 props 和宿主主题变量。主按钮填充色用 `--tr-color-brand`，链接和选中标记用 Web SDK 0.3.0 提供的 `--tr-color-accent`，兼容旧宿主时按[主题色约定](../../architecture/plugin_system.md#frontend_host)回退。TrAmount 默认显示两位小数，展示更高精度的奖励时可像模板一样保留原始十进制字符串并标明余额单位。
 
 `useMessages` 按完整语言标签、基础语言、英文依次回退。文本插值不解释 HTML；需要 Markdown 时由作者明确清洗内容，不把用户或索引提供的 HTML 直接注入页面。

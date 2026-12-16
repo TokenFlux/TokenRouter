@@ -6,7 +6,7 @@
 
 更新 plugin.json 的 version 和 CHANGELOG，确认最低宿主版本与实际使用能力一致。运行 `make test pack`，验证五个平台产物：Linux amd64/arm64、macOS amd64/arm64、Windows amd64。Windows 包包含 `bin/plugin.exe`，manifest 仍声明 `bin/plugin`。
 
-创建 `v<version>` 标签触发模板 release.yml。它检查 manifest 与标签一致，构建共享前端与五个平台二进制，再上传 plugin.json、checksums.txt 和全部归档。不要在发布后替换同版本资产；索引保留第一次接受的归档摘要。
+分支推送和 PR 触发模板的 `ci.yml`，运行测试并校验五个平台的归档。推送 `v<version>` 标签触发 `release.yml`，额外检查标签与 manifest 版本一致，只发布 `release/<version>/` 目录中的 `plugin.json`、`checksums.txt` 和归档。不要在发布后替换同版本资产。索引保留第一次接受的归档摘要。
 
 Go SDK 使用 `plugin-sdk/go/v<version>` 模块标签。Web SDK 独立发布到 `@tokenflux/tokenrouter-plugin-sdk`，新发布版本使用 `plugin-sdk/web/v<version>` 标签记录来源；已有 0.1.0 使用 npm 的 gitHead 追溯。依赖锁文件和 SDK 版本应随插件源码提交。
 
