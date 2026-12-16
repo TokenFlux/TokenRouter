@@ -141,6 +141,11 @@ import (
 // joining the separately registered background callbacks.
 
 const (
+	// These identities are shared by HTTP admission and persistent lab fixtures.
+	labGroupID = int64(42)
+	labUserID  = int64(7)
+	labKeyID   = int64(8)
+
 	// labCellPass, labCellFail, and labCellSkip classify T5 gateway route and T6
 	// client laboratory scenario cell evaluations across protocol lab suites.
 	labCellPass = "pass" // scenario cell satisfied all protocol and accounting laws
@@ -899,6 +904,7 @@ type labProvider struct {
 // labOptions configures providers, group protocol routing, and timeouts for
 // newProtocolLabRouter.
 type labOptions struct {
+	Recording           *gatewaytestkit.Recording                             // optional persistent stores and calculator for settlement tests
 	Images              config.GatewayImagesConfig                            // optional image admission and stream budgets
 	Providers           []labProvider                                         // ordered provider candidates bound to the lab group
 	AllowedProtocols    []protocolcore.ProtocolID                             // optional group allowed_protocols override
@@ -5380,7 +5386,7 @@ func (r *protocolLabRouter) cloneGroup(id int64) *routing.Group {
 // OpenAITextHandler, Antigravity, and Qoder) plus an in-memory
 // session.GatewayCache are wired so client protocols and real CLI subprocesses
 // exercise authentic routing, SSE framing, keepalive, failover, and usage
-// recording without PostgreSQL or Redis.
+// recording with in-memory defaults or caller-supplied settlement stores.
 //
 // Zero-valued labOptions fields default to all four text protocols, a 10s
 // keepalive interval, 5s stall and header timeouts, max(len(Providers), 1)
@@ -5391,9 +5397,9 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	tb.Helper()
 
 	const (
-		groupID = int64(42)
-		userID  = int64(7)
-		keyID   = int64(8)
+		groupID = labGroupID
+		userID  = labUserID
+		keyID   = labKeyID
 	)
 
 	allowed := opts.AllowedProtocols
@@ -5544,7 +5550,14 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		Now:          time.Now,
 		LoadLocation: pricing.LoadPricingLocation,
 	})
-	calculator := billingtestkit.Calculator(nil, buildProtocolLabPriceMap(opts))
+	var recording gatewaytestkit.Recording
+	if opts.Recording != nil {
+		recording = *opts.Recording
+	} else {
+		recording = *gatewaytestkit.NewRecording(usageStore, settlementStore, nil, false)
+		recording.Dependencies.Calculator = billingtestkit.Calculator(nil, buildProtocolLabPriceMap(opts))
+	}
+	calculator := recording.Dependencies.Calculator
 	prices := billingtestkit.PriceResolver(pricingConfigs, calculator)
 	planner := gatewayprovider.NewRoutePlanner(pricingConfigs)
 	stateStore := session.NewOpenAIWSStateStore(cache, gatewayprovider.LogOpenAIWSModeInfo)
@@ -5649,9 +5662,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	}
 	source.Auxiliary = provideOpenAIAuxiliary(text, nil, activity)
 
-	recording := gatewaytestkit.NewRecording(usageStore, settlementStore, nil, false)
 	recording.Options.DefaultMultiplier = 1
-	recording.Dependencies.Calculator = calculator
 	recording.Dependencies.Prices = prices
 	recording.GroupPolicies = pricingConfigs
 	recorders := GatewayCompletionRecorders{

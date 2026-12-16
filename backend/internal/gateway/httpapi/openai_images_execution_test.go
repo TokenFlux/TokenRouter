@@ -182,10 +182,14 @@ func TestForwardImagesHeartbeatBeforeResponseHeaders(t *testing.T) {
 func TestForwardImagesJSONBodyKeepalive(t *testing.T) {
 	for _, kind := range []string{capability.ProviderTypeAPIKey, capability.ProviderTypeOAuth} {
 		for _, interval := range []int{0, 1} {
-			for _, outcome := range []string{"success", "error", "http_error", "read_error", "too_large", "canceled"} {
+			for _, outcome := range []string{"success", "short", "error", "http_error", "read_error", "too_large", "canceled"} {
 				t.Run(fmt.Sprintf("%s/interval_%d/%s", kind, interval, outcome), func(t *testing.T) {
 					synctest.Test(t, func(t *testing.T) {
-						body := []byte(`{"model":"gpt-image-2","prompt":"edit jewelry","stream":true,"n":3,"images":[{"image_url":"https://example.invalid/reference.png"}]}`)
+						requested := 2
+						if outcome == "short" {
+							requested = 3
+						}
+						body := []byte(fmt.Sprintf(`{"model":"gpt-image-2","prompt":"edit jewelry","stream":true,"n":%d,"images":[{"image_url":"https://example.invalid/reference.png"}]}`, requested))
 						rec := httptest.NewRecorder()
 						c, _ := gin.CreateTestContext(rec)
 						ctx, cancel := context.WithCancel(t.Context())
@@ -301,7 +305,14 @@ func TestForwardImagesJSONBodyKeepalive(t *testing.T) {
 							require.Equal(t, 1, strings.Count(rec.Body.String(), `"usage":`))
 						} else {
 							require.Error(t, forwardErr)
-							require.Nil(t, result)
+							if outcome == "short" {
+								require.NotNil(t, result)
+								require.Equal(t, 2, result.ImageCount)
+								require.Equal(t, 4, result.Usage.OutputTokens)
+							} else {
+								require.Nil(t, result)
+							}
+							require.NotContains(t, rec.Body.String(), "[DONE]")
 							require.NotContains(t, rec.Body.String(), ".completed")
 							if interval > 0 {
 								require.Equal(t, 1, strings.Count(rec.Body.String(), "event: error\n"))

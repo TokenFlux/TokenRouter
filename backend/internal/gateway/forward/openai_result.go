@@ -96,6 +96,7 @@ type OpenAIResult struct {
 	ImageCount      int    // producer image quantity
 	ImageFrameCount int    // encoded output frame billing units
 	ImageSize       string // image billing size hint
+	FixedImageTier  string // optional resolution priced independently of measured pixels
 	ImageInputSize  string // input image size hint
 	ImageOutputSize string // output image size hint
 	// ImageOutputSizes and ImageSizeBreakdown retain output resolution details

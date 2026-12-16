@@ -34,8 +34,13 @@ const (
 	InvalidImageOutputCode   = "INVALID_IMAGE_OUTPUT"
 )
 
+// ErrIncompleteImageCount means the exchange finished with fewer completed
+// images than requested. Any completed files remain chargeable.
+var ErrIncompleteImageCount = errors.New("upstream returned fewer images than requested")
+
 // ImageFailure separates local protocol and size failures from transport errors.
 type ImageFailure struct {
+	cause   error  // optional codec classification for transport policy
 	Code    string // stable result error
 	Stage   string // failing operation
 	Message string // safe client-facing explanation
@@ -88,7 +93,9 @@ func (r *ImageResponse) InspectImages(body []byte) (*images.Document, []byte, er
 	}
 	doc, envelope, err := images.DecodeDocument(body)
 	if err != nil {
-		return nil, nil, InvalidImageResponse(err.Error())
+		failure := InvalidImageResponse(err.Error())
+		failure.cause = err
+		return nil, nil, failure
 	}
 	if envelope != nil {
 		return nil, envelope, nil
@@ -100,6 +107,17 @@ func (r *ImageResponse) InspectImages(body []byte) (*images.Document, []byte, er
 	}
 	r.HasUsage = doc.HasUsage
 	return doc, nil, nil
+}
+
+// RequireImageCount checks the delivery contract before reporting success.
+// Zero expected means one. Callers retain observed units on failure.
+func RequireImageCount(expected, completed int) error {
+	if completed >= max(1, expected) {
+		return nil
+	}
+	failure := InvalidImageResponse(ErrIncompleteImageCount.Error())
+	failure.cause = ErrIncompleteImageCount
+	return failure
 }
 
 // Decode decodes directly into one bounded file allocation. Encoded length
@@ -231,6 +249,9 @@ func SniffImageMIME(data []byte) string {
 
 // Error exposes only the static diagnostic.
 func (e *ImageFailure) Error() string { return e.Message }
+
+// Unwrap preserves the codec diagnosis without exposing response bytes.
+func (e *ImageFailure) Unwrap() error { return e.cause }
 
 // InvalidImageResponse identifies malformed successful responses.
 func InvalidImageResponse(message string) *ImageFailure {

@@ -74,7 +74,7 @@ TokenRouter 创作台（Creative Studio）提供面向个人用户的图片生�
 | `prompt` | 文本 | 必填，去空白后非空，不超过 `/creative/capabilities.max_prompt_chars` 个 Unicode 码点 |
 | `source_images` | 文件（可多个） | 源图；兼容 `source_images`、`source_images[]`、`source_images[i]` |
 | `mask` | 文件（单个） | 局部重绘蒙版，仅 `inpaint` 允许携带 |
-| `image_size` | 文本 | 可选；`resolution_and_aspect` 传档位（如 `512`/`1K`/`2K`/`4K`/`8K`），`pixel_presets` 与 `custom_dimensions` 传 `auto` 或 `WIDTHxHEIGHT` |
+| `image_size` | 文本 | 可选；`resolution_and_aspect` 传档位（如 `512`/`1K`/`1.5K`/`2K`/`4K`/`8K`），`pixel_presets` 与 `custom_dimensions` 传 `auto` 或 `WIDTHxHEIGHT` |
 | `width` / `height` | 整数 | 可选，成对传入；仅 `custom_dimensions` 允许自定义像素宽高，须满足 `custom_size` 的步进、边长、总像素面积与长宽比边界，规范化为 `WIDTHxHEIGHT` |
 | `aspect_ratio` | 文本 | 可选；目录 `aspect_ratios` 非空时校验（缺省优先 `auto`，否则取首项），为空时省略 |
 | `quality` | 文本 | 可选；目录 `qualities` 非空时校验（如 `auto`/`low`/`medium`/`high` 或 `standard`/`hd`） |
@@ -187,11 +187,11 @@ worker 执行与准入顺序：
 
 | 计费模式 | 预占基础费用（`Reserve`） | 实际结算基础费用（`Capture`） | 高峰倍率与 GIF 口径 |
 | --- | --- | --- | --- |
-| `image` | 按尺寸档位（`512`/`1K`/`2K`/`4K`/`8K`，`WxH` 像素尺寸在 `1K`..`4K` 按最长边 `max(width, height)` 折算，最长边超过 4096 且像素面积超过 4K 上限时归入 `8K`；`auto` 按 `2K` 预占）查单张价；GIF 乘请求帧数 | 按成功输出数计算；`auto` 按实测生成图像素宽高重算档位多退少补，GIF 按实际验证帧数重算 | 高峰因子固定 `1`；`image_count=1`，`image_frame_count` 记动画帧数 |
+| `image` | 按尺寸档位（`512`/`1K`/`1.5K`/`2K`/`4K`/`8K`，`WxH` 像素尺寸在 `1K`..`4K` 按最长边 `max(width, height)` 折算，最长边超过 4096 且像素面积超过 4K 上限时归入 `8K`；`auto` 按 `2K` 预占）查单张价；GIF 乘请求帧数 | 按成功输出数计算；`auto` 按实测生成图像素宽高重算档位多退少补，GIF 按实际验证帧数重算 | 高峰因子固定 `1`；`image_count=1`，`image_frame_count` 记动画帧数 |
 | `per_request` | 按显式默认单次价计 1 次 | 成功输出计 1 次单次价 | 高峰因子固定 `1`；静态图与 GIF 均按单次请求计费 |
 | `token` | 按下方模型规则估算，页面与预占使用相同参数 | 上游用量优先，全零时估算 | 预占与结算均叠加分组高峰因子，GIF 按请求帧数近似估算图片输出 |
 
-组合图片单价在提交时冻结选定分辨率的质量报价及源图单价。完成时依据上游质量回执或提交时的推定质量重算成功输出费，加一次源图费后落库，恢复结算复用已记录金额。无组合报价的历史任务沿用原资金快照。
+[固定分辨率计费](routing_and_billing.md#image_billing_dimensions)的组合图片单价在提交时冻结选定分辨率的质量报价及源图单价。完成时依据上游质量回执或提交时的推定质量重算成功输出费，加一次源图费后落库，恢复结算复用已记录金额。无组合报价的历史任务沿用原资金快照。
 
 ### 生图 Token 预估与用量来源
 
@@ -213,7 +213,7 @@ worker 执行与准入顺序：
 | `creative_hold:{run_id}` | 创建任务时 | `auto` 模式先预留订阅额度、仅冻结未覆盖的钱包余额；免费分组（估价 0）跳过 |
 | `creative_capture:{run_id}` | 上游成功结算时 | 按 `RecordProviderOutcome` 持久化的实际基础费用捕获；低于预占则释放多余订阅与余额冻结，高于预占则补扣余额 |
 | `creative_release:{run_id}` | 失败、内部取消或未执行丢失时 | 幂等释放全部未使用预占；指纹冲突按已释放处理，避免无限重试 |
-| `creative_settle:{run_id}` | 写入 `usage_logs` 时 | `BillingMode` 取任务持久化的 `image`/`per_request`/`token`，同步写入标准化计费档位 `image_size`（`512`/`1K`/`2K`/`4K`/`8K`）、输入输出尺寸与来源明细（`image_input_size`/`image_output_size`/`image_size_source`/`image_size_breakdown`）、结算 token 6 桶、`ImageCount`、`ProviderStatsCost` 与提供商本地消费限额累计 |
+| `creative_settle:{run_id}` | 写入 `usage_logs` 时 | `BillingMode` 取任务持久化的 `image`/`per_request`/`token`，同步写入标准化计费档位 `image_size`（`512`/`1K`/`1.5K`/`2K`/`4K`/`8K`）、输入输出尺寸与来源明细（`image_input_size`/`image_output_size`/`image_size_source`/`image_size_breakdown`）、结算 token 6 桶、`ImageCount`、`ProviderStatsCost` 与提供商本地消费限额累计 |
 
 关键计费边界：
 

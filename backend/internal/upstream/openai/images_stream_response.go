@@ -104,7 +104,6 @@ func (r ImagesStreamResult) JSON(responseFormat string) ([]byte, error) {
 func ReadImagesSSE(ctx context.Context, resp *http.Response, options ImageResponseOptions, emit func(string, []byte), heartbeat func()) (result ImagesStreamResult, failure error) {
 	result.Counter = wire.NewOpenAIImageOutputCounter()
 	limit := imageResponseReadLimit(options)
-	expected := max(1, options.ExpectedImages)
 	lines := make(chan imagesReadLine)
 	response := options.response()
 	done := make(chan struct{})
@@ -304,10 +303,7 @@ func ReadImagesSSE(ctx context.Context, resp *http.Response, options ImageRespon
 	if len(plainJSON) > 0 {
 		return readImagesMislabeledJSON(plainJSON, options, emit)
 	}
-	if result.Counter.Count() < expected || len(result.Items) < expected {
-		return result, imagesProtocolError("Upstream image stream ended before all requested images completed")
-	}
-	return result, nil
+	return result, upstream.RequireImageCount(options.ExpectedImages, min(result.Counter.Count(), len(result.Items)))
 }
 
 // imageStreamBase64 retrieves a URL-only payload after recording the completion.
@@ -331,6 +327,9 @@ func ReadImagesBufferedResponse(ctx context.Context, resp *http.Response, option
 		var doc *images.Document
 		if err == nil {
 			doc, err = options.inspect(body)
+		}
+		if err == nil {
+			err = upstream.RequireImageCount(options.ExpectedImages, len(doc.Items))
 		}
 		if err == nil {
 			body, _, err = validateGIFImagesResponse(doc, options)
@@ -380,6 +379,9 @@ func readImagesMislabeledJSON(body []byte, options ImageResponseOptions, emit fu
 	result.Counter.AddJSONResponse(body)
 	result.Usage, result.HasUsage, result.UsageRaw = doc.Usage, doc.HasUsage, doc.UsageRaw
 	result.CreatedAt = doc.CreatedAt
+	if err := upstream.RequireImageCount(options.ExpectedImages, len(doc.Items)); err != nil {
+		return result, err
+	}
 	eventName := "image_generation.completed"
 	if options.EventPrefix == "image_edit" {
 		eventName = "image_edit.completed"
@@ -395,9 +397,6 @@ func readImagesMislabeledJSON(body []byte, options ImageResponseOptions, emit fu
 			return result, upstream.InvalidImageResponse(err.Error())
 		}
 		result.Append(item)
-	}
-	if len(result.Items) < max(1, options.ExpectedImages) {
-		return result, imagesProtocolError("Upstream image JSON contains fewer images than requested")
 	}
 	for _, payload := range payloads {
 		if emit != nil {

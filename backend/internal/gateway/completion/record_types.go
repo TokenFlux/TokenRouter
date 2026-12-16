@@ -100,6 +100,7 @@ type Result struct {
 	DeepSeekTTSChars       int     // billable DeepSeek TTS characters
 	DeepSeekASRHours       float64 // billable DeepSeek ASR audio hours
 	DeepSeekToolStandalone bool    // true for standalone DeepSeek tool or Alpha Search calls
+	FixedImageTier         string  // optional price tier bound at provider request encoding
 	// ImageSize: current billing tier. ImageInputSize: caller dimension evidence.
 	// ImageOutputSize: selected output dimensions. ImageSizeSource: chosen dimension source.
 	// VideoResolution: producer video resolution. Normalization can replace the image

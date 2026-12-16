@@ -99,13 +99,10 @@ func (s *Recorder) normalizeResult(r *Result, a *ProviderSnapshot, openAI bool, 
 		if len(sizes) == 0 && strings.TrimSpace(r.ImageOutputSize) != "" {
 			sizes = []string{r.ImageOutputSize}
 		}
-		v := pricing.ResolveImageBillingSize(input, sizes)
+		v := pricing.ResolveImageCharge(input, sizes, r.FixedImageTier, r.ImageCount)
+		// Rate lookup, provider costs and the persisted evidence use one tier.
 		if r.ImageUsage != nil {
-			// An explicit resolution is a billing SKU; decoded pixel dimensions
-			// can differ due to aspect ratio and cannot reclassify that SKU.
-			v.BillingSize = r.ImageUsage.Resolution
-			v.Source = pricing.ImageSizeSourceInput
-			v.Breakdown = map[string]int{v.BillingSize: r.ImageCount}
+			r.ImageUsage.Resolution = v.BillingSize
 		}
 		r.ImageSize, r.ImageInputSize, r.ImageOutputSize, r.ImageSizeSource, r.ImageSizeBreakdown = v.BillingSize, v.InputSize, v.OutputSize, v.Source, v.Breakdown
 	}

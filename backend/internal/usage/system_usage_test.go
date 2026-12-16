@@ -180,6 +180,27 @@ func (systemMappedPrices) GetEffectiveConfigModelPricing(_ context.Context, _ in
 	return &billing.ModelPricingEntry{Models: []string{"mapped"}, InputPrice: &input, OutputPrice: &output}
 }
 
+// TestSystemImageDimensions verifies that probe costs cannot persist pixels as
+// the billing tier or charge the operator's wallet.
+func TestSystemImageDimensions(t *testing.T) {
+	for _, tc := range []struct{ size, fixed, want string }{
+		{"1024x1024", "", "1K"},
+		{"", "", "2K"},
+		{"1536x1536", "1.5k", "1.5K"},
+	} {
+		row := &UsageLog{RequestID: "image", RequestSource: SourceProviderTest, ProviderID: 1, ImageCount: 1, ImageSize: &tc.size, SystemUsage: &SystemUsage{Outcome: "success"}}
+		if tc.fixed != "" {
+			row.RecordImageSelection("generate", tc.fixed, "auto", 0)
+		}
+		recorder := SystemRecorder{Save: func(_ context.Context, log *UsageLog, _ string) error {
+			require.Equal(t, tc.want, *log.ImageSize)
+			require.Zero(t, log.ActualCost)
+			return nil
+		}}
+		require.NoError(t, recorder.Record(t.Context(), row, "apikey"))
+	}
+}
+
 // TestSystemRecorderUsesMappedModelPrice keeps actual and requested identities
 // outside the catalog while pricing the group-mapped alias. The expense must
 // use that configured card and preserve the recorded execution model.

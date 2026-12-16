@@ -25,7 +25,6 @@ func GrokMediaCodec() grok.MediaCodec {
 		MaxUploadPartSize: upstream.OpenAIImageMaxUploadPartSize,
 		ImageTier1K:       pricing.ImageBillingSize1K,
 
-		NormalizeImageBillingTierOrDefault:            pricing.NormalizeImageBillingTierOrDefault,
 		NormalizeVideoBillingResolutionOrDefault:      pricing.NormalizeVideoBillingResolutionOrDefault,
 		NormalizeVideoBillingDurationSecondsOrDefault: pricing.NormalizeVideoBillingDurationSecondsOrDefault,
 		ClassifyImageBillingTier:                      pricing.ClassifyImageBillingTier,

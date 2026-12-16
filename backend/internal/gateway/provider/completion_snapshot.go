@@ -199,6 +199,7 @@ func ProjectOpenAICompletionResult(v *forwardcore.OpenAIResult, a *provider.Reco
 		ResponseID:                  v.ResponseID,
 		Model:                       v.Model,
 		ImageUsage:                  completionImageUsage(v),
+		FixedImageTier:              v.FixedImageTier,
 		BillingModel:                v.BillingModel,
 		UpstreamModel:               v.UpstreamModel,
 		UpstreamRequestID:           usageUpstreamRequestIDPtr(a, v.UpstreamHeaders, v.OpenAIWSMode),
@@ -364,6 +365,6 @@ func completionImageUsage(v *forwardcore.OpenAIResult) *billing.ImageUsage {
 	if v.ImageOperation == "" || v.ImageCount <= 0 {
 		return nil
 	}
-	image := pricing.ImageSelection(v.ImageOperation, v.ImageSize, v.ImageQuality, v.ServedImageQuality, v.ImageInputCount)
+	image := pricing.ImageSelection(v.ImageOperation, v.FixedImageTier, v.ImageQuality, v.ServedImageQuality, v.ImageInputCount)
 	return &image
 }

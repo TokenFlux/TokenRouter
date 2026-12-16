@@ -10,8 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tidwall/gjson"
-
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/images"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -157,7 +155,7 @@ func (MediaExecutor) Execute(ctx context.Context, input upstream.AttemptInput, s
 		// can switch providers when the image payload is empty.
 		doc, envelope, inspectErr := target.ImageResponse.InspectImages(data)
 		if inspectErr != nil {
-			if sink != nil && gjson.ValidBytes(data) && gjson.GetBytes(data, "data.#").Raw == "0" {
+			if errors.Is(inspectErr, images.ErrEmptyOutput) {
 				return result, &MissingImageOutput{Body: data, Headers: resp.Header.Clone()}
 			}
 			return result, inspectErr

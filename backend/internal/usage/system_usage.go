@@ -65,6 +65,21 @@ func (r *SystemRecorder) Record(ctx context.Context, row *UsageLog, providerType
 	row.BillingAllocations = nil
 	row.RateMultiplier = 1
 	row.SystemUsage.CostState = "unknown"
+	if row.ImageCount > 0 && row.VideoCount == 0 {
+		// Probe transports may supply raw geometry or no dimensions. Apply
+		// the same billing and persistence rules as user-facing exchanges.
+		var fixed string
+		if row.ImageUsage != nil {
+			fixed = row.ImageUsage.Resolution
+		}
+		sizes := purepricing.ResolveImageCharge(systemString(row.ImageSize), []string{systemString(row.ImageOutputSize)}, fixed, row.ImageCount)
+		row.ImageSize = &sizes.BillingSize
+		row.ImageSizeSource = &sizes.Source
+		row.ImageSizeBreakdown = sizes.Breakdown
+		if row.ImageUsage != nil {
+			row.ImageUsage.Resolution = sizes.BillingSize
+		}
+	}
 	r.price(writeCtx, row)
 	var err error
 	for attempt := range 3 {

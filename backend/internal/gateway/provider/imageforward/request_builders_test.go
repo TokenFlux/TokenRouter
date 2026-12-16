@@ -272,8 +272,8 @@ func TestPrepareRequestProjectsLegalGeometry(t *testing.T) {
 	require.Equal(t, "3840x2160", ResolveOpenAIWireSize("8K", "16:9", "gpt-image-2"))
 	sent := prepareCreative(t, capability.PlatformGrok, creative.CreativeRun{Operation: "generate", ImageSize: "1.5K"},
 		creative.CreativeRunPayload{Prompt: "gradient", Quality: "medium"}, "grok-imagine-image-2.0")
-	require.Equal(t, "1.5k", sent.size)
-	require.Equal(t, sent.size, gjson.GetBytes(sent.body, "resolution").String())
+	require.Equal(t, "1.5K", sent.fixedTier)
+	require.Equal(t, "1.5k", gjson.GetBytes(sent.body, "resolution").String())
 	require.Equal(t, sent.quality, gjson.GetBytes(sent.body, "quality").String())
 }
 

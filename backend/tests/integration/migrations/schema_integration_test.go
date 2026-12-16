@@ -192,9 +192,12 @@ func TestMigrationsRunner_IsIdempotent_AndSchemaIsUpToDate(t *testing.T) {
 		"'video'",
 		"video_count",
 		"image_size IS NOT NULL",
+		"'512'",
 		"'1K'",
+		"'1.5K'",
 		"'2K'",
 		"'4K'",
+		"'8K'",
 		"'mixed'",
 	)
 
@@ -601,4 +604,37 @@ func TestRemoveSparkShadowProviders(t *testing.T) {
 		require.NoError(t, tx.QueryRowContext(ctx, check).Scan(&ok), check)
 		require.True(t, ok, check)
 	}
+}
+
+// TestImageBillingTierUpgrade replays the migration on the previous schema.
+// A NOT VALID constraint still checks every new row, including token billing.
+func TestImageBillingTierUpgrade(t *testing.T) {
+	tx := historicalTx(t, "348_")
+	ctx := t.Context()
+	_, err := tx.ExecContext(ctx, `
+        INSERT INTO users (id,email,password_hash) VALUES (501,'tier@example.invalid','fixture');
+        INSERT INTO api_keys (id,user_id,name,key) VALUES (501,501,'tier','sk-tier');
+        INSERT INTO providers (id,name,platform,type) VALUES (501,'tier','grok','apikey');
+    `)
+	require.NoError(t, err)
+	const insert = `INSERT INTO usage_logs(user_id,billing_user_id,api_key_id,provider_id,model,request_id,image_count,image_size,billing_mode)
+        VALUES(501,501,501,501,'tier',$1,1,$2,'token')`
+	_, err = tx.ExecContext(ctx, insert, "prior", "2K")
+	require.NoError(t, err)
+	migration, err := migrations.FS.ReadFile("348_image_billing_tier_1_5k.sql")
+	require.NoError(t, err)
+	for range 2 {
+		_, err = tx.ExecContext(ctx, string(migration))
+		require.NoError(t, err)
+	}
+	tiers := []string{"512", "1K", "1.5K", "2K", "4K", "8K", "mixed"}
+	for _, tier := range tiers {
+		_, err = tx.ExecContext(ctx, insert, "tier-"+tier, tier)
+		require.NoError(t, err, tier)
+	}
+	var count int
+	require.NoError(t, tx.QueryRowContext(ctx, "SELECT count(*) FROM usage_logs WHERE api_key_id=501").Scan(&count))
+	require.Equal(t, len(tiers)+1, count)
+	_, err = tx.ExecContext(ctx, insert, "invalid", "1024X1024")
+	require.ErrorContains(t, err, "usage_logs_image_billing_size_check")
 }

@@ -54,7 +54,8 @@ Grok 平台名固定为 `grok`，正式支持两类提供商（其余通用类�
 - Gemini 生图与创作台通过[生图 IR](../architecture/protocol_conversion.md#image_conversion)选择 xAI JSON 方言，复用媒体资格与健康观测。原生与转换均从同一份 Images 文档读取成图、尺寸与用量，视频任务独立按状态结算。
 - 创作台 `generate`：走 `/v1/images/generations`。
 - 创作台 `edit`：走 xAI JSON `POST /v1/images/edits`（不用 OpenAI multipart），单图用 `image: {"type":"image_url","url":"data:image/png;base64,..."}`，多图用 `images` 数组（最多 3 张源图）。
-- 图片按请求分辨率标识计价，显式小数档位独立于像素尺寸分档。质量 `auto` 或缺省原样发送，生成与编辑分别预估为 low 与 medium，明确回执优先。旧型号可显式引用固定质量目录价。输入图片按实际提交张数另计，见[媒体单价](model_catalog_and_marketplace.md#媒体单价与特例规则)。
+- 图片按[最终出站分辨率计价](../domains/routing_and_billing.md#image_billing_dimensions)，显式 `resolution` 优先，其次从 `size` 适配，无指定档位时按原生默认 `1K`。
+- 原生请求的显式质量不在模型声明的可选范围内时，转发前拒绝。质量 `auto` 或缺省原样发送，生成与编辑分别预估为 low 与 medium，明确回执优先。旧型号可显式引用固定质量目录价。输入图片按实际提交张数另计，见[媒体单价](model_catalog_and_marketplace.md#媒体单价与特例规则)。
 - 创作台字段保留：`edit` 保留 `model`、`prompt`、`resolution`、`aspect_ratio`，固定 `response_format: "b64_json"` 并从 `data[].b64_json` 解析输出。
 
 ### 媒体提供商资格与错误
@@ -65,7 +66,7 @@ Grok 平台名固定为 `grok`，正式支持两类提供商（其余通用类�
 | OAuth 提供商 | 须有 xAI 计费探测给出的明确付费证据；Free、禁止访问、未观测、格式错误或结论不明确均不承接新媒体生成（仅出现每周用量周期不能证明付费） |
 | 首次探测与覆盖 | 导入时主动探测，未观测 OAuth 在首次媒体转发前探测；管理员可通过 `extra.grok_media_eligible`（`true`/`false`/`null` 恢复探测，省略保留）覆盖 |
 | 无合格提供商 | 媒体端点返回 HTTP `503`，错误类型 `grok_media_no_eligible_provider`（不影响聊天及已有视频状态查询） |
-| 空图片响应与 `405` | 图片接口成功须至少含 1 张有效图片，空 HTTP `200` 触发 failover；端点返回 `405` 时未输出前换号，非池模式临时排除 30 分钟（公共池跳过默认冷却，`405` 不写模型级冷却） |
+| 空图片响应与 `405` | 图片接口成功须至少含 1 张有效图片，原生、跨协议及创作台收到合法的 HTTP `200` 空 `data` 数组时才按空结果切换，格式错误或成图后交付失败不重提；端点返回 `405` 时未输出前换号，非池模式临时排除 30 分钟（公共池跳过默认冷却，`405` 不写模型级冷却） |
 
 ### 搜索与 Voice
 

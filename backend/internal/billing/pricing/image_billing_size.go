@@ -15,7 +15,7 @@ import (
 // ResolveImageBillingSize counts recognized outputs by tier, then selects
 // output evidence before a recognized input hint and finally the 2K default.
 // Unrecognized output text can remain visible even when input or default
-// supplies the billing tier. Explicit named tiers retain 512, 1K, 2K, 4K, and
+// supplies the billing tier. Explicit named tiers retain 512, 1K, 1.5K, 2K, 4K, and
 // 8K labels, pixel dimension classification uses the longest pixel edge across
 // 1K, 2K, and 4K ranges while promoting ultra-high-resolution outputs above the
 // 4K area ceiling to 8K, and empty or auto input stays unresolved.
@@ -61,6 +61,17 @@ type ImageBillingSizeResolution struct {
 	Breakdown map[string]int // recognized output-tier count map
 }
 
+// NamedImageTier recognizes only independent price labels. A pixel size may
+// imply a tier but cannot pin it ahead of measured output dimensions.
+func NamedImageTier(label string) (string, bool) {
+	tier := strings.ToUpper(strings.TrimSpace(label))
+	switch tier {
+	case ImageBillingSize512, ImageBillingSize1K, ImageBillingSize1Point5K, ImageBillingSize2K, ImageBillingSize4K, ImageBillingSize8K:
+		return tier, true
+	}
+	return "", false
+}
+
 // ClassifyImageBillingTier returns a recognized billing tier and its presence
 // for a named tier or positive pixel dimensions. It trims and folds case;
 // empty, auto, malformed, nonpositive, and integer-overflow dimensions return
@@ -72,31 +83,10 @@ type ImageBillingSizeResolution struct {
 // 5440x3060, 8192x2048, or 11264x1408) remain 4K. Callers that need a billing
 // key for unresolved text apply a default separately.
 func ClassifyImageBillingTier(size string) (string, bool) {
-	trimmed := strings.TrimSpace(size)
-	normalized := strings.ToLower(trimmed)
-	switch normalized {
-	case "", "auto":
-		return "", false
-	case "512":
-		return ImageBillingSize512, true
-	case "1k":
-		return ImageBillingSize1K, true
-	case "1.5k":
-		return ImageBillingSize1Point5K, true
-	case "2k":
-		return ImageBillingSize2K, true
-	case "4k":
-		return ImageBillingSize4K, true
-	case "8k":
-		return ImageBillingSize8K, true
-	case "2048x2048", "2048x1152":
-		return ImageBillingSize2K, true
-	case "3840x2160", "2160x3840":
-		return ImageBillingSize4K, true
-	case "7680x4320", "4320x7680", "8192x8192":
-		return ImageBillingSize8K, true
+	if tier, ok := NamedImageTier(size); ok {
+		return tier, true
 	}
-
+	trimmed := strings.TrimSpace(size)
 	width, height, ok := ParseImageBillingDimensions(trimmed)
 	if !ok {
 		return "", false
@@ -200,6 +190,19 @@ func ResolveImageBillingSize(inputSize string, outputSizes []string) ImageBillin
 	}
 }
 
+// ResolveImageCharge retains original and measured dimensions even for a
+// provider that prices the selected resolution independently of output size.
+// @project-doc docs/domains/routing_and_billing.md#image_billing_dimensions
+func ResolveImageCharge(input string, outputs []string, fixedTier string, count int) ImageBillingSizeResolution {
+	v := ResolveImageBillingSize(input, outputs)
+	if tier, ok := NamedImageTier(fixedTier); ok {
+		v.BillingSize = tier
+		v.Source = ImageSizeSourceInput
+		v.Breakdown = map[string]int{tier: count}
+	}
+	return v
+}
+
 // ParseImageBillingDimensions returns positive machine-sized width and height
 // from WxH text. Case and surrounding component whitespace are accepted.
 // Malformed separators, integer parsing failures including overflow, and
@@ -256,7 +259,7 @@ func FirstDisplayImageOutputSize(outputSizes []string) string {
 	return ""
 }
 
-// ImageTierRank returns the ordered 512, 1K, 2K, 4K, or 8K tier rank. Case and
+// ImageTierRank returns the ordered 512, 1K, 1.5K, 2K, 4K, or 8K tier rank. Case and
 // surrounding whitespace are ignored. Unknown values return zero, allowing
 // recognized output tiers to outrank unresolved size evidence.
 func ImageTierRank(tier string) int {

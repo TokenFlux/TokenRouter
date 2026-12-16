@@ -28,7 +28,7 @@ import (
 // imageAttempt keeps the encoded payload with its request identity so a
 // credential recovery can replay it without rebuilding or remapping the IR.
 type imageAttempt struct {
-	size           string
+	fixedTier      string // populated only for resolution-priced dialects
 	quality        string
 	body           []byte
 	contentType    string
@@ -143,10 +143,9 @@ func prepareRequest(target *gatewayprovider.ExecutionProvider, original *ir.Requ
 	if target.Record.Platform == capability.PlatformOpenAI && req.Image.Size == "" && original.Image.Size != "" {
 		return a, errors.New("no compatible image dimensions")
 	}
-	a.size = req.Image.Size
 	if dialect.Grok {
 		req.Image.ResponseFormat = "b64_json"
-		a.size = strings.ToLower(a.size)
+		a.fixedTier = grok.ImageBillingResolution(req.Image.Size)
 	}
 	if route.Upstream != protocol.ProtocolGeminiGenerateContent {
 		a.quality = strings.TrimSpace(req.Image.Quality)

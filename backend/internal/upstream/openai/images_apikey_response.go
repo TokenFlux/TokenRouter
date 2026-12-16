@@ -56,6 +56,9 @@ func ReadImagesNonStreaming(resp *http.Response, sink upstream.OutputSink, optio
 		counter.AddJSONResponse(body)
 		imageCount, imageSizes = counter.Count(), counter.Sizes()
 	}
+	if err := upstream.RequireImageCount(options.ExpectedImages, len(doc.Items)); err != nil {
+		return usage, len(doc.Items), imageSizes, err
+	}
 	if options.Consume != nil {
 		err = options.consumeImages(doc, &usage)
 		return usage, imageCount, doc.Sizes, err

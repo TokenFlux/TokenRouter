@@ -95,7 +95,7 @@ type Dependencies struct {
 // AttemptDiagnostics carries the result of one provider exchange. Response
 // and RawMessage are transient and must never be logged directly.
 type AttemptDiagnostics struct {
-	SentSize         string       // actual image size or resolution sent to the provider
+	FixedImageTier   string       // optional provider price tier, independent of output dimensions
 	SentQuality      string       // requested quality after target capability filtering
 	Response         *ir.Response // validated image output for delivery to protocol clients
 	Losses           []ir.Loss    // conversion diagnostics for this attempt

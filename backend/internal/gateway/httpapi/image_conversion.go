@@ -153,7 +153,9 @@ func imageCompletion(req *ir.Request, diag *imageforward.AttemptDiagnostics, mod
 		UpstreamResponseServiceTier: diag.ServiceTier, ImageOperation: req.Image.Operation,
 		ImageQuality: diag.SentQuality, ServedImageQuality: diag.ServedImageQuality,
 		ImageInputCount: diag.InputImageCount, ImageCount: diag.ObservedImages, ImageFrameCount: diag.ImageFrameCount,
-		ImageSize: diag.SentSize, ImageInputSize: req.Image.Size, ImageOutputSizes: diag.ImageOutputSizes,
+		FixedImageTier:   diag.FixedImageTier,
+		ImageInputSize:   req.Image.Size,
+		ImageOutputSizes: diag.ImageOutputSizes,
 	}
 	if diag.Response != nil {
 		out.ImageCount = max(out.ImageCount, 1)

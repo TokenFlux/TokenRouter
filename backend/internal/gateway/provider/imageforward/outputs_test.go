@@ -346,3 +346,33 @@ func TestConvertedImageIdleBudget(t *testing.T) {
 		require.Equal(t, time.Second, time.Since(start))
 	})
 }
+
+// TestGrokImageEmptyFailover distinguishes an empty response from malformed
+// or undeliverable output on the shared conversion and Studio execution path.
+func TestGrokImageEmptyFailover(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		retry      bool
+	}{
+		{"empty", `{"data":[]}`, true},
+		{"missing", `{}`, false},
+		{"malformed", `{"data":[]`, false},
+		{"invalid_usage", `{"data":[],"usage":"broken"}`, false},
+		{"damaged", `{"data":[{"b64_json":"Zm9v"}]}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target := gatewayprovider.NewExecutionProvider(&provider.Record{ID: 1, Platform: "grok", Type: "apikey", Credentials: map[string]any{"api_key": "fixture"}})
+			transport := &fakeImageTransport{handlers: map[int64]func(*http.Request) (*http.Response, error){
+				1: func(*http.Request) (*http.Response, error) {
+					return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+				},
+			}}
+			d := Dependencies{Requests: fakeImageRequests{}, Credentials: &provider.OpenAIExecutionCredentials{}, Transport: transport}
+			req := &ir.Request{Model: "grok-imagine-image", Image: &ir.ImageOptions{Operation: "generate", N: 1}, Messages: []ir.Message{{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "draw"}}}}}
+			diag := d.ExecuteIR(t.Context(), selectedImageTarget(t, target, req, req.Model), req)
+			require.Equal(t, tc.retry, diag.FailoverErr != nil)
+			require.Equal(t, !tc.retry, diag.TerminalErr != nil)
+			require.Zero(t, diag.ObservedImages)
+		})
+	}
+}

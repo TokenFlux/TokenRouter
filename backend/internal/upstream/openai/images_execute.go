@@ -227,6 +227,9 @@ func (ImagesExecutor) Execute(ctx context.Context, input upstream.AttemptInput, 
 			}
 		} else if t.OAuth {
 			usage, result.ObservedImages, result.ImageOutputSizes, err = ReadImagesOAuthStreaming(resp, output, t.Options, started, t.ResponseFormat, t.StreamPrefix, input.ResponseModel)
+			if err == nil {
+				err = upstream.RequireImageCount(t.Options.ExpectedImages, result.ObservedImages)
+			}
 		} else {
 			usage, result.ObservedImages, result.ImageOutputSizes, err = ReadImagesStreaming(ctx, resp, output, t.Options)
 		}

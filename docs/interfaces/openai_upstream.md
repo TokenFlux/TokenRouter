@@ -155,7 +155,7 @@ OpenAI API Key 的图片生成与编辑分别由 `credentials.images_generations
 - [图片容量](configuration.md#image_response_limits)：正文、事件和转换结果均有界，超限或确定性解码失败不重提生图。未提交响应时返回 JSON 502，已提交 SSE 时以单个错误事件结束。
 - JSON 转 SSE：先校验完整文档与非空 `data[]`，URL 项自动安全下载补齐 `b64_json`（不依赖 `images_url_to_b64_json`），总 usage 随末张图发出后发送 `data: [DONE]`。
 - SSE 转 JSON：汇总去重完成图片；客户端要求 `url` 而仅获 Base64 时返回 data URL。
-- 计数与错误处理：HTTP 200 含 `error`、空结果或完成张数不足均判失败；完成事件按实际图片内容去重计数（忽略预览帧），缺 `output_tokens_details` 时输出 token 归为图片输出。已输出内容或心跳后遇错时下发 `error` 事件且不发 `[DONE]`，保留已观测图片与用量且不重提生图。
+- 计数与错误处理：原生 Images 的 JSON 与 SSE 均要求完成张数达到请求值。HTTP 200 含 `error`、空结果或少图均判失败，少图只按已观察到的输出结算；完成事件按实际图片内容去重计数（忽略预览帧），缺 `output_tokens_details` 时输出 token 归为图片输出。已输出内容或心跳后遇错时下发 `error` 事件且不发 `[DONE]`，保留已观测图片与用量且不重提生图。
 
 ### URL 回填与安全下载
 

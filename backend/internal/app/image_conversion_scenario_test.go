@@ -146,6 +146,8 @@ func TestProtocolLabImageConversion(t *testing.T) {
 					logs := lab.UsageLogs()
 					require.Len(t, logs, 1)
 					require.EqualValues(t, 1, logs[0].ImageCount)
+					require.NotNil(t, logs[0].ImageSize)
+					require.Equal(t, "1K", *logs[0].ImageSize)
 					require.NotNil(t, logs[0].ProtocolConversion)
 					require.Equal(t, string(source), logs[0].ProtocolConversion.ClientProtocol)
 					require.Equal(t, string(upstreamProtocol), logs[0].ProtocolConversion.UpstreamProtocol)
@@ -461,4 +463,28 @@ func TestProtocolLabImageNativeGemini(t *testing.T) {
 	log := lab.UsageLogs()[0]
 	require.Equal(t, 1, log.ImageCount)
 	require.Equal(t, new("4K"), log.ImageInputSize)
+}
+
+// TestProtocolLabGrokImageQuality rejects an undeclared variant before the
+// upstream can produce an image for which no quality price is available.
+func TestProtocolLabGrokImageQuality(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer server.Close()
+	lab := newProtocolLabRouter(t, labOptions{
+		AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolImagesGenerations},
+		Providers:        []labProvider{{ID: 101, Platform: "grok", Type: "apikey", Model: "grok-imagine-image-2.0", BaseURL: server.URL}},
+	})
+	req := httptest.NewRequest(http.MethodPost, "/v1/images/generations", strings.NewReader(`{"model":"grok-imagine-image-2.0","quality":"high","prompt":"test"}`))
+	req.Header.Set("Authorization", "Bearer "+lab.APIKey)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	lab.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "MODEL_CAPABILITY_UNSUPPORTED")
+	require.Zero(t, calls.Load())
+	require.Empty(t, lab.UsageLogs())
 }

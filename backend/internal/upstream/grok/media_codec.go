@@ -86,15 +86,9 @@ type MediaNormalization struct {
 	// MaxUploadPartSize caps retained bytes per multipart part; nonpositive values
 	// retain no part payload. Parsing does not report overflow when the retained
 	// prefix is shorter than the source.
-	MaxUploadPartSize int64  // multipart read bytes
-	ImageTier1K       string // 1k billing tier label
-	// NormalizeImageBillingTierOrDefault and
-	// NormalizeVideoBillingResolutionOrDefault supply normalized image and video
-	// billing fields during every ParseGrokMediaRequest call, including missing or
-	// invalid supplied values. NormalizeImageBillingTierOrDefault: image billing
-	// tier callback; NormalizeVideoBillingResolutionOrDefault: video billing
-	// resolution callback
-	NormalizeImageBillingTierOrDefault, NormalizeVideoBillingResolutionOrDefault func(string) string
+	MaxUploadPartSize                        int64               // multipart read bytes
+	ImageTier1K                              string              // 1k billing tier label
+	NormalizeVideoBillingResolutionOrDefault func(string) string // video billing resolution
 	// NormalizeVideoBillingDurationSecondsOrDefault supplies the duration kept by
 	// ParseGrokMediaRequest after either decoder, including image requests with no
 	// supplied video duration. Configure it before parsing.
@@ -125,12 +119,8 @@ type GrokMediaRequestInfo struct {
 	Prompt string // requested media prompt
 	// N starts at one in ParseGrokMediaRequest; nonpositive parsed values select
 	// one before moderation or forwarding uses the request view.
-	N int // requested output count
-	// Size and SizeTier retain supplied geometry input beside normalized image
-	// billing classification. ParseGrokMediaRequest derives SizeTier through the
-	// configured callback, including when Size is absent.
+	N           int    // requested output count
 	Size        string // supplied image size
-	SizeTier    string // normalized image billing tier
 	AspectRatio string // supplied aspect ratio
 	// ImageResolution retains canonical 1k/1.5k/2k image values;
 	// AssignGrokMediaResolution also retains the supplied label for video billing
@@ -335,7 +325,6 @@ func (m MediaCodec) ParseGrokMediaRequest(contentType string, body []byte) GrokM
 	info.Model = strings.TrimSpace(info.Model)
 	info.Prompt = strings.TrimSpace(info.Prompt)
 	info.Size = strings.TrimSpace(info.Size)
-	info.SizeTier = m.Options.NormalizeImageBillingTierOrDefault(info.Size)
 	info.AspectRatio = strings.TrimSpace(info.AspectRatio)
 	info.ImageResolution = m.GrokImagineImageResolution(info.ImageResolution)
 	info.Resolution = m.Options.NormalizeVideoBillingResolutionOrDefault(info.Resolution)
@@ -848,6 +837,15 @@ func (m MediaCodec) GrokImagineImageResolution(value string) string {
 	default:
 		return ""
 	}
+}
+
+// ImageBillingResolution returns the xAI rate label for the final wire
+// resolution. An omitted resolution uses the platform's default 1K rate.
+func ImageBillingResolution(resolution string) string {
+	if label := strings.ToUpper(strings.TrimSpace(resolution)); label != "" {
+		return label
+	}
+	return "1K"
 }
 
 // GrokImagineImageResolutionFromSize accepts an explicit image tier or delegates

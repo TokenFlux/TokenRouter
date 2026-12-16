@@ -79,7 +79,7 @@ func (d *Dependencies) ExecuteIR(ctx context.Context, target *gatewayprovider.Ex
 		diag.FailoverErr = nil
 		diag.Retryable = false
 	}
-	diag.SentSize = a.size
+	diag.FixedImageTier = a.fixedTier
 	diag.SentQuality = a.quality
 	diag.Losses = append(a.losses, diag.Losses...)
 	return &diag

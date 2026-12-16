@@ -55,6 +55,9 @@ func WriteImagesJSONStreaming(
 			sizes = append(sizes, item.Size)
 		}
 	}
+	if err := upstream.RequireImageCount(options.ExpectedImages, len(doc.Items)); err != nil {
+		return usage, len(doc.Items), sizes, err
+	}
 	createdAt := doc.CreatedAt
 	if createdAt <= 0 {
 		createdAt = time.Now().Unix()

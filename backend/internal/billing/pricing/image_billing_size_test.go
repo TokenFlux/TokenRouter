@@ -181,3 +181,26 @@ func TestDefaultImagePrice_512TierAnd1KFallback(t *testing.T) {
 	require.True(t, ok)
 	require.InDelta(t, 0.04, cardPrice, 1e-12)
 }
+
+// TestResolveImageCharge separates the provider's independently priced tier
+// from the original hint and observed output, including non-square images.
+func TestResolveImageCharge(t *testing.T) {
+	for _, tt := range []struct {
+		fixed, want, source string
+	}{
+		{"", "4K", ImageSizeSourceOutput},
+		{"auto", "4K", ImageSizeSourceOutput},
+		{"1024x1024", "4K", ImageSizeSourceOutput},
+		{"unexpected", "4K", ImageSizeSourceOutput},
+		{" 1.5k ", "1.5K", ImageSizeSourceInput},
+	} {
+		got := ResolveImageCharge("2K", []string{"3072x2048"}, tt.fixed, 1)
+		require.Equal(t, tt.want, got.BillingSize, tt.fixed)
+		require.Equal(t, tt.source, got.Source)
+		require.Equal(t, "2K", got.InputSize)
+		require.Equal(t, "3072x2048", got.OutputSize)
+		require.Equal(t, map[string]int{tt.want: 1}, got.Breakdown)
+	}
+	require.Equal(t, "2K", ResolveImageCharge("", []string{"1536x1024"}, "", 1).BillingSize)
+	require.Equal(t, "1.5K", ResolveImageCharge("", nil, "1.5K", 1).BillingSize)
+}

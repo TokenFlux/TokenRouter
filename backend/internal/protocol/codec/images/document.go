@@ -14,7 +14,12 @@ import (
 // Body, Raw and unescaped data fields are borrowed until delivery completes.
 // Transport code owns limits, file validation and protected URL retrieval.
 
-var imageFields = []string{"b64_json", "url", "revised_prompt", "size", "background", "output_format", "quality", "model", "safety_identifier"}
+var (
+	// ErrEmptyOutput identifies a valid empty result, distinct from invalid
+	// documents, error envelopes and failures after a completed image.
+	ErrEmptyOutput = errors.New("upstream image JSON response must contain a nonempty data array")
+	imageFields    = []string{"b64_json", "url", "revised_prompt", "size", "background", "output_format", "quality", "model", "safety_identifier"}
+)
 
 // Output carries one bounded decoded file. Size and FrameCount are
 // populated when its container has been checked for delivery.
@@ -89,10 +94,10 @@ func DecodeDocument(body []byte) (*Document, []byte, error) {
 		if err != nil {
 			return err
 		}
+		item.Size = cmp.Or(item.Size, defaultSize)
 		if item.Size != "" {
 			doc.Sizes = append(doc.Sizes, item.Size)
 		}
-		item.Size = cmp.Or(item.Size, defaultSize)
 		item.Quality = cmp.Or(item.Quality, defaultQuality)
 		item.Format = cmp.Or(item.Format, defaultFormat)
 		doc.Append(item)
@@ -101,12 +106,12 @@ func DecodeDocument(body []byte) (*Document, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(doc.Items) == 0 {
-		return nil, nil, errors.New("upstream image JSON response must contain a nonempty data array")
-	}
 	doc.HasUsage, err = openai.MergeImageResponseUsage(&doc.Usage, body)
 	if err != nil {
 		return nil, nil, err
+	}
+	if len(doc.Items) == 0 {
+		return nil, nil, ErrEmptyOutput
 	}
 	return doc, nil, nil
 }

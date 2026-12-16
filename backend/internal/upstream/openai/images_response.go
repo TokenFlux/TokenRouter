@@ -41,8 +41,8 @@ type ImageResponseOptions struct {
 	Response    *upstream.ImageResponse      // per-attempt byte limits and observations
 	Consume     func(*images.Document) error // synchronous buffered consumer instead of HTTP output
 	ExpectedGIF bool                         // requested GIF output validation
-	// ExpectedImages is the requested final image count; zero uses one when
-	// validating a native Images stream before buffered or streaming delivery.
+	// ExpectedImages is the minimum completed count for this image exchange,
+	// independent of the outgoing and incoming HTTP representations.
 	ExpectedImages int
 	// EventPrefix selects generation or editing completions when a native
 	// upstream mislabeled its buffered JSON response as an event stream.
@@ -265,6 +265,9 @@ func ReadImagesOAuthNonStreaming(
 		if _, err := options.response().CheckEncoded([]byte(img.Result)); err != nil {
 			return usage, 0, nil, err
 		}
+	}
+	if err := upstream.RequireImageCount(options.ExpectedImages, len(results)); err != nil {
+		return usage, len(results), OpenAIResponsesImageResultSizes(results), err
 	}
 	if options.Consume != nil {
 		doc := &images.Document{Model: firstMeta.Model, CreatedAt: createdAt}

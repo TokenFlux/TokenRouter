@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/images"
@@ -130,6 +132,13 @@ func (s *GrokExecutor) ForwardGrokMedia(
 		if route.UpstreamProtocol != parsed.Protocol() {
 			return nil, errors.New("unexpected xAI image route")
 		}
+		// Native requests keep their quality on the wire. Reject unsupported
+		// choices before an upstream can return an image with no price cell.
+		media := provider.Capabilities.Attributes.Media
+		quality := strings.ToLower(strings.TrimSpace(parsed.Image.Quality))
+		if quality != "" && quality != "auto" && media != nil && media.Qualities != nil && !slices.Contains(media.Qualities, quality) {
+			return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "the selected image model does not support this quality")
+		}
 	}
 	token, _, err := s.Credentials.Resolve(ctx, RequestCredentialBudget(c), CredentialObserver{Context: c}, provider)
 	if err != nil {
@@ -153,11 +162,16 @@ func (s *GrokExecutor) ForwardGrokMedia(
 		requestInfo.Model = parsed.Model
 		requestInfo.Size = parsed.Image.Size
 		requestInfo.Quality = parsed.Image.Quality
-		requestInfo.SizeTier = codec.Options.NormalizeImageBillingTierOrDefault(parsed.Image.Size)
 		requestInfo.ImageResolution = codec.GrokImagineImageResolutionFromSize(parsed.Image.Size)
 		references = parsed.ImageIntent().References
 	} else {
 		body, contentType, err = codec.NormalizeGrokMediaForwardBody(endpoint, body, contentType)
+		if err != nil {
+			return nil, err
+		}
+		// Read the final resolution after adapting geometry. The original size
+		// is client evidence only and may not be an available xAI rate.
+		body, contentType, err = codec.SanitizeGrokMediaForwardBody(endpoint, body, contentType)
 		if err != nil {
 			return nil, err
 		}
@@ -201,12 +215,6 @@ func (s *GrokExecutor) ForwardGrokMedia(
 			}
 		}
 		modeltrace.RegisterStage(ctx, upstreamModel)
-	}
-	if !binaryEdit {
-		body, contentType, err = codec.SanitizeGrokMediaForwardBody(endpoint, body, contentType)
-		if err != nil {
-			return nil, err
-		}
 	}
 
 	// Retain request values and server-abort state while detaching client deadlines,
@@ -279,16 +287,10 @@ func (s *GrokExecutor) ForwardGrokMedia(
 				meta.ImageOperation = "edit"
 			}
 			meta.ServedImageQuality = grok.ServedImageQuality(doc.Body)
-			meta.ImageSize = strings.ToUpper(requestInfo.ImageResolution)
-			if meta.ImageSize == "" {
-				meta.ImageSize = "1K"
-				if requestInfo.Size != "" {
-					meta.ImageSize = requestInfo.SizeTier
-				}
-			}
-			meta.ImageInputSize = requestInfo.Size
+			meta.ImageSize = grok.ImageBillingResolution(requestInfo.ImageResolution)
+			meta.ImageInputSize = parsed.Image.Size
 			meta.ImageOutputSizes = doc.Sizes
-			return nil
+			return upstream.RequireImageCount(parsed.Image.N, meta.ImageCount)
 		}
 		target.ImageResponse = upstream.NewImageResponse(s.Output.Options.ImageLimits)
 	}
@@ -308,13 +310,16 @@ func (s *GrokExecutor) ForwardGrokMedia(
 	if handled {
 		return handledResult, err
 	}
-	if err != nil {
-		if failure, ok := errors.AsType[*upstream.ImageFailure](err); ok {
-			SetOpsUpstreamError(c, target.ImageResponse.HTTPStatus, failure.Message, target.ImageResponse.Detail(failure.Stage))
-			report := upstreamopenai.ImageFailureResponse(failure)
-			WriteOpenAIImagesUpstreamErrorResponse(c, report)
+	if failure, ok := errors.AsType[*upstream.ImageFailure](err); ok {
+		SetOpsUpstreamError(c, target.ImageResponse.HTTPStatus, failure.Message, target.ImageResponse.Detail(failure.Stage))
+		report := upstreamopenai.ImageFailureResponse(failure)
+		WriteOpenAIImagesUpstreamErrorResponse(c, report)
+		if !errors.Is(failure, upstream.ErrIncompleteImageCount) {
 			return nil, report
 		}
+		// The partial receipt still travels through completion, without retry.
+		err = report
+	} else if err != nil {
 		// An empty HTTP success has supplied no image units or client body; retain
 		// its response evidence as failover data so another provider can satisfy generation.
 		if missing, ok := errors.AsType[*grok.MissingImageOutput](err); ok {
@@ -363,7 +368,8 @@ func (s *GrokExecutor) ForwardGrokMedia(
 		ServedImageQuality: usage.ServedImageQuality, ImageInputCount: references,
 		ImageFrameCount: usage.ImageFrameCount,
 
-		ImageSize: usage.ImageSize,
+		ImageSize:      usage.ImageSize,
+		FixedImageTier: usage.ImageSize,
 
 		ImageInputSize: usage.ImageInputSize,
 
@@ -375,7 +381,7 @@ func (s *GrokExecutor) ForwardGrokMedia(
 		VideoResolution: usage.VideoResolution,
 
 		VideoDurationSeconds: usage.VideoDurationSeconds,
-	}, nil
+	}, err
 }
 
 // forwardGrokMediaVideoContent opens task status and its validated content

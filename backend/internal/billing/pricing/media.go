@@ -149,7 +149,8 @@ func DefaultVideoPrice(price *CatalogModelPricing, resolution string) (float64, 
 }
 
 // ImageSelection prefers served quality, then explicit input, then the
-// operation's auto behavior. The selected quality never replaces the wire value.
+// operation's auto behavior. Only named resolutions identify a fixed price.
+// A missing resolution stays unset until completion reconciles output sizes.
 func ImageSelection(operation, size, requested, served string, inputs int) ImageUsage {
 	quality := strings.ToLower(strings.TrimSpace(requested))
 	source := "request"
@@ -164,10 +165,7 @@ func ImageSelection(operation, size, requested, served string, inputs int) Image
 			}
 		}
 	}
-	size = strings.ToUpper(strings.TrimSpace(size))
-	if size == "" || size == "AUTO" {
-		size = ImageBillingSize1K
-	}
+	size, _ = NamedImageTier(size)
 	return ImageUsage{Operation: operation, Quality: quality, Inputs: max(inputs, 0), Source: source, Resolution: size}
 }
 

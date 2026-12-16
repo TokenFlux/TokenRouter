@@ -20,6 +20,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
@@ -163,10 +164,7 @@ func (t *SystemUsageTransport) exchange(req *http.Request, id int64, send func(*
 		if strings.HasSuffix(request.URL.Path, "/edits") {
 			op = "edit"
 		}
-		if dims.resolution != "" {
-			size = dims.resolution
-		}
-		row.RecordImageSelection(op, size, dims.quality, dims.inputs)
+		row.RecordImageSelection(op, grok.ImageBillingResolution(dims.resolution), dims.quality, dims.inputs)
 		size = row.ImageUsage.Resolution
 	}
 	if size != "" {

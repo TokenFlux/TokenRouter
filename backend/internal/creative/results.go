@@ -759,7 +759,11 @@ func (s *Results) RecordCreativeUsageLog(ctx context.Context, run *CreativeRun, 
 			outputSizes = append(outputSizes, FormatPixelDimensions(out.Width, out.Height))
 		}
 	}
-	sizeRes := pricing.ResolveImageBillingSize(run.ImageSize, outputSizes)
+	var fixedTier string
+	if run.ImageUsage != nil {
+		fixedTier = run.ImageUsage.Resolution
+	}
+	sizeRes := pricing.ResolveImageCharge(run.ImageSize, outputSizes, fixedTier, successCount)
 	imageSize := sizeRes.BillingSize
 	inboundEndpoint := "/v1/creative/runs"
 	upstreamEndpoint := "creative:" + run.Operation
@@ -892,8 +896,6 @@ func (s *Results) RecordCreativeUsageLog(ctx context.Context, run *CreativeRun, 
 	}
 	if run.ImageUsage != nil {
 		image := run.ImageUsage
-		usageLog.ImageSize = CreativeStringPtr(image.Resolution)
-		usageLog.ImageSizeBreakdown = map[string]int{image.Resolution: successCount}
 		usageLog.ImageInputCost = image.InputUnit * float64(image.Inputs)
 		usageLog.ImageOutputCost = max(totalCost-usageLog.ImageInputCost, 0)
 	}
