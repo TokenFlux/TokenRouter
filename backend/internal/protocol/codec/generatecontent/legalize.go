@@ -1259,7 +1259,7 @@ func encodeMediaPart(p ir.Part, pPath string, losses *[]ir.Loss) (wireOutPart, b
 	if p.Cache != nil {
 		*losses = append(*losses, ir.Loss{Kind: ir.LossCacheMarkDropped, Path: pPath})
 	}
-	if p.Media == nil || strings.TrimSpace(p.Media.Data) == "" {
+	if p.Media == nil || len(p.Media.Bytes) == 0 && strings.TrimSpace(p.Media.Data) == "" {
 		_ = restoreOrDropExtra(p.Extra, pPath, losses)
 		*losses = append(*losses, ir.Loss{
 			Kind:   ir.LossMediaUnsupported,
@@ -1279,7 +1279,7 @@ func encodeMediaPart(p ir.Part, pPath string, losses *[]ir.Loss) (wireOutPart, b
 	}
 
 	mime := strings.TrimSpace(p.Media.MIME)
-	if p.Media.Source == ir.MediaSourceBase64 {
+	if p.Media.Source == ir.MediaSourceBase64 || p.Media.Source == ir.MediaSourceBytes {
 		if mime == "" {
 			mime = defaultModalityMIME(p.Media.Type)
 		}
@@ -1289,9 +1289,10 @@ func encodeMediaPart(p ir.Part, pPath string, losses *[]ir.Loss) (wireOutPart, b
 		return wireOutPart{
 			part: wirePart{
 				ThoughtSignature: sig,
+				Thought:          p.Media.Stage == ir.ImageThought,
 				InlineData: &wireInlineData{
 					MimeType: mime,
-					Data:     p.Media.Data,
+					Data:     protocol.ImageData{Encoded: p.Media.Data, Bytes: p.Media.Bytes},
 					Unknown:  inlineUnknown,
 				},
 				Unknown: partUnknown,

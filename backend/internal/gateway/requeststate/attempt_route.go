@@ -32,11 +32,15 @@ type AttemptRoute struct {
 	// by value when an admitted route supplied them.
 	protocol  protocol.ProtocolID   // resolved upstream protocol identifier
 	candidate routing.CandidatePlan // captured admitted candidate plan
+	image     bool                  // resolved image intent for this attempt
 	planned   bool                  // candidate plan presence flag
 }
 
 // Protocol returns the upstream protocol selected for this attempt.
 func (a AttemptRoute) Protocol() protocol.ProtocolID { return a.protocol }
+
+// Image identifies image execution when the selected protocol can also carry text.
+func (a AttemptRoute) Image() bool { return a.image }
 
 // Candidate returns the captured candidate by value and reports whether an
 // admitted plan supplied it. An unplanned compatibility route can still have a
@@ -100,11 +104,14 @@ func (s RoutingState) resolveAttempt(snapshot provider.ProviderSnapshot, previou
 			plan = plan.WithReasoningEffort(effort)
 		}
 	}
+	if s.imageIntent.Explicit || s.imageIntent.Infer {
+		plan = plan.WithImageIntent(s.imageIntent)
+	}
 	candidate, ok := plan.ResolveCandidate(snapshot)
 	if !ok {
 		return AttemptRoute{}, false, fmt.Errorf("provider %d has no enabled route for %s", snapshot.ID, s.clientProtocol)
 	}
-	result := AttemptRoute{protocol: candidate.UpstreamProtocol, planned: planned}
+	result := AttemptRoute{protocol: candidate.UpstreamProtocol, planned: planned, image: candidate.Image}
 	if planned {
 		result.candidate = candidate
 	}

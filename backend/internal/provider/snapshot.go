@@ -4,6 +4,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
@@ -128,6 +129,12 @@ func (s ProviderSnapshot) ResolveModelRoute(requested string, source capability.
 // generally. Callers keep the returned values together during an attempt and
 // resolve again against a fresh snapshot when retrying another configuration.
 func (s ProviderSnapshot) ResolveModelRouteForEffort(requested, effort string, source capability.ProtocolID, fallbacks map[capability.ProtocolID][]capability.ProtocolID) (ResolvedModelRoute, bool) {
+	return s.ResolveModelRouteForIntent(requested, effort, source, fallbacks, protocol.ImageIntent{})
+}
+
+// ResolveModelRouteForIntent resolves a mapped identity and the eligible
+// transport for a text or image operation on the same provider snapshot.
+func (s ProviderSnapshot) ResolveModelRouteForIntent(requested, effort string, source capability.ProtocolID, fallbacks map[capability.ProtocolID][]capability.ProtocolID, intent protocol.ImageIntent) (ResolvedModelRoute, bool) {
 	model, matched, effortMatched := s.ModelPolicy.ResolveForEffort(requested, effort)
 	protocols := s.ProtocolsForModel(model)
 	if source == "" {
@@ -138,7 +145,7 @@ func (s ProviderSnapshot) ResolveModelRouteForEffort(requested, effort string, s
 			}
 		}
 	}
-	target, ok := capability.ResolveRoute(protocols, source, fallbacks)
+	target, ok := capability.ResolveRouteForIntent(protocols, source, fallbacks, intent)
 	if !ok {
 		return ResolvedModelRoute{}, false
 	}

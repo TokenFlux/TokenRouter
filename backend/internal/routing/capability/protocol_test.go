@@ -36,6 +36,8 @@ func TestProtocolFallbackTargetsExcludesUnimplementedAnthropicGemini(t *testing.
 	require.Equal(t, []ProtocolID{
 		ProtocolOpenAIResponses,
 		ProtocolOpenAIChatCompletions,
+		ProtocolImagesGenerations,
+		ProtocolImagesEdits,
 		ProtocolAnthropicMessages,
 		ProtocolQoderChat,
 	}, AutomaticProtocolFallbackTargets(ProtocolGeminiGenerateContent))
@@ -52,10 +54,10 @@ func TestGeminiGenerateContentFallbackTargetsAcrossPlatforms(t *testing.T) {
 		expected []ProtocolID // expected single-step conversion targets
 	}{
 		{PlatformAnthropic, []ProtocolID{ProtocolAnthropicMessages}},
-		{PlatformOpenAI, []ProtocolID{ProtocolOpenAIResponses, ProtocolOpenAIChatCompletions}},
+		{PlatformOpenAI, []ProtocolID{ProtocolOpenAIResponses, ProtocolOpenAIChatCompletions, ProtocolImagesGenerations, ProtocolImagesEdits}},
 		{PlatformGemini, []ProtocolID{}},
 		{PlatformAntigravity, []ProtocolID{}},
-		{PlatformGrok, []ProtocolID{ProtocolOpenAIResponses, ProtocolOpenAIChatCompletions}},
+		{PlatformGrok, []ProtocolID{ProtocolOpenAIResponses, ProtocolOpenAIChatCompletions, ProtocolImagesGenerations, ProtocolImagesEdits}},
 		{PlatformQoder, []ProtocolID{ProtocolQoderChat}},
 		{PlatformKimi, []ProtocolID{ProtocolAnthropicMessages, ProtocolOpenAIResponses, ProtocolOpenAIChatCompletions}},
 		{PlatformZhipu, []ProtocolID{ProtocolAnthropicMessages, ProtocolOpenAIChatCompletions}},

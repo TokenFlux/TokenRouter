@@ -27,8 +27,8 @@ Responses WebSocket 的客户端许可在分组协议控制中设置，提供商
 | `gemini_generate_content` | Gemini GenerateContent | `POST /v1beta/models/{model}:generateContent`、`:streamGenerateContent` | 现有的十一个文本平台 |
 | `systemone` | SystemOne | `POST /v1/systemone` | Jev、OpenCode |
 | `openai_embeddings` | Embeddings | `POST /v1/embeddings` | OpenAI |
-| `openai_images_generations` | Images 图片生成 | `POST /v1/images/generations` | OpenAI、Grok |
-| `openai_images_edits` | Images 图片编辑 | `POST /v1/images/edits` | OpenAI、Grok |
+| `openai_images_generations` | Images 图片生成 | `POST /v1/images/generations` | OpenAI、Grok、Gemini |
+| `openai_images_edits` | Images 图片编辑 | `POST /v1/images/edits` | OpenAI、Grok、Gemini |
 | `grok_videos_generations` | 视频生成 | `POST /v1/videos/generations` | Grok |
 | `grok_videos_edits` | 视频编辑 | `POST /v1/videos/edits` | Grok |
 | `grok_videos_extensions` | 视频扩展 | `POST /v1/videos/extensions` | Grok |
@@ -107,6 +107,8 @@ OpenAI API Key 图片流模式：
 
 - 单步文本转换：支持转换及自动顺序以目录 `fallback_targets` 为准，管理员可缩小集合、调序或关闭，但仅支持一步转换。同分组不同候选可解析出不同目标协议（如 Chat 请求在 OpenAI 原生处理、Anthropic 转 Messages、Gemini 转 GenerateContent）。
 - 同协议工具适配：Responses HTTP 与 WS HTTP 桥命中仅支持普通函数的上游时，就地降级并还原 `custom`、`namespace`、`tool_search`，其余字段与流事件原样透传（见[工具适配](../architecture/protocol_conversion.md#tool_adaptation)）。
+- [生图转换](../architecture/protocol_conversion.md#image_conversion)：Images 生成与编辑可转 Gemini GenerateContent。Gemini 声明输出 `IMAGE` 或提供 `imageConfig` 时按生图选路，省略时仅最终映射模型明确只输出图片才能补判。普通看图问答与计数动作不适用。
+- Gemini 生图按实际参考图选择 OpenAI API Key 或 Grok 的 Images 生成或编辑，也可直接使用 OpenAI OAuth 的 Responses 图片工具。允许列表中的 Responses 只在该 OAuth 图片路线或普通文本转换中适用。缺键自动发现新增路线，显式空数组维持原生限定。
 - 专项转换路线：OpenAI OAuth Images 转 Responses、Grok WebSocket 转 HTTP Responses、Grok 搜索和 Compact 转 Responses、PAT Alpha Search 转 hosted web search。
 - 跨提供商切换约束：选中后按解析路线执行，换号后重验模型和路线。`previous_response_id`、WebSocket 和 Live 会话、签名及已开始的流会限制跨提供商切换。
 

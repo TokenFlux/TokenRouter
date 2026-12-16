@@ -33,6 +33,7 @@ type wireUsageMetadata struct {
 	ThoughtsTokenCount      *int64              `json:"thoughtsTokenCount,omitzero"`      // generated reasoning tokens billed as output
 	TotalTokenCount         *int64              `json:"totalTokenCount,omitzero"`         // upstream total token sum
 	PromptTokensDetails     []wireModalityCount `json:"promptTokensDetails,omitzero"`     // per-modality prompt token breakdown
+	CacheTokensDetails      []wireModalityCount `json:"cacheTokensDetails,omitzero"`      // cached subset of prompt modalities
 	CandidatesTokensDetails []wireModalityCount `json:"candidatesTokensDetails,omitzero"` // per-modality output token breakdown
 }
 
@@ -51,6 +52,7 @@ type wireUsageMetadataWrite struct {
 	ThoughtsTokenCount      int64                    `json:"thoughtsTokenCount,omitzero"`      // positive generated reasoning tokens
 	TotalTokenCount         int64                    `json:"totalTokenCount"`                  // promptTokenCount + candidatesTokenCount + thoughtsTokenCount
 	PromptTokensDetails     []wireModalityCountWrite `json:"promptTokensDetails,omitzero"`     // optional image/audio prompt breakdown
+	CacheTokensDetails      []wireModalityCountWrite `json:"cacheTokensDetails,omitzero"`      // optional cached image breakdown
 	CandidatesTokensDetails []wireModalityCountWrite `json:"candidatesTokensDetails,omitzero"` // optional image/audio output breakdown
 }
 
@@ -63,20 +65,12 @@ type wireModalityCountWrite struct {
 // streamUsageTracker merges non-null Gemini usageMetadata observations across
 // sparse SSE frames into cumulative disjoint IR Usage snapshots.
 type streamUsageTracker struct {
-	// hasPrompt through hasCandDetails track whether each optional usageMetadata
-	// field has arrived on any frame so later sparse frames omit unmentioned
-	// fields without erasing earlier prompt, cache, or modality observations.
-	hasPrompt     bool                // whether promptTokenCount was observed
-	hasCached     bool                // whether cachedContentTokenCount was observed
-	hasCandidates bool                // whether candidatesTokenCount was observed
-	hasThoughts   bool                // whether thoughtsTokenCount was observed
-	hasPromptDets bool                // whether promptTokensDetails was observed
-	hasCandDets   bool                // whether candidatesTokensDetails was observed
 	promptTokens  int64               // latest observed promptTokenCount
 	cachedTokens  int64               // latest observed cachedContentTokenCount
 	candTokens    int64               // latest observed candidatesTokenCount
 	thoughtTokens int64               // latest observed thoughtsTokenCount
 	promptDetails []wireModalityCount // latest observed promptTokensDetails
+	cacheDetails  []wireModalityCount // latest observed cacheTokensDetails
 	candDetails   []wireModalityCount // latest observed candidatesTokensDetails
 	prevSnapshot  *ir.Usage           // previous emitted Usage snapshot for monotonicity
 }
@@ -129,27 +123,24 @@ func (t *streamUsageTracker) observe(frameBytes []byte, rawUsage jsontext.Value)
 	}
 
 	if parsed.PromptTokenCount != nil {
-		t.hasPrompt = true
 		t.promptTokens = *parsed.PromptTokenCount
 	}
 	if parsed.CachedContentTokenCount != nil {
-		t.hasCached = true
 		t.cachedTokens = *parsed.CachedContentTokenCount
 	}
 	if parsed.CandidatesTokenCount != nil {
-		t.hasCandidates = true
 		t.candTokens = *parsed.CandidatesTokenCount
 	}
 	if parsed.ThoughtsTokenCount != nil {
-		t.hasThoughts = true
 		t.thoughtTokens = *parsed.ThoughtsTokenCount
 	}
 	if len(parsed.PromptTokensDetails) > 0 {
-		t.hasPromptDets = true
 		t.promptDetails = parsed.PromptTokensDetails
 	}
+	if len(parsed.CacheTokensDetails) > 0 {
+		t.cacheDetails = parsed.CacheTokensDetails
+	}
 	if len(parsed.CandidatesTokensDetails) > 0 {
-		t.hasCandDets = true
 		t.candDetails = parsed.CandidatesTokensDetails
 	}
 
@@ -157,17 +148,19 @@ func (t *streamUsageTracker) observe(frameBytes []byte, rawUsage jsontext.Value)
 	// clamp at zero so inconsistent compatible totals never yield negative Input.
 	freshInput := max(t.promptTokens-t.cachedTokens, 0)
 	imageIn, audioIn := sumModalityTokens(t.promptDetails)
+	imageCache, _ := sumModalityTokens(t.cacheDetails)
 	imageOut, audioOut := sumModalityTokens(t.candDetails)
 
 	cur := &ir.Usage{
-		Input:       freshInput,
-		CacheRead:   max(t.cachedTokens, 0),
-		Output:      max(t.candTokens, 0) + max(t.thoughtTokens, 0),
-		Reasoning:   max(t.thoughtTokens, 0),
-		ImageInput:  imageIn,
-		ImageOutput: imageOut,
-		AudioInput:  audioIn,
-		AudioOutput: audioOut,
+		Input:          freshInput,
+		CacheRead:      max(t.cachedTokens, 0),
+		Output:         max(t.candTokens, 0) + max(t.thoughtTokens, 0),
+		Reasoning:      max(t.thoughtTokens, 0),
+		ImageInput:     imageIn,
+		ImageCacheRead: imageCache,
+		ImageOutput:    imageOut,
+		AudioInput:     audioIn,
+		AudioOutput:    audioOut,
 	}
 	mergeMonotonicUsage(t.prevSnapshot, cur)
 	t.prevSnapshot = cur.Clone()
@@ -293,6 +286,11 @@ func validateNonNegativeGeminiUsage(w wireUsageMetadata) error {
 			return errors.New("usageMetadata.promptTokensDetails tokenCount must be nonnegative")
 		}
 	}
+	for _, d := range w.CacheTokensDetails {
+		if d.TokenCount != nil && *d.TokenCount < 0 {
+			return errors.New("usageMetadata.cacheTokensDetails tokenCount must be nonnegative")
+		}
+	}
 	for _, d := range w.CandidatesTokensDetails {
 		if d.TokenCount != nil && *d.TokenCount < 0 {
 			return errors.New("usageMetadata.candidatesTokensDetails tokenCount must be nonnegative")
@@ -372,6 +370,10 @@ func encodeGeminiUsage(u *ir.Usage) *wireUsageMetadataWrite {
 		})
 	}
 
+	var cacheDetails []wireModalityCountWrite
+	if u.ImageCacheRead > 0 {
+		cacheDetails = []wireModalityCountWrite{{Modality: "IMAGE", TokenCount: u.ImageCacheRead}}
+	}
 	var candDetails []wireModalityCountWrite
 	if u.ImageOutput > 0 {
 		candDetails = append(candDetails, wireModalityCountWrite{
@@ -393,6 +395,7 @@ func encodeGeminiUsage(u *ir.Usage) *wireUsageMetadataWrite {
 		ThoughtsTokenCount:      thoughts,
 		TotalTokenCount:         total,
 		PromptTokensDetails:     promptDetails,
+		CacheTokensDetails:      cacheDetails,
 		CandidatesTokensDetails: candDetails,
 	}
 }

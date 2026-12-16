@@ -286,20 +286,21 @@ func DedupeRepeatedJSONArgumentString(arguments string) (string, bool) {
 // fields independently and keep earlier values elsewhere. This differs from
 // ParseSSEUsageBytesWithType, which consults a separate event label and keeps
 // earlier counts when a terminal object has no positive counter. Callers
-// select the policy and serialize aggregate mutation.
-func ParseSSEUsageBytes(data []byte, usage *ForwardUsage) {
+// select the policy and serialize aggregate mutation. A true result includes
+// an explicitly reported all-zero snapshot.
+func ParseSSEUsageBytes(data []byte, usage *ForwardUsage) bool {
 	if usage == nil || len(data) == 0 || bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]")) {
-		return
+		return false
 	}
 	// The literal screen skips ordinary delta payloads before validation and
 	// envelope lookup. An escaped usage key can miss this screen even when a
 	// later full JSON parser would recognize it.
 	if !bytes.Contains(data, []byte(`"usage"`)) {
-		return
+		return false
 	}
 	parsedUsage, usageObject, ok := extractOpenAIUsage(data)
 	if !ok {
-		return
+		return false
 	}
 	// Terminal object presence replaces earlier progressive counts as one unit,
 	// including zero fields; merging here would keep stale categories from earlier events.
@@ -311,9 +312,10 @@ func ParseSSEUsageBytes(data []byte, usage *ForwardUsage) {
 			parsedUsage.ServerToolUse = usage.ServerToolUse
 		}
 		*usage = parsedUsage
-		return
+		return true
 	}
 	MergeOpenAIUsageNonZero(usage, parsedUsage)
+	return true
 }
 
 // MergeOpenAIUsageNonZero replaces each token counter with a positive source

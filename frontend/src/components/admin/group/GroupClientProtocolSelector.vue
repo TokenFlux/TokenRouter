@@ -64,6 +64,16 @@
         >
           {{ t('admin.protocols.responsesWebSocketHTTPHint') }}
         </p>
+        <p
+          v-if="
+            protocol.id === 'gemini_generate_content' &&
+            isEnabled(protocol.id) &&
+            fallbackMode(protocol.id) !== 'native'
+          "
+          class="mt-2 input-hint"
+        >
+          {{ t('admin.protocols.geminiImageFallbackHint') }}
+        </p>
         <!-- Conversion targets can exchange positions, so rows use index keys and disable movement animation to keep the edited slot stable. -->
         <RuleListEditor
           v-if="

@@ -6,6 +6,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/chat"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/generatecontent"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/images"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/messages"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/qoderchat"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/responses"
@@ -24,12 +25,16 @@ var (
 	// upstream-only Qoder protocol codecs explicitly so Exchange and mockupstream
 	// resolve codecs without package init side effects.
 	clientCodecs = map[protocol.ProtocolID]clientCodec{
+		protocol.ProtocolImagesGenerations:     imagesCodecAdapter{images.Codec{Protocol: protocol.ProtocolImagesGenerations}},
+		protocol.ProtocolImagesEdits:           imagesCodecAdapter{images.Codec{Protocol: protocol.ProtocolImagesEdits}},
 		protocol.ProtocolAnthropicMessages:     messagesCodecAdapter{},
 		protocol.ProtocolOpenAIResponses:       responsesCodecAdapter{},
 		protocol.ProtocolOpenAIChatCompletions: chatCodecAdapter{},
 		protocol.ProtocolGeminiGenerateContent: generatecontentCodecAdapter{},
 	}
 	upstreamCodecs = map[protocol.ProtocolID]upstreamCodec{
+		protocol.ProtocolImagesGenerations:     imagesCodecAdapter{images.Codec{Protocol: protocol.ProtocolImagesGenerations}},
+		protocol.ProtocolImagesEdits:           imagesCodecAdapter{images.Codec{Protocol: protocol.ProtocolImagesEdits}},
 		protocol.ProtocolAnthropicMessages:     messagesCodecAdapter{},
 		protocol.ProtocolOpenAIResponses:       responsesCodecAdapter{},
 		protocol.ProtocolOpenAIChatCompletions: chatCodecAdapter{},
@@ -139,6 +144,9 @@ type lateToolSignatureDrainer interface {
 type generatecontentStreamDecoderAdapter struct {
 	*generatecontent.StreamDecoder // embedded stateful Gemini SSE stream decoder
 }
+
+// imagesCodecAdapter binds operation-aware JSON and SSE views.
+type imagesCodecAdapter struct{ images.Codec }
 
 // NewStreamDecoder allocates a fresh Anthropic Messages upstream StreamDecoder
 // wrapped to satisfy convert.StreamDecoder. Callers must construct a separate
@@ -332,4 +340,12 @@ func lookupUpstreamCodec(proto protocol.ProtocolID) (upstreamCodec, error) {
 		return nil, fmt.Errorf("convert: unsupported upstream protocol %q", proto)
 	}
 	return u, nil
+}
+
+// NewStreamDecoder starts a fresh image deduplication scope.
+func (imagesCodecAdapter) NewStreamDecoder() StreamDecoder { return &images.StreamDecoder{} }
+
+// NewStreamEncoder selects generation or edit completion events.
+func (c imagesCodecAdapter) NewStreamEncoder(view ClientView) StreamEncoder {
+	return &images.StreamEncoder{Protocol: c.Protocol, View: view}
 }

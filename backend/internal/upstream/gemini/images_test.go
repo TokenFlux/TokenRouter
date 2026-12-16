@@ -5,8 +5,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -15,6 +17,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
+
+// images_test.go verifies image transport and semantic response handling.
 
 // TestGenerateImagesLocalWireAndLastOutput returns two inline image spellings
 // from a local TLS generation endpoint. It checks controls,
@@ -39,39 +43,22 @@ func TestGenerateImagesLocalWireAndLastOutput(t *testing.T) {
 	}))
 	defer server.Close()
 	var closes, releases atomic.Int32
-	options := ImageOptions{Mode: APIKeyCredential, Model: "gemini-image", APIKey: func() string { return "fixture" }, BaseURL: func() string { return server.URL }, ValidateGeminiBaseURL: func(v string) (string, error) { return v, nil }, ApplyHeaders: func(h http.Header) { h.Set("x-goog-api-key", "overridden-fixture") }, Do: func(req *http.Request) (*http.Response, error) {
+	options := ImageOptions{Request: RequestPlan{Mode: APIKeyCredential, Model: "gemini-image", APIKey: func() string { return "fixture" }, BaseURL: func() string { return server.URL }, ValidateURL: func(v string) (string, error) { return v, nil }, ApplyHeaders: func(h http.Header) { h.Set("x-goog-api-key", "overridden-fixture") }}, Do: func(req *http.Request) (*http.Response, error) {
 		res, err := server.Client().Do(req)
 		if res != nil {
 			res.Body = &executeBody{ReadCloser: res.Body, closes: &closes}
 		}
 		return res, err
 	}, HTTPError: func(status int, message string) error { return fmt.Errorf("http %d: %s", status, message) }, Invalid: fmt.Errorf, ErrorMessage: func(b []byte) string { return string(b) }, Enter: func() (func(), error) { return func() { releases.Add(1) }, nil }}
-	outputs, err := GenerateImages(context.Background(), BuildImageRequest(ImageRequestInput{Prompt: "fixture", ImageSize: "2K", ThinkingLevel: "low"}), options)
+	body := []byte(`{"contents":[{"parts":[{"text":"fixture"}]}],"generationConfig":{"responseModalities":["TEXT","IMAGE"],"imageConfig":{"imageSize":"2K"},"thinkingConfig":{"thinkingLevel":"low","includeThoughts":false}}}`)
+	result, err := GenerateImagesDetailed(t.Context(), body, options)
+	outputs := result.Outputs
 	require.NoError(t, err)
 	require.Len(t, outputs, 1)
 	require.Equal(t, last, outputs[0].Bytes)
 	require.Equal(t, 0, outputs[0].Index)
 	require.EqualValues(t, 1, closes.Load())
 	require.EqualValues(t, 1, releases.Load())
-
-	// Explicit transparent background serializes as uppercase TRANSPARENT on
-	// imageConfig, whereas auto leaves background omitted for legacy models.
-	transparentReq := BuildImageRequest(ImageRequestInput{
-		Prompt:     "sticker",
-		ImageSize:  "8K",
-		Background: "transparent",
-	})
-	require.NotNil(t, transparentReq.GenerationConfig.ImageConfig)
-	require.Equal(t, "8K", transparentReq.GenerationConfig.ImageConfig.ImageSize)
-	require.Equal(t, "TRANSPARENT", transparentReq.GenerationConfig.ImageConfig.Background)
-
-	autoReq := BuildImageRequest(ImageRequestInput{
-		Prompt:     "sticker",
-		ImageSize:  "4K",
-		Background: "auto",
-	})
-	require.NotNil(t, autoReq.GenerationConfig.ImageConfig)
-	require.Empty(t, autoReq.GenerationConfig.ImageConfig.Background)
 }
 
 // TestParseImageOutputsClassifiesSemanticHTTP200Failures feeds safety,
@@ -212,5 +199,65 @@ func TestGeminiImageResultFailure(t *testing.T) {
 		var failure *upstream.ImageFailure
 		require.ErrorAs(t, err, &failure)
 		require.Equal(t, tc.code, failure.Code)
+	}
+}
+
+// TestGenerateImagesBearerRequest verifies that the shared Gemini transport
+// wraps exactly the project-bearing OAuth variant and preserves large numbers.
+func TestGenerateImagesBearerRequest(t *testing.T) {
+	const payload = `{"contents":[{"parts":[{"text":"draw"}]}],"extra":9007199254740993}`
+	const result = `{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"iVBORw0KGgo="}}]}}]}`
+	for _, tc := range []struct {
+		name                  string
+		mode                  CredentialMode
+		project, expectedPath string
+		wrapped               bool
+	}{
+		{"oauth", OAuthCredential, "project-id", "/v1internal:generateContent", true},
+		{"studio", OAuthCredential, "", "/v1beta/models/gemini-image:generateContent", false},
+		{"vertex", ServiceAccountCredential, "project-id", "/vertex:generateContent", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tokenCalls := 0
+			opts := ImageOptions{
+				Request: RequestPlan{
+					Mode: tc.mode, Model: "gemini-image",
+					Token: func(context.Context) (TokenSnapshot, error) {
+						tokenCalls++
+						return TokenSnapshot{AccessToken: "fixture", ProjectID: tc.project}, nil
+					},
+					BaseURL:     func() string { return "https://example.invalid" },
+					ValidateURL: func(base string) (string, error) { return base, nil },
+					VertexURL: func(action string, stream bool) (string, error) {
+						require.False(t, stream)
+						return "https://example.invalid/vertex:" + action, nil
+					},
+				},
+				Do: func(req *http.Request) (*http.Response, error) {
+					require.Equal(t, tc.expectedPath, req.URL.Path)
+					require.Equal(t, "Bearer fixture", req.Header.Get("Authorization"))
+					if tc.mode == OAuthCredential {
+						require.NotEmpty(t, req.Header.Get("User-Agent"))
+					}
+					wire, err := io.ReadAll(req.Body)
+					require.NoError(t, err)
+					reply := result
+					if tc.wrapped {
+						require.Contains(t, string(wire), `"project":"project-id"`)
+						require.Contains(t, string(wire), `"request":`+payload)
+						reply = `{"response":` + result + `}`
+					} else {
+						require.Equal(t, payload, string(wire))
+					}
+					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(reply))}, nil
+				},
+				Invalid:   fmt.Errorf,
+				HTTPError: func(status int, msg string) error { return fmt.Errorf("status %d: %s", status, msg) },
+			}
+			res, err := GenerateImagesDetailed(t.Context(), []byte(payload), opts)
+			require.NoError(t, err)
+			require.Len(t, res.Outputs, 1)
+			require.Equal(t, 1, tokenCalls)
+		})
 	}
 }

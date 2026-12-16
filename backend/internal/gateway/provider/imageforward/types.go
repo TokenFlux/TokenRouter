@@ -8,15 +8,17 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
 // types.go defines HTTP-independent image execution dependencies and attempt diagnostics shared between gateway services and Creative Studio.
@@ -25,7 +27,7 @@ import (
 // same multi-provider resilience rules without forging synthetic HTTP writers.
 //
 // Image consumers borrow validated documents only during the native exchange.
-// Diagnostics retain no prompt or media bytes.
+// Only sanitized metadata may leave the request scope through diagnostics.
 
 // RequestBuilderServices supplies URL resolution, outbound allowlist checks,
 // TLS profile lookup, and OAuth Responses carrier construction.
@@ -36,6 +38,19 @@ type RequestBuilderServices interface {
 	ValidateBaseURL(string) (string, error)
 	// TLSProfile selects the TLS fingerprint profile configured for the provider.
 	TLSProfile(*gatewayprovider.ExecutionProvider, ...egress.TLSFingerprintRouterMatchResult) *tlsfingerprint.Profile
+}
+
+// CompatibleSelector is the Images scheduler used by creative failover.
+// The one-attempt HTTP exchange does not depend on a concrete scheduler.
+type CompatibleSelector interface {
+	SelectProviderWithSchedulerForImages(context.Context, *int64, string, string, map[int64]struct{}) (*gatewayprovider.SelectionResult, scheduler.PlatformDecision, error)
+	ReportOpenAIProviderScheduleResultForSelection(*gatewayprovider.SelectionResult, int64, string, bool, *int)
+}
+
+// GeminiSelector preserves generic scheduler admission and timing feedback.
+type GeminiSelector interface {
+	SelectProviderWithLoadAwareness(context.Context, *int64, string, string, map[int64]struct{}) (*gatewayprovider.SelectionResult, error)
+	ReportAdvancedProviderScheduleResult(*gatewayprovider.SelectionResult, int64, bool, *forward.MessagesResult)
 }
 
 // Dependencies holds shared Gin-free execution, scheduling, health, error-rule,
@@ -64,8 +79,8 @@ type Dependencies struct {
 	// SelectCompatible and SelectGeneric drive in-turn failover across OpenAI,
 	// Grok, and Gemini candidate providers within the run's target group when
 	// earlier provider attempts fail with retryable errors.
-	SelectCompatible *selection.Compatible // OpenAI and Grok load-aware provider selector
-	SelectGeneric    *selection.Generic    // Gemini load-aware provider selector
+	SelectCompatible CompatibleSelector // OpenAI and Grok load-aware provider selector
+	SelectGeneric    GeminiSelector     // Gemini load-aware provider selector
 
 	// StopOAuth429 optionally stops further provider switches after configured
 	// OAuth 429 limits are reached; nil disables OAuth-specific switch caps.
@@ -84,29 +99,38 @@ type InitialSelection struct {
 	Release       func()                           // idempotent initial provider slot release
 }
 
-// attemptDiagnostics retains sanitized error metadata and Ops observations from
-// a single provider exchange without storing user prompts or media payloads.
-type attemptDiagnostics struct {
+// AttemptDiagnostics carries the result of one provider exchange. Response,
+// Outputs and RawMessage are transient and must never be logged directly.
+type AttemptDiagnostics struct {
+	SentSize         string       // actual image size or resolution sent to the provider
+	SentQuality      string       // requested quality after target capability filtering
+	Response         *ir.Response // validated image output for delivery to protocol clients
+	Losses           []ir.Loss    // conversion diagnostics for this attempt
+	InputImageCount  int          // number of submitted references excluding the mask
+	ObservedImages   int          // completed upstream images, including failed deliveries
+	ImageOutputSizes []string     // sizes in completion order when available
+	ImageFrameCount  int          // validated GIF billing units
+
 	ObservedStatus int    // real upstream status when the gateway synthesized a failure
 	Detail         string // numeric-only diagnostics
 
-	StatusCode         int                         // observed HTTP status or 0 for transport/semantic errors
-	ErrorCode          string                      // upstream or semantic protocol error code
-	ErrorType          string                      // upstream protocol error category
-	RawMessage         string                      // extracted upstream diagnostic text before prompt scrubbing
-	Retryable          bool                        // whether queue-level retries may run if failover exhausts
-	UserError          bool                        // true when failure stems from prompt, media, or parameter input
-	UpstreamURL        string                      // query-stripped outbound endpoint URL
-	RequestID          string                      // upstream request correlation header
-	SkipOps            bool                        // administrator passthrough rule requested skip_monitoring
-	ExcludeSLA         bool                        // administrator passthrough rule requested exclude_from_sla
-	FailoverErr        error                       // non-nil when gateway/media.RunImages should switch providers
-	TerminalErr        error                       // terminal classified CreativeUpstreamError when switching declines
-	ServedImageQuality string                      // Quality reported on an image receipt.
-	Outputs            []creative.CreativeOutput   // decoded generated image outputs from succeeded attempt
-	Usage              creative.CreativeTokenUsage // normalized six-bucket multimodal token usage counters
-	ServiceTier        string                      // upstream billing service tier reported on response
-	ModelVersion       string                      // upstream model version identifier when returned
+	StatusCode         int                       // observed HTTP status or 0 for transport/semantic errors
+	ErrorCode          string                    // upstream or semantic protocol error code
+	ErrorType          string                    // upstream protocol error category
+	RawMessage         string                    // extracted upstream diagnostic text before prompt scrubbing
+	Retryable          bool                      // whether queue-level retries may run if failover exhausts
+	UserError          bool                      // true when failure stems from prompt, media, or parameter input
+	UpstreamURL        string                    // query-stripped outbound endpoint URL
+	RequestID          string                    // upstream request correlation header
+	SkipOps            bool                      // administrator passthrough rule requested skip_monitoring
+	ExcludeSLA         bool                      // administrator passthrough rule requested exclude_from_sla
+	FailoverErr        error                     // non-nil when gateway/media.RunImages should switch providers
+	TerminalErr        error                     // terminal classified CreativeUpstreamError when switching declines
+	ServedImageQuality string                    // Quality reported on an image receipt.
+	Outputs            []creative.CreativeOutput // decoded generated image outputs from succeeded attempt
+	Usage              *ir.Usage                 // disjoint counters retained independently of output delivery
+	ServiceTier        string                    // upstream billing service tier reported on response
+	ModelVersion       string                    // upstream model version identifier when returned
 }
 
 // providerProxyURL returns the configured proxy URL string for an execution

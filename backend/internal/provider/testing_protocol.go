@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
@@ -21,6 +22,7 @@ import (
 
 // TestProtocolRoute identifies the client entry and resolved upstream test endpoint.
 type TestProtocolRoute struct {
+	Image            bool                  // GenerateContent selection resolved to an image-only model
 	ClientProtocol   capability.ProtocolID // selected group entry protocol
 	UpstreamProtocol capability.ProtocolID // resolved provider execution protocol
 }
@@ -59,8 +61,9 @@ func (r TestProtocolRoute) SupportsProvider(value ProviderSnapshot, model string
 	if !slices.Contains(GroupProbeProtocols(), r.ClientProtocol) || r.UpstreamProtocol == "" {
 		return false
 	}
-	resolved, ok := value.ResolveModelRoute(model, r.ClientProtocol,
-		map[capability.ProtocolID][]capability.ProtocolID{r.ClientProtocol: {r.UpstreamProtocol}})
+	intent := protocol.ImageIntent{Explicit: r.Image || r.UpstreamProtocol == capability.ProtocolImagesGenerations, Count: 1}
+	resolved, ok := value.ResolveModelRouteForIntent(model, "", r.ClientProtocol,
+		map[capability.ProtocolID][]capability.ProtocolID{r.ClientProtocol: {r.UpstreamProtocol}}, intent)
 	if !ok || resolved.Protocol != r.UpstreamProtocol {
 		return false
 	}

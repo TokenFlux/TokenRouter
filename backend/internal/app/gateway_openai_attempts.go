@@ -71,6 +71,7 @@ func provideOpenAIAttemptBindings(
 		b.Sessions = openaiattempt.SessionPorts{New: generic.NewSessionAttempts, Track: generic.TrackSessionAttempt, IncrementRPM: generic.IncrementProviderRPM}
 	}
 	if unified != nil {
+		b.Forward.Images = unified.Images
 		b.Forward.Forward = unified.Responses
 		b.Forward.ForwardAsAnthropic = unified.Messages
 		b.Forward.ForwardAsChatCompletions = unified.Chat

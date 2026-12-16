@@ -75,12 +75,11 @@ func (a catalogProvider) ResolveMappedModel(model string) (string, bool) {
 // route selection.
 func (a catalogProvider) PlatformID() string { return a.Platform }
 
-// AllowsProtocol reports whether the captured native protocols accept source
+// ResolveProtocol resolves the captured native protocols for source
 // under supplied group fallbacks. Route resolution applies the capability
 // rules and leaves the captured protocol snapshot unchanged.
-func (a catalogProvider) AllowsProtocol(source protocol.ProtocolID, fallbacks map[protocol.ProtocolID][]protocol.ProtocolID) bool {
-	_, ok := capability.ResolveRoute(a.protocols, source, fallbacks)
-	return ok
+func (a catalogProvider) ResolveProtocol(source protocol.ProtocolID, fallbacks map[protocol.ProtocolID][]protocol.ProtocolID, intent protocol.ImageIntent) (protocol.ProtocolID, bool) {
+	return capability.ResolveRouteForIntent(a.protocols, source, fallbacks, intent)
 }
 
 // AttributeTarget builds the provider-specific modelrules target including base

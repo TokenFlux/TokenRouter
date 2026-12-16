@@ -327,6 +327,8 @@ internal/gateway/requeststate internal/routing internal/upstream`, Tests: ""},
 internal/protocol/openai internal/protocol/sse internal/protocol/wirejson`, Tests: "internal/protocol/testkit"},
 		"internal/protocol/codec/generatecontent": {Production: `internal/protocol internal/protocol/codec/generatecontent internal/protocol/gemini
 internal/protocol/ir internal/protocol/sse internal/protocol/wirejson`, Tests: "internal/protocol/testkit"},
+		"internal/protocol/codec/images": {Production: `internal/protocol internal/protocol/codec/images internal/protocol/ir
+internal/protocol/openai internal/protocol/sse internal/protocol/wirejson`, Tests: "internal/protocol/testkit"},
 		"internal/protocol/codec/messages": {Production: `internal/protocol internal/protocol/anthropic internal/protocol/codec/messages
 internal/protocol/ir internal/protocol/sse internal/protocol/wirejson`, Tests: "internal/protocol/testkit"},
 		"internal/protocol/codec/qoderchat": {Production: `internal/protocol internal/protocol/codec/qoderchat internal/protocol/ir
@@ -334,7 +336,7 @@ internal/protocol/qoder internal/protocol/sse internal/protocol/wirejson`, Tests
 		"internal/protocol/codec/responses": {Production: `internal/protocol internal/protocol/codec/responses internal/protocol/ir
 internal/protocol/openai internal/protocol/sse internal/protocol/wirejson`, Tests: "internal/protocol/testkit"},
 		"internal/protocol/convert": {Production: `internal/protocol internal/protocol/codec/chat internal/protocol/codec/generatecontent
-internal/protocol/codec/messages internal/protocol/codec/qoderchat internal/protocol/codec/responses
+internal/protocol/codec/images internal/protocol/codec/messages internal/protocol/codec/qoderchat internal/protocol/codec/responses
 internal/protocol/convert internal/protocol/ir internal/protocol/qoder internal/protocol/sse internal/protocol/wirejson`, Tests: "internal/protocol/testkit"},
 		"internal/protocol/systemone":            {Production: "internal/protocol internal/protocol/systemone internal/protocol/wirejson", Tests: ""},
 		"internal/protocol/gemini":               {Production: "internal/protocol internal/protocol/gemini", Tests: ""},
@@ -414,6 +416,8 @@ internal/upstream/zhipu/...`, Tests: ""},
 	}
 
 	pureFileStandard = map[string]string{
+		// Encode buffered image edits without accessing files.
+		"internal/protocol/codec/images/request_encode.go": "mime/multipart",
 		// SystemOne parses buffered multipart envelopes without acquiring files or
 		// network connections; only the codec and its fixture builder need MIME helpers.
 		"internal/protocol/systemone/payload.go":      "mime mime/multipart",
@@ -466,7 +470,7 @@ internal/upstream/zhipu/...`, Tests: ""},
 		// Catalogue readers and offline capability fixtures receive permissions only
 		// in the production or test files that consume them.
 		{Scope: "internal/modelcatalog", Imports: "internal/provider/modelrules", Files: "testkit/catalog.go"},
-		{Scope: "internal/gateway/provider", Imports: "internal/modelcatalog", Files: "selection/candidate_policy_test.go model_qualification_test.go model_display.go model_attributes.go responses_effort.go grok_codec_test.go model_attributes_test.go googleforward/gemini_attempts_external_test.go grokforward/contracts.go grokforward/responses.go imageforward/attempts.go imageforward/request_builders.go imageforward/request_builders_test.go modelidentity/thinking.go"},
+		{Scope: "internal/gateway/provider", Imports: "internal/modelcatalog", Files: "selection/candidate_policy_test.go model_qualification_test.go model_display.go model_attributes.go responses_effort.go grok_codec_test.go model_attributes_test.go googleforward/gemini_attempts_external_test.go grokforward/contracts.go grokforward/responses.go imageforward/request_builders.go imageforward/request_builders_test.go modelidentity/thinking.go"},
 		{Scope: "internal/gateway/provider", Imports: "internal/modelcatalog/testkit", Files: "grok_codec_test.go model_attributes_test.go creative_catalog_test.go imageforward/runner_test.go model_qualification_test.go selection/candidate_policy_test.go selection/probes_test.go googleforward/gemini_attempts_external_test.go googleforward/helpers_external_test.go"},
 		{Scope: "internal/provider/httpapi", Imports: "internal/modelcatalog/testkit", Files: "management_catalog_test.go provider_probe_scenario_test.go"},
 		// Token persistence tests round-trip real ciphertext through the migrated store and identity service.

@@ -97,7 +97,7 @@ type (
 // OAuth acquisition couples the token and project before choosing an internal
 // wrapper or REST route. Compatibility streaming controls the generation
 // action, with the OAuth upstream stream choice taking precedence. Internal
-// wrapping reencodes decoded JSON, while unwrapped compatibility requests
+// wrapping embeds the validated raw JSON, while unwrapped compatibility requests
 // delegate REST normalization. Credential, base-validation, payload-decode, or
 // URL-construction errors return before network exchange.
 func BuildRequest(ctx context.Context, body []byte, plan RequestPlan) (*http.Request, string, error) {
@@ -146,16 +146,17 @@ func BuildRequest(ctx context.Context, body []byte, plan RequestPlan) (*http.Req
 		if stream {
 			target += "?alt=sse"
 		}
-		// Wrap the generation body together with the acquired project and selected
-		// model so the internal endpoint receives one routing envelope tied to that
-		// token snapshot.
-		var inner any
-		if err := json.Unmarshal(body, &inner); err != nil {
+		// Embed the prepared request directly. Decoding through interface{} would
+		// allocate full inline media strings and round large extension numbers.
+		if len(body) == 0 {
+			return nil, "", errors.New("empty gemini request")
+		}
+		wire, err = json.Marshal(map[string]any{
+			"model": plan.Model, "project": strings.TrimSpace(token.ProjectID), "request": json.RawMessage(body),
+		})
+		if err != nil {
 			return nil, "", fmt.Errorf("failed to parse gemini request: %w", err)
 		}
-		// The envelope contains only decoded JSON values and string metadata, so
-		// encoding cannot encounter unsupported values or a reference cycle.
-		wire, _ = json.Marshal(map[string]any{"model": plan.Model, "project": strings.TrimSpace(token.ProjectID), "request": inner})
 		wrapped = true
 	} else {
 		base, validationErr := plan.ValidateURL(plan.BaseURL())

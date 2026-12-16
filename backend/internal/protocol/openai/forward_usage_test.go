@@ -42,3 +42,21 @@ func TestExtractNativeImageUsage(t *testing.T) {
 	require.True(t, ok)
 	require.Zero(t, usage.ImageOutputTokens)
 }
+
+// TestMergeImageResponseUsage separates absent observations from zero tokens
+// and keeps image and cache details when a sparse tail adds output tokens.
+func TestMergeImageResponseUsage(t *testing.T) {
+	var usage ForwardUsage
+	require.False(t, MergeImageResponseUsage(&usage, []byte(`{"type":"image_generation.completed"}`)))
+	require.True(t, MergeImageResponseUsage(&usage, []byte(`{"usage":{"input_tokens":0,"output_tokens":0}}`)))
+	require.Zero(t, usage)
+	require.True(t, MergeImageResponseUsage(&usage, []byte(`{"usage":{"input_tokens":50,"input_tokens_details":{"cached_tokens":10,"cached_tokens_details":{"image_tokens":5},"cache_write_tokens":3,"image_tokens":17}}}`)))
+	require.True(t, MergeImageResponseUsage(&usage, []byte(`{"usage":{"output_tokens":23}}`)))
+	got := usage.ImageTokenUsage()
+	require.Equal(t, 50, got.InputTokens)
+	require.Equal(t, 10, got.CacheReadInputTokens)
+	require.Equal(t, 3, got.CacheCreationInputTokens)
+	require.Equal(t, 5, got.ImageCacheReadTokens)
+	require.Equal(t, 17, got.ImageInputTokens)
+	require.Equal(t, 23, got.ImageOutputTokens)
+}

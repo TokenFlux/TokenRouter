@@ -48,7 +48,8 @@ func ReadImagesNonStreaming(resp *http.Response, sink upstream.OutputSink, optio
 	if err != nil {
 		return wire.ForwardUsage{}, 0, nil, err
 	}
-	usage, _ := wire.ExtractNativeImageUsage(body)
+	usage, observed := wire.ExtractNativeImageUsage(body)
+	options.response().HasUsage = observed
 	imageCount, imageSizes := len(doc.Items), doc.Sizes
 	if doc.HasAdditionalOutput {
 		counter := wire.NewOpenAIImageOutputCounter()
@@ -165,6 +166,18 @@ func ReadImagesStreaming(ctx context.Context, resp *http.Response, c *upstream.O
 // failures keep those original observations. The verified JSON is delivered before
 // returning the same size evidence used by the completion recorder.
 func ReadImagesSSEToJSON(ctx context.Context, resp *http.Response, sink upstream.OutputSink, options ImageResponseOptions, responseFormat string) (wire.ForwardUsage, int, []string, error) {
+	if options.Consume != nil {
+		result, err := ReadImagesSSE(ctx, resp, options, nil, nil)
+		sizes := result.Counter.Sizes()
+		if err == nil {
+			doc := result.completionDocument()
+			err = options.consumeEvents(doc, &result.Usage)
+			if doc.HasGIF && err == nil {
+				sizes = doc.Sizes
+			}
+		}
+		return result.Usage, result.Counter.Count(), sizes, err
+	}
 	body, result, err := ReadImagesBufferedResponse(ctx, resp, options, responseFormat)
 	imageSizes := result.Counter.Sizes()
 	if err == nil {
@@ -172,9 +185,6 @@ func ReadImagesSSEToJSON(ctx context.Context, resp *http.Response, sink upstream
 		// Read the verified document so delivered metadata and billing use one canvas.
 		if result.Usage.ImageFrameCount > 0 {
 			imageSizes = wire.CollectOpenAIResponseImageOutputSizesFromJSONBytes(body)
-		}
-		if options.Consume != nil {
-			return result.Usage, result.Counter.Count(), imageSizes, options.Consume(result.document)
 		}
 		c := upstream.NewOutputContext(sink)
 		options.ResponseHeaders(c.Writer.Header(), resp.Header)

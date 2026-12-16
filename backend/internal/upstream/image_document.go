@@ -2,9 +2,11 @@ package upstream
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"io"
+	"strconv"
 )
 
 // image_document.go indexes image fields as borrowed byte spans so the
@@ -14,17 +16,26 @@ import (
 // ImageDocument holds a validated Images envelope for one model response.
 type ImageDocument struct {
 	HasAdditionalOutput bool        // Responses-shaped fields also contribute to native usage
-	Body                []byte      // borrowed response
+	Body                []byte      // borrowed native JSON, absent for collected events
 	Items               []ImageItem // validated data array
 	Sizes               []string    // explicit sizes for accounting
 	HasGIF              bool        // GIF bytes or format metadata require frame validation
+	Model               string      // observed image model
+	ServiceTier         string      // reported processing tier
+	CreatedAt           int64       // image creation time, if present
 }
 
 // ImageItem references one image in its original encoding.
 type ImageItem struct {
-	Encoded []byte // unescaped Base64 field
-	URL     []byte // URL or data URI
-	Raw     []byte // original JSON object
+	Encoded       []byte        // unescaped Base64 field
+	URL           []byte        // URL or data URI
+	Raw           []byte        // original JSON object
+	Size          string        // reported or validated dimensions
+	Quality       string        // reported quality
+	RevisedPrompt string        // reported prompt revision
+	GIF           bool          // explicit animation format
+	FrameCount    int           // validated animation frames
+	Decoded       *DecodedImage // GIF bytes already decoded for container validation
 }
 
 // ImageJSONFields selects the first occurrence of each requested member.
@@ -110,7 +121,7 @@ func (r *ImageResponse) InspectImages(body []byte) (*ImageDocument, []byte, erro
 	if int64(len(body)) > r.ResponseLimitBytes {
 		return nil, nil, ImageOverflow("convert")
 	}
-	root, err := ImageJSONFields(body, "data", "usage", "error", "output_format", "output", "response")
+	root, err := ImageJSONFields(body, "data", "usage", "error", "output_format", "output", "response", "model", "created", "service_tier", "quality", "size")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -120,9 +131,17 @@ func (r *ImageResponse) InspectImages(body []byte) (*ImageDocument, []byte, erro
 	if raw := root["usage"]; len(raw) > 0 && raw[0] != '{' && !bytes.Equal(raw, []byte("null")) {
 		return nil, nil, InvalidImageResponse("Upstream image usage must be a JSON object")
 	}
-	doc := &ImageDocument{Body: body, HasAdditionalOutput: root["output"] != nil || root["response"] != nil, HasGIF: bytes.EqualFold(ImageJSONString(root["output_format"]), []byte("gif"))}
+	created, _ := strconv.ParseInt(string(root["created"]), 10, 64)
+	doc := &ImageDocument{
+		Body: body, HasAdditionalOutput: root["output"] != nil || root["response"] != nil,
+		Model: string(ImageJSONString(root["model"])), CreatedAt: created,
+		ServiceTier: string(ImageJSONString(root["service_tier"])),
+		HasGIF:      bytes.EqualFold(ImageJSONString(root["output_format"]), []byte("gif")),
+	}
+	defaultSize := string(ImageJSONString(root["size"]))
+	defaultQuality := string(ImageJSONString(root["quality"]))
 	err = walkImageJSON(root["data"], '[', func(_ string, item []byte) error {
-		fields, err := ImageJSONFields(item, "b64_json", "url", "size", "output_format")
+		fields, err := ImageJSONFields(item, "b64_json", "url", "size", "output_format", "quality", "revised_prompt")
 		if err != nil {
 			return err
 		}
@@ -131,14 +150,18 @@ func (r *ImageResponse) InspectImages(body []byte) (*ImageDocument, []byte, erro
 				return InvalidImageResponse("Upstream image data entries require a string url or b64_json")
 			}
 		}
-		encoded, url := ImageJSONString(fields["b64_json"]), ImageJSONString(fields["url"])
+		entry := ImageItemFromFields(fields)
+		encoded, url := entry.Encoded, entry.URL
 		if len(encoded) == 0 && len(url) == 0 {
 			return InvalidImageResponse("Upstream image data entries require a string url or b64_json")
 		}
-		if size := ImageJSONString(fields["size"]); len(size) > 0 {
-			doc.Sizes = append(doc.Sizes, string(size))
+		if entry.Size != "" {
+			doc.Sizes = append(doc.Sizes, entry.Size)
 		}
-		doc.Items = append(doc.Items, ImageItem{Raw: item, Encoded: encoded, URL: url})
+		entry.Raw = item
+		entry.Size = cmp.Or(entry.Size, defaultSize)
+		entry.Quality = cmp.Or(entry.Quality, defaultQuality)
+		doc.Items = append(doc.Items, entry)
 		if len(encoded) == 0 && bytes.HasPrefix(url, []byte("data:image/")) {
 			if header, payload, ok := bytes.Cut(url, []byte(",")); ok && bytes.HasSuffix(header, []byte(";base64")) {
 				encoded = payload
@@ -147,7 +170,7 @@ func (r *ImageResponse) InspectImages(body []byte) (*ImageDocument, []byte, erro
 		if _, err := r.CheckEncoded(encoded); err != nil {
 			return err
 		}
-		doc.HasGIF = doc.HasGIF || bytes.HasPrefix(encoded, []byte("R0lGOD")) || bytes.EqualFold(ImageJSONString(fields["output_format"]), []byte("gif"))
+		doc.HasGIF = doc.HasGIF || entry.GIF || bytes.HasPrefix(encoded, []byte("R0lGOD"))
 		return nil
 	})
 	if err != nil {
@@ -157,4 +180,17 @@ func (r *ImageResponse) InspectImages(body []byte) (*ImageDocument, []byte, erro
 		return nil, nil, InvalidImageResponse("Upstream image JSON response must contain a nonempty data array")
 	}
 	return doc, nil, nil
+}
+
+// ImageItemFromFields projects a native response item or a completed Images
+// event, borrowing the Base64 payload from its validated backing document.
+func ImageItemFromFields(fields map[string][]byte) ImageItem {
+	return ImageItem{
+		Encoded:       ImageJSONString(fields["b64_json"]),
+		URL:           ImageJSONString(fields["url"]),
+		Size:          string(ImageJSONString(fields["size"])),
+		Quality:       string(ImageJSONString(fields["quality"])),
+		RevisedPrompt: string(ImageJSONString(fields["revised_prompt"])),
+		GIF:           bytes.EqualFold(ImageJSONString(fields["output_format"]), []byte("gif")),
+	}
 }

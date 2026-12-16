@@ -574,7 +574,7 @@ func tagPartUpstreamTokens(p *ir.Part, dialect Dialect) {
 // protocol that cannot represent assistant PartMedia or text-attached
 // thoughtSignature fields natively.
 func rendersForeignResponseParts(route Route) bool {
-	return route.Client != route.Upstream &&
+	return route.Client != route.Upstream && !imageProtocol(route.Client) &&
 		route.Client != protocol.ProtocolGeminiGenerateContent
 }
 

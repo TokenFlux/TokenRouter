@@ -7,12 +7,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestLossKindsAndJSONSerialization checks all twenty-four canonical LossKind
+// TestLossKindsAndJSONSerialization checks all canonical LossKind
 // constants for distinct non-empty wire spellings. It also verifies that Loss
 // omits empty Detail strings when marshaled and preserves non-empty Detail on round-trip.
 func TestLossKindsAndJSONSerialization(t *testing.T) {
 	kinds := []LossKind{
-		LossExtraDropped,
+		LossImageOptionDropped, LossImageSizeApproximated, LossImageHistoryMerged, LossExtraDropped,
 		LossOpaqueItemDropped,
 		LossReplayTokenDropped,
 		LossReasoningTextDropped,
@@ -37,7 +37,7 @@ func TestLossKindsAndJSONSerialization(t *testing.T) {
 		LossCandidateCountIgnored,
 		LossIDRewritten,
 	}
-	require.Len(t, kinds, 24)
+	require.Len(t, kinds, 27)
 
 	seen := make(map[LossKind]bool, len(kinds))
 	for _, kind := range kinds {

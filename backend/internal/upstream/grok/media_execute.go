@@ -13,6 +13,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -170,12 +171,17 @@ func (MediaExecutor) Execute(ctx context.Context, input upstream.AttemptInput, s
 			if envelope != nil {
 				return result, upstream.InvalidImageResponse("Upstream returned an image error envelope")
 			}
+			result.ObservedImages = len(doc.Items)
 			if target.ConsumeImage != nil {
+				// A later local delivery failure cannot erase the accepted receipt.
+				usage, observed := openai.ExtractOpenAIUsageFromJSONBytes(data)
+				result.Usage = usage.ImageTokenUsage()
+				result.HasUsage = observed
+				result.ImageOutputSizes = doc.Sizes
 				if err := target.ConsumeImage(doc); err != nil {
 					return result, err
 				}
 			}
-			result.ObservedImages = len(doc.Items)
 		} else {
 			result.ObservedImages = target.CountImages(data)
 		}

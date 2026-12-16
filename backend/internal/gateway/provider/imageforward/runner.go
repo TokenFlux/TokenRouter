@@ -11,14 +11,13 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
-	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
-	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -52,6 +51,7 @@ type runSession struct {
 	headerHashKey    []byte                      // HMAC key for session affinity hashing
 	run              creative.CreativeRun        // persisted creative task metadata
 	payload          creative.CreativeRunPayload // transient prompt and input media payload
+	request          *ir.Request                 // immutable semantic input shared by provider attempts
 	// ctx, initial, initialConsumed, and sawSaturatedCandidate coordinate early
 	// lease cancellation, one-time consumption of the pre-admitted attempt-zero
 	// provider slot, and concurrency requeue signaling when all candidates are busy.
@@ -63,11 +63,12 @@ type runSession struct {
 	// currentSel, currentModel, currentRel, currentDiag, lastDiag, and
 	// hasLastDiag track per-attempt selection and failure observations across
 	// RunImages callbacks.
+	currentRoute creative.OperationRoute          // authorized client entry and forced platform
 	currentSel   *gatewayprovider.SelectionResult // active attempt scheduler selection
 	currentModel string                           // validated upstream model for currentSel
 	currentRel   func()                           // idempotent slot release for currentSel
-	currentDiag  attemptDiagnostics               // diagnostics from the active exchange
-	lastDiag     attemptDiagnostics               // most recent failed attempt diagnostics
+	currentDiag  AttemptDiagnostics               // diagnostics from the active exchange
+	lastDiag     AttemptDiagnostics               // most recent failed attempt diagnostics
 	hasLastDiag  bool                             // true after at least one failed attempt
 
 	oauth429          failover.OAuth429State       // cumulative OAuth 429 counter across switches
@@ -130,6 +131,7 @@ func (r *Runner) Execute(
 		headerHashKey:    headerHashKey,
 		run:              run,
 		payload:          payload,
+		request:          ConstructIR(run, payload),
 		initial:          initial,
 	}
 	gatewaymedia.RunImages(ctx, gatewaymedia.GenerationRequest{
@@ -183,12 +185,20 @@ func (s *runSession) SelectGeneration(ctx context.Context, excluded map[int64]st
 	s.currentSel = nil
 	s.currentModel = ""
 	s.currentRel = nil
+	routes := s.candidateRoutes()
 
 	if !s.initialConsumed && s.initial != nil && s.initial.Selection != nil && s.initial.Selection.Provider != nil {
 		s.initialConsumed = true
 		prov := s.initial.Selection.Provider
 		if _, isExcluded := excluded[prov.Record.ID]; !isExcluded {
-			if s.supportsCandidateRoute(ctx, prov, s.initial.UpstreamModel) {
+			for _, route := range routes {
+				if route.Platform != prov.Record.Platform {
+					continue
+				}
+				s.currentRoute = route
+				if !s.supportsCandidateRoute(ctx, prov, s.initial.UpstreamModel) {
+					continue
+				}
 				s.currentSel = s.initial.Selection
 				s.currentModel = s.initial.UpstreamModel
 				s.currentRel = WrapIdempotentRelease(s.initial.Release)
@@ -206,14 +216,15 @@ func (s *runSession) SelectGeneration(ctx context.Context, excluded map[int64]st
 		}
 	}
 
-	platforms := s.candidatePlatforms()
 	localExcluded := make(map[int64]struct{}, len(excluded)+4)
 	for id := range excluded {
 		localExcluded[id] = struct{}{}
 	}
 
 	var lastSelectErr error
-	for _, platform := range platforms {
+	for _, route := range routes {
+		platform := route.Platform
+		s.currentRoute = route
 		for {
 			sel, selectErr := s.selectForPlatform(ctx, platform, localExcluded)
 			if selectErr != nil {
@@ -294,7 +305,7 @@ func (s *runSession) ForwardGeneration(ctx context.Context, _ gatewaymedia.Gener
 	prov := s.currentSel.Provider
 	execCtx := s.prepareAttemptContext(ctx, prov.Record.Platform)
 	started := time.Now()
-	diag := s.runner.Deps.executeProviderAttempt(execCtx, prov, s.run, s.payload, s.currentModel)
+	diag := *s.runner.Deps.ExecuteIR(execCtx, prov, s.request, "", s.currentModel)
 	elapsedMs := time.Since(started).Milliseconds()
 	s.upstreamLatencyMs += elapsedMs
 	s.currentDiag = diag
@@ -402,7 +413,7 @@ func (s *runSession) CompleteGeneration(ctx context.Context, _ gatewaymedia.Gene
 		UpstreamModel:  upstreamModel,
 		ReferenceModel: referenceModel,
 		ServiceTier:    s.currentDiag.ServiceTier,
-		Usage:          s.currentDiag.Usage,
+		Usage:          s.currentDiag.creativeUsage(),
 	}
 }
 
@@ -460,9 +471,9 @@ func (s *runSession) EndGeneration(failure gatewaymedia.GenerationFailure) {
 	)
 }
 
-// candidatePlatforms returns group-allowed platforms eligible for the requested
+// candidateRoutes returns authorized entry points for the requested
 // operation and output format, ordering any saved run.Platform hint first.
-func (s *runSession) candidatePlatforms() []string {
+func (s *runSession) candidateRoutes() []creative.OperationRoute {
 	outputFormat := ResolveRequestedOutputFormat(s.run, s.payload)
 	modelHint := s.groupMappedModel
 	if modelHint == "" {
@@ -498,16 +509,13 @@ func (s *runSession) candidatePlatforms() []string {
 		}
 		base = ordered
 	}
-	out := make([]string, 0, len(base))
-	for _, platform := range base {
-		if s.group != nil {
-			if !s.group.IsActive() || s.group.ClaudeCodeOnly || !s.group.AllowsClientProtocol(creative.OperationProtocol(platform, s.run.Operation)) {
-				continue
-			}
-		}
-		out = append(out, platform)
+	if s.group == nil {
+		return creative.OperationRoutes(base, s.run.Operation, nil)
 	}
-	return out
+	if !s.group.IsActive() || s.group.ClaudeCodeOnly {
+		return nil
+	}
+	return creative.OperationRoutes(base, s.run.Operation, s.group.AllowsClientProtocol)
 }
 
 // selectForPlatform queries the platform's load-aware scheduler excluding IDs
@@ -520,36 +528,16 @@ func (s *runSession) selectForPlatform(
 	selCtx := s.prepareAttemptContext(ctx, platform)
 	groupID := s.run.GroupID
 	switch platform {
-	case capability.PlatformOpenAI:
+	case capability.PlatformOpenAI, capability.PlatformGrok:
 		if s.runner.Deps.SelectCompatible == nil {
 			return nil, nil
 		}
-		selCtx = gatewaymedia.WithImageGIFRequirement(selCtx, ResolveRequestedOutputFormat(s.run, s.payload) == "gif" || s.run.FrameCount > 0)
 		sel, _, err := s.runner.Deps.SelectCompatible.SelectProviderWithSchedulerForImages(
 			selCtx,
 			&groupID,
 			"",
 			s.run.Model,
 			excluded,
-			providercore.OpenAIImagesCapabilityNative,
-		)
-		return sel, err
-	case capability.PlatformGrok:
-		if s.runner.Deps.SelectCompatible == nil {
-			return nil, nil
-		}
-		sel, _, err := s.runner.Deps.SelectCompatible.SelectProviderWithSchedulerForCapability(
-			selCtx,
-			&groupID,
-			"",
-			"",
-			s.run.Model,
-			excluded,
-			egress.OpenAIUpstreamTransportHTTPSSE,
-			providercore.OpenAIEndpointCapabilityGrokMediaGeneration,
-			false,
-			false,
-			capability.PlatformGrok,
 		)
 		return sel, err
 	case capability.PlatformGemini:
@@ -629,31 +617,30 @@ func (s *runSession) supportsCandidateRoute(
 		target.Record.Platform != capability.PlatformOpenAI && target.Record.Platform != capability.PlatformGemini {
 		return false
 	}
-	if s.runner.Deps.Attributes == nil {
-		return true
-	}
-	evalCtx := routing.WithModelAttributes(s.prepareAttemptContext(ctx, target.Record.Platform), s.runner.Deps.Attributes)
-	resolved, err := gatewayprovider.ResolveModelAttributes(evalCtx, target, upstreamModel, s.runner.Deps.Attributes)
+	evalCtx := s.prepareAttemptContext(ctx, target.Record.Platform)
+	resolvedTarget, err := gatewayprovider.ProviderForProtocolAttempt(evalCtx, target)
 	if err != nil {
 		return false
 	}
-	if resolved.Attributes.OutputModalities == nil || !slices.Contains(*resolved.Attributes.OutputModalities, "image") {
+	target.Route = resolvedTarget.Route
+	if s.runner.Deps.Attributes == nil {
+		return true
+	}
+	resolved, err := gatewayprovider.ResolveModelAttributes(evalCtx, resolvedTarget, upstreamModel, s.runner.Deps.Attributes)
+	if err != nil {
+		return false
+	}
+	if routing.RequireImageOperation(resolved.Attributes, s.currentRoute.Source, requeststate.ImageIntentFromContext(evalCtx)) != nil {
 		return false
 	}
 	target.Capabilities = &resolved
 	if outputFormat == "gif" || s.run.FrameCount > 0 {
-		opProto := creative.OperationProtocol(target.Record.Platform, s.run.Operation)
+		opProto := s.currentRoute.Source
 		if gatewayprovider.RequireImageGIF(target, opProto, resolved.Attributes) != nil {
 			return false
 		}
 	}
 	if media := resolved.Attributes.Media; media != nil {
-		if len(media.ImageOperations) > 0 && !slices.Contains(media.ImageOperations, s.run.Operation) {
-			return false
-		}
-		if media.MaxReferenceImages != nil && len(s.payload.Sources) > *media.MaxReferenceImages {
-			return false
-		}
 		if s.run.Platform == target.Record.Platform {
 			imageSize := s.payload.ImageSize
 			if imageSize == "" {
@@ -720,8 +707,11 @@ func (s *runSession) prepareAttemptContext(ctx context.Context, platform string)
 	if s.group != nil {
 		out = requeststate.WithGroup(out, s.group)
 	}
-	out = requeststate.WithClientProtocol(out, creative.OperationProtocol(platform, s.run.Operation))
+	out = requeststate.WithClientProtocol(out, s.currentRoute.Source)
+	out = requeststate.WithImageIntent(out, s.request.ImageIntent())
 	groupID := s.run.GroupID
+	plan := gatewayprovider.RoutePlanForMapping(out, s.group, &groupID, s.run.Model, routing.GroupMappingResult{MappedModel: s.groupMappedModel})
+	out = requeststate.WithRoutePlan(out, plan)
 	out = apikey.WithAccessSnapshot(out, apikey.NewTaskAccessSnapshot(s.run.UserID, s.run.APIKeyID, &groupID, s.headerHashKey))
 	requestedModel := s.run.RequestedModel
 	if requestedModel == "" {
@@ -732,7 +722,7 @@ func (s *runSession) prepareAttemptContext(ctx context.Context, platform string)
 }
 
 // upstreamStatus keeps local failures distinct from the actual provider status.
-func (d attemptDiagnostics) upstreamStatus() int {
+func (d AttemptDiagnostics) upstreamStatus() int {
 	if d.ObservedStatus > 0 {
 		return d.ObservedStatus
 	}
@@ -743,7 +733,7 @@ func (d attemptDiagnostics) upstreamStatus() int {
 // Ops error timeline tracking.
 func (s *runSession) appendOpsAttemptEvent(
 	prov *gatewayprovider.ExecutionProvider,
-	diag attemptDiagnostics,
+	diag AttemptDiagnostics,
 	kind string,
 ) {
 	if prov == nil || diag.SkipOps {

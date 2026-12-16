@@ -2,10 +2,15 @@ package creative
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/moderation"
 )
+
+// public_validation_test.go covers creation policy and structured moderation inputs.
 
 // A selected concrete model can be validated without enumerating unrelated
 // configured candidates. Counting fixtures distinguish direct model checks
@@ -16,6 +21,38 @@ import (
 type patternCreativeSettings struct {
 	*targetQueryFixture        // shared query counter fixture
 	model               string // configured wildcard model name
+}
+
+type reviewCapture struct {
+	input ModerationInput
+	err   error
+}
+
+func (r *reviewCapture) Check(_ context.Context, in ModerationInput) (*ModerationDecision, error) {
+	r.input = in
+	return &ModerationDecision{Allowed: false}, r.err
+}
+
+func TestModerateCreativeRequestUsesValidatedInputs(t *testing.T) {
+	review := &reviewCapture{}
+	svc := &Public{Moderation: review}
+	source := CreativeInputImage{Bytes: []byte("src"), Mime: "image/jpeg"}
+	params := &ValidatedCreativeParams{
+		Group: &GroupView{ID: 1}, Prompt: "a cat",
+		Sources: []CreativeInputImage{source, source},
+		Mask:    &CreativeInputImage{Bytes: []byte("mask"), Mime: "image/png"},
+	}
+	require.ErrorIs(t, svc.ModerateCreativeRequest(t.Context(), 7, params), ErrCreativeContentBlocked)
+	require.True(t, review.input.NoMediaRetention)
+	require.Equal(t, moderation.ContentModerationProtocolOpenAIImages, review.input.Protocol)
+	got := moderation.ContentModerationInput{Text: review.input.Prompt, Images: review.input.Images}
+	got.Normalize()
+	want := moderation.ExtractContentModerationInput(review.input.Protocol, []byte(`{"prompt":"a cat","images":[{"image_url":"data:image/jpeg;base64,c3Jj"},{"image_url":"data:image/jpeg;base64,c3Jj"},{"image_url":"data:image/png;base64,bWFzaw=="}]}`))
+	require.Equal(t, want, got)
+	require.Equal(t, want.Hash(), got.Hash())
+
+	review.err = errors.New("service unavailable")
+	require.NoError(t, svc.ModerateCreativeRequest(t.Context(), 7, params))
 }
 
 // GetCreativeModelSettings returns one generated allowlist entry using the

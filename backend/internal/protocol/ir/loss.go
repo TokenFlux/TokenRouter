@@ -11,6 +11,9 @@ import "fmt"
 const (
 	// LossKind constants enumerate every permitted category of encoder or
 	// transformation loss across request and response conversion pipelines.
+	LossImageOptionDropped       LossKind = "image_option_dropped"       // unsupported image control
+	LossImageSizeApproximated    LossKind = "image_size_approximated"    // size or ratio projected onto target
+	LossImageHistoryMerged       LossKind = "image_history_merged"       // multiple turns flattened for Images
 	LossExtraDropped             LossKind = "extra_dropped"              // unmodeled Extra members omitted for foreign target
 	LossOpaqueItemDropped        LossKind = "opaque_item_dropped"        // single-protocol OpaqueItem omitted
 	LossReplayTokenDropped       LossKind = "replay_token_dropped"       // incompatible or unsupported ReplayToken omitted
@@ -48,10 +51,10 @@ type Loss struct {
 	Detail string   `json:"detail,omitzero"` // optional field name or reason detail
 }
 
-// IsValid reports whether k is one of the twenty-four canonical LossKind values.
+// IsValid reports whether k is one of the canonical LossKind values.
 func (k LossKind) IsValid() bool {
 	switch k {
-	case LossExtraDropped, LossOpaqueItemDropped, LossReplayTokenDropped,
+	case LossImageOptionDropped, LossImageSizeApproximated, LossImageHistoryMerged, LossExtraDropped, LossOpaqueItemDropped, LossReplayTokenDropped,
 		LossReasoningTextDropped, LossReasoningTextInlined, LossRefusalInlined,
 		LossCacheMarkDropped, LossMediaUnsupported, LossMediaRelocated,
 		LossToolLowered, LossToolHistoryInlined, LossToolChoiceApproximated,

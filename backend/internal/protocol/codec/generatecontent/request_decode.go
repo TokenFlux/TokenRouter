@@ -43,6 +43,7 @@ type pendingModelCall struct {
 
 // decodedGenConfig bundles the IR fields extracted from generationConfig.
 type decodedGenConfig struct {
+	image           *ir.ImageOptions    // explicitly requested image output
 	sampling        ir.Sampling         // decoded temperature, topP, topK, seed, penalties, candidateCount
 	maxOutputTokens *int64              // decoded positive maxOutputTokens cap
 	stop            []string            // decoded stopSequences slice
@@ -104,6 +105,7 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 	}
 
 	req := &ir.Request{
+		Image:           genDecoded.image,
 		System:          sysParts,
 		Messages:        msgs,
 		Tools:           tools,
@@ -114,6 +116,14 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 		Reasoning:       genDecoded.reasoning,
 		Output:          genDecoded.output,
 		Extra:           toExtra(topUnknown),
+	}
+	if req.Image != nil {
+		if req.ImageIntent().Edit {
+			req.Image.Operation = "edit"
+		}
+		if req.Reasoning != nil {
+			req.Image.ThinkingLevel = req.Reasoning.Effort
+		}
 	}
 	if err := ir.Validate(req); err != nil {
 		return nil, fmt.Errorf("validate decoded generatecontent request: %w", err)
@@ -372,6 +382,15 @@ func decodeContentPart(
 	case wp.Text != nil:
 		return decodeTextOrThoughtPart(wp, wireRole)
 	case wp.InlineData != nil:
+		if wp.Thought && wireRole == geminiRoleModel {
+			wp.Thought = false
+			p, err := decodeInlineDataPart(wp)
+			if err != nil {
+				return ir.Part{}, false, err
+			}
+			p.Media.Stage = ir.ImageThought
+			return p, false, nil
+		}
 		p, err := decodeInlineDataPart(wp)
 		return p, false, err
 	case wp.FileData != nil:
@@ -465,7 +484,7 @@ func decodeInlineDataPart(wp wirePart) (ir.Part, error) {
 	if mime == "" {
 		return ir.Part{}, errors.New("inlineData requires non-empty mimeType")
 	}
-	if strings.TrimSpace(wp.InlineData.Data) == "" {
+	if strings.TrimSpace(wp.InlineData.Data.Encoded) == "" {
 		return ir.Part{}, errors.New("inlineData requires non-empty data")
 	}
 	unknown, err := mergeNestedPartUnknown(wp.Unknown, wp.ThoughtSignature, "inlineData", wp.InlineData.Unknown)
@@ -478,7 +497,7 @@ func decodeInlineDataPart(wp wirePart) (ir.Part, error) {
 			Type:   classifyMimeModality(mime, ""),
 			MIME:   mime,
 			Source: ir.MediaSourceBase64,
-			Data:   wp.InlineData.Data,
+			Data:   wp.InlineData.Data.Encoded,
 		},
 		Extra: toExtra(unknown),
 	}, nil
@@ -1176,6 +1195,30 @@ func decodeGenerationConfigField(raw jsontext.Value) (decodedGenConfig, error) {
 	}
 
 	gcUnknown := cloneValueMap(gc.Unknown)
+	if gc.ImageConfig != nil || slices.ContainsFunc(gc.ResponseModalities, func(v string) bool { return strings.EqualFold(v, "IMAGE") }) {
+		res.image = &ir.ImageOptions{Operation: "generate", N: 1, ResponseModalities: gc.ResponseModalities}
+		if gc.CandidateCount != nil {
+			res.image.N = int(*gc.CandidateCount)
+		}
+		if im := gc.ImageConfig; im != nil {
+			res.image.Size = im.ImageSize
+			res.image.AspectRatio = im.AspectRatio
+			res.image.Background = strings.ToLower(im.Background)
+			if len(im.Unknown) > 0 {
+				extra, err := marshalUnknownMap(im.Unknown)
+				if err != nil {
+					return res, err
+				}
+				gcUnknown = insertRawMember(gcUnknown, "imageConfig", extra)
+			}
+		}
+	} else if gc.ResponseModalities != nil {
+		rawModalities, err := marshalDeterministic(gc.ResponseModalities)
+		if err != nil {
+			return res, err
+		}
+		gcUnknown = insertRawMember(gcUnknown, "responseModalities", rawModalities)
+	}
 
 	outFmt, keepMimeInExtra, err := decodeGenerationOutputFormat(gc.ResponseMimeType, gc.ResponseSchema, gc.ResponseJSONSchema)
 	if err != nil {
@@ -1208,7 +1251,7 @@ func decodeGenerationConfigField(raw jsontext.Value) (decodedGenConfig, error) {
 		return res, nil
 	}
 
-	modeledSet := res.maxOutputTokens != nil ||
+	modeledSet := res.image != nil || res.maxOutputTokens != nil ||
 		len(res.stop) > 0 ||
 		res.reasoning != nil ||
 		res.output != nil ||
@@ -1564,6 +1607,20 @@ func normalizeFunctionCallingConfigSnakeAliases(fcc *wireFunctionCallingConfig) 
 // and thinking_config) from gc.Unknown onto gc in place. Conflicting camelCase
 // and snake_case spellings or invalid scalar types return an error.
 func normalizeGenerationConfigSnakeAliases(gc *wireGenerationConfig) error {
+	if err := consumeTypedSnakeAlias(gc.Unknown, "image_config", "imageConfig", gc.ImageConfig != nil, &gc.ImageConfig); err != nil {
+		return err
+	}
+	if err := consumeTypedSnakeAlias(gc.Unknown, "response_modalities", "responseModalities", gc.ResponseModalities != nil, &gc.ResponseModalities); err != nil {
+		return err
+	}
+	if im := gc.ImageConfig; im != nil {
+		if err := consumeTypedSnakeAlias(im.Unknown, "image_size", "imageSize", im.ImageSize != "", &im.ImageSize); err != nil {
+			return err
+		}
+		if err := consumeTypedSnakeAlias(im.Unknown, "aspect_ratio", "aspectRatio", im.AspectRatio != "", &im.AspectRatio); err != nil {
+			return err
+		}
+	}
 	if len(gc.Unknown) == 0 {
 		return nil
 	}

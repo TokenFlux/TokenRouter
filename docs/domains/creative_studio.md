@@ -120,7 +120,7 @@ TokenRouter 创作台（Creative Studio）提供面向个人用户的图片生�
 
 协议路由、分组隔离与快照规则：
 
-- 协议映射：OpenAI/Grok 的 `generate` 走 Images 生成，`edit`/`inpaint` 走 Images 编辑；Gemini 走原生 `GenerateContent`。Responses 图片策略不阻断 Images 内部适配。
+- 协议映射：目录、提交、首选与切号共用[生图路线](../interfaces/protocol_capabilities.md#group_protocol_routes)。分组只需开放能到达该上游的入口，并允许对应的一步转换。蒙版重绘仍要求 Images 编辑。内置 OAuth 图片工具独立于客户端 Responses 图片策略。
 - 分组隔离：Claude Code 专用分组不进目录，提交在创建托管 Key 与预占前返回 `CREATIVE_GROUP_FORBIDDEN`。创作台不走客户端限制回退；worker 只用任务持久化的分组与 `provider`，原组受限时停止执行。已创建任务的读取、下载与清理继续按原资源权限放行。
 - 供应商选择与混合分组：单平台路线创建时即记录 `provider`；多平台混合分组创建时留空，执行期按 `operation`、`output_format` 与尺寸筛选兼容候选（结合 `reference_model` 与原厂归属优先调度原生协议以保留 Gemini `512` 档位与思考参数，耗尽再跨协议切号），选定后持久化 `provider_id` 与 `provider`。
 - 价格与策略快照：策略与价格分别读取，已提交任务保留创建时的价格与资金快照，不因执行前策略复核重算历史金额。
@@ -241,7 +241,7 @@ worker 执行与准入顺序：
 
 ## 审核无留存
 
-创建任务时，prompt 与全部上传图（含 mask）构造为 OpenAI Images 协议报文送内容审核，且强制开启 `ContentModerationCheckInput.NoMediaRetention`：
+创建任务时，将 prompt、按上传顺序排列的全部源图及末尾的 mask 作为预提取内容送审，保留 Images 审核类别与哈希口径，且强制开启 `ContentModerationCheckInput.NoMediaRetention`：
 
 - 无媒体留存：审核日志仅记输入 hash、类别、分数与决策元数据，不做命中媒体快照，不保存 `input_excerpt` 与正文输入项，避免审核记录和 Ops 日志留存 base64 图片或 prompt 明文。
 - 失败与阻断：审核服务自身异常 fail-open（记日志不阻断创作台）；命中拦截策略返回 `403 CREATIVE_CONTENT_BLOCKED`。
@@ -250,7 +250,9 @@ worker 执行与准入顺序：
 
 ## 提供商说明
 
-创作台与网关共用生图执行层，超时 `creative.execute_timeout_seconds`（默认 300 秒），遵守[图片响应容量](../interfaces/configuration.md#image_response_limits)并按 sha256 去重；上游响应同步驱动健康冷却/恢复、用户侧错误 EWMA 豁免、错误透传匹配及零正文留存的 Ops 错误入队（`inbound_endpoint="/v1/creative/runs"`）：
+创作台根据已验证的参数和临时素材直接构造[生图 IR](../architecture/protocol_conversion.md#image_conversion)，与网关共用生图执行层。
+
+执行超时 `creative.execute_timeout_seconds`（默认 300 秒），遵守[图片响应容量](../interfaces/configuration.md#image_response_limits)并按 sha256 去重；上游响应同步驱动健康冷却/恢复、用户侧错误 EWMA 豁免、错误透传匹配及零正文留存的 Ops 错误入队（`inbound_endpoint="/v1/creative/runs"`）：
 
 | 平台 | 端点与协议 | 尺寸模式与原生参数 | 输出解析与限制 |
 | --- | --- | --- | --- |

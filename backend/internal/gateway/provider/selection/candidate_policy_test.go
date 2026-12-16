@@ -14,6 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
@@ -187,7 +188,7 @@ func TestMixedGroupImageCandidateUsesFinalMappedModel(t *testing.T) {
 	selector := NewCompatible(CompatibleDependencies{}, DefaultOptions())
 	value := mixedGroupProvider(1, capability.PlatformOpenAI, "*", 91)
 	value.Record.Credentials["model_mapping"] = map[string]any{"image-alias": "gpt-test"}
-	ctx := context.WithValue(routing.WithModelAttributes(context.Background(), &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}), imageModelRequiredKey{}, true)
+	ctx := requeststate.WithImageIntent(routing.WithModelAttributes(context.Background(), &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}), protocol.ImageIntent{Explicit: true})
 	require.Equal(t, "MODEL_CAPABILITY_UNKNOWN", selector.candidateEligibilityReason(ctx, &value, "", "image-alias", false, ""))
 	value.Record.Credentials["model_mapping"] = map[string]any{"image-alias": "gpt-image-1"}
 	require.Empty(t, selector.candidateEligibilityReason(ctx, &value, "", "image-alias", false, ""))
@@ -204,7 +205,7 @@ func TestImageCandidateProtocolOverride(t *testing.T) {
 	svc := &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}, Repo: candidateAttributeRepo{config: &routing.ModelAttributeConfig{Status: "active", Rules: []routing.ModelAttributeRule{{Models: []string{"canvas"}, Match: &routing.ModelAttributeMatch{UpstreamProtocol: "openai_images_generations"}, Attributes: modelcatalog.Attributes{OutputModalities: &image}}}}}}
 	ctx := requeststate.WithClientProtocol(requeststate.WithGroup(context.Background(), &routing.Group{ID: 91, AllowedProtocols: []capability.ProtocolID{capability.ProtocolImagesGenerations}}), capability.ProtocolImagesGenerations)
 	ctx = routing.WithModelAttributes(ctx, svc)
-	ctx = context.WithValue(ctx, imageModelRequiredKey{}, true)
+	ctx = requeststate.WithImageIntent(ctx, protocol.ImageIntent{Explicit: true})
 	routed, err := gatewayadapter.ProviderForProtocolAttempt(ctx, &value)
 	require.NoError(t, err)
 	attrs, err := gatewayadapter.ResolveModelAttributes(ctx, routed, "canvas", nil)
@@ -328,7 +329,7 @@ func TestGIFCandidateUsesProviderSwitch(t *testing.T) {
 	value.Record.Extra = map[string]any{"images_gif_enabled": false}
 	group := &routing.Group{ID: 91, AllowedProtocols: []capability.ProtocolID{capability.ProtocolImagesGenerations, capability.ProtocolOpenAIResponses}}
 	base := requeststate.WithClientProtocol(requeststate.WithGroup(context.Background(), group), capability.ProtocolImagesGenerations)
-	ctx := context.WithValue(routing.WithModelAttributes(base, &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}), imageModelRequiredKey{}, true)
+	ctx := requeststate.WithImageIntent(routing.WithModelAttributes(base, &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}), protocol.ImageIntent{Explicit: true})
 	ctx = media.WithImageGIFRequirement(ctx, true)
 	require.Equal(t, "IMAGE_GIF_UNSUPPORTED", candidateOutputEligibility(ctx, &value, "gpt-image-2.6-flare"))
 	value.Record.Extra["images_gif_enabled"] = true
@@ -467,4 +468,86 @@ func TestChatFunctionToolSelectionHonorsResolvedToolCallAttributes(t *testing.T)
 	routedOfficial, err := gatewayadapter.ProviderForProtocolAttempt(functions, &official)
 	require.NoError(t, err)
 	require.NoError(t, gatewayadapter.CheckNativeChatFunctionTools(functions, routedOfficial, "gpt-6.2-astra"))
+}
+
+// TestImageOperationSelection exercises the real basic and advanced pools and
+// verifies that selection and forwarding resolve the same operation.
+func TestImageOperationSelection(t *testing.T) {
+	for _, mode := range []routing.GroupSchedulerType{routing.GroupSchedulerTypeBasic, routing.GroupSchedulerTypeAdvanced} {
+		for _, tc := range []struct {
+			name     string               // case label
+			source   protocol.ProtocolID  // client entry
+			intent   protocol.ImageIntent // inferred or explicit constraints
+			platform string               // selected platform
+			model    string               // final alias target
+			want     protocol.ProtocolID  // expected wire protocol
+		}{
+			{"Gemini generation", protocol.ProtocolImagesGenerations, protocol.ImageIntent{Explicit: true}, "gemini", "gemini-3-pro-image-preview", protocol.ProtocolGeminiGenerateContent},
+			{"Gemini edit", protocol.ProtocolImagesEdits, protocol.ImageIntent{Explicit: true, Edit: true, References: 1}, "gemini", "gemini-3-pro-image-preview", protocol.ProtocolGeminiGenerateContent},
+			{"OpenAI generation", protocol.ProtocolGeminiGenerateContent, protocol.ImageIntent{Explicit: true}, "openai", "gpt-image-2", protocol.ProtocolImagesGenerations},
+			{"OpenAI inferred edit", protocol.ProtocolGeminiGenerateContent, protocol.ImageIntent{Infer: true, Edit: true, References: 1}, "openai", "gpt-image-2", protocol.ProtocolImagesEdits},
+			{"ordinary image understanding", protocol.ProtocolGeminiGenerateContent, protocol.ImageIntent{Infer: true, Edit: true, References: 1}, "openai", "gpt-5.4", protocol.ProtocolOpenAIResponses},
+		} {
+			t.Run(string(mode)+"/"+tc.name, func(t *testing.T) {
+				group := &routing.Group{ID: 91, Hydrated: true, Status: routing.StatusActive, SchedulerType: mode, AllowedProtocols: []protocol.ProtocolID{tc.source}}
+				candidate := mixedGroupProvider(1, tc.platform, tc.model, 91)
+				candidate.Record.Credentials["model_mapping"] = map[string]any{"alias": tc.model}
+				candidate.Record.Credentials[providercore.UpstreamProtocolsKey] = []string{string(tc.want)}
+				repo := &mixedGroupProviders{values: []gatewayadapter.ExecutionProvider{candidate}}
+				ctx := requeststate.WithClientProtocol(requeststate.WithGroup(t.Context(), group), tc.source)
+				ctx = requeststate.WithImageIntent(ctx, tc.intent)
+				ctx = requeststate.WithRoutePlan(ctx, gatewayadapter.NewRoutePlanner(nil).PlanRoute(ctx, group, &group.ID, "alias"))
+				ctx = routing.WithModelAttributes(ctx, &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}})
+				var selected *gatewayadapter.SelectionResult
+				var err error
+				if tc.source == protocol.ProtocolGeminiGenerateContent {
+					selected, err = NewGeneric(GenericDependencies{Reads: Reads{Providers: repo}}, DefaultOptions()).SelectProviderWithLoadAwareness(ctx, &group.ID, "", "alias", nil)
+				} else {
+					selected, _, err = NewCompatible(CompatibleDependencies{Reads: Reads{Providers: repo}}, DefaultOptions()).SelectProviderWithSchedulerForImages(ctx, &group.ID, "", "alias", nil)
+				}
+				require.NoError(t, err)
+				require.NotNil(t, selected)
+				if selected.ReleaseFunc != nil {
+					defer selected.ReleaseFunc()
+				}
+				target, err := gatewayadapter.ProviderForProtocolAttempt(ctx, selected.Provider)
+				require.NoError(t, err)
+				require.Equal(t, tc.want, target.Route.Protocol())
+				require.Equal(t, tc.want != protocol.ProtocolOpenAIResponses, gatewayadapter.IsImageAttempt(ctx, target))
+			})
+		}
+	}
+}
+
+// TestImageOperationExhaustion preserves local failure diagnostics for hard
+// constraints when a mixed pool has only one cross-protocol route.
+func TestImageOperationExhaustion(t *testing.T) {
+	for _, mode := range []routing.GroupSchedulerType{routing.GroupSchedulerTypeBasic, routing.GroupSchedulerTypeAdvanced} {
+		for _, source := range []protocol.ProtocolID{protocol.ProtocolImagesEdits, protocol.ProtocolGeminiGenerateContent} {
+			t.Run(string(mode)+"/"+string(source), func(t *testing.T) {
+				group := &routing.Group{ID: 91, Hydrated: true, Status: routing.StatusActive, SchedulerType: mode, AllowedProtocols: []protocol.ProtocolID{source}}
+				platform, model := "gemini", "gemini-3-pro-image-preview"
+				if source == protocol.ProtocolGeminiGenerateContent {
+					platform, model = "openai", "gpt-image-2"
+				}
+				candidate := mixedGroupProvider(1, platform, model, 91)
+				repo := &mixedGroupProviders{values: []gatewayadapter.ExecutionProvider{candidate}}
+				for _, intent := range []protocol.ImageIntent{{Remote: true}, {Mask: true}, {GIF: true}, {Count: 2}, {Preview: true}} {
+					intent.Explicit = true
+					intent.Edit = true
+					ctx := requeststate.WithClientProtocol(requeststate.WithGroup(t.Context(), group), source)
+					ctx = requeststate.WithImageIntent(ctx, intent)
+					ctx = requeststate.WithRoutePlan(ctx, gatewayadapter.NewRoutePlanner(nil).PlanRoute(ctx, group, &group.ID, model))
+					ctx = routing.WithModelAttributes(ctx, &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}})
+					var err error
+					if source == protocol.ProtocolGeminiGenerateContent {
+						_, err = NewGeneric(GenericDependencies{Reads: Reads{Providers: repo}}, DefaultOptions()).SelectProviderWithLoadAwareness(ctx, &group.ID, "", model, nil)
+					} else {
+						_, _, err = NewCompatible(CompatibleDependencies{Reads: Reads{Providers: repo}}, DefaultOptions()).SelectProviderWithSchedulerForImages(ctx, &group.ID, "", model, nil)
+					}
+					require.Equal(t, "MODEL_CAPABILITY_UNSUPPORTED", apperror.Reason(err), "%+v %v", intent, err)
+				}
+			})
+		}
+	}
 }

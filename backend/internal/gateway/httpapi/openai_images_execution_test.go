@@ -39,7 +39,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	providerimages "github.com/TokenFlux/TokenRouter/internal/provider"
-	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	settingscore "github.com/TokenFlux/TokenRouter/internal/settings"
 	settingstestkit "github.com/TokenFlux/TokenRouter/internal/settings/testkit"
@@ -1282,7 +1281,6 @@ func TestOpenAIGatewayServiceParseOpenAIImagesRequest_JSON(t *testing.T) {
 	require.True(t, parsed.Stream)
 	require.Equal(t, "1024x1024", parsed.Size)
 	require.Equal(t, "1K", parsed.SizeTier)
-	require.Equal(t, providerimages.OpenAIImagesCapabilityNative, parsed.RequiredCapability)
 	require.False(t, parsed.Multipart)
 }
 
@@ -1320,7 +1318,6 @@ func TestOpenAIGatewayServiceParseOpenAIImagesRequest_MultipartEdit(t *testing.T
 	require.Equal(t, "1536x1024", parsed.Size)
 	require.Equal(t, "2K", parsed.SizeTier)
 	require.Len(t, parsed.Uploads, 1)
-	require.Equal(t, providerimages.OpenAIImagesCapabilityNative, parsed.RequiredCapability)
 }
 
 // TestOpenAIImagesRequestModerationBody_JSONEditIncludesInputImageURLs
@@ -1490,13 +1487,12 @@ func TestOpenAIGatewayServiceParseOpenAIImagesRequest_MultipartEditWithMaskAndNa
 	require.Equal(t, 80, *parsed.OutputCompression)
 	require.NotNil(t, parsed.PartialImages)
 	require.Equal(t, 2, *parsed.PartialImages)
-	require.Equal(t, providerimages.OpenAIImagesCapabilityNative, parsed.RequiredCapability)
 }
 
-// TestOpenAIGatewayServiceParseOpenAIImagesRequest_PromptOnlyDefaultsRemainBasic
+// TestOpenAIGatewayServiceParseOpenAIImagesRequest_PromptOnlyDefersModel
 // parses a generation prompt without explicit model or size. Model selection
-// is deferred until the group is known and the request stays basic.
-func TestOpenAIGatewayServiceParseOpenAIImagesRequest_PromptOnlyDefaultsRemainBasic(t *testing.T) {
+// is deferred until the group is known.
+func TestOpenAIGatewayServiceParseOpenAIImagesRequest_PromptOnlyDefersModel(t *testing.T) {
 	body := []byte(`{"prompt":"draw a cat"}`)
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/images/generations", bytes.NewReader(body))
@@ -1509,14 +1505,11 @@ func TestOpenAIGatewayServiceParseOpenAIImagesRequest_PromptOnlyDefaultsRemainBa
 	require.NoError(t, err)
 	require.NotNil(t, parsed)
 	require.Empty(t, parsed.Model)
-	require.Equal(t, providerimages.OpenAIImagesCapabilityBasic, parsed.RequiredCapability)
 }
 
-// TestOpenAIGatewayServiceParseOpenAIImagesRequest_ExplicitSizeRequiresNativeCapability
-// supplies dimensions alongside a prompt and no explicit model. Parsing
-// treats that option as native image intent rather than the prompt-only basic
-// case.
-func TestOpenAIGatewayServiceParseOpenAIImagesRequest_ExplicitSizeRequiresNativeCapability(t *testing.T) {
+// TestOpenAIGatewayServiceParseOpenAIImagesRequest_ExplicitSize
+// supplies dimensions alongside a prompt and no explicit model. Parsing keeps the explicit dimensions.
+func TestOpenAIGatewayServiceParseOpenAIImagesRequest_ExplicitSize(t *testing.T) {
 	body := []byte(`{"prompt":"draw a cat","size":"1024x1024"}`)
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/images/generations", bytes.NewReader(body))
@@ -1528,7 +1521,6 @@ func TestOpenAIGatewayServiceParseOpenAIImagesRequest_ExplicitSizeRequiresNative
 	parsed, err := media.ParseImageRequest(c.Request.URL.Path, c.GetHeader("Content-Type"), body, true)
 	require.NoError(t, err)
 	require.NotNil(t, parsed)
-	require.Equal(t, providerimages.OpenAIImagesCapabilityNative, parsed.RequiredCapability)
 }
 
 // TestOpenAIGatewayServiceParseOpenAIImagesRequest_DefersCapabilityValidation
@@ -1564,9 +1556,8 @@ func TestOpenAIGatewayServiceParseOpenAIImagesRequestForRouting(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, parsed)
 	require.Equal(t, "draw-alias", parsed.Model)
-	require.NoError(t, parsed.ValidateRoutingModel("gpt-image-1"))
-	require.Equal(t, providerimages.OpenAIImagesCapabilityNative, parsed.RequiredCapability)
-	require.NoError(t, parsed.ValidateRoutingModel("gpt-5.4"))
+	require.NoError(t, media.ValidateImageModel("gpt-image-1"))
+	require.NoError(t, media.ValidateImageModel("gpt-5.4"))
 }
 
 // TestOpenAIGatewayServiceParseOpenAIImagesRequest_AllowsGrokImageModels
@@ -1587,7 +1578,6 @@ func TestOpenAIGatewayServiceParseOpenAIImagesRequest_AllowsGrokImageModels(t *t
 			require.NoError(t, err)
 			require.NotNil(t, parsed)
 			require.Equal(t, model, parsed.Model)
-			require.Equal(t, providerimages.OpenAIImagesCapabilityNative, parsed.RequiredCapability)
 		})
 	}
 }
@@ -1625,54 +1615,6 @@ func TestOpenAIGatewayServiceParseOpenAIImagesRequest_JSONEditURLs(t *testing.T)
 	require.NotNil(t, parsed.PartialImages)
 	require.Equal(t, 2, *parsed.PartialImages)
 	require.True(t, parsed.HasMask)
-	require.Equal(t, providerimages.OpenAIImagesCapabilityNative, parsed.RequiredCapability)
-}
-
-// TestProviderSupportsOpenAIImageCapability_OAuthSupportsNative queries an
-// ordinary OpenAI OAuth provider view. The tested view accepts both basic and
-// native Images requirements for that credential identity.
-func TestProviderSupportsOpenAIImageCapability_OAuthSupportsNative(t *testing.T) {
-	provider := &gatewayprovider.ExecutionProvider{
-		Record: providerimages.Record{
-			LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI,
-			Type: capability.ProviderTypeOAuth,
-		},
-	}
-
-	require.True(t, provider.View().SupportsOpenAIImageCapability(providerimages.OpenAIImagesCapabilityBasic))
-	require.True(t, provider.View().SupportsOpenAIImageCapability(providerimages.OpenAIImagesCapabilityNative))
-}
-
-// TestProviderSupportsOpenAIImageCapability_SetupTokenSupportsNative queries
-// an OpenAI setup-token provider view. Both image requirements qualify, while
-// the same tested identity does not qualify for Embeddings.
-func TestProviderSupportsOpenAIImageCapability_SetupTokenSupportsNative(t *testing.T) {
-	provider := &gatewayprovider.ExecutionProvider{
-		Record: providerimages.Record{
-			LoadLocation: time.LoadLocation, Platform: capability.PlatformOpenAI,
-			Type: capability.ProviderTypeSetupToken,
-		},
-	}
-
-	require.True(t, provider.View().SupportsOpenAIImageCapability(providerimages.OpenAIImagesCapabilityBasic))
-	require.True(t, provider.View().SupportsOpenAIImageCapability(providerimages.OpenAIImagesCapabilityNative))
-	require.False(t, provideradapter.SupportsOpenAIEndpoint(gatewayprovider.ExecutionProtocolRecord(provider), providerimages.OpenAIEndpointCapabilityEmbeddings))
-}
-
-// TestProviderSupportsOpenAIImageCapability_EmptyRequirementDoesNotRejectGrok
-// compares absent image requirement with an explicit basic requirement on
-// Grok OAuth. The empty requirement passes, while the explicit tested OpenAI
-// capability rejects that identity.
-func TestProviderSupportsOpenAIImageCapability_EmptyRequirementDoesNotRejectGrok(t *testing.T) {
-	provider := &gatewayprovider.ExecutionProvider{
-		Record: providerimages.Record{
-			LoadLocation: time.LoadLocation, Platform: capability.PlatformGrok,
-			Type: capability.ProviderTypeOAuth,
-		},
-	}
-
-	require.True(t, provider.View().SupportsOpenAIImageCapability(""))
-	require.False(t, provider.View().SupportsOpenAIImageCapability(providerimages.OpenAIImagesCapabilityBasic))
 }
 
 // TestBuildOpenAIImagesURL_HandlesVersionedBaseURL combines generation or

@@ -7,6 +7,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/modeltrace"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
@@ -75,7 +76,7 @@ func RoutePlanForMapping(ctx context.Context, group *routing.Group, groupID *int
 	}
 	protocol, _ := requeststate.ClientProtocolFromContext(ctx)
 	effort := requeststate.RoutingReasoningEffortFromContext(ctx)
-	return routing.Plan(routing.PlanInput{Group: view, GroupID: groupID, ClientProtocol: protocol, RequestedModel: requested, GroupMapping: mapping, ReasoningEffort: effort})
+	return routing.Plan(routing.PlanInput{ImageIntent: requeststate.ImageIntentFromContext(ctx), Group: view, GroupID: groupID, ClientProtocol: protocol, RequestedModel: requested, GroupMapping: mapping, ReasoningEffort: effort})
 }
 
 // ProviderForProtocolAttempt revalidates the target against request routing
@@ -85,6 +86,26 @@ func RoutePlanForMapping(ctx context.Context, group *routing.Group, groupID *int
 func ProviderForProtocolAttempt(ctx context.Context, value *ExecutionProvider) (*ExecutionProvider, error) {
 	if value == nil {
 		return nil, fmt.Errorf("provider is nil")
+	}
+	intent := requeststate.ImageIntentFromContext(ctx)
+	if source, _ := requeststate.ClientProtocolFromContext(ctx); source == protocol.ProtocolGeminiGenerateContent && intent.Infer && !intent.Explicit {
+		// Inference is per attempt. A mixed-output model must retain the text
+		// route when the client only supplied inline image inputs.
+		plan, _ := requeststate.RoutePlanFromContext(ctx)
+		models := plan.Models()
+		model := models.GroupMappedModel
+		if model == "" {
+			model = models.RequestedModel
+		}
+		if model != "" {
+			mapped := ExecutionModelPolicy(value).UpstreamModel(ctx, model)
+			resolved, err := ResolveModelAttributes(ctx, value, mapped, nil)
+			if err != nil {
+				return nil, err
+			}
+			intent.Explicit = resolved.Attributes.OutputOnly("image")
+			ctx = requeststate.WithImageIntent(ctx, intent)
+		}
 	}
 	state := requeststate.RoutingStateFromContext(ctx)
 	snapshot := ExecutionSnapshot(value)
@@ -107,4 +128,10 @@ func ProviderForProtocolAttempt(ctx context.Context, value *ExecutionProvider) (
 	copied := *value
 	copied.Route = attempt
 	return &copied, nil
+}
+
+// IsImageAttempt distinguishes hosted image generation from a text request
+// that uses the same Responses protocol. Resolve the candidate before calling.
+func IsImageAttempt(ctx context.Context, target *ExecutionProvider) bool {
+	return target != nil && (target.Route.Image() || requeststate.ImageIntentFromContext(ctx).Explicit)
 }

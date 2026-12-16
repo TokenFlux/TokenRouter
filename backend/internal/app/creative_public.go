@@ -638,7 +638,8 @@ func creativeGroupView(g *routing.Group, language string) *creative.GroupView {
 		Active:               g.IsActive(),
 		RateMultiplier:       g.RateMultiplier,
 		RoutingPolicy:        g.RoutingPolicy.Clone(), ProtocolFallbacks: g.ProtocolFallbacks,
-		Operations: creative.OperationsForGroup(g.ResponsesImagePolicy != "" || g.ProtocolFallbacks != nil, g.AllowsClientProtocol),
+		AllowsProtocol: g.AllowsClientProtocol,
+		Operations:     creative.OperationsForGroup(true, g.AllowsClientProtocol),
 	}
 }
 
@@ -656,7 +657,7 @@ func (m creativeModeration) Check(ctx context.Context, v creative.ModerationInpu
 		Provider:         v.Platform,
 		Model:            v.Model,
 		Protocol:         v.Protocol,
-		Body:             v.Body,
+		PreExtracted:     &moderation.ContentModerationInput{Text: v.Prompt, Images: v.Images},
 		NoMediaRetention: v.NoMediaRetention,
 	})
 	if out == nil {

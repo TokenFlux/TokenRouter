@@ -52,7 +52,7 @@ func buildOpenAIImagesResponsesRequest(
 	toolModel, mainModel string,
 	media ...*modelcatalog.MediaCapabilities,
 ) ([]byte, error) {
-	return openai.BuildOpenAIImagesResponsesRequest(gatewaymedia.NativeImageRequest(parsed), toolModel, mainModel, media...)
+	return openai.BuildOpenAIImagesResponsesRequest(parsed, toolModel, mainModel, media...)
 }
 
 // handleOpenAIImagesErrorResponse presents or classifies an HTTP image
@@ -165,7 +165,7 @@ func (s *OpenAIImagesExecutor) handleOpenAIImagesErrorResponse(
 // or editing. A nil parsed request uses the generation prefix; callers reuse
 // the result across partial and completed client SSE events.
 func openAIImagesStreamPrefix(parsed *gatewaymedia.ImageRequest) string {
-	return openai.OpenAIImagesStreamPrefix(gatewaymedia.NativeImageRequest(parsed))
+	return openai.OpenAIImagesStreamPrefix(parsed)
 }
 
 // forwardOpenAIImagesOAuth builds and consumes one image-tool Responses

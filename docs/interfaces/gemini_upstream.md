@@ -127,7 +127,7 @@ Gemini REST、OAuth、Vertex 与 Antigravity 的原生 Gemini 输出，以及 Me
 - 结果上报：单次执行分别返回已观测 usage（含明确零值）、语义输出、旧版 TTFT、内联图片张数与失败分类；`countTokens` 本地估算单独携带，不计入实际 usage 与资金记录；图片回退判断与结算条件由调用方处理。
 - 授权编排：`code_assist` 与 `ai_studio` 两类 OAuth 编排、project/tier 发现、同会话免重登令牌缓存、token 回填与刷新资格归 `provider`；协议交换、长任务轮询与 Resource Manager 查询归 `upstream/gemini/codeassist`。
 - 动态配置与排空：动态 OAuth 配置在调用时读取，缓存键与刷新 CAS 兼容；关停超时且有限重试未结束时不报告已排空。
-- 创作台复用：创作台图片调用使用原生实现（`protocol/gemini` 保留显式图片报文结构），任务状态机、清理与资金由 `creative` 用例负责。Gemini 不依赖 Vertex 包，原生执行通过传入 URL 与认证参数复用同一协议输出。
+- 创作台复用：创作台与 Images 转 Gemini 调用共用[图片 IR](../architecture/protocol_conversion.md#image_conversion)、GenerateContent 编码与原生请求认证，任务状态机、清理与资金由 `creative` 用例负责。Gemini 不依赖 Vertex 包，原生执行通过传入 URL 与认证参数复用同一协议输出。
 
 <a id="vertex_service_account_execution"></a>
 ## Vertex 服务账号执行

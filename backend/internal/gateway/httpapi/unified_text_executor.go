@@ -43,6 +43,7 @@ import (
 
 // UnifiedTextExecutor executes one exchange on the selected provider; the caller owns selection and failover.
 type UnifiedTextExecutor struct {
+	Images *ImageConversion // image-producing GenerateContent routes
 	// Pricing optionally checks the effective billing model for every selected
 	// text attempt. Nil skips this preflight, allowing execution to use the
 	// configured platform binding directly.
@@ -199,6 +200,9 @@ func (e *UnifiedTextExecutor) GenerateContent(
 	defaultMapped := strings.TrimSpace(mappedModel)
 	if defaultMapped == "" {
 		defaultMapped = strings.TrimSpace(clientModel)
+	}
+	if gatewayadapter.IsImageAttempt(ctx, target) && target.Route.Protocol() != protocol.ProtocolGeminiGenerateContent {
+		return e.Images.FromGemini(ctx, c, target, body, clientModel, defaultMapped, stream)
 	}
 	if usesOpenAIExecutor(target) {
 		result, failure = e.OpenAI.Text.GenerateContent(ctx, c, target, body, cacheKey, defaultMapped, tls...)

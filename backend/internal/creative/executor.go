@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
@@ -32,12 +33,11 @@ import (
 type ExecutionGroup struct {
 	// current group model admission policy
 	RoutingPolicy routing.GroupRoutingPolicy
-	// AllowsOperation optionally checks current group protocol permission before
-	// selection; a nil callback leaves all implemented platform operations available.
-	AllowsOperation func(string, string) bool
-	// ConfigureContext optionally adds group and protocol data for selection and
-	// execution; both phases receive the same prepared platform and operation.
-	ConfigureContext func(context.Context, string, string) context.Context
+	// AllowsProtocol checks which client entries remain available on this group.
+	AllowsProtocol func(protocol.ProtocolID) bool
+	// ConfigureContext binds the selected entry and forced platform for
+	// scheduling and execution.
+	ConfigureContext func(context.Context, OperationRoute, string) context.Context
 }
 
 // Selection binds one provider admission result to model resolution,
@@ -165,17 +165,16 @@ func (e *Executor) Prepare(ctx context.Context, run CreativeRun) (*CreativeExecu
 		}
 	}
 	var lastErr error
-	for _, platform := range platforms {
-		if group.AllowsOperation != nil && !group.AllowsOperation(platform, run.Operation) {
-			continue
-		}
+	waiting := false
+	for _, route := range OperationRoutes(platforms, run.Operation, group.AllowsProtocol) {
+		platform := route.Platform
 		selectProvider := map[string]func(context.Context, CreativeRun) (*Selection, error){PlatformOpenAI: e.OpenAI, PlatformGrok: e.Grok, PlatformGemini: e.Gemini}[platform]
 		if selectProvider == nil {
 			continue
 		}
 		selectionCtx := ctx
 		if group.ConfigureContext != nil {
-			selectionCtx = group.ConfigureContext(ctx, platform, run.Operation)
+			selectionCtx = group.ConfigureContext(ctx, route, run.Operation)
 		}
 		selection, selectErr := selectProvider(selectionCtx, run)
 		if selectErr != nil {
@@ -191,7 +190,7 @@ func (e *Executor) Prepare(ctx context.Context, run CreativeRun) (*CreativeExecu
 		// later platforms.
 		if !selection.Acquired {
 			if selection.Waiting {
-				lastErr = ErrCreativeExecutionPending
+				waiting = true
 			}
 			continue
 		}
@@ -217,7 +216,7 @@ func (e *Executor) Prepare(ctx context.Context, run CreativeRun) (*CreativeExecu
 			}
 		}
 		if group.ConfigureContext != nil {
-			selection.configureContext = func(ctx context.Context) context.Context { return group.ConfigureContext(ctx, platform, run.Operation) }
+			selection.configureContext = func(ctx context.Context) context.Context { return group.ConfigureContext(ctx, route, run.Operation) }
 		}
 		// These route checks run after admission. Release a rejected
 		// provider before
@@ -245,6 +244,9 @@ func (e *Executor) Prepare(ctx context.Context, run CreativeRun) (*CreativeExecu
 			ReleaseFunc:    selection.Release,
 			Target:         newExecutionTarget(selection, model, e.Timeout, e.MaxOutputBytes),
 		}, nil
+	}
+	if waiting {
+		return nil, ErrCreativeExecutionPending
 	}
 	if lastErr != nil {
 		return nil, lastErr

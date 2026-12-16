@@ -88,7 +88,7 @@ func TestEndImagesAfterHeartbeatRecordsFailure(t *testing.T) {
 func TestImagesRetryKeepsMixedCandidatePool(t *testing.T) {
 	groupID := int64(12)
 	calls := 0
-	runtime := &Runtime{bindings: Bindings{Platform: PlatformPorts{SelectImages: func(_ context.Context, group *int64, _ string, model string, excluded map[int64]struct{}, _ provider.OpenAIImagesCapability) (*gatewayadapter.SelectionResult, scheduler.PlatformDecision, error) {
+	runtime := &Runtime{bindings: Bindings{Platform: PlatformPorts{SelectImages: func(_ context.Context, group *int64, _ string, model string, excluded map[int64]struct{}) (*gatewayadapter.SelectionResult, scheduler.PlatformDecision, error) {
 		calls++
 		require.Equal(t, groupID, *group)
 		require.Equal(t, "public-image", model)
@@ -102,7 +102,7 @@ func TestImagesRetryKeepsMixedCandidatePool(t *testing.T) {
 		}
 		return &gatewayadapter.SelectionResult{Provider: gatewayadapter.NewExecutionProvider(&provider.Record{ID: int64(calls), Platform: platform}), Acquired: true}, scheduler.PlatformDecision{}, nil
 	}}}}
-	adapter := &generationRequestAdapter{h: runtime, apiKey: &apikey.APIKey{GroupID: &groupID}, requestModel: "public-image", parsed: &media.ImageRequest{RequiredCapability: media.ImageCapabilityBasic}}
+	adapter := &generationRequestAdapter{h: runtime, apiKey: &apikey.APIKey{GroupID: &groupID}, requestModel: "public-image", parsed: &media.ImageRequest{}}
 	_, ok, err := adapter.SelectGeneration(context.Background(), nil)
 	require.NoError(t, err)
 	require.True(t, ok)

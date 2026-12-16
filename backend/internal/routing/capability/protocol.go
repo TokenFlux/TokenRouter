@@ -106,6 +106,7 @@ func buildProtocolCatalog() []Protocol {
 	openai := []string{PlatformOpenAI}
 	grok := []string{PlatformGrok}
 	both := []string{PlatformOpenAI, PlatformGrok}
+	images := []string{PlatformOpenAI, PlatformGrok, PlatformGemini}
 	return []Protocol{
 		{ID: ProtocolAnthropicMessages, Name: "Anthropic Messages", Platforms: all},
 		{ID: ProtocolOpenAIResponses, Name: "OpenAI Responses", Platforms: all},
@@ -113,8 +114,8 @@ func buildProtocolCatalog() []Protocol {
 		{ID: ProtocolGeminiGenerateContent, Name: "Gemini GenerateContent", Platforms: all},
 		{ID: ProtocolSystemOne, Name: "SystemOne", Platforms: []string{PlatformJev, PlatformOpenCode}},
 		{ID: ProtocolEmbeddings, Name: "Embeddings", Platforms: openai},
-		{ID: ProtocolImagesGenerations, Name: "Images Generations", Platforms: both},
-		{ID: ProtocolImagesEdits, Name: "Images Edits", Platforms: both},
+		{ID: ProtocolImagesGenerations, Name: "Images Generations", Platforms: images},
+		{ID: ProtocolImagesEdits, Name: "Images Edits", Platforms: images},
 		{ID: ProtocolVideosGenerations, Name: "Video Generations", Platforms: grok},
 		{ID: ProtocolVideosEdits, Name: "Video Edits", Platforms: grok},
 		{ID: ProtocolVideosExtensions, Name: "Video Extensions", Platforms: grok},
@@ -232,6 +233,9 @@ func ProtocolFallbackTargets(platform string, source ProtocolID) []ProtocolID {
 			targets = []ProtocolID{ProtocolAnthropicMessages}
 		case PlatformOpenAI, PlatformGrok:
 			targets = []ProtocolID{ProtocolOpenAIResponses, ProtocolOpenAIChatCompletions}
+			if source == ProtocolGeminiGenerateContent {
+				targets = append(targets, ProtocolImagesGenerations, ProtocolImagesEdits)
+			}
 		case PlatformOpenCode:
 			targets = []ProtocolID{ProtocolAnthropicMessages, ProtocolOpenAIResponses, ProtocolOpenAIChatCompletions, ProtocolGeminiGenerateContent}
 		case PlatformKimi, PlatformDeepseek, PlatformMinimax:
@@ -244,8 +248,11 @@ func ProtocolFallbackTargets(platform string, source ProtocolID) []ProtocolID {
 			targets = []ProtocolID{ProtocolQoderChat}
 		}
 	case ProtocolImagesGenerations, ProtocolImagesEdits:
-		if platform == PlatformOpenAI {
+		switch platform {
+		case PlatformOpenAI:
 			targets = []ProtocolID{ProtocolOpenAIResponses}
+		case PlatformGemini:
+			targets = []ProtocolID{ProtocolGeminiGenerateContent}
 		}
 	case ProtocolResponsesWebSocket, ProtocolWebSearch, ProtocolXSearch:
 		targets = []ProtocolID{ProtocolOpenAIResponses}
@@ -277,7 +284,7 @@ func SupportsProtocolConversion(platform, providerType, authMode string, source,
 	}
 	// OAuth image requests execute through Responses; API-key image selections use
 	// their native image endpoints, so this conversion is reserved for OAuth.
-	if source == ProtocolImagesGenerations || source == ProtocolImagesEdits {
+	if (source == ProtocolImagesGenerations || source == ProtocolImagesEdits) && target == ProtocolOpenAIResponses {
 		return platform == PlatformOpenAI && providerType == ProviderTypeOAuth
 	}
 	// PAT lacks the native Alpha Search option and uses its hosted-search

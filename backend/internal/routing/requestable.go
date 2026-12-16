@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -133,10 +134,15 @@ type RequestableResolver struct {
 type preparedProviderProtocols struct {
 	// excluded marks providers rejected before candidate-model inspection by
 	// group OAuth-only admission or an empty protocol intersection.
-	excluded        bool                                            // rejected across all candidate models
-	sharedProtocols []capability.ProtocolID                         // precomputed eligible client protocols
-	sharedNative    []capability.ProtocolID                         // precomputed direct-execution protocols
-	sharedTargets   map[capability.ProtocolID]capability.ProtocolID // precomputed client-to-upstream targets
+	excluded bool
+	routes   []catalogueRoute // protocol choices prior to model capability checks
+}
+
+// catalogueRoute binds each entry to one possible executable protocol.
+// GenerateContent can correspond to distinct text, generate and edit routes.
+type catalogueRoute struct {
+	source capability.ProtocolID // allowed client entry
+	target capability.ProtocolID // supported upstream wire protocol
 }
 
 // requestableQuery retains the inputs and initial result shared by one group
@@ -332,30 +338,33 @@ func prepareProviderProtocols(providers []CatalogueProvider, policy *GroupPolicy
 		if provider.ModelProtocols != nil {
 			continue
 		}
-		var sharedProtocols []capability.ProtocolID
-		var sharedNative []capability.ProtocolID
-		var sharedTargets map[capability.ProtocolID]capability.ProtocolID
-		for _, source := range policy.AllowedProtocols {
-			target, ok := capability.ResolveRoute(provider.Protocols(), source, policy.ProtocolFallbacks)
-			if !ok {
-				continue
-			}
-			if sharedTargets == nil {
-				sharedTargets = make(map[capability.ProtocolID]capability.ProtocolID, len(policy.AllowedProtocols))
-			}
-			sharedProtocols = append(sharedProtocols, source)
-			sharedTargets[source] = target
-			if target == source {
-				sharedNative = append(sharedNative, source)
-			}
+		routes[i].routes = catalogueRoutes(provider.Protocols(), policy)
+		routes[i].excluded = len(routes[i].routes) == 0
+	}
+	return routes
+}
+
+// catalogueRoutes enumerates possible routes before final model resolution.
+// Native GenerateContent serves every intent through the same protocol. A
+// hosted OAuth image tool shares the text route's Responses wire identity.
+func catalogueRoutes(provider capability.ProviderProtocols, policy *GroupPolicyView) []catalogueRoute {
+	var routes []catalogueRoute
+	for _, source := range policy.AllowedProtocols {
+		target, ok := capability.ResolveRoute(provider, source, policy.ProtocolFallbacks)
+		if ok {
+			routes = append(routes, catalogueRoute{source: source, target: target})
 		}
-		if len(sharedProtocols) == 0 {
-			routes[i].excluded = true
+		if source != capability.ProtocolGeminiGenerateContent || target == source {
 			continue
 		}
-		routes[i].sharedProtocols = sharedProtocols
-		routes[i].sharedNative = sharedNative
-		routes[i].sharedTargets = sharedTargets
+		for _, edit := range []bool{false, true} {
+			intent := protocol.ImageIntent{Explicit: true, Edit: edit, Count: 1}
+			image, supported := capability.ResolveRouteForIntent(provider, source, policy.ProtocolFallbacks, intent)
+			if supported && image != target {
+				routes = append(routes, catalogueRoute{source: source, target: image})
+				target = image
+			}
+		}
 	}
 	return routes
 }
@@ -533,43 +542,25 @@ func (q *requestableQuery) resolve(ctx context.Context, requestedModel string) (
 			if policy != nil && policy.RestrictModels && policy.RestrictionSource() == BillingModelSourceUpstream && policy.IsModelRestricted(upstreamModel) {
 				continue
 			}
-			candidateProtocols := prepared.sharedProtocols
-			nativeCandidates := prepared.sharedNative
-			targetProtocols := prepared.sharedTargets
-			// Providers declaring per-model protocols (such as OpenCode) must check
-			// protocol eligibility against each resolved upstream model so effort
-			// overrides select their own declared protocol route.
+			routes := prepared.routes
 			if policy != nil && policy.AllowedProtocols != nil && provider.ModelProtocols != nil {
-				candidateProtocols = nil
-				nativeCandidates = nil
-				targetProtocols = map[capability.ProtocolID]capability.ProtocolID{}
-				for _, source := range policy.AllowedProtocols {
-					target, ok := capability.ResolveRoute(provider.ProtocolsForModel(upstreamModel), source, policy.ProtocolFallbacks)
-					if !ok {
-						continue
-					}
-					candidateProtocols = append(candidateProtocols, source)
-					targetProtocols[source] = target
-					if target == source {
-						nativeCandidates = append(nativeCandidates, source)
-					}
-				}
-				if len(candidateProtocols) == 0 {
+				routes = catalogueRoutes(provider.ProtocolsForModel(upstreamModel), policy)
+				if len(routes) == 0 {
 					continue
 				}
 			}
-			sources := candidateProtocols
-			if len(sources) == 0 {
-				sources = []capability.ProtocolID{""}
+			if len(routes) == 0 {
+				routes = []catalogueRoute{{}}
 			}
 			contributed := false
-			for _, source := range sources {
-				target := modelrules.Target{Platform: provider.Platform, ProviderType: provider.Type, Model: upstreamModel, ClientProtocol: string(source), UpstreamProtocol: string(targetProtocols[source])}
+			for _, route := range routes {
+				source := route.source
+				target := modelrules.Target{Platform: provider.Platform, ProviderType: provider.Type, Model: upstreamModel, ClientProtocol: string(source), UpstreamProtocol: string(route.target)}
 				if aware, ok := provider.Rules.(interface {
 					// AttributeTarget supplies the full mapped route used for capability lookup.
 					AttributeTarget(string, string, capability.ProtocolID, capability.ProtocolID) modelrules.Target
 				}); ok {
-					target = aware.AttributeTarget(groupMappedModel, upstreamModel, source, targetProtocols[source])
+					target = aware.AttributeTarget(groupMappedModel, upstreamModel, source, route.target)
 				}
 				if !q.preview {
 					resolution, err := q.attributes.Resolve(ctx, q.groupID, target)
@@ -586,7 +577,7 @@ func (q *requestableQuery) resolve(ctx context.Context, requestedModel string) (
 				if source == "" {
 					continue
 				}
-				native := slices.Contains(nativeCandidates, source)
+				native := source == route.target
 				if previous, seen := nativeByProtocol[source]; seen {
 					nativeByProtocol[source] = previous && native
 				} else {
@@ -691,16 +682,23 @@ func modelSupportsClientProtocol(target modelrules.Target, attrs modelcatalog.At
 		// dedicated Marketplace tool cards rather than chat-model protocol chips.
 		return false
 	case capability.ProtocolImagesGenerations, capability.ProtocolImagesEdits:
-		supported := attrs.OutputSupport("image")
-		return supported != nil && *supported
+		return RequireImageOperation(attrs, source, protocol.ImageIntent{Explicit: true}) == nil
 	case capability.ProtocolOpenAIChatCompletions, capability.ProtocolAnthropicMessages:
 		return !attrs.OutputOnly("image")
 	case capability.ProtocolOpenAIResponses, capability.ProtocolResponsesWebSocket:
 		return target.Platform != "grok" || !attrs.OutputOnly("image")
 	case capability.ProtocolGeminiGenerateContent:
-		return target.UpstreamProtocol == "" ||
-			capability.ProtocolID(target.UpstreamProtocol) == capability.ProtocolGeminiGenerateContent ||
-			!attrs.OutputOnly("image")
+		switch upstream := capability.ProtocolID(target.UpstreamProtocol); upstream {
+		case "", capability.ProtocolGeminiGenerateContent:
+			return true
+		case capability.ProtocolImagesGenerations, capability.ProtocolImagesEdits:
+			return RequireImageOperation(attrs, upstream, protocol.ImageIntent{Explicit: true}) == nil
+		case capability.ProtocolOpenAIResponses:
+			if target.Platform == capability.PlatformOpenAI && target.ProviderType == capability.ProviderTypeOAuth {
+				return true
+			}
+		}
+		return !attrs.OutputOnly("image")
 	default:
 		return !attrs.OutputOnly("image")
 	}

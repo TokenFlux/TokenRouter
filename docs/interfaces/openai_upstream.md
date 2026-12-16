@@ -146,6 +146,8 @@ OpenAI API Key 的图片生成与编辑分别由 `credentials.images_generations
 
 图片处理的核心不变量：
 
+- Images multipart 单个具名分段最多 20 MiB。文件或字段超限返回 HTTP 413，解析器不得用截断的前缀执行审核或生成。
+
 - 每次尝试从原始请求重建载荷；JSON 顶层重复键先收拢去重再改写，嵌套字段与大整数保留原值。
 - 客户端断开脱钩：Images 流式与非流式请求均与客户端取消信号脱钩，由上游响应超时回收，避免中途断开丢弃已产生成本的结算。
 - 保活心跳：`stream=true` 在每次上游发送前启动 SSE 注释心跳（`gateway.images.stream_keepalive_interval_seconds`，默认 10 秒，`0` 关闭）；非流式图片按 `gateway.images.nonstream_keepalive_interval_seconds` 发送 JSON 空白心跳（默认关闭，不计为实际图片产出）。
@@ -164,6 +166,7 @@ API Key 提供商设置 `extra.images_url_to_b64_json=true`（默认关闭）后
 
 ### 创作台与 OAuth 主控模型
 
+- Gemini 生图转换与创作台共用[生图 IR](../architecture/protocol_conversion.md#image_conversion)。API Key 使用生成或编辑端点，OAuth 直接编码托管图片工具，独立保留主控模型与计费图片型号。
 - 创作台请求路由：`generate` 走 `/v1/images/generations`（JSON），`edit` / `inpaint` 走 `/v1/images/edits`（multipart，mask 限同尺寸 ≤4 MiB PNG）。
 - 创作台默认参数：非 `auto` 且非像素宽高时优先按 `media.image_size_mode` 换算出站 `size`，默认 PNG、`n=1`，仅 DALL-E 附 `response_format=b64_json`。
 - 创作台图片下载：缺少 `b64_json` 时强制走安全下载器获取字节（不依赖 `images_url_to_b64_json`），最多重试 3 次、间隔 1 秒。失败返回 `IMAGE_DOWNLOAD_FAILED`，响应结构、文件损坏和超限按[创作台错误分类](../domains/creative_studio.md#提供商说明)区分，均结束任务并释放预占，不重排生图，错误消息不泄露签名 URL。

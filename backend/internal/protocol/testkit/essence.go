@@ -103,6 +103,9 @@ type trackedTool struct {
 
 // trackedDoc holds the fixed-index shadow tree mutated during phase-one loss recording.
 type trackedDoc struct {
+	image                    *ir.ImageOptions           // independent image controls with digested mask
+	mergeImageHistory        bool                       // visible text joined across roles
+	approximateImageSize     bool                       // allow size projection only
 	system                   []trackedPart              // fixed-index System part slots
 	messages                 []trackedMsg               // fixed-index Message slots
 	tools                    []trackedTool              // fixed-index Tool declaration slots
@@ -243,9 +246,12 @@ func VerifyEssence(src, dst ir.EssenceDoc, losses []ir.Loss) ([]JSONDiffItem, er
 	return JSONDiff(srcBytes, dstBytes)
 }
 
-// buildLossDispatch constructs the complete dispatch table of 24 LossKind handlers.
+// buildLossDispatch constructs the complete dispatch table of LossKind handlers.
 func buildLossDispatch() map[ir.LossKind]lossRecordHandler {
 	return map[ir.LossKind]lossRecordHandler{
+		ir.LossImageOptionDropped:       recordImageLoss,
+		ir.LossImageHistoryMerged:       recordImageLoss,
+		ir.LossImageSizeApproximated:    recordImageLoss,
 		ir.LossExtraDropped:             recordExtraDropped,
 		ir.LossOpaqueItemDropped:        recordOpaqueItemDropped,
 		ir.LossReplayTokenDropped:       recordReplayTokenDropped,
@@ -295,6 +301,7 @@ func newTrackedDoc(src ir.EssenceDoc) (*trackedDoc, error) {
 		return nil, err
 	}
 	td := &trackedDoc{
+		image:             cloned.Image,
 		system:            wrapTrackedParts(cloned.System),
 		messages:          make([]trackedMsg, len(cloned.Messages)),
 		tools:             make([]trackedTool, len(cloned.Tools)),
@@ -1141,6 +1148,15 @@ func recordIDRewritten(doc *trackedDoc, loss ir.Loss) error {
 // relocations, and pairs surviving tools, messages, and parts against dst. Any
 // turns marked with parts_reordered are sorted after ordinal pairing completes.
 func materializeAndAlign(td *trackedDoc, dst *ir.EssenceDoc, hasDst bool) (ir.EssenceDoc, error) {
+	if td.mergeImageHistory {
+		mergeImageMessages(td)
+	}
+	if hasDst && td.approximateImageSize {
+		if dst.Image == nil || (dst.Image.Size == "" && dst.Image.AspectRatio == "") {
+			return ir.EssenceDoc{}, fmt.Errorf("target omitted approximated image dimensions")
+		}
+		td.image.Size, td.image.AspectRatio = dst.Image.Size, dst.Image.AspectRatio
+	}
 	if hasDst {
 		if td.toolChoiceApproximated {
 			dst.ToolChoice = nil
@@ -1229,6 +1245,7 @@ func materializeAndAlign(td *trackedDoc, dst *ir.EssenceDoc, hasDst bool) (ir.Es
 	}
 
 	out := ir.EssenceDoc{
+		Image:             td.image,
 		System:            sysParts,
 		Messages:          outMsgs,
 		Tools:             survivingTools,
@@ -2788,4 +2805,87 @@ func cleanupEmptyCollections(doc *ir.EssenceDoc) {
 	} else {
 		doc.Messages = kept
 	}
+}
+
+// recordImageLoss validates the original location before dropping a single
+// option. An approximation cannot authorize changes to the reference images.
+func recordImageLoss(doc *trackedDoc, loss ir.Loss) error {
+	o := doc.image
+	if o == nil {
+		return fmt.Errorf("image loss on a non-image request")
+	}
+	switch loss.Kind {
+	case ir.LossImageHistoryMerged:
+		if loss.Path != "messages" {
+			return fmt.Errorf("unexpected history path %q", loss.Path)
+		}
+		doc.mergeImageHistory = true
+	case ir.LossImageSizeApproximated:
+		if loss.Path != "image.size" {
+			return fmt.Errorf("unexpected geometry path %q", loss.Path)
+		}
+		doc.approximateImageSize = true
+	case ir.LossImageOptionDropped:
+		switch loss.Path {
+		case "image.quality":
+			o.Quality = ""
+		case "image.style":
+			o.Style = ""
+		case "image.complexity":
+			o.Complexity = ""
+		case "image.background":
+			o.Background = ""
+		case "image.thinking_level":
+			o.ThinkingLevel = ""
+		case "image.moderation":
+			o.Moderation = ""
+		case "image.input_fidelity":
+			o.InputFidelity = ""
+		case "image.output_format":
+			o.OutputFormat = ""
+		case "image.output_compression":
+			o.OutputCompression = nil
+		case "image.partial_images":
+			o.PartialImages = nil
+		default:
+			return fmt.Errorf("unexpected image control %q", loss.Path)
+		}
+	}
+	return nil
+}
+
+// mergeImageMessages reconstructs the prompt independently of the encoder.
+// Retain every non-text survivor so missing media losses stay detectable.
+func mergeImageMessages(doc *trackedDoc) {
+	var lines []string
+	var kept []trackedPart
+	collect := func(role ir.Role, parts []trackedPart) {
+		var text []string
+		for _, p := range parts {
+			if p.dropped {
+				continue
+			}
+			if p.part.Kind == ir.PartText {
+				if strings.TrimSpace(p.part.Text) != "" {
+					text = append(text, p.part.Text)
+				}
+			} else {
+				kept = append(kept, p)
+			}
+		}
+		if len(text) > 0 {
+			joined := strings.Join(text, "\n")
+			if len(doc.messages) > 1 || len(doc.system) > 0 {
+				joined = string(role) + ": " + joined
+			}
+			lines = append(lines, joined)
+		}
+	}
+	collect(ir.RoleSystem, doc.system)
+	for _, m := range doc.messages {
+		collect(m.role, m.parts)
+	}
+	prompt := trackedPart{part: ir.EssencePart{Kind: ir.PartText, Text: strings.TrimSpace(strings.Join(lines, "\n\n"))}}
+	doc.messages = []trackedMsg{{role: ir.RoleUser, parts: append([]trackedPart{prompt}, kept...)}}
+	doc.system = nil
 }

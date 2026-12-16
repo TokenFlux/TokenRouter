@@ -407,8 +407,8 @@ func (s *TestService) execute(ctx context.Context, request TestRequest, sink Tes
 			return s.fail(ctx, sink, fmt.Sprintf("Provider test cannot execute route %s -> %s", request.ProtocolRoute.ClientProtocol, request.ProtocolRoute.UpstreamProtocol))
 		}
 		ctx = WithTestProtocolRoute(ctx, request.ProtocolRoute)
-		// Routed probes select their operation from the client entry. Text entries
-		// cannot switch to an Images endpoint because a model also declares images.
+		// GenerateContent probes preserve an image-only determination even on
+		// OAuth, where both text and image operations use Responses.
 		kind, explicit = ProviderTestTypeText, true
 		switch request.ProtocolRoute.ClientProtocol {
 		case capability.ProtocolImagesGenerations:
@@ -416,7 +416,9 @@ func (s *TestService) execute(ctx context.Context, request TestRequest, sink Tes
 		case capability.ProtocolSystemOne:
 			kind = ProviderTestTypeDecision
 		case capability.ProtocolGeminiGenerateContent:
-			if info.Platform == PlatformGemini {
+			if request.ProtocolRoute.Image || request.ProtocolRoute.UpstreamProtocol == capability.ProtocolImagesGenerations {
+				kind = ProviderTestTypeImage
+			} else if info.Platform == PlatformGemini {
 				kind, explicit = "", false
 			}
 		}

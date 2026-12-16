@@ -6,6 +6,7 @@ import (
 
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -133,9 +134,12 @@ func (s Probe) selectProtocolTarget(ctx context.Context, due routing.GroupAvaila
 	}
 	ctx = requeststate.WithClientProtocol(requeststate.WithGroup(ctx, group), due.Config.Protocol)
 	ctx = routing.WithModelAttributes(ctx, s.Attributes)
-	if due.Config.Protocol == capability.ProtocolImagesGenerations {
-		ctx = context.WithValue(ctx, imageModelRequiredKey{}, true)
+	switch due.Config.Protocol {
+	case capability.ProtocolImagesGenerations:
+		ctx = requeststate.WithImageIntent(ctx, protocol.ImageIntent{Explicit: true, Count: 1})
 		ctx = requeststate.WithOpenAIImagesEndpoint(requeststate.WithOpenAIImageGenerationIntent(ctx))
+	case capability.ProtocolGeminiGenerateContent:
+		ctx = requeststate.WithImageIntent(ctx, protocol.ImageIntent{Infer: true, Count: 1})
 	}
 	plan := gatewayprovider.NewRoutePlanner(policies).PlanRoute(ctx, group, &due.GroupID, model)
 	ctx = requeststate.WithRoutePlan(ctx, plan)
@@ -148,8 +152,17 @@ func (s Probe) selectProtocolTarget(ctx context.Context, due routing.GroupAvaila
 		if err != nil {
 			return routing.GroupProbeTarget{}, fmt.Errorf("no testable provider for probe protocol %s: %w", due.Config.Protocol, err)
 		}
-		candidate, ok := plan.ResolveCandidate(gatewayprovider.ExecutionSnapshot(selected))
-		route := provider.TestProtocolRoute{ClientProtocol: candidate.ClientProtocol, UpstreamProtocol: candidate.UpstreamProtocol}
+		target, resolveErr := gatewayprovider.ProviderForProtocolAttempt(ctx, selected)
+		if resolveErr != nil {
+			excluded[selected.Record.ID] = struct{}{}
+			continue
+		}
+		candidate, ok := target.Route.Candidate()
+		route := provider.TestProtocolRoute{
+			ClientProtocol:   candidate.ClientProtocol,
+			UpstreamProtocol: candidate.UpstreamProtocol,
+			Image:            candidate.Image && candidate.ClientProtocol == capability.ProtocolGeminiGenerateContent,
+		}
 		if ok && route.SupportsProvider(gatewayprovider.ExecutionSnapshot(selected), plan.Models().GroupMappedModel) {
 			return routing.GroupProbeTarget{
 				RequestedModel: model, Attributes: routing.ModelAttributesFromContext(ctx),

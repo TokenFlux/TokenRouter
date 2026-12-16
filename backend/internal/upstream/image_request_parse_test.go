@@ -121,7 +121,7 @@ func TestParseImageRequestRejectsDuplicateAndCaseVariantControls(t *testing.T) {
 	jsonComplexity, err := ParseImageRequest(OpenAIImagesGenerationsEndpoint, "application/json", []byte(`{"model":"gpt-image-2.6-sunburst","prompt":"poster","complexity":"low"}`))
 	require.NoError(t, err)
 	require.Equal(t, "low", jsonComplexity.Complexity)
-	require.True(t, jsonComplexity.HasNativeOptions)
+	require.Equal(t, "low", jsonComplexity.IR().Image.Complexity)
 
 	nullComplexity, err := ParseImageRequest(OpenAIImagesGenerationsEndpoint, "application/json", []byte(`{"model":"gpt-image-2.6-sunburst","prompt":"poster","complexity":null}`))
 	require.NoError(t, err)
@@ -134,7 +134,7 @@ func TestParseImageRequestRejectsDuplicateAndCaseVariantControls(t *testing.T) {
 	mpComplexity, err := ParseImageRequest(OpenAIImagesEditsEndpoint, mpComplexityType, mpComplexityBody)
 	require.NoError(t, err)
 	require.Equal(t, "low", mpComplexity.Complexity)
-	require.True(t, mpComplexity.HasNativeOptions)
+	require.Equal(t, mpComplexity.Complexity, mpComplexity.IR().Image.Complexity)
 }
 
 // TestValidateGIFJSONControls_EscapedNestedAndZeroAllocNonAnimated exercises
@@ -239,4 +239,18 @@ func BenchmarkValidateGIFJSONControls8MB(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+}
+
+// TestImageMultipartOverflow rejects an otherwise valid edit whose last
+// reference exceeds the upload budget. It must never turn into a smaller edit.
+func TestImageMultipartOverflow(t *testing.T) {
+	var body bytes.Buffer
+	w := multipart.NewWriter(&body)
+	f, err := w.CreateFormFile("image", "source.png")
+	require.NoError(t, err)
+	_, err = f.Write(make([]byte, OpenAIImageMaxUploadPartSize+1))
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+	_, err = ParseImageRequest(OpenAIImagesEditsEndpoint, w.FormDataContentType(), body.Bytes())
+	require.ErrorIs(t, err, ErrImagePartTooLarge)
 }

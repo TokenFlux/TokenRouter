@@ -500,7 +500,7 @@ func (p ModelPolicy) LimitKeys(ctx context.Context, requested string) []string {
 	case capability.PlatformOpenAI:
 		// A text model can invoke image generation through tools. Request intent
 		// therefore joins declared output evidence when assigning the shared image cooldown scope.
-		images := requeststate.OpenAIImageGenerationIntentFromContext(ctx)
+		images := requeststate.OpenAIImageGenerationIntentFromContext(ctx) || requeststate.ImageIntentFromContext(ctx).Explicit
 		if !images {
 			// Mixed-output models can serve ordinary text requests. Apply the shared
 			// image cooldown only to an image-only target or explicit image intent.

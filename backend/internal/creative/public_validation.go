@@ -736,8 +736,8 @@ func Sha256Hex(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// ModerateCreativeRequest reviews validated prompt and media using an OpenAI
-// Images JSON shape with NoMediaRetention requested. Callers supply nonnil
+// ModerateCreativeRequest sends the validated prompt and ordered media to
+// moderation with NoMediaRetention requested. Callers supply nonnil
 // validated input when review is configured; absent review and service errors
 // permit creation, while a successful nonnil denial blocks it.
 //
@@ -750,28 +750,12 @@ func (s *Public) ModerateCreativeRequest(ctx context.Context, userID int64, vali
 	if s.Moderation == nil {
 		return nil
 	}
-	// Adapt ordered references and the optional mask to one temporary review list.
-	// Each MIME label travels with its encoded bytes so moderation reads the
-	// submitted media even though task persistence retains only their digests.
-	images := make([]map[string]string, 0, len(validated.Sources)+1)
-	for i := range validated.Sources {
-		images = append(images, map[string]string{
-			"image_url": "data:" + validated.Sources[i].Mime + ";base64," + base64.StdEncoding.EncodeToString(validated.Sources[i].Bytes),
-		})
+	images := make([]string, 0, len(validated.Sources)+1)
+	for _, source := range validated.Sources {
+		images = append(images, upstream.ImageUpload{ContentType: source.Mime, Data: source.Bytes}.ModerationDataURL())
 	}
-	if validated.Mask != nil {
-		images = append(images, map[string]string{
-			"image_url": "data:" + validated.Mask.Mime + ";base64," + base64.StdEncoding.EncodeToString(validated.Mask.Bytes),
-		})
-	}
-	payload := map[string]any{
-		"model":  validated.Model,
-		"prompt": validated.Prompt,
-		"images": images,
-	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return err
+	if mask := validated.Mask; mask != nil {
+		images = append(images, upstream.ImageUpload{ContentType: mask.Mime, Data: mask.Bytes}.ModerationDataURL())
 	}
 	requestID := telemetry.NewRequestID()
 	if s.RequestID != nil {
@@ -789,7 +773,8 @@ func (s *Public) ModerateCreativeRequest(ctx context.Context, userID int64, vali
 		Platform:         validated.Platform,
 		Model:            validated.Model,
 		Protocol:         "openai_images",
-		Body:             body,
+		Prompt:           validated.Prompt,
+		Images:           images,
 		NoMediaRetention: true,
 	})
 	if err != nil {

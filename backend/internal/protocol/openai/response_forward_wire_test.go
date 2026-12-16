@@ -21,7 +21,7 @@ func TestProgressiveImageCacheUsage(t *testing.T) {
 		name  string                      // usage transport scenario
 		parse func([]byte, *ForwardUsage) // cumulative usage parser
 	}{
-		{name: "SSE", parse: ParseSSEUsageBytes},
+		{name: "SSE", parse: func(body []byte, usage *ForwardUsage) { ParseSSEUsageBytes(body, usage) }},
 		{name: "SSE with event label", parse: func(body []byte, usage *ForwardUsage) { ParseSSEUsageBytesWithType(body, "", usage) }},
 		{name: "WebSocket", parse: ParseWSResponseUsageFromCompletedEvent},
 	} {
@@ -697,7 +697,7 @@ func TestResponsesZeroTerminalKeepsWholeUsagePolicy(t *testing.T) {
 		observe func([]byte, *ForwardUsage) // reader's wire entry point
 		retains bool                        // complete zero placeholder behavior
 	}{
-		{name: "unconditional SSE", observe: ParseSSEUsageBytes},
+		{name: "unconditional SSE", observe: func(body []byte, usage *ForwardUsage) { ParseSSEUsageBytes(body, usage) }},
 		{name: "live SSE", observe: observeHTTP, retains: true},
 		{name: "websocket", observe: ParseWSResponseUsageFromCompletedEvent, retains: true},
 	} {

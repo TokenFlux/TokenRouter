@@ -49,7 +49,8 @@ func WriteImagesJSONStreaming(
 	if err != nil {
 		return wire.ForwardUsage{}, 0, nil, err
 	}
-	usage, _ := wire.ExtractNativeImageUsage(body)
+	usage, observed := wire.ExtractNativeImageUsage(body)
+	options.response().HasUsage = observed
 	sizes := make([]string, 0, len(doc.Items))
 	defaultSize := gjson.GetBytes(body, "size").String()
 	for _, item := range doc.Items {

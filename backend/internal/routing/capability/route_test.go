@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
 // Persisted protocol declarations can outlive the provider type that originally
@@ -118,4 +120,88 @@ func TestGeminiGenerateContentMixedGroupRoutes(t *testing.T) {
 	target, ok := ResolveRoute(openaiCandidate, ProtocolGeminiGenerateContent, customOrder)
 	require.True(t, ok)
 	require.Equal(t, ProtocolOpenAIChatCompletions, target)
+}
+
+// TestImageIntentRouteMatrix checks generation and edit routes from both
+// entries, including OAuth's single-step Responses image tool path.
+func TestImageIntentRouteMatrix(t *testing.T) {
+	for _, provider := range []ProviderProtocols{
+		{Platform: PlatformOpenAI, Type: ProviderTypeAPIKey},
+		{Platform: PlatformOpenAI, Type: ProviderTypeOAuth},
+		{Platform: PlatformGemini, Type: ProviderTypeAPIKey},
+		{Platform: PlatformGemini, Type: ProviderTypeOAuth},
+		{Platform: PlatformGemini, Type: ProviderTypeServiceAccount},
+		{Platform: PlatformGrok, Type: ProviderTypeAPIKey},
+		{Platform: PlatformGrok, Type: ProviderTypeOAuth},
+	} {
+		provider.Enabled = NativeProtocolOptions(provider.Platform, provider.Type, provider.AuthMode)
+		for _, images := range []ProtocolID{ProtocolImagesGenerations, ProtocolImagesEdits} {
+			intent := protocol.ImageIntent{Explicit: true, Edit: images == ProtocolImagesEdits, Count: 1}
+			for _, source := range []ProtocolID{images, ProtocolGeminiGenerateContent} {
+				t.Run(provider.Platform+"/"+provider.Type+"/"+string(images)+"/"+string(source), func(t *testing.T) {
+					want := images
+					switch {
+					case provider.Platform == PlatformGemini:
+						want = ProtocolGeminiGenerateContent
+					case provider.Platform == PlatformOpenAI && provider.Type == ProviderTypeOAuth:
+						want = ProtocolOpenAIResponses
+					}
+					got, ok := ResolveRouteForIntent(provider, source, nil, intent)
+					require.True(t, ok)
+					require.Equal(t, want, got)
+					_, ok = ResolveRouteForIntent(provider, source, map[ProtocolID][]ProtocolID{source: {}}, intent)
+					require.Equal(t, source == want, ok)
+					disabled := provider
+					disabled.Enabled = nil
+					_, ok = ResolveRouteForIntent(disabled, source, nil, intent)
+					require.False(t, ok)
+				})
+			}
+		}
+	}
+}
+
+// TestImageIntentRestrictions verifies the explicit target ordering never
+// overrides hard media constraints or treats plain image inputs as generation.
+func TestImageIntentRestrictions(t *testing.T) {
+	gemini := ProviderProtocols{Platform: PlatformGemini, Type: ProviderTypeAPIKey, Enabled: []ProtocolID{ProtocolGeminiGenerateContent}}
+	openAI := ProviderProtocols{Platform: PlatformOpenAI, Type: ProviderTypeAPIKey, Enabled: []ProtocolID{ProtocolImagesGenerations, ProtocolImagesEdits, ProtocolOpenAIResponses}}
+	for _, intent := range []protocol.ImageIntent{{Mask: true}, {GIF: true}, {Remote: true}, {Preview: true}, {Count: 2}} {
+		intent.Explicit = true
+		_, ok := ResolveRouteForIntent(gemini, ProtocolImagesEdits, nil, intent)
+		require.False(t, ok)
+		_, ok = ResolveRouteForIntent(openAI, ProtocolGeminiGenerateContent, nil, intent)
+		require.False(t, ok)
+	}
+	ordered := map[ProtocolID][]ProtocolID{ProtocolGeminiGenerateContent: {ProtocolImagesEdits, ProtocolOpenAIResponses, ProtocolImagesGenerations}}
+	got, ok := ResolveRoute(openAI, ProtocolGeminiGenerateContent, ordered)
+	require.True(t, ok)
+	require.Equal(t, ProtocolOpenAIResponses, got)
+	got, ok = ResolveRouteForIntent(openAI, ProtocolGeminiGenerateContent, ordered, protocol.ImageIntent{Explicit: true})
+	require.True(t, ok)
+	require.Equal(t, ProtocolImagesGenerations, got)
+}
+
+// TestImageEntryIsolation rejects cross-entry fallthrough when an administrator
+// allows only the opposite image operation or the candidate only enables text.
+func TestImageEntryIsolation(t *testing.T) {
+	entry := ProtocolGeminiGenerateContent
+	openAI := ProviderProtocols{Platform: PlatformOpenAI, Type: ProviderTypeAPIKey, Enabled: NativeProtocolOptions(PlatformOpenAI, ProviderTypeAPIKey, "")}
+	generate := protocol.ImageIntent{Explicit: true}
+	edit := protocol.ImageIntent{Explicit: true, Edit: true, References: 1}
+	fallbacks := map[ProtocolID][]ProtocolID{entry: {ProtocolImagesGenerations, ProtocolOpenAIResponses, ProtocolOpenAIChatCompletions}, ProtocolImagesEdits: {ProtocolGeminiGenerateContent}}
+	_, ok := ResolveRouteForIntent(openAI, entry, fallbacks, edit)
+	require.False(t, ok)
+	fallbacks[entry] = []ProtocolID{ProtocolImagesEdits}
+	_, ok = ResolveRouteForIntent(openAI, entry, fallbacks, generate)
+	require.False(t, ok)
+	openAI.Enabled = []ProtocolID{ProtocolOpenAIResponses, ProtocolOpenAIChatCompletions}
+	_, ok = ResolveRouteForIntent(openAI, entry, nil, generate)
+	require.False(t, ok)
+	gemini := ProviderProtocols{Platform: PlatformGemini, Type: ProviderTypeAPIKey, Enabled: []ProtocolID{entry}}
+	fallbacks[ProtocolImagesGenerations] = []ProtocolID{}
+	_, ok = ResolveRouteForIntent(gemini, ProtocolImagesGenerations, fallbacks, generate)
+	require.False(t, ok)
+	_, ok = ResolveRouteForIntent(gemini, ProtocolImagesEdits, fallbacks, edit)
+	require.True(t, ok)
 }

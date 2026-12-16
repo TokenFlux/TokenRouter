@@ -37,6 +37,20 @@ type ForwardUsage struct {
 	ServerToolUse            protocol.ServerToolUse   `json:"-"`                                     // reported server-side web tool calls
 }
 
+// ImageTokenUsage copies an Images receipt without changing its inclusive
+// input total. Conversion to disjoint IR buckets occurs once at the boundary.
+func (u ForwardUsage) ImageTokenUsage() protocol.TokenUsage {
+	return protocol.TokenUsage{
+		InputTokens:              u.InputTokens,
+		OutputTokens:             u.OutputTokens,
+		CacheReadInputTokens:     u.CacheReadInputTokens,
+		CacheCreationInputTokens: u.CacheCreationInputTokens,
+		ImageInputTokens:         u.ImageInputTokens,
+		ImageCacheReadTokens:     u.ImageCacheReadTokens,
+		ImageOutputTokens:        u.ImageOutputTokens,
+	}
+}
+
 // CopyForwardUsage copies Responses input, output, and canonical cache-write
 // counts plus nested cached input when present. Nil input returns zero usage;
 // image counters remain zero because this typed extraction does not populate them.
@@ -127,41 +141,31 @@ func ExtractEmbeddingsUsage(body []byte) ForwardUsage {
 }
 
 // MergeImageResponseUsage merges a JSON response observation into previously
-// recorded image usage. Positive input, output, cache-read, and image counts
+// recorded image usage. Positive input, output, cache and image counts
 // replace their corresponding counters; nil destinations, invalid bodies,
-// and absent usage leave the destination unchanged.
+// and absent usage leave the destination unchanged. A true result identifies
+// a reported usage object, including one with all counters equal to zero.
 //
 // The shared extractor selects one usage envelope before merging. Each selected
 // nonpositive counter retains its earlier value, so an observation with a
 // positive input count and zero output can combine with previously recorded
-// output. Cache-write counts stay untouched. Callers serialize destination
+// output. Explicit image cache hits stay tied to their enclosing cache-read
+// count, so a replacement read cannot inherit a stale subset. Callers serialize destination
 // updates and distinguish this cumulative-observation rule from AddForwardUsage
 // when accounting for independent contributions.
-func MergeImageResponseUsage(dst *ForwardUsage, body []byte) {
+func MergeImageResponseUsage(dst *ForwardUsage, body []byte) bool {
 	if dst == nil {
-		return
+		return false
 	}
-	// A selected snapshot can omit individual positive counters. Update those
-	// it supplies so earlier image observations remain available in the other
-	// destination buckets.
-	if parsed, ok := ExtractNativeImageUsage(body); ok {
-		if parsed.InputTokens > 0 {
-			dst.InputTokens = parsed.InputTokens
-		}
-		if parsed.OutputTokens > 0 {
-			dst.OutputTokens = parsed.OutputTokens
-		}
-		if parsed.CacheReadInputTokens > 0 {
-			dst.CacheReadInputTokens = parsed.CacheReadInputTokens
-			dst.ImageCacheReadTokens = parsed.ImageCacheReadTokens
-		}
-		if parsed.ImageInputTokens > 0 {
-			dst.ImageInputTokens = parsed.ImageInputTokens
-		}
-		if parsed.ImageOutputTokens > 0 {
-			dst.ImageOutputTokens = parsed.ImageOutputTokens
-		}
+	parsed, ok := ExtractNativeImageUsage(body)
+	if !ok {
+		return false
 	}
+	MergeOpenAIUsageNonZero(dst, parsed)
+	if parsed.CacheReadInputTokens > 0 {
+		dst.ImageCacheReadTokens = parsed.ImageCacheReadTokens
+	}
+	return true
 }
 
 // ExtractNativeImageUsage reads usage from a native Images response or completion.
@@ -174,19 +178,12 @@ func MergeImageResponseUsage(dst *ForwardUsage, body []byte) {
 // a nested authoritative record. Responses carrier usage must continue using
 // its ordinary extractor because that model can produce text alongside images.
 func ExtractNativeImageUsage(body []byte) (ForwardUsage, bool) {
-	usage, ok := ExtractOpenAIUsageFromJSONBytes(body)
+	usage, value, ok := extractOpenAIUsage(body)
 	if !ok {
 		return usage, false
 	}
-	for _, path := range []string{"usage", "response.usage", "data.usage", "data.response.usage"} {
-		value := gjson.GetBytes(body, path)
-		if !value.IsObject() {
-			continue
-		}
-		if !value.Get("output_tokens_details").Exists() && !value.Get("completion_tokens_details").Exists() {
-			usage.ImageOutputTokens = max(usage.OutputTokens, 0)
-		}
-		break
+	if !value.Get("output_tokens_details").Exists() && !value.Get("completion_tokens_details").Exists() {
+		usage.ImageOutputTokens = max(usage.OutputTokens, 0)
 	}
 	return usage, true
 }

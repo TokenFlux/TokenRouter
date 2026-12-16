@@ -173,6 +173,7 @@ func (ImagesExecutor) Execute(ctx context.Context, input upstream.AttemptInput, 
 		return result, t.HTTPError(resp, body)
 	}
 	t.Options.Response = t.Options.response()
+	t.Options.Response.HasUsage = false
 	t.Options.Response.Observe(resp)
 	mediaType, _, mediaErr := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	streamJSON := input.Stream && (mediaErr != nil || mediaType != "text/event-stream")
@@ -206,7 +207,7 @@ func (ImagesExecutor) Execute(ctx context.Context, input upstream.AttemptInput, 
 	result.UpstreamModel = t.Model
 	result.Stream = input.Stream
 	before := 0
-	if t.OAuth {
+	if t.OAuth && t.Options.AdjustedWrittenSize != nil {
 		before = t.Options.AdjustedWrittenSize()
 	}
 	t.Options.RequireBase64 = !t.OAuth
@@ -270,17 +271,11 @@ func (ImagesExecutor) Execute(ctx context.Context, input upstream.AttemptInput, 
 			}
 		}
 	}
-	result.Usage = upstream.TokenUsage{
-		InputTokens:              usage.InputTokens,
-		OutputTokens:             usage.OutputTokens,
-		CacheReadInputTokens:     usage.CacheReadInputTokens,
-		CacheCreationInputTokens: usage.CacheCreationInputTokens,
-		ImageOutputTokens:        usage.ImageOutputTokens,
-	}
+	result.Usage = usage.ImageTokenUsage()
 	result.ImageFrameCount = usage.ImageFrameCount
 	result.ImageInputTokens = usage.ImageInputTokens
 	result.ImageCacheReadTokens = usage.ImageCacheReadTokens
-	result.HasUsage = result.Usage.HasObservedTokens() || usage.ImageInputTokens > 0
+	result.HasUsage = t.Options.Response.HasUsage || result.Usage.HasObservedTokens()
 	result.Served = result.ObservedImages > 0
 	if output != nil {
 		result.HTTPCommitted = output.Writer.Written()

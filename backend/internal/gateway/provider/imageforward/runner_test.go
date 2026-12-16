@@ -728,7 +728,8 @@ func TestCreativeImageResultDiagnostics(t *testing.T) {
 				},
 			}}
 			d := Dependencies{Requests: fakeImageRequests{}, Credentials: &providercore.OpenAIExecutionCredentials{}, Transport: tr, ImageLimits: protocol.ImageLimits{OutputBytes: tc.file, ResponseBytes: tc.cap}}
-			diag := d.executeOpenAIAttempt(t.Context(), target, creative.CreativeRun{Model: model, Operation: creative.CreativeOperationGenerate, ImageSize: "8K"}, creative.CreativeRunPayload{Prompt: "sensitive fixture", ImageSize: "8K", AspectRatio: "16:9"}, model)
+			req := ConstructIR(creative.CreativeRun{Model: model, Operation: creative.CreativeOperationGenerate, ImageSize: "8K"}, creative.CreativeRunPayload{Prompt: "sensitive fixture", ImageSize: "8K", AspectRatio: "16:9"})
+			diag := d.ExecuteIR(t.Context(), target, req, "", model)
 			require.Len(t, tr.calls, 1)
 			require.Nil(t, diag.FailoverErr)
 			require.False(t, diag.Retryable)

@@ -16,17 +16,18 @@ import (
 // negative token fields.
 func TestGeminiUsageDisjointProjectionSparseMergeAndValidation(t *testing.T) {
 	var tracker streamUsageTracker
-	f1 := []byte(`{"usageMetadata":{"promptTokenCount":500,"cachedContentTokenCount":300,"promptTokensDetails":[{"modality":"IMAGE","tokenCount":40},{"modality":"AUDIO","tokenCount":10}]}}`)
+	f1 := []byte(`{"usageMetadata":{"promptTokenCount":500,"cachedContentTokenCount":300,"promptTokensDetails":[{"modality":"IMAGE","tokenCount":40},{"modality":"AUDIO","tokenCount":10}],"cacheTokensDetails":[{"modality":"IMAGE","tokenCount":12}]}}`)
 	var env1 wireResponse
 	require.NoError(t, unmarshalJSONObject(f1, &env1))
 	u1, ok, err := tracker.observe(f1, env1.UsageMetadata)
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, &ir.Usage{
-		Input:      200,
-		CacheRead:  300,
-		ImageInput: 40,
-		AudioInput: 10,
+		Input:          200,
+		CacheRead:      300,
+		ImageInput:     40,
+		ImageCacheRead: 12,
+		AudioInput:     10,
 	}, u1)
 
 	f2 := []byte(`{"usageMetadata":{"candidatesTokenCount":35,"thoughtsTokenCount":15,"candidatesTokensDetails":[{"modality":"IMAGE","tokenCount":12},{"modality":"AUDIO","tokenCount":5}]}}`)
@@ -36,14 +37,15 @@ func TestGeminiUsageDisjointProjectionSparseMergeAndValidation(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, &ir.Usage{
-		Input:       200,
-		CacheRead:   300,
-		Output:      50,
-		Reasoning:   15,
-		ImageInput:  40,
-		ImageOutput: 12,
-		AudioInput:  10,
-		AudioOutput: 5,
+		Input:          200,
+		CacheRead:      300,
+		Output:         50,
+		Reasoning:      15,
+		ImageInput:     40,
+		ImageCacheRead: 12,
+		ImageOutput:    12,
+		AudioInput:     10,
+		AudioOutput:    5,
 	}, u2)
 
 	// Encode back to wireUsageMetadataWrite and re-decode to verify round-trip accounting.

@@ -30,6 +30,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/querycache"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -464,7 +465,7 @@ func creativeGroupProjection(value *routing.Group) *creative.GroupView {
 	if value.CustomModelsListEnabled() {
 		models = append([]string(nil), value.ModelsListConfig.Models...)
 	}
-	return &creative.GroupView{ModelsList: models, ID: value.ID, Name: value.Name, ClaudeCodeOnly: value.ClaudeCodeOnly, IsExclusive: value.IsExclusive, AllowImageGeneration: value.AllowImageGeneration, Active: value.IsActive(), RateMultiplier: value.RateMultiplier, RoutingPolicy: value.RoutingPolicy.Clone(), ProtocolFallbacks: value.ProtocolFallbacks, Operations: creative.OperationsForGroup(value.ResponsesImagePolicy != "" || value.ProtocolFallbacks != nil, value.AllowsClientProtocol)}
+	return &creative.GroupView{ModelsList: models, ID: value.ID, Name: value.Name, ClaudeCodeOnly: value.ClaudeCodeOnly, IsExclusive: value.IsExclusive, AllowImageGeneration: value.AllowImageGeneration, Active: value.IsActive(), RateMultiplier: value.RateMultiplier, RoutingPolicy: value.RoutingPolicy.Clone(), ProtocolFallbacks: value.ProtocolFallbacks, AllowsProtocol: creativeTestPermissions(value), Operations: creative.OperationsForGroup(value.ResponsesImagePolicy != "" || value.ProtocolFallbacks != nil, value.AllowsClientProtocol)}
 }
 
 // GetModelPricing returns a fresh positive image quote for the exact listed
@@ -539,11 +540,11 @@ func bindCreativeUsageFixture(results *creative.Results, logs usage.UsageLogRepo
 	}
 }
 
-// Check forwards creative identity, body and retention controls to the native
+// Check forwards creative identity, content and retention controls to the native
 // moderation service. A nil result remains nil with its error; an available
 // result supplies Allowed while retaining the service error.
 func (m creativeModerationFixture) Check(ctx context.Context, v creative.ModerationInput) (*creative.ModerationDecision, error) {
-	result, err := m.source.Check(ctx, moderation.ContentModerationCheckInput{RequestID: v.RequestID, UserID: v.UserID, BillingUserID: v.BillingUserID, GroupID: v.GroupID, GroupName: v.GroupName, Endpoint: v.Endpoint, Provider: v.Platform, Model: v.Model, Protocol: v.Protocol, Body: v.Body, NoMediaRetention: v.NoMediaRetention})
+	result, err := m.source.Check(ctx, moderation.ContentModerationCheckInput{RequestID: v.RequestID, UserID: v.UserID, BillingUserID: v.BillingUserID, GroupID: v.GroupID, GroupName: v.GroupName, Endpoint: v.Endpoint, Provider: v.Platform, Model: v.Model, Protocol: v.Protocol, PreExtracted: &moderation.ContentModerationInput{Text: v.Prompt, Images: v.Images}, NoMediaRetention: v.NoMediaRetention})
 	if result == nil {
 		return nil, err
 	}
@@ -1981,4 +1982,13 @@ func newResolverWithPricingConfig(t *testing.T, cards []routing.ModelPricingEntr
 // ForGroup returns the read failure used to exercise catalogue error propagation.
 func (creativeAttributeFailureRepo) ForGroup(context.Context, int64) (*routing.ModelAttributeConfig, error) {
 	return nil, errors.New("attribute store unavailable")
+}
+
+// creativeTestPermissions preserves unconfigured fixtures while matching
+// explicit group entry restrictions used by production discovery.
+func creativeTestPermissions(value *routing.Group) func(protocol.ProtocolID) bool {
+	if value.ResponsesImagePolicy == "" && value.ProtocolFallbacks == nil {
+		return nil
+	}
+	return value.AllowsClientProtocol
 }

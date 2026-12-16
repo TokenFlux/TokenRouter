@@ -43,6 +43,7 @@ type ImageResponse struct {
 	ResponseLimitBytes int64  `json:"response_limit_bytes"`
 	DecodedBytes       int64  `json:"decoded_bytes"`
 	OutputLimitBytes   int64  `json:"output_limit_bytes"`
+	HasUsage           bool   `json:"-"` // includes an explicitly reported zero snapshot
 }
 
 // DecodedImage holds decoded payload bytes and the MIME label selected for

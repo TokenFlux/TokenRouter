@@ -56,8 +56,9 @@ type PlanInput struct {
 	// changing the input pointer after construction leaves the captured identifier
 	// unchanged.
 	GroupID        *int64
-	RequestedModel string             // model after key redirection
-	GroupMapping   GroupMappingResult // completed group mapping metadata
+	ImageIntent    protocol.ImageIntent // optional GenerateContent or Images operation
+	RequestedModel string               // model after key redirection
+	GroupMapping   GroupMappingResult   // completed group mapping metadata
 	// Group supplies scheduler and protocol settings for Plan. The caller
 	// authorizes this group first; Plan copies its protocol collections for
 	// retained request use.
@@ -72,6 +73,7 @@ type PlanInput struct {
 // RoutePlan retains group policy, optional effort, and model metadata for
 // provider-attempt resolution.
 type RoutePlan struct {
+	imageIntent     protocol.ImageIntent  // requested image operation and constraints
 	models          ModelChain            // retained request identity stages
 	groupID         int64                 // captured final group identifier
 	schedulerType   GroupSchedulerType    // captured group scheduler selection
@@ -90,6 +92,7 @@ type RoutePlan struct {
 // CandidatePlan records the provider and protocol selected for one request
 // attempt.
 type CandidatePlan struct {
+	Image                bool                  // selected image operation, including hosted Responses
 	ModelMappingMatched  bool                  // one-hop provider mapping match
 	EffortMappingMatched bool                  // effort-scoped provider mapping match
 	Models               ModelChain            // attempt-specific model identity stages
@@ -122,6 +125,7 @@ func (p RoutePlan) Models() ModelChain { return p.models }
 // supplied GroupID overrides the ID from Group.
 func Plan(input PlanInput) RoutePlan {
 	plan := RoutePlan{
+		imageIntent:     input.ImageIntent,
 		clientProtocol:  input.ClientProtocol,
 		reasoningEffort: protocol.NormalizeReasoningEffort(input.ReasoningEffort),
 		models: ModelChain{
@@ -162,13 +166,14 @@ func (p RoutePlan) ResolveCandidate(candidate provider.ProviderSnapshot) (Candid
 	if model == "" {
 		model = p.models.RequestedModel
 	}
-	resolved, ok := candidate.ResolveModelRouteForEffort(model, p.reasoningEffort, p.clientProtocol, p.fallbacks)
+	resolved, ok := candidate.ResolveModelRouteForIntent(model, p.reasoningEffort, p.clientProtocol, p.fallbacks, p.imageIntent)
 	if !ok {
 		return CandidatePlan{}, false
 	}
 	models := p.models
 	models.ProviderMappedModel = resolved.Model
 	return CandidatePlan{
+		Image:                p.imageIntent.Explicit || p.clientProtocol == protocol.ProtocolImagesGenerations || p.clientProtocol == protocol.ProtocolImagesEdits,
 		Models:               models,
 		ModelMappingMatched:  resolved.MappingMatched,
 		EffortMappingMatched: resolved.EffortMappingMatched,
@@ -213,5 +218,11 @@ func (p RoutePlan) WithClientProtocol(source capability.ProtocolID) RoutePlan {
 // effort for candidate resolution.
 func (p RoutePlan) WithReasoningEffort(effort string) RoutePlan {
 	p.reasoningEffort = protocol.NormalizeReasoningEffort(effort)
+	return p
+}
+
+// WithImageIntent applies candidate-specific image requirements to a plan copy.
+func (p RoutePlan) WithImageIntent(intent protocol.ImageIntent) RoutePlan {
+	p.imageIntent = intent
 	return p
 }

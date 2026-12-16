@@ -23,11 +23,6 @@ type ImageUpload struct {
 	// Data is shared by shallow request conversion and consumed by moderation
 	// or forwarding. Keep its bytes stable while those consumers encode them.
 	Data []byte // shared upload payload bytes
-	// Width and Height describe pixel dimensions when supplied by a consumer.
-	// The native multipart parser currently assigns both zero because its dimension
-	// helper does not inspect headers or decode the image.
-	Width  int // pixels
-	Height int // pixels
 }
 
 // ModerationDataURL returns a base64 data URL for nonempty upload bytes

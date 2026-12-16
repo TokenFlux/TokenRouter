@@ -92,7 +92,8 @@ type GroupView struct {
 	// RoutingPolicy is cloned by each query. Callers keep the supplied maps
 	// stable while model and operation eligibility is resolved.
 	// admitted operations by platform
-	Operations map[string][]string
+	Operations     map[string][]string
+	AllowsProtocol func(protocol.ProtocolID) bool // optional entry permission check
 	// group protocol conversion route rules
 	ProtocolFallbacks map[protocol.ProtocolID][]protocol.ProtocolID
 	// current group model routing policy
@@ -127,10 +128,8 @@ type CatalogProvider interface {
 	// PlatformID returns the provider platform used to select creative image
 	// adapter rules.
 	PlatformID() string
-	// AllowsProtocol checks a creative operation protocol against provider
-	// capabilities and group fallback routes. Model resolution applies this check
-	// before adding that provider operation to the advertised route.
-	AllowsProtocol(protocol.ProtocolID, map[protocol.ProtocolID][]protocol.ProtocolID) bool
+	// ResolveProtocol returns the actual upstream protocol for this image operation.
+	ResolveProtocol(protocol.ProtocolID, map[protocol.ProtocolID][]protocol.ProtocolID, protocol.ImageIntent) (protocol.ProtocolID, bool)
 	// IsSchedulable reports whether the provider current scheduling state permits
 	// creative route discovery.
 	IsSchedulable() bool
@@ -185,8 +184,7 @@ type SettingReader interface {
 	GetCreativeModelSettings(context.Context) []CreativeModelSetting
 }
 
-// ModerationInput pairs request identity and scope with the temporary review
-// request body.
+// ModerationInput pairs request identity and scope with validated review content.
 type ModerationInput struct {
 	RequestID string // local request ID value
 	// UserID is authenticated request owner identifier; BillingUserID is request
@@ -200,11 +198,8 @@ type ModerationInput struct {
 	// endpoint label; Platform is selected image route platform; Model is public
 	// request model name; Protocol is review request protocol label
 	GroupName, Endpoint, Platform, Model, Protocol string
-	// Body holds freshly encoded prompt and media data for Check. The review
-	// consumer treats these bytes as immutable while evaluating or retaining them.
-	// temporary JSON review request bytes
-	Body []byte
-	// review input retention exclusion flag
+	Prompt                                         string   // validated user text
+	Images                                         []string // source data URLs in order, followed by the optional mask
 	// NoMediaRetention requests review logging without media snapshots or body
 	// excerpts. ModerateCreativeRequest sets it true before delegating to the
 	// configured moderation implementation.
@@ -216,7 +211,7 @@ type (
 	ModerationDecision struct {
 		Allowed bool // review permitted request flag
 	}
-	// Moderator evaluates a temporary creative prompt and media body before
+	// Moderator evaluates a temporary creative prompt and media before
 	// task creation.
 	Moderator interface {
 		// Check reviews a temporary creative request and returns an optional

@@ -18,6 +18,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
+	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolgemini "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
@@ -120,6 +121,12 @@ func (b *nativeGeminiAttemptBridge) Select(excluded map[int64]struct{}) (textflo
 // in their message and may record routing capacity limitation before Google
 // error output.
 func (b *nativeGeminiAttemptBridge) FirstSelectionFailure(err error, _ bool) {
+	if routing.IsModelAttributeError(err) {
+		failure := apperror.FromError(err)
+		gatewayhttp.MarkOpsClientBusinessLimited(b.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalFeatureGate)
+		gatewayhttp.WriteGoogleError(b.c, int(failure.Code), failure.Message)
+		return
+	}
 	if handleGeminiGroupModelUnsupportedError(b.c, err) {
 		return
 	}

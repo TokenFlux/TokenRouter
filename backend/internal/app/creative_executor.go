@@ -9,7 +9,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	creativeprovider "github.com/TokenFlux/TokenRouter/internal/creative/provider"
-	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
@@ -64,30 +63,14 @@ func provideCreativeExecutor(
 	}
 	var runner *imageforward.Runner
 	if targets != nil {
-		deps := imageforward.Dependencies{
-			ImageLimits:      imageLimits(cfg),
-			ImageResponses:   targets.ImageResponses,
-			Requests:         targets.Requests,
-			Credentials:      targets.Credentials,
-			Identity:         targets.Identity,
-			Transport:        targets.Transport,
-			Routes:           targets.Routes,
-			GeminiTokens:     targets.GeminiTokens,
-			Attributes:       attributes,
-			OpenAIHealth:     targets.OpenAIHealth,
-			ImageCooldown:    targets.ImageCooldown,
-			GrokHealth:       targets.GrokHealth,
-			GrokProber:       targets.GrokProber,
-			GeminiHealth:     targets.GeminiHealth,
-			ErrorRules:       targets.ErrorRules,
-			OpsService:       targets.OpsService,
-			OpsQueue:         targets.OpsQueue,
-			SelectCompatible: choices,
-			SelectGeneric:    generic,
-			StopOAuth429:     targets.StopOAuth429,
-			Enter:            targets.Enter,
-			MaxSwitches:      maxSwitches,
+		deps := imageDependencies(cfg, targets, attributes)
+		if choices != nil {
+			deps.SelectCompatible = choices
 		}
+		if generic != nil {
+			deps.SelectGeneric = generic
+		}
+		deps.MaxSwitches = maxSwitches
 		if targets.MaxSwitches > 0 {
 			deps.MaxSwitches = targets.MaxSwitches
 		}
@@ -108,15 +91,14 @@ func provideCreativeExecutor(
 			}
 			value := &creative.ExecutionGroup{
 				RoutingPolicy: group.RoutingPolicy.Clone(),
-				AllowsOperation: func(platform, operation string) bool {
-					if operation == creative.CreativeOperationInpaint && platform != capability.PlatformOpenAI {
-						return false
-					}
-					return group.IsActive() && !group.ClaudeCodeOnly && group.AllowsClientProtocol(creative.OperationProtocol(platform, operation))
+				AllowsProtocol: func(source capability.ProtocolID) bool {
+					return group.IsActive() && !group.ClaudeCodeOnly && group.AllowsClientProtocol(source)
 				},
 			}
-			value.ConfigureContext = func(ctx context.Context, platform, operation string) context.Context {
-				return requeststate.WithClientProtocol(requeststate.WithGroup(apikey.WithForcePlatform(ctx, platform), group), creative.OperationProtocol(platform, operation))
+			value.ConfigureContext = func(ctx context.Context, route creative.OperationRoute, operation string) context.Context {
+				ctx = requeststate.WithGroup(apikey.WithForcePlatform(ctx, route.Platform), group)
+				ctx = requeststate.WithClientProtocol(ctx, route.Source)
+				return requeststate.WithImageIntent(ctx, creative.ImageOperationIntent(operation))
 			}
 			return value, err
 		}
@@ -136,7 +118,11 @@ func provideCreativeExecutor(
 			Release:    idempotentRelease,
 		}
 		sel.ResolveAttributes = func(ctx context.Context, model string) (modelrules.Resolution, error) {
-			return gatewayprovider.ResolveModelAttributes(ctx, value, model, attributes)
+			target, routeErr := gatewayprovider.ProviderForProtocolAttempt(ctx, value)
+			if routeErr != nil {
+				return modelrules.Resolution{}, routeErr
+			}
+			return gatewayprovider.ResolveModelAttributes(ctx, target, model, attributes)
 		}
 		sel.ResolveModel = func(ctx context.Context, model string) string {
 			policy := gatewayprovider.ExecutionModelPolicy(value)
@@ -196,29 +182,12 @@ func provideCreativeExecutor(
 		out.OpenAI = func(ctx context.Context, run creative.CreativeRun) (*creative.Selection, error) {
 			id := run.GroupID
 			ctx = media.WithImageGIFRequirement(ctx, run.FrameCount > 0 || creative.OutputFormatFromMIME(run.ResponseMIMEType) == "gif")
-			value, _, err := choices.SelectProviderWithSchedulerForImages(ctx, &id, "", run.Model, nil, provider.OpenAIImagesCapabilityNative)
+			value, _, err := choices.SelectProviderWithSchedulerForImages(ctx, &id, "", run.Model, nil)
 			return project(value, err)
 		}
-		out.Grok = func(ctx context.Context, run creative.CreativeRun) (*creative.Selection, error) {
-			if run.Operation == creative.CreativeOperationInpaint || run.FrameCount > 0 || creative.OutputFormatFromMIME(run.ResponseMIMEType) == "gif" {
-				return nil, nil
-			}
-			id := run.GroupID
-			value, _, err := choices.SelectProviderWithSchedulerForCapability(
-				ctx,
-				&id,
-				"",
-				"",
-				run.Model,
-				nil,
-				egress.OpenAIUpstreamTransportHTTPSSE,
-				provider.OpenAIEndpointCapabilityGrokMediaGeneration,
-				false,
-				false,
-				capability.PlatformGrok,
-			)
-			return project(value, err)
-		}
+		// Both platforms use the same image selector. Forced platform and the
+		// operation intent carry the appropriate media eligibility checks.
+		out.Grok = out.OpenAI
 	}
 	if generic != nil {
 		out.Gemini = func(ctx context.Context, run creative.CreativeRun) (*creative.Selection, error) {
@@ -288,6 +257,42 @@ func provideCreativeTargets(
 	}
 	if geminiForward != nil {
 		out.GeminiHealth = geminiForward.Errors
+	}
+	return out
+}
+
+// imageDependencies binds shared transport and health policy for public and
+// creative attempts. Each caller owns its own selection and completion loop.
+func imageDependencies(cfg *config.Config, targets *gatewayprovider.CreativeTargets, attributes *routing.ModelAttributeService) imageforward.Dependencies {
+	return imageforward.Dependencies{
+		ImageLimits:    imageLimits(cfg),
+		ImageResponses: targets.ImageResponses,
+		Requests:       targets.Requests,
+		Credentials:    targets.Credentials,
+		Identity:       targets.Identity,
+		Transport:      targets.Transport,
+		Routes:         targets.Routes,
+		GeminiTokens:   targets.GeminiTokens,
+		Attributes:     attributes,
+		OpenAIHealth:   targets.OpenAIHealth,
+		ImageCooldown:  targets.ImageCooldown,
+		GrokHealth:     targets.GrokHealth,
+		GrokProber:     targets.GrokProber,
+		GeminiHealth:   targets.GeminiHealth,
+		ErrorRules:     targets.ErrorRules,
+		OpsService:     targets.OpsService,
+		OpsQueue:       targets.OpsQueue,
+
+		StopOAuth429: targets.StopOAuth429,
+		Enter:        targets.Enter,
+	}
+}
+
+// provideImageConversion binds the client-facing codec and heartbeat settings.
+func provideImageConversion(cfg *config.Config, targets *gatewayprovider.CreativeTargets, attributes *routing.ModelAttributeService) *gatewayhttp.ImageConversion {
+	out := &gatewayhttp.ImageConversion{Dependencies: imageDependencies(cfg, targets, attributes)}
+	if cfg != nil {
+		out.Keepalive = time.Duration(cfg.Gateway.Images.StreamKeepaliveIntervalSeconds) * time.Second
 	}
 	return out
 }

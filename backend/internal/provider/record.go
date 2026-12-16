@@ -108,11 +108,6 @@ const (
 	PrivacyModeFailed      = "training_set_failed"     // failed training opt-out attempt
 	PrivacyModeCFBlocked   = "training_set_cf_blocked" // Cloudflare-blocked training opt-out attempt
 
-	// Legacy image labels identify basic and native image requirements passed to
-	// SupportsOpenAIImageCapability when a caller filters the available provider
-	// types.
-	OpenAIImagesCapabilityBasic  OpenAIImagesCapability = "images-basic"  // basic image capability label
-	OpenAIImagesCapabilityNative OpenAIImagesCapability = "images-native" // native image capability label
 )
 
 // Record holds administrator provider configuration and observed runtime state.
@@ -210,10 +205,6 @@ type Record struct {
 	// loadLocation helper selects time.LoadLocation when absent.
 	LoadLocation func(string) (*time.Location, error) `json:"-"`
 }
-
-// OpenAIImagesCapability names a legacy image requirement used by provider
-// eligibility filters.
-type OpenAIImagesCapability string
 
 // GroupMembership represents one provider's association with a routing group.
 type GroupMembership struct {
@@ -1020,25 +1011,6 @@ func (r *Record) OpenAIWorkloadCapabilitySet() (map[string]bool, bool) {
 	}
 
 	return result, true
-}
-
-// SupportsOpenAIImageCapability evaluates the legacy image-capability filter.
-// An empty requirement passes every platform; known basic and native labels
-// require OpenAI OAuth, Setup Token, or API Key, while unknown labels pass an
-// OpenAI record.
-func (r *Record) SupportsOpenAIImageCapability(capability OpenAIImagesCapability) bool {
-	if capability == "" {
-		return true
-	}
-	if !r.IsOpenAI() {
-		return false
-	}
-	switch capability {
-	case OpenAIImagesCapabilityBasic, OpenAIImagesCapabilityNative:
-		return r.Type == ProviderTypeOAuth || r.Type == ProviderTypeSetupToken || r.Type == ProviderTypeAPIKey
-	default:
-		return true
-	}
 }
 
 // IsOveragesEnabled reads the Antigravity allow_overages boolean from Extra.

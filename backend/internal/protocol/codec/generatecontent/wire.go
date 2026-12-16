@@ -99,13 +99,6 @@ type wireInboundContent struct {
 	Unknown map[string]jsontext.Value `json:",embed"`         // unmodeled Content-level members
 }
 
-// wireContent serializes one model turn inside buffered or streamed candidate content.
-type wireContent struct {
-	Role    string                    `json:"role,omitzero"` // "user" or "model" speaker role
-	Parts   []jsontext.Value          `json:"parts"`         // ordered serialized Gemini Part objects
-	Unknown map[string]jsontext.Value `json:",embed"`        // preserved same-origin Content Extra members
-}
-
 // wirePart decodes or serializes one Gemini Part union object across requests,
 // buffered responses, and streaming candidate deltas.
 type wirePart struct {
@@ -125,7 +118,7 @@ type wirePart struct {
 // wireInlineData represents inline base64-encoded media bytes on a Gemini Part.
 type wireInlineData struct {
 	MimeType string                    `json:"mimeType"` // IANA media MIME type label
-	Data     string                    `json:"data"`     // base64-encoded binary media payload
+	Data     protocol.ImageData        `json:"data"`     // base64-encoded binary media payload
 	Unknown  map[string]jsontext.Value `json:",embed"`   // unmodeled inlineData fields such as displayName
 }
 
@@ -186,7 +179,17 @@ type wireFunctionCallingConfig struct {
 }
 
 // wireGenerationConfig decodes or serializes the top-level Gemini generationConfig object.
+type wireImageConfig struct {
+	ImageSize   string                    `json:"imageSize,omitzero"`
+	AspectRatio string                    `json:"aspectRatio,omitzero"`
+	Background  string                    `json:"background,omitzero"`
+	Unknown     map[string]jsontext.Value `json:",embed"`
+}
+
+// wireGenerationConfig combines image and text generation controls.
 type wireGenerationConfig struct {
+	ResponseModalities []string                  `json:"responseModalities,omitzero"`
+	ImageConfig        *wireImageConfig          `json:"imageConfig,omitzero"`
 	Temperature        *float64                  `json:"temperature,omitzero"`        // randomness sampling temperature scalar
 	TopP               *float64                  `json:"topP,omitzero"`               // nucleus sampling probability cutoff
 	TopK               *int64                    `json:"topK,omitzero"`               // top-k token sampling cutoff
@@ -249,7 +252,7 @@ type wireInboundCandidateBody struct {
 // wireCandidateWrite serializes candidates[0] on outgoing responses and stream frames.
 type wireCandidateWrite struct {
 	Index        int                       `json:"index"`                 // zero-based candidate ordinal (always 0)
-	Content      *wireContent              `json:"content,omitzero"`      // model content wrapper carrying parts
+	Content      *wireOutContent           `json:"content,omitzero"`      // model content wrapper carrying parts
 	FinishReason string                    `json:"finishReason,omitzero"` // terminal Gemini FinishReason enum string
 	Unknown      map[string]jsontext.Value `json:",embed"`                // preserved same-origin candidate Extra members
 }

@@ -161,9 +161,9 @@ func TestStreamDecoderToolReplayWindowLateSignaturesAndSignedBlocks(t *testing.T
 				payload, mErr := marshalDeterministic(wireResponseWrite{
 					Candidates: []wireCandidateWrite{{
 						Index: 0,
-						Content: &wireContent{
+						Content: &wireOutContent{
 							Role:  "model",
-							Parts: []jsontext.Value{jsontext.Value(`{"text":` + string(mustTestJSONString(t, ch)) + `}`)},
+							Parts: []wireOutPart{{raw: jsontext.Value(`{"text":` + string(mustTestJSONString(t, ch)) + `}`)}},
 						},
 						FinishReason: func() string {
 							if i == len(tc.chunks)-1 {

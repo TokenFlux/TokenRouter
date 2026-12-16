@@ -37,8 +37,7 @@ import (
 // Images contain only completed outputs; Counter observes their original fields
 // before URL conversion, while Usage and UsageRaw track cumulative usage.
 type ImagesStreamResult struct {
-	document  *upstream.ImageDocument        // validated aggregate for synchronous studio delivery
-	Images    []map[string]json.RawMessage   // completed image payload fields
+	Images    []map[string][]byte            // borrowed completed image payload fields
 	Counter   *wire.OpenAIImageOutputCounter // distinct upstream image observations
 	Usage     wire.ForwardUsage              // cumulative observed token usage
 	UsageRaw  json.RawMessage                // latest upstream usage object
@@ -87,7 +86,7 @@ func (r ImagesStreamResult) JSON(responseFormat string) ([]byte, error) {
 	if len(r.Images) > 0 {
 		for _, key := range []string{"background", "output_format", "quality", "size", "model", "safety_identifier"} {
 			if value, ok := r.Images[0][key]; ok {
-				root[key] = value
+				root[key] = json.RawMessage(value)
 			}
 		}
 	}
@@ -189,7 +188,9 @@ func ReadImagesSSE(ctx context.Context, resp *http.Response, options ImageRespon
 			}
 		}
 		root := gjson.ParseBytes(payload)
-		wire.MergeImageResponseUsage(&result.Usage, payload)
+		if wire.MergeImageResponseUsage(&result.Usage, payload) {
+			response.HasUsage = true
+		}
 		if usage := root.Get("usage"); usage.IsObject() {
 			result.UsageRaw = json.RawMessage(usage.Raw)
 		}
@@ -361,9 +362,9 @@ func imageStreamBase64(image gjson.Result, fetch func(string) (string, error)) (
 	return sjson.SetBytes([]byte(image.Raw), "b64_json", encoded)
 }
 
-// ReadImagesBufferedResponse returns JSON for native JSON or SSE responses.
-// It is shared by nonstream gateway, creative, and provider tests. The caller
-// owns response closure and checks HTTP status before invoking this reader.
+// ReadImagesBufferedResponse returns JSON for native JSON or SSE responses
+// destined for HTTP delivery or provider previews. The caller owns response
+// closure and checks HTTP status before invoking this reader.
 func ReadImagesBufferedResponse(ctx context.Context, resp *http.Response, options ImageResponseOptions, responseFormat string) ([]byte, ImagesStreamResult, error) {
 	if !IsEventStreamResponse(resp.Header) {
 		body, err := options.read(resp)
@@ -388,12 +389,25 @@ func ReadImagesBufferedResponse(ctx context.Context, resp *http.Response, option
 		if doc.HasGIF || options.ExpectedGIF {
 			body, result.Usage.ImageFrameCount, err = validateGIFImagesResponse(body, options)
 			if err == nil {
-				doc, err = options.inspect(body)
+				_, err = options.inspect(body)
 			}
 		}
-		result.document = doc
 	}
 	return body, result, err
+}
+
+// completionDocument borrows the original validated event fields. Each event
+// has passed the per-file check and all retained events share a byte budget.
+// A consumer sees only final images after the complete stream succeeds.
+func (r *ImagesStreamResult) completionDocument() *upstream.ImageDocument {
+	doc := &upstream.ImageDocument{CreatedAt: r.CreatedAt}
+	for i, fields := range r.Images {
+		if i == 0 {
+			doc.Model = string(upstream.ImageJSONString(fields["model"]))
+		}
+		doc.Items = append(doc.Items, upstream.ImageItemFromFields(fields))
+	}
+	return doc
 }
 
 // readImagesMislabeledJSON converts a complete JSON document mislabeled as SSE.
@@ -413,7 +427,7 @@ func readImagesMislabeledJSON(body []byte, options ImageResponseOptions, emit fu
 		return result, err
 	}
 	result.Counter.AddJSONResponse(body)
-	wire.MergeImageResponseUsage(&result.Usage, body)
+	options.response().HasUsage = wire.MergeImageResponseUsage(&result.Usage, body)
 	result.CreatedAt = gjson.GetBytes(body, "created").Int()
 	if usage := gjson.GetBytes(body, "usage"); usage.IsObject() {
 		result.UsageRaw = json.RawMessage(usage.Raw)
@@ -475,10 +489,6 @@ func (r *ImagesStreamResult) retainCompletion(payload []byte) error {
 	if err != nil {
 		return err
 	}
-	item := make(map[string]json.RawMessage, len(fields))
-	for key, raw := range fields {
-		item[key] = raw
-	}
-	r.Images = append(r.Images, item)
+	r.Images = append(r.Images, fields)
 	return nil
 }

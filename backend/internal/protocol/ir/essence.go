@@ -46,6 +46,7 @@ type essenceJSONKind uint8
 // EssenceDoc captures the normalized, protocol-neutral semantic content of
 // either an IR Request or an IR Response.
 type EssenceDoc struct {
+	Image             *ImageOptions           `json:"image,omitzero"`               // mask data replaced by its digest
 	System            []EssencePart           `json:"system,omitzero"`              // normalized leading system parts
 	Messages          []EssenceMessage        `json:"messages,omitzero"`            // normalized conversation turns
 	Tools             []EssenceTool           `json:"tools,omitzero"`               // normalized tool declarations
@@ -131,12 +132,17 @@ type EssenceToolResult struct {
 
 // EssenceMedia summarizes a media attachment by modality, MIME type, and payload hash.
 type EssenceMedia struct {
-	Type        MediaType `json:"type"`            // attachment media modality
-	MIME        string    `json:"mime,omitzero"`   // normalized MIME type
-	Source      string    `json:"source"`          // base64, url, or file_id
-	ContentHash string    `json:"content_hash"`    // SHA-256 hex digest of Media.Data
-	Name        string    `json:"name,omitzero"`   // optional attachment name
-	Detail      string    `json:"detail,omitzero"` // optional image detail level
+	Size          string    `json:"size,omitzero"`           // measured dimensions
+	Quality       string    `json:"quality,omitzero"`        // served quality
+	RevisedPrompt string    `json:"revised_prompt,omitzero"` // revised visible instruction
+	FrameCount    int       `json:"frame_count,omitzero"`    // measured animation frames
+	Stage         string    `json:"stage,omitzero"`          // distinguish previews and thoughts
+	Type          MediaType `json:"type"`                    // attachment media modality
+	MIME          string    `json:"mime,omitzero"`           // normalized MIME type
+	Source        string    `json:"source"`                  // base64, url, or file_id
+	ContentHash   string    `json:"content_hash"`            // SHA-256 hex digest of Media.Data
+	Name          string    `json:"name,omitzero"`           // optional attachment name
+	Detail        string    `json:"detail,omitzero"`         // optional image detail level
 }
 
 // EssenceTool summarizes a declared tool and canonical hashes of its schema or grammar.
@@ -218,12 +224,25 @@ func Essence(req *Request) EssenceDoc {
 	Link(linked)
 
 	doc := EssenceDoc{
+		Image:    linked.Image.Clone(),
 		System:   summarizePartSlice(linked.System),
 		Sampling: cloneSampling(linked.Sampling),
 		Stop:     cloneNonEmpty(linked.Stop),
 		HasExtra: hasMaterialRootExtra(linked.Extra),
 	}
 
+	if doc.Image != nil {
+		// The endpoint sets delivery preferences and may implicitly request image
+		// output. Compare the generated media and operation across those wire shapes.
+		doc.Image.ResponseModalities = nil
+		doc.Image.ResponseFormat = ""
+		doc.Image.N = max(doc.Image.N, 1)
+	}
+	if doc.Image != nil && doc.Image.Mask != nil {
+		mask := doc.Image.Mask
+		mask.Data = mediaDigest(mask)
+		mask.Bytes = nil
+	}
 	if len(linked.Messages) > 0 {
 		doc.Messages = make([]EssenceMessage, len(linked.Messages))
 		for i, m := range linked.Messages {
@@ -341,14 +360,16 @@ func summarizePart(p Part) EssencePart {
 	}
 	if p.Media != nil {
 		var mime string
-		if p.Media.Source == MediaSourceBase64 {
+		if p.Media.Source == MediaSourceBase64 || p.Media.Source == MediaSourceBytes {
 			mime = strings.ToLower(strings.TrimSpace(p.Media.MIME))
 		}
 		ep.Media = &EssenceMedia{
+			Size: p.Media.Size, Quality: p.Media.Quality, RevisedPrompt: p.Media.RevisedPrompt, FrameCount: p.Media.FrameCount,
+			Stage:       p.Media.Stage,
 			Type:        p.Media.Type,
 			MIME:        mime,
 			Source:      p.Media.Source,
-			ContentHash: sha256Hex([]byte(p.Media.Data)),
+			ContentHash: mediaDigest(p.Media),
 		}
 	}
 	if p.Opaque != nil {
@@ -777,4 +798,12 @@ func writeEssenceJSONNode(enc *jsontext.Encoder, n essenceJSONNode) error {
 	default:
 		return fmt.Errorf("unknown essenceJSONKind %d", n.kind)
 	}
+}
+
+// mediaDigest never retains a raw uploaded file in the semantic summary.
+func mediaDigest(m *Media) string {
+	if m.Source == MediaSourceBytes {
+		return sha256Hex(m.Bytes)
+	}
+	return sha256Hex([]byte(m.Data))
 }

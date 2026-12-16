@@ -732,3 +732,110 @@ func TestImagesOverflowPresentation(t *testing.T) {
 		}
 	}
 }
+
+// TestImagesExecuteDirectConsumer delivers native SSE and hosted tool receipts
+// without building an intermediate JSON response. Duplicate final events and
+// previews cannot add extra output. Empty and absent usage remain distinct.
+func TestImagesExecuteDirectConsumer(t *testing.T) {
+	img := strings.Repeat("aW1n", 32<<10)
+	completed := `data: {"type":"image_generation.completed","size":"1024x1024","quality":"high","b64_json":"` + img + `","usage":{"input_tokens":0,"output_tokens":0}}` + "\n\n"
+	preview := `data: {"type":"image_generation.partial_image","url":"https://image.invalid/preview"}` + "\n\n"
+	oauth := `data: {"type":"response.output_item.done","item":{"type":"image_generation_call","id":"out","result":"` + img + `"}}` + "\n\n" +
+		`data: {"type":"response.completed","response":{"output":[{"type":"image_generation_call","id":"out","size":"1024x1024","quality":"high","result":"` + img + `"}],"tool_usage":{"image_gen":{"input_tokens":0,"output_tokens":0,"output_tokens_details":{"image_tokens":0}}}}}` + "\n\n"
+	for _, tc := range []struct {
+		name        string
+		body        string
+		oauth       bool
+		failed      bool
+		observed    bool
+		outputLimit int64
+	}{
+		{name: "native", body: preview + completed + completed, observed: true},
+		{name: "OAuth", body: oauth, oauth: true, observed: true},
+		{name: "absent usage", body: strings.Replace(completed, `,"usage":{"input_tokens":0,"output_tokens":0}`, "", 1)},
+		{name: "interrupted", body: completed + `data: {"type":`, observed: true, failed: true},
+		{name: "native file overflow", body: completed, outputLimit: 12, observed: true, failed: true},
+		{name: "OAuth file overflow", body: oauth, oauth: true, outputLimit: 12, observed: true, failed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			consumed := 0
+			options := imagesTestResponseOptions()
+			options.Response = upstream.NewImageResponse(protocol.ImageLimits{OutputBytes: tc.outputLimit})
+			options.Consume = func(doc *upstream.ImageDocument) error {
+				consumed++
+				require.Nil(t, doc.Body)
+				require.Len(t, doc.Items, 1)
+				require.Equal(t, img, string(doc.Items[0].Encoded))
+				require.Equal(t, "1024x1024", doc.Items[0].Size)
+				require.Equal(t, "high", doc.Items[0].Quality)
+				return nil
+			}
+			target := &ImagesTarget{
+				OAuth: tc.oauth, Options: options, Request: httptest.NewRequest(http.MethodPost, "https://example.invalid/images", nil),
+				Do: func(*http.Request) (*http.Response, error) {
+					return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+				},
+				ResponseError: func(_ *http.Response, _ int, err error) error { return err },
+			}
+			result, err := (ImagesExecutor{}).Execute(t.Context(), upstream.AttemptInput{Protocol: protocol.ProtocolImagesGenerations, Target: target}, nil)
+			require.Equal(t, tc.observed, result.HasUsage)
+			if tc.failed {
+				require.Error(t, err)
+				require.Zero(t, consumed)
+				if tc.outputLimit == 0 {
+					require.Equal(t, 1, result.ObservedImages)
+				}
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, 1, consumed)
+				require.Equal(t, 1, result.ObservedImages)
+			}
+		})
+	}
+}
+
+// TestImagesExecuteDirectAnimation verifies actual GIF dimensions and frame
+// units before publication. Invalid containers must not reach the consumer.
+func TestImagesExecuteDirectAnimation(t *testing.T) {
+	gif := "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAkQBACwAAAAAAQABAAACAkQBADs="
+	for _, oauth := range []bool{false, true} {
+		for _, encoded := range []string{gif, "R0lGODlh"} {
+			body := `data: {"type":"image_edit.completed","size":"3840x2160","b64_json":"` + encoded + `"}` + "\n\n"
+			if oauth {
+				body = `data: {"type":"response.completed","response":{"output":[{"type":"image_generation_call","size":"3840x2160","result":"` + encoded + `"}]}}` + "\n\n"
+			}
+			options := imagesTestResponseOptions()
+			options.ExpectedGIF = true
+			consumed := false
+			options.Consume = func(doc *upstream.ImageDocument) error {
+				require.True(t, doc.HasGIF)
+				require.Nil(t, doc.Body)
+				require.Len(t, doc.Items, 1)
+				require.Equal(t, "1x1", doc.Items[0].Size)
+				require.Equal(t, 2, doc.Items[0].FrameCount)
+				require.NotNil(t, doc.Items[0].Decoded)
+				require.Equal(t, "image/gif", doc.Items[0].Decoded.Mime)
+				consumed = true
+				return nil
+			}
+			target := &ImagesTarget{
+				OAuth: oauth, Options: options,
+				Request: httptest.NewRequest(http.MethodPost, "https://example.invalid/images", nil),
+				Do: func(*http.Request) (*http.Response, error) {
+					return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+				},
+			}
+			result, err := (ImagesExecutor{}).Execute(t.Context(), upstream.AttemptInput{Protocol: protocol.ProtocolImagesEdits, Target: target}, nil)
+			if encoded == gif {
+				require.NoError(t, err)
+				require.True(t, consumed)
+				require.Equal(t, []string{"1x1"}, result.ImageOutputSizes)
+				require.Equal(t, 2, result.ImageFrameCount)
+			} else {
+				require.Error(t, err)
+				require.False(t, consumed)
+				require.Zero(t, result.ImageFrameCount)
+			}
+		}
+	}
+}

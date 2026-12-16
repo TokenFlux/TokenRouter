@@ -1,10 +1,7 @@
 package gemini
 
 import (
-	"bytes"
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,27 +11,14 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	wire "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/gemini/codeassist"
 )
 
-// images.go builds and sends Gemini image generation requests and selects a
-// decoded image result.
-// Creative Gemini image requests embed reference bytes in generation parts and
-// select API-key, OAuth, or service-account endpoints from caller options.
-// Project-bearing OAuth adds the Code Assist envelope, while service accounts
-// obtain their already resolved model URL from the caller and other modes use
-// a validated REST base.
-//
-// The request is serialized before authentication, and provider header
-// handling runs after credential headers are applied. Response reads retain
-// at most 128 MiB through the shared limiter so 8K lossless PNG inline payloads
-// decode without truncation, returning a prefix successfully when that limit is
-// reached. Image parsing walks the first
-// candidate and keeps the last decodable inline part as one zero-indexed
-// result; earlier decoded images and other candidates are omitted by this
-// creative-result selection rule.
+// images.go sends encoded Gemini image requests and classifies image results.
+// Code Assist wraps the JSON body once. The other credential modes preserve
+// the wire bytes and select their own URL and authentication headers. Response
+// decoding uses the shared image limits and skips private thought images.
 
 // These semantic failure categories classify HTTP 200 Gemini image responses
 // that return no decodable inline image due to safety blocks, recitation
@@ -72,47 +56,12 @@ type ImageExchangeResult struct {
 	ErrorBody    []byte                 // bounded response body retained on HTTP status >= 400
 }
 
-// ImageRequestInput supplies prompt text, generation controls, and decoded
-// reference-image bytes.
-type ImageRequestInput struct {
-	// Prompt supplies user text; ImageSize selects size; AspectRatio selects
-	// shape; Background selects optional alpha mode; ThinkingLevel selects reasoning.
-	Prompt, ImageSize, AspectRatio, Background, ThinkingLevel string
-	// decoded inline reference images
-	Sources []upstream.DecodedImage
-}
-
 // ImageOptions supplies image endpoint selection, credentials, transport, and
 // failure callbacks.
 type ImageOptions struct {
 	Response *upstream.ImageResponse // independent image limits and numeric observations
-	Mode     CredentialMode          // selected image credential family
-	// Model identifies the upstream model; ProjectID identifies its Code Assist
-	// project.
-	Model, ProjectID string
-	// APIKey is required for API-key mode and is read during endpoint validation
-	// and again during header authentication; callers supply a consistent
-	// credential across those reads.
-	APIKey func() string // API-key credential source callback
-	// bearer access-token source callback
-	// Token supplies bearer credentials for every mode except API-key mode. A
-	// missing callback is an input error; acquisition failures pass through
-	// HTTPError.
-	Token func(context.Context) (string, error)
-	// BaseURL and ValidateGeminiBaseURL resolve REST destinations; ValidateURL
-	// validates Code Assist destinations; VertexURL builds service-account
-	// destinations. Callers supply the callbacks used by the selected route.
-	BaseURL func() string // configured image REST API base
-	// ValidateURL checks the Code Assist base; ValidateGeminiBaseURL checks the
-	// REST base.
-	ValidateURL, ValidateGeminiBaseURL func(string) (string, error)
-	VertexURL                          func() (string, error) // service-account image endpoint builder
-	// ApplyHeaders and Do are required after successful construction; HTTPError
-	// and Invalid map applicable failures. Endpoint validation/build callbacks
-	// are required for the branch selected by Mode and ProjectID.
-	// post-authentication header mutation callback
-	ApplyHeaders func(http.Header)
-	// Do returns a usable response and body on success. GenerateImages closes
+	Request  RequestPlan             // authentication and target callbacks for a native generateContent
+	// Do returns a usable response and body on success. GenerateImagesDetailed closes
 	// successful exchanges; the callback cleans up any response returned with an
 	// error.
 	Do           func(*http.Request) (*http.Response, error)
@@ -140,54 +89,6 @@ func (e *ImageSemanticError) Error() string {
 		return fmt.Sprintf("gemini image %s (%s)", strings.ToLower(e.Category), e.Reason)
 	}
 	return fmt.Sprintf("gemini image %s", strings.ToLower(e.Category))
-}
-
-// BuildImageRequest returns image generation parts with trimmed prompt/control
-// text and base64 reference data. Blank source MIME uses image/png, output
-// requests TEXT and IMAGE, and a nonblank thinking level adds controls with
-// thoughts excluded.
-func BuildImageRequest(input ImageRequestInput) wire.ImageGenerateRequest {
-	parts := make([]wire.ImagePart, 0, len(input.Sources)+1)
-	if prompt := strings.TrimSpace(input.Prompt); prompt != "" {
-		parts = append(parts, wire.ImagePart{Text: prompt})
-	}
-	for _, source := range input.Sources {
-		mime := strings.TrimSpace(source.Mime)
-		if mime == "" {
-			mime = "image/png"
-		}
-		parts = append(parts, wire.ImagePart{InlineData: &wire.ImageInlineData{
-			MimeType: mime,
-			Data:     base64.StdEncoding.EncodeToString(source.Bytes),
-		}})
-	}
-	imageConfig := &wire.ImageConfig{
-		ImageSize:   strings.TrimSpace(input.ImageSize),
-		AspectRatio: strings.TrimSpace(input.AspectRatio),
-	}
-	// Forward explicit transparent or opaque background modes as uppercase enum
-	// tokens while omitting empty or auto values so older Gemini models that do
-	// not recognize imageConfig.background retain default behavior.
-	switch strings.ToLower(strings.TrimSpace(input.Background)) {
-	case "transparent":
-		imageConfig.Background = "TRANSPARENT"
-	case "opaque":
-		imageConfig.Background = "OPAQUE"
-	}
-	config := wire.ImageGenerationConfig{
-		ResponseModalities: []string{"TEXT", "IMAGE"},
-		ImageConfig:        imageConfig,
-	}
-	if thinkingLevel := strings.TrimSpace(input.ThinkingLevel); thinkingLevel != "" {
-		config.ThinkingConfig = &wire.ImageThinkingConfig{
-			ThinkingLevel:   thinkingLevel,
-			IncludeThoughts: false,
-		}
-	}
-	return wire.ImageGenerateRequest{
-		Contents:         []wire.ImageContent{{Parts: parts}},
-		GenerationConfig: config,
-	}
 }
 
 // ParseImageOutputs returns the last decodable non-thought inline image part
@@ -377,26 +278,10 @@ func semanticErrorForReason(reason, message string) *ImageSemanticError {
 	}
 }
 
-// GenerateImages selects an endpoint, authenticates the image request, and
-// returns its selected creative image result. Callers supply callbacks for the
-// selected ImageOptions route, and optional lifecycle registration remains
-// held through response closing.
-//
-// Project-bearing OAuth wraps the serialized request for Code Assist, service
-// accounts use VertexURL, and remaining routes use validated REST
-// construction. API-key acquisition occurs again when setting authentication,
-// and ApplyHeaders can override prepared headers before Do. The bounded
-// response read precedes error-status mapping and optional OAuth unwrapping;
-// decoding then returns the final decodable image of the first candidate.
-func GenerateImages(ctx context.Context, request wire.ImageGenerateRequest, options ImageOptions) ([]upstream.ImageOutput, error) {
-	result, err := GenerateImagesDetailed(ctx, request, options)
-	return result.Outputs, err
-}
-
 // GenerateImagesDetailed executes one authenticated Gemini image exchange and
 // returns decoded image bytes alongside observed usageMetadata, modelVersion,
 // HTTP response headers, and any status >= 400 response body bytes.
-func GenerateImagesDetailed(ctx context.Context, request wire.ImageGenerateRequest, options ImageOptions) (ImageExchangeResult, error) {
+func GenerateImagesDetailed(ctx context.Context, body []byte, options ImageOptions) (ImageExchangeResult, error) {
 	var result ImageExchangeResult
 	if options.Enter != nil {
 		done, err := options.Enter()
@@ -405,82 +290,38 @@ func GenerateImagesDetailed(ctx context.Context, request wire.ImageGenerateReque
 		}
 		defer done()
 	}
-	body, err := json.Marshal(request)
+	plan := options.Request
+	plan.Native, plan.Action, plan.UpstreamStream = true, "generateContent", false
+	// The same token snapshot controls Code Assist envelope construction and
+	// response unwrapping. Token and project validation failures retain the
+	// existing transport failure policy, unlike malformed local image options.
+	var wrapped, tokenFailed bool
+	if acquire := plan.Token; acquire != nil {
+		plan.Token = func(ctx context.Context) (TokenSnapshot, error) {
+			token, err := acquire(ctx)
+			tokenFailed = err != nil
+			wrapped = plan.Mode == OAuthCredential && !plan.ForceAIStudio && strings.TrimSpace(token.ProjectID) != ""
+			return token, err
+		}
+	}
+	if plan.Mode == OAuthCredential {
+		// OAuth image calls keep CLI identity on the REST route as well.
+		apply := plan.ApplyHeaders
+		plan.ApplyHeaders = func(headers http.Header) {
+			headers.Set("User-Agent", codeassist.GeminiCLIUserAgent)
+			if apply != nil {
+				apply(headers)
+			}
+		}
+	}
+	req, _, err := BuildRequest(ctx, body, plan)
 	if err != nil {
-		return result, err
+		if tokenFailed || wrapped {
+			return result, options.HTTPError(0, err.Error())
+		}
+		return result, options.Invalid("build gemini image request: %s", err.Error())
 	}
-
-	var targetURL string
-	projectID := strings.TrimSpace(options.ProjectID)
-	switch {
-	case options.Mode == ServiceAccountCredential:
-		// Resolve the service-account model resource through the supplied Vertex
-		// builder before authentication so project and location stay with the caller
-		// selected endpoint policy.
-		targetURL, err = options.VertexURL()
-		if err != nil {
-			return result, options.Invalid("build vertex gemini url: %s", err.Error())
-		}
-	case options.Mode == OAuthCredential && projectID != "":
-		// Include the caller project and model alongside generation data for the
-		// internal endpoint, keeping its routing envelope distinct from the REST
-		// request shape.
-		baseURL, validateErr := options.ValidateURL(codeassist.GeminiCliBaseURL)
-		if validateErr != nil {
-			return result, options.HTTPError(0, validateErr.Error())
-		}
-		targetURL = strings.TrimRight(baseURL, "/") + "/v1internal:generateContent"
-		wrapped := map[string]any{"model": options.Model, "project": projectID}
-		var inner any
-		if err := json.Unmarshal(body, &inner); err != nil {
-			return result, err
-		}
-		wrapped["request"] = inner
-		body, err = json.Marshal(wrapped)
-		if err != nil {
-			return result, err
-		}
-	case options.Mode == APIKeyCredential:
-		apiKey := strings.TrimSpace(options.APIKey())
-		if apiKey == "" {
-			return result, options.Invalid("gemini api_key not configured")
-		}
-		baseURL, validateErr := options.ValidateGeminiBaseURL(options.BaseURL())
-		if validateErr != nil {
-			return result, options.Invalid("gemini base url invalid: %s", validateErr.Error())
-		}
-		targetURL, err = BuildGeminiAIStudioModelActionURL(baseURL, options.Model, "generateContent", false)
-		if err != nil {
-			return result, options.Invalid("build gemini url: %s", err.Error())
-		}
-	default:
-		// A remaining mode uses the REST endpoint builder and bearer authentication;
-		// callers validate supported credential modes before passing image options
-		// to this technical operation.
-		baseURL, validateErr := options.ValidateGeminiBaseURL(options.BaseURL())
-		if validateErr != nil {
-			return result, options.Invalid("gemini base url invalid: %s", validateErr.Error())
-		}
-		targetURL, err = BuildGeminiAIStudioModelActionURL(baseURL, options.Model, "generateContent", false)
-		if err != nil {
-			return result, options.Invalid("build gemini url: %s", err.Error())
-		}
-	}
-	result.TargetURL = targetURL
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
-	if err != nil {
-		return result, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if err := applyImageAuth(ctx, req, options); err != nil {
-		return result, err
-	}
-	// Apply caller header handling after authentication so its allowed overrides
-	// can replace built-in values before the selected transport sends this
-	// prepared request.
-	options.ApplyHeaders(req.Header)
-
+	result.TargetURL = req.URL.String()
 	resp, err := options.Do(req)
 	if err != nil {
 		return result, options.HTTPError(0, err.Error())
@@ -521,7 +362,7 @@ func GenerateImagesDetailed(ctx context.Context, request wire.ImageGenerateReque
 	// Unwrap only the project-bearing OAuth response because that route used the
 	// internal envelope; REST and service-account responses already carry the
 	// selected generation payload.
-	if options.Mode == OAuthCredential && projectID != "" {
+	if wrapped {
 		envelope, parseErr := upstream.ImageJSONFields(respBody, "response")
 		if parseErr != nil {
 			return result, parseErr
@@ -535,30 +376,4 @@ func GenerateImagesDetailed(ctx context.Context, request wire.ImageGenerateReque
 	outputs, parseErr := parseImageOutputs(respBody, options.HTTPError, response)
 	result.Outputs = outputs
 	return result, parseErr
-}
-
-// applyImageAuth sets an API-key header or acquires a bearer token from the
-// selected callback. Blank API keys and absent bearer callbacks return input
-// errors; OAuth mode also selects the Gemini CLI User-Agent.
-func applyImageAuth(ctx context.Context, req *http.Request, options ImageOptions) error {
-	if options.Mode == APIKeyCredential {
-		apiKey := strings.TrimSpace(options.APIKey())
-		if apiKey == "" {
-			return options.Invalid("gemini api_key not configured")
-		}
-		req.Header.Set("x-goog-api-key", apiKey)
-		return nil
-	}
-	if options.Token == nil {
-		return options.Invalid("gemini token provider is not configured")
-	}
-	token, err := options.Token(ctx)
-	if err != nil {
-		return options.HTTPError(0, err.Error())
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	if options.Mode == OAuthCredential {
-		req.Header.Set("User-Agent", codeassist.GeminiCLIUserAgent)
-	}
-	return nil
 }

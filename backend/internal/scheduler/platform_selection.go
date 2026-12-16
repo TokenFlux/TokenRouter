@@ -92,9 +92,8 @@ type PlatformSelectionInput struct {
 	RoutingModel      string // provider-layer routing model C/D
 	RequiredTransport string // requested upstream transport mode
 	// requested OpenAI endpoint capability
-	RequiredCapability      provider.OpenAIEndpointCapability
-	RequiredImageCapability provider.OpenAIImagesCapability // requested OpenAI image capability
-	RequireCompact          bool                            // current compact eligibility required
+	RequiredCapability provider.OpenAIEndpointCapability
+	RequireCompact     bool // current compact eligibility required
 	// ExcludedIDs is borrowed for membership tests throughout this serial
 	// selection; the caller keeps the map stable while affinity and pool
 	// callbacks run.

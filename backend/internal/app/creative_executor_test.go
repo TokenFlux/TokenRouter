@@ -14,6 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/imageforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -134,7 +135,12 @@ func TestCreativeExecutorForwardsModelAllowedByGroupScheduler(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(prepared.ReleaseFunc)
 	require.Equal(t, "gpt-image-2", prepared.UpstreamModel)
-	body, _, err := imageforward.BuildOpenAIRequest(run, creative.CreativeRunPayload{Prompt: "cat"}, prepared.UpstreamModel)
+	req := imageforward.ConstructIR(run, creative.CreativeRunPayload{Prompt: "cat"})
+	require.Equal(t, run.Model, req.Model)
+	req.Model = prepared.UpstreamModel
+	x, err := convert.NewExchangeFromIR(req, convert.Options{Route: convert.Route{Upstream: capability.ProtocolImagesGenerations}})
+	require.NoError(t, err)
+	body, err := x.UpstreamRequest()
 	require.NoError(t, err)
 	require.Equal(t, "gpt-image-2", gjson.GetBytes(body, "model").String())
 
@@ -172,4 +178,44 @@ func TestCreativeExecutorKeepsPersistedGroupWhenClientRestricted(t *testing.T) {
 	require.ErrorContains(t, err, "no compatible creative provider")
 	require.False(t, selected)
 	require.True(t, creativeGroupView(group, "en").ClaudeCodeOnly)
+}
+
+// TestCreativeExecutionThroughAllowedImageEntry checks actual worker admission
+// for each direction when the target's own client entry is closed. Switching
+// the permitted entry to native-only must revoke the same route.
+func TestCreativeExecutionThroughAllowedImageEntry(t *testing.T) {
+	for _, tc := range []struct {
+		source    capability.ProtocolID // only allowed client entry
+		platform  string                // provider serving the task
+		model     string                // image model on the selected provider
+		operation string                // stored image task operation
+	}{
+		{capability.ProtocolImagesGenerations, creative.PlatformGemini, "gemini-3-pro-image-preview", creative.CreativeOperationGenerate},
+		{capability.ProtocolImagesEdits, creative.PlatformGemini, "gemini-3-pro-image-preview", creative.CreativeOperationEdit},
+		{capability.ProtocolGeminiGenerateContent, creative.PlatformOpenAI, "gpt-image-2", creative.CreativeOperationGenerate},
+		{capability.ProtocolGeminiGenerateContent, creative.PlatformOpenAI, "gpt-image-2", creative.CreativeOperationEdit},
+	} {
+		t.Run(string(tc.source)+"/"+tc.operation, func(t *testing.T) {
+			group := &routing.Group{ID: 12, Hydrated: true, Status: "active", AllowedProtocols: []capability.ProtocolID{tc.source}, AllowImageGeneration: true}
+			groups := creativePolicyGroups{group}
+			providers := creativePolicyProviders{value: gatewayprovider.NewExecutionProvider(&provider.Record{
+				ID: 55, Platform: tc.platform, Type: "apikey", Status: "active", Schedulable: true, GroupIDs: []int64{group.ID}, Credentials: map[string]any{"model_whitelist": []string{tc.model}},
+			})}
+			reads := selection.Reads{Providers: providers, Groups: groups}
+			generic := selection.NewGeneric(selection.GenericDependencies{Reads: reads}, selection.DefaultOptions())
+			choices := selection.NewCompatible(selection.CompatibleDependencies{Reads: reads}, selection.DefaultOptions())
+			attrs := &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}
+			executor := provideCreativeExecutor(nil, groups, &gatewayprovider.CreativeTargets{}, generic, choices, attrs)
+			run := creative.CreativeRun{GroupID: group.ID, Model: tc.model, Operation: tc.operation}
+			prepared, err := executor.Prepare(t.Context(), run)
+			require.NoError(t, err)
+			require.Equal(t, tc.platform, prepared.Platform)
+			if prepared.ReleaseFunc != nil {
+				prepared.ReleaseFunc()
+			}
+			group.ProtocolFallbacks = map[capability.ProtocolID][]capability.ProtocolID{tc.source: {}}
+			_, err = executor.Prepare(t.Context(), run)
+			require.Error(t, err)
+		})
+	}
 }

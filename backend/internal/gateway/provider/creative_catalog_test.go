@@ -8,6 +8,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
@@ -60,4 +61,32 @@ func TestCreativeCatalogGIFSwitch(t *testing.T) {
 	require.False(t, adapter.SupportsImageGIF("openai_images_generations"))
 	value.Extra["images_gif_enabled"] = true
 	require.True(t, adapter.SupportsImageGIF("openai_images_generations"))
+}
+
+// TestCreativeCatalogImageRoute follows the authorized entry and its own
+// fallback policy rather than requiring the provider's client endpoint.
+func TestCreativeCatalogImageRoute(t *testing.T) {
+	for _, tc := range []struct {
+		source   protocol.ProtocolID // only enabled group entry
+		platform string              // actual provider platform
+		model    string              // known provider model
+	}{
+		{protocol.ProtocolGeminiGenerateContent, creative.PlatformOpenAI, "gpt-image-2"},
+		{protocol.ProtocolImagesGenerations, creative.PlatformGemini, "gemini-3-pro-image-preview"},
+		{protocol.ProtocolImagesEdits, creative.PlatformGemini, "gemini-3-pro-image-preview"},
+	} {
+		t.Run(string(tc.source), func(t *testing.T) {
+			value := &provider.Record{Platform: tc.platform, Type: "apikey", Status: "active", Schedulable: true, Credentials: map[string]any{"model_whitelist": []string{tc.model}}}
+			public := creative.Public{Attributes: &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}, ProviderRepo: creativeCatalogRows{[]creative.CatalogProvider{CreativeCatalogProvider(value)}}}
+			allows := func(source protocol.ProtocolID) bool { return source == tc.source }
+			group := &creative.GroupView{ID: 12, Operations: creative.OperationsForGroup(true, allows), AllowsProtocol: allows}
+			models, err := public.CreativeModelsForGroup(t.Context(), group)
+			require.NoError(t, err)
+			require.Contains(t, models, tc.model)
+			group.ProtocolFallbacks = map[protocol.ProtocolID][]protocol.ProtocolID{tc.source: {}}
+			models, err = public.CreativeModelsForGroup(t.Context(), group)
+			require.NoError(t, err)
+			require.Empty(t, models)
+		})
+	}
 }

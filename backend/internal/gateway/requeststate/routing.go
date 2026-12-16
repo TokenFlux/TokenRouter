@@ -25,11 +25,12 @@ type RoutingState struct {
 	// group is cloned by WithGroup and GroupFromContext. plan retains its own
 	// group identity, and planSet distinguishes explicit zero plans from absence;
 	// clientProtocol determines subsequent candidate capability resolution.
-	group             *routing.Group      // captured admitted group policy
-	plan              routing.RoutePlan   // captured model route plan
-	planSet           bool                // route plan presence flag
-	clientProtocol    protocol.ProtocolID // entry protocol for candidate resolution
-	chatFunctionTools bool                // admitted Chat function-tool requirement
+	group             *routing.Group       // captured admitted group policy
+	plan              routing.RoutePlan    // captured model route plan
+	planSet           bool                 // route plan presence flag
+	clientProtocol    protocol.ProtocolID  // entry protocol for candidate resolution
+	imageIntent       protocol.ImageIntent // input facts, before candidate-specific model inference
+	chatFunctionTools bool                 // admitted Chat function-tool requirement
 }
 
 // routingStateKey distinguishes prepared routing state from other context
@@ -117,4 +118,19 @@ func WithChatFunctionTools(ctx context.Context) context.Context {
 // ChatFunctionToolsRequired reports whether the admitted Chat request uses functions.
 func ChatFunctionToolsRequired(ctx context.Context) bool {
 	return RoutingStateFromContext(ctx).chatFunctionTools
+}
+
+// WithImageIntent retains a payload-free summary across selection and retries.
+func WithImageIntent(ctx context.Context, intent protocol.ImageIntent) context.Context {
+	state := RoutingStateFromContext(ctx)
+	state.imageIntent = intent
+	if state.planSet {
+		state.plan = state.plan.WithImageIntent(intent)
+	}
+	return WithRoutingState(ctx, state)
+}
+
+// ImageIntentFromContext returns the requested operation before model mapping.
+func ImageIntentFromContext(ctx context.Context) protocol.ImageIntent {
+	return RoutingStateFromContext(ctx).imageIntent
 }

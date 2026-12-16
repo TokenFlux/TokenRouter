@@ -69,7 +69,7 @@ backend/
 │   │   ├── provider/                                    组合提供商、路由、传输与平台执行的具体适配
 │   │   │   ├── googleforward/                           Gemini 与 Antigravity 请求准备和协议执行适配
 │   │   │   ├── grokforward/                             Grok 请求组合及 Responses 转换适配
-│   │   │   ├── imageforward/                            OpenAI、Gemini、Grok 生图请求构造、健康回写与错误诊断适配
+│   │   │   ├── imageforward/                            网关与创作台共享的生图 IR 适配、上游执行、健康与诊断
 │   │   │   ├── messageforward/                          Anthropic Messages、计数和兼容协议执行适配
 │   │   │   ├── modelidentity/                           平台模型别名、推理身份和定价身份
 │   │   │   ├── openaiforward/                           OpenAI 兼容文本、透传及各协议单次执行适配
@@ -129,6 +129,7 @@ backend/
 │   │   ├── codec/                                       单协议 IR 编解码器；分类目录
 │   │   │   ├── chat/                                    OpenAI Chat Completions 请求、响应与流编解码
 │   │   │   ├── generatecontent/                         Google Gemini GenerateContent 请求、响应与流编解码
+│   │   │   ├── images/                                  Images 生成、编辑、Grok JSON 方言与托管图片工具编解码
 │   │   │   ├── messages/                                Anthropic Messages 请求、响应与流编解码
 │   │   │   ├── qoderchat/                               Qoder 上游请求编码与包裹式 SSE 流解码
 │   │   │   └── responses/                               OpenAI Responses 请求、响应与流编解码

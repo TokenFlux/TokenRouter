@@ -27,6 +27,8 @@ export default {
       editMode: 'Image editing modes',
     },
 
+    geminiImageFallbackHint:
+      'Only image generation requests and image-only models can use Images or the OpenAI OAuth image tool. References select image editing. Questions about images still use text routes.',
     responsesWebSocketHTTPHint:
       'When conversion is allowed, the client keeps its WebSocket connection while the upstream receives regular HTTP Responses requests.',
     responsesWebSocket: 'Long conversations (WebSocket)',

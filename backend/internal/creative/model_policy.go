@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
@@ -243,7 +244,14 @@ func (q *creativeModelQuery) resolve(ctx context.Context, model string, display 
 				continue
 			}
 			for _, operation := range q.group.Operations[platform] {
-				if !provider.AllowsProtocol(OperationProtocol(platform, operation), q.group.ProtocolFallbacks) {
+				var source, upstream protocol.ProtocolID
+				for _, candidate := range OperationRoutes([]string{platform}, operation, q.group.AllowsProtocol) {
+					if selected, ok := provider.ResolveProtocol(candidate.Source, q.group.ProtocolFallbacks, ImageOperationIntent(operation)); ok {
+						source, upstream = candidate.Source, selected
+						break
+					}
+				}
+				if upstream == "" {
 					continue
 				}
 				target := modelrules.Target{Platform: platform, Model: finalModel}
@@ -255,8 +263,8 @@ func (q *creativeModelQuery) resolve(ctx context.Context, model string, display 
 				}); ok {
 					target = aware.AttributeTarget(finalModel)
 				}
-				target.ClientProtocol = string(OperationProtocol(platform, operation))
-				target.UpstreamProtocol = target.ClientProtocol
+				target.ClientProtocol = string(source)
+				target.UpstreamProtocol = string(upstream)
 				resolved, err := q.attributes.Resolve(ctx, q.group.ID, target)
 				if err != nil {
 					return creativeModelRoute{}, false, err
@@ -271,7 +279,7 @@ func (q *creativeModelQuery) resolve(ctx context.Context, model string, display 
 				if resolved.Attributes.Media != nil {
 					formats := normalizeRouteOutputFormats(
 						resolved.Attributes.Media.OutputFormats,
-						operation != CreativeOperationInpaint && provider.SupportsImageGIF(OperationProtocol(platform, operation)),
+						operation != CreativeOperationInpaint && source != protocol.ProtocolGeminiGenerateContent && provider.SupportsImageGIF(source),
 					)
 					resolved.Attributes = modelcatalog.Merge(resolved.Attributes, modelcatalog.Attributes{
 						Media: &modelcatalog.MediaCapabilities{OutputFormats: formats},

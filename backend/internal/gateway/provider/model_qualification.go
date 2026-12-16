@@ -84,6 +84,25 @@ func (p ModelPolicy) AllowsProtocol(ctx context.Context, model string) bool {
 		return false
 	}
 	snapshot := p.CandidateSnapshot()
+	intent := requeststate.ImageIntentFromContext(ctx)
+	if source == protocol.ProtocolGeminiGenerateContent && (intent.Explicit || intent.Infer) {
+		var fallbacks map[capability.ProtocolID][]capability.ProtocolID
+		if group != nil {
+			fallbacks = group.ProtocolFallbacks
+		}
+		// The pool can contain text and image-only providers. The candidate
+		// check performs final model inference before scoring and hydration.
+		if intent.Infer && !intent.Explicit {
+			if _, ok := capability.ResolveRoute(snapshot.Protocols(), source, fallbacks); ok {
+				return true
+			}
+		}
+		// Preserve structurally valid candidates until the model check so an
+		// unsupported mask, reference origin or count reports an input error
+		// instead of presenting an artificial lack of provider capacity.
+		_, ok := capability.ResolveRouteForIntent(snapshot.Protocols(), source, fallbacks, protocol.ImageIntent{Explicit: true, Edit: intent.Edit})
+		return ok
+	}
 	if model == "" || snapshot.ModelProtocols == nil {
 		if source == "" {
 			return true

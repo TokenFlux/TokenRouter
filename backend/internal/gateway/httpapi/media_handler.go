@@ -14,7 +14,9 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 )
 
@@ -302,7 +304,11 @@ func (h *MediaHandler) Images(c *gin.Context) {
 	h.ports.ObserveRequest(c, "", false, false)
 	parsed, err := media.ParseImageRequest(c.Request.URL.Path, c.GetHeader("Content-Type"), body, false)
 	if err != nil {
-		h.ports.Error(c, 400, "invalid_request_error", err.Error())
+		status := http.StatusBadRequest
+		if errors.Is(err, upstream.ErrImagePartTooLarge) {
+			status = http.StatusRequestEntityTooLarge
+		}
+		h.ports.Error(c, status, "invalid_request_error", err.Error())
 		return
 	}
 	if parsed.Model == "" {
@@ -312,26 +318,26 @@ func (h *MediaHandler) Images(c *gin.Context) {
 		}
 	}
 	requestModel := parsed.Model
+	intent := parsed.IR().ImageIntent()
+	intent.Mask = parsed.HasMask
+	intent.Edit = parsed.IsEdits()
+	c.Request = c.Request.WithContext(requeststate.WithImageIntent(c.Request.Context(), intent))
 	_, mapping := h.ports.Plan(c, requestModel, true)
 	routingModel := strings.TrimSpace(mapping.MappedModel)
 	if routingModel == "" {
 		routingModel = strings.TrimSpace(requestModel)
 	}
-	// The group-mapped name may still be a provider alias. Image
-	// eligibility is checked against each candidate's final upstream model.
-	routed := *parsed
-	routed.Model = routingModel
-	parsed.RequiredCapability = media.ClassifyImageCapability(&routed)
-	log = log.With(zap.String("model", requestModel), zap.Bool("stream", parsed.Stream), zap.Bool("multipart", parsed.Multipart), zap.String("capability", string(parsed.RequiredCapability)), zap.String("img_quality", parsed.Quality), zap.String("img_size", parsed.Size))
+	log = log.With(zap.String("model", requestModel), zap.Bool("stream", parsed.Stream), zap.Bool("multipart", parsed.Multipart), zap.String("img_quality", parsed.Quality), zap.String("img_size", parsed.Size))
 	if !access.ImagesAllowed {
 		h.ports.ImagePolicyDenied(c)
 		h.ports.Error(c, 403, "permission_error", h.ports.ImagePermissionMessage())
 		return
 	}
-	if h.ports.Moderate(c, log, subject, requestModel, parsed.ModerationBody()) {
+	review := parsed.ModerationBody()
+	if h.ports.Moderate(c, log, subject, requestModel, review) {
 		return
 	}
-	h.ports.CyberSnapshot(c, parsed.ModerationBody())
+	h.ports.CyberSnapshot(c, review)
 	release, ok := h.ports.AcquireImage(c, streamStarted)
 	if !ok {
 		return

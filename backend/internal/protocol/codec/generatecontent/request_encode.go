@@ -682,6 +682,28 @@ func encodeGenerationConfig(
 		}
 	}
 	gc.ThinkingConfig = thBytes
+	if opts := req.Image; opts != nil {
+		gc.ResponseModalities = opts.ResponseModalities
+		if len(gc.ResponseModalities) == 0 {
+			gc.ResponseModalities = []string{"TEXT", "IMAGE"}
+		}
+		extra, _ := extractSubObjectUnknown(gcUnknown, "imageConfig", "imageSize", "aspectRatio", "background")
+		delete(gcUnknown, "imageConfig")
+		background := strings.ToUpper(opts.Background)
+		if background == "AUTO" {
+			background = ""
+		}
+		if opts.Size != "" || opts.AspectRatio != "" || background != "" || len(extra) > 0 {
+			gc.ImageConfig = &wireImageConfig{ImageSize: opts.Size, AspectRatio: opts.AspectRatio, Background: background, Unknown: extra}
+		}
+		if opts.ThinkingLevel != "" && req.Reasoning == nil {
+			config, err := marshalDeterministic(wireThinkingConfig{ThinkingLevel: opts.ThinkingLevel, IncludeThoughts: new(false)})
+			if err != nil {
+				return nil, err
+			}
+			gc.ThinkingConfig = config
+		}
+	}
 
 	// Ensure maxOutputTokens strictly exceeds any positive thinkingBudget before
 	// applying the model ceiling so ValidateGeminiRequest GEM-THINKING-BUDGET holds.
@@ -715,7 +737,7 @@ func encodeGenerationConfig(
 		return nil, err
 	}
 
-	hasAnyField := gc.Temperature != nil ||
+	hasAnyField := gc.ImageConfig != nil || len(gc.ResponseModalities) > 0 || gc.Temperature != nil ||
 		gc.TopP != nil ||
 		gc.TopK != nil ||
 		gc.CandidateCount != nil ||

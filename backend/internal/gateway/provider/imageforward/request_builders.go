@@ -1,65 +1,312 @@
 package imageforward
 
 import (
-	"bytes"
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"mime/multipart"
+	"math"
+	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/creative"
+	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	geminiwire "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
-	"github.com/TokenFlux/TokenRouter/internal/upstream"
-	gemininative "github.com/TokenFlux/TokenRouter/internal/upstream/gemini"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
-// request_builders.go encodes vendor-native image generation, edit, and inpaint
-// payloads for OpenAI, Gemini, and Grok protocols and decodes image outputs.
-// OpenAI models accept literal "auto" or "WIDTHxHEIGHT" pixel dimensions,
-// model-native output formats, JPEG/WebP compression, complexity, style, and
-// edit input fidelity, while legacy tier strings remain supported for
-// pre-upgrade queued runs. Grok and Gemini builders retain resolution-tier and
-// aspect-ratio wire representations without forcing OpenAI pixel geometries
-// into ratio buckets.
+// request_builders.go maps a validated creative task into the gateway image IR
+// and prepares one selected provider's wire document. Each attempt projects
+// the original geometry independently and borrows immutable source uploads.
 
-// ResolveOpenAIWireSize converts a saved creative image_size and aspect_ratio
-// into an OpenAI wire size parameter. Explicit "auto" and positive
-// "WIDTHxHEIGHT" tokens pass through verbatim; when resolved MediaCapabilities
-// declare an ImageSizeMode, custom_dimensions, pixel_presets, and
-// resolution_and_aspect rules govern geometry selection before model-prefix
-// fallbacks run for uncatalogued routes.
+// imageAttempt keeps the encoded payload with its request identity so a
+// credential recovery can replay it without rebuilding or remapping the IR.
+type imageAttempt struct {
+	size           string
+	quality        string
+	body           []byte
+	contentType    string
+	requestedModel string
+	model          string
+	prompt         string
+	references     int
+	operation      protocol.ProtocolID
+	stream         bool
+	gif            bool
+	losses         []ir.Loss
+}
+
+// ConstructIR restores transient references and the saved defaults of queued
+// tasks. Protocol choice and model mapping are deferred until provider selection.
+func ConstructIR(run creative.CreativeRun, payload creative.CreativeRunPayload) *ir.Request {
+	media := func(source creative.CreativeInputImage) *ir.Media {
+		return &ir.Media{Type: ir.MediaImage, Source: ir.MediaSourceBytes, MIME: requeststate.FirstNonEmpty(source.Mime, "image/png"), Bytes: source.Bytes}
+	}
+	options := &ir.ImageOptions{
+		Operation:         requeststate.FirstNonEmpty(run.Operation, payload.Operation),
+		N:                 1,
+		Size:              requeststate.FirstNonEmpty(payload.ImageSize, run.ImageSize),
+		AspectRatio:       requeststate.FirstNonEmpty(payload.AspectRatio, run.AspectRatio),
+		OutputFormat:      ResolveRequestedOutputFormat(run, payload),
+		OutputCompression: payload.OutputCompression,
+		Quality:           payload.Quality,
+		Complexity:        payload.Complexity,
+		Style:             payload.Style,
+		Background:        payload.Background,
+		InputFidelity:     payload.InputFidelity,
+		ThinkingLevel:     payload.ThinkingLevel,
+	}
+	if run.FrameCount > 0 && options.OutputFormat == "gif" {
+		options.FrameCount = new(run.FrameCount)
+		options.FrameDurationMS = new(run.FrameDurationMS)
+	}
+	parts := make([]ir.Part, 1, len(payload.Sources)+1)
+	parts[0] = ir.Part{Kind: ir.PartText, Text: payload.Prompt}
+	for _, source := range payload.Sources {
+		parts = append(parts, ir.Part{Kind: ir.PartMedia, Media: media(source)})
+	}
+	if payload.Mask != nil {
+		options.Mask = media(*payload.Mask)
+	}
+	return &ir.Request{
+		Model:    requeststate.FirstNonEmpty(run.RequestedModel, run.Model),
+		Image:    options,
+		Messages: []ir.Message{{Role: ir.RoleUser, Parts: parts}},
+	}
+}
+
+// prepareRequest resolves only capability policy. The fully mapped model is
+// already fixed by the routing plan and is never mapped again here.
+func (d *Dependencies) prepareRequest(ctx context.Context, target *gatewayprovider.ExecutionProvider, original *ir.Request, client protocol.ProtocolID, model string) (imageAttempt, error) {
+	if original == nil || original.Image == nil {
+		return imageAttempt{}, errors.New("image request is required")
+	}
+	intent := original.ImageIntent()
+	if intent.Count > 1 || intent.Preview || original.Sampling.CandidateCount != nil && *original.Sampling.CandidateCount > 1 {
+		return imageAttempt{}, errors.New("multiple outputs or previews require a native image route")
+	}
+	a := imageAttempt{
+		requestedModel: original.Model, model: model,
+		operation: protocol.ProtocolImagesGenerations, gif: intent.GIF, references: intent.References,
+	}
+	a.prompt, _ = original.ImageInputs()
+	if original.Image.Operation != "generate" {
+		a.operation = protocol.ProtocolImagesEdits
+	}
+	route := convert.Route{Client: client, Upstream: a.operation}
+	dialect := &route.Dialect.Image
+	switch target.Record.Platform {
+	case capability.PlatformGemini:
+		route.Upstream = protocol.ProtocolGeminiGenerateContent
+	case capability.PlatformGrok:
+		dialect.Grok = true
+	case capability.PlatformOpenAI:
+		if target.View().IsOpenAIOAuthLike() {
+			route.Upstream = protocol.ProtocolOpenAIResponses
+			dialect.OAuth = true
+			dialect.MainModel = target.View().CodexImageResponsesModel()
+			a.stream = true
+		} else {
+			mode, err := gatewayprovider.ExecutionProtocolRecord(target).ImageStreamMode(a.operation)
+			if err != nil {
+				return a, err
+			}
+			a.stream = mode.UpstreamStream(false)
+			if a.gif && a.stream {
+				return a, errors.New("GIF output requires a buffered Images endpoint")
+			}
+		}
+	default:
+		return a, errors.New("unsupported image execution platform")
+	}
+	attributes := gatewayprovider.ExecutionModelAttributes(target, model)
+	if (target.Capabilities == nil || target.Capabilities.Target.Model != model) && d.Attributes != nil {
+		resolved, err := gatewayprovider.ResolveModelAttributes(ctx, target, model, d.Attributes, string(route.Upstream))
+		if err != nil {
+			return a, err
+		}
+		attributes = resolved.Attributes
+	}
+	req := *original
+	req.Model = model
+	req.Stream = a.stream
+	req.Image = original.Image.Clone()
+	if a.stream && !dialect.OAuth {
+		req.Image.PartialImages = new(0)
+	}
+	if target.Record.Platform == capability.PlatformOpenAI {
+		dialect.DallE = UsesOpenAILegacyResponseFormatForMedia(model, attributes.Media)
+		dialect.PassN = openai.ShouldPassOpenAIImagesNForMedia(model, req.Image.N, attributes.Media)
+	}
+	a.losses = projectImageOptions(&req, route, attributes)
+	if target.Record.Platform == capability.PlatformOpenAI && req.Image.Size == "" && original.Image.Size != "" {
+		return a, errors.New("no compatible image dimensions")
+	}
+	a.size = req.Image.Size
+	if dialect.Grok {
+		a.size = strings.ToLower(a.size)
+	}
+	if route.Upstream != protocol.ProtocolGeminiGenerateContent {
+		a.quality = strings.TrimSpace(req.Image.Quality)
+	}
+	x, err := convert.NewExchangeFromIR(&req, convert.Options{Route: route, ClientModel: a.requestedModel})
+	if err != nil {
+		return a, err
+	}
+	a.body, a.contentType, err = x.UpstreamPayload()
+	a.losses = append(a.losses, x.Losses()...)
+	return a, err
+}
+
+// projectImageOptions adapts optional quality and geometry to the selected
+// model. The caller supplies a private copy so route changes never compound
+// approximation or discard a setting that another provider supports.
+func projectImageOptions(req *ir.Request, route convert.Route, attributes modelcatalog.Attributes) []ir.Loss {
+	o, media := req.Image, attributes.Media
+	size, ratio := o.Size, o.AspectRatio
+	var losses []ir.Loss
+	drop := func(field *string, name string) {
+		losses = append(losses, ir.Loss{Kind: ir.LossImageOptionDropped, Path: "image." + name})
+		*field = ""
+	}
+	if media != nil && o.Quality != "" && media.Qualities != nil && !slices.Contains(media.Qualities, o.Quality) {
+		drop(&o.Quality, "quality")
+	}
+	if o.ThinkingLevel != "" {
+		if supported := attributes.EffortSupport(o.ThinkingLevel); supported != nil && !*supported {
+			drop(&o.ThinkingLevel, "thinking_level")
+		}
+	}
+	switch {
+	case route.Upstream == protocol.ProtocolGeminiGenerateContent:
+		o.Size, o.AspectRatio = normalizeGeminiGeometry(size, ratio)
+		if media != nil {
+			o.Size = nearestTier(o.Size, media.ImageSizes)
+			if w, h, ok := creative.ParsePixelDimensions(size); ok && (ratio == "" || ratio == "auto") && len(media.AspectRatios) > 0 {
+				o.AspectRatio = fmt.Sprintf("%d:%d", w, h)
+			}
+			o.AspectRatio = nearestAspect(o.AspectRatio, media.AspectRatios)
+			if o.Background != "" && media.BackgroundOptions != nil && !slices.Contains(media.BackgroundOptions, o.Background) {
+				drop(&o.Background, "background")
+			}
+		}
+	case route.Dialect.Image.Grok:
+		codec := gatewayprovider.GrokMediaCodec()
+		o.Size = codec.GrokImagineImageResolutionFromSize(size)
+		if o.Size == "" {
+			o.Size = "2k"
+		}
+		if size == "512" {
+			o.Size = "1k"
+		}
+		if o.AspectRatio == "" {
+			o.AspectRatio = codec.GrokImagineAspectRatioFromSize(size)
+		}
+		if media != nil {
+			o.Size = nearestTier(o.Size, media.ImageSizes)
+			o.AspectRatio = nearestAspect(o.AspectRatio, media.AspectRatios)
+		}
+		o.AspectRatio = grok.NormalizeImagineAspectRatio(o.AspectRatio)
+	default:
+		o.Size = ResolveOpenAIWireSize(size, ratio, req.Model, media)
+		o.AspectRatio = ""
+	}
+	if (size != "" && size != "auto" && !strings.EqualFold(size, o.Size)) || (ratio != "" && ratio != "auto" && ratio != o.AspectRatio) {
+		losses = append(losses, ir.Loss{Kind: ir.LossImageSizeApproximated, Path: "image.size"})
+	}
+	return losses
+}
+
+// nearestTier compares the long edges of named tiers, preserving the
+// declared order on ties and leaving unrelated pixel presets alone.
+func nearestTier(size string, choices []string) string {
+	edge := func(label string) float64 {
+		if label == "512" {
+			return 512
+		}
+		value, _ := strconv.ParseFloat(strings.TrimSuffix(strings.ToUpper(label), "K"), 64)
+		return value * 1024
+	}
+	want := edge(size)
+	if want <= 0 {
+		return size
+	}
+	best := math.Inf(1)
+	for _, candidate := range choices {
+		if n := edge(candidate); n > 0 && math.Abs(n-want) < best {
+			size, best = candidate, math.Abs(n-want)
+		}
+	}
+	return size
+}
+
+// nearestAspect minimizes the relative distortion for known model ratios.
+func nearestAspect(ratio string, choices []string) string {
+	w, h, ok := parseAspectRatioPair(ratio)
+	if !ok {
+		return ratio
+	}
+	best := math.Inf(1)
+	for _, candidate := range choices {
+		cw, ch, valid := parseAspectRatioPair(candidate)
+		if !valid {
+			continue
+		}
+		score := math.Abs(math.Log((cw / ch) / (w / h)))
+		if score < best {
+			ratio, best = candidate, score
+		}
+	}
+	return ratio
+}
+
+// ResolveOpenAIWireSize preserves valid dimensions and projects tier/ratio
+// requests onto the selected model's legal pixel geometry. Legacy queued
+// runs without catalog metadata retain their family-specific fallbacks.
 func ResolveOpenAIWireSize(imageSize, aspectRatio string, upstreamModel string, mediaCaps ...*modelcatalog.MediaCapabilities) string {
 	trimmed := strings.TrimSpace(imageSize)
-	if strings.EqualFold(trimmed, "auto") {
-		return "auto"
-	}
-	if w, h, ok := creative.ParsePixelDimensions(trimmed); ok {
-		return creative.FormatPixelDimensions(w, h)
-	}
 	ratio := strings.TrimSpace(aspectRatio)
 	var media *modelcatalog.MediaCapabilities
 	if len(mediaCaps) > 0 {
 		media = mediaCaps[0]
 	}
-	if media != nil && media.ImageSizeMode != nil && *media.ImageSizeMode != "" {
-		switch *media.ImageSizeMode {
+	mode := creative.EffectiveMediaSizeMode(media)
+	if strings.EqualFold(trimmed, "auto") {
+		if mode == modelcatalog.ImageSizeModeResolutionAndAspect || creative.ExecutionRouteSupportsImageSize(media, "auto") {
+			return "auto"
+		}
+		trimmed = "1K"
+	}
+	if w, h, ok := creative.ParsePixelDimensions(trimmed); ok {
+		pixels := creative.FormatPixelDimensions(w, h)
+		if mode == modelcatalog.ImageSizeModeResolutionAndAspect || creative.ExecutionRouteSupportsImageSize(media, pixels) {
+			return pixels
+		}
+		ratio = fmt.Sprintf("%d:%d", w, h)
+	}
+	if media != nil {
+		switch mode {
 		case modelcatalog.ImageSizeModeCustomDimensions:
-			return resolveGPTImage2FallbackSize(trimmed, ratio)
+			size := resolveGPTImage2FallbackSize(trimmed, ratio)
+			if creative.ExecutionRouteSupportsImageSize(media, size) {
+				return size
+			}
+			return nearestPixelPreset(media, trimmed, ratio)
 		case modelcatalog.ImageSizeModePixelPresets:
-			if preset := selectPixelPresetForRatio(media.ImageSizes, ratio); preset != "" {
-				return preset
+			if len(media.ImageSizes) > 0 {
+				return nearestPixelPreset(media, trimmed, ratio)
 			}
 		case modelcatalog.ImageSizeModeResolutionAndAspect:
-			return resolveProportionalTierSize(trimmed, ratio)
+			if media.ImageSizeMode != nil || len(media.ImageSizes) > 0 {
+				return resolveProportionalTierSize(nearestTier(trimmed, media.ImageSizes), nearestAspect(ratio, media.AspectRatios))
+			}
 		}
 	}
 
@@ -68,22 +315,17 @@ func ResolveOpenAIWireSize(imageSize, aspectRatio string, upstreamModel string, 
 	isGPTImage2 := strings.HasPrefix(normalizedModel, "gpt-image-2") || strings.HasPrefix(normalizedModel, "openai/gpt-image-2")
 	isDallE3 := strings.Contains(normalizedModel, "dall-e-3")
 
-	if isGPTImage1 {
-		switch ratio {
-		case "16:9", "3:2", "4:3", "2:1", "21:9", "19.5:9", "20:9":
-			return "1536x1024"
-		case "9:16", "3:4", "2:3", "1:2", "9:21", "9:19.5", "9:20":
-			return "1024x1536"
-		default:
-			return "1024x1024"
+	if isGPTImage1 || isDallE3 {
+		longEdge := 1536
+		if isDallE3 {
+			longEdge = 1792
 		}
-	}
-	if isDallE3 {
-		switch ratio {
-		case "16:9", "3:2", "4:3", "2:1", "21:9", "19.5:9", "20:9":
-			return "1792x1024"
-		case "9:16", "3:4", "2:3", "1:2", "9:21", "9:19.5", "9:20":
-			return "1024x1792"
+		w, h, _ := parseAspectRatioPair(ratio)
+		switch {
+		case w > h:
+			return creative.FormatPixelDimensions(longEdge, 1024)
+		case w < h:
+			return creative.FormatPixelDimensions(1024, longEdge)
 		default:
 			return "1024x1024"
 		}
@@ -108,51 +350,42 @@ func resolveProportionalTierSize(sizeHint, ratio string) string {
 		return formatProportionalTierDimensions(4096, ratio)
 	case pricing.ImageBillingSize2K:
 		return formatProportionalTierDimensions(2048, ratio)
+	case pricing.ImageBillingSize1Point5K:
+		return formatProportionalTierDimensions(1536, ratio)
 	default:
 		return formatProportionalTierDimensions(1024, ratio)
 	}
 }
 
-// selectPixelPresetForRatio chooses a declared WIDTHxHEIGHT preset matching the
-// landscape, portrait, or square orientation of ratio, returning empty when
-// presets contain no parseable pixel dimensions.
-func selectPixelPresetForRatio(presets []string, ratio string) string {
-	rw, rh := 1.0, 1.0
-	if ratio != "" && !strings.EqualFold(ratio, "auto") {
-		if parsedW, parsedH, ok := parseAspectRatioPair(ratio); ok {
-			rw, rh = parsedW, parsedH
-		}
+// nearestPixelPreset minimizes aspect distortion first and long-edge
+// distance second. Declared order settles ties between equivalent presets.
+func nearestPixelPreset(media *modelcatalog.MediaCapabilities, size, ratio string) string {
+	rw, rh, ok := parseAspectRatioPair(ratio)
+	if !ok {
+		rw, rh = 1, 1
 	}
-	var squareFallback, firstValid string
-	for _, raw := range presets {
-		pw, ph, ok := creative.ParsePixelDimensions(raw)
-		if !ok {
+	w, h, ok := creative.ParsePixelDimensions(size)
+	if !ok {
+		w, h, _ = creative.ParsePixelDimensions(resolveProportionalTierSize(size, ratio))
+	}
+	var selected string
+	bestShape, bestSize := math.Inf(1), math.Inf(1)
+	for _, preset := range media.ImageSizes {
+		pw, ph, valid := creative.ParsePixelDimensions(preset)
+		if !valid || creative.ValidateCustomDimensions(pw, ph, media.CustomSize) != nil {
 			continue
 		}
-		formatted := creative.FormatPixelDimensions(pw, ph)
-		if firstValid == "" {
-			firstValid = formatted
-		}
-		switch {
-		case rw > rh && pw > ph:
-			return formatted
-		case rh > rw && ph > pw:
-			return formatted
-		case rw == rh && pw == ph:
-			if formatted == "1024x1024" {
-				return formatted
-			}
-			squareFallback = formatted
-		case pw == ph:
-			if squareFallback == "" || formatted == "1024x1024" {
-				squareFallback = formatted
-			}
+		shape := math.Abs(math.Log(float64(pw) / float64(ph) / (rw / rh)))
+		distance := math.Abs(float64(max(pw, ph)) - float64(max(w, h)))
+		if shape < bestShape || shape == bestShape && distance < bestSize {
+			selected = creative.FormatPixelDimensions(pw, ph)
+			bestShape, bestSize = shape, distance
 		}
 	}
-	if squareFallback != "" {
-		return squareFallback
+	if selected == "" && creative.ExecutionRouteSupportsImageSize(media, "auto") {
+		return "auto"
 	}
-	return firstValid
+	return selected
 }
 
 // resolveGPTImage2FallbackSize maps legacy tier labels onto valid 16-pixel
@@ -164,7 +397,7 @@ func resolveGPTImage2FallbackSize(sizeHint, ratio string) string {
 		tier = pricing.ImageBillingSize1K
 	}
 	switch tier {
-	case pricing.ImageBillingSize4K:
+	case pricing.ImageBillingSize4K, pricing.ImageBillingSize8K:
 		switch ratio {
 		case "16:9", "21:9", "19.5:9", "20:9", "2:1":
 			return "3840x2160"
@@ -249,7 +482,7 @@ func parseAspectRatioPair(raw string) (float64, float64, bool) {
 	}
 	w, errW := strconv.ParseFloat(strings.TrimSpace(left), 64)
 	h, errH := strconv.ParseFloat(strings.TrimSpace(right), 64)
-	if errW != nil || errH != nil || w <= 0 || h <= 0 {
+	if errW != nil || errH != nil || w <= 0 || h <= 0 || math.IsNaN(w) || math.IsNaN(h) || math.IsInf(w, 0) || math.IsInf(h, 0) {
 		return 0, 0, false
 	}
 	return w, h, true
@@ -287,173 +520,6 @@ func ResolveRequestedOutputFormat(run creative.CreativeRun, payload creative.Cre
 	return creative.OutputFormatFromMIME(run.ResponseMIMEType)
 }
 
-// BuildOpenAIRequest encodes a JSON generation body or a multipart edit/inpaint
-// form for upstreamModel, preserving model-native dimensions, format,
-// compression, background, quality, complexity, style, and input_fidelity controls.
-func BuildOpenAIRequest(run creative.CreativeRun, payload creative.CreativeRunPayload, upstreamModel string, mediaCaps ...*modelcatalog.MediaCapabilities) ([]byte, string, error) {
-	imageSize := strings.TrimSpace(payload.ImageSize)
-	if imageSize == "" {
-		imageSize = run.ImageSize
-	}
-	aspectRatio := strings.TrimSpace(payload.AspectRatio)
-	if aspectRatio == "" {
-		aspectRatio = run.AspectRatio
-	}
-	var media *modelcatalog.MediaCapabilities
-	if len(mediaCaps) > 0 {
-		media = mediaCaps[0]
-	}
-	wireSize := ResolveOpenAIWireSize(imageSize, aspectRatio, upstreamModel, mediaCaps...)
-	outputFormat := ResolveRequestedOutputFormat(run, payload)
-	legacyDallE := UsesOpenAILegacyResponseFormatForMedia(upstreamModel, media)
-
-	if run.Operation == creative.CreativeOperationGenerate {
-		bodyMap := map[string]any{
-			"model":  upstreamModel,
-			"prompt": payload.Prompt,
-			"n":      1,
-			"size":   wireSize,
-		}
-		if legacyDallE {
-			bodyMap["response_format"] = "b64_json"
-		} else {
-			bodyMap["output_format"] = outputFormat
-			if payload.OutputCompression != nil && (outputFormat == "jpeg" || outputFormat == "webp") {
-				bodyMap["output_compression"] = *payload.OutputCompression
-			}
-		}
-		if run.FrameCount > 0 && outputFormat == "gif" {
-			bodyMap["frame_count"] = run.FrameCount
-			bodyMap["frame_duration_ms"] = run.FrameDurationMS
-		}
-		if quality := strings.TrimSpace(payload.Quality); quality != "" {
-			bodyMap["quality"] = quality
-		}
-		if complexity := strings.TrimSpace(payload.Complexity); complexity != "" && !legacyDallE {
-			bodyMap["complexity"] = complexity
-		}
-		if background := strings.TrimSpace(payload.Background); background != "" && !legacyDallE {
-			bodyMap["background"] = background
-		}
-		if style := strings.TrimSpace(payload.Style); style != "" {
-			bodyMap["style"] = style
-		}
-		body, err := json.Marshal(bodyMap)
-		if err != nil {
-			return nil, "", err
-		}
-		return body, "application/json", nil
-	}
-
-	var buffer bytes.Buffer
-	writer := multipart.NewWriter(&buffer)
-	for i, image := range payload.Sources {
-		part, err := writer.CreateFormFile("image", fmt.Sprintf("source_%d.%s", i, fileExtensionForMIME(image.Mime)))
-		if err != nil {
-			return nil, "", err
-		}
-		if _, err := part.Write(image.Bytes); err != nil {
-			return nil, "", err
-		}
-	}
-	if payload.Mask != nil {
-		part, err := writer.CreateFormFile("mask", "mask."+fileExtensionForMIME(payload.Mask.Mime))
-		if err != nil {
-			return nil, "", err
-		}
-		if _, err := part.Write(payload.Mask.Bytes); err != nil {
-			return nil, "", err
-		}
-	}
-	writeField := func(key, value string) error {
-		if value == "" {
-			return nil
-		}
-		return writer.WriteField(key, value)
-	}
-	for _, field := range [][2]string{
-		{"model", upstreamModel},
-		{"prompt", payload.Prompt},
-		{"size", wireSize},
-		{"n", "1"},
-	} {
-		if err := writer.WriteField(field[0], field[1]); err != nil {
-			return nil, "", err
-		}
-	}
-	if legacyDallE {
-		if err := writer.WriteField("response_format", "b64_json"); err != nil {
-			return nil, "", err
-		}
-	} else {
-		if err := writer.WriteField("output_format", outputFormat); err != nil {
-			return nil, "", err
-		}
-		if payload.OutputCompression != nil && (outputFormat == "jpeg" || outputFormat == "webp") {
-			if err := writer.WriteField("output_compression", strconv.Itoa(*payload.OutputCompression)); err != nil {
-				return nil, "", err
-			}
-		}
-	}
-	if run.FrameCount > 0 && outputFormat == "gif" {
-		if err := writer.WriteField("frame_count", strconv.Itoa(run.FrameCount)); err != nil {
-			return nil, "", err
-		}
-		if err := writer.WriteField("frame_duration_ms", strconv.Itoa(run.FrameDurationMS)); err != nil {
-			return nil, "", err
-		}
-	}
-	if err := writeField("quality", strings.TrimSpace(payload.Quality)); err != nil {
-		return nil, "", err
-	}
-	if !legacyDallE {
-		if err := writeField("complexity", strings.TrimSpace(payload.Complexity)); err != nil {
-			return nil, "", err
-		}
-		if err := writeField("background", strings.TrimSpace(payload.Background)); err != nil {
-			return nil, "", err
-		}
-	}
-	if err := writeField("input_fidelity", strings.TrimSpace(payload.InputFidelity)); err != nil {
-		return nil, "", err
-	}
-	if err := writeField("style", strings.TrimSpace(payload.Style)); err != nil {
-		return nil, "", err
-	}
-	if err := writer.Close(); err != nil {
-		return nil, "", err
-	}
-	return buffer.Bytes(), writer.FormDataContentType(), nil
-}
-
-// BuildGeminiRequest constructs a Gemini GenerateContent image request from run
-// and transient payload parameters.
-func BuildGeminiRequest(run creative.CreativeRun, payload creative.CreativeRunPayload) geminiwire.ImageGenerateRequest {
-	imageSize := strings.TrimSpace(payload.ImageSize)
-	if imageSize == "" {
-		imageSize = run.ImageSize
-	}
-	aspectRatio := strings.TrimSpace(payload.AspectRatio)
-	if aspectRatio == "" {
-		aspectRatio = run.AspectRatio
-	}
-	// When a mixed-platform group routes a pixel-preset or auto request to a
-	// native Gemini provider, normalize WxH/auto into a valid Gemini tier and ratio.
-	imageSize, aspectRatio = normalizeGeminiGeometry(imageSize, aspectRatio)
-	input := gemininative.ImageRequestInput{
-		Prompt:        payload.Prompt,
-		ImageSize:     imageSize,
-		AspectRatio:   aspectRatio,
-		Background:    strings.TrimSpace(payload.Background),
-		ThinkingLevel: payload.ThinkingLevel,
-		Sources:       make([]upstream.DecodedImage, len(payload.Sources)),
-	}
-	for i, source := range payload.Sources {
-		input.Sources[i] = upstream.DecodedImage{Bytes: source.Bytes, Mime: source.Mime}
-	}
-	return gemininative.BuildImageRequest(input)
-}
-
 // normalizeGeminiGeometry maps pixel dimensions or "auto" to Gemini tier and
 // aspect-ratio tokens when a mixed-platform group fails over from OpenAI to Gemini.
 func normalizeGeminiGeometry(imageSize, aspectRatio string) (string, string) {
@@ -477,7 +543,7 @@ func normalizeGeminiGeometry(imageSize, aspectRatio string) (string, string) {
 	switch {
 	case maxEdge <= 512:
 		tier = "512"
-	case maxEdge > 4096 && int64(w)*int64(h) > 5120*4096:
+	case maxEdge > 4096 && w > 5120*4096/h:
 		tier = "8K"
 	case maxEdge >= 3000:
 		tier = "4K"
@@ -485,191 +551,7 @@ func normalizeGeminiGeometry(imageSize, aspectRatio string) (string, string) {
 		tier = "2K"
 	}
 	if ratio == "" {
-		ratio = deriveAspectRatioFromPixels(w, h)
+		ratio = nearestAspect(fmt.Sprintf("%d:%d", w, h), []string{"1:1", "3:2", "2:3", "16:9", "9:16", "4:3", "3:4", "21:9", "9:21"})
 	}
 	return tier, ratio
-}
-
-// deriveAspectRatioFromPixels derives a common canonical aspect ratio from
-// positive pixel width and height when cross-platform failover maps WxH to
-// ratio-based Gemini or Grok wire protocols.
-func deriveAspectRatioFromPixels(w, h int) string {
-	switch {
-	case w <= 0 || h <= 0:
-		return ""
-	case w == h:
-		return "1:1"
-	case w*2 == h*3:
-		return "3:2"
-	case w*3 == h*2:
-		return "2:3"
-	case w*9 == h*16:
-		return "16:9"
-	case w*16 == h*9:
-		return "9:16"
-	case w*3 == h*4:
-		return "4:3"
-	case w*4 == h*3:
-		return "3:4"
-	case w*9 == h*21:
-		return "21:9"
-	case w*21 == h*9:
-		return "9:21"
-	case w > h:
-		return "16:9"
-	default:
-		return "9:16"
-	}
-}
-
-// BuildGrokRequest constructs an xAI image generation or edit JSON payload and
-// selects the matching GrokMediaEndpoint.
-func BuildGrokRequest(run creative.CreativeRun, payload creative.CreativeRunPayload, upstreamModel string) ([]byte, grok.GrokMediaEndpoint, error) {
-	if run.Operation != creative.CreativeOperationGenerate && run.Operation != creative.CreativeOperationEdit {
-		return nil, "", creative.CreativeNonRetryableError("grok platform does not support creative operation %s", run.Operation)
-	}
-	if run.Operation == creative.CreativeOperationEdit {
-		if len(payload.Sources) == 0 {
-			return nil, "", creative.CreativeNonRetryableError("grok image edit requires at least one source image")
-		}
-		if len(payload.Sources) > 3 {
-			return nil, "", creative.CreativeNonRetryableError("grok image edit supports at most 3 source images")
-		}
-	}
-	imageSize := strings.TrimSpace(payload.ImageSize)
-	if imageSize == "" {
-		imageSize = run.ImageSize
-	}
-	aspectRatio := strings.TrimSpace(payload.AspectRatio)
-	if aspectRatio == "" {
-		aspectRatio = run.AspectRatio
-	}
-	if aspectRatio == "" {
-		if w, h, ok := creative.ParsePixelDimensions(imageSize); ok {
-			aspectRatio = deriveAspectRatioFromPixels(w, h)
-		}
-	}
-	resolution := "2k"
-	if strings.EqualFold(imageSize, "1.5K") {
-		resolution = "1.5k"
-	}
-	if pricing.NormalizeImageBillingTierOrDefault(imageSize) == pricing.ImageBillingSize1K || strings.EqualFold(imageSize, "512") {
-		resolution = "1k"
-	}
-	reqMap := map[string]any{
-		"model":           upstreamModel,
-		"prompt":          payload.Prompt,
-		"n":               1,
-		"response_format": "b64_json",
-		"resolution":      resolution,
-	}
-	if normalizedRatio := grok.NormalizeImagineAspectRatio(aspectRatio); normalizedRatio != "" {
-		reqMap["aspect_ratio"] = normalizedRatio
-	}
-	if quality := strings.TrimSpace(payload.Quality); quality != "" {
-		reqMap["quality"] = quality
-	}
-	endpoint := grok.GrokMediaEndpointImagesGenerations
-	if run.Operation == creative.CreativeOperationEdit {
-		endpoint = grok.GrokMediaEndpointImagesEdits
-		images := make([]map[string]string, 0, len(payload.Sources))
-		for _, source := range payload.Sources {
-			mime := strings.TrimSpace(source.Mime)
-			if mime == "" {
-				mime = "image/png"
-			}
-			images = append(images, map[string]string{
-				"type": "image_url",
-				"url":  "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(source.Bytes),
-			})
-		}
-		if len(images) == 1 {
-			reqMap["image"] = images[0]
-		} else {
-			reqMap["images"] = images
-		}
-	}
-	encoded, err := json.Marshal(reqMap)
-	if err != nil {
-		return nil, "", err
-	}
-	return encoded, endpoint, nil
-}
-
-// ParseOpenAIShapedImageOutputs extracts the first valid base64 image from an
-// OpenAI/Grok data array, or downloads the first result URL with up to three
-// bounded attempts when fetchImage is supplied.
-func ParseOpenAIShapedImageOutputs(
-	ctx context.Context,
-	body []byte,
-	fetchImage func(context.Context, string) (string, error),
-) ([]creative.CreativeOutput, error) {
-	response := upstream.NewImageResponse(protocol.ImageLimits{})
-	doc, raw, err := response.InspectImages(body)
-	if err != nil || raw != nil {
-		return nil, creative.CreativeImageResultError(creative.CreativeErrorCodeInvalidImageResponse, "")
-	}
-	return consumeImageOutputs(ctx, doc, response, fetchImage)
-}
-
-// consumeImageOutputs borrows verified item spans until the first usable
-// file is decoded. A failed generation is never resubmitted for a download.
-func consumeImageOutputs(ctx context.Context, doc *upstream.ImageDocument, response *upstream.ImageResponse, fetchImage func(context.Context, string) (string, error)) ([]creative.CreativeOutput, error) {
-	for _, item := range doc.Items {
-		if len(item.Encoded) == 0 {
-			continue
-		}
-		decoded, err := response.Decode(item.Encoded)
-		if err != nil {
-			if failure, ok := errors.AsType[*upstream.ImageFailure](err); ok && failure.Code == upstream.ImageOutputTooLarge {
-				return nil, err
-			}
-			continue
-		}
-		return []creative.CreativeOutput{{Index: 0, Bytes: decoded.Bytes, Mime: decoded.Mime}}, nil
-	}
-	for _, item := range doc.Items {
-		if len(item.URL) == 0 {
-			continue
-		}
-		rawURL := string(item.URL)
-		if fetchImage != nil {
-			for attempt := 0; attempt < 3 && ctx.Err() == nil; attempt++ {
-				encoded, err := fetchImage(ctx, rawURL)
-				if err == nil {
-					decoded, decodeErr := response.Decode([]byte(encoded))
-					if failure, ok := errors.AsType[*upstream.ImageFailure](decodeErr); ok && failure.Code == upstream.ImageOutputTooLarge {
-						return nil, decodeErr
-					}
-					if decodeErr == nil && len(decoded.Bytes) > 0 {
-						return []creative.CreativeOutput{{Index: 0, Bytes: decoded.Bytes, Mime: decoded.Mime}}, nil
-					}
-				}
-				if attempt < 2 {
-					timer := time.NewTimer(time.Second)
-					select {
-					case <-ctx.Done():
-						timer.Stop()
-					case <-timer.C:
-					}
-				}
-			}
-		}
-		return nil, upstream.ImageDownloadFailure()
-	}
-	return nil, upstream.InvalidImageOutput("Upstream image data could not be decoded")
-}
-
-// fileExtensionForMIME maps image MIME types to standard multipart filename suffixes.
-func fileExtensionForMIME(mime string) string {
-	switch strings.ToLower(strings.TrimSpace(mime)) {
-	case "image/jpeg", "image/jpg":
-		return "jpg"
-	case "image/gif":
-		return "gif"
-	case "image/webp":
-		return "webp"
-	default:
-		return "png"
-	}
 }

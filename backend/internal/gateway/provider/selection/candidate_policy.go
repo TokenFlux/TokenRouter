@@ -10,6 +10,7 @@ import (
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -78,9 +79,6 @@ type (
 	// candidatePolicyKey separates compatible eligibility state from other request
 	// context values.
 	candidatePolicyKey struct{}
-	// imageModelRequiredKey marks selection requests requiring a mapped
-	// image-generation model identity.
-	imageModelRequiredKey struct{}
 	// preferredProvidersKey stores the group model-routing provider subset for one
 	// selection pass.
 	preferredProvidersKey struct{}
@@ -119,8 +117,7 @@ type (
 //
 // Configuration-read failures outrank unknown declarations, which outrank known
 // rejection. The mutex preserves that priority when candidate checks complete
-// concurrently, and the state belongs to one selection including its native-to-
-// basic protocol retry.
+// concurrently, and the state belongs to one selection.
 func (s *capabilitySelectionState) observe(err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -346,16 +343,35 @@ func withCapabilitySelection(ctx context.Context) (context.Context, *capabilityS
 // validate their own identities unless preparation removes those tools. Chat
 // and Messages reject image-only output while mixed output remains eligible.
 func candidateOutputEligibility(ctx context.Context, value *gatewayadapter.ExecutionProvider, model string) string {
-	imageRequired, _ := ctx.Value(imageModelRequiredKey{}).(bool)
+	intent := requeststate.ImageIntentFromContext(ctx)
 	tools := media.ResponsesImageSelectionFromContext(ctx)
 	source, _ := requeststate.ClientProtocolFromContext(ctx)
 	textOnly := source == capability.ProtocolOpenAIChatCompletions || source == capability.ProtocolAnthropicMessages
-	if !imageRequired && !textOnly && len(tools.Models) == 0 && !requeststate.ResponsesFeatures(ctx).Native() {
+	imageRequired := intent.Explicit || source == protocol.ProtocolImagesGenerations || source == protocol.ProtocolImagesEdits
+	if !imageRequired && !intent.Infer && !textOnly && len(tools.Models) == 0 && !requeststate.ResponsesFeatures(ctx).Native() {
 		return ""
+	}
+	if intent.Infer {
+		if plan, ok := requeststate.RoutePlanFromContext(ctx); !ok || plan.Models().RequestedModel == "" {
+			group, _ := requeststate.GroupFromContext(ctx)
+			ctx = requeststate.WithRoutePlan(ctx, gatewayadapter.RoutePlanForMapping(ctx, group, nil, model, routing.GroupMappingResult{MappedModel: model}))
+		}
 	}
 	target, err := gatewayadapter.ProviderForProtocolAttempt(ctx, value)
 	if err != nil {
+		if imageRequired || intent.Infer {
+			if state, ok := ctx.Value(capabilitySelectionKey{}).(*capabilitySelectionState); ok {
+				if !routing.IsModelAttributeError(err) {
+					err = apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "no image route can preserve the requested operation")
+				}
+				state.observe(err)
+			}
+		}
 		return "protocol_unavailable"
+	}
+	imageRequired = imageRequired || target.Route.Image()
+	if imageRequired && target.View().IsGrok() && !gatewayadapter.SupportsRequestCapability(ctx, target, provider.OpenAIEndpointCapabilityGrokMediaGeneration) {
+		return "capability_mismatch"
 	}
 	model = gatewayadapter.ExecutionModelPolicy(target).UpstreamModel(ctx, model)
 	resolution, err := gatewayadapter.ResolveModelAttributes(ctx, target, model, nil)
@@ -364,12 +380,17 @@ func candidateOutputEligibility(ctx context.Context, value *gatewayadapter.Execu
 	}
 	if err == nil {
 		if imageRequired {
-			err = routing.RequireImageOutput(resolution.Attributes)
+			err = routing.RequireImageOperation(resolution.Attributes, source, intent)
+			if err == nil && intent.Preview && target.Route.Protocol() == source && target.View().IsOpenAI() {
+				if mode, modeErr := target.Record.ImageStreamMode(source); modeErr != nil || mode == protocol.ImageModeNonStreaming {
+					err = apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "the image endpoint cannot provide partial images")
+				}
+			}
 		} else if textOnly && resolution.Attributes.OutputOnly("image") {
 			err = apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "the selected model route produces only images")
 		}
 	}
-	if err == nil && media.ImageGIFRequired(ctx) {
+	if err == nil && (media.ImageGIFRequired(ctx) || intent.GIF) {
 		err = gatewayadapter.RequireImageGIF(target, source, resolution.Attributes)
 	}
 	if err == nil && len(tools.Models) > 0 {

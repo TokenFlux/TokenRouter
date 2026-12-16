@@ -53,6 +53,9 @@ func Validate(req *Request) error {
 	if req == nil {
 		return errors.New("nil request")
 	}
+	if err := req.validateImage(); err != nil {
+		return err
+	}
 	for i, part := range req.System {
 		path := fmt.Sprintf("system[%d]", i)
 		if err := validatePart(part, path, locSystem, ""); err != nil {
@@ -680,6 +683,18 @@ func validateMedia(m Media, path string, allowEmptySkeleton bool) error {
 	default:
 		return fmt.Errorf("%s: invalid media type %q", path, m.Type)
 	}
+	if m.Stage != "" && m.Stage != ImagePreview && m.Stage != ImageThought {
+		return fmt.Errorf("%s: invalid media stage", path)
+	}
+	if m.Source == MediaSourceBytes {
+		if m.Type != MediaImage || m.Data != "" || (!allowEmptySkeleton && len(m.Bytes) == 0) {
+			return fmt.Errorf("%s: invalid image bytes", path)
+		}
+		return nil
+	}
+	if len(m.Bytes) > 0 {
+		return fmt.Errorf("%s: unexpected media bytes", path)
+	}
 	switch m.Source {
 	case MediaSourceBase64, MediaSourceURL, MediaSourceFileID:
 	default:
@@ -789,7 +804,7 @@ func validateOutputFormat(out OutputFormat, path string) error {
 func validateUsage(u *Usage, path string) error {
 	if u.Input < 0 || u.CacheRead < 0 || u.CacheWrite < 0 ||
 		u.Output < 0 || u.Reasoning < 0 ||
-		u.ImageInput < 0 || u.ImageOutput < 0 ||
+		u.ImageInput < 0 || u.ImageCacheRead < 0 || u.ImageOutput < 0 ||
 		u.AudioInput < 0 || u.AudioOutput < 0 ||
 		u.AcceptedPrediction < 0 || u.RejectedPrediction < 0 {
 		return fmt.Errorf("%s: usage token counters must be nonnegative", path)

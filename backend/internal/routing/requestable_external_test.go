@@ -308,3 +308,25 @@ func TestCatalogueExposesEffortMappedAliasWithSuffixedTargets(t *testing.T) {
 	require.True(t, alias.PricingAmbiguous)
 	require.Contains(t, alias.Protocols, protocol.ProtocolAnthropicMessages)
 }
+
+// TestCatalogueConditionalImageRoutes advertises image-only models to Gemini
+// without offering text requests on providers that only enable Images.
+func TestCatalogueConditionalImageRoutes(t *testing.T) {
+	groupID := int64(81)
+	source := protocol.ProtocolGeminiGenerateContent
+	group := &routing.Group{ID: groupID, AllowedProtocols: []protocol.ProtocolID{source}}
+	policies := &countedCataloguePolicies{PricingConfigService: routing.NewPricingConfigService(nil, nil, routing.PricingConfigOptions{ReadGroup: func(context.Context, int64) (*routing.Group, error) { return group, nil }})}
+	resolver := routing.RequestableResolver{GroupPolicies: policies, Attributes: &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}}
+	record := provider.Record{Platform: "openai", Type: "apikey", Credentials: map[string]any{"model_whitelist": []string{"gpt-image-2", "gpt-5.4"}, provider.UpstreamProtocolsKey: []string{string(protocol.ProtocolImagesGenerations)}}}
+	providers := gatewayprovider.CatalogueProviders([]provider.Record{record})
+	result := resolver.ResolveWithProviders(t.Context(), &groupID, "", nil, providers)
+	require.NoError(t, result.Err)
+	require.Equal(t, []string{"gpt-image-2"}, routing.RequestableModelIDs(result.Models))
+	require.Equal(t, []protocol.ProtocolID{source}, result.Models[0].Protocols)
+	require.Empty(t, result.Models[0].NativeProtocols)
+	require.Equal(t, string(protocol.ProtocolImagesGenerations), result.Models[0].AttributeTargets[0].UpstreamProtocol)
+	group.ProtocolFallbacks = map[protocol.ProtocolID][]protocol.ProtocolID{source: {}}
+	result = resolver.ResolveWithProviders(t.Context(), &groupID, "", nil, providers)
+	require.NoError(t, result.Err)
+	require.Empty(t, result.Models)
+}

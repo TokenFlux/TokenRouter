@@ -1,6 +1,10 @@
 package capability
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+)
 
 // route.go selects a provider protocol from native capabilities and permitted
 // conversion targets.
@@ -38,8 +42,22 @@ type ProviderProtocols struct {
 // enabled protocols for their final model before invoking this decision. Client
 // admission and model whitelist checks surround this selection.
 func ResolveRoute(provider ProviderProtocols, source ProtocolID, fallbacks map[ProtocolID][]ProtocolID) (ProtocolID, bool) {
+	return ResolveRouteForIntent(provider, source, fallbacks, protocol.ImageIntent{})
+}
+
+// ResolveRouteForIntent intersects a single-step protocol route with the request
+// operation. GenerateContent shares an entry between text and image operations.
+// Only an explicit (or model-confirmed) image intent can admit Images targets.
+func ResolveRouteForIntent(provider ProviderProtocols, source ProtocolID, fallbacks map[ProtocolID][]ProtocolID, intent protocol.ImageIntent) (ProtocolID, bool) {
 	enabled := provider.Enabled
+	if source == ProtocolImagesEdits || source == ProtocolImagesGenerations {
+		intent.Explicit = true
+		intent.Edit = source == ProtocolImagesEdits
+	}
 	if slices.Contains(enabled, source) && slices.Contains(NativeProtocolOptions(provider.Platform, provider.Type, provider.AuthMode), source) {
+		if intent.Explicit && provider.Platform == PlatformGrok && (intent.Mask || intent.GIF || intent.Preview || intent.References > 3) {
+			return "", false
+		}
 		return source, true
 	}
 	// Absence means automatic matching; preserving a configured empty list lets
@@ -49,9 +67,41 @@ func ResolveRoute(provider ProviderProtocols, source ProtocolID, fallbacks map[P
 		targets = AutomaticProtocolFallbackTargets(source)
 	}
 	for _, target := range targets {
+		if !intentAllowsTarget(provider, source, target, intent) {
+			continue
+		}
 		if slices.Contains(enabled, target) && SupportsProtocolConversion(provider.Platform, provider.Type, provider.AuthMode, source, target) {
 			return target, true
 		}
 	}
 	return "", false
+}
+
+// intentAllowsTarget excludes text-only routes and prevents dropping hard
+// image constraints. OAuth's Images adapter can preserve masks and animation,
+// while a Gemini image request uses that adapter directly in one step.
+func intentAllowsTarget(provider ProviderProtocols, source, target ProtocolID, intent protocol.ImageIntent) bool {
+	if !intent.Explicit {
+		return target != ProtocolImagesGenerations && target != ProtocolImagesEdits
+	}
+	switch source {
+	case ProtocolImagesGenerations, ProtocolImagesEdits:
+		if target == ProtocolOpenAIResponses {
+			return true
+		}
+		return target == ProtocolGeminiGenerateContent && !intent.Mask && !intent.GIF && !intent.Preview && !intent.Remote && intent.Count <= 1
+	case ProtocolGeminiGenerateContent:
+		if intent.Mask || intent.GIF || intent.Preview || intent.Remote || intent.Count > 1 {
+			return false
+		}
+		if target == ProtocolOpenAIResponses {
+			return provider.Platform == PlatformOpenAI && provider.Type == ProviderTypeOAuth
+		}
+		if provider.Platform == PlatformGrok && intent.References > 3 {
+			return false
+		}
+		return (intent.Edit && target == ProtocolImagesEdits) || (!intent.Edit && target == ProtocolImagesGenerations)
+	default:
+		return false
+	}
 }

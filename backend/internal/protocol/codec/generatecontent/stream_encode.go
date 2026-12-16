@@ -149,9 +149,9 @@ func (e *StreamEncoder) Encode(event ir.Event) ([]sse.Frame, []ir.Loss, error) {
 			ModelVersion: e.modelVersion,
 			Candidates: []wireCandidateWrite{{
 				Index: 0,
-				Content: &wireContent{
+				Content: &wireOutContent{
 					Role:  geminiRoleModel,
-					Parts: []jsontext.Value{},
+					Parts: []wireOutPart{},
 				},
 				FinishReason: finishStr,
 			}},
@@ -274,6 +274,16 @@ func (e *StreamEncoder) encodePartEnd(
 		}
 		return []sse.Frame{frame}, *losses, nil
 
+	case ir.PartMedia:
+		part, ok := encodeMediaPart(p, pPath, losses)
+		if !ok {
+			return nil, *losses, nil
+		}
+		frame, err := e.marshalPartFrame(part, true)
+		if err != nil {
+			return nil, nil, err
+		}
+		return []sse.Frame{frame}, *losses, nil
 	default:
 		// Skip every incomplete tool call closed ahead of an abnormal EventError
 		// termination so interrupted upstream tool_use blocks (even those carrying
@@ -281,7 +291,7 @@ func (e *StreamEncoder) encodePartEnd(
 		if p.Kind == ir.PartToolCall && p.Call != nil && p.Call.Incomplete {
 			return nil, *losses, nil
 		}
-		// Tool calls, media attachments, and same-origin opaque parts emit one
+		// Tool calls and same-origin opaque parts emit one
 		// complete atomic part frame at EventPartEnd when kept.
 		rawPart, keep, err := encodeSingleResponsePart(p, pPath, losses)
 		if err != nil || !keep {
@@ -300,11 +310,7 @@ func (e *StreamEncoder) encodePartEnd(
 // single-part GenerateContentResponse SSE frame carrying e.responseID,
 // e.modelVersion, and semantic flag. Serialization errors return an empty sse.Frame and the error.
 func (e *StreamEncoder) marshalSinglePartFrame(wp wirePart, semantic bool) (sse.Frame, error) {
-	partBytes, err := marshalDeterministic(wp)
-	if err != nil {
-		return sse.Frame{}, err
-	}
-	return e.marshalRawPartFrame(jsontext.Value(partBytes), semantic)
+	return e.marshalPartFrame(wireOutPart{part: wp}, semantic)
 }
 
 // marshalRawPartFrame wraps pre-serialized part JSON bytes inside
@@ -312,14 +318,19 @@ func (e *StreamEncoder) marshalSinglePartFrame(wp wirePart, semantic bool) (sse.
 // Semantic set to semantic. Every emitted frame populates responseId,
 // modelVersion, and role="model", returning any serialization error alongside an empty sse.Frame.
 func (e *StreamEncoder) marshalRawPartFrame(rawPart jsontext.Value, semantic bool) (sse.Frame, error) {
+	return e.marshalPartFrame(wireOutPart{raw: rawPart}, semantic)
+}
+
+// marshalPartFrame serializes typed media directly in the SSE envelope.
+func (e *StreamEncoder) marshalPartFrame(part wireOutPart, semantic bool) (sse.Frame, error) {
 	payload, err := marshalDeterministic(wireResponseWrite{
 		ResponseID:   e.responseID,
 		ModelVersion: e.modelVersion,
 		Candidates: []wireCandidateWrite{{
 			Index: 0,
-			Content: &wireContent{
+			Content: &wireOutContent{
 				Role:  geminiRoleModel,
-				Parts: []jsontext.Value{rawPart},
+				Parts: []wireOutPart{part},
 			},
 		}},
 	})

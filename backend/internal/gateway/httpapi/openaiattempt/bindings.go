@@ -26,6 +26,7 @@ import (
 // ForwardPorts binds synchronous selected-provider execution and request
 // preparation callbacks.
 type ForwardPorts struct {
+	Images *gatewayhttp.ImageConversion // cross-protocol image execution
 	// EnforceOpenAIClientPolicyForRequest checks the selected client's
 	// eligibility before forwarding. A failure can write HTTP output and
 	// ends this attempted exchange.
@@ -64,7 +65,7 @@ type ForwardPorts struct {
 // observations.
 type SelectionPorts struct {
 	// image capability selector callback
-	SelectImages func(context.Context, *int64, string, string, map[int64]struct{}, providercore.OpenAIImagesCapability) (*gatewaycapture.SelectionResult, scheduler.PlatformDecision, error)
+	SelectImages func(context.Context, *int64, string, string, map[int64]struct{}) (*gatewaycapture.SelectionResult, scheduler.PlatformDecision, error)
 	// provider switch metric callback
 	RecordSwitch func()
 	// selection-specific schedule feedback callback

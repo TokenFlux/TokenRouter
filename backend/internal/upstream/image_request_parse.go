@@ -5,12 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
-	"net/textproto"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -22,21 +21,9 @@ import (
 
 // image_request_parse.go parses image generation and editing requests into
 // forwarding, moderation, and routing evidence.
-// Image generation and editing share request options but receive reference
-// images in different encodings. JSON editing uses image_url entries, while
-// multipart editing retains named file parts and their byte content. Both
-// paths record whether model and size were supplied before defaults, giving
-// gateway capability selection evidence that a defaulted model alone cannot
-// provide.
-//
-// The normalized request retains its original body storage for forwarding and
-// builds separate prompt/image JSON for moderation. JSON numeric options use
-// integer conversion after a number-type check; null animation controls remain
-// absent until GIF defaults are applied. Multipart text uses integer parsing
-// and caps each named part at twenty MiB, returning its prefix when larger.
-// Parsing collects request evidence and defaults, while model-family
-// validation, billing size tiers, and provider capability selection are
-// performed by gateway consumers.
+// Native routes keep the original request, including unknown members. IR
+// routes borrow validated uploads. Oversized parts must never reach moderation
+// or an image encoder as truncated payloads.
 
 // These endpoint paths and the per-part read bound select supported image
 // request forms and limit retained multipart payload storage.
@@ -46,23 +33,28 @@ const (
 	OpenAIImageMaxUploadPartSize    = 20 << 20                 // 20 MiB per named multipart part
 )
 
-// gifControlNames lists the JSON member names whose duplication can alter
-// animated GIF eligibility or hosted image tool parsing.
-var gifControlNames = [...]string{
-	"output_format",
-	"frame_count",
-	"frame_duration_ms",
-	"stream",
-	"partial_images",
-	"output_compression",
-	"mask",
-	"input_image_mask",
-	"tools",
-	"type",
-	"model",
-	"action",
-	"n",
-}
+var (
+	// ErrImagePartTooLarge rejects incomplete uploads before review or billing.
+	ErrImagePartTooLarge = errors.New("image multipart part exceeds 20 MiB")
+
+	// gifControlNames lists the JSON member names whose duplication can alter
+	// animated GIF eligibility or hosted image tool parsing.
+	gifControlNames = [...]string{
+		"output_format",
+		"frame_count",
+		"frame_duration_ms",
+		"stream",
+		"partial_images",
+		"output_compression",
+		"mask",
+		"input_image_mask",
+		"tools",
+		"type",
+		"model",
+		"action",
+		"n",
+	}
+)
 
 // ImageRequest retains parsed image options and shared input storage for
 // gateway consumers.
@@ -70,20 +62,13 @@ type ImageRequest struct {
 	Endpoint    string // normalized image endpoint path
 	ContentType string // trimmed input content type
 	Multipart   bool   // multipart input encoding indicator
-	// Model carries the selected or defaulted name, while ExplicitModel records
-	// whether the parser-selected input was nonblank. Duplicate scalar model
-	// declarations are rejected before defaults apply. Gateway capability checks
-	// consume that supplied-value distinction.
-	Model         string // parsed or supplied model
-	ExplicitModel bool   // nonblank model selection observed
-	Prompt        string // trimmed supplied image prompt
-	Stream        bool   // requested image streaming mode
-	N             int    // requested image output count
-	// Size and ExplicitSize retain the supplied size spelling and its nonblank
-	// presence. Gateway capability selection uses ExplicitSize independently of
-	// billing tier normalization and the chosen image model.
-	Size         string // supplied image size spelling
-	ExplicitSize bool   // nonblank size selection observed
+	Model       string // parsed or supplied model
+
+	Prompt string // trimmed supplied image prompt
+	Stream bool   // requested image streaming mode
+	N      int    // requested image output count
+	Size   string // supplied image size spelling
+
 	// SizeTier is assigned by gateway/media using billing size normalization.
 	// Native parsing leaves it empty while retaining Size for capability selection.
 	SizeTier       string // normalized image billing tier
@@ -106,13 +91,8 @@ type ImageRequest struct {
 	OutputCompression *int // requested output compression percentage
 	PartialImages     *int // requested partial image count
 	// HasMask records mask-field presence in JSON, including null, or a nonempty
-	// multipart mask upload. Gateway capability selection consumes this presence flag.
+	// multipart mask upload. Even a null mask must not silently change the selected route.
 	HasMask bool // input mask presence evidence
-	// HasNativeOptions records option presence for gateway capability selection.
-	// JSON considers field existence. Multipart accepts empty string-option
-	// values as present; integer options require successful parsing, and
-	// case-normalized unhandled names count only with nonblank values.
-	HasNativeOptions bool // native image option evidence
 	// InputImageURLs appends nonblank JSON edit references in source order. Gateway
 	// request conversion shares this slice, so keep elements stable during reads.
 	InputImageURLs []string // shared edit reference URLs
@@ -127,7 +107,7 @@ type ImageRequest struct {
 	// Body borrows the original input slice supplied to ParseImageRequest.
 	// Keep its bytes stable while forwarding or retained request consumers use it.
 	Body     []byte // shared original request bytes
-	BodyHash string // hexadecimal truncated body SHA-256
+	BodyHash string `json:"-"` // hexadecimal truncated body SHA-256
 }
 
 // ModerationBody returns new JSON bytes containing a trimmed prompt, nonblank
@@ -249,11 +229,8 @@ func ParseOpenAIImagesJSONRequest(body []byte, req *ImageRequest) error {
 	if err := wirejson.ValidateRequestObject(body); err != nil {
 		return err
 	}
-	// Model and size presence is recorded before defaults so gateway capability
-	// selection can distinguish a client-selected value from the parser's default model.
 	if modelResult := gjson.GetBytes(body, "model"); modelResult.Exists() {
 		req.Model = strings.TrimSpace(modelResult.String())
-		req.ExplicitModel = req.Model != ""
 	}
 	req.Prompt = strings.TrimSpace(gjson.GetBytes(body, "prompt").String())
 
@@ -279,7 +256,6 @@ func ParseOpenAIImagesJSONRequest(body []byte, req *ImageRequest) error {
 
 	if sizeResult := gjson.GetBytes(body, "size"); sizeResult.Exists() {
 		req.Size = strings.TrimSpace(sizeResult.String())
-		req.ExplicitSize = req.Size != ""
 	}
 	req.ResponseFormat = strings.ToLower(strings.TrimSpace(gjson.GetBytes(body, "response_format").String()))
 	req.Quality = strings.TrimSpace(gjson.GetBytes(body, "quality").String())
@@ -354,9 +330,6 @@ func ParseOpenAIImagesJSONRequest(body []byte, req *ImageRequest) error {
 			return fmt.Errorf("images[].image_url is required")
 		}
 	}
-	req.HasNativeOptions = HasOpenAINativeImageOptions(func(path string) bool {
-		return gjson.GetBytes(body, path).Exists()
-	})
 	return nil
 }
 
@@ -365,12 +338,7 @@ func ParseOpenAIImagesJSONRequest(body []byte, req *ImageRequest) error {
 // error, appends image uploads, and rejects duplicate or case-ambiguous scalar
 // control fields and duplicate mask uploads.
 //
-// Each named part retains at most twenty MiB; oversized files and scalar
-// fields can therefore be truncated without an oversize error. Unknown fields
-// are ignored, option presence is retained for capability selection, and
-// editing requires at least one image upload. Multipart transfer decoding
-// precedes part reads, and upload dimensions remain zero through
-// ParseOpenAIImageDimensions.
+// Read one byte beyond the part limit to distinguish exact fits from overflow.
 func ParseOpenAIImagesMultipartRequest(body []byte, contentType string, req *ImageRequest) error {
 	_, params, err := mime.ParseMediaType(contentType)
 	if err != nil {
@@ -402,15 +370,15 @@ func ParseOpenAIImagesMultipartRequest(body []byte, contentType string, req *Ima
 			continue
 		}
 
-		// Retain a bounded prefix of every named part, including scalar fields.
-		// Closing the part drains its unread suffix before the next part; this
-		// cap does not report oversize and close errors do not replace read errors.
-		data, err := io.ReadAll(io.LimitReader(part, OpenAIImageMaxUploadPartSize))
+		data, err := io.ReadAll(io.LimitReader(part, OpenAIImageMaxUploadPartSize+1))
 		_ = part.Close()
 		if err != nil {
 			return fmt.Errorf("read multipart field %s: %w", name, err)
 		}
 
+		if len(data) > OpenAIImageMaxUploadPartSize {
+			return ErrImagePartTooLarge
+		}
 		fileName := strings.TrimSpace(part.FileName())
 		// File parts carry edit references or a nonempty mask. Preserve their
 		// decoded bytes with filename and content type metadata. Text parts use
@@ -422,26 +390,21 @@ func ParseOpenAIImagesMultipartRequest(body []byte, contentType string, req *Ima
 			partContentType := strings.TrimSpace(part.Header.Get("Content-Type"))
 			if name == "mask" && len(data) > 0 {
 				req.HasMask = true
-				width, height := ParseOpenAIImageDimensions(part.Header)
+
 				maskUpload := ImageUpload{
 					FieldName:   name,
 					FileName:    fileName,
 					ContentType: partContentType,
 					Data:        data,
-					Width:       width,
-					Height:      height,
 				}
 				req.MaskUpload = &maskUpload
 			}
 			if name == "image" || strings.HasPrefix(name, "image[") {
-				width, height := ParseOpenAIImageDimensions(part.Header)
 				req.Uploads = append(req.Uploads, ImageUpload{
 					FieldName:   name,
 					FileName:    fileName,
 					ContentType: partContentType,
 					Data:        data,
-					Width:       width,
-					Height:      height,
 				})
 			}
 			continue
@@ -458,12 +421,10 @@ func ParseOpenAIImagesMultipartRequest(body []byte, contentType string, req *Ima
 		switch name {
 		case "model":
 			req.Model = value
-			req.ExplicitModel = value != ""
 		case "prompt":
 			req.Prompt = value
 		case "size":
 			req.Size = value
-			req.ExplicitSize = value != ""
 		case "response_format":
 			req.ResponseFormat = strings.ToLower(value)
 		case "stream":
@@ -480,32 +441,24 @@ func ParseOpenAIImagesMultipartRequest(body []byte, contentType string, req *Ima
 			req.N = n
 		case "quality":
 			req.Quality = value
-			req.HasNativeOptions = true
 		case "complexity":
 			req.Complexity = value
-			req.HasNativeOptions = true
 		case "background":
 			req.Background = value
-			req.HasNativeOptions = true
 		case "output_format":
 			req.OutputFormat = value
-			req.HasNativeOptions = true
 		case "moderation":
 			req.Moderation = value
-			req.HasNativeOptions = true
 		case "input_fidelity":
 			req.InputFidelity = value
-			req.HasNativeOptions = true
 		case "style":
 			req.Style = value
-			req.HasNativeOptions = true
 		case "output_compression":
 			n, err := strconv.Atoi(value)
 			if err != nil {
 				return fmt.Errorf("invalid output_compression field value")
 			}
 			req.OutputCompression = &n
-			req.HasNativeOptions = true
 		case "frame_count", "frame_duration_ms":
 			number, err := strconv.Atoi(value)
 			if err != nil {
@@ -516,20 +469,12 @@ func ParseOpenAIImagesMultipartRequest(body []byte, contentType string, req *Ima
 			} else {
 				req.FrameDurationMS = &number
 			}
-			req.HasNativeOptions = true
 		case "partial_images":
 			n, err := strconv.Atoi(value)
 			if err != nil {
 				return fmt.Errorf("invalid partial_images field value")
 			}
 			req.PartialImages = &n
-			req.HasNativeOptions = true
-		default:
-			// A case-normalized native option can still require native execution
-			// even when its exact spelling had no dedicated scalar assignment above.
-			if IsOpenAINativeImageOption(name) && value != "" {
-				req.HasNativeOptions = true
-			}
 		}
 	}
 
@@ -594,13 +539,6 @@ func validateOpenAIImageMultipartScalarName(name string, gifSeen bool, seen map[
 	return nil
 }
 
-// ParseOpenAIImageDimensions returns zero width and height for the multipart
-// upload parser. The header argument is unused; consumers needing dimensions
-// inspect the retained image bytes through their own decoding path.
-func ParseOpenAIImageDimensions(_ textproto.MIMEHeader) (int, int) {
-	return 0, 0
-}
-
 // ApplyOpenAIImagesDefaults normalizes counts and explicit model names.
 // Group inheritance belongs to admission, after the effective group is known.
 func ApplyOpenAIImagesDefaults(req *ImageRequest) {
@@ -625,38 +563,6 @@ func NormalizeOpenAIImagesEndpointPath(path string) string {
 		return OpenAIImagesEditsEndpoint
 	default:
 		return ""
-	}
-}
-
-// HasOpenAINativeImageOptions reports whether the supplied nonnil predicate
-// finds any recognized native option path. It stops on the first match; the
-// caller decides whether presence, null values, or nonblank content qualifies.
-func HasOpenAINativeImageOptions(exists func(path string) bool) bool {
-	return slices.ContainsFunc([]string{
-		"background",
-		"quality",
-		"complexity",
-		"style",
-		"output_format",
-		"output_compression",
-		"moderation",
-		"input_fidelity",
-		"partial_images",
-		"frame_count",
-		"frame_duration_ms",
-	}, exists)
-}
-
-// IsOpenAINativeImageOption reports whether trimmed, case-insensitive text
-// names a recognized native image option. Multipart parsing uses this for
-// unhandled field names when deciding whether nonblank input requires native
-// capability.
-func IsOpenAINativeImageOption(name string) bool {
-	switch strings.TrimSpace(strings.ToLower(name)) {
-	case "background", "quality", "complexity", "style", "output_format", "output_compression", "moderation", "input_fidelity", "partial_images", "frame_count", "frame_duration_ms":
-		return true
-	default:
-		return false
 	}
 }
 

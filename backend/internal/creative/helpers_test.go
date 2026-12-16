@@ -73,10 +73,9 @@ func (f *targetQueryFixture) ListSchedulableByGroupIDAndPlatform(context.Context
 // model resolution.
 func (f *targetQueryFixture) PlatformID() string { return PlatformOpenAI }
 
-// AllowsProtocol admits every source protocol and fallback list in the query
-// fixture.
-func (f *targetQueryFixture) AllowsProtocol(protocol.ProtocolID, map[protocol.ProtocolID][]protocol.ProtocolID) bool {
-	return true
+// ResolveProtocol admits native requests in the query fixture.
+func (f *targetQueryFixture) ResolveProtocol(source protocol.ProtocolID, _ map[protocol.ProtocolID][]protocol.ProtocolID, _ protocol.ImageIntent) (protocol.ProtocolID, bool) {
+	return source, true
 }
 
 // IsSchedulable returns true so query fixtures can focus on model lookup and

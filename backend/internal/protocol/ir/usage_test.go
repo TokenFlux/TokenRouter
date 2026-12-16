@@ -27,6 +27,7 @@ func TestUsageJSONRoundTrip(t *testing.T) {
 		Output:             80,
 		Reasoning:          30,
 		ImageInput:         12,
+		ImageCacheRead:     5,
 		ImageOutput:        24,
 		AudioInput:         5,
 		AudioOutput:        9,
@@ -60,6 +61,8 @@ func TestUsageTokenUsageConversionAndTotals(t *testing.T) {
 
 	speedOnly := &Usage{Speed: "fast"}
 	require.False(t, speedOnly.HasObservedTokens())
+	require.True(t, (&Usage{ImageCacheRead: 2}).HasObservedTokens())
+	require.Error(t, validateUsage(&Usage{ImageCacheRead: -1}, "usage"))
 
 	srcTokens := protocol.TokenUsage{
 		InputTokens:              120,
@@ -68,6 +71,8 @@ func TestUsageTokenUsageConversionAndTotals(t *testing.T) {
 		CacheCreationInputTokens: 300,
 		CacheCreation5mTokens:    180,
 		CacheCreation1hTokens:    120,
+		ImageInputTokens:         24,
+		ImageCacheReadTokens:     12,
 		ImageOutputTokens:        16,
 		Speed:                    "fast",
 	}
@@ -110,6 +115,6 @@ func TestUsageTokenUsageConversionAndTotals(t *testing.T) {
 	*cloned.CacheWrite30m = 999
 	require.Equal(t, int64(70), *openAISplit.CacheWrite30m)
 
-	negative := &Usage{Input: -5, Output: -2}
+	negative := &Usage{Input: -5, Output: -2, ImageInput: -1, ImageCacheRead: -2}
 	require.Equal(t, protocol.TokenUsage{}, negative.ToTokenUsage())
 }

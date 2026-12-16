@@ -80,6 +80,7 @@ type ReasoningCapabilities struct {
 // Dialect describes endpoint-specific capabilities, replay continuity rules,
 // and parameter restrictions beyond the base wire protocol for an upstream attempt.
 type Dialect struct {
+	Image               ImageDialect          // image endpoint capabilities
 	Name                string                // diagnostic label such as "openai" or "deepseek"
 	ProviderID          int64                 // selected provider ID for account-bound replay tokens
 	Tools               ToolSupport           // bitmask of natively supported tool categories

@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tidwall/gjson"
-
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
@@ -18,10 +16,9 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
-	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	wireopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -46,64 +43,34 @@ import (
 // terminal nonretryable classifications with UserError set so scheduler EWMA
 // does not penalize healthy providers for user prompts.
 
-// ExecuteSingle runs one isolated provider exchange without multi-provider
-// failover orchestration and returns outputs, usage, or the classified error.
-func (d *Dependencies) ExecuteSingle(
-	ctx context.Context,
-	target *gatewayprovider.ExecutionProvider,
-	run creative.CreativeRun,
-	payload creative.CreativeRunPayload,
-	upstreamModel string,
-) (*creative.CreativeExecuteResult, error) {
-	diag := d.executeProviderAttempt(ctx, target, run, payload, upstreamModel)
-	if diag.TerminalErr != nil {
-		return nil, diag.TerminalErr
+// ExecuteIR prepares and executes one selected image route. Both public
+// conversion and the creative worker keep the same input IR across attempts.
+// A local encoding failure does not count against the selected provider.
+func (d *Dependencies) ExecuteIR(ctx context.Context, target *gatewayprovider.ExecutionProvider, req *ir.Request, client protocol.ProtocolID, upstreamModel string) *AttemptDiagnostics {
+	if target == nil || d == nil {
+		return &AttemptDiagnostics{TerminalErr: creative.CreativeNonRetryableError("image execution provider is missing")}
 	}
-	if diag.FailoverErr != nil {
-		return nil, creative.ClassifyCreativeUpstreamFailure(diag.StatusCode, diag.ErrorCode, diag.ErrorType, diag.RawMessage, payload.Prompt, true)
-	}
-	var providerID int64
-	var platform string
-	if target != nil {
-		providerID = target.Record.ID
-		platform = target.Record.Platform
-	}
-	return &creative.CreativeExecuteResult{
-		ServedImageQuality: diag.ServedImageQuality, Outputs: diag.Outputs,
-		ProviderID:    providerID,
-		Platform:      platform,
-		UpstreamModel: upstreamModel,
-		ServiceTier:   diag.ServiceTier,
-		Usage:         diag.Usage,
-	}, nil
-}
-
-// executeProviderAttempt dispatches one prepared attempt according to target's
-// platform and returns normalized outputs, token usage, or failure diagnostics.
-func (d *Dependencies) executeProviderAttempt(
-	ctx context.Context,
-	target *gatewayprovider.ExecutionProvider,
-	run creative.CreativeRun,
-	payload creative.CreativeRunPayload,
-	upstreamModel string,
-) attemptDiagnostics {
-	if target == nil {
-		return attemptDiagnostics{
-			TerminalErr: creative.CreativeNonRetryableError("image execution provider is missing"),
+	a, err := d.prepareRequest(ctx, target, req, client, upstreamModel)
+	if err != nil {
+		return &AttemptDiagnostics{
+			Losses: a.losses, StatusCode: http.StatusBadRequest, UserError: true,
+			ErrorCode:   creative.CreativeErrorCodeInvalidParams,
+			TerminalErr: creative.CreativeNonRetryableError("encode image request: %v", err),
 		}
 	}
+	var diag AttemptDiagnostics
 	switch target.Record.Platform {
 	case capability.PlatformOpenAI:
-		return d.executeOpenAIAttempt(ctx, target, run, payload, upstreamModel)
+		diag = d.executeOpenAIAttempt(ctx, target, a)
 	case capability.PlatformGemini:
-		return d.executeGeminiAttempt(ctx, target, run, payload, upstreamModel)
+		diag = d.executeGeminiAttempt(ctx, target, a)
 	case capability.PlatformGrok:
-		return d.executeGrokAttempt(ctx, target, run, payload, upstreamModel)
-	default:
-		return attemptDiagnostics{
-			TerminalErr: creative.CreativeNonRetryableError("unsupported image execution platform %s", target.Record.Platform),
-		}
+		diag = d.executeGrokAttempt(ctx, target, a)
 	}
+	diag.SentSize = a.size
+	diag.SentQuality = a.quality
+	diag.Losses = append(a.losses, diag.Losses...)
+	return &diag
 }
 
 // preExchangeContextErr preserves context.Canceled for silent worker shutdown
@@ -132,40 +99,24 @@ func preExchangeContextErr(ctx context.Context, err error, prompt string) error 
 func (d *Dependencies) executeOpenAIAttempt(
 	ctx context.Context,
 	target *gatewayprovider.ExecutionProvider,
-	run creative.CreativeRun,
-	payload creative.CreativeRunPayload,
-	upstreamModel string,
-) attemptDiagnostics {
-	var diag attemptDiagnostics
+	a imageAttempt,
+) AttemptDiagnostics {
+	diag := AttemptDiagnostics{InputImageCount: a.references}
+	upstreamModel := a.model
 	if d == nil || d.Requests == nil || d.Credentials == nil || d.Transport == nil {
 		diag.TerminalErr = creative.CreativeNonRetryableError("openai image execution dependencies are not configured")
 		return diag
 	}
 	endpoint := upstream.OpenAIImagesGenerationsEndpoint
-	protocolID := protocol.ProtocolImagesGenerations
-	if run.Operation != creative.CreativeOperationGenerate {
+	protocolID := a.operation
+	if protocolID == protocol.ProtocolImagesEdits {
 		endpoint = upstream.OpenAIImagesEditsEndpoint
-		protocolID = protocol.ProtocolImagesEdits
 	}
-	var media *modelcatalog.MediaCapabilities
-	if target != nil && target.Capabilities != nil && target.Capabilities.Target.Model == upstreamModel {
-		media = target.Capabilities.Attributes.Media
-	} else if d.Attributes != nil {
-		if resolved, resolveErr := gatewayprovider.ResolveModelAttributes(ctx, target, upstreamModel, d.Attributes, string(protocolID)); resolveErr == nil {
-			media = resolved.Attributes.Media
-		}
-	}
-	body, contentType, err := BuildOpenAIRequest(run, payload, upstreamModel, media)
-	if err != nil {
-		diag.TerminalErr = creative.CreativeNonRetryableError("encode openai image request: %v", err)
-		return diag
-	}
-
 	token, _, err := d.Credentials.Resolve(ctx, gatewayprovider.ExecutionRecord(target))
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
 			diag.Retryable = true
-			diag.TerminalErr = preExchangeContextErr(ctx, err, payload.Prompt)
+			diag.TerminalErr = preExchangeContextErr(ctx, err, a.prompt)
 			return diag
 		}
 		diag.RawMessage = logredact.SanitizeUpstreamQueries(err.Error())
@@ -175,30 +126,20 @@ func (d *Dependencies) executeOpenAIAttempt(
 	}
 
 	oauth := target.View().IsOpenAIOAuthLike()
-	expectedGIF := ResolveRequestedOutputFormat(run, payload) == "gif" || run.FrameCount > 0
+	expectedGIF := a.gif
 	mainModel := target.View().CodexImageResponsesModel()
 	var upstreamReq *http.Request
 	if oauth {
-		parsed, parseErr := upstream.ParseImageRequest(endpoint, contentType, body)
-		if parseErr != nil {
-			diag.TerminalErr = creative.CreativeNonRetryableError("parse image request for OAuth bridge: %v", parseErr)
-			return diag
-		}
-		responsesBody, buildErr := openai.BuildOpenAIImagesResponsesRequest(parsed, upstreamModel, mainModel, media)
-		if buildErr != nil {
-			diag.TerminalErr = creative.CreativeNonRetryableError("build OAuth image tool request: %v", buildErr)
-			return diag
-		}
 		if d.ImageResponses == nil {
 			diag.TerminalErr = creative.CreativeNonRetryableError("OAuth image Responses builder is unavailable")
 			return diag
 		}
 		oauthCtx := openai.WithOpenAIImagesSelfBuiltRequest(ctx)
-		upstreamReq, err = d.ImageResponses(oauthCtx, target, responsesBody, token)
+		upstreamReq, err = d.ImageResponses(oauthCtx, target, a.body, token)
 		if err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
 				diag.Retryable = true
-				diag.TerminalErr = preExchangeContextErr(ctx, err, payload.Prompt)
+				diag.TerminalErr = preExchangeContextErr(ctx, err, a.prompt)
 				return diag
 			}
 			diag.RawMessage = logredact.SanitizeUpstreamQueries(err.Error())
@@ -210,26 +151,12 @@ func (d *Dependencies) executeOpenAIAttempt(
 		upstreamReq.Header.Set("Accept", "text/event-stream")
 		upstreamReq.Header.Set("OpenAI-Beta", "responses=experimental")
 	} else {
-		useUpstreamStream := false
-		if !expectedGIF {
-			mode, modeErr := gatewayprovider.ExecutionProtocolRecord(target).ImageStreamMode(protocolID)
-			if modeErr != nil {
-				diag.TerminalErr = creative.CreativeNonRetryableError("invalid provider image stream mode")
-				return diag
-			}
-			body, contentType, err = upstream.RewriteImageRequest(body, contentType, upstreamModel, mode, false)
-			if err != nil {
-				diag.TerminalErr = creative.CreativeNonRetryableError("rewrite openai image request: %v", err)
-				return diag
-			}
-			useUpstreamStream = mode.UpstreamStream(false)
-		}
 		targetURL, urlErr := d.Requests.ImagesURL(target, endpoint)
 		if urlErr != nil {
 			diag.TerminalErr = creative.CreativeNonRetryableError("openai images url invalid: %s", urlErr.Error())
 			return diag
 		}
-		upstreamReq, err = http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
+		upstreamReq, err = http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(a.body))
 		if err != nil {
 			diag.TerminalErr = creative.CreativeNonRetryableError("construct openai image request: %v", err)
 			return diag
@@ -240,7 +167,7 @@ func (d *Dependencies) executeOpenAIAttempt(
 			if headerErr != nil {
 				if errors.Is(headerErr, context.Canceled) || errors.Is(headerErr, context.DeadlineExceeded) || ctx.Err() != nil {
 					diag.Retryable = true
-					diag.TerminalErr = preExchangeContextErr(ctx, headerErr, payload.Prompt)
+					diag.TerminalErr = preExchangeContextErr(ctx, headerErr, a.prompt)
 					return diag
 				}
 				diag.RawMessage = logredact.SanitizeUpstreamQueries(headerErr.Error())
@@ -256,10 +183,8 @@ func (d *Dependencies) executeOpenAIAttempt(
 		} else {
 			upstreamReq.Header.Set("Authorization", "Bearer "+token)
 		}
-		if strings.TrimSpace(contentType) != "" {
-			upstreamReq.Header.Set("Content-Type", contentType)
-		}
-		if useUpstreamStream {
+		upstreamReq.Header.Set("Content-Type", a.contentType)
+		if a.stream {
 			upstreamReq.Header.Set("Accept", "text/event-stream")
 		} else {
 			upstreamReq.Header.Set("Accept", "application/json")
@@ -285,26 +210,12 @@ func (d *Dependencies) executeOpenAIAttempt(
 		ExpectedImages: 1,
 		Response:       response,
 		Consume: func(doc *upstream.ImageDocument) error {
-			outputs, err := consumeImageOutputs(ctx, doc, response, imageDownload.FetchBase64)
-			if err != nil {
-				return err
-			}
-			diag.Outputs = outputs
-			diag.ModelVersion = strings.TrimSpace(gjson.GetBytes(doc.Body, "model").String())
-			diag.ServiceTier = strings.TrimSpace(gjson.GetBytes(doc.Body, "service_tier").String())
-			return nil
+			diag.ServiceTier = doc.ServiceTier
+			return diag.consumeImageOutputs(ctx, doc, response, imageDownload.FetchBase64)
 		},
 		FetchImage: func(rawURL string) (string, error) {
 			return imageDownload.FetchBase64(ctx, rawURL)
 		},
-		Backfill:            func(b []byte) []byte { return b },
-		ResponseHeaders:     func(http.Header, http.Header) {},
-		ClassifyReadError:   func(readErr error) error { return readErr },
-		ObserveError:        func(int, string, string) {},
-		ObserveStreamError:  func(*openai.OpenAIImagesUpstreamError) {},
-		WriteHTTPError:      func(*openai.OpenAIImagesUpstreamError) bool { return false },
-		Summary:             func([]byte) string { return "" },
-		AdjustedWrittenSize: func() int { return 0 },
 		EmptyOutput: func([]byte) error {
 			return &openai.OpenAIImagesUpstreamError{
 				StatusCode: http.StatusBadGateway,
@@ -313,7 +224,6 @@ func (d *Dependencies) executeOpenAIAttempt(
 				Message:    "upstream did not return image output",
 			}
 		},
-		Logf: func(string, ...any) {},
 	}
 
 	retryAgent := false
@@ -321,11 +231,6 @@ func (d *Dependencies) executeOpenAIAttempt(
 	if protocolID == protocol.ProtocolImagesEdits {
 		streamPrefix = "image_edit"
 	}
-	requestedModel := run.RequestedModel
-	if requestedModel == "" {
-		requestedModel = run.Model
-	}
-
 	mediaTarget := &openai.ImagesTarget{
 		ProviderID:     target.Record.ID,
 		OAuth:          oauth,
@@ -373,7 +278,7 @@ func (d *Dependencies) executeOpenAIAttempt(
 					diag.ErrorType = driverErr.ErrorType
 					diag.RawMessage = driverErr.Message
 					d.applyPassthroughRule(target.Record.Platform, resp.StatusCode, respBody, &diag)
-					diag.TerminalErr = creative.ClassifyCreativeUpstreamFailure(diag.StatusCode, diag.ErrorCode, diag.ErrorType, diag.RawMessage, payload.Prompt, false)
+					diag.TerminalErr = creative.ClassifyCreativeUpstreamFailure(diag.StatusCode, diag.ErrorCode, diag.ErrorType, diag.RawMessage, a.prompt, false)
 					return diag.TerminalErr
 				}
 			}
@@ -417,7 +322,7 @@ func (d *Dependencies) executeOpenAIAttempt(
 					}
 				},
 				Handle: func() error {
-					return d.resolveOpenAIHTTPResponseFailure(ctx, target, resp, respBody, upstreamMsg, upstreamModel, payload.Prompt, &diag)
+					return d.resolveOpenAIHTTPResponseFailure(ctx, target, resp, respBody, upstreamMsg, upstreamModel, a.prompt, &diag)
 				},
 			})
 			retryAgent = recovered
@@ -428,21 +333,25 @@ func (d *Dependencies) executeOpenAIAttempt(
 			return failureErr
 		},
 		ResponseError: func(resp *http.Response, _ int, respErr error) error {
-			return d.handleOpenAIOAuthBodyError(ctx, target, resp, respErr, upstreamModel, payload.Prompt, &diag)
+			return d.handleOpenAIOAuthBodyError(ctx, target, resp, respErr, upstreamModel, a.prompt, &diag)
 		},
 	}
 
 	attemptResult, execErr := (openai.ImagesExecutor{}).Execute(
 		ctx,
-		upstream.AttemptInput{Protocol: protocolID, ResponseModel: requestedModel, Stream: false, Target: mediaTarget},
+		upstream.AttemptInput{Protocol: protocolID, ResponseModel: a.requestedModel, Stream: false, Target: mediaTarget},
 		nil,
 	)
 	if retryAgent {
-		return d.executeOpenAIAttempt(requeststate.WithAgentTaskRecovery(ctx), target, run, payload, upstreamModel)
+		return d.executeOpenAIAttempt(requeststate.WithAgentTaskRecovery(ctx), target, a)
 	}
 	if diag.RequestID == "" {
 		diag.RequestID = strings.TrimSpace(attemptResult.RequestID)
 	}
+	// Cap reported service tiers before exposing the same receipt to both consumers.
+	rawServiceTier := requeststate.FirstNonEmpty(attemptResult.ServiceTier, diag.ServiceTier)
+	diag.ServiceTier = completion.ResolveBillingServiceTier("", rawServiceTier).Billing
+	diag.observeImagesResult(attemptResult)
 	if execErr != nil {
 		if diag.FailoverErr != nil || diag.TerminalErr != nil || diag.resultFailure(execErr, response) {
 			return diag
@@ -450,7 +359,7 @@ func (d *Dependencies) executeOpenAIAttempt(
 		if errors.Is(execErr, context.Canceled) || errors.Is(execErr, context.DeadlineExceeded) {
 			diag.Retryable = true
 			diag.RawMessage = execErr.Error()
-			diag.TerminalErr = creative.ClassifyCreativeUpstreamFailure(0, "", "", execErr.Error(), payload.Prompt, true)
+			diag.TerminalErr = creative.ClassifyCreativeUpstreamFailure(0, "", "", execErr.Error(), a.prompt, true)
 			return diag
 		}
 		if imageErr, ok := errors.AsType[*openai.OpenAIImagesUpstreamError](execErr); ok {
@@ -468,7 +377,7 @@ func (d *Dependencies) executeOpenAIAttempt(
 			// Upstream already returned HTTP 200 before body decoding or GIF URL
 			// validation failed; match API gateway media semantics by stopping
 			// in-turn failover rather than re-submitting a second billable request.
-			classified := creative.ClassifyCreativeUpstreamFailure(imageErr.StatusCode, diag.ErrorCode, imageErr.ErrorType, diag.RawMessage, payload.Prompt, false)
+			classified := creative.ClassifyCreativeUpstreamFailure(imageErr.StatusCode, diag.ErrorCode, imageErr.ErrorType, diag.RawMessage, a.prompt, false)
 			diag.UserError = isUserInputErrorCode(classified.Code)
 			diag.TerminalErr = classified
 			return diag
@@ -477,11 +386,6 @@ func (d *Dependencies) executeOpenAIAttempt(
 		return diag
 	}
 
-	diag.Usage = normalizeAttemptTokenUsage(attemptResult, true)
-	rawServiceTier := requeststate.FirstNonEmpty(attemptResult.ServiceTier, diag.ServiceTier)
-	// Creative Studio never requests elevated service tiers; cap observed billing
-	// tiers to the requested standard rank so upstream relays cannot force Fast rates.
-	diag.ServiceTier = completion.ResolveBillingServiceTier("", rawServiceTier).Billing
 	return diag
 }
 
@@ -496,7 +400,7 @@ func (d *Dependencies) resolveOpenAIHTTPResponseFailure(
 	upstreamMsg string,
 	upstreamModel string,
 	prompt string,
-	diag *attemptDiagnostics,
+	diag *AttemptDiagnostics,
 ) error {
 	var decision providercore.UpstreamErrorDecision
 	err := gatewaymedia.ResolveImageResponseFailure(resp.StatusCode, upstreamMsg, gatewaymedia.ImageResponseFailurePorts{
@@ -593,7 +497,7 @@ func (d *Dependencies) handleOpenAIOAuthBodyError(
 	err error,
 	upstreamModel string,
 	prompt string,
-	diag *attemptDiagnostics,
+	diag *AttemptDiagnostics,
 ) error {
 	headers := http.Header(nil)
 	if resp != nil && resp.Header != nil {
@@ -705,54 +609,45 @@ func (d *Dependencies) handleOpenAIOAuthBodyError(
 func (d *Dependencies) executeGeminiAttempt(
 	ctx context.Context,
 	target *gatewayprovider.ExecutionProvider,
-	run creative.CreativeRun,
-	payload creative.CreativeRunPayload,
-	upstreamModel string,
-) attemptDiagnostics {
-	var diag attemptDiagnostics
-	if run.Operation == creative.CreativeOperationInpaint {
-		diag.UserError = true
-		diag.TerminalErr = creative.CreativeNonRetryableError("gemini protocol does not support masked inpaint")
-		return diag
-	}
+	a imageAttempt,
+) AttemptDiagnostics {
+	diag := AttemptDiagnostics{InputImageCount: a.references}
+	upstreamModel := a.model
 	if d == nil || d.Requests == nil || d.Transport == nil {
 		diag.TerminalErr = creative.CreativeNonRetryableError("gemini image execution dependencies are not configured")
 		return diag
 	}
-	request := BuildGeminiRequest(run, payload)
 	proxyURL := providerProxyURL(target)
 
 	var transportStatus int
 	var transportMsg string
 	response := upstream.NewImageResponse(d.ImageLimits)
 	options := gemininative.ImageOptions{
-		Response:    response,
-		Mode:        gemininative.CredentialMode(target.Record.Type),
-		Model:       upstreamModel,
-		ProjectID:   target.View().GetCredential("project_id"),
-		APIKey:      func() string { return target.View().GetCredential("api_key") },
-		BaseURL:     func() string { return target.View().GetGeminiBaseURL(geminicli.AIStudioBaseURL) },
-		ValidateURL: d.Requests.ValidateBaseURL,
-		ValidateGeminiBaseURL: func(raw string) (string, error) {
-			validated, err := d.Requests.ValidateBaseURL(raw)
-			if err != nil {
-				return "", err
-			}
-			if strings.TrimSpace(validated) == "" {
-				return "", errors.New("gemini base url is empty")
-			}
-			return validated, nil
+		Response: response,
+		Request: gemininative.RequestPlan{
+			Mode:    gemininative.CredentialMode(target.Record.Type),
+			Model:   upstreamModel,
+			APIKey:  func() string { return strings.TrimSpace(target.View().GetCredential("api_key")) },
+			BaseURL: func() string { return target.View().GetGeminiBaseURL(geminicli.AIStudioBaseURL) },
+			ValidateURL: func(raw string) (string, error) {
+				validated, err := d.Requests.ValidateBaseURL(raw)
+				if err != nil {
+					return "", err
+				}
+				if strings.TrimSpace(validated) == "" {
+					return "", errors.New("gemini base url is empty")
+				}
+				return validated, nil
+			},
+			VertexURL: func(action string, stream bool) (string, error) {
+				return vertex.BuildVertexGeminiURL(
+					gatewayprovider.ExecutionProtocolRecord(target).VertexProjectID(vertex.ServiceAccountProjectID),
+					gatewayprovider.ExecutionProtocolRecord(target).VertexLocation(upstreamModel),
+					upstreamModel, action, stream,
+				)
+			},
+			ApplyHeaders: gatewayprovider.BindExecutionHeadersWithModel(ctx, target, upstreamModel),
 		},
-		VertexURL: func() (string, error) {
-			return vertex.BuildVertexGeminiURL(
-				gatewayprovider.ExecutionProtocolRecord(target).VertexProjectID(vertex.ServiceAccountProjectID),
-				gatewayprovider.ExecutionProtocolRecord(target).VertexLocation(upstreamModel),
-				upstreamModel,
-				"generateContent",
-				false,
-			)
-		},
-		ApplyHeaders: gatewayprovider.BindExecutionHeadersWithModel(ctx, target, upstreamModel),
 		Do: func(req *http.Request) (*http.Response, error) {
 			return d.Transport.Do(req, proxyURL, target.Record.ID, target.Record.Concurrency)
 		},
@@ -768,14 +663,25 @@ func (d *Dependencies) executeGeminiAttempt(
 		Enter:        d.Enter,
 	}
 	if d.GeminiTokens != nil {
-		options.Token = func(tokenCtx context.Context) (string, error) {
-			return gatewayprovider.ExecutionToken(tokenCtx, d.GeminiTokens, target)
+		options.Request.Token = func(tokenCtx context.Context) (gemininative.TokenSnapshot, error) {
+			token, err := gatewayprovider.ExecutionToken(tokenCtx, d.GeminiTokens, target)
+			return gemininative.TokenSnapshot{AccessToken: token, ProjectID: target.View().GetCredential("project_id")}, err
 		}
 	}
 
-	exchange, err := gemininative.GenerateImagesDetailed(ctx, request, options)
+	exchange, err := gemininative.GenerateImagesDetailed(ctx, a.body, options)
 	diag.StatusCode = exchange.StatusCode
 	diag.RequestID = exchange.RequestID
+	diag.ModelVersion = exchange.ModelVersion
+	if len(exchange.Outputs) > 0 {
+		image := exchange.Outputs[0]
+		diag.acceptImage(upstream.DecodedImage{Bytes: image.Bytes, Mime: image.Mime}, upstream.ImageItem{}, 0)
+	}
+	var usage *ir.Usage
+	if exchange.Usage != nil {
+		usage = new(ir.UsageFromTokenUsage(*exchange.Usage))
+	}
+	diag.projectResult(usage)
 	if exchange.TargetURL != "" {
 		diag.UpstreamURL = logredact.SafeUpstreamURL(exchange.TargetURL)
 	}
@@ -786,13 +692,13 @@ func (d *Dependencies) executeGeminiAttempt(
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			diag.Retryable = true
 			diag.RawMessage = ctxErr.Error()
-			diag.TerminalErr = creative.ClassifyCreativeUpstreamFailure(0, "", "", ctxErr.Error(), payload.Prompt, true)
+			diag.TerminalErr = creative.ClassifyCreativeUpstreamFailure(0, "", "", ctxErr.Error(), a.prompt, true)
 			return diag
 		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			diag.Retryable = true
 			diag.RawMessage = err.Error()
-			diag.TerminalErr = creative.ClassifyCreativeUpstreamFailure(0, "", "", err.Error(), payload.Prompt, true)
+			diag.TerminalErr = creative.ClassifyCreativeUpstreamFailure(0, "", "", err.Error(), a.prompt, true)
 			return diag
 		}
 		if semErr, ok := errors.AsType[*gemininative.ImageSemanticError](err); ok {
@@ -809,7 +715,7 @@ func (d *Dependencies) executeGeminiAttempt(
 				return diag
 			}
 			diag.UserError = true
-			diag.TerminalErr = creative.ClassifyCreativeUpstreamFailure(http.StatusOK, semErr.Category, semErr.Reason, semErr.Message, payload.Prompt, false)
+			diag.TerminalErr = creative.ClassifyCreativeUpstreamFailure(http.StatusOK, semErr.Category, semErr.Reason, semErr.Message, a.prompt, false)
 			return diag
 		}
 		if localNonRetry, ok := errors.AsType[*creative.CreativeUpstreamError](err); ok {
@@ -837,7 +743,7 @@ func (d *Dependencies) executeGeminiAttempt(
 			})
 		}
 
-		classified := creative.ClassifyCreativeUpstreamFailure(status, "", "", diag.RawMessage, payload.Prompt, shouldFailoverGeminiHTTP(status))
+		classified := creative.ClassifyCreativeUpstreamFailure(status, "", "", diag.RawMessage, a.prompt, shouldFailoverGeminiHTTP(status))
 		if shouldFailoverGeminiHTTP(status) && !isUserInputErrorCode(classified.Code) {
 			diag.Retryable = true
 			retrySame := target.View().IsPoolMode() && target.View().IsPoolModeRetryableStatus(status)
@@ -851,7 +757,7 @@ func (d *Dependencies) executeGeminiAttempt(
 		}
 		if len(exchange.ErrorBody) > 0 {
 			if d.applyPassthroughRule(target.Record.Platform, status, exchange.ErrorBody, &diag) {
-				classified = creative.ClassifyCreativeUpstreamFailure(diag.StatusCode, "", "upstream_error", diag.RawMessage, payload.Prompt, false)
+				classified = creative.ClassifyCreativeUpstreamFailure(diag.StatusCode, "", "upstream_error", diag.RawMessage, a.prompt, false)
 			}
 		}
 		diag.UserError = isUserInputErrorCode(classified.Code)
@@ -859,19 +765,6 @@ func (d *Dependencies) executeGeminiAttempt(
 		return diag
 	}
 
-	diag.Outputs = exchange.Outputs
-	diag.ModelVersion = exchange.ModelVersion
-	if exchange.Usage != nil {
-		diag.Usage = creative.CreativeTokenUsage{
-			InputTokens:          max(exchange.Usage.InputTokens, 0),
-			OutputTokens:         max(exchange.Usage.OutputTokens, 0),
-			CacheReadTokens:      max(exchange.Usage.CacheReadInputTokens, 0),
-			ImageInputTokens:     max(exchange.Usage.ImageInputTokens, 0),
-			ImageOutputTokens:    max(exchange.Usage.ImageOutputTokens, 0),
-			ImageCacheReadTokens: max(exchange.Usage.ImageCacheReadTokens, 0),
-			HasUsage:             true,
-		}
-	}
 	return diag
 }
 
@@ -888,11 +781,10 @@ func shouldFailoverGeminiHTTP(status int) bool {
 func (d *Dependencies) executeGrokAttempt(
 	ctx context.Context,
 	target *gatewayprovider.ExecutionProvider,
-	run creative.CreativeRun,
-	payload creative.CreativeRunPayload,
-	upstreamModel string,
-) attemptDiagnostics {
-	var diag attemptDiagnostics
+	a imageAttempt,
+) AttemptDiagnostics {
+	diag := AttemptDiagnostics{InputImageCount: a.references}
+	upstreamModel := a.model
 	if d == nil || d.Credentials == nil || d.Transport == nil {
 		diag.TerminalErr = creative.CreativeNonRetryableError("grok image execution dependencies are not configured")
 		return diag
@@ -908,11 +800,9 @@ func (d *Dependencies) executeGrokAttempt(
 		return diag
 	}
 
-	body, endpoint, buildErr := BuildGrokRequest(run, payload, upstreamModel)
-	if buildErr != nil {
-		diag.UserError = true
-		diag.TerminalErr = buildErr
-		return diag
+	endpoint := grok.GrokMediaEndpointImagesGenerations
+	if a.operation == protocol.ProtocolImagesEdits {
+		endpoint = grok.GrokMediaEndpointImagesEdits
 	}
 	targetURL, urlErr := d.Routes.Media(target, endpoint, "")
 	if urlErr != nil {
@@ -927,7 +817,7 @@ func (d *Dependencies) executeGrokAttempt(
 	if tokenErr != nil {
 		if errors.Is(tokenErr, context.Canceled) || errors.Is(tokenErr, context.DeadlineExceeded) || ctx.Err() != nil {
 			diag.Retryable = true
-			diag.TerminalErr = preExchangeContextErr(ctx, tokenErr, payload.Prompt)
+			diag.TerminalErr = preExchangeContextErr(ctx, tokenErr, a.prompt)
 			return diag
 		}
 		diag.RawMessage = logredact.SanitizeUpstreamQueries(tokenErr.Error())
@@ -945,8 +835,8 @@ func (d *Dependencies) executeGrokAttempt(
 		endpoint,
 		targetURL,
 		token,
-		"application/json",
-		body,
+		a.contentType,
+		a.body,
 		cliHeaders,
 		gatewayprovider.BindExecutionHeadersWithModel(ctx, target, upstreamModel),
 	)
@@ -957,10 +847,6 @@ func (d *Dependencies) executeGrokAttempt(
 
 	proxyURL := providerProxyURL(target)
 	response := upstream.NewImageResponse(d.ImageLimits)
-	protocolID := protocol.ProtocolImagesGenerations
-	if endpoint == grok.GrokMediaEndpointImagesEdits {
-		protocolID = protocol.ProtocolImagesEdits
-	}
 
 	grokTarget := &grok.MediaTarget{
 		ProviderID: target.Record.ID,
@@ -986,7 +872,7 @@ func (d *Dependencies) executeGrokAttempt(
 				diag.RequestID = requeststate.FirstNonEmpty(resp.Header.Get("x-request-id"), resp.Header.Get("xai-request-id"))
 			}
 			if resp.StatusCode >= 400 {
-				return true, d.handleGrokHTTPError(ctx, target, resp, upstreamModel, payload.Prompt, &diag)
+				return true, d.handleGrokHTTPError(ctx, target, resp, upstreamModel, a.prompt, &diag)
 			}
 			if d.GrokHealth != nil {
 				d.GrokHealth.ObserveResponse(ctx, target.View(), resp.Header, resp.StatusCode, upstreamModel)
@@ -995,20 +881,21 @@ func (d *Dependencies) executeGrokAttempt(
 		},
 		ImageResponse: response,
 		ConsumeImage: func(doc *upstream.ImageDocument) error {
+			err := diag.consumeImageOutputs(ctx, doc, response, nil)
 			diag.ServedImageQuality = grok.ServedImageQuality(doc.Body)
-			outputs, err := consumeImageOutputs(ctx, doc, response, nil)
-			diag.Outputs = outputs
+			if diag.Response != nil {
+				diag.Response.Parts[0].Media.Quality = diag.ServedImageQuality
+			}
 			return err
 		},
-		TransformBody: func(data []byte) []byte { return data },
-		CopyHeaders:   func(http.Header, http.Header) {},
 	}
 
 	result, execErr := (grok.MediaExecutor{}).Execute(
 		ctx,
-		upstream.AttemptInput{Protocol: protocolID, Body: body, ResponseModel: upstreamModel, Target: grokTarget},
+		upstream.AttemptInput{Protocol: a.operation, Body: a.body, ResponseModel: upstreamModel, Target: grokTarget},
 		nil,
 	)
+	diag.observeImagesResult(result)
 	if execErr != nil {
 		if diag.FailoverErr != nil || diag.TerminalErr != nil || diag.resultFailure(execErr, response) {
 			return diag
@@ -1027,27 +914,13 @@ func (d *Dependencies) executeGrokAttempt(
 		if errors.Is(execErr, context.Canceled) || errors.Is(execErr, context.DeadlineExceeded) {
 			diag.Retryable = true
 			diag.RawMessage = execErr.Error()
-			diag.TerminalErr = creative.ClassifyCreativeUpstreamFailure(0, "", "", execErr.Error(), payload.Prompt, true)
+			diag.TerminalErr = creative.ClassifyCreativeUpstreamFailure(0, "", "", execErr.Error(), a.prompt, true)
 			return diag
 		}
-		diag.TerminalErr = creative.ClassifyCreativeUpstreamFailure(diag.StatusCode, "", "", execErr.Error(), payload.Prompt, true)
+		diag.TerminalErr = creative.ClassifyCreativeUpstreamFailure(diag.StatusCode, "", "", execErr.Error(), a.prompt, true)
 		return diag
 	}
 
-	mediaBytes := result.MediaBody
-	usage, hasUsage := wireopenai.ExtractOpenAIUsageFromJSONBytes(mediaBytes)
-	if hasUsage {
-		uncachedInput := max(usage.InputTokens-usage.CacheReadInputTokens-usage.CacheCreationInputTokens, 0)
-		diag.Usage = creative.CreativeTokenUsage{
-			InputTokens:          uncachedInput,
-			OutputTokens:         max(usage.OutputTokens, 0),
-			CacheReadTokens:      max(usage.CacheReadInputTokens, 0),
-			ImageInputTokens:     max(usage.ImageInputTokens, 0),
-			ImageOutputTokens:    max(usage.ImageOutputTokens, 0),
-			ImageCacheReadTokens: max(usage.ImageCacheReadTokens, 0),
-			HasUsage:             true,
-		}
-	}
 	return diag
 }
 
@@ -1059,7 +932,7 @@ func (d *Dependencies) handleGrokHTTPError(
 	resp *http.Response,
 	upstreamModel string,
 	prompt string,
-	diag *attemptDiagnostics,
+	diag *AttemptDiagnostics,
 ) error {
 	var body []byte
 	if resp != nil && resp.Body != nil {
@@ -1137,7 +1010,7 @@ func (d *Dependencies) handleGrokHTTPError(
 
 // applyPassthroughRule evaluates ErrorPassthroughService rules without Gin and
 // updates diag status, message, and monitoring/SLA exclusion flags on match.
-func (d *Dependencies) applyPassthroughRule(platform string, upstreamStatus int, body []byte, diag *attemptDiagnostics) bool {
+func (d *Dependencies) applyPassthroughRule(platform string, upstreamStatus int, body []byte, diag *AttemptDiagnostics) bool {
 	if d == nil || d.ErrorRules == nil || diag == nil {
 		return false
 	}
@@ -1166,29 +1039,6 @@ func (d *Dependencies) applyPassthroughRule(platform string, upstreamStatus int,
 	return true
 }
 
-// normalizeAttemptTokenUsage converts an upstream.AttemptResult into disjoint
-// uncached input/cache buckets and modality subsets for Creative Studio billing.
-func normalizeAttemptTokenUsage(result upstream.AttemptResult, subtractCacheFromInput bool) creative.CreativeTokenUsage {
-	if !result.HasUsage && !result.Usage.HasObservedTokens() && result.ImageInputTokens <= 0 && result.ImageCacheReadTokens <= 0 {
-		return creative.CreativeTokenUsage{}
-	}
-	inputTokens := result.Usage.InputTokens
-	if subtractCacheFromInput {
-		inputTokens = max(inputTokens-result.Usage.CacheReadInputTokens-result.Usage.CacheCreationInputTokens, 0)
-	}
-	imageIn := max(result.ImageInputTokens, result.Usage.ImageInputTokens)
-	imageCache := max(result.ImageCacheReadTokens, result.Usage.ImageCacheReadTokens)
-	return creative.CreativeTokenUsage{
-		InputTokens:          max(inputTokens, 0),
-		OutputTokens:         max(result.Usage.OutputTokens, 0),
-		CacheReadTokens:      max(result.Usage.CacheReadInputTokens, 0),
-		ImageInputTokens:     max(imageIn, 0),
-		ImageOutputTokens:    max(result.Usage.ImageOutputTokens, 0),
-		ImageCacheReadTokens: max(imageCache, 0),
-		HasUsage:             true,
-	}
-}
-
 // isUserInputErrorCode reports whether a classified creative error code
 // describes prompt, content-policy, copyright, or media-input issues that
 // should not penalize provider scheduling health.
@@ -1207,7 +1057,7 @@ func isUserInputErrorCode(code string) bool {
 
 // resultFailure handles deterministic failures before retry and health policy.
 // A successful upstream HTTP exchange can still be a local 502.
-func (diag *attemptDiagnostics) resultFailure(err error, response *upstream.ImageResponse) bool {
+func (diag *AttemptDiagnostics) resultFailure(err error, response *upstream.ImageResponse) bool {
 	failure, ok := errors.AsType[*upstream.ImageFailure](err)
 	if !ok {
 		return false

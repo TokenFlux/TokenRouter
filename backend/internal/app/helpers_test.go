@@ -5459,13 +5459,14 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	cfg.Gateway.OpenAI.ResponsesWS.IngressPreviousResponseRecoveryEnabled = wsDefaults.IngressPreviousResponseRecoveryEnabled
 
 	group := &routing.Group{
-		ID:                groupID,
-		Hydrated:          true,
-		Name:              "protocol-lab",
-		Status:            billing.StatusActive,
-		RateMultiplier:    1,
-		AllowedProtocols:  allowed,
-		ProtocolFallbacks: cloneProtocolFallbacksMap(opts.ProtocolFallbacks),
+		ID:                   groupID,
+		Hydrated:             true,
+		Name:                 "protocol-lab",
+		Status:               billing.StatusActive,
+		RateMultiplier:       1,
+		AllowedProtocols:     allowed,
+		AllowImageGeneration: slices.Contains(allowed, protocolcore.ProtocolImagesGenerations) || slices.Contains(allowed, protocolcore.ProtocolImagesEdits),
+		ProtocolFallbacks:    cloneProtocolFallbacksMap(opts.ProtocolFallbacks),
 	}
 
 	cache := newProtocolLabGatewayCache()
@@ -5735,9 +5736,11 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	})
 	qoderRuntime.BindAttemptActivity(activity.Enter)
 
+	imageTargets := provideCreativeTargets(cfg, source.Auxiliary, provideOpenAIImages(source.Text, activity), source.Grok, nil, geminiRuntime, nil, nil, nil, nil, nil, activity)
+	imageTargets.GrokProber = nil
 	unified := provideUnifiedTextExecutor(
 		source.Responses, messagesExec, geminiExec, antigravityExec,
-		qoderRuntime, nil, nil, nil, cfg, prices, nil,
+		qoderRuntime, nil, nil, nil, cfg, prices, nil, provideImageConversion(cfg, imageTargets, readers.Attributes),
 	)
 	lab.unified = unified
 	lab.wsExecutor = sockets

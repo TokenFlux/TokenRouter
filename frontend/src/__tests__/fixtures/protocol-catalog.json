@@ -95,14 +95,14 @@
       "name": "Images Generations",
       "endpoint": "POST /v1/images/generations",
       "upstream_only": false,
-      "platforms": ["openai", "grok"]
+      "platforms": ["openai", "grok", "gemini"]
     },
     {
       "id": "openai_images_edits",
       "name": "Images Edits",
       "endpoint": "POST /v1/images/edits",
       "upstream_only": false,
-      "platforms": ["openai", "grok"]
+      "platforms": ["openai", "grok", "gemini"]
     },
     {
       "id": "grok_videos_generations",
@@ -835,6 +835,8 @@
         "gemini_generate_content": [
           "openai_responses",
           "openai_chat_completions",
+          "openai_images_generations",
+          "openai_images_edits",
           "anthropic_messages",
           "qoder_chat"
         ],
@@ -855,8 +857,8 @@
           "qoder_chat"
         ],
         "openai_embeddings": [],
-        "openai_images_edits": ["openai_responses"],
-        "openai_images_generations": ["openai_responses"],
+        "openai_images_edits": ["openai_responses", "gemini_generate_content"],
+        "openai_images_generations": ["openai_responses", "gemini_generate_content"],
         "openai_live": [],
         "openai_responses": [
           "openai_chat_completions",

@@ -299,6 +299,9 @@ func (h *GeminiNativeHandler) GeminiV1BetaModels(c *gin.Context) {
 		}
 	}
 
+	if action == "generateContent" || action == "streamGenerateContent" {
+		c.Request = c.Request.WithContext(requeststate.WithImageIntent(c.Request.Context(), geminiImageIntent(body)))
+	}
 	// Capture Gemini thinkingLevel effort before planning so provider
 	// effort_model_mapping rules participate in route resolution and selection.
 	c.Request = c.Request.WithContext(requeststate.WithRoutingReasoningEffort(

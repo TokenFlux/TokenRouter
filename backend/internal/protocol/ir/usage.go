@@ -37,6 +37,7 @@ type Usage struct {
 	Output             int64  `json:"output"`                       // total generated tokens including reasoning
 	Reasoning          int64  `json:"reasoning,omitzero"`           // reasoning tokens included within Output
 	ImageInput         int64  `json:"image_input,omitzero"`         // prompt image tokens
+	ImageCacheRead     int64  `json:"image_cache_read,omitzero"`    // image subset of cached prompt tokens
 	ImageOutput        int64  `json:"image_output,omitzero"`        // generated image tokens
 	AudioInput         int64  `json:"audio_input,omitzero"`         // prompt audio tokens
 	AudioOutput        int64  `json:"audio_output,omitzero"`        // generated audio tokens
@@ -59,12 +60,14 @@ func UsageFromTokenUsage(src protocol.TokenUsage) Usage {
 		cacheWrite = five + hour
 	}
 	out := Usage{
-		Input:       max(int64(src.InputTokens), 0),
-		CacheRead:   max(int64(src.CacheReadInputTokens), 0),
-		CacheWrite:  cacheWrite,
-		Output:      max(int64(src.OutputTokens), 0),
-		ImageOutput: max(int64(src.ImageOutputTokens), 0),
-		Speed:       src.Speed,
+		Input:          max(int64(src.InputTokens), 0),
+		CacheRead:      max(int64(src.CacheReadInputTokens), 0),
+		CacheWrite:     cacheWrite,
+		Output:         max(int64(src.OutputTokens), 0),
+		ImageInput:     max(int64(src.ImageInputTokens), 0),
+		ImageCacheRead: max(int64(src.ImageCacheReadTokens), 0),
+		ImageOutput:    max(int64(src.ImageOutputTokens), 0),
+		Speed:          src.Speed,
 	}
 	if five > 0 || hour > 0 {
 		out.CacheWrite5m = &five
@@ -100,6 +103,8 @@ func (u *Usage) ToTokenUsage() protocol.TokenUsage {
 		OutputTokens:             clampUsageInt(u.Output),
 		CacheCreationInputTokens: clampUsageInt(u.EffectiveCacheWrite()),
 		CacheReadInputTokens:     clampUsageInt(u.CacheRead),
+		ImageInputTokens:         clampUsageInt(u.ImageInput),
+		ImageCacheReadTokens:     clampUsageInt(u.ImageCacheRead),
 		ImageOutputTokens:        clampUsageInt(u.ImageOutput),
 		Speed:                    u.Speed,
 	}
@@ -160,7 +165,7 @@ func (u *Usage) HasObservedTokens() bool {
 	}
 	return u.Input > 0 || u.CacheRead > 0 || u.EffectiveCacheWrite() > 0 ||
 		u.Output > 0 || u.Reasoning > 0 ||
-		u.ImageInput > 0 || u.ImageOutput > 0 ||
+		u.ImageInput > 0 || u.ImageCacheRead > 0 || u.ImageOutput > 0 ||
 		u.AudioInput > 0 || u.AudioOutput > 0 ||
 		u.AcceptedPrediction > 0 || u.RejectedPrediction > 0
 }

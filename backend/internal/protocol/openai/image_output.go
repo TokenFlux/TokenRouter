@@ -28,6 +28,12 @@ import (
 // bytes and URL reachability are not validated here; GIF completion checks
 // require complete containers independently from request frame limits.
 
+const (
+	// ImagesVerbatimPromptInstructions asks the image tool to retain the prompt
+	// text; actual model compliance is evaluated through the response.
+	ImagesVerbatimPromptInstructions = "When invoking the image_generation tool, use the user's image prompt verbatim. Do not rewrite, expand, summarize, embellish, translate, normalize punctuation, or add or remove visual details or constraints. Preserve the original language, wording, capitalization, quotes, and punctuation exactly."
+)
+
 // ErrGIFResultInvalid identifies generated animation bytes that cannot establish
 // a complete supported result; callers must stop delivery without resubmitting generation.
 var ErrGIFResultInvalid = errors.New("upstream returned invalid GIF output")

@@ -41,6 +41,7 @@ var (
 		provideOpenAITextHTTP,
 		provideOpenAITextAttemptRuntime,
 		provideOpenAIAttemptBindings,
+		provideImageConversion,
 		provideUnifiedTextExecutor,
 		provideOpenAITokensHTTP,
 		provideGeminiNativeHTTP,

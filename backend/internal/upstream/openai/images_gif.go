@@ -1,6 +1,7 @@
 package openai
 
 import (
+	"bytes"
 	"fmt"
 	"strconv"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"github.com/tidwall/sjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -77,16 +79,9 @@ func validateGIFImagesResponse(body []byte, options ImageResponseOptions) ([]byt
 				}
 			}
 		}
-		decoded, err := budget.Decode([]byte(encoded))
+		_, metadata, err := decodeImageGIF(budget, []byte(encoded))
 		if err != nil {
 			return nil, frames, err
-		}
-		if decoded.Mime != "image/gif" {
-			return nil, frames, upstream.InvalidImageOutput("Upstream did not return valid GIF output")
-		}
-		metadata, err := protocol.ParseGIFMetadata(decoded.Bytes)
-		if err != nil {
-			return nil, frames, upstream.InvalidImageOutput("Upstream returned an incomplete GIF")
 		}
 		animated = true
 		gifCount++
@@ -156,4 +151,56 @@ func validateGIFImagesResponse(body []byte, options ImageResponseOptions) ([]byt
 		return nil, frames, upstream.ImageOverflow("convert")
 	}
 	return body, frames, nil
+}
+
+// consumeEvents checks animation receipts before delivering completed events
+// directly to a synchronous consumer. The reader has already bounded the raw
+// aggregate and expanded URL-only entries with the protected downloader.
+func (o ImageResponseOptions) consumeEvents(doc *upstream.ImageDocument, usage *wire.ForwardUsage) error {
+	budget := o.response()
+	frames := 0
+	for i := range doc.Items {
+		item := &doc.Items[i]
+		if len(item.Encoded) == 0 {
+			return upstream.InvalidImageResponse("Upstream image event contains no image data")
+		}
+		if !o.ExpectedGIF && !item.GIF && !bytes.HasPrefix(item.Encoded, []byte("R0lGOD")) {
+			frames++
+			continue
+		}
+		image, metadata, err := decodeImageGIF(budget, item.Encoded)
+		if err != nil {
+			return err
+		}
+		doc.HasGIF = true
+		item.Size = fmt.Sprintf("%dx%d", metadata.Width, metadata.Height)
+		item.Decoded = &image
+		item.FrameCount = metadata.FrameCount
+		frames += metadata.FrameCount
+	}
+	if doc.HasGIF {
+		usage.ImageFrameCount = frames
+		for _, item := range doc.Items {
+			if item.Size != "" {
+				doc.Sizes = append(doc.Sizes, item.Size)
+			}
+		}
+	}
+	return o.Consume(doc)
+}
+
+// decodeImageGIF validates the entire animation within one output budget.
+func decodeImageGIF(budget *upstream.ImageResponse, encoded []byte) (upstream.DecodedImage, protocol.GIFMetadata, error) {
+	decoded, err := budget.Decode(encoded)
+	if err != nil {
+		return upstream.DecodedImage{}, protocol.GIFMetadata{}, err
+	}
+	if decoded.Mime != "image/gif" {
+		return upstream.DecodedImage{}, protocol.GIFMetadata{}, upstream.InvalidImageOutput("Upstream did not return valid GIF output")
+	}
+	metadata, err := protocol.ParseGIFMetadata(decoded.Bytes)
+	if err != nil {
+		return upstream.DecodedImage{}, protocol.GIFMetadata{}, upstream.InvalidImageOutput("Upstream returned an incomplete GIF")
+	}
+	return decoded, metadata, nil
 }

@@ -440,23 +440,29 @@ func EncodeResponse(resp *ir.Response, view ir.ClientView) ([]byte, []ir.Loss, e
 		delete(topUnknown, k)
 	}
 
-	partsOut := make([]jsontext.Value, 0, len(resp.Parts))
+	partsOut := make([]wireOutPart, 0, len(resp.Parts))
 
 	for idx, p := range resp.Parts {
 		pPath := fmt.Sprintf("parts[%d]", idx)
+		if p.Kind == ir.PartMedia {
+			if part, ok := encodeMediaPart(p, pPath, &losses); ok {
+				partsOut = append(partsOut, part)
+			}
+			continue
+		}
 		encodedPart, keep, err := encodeSingleResponsePart(p, pPath, &losses)
 		if err != nil {
 			return nil, nil, err
 		}
 		if keep {
-			partsOut = append(partsOut, encodedPart)
+			partsOut = append(partsOut, wireOutPart{raw: encodedPart})
 		}
 	}
 
 	finishStr := encodeFinishReason(resp.Finish, &losses)
 	cand := wireCandidateWrite{
 		Index: 0,
-		Content: &wireContent{
+		Content: &wireOutContent{
 			Role:  geminiRoleModel,
 			Parts: partsOut,
 		},
@@ -638,17 +644,6 @@ func encodeSingleResponsePart(
 			},
 			Unknown: partUnknown,
 		})
-		if err != nil {
-			return nil, false, err
-		}
-		return jsontext.Value(raw), true, nil
-
-	case ir.PartMedia:
-		outPart, ok := encodeMediaPart(p, pPath, losses)
-		if !ok {
-			return nil, false, nil
-		}
-		raw, err := marshalDeterministic(outPart.part)
 		if err != nil {
 			return nil, false, err
 		}

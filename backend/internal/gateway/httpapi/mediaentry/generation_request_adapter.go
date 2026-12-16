@@ -111,13 +111,13 @@ func (p *generationRequestAdapter) SelectGeneration(ctx context.Context, exclude
 	if p.parsed != nil {
 		ctx = gatewaymedia.WithImageGIFRequirement(ctx, strings.EqualFold(p.parsed.OutputFormat, "gif"))
 	}
-	if p.grok && (p.endpoint == upstreamgrok.GrokMediaEndpointImagesGenerations || p.endpoint == upstreamgrok.GrokMediaEndpointImagesEdits) {
-		ctx = apikey.WithForcePlatform(ctx, capability.PlatformGrok)
-		p.selection, p.decision, err = p.h.bindings.Platform.SelectImages(ctx, p.apiKey.GroupID, p.sessionHash, p.requestModel, excluded, gatewaymedia.ImageCapabilityNative)
-	} else if p.grok {
-		p.selection, p.decision, err = p.h.bindings.Common.Selection.SelectProviderWithSchedulerForCapability(ctx, p.apiKey.GroupID, "", p.sessionHash, p.routingModel, excluded, egress.OpenAIUpstreamTransportHTTPSSE, grokMediaRequiredCapability(p.endpoint), false, false, capability.PlatformGrok)
+	if !p.grok || p.endpoint == upstreamgrok.GrokMediaEndpointImagesGenerations || p.endpoint == upstreamgrok.GrokMediaEndpointImagesEdits {
+		if p.grok {
+			ctx = apikey.WithForcePlatform(ctx, capability.PlatformGrok)
+		}
+		p.selection, p.decision, err = p.h.bindings.Platform.SelectImages(ctx, p.apiKey.GroupID, p.sessionHash, p.requestModel, excluded)
 	} else {
-		p.selection, p.decision, err = p.h.bindings.Platform.SelectImages(ctx, p.apiKey.GroupID, p.sessionHash, p.requestModel, excluded, p.parsed.RequiredCapability)
+		p.selection, p.decision, err = p.h.bindings.Common.Selection.SelectProviderWithSchedulerForCapability(ctx, p.apiKey.GroupID, "", p.sessionHash, p.routingModel, excluded, egress.OpenAIUpstreamTransportHTTPSSE, grokMediaRequiredCapability(p.endpoint), false, false, capability.PlatformGrok)
 	}
 	if p.selection == nil || p.selection.Provider == nil {
 		return gatewaymedia.GenerationSelection{}, false, err
@@ -195,7 +195,9 @@ func (p *generationRequestAdapter) ForwardGeneration(ctx context.Context, _ gate
 	// JSON padding or SSE comments can commit HTTP before image content exists.
 	// Exclude both formats so those bytes do not close the provider retry window.
 	p.writerBefore = gatewayhttp.HeartbeatAdjustedWrittenSize(p.c)
-	if p.usesGrok() {
+	if provider.Record.Platform == capability.PlatformGemini && p.parsed != nil {
+		result, err = p.h.bindings.Common.Forward.Images.FromImages(ctx, p.c, provider, p.parsed, p.routingModel)
+	} else if p.usesGrok() {
 		result, err = p.h.bindings.Platform.GrokMedia(ctx, p.c, provider, p.endpoint, p.requestID, body, p.contentType)
 	} else {
 		match := p.h.bindings.Common.Forward.MatchOpenAITLSFingerprintRouterForRequest(p.c, provider)
@@ -397,7 +399,7 @@ func (p *generationRequestAdapter) CompleteGeneration(ctx context.Context, _ gat
 func (p *generationRequestAdapter) completeImages(result *forwardcore.OpenAIResult) {
 	h, c, apiKey, provider, requestModel, parsed, body, subscription, subject, groupMapping := p.h, p.c, p.apiKey, p.selection.Provider, p.requestModel, p.parsed, p.body, p.subscription, p.subject, p.groupMapping
 	if result != nil {
-		if provider.Record.Type == capability.ProviderTypeOAuth {
+		if provider.Record.Platform == capability.PlatformOpenAI && provider.Record.Type == capability.ProviderTypeOAuth {
 			h.bindings.Common.Selection.UpdateCodexUsageSnapshotFromHeaders(c.Request.Context(), provider.Record.ID, result.ResponseHeaders)
 		}
 		h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(provider, openaiattempt.OpenAIProviderScheduleModel(c, provider, requestModel, false, result), true, result.Timings.TTFTMs())
@@ -422,6 +424,9 @@ func (p *generationRequestAdapter) completeImages(result *forwardcore.OpenAIResu
 	upstreamModel := ""
 	if result != nil {
 		upstreamModel = result.UpstreamModel
+		if result.UpstreamEndpoint != "" {
+			upstreamEndpoint = result.UpstreamEndpoint
+		}
 	}
 	completionInput := gatewaycapture.CaptureOpenAI(c.Request.Context(), &gatewaycapture.OpenAICapture{
 		Result:             result,

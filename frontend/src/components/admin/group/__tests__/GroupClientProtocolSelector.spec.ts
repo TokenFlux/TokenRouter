@@ -31,6 +31,16 @@ describe('GroupClientProtocolSelector', () => {
     expect(list.classes()).not.toContain('rounded-control')
   })
 
+  // Native-only Gemini groups do not expose the cross-protocol hint.
+  it('explains image intent only when Gemini fallback is available', async () => {
+    const wrapper = mount(GroupClientProtocolSelector, {
+      props: { modelValue: ['gemini_generate_content'] },
+    })
+    expect(wrapper.text()).toContain('admin.protocols.geminiImageFallbackHint')
+    await wrapper.setProps({ fallbacks: { gemini_generate_content: [] } })
+    expect(wrapper.text()).not.toContain('admin.protocols.geminiImageFallbackHint')
+  })
+
   // Each supported protocol is supplied by the catalog fixture. Rendered endpoint text must
   // match its canonical route so administrators see the request entry point being configured.
   it('shows the canonical endpoint for each supported protocol', () => {
@@ -158,6 +168,8 @@ describe('GroupClientProtocolSelector', () => {
     expect(targetSelect.props('options')).toEqual([
       { value: 'openai_responses', label: 'OpenAI Responses' },
       { value: 'openai_chat_completions', label: 'Chat Completions' },
+      { value: 'openai_images_generations', label: 'Images Generations' },
+      { value: 'openai_images_edits', label: 'Images Edits' },
       { value: 'anthropic_messages', label: 'Anthropic Messages' },
       { value: 'qoder_chat', label: 'Qoder Chat' },
     ])

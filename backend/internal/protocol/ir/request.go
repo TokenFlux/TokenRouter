@@ -105,6 +105,7 @@ type Extra struct {
 // Request represents one normalized text or multimodal generation request
 // across Anthropic Messages, OpenAI Responses, Chat Completions, Gemini, and Qoder.
 type Request struct {
+	Image              *ImageOptions    `json:"image,omitzero"`                // optional generation and editing controls
 	Model              string           `json:"model"`                         // target or client model identifier
 	System             []Part           `json:"system,omitzero"`               // out-of-band leading instructions
 	Messages           []Message        `json:"messages"`                      // ordered conversation turns
@@ -242,12 +243,18 @@ type ToolReference struct {
 
 // Media represents an image, audio, video, or document attachment.
 type Media struct {
-	Type   MediaType `json:"type"`            // attachment media modality
-	MIME   string    `json:"mime,omitzero"`   // media MIME type when known
-	Source string    `json:"source"`          // base64, url, or file_id encoding tag
-	Data   string    `json:"data"`            // base64 payload, URL, or file ID
-	Name   string    `json:"name,omitzero"`   // optional filename or document title
-	Detail string    `json:"detail,omitzero"` // image detail hint such as low, high, or auto
+	Bytes         []byte    `json:"-"`                       // immutable upload or output, borrowed across clones
+	Stage         string    `json:"stage,omitzero"`          // empty for final or input images
+	Size          string    `json:"size,omitzero"`           // measured or reported dimensions
+	Quality       string    `json:"quality,omitzero"`        // quality reported on the receipt
+	RevisedPrompt string    `json:"revised_prompt,omitzero"` // public revised prompt
+	FrameCount    int       `json:"frame_count,omitzero"`    // validated animation frame count
+	Type          MediaType `json:"type"`                    // attachment media modality
+	MIME          string    `json:"mime,omitzero"`           // media MIME type when known
+	Source        string    `json:"source"`                  // base64, url, or file_id encoding tag
+	Data          string    `json:"data"`                    // base64 payload, URL, or file ID
+	Name          string    `json:"name,omitzero"`           // optional filename or document title
+	Detail        string    `json:"detail,omitzero"`         // image detail hint such as low, high, or auto
 }
 
 // OpaqueItem preserves a complete wire item or hosted declaration that only its
@@ -343,6 +350,7 @@ func (r *Request) Clone() *Request {
 		return nil
 	}
 	out := *r
+	out.Image = r.Image.Clone()
 	out.System = cloneParts(r.System)
 	if r.Messages != nil {
 		out.Messages = make([]Message, len(r.Messages))

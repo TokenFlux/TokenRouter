@@ -9,6 +9,7 @@
 ## 章节导航
 
 - [中间表示与不变量](#ir_model)：核对消息结构、用量分桶或流事件顺序时读取。
+- [图像生成与编辑](#image_conversion)：生图意图、IR 载荷、跨协议损失与交付边界。
 - [扩展机制与防滥用规则](#extension_mechanisms)：处理协议特有条目、未知字段或普查快照时读取。
 - [信息丢失上报](#loss_accounting)：增改编码器取舍规则或语义摘要校验时读取。
 - [上游方言能力](#dialect_capabilities)：按端点能力裁剪工具、推理预算或采样参数时读取。
@@ -21,7 +22,7 @@
 <a id="ir_model"></a>
 ## 中间表示与不变量
 
-`protocol/ir` 采用「消息加有序 `Part`」的单一规范结构，与供应商线格式解耦。单协议编解码器覆盖 `openai_chat_completions`、`anthropic_messages`、`openai_responses`、`gemini_generate_content` 及仅用于上游侧的 `qoder_chat`。
+`protocol/ir` 采用「消息加有序 `Part`」的单一规范结构，与供应商线格式解耦。单协议编解码器覆盖 `openai_chat_completions`、`anthropic_messages`、`openai_responses`、`gemini_generate_content`、Images 生成与编辑及仅用于上游侧的 `qoder_chat`。
 
 Responses 的平铺条目在解码时按角色归并成消息，Messages 的 `tool_result` 块与 Gemini `user` 轮中的 `functionResponse` 部件拆分为独立的 `tool` 角色消息。
 
@@ -50,6 +51,21 @@ Responses 的平铺条目在解码时按角色归并成消息，Messages 的 `to
 - 并行工具顺序化：上游并行工具参数交错时，流解码器经 `ir.Sequencer` 缓冲非活动槽位事件，在当前 `Part` 闭合后按槽位升序释放。
 - Responses 条目关联：优先按非空 `item_id` 关联槽位（兼容跨条目复用 `output_index` 或未声明 `output_item.added` 的前置空占位），并在 `response.completed` 终态快照中补齐未流式输出的条目。
 - 缓冲折叠：缓冲响应与「上游强制流式、客户端请求非流式」统一经 `ir.Accumulator` 将规范事件流折叠为 `ir.Response` 后编码。
+
+<a id="image_conversion"></a>
+## 图像生成与编辑
+
+| 环节 | 跨模块契约 |
+| --- | --- |
+| 输入 | Images JSON 和 multipart 在入口解析，GenerateContent 使用有序消息与媒体，创作台用已校验任务和临时素材构造同一种 `ir.Request` |
+| 选路 | 请求仅携带无正文的生图意图与硬约束参与选号。按[协议准入](../interfaces/protocol_capabilities.md#group_protocol_routes)确认单个目标协议和最终模型 |
+| 转换 | 每次尝试从原始请求或 IR 快照进行尺寸、比例与模型能力适配，保留独立的 mask、显式零值和有序参考图。二进制载荷只读借用，原生透传保留原报文 |
+| 结果 | 图片结果沿用 `ir.Response`、`PartMedia` 与 `Usage`。任务直接消费已解码文件，HTTP 客户端使用自身的 JSON 或 SSE 编码器 |
+
+- Gemini 多轮转 Images 按角色合并可见文本。当轮有图时按顺序保留全部参考图，否则继承最近一张模型成图。合并、未选历史图、尺寸近似及无法表达的可选参数按原始位置计入 `Loss`。图片输入数量只计算最终提交的参考图。
+- 跨协议参考图支持上传文件、内联 data URL 与 `inlineData`。远程 URL、厂商文件 ID、蒙版、动画、指定多张和预览均须有兼容路线。转换不主动下载用户输入。上游输出 URL 走[隔离下载](../interfaces/openai_upstream.md#images_url_backfill)。
+- 跨协议生图按最终图片交付。过滤预览、思考图和重复完成事件，保留真实 MIME、尺寸、质量及用量。Images 返回 Base64 或 data URL，Gemini 返回内联媒体。文本目标才将图片降级为 Markdown。
+- 取得成图后，传输、解码、容量或交付失败均不得重新生图。保留已观察用量和完成张数。缓存读取仅在归一化时从包含缓存的输入中扣除一次，图片缓存为缓存读取的子集。创作台资金行为见[任务生命周期](../domains/creative_studio.md#creative_task_lifecycle)。
 
 <a id="extension_mechanisms"></a>
 ## 扩展机制与防滥用规则
@@ -146,7 +162,7 @@ flowchart LR
 1. 上游 `StreamDecoder` 产出顺序化 `ir.Event`，并为解码出的令牌打上 `Dialect.ReplayScheme` 与 `Dialect.ProviderID`。
 2. 按需将上游工具别名还原为降级后的声明名，再由 `raiseTools` 按请求阶段生成的 `ToolMap` 还原客户端工具种类、命名空间与参数解包。
 3. `sealCarriers` 封装跨轮连续性与降级媒体：
-   - 非 Gemini 客户端将模型生成的 Base64 图片部件渲染为 `![image](data:<mime>;base64,<data>)` 可见文本（记 `media_unsupported`），并把普通文本附带的重放签名拆入尾随空推理块。
+   - Chat、Messages 与普通 Responses 客户端将模型生成的 Base64 图片部件渲染为 `![image](data:<mime>;base64,<data>)` 可见文本（记 `media_unsupported`），并把普通文本附带的重放签名拆入尾随空推理块。
    - 调用级令牌写入 `CallMemory`，跨协议推理令牌或无令牌明文推理封为 `trc1:` 信封；目标无 `ReplayScheme` 或面向 Chat 客户端时丢弃签名并记 `replay_token_dropped`。
 4. 客户端 `StreamEncoder` 编码目标协议 SSE 帧，从保留的原始 `ir.Request` 回显客户端模型、工具声明和 `IncludeUsage` 控制项。
 5. 直接依据结构化 `ir.Event` 与编码器状态标注每帧的 `Semantic`（有效内容或调用）和 `Terminal`（正常或异常终态），供外层读取循环控制前导帧暂存窗口与首包计时，无需二次反解析输出 JSON。
