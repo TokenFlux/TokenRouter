@@ -8,7 +8,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	upstreamcore "github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -60,7 +59,7 @@ func TestOpenAIImagesRequestModerationBody_MultipartEditIncludesUploadsInMemory(
 		require.NoError(t, err)
 	}
 	require.NoError(t, writer.Close())
-	parsed, err := media.ParseImageRequest(upstreamcore.OpenAIImagesEditsEndpoint, writer.FormDataContentType(), body.Bytes(), false)
+	parsed, err := upstreamcore.ParseImageRequest(upstreamcore.OpenAIImagesEditsEndpoint, writer.FormDataContentType(), body.Bytes())
 	require.NoError(t, err)
 
 	input := ExtractContentModerationInput(ContentModerationProtocolOpenAIImages, parsed.ModerationBody())

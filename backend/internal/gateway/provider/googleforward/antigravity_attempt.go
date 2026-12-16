@@ -6,14 +6,15 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/generatecontent"
 	protocolgemini "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/google"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -69,13 +70,13 @@ func (a *geminiExecutionAdapter) GoogleError(status int, message string) error {
 // ImageInputSize delegates image-size extraction from the supplied native
 // request bytes.
 func (a *geminiExecutionAdapter) ImageInputSize(body []byte) string {
-	return a.s.extractImageInputSize(body)
+	return generatecontent.ImageInputSize(body)
 }
 
 // ImageTier normalizes a supplied image-size hint for completion billing
 // metadata.
 func (a *geminiExecutionAdapter) ImageTier(size string) string {
-	return media.NormalizeImageSizeTier(size)
+	return pricing.NormalizeImageBillingTierOrDefault(size)
 }
 
 // ZeroCount presents a zero local token count through native HTTP output.
@@ -96,7 +97,7 @@ func (a *geminiExecutionAdapter) ModelParameters(ctx context.Context, model stri
 	if err != nil {
 		return nil, err
 	}
-	prepared, err := applyGeminiModelParameters(body, resolved)
+	prepared, err := applyGeminiModelParameters(ctx, a.provider, body, resolved)
 	if err != nil {
 		return nil, err
 	}

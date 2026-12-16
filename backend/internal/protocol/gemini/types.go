@@ -64,7 +64,7 @@ type GeminiFunctionResponse struct {
 	ID       string         `json:"id,omitempty"` // optional invocation identifier
 }
 
-// GeminiGenerationConfig holds output limits, sampling, reasoning, and optional image controls.
+// GeminiGenerationConfig holds output limits, sampling and reasoning controls.
 type GeminiGenerationConfig struct {
 	MaxOutputTokens int `json:"maxOutputTokens,omitempty"` // maximum generated tokens
 	// Temperature, TopP, and TopK retain supplied zero values through pointers.
@@ -75,18 +75,6 @@ type GeminiGenerationConfig struct {
 	TopK           *int                  `json:"topK,omitempty"`           // optional sampling candidate-count limit
 	ThinkingConfig *GeminiThinkingConfig `json:"thinkingConfig,omitempty"` // optional reasoning control
 	StopSequences  []string              `json:"stopSequences,omitempty"`  // requested stopping strings
-	ImageConfig    *GeminiImageConfig    `json:"imageConfig,omitempty"`    // optional image controls
-}
-
-// GeminiImageConfig holds size, aspect-ratio, and background labels requested
-// for generated images.
-type GeminiImageConfig struct {
-	// AspectRatio can carry labels such as 1:1, 16:9, 9:16, 4:3, or 3:4;
-	// ImageSize can carry 512, 1K, 2K, 4K, or 8K; Background can carry AUTO,
-	// TRANSPARENT, or OPAQUE on models with alpha-transparency support.
-	AspectRatio string `json:"aspectRatio,omitempty"` // requested aspect ratio
-	ImageSize   string `json:"imageSize,omitempty"`   // requested size label
-	Background  string `json:"background,omitempty"`  // requested background mode
 }
 
 // GeminiThinkingConfig retains reasoning budget presence and the level selected for encoding.

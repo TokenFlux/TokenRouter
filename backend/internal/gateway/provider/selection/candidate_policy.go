@@ -390,7 +390,7 @@ func candidateOutputEligibility(ctx context.Context, value *gatewayadapter.Execu
 			err = apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "the selected model route produces only images")
 		}
 	}
-	if err == nil && (media.ImageGIFRequired(ctx) || intent.GIF) {
+	if err == nil && intent.GIF {
 		err = gatewayadapter.RequireImageGIF(target, source, resolution.Attributes)
 	}
 	if err == nil && len(tools.Models) > 0 {

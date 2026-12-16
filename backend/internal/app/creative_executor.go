@@ -11,14 +11,13 @@ import (
 	creativeprovider "github.com/TokenFlux/TokenRouter/internal/creative/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/googleforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/imageforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
@@ -32,7 +31,7 @@ import (
 // Creative tasks validate current group policy and admit an initial provider
 // slot during Prepare so temporary capacity shortages stay queued without
 // burning retry attempts. Once running, Execute hands that initial admission to
-// imageforward.Runner, which drives gateway/media.RunImages across all eligible
+// imageforward.Dependencies, which drives gateway/media.RunImages across all eligible
 // providers in the group (including mixed-platform groups) while updating
 // provider health and recording sanitized Ops error timelines.
 
@@ -57,7 +56,7 @@ func provideCreativeExecutor(
 		}
 		headerHashKey = apikey.DeriveHeaderIdentityHashKey(cfg.Auth.JWT.Secret)
 	}
-	var runner *imageforward.Runner
+	var runner *imageforward.Dependencies
 	if targets != nil {
 		deps := *targets
 		deps.Attributes = attributes
@@ -67,7 +66,7 @@ func provideCreativeExecutor(
 		if generic != nil {
 			deps.SelectGeneric = generic
 		}
-		runner = imageforward.NewRunner(deps)
+		runner = &deps
 	}
 
 	out := &creative.Executor{
@@ -87,10 +86,8 @@ func provideCreativeExecutor(
 					return group.IsActive() && !group.ClaudeCodeOnly && group.AllowsClientProtocol(source)
 				},
 			}
-			value.ConfigureContext = func(ctx context.Context, route creative.OperationRoute, operation string) context.Context {
-				ctx = requeststate.WithGroup(apikey.WithForcePlatform(ctx, route.Platform), group)
-				ctx = requeststate.WithClientProtocol(ctx, route.Source)
-				return requeststate.WithImageIntent(ctx, creative.ImageOperationIntent(operation))
+			value.ConfigureContext = func(ctx context.Context, route creative.OperationRoute, run creative.CreativeRun, mapped string, intent protocol.ImageIntent) context.Context {
+				return imageforward.CreativeRouteContext(ctx, group, route, run, mapped, intent)
 			}
 			return value, err
 		}
@@ -110,19 +107,12 @@ func provideCreativeExecutor(
 			Waiting:    result.WaitPlan != nil,
 			Release:    initial.ReleaseFunc,
 		}
-		sel.ResolveAttributes = func(ctx context.Context, model string) (modelrules.Resolution, error) {
-			target, routeErr := gatewayprovider.ProviderForProtocolAttempt(ctx, value)
-			if routeErr != nil {
-				return modelrules.Resolution{}, routeErr
+		sel.Resolve = func(ctx context.Context, groupModel string) (modelrules.Resolution, error) {
+			target, err := runner.ResolveCreativeTarget(ctx, value, groupModel)
+			if err != nil {
+				return modelrules.Resolution{}, err
 			}
-			return gatewayprovider.ResolveModelAttributes(ctx, target, model, attributes)
-		}
-		sel.ResolveModel = func(ctx context.Context, model string) string {
-			policy := gatewayprovider.ExecutionModelPolicy(value)
-			if !policy.Supports(ctx, model) {
-				return ""
-			}
-			return policy.UpstreamModel(ctx, model)
+			return *target.Capabilities, nil
 		}
 		sel.ExecuteAttempt = func(ctx context.Context, run creative.CreativeRun, payload creative.CreativeRunPayload) (*creative.CreativeExecuteResult, error) {
 			if runner == nil {
@@ -168,21 +158,7 @@ func provideCreativeExecutor(
 	}
 
 	out.Select = func(ctx context.Context, platform string, run creative.CreativeRun) (*creative.Selection, error) {
-		id := run.GroupID
-		switch platform {
-		case capability.PlatformOpenAI, capability.PlatformGrok:
-			if targets == nil || choices == nil {
-				return nil, nil
-			}
-			ctx = media.WithImageGIFRequirement(ctx, run.FrameCount > 0 || creative.OutputFormatFromMIME(run.ResponseMIMEType) == "gif")
-			value, _, err := choices.SelectProviderWithSchedulerForImages(ctx, &id, "", run.Model, nil)
-			return project(value, err)
-		case capability.PlatformGemini:
-			if generic != nil {
-				return project(generic.SelectProviderWithLoadAwareness(ctx, &id, "", run.Model, nil))
-			}
-		}
-		return nil, nil
+		return project(runner.SelectCreative(ctx, platform, run, nil))
 	}
 	return out
 }

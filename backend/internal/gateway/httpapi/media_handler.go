@@ -87,8 +87,8 @@ type GenerationHTTPInput struct {
 	// bytes. The request adapter shares that storage across serial attempts
 	// and captures completion before request exit; callers keep it stable
 	// during execution.
-	Parsed *media.ImageRequest // parsed image request state
-	Body   []byte              // original media request bytes
+	Parsed *upstream.ImageRequest // parsed image request state
+	Body   []byte                 // original media request bytes
 	// RequestModel keeps the parsed model; RoutingModel is the entry's
 	// selection model, which Images group-maps before construction.
 	// SessionHash retains an explicit client identity or a saved-video
@@ -225,10 +225,6 @@ type MediaHTTPPorts interface {
 	// Key identity. Callers require a positive returned ID for lookup; an
 	// error or absent identity produces the same client not-found response.
 	ResolveVideoProvider(context.Context, *int64, string, int64, int64) (int64, error)
-	// RewriteGrok replaces the selected media model while retaining request
-	// content encoding. It returns forwarding bytes and their content type,
-	// so callers pass both together to the current platform attempt.
-	RewriteGrok([]byte, string, string) ([]byte, string, error)
 }
 
 // MediaHandler orders media HTTP admission before delegating provider
@@ -302,7 +298,7 @@ func (h *MediaHandler) Images(c *gin.Context) {
 		return
 	}
 	h.ports.ObserveRequest(c, "", false, false)
-	parsed, err := media.ParseImageRequest(c.Request.URL.Path, c.GetHeader("Content-Type"), body, false)
+	parsed, err := upstream.ParseImageRequest(c.Request.URL.Path, c.GetHeader("Content-Type"), body)
 	if err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, upstream.ErrImagePartTooLarge) {
@@ -318,16 +314,14 @@ func (h *MediaHandler) Images(c *gin.Context) {
 		}
 	}
 	requestModel := parsed.Model
-	intent := parsed.IR().ImageIntent()
-	intent.Mask = parsed.HasMask
-	intent.Edit = parsed.IsEdits()
-	c.Request = c.Request.WithContext(requeststate.WithImageIntent(c.Request.Context(), intent))
+	imageCtx := requeststate.WithClientProtocol(c.Request.Context(), parsed.Protocol())
+	c.Request = c.Request.WithContext(requeststate.WithImageIntent(imageCtx, parsed.ImageIntent()))
 	_, mapping := h.ports.Plan(c, requestModel, true)
 	routingModel := strings.TrimSpace(mapping.MappedModel)
 	if routingModel == "" {
 		routingModel = strings.TrimSpace(requestModel)
 	}
-	log = log.With(zap.String("model", requestModel), zap.Bool("stream", parsed.Stream), zap.Bool("multipart", parsed.Multipart), zap.String("img_quality", parsed.Quality), zap.String("img_size", parsed.Size))
+	log = log.With(zap.String("model", requestModel), zap.Bool("stream", parsed.Stream), zap.Bool("multipart", parsed.Multipart), zap.String("img_quality", parsed.Image.Quality), zap.String("img_size", parsed.Image.Size))
 	if !access.ImagesAllowed {
 		h.ports.ImagePolicyDenied(c)
 		h.ports.Error(c, 403, "permission_error", h.ports.ImagePermissionMessage())
@@ -539,7 +533,7 @@ func (h *MediaHandler) GrokMedia(c *gin.Context, endpoint, requestID string) {
 		}
 	}
 	ctx, mapping := h.ports.Plan(c, routingModel, false)
-	forwardBody, forwardType, err := media.RewriteMappedMediaBody(body, contentType, mapping.Mapped, mapping.MappedModel, h.ports.RewriteGrok)
+	forwardBody, forwardType, err := media.RewriteMappedMediaBody(body, contentType, mapping.Mapped, mapping.MappedModel)
 	if err != nil {
 		h.ports.Error(c, 400, "invalid_request_error", "Failed to rewrite request model")
 		return

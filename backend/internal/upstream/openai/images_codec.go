@@ -493,10 +493,9 @@ func IsOpenAIImagesSelfBuiltRequest(ctx context.Context) bool {
 }
 
 // BuildOpenAIImagesResponsesRequest constructs a streaming Responses request
-// from a parsed Images request and image-tool model. Nil input, a blank trimmed
+// from Images IR and the image-tool model. Nil input, a blank trimmed
 // prompt or main model, empty upload data, and edits without an input image
 // return errors.
-// Upload masks take precedence over a supplied mask URL.
 //
 // The Responses model is supplied by provider policy while the tool carries
 // toolModel, keeping text execution separate from image selection. Gateway
@@ -507,11 +506,11 @@ func IsOpenAIImagesSelfBuiltRequest(ctx context.Context) bool {
 // is sent only for eligible multi-image models, honoring optional resolved
 // media capabilities before falling back to ShouldPassOpenAIImagesN.
 func BuildOpenAIImagesResponsesRequest(
-	parsed *upstream.ImageRequest,
+	parsed *ir.Request,
 	toolModel, mainModel string,
 	media ...*modelcatalog.MediaCapabilities,
 ) ([]byte, error) {
-	if parsed == nil {
+	if parsed == nil || parsed.Image == nil {
 		return nil, fmt.Errorf("parsed images request is required")
 	}
 	var resolvedMedia *modelcatalog.MediaCapabilities
@@ -519,23 +518,20 @@ func BuildOpenAIImagesResponsesRequest(
 		resolvedMedia = media[0]
 	}
 	client := protocol.ProtocolImagesGenerations
-	if parsed.IsEdits() {
+	if parsed.Image.Operation != "generate" {
 		client = protocol.ProtocolImagesEdits
 	}
-	req := parsed.IR()
+	// The encoder borrows the immutable uploads and options across attempts.
+	req := *parsed
 	req.Model = toolModel
 	req.Stream = true
-	exchange, err := convert.NewExchangeFromIR(req, convert.Options{Route: convert.Route{
+	body, _, _, err := convert.EncodeImageRequest(&req, convert.Route{
 		Client: client, Upstream: protocol.ProtocolOpenAIResponses,
 		Dialect: ir.Dialect{Image: ir.ImageDialect{
 			OAuth: true, MainModel: mainModel,
-			PassN: ShouldPassOpenAIImagesNForMedia(toolModel, parsed.N, resolvedMedia),
+			PassN: ShouldPassOpenAIImagesNForMedia(toolModel, parsed.Image.N, resolvedMedia),
 		}},
-	}})
-	if err != nil {
-		return nil, err
-	}
-	body, _, err := exchange.UpstreamPayload()
+	})
 	return body, err
 }
 

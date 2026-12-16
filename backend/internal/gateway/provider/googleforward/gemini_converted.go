@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
@@ -23,6 +23,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
@@ -341,8 +342,8 @@ func (s *Gemini) ForwardConverted(
 
 	requestID = result.RequestID
 	usage := &result.Usage
-	imageInputSize := s.extractImageInputSize(geminiReq)
-	imageSize := media.NormalizeImageSizeTier(imageInputSize)
+	imageInputSize := generatecontent.ImageInputSize(geminiReq)
+	imageSize := pricing.NormalizeImageBillingTierOrDefault(imageInputSize)
 	imageCount := max(c.imageCount(originalModel, mappedModel), result.ObservedImages)
 
 	return &forward.MessagesResult{

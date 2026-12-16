@@ -8,7 +8,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/modelidentity"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
@@ -325,10 +324,10 @@ func completionUserSummary(u *identity.User) *billing.UserSummary {
 // the supplied image count and parsed request sizes. parsed must be nonnil;
 // response headers are cloned, while upstream headers and image-size
 // collections remain borrowed.
-func ImagesForwardResult(result upstream.AttemptResult, parsed *media.ImageRequest, imageCount int) *forwardcore.OpenAIResult {
+func ImagesForwardResult(result upstream.AttemptResult, parsed *upstream.ImageRequest, imageCount int) *forwardcore.OpenAIResult {
 	// A requested animation requires validated returned frames before image units
 	// are billable. Token evidence remains available after a malformed GIF result.
-	if parsed.OutputFormat == "gif" && result.ImageFrameCount == 0 {
+	if parsed.Image.OutputFormat == "gif" && result.ImageFrameCount == 0 {
 		imageCount = 0
 	}
 	return &forwardcore.OpenAIResult{
@@ -354,8 +353,8 @@ func ImagesForwardResult(result upstream.AttemptResult, parsed *media.ImageReque
 		Timings:          result.Timings,
 		ImageCount:       imageCount,
 		ImageFrameCount:  result.ImageFrameCount,
-		ImageSize:        parsed.SizeTier,
-		ImageInputSize:   parsed.Size,
+		ImageSize:        pricing.NormalizeImageBillingTierOrDefault(parsed.Image.Size),
+		ImageInputSize:   parsed.Image.Size,
 		ImageOutputSizes: result.ImageOutputSizes,
 	}
 }

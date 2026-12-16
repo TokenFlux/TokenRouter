@@ -316,5 +316,5 @@ func TestResolveCompositeGrokVideoAPIKeyRestoresBoundGroup(t *testing.T) {
 // applied flag and destination. Absent or unusable mapping keeps body and
 // Content-Type; selected mappings use the Grok codec for the representation.
 func applyGrokMediaGroupMapping(body []byte, contentType string, mapping routing.GroupMappingResult) ([]byte, string, error) {
-	return gatewaymedia.RewriteMappedMediaBody(body, contentType, mapping.Mapped, mapping.MappedModel, gatewayprovider.GrokMediaCodec().RewriteGrokMediaRequestModel)
+	return gatewaymedia.RewriteMappedMediaBody(body, contentType, mapping.Mapped, mapping.MappedModel)
 }

@@ -20,6 +20,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/images"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -98,6 +101,7 @@ func (s *GrokExecutor) ForwardGrokMedia(
 	provider *gatewayprovider.ExecutionProvider,
 	endpoint grok.GrokMediaEndpoint,
 	requestID string,
+	parsed *upstream.ImageRequest,
 	body []byte,
 	contentType string,
 ) (*forwardcore.OpenAIResult, error) {
@@ -109,6 +113,24 @@ func (s *GrokExecutor) ForwardGrokMedia(
 		return nil, fmt.Errorf("provider platform %s is not supported for grok media", provider.Record.Platform)
 	}
 
+	var route routing.CandidatePlan
+	if endpoint == grok.GrokMediaEndpointImagesGenerations || endpoint == grok.GrokMediaEndpointImagesEdits {
+		if parsed == nil {
+			return nil, errors.New("missing parsed image request")
+		}
+		selected, err := gatewayprovider.ProviderForProtocolAttempt(ctx, provider)
+		if err != nil {
+			return nil, err
+		}
+		provider = selected
+		route, err = gatewayprovider.ResolveImageCapabilities(ctx, provider, s.Attributes)
+		if err != nil {
+			return nil, err
+		}
+		if route.UpstreamProtocol != parsed.Protocol() {
+			return nil, errors.New("unexpected xAI image route")
+		}
+	}
 	token, _, err := s.Credentials.Resolve(ctx, RequestCredentialBudget(c), CredentialObserver{Context: c}, provider)
 	if err != nil {
 		return nil, err
@@ -121,47 +143,70 @@ func (s *GrokExecutor) ForwardGrokMedia(
 		return nil, err
 	}
 
-	// Endpoint preparation can change body representation before model lookup;
-	// retain the paired Content-Type so subsequent normalization reads the same request.
-	body, contentType, err = prepareGrokMediaForwardBody(endpoint, body, contentType)
-	if err != nil {
-		return nil, err
+	// The public multipart reader owns all uploaded bytes. Only native
+	// JSON needs xAI's legacy field normalization and video metadata parser.
+	codec := gatewayprovider.GrokMediaCodec()
+	binaryEdit := parsed != nil && parsed.Multipart && parsed.IsEdits()
+	var requestInfo grok.GrokMediaRequestInfo
+	var references int
+	if binaryEdit {
+		requestInfo.Model = parsed.Model
+		requestInfo.Size = parsed.Image.Size
+		requestInfo.Quality = parsed.Image.Quality
+		requestInfo.SizeTier = codec.Options.NormalizeImageBillingTierOrDefault(parsed.Image.Size)
+		requestInfo.ImageResolution = codec.GrokImagineImageResolutionFromSize(parsed.Image.Size)
+		references = parsed.ImageIntent().References
+	} else {
+		body, contentType, err = codec.NormalizeGrokMediaForwardBody(endpoint, body, contentType)
+		if err != nil {
+			return nil, err
+		}
+		requestInfo = codec.ParseGrokMediaRequest(contentType, body)
+		references = len(requestInfo.InputImageURLs) + len(requestInfo.Uploads)
 	}
-	body, contentType, err = normalizeGrokMediaForwardBody(endpoint, body, contentType)
-	if err != nil {
-		return nil, err
-	}
-	requestInfo := gatewayprovider.GrokMediaCodec().ParseGrokMediaRequest(contentType, body)
 	billingModel := requestInfo.Model
 	upstreamModel := billingModel
 	if endpoint.RequiresRequestBody() {
-		if mappedModel := strings.TrimSpace(gatewayprovider.ExecutionModelPolicy(provider).Mapped(requestInfo.Model)); mappedModel != "" {
-			billingModel = mappedModel
+		if route.Image {
+			billingModel = route.Models.ProviderMappedModel
+			upstreamModel = billingModel
+		} else {
+			policy := gatewayprovider.ExecutionModelPolicy(provider)
+			if mapped := strings.TrimSpace(policy.Mapped(requestInfo.Model)); mapped != "" {
+				billingModel = mapped
+			}
+			upstreamModel = policy.NormalizeOpenAI(billingModel)
+			resolved, err := gatewayprovider.ResolveModelAttributes(ctx, provider, upstreamModel, s.Attributes)
+			if err != nil {
+				return nil, err
+			}
+			provider.Capabilities = &resolved
 		}
-		upstreamModel = gatewayprovider.ExecutionModelPolicy(provider).NormalizeOpenAI(billingModel)
-		// Rewrite only the model field after provider mapping; requestInfo retains
-		// the original dimensions and model needed to describe the returned media result.
-		if upstreamModel != requestInfo.Model {
-			body, contentType, err = gatewayprovider.GrokMediaCodec().RewriteGrokMediaRequestModel(body, contentType, upstreamModel)
+		if binaryEdit {
+			req := *parsed.Request
+			req.Model = upstreamModel
+			req.Image = parsed.Image.Clone()
+			req.Image.Size = requestInfo.ImageResolution
+			if req.Image.AspectRatio == "" {
+				req.Image.AspectRatio = codec.GrokImagineAspectRatioFromSize(requestInfo.Size)
+			}
+			body, contentType, _, err = convert.EncodeImageRequest(&req, convert.Route{Client: route.ClientProtocol, Upstream: route.UpstreamProtocol, Dialect: ir.Dialect{Image: ir.ImageDialect{Grok: true}}})
+			if err != nil {
+				return nil, err
+			}
+		} else if upstreamModel != requestInfo.Model {
+			body, contentType, err = upstream.RewriteImageModel(body, contentType, upstreamModel)
 			if err != nil {
 				return nil, fmt.Errorf("rewrite grok media provider mapped model: %w", err)
 			}
 		}
-		resolved, err := gatewayprovider.ResolveModelAttributes(ctx, provider, upstreamModel, s.Attributes)
+		modeltrace.RegisterStage(ctx, upstreamModel)
+	}
+	if !binaryEdit {
+		body, contentType, err = codec.SanitizeGrokMediaForwardBody(endpoint, body, contentType)
 		if err != nil {
 			return nil, err
 		}
-		if endpoint == grok.GrokMediaEndpointImagesGenerations || endpoint == grok.GrokMediaEndpointImagesEdits {
-			if err := routing.RequireImageOutput(resolved.Attributes); err != nil {
-				return nil, err
-			}
-		}
-		provider.Capabilities = &resolved
-		modeltrace.RegisterStage(ctx, upstreamModel)
-	}
-	body, contentType, err = sanitizeGrokMediaForwardBody(endpoint, body, contentType)
-	if err != nil {
-		return nil, err
 	}
 
 	// Retain request values and server-abort state while detaching client deadlines,
@@ -213,7 +258,7 @@ func (s *GrokExecutor) ForwardGrokMedia(
 		ReadBody: func(reader io.Reader) ([]byte, error) {
 			return ReadUpstreamResponseBody(reader, s.Output.Options.ReadLimit, c, OpenAIResponseTooLarge)
 		},
-		CountImages: openai.CountOpenAIResponseImageOutputsFromJSONBytes,
+
 		TransformBody: func(data []byte) []byte {
 			if endpoint == grok.GrokMediaEndpointVideoStatus {
 				return rewriteGrokMediaVideoContentURLs(data, requestID, GrokMediaContentProxyURL(c, requestID))
@@ -224,7 +269,27 @@ func (s *GrokExecutor) ForwardGrokMedia(
 			WriteOpenAIPassthroughResponseHeaders(dst, src, s.Output.Headers)
 		},
 	}
-	if endpoint == grok.GrokMediaEndpointImagesGenerations || endpoint == grok.GrokMediaEndpointImagesEdits {
+	var meta grokMediaUsageMetadata
+	if route.Image {
+		target.ConsumeImage = func(doc *images.Document) error {
+			meta.ImageCount = len(doc.Items)
+			meta.Usage = doc.Usage
+			meta.ImageOperation = "generate"
+			if endpoint == grok.GrokMediaEndpointImagesEdits {
+				meta.ImageOperation = "edit"
+			}
+			meta.ServedImageQuality = grok.ServedImageQuality(doc.Body)
+			meta.ImageSize = strings.ToUpper(requestInfo.ImageResolution)
+			if meta.ImageSize == "" {
+				meta.ImageSize = "1K"
+				if requestInfo.Size != "" {
+					meta.ImageSize = requestInfo.SizeTier
+				}
+			}
+			meta.ImageInputSize = requestInfo.Size
+			meta.ImageOutputSizes = doc.Sizes
+			return nil
+		}
 		target.ImageResponse = upstream.NewImageResponse(s.Output.Options.ImageLimits)
 	}
 	var sink upstream.OutputSink
@@ -258,9 +323,10 @@ func (s *GrokExecutor) ForwardGrokMedia(
 		}
 		return nil, err
 	}
-	respBody := result.MediaBody
-
-	usage := grokMediaUsageFromResponse(endpoint, requestInfo, respBody)
+	if target.ImageResponse == nil {
+		meta = grokVideoUsageFromResponse(endpoint, requestInfo, result.MediaBody)
+	}
+	usage := meta
 	resultModel := requestInfo.Model
 	resultBillingModel := billingModel
 	if endpoint == grok.GrokMediaEndpointVideoStatus {
@@ -294,7 +360,7 @@ func (s *GrokExecutor) ForwardGrokMedia(
 
 		ImageCount:     usage.ImageCount,
 		ImageOperation: usage.ImageOperation, ImageQuality: requestInfo.Quality,
-		ServedImageQuality: usage.ServedImageQuality, ImageInputCount: len(requestInfo.InputImageURLs) + len(requestInfo.Uploads),
+		ServedImageQuality: usage.ServedImageQuality, ImageInputCount: references,
 		ImageFrameCount: usage.ImageFrameCount,
 
 		ImageSize: usage.ImageSize,
@@ -439,33 +505,8 @@ func isGrokCLIProxyTarget(rawURL string) bool {
 	return gatewayprovider.GrokMediaCodec().IsGrokCLIProxyTarget(rawURL)
 }
 
-// prepareGrokMediaForwardBody prepares image-edit references and can convert
-// multipart input to JSON. Other endpoints and unrecognized body
-// representations pass through with their Content-Type; any codec error is
-// returned before forwarding.
-func prepareGrokMediaForwardBody(endpoint grok.GrokMediaEndpoint, body []byte, contentType string) ([]byte, string, error) {
-	return gatewayprovider.GrokMediaCodec().PrepareGrokMediaForwardBody(endpoint, body, contentType)
-}
-
-// normalizeGrokMediaForwardBody canonicalizes legacy image_url references into
-// url for supported valid JSON image-edit and video-generation bodies. Model
-// IDs remain supplied; invalid JSON or body-free endpoints pass through with
-// their Content-Type.
-func normalizeGrokMediaForwardBody(endpoint grok.GrokMediaEndpoint, body []byte, contentType string) ([]byte, string, error) {
-	return gatewayprovider.GrokMediaCodec().NormalizeGrokMediaForwardBody(endpoint, body, contentType)
-}
-
-// sanitizeGrokMediaForwardBody applies image geometry cleanup after provider
-// model resolution. Invalid JSON and body-free or other endpoints pass
-// through, while geometry errors return to the caller with transport still
-// unstarted.
-func sanitizeGrokMediaForwardBody(endpoint grok.GrokMediaEndpoint, body []byte, contentType string) ([]byte, string, error) {
-	return gatewayprovider.GrokMediaCodec().SanitizeGrokMediaForwardBody(endpoint, body, contentType)
-}
-
-// grokMediaUsageFromResponse combines token observations with endpoint-specific
-// media billing metadata. Image endpoints count outputs and retain
-// requested dimensions. Video creation retains task identity, resolution and
+// grokVideoUsageFromResponse combines token observations with endpoint-specific
+// video billing metadata. Video creation retains task identity, resolution and
 // duration with no completed-video count.
 //
 // Status endpoints separately preserve terminal-state observations and invoke
@@ -474,28 +515,12 @@ func sanitizeGrokMediaForwardBody(endpoint grok.GrokMediaEndpoint, body []byte, 
 // bookkeeping with zero video units. Missing token usage remains its zero
 // observation while media-specific evidence supplies the applicable pricing
 // dimensions.
-func grokMediaUsageFromResponse(endpoint grok.GrokMediaEndpoint, requestInfo grok.GrokMediaRequestInfo, responseBody []byte) grokMediaUsageMetadata {
+func grokVideoUsageFromResponse(endpoint grok.GrokMediaEndpoint, requestInfo grok.GrokMediaRequestInfo, responseBody []byte) grokMediaUsageMetadata {
 	// Missing token usage leaves zero counters; the availability flag is discarded
 	// because image and video completion can still use their independently observed units.
 	usage, _ := openai.ExtractOpenAIUsageFromJSONBytes(responseBody)
 	meta := grokMediaUsageMetadata{Usage: usage}
 	switch endpoint {
-	case grok.GrokMediaEndpointImagesGenerations, grok.GrokMediaEndpointImagesEdits:
-		meta.ImageCount = openai.CountOpenAIResponseImageOutputsFromJSONBytes(responseBody)
-		meta.ImageOperation = "generate"
-		if endpoint == grok.GrokMediaEndpointImagesEdits {
-			meta.ImageOperation = "edit"
-		}
-		meta.ServedImageQuality = grok.ServedImageQuality(responseBody)
-		meta.ImageSize = strings.ToUpper(requestInfo.ImageResolution)
-		if meta.ImageSize == "" {
-			meta.ImageSize = "1K"
-			if requestInfo.Size != "" {
-				meta.ImageSize = requestInfo.SizeTier
-			}
-		}
-		meta.ImageInputSize = requestInfo.Size
-		meta.ImageOutputSizes = openai.CollectOpenAIResponseImageOutputSizesFromJSONBytes(responseBody)
 	case grok.GrokMediaEndpointVideosGenerations, grok.GrokMediaEndpointVideosEdits, grok.GrokMediaEndpointVideosExtensions:
 		// Creation accepts asynchronous work. Retain task identity and pricing
 		// parameters while leaving the video count zero until status confirms completion.

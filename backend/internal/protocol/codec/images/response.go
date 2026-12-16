@@ -1,7 +1,6 @@
 package images
 
 import (
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -26,25 +25,23 @@ type imageFile struct {
 
 // imageResponse is the buffered client document.
 type imageResponse struct {
-	Created int64          `json:"created"`
-	Data    []imageFile    `json:"data"`
-	Usage   *imageUsage    `json:"usage,omitzero"`
-	Error   jsontext.Value `json:"error,omitzero"`
+	Created int64       `json:"created"`
+	Data    []imageFile `json:"data"`
+	Usage   *imageUsage `json:"usage,omitzero"`
 }
 
 // imageUsage keeps inclusive totals separate from their modality breakdown.
 type imageUsage struct {
-	Input   int64         `json:"input_tokens"`
-	Output  int64         `json:"output_tokens"`
-	Total   int64         `json:"total_tokens"`
-	Inputs  tokenDetails  `json:"input_tokens_details"`
-	Outputs *tokenDetails `json:"output_tokens_details,omitzero"`
+	Input   int64        `json:"input_tokens"`
+	Output  int64        `json:"output_tokens"`
+	Total   int64        `json:"total_tokens"`
+	Inputs  tokenDetails `json:"input_tokens_details"`
+	Outputs tokenDetails `json:"output_tokens_details"`
 }
 
-// tokenDetails contains subsets of one inclusive token count. A missing image
-// detail on a sparse input update leaves the preceding observation intact.
+// tokenDetails exposes the image and text subsets of one inclusive total.
 type tokenDetails struct {
-	Image         *int64        `json:"image_tokens,omitzero"`
+	Image         int64         `json:"image_tokens"`
 	Text          int64         `json:"text_tokens"`
 	Cached        int64         `json:"cached_tokens,omitzero"`
 	CacheWrite    int64         `json:"cache_write_tokens,omitzero"`
@@ -65,105 +62,15 @@ func usageForOutput(u *ir.Usage) *imageUsage {
 	raw := &imageUsage{
 		Input: input, Output: u.Output, Total: u.TotalTokens(),
 		Inputs: tokenDetails{
-			Image: new(u.ImageInput), Text: max(input-u.ImageInput, 0),
+			Image: u.ImageInput, Text: max(input-u.ImageInput, 0),
 			Cached: u.CacheRead, CacheWrite: u.EffectiveCacheWrite(),
 		},
-		Outputs: &tokenDetails{Image: new(u.ImageOutput), Text: max(u.Output-u.ImageOutput, 0)},
+		Outputs: tokenDetails{Image: u.ImageOutput, Text: max(u.Output-u.ImageOutput, 0)},
 	}
 	if u.ImageCacheRead > 0 {
 		raw.Inputs.CachedDetails = &cachedTokens{Image: u.ImageCacheRead}
 	}
 	return raw
-}
-
-// usage merges a cumulative snapshot before subtracting cache buckets. Missing
-// usage stays nil, while an explicitly reported zero snapshot is observable.
-func (u *imageUsage) usage(prev *ir.Usage) (*ir.Usage, error) {
-	if u == nil {
-		return nil, nil
-	}
-	if u.Input < 0 || u.Output < 0 || u.Inputs.Cached < 0 || u.Inputs.CacheWrite < 0 {
-		return nil, errors.New("negative image usage")
-	}
-	var result ir.Usage
-	input := u.Input
-	if prev != nil {
-		result = *prev
-		if input == 0 {
-			input = prev.InclusiveInputTokens()
-		}
-	}
-	if u.Inputs.Cached > 0 {
-		result.CacheRead = u.Inputs.Cached
-	}
-	if u.Inputs.CacheWrite > 0 {
-		result.CacheWrite = u.Inputs.CacheWrite
-	}
-	result.Input = max(input-result.CacheRead-result.CacheWrite, 0)
-	if u.Inputs.Image != nil {
-		result.ImageInput = *u.Inputs.Image
-	}
-	if u.Inputs.CachedDetails != nil {
-		result.ImageCacheRead = u.Inputs.CachedDetails.Image
-	}
-	result.ImageCacheRead = min(result.ImageCacheRead, result.CacheRead)
-	// A native Images receipt without output details attributes all reported
-	// output to image generation. A details object, including zero, overrides it.
-	if u.Output > 0 {
-		result.Output = u.Output
-		result.ImageOutput = u.Output
-	}
-	if u.Outputs != nil {
-		result.ImageOutput = 0
-		if u.Outputs.Image != nil {
-			result.ImageOutput = *u.Outputs.Image
-		}
-	}
-	if result.ImageInput < 0 || result.ImageCacheRead < 0 || result.ImageOutput < 0 {
-		return nil, errors.New("negative image modality usage")
-	}
-	return &result, nil
-}
-
-// part preserves remote URLs for the transport's isolated downloader.
-func (f imageFile) part() (ir.Part, error) {
-	format := strings.ToLower(f.Format)
-	if format == "" {
-		format = "png"
-	}
-	m := ir.ImageReference(f.URL)
-	if f.B64.Encoded != "" {
-		m = &ir.Media{Type: ir.MediaImage, Source: ir.MediaSourceBase64, MIME: "image/" + format, Data: f.B64.Encoded}
-	}
-	if m.Data == "" {
-		return ir.Part{}, errors.New("empty image result")
-	}
-	m.RevisedPrompt, m.Size, m.Quality = f.Revised, f.Size, f.Quality
-	return ir.Part{Kind: ir.PartMedia, Media: m}, nil
-}
-
-// DecodeResponse parses a complete Images JSON reply.
-func (Codec) DecodeResponse(body []byte) (*ir.Response, error) {
-	var raw imageResponse
-	if err := json.Unmarshal(body, &raw); err != nil {
-		return nil, err
-	}
-	if len(raw.Data) == 0 || len(raw.Error) != 0 && string(raw.Error) != "null" {
-		return nil, errors.New("images response has no usable result")
-	}
-	usage, err := raw.Usage.usage(nil)
-	if err != nil {
-		return nil, err
-	}
-	r := &ir.Response{CreatedAt: raw.Created, Usage: usage, Finish: ir.Finish{Reason: ir.FinishStop}}
-	for _, f := range raw.Data {
-		p, err := f.part()
-		if err != nil {
-			return nil, err
-		}
-		r.Parts = append(r.Parts, p)
-	}
-	return r, ir.ValidateResponse(r)
 }
 
 // projectImages exposes final images only. Do not emit reasoning or previews.

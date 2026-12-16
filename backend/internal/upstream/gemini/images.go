@@ -11,6 +11,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/gemini/codeassist"
 )
@@ -110,7 +111,7 @@ func ParseImageOutputs(body []byte, httpError func(int, string) error) ([]upstre
 // parseImageOutputs visits non-thought images from the end. A later malformed
 // part must not displace an earlier usable result or retain every decoded file.
 func parseImageOutputs(body []byte, httpError func(int, string) error, response *upstream.ImageResponse) ([]upstream.ImageOutput, error) {
-	root, err := upstream.ImageJSONFields(body, "candidates", "error")
+	root, err := wirejson.Fields(body, "candidates", "error")
 	if err != nil {
 		return nil, upstream.InvalidImageResponse("gemini upstream returned malformed or truncated JSON")
 	}
@@ -126,21 +127,21 @@ func parseImageOutputs(body []byte, httpError func(int, string) error, response 
 		}
 		return nil, httpError(status, msg)
 	}
-	candidates, _ := upstream.ImageJSONArray(root["candidates"])
+	candidates, _ := wirejson.Array(root["candidates"])
 	var parts [][]byte
 	if len(candidates) > 0 {
-		candidate, _ := upstream.ImageJSONFields(candidates[0], "content")
-		content, _ := upstream.ImageJSONFields(candidate["content"], "parts")
-		parts, _ = upstream.ImageJSONArray(content["parts"])
+		candidate, _ := wirejson.Fields(candidates[0], "content")
+		content, _ := wirejson.Fields(candidate["content"], "parts")
+		parts, _ = wirejson.Array(content["parts"])
 	}
 	var textParts []string
 	var invalid error
 	for _, rawPart := range slices.Backward(parts) {
-		part, _ := upstream.ImageJSONFields(rawPart, "thought", "text", "inlineData", "inline_data")
+		part, _ := wirejson.Fields(rawPart, "thought", "text", "inlineData", "inline_data")
 		if gjson.ParseBytes(part["thought"]).Bool() {
 			continue
 		}
-		if txt := upstream.ImageJSONString(part["text"]); len(txt) > 0 {
+		if txt := wirejson.StringBytes(part["text"]); len(txt) > 0 {
 			textParts = append(textParts, string(txt))
 		}
 		raw := part["inlineData"]
@@ -150,8 +151,8 @@ func parseImageOutputs(body []byte, httpError func(int, string) error, response 
 		if raw == nil {
 			continue
 		}
-		inline, _ := upstream.ImageJSONFields(raw, "data")
-		encoded := upstream.ImageJSONString(inline["data"])
+		inline, _ := wirejson.Fields(raw, "data")
+		encoded := wirejson.StringBytes(inline["data"])
 		decoded, err := response.DecodeOutput(encoded)
 		if err != nil {
 			if failure, ok := errors.AsType[*upstream.ImageFailure](err); ok && failure.Code == upstream.ImageOutputTooLarge {
@@ -356,9 +357,9 @@ func GenerateImagesDetailed(ctx context.Context, body []byte, options ImageOptio
 	// internal envelope; REST and service-account responses already carry the
 	// selected generation payload.
 	if wrapped {
-		envelope, parseErr := upstream.ImageJSONFields(respBody, "response")
+		envelope, parseErr := wirejson.Fields(respBody, "response")
 		if parseErr != nil {
-			return result, parseErr
+			return result, upstream.InvalidImageResponse("gemini upstream returned malformed or truncated JSON")
 		}
 		if nested := envelope["response"]; len(nested) > 0 && nested[0] == '{' {
 			respBody = nested

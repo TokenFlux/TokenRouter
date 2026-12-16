@@ -57,9 +57,9 @@ type PlatformPorts struct {
 	// Images capability provider selection
 	SelectImages func(context.Context, *int64, string, string, map[int64]struct{}) (*gatewayadapter.SelectionResult, scheduler.PlatformDecision, error)
 	// selected-provider image request execution
-	Images func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, []byte, *media.ImageRequest, string, ...egress.TLSFingerprintRouterMatchResult) (*forward.OpenAIResult, error)
+	Images func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, []byte, *upstream.ImageRequest, ...egress.TLSFingerprintRouterMatchResult) (*forward.OpenAIResult, error)
 	// selected-provider Grok media execution
-	GrokMedia func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, grok.GrokMediaEndpoint, string, []byte, string) (*forward.OpenAIResult, error)
+	GrokMedia func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, grok.GrokMediaEndpoint, string, *upstream.ImageRequest, []byte, string) (*forward.OpenAIResult, error)
 	// selected-provider Embeddings request execution
 	Embeddings func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, []byte, string) (*forward.OpenAIResult, error)
 	// selected-provider AlphaSearch request execution

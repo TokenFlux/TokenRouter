@@ -15,12 +15,14 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
+	upstreamcore "github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 )
 
@@ -452,5 +454,12 @@ func mediaErrorResponseFixture(executor *gatewayhttp.GrokExecutor, ctx context.C
 	}
 	target.Record.Credentials["api_key"] = "fixture-token"
 	resp.Header.Set("x-request-id", requestID)
-	return local.ForwardGrokMedia(ctx, c, target, grok.GrokMediaEndpointImagesGenerations, "", []byte(`{"model":"`+model+`","prompt":"fixture"}`), "application/json")
+	body := []byte(`{"model":"` + model + `","prompt":"fixture"}`)
+	parsed, err := upstreamcore.ParseImageRequest(upstreamcore.OpenAIImagesGenerationsEndpoint, "application/json", body)
+	if err != nil {
+		return nil, err
+	}
+	ctx = requeststate.WithClientProtocol(ctx, parsed.Protocol())
+	ctx = requeststate.WithRoutePlan(ctx, routing.Plan(routing.PlanInput{RequestedModel: parsed.Model, ClientProtocol: parsed.Protocol(), ImageIntent: parsed.ImageIntent()}))
+	return local.ForwardGrokMedia(ctx, c, target, grok.GrokMediaEndpointImagesGenerations, "", parsed, body, "application/json")
 }

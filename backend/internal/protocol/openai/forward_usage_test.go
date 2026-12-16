@@ -28,17 +28,20 @@ func TestCopyOpenAIUsageFromResponsesUsageTrustsCanonicalCacheCreationValue(t *t
 	require.Zero(t, got.CacheCreationInputTokens)
 }
 
-// TestExtractNativeImageUsage uses the Image API's optional output-details shape.
+// TestImageOutputTokenDetails uses the Image API's optional output-details shape.
 // Missing details price all reported output as image tokens, while explicit zero
 // remains zero and ordinary Responses extraction never performs that inference.
-func TestExtractNativeImageUsage(t *testing.T) {
+func TestImageOutputTokenDetails(t *testing.T) {
 	body := []byte(`{"usage":{"input_tokens":5,"output_tokens":100}}`)
-	usage, ok := ExtractNativeImageUsage(body)
+	var usage ForwardUsage
+	ok, err := MergeImageResponseUsage(&usage, body)
+	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, 100, usage.ImageOutputTokens)
 	ordinary, _ := ExtractOpenAIUsageFromJSONBytes(body)
 	require.Zero(t, ordinary.ImageOutputTokens)
-	usage, ok = ExtractNativeImageUsage([]byte(`{"usage":{"output_tokens":100,"output_tokens_details":{"image_tokens":0,"text_tokens":100}}}`))
+	ok, err = MergeImageResponseUsage(&usage, []byte(`{"usage":{"output_tokens":100,"output_tokens_details":{"image_tokens":0,"text_tokens":100}}}`))
+	require.NoError(t, err)
 	require.True(t, ok)
 	require.Zero(t, usage.ImageOutputTokens)
 }
@@ -47,11 +50,17 @@ func TestExtractNativeImageUsage(t *testing.T) {
 // and keeps image and cache details when a sparse tail adds output tokens.
 func TestMergeImageResponseUsage(t *testing.T) {
 	var usage ForwardUsage
-	require.False(t, MergeImageResponseUsage(&usage, []byte(`{"type":"image_generation.completed"}`)))
-	require.True(t, MergeImageResponseUsage(&usage, []byte(`{"usage":{"input_tokens":0,"output_tokens":0}}`)))
+	observe := func(raw []byte) bool {
+		t.Helper()
+		ok, err := MergeImageResponseUsage(&usage, raw)
+		require.NoError(t, err)
+		return ok
+	}
+	require.False(t, observe([]byte(`{"type":"image_generation.completed"}`)))
+	require.True(t, observe([]byte(`{"usage":{"input_tokens":0,"output_tokens":0}}`)))
 	require.Zero(t, usage)
-	require.True(t, MergeImageResponseUsage(&usage, []byte(`{"usage":{"input_tokens":50,"input_tokens_details":{"cached_tokens":10,"cached_tokens_details":{"image_tokens":5},"cache_write_tokens":3,"image_tokens":17}}}`)))
-	require.True(t, MergeImageResponseUsage(&usage, []byte(`{"usage":{"output_tokens":23}}`)))
+	require.True(t, observe([]byte(`{"usage":{"input_tokens":50,"input_tokens_details":{"cached_tokens":10,"cached_tokens_details":{"image_tokens":5},"cache_write_tokens":3,"image_tokens":17}}}`)))
+	require.True(t, observe([]byte(`{"usage":{"output_tokens":23}}`)))
 	got := usage.ImageTokenUsage()
 	require.Equal(t, 50, got.InputTokens)
 	require.Equal(t, 10, got.CacheReadInputTokens)

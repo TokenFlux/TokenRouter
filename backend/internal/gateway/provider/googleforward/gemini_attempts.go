@@ -3,7 +3,6 @@ package googleforward
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,16 +10,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressadapter "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	logger "github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	protocolcore "github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -176,7 +176,7 @@ func (s *Gemini) ForwardNative(ctx context.Context, output Output, provider *gat
 	if err != nil {
 		return nil, err
 	}
-	body, err = applyGeminiModelParameters(body, attributes)
+	body, err = applyGeminiModelParameters(ctx, provider, body, attributes)
 	if err != nil {
 		return nil, err
 	}
@@ -343,8 +343,8 @@ func (s *Gemini) ForwardNative(ctx context.Context, output Output, provider *gat
 	// Combine request size hints with the attempt observation after
 	// reading; completion uses observed image counts independently of model
 	// naming or declared output capability.
-	imageInputSize := s.extractImageInputSize(body)
-	imageSize := media.NormalizeImageSizeTier(imageInputSize)
+	imageInputSize := generatecontent.ImageInputSize(body)
+	imageSize := pricing.NormalizeImageBillingTierOrDefault(imageInputSize)
 	imageCount := c.imageCount(originalModel, mappedModel)
 
 	return &forwardcore.MessagesResult{
@@ -594,37 +594,6 @@ func (s *Gemini) applyGeminiUpstreamErrorPolicy(
 // sentinel while protocol/gemini owns JSON parsing and byte-slice fallback.
 func ensureGeminiFunctionCallThoughtSignatures(body []byte) []byte {
 	return gemini.NativeEnsureGeminiFunctionCallThoughtSignatures(geminiDummyThoughtSignature, body)
-}
-
-// extractImageInputSize returns the trimmed camelCase request image-size hint.
-// Malformed JSON or absent generation/image configuration returns empty,
-// leaving billing-tier defaults to the caller normalizer after extraction.
-func (s *Gemini) extractImageInputSize(body []byte) string {
-	var req struct {
-		// GenerationConfig is optional in the JSON view; absent
-		// configuration leaves image-size extraction empty for the
-		// caller normalizer to interpret.
-		GenerationConfig *struct { // request generation option object
-			// ImageConfig is optional within GenerationConfig; a
-			// missing object leaves the image-size hint absent
-			// while other generation options remain irrelevant to
-			// extraction.
-			ImageConfig *struct { // request image option object
-				ImageSize string `json:"imageSize"` // request image-size hint
-			} `json:"imageConfig"`
-		} `json:"generationConfig"`
-	}
-	// Treat malformed JSON as an absent size hint so the caller
-	// billing-tier normalizer can apply its default after extraction.
-	if err := json.Unmarshal(body, &req); err != nil {
-		return ""
-	}
-
-	if req.GenerationConfig != nil && req.GenerationConfig.ImageConfig != nil {
-		return strings.TrimSpace(req.GenerationConfig.ImageConfig.ImageSize)
-	}
-
-	return ""
 }
 
 // observeHealth delegates default Gemini error observation using the selected

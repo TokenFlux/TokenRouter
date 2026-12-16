@@ -43,26 +43,6 @@ func (s *OpenAIRequests) applyModelAttributes(ctx context.Context, value *gatewa
 	return gatewayprovider.PrepareModelAttributeParameters(ctx, value, model, body, attributes, protocols...)
 }
 
-// resolveModelAttributes installs resolved image-model capabilities on the
-// execution provider. The caller supplies a nonnil provider. Resolution uses
-// the optional request attribute reader, and an error leaves the capability
-// pointer unassigned by this helper.
-func (s *OpenAIImagesExecutor) resolveModelAttributes(ctx context.Context, value *gatewayprovider.ExecutionProvider, model string) error {
-	var service *routing.ModelAttributeService
-	if s.Requests != nil && s.Requests.Readers != nil {
-		service = s.Requests.Readers.Attributes
-	}
-	resolved, err := gatewayprovider.ResolveModelAttributes(ctx, value, model, service)
-	if err != nil {
-		return err
-	}
-	if err := routing.RequireImageOutput(resolved.Attributes); err != nil {
-		return err
-	}
-	value.Capabilities = &resolved
-	return nil
-}
-
 // WriteOpenAIModelAttributeError presents known capability failures with their
 // structured reason and HTTP status. It records a local policy denial and
 // returns false for unrelated errors, leaving upstream failure classification

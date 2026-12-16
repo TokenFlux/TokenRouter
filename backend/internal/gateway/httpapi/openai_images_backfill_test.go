@@ -19,8 +19,8 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/images"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -49,7 +49,7 @@ func TestBackfillOpenAIImagesB64JSON(t *testing.T) {
 	tests := []struct {
 		name          string                 // backfill eligibility case label
 		enabled       bool                   // provider backfill enable flag
-		parsed        *media.ImageRequest    // client image format restrictions
+		parsed        *ir.Request            // client image format restrictions
 		body          string                 // supplied upstream image JSON
 		upstream      *auxiliaryHTTPRecorder // configured download response fixture
 		wantB64       []string               // expected per-item Base64 values
@@ -90,9 +90,9 @@ func TestBackfillOpenAIImagesB64JSON(t *testing.T) {
 		{
 			name:          "多项混合时只回填缺失项",
 			enabled:       true,
-			body:          `{"created":1,"data":[{"b64_json":"aW1n"},{"url":"https://cdn.example.com/b.png"},{"revised_prompt":"none"}]}`,
+			body:          `{"created":1,"data":[{"b64_json":"aW1n"},{"url":"https://cdn.example.com/b.png"},{"revised_prompt":"none","b64_json":"YQ=="}]}`,
 			upstream:      &auxiliaryHTTPRecorder{resp: b64BackfillImageResponse(http.StatusOK, "image/png", b64BackfillPNGBytes)},
-			wantB64:       []string{"aW1n", wantB64, ""},
+			wantB64:       []string{"aW1n", wantB64, "YQ=="},
 			wantDownloads: 1,
 		},
 		{
@@ -106,7 +106,7 @@ func TestBackfillOpenAIImagesB64JSON(t *testing.T) {
 		{
 			name:          "客户端显式要求 url 时不回填",
 			enabled:       true,
-			parsed:        &media.ImageRequest{ImageOptions: ir.ImageOptions{ResponseFormat: "url"}},
+			parsed:        &ir.Request{Image: &ir.ImageOptions{ResponseFormat: "url"}},
 			body:          `{"created":1,"data":[{"url":"https://cdn.example.com/a.png"}]}`,
 			upstream:      &auxiliaryHTTPRecorder{resp: b64BackfillImageResponse(http.StatusOK, "image/png", b64BackfillPNGBytes)},
 			wantB64:       []string{""},
@@ -301,7 +301,11 @@ func TestBackfillOpenAIImagesB64JSON_ForkBoundaries(t *testing.T) {
 	upstream := &auxiliaryHTTPRecorder{}
 	svc := newImagesFixture(imagesFixtureInputs{transport: upstream})
 	provider := b64BackfillProvider(true)
-	require.Equal(t, body, svc.backfillOpenAIImagesB64JSON(t.Context(), provider, &media.ImageRequest{Stream: true}, body))
+	malformed := []byte(`{"data":[{"url":"https://cdn.example.com/b.png"},{"revised_prompt":"none"}]}`)
+	_, _, err := images.DecodeDocument(malformed)
+	require.Error(t, err)
+	require.Equal(t, malformed, svc.backfillOpenAIImagesB64JSON(t.Context(), provider, nil, malformed))
+	require.Equal(t, body, svc.backfillOpenAIImagesB64JSON(t.Context(), provider, &ir.Request{Stream: true}, body))
 	invalid := append(append([]byte{}, body...), []byte("invalid")...)
 	require.Equal(t, invalid, svc.backfillOpenAIImagesB64JSON(t.Context(), provider, nil, invalid))
 	provider.Record.Type = capability.ProviderTypeOAuth
@@ -348,8 +352,9 @@ func TestBackfillOpenAIImagesB64JSON_PreservesBillingMetadata(t *testing.T) {
 	c, _ := gin.CreateTestContext(rec)
 	resp := b64BackfillImageResponse(200, "application/json", []byte(body))
 	options := svc.Output.ImageOptions(c)
-	options.Backfill = func(body []byte) []byte {
-		return svc.backfillOpenAIImagesB64JSON(t.Context(), b64BackfillProvider(true), &media.ImageRequest{ImageOptions: ir.ImageOptions{Size: "1024x1024"}}, body)
+	download := svc.imageBackfillOptions(b64BackfillProvider(true), &ir.Request{Image: &ir.ImageOptions{Size: "1024x1024"}})
+	options.Backfill = func(doc *images.Document) []byte {
+		return download.Backfill(t.Context(), doc)
 	}
 	usage, count, sizes, err := upstreamopenai.ReadImagesNonStreaming(resp, ResponseSink{Writer: c.Writer}, options)
 	require.NoError(t, err)
@@ -425,4 +430,12 @@ func TestNewOpenAIImageStatusError_UsesProvidedReadLimit(t *testing.T) {
 	var statusErr *upstreamopenai.ImageStatusError
 	require.ErrorAs(t, err, &statusErr)
 	require.Len(t, statusErr.ResponseBody, len(body))
+}
+
+func (s *OpenAIImagesExecutor) backfillOpenAIImagesB64JSON(ctx context.Context, provider *gatewayprovider.ExecutionProvider, parsed *ir.Request, body []byte) []byte {
+	doc, _, err := images.DecodeDocument(body)
+	if err != nil || doc == nil {
+		return body
+	}
+	return s.imageBackfillOptions(provider, parsed).Backfill(ctx, doc)
 }

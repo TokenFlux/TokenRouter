@@ -25,6 +25,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 )
 
@@ -102,7 +103,9 @@ func TestImagesRetryKeepsMixedCandidatePool(t *testing.T) {
 		}
 		return &gatewayadapter.SelectionResult{Provider: gatewayadapter.NewExecutionProvider(&provider.Record{ID: int64(calls), Platform: platform}), Acquired: true}, scheduler.PlatformDecision{}, nil
 	}}}}
-	adapter := &generationRequestAdapter{h: runtime, apiKey: &apikey.APIKey{GroupID: &groupID}, requestModel: "public-image", parsed: &media.ImageRequest{}}
+	parsed, err := upstream.ParseImageRequest("/v1/images/generations", "application/json", []byte(`{"model":"public-image","prompt":"draw"}`))
+	require.NoError(t, err)
+	adapter := &generationRequestAdapter{h: runtime, apiKey: &apikey.APIKey{GroupID: &groupID}, requestModel: "public-image", parsed: parsed}
 	_, ok, err := adapter.SelectGeneration(context.Background(), nil)
 	require.NoError(t, err)
 	require.True(t, ok)
@@ -184,10 +187,10 @@ func TestGenerationCompletionKeepsDispatchThroughForwarding(t *testing.T) {
 					},
 				},
 				Platform: PlatformPorts{
-					Images: func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, []byte, *media.ImageRequest, string, ...egress.TLSFingerprintRouterMatchResult) (*forward.OpenAIResult, error) {
+					Images: func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, []byte, *upstream.ImageRequest, ...egress.TLSFingerprintRouterMatchResult) (*forward.OpenAIResult, error) {
 						return source, nil
 					},
-					GrokMedia: func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, grok.GrokMediaEndpoint, string, []byte, string) (*forward.OpenAIResult, error) {
+					GrokMedia: func(context.Context, *gin.Context, *gatewayadapter.ExecutionProvider, grok.GrokMediaEndpoint, string, *upstream.ImageRequest, []byte, string) (*forward.OpenAIResult, error) {
 						return source, nil
 					},
 				},

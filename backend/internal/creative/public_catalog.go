@@ -45,9 +45,8 @@ type CreativeModelCapabilities struct {
 	ThinkingLevels            []string                                  // supported image reasoning options
 	DefaultThinkingLevel      string                                    // catalog default reasoning effort
 	MaxOutputCount            int                                       // maximum admitted output count
-	// MaxReferenceImages constrains submitted sources only when positive in
-	// ValidateCreateParams; explicit zero rejects reference images on pure
-	// text-to-image models when ImageOperations excludes edit and inpaint.
+	// A zero limit disallows references. An undeclared limit uses
+	// the studio's default source count.
 	MaxReferenceImages int // maximum admitted source count
 }
 
@@ -67,23 +66,6 @@ type creativeModelRoute struct {
 	// canonical author model identity for token estimation.
 	Platform, Model, ReferenceModel string
 	Operations                      []string // admitted operations by platform
-}
-
-// mappedCatalogModel returns trimmed nonblank provider mapping or the supplied
-// model as fallback. A nil provider returns empty; the returned mapping
-// matched flag does not influence this fallback selection.
-func mappedCatalogModel(a CatalogProvider, m string) string {
-	if a == nil {
-		return ""
-	}
-	value, _ := a.ResolveMappedModel(m)
-	// A blank mapped value cannot identify an upstream request model. Use the
-	// concrete supplied name so subsequent group restriction and image capability
-	// checks still evaluate a model identity instead of empty text.
-	if strings.TrimSpace(value) == "" {
-		return m
-	}
-	return strings.TrimSpace(value)
 }
 
 // GetCapabilities returns server prompt, media, and MIME limits for the

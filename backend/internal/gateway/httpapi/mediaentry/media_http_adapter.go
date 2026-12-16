@@ -313,14 +313,6 @@ func (p mediaHTTPAdapter) ResolveVideoProvider(ctx context.Context, groupID *int
 	return p.h.bindings.VideoTasks().ResolveGrokMediaVideoRequestProvider(ctx, groupID, id, userID, keyID)
 }
 
-// RewriteGrok delegates media model replacement and returns forwarding bytes
-// with their content type. Callers handle the codec error before execution
-// and keep both returned values paired when constructing the platform
-// attempt.
-func (p mediaHTTPAdapter) RewriteGrok(body []byte, contentType, model string) ([]byte, string, error) {
-	return gatewayadapter.GrokMediaCodec().RewriteGrokMediaRequestModel(body, contentType, model)
-}
-
 // AuxiliaryHTTPHandler constructs auxiliary media routes using this Runtime's
 // shared bindings.
 func (h *Runtime) AuxiliaryHTTPHandler() *gatewayhttp.AuxiliaryHandler {

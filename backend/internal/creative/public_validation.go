@@ -194,13 +194,9 @@ func (s *Public) ValidateCreateParams(ctx context.Context, userID int64, params 
 		route.Attributes = attrs
 	}
 	capabilities := CreativeCapabilitiesForModel(route.Platform, finalModel, route.Attributes)
-	if capabilities.MaxReferenceImages > 0 && len(params.SourceImages) > capabilities.MaxReferenceImages {
+	if len(params.SourceImages) > capabilities.MaxReferenceImages {
 		return nil, ErrCreativeInvalidParams
 	}
-	if route.Attributes.Media != nil && route.Attributes.Media.MaxReferenceImages != nil && *route.Attributes.Media.MaxReferenceImages == 0 && len(params.SourceImages) > 0 {
-		return nil, ErrCreativeInvalidParams
-	}
-
 	var allowedFormats []string
 	if route.Attributes.Media != nil {
 		allowedFormats = normalizeRouteOutputFormats(route.Attributes.Media.OutputFormats, operation != CreativeOperationInpaint)

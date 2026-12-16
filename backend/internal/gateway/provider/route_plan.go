@@ -146,3 +146,28 @@ func ProviderForProtocolAttempt(ctx context.Context, value *ExecutionProvider) (
 func IsImageAttempt(ctx context.Context, target *ExecutionProvider) bool {
 	return target != nil && (target.Route.Image() || requeststate.ImageIntentFromContext(ctx).Explicit)
 }
+
+// ResolveImageCapabilities binds the final mapped model and exact protocol
+// pair to this attempt. Admission may have inspected an earlier snapshot.
+// @project-doc docs/interfaces/protocol_capabilities.md#group_protocol_routes
+func ResolveImageCapabilities(ctx context.Context, target *ExecutionProvider, attrs *routing.ModelAttributeService) (routing.CandidatePlan, error) {
+	candidate, ok := target.Route.Candidate()
+	if !ok || !candidate.Image || candidate.Models.ProviderMappedModel == "" {
+		return candidate, fmt.Errorf("missing image route plan")
+	}
+	resolved, err := ResolveModelAttributes(ctx, target, candidate.Models.ProviderMappedModel, attrs)
+	if err != nil {
+		return candidate, err
+	}
+	intent := requeststate.ImageIntentFromContext(ctx)
+	if err := routing.RequireImageOperation(resolved.Attributes, candidate.ClientProtocol, intent); err != nil {
+		return candidate, err
+	}
+	if intent.GIF {
+		if err := RequireImageGIF(target, candidate.ClientProtocol, resolved.Attributes); err != nil {
+			return candidate, err
+		}
+	}
+	target.Capabilities = &resolved
+	return candidate, nil
+}

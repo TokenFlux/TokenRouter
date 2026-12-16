@@ -58,24 +58,15 @@ var (
 	}
 )
 
-// ImageRequest retains parsed image options and shared input storage for
-// gateway consumers.
+// ImageRequest keeps the single decoded request and transport metadata.
+// Native retries use the original bytes held by the gateway. All other
+// attempts borrow the IR, with edits confined to a private attempt copy.
 type ImageRequest struct {
-	ir.ImageOptions           // canonical controls shared by JSON and multipart
-	Endpoint        string    // normalized native path
-	ContentType     string    // original request MIME type
-	Multipart       bool      // preserve native upload encoding
-	Model           string    // client model before provider mapping
-	Prompt          string    // validated instruction
-	Stream          bool      // client stream preference
-	SizeTier        string    // billing classification
-	HasMask         bool      // includes explicit mask control for GIF policy
-	References      []ir.Part // ordered references, borrowing upload bytes
-	Extra           ir.Extra  // unmodeled fields for conversion loss accounting
-	// Body borrows the original input slice supplied to ParseImageRequest.
-	// Keep its bytes stable while forwarding or retained request consumers use it.
-	Body     []byte // shared original request bytes
-	BodyHash string `json:"-"` // hexadecimal truncated body SHA-256
+	*ir.Request `json:"-"` // canonical image operation, inputs and delivery controls
+	Endpoint    string     // original generation or editing path
+	ContentType string     // includes the multipart boundary
+	Multipart   bool       // distinguishes multipart usage fingerprints
+	bodyHash    string     // truncated digest for promptless affinity
 }
 
 // ModerationBody returns new JSON bytes containing a trimmed prompt, nonblank
@@ -83,11 +74,11 @@ type ImageRequest struct {
 // content, or marshaling errors return nil; upload data URLs come from
 // ModerationDataURL.
 func (r *ImageRequest) ModerationBody() []byte {
-	if r == nil {
+	if r == nil || r.Request == nil {
 		return nil
 	}
 	payload := map[string]any{}
-	if prompt := strings.TrimSpace(r.Prompt); prompt != "" {
+	if prompt := r.prompt(); prompt != "" {
 		payload["prompt"] = prompt
 	}
 	images := r.moderationImages()
@@ -110,7 +101,8 @@ func (r *ImageRequest) ModerationBody() []byte {
 // moderationImages keeps the same reference order used for editing and
 // appends the optional mask last. Uploaded bytes remain borrowed until review.
 func (r *ImageRequest) moderationImages() []map[string]string {
-	images := make([]map[string]string, 0, len(r.References)+1)
+	refs := r.ImageReferences()
+	images := make([]map[string]string, 0, len(refs)+1)
 	add := func(m *ir.Media) {
 		if m == nil {
 			return
@@ -128,10 +120,10 @@ func (r *ImageRequest) moderationImages() []map[string]string {
 			images = append(images, map[string]string{"image_url": url})
 		}
 	}
-	for _, p := range r.References {
-		add(p.Media)
+	for _, ref := range refs {
+		add(ref)
 	}
-	add(r.Mask)
+	add(r.Image.Mask)
 	return images
 }
 
@@ -142,87 +134,68 @@ func (r *ImageRequest) IsEdits() bool {
 	return r != nil && r.Endpoint == OpenAIImagesEditsEndpoint
 }
 
+// Protocol identifies the admitted client entry, independent of the
+// provider's native transport or hosted tool.
+func (r *ImageRequest) Protocol() protocol.ProtocolID {
+	if r.IsEdits() {
+		return protocol.ProtocolImagesEdits
+	}
+	return protocol.ProtocolImagesGenerations
+}
+
+// prompt reads the single user instruction shared by Images encodings.
+func (r *ImageRequest) prompt() string {
+	return r.Messages[0].Parts[0].Text
+}
+
 // StickySessionSeed joins trimmed endpoint, model, size, and prompt values
 // with an image-domain prefix for routing affinity. Nil requests return empty;
 // the fields are joined with unescaped delimiters.
 //
-// When prompt is blank and BodyHash is nonempty, its truncated body digest is
-// appended so promptless payload differences can affect the seed. Other
-// request options enter this seed only through that condition. Consumers treat
-// the value as a routing hint because unescaped components and finite digest
-// size permit collisions.
+// Only a promptless request needs its truncated body digest to distinguish
+// different inputs. Unescaped components and finite digests can collide, so
+// this seed is only a routing hint.
 func (r *ImageRequest) StickySessionSeed() string {
-	if r == nil {
+	if r == nil || r.Request == nil {
 		return ""
 	}
-	parts := []string{
-		"openai-images",
-		strings.TrimSpace(r.Endpoint),
-		strings.TrimSpace(r.Model),
-		strings.TrimSpace(r.Size),
-		strings.TrimSpace(r.Prompt),
-	}
-	seed := strings.Join(parts, "|")
-	// A promptless request still needs payload-sensitive routing input. Append
-	// the retained body digest in that case; prompt-bearing requests use their
-	// selected endpoint, model, size, and prompt fields as the routing input.
-	if strings.TrimSpace(r.Prompt) == "" && r.BodyHash != "" {
-		seed += "|body=" + r.BodyHash
+	seed := strings.Join([]string{"openai-images", r.Endpoint, strings.TrimSpace(r.Model), r.Image.Size, r.prompt()}, "|")
+	if r.bodyHash != "" {
+		seed += "|body=" + r.bodyHash
 	}
 	return seed
 }
 
-// ParseOpenAIImagesJSONRequest uses the same JSON decoder as the IR
-// exchange. Preserve native request bytes separately for passthrough.
-func ParseOpenAIImagesJSONRequest(body []byte, req *ImageRequest) error {
-	if err := ValidateGIFJSONControls(body); err != nil {
-		return err
-	}
-	source := protocol.ProtocolImagesGenerations
-	if req.IsEdits() {
-		source = protocol.ProtocolImagesEdits
-	}
-	decoded, err := convert.DecodeRequest(source, body)
-	if err != nil {
-		return err
-	}
-	req.Model, req.Stream = decoded.Model, decoded.Stream
-	req.ImageOptions = *decoded.Image
-	req.Extra = decoded.Extra
-	req.HasMask = req.Mask != nil
-	parts := decoded.Messages[0].Parts
-	req.Prompt, req.References = parts[0].Text, parts[1:]
-	return nil
-}
-
-// ParseOpenAIImagesMultipartRequest fills a nonnil request from named
-// multipart parts using the supplied boundary. It leaves partial updates on
-// error, appends image uploads, and rejects duplicate or case-ambiguous scalar
-// control fields and duplicate mask uploads.
-//
-// Read one byte beyond the part limit to distinguish exact fits from overflow.
-func ParseOpenAIImagesMultipartRequest(body []byte, contentType string, req *ImageRequest) error {
-	_, params, err := mime.ParseMediaType(contentType)
-	if err != nil {
-		return fmt.Errorf("invalid multipart content-type: %w", err)
-	}
-	boundary := strings.TrimSpace(params["boundary"])
+// decodeImageMultipart assembles the same single user turn as the JSON
+// decoder. Reserve the first part for the prompt, which can arrive after
+// the files. Reject oversized parts without forwarding a truncated prefix.
+func decodeImageMultipart(body []byte, boundary string, edits bool) (*ir.Request, error) {
 	if boundary == "" {
-		return fmt.Errorf("multipart boundary is required")
+		return nil, fmt.Errorf("multipart boundary is required")
 	}
-
+	options := &ir.ImageOptions{Operation: "generate", N: 1}
+	partCount := 1
+	if edits {
+		options.Operation = "edit"
+		partCount++
+	}
+	req := &ir.Request{Image: options}
+	parts := make([]ir.Part, 1, partCount)
+	parts[0].Kind = ir.PartText
 	reader := multipart.NewReader(bytes.NewReader(body), boundary)
 	gifSeen := false
 	controls := map[string]int{}
 	seenScalars := map[string]struct{}{}
 	maskPartSeen := false
+	hasUpload := false
+	var resolution string
 	for {
 		part, err := reader.NextPart()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			return fmt.Errorf("read multipart body: %w", err)
+			return nil, fmt.Errorf("read multipart body: %w", err)
 		}
 		name := strings.TrimSpace(part.FormName())
 		if name == "" {
@@ -235,29 +208,30 @@ func ParseOpenAIImagesMultipartRequest(body []byte, contentType string, req *Ima
 		data, err := io.ReadAll(io.LimitReader(part, OpenAIImageMaxUploadPartSize+1))
 		_ = part.Close()
 		if err != nil {
-			return fmt.Errorf("read multipart field %s: %w", name, err)
+			return nil, fmt.Errorf("read multipart field %s: %w", name, err)
 		}
 
 		if len(data) > OpenAIImageMaxUploadPartSize {
-			return ErrImagePartTooLarge
+			return nil, ErrImagePartTooLarge
 		}
-		if !req.IsEdits() && protocol.ImageEditField(name) {
-			return errors.New("image references and masks require the edits endpoint")
+		if !edits && protocol.ImageEditField(name) {
+			return nil, errors.New("image references and masks require the edits endpoint")
 		}
 		if fileName := strings.TrimSpace(part.FileName()); fileName != "" {
 			if err := validateOpenAIImageMultipartFileName(name, &maskPartSeen); err != nil {
-				return err
+				return nil, err
 			}
 			if name == "mask" || name == "image" || strings.HasPrefix(name, "image[") {
 				if len(data) == 0 {
-					return errors.New("empty image upload")
+					return nil, errors.New("empty image upload")
 				}
-				media := ImageUpload{FieldName: name, FileName: fileName, ContentType: part.Header.Get("Content-Type"), Data: data}.media()
+				media := uploadedImage(fileName, part.Header.Get("Content-Type"), data)
 				if name == "mask" {
-					req.Mask = media
-					req.HasMask = true
+					options.Mask = media
+					options.Operation = "inpaint"
 				} else {
-					req.References = append(req.References, ir.Part{Kind: ir.PartMedia, Media: media})
+					hasUpload = true
+					parts = append(parts, ir.Part{Kind: ir.PartMedia, Media: media})
 				}
 			}
 			continue
@@ -268,79 +242,100 @@ func ParseOpenAIImagesMultipartRequest(body []byte, contentType string, req *Ima
 		}
 		gifSeen = gifSeen || name == "output_format" && strings.EqualFold(value, "gif") || name == "frame_count" || name == "frame_duration_ms"
 		if err := validateOpenAIImageMultipartScalarName(name, gifSeen, seenScalars); err != nil {
-			return err
+			return nil, err
 		}
 		switch name {
 		case "model":
 			req.Model = value
 		case "prompt":
-			req.Prompt = value
+			parts[0].Text = value
 		case "size":
-			req.Size = value
+			options.Size = value
+		case "resolution":
+			resolution = value
+		case "aspect_ratio":
+			options.AspectRatio = value
+		case "image", "image_url":
+			if edits && value != "" {
+				parts = append(parts, ir.Part{Kind: ir.PartMedia, Media: ir.ImageReference(value)})
+			}
+		case "mask", "mask_image_url":
+			if edits && value != "" {
+				if options.Mask != nil {
+					return nil, errors.New("duplicate multipart field: mask")
+				}
+				maskPartSeen = true
+				options.Mask = ir.ImageReference(value)
+				options.Operation = "inpaint"
+			}
 		case "response_format":
-			req.ResponseFormat = strings.ToLower(value)
+			options.ResponseFormat = strings.ToLower(value)
 		case "stream":
 			parsed, err := strconv.ParseBool(value)
 			if err != nil {
-				return fmt.Errorf("invalid stream field value")
+				return nil, fmt.Errorf("invalid stream field value")
 			}
 			req.Stream = parsed
 		case "n":
 			n, err := strconv.Atoi(value)
 			if err != nil || n <= 0 {
-				return fmt.Errorf("n must be a positive integer")
+				return nil, fmt.Errorf("n must be a positive integer")
 			}
-			req.N = n
+			options.N = n
 		case "quality":
-			req.Quality = value
+			options.Quality = value
 		case "complexity":
-			req.Complexity = value
+			options.Complexity = value
 		case "background":
-			req.Background = value
+			options.Background = value
 		case "output_format":
-			req.OutputFormat = value
+			options.OutputFormat = value
 		case "moderation":
-			req.Moderation = value
+			options.Moderation = value
 		case "input_fidelity":
-			req.InputFidelity = value
+			options.InputFidelity = value
 		case "style":
-			req.Style = value
+			options.Style = value
 		case "output_compression":
 			n, err := strconv.Atoi(value)
 			if err != nil {
-				return fmt.Errorf("invalid output_compression field value")
+				return nil, fmt.Errorf("invalid output_compression field value")
 			}
-			req.OutputCompression = &n
+			options.OutputCompression = &n
 		case "frame_count", "frame_duration_ms":
 			number, err := strconv.Atoi(value)
 			if err != nil {
-				return fmt.Errorf("%s must be an integer", name)
+				return nil, fmt.Errorf("%s must be an integer", name)
 			}
 			if name == "frame_count" {
-				req.FrameCount = &number
+				options.FrameCount = &number
 			} else {
-				req.FrameDurationMS = &number
+				options.FrameDurationMS = &number
 			}
 		case "partial_images":
 			n, err := strconv.Atoi(value)
 			if err != nil {
-				return fmt.Errorf("invalid partial_images field value")
+				return nil, fmt.Errorf("invalid partial_images field value")
 			}
-			req.PartialImages = &n
+			options.PartialImages = &n
 		}
 	}
 
 	if gifSeen {
 		for field, count := range controls {
 			if count > 1 {
-				return fmt.Errorf("duplicate GIF control: %s", field)
+				return nil, fmt.Errorf("duplicate GIF control: %s", field)
 			}
 		}
 	}
-	if len(req.References) == 0 && req.IsEdits() {
-		return fmt.Errorf("image file is required")
+	if resolution != "" {
+		options.Size = resolution
 	}
-	return nil
+	if edits && !hasUpload {
+		return nil, fmt.Errorf("image file is required")
+	}
+	req.Messages = []ir.Message{{Role: ir.RoleUser, Parts: parts}}
+	return req, ir.Validate(req)
 }
 
 // validateOpenAIImageMultipartFileName checks multipart upload field casing and
@@ -391,18 +386,6 @@ func validateOpenAIImageMultipartScalarName(name string, gifSeen bool, seen map[
 	return nil
 }
 
-// ApplyOpenAIImagesDefaults normalizes counts and explicit model names.
-// Group inheritance belongs to admission, after the effective group is known.
-func ApplyOpenAIImagesDefaults(req *ImageRequest) {
-	if req == nil {
-		return
-	}
-	if req.N <= 0 {
-		req.N = 1
-	}
-	req.Model = strings.TrimSpace(req.Model)
-}
-
 // NormalizeOpenAIImagesEndpointPath selects a supported endpoint by substring
 // in trimmed, case-sensitive path text. Generations wins when both substrings
 // occur; unrecognized paths return empty for the request parser to reject.
@@ -418,58 +401,38 @@ func NormalizeOpenAIImagesEndpointPath(path string) string {
 	}
 }
 
-// ParseImageRequest collects image request evidence from JSON or recognized
-// multipart input and preserves omitted model identity. It returns a new
-// request whose Body borrows the caller's bytes; keep that storage stable
-// while the request is retained.
-//
-// Recognized multipart input uses the declared boundary, while every other
-// media type uses complete JSON syntax validation before path extraction. A
-// supported path substring selects generation or editing. Model-family
-// acceptance, provider capability selection, and billing size classification
-// remain with gateway consumers; successful parsing alone does not establish
-// those decisions.
+// ParseImageRequest decodes Images JSON or multipart once and leaves model
+// inheritance to admission after the effective group has been selected.
+// @project-doc docs/architecture/protocol_conversion.md#image_conversion
 func ParseImageRequest(path, contentType string, body []byte) (*ImageRequest, error) {
 	endpoint := NormalizeOpenAIImagesEndpointPath(path)
 	if endpoint == "" {
 		return nil, fmt.Errorf("unsupported images endpoint")
 	}
-
-	contentType = strings.TrimSpace(contentType)
-	req := &ImageRequest{
-		Endpoint:     endpoint,
-		ContentType:  contentType,
-		ImageOptions: ir.ImageOptions{N: 1},
-		Body:         body,
-	}
-	if len(body) > 0 {
-		sum := sha256.Sum256(body)
-		// Eight digest bytes provide sixteen hex characters for promptless affinity.
-		req.BodyHash = hex.EncodeToString(sum[:8])
-	}
-
-	// Recognized multipart MIME selects file-part parsing. Other MIME values
-	// and MIME parse errors follow JSON syntax validation before request path extraction.
-	mediaType, _, err := mime.ParseMediaType(contentType)
-	if err == nil && strings.EqualFold(mediaType, "multipart/form-data") {
-		req.Multipart = true
-		if parseErr := ParseOpenAIImagesMultipartRequest(body, contentType, req); parseErr != nil {
-			return nil, parseErr
-		}
+	req := &ImageRequest{Endpoint: endpoint, ContentType: strings.TrimSpace(contentType)}
+	mediaType, params, err := mime.ParseMediaType(req.ContentType)
+	req.Multipart = err == nil && strings.EqualFold(mediaType, "multipart/form-data")
+	if req.Multipart {
+		req.Request, err = decodeImageMultipart(body, strings.TrimSpace(params["boundary"]), req.IsEdits())
 	} else {
 		if len(body) == 0 {
 			return nil, fmt.Errorf("request body is empty")
 		}
-		if parseErr := ParseOpenAIImagesJSONRequest(body, req); parseErr != nil {
-			return nil, parseErr
+		if err := ValidateGIFJSONControls(body); err != nil {
+			return nil, err
 		}
+		req.Request, err = convert.DecodeRequest(req.Protocol(), body)
 	}
-
-	ApplyOpenAIImagesDefaults(req)
-	if err := req.NormalizeGIF(); err != nil {
+	if err != nil {
 		return nil, err
 	}
-
+	if err := NormalizeImageGIF(req.Image, req.Stream, req.Image.Mask != nil); err != nil {
+		return nil, err
+	}
+	if req.prompt() == "" {
+		sum := sha256.Sum256(body)
+		req.bodyHash = hex.EncodeToString(sum[:8])
+	}
 	return req, nil
 }
 
@@ -478,10 +441,10 @@ func ParseImageRequest(path, contentType string, body []byte) (*ImageRequest, er
 // other formatting modes follow their own representation rules.
 func (*ImageRequest) String() string { return "image wire request" }
 
-// NormalizeGIF validates animation-only controls and supplies normalized defaults.
+// NormalizeImageGIF normalizes animation controls shared by Images and Responses tools.
 // Images requests cannot stream GIFs or combine them with masks, previews, or
 // compression. Static image requests reject supplied animation values instead of dropping them.
-func (r *ImageRequest) NormalizeGIF() error {
+func NormalizeImageGIF(r *ir.ImageOptions, stream, hasMask bool) error {
 	frames, duration, err := protocol.NormalizeGIFOptions(r.OutputFormat, r.FrameCount, r.FrameDurationMS)
 	if err != nil {
 		return err
@@ -489,7 +452,7 @@ func (r *ImageRequest) NormalizeGIF() error {
 	if frames == 0 {
 		return nil
 	}
-	if r.Stream || r.HasMask || r.PartialImages != nil || r.OutputCompression != nil {
+	if stream || hasMask || r.PartialImages != nil || r.OutputCompression != nil {
 		return fmt.Errorf("GIF output does not support streaming, partial_images, masks, or output_compression")
 	}
 	if r.Size != "" && r.Size != "auto" {

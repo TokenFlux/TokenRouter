@@ -17,6 +17,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/images"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -639,7 +640,6 @@ func imagesTestResponseOptions() ImageResponseOptions {
 		StreamInterval:    func() time.Duration { return 0 },
 		KeepaliveInterval: func() time.Duration { return 0 },
 		ReadLimit:         func() int64 { return 1 << 20 },
-		Backfill:          func(body []byte) []byte { return body },
 		Logf:              func(string, ...any) {},
 	}
 }
@@ -761,7 +761,7 @@ func TestImagesExecuteDirectConsumer(t *testing.T) {
 			consumed := 0
 			options := imagesTestResponseOptions()
 			options.Response = upstream.NewImageResponse(protocol.ImageLimits{OutputBytes: tc.outputLimit})
-			options.Consume = func(doc *upstream.ImageDocument) error {
+			options.Consume = func(doc *images.Document) error {
 				consumed++
 				require.Nil(t, doc.Body)
 				require.Len(t, doc.Items, 1)
@@ -807,7 +807,7 @@ func TestImagesExecuteDirectAnimation(t *testing.T) {
 			options := imagesTestResponseOptions()
 			options.ExpectedGIF = true
 			consumed := false
-			options.Consume = func(doc *upstream.ImageDocument) error {
+			options.Consume = func(doc *images.Document) error {
 				require.True(t, doc.HasGIF)
 				require.Nil(t, doc.Body)
 				require.Len(t, doc.Items, 1)

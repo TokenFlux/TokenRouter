@@ -28,7 +28,7 @@ import (
 
 // runner_test.go exercises multi-provider same-turn failover, mixed-platform
 // routing, multimodal token usage extraction, and zero-retention prompt
-// scrubbing in Runner.Execute using offline HTTP transport stubs.
+// scrubbing in Dependencies.Execute using offline HTTP transport stubs.
 
 const tinyPNGB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
 
@@ -248,14 +248,14 @@ func TestRunnerFailsOverAcrossProvidersAndCapturesTokenUsage(t *testing.T) {
 
 	creds := &providercore.OpenAIExecutionCredentials{}
 	attrs := &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}
-	runner := NewRunner(Dependencies{
+	runner := &Dependencies{
 		Requests:         fakeImageRequests{},
 		Credentials:      creds,
 		Transport:        transport,
 		Attributes:       attrs,
 		SelectCompatible: compat,
 		MaxSwitches:      3,
-	})
+	}
 
 	initialReleased := 0
 	run := creative.CreativeRun{
@@ -388,7 +388,7 @@ func TestRunnerMixedPlatformFailoverAndContentPolicyScrubbing(t *testing.T) {
 		Shared: selection.Shared{GroupPolicies: policies},
 	}, selection.DefaultOptions())
 
-	runner := NewRunner(Dependencies{
+	runner := &Dependencies{
 		Requests:         fakeImageRequests{},
 		Credentials:      &providercore.OpenAIExecutionCredentials{},
 		Transport:        transport,
@@ -396,7 +396,7 @@ func TestRunnerMixedPlatformFailoverAndContentPolicyScrubbing(t *testing.T) {
 		SelectCompatible: compat,
 		SelectGeneric:    generic,
 		MaxSwitches:      3,
-	})
+	}
 
 	run := creative.CreativeRun{
 		RunID:       "crun_mixed_67",
@@ -547,14 +547,14 @@ func TestRunnerCapsUnrequestedServiceTierAndStopsAfterPost200GIFDownloadFailure(
 		Reads:  selection.Reads{Providers: store, Groups: groups},
 		Shared: selection.Shared{GroupPolicies: policies},
 	}, selection.DefaultOptions())
-	runner := NewRunner(Dependencies{
+	runner := &Dependencies{
 		Requests:         fakeImageRequests{},
 		Credentials:      &providercore.OpenAIExecutionCredentials{},
 		Transport:        transport,
 		Attributes:       &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}},
 		SelectCompatible: compat,
 		MaxSwitches:      3,
-	})
+	}
 
 	res, err := runner.Execute(
 		context.Background(),
@@ -710,13 +710,13 @@ func TestCreativeImageResultDiagnostics(t *testing.T) {
 			}}
 			d := Dependencies{Requests: fakeImageRequests{}, Credentials: &providercore.OpenAIExecutionCredentials{}, Transport: tr, ImageLimits: protocol.ImageLimits{OutputBytes: tc.file, ResponseBytes: tc.cap}}
 			req := ConstructIR(creative.CreativeRun{Model: model, Operation: creative.CreativeOperationGenerate, ImageSize: "8K"}, creative.CreativeRunPayload{Prompt: "sensitive fixture", ImageSize: "8K", AspectRatio: "16:9"})
-			diag := d.ExecuteIR(t.Context(), target, req, "", model)
+			diag := d.ExecuteIR(t.Context(), selectedImageTarget(t, target, req, model), req)
 			require.Len(t, tr.calls, 1)
 			require.Nil(t, diag.FailoverErr)
 			require.False(t, diag.Retryable)
 			if tc.code == "" {
 				require.NoError(t, diag.TerminalErr)
-				require.Len(t, diag.Outputs, 1)
+				require.Len(t, diag.Response.Parts, 1)
 				return
 			}
 			var result *creative.CreativeUpstreamError
@@ -739,10 +739,10 @@ func TestPreselectedProviderUsesCurrentGroupPolicy(t *testing.T) {
 	group := &routing.Group{ID: 12, Status: "active", AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent}}
 	target := gatewayprovider.NewExecutionProvider(&providercore.Record{
 		ID: 55, Platform: "openai", Type: "apikey", Status: "active", Schedulable: true,
-		Credentials: map[string]any{"model_mapping": map[string]any{"new-alias": "gpt-image-1"}, "model_whitelist": []string{"gpt-image-1", "gpt-image-2"}},
+		Credentials: map[string]any{"model_mapping": map[string]any{"new-alias": "gpt-image-1", "gpt-image-1": "gpt-image-2"}, "model_whitelist": []string{"gpt-image-1", "gpt-image-2"}},
 	})
 	run := creative.CreativeRun{GroupID: group.ID, Model: "draw", Operation: "generate", ImageSize: "1024x1024"}
-	runner := NewRunner(Dependencies{Attributes: &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}})
+	runner := &Dependencies{Attributes: &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}}
 	for _, allowed := range []bool{false, true} {
 		released := 0
 		s := &runSession{
@@ -755,7 +755,13 @@ func TestPreselectedProviderUsesCurrentGroupPolicy(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, allowed, ok)
 		if allowed {
-			require.Equal(t, "gpt-image-1", s.currentModel)
+			candidate, planned := s.currentSel.Provider.Route.Candidate()
+			require.True(t, planned)
+			require.Equal(t, protocol.ProtocolGeminiGenerateContent, candidate.ClientProtocol)
+			require.Equal(t, protocol.ProtocolImagesGenerations, candidate.UpstreamProtocol)
+			require.Equal(t, "gpt-image-1", candidate.Models.ProviderMappedModel)
+			require.Equal(t, candidate.Models.ProviderMappedModel, s.currentModel)
+			require.Equal(t, candidate.Models.ProviderMappedModel, s.currentSel.Provider.Capabilities.Target.Model)
 			s.currentRel()
 		}
 		require.Equal(t, 1, released)

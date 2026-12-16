@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 )
 
 // imagePolicyFixture binds narrow image type/name matching and scripted map
@@ -59,7 +61,7 @@ func TestImagePolicyUsesExistingModelAndSizeRules(t *testing.T) {
 	cfg, err := p.ResolveOpenAIResponsesImageBillingConfigDetailedFromBody([]byte(`{"model":"text","tools":[{"type":"image_generation","size":"1536x1024"}]}`), "")
 	require.NoError(t, err)
 	require.Empty(t, cfg.Model)
-	require.Equal(t, NormalizeImageSizeTier("1536x1024"), cfg.SizeTier)
+	require.Equal(t, pricing.NormalizeImageBillingTierOrDefault("1536x1024"), cfg.SizeTier)
 	require.Equal(t, "1536x1024", cfg.InputSize)
 	cfg, err = p.ResolveOpenAIResponsesImageBillingConfigDetailed(map[string]any{"model": "custom-image", "size": "future-size"}, "fallback")
 	require.NoError(t, err)

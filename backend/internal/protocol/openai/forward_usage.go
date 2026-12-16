@@ -1,6 +1,8 @@
 package openai
 
 import (
+	"errors"
+
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
@@ -140,50 +142,40 @@ func ExtractEmbeddingsUsage(body []byte) ForwardUsage {
 	}
 }
 
-// MergeImageResponseUsage merges a JSON response observation into previously
-// recorded image usage. Positive input, output, cache and image counts
-// replace their corresponding counters; nil destinations, invalid bodies,
-// and absent usage leave the destination unchanged. A true result identifies
-// a reported usage object, including one with all counters equal to zero.
-//
-// The shared extractor selects one usage envelope before merging. Each selected
-// nonpositive counter retains its earlier value, so an observation with a
-// positive input count and zero output can combine with previously recorded
-// output. Explicit image cache hits stay tied to their enclosing cache-read
-// count, so a replacement read cannot inherit a stale subset. Callers serialize destination
-// updates and distinguish this cumulative-observation rule from AddForwardUsage
-// when accounting for independent contributions.
-func MergeImageResponseUsage(dst *ForwardUsage, body []byte) bool {
+// MergeImageResponseUsage merges a cumulative Images receipt. Missing details
+// retain earlier counts, while explicit image zeros replace their buckets.
+// Only native Images attributes output without a breakdown entirely to images.
+// Responses carriers continue using the ordinary text-and-tool extractor.
+func MergeImageResponseUsage(dst *ForwardUsage, body []byte) (bool, error) {
 	if dst == nil {
-		return false
+		return false, nil
 	}
-	parsed, ok := ExtractNativeImageUsage(body)
+	parsed, value, ok := extractOpenAIUsage(body)
 	if !ok {
-		return false
+		return false, nil
+	}
+	for _, path := range []string{
+		"input_tokens", "output_tokens", "input_tokens_details.cached_tokens",
+		"input_tokens_details.cache_write_tokens", "input_tokens_details.image_tokens",
+		"input_tokens_details.cached_tokens_details.image_tokens", "output_tokens_details.image_tokens",
+	} {
+		if value.Get(path).Int() < 0 {
+			return false, errors.New("negative image usage")
+		}
+	}
+	hasOutputDetails := value.Get("output_tokens_details").Exists() || value.Get("completion_tokens_details").Exists()
+	if !hasOutputDetails {
+		parsed.ImageOutputTokens = max(parsed.OutputTokens, 0)
 	}
 	MergeOpenAIUsageNonZero(dst, parsed)
-	if parsed.CacheReadInputTokens > 0 {
-		dst.ImageCacheReadTokens = parsed.ImageCacheReadTokens
+	if parsed.CacheReadInputTokens > 0 || value.Get("input_tokens_details.cached_tokens_details.image_tokens").Exists() {
+		dst.ImageCacheReadTokens = min(parsed.ImageCacheReadTokens, dst.CacheReadInputTokens)
 	}
-	return true
-}
-
-// ExtractNativeImageUsage reads usage from a native Images response or completion.
-// Only native image readers may use this function: without output-token details,
-// their reported output tokens describe image generation rather than text output.
-// An explicit details object, including zero image tokens, remains authoritative.
-//
-// The same envelope precedence as ordinary usage extraction selects the detail
-// object. This prevents a wrapper's absent details from changing the meaning of
-// a nested authoritative record. Responses carrier usage must continue using
-// its ordinary extractor because that model can produce text alongside images.
-func ExtractNativeImageUsage(body []byte) (ForwardUsage, bool) {
-	usage, value, ok := extractOpenAIUsage(body)
-	if !ok {
-		return usage, false
+	if value.Get("input_tokens_details.image_tokens").Exists() {
+		dst.ImageInputTokens = parsed.ImageInputTokens
 	}
-	if !value.Get("output_tokens_details").Exists() && !value.Get("completion_tokens_details").Exists() {
-		usage.ImageOutputTokens = max(usage.OutputTokens, 0)
+	if hasOutputDetails {
+		dst.ImageOutputTokens = parsed.ImageOutputTokens
 	}
-	return usage, true
+	return true, nil
 }

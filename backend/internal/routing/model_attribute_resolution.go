@@ -427,15 +427,13 @@ func (s *ModelAttributeService) identityCandidates() func(string) []string {
 	return nil
 }
 
-// RequireImageOperation checks model-declared limits on the final target.
-// Missing optional limits do not override an explicitly declared image output.
+// RequireImageOperation checks one resolved model for both discovery and
+// execution. An edit always needs at least one reference and every operation
+// needs an output, even when a catalogue query has no concrete request yet.
+// @project-doc docs/interfaces/protocol_capabilities.md#group_protocol_routes
 func RequireImageOperation(attributes modelcatalog.Attributes, source protocol.ProtocolID, intent protocol.ImageIntent) error {
 	if err := RequireImageOutput(attributes); err != nil {
 		return err
-	}
-	media := attributes.Media
-	if media == nil {
-		return nil
 	}
 	operation := "generate"
 	if intent.Mask {
@@ -443,13 +441,23 @@ func RequireImageOperation(attributes modelcatalog.Attributes, source protocol.P
 	} else if intent.Edit || source == protocol.ProtocolImagesEdits {
 		operation = "edit"
 	}
-	if len(media.ImageOperations) > 0 && !slices.Contains(media.ImageOperations, operation) {
+	if operation != "generate" {
+		if inputs := attributes.InputModalities; inputs != nil && !slices.Contains(*inputs, "image") {
+			return apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "the selected model does not accept image input")
+		}
+		intent.References = max(1, intent.References)
+	}
+	media := attributes.Media
+	if media == nil {
+		return nil
+	}
+	if media.ImageOperations != nil && !slices.Contains(media.ImageOperations, operation) {
 		return apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "the selected model does not support the requested image operation")
 	}
 	if media.MaxReferenceImages != nil && intent.References > *media.MaxReferenceImages {
 		return apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "the selected model does not support this many reference images")
 	}
-	if media.MaxOutputCount != nil && intent.Count > *media.MaxOutputCount {
+	if media.MaxOutputCount != nil && max(1, intent.Count) > *media.MaxOutputCount {
 		return apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "the selected model does not support this many output images")
 	}
 	return nil

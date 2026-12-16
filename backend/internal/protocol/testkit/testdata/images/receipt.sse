@@ -1,0 +1,9 @@
+data: {"type":"image_generation.partial_image","b64_json":"cHJldmlldw=="}
+
+event: image_generation.completed
+data: {"item":{"b64_json":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","quality":"medium"}}
+
+data: {"type":"image_generation.completed","b64_json":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","usage":{"input_tokens":19,"input_tokens_details":{"image_tokens":9,"cached_tokens":6,"cached_tokens_details":{"image_tokens":4}},"output_tokens":42,"output_tokens_details":{"image_tokens":39}}}
+
+data: [DONE]
+

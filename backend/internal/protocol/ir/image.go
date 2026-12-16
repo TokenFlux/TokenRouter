@@ -105,28 +105,37 @@ func (r *Request) ImageInputs() (string, []Media) {
 // result. Borrowed pointers let loss accounting identify the selected parts
 // without copying, hashing, or re-parsing any payload.
 func (r *Request) ImageReferences() []*Media {
-	var refs []*Media
+	return slices.Collect(r.imageReferences)
+}
+
+// imageReferences visits only the selected images. Admission can count them
+// without allocating a reference slice for each candidate.
+func (r *Request) imageReferences(yield func(*Media) bool) {
 	foundUser := false
 	for _, msg := range slices.Backward(r.Messages) {
 		if !foundUser && msg.Role == RoleUser {
 			foundUser = true
+			selected := false
 			for _, p := range msg.Parts {
 				if finalImage(p) {
-					refs = append(refs, p.Media)
+					selected = true
+					if !yield(p.Media) {
+						return
+					}
 				}
 			}
-			if len(refs) > 0 {
-				return refs
+			if selected {
+				return
 			}
 		} else if foundUser && msg.Role == RoleAssistant {
 			for _, p := range slices.Backward(msg.Parts) {
 				if finalImage(p) {
-					return []*Media{p.Media}
+					yield(p.Media)
+					return
 				}
 			}
 		}
 	}
-	return nil
 }
 
 // finalImage excludes private thoughts and unfinished previews.
@@ -136,9 +145,10 @@ func finalImage(p Part) bool {
 
 // ImageIntent projects only the constraints needed during route resolution.
 func (r *Request) ImageIntent() protocol.ImageIntent {
-	refs := r.ImageReferences()
-	in := protocol.ImageIntent{Explicit: r.Image != nil, Edit: len(refs) > 0, References: len(refs), Count: 1}
-	for _, m := range refs {
+	in := protocol.ImageIntent{Explicit: r.Image != nil, Count: 1}
+	for m := range r.imageReferences {
+		in.Edit = true
+		in.References++
 		if m.Source == MediaSourceFileID || m.Source == MediaSourceURL && !strings.HasPrefix(m.Data, "data:image/") {
 			in.Remote = true
 		}

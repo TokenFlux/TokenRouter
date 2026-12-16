@@ -46,6 +46,15 @@ type Usage struct {
 	Speed              string `json:"speed,omitzero"`               // Anthropic usage.speed mode such as "fast"
 }
 
+// UsageFromInclusiveTokenUsage projects inclusive input totals into the IR's
+// disjoint prompt and cache buckets. The original wire counters stay intact.
+func UsageFromInclusiveTokenUsage(src protocol.TokenUsage) Usage {
+	u := UsageFromTokenUsage(src)
+	u.Input = max(u.Input-u.CacheRead-u.CacheWrite, 0)
+	u.ImageCacheRead = min(u.ImageCacheRead, u.CacheRead)
+	return u
+}
+
 // UsageFromTokenUsage converts disjoint protocol.TokenUsage counters into an IR
 // Usage value. Negative counts clamp to zero, positive 5m or 1h breakdowns
 // populate their respective TTL pointers, and missing aggregate cache writes

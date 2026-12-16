@@ -136,6 +136,11 @@ func (s ProviderSnapshot) ResolveModelRouteForEffort(requested, effort string, s
 // transport for a text or image operation on the same provider snapshot.
 func (s ProviderSnapshot) ResolveModelRouteForIntent(requested, effort string, source capability.ProtocolID, fallbacks map[capability.ProtocolID][]capability.ProtocolID, intent protocol.ImageIntent) (ResolvedModelRoute, bool) {
 	model, matched, effortMatched := s.ModelPolicy.ResolveForEffort(requested, effort)
+	// Image transports trim model names. Resolve endpoint restrictions and
+	// attributes against that same spelling, including a blank alias target.
+	if intent.Explicit || source == protocol.ProtocolImagesGenerations || source == protocol.ProtocolImagesEdits {
+		model = protocol.MappedImageModel(model, requested)
+	}
 	protocols := s.ProtocolsForModel(model)
 	if source == "" {
 		for _, target := range protocols.Enabled {

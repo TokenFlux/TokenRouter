@@ -149,7 +149,7 @@ func TestReadImagesSSECompletionMetadata(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, 9, result.Usage.OutputTokens)
 		require.Equal(t, 1, result.Counter.Count())
-		require.Len(t, result.Images, 1)
+		require.Len(t, result.Items, 1)
 	}
 }
 
@@ -168,4 +168,17 @@ func TestReadImagesBufferedResponseSkipsPreviews(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, calls)
 	require.Equal(t, "aW1hZ2U=", gjson.GetBytes(body, "data.0.b64_json").String())
+}
+
+// TestImageEventFailureLabel preserves provider diagnostics when the type
+// appears only on the event line, including the response identifier.
+func TestImageEventFailureLabel(t *testing.T) {
+	body := "event: response.failed\ndata: " + `{"response":{"id":"receipt","error":{"type":"invalid_request_error","code":"bad_image","message":"unsupported image"}}}` + "\n\n"
+	resp := &http.Response{Body: io.NopCloser(strings.NewReader(body))}
+	_, err := ReadImagesSSE(t.Context(), resp, imagesTestResponseOptions(), nil, nil)
+	require.NoError(t, resp.Body.Close())
+	var failure *OpenAIImagesUpstreamError
+	require.ErrorAs(t, err, &failure)
+	require.Equal(t, "bad_image", failure.Code)
+	require.Equal(t, "receipt", failure.UpstreamRequestID)
 }

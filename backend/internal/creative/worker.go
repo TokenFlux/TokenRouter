@@ -183,7 +183,7 @@ type CreativeRunExecutor interface {
 	// Prepare validates current group rules and admits a compatible provider for
 	// the run. Successful preparation transfers optional provider cleanup to the
 	// caller, while ErrCreativeExecutionPending requests a short capacity retry.
-	Prepare(context.Context, CreativeRun) (*CreativeExecution, error)
+	Prepare(context.Context, CreativeRun, CreativeRunPayload) (*CreativeExecution, error)
 	// IsRetryable reports whether an execution failure can consume another
 	// bounded worker attempt. Nonretryable errors enter release recovery, while
 	// retryable failures increment the saved run execution counter before
@@ -557,7 +557,7 @@ func (w *CreativeRunWorker) Process(ctx context.Context, runID string) (Creative
 		slots.Own(release)
 	}
 
-	execution, err := w.executor.Prepare(ctx, *run)
+	execution, err := w.executor.Prepare(ctx, *run, *payload)
 	if errors.Is(err, ErrCreativeExecutionPending) {
 		return CreativeProcessResult{RequeueAfter: DefaultCreativeConcurrencyRequeueDelay}, nil
 	}

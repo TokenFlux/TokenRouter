@@ -1,8 +1,11 @@
 package app
 
 import (
+	"bytes"
+	"encoding/base64"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,6 +19,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
@@ -284,6 +288,7 @@ func TestProtocolLabImageAdmission(t *testing.T) {
 	// The image endpoint is the only available target. An explicit non-image
 	// request must fail locally instead of incurring a charge.
 	require.GreaterOrEqual(t, send(gemini, text), 400)
+	require.GreaterOrEqual(t, send(gemini, strings.Replace(text, `"responseModalities"`, `"imageConfig":{},"responseModalities"`, 1)), 400)
 	require.Zero(t, calls.Load())
 	done := make(chan int, 1)
 	go func() { done <- send(images, `{"model":"art","prompt":"draw"}`) }()
@@ -302,4 +307,158 @@ func TestProtocolLabImageAdmission(t *testing.T) {
 	require.Equal(t, http.StatusOK, send(gemini, inferred))
 	require.Equal(t, http.StatusOK, send(gemini, explicit))
 	require.Equal(t, int32(3), calls.Load())
+}
+
+// TestProtocolLabImageReceipts drives the real reader with JSON and event
+// streams. A duplicate can carry the final usage, but never a second charge.
+func TestProtocolLabImageReceipts(t *testing.T) {
+	document, err := testkit.ReadTestdataFile("images/receipt.json")
+	require.NoError(t, err)
+	events, err := testkit.ReadTestdataFile("images/receipt.sse")
+	require.NoError(t, err)
+	const source = protocol.ProtocolGeminiGenerateContent
+	for _, mode := range []string{"streaming", "non_streaming"} {
+		for _, action := range []string{"generateContent", "streamGenerateContent"} {
+			t.Run(mode+"/"+action, func(t *testing.T) {
+				var calls atomic.Int32
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					calls.Add(1)
+					body, err := io.ReadAll(r.Body)
+					if err != nil || gjson.GetBytes(body, "model").String() != "gpt-image-2" || !strings.HasSuffix(r.URL.Path, "/images/generations") {
+						t.Errorf("unexpected upstream route %s, %v", r.URL.Path, err)
+					}
+					if mode == "streaming" {
+						if !gjson.GetBytes(body, "stream").Bool() {
+							t.Error("upstream streaming mode not honored")
+						}
+						w.Header().Set("Content-Type", "text/event-stream")
+						_, _ = w.Write(events)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write(document)
+				}))
+				defer server.Close()
+				lab := newProtocolLabRouter(t, labOptions{AllowedProtocols: []protocol.ProtocolID{source}, Providers: []labProvider{{ID: 101, Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey, BaseURL: server.URL, Model: "art", ModelMapping: map[string]string{"art": "gpt-image-2", "gpt-image-2": "forbidden-second-hop"}, EnabledProtocols: []protocol.ProtocolID{protocol.ProtocolImagesGenerations}, Credentials: map[string]any{"images_generations_mode": mode}}}})
+				req := httptest.NewRequest(http.MethodPost, "/v1beta/models/art:"+action, strings.NewReader(`{"contents":[{"parts":[{"text":"draw"}]}],"generation_config":{"image_config":{}}}`))
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Authorization", "Bearer lab-api-key")
+				rec := httptest.NewRecorder()
+				lab.ServeHTTP(rec, req)
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				require.EqualValues(t, 1, calls.Load())
+				require.Equal(t, 1, strings.Count(rec.Body.String(), labImagePNG))
+				require.NotContains(t, rec.Body.String(), "cHJldmlldw==")
+				require.Contains(t, rec.Body.String(), `"promptTokenCount":19`)
+				require.Eventually(t, func() bool { return len(lab.UsageLogs()) > 0 }, 2*time.Second, 10*time.Millisecond)
+				logs := lab.UsageLogs()
+				require.Len(t, logs, 1)
+				log := logs[0]
+				require.Equal(t, 1, log.ImageCount)
+				require.Equal(t, []int{13, 6, 9, 4, 42, 39}, []int{log.InputTokens, log.CacheReadTokens, log.ImageInputTokens, log.ImageCacheReadTokens, log.OutputTokens, log.ImageOutputTokens})
+			})
+		}
+	}
+}
+
+// TestProtocolLabImageEditIngress checks that a late prompt and a binary
+// source produce the same target document as a JSON data URL.
+func TestProtocolLabImageEditIngress(t *testing.T) {
+	received := make(chan []byte, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		received <- body
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/images/edits") {
+			_, _ = fmt.Fprintf(w, `{"data":[{"b64_json":"%s"}]}`, labImagePNG)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"candidates":[{"content":{"role":"model","parts":[{"inlineData":{"data":"%s","mimeType":"image/png"}}]},"finishReason":"STOP"}]}`, labImagePNG)
+	}))
+	defer server.Close()
+	lab := newProtocolLabRouter(t, labOptions{AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolImagesEdits}, Providers: []labProvider{{ID: 101, Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey, Model: "art", ModelMapping: map[string]string{"art": "gemini-2.5-flash-image"}, BaseURL: server.URL}}})
+	send := func(body io.Reader, contentType string) {
+		req := httptest.NewRequest(http.MethodPost, "/v1/images/edits", body)
+		req.Header.Set("Authorization", "Bearer lab-api-key")
+		req.Header.Set("Content-Type", contentType)
+		rec := httptest.NewRecorder()
+		lab.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		require.Equal(t, labImagePNG, gjson.GetBytes(rec.Body.Bytes(), "data.0.b64_json").String())
+	}
+	send(strings.NewReader(`{"prompt":"draw","model":"art","images":[{"image_url":"data:image/png;base64,`+labImagePNG+`"}]}`), "application/json")
+	var buf bytes.Buffer
+	form := multipart.NewWriter(&buf)
+	file, err := form.CreateFormFile("image", "img.png")
+	require.NoError(t, err)
+	png, err := base64.StdEncoding.DecodeString(labImagePNG)
+	require.NoError(t, err)
+	_, err = file.Write(png)
+	require.NoError(t, err)
+	require.NoError(t, form.WriteField("model", "art"))
+	require.NoError(t, form.WriteField("prompt", "draw"))
+	require.NoError(t, form.Close())
+	send(bytes.NewReader(buf.Bytes()), form.FormDataContentType())
+	require.Len(t, received, 2)
+	first, second := <-received, <-received
+	require.JSONEq(t, string(first), string(second))
+	require.Equal(t, labImagePNG, gjson.GetBytes(second, "contents.0.parts.1.inlineData.data").String())
+	// Native xAI editing needs the same uploaded file but consumes JSON.
+	lab = newProtocolLabRouter(t, labOptions{
+		AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolImagesEdits},
+		Providers: []labProvider{{
+			ID: 102, Platform: capability.PlatformGrok, Type: capability.ProviderTypeAPIKey, Model: "art",
+			ModelMapping: map[string]string{"art": "grok-imagine-image"}, BaseURL: server.URL,
+		}},
+	})
+	send(bytes.NewReader(buf.Bytes()), form.FormDataContentType())
+	require.Len(t, received, 1)
+	edit := <-received
+	require.Equal(t, "grok-imagine-image", gjson.GetBytes(edit, "model").String())
+	require.Equal(t, "data:image/png;base64,"+labImagePNG, gjson.GetBytes(edit, "image.url").String())
+	require.Eventually(t, func() bool { return len(lab.UsageLogs()) == 1 }, 2*time.Second, 10*time.Millisecond)
+	log := lab.UsageLogs()[0]
+	require.NotNil(t, log.ImageUsage)
+	require.Equal(t, 1, log.ImageUsage.Inputs)
+	require.Equal(t, 1, log.ImageCount)
+}
+
+// TestProtocolLabImageNativeGemini preserves unknown fields and reads the
+// submitted image-size hint from a native snake_case request for settlement.
+func TestProtocolLabImageNativeGemini(t *testing.T) {
+	const model = "gemini-3-pro-image-preview"
+	const path = "/v1beta/models/" + model + ":generateContent"
+	const body = `{"contents":[{"parts":[{"text":"draw"}]}],"generation_config":{"response_modalities":["IMAGE"],"image_config":{"image_size":"4K"}},"vendorControl":{"id":9007199254740993}}`
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		raw, err := io.ReadAll(r.Body)
+		if err != nil || gjson.GetBytes(raw, "vendorControl.id").Raw != "9007199254740993" {
+			t.Error("native extension was lost or rounded")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"candidates":[{"content":{"role":"model","parts":[{"inlineData":{"data":"%s","mimeType":"image/png"}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":23}}`, labImagePNG)
+	}))
+	defer server.Close()
+	source := protocol.ProtocolGeminiGenerateContent
+	lab := newProtocolLabRouter(t, labOptions{
+		AllowedProtocols:  []protocol.ProtocolID{source},
+		ProtocolFallbacks: map[protocol.ProtocolID][]protocol.ProtocolID{source: {}},
+		Providers:         []labProvider{{ID: 102, Platform: capability.PlatformGemini, Type: capability.ProviderTypeAPIKey, Model: model, BaseURL: server.URL}},
+	})
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer lab-api-key")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	lab.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.EqualValues(t, 1, calls.Load())
+	require.Contains(t, rec.Body.String(), labImagePNG)
+	require.Eventually(t, func() bool { return len(lab.UsageLogs()) == 1 }, 2*time.Second, 10*time.Millisecond)
+	log := lab.UsageLogs()[0]
+	require.Equal(t, 1, log.ImageCount)
+	require.Equal(t, new("4K"), log.ImageInputSize)
 }

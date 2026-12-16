@@ -21,7 +21,8 @@ import (
 func TestCreateGeminiTestPayload_ImageModel(t *testing.T) {
 	t.Parallel()
 
-	payload := geminiTestPayload("gemini-2.5-flash-image", "draw a tiny robot", provider.ProviderTestTypeImage)
+	payload, err := geminiTestPayload("gemini-2.5-flash-image", "draw a tiny robot", provider.ProviderTestTypeImage)
+	require.NoError(t, err)
 
 	var parsed struct {
 		Contents []struct { // probe conversation messages
@@ -51,7 +52,8 @@ func TestCreateGeminiTestPayload_ImageModel(t *testing.T) {
 func TestCreateGeminiTestPayload_ExplicitTypeOverridesModelName(t *testing.T) {
 	t.Parallel()
 
-	textPayload := geminiTestPayload("gemini-2.5-flash-image", "reply briefly", provider.ProviderTestTypeText)
+	textPayload, err := geminiTestPayload("gemini-2.5-flash-image", "reply briefly", provider.ProviderTestTypeText)
+	require.NoError(t, err)
 	var textParsed map[string]any
 	require.NoError(t, json.Unmarshal(textPayload, &textParsed))
 	require.NotContains(t, textParsed, "generationConfig")
@@ -59,7 +61,8 @@ func TestCreateGeminiTestPayload_ExplicitTypeOverridesModelName(t *testing.T) {
 	parts := testassert.MustType[[]any](content["parts"])
 	require.Equal(t, "reply briefly", testassert.MustType[map[string]any](parts[0])["text"])
 
-	imagePayload := geminiTestPayload("gemini-2.5-flash", "draw a tiny robot", provider.ProviderTestTypeImage)
+	imagePayload, err := geminiTestPayload("gemini-2.5-flash", "draw a tiny robot", provider.ProviderTestTypeImage)
+	require.NoError(t, err)
 	var imageParsed map[string]any
 	require.NoError(t, json.Unmarshal(imagePayload, &imageParsed))
 	config := testassert.MustType[map[string]any](imageParsed["generationConfig"])

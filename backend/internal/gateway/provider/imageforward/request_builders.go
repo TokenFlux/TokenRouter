@@ -1,7 +1,6 @@
 package imageforward
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -84,7 +83,7 @@ func ConstructIR(run creative.CreativeRun, payload creative.CreativeRunPayload) 
 
 // prepareRequest resolves only capability policy. The fully mapped model is
 // already fixed by the routing plan and is never mapped again here.
-func (d *Dependencies) prepareRequest(ctx context.Context, target *gatewayprovider.ExecutionProvider, original *ir.Request, client protocol.ProtocolID, model string) (imageAttempt, error) {
+func prepareRequest(target *gatewayprovider.ExecutionProvider, original *ir.Request) (imageAttempt, error) {
 	if original == nil || original.Image == nil {
 		return imageAttempt{}, errors.New("image request is required")
 	}
@@ -92,29 +91,31 @@ func (d *Dependencies) prepareRequest(ctx context.Context, target *gatewayprovid
 	if intent.Count > 1 || intent.Preview || original.Sampling.CandidateCount != nil && *original.Sampling.CandidateCount > 1 {
 		return imageAttempt{}, errors.New("multiple outputs or previews require a native image route")
 	}
-	a := imageAttempt{
-		requestedModel: original.Model, model: model,
-		operation: protocol.ProtocolImagesGenerations, gif: intent.GIF, references: intent.References,
+	candidate, ok := target.Route.Candidate()
+	if !ok || !candidate.Image || candidate.Models.ProviderMappedModel == "" {
+		return imageAttempt{}, errors.New("resolved image route is required")
 	}
+	model := candidate.Models.ProviderMappedModel
+	route := convert.Route{Client: candidate.ClientProtocol, Upstream: candidate.UpstreamProtocol}
+	a := imageAttempt{requestedModel: original.Model, model: model, operation: route.Upstream, gif: intent.GIF, references: intent.References}
 	a.prompt, _ = original.ImageInputs()
-	if original.Image.Operation != "generate" {
-		a.operation = protocol.ProtocolImagesEdits
-	}
-	route := convert.Route{Client: client, Upstream: a.operation}
 	dialect := &route.Dialect.Image
-	switch target.Record.Platform {
-	case capability.PlatformGemini:
-		route.Upstream = protocol.ProtocolGeminiGenerateContent
-	case capability.PlatformGrok:
-		dialect.Grok = true
-	case capability.PlatformOpenAI:
-		if target.View().IsOpenAIOAuthLike() {
-			route.Upstream = protocol.ProtocolOpenAIResponses
-			dialect.OAuth = true
-			dialect.MainModel = target.View().CodexImageResponsesModel()
-			a.stream = true
-		} else {
-			mode, err := gatewayprovider.ExecutionProtocolRecord(target).ImageStreamMode(a.operation)
+	switch route.Upstream {
+	case protocol.ProtocolGeminiGenerateContent:
+	case protocol.ProtocolOpenAIResponses:
+		dialect.OAuth = true
+		dialect.MainModel = target.View().CodexImageResponsesModel()
+		a.stream = true
+		// The Responses image tool has its own generate/edit operation inside
+		// the selected carrier. ImagesExecutor uses it for event names.
+		a.operation = protocol.ProtocolImagesGenerations
+		if intent.Edit {
+			a.operation = protocol.ProtocolImagesEdits
+		}
+	case protocol.ProtocolImagesGenerations, protocol.ProtocolImagesEdits:
+		dialect.Grok = target.Record.Platform == capability.PlatformGrok
+		if !dialect.Grok {
+			mode, err := gatewayprovider.ExecutionProtocolRecord(target).ImageStreamMode(route.Upstream)
 			if err != nil {
 				return a, err
 			}
@@ -124,16 +125,9 @@ func (d *Dependencies) prepareRequest(ctx context.Context, target *gatewayprovid
 			}
 		}
 	default:
-		return a, errors.New("unsupported image execution platform")
+		return a, errors.New("unsupported image route")
 	}
 	attributes := gatewayprovider.ExecutionModelAttributes(target, model)
-	if (target.Capabilities == nil || target.Capabilities.Target.Model != model) && d.Attributes != nil {
-		resolved, err := gatewayprovider.ResolveModelAttributes(ctx, target, model, d.Attributes, string(route.Upstream))
-		if err != nil {
-			return a, err
-		}
-		attributes = resolved.Attributes
-	}
 	req := *original
 	req.Model = model
 	req.Stream = a.stream
@@ -151,17 +145,15 @@ func (d *Dependencies) prepareRequest(ctx context.Context, target *gatewayprovid
 	}
 	a.size = req.Image.Size
 	if dialect.Grok {
+		req.Image.ResponseFormat = "b64_json"
 		a.size = strings.ToLower(a.size)
 	}
 	if route.Upstream != protocol.ProtocolGeminiGenerateContent {
 		a.quality = strings.TrimSpace(req.Image.Quality)
 	}
-	x, err := convert.NewExchangeFromIR(&req, convert.Options{Route: route, ClientModel: a.requestedModel})
-	if err != nil {
-		return a, err
-	}
-	a.body, a.contentType, err = x.UpstreamPayload()
-	a.losses = append(a.losses, x.Losses()...)
+	body, typ, losses, err := convert.EncodeImageRequest(&req, route)
+	a.body, a.contentType = body, typ
+	a.losses = append(a.losses, losses...)
 	return a, err
 }
 

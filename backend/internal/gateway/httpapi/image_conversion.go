@@ -1,29 +1,26 @@
 package httpapi
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/imageforward"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/generatecontent"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // image_conversion.go connects the two HTTP ingress families to one selected
@@ -36,142 +33,40 @@ type ImageConversion struct {
 	Keepalive    time.Duration
 }
 
-// geminiImageIntent inspects only routing evidence. Native paths keep the full
-// request, even when it contains fields the cross-protocol codec cannot model.
-func geminiImageIntent(body []byte) protocol.ImageIntent {
-	in := protocol.ImageIntent{Count: 1}
-	var modalitiesSet, imageConfig bool
-	for _, key := range []string{"generationConfig", "generation_config"} {
-		cfg := gjson.GetBytes(body, key)
-		if !cfg.Exists() {
-			continue
-		}
-		for _, k := range []string{"responseModalities", "response_modalities"} {
-			modalities := cfg.Get(k)
-			if !modalities.Exists() {
-				continue
-			}
-			modalitiesSet = true
-			for _, v := range modalities.Array() {
-				if strings.EqualFold(v.String(), "IMAGE") {
-					in.Explicit = true
-				}
-			}
-		}
-		for _, k := range []string{"imageConfig", "image_config"} {
-			if cfg.Get(k).IsObject() {
-				imageConfig = true
-			}
-		}
-		for _, k := range []string{"candidateCount", "candidate_count"} {
-			in.Count = max(in.Count, int(cfg.Get(k).Int()))
-		}
-	}
-	// An explicit text or audio request must never be promoted to a billable
-	// image call. Only infer an omitted choice from a resolved image-only model.
-	in.Explicit = in.Explicit || !modalitiesSet && imageConfig
-	in.Infer = !modalitiesSet && !imageConfig
-	if !in.Infer && !in.Explicit {
-		return in
-	}
-	// Most text-only requests contain no image or file parts. Avoid
-	// constructing a second copy of the whole conversation on this hot path.
-	if !bytes.Contains(body, []byte("inlineData")) && !bytes.Contains(body, []byte("inline_data")) && !bytes.Contains(body, []byte("fileData")) && !bytes.Contains(body, []byte("file_data")) && !bytes.Contains(body, []byte("\\u")) {
-		return in
-	}
-	// Retain only the last user turn's count or one earlier model result.
-	var inherited, remote bool
-	gjson.GetBytes(body, "contents").ForEach(func(_, turn gjson.Result) bool {
-		model := turn.Get("role").String() == "model"
-		if !model {
-			in.References = 0
-			in.Remote = false
-		}
-		turn.Get("parts").ForEach(func(_, p gjson.Result) bool {
-			if p.Get("thought").Bool() {
-				return true
-			}
-			for _, key := range []string{"inlineData", "inline_data", "fileData", "file_data"} {
-				ref := p.Get(key)
-				if !ref.IsObject() {
-					continue
-				}
-				mime := ref.Get("mimeType").String() + ref.Get("mime_type").String()
-				file := strings.HasPrefix(key, "file")
-				if mime != "" && !strings.HasPrefix(strings.ToLower(mime), "image/") {
-					continue
-				}
-				if model {
-					inherited = true
-					remote = file
-				} else {
-					in.References++
-					in.Remote = in.Remote || file
-				}
-				break
-			}
-			return true
-		})
-		return true
-	})
-	if in.References == 0 && inherited {
-		in.References = 1
-		in.Remote = remote
-	}
-	in.Edit = in.References > 0
-	return in
-}
-
 // FromImages carries parsed multipart bytes straight to GenerateContent.
-func (s *ImageConversion) FromImages(ctx context.Context, c *gin.Context, target *gatewayprovider.ExecutionProvider, parsed *media.ImageRequest, mapped string) (*forward.OpenAIResult, error) {
-	client := protocol.ProtocolImagesGenerations
-	if parsed.IsEdits() {
-		client = protocol.ProtocolImagesEdits
-	}
-	ctx = requeststate.WithClientProtocol(ctx, client)
+func (s *ImageConversion) FromImages(ctx context.Context, c *gin.Context, target *gatewayprovider.ExecutionProvider, parsed *upstream.ImageRequest) (*forward.OpenAIResult, error) {
 	selected, err := gatewayprovider.ProviderForProtocolAttempt(ctx, target)
 	if err != nil {
 		return nil, err
 	}
-	return s.execute(ctx, c, selected, parsed.IR(), client, mapped)
+	return s.execute(ctx, c, selected, parsed.Request)
 }
 
 // FromGemini decodes the original body after selection. The inference case
 // only reaches this boundary on a confirmed image-only model.
-func (s *ImageConversion) FromGemini(ctx context.Context, c *gin.Context, target *gatewayprovider.ExecutionProvider, body []byte, clientModel, mapped string, stream bool) (*forward.OpenAIResult, error) {
-	req, err := convert.DecodeRequest(protocol.ProtocolGeminiGenerateContent, body)
+func (s *ImageConversion) FromGemini(ctx context.Context, c *gin.Context, target *gatewayprovider.ExecutionProvider, body []byte, clientModel string, stream bool) (*forward.OpenAIResult, error) {
+	req, err := generatecontent.DecodeImageRequest(body)
 	if err != nil {
 		WriteGoogleError(c, http.StatusBadRequest, "Invalid image generation request")
 		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "invalid image generation request")
 	}
 	req.Model, req.Stream = clientModel, stream
-	if req.Image == nil {
-		req.Image = &ir.ImageOptions{Operation: "generate", N: 1}
-		if req.Sampling.CandidateCount != nil {
-			req.Image.N = int(*req.Sampling.CandidateCount)
-		}
-		if req.ImageIntent().Edit {
-			req.Image.Operation = "edit"
-		}
-	}
-	// Guard against disagreement between the lightweight inspection and the
-	// typed decoder before acquiring credentials or sending any user data.
-	if req.ImageIntent().Edit != requeststate.ImageIntentFromContext(ctx).Edit {
-		WriteGoogleError(c, http.StatusBadRequest, "Ambiguous image editing input")
-		return nil, apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "ambiguous image editing input")
-	}
-	return s.execute(ctx, c, target, req, protocol.ProtocolGeminiGenerateContent, mapped)
+	return s.execute(ctx, c, target, req)
 }
 
 // execute invokes the resolved endpoint exactly once, then converts only
 // the response presentation. The caller decides whether to try another target.
 // @project-doc docs/architecture/protocol_conversion.md#image_conversion
-func (s *ImageConversion) execute(ctx context.Context, c *gin.Context, target *gatewayprovider.ExecutionProvider, req *ir.Request, client protocol.ProtocolID, mapped string) (*forward.OpenAIResult, error) {
+func (s *ImageConversion) execute(ctx context.Context, c *gin.Context, target *gatewayprovider.ExecutionProvider, req *ir.Request) (*forward.OpenAIResult, error) {
 	if s == nil {
 		return nil, errors.New("image conversion is unavailable")
 	}
 	started := time.Now()
-	upstream := target.Route.Protocol()
+	candidate, err := gatewayprovider.ResolveImageCapabilities(ctx, target, s.Dependencies.Attributes)
+	if err != nil {
+		return nil, err
+	}
+	client, upstream := candidate.ClientProtocol, candidate.UpstreamProtocol
 	endpoint := map[protocol.ProtocolID]string{
 		protocol.ProtocolGeminiGenerateContent: EndpointGeminiModels,
 		protocol.ProtocolOpenAIResponses:       EndpointResponses,
@@ -181,7 +76,7 @@ func (s *ImageConversion) execute(ctx context.Context, c *gin.Context, target *g
 	if endpoint == "" {
 		return nil, errors.New("invalid image route")
 	}
-	model := gatewayprovider.ExecutionModelPolicy(target).UpstreamModel(ctx, mapped)
+	model := candidate.Models.ProviderMappedModel
 	SetOpsUpstreamModel(c, model)
 	SetActualUpstreamEndpoint(c, endpoint)
 	// Keep generation independent of the client connection, but retain server
@@ -192,7 +87,7 @@ func (s *ImageConversion) execute(ctx context.Context, c *gin.Context, target *g
 		stop := StartOpenAISSEKeepalive(c, s.Keepalive)
 		defer stop()
 	}
-	diag := s.Dependencies.ExecuteIR(detached, target, req, client, model)
+	diag := s.Dependencies.ExecuteIR(detached, target, req)
 	counts := make(map[string]int)
 	for _, loss := range diag.Losses {
 		counts[string(loss.Kind)]++

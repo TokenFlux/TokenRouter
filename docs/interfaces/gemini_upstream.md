@@ -76,6 +76,8 @@ Gemini 正式支持三类提供商（其余通用导入类型无正式转发实�
 
 ## 模型、会话与生图计费
 
+- 原生 Gemini 与 Antigravity 按入口识别的[生图意图](protocol_capabilities.md#group_protocol_routes)复核目标型号，计数动作跳过生图资格判定。计费尺寸读取兼容 `imageSize` 和 `image_size`，不展开对话中的图片数据。
+
 - 模型链与目录：可请求模型由分组与实际可调度提供商能力决定（不含默认常量或无提供商支持的目标）。模型名依次经 Key 重定向、分组映射与提供商映射，Vertex 或 AI Studio 上游标识可与计费模型不同。
 - 通用目录与白名单：通用候选来自[统一模型目录](model_catalog_and_marketplace.md#model_catalog_resolution)；白名单为空允许任意型号（格式、认证与协议仍各自检查），默认测试型号用于探测。
 - Schema 清理：兼容层维护 thinking、工具 schema、图片、usage、终态与 thought signature。工具 schema 递归剥离不支持字段；INTEGER `exclusiveMinimum` 转为加 1 的 `minimum`（保留更严下界），无法等价转换的独占下界直接删除。

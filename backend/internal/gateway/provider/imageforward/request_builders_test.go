@@ -29,7 +29,8 @@ func prepareCreative(t *testing.T, platform string, run creative.CreativeRun, pa
 	if len(media) > 0 {
 		target.Capabilities = &modelrules.Resolution{Target: modelrules.Target{Model: model}, Attributes: modelcatalog.Attributes{Media: media[0]}}
 	}
-	a, err := (&Dependencies{}).prepareRequest(t.Context(), target, ConstructIR(run, payload), "", model)
+	req := ConstructIR(run, payload)
+	a, err := prepareRequest(selectedImageTarget(t, target, req, model), req)
 	require.NoError(t, err)
 	return a
 }
@@ -249,7 +250,7 @@ func TestPrepareRequestReusesBorrowedIRAndPreservesUnsupportedOptionsOnRetry(t *
 	target.Capabilities = &modelrules.Resolution{Target: modelrules.Target{Model: "gemini-image"}, Attributes: modelcatalog.Attributes{Media: &modelcatalog.MediaCapabilities{
 		ImageSizes: []string{"1K", "2K"}, AspectRatios: []string{"1:1", "16:9"}, Qualities: []string{},
 	}}}
-	a, err := (&Dependencies{}).prepareRequest(t.Context(), target, original, protocol.ProtocolImagesEdits, "gemini-image")
+	a, err := prepareRequest(selectedImageTarget(t, target, original, "gemini-image"), original)
 	require.NoError(t, err)
 	require.Equal(t, "2K", gjson.GetBytes(a.body, "generationConfig.imageConfig.imageSize").String())
 	require.Equal(t, "16:9", gjson.GetBytes(a.body, "generationConfig.imageConfig.aspectRatio").String())
@@ -279,12 +280,12 @@ func TestPrepareRequestProjectsLegalGeometry(t *testing.T) {
 func TestConstructIROAuthAndStreamingEdit(t *testing.T) {
 	req := ConstructIR(creative.CreativeRun{Model: "alias", Operation: "edit", ImageSize: "1K"},
 		creative.CreativeRunPayload{Prompt: "edit", Sources: []creative.CreativeInputImage{{Mime: "image/jpeg", Bytes: []byte("abc")}}})
-	deps := &Dependencies{}
+
 	oauth := gatewayprovider.NewExecutionProvider(&provider.Record{
 		Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeOAuth,
 		Extra: map[string]any{provider.CodexImageResponsesModelKey: "driver"},
 	})
-	tool, err := deps.prepareRequest(t.Context(), oauth, req, "", "gpt-image-2")
+	tool, err := prepareRequest(selectedImageTarget(t, oauth, req, "gpt-image-2"), req)
 	require.NoError(t, err)
 	require.Equal(t, "application/json", tool.contentType)
 	require.Equal(t, "driver", gjson.GetBytes(tool.body, "model").String())
@@ -295,7 +296,7 @@ func TestConstructIROAuthAndStreamingEdit(t *testing.T) {
 		Platform: capability.PlatformOpenAI, Type: capability.ProviderTypeAPIKey,
 		Credentials: map[string]any{"images_edits_mode": "streaming"},
 	})
-	edit, err := deps.prepareRequest(t.Context(), key, req, "", "gpt-image-2")
+	edit, err := prepareRequest(selectedImageTarget(t, key, req, "gpt-image-2"), req)
 	require.NoError(t, err)
 	require.True(t, edit.stream)
 	require.Contains(t, string(edit.body), "name=\"stream\"\r\n\r\ntrue")

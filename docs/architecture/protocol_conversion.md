@@ -57,11 +57,14 @@ Responses 的平铺条目在解码时按角色归并成消息，Messages 的 `to
 
 | 环节 | 跨模块契约 |
 | --- | --- |
-| 输入 | Images JSON 使用协议解码器，multipart 在入口解析文件并共用相同的图片参数和引用。创作台从任务和临时素材构造同一种 `ir.Request` |
+| 输入 | Images JSON、multipart 文件和创作台临时素材直接形成 `ir.Request`。网关单独持有原始正文、Content-Type、上传标记与会话摘要 |
 | 选路 | 请求仅携带无正文的生图意图与硬约束参与选号。按[协议准入](../interfaces/protocol_capabilities.md#group_protocol_routes)确认单个目标协议和最终模型 |
 | 转换 | 每次尝试从原始请求或 IR 快照进行尺寸、比例与模型能力适配，保留独立的 mask、显式零值和有序参考图。二进制载荷只读借用，原生透传保留原报文 |
 | 结果 | 图片结果沿用 `ir.Response`、`PartMedia` 与 `Usage`。任务直接消费已解码文件，HTTP 客户端使用自身的 JSON 或 SSE 编码器 |
 
+- Gemini 准入只读取输出配置、角色与媒体元数据，跳过文本和内联数据。准入与完整解码共用[输出判定](../interfaces/protocol_capabilities.md#group_protocol_routes)和 IR 参考图选择规则。原生请求保留原文，跨协议执行才解码完整对话。
+- 生图使用 `convert` 的同步请求编码与最终结果输出。输入校验、协议方言、`Loss` 和客户端编码共用 IR。每次尝试只复制可变参数，编码直接返回字节与 Content-Type，HTTP 读取器独立管理流、容量与交付。
+- Images JSON 与 SSE 由 `protocol/codec/images` 解码为可借用原文的结果。完成事件按 ID 或内容去重，重复事件仍可更新用量。原生调用按客户端模式透传或改写，单图消费者验证文件后只交付一份 `ir.Response`。
 - Gemini 多轮转 Images 按角色合并可见文本。当轮有图时按顺序保留全部参考图，否则继承最近一张模型成图。合并、未选历史图、尺寸近似及无法表达的可选参数按原始位置计入 `Loss`。图片输入数量只计算最终提交的参考图。
 - 跨协议参考图支持上传文件、内联 data URL 与 `inlineData`。远程 URL、厂商文件 ID、蒙版、动画、指定多张和预览均须有兼容路线。转换不主动下载用户输入。上游输出 URL 走[隔离下载](../interfaces/openai_upstream.md#images_url_backfill)。
 - 跨协议生图按最终图片交付。过滤预览、思考图和重复完成事件，保留真实 MIME、尺寸、质量及用量。Images 返回 Base64 或 data URL，Gemini 返回内联媒体。文本目标才将图片降级为 Markdown。

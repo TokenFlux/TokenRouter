@@ -16,6 +16,7 @@ import (
 	"golang.org/x/image/webp"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/images"
 )
 
 // image_bytes.go decodes base64 image payloads, detects supported image
@@ -52,15 +53,8 @@ type ImageResponse struct {
 	HasUsage           bool   `json:"-"` // includes an explicitly reported zero snapshot
 }
 
-// ImageOutput carries one bounded decoded file. Size and FrameCount are
-// populated when its container has been checked for delivery.
-type ImageOutput struct {
-	Index      int    // zero-based output index
-	Bytes      []byte // original file bytes
-	Mime       string // sniffed image MIME type
-	Size       string // measured width and height
-	FrameCount int    // validated GIF frames
-}
+// ImageOutput is shared with bounded image decoders and creative jobs.
+type ImageOutput = images.Output
 
 // ReadLimitedBody reads at most limit bytes from a nonnil reader into new
 // storage. Nonpositive limits select sixty-four MiB; reaching the limit
@@ -84,6 +78,28 @@ func DecodeBase64Image(raw string) (ImageOutput, error) {
 func NewImageResponse(limits protocol.ImageLimits) *ImageResponse {
 	limits = limits.Resolved()
 	return &ImageResponse{ResponseLimitBytes: limits.ResponseBytes, OutputLimitBytes: limits.OutputBytes}
+}
+
+// InspectImages applies transport budgets to borrowed codec spans. Keep
+// protocol errors typed for the caller's retry and health policy.
+func (r *ImageResponse) InspectImages(body []byte) (*images.Document, []byte, error) {
+	if int64(len(body)) > r.ResponseLimitBytes {
+		return nil, nil, ImageOverflow("convert")
+	}
+	doc, envelope, err := images.DecodeDocument(body)
+	if err != nil {
+		return nil, nil, InvalidImageResponse(err.Error())
+	}
+	if envelope != nil {
+		return nil, envelope, nil
+	}
+	for _, item := range doc.Items {
+		if _, err := r.CheckEncoded(item.InlineData()); err != nil {
+			return nil, nil, err
+		}
+	}
+	r.HasUsage = doc.HasUsage
+	return doc, nil, nil
 }
 
 // Decode decodes directly into one bounded file allocation. Encoded length
@@ -138,7 +154,17 @@ func (r *ImageResponse) DecodeOutput(encoded []byte) (ImageOutput, error) {
 	if err != nil {
 		return ImageOutput{}, err
 	}
-	data := file.Bytes
+	return r.ValidateOutput(file.Bytes)
+}
+
+// ValidateOutput checks downloaded and inline bytes under the same budget
+// without a second Base64 representation or an expanded pixel buffer.
+func (r *ImageResponse) ValidateOutput(data []byte) (ImageOutput, error) {
+	r.DecodedBytes = int64(len(data))
+	if r.DecodedBytes > r.OutputLimitBytes {
+		return ImageOutput{}, &ImageFailure{Code: ImageOutputTooLarge, Stage: "decode", Message: "Generated image exceeds the file size limit"}
+	}
+	file := ImageOutput{Bytes: data, Mime: SniffImageMIME(data)}
 	complete := false
 	switch file.Mime {
 	case "image/png":

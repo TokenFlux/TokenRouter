@@ -1737,7 +1737,7 @@ func bindCreativeTransientFixture(public *creative.Public, store creative.Creati
 // Prepare returns the configured preparation error or a provider-fifty-five
 // Gemini target. Its upstream model comes from the run, its release callback is
 // a no-op, and the target delegates the configured fake Execute behavior.
-func (e *creativeFakeExecutor) Prepare(ctx context.Context, run creative.CreativeRun) (*creative.CreativeExecution, error) {
+func (e *creativeFakeExecutor) Prepare(ctx context.Context, run creative.CreativeRun, _ creative.CreativeRunPayload) (*creative.CreativeExecution, error) {
 	if e.execPrepareErr != nil {
 		return nil, e.execPrepareErr
 	}

@@ -429,7 +429,7 @@ func (r *smokeFakeBillingRepo) Release(ctx context.Context, cmd *billingcore.Tas
 // Prepare supplies provider 55, Gemini platform and the run's model for the
 // fixed executor. Its release callback is empty because this fixture acquires
 // no scheduler capacity or provider resource.
-func (e *smokeFakeExecutor) Prepare(ctx context.Context, run creative.CreativeRun) (*creative.CreativeExecution, error) {
+func (e *smokeFakeExecutor) Prepare(ctx context.Context, run creative.CreativeRun, _ creative.CreativeRunPayload) (*creative.CreativeExecution, error) {
 	return &creative.CreativeExecution{
 		ProviderID:    55,
 		Platform:      creative.PlatformGemini,

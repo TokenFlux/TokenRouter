@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress/urlpolicy"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/images"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -71,8 +71,7 @@ func (options ImageBackfillOptions) ReportFailure(index int) {
 }
 
 // Backfill fills missing Base64 data in eligible nonstreaming image response
-// items. Disabled options, malformed JSON, stream mode, explicit URL format, or
-// a nonarray data field returns the supplied bytes. ValidateURL and Do are
+// items. The input document has already passed the shared Images decoder. ValidateURL and Do are
 // required for HTTP downloads.
 //
 // Existing nonblank Base64 items remain intact and each missing item is
@@ -81,22 +80,16 @@ func (options ImageBackfillOptions) ReportFailure(index int) {
 // other response fields, letting billing consumers read the pre-backfill
 // response metadata while downstream clients receive available Base64 content.
 // @project-doc docs/interfaces/openai_upstream.md#images_url_backfill
-func (options ImageBackfillOptions) Backfill(ctx context.Context, body []byte) []byte {
-	if !options.Enabled || !gjson.ValidBytes(body) || (options.Stream || strings.EqualFold(strings.TrimSpace(options.ResponseFormat), "url")) {
+func (options ImageBackfillOptions) Backfill(ctx context.Context, doc *images.Document) []byte {
+	body := doc.Body
+	if !options.Enabled || options.Stream || strings.EqualFold(strings.TrimSpace(options.ResponseFormat), "url") {
 		return body
 	}
-	items := gjson.GetBytes(body, "data")
-	if !items.IsArray() {
-		return body
-	}
-	for index, item := range items.Array() {
-		if !item.IsObject() || strings.TrimSpace(item.Get("b64_json").String()) != "" {
+	for index, item := range doc.Items {
+		if len(item.Encoded) > 0 || len(item.URL) == 0 || item.Decoded != nil {
 			continue
 		}
-		rawURL := strings.TrimSpace(item.Get("url").String())
-		if rawURL == "" {
-			continue
-		}
+		rawURL := string(item.URL)
 		encoded, err := options.FetchBase64(ctx, rawURL)
 		if err != nil {
 			// Download errors can expose signed URLs. Report the index while retaining
@@ -116,8 +109,16 @@ func (options ImageBackfillOptions) Backfill(ctx context.Context, body []byte) [
 	return body
 }
 
-// FetchBase64 returns standard Base64 for validated inline or downloaded image
-// bytes. Data URLs bypass HTTP and must fit the image byte budget and supported
+// FetchBase64 is the representation required by native JSON and SSE backfill.
+func (options ImageBackfillOptions) FetchBase64(ctx context.Context, rawURL string) (string, error) {
+	data, err := options.FetchBytes(ctx, rawURL)
+	if err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(data), nil
+}
+
+// FetchBytes returns validated inline or downloaded image bytes. Data URLs bypass HTTP and must fit the image byte budget and supported
 // sniffed formats. HTTP paths require ValidateURL and Do; validation checks
 // policy but the original trimmed URL is sent to retain signature-sensitive
 // escaping.
@@ -128,30 +129,37 @@ func (options ImageBackfillOptions) Backfill(ctx context.Context, body []byte) [
 // bodies from valid images before MIME sniffing and encoding. This function
 // closes every acquired response and rejects unsuccessful statuses, oversized
 // content, and unsupported formats.
-func (options ImageBackfillOptions) FetchBase64(ctx context.Context, rawURL string) (string, error) {
-	if strings.HasPrefix(strings.ToLower(rawURL), "data:") {
-		if encoded := NormalizeOpenAIImageBase64(rawURL); encoded != "" {
-			if len(encoded) > base64.StdEncoding.EncodedLen(int(OpenAIImageMaxDownloadBytes)) {
-				return "", errors.New("data url image exceeds size limit")
-			}
-			data, err := base64.StdEncoding.DecodeString(encoded)
-			if err == nil && int64(len(data)) <= OpenAIImageMaxDownloadBytes && IsBackfillImageContent(data) {
-				return encoded, nil
-			}
+func (options ImageBackfillOptions) FetchBytes(ctx context.Context, rawURL string) ([]byte, error) {
+	if len(rawURL) >= 5 && strings.EqualFold(rawURL[:5], "data:") {
+		_, encoded, ok := strings.Cut(rawURL, ",")
+		encoded = strings.TrimSpace(encoded)
+		if !ok || encoded == "" {
+			return nil, errors.New("data url payload is not valid base64")
 		}
-		return "", errors.New("data url payload is not valid base64")
+		if len(encoded) > base64.StdEncoding.EncodedLen(int(OpenAIImageMaxDownloadBytes)) {
+			return nil, errors.New("data url image exceeds size limit")
+		}
+		codec := base64.RawStdEncoding
+		if strings.HasSuffix(encoded, "=") {
+			codec = base64.StdEncoding
+		}
+		data, err := codec.DecodeString(encoded)
+		if err != nil || int64(len(data)) > OpenAIImageMaxDownloadBytes || !IsBackfillImageContent(data) {
+			return nil, errors.New("data url payload is not valid base64")
+		}
+		return data, nil
 	}
 	if options.Do == nil {
-		return "", errors.New("http upstream is not configured")
+		return nil, errors.New("http upstream is not configured")
 	}
 	// Validation can normalize base URLs in ways that change signed downloads.
 	// Check policy but send the original trimmed spelling, including escaping and trailing slash.
 	downloadURL := strings.TrimSpace(rawURL)
 	if _, err := options.ValidateURL(downloadURL); err != nil {
-		return "", fmt.Errorf("invalid image url: %w", err)
+		return nil, fmt.Errorf("invalid image url: %w", err)
 	}
 	if err := RejectPrivateImageHost(downloadURL); err != nil {
-		return "", err
+		return nil, err
 	}
 	downloadCtx, cancel := context.WithTimeout(upstream.WithHTTPUpstreamPublicHostsOnly(ctx), openAIImageURLDownloadTimeout)
 	// Release the per-image timeout after validation and reading complete; its
@@ -159,32 +167,32 @@ func (options ImageBackfillOptions) FetchBase64(ctx context.Context, rawURL stri
 	defer cancel()
 	req, err := http.NewRequestWithContext(downloadCtx, http.MethodGet, downloadURL, nil)
 	if err != nil {
-		return "", fmt.Errorf("build image download request: %w", err)
+		return nil, fmt.Errorf("build image download request: %w", err)
 	}
 	req.Header.Set("Accept", "image/*,*/*;q=0.8")
 	resp, err := options.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("download image: %w", err)
+		return nil, fmt.Errorf("download image: %w", err)
 	}
 	// Release download transport ownership on status, size, and format failures
 	// so optional response backfill cannot retain an acquired connection after returning.
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return "", fmt.Errorf("download image: unexpected status %d", resp.StatusCode)
+		return nil, fmt.Errorf("download image: unexpected status %d", resp.StatusCode)
 	}
 	// Read one extra byte to detect an oversized image before Base64 encoding,
 	// preventing a truncated prefix from being accepted as a complete backfill result.
 	data, err := io.ReadAll(io.LimitReader(resp.Body, OpenAIImageMaxDownloadBytes+1))
 	if err != nil {
-		return "", fmt.Errorf("read image body: %w", err)
+		return nil, fmt.Errorf("read image body: %w", err)
 	}
 	if int64(len(data)) > OpenAIImageMaxDownloadBytes {
-		return "", fmt.Errorf("downloaded image exceeds %d bytes", OpenAIImageMaxDownloadBytes)
+		return nil, fmt.Errorf("downloaded image exceeds %d bytes", OpenAIImageMaxDownloadBytes)
 	}
 	if !IsBackfillImageContent(data) {
-		return "", errors.New("download image: content is not an allowed image format")
+		return nil, errors.New("download image: content is not an allowed image format")
 	}
-	return base64.StdEncoding.EncodeToString(data), nil
+	return data, nil
 }
 
 // RejectPrivateImageHost rejects blocked literal or named hosts recognized by

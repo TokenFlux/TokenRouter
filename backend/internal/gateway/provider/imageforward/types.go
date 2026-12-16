@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/TokenFlux/TokenRouter/internal/creative"
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
@@ -55,7 +54,7 @@ type GeminiSelector interface {
 }
 
 // Dependencies holds shared Gin-free execution, scheduling, health, error-rule,
-// and Ops services used by Runner across image generation attempts.
+// and Ops services used by the worker across image generation attempts.
 type Dependencies struct {
 	StreamIdleTimeout time.Duration        // image stream read-gap limit, zero disables it
 	ImageLimits       protocol.ImageLimits // configured file and response limits
@@ -93,8 +92,8 @@ type Dependencies struct {
 	MaxSwitches int // maximum in-turn provider transitions (defaults to 3 when <= 0)
 }
 
-// AttemptDiagnostics carries the result of one provider exchange. Response,
-// Outputs and RawMessage are transient and must never be logged directly.
+// AttemptDiagnostics carries the result of one provider exchange. Response
+// and RawMessage are transient and must never be logged directly.
 type AttemptDiagnostics struct {
 	SentSize         string       // actual image size or resolution sent to the provider
 	SentQuality      string       // requested quality after target capability filtering
@@ -108,23 +107,22 @@ type AttemptDiagnostics struct {
 	ObservedStatus int    // real upstream status when the gateway synthesized a failure
 	Detail         string // numeric-only diagnostics
 
-	StatusCode         int                       // observed HTTP status or 0 for transport/semantic errors
-	ErrorCode          string                    // upstream or semantic protocol error code
-	ErrorType          string                    // upstream protocol error category
-	RawMessage         string                    // extracted upstream diagnostic text before prompt scrubbing
-	Retryable          bool                      // whether queue-level retries may run if failover exhausts
-	UserError          bool                      // true when failure stems from prompt, media, or parameter input
-	UpstreamURL        string                    // query-stripped outbound endpoint URL
-	RequestID          string                    // upstream request correlation header
-	SkipOps            bool                      // administrator passthrough rule requested skip_monitoring
-	ExcludeSLA         bool                      // administrator passthrough rule requested exclude_from_sla
-	FailoverErr        error                     // non-nil when gateway/media.RunImages should switch providers
-	TerminalErr        error                     // terminal classified CreativeUpstreamError when switching declines
-	ServedImageQuality string                    // Quality reported on an image receipt.
-	Outputs            []creative.CreativeOutput // decoded generated image outputs from succeeded attempt
-	Usage              *ir.Usage                 // disjoint counters retained independently of output delivery
-	ServiceTier        string                    // upstream billing service tier reported on response
-	ModelVersion       string                    // upstream model version identifier when returned
+	StatusCode         int       // observed HTTP status or 0 for transport/semantic errors
+	ErrorCode          string    // upstream or semantic protocol error code
+	ErrorType          string    // upstream protocol error category
+	RawMessage         string    // extracted upstream diagnostic text before prompt scrubbing
+	Retryable          bool      // whether queue-level retries may run if failover exhausts
+	UserError          bool      // true when failure stems from prompt, media, or parameter input
+	UpstreamURL        string    // query-stripped outbound endpoint URL
+	RequestID          string    // upstream request correlation header
+	SkipOps            bool      // administrator passthrough rule requested skip_monitoring
+	ExcludeSLA         bool      // administrator passthrough rule requested exclude_from_sla
+	FailoverErr        error     // non-nil when gateway/media.RunImages should switch providers
+	TerminalErr        error     // terminal classified CreativeUpstreamError when switching declines
+	ServedImageQuality string    // Quality reported on an image receipt.
+	Usage              *ir.Usage // disjoint counters retained independently of output delivery
+	ServiceTier        string    // upstream billing service tier reported on response
+	ModelVersion       string    // upstream model version identifier when returned
 }
 
 // providerProxyURL returns the configured proxy URL string for an execution

@@ -20,6 +20,7 @@ import (
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/images"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -49,9 +50,9 @@ func TestImageReceiptProjection(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, raw)
 	var diag AttemptDiagnostics
-	err = diag.consumeImageOutputs(t.Context(), doc, response, func(_ context.Context, rawURL string) (string, error) {
+	err = diag.consumeImageOutputs(t.Context(), doc, response, func(_ context.Context, rawURL string) ([]byte, error) {
 		require.True(t, strings.HasPrefix(rawURL, "https://cdn.example.com/"))
-		return base64.StdEncoding.EncodeToString(png), nil
+		return png, nil
 	})
 	require.NoError(t, err)
 	diag.observeImagesResult(upstream.AttemptResult{
@@ -66,10 +67,9 @@ func TestImageReceiptProjection(t *testing.T) {
 	require.EqualValues(t, 42, diag.Response.CreatedAt)
 	require.Equal(t, []string{"1x1"}, diag.ImageOutputSizes)
 	require.Equal(t, "high", diag.ServedImageQuality)
-	require.Len(t, diag.Outputs, 1)
-	require.Equal(t, png, diag.Outputs[0].Bytes)
+	require.Len(t, diag.Response.Parts, 1)
+	require.Equal(t, png, diag.Response.Parts[0].Media.Bytes)
 	media := diag.Response.Parts[0].Media
-	require.Same(t, &diag.Outputs[0].Bytes[0], &media.Bytes[0])
 	require.Equal(t, "upstream", media.RevisedPrompt)
 	require.Equal(t, "1x1", media.Size)
 	require.Equal(t, ir.MediaSourceBytes, media.Source)
@@ -89,7 +89,7 @@ func TestImageReceiptProjection(t *testing.T) {
 func TestImageReceiptUsagePresence(t *testing.T) {
 	for _, reported := range []bool{false, true} {
 		var diag AttemptDiagnostics
-		diag.acceptImage(upstream.ImageOutput{Bytes: []byte("img"), Mime: "image/png"}, upstream.ImageItem{}, 0)
+		diag.acceptImage(upstream.ImageOutput{Bytes: []byte("img"), Mime: "image/png"}, images.Item{}, 0)
 		diag.observeImagesResult(upstream.AttemptResult{ObservedImages: 1, HasUsage: reported})
 		require.Equal(t, reported, diag.creativeUsage().HasUsage)
 		require.Equal(t, reported, diag.Response.Usage != nil)
@@ -109,9 +109,9 @@ func TestImageReceiptDownloadFailure(t *testing.T) {
 		doc, _, err := response.InspectImages([]byte(`{"data":[{"url":"https://cdn.example.com/result.png"}]}`))
 		require.NoError(t, err)
 		downloads := 0
-		err = diag.consumeImageOutputs(t.Context(), doc, response, func(context.Context, string) (string, error) {
+		err = diag.consumeImageOutputs(t.Context(), doc, response, func(context.Context, string) ([]byte, error) {
 			downloads++
-			return "", errors.New("expired")
+			return nil, errors.New("expired")
 		})
 		require.Equal(t, upstream.ImageDownloadFailure(), err)
 		diag.observeImagesResult(upstream.AttemptResult{
@@ -124,7 +124,6 @@ func TestImageReceiptDownloadFailure(t *testing.T) {
 		require.EqualValues(t, 3, diag.Usage.CacheWrite)
 		require.EqualValues(t, 4, diag.Usage.Input)
 		require.Nil(t, diag.Response)
-		require.Empty(t, diag.Outputs)
 	})
 }
 
@@ -195,7 +194,7 @@ func TestCreativeImageDownloadBinding(t *testing.T) {
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(image))}, nil
 		}},
 	}
-	encoded, err := targets.imageDownloader(value).FetchBase64(context.Background(), rawURL)
+	encoded, err := OutputDownloader(value, targets.Requests, targets.Transport).FetchBase64(context.Background(), rawURL)
 	require.NoError(t, err)
 	require.Equal(t, base64.StdEncoding.EncodeToString(image), encoded)
 	require.Equal(t, 1, calls)
@@ -214,7 +213,7 @@ func TestCreativeImageDownloadRejectsUnsafeResults(t *testing.T) {
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("<html>not an image</html>"))}, nil
 		}},
 	}
-	fetch := targets.imageDownloader(value).FetchBase64
+	fetch := OutputDownloader(value, targets.Requests, targets.Transport).FetchBase64
 	for _, raw := range []string{"https://127.0.0.1/image.png", "https://10.0.0.1/image.png", "https://[::1]/image.png", "file:///etc/passwd"} {
 		_, err := fetch(context.Background(), raw)
 		require.Error(t, err)
@@ -270,7 +269,7 @@ func TestExecuteIRImageReceipts(t *testing.T) {
 				model = "grok-imagine-image"
 			}
 			req := &ir.Request{Model: model, Image: &ir.ImageOptions{Operation: "generate", N: 1}, Messages: []ir.Message{{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: "draw"}}}}}
-			diag := d.ExecuteIR(t.Context(), target, req, protocol.ProtocolGeminiGenerateContent, model)
+			diag := d.ExecuteIR(t.Context(), selectedImageTarget(t, target, req, model), req)
 			require.NoError(t, diag.TerminalErr)
 			require.NoError(t, diag.FailoverErr)
 			require.Equal(t, 1, generations)
@@ -311,7 +310,7 @@ func TestCompletedImageClosesRetryWindow(t *testing.T) {
 			}}
 			d := Dependencies{Requests: fakeImageRequests{}, Credentials: &provider.OpenAIExecutionCredentials{}, Transport: tr}
 			req := ConstructIR(creative.CreativeRun{Operation: "generate", Model: "gpt-image-2"}, creative.CreativeRunPayload{Prompt: "draw"})
-			diag := d.ExecuteIR(t.Context(), target, req, "", req.Model)
+			diag := d.ExecuteIR(t.Context(), selectedImageTarget(t, target, req, req.Model), req)
 			require.Error(t, diag.TerminalErr)
 			require.NoError(t, diag.FailoverErr)
 			require.Equal(t, tc.count, diag.ObservedImages)
@@ -341,7 +340,7 @@ func TestConvertedImageIdleBudget(t *testing.T) {
 		d := Dependencies{Requests: fakeImageRequests{}, Credentials: &provider.OpenAIExecutionCredentials{}, Transport: tr, StreamIdleTimeout: time.Second}
 		req := ConstructIR(creative.CreativeRun{Operation: "generate", Model: "gpt-image-2"}, creative.CreativeRunPayload{Prompt: "draw"})
 		start := time.Now()
-		diag := d.ExecuteIR(t.Context(), target, req, protocol.ProtocolGeminiGenerateContent, req.Model)
+		diag := d.ExecuteIR(t.Context(), selectedImageTarget(t, target, req, req.Model), req)
 		require.Error(t, diag.TerminalErr)
 		require.Zero(t, diag.ObservedImages)
 		require.Equal(t, time.Second, time.Since(start))

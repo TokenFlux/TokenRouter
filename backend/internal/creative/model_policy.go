@@ -240,7 +240,8 @@ func (q *creativeModelQuery) resolve(ctx context.Context, model string, display 
 			if provider == nil || provider.PlatformID() != platform || !provider.IsSchedulable() || !provider.IsModelSupported(mapped) {
 				continue
 			}
-			finalModel := mappedCatalogModel(provider, mapped)
+			alias, _ := provider.ResolveMappedModel(mapped)
+			finalModel := protocol.MappedImageModel(alias, mapped)
 			if !q.policy.allowsUpstream(finalModel) {
 				continue
 			}
@@ -251,9 +252,10 @@ func (q *creativeModelQuery) resolve(ctx context.Context, model string, display 
 				target = aware.AttributeTarget(finalModel)
 			}
 			for _, operation := range q.group.Operations[platform] {
+				intent := ImageOperationIntent(operation)
 				for _, candidate := range OperationRoutes([]string{platform}, operation, q.group.AllowsProtocol) {
 					source := candidate.Source
-					upstream, ok := provider.ResolveProtocol(source, q.group.ProtocolFallbacks, ImageOperationIntent(operation))
+					upstream, ok := provider.ResolveProtocol(source, q.group.ProtocolFallbacks, intent)
 					if !ok {
 						continue
 					}
@@ -263,11 +265,8 @@ func (q *creativeModelQuery) resolve(ctx context.Context, model string, display 
 					if err != nil {
 						return creativeModelRoute{}, false, err
 					}
-					if err := routing.RequireImageOutput(resolved.Attributes); err != nil {
+					if err := routing.RequireImageOperation(resolved.Attributes, source, intent); err != nil {
 						capabilityErr = err
-						continue
-					}
-					if !creativeAttributesAllowOperation(resolved.Attributes, operation) {
 						continue
 					}
 					if resolved.Attributes.Media != nil {
@@ -312,22 +311,6 @@ func (q *creativeModelQuery) resolve(ctx context.Context, model string, display 
 		return creativeModelRoute{}, false, capabilityErr
 	}
 	return creativeModelRoute{}, false, nil
-}
-
-// creativeAttributesAllowOperation checks whether resolved model input
-// modalities and declared media.image_operations permit operation.
-func creativeAttributesAllowOperation(attrs modelcatalog.Attributes, operation string) bool {
-	if operation == CreativeOperationEdit || operation == CreativeOperationInpaint {
-		if attrs.InputModalities != nil && len(*attrs.InputModalities) > 0 && !slices.Contains(*attrs.InputModalities, "image") {
-			return false
-		}
-	}
-	if attrs.Media != nil && len(attrs.Media.ImageOperations) > 0 {
-		if !CreativeContainsOption(attrs.Media.ImageOperations, operation) {
-			return false
-		}
-	}
-	return true
 }
 
 // normalizeRouteOutputFormats preserves catalog static output formats (such as

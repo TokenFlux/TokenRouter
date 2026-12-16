@@ -57,6 +57,10 @@ type decodedGenConfig struct {
 // or empty contents arrays, invalid generationConfig bounds, non-object tool
 // schemas or arguments, or IR structural violations return a descriptive error.
 func DecodeRequest(body []byte) (*ir.Request, error) {
+	return decodeRequest(body, false)
+}
+
+func decodeRequest(body []byte, imageOnly bool) (*ir.Request, error) {
 	var raw wireInboundRequest
 	if err := unmarshalJSONObject(body, &raw); err != nil {
 		return nil, fmt.Errorf("decode generatecontent request: %w", err)
@@ -96,7 +100,7 @@ func DecodeRequest(body []byte) (*ir.Request, error) {
 		topUnknown = insertRawMember(topUnknown, "toolConfig", tcExtra)
 	}
 
-	genDecoded, err := decodeGenerationConfigField(raw.GenerationConfig)
+	genDecoded, err := decodeGenerationConfigField(raw.GenerationConfig, imageOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -515,22 +519,19 @@ func decodeFileDataPart(wp wirePart) (ir.Part, error) {
 	if strings.TrimSpace(uri) == "" {
 		return ir.Part{}, errors.New("fileData requires non-empty fileUri")
 	}
-	mime := strings.TrimSpace(wp.FileData.MimeType)
-	srcKind := classifyFileURISource(uri)
+	media := fileMedia(wp.FileData.MimeType, uri)
 	unknown, err := mergeNestedPartUnknown(wp.Unknown, wp.ThoughtSignature, "fileData", wp.FileData.Unknown)
 	if err != nil {
 		return ir.Part{}, err
 	}
 	return ir.Part{
-		Kind: ir.PartMedia,
-		Media: &ir.Media{
-			Type:   classifyMimeModality(mime, uri),
-			MIME:   mime,
-			Source: srcKind,
-			Data:   uri,
-		},
-		Extra: toExtra(unknown),
+		Kind:  ir.PartMedia,
+		Media: &media, Extra: toExtra(unknown),
 	}, nil
+}
+
+func fileMedia(mime, uri string) ir.Media {
+	return ir.Media{Type: classifyMimeModality(mime, uri), MIME: strings.TrimSpace(mime), Source: classifyFileURISource(uri), Data: uri}
 }
 
 // classifyFileURISource maps HTTP, HTTPS, Cloud Storage ("gs://"), and inline
@@ -1153,10 +1154,13 @@ func decodeToolConfigField(raw jsontext.Value, hasMixedTools bool) (*ir.ToolChoi
 // Omitted or null values return a zero decodedGenConfig, empty `{}` wrappers
 // record `res.extra = "{}"`, and non-positive maxOutputTokens/candidateCount or
 // negative topK values return an error.
-func decodeGenerationConfigField(raw jsontext.Value) (decodedGenConfig, error) {
+func decodeGenerationConfigField(raw jsontext.Value, imageOnly bool) (decodedGenConfig, error) {
 	var res decodedGenConfig
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		if imageOnly {
+			res.image = &ir.ImageOptions{Operation: "generate", N: 1}
+		}
 		return res, nil
 	}
 	var gc wireGenerationConfig
@@ -1195,7 +1199,8 @@ func decodeGenerationConfigField(raw jsontext.Value) (decodedGenConfig, error) {
 	}
 
 	gcUnknown := cloneValueMap(gc.Unknown)
-	if gc.ImageConfig != nil || slices.ContainsFunc(gc.ResponseModalities, func(v string) bool { return strings.EqualFold(v, "IMAGE") }) {
+	explicit, infer := imageOutput(gc.ResponseModalities, gc.ImageConfig != nil)
+	if explicit || infer && imageOnly {
 		res.image = &ir.ImageOptions{Operation: "generate", N: 1, ResponseModalities: gc.ResponseModalities}
 		if gc.CandidateCount != nil {
 			res.image.N = int(*gc.CandidateCount)
@@ -1218,6 +1223,13 @@ func decodeGenerationConfigField(raw jsontext.Value) (decodedGenConfig, error) {
 			return res, err
 		}
 		gcUnknown = insertRawMember(gcUnknown, "responseModalities", rawModalities)
+		if gc.ImageConfig != nil {
+			rawImage, err := marshalDeterministic(gc.ImageConfig)
+			if err != nil {
+				return res, err
+			}
+			gcUnknown = insertRawMember(gcUnknown, "imageConfig", rawImage)
+		}
 	}
 
 	outFmt, keepMimeInExtra, err := decodeGenerationOutputFormat(gc.ResponseMimeType, gc.ResponseSchema, gc.ResponseJSONSchema)

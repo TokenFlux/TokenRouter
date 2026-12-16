@@ -19,7 +19,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -164,14 +163,10 @@ func TestOpenAIImagesOAuthTransportErrorAfterDownstreamWriteDoesNotFailover(t *t
 // converts a two-image parsed request into Responses tool input. The tool
 // receives the count, selected image model and supplied prompt.
 func TestBuildOpenAIImagesResponsesRequest_PassesThroughNForMultiImageModels(t *testing.T) {
-	parsed := &media.ImageRequest{
-		Endpoint:     upstreamcore.OpenAIImagesGenerationsEndpoint,
-		Model:        "gpt-image-2",
-		Prompt:       "draw a cat",
-		ImageOptions: ir.ImageOptions{N: 2},
-	}
+	parsed, err := upstreamcore.ParseImageRequest(upstreamcore.OpenAIImagesGenerationsEndpoint, "application/json", []byte(`{"prompt":"draw a cat","model":"gpt-image-2","n":2}`))
+	require.NoError(t, err)
 
-	body, err := upstreamopenai.BuildOpenAIImagesResponsesRequest(parsed, "gpt-image-2", upstreamopenai.ImagesResponsesMainModel)
+	body, err := upstreamopenai.BuildOpenAIImagesResponsesRequest(parsed.Request, "gpt-image-2", upstreamopenai.ImagesResponsesMainModel)
 	require.NoError(t, err)
 	require.NotNil(t, body)
 	require.Equal(t, int64(2), gjson.GetBytes(body, "tools.0.n").Int())
@@ -184,13 +179,10 @@ func TestBuildOpenAIImagesResponsesRequest_PassesThroughNForMultiImageModels(t *
 // image_generation tool and retains the same tool type and image model in its
 // declaration.
 func TestBuildOpenAIImagesResponsesRequest_ForcesImageToolChoice(t *testing.T) {
-	parsed := &media.ImageRequest{
-		Endpoint: upstreamcore.OpenAIImagesGenerationsEndpoint,
-		Model:    "gpt-image-2",
-		Prompt:   "draw a cat",
-	}
+	parsed, err := upstreamcore.ParseImageRequest(upstreamcore.OpenAIImagesGenerationsEndpoint, "application/json", []byte(`{"prompt":"draw a cat","model":"gpt-image-2"}`))
+	require.NoError(t, err)
 
-	body, err := upstreamopenai.BuildOpenAIImagesResponsesRequest(parsed, "gpt-image-2", upstreamopenai.ImagesResponsesMainModel)
+	body, err := upstreamopenai.BuildOpenAIImagesResponsesRequest(parsed.Request, "gpt-image-2", upstreamopenai.ImagesResponsesMainModel)
 	require.NoError(t, err)
 	require.NotNil(t, body)
 	require.Equal(t, "image_generation", gjson.GetBytes(body, "tool_choice.type").String())
@@ -202,14 +194,10 @@ func TestBuildOpenAIImagesResponsesRequest_ForcesImageToolChoice(t *testing.T) {
 // DALL-E 3 request with count two. The native compatibility rule omits n
 // while retaining the selected tool model.
 func TestBuildOpenAIImagesResponsesRequest_DoesNotPassNForDallE3(t *testing.T) {
-	parsed := &media.ImageRequest{
-		Endpoint:     upstreamcore.OpenAIImagesGenerationsEndpoint,
-		Model:        "dall-e-3",
-		Prompt:       "draw a cat",
-		ImageOptions: ir.ImageOptions{N: 2},
-	}
+	parsed, err := upstreamcore.ParseImageRequest(upstreamcore.OpenAIImagesGenerationsEndpoint, "application/json", []byte(`{"prompt":"draw a cat","model":"dall-e-3","n":2}`))
+	require.NoError(t, err)
 
-	body, err := upstreamopenai.BuildOpenAIImagesResponsesRequest(parsed, "dall-e-3", upstreamopenai.ImagesResponsesMainModel)
+	body, err := upstreamopenai.BuildOpenAIImagesResponsesRequest(parsed.Request, "dall-e-3", upstreamopenai.ImagesResponsesMainModel)
 	require.NoError(t, err)
 	require.NotNil(t, body)
 	require.False(t, gjson.GetBytes(body, "tools.0.n").Exists())
@@ -220,15 +208,10 @@ func TestBuildOpenAIImagesResponsesRequest_DoesNotPassNForDallE3(t *testing.T) {
 // editing request with explicit input fidelity and source URL. The OAuth tool
 // uses edit action and omits the unsupported fidelity field.
 func TestBuildOpenAIImagesResponsesRequest_StripsInputFidelity(t *testing.T) {
-	parsed := &media.ImageRequest{
-		Endpoint:     upstreamcore.OpenAIImagesEditsEndpoint,
-		Model:        "gpt-image-2",
-		Prompt:       "replace background",
-		ImageOptions: ir.ImageOptions{InputFidelity: "high"},
-		References:   []ir.Part{{Kind: ir.PartMedia, Media: ir.ImageReference("https://example.com/source.png")}},
-	}
+	parsed, err := upstreamcore.ParseImageRequest(upstreamcore.OpenAIImagesEditsEndpoint, "application/json", []byte(`{"prompt":"replace background","model":"gpt-image-2","input_fidelity":"high","images":[{"image_url":"https://example.com/source.png"}]}`))
+	require.NoError(t, err)
 
-	body, err := upstreamopenai.BuildOpenAIImagesResponsesRequest(parsed, "gpt-image-2", upstreamopenai.ImagesResponsesMainModel)
+	body, err := upstreamopenai.BuildOpenAIImagesResponsesRequest(parsed.Request, "gpt-image-2", upstreamopenai.ImagesResponsesMainModel)
 	require.NoError(t, err)
 	require.NotNil(t, body)
 	require.False(t, gjson.GetBytes(body, "tools.0.input_fidelity").Exists())
@@ -241,11 +224,9 @@ func TestBuildOpenAIImagesResponsesRequest_StripsInputFidelity(t *testing.T) {
 // string.
 func TestBuildOpenAIImagesResponsesRequest_RequiresVerbatimUserPrompt(t *testing.T) {
 	prompt := "画一个蓝色马克杯，杯身只写“SkelOT”，保持大小写；白色背景，不要增加其他文字。"
-	parsed := &media.ImageRequest{
-		Endpoint:     upstreamcore.OpenAIImagesGenerationsEndpoint,
-		Model:        "gpt-image-2",
-		Prompt:       prompt,
-		ImageOptions: ir.ImageOptions{N: 1},
+	parsed := &ir.Request{
+		Model: "gpt-image-2", Image: &ir.ImageOptions{Operation: "generate", N: 1},
+		Messages: []ir.Message{{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: prompt}}}},
 	}
 
 	body, err := upstreamopenai.BuildOpenAIImagesResponsesRequest(parsed, "gpt-image-2", upstreamopenai.ImagesResponsesMainModel)
@@ -529,12 +510,8 @@ func TestForwardOpenAIImagesOAuthPreservesTLSRouterMatchAcrossAgentTaskRecovery(
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", nil)
-	parsed := &media.ImageRequest{
-		Endpoint:     upstreamcore.OpenAIImagesGenerationsEndpoint,
-		Model:        "gpt-image-2",
-		Prompt:       "draw a square",
-		ImageOptions: ir.ImageOptions{N: 1, ResponseFormat: "b64_json"},
-	}
+	parsed, err := upstreamcore.ParseImageRequest(upstreamcore.OpenAIImagesGenerationsEndpoint, "application/json", []byte(`{"prompt":"draw a square","model":"gpt-image-2","response_format":"b64_json"}`))
+	require.NoError(t, err)
 	const routedUA = "codex-tui/9.9.9 (Mac OS X 14.0; arm64) iTerm (codex-tui; 9.9.9)"
 	routerMatch := egress.TLSFingerprintRouterMatchResult{
 		Matched:                 true,
@@ -543,7 +520,7 @@ func TestForwardOpenAIImagesOAuthPreservesTLSRouterMatchAcrossAgentTaskRecovery(
 		TLSFingerprintProfileID: 0,
 	}
 
-	result, err := svc.forwardOpenAIImagesOAuth(context.Background(), c, provider, parsed, "", routerMatch)
+	result, err := svc.ForwardImages(imagePlan(t.Context(), parsed), c, provider, nil, parsed, routerMatch)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Equal(t, 1, registerCalls)

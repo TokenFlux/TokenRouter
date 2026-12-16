@@ -33,15 +33,12 @@ func TestCreativeExecutorGroupPolicyUsesFinalModel(t *testing.T) {
 				require.Equal(t, platform, selected)
 				require.Equal(t, "draw", run.Model, "调度器仍从原始请求模型解析分组规则")
 				return &Selection{
-					ResolveAttributes: func(_ context.Context, model string) (modelrules.Resolution, error) {
-						return testkit.OfflineView().Resolve(modelrules.Target{Model: model}, modelcatalog.Attributes{}), nil
-					},
 					ProviderID: 55, Platform: platform, Acquired: true,
-					ResolveModel: func(_ context.Context, model string) string {
+					Resolve: func(_ context.Context, model string) (modelrules.Resolution, error) {
 						require.Equal(t, "provider-alias", model)
 						calls++
 						admitted = mapping[model]
-						return admitted
+						return testkit.OfflineView().Resolve(modelrules.Target{Model: admitted}, modelcatalog.Attributes{}), nil
 					},
 					ExecuteAttempt: func(context.Context, CreativeRun, CreativeRunPayload) (*CreativeExecuteResult, error) {
 						require.Equal(t, final, admitted, "发送的必须是通过上游白名单检查的模型")
@@ -54,7 +51,7 @@ func TestCreativeExecutorGroupPolicyUsesFinalModel(t *testing.T) {
 				Select: selectProvider,
 			}
 			run := CreativeRun{Platform: platform, GroupID: 12, Model: "draw", Operation: CreativeOperationGenerate}
-			prepared, err := executor.Prepare(context.Background(), run)
+			prepared, err := executor.Prepare(context.Background(), run, CreativeRunPayload{})
 			require.NoError(t, err)
 			require.Equal(t, final, prepared.UpstreamModel)
 			require.Equal(t, platform, prepared.Platform)
@@ -104,23 +101,20 @@ func TestCreativeExecutorGroupPolicyRestrictionStages(t *testing.T) {
 					}
 					selected++
 					return &Selection{
-						ResolveAttributes: func(_ context.Context, model string) (modelrules.Resolution, error) {
-							return testkit.OfflineView().Resolve(modelrules.Target{Model: model}, modelcatalog.Attributes{}), nil
-						},
 						Acquired: true, Platform: PlatformOpenAI,
 						Release: func() { released++ },
-						ResolveModel: func(_ context.Context, model string) string {
+						Resolve: func(_ context.Context, model string) (modelrules.Resolution, error) {
 							if tc.disabled {
 								require.Equal(t, "gpt-image-1", model)
-								return model
+								return testkit.OfflineView().Resolve(modelrules.Target{Model: model}, modelcatalog.Attributes{}), nil
 							}
 							require.Equal(t, "group-model", model)
-							return "gpt-image-2"
+							return testkit.OfflineView().Resolve(modelrules.Target{Model: "gpt-image-2"}, modelcatalog.Attributes{}), nil
 						},
 					}, nil
 				},
 			}
-			prepared, err := executor.Prepare(context.Background(), CreativeRun{GroupID: 12, Model: "gpt-image-1"})
+			prepared, err := executor.Prepare(context.Background(), CreativeRun{GroupID: 12, Model: "gpt-image-1"}, CreativeRunPayload{})
 			if tc.blocked {
 				require.Error(t, err)
 				require.False(t, IsRetryableCreativeError(err))
@@ -151,7 +145,7 @@ func TestCreativeExecutorPolicyReadFailureStopsSelection(t *testing.T) {
 		t.Fatal("无法取得分组策略时不能继续选提供商")
 		return nil, nil
 	}}
-	_, err := executor.Prepare(context.Background(), CreativeRun{GroupID: 12, Model: "gpt-image-1"})
+	_, err := executor.Prepare(context.Background(), CreativeRun{GroupID: 12, Model: "gpt-image-1"}, CreativeRunPayload{})
 	require.ErrorContains(t, err, "policy is unavailable")
 }
 

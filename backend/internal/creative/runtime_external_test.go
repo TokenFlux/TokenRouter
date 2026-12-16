@@ -467,7 +467,7 @@ func (c *parallelCreativeUserCache) ReleaseUserSlot(context.Context, int64, stri
 // Prepare returns a provider-fifty-five target that delegates to this
 // overlapping executor. Platform stays unset and the upstream model comes from
 // the supplied run; its release callback performs no provider-capacity cleanup.
-func (e *overlappingCreativeExecutor) Prepare(_ context.Context, run creative.CreativeRun) (*creative.CreativeExecution, error) {
+func (e *overlappingCreativeExecutor) Prepare(_ context.Context, run creative.CreativeRun, _ creative.CreativeRunPayload) (*creative.CreativeExecution, error) {
 	return &creative.CreativeExecution{
 		ProviderID: 55,
 		Target: creativeFixtureTarget(func(ctx context.Context, run creative.CreativeRun, payload creative.CreativeRunPayload) (*creative.CreativeExecuteResult, error) {

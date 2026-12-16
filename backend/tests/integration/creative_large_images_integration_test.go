@@ -26,6 +26,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	"github.com/TokenFlux/TokenRouter/internal/creative/rediscache"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/images"
 	"github.com/TokenFlux/TokenRouter/internal/testutil/rediscontainer"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
@@ -85,8 +86,8 @@ func largeImageFixture(t testing.TB, height int) ([]byte, []byte) {
 func readLargeImage(body []byte) ([]byte, error) {
 	response := upstream.NewImageResponse(protocol.ImageLimits{})
 	var file []byte
-	opts := openai.ImageResponseOptions{Response: response, Consume: func(doc *upstream.ImageDocument) error {
-		decoded, err := response.Decode(doc.Items[0].Encoded)
+	opts := openai.ImageResponseOptions{Response: response, Consume: func(doc *images.Document) error {
+		decoded, err := response.DecodeOutput(doc.Items[0].Encoded)
 		file = decoded.Bytes
 		return err
 	}}

@@ -9,36 +9,39 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/images"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
-// outputs.go projects one image exchange into IR and Creative Studio results.
-// Both views borrow the same decoded file. Receipt counters survive a local
+// outputs.go retains one verified IR response for both delivery paths.
+// Receipt counters survive a local
 // delivery error, so a failed download cannot trigger another generation.
 
-// imageDownloader binds only the selected proxy and public target policy.
+// OutputDownloader binds only the selected proxy and public target policy.
 // Generated output downloads must not inherit generation credentials or
 // request-body capture. Inline data URLs need no transport.
-func (d *Dependencies) imageDownloader(target *gatewayprovider.ExecutionProvider) openai.ImageBackfillOptions {
-	if d == nil || d.Requests == nil || d.Transport == nil || target == nil {
+// @project-doc docs/interfaces/openai_upstream.md#images_url_backfill
+func OutputDownloader(target *gatewayprovider.ExecutionProvider, requests RequestBuilderServices, transport httpclient.UpstreamTransport) openai.ImageBackfillOptions {
+	if requests == nil || transport == nil || target == nil {
 		return openai.ImageBackfillOptions{}
 	}
 	proxyURL := providerProxyURL(target)
 	return openai.ImageBackfillOptions{
-		ValidateURL: d.Requests.ValidateBaseURL,
+		ValidateURL: requests.ValidateBaseURL,
 		Do: func(req *http.Request) (*http.Response, error) {
 			req = req.WithContext(telemetry.WithoutRequestCapture(req.Context()))
-			return d.Transport.Do(req, proxyURL, target.Record.ID, target.Record.Concurrency)
+			return transport.Do(req, proxyURL, target.Record.ID, target.Record.Concurrency)
 		},
 	}
 }
 
 // consumeImageOutputs selects the first usable inline output before trying a
 // protected download. Only the download may be retried.
-func (diag *AttemptDiagnostics) consumeImageOutputs(ctx context.Context, doc *upstream.ImageDocument, response *upstream.ImageResponse, fetchImage func(context.Context, string) (string, error)) error {
+func (diag *AttemptDiagnostics) consumeImageOutputs(ctx context.Context, doc *images.Document, response *upstream.ImageResponse, fetchImage func(context.Context, string) ([]byte, error)) error {
 	diag.ModelVersion = doc.Model
 	for _, item := range doc.Items {
 		if item.Decoded != nil {
@@ -65,9 +68,9 @@ func (diag *AttemptDiagnostics) consumeImageOutputs(ctx context.Context, doc *up
 		rawURL := string(item.URL)
 		inline := len(rawURL) >= len("data:") && strings.EqualFold(rawURL[:len("data:")], "data:")
 		for attempt := 0; fetchImage != nil && attempt < 3 && ctx.Err() == nil; attempt++ {
-			encoded, err := fetchImage(ctx, rawURL)
+			data, err := fetchImage(ctx, rawURL)
 			if err == nil {
-				decoded, decodeErr := response.DecodeOutput([]byte(encoded))
+				decoded, decodeErr := response.ValidateOutput(data)
 				if failure, ok := errors.AsType[*upstream.ImageFailure](decodeErr); ok && failure.Code == upstream.ImageOutputTooLarge {
 					return decodeErr
 				}
@@ -95,7 +98,7 @@ func (diag *AttemptDiagnostics) consumeImageOutputs(ctx context.Context, doc *up
 
 // acceptImage uses verified media metadata. GIFs checked by the streaming
 // reader already carry their measured size and frame count on the item.
-func (diag *AttemptDiagnostics) acceptImage(decoded upstream.ImageOutput, item upstream.ImageItem, createdAt int64) {
+func (diag *AttemptDiagnostics) acceptImage(decoded upstream.ImageOutput, item images.Item, createdAt int64) {
 	if decoded.Size != "" {
 		item.Size = decoded.Size
 		item.FrameCount = decoded.FrameCount
@@ -123,8 +126,7 @@ func (diag *AttemptDiagnostics) observeImagesResult(result upstream.AttemptResul
 	}
 	var usage *ir.Usage
 	if result.HasUsage {
-		u := ir.UsageFromTokenUsage(result.Usage)
-		u.Input = max(u.Input-u.CacheRead-u.CacheWrite, 0)
+		u := ir.UsageFromInclusiveTokenUsage(result.Usage)
 		usage = &u
 	}
 	diag.projectResult(usage)
@@ -140,8 +142,7 @@ func (diag *AttemptDiagnostics) projectResult(usage *ir.Usage) {
 	diag.Response.Usage = usage
 	diag.Response.ServiceTier = diag.ServiceTier
 	image := diag.Response.Parts[0].Media
-	diag.Outputs = []creative.CreativeOutput{{Bytes: image.Bytes, Mime: image.MIME}}
-	diag.ObservedImages = len(diag.Outputs)
+	diag.ObservedImages = len(diag.Response.Parts)
 	diag.ImageFrameCount = image.FrameCount
 	if image.Size != "" {
 		diag.ImageOutputSizes = []string{image.Size}

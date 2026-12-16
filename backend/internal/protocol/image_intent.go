@@ -1,6 +1,9 @@
 package protocol
 
-import "strings"
+import (
+	"cmp"
+	"strings"
+)
 
 // image_intent.go describes the operation without carrying user data through
 // provider selection. Infer only applies to a mapped image-only model.
@@ -23,8 +26,14 @@ type ImageIntent struct {
 func ImageEditField(name string) bool {
 	key, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(name)), "[")
 	switch key {
-	case "image", "images", "mask", "input_image_mask", "reference_images":
+	case "image", "images", "image_url", "mask", "mask_image_url", "input_image_mask", "reference_images":
 		return true
 	}
 	return false
+}
+
+// MappedImageModel resolves the spelling used for protocol selection,
+// attribute lookup and forwarding. A blank mapping preserves the group model.
+func MappedImageModel(mapped, group string) string {
+	return cmp.Or(strings.TrimSpace(mapped), strings.TrimSpace(group))
 }

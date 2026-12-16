@@ -7,6 +7,7 @@ import (
 
 	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
@@ -96,9 +97,6 @@ type OpenAIResponsesImageBillingConfig struct {
 	SizeTier  string // normalized image billing size tier
 	InputSize string // trimmed selected raw size evidence
 }
-
-// imageGIFRequirementKey isolates native image intent from Responses tool choices.
-type imageGIFRequirementKey struct{}
 
 // WithResponsesImageSelection captures image tool identities for candidate checks.
 // Each call replaces the previous turn's requirements, including an empty list;
@@ -621,7 +619,7 @@ func (p ImageIntentPolicy) ResolveOpenAIResponsesImageBillingConfigDetailed(reqB
 	if imageModel == "" {
 		imageModel = strings.TrimSpace(confirmedImageModel)
 	}
-	sizeTier := NormalizeImageSizeTier(imageSize)
+	sizeTier := pricing.NormalizeImageBillingTierOrDefault(imageSize)
 	return OpenAIResponsesImageBillingConfig{
 		Model:     imageModel,
 		SizeTier:  sizeTier,
@@ -677,7 +675,7 @@ func (p ImageIntentPolicy) ResolveOpenAIResponsesImageBillingConfigDetailedFromB
 	}
 	return OpenAIResponsesImageBillingConfig{
 		Model:     imageModel,
-		SizeTier:  NormalizeImageSizeTier(imageSize),
+		SizeTier:  pricing.NormalizeImageBillingTierOrDefault(imageSize),
 		InputSize: imageSize,
 	}, nil
 }
@@ -690,17 +688,4 @@ func (p ImageIntentPolicy) OpenAIJSONString(value gjson.Result) string {
 		return ""
 	}
 	return strings.TrimSpace(value.String())
-}
-
-// WithImageGIFRequirement marks a native image request for candidate filtering.
-// The flag belongs to this request context and survives retries; ordinary image
-// requests explicitly carry false so reused contexts cannot retain earlier intent.
-func WithImageGIFRequirement(ctx context.Context, enabled bool) context.Context {
-	return context.WithValue(ctx, imageGIFRequirementKey{}, enabled)
-}
-
-// ImageGIFRequired reports whether native image execution requires GIF output.
-func ImageGIFRequired(ctx context.Context) bool {
-	enabled, _ := ctx.Value(imageGIFRequirementKey{}).(bool)
-	return enabled
 }

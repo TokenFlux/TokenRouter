@@ -33,8 +33,6 @@ var (
 		protocol.ProtocolGeminiGenerateContent: generatecontentCodecAdapter{},
 	}
 	upstreamCodecs = map[protocol.ProtocolID]upstreamCodec{
-		protocol.ProtocolImagesGenerations:     imagesCodecAdapter{images.Codec{Protocol: protocol.ProtocolImagesGenerations}},
-		protocol.ProtocolImagesEdits:           imagesCodecAdapter{images.Codec{Protocol: protocol.ProtocolImagesEdits}},
 		protocol.ProtocolAnthropicMessages:     messagesCodecAdapter{},
 		protocol.ProtocolOpenAIResponses:       responsesCodecAdapter{},
 		protocol.ProtocolOpenAIChatCompletions: chatCodecAdapter{},
@@ -145,7 +143,9 @@ type generatecontentStreamDecoderAdapter struct {
 	*generatecontent.StreamDecoder // embedded stateful Gemini SSE stream decoder
 }
 
-// imagesCodecAdapter binds operation-aware JSON and SSE views.
+// imagesCodecAdapter exposes the client JSON and final SSE formats. Image
+// upstreams use EncodeImageRequest and borrowed document/event readers to
+// preserve multipart content types and defer file acquisition to transport.
 type imagesCodecAdapter struct{ images.Codec }
 
 // NewStreamDecoder allocates a fresh Anthropic Messages upstream StreamDecoder
@@ -341,9 +341,6 @@ func lookupUpstreamCodec(proto protocol.ProtocolID) (upstreamCodec, error) {
 	}
 	return u, nil
 }
-
-// NewStreamDecoder starts a fresh image deduplication scope.
-func (imagesCodecAdapter) NewStreamDecoder() StreamDecoder { return &images.StreamDecoder{} }
 
 // NewStreamEncoder selects generation or edit completion events.
 func (c imagesCodecAdapter) NewStreamEncoder(view ClientView) StreamEncoder {

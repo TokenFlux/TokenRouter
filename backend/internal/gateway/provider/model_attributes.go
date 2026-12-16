@@ -1019,7 +1019,7 @@ func PrepareModelAttributeParameters(ctx context.Context, value *ExecutionProvid
 		// Lifecycle streaming belongs to Responses, while frame controls belong
 		// to its image tool. Normalize only the tool so OAuth event delivery remains intact.
 		if strings.EqualFold(tool.Get("output_format").String(), "gif") || tool.Get("frame_count").Exists() || tool.Get("frame_duration_ms").Exists() {
-			parsed := &upstream.ImageRequest{HasMask: tool.Get("input_image_mask").Exists()}
+			parsed := &ir.ImageOptions{}
 			parsed.OutputFormat = tool.Get("output_format").String()
 			parsed.Size = tool.Get("size").String()
 			for _, field := range []struct {
@@ -1038,7 +1038,7 @@ func PrepareModelAttributeParameters(ctx context.Context, value *ExecutionProvid
 			if raw := tool.Get("partial_images"); raw.Exists() && raw.Raw != "0" {
 				return nil, apperror.BadRequest("IMAGE_GIF_PARAMS_INVALID", "GIF output does not support partial images")
 			}
-			if err := parsed.NormalizeGIF(); err != nil {
+			if err := upstream.NormalizeImageGIF(parsed, false, tool.Get("input_image_mask").Exists()); err != nil {
 				return nil, apperror.BadRequest("IMAGE_GIF_PARAMS_INVALID", err.Error())
 			}
 			if err := RequireImageGIF(value, protocol.ProtocolOpenAIResponses, image.Attributes); err != nil {

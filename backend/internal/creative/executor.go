@@ -26,7 +26,7 @@ type ExecutionGroup struct {
 	AllowsProtocol func(protocol.ProtocolID) bool
 	// ConfigureContext binds the selected entry and forced platform for
 	// scheduling. Execution receives a fresh group snapshot.
-	ConfigureContext func(context.Context, OperationRoute, string) context.Context
+	ConfigureContext func(context.Context, OperationRoute, CreativeRun, string, protocol.ImageIntent) context.Context
 }
 
 // Selection binds one provider admission to its model and execution callbacks.
@@ -36,8 +36,7 @@ type Selection struct {
 	Platform          string
 	Acquired, Waiting bool
 	Release           func()
-	ResolveModel      func(context.Context, string) string
-	ResolveAttributes func(context.Context, string) (modelrules.Resolution, error)
+	Resolve           func(context.Context, string) (modelrules.Resolution, error)
 	ExecuteAttempt    func(context.Context, CreativeRun, CreativeRunPayload) (*CreativeExecuteResult, error)
 }
 
@@ -66,7 +65,7 @@ type preparedExecution struct {
 // slots are released immediately. If only waiting selections remain, the worker
 // requeues the task without consuming an execution attempt.
 // @project-doc docs/domains/creative_studio.md#creative_model_policy
-func (e *Executor) Prepare(ctx context.Context, run CreativeRun) (*CreativeExecution, error) {
+func (e *Executor) Prepare(ctx context.Context, run CreativeRun, payload CreativeRunPayload) (*CreativeExecution, error) {
 	if e == nil {
 		return nil, errors.New("creative executor is not configured")
 	}
@@ -83,15 +82,18 @@ func (e *Executor) Prepare(ctx context.Context, run CreativeRun) (*CreativeExecu
 	if !allowed {
 		return nil, CreativeNonRetryableError("creative model %s is restricted by group %d", run.Model, run.GroupID)
 	}
+	intent := ImageOperationIntent(run.Operation)
+	intent.References = len(payload.Sources)
+	intent.GIF = run.FrameCount > 0 || OutputFormatFromMIME(run.ResponseMIMEType) == "gif"
 	var lastErr error
 	waiting := false
-	for _, route := range ExecutionRoutes(ctx, run, groupModel, "", group.AllowsProtocol) {
+	for _, route := range ExecutionRoutes(ctx, run, groupModel, payload.ThinkingLevel, group.AllowsProtocol) {
 		if e.Select == nil {
 			break
 		}
 		selectionCtx := ctx
 		if group.ConfigureContext != nil {
-			selectionCtx = group.ConfigureContext(ctx, route, run.Operation)
+			selectionCtx = group.ConfigureContext(ctx, route, run, groupModel, intent)
 		}
 		selection, selectErr := e.Select(selectionCtx, route.Platform, run)
 		if selectErr != nil {
@@ -105,18 +107,15 @@ func (e *Executor) Prepare(ctx context.Context, run CreativeRun) (*CreativeExecu
 			waiting = waiting || selection.Waiting
 			continue
 		}
-		model := strings.TrimSpace(selection.ResolveModel(selectionCtx, groupModel))
-		var resolved modelrules.Resolution
-		if selection.ResolveAttributes != nil {
-			resolved, err = selection.ResolveAttributes(selectionCtx, model)
-		}
-		if err != nil || model == "" || selection.Platform != route.Platform || !policy.allowsUpstream(model) ||
-			routing.RequireImageOperation(resolved.Attributes, route.Source, ImageOperationIntent(run.Operation)) != nil {
+		resolved, err := selection.Resolve(selectionCtx, groupModel)
+		model := resolved.Target.Model
+		if err != nil || model == "" || selection.Platform != route.Platform || !policy.allowsUpstream(model) {
 			if selection.Release != nil {
 				selection.Release()
 			}
 			if err != nil {
-				return nil, err
+				lastErr = err
+				continue
 			}
 			lastErr = CreativeNonRetryableError("creative upstream model %s is unavailable for group %d", model, run.GroupID)
 			continue

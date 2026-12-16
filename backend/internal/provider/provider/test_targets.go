@@ -4,8 +4,10 @@ import (
 	"context"
 
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
+	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
 // test_targets.go loads provider records and selects the platform executor for
@@ -90,7 +92,7 @@ func (t *TestTargets) LoadTestTarget(ctx context.Context, request provider.TestR
 // automatic text probes then check their selected text endpoint independently.
 // Routed group tests validate the selected upstream endpoint directly. Explicit
 // text permits unknown output, but a declared unsupported output fails.
-func resolveProbeType(ctx context.Context, lookup ModelAttributeLookup, value *provider.Record, groupID int64, model, protocol string, testTypes ...string) (string, error) {
+func resolveProbeType(ctx context.Context, lookup ModelAttributeLookup, value *provider.Record, groupID int64, model, endpoint string, testTypes ...string) (string, error) {
 	kind, explicit := provider.ProviderTestTypeFromArgs(testTypes...)
 	if route := provider.TestProtocolRouteFromContext(ctx); route.ClientProtocol != "" {
 		resolved := modelrules.Resolution{}
@@ -103,29 +105,23 @@ func resolveProbeType(ctx context.Context, lookup ModelAttributeLookup, value *p
 		}
 		// A routed test reads only its selected endpoint. Image capability on a
 		// different endpoint cannot authorize this request or change its test kind.
-		if !explicit {
-			if image := resolved.Attributes.OutputSupport("image"); image != nil && *image {
-				return provider.ProviderTestTypeImage, nil
-			}
-			kind = provider.ProviderTestTypeText
+		image := resolved.Attributes.OutputSupport("image")
+		if kind == provider.ProviderTestTypeImage || !explicit && image != nil && *image {
+			return imageProbe(resolved)
 		}
-		output := "text"
-		if kind == provider.ProviderTestTypeImage {
-			output = "image"
-		}
-		support := resolved.Attributes.OutputSupport(output)
+		support := resolved.Attributes.OutputSupport("text")
 		if support != nil && !*support {
 			return "", apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "the selected probe route does not support the required output")
 		}
-		if support == nil && (!explicit || kind == provider.ProviderTestTypeImage) {
+		if support == nil && !explicit {
 			return "", apperror.BadRequest("MODEL_CAPABILITY_UNKNOWN", "the selected probe route has no declared output capability")
 		}
-		return kind, nil
+		return provider.ProviderTestTypeText, nil
 	}
 	if explicit && kind != provider.ProviderTestTypeImage {
 		return kind, nil
 	}
-	imageProtocol := protocol
+	imageProtocol := endpoint
 	if value.Platform == provider.PlatformGrok || (value.Platform == provider.PlatformOpenAI && value.Type == provider.ProviderTypeAPIKey) {
 		imageProtocol = "openai_images_generations"
 	}
@@ -139,14 +135,14 @@ func resolveProbeType(ctx context.Context, lookup ModelAttributeLookup, value *p
 	}
 	image := resolved.Attributes.OutputSupport("image")
 	if image != nil && *image {
-		return provider.ProviderTestTypeImage, nil
+		return imageProbe(resolved)
 	}
 	if !explicit {
 		// OpenAI API keys and Grok use separate image and text endpoints. If the image route
 		// lacks support, resolve the actual text route before admitting an automatic text probe.
-		if lookup != nil && imageProtocol != protocol {
+		if lookup != nil && imageProtocol != endpoint {
 			var err error
-			resolved, err = lookup(ctx, value, groupID, model, protocol)
+			resolved, err = lookup(ctx, value, groupID, model, endpoint)
 			if err != nil {
 				return "", err
 			}
@@ -159,6 +155,14 @@ func resolveProbeType(ctx context.Context, lookup ModelAttributeLookup, value *p
 		return "", apperror.BadRequest("MODEL_CAPABILITY_UNKNOWN", "model output capability is unknown; configure image attributes or explicitly select a text test")
 	}
 	return "", apperror.BadRequest("MODEL_CAPABILITY_UNSUPPORTED", "the model does not declare the output required by this test")
+}
+
+// imageProbe sends a single generated image without reference input.
+func imageProbe(resolved modelrules.Resolution) (string, error) {
+	if err := routing.RequireImageOperation(resolved.Attributes, protocol.ProtocolImagesGenerations, protocol.ImageIntent{Explicit: true, Count: 1}); err != nil {
+		return "", err
+	}
+	return provider.ProviderTestTypeImage, nil
 }
 
 // applyProbeSampling removes forbidden sampling defaults from a routed test payload.

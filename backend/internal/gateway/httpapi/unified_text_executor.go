@@ -202,7 +202,7 @@ func (e *UnifiedTextExecutor) GenerateContent(
 		defaultMapped = strings.TrimSpace(clientModel)
 	}
 	if gatewayadapter.IsImageAttempt(ctx, target) && target.Route.Protocol() != protocol.ProtocolGeminiGenerateContent {
-		return e.Images.FromGemini(ctx, c, target, body, clientModel, defaultMapped, stream)
+		return e.Images.FromGemini(ctx, c, target, body, clientModel, stream)
 	}
 	if usesOpenAIExecutor(target) {
 		result, failure = e.OpenAI.Text.GenerateContent(ctx, c, target, body, cacheKey, defaultMapped, tls...)

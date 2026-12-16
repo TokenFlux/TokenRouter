@@ -7,7 +7,7 @@ package architecture
 
 // pureStandard permits in-memory parsing, encoding, Unicode validation, and caller-owned
 // streams for pure packages. File and network acquisition require narrower permissions.
-const pureStandard = `bufio bytes context crypto/rand crypto/sha256 encoding/base64 encoding/binary encoding/hex encoding/json
+const pureStandard = `bufio bytes cmp context crypto/rand crypto/sha256 encoding/base64 encoding/binary encoding/hex encoding/json
 encoding/json/jsontext encoding/json/v2 errors fmt golang.org/x/mod/semver golang.org/x/net/http/httpguts
 golang.org/x/sync/singleflight io iter maps math net/textproto net/url reflect regexp slices sort strconv strings sync
 testing time unicode unicode/utf8 unsafe`
@@ -177,7 +177,7 @@ internal/creative/provider internal/egress internal/egress/provider internal/gat
 internal/identity internal/identity/httpapi/authctx internal/infra/httpclient/...
 internal/infra/telemetry/... internal/infra/timingwheel/... internal/moderation internal/ops
 internal/pkg/ internal/protocol internal/protocol/anthropic
-internal/protocol/convert internal/protocol/gemini internal/protocol/google internal/protocol/ir
+internal/protocol/codec/generatecontent internal/protocol/codec/images internal/protocol/convert internal/protocol/gemini internal/protocol/google internal/protocol/ir
 internal/protocol/openai internal/protocol/qoder internal/protocol/sse internal/protocol/systemone
 internal/protocol/wirejson internal/routing internal/routing/accessview internal/routing/capability
 internal/routing/modelmap internal/scheduler internal/scheduler/policy internal/scheduler/rediscache
@@ -203,7 +203,7 @@ internal/scheduler internal/testutil/rediscontainer internal/testutil/postgresco
 		"internal/infra": {Production: "internal/infra/... internal/pkg/", Tests: "internal/testutil/rediscontainer migrations"},
 		"internal/moderation": {Production: `internal/server/adminapi internal/infra/httpclient/... internal/infra/telemetry/... internal/moderation/...
 internal/notification/contract internal/pkg/ internal/server/httpx internal/settings
-internal/upstream`, Tests: `internal/egress internal/gateway/media internal/identity/postgres internal/notification
+internal/upstream`, Tests: `internal/egress internal/identity/postgres internal/notification
 internal/upstream/openai`},
 		"internal/notification": {Production: `internal/server/adminapi internal/infra/telemetry/... internal/notification/... internal/pkg/ internal/server/httpx
 internal/settings`, Tests: "internal/testutil/assertion"},
@@ -266,7 +266,7 @@ internal/notification/smtp internal/notification/testkit internal/site`},
 internal/infra/postgres/... internal/scheduler internal/testutil/... migrations`, Tests: ""},
 		"internal/upstream": {Production: `internal/provider/modelrules internal/provider/qodermodel internal/modelcatalog internal/egress/urlpolicy internal/gateway/clientmeta internal/infra/httpclient/...
 internal/infra/telemetry/... internal/pkg/ internal/protocol internal/protocol/anthropic
-internal/protocol/convert internal/protocol/gemini internal/protocol/google
+internal/protocol/codec/images internal/protocol/convert internal/protocol/gemini internal/protocol/google
 internal/protocol/grok internal/protocol/ir internal/protocol/openai internal/protocol/qoder internal/protocol/sse
 internal/protocol/systemone internal/protocol/wirejson internal/routing/capability
 internal/routing/modelmap internal/upstream/...`, Tests: "internal/modelcatalog/testkit internal/protocol/testkit internal/testutil/assertion internal/testutil/rediscontainer"},
@@ -387,10 +387,10 @@ internal/upstream/bedrock/...`, Tests: ""},
 internal/upstream/deepseek/... internal/upstream/internal/usageclient
 internal/upstream/usagecontract internal/upstream/usageview`, Tests: ""},
 		"internal/upstream/gemini": {Production: `internal/infra/httpclient/... internal/infra/telemetry/... internal/pkg/ internal/protocol
-internal/protocol/anthropic internal/protocol/convert internal/protocol/gemini
+internal/protocol/anthropic internal/protocol/wirejson internal/protocol/convert internal/protocol/gemini
 internal/protocol/google internal/protocol/ir internal/protocol/openai internal/protocol/sse internal/upstream internal/upstream/gemini/...`, Tests: "internal/protocol/testkit"},
 		"internal/upstream/grok": {Production: `internal/provider/modelrules internal/modelcatalog internal/egress/urlpolicy internal/infra/httpclient/... internal/pkg/ internal/protocol
-internal/protocol/convert internal/protocol/grok internal/protocol/ir
+internal/protocol/codec/images internal/protocol/convert internal/protocol/grok internal/protocol/ir
 internal/protocol/openai internal/protocol/sse internal/protocol/wirejson
 internal/upstream internal/upstream/grok/... internal/upstream/usageview`, Tests: "internal/modelcatalog/testkit"},
 		"internal/upstream/kimi": {Production: `internal/upstream/internal/usageclient internal/upstream/kimi/... internal/upstream/usagecontract
@@ -400,7 +400,7 @@ internal/upstream/usageview`, Tests: ""},
 		"internal/upstream/ollama": {Production: "internal/provider/modelrules internal/modelcatalog internal/protocol/openai internal/upstream/ollama/... internal/upstream/usageview", Tests: ""},
 		"internal/upstream/openai": {Production: `internal/provider/modelrules internal/modelcatalog internal/egress/urlpolicy internal/gateway/clientmeta internal/infra/httpclient/...
 internal/infra/telemetry/... internal/pkg/ internal/protocol internal/protocol/anthropic
-internal/protocol/convert internal/protocol/ir internal/protocol/openai
+internal/protocol/codec/images internal/protocol/convert internal/protocol/ir internal/protocol/openai
 internal/protocol/sse internal/protocol/wirejson internal/upstream
 internal/upstream/openai/...`, Tests: "internal/protocol/testkit internal/testutil/assertion"},
 		"internal/upstream/qoder": {Production: `internal/provider/modelrules internal/provider/qodermodel internal/modelcatalog internal/infra/httpclient/... internal/infra/telemetry/... internal/pkg/ internal/protocol

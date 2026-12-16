@@ -1,56 +1,11 @@
 package media
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
-	"mime/multipart"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
-
-// TestImageRequestRoutingAndMultipart parses an alias before mapped-model
-// validation, then parses multipart editing with an upload. It checks
-// capability changes without model replacement, moderation/seed delegation
-// and BodyHash omission from serialized request output.
-func TestImageRequestRoutingAndMultipart(t *testing.T) {
-	request, err := ParseImageRequest("/v1/images/generations", "application/json", []byte(`{"model":"my-alias","prompt":"draw"}`), false)
-	require.NoError(t, err)
-	require.NoError(t, ValidateImageModel("text-model"))
-	require.Error(t, ValidateImageModel(""))
-	require.NoError(t, ValidateImageModel("gpt-image-2"))
-	require.Equal(t, "my-alias", request.Model)
-	basic, err := ParseImageRequest("/v1/images/generations", "application/json", []byte(`{"prompt":"draw"}`), true)
-	require.NoError(t, err)
-	require.Equal(t, "generate", basic.IR().Image.Operation)
-	withComplexity, err := ParseImageRequest("/v1/images/generations", "application/json", []byte(`{"prompt":"draw","complexity":"low"}`), true)
-	require.NoError(t, err)
-	require.Equal(t, "low", withComplexity.Complexity)
-	require.Equal(t, "low", withComplexity.IR().Image.Complexity)
-	var buf bytes.Buffer
-	writer := multipart.NewWriter(&buf)
-	require.NoError(t, writer.WriteField("prompt", "edit"))
-	require.NoError(t, writer.WriteField("size", "1536x1024"))
-	part, err := writer.CreateFormFile("image", "source.png")
-	require.NoError(t, err)
-	_, err = part.Write([]byte("source-image"))
-	require.NoError(t, err)
-	// Finish the multipart body before parsing its bytes, so the edit fixture
-	// includes its terminal boundary along with the supplied prompt, size and
-	// image upload.
-	require.NoError(t, writer.Close())
-	parsed, err := ParseImageRequest("/v1/images/edits", writer.FormDataContentType(), buf.Bytes(), true)
-	require.NoError(t, err)
-	require.True(t, parsed.IsEdits())
-	require.Len(t, parsed.References, 1)
-	require.Contains(t, string(parsed.ModerationBody()), "edit")
-	require.NotEmpty(t, parsed.StickySessionSeed())
-	require.Equal(t, 1, parsed.IR().ImageIntent().References)
-	encoded, err := json.Marshal(parsed)
-	require.NoError(t, err)
-	require.NotContains(t, string(encoded), "BodyHash")
-}
 
 // TestImageOutcomePreservesPartialAndTransportBoundaries combines failed
 // partial streams with successful OAuth, API-key JSON and API-key SSE

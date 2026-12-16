@@ -2,7 +2,11 @@ package upstream
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"mime/multipart"
+	"net/textproto"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -58,14 +62,14 @@ func TestParseImageRequestNullableAnimationControls(t *testing.T) {
 					req, err := ParseImageRequest(endpoint, "application/json", []byte(body))
 					require.NoError(t, err)
 					if test.frames == 0 {
-						require.Nil(t, req.FrameCount)
-						require.Nil(t, req.FrameDurationMS)
+						require.Nil(t, req.Image.FrameCount)
+						require.Nil(t, req.Image.FrameDurationMS)
 						return
 					}
-					require.NotNil(t, req.FrameCount)
-					require.NotNil(t, req.FrameDurationMS)
-					require.Equal(t, test.frames, *req.FrameCount)
-					require.Equal(t, test.duration, *req.FrameDurationMS)
+					require.NotNil(t, req.Image.FrameCount)
+					require.NotNil(t, req.Image.FrameDurationMS)
+					require.Equal(t, test.frames, *req.Image.FrameCount)
+					require.Equal(t, test.duration, *req.Image.FrameDurationMS)
 				})
 			}
 		})
@@ -107,7 +111,7 @@ func TestParseImageRequestRejectsDuplicateAndCaseVariantControls(t *testing.T) {
 	)
 	parsed, err := ParseImageRequest(OpenAIImagesEditsEndpoint, validType, validBody)
 	require.NoError(t, err)
-	require.Len(t, parsed.References, 2)
+	require.Len(t, parsed.ImageReferences(), 2)
 
 	for _, fields := range [][][2]string{
 		{{"model", "gpt-image-1-mini"}, {"model", "gpt-image-2"}, {"prompt", "edit"}},
@@ -123,12 +127,10 @@ func TestParseImageRequestRejectsDuplicateAndCaseVariantControls(t *testing.T) {
 
 	jsonComplexity, err := ParseImageRequest(OpenAIImagesGenerationsEndpoint, "application/json", []byte(`{"model":"gpt-image-2.6-sunburst","prompt":"poster","complexity":"low"}`))
 	require.NoError(t, err)
-	require.Equal(t, "low", jsonComplexity.Complexity)
-	require.Equal(t, "low", jsonComplexity.IR().Image.Complexity)
-
+	require.Equal(t, "low", jsonComplexity.Image.Complexity)
 	nullComplexity, err := ParseImageRequest(OpenAIImagesGenerationsEndpoint, "application/json", []byte(`{"model":"gpt-image-2.6-sunburst","prompt":"poster","complexity":null}`))
 	require.NoError(t, err)
-	require.Empty(t, nullComplexity.Complexity)
+	require.Empty(t, nullComplexity.Image.Complexity)
 
 	mpComplexityBody, mpComplexityType := buildEditMultipart(
 		[][2]string{{"model", "gpt-image-2.6-flare"}, {"prompt", "swap sign"}, {"complexity", "low"}},
@@ -136,8 +138,7 @@ func TestParseImageRequestRejectsDuplicateAndCaseVariantControls(t *testing.T) {
 	)
 	mpComplexity, err := ParseImageRequest(OpenAIImagesEditsEndpoint, mpComplexityType, mpComplexityBody)
 	require.NoError(t, err)
-	require.Equal(t, "low", mpComplexity.Complexity)
-	require.Equal(t, mpComplexity.Complexity, mpComplexity.IR().Image.Complexity)
+	require.Equal(t, "low", mpComplexity.Image.Complexity)
 }
 
 // TestValidateGIFJSONControls_EscapedNestedAndZeroAllocNonAnimated exercises
@@ -167,11 +168,8 @@ func TestValidateGIFJSONControls_EscapedNestedAndZeroAllocNonAnimated(t *testing
 		ValidateGIFJSONControls(malformedTools),
 		"duplicate GIF control: n",
 	)
-	require.ErrorContains(
-		t,
-		ParseOpenAIImagesJSONRequest(malformedTools, &ImageRequest{}),
-		"duplicate GIF control: n",
-	)
+	_, err := ParseImageRequest(OpenAIImagesGenerationsEndpoint, "application/json", malformedTools)
+	require.ErrorContains(t, err, "duplicate GIF control: n")
 	require.NoError(
 		t,
 		ValidateGIFJSONControls([]byte(`{"model":"gpt-5","model":"gpt-5","tools":[{"type":"image_generation","output_format":"png"}],"input":"static"}`)),
@@ -282,5 +280,112 @@ func TestImagesOperationBoundary(t *testing.T) {
 	} {
 		_, err := ParseImageRequest(OpenAIImagesGenerationsEndpoint, "application/json", []byte(raw))
 		require.ErrorContains(t, err, "edits endpoint")
+	}
+}
+
+// TestImagesSharedRequest checks controls, reference order and moderation
+// when the prompt arrives after the files and the mask precedes a source.
+func TestImagesSharedRequest(t *testing.T) {
+	const raw = `{"model":" art ","prompt":" edit ","stream":true,"size":"1024x1024","response_format":"B64_JSON","output_compression":0,"partial_images":0,"images":[{"image_url":"data:image/png;base64,YQ=="},{"image_url":"data:image/png;base64,Yg=="}],"mask":{"image_url":"data:image/png;base64,bQ=="}}`
+	js, err := ParseImageRequest(OpenAIImagesEditsEndpoint, "application/json", []byte(raw))
+	require.NoError(t, err)
+
+	var body bytes.Buffer
+	w := multipart.NewWriter(&body)
+	for _, entry := range [][2]string{{"image[]", "a"}, {"mask", "m"}, {"image[1]", "b"}} {
+		f, err := w.CreatePart(textproto.MIMEHeader{
+			"Content-Disposition": {`form-data; name="` + entry[0] + `"; filename="input.png"`},
+			"Content-Type":        {"image/png"},
+		})
+		require.NoError(t, err)
+		_, err = f.Write([]byte(entry[1]))
+		require.NoError(t, err)
+	}
+	for _, field := range [][2]string{{"model", " art "}, {"prompt", " edit "}, {"size", "1024x1024"}, {"stream", "true"}, {"partial_images", "0"}, {"output_compression", "0"}, {"response_format", "B64_JSON"}} {
+		require.NoError(t, w.WriteField(field[0], field[1]))
+	}
+	require.NoError(t, w.Close())
+	before := bytes.Clone(body.Bytes())
+	mp, err := ParseImageRequest(OpenAIImagesEditsEndpoint, w.FormDataContentType(), body.Bytes())
+	require.NoError(t, err)
+	require.True(t, mp.IsEdits())
+	require.Equal(t, "art", mp.Model)
+	require.Equal(t, 2, mp.ImageIntent().References)
+	require.Equal(t, js.ImageIntent(), mp.ImageIntent())
+	require.Equal(t, js.StickySessionSeed(), mp.StickySessionSeed())
+	for _, parsed := range []*ImageRequest{js, mp} {
+		require.Equal(t, "inpaint", parsed.Image.Operation)
+		require.Equal(t, "b64_json", parsed.Image.ResponseFormat)
+		require.True(t, parsed.Stream)
+		require.Equal(t, new(0), parsed.Image.PartialImages)
+		require.Equal(t, new(0), parsed.Image.OutputCompression)
+		require.JSONEq(t, `{"prompt":"edit","images":[{"image_url":"data:image/png;base64,YQ=="},{"image_url":"data:image/png;base64,Yg=="},{"image_url":"data:image/png;base64,bQ=="}]}`, string(parsed.ModerationBody()))
+	}
+	require.Equal(t, before, body.Bytes())
+}
+
+// TestImagesPromptlessAffinity verifies the original request bytes supply
+// the routing fingerprint even when the admitted model is inherited later.
+func TestImagesPromptlessAffinity(t *testing.T) {
+	body := []byte(`{"size":"1024x1024","future":9007199254740993}`)
+	req, err := ParseImageRequest(OpenAIImagesGenerationsEndpoint, "application/json", body)
+	require.NoError(t, err)
+	canonical := req.Request
+	require.Empty(t, canonical.Model)
+	require.Equal(t, "generate", req.Image.Operation)
+	req.Model = "group-default"
+	require.Equal(t, "group-default", canonical.Model)
+	require.Equal(t, "9007199254740993", string(req.Extra.Members["future"]))
+	sum := sha256.Sum256(body)
+	require.Equal(t, "openai-images|/v1/images/generations|group-default|1024x1024||body="+hex.EncodeToString(sum[:8]), req.StickySessionSeed())
+	metadata, err := json.Marshal(req)
+	require.NoError(t, err)
+	require.NotContains(t, string(metadata), hex.EncodeToString(sum[:8]))
+	require.NotContains(t, string(metadata), "9007199254740993")
+}
+
+// BenchmarkImageRequestAdmission measures parsing and reading the intent at
+// admission and across two attempts. Both encodings carry three references.
+func BenchmarkImageRequestAdmission(b *testing.B) {
+	var multipartBody bytes.Buffer
+	writer := multipart.NewWriter(&multipartBody)
+	if err := writer.WriteField("prompt", "edit"); err != nil {
+		b.Fatal(err)
+	}
+	for range 3 {
+		file, err := writer.CreateFormFile("image[]", "a.png")
+		if err != nil {
+			b.Fatal(err)
+		}
+		if _, err := file.Write([]byte("image")); err != nil {
+			b.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		b.Fatal(err)
+	}
+	const ref = `{"image_url":"data:image/png;base64,aW1hZ2U="}`
+	for _, input := range []struct {
+		name        string
+		contentType string
+		body        []byte
+	}{
+		{"json", "application/json", []byte(`{"prompt":"edit","images":[` + ref + "," + ref + "," + ref + `]}`)},
+		{"multipart", writer.FormDataContentType(), multipartBody.Bytes()},
+	} {
+		b.Run(input.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				req, err := ParseImageRequest(OpenAIImagesEditsEndpoint, input.contentType, input.body)
+				if err != nil {
+					b.Fatal(err)
+				}
+				for range 3 {
+					if req.ImageIntent().References != 3 {
+						b.Fatal("missing references")
+					}
+				}
+			}
+		})
 	}
 }

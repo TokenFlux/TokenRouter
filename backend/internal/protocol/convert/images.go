@@ -15,30 +15,25 @@ import (
 // images.go applies operation-specific restrictions before selecting the
 // image wire codec. File acquisition and provider policy stay outside IR.
 
-// UpstreamPayload borrows a read-only payload for synchronous transport.
-// Reading the cached image bytes directly avoids cloning an entire multipart
-// or base64 request for each provider attempt.
-func (x *Exchange) UpstreamPayload() ([]byte, string, error) {
-	x.ensureUpstreamPrepared()
-	if x.upstreamErr != nil {
-		return nil, "", x.upstreamErr
-	}
-	contentType := x.contentType
-	if contentType == "" {
-		contentType = "application/json"
-	}
-	return x.upstreamBytes, contentType, nil
-}
-
 // imageProtocol recognizes the two public Images operations.
 func imageProtocol(p protocol.ProtocolID) bool {
 	return p == protocol.ProtocolImagesGenerations || p == protocol.ProtocolImagesEdits
 }
 
-// encodeImageRequest accounts for every deliberate reduction of an image
-// request. No intermediate Images wire document is needed for the OAuth tool.
+// EncodeImageRequest reads one canonical request synchronously. Image
+// transports own the response and its file budget, so the encoder can
+// borrow all media and skip the mutable text exchange and its deep copies.
 // @project-doc docs/architecture/protocol_conversion.md#image_conversion
-func encodeImageRequest(r *ir.Request, route Route) ([]byte, string, []ir.Loss, error) {
+func EncodeImageRequest(r *ir.Request, route Route) ([]byte, string, []ir.Loss, error) {
+	if r == nil || r.Image == nil {
+		return nil, "", nil, errors.New("image options are required")
+	}
+	if err := ir.Validate(r); err != nil {
+		return nil, "", nil, err
+	}
+	if (route.Upstream == protocol.ProtocolOpenAIResponses) != route.Dialect.Image.OAuth {
+		return nil, "", nil, errors.New("image tool requires a Responses route")
+	}
 	intent := r.ImageIntent()
 	if route.Upstream == protocol.ProtocolGeminiGenerateContent {
 		if intent.Mask || intent.GIF || intent.Preview || (route.Client != route.Upstream && (intent.Remote || intent.Count > 1)) {
@@ -63,6 +58,9 @@ func encodeImageRequest(r *ir.Request, route Route) ([]byte, string, []ir.Loss, 
 			}
 		}
 		return body, "application/json", losses, err
+	}
+	if !route.Dialect.Image.OAuth && (!imageProtocol(route.Upstream) || (route.Upstream == protocol.ProtocolImagesEdits) != (r.Image.Operation != "generate")) {
+		return nil, "", nil, errors.New("image operation does not match selected route")
 	}
 	if route.Client == protocol.ProtocolGeminiGenerateContent && (intent.Remote || intent.Count > 1) {
 		return nil, "", nil, errors.New("images route cannot preserve this reference or candidate count")

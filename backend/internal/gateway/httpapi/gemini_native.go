@@ -25,6 +25,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/generatecontent"
 	protocolgemini "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -302,7 +303,11 @@ func (h *GeminiNativeHandler) GeminiV1BetaModels(c *gin.Context) {
 
 	var imageIntent protocol.ImageIntent
 	if action == "generateContent" || action == "streamGenerateContent" {
-		imageIntent = geminiImageIntent(body)
+		imageIntent, err = generatecontent.InspectImageIntent(body)
+		if err != nil {
+			WriteGoogleError(c, http.StatusBadRequest, "Invalid generation or image configuration")
+			return
+		}
 		c.Request = c.Request.WithContext(requeststate.WithImageIntent(c.Request.Context(), imageIntent))
 	}
 	// Keep one image slot across all attempts. Explicit requests may queue

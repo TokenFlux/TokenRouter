@@ -17,6 +17,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/images"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
@@ -45,11 +46,11 @@ import (
 // ExecuteIR prepares and executes one selected image route. Both public
 // conversion and the creative worker keep the same input IR across attempts.
 // A local encoding failure does not count against the selected provider.
-func (d *Dependencies) ExecuteIR(ctx context.Context, target *gatewayprovider.ExecutionProvider, req *ir.Request, client protocol.ProtocolID, upstreamModel string) *AttemptDiagnostics {
+func (d *Dependencies) ExecuteIR(ctx context.Context, target *gatewayprovider.ExecutionProvider, req *ir.Request) *AttemptDiagnostics {
 	if target == nil || d == nil {
 		return &AttemptDiagnostics{TerminalErr: creative.CreativeNonRetryableError("image execution provider is missing")}
 	}
-	a, err := d.prepareRequest(ctx, target, req, client, upstreamModel)
+	a, err := prepareRequest(target, req)
 	if err != nil {
 		return &AttemptDiagnostics{
 			Losses: a.losses, StatusCode: http.StatusBadRequest, UserError: true,
@@ -136,7 +137,7 @@ func (d *Dependencies) executeOpenAIAttempt(
 		return diag
 	}
 
-	oauth := target.View().IsOpenAIOAuthLike()
+	oauth := target.Route.Protocol() == protocol.ProtocolOpenAIResponses
 	expectedGIF := a.gif
 	mainModel := target.View().CodexImageResponsesModel()
 	var upstreamReq *http.Request
@@ -207,7 +208,7 @@ func (d *Dependencies) executeOpenAIAttempt(
 	}
 
 	proxyURL := providerProxyURL(target)
-	imageDownload := d.imageDownloader(target)
+	imageDownload := OutputDownloader(target, d.Requests, d.Transport)
 
 	response := upstream.NewImageResponse(d.ImageLimits)
 	responseOpts := openai.ImageResponseOptions{
@@ -215,9 +216,9 @@ func (d *Dependencies) executeOpenAIAttempt(
 		ExpectedGIF:    expectedGIF,
 		ExpectedImages: 1,
 		Response:       response,
-		Consume: func(doc *upstream.ImageDocument) error {
+		Consume: func(doc *images.Document) error {
 			diag.ServiceTier = doc.ServiceTier
-			return diag.consumeImageOutputs(ctx, doc, response, imageDownload.FetchBase64)
+			return diag.consumeImageOutputs(ctx, doc, response, imageDownload.FetchBytes)
 		},
 		FetchImage: func(rawURL string) (string, error) {
 			return imageDownload.FetchBase64(ctx, rawURL)
@@ -680,7 +681,7 @@ func (d *Dependencies) executeGeminiAttempt(
 	diag.RequestID = exchange.RequestID
 	diag.ModelVersion = exchange.ModelVersion
 	if len(exchange.Outputs) > 0 {
-		diag.acceptImage(exchange.Outputs[0], upstream.ImageItem{}, 0)
+		diag.acceptImage(exchange.Outputs[0], images.Item{}, 0)
 	}
 	var usage *ir.Usage
 	if exchange.Usage != nil {
@@ -885,8 +886,8 @@ func (d *Dependencies) executeGrokAttempt(
 			return false, nil
 		},
 		ImageResponse: response,
-		ConsumeImage: func(doc *upstream.ImageDocument) error {
-			err := diag.consumeImageOutputs(ctx, doc, response, d.imageDownloader(target).FetchBase64)
+		ConsumeImage: func(doc *images.Document) error {
+			err := diag.consumeImageOutputs(ctx, doc, response, OutputDownloader(target, d.Requests, d.Transport).FetchBytes)
 			diag.ServedImageQuality = grok.ServedImageQuality(doc.Body)
 			if diag.Response != nil {
 				diag.Response.Parts[0].Media.Quality = diag.ServedImageQuality

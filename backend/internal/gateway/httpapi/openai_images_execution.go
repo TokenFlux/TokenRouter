@@ -19,18 +19,16 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/ops"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/images"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	upstreamopenai "github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
-// openai_images_execution.go dispatches image requests by credential type and
-// executes native API-key image exchanges.
-// API Key image requests use the native Images endpoint while OAuth and
-// setup-token requests use a Responses image tool. Each branch resolves the
-// routed image spelling and final provider model separately before building
-// the selected protocol request, allowing output and completion to retain
-// their respective model observations.
+// openai_images_execution.go executes the selected OpenAI image route.
+// Both native Images and hosted Responses consume the same model plan.
+// The transport retains separate delivery and recovery policies.
 //
 // Image exchanges are detached from client cancellation so completed image
 // and token evidence can survive a disconnected downstream. Native execution
@@ -63,39 +61,42 @@ type OpenAIImagesExecutor struct {
 	Enter func() (func(), error)
 }
 
-// ForwardImages dispatches one parsed image attempt by exact provider type. A
-// nil parsed request returns an error; callers supply a usable executor, HTTP
-// context and selected provider. API Key uses direct Images, while OAuth and
-// setup-token use the Responses image branch. The dispatch currently calls
-// branch methods without forwarding its variadic TLS match arguments.
+// ForwardImages rechecks the hydrated provider once and carries the resolved
+// plan through credential recovery without remapping an alias.
 func (s *OpenAIImagesExecutor) ForwardImages(
 	ctx context.Context,
 	c *gin.Context,
 	provider *gatewayprovider.ExecutionProvider,
 	body []byte,
-	parsed *gatewaymedia.ImageRequest,
-	groupMappedModel string,
+	parsed *upstream.ImageRequest,
 	tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult,
 ) (*forwardcore.OpenAIResult, error) {
 	if parsed == nil {
 		return nil, fmt.Errorf("parsed images request is required")
 	}
-	oauth, err := gatewaymedia.ImageExecutionPath(provider.Record.Type)
+	target, err := gatewayprovider.ProviderForProtocolAttempt(ctx, provider)
 	if err != nil {
 		return nil, err
 	}
-	if oauth {
-		return s.forwardOpenAIImagesOAuth(ctx, c, provider, parsed, groupMappedModel)
+	var attrs *routing.ModelAttributeService
+	if s.Requests != nil && s.Requests.Readers != nil {
+		attrs = s.Requests.Readers.Attributes
 	}
-	return s.forwardOpenAIImagesAPIKey(ctx, c, provider, body, parsed, groupMappedModel)
+	route, err := gatewayprovider.ResolveImageCapabilities(ctx, target, attrs)
+	if err != nil {
+		return nil, err
+	}
+	if route.UpstreamProtocol == protocol.ProtocolOpenAIResponses {
+		return s.forwardOpenAIImagesOAuth(ctx, c, target, parsed, route, tlsRouterMatch...)
+	}
+	if route.UpstreamProtocol != parsed.Protocol() {
+		return nil, fmt.Errorf("unexpected Images route %s", route.UpstreamProtocol)
+	}
+	return s.forwardOpenAIImagesAPIKey(ctx, c, target, body, parsed, route, tlsRouterMatch...)
 }
 
-// forwardOpenAIImagesAPIKey executes direct Images for the selected target
-// and returns retained media observations. Group mapping can replace the
-// parsed model before provider mapping, and both routed and final upstream
-// spellings are validated as image-family names. The forwarding body is
-// rebuilt with that final model and the selected endpoint's mode capability,
-// retaining its JSON or multipart encoding and the independent client mode.
+// forwardOpenAIImagesAPIKey executes native Images with the selected
+// model and endpoint mode, preserving the original request format.
 //
 // Detachment removes client cancellation and deadlines before credential
 // resolution and exchange while retaining any server-abort signal. Its returned
@@ -109,29 +110,12 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesAPIKey(
 	c *gin.Context,
 	provider *gatewayprovider.ExecutionProvider,
 	body []byte,
-	parsed *gatewaymedia.ImageRequest,
-	groupMappedModel string,
+	parsed *upstream.ImageRequest,
+	route routing.CandidatePlan,
 	tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult,
 ) (*forwardcore.OpenAIResult, error) {
 	startTime := time.Now()
-	requestModel, upstreamModel, err := gatewaymedia.ResolveImageModels(parsed.Model, groupMappedModel, func(model string) string {
-		return gatewayprovider.ExecutionModelPolicy(provider).OpenAIUpstream(model, false)
-	})
-	if err != nil {
-		return nil, err
-	}
-	if err := s.resolveModelAttributes(ctx, provider, upstreamModel); err != nil {
-		return nil, err
-	}
-	if parsed.OutputFormat == "gif" {
-		operation := protocol.ProtocolImagesGenerations
-		if parsed.IsEdits() {
-			operation = protocol.ProtocolImagesEdits
-		}
-		if err := gatewayprovider.RequireImageGIF(provider, operation, provider.Capabilities.Attributes); err != nil {
-			return nil, err
-		}
-	}
+	requestModel, upstreamModel := route.Models.GroupMappedModel, route.Models.ProviderMappedModel
 	SetOpsUpstreamModel(c, upstreamModel)
 	logging.LegacyPrintf(
 		"service.openai_gateway",
@@ -141,10 +125,7 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesAPIKey(
 		parsed.Endpoint,
 		provider.Record.Type,
 	)
-	protocolID := protocol.ProtocolImagesGenerations
-	if parsed.IsEdits() {
-		protocolID = protocol.ProtocolImagesEdits
-	}
+	protocolID := route.UpstreamProtocol
 	mode, err := gatewayprovider.ExecutionProtocolRecord(provider).ImageStreamMode(protocolID)
 	if err != nil {
 		return nil, err
@@ -153,8 +134,8 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesAPIKey(
 	if err != nil {
 		return nil, err
 	}
-	if parsed.OutputFormat == "gif" {
-		forwardBody, forwardContentType, err = upstream.RewriteImageGIFOptions(forwardBody, forwardContentType, *parsed.FrameCount, *parsed.FrameDurationMS)
+	if parsed.Image.OutputFormat == "gif" {
+		forwardBody, forwardContentType, err = upstream.RewriteImageGIFOptions(forwardBody, forwardContentType, *parsed.Image.FrameCount, *parsed.Image.FrameDurationMS)
 		if err != nil {
 			return nil, err
 		}
@@ -188,9 +169,9 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesAPIKey(
 	}
 
 	options := s.Output.ImageOptions(c)
-	options.ExpectedGIF = parsed.OutputFormat == "gif"
-	options.ExpectedImages = parsed.N
-	download := s.imageBackfillOptions(provider)
+	options.ExpectedGIF = parsed.Image.OutputFormat == "gif"
+	options.ExpectedImages = parsed.Image.N
+	download := s.imageBackfillOptions(provider, parsed.Request)
 	options.FetchImage = func(rawURL string) (string, error) {
 		// URL expansion can outlast an ingress idle timeout. This download owns
 		// output waiting exclusively; stop its heartbeat before event delivery resumes.
@@ -202,7 +183,9 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesAPIKey(
 	}
 	// Native nonstream reading extracts usage and dimensions before invoking this
 	// delivery conversion, so downloaded image bytes cannot replace the observed billing data.
-	options.Backfill = func(body []byte) []byte { return s.backfillOpenAIImagesB64JSON(upstreamCtx, provider, parsed, body) }
+	options.Backfill = func(doc *images.Document) []byte {
+		return download.Backfill(upstreamCtx, doc)
+	}
 	var legacyHTTPResult *forwardcore.OpenAIResult
 	httpFailure := false
 	target := &upstreamopenai.ImagesTarget{
@@ -215,7 +198,7 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesAPIKey(
 		Options: options,
 		Enter:   s.Enter,
 
-		ResponseFormat: parsed.ResponseFormat,
+		ResponseFormat: parsed.Image.ResponseFormat,
 		StreamPrefix:   upstreamopenai.OpenAIImagesStreamPrefix(parsed),
 
 		Do: func(req *http.Request) (*http.Response, error) {
@@ -314,7 +297,7 @@ func (s *OpenAIImagesExecutor) forwardOpenAIImagesAPIKey(
 	}
 	// Requested-count substitution belongs to eligible successful transport paths.
 	// Failed attempts need positive streamed image evidence before retaining a result.
-	imageCount, retain := gatewaymedia.ImageOutcome(parsed.Stream, false, upstreamopenai.IsEventStreamResponse(result.UpstreamHeaders), parsed.N, result.ObservedImages, err)
+	imageCount, retain := gatewaymedia.ImageOutcome(parsed.Stream, false, upstreamopenai.IsEventStreamResponse(result.UpstreamHeaders), parsed.Image.N, result.ObservedImages, err)
 	if !retain {
 		return nil, err
 	}

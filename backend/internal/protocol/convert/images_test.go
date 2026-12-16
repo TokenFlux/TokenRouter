@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/images"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/testkit"
 )
@@ -28,38 +29,51 @@ func TestImageExchangeHistory(t *testing.T) {
 	raw, _, err := EncodeRequest(protocol.ProtocolGeminiGenerateContent, req, Dialect{})
 	require.NoError(t, err)
 	require.Contains(t, string(raw), `"future":9007199254740993`)
-	x, err := NewExchangeFromIR(req, Options{Route: Route{Client: protocol.ProtocolGeminiGenerateContent, Upstream: protocol.ProtocolImagesEdits}})
+	body, typ, losses, err := EncodeImageRequest(req, Route{Client: protocol.ProtocolGeminiGenerateContent, Upstream: protocol.ProtocolImagesEdits})
 	require.NoError(t, err)
 	req.Image.Quality = "mutated"
-	body, typ, err := x.UpstreamPayload()
-	require.NoError(t, err)
+	counts := map[string]int{}
+	for _, loss := range losses {
+		counts[string(loss.Kind)]++
+	}
 	require.Contains(t, typ, "multipart/form-data")
 	require.Contains(t, string(body), "result")
 	for _, absent := range []string{"old\r\n", "private", "mutated"} {
 		require.NotContains(t, string(body), absent)
 	}
-	require.Equal(t, 2, x.LossCounts()["media_unsupported"])
-	require.Equal(t, 1, x.LossCounts()["image_history_merged"])
-	require.Equal(t, 1, x.LossCounts()["extra_dropped"])
+	require.Equal(t, 2, counts["media_unsupported"])
+	require.Equal(t, 1, counts["image_history_merged"])
+	require.Equal(t, 1, counts["extra_dropped"])
 }
 
 func TestImageExchangeBothDirections(t *testing.T) {
-	x, err := NewExchange([]byte(`{"model":"image","prompt":"draw","quality":"high"}`), Options{Route: Route{Client: protocol.ProtocolImagesGenerations, Upstream: protocol.ProtocolGeminiGenerateContent}})
+	imagesID, geminiID := protocol.ProtocolImagesGenerations, protocol.ProtocolGeminiGenerateContent
+	request, err := DecodeRequest(imagesID, []byte(`{"model":"image","prompt":"draw","quality":"high"}`))
 	require.NoError(t, err)
-	b, err := x.UpstreamRequest()
+	b, _, losses, err := EncodeImageRequest(request, Route{Client: imagesID, Upstream: geminiID})
 	require.NoError(t, err)
 	require.Contains(t, string(b), `"responseModalities":["TEXT","IMAGE"]`)
-	require.Equal(t, 1, x.LossCounts()["image_option_dropped"])
-	b, err = x.Response([]byte(`{"candidates":[{"content":{"role":"model","parts":[{"inlineData":{"mimeType":"image/png","data":"b2s="}}]},"finishReason":"STOP"}]}`))
+	require.Contains(t, losses, ir.Loss{Kind: ir.LossImageOptionDropped, Path: "image.quality"})
+	gemini, err := DecodeRequest(geminiID, b)
 	require.NoError(t, err)
-	require.Contains(t, string(b), `"b64_json":"b2s="`)
-	require.NotContains(t, string(b), "![image]")
-	y, err := NewExchange([]byte(`{"contents":[{"parts":[{"text":"draw"}]}],"generationConfig":{"responseModalities":["IMAGE"]}}`), Options{Route: Route{Client: protocol.ProtocolGeminiGenerateContent, Upstream: protocol.ProtocolImagesGenerations}, ClientModel: "art"})
+	gemini.Model = "art"
+	b, _, _, err = EncodeImageRequest(gemini, Route{Client: geminiID, Upstream: imagesID})
 	require.NoError(t, err)
-	result, err := y.Response(b)
+	require.Contains(t, string(b), `"prompt":"draw"`)
+	response, err := DecodeResponse(geminiID, []byte(`{"candidates":[{"content":{"role":"model","parts":[{"inlineData":{"mimeType":"image/png","data":"b2s="}}]},"finishReason":"STOP"}]}`))
 	require.NoError(t, err)
-	require.Contains(t, string(result), `"inlineData"`)
-	require.Contains(t, string(result), `"data":"b2s="`)
+	for _, id := range []protocol.ProtocolID{imagesID, geminiID} {
+		result, _, err := ImageOutput(id, response, ClientView{Runtime: ir.DefaultRuntime()})
+		require.NoError(t, err)
+		raw := string(result[0].Data)
+		require.NotContains(t, raw, "![image]")
+		if id == imagesID {
+			require.Contains(t, raw, `"b64_json":"b2s="`)
+		} else {
+			require.Contains(t, raw, `"inlineData"`)
+			require.Contains(t, raw, `"data":"b2s="`)
+		}
+	}
 }
 
 func TestImageOutputStream(t *testing.T) {
@@ -69,6 +83,20 @@ func TestImageOutputStream(t *testing.T) {
 		frames, _, err := ImageOutput(id, response, view)
 		require.NoError(t, err)
 		require.True(t, frames[len(frames)-1].Terminal)
+		if imageProtocol(id) {
+			var d images.StreamDecoder
+			for _, frame := range frames {
+				event, err := d.Decode(frame, nil, false)
+				require.NoError(t, err)
+				require.Equal(t, frame.Terminal, event.Done)
+				if !event.Done {
+					require.Equal(t, "b2s=", string(event.Item.Encoded))
+				}
+			}
+			require.Equal(t, 1, d.Counter.Count())
+			require.Equal(t, *response.Usage, ir.UsageFromInclusiveTokenUsage(d.Usage.ImageTokenUsage()))
+			continue
+		}
 		d, err := NewStreamDecoder(id)
 		require.NoError(t, err)
 		var events []ir.Event
@@ -119,21 +147,19 @@ func TestImageEssenceLaw(t *testing.T) {
 	} {
 		req, err := DecodeRequest(tc.src, []byte(tc.body))
 		require.NoError(t, err)
-		x, err := NewExchangeFromIR(req, Options{Route: Route{Client: tc.src, Upstream: tc.dst}})
-		require.NoError(t, err)
-		body, err := x.UpstreamRequest()
+		body, _, losses, err := EncodeImageRequest(req, Route{Client: tc.src, Upstream: tc.dst})
 		require.NoError(t, err)
 		target, err := DecodeRequest(tc.dst, body)
 		require.NoError(t, err)
 		src, dst := ir.Essence(req), ir.Essence(target)
-		diff, err := testkit.VerifyEssence(src, dst, x.Losses())
+		diff, err := testkit.VerifyEssence(src, dst, losses)
 		require.NoError(t, err)
 		require.Empty(t, diff)
 		diff, err = testkit.VerifyEssence(src, dst, nil)
 		require.NoError(t, err)
 		require.NotEmpty(t, diff)
 		dst.Messages[0].Parts[0].Text += "?"
-		diff, err = testkit.VerifyEssence(src, dst, x.Losses())
+		diff, err = testkit.VerifyEssence(src, dst, losses)
 		require.NoError(t, err)
 		require.NotEmpty(t, diff)
 	}

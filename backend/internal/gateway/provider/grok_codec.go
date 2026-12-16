@@ -4,7 +4,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
-	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 )
@@ -23,9 +22,9 @@ func GrokBodyCodec() grok.BodyCodec { return grok.BodyCodec{NewID: uuid.NewStrin
 // billing size rules.
 func GrokMediaCodec() grok.MediaCodec {
 	return grok.MediaCodec{Options: grok.MediaNormalization{
-		MaxUploadPartSize:                             upstream.OpenAIImageMaxUploadPartSize,
-		ImageTier1K:                                   pricing.ImageBillingSize1K,
-		MarshalJSON:                                   wirejson.Marshal,
+		MaxUploadPartSize: upstream.OpenAIImageMaxUploadPartSize,
+		ImageTier1K:       pricing.ImageBillingSize1K,
+
 		NormalizeImageBillingTierOrDefault:            pricing.NormalizeImageBillingTierOrDefault,
 		NormalizeVideoBillingResolutionOrDefault:      pricing.NormalizeVideoBillingResolutionOrDefault,
 		NormalizeVideoBillingDurationSecondsOrDefault: pricing.NormalizeVideoBillingDurationSecondsOrDefault,

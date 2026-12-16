@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/tidwall/gjson"
@@ -149,25 +148,6 @@ func (s *ResponseAdapter) HandleGeminiStreamToNonStreaming(c *upstream.OutputCon
 	}
 	c.Data(http.StatusOK, "application/json", body)
 	return result, c.Err()
-}
-
-// ExtractImageInputSize returns trimmed imageSize from decoded Gemini
-// generation image settings. Invalid JSON, absent generation/image settings,
-// and blank size return empty; the helper follows the shared Gemini wire field
-// spelling.
-func (s *ResponseAdapter) ExtractImageInputSize(body []byte) string {
-	// A failed complete request decode supplies no selected image size. Return
-	// empty text so callers retain their ordinary image-size default or policy.
-	var req protocolgemini.GeminiRequest
-	if err := json.Unmarshal(body, &req); err != nil {
-		return ""
-	}
-
-	if req.GenerationConfig != nil && req.GenerationConfig.ImageConfig != nil {
-		return strings.TrimSpace(req.GenerationConfig.ImageConfig.ImageSize)
-	}
-
-	return ""
 }
 
 // observeRaw forwards data synchronously to the optional callback without

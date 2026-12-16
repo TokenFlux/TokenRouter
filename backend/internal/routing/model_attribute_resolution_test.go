@@ -11,8 +11,11 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog/testkit"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 )
+
+// model_attribute_resolution_test.go checks retained attribute sessions and image admission.
 
 // Attribute sessions hold one catalogue and group profile across repeated route
 // checks. The fixtures test concurrent cache reads, retained repository
@@ -237,4 +240,27 @@ func TestModelAttributeSessionPrimeGroupsAndBatchFallback(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 360, *fallbackRes.Attributes.OutputLimit)
 	require.Equal(t, 1, repo.singleCalls)
+}
+
+// TestRequireImageOperation applies the same minimum counts to an unbound
+// catalogue entry, a preselected task and a fully decoded request.
+func TestRequireImageOperation(t *testing.T) {
+	attrs := modelcatalog.Attributes{OutputModalities: new([]string{"image"})}
+	generate, edit := protocol.ProtocolImagesGenerations, protocol.ProtocolImagesEdits
+	empty := protocol.ImageIntent{}
+	require.NoError(t, RequireImageOperation(attrs, edit, empty))
+	attrs.InputModalities = new([]string{"text"})
+	require.NoError(t, RequireImageOperation(attrs, generate, empty))
+	require.Error(t, RequireImageOperation(attrs, edit, empty))
+	require.Error(t, RequireImageOperation(attrs, protocol.ProtocolGeminiGenerateContent, protocol.ImageIntent{Edit: true}))
+	require.Error(t, RequireImageOperation(attrs, edit, protocol.ImageIntent{Mask: true}))
+	attrs.InputModalities = new([]string{"text", "image"})
+	attrs.Media = &modelcatalog.MediaCapabilities{MaxReferenceImages: new(0)}
+	require.NoError(t, RequireImageOperation(attrs, generate, empty))
+	require.Error(t, RequireImageOperation(attrs, edit, empty))
+	attrs.Media.MaxReferenceImages = new(2)
+	require.NoError(t, RequireImageOperation(attrs, edit, protocol.ImageIntent{References: 2}))
+	require.Error(t, RequireImageOperation(attrs, edit, protocol.ImageIntent{References: 3}))
+	attrs.Media.MaxOutputCount = new(0)
+	require.Error(t, RequireImageOperation(attrs, generate, empty))
 }

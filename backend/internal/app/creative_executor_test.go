@@ -70,7 +70,7 @@ func TestCreativeExecutorNativeAssemblyPreservesPrepareReads(t *testing.T) {
 	executor := provideCreativeExecutor(cfg, groups, nil, nil, nil, nil)
 	require.Zero(t, groups.reads)
 	require.Equal(t, 17*time.Second, executor.Timeout)
-	_, err := executor.Prepare(context.Background(), creative.CreativeRun{GroupID: 12, Model: "gemini-3.1-flash-image", Operation: creative.CreativeOperationGenerate})
+	_, err := executor.Prepare(context.Background(), creative.CreativeRun{GroupID: 12, Model: "gemini-3.1-flash-image", Operation: creative.CreativeOperationGenerate}, creative.CreativeRunPayload{})
 	require.ErrorContains(t, err, "no compatible creative provider available")
 	require.Equal(t, 1, groups.reads, "load full group policy once across candidates")
 	require.Equal(t, 5*time.Minute, provideCreativeExecutor(nil, nil, nil, nil, nil, nil).Timeout)
@@ -131,16 +131,14 @@ func TestCreativeExecutorForwardsModelAllowedByGroupScheduler(t *testing.T) {
 	}, selection.DefaultOptions())
 	executor := provideCreativeExecutor(nil, groups, &imageforward.Dependencies{}, nil, choices, &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}})
 	run := creative.CreativeRun{GroupID: group.ID, Model: "gpt-image-1", Operation: creative.CreativeOperationGenerate, ImageSize: "1K"}
-	prepared, err := executor.Prepare(ctx, run)
+	prepared, err := executor.Prepare(ctx, run, creative.CreativeRunPayload{})
 	require.NoError(t, err)
 	t.Cleanup(prepared.ReleaseFunc)
 	require.Equal(t, "gpt-image-2", prepared.UpstreamModel)
 	req := imageforward.ConstructIR(run, creative.CreativeRunPayload{Prompt: "cat"})
 	require.Equal(t, run.Model, req.Model)
 	req.Model = prepared.UpstreamModel
-	x, err := convert.NewExchangeFromIR(req, convert.Options{Route: convert.Route{Upstream: capability.ProtocolImagesGenerations}})
-	require.NoError(t, err)
-	body, err := x.UpstreamRequest()
+	body, _, _, err := convert.EncodeImageRequest(req, convert.Route{Upstream: capability.ProtocolImagesGenerations})
 	require.NoError(t, err)
 	require.Equal(t, "gpt-image-2", gjson.GetBytes(body, "model").String())
 
@@ -174,7 +172,7 @@ func TestCreativeExecutorKeepsPersistedGroupWhenClientRestricted(t *testing.T) {
 	_, err := executor.Prepare(context.Background(), creative.CreativeRun{
 		GroupID: group.ID, Platform: creative.PlatformOpenAI,
 		Model: "gpt-image-2", Operation: creative.CreativeOperationGenerate,
-	})
+	}, creative.CreativeRunPayload{})
 	require.ErrorContains(t, err, "no compatible creative provider")
 	require.False(t, selected)
 	require.True(t, creativeGroupView(group, "en").ClaudeCodeOnly)
@@ -207,14 +205,14 @@ func TestCreativeExecutionThroughAllowedImageEntry(t *testing.T) {
 			attrs := &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}
 			executor := provideCreativeExecutor(nil, groups, &imageforward.Dependencies{}, generic, choices, attrs)
 			run := creative.CreativeRun{GroupID: group.ID, Model: tc.model, Operation: tc.operation}
-			prepared, err := executor.Prepare(t.Context(), run)
+			prepared, err := executor.Prepare(t.Context(), run, creative.CreativeRunPayload{})
 			require.NoError(t, err)
 			require.Equal(t, tc.platform, prepared.Platform)
 			if prepared.ReleaseFunc != nil {
 				prepared.ReleaseFunc()
 			}
 			group.ProtocolFallbacks = map[capability.ProtocolID][]capability.ProtocolID{tc.source: {}}
-			_, err = executor.Prepare(t.Context(), run)
+			_, err = executor.Prepare(t.Context(), run, creative.CreativeRunPayload{})
 			require.Error(t, err)
 		})
 	}

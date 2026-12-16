@@ -8,8 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tidwall/gjson"
-
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/images"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -49,20 +48,14 @@ func WriteImagesJSONStreaming(
 	if err != nil {
 		return wire.ForwardUsage{}, 0, nil, err
 	}
-	usage, observed := wire.ExtractNativeImageUsage(body)
-	options.response().HasUsage = observed
+	usage := doc.Usage
 	sizes := make([]string, 0, len(doc.Items))
-	defaultSize := gjson.GetBytes(body, "size").String()
 	for _, item := range doc.Items {
-		size := gjson.GetBytes(item.Raw, "size").String()
-		if size == "" {
-			size = defaultSize
-		}
-		if size != "" {
-			sizes = append(sizes, size)
+		if item.Size != "" {
+			sizes = append(sizes, item.Size)
 		}
 	}
-	createdAt := gjson.GetBytes(body, "created").Int()
+	createdAt := doc.CreatedAt
 	if createdAt <= 0 {
 		createdAt = time.Now().Unix()
 	}
@@ -100,29 +93,27 @@ func WriteImagesJSONStreaming(
 // imageCompletions resolves all URLs and validates the full series before
 // delivery. Keep Base64 outside the metadata marshal to avoid two additional
 // document-sized copies. Each event owns a compact JSON string value.
-func imageCompletions(doc *upstream.ImageDocument, options ImageResponseOptions, eventName string, createdAt int64) ([][]byte, error) {
+func imageCompletions(doc *images.Document, options ImageResponseOptions, eventName string, createdAt int64) ([][]byte, error) {
 	budget := options.response()
 	remaining := budget.ResponseLimitBytes
 	payloads := make([][]byte, 0, len(doc.Items))
 	for index, item := range doc.Items {
 		meta := map[string]any{"type": eventName, "created_at": createdAt}
 		for _, key := range []string{"background", "output_format", "quality", "size", "model", "url", "revised_prompt"} {
-			value := gjson.GetBytes(item.Raw, key)
+			value := item.Fields[key]
 			if key == "url" || key == "revised_prompt" {
-				if value.Type != gjson.String || value.Str == "" {
+				if len(value) == 0 || value[0] != '"' || len(value) == 2 {
 					continue
 				}
-			} else if !value.Exists() {
-				value = gjson.GetBytes(doc.Body, key)
+			} else if value == nil {
+				value = doc.Fields[key]
 			}
-			if value.Exists() {
-				meta[key] = json.RawMessage(value.Raw)
+			if len(value) > 0 {
+				meta[key] = json.RawMessage(value)
 			}
 		}
-		if index == len(doc.Items)-1 {
-			if usage := gjson.GetBytes(doc.Body, "usage"); usage.IsObject() {
-				meta["usage"] = json.RawMessage(usage.Raw)
-			}
+		if index == len(doc.Items)-1 && len(doc.UsageRaw) > 0 {
+			meta["usage"] = json.RawMessage(doc.UsageRaw)
 		}
 		encoded := item.Encoded
 		if len(encoded) == 0 && options.RequireBase64 {
@@ -188,16 +179,4 @@ func imagesProtocolError(message string) *OpenAIImagesUpstreamError {
 		Code:       "invalid_upstream_response",
 		Message:    message,
 	}
-}
-
-// validImagesDataItem checks native image content fields before recording output.
-// Both optional representations must be strings or null when present, and at
-// least one must contain nonblank image data or a download URL.
-func validImagesDataItem(image gjson.Result) bool {
-	encoded := image.Get("b64_json")
-	url := image.Get("url")
-	return image.IsObject() &&
-		(!encoded.Exists() || encoded.Type == gjson.String || encoded.Type == gjson.Null) &&
-		(!url.Exists() || url.Type == gjson.String || url.Type == gjson.Null) &&
-		(strings.TrimSpace(encoded.Str) != "" || strings.TrimSpace(url.Str) != "")
 }

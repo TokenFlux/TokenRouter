@@ -114,10 +114,3 @@ func (c Codec) DecodeRequest(body []byte) (*ir.Request, error) {
 	}
 	return req, ir.Validate(req)
 }
-
-// EncodeRequest implements the byte-only codec entry. HTTP callers use the
-// exchange content type when the selected wire format is multipart.
-func (Codec) EncodeRequest(req *ir.Request, d ir.Dialect) ([]byte, []ir.Loss, error) {
-	b, _, l, err := EncodeRequest(req, d)
-	return b, l, err
-}

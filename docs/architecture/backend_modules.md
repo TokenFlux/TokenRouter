@@ -268,6 +268,7 @@ flowchart TB
 ```
 
 - 角色决定方向：同一顶层目录下的核心包与适配包角色不同。例如 `provider` 核心调用 `billing` 资金接口，`routing` 核心单向依赖 `billing/pricing` 与 `scheduler/policy` 纯规则包，反向导入被门禁禁止。
+- 图片协议依赖：网关读取 GenerateContent 路由提示，网关与上游适配器直接使用 Images 报文及事件解码器。纯协议包从 `wirejson` 借用未转义片段，网络读取、下载、图片容器校验与凭据留在传输层。见[图像转换](protocol_conversion.md#image_conversion)。
 - 纯协议边界：`protocol` 只处理协议值与报文转换；提供商资格、配置读取和资金操作归对应业务模块，供应商共享的 Google 认证与用量客户端放在 `upstream/internal`。
 
 <a id="gateway_collaboration"></a>

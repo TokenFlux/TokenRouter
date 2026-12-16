@@ -163,6 +163,7 @@ API Key 提供商设置 `extra.images_url_to_b64_json=true`（默认关闭）后
 
 - 已有 `b64_json`、显式要求 `response_format=url` 或流式请求保持原样；单张下载失败跳过该项，保留原 URL 与上游元数据。
 - 计费张数、尺寸与 usage 始终以回填前的上游响应为准。
+- 原生回填与[生图转换](../architecture/protocol_conversion.md#image_conversion)复用相同下载策略。原生客户端按输出格式选择编码，跨协议和创作台优先直接消费下载字节。请求中的远程参考图不进入输出下载器。
 - 安全下载复用提供商代理，不附带认证头与客户端 Cookie；单张上限 20 MiB、超时 60 秒，须通过字节嗅探确认为 PNG/JPEG/WebP/GIF（data URI 同样校验），并执行逐跳公网与重定向安全检查。
 
 ### 创作台与 OAuth 主控模型

@@ -103,7 +103,7 @@ func EncodeRequest(req *ir.Request, dialect ir.Dialect) ([]byte, string, []ir.Lo
 		return body, "application/json", losses, err
 	}
 	fields["prompt"] = prompt
-	if d.DallE || d.Grok {
+	if d.DallE {
 		fields["response_format"] = "b64_json"
 	} else if o.ResponseFormat != "" {
 		fields["response_format"] = o.ResponseFormat

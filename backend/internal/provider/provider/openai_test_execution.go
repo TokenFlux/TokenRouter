@@ -15,6 +15,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/logredact"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -950,13 +951,11 @@ func (s *OpenAIProviderTest) ExecuteImageOAuth(c *TestRun, ctx context.Context, 
 		Text: fmt.Sprintf("Calling Codex /responses image tool (main model: %s, image model: %s)...\n", mainModel, modelID),
 	})
 
-	parsed := &upstream.ImageRequest{
-		Endpoint: upstream.OpenAIImagesGenerationsEndpoint,
+	parsed := &ir.Request{
 		Model:    strings.TrimSpace(modelID),
-		Prompt:   prompt,
+		Image:    &ir.ImageOptions{Operation: "generate", N: 1},
+		Messages: []ir.Message{{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: prompt}}}},
 	}
-	upstream.ApplyOpenAIImagesDefaults(parsed)
-
 	responsesBody, err := openai.BuildOpenAIImagesResponsesRequest(parsed, parsed.Model, mainModel)
 	if err != nil {
 		return (TestStreamOutput{}).Error(c, fmt.Sprintf("Failed to build image request: %s", err.Error()))

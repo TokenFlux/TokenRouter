@@ -4,6 +4,8 @@ This directory stores protocol-independent scenarios, hand-written wire fixtures
 
 Directory layout:
 
+- `images/` holds equivalent JSON and SSE image receipts for gateway tests. The duplicate SSE completion supplies final usage.
+
 - `scenarios/`: protocol-neutral IR scenario definitions in JSON.
 - `wire/<protocol>/request/`: hand-written client request JSON fixtures.
 - `wire/<protocol>/stream/`: hand-written upstream SSE stream fixtures.

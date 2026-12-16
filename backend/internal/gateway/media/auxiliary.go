@@ -8,6 +8,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
 // auxiliary.go derives media billing units and request predicates for audio,
@@ -116,15 +117,14 @@ func RecordImmediateImages(endpoint, requestModel string, imageCount int) bool {
 }
 
 // RewriteMappedMediaBody delegates model rewriting when mapped is true and
-// model is nonblank. Callers supply a usable rewrite callback on that path;
-// otherwise returned body storage and content type remain shared with the
+// model is nonblank. Otherwise returned body storage and content type remain shared with the
 // input.
-func RewriteMappedMediaBody(body []byte, contentType string, mapped bool, model string, rewrite func([]byte, string, string) ([]byte, string, error)) ([]byte, string, error) {
+func RewriteMappedMediaBody(body []byte, contentType string, mapped bool, model string) ([]byte, string, error) {
 	if !mapped || strings.TrimSpace(model) == "" {
 		return body, contentType, nil
 	}
 	// A usable group mapping selects codec rewriting, which can change both
 	// payload encoding and Content-Type; retain the codec's error for the
 	// request adapter.
-	return rewrite(body, contentType, model)
+	return upstream.RewriteImageModel(body, contentType, model)
 }

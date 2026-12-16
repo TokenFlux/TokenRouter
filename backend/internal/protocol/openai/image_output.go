@@ -337,8 +337,16 @@ func HashOpenAIImageOutputResult(result string) string {
 	if result == "" {
 		return ""
 	}
-	sum := sha256.Sum256([]byte(result))
-	return hex.EncodeToString(sum[:])
+	// Converting the whole Base64 string to []byte would allocate a second
+	// copy of the image for every anonymous completion, including duplicates.
+	h := sha256.New()
+	var block [16 << 10]byte
+	for result != "" {
+		n := copy(block[:], result)
+		_, _ = h.Write(block[:n])
+		result = result[n:]
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // CountOpenAIResponseImageOutputsFromJSONBytes counts image evidence through a

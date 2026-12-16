@@ -18,7 +18,7 @@ import (
 // conformance_scenario_test.go verifies T2 single-protocol conformance laws
 // (Q1, Q2, Q5, S1, S2, S3, S6, S7) and the section 3.4 Extra.Members anti-abuse
 // source scan. It also checks decoded IR golden snapshots across wire and
-// recorded pi Gemini fixtures covering wire.go, schema.go, request_decode.go,
+// recorded pi Gemini fixtures covering wire.go, schema.go, request_decode.go, image_intent.go,
 // request_encode.go, legalize.go, response.go, stream_decode.go,
 // stream_encode.go, usage.go, and finish.go.
 
@@ -49,7 +49,7 @@ func allGeminiRequestFixtures(t *testing.T) []testkit.Fixture {
 func TestNoDirectExtraMembersIndexing(t *testing.T) {
 	sources, err := testkit.ReadGoProductionSources(".")
 	require.NoError(t, err)
-	require.Len(t, sources, 10, "expected all 10 codec/generatecontent production Go files")
+	require.Len(t, sources, 11, "expected all 11 codec/generatecontent production Go files")
 
 	for _, src := range sources {
 		if strings.Contains(string(src.Data), ".Members[") {

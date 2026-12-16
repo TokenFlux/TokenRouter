@@ -12,6 +12,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	egressprovider "github.com/TokenFlux/TokenRouter/internal/egress/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/httpclient/tlsfingerprint"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/convert"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/gemini"
@@ -90,10 +93,11 @@ func (s *GeminiProviderTest) Execute(c *TestRun, value *providercore.Record, mod
 	if capabilityErr != nil {
 		return (TestStreamOutput{}).Error(c, capabilityErr.Error())
 	}
-	payload := geminiTestPayload(testModelID, prompt, testType)
-
+	payload, err := geminiTestPayload(testModelID, prompt, testType)
+	if err != nil {
+		return (TestStreamOutput{}).Error(c, "Failed to prepare Gemini request")
+	}
 	var req *http.Request
-	var err error
 
 	switch value.Type {
 	case capability.ProviderTypeAPIKey:
@@ -288,10 +292,7 @@ func (s *GeminiProviderTest) buildCodeAssistRequest(ctx context.Context, accessT
 // The caller supplies the resolved test type. Blank prompts use
 // route-specific defaults; image payloads request text and image modalities with
 // a square aspect ratio, while text payloads include the helper system instruction.
-func geminiTestPayload(modelID string, prompt string, testTypes ...string) []byte {
-	// Both payload variants contain fixed JSON-compatible containers and
-	// scalar values.
-	// Their ignored marshal errors are limited to these constructed test shapes.
+func geminiTestPayload(modelID string, prompt string, testTypes ...string) ([]byte, error) {
 	testType, _ := providercore.ProviderTestTypeFromArgs(testTypes...)
 	useImageTest := testType == providercore.ProviderTestTypeImage
 	// The executor has already resolved and validated image capability. Payload
@@ -302,24 +303,9 @@ func geminiTestPayload(modelID string, prompt string, testTypes ...string) []byt
 			imagePrompt = "Generate a cute orange cat astronaut sticker on a clean pastel background."
 		}
 
-		payload := map[string]any{
-			"contents": []map[string]any{
-				{
-					"role": "user",
-					"parts": []map[string]any{
-						{"text": imagePrompt},
-					},
-				},
-			},
-			"generationConfig": map[string]any{
-				"responseModalities": []string{"TEXT", "IMAGE"},
-				"imageConfig": map[string]any{
-					"aspectRatio": "1:1",
-				},
-			},
-		}
-		bytes, _ := json.Marshal(payload)
-		return bytes
+		req := &ir.Request{Model: modelID, Image: &ir.ImageOptions{Operation: "generate", N: 1, AspectRatio: "1:1"}, Messages: []ir.Message{{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.PartText, Text: imagePrompt}}}}}
+		body, _, _, err := convert.EncodeImageRequest(req, convert.Route{Client: protocol.ProtocolGeminiGenerateContent, Upstream: protocol.ProtocolGeminiGenerateContent})
+		return body, err
 	}
 
 	textPrompt := strings.TrimSpace(prompt)
@@ -342,8 +328,7 @@ func geminiTestPayload(modelID string, prompt string, testTypes ...string) []byt
 			},
 		},
 	}
-	bytes, _ := json.Marshal(payload)
-	return bytes
+	return json.Marshal(payload)
 }
 
 // applyUserAgent sets a trimmed executor override when one is supplied.

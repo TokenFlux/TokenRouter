@@ -329,8 +329,7 @@ func TestGIFCandidateUsesProviderSwitch(t *testing.T) {
 	value.Record.Extra = map[string]any{"images_gif_enabled": false}
 	group := &routing.Group{ID: 91, AllowedProtocols: []capability.ProtocolID{capability.ProtocolImagesGenerations, capability.ProtocolOpenAIResponses}}
 	base := requeststate.WithClientProtocol(requeststate.WithGroup(context.Background(), group), capability.ProtocolImagesGenerations)
-	ctx := requeststate.WithImageIntent(routing.WithModelAttributes(base, &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}), protocol.ImageIntent{Explicit: true})
-	ctx = media.WithImageGIFRequirement(ctx, true)
+	ctx := requeststate.WithImageIntent(routing.WithModelAttributes(base, &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}), protocol.ImageIntent{Explicit: true, GIF: true})
 	require.Equal(t, "IMAGE_GIF_UNSUPPORTED", candidateOutputEligibility(ctx, &value, "gpt-image-2.6-flare"))
 	value.Record.Extra["images_gif_enabled"] = true
 	require.Empty(t, candidateOutputEligibility(ctx, &value, "gpt-image-2.6-flare"))

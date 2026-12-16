@@ -21,17 +21,10 @@ func FuzzImageDecode(f *testing.F) {
 				_, _, _, _ = EncodeRequest(req, ir.Dialect{})
 			}
 		}
-		var c Codec
-		if resp, err := c.DecodeResponse(b); err == nil {
-			_, _, _ = c.EncodeResponse(resp, ir.ClientView{})
-		}
-		var d StreamDecoder
-		events, err := d.Decode(sse.Frame{Data: b})
-		if err == nil {
-			events = append(events, d.Close(nil)...)
-			if err := ir.ValidateStream(events); err != nil {
-				t.Fatal(err)
-			}
+		_, _, _ = DecodeDocument(b)
+		var decoder StreamDecoder
+		for _, label := range []string{"image_generation.completed", "image_edit.completed", "error"} {
+			_, _ = decoder.Decode(sse.Frame{Data: b, Event: label}, nil, true)
 		}
 	})
 }

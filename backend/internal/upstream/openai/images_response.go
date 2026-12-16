@@ -14,6 +14,7 @@ import (
 
 	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/images"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -37,9 +38,9 @@ import (
 // ImageResponseOptions binds image readers to request-specific output,
 // accounting, and error policy callbacks.
 type ImageResponseOptions struct {
-	Response    *upstream.ImageResponse             // per-attempt byte limits and observations
-	Consume     func(*upstream.ImageDocument) error // synchronous buffered consumer instead of HTTP output
-	ExpectedGIF bool                                // requested GIF output validation
+	Response    *upstream.ImageResponse      // per-attempt byte limits and observations
+	Consume     func(*images.Document) error // synchronous buffered consumer instead of HTTP output
+	ExpectedGIF bool                         // requested GIF output validation
 	// ExpectedImages is the requested final image count; zero uses one when
 	// validating a native Images stream before buffered or streaming delivery.
 	ExpectedImages int
@@ -59,9 +60,8 @@ type ImageResponseOptions struct {
 	// PreserveContentType lets the API-key nonstream reader keep a supplied
 	// upstream content type; otherwise that reader uses its JSON default.
 	PreserveContentType bool
-	// Backfill converts the API-key nonstream body after usage observation; that
-	// reader requires this callback even when it returns unchanged bytes.
-	Backfill func([]byte) []byte
+	// Backfill optionally converts verified URLs after observing usage.
+	Backfill func(*images.Document) []byte
 	// ReadLimit supplies the native image byte budget. It bounds SSE frames,
 	// buffered JSON, retained completions, and expanded Base64 delivery payloads.
 	ReadLimit func() int64
@@ -267,9 +267,9 @@ func ReadImagesOAuthNonStreaming(
 		}
 	}
 	if options.Consume != nil {
-		doc := &upstream.ImageDocument{Model: firstMeta.Model, CreatedAt: createdAt}
+		doc := &images.Document{Model: firstMeta.Model, CreatedAt: createdAt}
 		for _, img := range results {
-			doc.Items = append(doc.Items, upstream.ImageItem{
+			doc.Append(images.Item{
 				Encoded:       []byte(img.Result),
 				Size:          cmp.Or(img.Size, firstMeta.Size),
 				Quality:       cmp.Or(img.Quality, firstMeta.Quality),
@@ -277,7 +277,7 @@ func ReadImagesOAuthNonStreaming(
 				GIF:           strings.EqualFold(cmp.Or(img.OutputFormat, firstMeta.OutputFormat), "gif"),
 			})
 		}
-		err := options.consumeEvents(doc, &usage)
+		err := options.consumeImages(doc, &usage)
 		return usage, len(results), OpenAIResponsesImageResultSizes(results), err
 	}
 	responseBody, err := BuildOpenAIImagesAPIResponse(results, createdAt, usageRaw, firstMeta, responseFormat, time.Now)
@@ -292,11 +292,7 @@ func ReadImagesOAuthNonStreaming(
 		return usage, 0, nil, err
 	}
 	if doc.HasGIF || options.ExpectedGIF {
-		responseBody, usage.ImageFrameCount, err = validateGIFImagesResponse(responseBody, options)
-		if err != nil {
-			return usage, len(results), OpenAIResponsesImageResultSizes(results), err
-		}
-		_, err = options.inspect(responseBody)
+		responseBody, usage.ImageFrameCount, err = validateGIFImagesResponse(doc, options)
 		if err != nil {
 			return usage, len(results), OpenAIResponsesImageResultSizes(results), err
 		}

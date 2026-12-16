@@ -2,20 +2,24 @@ package images
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/json/v2"
 	"errors"
-	"strings"
+	"strconv"
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/sse"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
 
-// stream.go turns complete, distinct image events into IR parts. A downstream
-// stream waits for the usage tail before sending the last completed image.
+// stream.go identifies completed images, previews, failures and usage in SSE.
+// Downstream delivery waits for final usage before sending the last image.
 
-// imageEvent is a completion or intermediate preview.
+// eventFields includes both flat image metadata and supported event wrappers.
+var eventFields = append(imageFields, "type", "error", "item", "output", "usage", "created_at")
+
+// imageEvent carries an encoded final result for the client.
 type imageEvent struct {
 	imageFile
 	Type    string      `json:"type"`
@@ -23,12 +27,24 @@ type imageEvent struct {
 	Usage   *imageUsage `json:"usage,omitzero"`
 }
 
-// StreamDecoder tracks completed images separately from previews.
+// StreamDecoder accumulates native receipt evidence before handing files to
+// the transport. Each observation borrows its input until delivery.
 type StreamDecoder struct {
-	started bool
-	done    bool
-	seen    map[[32]byte]bool
-	usage   *ir.Usage
+	Document                                  // native observation and any transport-retained items
+	Counter  *openai.OpenAIImageOutputCounter // unique completed files
+}
+
+// Observation describes one validated event. Raw item bytes are borrowed from
+// the frame. Missing types and nested items can be flattened for native output.
+type Observation struct {
+	Name      string // resolved event label
+	Item      Item   // completed or deliverable preview payload
+	Done      bool   // upstream sent [DONE]
+	Failure   bool   // authoritative error envelope or failure event
+	Preview   bool   // never contributes to completion evidence
+	Duplicate bool   // accounted already, usage observation retained
+	Nested    bool   // item or output wrapper
+	NeedsType bool   // event label supplied outside JSON
 }
 
 // StreamEncoder folds upstream events before producing final-only frames.
@@ -38,73 +54,88 @@ type StreamEncoder struct {
 	acc      ir.Accumulator
 }
 
-// Decode validates complete SSE payloads and ignores unbillable previews.
-func (d *StreamDecoder) Decode(frame sse.Frame) ([]ir.Event, error) {
-	if d.done || len(bytes.TrimSpace(frame.Data)) == 0 {
-		return nil, nil
+// Decode interprets one complete data frame. The optional byte-budget
+// callback runs before counting a file. URL expansion belongs to the caller
+// and must occur after counting, so delivery errors preserve the receipt.
+// @project-doc docs/architecture/protocol_conversion.md#image_conversion
+func (d *StreamDecoder) Decode(frame sse.Frame, check func([]byte) (int, error), previews bool) (Observation, error) {
+	var event Observation
+	payload := bytes.TrimSpace(frame.Data)
+	if bytes.Equal(payload, []byte("[DONE]")) {
+		event.Done = true
+		return event, nil
 	}
-	if bytes.Equal(bytes.TrimSpace(frame.Data), []byte("[DONE]")) {
-		return d.Close(nil), nil
-	}
-	var raw imageEvent
-	if err := json.Unmarshal(frame.Data, &raw); err != nil {
-		return nil, err
-	}
-	if raw.Type == "" {
-		raw.Type = frame.Event
-	}
-	if raw.Type == "error" {
-		return d.Close(errors.New("upstream image stream failed")), nil
-	}
-	if strings.HasSuffix(raw.Type, ".partial_image") {
-		return nil, nil
-	}
-	if !strings.HasSuffix(raw.Type, ".completed") {
-		return nil, errors.New("invalid image event")
-	}
-	part, err := raw.part()
+	fields, err := wirejson.Fields(payload, eventFields...)
 	if err != nil {
-		return nil, err
+		return event, errors.New("upstream image stream contains invalid JSON")
 	}
-	usage, err := raw.Usage.usage(d.usage)
+	event.Name = string(wirejson.StringBytes(fields["type"]))
+	if event.Name == "" {
+		event.Name = frame.Event
+		event.NeedsType = frame.Event != ""
+	}
+	// The SSE error label remains authoritative when a provider names its
+	// error category in the payload's type field.
+	if frame.Event == "error" {
+		event.Name = "error"
+	}
+	reported, err := openai.MergeImageResponseUsage(&d.Usage, payload)
 	if err != nil {
-		return nil, err
+		return event, err
 	}
-	var events []ir.Event
-	if !d.started {
-		d.started = true
-		d.seen = make(map[[32]byte]bool)
-		events = append(events, ir.Event{Kind: ir.EventResponseStart, Response: &ir.ResponseMeta{CreatedAt: raw.Created}})
+	d.HasUsage = d.HasUsage || reported
+	if v := fields["usage"]; len(v) > 0 && v[0] == '{' {
+		d.UsageRaw = bytes.Clone(v)
 	}
-	digest := sha256.Sum256([]byte(part.Media.Data))
-	if !d.seen[digest] {
-		idx := len(d.seen)
-		d.seen[digest] = true
-		start := part.Clone()
-		start.Media.Data = ""
-		events = append(events, ir.Event{Kind: ir.EventPartStart, Index: idx, Part: &start}, ir.Event{Kind: ir.EventPartEnd, Index: idx, Part: &part})
+	if v := fields["error"]; len(v) > 0 && v[0] == '{' {
+		event.Failure = true
+		return event, nil
 	}
-	if usage != nil {
-		d.usage = usage.Clone()
-		events = append(events, ir.Event{Kind: ir.EventUsage, Usage: usage})
+	switch event.Name {
+	case "error", "response.failed", "response.incomplete":
+		event.Failure = true
+		return event, nil
+	case "image_generation.partial_image", "image_edit.partial_image":
+		event.Preview = true
+	case "image_generation.completed", "image_edit.completed":
+	default:
+		return event, nil
 	}
-	return events, nil
-}
-
-// Close emits a single terminal event, even on an empty or interrupted stream.
-func (d *StreamDecoder) Close(cause error) []ir.Event {
-	if d.done {
-		return nil
+	created := fields["created_at"]
+	raw := payload
+	for _, key := range []string{"item", "output"} {
+		if member := fields[key]; len(member) > 0 && member[0] == '{' {
+			raw = member
+			fields, err = wirejson.Fields(raw, imageFields...)
+			if err != nil {
+				return event, err
+			}
+			event.Nested = true
+			break
+		}
 	}
-	d.done = true
-	var out []ir.Event
-	if !d.started {
-		out = append(out, ir.Event{Kind: ir.EventResponseStart, Response: &ir.ResponseMeta{}})
+	if check != nil {
+		if _, err := check(wirejson.StringBytes(fields["b64_json"])); err != nil {
+			return event, err
+		}
 	}
-	if cause != nil || len(d.seen) == 0 {
-		return append(out, ir.Event{Kind: ir.EventError, Err: &ir.StreamError{Message: "image stream ended without a complete result", Type: "upstream_error", Status: 502}})
+	if event.Preview && !previews {
+		return event, nil
 	}
-	return append(out, ir.Event{Kind: ir.EventResponseEnd, Finish: &ir.Finish{Reason: ir.FinishStop}})
+	event.Item, err = decodeItem(raw, fields)
+	if err != nil {
+		return event, err
+	}
+	if !event.Preview {
+		if d.Counter == nil {
+			d.Counter = openai.NewOpenAIImageOutputCounter()
+		}
+		event.Duplicate = !d.Counter.AddCompletedImage(wirejson.ParseView(raw))
+		if !event.Duplicate && d.CreatedAt == 0 {
+			d.CreatedAt, _ = strconv.ParseInt(string(created), 10, 64)
+		}
+	}
+	return event, nil
 }
 
 // Encode emits real completion frames with usage on the final image only.

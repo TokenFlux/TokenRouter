@@ -14,7 +14,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
-	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/googleforward"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -200,96 +199,6 @@ func BenchmarkUnwrapV1Internal_New_Large(b *testing.B) {
 	for range b.N {
 		_, _ = googleforward.AntigravityResponseForTest(svc, &googleforward.AttemptForTest{}).UnwrapV1InternalResponse(body)
 	}
-}
-
-// TestExtractImageSize_ValidSizes supplies supported one-, two-, four-, and
-// eight-K image-size hints to extraction and billing normalization. The
-// selected tier matches each exercised request value after both operations.
-func TestExtractImageSize_ValidSizes(t *testing.T) {
-	svc := newAntigravityFixture(antigravityDependencies{})
-
-	body := []byte(`{"generationConfig":{"imageConfig":{"imageSize":"1K"}}}`)
-	require.Equal(t, "1K", pricing.NormalizeImageBillingTierOrDefault(googleforward.AntigravityResponseForTest(svc, &googleforward.AttemptForTest{}).ExtractImageInputSize(body)))
-
-	body = []byte(`{"generationConfig":{"imageConfig":{"imageSize":"2K"}}}`)
-	require.Equal(t, "2K", pricing.NormalizeImageBillingTierOrDefault(googleforward.AntigravityResponseForTest(svc, &googleforward.AttemptForTest{}).ExtractImageInputSize(body)))
-
-	body = []byte(`{"generationConfig":{"imageConfig":{"imageSize":"4K"}}}`)
-	require.Equal(t, "4K", pricing.NormalizeImageBillingTierOrDefault(googleforward.AntigravityResponseForTest(svc, &googleforward.AttemptForTest{}).ExtractImageInputSize(body)))
-
-	body = []byte(`{"generationConfig":{"imageConfig":{"imageSize":"8K"}}}`)
-	require.Equal(t, "8K", pricing.NormalizeImageBillingTierOrDefault(googleforward.AntigravityResponseForTest(svc, &googleforward.AttemptForTest{}).ExtractImageInputSize(body)))
-}
-
-// TestExtractImageSize_CaseInsensitive supplies lowercase image-size hints to
-// extraction and billing normalization. The returned tiers use the expected
-// uppercase labels for both exercised request size variants.
-func TestExtractImageSize_CaseInsensitive(t *testing.T) {
-	svc := newAntigravityFixture(antigravityDependencies{})
-
-	body := []byte(`{"generationConfig":{"imageConfig":{"imageSize":"1k"}}}`)
-	require.Equal(t, "1K", pricing.NormalizeImageBillingTierOrDefault(googleforward.AntigravityResponseForTest(svc, &googleforward.AttemptForTest{}).ExtractImageInputSize(body)))
-
-	body = []byte(`{"generationConfig":{"imageConfig":{"imageSize":"4k"}}}`)
-	require.Equal(t, "4K", pricing.NormalizeImageBillingTierOrDefault(googleforward.AntigravityResponseForTest(svc, &googleforward.AttemptForTest{}).ExtractImageInputSize(body)))
-}
-
-// TestExtractImageSize_Default omits generation configuration, image
-// configuration, and imageSize in separate inputs. Extraction plus billing
-// normalization chooses the two-K default for every absent-hint fixture.
-func TestExtractImageSize_Default(t *testing.T) {
-	svc := newAntigravityFixture(antigravityDependencies{})
-
-	body := []byte(`{"contents":[]}`)
-	require.Equal(t, "2K", pricing.NormalizeImageBillingTierOrDefault(googleforward.AntigravityResponseForTest(svc, &googleforward.AttemptForTest{}).ExtractImageInputSize(body)))
-
-	body = []byte(`{"generationConfig":{"temperature":0.7}}`)
-	require.Equal(t, "2K", pricing.NormalizeImageBillingTierOrDefault(googleforward.AntigravityResponseForTest(svc, &googleforward.AttemptForTest{}).ExtractImageInputSize(body)))
-
-	body = []byte(`{"generationConfig":{"imageConfig":{}}}`)
-	require.Equal(t, "2K", pricing.NormalizeImageBillingTierOrDefault(googleforward.AntigravityResponseForTest(svc, &googleforward.AttemptForTest{}).ExtractImageInputSize(body)))
-}
-
-// TestExtractImageSize_InvalidJSON supplies malformed text and truncated JSON
-// to extraction and billing normalization. Both inputs select the two-K default
-// used when no valid image hint is available.
-func TestExtractImageSize_InvalidJSON(t *testing.T) {
-	svc := newAntigravityFixture(antigravityDependencies{})
-
-	body := []byte(`not valid json`)
-	require.Equal(t, "2K", pricing.NormalizeImageBillingTierOrDefault(googleforward.AntigravityResponseForTest(svc, &googleforward.AttemptForTest{}).ExtractImageInputSize(body)))
-
-	body = []byte(`{"broken":`)
-	require.Equal(t, "2K", pricing.NormalizeImageBillingTierOrDefault(googleforward.AntigravityResponseForTest(svc, &googleforward.AttemptForTest{}).ExtractImageInputSize(body)))
-}
-
-// TestExtractImageSize_EmptySize supplies empty and whitespace-only imageSize
-// strings to extraction and billing normalization. Both request variants select
-// the two-K default after their hint values are interpreted.
-func TestExtractImageSize_EmptySize(t *testing.T) {
-	svc := newAntigravityFixture(antigravityDependencies{})
-
-	body := []byte(`{"generationConfig":{"imageConfig":{"imageSize":""}}}`)
-	require.Equal(t, "2K", pricing.NormalizeImageBillingTierOrDefault(googleforward.AntigravityResponseForTest(svc, &googleforward.AttemptForTest{}).ExtractImageInputSize(body)))
-
-	body = []byte(`{"generationConfig":{"imageConfig":{"imageSize":"   "}}}`)
-	require.Equal(t, "2K", pricing.NormalizeImageBillingTierOrDefault(googleforward.AntigravityResponseForTest(svc, &googleforward.AttemptForTest{}).ExtractImageInputSize(body)))
-}
-
-// TestExtractImageSize_InvalidSize supplies unsupported three-, sixteen-K, and
-// arbitrary size hints. Extraction plus billing normalization chooses the two-K
-// default for each exercised unsupported request value.
-func TestExtractImageSize_InvalidSize(t *testing.T) {
-	svc := newAntigravityFixture(antigravityDependencies{})
-
-	body := []byte(`{"generationConfig":{"imageConfig":{"imageSize":"3K"}}}`)
-	require.Equal(t, "2K", pricing.NormalizeImageBillingTierOrDefault(googleforward.AntigravityResponseForTest(svc, &googleforward.AttemptForTest{}).ExtractImageInputSize(body)))
-
-	body = []byte(`{"generationConfig":{"imageConfig":{"imageSize":"16K"}}}`)
-	require.Equal(t, "2K", pricing.NormalizeImageBillingTierOrDefault(googleforward.AntigravityResponseForTest(svc, &googleforward.AttemptForTest{}).ExtractImageInputSize(body)))
-
-	body = []byte(`{"generationConfig":{"imageConfig":{"imageSize":"invalid"}}}`)
-	require.Equal(t, "2K", pricing.NormalizeImageBillingTierOrDefault(googleforward.AntigravityResponseForTest(svc, &googleforward.AttemptForTest{}).ExtractImageInputSize(body)))
 }
 
 // Write forwards calls until writes reaches failAfter, then returns zero with a

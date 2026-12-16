@@ -81,7 +81,6 @@ type Exchange struct {
 	// during ensureUpstreamPrepared, while mu guards requestLosses and
 	// responseLosses across retry replacement and response completion stages.
 	reqOnce        sync.Once  // ensures UpstreamRequest encodes at most once
-	contentType    string     // target encoding, including multipart boundary
 	upstreamBytes  []byte     // cached deterministic upstream request JSON bytes
 	upstreamErr    error      // cached error from upstream request preparation
 	toolMap        *ToolMap   // lowered ToolMap produced during request preparation
@@ -232,24 +231,7 @@ func NewExchange(clientBody []byte, opts Options) (*Exchange, error) {
 	return newDecodedExchange(decoded, opts, cCodec, uCodec, cursorChatInput)
 }
 
-// NewExchangeFromIR binds a private snapshot to one selected provider. An
-// internal caller omitting the client uses the native response view.
-func NewExchangeFromIR(req *ir.Request, opts Options) (*Exchange, error) {
-	if opts.Route.Client == "" {
-		opts.Route.Client = opts.Route.Upstream
-	}
-	c, err := lookupClientCodec(opts.Route.Client)
-	if err != nil {
-		return nil, err
-	}
-	u, err := lookupUpstreamCodec(opts.Route.Upstream)
-	if err != nil {
-		return nil, err
-	}
-	return newDecodedExchange(req.Clone(), opts, c, u, false)
-}
-
-// newDecodedExchange is the common validation and request snapshot boundary.
+// newDecodedExchange validates a freshly decoded request and binds its response view.
 func newDecodedExchange(decoded *ir.Request, opts Options, cCodec clientCodec, uCodec upstreamCodec, cursorChatInput bool) (*Exchange, error) {
 	if err := ir.Validate(decoded); err != nil {
 		return nil, err
@@ -608,10 +590,6 @@ func (x *Exchange) ensureUpstreamPrepared() {
 			// Populate work.Model from out-of-band ClientModel on cross-protocol
 			// conversions whose client wire body carries no top-level model field.
 			work.Model = x.clientModel
-		}
-		if work.Image != nil && (imageProtocol(x.route.Upstream) || x.route.Dialect.Image.OAuth || x.route.Upstream == protocol.ProtocolGeminiGenerateContent) {
-			x.upstreamBytes, x.contentType, x.requestLosses, x.upstreamErr = encodeImageRequest(work, x.route)
-			return
 		}
 		coords := newSourceCoords(work)
 

@@ -24,7 +24,7 @@ func TestValidateGIFImagesResponse(t *testing.T) {
 	encoded := "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAkQBACwAAAAAAQABAAACAkQBADs="
 	body := []byte(`{"size":"1024x1024","data":[{"url":"https://images.example/a.gif?signature=secret"}]}`)
 	calls := 0
-	got, frames, err := ValidateGIFImagesResponse(body, true, func(raw string) (string, error) {
+	got, frames, err := normalizeGIFFixture(body, true, func(raw string) (string, error) {
 		calls++
 		require.Equal(t, "https://images.example/a.gif?signature=secret", raw)
 		return encoded, nil
@@ -35,9 +35,9 @@ func TestValidateGIFImagesResponse(t *testing.T) {
 	require.Equal(t, "1x1", gjson.GetBytes(got, "size").String())
 	require.Equal(t, encoded, gjson.GetBytes(got, "data.0.b64_json").String())
 	require.Equal(t, "https://images.example/a.gif?signature=secret", gjson.GetBytes(got, "data.0.url").String())
-	_, _, err = ValidateGIFImagesResponse(body, true, func(string) (string, error) { return "", errors.New("download failed") })
+	_, _, err = normalizeGIFFixture(body, true, func(string) (string, error) { return "", errors.New("download failed") })
 	require.Error(t, err)
-	_, _, err = ValidateGIFImagesResponse([]byte(`{"data":[{"b64_json":"aW52YWxpZA=="}]}`), true, nil)
+	_, _, err = normalizeGIFFixture([]byte(`{"data":[{"b64_json":"aW52YWxpZA=="}]}`), true, nil)
 	require.Error(t, err)
 }
 
@@ -47,7 +47,7 @@ func TestValidateGIFImagesResponse(t *testing.T) {
 func TestValidateGIFDataURLMetadata(t *testing.T) {
 	encoded := "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAkQBACwAAAAAAQABAAACAkQBADs="
 	body := []byte(`{"data":[{"url":"data:image/png;base64,` + encoded + `"}]}`)
-	result, frames, err := ValidateGIFImagesResponse(body, true, nil)
+	result, frames, err := normalizeGIFFixture(body, true, nil)
 	require.NoError(t, err)
 	require.Equal(t, 2, frames)
 	require.Equal(t, "gif", gjson.GetBytes(result, "output_format").String())
@@ -85,7 +85,7 @@ func TestValidateGIFImagesResponseSize(t *testing.T) {
 			}
 			body, err := json.Marshal(input)
 			require.NoError(t, err)
-			result, frames, err := ValidateGIFImagesResponse(body, false, nil)
+			result, frames, err := normalizeGIFFixture(body, false, nil)
 			require.NoError(t, err)
 			require.Equal(t, test.wantUnits, frames)
 			if test.wantSize == "" {
@@ -135,10 +135,19 @@ func TestValidateGIFImagesResponseAcceptsActualFrameCounts(t *testing.T) {
 		require.NoError(t, gif.EncodeAll(&buffer, animation))
 		encoded := base64.StdEncoding.EncodeToString(buffer.Bytes())
 		body := []byte(`{"data":[{"b64_json":"` + encoded + `","frame_count":3}]}`)
-		result, frames, err := ValidateGIFImagesResponse(body, true, nil)
+		result, frames, err := normalizeGIFFixture(body, true, nil)
 		require.NoError(t, err)
 		require.Equal(t, count, frames)
 		require.Equal(t, int64(count), gjson.GetBytes(result, "data.0.frame_count").Int())
 		require.Equal(t, encoded, gjson.GetBytes(result, "data.0.b64_json").String())
 	}
+}
+
+func normalizeGIFFixture(body []byte, expected bool, fetch func(string) (string, error)) ([]byte, int, error) {
+	opts := ImageResponseOptions{ExpectedGIF: expected, FetchImage: fetch}
+	doc, err := opts.inspect(body)
+	if err != nil {
+		return nil, 0, err
+	}
+	return validateGIFImagesResponse(doc, opts)
 }

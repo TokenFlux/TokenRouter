@@ -6,8 +6,8 @@ import (
 
 // antigravity_response.go binds Antigravity response adapters to attempt image
 // observations, stream limits, and tool restoration. Configured options supply
-// SSE line and interval limits, while a nil attempt supports pure request
-// image-size extraction and v1internal response unwrapping.
+// SSE line and interval limits, while a nil attempt supports v1internal
+// response unwrapping without request telemetry.
 
 // antigravityResponseAdapter binds response presentation to the current attempt
 // image counter, stream limits, and tool restoration map. A nil attempt leaves
@@ -29,12 +29,6 @@ func (s *Antigravity) antigravityResponseAdapter(c *attempt) *antigravity.Respon
 		opts.StreamDataIntervalTimeout = s.Options.StreamInterval
 	}
 	return &antigravity.ResponseAdapter{Options: opts}
-}
-
-// extractImageInputSize delegates request image-size extraction through the
-// platform response adapter.
-func (s *Antigravity) extractImageInputSize(body []byte) string {
-	return s.antigravityResponseAdapter(nil).ExtractImageInputSize(body)
 }
 
 // unwrapV1InternalResponse delegates single-envelope extraction to the platform

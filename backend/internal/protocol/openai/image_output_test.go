@@ -1,8 +1,10 @@
 package openai
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -312,5 +314,15 @@ func TestValidateGIFImageOutputsActualFrames(t *testing.T) {
 			broken := []byte(`{"output":[{"type":"image_generation_call","output_format":"gif","result":"` + truncated + `"}]}`)
 			require.ErrorIs(t, ValidateGIFImageOutputs(broken), ErrGIFResultInvalid)
 		})
+	}
+}
+
+// TestAnonymousImageDigest keeps identity stable across hash buffer boundaries.
+func TestAnonymousImageDigest(t *testing.T) {
+	require.Empty(t, HashOpenAIImageOutputResult("   "))
+	for _, n := range []int{1, 16383, 16384, 16385, 65537} {
+		data := strings.Repeat("z", n)
+		want := sha256.Sum256([]byte(data))
+		require.Equal(t, fmt.Sprintf("%x", want), HashOpenAIImageOutputResult(" "+data+"\n"))
 	}
 }

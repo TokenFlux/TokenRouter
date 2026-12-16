@@ -15,7 +15,11 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/creative"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/imageforward"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/protocol/ir"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/grok"
 )
@@ -60,11 +64,18 @@ func TestExecuteCreativeGrokEditUsesJSONEditEndpoint(t *testing.T) {
 	}
 	run := creative.CreativeRun{Operation: creative.CreativeOperationEdit, RequestedOutputCount: 1, ImageSize: "2K", AspectRatio: "16:9"}
 	payload := creative.CreativeRunPayload{Prompt: "edit this", Sources: []creative.CreativeInputImage{{Bytes: []byte("source"), Mime: "image/png"}}}
-	res := deps.ExecuteIR(t.Context(), provider, imageforward.ConstructIR(run, payload), "", "grok-imagine-image-2.0")
+	execute := func(source protocol.ProtocolID, req *ir.Request) *imageforward.AttemptDiagnostics {
+		ctx := requeststate.WithClientProtocol(t.Context(), source)
+		ctx = requeststate.WithRoutePlan(ctx, routing.Plan(routing.PlanInput{ClientProtocol: source, RequestedModel: "grok-imagine-image-2.0", ImageIntent: req.ImageIntent()}))
+		target, err := gatewayprovider.ProviderForProtocolAttempt(ctx, provider)
+		require.NoError(t, err)
+		return deps.ExecuteIR(ctx, target, req)
+	}
+	res := execute(protocol.ProtocolImagesEdits, imageforward.ConstructIR(run, payload))
 	require.NoError(t, res.FailoverErr)
 	require.NoError(t, res.TerminalErr)
-	require.Len(t, res.Outputs, 1)
-	require.Equal(t, edited, res.Outputs[0].Bytes)
+	require.Len(t, res.Response.Parts, 1)
+	require.Equal(t, edited, res.Response.Parts[0].Media.Bytes)
 	require.Equal(t, "https://xai.test/v1/images/edits", upstream.lastReq.URL.String())
 	require.Equal(t, "application/json", upstream.lastReq.Header.Get("Content-Type"))
 	var editBody map[string]any
@@ -81,7 +92,7 @@ func TestExecuteCreativeGrokEditUsesJSONEditEndpoint(t *testing.T) {
 
 	generateRun := creative.CreativeRun{Operation: creative.CreativeOperationGenerate, RequestedOutputCount: 1, ImageSize: "1K"}
 	generate := imageforward.ConstructIR(generateRun, creative.CreativeRunPayload{Prompt: "generate"})
-	res = deps.ExecuteIR(t.Context(), provider, generate, "", "grok-imagine-image-2.0")
+	res = execute(protocol.ProtocolImagesGenerations, generate)
 	require.NoError(t, res.FailoverErr)
 	require.NoError(t, res.TerminalErr)
 	require.Equal(t, "https://xai.test/v1/images/generations", upstream.lastReq.URL.String())
@@ -109,7 +120,11 @@ func TestCreativeGeminiInpaintIsRejectedBeforeUpstream(t *testing.T) {
 	}
 	req := imageforward.ConstructIR(creative.CreativeRun{Operation: creative.CreativeOperationInpaint},
 		creative.CreativeRunPayload{Prompt: "edit", Sources: []creative.CreativeInputImage{{Bytes: []byte("src")}}, Mask: &creative.CreativeInputImage{Bytes: []byte("mask")}})
-	res := deps.ExecuteIR(t.Context(), geminiTarget, req, "", "gemini-3.1-flash-image")
+	ctx := requeststate.WithClientProtocol(t.Context(), protocol.ProtocolGeminiGenerateContent)
+	ctx = requeststate.WithRoutePlan(ctx, routing.Plan(routing.PlanInput{ClientProtocol: protocol.ProtocolGeminiGenerateContent, RequestedModel: "gemini-3.1-flash-image", ImageIntent: req.ImageIntent()}))
+	_, routeErr := gatewayprovider.ProviderForProtocolAttempt(ctx, geminiTarget)
+	require.Error(t, routeErr)
+	res := deps.ExecuteIR(ctx, geminiTarget, req)
 	require.NoError(t, res.FailoverErr)
 	err := res.TerminalErr
 	require.Error(t, err)

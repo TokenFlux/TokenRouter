@@ -3431,3 +3431,10 @@ func runSSEKeepaliveTest(t *testing.T, p protocol.ProtocolID, ua string, stream 
 		engine.ServeHTTP(rec, req)
 	})
 }
+
+// imagePlan supplies the same admitted client model and route as MediaHandler.
+func imagePlan(ctx context.Context, parsed *upstreamcore.ImageRequest) context.Context {
+	ctx = requeststate.WithClientProtocol(ctx, parsed.Protocol())
+	ctx = requeststate.WithImageIntent(ctx, parsed.ImageIntent())
+	return requeststate.WithRoutePlan(ctx, routing.Plan(routing.PlanInput{RequestedModel: parsed.Model, GroupMapping: routing.GroupMappingResult{MappedModel: parsed.Model}, ClientProtocol: parsed.Protocol(), ImageIntent: parsed.ImageIntent()}))
+}
