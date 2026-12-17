@@ -100,9 +100,9 @@
 
 运行时关键不变量：
 
-- 故障转移边界：标准 Messages、Responses、Chat 共用提供商切换循环，Gemini 与 Antigravity 专用 Messages 共用另一循环；平台单次交换、单步协议转换和 Compact 错误恢复在当前提供商内完成，不重入外层切换循环。
+- 故障转移边界：Messages、Responses、Chat 共用提供商切换循环，Gemini 生成动作使用独立循环；平台单次交换、单步协议转换和 Compact 错误恢复在当前提供商内完成，不重入外层切换循环。
 - 尝试级状态隔离：每次 attempt 创建独立状态（如图片意图提示在分组改写后重判，不跨尝试残留）。分组在读写时均复制，后续 attempt 绑定新分组而不改写先前快照；telemetry 只保存关联观测信息。
-- Messages 身份解析时机：选号前解析 Claude Code、版本和 Thinking 身份，选号后再执行平台专有策略、warmup 拦截和串行队列。
+- Messages 标准和 Antigravity 专用入口共用会话哈希、隔离和缓存身份规则，专用入口通过平台过滤限制候选。选号前解析 Claude Code、版本和 Thinking 身份，选号后再执行平台专有策略、warmup 拦截和串行队列。
 - 共享资源与释放：用户槽绑定等待前请求 context（取消即释放），图片本地限流保留独立等待、拒绝和作用域；Responses 失效密文在 HTTP 与 WS 间共享会话存储和 TTL，HTTP 转 WS 时沿用已解析的模型映射与请求变换。
 - WS 连接池与停机屏障：WS 连接池首次使用时懒启动，关闭屏障保证退出后无法重建；Grok、Live 与 WS 共用拨号器，Agent Identity 凭据失效同步作用于该池；WS 每轮读取在线参数快照（管理端可覆盖进程默认值）。
 

@@ -39,7 +39,7 @@ func newCompactBodySignalTestContext(t *testing.T, path string, body []byte) *gi
 // streaming body trigger on ordinary Responses. Normalization must retain its
 // route and payload, install the native marker, and avoid unary session and output markers.
 func TestNormalizeOpenAIResponsesCompactRequest_RemoteV2StaysOnResponses(t *testing.T) {
-	h := &OpenAITextHandler{}
+	h := &TextHandler{}
 	body := []byte(`{
 		"model":"gpt-5.6-sol",
 		"stream":true,
@@ -86,7 +86,7 @@ func TestNormalizeOpenAIResponsesCompactRequest_RemoteV2StaysOnResponses(t *test
 // the negotiation header around a streaming body trigger. Native recognition
 // and the Responses route must remain the same regardless of those header values.
 func TestNormalizeOpenAIResponsesCompactRequest_RemoteV2DoesNotRequireBetaHeader(t *testing.T) {
-	h := &OpenAITextHandler{}
+	h := &TextHandler{}
 	body := []byte(`{"model":"gpt-5.6-sol","stream":true,"input":[{"type":"compaction_trigger"}]}`)
 
 	for _, betaHeader := range []string{"", "responses_websockets_v2", "REMOTE_COMPACTION_V2", "remote_compaction_v2"} {
@@ -108,7 +108,7 @@ func TestNormalizeOpenAIResponsesCompactRequest_RemoteV2DoesNotRequireBetaHeader
 // supplies supported Responses aliases and a trailing slash. Native recognition
 // must retain each supplied route and the unchanged body across those endpoint spellings.
 func TestNormalizeOpenAIResponsesCompactRequest_RemoteV2PathAliasesStayOnResponses(t *testing.T) {
-	h := &OpenAITextHandler{}
+	h := &TextHandler{}
 	body := []byte(`{"model":"gpt-5.6-sol","stream":true,"input":[{"type":"compaction_trigger"}]}`)
 	for _, path := range []string{"/v1/responses/", "/openai/v1/responses", "/responses", "/backend-api/codex/responses"} {
 		t.Run(path, func(t *testing.T) {
@@ -151,7 +151,7 @@ func TestIsBareOpenAIResponsesPath(t *testing.T) {
 // a unary body trigger on a Responses root ending in a slash. Promotion
 // must select the single Compact suffix on the normalized root.
 func TestNormalizeOpenAIResponsesCompactRequest_BodySignalTrailingSlashPromoted(t *testing.T) {
-	h := &OpenAITextHandler{}
+	h := &TextHandler{}
 	body := []byte(`{"model":"gpt-5.5","input":[{"type":"compaction_trigger"}]}`)
 	c := newCompactBodySignalTestContext(t, "/v1/responses/", body)
 
@@ -164,7 +164,7 @@ func TestNormalizeOpenAIResponsesCompactRequest_BodySignalTrailingSlashPromoted(
 // unary body trigger on the Codex Responses alias. Promotion must append
 // Compact beneath that alias so its subsequent request construction uses the correct endpoint.
 func TestNormalizeOpenAIResponsesCompactRequest_CodexDirectAliasPromoted(t *testing.T) {
-	h := &OpenAITextHandler{}
+	h := &TextHandler{}
 	body := []byte(`{"model":"gpt-5.5","input":[{"type":"compaction_trigger"}]}`)
 	c := newCompactBodySignalTestContext(t, "/backend-api/codex/responses", body)
 
@@ -177,7 +177,7 @@ func TestNormalizeOpenAIResponsesCompactRequest_CodexDirectAliasPromoted(t *test
 // missing or false stream flags and declared beta features. All fixtures
 // must promote to unary Compact, remove stream, and leave the client-stream marker absent.
 func TestNormalizeOpenAIResponsesCompactRequest_NonRemoteV2BodySignalPromoted(t *testing.T) {
-	h := &OpenAITextHandler{}
+	h := &TextHandler{}
 	tests := []struct {
 		name string // unary promotion scenario
 		body []byte // triggered request JSON
@@ -231,7 +231,7 @@ func TestNormalizeOpenAIResponsesCompactRequest_NonRemoteV2BodySignalPromoted(t 
 // streaming message with no compaction trigger. Normalization must keep the
 // Responses route, original bytes, and stream intent without identifying a Compact request.
 func TestNormalizeOpenAIResponsesCompactRequest_NoTriggerUntouched(t *testing.T) {
-	h := &OpenAITextHandler{}
+	h := &TextHandler{}
 	body := []byte(`{"model":"gpt-5.5","stream":true,"input":[{"type":"message","role":"user","content":"hello"}]}`)
 	c := newCompactBodySignalTestContext(t, "/v1/responses", body)
 
@@ -247,7 +247,7 @@ func TestNormalizeOpenAIResponsesCompactRequest_NoTriggerUntouched(t *testing.T)
 // explicit Compact endpoint with stream and store fields. Normalization must
 // retain one Compact suffix and remove those fields from its unary payload.
 func TestNormalizeOpenAIResponsesCompactRequest_PathBasedNoDoubleSuffix(t *testing.T) {
-	h := &OpenAITextHandler{}
+	h := &TextHandler{}
 	body := []byte(`{"model":"gpt-5.5","stream":true,"store":true,"input":[{"type":"message","role":"user","content":"hello"}]}`)
 	c := newCompactBodySignalTestContext(t, "/v1/responses/compact", body)
 
@@ -262,7 +262,7 @@ func TestNormalizeOpenAIResponsesCompactRequest_PathBasedNoDoubleSuffix(t *testi
 // an existing response cancellation path. Normalization must leave both path
 // and body unchanged because resource subpaths are outside bare-root promotion.
 func TestNormalizeOpenAIResponsesCompactRequest_SubpathNotPromoted(t *testing.T) {
-	h := &OpenAITextHandler{}
+	h := &TextHandler{}
 	body := []byte(`{"model":"gpt-5.5","input":[{"type":"compaction_trigger"}]}`)
 	c := newCompactBodySignalTestContext(t, "/v1/responses/resp_123/cancel", body)
 
@@ -277,7 +277,7 @@ func TestNormalizeOpenAIResponsesCompactRequest_SubpathNotPromoted(t *testing.T)
 // must remain absent, distinguishing path-based compaction from body promotion
 // that saves streaming intent for the response bridge.
 func TestNormalizeOpenAIResponsesCompactRequest_PathBasedStreamTrueNotMarked(t *testing.T) {
-	h := &OpenAITextHandler{}
+	h := &TextHandler{}
 	body := []byte(`{"model":"gpt-5.5","stream":true,"input":[{"type":"message","role":"user","content":"hello"}]}`)
 	c := newCompactBodySignalTestContext(t, "/v1/responses/compact", body)
 
@@ -327,7 +327,7 @@ func TestLogOpenAIRemoteCompactOutcome_Succeeded(t *testing.T) {
 	c.Header("x-request-id", "rid-compact-ok")
 	c.Status(http.StatusOK)
 
-	h := &OpenAITextHandler{}
+	h := &TextHandler{}
 	// Put the start before logging to supply a positive elapsed-time fixture.
 	h.LogRemoteCompactOutcome(c, time.Now().Add(-8*time.Millisecond))
 
@@ -355,7 +355,7 @@ func TestLogOpenAIRemoteCompactOutcome_Failed(t *testing.T) {
 	c.Request.Header.Set("User-Agent", "codex_cli_rs/0.125.0")
 	c.Status(http.StatusBadGateway)
 
-	h := &OpenAITextHandler{}
+	h := &TextHandler{}
 	h.LogRemoteCompactOutcome(c, time.Now())
 
 	require.True(t, logSink.ContainsMessageAtLevel("codex.remote_compact.failed", "warn"))
@@ -378,7 +378,7 @@ func TestLogOpenAIRemoteCompactOutcome_NonCompactSkips(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	c.Status(http.StatusOK)
 
-	h := &OpenAITextHandler{}
+	h := &TextHandler{}
 	h.LogRemoteCompactOutcome(c, time.Now())
 
 	require.False(t, logSink.ContainsMessageAtLevel("codex.remote_compact.succeeded", "info"))

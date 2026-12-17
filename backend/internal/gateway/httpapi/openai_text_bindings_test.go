@@ -17,15 +17,15 @@ import (
 // and DeepSeek cases. It checks Messages admission only for the nil or
 // explicitly allowed group fixtures.
 func TestAllowOpenAICompatibleMessagesDispatchUsesProtocolCollectionForTextAPIKeys(t *testing.T) {
-	require.True(t, (openAITextHTTPBackend{}).AllowsMessages(nil))
+	require.True(t, (textHTTPBackend{}).AllowsMessages(nil))
 	for _, platform := range []string{capability.PlatformKimi, capability.PlatformZhipu, capability.PlatformDeepseek} {
 		disabled := &apikey.APIKey{Group: &routing.Group{}}
-		require.False(t, (openAITextHTTPBackend{}).AllowsMessages(disabled), platform)
+		require.False(t, (textHTTPBackend{}).AllowsMessages(disabled), platform)
 
 		enabled := &apikey.APIKey{Group: &routing.Group{
 			AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages},
 		}}
-		require.True(t, (openAITextHTTPBackend{}).AllowsMessages(enabled), platform)
+		require.True(t, (textHTTPBackend{}).AllowsMessages(enabled), platform)
 	}
 }
 

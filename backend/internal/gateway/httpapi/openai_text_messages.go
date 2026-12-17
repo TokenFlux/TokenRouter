@@ -2,17 +2,13 @@ package httpapi
 
 import (
 	"net/http"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
-	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
@@ -44,67 +40,13 @@ import (
 // use metadata session isolation under its gateway source. Client model,
 // mapped provider model and prompt-cache seed remain separate execution
 // values, with request and slot cleanup deferred through all exits.
-func (h *OpenAITextHandler) Messages(c *gin.Context) {
-	done, accepted := h.BeginRequest(c, "anthropic")
-	if !accepted {
-		return
-	}
-	// Request lifetime covers all admission callbacks and synchronous execution;
-	// deferred user cleanup runs before the entry leaves the application request barrier.
-	defer done()
+func (h *TextHandler) Messages(c *gin.Context) {
+	h.serveText(c, protocol.ProtocolAnthropicMessages)
+}
 
-	streamStarted := false
-	defer h.recoverAnthropicMessagesPanic(c, &streamStarted)
-
-	requestStart := time.Now()
-
-	apiKey, ok := h.backend.Access(c)
-	if !ok {
-		h.anthropicErrorResponse(c, http.StatusUnauthorized, "authentication_error", "Invalid API key")
-		return
-	}
-
-	subject, ok := authctx.GetAuthSubjectFromContext(c)
-	if !ok {
-		h.anthropicErrorResponse(c, http.StatusInternalServerError, "api_error", "User context not found")
-		return
-	}
-	reqLog := RequestLogger(
-		c,
-		"handler.openai_gateway.messages",
-		zap.Int64("user_id", subject.UserID),
-		zap.Int64("api_key_id", apiKey.ID),
-		zap.Any("group_id", apiKey.GroupID),
-	)
-
-	// Group protocol permission precedes reading so a denied Messages entry
-	// cannot consume or validate the caller's body before its policy rejection.
-	if !h.backend.AllowsMessages(apiKey) {
-		h.backend.PolicyDenied(c)
-		h.anthropicErrorResponse(c, http.StatusForbidden, "permission_error",
-			"This group does not allow Anthropic Messages requests")
-		return
-	}
-
-	if !h.backend.Dependencies(c, reqLog) {
-		return
-	}
-
-	ensureRequestValidationMemo(c)
-	body, err := ReadLenientJSONRequestBodyWithPrealloc(c.Request, h.options.MaxBodyBytes)
-	if err != nil {
-		if maxErr, ok := openAITextMaxBytesError(err); ok {
-			h.anthropicErrorResponse(c, http.StatusRequestEntityTooLarge, "invalid_request_error", BodyTooLargeMessage(maxErr.Limit))
-			return
-		}
-		h.anthropicErrorResponse(c, http.StatusBadRequest, "invalid_request_error", RequestBodyReadErrorMessage(err))
-		return
-	}
-	if len(body) == 0 {
-		h.anthropicErrorResponse(c, http.StatusBadRequest, "invalid_request_error", "Request body is empty")
-		return
-	}
-
+func (h *TextHandler) prepareMessages(c *gin.Context, in *textIngress) {
+	apiKey, reqLog, body := in.key, in.log, in.body
+	var err error
 	if err := requeststate.ValidateRequestObject(c.Request.Context(), body); err != nil {
 		LogRequestBodyParseFailure(reqLog, body, err)
 		h.anthropicErrorResponse(c, http.StatusBadRequest, "invalid_request_error", RequestBodyParseErrorMessage(err))
@@ -145,12 +87,7 @@ func (h *OpenAITextHandler) Messages(c *gin.Context) {
 
 	reqLog = reqLog.With(zap.String("model", reqModel), zap.Bool("stream", reqStream))
 
-	h.backend.ObserveRequest(c, reqModel, reqStream)
-	h.backend.ObserveEndpoint(c, reqStream)
-	h.backend.Snapshot(c, protocol.ProtocolAnthropicMessages, body)
-
-	if decision := h.backend.Moderate(c, reqLog, apiKey, subject, protocol.ProtocolAnthropicMessages, reqModel, body); decision != nil && decision.Blocked {
-		h.anthropicErrorResponse(c, ModerationHTTPStatus(decision), "content_policy_violation", decision.Message)
+	if !h.moderateText(c, in, apiKey, reqLog, reqModel, reqStream, body) {
 		return
 	}
 
@@ -166,66 +103,8 @@ func (h *OpenAITextHandler) Messages(c *gin.Context) {
 	}
 	providerLayerModel := h.backend.MessageProviderModel(c.Request.Context(), apiKey, groupMappedModel)
 
-	// Bind passthrough rules for downstream non-failover error handling.
-	h.backend.BindErrors(c)
-
-	subscription, _ := SubscriptionFromContext(c)
-	requestPlatform := h.backend.Platform(apiKey)
-
-	h.backend.AuthLatency(c, time.Since(requestStart).Milliseconds())
-	routingStart := time.Now()
-
-	userReleaseFunc, acquired := h.backend.UserSlot(c, subject.UserID, subject.Concurrency, reqStream, &streamStarted, reqLog)
-	if !acquired {
-		return
-	}
-	// Hold the acquired user slot through eligibility and execution; resource
-	// cleanup also observes cancellation, and the returned callback tolerates completion cleanup.
-	if userReleaseFunc != nil {
-		defer userReleaseFunc()
-	}
-
-	// Admission values may change while waiting for user capacity. Run the
-	// configured funding/RPM checker before session handling and the provider loop begins.
-	if err := h.backend.Eligibility(c.Request.Context(), apiKey, subscription); err != nil {
-		reqLog.Info("openai_messages.billing_eligibility_check_failed", zap.Error(err))
-		status, code, message, retryAfter := BillingErrorDetails(err)
-		if retryAfter > 0 {
-			c.Header("Retry-After", strconv.Itoa(retryAfter))
-		}
-		h.anthropicStreamingAwareError(c, status, code, message, streamStarted)
-		return
-	}
-
-	sessionHash := h.backend.SessionHash(c, OpenAISelectionSession, body)
-	promptCacheKey := h.backend.SessionHash(c, OpenAIPromptCacheSession, body)
-	sessionHash, promptCacheKey = h.backend.MetadataSession(c, sessionHash, promptCacheKey, reqModel, body)
-	if h.backend.RejectCyber(c, apiKey, body, reqModel, protocol.ProtocolAnthropicMessages) {
-		return
-	}
-	isolationSource := session.SessionIsolationSourceOpenAI
-	explicitSessionHash := h.backend.SessionHash(c, OpenAIExplicitSession, body)
-	// Header-based explicit identity takes precedence for isolation; Messages
-	// metadata can supply a gateway-source identity when that header seed is absent.
-	if explicitSessionHash == "" {
-		if isolationSessionID := MetadataSessionID(gjson.GetBytes(body, "metadata.user_id").String()); isolationSessionID != "" {
-			explicitSessionHash = isolationSessionID
-			isolationSource = session.SessionIsolationSourceGateway
-		}
-	}
-	if explicitSessionHash != "" {
-		c.Request = c.Request.WithContext(requeststate.WithSessionIsolation(c.Request.Context(), isolationSource, explicitSessionHash))
-		if err := h.backend.Isolate(c.Request.Context(), apiKey, subject.UserID, isolationSource, explicitSessionHash); h.handleAnthropicSessionIsolationError(c, err, streamStarted) {
-			return
-		}
-	}
-
-	call := OpenAITextCall{
-		Route:    groupMappingMsgRoutePlan,
-		Protocol: protocol.ProtocolAnthropicMessages, Key: apiKey, Subject: subject, Subscription: subscription,
-		Body: body, ForwardBody: admitted, Model: reqModel, SessionHash: sessionHash, Platform: requestPlatform, Stream: reqStream,
-		StreamStarted: &streamStarted, RoutingStart: routingStart, Log: reqLog, Mapping: groupMappingMsg,
-		ProviderLayerModel: providerLayerModel, PromptCacheKey: promptCacheKey,
-	}
-	h.executeText(c, call, protocol.ProtocolAnthropicMessages)
+	h.dispatchText(c, in, TextCall{
+		Route: groupMappingMsgRoutePlan, Mapping: groupMappingMsg, Key: apiKey, Log: reqLog, Body: body, Model: reqModel, Stream: reqStream,
+		ForwardBody: admitted, ProviderLayerModel: providerLayerModel,
+	})
 }

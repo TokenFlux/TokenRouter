@@ -75,13 +75,13 @@ func provideOpenAITextHTTP(
 	planner *gatewayadapter.RoutePlanner, cache session.GatewayCache,
 	messages *messageHTTPBindings,
 	subscriptions *billing.SubscriptionService,
-) *gatewayhttp.OpenAITextHandler {
+) *gatewayhttp.TextHandler {
 	options := openAITextOptions(cfg)
 	bindings := openAITextBindings(source, funding, keys, resources, cyber, rules, moderator, planner, cache, subscriptions)
 	if messages != nil {
 		bindings.ClientVersions = messages.bindings.ClientVersions
 	}
-	result := gatewayhttp.NewBoundOpenAITextHandler(options, bindings, prompts, textflow.NewResponsesExecutor(runtime, textflow.ResponseOptions{MaxSwitches: options.MaxSwitches}, textflow.ResponseOptions{MaxSwitches: options.MaxSwitches, FirstOutputBudget: true}))
+	result := gatewayhttp.NewBoundTextHandler(options, bindings, prompts, textflow.NewResponsesExecutor(runtime, textflow.ResponseOptions{MaxSwitches: options.MaxSwitches}, textflow.ResponseOptions{MaxSwitches: options.MaxSwitches, FirstOutputBudget: true}))
 	result.BindRequestActivity(activity.Enter)
 	return result
 }
@@ -90,8 +90,8 @@ func provideOpenAITextHTTP(
 // Positive configured switches replace the default, positive keepalive seconds
 // become a Compact duration, and ForceCodexCLI is copied from startup
 // configuration.
-func openAITextOptions(cfg *config.Config) gatewayhttp.OpenAITextOptions {
-	options := gatewayhttp.OpenAITextOptions{MaxSwitches: 3}
+func openAITextOptions(cfg *config.Config) gatewayhttp.TextOptions {
+	options := gatewayhttp.TextOptions{MaxSwitches: 3}
 	if cfg != nil {
 		options.ForceCodexCLI = cfg.Gateway.OpenAI.Codex.ForceCLI
 		options.MaxBodyBytes = cfg.Gateway.MaxRequestBodyBytes
@@ -111,12 +111,12 @@ func openAITextOptions(cfg *config.Config) gatewayhttp.OpenAITextOptions {
 // services; owner lookup returns untyped nil when source, Lineage, or Store is
 // absent, and the route-planning callback requires planner when invoked after
 // those dependency checks.
-func openAITextBindings(source *gatewayhttp.OpenAIResponsesExecutor, funding *admission.FundingAdmission, keys *apikey.APIKeyService, resources *gatewayhttp.OpenAIHTTPResources, cyber *gatewayhttp.CyberHandler, rules *errorpolicy.ErrorPassthroughService, moderator *moderation.ContentModerationService, planner *gatewayadapter.RoutePlanner, cache session.GatewayCache, subscriptions *billing.SubscriptionService) gatewayhttp.OpenAITextBindings {
+func openAITextBindings(source *gatewayhttp.OpenAIResponsesExecutor, funding *admission.FundingAdmission, keys *apikey.APIKeyService, resources *gatewayhttp.OpenAIHTTPResources, cyber *gatewayhttp.CyberHandler, rules *errorpolicy.ErrorPassthroughService, moderator *moderation.ContentModerationService, planner *gatewayadapter.RoutePlanner, cache session.GatewayCache, subscriptions *billing.SubscriptionService) gatewayhttp.TextBindings {
 	var moderationPort gatewayhttp.ModerationPort
 	if moderator != nil {
 		moderationPort = moderator
 	}
-	bindings := gatewayhttp.OpenAITextBindings{
+	bindings := gatewayhttp.TextBindings{
 		Dependencies: gatewayhttp.OpenAIDependencies{
 			Handler:     true,
 			Gateway:     source != nil,

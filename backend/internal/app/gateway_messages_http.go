@@ -92,74 +92,17 @@ func provideMessageHTTPBindings(
 	return &messageHTTPBindings{options: options, bindings: bindings, prompt: prompts, concurrency: gatewayhttp.NewConcurrencyHelper(concurrency, gatewayhttp.SSEPingFormatClaude, ping)}
 }
 
-// provideMessagesHTTP constructs Messages HTTP with the shared bindings and
-// activity barrier. The primary text loop enables partial-failure completion,
-// while its Gemini loop uses the separately configured switch budget.
-func provideMessagesHTTP(
-	shared *messageHTTPBindings,
-	runtime *textattempt.Runtime,
-	activity *gatewayRequestActivity,
-) *gatewayhttp.MessagesHandler {
-	result := gatewayhttp.NewMessagesHandler(
-		shared.options,
-		shared.bindings,
-		shared.prompt,
-		shared.concurrency,
-		textflow.NewMessagesExecutor(
-			runtime,
-			textflow.MessageOptions{
-				MaxSwitches:            shared.options.MaxSwitches,
-				CompletePartialFailure: true,
-				Observe:                telemetry.Failover,
-			},
-			textflow.MessageOptions{
-				MaxSwitches: shared.options.MaxGeminiSwitches,
-				Observe:     telemetry.Failover,
-			},
-		),
-	)
-	result.BindRequestActivity(activity.Enter)
-	return result
-}
-
-// provideGeminiNativeHTTP constructs Gemini native handlers with shared
-// preparation and request activity. It adds safe model-path checks, shared
-// digest lookup, sticky binding, and generated session IDs; both execution
-// loops use the Gemini switch budget and allow converted partial-result completion.
-func provideGeminiNativeHTTP(
-	shared *messageHTTPBindings,
-	digest *session.DigestSessionStore,
-	runtime *textattempt.Runtime,
-	activity *gatewayRequestActivity, choices *selection.Generic, resources *gatewayhttp.OpenAIHTTPResources,
-) *gatewayhttp.GeminiNativeHandler {
-	result := gatewayhttp.NewBoundGeminiNativeHandler(
-		gatewayhttp.GeminiNativeOptions{
-			Images:      resources,
-			MaxSwitches: shared.options.MaxGeminiSwitches,
+// provideGeminiServices supplies native action support to the text entry.
+func provideGeminiServices(
+	shared *messageHTTPBindings, digest *session.DigestSessionStore, runtime *textattempt.Runtime, choices *selection.Generic, resources *gatewayhttp.OpenAIHTTPResources,
+) gatewayhttp.GeminiServices {
+	options := textflow.MessageOptions{MaxSwitches: shared.options.MaxGeminiSwitches, CompletePartialFailure: true, Observe: telemetry.Failover}
+	return gatewayhttp.GeminiServices{
+		Images: resources, Concurrency: shared.concurrency, NewID: uuid.NewString,
+		Sessions: gatewayhttp.GeminiHTTPBindings{
+			ValidateModel: gemini.IsSafeGeminiModelPathSegment, Lookup: shared.bindings.CachedSession,
+			Find: messageDigestFind(digest), Bind: choices.BindStickySession,
 		},
-		shared.bindings,
-		gatewayhttp.GeminiHTTPBindings{
-			SafeModelSegment: gemini.IsSafeGeminiModelPathSegment,
-			FindSession:      messageDigestFind(digest),
-			BindSticky:       choices.BindStickySession,
-		},
-		shared.prompt,
-		shared.concurrency,
-		func() string { return uuid.New().String() },
-		textflow.NewMessagesExecutor(
-			runtime,
-			textflow.MessageOptions{
-				MaxSwitches:            shared.options.MaxGeminiSwitches,
-				CompletePartialFailure: true,
-				Observe:                telemetry.Failover,
-			},
-			textflow.MessageOptions{
-				MaxSwitches:            shared.options.MaxGeminiSwitches,
-				CompletePartialFailure: true,
-				Observe:                telemetry.Failover,
-			},
-		),
-	)
-	result.BindRequestActivity(activity.Enter)
-	return result
+		Executor: textflow.NewMessagesExecutor(runtime, options, options),
+	}
 }

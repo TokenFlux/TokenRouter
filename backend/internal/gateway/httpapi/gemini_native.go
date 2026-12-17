@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -9,27 +8,20 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 
-	"github.com/TokenFlux/TokenRouter/internal/apikey"
-	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tokenestimate"
-	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
-	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/codec/generatecontent"
 	protocolgemini "github.com/TokenFlux/TokenRouter/internal/protocol/gemini"
-	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
-	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/server/clientip"
 )
 
@@ -52,106 +44,10 @@ import (
 // after a Gemini CLI temporary-directory prefix for request session identity.
 var GeminiCLITmpDirRegex = regexp.MustCompile(`/\.gemini/tmp/([A-Fa-f0-9]{64})`)
 
-// GeminiNativeOptions retains native HTTP configuration supplied during
-// application assembly.
-type GeminiNativeOptions struct {
-	Images *OpenAIHTTPResources // process-wide image admission
-	// MaxSwitches records the configured Gemini switch count. The HTTP handler
-	// retains it while the supplied execution.Executor owns provider attempts.
-	MaxSwitches int
-}
-
-// GeminiNativeBackend supplies admission and session operations for native
-// Gemini requests.
-type GeminiNativeBackend interface {
-	// Access returns the effective API key and whether authentication supplied
-	// it. Native admission rejects a false result or nil key before reading
-	// caller or group state.
-	Access(*gin.Context) (*apikey.APIKey, bool)
-	// HasForcedPlatform reports whether request authentication installed a forced
-	// upstream platform.
-	HasForcedPlatform(*gin.Context) bool
-	// SafeModelSegment reports whether a model can safely occupy one URL segment.
-	SafeModelSegment(string) bool
-	// ObserveRequest records the client model and stream intent for request
-	// diagnostics.
-	ObserveRequest(*gin.Context, string, bool)
-	// ObserveEndpoint records the request endpoint and its streaming execution
-	// category.
-	ObserveEndpoint(*gin.Context, bool)
-	// Moderate checks the replaced Gemini body using the authenticated caller and
-	// key. Nil or an unblocked decision permits admission; a blocked decision
-	// supplies the client rejection message and status.
-	Moderate(*gin.Context, *zap.Logger, *apikey.APIKey, authctx.AuthSubject, string, []byte) *moderation.Decision
-	// Plan resolves the effective group and model mapping for this request.
-	Plan(context.Context, *apikey.APIKey, string) routing.RoutePlan
-	// BindErrors makes final upstream error rules available to this HTTP request.
-	// Call it before waiting and execution so their final output can apply the
-	// configured service or use default messages when unbound.
-	BindErrors(*gin.Context)
-	// Eligibility rechecks the key's funding after user concurrency admission has
-	// waited. The optional subscription identifies subscription-funded requests,
-	// and a returned error stops execution with billing-specific status and retry
-	// guidance.
-	Eligibility(context.Context, *apikey.APIKey, *billing.UserSubscription) error
-	// Isolate checks ownership of an explicit Gemini CLI session identity. A
-	// conflict rejects admission, while other errors become temporary
-	// unavailability; the handler invokes this before upstream provider
-	// selection.
-	Isolate(context.Context, *apikey.APIKey, int64, string) error
-	// CachedSession returns a sticky provider association for the group and
-	// session key. Native admission discards its lookup error; the returned
-	// provider identity alone determines whether digest recovery can run.
-	CachedSession(context.Context, *int64, string) (int64, error)
-	// Prefetch installs provider and group hints for subsequent execution
-	// selection. The pair describes this request's sticky association and is
-	// installed before the executor receives its request-state snapshot.
-	Prefetch(*gin.Context, int64, int64)
-	// DigestChain derives ordered content digests from the parsed Gemini
-	// conversation.
-	DigestChain(*protocolgemini.GeminiRequest) string
-	// PrefixHash scopes conversation matching by caller, key, client metadata and
-	// model.
-	PrefixHash(int64, int64, string, string, string, string) string
-	// FindSession searches group-scoped conversation history using the prefix and
-	// digest chain. When found is true, the handler uses the returned UUID,
-	// provider and matched chain to recover sticky execution.
-	FindSession(context.Context, int64, string, string) (string, int64, string, bool)
-	// DigestSessionKey forms a sticky identity from a prefix and session UUID.
-	DigestSessionKey(string, string) string
-	// BindSticky saves the selected provider against the group and session key.
-	// Native admission uses the result as a best-effort association; a failed
-	// write does not terminate this request.
-	BindSticky(context.Context, *int64, string, int64) error
-	// FailoverObservation records request-level provider-switch diagnostics using
-	// the supplied context and values.
-	FailoverObservation(context.Context, string, map[string]any)
-}
-
-// GeminiNativeHandler prepares native HTTP identity and admission before
-// delegated execution.
-type GeminiNativeHandler struct {
-	executor        execution.Executor // selected request execution
-	RequestLifetime                    // application request barrier
-
-	options     GeminiNativeOptions // retained HTTP configuration
-	backend     GeminiNativeBackend // admission and session services
-	prompt      MessagesPrompt      // request prompt replacement
-	concurrency *ConcurrencyHelper  // shared concurrency service
-	newID       func() string       // new digest-session UUID
-}
-
 // GeminiPathParseError carries the client-visible native model-action path
 // failure.
 type GeminiPathParseError struct {
 	message string // client path error
-}
-
-// NewGeminiNativeHandler retains the supplied HTTP dependencies for native
-// requests. Callers bind usable admission, prompt, concurrency and execution
-// services; newID supplies a UUID when digest recovery creates a session.
-func NewGeminiNativeHandler(options GeminiNativeOptions, backend GeminiNativeBackend, prompt MessagesPrompt, concurrency *ConcurrencyHelper, newID func() string, executor execution.Executor) *GeminiNativeHandler {
-	return &GeminiNativeHandler{executor: executor, options: options, backend: backend, prompt: prompt, concurrency: concurrency, newID: newID}
 }
 
 // WriteGoogleError writes a Google JSON error with the selected HTTP status.
@@ -194,67 +90,17 @@ func (e *GeminiPathParseError) Error() string { return e.message }
 // so forwarding and completion can interpret each identity at its owning
 // layer.
 // @project-doc docs/interfaces/gemini_upstream.md#gemini_protocol_dispatch
-func (h *GeminiNativeHandler) GeminiV1BetaModels(c *gin.Context) {
-	done, accepted := h.BeginRequest(c, "google")
-	if !accepted {
-		return
-	}
-	defer done()
+func (h *TextHandler) GeminiV1BetaModels(c *gin.Context) {
+	h.serveText(c, protocol.ProtocolGeminiGenerateContent)
+}
 
-	apiKey, ok := h.backend.Access(c)
-	if !ok || apiKey == nil {
-		WriteGoogleError(c, http.StatusUnauthorized, "Invalid API key")
-		return
-	}
-	authSubject, ok := authctx.GetAuthSubjectFromContext(c)
-	if !ok {
-		WriteGoogleError(c, http.StatusInternalServerError, "User context not found")
-		return
-	}
-	reqLog := RequestLogger(
-		c,
-		"handler.gemini_v1beta.models",
-		zap.Int64("user_id", authSubject.UserID),
-		zap.Int64("api_key_id", apiKey.ID),
-		zap.Any("group_id", apiKey.GroupID),
-	)
-
-	// Admission checks the group protocol; provider selection determines the upstream platform.
-	if apiKey.Group == nil || !apiKey.Group.AllowsClientProtocol(protocol.ProtocolGeminiGenerateContent) {
-		WriteGoogleError(c, http.StatusForbidden, "This group does not allow Gemini GenerateContent requests")
-		return
-	}
-
-	modelName, action, err := ParseGeminiModelAction(strings.TrimPrefix(c.Param("modelAction"), "/"))
-	if err != nil {
-		WriteGoogleError(c, http.StatusNotFound, err.Error())
-		return
-	}
-	// The model becomes part of /v1beta/models/{model}:{action}, so validate it as a
-	// URL path segment before forwarding.
-	if !h.backend.SafeModelSegment(modelName) {
-		WriteGoogleError(c, http.StatusBadRequest, "Invalid model in URL")
-		return
-	}
-
+// prepareGemini resolves URL actions and recovers sticky signature state.
+func (h *TextHandler) prepareGemini(c *gin.Context, in *textIngress) {
+	apiKey, authSubject, reqLog, body := in.key, in.subject, in.log, in.body
+	modelName, action := in.model, in.action
 	stream := action == "streamGenerateContent"
 	reqLog = reqLog.With(zap.String("model", modelName), zap.String("action", action), zap.Bool("stream", stream))
-
-	ensureRequestValidationMemo(c)
-	body, err := ReadRequestBodyWithPrealloc(c.Request)
-	if err != nil {
-		if maxErr, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			WriteGoogleError(c, http.StatusRequestEntityTooLarge, BodyTooLargeMessage(maxErr.Limit))
-			return
-		}
-		WriteGoogleError(c, http.StatusBadRequest, RequestBodyReadErrorMessage(err))
-		return
-	}
-	if len(body) == 0 {
-		WriteGoogleError(c, http.StatusBadRequest, "Request body is empty")
-		return
-	}
-
+	var err error
 	apiKey, err = resolveClientGroupForRequest(c, h.backend, apiKey, protocol.ProtocolGeminiGenerateContent)
 	if err != nil {
 		writeClientGroupFallbackError(c, err, func(c *gin.Context, status int, _, message string) { WriteGoogleError(c, status, message) })
@@ -275,8 +121,7 @@ func (h *GeminiNativeHandler) GeminiV1BetaModels(c *gin.Context) {
 	// Apply prompt replacement before moderation, session hashing, and forwarding so they use the same body.
 	body = h.prompt.ApplyUserPromptReplacementToBody(c.Request.Context(), body, "gemini")
 
-	if decision := h.backend.Moderate(c, reqLog, apiKey, authSubject, modelName, body); decision != nil && decision.Blocked {
-		WriteGoogleError(c, ModerationHTTPStatus(decision), decision.Message)
+	if !h.moderateText(c, in, apiKey, reqLog, modelName, stream, body) {
 		return
 	}
 	if len(body) > 0 {
@@ -314,7 +159,7 @@ func (h *GeminiNativeHandler) GeminiV1BetaModels(c *gin.Context) {
 			return true
 		}
 		var ok bool
-		releaseImage, ok = h.options.Images.acquireImageSlot(c.Request.Context(), imageIntent.Explicit)
+		releaseImage, ok = h.Gemini.Images.acquireImageSlot(c.Request.Context(), imageIntent.Explicit)
 		if !ok {
 			WriteGoogleError(c, http.StatusTooManyRequests, imageConcurrencyLimitMessage)
 		}
@@ -343,35 +188,15 @@ func (h *GeminiNativeHandler) GeminiV1BetaModels(c *gin.Context) {
 
 	// Native Google SDKs reject comment lines as JSON. Empty SSE events keep
 	// admission waits active without inventing model output or closing retry eligibility.
-	geminiConcurrency := NewConcurrencyHelper(h.concurrency.Service(), SSEPingFormatGemini, 0)
-
-	streamStarted := false
-	h.backend.BindErrors(c)
-	userReleaseFunc, err := geminiConcurrency.AcquireUserSlotWithWait(c, authSubject.UserID, authSubject.Concurrency, stream, &streamStarted)
-	if err != nil {
-		reqLog.Warn("gemini.user_slot_acquire_failed", zap.Error(err))
-		WriteGoogleError(c, http.StatusTooManyRequests, err.Error())
-		return
+	geminiConcurrency := NewConcurrencyHelper(h.Gemini.Concurrency.Service(), SSEPingFormatGemini, 0)
+	release, ok := h.admitUser(c, in, apiKey, stream, reqLog, geminiConcurrency)
+	if release != nil {
+		defer release()
 	}
-	// Return this user slot on either cancellation or request exit. The wrapped
-	// callback allows disconnect cleanup and the deferred path to race safely.
-	userReleaseFunc = scheduler.WrapRelease(c.Request.Context(), scheduler.ReleaseOnCancel, userReleaseFunc)
-	if userReleaseFunc != nil {
-		defer userReleaseFunc()
-	}
-
-	// Recheck funding eligibility after waiting for the user slot.
-	if err := h.backend.Eligibility(c.Request.Context(), apiKey, subscription); err != nil {
-		reqLog.Info("gemini.billing_eligibility_check_failed", zap.Error(err))
-		status, _, message, retryAfter := BillingErrorDetails(err)
-		if retryAfter > 0 {
-			c.Header("Retry-After", strconv.Itoa(retryAfter))
-		}
-		WriteGoogleError(c, status, message)
+	if !ok {
 		return
 	}
 
-	// Prefer Gemini CLI identity from the privileged user ID and temporary-directory hash.
 	sessionHash := ExtractGeminiCLISessionHash(c, body)
 	explicitGeminiCLISession := sessionHash != ""
 	if sessionHash == "" {
@@ -397,7 +222,7 @@ func (h *GeminiNativeHandler) GeminiV1BetaModels(c *gin.Context) {
 		sessionKey = "gemini:" + sessionHash
 	}
 	if explicitGeminiCLISession {
-		if err := h.backend.Isolate(c.Request.Context(), apiKey, authSubject.UserID, sessionKey); geminiNativeIsolationError(c, err) {
+		if err := h.backend.Isolate(c.Request.Context(), apiKey, authSubject.UserID, session.SessionIsolationSourceGemini, sessionKey); geminiNativeIsolationError(c, err) {
 			return
 		}
 	}
@@ -406,13 +231,13 @@ func (h *GeminiNativeHandler) GeminiV1BetaModels(c *gin.Context) {
 	// controls whether the following digest path searches for a conversation association.
 	var sessionBoundProviderID int64
 	if sessionKey != "" {
-		sessionBoundProviderID, _ = h.backend.CachedSession(c.Request.Context(), apiKey.GroupID, sessionKey)
+		sessionBoundProviderID, _ = h.Gemini.Sessions.CachedSession(c.Request.Context(), apiKey.GroupID, sessionKey)
 		if sessionBoundProviderID > 0 {
 			prefetchedGroupID := int64(0)
 			if apiKey.GroupID != nil {
 				prefetchedGroupID = *apiKey.GroupID
 			}
-			h.backend.Prefetch(c, sessionBoundProviderID, prefetchedGroupID)
+			h.Gemini.Sessions.Prefetch(c, sessionBoundProviderID, prefetchedGroupID)
 		}
 	}
 
@@ -429,11 +254,11 @@ func (h *GeminiNativeHandler) GeminiV1BetaModels(c *gin.Context) {
 		// still uses the supplied body, so identity discovery does not replace payload validation.
 		var geminiReq protocolgemini.GeminiRequest
 		if err := json.Unmarshal(inspectionBody, &geminiReq); err == nil && len(geminiReq.Contents) > 0 {
-			geminiDigestChain = h.backend.DigestChain(&geminiReq)
+			geminiDigestChain = h.Gemini.Sessions.DigestChain(&geminiReq)
 			if geminiDigestChain != "" {
 				userAgent := c.GetHeader("User-Agent")
 				clientIP := clientip.GetClientIP(c)
-				geminiPrefixHash = h.backend.PrefixHash(
+				geminiPrefixHash = h.Gemini.Sessions.PrefixHash(
 					authSubject.UserID,
 					apiKey.ID,
 					clientIP,
@@ -442,7 +267,7 @@ func (h *GeminiNativeHandler) GeminiV1BetaModels(c *gin.Context) {
 					modelName,
 				)
 
-				foundUUID, foundProviderID, foundMatchedChain, found := h.backend.FindSession(
+				foundUUID, foundProviderID, foundMatchedChain, found := h.Gemini.Sessions.FindSession(
 					c.Request.Context(),
 					geminiGroupID(apiKey.GroupID),
 					geminiPrefixHash,
@@ -461,17 +286,17 @@ func (h *GeminiNativeHandler) GeminiV1BetaModels(c *gin.Context) {
 					// Create a key from the prefix hash and matched UUID when no explicit key exists,
 					// so provider selection can reuse the matched provider through the sticky binding.
 					if sessionKey == "" {
-						sessionKey = h.backend.DigestSessionKey(geminiPrefixHash, foundUUID)
+						sessionKey = h.Gemini.Sessions.DigestSessionKey(geminiPrefixHash, foundUUID)
 					}
 					// Recovery can proceed with its matched provider even if persisting the
 					// advisory sticky association fails; the attempt already carries that identity.
-					_ = h.backend.BindSticky(c.Request.Context(), apiKey.GroupID, sessionKey, foundProviderID)
+					_ = h.Gemini.Sessions.BindSticky(c.Request.Context(), apiKey.GroupID, sessionKey, foundProviderID)
 				} else {
-					geminiSessionUUID = h.newID()
+					geminiSessionUUID = h.Gemini.NewID()
 					// A newly assigned UUID also seeds sticky selection, allowing later
 					// digest-matched requests to continue with the provider chosen for this session.
 					if sessionKey == "" {
-						sessionKey = h.backend.DigestSessionKey(geminiPrefixHash, geminiSessionUUID)
+						sessionKey = h.Gemini.Sessions.DigestSessionKey(geminiPrefixHash, geminiSessionUUID)
 					}
 				}
 			}
@@ -512,15 +337,15 @@ func (h *GeminiNativeHandler) GeminiV1BetaModels(c *gin.Context) {
 		ResponseSink:  NewResponseSink(c),
 		HTTP:          c,
 		Log:           reqLog,
-		StreamStarted: &streamStarted,
+		StreamStarted: &in.started,
 		Concurrency:   geminiConcurrency,
 	}
-	if imageIntent.Infer && h.options.Images != nil && h.options.Images.ImageOptions != nil && h.options.Images.ImageOptions.Enabled {
+	if imageIntent.Infer && h.Gemini.Images != nil && h.Gemini.Images.ImageOptions != nil && h.Gemini.Images.ImageOptions.Enabled {
 		output.AcquireImage = acquireImage
 	}
 	// The bound executor is responsible for terminal client output. This admission
 	// adapter discards its result and error after supplying synchronous HTTP output.
-	_, _ = h.executor.Execute(c.Request.Context(), request, output)
+	_, _ = h.Gemini.Executor.Execute(c.Request.Context(), request, output)
 }
 
 // ParseGeminiModelAction separates the model from its action after trimming

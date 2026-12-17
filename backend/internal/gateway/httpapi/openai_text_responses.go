@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -12,13 +11,10 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
-	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/timing"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
-	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
@@ -54,66 +50,14 @@ import (
 // request-context hints reach execution separately. All acquired cleanup
 // remains deferred until the handler exits.
 // @project-doc docs/interfaces/openai_upstream.md#openai_protocol_dispatch
-func (h *OpenAITextHandler) Responses(c *gin.Context) {
-	done, accepted := h.BeginRequest(c, "openai")
-	if !accepted {
-		return
-	}
-	// Keep the HTTP request admitted through image/user cleanup and synchronous
-	// execution so shutdown cannot release shared services before this handler finishes.
-	defer done()
+func (h *TextHandler) Responses(c *gin.Context) {
+	h.serveText(c, protocol.ProtocolOpenAIResponses)
+}
 
-	// Recovery uses the mutable output state because slot waits or Compact
-	// keepalives may have committed a format before a later admission callback panics.
-	streamStarted := false
-	defer h.recoverResponsesPanic(c, &streamStarted)
-	compactStartedAt := time.Now()
-	defer h.LogRemoteCompactOutcome(c, compactStartedAt)
-	h.backend.TransportHTTP(c)
-
-	requestStart := time.Now()
-
-	// Read the key and acting subject set by authentication.
-	apiKey, ok := h.backend.Access(c)
-	if !ok {
-		h.errorResponse(c, http.StatusUnauthorized, "authentication_error", "Invalid API key")
-		return
-	}
-
-	subject, ok := authctx.GetAuthSubjectFromContext(c)
-	if !ok {
-		h.errorResponse(c, http.StatusInternalServerError, "api_error", "User context not found")
-		return
-	}
-	reqLog := RequestLogger(
-		c,
-		"handler.openai_gateway.responses",
-		zap.Int64("user_id", subject.UserID),
-		zap.Int64("api_key_id", apiKey.ID),
-		zap.Any("group_id", apiKey.GroupID),
-	)
-	if !h.backend.Dependencies(c, reqLog) {
-		return
-	}
-
-	// Read the body after authentication and dependency validation.
-	ensureRequestValidationMemo(c)
-	body, err := ReadLenientJSONRequestBodyWithPrealloc(c.Request, h.options.MaxBodyBytes)
-	if err != nil {
-		if maxErr, ok := openAITextMaxBytesError(err); ok {
-			h.errorResponse(c, http.StatusRequestEntityTooLarge, "invalid_request_error", BodyTooLargeMessage(maxErr.Limit))
-			return
-		}
-		h.backend.ReadFailure(reqLog, c.Request, err)
-		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", RequestBodyReadErrorMessage(err))
-		return
-	}
-
-	if len(body) == 0 {
-		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Request body is empty")
-		return
-	}
-
+func (h *TextHandler) prepareResponses(c *gin.Context, in *textIngress) {
+	apiKey, subject, reqLog, body := in.key, in.subject, in.log, in.body
+	var err error
+	var ok bool
 	h.backend.ObserveRequest(c, "", false)
 	ingressValidateStart := time.Now()
 	var bootstrapElapsed time.Duration
@@ -257,12 +201,7 @@ func (h *OpenAITextHandler) Responses(c *gin.Context) {
 	h.backend.SetOwner(c, subject.UserID, apiKey.ID)
 	recordIngressValidate()
 
-	h.backend.ObserveRequest(c, reqModel, reqStream)
-	h.backend.ObserveEndpoint(c, reqStream)
-	h.backend.Snapshot(c, protocol.ProtocolOpenAIResponses, body)
-
-	if decision := h.backend.Moderate(c, reqLog, apiKey, subject, protocol.ProtocolOpenAIResponses, reqModel, body); decision != nil && decision.Blocked {
-		h.errorResponse(c, ModerationHTTPStatus(decision), "content_policy_violation", decision.Message)
+	if !h.moderateText(c, in, apiKey, reqLog, reqModel, reqStream, body) {
 		return
 	}
 
@@ -293,7 +232,7 @@ func (h *OpenAITextHandler) Responses(c *gin.Context) {
 	var imageReleaseFunc func()
 	if imageIntent {
 		var imageAcquired bool
-		imageReleaseFunc, imageAcquired = h.backend.ImageSlot(c, streamStarted)
+		imageReleaseFunc, imageAcquired = h.backend.ImageSlot(c, in.started)
 		if !imageAcquired {
 			return
 		}
@@ -311,83 +250,10 @@ func (h *OpenAITextHandler) Responses(c *gin.Context) {
 		return
 	}
 
-	// Bind passthrough rules for downstream non-failover error handling.
-	h.backend.BindErrors(c)
-
-	// A missing subscription uses balance funding.
-	subscription, _ := SubscriptionFromContext(c)
-	requestPlatform := h.backend.Platform(apiKey)
-
-	h.backend.AuthLatency(c, time.Since(requestStart).Milliseconds())
-	routingStart := time.Now()
-
-	userReleaseFunc, acquired := h.backend.UserSlot(c, subject.UserID, subject.Concurrency, reqStream, &streamStarted, reqLog)
-	if !acquired {
-		return
-	}
-	// The image-selection context was captured before user waiting. Carry its
-	// acquired lease into selection so provider admission uses this request's current resource handle.
-	if lease := scheduler.RequestLease(c.Request.Context()); lease != nil {
-		selectionCtx = scheduler.WithRequestLease(selectionCtx, lease)
-	}
-	// The resource binding already observes cancellation; retain completion
-	// cleanup here so successful or rejected synchronous handling also releases the user slot.
-	if userReleaseFunc != nil {
-		defer userReleaseFunc()
-	}
-
-	// Waiting can change funding eligibility. Invoke the configured admission
-	// checker here; the default text binding uses the normal funding/RPM path with afterWait false.
-	if err := h.backend.Eligibility(c.Request.Context(), apiKey, subscription); err != nil {
-		reqLog.Info("openai.billing_eligibility_check_failed", zap.Error(err))
-		status, code, message, retryAfter := BillingErrorDetails(err)
-		if retryAfter > 0 {
-			c.Header("Retry-After", strconv.Itoa(retryAfter))
-		}
-		h.handleStreamingAwareError(c, status, code, message, streamStarted)
-		return
-	}
-
-	// Derive affinity and explicit isolation from the saved pre-policy body,
-	// keeping forwarding-control rewrites out of the session and cyber identity inputs.
-	sessionStart := time.Now()
-	explicitSessionHash := h.backend.SessionHash(c, OpenAIExplicitSession, sessionHashBody)
-	sessionHash := h.backend.SessionHash(c, OpenAISelectionSession, sessionHashBody)
-	if h.backend.RejectCyber(c, apiKey, sessionHashBody, reqModel, protocol.ProtocolOpenAIResponses) {
-		timing.ObserveSubstage(c.Request.Context(), "session_ms", time.Since(sessionStart))
-		return
-	}
-	if explicitSessionHash != "" {
-		c.Request = c.Request.WithContext(requeststate.WithSessionIsolation(c.Request.Context(), session.SessionIsolationSourceOpenAI, explicitSessionHash))
-		if err := h.backend.Isolate(c.Request.Context(), apiKey, subject.UserID, session.SessionIsolationSourceOpenAI, explicitSessionHash); h.handleOpenAISessionIsolationError(c, err, streamStarted) {
-			timing.ObserveSubstage(c.Request.Context(), "session_ms", time.Since(sessionStart))
-			return
-		}
-	}
-	c.Request = c.Request.WithContext(h.backend.GuardianContext(
-		c.Request.Context(), c, sessionHashBody, reqModel,
-	))
-	timing.ObserveSubstage(c.Request.Context(), "session_ms", time.Since(sessionStart))
-	requireCompact := legacyCompact
-
-	// OpenAI image generation requires Responses support; raw Chat cannot generate images (#4417).
-	// Grok has its own Responses execution. Reuse the admitted image intent from group model G and forwardBody.
-	// A passive Codex image_gen namespace leaves Chat-only providers eligible (#4476).
-	requiredCapability := textflow.RequiredResponsesCapability(
-		imageIntent,
-		nativeCompactionV2,
-		legacyCompact,
-		requestPlatform,
-	)
-
-	call := OpenAITextCall{
-		Route:    groupMappingRoutePlan,
-		Protocol: protocol.ProtocolOpenAIResponses, Key: apiKey, Subject: subject, Subscription: subscription,
-		Body: body, ForwardBody: forwardBody, SessionHashBody: sessionHashBody,
-		Model: reqModel, ForwardModel: forwardModel, SessionHash: sessionHash, PreviousResponseID: previousResponseID,
-		Platform: requestPlatform, Stream: reqStream, NativeCompactionV2: nativeCompactionV2, LegacyCompact: legacyCompact,
-		RequireCompact: requireCompact, StreamStarted: &streamStarted, SelectionContext: selectionCtx,
-		Mapping: groupMapping, RoutingStart: routingStart, RequiredCapability: requiredCapability, Log: reqLog,
-	}
-	h.executeText(c, call, protocol.ProtocolOpenAIResponses)
+	requestPlatform := EffectiveAPIKeyPlatform(c, apiKey)
+	capability := textflow.RequiredResponsesCapability(imageIntent, nativeCompactionV2, legacyCompact, requestPlatform)
+	h.dispatchText(c, in, TextCall{
+		Route: groupMappingRoutePlan, Mapping: groupMapping, Key: apiKey, Log: reqLog, Body: body, Model: reqModel, Stream: reqStream,
+		ForwardBody: forwardBody, SessionHashBody: sessionHashBody, ForwardModel: forwardModel, PreviousResponseID: previousResponseID, NativeCompactionV2: nativeCompactionV2, LegacyCompact: legacyCompact, RequireCompact: legacyCompact, SelectionContext: selectionCtx, RequiredCapability: capability,
+	})
 }

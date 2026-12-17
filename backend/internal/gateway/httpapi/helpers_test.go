@@ -539,9 +539,9 @@ type responsesFixtureInputs struct {
 // openAITextEntryProbe records preparation phases while production HTTP parsing
 // and error output run.
 type openAITextEntryProbe struct {
-	openAITextHTTPBackend                // embedded production HTTP adapter
-	events                []string       // ordered text entry phases
-	key                   *apikey.APIKey // configured authenticated fixture Key
+	textHTTPBackend                // embedded production HTTP adapter
+	events          []string       // ordered text entry phases
+	key             *apikey.APIKey // configured authenticated fixture Key
 	// allowed, owned, image and canceled choose independent entry-check
 	// outcomes before no-attempt execution. Tests set these flags before
 	// invoking the handler and keep them stable through that request.
@@ -554,7 +554,7 @@ type openAITextEntryProbe struct {
 	// call captures prepared execution by value while retaining body,
 	// funding and other nested references. Tests inspect it before
 	// modifying the shared fixture input.
-	call *OpenAITextCall
+	call *TextCall
 }
 
 // openAITextNoAttempt is the inactive ResponsePorts value returned by the
@@ -623,12 +623,12 @@ type prefaceBackend struct {
 // geminiPrefaceBackend shares preface observations while capturing prepared
 // Gemini execution input.
 type geminiPrefaceBackend struct {
-	GeminiNativeBackend                                          // unconfigured scheduling/storage fixture methods
-	base                *prefaceBackend                          // shared preface phase recorder
-	request             execution.Request                        // captured unified execution request
-	output              *MessagesOutput                          // captured Messages output pointer
-	bound               int64                                    // configured cached provider identity
-	onExecute           func(context.Context, execution.Request) // optional assertion hook run inside Execute
+	TextBackend                                          // unconfigured scheduling/storage fixture methods
+	base        *prefaceBackend                          // shared preface phase recorder
+	request     execution.Request                        // captured unified execution request
+	output      *MessagesOutput                          // captured Messages output pointer
+	bound       int64                                    // configured cached provider identity
+	onExecute   func(context.Context, execution.Request) // optional assertion hook run inside Execute
 }
 
 // unifiedRecordFunds reports successful settlement for usage tests through the
@@ -2670,7 +2670,7 @@ func (p *openAITextEntryProbe) ValidateOwner(context.Context, int64, string, int
 // adapter.
 func (p *openAITextEntryProbe) SetOwner(c *gin.Context, u, k int64) {
 	p.mark("owner-set")
-	p.openAITextHTTPBackend.SetOwner(c, u, k)
+	p.textHTTPBackend.SetOwner(c, u, k)
 }
 
 // Moderate records fixture moderation order and returns the retained decision
@@ -2771,7 +2771,7 @@ func (p *openAITextEntryProbe) MessageProviderModel(_ context.Context, _ *apikey
 // Nested references stay shared, and callers stop after CanAttempt returns
 // false because the embedded operations are unconfigured. Handler construction
 // uses this probe's separate Execute method for unified execution.
-func (p *openAITextEntryProbe) Execution(_ *gin.Context, call OpenAITextCall) textflow.ResponsePorts {
+func (p *openAITextEntryProbe) Execution(_ *gin.Context, call TextCall) textflow.ResponsePorts {
 	p.mark("execution")
 	p.call = &call
 	return openAITextNoAttempt{}
@@ -2792,7 +2792,7 @@ func (*openAITextReadProbe) Close() error { return nil }
 // preparation. The handler binds this probe's Execute callback, which captures
 // the prepared call and returns an empty execution result; tests can inspect
 // read/order behavior without a platform exchange.
-func newOpenAITextEntryProbe(t *testing.T, body string) (*openAITextEntryProbe, *OpenAITextHandler, *gin.Context, *httptest.ResponseRecorder, *openAITextReadProbe) {
+func newOpenAITextEntryProbe(t *testing.T, body string) (*openAITextEntryProbe, *TextHandler, *gin.Context, *httptest.ResponseRecorder, *openAITextReadProbe) {
 	t.Helper()
 	c, w := func() (*gin.Context, *httptest.ResponseRecorder) {
 		w := httptest.NewRecorder()
@@ -2803,8 +2803,8 @@ func newOpenAITextEntryProbe(t *testing.T, body string) (*openAITextEntryProbe, 
 	reader := &openAITextReadProbe{Reader: strings.NewReader(body)}
 	c.Request.Body = reader
 	c.Set(authctx.ContextKeyUser, authctx.AuthSubject{UserID: 7, Concurrency: 2})
-	p := &openAITextEntryProbe{openAITextHTTPBackend: openAITextHTTPBackend{}, key: &apikey.APIKey{ID: 9, UserID: 7}, allowed: true, owned: true}
-	h := NewOpenAITextHandler(OpenAITextOptions{MaxBodyBytes: 1024 * 1024, MaxSwitches: 2}, p, p, p)
+	p := &openAITextEntryProbe{textHTTPBackend: textHTTPBackend{}, key: &apikey.APIKey{ID: 9, UserID: 7}, allowed: true, owned: true}
+	h := NewTextHandler(TextOptions{MaxBodyBytes: 1024 * 1024, MaxSwitches: 2}, p, p, p)
 	return p, h, c, w, reader
 }
 
@@ -2821,7 +2821,7 @@ func (p *openAITextEntryProbe) Execute(_ context.Context, in execution.Request, 
 	case protocol.ProtocolAnthropicMessages:
 		proto = protocol.ProtocolAnthropicMessages
 	}
-	p.call = &OpenAITextCall{Protocol: proto, Key: in.Funding.Key, Subscription: in.Funding.Subscription, Body: in.Body, ForwardBody: in.AttemptBody, SessionHashBody: in.Text.SessionHashBody, Model: in.Model, ForwardModel: in.Text.ForwardModel, Stream: in.Stream, Mapping: in.Text.Mapping, SessionHash: in.SessionHash, SelectionContext: in.Text.SelectionContext, PreviousResponseID: in.Text.PreviousResponseID, ProviderLayerModel: in.Text.ProviderLayerModel, PromptCacheKey: in.Text.PromptCacheKey, NativeCompactionV2: in.Text.NativeCompactionV2, LegacyCompact: in.Text.LegacyCompact}
+	p.call = &TextCall{Protocol: proto, Key: in.Funding.Key, Subscription: in.Funding.Subscription, Body: in.Body, ForwardBody: in.AttemptBody, SessionHashBody: in.Text.SessionHashBody, Model: in.Model, ForwardModel: in.Text.ForwardModel, Stream: in.Stream, Mapping: in.Text.Mapping, SessionHash: in.SessionHash, SelectionContext: in.Text.SelectionContext, PreviousResponseID: in.Text.PreviousResponseID, ProviderLayerModel: in.Text.ProviderLayerModel, PromptCacheKey: in.Text.PromptCacheKey, NativeCompactionV2: in.Text.NativeCompactionV2, LegacyCompact: in.Text.LegacyCompact}
 	return execution.ExecutionResult{}, nil
 }
 
@@ -3241,7 +3241,7 @@ func (p *geminiPrefaceBackend) ObserveEndpoint(c *gin.Context, s bool) { p.base.
 
 // Moderate delegates preface input checking with the fixed Gemini protocol
 // spelling.
-func (p *geminiPrefaceBackend) Moderate(c *gin.Context, l *zap.Logger, k *apikey.APIKey, a authctx.AuthSubject, m string, b []byte) *moderation.Decision {
+func (p *geminiPrefaceBackend) Moderate(c *gin.Context, l *zap.Logger, k *apikey.APIKey, a authctx.AuthSubject, _ protocol.ProtocolID, m string, b []byte) *moderation.Decision {
 	return p.base.Moderate(c, l, k, a, "gemini", m, b)
 }
 
@@ -3262,7 +3262,7 @@ func (p *geminiPrefaceBackend) Eligibility(c context.Context, k *apikey.APIKey, 
 
 // Isolate accepts Gemini preface session isolation and returns successful
 // fixture acceptance.
-func (p *geminiPrefaceBackend) Isolate(context.Context, *apikey.APIKey, int64, string) error {
+func (p *geminiPrefaceBackend) Isolate(context.Context, *apikey.APIKey, int64, string, string) error {
 	return nil
 }
 

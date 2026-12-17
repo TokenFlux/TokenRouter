@@ -115,20 +115,21 @@ func TestClientGroupFallbackPrecedesPoliciesAndExecution(t *testing.T) {
 			executor := &clientFallbackExecutor{}
 			prompt := &prefaceBackend{}
 			concurrency := prefaceConcurrency()
-			messages := MessagesBindings{ClientGroupFallback: resolver, PlanRoute: planner, Funding: funds, ClientVersions: func(context.Context) (string, string) { return "", "" }, CachedSession: func(context.Context, *int64, string) (int64, error) { return 0, nil }, ObserveCompatibility: func(*zap.Logger) {}}
-			openai := OpenAITextBindings{ClientGroupFallback: resolver, PlanRoute: planner, Funding: funds, ReplaceModel: openaiprotocol.ReplaceModelInBody, Resources: &OpenAIHTTPResources{Concurrency: concurrency}, Dependencies: OpenAIDependencies{Handler: true, Gateway: true, Keys: true, Funding: true, Concurrency: true}}
+			openai := TextBindings{ClientGroupFallback: resolver, PlanRoute: planner, Funding: funds, ReplaceModel: openaiprotocol.ReplaceModelInBody, Resources: &OpenAIHTTPResources{Concurrency: concurrency}, Dependencies: OpenAIDependencies{Handler: true, Gateway: true, Keys: true, Funding: true, Concurrency: true}}
 			switch tc.name {
 			case "messages":
-				NewBoundOpenAITextHandler(OpenAITextOptions{}, openai, prompt, executor).Messages(c)
+				NewBoundTextHandler(TextOptions{}, openai, prompt, executor).Messages(c)
 			case "responses":
-				NewBoundOpenAITextHandler(OpenAITextOptions{}, openai, prompt, executor).Responses(c)
+				NewBoundTextHandler(TextOptions{}, openai, prompt, executor).Responses(c)
 			case "chat":
-				NewBoundOpenAITextHandler(OpenAITextOptions{}, openai, prompt, executor).ChatCompletions(c)
+				NewBoundTextHandler(TextOptions{}, openai, prompt, executor).ChatCompletions(c)
 			case "forced_messages":
-				NewMessagesHandler(MessagesHTTPOptions{}, messages, prompt, concurrency, executor).Messages(c)
+				NewBoundTextHandler(TextOptions{}, openai, prompt, executor).Messages(c)
 			case "gemini":
 				c.Params = gin.Params{{Key: "modelAction", Value: "/client-model:generateContent"}}
-				NewBoundGeminiNativeHandler(GeminiNativeOptions{}, messages, GeminiHTTPBindings{SafeModelSegment: func(string) bool { return true }}, prompt, concurrency, func() string { return "new" }, executor).GeminiV1BetaModels(c)
+				handler := NewBoundTextHandler(TextOptions{}, openai, prompt, executor)
+				handler.Gemini = GeminiServices{Sessions: GeminiHTTPBindings{ValidateModel: func(string) bool { return true }, Lookup: func(context.Context, *int64, string) (int64, error) { return 0, nil }}, Concurrency: concurrency, Executor: executor}
+				handler.GeminiV1BetaModels(c)
 			}
 			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 			require.True(t, resolved)

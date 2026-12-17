@@ -19,7 +19,7 @@ func TestOpenAIRecoverResponsesPanic_WritesFallbackResponse(t *testing.T) {
 	c, _ := gin.CreateTestContext(w)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 
-	h := &OpenAITextHandler{backend: openAITextHTTPBackend{}}
+	h := &TextHandler{backend: textHTTPBackend{}}
 	streamStarted := false
 	require.NotPanics(t, func() {
 		func() {
@@ -48,7 +48,7 @@ func TestOpenAIRecoverResponsesPanic_NoPanicNoWrite(t *testing.T) {
 	c, _ := gin.CreateTestContext(w)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 
-	h := &OpenAITextHandler{backend: openAITextHTTPBackend{}}
+	h := &TextHandler{backend: textHTTPBackend{}}
 	streamStarted := false
 	require.NotPanics(t, func() {
 		func() {
@@ -69,7 +69,7 @@ func TestOpenAIRecoverResponsesPanic_AppendsResponseFailedAfterWritten(t *testin
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	c.String(http.StatusTeapot, "already written")
 
-	h := &OpenAITextHandler{backend: openAITextHTTPBackend{}}
+	h := &TextHandler{backend: textHTTPBackend{}}
 	streamStarted := false
 	require.NotPanics(t, func() {
 		func() {

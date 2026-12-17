@@ -16,7 +16,7 @@ import (
 
 // streamErrorBackendFixture supplies error observation methods; execution methods remain unset.
 type streamErrorBackendFixture struct {
-	OpenAITextBackend // unset platform execution methods
+	TextBackend // unset platform execution methods
 }
 
 // newGinContextForEndpoint builds an unmatched Gin request with a response
@@ -35,7 +35,7 @@ func newGinContextForEndpoint(t *testing.T, endpoint string) (*gin.Context, *htt
 // failure with a response ID and the mapped rate-limit code and message.
 func TestOpenAIHandleStreamingAwareError_ResponsesStreamingEmitsResponseFailed(t *testing.T) {
 	c, w := newGinContextForEndpoint(t, EndpointResponses)
-	h := &OpenAITextHandler{backend: streamErrorBackendFixture{}}
+	h := &TextHandler{backend: streamErrorBackendFixture{}}
 	h.handleStreamingAwareError(c, http.StatusTooManyRequests, "rate_limit_error",
 		"Concurrency limit exceeded for user, please retry later", true)
 
@@ -54,7 +54,7 @@ func TestOpenAIHandleStreamingAwareError_ResponsesStreamingIncludesModel(t *test
 	c, w := newGinContextForEndpoint(t, EndpointResponses)
 	SetOpsRequestContext(c, "gpt-5.5", true)
 
-	h := &OpenAITextHandler{backend: streamErrorBackendFixture{}}
+	h := &TextHandler{backend: streamErrorBackendFixture{}}
 	h.handleStreamingAwareError(c, http.StatusBadGateway, "upstream_error", "boom", true)
 
 	resp, _ := parseResponsesFailedSSE(t, w.Body.String())
@@ -66,7 +66,7 @@ func TestOpenAIHandleStreamingAwareError_ResponsesStreamingIncludesModel(t *test
 // model field rather than inventing a value.
 func TestOpenAIHandleStreamingAwareError_ResponsesStreamingOmitsEmptyModel(t *testing.T) {
 	c, w := newGinContextForEndpoint(t, EndpointResponses)
-	h := &OpenAITextHandler{backend: streamErrorBackendFixture{}}
+	h := &TextHandler{backend: streamErrorBackendFixture{}}
 	h.handleStreamingAwareError(c, http.StatusBadGateway, "upstream_error", "boom", true)
 
 	resp, _ := parseResponsesFailedSSE(t, w.Body.String())
@@ -83,7 +83,7 @@ func TestOpenAIHandleStreamingAwareError_ResponsesStreamingReusesRequestID(t *te
 		context.WithValue(c.Request.Context(), telemetry.RequestID, "fd277bc5-ff7e-45d1-8aa9-f54e1df318f1"),
 	)
 
-	h := &OpenAITextHandler{backend: streamErrorBackendFixture{}}
+	h := &TextHandler{backend: streamErrorBackendFixture{}}
 	h.handleStreamingAwareError(c, http.StatusTooManyRequests, "rate_limit_error", "x", true)
 
 	resp, _ := parseResponsesFailedSSE(t, w.Body.String())
@@ -109,7 +109,7 @@ func TestOpenAIHandleStreamingAwareError_ResponsesStreamingJSONEscaping(t *testi
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			c, w := newGinContextForEndpoint(t, EndpointResponses)
-			h := &OpenAITextHandler{backend: streamErrorBackendFixture{}}
+			h := &TextHandler{backend: streamErrorBackendFixture{}}
 			h.handleStreamingAwareError(c, http.StatusBadGateway, tc.errType, tc.message, true)
 
 			_, errObj := parseResponsesFailedSSE(t, w.Body.String())
@@ -123,7 +123,7 @@ func TestOpenAIHandleStreamingAwareError_ResponsesStreamingJSONEscaping(t *testi
 // prefix, keeping that protocol distinct from terminal Responses output.
 func TestOpenAIHandleStreamingAwareError_ChatCompletionsStreamingKeepsLegacy(t *testing.T) {
 	c, w := newGinContextForEndpoint(t, EndpointChatCompletions)
-	h := &OpenAITextHandler{backend: streamErrorBackendFixture{}}
+	h := &TextHandler{backend: streamErrorBackendFixture{}}
 	h.handleStreamingAwareError(c, http.StatusBadGateway, "upstream_error", "boom", true)
 
 	body := w.Body.String()
@@ -170,7 +170,7 @@ func TestGatewayAdmissionErrorPreservesGatewayCode(t *testing.T) {
 // type mapping.
 func TestOpenAIAdmissionErrorPreservesGatewayCodeAcrossResponsesSSE(t *testing.T) {
 	c, w := newGinContextForEndpoint(t, EndpointResponses)
-	h := &OpenAITextHandler{backend: streamErrorBackendFixture{}}
+	h := &TextHandler{backend: streamErrorBackendFixture{}}
 	h.WriteStreamingErrorWithCode(c, http.StatusTooManyRequests, "rate_limit_error", GatewayConcurrencyLimitCode, "Concurrency limit exceeded for provider, please retry later", true, false)
 
 	_, errObj := parseResponsesFailedSSE(t, w.Body.String())
@@ -221,7 +221,7 @@ func TestInboundIsResponses_FallsBackToURLPath(t *testing.T) {
 // response ID and mapped rate-limit code in the terminal event.
 func TestOpenAIHandleStreamingAwareError_BareResponsesRouteEmitsResponseFailed(t *testing.T) {
 	c, w := newGinContextForEndpoint(t, "/responses")
-	h := &OpenAITextHandler{backend: streamErrorBackendFixture{}}
+	h := &TextHandler{backend: streamErrorBackendFixture{}}
 	h.handleStreamingAwareError(c, http.StatusTooManyRequests, "rate_limit_error",
 		"Concurrency limit exceeded for user, please retry later", true)
 
@@ -236,7 +236,7 @@ func TestOpenAIHandleStreamingAwareError_BareResponsesRouteEmitsResponseFailed(t
 // include a positive numeric Unix creation timestamp for client parsing.
 func TestOpenAIHandleStreamingAwareError_ResponsesStreamingCarriesCreatedAt(t *testing.T) {
 	c, w := newGinContextForEndpoint(t, EndpointResponses)
-	h := &OpenAITextHandler{backend: streamErrorBackendFixture{}}
+	h := &TextHandler{backend: streamErrorBackendFixture{}}
 	h.handleStreamingAwareError(c, http.StatusBadGateway, "upstream_error", "boom", true)
 
 	resp, _ := parseResponsesFailedSSE(t, w.Body.String())

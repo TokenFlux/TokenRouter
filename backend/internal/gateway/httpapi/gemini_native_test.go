@@ -167,7 +167,7 @@ func TestSafeShortPrefix(t *testing.T) {
 func TestGeminiNativePrefacePreservesModerationBeforeMapping(t *testing.T) {
 	base := &prefaceBackend{key: prefaceKey(), block: true}
 	p := &geminiPrefaceBackend{base: base}
-	h := NewGeminiNativeHandler(GeminiNativeOptions{}, p, base, nil, nil, p)
+	h := &TextHandler{backend: p, prompt: base, Gemini: GeminiServices{Sessions: p, Concurrency: nil, NewID: nil, Executor: p}}
 	c, w := prefaceContext(`not-json`)
 	c.Params = gin.Params{{Key: "modelAction", Value: "/m:generateContent"}}
 	h.GeminiV1BetaModels(c)
@@ -186,7 +186,7 @@ func TestGeminiNativePrefaceCarriesSignatureAndDigestState(t *testing.T) {
 				base := &prefaceBackend{key: prefaceKey()}
 				p := &geminiPrefaceBackend{base: base, bound: bound}
 				concurrency := prefaceConcurrency()
-				h := NewGeminiNativeHandler(GeminiNativeOptions{}, p, base, concurrency, func() string { t.Fatal("matched session must not create id"); return "" }, p)
+				h := &TextHandler{backend: p, prompt: base, Gemini: GeminiServices{Sessions: p, Concurrency: concurrency, NewID: func() string { t.Fatal("matched session must not create id"); return "" }, Executor: p}}
 				body := `{"contents":[{"role":"user","parts":[{"text":"/.gemini/tmp/` + strings.Repeat("a", 64) + `"}]}]}`
 				c, w := prefaceContext(body)
 				c.Params = gin.Params{{Key: "modelAction", Value: "/original:" + action}}
@@ -264,7 +264,7 @@ func TestGeminiNativeRejectsDuplicateAndCaseVariantJSONBeforeModeration(t *testi
 	} {
 		base := &prefaceBackend{key: prefaceKey()}
 		p := &geminiPrefaceBackend{base: base}
-		h := NewGeminiNativeHandler(GeminiNativeOptions{}, p, base, nil, nil, p)
+		h := &TextHandler{backend: p, prompt: base, Gemini: GeminiServices{Sessions: p, Concurrency: nil, NewID: nil, Executor: p}}
 		c, w := prefaceContext(body)
 		c.Params = gin.Params{{Key: "modelAction", Value: "/gemini-2.5-pro:generateContent"}}
 		h.GeminiV1BetaModels(c)
@@ -294,7 +294,7 @@ func TestGeminiNativeReusesValidationMemoAcrossSessionParsingAndClearsBeforeExec
 		},
 	}
 	concurrency := prefaceConcurrency()
-	h := NewGeminiNativeHandler(GeminiNativeOptions{}, p, base, concurrency, func() string { return "session-id" }, p)
+	h := &TextHandler{backend: p, prompt: base, Gemini: GeminiServices{Sessions: p, Concurrency: concurrency, NewID: func() string { return "session-id" }, Executor: p}}
 	body := `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`
 	c, w := prefaceContext(body)
 	c.Params = gin.Params{{Key: "modelAction", Value: "/gemini-2.5-flash:generateContent"}}

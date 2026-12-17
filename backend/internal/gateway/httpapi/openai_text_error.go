@@ -38,7 +38,7 @@ func openAITextMaxBytesError(err error) (*http.MaxBytesError, bool) {
 
 // errorResponse delegates heartbeat-aware OpenAI rejection using this
 // handler's backend callbacks.
-func (h *OpenAITextHandler) errorResponse(c *gin.Context, status int, kind, message string) {
+func (h *TextHandler) errorResponse(c *gin.Context, status int, kind, message string) {
 	h.errorOutput().WriteError(c, status, kind, message)
 }
 
@@ -77,13 +77,13 @@ func writeOpenAIRequestError(c *gin.Context, status int, kind, message string, s
 // stream observation. It passes no separate code and disables SLA counting,
 // while the output helper combines started state with any committed Compact
 // heartbeat.
-func (h *OpenAITextHandler) handleStreamingAwareError(c *gin.Context, status int, kind, message string, started bool) {
+func (h *TextHandler) handleStreamingAwareError(c *gin.Context, status int, kind, message string, started bool) {
 	h.WriteStreamingErrorWithCode(c, status, kind, "", message, started, false)
 }
 
 // anthropicErrorResponse writes this handler's rejection using the Anthropic
 // JSON envelope.
-func (h *OpenAITextHandler) anthropicErrorResponse(c *gin.Context, status int, kind, message string) {
+func (h *TextHandler) anthropicErrorResponse(c *gin.Context, status int, kind, message string) {
 	WriteAnthropicError(c, status, kind, "", message)
 }
 
@@ -91,7 +91,7 @@ func (h *OpenAITextHandler) anthropicErrorResponse(c *gin.Context, status int, k
 // isolation failed and reports true. Nil errors return false; session
 // conflicts become permission 403, while other failures become unavailable 503
 // with fixed client text.
-func (h *OpenAITextHandler) handleOpenAISessionIsolationError(c *gin.Context, err error, started bool) bool {
+func (h *TextHandler) handleOpenAISessionIsolationError(c *gin.Context, err error, started bool) bool {
 	if err == nil {
 		return false
 	}
@@ -107,7 +107,7 @@ func (h *OpenAITextHandler) handleOpenAISessionIsolationError(c *gin.Context, er
 // when isolation failed and reports true. Nil errors return false; session
 // conflict selects permission 403, and other failures use unavailable 503
 // under the current started state.
-func (h *OpenAITextHandler) handleAnthropicSessionIsolationError(c *gin.Context, err error, started bool) bool {
+func (h *TextHandler) handleAnthropicSessionIsolationError(c *gin.Context, err error, started bool) bool {
 	if err == nil {
 		return false
 	}
@@ -123,7 +123,7 @@ func (h *OpenAITextHandler) handleAnthropicSessionIsolationError(c *gin.Context,
 // handler. It uses the optional started pointer for heartbeat-aware fallback,
 // then logs the panic, stack and whether output was invoked; normal return
 // leaves the writer untouched.
-func (h *OpenAITextHandler) recoverResponsesPanic(c *gin.Context, started *bool) {
+func (h *TextHandler) recoverResponsesPanic(c *gin.Context, started *bool) {
 	value := recover()
 	if value == nil {
 		return
@@ -138,7 +138,7 @@ func (h *OpenAITextHandler) recoverResponsesPanic(c *gin.Context, started *bool)
 // panic and logs started state and stack. Before output starts it writes JSON
 // 500; after started output or an early SSE heartbeat it logs the failure and
 // returns without appending raw JSON to the stream.
-func (h *OpenAITextHandler) recoverAnthropicMessagesPanic(c *gin.Context, started *bool) {
+func (h *TextHandler) recoverAnthropicMessagesPanic(c *gin.Context, started *bool) {
 	value := recover()
 	if value == nil {
 		return
@@ -154,7 +154,7 @@ func (h *OpenAITextHandler) recoverAnthropicMessagesPanic(c *gin.Context, starte
 
 // errorOutput binds this backend's Compact stopper, stream observations and
 // metadata to shared error output.
-func (h *OpenAITextHandler) errorOutput() OpenAIErrorOutput {
+func (h *TextHandler) errorOutput() OpenAIErrorOutput {
 	return OpenAIErrorOutput{stopCompact: h.backend.StopCompact, markStream: h.backend.MarkStream, markFailure: h.backend.MarkStreamFailure, metadata: h.backend.ErrorMetadata}
 }
 
@@ -162,7 +162,7 @@ func (h *OpenAITextHandler) errorOutput() OpenAIErrorOutput {
 // handler's configured backend callbacks. started and sla independently
 // describe the current output and observation choice; the shared output helper
 // handles Compact commitment and protocol terminal framing.
-func (h *OpenAITextHandler) WriteStreamingErrorWithCode(c *gin.Context, status int, kind, code, message string, started, sla bool) {
+func (h *TextHandler) WriteStreamingErrorWithCode(c *gin.Context, status int, kind, code, message string, started, sla bool) {
 	h.errorOutput().WriteStreamingErrorWithCode(c, status, kind, code, message, started, sla)
 }
 
@@ -170,6 +170,6 @@ func (h *OpenAITextHandler) WriteStreamingErrorWithCode(c *gin.Context, status i
 // the supplied started state with this handler's stream observation callback.
 // The shared compatibility writer appends an SSE error event after stream or
 // heartbeat commitment and records its intended status through MarkStream.
-func (h *OpenAITextHandler) anthropicStreamingAwareError(c *gin.Context, status int, kind, message string, started bool) {
+func (h *TextHandler) anthropicStreamingAwareError(c *gin.Context, status int, kind, message string, started bool) {
 	h.errorOutput().WriteAnthropicStreamingError(c, status, kind, message, started)
 }

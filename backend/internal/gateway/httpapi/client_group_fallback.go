@@ -137,7 +137,7 @@ func (b MessagesBindings) ResolveClientGroup(ctx context.Context, key *apikey.AP
 // ResolveClientGroup invokes the resolver used by the unified OpenAI text entry.
 // Its result supplies the next key and funding subscription before route
 // planning; an absent binding returns the Claude Code-only policy error to preparation.
-func (p openAITextHTTPBackend) ResolveClientGroup(ctx context.Context, key *apikey.APIKey, source protocol.ProtocolID) (*apikey.APIKey, *billing.UserSubscription, error) {
+func (p textHTTPBackend) ResolveClientGroup(ctx context.Context, key *apikey.APIKey, source protocol.ProtocolID) (*apikey.APIKey, *billing.UserSubscription, error) {
 	if p.bindings.ClientGroupFallback == nil {
 		return nil, nil, routing.ErrClaudeCodeOnly
 	}

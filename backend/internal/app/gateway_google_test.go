@@ -181,7 +181,9 @@ func TestGeminiNativeHTTP_PersistsReasoningEffort(t *testing.T) {
 			digest := session.NewDigestSessionStore()
 			gemini := provideGeminiExecutor(provideGeminiForward(providers, nil, nil, nil, transport, nil, cfg, activity, nil, provideGeminiToolCalls()))
 			runtime := provideMessageAttemptRuntime(nil, digest, nil, nil, gemini, funding, keys, recorders, shared, nil, nil, nil, cfg, nil, choices, nil, nil, prices, nil, nil, nil)
-			handler := provideGeminiNativeHTTP(shared, digest, runtime, activity, choices, nil)
+			handler := gatewayhttp.NewBoundTextHandler(gatewayhttp.TextOptions{}, gatewayhttp.TextBindings{PlanRoute: shared.bindings.PlanRoute, Funding: funding, ClientGroupFallback: shared.bindings.ClientGroupFallback, IsolateSession: shared.bindings.IsolateSession}, shared.prompt, nil)
+			handler.Gemini = provideGeminiServices(shared, digest, runtime, choices, nil)
+			handler.BindRequestActivity(activity.Enter)
 
 			router := gin.New()
 			router.POST("/v1beta/models/*modelAction",

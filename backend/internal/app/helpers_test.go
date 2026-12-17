@@ -256,7 +256,7 @@ type gatewayHTTPFixtureInput struct {
 type gatewayHTTPEndpointsFixture struct {
 	// textHandler rebuilds the production receiver from retained fixture inputs.
 	// Route tests register this receiver directly to exercise the full middleware chain.
-	textHandler func() *gatewayhttp.OpenAITextHandler
+	textHandler func() *gatewayhttp.TextHandler
 	// Input points to the constructor's retained input copy; serial tests
 	// change its options before invoking callbacks that rebuild handler
 	// bindings.
@@ -724,10 +724,6 @@ type routeTestHandlers struct {
 	// text-related gateway receivers, allowing route tests to exercise
 	// admission with minimal execution dependencies.
 	TextEnabled bool
-	// GeminiNativeHTTP overrides Gemini generation; a nil receiver is
-	// constructed with shared message bindings and request activity when
-	// TextEnabled is true.
-	GeminiNativeHTTP *gatewayhttp.GeminiNativeHandler
 	// LiveHTTP overrides the live gateway receiver; a nil receiver is
 	// constructed with minimal application dependencies when OpenAIEnabled
 	// is true.
@@ -738,7 +734,6 @@ type routeTestHandlers struct {
 	// MessagesHTTP overrides Messages entry points; a nil receiver is
 	// constructed with shared message bindings and request activity when
 	// TextEnabled is true.
-	MessagesHTTP *gatewayhttp.MessagesHandler
 	// Public model marketplace receiver.
 	ModelMarketplace *routerouting.MarketplaceHandler
 	// ModelsHTTP overrides model listing; a nil receiver is constructed
@@ -754,7 +749,7 @@ type routeTestHandlers struct {
 	// OpenAITextHTTP overrides OpenAI text entry points; a nil receiver is
 	// constructed with shared OpenAI attempt bindings when OpenAIEnabled is
 	// true.
-	OpenAITextHTTP *gatewayhttp.OpenAITextHandler
+	OpenAITextHTTP *gatewayhttp.TextHandler
 	// OpenAITokensHTTP overrides OpenAI token counting; a nil receiver is
 	// constructed unconditionally through the application provider before
 	// gateway routes are registered.
@@ -1422,13 +1417,13 @@ func newGatewayHTTPEndpoints(input gatewayHTTPFixtureInput) *gatewayHTTPEndpoint
 		bindings := provideOpenAIAttemptBindings(responses, input.Keys, resources(), cyber, input.Rules, input.Moderator, GatewayCompletionRecorders{OpenAI: recorder}, input.Worker, input.Availability, input.Choices, unified, input.Generic, input.Funding, nil, planner, cache)
 		return bindings, cyber, blocks
 	}
-	text := func() *gatewayhttp.OpenAITextHandler {
+	text := func() *gatewayhttp.TextHandler {
 		common, cyber, _ := base()
 		options := openAITextOptions(input.Config)
 		options.MaxSwitches = input.MaxSwitches
 		bindings := openAITextBindings(responses, input.Funding, input.Keys, resources(), cyber, input.Rules, input.Moderator, planner, cache, nil)
 		executor := textflow.NewResponsesExecutor(provideOpenAITextAttemptRuntime(common), textflow.ResponseOptions{MaxSwitches: input.MaxSwitches}, textflow.ResponseOptions{MaxSwitches: input.MaxSwitches, FirstOutputBudget: true})
-		return gatewayhttp.NewBoundOpenAITextHandler(options, bindings, input.Prompts, executor)
+		return gatewayhttp.NewBoundTextHandler(options, bindings, input.Prompts, executor)
 	}
 	ws := func() *wshttp.ResponsesWSHandler {
 		common, _, blocks := base()
@@ -3992,16 +3987,15 @@ func RegisterGatewayRoutes(
 	if countTokensHTTP == nil && h.TextEnabled {
 		countTokensHTTP = gatewayhttp.NewCountTokensHandler(cfg.Gateway.MaxRequestBodyBytes, 0, gatewayhttp.CountHTTPPorts{ReadAccess: keyhttp.GetAPIKeyFromContext, Funding: routeCountUnavailable{}, ObserveCompatibility: func(*zap.Logger) {}}, (*promptpolicy.Service)(nil))
 	}
-	geminiNativeHTTP := h.GeminiNativeHTTP
-	if geminiNativeHTTP == nil && h.TextEnabled {
-		geminiNativeHTTP = provideGeminiNativeHTTP(shared, nil, runtime, activity, nil, nil)
-	}
 	commonOpenAI := provideOpenAIAttemptBindings(nil, nil, nil, nil, nil, nil, GatewayCompletionRecorders{}, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	openAIRuntime := provideOpenAITextAttemptRuntime(commonOpenAI)
 	mediaRuntime := provideMediaRuntime(nil, nil, nil, nil, nil, nil, provideTransportBindings(commonOpenAI), nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	openAITextHTTP := h.OpenAITextHTTP
-	if openAITextHTTP == nil && h.OpenAIEnabled {
+	if openAITextHTTP == nil && (h.OpenAIEnabled || h.TextEnabled) {
 		openAITextHTTP = provideOpenAITextHTTP(nil, nil, nil, nil, nil, nil, nil, nil, nil, openAIRuntime, activity, nil, nil, nil, nil)
+	}
+	if h.TextEnabled {
+		openAITextHTTP.Gemini = provideGeminiServices(shared, nil, runtime, nil, nil)
 	}
 	responsesWSHTTP := h.ResponsesWSHTTP
 	if responsesWSHTTP == nil && h.OpenAIEnabled {
@@ -4011,11 +4005,6 @@ func RegisterGatewayRoutes(
 	if modelsHTTP == nil && h.TextEnabled {
 		modelsHTTP = provideModelsHTTP(nil, nil, nil, nil, nil, nil)
 	}
-	messagesHTTP := h.MessagesHTTP
-	if messagesHTTP == nil && h.TextEnabled {
-		messagesHTTP = provideMessagesHTTP(shared, runtime, activity)
-	}
-
 	mediaHTTP, auxiliaryHTTP, liveHTTP, searchHTTP := h.MediaHTTP, h.AuxiliaryHTTP, h.LiveHTTP, h.SearchHTTP
 	if h.OpenAIEnabled {
 		if mediaHTTP == nil {
@@ -4042,7 +4031,7 @@ func RegisterGatewayRoutes(
 	if h.PublicUsage != nil {
 		publicUsage = h.PublicUsage.Usage
 	}
-	gatewayhttp.RegisterGatewayRoutes(r, gatewayhttp.RouteEndpoints{CountTokens: countTokensHTTP, GeminiNative: geminiNativeHTTP, OpenAIText: openAITextHTTP, OpenAITokens: openAITokensHTTP, ResponsesWS: responsesWSHTTP.ResponsesWebSocket, Models: modelsHTTP, Messages: messagesHTTP, Media: mediaHTTP, Auxiliary: auxiliaryHTTP, Live: liveHTTP, Search: searchHTTP, PublicUsage: publicUsage}, legacyRouteMiddleware(apiKeyAuth, apiKeyService, subscriptionService, opsService, cfg))
+	gatewayhttp.RegisterGatewayRoutes(r, gatewayhttp.RouteEndpoints{CountTokens: countTokensHTTP, Text: openAITextHTTP, OpenAITokens: openAITokensHTTP, ResponsesWS: responsesWSHTTP.ResponsesWebSocket, Models: modelsHTTP, Media: mediaHTTP, Auxiliary: auxiliaryHTTP, Live: liveHTTP, Search: searchHTTP, PublicUsage: publicUsage}, legacyRouteMiddleware(apiKeyAuth, apiKeyService, subscriptionService, opsService, cfg))
 }
 
 // CheckKey returns billing-service unavailability for every token-count fixture
@@ -5384,7 +5373,7 @@ func (r *protocolLabRouter) cloneGroup(id int64) *routing.Group {
 // in-memory stores, a real httpclient.UpstreamPool, and configurable provider
 // candidates. All twelve RouteEndpoints (including ModelsHandler,
 // CountTokensHandler, OpenAITokensHandler, MessagesHandler, GeminiNativeHandler,
-// OpenAITextHandler, Antigravity, and Qoder) plus an in-memory
+// TextHandler, Antigravity, and Qoder) plus an in-memory
 // session.GatewayCache are wired so client protocols and real CLI subprocesses
 // exercise authentic routing, SSE framing, keepalive, failover, and usage
 // recording with in-memory defaults or caller-supplied settlement stores.
@@ -5801,8 +5790,8 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		funding, keys, recorders, msgBindings, errorRules, nil, nil, cfg,
 		availability, genericChoices, nil, cache, prices, nil, unified, source.Auxiliary,
 	)
-	messagesHTTP := provideMessagesHTTP(msgBindings, msgRuntime, activity)
-	geminiNativeHTTP := provideGeminiNativeHTTP(msgBindings, digest, msgRuntime, activity, genericChoices, resources)
+	textHTTP := endpoints.textHandler()
+	textHTTP.Gemini = provideGeminiServices(msgBindings, digest, msgRuntime, genericChoices, resources)
 	countTokensHTTP := provideCountTokensHTTP(
 		planner, messagesExec, schedulerState, funding, nil, cfg, activity,
 		nil, availability, genericChoices, retryCooldown, source.Auxiliary, geminiExec, msgBindings,
@@ -5912,12 +5901,10 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 
 	gatewayhttp.RegisterGatewayRoutes(router, gatewayhttp.RouteEndpoints{
 		CountTokens:  countTokensHTTP,
-		GeminiNative: geminiNativeHTTP,
-		OpenAIText:   endpoints.textHandler(),
+		Text:         textHTTP,
 		OpenAITokens: openAITokensHTTP,
 		ResponsesWS:  endpoints.ResponsesWebSocket,
 		Models:       modelsHTTP,
-		Messages:     messagesHTTP,
 		Media:        mediaHTTP,
 		Auxiliary:    auxiliaryHTTP,
 		Live:         liveHTTP,

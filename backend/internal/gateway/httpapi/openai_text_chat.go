@@ -2,16 +2,12 @@ package httpapi
 
 import (
 	"net/http"
-	"strconv"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
-	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 )
@@ -44,59 +40,13 @@ import (
 // are distinct from explicit isolation identity, and cyber/session rejection
 // stops before Execute. Returned request and slot cleanup remain deferred
 // until synchronous execution or an earlier rejection ends the handler.
-func (h *OpenAITextHandler) ChatCompletions(c *gin.Context) {
-	done, accepted := h.BeginRequest(c, "openai")
-	if !accepted {
-		return
-	}
-	// Keep request lifetime active through admission, execution and deferred slot
-	// release so application shutdown waits for the complete HTTP handling interval.
-	defer done()
+func (h *TextHandler) ChatCompletions(c *gin.Context) {
+	h.serveText(c, protocol.ProtocolOpenAIChatCompletions)
+}
 
-	streamStarted := false
-	defer h.recoverResponsesPanic(c, &streamStarted)
-
-	requestStart := time.Now()
-
-	apiKey, ok := h.backend.Access(c)
-	if !ok {
-		h.errorResponse(c, http.StatusUnauthorized, "authentication_error", "Invalid API key")
-		return
-	}
-
-	subject, ok := authctx.GetAuthSubjectFromContext(c)
-	if !ok {
-		h.errorResponse(c, http.StatusInternalServerError, "api_error", "User context not found")
-		return
-	}
-	reqLog := RequestLogger(
-		c,
-		"handler.openai_gateway.chat_completions",
-		zap.Int64("user_id", subject.UserID),
-		zap.Int64("api_key_id", apiKey.ID),
-		zap.Any("group_id", apiKey.GroupID),
-	)
-
-	if !h.backend.Dependencies(c, reqLog) {
-		return
-	}
-
-	ensureRequestValidationMemo(c)
-	body, err := ReadLenientJSONRequestBodyWithPrealloc(c.Request, h.options.MaxBodyBytes)
-	if err != nil {
-		if maxErr, ok := openAITextMaxBytesError(err); ok {
-			h.errorResponse(c, http.StatusRequestEntityTooLarge, "invalid_request_error", BodyTooLargeMessage(maxErr.Limit))
-			return
-		}
-		h.backend.ReadFailure(reqLog, c.Request, err)
-		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", RequestBodyReadErrorMessage(err))
-		return
-	}
-	if len(body) == 0 {
-		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Request body is empty")
-		return
-	}
-
+func (h *TextHandler) prepareChat(c *gin.Context, in *textIngress) {
+	apiKey, reqLog, body := in.key, in.log, in.body
+	var err error
 	if err := requeststate.ValidateRequestObject(c.Request.Context(), body); err != nil {
 		LogRequestBodyParseFailure(reqLog, body, err)
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", RequestBodyParseErrorMessage(err))
@@ -158,65 +108,12 @@ func (h *OpenAITextHandler) ChatCompletions(c *gin.Context) {
 
 	reqLog = reqLog.With(zap.String("model", reqModel), zap.Bool("stream", reqStream))
 
-	h.backend.ObserveRequest(c, reqModel, reqStream)
-	h.backend.ObserveEndpoint(c, reqStream)
-	h.backend.Snapshot(c, protocol.ProtocolOpenAIChatCompletions, body)
-
-	if decision := h.backend.Moderate(c, reqLog, apiKey, subject, protocol.ProtocolOpenAIChatCompletions, reqModel, body); decision != nil && decision.Blocked {
-		h.errorResponse(c, ModerationHTTPStatus(decision), "content_policy_violation", decision.Message)
+	if !h.moderateText(c, in, apiKey, reqLog, reqModel, reqStream, body) {
 		return
 	}
 
-	h.backend.BindErrors(c)
-
-	subscription, _ := SubscriptionFromContext(c)
-	requestPlatform := h.backend.Platform(apiKey)
-
-	h.backend.AuthLatency(c, time.Since(requestStart).Milliseconds())
-	routingStart := time.Now()
-
-	userReleaseFunc, acquired := h.backend.UserSlot(c, subject.UserID, subject.Concurrency, reqStream, &streamStarted, reqLog)
-	if !acquired {
-		return
-	}
-	// Retain returned user cleanup through eligibility and execution; the resource
-	// binding also observes cancellation, so completion and disconnect can both invoke it.
-	if userReleaseFunc != nil {
-		defer userReleaseFunc()
-	}
-
-	// Balance, subscription and normal admission can change while the user slot
-	// waits. Invoke the configured checker after acquisition before provider execution.
-	if err := h.backend.Eligibility(c.Request.Context(), apiKey, subscription); err != nil {
-		reqLog.Info("openai_chat_completions.billing_eligibility_check_failed", zap.Error(err))
-		status, code, message, retryAfter := BillingErrorDetails(err)
-		if retryAfter > 0 {
-			c.Header("Retry-After", strconv.Itoa(retryAfter))
-		}
-		h.handleStreamingAwareError(c, status, code, message, streamStarted)
-		return
-	}
-
-	sessionHash := h.backend.SessionHash(c, OpenAISelectionSession, body)
-	promptCacheKey := h.backend.SessionHash(c, OpenAIPromptCacheSession, body)
-	explicitSessionHash := h.backend.SessionHash(c, OpenAIExplicitSession, body)
-	if h.backend.RejectCyber(c, apiKey, body, reqModel, protocol.ProtocolOpenAIChatCompletions) {
-		return
-	}
-	// Explicit client identity is the isolation input; general affinity can use
-	// derived content and must not substitute for that separate session admission.
-	if explicitSessionHash != "" {
-		c.Request = c.Request.WithContext(requeststate.WithSessionIsolation(c.Request.Context(), session.SessionIsolationSourceOpenAI, explicitSessionHash))
-		if err := h.backend.Isolate(c.Request.Context(), apiKey, subject.UserID, session.SessionIsolationSourceOpenAI, explicitSessionHash); h.handleOpenAISessionIsolationError(c, err, streamStarted) {
-			return
-		}
-	}
-
-	call := OpenAITextCall{
-		Route:    groupMappingRoutePlan,
-		Protocol: protocol.ProtocolOpenAIChatCompletions, Key: apiKey, Subject: subject, Subscription: subscription,
-		Body: body, ForwardBody: admitted, Model: reqModel, SessionHash: sessionHash, Platform: requestPlatform, Stream: reqStream,
-		StreamStarted: &streamStarted, RoutingStart: routingStart, Mapping: groupMapping, Log: reqLog, PromptCacheKey: promptCacheKey,
-	}
-	h.executeText(c, call, protocol.ProtocolOpenAIChatCompletions)
+	h.dispatchText(c, in, TextCall{
+		Route: groupMappingRoutePlan, Mapping: groupMapping, Key: apiKey, Log: reqLog, Body: body, Model: reqModel, Stream: reqStream,
+		ForwardBody: admitted,
+	})
 }

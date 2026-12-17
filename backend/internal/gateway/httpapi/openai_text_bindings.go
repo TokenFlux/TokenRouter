@@ -35,11 +35,11 @@ import (
 // optional error and isolation bindings determine their documented default
 // behavior.
 
-// OpenAITextBindings carries app-owned text-entry resources and synchronous
+// TextBindings carries app-owned text-entry resources and synchronous
 // policy callbacks. HTTP backend methods borrow these services during
 // admission; callers keep their bindings available while live requests wait
 // and execute.
-type OpenAITextBindings struct {
+type TextBindings struct {
 	// ClientVersions supplies minimum/maximum bounds for recognized Claude Code
 	// clients. PrepareMessages skips that range check when this callback is nil.
 	// Messages client version resolver
@@ -78,10 +78,10 @@ type OpenAITextBindings struct {
 	IsolateSession func(context.Context, *apikey.APIKey, int64, string, string) error
 }
 
-// openAITextHTTPBackend adapts app text bindings into synchronous HTTP
+// textHTTPBackend adapts app text bindings into synchronous HTTP
 // admission methods.
-type openAITextHTTPBackend struct {
-	bindings OpenAITextBindings // captured app text-entry bindings
+type textHTTPBackend struct {
+	bindings TextBindings // captured app text-entry bindings
 }
 
 // ResolveOpenAIMessagesProviderLayerModel trims the admitted group-mapped
@@ -100,19 +100,19 @@ func ResolveOpenAIMessagesProviderLayerModelForRequest(ctx context.Context, grou
 	return model
 }
 
-// NewBoundOpenAITextHandler captures app bindings behind the HTTP backend and
+// NewBoundTextHandler captures app bindings behind the HTTP backend and
 // supplied executor. It delegates construction without validation or resource
 // acquisition; callers complete RequestLifetime and dependency assembly before
 // serving text protocol entries.
-func NewBoundOpenAITextHandler(options OpenAITextOptions, bindings OpenAITextBindings, prompt MessagesPrompt, executor execution.Executor) *OpenAITextHandler {
-	return NewOpenAITextHandler(options, openAITextHTTPBackend{bindings}, prompt, executor)
+func NewBoundTextHandler(options TextOptions, bindings TextBindings, prompt MessagesPrompt, executor execution.Executor) *TextHandler {
+	return NewTextHandler(options, textHTTPBackend{bindings}, prompt, executor)
 }
 
 // Access selects the request-effective key, or copies the authenticated key
 // when its slot is absent or differently typed. The boolean retains the
 // source pointer assertion, so typed nil can return nil with true; entries
 // rely on authentication publishing a nonnil admitted key.
-func (p openAITextHTTPBackend) Access(c *gin.Context) (*apikey.APIKey, bool) {
+func (p textHTTPBackend) Access(c *gin.Context) (*apikey.APIKey, bool) {
 	if key, ok := EffectiveAPIKey(c); ok {
 		return key, true
 	}
@@ -123,19 +123,19 @@ func (p openAITextHTTPBackend) Access(c *gin.Context) (*apikey.APIKey, bool) {
 // Dependencies reports whether text-entry dependencies are ready and logs
 // missing names. Failure can write 503 while the writer is untouched; callers
 // stop admission on false before reading the body.
-func (p openAITextHTTPBackend) Dependencies(c *gin.Context, log *zap.Logger) bool {
+func (p textHTTPBackend) Dependencies(c *gin.Context, log *zap.Logger) bool {
 	return p.bindings.Dependencies.Ensure(c, log)
 }
 
 // ReadFailure delegates structured diagnostics for request-body reading
 // through the supplied logger.
-func (p openAITextHTTPBackend) ReadFailure(log *zap.Logger, r *http.Request, err error) {
+func (p textHTTPBackend) ReadFailure(log *zap.Logger, r *http.Request, err error) {
 	LogRequestBodyReadFailure(log, r, err)
 }
 
 // TransportHTTP publishes HTTP client transport in this request's execution
 // state.
-func (p openAITextHTTPBackend) TransportHTTP(c *gin.Context) {
+func (p textHTTPBackend) TransportHTTP(c *gin.Context) {
 	SetOpenAIClientTransport(c, OpenAIClientTransportHTTP)
 }
 
@@ -143,7 +143,7 @@ func (p openAITextHTTPBackend) TransportHTTP(c *gin.Context) {
 // returns its stop callback. The HTTP entry invokes cleanup on return; the
 // heartbeat helper owns its writer synchronization and any enabled goroutine
 // until stopped.
-func (p openAITextHTTPBackend) StartCompact(c *gin.Context, t time.Duration) func() {
+func (p textHTTPBackend) StartCompact(c *gin.Context, t time.Duration) func() {
 	return StartOpenAICompactSSEKeepalive(c, t)
 }
 
@@ -151,51 +151,51 @@ func (p openAITextHTTPBackend) StartCompact(c *gin.Context, t time.Duration) fun
 // write. The result reports first-beat framing even when its body write
 // failed, so error output can attempt a Responses terminal; worker exit is
 // independent.
-func (p openAITextHTTPBackend) StopCompact(c *gin.Context) bool {
+func (p textHTTPBackend) StopCompact(c *gin.Context) bool {
 	return StopOpenAICompactSSEKeepaliveCommitted(c)
 }
 
 // ObserveRequest records the client model and streaming preference in request
 // Ops state.
-func (p openAITextHTTPBackend) ObserveRequest(c *gin.Context, model string, stream bool) {
+func (p textHTTPBackend) ObserveRequest(c *gin.Context, model string, stream bool) {
 	SetOpsRequestContext(c, model, stream)
 }
 
 // ObserveEndpoint records the compatible endpoint and request type derived
 // from streaming preference.
-func (p openAITextHTTPBackend) ObserveEndpoint(c *gin.Context, stream bool) {
+func (p textHTTPBackend) ObserveEndpoint(c *gin.Context, stream bool) {
 	SetOpsEndpointContext(c, "", int16(usage.RequestTypeFromLegacy(stream, false)))
 }
 
 // Snapshot records canonical bytes for cyber-warning attribution under the
 // selected client protocol.
-func (p openAITextHTTPBackend) Snapshot(c *gin.Context, proto protocol.ProtocolID, body []byte) {
+func (p textHTTPBackend) Snapshot(c *gin.Context, proto protocol.ProtocolID, body []byte) {
 	SetOpenAICyberWarningRequestSnapshot(c, openAITextModerationProtocol(proto), body)
 }
 
 // PolicyDenied marks local policy limitation in the current request's Ops
 // state.
-func (p openAITextHTTPBackend) PolicyDenied(c *gin.Context) {
+func (p textHTTPBackend) PolicyDenied(c *gin.Context) {
 	MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
 }
 
 // NormalizeBootstraps repairs recognized Codex automation and delegation
 // bootstraps and, when isCodexClient is true, normalizes remaining standalone
 // missing-call-ID function_call_output items in one shared pass.
-func (p openAITextHTTPBackend) NormalizeBootstraps(body []byte, isCodexClient bool) ([]byte, requeststate.CodexBootstrapNormalizationResult) {
+func (p textHTTPBackend) NormalizeBootstraps(body []byte, isCodexClient bool) ([]byte, requeststate.CodexBootstrapNormalizationResult) {
 	return requeststate.NormalizeCodexBootstrapsForClient(body, isCodexClient)
 }
 
 // ValidateTier delegates service-tier field validation before route execution
 // and provider policy.
-func (p openAITextHTTPBackend) ValidateTier(body []byte) error {
+func (p textHTTPBackend) ValidateTier(body []byte) error {
 	_, err := protocolopenai.ValidateServiceTierField(body)
 	return err
 }
 
 // PreviousKind classifies the supplied previous-response identifier for
 // admission diagnostics.
-func (p openAITextHTTPBackend) PreviousKind(id string) string {
+func (p textHTTPBackend) PreviousKind(id string) string {
 	return protocolopenai.ClassifyOpenAIPreviousResponseIDKind(id)
 }
 
@@ -203,13 +203,13 @@ func (p openAITextHTTPBackend) PreviousKind(id string) string {
 // configured reader callback. Its boolean and error reach Responses admission
 // independently; the session service owns same-user cross-key compatibility
 // and denies unavailable ownership evidence.
-func (p openAITextHTTPBackend) ValidateOwner(ctx context.Context, group int64, id string, user, key int64) (bool, error) {
+func (p textHTTPBackend) ValidateOwner(ctx context.Context, group int64, id string, user, key int64) (bool, error) {
 	return gatewaysession.ValidateHTTPResponseOwner(ctx, p.bindings.ResponseOwner, group, id, user, key)
 }
 
 // SetOwner binds the authenticated user and key for later HTTP response-owner
 // publication.
-func (p openAITextHTTPBackend) SetOwner(c *gin.Context, user, key int64) {
+func (p textHTTPBackend) SetOwner(c *gin.Context, user, key int64) {
 	SetHTTPResponseOwner(c, user, key)
 }
 
@@ -217,13 +217,13 @@ func (p openAITextHTTPBackend) SetOwner(c *gin.Context, user, key int64) {
 // shared moderation. An absent decision permits the entry to continue, while
 // blocked observations produce protocol-specific rejection before provider
 // execution; the shared moderation adapter handles read errors.
-func (p openAITextHTTPBackend) Moderate(c *gin.Context, log *zap.Logger, key *apikey.APIKey, subject authctx.AuthSubject, proto protocol.ProtocolID, model string, body []byte) *moderation.Decision {
+func (p textHTTPBackend) Moderate(c *gin.Context, log *zap.Logger, key *apikey.APIKey, subject authctx.AuthSubject, proto protocol.ProtocolID, model string, body []byte) *moderation.Decision {
 	return RunContentModeration(GatewayModerationEndpoints{}, c, log, p.bindings.Moderation, apikey.CopyAPIKey(key), subject, openAITextModerationProtocol(proto), model, body)
 }
 
 // Plan calls the configured route planner with a copied admitted key and
 // client model.
-func (p openAITextHTTPBackend) Plan(ctx context.Context, key *apikey.APIKey, model string) routing.RoutePlan {
+func (p textHTTPBackend) Plan(ctx context.Context, key *apikey.APIKey, model string) routing.RoutePlan {
 	old := apikey.CopyAPIKey(key)
 	return p.bindings.PlanRoute(ctx, old, model)
 }
@@ -232,38 +232,38 @@ func (p openAITextHTTPBackend) Plan(ctx context.Context, key *apikey.APIKey, mod
 // image-intent preparation. It uses the configured body replacer; callers keep
 // canonical request bytes separately for session identity while using returned
 // mapped input for explicit admission.
-func (p openAITextHTTPBackend) ImageIntent(model string, body []byte, mapping routing.GroupMappingResult, platform string) ([]byte, string, bool) {
+func (p textHTTPBackend) ImageIntent(model string, body []byte, mapping routing.GroupMappingResult, platform string) ([]byte, string, bool) {
 	return GroupMappedImageIntent("/v1/responses", model, body, mapping, platform, p.bindings.ReplaceModel)
 }
 
 // ExplicitImageIntent delegates client-declared image generation detection for
 // HTTP admission.
-func (p openAITextHTTPBackend) ExplicitImageIntent(path, model string, body []byte) bool {
+func (p textHTTPBackend) ExplicitImageIntent(path, model string, body []byte) bool {
 	return gatewayprovider.ImageIntent().IsExplicitImageGenerationIntent(path, model, body)
 }
 
 // ImageContext derives a context carrying the admitted Responses image-intent
 // marker.
-func (p openAITextHTTPBackend) ImageContext(ctx context.Context) context.Context {
+func (p textHTTPBackend) ImageContext(ctx context.Context) context.Context {
 	return requeststate.WithOpenAIImageGenerationIntent(ctx)
 }
 
 // AllowsImages evaluates Responses image permission from a copied admitted key
 // group. Callers supply a nonnil key, because this binding dereferences the
 // copy; the routing helper owns group inheritance and default behavior.
-func (p openAITextHTTPBackend) AllowsImages(key *apikey.APIKey) bool {
+func (p textHTTPBackend) AllowsImages(key *apikey.APIKey) bool {
 	return routing.GroupAllowsResponsesImages(apikey.CopyAPIKey(key).Group)
 }
 
 // FeatureDenied marks local feature-gate rejection in the current request's
 // Ops state.
-func (p openAITextHTTPBackend) FeatureDenied(c *gin.Context) {
+func (p textHTTPBackend) FeatureDenied(c *gin.Context) {
 	MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalFeatureGate)
 }
 
 // ImagePermissionMessage returns the shared client explanation for denied
 // image-generation permission.
-func (p openAITextHTTPBackend) ImagePermissionMessage() string {
+func (p textHTTPBackend) ImagePermissionMessage() string {
 	return media.ImageGenerationPermissionMessage
 }
 
@@ -271,13 +271,13 @@ func (p openAITextHTTPBackend) ImagePermissionMessage() string {
 // returns release/admission. Missing optional limiter settings can bypass
 // admission with nil cleanup; callers invoke any returned release when
 // execution finishes.
-func (p openAITextHTTPBackend) ImageSlot(c *gin.Context, started bool) (func(), bool) {
+func (p textHTTPBackend) ImageSlot(c *gin.Context, started bool) (func(), bool) {
 	return p.bindings.Resources.AcquireImage(c, started)
 }
 
 // SeedImageIntent seeds canonical or mapped broad image intent for later
 // request preparation.
-func (p openAITextHTTPBackend) SeedImageIntent(c *gin.Context, mapped, image bool) {
+func (p textHTTPBackend) SeedImageIntent(c *gin.Context, mapped, image bool) {
 	SeedOpenAIForwardImageIntentHint(c, mapped, image)
 }
 
@@ -285,14 +285,14 @@ func (p openAITextHTTPBackend) SeedImageIntent(c *gin.Context, mapped, image boo
 // validator. False means that helper wrote the protocol rejection and the
 // entry stops; nonblank continuation or inline call context can admit the
 // supplied history before standalone output checks.
-func (p openAITextHTTPBackend) ValidateTools(c *gin.Context, body []byte, log *zap.Logger) bool {
+func (p textHTTPBackend) ValidateTools(c *gin.Context, body []byte, log *zap.Logger) bool {
 	return ValidateOpenAIFunctionCallOutput(c, body, log)
 }
 
 // BindErrors installs the configured error presentation service in the current
 // request. A nil service is ignored, allowing final error writers to use their
 // ordinary status and message defaults.
-func (p openAITextHTTPBackend) BindErrors(c *gin.Context) {
+func (p textHTTPBackend) BindErrors(c *gin.Context) {
 	if p.bindings.Errors != nil {
 		BindErrorPassthroughService(c, p.bindings.Errors)
 	}
@@ -300,13 +300,13 @@ func (p openAITextHTTPBackend) BindErrors(c *gin.Context) {
 
 // Platform derives the OpenAI-compatible request platform from a copied
 // admitted key.
-func (p openAITextHTTPBackend) Platform(key *apikey.APIKey) string {
+func (p textHTTPBackend) Platform(key *apikey.APIKey) string {
 	return OpenAICompatibleRequestPlatform(apikey.CopyAPIKey(key))
 }
 
 // AuthLatency records authentication/admission preparation duration in integer
 // milliseconds for Ops.
-func (p openAITextHTTPBackend) AuthLatency(c *gin.Context, ms int64) {
+func (p textHTTPBackend) AuthLatency(c *gin.Context, ms int64) {
 	SetOpsLatencyMs(c, OpsAuthLatencyMsKey, ms)
 }
 
@@ -314,7 +314,7 @@ func (p openAITextHTTPBackend) AuthLatency(c *gin.Context, ms int64) {
 // and success flag. The shared resources bind cancellation cleanup to the
 // original request context and write rejection on failure; the entry also
 // defers returned cleanup.
-func (p openAITextHTTPBackend) UserSlot(c *gin.Context, user int64, limit int, stream bool, started *bool, log *zap.Logger) (func(), bool) {
+func (p textHTTPBackend) UserSlot(c *gin.Context, user int64, limit int, stream bool, started *bool, log *zap.Logger) (func(), bool) {
 	return p.bindings.Resources.AcquireUser(c, user, limit, stream, started, log)
 }
 
@@ -322,7 +322,7 @@ func (p openAITextHTTPBackend) UserSlot(c *gin.Context, user int64, limit int, s
 // subscription, empty platform and afterWait false. The common
 // FundingAdmission therefore runs its normal funding/RPM path, even though the
 // HTTP entry calls this after slot waiting.
-func (p openAITextHTTPBackend) Eligibility(ctx context.Context, key *apikey.APIKey, sub *billing.UserSubscription) error {
+func (p textHTTPBackend) Eligibility(ctx context.Context, key *apikey.APIKey, sub *billing.UserSubscription) error {
 	old := apikey.CopyAPIKey(key)
 	return p.bindings.Funding.CheckKey(ctx, old, sub, "", false)
 }
@@ -331,7 +331,7 @@ func (p openAITextHTTPBackend) Eligibility(ctx context.Context, key *apikey.APIK
 // general provider affinity according to kind. Unknown values use the general
 // affinity helper, so callers select OpenAIExplicitSession when
 // derived-content fallback must be excluded.
-func (p openAITextHTTPBackend) SessionHash(c *gin.Context, kind OpenAISessionInput, body []byte) string {
+func (p textHTTPBackend) SessionHash(c *gin.Context, kind OpenAISessionInput, body []byte) string {
 	switch kind {
 	case OpenAIExplicitSession:
 		return GenerateExplicitOpenAISessionHash(c, body)
@@ -346,7 +346,7 @@ func (p openAITextHTTPBackend) SessionHash(c *gin.Context, kind OpenAISessionInp
 // client-protocol error format. Responses is the default format; Messages and
 // Chat select their respective forms, and true tells the HTTP entry to
 // terminate processing.
-func (p openAITextHTTPBackend) RejectCyber(c *gin.Context, key *apikey.APIKey, body []byte, model string, proto protocol.ProtocolID) bool {
+func (p textHTTPBackend) RejectCyber(c *gin.Context, key *apikey.APIKey, body []byte, model string, proto protocol.ProtocolID) bool {
 	format := CyberBlockResponses
 	if proto == protocol.ProtocolAnthropicMessages {
 		format = CyberBlockAnthropic
@@ -361,7 +361,7 @@ func (p openAITextHTTPBackend) RejectCyber(c *gin.Context, key *apikey.APIKey, b
 // when its callback is configured. A nil callback returns nil, while conflicts
 // and service errors propagate for the entry's protocol-specific rejection
 // handling.
-func (p openAITextHTTPBackend) Isolate(ctx context.Context, key *apikey.APIKey, user int64, source, hash string) error {
+func (p textHTTPBackend) Isolate(ctx context.Context, key *apikey.APIKey, user int64, source, hash string) error {
 	if p.bindings.IsolateSession == nil {
 		return nil
 	}
@@ -370,14 +370,14 @@ func (p openAITextHTTPBackend) Isolate(ctx context.Context, key *apikey.APIKey, 
 
 // GuardianContext derives canonical-input parent affinity for the Responses
 // selection context.
-func (p openAITextHTTPBackend) GuardianContext(ctx context.Context, c *gin.Context, body []byte, model string) context.Context {
+func (p textHTTPBackend) GuardianContext(ctx context.Context, c *gin.Context, body []byte, model string) context.Context {
 	return WithOpenAIGuardianParentAffinity(ctx, c, body, model)
 }
 
 // AllowsMessages admits nil keys/groups or a group allowing the Messages
 // protocol. The copied group supplies the current protocol collection, and the
 // entry handles false before dependency checks or body reading.
-func (p openAITextHTTPBackend) AllowsMessages(key *apikey.APIKey) bool {
+func (p textHTTPBackend) AllowsMessages(key *apikey.APIKey) bool {
 	projected := apikey.CopyAPIKey(key)
 	return projected == nil || projected.Group == nil || projected.Group.AllowsClientProtocol(protocol.ProtocolAnthropicMessages)
 }
@@ -385,7 +385,7 @@ func (p openAITextHTTPBackend) AllowsMessages(key *apikey.APIKey) bool {
 // MessageProviderModel registers the normalized group-mapped Messages model in
 // request trace state. Its key argument is unused, and the model helper trims
 // rather than applying provider mapping at this stage.
-func (p openAITextHTTPBackend) MessageProviderModel(ctx context.Context, key *apikey.APIKey, model string) string {
+func (p textHTTPBackend) MessageProviderModel(ctx context.Context, key *apikey.APIKey, model string) string {
 	return ResolveOpenAIMessagesProviderLayerModelForRequest(ctx, model)
 }
 
@@ -393,19 +393,19 @@ func (p openAITextHTTPBackend) MessageProviderModel(ctx context.Context, key *ap
 // Code headers and body metadata. The shared session helper determines their
 // precedence; returned values remain separate selection identity and upstream
 // prompt-cache seed.
-func (p openAITextHTTPBackend) MetadataSession(c *gin.Context, hash, key, model string, body []byte) (string, string) {
+func (p textHTTPBackend) MetadataSession(c *gin.Context, hash, key, model string, body []byte) (string, string) {
 	return gatewaysession.MessagesMetadataSession(ClaudeCodeSessionIDFromHeader(c), hash, key, model, body)
 }
 
 // ErrorMetadata reads current request ID and model for dedicated terminal
 // failure events.
-func (p openAITextHTTPBackend) ErrorMetadata(c *gin.Context) (string, string) {
+func (p textHTTPBackend) ErrorMetadata(c *gin.Context) (string, string) {
 	return ErrorRequestID(c), ErrorRequestModel(c)
 }
 
 // MarkStream records an ordinary started-stream error with its intended HTTP
 // status.
-func (p openAITextHTTPBackend) MarkStream(c *gin.Context, kind, message string, status int) {
+func (p textHTTPBackend) MarkStream(c *gin.Context, kind, message string, status int) {
 	MarkOpsStreamError(c, kind, message, status)
 }
 
@@ -413,7 +413,7 @@ func (p openAITextHTTPBackend) MarkStream(c *gin.Context, kind, message string, 
 // error has been supplied. The shared output checks current commitment and
 // adjusted bytes, and the returned boolean indicates invocation rather than
 // confirmed network delivery.
-func (p openAITextHTTPBackend) EnsureFallback(c *gin.Context, started bool) bool {
+func (p textHTTPBackend) EnsureFallback(c *gin.Context, started bool) bool {
 	return DefaultOpenAIErrorOutput().EnsureFallback(c, started)
 }
 
@@ -421,6 +421,8 @@ func (p openAITextHTTPBackend) EnsureFallback(c *gin.Context, started bool) bool
 // moderation identifiers.
 func openAITextModerationProtocol(proto protocol.ProtocolID) string {
 	switch proto {
+	case protocol.ProtocolGeminiGenerateContent:
+		return moderation.ContentModerationProtocolGemini
 	case protocol.ProtocolAnthropicMessages:
 		return moderation.ContentModerationProtocolAnthropicMessages
 	case protocol.ProtocolOpenAIChatCompletions:
@@ -432,7 +434,7 @@ func openAITextModerationProtocol(proto protocol.ProtocolID) string {
 
 // MarkStreamFailure records an SLA-counted stream failure with its
 // classification and intended status.
-func (p openAITextHTTPBackend) MarkStreamFailure(c *gin.Context, kind, code, message string, status int) {
+func (p textHTTPBackend) MarkStreamFailure(c *gin.Context, kind, code, message string, status int) {
 	MarkOpsStreamFailure(c, kind, code, message, status)
 }
 
@@ -440,6 +442,6 @@ func (p openAITextHTTPBackend) MarkStreamFailure(c *gin.Context, kind, code, mes
 // provider selection. The configured client-version callback feeds the shared
 // validator, including mixed-scheduling Claude Code rules; an error reaches
 // the HTTP entry before group resolution and moderation.
-func (p openAITextHTTPBackend) PrepareMessages(c *gin.Context, body []byte) error {
+func (p textHTTPBackend) PrepareMessages(c *gin.Context, body []byte) error {
 	return PrepareMessageClientContext(c, body, p.bindings.ClientVersions)
 }

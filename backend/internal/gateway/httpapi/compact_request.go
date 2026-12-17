@@ -115,7 +115,7 @@ func IsOpenAIRemoteCompactionV2Request(body []byte) bool {
 // fields are removed. A later codec failure can therefore leave those markers
 // already installed, but writes a bad-request response and returns false so
 // the caller never forwards that incomplete preparation.
-func (h *OpenAITextHandler) normalizeOpenAIResponsesCompactRequest(c *gin.Context, reqLog *zap.Logger, body []byte) ([]byte, bool) {
+func (h *TextHandler) normalizeOpenAIResponsesCompactRequest(c *gin.Context, reqLog *zap.Logger, body []byte) ([]byte, bool) {
 	isCompactRequest := IsOpenAIResponsesCompactPath(c)
 	if !isCompactRequest && IsBareOpenAIResponsesPath(c) && protocolopenai.HasCompactionTriggerInInput(body) {
 		if normalized, changed, err := protocolopenai.NormalizeCompactionTriggerInputOrder(body); err != nil {
@@ -169,7 +169,7 @@ func (h *OpenAITextHandler) normalizeOpenAIResponsesCompactRequest(c *gin.Contex
 // changes the outcome to failed. This accounts for heartbeats committing HTTP
 // 200 before a terminal error is emitted. Success logs at info and failure
 // at warn, so consumers use compact_outcome together with the retained HTTP status.
-func (h *OpenAITextHandler) LogRemoteCompactOutcome(c *gin.Context, startedAt time.Time) {
+func (h *TextHandler) LogRemoteCompactOutcome(c *gin.Context, startedAt time.Time) {
 	if !IsOpenAIResponsesCompactPath(c) {
 		return
 	}

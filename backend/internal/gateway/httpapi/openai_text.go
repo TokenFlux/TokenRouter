@@ -24,7 +24,7 @@ import (
 // Text HTTP admission uses several request identities for different consumers:
 // provider affinity can include derived content, explicit isolation requires a
 // client session, and upstream prompt caching needs its own raw seed.
-// OpenAITextCall carries those prepared values separately when the entry
+// TextCall carries those prepared values separately when the entry
 // invokes execution.
 //
 // The handler retains admitted key, subscription and body references through
@@ -43,11 +43,11 @@ const (
 	OpenAIPromptCacheSession                           // raw upstream prompt-cache seed
 )
 
-// OpenAITextOptions carries text HTTP input limits and app assembly settings.
+// TextOptions carries text HTTP input limits and app assembly settings.
 // App binding applies MaxSwitches to the execution loop, while the handler
 // uses body size, Compact interval and force-client diagnostic values
 // directly.
-type OpenAITextOptions struct {
+type TextOptions struct {
 	// MaxBodyBytes bounds normalized lenient JSON bytes after reading and
 	// decoding. A nonpositive value uses the normalizer's 64 MiB default.
 	MaxBodyBytes int64
@@ -64,10 +64,10 @@ type OpenAITextOptions struct {
 // an HTTP consumer.
 type OpenAISessionInput uint8
 
-// OpenAITextCall carries admitted HTTP state into synchronous text execution.
+// TextCall carries admitted HTTP state into synchronous text execution.
 // Body, key and subscription values are borrowed until Execute returns; the
 // completion path takes any required durable snapshots within execution.
-type OpenAITextCall struct {
+type TextCall struct {
 	Route    routing.RoutePlan   // resolved group route plan
 	Protocol protocol.ProtocolID // inbound client protocol identity
 	Key      *apikey.APIKey      // effective admitted API key
@@ -120,11 +120,11 @@ type OpenAITextCall struct {
 	Log *zap.Logger
 }
 
-// OpenAITextBackend supplies synchronous text admission, resource and
+// TextBackend supplies synchronous text admission, resource and
 // observation steps. Entries retain the live Gin request while these methods
 // prepare execution state; implementations supply their protocol rejection
 // behavior when returning a handled failure.
-type OpenAITextBackend interface {
+type TextBackend interface {
 	// Access returns the selected key and its lookup flag. The default binding
 	// retains the source pointer assertion, so typed nil can accompany true;
 	// HTTP entries rely on authentication publishing a nonnil admitted key.
@@ -282,32 +282,33 @@ type OpenAITextBackend interface {
 	EnsureFallback(*gin.Context, bool) bool
 }
 
-// OpenAITextHandler runs HTTP admission before delegating to the app-bound
+// TextHandler runs HTTP admission before delegating to the app-bound
 // text executor.
-type OpenAITextHandler struct {
+type TextHandler struct {
+	Gemini   GeminiServices
 	executor execution.Executor // app-bound synchronous text executor
 	// RequestLifetime tracks this admitted HTTP request until handler return.
 	// BeginRequest supplies cleanup that each protocol entry defers around execution.
 	RequestLifetime
 
-	options OpenAITextOptions // captured text-entry startup settings
-	backend OpenAITextBackend // synchronous HTTP admission bindings
-	prompt  MessagesPrompt    // shared user-prompt rewrite policy
+	options TextOptions    // captured text-entry startup settings
+	backend TextBackend    // synchronous HTTP admission bindings
+	prompt  MessagesPrompt // shared user-prompt rewrite policy
 }
 
-// NewOpenAITextHandler captures options and supplied admission, prompt and
+// NewTextHandler captures options and supplied admission, prompt and
 // execution bindings. Construction performs no validation or resource
 // acquisition; callers install usable dependencies and any RequestLifetime
 // binding before serving the three text entries.
-func NewOpenAITextHandler(options OpenAITextOptions, backend OpenAITextBackend, prompt MessagesPrompt, executor execution.Executor) *OpenAITextHandler {
-	return &OpenAITextHandler{executor: executor, options: options, backend: backend, prompt: prompt}
+func NewTextHandler(options TextOptions, backend TextBackend, prompt MessagesPrompt, executor execution.Executor) *TextHandler {
+	return &TextHandler{executor: executor, options: options, backend: backend, prompt: prompt}
 }
 
 // executeText translates admitted call data and current context hints into one
 // execution request. It borrows key, subscription and byte slices while
 // Execute runs with synchronous MessagesOutput; both returned execution result
 // and error are discarded by this HTTP adapter.
-func (h *OpenAITextHandler) executeText(c *gin.Context, call OpenAITextCall, kind protocol.ProtocolID) {
+func (h *TextHandler) executeText(c *gin.Context, call TextCall) {
 	request := execution.Request{
 		Hints:       requeststate.ExecutionHintsFromContext(c.Request.Context()),
 		Routing:     requeststate.RoutingStateFromContext(c.Request.Context()),
@@ -324,7 +325,7 @@ func (h *OpenAITextHandler) executeText(c *gin.Context, call OpenAITextCall, kin
 		SessionHash: call.SessionHash,
 		AttemptBody: call.ForwardBody,
 
-		Text: execution.TextState{Protocol: kind, Platform: call.Platform, SelectionContext: call.SelectionContext, Mapping: call.Mapping, SessionHashBody: call.SessionHashBody, ForwardModel: call.ForwardModel, PreviousResponseID: call.PreviousResponseID, ProviderLayerModel: call.ProviderLayerModel, PromptCacheKey: call.PromptCacheKey, NativeCompactionV2: call.NativeCompactionV2, LegacyCompact: call.LegacyCompact, RequireCompact: call.RequireCompact, RequiredCapability: call.RequiredCapability, RoutingStart: call.RoutingStart},
+		Text: execution.TextState{Protocol: call.Protocol, Platform: call.Platform, SelectionContext: call.SelectionContext, Mapping: call.Mapping, SessionHashBody: call.SessionHashBody, ForwardModel: call.ForwardModel, PreviousResponseID: call.PreviousResponseID, ProviderLayerModel: call.ProviderLayerModel, PromptCacheKey: call.PromptCacheKey, NativeCompactionV2: call.NativeCompactionV2, LegacyCompact: call.LegacyCompact, RequireCompact: call.RequireCompact, RequiredCapability: call.RequiredCapability, RoutingStart: call.RoutingStart},
 	}
 	output := &MessagesOutput{ResponseSink: NewResponseSink(c), HTTP: c, Log: call.Log, StreamStarted: call.StreamStarted}
 	// Execution owns client output through this sink. The adapter discards its
