@@ -6,10 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
  * CreativeStudio.adaptiveAndDiagnostics.spec.ts verifies vendor-adaptive parameter
- * controls, token pricing display, persistent composer failure banners, and
- * structured history failure diagnostics. Scenarios exercise model switching
- * across custom_dimensions, pixel_presets, and resolution_and_aspect modes
- * alongside parameter restoration from failed history cards.
+ * controls, token pricing display, persistent composer failure banners,
+ * output recovery, and structured history diagnostics. Scenarios exercise
+ * model switching across custom_dimensions, pixel_presets, and
+ * resolution_and_aspect modes alongside parameter restoration from failed cards.
  */
 
 /**
@@ -79,7 +79,7 @@ vi.mock('@/utils/creativeLocalStore', async (importOriginal) => {
 
 import * as creativeApi from '@/api/creative'
 import type { CreativeModelOption, CreativeRun } from '@/api/creative'
-import type { LocalRunParams } from '@/utils/creativeLocalStore'
+import { outputAssetKey, type LocalRunParams } from '@/utils/creativeLocalStore'
 import { creativeOptionKey, useCreativeStudio } from '@/composables/useCreativeStudio'
 import CreativeComposer from '@/components/creative/CreativeComposer.vue'
 import CreativeRunHistory from '@/components/creative/CreativeRunHistory.vue'
@@ -754,6 +754,95 @@ describe('Creative Studio adaptive parameters, token pricing, and diagnostics', 
       expect(applyRunParams).toHaveBeenCalledWith(failedRun.id)
     } finally {
       wrapper.unmount()
+    }
+  })
+
+  /**
+   * Hold a download and its acknowledgement separately. A failed sibling must
+   * stay missing while the retrying output advances from loading to preview.
+   */
+  it('shows download feedback per output until the local image is available', async () => {
+    const run: CreativeRun = {
+      id: 'crun_downloading',
+      status: 'succeeded',
+      operation: 'generate',
+      model: 'gpt-image-2.5',
+      group_id: '88',
+      requested_output_count: 2,
+      outputs: [
+        { output_index: 0, status: 'succeeded' },
+        { output_index: 1, status: 'succeeded' },
+      ],
+    }
+    const download = Promise.withResolvers<Blob>()
+    const ack = Promise.withResolvers<void>()
+    mockedApi.getCreativeRuns.mockResolvedValueOnce({ items: [run], total: 1 })
+    mockedApi.getCreativeActiveRuns.mockResolvedValueOnce({ items: [], has_more: false })
+    mockedApi.getCreativeRunOutputContent
+      .mockRejectedValueOnce({ status: 404 })
+      .mockImplementationOnce(() => download.promise)
+    mockedApi.ackCreativeRunOutput.mockImplementationOnce(() => ack.promise)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static createObjectURL = () => 'blob:preview'
+        static revokeObjectURL = vi.fn()
+      },
+    )
+
+    let studio!: ReturnType<typeof useCreativeStudio>
+    const wrapper = mount(
+      defineComponent({
+        setup() {
+          studio = useCreativeStudio()
+          return () => h(CreativeRunHistory, { studio, open: true })
+        },
+      }),
+      { global: { stubs: { Icon: true } } },
+    )
+    try {
+      studio.missingOutputKeys.value.add(outputAssetKey(run.id, 1))
+      const refresh = studio.refreshHistory()
+      await flushPromises()
+      await wrapper.get('.run-status').trigger('click')
+      const [missing, pending] = wrapper.findAll('.history-output')
+      expect(missing.text()).toBe('creative.result.missing')
+      expect(pending.get('[role="status"]').text()).toBe('creative.result.downloading')
+      expect(pending.find('.animate-spin').exists()).toBe(true)
+      expect(pending.find('button').exists()).toBe(false)
+
+      const onProgress = mockedApi.getCreativeRunOutputContent.mock.calls[1][3]!
+      onProgress({ loaded: 1 })
+      await nextTick()
+      expect(pending.find('[role="progressbar"]').exists()).toBe(false)
+      onProgress({ loaded: 2, total: 5 })
+      await nextTick()
+      const progress = pending.get('[role="progressbar"]')
+      const arc = progress.get('svg.animate-spin circle[stroke-dasharray]')
+      expect(progress.attributes('aria-valuenow')).toBe('40')
+      expect(arc.attributes('stroke-dashoffset')).toBe('60')
+      expect(progress.get('span').text()).toBe('40%')
+      expect(progress.get('span').element.closest('.animate-spin')).toBeNull()
+      expect(missing.text()).toBe('creative.result.missing')
+      onProgress({ loaded: 4, total: 5 })
+      await nextTick()
+      expect(progress.attributes('aria-valuenow')).toBe('80')
+      expect(arc.attributes('stroke-dashoffset')).toBe('20')
+      expect(progress.get('span').text()).toBe('80%')
+
+      download.resolve(new Blob(['image'], { type: 'image/png' }))
+      await flushPromises()
+      expect(mockedApi.ackCreativeRunOutput).toHaveBeenCalledTimes(1)
+      expect(pending.find('[role="status"]').exists()).toBe(false)
+      expect(pending.find('[role="progressbar"]').exists()).toBe(false)
+      expect(pending.get('img').attributes('src')).toBe('blob:preview')
+      expect(pending.find('button[aria-label="creative.history.download"]').exists()).toBe(true)
+      ack.resolve()
+      await refresh
+    } finally {
+      wrapper.unmount()
+      vi.unstubAllGlobals()
     }
   })
 

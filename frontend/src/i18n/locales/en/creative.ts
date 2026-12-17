@@ -182,6 +182,7 @@ export default {
       actualCost: 'Actual cost: {cost}',
       estimatedUsage: 'Billed using estimated usage',
       tokenUsage: 'In {input} · Out {output} tokens',
+      downloading: 'Downloading image',
       missing: 'Missing',
     },
     history: {

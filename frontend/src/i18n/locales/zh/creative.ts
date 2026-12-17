@@ -177,6 +177,7 @@ export default {
       actualCost: '实际费用：{cost}',
       estimatedUsage: '按估算用量结算',
       tokenUsage: '输入 {input} · 输出 {output} tokens',
+      downloading: '下载图片中',
       missing: '素材缺失',
     },
     history: {

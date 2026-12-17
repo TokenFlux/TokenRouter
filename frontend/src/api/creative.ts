@@ -1,3 +1,4 @@
+import type { AxiosProgressEvent } from 'axios'
 import { apiClient } from './client'
 
 /**
@@ -446,18 +447,23 @@ export async function getCreativeRun(id: string, workspaceId: string): Promise<C
 }
 
 /**
- * getCreativeRunOutputContent retrieves creative run output content and returns
- * the server response data. The request uses the 300000 timeout budget; the
- * returned data is a Blob for download consumers.
+ * getCreativeRunOutputContent downloads a transient image and optionally reports
+ * received bytes. The response length may be unavailable to the browser.
  */
 export async function getCreativeRunOutputContent(
   runId: string,
   index: number,
   workspaceId: string,
+  onDownloadProgress?: (event: Pick<AxiosProgressEvent, 'loaded' | 'total'>) => void,
 ): Promise<Blob> {
   const { data } = await apiClient.get<Blob>(
     `/creative/runs/${encodeURIComponent(runId)}/outputs/${encodeURIComponent(String(index))}/content`,
-    { responseType: 'blob', timeout: 300000, headers: { 'X-Creative-Workspace-ID': workspaceId } },
+    {
+      responseType: 'blob',
+      timeout: 300000,
+      headers: { 'X-Creative-Workspace-ID': workspaceId },
+      onDownloadProgress,
+    },
   )
   return data
 }

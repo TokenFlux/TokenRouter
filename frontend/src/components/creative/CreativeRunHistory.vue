@@ -268,6 +268,65 @@
                           @dragstart.stop="onOutputDragStart($event, run.id, output.output_index)"
                         />
                         <div
+                          v-else-if="isOutputDownloading(run, output)"
+                          class="flex h-24 w-full flex-col items-center justify-center gap-2 text-xs text-ink-secondary"
+                        >
+                          <div
+                            v-if="
+                              outputDownload?.key === outputAssetKey(run.id, output.output_index) &&
+                              outputDownload.percent !== null
+                            "
+                            class="flex flex-col items-center gap-2"
+                            role="progressbar"
+                            :aria-label="t('creative.result.downloading')"
+                            :aria-valuenow="outputDownload.percent"
+                            aria-valuemin="0"
+                            aria-valuemax="100"
+                          >
+                            <div class="relative grid h-12 w-12 place-items-center">
+                              <svg
+                                class="absolute inset-0 h-full w-full animate-spin text-primary-600 dark:text-primary-500"
+                                viewBox="0 0 48 48"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="3"
+                                aria-hidden="true"
+                              >
+                                <circle cx="24" cy="24" r="22" class="opacity-15" />
+                                <circle
+                                  cx="24"
+                                  cy="24"
+                                  r="22"
+                                  pathLength="100"
+                                  stroke-linecap="round"
+                                  stroke-dasharray="100"
+                                  :stroke-dashoffset="100 - outputDownload.percent"
+                                  transform="rotate(-90 24 24)"
+                                  class="transition-[stroke-dashoffset] duration-fast"
+                                />
+                              </svg>
+                              <span class="font-semibold tabular-nums text-ink">
+                                {{ outputDownload.percent }}%
+                              </span>
+                            </div>
+                            {{ t('creative.result.downloading') }}
+                          </div>
+                          <div
+                            v-else
+                            role="status"
+                            aria-busy="true"
+                            class="flex flex-col items-center gap-2"
+                          >
+                            <Icon
+                              name="loader"
+                              size="md"
+                              class="animate-spin text-primary-500"
+                              :animate-on-hover="false"
+                            />
+                            {{ t('creative.result.downloading') }}
+                          </div>
+                        </div>
+                        <div
                           v-else
                           class="flex h-24 w-full flex-col items-center justify-center gap-1 text-gray-400 dark:text-dark-500"
                         >
@@ -384,7 +443,11 @@ import { useI18n } from 'vue-i18n'
 import { onKeyStroke, useMediaQuery } from '@vueuse/core'
 import { saveAs } from 'file-saver'
 import Icon from '@/components/icons/Icon.vue'
-import { CREATIVE_RUN_TERMINAL_STATUSES, type CreativeRun } from '@/api/creative'
+import {
+  CREATIVE_RUN_TERMINAL_STATUSES,
+  type CreativeRun,
+  type CreativeRunOutput,
+} from '@/api/creative'
 import { formatDateTime, formatRelativeTime, formatTokens } from '@/utils/format'
 import {
   KNOWN_CREATIVE_DIAGNOSTIC_CODES,
@@ -439,6 +502,7 @@ const props = withDefaults(defineProps<Props>(), {
   activeRunCount: 0,
 })
 const studio = props.studio
+const { outputDownload } = studio
 const { t } = useI18n()
 /**
  * Balance formatting and clipboard helpers apply account display preferences
@@ -545,11 +609,24 @@ function toggleRun(runId: string): void {
 
 /**
  * assetFor resolves an output identity against the studio's local asset index.
- * Missing records return null so the history row can render unavailable output
- * feedback instead of an image.
+ * Locally available images take precedence over pending recovery feedback.
  */
 function assetFor(runId: string, outputIndex: number): LocalAsset | null {
   return studio.outputAssetMap.value.get(outputAssetKey(runId, outputIndex)) ?? null
+}
+
+/**
+ * isOutputDownloading covers the wait in the shared recovery queue as well as
+ * the transfer and local save. Acknowledged or failed outputs stay unavailable.
+ */
+function isOutputDownloading(run: CreativeRun, output: CreativeRunOutput): boolean {
+  return (
+    studio.loadingHistory.value &&
+    run.status === 'succeeded' &&
+    output.status === 'succeeded' &&
+    !output.acked_at &&
+    !studio.missingOutputKeys.value.has(outputAssetKey(run.id, output.output_index))
+  )
 }
 
 /**

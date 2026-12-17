@@ -990,12 +990,14 @@ describe('useCreativeStudio', () => {
         'run-1',
         0,
         currentWorkspaceId(),
+        expect.any(Function),
       )
       expect(mockedApi.getCreativeRunOutputContent).toHaveBeenNthCalledWith(
         2,
         'run-1',
         1,
         currentWorkspaceId(),
+        expect.any(Function),
       )
 
       expect(mockedStore.saveAsset).toHaveBeenCalledTimes(2)
@@ -1064,6 +1066,43 @@ describe('useCreativeStudio', () => {
       expect(mockedStore.saveAsset).toHaveBeenCalledTimes(1)
       expect(mockedStore.saveAsset.mock.calls[0][0].outputIndex).toBe(1)
       expect(mockedApi.ackCreativeRunOutput).toHaveBeenCalledWith('run-1', 1, currentWorkspaceId())
+    })
+
+    /**
+     * A response without a length uses the recorded image size. After a short
+     * read, only the retry's progress may update the active output.
+     */
+    it('uses the output size for progress and isolates retries from late events', async () => {
+      const { studio, wrapper } = await setupStudio()
+      const run = makeRun({
+        id: 'run-progress',
+        status: 'succeeded',
+        outputs: [{ output_index: 0, status: 'succeeded', byte_size: 4 }],
+      })
+      const first = Promise.withResolvers<Blob>()
+      const retry = Promise.withResolvers<Blob>()
+      mockedApi.getCreativeRuns.mockResolvedValueOnce({ items: [run], total: 1 })
+      mockedApi.getCreativeRunOutputContent
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(retry.promise)
+
+      const refresh = studio.refreshHistory()
+      await flushPromises()
+      const initialProgress = mockedApi.getCreativeRunOutputContent.mock.calls[0][3]!
+      initialProgress({ loaded: 2 })
+      expect(studio.outputDownload.value).toEqual({ key: 'output:run-progress:0', percent: 50 })
+      first.resolve(new Blob(['ab']))
+      await flushPromises()
+      expect(studio.outputDownload.value).toBeNull()
+      await vi.advanceTimersByTimeAsync(250)
+      expect(studio.outputDownload.value?.percent).toBeNull()
+      mockedApi.getCreativeRunOutputContent.mock.calls[1][3]!({ loaded: 1 })
+      initialProgress({ loaded: 4 })
+      expect(studio.outputDownload.value?.percent).toBe(25)
+      retry.resolve(new Blob(['abcd']))
+      await refresh
+      expect(studio.outputDownload.value).toBeNull()
+      wrapper.unmount()
     })
 
     /** A short HTTP 200 body must not replace or acknowledge a complete remote image. */
@@ -1660,6 +1699,7 @@ describe('useCreativeStudio', () => {
         'run-7',
         1,
         currentWorkspaceId(),
+        expect.any(Function),
       )
       expect(mockedApi.ackCreativeRunOutput).toHaveBeenCalledWith('run-7', 1, currentWorkspaceId())
     })
@@ -1686,6 +1726,7 @@ describe('useCreativeStudio', () => {
         'run-history-recover',
         0,
         currentWorkspaceId(),
+        expect.any(Function),
       )
       expect(mockedStore.saveAsset).toHaveBeenCalledWith(
         expect.objectContaining({
