@@ -222,7 +222,7 @@ func (s *Compatible) withCandidatePolicy(ctx context.Context, groupID *int64, se
 // candidateEligibilityReason returns the first compatible candidate rejection,
 // or an empty string when its checks pass. Protocol and model eligibility run
 // first, followed by preferred-provider membership, admitted group membership,
-// OAuth requirements, and final-route output capabilities.
+// and final-route output capabilities. CompatibleEligibilityReason already checks account requirements.
 //
 // The captured sticky provider controls Anthropic window-cost and RPM reserve
 // eligibility. Generic quota and scheduling thresholds apply before Gemini's
@@ -241,10 +241,6 @@ func (s *Compatible) candidateEligibilityReason(ctx context.Context, value *gate
 	state, _ := ctx.Value(candidatePolicyKey{}).(candidatePolicy)
 	if state.groupID != nil && !openAIStickyProviderMatchesGroup(value, state.groupID) {
 		return "group_mismatch"
-	}
-	group, _ := requeststate.GroupFromContext(ctx)
-	if group != nil && group.RequireOAuthOnly && !value.View().IsOAuth() {
-		return "oauth_required"
 	}
 	if reason := candidateOutputEligibility(ctx, value, model); reason != "" {
 		return reason

@@ -405,8 +405,9 @@ func (t Target) Key() TargetKey {
 }
 
 // ForAttributes omits the raw address after Key has captured service identity.
-// Attribute caches can share results across equivalent service routes; caches
-// returning the route itself use the full key to retain its address.
+// Attribute caches can share results across equivalent service routes.
+// A caller returning the complete target must rebind the current route or
+// use the full key so addresses and pricing headers cannot cross providers.
 func (key TargetKey) ForAttributes() TargetKey {
 	key.target.BaseURL = ""
 	// Pricing header overrides do not change model attributes. Reuse an attribute

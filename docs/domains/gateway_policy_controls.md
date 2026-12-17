@@ -93,7 +93,7 @@
 
 ## 认证与隐私
 
-- OAuth 与隐私门禁：`require_oauth_only` 排除 API Key 等非 OAuth 提供商；`require_privacy_set` 要求上游隐私状态已确认。OpenAI 与 Antigravity 隐私检查和设置可在创建、刷新或维护流程触发，热路径读取已验证状态，刷新成败以刷新结果为准。
+- 目录、请求调度和调度诊断共用 `ProviderRequirements`。开启 `require_oauth_only` 仅允许 OAuth 与 Setup Token，排除 API Key、服务账号和 Bedrock 等其他凭据；`require_privacy_set` 要求上游隐私状态已确认。OpenAI 与 Antigravity 隐私检查和设置可在创建、刷新或维护流程触发，热路径读取已验证状态，刷新成败以刷新结果为准。
 - 客户端判定与传输选择：OpenAI 客户端访问判定在 HTTP、Live 和自动探针共用同一套规则（按需读取 Header，TLS 路由只传匹配结果）；WS 传输选择共用唯一 egress 决策，并在调用时读取配置和动态客户端放行设置。
 - 提供商模型白名单：缺失或为空时允许任意模型 ID（含统一目录未收录型号）；非空时在提供商映射后校验最终模型，支持末尾通配符和 `*`。OAuth、站点及端点资格分别检查，OAuth 和 API Key 透传模式同样执行这些规则。
 - 会话隔离与防伪造：不同提供商、团队和用户上下文彼此隔离不复用。OAuth passthrough、Claude Code 客户端形态限制和客户端白名单须与提供商类型及请求指纹联合校验，客户端仅伪造 User-Agent 无法通过官方客户端判定。
@@ -110,6 +110,7 @@ Claude Code 官方客户端形态准入在分组与提供商两层共用五类�
 
 分组与提供商协同规则：
 
+- 目录按分组和提供商允许的形态取交集。任一侧限制 Claude Code 时，只有至少一种形态能同时通过两侧的 Messages 入口可见；该路线不贡献 Responses 等其他入口的属性。实际请求仍校验具体形态。
 - 分组门禁：`groups.claude_code_only` 开启时，仅允许匹配 `groups.claude_code_allowed_clients` 的原生 Anthropic Messages 请求进入（保存时至少勾选一类；历史 `null` 按五类全放行兼容，显式空数组拒绝全部请求）。
 - 分组不匹配回退：形态不匹配且配置了 `fallback_group_id_on_invalid_request` 时，沿回退链寻找首个放行当前形态或未开启限制的分组。
 - 提供商门禁：全部 `anthropic` 平台提供商，以及 `credentials.upstream_protocols` 含 `anthropic_messages` 的其他平台 `apikey` 提供商支持在 `extra` 配置 `claude_code_only` 与 `claude_code_allowed_clients`。

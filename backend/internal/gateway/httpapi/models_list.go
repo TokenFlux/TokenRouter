@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/clientmeta"
+	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
@@ -34,14 +36,36 @@ const (
 // catalogMode selects the response format independently of Key authorization.
 type catalogMode uint8
 
+// modelQuery selects optional protocol and single-resource filters. Single
+// resource reads use the same projection over a bounded set of candidates.
+type modelQuery struct {
+	platform string              // forced platform, empty for a mixed catalogue
+	protocol protocol.ProtocolID // optional required entry
+	resource string              // complete requested resource name, including any prefix
+	mode     catalogMode         // optional Codex extension
+}
+
+// modelBinding is one group authorized for this list, with its public prefix.
+type modelBinding struct {
+	group  *routing.Group
+	prefix string // empty or the configured prefix followed by a slash
+}
+
+// listedModel keeps the public identity separate from its original, unmodified
+// target. A redirect never reads the result of another redirect.
+type listedModel struct {
+	id         string                    // public client model
+	target     *routing.RequestableModel // single-hop target in the same group
+	attributes modelcatalog.Attributes   // presentation attributes of that target
+}
+
 // modelList keeps standard visibility independent of Codex group preferences.
 type modelList struct {
-	mode        catalogMode     // negotiated representation
-	ids         []string        // ordered standard identities
-	seen        map[string]bool // deduplicate prefixed identities
-	codex       []codexModel    // eligible coding models
-	enabled     bool            // at least one authorized group participates
-	promptBytes int             // lower bound used to avoid encoding oversized automatic catalogs
+	mode        catalogMode   // negotiated representation
+	items       []listedModel // ordered public identities
+	codex       []codexModel  // eligible coding models
+	enabled     bool          // at least one authorized group participates
+	promptBytes int           // lower bound used to avoid encoding oversized automatic catalogs
 }
 
 // codexCatalogMode uses authenticated request headers only as a format hint.
@@ -57,118 +81,186 @@ func codexCatalogMode(c *gin.Context) catalogMode {
 	return standardCatalog
 }
 
-// resolveModelList shares one attributes snapshot across all eligible bindings.
-// Explicit discovery skips disabled groups before reading their providers.
-func (h *ModelsHandler) resolveModelList(c *gin.Context, key *apikey.APIKey, platform string, mode catalogMode) (*modelList, error) {
-	list := &modelList{mode: mode, seen: make(map[string]bool), codex: make([]codexModel, 0)}
+// bindings authorizes groups before prefetch or provider reads. Single
+// resource lookup must never enumerate unrelated composite groups.
+func (h *ModelsHandler) bindings(c *gin.Context, key *apikey.APIKey, q modelQuery) []modelBinding {
+	if key == nil {
+		return []modelBinding{{}}
+	}
+	if !key.IsComposite {
+		return []modelBinding{{group: key.Group}}
+	}
+	subscription, ready := h.CompositePreferredSubscription(c, key)
+	if !ready {
+		return nil
+	}
+	var bindings []modelBinding
+	for _, binding := range key.CompositeGroups {
+		prefix := binding.Prefix + "/"
+		if q.resource != "" && !strings.HasPrefix(q.resource, prefix) {
+			continue
+		}
+		if CompositeGroupAvailableToUser(key, subscription, binding.Group) {
+			bindings = append(bindings, modelBinding{group: binding.Group, prefix: prefix})
+		}
+	}
+	return bindings
+}
+
+// resolveModelList resolves each participating group once. Catalog-specific
+// filtering never removes ordinary entries from a dual-format response.
+func (h *ModelsHandler) resolveModelList(c *gin.Context, key *apikey.APIKey, q modelQuery) (*modelList, error) {
+	list := &modelList{mode: q.mode, codex: []codexModel{}}
 	if !h.backend.Available() {
-		if mode != standardCatalog {
+		if q.mode != standardCatalog {
 			return nil, errors.New("model catalog is unavailable")
 		}
 		return list, nil
 	}
+	bindings := h.bindings(c, key, q)
+	bindings = slices.DeleteFunc(bindings, func(binding modelBinding) bool {
+		group := binding.group
+		if q.protocol != "" && !group.AllowsClientProtocol(q.protocol) {
+			return true
+		}
+		return q.mode == explicitCodexCatalog && (group == nil || !group.RoutingPolicy.FeaturesConfig.CodexModelCatalogEnabled())
+	})
 	ctx := c.Request.Context()
 	if h.attributes != nil && routing.ModelAttributesFromContext(ctx) == nil {
 		ctx = routing.WithModelAttributes(ctx, h.attributes)
-		c.Request = c.Request.WithContext(ctx)
 	}
-	if key == nil || !key.IsComposite {
-		var group *routing.Group
-		if key != nil {
-			group = key.Group
+	session := routing.ModelAttributesFromContext(ctx)
+	if key != nil && key.IsComposite && q.resource == "" {
+		ids := make([]int64, 0, len(bindings))
+		for _, binding := range bindings {
+			ids = append(ids, binding.group.ID)
 		}
-		return list, h.appendModelGroup(c, ctx, list, key, group, "", platform)
+		session.PrimeGroups(ctx, ids)
 	}
-	subscription, ready := h.CompositePreferredSubscription(c, key)
-	if !ready {
-		return list, nil
-	}
-	include := func(group *routing.Group) bool {
-		return mode != explicitCodexCatalog || group.RoutingPolicy.FeaturesConfig.CodexModelCatalogEnabled()
-	}
-	ctx = h.primeCompositeGroupAttributes(ctx, key, subscription, include)
-	for _, binding := range key.CompositeGroups {
-		if !CompositeGroupAvailableToUser(key, subscription, binding.Group) {
-			continue
-		}
-		if err := h.appendModelGroup(c, ctx, list, key, binding.Group, binding.Prefix+"/", platform); err != nil {
+	seen := make(map[string]bool)
+	for _, binding := range bindings {
+		group := binding.group
+		enabled := q.mode != standardCatalog && group != nil && group.RoutingPolicy.FeaturesConfig.CodexModelCatalogEnabled()
+		list.enabled = list.enabled || enabled
+		entries, err := h.groupModels(ctx, key, binding, q)
+		if err != nil {
 			return nil, err
+		}
+		for _, item := range entries {
+			if seen[item.id] {
+				continue
+			}
+			seen[item.id] = true
+			if q.mode != explicitCodexCatalog {
+				list.items = append(list.items, item)
+			}
+			if !enabled || list.oversized() || !group.AllowsClientProtocol(protocol.ProtocolOpenAIResponses) {
+				continue
+			}
+			entry, eligible, err := codexModelForRequest(ctx, group, item.id, *item.target)
+			if err != nil {
+				return nil, err
+			}
+			if eligible {
+				entry.Priority = len(list.codex)
+				list.promptBytes += len(entry.ModelMessages.Instructions)
+				list.codex = append(list.codex, entry)
+			}
 		}
 	}
 	return list, nil
 }
 
-// appendModelGroup applies custom selection before Key redirects. A concrete
-// source caught by a wildcard inherits exactly one target's metadata. Aliases
-// are never themselves eligible targets unless independently requestable.
-func (h *ModelsHandler) appendModelGroup(c *gin.Context, ctx context.Context, list *modelList, key *apikey.APIKey, group *routing.Group, prefix, platform string) error {
+// groupModels builds the immutable target index before applying any Key
+// redirects. Only concrete names from the group or exact aliases are public.
+func (h *ModelsHandler) groupModels(ctx context.Context, key *apikey.APIKey, binding modelBinding, q modelQuery) ([]listedModel, error) {
+	group := binding.group
 	var groupID *int64
 	if group != nil {
 		groupID = &group.ID
 	}
-	enabled := list.mode != standardCatalog && group != nil && group.RoutingPolicy.FeaturesConfig.CodexModelCatalogEnabled()
-	if !enabled && list.mode == explicitCodexCatalog {
-		return nil
+	var result routing.RequestableModelsResult
+	if q.resource == "" {
+		result = h.backend.Resolve(ctx, groupID, q.platform)
+	} else {
+		name := strings.TrimPrefix(q.resource, binding.prefix)
+		selected := []string{name}
+		if target, changed := key.ResolveModelMapping(name); changed {
+			selected = append(selected, target)
+		}
+		result = h.backend.ResolveSelected(ctx, groupID, q.platform, selected)
 	}
-	list.enabled = list.enabled || enabled
-	result := h.backend.Resolve(ctx, groupID, platform)
 	if result.Err != nil {
-		return result.Err
+		return nil, result.Err
 	}
 	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	if prefix == "" && list.mode != explicitCodexCatalog && platform != capability.PlatformAntigravity {
-		if err := h.captureModelAttributes(c, groupID, result.Models, prefix); err != nil && enabled {
-			return errors.New("model attribute configuration is unavailable")
-		}
+		return nil, ctx.Err()
 	}
 	ids := routing.RequestableModelIDs(result.Models)
-	if customListEnabled(group) {
-		ids = FilterModelsByCustomList(ids, nil, group.ModelsListConfig.Models)
+	if group.CustomModelsListEnabled() {
+		ids = routing.FilterModelsListCandidates(ids, group.ModelsListConfig.Models)
 	}
-	var targets map[string]*routing.RequestableModel
-	if enabled && group.AllowsClientProtocol(protocol.ProtocolOpenAIResponses) && group.AllowsClaudeCodeClient("") {
-		// Keep the allowed target set separate from public aliases. A redirect
-		// into a hidden model must not reintroduce it through another name.
-		targets = make(map[string]*routing.RequestableModel, len(ids))
-		for _, id := range ids {
-			targets[id] = nil
-		}
-		for i := range result.Models {
-			model := &result.Models[i]
-			if _, visible := targets[model.ID]; visible {
-				targets[model.ID] = model
-			}
+	targets := make(map[string]*routing.RequestableModel, len(ids))
+	for _, id := range ids {
+		targets[id] = nil
+	}
+	for i := range result.Models {
+		target := &result.Models[i]
+		if _, visible := targets[target.ID]; visible {
+			targets[target.ID] = target
 		}
 	}
 	if key != nil {
 		ids = apikey.AppendAPIKeyModelAliases(ids, key.ModelMapping)
 	}
-	for _, id := range ids {
-		public := prefix + id
-		if list.seen[public] {
+	var items []listedModel
+	for _, name := range ids {
+		public := binding.prefix + name
+		if strings.ContainsAny(name, "*?") || q.resource != "" && public != q.resource {
 			continue
 		}
-		list.seen[public] = true
-		list.ids = append(list.ids, public)
-		if len(targets) == 0 || strings.ContainsAny(id, "*?") || list.oversized() {
+		id, _ := key.ResolveModelMapping(name)
+		target := targets[id]
+		if target == nil || q.protocol != "" && !slices.Contains(target.Protocols, q.protocol) {
 			continue
 		}
-		target, _ := key.ResolveModelMapping(id)
-		model := targets[target]
-		if model == nil {
-			continue
+		items = append(items, listedModel{id: public, target: target})
+	}
+	if binding.prefix == "" && q.mode != explicitCodexCatalog && q.platform != capability.PlatformAntigravity && q.protocol == "" {
+		if err := h.attachModelAttributes(ctx, groupID, items); err != nil && q.mode == automaticCodexCatalog {
+			return nil, err
 		}
-		entry, eligible, err := codexModelForRequest(ctx, group, public, *model)
-		if err != nil {
-			return err
+	}
+	return items, nil
+}
+
+// attachModelAttributes computes the standard presentation once per target.
+// Aliases read that immutable result, regardless of their display order.
+func (h *ModelsHandler) attachModelAttributes(ctx context.Context, groupID *int64, items []listedModel) error {
+	if h.attributes == nil || groupID == nil {
+		if source, ok := h.catalog.(interface {
+			ModelAttributes(string) modelcatalog.Attributes
+		}); ok {
+			for i, item := range items {
+				items[i].attributes = source.ModelAttributes(item.target.ID)
+			}
 		}
-		if eligible {
-			entry.Priority = len(list.codex)
-			list.promptBytes += len(entry.ModelMessages.Instructions)
-			list.codex = append(list.codex, entry)
+		return nil
+	}
+	models := make([]routing.RequestableModel, 0, len(items))
+	seen := make(map[string]bool)
+	for _, item := range items {
+		if !seen[item.target.ID] {
+			models = append(models, *item.target)
+			seen[item.target.ID] = true
 		}
+	}
+	attributes, err := routing.ModelAttributesFromContext(ctx).DisplayModels(ctx, *groupID, models)
+	if err != nil {
+		return errors.New("model attribute configuration is unavailable")
+	}
+	for i, item := range items {
+		items[i].attributes = attributes[item.target.ID].Attributes
 	}
 	return nil
 }

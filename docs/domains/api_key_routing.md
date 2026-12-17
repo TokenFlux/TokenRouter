@@ -58,6 +58,7 @@
 
 - **精确别名追加**：若 `alias -> target` 的 `target` 当前可请求，列表同时保留 `target` 并追加 `alias`（`target` 不可请求时隐藏 `alias`；末尾 `*` 通配来源不展开枚举）。
 - **复合前缀聚合**：复合 Key 按 `composite_groups` 顺序聚合各绑定分组的可请求模型及有效精确别名，并统一加上对应 `<prefix>/`。
-- **Gemini 原生元数据继承**：`/v1beta/models` 先筛支持 Gemini 协议的模型（与分组自定义列表取交集），再追加继承目标能力元数据的精确别名；单模型查询同步定位请求名及精确别名目标后校验资格。
+- **单跳元数据继承**：标准、Codex 与 Gemini 列表都从当前组筛选后的原始目标索引读取能力。具体名称也要执行精确或最长通配匹配。配置 `a → b`、`b → c` 时，a 继承 b 的原始属性，b 继承 c 的原始属性，与遍历顺序无关。重定向目标不可见时隐藏来源。
+- **Gemini 资源**：列表和单模型查询均按重定向目标检查 Gemini 入口，再恢复公开名称。单查只解析请求名称和一跳目标，通配规则不生成目录中不存在的来源。
 
 相关文档：[路由与结算](routing_and_billing.md)、[网关策略控制](gateway_policy_controls.md)、[网关请求生命周期](../architecture/gateway_request_lifecycle.md)。

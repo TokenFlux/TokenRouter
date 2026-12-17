@@ -108,6 +108,22 @@ func (g *Group) IsActive() bool {
 	return g.Status == StatusActive
 }
 
+// ProviderRequirements returns static account restrictions for execution and discovery.
+func (g *Group) ProviderRequirements() capability.ProviderRequirements {
+	if g == nil {
+		return capability.ProviderRequirements{}
+	}
+	return capability.ProviderRequirements{RequireOAuthOnly: g.RequireOAuthOnly, RequirePrivacySet: g.RequirePrivacySet}
+}
+
+// ClientRestriction captures the group surfaces for a catalogue query.
+func (g *Group) ClientRestriction() capability.ClaudeCodeRestriction {
+	if g == nil {
+		return capability.ClaudeCodeRestriction{}
+	}
+	return capability.ClaudeCodeRestriction{Only: g.ClaudeCodeOnly, Clients: slices.Clone(g.ClaudeCodeAllowedClients)}
+}
+
 // AllowsClaudeCodeClient reports whether detected satisfies this group's
 // Claude Code client restriction. Nil or unrestricted groups return true, while
 // restricted groups delegate surface membership checks to accessview.GroupConfig.

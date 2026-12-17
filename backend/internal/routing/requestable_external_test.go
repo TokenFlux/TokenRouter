@@ -202,10 +202,10 @@ func TestRequestableCompactAttributesUseFinalModel(t *testing.T) {
 	resolver := routing.RequestableResolver{GroupPolicies: &countedCataloguePolicies{PricingConfigService: policies}}
 	result := resolver.ResolveSelectedWithProviders(ctx, &id, "", []string{"gpt-5.4"}, gatewayprovider.CatalogueProviders([]provider.Record{record}))
 	require.Len(t, result.Models, 1)
-	require.Len(t, result.Models[0].AttributeTargets, 1)
+	require.Len(t, result.Models[0].Routes, 1)
 	_, runtimeModel := (gatewayprovider.ModelPolicy{Record: &record}).ForwardMappedModels("gpt-5.4", true)
 	require.Equal(t, "gpt-5.6-sol", runtimeModel)
-	require.Equal(t, runtimeModel, result.Models[0].AttributeTargets[0].Model)
+	require.Equal(t, runtimeModel, result.Models[0].Routes[0].Target.Model)
 }
 
 // TestCatalogueUsesFinalRouteOutput combines an unknown provider route with a
@@ -243,7 +243,8 @@ func TestCatalogueUsesFinalRouteOutput(t *testing.T) {
 	require.NotContains(t, byID["image-named-text"].Protocols, protocol.ProtocolImagesGenerations)
 	require.Contains(t, byID["mixed"].Protocols, protocol.ProtocolOpenAIChatCompletions)
 	require.Contains(t, byID["mixed"].Protocols, protocol.ProtocolImagesGenerations)
-	for _, target := range byID["alias"].AttributeTargets {
+	for _, route := range byID["alias"].Routes {
+		target := route.Target
 		if target.ClientProtocol == string(protocol.ProtocolImagesGenerations) {
 			require.Equal(t, "canvas", target.Model)
 		}
@@ -324,9 +325,42 @@ func TestCatalogueConditionalImageRoutes(t *testing.T) {
 	require.Equal(t, []string{"gpt-image-2"}, routing.RequestableModelIDs(result.Models))
 	require.Equal(t, []protocol.ProtocolID{source}, result.Models[0].Protocols)
 	require.Empty(t, result.Models[0].NativeProtocols)
-	require.Equal(t, string(protocol.ProtocolImagesGenerations), result.Models[0].AttributeTargets[0].UpstreamProtocol)
+	require.Equal(t, string(protocol.ProtocolImagesGenerations), result.Models[0].Routes[0].Target.UpstreamProtocol)
 	group.ProtocolFallbacks = map[protocol.ProtocolID][]protocol.ProtocolID{source: {}}
 	result = resolver.ResolveWithProviders(t.Context(), &groupID, "", nil, providers)
 	require.NoError(t, result.Err)
 	require.Empty(t, result.Models)
+}
+
+// TestCatalogueAccountRestrictions checks the group and provider intersection
+// before a provider can contribute pricing, protocol or attribute evidence.
+func TestCatalogueAccountRestrictions(t *testing.T) {
+	group := &routing.Group{ID: 1, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses, protocol.ProtocolAnthropicMessages}}
+	resolver := routing.RequestableResolver{}
+	resolve := func(record provider.Record) []routing.RequestableModel {
+		result := resolver.ResolveWithGroupPolicy(t.Context(), &group.ID, routing.BuildGroupPolicyView(group), "", nil, gatewayprovider.CatalogueProviders([]provider.Record{record}))
+		require.NoError(t, result.Err)
+		return result.Models
+	}
+	record := provider.Record{Platform: "openai", Type: "apikey", Credentials: map[string]any{"model_whitelist": []string{"gpt-5.5"}}}
+	group.RequirePrivacySet = true
+	require.Empty(t, resolve(record))
+	record.Extra = map[string]any{"privacy_mode": provider.PrivacyModeTrainingOff}
+	require.NotEmpty(t, resolve(record))
+	group.RequirePrivacySet = false
+	group.RequireOAuthOnly = true
+	require.Empty(t, resolve(record))
+	record = provider.Record{Platform: "anthropic", Type: "setup-token", Credentials: map[string]any{"model_whitelist": []string{"claude-sonnet-4-6"}}, Extra: map[string]any{
+		provider.ClaudeCodeOnlyExtraKey: true, provider.ClaudeCodeAllowedClientsExtraKey: []string{"cli"},
+	}}
+	models := resolve(record)
+	require.NotEmpty(t, models)
+	for _, model := range models {
+		require.Equal(t, []protocol.ProtocolID{protocol.ProtocolAnthropicMessages}, model.Protocols)
+	}
+	group.ClaudeCodeOnly = true
+	group.ClaudeCodeAllowedClients = []protocol.ClaudeCodeClientType{protocol.ClaudeCodeClientDesktop}
+	require.Empty(t, resolve(record))
+	group.ClaudeCodeAllowedClients = []protocol.ClaudeCodeClientType{protocol.ClaudeCodeClientCLI}
+	require.NotEmpty(t, resolve(record))
 }

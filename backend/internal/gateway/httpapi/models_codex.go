@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/TokenFlux/TokenRouter/internal/modelcatalog"
-	"github.com/TokenFlux/TokenRouter/internal/pkg/locale"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -66,42 +65,41 @@ type codexRoute struct {
 func codexModelForRequest(ctx context.Context, group *routing.Group, public string, model routing.RequestableModel) (codexModel, bool, error) {
 	session := routing.ModelAttributesFromContext(ctx)
 	var routes []codexRoute
-	var values []modelcatalog.Attributes
-	var instructions string
-	for i, target := range model.AttributeTargets {
-		policy := model.RoutePolicies[i]
-		if target.ClientProtocol != string(protocol.ProtocolOpenAIResponses) || policy.ClaudeCodeOnly || (group.RequirePrivacySet && policy.PrivacyUnset) {
+	for _, route := range model.Routes {
+		if route.Target.ClientProtocol != string(protocol.ProtocolOpenAIResponses) {
 			continue
 		}
-		resolved, err := session.Resolve(ctx, group.ID, target)
+		resolved, err := session.ResolveDisplayRoute(ctx, group.ID, route.Target)
 		if err != nil {
 			return codexModel{}, false, err
 		}
+		routes = append(routes, codexRoute{resolution: resolved, scope: route.Efforts})
+	}
+	if !codexRoutesAllow(routes, "") {
+		return codexModel{}, false, nil
+	}
+	// Only selectable branches contribute to the window, modalities or template.
+	// In particular, an unavailable override must not constrain ordinary turns.
+	levels := codexEfforts(group.EffortPolicy(), model.ID, routes)
+	var values []modelcatalog.Attributes
+	var instructions string
+	for _, route := range routes {
+		if !route.reachable(levels) {
+			continue
+		}
+		resolved := route.resolution
 		attrs := resolved.Attributes
-		if attrs.Context == nil || *attrs.Context <= 0 || attrs.ToolCall == nil || !*attrs.ToolCall ||
-			!containsModality(attrs.InputModalities, "text") || !containsModality(attrs.OutputModalities, "text") {
-			return codexModel{}, false, nil
-		}
-		if attrs.DisplayNameLocalization != nil {
-			if name, _ := attrs.DisplayNameLocalization.Resolve(locale.FromContext(ctx)); name != "" {
-				attrs.DisplayName = &name
-			}
-		}
 		if !resolved.SupportsResponsesAudio() && containsModality(attrs.InputModalities, "audio") {
 			inputs := slices.DeleteFunc(slices.Clone(*attrs.InputModalities), func(v string) bool { return v == "audio" })
 			attrs.InputModalities = &inputs
 		}
 		prompt := codexInstructions(resolved)
-		if len(routes) == 0 {
+		if len(values) == 0 {
 			instructions = prompt
 		} else if instructions != prompt {
 			instructions = openai.NeutralCodingInstructions
 		}
-		routes = append(routes, codexRoute{resolution: resolved, scope: policy.Efforts})
 		values = append(values, attrs)
-	}
-	if !codexRoutesAllow(routes, "") {
-		return codexModel{}, false, nil
 	}
 	common, _ := modelcatalog.Common(values)
 	window := modelcatalog.MinimumLimit(common.Context, common.InputLimit)
@@ -113,7 +111,7 @@ func codexModelForRequest(ctx context.Context, group *routing.Group, public stri
 		DisplayName:    public,
 		Visibility:     "list",
 		SupportedInAPI: true,
-		Levels:         []codexReasoningLevel{},
+		Levels:         levels,
 		Shell:          "shell_command",
 		Truncation:     codexTruncation{Mode: "tokens", Limit: 10000},
 		Tools:          []string{},
@@ -129,7 +127,9 @@ func codexModelForRequest(ctx context.Context, group *routing.Group, public stri
 			entry.Modalities = append(entry.Modalities, input)
 		}
 	}
-	entry.addEfforts(group, model.ID, routes, common.DefaultEffort())
+	if effort := common.DefaultEffort(); slices.ContainsFunc(levels, func(level codexReasoningLevel) bool { return level.Effort == effort }) {
+		entry.DefaultEffort = effort
+	}
 	return entry, true, nil
 }
 
@@ -146,21 +146,29 @@ func codexInstructions(r modelrules.Resolution) string {
 	return openai.CodexBaseInstructionsForModel(r.Target.Model)
 }
 
-// addEfforts lists only choices honored as sent. A rewritten or capped option
-// would misrepresent the effective effort, including when the limit downgrades.
-func (m *codexModel) addEfforts(group *routing.Group, model string, routes []codexRoute, defaultEffort string) {
-	ceiling, limited := routing.ReasoningEffortRank(group.MaxReasoningEffort)
-	for _, effort := range protocol.OpenAIReasoningMappingValues() {
-		effective, _ := routing.MapReasoningEffort(effort, group.ReasoningEffortMappings, model)
-		rank, ranked := routing.ReasoningEffortRank(effective)
-		if effective != effort || (limited && ranked && rank > ceiling) || !codexRoutesAllow(routes, effort) {
-			continue
-		}
-		m.Levels = append(m.Levels, codexReasoningLevel{Effort: effort, Description: effort + " reasoning effort"})
-		if effort == defaultEffort {
-			m.DefaultEffort = effort
+// reachable includes ordinary turns and overrides selected by an advertised level.
+func (r codexRoute) reachable(levels []codexReasoningLevel) bool {
+	if _, ok := r.scope.Select(""); ok {
+		return true
+	}
+	for _, level := range levels {
+		if _, ok := r.scope.Select(level.Effort); ok {
+			return true
 		}
 	}
+	return false
+}
+
+// codexEfforts omits controls that would be rewritten, refused or downgraded.
+func codexEfforts(policy routing.ReasoningEffortPolicy, model string, routes []codexRoute) []codexReasoningLevel {
+	levels := []codexReasoningLevel{}
+	for _, effort := range protocol.OpenAIReasoningMappingValues() {
+		effective, err := policy.Resolve(model, effort)
+		if err == nil && effective == effort && codexRoutesAllow(routes, effort) {
+			levels = append(levels, codexReasoningLevel{Effort: effort, Description: effort + " reasoning effort"})
+		}
+	}
+	return levels
 }
 
 // codexRoutesAllow checks every reachable branch. Omitted effort needs an
@@ -175,6 +183,10 @@ func codexRoutesAllow(routes []codexRoute, effort string) bool {
 		}
 		matched = true
 		attrs := route.resolution.Attributes
+		if attrs.Context == nil || *attrs.Context <= 0 || attrs.ToolCall == nil || !*attrs.ToolCall ||
+			!containsModality(attrs.InputModalities, "text") || !containsModality(attrs.OutputModalities, "text") {
+			return false
+		}
 		if effort != "" {
 			if supported := attrs.EffortSupport(effort); supported == nil || !*supported {
 				return false

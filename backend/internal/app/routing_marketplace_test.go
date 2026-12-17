@@ -267,11 +267,10 @@ func TestProvideKeyHTTPAvailableGroupsBatchesAttributesAndFallsBackPerGroup(t *t
 	require.Equal(t, 222, *body.Data[0].ModelAttributes["gpt-5.6-sol"].OutputLimit)
 	require.Equal(t, 111, *body.Data[1].ModelAttributes["gpt-5.4"].OutputLimit)
 	require.Zero(t, attrRepo.singleCalls)
-	require.Equal(t, 2, attrRepo.batchCalls)
+	require.Equal(t, 1, attrRepo.batchCalls)
 
-	// Simulate a transient or corrupt failure during display-attribute batch
-	// loading after ResolveRequestableModels succeeded; group 20 degrades to nil
-	// ModelAttributes while group 10 retains its resolved attributes.
+	// After a failed prefetch, eligibility and display share one fallback
+	// read. The configured failure on a second read must never be reached.
 	attrRepo.batchErr = errors.New("corrupt json in batch")
 	attrRepo.failAfterPerID = map[int64]int{20: 1}
 	attrRepo.forGroupErr = map[int64]error{20: errors.New("corrupt profile 20")}
@@ -285,8 +284,21 @@ func TestProvideKeyHTTPAvailableGroupsBatchesAttributesAndFallsBackPerGroup(t *t
 	require.NoError(t, json.Unmarshal(recFallback.Body.Bytes(), &fallbackBody))
 	require.Len(t, fallbackBody.Data, 2)
 	require.Equal(t, []string{"gpt-5.4", "gpt-5.6-sol"}, fallbackBody.Data[0].Models)
-	require.Nil(t, fallbackBody.Data[0].ModelAttributes)
+	require.Equal(t, 222, *fallbackBody.Data[0].ModelAttributes["gpt-5.6-sol"].OutputLimit)
+	require.Equal(t, map[int64]int{20: 1, 10: 1}, attrRepo.perGroupCalls)
 	require.Equal(t, 111, *fallbackBody.Data[1].ModelAttributes["gpt-5.4"].OutputLimit)
+	// A fresh request observes the failed profile, without suppressing group 10.
+	failed := httptest.NewRecorder()
+	router.ServeHTTP(failed, httptest.NewRequest(http.MethodGet, "/api/v1/groups/available?include_models=true", nil))
+	require.Equal(t, http.StatusOK, failed.Code)
+	var partial struct {
+		Data []dto.Group `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(failed.Body.Bytes(), &partial))
+	require.Len(t, partial.Data, 2)
+	require.Empty(t, partial.Data[0].Models)
+	require.Nil(t, partial.Data[0].ModelAttributes)
+	require.Equal(t, 111, *partial.Data[1].ModelAttributes["gpt-5.4"].OutputLimit)
 }
 
 // GetEffectiveConfigModelPricing returns the configured price card or nil so

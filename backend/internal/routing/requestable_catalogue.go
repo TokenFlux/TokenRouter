@@ -107,8 +107,9 @@ func (c *RequestableCatalogue) AttributeTargets(ctx context.Context, groupID int
 	if query.err != nil {
 		return nil, query.err
 	}
-	targets := make([]modelrules.Target, 0, len(resolved.AttributeTargets))
-	for _, target := range resolved.AttributeTargets {
+	targets := make([]modelrules.Target, 0, len(resolved.Routes))
+	for _, route := range resolved.Routes {
+		target := route.Target
 		if clientProtocol == "" || target.ClientProtocol == clientProtocol {
 			targets = append(targets, target)
 		}

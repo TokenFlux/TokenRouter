@@ -100,7 +100,7 @@ type (
 		backend ModelsBackend // identity and eligibility operations
 		catalog ModelsCatalog // protocol display metadata lookup
 		// attributes resolves group display overrides when supplied. A nil service
-		// leaves displayAttributes to use the optional catalogue attributes capability.
+		// leaves standard lists to use the optional catalogue attributes capability.
 		attributes *routing.ModelAttributeService
 	}
 )
@@ -159,16 +159,6 @@ func NewModelsHandler(backend ModelsBackend, catalog ModelsCatalog, attributes .
 	return result
 }
 
-// customListEnabled reports whether the group enables its configured model
-// display list. Nil groups return false; the setting is interpreted through
-// the routing group accessor rather than direct flag inspection.
-func customListEnabled(g *routing.Group) bool {
-	if g == nil {
-		return false
-	}
-	return (&routing.Group{ModelsListConfig: g.ModelsListConfig}).CustomModelsListEnabled()
-}
-
 // Models resolves the local catalogue once for both standard discovery
 // and optional Codex metadata. Forced-platform endpoints retain their
 // existing presentation.
@@ -188,7 +178,7 @@ func (h *ModelsHandler) Models(c *gin.Context) {
 	if platform == "" {
 		mode = codexCatalogMode(c)
 	}
-	list, err := h.resolveModelList(c, key, platform, mode)
+	list, err := h.resolveModelList(c, key, modelQuery{platform: platform, mode: mode})
 	if err != nil {
 		DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, http.StatusServiceUnavailable, "api_error", "MODEL_ATTRIBUTES_UNAVAILABLE", err.Error(), false, false)
 		return
@@ -202,13 +192,11 @@ func (h *ModelsHandler) Models(c *gin.Context) {
 		return
 	}
 	if key != nil && key.IsComposite {
-		list.write(c, compositeModelItems(list.ids))
-	} else if platform == "" {
-		list.write(c, h.unifiedModelItems(c, list.ids))
-	} else if key != nil && customListEnabled(key.Group) {
-		h.WriteCustomModelsList(c, platform, list.ids)
+		list.write(c, compositeModelItems(list.items))
+	} else if platform == "" || (platform == capability.PlatformOpenAI && key != nil && key.Group.CustomModelsListEnabled()) {
+		list.write(c, h.unifiedModelItems(list.items))
 	} else {
-		h.WriteDefaultModelsList(c, platform, list.ids)
+		h.writePlatformModels(c, platform, list.items)
 	}
 }
 
@@ -230,7 +218,7 @@ func (h *ModelsHandler) AntigravityModels(c *gin.Context) {
 
 	apiKey, _ := h.backend.Access(c)
 	c.Header("Cache-Control", "private, no-store")
-	list, err := h.resolveModelList(c, apiKey, capability.PlatformAntigravity, standardCatalog)
+	list, err := h.resolveModelList(c, apiKey, modelQuery{platform: capability.PlatformAntigravity})
 	if err != nil {
 		if apiKey != nil && apiKey.IsComposite {
 			DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, http.StatusServiceUnavailable, "api_error", "MODEL_ATTRIBUTES_UNAVAILABLE", err.Error(), false, false)
@@ -240,10 +228,10 @@ func (h *ModelsHandler) AntigravityModels(c *gin.Context) {
 		return
 	}
 	if apiKey != nil && apiKey.IsComposite {
-		list.write(c, compositeModelItems(list.ids))
+		list.write(c, compositeModelItems(list.items))
 		return
 	}
-	h.WriteClaudeCompatiblePlatformModelsList(c, capability.PlatformAntigravity, list.ids)
+	h.writePlatformModels(c, capability.PlatformAntigravity, list.items)
 }
 
 // CompositePreferredSubscription supplies subscription-only catalogue
@@ -259,226 +247,6 @@ func (h *ModelsHandler) CompositePreferredSubscription(c *gin.Context, apiKey *a
 		return nil, false
 	}
 	return subscription, true
-}
-
-// primeCompositeGroupAttributes attaches or reuses a request-local attribute
-// session and batch-loads profiles across visible composite bindings matching
-// the optional groupFilter via ForGroups, skipping the batch query when no
-// binding qualifies and keeping per-group fallback intact on error.
-func (h *ModelsHandler) primeCompositeGroupAttributes(
-	ctx context.Context,
-	apiKey *apikey.APIKey,
-	preferredSubscription *billing.UserSubscription,
-	groupFilter func(*routing.Group) bool,
-) context.Context {
-	if h == nil || h.attributes == nil || apiKey == nil || len(apiKey.CompositeGroups) == 0 {
-		return ctx
-	}
-	groupIDs := make([]int64, 0, len(apiKey.CompositeGroups))
-	for _, binding := range apiKey.CompositeGroups {
-		if CompositeGroupAvailableToUser(apiKey, preferredSubscription, binding.Group) &&
-			(groupFilter == nil || groupFilter(binding.Group)) {
-			groupIDs = append(groupIDs, binding.Group.ID)
-		}
-	}
-	if len(groupIDs) == 0 {
-		return ctx
-	}
-	session := routing.ModelAttributesFromContext(ctx)
-	if session == nil {
-		session = h.attributes.NewSession()
-		ctx = session.WithContext(ctx)
-	}
-	session.PrimeGroups(ctx, groupIDs)
-	return ctx
-}
-
-// compositeModelItems formats already-prefixed IDs in the OpenAI list
-// envelope. It uses the public ID as display name, TokenRouter ownership, and
-// empty or zero timestamps because group aggregation supplies no merged
-// vendor metadata.
-func compositeModelItems(modelIDs []string) []gin.H {
-	models := make([]gin.H, 0, len(modelIDs))
-	for _, modelID := range modelIDs {
-		models = append(models, gin.H{
-			"id": modelID, "object": "model", "type": "model", "created": 0,
-			"created_at": "", "owned_by": "token-router", "display_name": modelID,
-		})
-	}
-	return models
-}
-
-// WriteModelsList writes Claude-compatible entries using the supplied IDs and
-// catalogue display names.
-func (h *ModelsHandler) WriteModelsList(c *gin.Context, modelIDs []string) {
-	models := make([]ClaudeModel, 0, len(modelIDs))
-	for _, modelID := range modelIDs {
-		models = append(models, ClaudeModel{
-			ID:          modelID,
-			Type:        "model",
-			DisplayName: h.catalog.Model(modelID).DisplayName,
-			CreatedAt:   "",
-		})
-	}
-	c.JSON(http.StatusOK, gin.H{
-		"object": "list",
-		"data":   models,
-	})
-}
-
-// WriteCustomModelsList chooses the response envelope for a filtered custom
-// model list. Empty and OpenAI platform values use unified display, Grok
-// includes effort metadata, and other platforms use Claude-compatible
-// entries.
-func (h *ModelsHandler) WriteCustomModelsList(c *gin.Context, platform string, modelIDs []string) {
-	switch platform {
-	case "", capability.PlatformOpenAI:
-		c.JSON(http.StatusOK, gin.H{"object": "list", "data": h.unifiedModelItems(c, modelIDs)})
-	case capability.PlatformGrok:
-		h.WriteGrokModelsList(c, modelIDs)
-	default:
-		h.WriteModelsList(c, modelIDs)
-	}
-}
-
-// WriteGrokModelsList writes xAI entries with effort choices from display
-// attributes. Effort metadata is present when resolved values exist, and
-// their selected default follows grokEffortOptions; caller-supplied model
-// order remains intact.
-func (h *ModelsHandler) WriteGrokModelsList(c *gin.Context, modelIDs []string) {
-	models := make([]grokModelListItem, 0, len(modelIDs))
-	for _, modelID := range modelIDs {
-		metadata := h.catalog.Model(modelID)
-		model := GrokModel{ID: modelID, Object: "model", OwnedBy: "xai", DisplayName: metadata.DisplayName}
-		item := grokModelListItem{
-			GrokModel: model,
-			Type:      "model",
-			CreatedAt: "",
-		}
-		attributes := h.displayAttributes(c, modelID)
-		if efforts := attributes.Efforts(); len(efforts) > 0 {
-			item.SupportsReasoningEffort = true
-			item.ReasoningEffort, item.ReasoningEfforts = grokEffortOptions(efforts)
-		}
-		models = append(models, item)
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"object": "list",
-		"data":   models,
-	})
-}
-
-// WriteDefaultModelsList selects a platform-specific model list envelope for
-// already eligible IDs. OpenAI and Grok have dedicated writers; supported
-// Claude-compatible platforms and unknown platforms use their respective
-// generic presentation paths.
-func (h *ModelsHandler) WriteDefaultModelsList(c *gin.Context, platform string, modelIDs []string) {
-	switch platform {
-	case capability.PlatformOpenAI:
-		h.WriteOpenAIModelsList(c, modelIDs)
-	case capability.PlatformGrok:
-		h.WriteGrokModelsList(c, modelIDs)
-	case capability.PlatformAnthropic, capability.PlatformGemini, capability.PlatformAntigravity, capability.PlatformQoder:
-		h.WriteClaudeCompatiblePlatformModelsList(c, platform, modelIDs)
-	default:
-		h.WriteModelsList(c, modelIDs)
-	}
-}
-
-// WriteOpenAIModelsList writes catalogue metadata for each supplied eligible
-// OpenAI model ID.
-func (h *ModelsHandler) WriteOpenAIModelsList(c *gin.Context, modelIDs []string) {
-	models := make([]OpenAIModel, 0, len(modelIDs))
-	for _, id := range modelIDs {
-		models = append(models, h.catalog.Model(id))
-	}
-	c.JSON(http.StatusOK, gin.H{
-		"object": "list",
-		"data":   models,
-	})
-}
-
-// WriteClaudeCompatiblePlatformModelsList writes eligible IDs and catalogue
-// display names in Claude-compatible entries.
-func (h *ModelsHandler) WriteClaudeCompatiblePlatformModelsList(c *gin.Context, platform string, modelIDs []string) {
-	models := make([]ClaudeModel, 0, len(modelIDs))
-	for _, id := range modelIDs {
-		metadata := h.catalog.Model(id)
-		models = append(models, ClaudeModel{ID: id, Type: "model", DisplayName: metadata.DisplayName})
-	}
-	c.JSON(http.StatusOK, gin.H{
-		"object": "list",
-		"data":   models,
-	})
-}
-
-// FilterModelsByCustomList intersects configured display names with available
-// exact or trailing-star patterns. An empty selected list returns
-// availableModels directly, retaining its storage and order. When
-// availableModels is empty, fallbackModels supplies the pattern source; an
-// empty source returns nil.
-//
-// For an active selection, source and selected entries are trimmed, blanks
-// are ignored, and matching names retain selected order with duplicates
-// removed. Patterns determine eligibility of a concrete selected name; they
-// are not expanded into a generated catalogue. This distinguishes absent
-// display configuration from a configured selection whose entries are all
-// unavailable.
-func FilterModelsByCustomList(availableModels, fallbackModels, selectedModels []string) []string {
-	if len(selectedModels) == 0 {
-		return availableModels
-	}
-	// Empty availability can use the explicit pattern fallback supplied by the
-	// caller. Production list callers pass nil, so an empty catalogue stays empty.
-	source := availableModels
-	if len(source) == 0 {
-		source = fallbackModels
-	}
-	if len(source) == 0 {
-		return nil
-	}
-
-	allowed := make([]string, 0, len(source))
-	for _, model := range source {
-		model = strings.TrimSpace(model)
-		if model != "" {
-			allowed = append(allowed, model)
-		}
-	}
-
-	seen := make(map[string]struct{}, len(selectedModels))
-	filtered := make([]string, 0, len(selectedModels))
-	for _, model := range selectedModels {
-		model = strings.TrimSpace(model)
-		if model == "" {
-			continue
-		}
-		if !CustomModelsListAllowsModel(allowed, model) {
-			continue
-		}
-		if _, ok := seen[model]; ok {
-			continue
-		}
-		seen[model] = struct{}{}
-		filtered = append(filtered, model)
-	}
-	return filtered
-}
-
-// CustomModelsListAllowsModel matches an exact name or a trailing-star prefix
-// pattern. Inputs are used as supplied; FilterModelsByCustomList performs
-// trimming before calling it, so direct callers normalize their own values.
-func CustomModelsListAllowsModel(availablePatterns []string, model string) bool {
-	for _, pattern := range availablePatterns {
-		if pattern == model {
-			return true
-		}
-		if strings.HasSuffix(pattern, "*") && strings.HasPrefix(model, strings.TrimSuffix(pattern, "*")) {
-			return true
-		}
-	}
-	return false
 }
 
 // CompositeGroupAvailableToUser checks active-group, user-binding and

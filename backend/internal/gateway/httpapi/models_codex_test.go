@@ -72,9 +72,9 @@ func TestCodexCatalogWire(t *testing.T) {
 	key.Group.MaxReasoningEffort = "high"
 	key.Group.ReasoningEffortMappings = []routing.ReasoningEffortMapping{{From: "low", To: "medium", Model: "real"}}
 	p := &modelsBackendStub{key: key, result: routing.RequestableModelsResult{Models: []routing.RequestableModel{
-		{ID: "alias", AttributeTargets: []modelrules.Target{codingTarget("unrelated")}},
-		{ID: "hidden", AttributeTargets: []modelrules.Target{codingTarget("hidden")}},
-		{ID: "real", AttributeTargets: []modelrules.Target{codingTarget("gpt-5.5")}},
+		{ID: "alias", Routes: []routing.RequestableRoute{{Target: codingTarget("unrelated")}}},
+		{ID: "hidden", Routes: []routing.RequestableRoute{{Target: codingTarget("hidden")}}},
+		{ID: "real", Routes: []routing.RequestableRoute{{Target: codingTarget("gpt-5.5")}}},
 	}}}
 	service := &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{Lookup: codingAttributes}}
 	for _, tc := range []struct {
@@ -157,7 +157,7 @@ func TestCodexCatalogEligibility(t *testing.T) {
 	converted.Platform, converted.UpstreamProtocol = "anthropic", "anthropic_messages"
 	ignored := codingTarget("notools")
 	ignored.ClientProtocol = "openai_responses_compact"
-	model := routing.RequestableModel{ID: "multi", AttributeTargets: []modelrules.Target{codingTarget("gpt-5.5"), converted, ignored}}
+	model := routing.RequestableModel{ID: "multi", Routes: []routing.RequestableRoute{{Target: codingTarget("gpt-5.5")}, {Target: converted}, {Target: ignored}}}
 	entry, ok, err := codexModelForRequest(ctx, group, "multi", model)
 	require.NoError(t, err)
 	require.True(t, ok)
@@ -169,22 +169,12 @@ func TestCodexCatalogEligibility(t *testing.T) {
 	require.Equal(t, "medium", entry.Levels[0].Effort)
 	require.Equal(t, "high", entry.Levels[1].Effort)
 	for _, name := range []string{"image", "notools", "unknown", "nocontext"} {
-		model.AttributeTargets[1] = codingTarget(name)
+		model.Routes[1].Target = codingTarget(name)
 		_, ok, err = codexModelForRequest(ctx, group, "multi", model)
 		require.NoError(t, err)
 		require.False(t, ok, name)
 	}
-	model.AttributeTargets = []modelrules.Target{codingTarget("budget")}
-	model.RoutePolicies = map[int]routing.CatalogueRoutePolicy{0: {ClaudeCodeOnly: true}}
-	_, ok, err = codexModelForRequest(ctx, group, "multi", model)
-	require.NoError(t, err)
-	require.False(t, ok)
-	model.RoutePolicies[0] = routing.CatalogueRoutePolicy{PrivacyUnset: true}
-	group.RequirePrivacySet = true
-	_, ok, err = codexModelForRequest(ctx, group, "multi", model)
-	require.NoError(t, err)
-	require.False(t, ok)
-	group.RequirePrivacySet = false
+	model.Routes = []routing.RequestableRoute{{Target: codingTarget("budget")}}
 	entry, ok, err = codexModelForRequest(ctx, group, "multi", model)
 	require.NoError(t, err)
 	require.True(t, ok)
@@ -204,7 +194,7 @@ func TestCodexCatalogComposite(t *testing.T) {
 	key := &apikey.APIKey{IsComposite: true, User: &identity.User{ID: 1}, ModelMapping: map[string]string{"review": "m"}, CompositeGroups: []apikey.APIKeyCompositeGroup{
 		{GroupID: 1, Prefix: "off", Group: first}, {GroupID: 2, Prefix: "on", Group: second}, {GroupID: 3, Prefix: "revoked", Group: revoked},
 	}}
-	p := &modelsBackendStub{key: key, result: routing.RequestableModelsResult{Models: []routing.RequestableModel{{ID: "m", AttributeTargets: []modelrules.Target{codingTarget("gpt-5.5")}}}}}
+	p := &modelsBackendStub{key: key, result: routing.RequestableModelsResult{Models: []routing.RequestableModel{{ID: "m", Routes: []routing.RequestableRoute{{Target: codingTarget("gpt-5.5")}}}}}}
 	service := &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{Lookup: codingAttributes}}
 	auto := func() *httptest.ResponseRecorder {
 		return codingListRequest(p, service, "/models?client_version=0.178.0", "codex_exec/0.178.0", "")
@@ -250,7 +240,7 @@ func TestCodexCatalogComposite(t *testing.T) {
 func TestCodexCatalogSize(t *testing.T) {
 	p := &modelsBackendStub{key: prefaceKey()}
 	for i := range 60 {
-		p.result.Models = append(p.result.Models, routing.RequestableModel{ID: fmt.Sprintf("alias-%d", i), AttributeTargets: []modelrules.Target{codingTarget("gpt-5.5")}})
+		p.result.Models = append(p.result.Models, routing.RequestableModel{ID: fmt.Sprintf("alias-%d", i), Routes: []routing.RequestableRoute{{Target: codingTarget("gpt-5.5")}}})
 	}
 	service := &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{Lookup: codingAttributes}}
 	standard := codingListRequest(p, service, "/models?client_version=0.178.0", "codex-tui/0.178.0", "")
@@ -259,4 +249,29 @@ func TestCodexCatalogSize(t *testing.T) {
 	full := codingListRequest(p, service, "/models?format=codex", "", "")
 	require.Greater(t, full.Body.Len(), codexDiscoveryLimit)
 	require.Equal(t, int64(60), gjson.GetBytes(full.Body.Bytes(), "models.#").Int())
+}
+
+// TestCatalogOneHopMetadata exercises a target that is also a redirect source.
+// Permuting the original list must not change the attributes inherited by a.
+func TestCatalogOneHopMetadata(t *testing.T) {
+	key := prefaceKey()
+	key.ModelMapping = map[string]string{"a": "b", "b": "c"}
+	service := &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{Lookup: func(name string) modelcatalog.Attributes {
+		value := codingAttributes(name)
+		value.DisplayName = &name
+		if name == "b" {
+			value.Context = new(16000)
+		}
+		return value
+	}}}
+	for _, ids := range [][]string{{"b", "c"}, {"a", "b", "c"}, {"b", "a", "c"}} {
+		p := &modelsBackendStub{key: key}
+		for _, id := range ids {
+			p.result.Models = append(p.result.Models, routing.RequestableModel{ID: id, Routes: []routing.RequestableRoute{{Target: codingTarget(id)}}})
+		}
+		resp := codingListRequest(p, service, "/v1/models?client_version=0.177.4", "codex_exec/0.177.4", "")
+		data := gjson.Parse(resp.Body.String())
+		require.Equal(t, "b", data.Get(`data.#(id=="a").display_name`).String())
+		require.Equal(t, int64(16000), data.Get(`models.#(slug=="a").context_window`).Int())
+	}
 }

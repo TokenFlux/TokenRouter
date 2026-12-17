@@ -83,14 +83,6 @@ func (v catalogueRules) Supports(ctx context.Context, model string) bool {
 	return v.policy.SupportsAnyEffort(ctx, model)
 }
 
-// UpstreamModels returns the upstream model variants exposed by the prepared
-// listing policy. When no variant qualifies, the returned list is allocated
-// and empty. The caller applies surrounding support and protocol checks before
-// displaying a returned identity.
-func (v catalogueRules) UpstreamModels(ctx context.Context, model string) []string {
-	return v.policy.ListingModels(ctx, model)
-}
-
 // UpstreamVariants additionally retains the permitted effort branches of each target.
 func (v catalogueRules) UpstreamVariants(ctx context.Context, model string) []routing.CatalogueModel {
 	return v.policy.listingVariants(ctx, model)
@@ -126,8 +118,9 @@ func CatalogueProvider(value *provider.Record, route requeststate.AttemptRoute) 
 		ProviderGroupIDs: groups,
 		Passthrough:      value.IsOpenAIPassthroughEnabled(),
 		Rules:            policy.CatalogueRules(),
-		ClaudeCodeOnly:   value.IsClaudeCodeOnlyEnabled(),
-		PrivacyUnset:     !value.IsPrivacySet(),
+		Clients:          value.ClaudeCodeRestriction(),
+		OAuth:            value.IsOAuth(),
+		PrivacySet:       value.IsPrivacySet(),
 	}
 }
 

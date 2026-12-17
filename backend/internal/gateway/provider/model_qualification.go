@@ -75,7 +75,7 @@ func (p ModelPolicy) ProtocolRoute(group *routing.Group, source protocol.Protoco
 // because their execution adapters validate the selected entry later.
 func (p ModelPolicy) AllowsProtocol(ctx context.Context, model string) bool {
 	group, _ := requeststate.GroupFromContext(ctx)
-	if p.Record == nil || group != nil && (group.RequireOAuthOnly && !p.Record.IsOAuth() || group.RequirePrivacySet && !p.Record.IsPrivacySet()) {
+	if p.Record == nil || group.ProviderRequirements().Rejection(p.Record.IsOAuth(), p.Record.IsPrivacySet()) != "" {
 		return false
 	}
 	source, _ := requeststate.ClientProtocolFromContext(ctx)

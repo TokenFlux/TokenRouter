@@ -201,33 +201,6 @@ type marketplaceDiscountConfig struct {
 	usdExchangeRate            float64 // RMB per USD
 }
 
-// MarketplaceModelDef retains public, pricing, and provider-route identities
-// during marketplace assembly.
-type MarketplaceModelDef struct {
-	// AttributeTargets, UpstreamModels, Protocols, and NativeProtocols retain the
-	// resolver's slice storage. Attribute batching and public assembly read those
-	// slices, so callers keep them immutable while a query or returned
-	// presentation retains them.
-	//
-	// AttributeTargets keeps complete provider/model routes and execution
-	// conditions, while the public ID remains the key used to return resolved
-	// attributes.
-	AttributeTargets []modelrules.Target     // resolved provider attribute routes
-	UpstreamModels   []string                // resolved upstream model IDs
-	Protocols        []capability.ProtocolID // ordered requestable client protocols
-	NativeProtocols  []capability.ProtocolID // protocols native across resolved routes
-	ID               string                  // public request model ID
-	DisplayName      string                  // initial public model label
-	// PricingModel is chosen by requestable resolution and supplied to quoting
-	// directly. Blank values use ID, preventing marketplace assembly from applying
-	// another mapping step.
-	PricingModel string // resolved complete pricing model
-	// PricingAmbiguous keeps the public quote unknown even when a price reader is
-	// installed. This prevents display assembly from selecting one route's price
-	// for an unresolved mixed-route identity.
-	PricingAmbiguous bool // routes lack one pricing identity
-}
-
 // MarketplaceGroups supplies active group records for marketplace visibility
 // filtering.
 type MarketplaceGroups interface {
@@ -435,12 +408,12 @@ func (s *Marketplace) ListVisible(ctx context.Context, access MarketplaceAccess,
 
 	providersByGroup, providersPrefetched := s.PrefetchProviders(ctx)
 	visibleGroups := make([]Group, 0, len(eligibleGroups))
-	definitions := make(map[int64][]MarketplaceModelDef, len(eligibleGroups))
+	definitions := make(map[int64][]RequestableModel, len(eligibleGroups))
 	toolSpecsByGroup := make(map[int64][]deepSeekMarketplaceToolSpec, len(eligibleGroups))
 	for i := range eligibleGroups {
 		group := &eligibleGroups[i]
 
-		var models []MarketplaceModelDef
+		var models []RequestableModel
 		var resolveErr error
 		var groupProviders []CatalogueProvider
 		if providersPrefetched {
@@ -838,7 +811,7 @@ func (s *Marketplace) ModelsForGroup(ctx context.Context, group *Group) []ModelM
 	quoteModelFn, quoteToolFn := s.newGroupQuoteSession(ctx, group)
 	var publicModels []ModelMarketplaceModel
 	if len(models) > 0 {
-		attributes := s.readAttributes(ctx, map[int64][]MarketplaceModelDef{group.ID: models})
+		attributes := s.readAttributes(ctx, map[int64][]RequestableModel{group.ID: models})
 		publicModels = s.buildPublicModelsWithQuoter(ctx, group, models, attributes[group.ID], s.serviceTierPolicy(ctx), quoteModelFn)
 	}
 	publicModels = s.appendDeepSeekToolModels(ctx, group, toolSpecs, publicModels, quoteToolFn)
@@ -852,37 +825,22 @@ func (s *Marketplace) ModelsForGroup(ctx context.Context, group *Group) []ModelM
 // model definitions. Empty definitions return nil before using group fields;
 // otherwise callers supply a non-nil group, and attribute failures leave its
 // models available with unknown attributes.
-func (s *Marketplace) BuildPublicModels(ctx context.Context, group *Group, modelDefs []MarketplaceModelDef) []ModelMarketplaceModel {
+func (s *Marketplace) BuildPublicModels(ctx context.Context, group *Group, modelDefs []RequestableModel) []ModelMarketplaceModel {
 	if len(modelDefs) == 0 {
 		return nil
 	}
 
-	attributes := s.readAttributes(ctx, map[int64][]MarketplaceModelDef{group.ID: modelDefs})
+	attributes := s.readAttributes(ctx, map[int64][]RequestableModel{group.ID: modelDefs})
 	return s.buildPublicModels(ctx, group, modelDefs, attributes[group.ID], s.serviceTierPolicy(ctx))
 }
 
-// readAttributes converts visible model definitions into one grouped attribute
-// query. Nil callbacks or empty definitions return nil, while callback failures
-// are observed and converted to unavailable attributes.
-//
-// Each requestable input retains the public ID, upstream models, and full
-// attribute targets from its definition so alias display can resolve the actual
-// provider route. The newly allocated input lists borrow those nested slices;
-// callbacks keep them read-only. Price identities are not substituted for those
-// route targets when assembling attribute input.
-func (s *Marketplace) readAttributes(ctx context.Context, definitions map[int64][]MarketplaceModelDef) map[int64]map[string]MarketplaceModelAttributes {
+// readAttributes presents the same qualified routes used for pricing. A
+// failed optional read preserves the model list and quotes.
+func (s *Marketplace) readAttributes(ctx context.Context, definitions map[int64][]RequestableModel) map[int64]map[string]MarketplaceModelAttributes {
 	if s.options.Attributes == nil || len(definitions) == 0 {
 		return nil
 	}
-	groups := make(map[int64][]RequestableModel, len(definitions))
-	for id, modelDefs := range definitions {
-		inputs := make([]RequestableModel, 0, len(modelDefs))
-		for _, value := range modelDefs {
-			inputs = append(inputs, RequestableModel{ID: value.ID, UpstreamModels: value.UpstreamModels, AttributeTargets: value.AttributeTargets})
-		}
-		groups[id] = inputs
-	}
-	attributes, err := s.options.Attributes(ctx, groups)
+	attributes, err := s.options.Attributes(ctx, definitions)
 	if err != nil {
 		// Keep model definitions and quotes after attribute loading fails. Because
 		// the reader is installed, later assembly leaves attributes unknown rather
@@ -903,7 +861,7 @@ func (s *Marketplace) readAttributes(ctx context.Context, definitions map[int64]
 // pricing metadata is consulted only when no attribute reader is installed.
 // Protocol slices, per-protocol attribute maps, and nested attribute storage
 // retain their source allocations. The returned presentation remains read-only.
-func (s *Marketplace) buildPublicModels(ctx context.Context, group *Group, modelDefs []MarketplaceModelDef, attributes map[string]MarketplaceModelAttributes, tierPolicy MarketplaceTierPolicy) []ModelMarketplaceModel {
+func (s *Marketplace) buildPublicModels(ctx context.Context, group *Group, modelDefs []RequestableModel, attributes map[string]MarketplaceModelAttributes, tierPolicy MarketplaceTierPolicy) []ModelMarketplaceModel {
 	var quoteFn func(context.Context, MarketplaceQuoteRequest) pricing.ModelDisplayPricing
 	if len(modelDefs) > 0 {
 		quoteFn, _ = s.newGroupQuoteSession(ctx, group)
@@ -918,7 +876,7 @@ func (s *Marketplace) buildPublicModels(ctx context.Context, group *Group, model
 func (s *Marketplace) buildPublicModelsWithQuoter(
 	ctx context.Context,
 	group *Group,
-	modelDefs []MarketplaceModelDef,
+	modelDefs []RequestableModel,
 	attributes map[string]MarketplaceModelAttributes,
 	tierPolicy MarketplaceTierPolicy,
 	quoteFn func(context.Context, MarketplaceQuoteRequest) pricing.ModelDisplayPricing,
@@ -931,6 +889,7 @@ func (s *Marketplace) buildPublicModelsWithQuoter(
 		anthropicSettings = group.EffectiveAnthropicPolicySettings()
 	}
 	for _, modelDef := range modelDefs {
+		displayName := modelDef.ID
 		pricing := pricing.UnknownDisplayPricing()
 		if quoteFn != nil && !modelDef.PricingAmbiguous {
 			pricing = s.requestableModelPricingWithGroupState(ctx, group, openAISettings, anthropicSettings, modelDef, attributes[modelDef.ID].serviceTiers, tierPolicy, quoteFn)
@@ -948,7 +907,7 @@ func (s *Marketplace) buildPublicModelsWithQuoter(
 				author = value.Author
 				attrs := value.Presentation
 				if attrs.DisplayName != nil {
-					modelDef.DisplayName = *attrs.DisplayName
+					displayName = *attrs.DisplayName
 				}
 				if attrs.InputModalities != nil {
 					inputModalities = *attrs.InputModalities
@@ -962,7 +921,7 @@ func (s *Marketplace) buildPublicModelsWithQuoter(
 			// attribute reader is installed, keeping a failed authoritative read from
 			// silently changing display data sources.
 			inputModalities, outputModalities = s.ModelModalities(modelDef)
-			videoProtocols = videoReadProtocols(modelDef.AttributeTargets)
+			videoProtocols = videoReadProtocols(modelDef.Routes)
 		}
 
 		models = append(models, ModelMarketplaceModel{
@@ -971,7 +930,7 @@ func (s *Marketplace) buildPublicModelsWithQuoter(
 			Attributes:         presentation,
 			VideoReadProtocols: videoProtocols,
 			ProtocolAttributes: protocolAttributes,
-			DisplayName:        modelDef.DisplayName,
+			DisplayName:        displayName,
 			Pricing:            pricing,
 			InputModalities:    inputModalities,
 			OutputModalities:   outputModalities,
@@ -987,7 +946,7 @@ func (s *Marketplace) buildPublicModelsWithQuoter(
 // or, when blank, the public ID. A missing price reader returns unknown nil
 // modalities; callers use resolved attributes instead when an attribute reader
 // is installed.
-func (s *Marketplace) ModelModalities(modelDef MarketplaceModelDef) ([]string, []string) {
+func (s *Marketplace) ModelModalities(modelDef RequestableModel) ([]string, []string) {
 	if s.prices == nil {
 		return nil, nil
 	}
@@ -1003,7 +962,7 @@ func (s *Marketplace) ModelModalities(modelDef MarketplaceModelDef) ([]string, [
 // non-standard service-tier quotes to tiers executable by at least one group
 // route, while definitions without targets retain unrestricted quotes.
 // @project-doc docs/interfaces/model_catalog_and_marketplace.md#marketplace_service_tiers
-func (s *Marketplace) RequestableModelPricing(ctx context.Context, group *Group, model MarketplaceModelDef) pricing.ModelDisplayPricing {
+func (s *Marketplace) RequestableModelPricing(ctx context.Context, group *Group, model RequestableModel) pricing.ModelDisplayPricing {
 	return s.requestableModelPricing(ctx, group, model, s.serviceTierPolicy(ctx))
 }
 
@@ -1021,7 +980,7 @@ func (s *Marketplace) serviceTierPolicy(ctx context.Context) MarketplaceTierPoli
 // snapshot. A mixed group can advertise a price when one of its routes
 // supports that tier. The billing reader applies the resulting union to its
 // resolved price, preserving unpriced and explicitly free amounts.
-func (s *Marketplace) requestableModelPricing(ctx context.Context, group *Group, model MarketplaceModelDef, policy MarketplaceTierPolicy) pricing.ModelDisplayPricing {
+func (s *Marketplace) requestableModelPricing(ctx context.Context, group *Group, model RequestableModel, policy MarketplaceTierPolicy) pricing.ModelDisplayPricing {
 	if s.prices == nil {
 		return pricing.UnknownDisplayPricing()
 	}
@@ -1037,7 +996,7 @@ func (s *Marketplace) requestableModelPricingWithGroupState(
 	group *Group,
 	openAISettings GroupOpenAIFastSettings,
 	anthropicSettings GroupAnthropicPolicySettings,
-	model MarketplaceModelDef,
+	model RequestableModel,
 	tiers map[modelrules.TargetKey]*[]string,
 	policy MarketplaceTierPolicy,
 	quoteFn func(context.Context, MarketplaceQuoteRequest) pricing.ModelDisplayPricing,
@@ -1047,8 +1006,8 @@ func (s *Marketplace) requestableModelPricingWithGroupState(
 		pricingModel = model.ID
 	}
 	var serviceTiers *pricing.ServiceTierSupport
-	if len(model.AttributeTargets) > 0 {
-		supported := marketplaceRouteServiceTiers(openAISettings, anthropicSettings, model.AttributeTargets, tiers, policy)
+	if len(model.Routes) > 0 {
+		supported := marketplaceRouteServiceTiers(openAISettings, anthropicSettings, model.Routes, tiers, policy)
 		serviceTiers = &supported
 	}
 	return quoteFn(ctx, MarketplaceQuoteRequest{
@@ -1062,9 +1021,10 @@ func (s *Marketplace) requestableModelPricingWithGroupState(
 // marketplaceRouteServiceTiers computes the union of non-standard token service
 // tiers that at least one resolved group route can execute and settle using the
 // group's precomputed OpenAI and Anthropic policies.
-func marketplaceRouteServiceTiers(openAISettings GroupOpenAIFastSettings, anthropicSettings GroupAnthropicPolicySettings, targets []modelrules.Target, tiers map[modelrules.TargetKey]*[]string, policy MarketplaceTierPolicy) pricing.ServiceTierSupport {
+func marketplaceRouteServiceTiers(openAISettings GroupOpenAIFastSettings, anthropicSettings GroupAnthropicPolicySettings, routes []RequestableRoute, tiers map[modelrules.TargetKey]*[]string, policy MarketplaceTierPolicy) pricing.ServiceTierSupport {
 	var out pricing.ServiceTierSupport
-	for _, target := range targets {
+	for _, route := range routes {
+		target := route.Target
 		tier := policy(target, tiers[target.Key()], openAISettings, anthropicSettings)
 		out.Fast = out.Fast || tier.Fast
 		out.Ultrafast = out.Ultrafast || tier.Ultrafast
@@ -1089,7 +1049,7 @@ func (s *Marketplace) PublicModelPricing(ctx context.Context, group *Group, mode
 // requestable resolver. Missing group or model reader and an empty resolved
 // catalog yield nil, keeping public listings empty when no eligible configured
 // candidates are available.
-func (s *Marketplace) resolveGroupModels(ctx context.Context, group *Group) ([]MarketplaceModelDef, error) {
+func (s *Marketplace) resolveGroupModels(ctx context.Context, group *Group) ([]RequestableModel, error) {
 	if s.models != nil && group != nil {
 		groupID := group.ID
 		resolution := s.models.ResolveRequestableModels(ctx, &groupID, "")
@@ -1097,7 +1057,7 @@ func (s *Marketplace) resolveGroupModels(ctx context.Context, group *Group) ([]M
 			return nil, resolution.Err
 		}
 		if len(resolution.Models) > 0 {
-			return buildMarketplaceModelDefsFromRequestable(resolution.Models), nil
+			return resolution.Models, nil
 		}
 		// An empty eligibility result keeps the group catalog empty so static
 		// platform suggestions cannot introduce models absent from its configured
@@ -1116,7 +1076,7 @@ func (s *Marketplace) resolveGroupModels(ctx context.Context, group *Group) ([]M
 // an empty resolution stays empty so prefetch cannot introduce platform-default
 // candidates. Resolver policy failures and cancellation observed during its
 // checks also yield no definitions.
-func (s *Marketplace) resolveGroupModelsWithProviders(ctx context.Context, group *Group, providers []CatalogueProvider) ([]MarketplaceModelDef, error) {
+func (s *Marketplace) resolveGroupModelsWithProviders(ctx context.Context, group *Group, providers []CatalogueProvider) ([]RequestableModel, error) {
 	if s == nil || s.models == nil || group == nil {
 		return nil, nil
 	}
@@ -1136,34 +1096,7 @@ func (s *Marketplace) resolveGroupModelsWithProviders(ctx context.Context, group
 	if len(resolution.Models) == 0 {
 		return nil, nil
 	}
-	return buildMarketplaceModelDefsFromRequestable(resolution.Models), nil
-}
-
-// buildMarketplaceModelDefsFromRequestable converts requestable model results
-// into public assembly definitions. Public IDs become the initial display
-// names, while selected pricing identity, ambiguity, upstream models,
-// protocols, and attribute targets are retained.
-//
-// Nested slices are assigned by value and remain shared with the resolver
-// results. Keeping the full route targets beside the public ID prevents an
-// alias from losing the provider model used by attribute resolution. Callers
-// treat these definitions as read-only and let quote assembly preserve
-// ambiguity as unknown pricing.
-func buildMarketplaceModelDefsFromRequestable(models []RequestableModel) []MarketplaceModelDef {
-	defs := make([]MarketplaceModelDef, 0, len(models))
-	for _, model := range models {
-		defs = append(defs, MarketplaceModelDef{
-			ID:               model.ID,
-			AttributeTargets: model.AttributeTargets,
-			UpstreamModels:   model.UpstreamModels,
-			Protocols:        model.Protocols,
-			NativeProtocols:  model.NativeProtocols,
-			DisplayName:      model.ID,
-			PricingModel:     model.PricingModel,
-			PricingAmbiguous: model.PricingAmbiguous,
-		})
-	}
-	return defs
+	return resolution.Models, nil
 }
 
 // newGroupQuoteSession builds model and standalone DeepSeek tool quote closures
@@ -1228,7 +1161,10 @@ func (s *Marketplace) groupWithPolicyForTools(ctx context.Context, group *Group)
 	hydrated := *group
 	hydrated.AllowedProtocols = policy.AllowedProtocols
 	hydrated.ProtocolFallbacks = policy.ProtocolFallbacks
-	hydrated.RequireOAuthOnly = policy.RequireOAuthOnly
+	hydrated.RequireOAuthOnly = policy.Accounts.RequireOAuthOnly
+	hydrated.RequirePrivacySet = policy.Accounts.RequirePrivacySet
+	hydrated.ClaudeCodeOnly = policy.Clients.Only
+	hydrated.ClaudeCodeAllowedClients = policy.Clients.Clients
 	return &hydrated
 }
 
@@ -1257,9 +1193,11 @@ func (s *Marketplace) groupProvidersForTools(ctx context.Context, groupID int64)
 // DeepSeek API-key provider. OAuth-only groups, empty protocol sets, or absent
 // providers return nil.
 func enabledDeepSeekToolSpecs(group *Group, providers []CatalogueProvider) []deepSeekMarketplaceToolSpec {
-	if group == nil || group.RequireOAuthOnly || len(group.AllowedProtocols) == 0 || len(providers) == 0 {
+	if group == nil || len(group.AllowedProtocols) == 0 || len(providers) == 0 {
 		return nil
 	}
+	requirements := group.ProviderRequirements()
+	clients := group.ClientRestriction()
 	var out []deepSeekMarketplaceToolSpec
 	for _, spec := range deepSeekMarketplaceTools {
 		if !slices.Contains(group.AllowedProtocols, spec.Protocol) {
@@ -1268,7 +1206,8 @@ func enabledDeepSeekToolSpecs(group *Group, providers []CatalogueProvider) []dee
 		supported := false
 		for i := range providers {
 			p := &providers[i]
-			if p.Platform != capability.PlatformDeepseek || p.Type != capability.ProviderTypeAPIKey {
+			if p.Platform != capability.PlatformDeepseek || p.Type != capability.ProviderTypeAPIKey ||
+				requirements.Rejection(p.OAuth, p.PrivacySet) != "" || !clients.Intersects(p.Clients, spec.Protocol) {
 				continue
 			}
 			if target, ok := capability.ResolveRoute(p.Protocols(), spec.Protocol, group.ProtocolFallbacks); ok && target == spec.Protocol {
@@ -1340,10 +1279,11 @@ func (s *Marketplace) appendDeepSeekToolModels(
 // videoReadProtocols lists entries whose upstream route resolves client
 // video_read support under default model rules when no attribute service is
 // installed.
-func videoReadProtocols(targets []modelrules.Target) []capability.ProtocolID {
+func videoReadProtocols(routes []RequestableRoute) []capability.ProtocolID {
 	var view modelrules.View
 	var entries []capability.ProtocolID
-	for _, target := range targets {
+	for _, route := range routes {
+		target := route.Target
 		if !view.Resolve(target, modelcatalog.Attributes{}).AdvertisesResponsesVideoRead() {
 			continue
 		}

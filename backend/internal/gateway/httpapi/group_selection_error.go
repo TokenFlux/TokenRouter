@@ -62,8 +62,8 @@ func FormatGroupModelUnsupportedError(c *gin.Context, modelErr *routing.GroupMod
 			availableModels = filterModelsByRoutingAllowlist(availableModels, apiKey.Group)
 			availableModelsWithEffort = filterModelsByRoutingAllowlist(availableModelsWithEffort, apiKey.Group)
 			if apiKey.Group.CustomModelsListEnabled() {
-				availableModels = FilterModelsByCustomList(availableModels, nil, apiKey.Group.ModelsListConfig.Models)
-				availableModelsWithEffort = FilterModelsByCustomList(availableModelsWithEffort, nil, apiKey.Group.ModelsListConfig.Models)
+				availableModels = routing.FilterModelsListCandidates(availableModels, apiKey.Group.ModelsListConfig.Models)
+				availableModelsWithEffort = routing.FilterModelsListCandidates(availableModelsWithEffort, apiKey.Group.ModelsListConfig.Models)
 			}
 		}
 	}

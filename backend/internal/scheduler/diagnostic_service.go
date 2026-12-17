@@ -971,13 +971,11 @@ func diagnosticBaseHardFilterReason(provider *DiagnosticProvider, group *Diagnos
 	if provider.TempUnschedulableUntil != nil && now.Before(*provider.TempUnschedulableUntil) {
 		return "provider_temporarily_unschedulable"
 	}
-	if group != nil && group.RequireOAuthOnly && !provider.IsOAuth {
-		return "oauth_required"
+	if group == nil {
+		return ""
 	}
-	if group != nil && group.RequirePrivacySet && !provider.PrivacySet {
-		return "privacy_not_set"
-	}
-	return ""
+	requirements := capability.ProviderRequirements{RequireOAuthOnly: group.RequireOAuthOnly, RequirePrivacySet: group.RequirePrivacySet}
+	return requirements.Rejection(provider.IsOAuth, provider.PrivacySet)
 }
 
 // diagnosticPlatformMatchesGroup reports membership in a nonnil group through

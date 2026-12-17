@@ -20,9 +20,9 @@ import (
 // accurately describe the image entry's empty output list.
 func TestResolveMarketplaceGroupsGrokModalities(t *testing.T) {
 	service := ModelAttributeService{Catalog: ModelAttributeCatalog{View: testkit.OfflineView}}
-	models := map[int64][]RequestableModel{1: {{ID: "alias", AttributeTargets: []modelrules.Target{
-		{Platform: "grok", ProviderType: "apikey", Model: "grok-4.7", ClientProtocol: "openai_responses", UpstreamProtocol: "openai_responses", BaseURL: "https://private.example/secret"},
-		{Platform: "grok", ProviderType: "apikey", Model: "grok-4.7", ClientProtocol: "openai_images_generations", UpstreamProtocol: "openai_images_generations", BaseURL: "https://private.example/secret"},
+	models := map[int64][]RequestableModel{1: {{ID: "alias", Routes: []RequestableRoute{
+		{Target: modelrules.Target{Platform: "grok", ProviderType: "apikey", Model: "grok-4.7", ClientProtocol: "openai_responses", UpstreamProtocol: "openai_responses", BaseURL: "https://private.example/secret"}},
+		{Target: modelrules.Target{Platform: "grok", ProviderType: "apikey", Model: "grok-4.7", ClientProtocol: "openai_images_generations", UpstreamProtocol: "openai_images_generations", BaseURL: "https://private.example/secret"}},
 	}}}}
 	result, err := service.ResolveMarketplaceGroups(context.Background(), models)
 	require.NoError(t, err)
@@ -63,7 +63,7 @@ func TestResolveMarketplaceGroupsBatchAndProtocolUnions(t *testing.T) {
 	response.ClientProtocol = "openai_responses"
 	alternate := target
 	alternate.Model = "alternate"
-	models := map[int64][]RequestableModel{1: {{ID: "alias", AttributeTargets: []modelrules.Target{target, other, target, response, alternate}}}, 2: {{ID: "final"}}, 3: {}}
+	models := map[int64][]RequestableModel{1: {{ID: "alias", Routes: []RequestableRoute{{Target: target}, {Target: other}, {Target: target}, {Target: response}, {Target: alternate}}}}, 2: {{ID: "final"}}, 3: {}}
 	got, err := service.ResolveMarketplaceGroups(context.Background(), models)
 	require.NoError(t, err)
 	require.Len(t, got, 2)
@@ -125,29 +125,29 @@ func TestResolveMarketplaceGroupsVideoReadProtocolsHonorsOverrides(t *testing.T)
 	groups := map[int64][]RequestableModel{
 		1: {{
 			ID: "astra-alias",
-			AttributeTargets: []modelrules.Target{
-				{Platform: "openai", ProviderType: "apikey", Model: "astra-proxy", BaseURL: "https://relay.example/v1", ClientProtocol: "openai_responses", UpstreamProtocol: "openai_responses"},
-				{Platform: "openai", ProviderType: "apikey", Model: "astra-proxy", BaseURL: "https://relay.example/v1", ClientProtocol: "openai_responses_websocket", UpstreamProtocol: "openai_responses"},
-				{Platform: "openai", ProviderType: "apikey", Model: "astra-proxy", BaseURL: "https://relay.example/v1", ClientProtocol: "openai_chat_completions", UpstreamProtocol: "openai_chat_completions"},
+			Routes: []RequestableRoute{
+				{Target: modelrules.Target{Platform: "openai", ProviderType: "apikey", Model: "astra-proxy", BaseURL: "https://relay.example/v1", ClientProtocol: "openai_responses", UpstreamProtocol: "openai_responses"}},
+				{Target: modelrules.Target{Platform: "openai", ProviderType: "apikey", Model: "astra-proxy", BaseURL: "https://relay.example/v1", ClientProtocol: "openai_responses_websocket", UpstreamProtocol: "openai_responses"}},
+				{Target: modelrules.Target{Platform: "openai", ProviderType: "apikey", Model: "astra-proxy", BaseURL: "https://relay.example/v1", ClientProtocol: "openai_chat_completions", UpstreamProtocol: "openai_chat_completions"}},
 			},
 		}},
 		2: {{
 			ID: "gpt-6.3-astra",
-			AttributeTargets: []modelrules.Target{
-				{Platform: "openai", ProviderType: "apikey", Model: "gpt-6.3-astra", ClientProtocol: "openai_responses", UpstreamProtocol: "openai_responses"},
+			Routes: []RequestableRoute{
+				{Target: modelrules.Target{Platform: "openai", ProviderType: "apikey", Model: "gpt-6.3-astra", ClientProtocol: "openai_responses", UpstreamProtocol: "openai_responses"}},
 			},
 		}},
 		3: {{
 			ID: "custom-video-model",
-			AttributeTargets: []modelrules.Target{
-				{Platform: "openai", ProviderType: "apikey", Model: "custom-video-model", BaseURL: "https://relay.example/v1", ClientProtocol: "openai_responses", UpstreamProtocol: "openai_responses"},
-				{Platform: "openai", ProviderType: "apikey", Model: "custom-video-model", BaseURL: "https://relay.example/v1", ClientProtocol: "openai_chat_completions", UpstreamProtocol: "openai_chat_completions"},
+			Routes: []RequestableRoute{
+				{Target: modelrules.Target{Platform: "openai", ProviderType: "apikey", Model: "custom-video-model", BaseURL: "https://relay.example/v1", ClientProtocol: "openai_responses", UpstreamProtocol: "openai_responses"}},
+				{Target: modelrules.Target{Platform: "openai", ProviderType: "apikey", Model: "custom-video-model", BaseURL: "https://relay.example/v1", ClientProtocol: "openai_chat_completions", UpstreamProtocol: "openai_chat_completions"}},
 			},
 		}},
 		4: {{
 			ID: "gpt-6.3-astra",
-			AttributeTargets: []modelrules.Target{
-				{Platform: "openai", ProviderType: "apikey", Model: "gpt-6.3-astra", ClientProtocol: "openai_responses", UpstreamProtocol: "openai_responses"},
+			Routes: []RequestableRoute{
+				{Target: modelrules.Target{Platform: "openai", ProviderType: "apikey", Model: "gpt-6.3-astra", ClientProtocol: "openai_responses", UpstreamProtocol: "openai_responses"}},
 			},
 		}},
 	}
@@ -184,15 +184,15 @@ func TestResolveMarketplaceGroupsCanonicalAuthorUnanimity(t *testing.T) {
 		1: {
 			{
 				ID: "flagship-coding",
-				AttributeTargets: []modelrules.Target{
-					{Platform: "anthropic", ProviderType: "apikey", BaseURL: "https://relay.example", Model: "relay-claude"},
+				Routes: []RequestableRoute{
+					{Target: modelrules.Target{Platform: "anthropic", ProviderType: "apikey", BaseURL: "https://relay.example", Model: "relay-claude"}},
 				},
 			},
 			{
 				ID: "mixed-router",
-				AttributeTargets: []modelrules.Target{
-					{Platform: "openai", ProviderType: "apikey", Model: "gpt-5.4"},
-					{Platform: "anthropic", ProviderType: "apikey", Model: "claude-opus-4-7"},
+				Routes: []RequestableRoute{
+					{Target: modelrules.Target{Platform: "openai", ProviderType: "apikey", Model: "gpt-5.4"}},
+					{Target: modelrules.Target{Platform: "anthropic", ProviderType: "apikey", Model: "claude-opus-4-7"}},
 				},
 			},
 		},

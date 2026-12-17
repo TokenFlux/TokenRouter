@@ -34,6 +34,54 @@ var canonicalGroupClientProtocols = buildCanonicalGroupClientProtocols()
 // for routing and scheduler eligibility checks.
 type ClaudeCodeClientType = protocol.ClaudeCodeClientType
 
+// ProviderRequirements are the static account checks shared by execution,
+// diagnostics and the catalogue. Dynamic health and quota checks stay in selection.
+type ProviderRequirements struct {
+	RequireOAuthOnly  bool // require an OAuth or setup-token credential
+	RequirePrivacySet bool // require platform-specific privacy confirmation
+}
+
+// ClaudeCodeRestriction limits an ingress to specific official client surfaces.
+// A nil allowlist on a restricted account keeps all legacy surfaces enabled.
+type ClaudeCodeRestriction struct {
+	Only    bool                   // restrict access to Claude Code
+	Clients []ClaudeCodeClientType // allowed surfaces
+}
+
+// Rejection returns a diagnostic reason or an empty string for admitted accounts.
+func (r ProviderRequirements) Rejection(oauth, privacySet bool) string {
+	if r.RequireOAuthOnly && !oauth {
+		return "oauth_required"
+	}
+	if r.RequirePrivacySet && !privacySet {
+		return "privacy_not_set"
+	}
+	return ""
+}
+
+// Allows checks one concrete client. Only Messages can carry a Claude Code
+// identity. An empty source is used before protocol resolution.
+func (r ClaudeCodeRestriction) Allows(source ProtocolID, client ClaudeCodeClientType) bool {
+	if !r.Only {
+		return true
+	}
+	return (source == "" || source == ProtocolAnthropicMessages) && protocol.AllowsClaudeCodeClient(true, r.Clients, client)
+}
+
+// Intersects reports whether at least one client can enter the group and
+// use this provider. A directory has no individual client's fingerprint.
+func (r ClaudeCodeRestriction) Intersects(other ClaudeCodeRestriction, source ProtocolID) bool {
+	if !r.Only && !other.Only {
+		return true
+	}
+	for _, client := range protocol.AllClaudeCodeClientTypes() {
+		if r.Allows(source, client) && other.Allows(source, client) {
+			return true
+		}
+	}
+	return false
+}
+
 // buildCanonicalGroupClientProtocols collects public protocol identifiers in
 // catalogue order while omitting upstream-only entries.
 func buildCanonicalGroupClientProtocols() []ProtocolID {

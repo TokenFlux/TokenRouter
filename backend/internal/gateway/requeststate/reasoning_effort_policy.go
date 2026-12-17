@@ -154,7 +154,7 @@ func ApplyOpenAIReasoningEffortPolicyForContext(ctx context.Context, body []byte
 	if features.InheritedEffort {
 		return body, false, nil
 	}
-	maxRank, hasMax := routing.ReasoningEffortRank(maxEffort)
+	_, hasMax := routing.ReasoningEffortRank(maxEffort)
 	if len(body) == 0 || (!hasMax && len(mappings) == 0) {
 		return body, false, nil
 	}
@@ -162,8 +162,7 @@ func ApplyOpenAIReasoningEffortPolicyForContext(ctx context.Context, body []byte
 	if strings.TrimSpace(requestModel) == "" {
 		requestModel = strings.TrimSpace(gjson.GetBytes(body, "model").String())
 	}
-	deny := hasMax && routing.NormalizeMaxReasoningEffortOverLimit(overLimit) == routing.ReasoningEffortOverLimitDeny
-	canonicalMax := routing.NormalizeMaxReasoningEffort(maxEffort)
+	policy := routing.ReasoningEffortPolicy{Max: maxEffort, Mappings: mappings, OverLimit: overLimit}
 	result := body
 	changed := false
 	paths := []string{
@@ -192,21 +191,9 @@ func ApplyOpenAIReasoningEffortPolicyForContext(ctx context.Context, body []byte
 			continue
 		}
 
-		// Mapping uses the client-model scope before ceiling comparison, so an
-		// allowed mapped level can proceed even when the supplied level exceeded the ceiling.
-		effective, _ := routing.MapReasoningEffort(original, mappings, requestModel)
-		if currentRank, recognized := routing.ReasoningEffortRank(effective); recognized {
-			effective = routing.NormalizeMaxReasoningEffort(effective)
-			if hasMax && currentRank > maxRank {
-				// Earlier successful field edits are still temporary here. Return the
-				// supplied bytes on denial so the caller cannot adopt a partially rejected policy result.
-				if deny {
-					return body, false, &routing.ReasoningEffortOverLimitError{Requested: effective, Max: canonicalMax}
-				}
-				// Downgrade applies the captured ceiling after model-scoped mapping,
-				// reducing this explicit field while other outgoing spellings remain independently processed.
-				effective = canonicalMax
-			}
+		effective, err := policy.Resolve(requestModel, original)
+		if err != nil {
+			return body, false, err
 		}
 		if effective == original {
 			continue

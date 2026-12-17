@@ -814,7 +814,7 @@ func TestPreparedModelPolicyParity(t *testing.T) {
 				ctx := requeststate.WithThinkingEnabled(context.Background(), thinking)
 				require.Equal(t, live.Supports(ctx, model), prepared.Supports(ctx, model), "%s/%s", record.Platform, model)
 				require.Equal(t, live.UpstreamModel(ctx, model), prepared.UpstreamModel(ctx, model))
-				require.Equal(t, live.ListingModels(ctx, model), prepared.ListingModels(ctx, model))
+				require.Equal(t, live.listingVariants(ctx, model), prepared.listingVariants(ctx, model))
 				require.Equal(t, live.LimitKeys(ctx, model), prepared.LimitKeys(ctx, model))
 			}
 		}
@@ -888,7 +888,6 @@ func TestModelPolicyEffortModelMapping(t *testing.T) {
 	require.Equal(t, []string{"claude-opus-5-5-high"}, policy.LimitKeys(highCtx, "claude-opus-5-5"))
 	require.False(t, policy.AllowsModel(highCtx, "claude-opus-5-5"))
 	require.True(t, policy.AllowsModel(lowCtx, "claude-opus-5-5"))
-	require.Equal(t, []string{"claude-opus-5-5-low"}, policy.ListingModels(emptyCtx, "claude-opus-5-5"))
 	variants := policy.listingVariants(emptyCtx, "claude-opus-5-5")
 	require.Len(t, variants, 1)
 	require.Equal(t, "claude-opus-5-5-low", variants[0].ID)

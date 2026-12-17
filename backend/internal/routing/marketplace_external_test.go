@@ -179,7 +179,10 @@ func TestMarketplaceBatchAttributesAndOptionalCapacity(t *testing.T) {
 					calls++
 					require.Len(t, models, 2)
 					for _, id := range []int64{1, 2} {
-						require.Equal(t, []routing.RequestableModel{{ID: "alias", UpstreamModels: []string{"upstream"}}}, models[id])
+						// The attribute reader receives the original requestable model,
+						// including pricing and protocol evidence, without a second DTO.
+						expected := (marketplaceLoadingModels{}).ResolveRequestableModels(t.Context(), &id, "")
+						require.Equal(t, expected.Models, models[id])
 					}
 					if attributesFail {
 						return nil, errors.New("database unavailable")
@@ -313,7 +316,7 @@ func TestModelMarketplaceQoderGroupMappedBasisDoesNotUseRequestedStandardPricing
 	)
 	group := &routing.Group{ID: groupID, RateMultiplier: 1}
 
-	pricing := svc.RequestableModelPricing(context.Background(), group, routing.MarketplaceModelDef{ID: "gpt-5.4", PricingModel: "qmodel"})
+	pricing := svc.RequestableModelPricing(context.Background(), group, routing.RequestableModel{ID: "gpt-5.4", PricingModel: "qmodel"})
 
 	if pricing.PricingMode != "unknown" || pricing.PriceStatus != "unpriced" {
 		t.Fatalf("Qoder channel-mapped pricing = (%q, %q, intervals=%d), want unknown/unpriced",
@@ -342,7 +345,7 @@ func TestModelMarketplaceQoderUpstreamBasisDoesNotUseRequestedStandardPricing(t 
 	)
 	group := &routing.Group{ID: groupID, RateMultiplier: 1}
 
-	pricing := svc.RequestableModelPricing(context.Background(), group, routing.MarketplaceModelDef{ID: "gpt-5.4-mini", PricingModel: "qmodel"})
+	pricing := svc.RequestableModelPricing(context.Background(), group, routing.RequestableModel{ID: "gpt-5.4-mini", PricingModel: "qmodel"})
 
 	if pricing.PricingMode != "unknown" || pricing.PriceStatus != "unpriced" {
 		t.Fatalf("Qoder upstream route-key source pricing = (%q, %q, %g, %g), want unknown/unpriced",
@@ -371,7 +374,7 @@ func TestModelMarketplaceQoderCustomImageAliasWithoutManualPricingRemainsUnknown
 	)
 	group := &routing.Group{ID: groupID, RateMultiplier: 1}
 
-	pricing := svc.RequestableModelPricing(context.Background(), group, routing.MarketplaceModelDef{ID: "custom-image-alias", PricingModel: "qmodel"})
+	pricing := svc.RequestableModelPricing(context.Background(), group, routing.RequestableModel{ID: "custom-image-alias", PricingModel: "qmodel"})
 
 	if pricing.PricingMode != "unknown" || pricing.PriceStatus != "unpriced" {
 		t.Fatalf("Qoder custom image alias pricing = (%q, %q), want unknown/unpriced", pricing.PricingMode, pricing.PriceStatus)
@@ -873,15 +876,15 @@ func TestModelMarketplaceModelModalitiesComeFromPricingMetadata(t *testing.T) {
 	billingService := newMarketplaceCalculator(pricingSvc, nil)
 	svc := newMarketplaceFixture(nil, nil, billingService, nil)
 
-	input, output := svc.ModelModalities(routing.MarketplaceModelDef{ID: "gpt-image-2"})
+	input, output := svc.ModelModalities(routing.RequestableModel{ID: "gpt-image-2"})
 	require.Equal(t, []string{"text", "image"}, input)
 	require.Equal(t, []string{"image"}, output)
 
-	input, output = svc.ModelModalities(routing.MarketplaceModelDef{ID: "gpt-5.5"})
+	input, output = svc.ModelModalities(routing.RequestableModel{ID: "gpt-5.5"})
 	require.Equal(t, []string{"text", "image"}, input)
 	require.Equal(t, []string{"text"}, output)
 
-	input, output = svc.ModelModalities(routing.MarketplaceModelDef{ID: "totally-unknown-model"})
+	input, output = svc.ModelModalities(routing.RequestableModel{ID: "totally-unknown-model"})
 	require.Nil(t, input)
 	require.Nil(t, output)
 }
@@ -898,9 +901,9 @@ func TestModelMarketplacePublicModelsIncludeModalities(t *testing.T) {
 	svc := newMarketplaceFixture(nil, nil, billingService, nil)
 	group := &routing.Group{ID: 1, RateMultiplier: 1}
 
-	models := svc.BuildPublicModels(context.Background(), group, []routing.MarketplaceModelDef{
-		{ID: "gpt-image-2", DisplayName: "GPT Image 2"},
-		{ID: "custom-unknown", DisplayName: "Custom Unknown"},
+	models := svc.BuildPublicModels(context.Background(), group, []routing.RequestableModel{
+		{ID: "gpt-image-2"},
+		{ID: "custom-unknown"},
 	})
 
 	require.Len(t, models, 2)
@@ -927,7 +930,7 @@ func TestModelMarketplaceGeminiTierModalitiesPreservePublicIDs(t *testing.T) {
 		"gemini-3.7-flash-tiered": pricing, "gemini-3.8-flash-tiered": pricing,
 	}})
 	svc := newMarketplaceFixture(nil, nil, newMarketplaceCalculator(pricingSvc, nil), nil)
-	defs := []routing.MarketplaceModelDef{
+	defs := []routing.RequestableModel{
 		{ID: "gemini-3.7-flash-tiered"},
 		{ID: "gemini-3.8-flash-tiered"},
 		{ID: "public-google", PricingModel: "gemini-3.8-flash-tiered"},
@@ -1117,7 +1120,7 @@ func TestMarketplaceUsesRouteAttributes(t *testing.T) {
 	attrs := &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{View: testkit.OfflineView}}
 	service := routing.NewMarketplace(nil, nil, nil, routing.RequestableResolver{}, nil, nil, nil, routing.MarketplaceOptions{Attributes: attrs.ResolveMarketplaceGroups})
 	target := modelrules.Target{Model: "gpt-5.3-codex-spark", Platform: "openai", ProviderType: "oauth", ClientProtocol: "openai_responses", UpstreamProtocol: "openai_responses"}
-	result := service.BuildPublicModels(context.Background(), &routing.Group{ID: 1}, []routing.MarketplaceModelDef{{ID: "alias", UpstreamModels: []string{target.Model}, AttributeTargets: []modelrules.Target{target}}})
+	result := service.BuildPublicModels(context.Background(), &routing.Group{ID: 1}, []routing.RequestableModel{{ID: "alias", UpstreamModels: []string{target.Model}, Routes: []routing.RequestableRoute{{Target: target}}}})
 	require.Len(t, result, 1)
 	require.NotNil(t, result[0].Attributes)
 	require.Equal(t, []string{"text", "image", "pdf"}, *result[0].Attributes.InputModalities)
@@ -1458,9 +1461,12 @@ func TestMarketplaceServiceTiersFollowRouteAndPolicy(t *testing.T) {
 				OpenAIFastAllowedTiers: tc.allowedTiers,
 				AnthropicFastPolicy:    tc.anthropicPolicy,
 			}
-			models := svc.BuildPublicModels(context.Background(), group, []routing.MarketplaceModelDef{{
-				ID:               tc.model,
-				AttributeTargets: tc.targets,
+			var routes []routing.RequestableRoute
+			for _, target := range tc.targets {
+				routes = append(routes, routing.RequestableRoute{Target: target})
+			}
+			models := svc.BuildPublicModels(context.Background(), group, []routing.RequestableModel{{
+				ID: tc.model, Routes: routes,
 			}})
 			require.Len(t, models, 1)
 			quote := models[0].Pricing

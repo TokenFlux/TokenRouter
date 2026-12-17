@@ -474,7 +474,9 @@ func TestResolveRequestableModels_OpenAIUsesActualForwardedModel(t *testing.T) {
 			snapshots, err := svc.Read(context.Background(), &tt.groupID)
 			require.NoError(t, err)
 			require.True(t, snapshots[0].Rules.Supports(context.Background(), tt.pricingConfigModel), "提供商模型范围应接受最终规范模型")
-			require.Equal(t, []string{tt.pricingModel}, snapshots[0].Rules.UpstreamModels(context.Background(), tt.pricingConfigModel), "目录应使用实际转发模型")
+			variants := snapshots[0].Rules.UpstreamVariants(t.Context(), tt.pricingConfigModel)
+			require.Len(t, variants, 1)
+			require.Equal(t, tt.pricingModel, variants[0].ID, "目录应使用实际转发模型")
 			result := svc.ResolveRequestableModels(context.Background(), &tt.groupID, capability.PlatformOpenAI)
 			model, ok := requestableModelByID(result.Models, "client-alias")
 			require.True(t, ok)
@@ -752,7 +754,7 @@ func TestModelMarketplaceQoderUsesResolvedRequestedPricingModelWithoutRemapping(
 	billingService := billingtestkit.Calculator(nil, nil)
 	marketplace := newCatalogueMarketplace(nil, newCatalogueFixture(nil, pricingConfigService, cataloguePriceResolver(pricingConfigService, billingService)), billingService)
 
-	pricing := marketplace.RequestableModelPricing(context.Background(), &routing.Group{ID: groupID, RateMultiplier: 1}, routing.MarketplaceModelDef{ID: "client-model", PricingModel: "client-model"})
+	pricing := marketplace.RequestableModelPricing(context.Background(), &routing.Group{ID: groupID, RateMultiplier: 1}, routing.RequestableModel{ID: "client-model", PricingModel: "client-model"})
 
 	require.Equal(t, "unpriced", pricing.PriceStatus)
 	require.Equal(t, "unknown", pricing.PricingMode)

@@ -488,18 +488,17 @@ func (r *Record) GetClaudeCodeAllowedClients() []protocol.ClaudeCodeClientType {
 	}
 }
 
-// AllowsClaudeCodeClient reports whether a request arriving on source with the
-// detected official Claude Code surface may schedule onto this provider.
-// Unrestricted providers return true; restricted providers require empty or
-// Anthropic Messages ingress and a surface matched by GetClaudeCodeAllowedClients.
-func (r *Record) AllowsClaudeCodeClient(source protocol.ProtocolID, detected protocol.ClaudeCodeClientType) bool {
+// ClaudeCodeRestriction captures the provider's effective surface selection.
+func (r *Record) ClaudeCodeRestriction() capability.ClaudeCodeRestriction {
 	if !r.IsClaudeCodeOnlyEnabled() {
-		return true
+		return capability.ClaudeCodeRestriction{}
 	}
-	if source != "" && source != protocol.ProtocolAnthropicMessages {
-		return false
-	}
-	return protocol.AllowsClaudeCodeClient(true, r.GetClaudeCodeAllowedClients(), detected)
+	return capability.ClaudeCodeRestriction{Only: true, Clients: r.GetClaudeCodeAllowedClients()}
+}
+
+// AllowsClaudeCodeClient reports whether a request may use this provider.
+func (r *Record) AllowsClaudeCodeClient(source protocol.ProtocolID, detected protocol.ClaudeCodeClientType) bool {
+	return r.ClaudeCodeRestriction().Allows(source, detected)
 }
 
 // NormalizeClaudeCodeClientRestrictionExtra validates and canonicalizes

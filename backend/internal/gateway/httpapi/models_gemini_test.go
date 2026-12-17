@@ -15,6 +15,9 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
+// models_gemini_test.go compares the list and detail paths for projected
+// single and composite Key model names.
+
 // geminiCompositeAttrRepoStub records ForGroups batch calls during Gemini
 // composite-key model listing tests.
 type geminiCompositeAttrRepoStub struct {
@@ -22,31 +25,48 @@ type geminiCompositeAttrRepoStub struct {
 	batchedGroupIDs [][]int64 // recorded groupIDs slices passed to ForGroups
 }
 
+// targetDescriptionCatalog exposes the lookup identity in test metadata.
+type targetDescriptionCatalog struct{ ModelsCatalog }
+
 // ForGroups records the requested group ID slice and returns an empty map.
 func (r *geminiCompositeAttrRepoStub) ForGroups(_ context.Context, groupIDs []int64) (map[int64]*routing.ModelAttributeConfig, error) {
 	r.batchedGroupIDs = append(r.batchedGroupIDs, append([]int64(nil), groupIDs...))
 	return map[int64]*routing.ModelAttributeConfig{}, nil
 }
 
-// TestAppendAPIKeyAliasesToGeminiModelsJSON augments a resource with
-// eligible, missing-target and wildcard mappings. The exact eligible alias
-// inherits target description, and envelope pagination metadata survives the
-// augmentation.
-func TestAppendAPIKeyAliasesToGeminiModelsJSON(t *testing.T) {
-	body := (&ModelsHandler{}).AppendAPIKeyAliasesToGeminiModelsJSON([]byte(`{
-		"models":[{"name":"models/gemini-3.1-pro-preview","displayName":"Gemini Pro","description":"keep"}],
-		"nextPageToken":"next"
-	}`), map[string]string{
-		"gemini-review": "gemini-3.1-pro-preview",
-		"missing":       "gemini-missing",
-		"wild-*":        "gemini-3.1-pro-preview",
-	})
+// GeminiModel retains the target identity when the public name is rewritten.
+func (targetDescriptionCatalog) GeminiModel(id string, _ bool) GeminiModel {
+	return GeminiModel{Name: "models/" + id, Description: id, DisplayName: id}
+}
 
-	require.Equal(t, int64(2), gjson.GetBytes(body, "models.#").Int())
-	require.Equal(t, "models/gemini-review", gjson.GetBytes(body, "models.1.name").String())
-	require.Equal(t, "gemini-review", gjson.GetBytes(body, "models.1.displayName").String())
-	require.Equal(t, "keep", gjson.GetBytes(body, "models.1.description").String())
-	require.Equal(t, "next", gjson.GetBytes(body, "nextPageToken").String())
+// TestGeminiCatalogSingleHop tests the actual list and resource handlers.
+// An exact source can also be a target. Wildcards only rewrite concrete names.
+func TestGeminiCatalogSingleHop(t *testing.T) {
+	key := prefaceKey()
+	key.ModelMapping = map[string]string{"review": "b", "b": "c", "wild-*": "b", "missing": "absent"}
+	backend := &modelsBackendStub{key: key}
+	for _, id := range []string{"b", "c", "wild-one"} {
+		backend.result.Models = append(backend.result.Models, routing.RequestableModel{ID: id, Protocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent}})
+	}
+	handler := NewModelsHandler(backend, targetDescriptionCatalog{})
+	c, w := modelsContext()
+	handler.GeminiV1BetaListModels(c)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.JSONEq(t, `["models/b","models/c","models/wild-one","models/review"]`, gjson.Get(w.Body.String(), "models.#.name").Raw)
+	for _, entry := range gjson.Get(w.Body.String(), "models").Array() {
+		name := entry.Get("name").String()
+		want := map[string]string{"models/b": "c", "models/c": "c", "models/wild-one": "b", "models/review": "b"}[name]
+		require.Equal(t, want, entry.Get("description").String())
+		c, one := modelsContext()
+		c.Params = gin.Params{{Key: "model", Value: name[len("models/"):]}}
+		handler.GeminiV1BetaGetModel(c)
+		require.Equal(t, http.StatusOK, one.Code)
+		require.JSONEq(t, entry.Raw, one.Body.String())
+	}
+	c, w = modelsContext()
+	c.Params = gin.Params{{Key: "model", Value: "wild-unlisted"}}
+	handler.GeminiV1BetaGetModel(c)
+	require.Equal(t, http.StatusNotFound, w.Code)
 }
 
 // TestGeminiSingleModelSelectsOnlyBoundTarget queries a composite alias,

@@ -531,24 +531,6 @@ func (p ModelPolicy) AllowsModel(ctx context.Context, model string) bool {
 	return p.Record.ModelRateLimitAllows(p.LimitKeys(ctx, model))
 }
 
-// ListingModels returns usable upstream identities in encounter order,
-// deduplicating names after case folding. A nil record or disallowed model
-// window returns an allocated empty result.
-//
-// Antigravity evaluates plain and thinking contexts separately, checking both
-// window permission and support before resolving each route. When
-// effort_model_mapping matches requested, listing evaluates the ordinary route
-// alongside each matched effort branch and includes only supported, permitted
-// targets so effort-only aliases do not emit unwhitelisted base spellings.
-func (p ModelPolicy) ListingModels(ctx context.Context, requested string) []string {
-	variants := p.listingVariants(ctx, requested)
-	names := make([]string, len(variants))
-	for i, variant := range variants {
-		names[i] = variant.ID
-	}
-	return names
-}
-
 // listingVariants preserves model identity and effort eligibility in one pass.
 func (p ModelPolicy) listingVariants(ctx context.Context, requested string) []routing.CatalogueModel {
 	models := make([]routing.CatalogueModel, 0, 2)

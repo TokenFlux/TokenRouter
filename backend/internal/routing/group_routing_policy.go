@@ -8,6 +8,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/pkg/apperror"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
+	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // group_routing_policy.go prepares group policy views and resolves model
@@ -40,10 +41,9 @@ type GroupPolicyView struct {
 	// keys use automatic matching, and present empty slices require native
 	// execution for that entry.
 	ProtocolFallbacks map[protocol.ProtocolID][]protocol.ProtocolID // copied protocol conversion choices
-	// RequireOAuthOnly excludes API-key providers in RequestableResolver when
-	// AllowedProtocols is non-nil. Execution selectors apply their own OAuth
-	// classification before choosing a provider for a request.
-	RequireOAuthOnly bool // exclude API-key provider candidates
+	Accounts          capability.ProviderRequirements               // account restrictions shared with request selection
+	Clients           capability.ClaudeCodeRestriction              // allowed group surfaces
+	EffortPolicy      ReasoningEffortPolicy                         // group rewrites and ceiling before provider mapping
 	// ModelsList supplies extra concrete request IDs only when the group's custom
 	// list is enabled with entries; requestable resolution still verifies each
 	// candidate's eligibility.
@@ -173,7 +173,9 @@ func BuildGroupPolicyView(group *Group) *GroupPolicyView {
 		GroupRoutingPolicy: policy,
 		AllowedProtocols:   append([]protocol.ProtocolID{}, group.AllowedProtocols...),
 		ProtocolFallbacks:  protocol.CloneFallbacks(group.ProtocolFallbacks),
-		RequireOAuthOnly:   group.RequireOAuthOnly,
+		Accounts:           group.ProviderRequirements(),
+		Clients:            group.ClientRestriction(),
+		EffortPolicy:       group.EffortPolicy(),
 	}
 }
 

@@ -394,7 +394,7 @@ func TestQoderPricingMatchesOtherPlatforms(t *testing.T) {
 					gateway := completion.NewRecorder(completion.Dependencies{Prices: r, Calculator: bs}, completion.RecorderOptions{DefaultMultiplier: 1})
 
 					market := newPricingMarketplaceFixture(nil, nil, r, bs, nil, nil, nil)
-					prices = append(prices, market.RequestableModelPricing(context.Background(), group, routing.MarketplaceModelDef{ID: model, PricingModel: model}))
+					prices = append(prices, market.RequestableModelPricing(context.Background(), group, routing.RequestableModel{ID: model, PricingModel: model}))
 					result := &forwardcore.MessagesResult{Usage: upstream.TokenUsage{InputTokens: 100, OutputTokens: 10}, ServiceTier: testPtrString("priority")}
 					if model == "gemini-2.5-flash-image" {
 						result.ImageCount = 1

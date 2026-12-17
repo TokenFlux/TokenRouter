@@ -48,6 +48,14 @@ const (
 	ReasoningEffortMatchSuffix = "suffix" // matching request name suffix
 )
 
+// ReasoningEffortPolicy applies the group's model-scoped rewrite followed by
+// its ceiling. Missing effort always leaves the provider's ordinary path intact.
+type ReasoningEffortPolicy struct {
+	Mappings  []ReasoningEffortMapping // ordered, one-hop effort rules
+	Max       string                   // highest permitted ranked choice
+	OverLimit string                   // downgrade or deny
+}
+
 // ReasoningEffortOverLimitError reports the requested effort and group ceiling
 // under rejection policy.
 type ReasoningEffortOverLimitError struct {
@@ -433,6 +441,36 @@ func NormalizeReasoningEffortMappings(platform string, raw []ReasoningEffortMapp
 		})
 	}
 	return normalized, nil
+}
+
+// EffortPolicy detaches the current group policy for directory and request use.
+func (g *Group) EffortPolicy() ReasoningEffortPolicy {
+	if g == nil {
+		return ReasoningEffortPolicy{}
+	}
+	return ReasoningEffortPolicy{Mappings: slices.Clone(g.ReasoningEffortMappings), Max: g.MaxReasoningEffort, OverLimit: g.MaxReasoningEffortOverLimit}
+}
+
+// Resolve returns the effective effort before provider selection. A rejected
+// request has no selectable route, even when another effort would be accepted.
+func (p ReasoningEffortPolicy) Resolve(model, requested string) (string, error) {
+	if requested == "" {
+		return "", nil
+	}
+	effective, _ := MapReasoningEffort(requested, p.Mappings, model)
+	rank, ranked := ReasoningEffortRank(effective)
+	if !ranked {
+		return effective, nil
+	}
+	effective = NormalizeMaxReasoningEffort(effective)
+	if ceiling, limited := ReasoningEffortRank(p.Max); limited && rank > ceiling {
+		maxEffort := NormalizeMaxReasoningEffort(p.Max)
+		if NormalizeMaxReasoningEffortOverLimit(p.OverLimit) == ReasoningEffortOverLimitDeny {
+			return "", &ReasoningEffortOverLimitError{Requested: effective, Max: maxEffort}
+		}
+		return maxEffort, nil
+	}
+	return effective, nil
 }
 
 // MapReasoningEffort applies one selected rewrite to a recognized client effort
