@@ -208,11 +208,7 @@ API Key 提供商设置 `extra.images_url_to_b64_json=true`（默认关闭）后
 
 ### 推理档位上限
 
-分组可配置 `max_reasoning_effort` 与超限动作 `max_reasoning_effort_over_limit`（默认 `downgrade`，可选 `deny`）：
-
-- 仅作用于客户端显式传入的 `reasoning.effort`、`reasoning_effort`、Messages `output_config.effort` 或 Gemini `thinkingConfig.thinkingLevel`；跨协议转换补齐的默认 `medium` 不受影响。
-- 先执行分组模型范围映射，再按 `minimal < low < medium < high < xhigh < max` 比较（`none` 仅可用于映射，不参与上限排序）。
-- `downgrade` 将超限值压到上限；`deny` 在 HTTP 返回 403 `permission_error`，Messages 返回 `forbidden_error`，Responses WS 以 policy-violation 关闭。
+[分组固定推理档位](../domains/routing_and_billing.md#group_reasoning_effort)在选商前执行。Codex 的配置更新只处理当前生效的显式档位，保留根部缓存前缀与历史更新。WS 转 HTTP 桥在续轮切换提供商时，从客户端原始请求和补全的历史恢复当前档位，再按这一轮的模型和档位选商，避免再次映射已处理的值。持续推理按本平台的[独立开关](#responses_native_features)校验。
 
 ## 远程压缩协议
 

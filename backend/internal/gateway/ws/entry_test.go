@@ -28,6 +28,7 @@ var errKeyLimitRetry = errors.New("retry provider")
 // keyLimitEntry records turn admission and slot lifetime while substituting
 // execution dependencies.
 type keyLimitEntry struct {
+	mappedModel  string             // optional admitted group identity
 	cancelClient context.CancelFunc // test client cancellation callback
 	// EntryPorts remains nil for unused dependencies, so an unexpected unstubbed
 	// call fails the fixture. Explicit methods below model the paths exercised by
@@ -165,9 +166,9 @@ func (p *keyLimitEntry) Moderate(context.Context, string, []byte) *moderation.De
 // leaving each scenario to reach its scripted admission outcome.
 func (p *keyLimitEntry) BlockedSession(context.Context, []byte) string { return "" }
 
-// Plan supplies an empty mapping with the retained fixture execution context.
+// Plan returns the configured group mapping with the fixture execution context.
 func (p *keyLimitEntry) Plan(ctx context.Context, _ string) (context.Context, routing.GroupMappingResult) {
-	return ctx, routing.GroupMappingResult{}
+	return ctx, routing.GroupMappingResult{MappedModel: p.mappedModel, Mapped: p.mappedModel != ""}
 }
 
 // ImageIntent keeps request and model unchanged while reporting no image
@@ -642,4 +643,18 @@ func TestEntryPersistentDenial(t *testing.T) {
 	require.True(t, revoked.denied)
 	require.Equal(t, 1008, revoked.closed)
 	require.Equal(t, PersistentReasoningDisabledReason, revoked.closeReason)
+}
+
+// TestEntryGroupEffortDenial rejects the active update under the group
+// model before reserving capacity, including when the root is below the cap.
+func TestEntryGroupEffortDenial(t *testing.T) {
+	p := &keyLimitEntry{t: t, mappedModel: "coding"}
+	group := &EntryGroup{EffortPolicy: routing.ReasoningEffortPolicy{Max: "medium", OverLimit: "deny", Mappings: []routing.ReasoningEffortMapping{{Model: "coding", From: "medium", To: "high"}}}}
+	in := EntryInput{Key: &EntryKey{ID: 1, Group: group}, Codex: true}
+	RunEntry(t.Context(), p, in, nil, []byte(`{"type":"response.create","model":"client","reasoning":{"effort":"low"},"input":[{"type":"configuration_update","reasoning":{"effort":"medium"}}]}`))
+	require.True(t, p.denied)
+	require.Equal(t, 1008, p.closed)
+	require.Contains(t, p.closeReason, "high")
+	require.Zero(t, p.acquired)
+	require.Zero(t, p.attempts)
 }

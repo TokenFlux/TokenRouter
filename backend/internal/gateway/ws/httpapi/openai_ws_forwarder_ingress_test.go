@@ -5988,16 +5988,16 @@ func TestOpenAIWSIngressPreviousResponseRecoveryEnabled(t *testing.T) {
 // low effort.
 func TestApplyOpenAIWSReasoningEffortPolicyUsesSessionModel(t *testing.T) {
 	hooks := &ws.OpenAIIngressHooks{
-		ReasoningEffortMappings: []routing.ReasoningEffortMapping{{
+		EffortModel: func(string) string { return "gpt-6-astra" }, EffortPolicy: routing.ReasoningEffortPolicy{Mappings: []routing.ReasoningEffortMapping{{
 			From:      "none",
 			To:        "low",
 			MatchType: "exact",
 			Model:     "gpt-6-astra",
-		}},
+		}}},
 	}
 	payload := []byte(`{"type":"response.create","reasoning":{"effort":"none"}}`)
 
-	updated, err := ws.ApplyReasoningEffortPolicy(payload, hooks, "gpt-6-astra")
+	updated, err := ws.ApplyReasoningEffortPolicy(payload, hooks, "public-alias")
 	require.NoError(t, err)
 	require.Equal(t, "low", gjson.GetBytes(updated, "reasoning.effort").String())
 }

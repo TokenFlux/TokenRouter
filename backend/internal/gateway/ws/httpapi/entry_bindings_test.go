@@ -254,7 +254,7 @@ func TestEntryAccessKeepsProjectionIndependentAndLazy(t *testing.T) {
 	require.Zero(t, reader.calls)
 	view.ModelMapping["alias"] = "changed"
 	require.Equal(t, "original", key.ModelMapping["alias"])
-	require.NotSame(t, &key.Group.ReasoningEffortMappings[0], &view.Group.ReasoningEffortMappings[0])
+	require.NotSame(t, &key.Group.ReasoningEffortMappings[0], &view.Group.EffortPolicy.Mappings[0])
 }
 
 // TestWSTurnPricing alternates a zero-priced model with an unpriced model in

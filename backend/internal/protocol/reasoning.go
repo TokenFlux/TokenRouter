@@ -44,7 +44,7 @@ func NormalizeReasoningEffort(raw string) string {
 // slice, starting with none followed by minimal through max. Callers may modify
 // the returned slice without affecting package state.
 func AllReasoningEfforts() []string {
-	return OpenAIReasoningMappingValues()
+	return []string{ReasoningNone, ReasoningMinimal, ReasoningLow, ReasoningMedium, ReasoningHigh, ReasoningXHigh, ReasoningMax}
 }
 
 // NormalizeClaudeOutputEffort trims and lowercases recognized Messages output
@@ -63,25 +63,4 @@ func NormalizeClaudeOutputEffort(raw string) *string {
 		// so callers can distinguish missing normalization from a recognized requested level.
 		return nil
 	}
-}
-
-// OpenAIReasoningEfforts returns comparable effort levels in ascending order,
-// from minimal through max. Each call creates a fresh slice so callers can
-// adjust their local supported-level list without modifying another caller's list.
-func OpenAIReasoningEfforts() []string {
-	return []string{ReasoningMinimal, ReasoningLow, ReasoningMedium, ReasoningHigh, ReasoningXHigh, ReasoningMax}
-}
-
-// AnthropicReasoningEfforts returns the ordered Messages effort levels from
-// low through max, including xhigh as a distinct value. Each call creates a
-// fresh slice that the caller can modify independently.
-func AnthropicReasoningEfforts() []string {
-	return []string{ReasoningLow, ReasoningMedium, ReasoningHigh, ReasoningXHigh, ReasoningMax}
-}
-
-// OpenAIReasoningMappingValues returns none followed by the ascending OpenAI
-// effort levels for administrator mapping choices. The returned slice is fresh;
-// none represents a mapping option outside the comparable effort ordering.
-func OpenAIReasoningMappingValues() []string {
-	return append([]string{ReasoningNone}, OpenAIReasoningEfforts()...)
 }

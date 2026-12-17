@@ -7,15 +7,13 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/accessview"
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
 // reasoning.go normalizes group reasoning controls and selects model-scoped
 // effort mappings.
 // Group reasoning policy maps a client's supplied effort before comparing its
-// ranked ceiling. OpenAI and Anthropic expose different declared effort sets,
-// and none is accepted as an OpenAI mapping choice while remaining outside the
-// ceiling ordering.
+// ranked ceiling. All providers use the same fixed levels. None is a
+// mapping choice outside the ceiling ordering.
 //
 // Model-scoped mappings choose exact matches first, then the longer matching
 // prefix or suffix, and finally unscoped rules. Saved order breaks ties within
@@ -32,7 +30,6 @@ const (
 	// Mapping limits bound saved entry counts and normalized string bytes before
 	// the administrator's ordered rewrite rules can reach request policy.
 	MaxReasoningEffortMappings = 64  // maximum mapping entry count
-	MaxReasoningEffortValueLen = 64  // maximum normalized effort bytes
 	MaxReasoningEffortModelLen = 200 // maximum scoped model bytes
 
 	// ReasoningEffortOverLimitDowngrade and ReasoningEffortOverLimitDeny select
@@ -102,99 +99,13 @@ func NormalizeMaxReasoningEffort(raw string) string {
 	return value
 }
 
-// NormalizeReasoningEffortMappingValue normalizes mapping labels and
-// additionally accepts none. That label can disable request reasoning, but
-// ReasoningEffortRank leaves it outside the ordering used for group ceiling
-// comparisons.
-func NormalizeReasoningEffortMappingValue(raw string) string {
-	return protocol.NormalizeReasoningEffort(raw)
-}
-
-// NormalizeRequestedOpenAIReasoningEffort applies mapping-value normalization
-// to a client effort, including none. Unknown values return empty; request
-// auditing retains recognized none separately from ranked group ceiling checks.
-func NormalizeRequestedOpenAIReasoningEffort(raw string) string {
-	return NormalizeReasoningEffortMappingValue(raw)
-}
-
-// ReasoningEffortValuesForPlatform returns the platform's declared comparable
-// effort labels in a fresh slice. OpenAI and Anthropic use their protocol sets,
-// while other platforms return nil for unsupported ceiling configuration.
-func ReasoningEffortValuesForPlatform(platform string) []string {
-	switch platform {
-	case capability.PlatformOpenAI:
-		return protocol.OpenAIReasoningEfforts()
-	case capability.PlatformAnthropic:
-		return protocol.AnthropicReasoningEfforts()
-	default:
-		return nil
-	}
-}
-
-// ReasoningEffortMappingValuesForPlatform returns declared mapping labels for
-// OpenAI or Anthropic in fresh storage. OpenAI includes none, Anthropic uses
-// its ranked set, and unsupported platforms return nil.
-func ReasoningEffortMappingValuesForPlatform(platform string) []string {
-	switch platform {
-	case capability.PlatformOpenAI:
-		return protocol.OpenAIReasoningMappingValues()
-	case capability.PlatformAnthropic:
-		return protocol.AnthropicReasoningEfforts()
-	default:
-		return nil
-	}
-}
-
-// NormalizeMaxReasoningEffortForPlatform validates a normalized ceiling against
-// the platform's declared ranked values. Blank input returns no ceiling even
-// for other platforms; populated unsupported labels or platforms return an
-// error.
-func NormalizeMaxReasoningEffortForPlatform(platform, raw string) (string, error) {
-	if strings.TrimSpace(raw) == "" {
-		return "", nil
-	}
-
-	allowedValues := ReasoningEffortValuesForPlatform(platform)
-	if len(allowedValues) == 0 {
-		return "", fmt.Errorf("reasoning effort policy is only supported for platforms %q and %q", capability.PlatformAnthropic, capability.PlatformOpenAI)
-	}
-
+// ParseMaxReasoningEffort accepts a blank ceiling or a ranked group level.
+func ParseMaxReasoningEffort(raw string) (string, error) {
 	value := NormalizeMaxReasoningEffort(raw)
-	if slices.Contains(allowedValues, value) {
-		return value, nil
+	if value == "" && strings.TrimSpace(raw) != "" {
+		return "", fmt.Errorf("reasoning effort ceiling %q is not supported", raw)
 	}
-	return "", fmt.Errorf(
-		"reasoning effort %q is not supported for platform %q; allowed values: %s",
-		raw,
-		platform,
-		strings.Join(allowedValues, ", "),
-	)
-}
-
-// NormalizeReasoningEffortMappingValueForPlatform validates a normalized
-// rewrite value against the platform's declared mapping set. Blank input
-// returns empty, and a nonblank value on an unsupported platform produces a
-// configuration error.
-func NormalizeReasoningEffortMappingValueForPlatform(platform, raw string) (string, error) {
-	if strings.TrimSpace(raw) == "" {
-		return "", nil
-	}
-
-	allowedValues := ReasoningEffortMappingValuesForPlatform(platform)
-	if len(allowedValues) == 0 {
-		return "", fmt.Errorf("reasoning effort policy is only supported for platforms %q and %q", capability.PlatformAnthropic, capability.PlatformOpenAI)
-	}
-
-	value := NormalizeReasoningEffortMappingValue(raw)
-	if slices.Contains(allowedValues, value) {
-		return value, nil
-	}
-	return "", fmt.Errorf(
-		"reasoning effort mapping value %q is not supported for platform %q; allowed values: %s",
-		raw,
-		platform,
-		strings.Join(allowedValues, ", "),
-	)
+	return value, nil
 }
 
 // NormalizeMaxReasoningEffortOverLimit trims and lowercases the configured
@@ -211,29 +122,11 @@ func NormalizeMaxReasoningEffortOverLimit(raw string) string {
 	}
 }
 
-// NormalizeMaxReasoningEffortOverLimitForPlatform validates the normalized
-// action for its platform. Downgrade is accepted for every platform, including
-// blank defaults, while deny requires either OpenAI or Anthropic as the
-// configured platform.
-func NormalizeMaxReasoningEffortOverLimitForPlatform(platform, raw string) (string, error) {
+// ParseReasoningEffortOverLimit rejects unknown actions on group writes.
+func ParseReasoningEffortOverLimit(raw string) (string, error) {
 	value := NormalizeMaxReasoningEffortOverLimit(raw)
 	if value == "" {
-		return "", fmt.Errorf(
-			"reasoning effort over-limit action %q is not supported; allowed values: %s, %s",
-			raw,
-			ReasoningEffortOverLimitDowngrade,
-			ReasoningEffortOverLimitDeny,
-		)
-	}
-	if value == ReasoningEffortOverLimitDowngrade {
-		return value, nil
-	}
-	if platform != capability.PlatformAnthropic && platform != capability.PlatformOpenAI {
-		return "", fmt.Errorf(
-			"reasoning effort over-limit deny is only supported for platforms %q and %q",
-			capability.PlatformAnthropic,
-			capability.PlatformOpenAI,
-		)
+		return "", fmt.Errorf("reasoning effort over-limit action %q is not supported", raw)
 	}
 	return value, nil
 }
@@ -328,7 +221,7 @@ func SelectReasoningEffortMapping(mappings []ReasoningEffortMapping, from, reque
 	}
 	candidates := make([]candidate, 0, len(mappings))
 	for i, mapping := range mappings {
-		if NormalizeReasoningEffortMappingValue(mapping.From) != from {
+		if protocol.NormalizeReasoningEffort(mapping.From) != from {
 			continue
 		}
 		model := strings.TrimSpace(mapping.Model)
@@ -383,7 +276,7 @@ func SelectReasoningEffortMapping(mappings []ReasoningEffortMapping, from, reque
 
 // NormalizeReasoningEffortMappings validates and returns a new ordered slice of
 // canonical rewrite rules. It limits entry count, normalizes source and target
-// effort for the platform, and trims model scope text before checking its byte
+// group effort, and trims model scope text before checking its byte
 // length.
 //
 // A populated model defaults to exact matching; an empty model discards its
@@ -391,7 +284,7 @@ func SelectReasoningEffortMapping(mappings []ReasoningEffortMapping, from, reque
 // scope type, and case-folded model, so the same source can remain in distinct
 // scopes. The first invalid rule rejects the entire result, and an empty input
 // returns an allocated empty slice.
-func NormalizeReasoningEffortMappings(platform string, raw []ReasoningEffortMapping) ([]ReasoningEffortMapping, error) {
+func NormalizeReasoningEffortMappings(raw []ReasoningEffortMapping) ([]ReasoningEffortMapping, error) {
 	// Bound administrator rule count before allocating the normalized mapping
 	// slice.
 	if len(raw) > MaxReasoningEffortMappings {
@@ -401,20 +294,10 @@ func NormalizeReasoningEffortMappings(platform string, raw []ReasoningEffortMapp
 	normalized := make([]ReasoningEffortMapping, 0, len(raw))
 	seen := make(map[string]struct{}, len(raw))
 	for i, mapping := range raw {
-		from := NormalizeReasoningEffortMappingValue(mapping.From)
-		to := NormalizeReasoningEffortMappingValue(mapping.To)
+		from := protocol.NormalizeReasoningEffort(mapping.From)
+		to := protocol.NormalizeReasoningEffort(mapping.To)
 		if from == "" || to == "" {
 			return nil, fmt.Errorf("reasoning effort mapping %d contains an empty or unknown value", i+1)
-		}
-		// These limits count bytes in normalized effort labels.
-		if len(from) > MaxReasoningEffortValueLen || len(to) > MaxReasoningEffortValueLen {
-			return nil, fmt.Errorf("reasoning effort mapping %d values cannot exceed %d characters", i+1, MaxReasoningEffortValueLen)
-		}
-		if _, err := NormalizeReasoningEffortMappingValueForPlatform(platform, from); err != nil {
-			return nil, fmt.Errorf("reasoning effort mapping %d source: %w", i+1, err)
-		}
-		if _, err := NormalizeReasoningEffortMappingValueForPlatform(platform, to); err != nil {
-			return nil, fmt.Errorf("reasoning effort mapping %d target: %w", i+1, err)
 		}
 		model := strings.TrimSpace(mapping.Model)
 		// Scoped model limits count UTF-8 bytes after trimming.
@@ -478,7 +361,7 @@ func (p ReasoningEffortPolicy) Resolve(model, requested string) (string, error) 
 // text with false; matched targets are trimmed without another rewrite.
 func MapReasoningEffort(raw string, mappings []ReasoningEffortMapping, requestModel string) (string, bool) {
 	value := strings.TrimSpace(raw)
-	canonical := NormalizeReasoningEffortMappingValue(value)
+	canonical := protocol.NormalizeReasoningEffort(value)
 	if canonical == "" {
 		return value, false
 	}

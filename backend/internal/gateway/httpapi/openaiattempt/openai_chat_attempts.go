@@ -121,7 +121,7 @@ func (b *openAIChatAttemptBridge) SelectionFailure(err error, excludedCount int,
 }
 
 // Forward executes the current Chat provider with group-mapped input and client
-// policy. It rebuilds forwardBody from the admitted body before reading TLS
+// policy. It reuses the prepared group body when reading TLS
 // identity and checking policy. Acquired provider cleanup runs when that
 // exchange returns, before Cyber processing and outcome capture for the outer
 // text loop.
@@ -136,13 +136,6 @@ func (b *openAIChatAttemptBridge) Forward() textflow.ResponseOutcome {
 	gatewayhttp.SetOpsLatencyMs(b.c, gatewayhttp.OpsRoutingLatencyMsKey, time.Since(b.routingStart).Milliseconds())
 	forwardStart := time.Now()
 
-	// Rebuild input from the admitted body for each provider, applying the
-	// current group mapping before platform conversion so prior attempt
-	// edits cannot become source input.
-	b.forwardBody = b.body
-	if b.groupMapping.Mapped && b.bindings.Forward.ReplaceModelInBody != nil {
-		b.forwardBody = b.bindings.Forward.ReplaceModelInBody(b.body, b.groupMapping.MappedModel)
-	}
 	b.writerSizeBeforeForward = gatewayhttp.HeartbeatAdjustedWrittenSize(b.c)
 	// Release provider capacity on policy rejection and exchange return
 	// before Cyber and completion handling consume the retained

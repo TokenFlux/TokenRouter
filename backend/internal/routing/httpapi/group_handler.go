@@ -158,8 +158,8 @@ type CreateGroupRequest struct {
 	// OpenAIPersistentEnabled defaults to true on creation. Updates retain the
 	// saved permission when the field is omitted.
 	OpenAIPersistentEnabled *bool `json:"openai_persistent_enabled"`
-	// MaxReasoningEffort supplies the ceiling for effort in supported OpenAI or
-	// Anthropic request fields; an empty input leaves that ceiling unconfigured.
+	// MaxReasoningEffort caps explicit effort across all group providers.
+	// Blank leaves the ceiling unconfigured.
 	MaxReasoningEffort string `json:"max_reasoning_effort"` // requested reasoning effort ceiling
 	// MaxReasoningEffortOverLimit selects downgrade or deny above the ceiling;
 	// GroupAdmin normalizes an empty input to the downgrade action.

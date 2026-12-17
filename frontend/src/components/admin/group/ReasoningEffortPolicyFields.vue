@@ -193,8 +193,8 @@ import {
   createReasoningEffortMappingRow,
   normalizeReasoningEffortOverLimit,
   normalizeReasoningEffortMatchType,
-  reasoningEffortMappingOptionsForPlatform,
-  reasoningEffortOptionsForPlatform,
+  groupEffortMappingOptions,
+  groupEffortLimitOptions,
   reasoningEffortOverLimitDeny,
   reasoningEffortOverLimitDowngrade,
   validateReasoningEffortMappings,
@@ -235,8 +235,8 @@ const { t } = useI18n()
 // showValidation controls error visibility, while the adjacent choice lists translate supported
 // ceiling, over-limit, and scope values.
 const showValidation = ref(false)
-const reasoningEffortOptions = computed(() => reasoningEffortOptionsForPlatform())
-const reasoningEffortMappingOptions = computed(() => reasoningEffortMappingOptionsForPlatform())
+const reasoningEffortOptions = groupEffortLimitOptions()
+const reasoningEffortMappingOptions = groupEffortMappingOptions()
 const overLimitOptions = computed(() => [
   {
     value: reasoningEffortOverLimitDowngrade,

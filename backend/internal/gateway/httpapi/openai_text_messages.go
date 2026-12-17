@@ -35,9 +35,8 @@ import (
 
 // Messages admits HTTP Messages input for compatible text execution. It
 // validates key, acting subject and group protocol permission before body
-// reading, then prepares client identity and binds group effort policy for
-// later conversion. At this admission step, stream preference uses gjson Bool
-// coercion.
+// reading. It resolves client identity and applies effort to the group model
+// before selection. Stream preference uses gjson Bool coercion.
 //
 // Moderation runs before group model mapping and provider-layer model
 // preparation. After user-slot waiting, the configured Eligibility call checks
@@ -143,7 +142,6 @@ func (h *OpenAITextHandler) Messages(c *gin.Context) {
 		writeClientGroupFallbackError(c, err, h.anthropicErrorResponse)
 		return
 	}
-	h.backend.MessageReasoning(c, apiKey, body)
 	reqStream := gjson.GetBytes(body, "stream").Bool()
 
 	reqLog = reqLog.With(zap.String("model", reqModel), zap.Bool("stream", reqStream))
@@ -157,24 +155,12 @@ func (h *OpenAITextHandler) Messages(c *gin.Context) {
 		return
 	}
 
-	// Preview the bound OpenAI group effort policy without mutating body so
-	// provider effort_model_mapping and selection observe downgraded or mapped
-	// efforts while conversion still applies over-limit rejection and audit capture.
-	effortSourceBody := body
-	if policyBody, changed, policyErr := requeststate.ApplyOpenAIReasoningEffortPolicyFromContext(c.Request.Context(), body); policyErr == nil && changed {
-		effortSourceBody = policyBody
+	groupMappingMsgRoutePlan, admitted, err := bindTextRoute(c, apiKey.Group, h.backend.Plan(c.Request.Context(), apiKey, reqModel), protocol.ProtocolAnthropicMessages, body)
+	if err != nil {
+		h.anthropicErrorResponse(c, http.StatusForbidden, "permission_error", err.Error())
+		return
 	}
-	// Capture request effort before planning so provider effort_model_mapping
-	// rules participate in route resolution and selection.
-	c.Request = c.Request.WithContext(requeststate.WithRoutingReasoningEffort(
-		c.Request.Context(),
-		requeststate.ExtractRoutingReasoningEffort(effortSourceBody, protocol.ProtocolAnthropicMessages),
-	))
-	// Plan from admitted canonical input after moderation. Retain the group
-	// model for provider rules while the original model remains available for client attribution.
-	groupMappingMsgRoutePlan := h.backend.Plan(c.Request.Context(), apiKey, reqModel)
 	groupMappingMsg := groupMappingMsgRoutePlan.Mapping()
-	h.backend.BindPlan(c, groupMappingMsgRoutePlan)
 	groupMappedModel := strings.TrimSpace(groupMappingMsg.MappedModel)
 	if groupMappedModel == "" {
 		groupMappedModel = reqModel
@@ -238,7 +224,7 @@ func (h *OpenAITextHandler) Messages(c *gin.Context) {
 	call := OpenAITextCall{
 		Route:    groupMappingMsgRoutePlan,
 		Protocol: protocol.ProtocolAnthropicMessages, Key: apiKey, Subject: subject, Subscription: subscription,
-		Body: body, Model: reqModel, SessionHash: sessionHash, Platform: requestPlatform, Stream: reqStream,
+		Body: body, ForwardBody: admitted, Model: reqModel, SessionHash: sessionHash, Platform: requestPlatform, Stream: reqStream,
 		StreamStarted: &streamStarted, RoutingStart: routingStart, Log: reqLog, Mapping: groupMappingMsg,
 		ProviderLayerModel: providerLayerModel, PromptCacheKey: promptCacheKey,
 	}

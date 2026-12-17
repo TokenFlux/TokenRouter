@@ -179,14 +179,6 @@ func (h *OpenAITextHandler) Responses(c *gin.Context) {
 		h.errorResponse(c, outcome.status, outcome.kind, outcome.message)
 		return
 	}
-	if cappedBody, changed, policyErr := h.backend.Reasoning(c, apiKey, body); policyErr != nil {
-		recordIngressValidate()
-		h.backend.PolicyDenied(c)
-		h.errorResponse(c, http.StatusForbidden, "permission_error", policyErr.Error())
-		return
-	} else if changed {
-		body = cappedBody
-	}
 	// Repair automation, delegation, and official Codex standalone missing-call-ID
 	// outputs in one pass; session identity retains the pre-repair bytes.
 	bootstrapStart := time.Now()
@@ -275,19 +267,13 @@ func (h *OpenAITextHandler) Responses(c *gin.Context) {
 		return
 	}
 
-	// Capture the post-policy request effort before planning so provider
-	// effort_model_mapping rules participate in route resolution and selection.
-	c.Request = c.Request.WithContext(requeststate.WithRoutingReasoningEffort(
-		c.Request.Context(),
-		requeststate.ExtractRoutingReasoningEffortForContext(c.Request.Context(), body, protocol.ProtocolOpenAIResponses),
-	))
-	// Group model G controls image concurrency and endpoint capability; client model R identifies logs and
-	// sessions.
-	// Store the group and mapped model in the execution plan.
-	groupMappingRoutePlan := h.backend.Plan(c.Request.Context(), apiKey, reqModel)
+	groupMappingRoutePlan, admitted, err := bindTextRoute(c, apiKey.Group, h.backend.Plan(c.Request.Context(), apiKey, reqModel), protocol.ProtocolOpenAIResponses, body)
+	if err != nil {
+		h.errorResponse(c, http.StatusForbidden, "permission_error", err.Error())
+		return
+	}
 	groupMapping := groupMappingRoutePlan.Mapping()
-	h.backend.BindPlan(c, groupMappingRoutePlan)
-	forwardBody, routingModel, forwardImageIntent := h.backend.ImageIntent(reqModel, body, groupMapping, h.backend.Platform(apiKey))
+	forwardBody, routingModel, forwardImageIntent := h.backend.ImageIntent(reqModel, admitted, groupMapping, h.backend.Platform(apiKey))
 	forwardModel := strings.TrimSpace(routingModel)
 	if forwardModel == "" {
 		forwardModel = reqModel

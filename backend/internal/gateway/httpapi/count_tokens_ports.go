@@ -91,6 +91,7 @@ type CountHTTPPorts struct {
 
 // countAttempt retains one HTTP count request across selection and prepared attempts.
 type countAttempt struct {
+	body  []byte         // group-adjusted count payload, shared across provider attempts
 	ports CountHTTPPorts // bound count dependencies
 	c     *gin.Context   // current HTTP request context
 	key   *apikey.APIKey // copied request key view
@@ -204,11 +205,14 @@ func (p CountHTTPPorts) FailoverObservation(ctx context.Context, event string, v
 // Callers supply a usable key and parsed request after funding preflight.
 // The initial plan receives Messages protocol, and attempt state retains a copied
 // key alongside the original parsed input and selection hash.
-func (p CountHTTPPorts) Execution(c *gin.Context, key *apikey.APIKey, parsed *requeststate.ParsedRequest, hash string, log *zap.Logger) textflow.CountPorts {
+func (p CountHTTPPorts) Execution(c *gin.Context, key *apikey.APIKey, parsed *requeststate.ParsedRequest, hash string, log *zap.Logger) (textflow.CountPorts, error) {
 	plan := p.Executor.PlanCountRoute(c.Request.Context(), key, parsed.Model).WithClientProtocol(protocol.ProtocolAnthropicMessages)
-	ctx := requeststate.WithRoutePlan(requeststate.WithGroup(c.Request.Context(), key.Group), plan)
-	c.Request = c.Request.WithContext(ctx)
-	return &countAttempt{ports: p, c: c, key: apikey.CopyAPIKey(key), parsed: parsed, hash: hash, log: log}
+	c.Request = c.Request.WithContext(requeststate.WithGroup(c.Request.Context(), key.Group))
+	_, admitted, err := bindTextRoute(c, key.Group, plan, protocol.ProtocolAnthropicMessages, parsed.Body.Bytes())
+	if err != nil {
+		return nil, err
+	}
+	return &countAttempt{ports: p, c: c, key: apikey.CopyAPIKey(key), parsed: parsed, body: admitted, hash: hash, log: log}, nil
 }
 
 // PrepareGroupAttempt copies parsed state and resolves group mapping for one attempt.
@@ -217,8 +221,7 @@ func (p CountHTTPPorts) Execution(c *gin.Context, key *apikey.APIKey, parsed *re
 // The upstream-accepted callback is cleared by cloning, and the group ID receives
 // a separate pointer copied from the key when present.
 //
-// Mapping starts from requested on each call, preventing a previous attempt's
-// mapped model from becoming this attempt's mapping source. Unmapped preparation
+// Reuse the admitted plan across provider retries. Unmapped preparation
 // keeps supplied bytes; mapped preparation replaces the body and refreshes its
 // parsed fields. Callers leave shared input bytes and SessionContext unchanged
 // while an attempt uses them, and provide a route planner. Clone or reparse
@@ -236,7 +239,11 @@ func PrepareGroupAttempt(ctx context.Context, parsed *requeststate.ParsedRequest
 		groupID = &id
 	}
 	attempt.GroupID = groupID
-	mapping := plan(ctx, key, requested).Mapping()
+	route, ok := requeststate.RoutePlanFromContext(ctx)
+	if !ok || route.Models().RequestedModel != requested || groupID != nil && route.GroupID() != *groupID {
+		route = plan(ctx, key, requested)
+	}
+	mapping := route.Mapping()
 	if !mapping.Mapped {
 		return attempt, mapping, nil
 	}
@@ -299,7 +306,7 @@ func (b *countAttempt) SelectionFailed(err error, last *textflow.AttemptFailure)
 // false, stopping the loop before forwarding this selected target.
 func (b *countAttempt) Prepare(_ textflow.Selection) bool {
 	var err error
-	b.attempt, _, err = PrepareGroupAttempt(b.Context(), b.parsed, b.parsed.Body.Bytes(), b.key, b.parsed.Model, b.ports.Executor.PlanCountRoute)
+	b.attempt, _, err = PrepareGroupAttempt(b.Context(), b.parsed, b.body, b.key, b.parsed.Model, b.ports.Executor.PlanCountRoute)
 	if err != nil {
 		WriteAnthropicError(b.c, http.StatusBadRequest, "invalid_request_error", "", "Failed to parse request body")
 		return false

@@ -185,18 +185,6 @@ func (p OpenAITokenPorts) Plan(ctx context.Context, key *apikey.APIKey, model st
 	return p.Execution.PlanTokenRoute(ctx, apikey.CopyAPIKey(key), model)
 }
 
-// BindPlan replaces the request context with one carrying the supplied route
-// plan and its client protocol when present. Callers provide a nonnil HTTP
-// request; selection and model preparation subsequently read this request's
-// plan and client protocol rather than shared authentication state.
-func (OpenAITokenPorts) BindPlan(c *gin.Context, plan routing.RoutePlan) {
-	ctx := c.Request.Context()
-	if source := plan.ClientProtocol(); source != "" {
-		ctx = requeststate.WithClientProtocol(ctx, source)
-	}
-	c.Request = c.Request.WithContext(requeststate.WithRoutePlan(ctx, plan))
-}
-
 // PreviousKind classifies a supplied previous_response_id string using OpenAI
 // Responses identifier prefix rules.
 func (OpenAITokenPorts) PreviousKind(id string) string {

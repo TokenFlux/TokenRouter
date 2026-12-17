@@ -78,7 +78,7 @@ type OpenAITextCall struct {
 	// Execution borrows these bytes until return; unchanged transformations can
 	// share their backing storage, so callers keep every retained view stable.
 	// Body: admitted canonical execution bytes.
-	// ForwardBody: group-mapped first-attempt request bytes.
+	// ForwardBody: admitted effort and, for Responses, group-mapped identity.
 	// SessionHashBody: Responses bytes before effort/bootstrap rewriting.
 	Body, ForwardBody, SessionHashBody []byte
 	// Model, ForwardModel, SessionHash, PreviousResponseID and Platform retain
@@ -156,15 +156,6 @@ type OpenAITextBackend interface {
 	// Snapshot captures canonical text input for later cyber-warning attribution
 	// using the selected protocol.
 	Snapshot(*gin.Context, protocol.ProtocolID, []byte)
-	// Reasoning records requested effort and applies the current OpenAI group
-	// effort policy to input bytes. Callers adopt changed bytes and reject
-	// returned policy errors before moderation or upstream execution begins.
-	Reasoning(*gin.Context, *apikey.APIKey, []byte) ([]byte, bool, error)
-	// MessageReasoning binds requested Messages effort and any applicable
-	// conversion policy in request context. A missing usable client
-	// output_config.effort keeps the bridge-generated default outside that
-	// binding; later conversion applies the stored policy.
-	MessageReasoning(*gin.Context, *apikey.APIKey, []byte)
 	// PolicyDenied records local policy limitation on the current request for
 	// Ops.
 	PolicyDenied(*gin.Context)
@@ -197,9 +188,6 @@ type OpenAITextBackend interface {
 	// Plan resolves group model mapping and route policy for the admitted key and
 	// model.
 	Plan(context.Context, *apikey.APIKey, string) routing.RoutePlan
-	// BindPlan installs the resolved group route plan in the live request
-	// context.
-	BindPlan(*gin.Context, routing.RoutePlan)
 	// ImageIntent derives group-mapped body/model and broad image intent for
 	// Responses preparation. Callers use the returned mapped input for explicit
 	// admission checks while retaining canonical bytes for request identity and

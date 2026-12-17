@@ -65,7 +65,7 @@ func TestOpenAITextHTTPPreludeErrorOrder(t *testing.T) {
 		require.Contains(t, w.Body.String(), "Failed to parse request body")
 		require.Contains(t, p.events, "keepalive-start")
 		require.Equal(t, "keepalive-stop", p.events[len(p.events)-1])
-		require.NotContains(t, p.events, "reasoning")
+		require.NotContains(t, p.events, "plan")
 	})
 	t.Run("owner denial precedes moderation and slot", func(t *testing.T) {
 		p, h, c, w, _ := newOpenAITextEntryProbe(t, `{"model":"gpt-5","previous_response_id":"resp_private","input":"hi"}`)
@@ -141,13 +141,14 @@ func TestOpenAITextHTTPWaitAndSnapshot(t *testing.T) {
 		require.NotContains(t, p.events, "execution")
 	})
 	t.Run("responses hashes prompt before reasoning rewrite", func(t *testing.T) {
-		original := `{"model":"gpt-5","input":"hi"}`
+		original := `{"model":"gpt-5","input":"hi","reasoning":{"effort":"high"}}`
 		p, h, c, _, _ := newOpenAITextEntryProbe(t, original)
-		p.rewrite = []byte(`{"model":"gpt-5","input":"rewritten"}`)
+		p.key.Group = &routing.Group{MaxReasoningEffort: "low"}
 		h.Responses(c)
 		require.NotNil(t, p.call)
 		require.Equal(t, []byte(original), p.call.SessionHashBody)
-		require.Equal(t, p.rewrite, p.call.Body)
+		require.Equal(t, []byte(original), p.call.Body)
+		require.Contains(t, string(p.call.ForwardBody), `"effort":"low"`)
 		require.NotNil(t, p.call.SelectionContext)
 	})
 }

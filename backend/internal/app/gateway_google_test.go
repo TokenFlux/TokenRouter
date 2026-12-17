@@ -50,6 +50,7 @@ func TestGeminiNativeHTTP_PersistsReasoningEffort(t *testing.T) {
 		wantWireLevel     bool   // whether upstream receives thinkingLevel in JSON
 		wantRequested     string // expected persisted requested_reasoning_effort
 		wantReasoning     string // expected persisted reasoning_effort
+		ceiling           string // optional group effort cap
 		wantUpstreamModel string // expected persisted upstream model
 	}{
 		{
@@ -60,6 +61,13 @@ func TestGeminiNativeHTTP_PersistsReasoningEffort(t *testing.T) {
 			wantWireLevel:     true,
 			wantRequested:     "high",
 			wantReasoning:     "high",
+			wantUpstreamModel: "gemini-4-hydrogen",
+		},
+		{
+			name:             "group ceiling retains requested effort",
+			path:             "/v1beta/models/gemini-4-hydrogen:generateContent",
+			wantUpstreamPath: "/v1beta/models/gemini-4-hydrogen:generateContent",
+			wantWireLevel:    true, wantRequested: "high", wantReasoning: "low", ceiling: "low",
 			wantUpstreamModel: "gemini-4-hydrogen",
 		},
 		{
@@ -108,7 +116,7 @@ func TestGeminiNativeHTTP_PersistsReasoningEffort(t *testing.T) {
 
 			groupID := int64(82)
 			group := &routing.Group{
-				ID: groupID, Hydrated: true, Status: "active", RateMultiplier: 1,
+				MaxReasoningEffort: tc.ceiling, ID: groupID, Hydrated: true, Status: "active", RateMultiplier: 1,
 				AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent},
 			}
 			cfg := &config.Config{}
@@ -193,7 +201,7 @@ func TestGeminiNativeHTTP_PersistsReasoningEffort(t *testing.T) {
 			require.Equal(t, tc.wantUpstreamPath, exchange.path)
 			require.Equal(t, tc.wantWireLevel, gjson.GetBytes(exchange.body, "generationConfig.thinkingConfig.thinkingLevel").Exists())
 			if tc.wantWireLevel {
-				require.Equal(t, "HIGH", gjson.GetBytes(exchange.body, "generationConfig.thinkingConfig.thinkingLevel").String())
+				require.Equal(t, strings.ToUpper(tc.wantReasoning), gjson.GetBytes(exchange.body, "generationConfig.thinkingConfig.thinkingLevel").String())
 			}
 
 			require.Equal(t, 1, logs.Calls)

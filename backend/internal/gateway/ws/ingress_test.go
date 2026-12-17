@@ -27,3 +27,17 @@ func TestResponseHeaderValueMatchesCaseInsensitively(t *testing.T) {
 		"x-codex-turn-state": {"lowercase"},
 	}, wsTurnStateHeader))
 }
+
+// TestRestoreReplayUpdate rewinds only the active fixed update. The cached
+// root and older turns must retain their exact settings on replacement.
+func TestRestoreReplayUpdate(t *testing.T) {
+	raw := []byte(`{"reasoning":{"effort":"low"},"input":[{"type":"configuration_update","reasoning":{"effort":"low"}},{"type":"configuration_update","reasoning":{"effort":"medium"}}]}`)
+	restored, err := restoreReplayUpdate(raw, new("high"))
+	require.NoError(t, err)
+	require.JSONEq(t, `{"reasoning":{"effort":"low"},"input":[{"type":"configuration_update","reasoning":{"effort":"low"}},{"type":"configuration_update","reasoning":{"effort":"high"}}]}`, string(restored))
+	for _, requested := range []*string{nil, new("persistent")} {
+		unchanged, err := restoreReplayUpdate(raw, requested)
+		require.NoError(t, err)
+		require.Equal(t, raw, unchanged)
+	}
+}

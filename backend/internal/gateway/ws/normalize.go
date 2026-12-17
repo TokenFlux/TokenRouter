@@ -9,6 +9,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
@@ -22,8 +23,8 @@ import (
 // image permission using the routing form.
 //
 // The request also carries identity metadata that must be scoped to its
-// selected provider. RequestNormalizer saves pre-scope bytes for later
-// replacement-provider replay, then applies provider scoping, Lite fields,
+// selected provider. RequestNormalizer retains client bytes for
+// replacement-provider replay and applies provider scoping, Lite fields,
 // image transformations, model mutation, and Fast policy. Requested effort is
 // captured before reasoning rules rewrite it. The retained client model changes
 // only after this sequence succeeds, so a rejected normalization does not
@@ -169,10 +170,6 @@ func (s *RequestNormalizer) Normalize(ctx context.Context, raw []byte, applyUser
 		}
 		normalized = next
 	}
-	// Retain separate bytes before provider identity scoping, giving current-turn
-	// failover construction metadata that can be scoped for the replacement
-	// target.
-	providerIdentitySourceRaw := append([]byte(nil), normalized...)
 	providerScopedPayload, providerScoped, scopeErr := p.ScopeIdentity(normalized)
 	if scopeErr != nil {
 		return ClientPayload{}, p.CloseError(1008, "invalid websocket identity metadata", scopeErr)
@@ -281,18 +278,17 @@ func (s *RequestNormalizer) Normalize(ctx context.Context, raw []byte, applyUser
 	s.State.OriginalModel = originalModel
 
 	return ClientPayload{
-		PayloadRaw:                normalized,
-		ProviderIdentitySourceRaw: providerIdentitySourceRaw,
-		RawForHash:                trimmed,
-		PromptCacheKey:            promptCacheKey,
-		PreviousResponseID:        previousResponseID,
-		OriginalModel:             originalModel,
-		RoutingModel:              routingModel,
-		ImageBillingModel:         imageBillingModel,
-		ImageSizeTier:             imageSizeTier,
-		ImageInputSize:            imageInputSize,
-		PayloadBytes:              len(normalized),
-		RequestedReasoningEffort:  requestedReasoningEffort,
+		PayloadRaw:               normalized,
+		ClientRaw:                trimmed,
+		PromptCacheKey:           promptCacheKey,
+		PreviousResponseID:       previousResponseID,
+		OriginalModel:            originalModel,
+		RoutingModel:             routingModel,
+		ImageBillingModel:        imageBillingModel,
+		ImageSizeTier:            imageSizeTier,
+		ImageInputSize:           imageInputSize,
+		PayloadBytes:             len(normalized),
+		RequestedReasoningEffort: requestedReasoningEffort,
 	}, nil
 }
 
@@ -301,28 +297,13 @@ func (s *RequestNormalizer) Normalize(ctx context.Context, raw []byte, applyUser
 // supplied bytes; callers provide the retained client model when a later frame
 // omits it.
 func ApplyReasoningEffortPolicy(payload []byte, hooks *OpenAIIngressHooks, requestModel string) ([]byte, error) {
-	if hooks == nil || (hooks.MaxReasoningEffort == "" && len(hooks.ReasoningEffortMappings) == 0) {
+	if hooks == nil || hooks.Chain.InheritsEffort(payload) {
 		return payload, nil
 	}
-	// A previous update already passed the group's policy. Mapping the pinned
-	// root here would rewrite cached history or reject the wrong mode.
-	if hooks.Chain.InheritsEffort(payload) {
-		return payload, nil
+	if hooks.EffortModel != nil && len(hooks.EffortPolicy.Mappings) > 0 {
+		requestModel = hooks.EffortModel(requestModel)
 	}
 	ctx := requeststate.WithResponsesFeatures(context.Background(), wire.ResponsesFeatures{Codex: hooks.Chain.Codex()})
-	updated, changed, err := requeststate.ApplyOpenAIReasoningEffortPolicyForContext(
-		ctx,
-		payload,
-		hooks.MaxReasoningEffort,
-		hooks.ReasoningEffortMappings,
-		hooks.MaxReasoningEffortOverLimit,
-		strings.TrimSpace(requestModel),
-	)
-	if err != nil {
-		return payload, err
-	}
-	if changed {
-		return updated, nil
-	}
-	return payload, nil
+	updated, _, err := requeststate.ApplyReasoningEffortPolicy(ctx, payload, protocol.ProtocolResponsesWebSocket, requestModel, hooks.EffortPolicy)
+	return updated, err
 }

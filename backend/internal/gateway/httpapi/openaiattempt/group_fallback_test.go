@@ -39,7 +39,7 @@ func TestGroupFallbackRebuildsPlanAndKeepsForcedPlatform(t *testing.T) {
 	original := &apikey.APIKey{ID: 10, GroupID: new(int64(1)), Group: &routing.Group{ID: 1, FallbackGroupIDOnInvalidRequest: &targetID}}
 	target := apikey.CopyAPIKey(original)
 	target.GroupID = &targetID
-	target.Group = &routing.Group{ID: 2, Status: routing.StatusActive, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages}}
+	target.Group = &routing.Group{ID: 2, ReasoningEffortMappings: []routing.ReasoningEffortMapping{{From: "high", To: "low", Model: "target-model"}}, Status: routing.StatusActive, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages}}
 	resolveCount := 0
 	runtime := New(Bindings{
 		Forward: ForwardPorts{
@@ -66,11 +66,14 @@ func TestGroupFallbackRebuildsPlanAndKeepsForcedPlatform(t *testing.T) {
 		}},
 	})
 	started := false
-	bridge := &responsesAttemptBridge{bindings: runtime.bindings, c: c, apiKey: original, reqModel: "public-model", body: []byte(`{"model":"public-model"}`), forwardBody: []byte(`{"model":"old-model"}`), streamStarted: &started}
+	bridge := &responsesAttemptBridge{bindings: runtime.bindings, c: c, apiKey: original, reqModel: "public-model", body: []byte(`{"model":"public-model","output_config":{"effort":"high"}}`), forwardBody: []byte(`{"model":"old-model","output_config":{"effort":"medium"}}`), streamStarted: &started}
 	handled, retry := bridge.TryGroupFallback(&antigravity.PromptTooLongError{})
 	require.True(t, handled)
 	require.True(t, retry)
 	require.Equal(t, "target-model", gjson.GetBytes(bridge.forwardBody, "model").String())
+	require.Equal(t, "low", gjson.GetBytes(bridge.forwardBody, "output_config.effort").String())
+	require.Equal(t, "low", requeststate.RoutingReasoningEffortFromContext(bridge.Context()))
+	require.Equal(t, "high", *requeststate.RequestedReasoningEffortFromContext(bridge.Context()))
 	require.Equal(t, int64(1), *original.GroupID)
 	require.Same(t, target, bridge.apiKey)
 	forced, _ := apikey.ForcePlatformFromContext(bridge.Context())

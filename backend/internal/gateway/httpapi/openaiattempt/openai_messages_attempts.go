@@ -22,20 +22,19 @@ import (
 // openai_messages_attempts.go manages Messages attempt models, retry readiness
 // and completion capture.
 // Messages attempts retain the provider-layer model separately from the
-// original client model and use a request-local cache for group-mapped body
-// bytes. Each selected provider receives those bytes with its own
+// original client model and reuse the group-mapped body across retries.
+// Each selected provider receives those bytes with its own
 // TLS/client-policy check, and the common bridge supplies capacity and admitted
 // funding state.
 //
 // Native interception stops execution before Cyber and completion observation.
 // Otherwise the attempt separates result presence, images, native partial
-// usage, and commitment for the text loop. Reasoning-limit rejection stops a
-// nonimage result locally; usage-bearing partial results remain available to
+// usage, and commitment for the text loop. Usage-bearing partial results remain available to
 // completion. Writer-size changes close retry readiness, and terminal failures
 // use Messages output while successful completion captures the
 // Messages-specific group mapping rather than the embedded Responses mapping.
 
-// openAIMessageAttemptBridge adds Messages model mapping and body caching to
+// openAIMessageAttemptBridge adds Messages model mapping to
 // shared attempts.
 type openAIMessageAttemptBridge struct {
 	responsesAttemptBridge // embedded admitted request state
@@ -51,10 +50,6 @@ type openAIMessageAttemptBridge struct {
 	// input and completion pricing. Group fallback updates it after the
 	// shared destination switch.
 	groupMappingMsg routing.GroupMappingResult
-	// mappedBodyForMessages caches request-local model replacement results.
-	// Forward reads its retained bytes as immutable across serial provider
-	// selections and retries.
-	mappedBodyForMessages func(bool, string) []byte
 }
 
 // Select resolves a Messages provider with separate client and provider-layer
@@ -142,15 +137,14 @@ func (b *openAIMessageAttemptBridge) SelectionFailure(err error, excludedCount i
 
 // Forward executes group-mapped Messages input with the current selected
 // provider. It binds the shared native stream marker and obtains immutable
-// mapped bytes from the request-local cache. Provider cleanup runs after policy
+// mapped bytes from the admitted group route. Provider cleanup runs after policy
 // or exchange return, and native interception returns a stop outcome before
 // later request observations.
 //
 // Other results record Cyber handling and measured response latency,
 // subtracting upstream time only when it fits inside the total duration. Native
 // usage, images, HTTP commitment, and retry classification remain independent
-// outcome evidence. A reasoning-effort limit error without images sets Stop
-// locally; the text loop handles remaining partial-result and completion
+// outcome evidence. The text loop handles partial-result and completion
 // decisions.
 func (b *openAIMessageAttemptBridge) Forward() textflow.ResponseOutcome {
 	gatewayhttp.BindNativeMessageStreamState(b.c, b.streamStarted)
@@ -158,10 +152,7 @@ func (b *openAIMessageAttemptBridge) Forward() textflow.ResponseOutcome {
 	gatewayhttp.SetOpsLatencyMs(b.c, gatewayhttp.OpsRoutingLatencyMsKey, time.Since(b.routingStart).Milliseconds())
 	forwardStart := time.Now()
 
-	// Read mapped input from this request's canonical cache before platform
-	// conversion, keeping each provider attempt from inheriting mutable
-	// output from the previous conversion.
-	attemptBody := b.mappedBodyForMessages(b.groupMappingMsg.Mapped, b.groupMappingMsg.MappedModel)
+	attemptBody := b.forwardBody
 	b.writerSizeBeforeForward = gatewayhttp.HeartbeatAdjustedWrittenSize(b.c)
 	// Retire provider capacity after policy rejection or exchange return,
 	// while retaining the result for native interception, Cyber processing,
@@ -217,16 +208,6 @@ func (b *openAIMessageAttemptBridge) Forward() textflow.ResponseOutcome {
 	out := textflow.ResponseOutcome{Outcome: textflow.Outcome{Attempt: openAIObservedAttempt(b.result, err), Err: err, HasResult: b.result != nil}, Images: b.result != nil && b.result.ImageCount > 0}
 	out.NativePartial = err != nil && b.result != nil && b.result.NativeUsage != nil && (b.result.NativeUsage.HasObservedTokens() || b.result.ImageCount > 0)
 	out.Attempt.HTTPCommitted = b.c.Writer.Written()
-	// Local reasoning limits end a nonimage request before provider retry.
-	// Image-bearing partial results remain available to the common loop's
-	// existing completion and error decisions.
-	if err != nil && !out.Images {
-		if overLimit, ok := errors.AsType[*routing.ReasoningEffortOverLimitError](err); ok {
-			b.reqLog.Info("openai_messages.reasoning_effort_policy_denied", zap.String("reason", overLimit.Error()))
-			out.Stop = true
-			return out
-		}
-	}
 	if retry, ok := errors.AsType[*forwardcore.UpstreamFailoverError](err); ok {
 		out.Failure = &textflow.AttemptFailure{Cause: err, Policy: retry.RetryFailure()}
 	}

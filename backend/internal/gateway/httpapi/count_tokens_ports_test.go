@@ -68,14 +68,14 @@ func TestFailoverClientGone(t *testing.T) {
 	})
 }
 
-// TestCountTokensNativeHTTPAttemptContract checks funding preflight, fresh body rewrites, and failed-session release
+// TestCountTokensNativeHTTPAttemptContract checks funding preflight, a single admitted mapping, and failed-session release
 // for slot-free counts.
 // Its callback trace must put funding before planning and selection, release
-// the first failed target before reselection, and forward each attempt's own
-// mapped model before returning the asserted count and synchronous request type.
+// the first failed target before reselection, and reuse the admitted model and
+// effort before returning the asserted count and synchronous request type.
 func TestCountTokensNativeHTTPAttemptContract(t *testing.T) {
 	fixture := &countHTTPContract{t: t, group: 42}
-	key := &apikey.APIKey{ID: 7, GroupID: &fixture.group, Group: &routing.Group{}}
+	key := &apikey.APIKey{ID: 7, GroupID: &fixture.group, Group: &routing.Group{ID: fixture.group, ReasoningEffortMappings: []routing.ReasoningEffortMapping{{From: "max", To: "medium", Model: "attempt-0"}, {From: "medium", To: "low"}}}}
 	ports := CountHTTPPorts{
 		Executor: fixture, Funding: fixture, Diagnoser: routing.ModelAvailabilityDiagnoserFunc(unexpectedCountModelDiagnosis),
 		ReadAccess:           func(*gin.Context) (*apikey.APIKey, bool) { return key, true },
@@ -89,17 +89,19 @@ func TestCountTokensNativeHTTPAttemptContract(t *testing.T) {
 	handler := NewCountTokensHandler(1<<20, 2, ports, fixture)
 	response := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(response)
-	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", strings.NewReader(`{"model":"client-model","messages":[{"role":"user","content":"hello"}]}`))
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", strings.NewReader(`{"model":"client-model","output_config":{"effort":"max"},"messages":[{"role":"user","content":"hello"}]}`))
 	c.Request = c.Request.WithContext(apikey.WithForcePlatform(c.Request.Context(), "antigravity"))
 	authctx.SetPrincipal(c, identity.Principal{UserID: 1}, 1, "")
 	handler.CountTokens(c)
 	require.Equal(t, http.StatusOK, response.Code)
 	require.JSONEq(t, `{"input_tokens":17}`, response.Body.String())
-	require.Equal(t, []string{"funding", "plan", "select", "plan", "forward", "release", "select", "plan", "forward"}, fixture.events)
+	require.Equal(t, []string{"funding", "plan", "select", "forward", "release", "select", "forward"}, fixture.events)
 	require.Empty(t, fixture.platform)
 	require.Len(t, fixture.bodies, 2)
-	require.Equal(t, "attempt-1", gjson.GetBytes(fixture.bodies[0], "model").String())
-	require.Equal(t, "attempt-2", gjson.GetBytes(fixture.bodies[1], "model").String())
+	for _, body := range fixture.bodies {
+		require.Equal(t, "attempt-0", gjson.GetBytes(body, "model").String())
+		require.Equal(t, "medium", gjson.GetBytes(body, "output_config.effort").String())
+	}
 	value, ok := c.Get(opsRequestTypeKey)
 	require.True(t, ok)
 	require.Equal(t, int16(usage.RequestTypeSync), value)

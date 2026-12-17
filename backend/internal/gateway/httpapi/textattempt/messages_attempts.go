@@ -124,7 +124,7 @@ type messageAttemptBridge struct {
 func (b *messageAttemptBridge) PrepareAttempt() bool {
 	var err error
 	b.attemptParsedReq, b.attemptGroupMapping, err = b.binding().prepareGatewayAttemptRequest(
-		b.c.Request.Context(), b.parsedReq, b.body, b.currentAPIKey, b.reqModel,
+		b.c.Request.Context(), b.parsedReq, b.parsedReq.Body.Bytes(), b.currentAPIKey, b.reqModel,
 	)
 	if err != nil {
 		b.binding().errorResponse(b.c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")

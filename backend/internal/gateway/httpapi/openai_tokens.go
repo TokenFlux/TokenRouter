@@ -57,14 +57,8 @@ type OpenAITokenBackend interface {
 	// request type for observations.
 	ObserveEndpoint(*gin.Context, bool)
 	// Plan resolves the effective key and requested model into a request
-	// route. The result carries the group mapping consumed by counting;
-	// BindPlan publishes that plan to the request context before provider
-	// selection.
+	// route. The admission step binds its effective effort before selection.
 	Plan(context.Context, *apikey.APIKey, string) routing.RoutePlan
-	// BindPlan publishes the supplied route plan on the HTTP request
-	// context. Later provider selection and model tracing read that
-	// context; callers bind the plan belonging to the same effective key.
-	BindPlan(*gin.Context, routing.RoutePlan)
 	// PreviousKind classifies a supplied previous_response_id string using
 	// OpenAI Responses identifier prefix rules.
 	PreviousKind(string) string

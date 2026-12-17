@@ -18,6 +18,10 @@
 
 ## 未发布与近期升级
 
+### 分组推理强度
+
+已有的[推理档位映射、上限及超限控制](../domains/routing_and_billing.md#group_reasoning_effort)会覆盖组内所有提供商。升级前检查混合分组的全局规则和模型匹配范围，尤其是设置为拒绝的分组。按分组映射后的模型名核对组合映射、实际用量及费用。Persistent 仍仅适用于 OpenAI 平台，无需数据库迁移。
+
 ### Codex 自动发现
 
 - 新旧分组均默认开启[原生模型清单](../interfaces/model_catalog_and_marketplace.md#codex_model_catalog)，无需迁移。支持 HTTPS 自动发现的 Codex 刷新后可能用网关目录替代内置型号，部分型号专属功能可能变化。

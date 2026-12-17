@@ -10,7 +10,6 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/openai"
-	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
 // reasoning_effort.go extracts requested and recorded reasoning effort from
@@ -68,11 +67,7 @@ func ExtractGeminiReasoningEffortFromBody(body []byte) *string {
 	if len(body) == 0 {
 		return nil
 	}
-	raw := firstNonBlankStringField(
-		body,
-		"generationConfig.thinkingConfig.thinkingLevel",
-		"generation_config.thinking_config.thinking_level",
-	)
+	raw := firstNonBlankStringField(body, effortPaths(protocol.ProtocolGeminiGenerateContent, body)...)
 	if raw == "" {
 		return nil
 	}
@@ -135,7 +130,7 @@ func RequestedResponsesEffortFromSelection(body []byte, selected openai.Response
 
 // canonicalEffort returns a recognized client label for an explicit selection.
 func canonicalEffort(raw string) *string {
-	value := routing.NormalizeRequestedOpenAIReasoningEffort(raw)
+	value := protocol.NormalizeReasoningEffort(raw)
 	if value == "" {
 		return nil
 	}
@@ -211,7 +206,7 @@ func CanonicalRequestedReasoningEffortFromReqBody(reqBody map[string]any) *strin
 		raw = nestedMapString(reqBody, "generation_config", "thinking_config", "thinking_level")
 	}
 	if raw != "" {
-		canonical := routing.NormalizeRequestedOpenAIReasoningEffort(raw)
+		canonical := protocol.NormalizeReasoningEffort(raw)
 		if canonical == "" {
 			return nil
 		}
@@ -260,30 +255,12 @@ func ExtractRoutingReasoningEffortForContext(ctx context.Context, body []byte, c
 	if len(body) == 0 {
 		return ""
 	}
-	var paths []string
+	paths := effortPaths(clientProtocol, body)
 	switch clientProtocol {
-	case protocol.ProtocolAnthropicMessages:
-		paths = []string{"output_config.effort", "reasoning.effort"}
-	case protocol.ProtocolOpenAIChatCompletions:
-		paths = []string{"reasoning_effort", "reasoning.effort"}
 	case protocol.ProtocolOpenAIResponses, protocol.ProtocolResponsesWebSocket, protocol.ProtocolResponsesCompact:
 		selected := openai.SelectedReasoning(body, ResponsesFeatures(ctx).Codex)
 		if selected.Persistent() || selected.UpdatePath != "" {
 			return protocol.NormalizeReasoningEffort(selected.Effort)
-		}
-		paths = []string{"reasoning.effort", "reasoning_effort"}
-	case protocol.ProtocolGeminiGenerateContent:
-		paths = []string{
-			"generationConfig.thinkingConfig.thinkingLevel",
-			"generation_config.thinking_config.thinking_level",
-		}
-	default:
-		paths = []string{
-			"reasoning.effort",
-			"reasoning_effort",
-			"output_config.effort",
-			"generationConfig.thinkingConfig.thinkingLevel",
-			"generation_config.thinking_config.thinking_level",
 		}
 	}
 	for _, path := range paths {
@@ -377,16 +354,17 @@ func StripWireReasoningEffortForContext(ctx context.Context, body []byte, wirePr
 		}
 		out, _ = deletePath(out, "reasoning_effort")
 	case protocol.ProtocolGeminiGenerateContent:
-		for _, spec := range [][3]string{
-			{"generationConfig.thinkingConfig.thinkingLevel", "generationConfig.thinkingConfig", "generationConfig"},
-			{"generation_config.thinking_config.thinking_level", "generation_config.thinking_config", "generation_config"},
-			// Antigravity v1internal wraps the Gemini payload under a top-level request object.
-			{"request.generationConfig.thinkingConfig.thinkingLevel", "request.generationConfig.thinkingConfig", "request.generationConfig"},
-			{"request.generation_config.thinking_config.thinking_level", "request.generation_config.thinking_config", "request.generation_config"},
-		} {
-			if next, changed := deletePath(out, spec[0]); changed {
-				next = deleteIfEmptyObject(next, spec[1])
-				out = deleteIfEmptyObject(next, spec[2])
+		for _, path := range effortPaths(wireProtocol, body) {
+			// Antigravity wraps the Gemini payload under request.
+			for _, prefix := range []string{"", "request."} {
+				field := prefix + path
+				next, removed := deletePath(out, field)
+				if !removed {
+					continue
+				}
+				thinking := field[:strings.LastIndexByte(field, '.')]
+				generation := thinking[:strings.LastIndexByte(thinking, '.')]
+				out = deleteIfEmptyObject(deleteIfEmptyObject(next, thinking), generation)
 			}
 		}
 	}

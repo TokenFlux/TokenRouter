@@ -369,7 +369,9 @@ func TestUnifiedTextExecutorPrepareRefreshesEffortMappingAfterGroupDowngrade(t *
 	})
 
 	exec := &UnifiedTextExecutor{}
-	routed, updatedBody, err := exec.prepare(c, target, body, protocol.ProtocolAnthropicMessages)
+	_, updatedBody, err := bindTextRoute(c, group, plan, protocol.ProtocolAnthropicMessages, body)
+	require.NoError(t, err)
+	routed, err := exec.prepare(c, target, updatedBody, protocol.ProtocolAnthropicMessages)
 	require.NoError(t, err)
 	require.Equal(t, "high", gjson.GetBytes(updatedBody, "output_config.effort").String())
 	require.Equal(t, "high", requeststate.RoutingReasoningEffortFromContext(c.Request.Context()))
@@ -386,11 +388,8 @@ func TestUnifiedTextExecutorPrepareRefreshesEffortMappingAfterGroupDowngrade(t *
 	require.False(t, gjson.GetBytes(stripped, "output_config").Exists())
 }
 
-// TestUnifiedTextExecutorRestoresContextEffortAfterFailedAttempt runs a failed
-// Anthropic attempt whose group policy downgraded max to high, then prepares a
-// follow-up Gemini attempt on the same gin.Context. Restoring the baseline
-// context on failure must keep the second attempt mapped under max rather than
-// inheriting Anthropic's downgraded high effort.
+// TestUnifiedTextExecutorRestoresContextEffortAfterFailedAttempt ensures
+// cross-platform retries retain the admitted level and original client effort.
 func TestUnifiedTextExecutorRestoresContextEffortAfterFailedAttempt(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	w := httptest.NewRecorder()
@@ -416,8 +415,8 @@ func TestUnifiedTextExecutorRestoresContextEffortAfterFailedAttempt(t *testing.T
 	c.Request = req.WithContext(baseCtx)
 	c.Set("gateway_effective_key", &apikey.APIKey{ID: 6, GroupID: &group.ID, Group: group})
 
-	// Anthropic attempt triggers max->high downgrade during prepare, then fails
-	// when no route is enabled for the chosen client protocol.
+	_, admitted, err := bindTextRoute(c, group, plan, protocol.ProtocolAnthropicMessages, body)
+	require.NoError(t, err)
 	failingAnthropic := gatewayadapter.NewExecutionProvider(&provider.Record{
 		ID:       101,
 		Platform: provider.PlatformAnthropic,
@@ -428,13 +427,13 @@ func TestUnifiedTextExecutorRestoresContextEffortAfterFailedAttempt(t *testing.T
 		},
 	})
 	exec := &UnifiedTextExecutor{}
-	_, err := exec.Messages(c.Request.Context(), c, failingAnthropic, body, "", "claude-opus-5-5")
+	_, err = exec.Messages(c.Request.Context(), c, failingAnthropic, admitted, "", "claude-opus-5-5")
 	require.Error(t, err)
-	require.Equal(t, "max", requeststate.RoutingReasoningEffortFromContext(c.Request.Context()))
+	require.Equal(t, "high", requeststate.RoutingReasoningEffortFromContext(c.Request.Context()))
 	require.NotNil(t, requeststate.RequestedReasoningEffortFromContext(c.Request.Context()))
 	require.Equal(t, "max", *requeststate.RequestedReasoningEffortFromContext(c.Request.Context()))
 
-	// Follow-up Gemini candidate must still resolve max -> claude-opus-5-5-max.
+	// The Gemini candidate must use the same admitted high effort.
 	geminiTarget := gatewayadapter.NewExecutionProvider(&provider.Record{
 		ID:       102,
 		Platform: provider.PlatformGemini,
@@ -449,11 +448,11 @@ func TestUnifiedTextExecutorRestoresContextEffortAfterFailedAttempt(t *testing.T
 			},
 		},
 	})
-	routed, _, err := exec.prepare(c, geminiTarget, body, protocol.ProtocolAnthropicMessages)
+	routed, err := exec.prepare(c, geminiTarget, admitted, protocol.ProtocolAnthropicMessages)
 	require.NoError(t, err)
 	cand, planned := routed.Route.Candidate()
 	require.True(t, planned)
-	require.Equal(t, "claude-opus-5-5-max", cand.Models.ProviderMappedModel)
+	require.Equal(t, "claude-opus-5-5-high", cand.Models.ProviderMappedModel)
 }
 
 // Do reads and records req's body bytes alongside cloned request headers, then

@@ -123,11 +123,6 @@ func (f *fakeConvertedRawChatPorts) PrepareModel(_ context.Context, body []byte)
 	return bytes.Clone(body), nil
 }
 
-// ApplyEffort returns body unchanged with changed=false in default unit stubs.
-func (f *fakeConvertedRawChatPorts) ApplyEffort(_ context.Context, body []byte) ([]byte, bool, error) {
-	return body, false, nil
-}
-
 // ApplySourceFast returns body unchanged with a nil error in default unit stubs.
 func (f *fakeConvertedRawChatPorts) ApplySourceFast(_ context.Context, _ protocol.ProtocolID, _ string, body []byte) ([]byte, error) {
 	return body, nil

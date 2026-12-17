@@ -317,16 +317,6 @@ func runConvertedMessagesToResponses(
 		}
 	}
 
-	if profile.Platform == "openai" {
-		policyBody, changed, policyErr := p.ApplyEffort(ctx, responsesBody)
-		if policyErr != nil {
-			return nil, policyErr
-		}
-		if changed {
-			responsesBody = policyBody
-		}
-	}
-
 	updatedBody, policyErr := p.ApplyFast(ctx, upstreamModel, responsesBody)
 	if policyErr != nil {
 		return nil, policyErr

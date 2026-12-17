@@ -209,7 +209,7 @@ func (s *CatalogueEffortScope) reachable(policy ReasoningEffortPolicy, model str
 	if s == nil || s.Ordinary {
 		return true
 	}
-	for _, requested := range protocol.OpenAIReasoningMappingValues() {
+	for _, requested := range protocol.AllReasoningEfforts() {
 		effort, err := policy.Resolve(model, requested)
 		if err == nil && slices.Contains(s.Matched, effort) {
 			return true

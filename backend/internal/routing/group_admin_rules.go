@@ -29,15 +29,15 @@ func (s *GroupAdmin) ValidateUnavailableFallbackGroup(ctx context.Context, curre
 }
 
 // SanitizeGroupReasoningEffortPolicy normalizes stored effort caps and mappings
-// in place using the OpenAI effort vocabulary. Nil groups are ignored; invalid
+// in place using the group effort vocabulary. Nil groups are ignored; invalid
 // caps are cleared, invalid mapping collections become empty, and unsupported
 // over-limit actions select downgrade.
 func SanitizeGroupReasoningEffortPolicy(group *Group) {
 	if group == nil {
 		return
 	}
-	maxEffort, maxErr := NormalizeMaxReasoningEffortForPlatform(PlatformOpenAI, group.MaxReasoningEffort)
-	mappings, mappingsErr := NormalizeReasoningEffortMappings(PlatformOpenAI, group.ReasoningEffortMappings)
+	maxEffort, maxErr := ParseMaxReasoningEffort(group.MaxReasoningEffort)
+	mappings, mappingsErr := NormalizeReasoningEffortMappings(group.ReasoningEffortMappings)
 	// Invalid saved caps and mapping collections are cleared independently so one
 	// unusable control does not erase another valid reasoning setting on the
 	// group.

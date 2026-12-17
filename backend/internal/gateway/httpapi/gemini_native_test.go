@@ -197,7 +197,7 @@ func TestGeminiNativePrefaceCarriesSignatureAndDigestState(t *testing.T) {
 				h.GeminiV1BetaModels(c)
 
 				require.Equal(t, 200, w.Code, w.Body.String())
-				plan := routing.Plan(routing.PlanInput{RequestedModel: "original", GroupID: base.key.GroupID, GroupMapping: routing.GroupMappingResult{Mapped: true, MappedModel: "mapped-model"}})
+				plan := routing.Plan(routing.PlanInput{ClientProtocol: protocol.ProtocolGeminiGenerateContent, RequestedModel: "original", GroupID: base.key.GroupID, GroupMapping: routing.GroupMappingResult{Mapped: true, MappedModel: "mapped-model"}})
 				wantText := execution.TextState{
 					Kind:            execution.TextNativeGemini,
 					BoundProviderID: bound,
@@ -207,7 +207,7 @@ func TestGeminiNativePrefaceCarriesSignatureAndDigestState(t *testing.T) {
 					Mapping:         plan.Mapping(),
 				}
 				var wantHints requeststate.ExecutionHints
-				wantEvents := []string{"request:original", "endpoint", "prompt:gemini", "moderate:gemini", "plan", "bind", "errors", "eligibility"}
+				wantEvents := []string{"request:original", "endpoint", "prompt:gemini", "moderate:gemini", "plan", "errors", "eligibility"}
 				if bound == 0 {
 					wantText.BoundProviderID = 87
 					wantText.SignatureState.BoundProviderID = 87

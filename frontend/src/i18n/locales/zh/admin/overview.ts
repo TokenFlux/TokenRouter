@@ -773,17 +773,17 @@ export default {
       maxReasoningEffortUnlimited: '不限制（跟随请求）',
       openaiPersistent: '允许 Persistent 模式',
       openaiPersistentHint:
-        '持续推理可跨多次工具调用，可能消耗更多 token。此模式独立于推理强度上限，关闭后直接拒绝请求。',
+        '仅对 OpenAI 平台的原生 Responses 路线生效。Persistent 可跨多次工具调用持续推理，可能消耗更多 token。它独立于固定档位的映射和上限，关闭后会拒绝持续推理请求。',
       maxReasoningEffortHint:
-        '仅限制客户端主动请求的 OpenAI 或 Anthropic reasoning effort；不会为缺省请求主动开启推理。上限优先级高于推理强度映射。',
+        '适用于分组内所有提供商。只限制客户端明确指定的推理档位，先映射，再检查上限。未指定档位时保留模型默认行为。',
       maxReasoningEffortOverLimit: '超限访问控制',
       maxReasoningEffortOverLimitDowngrade: '超过上限时自动降档',
       maxReasoningEffortOverLimitDeny: '拒绝访问',
       maxReasoningEffortOverLimitHint:
-        '设置上限后生效。自动降档会将超过上限的请求改写为上限值后转发；拒绝访问则直接返回错误。',
+        '映射后的档位超过上限时，可自动降到上限，或在选择提供商前拒绝请求。',
       reasoningEffortMappings: '推理强度映射',
       reasoningEffortMappingsHint:
-        '类型和模型均可留空，表示匹配全部模型。同一类型和模型下可添加多条请求值映射，例如前缀 gpt 同时将 high、xhigh 转到 medium。精确优先于前后缀，更长前后缀优先。',
+        '按分组模型映射后的名称匹配，对所有提供商生效。类型和模型留空可匹配全部模型。精确匹配优先，其次选最长前缀或后缀。每个档位只映射一次。',
       addReasoningEffortMapping: '添加映射',
       reasoningEffortMappingIndex: '映射 #{index}',
       reasoningEffortMappingsEmpty: '未配置推理强度映射',

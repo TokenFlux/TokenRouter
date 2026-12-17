@@ -85,13 +85,6 @@ func (p geminiNativeHTTPBackend) Plan(ctx context.Context, key *apikey.APIKey, m
 	return p.bindings.PlanRoute(ctx, apikey.CopyAPIKey(key), model)
 }
 
-// BindPlan replaces the HTTP request context with the supplied route plan
-// installed. Existing context values remain available, and later execution
-// reads the plan rather than repeating group/model planning in the handler.
-func (p geminiNativeHTTPBackend) BindPlan(c *gin.Context, plan routing.RoutePlan) {
-	c.Request = c.Request.WithContext(requeststate.WithRoutePlan(c.Request.Context(), plan))
-}
-
 // BindErrors installs the shared final-response rule service on the current
 // HTTP request. A nil configured service leaves current binding state
 // unchanged; ordinary defaults apply when the request has no bound service.

@@ -748,6 +748,7 @@ func (b *nativeGeminiAttemptBridge) Complete(state textflow.AttemptState) {
 	// Capture admitted funding, usage and request attribution before
 	// submission, letting the recorder run after Gin and provider attempt
 	// state have moved on.
+	gatewayhttp.StampForwardRequestedReasoningEffort(b.result, b.c)
 	completionInput := gatewaycapture.CaptureMessages(gatewayhttp.CompletionContext(b.c), &gatewaycapture.MessagesCapture{
 		Result: b.result,
 

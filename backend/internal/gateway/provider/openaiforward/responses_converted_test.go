@@ -199,11 +199,6 @@ func (f *fakeConvertedPorts) ProviderIdentity(map[string]any, int64) {}
 // TurnState returns an empty turn-state header string in unit test stubs.
 func (f *fakeConvertedPorts) TurnState(context.Context, string) string { return "" }
 
-// ApplyEffort returns body unchanged with false and nil error in unit test stubs.
-func (f *fakeConvertedPorts) ApplyEffort(_ context.Context, body []byte) ([]byte, bool, error) {
-	return body, false, nil
-}
-
 // ApplyFast returns body unchanged without blocking fast-tier requests in unit tests.
 func (f *fakeConvertedPorts) ApplyFast(_ context.Context, _ string, body []byte) ([]byte, error) {
 	return body, nil

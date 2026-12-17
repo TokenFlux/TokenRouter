@@ -54,6 +54,28 @@ describe('groupFormDraft', () => {
     expect(draft.openai_persistent_enabled).toBe(true)
   })
 
+  // Fixed effort applies to mixed groups independently of the OpenAI-specific switch.
+  it('keeps the fixed group policy when Persistent changes', () => {
+    const draft = createGroupFormDraft()
+    const policy: Partial<AdminGroup> = {
+      max_reasoning_effort: 'medium',
+      max_reasoning_effort_over_limit: 'deny',
+      reasoning_effort_mappings: [
+        { model: 'gemini-', match_type: 'prefix', from: 'high', to: 'low' },
+      ],
+    }
+    hydrateGroupFormDraft(
+      draft,
+      buildGroup({
+        ...policy,
+        allowed_protocols: ['gemini_generate_content', 'openai_chat_completions'],
+      }),
+    )
+    draft.openai_persistent_enabled = false
+    const payload = buildUpdateGroupRequest(draft, [], createModelsListState(), null, (key) => key)
+    expect(payload).toMatchObject({ ...policy, openai_persistent_enabled: false })
+  })
+
   // Editing a group with a configured default_mapped_model must preserve that
   // field through hydration and update request serialization, while resetting
   // the draft clears it back to an empty string.

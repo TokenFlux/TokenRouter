@@ -42,15 +42,10 @@ type EntryKey struct {
 // EntryGroup supplies the group policy values inherited by per-turn execution
 // hooks.
 type EntryGroup struct {
-	OpenAIPersistentDisabled bool   // deny persistent reasoning
-	Platform                 string // group compatible request platform
-	// MaxReasoningEffort, MaxReasoningEffortOverLimit, and ReasoningEffortMappings
-	// define inherited reasoning policy. These values are passed together to each
-	// selected attempt's normalization hooks.
-	MaxReasoningEffort          string                           // group requested effort ceiling
-	MaxReasoningEffortOverLimit string                           // group excessive effort action
-	ReasoningEffortMappings     []routing.ReasoningEffortMapping // group effort rewrite rules
-	ImagesAllowed               bool                             // group Responses image permission
+	OpenAIPersistentDisabled bool                          // deny persistent reasoning
+	Platform                 string                        // group compatible request platform
+	EffortPolicy             routing.ReasoningEffortPolicy // fixed effort controls for all platforms
+	ImagesAllowed            bool                          // group Responses image permission
 }
 
 // EntrySubject identifies the admission user and configured user concurrency
@@ -152,20 +147,15 @@ type EntryHooks struct {
 	// lease control. Execution adapters can use it to separate response writes
 	// from lease-loss cancellation while entry keeps its control context.
 	ClientLifecycleContext context.Context // client lifetime before lease
-	// InitialRequestModel retains the first entry model after Key redirection.
-	// Adapters can use it for omitted first-frame models before resolving group
-	// and provider mappings.
-	InitialRequestModel string // initial redirected request model
+	// InitialRequestModel is the public client identity. Omitted models
+	// must pass through the same one-hop Key mapping as explicit frames.
+	InitialRequestModel string // initial client model
 	// InitialTurnStartedAt carries first-frame acceptance into dedicated
 	// passthrough. A zero value lets that session record its own initial time;
 	// sequential ingress chooses each loop's start time separately.
-	InitialTurnStartedAt time.Time // first frame acceptance time
-	// MaxReasoningEffort, MaxReasoningEffortOverLimit, and ReasoningEffortMappings
-	// supply the inherited group reasoning rules. Normalization evaluates them
-	// against the client model for each frame.
-	MaxReasoningEffort          string                           // connection group effort ceiling
-	MaxReasoningEffortOverLimit string                           // connection excessive effort action
-	ReasoningEffortMappings     []routing.ReasoningEffortMapping // connection effort rewrite rules
+	InitialTurnStartedAt time.Time                     // first frame acceptance time
+	EffortPolicy         routing.ReasoningEffortPolicy // group policy for explicit frame choices
+	EffortModel          func(string) string           // scope after Key and group mapping
 	// ResolveFastModePolicy supplies the latest usable attempt policy for each
 	// turn. Entry's callback keeps its accepted value when RefreshFast cannot
 	// produce a usable replacement.

@@ -162,7 +162,7 @@ func (r codexRoute) reachable(levels []codexReasoningLevel) bool {
 // codexEfforts omits controls that would be rewritten, refused or downgraded.
 func codexEfforts(policy routing.ReasoningEffortPolicy, model string, routes []codexRoute) []codexReasoningLevel {
 	levels := []codexReasoningLevel{}
-	for _, effort := range protocol.OpenAIReasoningMappingValues() {
+	for _, effort := range protocol.AllReasoningEfforts() {
 		effective, err := policy.Resolve(model, effort)
 		if err == nil && effective == effort && codexRoutesAllow(routes, effort) {
 			levels = append(levels, codexReasoningLevel{Effort: effort, Description: effort + " reasoning effort"})

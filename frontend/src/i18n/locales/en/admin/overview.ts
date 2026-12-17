@@ -804,17 +804,17 @@ export default {
       maxReasoningEffortUnlimited: 'Unlimited (follow request)',
       openaiPersistent: 'Allow Persistent mode',
       openaiPersistentHint:
-        'Persistent reasoning can run across tool calls and use more tokens. The fixed effort limit does not apply. Turning this off rejects these requests.',
+        'Applies only to native Responses routes on the OpenAI platform. Persistent reasoning can run across tool calls and use more tokens. It is independent of fixed effort mappings and limits. Turning it off rejects Persistent requests.',
       maxReasoningEffortHint:
-        'Limits explicit OpenAI or Anthropic reasoning effort requests only. Omitted effort stays omitted. The ceiling takes precedence over reasoning effort mappings.',
+        'Applies to all providers in this group. The limit is checked after mapping an explicit effort. Omitted effort keeps the model default.',
       maxReasoningEffortOverLimit: 'Over-limit access control',
       maxReasoningEffortOverLimitDowngrade: 'Automatically downgrade when over limit',
       maxReasoningEffortOverLimitDeny: 'Deny access',
       maxReasoningEffortOverLimitHint:
-        'Applies after a ceiling is set. Downgrade rewrites values above the ceiling to the ceiling. Deny rejects the request.',
+        'When the mapped effort exceeds the limit, lower it to the limit or reject the request before provider selection.',
       reasoningEffortMappings: 'Reasoning effort mappings',
       reasoningEffortMappingsHint:
-        'Type and model can both be left empty to match every model. One type and model can hold multiple request mappings, for example prefix gpt mapping both high and xhigh to medium. Exact matches beat affixes, and longer affixes beat shorter ones.',
+        'Matches the model name after group model mapping for all providers. Leave type and model empty to match all models. Exact matches take priority, followed by the longest prefix or suffix. Each effort is mapped once.',
       addReasoningEffortMapping: 'Add mapping',
       reasoningEffortMappingIndex: 'Mapping #{index}',
       reasoningEffortMappingsEmpty: 'No reasoning effort mappings configured',

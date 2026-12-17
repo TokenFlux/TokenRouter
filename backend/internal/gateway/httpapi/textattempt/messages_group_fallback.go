@@ -103,7 +103,18 @@ func (b *messageAttemptBridge) Fallback(cause error, fallbackUsed bool) bool {
 		}
 	}
 	plan := d.planRoute(ctx, resolved, b.reqModel)
-	ctx = requeststate.WithRoutePlan(ctx, plan)
+	ctx, plan, admitted, err := gatewayhttp.PrepareTextRoute(ctx, resolved.Group, plan, source, b.body)
+	if err != nil {
+		gatewayhttp.MarkOpsClientBusinessLimited(b.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)
+		d.handleStreamingAwareError(b.c, http.StatusForbidden, "permission_error", err.Error(), false)
+		return false
+	}
+	parsed, err := b.parsedReq.CloneForBody(admitted)
+	if err != nil {
+		d.handleStreamingAwareError(b.c, http.StatusBadRequest, "invalid_request_error", err.Error(), false)
+		return false
+	}
+	b.parsedReq = parsed
 	b.c.Request = b.c.Request.WithContext(ctx)
 	b.c.Set("gateway_effective_key", resolved)
 	b.c.Set(string(keyhttp.ContextKeyAPIKey), resolved)

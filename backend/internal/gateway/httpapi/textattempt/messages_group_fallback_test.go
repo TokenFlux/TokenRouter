@@ -74,7 +74,7 @@ func newFallbackMessageBridge(t *testing.T, bindings Bindings) (*messageAttemptB
 	}
 	sink := &gatewayhttp.MessagesOutput{ResponseSink: gatewayhttp.ResponseSink{Writer: c.Writer}, HTTP: c, Log: zap.NewNop(), StreamStarted: &started}
 	ports, err := New(bindings).Open(ctx, execution.Request{
-		Model: "client-model", SessionHash: "sticky-hash", UserID: 40, Funding: execution.FundingState{Key: key},
+		Body: []byte(`{"model":"client-model","messages":[{"role":"user","content":"test"}],"output_config":{"effort":"high"}}`), Model: "client-model", SessionHash: "sticky-hash", UserID: 40, Funding: execution.FundingState{Key: key},
 		Text: execution.TextState{Kind: execution.TextMessages, BoundProviderID: 100, Parsed: &requeststate.ParsedRequest{MetadataUserID: `{"device_id":"d61f76d0aabbccdd00112233445566778899aabbccddeeff0011223344556677","session_id":"c72554f2-1234-5678-abcd-123456789abc"}`}},
 	}, sink)
 	require.NoError(t, err)
@@ -91,7 +91,7 @@ func newFallbackMessageBridge(t *testing.T, bindings Bindings) (*messageAttemptB
 func authorizedMessageFallback(key *apikey.APIKey, id int64) *apikey.APIKey {
 	resolved := apikey.CopyAPIKey(key)
 	resolved.GroupID = &id
-	resolved.Group = &routing.Group{ID: id, Status: "active", AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages}}
+	resolved.Group = &routing.Group{ID: id, MaxReasoningEffort: "low", Status: "active", AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages}}
 	return resolved
 }
 
@@ -129,6 +129,8 @@ func TestMessageGroupFallbackPreservesBoundaryAndRefreshesSnapshots(t *testing.T
 	require.Equal(t, int64(10), *original.GroupID)
 	require.Equal(t, int64(20), *bridge.currentAPIKey.GroupID)
 	require.Same(t, sub, bridge.currentSubscription)
+	require.Contains(t, string(bridge.parsedReq.Body.Bytes()), `"effort":"low"`)
+	require.Equal(t, "low", requeststate.RoutingReasoningEffortFromContext(bridge.Context()))
 	platform, forced := apikey.ForcePlatformFromContext(bridge.Context())
 	require.True(t, forced)
 	require.Equal(t, "antigravity", platform)

@@ -7,43 +7,17 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
-// TestOpenAIReasoningEffortPolicyContext compares absent policy, captured
-// mapping isolation, and a deny ceiling. Context application must retain
-// unbound bytes, ignore later caller mapping mutation, and return the typed
-// over-limit evidence.
-func TestOpenAIReasoningEffortPolicyContext(t *testing.T) {
-	body := []byte(`{"reasoning":{"effort":"max"}}`)
+// reasoning_effort_policy_test.go covers effort selection and atomic rewrites.
 
-	unbound, changed, err := ApplyOpenAIReasoningEffortPolicyFromContext(context.Background(), body)
-	require.NoError(t, err)
-	require.False(t, changed)
-	require.Equal(t, body, unbound)
-
-	mappings := []routing.ReasoningEffortMapping{{From: "max", To: "xhigh"}}
-	ctx := withOpenAIReasoningEffortPolicyForModel(context.Background(), "medium", mappings, "", "")
-	mappings[0].To = "low"
-	got, changed, err := ApplyOpenAIReasoningEffortPolicyFromContext(ctx, body)
-	require.NoError(t, err)
-	require.True(t, changed)
-	require.Equal(t, "medium", gjson.GetBytes(got, "reasoning.effort").String())
-
-	denyCtx := withOpenAIReasoningEffortPolicyForModel(context.Background(), "medium", nil, routing.ReasoningEffortOverLimitDeny, "")
-	_, _, err = ApplyOpenAIReasoningEffortPolicyFromContext(denyCtx, body)
-	require.Error(t, err)
-	var overLimit *routing.ReasoningEffortOverLimitError
-	require.ErrorAs(t, err, &overLimit)
-	require.Equal(t, "max", overLimit.Requested)
-	require.Equal(t, "medium", overLimit.Max)
-}
-
-// TestApplyOpenAIReasoningEffortPolicy combines explicit field shapes, mapped
+// TestApplyReasoningEffortPolicy combines explicit field shapes, mapped
 // levels, scoped model matches and ceiling actions. The result must match the
 // expected chosen value or return unchanged original bytes with typed denial
 // evidence.
-func TestApplyOpenAIReasoningEffortPolicy(t *testing.T) {
+func TestApplyReasoningEffortPolicy(t *testing.T) {
 	tests := []struct {
 		name      string                           // case label for diagnostics
 		body      string                           // JSON request fixture text
@@ -207,7 +181,7 @@ func TestApplyOpenAIReasoningEffortPolicy(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, changed, err := ApplyOpenAIReasoningEffortPolicy([]byte(tt.body), tt.max, tt.mappings, tt.overLimit)
+			got, changed, err := ApplyReasoningEffortPolicy(t.Context(), []byte(tt.body), "", gjson.Get(tt.body, "model").String(), routing.ReasoningEffortPolicy{Max: tt.max, Mappings: tt.mappings, OverLimit: tt.overLimit})
 			if tt.deny {
 				require.Error(t, err)
 				var overLimit *routing.ReasoningEffortOverLimitError
@@ -236,18 +210,18 @@ func TestRequestedReasoningEffortContext(t *testing.T) {
 	require.Nil(t, RequestedReasoningEffortFromContext(context.Background()))
 }
 
-// TestApplyOpenAIReasoningEffortPolicyForModel_GeminiOutOfBandModel verifies
+// TestApplyReasoningEffortPolicyForModel_GeminiOutOfBandModel verifies
 // model-scoped effort mappings on a Gemini payload lacking a top-level model
 // field. Supplying requestModel out of band must select the matching rule.
-func TestApplyOpenAIReasoningEffortPolicyForModel_GeminiOutOfBandModel(t *testing.T) {
+func TestApplyReasoningEffortPolicyForModel_GeminiOutOfBandModel(t *testing.T) {
 	body := []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"HIGH"}}}`)
 	mappings := []routing.ReasoningEffortMapping{
 		{From: "high", To: "low", MatchType: routing.ReasoningEffortMatchPrefix, Model: "gemini-2.5"},
 	}
-	got, changed, err := ApplyOpenAIReasoningEffortPolicyForModel(body, "", mappings, "", "gemini-2.5-pro")
+	got, changed, err := ApplyReasoningEffortPolicy(t.Context(), body, protocol.ProtocolGeminiGenerateContent, "gemini-2.5-pro", routing.ReasoningEffortPolicy{Mappings: mappings})
 	require.NoError(t, err)
 	require.True(t, changed)
-	require.Equal(t, "low", gjson.GetBytes(got, "generationConfig.thinkingConfig.thinkingLevel").String())
+	require.Equal(t, "LOW", gjson.GetBytes(got, "generationConfig.thinkingConfig.thinkingLevel").String())
 }
 
 // TestPersistentEffortTransitions simulates Codex pinning the initial effort
@@ -255,24 +229,48 @@ func TestApplyOpenAIReasoningEffortPolicyForModel_GeminiOutOfBandModel(t *testin
 // effort can be capped, and disabled alone has no reporting label.
 func TestPersistentEffortTransitions(t *testing.T) {
 	body := []byte(`{"reasoning":{"effort":"max"},"input":[{"type":"configuration_update","reasoning":{"effort":"disabled"}}]}`)
-	out, changed, err := ApplyOpenAIReasoningEffortPolicy(body, "low", nil, "deny")
+	out, changed, err := ApplyReasoningEffortPolicy(t.Context(), body, protocol.ProtocolOpenAIResponses, "", routing.ReasoningEffortPolicy{Max: "low", OverLimit: "deny"})
 	require.NoError(t, err)
 	require.False(t, changed)
 	require.Equal(t, body, out)
 	require.Nil(t, ResponsesEffort(out, false))
 	withClock := []byte(`{"reasoning":{"effort":"max"},"tools":[{"type":"namespace","name":"clock","tools":[{"type":"function","name":"sleep"}]}],"input":[{"type":"configuration_update","reasoning":{"effort":"disabled"}}]}`)
-	unchanged, changedClock, clockErr := ApplyOpenAIReasoningEffortPolicy(withClock, "low", nil, "deny")
+	unchanged, changedClock, clockErr := ApplyReasoningEffortPolicy(t.Context(), withClock, protocol.ProtocolOpenAIResponses, "", routing.ReasoningEffortPolicy{Max: "low", OverLimit: "deny"})
 	require.NoError(t, clockErr)
 	require.False(t, changedClock)
 	require.Equal(t, withClock, unchanged)
 	require.Equal(t, "persistent", *RequestedResponsesEffort(body, true))
 	require.Equal(t, "persistent", *ResponsesEffort(out, true))
 	back := []byte(`{"reasoning":{"effort":"disabled"},"input":[{"type":"configuration_update","reasoning":{"effort":"disabled"}},{"type":"configuration_update","reasoning":{"effort":"high"}}]}`)
-	out, changed, err = ApplyOpenAIReasoningEffortPolicy(back, "low", nil, "downgrade")
+	out, changed, err = ApplyReasoningEffortPolicy(t.Context(), back, protocol.ProtocolOpenAIResponses, "", routing.ReasoningEffortPolicy{Max: "low", OverLimit: "downgrade"})
 	require.NoError(t, err)
 	require.True(t, changed)
 	require.Equal(t, "high", *RequestedResponsesEffort(back, true))
 	require.Equal(t, "low", *ResponsesEffort(out, true))
 	require.Equal(t, "disabled", gjson.GetBytes(out, "input.0.reasoning.effort").String())
 	require.Equal(t, "disabled", gjson.GetBytes(out, "reasoning.effort").String())
+}
+
+// TestGeminiGroupEffortPaths keeps routing, admission and stripping aligned
+// for SDK spellings and native count wrappers. Budgets remain independent.
+func TestGeminiGroupEffortPaths(t *testing.T) {
+	source := protocol.ProtocolGeminiGenerateContent
+	for _, raw := range []string{
+		`{"generation_config":{"thinkingConfig":{"thinking_level":"MAX","thinkingBudget":128}}}`,
+		`{"generateContentRequest":{"generationConfig":{"thinkingConfig":{"thinkingLevel":"MAX","thinkingBudget":128}}}}`,
+		`{"generate_content_request":{"generation_config":{"thinking_config":{"thinking_level":"MAX","thinkingBudget":128}}}}`,
+	} {
+		body := []byte(raw)
+		require.Equal(t, "max", ExtractRoutingReasoningEffort(body, source))
+		_, _, err := ApplyReasoningEffortPolicy(t.Context(), body, source, "gemini", routing.ReasoningEffortPolicy{Max: "medium", OverLimit: "deny"})
+		require.Error(t, err)
+		got, changed, err := ApplyReasoningEffortPolicy(t.Context(), body, source, "gemini", routing.ReasoningEffortPolicy{Max: "medium"})
+		require.NoError(t, err)
+		require.True(t, changed)
+		require.Equal(t, "medium", ExtractRoutingReasoningEffort(got, source))
+		require.Equal(t, "medium", *ExtractGeminiReasoningEffortFromBody(got))
+		stripped := StripWireReasoningEffort(got, source)
+		require.Empty(t, ExtractRoutingReasoningEffort(stripped, source))
+		require.Contains(t, string(stripped), `"thinkingBudget":128`)
+	}
 }

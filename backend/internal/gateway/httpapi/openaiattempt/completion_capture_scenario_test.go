@@ -368,7 +368,6 @@ func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
 			case "messages":
 				attempt := &openAIMessageAttemptBridge{
 					responsesAttemptBridge: *base,
-					mappedBodyForMessages:  func(bool, string) []byte { return body },
 				}
 				_ = attempt.Forward()
 				require.Zero(t, cyberTasks.calls)
@@ -469,7 +468,6 @@ func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
 			if entry.name == "messages" {
 				attempt := &openAIMessageAttemptBridge{
 					responsesAttemptBridge: *base,
-					mappedBodyForMessages:  func(bool, string) []byte { return body },
 				}
 				_ = attempt.Forward()
 				require.Equal(t, 1, cyberTasks.calls)

@@ -13,13 +13,11 @@ import (
 	protocolforward "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	openaiexecution "github.com/TokenFlux/TokenRouter/internal/gateway/provider/openaiforward"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/tierpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	provideradapter "github.com/TokenFlux/TokenRouter/internal/provider/provider"
-	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 	claude "github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
@@ -250,19 +248,6 @@ func (p *openAIMessagesExecutionAdapter) ProviderIdentity(body map[string]any, k
 // rather than the unused context argument.
 func (p *openAIMessagesExecutionAdapter) TurnState(ctx context.Context, key string) string {
 	return p.s.Continuation.TurnState(compatResponseKey(p.c, p.provider, key))
-}
-
-// ApplyEffort applies the request-context group reasoning policy after
-// Messages conversion. An over-limit error marks local policy limitation and
-// writes an Anthropic forbidden error; callers stop forwarding on the returned
-// error and use changed only for adopted bytes.
-func (p *openAIMessagesExecutionAdapter) ApplyEffort(ctx context.Context, body []byte) ([]byte, bool, error) {
-	updated, changed, err := requeststate.ApplyOpenAIReasoningEffortPolicyFromContext(ctx, body)
-	if limited, ok := errors.AsType[*routing.ReasoningEffortOverLimitError](err); ok {
-		MarkOpsClientBusinessLimited(p.c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
-		p.Error(403, "forbidden_error", limited.Error())
-	}
-	return updated, changed, err
 }
 
 // ApplyFast applies current provider fast-tier policy to the prepared

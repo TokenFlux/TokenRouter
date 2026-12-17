@@ -29,7 +29,7 @@ import (
 // executors and converts native results for completion.
 // Compatible text entry points can execute providers whose native token
 // accounting differs from OpenAI total input. Shared preparation checks pricing
-// and reasoning before dispatching the selected platform; conversion retains
+// against the admitted route before dispatching the selected platform; conversion retains
 // native usage alongside the common result so completion can apply the
 // appropriate cache interpretation.
 //
@@ -100,7 +100,7 @@ func (e *UnifiedTextExecutor) Responses(ctx context.Context, c *gin.Context, tar
 	}()
 	c.Request = c.Request.WithContext(ctx)
 	var err error
-	target, body, err = e.prepare(c, target, body, protocol.ProtocolOpenAIResponses)
+	target, err = e.prepare(c, target, body, protocol.ProtocolOpenAIResponses)
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +128,7 @@ func (e *UnifiedTextExecutor) Messages(ctx context.Context, c *gin.Context, targ
 	c.Request = c.Request.WithContext(ctx)
 	c.Set(nativeMessageInterceptedKey, false)
 	var err error
-	target, body, err = e.prepare(c, target, body, protocol.ProtocolAnthropicMessages)
+	target, err = e.prepare(c, target, body, protocol.ProtocolAnthropicMessages)
 	if err != nil {
 		return nil, err
 	}
@@ -154,7 +154,7 @@ func (e *UnifiedTextExecutor) Chat(ctx context.Context, c *gin.Context, target *
 	}()
 	c.Request = c.Request.WithContext(ctx)
 	var err error
-	target, body, err = e.prepare(c, target, body, protocol.ProtocolOpenAIChatCompletions)
+	target, err = e.prepare(c, target, body, protocol.ProtocolOpenAIChatCompletions)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +192,7 @@ func (e *UnifiedTextExecutor) GenerateContent(
 	}()
 	c.Request = c.Request.WithContext(ctx)
 	var err error
-	target, body, err = e.prepare(c, target, body, protocol.ProtocolGeminiGenerateContent)
+	target, err = e.prepare(c, target, body, protocol.ProtocolGeminiGenerateContent)
 	if err != nil {
 		return nil, err
 	}
@@ -221,16 +221,11 @@ func (e *UnifiedTextExecutor) GenerateContent(
 	return result, failure
 }
 
-// prepare records actual selected-provider attribution, applies platform
-// reasoning policy, resolves the attempt route, and checks price before
-// dispatch. Applying platform effort policy ahead of attempt-route resolution
-// ensures group downgrades or rewrites update the routing effort seen by
-// provider effort_model_mapping and pricing preflight. Anthropic and OpenAI
-// policy failures write local permission output in the inbound format; caller
-// context changes remain in Gin.
-func (e *UnifiedTextExecutor) prepare(c *gin.Context, target *gatewayadapter.ExecutionProvider, body []byte, source protocol.ProtocolID) (*gatewayadapter.ExecutionProvider, []byte, error) {
+// prepare revalidates a selected provider and its price against the admitted
+// route. Retries and conversions must not reapply the group's effort mapping.
+func (e *UnifiedTextExecutor) prepare(c *gin.Context, target *gatewayadapter.ExecutionProvider, body []byte, source protocol.ProtocolID) (*gatewayadapter.ExecutionProvider, error) {
 	if target == nil {
-		return nil, nil, fmt.Errorf("provider is nil")
+		return nil, fmt.Errorf("provider is nil")
 	}
 	// Failover can move to a provider served by the other executor family.
 	// Clear both observation slots so a failed attempt cannot attribute its
@@ -238,48 +233,14 @@ func (e *UnifiedTextExecutor) prepare(c *gin.Context, target *gatewayadapter.Exe
 	ClearActualOpenAIUpstreamEndpoint(c)
 	SetActualUpstreamEndpoint(c, "")
 	SetOpsSelectedProvider(c, target.Record.RoutingSnapshot())
-	key, _ := EffectiveAPIKey(c)
-	result := body
-	var policyChanged bool
-	var policyErr error
-	switch target.Record.Platform {
-	case provider.PlatformAnthropic:
-		result, policyChanged, policyErr = ApplyAnthropicReasoningEffortPolicyForRequest(c, key, body)
-	case provider.PlatformOpenAI:
-		result, policyChanged, policyErr = ApplyOpenAIReasoningEffortPolicyForRequest(c, key, body)
-	}
-	if policyErr != nil {
-		MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
-		if source == protocol.ProtocolGeminiGenerateContent {
-			WriteGoogleError(c, http.StatusForbidden, policyErr.Error())
-			return nil, nil, policyErr
-		}
-		MarkResponseCommitted(c)
-		if source == protocol.ProtocolAnthropicMessages {
-			DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(c, http.StatusForbidden, "permission_error", policyErr.Error(), CommittedSSE(c))
-		} else {
-			DefaultOpenAIErrorOutput().WriteStreamingErrorWithCode(c, http.StatusForbidden, "permission_error", "reasoning_effort_limit", policyErr.Error(), CommittedSSE(c), false)
-		}
-		return nil, nil, policyErr
-	}
-	// Synchronize routing effort and route plan after a platform effort policy
-	// rewrite so attempt resolution and pricing evaluate the effective effort.
-	if policyChanged {
-		effectiveEffort := requeststate.ExtractRoutingReasoningEffortForContext(c.Request.Context(), result, source)
-		updatedCtx := requeststate.WithRoutingReasoningEffort(c.Request.Context(), effectiveEffort)
-		if plan, ok := requeststate.RoutePlanFromContext(updatedCtx); ok {
-			updatedCtx = requeststate.WithRoutePlan(updatedCtx, plan.WithReasoningEffort(effectiveEffort))
-		}
-		c.Request = c.Request.WithContext(updatedCtx)
-	}
 	target, err := gatewayadapter.ProviderForProtocolAttempt(c.Request.Context(), target)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	if err := e.checkPricing(c, target, result, source); err != nil {
-		return nil, nil, err
+	if err := e.checkPricing(c, target, body, source); err != nil {
+		return nil, err
 	}
-	return target, result, nil
+	return target, nil
 }
 
 // usesOpenAIExecutor reports whether the OpenAI-compatible executor serves the
@@ -541,22 +502,8 @@ func captureTextPerformance(ctx context.Context, result *forward.OpenAIResult, f
 	result.Timings = p
 }
 
-// restoreFailedAttemptContext restores baseCtx onto c.Request after a failed
-// attempt so platform effort rewrites do not leak into subsequent failover
-// candidates. When baseCtx had no requested-effort observation, any client
-// choice captured from the inbound payload before group policy evaluation is
-// carried forward for local-denial and failure attribution.
+// restoreFailedAttemptContext discards failed provider observations while
+// retaining the admitted route, effective effort and client attribution.
 func restoreFailedAttemptContext(c *gin.Context, baseCtx context.Context) {
-	if c == nil || c.Request == nil {
-		return
-	}
-	restored := baseCtx
-	// Carry forward the immutable client effort captured before group policy
-	// evaluation so local 403 denials and Ops diagnostics retain the raw choice.
-	if requeststate.RequestedReasoningEffortFromContext(restored) == nil {
-		if requested := requeststate.RequestedReasoningEffortFromContext(c.Request.Context()); requested != nil {
-			restored = requeststate.WithRequestedReasoningEffort(restored, *requested)
-		}
-	}
-	c.Request = c.Request.WithContext(restored)
+	c.Request = c.Request.WithContext(baseCtx)
 }

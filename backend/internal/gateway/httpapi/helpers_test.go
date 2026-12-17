@@ -549,12 +549,8 @@ type openAITextEntryProbe struct {
 	// image selects image-model classification; canceled rejects user-slot
 	// admission.
 	allowed, owned, image, canceled bool
-	eligibility                     error // configured funding admission error
-	// rewrite replaces input whenever nonnil, including an empty slice. The
-	// fixture returns shared replacement bytes, so callers keep them stable
-	// while inspecting execution input.
-	rewrite  []byte
-	decision *moderation.Decision // configured shared moderation decision
+	eligibility                     error                // configured funding admission error
+	decision                        *moderation.Decision // configured shared moderation decision
 	// call captures prepared execution by value while retaining body,
 	// funding and other nested references. Tests inspect it before
 	// modifying the shared fixture input.
@@ -619,10 +615,9 @@ type openAIWSPolicyRepo struct {
 // prefaceBackend supplies entry rejection evidence while unexpected
 // scheduling/storage calls fail.
 type prefaceBackend struct {
-	key       *apikey.APIKey // configured authenticated fixture Key
-	events    []string       // ordered preface preparation phases
-	block     bool           // configured moderation blocking result
-	policyErr error          // configured reasoning policy error
+	key    *apikey.APIKey // configured authenticated fixture Key
+	events []string       // ordered preface preparation phases
+	block  bool           // configured moderation blocking result
 }
 
 // geminiPrefaceBackend shares preface observations while capturing prepared
@@ -2657,24 +2652,6 @@ func (p *openAITextEntryProbe) StartCompact(*gin.Context, time.Duration) func() 
 	return func() { p.mark("keepalive-stop") }
 }
 
-// Reasoning records rewrite checking and returns configured replacement bytes
-// when nonnil. Otherwise it returns the supplied body with changed false;
-// replacement storage remains shared fixture input for subsequent entry-path
-// assertions.
-func (p *openAITextEntryProbe) Reasoning(_ *gin.Context, _ *apikey.APIKey, body []byte) ([]byte, bool, error) {
-	p.mark("reasoning")
-	if p.rewrite != nil {
-		return p.rewrite, true, nil
-	}
-	return body, false, nil
-}
-
-// MessageReasoning records the Messages reasoning phase in fixture call-order
-// evidence.
-func (p *openAITextEntryProbe) MessageReasoning(*gin.Context, *apikey.APIKey, []byte) {
-	p.mark("message-reasoning")
-}
-
 // ApplyUserPromptReplacementToBody records the requested format and returns
 // supplied fixture body bytes.
 func (p *openAITextEntryProbe) ApplyUserPromptReplacementToBody(_ context.Context, body []byte, format string) []byte {
@@ -3159,14 +3136,6 @@ func (p *prefaceBackend) ApplyUserPromptReplacementToBody(_ context.Context, b [
 	return b
 }
 
-// Reasoning records preface rewrite order and returns the supplied bytes
-// unchanged. It reports no rewrite and the configured policy error, allowing
-// rejection tests to stop before scheduling dependencies are needed.
-func (p *prefaceBackend) Reasoning(_ *gin.Context, _ *apikey.APIKey, b []byte) ([]byte, bool, error) {
-	p.events = append(p.events, "reasoning")
-	return b, false, p.policyErr
-}
-
 // PolicyDenied records local policy rejection order in the preface fixture.
 func (p *prefaceBackend) PolicyDenied(*gin.Context) { p.events = append(p.events, "denied") }
 
@@ -3175,12 +3144,6 @@ func (p *prefaceBackend) PolicyDenied(*gin.Context) { p.events = append(p.events
 func (p *prefaceBackend) Plan(_ context.Context, k *apikey.APIKey, m string) routing.RoutePlan {
 	p.events = append(p.events, "plan")
 	return routing.Plan(routing.PlanInput{RequestedModel: m, GroupID: k.GroupID, GroupMapping: routing.GroupMappingResult{Mapped: true, MappedModel: "mapped-model"}})
-}
-
-// BindPlan records route publication order without mutating fixture request
-// context.
-func (p *prefaceBackend) BindPlan(*gin.Context, routing.RoutePlan) {
-	p.events = append(p.events, "bind")
 }
 
 // ImageIntent records fixture image checking and reports no body conversion.
@@ -3285,14 +3248,6 @@ func (p *geminiPrefaceBackend) Moderate(c *gin.Context, l *zap.Logger, k *apikey
 // Plan delegates grouped route planning to the shared preface fixture.
 func (p *geminiPrefaceBackend) Plan(c context.Context, k *apikey.APIKey, m string) routing.RoutePlan {
 	return p.base.Plan(c, k, m)
-}
-
-// BindPlan records preface publication and attaches the supplied route to
-// request context. It requires a valid request, allowing subsequent Gemini
-// preparation to read the same route evidence inspected by the test.
-func (p *geminiPrefaceBackend) BindPlan(c *gin.Context, r routing.RoutePlan) {
-	p.base.BindPlan(c, r)
-	c.Request = c.Request.WithContext(requeststate.WithRoutePlan(c.Request.Context(), r))
 }
 
 // BindErrors delegates error-policy binding order to the shared preface

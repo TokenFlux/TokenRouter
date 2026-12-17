@@ -33,7 +33,7 @@ import (
 //
 // Plaintext reasoning continuity travels inside trc1:plain carrier envelopes
 // across turns, while post-encoding model-attribute adjustments run uniformly
-// across both client sources before group effort caps and fast-tier policy.
+// across both client sources before fast-tier policy.
 // Outgoing JSON member edits use ordered jsontext slices so unmodeled Extra
 // fields and 64-bit integer literals survive intact.
 
@@ -67,13 +67,9 @@ type ConvertedRawChatPorts interface {
 	// unchanged without inspecting catalog capabilities.
 	MessagesEffortValue(clientEffort, model, convertedEffort string) string
 	// PrepareModel applies selected-provider Chat model attributes to outgoing
-	// request bytes before group effort or fast-tier policies run. Capability or
+	// request bytes before fast-tier policy runs. Capability or
 	// parameter errors return before target resolution or upstream HTTP exchange proceeds.
 	PrepareModel(ctx context.Context, body []byte) ([]byte, error)
-	// ApplyEffort applies admitted group reasoning-effort caps to converted
-	// Messages-source Chat request bytes. Over-limit errors mark local policy
-	// denial, write an Anthropic 403 rejection, and stop upstream forwarding.
-	ApplyEffort(ctx context.Context, body []byte) ([]byte, bool, error)
 	// ApplySourceFast applies provider fast-tier policy to outgoing Chat bytes and
 	// formats any BlockedError in source's client protocol envelope. Callers stop
 	// request preparation whenever a non-nil policy error is returned.
@@ -146,7 +142,7 @@ type convertedChatBodyPatch struct {
 // when omitted from wire JSON. Reasoning continuity derives from trc1:plain
 // carriers without external cache callbacks, and PrepareModel runs after
 // encoding for every client protocol so clamping, DropFields, and platform
-// reasoning normalizations take effect before group effort caps, fast-tier
+// reasoning normalizations take effect before fast-tier
 // policy, and effort attribution. Response bodies are closed by this runner
 // after reading or terminal error formatting.
 func RunConvertedRawChat(
@@ -260,22 +256,10 @@ func RunConvertedRawChat(
 
 	// Apply selected-provider model attributes uniformly across Messages and
 	// Responses sources so clamping, DropFields, and platform effort aliases take
-	// effect before group policy and effort attribution inspect chatBody.
+	// effect before effort attribution inspect chatBody.
 	chatBody, err = p.PrepareModel(ctx, chatBody)
 	if err != nil {
 		return nil, err
-	}
-
-	// Re-evaluate OpenAI group reasoning-effort caps on converted Messages bodies
-	// because default Messages-to-Chat conversion injects medium effort when omitted.
-	if source == protocol.ProtocolAnthropicMessages && profile.OpenAI {
-		policyBody, changed, policyErr := p.ApplyEffort(ctx, chatBody)
-		if policyErr != nil {
-			return nil, policyErr
-		}
-		if changed {
-			chatBody = policyBody
-		}
 	}
 
 	serviceTier := requeststate.ExtractOpenAIServiceTierFromBody(body)

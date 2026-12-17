@@ -29,7 +29,7 @@ import {
   reconcileGroupOpenAIFastAllowedTiers,
 } from '@/components/admin/group/groupsOpenAIFast'
 import {
-  normalizeReasoningEffortForPlatform,
+  normalizeGroupEffortLimit,
   normalizeReasoningEffortOverLimit,
   reasoningEffortMappingsToAPI,
   reasoningEffortMappingsToRows,
@@ -317,7 +317,7 @@ export function hydrateGroupFormDraft(form: GroupFormDraft, group: AdminGroup) {
   form.copy_providers_from_group_ids = []
   form.rpm_limit = group.rpm_limit ?? 0
   form.openai_persistent_enabled = group.openai_persistent_enabled ?? true
-  form.max_reasoning_effort = normalizeReasoningEffortForPlatform(group.max_reasoning_effort)
+  form.max_reasoning_effort = normalizeGroupEffortLimit(group.max_reasoning_effort)
   form.max_reasoning_effort_over_limit = normalizeReasoningEffortOverLimit(
     group.max_reasoning_effort_over_limit,
   )

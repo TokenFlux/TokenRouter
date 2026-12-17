@@ -104,17 +104,23 @@ func (b *responsesAttemptBridge) TryGroupFallback(cause error) (handled, retry b
 	// attempt state, then rebuild canonical input so model selection and
 	// body stay aligned.
 	plan := ports.Plan(ctx, key, b.reqModel)
-	ctx = requeststate.WithRoutePlan(ctx, plan)
+	ctx, plan, admitted, err := gatewayhttp.PrepareTextRoute(ctx, key.Group, plan, source, b.body)
+	if err != nil {
+		gatewayhttp.MarkOpsClientBusinessLimited(b.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)
+		if source == protocol.ProtocolAnthropicMessages {
+			gatewayhttp.DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(b.c, http.StatusForbidden, "permission_error", err.Error(), false)
+		} else {
+			gatewayhttp.DefaultOpenAIErrorOutput().StreamError(b.c, http.StatusForbidden, "permission_error", err.Error(), false)
+		}
+		return true, false
+	}
 	b.c.Request = b.c.Request.WithContext(ctx)
 	b.c.Set("gateway_effective_key", key)
 	b.c.Set(string(keyhttp.ContextKeyAPIKey), key)
 	b.apiKey, b.subscription, b.selectionCtx = key, subscription, ctx
 	b.groupMapping = plan.Mapping()
 	b.forwardModel = b.groupMapping.MappedModel
-	b.forwardBody = b.body
-	if b.bindings.Forward.ReplaceModelInBody != nil {
-		b.forwardBody = b.bindings.Forward.ReplaceModelInBody(b.body, b.forwardModel)
-	}
+	b.prepareForwardBody(admitted)
 	// Retire old-group session registrations after the new request state is
 	// installed; Reset allows subsequent acquisitions to register
 	// destination-group attempts independently.
@@ -136,4 +142,13 @@ func (b *openAIMessageAttemptBridge) TryGroupFallback(cause error) (bool, bool) 
 		b.currentRoutingModel = b.forwardModel
 	}
 	return handled, retry
+}
+
+// prepareForwardBody retains canonical b.body for fallback and attribution.
+// All providers in this group receive the same mapped effort and identity.
+func (b *responsesAttemptBridge) prepareForwardBody(admitted []byte) {
+	b.forwardBody = admitted
+	if b.groupMapping.Mapped && b.bindings.Forward.ReplaceModelInBody != nil {
+		b.forwardBody = b.bindings.Forward.ReplaceModelInBody(admitted, b.groupMapping.MappedModel)
+	}
 }

@@ -104,12 +104,15 @@ Fast 与服务档位结算：
 - 分组通过 `openai_fast_policy` 配置跟随请求、强制 Fast、强制 Ultra Fast 或关闭加速；分组与 Key 级完整优先级及旧布尔字段兼容见 [Fast 与 Ultra Fast 策略](../interfaces/openai_upstream.md#openai_fast_policy)。
 - OpenAI 计费档位从低到高为 Standard、Fast、Ultrafast。上游明确报告更低档位时按该档位结算；Codex OAuth 返回的 `default` 可能仅为回显，沿用转发档位。
 
-推理档位上限与映射：
+<a id="group_reasoning_effort"></a>
+#### 分组推理档位
+
+固定档位策略对分组内所有提供商生效，覆盖原生和转换路线。OpenAI 原生 Responses 的[持续推理](../interfaces/openai_upstream.md#responses_native_features)独立授权，既不参与固定档位映射和上限比较，也不触发提供商档位组合映射。
 
 - 上限适用输入：`max_reasoning_effort` 与 `max_reasoning_effort_over_limit` 仅约束客户端显式传入的 `reasoning.effort`、`reasoning_effort`、`output_config.effort` 或 `thinkingConfig.thinkingLevel`（忽略桥接默认值）。
-- 先按分组模型范围映射（精确、前缀或后缀）计算有效档位，再按 `minimal < low < medium < high < xhigh < max` 比较：`downgrade`（默认）降为上限，`deny` 返回本地 403 业务限制错误。`none` 可出现在映射与审计中但不参与上限排序。
+- 用 Key 重定向及分组映射后的模型名匹配一条规则（精确优先、最长前后缀次之、全局最后），再按 `minimal < low < medium < high < xhigh < max` 比较：`downgrade`（默认）降为上限，`deny` 在选择提供商前拒绝超限请求（HTTP 403，Responses WS 1008）。`none` 可出现在映射与审计中但不参与上限排序。
 - 普通转发层不擅自改写推理档位，Usage Log 同时记录策略前请求档位与最终转发档位。复合 Key 按选定分组策略执行；HTTP Responses、Chat、Messages、Gemini 转换及 Responses WebSocket 每帧均执行同一判定，策略快照随认证缓存传播。
-- 推理映射与上限在执行时按选中提供商、目标协议和模型能力校验（Anthropic 原生与 OpenAI 范围各自校验，混合分组不能强推不支持的值；兼容桥区分 `xhigh` 与 `max` 且保持计费档位不变）。
+- 调度、提供商组合映射、价格预检和转发共用有效档位。同组重试复用已处理的请求，跨组回退从原始请求按目标组重新计算。适配器按上游能力编码，不重复应用分组映射。仅有思考预算、开关或协议转换默认值时不推算固定档位。
 
 观测回写与模块边界：
 

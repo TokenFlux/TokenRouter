@@ -170,11 +170,9 @@ func (p openAIWSHTTPBackend) Access(c *gin.Context) (*gatewayws.EntryKey, bool) 
 	}
 	if key.Group != nil {
 		out.Group = &gatewayws.EntryGroup{
-			OpenAIPersistentDisabled:    !key.Group.AllowsOpenAIPersistent(),
-			MaxReasoningEffort:          key.Group.MaxReasoningEffort,
-			MaxReasoningEffortOverLimit: key.Group.MaxReasoningEffortOverLimit,
-			ReasoningEffortMappings:     append([]routing.ReasoningEffortMapping(nil), key.Group.ReasoningEffortMappings...),
-			ImagesAllowed:               routing.GroupAllowsResponsesImages(key.Group),
+			OpenAIPersistentDisabled: !key.Group.AllowsOpenAIPersistent(),
+			EffortPolicy:             key.Group.EffortPolicy(),
+			ImagesAllowed:            routing.GroupAllowsResponsesImages(key.Group),
 		}
 	}
 	return out, true
@@ -872,21 +870,20 @@ func (t *openAIWSEntryTarget) Run(ctx context.Context, client gatewayws.ClientSo
 		return errors.New("unsupported websocket HTTP frame adapter")
 	}
 	old := &gatewayws.OpenAIIngressHooks{
-		Chain:                       hooks.Chain,
-		ContextForTurn:              hooks.ContextForTurn,
-		ClientLifecycleContext:      hooks.ClientLifecycleContext,
-		InitialRequestModel:         hooks.InitialRequestModel,
-		InitialTurnStartedAt:        hooks.InitialTurnStartedAt,
-		MaxReasoningEffort:          hooks.MaxReasoningEffort,
-		MaxReasoningEffortOverLimit: hooks.MaxReasoningEffortOverLimit,
-		ReasoningEffortMappings:     hooks.ReasoningEffortMappings,
-		ResolveFastModePolicy:       hooks.ResolveFastModePolicy,
-		ResolveRoutingModel:         hooks.ResolveRoutingModel,
-		TurnStarted:                 hooks.TurnStarted,
-		BeforeTurn:                  hooks.BeforeTurn,
-		BeforeRequest:               hooks.BeforeRequest,
-		OnUpstreamError:             hooks.OnUpstreamError,
-		AfterTurn:                   hooks.AfterTurn,
+		Chain:                  hooks.Chain,
+		ContextForTurn:         hooks.ContextForTurn,
+		ClientLifecycleContext: hooks.ClientLifecycleContext,
+		InitialRequestModel:    hooks.InitialRequestModel,
+		InitialTurnStartedAt:   hooks.InitialTurnStartedAt,
+		EffortPolicy:           hooks.EffortPolicy,
+		EffortModel:            hooks.EffortModel,
+		ResolveFastModePolicy:  hooks.ResolveFastModePolicy,
+		ResolveRoutingModel:    hooks.ResolveRoutingModel,
+		TurnStarted:            hooks.TurnStarted,
+		BeforeTurn:             hooks.BeforeTurn,
+		BeforeRequest:          hooks.BeforeRequest,
+		OnUpstreamError:        hooks.OnUpstreamError,
+		AfterTurn:              hooks.AfterTurn,
 	}
 	return t.root.bindings.Relay(ctx, t.root.c, frames.Conn, t.provider, t.token, first, old)
 }

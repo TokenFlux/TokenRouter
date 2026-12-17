@@ -2533,12 +2533,12 @@ func TestOpenAIGatewayService_Forward_AstraReasoningEffortUsesGroupMapping(t *te
 			SetOpenAIClientTransport(c, OpenAIClientTransportHTTP)
 
 			body := []byte(`{"model":"client-model","stream":false,"reasoning":{"effort":"` + effort + `"},"input":"hi"}`)
-			mappedBody, changed, err := requeststate.ApplyOpenAIReasoningEffortPolicy(body, "", []routing.ReasoningEffortMapping{{
+			mappedBody, changed, err := requeststate.ApplyReasoningEffortPolicy(t.Context(), body, "openai_responses", "client-model", routing.ReasoningEffortPolicy{Mappings: []routing.ReasoningEffortMapping{{
 				From:      effort,
 				To:        "low",
 				MatchType: "exact",
 				Model:     "client-model",
-			}}, "")
+			}}})
 			require.NoError(t, err)
 			require.True(t, changed)
 

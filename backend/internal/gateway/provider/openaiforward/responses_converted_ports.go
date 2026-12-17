@@ -122,10 +122,6 @@ type ConvertedResponsesPorts interface {
 	ProviderIdentity(body map[string]any, key int64)
 	// TurnState reads saved opaque x-codex-turn-state metadata for key from session state.
 	TurnState(ctx context.Context, key string) string
-	// ApplyEffort applies admitted group reasoning-effort caps to outgoing
-	// Messages-bridge request bytes. Over-limit errors mark local policy denial,
-	// write an Anthropic 403 rejection, and abort request forwarding.
-	ApplyEffort(ctx context.Context, body []byte) ([]byte, bool, error)
 	// ApplyFast applies provider fast-tier policy to outgoing Messages-bridge
 	// request bytes. Blocked tiers mark local policy denial, write an Anthropic
 	// 403 rejection, and return the policy error.

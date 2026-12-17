@@ -199,15 +199,15 @@ func (s *GroupAdmin) CreateGroup(ctx context.Context, input *CreateGroupInput) (
 		allowedClientProtocols = capability.DefaultGroupClientProtocols(platform)
 	}
 
-	maxReasoningEffort, err := NormalizeMaxReasoningEffortForPlatform(PlatformOpenAI, input.MaxReasoningEffort)
+	maxReasoningEffort, err := ParseMaxReasoningEffort(input.MaxReasoningEffort)
 	if err != nil {
 		return nil, infraerrors.Newf(infraerrors.Category(400), "INVALID_MAX_REASONING_EFFORT", "%v", err)
 	}
-	maxReasoningEffortOverLimit, err := NormalizeMaxReasoningEffortOverLimitForPlatform(PlatformOpenAI, input.MaxReasoningEffortOverLimit)
+	maxReasoningEffortOverLimit, err := ParseReasoningEffortOverLimit(input.MaxReasoningEffortOverLimit)
 	if err != nil {
 		return nil, infraerrors.Newf(infraerrors.Category(400), "INVALID_MAX_REASONING_EFFORT_OVER_LIMIT", "%v", err)
 	}
-	reasoningEffortMappings, err := NormalizeReasoningEffortMappings(PlatformOpenAI, input.ReasoningEffortMappings)
+	reasoningEffortMappings, err := NormalizeReasoningEffortMappings(input.ReasoningEffortMappings)
 	if err != nil {
 		return nil, infraerrors.Newf(infraerrors.Category(400), "INVALID_REASONING_EFFORT_MAPPING", "%v", err)
 	}
@@ -738,21 +738,21 @@ func (s *GroupAdmin) UpdateGroup(ctx context.Context, id int64, input *UpdateGro
 		group.SetOpenAIPersistentEnabled(*input.OpenAIPersistentEnabled)
 	}
 	if input.MaxReasoningEffort != nil {
-		maxReasoningEffort, err := NormalizeMaxReasoningEffortForPlatform(PlatformOpenAI, *input.MaxReasoningEffort)
+		maxReasoningEffort, err := ParseMaxReasoningEffort(*input.MaxReasoningEffort)
 		if err != nil {
 			return nil, infraerrors.Newf(infraerrors.Category(400), "INVALID_MAX_REASONING_EFFORT", "%v", err)
 		}
 		group.MaxReasoningEffort = maxReasoningEffort
 	}
 	if input.MaxReasoningEffortOverLimit != nil {
-		maxReasoningEffortOverLimit, err := NormalizeMaxReasoningEffortOverLimitForPlatform(PlatformOpenAI, *input.MaxReasoningEffortOverLimit)
+		maxReasoningEffortOverLimit, err := ParseReasoningEffortOverLimit(*input.MaxReasoningEffortOverLimit)
 		if err != nil {
 			return nil, infraerrors.Newf(infraerrors.Category(400), "INVALID_MAX_REASONING_EFFORT_OVER_LIMIT", "%v", err)
 		}
 		group.MaxReasoningEffortOverLimit = maxReasoningEffortOverLimit
 	}
 	if input.ReasoningEffortMappings != nil {
-		reasoningEffortMappings, err := NormalizeReasoningEffortMappings(PlatformOpenAI, *input.ReasoningEffortMappings)
+		reasoningEffortMappings, err := NormalizeReasoningEffortMappings(*input.ReasoningEffortMappings)
 		if err != nil {
 			return nil, infraerrors.Newf(infraerrors.Category(400), "INVALID_REASONING_EFFORT_MAPPING", "%v", err)
 		}

@@ -54,7 +54,7 @@ type CountTokensBackend interface {
 	// Execution builds request-specific count attempts from parsed input and session identity.
 	// Callers establish the selected group and funding first, then pass the
 	// returned operations to RunCountTokens for selection, forwarding, and failure cleanup.
-	Execution(*gin.Context, *apikey.APIKey, *requeststate.ParsedRequest, string, *zap.Logger) textflow.CountPorts
+	Execution(*gin.Context, *apikey.APIKey, *requeststate.ParsedRequest, string, *zap.Logger) (textflow.CountPorts, error)
 	// FailoverObservation records the count loop's event and supplied diagnostic values.
 	FailoverObservation(context.Context, string, map[string]any)
 }
@@ -202,5 +202,10 @@ func (h *CountTokensHandler) CountTokens(c *gin.Context) {
 	}
 	sessionHash := session.GenerateSessionHash(parsedReq, slog.Info)
 
-	textflow.RunCountTokens(h.backend.Execution(c, apiKey, parsedReq, sessionHash, reqLog), h.maxSwitches, h.backend.FailoverObservation)
+	attempt, err := h.backend.Execution(c, apiKey, parsedReq, sessionHash, reqLog)
+	if err != nil {
+		h.errorResponse(c, http.StatusForbidden, "permission_error", err.Error())
+		return
+	}
+	textflow.RunCountTokens(attempt, h.maxSwitches, h.backend.FailoverObservation)
 }

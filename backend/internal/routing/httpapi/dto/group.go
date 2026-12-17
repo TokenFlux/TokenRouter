@@ -94,8 +94,8 @@ type Group struct {
 	// group gate, while scheduler.RPMAdmission still checks a positive user-wide
 	// allowance.
 	RPMLimit int `json:"rpm_limit"` // group requests per minute
-	// MaxReasoningEffort caps effort from supported OpenAI or Anthropic request
-	// fields; an empty value leaves requested effort uncapped by this group.
+	// MaxReasoningEffort caps explicit effort across all group providers.
+	// Blank leaves the ceiling unconfigured.
 	MaxReasoningEffort string `json:"max_reasoning_effort"` // requested reasoning effort ceiling
 	// MaxReasoningEffortOverLimit selects downgrade or deny when requested
 	// effort exceeds the cap; downgrade is the default action.

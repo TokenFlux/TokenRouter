@@ -165,8 +165,13 @@ func (h *OpenAITokensHandler) ResponsesInputTokens(c *gin.Context) {
 	// separately, so mapped request bytes and selection use the group route
 	// without losing request attribution.
 	groupMappingRoutePlan := h.backend.Plan(c.Request.Context(), apiKey, reqModel).WithClientProtocol(capability.ProtocolOpenAIResponses)
+	groupMappingRoutePlan, body, err = bindTextRoute(c, apiKey.Group, groupMappingRoutePlan, capability.ProtocolOpenAIResponses, body)
+	if err != nil {
+		h.errorResponse(c, http.StatusForbidden, "permission_error", err.Error())
+		return
+	}
 	groupMapping := groupMappingRoutePlan.Mapping()
-	h.backend.BindPlan(c, groupMappingRoutePlan)
+
 	routingModel := reqModel
 	if strings.TrimSpace(groupMapping.MappedModel) != "" {
 		routingModel = strings.TrimSpace(groupMapping.MappedModel)

@@ -173,22 +173,6 @@ func (p openAITextHTTPBackend) Snapshot(c *gin.Context, proto protocol.ProtocolI
 	SetOpenAICyberWarningRequestSnapshot(c, openAITextModerationProtocol(proto), body)
 }
 
-// Reasoning applies requested-effort attribution and OpenAI group policy using
-// a copied API key. Changed bytes and policy errors return to the entry before
-// moderation and execution, keeping the admitted key preparation separate from
-// that policy read.
-func (p openAITextHTTPBackend) Reasoning(c *gin.Context, key *apikey.APIKey, body []byte) ([]byte, bool, error) {
-	return ApplyOpenAIReasoningEffortPolicyForRequest(c, apikey.CopyAPIKey(key), body)
-}
-
-// MessageReasoning binds effort policy for later Messages conversion using a
-// copied admitted key. The shared helper requires a usable client
-// output_config.effort before binding enforcement, so an absent client field
-// leaves bridge defaults outside that policy.
-func (p openAITextHTTPBackend) MessageReasoning(c *gin.Context, key *apikey.APIKey, body []byte) {
-	BindOpenAIReasoningEffortPolicyForMessagesRequest(c, apikey.CopyAPIKey(key), body)
-}
-
 // PolicyDenied marks local policy limitation in the current request's Ops
 // state.
 func (p openAITextHTTPBackend) PolicyDenied(c *gin.Context) {
@@ -242,12 +226,6 @@ func (p openAITextHTTPBackend) Moderate(c *gin.Context, log *zap.Logger, key *ap
 func (p openAITextHTTPBackend) Plan(ctx context.Context, key *apikey.APIKey, model string) routing.RoutePlan {
 	old := apikey.CopyAPIKey(key)
 	return p.bindings.PlanRoute(ctx, old, model)
-}
-
-// BindPlan installs the resolved route plan in the active request context
-// before execution.
-func (p openAITextHTTPBackend) BindPlan(c *gin.Context, plan routing.RoutePlan) {
-	c.Request = c.Request.WithContext(requeststate.WithRoutePlan(c.Request.Context(), plan))
 }
 
 // ImageIntent delegates group-mapped Responses body, model and broad

@@ -136,13 +136,6 @@ func (h *OpenAITextHandler) ChatCompletions(c *gin.Context) {
 			return
 		}
 	}
-	if cappedBody, changed, policyErr := h.backend.Reasoning(c, apiKey, body); policyErr != nil {
-		h.backend.PolicyDenied(c)
-		h.errorResponse(c, http.StatusForbidden, "permission_error", policyErr.Error())
-		return
-	} else if changed {
-		body = cappedBody
-	}
 	reqStream, ok := ParseOpenAICompatibleStream(body)
 	if !ok {
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", InvalidStreamFieldTypeMessage)
@@ -157,15 +150,12 @@ func (h *OpenAITextHandler) ChatCompletions(c *gin.Context) {
 	if protocolopenai.ChatUsesFunctionTools(body) {
 		c.Request = c.Request.WithContext(requeststate.WithChatFunctionTools(c.Request.Context()))
 	}
-	// Capture the post-policy request effort before planning so provider
-	// effort_model_mapping rules participate in route resolution and selection.
-	c.Request = c.Request.WithContext(requeststate.WithRoutingReasoningEffort(
-		c.Request.Context(),
-		requeststate.ExtractRoutingReasoningEffort(body, protocol.ProtocolOpenAIChatCompletions),
-	))
-	groupMappingRoutePlan := h.backend.Plan(c.Request.Context(), apiKey, reqModel)
+	groupMappingRoutePlan, admitted, err := bindTextRoute(c, apiKey.Group, h.backend.Plan(c.Request.Context(), apiKey, reqModel), protocol.ProtocolOpenAIChatCompletions, body)
+	if err != nil {
+		h.errorResponse(c, http.StatusForbidden, "permission_error", err.Error())
+		return
+	}
 	groupMapping := groupMappingRoutePlan.Mapping()
-	h.backend.BindPlan(c, groupMappingRoutePlan)
 
 	reqLog = reqLog.With(zap.String("model", reqModel), zap.Bool("stream", reqStream))
 
@@ -226,7 +216,7 @@ func (h *OpenAITextHandler) ChatCompletions(c *gin.Context) {
 	call := OpenAITextCall{
 		Route:    groupMappingRoutePlan,
 		Protocol: protocol.ProtocolOpenAIChatCompletions, Key: apiKey, Subject: subject, Subscription: subscription,
-		Body: body, Model: reqModel, SessionHash: sessionHash, Platform: requestPlatform, Stream: reqStream,
+		Body: body, ForwardBody: admitted, Model: reqModel, SessionHash: sessionHash, Platform: requestPlatform, Stream: reqStream,
 		StreamStarted: &streamStarted, RoutingStart: routingStart, Mapping: groupMapping, Log: reqLog, PromptCacheKey: promptCacheKey,
 	}
 	h.executeText(c, call, execution.TextOpenAIChat)

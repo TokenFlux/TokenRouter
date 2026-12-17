@@ -3,14 +3,14 @@ import { describe, expect, it } from 'vitest'
 import {
   createReasoningEffortMappingPair,
   createReasoningEffortMappingRow,
-  normalizeReasoningEffortForPlatform,
-  normalizeReasoningEffortMappingForPlatform,
+  normalizeGroupEffortLimit,
+  normalizeGroupMappingEffort,
   normalizeReasoningEffortMatchType,
   normalizeReasoningEffortOverLimit,
-  reasoningEffortMappingOptionsForPlatform,
+  groupEffortMappingOptions,
   reasoningEffortMappingsToAPI,
   reasoningEffortMappingsToRows,
-  reasoningEffortOptionsForPlatform,
+  groupEffortLimitOptions,
   validateReasoningEffortMappings,
 } from '../groupsReasoningEffort'
 
@@ -23,7 +23,7 @@ describe('groupsReasoningEffort', () => {
   // Ceiling and mapping selector options are requested from the shared helpers. The none effort
   // remains available for mappings while the maximum-effort control excludes that value.
   it('keeps none out of the max-effort choices while allowing it in mappings', () => {
-    expect(reasoningEffortOptionsForPlatform().map((option) => option.value)).toEqual([
+    expect(groupEffortLimitOptions().map((option) => option.value)).toEqual([
       'minimal',
       'low',
       'medium',
@@ -31,7 +31,7 @@ describe('groupsReasoningEffort', () => {
       'xhigh',
       'max',
     ])
-    expect(reasoningEffortMappingOptionsForPlatform().map((option) => option.value)).toEqual([
+    expect(groupEffortMappingOptions().map((option) => option.value)).toEqual([
       'none',
       'minimal',
       'low',
@@ -45,7 +45,7 @@ describe('groupsReasoningEffort', () => {
   // Model-scoped API mappings are hydrated and serialized through the draft representation.
   // Their scopes and effort pairs survive the round trip across the supplied provider examples.
   it('round-trips model-scoped mappings across providers', () => {
-    expect(reasoningEffortOptionsForPlatform().map((option) => option.value)).toEqual([
+    expect(groupEffortLimitOptions().map((option) => option.value)).toEqual([
       'minimal',
       'low',
       'medium',
@@ -146,11 +146,11 @@ describe('groupsReasoningEffort', () => {
   // Ceiling and mapping normalizers receive none and unsupported values. None is accepted for
   // mappings, while invalid ceiling or mapping values become empty draft selections.
   it('keeps none limited to mappings and clears unsupported values', () => {
-    expect(normalizeReasoningEffortForPlatform(' MAX ')).toBe('max')
-    expect(normalizeReasoningEffortForPlatform('unsupported')).toBe('')
-    expect(normalizeReasoningEffortForPlatform('none')).toBe('')
-    expect(normalizeReasoningEffortMappingForPlatform(' none ')).toBe('none')
-    expect(normalizeReasoningEffortMappingForPlatform('unsupported')).toBe('')
+    expect(normalizeGroupEffortLimit(' MAX ')).toBe('max')
+    expect(normalizeGroupEffortLimit('unsupported')).toBe('')
+    expect(normalizeGroupEffortLimit('none')).toBe('')
+    expect(normalizeGroupMappingEffort(' none ')).toBe('none')
+    expect(normalizeGroupMappingEffort('unsupported')).toBe('')
   })
 
   // Over-limit actions include deny, downgrade, and missing or unknown input. Normalization

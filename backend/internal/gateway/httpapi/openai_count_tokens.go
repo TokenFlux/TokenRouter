@@ -202,8 +202,13 @@ func (h *OpenAITokensHandler) CountTokens(c *gin.Context) {
 	// the client model available for error text while selection reads the
 	// route's mapping.
 	groupMappingRoutePlan := h.backend.Plan(c.Request.Context(), apiKey, reqModel)
+	groupMappingRoutePlan, body, err = bindTextRoute(c, apiKey.Group, groupMappingRoutePlan, capability.ProtocolAnthropicMessages, body)
+	if err != nil {
+		h.anthropicErrorResponse(c, http.StatusForbidden, "permission_error", err.Error())
+		return
+	}
 	groupMapping := groupMappingRoutePlan.Mapping()
-	h.backend.BindPlan(c, groupMappingRoutePlan)
+
 	groupMappedModel := groupMapping.MappedModel
 	if groupMappedModel == "" {
 		groupMappedModel = reqModel

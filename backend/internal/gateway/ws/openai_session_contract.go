@@ -27,20 +27,15 @@ type OpenAIIngressHooks struct {
 	// retain client cancellation and their own timeout while lease-loss handling
 	// chooses closure separately.
 	ClientLifecycleContext context.Context // client lifetime before lease
-	// InitialRequestModel is the entry model before group mapping. It can already
-	// reflect API Key redirection and supplies model defaults when the first
-	// forwarded frame omits model.
-	InitialRequestModel string // initial entry model default
+	// InitialRequestModel is the public client identity. Omitted models
+	// must pass through the same one-hop Key mapping as explicit frames.
+	InitialRequestModel string // initial client model
 	// InitialTurnStartedAt supplies dedicated passthrough with a first-frame
 	// acceptance time when nonzero. Zero lets that path capture its own clock;
 	// sequential ingress determines its loop timing separately.
-	InitialTurnStartedAt time.Time // first frame acceptance time
-	// MaxReasoningEffort, MaxReasoningEffortOverLimit, and ReasoningEffortMappings
-	// are passed together to frame reasoning policy. The cap action and mappings
-	// are evaluated against each supplied or retained client model.
-	MaxReasoningEffort          string                           // group requested effort ceiling
-	MaxReasoningEffortOverLimit string                           // group excessive effort action
-	ReasoningEffortMappings     []routing.ReasoningEffortMapping // group effort rewrite rules
+	InitialTurnStartedAt time.Time                     // first frame acceptance time
+	EffortPolicy         routing.ReasoningEffortPolicy // group controls for explicit frame choices
+	EffortModel          func(string) string           // scope after Key and group mapping
 	// ResolveRoutingModel maps the client identifier to eligible routing model
 	// using this turn's payload intent. Its error prevents that frame from being
 	// forwarded to the selected provider.

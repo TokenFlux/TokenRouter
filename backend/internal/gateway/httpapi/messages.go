@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
@@ -223,28 +224,20 @@ func (h *MessagesHandler) Messages(c *gin.Context) {
 		writeClientGroupFallbackError(c, err, h.errorResponse)
 		return
 	}
-	if policyBody, changed, policyErr := ApplyAnthropicReasoningEffortPolicyForRequest(c, apikey.CopyAPIKey(apiKey), body); policyErr != nil {
+	clientBody := body
+	groupMappingRoutePlan, body, err := bindTextRoute(c, apiKey.Group, h.bindings.PlanRoute(c.Request.Context(), apikey.CopyAPIKey(apiKey), reqModel), protocol.ProtocolAnthropicMessages, clientBody)
+	if err != nil {
 		recordIngressValidate()
-		MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
-		h.errorResponse(c, http.StatusForbidden, "permission_error", policyErr.Error())
+		h.errorResponse(c, http.StatusForbidden, "permission_error", err.Error())
 		return
-	} else if changed {
-		if err := parsedReq.ReplaceBody(policyBody); err != nil {
+	}
+	if !bytes.Equal(clientBody, body) {
+		if err := parsedReq.ReplaceBody(body); err != nil {
 			recordIngressValidate()
 			h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Failed to apply reasoning effort policy")
 			return
 		}
-		body = parsedReq.Body.Bytes()
 	}
-	// Capture the post-policy request effort before planning so provider
-	// effort_model_mapping rules participate in route resolution and selection.
-	c.Request = c.Request.WithContext(requeststate.WithRoutingReasoningEffort(
-		c.Request.Context(),
-		requeststate.ExtractRoutingReasoningEffort(body, protocol.ProtocolAnthropicMessages),
-	))
-	// Capture the group and model mapping in this request's route plan.
-	groupMappingRoutePlan := h.bindings.PlanRoute(c.Request.Context(), apikey.CopyAPIKey(apiKey), reqModel)
-	c.Request = c.Request.WithContext(requeststate.WithRoutePlan(c.Request.Context(), groupMappingRoutePlan))
 
 	// Antigravity uses thinking state to derive the final model key and model rate limits.
 	c.Request = c.Request.WithContext(requeststate.WithThinkingEnabled(c.Request.Context(), parsedReq.ThinkingEnabled))
@@ -389,7 +382,7 @@ func (h *MessagesHandler) Messages(c *gin.Context) {
 		UserID:      subject.UserID,
 		Concurrency: subject.Concurrency,
 		Stream:      reqStream,
-		Body:        body,
+		Body:        clientBody,
 		Model:       reqModel,
 		Funding:     execution.FundingState{Key: apiKey, Subscription: subscription},
 		SessionHash: sessionKey,

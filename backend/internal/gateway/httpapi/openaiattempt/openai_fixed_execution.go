@@ -10,7 +10,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -48,8 +47,8 @@ type Runtime struct {
 //
 // The output request context is replaced by ctx before adapter selection. Chat
 // and Messages retain their additional prompt/mapping state; other kinds use
-// the Responses bridge. Messages constructs a lazy mapped-body cache so its
-// first actual mapping occurs during forwarding rather than runtime opening.
+// the Responses bridge. Chat and Messages apply group model replacement
+// to the policy-adjusted bytes once per group, before any provider retry.
 func (r *Runtime) Open(ctx context.Context, in execution.Request, sink upstream.OutputSink) (textflow.ResponsePorts, error) {
 	output, ok := sink.(*gatewayhttp.MessagesOutput)
 	if !ok || output.HTTP == nil {
@@ -61,21 +60,19 @@ func (r *Runtime) Open(ctx context.Context, in execution.Request, sink upstream.
 		body: in.Body, forwardBody: in.AttemptBody, sessionHashBody: in.Text.SessionHashBody, reqModel: in.Model, forwardModel: in.Text.ForwardModel, sessionHash: in.SessionHash, previousResponseID: in.Text.PreviousResponseID, requestPlatform: in.Text.Platform, reqStream: in.Stream,
 		nativeCompactionV2: in.Text.NativeCompactionV2, legacyCompact: in.Text.LegacyCompact, requireCompact: in.Text.RequireCompact, streamStarted: output.StreamStarted, selectionCtx: in.Text.SelectionContext, groupMapping: in.Text.Mapping, routingStart: in.Text.RoutingStart, requiredCapability: in.Text.RequiredCapability,
 	}
+	if in.Text.Kind == execution.TextOpenAIChat || in.Text.Kind == execution.TextOpenAIMessages {
+		base.prepareForwardBody(in.AttemptBody)
+	}
 	switch in.Text.Kind {
 	case execution.TextOpenAIChat:
 		return &openAIChatAttemptBridge{responsesAttemptBridge: base, promptCacheKey: in.Text.PromptCacheKey}, nil
 	case execution.TextOpenAIMessages:
-		// Defer model-body replacement until forwarding reads this
-		// request-local cache, keeping attempt opening independent of
-		// actual mapped-byte construction and its diagnostics.
-		mapped := requeststate.NewModelMappedBodyCache(in.Body, r.bindings.Forward.ReplaceModelInBody)
 		return &openAIMessageAttemptBridge{
 			responsesAttemptBridge: base,
 			providerLayerModel:     in.Text.ProviderLayerModel,
 			currentRoutingModel:    in.Text.ProviderLayerModel,
 			promptCacheKey:         in.Text.PromptCacheKey,
 			groupMappingMsg:        in.Text.Mapping,
-			mappedBodyForMessages:  mapped,
 		}, nil
 	default:
 		return &base, nil

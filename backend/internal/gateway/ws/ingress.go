@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	wire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/wirejson"
 )
@@ -77,7 +79,7 @@ func (s *IngressSession) Run(ctx context.Context, firstMessage []byte) error {
 	if err != nil {
 		return err
 	}
-	state.SessionHash = p.GenerateHash(firstPayload.RawForHash)
+	state.SessionHash = p.GenerateHash(firstPayload.ClientRaw)
 	// Load cached turn metadata only when no current value was supplied, letting
 	// an existing handshake value remain the session's selected continuation
 	// header.
@@ -246,7 +248,7 @@ func (s *IngressSession) Run(ctx context.Context, firstMessage []byte) error {
 				// unsafe result for entry to reject.
 				if turn > 1 && p.IsFailover(bridgeErr) {
 					retryPayload, retrySafe, retryPayloadErr := codec.RetryPayload(
-						currentBridgePayload.ProviderIdentitySourceRaw,
+						currentBridgePayload.ClientRaw,
 						turnProviderFailoverInput,
 						turnProviderFailoverInputExists,
 						currentBridgePayload.OriginalModel,
@@ -255,7 +257,11 @@ func (s *IngressSession) Run(ctx context.Context, firstMessage []byte) error {
 						return fmt.Errorf("build websocket current-turn failover payload: %w", retryPayloadErr)
 					}
 					if !retrySafe {
-						retryPayload = nil
+						return NewCurrentTurnFailoverError(bridgeErr, nil)
+					}
+					retryPayload, retryPayloadErr = restoreReplayUpdate(retryPayload, currentBridgePayload.RequestedReasoningEffort)
+					if retryPayloadErr != nil {
+						return fmt.Errorf("restore client reasoning update: %w", retryPayloadErr)
 					}
 					return NewCurrentTurnFailoverError(bridgeErr, retryPayload)
 				}
@@ -1179,4 +1185,19 @@ func continuationSignals(codec ReplayCodec, body []byte) wire.ToolContinuationSi
 		}
 	}
 	return signals
+}
+
+// restoreReplayUpdate restores only the active effort in expanded history.
+// The root comes from ClientRaw, but merged input contains the old provider's
+// admitted configuration updates. The replacement applies policy to client
+// values, including an update inherited from an earlier turn.
+func restoreReplayUpdate(payload []byte, requested *string) ([]byte, error) {
+	if requested == nil || protocol.NormalizeReasoningEffort(*requested) == "" {
+		return payload, nil
+	}
+	selected := wire.SelectedReasoning(payload, false)
+	if selected.UpdatePath == "" || selected.Persistent() || selected.Effort == *requested {
+		return payload, nil
+	}
+	return sjson.SetBytes(payload, selected.Path, *requested)
 }

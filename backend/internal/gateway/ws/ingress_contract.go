@@ -21,15 +21,12 @@ import (
 // ClientPayload retains normalized turn bytes and the model and retry inputs
 // that produced them.
 type ClientPayload struct {
-	// PayloadRaw is forwarded after normalization. ProviderIdentitySourceRaw
-	// retains a separate copy from before provider scoping; RawForHash can share
-	// the supplied trimmed client bytes and remains immutable during hashing or
-	// replay.
-	PayloadRaw                []byte // normalized provider request bytes
-	ProviderIdentitySourceRaw []byte // request before identity scoping
-	RawForHash                []byte // prompt-replaced client request bytes
-	PromptCacheKey            string // client prompt cache key
-	PreviousResponseID        string // client supplied continuation identifier
+	// ClientRaw precedes group policy and provider scoping. Replacements
+	// must start from the same client choices as the initial provider.
+	PayloadRaw         []byte // normalized provider request bytes
+	ClientRaw          []byte // immutable input for session hashing and failover
+	PromptCacheKey     string // client prompt cache key
+	PreviousResponseID string // client supplied continuation identifier
 	// OriginalModel, RoutingModel, and image billing metadata describe different
 	// consumers. Eligibility uses RoutingModel, response restoration uses
 	// OriginalModel, and image usage uses ImageBillingModel when generated output

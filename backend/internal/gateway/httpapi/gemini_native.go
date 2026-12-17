@@ -85,10 +85,6 @@ type GeminiNativeBackend interface {
 	Moderate(*gin.Context, *zap.Logger, *apikey.APIKey, authctx.AuthSubject, string, []byte) *moderation.Decision
 	// Plan resolves the effective group and model mapping for this request.
 	Plan(context.Context, *apikey.APIKey, string) routing.RoutePlan
-	// BindPlan installs the resolved routing plan in the active request context.
-	// Call it after group/model planning so execution receives the same mapping
-	// that admission retained for completion.
-	BindPlan(*gin.Context, routing.RoutePlan)
 	// BindErrors makes final upstream error rules available to this HTTP request.
 	// Call it before waiting and execution so their final output can apply the
 	// configured service or use default messages when unbound.
@@ -292,7 +288,7 @@ func (h *GeminiNativeHandler) GeminiV1BetaModels(c *gin.Context) {
 	}
 
 	// Unwrap optional generateContentRequest countTokens wrappers on a read-only
-	// inspection slice so effort routing and digest affinity inspect inner fields
+	// inspection slice so digest affinity inspects inner fields
 	// while forwarding preserves the client's original request envelope.
 	inspectionBody := body
 	if action == "countTokens" {
@@ -332,17 +328,12 @@ func (h *GeminiNativeHandler) GeminiV1BetaModels(c *gin.Context) {
 			releaseImage()
 		}
 	}()
-	// Capture Gemini thinkingLevel effort before planning so provider
-	// effort_model_mapping rules participate in route resolution and selection.
-	c.Request = c.Request.WithContext(requeststate.WithRoutingReasoningEffort(
-		c.Request.Context(),
-		requeststate.ExtractRoutingReasoningEffort(inspectionBody, protocol.ProtocolGeminiGenerateContent),
-	))
-	// Retain the URL model beside the group mapping, so execution can use the
-	// mapped Gemini target while completion still identifies the client's requested model.
-	groupMappingRoutePlan := h.backend.Plan(c.Request.Context(), apiKey, modelName)
+	groupMappingRoutePlan, body, err := bindTextRoute(c, apiKey.Group, h.backend.Plan(c.Request.Context(), apiKey, modelName), protocol.ProtocolGeminiGenerateContent, body)
+	if err != nil {
+		WriteGoogleError(c, http.StatusForbidden, err.Error())
+		return
+	}
 	groupMapping := groupMappingRoutePlan.Mapping()
-	h.backend.BindPlan(c, groupMappingRoutePlan)
 	reqModel := modelName // Client model before group mapping.
 	if groupMapping.Mapped {
 		modelName = groupMapping.MappedModel

@@ -4,15 +4,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-
-	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
-// Reasoning configuration distinguishes ranked ceilings from mapping choices,
-// including none and platform-specific values. These fixtures check canonical
-// labels, scope normalization, duplicate source-and-model rejection, and
-// over-limit action defaults while preserving the accepted Anthropic subset
-// separately from OpenAI.
+// reasoning_test.go exercises group-wide fixed effort normalization and scoped rules.
 
 // TestNormalizeMaxReasoningEffort supplies empty, separator-bearing, max, none,
 // and unknown labels. Only ranked values must normalize, keeping max distinct
@@ -37,12 +31,12 @@ func TestNormalizeMaxReasoningEffort(t *testing.T) {
 }
 
 // TestNormalizeReasoningEffortMappings supplies global and model-scoped rules
-// across declared platform sets. Normalization must preserve valid scope
+// across the group vocabulary. Normalization must preserve valid scope
 // distinctions, reject duplicate or invalid values, and accept the tested
 // Anthropic subset.
 func TestNormalizeReasoningEffortMappings(t *testing.T) {
 	t.Run("canonicalizes fixed OpenAI values", func(t *testing.T) {
-		got, err := NormalizeReasoningEffortMappings(capability.PlatformOpenAI, []ReasoningEffortMapping{
+		got, err := NormalizeReasoningEffortMappings([]ReasoningEffortMapping{
 			{From: " MAX ", To: " x-high "},
 			{From: "minimal", To: "high"},
 			{From: "none", To: "low"},
@@ -56,12 +50,12 @@ func TestNormalizeReasoningEffortMappings(t *testing.T) {
 	})
 
 	t.Run("rejects empty values", func(t *testing.T) {
-		_, err := NormalizeReasoningEffortMappings(capability.PlatformOpenAI, []ReasoningEffortMapping{{From: "max"}})
+		_, err := NormalizeReasoningEffortMappings([]ReasoningEffortMapping{{From: "max"}})
 		require.ErrorContains(t, err, "empty or unknown")
 	})
 
 	t.Run("rejects duplicate sources case insensitively", func(t *testing.T) {
-		_, err := NormalizeReasoningEffortMappings(capability.PlatformOpenAI, []ReasoningEffortMapping{
+		_, err := NormalizeReasoningEffortMappings([]ReasoningEffortMapping{
 			{From: "max", To: "xhigh"},
 			{From: " MAX ", To: "high"},
 		})
@@ -69,7 +63,7 @@ func TestNormalizeReasoningEffortMappings(t *testing.T) {
 	})
 
 	t.Run("allows same source across different model scopes", func(t *testing.T) {
-		got, err := NormalizeReasoningEffortMappings(capability.PlatformOpenAI, []ReasoningEffortMapping{
+		got, err := NormalizeReasoningEffortMappings([]ReasoningEffortMapping{
 			{From: "max", To: "low", MatchType: "prefix", Model: " gpt "},
 			{From: "max", To: "medium", MatchType: "exact", Model: "GPT-5.4"},
 			{From: "max", To: "high"},
@@ -83,7 +77,7 @@ func TestNormalizeReasoningEffortMappings(t *testing.T) {
 	})
 
 	t.Run("defaults missing match type to exact when model is set", func(t *testing.T) {
-		got, err := NormalizeReasoningEffortMappings(capability.PlatformOpenAI, []ReasoningEffortMapping{
+		got, err := NormalizeReasoningEffortMappings([]ReasoningEffortMapping{
 			{From: "max", To: "low", Model: "gpt-5.4"},
 		})
 		require.NoError(t, err)
@@ -93,7 +87,7 @@ func TestNormalizeReasoningEffortMappings(t *testing.T) {
 	})
 
 	t.Run("empty type and model collapse to a global mapping", func(t *testing.T) {
-		got, err := NormalizeReasoningEffortMappings(capability.PlatformOpenAI, []ReasoningEffortMapping{
+		got, err := NormalizeReasoningEffortMappings([]ReasoningEffortMapping{
 			{From: "max", To: "low", MatchType: "prefix"},
 			{From: "high", To: "low", MatchType: "suffix"},
 		})
@@ -105,7 +99,7 @@ func TestNormalizeReasoningEffortMappings(t *testing.T) {
 	})
 
 	t.Run("canonicalizes suffix match", func(t *testing.T) {
-		got, err := NormalizeReasoningEffortMappings(capability.PlatformOpenAI, []ReasoningEffortMapping{
+		got, err := NormalizeReasoningEffortMappings([]ReasoningEffortMapping{
 			{From: "max", To: "low", MatchType: " SUFFIX ", Model: " mini "},
 		})
 		require.NoError(t, err)
@@ -115,14 +109,14 @@ func TestNormalizeReasoningEffortMappings(t *testing.T) {
 	})
 
 	t.Run("rejects invalid match type", func(t *testing.T) {
-		_, err := NormalizeReasoningEffortMappings(capability.PlatformOpenAI, []ReasoningEffortMapping{
+		_, err := NormalizeReasoningEffortMappings([]ReasoningEffortMapping{
 			{From: "max", To: "low", MatchType: "wildcard", Model: "gpt"},
 		})
 		require.ErrorContains(t, err, "invalid match_type")
 	})
 
 	t.Run("rejects duplicate source within the same model scope", func(t *testing.T) {
-		_, err := NormalizeReasoningEffortMappings(capability.PlatformOpenAI, []ReasoningEffortMapping{
+		_, err := NormalizeReasoningEffortMappings([]ReasoningEffortMapping{
 			{From: "max", To: "low", MatchType: "prefix", Model: "gpt"},
 			{From: "MAX", To: "high", MatchType: "PREFIX", Model: " GPT "},
 		})
@@ -130,42 +124,26 @@ func TestNormalizeReasoningEffortMappings(t *testing.T) {
 		require.ErrorContains(t, err, "gpt")
 	})
 
-	t.Run("rejects mappings for non OpenAI platforms", func(t *testing.T) {
-		for _, platform := range []string{capability.PlatformGemini, capability.PlatformAntigravity, capability.PlatformGrok} {
-			_, err := NormalizeReasoningEffortMappings(platform, []ReasoningEffortMapping{{From: "low", To: "high"}})
-			require.ErrorContains(t, err, "only supported for platforms")
-		}
-
-		got, err := NormalizeReasoningEffortMappings(capability.PlatformAnthropic, []ReasoningEffortMapping{{From: " MAX ", To: " x-high "}})
+	t.Run("all group levels", func(t *testing.T) {
+		got, err := NormalizeReasoningEffortMappings([]ReasoningEffortMapping{{From: " MAX ", To: " x-high "}, {From: "none", To: "minimal"}})
 		require.NoError(t, err)
-		require.Equal(t, []ReasoningEffortMapping{{From: "max", To: "xhigh"}}, got)
-		_, err = NormalizeReasoningEffortMappings(capability.PlatformAnthropic, []ReasoningEffortMapping{{From: "minimal", To: "low"}})
-		require.ErrorContains(t, err, "not supported for platform \"anthropic\"")
-
-		_, err = NormalizeReasoningEffortMappings(capability.PlatformOpenAI, []ReasoningEffortMapping{{From: "ultra", To: "high"}})
+		require.Equal(t, []ReasoningEffortMapping{{From: "max", To: "xhigh"}, {From: "none", To: "minimal"}}, got)
+		_, err = NormalizeReasoningEffortMappings([]ReasoningEffortMapping{{From: "ultra", To: "high"}})
 		require.ErrorContains(t, err, "empty or unknown")
 	})
 }
 
-// TestNormalizeMaxReasoningEffortForPlatform checks accepted OpenAI and
-// Anthropic ceiling values with unsupported platform and none cases. Supported
-// labels must remain canonical, and invalid populated configurations must
-// return errors.
-func TestNormalizeMaxReasoningEffortForPlatform(t *testing.T) {
-	value, err := NormalizeMaxReasoningEffortForPlatform(capability.PlatformOpenAI, "max")
-	require.NoError(t, err)
-	require.Equal(t, "max", value)
-	value, err = NormalizeMaxReasoningEffortForPlatform(capability.PlatformAnthropic, "xhigh")
-	require.NoError(t, err)
-	require.Equal(t, "xhigh", value)
-
-	for _, platform := range []string{capability.PlatformGemini, capability.PlatformAntigravity, capability.PlatformGrok} {
-		_, err = NormalizeMaxReasoningEffortForPlatform(platform, "low")
-		require.ErrorContains(t, err, "only supported for platforms")
+// TestParseMaxReasoningEffort distinguishes missing and invalid limits.
+func TestParseMaxReasoningEffort(t *testing.T) {
+	for _, level := range []string{"", "minimal", "low", "medium", "high", "xhigh", "max"} {
+		got, err := ParseMaxReasoningEffort(level)
+		require.NoError(t, err)
+		require.Equal(t, level, got)
 	}
-
-	_, err = NormalizeMaxReasoningEffortForPlatform(capability.PlatformOpenAI, "none")
-	require.ErrorContains(t, err, "not supported")
+	for _, level := range []string{"none", "persistent", "unknown"} {
+		_, err := ParseMaxReasoningEffort(level)
+		require.Error(t, err)
+	}
 }
 
 // TestNormalizeMaxReasoningEffortOverLimit supplies blank, padded downgrade,
@@ -178,21 +156,14 @@ func TestNormalizeMaxReasoningEffortOverLimit(t *testing.T) {
 	require.Empty(t, NormalizeMaxReasoningEffortOverLimit("block"))
 }
 
-// TestNormalizeMaxReasoningEffortOverLimitForPlatform checks default downgrade
-// and accepted Anthropic deny configuration. Both supported actions must
-// normalize, while the supplied unknown action returns its validation error.
-func TestNormalizeMaxReasoningEffortOverLimitForPlatform(t *testing.T) {
-	value, err := NormalizeMaxReasoningEffortOverLimitForPlatform(capability.PlatformOpenAI, "")
+// TestParseReasoningEffortOverLimit validates persisted group actions.
+func TestParseReasoningEffortOverLimit(t *testing.T) {
+	value, err := ParseReasoningEffortOverLimit("")
 	require.NoError(t, err)
-	require.Equal(t, ReasoningEffortOverLimitDowngrade, value)
-
-	value, err = NormalizeMaxReasoningEffortOverLimitForPlatform(capability.PlatformAnthropic, "")
+	require.Equal(t, "downgrade", value)
+	value, err = ParseReasoningEffortOverLimit("deny")
 	require.NoError(t, err)
-	require.Equal(t, ReasoningEffortOverLimitDowngrade, value)
-
-	value, err = NormalizeMaxReasoningEffortOverLimitForPlatform(capability.PlatformAnthropic, "deny")
-	require.NoError(t, err)
-	require.Equal(t, ReasoningEffortOverLimitDeny, value)
-	_, err = NormalizeMaxReasoningEffortOverLimitForPlatform(capability.PlatformOpenAI, "block")
+	require.Equal(t, "deny", value)
+	_, err = ParseReasoningEffortOverLimit("block")
 	require.ErrorContains(t, err, "not supported")
 }

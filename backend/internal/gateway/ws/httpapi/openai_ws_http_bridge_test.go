@@ -1145,7 +1145,8 @@ func TestOpenAIWSHTTPBridgeLaterTurn429CarriesCurrentTurnReplayPayload(t *testin
 			serverErrCh <- readErr
 			return
 		}
-		proxyErr := svc.ProxyResponsesWebSocketFromClient(r.Context(), ginCtx, conn, provider, "access-token-a", firstMessage, nil)
+		hooks := &ws.OpenAIIngressHooks{EffortPolicy: routing.ReasoningEffortPolicy{Mappings: []routing.ReasoningEffortMapping{{From: "high", To: "medium"}, {From: "medium", To: "low"}}}}
+		proxyErr := svc.ProxyResponsesWebSocketFromClient(r.Context(), ginCtx, conn, provider, "access-token-a", firstMessage, hooks)
 		if _, ok := errors.AsType[*forwardcore.UpstreamFailoverError](proxyErr); !ok {
 			serverErrCh <- proxyErr
 			return
@@ -1159,7 +1160,7 @@ func TestOpenAIWSHTTPBridgeLaterTurn429CarriesCurrentTurnReplayPayload(t *testin
 		// assertions inspect the same full-input request that produces the second response.
 		retryPayloadCh <- retryPayload
 		serverErrCh <- svc.ProxyResponsesWebSocketFromClient(
-			r.Context(), ginCtx, conn, &nextProvider, "access-token-b", retryPayload, nil,
+			r.Context(), ginCtx, conn, &nextProvider, "access-token-b", retryPayload, hooks,
 		)
 	}))
 	defer wsServer.Close()
@@ -1182,7 +1183,7 @@ func TestOpenAIWSHTTPBridgeLaterTurn429CarriesCurrentTurnReplayPayload(t *testin
 	require.Equal(t, "response.completed", gjson.GetBytes(completed, "type").String())
 
 	writeCtx, cancelWrite = context.WithTimeout(context.Background(), 3*time.Second)
-	err = clientConn.Write(writeCtx, coderws.MessageText, []byte(`{"type":"response.create","model":"gpt-5.6-sol","previous_response_id":"resp_first","input":[{"type":"function_call_output","call_id":"call_1","output":"second"}]}`))
+	err = clientConn.Write(writeCtx, coderws.MessageText, []byte(`{"type":"response.create","model":"gpt-5.6-sol","previous_response_id":"resp_first","reasoning":{"effort":"high"},"input":[{"type":"function_call_output","call_id":"call_1","output":"second"}]}`))
 	cancelWrite()
 	require.NoError(t, err)
 
@@ -1220,6 +1221,9 @@ func TestOpenAIWSHTTPBridgeLaterTurn429CarriesCurrentTurnReplayPayload(t *testin
 	require.Contains(t, string(upstream.bodies[0]), "first")
 	require.NotContains(t, string(upstream.bodies[2]), "previous_response_id")
 	require.Contains(t, string(upstream.bodies[2]), "second")
+	for _, body := range upstream.bodies[1:] {
+		require.Equal(t, "medium", gjson.GetBytes(body, "reasoning.effort").String(), "replacement must not map the admitted effort again")
+	}
 }
 
 // TestProxyOpenAIWSHTTPBridgeTurnRewritesCapacityShedCodeForClient compares
