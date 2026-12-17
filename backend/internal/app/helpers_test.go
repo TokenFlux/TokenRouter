@@ -1389,7 +1389,16 @@ func newGatewayHTTPEndpoints(input gatewayHTTPFixtureInput) *gatewayHTTPEndpoint
 	resources := func() *gatewayhttp.OpenAIHTTPResources {
 		return &gatewayhttp.OpenAIHTTPResources{Concurrency: input.Concurrency, Images: input.Images, ImageOptions: openAIImageAdmissionOptions(input.Config)}
 	}
-	base := func() (textattempt.Bindings, *gatewayhttp.CyberHandler, *session.CyberBlocks) {
+	unified := input.Native
+	// Bind the captured OpenAI Responses executor when no
+	// cross-platform executor is supplied, keeping ordinary OpenAI
+	// fixtures usable through unified text entry points.
+	if unified == nil {
+		unified = &gatewayhttp.UnifiedTextExecutor{
+			OpenAI: responses,
+		}
+	}
+	base := func() (attemptsupport.Bindings, *gatewayhttp.CyberHandler, *session.CyberBlocks) {
 		recorder := input.Recorder
 		var blocks *session.CyberBlocks
 		if input.Source != nil {
@@ -1410,35 +1419,27 @@ func newGatewayHTTPEndpoints(input gatewayHTTPFixtureInput) *gatewayHTTPEndpoint
 			runtime.Ops = fixtureCyberOps{input.Ops, input.Queue}
 		}
 		cyber := gatewayhttp.NewBoundCyberHandler(blocks, moderator, runtime)
-		unified := input.Native
-		// Bind the captured OpenAI Responses executor when no
-		// cross-platform executor is supplied, keeping ordinary OpenAI
-		// fixtures usable through unified text entry points.
-		if unified == nil {
-			unified = &gatewayhttp.UnifiedTextExecutor{
-				OpenAI: responses,
-			}
-		}
-		bindings := provideOpenAIAttemptBindings(responses, input.Keys, resources(), cyber, input.Rules, input.Moderator, GatewayCompletionRecorders{OpenAI: recorder, Forward: input.NativeRecorder}, input.Worker, input.Availability, input.Choices, unified, input.Generic, input.Funding, nil, planner, cache)
+		bindings := provideTransportBindings(responses, input.Keys, resources(), cyber, input.Rules, input.Moderator, GatewayCompletionRecorders{OpenAI: recorder}, input.Worker, input.Availability, input.Choices, unified)
 		return bindings, cyber, blocks
 	}
 	text := func() *gatewayhttp.TextHandler {
 		common, cyber, _ := base()
-		options := openAITextOptions(input.Config)
+		options := textOptions(input.Config)
 		options.MaxSwitches = input.MaxSwitches
-		bindings := openAITextBindings(responses, input.Funding, input.Keys, resources(), cyber, input.Rules, input.Moderator, planner, cache, nil)
-		executor := textflow.NewExecutor(provideOpenAITextAttemptRuntime(common, input.Digest, input.Cooldown, input.Native, input.Auxiliary), textflow.Options{MaxSwitches: input.MaxSwitches, MaxGeminiSwitches: options.MaxGeminiSwitches, Observe: telemetry.Failover})
+		bindings := textBindings(responses, input.Funding, input.Keys, resources(), cyber, input.Rules, input.Moderator, planner, cache, nil)
+		attempts := provideTextAttemptBindings(common, GatewayCompletionRecorders{Forward: input.NativeRecorder}, input.Choices, input.Generic, unified, input.Availability, input.Keys, input.Funding, nil, planner, cache)
+		executor := textflow.NewExecutor(provideTextAttemptRuntime(attempts, input.Digest, input.Cooldown, unified, input.Auxiliary), textflow.Options{MaxSwitches: input.MaxSwitches, MaxGeminiSwitches: options.MaxGeminiSwitches, Observe: telemetry.Failover})
 		return gatewayhttp.NewBoundTextHandler(options, bindings, input.Prompts, executor)
 	}
 	ws := func() *wshttp.ResponsesWSHandler {
 		common, _, blocks := base()
 		options := responsesWSOptions(input.Config)
 		options.MaxProviderSwitches = input.MaxSwitches
-		return wshttp.New(options, responsesWSBindings(sockets, input.Credentials, input.Funding, input.Keys, provideTransportBindings(common), input.Prompts, blocks, input.Choices, planner, nil))
+		return wshttp.New(options, responsesWSBindings(sockets, input.Credentials, input.Funding, input.Keys, common, input.Prompts, blocks, input.Choices, planner, nil))
 	}
 	media := func() *mediaentry.Runtime {
 		common, _, _ := base()
-		bindings := mediaBindings(responses, input.Credentials, input.Keys, input.Funding, provideTransportBindings(common), resources(), nil, input.Config, input.Source.Grok, provideGrokVideoTasks(nil, input.Config), input.Source.Auxiliary, images, planner, cache, nil, nil)
+		bindings := mediaBindings(responses, input.Credentials, input.Keys, input.Funding, common, resources(), nil, input.Config, input.Source.Grok, provideGrokVideoTasks(nil, input.Config), input.Source.Auxiliary, images, planner, cache, nil, nil)
 		bindings.Options.MaxSwitches = input.MaxSwitches
 		bindings.EligibilityProber = nil
 		return mediaentry.New(bindings)
@@ -1476,7 +1477,7 @@ func newGatewayHTTPEndpointsFromDeps(source *gatewayExecutionFixture, credential
 	if resources == nil {
 		resources = provideOpenAIHTTPResources(concurrency, cfg)
 	}
-	return newGatewayHTTPEndpoints(gatewayHTTPFixtureInput{Source: source, Credentials: credentials, Availability: availability, Choices: choices, Funding: funding, Keys: keys, Worker: worker, Rules: rules, Moderator: moderator, Ops: opsService, Config: cfg, Prompts: prompts, Concurrency: resources.Concurrency, Images: resources.Images, MaxSwitches: openAITextOptions(cfg).MaxSwitches})
+	return newGatewayHTTPEndpoints(gatewayHTTPFixtureInput{Source: source, Credentials: credentials, Availability: availability, Choices: choices, Funding: funding, Keys: keys, Worker: worker, Rules: rules, Moderator: moderator, Ops: opsService, Config: cfg, Prompts: prompts, Concurrency: resources.Concurrency, Images: resources.Images, MaxSwitches: textOptions(cfg).MaxSwitches})
 }
 
 // newFundingAdmissionFixture binds the supplied funding eligibility service
@@ -1537,7 +1538,7 @@ func (s *gatewayExecutionPricingConfigRows) GetGroupPlatforms(ctx context.Contex
 // diagnostics from the same inputs.
 func newGatewayExecutionHandlerWithPricingConfigForTest(repo gatewayprovider.ExecutionProviderStore, pricingConfigService *routing.PricingConfigService) *messageEndpointsFixture {
 	source, choices, messages := newGenericExecutionAndSelectionFixture(repo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, pricingConfigService, nil, responseHeaderFilterForTest(nil))
-	return newMessageEndpointsFixture(source, messages, nil, nil, gatewayhttp.MessagesHTTPOptions{MaxBodyBytes: openAITextOptions(nil).MaxBodyBytes, MaxSwitches: 0, MaxGeminiSwitches: 0}, newExecutionAvailabilityForTest(repo, pricingConfigService, nil), choices)
+	return newMessageEndpointsFixture(source, messages, nil, nil, gatewayhttp.TextOptions{MaxBodyBytes: textOptions(nil).MaxBodyBytes, MaxSwitches: 0, MaxGeminiSwitches: 0}, newExecutionAvailabilityForTest(repo, pricingConfigService, nil), choices)
 }
 
 // newGatewayExecutionPricingConfigServiceForTest replaces the configuration's
@@ -1569,7 +1570,7 @@ func newGatewayExecutionPricingConfigServiceForTest(groupID int64, platform stri
 // keeping mapped model and request data associated with their attempt. Optional
 // availability diagnostics are bound only when supplied. Completion submission
 // runs inline because the worker pool is absent.
-func newMessageEndpointsFixture(source *messageExecutionFixture, messages *gatewayhttp.MessagesExecutor, funding *admission.FundingAdmission, concurrency *gatewayhttp.ConcurrencyHelper, options gatewayhttp.MessagesHTTPOptions, availability *gatewayModelAvailability, choices *selection.Generic) *messageEndpointsFixture {
+func newMessageEndpointsFixture(source *messageExecutionFixture, messages *gatewayhttp.MessagesExecutor, funding *admission.FundingAdmission, concurrency *gatewayhttp.ConcurrencyHelper, options gatewayhttp.TextOptions, availability *gatewayModelAvailability, choices *selection.Generic) *messageEndpointsFixture {
 	plan := func(ctx context.Context, key *apikey.APIKey, model string) routing.RoutePlan {
 		var group *routing.Group
 		var id *int64
@@ -1582,7 +1583,8 @@ func newMessageEndpointsFixture(source *messageExecutionFixture, messages *gatew
 	resources := &gatewayhttp.OpenAIHTTPResources{Concurrency: concurrency}
 	bindings := gatewayhttp.TextBindings{Resources: resources, Dependencies: gatewayhttp.OpenAIDependencies{Handler: true, Gateway: true, Keys: true, Funding: true, Concurrency: true}, PlanRoute: plan, ClientVersions: settings.GetClaudeCodeVersionBounds, Funding: funding, IsolateSession: messageSessionIsolation(source.Cache)}
 	unified := &gatewayhttp.UnifiedTextExecutor{Anthropic: messages}
-	b := provideOpenAIAttemptBindings(nil, nil, resources, nil, nil, nil, GatewayCompletionRecorders{OpenAI: source.Recorder}, nil, availability, nil, unified, choices, funding, nil, nil, source.Cache)
+	transport := provideTransportBindings(nil, nil, resources, nil, nil, nil, GatewayCompletionRecorders{OpenAI: source.Recorder}, nil, availability, nil, unified)
+	b := provideTextAttemptBindings(transport, GatewayCompletionRecorders{}, nil, choices, unified, availability, nil, funding, nil, nil, source.Cache)
 	b.Selection.SelectText = func(ctx context.Context, in selection.TextRequest) (*gatewayprovider.SelectionResult, scheduler.PlatformDecision, error) {
 		target, err := choices.SelectProviderWithLoadAwareness(ctx, in.GroupID, in.SessionHash, in.RequestedModel, in.Excluded)
 		return target, scheduler.PlatformDecision{}, err
@@ -1593,7 +1595,7 @@ func newMessageEndpointsFixture(source *messageExecutionFixture, messages *gatew
 		return id
 	}
 	b.Forward.ReplaceModelInBody = openaiwire.ReplaceModelInBody
-	runtime := provideOpenAITextAttemptRuntime(b, source.Digest, source.Cooldown, unified, nil)
+	runtime := provideTextAttemptRuntime(b, source.Digest, source.Cooldown, unified, nil)
 	messageHandler := gatewayhttp.NewBoundTextHandler(gatewayhttp.TextOptions{MaxBodyBytes: options.MaxBodyBytes}, bindings, (*promptpolicy.Service)(nil), textflow.NewExecutor(runtime, textflow.Options{MaxSwitches: options.MaxSwitches, Observe: telemetry.Failover}))
 	return &messageEndpointsFixture{
 		Messages: messageHandler.Messages,
@@ -3950,12 +3952,9 @@ func RegisterGatewayRoutes(
 	// Build enabled text receivers around one request activity so route
 	// admission and shutdown use the same fixture lifetime before minimal
 	// dependency rejection.
-	var shared *messageHTTPBindings
 
 	var activity *gatewayRequestActivity
 	if h.TextEnabled {
-		shared = provideMessageHTTPBindings(gatewayprovider.NewRoutePlanner(nil), nil, provideSchedulerSharedState(nil, nil), nil, nil, nil, nil, nil, nil, cfg, nil, nil, nil)
-
 		activity = &gatewayRequestActivity{Operations: lifecycle.NewOperations("route-fixture")}
 	}
 	openAITokensHTTP := h.OpenAITokensHTTP
@@ -3966,19 +3965,19 @@ func RegisterGatewayRoutes(
 	if countTokensHTTP == nil && h.TextEnabled {
 		countTokensHTTP = gatewayhttp.NewCountTokensHandler(cfg.Gateway.MaxRequestBodyBytes, 0, gatewayhttp.CountHTTPPorts{ReadAccess: keyhttp.GetAPIKeyFromContext, Funding: routeCountUnavailable{}, ObserveCompatibility: func(*zap.Logger) {}}, (*promptpolicy.Service)(nil))
 	}
-	commonOpenAI := provideOpenAIAttemptBindings(nil, nil, nil, nil, nil, nil, GatewayCompletionRecorders{}, nil, nil, nil, nil, nil, nil, nil, nil, nil)
-	openAIRuntime := textattempt.New(commonOpenAI)
-	mediaRuntime := provideMediaRuntime(nil, nil, nil, nil, nil, nil, provideTransportBindings(commonOpenAI), nil, nil, nil, nil, nil, nil, nil, nil, nil)
-	openAITextHTTP := h.OpenAITextHTTP
-	if openAITextHTTP == nil && (h.OpenAIEnabled || h.TextEnabled) {
-		openAITextHTTP = provideOpenAITextHTTP(nil, nil, nil, nil, nil, nil, nil, nil, nil, openAIRuntime, activity, nil, nil, nil, nil)
+	commonOpenAI := provideTransportBindings(nil, nil, nil, nil, nil, nil, GatewayCompletionRecorders{}, nil, nil, nil, nil)
+	openAIRuntime := textattempt.New(textattempt.Bindings{Support: commonOpenAI.Support})
+	mediaRuntime := provideMediaRuntime(nil, nil, nil, nil, nil, nil, commonOpenAI, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	textHTTP := h.OpenAITextHTTP
+	if textHTTP == nil && (h.OpenAIEnabled || h.TextEnabled) {
+		textHTTP = provideTextHTTP(nil, nil, nil, nil, nil, nil, nil, nil, nil, openAIRuntime, activity, nil, nil, nil, nil, gatewayhttp.GeminiServices{})
 	}
 	if h.TextEnabled {
-		openAITextHTTP.Gemini = provideGeminiServices(shared, nil, nil, nil)
+		textHTTP.Gemini = provideGeminiServices(nil, nil, nil)
 	}
 	responsesWSHTTP := h.ResponsesWSHTTP
 	if responsesWSHTTP == nil && h.OpenAIEnabled {
-		responsesWSHTTP = provideResponsesWSHTTP(nil, nil, nil, nil, provideTransportBindings(commonOpenAI), nil, nil, nil, activity, nil, nil, nil, nil, nil)
+		responsesWSHTTP = provideResponsesWSHTTP(nil, nil, nil, nil, commonOpenAI, nil, nil, nil, activity, nil, nil, nil, nil, nil)
 	}
 	modelsHTTP := h.ModelsHTTP
 	if modelsHTTP == nil && h.TextEnabled {
@@ -4010,7 +4009,7 @@ func RegisterGatewayRoutes(
 	if h.PublicUsage != nil {
 		publicUsage = h.PublicUsage.Usage
 	}
-	gatewayhttp.RegisterGatewayRoutes(r, gatewayhttp.RouteEndpoints{CountTokens: countTokensHTTP, Text: openAITextHTTP, OpenAITokens: openAITokensHTTP, ResponsesWS: responsesWSHTTP.ResponsesWebSocket, Models: modelsHTTP, Media: mediaHTTP, Auxiliary: auxiliaryHTTP, Live: liveHTTP, Search: searchHTTP, PublicUsage: publicUsage}, legacyRouteMiddleware(apiKeyAuth, apiKeyService, subscriptionService, opsService, cfg))
+	gatewayhttp.RegisterGatewayRoutes(r, gatewayhttp.RouteEndpoints{CountTokens: countTokensHTTP, Text: textHTTP, OpenAITokens: openAITokensHTTP, ResponsesWS: responsesWSHTTP.ResponsesWebSocket, Models: modelsHTTP, Media: mediaHTTP, Auxiliary: auxiliaryHTTP, Live: liveHTTP, Search: searchHTTP, PublicUsage: publicUsage}, legacyRouteMiddleware(apiKeyAuth, apiKeyService, subscriptionService, opsService, cfg))
 }
 
 // CheckKey returns billing-service unavailability for every token-count fixture
@@ -5351,7 +5350,7 @@ func (r *protocolLabRouter) cloneGroup(id int64) *routing.Group {
 // newProtocolLabRouter assembles the production gateway HTTP route graph over
 // in-memory stores, a real httpclient.UpstreamPool, and configurable provider
 // candidates. All twelve RouteEndpoints (including ModelsHandler,
-// CountTokensHandler, OpenAITokensHandler, MessagesHandler, GeminiNativeHandler,
+// CountTokensHandler, OpenAITokensHandler,
 // TextHandler, Antigravity, and Qoder) plus an in-memory
 // session.GatewayCache are wired so client protocols and real CLI subprocesses
 // exercise authentic routing, SSE framing, keepalive, failover, and usage
@@ -5765,12 +5764,12 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		Queue:        opts.OpsQueue,
 	})
 
-	msgBindings := provideMessageHTTPBindings(planner, cache, schedulerState, funding, errorRules, nil, readers.Gateway, nil, concurrency, cfg, genericChoices, keys, nil)
+	clientFallback := provideClientGroupFallbackResolver(keys, funding, nil, cache)
 	textHTTP := endpoints.textHandler()
-	textHTTP.Gemini = provideGeminiServices(msgBindings, digest, genericChoices, resources)
+	textHTTP.Gemini = provideGeminiServices(digest, genericChoices, resources)
 	countTokensHTTP := provideCountTokensHTTP(
 		planner, messagesExec, schedulerState, funding, nil, cfg, activity,
-		nil, availability, genericChoices, retryCooldown, source.Auxiliary, geminiExec, msgBindings,
+		nil, availability, genericChoices, retryCooldown, source.Auxiliary, geminiExec, clientFallback,
 	)
 	lab.countTokens = countTokensHTTP
 	openAITokensHTTP := provideOpenAITokensHTTP(
@@ -5798,12 +5797,12 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 	)
 	modelsHTTP := modelsHTTP(modelsCatalog, catalogue, geminiRuntime, activity, geminiChoices, readers.Attributes)
 
-	commonOpenAI := provideOpenAIAttemptBindings(
+	commonOpenAI := provideTransportBindings(
 		source.Responses, keys, resources, gatewayhttp.NewBoundCyberHandler(source.Blocks, nil, moderationflow.Runtime{Recorder: recorders.OpenAI, Blocks: source.Blocks, Tasks: fixtureCyberTasks{source}}),
-		errorRules, nil, recorders, nil, availability, compatChoices, unified, genericChoices, funding, nil, planner, cache,
+		errorRules, nil, recorders, nil, availability, compatChoices, unified,
 	)
 	mediaRuntime := mediaentry.New(mediaBindings(
-		source.Responses, credentials, keys, funding, provideTransportBindings(commonOpenAI), resources, nil, cfg,
+		source.Responses, credentials, keys, funding, commonOpenAI, resources, nil, cfg,
 		source.Grok, provideGrokVideoTasks(cache, cfg), source.Auxiliary,
 		provideOpenAIImages(source.Text, activity), planner, cache, nil, nil,
 	))

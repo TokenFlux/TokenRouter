@@ -37,7 +37,7 @@ func TestFixedMessagesOpenUsesBoundDependenciesAndExplicitState(t *testing.T) {
 		c, _ := gin.CreateTestContext(writer)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
 		started := false
-		sink := &gatewayhttp.MessagesOutput{ResponseSink: gatewayhttp.ResponseSink{Writer: c.Writer}, HTTP: c, Log: zap.NewNop(), StreamStarted: &started}
+		sink := &gatewayhttp.TextOutput{ResponseSink: gatewayhttp.ResponseSink{Writer: c.Writer}, HTTP: c, Log: zap.NewNop(), StreamStarted: &started}
 		input := execution.Request{Model: model, Body: []byte(model), UserID: 5, Funding: execution.FundingState{Key: &apikey.APIKey{ID: 9}}}
 		ports, err := runtime.Open(context.Background(), input, sink)
 		require.NoError(t, err)

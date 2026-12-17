@@ -30,8 +30,8 @@ import (
 
 // protocol_lab_stage5_scenario_test.go exercises same-protocol OpenAI Responses
 // client-tool lowering and response restoration across http_routes.go,
-// gateway_middleware.go, gateway_selection.go, gateway_openai_text_http.go,
-// gateway_openai_text_execution.go, gateway_openai_attempts.go,
+// gateway_middleware.go, gateway_selection.go, gateway_text_http.go,
+// gateway_openai_text_execution.go, gateway_text_attempts.go,
 // gateway_response_output.go, gateway_grok_execution.go,
 // gateway_openai_ws_http.go, and gateway_ws_connections.go. Function-only
 // Responses upstreams (OpenAI API Key passthrough, DeepSeek API Key Responses,

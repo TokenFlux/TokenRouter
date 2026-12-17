@@ -83,7 +83,7 @@ func TestCompletionCaptureBeforeSubmission(t *testing.T) {
 					c.Request.Header.Set("X-Session-Id", "session-before")
 					c.Request.RemoteAddr = "198.51.100.9:4567"
 					targetGroup := int64(2)
-					original := &apikey.APIKey{ID: 10, GroupID: new(int64(1)), Group: &routing.Group{ID: 1, FallbackGroupIDOnInvalidRequest: &targetGroup}}
+					original := &apikey.APIKey{ID: 20, GroupID: new(int64(1)), Group: &routing.Group{ID: 1, FallbackGroupIDOnInvalidRequest: &targetGroup}}
 					key := &apikey.APIKey{
 						ID: 20, UserID: 30, User: &identity.User{ID: 30, Balance: 15}, GroupID: &targetGroup,
 						Group: &routing.Group{ID: 2, Status: routing.StatusActive, RateMultiplier: 1.25, AllowedProtocols: []protocol.ProtocolID{entry.protocol}},
@@ -155,8 +155,8 @@ func TestCompletionCaptureBeforeSubmission(t *testing.T) {
 						subject: authctx.AuthSubject{UserID: 30}, reqModel: "client-model", nativeCompactionV2: true,
 						body: []byte(`{"model":"client-model","reasoning":{"effort":"high"}}`),
 					}
-					attempt, active := newCompletionAttempt(entry.name, base)
-					handled, retry := attempt.TryGroupFallback(&antigravity.PromptTooLongError{})
+					active := newCompletionAttempt(entry.name, base)
+					handled, retry := active.TryGroupFallback(&antigravity.PromptTooLongError{})
 					require.True(t, handled)
 					require.True(t, retry)
 					require.Same(t, key, active.apiKey)
@@ -165,7 +165,7 @@ func TestCompletionCaptureBeforeSubmission(t *testing.T) {
 					if entry.name == "chat" {
 						wantHash = "client:local-before"
 					}
-					attempt.Complete()
+					active.Complete()
 					require.Equal(t, uint64(1), pool.Stats().WaitingTasks)
 					require.Equal(t, 1, result.ImageCount)
 					require.NotNil(t, result.RequestedReasoningEffort)
@@ -236,16 +236,16 @@ func TestCompletionCaptureBeforeSubmission(t *testing.T) {
 func TestCompletionCaptureNilResultDoesNotSubmit(t *testing.T) {
 	for _, entry := range []string{"responses", "chat", "messages"} {
 		t.Run(entry, func(t *testing.T) {
-			attempt, _ := newCompletionAttempt(entry, &textSession{})
+			attempt := newCompletionAttempt(entry, &textSession{})
 			require.NotPanics(t, attempt.Complete)
 		})
 	}
 }
 
 // newCompletionAttempt supplies the same session with a different input protocol.
-func newCompletionAttempt(entry string, base *textSession) (*textSession, *textSession) {
+func newCompletionAttempt(entry string, base *textSession) *textSession {
 	base.source = map[string]protocol.ProtocolID{"chat": protocol.ProtocolOpenAIChatCompletions, "messages": protocol.ProtocolAnthropicMessages, "responses": protocol.ProtocolOpenAIResponses}[entry]
-	return base, base
+	return base
 }
 
 // ProviderUsed accepts provider observations without adding state to the
@@ -320,14 +320,14 @@ func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
 			}
 			switch entry {
 			case "chat":
-				attempt, _ := newCompletionAttempt("chat", base)
+				attempt := newCompletionAttempt("chat", base)
 				_ = attempt.Forward()
 				require.Zero(t, cyberTasks.calls)
 				require.False(t, attempt.hasRequestPayloadHash)
 				attempt.Complete()
 				require.False(t, attempt.hasRequestPayloadHash)
 			case "messages":
-				attempt, _ := newCompletionAttempt("messages", base)
+				attempt := newCompletionAttempt("messages", base)
 				_ = attempt.Forward()
 				require.Zero(t, cyberTasks.calls)
 				require.False(t, attempt.hasRequestPayloadHash)
@@ -422,7 +422,7 @@ func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
 				sessionHashBody: body,
 			}
 			if entry.name == "messages" {
-				attempt, _ := newCompletionAttempt("messages", base)
+				attempt := newCompletionAttempt("messages", base)
 				_ = attempt.Forward()
 				require.Equal(t, 1, cyberTasks.calls)
 				require.True(t, attempt.cyberPolicyHandled)

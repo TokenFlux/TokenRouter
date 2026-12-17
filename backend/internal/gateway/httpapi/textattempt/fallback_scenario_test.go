@@ -72,7 +72,7 @@ func newFallbackMessageBridge(t *testing.T, bindings Bindings) (*textSession, *a
 			return routing.Plan(routing.PlanInput{Group: key.Group, RequestedModel: model, ClientProtocol: protocol.ProtocolAnthropicMessages, GroupMapping: routing.GroupMappingResult{Mapped: true, MappedModel: "target-model"}})
 		}
 	}
-	sink := &gatewayhttp.MessagesOutput{ResponseSink: gatewayhttp.ResponseSink{Writer: c.Writer}, HTTP: c, Log: zap.NewNop(), StreamStarted: &started}
+	sink := &gatewayhttp.TextOutput{ResponseSink: gatewayhttp.ResponseSink{Writer: c.Writer}, HTTP: c, Log: zap.NewNop(), StreamStarted: &started}
 	ports, err := New(bindings).Open(ctx, execution.Request{
 		Body: []byte(`{"model":"client-model","messages":[{"role":"user","content":"test"}],"output_config":{"effort":"high"}}`), Model: "client-model", SessionHash: "sticky-hash", UserID: 40, Funding: execution.FundingState{Key: key},
 		Text: execution.TextState{Protocol: protocol.ProtocolAnthropicMessages},
@@ -129,6 +129,12 @@ func TestMessageGroupFallbackPreservesBoundaryAndRefreshesSnapshots(t *testing.T
 	require.Equal(t, int64(10), *original.GroupID)
 	require.Equal(t, int64(20), *bridge.apiKey.GroupID)
 	require.Same(t, sub, bridge.subscription)
+	current, ok := gatewayhttp.SubscriptionFromContext(bridge.c)
+	require.True(t, ok)
+	require.Same(t, sub, current)
+	funds, ok := gatewayhttp.GetAPIKeyBillingContext(bridge.c)
+	require.True(t, ok)
+	require.Same(t, sub, funds.Subscription)
 	require.Contains(t, string(bridge.forwardBody), `"effort":"low"`)
 	require.Equal(t, "low", requeststate.RoutingReasoningEffortFromContext(bridge.Context()))
 	platform, forced := apikey.ForcePlatformFromContext(bridge.Context())

@@ -42,13 +42,12 @@ func (b *textSession) RetryReady(failure *textflow.AttemptFailure) bool {
 		return false
 	}
 	b.support().RecordOpenAICyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, failoverErr.StatusCode, failoverErr.ResponseBody, err.Error())
-	if gatewayhttp.TerminalSSEDelivered(b.c) || !attemptsupport.OpenAIForwardMayFailover(b.c, b.writerSizeBeforeForward, failoverErr) {
-		if failoverErr.ShouldReportProviderScheduleFailure() {
-			// Record mid-stream upstream failures in scheduler EWMA health even
-			// when already emitted output bytes prohibit replaying on another peer.
-			b.reportAttemptScheduleResult(attemptsupport.OpenAIProviderScheduleModel(b.c, b.provider, b.forwardModel, b.requireCompact, nil), false, nil, failoverErr.StatusCode, err)
-		} else if b.bindings.Selection.ObserveOpenAIProviderHealthFailure != nil {
-			b.bindings.Selection.ObserveOpenAIProviderHealthFailure(b.c.Request.Context(), b.provider, err)
+	if failoverErr.ShouldReportProviderScheduleFailure() {
+		b.reportAttemptScheduleResult(attemptsupport.OpenAIProviderScheduleModel(b.c, b.provider, b.forwardModel, b.requireCompact, nil), false, nil, failoverErr.StatusCode, err)
+	}
+	if gatewayhttp.IsResponseCommitted(b.c) || gatewayhttp.TerminalSSEDelivered(b.c) || !attemptsupport.OpenAIForwardMayFailover(b.c, b.writerSizeBeforeForward, failoverErr) {
+		if !failoverErr.ShouldReportProviderScheduleFailure() && b.bindings.Selection.ObserveOpenAIProviderHealthFailure != nil {
+			b.bindings.Selection.ObserveOpenAIProviderHealthFailure(b.Context(), b.provider, err)
 		}
 		*b.streamStarted = true
 		b.Exhausted(failure)
@@ -59,9 +58,6 @@ func (b *textSession) RetryReady(failure *textflow.AttemptFailure) bool {
 	// streaming terminal error path.
 	if b.streamStarted != nil && b.c.Writer.Written() {
 		*b.streamStarted = true
-	}
-	if failoverErr.ShouldReportProviderScheduleFailure() {
-		b.reportAttemptScheduleResult(attemptsupport.OpenAIProviderScheduleModel(b.c, b.provider, b.forwardModel, b.requireCompact, nil), false, nil, failoverErr.StatusCode, err)
 	}
 	return true
 }

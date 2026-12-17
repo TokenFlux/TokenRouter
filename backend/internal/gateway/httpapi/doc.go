@@ -19,7 +19,7 @@
 // File groups:
 //   - authorization.go, api_key*.go, and routes*.go handle authentication, key model rewriting, and protocol admission.
 //   - messages*.go and gemini_*.go supply shared metadata, Gemini sessions, errors and token counts.
-//   - openai_text*.go and openai_protocol_execution*.go handle OpenAI text entries and protocol execution.
+//   - text*.go admits and dispatches generation requests, and openai_protocol_execution*.go selects OpenAI endpoint capabilities.
 //   - openai_request*.go, codex*.go, and session_identity.go prepare outbound messages, client identity, and session IDs.
 //   - openai_response*.go, output*.go, and response_tool_restoration.go read responses, restore tool names, and write output.
 //   - sse_keepalive.go and stream_heartbeat_accounting.go own text heartbeat timing and retry byte accounting.

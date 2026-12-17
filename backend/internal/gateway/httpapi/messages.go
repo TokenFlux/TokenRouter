@@ -6,29 +6,13 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"go.uber.org/zap"
 
-	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/protocol/anthropic"
-	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
 // messages.go supplies client-group and request metadata used by text and counting.
-
-type MessagesHTTPOptions struct {
-	ForceCodexCLI bool // configured Codex client preparation
-	// MaxBodyBytes limits lenient JSON normalization output, after the shared
-	// body reader runs. Nonpositive selects the protocol normalizer's 64 MiB default.
-	MaxBodyBytes int64
-	// MaxSwitches and MaxGeminiSwitches retain configured switch counts from
-	// assembly. Messages HTTP preparation stores them while execution owns attempt loops.
-	// MaxSwitches: general provider switch allowance.
-	// MaxGeminiSwitches: Gemini provider switch allowance.
-	MaxSwitches, MaxGeminiSwitches int
-}
 
 // MessagesPrompt supplies request-body prompt replacement before admission
 // reads its contents.
@@ -37,30 +21,6 @@ type MessagesPrompt interface {
 	// user-prompt policy applied for its protocol. Admission uses those bytes for
 	// parsing, moderation and hashing, so callers pass the returned body onward.
 	ApplyUserPromptReplacementToBody(context.Context, []byte, string) []byte
-}
-
-// MessagesBindings provides routing, funding, isolation, and moderation dependencies.
-type MessagesBindings struct {
-	PlanRoute           func(context.Context, *apikey.APIKey, string) routing.RoutePlan // request route planning callback
-	ClientVersions      func(context.Context) (string, string)                          // runtime client version bounds
-	ClientGroupFallback ClientGroupFallbackResolver                                     // authorized client group resolver
-	Funding             interface {
-		// CheckKey validates the supplied Key and optional subscription for funding
-		// admission. Its final bool selects skipped RPM counting; Messages admission
-		// passes false with an empty model and returns the admission error.
-		CheckKey(context.Context, *apikey.APIKey, *billing.UserSubscription, string, bool) error
-	} // request funding admission service
-	Moderation ModerationPort // content moderation service
-	// Errors is optional; nil retains existing request state so ordinary
-	// protocol defaults apply when no service has been bound by another caller.
-	Errors *errorpolicy.ErrorPassthroughService
-	// IsolateSession is optional; an absent callback permits session admission.
-	// A configured callback receives a copied key and the gateway isolation source.
-	IsolateSession func(context.Context, *apikey.APIKey, int64, string, string) error
-	CachedSession  func(context.Context, *int64, string) (int64, error) // sticky provider lookup callback
-	// ObserveCompatibility runs when Messages returns after authenticated request
-	// logging is created, including later admission errors; that path requires a callback.
-	ObserveCompatibility func(*zap.Logger)
 }
 
 // SubscriptionFromContext returns the stored subscription pointer and whether

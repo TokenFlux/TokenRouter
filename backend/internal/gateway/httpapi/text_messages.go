@@ -8,11 +8,12 @@ import (
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 )
 
-// openai_text_messages.go admits Messages requests and prepares group mapping
+// text_messages.go admits Messages requests and prepares group mapping
 // and session isolation.
 // Messages protocol permission is checked before body reading and dependency
 // processing in this entry. Admission reads streaming preference through gjson
@@ -62,19 +63,7 @@ func (h *TextHandler) prepareMessages(c *gin.Context, in *textIngress) {
 		return
 	}
 	reqModel := modelResult.String()
-	// Custom test/backends can omit the optional preparer. Use the shared
-	// client-context validation so this entry still binds identity before group selection.
-	if preparer, ok := h.backend.(interface {
-		// PrepareMessages binds and validates client identity before group fallback
-		// and provider selection. A returned error produces this entry's Messages
-		// validation rejection before moderation or the execution loop can run.
-		PrepareMessages(*gin.Context, []byte) error
-	}); ok {
-		if err := preparer.PrepareMessages(c, body); err != nil {
-			h.anthropicErrorResponse(c, http.StatusBadRequest, "invalid_request_error", err.Error())
-			return
-		}
-	} else if err := PrepareMessageClientContext(c, body, nil); err != nil {
+	if err := h.backend.PrepareMessages(c, body); err != nil {
 		h.anthropicErrorResponse(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return
 	}
@@ -91,20 +80,20 @@ func (h *TextHandler) prepareMessages(c *gin.Context, in *textIngress) {
 		return
 	}
 
-	groupMappingMsgRoutePlan, admitted, err := bindTextRoute(c, apiKey.Group, h.backend.Plan(c.Request.Context(), apiKey, reqModel), protocol.ProtocolAnthropicMessages, body)
+	groupMappingRoutePlan, admitted, err := bindTextRoute(c, apiKey.Group, h.backend.Plan(c.Request.Context(), apiKey, reqModel), protocol.ProtocolAnthropicMessages, body)
 	if err != nil {
 		h.anthropicErrorResponse(c, http.StatusForbidden, "permission_error", err.Error())
 		return
 	}
-	groupMappingMsg := groupMappingMsgRoutePlan.Mapping()
-	groupMappedModel := strings.TrimSpace(groupMappingMsg.MappedModel)
+	groupMapping := groupMappingRoutePlan.Mapping()
+	groupMappedModel := strings.TrimSpace(groupMapping.MappedModel)
 	if groupMappedModel == "" {
 		groupMappedModel = reqModel
 	}
 	providerLayerModel := h.backend.MessageProviderModel(c.Request.Context(), apiKey, groupMappedModel)
 
-	h.dispatchText(c, in, TextCall{
-		Route: groupMappingMsgRoutePlan, Mapping: groupMappingMsg, Key: apiKey, Log: reqLog, Body: body, Model: reqModel, Stream: reqStream,
-		ForwardBody: admitted, ForwardModel: providerLayerModel,
+	h.dispatchText(c, in, apiKey, reqLog, execution.Request{
+		Route: groupMappingRoutePlan, Body: body, Model: reqModel, Stream: reqStream,
+		AttemptBody: admitted, Text: execution.TextState{ForwardModel: providerLayerModel},
 	})
 }

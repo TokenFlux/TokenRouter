@@ -20,7 +20,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
 
-// messages_gemini_attempts_test.go verifies admission timing and schedule
+// feedback_test.go verifies admission timing and schedule
 // feedback gating for Messages requests converted to Gemini execution. Its
 // shared HTTP and scheduler scenarios preserve the distinction between
 // successful acquisition, retry waiting and refusal, and confirm that local
@@ -38,7 +38,7 @@ func TestGeminiMessagesAcquireAdmissionTiming(t *testing.T) {
 }
 
 // TestGeminiMessagesForwardSkipsScheduleReportOnModelAttributeError dispatches
-// a forced-Gemini Messages attempt returning MODEL_CAPABILITY_UNSUPPORTED.
+// a Messages attempt routed to Gemini returning MODEL_CAPABILITY_UNSUPPORTED.
 // ReportSchedule must stay uninvoked so client capability rejections do not
 // penalize healthy Gemini accounts.
 func TestGeminiMessagesForwardSkipsScheduleReportOnModelAttributeError(t *testing.T) {
@@ -58,7 +58,7 @@ func TestGeminiMessagesForwardSkipsScheduleReportOnModelAttributeError(t *testin
 
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
-	c.Request = httptest.NewRequest(http.MethodPost, "/gemini/v1/messages", nil)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
 
 	execProv := &gatewaycapture.ExecutionProvider{
 		Record: provider.Record{ID: 77, Platform: capability.PlatformGemini},

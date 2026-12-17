@@ -95,7 +95,7 @@ func (t countTarget) ReleaseSession(ctx context.Context, hash string) {
 // execution services. With nil cfg it supplies a zero body-limit input and ten
 // provider switches; optional availability, client fallback, error rules, and
 // activity tracking are bound when present.
-func provideCountTokensHTTP(planner *gatewayprovider.RoutePlanner, messages *gatewayhttp.MessagesExecutor, shared *schedulerSharedState, funding *admission.FundingAdmission, rules *errorpolicy.ErrorPassthroughService, cfg *config.Config, activity *gatewayRequestActivity, prompts *promptpolicy.Service, availability *gatewayModelAvailability, choices *selection.Generic, cooldown *provider.RetryCooldown, auxiliary *gatewayhttp.OpenAIAuxiliary, gemini *gatewayhttp.GeminiExecutor, clients *messageHTTPBindings) *gatewayhttp.CountTokensHandler {
+func provideCountTokensHTTP(planner *gatewayprovider.RoutePlanner, messages *gatewayhttp.MessagesExecutor, shared *schedulerSharedState, funding *admission.FundingAdmission, rules *errorpolicy.ErrorPassthroughService, cfg *config.Config, activity *gatewayRequestActivity, prompts *promptpolicy.Service, availability *gatewayModelAvailability, choices *selection.Generic, cooldown *provider.RetryCooldown, auxiliary *gatewayhttp.OpenAIAuxiliary, gemini *gatewayhttp.GeminiExecutor, clientFallback gatewayhttp.ClientGroupFallbackResolver) *gatewayhttp.CountTokensHandler {
 	limit := int64(0)
 	switches := 10
 	if cfg != nil {
@@ -122,9 +122,7 @@ func provideCountTokensHTTP(planner *gatewayprovider.RoutePlanner, messages *gat
 			gatewayhttp.WriteAnthropicFailover(c, failure, platform, started, matcher, forwardcore.IsOpenAISilentRefusalErrorBody, forwardcore.OpenAISilentRefusalClientMessage())
 		},
 	}
-	if clients != nil {
-		ports.ClientGroupFallback = clients.bindings.ClientGroupFallback
-	}
+	ports.ClientGroupFallback = clientFallback
 	if availability != nil {
 		ports.Diagnoser = availability.Messages
 	}

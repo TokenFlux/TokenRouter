@@ -553,7 +553,7 @@ type openAITextEntryProbe struct {
 	// call captures prepared execution by value while retaining body,
 	// funding and other nested references. Tests inspect it before
 	// modifying the shared fixture input.
-	call *TextCall
+	call *execution.Request
 }
 
 // openAITextReadProbe counts attempted reads through its configured request
@@ -616,7 +616,7 @@ type geminiPrefaceBackend struct {
 	TextBackend                                          // unconfigured scheduling/storage fixture methods
 	base        *prefaceBackend                          // shared preface phase recorder
 	request     execution.Request                        // captured unified execution request
-	output      *MessagesOutput                          // captured Messages output pointer
+	output      *TextOutput                              // captured Messages output pointer
 	bound       int64                                    // configured cached provider identity
 	onExecute   func(context.Context, execution.Request) // optional assertion hook run inside Execute
 }
@@ -2790,14 +2790,7 @@ func newOpenAITextEntryProbe(t *testing.T, body string) (*openAITextEntryProbe, 
 // before later fixture mutation.
 func (p *openAITextEntryProbe) Execute(_ context.Context, in execution.Request, _ upstreamcore.OutputSink) (execution.ExecutionResult, error) {
 	p.mark("execution")
-	proto := protocol.ProtocolOpenAIResponses
-	switch in.Text.Protocol {
-	case protocol.ProtocolOpenAIChatCompletions:
-		proto = protocol.ProtocolOpenAIChatCompletions
-	case protocol.ProtocolAnthropicMessages:
-		proto = protocol.ProtocolAnthropicMessages
-	}
-	p.call = &TextCall{Protocol: proto, Key: in.Funding.Key, Subscription: in.Funding.Subscription, Body: in.Body, ForwardBody: in.AttemptBody, SessionHashBody: in.Text.SessionHashBody, Model: in.Model, ForwardModel: in.Text.ForwardModel, Stream: in.Stream, Mapping: in.Text.Mapping, SessionHash: in.SessionHash, SelectionContext: in.Text.SelectionContext, PreviousResponseID: in.Text.PreviousResponseID, PromptCacheKey: in.Text.PromptCacheKey, NativeCompactionV2: in.Text.NativeCompactionV2, LegacyCompact: in.Text.LegacyCompact}
+	p.call = &in
 	return execution.ExecutionResult{}, nil
 }
 
@@ -3288,7 +3281,7 @@ func (p *geminiPrefaceBackend) BindSticky(context.Context, *int64, string, int64
 func (p *geminiPrefaceBackend) FailoverObservation(context.Context, string, map[string]any) {}
 
 // Execute retains the unified request, runs any configured onExecute assertion
-// hook against the incoming execution context, and requires a MessagesOutput
+// hook against the incoming execution context, and requires a TextOutput
 // fixture sink. Another sink returns an error naming its type before output
 // capture; accepted execution records entry in the base fixture.
 func (p *geminiPrefaceBackend) Execute(ctx context.Context, in execution.Request, out upstreamcore.OutputSink) (execution.ExecutionResult, error) {
@@ -3296,7 +3289,7 @@ func (p *geminiPrefaceBackend) Execute(ctx context.Context, in execution.Request
 	if p.onExecute != nil {
 		p.onExecute(ctx, in)
 	}
-	output, ok := out.(*MessagesOutput)
+	output, ok := out.(*TextOutput)
 	if !ok {
 		return execution.ExecutionResult{}, fmt.Errorf("unexpected Gemini output %T", out)
 	}

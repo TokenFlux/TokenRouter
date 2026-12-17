@@ -11,6 +11,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
@@ -24,6 +25,7 @@ import (
 // reacquires the user slot or repeats the funding RPM increment.
 
 type textIngress struct {
+	acquireImage  func() bool // request-owned, nonblocking late image admission
 	source        protocol.ProtocolID
 	key           *apikey.APIKey
 	subject       authctx.AuthSubject
@@ -175,39 +177,34 @@ func (h *TextHandler) admitUser(c *gin.Context, in *textIngress, key *apikey.API
 
 // dispatchText derives routing affinity separately from explicit isolation.
 // Metadata can supply an isolation key only when explicit evidence is absent.
-func (h *TextHandler) dispatchText(c *gin.Context, in *textIngress, call TextCall) {
-	call.Subject = in.subject
-	call.Protocol = in.source
-	call.StreamStarted = &in.started
-	call.Subscription, _ = SubscriptionFromContext(c)
-	call.Platform = EffectiveAPIKeyPlatform(c, call.Key)
+func (h *TextHandler) dispatchText(c *gin.Context, in *textIngress, key *apikey.APIKey, log *zap.Logger, call execution.Request) {
 	h.backend.AuthLatency(c, time.Since(in.start).Milliseconds())
-	call.RoutingStart = time.Now()
-	release, ok := h.admitUser(c, in, call.Key, call.Stream, call.Log, nil)
+	call.Text.RoutingStart = time.Now()
+	release, ok := h.admitUser(c, in, key, call.Stream, log, nil)
 	if release != nil {
 		defer release()
 	}
 	if !ok {
 		return
 	}
-	if call.SelectionContext != nil {
+	if call.Text.SelectionContext != nil {
 		if lease := scheduler.RequestLease(c.Request.Context()); lease != nil {
-			call.SelectionContext = scheduler.WithRequestLease(call.SelectionContext, lease)
+			call.Text.SelectionContext = scheduler.WithRequestLease(call.Text.SelectionContext, lease)
 		}
 	}
 	body := call.Body
-	if call.SessionHashBody != nil {
-		body = call.SessionHashBody
+	if call.Text.SessionHashBody != nil {
+		body = call.Text.SessionHashBody
 	}
 	start := time.Now()
 	call.SessionHash = h.backend.SessionHash(c, OpenAISelectionSession, body)
 	if in.source != protocol.ProtocolOpenAIResponses {
-		call.PromptCacheKey = h.backend.SessionHash(c, OpenAIPromptCacheSession, body)
+		call.Text.PromptCacheKey = h.backend.SessionHash(c, OpenAIPromptCacheSession, body)
 	}
 	if in.source == protocol.ProtocolAnthropicMessages {
-		call.SessionHash, call.PromptCacheKey = h.backend.MetadataSession(c, call.SessionHash, call.PromptCacheKey, call.Model, body)
+		call.SessionHash, call.Text.PromptCacheKey = h.backend.MetadataSession(c, call.SessionHash, call.Text.PromptCacheKey, call.Model, body)
 	}
-	if h.backend.RejectCyber(c, call.Key, body, call.Model, in.source) {
+	if h.backend.RejectCyber(c, key, body, call.Model, in.source) {
 		return
 	}
 	explicit := h.backend.SessionHash(c, OpenAIExplicitSession, body)
@@ -218,7 +215,7 @@ func (h *TextHandler) dispatchText(c *gin.Context, in *textIngress, call TextCal
 	}
 	if explicit != "" {
 		c.Request = c.Request.WithContext(requeststate.WithSessionIsolation(c.Request.Context(), source, explicit))
-		err := h.backend.Isolate(c.Request.Context(), call.Key, in.subject.UserID, source, explicit)
+		err := h.backend.Isolate(c.Request.Context(), key, in.subject.UserID, source, explicit)
 		if in.source == protocol.ProtocolAnthropicMessages {
 			if h.handleAnthropicSessionIsolationError(c, err, in.started) {
 				return
@@ -231,7 +228,7 @@ func (h *TextHandler) dispatchText(c *gin.Context, in *textIngress, call TextCal
 		c.Request = c.Request.WithContext(h.backend.GuardianContext(c.Request.Context(), c, body, call.Model))
 	}
 	timing.ObserveSubstage(c.Request.Context(), "session_ms", time.Since(start))
-	h.executeText(c, call)
+	h.executeText(c, in, key, log, call, &TextOutput{AcquireImage: in.acquireImage})
 }
 
 // moderateText inspects the client payload before any per-provider rewrite.

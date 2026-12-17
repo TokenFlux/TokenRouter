@@ -5,15 +5,19 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
+	"github.com/TokenFlux/TokenRouter/internal/gateway"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/textattempt"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/telemetry"
 	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
@@ -21,14 +25,15 @@ import (
 	openaiwire "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/gemini"
 )
 
-// gateway_openai_text_http.go constructs OpenAI text handlers and shared
+// gateway_text_http.go assembles HTTP text generation and shared
 // concurrency and image admission resources.
-// OpenAI text endpoints share user slots and a local image limiter with media
+// HTTP text endpoints share user slots and a local image limiter with media
 // and WS handlers. Assembly keeps image admission options beside those
 // resources, then binds route planning, session ownership, prompt policy, and
-// protocol-specific Responses loop options.
+// protocol-specific request-wide recovery limits.
 
 // provideOpenAIHTTPResources constructs shared concurrency and local image
 // admission resources. Nil cfg leaves zero ping duration and nil image options;
@@ -57,11 +62,9 @@ func openAIImageAdmissionOptions(cfg *config.Config) *gatewayhttp.OpenAIImageAdm
 	return &gatewayhttp.OpenAIImageAdmissionOptions{Enabled: value.Enabled, Limit: value.MaxConcurrentRequests, Wait: strings.TrimSpace(value.OverflowMode) == config.ImageConcurrencyOverflowModeWait, Timeout: time.Duration(value.WaitTimeoutSeconds) * time.Second, MaxWaiting: value.MaxWaitingRequests}
 }
 
-// provideOpenAITextHTTP assembles OpenAI text preparation around the attempt
-// runtime. It takes client-version reads from messages when present, enables
-// the first-output budget on the applicable Responses loop, and requires
-// activity for application request tracking.
-func provideOpenAITextHTTP(
+// provideTextHTTP assembles OpenAI text preparation around the attempt
+// runtime. All protocols share the same execution runtime and request barrier.
+func provideTextHTTP(
 	source *gatewayhttp.OpenAIResponsesExecutor,
 	funding *admission.FundingAdmission,
 	keys *apikey.APIKeyService,
@@ -74,24 +77,26 @@ func provideOpenAITextHTTP(
 	runtime *textattempt.Runtime,
 	activity *gatewayRequestActivity,
 	planner *gatewayadapter.RoutePlanner, cache session.GatewayCache,
-	messages *messageHTTPBindings,
+	settings *gateway.RuntimeSettings,
 	subscriptions *billing.SubscriptionService,
+	geminiServices gatewayhttp.GeminiServices,
 ) *gatewayhttp.TextHandler {
-	options := openAITextOptions(cfg)
-	bindings := openAITextBindings(source, funding, keys, resources, cyber, rules, moderator, planner, cache, subscriptions)
-	if messages != nil {
-		bindings.ClientVersions = messages.bindings.ClientVersions
+	options := textOptions(cfg)
+	bindings := textBindings(source, funding, keys, resources, cyber, rules, moderator, planner, cache, subscriptions)
+	if settings != nil {
+		bindings.ClientVersions = settings.GetClaudeCodeVersionBounds
 	}
 	result := gatewayhttp.NewBoundTextHandler(options, bindings, prompts, textflow.NewExecutor(runtime, textflow.Options{MaxSwitches: options.MaxSwitches, MaxGeminiSwitches: options.MaxGeminiSwitches, Observe: telemetry.Failover}))
+	result.Gemini = geminiServices
 	result.BindRequestActivity(activity.Enter)
 	return result
 }
 
-// openAITextOptions captures body limits and a default three-switch budget.
+// textOptions captures body limits and the standard and Gemini switch limits.
 // Positive configured switches replace the default, positive keepalive seconds
 // become a Compact duration, and ForceCodexCLI is copied from startup
 // configuration.
-func openAITextOptions(cfg *config.Config) gatewayhttp.TextOptions {
+func textOptions(cfg *config.Config) gatewayhttp.TextOptions {
 	options := gatewayhttp.TextOptions{MaxSwitches: 10, MaxGeminiSwitches: 3}
 	if cfg != nil {
 		if cfg.Gateway.Failover.MaxProviderSwitchesGemini > 0 {
@@ -110,12 +115,12 @@ func openAITextOptions(cfg *config.Config) gatewayhttp.TextOptions {
 	return options
 }
 
-// openAITextBindings binds preparation, owner lookup, admission, and
+// textBindings binds preparation, owner lookup, admission, and
 // destination fallback. Dependency flags let the HTTP handler reject missing
 // services; owner lookup returns untyped nil when source, Lineage, or Store is
 // absent, and the route-planning callback requires planner when invoked after
 // those dependency checks.
-func openAITextBindings(source *gatewayhttp.OpenAIResponsesExecutor, funding *admission.FundingAdmission, keys *apikey.APIKeyService, resources *gatewayhttp.OpenAIHTTPResources, cyber *gatewayhttp.CyberHandler, rules *errorpolicy.ErrorPassthroughService, moderator *moderation.ContentModerationService, planner *gatewayadapter.RoutePlanner, cache session.GatewayCache, subscriptions *billing.SubscriptionService) gatewayhttp.TextBindings {
+func textBindings(source *gatewayhttp.OpenAIResponsesExecutor, funding *admission.FundingAdmission, keys *apikey.APIKeyService, resources *gatewayhttp.OpenAIHTTPResources, cyber *gatewayhttp.CyberHandler, rules *errorpolicy.ErrorPassthroughService, moderator *moderation.ContentModerationService, planner *gatewayadapter.RoutePlanner, cache session.GatewayCache, subscriptions *billing.SubscriptionService) gatewayhttp.TextBindings {
 	var moderationPort gatewayhttp.ModerationPort
 	if moderator != nil {
 		moderationPort = moderator
@@ -147,4 +152,19 @@ func openAITextBindings(source *gatewayhttp.OpenAIResponsesExecutor, funding *ad
 		IsolateSession:      messageSessionIsolation(cache),
 	}
 	return bindings
+}
+
+// provideGeminiServices binds the digest cache and sticky-session store.
+func provideGeminiServices(digest *session.DigestSessionStore, choices *selection.Generic, resources *gatewayhttp.OpenAIHTTPResources) gatewayhttp.GeminiServices {
+	var concurrency *gatewayhttp.ConcurrencyHelper
+	if resources != nil {
+		concurrency = resources.Concurrency
+	}
+	return gatewayhttp.GeminiServices{
+		Images: resources, Concurrency: concurrency, NewID: uuid.NewString,
+		Sessions: gatewayhttp.GeminiHTTPBindings{
+			ValidateModel: gemini.IsSafeGeminiModelPathSegment, Lookup: choices.GetCachedSessionProviderID,
+			Find: messageDigestFind(digest), Bind: choices.BindStickySession,
+		},
+	}
 }

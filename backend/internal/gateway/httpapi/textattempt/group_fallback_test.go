@@ -142,3 +142,35 @@ func TestGroupFallbackDeniesPersistent(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, rec.Code)
 	require.Same(t, original, bridge.apiKey)
 }
+
+// A resolver may replace group and funding, never the authenticated key.
+func TestFallbackRejectsForeignKey(t *testing.T) {
+	b, original, response := newFallbackMessageBridge(t, Bindings{Fallback: GroupFallbackPorts{
+		Resolve: func(_ context.Context, key *apikey.APIKey, id int64, _ protocol.ProtocolID) (*apikey.APIKey, *billing.UserSubscription, error) {
+			next := authorizedMessageFallback(key, id)
+			next.ID++
+			return next, nil, nil
+		},
+	}})
+	handled, retry := b.TryGroupFallback(&antigravity.PromptTooLongError{StatusCode: 400})
+	require.True(t, handled)
+	require.False(t, retry)
+	require.Equal(t, http.StatusForbidden, response.Code)
+	require.Equal(t, original.ID, b.apiKey.ID)
+	require.Equal(t, *original.GroupID, *b.apiKey.GroupID)
+}
+
+// Rebuilding the destination must preserve the owner of an HTTP continuation.
+func TestFallbackDoesNotMoveContinuation(t *testing.T) {
+	b, _, _ := newFallbackMessageBridge(t, Bindings{Fallback: GroupFallbackPorts{
+		Resolve: func(context.Context, *apikey.APIKey, int64, protocol.ProtocolID) (*apikey.APIKey, *billing.UserSubscription, error) {
+			t.Fatal("provider-bound response cannot be replayed under another group")
+			return nil, nil, nil
+		},
+	}})
+	b.source = protocol.ProtocolOpenAIResponses
+	b.previousResponseID = "resp_private"
+	handled, retry := b.TryGroupFallback(&antigravity.PromptTooLongError{})
+	require.False(t, handled)
+	require.False(t, retry)
+}

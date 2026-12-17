@@ -33,9 +33,10 @@ func (b *textSession) writeError(status int, kind, code, message string) {
 }
 
 func (b *textSession) SelectionFailure(err error, excluded int, last *textflow.AttemptFailure) {
-	if gatewayhttp.FailoverClientGone(b.c) {
+	if gatewayhttp.IsResponseCommitted(b.c) || gatewayhttp.TerminalSSEDelivered(b.c) || gatewayhttp.FailoverClientGone(b.c) {
 		return
 	}
+	b.reqLog.Warn("gateway.provider_select_failed", zap.Int("excluded_provider_count", excluded), zap.Error(gatewayhttp.OpenAICompatibleSelectionErrorForLog(err, b.requestPlatform)))
 	if last != nil {
 		b.Exhausted(last)
 		return
@@ -78,7 +79,7 @@ func (b *textSession) SelectionFailure(err error, excluded int, last *textflow.A
 }
 
 func (b *textSession) Exhausted(failure *textflow.AttemptFailure) {
-	if gatewayhttp.TerminalSSEDelivered(b.c) || gatewayhttp.FailoverClientGone(b.c) {
+	if gatewayhttp.IsResponseCommitted(b.c) || gatewayhttp.TerminalSSEDelivered(b.c) || gatewayhttp.FailoverClientGone(b.c) {
 		return
 	}
 	var original *forwardcore.UpstreamFailoverError

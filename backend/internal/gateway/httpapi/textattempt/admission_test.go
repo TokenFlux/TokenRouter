@@ -15,13 +15,14 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/anthropic"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/antigravity"
 )
 
-// messages_attempts_test.go verifies admission timing and client-disconnect
+// admission_test.go verifies admission timing and client-disconnect
 // handling for the Messages attempt adapter. It exercises real HTTP observation
 // and scheduler waits so successful acquisition, retries, rejected requests,
 // and client cancellations retain distinct timing and error states.
@@ -136,4 +137,17 @@ func TestMessagesAttemptBridge_FeedbackHygieneDedupAndStickyRebind(t *testing.T)
 
 	bridge.Success()
 	require.Equal(t, int64(7702), reboundProviderID)
+}
+
+// A terminal frame or an explicitly handled error takes precedence even
+// over a failure marked safe after non-semantic prelude bytes.
+func TestHandledErrorClosesTextReplay(t *testing.T) {
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	gatewayhttp.MarkResponseCommitted(c)
+	b := &textSession{source: protocol.ProtocolOpenAIResponses, c: c, reqLog: zap.NewNop(), streamStarted: new(bool), provider: gatewayprovider.NewExecutionProvider(&provider.Record{ID: 42}), writerSizeBeforeForward: gatewayhttp.HeartbeatAdjustedWrittenSize(c)}
+	failure := &forwardcore.UpstreamFailoverError{StatusCode: 503, SafeToFailoverAfterWrite: true}
+	require.False(t, b.RetryReady(&textflow.AttemptFailure{Cause: failure, Policy: failure.RetryFailure()}))
+	require.Empty(t, rec.Body.String())
 }

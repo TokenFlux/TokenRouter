@@ -265,3 +265,26 @@ func TestResponsesExecutorForwardsLifecycleAndFallback(t *testing.T) {
 	require.Equal(t, 3, session.fallbackCalls)
 	require.Equal(t, []int64{1, 1, 1, 2}, session.providers)
 }
+
+// Budgets follow client protocol across provider and transport changes.
+func TestClientProtocolOwnsSwitchBudget(t *testing.T) {
+	for _, source := range []protocol.ProtocolID{protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIChatCompletions, protocol.ProtocolOpenAIResponses, protocol.ProtocolGeminiGenerateContent} {
+		t.Run(string(source), func(t *testing.T) {
+			cause := errors.New("temporary")
+			runtime := &fixedResponseRuntime{outcome: Outcome{Err: cause, Failure: &AttemptFailure{Cause: cause, Policy: &failover.FailureInfo{RetryNext: true, StatusCode: 502}}}}
+			executor := NewExecutor(runtime, Options{MaxSwitches: 1, MaxGeminiSwitches: 0})
+			result, err := executor.Execute(t.Context(), execution.Request{Text: execution.TextState{Protocol: source}}, nil)
+			p := runtime.sessions[0]
+			if source == protocol.ProtocolGeminiGenerateContent {
+				require.ErrorIs(t, err, cause)
+				require.Equal(t, 1, result.Attempts)
+				require.Zero(t, p.switched)
+			} else {
+				require.ErrorIs(t, err, ErrExecutionRejected)
+				require.Equal(t, 2, result.Attempts)
+				require.Equal(t, 1, p.switched)
+			}
+			require.Zero(t, p.completed)
+		})
+	}
+}

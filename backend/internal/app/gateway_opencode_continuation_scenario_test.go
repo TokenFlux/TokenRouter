@@ -31,7 +31,7 @@ import (
 
 // gateway_opencode_continuation_scenario_test.go exercises public Responses
 // and Responses input_tokens admission, openai_response_metadata.go,
-// responses_attempts.go, continuation selection, and transform.go. Two HTTP
+// selection.go, continuation selection, and transform.go. Two HTTP
 // turns use the production response-owner and provider-affinity store so
 // follow-up requests prove both authorization and upstream reference retention.
 

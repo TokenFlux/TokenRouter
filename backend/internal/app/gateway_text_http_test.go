@@ -2809,7 +2809,7 @@ func newOpenAICompatibleStreamValidationContext(path, body string, claudeCodeOnl
 // states.
 func TestOpenAITextAssemblyReadAndStopBoundaries(t *testing.T) {
 	activity := &gatewayRequestActivity{Operations: lifecycle.NewOperations("openai-text-contract")}
-	h := provideOpenAITextHTTP(nil, nil, nil, nil, nil, nil, nil, nil, nil, textattempt.New(textattempt.Bindings{}), activity, nil, nil, nil, nil)
+	h := provideTextHTTP(nil, nil, nil, nil, nil, nil, nil, nil, nil, textattempt.New(textattempt.Bindings{}), activity, nil, nil, nil, nil, gatewayhttp.GeminiServices{})
 	for _, stopped := range []bool{false, true} {
 		if stopped {
 			require.NoError(t, activity.StopContext(context.Background()))

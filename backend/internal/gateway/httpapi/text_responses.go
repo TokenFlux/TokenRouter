@@ -9,6 +9,7 @@ import (
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
@@ -18,7 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
-// openai_text_responses.go admits Responses requests while retaining canonical
+// text_responses.go admits Responses requests while retaining canonical
 // session and mapped attempt input.
 // Responses admission keeps canonical session input separate from
 // effort/bootstrap rewrites and group-mapped attempt bytes. Prompt replacement
@@ -229,18 +230,26 @@ func (h *TextHandler) prepareResponses(c *gin.Context, in *textIngress) {
 		h.errorResponse(c, http.StatusForbidden, "permission_error", h.backend.ImagePermissionMessage())
 		return
 	}
-	var imageReleaseFunc func()
+	var releaseImage func()
+	defer func() {
+		if releaseImage != nil {
+			releaseImage()
+		}
+	}()
 	if imageIntent {
-		var imageAcquired bool
-		imageReleaseFunc, imageAcquired = h.backend.ImageSlot(c, in.started)
-		if !imageAcquired {
+		var acquired bool
+		releaseImage, acquired = h.backend.ImageSlot(c, in.started, true)
+		if !acquired {
 			return
 		}
-		if imageReleaseFunc != nil {
-			// Keep image capacity until the request has completed synchronous execution;
-			// later admission rejection also returns through this same acquired cleanup.
-			defer imageReleaseFunc()
+	}
+	in.acquireImage = func() bool {
+		if releaseImage != nil || imageIntent {
+			return true
 		}
+		var acquired bool
+		releaseImage, acquired = h.backend.ImageSlot(c, in.started, false)
+		return acquired
 	}
 
 	h.backend.SeedImageIntent(c, groupMapping.Mapped, forwardImageIntent)
@@ -252,8 +261,13 @@ func (h *TextHandler) prepareResponses(c *gin.Context, in *textIngress) {
 
 	requestPlatform := EffectiveAPIKeyPlatform(c, apiKey)
 	capability := textflow.RequiredResponsesCapability(imageIntent, nativeCompactionV2, legacyCompact, requestPlatform)
-	h.dispatchText(c, in, TextCall{
-		Route: groupMappingRoutePlan, Mapping: groupMapping, Key: apiKey, Log: reqLog, Body: body, Model: reqModel, Stream: reqStream,
-		ForwardBody: forwardBody, SessionHashBody: sessionHashBody, ForwardModel: forwardModel, PreviousResponseID: previousResponseID, NativeCompactionV2: nativeCompactionV2, LegacyCompact: legacyCompact, RequireCompact: legacyCompact, SelectionContext: selectionCtx, RequiredCapability: capability,
+	h.dispatchText(c, in, apiKey, reqLog, execution.Request{
+		Route: groupMappingRoutePlan, Body: body, Model: reqModel, Stream: reqStream,
+		AttemptBody: forwardBody, Text: execution.TextState{
+			SessionHashBody: sessionHashBody, ForwardModel: forwardModel,
+			PreviousResponseID: previousResponseID, NativeCompactionV2: nativeCompactionV2,
+			LegacyCompact: legacyCompact, RequireCompact: legacyCompact,
+			SelectionContext: selectionCtx, RequiredCapability: capability,
+		},
 	})
 }

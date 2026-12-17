@@ -43,11 +43,11 @@ import (
 // client_lab_scenario_test.go drives real Codex CLI, Claude Code, pi coding
 // agent, and DeepSeek Harness (dsh) subprocesses against registered gateway
 // routes in http_routes.go, gateway_middleware.go, gateway_selection.go,
-// gateway_openai_text_http.go, gateway_openai_text_execution.go,
-// gateway_openai_attempts.go, gateway_response_output.go,
+// gateway_text_http.go, gateway_openai_text_execution.go,
+// gateway_text_attempts.go, gateway_response_output.go,
 // gateway_grok_execution.go, gateway_openai_ws_http.go,
-// gateway_ws_connections.go, gateway_messages_http.go,
-// gateway_messages_execution.go, gateway_message_attempts.go,
+// gateway_ws_connections.go,
+// gateway_messages_execution.go, gateway_attempt_services.go,
 // gateway_google.go, gateway_count_tokens.go, gateway_openai_tokens.go, and
 // gateway_models.go. Pure self-consistency laws cannot expose shared protocol
 // misunderstandings between an encoder and decoder, so T6 pairs real CLI

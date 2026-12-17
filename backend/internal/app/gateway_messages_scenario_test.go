@@ -40,7 +40,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/testutil"
 )
 
-// gateway_messages_http_test.go exercises Messages routing, session retention,
+// gateway_messages_scenario_test.go exercises gateway_text_http.go and
+// gateway_text_attempts.go for Messages routing, session retention,
 // and settlement with scripted upstream providers and in-memory stores.
 // Messages attempts remap the original body using the current Key group,
 // including fallback destinations. Session fixtures record admission and
@@ -292,7 +293,7 @@ func newGatewaySessionLimitFixture(t *testing.T, providerType string, failover b
 		Logf:  logging.LegacyPrintf,
 		Event: logging.Event,
 	},
-	), gatewayhttp.SSEPingFormatClaude, 0), gatewayhttp.MessagesHTTPOptions{MaxBodyBytes: openAITextOptions(cfg).MaxBodyBytes, MaxSwitches: 1, MaxGeminiSwitches: 0}, newExecutionAvailabilityForTest(nil,
+	), gatewayhttp.SSEPingFormatClaude, 0), gatewayhttp.TextOptions{MaxBodyBytes: textOptions(cfg).MaxBodyBytes, MaxSwitches: 1, MaxGeminiSwitches: 0}, newExecutionAvailabilityForTest(nil,
 		nil, cfg), gatewayChoices,
 	)
 	key := &apikey.APIKey{

@@ -38,14 +38,10 @@ func provideGatewayRouteMiddleware(
 	opsService *ops.OpsService,
 	cfg *config.Config,
 	queue *ops.ErrorLogQueue,
-	clients *messageHTTPBindings,
+	clientFallback gatewayhttp.ClientGroupFallbackResolver,
 	attributes *routing.ModelAttributeService,
 	settings *gateway.RuntimeSettings,
 ) gatewayhttp.RouteMiddleware {
-	var clientFallback gatewayhttp.ClientGroupFallbackResolver
-	if clients != nil {
-		clientFallback = clients.bindings.ClientGroupFallback
-	}
 	var ttftMode func(context.Context) string
 	if settings != nil {
 		ttftMode = settings.GetTTFTMode

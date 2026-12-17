@@ -7,12 +7,13 @@ import (
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	protocolopenai "github.com/TokenFlux/TokenRouter/internal/protocol/openai"
 )
 
-// openai_text_chat.go admits Chat Completions requests and prepares their
+// text_chat.go admits Chat Completions requests and prepares their
 // routing and session identities.
 // Chat admission validates stream and tier before provider execution. Prompt
 // replacement occurs before model policy and session derivation so later
@@ -104,7 +105,6 @@ func (h *TextHandler) prepareChat(c *gin.Context, in *textIngress) {
 		h.errorResponse(c, http.StatusForbidden, "permission_error", err.Error())
 		return
 	}
-	groupMapping := groupMappingRoutePlan.Mapping()
 
 	reqLog = reqLog.With(zap.String("model", reqModel), zap.Bool("stream", reqStream))
 
@@ -112,8 +112,8 @@ func (h *TextHandler) prepareChat(c *gin.Context, in *textIngress) {
 		return
 	}
 
-	h.dispatchText(c, in, TextCall{
-		Route: groupMappingRoutePlan, Mapping: groupMapping, Key: apiKey, Log: reqLog, Body: body, Model: reqModel, Stream: reqStream,
-		ForwardBody: admitted,
+	h.dispatchText(c, in, apiKey, reqLog, execution.Request{
+		Route: groupMappingRoutePlan, Body: body, Model: reqModel, Stream: reqStream,
+		AttemptBody: admitted,
 	})
 }

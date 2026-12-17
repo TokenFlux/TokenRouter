@@ -25,7 +25,7 @@ import (
 )
 
 // gateway_opencode_http_scenario_test.go exercises application authorization,
-// gateway_openai_attempts.go selection bindings, unified text execution, and
+// gateway_text_attempts.go selection bindings, unified text execution, and
 // completion recording against a local OpenCode upstream. Each public text
 // entry resolves its configured model through production selection before
 // transport can observe credentials or return billable usage.

@@ -292,8 +292,9 @@ func (s *FailoverState[E]) HandleFailoverError(
 		gatewayService.TempUnscheduleRetryableError(ctx, providerID, failoverErr)
 	}
 
-	s.FailedProviderIDs[providerID] = struct{}{}
-	if failure.StatusCode != 503 {
+	if failure.StatusCode == 503 {
+		s.FailedProviderIDs[providerID] = struct{}{}
+	} else {
 		s.Exclude(providerID)
 	}
 
@@ -322,11 +323,9 @@ func (s *FailoverState[E]) HandleFailoverError(
 // selection can fail before an upstream error exists.
 //
 // A recorded 503 permits a two-second wait when the consumed switch count has
-// not exceeded its maximum. Successful waiting replaces the failed-provider
-// set so the caller can select that provider again. Retry counts and the
-// switch count remain available; the caller repeats selection with its
-// single-provider retry context and advances recovery through subsequent failure
-// handling.
+// not exceeded its maximum. Successful waiting reopens only transient 503
+// exclusions. Hard rejections and consumed budgets remain in force across
+// subsequent attempts. A group change cannot renew this one-shot allowance.
 func (s *FailoverState[E]) HandleSelectionExhausted(ctx context.Context) FailoverAction {
 	// Preserve the request's cancellation result before interpreting its stored
 	// failure; a canceled selection must not reopen the provider set for recovery.

@@ -91,7 +91,7 @@ func New(b Bindings) *Runtime {
 }
 
 func (r *Runtime) Open(ctx context.Context, in execution.Request, sink upstream.OutputSink) (textflow.Ports, error) {
-	output, ok := sink.(*gatewayhttp.MessagesOutput)
+	output, ok := sink.(*gatewayhttp.TextOutput)
 	if !ok || output.HTTP == nil {
 		return nil, errors.New("text execution requires its HTTP output adapter")
 	}
@@ -126,6 +126,7 @@ func (r *Runtime) Open(ctx context.Context, in execution.Request, sink upstream.
 		routingStart:       in.Text.RoutingStart,
 		requiredCapability: in.Text.RequiredCapability,
 	}
+	base.acquireImage = output.AcquireImage
 	base.source = in.Text.Protocol
 	base.promptCacheKey = in.Text.PromptCacheKey
 	if base.forwardBody == nil {
@@ -138,7 +139,7 @@ func (r *Runtime) Open(ctx context.Context, in execution.Request, sink upstream.
 	case protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIChatCompletions:
 		base.prepareForwardBody(base.forwardBody)
 	case protocol.ProtocolGeminiGenerateContent:
-		base.geminiConcurrency, base.acquireImage = output.Concurrency, output.AcquireImage
+		base.geminiConcurrency = output.Concurrency
 		base.action = in.Text.Action
 		base.useDigestFallback = in.Text.UseDigestFallback
 		base.geminiDigestChain, base.geminiPrefixHash = in.Text.DigestChain, in.Text.PrefixHash

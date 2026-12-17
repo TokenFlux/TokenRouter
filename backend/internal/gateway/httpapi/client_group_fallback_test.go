@@ -267,11 +267,11 @@ func TestClientGroupFallbackKeepsDetectedClaudeInOriginalGroup(t *testing.T) {
 	c, _ := prefaceContext("")
 	key := &apikey.APIKey{Group: &routing.Group{ID: 10, ClaudeCodeOnly: true}}
 	c.Request = c.Request.WithContext(requeststate.SetClaudeCodeClient(c.Request.Context(), true))
-	backend := MessagesBindings{ClientGroupFallback: func(context.Context, *apikey.APIKey, protocol.ProtocolID) (*apikey.APIKey, *billing.UserSubscription, error) {
+	backend := TextBindings{ClientGroupFallback: func(context.Context, *apikey.APIKey, protocol.ProtocolID) (*apikey.APIKey, *billing.UserSubscription, error) {
 		t.Fatal("已识别 Claude Code 不应回退")
 		return nil, nil, nil
 	}}
-	resolved, err := resolveClientGroupForRequest(c, backend, key, protocol.ProtocolAnthropicMessages)
+	resolved, err := resolveClientGroupForRequest(c, textHTTPBackend{backend}, key, protocol.ProtocolAnthropicMessages)
 	require.NoError(t, err)
 	require.Same(t, key, resolved)
 }
@@ -325,7 +325,7 @@ func TestClientGroupFallbackRoutesDisallowedSurfaceToMatchingRestrictedTarget(t 
 		},
 	}
 
-	backend := MessagesBindings{
+	backend := TextBindings{
 		ClientGroupFallback: func(_ context.Context, current *apikey.APIKey, source protocol.ProtocolID) (*apikey.APIKey, *billing.UserSubscription, error) {
 			resolved := apikey.CopyAPIKey(current)
 			resolved.GroupID = &targetID
@@ -340,8 +340,68 @@ func TestClientGroupFallbackRoutesDisallowedSurfaceToMatchingRestrictedTarget(t 
 		},
 	}
 
-	resolved, err := resolveClientGroupForRequest(c, backend, key, protocol.ProtocolAnthropicMessages)
+	resolved, err := resolveClientGroupForRequest(c, textHTTPBackend{backend}, key, protocol.ProtocolAnthropicMessages)
 	require.NoError(t, err)
 	require.NotNil(t, resolved)
 	require.Equal(t, targetID, resolved.Group.ID)
+}
+
+// Standard and forced Messages routes pass the same explicit session to
+// isolation and selection. The forced platform must survive admission.
+func TestMessagesPlatformRestrictionPreservesSessionIdentity(t *testing.T) {
+	const metadata = "c72554f2-1234-5678-abcd-123456789abc"
+	for _, explicit := range []string{"", "explicit-1"} {
+		var first execution.Request
+		for _, forced := range []bool{false, true} {
+			c, rec := prefaceContext(`{"model":"client-model","messages":[{"role":"user","content":"hi"}],"metadata":{"user_id":"user_d61f76d0aabbccdd00112233445566778899aabbccddeeff0011223344556677_account__session_c72554f2-1234-5678-abcd-123456789abc"}}`)
+			key := prefaceKey()
+			key.GroupID = new(int64(20))
+			key.Group = &routing.Group{ID: 20, Status: routing.StatusActive, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolAnthropicMessages}}
+			c.Set(string(keyhttp.ContextKeyAPIKey), key)
+			c.Request.URL.Path = "/v1/messages"
+			if explicit != "" {
+				c.Request.Header.Set("session-id", explicit)
+			}
+			ctx := requeststate.WithGroup(c.Request.Context(), key.Group)
+			ctx = requeststate.WithClientProtocol(ctx, protocol.ProtocolAnthropicMessages)
+			if forced {
+				c.Request.URL.Path = "/antigravity/v1/messages"
+				ctx = apikey.WithForcePlatform(ctx, "antigravity")
+				c.Set(string(keyhttp.ContextKeyForcePlatform), "antigravity")
+			}
+			c.Request = c.Request.WithContext(ctx)
+			executor := &clientFallbackExecutor{}
+			funds := &clientFallbackFunding{t: t}
+			bindings := TextBindings{
+				Funding: funds, Resources: &OpenAIHTTPResources{Concurrency: prefaceConcurrency()},
+				Dependencies: OpenAIDependencies{Handler: true, Gateway: true, Keys: true, Funding: true, Concurrency: true},
+				PlanRoute: func(_ context.Context, key *apikey.APIKey, model string) routing.RoutePlan {
+					return routing.Plan(routing.PlanInput{Group: key.Group, RequestedModel: model, ClientProtocol: protocol.ProtocolAnthropicMessages})
+				},
+			}
+			NewBoundTextHandler(TextOptions{}, bindings, &prefaceBackend{}, executor).Messages(c)
+			require.Equal(t, 200, rec.Code, rec.Body.String())
+			require.Equal(t, 1, executor.calls)
+			require.Equal(t, 1, funds.calls)
+			got := executor.request
+			require.Equal(t, protocol.ProtocolAnthropicMessages, got.Text.Protocol)
+			require.NotEmpty(t, got.SessionHash)
+			if explicit == "" {
+				require.Equal(t, metadata, got.Hints.SessionIsolationHash)
+			} else {
+				require.NotEmpty(t, got.Hints.SessionIsolationHash)
+				require.NotEqual(t, metadata, got.Hints.SessionIsolationHash)
+			}
+			if !forced {
+				first = got
+				require.Empty(t, got.Text.Platform)
+				continue
+			}
+			require.Equal(t, "antigravity", got.Text.Platform)
+			require.Equal(t, first.SessionHash, got.SessionHash)
+			require.Equal(t, first.Text.PromptCacheKey, got.Text.PromptCacheKey)
+			require.Equal(t, first.Hints.SessionIsolationHash, got.Hints.SessionIsolationHash)
+			require.Equal(t, first.Hints.SessionIsolationSource, got.Hints.SessionIsolationSource)
+		}
+	}
 }

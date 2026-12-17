@@ -35,7 +35,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
-// native_gemini_attempts_test.go verifies native Gemini admission observation and
+// gemini_test.go verifies native Gemini admission observation and
 // provider-aware pricing before forwarding. The timing scenarios exercise actual
 // scheduler waiting and HTTP collection, while pricing fixtures distinguish local
 // rejection from an executed attempt and verify provider resource cleanup.
@@ -641,7 +641,7 @@ func TestNativeGeminiAttemptBridge_MixedGroupFailoverPreservesImmutableBodyAndUn
 // TestNativeGeminiAttemptBridge_ConvertedGenerateAndCountTokens exercises
 // converted generateContent and countTokens execution through
 // textSession. Generation attempts must dispatch
-// ForwardGeminiConverted with a billable result, while converted countTokens
+// Exchange with a billable result, while converted countTokens
 // must dispatch ForwardConvertedGeminiCountTokens without submitting billing records.
 func TestNativeGeminiAttemptBridge_ConvertedGenerateAndCountTokens(t *testing.T) {
 	groupID := int64(88)
@@ -873,4 +873,35 @@ func TestNativeGeminiAttemptBridge_ConvertedGenerateAndCountTokens(t *testing.T)
 		require.NotContains(t, string(prepared), "skip_thought_signature_validator")
 		require.NotContains(t, string(prepared), "thinkingConfig")
 	})
+}
+
+// Identical token observations remain visible after either kind of interruption,
+// while only a converted Gemini request submits partial usage.
+func TestGeminiInterruptedUsageEligibility(t *testing.T) {
+	for _, native := range []bool{false, true} {
+		fixture := newNativeGeminiPricingFixture(t, provider.PlatformGemini, "streamGenerateContent")
+		b := fixture.bridge
+		b.forwardModel = "gemini-2.5-flash"
+		b.reqModel = b.forwardModel
+		interrupted := errors.New("interrupted")
+		usage := &forward.MessagesResult{Model: b.reqModel, Stream: true}
+		usage.Usage.InputTokens = 7
+		if native {
+			b.bindings.Forward.ForwardGeminiNative = func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, string, string, bool, []byte) (*forward.MessagesResult, error) {
+				return usage, interrupted
+			}
+		} else {
+			b.provider = gatewayprovider.NewExecutionProvider(&provider.Record{ID: 3, Platform: capability.PlatformAnthropic, Type: "apikey"})
+			b.bindings.Forward.Exchange = func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, gatewayhttp.TextExchange) (*forward.OpenAIResult, error) {
+				return gatewayhttp.NativeTextResult(usage, "/v1/messages"), interrupted
+			}
+		}
+		out := b.Forward()
+		require.ErrorIs(t, out.Err, interrupted)
+		require.Equal(t, 7, out.Attempt.Usage.InputTokens)
+		require.True(t, out.Attempt.HasUsage)
+		require.Equal(t, !native, out.HasResult)
+		require.Equal(t, 1, fixture.releases)
+		require.Nil(t, out.Failure)
+	}
 }

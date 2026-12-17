@@ -41,10 +41,10 @@ import (
 // protocol selection, streaming conversion wrappers, pre-first-byte failover,
 // mid-stream disconnects, client error envelopes, usage settlement, and
 // multi-turn provider switching across http_routes.go, gateway_middleware.go,
-// gateway_selection.go, gateway_openai_text_http.go,
-// gateway_openai_text_execution.go, gateway_openai_attempts.go,
-// gateway_response_output.go, gateway_messages_http.go,
-// gateway_messages_execution.go, gateway_message_attempts.go,
+// gateway_selection.go, gateway_text_http.go,
+// gateway_openai_text_execution.go, gateway_text_attempts.go,
+// gateway_response_output.go,
+// gateway_messages_execution.go, gateway_attempt_services.go,
 // gateway_google.go, qoder_runtime.go, gateway_count_tokens.go,
 // gateway_openai_tokens.go, gateway_openai_ws_http.go, gateway_ws_connections.go,
 // and gateway_models.go. Sending real HTTP and WebSocket requests through

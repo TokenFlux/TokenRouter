@@ -7,10 +7,12 @@ import (
 	"strconv"
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
-	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
+	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/upstream/antigravity"
@@ -27,8 +29,7 @@ import (
 // body together for the next attempt. Sticky prefetch from the old group is
 // cleared before looking up the destination binding, while the surrounding
 // request context keeps any forced-platform restriction. Existing session
-// attempts are reset after the new state is bound, and Messages updates its
-// additional model/mapping fields when the shared switch requests retry.
+// attempts are reset only after the new state is bound.
 
 // GroupFallbackPorts authorizes a fallback group and plans its effective
 // request route.
@@ -56,7 +57,10 @@ type GroupFallbackPorts struct {
 // provider attempt.
 func (b *textSession) TryGroupFallback(cause error) (handled, retry bool) {
 	var tooLong *antigravity.PromptTooLongError
-	if !errors.As(cause, &tooLong) || b.groupFallbackUsed || b.apiKey == nil || b.apiKey.Group == nil || !b.CanAttempt() || b.c.Writer.Written() || (b.streamStarted != nil && *b.streamStarted) {
+	if !errors.As(cause, &tooLong) || b.groupFallbackUsed || b.apiKey == nil || b.apiKey.Group == nil || b.previousResponseID != "" {
+		return false, false
+	}
+	if !b.CanAttempt() || gatewayhttp.IsResponseCommitted(b.c) || gatewayhttp.TerminalSSEDelivered(b.c) || b.c.Writer.Written() || (b.streamStarted != nil && *b.streamStarted) {
 		return false, false
 	}
 	target := b.apiKey.Group.FallbackGroupIDOnInvalidRequest
@@ -83,7 +87,7 @@ func (b *textSession) TryGroupFallback(cause error) (handled, retry bool) {
 		b.writeError(status, kind, "", message)
 		return true, false
 	}
-	if key == nil || key.Group == nil || key.GroupID == nil || *key.GroupID != *target || key.Group.ID != *target || !key.Group.IsActive() || !key.Group.AllowsClientProtocol(source) {
+	if key == nil || key.ID != b.apiKey.ID || key.Group == nil || key.GroupID == nil || *key.GroupID != *target || key.Group.ID != *target || !key.Group.IsActive() || !key.Group.AllowsClientProtocol(source) {
 		b.writeError(http.StatusForbidden, "permission_error", "", "fallback group does not allow this protocol")
 		return true, false
 	}
@@ -95,6 +99,9 @@ func (b *textSession) TryGroupFallback(cause error) (handled, retry bool) {
 		return true, false
 	}
 	ctx := requeststate.WithGroup(b.Context(), key.Group)
+	if single := b.bindings.Selection.SingleProviderGroup; single != nil {
+		ctx = requeststate.WithSingleProviderRetry(ctx, single(ctx, key.GroupID))
+	}
 	ctx = apikey.WithRuntimeAPIKey(ctx, key)
 	// Clear old-group sticky prefetch before consulting the destination,
 	// keeping the previous group's provider affinity from being reused by
@@ -114,17 +121,41 @@ func (b *textSession) TryGroupFallback(cause error) (handled, retry bool) {
 		b.writeError(http.StatusForbidden, "permission_error", "", err.Error())
 		return true, false
 	}
+	selectionCtx := ctx
+	if source == protocol.ProtocolOpenAIResponses {
+		// The destination can remap a text model to an image model. Recheck
+		// permission and try the image slot without queuing behind a held user slot.
+		mapped, model, image := gatewayhttp.GroupMappedImageIntent(media.OpenAIResponsesEndpoint, b.reqModel, admitted, plan.Mapping(), b.requestPlatform, b.bindings.Forward.ReplaceModelInBody)
+		explicit := gatewaycapture.ImageIntent().IsExplicitImageGenerationIntent(media.OpenAIResponsesEndpoint, model, mapped)
+		if explicit && !routing.GroupAllowsResponsesImages(key.Group) {
+			gatewayhttp.MarkOpsClientBusinessLimited(b.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalFeatureGate)
+			b.writeError(http.StatusForbidden, "permission_error", "", media.ImageGenerationPermissionMessage)
+			return true, false
+		}
+		selectionCtx = media.WithResponsesImageSelection(ctx, mapped, media.ResponsesImageSelectionFromContext(b.selectionCtx).Codex)
+		if explicit {
+			if b.acquireImage != nil && !b.acquireImage() {
+				return true, false
+			}
+			selectionCtx = requeststate.WithOpenAIImageGenerationIntent(selectionCtx)
+		}
+		b.requiredCapability = textflow.RequiredResponsesCapability(explicit, b.nativeCompactionV2, b.legacyCompact, b.requestPlatform)
+		gatewayhttp.SetOpenAIImageIntentHint(b.c, image)
+		admitted = mapped
+	}
 	b.c.Request = b.c.Request.WithContext(ctx)
-	b.c.Set("gateway_effective_key", key)
-	b.c.Set(gatewayhttp.ContextKeySubscription, subscription)
-	b.c.Set(string(keyhttp.ContextKeyAPIKey), key)
-	b.apiKey, b.subscription, b.selectionCtx = key, subscription, ctx
+	gatewayhttp.PublishTextFunding(b.c, key, subscription)
+	b.apiKey, b.subscription, b.selectionCtx = key, subscription, selectionCtx
 	b.groupMapping = plan.Mapping()
 	b.forwardModel = b.groupMapping.MappedModel
 	if b.forwardModel == "" {
 		b.forwardModel = b.reqModel
 	}
-	b.prepareForwardBody(admitted)
+	if source == protocol.ProtocolOpenAIResponses {
+		b.forwardBody = admitted
+	} else {
+		b.prepareForwardBody(admitted)
+	}
 	if b.source == protocol.ProtocolGeminiGenerateContent {
 		b.signatureState = requeststate.GeminiSignatureState{BoundProviderID: requeststate.ExecutionHintsFromContext(ctx).PrefetchedStickyProviderID.Value}
 		b.useDigestFallback = false

@@ -29,10 +29,10 @@ import (
 // writer before emission. Local HTTP errors use the ordinary writer directly
 // and cannot establish upstream delivery.
 
-// MessagesOutput supplies synchronous HTTP output and request observations.
+// TextOutput supplies synchronous HTTP output and request observations.
 // Executors read identity, routing, body, and funding state through execution.Request.
-type MessagesOutput struct {
-	AcquireImage func() bool        // optional late admission for model-inferred Gemini images
+type TextOutput struct {
+	AcquireImage func() bool        // nonblocking late image admission for this request
 	Concurrency  *ConcurrencyHelper // shared HTTP capacity helper
 	ResponseSink                    // embedded synchronous output sink
 	HTTP         *gin.Context       // current Gin request context

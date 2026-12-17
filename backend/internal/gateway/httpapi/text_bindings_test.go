@@ -146,9 +146,9 @@ func TestOpenAITextHTTPWaitAndSnapshot(t *testing.T) {
 		p.key.Group = &routing.Group{MaxReasoningEffort: "low"}
 		h.Responses(c)
 		require.NotNil(t, p.call)
-		require.Equal(t, []byte(original), p.call.SessionHashBody)
+		require.Equal(t, []byte(original), p.call.Text.SessionHashBody)
 		require.Equal(t, []byte(original), p.call.Body)
-		require.Contains(t, string(p.call.ForwardBody), `"effort":"low"`)
-		require.NotNil(t, p.call.SelectionContext)
+		require.Contains(t, string(p.call.AttemptBody), `"effort":"low"`)
+		require.NotNil(t, p.call.Text.SelectionContext)
 	})
 }

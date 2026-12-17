@@ -85,6 +85,13 @@ func resolveClientGroupForRequest(c *gin.Context, backend any, key *apikey.APIKe
 	ctx = apikey.WithRuntimeAPIKey(ctx, resolved)
 	ctx = requeststate.WithPrefetchedStickySession(ctx, 0, 0)
 	c.Request = c.Request.WithContext(ctx)
+	PublishTextFunding(c, resolved, subscription)
+	return resolved, nil
+}
+
+// PublishTextFunding installs the authorized group and funding snapshot
+// atomically with respect to the next synchronous selection.
+func PublishTextFunding(c *gin.Context, resolved *apikey.APIKey, subscription *billing.UserSubscription) {
 	c.Set("gateway_effective_key", resolved)
 	c.Set(string(keyhttp.ContextKeyAPIKey), resolved)
 	c.Set("subscription", subscription)
@@ -93,7 +100,6 @@ func resolveClientGroupForRequest(c *gin.Context, backend any, key *apikey.APIKe
 		funds.Source = admission.FundingSourceSubscription
 	}
 	c.Set("api_key_billing", funds)
-	return resolved, nil
 }
 
 // groupAllowsRequestClaudeCodeClient reports whether group admits the request's
@@ -122,16 +128,6 @@ func writeClientGroupFallbackError(c *gin.Context, err error, write func(*gin.Co
 		c.Header("Retry-After", strconv.Itoa(retryAfter))
 	}
 	write(c, status, code, message)
-}
-
-// ResolveClientGroup invokes the group resolver bound to Messages request preparation.
-// Missing bindings return the Claude Code-only policy error. A configured
-// resolver supplies the target key and subscription that preparation subsequently validates and publishes.
-func (b MessagesBindings) ResolveClientGroup(ctx context.Context, key *apikey.APIKey, source protocol.ProtocolID) (*apikey.APIKey, *billing.UserSubscription, error) {
-	if b.ClientGroupFallback == nil {
-		return nil, nil, routing.ErrClaudeCodeOnly
-	}
-	return b.ClientGroupFallback(ctx, key, source)
 }
 
 // ResolveClientGroup invokes the resolver used by the unified OpenAI text entry.

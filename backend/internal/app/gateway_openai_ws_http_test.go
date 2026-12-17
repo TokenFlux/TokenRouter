@@ -2160,8 +2160,8 @@ func testOpenAIWSRevokedAccessRejectsFollowup(t *testing.T, revoke func(*openAIW
 // leaves the request body unread.
 func TestOpenAIWSAssemblyUpgradeAndStopBoundaries(t *testing.T) {
 	activity := &gatewayRequestActivity{Operations: lifecycle.NewOperations("ws-entry-contract")}
-	common := provideOpenAIAttemptBindings(nil, nil, nil, nil, nil, nil, GatewayCompletionRecorders{}, nil, nil, nil, nil, nil, nil, nil, nil, nil)
-	h := provideResponsesWSHTTP(nil, nil, nil, nil, provideTransportBindings(common), nil, nil, nil, activity, nil, nil, nil, nil, nil)
+	common := provideTransportBindings(nil, nil, nil, nil, nil, nil, GatewayCompletionRecorders{}, nil, nil, nil, nil)
+	h := provideResponsesWSHTTP(nil, nil, nil, nil, common, nil, nil, nil, activity, nil, nil, nil, nil, nil)
 	for _, step := range []struct {
 		name    string // Admission boundary case name.
 		upgrade bool   // Supply valid upgrade headers.

@@ -27,7 +27,7 @@ import (
 
 // client_lab_agent_workflows_scenario_test.go exercises multi-turn real CLI
 // agent workflows against the in-process gateway routes in http_routes.go,
-// gateway_openai_text_http.go, gateway_messages_http.go, and gateway_google.go.
+// gateway_text_http.go, and gateway_google.go.
 // Basic two-turn text and shell fixtures miss sequential state accumulation,
 // tool failure recovery, interleaved stream deltas, MCP long-name lowering,
 // deferred tool_reference blocks, multimodal media parts, structured output

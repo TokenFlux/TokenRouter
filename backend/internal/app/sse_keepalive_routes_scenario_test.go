@@ -22,7 +22,7 @@ import (
 )
 
 // sse_keepalive_routes_scenario_test.go exercises gateway_middleware.go,
-// gateway_messages_http.go, gateway_openai_text_http.go, and httpapi/routes.go
+// gateway_text_http.go, and httpapi/routes.go
 // with production handlers and transport observation assembled through
 // newHeartbeatRouteRouter. Authentication and storage use in-memory lab
 // fixtures while the delayed upstream and client use real HTTP connections.

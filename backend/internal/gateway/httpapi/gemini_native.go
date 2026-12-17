@@ -185,8 +185,6 @@ func (h *TextHandler) prepareGemini(c *gin.Context, in *textIngress) {
 		modelName = groupMapping.MappedModel
 	}
 
-	subscription, _ := SubscriptionFromContext(c)
-
 	// Native Google SDKs reject comment lines as JSON. Empty SSE events keep
 	// admission waits active without inventing model output or closing retry eligibility.
 	geminiConcurrency := NewConcurrencyHelper(h.Gemini.Concurrency.Service(), SSEPingFormatGemini, 0)
@@ -305,21 +303,8 @@ func (h *TextHandler) prepareGemini(c *gin.Context, in *textIngress) {
 	}
 
 	request := execution.Request{
-		Hints:       requeststate.ExecutionHintsFromContext(c.Request.Context()),
-		Routing:     requeststate.RoutingStateFromContext(c.Request.Context()),
-		Route:       groupMappingRoutePlan,
-		UserID:      authSubject.UserID,
-		Concurrency: authSubject.Concurrency,
-		Stream:      stream,
-		Body:        original, AttemptBody: body,
-		Model: reqModel,
-		Funding: execution.FundingState{
-			Key:          apiKey,
-			Subscription: subscription,
-		},
-		SessionHash: sessionKey,
-		Text: execution.TextState{
-			Protocol: protocol.ProtocolGeminiGenerateContent, Platform: EffectiveAPIKeyPlatform(c, apiKey),
+		Route: groupMappingRoutePlan, Body: original, AttemptBody: body, Model: reqModel,
+		Stream: stream, SessionHash: sessionKey, Text: execution.TextState{
 			ForwardModel:       modelName,
 			Action:             action,
 			UseDigestFallback:  useDigestFallback,
@@ -328,22 +313,13 @@ func (h *TextHandler) prepareGemini(c *gin.Context, in *textIngress) {
 			SessionUUID:        geminiSessionUUID,
 			MatchedDigestChain: matchedDigestChain,
 			SignatureState:     requeststate.GeminiSignatureState{BoundProviderID: sessionBoundProviderID},
-			Mapping:            groupMapping,
 		},
 	}
-	output := &MessagesOutput{
-		ResponseSink:  NewResponseSink(c),
-		HTTP:          c,
-		Log:           reqLog,
-		StreamStarted: &in.started,
-		Concurrency:   geminiConcurrency,
-	}
+	output := &TextOutput{Concurrency: geminiConcurrency}
 	if imageIntent.Infer && h.Gemini.Images != nil && h.Gemini.Images.ImageOptions != nil && h.Gemini.Images.ImageOptions.Enabled {
 		output.AcquireImage = acquireImage
 	}
-	// The bound executor is responsible for terminal client output. This admission
-	// adapter discards its result and error after supplying synchronous HTTP output.
-	_, _ = h.executor.Execute(c.Request.Context(), request, output)
+	h.executeText(c, in, apiKey, reqLog, request, output)
 }
 
 // ParseGeminiModelAction separates the model from its action after trimming

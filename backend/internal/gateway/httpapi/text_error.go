@@ -11,7 +11,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 )
 
-// openai_text_error.go writes text-admission failures using the active
+// text_error.go writes text-admission failures using the active
 // protocol and output state.
 // Text admission can fail before JSON output or after a wait/Compact stream
 // has already committed a format. These handler bindings use the configured

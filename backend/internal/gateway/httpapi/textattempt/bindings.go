@@ -30,7 +30,6 @@ type ForwardPorts struct {
 	SaveGeminiSession        func(context.Context, int64, string, string, string, int64, string) error
 	GeminiAttributes         *routing.ModelAttributeService
 
-	Images *gatewayhttp.ImageConversion // cross-protocol image execution
 	// EnforceOpenAIClientPolicyForRequest checks the selected client's
 	// eligibility before forwarding. A failure can write HTTP output and
 	// ends this attempted exchange.
@@ -41,7 +40,7 @@ type ForwardPorts struct {
 	// construction.
 	MatchOpenAITLSFingerprintRouterForRequest func(c *gin.Context, provider *gatewaycapture.ExecutionProvider) egress.TLSFingerprintRouterMatchResult
 	// ReplaceModelInBody prepares model-rewritten request bytes. The
-	// request- local mapped-body cache retains returned storage and its
+	// request-local mapped-body cache retains returned storage and its
 	// consumers treat those bytes as immutable.
 	ReplaceModelInBody func(body []byte, newModel string) []byte
 }
@@ -52,10 +51,6 @@ type SelectionPorts struct {
 	SingleProviderGroup func(context.Context, *int64) bool
 	TempUnschedule      func(context.Context, int64, *forwardcore.UpstreamFailoverError)
 
-	// image capability selector callback
-	SelectImages func(context.Context, *int64, string, string, map[int64]struct{}) (*gatewaycapture.SelectionResult, scheduler.PlatformDecision, error)
-	// provider switch metric callback
-	RecordSwitch func()
 	// selection-specific schedule feedback callback
 	ReportSelection func(*gatewaycapture.SelectionResult, int64, string, bool, *int)
 
@@ -67,12 +62,8 @@ type SelectionPorts struct {
 	// using the captured selection. Switched invokes it after abandoning
 	// the prior provider's session registration.
 	RecordOpenAIProviderSwitchForSelection func(selection *gatewaycapture.SelectionResult)
-	// ReportOpenAIProviderScheduleResult reports model-specific success or
-	// failure with optional TTFT latency. Callers supply the final
-	// scheduling-model identity for the current attempt.
-	ReportOpenAIProviderScheduleResult       func(providerOrID *gatewaycapture.ExecutionProvider, model string, success bool, ttftMs *int, observedErr ...error) bool
-	SelectText                               func(context.Context, selection.TextRequest) (*gatewaycapture.SelectionResult, scheduler.PlatformDecision, error)
-	SelectProviderWithSchedulerForCapability attemptsupport.SelectProvider
+	SelectText                             func(context.Context, selection.TextRequest) (*gatewaycapture.SelectionResult, scheduler.PlatformDecision, error)
+
 	// UpdateCodexUsageSnapshotFromHeaders observes successful
 	// OAuth response headers. It updates provider quota snapshots
 	// independently of generation completion settlement.

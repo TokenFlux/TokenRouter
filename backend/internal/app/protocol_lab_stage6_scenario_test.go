@@ -39,9 +39,9 @@ import (
 // protocol_lab_stage6_scenario_test.go exercises Qoder COSY upstream request
 // conversion, session planning, capability gating, response reading, failover,
 // and multi-turn carrier continuity across http_routes.go,
-// gateway_middleware.go, gateway_selection.go, gateway_openai_text_http.go,
-// gateway_openai_text_execution.go, gateway_openai_attempts.go,
-// gateway_response_output.go, gateway_completion.go, gateway_messages_http.go,
+// gateway_middleware.go, gateway_selection.go, gateway_text_http.go,
+// gateway_openai_text_execution.go, gateway_text_attempts.go,
+// gateway_response_output.go, gateway_completion.go, gateway_text_http.go,
 // gateway_messages_execution.go, gateway_openai_ws_http.go,
 // gateway_ws_connections.go, qoder_runtime.go, and provider_qoder.go. Three
 // public text entry points (Anthropic Messages, OpenAI Responses, and OpenAI

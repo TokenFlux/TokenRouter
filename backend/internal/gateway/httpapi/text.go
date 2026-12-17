@@ -15,25 +15,14 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/moderation"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
-	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
 
-// openai_text.go defines admitted text request state and transfers it to
+// text.go defines admitted text request state and transfers it to
 // synchronous execution.
 // Text HTTP admission uses several request identities for different consumers:
 // provider affinity can include derived content, explicit isolation requires a
 // client session, and upstream prompt caching needs its own raw seed.
-// TextCall carries those prepared values separately when the entry
-// invokes execution.
-//
-// The handler retains admitted key, subscription and body references through
-// one synchronous Execute call, with a mutable started flag shared by wait and
-// output handling. Its backend supplies validation, policy, ownership and
-// resource steps; the entry determines their order for Responses, Chat and
-// Messages. Execution receives that prepared state and synchronous output,
-// while the adapter discards returned execution observations and errors after
-// the call.
 
 // OpenAISessionInput values select affinity, explicit isolation and upstream prompt-cache
 // consumers so one request can derive each identity under its own rules.
@@ -65,62 +54,12 @@ type TextOptions struct {
 // an HTTP consumer.
 type OpenAISessionInput uint8
 
-// TextCall carries admitted HTTP state into synchronous text execution.
-// Body, key and subscription values are borrowed until Execute returns; the
-// completion path takes any required durable snapshots within execution.
-type TextCall struct {
-	Route    routing.RoutePlan   // resolved group route plan
-	Protocol protocol.ProtocolID // inbound client protocol identity
-	Key      *apikey.APIKey      // effective admitted API key
-	Subject  authctx.AuthSubject // authenticated acting-user identity
-	// resolved funding subscription snapshot
-	Subscription *billing.UserSubscription
-	// Body, ForwardBody and SessionHashBody retain distinct preparation phases.
-	// Execution borrows these bytes until return; unchanged transformations can
-	// share their backing storage, so callers keep every retained view stable.
-	// Body: admitted canonical execution bytes.
-	// ForwardBody: admitted effort and, for Responses, group-mapped identity.
-	// SessionHashBody: Responses bytes before effort/bootstrap rewriting.
-	Body, ForwardBody, SessionHashBody []byte
-	// Model, ForwardModel, SessionHash, PreviousResponseID and Platform retain
-	// separate client, attempt, affinity and continuation identities. The executor
-	// receives them together, so provider rewriting can retain the original model
-	// and authenticated continuation context for result attribution.
-	// Model: original client request model.
-	// ForwardModel: group-mapped first-attempt model.
-	// SessionHash: provider-affinity selection session hash.
-	// PreviousResponseID: admitted client continuation identifier.
-	// Platform: compatible request platform identity.
-	Model, ForwardModel, SessionHash, PreviousResponseID, Platform string
-	// Stream, NativeCompactionV2, LegacyCompact and RequireCompact describe client
-	// output and admitted compaction separately. Native and legacy modes select
-	// different capability rules before the executor chooses an upstream attempt.
-	// Stream: client streaming response preference.
-	// NativeCompactionV2: admitted remote-compaction trigger mode.
-	// LegacyCompact: admitted legacy Compact endpoint.
-	// RequireCompact: provider Compact capability requirement.
-	Stream, NativeCompactionV2, LegacyCompact, RequireCompact bool
-	// StreamStarted shares the request-local output flag with slot waiting and
-	// MessagesOutput. Keep this pointer valid until the synchronous executor returns.
-	StreamStarted *bool
-	// SelectionContext carries admitted image and lease hints for Responses
-	// selection. Other entries can leave it nil for their execution defaults.
-	SelectionContext context.Context
-	// resolved group model mapping
-	Mapping      routing.GroupMappingResult
-	RoutingStart time.Time // routing-phase start timestamp
-	// selected Responses capability requirement
-	RequiredCapability provider.OpenAIEndpointCapability
-	PromptCacheKey     string
-	// request-scoped structured diagnostic logger
-	Log *zap.Logger
-}
-
 // TextBackend supplies synchronous text admission, resource and
 // observation steps. Entries retain the live Gin request while these methods
 // prepare execution state; implementations supply their protocol rejection
 // behavior when returning a handled failure.
 type TextBackend interface {
+	PrepareMessages(*gin.Context, []byte) error
 	// Access returns the selected key and its lookup flag. The default binding
 	// retains the source pointer assertion, so typed nil can accompany true;
 	// HTTP entries rely on authentication publishing a nonnil admitted key.
@@ -208,7 +147,7 @@ type TextBackend interface {
 	// result. A false result has produced protocol rejection; callers invoke any
 	// nonnil release after execution, and bypassed admission may return true with
 	// nil cleanup.
-	ImageSlot(*gin.Context, bool) (func(), bool)
+	ImageSlot(*gin.Context, bool, bool) (func(), bool)
 	// SeedImageIntent seeds request-local broad and group-mapped image hints
 	// before attempt preparation.
 	SeedImageIntent(*gin.Context, bool, bool)
@@ -295,50 +234,23 @@ type TextHandler struct {
 // NewTextHandler captures options and supplied admission, prompt and
 // execution bindings. Construction performs no validation or resource
 // acquisition; callers install usable dependencies and any RequestLifetime
-// binding before serving the three text entries.
+// binding before serving text requests.
 func NewTextHandler(options TextOptions, backend TextBackend, prompt MessagesPrompt, executor execution.Executor) *TextHandler {
 	return &TextHandler{executor: executor, options: options, backend: backend, prompt: prompt}
 }
 
-// executeText translates admitted call data and current context hints into one
-// execution request. It borrows key, subscription and byte slices while
-// Execute runs with synchronous MessagesOutput; both returned execution result
-// and error are discarded by this HTTP adapter.
-func (h *TextHandler) executeText(c *gin.Context, call TextCall) {
-	request := execution.Request{
-		Hints:       requeststate.ExecutionHintsFromContext(c.Request.Context()),
-		Routing:     requeststate.RoutingStateFromContext(c.Request.Context()),
-		Route:       call.Route,
-		UserID:      call.Subject.UserID,
-		Concurrency: call.Subject.Concurrency,
-		Stream:      call.Stream,
-		Body:        call.Body,
-		Model:       call.Model,
-		Funding: execution.FundingState{
-			Key:          call.Key,
-			Subscription: call.Subscription,
-		},
-		SessionHash: call.SessionHash,
-		AttemptBody: call.ForwardBody,
-
-		Text: execution.TextState{
-			Protocol:           call.Protocol,
-			Platform:           call.Platform,
-			SelectionContext:   call.SelectionContext,
-			Mapping:            call.Mapping,
-			SessionHashBody:    call.SessionHashBody,
-			ForwardModel:       call.ForwardModel,
-			PreviousResponseID: call.PreviousResponseID,
-			PromptCacheKey:     call.PromptCacheKey,
-			NativeCompactionV2: call.NativeCompactionV2,
-			LegacyCompact:      call.LegacyCompact,
-			RequireCompact:     call.RequireCompact,
-			RequiredCapability: call.RequiredCapability,
-			RoutingStart:       call.RoutingStart,
-		},
-	}
-	output := &MessagesOutput{ResponseSink: NewResponseSink(c), HTTP: c, Log: call.Log, StreamStarted: call.StreamStarted}
-	// Execution owns client output through this sink. The adapter discards its
-	// result and error, so the executor supplies any terminal rejection before returning.
+// executeText freezes access and routing hints after the final session checks.
+// Output and request leases remain borrowed until synchronous execution ends.
+func (h *TextHandler) executeText(c *gin.Context, in *textIngress, key *apikey.APIKey, log *zap.Logger, request execution.Request, output *TextOutput) {
+	request.UserID, request.Concurrency = in.subject.UserID, in.subject.Concurrency
+	request.Hints = requeststate.ExecutionHintsFromContext(c.Request.Context())
+	request.Routing = requeststate.RoutingStateFromContext(c.Request.Context())
+	request.Funding.Key = key
+	request.Funding.Subscription, _ = SubscriptionFromContext(c)
+	request.Text.Protocol = in.source
+	request.Text.Platform = EffectiveAPIKeyPlatform(c, key)
+	request.Text.Mapping = request.Route.Mapping()
+	output.ResponseSink = NewResponseSink(c)
+	output.HTTP, output.Log, output.StreamStarted = c, log, &in.started
 	_, _ = h.executor.Execute(c.Request.Context(), request, output)
 }

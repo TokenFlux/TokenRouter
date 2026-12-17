@@ -19,11 +19,11 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
-	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/identity"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
@@ -179,16 +179,15 @@ func TestGeminiNativeHTTP_PersistsReasoningEffort(t *testing.T) {
 				Reads:  selection.Reads{Providers: providers},
 				Shared: selection.Shared{Concurrency: concurrency},
 			}, selection.DefaultOptions())
-			shared := provideMessageHTTPBindings(planner, nil, nil, funding, nil, nil, nil, nil, concurrency, cfg, choices, keys, nil)
+			textResources := provideOpenAIHTTPResources(concurrency, cfg)
 			digest := session.NewDigestSessionStore()
 			gemini := provideGeminiExecutor(provideGeminiForward(providers, nil, nil, nil, transport, nil, cfg, activity, nil, provideGeminiToolCalls()))
 			unified := &gatewayhttp.UnifiedTextExecutor{Gemini: gemini, Pricing: &admission.ModelPricing{Resolver: prices}}
 			compat := selection.NewCompatible(selection.CompatibleDependencies{Generic: choices, Reads: selection.Reads{Providers: providers}, Shared: selection.Shared{Concurrency: concurrency}}, selection.DefaultOptions())
-			b := provideOpenAIAttemptBindings(nil, keys, &gatewayhttp.OpenAIHTTPResources{Concurrency: shared.concurrency}, nil, nil, nil, recorders, nil, nil, compat, unified, choices, funding, nil, planner, nil)
-			runtime := provideOpenAITextAttemptRuntime(b, digest, nil, unified, nil)
-			handler := gatewayhttp.NewBoundTextHandler(gatewayhttp.TextOptions{}, gatewayhttp.TextBindings{PlanRoute: shared.bindings.PlanRoute, Funding: funding, ClientGroupFallback: shared.bindings.ClientGroupFallback, IsolateSession: shared.bindings.IsolateSession}, shared.prompt, textflow.NewExecutor(runtime, textflow.Options{MaxGeminiSwitches: 3}))
-			handler.Gemini = provideGeminiServices(shared, digest, choices, nil)
-			handler.BindRequestActivity(activity.Enter)
+			services := provideTransportBindings(nil, keys, textResources, nil, nil, nil, recorders, nil, nil, compat, unified)
+			b := provideTextAttemptBindings(services, recorders, compat, choices, unified, nil, keys, funding, nil, planner, nil)
+			runtime := provideTextAttemptRuntime(b, digest, nil, unified, nil)
+			handler := provideTextHTTP(nil, funding, keys, textResources, nil, nil, nil, (*promptpolicy.Service)(nil), cfg, runtime, activity, planner, nil, nil, nil, provideGeminiServices(digest, choices, textResources))
 
 			router := gin.New()
 			router.POST("/v1beta/models/*modelAction",

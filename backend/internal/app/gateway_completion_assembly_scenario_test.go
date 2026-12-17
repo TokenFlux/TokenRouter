@@ -53,11 +53,12 @@ func TestCompletionRuntimeOwnsIsolatedRatesAndSharedRecorders(t *testing.T) {
 	require.Zero(t, repo.calls)
 	prices := &billing.PriceResolver{}
 	unified := &gatewayhttp.UnifiedTextExecutor{Pricing: &admission.ModelPricing{Resolver: prices}}
-	forward := provideOpenAIAttemptBindings(nil, nil, nil, nil, nil, nil, recorders, nil, nil, nil, unified, nil, nil, nil, nil, nil)
+	openai := provideTransportBindings(nil, nil, nil, nil, nil, nil, recorders, nil, nil, nil, unified)
+	forward := provideTextAttemptBindings(openai, recorders, nil, nil, unified, nil, nil, nil, nil, nil, nil)
 	require.Same(t, prices, unified.Pricing.Resolver)
 	require.NotNil(t, forward.Forward.Exchange)
 	require.Same(t, recorders.OpenAI, forward.Recorder)
-	openai := provideOpenAIAttemptBindings(nil, nil, nil, nil, nil, nil, recorders, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+
 	cache := provideAnthropicPromptCache()
 	text := openAITextExecution(cfg, nil, nil, nil, nil, nil, nil, nil, nil, nil, cache, func() time.Duration { return time.Hour }, nil)
 

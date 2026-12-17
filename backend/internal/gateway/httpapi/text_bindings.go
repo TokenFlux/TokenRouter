@@ -27,7 +27,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/usage"
 )
 
-// openai_text_bindings.go binds text HTTP admission to routing, moderation,
+// text_bindings.go binds text HTTP admission to routing, moderation,
 // funding and session services.
 // Text entries prepare HTTP state through app-bound resources and policy
 // callbacks before the provider loop runs. API-key copies carry the currently
@@ -170,7 +170,7 @@ func (p textHTTPBackend) ObserveEndpoint(c *gin.Context, stream bool) {
 // Snapshot records canonical bytes for cyber-warning attribution under the
 // selected client protocol.
 func (p textHTTPBackend) Snapshot(c *gin.Context, proto protocol.ProtocolID, body []byte) {
-	SetOpenAICyberWarningRequestSnapshot(c, openAITextModerationProtocol(proto), body)
+	SetOpenAICyberWarningRequestSnapshot(c, textModerationProtocol(proto), body)
 }
 
 // PolicyDenied marks local policy limitation in the current request's Ops
@@ -218,7 +218,7 @@ func (p textHTTPBackend) SetOwner(c *gin.Context, user, key int64) {
 // blocked observations produce protocol-specific rejection before provider
 // execution; the shared moderation adapter handles read errors.
 func (p textHTTPBackend) Moderate(c *gin.Context, log *zap.Logger, key *apikey.APIKey, subject authctx.AuthSubject, proto protocol.ProtocolID, model string, body []byte) *moderation.Decision {
-	return RunContentModeration(GatewayModerationEndpoints{}, c, log, p.bindings.Moderation, apikey.CopyAPIKey(key), subject, openAITextModerationProtocol(proto), model, body)
+	return RunContentModeration(GatewayModerationEndpoints{}, c, log, p.bindings.Moderation, apikey.CopyAPIKey(key), subject, textModerationProtocol(proto), model, body)
 }
 
 // Plan calls the configured route planner with a copied admitted key and
@@ -271,8 +271,15 @@ func (p textHTTPBackend) ImagePermissionMessage() string {
 // returns release/admission. Missing optional limiter settings can bypass
 // admission with nil cleanup; callers invoke any returned release when
 // execution finishes.
-func (p textHTTPBackend) ImageSlot(c *gin.Context, started bool) (func(), bool) {
-	return p.bindings.Resources.AcquireImage(c, started)
+func (p textHTTPBackend) ImageSlot(c *gin.Context, started, canWait bool) (func(), bool) {
+	if canWait {
+		return p.bindings.Resources.AcquireImage(c, started)
+	}
+	release, ok := p.bindings.Resources.acquireImageSlot(c.Request.Context(), false)
+	if !ok {
+		DefaultOpenAIErrorOutput().StreamError(c, http.StatusTooManyRequests, "rate_limit_error", imageConcurrencyLimitMessage, started)
+	}
+	return release, ok
 }
 
 // SeedImageIntent seeds canonical or mapped broad image intent for later
@@ -417,9 +424,9 @@ func (p textHTTPBackend) EnsureFallback(c *gin.Context, started bool) bool {
 	return DefaultOpenAIErrorOutput().EnsureFallback(c, started)
 }
 
-// openAITextModerationProtocol maps client protocol IDs to the shared
+// textModerationProtocol maps client protocol IDs to the shared
 // moderation identifiers.
-func openAITextModerationProtocol(proto protocol.ProtocolID) string {
+func textModerationProtocol(proto protocol.ProtocolID) string {
 	switch proto {
 	case protocol.ProtocolGeminiGenerateContent:
 		return moderation.ContentModerationProtocolGemini
