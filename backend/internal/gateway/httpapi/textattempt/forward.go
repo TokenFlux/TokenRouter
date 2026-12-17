@@ -3,6 +3,7 @@ package textattempt
 import (
 	"context"
 	"errors"
+	"net/http"
 	"time"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
@@ -42,6 +43,14 @@ func (b *textSession) Forward() textflow.Outcome {
 		}
 		return b.forwardConversation(ctx)
 	}()
+	if _, local := errors.AsType[*gatewayhttp.TextPreparationError](out.Err); local {
+		// Preserve a rejection already written by pricing or a capability gate.
+		// The HTTP adapter alone presents unhandled preparation errors.
+		if !gatewayhttp.IsResponseCommitted(b.c) && !gatewayhttp.TerminalSSEDelivered(b.c) && !gatewayhttp.HasOpsClientBusinessLimited(b.c) && (!b.c.Writer.Written() || gatewayhttp.CommittedSSE(b.c)) {
+			b.writeError(http.StatusInternalServerError, "api_error", "", "Failed to check model pricing")
+		}
+		out.Stop = true
+	}
 	if out.Stop {
 		return out
 	}
@@ -60,9 +69,13 @@ func (b *textSession) Forward() textflow.Outcome {
 	return out
 }
 
+// forwardConversation applies client constraints before dispatch. Only
+// Responses can carry passthrough-dependent encrypted reasoning.
 func (b *textSession) forwardConversation(ctx context.Context) textflow.Outcome {
 	f := b.bindings.Forward
-	if b.source == protocol.ProtocolAnthropicMessages || b.source == protocol.ProtocolOpenAIChatCompletions {
+	in := gatewayhttp.TextExchange{Source: b.source, Body: b.forwardBody, CacheKey: b.promptCacheKey, ClientModel: b.reqModel, Stream: b.reqStream}
+	switch b.source {
+	case protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIChatCompletions:
 		var tls egress.TLSFingerprintRouterMatchResult
 		if f.MatchOpenAITLSFingerprintRouterForRequest != nil {
 			tls = f.MatchOpenAITLSFingerprintRouterForRequest(b.c, b.provider)
@@ -72,23 +85,27 @@ func (b *textSession) forwardConversation(ctx context.Context) textflow.Outcome 
 				return textflow.Outcome{Stop: true, Err: err}
 			}
 		}
+		in.TLS = []egress.TLSFingerprintRouterMatchResult{tls}
 		if b.source == protocol.ProtocolAnthropicMessages {
+			in.MappedModel = b.forwardModel
 			gatewayhttp.BindNativeMessageStreamState(b.c, b.streamStarted)
-			result, err := f.ForwardAsAnthropic(ctx, b.c, b.provider, b.forwardBody, b.promptCacheKey, b.forwardModel, tls)
-			if gatewayhttp.NativeMessageIntercepted(b.c) {
-				return textflow.Outcome{Stop: true}
-			}
-			return b.observeResult(result, err)
 		}
-		return b.observeResult(f.ForwardAsChatCompletions(ctx, b.c, b.provider, b.forwardBody, b.promptCacheKey, "", tls))
+	case protocol.ProtocolOpenAIResponses:
+		in.Body = deriveOpenAIForwardAttemptBody(b.reqLog, b.forwardBody, b.provider, &b.passthroughFailoverState)
 	}
-	body := deriveOpenAIForwardAttemptBody(b.reqLog, b.forwardBody, b.provider, &b.passthroughFailoverState)
-	return b.observeResult(f.Forward(ctx, b.c, b.provider, body))
+	result, err := f.Exchange(ctx, b.c, b.provider, in)
+	if b.source == protocol.ProtocolAnthropicMessages && gatewayhttp.NativeMessageIntercepted(b.c) {
+		return textflow.Outcome{Stop: true}
+	}
+	return b.observeResult(result, err)
 }
 
 // observeResult captures usage independently from the HTTP commit point.
 func (b *textSession) observeResult(result *forwardcore.OpenAIResult, err error) textflow.Outcome {
 	b.result = result
+	if _, rejected := errors.AsType[*gatewayhttp.TextPreparationError](err); rejected {
+		return textflow.Outcome{Stop: true, Err: err}
+	}
 	if gatewayhttp.GetOpsCyberPolicy(b.c) != nil {
 		input := b.body
 		if b.sessionHashBody != nil {

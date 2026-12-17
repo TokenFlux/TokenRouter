@@ -10,7 +10,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/textattempt"
@@ -67,9 +66,6 @@ func provideOpenAIAttemptBindings(
 
 	if s := source; s != nil {
 		b.Forward.EnforceOpenAIClientPolicyForRequest = s.Requests.EnforceClient
-		b.Forward.Forward = s.Forward
-		b.Forward.ForwardAsAnthropic = s.Text.Messages
-		b.Forward.ForwardAsChatCompletions = s.Text.Chat
 		b.Forward.MatchOpenAITLSFingerprintRouterForRequest = s.Requests.MatchTLS
 		b.Forward.ReplaceModelInBody = openaiwire.ReplaceModelInBody
 		b.Selection.UpdateCodexUsageSnapshotFromHeaders = s.Text.CodexUsage.Headers
@@ -79,11 +75,6 @@ func provideOpenAIAttemptBindings(
 		b.Sessions = textattempt.SessionPorts{New: generic.NewSessionAttempts, Track: generic.TrackSessionAttempt, IncrementRPM: generic.IncrementProviderRPM}
 	}
 	if unified != nil {
-		b.Pricing = unified.Pricing
-		b.CostGuard = unified.CostGuard
-		b.Forward.ForwardGeminiConverted = func(ctx context.Context, c *gin.Context, target *gatewaycapture.ExecutionProvider, body []byte, cache, requested, mapped string, stream bool) (*forward.OpenAIResult, error) {
-			return unified.GenerateContent(ctx, c, target, body, cache, requested, mapped, stream)
-		}
 		if unified.Antigravity != nil {
 			b.Forward.ForwardAntigravityGemini = unified.Antigravity.ForwardGemini
 			b.Forward.WriteMappedClaudeError = unified.Antigravity.WriteMappedClaudeError
@@ -95,9 +86,7 @@ func provideOpenAIAttemptBindings(
 			}
 		}
 		b.Forward.Images = unified.Images
-		b.Forward.Forward = unified.Responses
-		b.Forward.ForwardAsAnthropic = unified.Messages
-		b.Forward.ForwardAsChatCompletions = unified.Chat
+		b.Forward.Exchange = unified.Exchange
 		b.Forward.EnforceOpenAIClientPolicyForRequest = unified.EnforceClient
 	}
 	if choices != nil {

@@ -29,8 +29,7 @@ func observedAttempt(result *forwardcore.OpenAIResult, err error) upstream.Attem
 		ObservedImages:   result.ImageCount,
 		ImageOutputSizes: slices.Clone(result.ImageOutputSizes),
 		SearchCount:      result.SearchCount,
-		Cancelled: errors.Is(err,
-			context.Canceled),
+		Cancelled:        errors.Is(err, context.Canceled),
 	}
 	out.Usage = upstream.TokenUsage{InputTokens: result.Usage.InputTokens, OutputTokens: result.Usage.OutputTokens, CacheCreationInputTokens: result.Usage.CacheCreationInputTokens, CacheReadInputTokens: result.Usage.CacheReadInputTokens, ImageOutputTokens: result.Usage.ImageOutputTokens}
 	// Native protocol usage supplies its own cache buckets and speed.
@@ -44,36 +43,6 @@ func observedAttempt(result *forwardcore.OpenAIResult, err error) upstream.Attem
 	// Usage-bearing partial results can remain billable after a forwarding
 	// error. Keep that served observation separate from error-free
 	// completion and client HTTP commitment.
-	out.Served = err == nil || out.HasUsage
-	out.Timings = result.Timings.Clone()
-	if result.ServiceTier != nil {
-		out.ServiceTier = *result.ServiceTier
-	}
-	if result.ReasoningEffort != nil {
-		out.ReasoningEffort = *result.ReasoningEffort
-	}
-	if result.AudioUsage != nil {
-		v := *result.AudioUsage
-		out.AudioUsage = &v
-	}
-	return out
-}
-
-func messageObservedAttempt(result *forwardcore.MessagesResult, err error) upstream.AttemptResult {
-	if result == nil {
-		return upstream.AttemptResult{Cancelled: errors.Is(err, context.Canceled)}
-	}
-	// Clone collections before the loop consumes this projection; token latency
-	// and audio pointers are copied separately below so source metadata mutations stay outside it.
-	out := upstream.AttemptResult{
-		RequestID: result.RequestID, Model: result.Model, UpstreamModel: result.UpstreamModel, Usage: result.Usage,
-		Stream: result.Stream, Duration: result.Duration, ClientDisconnect: result.ClientDisconnect,
-		UpstreamHeaders: http.Header(result.UpstreamHeaders).Clone(), ImageOutputSizes: slices.Clone(result.ImageOutputSizes),
-		ObservedImages: result.ImageCount, SearchCount: result.SearchCount, Cancelled: errors.Is(err, context.Canceled),
-	}
-	// Keep measurable partial service eligible for completion despite an error;
-	// the text loop separately interprets this usage evidence and cancellation state.
-	out.HasUsage = result.Usage.HasObservedTokens() || result.ImageCount > 0 || result.AudioUsage != nil || result.SearchCount > 0
 	out.Served = err == nil || out.HasUsage
 	out.Timings = result.Timings.Clone()
 	if result.ServiceTier != nil {

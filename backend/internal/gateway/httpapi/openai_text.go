@@ -321,7 +321,21 @@ func (h *TextHandler) executeText(c *gin.Context, call TextCall) {
 		SessionHash: call.SessionHash,
 		AttemptBody: call.ForwardBody,
 
-		Text: execution.TextState{Protocol: call.Protocol, Platform: call.Platform, SelectionContext: call.SelectionContext, Mapping: call.Mapping, SessionHashBody: call.SessionHashBody, ForwardModel: call.ForwardModel, PreviousResponseID: call.PreviousResponseID, PromptCacheKey: call.PromptCacheKey, NativeCompactionV2: call.NativeCompactionV2, LegacyCompact: call.LegacyCompact, RequireCompact: call.RequireCompact, RequiredCapability: call.RequiredCapability, RoutingStart: call.RoutingStart},
+		Text: execution.TextState{
+			Protocol:           call.Protocol,
+			Platform:           call.Platform,
+			SelectionContext:   call.SelectionContext,
+			Mapping:            call.Mapping,
+			SessionHashBody:    call.SessionHashBody,
+			ForwardModel:       call.ForwardModel,
+			PreviousResponseID: call.PreviousResponseID,
+			PromptCacheKey:     call.PromptCacheKey,
+			NativeCompactionV2: call.NativeCompactionV2,
+			LegacyCompact:      call.LegacyCompact,
+			RequireCompact:     call.RequireCompact,
+			RequiredCapability: call.RequiredCapability,
+			RoutingStart:       call.RoutingStart,
+		},
 	}
 	output := &MessagesOutput{ResponseSink: NewResponseSink(c), HTTP: c, Log: call.Log, StreamStarted: call.StreamStarted}
 	// Execution owns client output through this sink. The adapter discards its

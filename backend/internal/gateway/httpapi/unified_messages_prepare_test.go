@@ -19,6 +19,7 @@ import (
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/messageforward"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 )
@@ -75,7 +76,7 @@ func TestUnifiedWarmupStopsBeforeQueueAndUpstream(t *testing.T) {
 	queue := &nativeQueueProbe{}
 	executor := &UnifiedTextExecutor{MessageQueue: queue, MessageQueueMode: "serialize"}
 	target := gatewayadapter.NewExecutionProvider(&provider.Record{ID: 1, Platform: "anthropic", Type: "oauth", Credentials: map[string]any{"intercept_warmup_requests": true}})
-	result, err := executor.Messages(ctx, c, target, []byte(`{"model":"claude-sonnet-4-5","max_tokens":20,"messages":[{"role":"user","content":[{"type":"text","text":"Warmup"}]}]}`), "", "")
+	result, err := executor.Exchange(ctx, c, target, TextExchange{Source: protocol.ProtocolAnthropicMessages, Body: []byte(`{"model":"claude-sonnet-4-5","max_tokens":20,"messages":[{"role":"user","content":[{"type":"text","text":"Warmup"}]}]}`), CacheKey: "", MappedModel: ""})
 	require.NoError(t, err)
 	require.Nil(t, result)
 	require.True(t, NativeMessageIntercepted(c))

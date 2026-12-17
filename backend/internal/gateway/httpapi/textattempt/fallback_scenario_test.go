@@ -14,7 +14,6 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
@@ -245,7 +244,7 @@ func TestMessageGroupFallbackPreservesSwitchCount(t *testing.T) {
 			return authorizedMessageFallback(key, id), nil, nil
 		}},
 		Forward: ForwardPorts{
-			ForwardAsAnthropic: func(ctx context.Context, _ *gin.Context, _ *gatewaycapture.ExecutionProvider, _ []byte, _, _ string, _ ...egress.TLSFingerprintRouterMatchResult) (*forwardcore.OpenAIResult, error) {
+			Exchange: func(ctx context.Context, _ *gin.Context, _ *gatewaycapture.ExecutionProvider, _ gatewayhttp.TextExchange) (*forwardcore.OpenAIResult, error) {
 				forwards++
 				switches, present := requeststate.ProviderSwitchCountFromContext(ctx)
 				if forwards == 1 {

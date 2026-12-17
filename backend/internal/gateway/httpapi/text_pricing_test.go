@@ -155,11 +155,11 @@ func TestTextPricingRejectsBeforeForward(t *testing.T) {
 				var err error
 				switch path {
 				case "/v1/messages":
-					result, err = executor.Messages(c.Request.Context(), c, target, body, "", "codex-auto-review")
+					result, err = executor.Exchange(c.Request.Context(), c, target, TextExchange{Source: protocol.ProtocolAnthropicMessages, Body: body, CacheKey: "", MappedModel: "codex-auto-review"})
 				case "/v1/chat/completions":
-					result, err = executor.Chat(c.Request.Context(), c, target, body, "", "codex-auto-review")
+					result, err = executor.Exchange(c.Request.Context(), c, target, TextExchange{Source: protocol.ProtocolOpenAIChatCompletions, Body: body, CacheKey: "", MappedModel: "codex-auto-review"})
 				default:
-					result, err = executor.Responses(c.Request.Context(), c, target, body)
+					result, err = executor.Exchange(c.Request.Context(), c, target, TextExchange{Source: protocol.ProtocolOpenAIResponses, Body: body})
 				}
 				require.ErrorIs(t, err, pricing.ErrModelPricingUnavailable)
 				require.Nil(t, result)
@@ -186,7 +186,7 @@ func TestAutoReviewConfiguredPriceForwardsAndBills(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	c.Set("gateway_effective_key", &apikey.APIKey{GroupID: testkit.GroupID()})
 	target := gatewayprovider.NewExecutionProvider(&provider.Record{ID: 1, Platform: "openai", Type: "apikey", Credentials: map[string]any{"api_key": "test-key"}})
-	result, err := executor.Responses(c.Request.Context(), c, target, []byte(`{"model":"codex-auto-review","input":"review"}`))
+	result, err := executor.Exchange(c.Request.Context(), c, target, TextExchange{Source: protocol.ProtocolOpenAIResponses, Body: []byte(`{"model":"codex-auto-review","input":"review"}`)})
 	require.NoError(t, err)
 	require.NotNil(t, transport.lastReq)
 	require.NotNil(t, result)
@@ -237,11 +237,11 @@ func TestChatCostGuardRejectsBeforeForward(t *testing.T) {
 			var err error
 			switch path {
 			case "/v1/messages":
-				result, err = executor.Messages(c.Request.Context(), c, target, body, "", "expensive-model")
+				result, err = executor.Exchange(c.Request.Context(), c, target, TextExchange{Source: protocol.ProtocolAnthropicMessages, Body: body, CacheKey: "", MappedModel: "expensive-model"})
 			case "/v1/chat/completions":
-				result, err = executor.Chat(c.Request.Context(), c, target, body, "", "expensive-model")
+				result, err = executor.Exchange(c.Request.Context(), c, target, TextExchange{Source: protocol.ProtocolOpenAIChatCompletions, Body: body, CacheKey: "", MappedModel: "expensive-model"})
 			default:
-				result, err = executor.Responses(c.Request.Context(), c, target, body)
+				result, err = executor.Exchange(c.Request.Context(), c, target, TextExchange{Source: protocol.ProtocolOpenAIResponses, Body: body})
 			}
 			require.True(t, admission.IsChatCostRejected(err))
 			require.ErrorIs(t, err, billing.ErrRequestCostLimitExceeded)
@@ -595,9 +595,9 @@ func TestCompositeAndOrdinaryKeyPricingPreflightAndBillingConsistency(t *testing
 
 			var result *forward.OpenAIResult
 			if tc.sourceProtocol == protocol.ProtocolAnthropicMessages {
-				result, err = executor.Messages(ctx, c, target, body, "", reqModel)
+				result, err = executor.Exchange(ctx, c, target, TextExchange{Source: protocol.ProtocolAnthropicMessages, Body: body, CacheKey: "", MappedModel: reqModel})
 			} else {
-				result, err = executor.Responses(ctx, c, target, body)
+				result, err = executor.Exchange(ctx, c, target, TextExchange{Source: protocol.ProtocolOpenAIResponses, Body: body})
 			}
 
 			if tc.wantRejected {
@@ -711,7 +711,7 @@ func TestUnifiedTextExecutorGenerateContent_IgnoresBodyModelAndAlignsProviderMap
 
 	// Stray "model":"unpriced-bogus-model" in the JSON body must not cause checkPricing to reject or misbill.
 	body := []byte(`{"model":"unpriced-bogus-model","contents":[{"role":"user","parts":[{"text":"ping"}]}]}`)
-	result, err := executor.GenerateContent(ctx, c, target, body, "", "gemini-alias", "gemini-alias", false)
+	result, err := executor.Exchange(ctx, c, target, TextExchange{Source: protocol.ProtocolGeminiGenerateContent, Body: body, CacheKey: "", ClientModel: "gemini-alias", MappedModel: "gemini-alias", Stream: false})
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Equal(t, "gpt-5.4", gjson.GetBytes(transport.lastBody, "model").String())

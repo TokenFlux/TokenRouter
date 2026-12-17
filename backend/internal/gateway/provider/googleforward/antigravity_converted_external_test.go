@@ -202,16 +202,7 @@ func TestAntigravityForwardConverted_AllProtocolsAndModelFamilies(t *testing.T) 
 				c, rec := newAntigravityCompatContext(http.MethodPost, path, reqBody)
 				c.Set("api_key", &apikey.APIKey{ID: 77})
 
-				var res *forwardcore.OpenAIResult
-				var execErr error
-				switch source {
-				case protocol.ProtocolAnthropicMessages:
-					res, execErr = unified.Messages(t.Context(), c, prov, reqBody, "", m.model)
-				case protocol.ProtocolOpenAIResponses:
-					res, execErr = unified.Responses(t.Context(), c, prov, reqBody)
-				default:
-					res, execErr = unified.Chat(t.Context(), c, prov, reqBody, "", m.model)
-				}
+				res, execErr := unified.Exchange(t.Context(), c, prov, gatewayhttp.TextExchange{Source: source, Body: reqBody, MappedModel: m.model})
 				require.NoError(t, execErr)
 				require.NotNil(t, res)
 				require.Equal(t, gatewayhttp.EndpointAntigravityGenerateContent, res.UpstreamEndpoint)
@@ -603,7 +594,7 @@ func TestAntigravityForwardConverted_UpstreamErrorsStickyFailoverAndStripEffort(
 		unified := &gatewayhttp.UnifiedTextExecutor{
 			Antigravity: &gatewayhttp.AntigravityExecutor{Runtime: svc},
 		}
-		res, err := unified.Messages(ctx, c, prov, body, "", "claude-opus-4-6-thinking")
+		res, err := unified.Exchange(ctx, c, prov, gatewayhttp.TextExchange{Source: protocol.ProtocolAnthropicMessages, Body: body, MappedModel: "claude-opus-4-6-thinking"})
 		require.Nil(t, res)
 		var failoverErr *forwardcore.UpstreamFailoverError
 		require.ErrorAs(t, err, &failoverErr)

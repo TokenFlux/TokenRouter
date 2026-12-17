@@ -341,7 +341,7 @@ func TestQoderAttributeRoutesAcrossPreviewProbeAndGateway(t *testing.T) {
 	require.NoError(t, err)
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil).WithContext(ctx)
-	_, err = (&gatewayhttp.UnifiedTextExecutor{Qoder: runtime}).Responses(ctx, c, &gatewayprovider.ExecutionProvider{Record: *record}, body)
+	_, err = (&gatewayhttp.UnifiedTextExecutor{Qoder: runtime}).Exchange(ctx, c, &gatewayprovider.ExecutionProvider{Record: *record}, gatewayhttp.TextExchange{Source: protocol.ProtocolOpenAIResponses, Body: body})
 	require.NoError(t, err)
 	require.Len(t, transport.requests, 2)
 	for _, request := range transport.requests {

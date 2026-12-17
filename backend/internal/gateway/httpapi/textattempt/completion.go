@@ -64,12 +64,11 @@ func (b *textSession) Complete() {
 			logging.L().Error("gateway.record_usage_failed", zap.Int64("user_id", user), zap.Int64("api_key_id", input.APIKey.ID), zap.Int64("provider_id", input.Provider.ID), zap.String("model", model), zap.Error(err))
 		}
 	}
-	ctx := gatewayhttp.CompletionContext(b.c)
+	images := 0
 	if compatible {
-		b.support().Submission.SubmitImages(ctx, b.result.ImageCount, task)
-	} else {
-		b.support().Submission.Submit(b.c, task)
+		images = b.result.ImageCount
 	}
+	b.support().Submission.SubmitImages(gatewayhttp.CompletionContext(b.c), images, task)
 }
 
 func (b *textSession) captureCompletion(capture gatewaycapture.OpenAICapture) *completion.Input {

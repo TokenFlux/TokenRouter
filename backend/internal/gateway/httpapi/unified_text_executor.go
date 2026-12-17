@@ -72,6 +72,22 @@ type UnifiedTextExecutor struct {
 	MessageQueueWait time.Duration // native message queue wait budget
 }
 
+// TextPreparationError retains local validation or pricing failures before
+// platform dispatch. The client response may already have been committed.
+type TextPreparationError struct{ Cause error }
+
+// TextExchange describes one immutable, group-prepared client request.
+// Native Gemini actions borrow a request-local callback for signature replay
+// and session ownership. All other routes are resolved by the same dispatcher.
+type TextExchange struct {
+	Source                             protocol.ProtocolID
+	Body                               []byte
+	CacheKey, ClientModel, MappedModel string
+	Stream                             bool
+	TLS                                []egress.TLSFingerprintRouterMatchResult
+	NativeGemini                       func(context.Context, *gatewayadapter.ExecutionProvider) (*forward.MessagesResult, error)
+}
+
 // EnforceClient installs the supplied execution context and checks
 // OpenAI-compatible client policy. Other provider kinds proceed with no
 // client-policy call here; callers provide the compatible request binding
@@ -84,139 +100,67 @@ func (e *UnifiedTextExecutor) EnforceClient(ctx context.Context, c *gin.Context,
 	return nil
 }
 
-// Responses executes one selected exchange after pricing and reasoning
-// preparation. It installs the supplied context in Gin, then uses any
-// preparation-updated context for compatible or native dispatch. Failed
-// attempts restore the incoming routing context while retaining any captured
-// client-requested effort; provider selection, switching and completion remain
-// with its caller.
-func (e *UnifiedTextExecutor) Responses(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, body []byte) (result *forward.OpenAIResult, failure error) {
-	baseCtx := ctx
-	defer func() {
-		captureTextPerformance(c.Request.Context(), result, failure)
-		if failure != nil {
-			restoreFailedAttemptContext(c, baseCtx)
-		}
-	}()
-	c.Request = c.Request.WithContext(ctx)
-	var err error
-	target, err = e.prepare(c, target, body, protocol.ProtocolOpenAIResponses)
-	if err != nil {
-		return nil, err
-	}
-	ctx = c.Request.Context()
-	if usesOpenAIExecutor(target) {
-		return e.OpenAI.Forward(ctx, c, target, body)
-	}
-	return e.native(ctx, c, target, body, protocol.ProtocolOpenAIResponses)
-}
+func (e *TextPreparationError) Error() string { return e.Cause.Error() }
+func (e *TextPreparationError) Unwrap() error { return e.Cause }
 
-// Messages clears the current interception marker and executes one selected
-// exchange after common preparation. Compatible targets receive cache/model and
-// optional TLS inputs; native targets use native preparation and return nil
-// result for handled local probes. Failed attempts restore the caller's
-// baseline routing context while retaining any captured client-requested
-// effort.
-func (e *UnifiedTextExecutor) Messages(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, body []byte, cacheKey, model string, tls ...egress.TLSFingerprintRouterMatchResult) (result *forward.OpenAIResult, failure error) {
-	baseCtx := ctx
+// Exchange owns target preparation, pricing, timing and context restoration.
+// An upstream failure must not leak a provider's endpoint or request changes
+// into the next selection. Counts have a separate, unpriced entry.
+func (e *UnifiedTextExecutor) Exchange(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, in TextExchange) (result *forward.OpenAIResult, failure error) {
+	if in.Source == protocol.ProtocolGeminiGenerateContent {
+		ctx = requeststate.WithClientProtocol(ctx, in.Source)
+		ctx = requeststate.WithClientModel(ctx, in.ClientModel)
+		ctx = requeststate.WithMappedModel(ctx, in.MappedModel)
+		ctx = requeststate.WithClientStream(ctx, in.Stream)
+		if in.MappedModel == "" {
+			in.MappedModel = in.ClientModel
+		}
+	}
+	base := ctx
 	defer func() {
 		captureTextPerformance(c.Request.Context(), result, failure)
 		if failure != nil {
-			restoreFailedAttemptContext(c, baseCtx)
+			restoreFailedAttemptContext(c, base)
 		}
 	}()
 	c.Request = c.Request.WithContext(ctx)
-	c.Set(nativeMessageInterceptedKey, false)
-	var err error
-	target, err = e.prepare(c, target, body, protocol.ProtocolAnthropicMessages)
+	if in.Source == protocol.ProtocolAnthropicMessages {
+		c.Set(nativeMessageInterceptedKey, false)
+	}
+	target, err := e.prepare(c, target, in.Body, in.Source)
 	if err != nil {
-		return nil, err
+		return nil, &TextPreparationError{Cause: err}
 	}
 	ctx = c.Request.Context()
-	if usesOpenAIExecutor(target) {
-		return e.OpenAI.Text.Messages(ctx, c, target, body, cacheKey, model, tls...)
+	if in.NativeGemini != nil {
+		native, err := in.NativeGemini(ctx, target)
+		return NativeTextResult(native, GetUpstreamEndpoint(c, target.Record.Platform)), err
 	}
-	return e.native(ctx, c, target, body, protocol.ProtocolAnthropicMessages)
-}
-
-// Chat executes one selected exchange after pricing and reasoning preparation
-// in the supplied context. Compatible targets receive cache/model and optional
-// TLS inputs, while native targets use their platform bindings; failed attempts
-// restore the caller's baseline routing context while retaining any captured
-// client-requested effort, and callers own selection and completion.
-func (e *UnifiedTextExecutor) Chat(ctx context.Context, c *gin.Context, target *gatewayadapter.ExecutionProvider, body []byte, cacheKey, model string, tls ...egress.TLSFingerprintRouterMatchResult) (result *forward.OpenAIResult, failure error) {
-	baseCtx := ctx
-	defer func() {
-		captureTextPerformance(c.Request.Context(), result, failure)
-		if failure != nil {
-			restoreFailedAttemptContext(c, baseCtx)
-		}
-	}()
-	c.Request = c.Request.WithContext(ctx)
-	var err error
-	target, err = e.prepare(c, target, body, protocol.ProtocolOpenAIChatCompletions)
-	if err != nil {
-		return nil, err
+	if in.Source == protocol.ProtocolGeminiGenerateContent && gatewayadapter.IsImageAttempt(ctx, target) && target.Route.Protocol() != protocol.ProtocolGeminiGenerateContent {
+		return e.Images.FromGemini(ctx, c, target, in.Body, in.ClientModel, in.Stream)
 	}
-	ctx = c.Request.Context()
-	if usesOpenAIExecutor(target) {
-		return e.OpenAI.Text.Chat(ctx, c, target, body, cacheKey, model, tls...)
-	}
-	return e.native(ctx, c, target, body, protocol.ProtocolOpenAIChatCompletions)
-}
-
-// GenerateContent executes one selected non-Gemini text exchange for a Gemini
-// GenerateContent client request using out-of-band URL model, group-mapped
-// model, and streaming metadata without injecting synthetic fields into body.
-// Failed attempts restore the caller's baseline routing context while retaining
-// any pre-policy client effort observation.
-func (e *UnifiedTextExecutor) GenerateContent(
-	ctx context.Context,
-	c *gin.Context,
-	target *gatewayadapter.ExecutionProvider,
-	body []byte,
-	cacheKey, clientModel, mappedModel string,
-	stream bool,
-	tls ...egress.TLSFingerprintRouterMatchResult,
-) (result *forward.OpenAIResult, failure error) {
-	ctx = requeststate.WithClientProtocol(ctx, protocol.ProtocolGeminiGenerateContent)
-	ctx = requeststate.WithClientModel(ctx, clientModel)
-	ctx = requeststate.WithMappedModel(ctx, mappedModel)
-	ctx = requeststate.WithClientStream(ctx, stream)
-	baseCtx := ctx
-	defer func() {
-		captureTextPerformance(c.Request.Context(), result, failure)
-		if failure != nil {
-			restoreFailedAttemptContext(c, baseCtx)
-		}
-	}()
-	c.Request = c.Request.WithContext(ctx)
-	var err error
-	target, err = e.prepare(c, target, body, protocol.ProtocolGeminiGenerateContent)
-	if err != nil {
-		return nil, err
-	}
-	ctx = c.Request.Context()
-	defaultMapped := strings.TrimSpace(mappedModel)
-	if defaultMapped == "" {
-		defaultMapped = strings.TrimSpace(clientModel)
-	}
-	if gatewayadapter.IsImageAttempt(ctx, target) && target.Route.Protocol() != protocol.ProtocolGeminiGenerateContent {
-		return e.Images.FromGemini(ctx, c, target, body, clientModel, stream)
-	}
-	if usesOpenAIExecutor(target) {
-		result, failure = e.OpenAI.Text.GenerateContent(ctx, c, target, body, cacheKey, defaultMapped, tls...)
+	if !usesOpenAIExecutor(target) {
+		result, failure = e.native(ctx, c, target, in.Body, in.Source)
 	} else {
-		result, failure = e.native(ctx, c, target, body, protocol.ProtocolGeminiGenerateContent)
-	}
-	if result != nil && defaultMapped != "" {
-		// Preserve provider-mapped OpenAI billing identity before setting
-		// result.Model to defaultMapped so UsageLog.Model and settlement billing
-		// match ResolveTextModelPricing while wire responses echo clientModel.
-		if strings.TrimSpace(result.BillingModel) == "" && target != nil && target.View().IsOpenAICompatible() {
-			result.BillingModel, _ = gatewayadapter.ExecutionModelPolicy(target).WithContext(ctx).ForwardMappedModels(defaultMapped, false)
+		switch in.Source {
+		case protocol.ProtocolAnthropicMessages:
+			result, failure = e.OpenAI.Text.Messages(ctx, c, target, in.Body, in.CacheKey, in.MappedModel, in.TLS...)
+		case protocol.ProtocolOpenAIChatCompletions:
+			result, failure = e.OpenAI.Text.Chat(ctx, c, target, in.Body, in.CacheKey, in.MappedModel, in.TLS...)
+		case protocol.ProtocolOpenAIResponses:
+			result, failure = e.OpenAI.Forward(ctx, c, target, in.Body)
+		case protocol.ProtocolGeminiGenerateContent:
+			result, failure = e.OpenAI.Text.GenerateContent(ctx, c, target, in.Body, in.CacheKey, in.MappedModel, in.TLS...)
+		default:
+			return nil, fmt.Errorf("unsupported client protocol %q", in.Source)
 		}
-		result.Model = defaultMapped
+	}
+	if result != nil && in.Source == protocol.ProtocolGeminiGenerateContent && in.MappedModel != "" {
+		// Retain the actual billing identity when the client model came from a URL.
+		if strings.TrimSpace(result.BillingModel) == "" && target.View().IsOpenAICompatible() {
+			result.BillingModel, _ = gatewayadapter.ExecutionModelPolicy(target).WithContext(ctx).ForwardMappedModels(in.MappedModel, false)
+		}
+		result.Model = in.MappedModel
 	}
 	return result, failure
 }
@@ -237,6 +181,7 @@ func (e *UnifiedTextExecutor) prepare(c *gin.Context, target *gatewayadapter.Exe
 	if err != nil {
 		return nil, err
 	}
+	// @project-doc docs/domains/routing_and_billing.md#missing_model_pricing
 	if err := e.checkPricing(c, target, body, source); err != nil {
 		return nil, err
 	}
@@ -303,7 +248,7 @@ func (e *UnifiedTextExecutor) native(ctx context.Context, c *gin.Context, target
 		}
 		result, err = e.forwardGemini(ctx, c, target, body, source)
 	}
-	return nativeTextResult(result, GetUpstreamEndpoint(c, target.Record.Platform)), err
+	return NativeTextResult(result, GetUpstreamEndpoint(c, target.Record.Platform)), err
 }
 
 // forwardGemini runs one Gemini-encoded exchange for the client source and
@@ -435,7 +380,7 @@ func buildQoderFailoverError(err error) *forward.UpstreamFailoverError {
 	}
 }
 
-// nativeTextResult converts retained native observations into the common text
+// NativeTextResult converts retained native observations into the common text
 // result while copying its token usage value. Nil input returns nil. Headers,
 // image collections and optional timing, effort, tier and audio pointers remain
 // shared with the supplied result.
@@ -446,7 +391,7 @@ func buildQoderFailoverError(err error) *forward.UpstreamFailoverError {
 // preventing subtraction intended for OpenAI total-input counts from changing
 // native billed input. Callers capture the result before mutating shared
 // metadata or handing work to an asynchronous recorder.
-func nativeTextResult(value *forward.MessagesResult, endpoint string) *forward.OpenAIResult {
+func NativeTextResult(value *forward.MessagesResult, endpoint string) *forward.OpenAIResult {
 	if value == nil {
 		return nil
 	}

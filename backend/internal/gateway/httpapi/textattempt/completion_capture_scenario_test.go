@@ -297,13 +297,7 @@ func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
 					Cyber: gatewayhttp.NewBoundCyberHandler(nil, nil, moderationflow.Runtime{Tasks: cyberTasks}),
 				},
 				Forward: ForwardPorts{
-					Forward: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte) (*forward.OpenAIResult, error) {
-						return result, nil
-					},
-					ForwardAsChatCompletions: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte, string, string, ...egress.TLSFingerprintRouterMatchResult) (*forward.OpenAIResult, error) {
-						return result, nil
-					},
-					ForwardAsAnthropic: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte, string, string, ...egress.TLSFingerprintRouterMatchResult) (*forward.OpenAIResult, error) {
+					Exchange: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, gatewayhttp.TextExchange) (*forward.OpenAIResult, error) {
 						return result, nil
 					},
 					MatchOpenAITLSFingerprintRouterForRequest: func(*gin.Context, *gatewayprovider.ExecutionProvider) egress.TLSFingerprintRouterMatchResult {
@@ -398,10 +392,7 @@ func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
 					}),
 				},
 				Forward: ForwardPorts{
-					Forward: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte) (*forward.OpenAIResult, error) {
-						return result, forwardErr
-					},
-					ForwardAsAnthropic: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, []byte, string, string, ...egress.TLSFingerprintRouterMatchResult) (*forward.OpenAIResult, error) {
+					Exchange: func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, gatewayhttp.TextExchange) (*forward.OpenAIResult, error) {
 						return result, forwardErr
 					},
 					MatchOpenAITLSFingerprintRouterForRequest: func(*gin.Context, *gatewayprovider.ExecutionProvider) egress.TLSFingerprintRouterMatchResult {

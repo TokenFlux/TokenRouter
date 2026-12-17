@@ -96,10 +96,35 @@ func (r *Runtime) Open(ctx context.Context, in execution.Request, sink upstream.
 		return nil, errors.New("text execution requires its HTTP output adapter")
 	}
 	output.HTTP.Request = output.HTTP.Request.WithContext(ctx)
+	// The admitted body is immutable. Rebuild provider-specific bytes from
+	// this snapshot on every attempt, even after a failed conversion.
 	base := textSession{
-		bindings: r.bindings, c: output.HTTP, apiKey: apikey.CopyAPIKey(in.Funding.Key), subject: authctx.AuthSubject{UserID: in.UserID, Concurrency: in.Concurrency}, subscription: in.Funding.Subscription, reqLog: output.Log,
-		body: in.Body, forwardBody: in.AttemptBody, sessionHashBody: in.Text.SessionHashBody, reqModel: in.Model, forwardModel: in.Text.ForwardModel, sessionHash: in.SessionHash, previousResponseID: in.Text.PreviousResponseID, requestPlatform: in.Text.Platform, reqStream: in.Stream,
-		nativeCompactionV2: in.Text.NativeCompactionV2, legacyCompact: in.Text.LegacyCompact, requireCompact: in.Text.RequireCompact, streamStarted: output.StreamStarted, selectionCtx: in.Text.SelectionContext, groupMapping: in.Text.Mapping, routingStart: in.Text.RoutingStart, requiredCapability: in.Text.RequiredCapability,
+		bindings: r.bindings,
+		c:        output.HTTP,
+		apiKey:   apikey.CopyAPIKey(in.Funding.Key),
+		subject: authctx.AuthSubject{
+			UserID:      in.UserID,
+			Concurrency: in.Concurrency,
+		},
+		subscription:       in.Funding.Subscription,
+		reqLog:             output.Log,
+		body:               in.Body,
+		forwardBody:        in.AttemptBody,
+		sessionHashBody:    in.Text.SessionHashBody,
+		reqModel:           in.Model,
+		forwardModel:       in.Text.ForwardModel,
+		sessionHash:        in.SessionHash,
+		previousResponseID: in.Text.PreviousResponseID,
+		requestPlatform:    in.Text.Platform,
+		reqStream:          in.Stream,
+		nativeCompactionV2: in.Text.NativeCompactionV2,
+		legacyCompact:      in.Text.LegacyCompact,
+		requireCompact:     in.Text.RequireCompact,
+		streamStarted:      output.StreamStarted,
+		selectionCtx:       in.Text.SelectionContext,
+		groupMapping:       in.Text.Mapping,
+		routingStart:       in.Text.RoutingStart,
+		requiredCapability: in.Text.RequiredCapability,
 	}
 	base.source = in.Text.Protocol
 	base.promptCacheKey = in.Text.PromptCacheKey
@@ -113,7 +138,6 @@ func (r *Runtime) Open(ctx context.Context, in execution.Request, sink upstream.
 	case protocol.ProtocolAnthropicMessages, protocol.ProtocolOpenAIChatCompletions:
 		base.prepareForwardBody(base.forwardBody)
 	case protocol.ProtocolGeminiGenerateContent:
-
 		base.geminiConcurrency, base.acquireImage = output.Concurrency, output.AcquireImage
 		base.action = in.Text.Action
 		base.useDigestFallback = in.Text.UseDigestFallback

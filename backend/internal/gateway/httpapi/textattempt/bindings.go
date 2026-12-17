@@ -7,7 +7,6 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/TokenFlux/TokenRouter/internal/egress"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
@@ -25,7 +24,7 @@ import (
 type ForwardPorts struct {
 	ForwardAntigravityGemini func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, string, string, bool, []byte, ...forwardcore.GeminiSessionOption) (*forwardcore.MessagesResult, error)
 	ForwardGeminiNative      func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, string, string, bool, []byte) (*forwardcore.MessagesResult, error)
-	ForwardGeminiConverted   func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, []byte, string, string, string, bool) (*forwardcore.OpenAIResult, error)
+
 	ForwardGeminiCountTokens func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, []byte, string, string) error
 	WriteMappedClaudeError   func(*gin.Context, *gatewaycapture.ExecutionProvider, int, string, []byte) error
 	SaveGeminiSession        func(context.Context, int64, string, string, string, int64, string) error
@@ -36,26 +35,7 @@ type ForwardPorts struct {
 	// eligibility before forwarding. A failure can write HTTP output and
 	// ends this attempted exchange.
 	EnforceOpenAIClientPolicyForRequest func(ctx context.Context, c *gin.Context, provider *gatewaycapture.ExecutionProvider, body []byte, tlsRouterMatch egress.TLSFingerprintRouterMatchResult) error
-	// Forward executes a selected Responses provider and returns
-	// result/error observations for the text loop's completion and recovery
-	// decisions.
-	Forward func(ctx context.Context, c *gin.Context, provider *gatewaycapture.ExecutionProvider, body []byte) (*forwardcore.OpenAIResult, error)
-	// ForwardAsAnthropic executes selected-provider Messages output using
-	// the request's prompt-cache identity and already derived
-	// provider-layer model.
-	ForwardAsAnthropic func(ctx context.Context, c *gin.Context, provider *gatewaycapture.ExecutionProvider, body []byte, promptCacheKey, defaultMappedModel string, tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult) (*forwardcore.OpenAIResult, error)
-	// ForwardAsChatCompletions executes selected-provider Chat output with
-	// the supplied prompt-cache identity. Its result can contain usage
-	// despite an execution error.
-	ForwardAsChatCompletions func(
-		ctx context.Context,
-		c *gin.Context,
-		provider *gatewaycapture.ExecutionProvider,
-		body []byte,
-		promptCacheKey string,
-		defaultMappedModel string,
-		tlsRouterMatch ...egress.TLSFingerprintRouterMatchResult,
-	) (*forwardcore.OpenAIResult, error)
+	Exchange                            func(context.Context, *gin.Context, *gatewaycapture.ExecutionProvider, gatewayhttp.TextExchange) (*forwardcore.OpenAIResult, error)
 	// MatchOpenAITLSFingerprintRouterForRequest resolves the chosen
 	// provider's TLS route from current HTTP client metadata before request
 	// construction.
@@ -103,8 +83,6 @@ type SelectionPorts struct {
 // runtime construction.
 type Bindings struct {
 	NativeRecorder *completion.Recorder
-	Pricing        *admission.ModelPricing
-	CostGuard      *admission.ChatCostGuard
 
 	// authorized group switch callbacks
 	Fallback GroupFallbackPorts

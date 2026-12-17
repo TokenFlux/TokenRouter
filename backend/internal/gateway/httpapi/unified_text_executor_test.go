@@ -114,7 +114,7 @@ func TestTextPricingCompactModel(t *testing.T) {
 					target.Record.Credentials["compact_model_mapping"] = map[string]any{tc.requested: tc.providerCompact}
 				}
 				body := []byte(fmt.Sprintf(`{"model":%q,"input":"compact this"}`, tc.requested))
-				result, err := executor.Responses(ctx, c, target, body)
+				result, err := executor.Exchange(ctx, c, target, TextExchange{Source: protocol.ProtocolOpenAIResponses, Body: body})
 				if tc.rejected {
 					require.ErrorIs(t, err, admission.ErrModelPricingRejected)
 					require.Nil(t, result)
@@ -157,7 +157,7 @@ func TestTextPricingResolvesResponsesChatRoute(t *testing.T) {
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil).WithContext(ctx)
 			c.Set("gateway_effective_key", key)
-			result, err := executor.Responses(ctx, c, target, []byte(`{"model":"codex-auto-review","input":"review"}`))
+			result, err := executor.Exchange(ctx, c, target, TextExchange{Source: protocol.ProtocolOpenAIResponses, Body: []byte(`{"model":"codex-auto-review","input":"review"}`)})
 			require.NoError(t, err)
 			require.NotNil(t, transport.lastReq)
 			require.Equal(t, "/v1/chat/completions", transport.lastReq.URL.Path)
@@ -179,7 +179,7 @@ func TestTextPricingRouteErrorPreservesCause(t *testing.T) {
 	executor := &UnifiedTextExecutor{Pricing: textPricingFixture(t)}
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil).WithContext(ctx)
-	_, err := executor.Responses(ctx, c, target, []byte(`{"model":"codex-auto-review","input":"review"}`))
+	_, err := executor.Exchange(ctx, c, target, TextExchange{Source: protocol.ProtocolOpenAIResponses, Body: []byte(`{"model":"codex-auto-review","input":"review"}`)})
 	require.Error(t, err)
 	require.NotErrorIs(t, err, admission.ErrModelPricingRejected)
 	require.Contains(t, err.Error(), "no enabled route")
@@ -229,9 +229,9 @@ func TestUnifiedTextDispatchUsesSelectedProvider(t *testing.T) {
 			var result *forward.OpenAIResult
 			var err error
 			if tt.platform == "openai" {
-				result, err = executor.Responses(context.Background(), c, target, []byte(`{"model":"`+tt.model+`","input":"hello"}`))
+				result, err = executor.Exchange(context.Background(), c, target, TextExchange{Source: protocol.ProtocolOpenAIResponses, Body: []byte(`{"model":"` + tt.model + `","input":"hello"}`)})
 			} else {
-				result, err = executor.Messages(ctx, c, target, []byte(`{"model":"`+tt.model+`","max_tokens":20,"messages":[{"role":"user","content":"hello"}]}`), "", tt.model)
+				result, err = executor.Exchange(ctx, c, target, TextExchange{Source: protocol.ProtocolAnthropicMessages, Body: []byte(`{"model":"` + tt.model + `","max_tokens":20,"messages":[{"role":"user","content":"hello"}]}`), CacheKey: "", MappedModel: tt.model})
 			}
 			require.NoError(t, err)
 			if tt.platform == "opencode" {
@@ -286,7 +286,7 @@ func (unifiedRecordModels) Candidates(model string, _ ...string) []string { retu
 func TestUnifiedNativeUsageSurvivesCaptureAndRecord(t *testing.T) {
 	tier := "priority"
 	native := &forward.MessagesResult{RequestID: "native-usage", Model: "claude-sonnet-4-5", UpstreamModel: "claude-sonnet-4-5", Usage: protocol.TokenUsage{InputTokens: 100, OutputTokens: 10, CacheReadInputTokens: 30, CacheCreationInputTokens: 12, CacheCreation5mTokens: 5, CacheCreation1hTokens: 7, Speed: "fast"}, Stream: true, ClientDisconnect: true, ServiceTier: &tier, Duration: time.Second}
-	result := nativeTextResult(native, "/v1/messages")
+	result := NativeTextResult(native, "/v1/messages")
 	require.NotNil(t, result.NativeUsage)
 	require.Equal(t, native.Usage, *result.NativeUsage)
 	require.True(t, result.ClientDisconnect)
@@ -427,7 +427,7 @@ func TestUnifiedTextExecutorRestoresContextEffortAfterFailedAttempt(t *testing.T
 		},
 	})
 	exec := &UnifiedTextExecutor{}
-	_, err = exec.Messages(c.Request.Context(), c, failingAnthropic, admitted, "", "claude-opus-5-5")
+	_, err = exec.Exchange(c.Request.Context(), c, failingAnthropic, TextExchange{Source: protocol.ProtocolAnthropicMessages, Body: admitted, CacheKey: "", MappedModel: "claude-opus-5-5"})
 	require.Error(t, err)
 	require.Equal(t, "high", requeststate.RoutingReasoningEffortFromContext(c.Request.Context()))
 	require.NotNil(t, requeststate.RequestedReasoningEffortFromContext(c.Request.Context()))
@@ -569,11 +569,11 @@ func TestUnifiedTextDispatchOpenCodeGeminiIRConversionAndSignatureRetry(t *testi
 			var err error
 			switch clientCase.proto {
 			case protocol.ProtocolAnthropicMessages:
-				_, err = executor.Messages(ctx1, c1, makeTarget(), []byte(turn1Body), "", model)
+				_, err = executor.Exchange(ctx1, c1, makeTarget(), TextExchange{Source: protocol.ProtocolAnthropicMessages, Body: []byte(turn1Body), CacheKey: "", MappedModel: model})
 			case protocol.ProtocolOpenAIResponses:
-				_, err = executor.Responses(ctx1, c1, makeTarget(), []byte(turn1Body))
+				_, err = executor.Exchange(ctx1, c1, makeTarget(), TextExchange{Source: protocol.ProtocolOpenAIResponses, Body: []byte(turn1Body)})
 			default:
-				_, err = executor.Chat(ctx1, c1, makeTarget(), []byte(turn1Body), "", model)
+				_, err = executor.Exchange(ctx1, c1, makeTarget(), TextExchange{Source: protocol.ProtocolOpenAIChatCompletions, Body: []byte(turn1Body), CacheKey: "", MappedModel: model})
 			}
 			require.NoError(t, err)
 			require.Len(t, transport.requests, 1)
@@ -616,11 +616,11 @@ func TestUnifiedTextDispatchOpenCodeGeminiIRConversionAndSignatureRetry(t *testi
 			var res2 *forward.OpenAIResult
 			switch clientCase.proto {
 			case protocol.ProtocolAnthropicMessages:
-				res2, err = executor.Messages(ctx2, c2, makeTarget(), []byte(turn2Body), "", model)
+				res2, err = executor.Exchange(ctx2, c2, makeTarget(), TextExchange{Source: protocol.ProtocolAnthropicMessages, Body: []byte(turn2Body), CacheKey: "", MappedModel: model})
 			case protocol.ProtocolOpenAIResponses:
-				res2, err = executor.Responses(ctx2, c2, makeTarget(), []byte(turn2Body))
+				res2, err = executor.Exchange(ctx2, c2, makeTarget(), TextExchange{Source: protocol.ProtocolOpenAIResponses, Body: []byte(turn2Body)})
 			default:
-				res2, err = executor.Chat(ctx2, c2, makeTarget(), []byte(turn2Body), "", model)
+				res2, err = executor.Exchange(ctx2, c2, makeTarget(), TextExchange{Source: protocol.ProtocolOpenAIChatCompletions, Body: []byte(turn2Body), CacheKey: "", MappedModel: model})
 			}
 			require.NoError(t, err)
 			require.NotNil(t, res2)

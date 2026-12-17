@@ -9,7 +9,6 @@ import (
 
 	"go.uber.org/zap"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
@@ -160,95 +159,57 @@ func (b *textSession) forwardGemini(requestCtx context.Context) textflow.Outcome
 	if b.acquireImage != nil && attemptProvider.Route.Image() && !b.acquireImage() {
 		return textflow.Outcome{Stop: true, Err: errors.New("image generation concurrency limit exceeded")}
 	}
-	if !nativeRoute {
-		return b.forwardConvertedAttempt(requestCtx, attemptProvider)
-	}
-
-	// Token counting is handled by the platform executor; each native generation
-	// attempt checks pricing and cost-guard admission again.
-	if b.action == "generateContent" || b.action == "streamGenerateContent" {
-		billingModel, resolved, err := gatewayhttp.ResolveTextModelPricing(
-			requestCtx, b.bindings.Pricing, b.apiKey, b.provider,
-			b.reqModel, b.forwardModel, nil, protocol.ProtocolGeminiGenerateContent,
-		)
-		if err != nil {
-			if errors.Is(err, admission.ErrModelPricingRejected) {
-				gatewayhttp.MarkOpsClientBusinessLimited(b.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)
-				gatewayhttp.WriteGoogleError(b.c, http.StatusBadRequest, admission.ModelPricingUnavailableMessage)
-			} else {
-				b.reqLog.Error("gemini.pricing_check_failed", zap.Error(err))
-				gatewayhttp.WriteGoogleError(b.c, http.StatusInternalServerError, "Failed to check model pricing")
+	if b.action == "countTokens" {
+		var err error
+		if nativeRoute {
+			_, err = b.sendNativeGemini(requestCtx, attemptProvider)
+		} else {
+			if b.bindings.Forward.ForwardGeminiCountTokens == nil {
+				gatewayhttp.WriteGoogleError(b.c, http.StatusServiceUnavailable, "Token count service is unavailable")
+				return textflow.Outcome{Stop: true, Err: errors.New("gemini countTokens executor is unavailable")}
 			}
-			return textflow.Outcome{Err: err, Stop: true}
+			err = b.bindings.Forward.ForwardGeminiCountTokens(requestCtx, b.c, attemptProvider, b.forwardBody, b.reqModel, b.forwardModel)
 		}
-		if b.bindings.CostGuard != nil && resolved != nil {
-			sub, _ := gatewayhttp.SubscriptionFromContext(b.c)
-			if err = gatewayhttp.CheckChatCostGuard(requestCtx, b.bindings.CostGuard, gatewayhttp.ErrorRequestID(b.c), b.apiKey, sub, resolved, billingModel, b.forwardBody); err != nil {
-				if admission.IsChatCostRejected(err) {
-					gatewayhttp.WriteChatCostRejectedError(b.c, protocol.ProtocolGeminiGenerateContent, err)
-				} else {
-					b.reqLog.Error("gemini.cost_guard_check_failed", zap.Error(err))
-					gatewayhttp.WriteGoogleError(b.c, http.StatusInternalServerError, "Failed to evaluate request cost guard")
-				}
-				return textflow.Outcome{Err: err, Stop: true}
-			}
-		}
-	}
-
-	attemptBody, prepErr := b.prepareNativeAttemptBody(requestCtx, attemptProvider)
-	if prepErr != nil {
-		gatewayhttp.WriteGoogleError(b.c, http.StatusBadRequest, "Failed to parse request body")
-		return textflow.Outcome{Err: prepErr, Stop: true}
-	}
-
-	var nativeResult *forwardcore.MessagesResult
-	var err error
-	sessionGroupID := derefGroupID(b.apiKey.GroupID)
-	if b.provider.Record.Platform == capability.PlatformAntigravity {
-		nativeResult, err = b.bindings.Forward.ForwardAntigravityGemini(
-			requestCtx,
-			b.c,
-			b.provider,
-			b.forwardModel,
-			b.action,
-			b.reqStream,
-			attemptBody,
-			forwardcore.WithGeminiSession(sessionGroupID, b.sessionHash),
-		)
-	} else {
-		nativeResult, err = b.bindings.Forward.ForwardGeminiNative(requestCtx, b.c, b.provider, b.forwardModel, b.action, b.reqStream, attemptBody)
-	}
-	b.nativeResult = nativeResult
-
-	attemptResult := messageObservedAttempt(nativeResult, err)
-	// Preserve native Gemini's entry rule that errored native streams retain
-	// AttemptResult observations without submitting partial billing records,
-	// while converted non-Gemini attempts retain convertedResult for partial settlement.
-	if err != nil {
-		b.nativeResult = nil
-	}
-	return textflow.Outcome{Attempt: attemptResult, Err: err, HasResult: b.nativeResult != nil}
-}
-
-func (b *textSession) forwardConvertedAttempt(ctx context.Context, target *gatewaycapture.ExecutionProvider) textflow.Outcome {
-	f := b.bindings.Forward
-	switch b.action {
-	case "countTokens":
-		if f.ForwardGeminiCountTokens == nil {
-			gatewayhttp.WriteGoogleError(b.c, http.StatusServiceUnavailable, "Token count service is unavailable")
-			return textflow.Outcome{Stop: true, Err: errors.New("gemini countTokens executor is unavailable")}
-		}
-		err := f.ForwardGeminiCountTokens(ctx, b.c, target, b.forwardBody, b.reqModel, b.forwardModel)
 		return textflow.Outcome{Err: err, Attempt: upstream.AttemptResult{Served: err == nil, Cancelled: errors.Is(err, context.Canceled)}}
-	case "generateContent", "streamGenerateContent":
-		if f.ForwardGeminiConverted == nil {
-			gatewayhttp.WriteGoogleError(b.c, http.StatusServiceUnavailable, "Protocol conversion service is unavailable")
-			return textflow.Outcome{Stop: true, Err: errors.New("gemini converted executor is unavailable")}
+	}
+	if b.action != "generateContent" && b.action != "streamGenerateContent" {
+		// Native platforms own their action vocabulary. Converted actions must
+		// have a known IR operation before dispatch.
+		if nativeRoute {
+			_, err := b.sendNativeGemini(requestCtx, attemptProvider)
+			return textflow.Outcome{Err: err}
 		}
-		result, err := f.ForwardGeminiConverted(ctx, b.c, target, b.forwardBody, b.convertedPromptCacheKey(), b.reqModel, b.forwardModel, b.reqStream)
-		return b.observeResult(result, err)
-	default:
 		gatewayhttp.WriteGoogleError(b.c, http.StatusNotFound, "Unsupported Gemini action: "+b.action)
 		return textflow.Outcome{Stop: true, Err: errors.New("unsupported Gemini action: " + b.action)}
 	}
+	in := gatewayhttp.TextExchange{Source: b.source, Body: b.forwardBody, ClientModel: b.reqModel, MappedModel: b.forwardModel, CacheKey: b.convertedPromptCacheKey(), Stream: b.reqStream}
+	if nativeRoute {
+		in.NativeGemini = b.sendNativeGemini
+	}
+	result, err := b.bindings.Forward.Exchange(requestCtx, b.c, attemptProvider, in)
+	if !nativeRoute {
+		return b.observeResult(result, err)
+	}
+	// Native streaming interruptions expose usage for diagnostics only. A
+	// converted result, in contrast, carries a billable provider snapshot.
+	if err != nil {
+		b.nativeResult = nil
+	}
+	return textflow.Outcome{Attempt: observedAttempt(result, err), Err: err, HasResult: b.nativeResult != nil}
+}
+
+// sendNativeGemini replays signatures only after the route passes pricing.
+func (b *textSession) sendNativeGemini(ctx context.Context, target *gatewaycapture.ExecutionProvider) (*forwardcore.MessagesResult, error) {
+	body, err := b.prepareNativeAttemptBody(ctx, target)
+	if err != nil {
+		gatewayhttp.MarkOpsClientBusinessLimited(b.c, gatewayhttp.OpsClientBusinessLimitedReasonLocalPolicyDenied)
+		gatewayhttp.WriteGoogleError(b.c, http.StatusBadRequest, "Failed to parse request body")
+		return nil, &gatewayhttp.TextPreparationError{Cause: err}
+	}
+	if target.Record.Platform == capability.PlatformAntigravity {
+		b.nativeResult, err = b.bindings.Forward.ForwardAntigravityGemini(ctx, b.c, target, b.forwardModel, b.action, b.reqStream, body, forwardcore.WithGeminiSession(derefGroupID(b.apiKey.GroupID), b.sessionHash))
+	} else {
+		b.nativeResult, err = b.bindings.Forward.ForwardGeminiNative(ctx, b.c, target, b.forwardModel, b.action, b.reqStream, body)
+	}
+	return b.nativeResult, err
 }

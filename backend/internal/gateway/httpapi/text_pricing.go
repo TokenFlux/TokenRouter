@@ -67,6 +67,12 @@ func ResolveTextModelPricing(ctx context.Context, prices *admission.ModelPricing
 	if err != nil {
 		return "", nil, err
 	}
+	return priceSelectedTextModel(ctx, prices, key, target, requested, mapped, compact, source)
+}
+
+// priceSelectedTextModel uses the exact resolved candidate that will be dispatched.
+// It only mutates the private attempt copy when attaching model attributes.
+func priceSelectedTextModel(ctx context.Context, prices *admission.ModelPricing, key *apikey.APIKey, target *gatewayprovider.ExecutionProvider, requested, mapped string, compact *CompactExecutor, source protocol.ProtocolID) (string, *pricing.ResolvedPricing, error) {
 	mapping := routing.GroupMappingResult{MappedModel: mapped}
 	if plan, ok := requeststate.RoutePlanFromContext(ctx); ok {
 		mapping = plan.Mapping()
@@ -174,7 +180,7 @@ func (e *UnifiedTextExecutor) checkPricing(c *gin.Context, target *gatewayprovid
 			compact = e.OpenAI.Text.Compact
 		}
 	}
-	billingModel, resolved, err := ResolveTextModelPricing(reqCtx, e.Pricing, key, target, requested, mapped, compact, source)
+	billingModel, resolved, err := priceSelectedTextModel(reqCtx, e.Pricing, key, target, requested, mapped, compact, source)
 	if reason := apperror.Reason(err); reason == "MODEL_CAPABILITY_UNKNOWN" || reason == "MODEL_CAPABILITY_UNSUPPORTED" || reason == "MODEL_ATTRIBUTES_UNAVAILABLE" {
 		writeLocalTextError(c, source, apperror.FromError(err), reason)
 		return err
