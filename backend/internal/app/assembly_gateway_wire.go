@@ -41,6 +41,7 @@ var (
 		provideOpenAITextHTTP,
 		provideOpenAITextAttemptRuntime,
 		provideOpenAIAttemptBindings,
+		provideTransportBindings,
 		provideImageConversion,
 		provideUnifiedTextExecutor,
 		provideOpenAITokensHTTP,

@@ -10,6 +10,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
@@ -19,7 +20,7 @@ import (
 // bindings.go binds shared forwarding, scheduling and completion services for
 // text attempts.
 // Text attempts invoke shared platform callbacks for the provider already
-// selected by the text loop. Runtime construction normalizes Support once on
+// selected by the text loop. Runtime construction normalizes attemptsupport.Support once on
 // Bindings; Open then creates the request-local state that uses those
 // references during serial provider attempts.
 
@@ -134,7 +135,7 @@ type Bindings struct {
 	// provider selection and feedback callbacks
 	Selection SelectionPorts
 	// shared HTTP attempt helpers
-	Support *Support
+	Support *attemptsupport.Support
 	// shared usage completion recorder
 	Recorder *completion.Recorder
 	// compatibility model availability reader
@@ -143,28 +144,28 @@ type Bindings struct {
 	ResolvedDiagnoser routing.ModelAvailabilityDiagnoser
 }
 
-// New normalizes shared attempt bindings into a reusable runtime. A nil Support
-// field receives a zero-value Support so helper methods remain callable across
+// New normalizes shared attempt bindings into a reusable runtime. A nil attemptsupport.Support
+// field receives a zero-value attemptsupport.Support so helper methods remain callable across
 // partial bindings; Open creates fresh request state while completion
-// submission uses Support's image-count policy.
+// submission uses attemptsupport.Support's image-count policy.
 func New(b Bindings) *Runtime {
 	if b.Support == nil {
-		b.Support = &Support{}
+		b.Support = &attemptsupport.Support{}
 	}
 	return &Runtime{bindings: b}
 }
 
 // support returns the bound HTTP attempt helper for the active request bridge.
-// When a bridge was constructed without Support, it returns a zero-value
-// Support so terminal error and moderation helpers remain safe to call.
-func (b *responsesAttemptBridge) support() *Support {
+// When a bridge was constructed without attemptsupport.Support, it returns a zero-value
+// attemptsupport.Support so terminal error and moderation helpers remain safe to call.
+func (b *responsesAttemptBridge) support() *attemptsupport.Support {
 	if b.bindings.Support != nil {
 		return b.bindings.Support
 	}
-	return &Support{}
+	return &attemptsupport.Support{}
 }
 
-// submitUsageRecordTask submits captured completion work under Support's
+// submitUsageRecordTask submits captured completion work under attemptsupport.Support's
 // image-count mandatory-fallback policy. Callers snapshot mutable request and
 // result values before invoking this helper; positive observed image counts
 // mark submission mandatory when the worker queue rejects admission.

@@ -9,7 +9,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/openaiattempt"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/promptpolicy"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
@@ -33,7 +33,7 @@ func provideResponsesWSHTTP(
 	source *wshttp.OpenAIWebSocketExecutor, credentials *gatewayhttp.RequestCredentialExecutor,
 	funding *admission.FundingAdmission,
 	keys *apikey.APIKeyService,
-	common openaiattempt.Bindings,
+	common attemptsupport.Bindings,
 	prompt *promptpolicy.Service,
 	blocks *session.CyberBlocks,
 	cfg *config.Config,
@@ -79,7 +79,7 @@ func responsesWSOptions(cfg *config.Config) wshttp.ResponsesWSOptions {
 // credential and selection callbacks are bound, ResponseOwner returns untyped
 // nil when source.State is absent, and sticky TTL prefers source.Runtime's
 // snapshot over the selection default.
-func responsesWSBindings(source *wshttp.OpenAIWebSocketExecutor, credentials *gatewayhttp.RequestCredentialExecutor, funding *admission.FundingAdmission, keys *apikey.APIKeyService, common openaiattempt.Bindings, prompt *promptpolicy.Service, blocks *session.CyberBlocks, choices *selection.Compatible, planner *gatewayprovider.RoutePlanner, subscriptions admission.SubscriptionReader) wshttp.Bindings {
+func responsesWSBindings(source *wshttp.OpenAIWebSocketExecutor, credentials *gatewayhttp.RequestCredentialExecutor, funding *admission.FundingAdmission, keys *apikey.APIKeyService, common attemptsupport.Bindings, prompt *promptpolicy.Service, blocks *session.CyberBlocks, choices *selection.Compatible, planner *gatewayprovider.RoutePlanner, subscriptions admission.SubscriptionReader) wshttp.Bindings {
 	b := wshttp.Bindings{
 		Common:        common,
 		Subscriptions: subscriptions,

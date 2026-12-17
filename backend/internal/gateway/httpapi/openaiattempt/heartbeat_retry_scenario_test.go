@@ -17,6 +17,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
@@ -59,7 +60,7 @@ type stickyRebindStub struct {
 }
 
 // moderationWarningSpy counts upstream Cyber warning recording attempts made
-// through Support.Moderation.
+// through attemptsupport.Support.Moderation.
 type moderationWarningSpy struct {
 	warnings int // observed RecordCyberWarning invocations
 }
@@ -243,7 +244,7 @@ func TestTextAttemptsHeartbeatCommitEmitsSSEErrorOnFailure(t *testing.T) {
 // must emit an SSE error with Ops status, while non-SSE and terminated streams
 // must skip duplicate fallback output.
 func TestSupportEnsureAnthropicErrorResponse_HeartbeatAndTerminalDedup(t *testing.T) {
-	support := &Support{}
+	support := &attemptsupport.Support{}
 
 	t.Run("heartbeat committed SSE emits error", func(t *testing.T) {
 		rec := httptest.NewRecorder()
@@ -557,7 +558,7 @@ func TestResponsesAttemptBridge_FeedbackHygieneDedupFastSwitchAndStickyRebind(t 
 				lastReportedSuccess = success
 			},
 		},
-		Support: &Support{Sticky: sticky},
+		Support: &attemptsupport.Support{Sticky: sticky},
 	})
 	bridge := &responsesAttemptBridge{
 		c:            c,
@@ -667,7 +668,7 @@ func TestOpenAIAttemptBridges_HandleAnthropicBetaBlockedErrorLocally(t *testing.
 						return false
 					},
 				},
-				Support: &Support{Moderation: moderationSpy},
+				Support: &attemptsupport.Support{Moderation: moderationSpy},
 			})
 
 			started := false

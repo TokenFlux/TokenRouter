@@ -13,7 +13,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/openaiattempt"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewaymedia "github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -125,10 +125,10 @@ func (p *embeddingRequestAdapter) ReportEmbedding(ctx context.Context, _ provide
 	}
 	provider := p.selection.Provider
 	if success {
-		p.h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(provider, openaiattempt.OpenAIProviderScheduleModel(p.c, provider, p.reqModel, false, legacyEmbeddingResult(result)), true, nil)
+		p.h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(provider, attemptsupport.OpenAIProviderScheduleModel(p.c, provider, p.reqModel, false, legacyEmbeddingResult(result)), true, nil)
 		return
 	}
-	p.h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(provider, openaiattempt.OpenAIProviderScheduleModel(p.c, provider, p.reqModel, false, legacyEmbeddingResult(result)), false, nil, err)
+	p.h.bindings.Common.Selection.ReportOpenAIProviderScheduleResult(provider, attemptsupport.OpenAIProviderScheduleModel(p.c, provider, p.reqModel, false, legacyEmbeddingResult(result)), false, nil, err)
 }
 
 // SwitchEmbedding records provider-transition feedback for the retained
@@ -161,7 +161,7 @@ func (p *embeddingRequestAdapter) ObserveEmbedding(event gatewaymedia.EmbeddingE
 		gatewayhttp.SetOpsLatencyMs(p.c, gatewayhttp.OpsRoutingLatencyMsKey, event.Elapsed.Milliseconds())
 	case "response":
 		elapsed := event.Elapsed.Milliseconds()
-		upstream, _ := openaiattempt.GetContextInt64(p.c, gatewayhttp.OpsUpstreamLatencyMsKey)
+		upstream, _ := attemptsupport.GetContextInt64(p.c, gatewayhttp.OpsUpstreamLatencyMsKey)
 		// Keep response handling separate from upstream time when both observations
 		// permit subtraction; otherwise retain the measured total as reported by the loop.
 		if upstream > 0 && elapsed > upstream {
@@ -204,7 +204,7 @@ func (p *embeddingRequestAdapter) renderFailure(f *gatewaymedia.EmbeddingFailure
 			if p.h.bindings.Common.Support.HandleOpenAISelectionBusinessError(p.c, f.Err, *p.streamStarted) {
 				return
 			}
-			cls := openaiattempt.ClassifyNoProviderErrorFromGin(p.c, p.h.bindings.Common.Diagnoser, p.apiKey, p.reqModel, p.reqModel, capability.PlatformOpenAI)
+			cls := attemptsupport.ClassifyNoProviderErrorFromGin(p.c, p.h.bindings.Common.Diagnoser, p.apiKey, p.reqModel, p.reqModel, capability.PlatformOpenAI)
 			if !cls.ModelNotFound {
 				gatewayhttp.MarkOpsRoutingCapacityLimitedIfNoAvailable(p.c, f.Err)
 			}
@@ -217,7 +217,7 @@ func (p *embeddingRequestAdapter) renderFailure(f *gatewaymedia.EmbeddingFailure
 			gatewayhttp.DefaultOpenAIErrorOutput().WriteError(p.c, http.StatusBadGateway, "api_error", "Upstream request failed")
 		}
 	case "empty_selection":
-		cls := openaiattempt.ClassifyNoProviderErrorFromGin(p.c, p.h.bindings.Common.Diagnoser, p.apiKey, p.reqModel, p.reqModel, capability.PlatformOpenAI)
+		cls := attemptsupport.ClassifyNoProviderErrorFromGin(p.c, p.h.bindings.Common.Diagnoser, p.apiKey, p.reqModel, p.reqModel, capability.PlatformOpenAI)
 		if !cls.ModelNotFound {
 			gatewayhttp.MarkOpsRoutingCapacityLimited(p.c)
 		}

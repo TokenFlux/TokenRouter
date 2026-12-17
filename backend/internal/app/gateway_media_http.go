@@ -8,8 +8,8 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/config"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/mediaentry"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/openaiattempt"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
@@ -35,7 +35,7 @@ func provideMediaRuntime(
 	funding *admission.FundingAdmission,
 	systemOne *gatewayhttp.SystemOneExecutor,
 	deepSeekTools *gatewayhttp.DeepSeekToolsExecutor,
-	common openaiattempt.Bindings,
+	common attemptsupport.Bindings,
 	resources *gatewayhttp.OpenAIHTTPResources,
 	prober *provider.GrokQuotaService,
 	cfg *config.Config, grok *gatewayhttp.GrokExecutor, video *media.VideoTasks, auxiliary *gatewayhttp.OpenAIAuxiliary, images *gatewayhttp.OpenAIImagesExecutor, planner *gatewayadapter.RoutePlanner, cache session.GatewayCache,
@@ -70,7 +70,7 @@ func mediaBindings(
 	source *gatewayhttp.OpenAIResponsesExecutor, credentials *gatewayhttp.RequestCredentialExecutor,
 	keys *apikey.APIKeyService,
 	funding *admission.FundingAdmission,
-	common openaiattempt.Bindings,
+	common attemptsupport.Bindings,
 	resources *gatewayhttp.OpenAIHTTPResources,
 	prober *provider.GrokQuotaService,
 	cfg *config.Config, grok *gatewayhttp.GrokExecutor, video *media.VideoTasks, auxiliary *gatewayhttp.OpenAIAuxiliary, images *gatewayhttp.OpenAIImagesExecutor, planner *gatewayadapter.RoutePlanner, cache session.GatewayCache,

@@ -7,6 +7,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/openaiattempt"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
@@ -40,7 +41,7 @@ func provideOpenAIAttemptBindings(
 	generic *selection.Generic,
 	funding *admission.FundingAdmission, subscriptions *billing.SubscriptionService, planner *gatewaycapture.RoutePlanner, cache session.GatewayCache,
 ) openaiattempt.Bindings {
-	support := &openaiattempt.Support{Rules: rules, Cyber: cyber, Submission: gatewayhttp.NewCompletionSubmission(worker, true)}
+	support := &attemptsupport.Support{Rules: rules, Cyber: cyber, Submission: gatewayhttp.NewCompletionSubmission(worker, true)}
 	if resources != nil {
 		support.Concurrency = resources.Concurrency
 	}
@@ -103,4 +104,28 @@ func provideOpenAIAttemptBindings(
 // bindings.
 func provideOpenAITextAttemptRuntime(b openaiattempt.Bindings) *openaiattempt.Runtime {
 	return openaiattempt.New(b)
+}
+
+// provideTransportBindings limits media and WS to shared transport services.
+// Text request state and group recovery remain owned by the text runtime.
+func provideTransportBindings(b openaiattempt.Bindings) attemptsupport.Bindings {
+	return attemptsupport.Bindings{
+		Support: b.Support, Recorder: b.Recorder, Diagnoser: b.Diagnoser,
+		Forward: attemptsupport.ForwardPorts{
+			Images:                              b.Forward.Images,
+			EnforceOpenAIClientPolicyForRequest: b.Forward.EnforceOpenAIClientPolicyForRequest,
+			MatchOpenAITLSFingerprintRouterForRequest: b.Forward.MatchOpenAITLSFingerprintRouterForRequest,
+			ReplaceModelInBody:                        b.Forward.ReplaceModelInBody,
+		},
+		Selection: attemptsupport.SelectionPorts{
+			SelectImages:                             b.Selection.SelectImages,
+			RecordSwitch:                             b.Selection.RecordSwitch,
+			ReportSelection:                          b.Selection.ReportSelection,
+			ObserveOpenAIProviderHealthFailure:       b.Selection.ObserveOpenAIProviderHealthFailure,
+			RecordOpenAIProviderSwitchForSelection:   b.Selection.RecordOpenAIProviderSwitchForSelection,
+			ReportOpenAIProviderScheduleResult:       b.Selection.ReportOpenAIProviderScheduleResult,
+			SelectProviderWithSchedulerForCapability: b.Selection.SelectProviderWithSchedulerForCapability,
+			UpdateCodexUsageSnapshotFromHeaders:      b.Selection.UpdateCodexUsageSnapshotFromHeaders,
+		},
+	}
 }

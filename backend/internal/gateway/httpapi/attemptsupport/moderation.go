@@ -1,4 +1,4 @@
-package openaiattempt
+package attemptsupport
 
 import (
 	"github.com/gin-gonic/gin"

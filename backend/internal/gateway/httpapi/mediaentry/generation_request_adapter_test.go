@@ -18,7 +18,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/openaiattempt"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -176,8 +176,8 @@ func TestGenerationCompletionKeepsDispatchThroughForwarding(t *testing.T) {
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			c.Request = httptest.NewRequestWithContext(root, http.MethodPost, "/v1/images/generations", strings.NewReader("{}"))
 			runtime := New(Bindings{
-				Common: openaiattempt.Bindings{
-					Forward: openaiattempt.ForwardPorts{
+				Common: attemptsupport.Bindings{
+					Forward: attemptsupport.ForwardPorts{
 						MatchOpenAITLSFingerprintRouterForRequest: func(*gin.Context, *gatewayadapter.ExecutionProvider) egress.TLSFingerprintRouterMatchResult {
 							return egress.TLSFingerprintRouterMatchResult{}
 						},
@@ -237,8 +237,8 @@ func TestGenerationRequestAdapter_ReportGenerationSkipsClientCancel(t *testing.T
 		t.Run(platform, func(t *testing.T) {
 			reports := 0
 			runtime := New(Bindings{
-				Common: openaiattempt.Bindings{
-					Selection: openaiattempt.SelectionPorts{
+				Common: attemptsupport.Bindings{
+					Selection: attemptsupport.SelectionPorts{
 						ReportOpenAIProviderScheduleResult: func(*gatewayadapter.ExecutionProvider, string, bool, *int, ...error) bool {
 							reports++
 							return true

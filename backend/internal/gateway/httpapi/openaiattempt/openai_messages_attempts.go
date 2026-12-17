@@ -11,6 +11,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -77,7 +78,7 @@ func (b *openAIMessageAttemptBridge) Select(excluded map[int64]struct{}) (textfl
 		return textflow.ResponseSelection{}, err
 	}
 	if b.selection == nil || b.selection.Provider == nil {
-		cls := ClassifyOpenAICompatibleNoProviderErrorFromGin(b.c, b.bindings.ResolvedDiagnoser, b.apiKey, b.providerLayerModel, b.reqModel)
+		cls := attemptsupport.ClassifyOpenAICompatibleNoProviderErrorFromGin(b.c, b.bindings.ResolvedDiagnoser, b.apiKey, b.providerLayerModel, b.reqModel)
 		if !cls.ModelNotFound {
 			gatewayhttp.MarkOpsRoutingCapacityLimited(b.c)
 		}
@@ -86,7 +87,7 @@ func (b *openAIMessageAttemptBridge) Select(excluded map[int64]struct{}) (textfl
 	}
 	b.provider = b.selection.Provider
 	b.reportedFailureProviderID = 0
-	b.sessionHash = EnsureOpenAIPoolModeSessionHash(b.sessionHash, b.provider)
+	b.sessionHash = attemptsupport.EnsureOpenAIPoolModeSessionHash(b.sessionHash, b.provider)
 	b.reqLog.Debug("openai_messages.provider_selected", zap.Int64("provider_id", b.provider.Record.ID), zap.String("provider_name", b.provider.Record.Name))
 	_ = scheduleDecision
 	gatewayhttp.SetOpsSelectedProvider(b.c, b.provider.Record.RoutingSnapshot())
@@ -118,7 +119,7 @@ func (b *openAIMessageAttemptBridge) SelectionFailure(err error, excludedCount i
 			if b.support().HandleOpenAISelectionBusinessError(b.c, err, *b.streamStarted) {
 				return
 			}
-			cls := ClassifyOpenAICompatibleNoProviderErrorFromGin(b.c, b.bindings.ResolvedDiagnoser, b.apiKey, b.providerLayerModel, b.reqModel)
+			cls := attemptsupport.ClassifyOpenAICompatibleNoProviderErrorFromGin(b.c, b.bindings.ResolvedDiagnoser, b.apiKey, b.providerLayerModel, b.reqModel)
 			if !cls.ModelNotFound {
 				gatewayhttp.MarkOpsRoutingCapacityLimitedIfNoAvailable(b.c, err)
 			}
@@ -195,7 +196,7 @@ func (b *openAIMessageAttemptBridge) Forward() textflow.ResponseOutcome {
 		b.cyberPolicyHandled = false
 	}
 	forwardDurationMs := time.Since(forwardStart).Milliseconds()
-	upstreamLatencyMs, _ := GetContextInt64(b.c, gatewayhttp.OpsUpstreamLatencyMsKey)
+	upstreamLatencyMs, _ := attemptsupport.GetContextInt64(b.c, gatewayhttp.OpsUpstreamLatencyMsKey)
 	responseLatencyMs := forwardDurationMs
 	// Subtract the positive upstream phase only when measured total time
 	// contains it; other observations keep total duration instead of a
@@ -293,7 +294,7 @@ func (b *openAIMessageAttemptBridge) RetryReady(failure *textflow.AttemptFailure
 		if failoverErr.ShouldReportProviderScheduleFailure() {
 			// Record mid-stream Messages upstream failures in scheduler EWMA
 			// health when partial output prevents replaying on another peer.
-			b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.currentRoutingModel, false, nil), false, nil, failoverErr.StatusCode, err)
+			b.reportAttemptScheduleResult(attemptsupport.OpenAIProviderScheduleModel(b.c, b.provider, b.currentRoutingModel, false, nil), false, nil, failoverErr.StatusCode, err)
 		} else if b.bindings.Selection.ObserveOpenAIProviderHealthFailure != nil {
 			b.bindings.Selection.ObserveOpenAIProviderHealthFailure(b.c.Request.Context(), b.provider, err)
 		}
@@ -306,7 +307,7 @@ func (b *openAIMessageAttemptBridge) RetryReady(failure *textflow.AttemptFailure
 		*b.streamStarted = true
 	}
 	if failoverErr.ShouldReportProviderScheduleFailure() {
-		b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.currentRoutingModel, false, nil), false, nil, failoverErr.StatusCode, err)
+		b.reportAttemptScheduleResult(attemptsupport.OpenAIProviderScheduleModel(b.c, b.provider, b.currentRoutingModel, false, nil), false, nil, failoverErr.StatusCode, err)
 	}
 	return true
 }
@@ -380,7 +381,7 @@ func (b *openAIMessageAttemptBridge) OtherFailure(err error) {
 		return
 	}
 	statusCode := 0
-	if v, ok := GetContextInt64(b.c, gatewayhttp.OpsUpstreamStatusCodeKey); ok {
+	if v, ok := attemptsupport.GetContextInt64(b.c, gatewayhttp.OpsUpstreamStatusCodeKey); ok {
 		statusCode = int(v)
 	} else if b.c != nil && b.c.Writer != nil && b.c.Writer.Written() {
 		statusCode = b.c.Writer.Status()
@@ -389,7 +390,7 @@ func (b *openAIMessageAttemptBridge) OtherFailure(err error) {
 	if !recordedWarning {
 		b.support().RecordOpenAICyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, statusCode, nil, err.Error())
 	}
-	b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.currentRoutingModel, false, b.result), false, nil, statusCode, err)
+	b.reportAttemptScheduleResult(attemptsupport.OpenAIProviderScheduleModel(b.c, b.provider, b.currentRoutingModel, false, b.result), false, nil, statusCode, err)
 	upstreamErrorAlreadyCommunicated := gatewayhttp.OpenAIForwardErrorAlreadyCommunicated(b.c, b.writerSizeBeforeForward, err)
 	b.wroteFallback = false
 	// Cyber warning callbacks can write Messages errors. Recheck
@@ -412,9 +413,9 @@ func (b *openAIMessageAttemptBridge) OtherFailure(err error) {
 // and settlement use their independently captured result.
 func (b *openAIMessageAttemptBridge) Success() {
 	if b.result != nil {
-		b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.currentRoutingModel, false, b.result), true, b.result.Timings.TTFTMs(), 0)
+		b.reportAttemptScheduleResult(attemptsupport.OpenAIProviderScheduleModel(b.c, b.provider, b.currentRoutingModel, false, b.result), true, b.result.Timings.TTFTMs(), 0)
 	} else {
-		b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.currentRoutingModel, false, b.result), true, nil, 0)
+		b.reportAttemptScheduleResult(attemptsupport.OpenAIProviderScheduleModel(b.c, b.provider, b.currentRoutingModel, false, b.result), true, nil, 0)
 	}
 	b.rebindEscapedStickySession()
 }

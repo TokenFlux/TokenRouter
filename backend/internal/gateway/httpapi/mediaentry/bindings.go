@@ -16,7 +16,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/openaiattempt"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/media"
 	gatewayadapter "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
@@ -93,7 +93,7 @@ type Bindings struct {
 	// into request adapters while the referenced service owners remain
 	// responsible for usable lifetime through requests and completion
 	// recording.
-	Common   openaiattempt.Bindings
+	Common   attemptsupport.Bindings
 	Platform PlatformPorts // bound media platform attempt operations
 	// application-owned HTTP concurrency resources
 	Resources *gatewayhttp.OpenAIHTTPResources

@@ -11,6 +11,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -65,7 +66,7 @@ func (b *openAIChatAttemptBridge) Select(excluded map[int64]struct{}) (textflow.
 		return textflow.ResponseSelection{}, err
 	}
 	if b.selection == nil || b.selection.Provider == nil {
-		cls := ClassifyOpenAICompatibleNoProviderErrorFromGin(b.c, b.bindings.Diagnoser, b.apiKey, b.reqModel, b.reqModel)
+		cls := attemptsupport.ClassifyOpenAICompatibleNoProviderErrorFromGin(b.c, b.bindings.Diagnoser, b.apiKey, b.reqModel, b.reqModel)
 		if !cls.ModelNotFound {
 			gatewayhttp.MarkOpsRoutingCapacityLimited(b.c)
 		}
@@ -74,7 +75,7 @@ func (b *openAIChatAttemptBridge) Select(excluded map[int64]struct{}) (textflow.
 	}
 	b.provider = b.selection.Provider
 	b.reportedFailureProviderID = 0
-	b.sessionHash = EnsureOpenAIPoolModeSessionHash(b.sessionHash, b.provider)
+	b.sessionHash = attemptsupport.EnsureOpenAIPoolModeSessionHash(b.sessionHash, b.provider)
 	b.reqLog.Debug("openai_chat_completions.provider_selected", zap.Int64("provider_id", b.provider.Record.ID), zap.String("provider_name", b.provider.Record.Name))
 	_ = scheduleDecision
 	gatewayhttp.SetOpsSelectedProvider(b.c, b.provider.Record.RoutingSnapshot())
@@ -105,8 +106,8 @@ func (b *openAIChatAttemptBridge) SelectionFailure(err error, excludedCount int,
 		if b.support().HandleOpenAISelectionBusinessError(b.c, err, *b.streamStarted) {
 			return
 		}
-		cls := ClassifyOpenAICompatibleNoProviderErrorFromGin(b.c, b.bindings.Diagnoser, b.apiKey, b.reqModel, b.reqModel)
-		cls = classifySelectionFailureError(err, cls)
+		cls := attemptsupport.ClassifyOpenAICompatibleNoProviderErrorFromGin(b.c, b.bindings.Diagnoser, b.apiKey, b.reqModel, b.reqModel)
+		cls = gatewayhttp.RefineSelectionError(err, cls)
 		if !cls.ModelNotFound {
 			gatewayhttp.MarkOpsRoutingCapacityLimitedIfNoAvailable(b.c, err)
 		}
@@ -176,7 +177,7 @@ func (b *openAIChatAttemptBridge) Forward() textflow.ResponseOutcome {
 	}
 
 	forwardDurationMs := time.Since(forwardStart).Milliseconds()
-	upstreamLatencyMs, _ := GetContextInt64(b.c, gatewayhttp.OpsUpstreamLatencyMsKey)
+	upstreamLatencyMs, _ := attemptsupport.GetContextInt64(b.c, gatewayhttp.OpsUpstreamLatencyMsKey)
 	responseLatencyMs := forwardDurationMs
 	// Use the upstream phase only when it fits inside measured forwarding
 	// duration; missing or larger observations leave total time as the
@@ -272,7 +273,7 @@ func (b *openAIChatAttemptBridge) RetryReady(failure *textflow.AttemptFailure) b
 		if failoverErr.ShouldReportProviderScheduleFailure() {
 			// Record mid-stream Chat upstream failures in scheduler EWMA health
 			// when partial output already written prevents replaying elsewhere.
-			b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.reqModel, false, nil), false, nil, failoverErr.StatusCode, err)
+			b.reportAttemptScheduleResult(attemptsupport.OpenAIProviderScheduleModel(b.c, b.provider, b.reqModel, false, nil), false, nil, failoverErr.StatusCode, err)
 		} else if b.bindings.Selection.ObserveOpenAIProviderHealthFailure != nil {
 			b.bindings.Selection.ObserveOpenAIProviderHealthFailure(b.c.Request.Context(), b.provider, err)
 		}
@@ -285,7 +286,7 @@ func (b *openAIChatAttemptBridge) RetryReady(failure *textflow.AttemptFailure) b
 		*b.streamStarted = true
 	}
 	if failoverErr.ShouldReportProviderScheduleFailure() {
-		b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.reqModel, false, nil), false, nil, failoverErr.StatusCode, err)
+		b.reportAttemptScheduleResult(attemptsupport.OpenAIProviderScheduleModel(b.c, b.provider, b.reqModel, false, nil), false, nil, failoverErr.StatusCode, err)
 	}
 	return true
 }
@@ -357,7 +358,7 @@ func (b *openAIChatAttemptBridge) OtherFailure(err error) {
 	}
 
 	statusCode := 0
-	if v, ok := GetContextInt64(b.c, gatewayhttp.OpsUpstreamStatusCodeKey); ok {
+	if v, ok := attemptsupport.GetContextInt64(b.c, gatewayhttp.OpsUpstreamStatusCodeKey); ok {
 		statusCode = int(v)
 	} else if b.c != nil && b.c.Writer != nil && b.c.Writer.Written() {
 		statusCode = b.c.Writer.Status()
@@ -366,7 +367,7 @@ func (b *openAIChatAttemptBridge) OtherFailure(err error) {
 	if !recordedWarning {
 		b.support().RecordOpenAICyberWarning(b.c, b.reqLog, b.apiKey, b.provider, b.reqModel, statusCode, nil, err.Error())
 	}
-	b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.reqModel, false, nil), false, nil, statusCode, err)
+	b.reportAttemptScheduleResult(attemptsupport.OpenAIProviderScheduleModel(b.c, b.provider, b.reqModel, false, nil), false, nil, statusCode, err)
 	upstreamErrorAlreadyCommunicated := gatewayhttp.OpenAIForwardErrorAlreadyCommunicated(b.c, b.writerSizeBeforeForward, err)
 	b.wroteFallback = false
 	// Warning recording may already have supplied terminal output. Combine
@@ -395,9 +396,9 @@ func (b *openAIChatAttemptBridge) OtherFailure(err error) {
 // recording and funding effects remain owned by the outer text loop.
 func (b *openAIChatAttemptBridge) Success() {
 	if b.result != nil {
-		b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.reqModel, false, b.result), true, b.result.Timings.TTFTMs(), 0)
+		b.reportAttemptScheduleResult(attemptsupport.OpenAIProviderScheduleModel(b.c, b.provider, b.reqModel, false, b.result), true, b.result.Timings.TTFTMs(), 0)
 	} else {
-		b.reportAttemptScheduleResult(OpenAIProviderScheduleModel(b.c, b.provider, b.reqModel, false, b.result), true, nil, 0)
+		b.reportAttemptScheduleResult(attemptsupport.OpenAIProviderScheduleModel(b.c, b.provider, b.reqModel, false, b.result), true, nil, 0)
 	}
 	b.rebindEscapedStickySession()
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/moderationflow"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
@@ -141,7 +142,7 @@ func TestCompletionCaptureBeforeSubmission(t *testing.T) {
 					}))
 					<-workerHeld
 
-					support := &Support{
+					support := &attemptsupport.Support{
 						Submission: gatewayhttp.NewCompletionSubmission(pool, true),
 					}
 					if mode == "typed nil quota" {
@@ -326,7 +327,7 @@ func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
 			cyberTasks := &syncCyberTasks{}
 			result := &forward.OpenAIResult{Model: "gpt-5", UpstreamModel: "gpt-5"}
 			runtime := New(Bindings{
-				Support: &Support{
+				Support: &attemptsupport.Support{
 					Cyber: gatewayhttp.NewBoundCyberHandler(nil, nil, moderationflow.Runtime{Tasks: cyberTasks}),
 				},
 				Forward: ForwardPorts{
@@ -426,7 +427,7 @@ func TestAttemptForwardSkipsAndSharesCyberPayloadHash(t *testing.T) {
 			forwardErr := errors.New("upstream cyber policy violation")
 			runtime := New(Bindings{
 				Recorder: completion.NewRecorder(recording.Dependencies, recording.Options),
-				Support: &Support{
+				Support: &attemptsupport.Support{
 					Cyber: gatewayhttp.NewBoundCyberHandler(nil, nil, moderationflow.Runtime{
 						Recorder: completion.NewRecorder(cyberRecording.Dependencies, cyberRecording.Options),
 						Tasks:    cyberTasks,

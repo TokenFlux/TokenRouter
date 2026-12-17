@@ -16,7 +16,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/openaiattempt"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
@@ -57,7 +57,7 @@ func newDeepSeekTestRun(kind deepseek.ToolKind, groupID int64, bindings Bindings
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodPost, kind.EndpointPath(), nil)
-	bindings.Common.Support = &openaiattempt.Support{
+	bindings.Common.Support = &attemptsupport.Support{
 		Submission: gatewayhttp.NewCompletionSubmission(nil, true),
 	}
 	stream := false
@@ -99,8 +99,8 @@ func TestDeepSeekToolsReportsGroupSelectionFeedbackWithoutTTFT(t *testing.T) {
 			}
 
 			run, _ := newDeepSeekTestRun(deepseek.ToolOCR, 7, Bindings{
-				Common: openaiattempt.Bindings{
-					Selection: openaiattempt.SelectionPorts{
+				Common: attemptsupport.Bindings{
+					Selection: attemptsupport.SelectionPorts{
 						SelectProviderWithSchedulerForCapability: func(
 							context.Context,
 							*int64,
@@ -161,8 +161,8 @@ func TestDeepSeekToolsDegradedFastSwitchSkipsSameProviderPoolRetries(t *testing.
 	switchRecords := 0
 
 	run, _ := newDeepSeekTestRun(deepseek.ToolSearch, 9, Bindings{
-		Common: openaiattempt.Bindings{
-			Selection: openaiattempt.SelectionPorts{
+		Common: attemptsupport.Bindings{
+			Selection: attemptsupport.SelectionPorts{
 				SelectProviderWithSchedulerForCapability: func(
 					_ context.Context,
 					_ *int64,
@@ -230,8 +230,8 @@ func TestDeepSeekToolsDeduplicatesPoolRetryNegativeFeedback(t *testing.T) {
 	var scheduleObservations []deepSeekScheduleObservation
 
 	run, _ := newDeepSeekTestRun(deepseek.ToolTTS, 12, Bindings{
-		Common: openaiattempt.Bindings{
-			Selection: openaiattempt.SelectionPorts{
+		Common: attemptsupport.Bindings{
+			Selection: attemptsupport.SelectionPorts{
 				SelectProviderWithSchedulerForCapability: func(
 					_ context.Context,
 					_ *int64,
@@ -311,8 +311,8 @@ func TestDeepSeekToolsSkipsNegativeFeedbackOnCanceledAndNonFailoverErrors(t *tes
 
 	makeBindings := func(forwardFn func(context.Context, *gin.Context, *gatewayprovider.ExecutionProvider, deepseek.ToolKind, deepseek.PreparedToolRequest) (deepseek.ToolResult, error)) Bindings {
 		return Bindings{
-			Common: openaiattempt.Bindings{
-				Selection: openaiattempt.SelectionPorts{
+			Common: attemptsupport.Bindings{
+				Selection: attemptsupport.SelectionPorts{
 					SelectProviderWithSchedulerForCapability: func(
 						context.Context,
 						*int64,

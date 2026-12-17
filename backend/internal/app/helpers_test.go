@@ -51,6 +51,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/mediaentry"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/openaiattempt"
 	httptestkit "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/testkit"
@@ -281,7 +282,7 @@ type gatewayHTTPEndpointsFixture struct {
 	// openAIAttemptSupport rebuilds attempt bindings from retained inputs,
 	// including the current recorder choice used by direct error and
 	// warning assertions.
-	openAIAttemptSupport func() *openaiattempt.Support
+	openAIAttemptSupport func() *attemptsupport.Support
 	// rejectIfCyberSessionBlocked copies the supplied key before delegating
 	// to the current cyber handler, exposing group-scoped session block
 	// decisions to tests.
@@ -1433,11 +1434,11 @@ func newGatewayHTTPEndpoints(input gatewayHTTPFixtureInput) *gatewayHTTPEndpoint
 		common, _, blocks := base()
 		options := responsesWSOptions(input.Config)
 		options.MaxProviderSwitches = input.MaxSwitches
-		return wshttp.New(options, responsesWSBindings(sockets, input.Credentials, input.Funding, input.Keys, common, input.Prompts, blocks, input.Choices, planner, nil))
+		return wshttp.New(options, responsesWSBindings(sockets, input.Credentials, input.Funding, input.Keys, provideTransportBindings(common), input.Prompts, blocks, input.Choices, planner, nil))
 	}
 	media := func() *mediaentry.Runtime {
 		common, _, _ := base()
-		bindings := mediaBindings(responses, input.Credentials, input.Keys, input.Funding, common, resources(), nil, input.Config, input.Source.Grok, provideGrokVideoTasks(nil, input.Config), input.Source.Auxiliary, images, planner, cache, nil, nil)
+		bindings := mediaBindings(responses, input.Credentials, input.Keys, input.Funding, provideTransportBindings(common), resources(), nil, input.Config, input.Source.Grok, provideGrokVideoTasks(nil, input.Config), input.Source.Auxiliary, images, planner, cache, nil, nil)
 		bindings.Options.MaxSwitches = input.MaxSwitches
 		bindings.EligibilityProber = nil
 		return mediaentry.New(bindings)
@@ -1451,7 +1452,7 @@ func newGatewayHTTPEndpoints(input gatewayHTTPFixtureInput) *gatewayHTTPEndpoint
 	f.GrokVideoGeneration = func(c *gin.Context) { media().MediaHTTPHandler().GrokVideoGeneration(c) }
 	f.GrokVideoStatus = func(c *gin.Context) { media().MediaHTTPHandler().GrokVideoStatus(c) }
 	f.httpResources = resources
-	f.openAIAttemptSupport = func() *openaiattempt.Support { common, _, _ := base(); return common.Support }
+	f.openAIAttemptSupport = func() *attemptsupport.Support { common, _, _ := base(); return common.Support }
 	f.rejectIfCyberSessionBlocked = func(c *gin.Context, key *apikey.APIKey, body []byte, model string, format gatewayhttp.CyberBlockFormat) bool {
 		_, cyber, _ := base()
 		return cyber.RejectSession(c, apikey.CopyAPIKey(key), body, model, format)
@@ -3997,14 +3998,14 @@ func RegisterGatewayRoutes(
 	}
 	commonOpenAI := provideOpenAIAttemptBindings(nil, nil, nil, nil, nil, nil, GatewayCompletionRecorders{}, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	openAIRuntime := provideOpenAITextAttemptRuntime(commonOpenAI)
-	mediaRuntime := provideMediaRuntime(nil, nil, nil, nil, nil, nil, commonOpenAI, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	mediaRuntime := provideMediaRuntime(nil, nil, nil, nil, nil, nil, provideTransportBindings(commonOpenAI), nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	openAITextHTTP := h.OpenAITextHTTP
 	if openAITextHTTP == nil && h.OpenAIEnabled {
 		openAITextHTTP = provideOpenAITextHTTP(nil, nil, nil, nil, nil, nil, nil, nil, nil, openAIRuntime, activity, nil, nil, nil, nil)
 	}
 	responsesWSHTTP := h.ResponsesWSHTTP
 	if responsesWSHTTP == nil && h.OpenAIEnabled {
-		responsesWSHTTP = provideResponsesWSHTTP(nil, nil, nil, nil, commonOpenAI, nil, nil, nil, activity, nil, nil, nil, nil, nil)
+		responsesWSHTTP = provideResponsesWSHTTP(nil, nil, nil, nil, provideTransportBindings(commonOpenAI), nil, nil, nil, activity, nil, nil, nil, nil, nil)
 	}
 	modelsHTTP := h.ModelsHTTP
 	if modelsHTTP == nil && h.TextEnabled {
@@ -5837,7 +5838,7 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 		errorRules, nil, recorders, nil, availability, compatChoices, unified, genericChoices, funding, nil, planner, cache,
 	)
 	mediaRuntime := mediaentry.New(mediaBindings(
-		source.Responses, credentials, keys, funding, commonOpenAI, resources, nil, cfg,
+		source.Responses, credentials, keys, funding, provideTransportBindings(commonOpenAI), resources, nil, cfg,
 		source.Grok, provideGrokVideoTasks(cache, cfg), source.Auxiliary,
 		provideOpenAIImages(source.Text, activity), planner, cache, nil, nil,
 	))

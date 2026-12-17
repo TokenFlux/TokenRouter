@@ -17,7 +17,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/errorpolicy"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
-	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/openaiattempt"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewayprovider "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	gatewaytestkit "github.com/TokenFlux/TokenRouter/internal/gateway/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry"
@@ -58,7 +58,7 @@ func TestSystemOneFailoverRules(t *testing.T) {
 			rule.SkipMonitoring = true
 			rules := gatewaytestkit.ErrorRules([]*errorpolicy.ErrorPassthroughRule{rule})
 			defer rules.Stop()
-			runtime := New(Bindings{Common: openaiattempt.Bindings{Support: &openaiattempt.Support{Rules: rules}}})
+			runtime := New(Bindings{Common: attemptsupport.Bindings{Support: &attemptsupport.Support{Rules: rules}}})
 			(mediaHTTPAdapter{runtime}).BindErrors(c)
 			run := &systemOneRun{h: runtime, c: c}
 			run.End(&forward.UpstreamFailoverError{StatusCode: 503, ResponseBody: []byte(`{"error":{"message":"busy"}}`), ResponseHeaders: http.Header{"Retry-After": []string{"17"}}})

@@ -1,4 +1,4 @@
-package openaiattempt
+package attemptsupport
 
 import (
 	"net/http"
