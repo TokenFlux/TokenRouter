@@ -207,6 +207,51 @@
     </SettingsSection>
   </SettingsCard>
 
+  <!-- Site-wide thresholds apply to all enabled marketplace metrics. -->
+  <SettingsCard
+    :title="t('admin.settings.marketplaceMetrics.title')"
+    :description="t('admin.settings.marketplaceMetrics.description')"
+  >
+    <SettingsSection>
+      <SettingRow
+        id="marketplace-metrics-min-samples"
+        field
+        label-for="marketplace-metrics-min-samples"
+        :label="t('admin.settings.marketplaceMetrics.minSamples')"
+        :hint="t('admin.settings.marketplaceMetrics.minSamplesHint')"
+      >
+        <input
+          id="marketplace-metrics-min-samples"
+          v-model.number="form.marketplace_metrics_min_samples"
+          type="number"
+          min="0"
+          :max="Number.MAX_SAFE_INTEGER"
+          step="1"
+          required
+          class="input"
+        />
+      </SettingRow>
+      <SettingRow
+        id="marketplace-metrics-min-input-tokens"
+        field
+        label-for="marketplace-metrics-min-input-tokens"
+        :label="t('admin.settings.marketplaceMetrics.minInputTokens')"
+        :hint="t('admin.settings.marketplaceMetrics.minInputTokensHint')"
+      >
+        <input
+          id="marketplace-metrics-min-input-tokens"
+          v-model.number="form.marketplace_metrics_min_input_tokens"
+          type="number"
+          min="0"
+          :max="Number.MAX_SAFE_INTEGER"
+          step="1"
+          required
+          class="input"
+        />
+      </SettingRow>
+    </SettingsSection>
+  </SettingsCard>
+
   <!-- Marketplace availability windows. -->
   <SettingsCard
     :title="t('admin.settings.marketplaceAvailability.title')"

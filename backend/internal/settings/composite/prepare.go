@@ -111,7 +111,10 @@ func prepareSnapshot(settings *Snapshot, gatewayRules gateway.AdminSettingsRules
 	settings.ApplyBillingAdminSettings(billingInput)
 
 	routingInput := settings.RoutingAdminSettings()
-	routingValues := routing.PrepareAdminSettings(&routingInput)
+	routingValues, err := routing.PrepareAdminSettings(&routingInput)
+	if err != nil {
+		return nil, err
+	}
 	settings.ApplyRoutingAdminSettings(routingInput)
 
 	forwardedInput, forwardedValues, err := runtimeconfig.PrepareForwardedSettings(runtimeconfig.ForwardedInput{APIKeyACLTrustForwardedIP: settings.APIKeyACLTrustForwardedIP, ForwardedClientIPHeaders: settings.ForwardedClientIPHeaders})

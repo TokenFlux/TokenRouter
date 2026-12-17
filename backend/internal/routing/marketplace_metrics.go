@@ -3,7 +3,6 @@ package routing
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -23,8 +22,7 @@ import (
 // that group's requestable catalog or enabled standalone DeepSeek tools,
 // resolves any configured group model mapping target into candidate internal
 // model names, and masks disabled metrics before returning weighted averages.
-// Exact sample counts remain internal and surface only as a boolean low-sample
-// hint.
+// Exact sample counts remain internal and surface only as low-sample hints.
 
 const (
 	// FeatureKeyMarketplaceRuntimeMetrics stores per-group boolean switches for
@@ -39,10 +37,6 @@ const (
 	MarketplaceMetricCacheHitRate MarketplaceRuntimeMetric = "cache_hit_rate"
 	// MarketplaceMetricAvgDuration selects average total request duration (ms).
 	MarketplaceMetricAvgDuration MarketplaceRuntimeMetric = "avg_duration"
-
-	// marketplaceMetricsLowSampleThreshold flags non-empty windows with fewer
-	// than ten observed user requests without revealing exact request volume.
-	marketplaceMetricsLowSampleThreshold = 10
 )
 
 // marketplaceRuntimeMetricOrder defines canonical display and serialization
@@ -81,25 +75,26 @@ type MarketplaceRuntimeMetricsRequest struct {
 	Timezone    string    // reporting IANA timezone name
 }
 
-// MarketplaceRuntimeMetricsSummary holds weighted averages across a queried
-// window. SampleCount stays internal to routing and converts to LowSample on
-// the public result.
+// MarketplaceRuntimeMetricsSummary covers a single bucket or the whole window.
+// Only the unmasked storage snapshot carries counts and token weights.
 type MarketplaceRuntimeMetricsSummary struct {
-	SampleCount     int64    // internal total user request count
-	AvgTTFTMs       *float64 // sample-weighted TTFT average in ms
-	AvgTPS          *float64 // sample-weighted TPS average
-	AvgCacheHitRate *float64 // token-weighted cache hit percentage
-	AvgDurationMs   *float64 // sample-weighted total duration in ms
+	SampleCount         int64                      // matching user requests
+	TTFTSampleCount     int64                      // eligible first-token observations
+	TPSSampleCount      int64                      // eligible streaming speed observations
+	DurationSampleCount int64                      // non-null durations
+	TotalInputTokens    int64                      // ordinary input plus cache writes and reads
+	LowSampleMetrics    []MarketplaceRuntimeMetric // enabled measurements with insufficient data
+	AvgTTFTMs           *float64                   // sample-weighted TTFT average in ms
+	AvgTPS              *float64                   // sample-weighted TPS average
+	AvgCacheHitRate     *float64                   // token-weighted cache hit percentage
+	AvgDurationMs       *float64                   // sample-weighted total duration in ms
 }
 
 // MarketplaceRuntimeMetricsPoint holds one local-timezone bucket's weighted
 // averages; absent measurements remain nil.
 type MarketplaceRuntimeMetricsPoint struct {
-	Bucket          string   // formatted local bucket timestamp key
-	AvgTTFTMs       *float64 // bucket TTFT average in ms
-	AvgTPS          *float64 // bucket TPS average
-	AvgCacheHitRate *float64 // bucket cache hit percentage
-	AvgDurationMs   *float64 // bucket total duration in ms
+	Bucket                           string // formatted local bucket timestamp key
+	MarketplaceRuntimeMetricsSummary        // weighted observations for this bucket
 }
 
 // MarketplaceRuntimeMetricsSnapshot carries raw unmasked storage averages for
@@ -119,7 +114,7 @@ type MarketplaceRuntimeMetricsResult struct {
 	Granularity    string                           // applied bucket precision
 	Timezone       string                           // applied reporting IANA timezone
 	EnabledMetrics []MarketplaceRuntimeMetric       // group-enabled metrics in display order
-	LowSample      bool                             // true when 0 < samples < 10
+	LowSample      bool                             // nonempty window below the site request minimum
 	Summary        MarketplaceRuntimeMetricsSummary // masked period weighted averages
 	Points         []MarketplaceRuntimeMetricsPoint // masked ordered bucket averages
 }
@@ -253,12 +248,16 @@ func (s *Marketplace) GetVisibleModelRuntimeMetrics(ctx context.Context, access 
 		return result, nil
 	}
 
-	// Flag small non-empty windows without exposing absolute sample counts.
-	result.LowSample = snapshot.Summary.SampleCount > 0 && snapshot.Summary.SampleCount < marketplaceMetricsLowSampleThreshold
-	result.Summary = maskRuntimeMetricsSummary(snapshot.Summary, enabled)
+	// Read thresholds once after loading the cached, policy-independent snapshot.
+	thresholds := s.runtimeMetricThresholds(ctx)
+	result.LowSample = snapshot.Summary.SampleCount > 0 && snapshot.Summary.SampleCount < int64(thresholds.MarketplaceMetricsMinSamples)
+	result.Summary = thresholds.maskRuntimeMetrics(snapshot.Summary, enabled)
 	result.Points = make([]MarketplaceRuntimeMetricsPoint, 0, len(snapshot.Points))
 	for _, point := range snapshot.Points {
-		result.Points = append(result.Points, maskRuntimeMetricsPoint(point, enabled))
+		result.Points = append(result.Points, MarketplaceRuntimeMetricsPoint{
+			Bucket:                           point.Bucket,
+			MarketplaceRuntimeMetricsSummary: thresholds.maskRuntimeMetrics(point.MarketplaceRuntimeMetricsSummary, enabled),
+		})
 	}
 	return result, nil
 }
@@ -341,40 +340,47 @@ func resolveGroupMetricModelCandidates(group *Group, modelID string) []string {
 	return candidates
 }
 
-// maskRuntimeMetricsSummary retains only metrics enabled for the group and
-// zeroes SampleCount so callers cannot serialize internal traffic totals.
-func maskRuntimeMetricsSummary(summary MarketplaceRuntimeMetricsSummary, enabled []MarketplaceRuntimeMetric) MarketplaceRuntimeMetricsSummary {
-	out := MarketplaceRuntimeMetricsSummary{}
-	if slices.Contains(enabled, MarketplaceMetricTTFT) {
-		out.AvgTTFTMs = summary.AvgTTFTMs
+// runtimeMetricThresholds reads both limits together. Unavailable settings
+// fall back to the same defaults as the administrator form.
+func (s *Marketplace) runtimeMetricThresholds(ctx context.Context) *AdminSettings {
+	if s.settings == nil {
+		return ReadAdminSettings(nil)
 	}
-	if slices.Contains(enabled, MarketplaceMetricTPS) {
-		out.AvgTPS = summary.AvgTPS
+	values, err := s.settings.GetMultiple(ctx, []string{SettingKeyMarketplaceMetricsMinSamples, SettingKeyMarketplaceMetricsMinInputTokens})
+	if err != nil {
+		if s.options.Warn != nil {
+			s.options.Warn("failed to read marketplace sample thresholds", "error", err)
+		}
+		return ReadAdminSettings(nil)
 	}
-	if slices.Contains(enabled, MarketplaceMetricCacheHitRate) {
-		out.AvgCacheHitRate = summary.AvgCacheHitRate
-	}
-	if slices.Contains(enabled, MarketplaceMetricAvgDuration) {
-		out.AvgDurationMs = summary.AvgDurationMs
-	}
-	return out
+	return ReadAdminSettings(values)
 }
 
-// maskRuntimeMetricsPoint retains only bucket metric values enabled for the
-// group while preserving the bucket timestamp label.
-func maskRuntimeMetricsPoint(point MarketplaceRuntimeMetricsPoint, enabled []MarketplaceRuntimeMetric) MarketplaceRuntimeMetricsPoint {
-	out := MarketplaceRuntimeMetricsPoint{Bucket: point.Bucket}
-	if slices.Contains(enabled, MarketplaceMetricTTFT) {
-		out.AvgTTFTMs = point.AvgTTFTMs
-	}
-	if slices.Contains(enabled, MarketplaceMetricTPS) {
-		out.AvgTPS = point.AvgTPS
-	}
-	if slices.Contains(enabled, MarketplaceMetricCacheHitRate) {
-		out.AvgCacheHitRate = point.AvgCacheHitRate
-	}
-	if slices.Contains(enabled, MarketplaceMetricAvgDuration) {
-		out.AvgDurationMs = point.AvgDurationMs
+// maskRuntimeMetrics evaluates each enabled value against its own denominator.
+// The result never retains raw weights, hidden metrics or flags for absent data.
+// @project-doc docs/interfaces/model_catalog_and_marketplace.md#marketplace_runtime_metrics
+func (s *AdminSettings) maskRuntimeMetrics(raw MarketplaceRuntimeMetricsSummary, enabled []MarketplaceRuntimeMetric) MarketplaceRuntimeMetricsSummary {
+	var out MarketplaceRuntimeMetricsSummary
+	minSamples := int64(s.MarketplaceMetricsMinSamples)
+	for _, metric := range enabled {
+		var low bool
+		switch metric {
+		case MarketplaceMetricTTFT:
+			out.AvgTTFTMs = raw.AvgTTFTMs
+			low = raw.AvgTTFTMs != nil && raw.TTFTSampleCount < minSamples
+		case MarketplaceMetricTPS:
+			out.AvgTPS = raw.AvgTPS
+			low = raw.AvgTPS != nil && raw.TPSSampleCount < minSamples
+		case MarketplaceMetricCacheHitRate:
+			out.AvgCacheHitRate = raw.AvgCacheHitRate
+			low = raw.AvgCacheHitRate != nil && (raw.SampleCount < minSamples || raw.TotalInputTokens < int64(s.MarketplaceMetricsMinInputTokens))
+		case MarketplaceMetricAvgDuration:
+			out.AvgDurationMs = raw.AvgDurationMs
+			low = raw.AvgDurationMs != nil && raw.DurationSampleCount < minSamples
+		}
+		if low {
+			out.LowSampleMetrics = append(out.LowSampleMetrics, metric)
+		}
 	}
 	return out
 }

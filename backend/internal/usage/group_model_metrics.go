@@ -40,28 +40,29 @@ type GroupModelMetricsQuery struct {
 	Timezone    string    // reporting IANA timezone name
 }
 
-// GroupModelMetricsSummary holds period-wide weighted averages and internal
-// sample counts across a queried window.
+// GroupModelMetricsSummary holds weighted averages and internal
+// sample counts for a time bucket or the entire window.
 type GroupModelMetricsSummary struct {
-	// SampleCount records total matching user requests across the window. Public
+	// SampleCount records matching user requests for this interval. Public
 	// marketplace adapters convert it to a low-sample flag without exposing the
 	// numeric count.
-	SampleCount     int64    // total matching user requests
-	AvgTTFTMs       *float64 // sample-weighted TTFT average in ms
-	AvgTPS          *float64 // sample-weighted TPS average
-	AvgCacheHitRate *float64 // token-weighted cache hit percentage
-	AvgDurationMs   *float64 // sample-weighted total duration in ms
+	SampleCount         int64    // total matching user requests
+	TTFTSampleCount     int64    // eligible first-token observations
+	TPSSampleCount      int64    // eligible streaming speed observations
+	DurationSampleCount int64    // non-null durations
+	TotalInputTokens    int64    // ordinary input plus cache writes and reads
+	AvgTTFTMs           *float64 // sample-weighted TTFT average in ms
+	AvgTPS              *float64 // sample-weighted TPS average
+	AvgCacheHitRate     *float64 // token-weighted cache hit percentage
+	AvgDurationMs       *float64 // sample-weighted total duration in ms
 }
 
 // GroupModelMetricsPoint holds one local-timezone bucket's weighted runtime
 // averages. Absent measurements stay nil so charts distinguish idle periods from
 // measured zeros.
 type GroupModelMetricsPoint struct {
-	Bucket          string   // formatted local bucket timestamp key
-	AvgTTFTMs       *float64 // bucket TTFT average in ms
-	AvgTPS          *float64 // bucket TPS average
-	AvgCacheHitRate *float64 // bucket cache hit percentage
-	AvgDurationMs   *float64 // bucket total duration in ms
+	Bucket                   string // formatted local bucket timestamp key
+	GroupModelMetricsSummary        // averages and weights for this bucket
 }
 
 // GroupModelMetricsResult pairs period-wide weighted averages with ordered

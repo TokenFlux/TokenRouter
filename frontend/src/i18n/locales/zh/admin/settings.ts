@@ -189,6 +189,17 @@ export default {
         actualCost: '实际消费',
       },
     },
+    marketplaceMetrics: {
+      title: '模型广场运行数据样本阈值',
+      description:
+        '适用于全站所有分组。样本不足的时段以虚线标记，仍计入区间均值。任一项设为 0 可关闭该项判断。',
+      minSamples: '最低有效样本数',
+      minSamplesHint: '首字延迟、输出速度和总耗时分别统计有效样本，缓存命中率按请求数判断。',
+      minInputTokens: '最低输入 Token 数',
+      minInputTokensHint:
+        '仅用于缓存命中率，包含普通输入、缓存写入和缓存读取。请求数或输入量低于阈值时均会标记。',
+      invalidThreshold: '模型广场样本阈值必须是 0 到 {max} 之间的整数。',
+    },
     marketplaceAvailability: {
       title: '模型广场可用率',
       description: '调整公开模型广场可用率条的统计窗口和柱状粒度，保存后下次刷新模型广场立即生效。',

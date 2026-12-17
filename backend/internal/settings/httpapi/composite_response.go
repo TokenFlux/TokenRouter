@@ -196,6 +196,8 @@ func buildSystemSettingsResponse(
 		USDExchangeRate:                                  settings.USDExchangeRate,
 		MarketplaceAvailabilityWindowDays:                settings.MarketplaceAvailabilityWindowDays,
 		MarketplaceAvailabilityBucketMinutes:             settings.MarketplaceAvailabilityBucketMinutes,
+		MarketplaceMetricsMinSamples:                     settings.MarketplaceMetricsMinSamples,
+		MarketplaceMetricsMinInputTokens:                 settings.MarketplaceMetricsMinInputTokens,
 		GrokDefaultTextModel:                             settings.GrokDefaultTextModel,
 		GrokDefaultBaseURLMode:                           settings.GrokDefaultBaseURLMode,
 		EnableIdentityPatch:                              settings.EnableIdentityPatch,

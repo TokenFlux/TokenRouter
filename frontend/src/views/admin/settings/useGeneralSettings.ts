@@ -43,6 +43,8 @@ export type GeneralSettingsForm = Pick<
   | 'home_featured_models'
   | 'localized_settings'
   | 'marketplace_availability_bucket_minutes'
+  | 'marketplace_metrics_min_samples'
+  | 'marketplace_metrics_min_input_tokens'
   | 'marketplace_availability_window_days'
   | 'reasoning_point_rmb_unit_price'
   | 'site_logo'

@@ -163,24 +163,8 @@ export const alignMetricBuckets = (
   )
 }
 
-// metricValueFromPoint reads one metric's numeric value or null from a bucket.
-export const metricValueFromPoint = (
-  point: MarketplaceModelRuntimeMetricsPoint,
-  metric: MarketplaceRuntimeMetricKey,
-): number | null => {
-  const raw =
-    metric === 'ttft'
-      ? point.avg_ttft_ms
-      : metric === 'tps'
-        ? point.avg_tps
-        : metric === 'cache_hit_rate'
-          ? point.avg_cache_hit_rate
-          : point.avg_duration_ms
-  return typeof raw === 'number' && Number.isFinite(raw) ? raw : null
-}
-
-// metricValueFromSummary reads one metric's period-wide weighted average or null.
-export const metricValueFromSummary = (
+// metricValue reads the weighted value of a bucket or the full period.
+export const metricValue = (
   summary: MarketplaceModelRuntimeMetricsSummary | undefined,
   metric: MarketplaceRuntimeMetricKey,
 ): number | null => {
@@ -195,6 +179,13 @@ export const metricValueFromSummary = (
           : summary.avg_duration_ms
   return typeof raw === 'number' && Number.isFinite(raw) ? raw : null
 }
+
+// isLowSample only marks measured values. Older responses have no per-metric hints.
+export const isLowSample = (
+  data: MarketplaceModelRuntimeMetricsSummary | undefined,
+  metric: MarketplaceRuntimeMetricKey,
+): boolean =>
+  data?.low_sample_metrics?.includes(metric) === true && metricValue(data, metric) !== null
 
 // formatRuntimeMetricValue formats a metric value with its unit, or '—' when
 // no observations exist for that metric.
@@ -255,8 +246,9 @@ export const setCachedRuntimeMetrics = (
   metricsCache.set(key, { data, expiresAt: now + CACHE_TTL_MS })
 }
 
-// clearRuntimeMetricsCache clears all client-cached snapshots (used on account
-// switches and unit tests).
-export const clearRuntimeMetricsCache = (): void => {
-  metricsCache.clear()
+// clearRuntimeMetricsCache discards one failed query or all snapshots when
+// the current account or site settings change.
+export const clearRuntimeMetricsCache = (key?: string): void => {
+  if (key === undefined) metricsCache.clear()
+  else metricsCache.delete(key)
 }

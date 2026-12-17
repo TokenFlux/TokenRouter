@@ -18,6 +18,7 @@ import {
   type ChartData,
   type ChartOptions,
   type Plugin,
+  type ScriptableLineSegmentContext,
   type TooltipItem,
 } from 'chart.js'
 import { Line } from 'vue-chartjs'
@@ -30,7 +31,8 @@ import type {
 import {
   formatRuntimeMetricAxisValue,
   formatRuntimeMetricValue,
-  metricValueFromPoint,
+  isLowSample,
+  metricValue,
   type RuntimeMetricsGranularity,
 } from './modelRuntimeMetrics'
 
@@ -65,15 +67,29 @@ const surfaceColor = computed(() => (isDark.value ? CARD_SURFACE.dark : CARD_SUR
 
 // series extracts numeric values or nulls for the selected metric in bucket order.
 const series = computed<Array<number | null>>(() =>
-  props.points.map((point) => metricValueFromPoint(point, props.metric)),
+  props.points.map((point) => metricValue(point, props.metric)),
 )
 
-// pointRadii renders a small dot only for isolated single-bucket points whose
-// neighbors are null so single observations remain visible when spanGaps is false.
+// A low-sample observation affects both adjacent segments, never the underlying
+// values or the gaps left by idle buckets.
+const lowSamples = computed(() => props.points.map((point) => isLowSample(point, props.metric)))
+
+function isLowSampleSegment({ p0DataIndex, p1DataIndex }: ScriptableLineSegmentContext): boolean {
+  return lowSamples.value[p0DataIndex] || lowSamples.value[p1DataIndex]
+}
+
+// Keep the fill distinct even on hover. Isolated points have no adjacent
+// segments that could otherwise distinguish low samples from normal readings.
+const pointFills = computed(() =>
+  lowSamples.value.map((low) => (low ? surfaceColor.value : mainColor.value)),
+)
+
+// Show every low-sample marker and any isolated normal reading.
 const pointRadii = computed<number[]>(() => {
   const vals = series.value
   return vals.map((val, idx) => {
     if (val === null) return 0
+    if (lowSamples.value[idx]) return 3
     const prevNull = idx === 0 || vals[idx - 1] === null
     const nextNull = idx === vals.length - 1 || vals[idx + 1] === null
     return prevNull && nextNull ? 3 : 0
@@ -108,12 +124,19 @@ const chartData = computed<ChartData<'line', Array<number | null>>>(() => ({
       tension: 0.25,
       fill: false,
       spanGaps: false,
+      // Leave room for the entire hover ring at the zero and 100% boundaries.
+      clip: 6,
+      segment: {
+        borderDash: (segment) => (isLowSampleSegment(segment) ? [4, 4] : undefined),
+        borderColor: (segment) =>
+          isLowSampleSegment(segment) ? mainColor.value + '80' : mainColor.value,
+      },
       pointRadius: pointRadii.value,
       pointHoverRadius: 4.5,
-      pointBackgroundColor: surfaceColor.value,
+      pointBackgroundColor: pointFills.value,
       pointBorderColor: mainColor.value,
       pointBorderWidth: 2,
-      pointHoverBackgroundColor: surfaceColor.value,
+      pointHoverBackgroundColor: pointFills.value,
       pointHoverBorderColor: mainColor.value,
       pointHoverBorderWidth: 2,
     },
@@ -144,19 +167,31 @@ const crosshairPlugin: Plugin<'line'> = {
 // drawAverageCapsule renders a compact rounded pill at the right edge of the
 // dashed period-average line without overflowing the chart area.
 function drawAverageCapsule(
-  ctx: CanvasRenderingContext2D,
+  chart: Chart<'line'>,
   text: string,
-  chartArea: Chart['chartArea'],
   y: number,
   fill: string,
   textColor: string,
 ): void {
+  const { ctx, chartArea } = chart
   const width = ctx.measureText(text).width + LABEL_PADDING_X * 2
   const x = Math.max(chartArea.left, chartArea.right - width)
   const clampedY = Math.min(
     Math.max(y - LABEL_HEIGHT / 2, chartArea.top),
     chartArea.bottom - LABEL_HEIGHT,
   )
+  // The legend already shows this value. Keep the latest measurements visible
+  // when the average label would cover the line or a low-sample marker.
+  const overlaps = chart
+    .getDatasetMeta(0)
+    .data.some(
+      (point, index) =>
+        series.value[index] !== null &&
+        point.x >= x - 6 &&
+        point.y >= clampedY - 6 &&
+        point.y <= clampedY + LABEL_HEIGHT + 6,
+    )
+  if (overlaps) return
   ctx.fillStyle = fill
   ctx.beginPath()
   if (typeof ctx.roundRect === 'function') {
@@ -197,7 +232,7 @@ const averageLinePlugin: Plugin<'line'> = {
     ctx.font = `500 ${CHART_TICK_FONT_SIZE + 1}px ${ChartJS.defaults.font.family}`
     ctx.textBaseline = 'middle'
     const label = `${t('marketplace.runtimeMetrics.average')} · ${formatRuntimeMetricValue(props.metric, avg)}`
-    drawAverageCapsule(ctx, label, chartArea, y, surfaceColor.value, themeColors.value.muted)
+    drawAverageCapsule(chart, label, y, surfaceColor.value, themeColors.value.muted)
     ctx.restore()
   },
 }
@@ -209,7 +244,7 @@ const chartOptions = computed<ChartOptions<'line'>>(() => ({
   maintainAspectRatio: false,
   animation: false,
   interaction: { mode: 'index', intersect: false },
-  layout: { padding: { top: 8, right: 4, bottom: 0, left: 0 } },
+  layout: { padding: { top: 8, right: 8, bottom: 0, left: 0 } },
   plugins: {
     legend: { display: false },
     tooltip: {
@@ -221,6 +256,12 @@ const chartOptions = computed<ChartOptions<'line'>>(() => ({
           const val = typeof item.parsed.y === 'number' ? item.parsed.y : null
           return `${t(`marketplace.runtimeMetrics.shortLabels.${props.metric}`)}: ${formatRuntimeMetricValue(props.metric, val)}`
         },
+        footer: (items: TooltipItem<'line'>[]) => {
+          const idx = items[0]?.dataIndex
+          return idx !== undefined && lowSamples.value[idx]
+            ? t('marketplace.runtimeMetrics.lowSamplePoint')
+            : ''
+        },
         // afterBody surfaces the other group-enabled metrics observed in the
         // same bucket without ever displaying request counts.
         afterBody: (items: TooltipItem<'line'>[]) => {
@@ -231,7 +272,7 @@ const chartOptions = computed<ChartOptions<'line'>>(() => ({
           const lines: string[] = []
           for (const key of props.enabledMetrics) {
             if (key === props.metric) continue
-            const val = metricValueFromPoint(point, key)
+            const val = metricValue(point, key)
             if (val === null) continue
             lines.push(
               `${t(`marketplace.runtimeMetrics.shortLabels.${key}`)}: ${formatRuntimeMetricValue(key, val)}`,
@@ -250,6 +291,7 @@ const chartOptions = computed<ChartOptions<'line'>>(() => ({
         color: themeColors.value.text,
         maxRotation: 0,
         autoSkip: true,
+        autoSkipPadding: 16,
         maxTicksLimit: 7,
         font: { size: CHART_TICK_FONT_SIZE },
         callback(_value, index) {

@@ -977,6 +977,37 @@ describe('admin SettingsView payment visible method controls', () => {
     adminSettingsFetch.mockResolvedValue(undefined)
   })
 
+  // Older responses omit the thresholds. The draft uses site defaults and
+  // persists explicit zero independently of the token limit.
+  it('validates and persists global marketplace sample thresholds', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const samples = wrapper.get<HTMLInputElement>('#marketplace-metrics-min-samples')
+    const tokens = wrapper.get<HTMLInputElement>('#marketplace-metrics-min-input-tokens')
+    expect(samples.element.value).toBe('5')
+    expect(tokens.element.value).toBe('10000')
+    expect(samples.element.max).toBe(String(Number.MAX_SAFE_INTEGER))
+    expect(tokens.element.max).toBe(String(Number.MAX_SAFE_INTEGER))
+    for (const invalid of ['', '-1', '1.5', String(Number.MAX_SAFE_INTEGER + 1)]) {
+      await samples.setValue(invalid)
+      await saveFromSaveBar(wrapper)
+      expect(showError).toHaveBeenCalledWith('admin.settings.marketplaceMetrics.invalidThreshold')
+      expect(updateSettings).not.toHaveBeenCalled()
+    }
+    await samples.setValue('0')
+    await tokens.setValue(String(Number.MAX_SAFE_INTEGER + 1))
+    await saveFromSaveBar(wrapper)
+    expect(updateSettings).not.toHaveBeenCalled()
+    await tokens.setValue(String(Number.MAX_SAFE_INTEGER))
+    await saveFromSaveBar(wrapper)
+    expect(updateSettings.mock.calls[0]?.[0]).toMatchObject({
+      marketplace_metrics_min_samples: 0,
+      marketplace_metrics_min_input_tokens: Number.MAX_SAFE_INTEGER,
+    })
+    expect(samples.element.value).toBe('0')
+    expect(tokens.element.value).toBe(String(Number.MAX_SAFE_INTEGER))
+  })
+
   // Saving a dirty bulk field crosses four asynchronous persistence and refresh
   // steps. Each dependent request waits until its preceding promise completes, and
   // independent targets save in registration order despite edits in reverse order.

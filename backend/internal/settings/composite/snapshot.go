@@ -244,6 +244,8 @@ type Snapshot struct {
 	USDExchangeRate                      float64                              // RMB amount per USD conversion
 	MarketplaceAvailabilityWindowDays    int                                  // days
 	MarketplaceAvailabilityBucketMinutes int                                  // minutes
+	MarketplaceMetricsMinSamples         int                                  // minimum eligible samples
+	MarketplaceMetricsMinInputTokens     int                                  // minimum cache denominator
 
 	EnableIdentityPatch bool   `json:"enable_identity_patch"` // Claude-to-Gemini identity patch switch
 	IdentityPatchPrompt string `json:"identity_patch_prompt"` // configured identity replacement prompt

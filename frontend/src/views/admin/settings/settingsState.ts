@@ -136,6 +136,8 @@ export function createSettingsForm() {
     reasoning_point_rmb_unit_price: 0,
     usd_exchange_rate: 0,
     marketplace_availability_window_days: marketplaceAvailabilityWindowDaysDefault,
+    marketplace_metrics_min_samples: 5,
+    marketplace_metrics_min_input_tokens: 10_000,
     marketplace_availability_bucket_minutes: marketplaceAvailabilityBucketMinutesDefault,
     force_email_on_third_party_signup: false,
     default_user_rpm_limit: 0,

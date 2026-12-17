@@ -74,6 +74,8 @@ export default {
       expandTo7d: 'View last 7 days',
       expandTo30d: 'View last 30 days',
       loadFailed: 'Failed to load runtime metrics',
+      lowSampleLegend: 'Low sample',
+      lowSamplePoint: 'Limited data for this period. Interpret with caution.',
       lowSampleHint: 'Sample volume is low in this range; values may fluctuate.',
       rangeTooLong: 'Custom range cannot exceed 90 days',
       metrics: {

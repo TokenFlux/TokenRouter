@@ -1,7 +1,7 @@
 <template>
   <div class="usage-sparkline relative" aria-hidden="true">
     <!-- Recreate the wrapper when its path changes to replay the horizontal reveal. Keep clipping on the wrapper so percentages follow the container rather than SVG coordinates. -->
-    <div :key="path" class="sparkline-wipe h-full w-full">
+    <div :key="`${paths.normal}-${paths.low}`" class="sparkline-wipe h-full w-full">
       <svg
         class="h-full w-full overflow-visible"
         viewBox="0 0 100 32"
@@ -9,8 +9,11 @@
         focusable="false"
       >
         <path
-          v-if="path"
-          :d="path"
+          v-for="(d, kind) in paths"
+          :key="kind"
+          :d="d"
+          :stroke-dasharray="kind === 'low' ? '2 2' : undefined"
+          :opacity="kind === 'low' ? 0.5 : 1"
           fill="none"
           stroke="currentColor"
           stroke-width="1.5"
@@ -23,9 +26,10 @@
     <!-- Render the endpoint as HTML so stretching the SVG keeps the marker circular. -->
     <span
       v-if="endPoint"
-      :key="`end-${path}`"
+      :key="`end-${paths.normal}-${paths.low}`"
       data-testid="sparkline-end"
-      class="sparkline-end absolute h-1.5 w-1.5 rounded-full bg-current"
+      class="sparkline-end absolute h-1.5 w-1.5 rounded-full"
+      :class="endPoint.low ? 'border border-current bg-surface' : 'bg-current'"
       :style="{ left: `${endPoint.x}%`, top: `${endPoint.y}%` }"
     ></span>
   </div>
@@ -34,9 +38,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
-// UsageSparkline.vue draws the small usage trend within a dashboard metric card. Values keep
-// their chronological horizontal positions, and null observations disappear from the path
-// while neighboring valid points remain connected, matching the main chart's gap handling.
+// UsageSparkline.vue draws a compact usage trend. Dashboard charts span idle buckets by
+// default. Marketplace cards break the line at gaps and dim low-sample segments.
 //
 // Vertical positions use the largest available value and a zero baseline with room for the
 // line stroke. A single supplied bucket becomes a horizontal segment so its value remains
@@ -45,11 +48,14 @@ import { computed } from 'vue'
 
 // The metric card supplies chronological values, and the sparkline retains their original
 // positions when omitting unavailable observations.
-const props = defineProps<{
-  // values follows bucket order; null omits a point while the line connects its
-  // surrounding observations, matching the main trend's gap-spanning display.
-  values: Array<number | null>
-}>()
+const props = withDefaults(
+  defineProps<{
+    values: Array<number | null> // Chronological measurements.
+    lowSamples?: boolean[] // Aligned low-sample flags.
+    spanGaps?: boolean // Connect observations across null values.
+  }>(),
+  { spanGaps: true },
+)
 
 // WIDTH, HEIGHT, and PADDING define the SVG coordinate space and reserve vertical room for
 // its stroked line.
@@ -69,39 +75,61 @@ const coordinates = computed(() => {
     return HEIGHT - PADDING - ratio * (HEIGHT - PADDING * 2)
   }
   const step = values.length > 1 ? WIDTH / (values.length - 1) : 0
-  return values
-    .map((value, index) => (value === null ? null : { x: index * step, y: toY(value) }))
-    .filter(
-      (
-        point,
-      ): point is {
-        x: number // Horizontal SVG coordinate units.
-        y: number // Vertical SVG coordinate units.
-      } => point !== null,
-    )
+  return values.flatMap((value, index) =>
+    value === null
+      ? []
+      : [
+          {
+            index,
+            x: index * step,
+            y: toY(value),
+            low: props.lowSamples?.[index] === true,
+          },
+        ],
+  )
 })
 
-// path joins the available coordinates in bucket order, returning an empty path when every
-// observation is absent.
-const path = computed(() => {
+// paths partitions the line at gaps and style changes. A round zero-length stroke
+// keeps isolated observations visible without drawing through missing buckets.
+const paths = computed(() => {
   const points = coordinates.value
-  if (points.length === 0) return ''
-  // A single supplied bucket has no neighboring point to form a segment, so
-  // extend its level across the viewport to keep the observation visible.
+  const result: Partial<Record<'normal' | 'low', string>> = {}
+  if (!points.length) return result
   if (props.values.length === 1) {
     const y = points[0].y.toFixed(2)
-    return `M0 ${y} L${WIDTH} ${y}`
+    result[points[0].low ? 'low' : 'normal'] = `M0 ${y} L${WIDTH} ${y}`
+    return result
   }
-  return `M${points.map((point) => `${point.x.toFixed(2)} ${point.y.toFixed(2)}`).join(' L')}`
+
+  let lastKind: 'normal' | 'low' | undefined
+  let lastPosition = ''
+  points.forEach((point, i) => {
+    const position = `${point.x.toFixed(2)} ${point.y.toFixed(2)}`
+    const prev = points[i - 1]
+    if (!prev || (!props.spanGaps && point.index !== prev.index + 1)) {
+      lastKind = undefined
+      if (!props.spanGaps && points[i + 1]?.index !== point.index + 1) {
+        const kind = point.low ? 'low' : 'normal'
+        result[kind] = (result[kind] ?? '') + `M${position}l0 0`
+      }
+    } else {
+      const kind = prev.low || point.low ? 'low' : 'normal'
+      const start = lastKind === kind ? '' : `M${lastPosition}`
+      result[kind] = (result[kind] ?? '') + `${start} L${position}`
+      lastKind = kind
+    }
+    lastPosition = position
+  })
+  return result
 })
 
-// endPoint converts the last visible observation into container percentages; a single-bucket
-// line places its marker at the right edge.
+// endPoint converts the last visible observation into container percentages.
 const endPoint = computed(() => {
   const points = coordinates.value
-  if (points.length === 0) return null
-  const last = props.values.length === 1 ? { x: WIDTH, y: points[0].y } : points[points.length - 1]
-  return { x: (last.x / WIDTH) * 100, y: (last.y / HEIGHT) * 100 }
+  const last = points[points.length - 1]
+  if (!last) return null
+  const x = props.values.length === 1 ? WIDTH : last.x
+  return { x: (x / WIDTH) * 100, y: (last.y / HEIGHT) * 100, low: last.low }
 })
 </script>
 

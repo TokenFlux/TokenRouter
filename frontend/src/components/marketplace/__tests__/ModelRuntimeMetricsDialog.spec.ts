@@ -46,6 +46,7 @@ const i18n = createI18n({
           expandTo30d: 'View last 30 days',
           loadFailed: 'Failed to load',
           lowSampleHint: 'Low sample warning',
+          lowSampleLegend: 'Limited data',
           rangeTooLong: 'Range cannot exceed 90 days',
           footnote: 'Footnote',
           metrics: {
@@ -196,6 +197,70 @@ describe('ModelRuntimeMetricsDialog', () => {
     await wrapper.find('[data-testid="runtime-metrics-refresh"]').trigger('click')
     await flushPromises()
     expect(getPublicMock).toHaveBeenCalledTimes(2)
+  })
+
+  // A single sparse cache bucket must not affect another metric or the
+  // independently weighted summary. A measured zero remains selectable.
+  it('scopes sample hints to the selected metric and range', async () => {
+    getPublicMock.mockImplementation((_id, params) => ({
+      enabled_metrics: ['ttft', 'cache_hit_rate'],
+      low_sample: false,
+      summary: { avg_ttft_ms: 520, avg_cache_hit_rate: 94.4, low_sample_metrics: ['ttft'] },
+      points: [
+        {
+          bucket: params.start_time.slice(0, 13).replace('T', ' ') + ':00',
+          avg_ttft_ms: 520,
+          avg_cache_hit_rate: 0,
+          low_sample_metrics: ['cache_hit_rate'],
+        },
+      ],
+    }))
+    const wrapper = mountDialog()
+    await flushPromises()
+    const legend = '[data-testid="runtime-metrics-low-sample-legend"]'
+    const hint = '[data-testid="runtime-metrics-low-sample"]'
+    expect(wrapper.find(legend).exists()).toBe(false)
+    expect(wrapper.find(hint).exists()).toBe(true)
+    await wrapper.get('[data-testid="runtime-metric-card-cache_hit_rate"]').trigger('click')
+    expect(wrapper.get(legend).text()).toBe('Limited data')
+    expect(wrapper.find(hint).exists()).toBe(false)
+    expect(wrapper.get('[data-testid="chart-stub"]').attributes('data-average')).toBe('94.4')
+  })
+
+  // A failed manual refresh must not leave stale annotations on the error
+  // panel or restore the failed snapshot from the cache on the next open.
+  it('drops the chart legend and sample warning after refresh fails and reloads on reopen', async () => {
+    getPublicMock.mockImplementation((_id, params) => ({
+      enabled_metrics: ['ttft'],
+      low_sample: true,
+      summary: { avg_ttft_ms: 520, low_sample_metrics: ['ttft'] },
+      points: [
+        {
+          bucket: params.start_time.slice(0, 13).replace('T', ' ') + ':00',
+          avg_ttft_ms: 520,
+          low_sample_metrics: ['ttft'],
+        },
+      ],
+    }))
+    const wrapper = mountDialog()
+    await flushPromises()
+    const legend = '[data-testid="runtime-metrics-low-sample-legend"]'
+    const hint = '[data-testid="runtime-metrics-low-sample"]'
+    expect(wrapper.find(legend).exists()).toBe(true)
+    expect(wrapper.find(hint).exists()).toBe(true)
+    getPublicMock.mockRejectedValueOnce(new Error('Unavailable'))
+    await wrapper.get('[data-testid="runtime-metrics-refresh"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="runtime-metrics-error"]').text()).toContain('Unavailable')
+    expect(wrapper.find(legend).exists()).toBe(false)
+    expect(wrapper.find(hint).exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Period average')
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    expect(getPublicMock).toHaveBeenCalledTimes(3)
+    expect(wrapper.find(legend).exists()).toBe(true)
+    expect(wrapper.find(hint).exists()).toBe(true)
   })
 
   // Verifies authenticated users query the personal available metrics endpoint

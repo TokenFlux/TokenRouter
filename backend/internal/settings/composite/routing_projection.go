@@ -2,25 +2,24 @@ package composite
 
 import "github.com/TokenFlux/TokenRouter/internal/routing"
 
-// routing_projection.go transfers marketplace
-// windows through the combined snapshot.
-// Routing settings determine the marketplace
-// observation window shown in administrator settings. Their value struct copies
-// these scalar fields between the combined Snapshot, administrator reads, and
-// the routing normalizer so saved batches and readbacks share one field mapping.
+// routing_projection.go transfers marketplace settings through the combined snapshot.
+// Both directions preserve zero, which disables the corresponding sample check.
 
-// RoutingAdminSettings returns marketplace window controls
-// for routing preparation.
+// RoutingAdminSettings returns marketplace controls for routing preparation.
 func (s *Snapshot) RoutingAdminSettings() routing.AdminSettings {
 	return routing.AdminSettings{
 		MarketplaceAvailabilityBucketMinutes: s.MarketplaceAvailabilityBucketMinutes,
+		MarketplaceMetricsMinSamples:         s.MarketplaceMetricsMinSamples,
+		MarketplaceMetricsMinInputTokens:     s.MarketplaceMetricsMinInputTokens,
 		MarketplaceAvailabilityWindowDays:    s.MarketplaceAvailabilityWindowDays,
 	}
 }
 
 // ApplyRoutingAdminSettings assigns read or normalized
-// marketplace observation intervals to the Snapshot.
+// marketplace settings to the Snapshot.
 func (s *Snapshot) ApplyRoutingAdminSettings(value routing.AdminSettings) {
 	s.MarketplaceAvailabilityBucketMinutes = value.MarketplaceAvailabilityBucketMinutes
+	s.MarketplaceMetricsMinSamples = value.MarketplaceMetricsMinSamples
+	s.MarketplaceMetricsMinInputTokens = value.MarketplaceMetricsMinInputTokens
 	s.MarketplaceAvailabilityWindowDays = value.MarketplaceAvailabilityWindowDays
 }

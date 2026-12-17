@@ -299,6 +299,8 @@ export interface SystemSettings extends AuthSourceDefaultFields {
   usd_exchange_rate: number // USD exchange rate.
   marketplace_availability_window_days: number // Marketplace availability window days.
   marketplace_availability_bucket_minutes: number // Marketplace availability bucket minutes.
+  marketplace_metrics_min_samples: number // Minimum eligible samples, zero disables the check.
+  marketplace_metrics_min_input_tokens: number // Minimum cache denominator, zero disables the check.
   force_email_on_third_party_signup?: boolean // Force email on third party signup.
   localized_settings: Record<string, LocalizedUpdate<string>> // Configured localized settings.
   site_texts: Record<string, LocalizedUpdate<string>> // Configured site texts.
@@ -590,6 +592,8 @@ export interface UpdateSettingsRequest extends AuthSourceDefaultFields {
   usd_exchange_rate?: number // USD exchange rate.
   marketplace_availability_window_days?: number // Marketplace availability window days.
   marketplace_availability_bucket_minutes?: number // Marketplace availability bucket minutes.
+  marketplace_metrics_min_samples?: number // Minimum eligible samples, zero disables the check.
+  marketplace_metrics_min_input_tokens?: number // Minimum cache denominator, zero disables the check.
   force_email_on_third_party_signup?: boolean // Force email on third party signup.
   localized_settings?: Record<string, LocalizedUpdate<string>> // Requested localized settings.
   site_texts?: Record<string, LocalizedUpdate<string>> // Requested site texts.

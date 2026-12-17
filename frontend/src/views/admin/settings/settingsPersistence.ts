@@ -1,4 +1,5 @@
 import { nextTick, ref } from 'vue'
+import { clearRuntimeMetricsCache } from '@/components/marketplace/modelRuntimeMetrics'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api'
 import type { SystemSettings, UpdateSettingsRequest } from '@/api/admin/settings'
@@ -122,6 +123,8 @@ export function useSettingsPersistence(actions: SettingsPersistenceActions) {
       if (!payload) return false
 
       const updated = await settingsStepUp.run(() => adminAPI.settings.updateSettings(payload))
+      // Cached curves contain server-evaluated sample hints from before this save.
+      clearRuntimeMetricsCache()
       actions.applyUpdatedSettings(updated)
 
       // Bulk persistence has succeeded. Search reports failure as a boolean so

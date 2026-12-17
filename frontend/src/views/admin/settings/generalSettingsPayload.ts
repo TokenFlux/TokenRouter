@@ -49,6 +49,8 @@ export function createGeneralSettingsValidation(
     | 'usd_exchange_rate'
     | 'marketplace_availability_window_days'
     | 'marketplace_availability_bucket_minutes'
+    | 'marketplace_metrics_min_samples'
+    | 'marketplace_metrics_min_input_tokens'
     | 'frontend_url'
     | 'doc_url'
   >,
@@ -80,7 +82,7 @@ export function createGeneralSettingsValidation(
    */
   function normalizeDisplaySettings(): boolean {
     // Page size and ranking limits use whole counts accepted by their controls.
-    // Validate all three inputs before replacing the related draft display values.
+    // Validate the display inputs before replacing the related draft display values.
     const normalizedTableDefaultPageSize = Math.floor(Number(form.table_default_page_size))
 
     if (
@@ -123,6 +125,18 @@ export function createGeneralSettingsValidation(
           min: usageRankingLimitMin,
           max: usageRankingLimitMax,
         }),
+      )
+      return false
+    }
+
+    // A blank number field must not silently become zero and disable a check.
+    const thresholds = [
+      form.marketplace_metrics_min_samples,
+      form.marketplace_metrics_min_input_tokens,
+    ]
+    if (thresholds.some((value) => !Number.isSafeInteger(value) || value < 0)) {
+      appStore.showError(
+        t('admin.settings.marketplaceMetrics.invalidThreshold', { max: Number.MAX_SAFE_INTEGER }),
       )
       return false
     }
@@ -223,6 +237,8 @@ export function buildGeneralSettingsPayload(
     | 'usd_exchange_rate'
     | 'marketplace_availability_window_days'
     | 'marketplace_availability_bucket_minutes'
+    | 'marketplace_metrics_min_samples'
+    | 'marketplace_metrics_min_input_tokens'
     | 'localized_settings'
     | 'site_texts'
     | 'default_locale'
@@ -255,6 +271,8 @@ export function buildGeneralSettingsPayload(
   | 'usd_exchange_rate'
   | 'marketplace_availability_window_days'
   | 'marketplace_availability_bucket_minutes'
+  | 'marketplace_metrics_min_samples'
+  | 'marketplace_metrics_min_input_tokens'
   | 'localized_settings'
   | 'site_texts'
   | 'default_locale'
@@ -290,6 +308,8 @@ export function buildGeneralSettingsPayload(
     marketplace_availability_window_days: form.marketplace_availability_window_days,
 
     marketplace_availability_bucket_minutes: form.marketplace_availability_bucket_minutes,
+    marketplace_metrics_min_samples: form.marketplace_metrics_min_samples,
+    marketplace_metrics_min_input_tokens: form.marketplace_metrics_min_input_tokens,
 
     localized_settings: form.localized_settings,
 

@@ -6,6 +6,7 @@
 
 - [目录解析](#目录解析)：修改 `/models`、默认模型或可请求交集时读取。
 - [市场可见性](#市场可见性)：修改公开分组过滤、品牌或排序时读取。
+- [模型运行数据](#marketplace_runtime_metrics)：核对指标、样本阈值及展示规则时读取。
 - [目录元数据查询](#目录元数据查询)：修改名称写法、档位别名和能力来源时读取。
 - [原厂归属](#model_catalog_origins)：维护厂商别名、区域入口和原厂筛选时读取。
 - [目录价格换算](#目录价格换算)：修改 models.dev 报价换算、补充文件或发布校验时读取。
@@ -90,8 +91,6 @@
 - 分组「基本信息」的两个展示开关独立，随创建、编辑、复制保存到 `routing_policy.features_config`。仅布尔值 `true` 表示隐藏。「模型广场展示」下的 `hide_marketplace_max_discount` 对应市场响应的 `hide_max_discount`，最高优惠标签还要求存在有效折扣。
 - 「计费与状态 → 向用户显示倍率」使用 `hide_marketplace_rate_multiplier`。市场、可用分组和密钥、使用记录内嵌分组通过 `hide_rate_multiplier` 传递显示偏好。关闭时，模型广场、密钥分组标签、选组和换组菜单、使用记录费用详情均隐藏该组的基础、个人和实际计费倍率。接口保留数值，报价、结算、兑换和管理端展示不变。
 - 用户使用记录和[新生成的 CSV](http_api.md#usage_export_tasks_api) 按请求记录的分组读取当前显示偏好，不使用密钥当前绑定。若记录有分组 ID 但已无法加载分组，也隐藏倍率。用户 CSV 保留列结构，隐藏行的倍率单元格留空。
-- 分组「基本信息」的「模型广场展示」区另提供按需运行数据开关，存在 `routing_policy.features_config.marketplace_runtime_metrics`（含 `ttft`、`tps`、`cache_hit_rate`、`avg_duration` 四项布尔值，默认全部关闭）。市场接口将已开启项按固定顺序下发为 `runtime_metrics`；为空时前端隐藏卡片标题旁的图表入口，服务端拒绝对应查询。
-- 按需运行数据经 `/api/v1/marketplace/groups/:group_id/models/metrics`（公开）与 `.../available/groups/:group_id/models/metrics`（个人，`private, no-store`）按 `(group_id, model)` 查询（≤90 天，`hour` ≤7 天），仅返回已开启指标的加权均值与时间桶曲线（隐藏请求数，样本 `< 10` 标 `low_sample=true`）。
 
 模型属性与协议展示：
 
@@ -102,6 +101,16 @@
 - 模型广场在模型名旁的信息浮层顶部展示协议（有属性或协议时显示信息图标）：原生协议带绿色描边，悬停显示端点和是否原生，默认选中「全部协议」，点击可切换完整属性；独立 DeepSeek 工具卡片的信息浮层直接展示原生协议芯片与 HTTP 端点，不渲染 LLM 上下文和推理属性行。卡片始终显示总体模态并集，浮层内固定位置并将所选协议明确不支持的模态置灰，未知模态以中性色和「未知」提示；关闭浮层重置选择；无 `protocol_attributes` 时显示静态协议标签。
 - 未登录用户无法读取管理员协议目录，前端在 `utils/marketplaceProtocols.ts` 维护协议顺序、品牌和端点，由单元测试通过 `protocol-catalog.json` 与后端核对一致。
 - TypeSafe 品牌键为 `typesafe`，`jev`、`jev-latest` 和 `typesafe/jev-latest` 共用该图标与筛选键，SystemOne 协议图标也使用 TypeSafe。
+
+<a id="marketplace_runtime_metrics"></a>
+## 模型运行数据
+
+- 分组「基本信息」的「模型广场展示」区另提供按需运行数据开关，存在 `routing_policy.features_config.marketplace_runtime_metrics`（含 `ttft`、`tps`、`cache_hit_rate`、`avg_duration` 四项布尔值，默认全部关闭）。市场接口将已开启项按固定顺序下发为 `runtime_metrics`；为空时前端隐藏卡片标题旁的图表入口，服务端拒绝对应查询。
+- 公开接口 `/api/v1/marketplace/groups/:group_id/models/metrics` 和个人接口 `.../available/groups/:group_id/models/metrics`（`private, no-store`）按分组和模型查询，最长 90 天，按小时查询最长 7 天。只返回已开启的指标，不公开阈值、样本数或 Token 总量。
+- [综合设置](configuration.md#runtime_settings)中的 `marketplace_metrics_min_samples`（默认 5）和 `marketplace_metrics_min_input_tokens`（默认 10000）适用于全站。两项仅接受 0 至 9007199254740991 的整数，0 关闭对应判断。缺失、无效或读取失败时逐项回退默认值。
+- 查询在读取[预聚合与明细](../operations/pre_aggregation.md)的缓存结果后应用当前设置，无需回填。浏览器缓存最多 60 秒，可手动刷新。
+- 区间与各时间桶独立判断。TTFT、TPS、总耗时分别比较自身有效样本数。缓存命中率为缓存读取量除以普通输入、缓存写入与读取之和，用户请求数或该分母任一低于对应阈值即标记。等于阈值时不标记。
+- `summary` 和 `points[]` 的可选 `low_sample_metrics` 只列出有值且样本不足的已开启指标。顶层 `low_sample` 兼容区间请求数大于零且低于最低样本数的判断。主图和小趋势图弱化这些时段，不改变实测值或加权均值。实测零保留，无数据断线。
 
 <a id="model_catalog_metadata_lookup"></a>
 ## 目录元数据查询

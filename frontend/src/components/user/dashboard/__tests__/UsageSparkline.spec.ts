@@ -42,4 +42,23 @@ describe('UsageSparkline', () => {
         .exists(),
     ).toBe(false)
   })
+
+  // Only the links touching a flagged bucket are dashed, and an idle interval
+  // leaves the final observed zero disconnected from its previous neighbor.
+  it('keeps low-sample links separate from normal segments and gaps', () => {
+    const wrapper = mount(UsageSparkline, {
+      props: {
+        values: [4, 3, 1, 4, null, 0],
+        spanGaps: false,
+        lowSamples: [false, false, true, false, false, true],
+      },
+    })
+    expect(wrapper.get('path:not([stroke-dasharray])').attributes('d')).toBe(
+      'M0.00 2.00 L20.00 9.00',
+    )
+    const dashed = wrapper.get('path[stroke-dasharray]')
+    expect(dashed.attributes('d')).toBe('M20.00 9.00 L40.00 23.00 L60.00 2.00M100.00 30.00l0 0')
+    expect(dashed.attributes('opacity')).toBe('0.5')
+    expect(wrapper.get('[data-testid="sparkline-end"]').classes()).toContain('border-current')
+  })
 })

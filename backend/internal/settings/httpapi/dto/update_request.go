@@ -242,6 +242,8 @@ type UpdateSettingsRequest struct {
 	USDExchangeRate                      *float64                                 `json:"usd_exchange_rate"`                       // RMB amount per USD conversion
 	MarketplaceAvailabilityWindowDays    *int                                     `json:"marketplace_availability_window_days"`    // days
 	MarketplaceAvailabilityBucketMinutes *int                                     `json:"marketplace_availability_bucket_minutes"` // minutes
+	MarketplaceMetricsMinSamples         *int                                     `json:"marketplace_metrics_min_samples"`         // minimum eligible samples
+	MarketplaceMetricsMinInputTokens     *int                                     `json:"marketplace_metrics_min_input_tokens"`    // minimum cache denominator
 	// The AuthSourceDefault fields for Email, LinuxDo, OIDC, WeChat, GitHub,
 	// Google, and DingTalk share the same merge rule across their Balance,
 	// Concurrency, Subscriptions, GrantOnSignup, and GrantOnFirstBind values.

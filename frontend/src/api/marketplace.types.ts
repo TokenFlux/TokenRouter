@@ -222,6 +222,7 @@ export interface MarketplaceModelRuntimeMetricsParams {
 // MarketplaceModelRuntimeMetricsSummary carries period-wide weighted averages
 // for metrics enabled on the queried group.
 export interface MarketplaceModelRuntimeMetricsSummary {
+  low_sample_metrics?: MarketplaceRuntimeMetricKey[] // Visible measurements with limited data.
   avg_ttft_ms?: number | null // Weighted TTFT average in ms.
   avg_tps?: number | null // Weighted TPS average.
   avg_cache_hit_rate?: number | null // Token-weighted cache hit percentage.
@@ -230,12 +231,8 @@ export interface MarketplaceModelRuntimeMetricsSummary {
 
 // MarketplaceModelRuntimeMetricsPoint carries one local-timezone bucket's
 // weighted runtime averages.
-export interface MarketplaceModelRuntimeMetricsPoint {
+export interface MarketplaceModelRuntimeMetricsPoint extends MarketplaceModelRuntimeMetricsSummary {
   bucket: string // Formatted local bucket label (YYYY-MM-DD HH:00 or YYYY-MM-DD).
-  avg_ttft_ms?: number | null // Bucket TTFT average in ms.
-  avg_tps?: number | null // Bucket TPS average.
-  avg_cache_hit_rate?: number | null // Bucket cache hit percentage.
-  avg_duration_ms?: number | null // Bucket total duration in ms.
 }
 
 // MarketplaceModelRuntimeMetrics carries masked on-demand runtime metric trends
@@ -248,7 +245,7 @@ export interface MarketplaceModelRuntimeMetrics {
   granularity: 'hour' | 'day' // Applied bucket precision.
   timezone: string // Applied IANA timezone name.
   enabled_metrics: MarketplaceRuntimeMetricKey[] // Enabled metrics for this group.
-  low_sample: boolean // True when non-empty window has fewer than 10 samples.
+  low_sample: boolean // Nonempty window below the site request minimum.
   summary: MarketplaceModelRuntimeMetricsSummary // Weighted averages across the full range.
   points: MarketplaceModelRuntimeMetricsPoint[] // Ordered observed bucket points.
 }

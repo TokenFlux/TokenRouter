@@ -206,6 +206,18 @@ export default {
         actualCost: 'Actual Cost',
       },
     },
+    marketplaceMetrics: {
+      title: 'Marketplace sample thresholds',
+      description:
+        'Dashed lines mark periods with limited data across all groups. These periods still count toward the average. Set either minimum to 0 to disable that check.',
+      minSamples: 'Minimum samples',
+      minSamplesHint:
+        'TTFT, output speed and duration each use their own valid samples. Cache hit rate uses the request count.',
+      minInputTokens: 'Minimum input tokens',
+      minInputTokensHint:
+        'For cache hit rate only. Input includes uncached tokens, cache writes and cache reads. Falling below either minimum flags the period.',
+      invalidThreshold: 'Marketplace sample thresholds must be whole numbers from 0 to {max}.',
+    },
     marketplaceAvailability: {
       title: 'Marketplace Availability',
       description:

@@ -153,6 +153,12 @@ func DiffSettings(before *composite.Snapshot, after *composite.Snapshot, beforeA
 	if before.MarketplaceAvailabilityBucketMinutes != after.MarketplaceAvailabilityBucketMinutes {
 		changed = append(changed, "marketplace_availability_bucket_minutes")
 	}
+	if before.MarketplaceMetricsMinSamples != after.MarketplaceMetricsMinSamples {
+		changed = append(changed, "marketplace_metrics_min_samples")
+	}
+	if before.MarketplaceMetricsMinInputTokens != after.MarketplaceMetricsMinInputTokens {
+		changed = append(changed, "marketplace_metrics_min_input_tokens")
+	}
 	if before.TotpEnabled != after.TotpEnabled {
 		changed = append(changed, "totp_enabled")
 	}

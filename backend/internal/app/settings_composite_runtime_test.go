@@ -465,7 +465,7 @@ func TestSettingsFieldOwnership(t *testing.T) {
 		delete(owners, name)
 		count++
 	}
-	require.Equal(t, 287, count, "HTTP 字段变化需要同步字段登记")
+	require.Equal(t, 289, count, "HTTP 字段变化需要同步字段登记")
 	require.Empty(t, owners, "参与者不应声明不存在的输入字段")
 }
 
@@ -2246,4 +2246,38 @@ func TestSettingsCoverAtomicSave(t *testing.T) {
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	require.Empty(t, repo.values[site.SettingKeySiteShareImage])
 	require.Empty(t, site.ReadShareImageMetadata(repo.values[site.SettingKeySiteShareImageMeta]).Hash)
+}
+
+// TestUpdateSettingsMarketplaceThresholds checks that a partial save preserves
+// zero, returns both current values, and rejects an invalid batch atomically.
+func TestUpdateSettingsMarketplaceThresholds(t *testing.T) {
+	const samples = "marketplace_metrics_min_samples"
+	const tokens = "marketplace_metrics_min_input_tokens"
+	h, repo := newStepUpSwitchTestHandler(t, map[string]string{samples: "8", tokens: "18000"})
+	rec := doUpdateSettings(t, h, map[string]any{samples: 0}, nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var result struct {
+		Data map[string]json.RawMessage `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
+	require.Equal(t, "0", string(result.Data[samples]))
+	require.Equal(t, "18000", string(result.Data[tokens]))
+	rec = doUpdateSettings(t, h, map[string]any{tokens: 0}, nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	for _, invalid := range []any{-1, 0.5, int64(1 << 53), int64(1<<53 + 1)} {
+		rec = doUpdateSettings(t, h, map[string]any{samples: 10, tokens: invalid}, nil)
+		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+		require.Equal(t, "0", repo.values[samples])
+		require.Equal(t, "0", repo.values[tokens])
+	}
+
+	// The largest accepted integer must round-trip through storage and JSON.
+	const safeMax = int64(1<<53 - 1)
+	rec = doUpdateSettings(t, h, map[string]any{samples: safeMax, tokens: safeMax}, nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
+	for _, key := range []string{samples, tokens} {
+		require.Equal(t, "9007199254740991", repo.values[key])
+		require.Equal(t, repo.values[key], string(result.Data[key]))
+	}
 }

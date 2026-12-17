@@ -1487,6 +1487,8 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 		USDExchangeRate:                      float64ValueOrDefault(req.USDExchangeRate, previousSettings.USDExchangeRate),
 		MarketplaceAvailabilityWindowDays:    intValueOrDefault(req.MarketplaceAvailabilityWindowDays, previousSettings.MarketplaceAvailabilityWindowDays),
 		MarketplaceAvailabilityBucketMinutes: intValueOrDefault(req.MarketplaceAvailabilityBucketMinutes, previousSettings.MarketplaceAvailabilityBucketMinutes),
+		MarketplaceMetricsMinSamples:         intValueOrDefault(req.MarketplaceMetricsMinSamples, previousSettings.MarketplaceMetricsMinSamples),
+		MarketplaceMetricsMinInputTokens:     intValueOrDefault(req.MarketplaceMetricsMinInputTokens, previousSettings.MarketplaceMetricsMinInputTokens),
 		GrokDefaultTextModel: func() string {
 			if req.GrokDefaultTextModel != nil {
 				return strings.TrimSpace(*req.GrokDefaultTextModel)

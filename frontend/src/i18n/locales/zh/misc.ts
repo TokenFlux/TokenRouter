@@ -72,6 +72,8 @@ export default {
       expandTo7d: '查看近 7 天',
       expandTo30d: '查看近 30 天',
       loadFailed: '加载模型运行数据失败',
+      lowSampleLegend: '样本较少',
+      lowSamplePoint: '该时段样本较少，数据仅供参考。',
       lowSampleHint: '当前时间范围内样本较少，曲线可能存在较大波动。',
       rangeTooLong: '自定义时间范围最长支持 90 天',
       metrics: {

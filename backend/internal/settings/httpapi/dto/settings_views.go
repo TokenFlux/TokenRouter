@@ -218,6 +218,8 @@ type SystemSettings struct {
 	USDExchangeRate                      float64                                  `json:"usd_exchange_rate"`                       // RMB amount per USD conversion
 	MarketplaceAvailabilityWindowDays    int                                      `json:"marketplace_availability_window_days"`    // days
 	MarketplaceAvailabilityBucketMinutes int                                      `json:"marketplace_availability_bucket_minutes"` // minutes
+	MarketplaceMetricsMinSamples         int                                      `json:"marketplace_metrics_min_samples"`         // minimum eligible samples
+	MarketplaceMetricsMinInputTokens     int                                      `json:"marketplace_metrics_min_input_tokens"`    // minimum cache denominator
 
 	GrokDefaultTextModel   string `json:"grok_default_text_model"`    // default model for model-omitted requests
 	GrokDefaultBaseURLMode string `json:"grok_default_base_url_mode"` // unconfigured Grok endpoint selection mode

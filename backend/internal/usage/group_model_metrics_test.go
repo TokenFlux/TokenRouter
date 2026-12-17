@@ -42,7 +42,7 @@ func TestGetGroupModelMetricsCachedNormalizesKeyAndClonesResult(t *testing.T) {
 				AvgTTFTMs:   &avgTTFT,
 			},
 			Points: []GroupModelMetricsPoint{
-				{Bucket: "2026-12-07 10:00", AvgTTFTMs: &avgTTFT},
+				{Bucket: "2026-12-07 10:00", GroupModelMetricsSummary: GroupModelMetricsSummary{AvgTTFTMs: &avgTTFT, TTFTSampleCount: 8}},
 			},
 		},
 	}
@@ -82,4 +82,5 @@ func TestGetGroupModelMetricsCachedNormalizesKeyAndClonesResult(t *testing.T) {
 	require.NotNil(t, second.Summary.AvgTTFTMs)
 	require.InDelta(t, 420.5, *second.Summary.AvgTTFTMs, 0.001)
 	require.NotNil(t, second.Points[0].AvgTTFTMs)
+	require.EqualValues(t, 8, second.Points[0].TTFTSampleCount)
 }

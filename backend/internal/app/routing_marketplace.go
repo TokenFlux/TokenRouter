@@ -102,23 +102,30 @@ func (m marketplaceRuntimeMetrics) GetGroupModelMetrics(ctx context.Context, que
 	points := make([]routing.MarketplaceRuntimeMetricsPoint, 0, len(res.Points))
 	for _, point := range res.Points {
 		points = append(points, routing.MarketplaceRuntimeMetricsPoint{
-			Bucket:          point.Bucket,
-			AvgTTFTMs:       point.AvgTTFTMs,
-			AvgTPS:          point.AvgTPS,
-			AvgCacheHitRate: point.AvgCacheHitRate,
-			AvgDurationMs:   point.AvgDurationMs,
+			Bucket:                           point.Bucket,
+			MarketplaceRuntimeMetricsSummary: marketplaceMetricsSummary(point.GroupModelMetricsSummary),
 		})
 	}
 	return &routing.MarketplaceRuntimeMetricsSnapshot{
-		Summary: routing.MarketplaceRuntimeMetricsSummary{
-			SampleCount:     res.Summary.SampleCount,
-			AvgTTFTMs:       res.Summary.AvgTTFTMs,
-			AvgTPS:          res.Summary.AvgTPS,
-			AvgCacheHitRate: res.Summary.AvgCacheHitRate,
-			AvgDurationMs:   res.Summary.AvgDurationMs,
-		},
-		Points: points,
+		Summary: marketplaceMetricsSummary(res.Summary),
+		Points:  points,
 	}, nil
+}
+
+// marketplaceMetricsSummary passes the weights for both buckets and the window
+// to routing, where visibility and sample settings are applied together.
+func marketplaceMetricsSummary(v usage.GroupModelMetricsSummary) routing.MarketplaceRuntimeMetricsSummary {
+	return routing.MarketplaceRuntimeMetricsSummary{
+		SampleCount:         v.SampleCount,
+		TTFTSampleCount:     v.TTFTSampleCount,
+		TPSSampleCount:      v.TPSSampleCount,
+		DurationSampleCount: v.DurationSampleCount,
+		TotalInputTokens:    v.TotalInputTokens,
+		AvgTTFTMs:           v.AvgTTFTMs,
+		AvgTPS:              v.AvgTPS,
+		AvgCacheHitRate:     v.AvgCacheHitRate,
+		AvgDurationMs:       v.AvgDurationMs,
+	}
 }
 
 // PublicStats returns dashboard token and user counts for public marketplace

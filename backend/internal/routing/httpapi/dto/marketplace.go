@@ -265,20 +265,18 @@ type ModelMarketplaceGroup struct {
 // ModelMarketplaceRuntimeMetricsSummary contains masked weighted averages for
 // one group-model metrics window.
 type ModelMarketplaceRuntimeMetricsSummary struct {
-	AvgTTFTMs       *float64 `json:"avg_ttft_ms,omitempty"`        // weighted TTFT average in ms
-	AvgTPS          *float64 `json:"avg_tps,omitempty"`            // weighted TPS average
-	AvgCacheHitRate *float64 `json:"avg_cache_hit_rate,omitempty"` // weighted cache hit percentage
-	AvgDurationMs   *float64 `json:"avg_duration_ms,omitempty"`    // weighted total duration in ms
+	LowSampleMetrics []string `json:"low_sample_metrics,omitempty"` // only enabled, observed metrics
+	AvgTTFTMs        *float64 `json:"avg_ttft_ms,omitempty"`        // weighted TTFT average in ms
+	AvgTPS           *float64 `json:"avg_tps,omitempty"`            // weighted TPS average
+	AvgCacheHitRate  *float64 `json:"avg_cache_hit_rate,omitempty"` // weighted cache hit percentage
+	AvgDurationMs    *float64 `json:"avg_duration_ms,omitempty"`    // weighted total duration in ms
 }
 
 // ModelMarketplaceRuntimeMetricsPoint contains one local-timezone bucket's
 // masked weighted averages.
 type ModelMarketplaceRuntimeMetricsPoint struct {
-	Bucket          string   `json:"bucket"`                       // formatted local bucket timestamp
-	AvgTTFTMs       *float64 `json:"avg_ttft_ms,omitempty"`        // bucket TTFT average in ms
-	AvgTPS          *float64 `json:"avg_tps,omitempty"`            // bucket TPS average
-	AvgCacheHitRate *float64 `json:"avg_cache_hit_rate,omitempty"` // bucket cache hit percentage
-	AvgDurationMs   *float64 `json:"avg_duration_ms,omitempty"`    // bucket total duration in ms
+	Bucket                                string `json:"bucket"` // formatted local bucket timestamp
+	ModelMarketplaceRuntimeMetricsSummary        // weighted values and low-sample hints
 }
 
 // ModelMarketplaceRuntimeMetrics carries on-demand runtime metric trends for
@@ -291,7 +289,7 @@ type ModelMarketplaceRuntimeMetrics struct {
 	Granularity    string                                `json:"granularity"`     // applied bucket precision
 	Timezone       string                                `json:"timezone"`        // applied IANA timezone
 	EnabledMetrics []string                              `json:"enabled_metrics"` // enabled metric keys for group
-	LowSample      bool                                  `json:"low_sample"`      // true when 0 < samples < 10
+	LowSample      bool                                  `json:"low_sample"`      // nonempty window below the site request minimum
 	Summary        ModelMarketplaceRuntimeMetricsSummary `json:"summary"`         // period weighted averages
 	Points         []ModelMarketplaceRuntimeMetricsPoint `json:"points"`          // ordered bucket averages
 }
@@ -537,11 +535,8 @@ func ModelMarketplaceRuntimeMetricsFromRouting(result *routing.MarketplaceRuntim
 	points := make([]ModelMarketplaceRuntimeMetricsPoint, 0, len(result.Points))
 	for _, point := range result.Points {
 		points = append(points, ModelMarketplaceRuntimeMetricsPoint{
-			Bucket:          point.Bucket,
-			AvgTTFTMs:       point.AvgTTFTMs,
-			AvgTPS:          point.AvgTPS,
-			AvgCacheHitRate: point.AvgCacheHitRate,
-			AvgDurationMs:   point.AvgDurationMs,
+			Bucket:                                point.Bucket,
+			ModelMarketplaceRuntimeMetricsSummary: runtimeMetricsSummary(point.MarketplaceRuntimeMetricsSummary),
 		})
 	}
 	return &ModelMarketplaceRuntimeMetrics{
@@ -553,13 +548,19 @@ func ModelMarketplaceRuntimeMetricsFromRouting(result *routing.MarketplaceRuntim
 		Timezone:       result.Timezone,
 		EnabledMetrics: enabled,
 		LowSample:      result.LowSample,
-		Summary: ModelMarketplaceRuntimeMetricsSummary{
-			AvgTTFTMs:       result.Summary.AvgTTFTMs,
-			AvgTPS:          result.Summary.AvgTPS,
-			AvgCacheHitRate: result.Summary.AvgCacheHitRate,
-			AvgDurationMs:   result.Summary.AvgDurationMs,
-		},
-		Points: points,
+		Summary:        runtimeMetricsSummary(result.Summary),
+		Points:         points,
+	}
+}
+
+// runtimeMetricsSummary explicitly allowlists display fields for both time scales.
+func runtimeMetricsSummary(v routing.MarketplaceRuntimeMetricsSummary) ModelMarketplaceRuntimeMetricsSummary {
+	return ModelMarketplaceRuntimeMetricsSummary{
+		LowSampleMetrics: marketplaceRuntimeMetricNames(v.LowSampleMetrics),
+		AvgTTFTMs:        v.AvgTTFTMs,
+		AvgTPS:           v.AvgTPS,
+		AvgCacheHitRate:  v.AvgCacheHitRate,
+		AvgDurationMs:    v.AvgDurationMs,
 	}
 }
 
