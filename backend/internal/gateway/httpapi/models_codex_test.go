@@ -20,6 +20,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider/modelrules"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
+	"github.com/TokenFlux/TokenRouter/internal/upstream/openai"
 )
 
 // models_codex_test.go verifies the public catalog and the actual encoder
@@ -120,9 +121,9 @@ func TestCodexCatalogWire(t *testing.T) {
 		require.Len(t, entry.Get("model_messages").Map(), 1)
 		prompt := entry.Get("model_messages.instructions_template").String()
 		require.NotEmpty(t, prompt)
-		require.NotEqual(t, neutralCodingInstructions, prompt)
+		require.Equal(t, openai.CodexBaseInstructionsForModel("gpt-5.5"), prompt)
 		require.Equal(t, prompt, body.Get("models.1.model_messages.instructions_template").String())
-		require.Equal(t, neutralCodingInstructions, body.Get("models.2.model_messages.instructions_template").String())
+		require.Equal(t, openai.NeutralCodingInstructions, body.Get("models.2.model_messages.instructions_template").String())
 	}
 }
 
@@ -162,7 +163,7 @@ func TestCodexCatalogEligibility(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, 16000, entry.Context)
 	require.Equal(t, []string{"text", "image"}, entry.Modalities)
-	require.Equal(t, neutralCodingInstructions, entry.ModelMessages.Instructions)
+	require.Equal(t, openai.NeutralCodingInstructions, entry.ModelMessages.Instructions)
 	require.Empty(t, entry.DefaultEffort)
 	require.Len(t, entry.Levels, 2)
 	require.Equal(t, "medium", entry.Levels[0].Effort)

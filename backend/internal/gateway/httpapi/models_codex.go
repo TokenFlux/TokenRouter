@@ -17,10 +17,6 @@ import (
 // into Codex's picker. Remote entries replace bundled model metadata, so
 // tool selections and instructions are deliberately limited to known values.
 
-// neutralCodingInstructions supplies the required instruction source for
-// unknown models and mixed routes without assigning a vendor identity.
-const neutralCodingInstructions = "You are a coding assistant. Follow the user's instructions and repository guidelines. Inspect relevant files before editing, preserve unrelated changes, and verify your work. Explain changes and any verification limits clearly."
-
 // codexModel is an explicit allowlist. In particular, neither provider
 // metadata nor model-defined permission and approval rules pass through.
 type codexModel struct {
@@ -99,7 +95,7 @@ func codexModelForRequest(ctx context.Context, group *routing.Group, public stri
 		if len(routes) == 0 {
 			instructions = prompt
 		} else if instructions != prompt {
-			instructions = neutralCodingInstructions
+			instructions = openai.NeutralCodingInstructions
 		}
 		routes = append(routes, codexRoute{resolution: resolved, scope: policy.Efforts})
 		values = append(values, attrs)
@@ -142,15 +138,12 @@ func containsModality(values *[]string, value string) bool {
 	return values != nil && slices.Contains(*values, value)
 }
 
-// codexInstructions requires a known OpenAI identity. Unknown relay names
-// and non-OpenAI models never inherit the upstream fallback template.
+// codexInstructions trusts the target's model name only on an OpenAI route.
 func codexInstructions(r modelrules.Resolution) string {
-	if r.Target.ServiceID() == "openai" && (r.CanonicalAuthor == "" || r.CanonicalAuthor == "openai") {
-		if prompt := openai.CatalogInstructions(r.Target.Model); prompt != "" {
-			return prompt
-		}
+	if r.Target.ServiceID() != "openai" || (r.CanonicalAuthor != "" && r.CanonicalAuthor != "openai") {
+		return openai.NeutralCodingInstructions
 	}
-	return neutralCodingInstructions
+	return openai.CodexBaseInstructionsForModel(r.Target.Model)
 }
 
 // addEfforts lists only choices honored as sent. A rewritten or capped option

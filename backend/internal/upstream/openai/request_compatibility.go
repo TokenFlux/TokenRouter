@@ -771,8 +771,7 @@ func DetectOpenAIPassthroughInstructionsRejectReason(reqModel string, body []byt
 // instruction rule. It shares alias handling with prompt selection so an
 // unknown GPT-6 minor release still receives validation and fallback guidance.
 func IsOpenAICodexModel(model string) bool {
-	_, required := lookupCodexInstructions(model)
-	return required
+	return codexProfileForModel(model).requireOnPassthrough
 }
 
 // HasResponsesLiteDeveloperInstructions reports whether Lite input carries

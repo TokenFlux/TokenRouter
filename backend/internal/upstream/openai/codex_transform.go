@@ -1470,15 +1470,10 @@ func ExtractPromptLikeInstructionsFromInput(reqBody map[string]any) string {
 	return strings.Join(texts, "\n\n")
 }
 
-// DefaultCodexSynthInstructions selects trimmed embedded guidance for a model
-// and supplies a short coding prompt when that text is blank. Model dispatch
-// belongs to CodexBaseInstructionsForModel, which also defines the embedded
-// model-name compatibility rules.
+// DefaultCodexSynthInstructions trims the shared template for insertion into
+// an upstream request and subsequent matching on Compact retries.
 func DefaultCodexSynthInstructions(model string) string {
-	if instructions := strings.TrimSpace(CodexBaseInstructionsForModel(model)); instructions != "" {
-		return instructions
-	}
-	return "You are a helpful coding assistant."
+	return strings.TrimSpace(CodexBaseInstructionsForModel(model))
 }
 
 // EnsureCodexReasoningInclude requests encrypted reasoning when reasoning is a

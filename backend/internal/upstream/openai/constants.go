@@ -7,30 +7,28 @@ import (
 	"time"
 )
 
-// constants.go selects Codex instructions for forwarded requests and provider
-// probes. A provider mapping or Compact override can change the outgoing model.
-// Callers supply the final identity so the gateway can choose the matching
-// prompt without rewriting the model used for routing, pricing, or logging.
-//
-// OAuth passthrough also needs to know when to validate or supply instructions.
-// A new GPT-6 minor release can require that check before a dedicated template
-// ships. The lookup therefore reports the requirement independently of prompt
-// availability. Only explicitly registered versions share text, even when two
-// releases use the same variant name.
+// constants.go shares Codex model profiles across discovery, forwarding and
+// probes. Only the final model name selects a template. Routing, billing and
+// logging keep the original identifier.
 
-// CodexUsageProbeModel is specific to OAuth quota discovery. Connection tests
-// receive an explicit model and do not apply provider mappings here.
-const CodexUsageProbeModel = "codex-auto-review"
+const (
+	// CodexUsageProbeModel bypasses provider mappings for OAuth quota discovery.
+	CodexUsageProbeModel = "codex-auto-review"
+
+	// NeutralCodingInstructions avoids attributing an unknown or mixed route
+	// to a specific model or vendor.
+	NeutralCodingInstructions = "You are a coding assistant. Follow the user's instructions and repository guidelines. Inspect relevant files before editing, preserve unrelated changes, and verify your work. Explain changes and any verification limits clearly."
+)
 
 // These prompts come from openai/codex rust-v0.177.4. The first three files
 // store codex-rs/core/gpt_{5_codex,5_1,5_2}_prompt.md. The remaining files
 // store model_messages.instructions_template from codex-rs/models-manager/models.json.
 // Keep separate bindings for the two GPT-6.2 models even when their text agrees.
 var (
-	// DefaultInstructions contains the GPT-5-Codex base prompt.
+	// instructionsGPT5Codex contains the GPT-5-Codex base prompt.
 	//
 	//go:embed instructions.txt
-	DefaultInstructions string
+	instructionsGPT5Codex string
 
 	//go:embed instructions_gpt5_1.txt
 	instructionsGPT51 string
@@ -68,99 +66,70 @@ var (
 	//go:embed instructions_gpt6_3_astra.txt
 	instructionsGPT63Astra string
 
-	// gpt6MinorModel keeps passthrough validation active for numeric releases
-	// even when the catalog has no entry for their variant.
+	// Keys are normalized by codexPromptModelID. In particular, the -max
+	// suffix on gpt-5.1-codex-max resolves to the gpt-5.1-codex entry.
+	codexInstructionProfiles = map[string]codexInstructionProfile{
+		CodexUsageProbeModel:  {template: instructionsGPT5Codex, requireOnPassthrough: true},
+		"codex-mini-latest":   {template: instructionsGPT5Codex, requireOnPassthrough: true},
+		"gpt-5-codex":         {template: instructionsGPT5Codex, requireOnPassthrough: true},
+		"gpt-5.1-codex":       {template: instructionsGPT5Codex, requireOnPassthrough: true},
+		"gpt-5.1-codex-mini":  {template: instructionsGPT5Codex, requireOnPassthrough: true},
+		"gpt-5.2-codex":       {template: instructionsGPT5Codex, requireOnPassthrough: true},
+		"gpt-5.3-codex":       {template: instructionsGPT5Codex, requireOnPassthrough: true},
+		"gpt-5.3-codex-spark": {template: instructionsGPT5Codex, requireOnPassthrough: true},
+
+		"gpt-5.1":             {template: instructionsGPT51},
+		"gpt-5.1-chat-latest": {template: instructionsGPT51},
+		"gpt-5.2":             {template: instructionsGPT52},
+		"gpt-5.2-chat-latest": {template: instructionsGPT52},
+		"gpt-5.2-pro":         {template: instructionsGPT52},
+		"gpt-5.5":             {template: instructionsGPT55},
+		"gpt-5.6-sol":         {template: instructionsGPT56, requireOnPassthrough: true},
+		"gpt-5.6-terra":       {template: instructionsGPT56, requireOnPassthrough: true},
+		"gpt-5.6-luna":        {template: instructionsGPT56, requireOnPassthrough: true},
+
+		"gpt-6":         {template: instructionsGPT6Astra, requireOnPassthrough: true},
+		"gpt-6-astra":   {template: instructionsGPT6Astra, requireOnPassthrough: true},
+		"gpt-6-sol":     {template: instructionsGPT6Sol, requireOnPassthrough: true},
+		"gpt-6-luna":    {template: instructionsGPT6Luna, requireOnPassthrough: true},
+		"gpt-6.1-sol":   {template: instructionsGPT61Sol, requireOnPassthrough: true},
+		"gpt-6.1-terra": {template: instructionsGPT61Terra, requireOnPassthrough: true},
+		"gpt-6.2-astra": {template: instructionsGPT62Astra, requireOnPassthrough: true},
+		"gpt-6.2-sol":   {template: instructionsGPT62Sol, requireOnPassthrough: true},
+		"gpt-6.3-astra": {template: instructionsGPT63Astra, requireOnPassthrough: true},
+		"gpt-6-terra":   {requireOnPassthrough: true},
+	}
+
+	// Numeric GPT-6 releases need OAuth validation before a template ships.
 	gpt6MinorModel = regexp.MustCompile(`^gpt-6\.[0-9]+(-.+)?$`)
 )
 
-// CodexBaseInstructionsForModel returns the embedded prompt for the final
-// upstream model, preserving the authored whitespace. Unknown names and blank
-// templates use GPT-5.5, with the base Codex prompt as the last fallback.
-//
+// codexInstructionProfile keeps template choice independent from OAuth
+// validation. A model may have a template without requiring it on passthrough.
+type codexInstructionProfile struct {
+	template             string // unmodified embedded instructions
+	requireOnPassthrough bool   // validate or supply OAuth instructions
+}
+
+// CodexBaseInstructionsForModel returns the registered template verbatim.
+// Unknown names and blank templates use the same neutral prompt on all paths.
 // @project-doc docs/interfaces/openai_upstream.md#codex_instructions
 func CodexBaseInstructionsForModel(model string) string {
-	prompt, _ := lookupCodexInstructions(model)
-	if strings.TrimSpace(prompt) != "" {
-		return prompt
-	}
-
-	// A missing template must still produce usable guidance for requests
-	// whose clients rely on the gateway to supply instructions.
-	if strings.TrimSpace(instructionsGPT55) != "" {
-		return instructionsGPT55
-	}
-	return DefaultInstructions
+	return codexProfileForModel(model).template
 }
 
-// CatalogInstructions returns only a known model's published template.
-// Discovery must not assign the upstream compatibility fallback to unrelated models.
-func CatalogInstructions(model string) string {
+// codexProfileForModel resolves one normalized identity. A missing template
+// never changes whether the provider requires passthrough validation.
+func codexProfileForModel(model string) codexInstructionProfile {
 	name := codexPromptModelID(model)
-	// Upstream compatibility intentionally recognizes arbitrary codex-like
-	// names. Only concrete published families receive those instructions here.
-	switch name {
-	case "gpt-5.5":
-		return instructionsGPT55
-	case "codex-auto-review", "gpt-5-codex", "gpt-5.1-codex", "gpt-5.1-codex-mini", "gpt-5.2-codex", "gpt-5.3-codex", "gpt-5.3-codex-spark":
-		return DefaultInstructions
+	profile, known := codexInstructionProfiles[name]
+	if !known {
+		profile.requireOnPassthrough = gpt6MinorModel.MatchString(name)
 	}
-	if strings.Contains(name, "codex") {
-		return ""
+	if strings.TrimSpace(profile.template) == "" {
+		profile.template = NeutralCodingInstructions
 	}
-	prompt, _ := lookupCodexInstructions(model)
-	return prompt
-}
-
-// lookupCodexInstructions returns the model's template and whether OAuth
-// passthrough applies the Codex instruction rule. Callers that only validate
-// the field need the second result even when the template is empty.
-//
-// Exact release names take precedence over family defaults. Numeric GPT-6
-// minor versions without a registered template retain passthrough validation.
-// Legacy GPT-5 variants can select a prompt for managed requests without
-// imposing that validation on passthrough clients.
-func lookupCodexInstructions(model string) (prompt string, required bool) {
-	name := codexPromptModelID(model)
-	switch name {
-	case "gpt-6.3-astra":
-		return instructionsGPT63Astra, true
-	case "gpt-6.2-astra":
-		return instructionsGPT62Astra, true
-	case "gpt-6.2-sol":
-		return instructionsGPT62Sol, true
-	case "gpt-6.1-sol":
-		return instructionsGPT61Sol, true
-	case "gpt-6.1-terra":
-		return instructionsGPT61Terra, true
-	case "gpt-6", "gpt-6-astra":
-		return instructionsGPT6Astra, true
-	case "gpt-6-sol":
-		return instructionsGPT6Sol, true
-	case "gpt-6-luna":
-		return instructionsGPT6Luna, true
-	case "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna":
-		return instructionsGPT56, true
-	}
-
-	// Keep the instruction requirement for recognized but unpinned GPT-6
-	// names without assigning another release's variant-specific prompt.
-	if gpt6MinorModel.MatchString(name) || name == "gpt-6-terra" || strings.HasPrefix(name, "gpt-6-astra-") {
-		return "", true
-	}
-	// Codex variants such as gpt-5.2-codex use the base coding prompt even
-	// when their version also has a general-purpose template.
-	if strings.Contains(name, "codex") {
-		return DefaultInstructions, true
-	}
-
-	switch {
-	case name == "gpt-5.2", strings.HasPrefix(name, "gpt-5.2-"):
-		return instructionsGPT52, false
-	case name == "gpt-5.1", strings.HasPrefix(name, "gpt-5.1-"):
-		return instructionsGPT51, false
-	default:
-		return "", false
-	}
+	return profile
 }
 
 // codexPromptModelID normalizes the last path segment for prompt lookup.
