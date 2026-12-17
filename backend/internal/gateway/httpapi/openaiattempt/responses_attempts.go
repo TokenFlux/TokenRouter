@@ -11,13 +11,13 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
-	"github.com/TokenFlux/TokenRouter/internal/egress"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/completion"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
 	forwardcore "github.com/TokenFlux/TokenRouter/internal/gateway/forward"
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
@@ -177,17 +177,15 @@ func (b *responsesAttemptBridge) Select(excluded map[int64]struct{}) (textflow.S
 	var scheduleDecision scheduler.PlatformDecision
 	var err error
 	selectStart := time.Now()
-	b.selection, scheduleDecision, err = b.bindings.Selection.SelectProviderWithSchedulerForCapability(
-		b.selectionCtx,
-		b.apiKey.GroupID,
-		b.previousResponseID,
-		b.sessionHash,
-		b.reqModel,
-		excluded, egress.OpenAIUpstreamTransportAny, b.requiredCapability,
-		b.requireCompact,
-		false,
-		b.requestPlatform,
-	)
+	ctx := b.selectionCtx
+	if ctx == nil {
+		ctx = b.Context()
+	}
+	b.selection, scheduleDecision, err = b.bindings.Selection.SelectText(ctx, selection.TextRequest{
+		GroupID: b.apiKey.GroupID, RequestedModel: b.reqModel, RoutingModel: b.forwardModel,
+		SessionHash: b.sessionHash, PreviousResponseID: b.previousResponseID, ForcedPlatform: b.requestPlatform,
+		RequiredCapability: b.requiredCapability, RequireCompact: b.requireCompact, Excluded: excluded,
+	})
 	if b.c != nil && b.c.Request != nil {
 		timing.ObserveSubstage(b.c.Request.Context(), "scheduler_select_ms", time.Since(selectStart))
 	}
@@ -195,12 +193,7 @@ func (b *responsesAttemptBridge) Select(excluded map[int64]struct{}) (textflow.S
 		return textflow.Selection{}, err
 	}
 	if b.selection == nil || b.selection.Provider == nil {
-		cls := attemptsupport.ClassifyOpenAICompatibleNoProviderErrorFromGin(b.c, b.bindings.Diagnoser, b.apiKey, b.reqModel, b.reqModel)
-		if !cls.ModelNotFound {
-			gatewayhttp.MarkOpsRoutingCapacityLimited(b.c)
-		}
-		gatewayhttp.DefaultOpenAIErrorOutput().StreamError(b.c, cls.Status, cls.ErrType, cls.Message, *b.streamStarted)
-		return textflow.Selection{}, nil
+		return textflow.Selection{}, scheduler.ErrNoAvailableProviders
 	}
 	if b.previousResponseID != "" && b.selection != nil && b.selection.Provider != nil {
 		b.reqLog.Debug("openai.provider_selected_with_previous_response_id", zap.Int64("provider_id", b.selection.Provider.Record.ID))

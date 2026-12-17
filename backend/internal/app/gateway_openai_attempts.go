@@ -87,7 +87,7 @@ func provideOpenAIAttemptBindings(
 			return choices.ReportOpenAIProviderScheduleResult(a, model, success, first, errs...)
 		}
 		b.Selection.SelectProviderWithSchedulerForCapability = choices.SelectProviderWithSchedulerForCapability
-		b.Selection.SelectProviderWithSchedulerForCapabilityAndRoutingModel = choices.SelectProviderWithSchedulerForCapabilityAndRoutingModel
+		b.Selection.SelectText = choices.SelectText
 		b.Selection.SelectImages = choices.SelectProviderWithSchedulerForImages
 		b.Selection.RecordSwitch = choices.RecordOpenAIProviderSwitch
 		b.Selection.ReportSelection = choices.ReportOpenAIProviderScheduleResultForSelection

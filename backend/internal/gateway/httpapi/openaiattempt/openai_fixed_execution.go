@@ -68,6 +68,7 @@ func (r *Runtime) Open(ctx context.Context, in execution.Request, sink upstream.
 	case protocol.ProtocolOpenAIChatCompletions:
 		return &openAIChatAttemptBridge{responsesAttemptBridge: base, promptCacheKey: in.Text.PromptCacheKey}, nil
 	case protocol.ProtocolAnthropicMessages:
+		base.forwardModel = in.Text.ProviderLayerModel
 		return &openAIMessageAttemptBridge{
 			responsesAttemptBridge: base,
 			providerLayerModel:     in.Text.ProviderLayerModel,

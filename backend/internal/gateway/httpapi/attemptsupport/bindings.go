@@ -60,19 +60,7 @@ type SelectionPorts struct {
 	// SelectProviderWithSchedulerForCapability resolves the requested model
 	// under capability and transport constraints. Returned acquisition or
 	// wait metadata is consumed by the slot adapter.
-	SelectProviderWithSchedulerForCapability func(
-		ctx context.Context,
-		groupID *int64,
-		previousResponseID string,
-		sessionHash string,
-		requestedModel string,
-		excludedIDs map[int64]struct{},
-		requiredTransport egress.OpenAIUpstreamTransport,
-		requiredCapability providercore.OpenAIEndpointCapability,
-		requireCompact bool,
-		previousResponseCanMove bool,
-		platformOverride ...string,
-	) (*gatewaycapture.SelectionResult, scheduler.PlatformDecision, error)
+	SelectProviderWithSchedulerForCapability SelectProvider
 	// UpdateCodexUsageSnapshotFromHeaders observes successful
 	// OAuth response headers. It updates provider quota snapshots
 	// independently of generation completion settlement.
@@ -87,3 +75,18 @@ type Bindings struct {
 	Recorder  *completion.Recorder
 	Diagnoser routing.ModelAvailabilityDiagnoser
 }
+
+// SelectProvider resolves non-text endpoint constraints for media and WS.
+type SelectProvider func(
+	ctx context.Context,
+	groupID *int64,
+	previousResponseID string,
+	sessionHash string,
+	requestedModel string,
+	excludedIDs map[int64]struct{},
+	requiredTransport egress.OpenAIUpstreamTransport,
+	requiredCapability providercore.OpenAIEndpointCapability,
+	requireCompact bool,
+	previousResponseCanMove bool,
+	platformOverride ...string,
+) (*gatewaycapture.SelectionResult, scheduler.PlatformDecision, error)

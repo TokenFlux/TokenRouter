@@ -12,7 +12,7 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/httpapi/attemptsupport"
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
-	providercore "github.com/TokenFlux/TokenRouter/internal/provider"
+	"github.com/TokenFlux/TokenRouter/internal/gateway/provider/selection"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
@@ -83,40 +83,9 @@ type SelectionPorts struct {
 	// ReportOpenAIProviderScheduleResult reports model-specific success or
 	// failure with optional TTFT latency. Callers supply the final
 	// scheduling-model identity for the current attempt.
-	ReportOpenAIProviderScheduleResult func(providerOrID *gatewaycapture.ExecutionProvider, model string, success bool, ttftMs *int, observedErr ...error) bool
-	// SelectProviderWithSchedulerForCapability resolves the requested model
-	// under capability and transport constraints. Returned acquisition or
-	// wait metadata is consumed by the slot adapter.
-	SelectProviderWithSchedulerForCapability func(
-		ctx context.Context,
-		groupID *int64,
-		previousResponseID string,
-		sessionHash string,
-		requestedModel string,
-		excludedIDs map[int64]struct{},
-		requiredTransport egress.OpenAIUpstreamTransport,
-		requiredCapability providercore.OpenAIEndpointCapability,
-		requireCompact bool,
-		previousResponseCanMove bool,
-		platformOverride ...string,
-	) (*gatewaycapture.SelectionResult, scheduler.PlatformDecision, error)
-	// SelectProviderWithSchedulerForCapabilityAndRoutingModel separates
-	// client and routed models for Messages selection. Its returned target
-	// and resource metadata belong to the current serial attempt.
-	SelectProviderWithSchedulerForCapabilityAndRoutingModel func(
-		ctx context.Context,
-		groupID *int64,
-		previousResponseID string,
-		sessionHash string,
-		requestedModel string,
-		routingModel string,
-		excludedIDs map[int64]struct{},
-		requiredTransport egress.OpenAIUpstreamTransport,
-		requiredCapability providercore.OpenAIEndpointCapability,
-		requireCompact bool,
-		previousResponseCanMove bool,
-		platformOverride ...string,
-	) (*gatewaycapture.SelectionResult, scheduler.PlatformDecision, error)
+	ReportOpenAIProviderScheduleResult       func(providerOrID *gatewaycapture.ExecutionProvider, model string, success bool, ttftMs *int, observedErr ...error) bool
+	SelectText                               func(context.Context, selection.TextRequest) (*gatewaycapture.SelectionResult, scheduler.PlatformDecision, error)
+	SelectProviderWithSchedulerForCapability attemptsupport.SelectProvider
 	// UpdateCodexUsageSnapshotFromHeaders observes successful
 	// OAuth response headers. It updates provider quota snapshots
 	// independently of generation completion settlement.

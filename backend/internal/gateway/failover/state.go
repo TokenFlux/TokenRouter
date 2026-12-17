@@ -99,10 +99,20 @@ type FailoverState[E Failure] struct {
 	FailedProviderIDs      map[int64]struct{} // request-local failed provider exclusions
 	SameProviderRetryCount map[int64]int      // retry counts by provider identifier
 	LastFailoverErr        E                  // last classified upstream failure
-	// selectionReopened records that HandleSelectionExhausted already reopened
-	// FailedProviderIDs after a 503 wait without an intervening attempt failure,
-	// preventing repeated empty-exclusion loops when no provider becomes ready.
-	selectionReopened bool
+	selectionReopened      bool               // consumed once, including across group changes
+	permanent              map[int64]struct{} // ineligible for a 503 reopening
+	firstOutputSwitches    int
+	oauth                  OAuth429State
+	groupFallbackUsed      bool
+}
+
+// Recovery describes the actual selected credential and the failed exchange.
+type Recovery struct {
+	ProviderID  int64
+	Platform    string
+	RetryLimit  int
+	OAuth       OAuth429Provider
+	FirstOutput bool
 }
 
 // SameProviderRetryDelayFor returns the wait before the numbered same-provider
@@ -188,8 +198,50 @@ func NewFailoverState[E Failure](maxSwitches int, observers ...Observe) *Failove
 		observe:                observe,
 		MaxSwitches:            maxSwitches,
 		FailedProviderIDs:      make(map[int64]struct{}),
+		permanent:              make(map[int64]struct{}),
 		SameProviderRetryCount: make(map[int64]int),
 	}
+}
+
+// Exclude skips an unsuitable route without spending switch budget. A
+// subsequent 503 may reopen transient failures but cannot admit this target.
+func (s *FailoverState[E]) Exclude(id int64) {
+	s.FailedProviderIDs[id] = struct{}{}
+	s.permanent[id] = struct{}{}
+}
+
+// BeginFallback drops only group-local candidate state. The authorized
+// destination gets an initial selection even at the ordinary switch limit.
+func (s *FailoverState[E]) BeginFallback() bool {
+	if s.groupFallbackUsed {
+		return false
+	}
+	s.groupFallbackUsed = true
+	clear(s.FailedProviderIDs)
+	clear(s.permanent)
+	clear(s.SameProviderRetryCount)
+	var zero E
+	s.LastFailoverErr = zero
+	return true
+}
+
+// Recover applies request-wide limits before allowing a new selection.
+// A same-provider wait does not consume a provider switch.
+func (s *FailoverState[E]) Recover(ctx context.Context, service TempUnscheduler[E], attempt Recovery, err E) FailoverAction {
+	if ctx.Err() != nil {
+		return FailoverCanceled
+	}
+	policy := err.RetryFailure()
+	if policy == nil || !policy.RetryNext || FirstOutputExhausted(attempt.FirstOutput, &s.firstOutputSwitches) {
+		return FailoverExhausted
+	}
+	before := s.SwitchCount
+	limit := EffectiveSameProviderRetryLimit(policy, attempt.RetryLimit)
+	action := s.HandleFailoverError(ctx, service, attempt.ProviderID, attempt.Platform, limit, err)
+	if action == FailoverContinue && s.SwitchCount > before && StopOAuth429(attempt.OAuth, policy.StatusCode, s.SwitchCount, &s.oauth) {
+		return FailoverExhausted
+	}
+	return action
 }
 
 // HandleFailoverError records the failure and returns the next action.
@@ -215,7 +267,7 @@ func (s *FailoverState[E]) HandleFailoverError(
 		return FailoverCanceled
 	}
 	s.LastFailoverErr = failoverErr
-	s.selectionReopened = false
+
 	failure := failoverErr.RetryFailure()
 	if failure == nil || !failure.RetryNext {
 		return FailoverExhausted
@@ -236,11 +288,14 @@ func (s *FailoverState[E]) HandleFailoverError(
 
 	// Apply the adapter's retryable cooldown before excluding the provider locally,
 	// so later selection sees the health decision when this retry opportunity ends.
-	if failure.RetryableOnSameProvider {
+	if failure.RetryableOnSameProvider && gatewayService != nil {
 		gatewayService.TempUnscheduleRetryableError(ctx, providerID, failoverErr)
 	}
 
 	s.FailedProviderIDs[providerID] = struct{}{}
+	if failure.StatusCode != 503 {
+		s.Exclude(providerID)
+	}
 
 	if s.SwitchCount >= s.MaxSwitches {
 		return FailoverExhausted
@@ -282,7 +337,7 @@ func (s *FailoverState[E]) HandleSelectionExhausted(ctx context.Context) Failove
 	failure := s.LastFailoverErr.RetryFailure()
 	if !s.selectionReopened &&
 		failure != nil &&
-		failure.StatusCode == 503 &&
+		failure.RetryNext && failure.StatusCode == 503 &&
 		s.SwitchCount <= s.MaxSwitches {
 		s.emit(ctx, "gateway.failover_single_provider_backoff", map[string]any{"backoff_delay": SingleProviderBackoffDelay, "switch_count": s.SwitchCount, "max_switches": s.MaxSwitches})
 		if !SleepWithContext(ctx, SingleProviderBackoffDelay) {
@@ -291,8 +346,12 @@ func (s *FailoverState[E]) HandleSelectionExhausted(ctx context.Context) Failove
 		s.emit(ctx, "gateway.failover_single_provider_retry", map[string]any{"switch_count": s.SwitchCount, "max_switches": s.MaxSwitches})
 		// Reopen the candidate set once after the wait succeeds and mark the
 		// reopen so an immediate follow-up selection failure exhausts instead of
-		// repeating the 503 wait indefinitely.
-		s.FailedProviderIDs = make(map[int64]struct{})
+		// refreshing the request-wide reopening allowance.
+		for id := range s.FailedProviderIDs {
+			if _, hard := s.permanent[id]; !hard {
+				delete(s.FailedProviderIDs, id)
+			}
+		}
 		s.selectionReopened = true
 		return FailoverContinue
 	}

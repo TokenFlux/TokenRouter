@@ -15,9 +15,7 @@ import (
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
-	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
-	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
 // openai_chat_attempts.go manages Chat attempt state, retry readiness and
@@ -40,47 +38,6 @@ import (
 type openAIChatAttemptBridge struct {
 	responsesAttemptBridge        // embedded admitted request state
 	promptCacheKey         string // retained Chat prompt-cache identity
-}
-
-// Select resolves a text-capable Chat provider under the current group and
-// exclusions. An error returns to the text loop; no usable target writes
-// diagnosed output. Successful selection retains provider/session identity and
-// publishes the selected platform before returning loop metadata for
-// acquisition.
-func (b *openAIChatAttemptBridge) Select(excluded map[int64]struct{}) (textflow.Selection, error) {
-	b.reqLog.Debug("openai_chat_completions.provider_selecting", zap.Int("excluded_provider_count", len(excluded)))
-	var scheduleDecision scheduler.PlatformDecision
-	var err error
-	b.selection, scheduleDecision, err = b.bindings.Selection.SelectProviderWithSchedulerForCapability(
-		b.c.Request.Context(),
-		b.apiKey.GroupID,
-		"",
-		b.sessionHash,
-		b.reqModel,
-		excluded, egress.OpenAIUpstreamTransportAny, provider.OpenAIEndpointCapabilityTextGeneration,
-		false,
-		false,
-		b.requestPlatform,
-	)
-	if err != nil {
-		return textflow.Selection{}, err
-	}
-	if b.selection == nil || b.selection.Provider == nil {
-		cls := attemptsupport.ClassifyOpenAICompatibleNoProviderErrorFromGin(b.c, b.bindings.Diagnoser, b.apiKey, b.reqModel, b.reqModel)
-		if !cls.ModelNotFound {
-			gatewayhttp.MarkOpsRoutingCapacityLimited(b.c)
-		}
-		gatewayhttp.DefaultOpenAIErrorOutput().StreamError(b.c, cls.Status, cls.ErrType, cls.Message, *b.streamStarted)
-		return textflow.Selection{}, nil
-	}
-	b.provider = b.selection.Provider
-	b.reportedFailureProviderID = 0
-	b.sessionHash = attemptsupport.EnsureOpenAIPoolModeSessionHash(b.sessionHash, b.provider)
-	b.reqLog.Debug("openai_chat_completions.provider_selected", zap.Int64("provider_id", b.provider.Record.ID), zap.String("provider_name", b.provider.Record.Name))
-	_ = scheduleDecision
-	gatewayhttp.SetOpsSelectedProvider(b.c, b.provider.Record.RoutingSnapshot())
-
-	return b.selectedView(), nil
 }
 
 // SelectionFailure formats terminal Chat selection output while the request

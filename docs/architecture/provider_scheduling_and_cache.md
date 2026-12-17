@@ -17,7 +17,7 @@
 
 ## 调度输入
 
-调度接收请求的分组、强制平台、客户端模型、映射后模型、endpoint 与媒体意图、协议 transport、OAuth 与 privacy 要求，以及可选的 session 标识。
+文本选号将已准入的路由与本轮排除集交给最终分组的调度器。调度接收请求的分组、强制平台、客户端模型、映射后模型、endpoint 与媒体意图、协议 transport、OAuth 与 privacy 要求，以及可选的 session 标识。
 
 - 优先级唯一来源：`providers.priority`。`provider_groups` 仅记录成员关系，没有分组内独立优先级。
 - 候选桶划分：平台为空的 `single` bucket 包含 11 类平台的全部组内提供商，供普通请求读取平台无关快照；指定平台的 bucket 用于专用入口或明确能力选择。

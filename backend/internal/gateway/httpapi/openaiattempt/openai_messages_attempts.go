@@ -15,9 +15,7 @@ import (
 	gatewaycapture "github.com/TokenFlux/TokenRouter/internal/gateway/provider"
 	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/infra/telemetry/logging"
-	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
-	"github.com/TokenFlux/TokenRouter/internal/scheduler"
 )
 
 // openai_messages_attempts.go manages Messages attempt models, retry readiness
@@ -51,48 +49,6 @@ type openAIMessageAttemptBridge struct {
 	// input and completion pricing. Group fallback updates it after the
 	// shared destination switch.
 	groupMappingMsg routing.GroupMappingResult
-}
-
-// Select resolves a Messages provider with separate client and provider-layer
-// models. Selection errors return to the loop. An unavailable target is
-// diagnosed using the routed model and displayed with the client name;
-// successful selection retains provider/session identity and publishes platform
-// observations.
-func (b *openAIMessageAttemptBridge) Select(excluded map[int64]struct{}) (textflow.Selection, error) {
-	b.reqLog.Debug("openai_messages.provider_selecting", zap.Int("excluded_provider_count", len(excluded)))
-	var scheduleDecision scheduler.PlatformDecision
-	var err error
-	b.selection, scheduleDecision, err = b.bindings.Selection.SelectProviderWithSchedulerForCapabilityAndRoutingModel(
-		b.c.Request.Context(),
-		b.apiKey.GroupID,
-		"", // no previous_response_id
-		b.sessionHash,
-		b.reqModel,
-		b.providerLayerModel,
-		excluded, egress.OpenAIUpstreamTransportAny, provider.OpenAIEndpointCapabilityTextGeneration,
-		false,
-		false,
-		b.requestPlatform,
-	)
-	if err != nil {
-		return textflow.Selection{}, err
-	}
-	if b.selection == nil || b.selection.Provider == nil {
-		cls := attemptsupport.ClassifyOpenAICompatibleNoProviderErrorFromGin(b.c, b.bindings.ResolvedDiagnoser, b.apiKey, b.providerLayerModel, b.reqModel)
-		if !cls.ModelNotFound {
-			gatewayhttp.MarkOpsRoutingCapacityLimited(b.c)
-		}
-		gatewayhttp.DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(b.c, cls.Status, cls.ErrType, cls.Message, *b.streamStarted)
-		return textflow.Selection{}, nil
-	}
-	b.provider = b.selection.Provider
-	b.reportedFailureProviderID = 0
-	b.sessionHash = attemptsupport.EnsureOpenAIPoolModeSessionHash(b.sessionHash, b.provider)
-	b.reqLog.Debug("openai_messages.provider_selected", zap.Int64("provider_id", b.provider.Record.ID), zap.String("provider_name", b.provider.Record.Name))
-	_ = scheduleDecision
-	gatewayhttp.SetOpsSelectedProvider(b.c, b.provider.Record.RoutingSnapshot())
-
-	return b.selectedView(), nil
 }
 
 // SelectionFailure formats terminal Messages selection output while the client
