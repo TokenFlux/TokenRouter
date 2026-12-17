@@ -114,13 +114,13 @@ func (p *heartbeatRetryPorts) CanAttempt() bool { return true }
 // Select returns a distinct provider and checks the failed target was excluded.
 // The fixture accepts exactly two attempts, preventing an accidental retry loop
 // from silently selecting additional providers or hanging the test.
-func (p *heartbeatRetryPorts) Select(excluded map[int64]struct{}) (textflow.ResponseSelection, error) {
+func (p *heartbeatRetryPorts) Select(excluded map[int64]struct{}) (textflow.Selection, error) {
 	p.attempts++
 	require.LessOrEqual(p.t, p.attempts, 2)
 	if p.attempts == 2 {
 		require.Contains(p.t, excluded, int64(1))
 	}
-	return textflow.ResponseSelection{Available: true, Selection: textflow.Selection{Provider: provider.ProviderSnapshot{ID: int64(p.attempts)}}}, nil
+	return textflow.Selection{Available: true, Provider: provider.ProviderSnapshot{ID: int64(p.attempts)}}, nil
 }
 
 // Acquire supplies immediate capacity for the selected local provider fixture.
@@ -129,17 +129,17 @@ func (p *heartbeatRetryPorts) Acquire() bool { return true }
 // Forward fails the first provider after a heartbeat and completes the second.
 // Both attempts share one HTTP response, reproducing the output boundary that
 // previously prevented provider switching after queue heartbeats committed headers.
-func (p *heartbeatRetryPorts) Forward() textflow.ResponseOutcome {
+func (p *heartbeatRetryPorts) Forward() textflow.Outcome {
 	if p.attempts == 1 {
 		n, err := p.c.Writer.Write([]byte(": waiting for first provider\n\n"))
 		require.NoError(p.t, err)
 		gatewayhttp.RecordStreamHeartbeat(p.c, n)
 		failure := &forwardcore.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
-		return textflow.ResponseOutcome{Outcome: textflow.Outcome{Err: failure, Failure: &textflow.AttemptFailure{Cause: failure, Policy: failure.RetryFailure()}}}
+		return textflow.Outcome{Err: failure, Failure: &textflow.AttemptFailure{Cause: failure, Policy: failure.RetryFailure()}}
 	}
 	_, err := p.c.Writer.Write([]byte("data: second provider\n\n"))
 	require.NoError(p.t, err)
-	return textflow.ResponseOutcome{}
+	return textflow.Outcome{}
 }
 
 // Switched leaves scheduling feedback outside this output-boundary test fixture.
@@ -460,12 +460,12 @@ func (p *heartbeatFailurePorts) CanAttempt() bool { return true }
 
 // Select supplies one provider on the first attempt and reports no available
 // providers once that provider is excluded, reproducing single-provider groups.
-func (p *heartbeatFailurePorts) Select(excluded map[int64]struct{}) (textflow.ResponseSelection, error) {
+func (p *heartbeatFailurePorts) Select(excluded map[int64]struct{}) (textflow.Selection, error) {
 	p.attempts++
 	if _, seen := excluded[1]; seen || p.attempts > 1 {
-		return textflow.ResponseSelection{}, errors.New("no available providers")
+		return textflow.Selection{}, errors.New("no available providers")
 	}
-	return textflow.ResponseSelection{Available: true, Selection: textflow.Selection{Provider: provider.ProviderSnapshot{ID: 1}}}, nil
+	return textflow.Selection{Available: true, Provider: provider.ProviderSnapshot{ID: 1}}, nil
 }
 
 // Acquire grants immediate capacity for the local failure fixture.
@@ -473,7 +473,7 @@ func (p *heartbeatFailurePorts) Acquire() bool { return true }
 
 // Forward commits HTTP 200 text/event-stream with one heartbeat without setting
 // streamStarted, then returns either a 502 failover error or a non-failover error.
-func (p *heartbeatFailurePorts) Forward() textflow.ResponseOutcome {
+func (p *heartbeatFailurePorts) Forward() textflow.Outcome {
 	p.c.Header("Content-Type", "text/event-stream")
 	n, err := p.c.Writer.Write([]byte(p.heartbeat))
 	require.NoError(p.t, err)
@@ -481,10 +481,10 @@ func (p *heartbeatFailurePorts) Forward() textflow.ResponseOutcome {
 	p.c.Writer.Flush()
 	if p.failover {
 		failure := &forwardcore.UpstreamFailoverError{StatusCode: http.StatusBadGateway}
-		return textflow.ResponseOutcome{Outcome: textflow.Outcome{Err: failure, Failure: &textflow.AttemptFailure{Cause: failure, Policy: failure.RetryFailure()}}}
+		return textflow.Outcome{Err: failure, Failure: &textflow.AttemptFailure{Cause: failure, Policy: failure.RetryFailure()}}
 	}
 	nonFailover := errors.New("unexpected upstream stream abort")
-	return textflow.ResponseOutcome{Outcome: textflow.Outcome{Err: nonFailover}}
+	return textflow.Outcome{Err: nonFailover}
 }
 
 // Switched leaves provider-switch metrics outside this failure fixture.

@@ -7,6 +7,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/provider"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
@@ -19,17 +20,6 @@ import (
 // byte slices; adapters prepare those inputs before execution and choose when
 // to snapshot results for asynchronous completion.
 
-// Text kinds select the protocol-specific request bridge and provider-loop
-// options; ordinary Messages is the zero value used by default request state.
-const (
-	TextMessages        TextKind = iota // ordinary Messages request execution
-	TextGeminiMessages                  // Messages converted to Gemini execution
-	TextNativeGemini                    // Gemini native request execution
-	TextOpenAIResponses                 // OpenAI Responses request execution
-	TextOpenAIChat                      // OpenAI Chat request execution
-	TextOpenAIMessages                  // Messages using OpenAI execution
-)
-
 // Executor binds shared dependencies at construction and receives request
 // state and synchronous output per call.
 type Executor interface {
@@ -39,13 +29,8 @@ type Executor interface {
 	Execute(context.Context, Request, upstream.OutputSink) (ExecutionResult, error)
 }
 
-// TextKind selects the protocol-specific text execution and attempt bridge.
-type TextKind uint8
-
-// TextState retains adapter-prepared text inputs for its selected execution
-// kind.
+// TextState retains adapter-prepared text inputs for a single request.
 type TextState struct {
-	AlternateBudget      bool            // use alternate provider switch budget
 	SelectionContext     context.Context // adapter-provided provider selection context
 	SelectionSessionHash string          // sticky hash used for selection
 	Action               string          // Gemini native request action name
@@ -81,7 +66,7 @@ type TextState struct {
 	RoutingStart                                      time.Time                         // routing phase start wall-clock time
 	Mapping                                           routing.GroupMappingResult        // resolved group model mapping result
 
-	Kind            TextKind                    // selected text execution kind
+	Protocol        protocol.ProtocolID         // inbound wire protocol, independent of the selected provider
 	Parsed          *requeststate.ParsedRequest // retained parsed client request pointer
 	Platform        string                      // adapter-selected request platform label
 	BoundProviderID int64                       // previously bound session provider identifier

@@ -58,7 +58,7 @@ type openAIMessageAttemptBridge struct {
 // diagnosed using the routed model and displayed with the client name;
 // successful selection retains provider/session identity and publishes platform
 // observations.
-func (b *openAIMessageAttemptBridge) Select(excluded map[int64]struct{}) (textflow.ResponseSelection, error) {
+func (b *openAIMessageAttemptBridge) Select(excluded map[int64]struct{}) (textflow.Selection, error) {
 	b.reqLog.Debug("openai_messages.provider_selecting", zap.Int("excluded_provider_count", len(excluded)))
 	var scheduleDecision scheduler.PlatformDecision
 	var err error
@@ -75,7 +75,7 @@ func (b *openAIMessageAttemptBridge) Select(excluded map[int64]struct{}) (textfl
 		b.requestPlatform,
 	)
 	if err != nil {
-		return textflow.ResponseSelection{}, err
+		return textflow.Selection{}, err
 	}
 	if b.selection == nil || b.selection.Provider == nil {
 		cls := attemptsupport.ClassifyOpenAICompatibleNoProviderErrorFromGin(b.c, b.bindings.ResolvedDiagnoser, b.apiKey, b.providerLayerModel, b.reqModel)
@@ -83,7 +83,7 @@ func (b *openAIMessageAttemptBridge) Select(excluded map[int64]struct{}) (textfl
 			gatewayhttp.MarkOpsRoutingCapacityLimited(b.c)
 		}
 		gatewayhttp.DefaultOpenAIErrorOutput().WriteAnthropicStreamingError(b.c, cls.Status, cls.ErrType, cls.Message, *b.streamStarted)
-		return textflow.ResponseSelection{}, nil
+		return textflow.Selection{}, nil
 	}
 	b.provider = b.selection.Provider
 	b.reportedFailureProviderID = 0
@@ -147,7 +147,7 @@ func (b *openAIMessageAttemptBridge) SelectionFailure(err error, excludedCount i
 // usage, images, HTTP commitment, and retry classification remain independent
 // outcome evidence. The text loop handles partial-result and completion
 // decisions.
-func (b *openAIMessageAttemptBridge) Forward() textflow.ResponseOutcome {
+func (b *openAIMessageAttemptBridge) Forward() textflow.Outcome {
 	gatewayhttp.BindNativeMessageStreamState(b.c, b.streamStarted)
 	var err error
 	gatewayhttp.SetOpsLatencyMs(b.c, gatewayhttp.OpsRoutingLatencyMsKey, time.Since(b.routingStart).Milliseconds())
@@ -176,7 +176,7 @@ func (b *openAIMessageAttemptBridge) Forward() textflow.ResponseOutcome {
 		return b.bindings.Forward.ForwardAsAnthropic(b.c.Request.Context(), b.c, b.provider, attemptBody, b.promptCacheKey, b.providerLayerModel, tlsRouterMatch)
 	}()
 	if gatewayhttp.NativeMessageIntercepted(b.c) {
-		return textflow.ResponseOutcome{Outcome: textflow.Outcome{Stop: true}}
+		return textflow.Outcome{Stop: true}
 	}
 	if gatewayhttp.GetOpsCyberPolicy(b.c) != nil {
 		// Hash the admitted body only when a Cyber policy mark is present, and
@@ -206,7 +206,7 @@ func (b *openAIMessageAttemptBridge) Forward() textflow.ResponseOutcome {
 	}
 	gatewayhttp.SetOpsLatencyMs(b.c, gatewayhttp.OpsResponseLatencyMsKey, responseLatencyMs)
 
-	out := textflow.ResponseOutcome{Outcome: textflow.Outcome{Attempt: openAIObservedAttempt(b.result, err), Err: err, HasResult: b.result != nil}, Images: b.result != nil && b.result.ImageCount > 0}
+	out := textflow.Outcome{Attempt: openAIObservedAttempt(b.result, err), Err: err, HasResult: b.result != nil, Images: b.result != nil && b.result.ImageCount > 0}
 	out.NativePartial = err != nil && b.result != nil && b.result.NativeUsage != nil && (b.result.NativeUsage.HasObservedTokens() || b.result.ImageCount > 0)
 	out.Attempt.HTTPCommitted = b.c.Writer.Written()
 	if retry, ok := errors.AsType[*forwardcore.UpstreamFailoverError](err); ok {

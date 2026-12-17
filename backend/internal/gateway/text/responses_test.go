@@ -18,7 +18,7 @@ type responseFixture struct {
 	// outcomes is retained and read by the Forward cursor. Mutable result
 	// references inside its entries remain shared, and exhausted scripts yield
 	// Stop for terminal fixture handling.
-	outcomes []ResponseOutcome // retained ordered response outcome script
+	outcomes []Outcome // retained ordered response outcome script
 	// skipFirst sets Skip on the first captured selection. That fixture path
 	// tests candidate exclusion before forwarding while the ordinary switch
 	// counter stays unchanged.
@@ -43,16 +43,16 @@ func (*responseFixture) CanAttempt() bool { return true }
 // selected identifiers. skipFirst marks its first captured candidate
 // unsupported, while repeated excluded-provider enforcement beyond these two
 // choices remains outside this fixture.
-func (p *responseFixture) Select(excluded map[int64]struct{}) (ResponseSelection, error) {
+func (p *responseFixture) Select(excluded map[int64]struct{}) (Selection, error) {
 	p.selected++
 	if p.selectErrAt > 0 && p.selected >= p.selectErrAt {
-		return ResponseSelection{}, p.selectErr
+		return Selection{}, p.selectErr
 	}
 	id := int64(1)
 	if _, ok := excluded[id]; ok {
 		id = 2
 	}
-	selected := ResponseSelection{Selection: Selection{Provider: provider.ProviderSnapshot{ID: id}, RetryLimit: 2}, Available: true}
+	selected := Selection{Provider: provider.ProviderSnapshot{ID: id}, RetryLimit: 2, Available: true}
 	if p.skipFirst && p.selected == 1 {
 		selected.Skip = &AttemptFailure{Cause: errors.New("HTTP continuation unsupported")}
 	}
@@ -75,11 +75,11 @@ func (*responseFixture) Acquire() bool { return true }
 // Forward advances the supplied outcome cursor and returns its retained value.
 // Running past that script yields Stop, so unexpected continuation ends safely
 // without indexing beyond fixture input.
-func (p *responseFixture) Forward() ResponseOutcome {
+func (p *responseFixture) Forward() Outcome {
 	index := p.forwarded
 	p.forwarded++
 	if index >= len(p.outcomes) {
-		return ResponseOutcome{Outcome: Outcome{Stop: true}}
+		return Outcome{Stop: true}
 	}
 	return p.outcomes[index]
 }
@@ -130,7 +130,7 @@ func (*responseFixture) Completed(int) {}
 // exclude that candidate without spending a zero switch allowance or forwarding
 // it.
 func TestResponsesUnsupportedContinuationSkipsWithoutSwitchBudget(t *testing.T) {
-	p := &responseFixture{skipFirst: true, outcomes: []ResponseOutcome{{Outcome: Outcome{HasResult: true}}}}
+	p := &responseFixture{skipFirst: true, outcomes: []Outcome{{HasResult: true}}}
 	RunResponses(ResponseOptions{MaxSwitches: 0}, p)
 	require.Equal(t, []int64{1, 2}, p.providers)
 	require.Equal(t, 1, p.forwarded)
@@ -143,8 +143,8 @@ func TestResponsesUnsupportedContinuationSkipsWithoutSwitchBudget(t *testing.T) 
 // wait once, switch once, and complete only the final attempt.
 func TestResponsesSameProviderBudgetThenSingleCompletion(t *testing.T) {
 	cause := errors.New("temporary failure")
-	failed := ResponseOutcome{Outcome: Outcome{Err: cause, Failure: &AttemptFailure{Cause: cause, Policy: &failover.FailureInfo{StatusCode: 503, RetryNext: true, RetryableOnSameProvider: true, SameProviderRetryMax: 1, SameProviderRetryDelay: time.Millisecond}}}}
-	p := &responseFixture{outcomes: []ResponseOutcome{failed, failed, {Outcome: Outcome{HasResult: true}}}}
+	failed := Outcome{Err: cause, Failure: &AttemptFailure{Cause: cause, Policy: &failover.FailureInfo{StatusCode: 503, RetryNext: true, RetryableOnSameProvider: true, SameProviderRetryMax: 1, SameProviderRetryDelay: time.Millisecond}}}
+	p := &responseFixture{outcomes: []Outcome{failed, failed, {HasResult: true}}}
 	RunResponses(ResponseOptions{MaxSwitches: 1}, p)
 	require.Equal(t, []int64{1, 1, 2}, p.providers)
 	require.Equal(t, 1, p.waited)
@@ -157,7 +157,7 @@ func TestResponsesSameProviderBudgetThenSingleCompletion(t *testing.T) {
 // partial error and complete once while keeping switch count zero.
 func TestResponsesPartialImagesDoNotRetry(t *testing.T) {
 	cause := errors.New("stream interrupted")
-	p := &responseFixture{outcomes: []ResponseOutcome{{Images: true, Outcome: Outcome{Err: cause, HasResult: true, Failure: &AttemptFailure{Cause: cause, Policy: &failover.FailureInfo{RetryNext: true}}}}}}
+	p := &responseFixture{outcomes: []Outcome{{Images: true, Err: cause, HasResult: true, Failure: &AttemptFailure{Cause: cause, Policy: &failover.FailureInfo{RetryNext: true}}}}}
 	RunResponses(ResponseOptions{MaxSwitches: 3}, p)
 	require.Equal(t, 1, p.forwarded)
 	require.Equal(t, 1, p.partial)
@@ -171,8 +171,8 @@ func TestResponsesPartialImagesDoNotRetry(t *testing.T) {
 // completion callbacks.
 func TestResponsesFirstOutputRecoveryHasSeparateBudget(t *testing.T) {
 	cause := errors.New("no semantic output")
-	failure := ResponseOutcome{FirstOutputRecovery: true, Outcome: Outcome{Err: cause, Failure: &AttemptFailure{Cause: cause, Policy: &failover.FailureInfo{RetryNext: true}}}}
-	p := &responseFixture{outcomes: []ResponseOutcome{failure, failure}}
+	failure := Outcome{FirstOutputRecovery: true, Err: cause, Failure: &AttemptFailure{Cause: cause, Policy: &failover.FailureInfo{RetryNext: true}}}
+	p := &responseFixture{outcomes: []Outcome{failure, failure}}
 	RunResponses(ResponseOptions{MaxSwitches: 10, FirstOutputBudget: true}, p)
 	require.Equal(t, 2, p.forwarded)
 	require.Equal(t, 1, p.switched)
@@ -186,23 +186,21 @@ func TestResponsesFirstOutputRecoveryHasSeparateBudget(t *testing.T) {
 // adapters render exhausted upstream errors instead of initial selection errors.
 func TestResponsesSameProviderRetrySelectionFailureRetainsLastFailure(t *testing.T) {
 	cause := errors.New("upstream 429")
-	failed := ResponseOutcome{
-		Outcome: Outcome{
-			Err: cause,
-			Failure: &AttemptFailure{
-				Cause: cause,
-				Policy: &failover.FailureInfo{
-					StatusCode:              429,
-					RetryNext:               true,
-					RetryableOnSameProvider: true,
-					SameProviderRetryMax:    2,
-					SameProviderRetryDelay:  time.Millisecond,
-				},
+	failed := Outcome{
+		Err: cause,
+		Failure: &AttemptFailure{
+			Cause: cause,
+			Policy: &failover.FailureInfo{
+				StatusCode:              429,
+				RetryNext:               true,
+				RetryableOnSameProvider: true,
+				SameProviderRetryMax:    2,
+				SameProviderRetryDelay:  time.Millisecond,
 			},
 		},
 	}
 	p := &responseFixture{
-		outcomes:    []ResponseOutcome{failed},
+		outcomes:    []Outcome{failed},
 		selectErrAt: 2,
 		selectErr:   errors.New("no available providers"),
 	}

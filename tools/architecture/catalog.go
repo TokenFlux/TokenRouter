@@ -303,7 +303,7 @@ internal/infra/telemetry/logging internal/pkg/timezone internal/routing/postgres
 		"internal/egress/urlpolicy":    {Production: "internal/egress/urlpolicy internal/pkg/ipmatch", Tests: ""},
 		"internal/gateway/clientmeta":  {Production: "internal/gateway/clientmeta internal/protocol/anthropic internal/protocol/openai", Tests: "internal/gateway/requeststate"},
 		"internal/gateway/execution": {Production: `internal/provider internal/apikey internal/billing internal/gateway/execution
-internal/gateway/requeststate internal/routing internal/upstream`, Tests: ""},
+internal/gateway/requeststate internal/protocol internal/routing internal/upstream`, Tests: ""},
 		"internal/gateway/httpapi/dto":      {Production: "internal/pkg/locale internal/gateway/httpapi/dto", Tests: ""},
 		"internal/gateway/modeldisplay":     {Production: "internal/gateway/modeldisplay internal/routing/capability", Tests: ""},
 		"internal/identity/authconfig":      {Production: "internal/identity/authconfig", Tests: ""},

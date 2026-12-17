@@ -9,7 +9,6 @@ import (
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 
-	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
@@ -219,5 +218,5 @@ func (h *OpenAITextHandler) ChatCompletions(c *gin.Context) {
 		Body: body, ForwardBody: admitted, Model: reqModel, SessionHash: sessionHash, Platform: requestPlatform, Stream: reqStream,
 		StreamStarted: &streamStarted, RoutingStart: routingStart, Mapping: groupMapping, Log: reqLog, PromptCacheKey: promptCacheKey,
 	}
-	h.executeText(c, call, execution.TextOpenAIChat)
+	h.executeText(c, call, protocol.ProtocolOpenAIChatCompletions)
 }

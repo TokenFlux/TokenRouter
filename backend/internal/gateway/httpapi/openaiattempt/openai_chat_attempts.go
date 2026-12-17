@@ -47,7 +47,7 @@ type openAIChatAttemptBridge struct {
 // diagnosed output. Successful selection retains provider/session identity and
 // publishes the selected platform before returning loop metadata for
 // acquisition.
-func (b *openAIChatAttemptBridge) Select(excluded map[int64]struct{}) (textflow.ResponseSelection, error) {
+func (b *openAIChatAttemptBridge) Select(excluded map[int64]struct{}) (textflow.Selection, error) {
 	b.reqLog.Debug("openai_chat_completions.provider_selecting", zap.Int("excluded_provider_count", len(excluded)))
 	var scheduleDecision scheduler.PlatformDecision
 	var err error
@@ -63,7 +63,7 @@ func (b *openAIChatAttemptBridge) Select(excluded map[int64]struct{}) (textflow.
 		b.requestPlatform,
 	)
 	if err != nil {
-		return textflow.ResponseSelection{}, err
+		return textflow.Selection{}, err
 	}
 	if b.selection == nil || b.selection.Provider == nil {
 		cls := attemptsupport.ClassifyOpenAICompatibleNoProviderErrorFromGin(b.c, b.bindings.Diagnoser, b.apiKey, b.reqModel, b.reqModel)
@@ -71,7 +71,7 @@ func (b *openAIChatAttemptBridge) Select(excluded map[int64]struct{}) (textflow.
 			gatewayhttp.MarkOpsRoutingCapacityLimited(b.c)
 		}
 		gatewayhttp.DefaultOpenAIErrorOutput().StreamError(b.c, cls.Status, cls.ErrType, cls.Message, *b.streamStarted)
-		return textflow.ResponseSelection{}, nil
+		return textflow.Selection{}, nil
 	}
 	b.provider = b.selection.Provider
 	b.reportedFailureProviderID = 0
@@ -132,7 +132,7 @@ func (b *openAIChatAttemptBridge) SelectionFailure(err error, excludedCount int,
 // HTTP commitment, and classified failures remain separate observations. The
 // heartbeat-adjusted writer size before execution becomes RetryReady's baseline for
 // determining whether an error can be replayed through another provider.
-func (b *openAIChatAttemptBridge) Forward() textflow.ResponseOutcome {
+func (b *openAIChatAttemptBridge) Forward() textflow.Outcome {
 	var err error
 	gatewayhttp.SetOpsLatencyMs(b.c, gatewayhttp.OpsRoutingLatencyMsKey, time.Since(b.routingStart).Milliseconds())
 	forwardStart := time.Now()
@@ -187,7 +187,7 @@ func (b *openAIChatAttemptBridge) Forward() textflow.ResponseOutcome {
 	}
 	gatewayhttp.SetOpsLatencyMs(b.c, gatewayhttp.OpsResponseLatencyMsKey, responseLatencyMs)
 
-	out := textflow.ResponseOutcome{Outcome: textflow.Outcome{Attempt: openAIObservedAttempt(b.result, err), Err: err, HasResult: b.result != nil}, Images: b.result != nil && b.result.ImageCount > 0}
+	out := textflow.Outcome{Attempt: openAIObservedAttempt(b.result, err), Err: err, HasResult: b.result != nil, Images: b.result != nil && b.result.ImageCount > 0}
 	out.NativePartial = err != nil && b.result != nil && b.result.NativeUsage != nil && (b.result.NativeUsage.HasObservedTokens() || b.result.ImageCount > 0)
 	out.Attempt.HTTPCommitted = b.c.Writer.Written()
 	if retry, ok := errors.AsType[*forwardcore.UpstreamFailoverError](err); ok {

@@ -14,6 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/admission"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
@@ -26,7 +27,7 @@ type fixedResponseRuntime struct {
 	// supplies no candidate; a present pointer is copied into selection before
 	// its group is changed.
 	plan    *routing.CandidatePlan // shared candidate pointer for fixture mutation
-	outcome ResponseOutcome        // retained scripted response outcome
+	outcome Outcome                // retained scripted response outcome
 }
 
 // plannedResponseSession wraps the response fixture with an optionally supplied
@@ -61,7 +62,7 @@ type hookedResponseRuntime struct {
 // Select delegates fixture selection and copies the supplied plan into the
 // returned candidate when present. The copy captures scalar plan identity
 // before Forward mutates the shared source pointer for the test.
-func (p *plannedResponseSession) Select(excluded map[int64]struct{}) (ResponseSelection, error) {
+func (p *plannedResponseSession) Select(excluded map[int64]struct{}) (Selection, error) {
 	s, e := p.responseFixture.Select(excluded)
 	if p.plan != nil {
 		s.Plan = *p.plan
@@ -73,7 +74,7 @@ func (p *plannedResponseSession) Select(excluded map[int64]struct{}) (ResponseSe
 // Forward mutates the shared candidate group ID before returning the scripted
 // outcome. That deliberate change tests whether selection capture retains its
 // earlier scalar value rather than rereading the source pointer.
-func (p *plannedResponseSession) Forward() ResponseOutcome {
+func (p *plannedResponseSession) Forward() Outcome {
 	if p.plan != nil {
 		// Mutate the source after Select copied its scalar plan. The executor must
 		// retain the captured group identity when this forwarding result is observed.
@@ -86,7 +87,7 @@ func (p *plannedResponseSession) Forward() ResponseOutcome {
 // and shared plan pointer. Calls are serial in these tests, and the opened
 // sessions are retained for completion/counter assertions after Execute.
 func (r *fixedResponseRuntime) Open(context.Context, execution.Request, upstream.OutputSink) (ResponsePorts, error) {
-	p := &plannedResponseSession{responseFixture: &responseFixture{outcomes: []ResponseOutcome{r.outcome}}, plan: r.plan}
+	p := &plannedResponseSession{responseFixture: &responseFixture{outcomes: []Outcome{r.outcome}}, plan: r.plan}
 	r.sessions = append(r.sessions, p)
 	return p, nil
 }
@@ -97,7 +98,7 @@ func (r *fixedResponseRuntime) Open(context.Context, execution.Request, upstream
 // completion.
 func TestFixedResponsesCapturesOnlyProvidedCandidate(t *testing.T) {
 	for _, provided := range []bool{false, true} {
-		runtime := &fixedResponseRuntime{outcome: ResponseOutcome{Outcome: Outcome{HasResult: true, Attempt: upstream.AttemptResult{Model: "observed"}}}}
+		runtime := &fixedResponseRuntime{outcome: Outcome{HasResult: true, Attempt: upstream.AttemptResult{Model: "observed"}}}
 		if provided {
 			runtime.plan = &routing.CandidatePlan{ProviderID: 1, GroupID: 7}
 		}
@@ -122,10 +123,10 @@ func TestFixedResponsesCapturesOnlyProvidedCandidate(t *testing.T) {
 // switching providers.
 func TestFixedResponsesRetainsPartialFailureAcrossIndependentRequests(t *testing.T) {
 	cause := errors.New("partial image")
-	runtime := &fixedResponseRuntime{outcome: ResponseOutcome{Images: true, Outcome: Outcome{Err: cause, HasResult: true, Attempt: upstream.AttemptResult{ObservedImages: 1}}}}
+	runtime := &fixedResponseRuntime{outcome: Outcome{Images: true, Err: cause, HasResult: true, Attempt: upstream.AttemptResult{ObservedImages: 1}}}
 	executor := NewResponsesExecutor(runtime, ResponseOptions{}, ResponseOptions{MaxSwitches: 3, FirstOutputBudget: true})
 	for range 2 {
-		result, err := executor.Execute(context.Background(), execution.Request{Text: execution.TextState{Kind: execution.TextOpenAIResponses}}, nil)
+		result, err := executor.Execute(context.Background(), execution.Request{Text: execution.TextState{Protocol: protocol.ProtocolOpenAIResponses}}, nil)
 		require.ErrorIs(t, err, cause)
 		require.Equal(t, 1, result.Attempt.ObservedImages)
 		require.Equal(t, 1, result.Attempts)
@@ -148,18 +149,18 @@ func TestPricingRejectionStopsTextAttempts(t *testing.T) {
 	require.ErrorIs(t, rejected, admission.ErrModelPricingRejected)
 	require.ErrorIs(t, rejected, pricing.ErrModelPricingUnavailable)
 	for _, tc := range []struct {
-		name string             // case label for diagnostics
-		kind execution.TextKind // selected shared text entry kind
+		name string              // case label for diagnostics
+		kind protocol.ProtocolID // selected shared text entry kind
 	}{
-		{name: "responses", kind: execution.TextOpenAIResponses},
-		{name: "chat", kind: execution.TextOpenAIChat},
-		{name: "messages", kind: execution.TextOpenAIMessages},
+		{name: "responses", kind: protocol.ProtocolOpenAIResponses},
+		{name: "chat", kind: protocol.ProtocolOpenAIChatCompletions},
+		{name: "messages", kind: protocol.ProtocolAnthropicMessages},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cause := fmt.Errorf("prepare request: %w", rejected)
-			runtime := &fixedResponseRuntime{outcome: ResponseOutcome{Outcome: Outcome{Err: cause}}}
+			runtime := &fixedResponseRuntime{outcome: Outcome{Err: cause}}
 			executor := NewResponsesExecutor(runtime, ResponseOptions{MaxSwitches: 3}, ResponseOptions{MaxSwitches: 3})
-			result, err := executor.Execute(context.Background(), execution.Request{Text: execution.TextState{Kind: tc.kind}}, nil)
+			result, err := executor.Execute(context.Background(), execution.Request{Text: execution.TextState{Protocol: tc.kind}}, nil)
 			require.ErrorIs(t, err, admission.ErrModelPricingRejected)
 			require.Equal(t, 1, result.Attempts)
 			session := runtime.sessions[0]
@@ -180,10 +181,10 @@ func TestPricingRejectionStopsTextAttempts(t *testing.T) {
 // error/tokens while invoking the partial completion and ordinary-failure
 // observation callbacks.
 func TestUsagePricingFailureKeepsCompletion(t *testing.T) {
-	runtime := &fixedResponseRuntime{outcome: ResponseOutcome{NativePartial: true, Outcome: Outcome{
-		Err: pricing.ErrModelPricingUnavailable, HasResult: true,
+	runtime := &fixedResponseRuntime{outcome: Outcome{
+		NativePartial: true, Err: pricing.ErrModelPricingUnavailable, HasResult: true,
 		Attempt: upstream.AttemptResult{HasUsage: true, Usage: upstream.TokenUsage{OutputTokens: 2}},
-	}}}
+	}}
 	executor := NewResponsesExecutor(runtime, ResponseOptions{}, ResponseOptions{})
 	result, err := executor.Execute(context.Background(), execution.Request{}, nil)
 	require.ErrorIs(t, err, pricing.ErrModelPricingUnavailable)
@@ -223,28 +224,26 @@ func (r *hookedResponseRuntime) Open(context.Context, execution.Request, upstrea
 func TestResponsesExecutorForwardsLifecycleAndFallback(t *testing.T) {
 	fallbackErr := errors.New("prompt too long")
 	retryErr := errors.New("temporary 503")
-	retryOutcome := ResponseOutcome{
-		Outcome: Outcome{
-			Err: retryErr,
-			Failure: &AttemptFailure{
-				Cause: retryErr,
-				Policy: &failover.FailureInfo{
-					StatusCode:              503,
-					RetryNext:               true,
-					RetryableOnSameProvider: true,
-					SameProviderRetryMax:    1,
-					SameProviderRetryDelay:  time.Millisecond,
-				},
+	retryOutcome := Outcome{
+		Err: retryErr,
+		Failure: &AttemptFailure{
+			Cause: retryErr,
+			Policy: &failover.FailureInfo{
+				StatusCode:              503,
+				RetryNext:               true,
+				RetryableOnSameProvider: true,
+				SameProviderRetryMax:    1,
+				SameProviderRetryDelay:  time.Millisecond,
 			},
 		},
 	}
 	session := &hookedResponseSession{
 		responseFixture: &responseFixture{
-			outcomes: []ResponseOutcome{
-				{Outcome: Outcome{Err: fallbackErr}},
+			outcomes: []Outcome{
+				{Err: fallbackErr},
 				retryOutcome,
 				retryOutcome,
-				{Outcome: Outcome{HasResult: true, Attempt: upstream.AttemptResult{Served: true, Model: "gpt-5"}}},
+				{HasResult: true, Attempt: upstream.AttemptResult{Served: true, Model: "gpt-5"}},
 			},
 		},
 		fallbackDecisions: []struct {
@@ -255,7 +254,7 @@ func TestResponsesExecutorForwardsLifecycleAndFallback(t *testing.T) {
 		},
 	}
 	executor := NewResponsesExecutor(&hookedResponseRuntime{session: session}, ResponseOptions{MaxSwitches: 2}, ResponseOptions{MaxSwitches: 2})
-	result, err := executor.Execute(context.Background(), execution.Request{Text: execution.TextState{Kind: execution.TextOpenAIResponses}}, nil)
+	result, err := executor.Execute(context.Background(), execution.Request{Text: execution.TextState{Protocol: protocol.ProtocolOpenAIResponses}}, nil)
 	require.NoError(t, err)
 	require.Equal(t, 4, result.Attempts)
 	require.Equal(t, "gpt-5", result.Attempt.Model)

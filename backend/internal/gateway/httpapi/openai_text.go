@@ -307,7 +307,7 @@ func NewOpenAITextHandler(options OpenAITextOptions, backend OpenAITextBackend, 
 // execution request. It borrows key, subscription and byte slices while
 // Execute runs with synchronous MessagesOutput; both returned execution result
 // and error are discarded by this HTTP adapter.
-func (h *OpenAITextHandler) executeText(c *gin.Context, call OpenAITextCall, kind execution.TextKind) {
+func (h *OpenAITextHandler) executeText(c *gin.Context, call OpenAITextCall, kind protocol.ProtocolID) {
 	request := execution.Request{
 		Hints:       requeststate.ExecutionHintsFromContext(c.Request.Context()),
 		Routing:     requeststate.RoutingStateFromContext(c.Request.Context()),
@@ -324,7 +324,7 @@ func (h *OpenAITextHandler) executeText(c *gin.Context, call OpenAITextCall, kin
 		SessionHash: call.SessionHash,
 		AttemptBody: call.ForwardBody,
 
-		Text: execution.TextState{Kind: kind, Platform: call.Platform, SelectionContext: call.SelectionContext, Mapping: call.Mapping, SessionHashBody: call.SessionHashBody, ForwardModel: call.ForwardModel, PreviousResponseID: call.PreviousResponseID, ProviderLayerModel: call.ProviderLayerModel, PromptCacheKey: call.PromptCacheKey, NativeCompactionV2: call.NativeCompactionV2, LegacyCompact: call.LegacyCompact, RequireCompact: call.RequireCompact, RequiredCapability: call.RequiredCapability, RoutingStart: call.RoutingStart},
+		Text: execution.TextState{Protocol: kind, Platform: call.Platform, SelectionContext: call.SelectionContext, Mapping: call.Mapping, SessionHashBody: call.SessionHashBody, ForwardModel: call.ForwardModel, PreviousResponseID: call.PreviousResponseID, ProviderLayerModel: call.ProviderLayerModel, PromptCacheKey: call.PromptCacheKey, NativeCompactionV2: call.NativeCompactionV2, LegacyCompact: call.LegacyCompact, RequireCompact: call.RequireCompact, RequiredCapability: call.RequiredCapability, RoutingStart: call.RoutingStart},
 	}
 	output := &MessagesOutput{ResponseSink: NewResponseSink(c), HTTP: c, Log: call.Log, StreamStarted: call.StreamStarted}
 	// Execution owns client output through this sink. The adapter discards its

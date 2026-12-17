@@ -319,11 +319,6 @@ func (h *MessagesHandler) Messages(c *gin.Context) {
 		platform = ""
 	}
 	sessionKey := sessionHash
-	// Separate forced Gemini sticky identities from the ordinary Messages cache
-	// namespace while retaining the same underlying conversation hash for this route.
-	if platform == capability.PlatformGemini && sessionHash != "" {
-		sessionKey = "gemini:" + sessionHash
-	}
 	if isolationSessionID := MetadataSessionID(parsedReq.MetadataUserID); isolationSessionID != "" && h.bindings.IsolateSession != nil {
 		if err := h.bindings.IsolateSession(c.Request.Context(), apikey.CopyAPIKey(apiKey), subject.UserID, session.SessionIsolationSourceGateway, isolationSessionID); h.isolationError(c, err, streamStarted) {
 			timing.ObserveSubstage(c.Request.Context(), "session_ms", time.Since(sessionStart))
@@ -353,27 +348,10 @@ func (h *MessagesHandler) Messages(c *gin.Context) {
 	timing.ObserveSubstage(c.Request.Context(), "session_ms", time.Since(sessionStart))
 
 	textState := execution.TextState{
-		Kind:            execution.TextMessages,
+		Protocol:        protocol.ProtocolAnthropicMessages,
 		Parsed:          parsedReq,
 		Platform:        platform,
 		BoundProviderID: sessionBoundProviderID,
-	}
-	// Forced Gemini forwards a separately prepared group-mapped representation;
-	// retaining the client body and model lets execution record the original request.
-	if platform == capability.PlatformGemini {
-		// The route plan already captures group mapping for completion; retain only
-		// the prepared request and error from this second representation-building step.
-		attempt, _, err := PrepareGroupAttempt(
-			c.Request.Context(), parsedReq, body, apikey.CopyAPIKey(apiKey), reqModel, h.bindings.PlanRoute,
-		)
-		if err != nil {
-			reqLog.Warn("gateway.prepare_gemini_group_mapping_failed", zap.Error(err))
-			h.streamingError(c, http.StatusBadRequest, "invalid_request_error", "Failed to apply group model mapping", streamStarted)
-			return
-		}
-		textState.GeminiBody = attempt.Body.Bytes()
-		textState.GeminiModel = attempt.Model
-		textState.Kind = execution.TextGeminiMessages
 	}
 	request := execution.Request{
 		Hints:       requeststate.ExecutionHintsFromContext(c.Request.Context()),

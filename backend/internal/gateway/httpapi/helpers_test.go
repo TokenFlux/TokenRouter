@@ -2815,10 +2815,10 @@ func newOpenAITextEntryProbe(t *testing.T, body string) (*openAITextEntryProbe, 
 func (p *openAITextEntryProbe) Execute(_ context.Context, in execution.Request, _ upstreamcore.OutputSink) (execution.ExecutionResult, error) {
 	p.mark("execution")
 	proto := protocol.ProtocolOpenAIResponses
-	switch in.Text.Kind {
-	case execution.TextOpenAIChat:
+	switch in.Text.Protocol {
+	case protocol.ProtocolOpenAIChatCompletions:
 		proto = protocol.ProtocolOpenAIChatCompletions
-	case execution.TextOpenAIMessages:
+	case protocol.ProtocolAnthropicMessages:
 		proto = protocol.ProtocolAnthropicMessages
 	}
 	p.call = &OpenAITextCall{Protocol: proto, Key: in.Funding.Key, Subscription: in.Funding.Subscription, Body: in.Body, ForwardBody: in.AttemptBody, SessionHashBody: in.Text.SessionHashBody, Model: in.Model, ForwardModel: in.Text.ForwardModel, Stream: in.Stream, Mapping: in.Text.Mapping, SessionHash: in.SessionHash, SelectionContext: in.Text.SelectionContext, PreviousResponseID: in.Text.PreviousResponseID, ProviderLayerModel: in.Text.ProviderLayerModel, PromptCacheKey: in.Text.PromptCacheKey, NativeCompactionV2: in.Text.NativeCompactionV2, LegacyCompact: in.Text.LegacyCompact}

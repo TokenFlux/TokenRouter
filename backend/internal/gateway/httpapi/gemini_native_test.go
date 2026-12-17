@@ -199,7 +199,7 @@ func TestGeminiNativePrefaceCarriesSignatureAndDigestState(t *testing.T) {
 				require.Equal(t, 200, w.Code, w.Body.String())
 				plan := routing.Plan(routing.PlanInput{ClientProtocol: protocol.ProtocolGeminiGenerateContent, RequestedModel: "original", GroupID: base.key.GroupID, GroupMapping: routing.GroupMappingResult{Mapped: true, MappedModel: "mapped-model"}})
 				wantText := execution.TextState{
-					Kind:            execution.TextNativeGemini,
+					Protocol:        protocol.ProtocolGeminiGenerateContent,
 					BoundProviderID: bound,
 					GeminiModel:     "mapped-model",
 					Action:          action,

@@ -6,6 +6,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -41,7 +42,7 @@ type MessageRuntime interface {
 type MessagesExecutor struct {
 	runtime MessageRuntime // shared request-session runtime binding
 	// messages and gemini are captured option values. Execute selects gemini for
-	// Gemini kind or AlternateBudget. Each session uses the corresponding retry
+	// Gemini client protocol. Each session uses the corresponding retry
 	// and cancellation options throughout its request loop.
 	messages, gemini MessageOptions // Messages request options and Gemini request options
 }
@@ -69,7 +70,7 @@ func NewMessagesExecutor(runtime MessageRuntime, messages, gemini MessageOptions
 // result plus the latest observed error. Callers provide a nonnil context and
 // usable runtime; request hints and routing are bound before Open.
 //
-// Gemini kind or AlternateBudget chooses the Gemini option value. The
+// Gemini client protocol chooses the Gemini option value. The
 // observation wrapper counts Forward invocations and retains attempt references
 // rather than cloning their mutable contents. A later selection/rejection error
 // can accompany the preceding result, so callers inspect both when handling
@@ -82,7 +83,7 @@ func (e *MessagesExecutor) Execute(ctx context.Context, in execution.Request, si
 		return execution.ExecutionResult{}, err
 	}
 	options := e.messages
-	if in.Text.Kind == execution.TextGeminiMessages || in.Text.AlternateBudget {
+	if in.Text.Protocol == protocol.ProtocolGeminiGenerateContent {
 		options = e.gemini
 	}
 	observed := &messageExecutionObservation{MessagePorts: session}

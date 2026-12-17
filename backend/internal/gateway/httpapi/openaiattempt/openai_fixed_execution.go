@@ -12,6 +12,7 @@ import (
 	gatewayhttp "github.com/TokenFlux/TokenRouter/internal/gateway/httpapi"
 	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -60,13 +61,13 @@ func (r *Runtime) Open(ctx context.Context, in execution.Request, sink upstream.
 		body: in.Body, forwardBody: in.AttemptBody, sessionHashBody: in.Text.SessionHashBody, reqModel: in.Model, forwardModel: in.Text.ForwardModel, sessionHash: in.SessionHash, previousResponseID: in.Text.PreviousResponseID, requestPlatform: in.Text.Platform, reqStream: in.Stream,
 		nativeCompactionV2: in.Text.NativeCompactionV2, legacyCompact: in.Text.LegacyCompact, requireCompact: in.Text.RequireCompact, streamStarted: output.StreamStarted, selectionCtx: in.Text.SelectionContext, groupMapping: in.Text.Mapping, routingStart: in.Text.RoutingStart, requiredCapability: in.Text.RequiredCapability,
 	}
-	if in.Text.Kind == execution.TextOpenAIChat || in.Text.Kind == execution.TextOpenAIMessages {
+	if in.Text.Protocol == protocol.ProtocolOpenAIChatCompletions || in.Text.Protocol == protocol.ProtocolAnthropicMessages {
 		base.prepareForwardBody(in.AttemptBody)
 	}
-	switch in.Text.Kind {
-	case execution.TextOpenAIChat:
+	switch in.Text.Protocol {
+	case protocol.ProtocolOpenAIChatCompletions:
 		return &openAIChatAttemptBridge{responsesAttemptBridge: base, promptCacheKey: in.Text.PromptCacheKey}, nil
-	case execution.TextOpenAIMessages:
+	case protocol.ProtocolAnthropicMessages:
 		return &openAIMessageAttemptBridge{
 			responsesAttemptBridge: base,
 			providerLayerModel:     in.Text.ProviderLayerModel,

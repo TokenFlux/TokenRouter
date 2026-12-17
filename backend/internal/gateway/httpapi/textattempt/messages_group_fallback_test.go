@@ -75,7 +75,7 @@ func newFallbackMessageBridge(t *testing.T, bindings Bindings) (*messageAttemptB
 	sink := &gatewayhttp.MessagesOutput{ResponseSink: gatewayhttp.ResponseSink{Writer: c.Writer}, HTTP: c, Log: zap.NewNop(), StreamStarted: &started}
 	ports, err := New(bindings).Open(ctx, execution.Request{
 		Body: []byte(`{"model":"client-model","messages":[{"role":"user","content":"test"}],"output_config":{"effort":"high"}}`), Model: "client-model", SessionHash: "sticky-hash", UserID: 40, Funding: execution.FundingState{Key: key},
-		Text: execution.TextState{Kind: execution.TextMessages, BoundProviderID: 100, Parsed: &requeststate.ParsedRequest{MetadataUserID: `{"device_id":"d61f76d0aabbccdd00112233445566778899aabbccddeeff0011223344556677","session_id":"c72554f2-1234-5678-abcd-123456789abc"}`}},
+		Text: execution.TextState{Protocol: protocol.ProtocolAnthropicMessages, BoundProviderID: 100, Parsed: &requeststate.ParsedRequest{MetadataUserID: `{"device_id":"d61f76d0aabbccdd00112233445566778899aabbccddeeff0011223344556677","session_id":"c72554f2-1234-5678-abcd-123456789abc"}`}},
 	}, sink)
 	require.NoError(t, err)
 	bridge, ok := ports.(*messageAttemptBridge)

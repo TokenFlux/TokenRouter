@@ -14,6 +14,7 @@ import (
 	"github.com/TokenFlux/TokenRouter/internal/gateway/session"
 	textflow "github.com/TokenFlux/TokenRouter/internal/gateway/text"
 	"github.com/TokenFlux/TokenRouter/internal/identity/httpapi/authctx"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -67,17 +68,15 @@ func (r *Runtime) Open(ctx context.Context, in execution.Request, sink upstream.
 	}
 	// Fill only a missing ordinary-Messages isolation hint from explicit metadata;
 	// retain a caller-installed source/hash instead of replacing it with sticky content identity.
-	if in.Text.Kind == execution.TextMessages && in.Text.Parsed != nil && requeststate.ExecutionHintsFromContext(ctx).SessionIsolationHash == "" {
+	if in.Text.Protocol == protocol.ProtocolAnthropicMessages && in.Text.Parsed != nil && requeststate.ExecutionHintsFromContext(ctx).SessionIsolationHash == "" {
 		if id := gatewayhttp.MetadataSessionID(in.Text.Parsed.MetadataUserID); id != "" {
 			ctx = requeststate.WithSessionIsolation(ctx, session.SessionIsolationSourceGateway, id)
 		}
 	}
 	// Use the caller's request context, including state installed during preparation.
 	output.HTTP.Request = output.HTTP.Request.WithContext(ctx)
-	switch in.Text.Kind {
-	case execution.TextGeminiMessages:
-		return &geminiMessageAttemptBridge{messageAttemptBridge: base, forwardModel: in.Text.GeminiModel, forwardBody: in.Text.GeminiBody, groupMapping: in.Route.Mapping()}, nil
-	case execution.TextNativeGemini:
+	switch in.Text.Protocol {
+	case protocol.ProtocolGeminiGenerateContent:
 		return &nativeGeminiAttemptBridge{
 			messageAttemptBridge: base,
 			modelName:            in.Text.GeminiModel,

@@ -5,6 +5,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/requeststate"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -56,7 +57,7 @@ type responseExecutionObservation struct {
 	// latest attempt and invocation count, while err can later represent a
 	// rejected next attempt or a selection failure.
 	ResponsePorts                           // delegated declared request operations
-	selected      ResponseSelection         // most recent returned candidate selection
+	selected      Selection                 // most recent returned candidate selection
 	result        execution.ExecutionResult // most recent forwarded execution evidence
 	err           error                     // latest observed execution error
 }
@@ -86,7 +87,7 @@ func (e *ResponsesExecutor) Execute(ctx context.Context, in execution.Request, s
 		return execution.ExecutionResult{}, err
 	}
 	options := e.standard
-	if in.Text.Kind == execution.TextOpenAIResponses {
+	if in.Text.Protocol == protocol.ProtocolOpenAIResponses {
 		options = e.responses
 	}
 	// Capture result/error observations around the opened session while forwarding
@@ -154,7 +155,7 @@ func (o *responseExecutionObservation) CanAttempt() bool {
 // Select delegates selection and captures its returned candidate and error.
 // Unavailable selection with no error records ErrExecutionRejected, while the
 // forwarded result stays unchanged until another Forward invocation occurs.
-func (o *responseExecutionObservation) Select(excluded map[int64]struct{}) (ResponseSelection, error) {
+func (o *responseExecutionObservation) Select(excluded map[int64]struct{}) (Selection, error) {
 	s, err := o.ResponsePorts.Select(excluded)
 	o.selected = s
 	o.err = err
@@ -179,7 +180,7 @@ func (o *responseExecutionObservation) Acquire() bool {
 // metadata and invocation count. Result references are retained; Stop with no
 // supplied error records ErrExecutionRejected for the caller inspecting final
 // execution evidence.
-func (o *responseExecutionObservation) Forward() ResponseOutcome {
+func (o *responseExecutionObservation) Forward() Outcome {
 	out := o.ResponsePorts.Forward()
 	o.err = out.Err
 	o.result.Attempts++

@@ -172,7 +172,7 @@ func (b *responsesAttemptBridge) payloadHash() string {
 // immutable HTTP continuations, so a rejected binding cannot send its response
 // reference through another credential. Eligible targets receive a retained
 // pool-session seed and selected-provider observations.
-func (b *responsesAttemptBridge) Select(excluded map[int64]struct{}) (textflow.ResponseSelection, error) {
+func (b *responsesAttemptBridge) Select(excluded map[int64]struct{}) (textflow.Selection, error) {
 	b.reqLog.Debug("openai.provider_selecting", zap.Int("excluded_provider_count", len(excluded)))
 	var scheduleDecision scheduler.PlatformDecision
 	var err error
@@ -192,7 +192,7 @@ func (b *responsesAttemptBridge) Select(excluded map[int64]struct{}) (textflow.R
 		timing.ObserveSubstage(b.c.Request.Context(), "scheduler_select_ms", time.Since(selectStart))
 	}
 	if err != nil {
-		return textflow.ResponseSelection{}, err
+		return textflow.Selection{}, err
 	}
 	if b.selection == nil || b.selection.Provider == nil {
 		cls := attemptsupport.ClassifyOpenAICompatibleNoProviderErrorFromGin(b.c, b.bindings.Diagnoser, b.apiKey, b.reqModel, b.reqModel)
@@ -200,7 +200,7 @@ func (b *responsesAttemptBridge) Select(excluded map[int64]struct{}) (textflow.R
 			gatewayhttp.MarkOpsRoutingCapacityLimited(b.c)
 		}
 		gatewayhttp.DefaultOpenAIErrorOutput().StreamError(b.c, cls.Status, cls.ErrType, cls.Message, *b.streamStarted)
-		return textflow.ResponseSelection{}, nil
+		return textflow.Selection{}, nil
 	}
 	if b.previousResponseID != "" && b.selection != nil && b.selection.Provider != nil {
 		b.reqLog.Debug("openai.provider_selected_with_previous_response_id", zap.Int64("provider_id", b.selection.Provider.Record.ID))
@@ -315,7 +315,7 @@ func (b *responsesAttemptBridge) Acquire() bool {
 // Result presence, images, native partial usage, HTTP commitment, and
 // classified retry permission are recorded separately so the outer loop can
 // decide replay or completion.
-func (b *responsesAttemptBridge) Forward() textflow.ResponseOutcome {
+func (b *responsesAttemptBridge) Forward() textflow.Outcome {
 	var err error
 	gatewayhttp.SetOpsLatencyMs(b.c, gatewayhttp.OpsRoutingLatencyMsKey, time.Since(b.routingStart).Milliseconds())
 	forwardStart := time.Now()
@@ -367,7 +367,7 @@ func (b *responsesAttemptBridge) Forward() textflow.ResponseOutcome {
 	}
 	gatewayhttp.SetOpsLatencyMs(b.c, gatewayhttp.OpsResponseLatencyMsKey, responseLatencyMs)
 
-	out := textflow.ResponseOutcome{Outcome: textflow.Outcome{Attempt: openAIObservedAttempt(b.result, err), Err: err, HasResult: b.result != nil}, Images: b.result != nil && b.result.ImageCount > 0}
+	out := textflow.Outcome{Attempt: openAIObservedAttempt(b.result, err), Err: err, HasResult: b.result != nil, Images: b.result != nil && b.result.ImageCount > 0}
 	out.NativePartial = err != nil && b.result != nil && b.result.NativeUsage != nil && (b.result.NativeUsage.HasObservedTokens() || b.result.ImageCount > 0)
 	out.Attempt.HTTPCommitted = b.c.Writer.Written()
 	if retry, ok := errors.AsType[*forwardcore.UpstreamFailoverError](err); ok {
@@ -751,8 +751,11 @@ func (b *responsesAttemptBridge) CanAttempt() bool {
 // classification. Callers retain a usable provider before invoking it. The view
 // marks availability and distinguishes OpenAI OAuth-like from Grok OAuth
 // credentials for retry policy.
-func (b *responsesAttemptBridge) selectedView() textflow.ResponseSelection {
-	return textflow.ResponseSelection{Selection: gatewaycapture.CaptureTextSelectionForResult(b.selection, b.provider), Available: true, OAuth: failover.OAuth429Provider{OpenAI: b.provider.View().IsOpenAIOAuthLike(), Grok: b.provider.Record.Platform == capability.PlatformGrok && b.provider.Record.Type == capability.ProviderTypeOAuth}}
+func (b *responsesAttemptBridge) selectedView() textflow.Selection {
+	selected := gatewaycapture.CaptureTextSelectionForResult(b.selection, b.provider)
+	selected.Available = true
+	selected.OAuth = failover.OAuth429Provider{OpenAI: b.provider.View().IsOpenAIOAuthLike(), Grok: b.provider.Record.Platform == capability.PlatformGrok && b.provider.Record.Type == capability.ProviderTypeOAuth}
+	return selected
 }
 
 // Exhausted writes terminal Responses recovery output for the last attempt

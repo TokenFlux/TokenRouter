@@ -27,7 +27,7 @@ func TestTextSwitchAndCompletion(t *testing.T) {
 			success := Outcome{HasResult: true}
 			m := &messageFixture{outcomes: []Outcome{fail, success}}
 			RunMessages(MessageOptions{MaxSwitches: tc.budget}, m)
-			r := &responseFixture{outcomes: []ResponseOutcome{{Outcome: fail}, {Outcome: success}}}
+			r := &responseFixture{outcomes: []Outcome{fail, success}}
 			RunResponses(ResponseOptions{MaxSwitches: tc.budget}, r)
 			require.Equal(t, tc.calls, m.forwards)
 			require.Equal(t, tc.calls, r.forwarded)

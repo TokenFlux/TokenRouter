@@ -45,6 +45,9 @@ type FailureKind uint8
 // Selection captures one chosen provider, optional route plan, and
 // same-provider retry limit.
 type Selection struct {
+	Available bool                      // a usable target was selected
+	Skip      *AttemptFailure           // hard rejection before forwarding
+	OAuth     failover.OAuth429Provider // credential-specific recovery limits
 	// Plan and PlanProvided are captured together. PlanProvided tells consumers
 	// whether the adapter supplied an admitted candidate; the loop retains the
 	// value even when that flag is false.
@@ -58,6 +61,9 @@ type Selection struct {
 // evidence for Messages execution. Stop and Skip are checked first, while
 // partial completion uses HasResult after an ordinary error.
 type Outcome struct {
+	Images              bool // at least one complete image
+	NativePartial       bool // retained native usage despite an interrupted exchange
+	FirstOutputRecovery bool // explicit evidence for safe first-output recovery
 	// Err, Failure, and Kind describe different error decisions. Stop or Skip
 	// takes precedence; OutputChanged prevents classified failure replay, while
 	// HasResult determines Finish's served value on enabled ordinary partial completion.

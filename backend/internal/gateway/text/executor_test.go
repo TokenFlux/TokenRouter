@@ -9,6 +9,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/gateway/execution"
 	"github.com/TokenFlux/TokenRouter/internal/gateway/failover"
+	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/upstream"
 )
 
@@ -72,14 +73,14 @@ func TestFixedMessagesExecutorReturnsLastAttemptAndOwnsOnlyLoop(t *testing.T) {
 // completion is captured.
 func TestFixedMessagesExecutorKeepsGeminiPartialCompletionDifference(t *testing.T) {
 	err := errors.New("partial output")
-	for _, kind := range []execution.TextKind{execution.TextMessages, execution.TextGeminiMessages} {
+	for _, kind := range []protocol.ProtocolID{protocol.ProtocolAnthropicMessages, protocol.ProtocolGeminiGenerateContent} {
 		r := &fixedMessageRuntimeTest{outcomes: []Outcome{{Err: err, HasResult: true, Attempt: upstream.AttemptResult{HasUsage: true, Usage: upstream.TokenUsage{OutputTokens: 2}}}}}
 		executor := NewMessagesExecutor(r, MessageOptions{CompletePartialFailure: true}, MessageOptions{})
-		result, got := executor.Execute(context.Background(), execution.Request{Text: execution.TextState{Kind: kind}}, nil)
+		result, got := executor.Execute(context.Background(), execution.Request{Text: execution.TextState{Protocol: kind}}, nil)
 		require.ErrorIs(t, got, err)
 		require.Equal(t, 2, result.Attempt.Usage.OutputTokens)
 		expected := 0
-		if kind == execution.TextMessages {
+		if kind == protocol.ProtocolAnthropicMessages {
 			expected = 1
 		}
 		require.Equal(t, expected, r.sessions[0].completed)

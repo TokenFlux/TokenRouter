@@ -25,30 +25,6 @@ import (
 // remain adapter operations; optional lifecycle hooks receive the observed
 // served decision after the chosen terminal path.
 
-// ResponseSelection carries a candidate and availability,
-// unsupported-continuation and OAuth-limiting evidence.
-type ResponseSelection struct {
-	// Available enables forwarding, while Skip excludes an otherwise captured
-	// candidate before acquisition. That skip does not consume MaxSwitches; OAuth
-	// describes limiting evidence used only after an ordinary failed switch.
-	Selection                           // captured provider and candidate route
-	Available bool                      // candidate selection is usable
-	Skip      *AttemptFailure           // unsupported continuation exclusion evidence
-	OAuth     failover.OAuth429Provider // candidate OAuth limiting evidence
-}
-
-// ResponseOutcome extends observed attempt evidence with partial-output and
-// first-output recovery decisions.
-type ResponseOutcome struct {
-	// NativePartial takes the direct completion/error path; Images takes partial
-	// image handling before completion. FirstOutputRecovery applies only to a
-	// classified replayable failure when the additional budget is enabled.
-	Outcome                  // captured forwarding result and error
-	Images              bool // partial-image completion path selected
-	NativePartial       bool // native partial-result completion selected
-	FirstOutputRecovery bool // failure eligible for first-output allowance
-}
-
 // ResponseOptions controls ordinary switching and the additional allowance for
 // first-output recovery.
 type ResponseOptions struct {
@@ -73,7 +49,7 @@ type ResponsePorts interface {
 	// returns availability evidence. A Skip value identifies an unsupported HTTP
 	// continuation candidate that the loop excludes before acquisition or ordinary
 	// switch accounting.
-	Select(map[int64]struct{}) (ResponseSelection, error)
+	Select(map[int64]struct{}) (Selection, error)
 	// SelectionFailure handles an error after selection using exclusion count and
 	// the most recent classified failure. The adapter owns final response
 	// formatting, and the loop returns after this operation.
@@ -86,7 +62,7 @@ type ResponsePorts interface {
 	// partial-output and recovery evidence. The adapter owns upstream and provider
 	// resource cleanup, while the loop chooses subsequent retry or completion
 	// handling.
-	Forward() ResponseOutcome
+	Forward() Outcome
 	// PartialImages handles the forwarding error accompanying retained image
 	// output before completion. The loop proceeds to Success and Complete
 	// afterward, so the adapter keeps the partial image observations available to

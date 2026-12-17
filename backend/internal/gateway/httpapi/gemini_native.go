@@ -493,7 +493,7 @@ func (h *GeminiNativeHandler) GeminiV1BetaModels(c *gin.Context) {
 		},
 		SessionHash: sessionKey,
 		Text: execution.TextState{
-			Kind:               execution.TextNativeGemini,
+			Protocol:           protocol.ProtocolGeminiGenerateContent,
 			BoundProviderID:    sessionBoundProviderID,
 			GeminiModel:        modelName,
 			Action:             action,
