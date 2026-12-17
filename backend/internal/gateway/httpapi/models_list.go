@@ -41,8 +41,16 @@ type catalogMode uint8
 type modelQuery struct {
 	platform string              // forced platform, empty for a mixed catalogue
 	protocol protocol.ProtocolID // optional required entry
-	resource string              // complete requested resource name, including any prefix
+	resource *modelResource      // admitted single-resource lookup, nil for enumeration
 	mode     catalogMode         // optional Codex extension
+}
+
+// modelResource retains the three names established by Key authorization.
+// Keeping them separate prevents a second redirect or prefix selection.
+type modelResource struct {
+	public string // client identity, including the composite prefix
+	source string // unprefixed public name
+	target string // one-hop Key target
 }
 
 // modelBinding is one group authorized for this list, with its public prefix.
@@ -87,7 +95,7 @@ func (h *ModelsHandler) bindings(c *gin.Context, key *apikey.APIKey, q modelQuer
 	if key == nil {
 		return []modelBinding{{}}
 	}
-	if !key.IsComposite {
+	if q.resource != nil || !key.IsComposite {
 		return []modelBinding{{group: key.Group}}
 	}
 	subscription, ready := h.CompositePreferredSubscription(c, key)
@@ -97,9 +105,6 @@ func (h *ModelsHandler) bindings(c *gin.Context, key *apikey.APIKey, q modelQuer
 	var bindings []modelBinding
 	for _, binding := range key.CompositeGroups {
 		prefix := binding.Prefix + "/"
-		if q.resource != "" && !strings.HasPrefix(q.resource, prefix) {
-			continue
-		}
 		if CompositeGroupAvailableToUser(key, subscription, binding.Group) {
 			bindings = append(bindings, modelBinding{group: binding.Group, prefix: prefix})
 		}
@@ -130,7 +135,7 @@ func (h *ModelsHandler) resolveModelList(c *gin.Context, key *apikey.APIKey, q m
 		ctx = routing.WithModelAttributes(ctx, h.attributes)
 	}
 	session := routing.ModelAttributesFromContext(ctx)
-	if key != nil && key.IsComposite && q.resource == "" {
+	if key != nil && key.IsComposite && q.resource == nil {
 		ids := make([]int64, 0, len(bindings))
 		for _, binding := range bindings {
 			ids = append(ids, binding.group.ID)
@@ -180,13 +185,12 @@ func (h *ModelsHandler) groupModels(ctx context.Context, key *apikey.APIKey, bin
 		groupID = &group.ID
 	}
 	var result routing.RequestableModelsResult
-	if q.resource == "" {
+	if q.resource == nil {
 		result = h.backend.Resolve(ctx, groupID, q.platform)
 	} else {
-		name := strings.TrimPrefix(q.resource, binding.prefix)
-		selected := []string{name}
-		if target, changed := key.ResolveModelMapping(name); changed {
-			selected = append(selected, target)
+		selected := []string{q.resource.source}
+		if q.resource.target != q.resource.source {
+			selected = append(selected, q.resource.target)
 		}
 		result = h.backend.ResolveSelected(ctx, groupID, q.platform, selected)
 	}
@@ -213,10 +217,18 @@ func (h *ModelsHandler) groupModels(ctx context.Context, key *apikey.APIKey, bin
 	if key != nil {
 		ids = apikey.AppendAPIKeyModelAliases(ids, key.ModelMapping)
 	}
+	if resource := q.resource; resource != nil {
+		// Wildcards select concrete sources but never generate new names.
+		target := targets[resource.target]
+		if target == nil || !slices.Contains(ids, resource.source) || !slices.Contains(target.Protocols, q.protocol) {
+			return nil, nil
+		}
+		return []listedModel{{id: resource.public, target: target}}, nil
+	}
 	var items []listedModel
 	for _, name := range ids {
 		public := binding.prefix + name
-		if strings.ContainsAny(name, "*?") || q.resource != "" && public != q.resource {
+		if strings.Contains(name, "*") || q.protocol == protocol.ProtocolGeminiGenerateContent && !h.validGeminiResource(name) {
 			continue
 		}
 		id, _ := key.ResolveModelMapping(name)

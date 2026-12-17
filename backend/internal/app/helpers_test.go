@@ -5866,6 +5866,8 @@ func newProtocolLabRouter(tb testing.TB, opts labOptions) *protocolLabRouter {
 			Group:       grp,
 			BillingMode: apikey.APIKeyBillingModeBalance,
 		}
+		// Match the effective Key published by production authorization.
+		c.Set("gateway_effective_key", key)
 		c.Set(string(keyhttp.ContextKeyAPIKey), key)
 		c.Set(string(gatewayhttp.ContextKeyAPIKeyBilling), &billing.APIKeyBillingContext{
 			Mode:      apikey.APIKeyBillingModeBalance,

@@ -356,6 +356,16 @@ func (r *Resolution) refreshClaudeThinkingMode() {
 	}
 }
 
+// StateForEffort derives the thinking state of an explicit wire effort.
+// Missing and stripped controls leave both fields unset for adapter defaults.
+func StateForEffort(effort string) RequestState {
+	effort = strings.ToLower(strings.TrimSpace(effort))
+	if effort == "" {
+		return RequestState{}
+	}
+	return RequestState{Effort: &effort, Thinking: new(effort != "none")}
+}
+
 // ForRequest evaluates attribute conditions against the request's reasoning
 // state and returns a copy of the attributes. Source labels, rules, and target
 // references remain shared with the receiver and are treated as read-only.

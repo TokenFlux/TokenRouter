@@ -919,10 +919,7 @@ func ModelRequestState(body []byte) modelrules.RequestState {
 	state := modelrules.RequestState{}
 	for _, value := range []gjson.Result{reasoning, effort, output} {
 		if value.Type == gjson.String && strings.TrimSpace(value.String()) != "" {
-			effort := strings.Clone(strings.ToLower(strings.TrimSpace(value.String())))
-			state.Effort = &effort
-			thinking := effort != "none"
-			state.Thinking = &thinking
+			state = modelrules.StateForEffort(strings.Clone(value.String()))
 			break
 		}
 	}
@@ -943,10 +940,7 @@ func ModelRequestState(body []byte) modelrules.RequestState {
 			thinkingConfig := config.Get(thinkingName)
 			for _, key := range []string{"thinkingLevel", "thinking_level"} {
 				if level := thinkingConfig.Get(key); level.Type == gjson.String {
-					effort := strings.Clone(strings.ToLower(level.String()))
-					state.Effort = &effort
-					thinking := effort != "none"
-					state.Thinking = &thinking
+					state = modelrules.StateForEffort(strings.Clone(level.String()))
 				}
 			}
 			for _, key := range []string{"thinkingBudget", "thinking_budget"} {

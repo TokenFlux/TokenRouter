@@ -80,7 +80,7 @@ func codexModelForRequest(ctx context.Context, group *routing.Group, public stri
 	}
 	// Only selectable branches contribute to the window, modalities or template.
 	// In particular, an unavailable override must not constrain ordinary turns.
-	levels := codexEfforts(group.EffortPolicy(), model.ID, routes)
+	levels := codexEfforts(group.EffortPolicy(), model.GroupMappedModel, routes)
 	var values []modelcatalog.Attributes
 	var instructions string
 	for _, route := range routes {
@@ -193,10 +193,7 @@ func codexRoutesAllow(routes []codexRoute, effort string) bool {
 			}
 		}
 		if attrs.Conditions != nil {
-			state := modelrules.RequestState{}
-			if wire != "" {
-				state.Effort = &wire
-			}
+			state := modelrules.StateForEffort(wire)
 			if tools := route.resolution.ForRequest(state).Attributes.ToolCall; tools == nil || !*tools {
 				return false
 			}

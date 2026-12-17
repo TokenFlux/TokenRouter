@@ -114,7 +114,9 @@ func TestGeminiModelsCompositePermissionsAndForcedPlatform(t *testing.T) {
 	require.NotContains(t, w.Body.String(), "models/text/")
 	require.Equal(t, []string{"antigravity"}, p.resolvedPlatforms)
 	c, w = modelsContext()
-	c.Params = gin.Params{{Key: "model", Value: "/mixed/gemini-2.5-flash"}}
+	p.key.Group = allowed
+	SetCompositeModelContext(c, "mixed/gemini-2.5-flash", "gemini-2.5-flash")
+	c.Params = gin.Params{{Key: "model", Value: "gemini-2.5-flash"}}
 	handler.GeminiV1BetaGetModel(c)
 	require.Equal(t, 200, w.Code)
 	p.key = &apikey.APIKey{Group: disabled}

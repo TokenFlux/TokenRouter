@@ -61,8 +61,9 @@ type RequestableModel struct {
 	// NativeProtocols contains a client protocol when every provider contributing
 	// that protocol executes it directly. A converted contributing route removes
 	// that marker while Protocols still includes the entry.
-	NativeProtocols []capability.ProtocolID
-	ID              string // client request model identity
+	NativeProtocols  []capability.ProtocolID
+	ID               string // client request model identity
+	GroupMappedModel string `json:"-"` // effort policy scope, before provider mapping
 	// PricingModel follows the group's billing source. Upstream billing leaves it
 	// empty when eligible final names disagree, with PricingAmbiguous recording
 	// that display decision.
@@ -599,7 +600,7 @@ func (q *requestableQuery) resolve(ctx context.Context, requestedModel string) (
 			continue
 		}
 		for _, variant := range provider.Rules.UpstreamVariants(ctx, groupMappedModel) {
-			if policy != nil && !variant.Scope.reachable(policy.EffortPolicy, requestedModel) {
+			if policy != nil && !variant.Scope.reachable(policy.EffortPolicy, groupMappedModel) {
 				continue
 			}
 			upstreamModel := variant.ID
@@ -660,11 +661,12 @@ func (q *requestableQuery) resolve(ctx context.Context, requestedModel string) (
 	}
 	slices.Sort(upstreamModels)
 	resolved := RequestableModel{
-		ID:              requestedModel,
-		Protocols:       protocols,
-		NativeProtocols: nativeProtocols,
-		UpstreamModels:  slices.Compact(upstreamModels),
-		Routes:          admitted,
+		ID:               requestedModel,
+		GroupMappedModel: groupMappedModel,
+		Protocols:        protocols,
+		NativeProtocols:  nativeProtocols,
+		UpstreamModels:   slices.Compact(upstreamModels),
+		Routes:           admitted,
 	}
 	switch billingSource {
 	case BillingModelSourceRequested:

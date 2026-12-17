@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -59,12 +60,16 @@ func TestGeminiCatalogSingleHop(t *testing.T) {
 		require.Equal(t, want, entry.Get("description").String())
 		c, one := modelsContext()
 		c.Params = gin.Params{{Key: "model", Value: name[len("models/"):]}}
+		c.Request = httptest.NewRequest(http.MethodGet, "/v1beta/models/"+c.Param("model"), nil)
+		ApplyAPIKeyModelRedirect(c, key)
 		handler.GeminiV1BetaGetModel(c)
 		require.Equal(t, http.StatusOK, one.Code)
 		require.JSONEq(t, entry.Raw, one.Body.String())
 	}
 	c, w = modelsContext()
 	c.Params = gin.Params{{Key: "model", Value: "wild-unlisted"}}
+	c.Request = httptest.NewRequest(http.MethodGet, "/v1beta/models/"+c.Param("model"), nil)
+	ApplyAPIKeyModelRedirect(c, key)
 	handler.GeminiV1BetaGetModel(c)
 	require.Equal(t, http.StatusNotFound, w.Code)
 }
@@ -76,18 +81,26 @@ func TestGeminiCatalogSingleHop(t *testing.T) {
 func TestGeminiSingleModelSelectsOnlyBoundTarget(t *testing.T) {
 	group := &routing.Group{ID: 7, Status: "active", AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent}, ModelsListConfig: routing.GroupModelsListConfig{Enabled: true, Models: []string{"known"}}}
 	other := &routing.Group{ID: 8, Status: "active", AllowedProtocols: group.AllowedProtocols}
-	p := &modelsBackendStub{key: &apikey.APIKey{IsComposite: true, User: &identity.User{ID: 1}, ModelMapping: map[string]string{"alias": "known"}, CompositeGroups: []apikey.APIKeyCompositeGroup{{GroupID: 7, Prefix: "chosen", Group: group}, {GroupID: 8, Prefix: "other", Group: other}}}, byGroup: map[int64]routing.RequestableModelsResult{
+	p := &modelsBackendStub{key: &apikey.APIKey{IsComposite: true, User: &identity.User{ID: 1}, ModelMapping: map[string]string{"alias": "known"}, CompositeGroups: []apikey.APIKeyCompositeGroup{{GroupID: 7, Prefix: "chosen", NormalizedPrefix: "chosen", Group: group}, {GroupID: 8, Prefix: "other", NormalizedPrefix: "other", Group: other}}}, byGroup: map[int64]routing.RequestableModelsResult{
 		7: {Models: []routing.RequestableModel{{ID: "known", Protocols: group.AllowedProtocols}, {ID: "hidden", Protocols: group.AllowedProtocols}}},
 	}}
 	for _, tc := range []struct {
 		name   string // requested public resource name
 		status int    // expected HTTP response status
-	}{{"chosen/alias", http.StatusOK}, {"chosen/hidden", http.StatusNotFound}, {"missing/known", http.StatusNotFound}} {
+	}{{"chosen/alias", http.StatusOK}, {"chosen/hidden", http.StatusNotFound}, {"missing/known", http.StatusBadRequest}} {
 		p.selectedModels = nil
 		p.resolvedPlatforms = nil
 		c, recorder := modelsContext()
 		c.Params = gin.Params{{Key: "model", Value: "/" + tc.name}}
-		NewModelsHandler(p, &modelsCatalogStub{}).GeminiV1BetaGetModel(c)
+		c.Request = httptest.NewRequest(http.MethodGet, "/v1beta/models/"+tc.name, nil)
+		selected, err := ResolveCompositeAPIKeyRequest(c, &apikey.APIKeyService{}, p.key)
+		if err != nil {
+			AbortCompositeKeyGoogleError(c, err)
+		} else {
+			ApplyAPIKeyModelRedirect(c, selected)
+			p.key = selected
+			NewModelsHandler(p, &modelsCatalogStub{}).GeminiV1BetaGetModel(c)
+		}
 		require.Equal(t, tc.status, recorder.Code)
 		require.Zero(t, p.resolveCalls)
 		if tc.name == "chosen/alias" {

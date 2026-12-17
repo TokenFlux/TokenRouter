@@ -74,7 +74,7 @@ func TestCodexCatalogWire(t *testing.T) {
 	p := &modelsBackendStub{key: key, result: routing.RequestableModelsResult{Models: []routing.RequestableModel{
 		{ID: "alias", Routes: []routing.RequestableRoute{{Target: codingTarget("unrelated")}}},
 		{ID: "hidden", Routes: []routing.RequestableRoute{{Target: codingTarget("hidden")}}},
-		{ID: "real", Routes: []routing.RequestableRoute{{Target: codingTarget("gpt-5.5")}}},
+		{ID: "real", GroupMappedModel: "real", Routes: []routing.RequestableRoute{{Target: codingTarget("gpt-5.5")}}},
 	}}}
 	service := &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{Lookup: codingAttributes}}
 	for _, tc := range []struct {
@@ -273,5 +273,44 @@ func TestCatalogOneHopMetadata(t *testing.T) {
 		data := gjson.Parse(resp.Body.String())
 		require.Equal(t, "b", data.Get(`data.#(id=="a").display_name`).String())
 		require.Equal(t, int64(16000), data.Get(`models.#(slug=="a").context_window`).Int())
+	}
+}
+
+// TestCodexLiteralAlias keeps URL restrictions out of JSON model IDs.
+func TestCodexLiteralAlias(t *testing.T) {
+	key := prefaceKey()
+	key.ModelMapping = map[string]string{"work?low": "coding"}
+	p := &modelsBackendStub{key: key, result: routing.RequestableModelsResult{Models: []routing.RequestableModel{{ID: "coding", Routes: []routing.RequestableRoute{{Target: codingTarget("code")}}}}}}
+	w := codingListRequest(p, &routing.ModelAttributeService{Catalog: routing.ModelAttributeCatalog{Lookup: codingAttributes}}, "/models?client_version=0.177.4", "codex-tui/0.177.4", "")
+	require.JSONEq(t, `["coding","work?low"]`, gjson.Get(w.Body.String(), "data.#.id").Raw)
+	require.JSONEq(t, `["coding","work?low"]`, gjson.Get(w.Body.String(), "models.#.slug").Raw)
+}
+
+// TestCodexToolThinking compares explicit effort, stripped effort and
+// default reasoning against the same conditional capability used for execution.
+func TestCodexToolThinking(t *testing.T) {
+	for _, thinking := range []bool{true, false} {
+		attrs := codingAttributes("code")
+		attrs.Conditions = new(modelcatalog.ParameterConditions{"tool_call": {Thinking: &thinking}})
+		attrs.ReasoningOptions = new([]modelcatalog.ReasoningOption{{Type: "effort", Values: []*string{new("none"), new("high")}}})
+		target := codingTarget("code")
+		target.Platform = "anthropic"
+		target.UpstreamProtocol = "anthropic_messages"
+		mode := "budget"
+		want := "none"
+		if thinking {
+			mode = "adaptive"
+			want = "high"
+		}
+		route := codexRoute{resolution: modelrules.Resolution{Target: target, Attributes: attrs, Rules: modelrules.ExecutionRules{SignatureMode: "anthropic", ThinkingMode: mode}}}
+		require.True(t, codexRoutesAllow([]codexRoute{route}, ""))
+		for _, effort := range []string{"none", "high"} {
+			state := gatewayprovider.ModelRequestState([]byte(`{"reasoning":{"effort":"` + effort + `"}}`))
+			require.Equal(t, effort == want, *route.resolution.ForRequest(state).Attributes.ToolCall)
+			require.Equal(t, effort == want, codexRoutesAllow([]codexRoute{route}, effort))
+			stripped := route
+			stripped.scope = &routing.CatalogueEffortScope{Overrides: []string{effort}, Matched: []string{effort}, Strip: true}
+			require.True(t, codexRoutesAllow([]codexRoute{stripped}, effort))
+		}
 	}
 }

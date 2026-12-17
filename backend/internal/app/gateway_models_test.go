@@ -16,6 +16,7 @@ import (
 
 	"github.com/TokenFlux/TokenRouter/internal/apikey"
 	keyhttp "github.com/TokenFlux/TokenRouter/internal/apikey/httpapi"
+	keytestkit "github.com/TokenFlux/TokenRouter/internal/apikey/testkit"
 	"github.com/TokenFlux/TokenRouter/internal/billing"
 	"github.com/TokenFlux/TokenRouter/internal/billing/pricing"
 	"github.com/TokenFlux/TokenRouter/internal/config"
@@ -175,6 +176,7 @@ func TestGeminiV1BetaListUsesMixedGroupCapabilitiesAndAliases(t *testing.T) {
 		c.Request = httptest.NewRequest(http.MethodGet, "/v1beta/models/"+test.name, nil)
 		c.Params = gin.Params{{Key: "model", Value: "/" + test.name}}
 		c.Set(string(keyhttp.ContextKeyAPIKey), key)
+		gatewayhttp.ApplyAPIKeyModelRedirect(c, key)
 		handler.GeminiV1BetaGetModel(c)
 		require.Equal(t, test.status, rec.Code, test.name)
 	}
@@ -1749,7 +1751,8 @@ func TestProtocolLabCatalogUnreachableEffort(t *testing.T) {
 		})
 		for _, action := range []string{"deny", "downgrade", "remap"} {
 			lab.groupMu.Lock()
-			lab.group.ModelsListConfig = routing.GroupModelsListConfig{Enabled: true, Models: []string{"coding"}}
+			lab.group.RoutingPolicy = routing.GroupRoutingPolicy{Enabled: true, ModelMapping: map[string]string{"customer": "coding"}}
+			lab.group.ModelsListConfig = routing.GroupModelsListConfig{Enabled: true, Models: []string{"customer"}}
 			lab.group.MaxReasoningEffort = "medium"
 			lab.group.MaxReasoningEffortOverLimit = action
 			if action == "remap" {
@@ -1764,10 +1767,61 @@ func TestProtocolLabCatalogUnreachableEffort(t *testing.T) {
 			lab.ServeHTTP(w, req)
 			require.Equal(t, http.StatusOK, w.Code)
 			entry := gjson.Get(w.Body.String(), "models.0")
-			require.Equal(t, "coding", entry.Get("slug").String(), action)
+			require.Equal(t, "customer", entry.Get("slug").String(), action)
 			require.Equal(t, int64(64000), entry.Get("context_window").Int())
 			require.JSONEq(t, `["text","image"]`, entry.Get("input_modalities").Raw)
 			require.JSONEq(t, `["medium"]`, entry.Get("supported_reasoning_levels.#.effort").Raw)
+		}
+	}
+}
+
+// TestGeminiCatalogAuthorizedResource follows the production Google Key
+// middleware, including prefix selection and its one-hop model rewrite.
+func TestGeminiCatalogAuthorizedResource(t *testing.T) {
+	for _, composite := range []bool{false, true} {
+		group := &routing.Group{ID: 42, Status: "active", Hydrated: true, AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolGeminiGenerateContent}}
+		user := &identity.User{ID: 1, Status: "active", Balance: 100, GroupRestrictionsLoaded: true}
+		key := &apikey.APIKey{
+			ID: 2, Key: "client-secret", User: user, UserID: user.ID, Status: "active", BillingMode: "balance", Group: group, GroupID: &group.ID,
+			ModelMapping: map[string]string{"a": "b", "b": "absent", "wild-*": "b", "work?low": "b"},
+		}
+		prefix := ""
+		if composite {
+			prefix = "team/"
+			key.Group, key.GroupID, key.IsComposite = nil, nil, true
+			key.CompositeGroups = []apikey.APIKeyCompositeGroup{{GroupID: group.ID, Group: group, Prefix: "team", NormalizedPrefix: "team"}}
+		}
+		cfg := &config.Config{}
+		keys := keytestkit.NewService(&openCodeHTTPKeys{key: key}, nil, nil, nil, nil, nil, cfg)
+		t.Cleanup(keys.Stop)
+		handler := newGatewayModelsHandlerForTest(&gatewayModelsProviderRepoStub{byGroup: map[int64][]provider.Record{group.ID: {{ID: 1, Platform: "gemini", Type: "apikey", Credentials: map[string]any{"model_whitelist": []string{"b", "wild-one", "direct"}}}}}})
+		router := gin.New()
+		router.Use(newGatewayAuthorization(keys, nil, cfg, true))
+		router.GET("/v1beta/models", handler.GeminiV1BetaListModels)
+		router.GET("/v1beta/models/*model", handler.GeminiV1BetaGetModel)
+		get := func(suffix string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(http.MethodGet, "/v1beta/models"+suffix, nil)
+			req.Header.Set("x-goog-api-key", key.Key)
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			return w
+		}
+		list := get("")
+		require.Equal(t, http.StatusOK, list.Code, list.Body.String())
+		entries := gjson.Get(list.Body.String(), "models").Array()
+		require.Len(t, entries, 3, list.Body.String())
+		for _, entry := range entries {
+			name := strings.TrimPrefix(entry.Get("name").String(), "models/")
+			require.Contains(t, []string{prefix + "a", prefix + "wild-one", prefix + "direct"}, name)
+			one := get("/" + name)
+			require.Equal(t, http.StatusOK, one.Code, one.Body.String())
+			require.JSONEq(t, entry.Raw, one.Body.String())
+		}
+		require.Equal(t, http.StatusNotFound, get("/"+prefix+"wild-unlisted").Code)
+		require.Equal(t, http.StatusNotFound, get("/"+prefix+"b").Code)
+		if composite {
+			require.Equal(t, http.StatusOK, get("/TEAM/a").Code)
+			require.Equal(t, http.StatusBadRequest, get("/other/a").Code)
 		}
 	}
 }

@@ -57,13 +57,21 @@ func TestClientLabCodexCatalog(t *testing.T) {
 			}))
 			defer upstream.Close()
 			lab := newProtocolLabRouter(t, labOptions{
-				Providers:        []labProvider{{Platform: "openai", BaseURL: upstream.URL, ModelMapping: map[string]string{alias: model}}},
+				Providers:        []labProvider{{Platform: "openai", BaseURL: upstream.URL, ModelMapping: map[string]string{"coding": model}}},
 				AllowedProtocols: []protocol.ProtocolID{protocol.ProtocolOpenAIResponses},
 				ModelAttributeRules: []routing.ModelAttributeRule{{Models: []string{model}, Attributes: modelcatalog.Attributes{
 					Context: new(64000), InputModalities: new([]string{"text"}), OutputModalities: new([]string{"text"}), ToolCall: new(true), Reasoning: new(true),
-					ReasoningOptions: new([]modelcatalog.ReasoningOption{{Type: "effort", Values: []*string{new("medium"), new("high")}}}), DefaultReasoningEffort: new("medium"),
+					ReasoningOptions: new([]modelcatalog.ReasoningOption{{Type: "effort", Values: []*string{new("low"), new("medium"), new("high")}}}), DefaultReasoningEffort: new("medium"),
 				}}},
 			})
+			// Match the group model before provider mapping. A client choosing
+			// high would hit the deny rule after the scoped rewrite to max.
+			lab.groupMu.Lock()
+			lab.group.RoutingPolicy = routing.GroupRoutingPolicy{Enabled: true, ModelMapping: map[string]string{alias: "coding"}}
+			lab.group.MaxReasoningEffort = "high"
+			lab.group.MaxReasoningEffortOverLimit = "deny"
+			lab.group.ReasoningEffortMappings = []routing.ReasoningEffortMapping{{Model: "coding", From: "high", To: "max"}}
+			lab.groupMu.Unlock()
 			var discovery atomic.Bool
 			var request atomic.Pointer[[]byte]
 			gateway := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -101,7 +109,7 @@ func TestClientLabCodexCatalog(t *testing.T) {
 			choice := picker.Get(`result.data.#(id=="work/coding")`)
 			require.True(t, choice.Exists(), "picker IDs: %s", picker.Get("result.data.#.id"))
 			require.Equal(t, "medium", choice.Get("defaultReasoningEffort").String())
-			require.JSONEq(t, `["medium","high"]`, choice.Get("supportedReasoningEfforts.#.reasoningEffort").Raw)
+			require.JSONEq(t, `["low","medium"]`, choice.Get("supportedReasoningEfforts.#.reasoningEffort").Raw)
 			require.Zero(t, calls.Load())
 			result := runClientLabSubprocess(t.Context(), invocation, clientLabScriptedTimeout)
 			require.NoError(t, result.runErr, "client errors: %v", result.errorMessages)

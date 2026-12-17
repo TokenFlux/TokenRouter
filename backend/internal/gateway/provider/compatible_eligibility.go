@@ -137,12 +137,7 @@ func CheckNativeChatFunctionTools(ctx context.Context, target *ExecutionProvider
 	if err != nil {
 		return err
 	}
-	state := modelrules.RequestState{}
-	if effort := strings.ToLower(strings.TrimSpace(requeststate.RoutingReasoningEffortFromContext(ctx))); effort != "" {
-		state.Effort = &effort
-		thinking := effort != "none"
-		state.Thinking = &thinking
-	}
+	state := modelrules.StateForEffort(requeststate.RoutingReasoningEffortFromContext(ctx))
 	resolved = resolved.ForRequest(state)
 	if resolved.Attributes.ToolCall != nil && !*resolved.Attributes.ToolCall {
 		return apperror.BadRequest(NativeChatFunctionToolsUnsupported, "Function tools are not supported for this model on /v1/chat/completions. Use /v1/responses instead.")

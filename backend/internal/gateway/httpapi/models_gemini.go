@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/TokenFlux/TokenRouter/internal/gateway/modeltrace"
 	"github.com/TokenFlux/TokenRouter/internal/protocol"
 	"github.com/TokenFlux/TokenRouter/internal/routing/capability"
 )
@@ -40,14 +41,15 @@ func (h *ModelsHandler) serveGeminiModels(c *gin.Context, single bool) {
 	platform, _ := h.backend.ForcedPlatform(c)
 	query := modelQuery{platform: strings.TrimSpace(platform), protocol: protocol.ProtocolGeminiGenerateContent}
 	if single {
-		query.resource = strings.TrimPrefix(strings.TrimSpace(c.Param("model")), "/")
-		segment := query.resource
-		if key.IsComposite {
-			if _, rest, found := strings.Cut(segment, "/"); found {
-				segment = rest
-			}
+		target := strings.TrimPrefix(strings.TrimSpace(c.Param("model")), "/")
+		resource := &modelResource{public: target, source: target, target: target}
+		if trace, redirected := modeltrace.FromContext(c.Request.Context()); redirected {
+			resource.source, resource.public = trace.SourceModel, trace.ClientModel
+		} else if public, source, composite := GetCompositeModelFromContext(c); composite {
+			resource.public, resource.source = public, source
 		}
-		if segment == "" || strings.ContainsAny(segment, "*?") || !h.backend.SafeModelSegment(segment) {
+		query.resource = resource
+		if !h.validGeminiResource(resource.source) {
 			WriteGoogleError(c, http.StatusBadRequest, "Invalid model in URL")
 			return
 		}
@@ -79,4 +81,10 @@ func (h *ModelsHandler) serveGeminiModels(c *gin.Context, single bool) {
 		return
 	}
 	c.JSON(http.StatusOK, GeminiModelsList{Models: models})
+}
+
+// validGeminiResource restricts public URL segments only. JSON model names
+// and internal mapping targets do not need to be valid path segments.
+func (h *ModelsHandler) validGeminiResource(name string) bool {
+	return name != "" && !strings.ContainsAny(name, "*?") && h.backend.SafeModelSegment(name)
 }
